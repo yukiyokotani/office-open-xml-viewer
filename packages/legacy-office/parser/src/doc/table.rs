@@ -138,6 +138,24 @@ pub(in crate::doc) enum StyleAwareBorderApply {
     HandledUnsupported,
 }
 
+/// TCGRF horzMerge, the two low bits of the cell flags. [MS-DOC] 2.9.317
+/// states 1 for a continued cell and 2 for the first cell. Word acts the other
+/// way round: it draws a row with [1, 2, 2, 2] (tdf106799) and one with
+/// [1, 2, 2] (tdf106291) as one cell over the full width, and where it wrote
+/// sprmTMerge for the cells 2 to 4, whose first cell is the primary one
+/// (2.6.3), it stored [0, 0, 1, 2] (fdo68967).
+pub(super) const HORZ_MERGE_FIRST: u16 = 1;
+pub(super) const HORZ_MERGE_CONTINUED: u16 = 2;
+
+/// No measured file holds 3; it keeps the meaning 2.9.317 gives it, a first cell.
+pub(super) fn starts_horizontal_merge(flags: u16) -> bool {
+    matches!(flags & 3, HORZ_MERGE_FIRST | 3)
+}
+
+pub(super) fn continues_horizontal_merge(flags: u16) -> bool {
+    flags & 3 == HORZ_MERGE_CONTINUED
+}
+
 #[derive(Clone, Default)]
 pub struct Cell {
     pub shading: Option<Shading>,
@@ -388,6 +406,9 @@ impl Row {
             self.cant_split = false;
             self.position.reset_no_overlap_at_tistd();
             self.identity.remove(&0x3465);
+            // Not from a control: 2.6.3 does not list sprmTIpgp among what
+            // sprmTIstd preserves.
+            self.identity.remove(&0x7469);
         }
     }
 
@@ -966,7 +987,17 @@ impl Row {
                         }
                         cell.preferred = PreferredWidth::tc80(cell.flags, u16_at(tc, 2)?)?;
                         for s in 0..4 {
-                            cell.borders[s] = Some(Border::read(&tc[4 + s * 4..], true)?);
+                            let value = &tc[4 + s * 4..8 + s * 4];
+                            // Zero leaves the edge to the table's borders. Word
+                            // writes NilBrc for an edge without a border and
+                            // zero for one it takes from the table: Bug47958
+                            // holds NilBrc next to the no-border color of
+                            // sprmTBrc*Cv, tdf106291 and Bug50936 hold zero
+                            // next to cvAuto, all of them over the same table
+                            // borders, which Word draws for tdf106291.
+                            if value != [0; 4] {
+                                cell.borders[s] = Some(Border::read(value, true)?);
+                            }
                         }
                     }
                     cells.push(cell);
@@ -1024,9 +1055,9 @@ impl Row {
                     let merge = if code == 0x5625 {
                         0
                     } else if i == 0 {
-                        2
+                        HORZ_MERGE_FIRST
                     } else {
-                        1
+                        HORZ_MERGE_CONTINUED
                     };
                     c.flags = (c.flags & !3) | merge;
                 }
@@ -1093,15 +1124,14 @@ impl Row {
             // keeping its type and width; a later assignment replaces the
             // whole border, color included. 0xFFFFFFFF "specifies that there
             // is no corresponding border": it agrees with an explicitly
-            // cleared cell border and is then inert. An explicit cell value,
-            // cleared or not, wins over row-level arrays and table styles
-            // (see direct_model::tables), so the operand is fully resolved
-            // here. MS-DOC documents no precedence for the remaining cases,
-            // which keep the row an unsupported table property: a cell side
-            // without an explicit border (its effective border would come
-            // from sprmTTableBorders or a table style), a side whose current
-            // value is a style-aware assignment not yet resolved, and the
-            // no-border value over a visible border.
+            // cleared cell border and is then inert. A side the cell leaves
+            // to sprmTTableBorders or a table style has no border of the cell
+            // to color; Word writes cvAuto there. The no-border value clears
+            // it like the NilBrc Word writes with it (see TC80). MS-DOC
+            // documents no precedence for the remaining cases, which keep the
+            // row an unsupported table property: a side whose current value
+            // is a style-aware assignment not yet resolved, and the no-border
+            // value over a visible border.
             0xd61a..=0xd61d => {
                 let side = match code {
                     0xd61a => 0,
@@ -1129,16 +1159,20 @@ impl Row {
                     .collect::<Result<Vec<_>, String>>()?;
                 let resolvable = self.cells.iter().zip(&colors).all(|(cell, color)| {
                     cell.prepared_borders[side].is_none()
-                        && cell.borders[side]
-                            .as_ref()
-                            .is_some_and(|border| color.is_some() || border.is_cleared())
+                        && (color.is_some()
+                            || cell.borders[side].as_ref().is_none_or(Border::is_cleared))
                 });
                 if !resolvable {
                     return Ok(false);
                 }
                 for (cell, color) in self.cells.iter_mut().zip(colors) {
-                    if let (Some(border), Some(color)) = (&mut cell.borders[side], color) {
-                        border.refine_color(color);
+                    match (&mut cell.borders[side], color) {
+                        (Some(border), Some(color)) => border.refine_color(color),
+                        (None, None) => cell.borders[side] = Some(Border::read(&[0xff; 4], true)?),
+                        (Some(_), None) | (None, Some(None)) => {}
+                        (None, Some(Some(_))) => {
+                            crate::rejection::ignored_value("color of an inherited cell border")
+                        }
                     }
                 }
             }
@@ -2410,7 +2444,7 @@ mod tests {
         );
         assert_eq!(
             row.cells.iter().map(|c| c.flags & 3).collect::<Vec<_>>(),
-            [2, 1, 0]
+            [HORZ_MERGE_FIRST, HORZ_MERGE_CONTINUED, 0]
         );
         assert!(row.apply(0x5622, &[0, 3]).is_err());
         assert!(row.apply(0x7621, &[0, 64, 1, 0]).is_err());
@@ -2614,44 +2648,21 @@ mod tests {
         }
     }
     #[test]
-    fn border_color_arrays_over_inherited_borders_stay_unsupported() {
-        // Two cells without TC80 entries: their effective sides come from
-        // the row-level array or a table style, which MS-DOC gives no
-        // precedence against a per-cell color array.
-        let cv = |value: [u8; 4]| {
-            let mut operand = vec![8];
-            operand.extend(value);
-            operand.extend(value);
-            operand
-        };
-        let mut row_level = Row::default();
-        row_level
-            .apply(0xd608, &[6, 0, 2, 0, 0, 0xe8, 3, 0xd0, 7])
-            .unwrap();
-        let mut borders = vec![24];
-        for _ in 0..6 {
-            borders.extend([8, 1, 6, 0]);
+    fn a_zero_tc80_edge_and_its_color_leave_the_border_to_the_table() {
+        let mut definition = vec![26, 0, 1, 0, 0, 0xe8, 3, 0, 0, 0, 0];
+        definition.extend([0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0]);
+        let mut row = Row::default();
+        row.apply(0xd608, &definition).unwrap();
+        assert!(row.cells[0].borders[0].is_none());
+        assert!(row.cells[0].borders[1].as_ref().unwrap().is_cleared());
+        // cvAuto and a color have no border of the cell to change; the
+        // no-border value is a cleared edge above the table's border.
+        for color in [[0, 0, 0, 0xff], [1, 2, 3, 0]] {
+            let operand = [&[4][..], &color].concat();
+            assert!(row.apply(0xd61a, &operand).unwrap());
+            assert!(row.cells[0].borders[0].is_none());
         }
-        assert!(row_level.apply(0xd605, &borders).unwrap());
-        let mut styled = Row::default();
-        styled
-            .apply(0xd608, &[6, 0, 2, 0, 0, 0xe8, 3, 0xd0, 7])
-            .unwrap();
-        assert!(!styled.apply(0x563a, &7u16.to_le_bytes()).unwrap());
-        for row in [&mut row_level, &mut styled] {
-            for value in [[0x12, 0x34, 0x56, 0], [0, 0, 0, 0xff], [255; 4]] {
-                assert!(!row.apply(0xd61a, &cv(value)).unwrap());
-                assert!(row.cells.iter().all(|cell| cell.borders[0].is_none()));
-            }
-        }
-        assert_eq!(
-            row_level.borders[0]
-                .as_ref()
-                .unwrap()
-                .direct_spec()
-                .color
-                .as_deref(),
-            Some("ff0000")
-        );
+        assert!(row.apply(0xd61c, &[4, 255, 255, 255, 255]).unwrap());
+        assert!(row.cells[0].borders[2].as_ref().unwrap().is_cleared());
     }
 }

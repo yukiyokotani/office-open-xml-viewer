@@ -250,6 +250,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   /** Zero-advance anchor-character placeholder: contributes run metrics to the
    * line box but paints no glyph. */
   metricOnly?: true;
+  /** The anchor of a floating object: its metrics count only in a line that
+   * holds nothing but such anchors (WORD_ANCHOR_LINE_HEIGHT). */
+  floatingAnchor?: true;
   /** Reserved-separator participant only (rule control or
    * content mark): the bounded selected-face probe whose vertical metrics the
    * metric-only segment keeps. Never display text, glyph ownership, source
@@ -259,6 +262,10 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * East Asian code point. This covers an East-Asian anchor host and the
    * w:useFELayout + rFonts@hint=eastAsia compatibility path. */
   metricEastAsian?: true;
+  /** With {@link metricEastAsian}: the text is neither East Asian nor set in a
+   * Far East face, so its grid cells are counted from this face's own single
+   * line (WORD_USE_FE_LAYOUT_INHERITED_GRID_MINIMUM). */
+  ownFaceGridCells?: true;
   bold: boolean;
   italic: boolean;
   underline: boolean;
@@ -279,8 +286,8 @@ export interface LayoutTextSeg extends LayoutSegSource {
   fontRoute?: CanvasFontRoute;
   /** Selected-route line ratio. It may come from parsed font bytes or a bounded
    * Canvas measurement; the latter does not reveal OpenType table identity. */
-  /** Admitted reference profile has no Far East code-page bits; its Latin
-   * single-line design height owns whole line-grid cells (#1674). */
+  /** The face's line data carries its code-page class, so the design single
+   * line of Latin text in it takes whole line-grid cells (#1674). */
   resolvedLatinGridCellAllocation?: boolean;
   /** The admitted resource or reference profile sets an OS/2 Far East
    * code-page bit (Word's 1.3 x usWin single-line class). */
@@ -293,9 +300,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   resolvedDesignAscentRatio?: number;
   resolvedDesignDescentRatio?: number;
   resolvedEastAsianLineHeightRatio?: number;
-  /** Selected-face OS/2 xAvgCharWidth / unitsPerEm. The bounded inter-word
-   * minimum uses half this scalar; it is never a natural advance. */
-  latinSpaceAverageWidthRatio?: number;
+  /** Least advance of this segment's U+0020 on a Latin line, per unit of
+   * font size (wordLatinSpaceFloorRatio); never a natural advance. */
+  latinSpaceFloorRatio?: number;
   /** Set only when the document requests the registered compression mode. */
   latinSpaceCompressionEligible?: true;
   /** Retained paint advance is shorter than the natural space by this amount. */
@@ -328,7 +335,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
     offsetPt: number;
     advancePt: number;
   }>[];
-  /** Same-line native boundary advance; also shifts retained glyph origins. */
+  /** Same-line native boundary advance, and the blank a mark gives before its
+   * ink (WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND); also shifts retained
+   * glyph origins. */
   leadingWordBoundaryPx?: number;
   /** WORD_EAST_ASIAN_AUTO_SPACE gap (pt) owed before this segment's first
    * character when its partner across a §17.3.1.2-3 boundary precedes it on
@@ -511,6 +520,10 @@ export interface LayoutTextSeg extends LayoutSegSource {
      * spacing a second time, this much (its effective spacing is
      * {@link charSpacing} plus this). */
     balancedSpacingPt?: number;
+    /** The share of the capacity that lies before the mark's ink; absent for
+     * a mark that gives only after it. It counts only where text precedes the
+     * mark on the line. */
+    leadingShare?: number;
   }>[];
   /** Effective `w:lang/@w:eastAsia` consumed by the isolated
    *  {@link wordIsOverflowPunctuation} compatibility projection. */
@@ -897,9 +910,8 @@ export interface WrapLayoutCtx {
   /** Trailing grid leading a line's exclusion probe leaves out
    * (WORD_GRID_LINE_CONTENT_FIT_ADMISSION, compatibility mode 15). */
   probeTrailingLeading?: (line: LayoutLine, advancePx: number) => number;
-  /** Preserve the pre-15 allocation of an anchor-only line when a float
-   * narrows or displaces it (WORD_OVERLONG_HEAD_AFTER_ANCHOR scope policy). */
-  preservePre15AnchorLine?: boolean;
+  /** The paragraph's part of LineFloatReference.keepsHead. */
+  keepsHead?: boolean;
   startPageY: number;   // absolute canvas Y where the first line should start
   paraX: number;        // absolute canvas X of the paragraph's INDENTED text left edge
   /** Absolute canvas X of the paragraph's raw COLUMN left edge. Distinct from
@@ -937,6 +949,8 @@ export interface WrapLayoutCtx {
     admitsWindow?: LineWindowAdmission;
     /** Events and stop line that admission test needs (LineSweepHints). */
     sweepHints?: LineSweepHints;
+    /** LineFloatReference.keepsHead of this line. */
+    keepsHead?: boolean;
   }) => {
     topYPt: number;
     xOffsetPt: number;
@@ -1056,6 +1070,9 @@ export interface LineLayoutEnvironment {
    * quarter-turned frame (WORD_RUBY_ALIGN_PLACEMENT: a rightVertical ruby
    * guide stands as a column right of its base there). */
   readonly horizontalLineFlow?: true;
+  /** The paragraph stands in a rotated table cell of a horizontal section,
+   * in no other quarter-turned frame. */
+  readonly rotatedCellFlow?: true;
   /** The paragraph keeps Word's line boxes under a LibreOffice producer
    * (keepsWordLineBoxes). */
   readonly wordLineBoxes?: boolean;

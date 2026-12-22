@@ -47,6 +47,7 @@ import { resolveNativeFill as resolveFill, withPatternPointScale } from '../shap
 import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 
 import { drawChartDisplayUnitLabels } from './shared/axis.js';
+import { drawChartTitleForLayout, officeTitleBand } from './shared/title.js';
 import { applyLinkedChartStyleRoles } from './shared/style-roles.js';
 import { dashPatternForLine } from './shared/geometry.js';
 import { MAX_CANVAS_MARKER_PAINT_COMPONENTS, MAX_CANVAS_LABEL_PAINT_COMPONENTS } from './shared/paint-limits.js';
@@ -96,6 +97,10 @@ const groupedFamilyRenderers: Record<string, ClassicFamilyRenderer> = {
   'bar-combo': barFamily,
   'line-groups': renderLineChart,
   'area-groups': renderAreaChart,
+  'mixed-bar': (ctx, chart, rect, ptToPx, rotation) =>
+    renderBarChart(ctx, chart, rect, ptToPx, { mixed: true }, rotation),
+  'mixed-area': (ctx, chart, rect, ptToPx, rotation) =>
+    renderAreaChart(ctx, chart, rect, ptToPx, rotation, true),
   'scatter-bubble': renderScatterChart,
   'stock-line': renderStockChart,
 };
@@ -124,6 +129,40 @@ const classicFamilyRenderers: Record<string, ClassicFamilyRenderer> = {
   surface: renderSurfaceChart,
   surface3D: renderSurfaceChart,
 };
+
+/** Paint a classic family. A title with `<c:overlay val="1"/>` (§21.2.2.132)
+ *  takes no room and is painted last, as in PDF exports from Word. The surface
+ *  family, whose title band is unmeasured, keeps the band. */
+function paintClassicFamily(
+  family: ClassicFamilyRenderer, ctx: CanvasRenderingContext2D, chart: ChartModel, rect: ChartRect,
+  ptToPx: number, rotation: number,
+): void {
+  if (chart.titleOverlay !== true || family === renderSurfaceChart) {
+    family(ctx, chart, rect, ptToPx, rotation);
+    return;
+  }
+  family(ctx, { ...chart, title: null, titlePresent: false, titleRichRuns: null }, rect, ptToPx, rotation);
+  const { x, y, w, h } = rect;
+  const { topPad, fontPx, lines } = officeTitleBand(ctx, chart, w, h, ptToPx);
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + topPad, fontPx, lines);
+}
+
+/** Office's default chart outline (`w="9525"`). */
+const DEFAULT_CHART_OUTLINE_WIDTH_PT = 0.75;
+
+/** How far the chart-area outline reaches beyond the chart frame.
+ *
+ * Office strokes the frame itself, so half of the line lies outside it, and
+ * its automatic layout does not react to the width: the title, plot and legend
+ * keep their distances to the frame (Excel PDF exports with 3 pt and 10 pt
+ * outlines, solid, dashed and compound; PowerPoint and Word exports with
+ * 0.25 pt ones). The default 0.75 pt of the line is kept inside, so that an
+ * ordinary thin outline stays whole at a canvas edge and on the pixel grid. */
+function chartAreaOutlineOutset(chart: ChartModel, ptToPx: number): number {
+  if (chart.chartBorderHidden === true) return 0;
+  const widthPt = (chart.chartBorderWidthEmu ?? 0) / EMU_PER_PT;
+  return Math.max(0, widthPt - DEFAULT_CHART_OUTLINE_WIDTH_PT) / 2 * ptToPx;
+}
 
 /** Stroke the explicit chart border, drawn only when DrawingML declares a
  * paintable line. */
@@ -154,10 +193,11 @@ function strokeChartAreaOutline(
     ? 'round' : chart.chartBorderCap === 'sq' ? 'square' : 'butt';
   ctx.lineJoin = chart.chartBorderJoin === 'round' || chart.chartBorderJoin === 'bevel'
     ? chart.chartBorderJoin : 'miter';
-  // Inset by half the line width so the full stroke stays inside the rect.
+  const outset = chartAreaOutlineOutset(chart, ptToPx);
   strokeChartFrameRect(
-    ctx, x, y, w, h, totalLineWidth, chart.chartBorderCompound,
-    chart.roundedCorners === true ? CHART_SPACE_CORNER_RADIUS_PT * ptToPx : 0,
+    ctx, x - outset, y - outset, w + outset * 2, h + outset * 2,
+    totalLineWidth, chart.chartBorderCompound,
+    chart.roundedCorners === true ? CHART_SPACE_CORNER_RADIUS_PT * ptToPx + outset : 0,
   );
   ctx.restore();
 }
@@ -244,12 +284,13 @@ function renderChartImpl(
       strokeOutlineLast = () =>
         strokeChartAreaOutline(ctx, outlined, rect, ptToPx, shapeRotationDeg);
     }
+    const outset = hasEffects ? chartAreaOutlineOutset(chart, ptToPx) : 0;
     paintChartStyleEffects(
       ctx,
       chart.chartAreaStyle,
       chart.chartStyleRoles?.chartArea,
       0,
-      rect,
+      { x: x - outset, y: y - outset, w: w + outset * 2, h: h + outset * 2 },
       ptToPx,
       target => {
         if (chart.chartFillHidden === true) {
@@ -351,7 +392,8 @@ function renderChartImpl(
     }
 
     if (plotDispatch !== 'legacy') {
-      groupedFamilyRenderers[plotDispatch]?.(ctx, chart, rect, ptToPx, shapeRotationDeg);
+      const groupedFamily = groupedFamilyRenderers[plotDispatch];
+      if (groupedFamily) paintClassicFamily(groupedFamily, ctx, chart, rect, ptToPx, shapeRotationDeg);
       drawChartDisplayUnitLabels(ctx, chart, rect, ptToPx);
       drawChartTextBoxes(ctx, chart, rect, ptToPx);
       return;
@@ -379,7 +421,7 @@ function renderChartImpl(
     const familyRenderer = Object.hasOwn(classicFamilyRenderers, chart.chartType)
       ? classicFamilyRenderers[chart.chartType] : undefined;
     if (familyRenderer) {
-      familyRenderer(ctx, chart, rect, ptToPx, shapeRotationDeg);
+      paintClassicFamily(familyRenderer, ctx, chart, rect, ptToPx, shapeRotationDeg);
     } else {
       ctx.fillStyle = '#888';
       ctx.font = '11px sans-serif';

@@ -1,6 +1,7 @@
 // Classic chart error bars helpers.
-import type { ChartSeries } from '../../types/chart';
+import type { ChartModel, ChartSeries } from '../../types/chart';
 import { EMU_PER_PT } from '../../units.js';
+import { indexChartPlotGroups } from '../plot-groups.js';
 import { dashPatternForPreset } from './geometry.js';
 import { scatterXValue } from './scatter-geometry.js';
 
@@ -91,6 +92,38 @@ export function drawSeriesErrorBars(
   ctx.restore();
 }
 
+
+/** Error amounts in the units in which a percent-stacked series is plotted. The
+ * model holds them in data units, also for `percentage` error bars, so each
+ * amount takes the factor of its category's value. */
+export const scaledErrorBars = (
+  errBars: ChartSeries['errBars'], factor: (categoryIndex: number) => number,
+): ChartSeries['errBars'] => errBars?.map(errorBars => ({
+  ...errorBars,
+  plus: errorBars.plus.map((value, index) => value == null ? value : value * factor(index)),
+  minus: errorBars.minus.map((value, index) => value == null ? value : value * factor(index)),
+}));
+
+/** The chart with the error amounts of its percent-stacked series scaled like
+ * their values: to 100 on an axis of percent groups only, else to 1. They are
+ * shares of the category total in lone lines, areas and columns too (PowerPoint
+ * control exports). A chart without plot groups (OpenDocument) has one stack. */
+export function withPercentErrorBars(chart: ChartModel): ChartModel {
+  const groups = indexChartPlotGroups(chart);
+  const lone = !chart.plotGroups && chart.chartType.endsWith('Pct')
+    ? chart.series.filter(series => series.seriesType !== 'line' || chart.chartType === 'stackedLinePct') : null;
+  return { ...chart, series: chart.series.map((series, index) => {
+    const group = groups[index];
+    const members = group?.grouping === 'percentStacked'
+      ? chart.series.slice(group.seriesStart, group.seriesStart + group.seriesCount)
+      : lone?.includes(series) ? lone : null;
+    if (!series.errBars?.length || !members) return series;
+    const multiplier = groups.every(other =>
+      other?.valueAxis !== group?.valueAxis || other?.grouping === 'percentStacked') ? 100 : 1;
+    return { ...series, errBars: scaledErrorBars(series.errBars, ci =>
+      multiplier / (members.reduce((sum, member) => sum + Math.abs(member.values[ci] ?? 0), 0) || 1)) };
+  }) };
+}
 
 /** Draw error bars for a category-axis series (line / area). Mirrors the scatter
  *  {@link drawSeriesErrorBars} cap/dash geometry, but maps points by CATEGORY

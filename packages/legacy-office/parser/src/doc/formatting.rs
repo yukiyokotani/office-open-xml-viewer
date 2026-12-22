@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 mod cnf;
 mod direct;
-pub(in crate::doc) use direct::DirectRuleControlFacts;
+pub(in crate::doc) use direct::{revision_wire, DirectRuleControlFacts};
 mod table_style;
 mod tapx;
 pub(in crate::doc) use table_style::TableFormattingKey;
@@ -126,10 +126,10 @@ pub struct Formatting<'a> {
     /// No HTML block has margins or borders of its own (see `html_blocks`).
     plain_html_blocks: bool,
     /// MS-DOC 2.5.6 fcSttbfRMark/lcbSttbfRMark: raw SttbfRMark (revision
-    /// author names), decoded only when a revision mark is projected. `None`
+    /// author names), decoded once, when a revision mark is projected. `None`
     /// records an out-of-range table so documents without revision marks are
     /// unaffected, while a revision mark that needs it still fails.
-    revision_authors: Option<&'a [u8]>,
+    revision_authors: direct::RevisionAuthors<'a>,
 }
 
 pub(in crate::doc) struct ResolvedParagraph {
@@ -180,7 +180,7 @@ impl<'a> Formatting<'a> {
             unsupported_table_properties: false,
             plain_html_blocks: super::html_blocks::are_plain(word, table),
             // FibRgFcLcb97 entry 51 (0x9A + 51 * 8).
-            revision_authors: fkp::table_part(word, table, 0x232).ok(),
+            revision_authors: fkp::table_part(word, table, 0x232).ok().into(),
         })
     }
 
@@ -747,7 +747,12 @@ impl<'a> Formatting<'a> {
                 if code == 0x7469 && self.plain_html_blocks {
                     // MS-DOC 2.4.3: rows whose sprmTIpgp operands differ are
                     // rows of different tables, whatever the blocks look like.
-                    properties.row.identity.insert(code, operand.to_vec());
+                    // The default is 0, no block (2.6.3).
+                    if operand.iter().all(|&byte| byte == 0) {
+                        properties.row.identity.remove(&code);
+                    } else {
+                        properties.row.identity.insert(code, operand.to_vec());
+                    }
                     return Ok(());
                 }
                 if interpret_table_styles && _from_piece && !piece_started {
@@ -1329,7 +1334,7 @@ mod tests {
             missing_tables: true,
             unsupported_table_properties: false,
             plain_html_blocks: false,
-            revision_authors: Some(&[]),
+            revision_authors: Some(&[][..]).into(),
         }
     }
 
@@ -1403,6 +1408,14 @@ mod tests {
         let first = formatting.table_properties_native(0, 1, &row).unwrap();
         let second = formatting.table_properties_native(0, 1, &other).unwrap();
         assert_ne!(first.row.identity, second.row.identity);
+        // A stated 0 is no block, and sprmTIstd does not preserve a block.
+        let mut identity = |sprms: &[&[u8]]| {
+            let row = formatting.table_properties_native(0, 1, sprms).unwrap().row;
+            row.identity.contains_key(&0x7469)
+        };
+        assert!(identity(&row));
+        assert!(!identity(&[&[0x69, 0x74, 0, 0, 0, 0]]));
+        assert!(!identity(&[&[row[0], &[0x3a, 0x56, 0xff, 0x0f]].concat()]));
     }
 
     fn stylesheet_with_style_flags(base_size: u16, flags: &[(u16, u16, u16)]) -> Vec<u8> {
@@ -4097,6 +4110,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn only_an_inserted_mark_marks_its_list_label() {
+        let mut formatting = empty();
+        formatting.numbering = level_bidi_formatting(1);
+        // SttbfRMark naming one author, "A".
+        formatting.revision_authors = Some(&[0xff, 0xff, 1, 0, 0, 0, 1, 0, b'A', 0][..]).into();
+        for (toggle, expected) in [(0x01, Some("A")), (0x00, None)] {
+            let piece = [list_piece(1), vec![toggle, 0x08, 1]].concat();
+            let direct = formatting
+                .direct_paragraph(0, None, 0, 1, &[&piece])
+                .unwrap();
+            let (reference, marker) = direct.numbering.expect("resolved numbering");
+            let mut store = numbering::direct::Store::default();
+            let numbering = formatting
+                .direct_numbering(&mut store, reference, &marker, &direct.paragraph)
+                .unwrap();
+            assert_eq!(
+                numbering.font_facts.unwrap().inserted_by.as_deref(),
+                expected
+            );
+        }
+    }
+
     /// sprmPNumRM with fNumRM set, xst "<placeholder>." and pnbr[0] `number`.
     fn numbering_revision(number: u32) -> Vec<u8> {
         let mut operand = vec![0u8; 129];
@@ -4416,7 +4452,7 @@ mod tests {
             table: None,
             language_compatibility: StyleLanguageCompatibility::default(),
         })];
-        f.revision_authors = Some(table);
+        f.revision_authors = Some(table).into();
         let piece = [
             0x01, 0x08, 1, 0x04, 0x48, 1, 0, 0x05, 0x68, 0x2e, 0x2d, 0xa1, 0x86,
         ];
@@ -4431,17 +4467,20 @@ mod tests {
         assert_eq!(revision.id, None);
         let wire = run.typography_acquisition.unwrap().revision.unwrap();
         assert_eq!(wire.author.as_deref(), Some("Reviewer"));
-        // An author index outside the table or a missing table fails.
+        // An author index outside the table is the default index 0; a missing
+        // table fails.
         let outside = [0x01, 0x08, 1, 0x04, 0x48, 5, 0];
-        assert!(f
+        let run = f
             .direct_text_run(0, None, 0, 1, &[&outside], "x".into())
-            .is_err());
-        f.revision_authors = None;
+            .unwrap()
+            .unwrap();
+        assert_eq!(run.revision.unwrap().author.as_deref(), Some("Unknown"));
+        f.revision_authors = None.into();
         assert!(f
             .direct_text_run(0, None, 0, 1, &[&piece], "x".into())
             .is_err());
         // An inserted paragraph mark is shown as the paragraph stands.
-        f.revision_authors = Some(table);
+        f.revision_authors = Some(table).into();
         crate::rejection::take_best_effort();
         f.direct_paragraph(0, None, 0, 1, &[&piece]).unwrap();
         assert!(!f.unsupported_character_properties);

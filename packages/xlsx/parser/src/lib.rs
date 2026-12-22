@@ -854,6 +854,14 @@ fn finalize_projected_sheet_reusing(
             }
         });
     }
+    // Excel reads every chart in the date system of its workbook and ignores
+    // `<c:date1904>` (ECMA-376 §21.2.2.38). Its PDF export of 16 line charts
+    // shows this for an absent, bare, 0 and 1 element, cell references and
+    // literal data, in a 1900 and a 1904 workbook, on category axes. Value axes,
+    // data labels and ChartEx parts, which have no such element, are inferred.
+    for anchor in &mut charts {
+        anchor.chart.date1904 = shared.date1904;
+    }
     ws.charts = charts;
     let chart_usage = reference_session.usage_without_sheet(name);
     if let Some(parts) = reuse {
@@ -2373,21 +2381,26 @@ fn parse_projected_worksheet(
                         }
                         "expression" | "containsBlanks" | "notContainsBlanks" | "containsText"
                         | "notContainsText" | "beginsWith" | "endsWith" | "containsErrors"
-                        | "notContainsErrors" => {
-                            // For `containsBlanks`/`notContainsBlanks`/`containsText` etc.,
+                        | "notContainsErrors" | "timePeriod" => {
+                            // For `containsBlanks`/`containsText`/`timePeriod` etc.,
                             // Excel serializes an equivalent boolean formula (e.g.
                             // `LEN(TRIM(C8))>0`) as the rule's `<formula>` child
                             // (ECMA-376 §18.3.1.10). Evaluate as an expression rule.
-                            let formula = cf
-                                .children()
-                                .find(|n| {
-                                    n.is_element()
-                                        && is_x_ns(n.tag_name().namespace())
-                                        && n.tag_name().name() == "formula"
-                                })
-                                .and_then(|n| n.text())
-                                .unwrap_or("")
-                                .to_string();
+                            let period = cf
+                                .attribute("timePeriod")
+                                .filter(|_| kind == "timePeriod")
+                                .and_then(|period| time_period_formula(period, &sqref));
+                            let formula = period.unwrap_or_else(|| {
+                                cf.children()
+                                    .find(|n| {
+                                        n.is_element()
+                                            && is_x_ns(n.tag_name().namespace())
+                                            && n.tag_name().name() == "formula"
+                                    })
+                                    .and_then(|n| n.text())
+                                    .unwrap_or("")
+                                    .to_string()
+                            });
                             rules.push(CfRule::Expression {
                                 formula,
                                 dxf_id,
@@ -3446,6 +3459,31 @@ fn cell_range_from_corners(a: &str, b: &str) -> CellRange {
         left: col_a.min(col_b),
         right: col_a.max(col_b),
     }
+}
+
+/// The formula Excel writes for a date-occurring rule (§18.18.82
+/// ST_TimePeriod) on the ranges `sqref`, or None for an unknown period. Excel
+/// goes by the `timePeriod` attribute and ignores the rule's own formula where
+/// the two disagree (observed in a PDF export). Relative references are
+/// anchored at the top-left of all ranges together.
+fn time_period_formula(period: &str, sqref: &[CellRange]) -> Option<String> {
+    let template = match period {
+        "today" => "FLOOR(#,1)=TODAY()",
+        "yesterday" => "FLOOR(#,1)=TODAY()-1",
+        "tomorrow" => "FLOOR(#,1)=TODAY()+1",
+        "last7Days" => "AND(TODAY()-FLOOR(#,1)<=6,FLOOR(#,1)<=TODAY())",
+        "lastWeek" => "AND(TODAY()-ROUNDDOWN(#,0)>=(WEEKDAY(TODAY())),TODAY()-ROUNDDOWN(#,0)<(WEEKDAY(TODAY())+7))",
+        "thisWeek" => "AND(TODAY()-ROUNDDOWN(#,0)<=WEEKDAY(TODAY())-1,ROUNDDOWN(#,0)-TODAY()<=7-WEEKDAY(TODAY()))",
+        "nextWeek" => "AND(ROUNDDOWN(#,0)-TODAY()>(7-WEEKDAY(TODAY())),ROUNDDOWN(#,0)-TODAY()<(15-WEEKDAY(TODAY())))",
+        "lastMonth" => "AND(MONTH(#)=MONTH(EDATE(TODAY(),0-1)),YEAR(#)=YEAR(EDATE(TODAY(),0-1)))",
+        "thisMonth" => "AND(MONTH(#)=MONTH(TODAY()),YEAR(#)=YEAR(TODAY()))",
+        "nextMonth" => "AND(MONTH(#)=MONTH(EDATE(TODAY(),0+1)),YEAR(#)=YEAR(EDATE(TODAY(),0+1)))",
+        _ => return None,
+    };
+    let mut cell = String::new();
+    shared_formula::write_column(&mut cell, sqref.iter().map(|r| r.left).min()?, true);
+    cell.push_str(&sqref.iter().map(|r| r.top).min()?.to_string());
+    Some(template.replace('#', &cell))
 }
 
 fn parse_sqref(s: &str) -> Vec<CellRange> {
@@ -6002,7 +6040,7 @@ mod conditional_format_tests {
             "aboveAverage",
             "duplicateValues",
             "uniqueValues",
-            "timePeriod",
+            "expression",
             "colorScale",
             "dataBar",
             "iconSet",
@@ -6177,11 +6215,25 @@ mod conditional_format_tests {
             assert!(rule.get("min").is_none());
         }
         let standard = parse_cf_rules(
-            r#"<conditionalFormatting sqref="A1"><cfRule type="timePeriod" priority="1"><formula>TODAY()</formula></cfRule><cfRule type="timePeriod" priority="2"/></conditionalFormatting>"#,
+            r#"<conditionalFormatting sqref="A1"><cfRule type="timePeriod" priority="1"><formula>FLOOR(A1,1)=TODAY()</formula></cfRule><cfRule type="futureRule" priority="2"><formula>TRUE</formula></cfRule></conditionalFormatting>"#,
         );
         let rules = serde_json::to_value(standard).unwrap();
-        assert_eq!(rules[0]["unsupportedFormulaPhases"], 1);
-        assert!(rules[1].get("unsupportedFormulaPhases").is_none());
+        // Excel writes the date comparison of a timePeriod rule as its formula.
+        assert_eq!(rules[0]["type"], "expression");
+        assert_eq!(rules[0]["formula"], "FLOOR(A1,1)=TODAY()");
+        assert_eq!(rules[1]["unsupportedFormulaPhases"], 1);
+        // Excel goes by the attribute, whatever the formula says.
+        let period = |attributes: &str| {
+            let rules = parse_cf_rules(&format!(
+                r#"<conditionalFormatting sqref="AB6:AB8 C3:D5"><cfRule type="timePeriod" priority="1" {attributes}><formula>TRUE</formula></cfRule></conditionalFormatting>"#
+            ));
+            serde_json::to_value(rules).unwrap()[0]["formula"].clone()
+        };
+        assert_eq!(
+            period(r#"timePeriod="thisMonth""#),
+            "AND(MONTH(C3)=MONTH(TODAY()),YEAR(C3)=YEAR(TODAY()))"
+        );
+        assert_eq!(period(r#"timePeriod="someday""#), "TRUE");
     }
 
     #[test]
@@ -6960,15 +7012,22 @@ mod chartsheet_tests {
     use zip::write::SimpleFileOptions;
 
     fn chartsheet_bytes() -> Vec<u8> {
+        chartsheet_bytes_with("", "")
+    }
+
+    fn chartsheet_bytes_with(workbook_pr: &str, chart_date_system: &str) -> Vec<u8> {
+        let workbook = format!(
+            r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">{workbook_pr}<sheets><sheet name="Map" sheetId="1" r:id="rSheet"/></sheets></workbook>"#
+        );
+        let chart = format!(
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{chart_date_system}<c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:cat><c:strLit><c:pt idx="0"><c:v>A</c:v></c:pt></c:strLit></c:cat><c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#
+        );
         let mut bytes = Vec::new();
         {
             let mut zip = zip::ZipWriter::new(Cursor::new(&mut bytes));
             let options = SimpleFileOptions::default();
             let files = [
-                (
-                    "xl/workbook.xml",
-                    r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Map" sheetId="1" r:id="rSheet"/></sheets></workbook>"#,
-                ),
+                ("xl/workbook.xml", workbook.as_str()),
                 (
                     "xl/_rels/workbook.xml.rels",
                     r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rSheet" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet" Target="chartsheets/sheet1.xml"/></Relationships>"#,
@@ -6989,10 +7048,7 @@ mod chartsheet_tests {
                     "xl/drawings/_rels/drawing1.xml.rels",
                     r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/></Relationships>"#,
                 ),
-                (
-                    "xl/charts/chart1.xml",
-                    r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:cat><c:strLit><c:pt idx="0"><c:v>A</c:v></c:pt></c:strLit></c:cat><c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#,
-                ),
+                ("xl/charts/chart1.xml", chart.as_str()),
             ];
             for (path, content) in files {
                 zip.start_file(path, options).unwrap();
@@ -7002,6 +7058,56 @@ mod chartsheet_tests {
             zip.finish().unwrap();
         }
         bytes
+    }
+
+    /// Excel control: the workbook decides the date system of its charts,
+    /// whatever the chart part says.
+    #[test]
+    fn charts_take_the_date_system_of_the_workbook() {
+        for (workbook_pr, expected) in [
+            ("", false),
+            (r#"<workbookPr date1904="0"/>"#, false),
+            (r#"<workbookPr date1904="1"/>"#, true),
+        ] {
+            for element in [
+                "",
+                "<c:date1904/>",
+                r#"<c:date1904 val="0"/>"#,
+                r#"<c:date1904 val="1"/>"#,
+            ] {
+                let json =
+                    parse_sheet_native(&chartsheet_bytes_with(workbook_pr, element), 0, "Map")
+                        .expect("chart sheet");
+                let sheet: serde_json::Value = serde_json::from_str(&json).unwrap();
+                let chart = &sheet["charts"][0]["chart"];
+                assert!(chart.is_object(), "{json}");
+                assert_eq!(
+                    chart["date1904"].as_bool().unwrap_or(false),
+                    expected,
+                    "workbook {workbook_pr:?}, chart {element:?}",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn charts_of_office_2007_hide_labels_above_the_maximum_by_default() {
+        let read = |bytes: &[u8]| {
+            let json = parse_sheet_native(bytes, 0, "Map").expect("chart sheet");
+            let sheet: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let chart = &sheet["charts"][0]["chart"];
+            assert!(chart.is_object(), "{json}");
+            chart["showDataLabelsOverMax"].as_bool()
+        };
+        let mut bytes = chartsheet_bytes_with("", "");
+        assert_eq!(read(&bytes), None);
+        let mut zip = zip::ZipWriter::new_append(Cursor::new(&mut bytes)).unwrap();
+        zip.start_file("docProps/app.xml", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(br#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><AppVersion>12.0000</AppVersion></Properties>"#)
+            .unwrap();
+        zip.finish().unwrap();
+        assert_eq!(read(&bytes), Some(false));
     }
 
     fn chartsheet_archive() -> XlsxZip {

@@ -1,6 +1,6 @@
 import type { FlowFragment } from './flow-fragment.js';
 import type { ParagraphLayout } from './types.js';
-import { paragraphGapFoldOf, paragraphGapPt } from './paragraph-spacing.js';
+import { authoredParagraphSpacing, paragraphGapFoldOf, paragraphGapPt } from './paragraph-spacing.js';
 import { paragraphFragmentAdvancePt } from './flow-fragment.js';
 import {
   resolveParagraphBorderEdges,
@@ -149,8 +149,7 @@ export function resolveRetainedCellBlockPlacement(
     );
     if (block.kind === 'paragraph' && element?.type === 'paragraph') {
       const paragraph: ParagraphLayoutSource = element;
-      const blockBeforePt = block.spacing?.beforePt ?? 0;
-      const blockAfterPt = block.spacing?.afterPt ?? 0;
+      const { beforePt: blockBeforePt, afterPt: blockAfterPt } = authoredParagraphSpacing(block.spacing);
       const gapPt = previousParagraph
         ? paragraphGapPt(
             previousParagraph,

@@ -50,7 +50,7 @@ import { indexPointOverrides, pieSliceColor, piePointStyleIndex, applyClassicSty
 import { chartFontFamily } from '../shared/fonts.js';
 import { drawLegendSwatch, createDataLabelLegendKeyResolver, LEGEND_SWATCH_TEXT_GAP, legendSwatchWidths, legendSwatchHeight, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import type { DataLabelLegendKey } from '../shared/legend.js';
-import { drawChartTitleForLayout } from '../shared/title.js';
+import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { customRichDataLabelOptions, drawBoundedDataLabelText } from '../shared/data-labels.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleLeaderLine } from '../shared/style-roles.js';
 import { dashPatternForPreset } from '../shared/geometry.js';
@@ -131,19 +131,24 @@ export function renderOfPieChart(
 
   const legendChart: ChartModel = { ...chart, chartType: 'pie' };
   const legend = measuredLegendReserve(ctx, legendChart, r.w, r.h, ptToPx);
+  const titleBand = officeTitleBand(ctx, chart, r.w, r.h, ptToPx);
   const frame = computeChartFrame(chart, r.x, r.y, r.w, r.h, ptToPx, {
-    titleTopPadFrac: 0.035,
-    titleBottomPadFrac: 0.035,
+    titleBand,
     legendReserve: legend,
     radialGapFrac: 0.02,
     honorPlotAreaManualLayout: true,
   });
   drawChartTitleForLayout(
     ctx, chart, r.x, r.y, r.w, r.h,
-    r.y + frame.title.topPad, frame.title.fontPx,
+    r.y + titleBand.topPad, titleBand.fontPx, titleBand.lines,
   );
   const { px0, py0, pw, ph } = frame.plotRect;
-  if (!(pw > 0) || !(ph > 0)) return;
+  if (!(pw > 0) || !(ph > 0)) {
+    drawLegendForLayout(
+      ctx, legendChart, legend, r.x, r.y, r.w, r.h, px0, py0, pw, ph, frame.title.bandH + 2, ptToPx,
+    );
+    return;
+  }
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
   const options = chart.ofPie;
   const sizeRatio = Math.max(0.05, Math.min(2, (options?.secondPieSizePercent ?? 75) / 100));
@@ -314,26 +319,26 @@ export function renderPieChart(
     ? chart
     : { ...chart, series: [{ ...s, categories: cats, categoriesNumeric: catsNumeric }] };
 
-  // Shared frame (radial form). Pie uses title pads 0.035 / 0.035; its legend
-  // labels categories (one row per slice) so it reserves a wider 0.28 side band
-  // (vs the default 0.22). The h*0.02 gap below the title/legend before centring
-  // is the shared radial gap. Params keep pixels unchanged.
+  // Shared frame (radial form). The h*0.02 gap below the title/legend before
+  // centring is the shared radial gap.
   const pieLeg = measuredLegendReserve(ctx, legendChart, w, h, ptToPx);
+  const titleBand = officeTitleBand(ctx, chart, w, h, ptToPx);
   const frame = computeChartFrame(chart, x, y, w, h, ptToPx, {
-    titleTopPadFrac: 0.035,
-    titleBottomPadFrac: 0.035,
+    titleBand,
     legendReserve: pieLeg,
     radialGapFrac: 0.02,
     honorPlotAreaManualLayout: true,
   });
-  const titleFontPx = frame.title.fontPx;
-  const titleH = frame.title.bandH;
-  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + frame.title.topPad, titleFontPx);
+  const titleH = titleBand.bandH;
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
 
   const { px0: plotLeft, py0: plotTop, pw, ph } = frame.plotRect;
   // A title band grown by authored lines can exhaust a small frame; paint no
   // plot into a non-positive rectangle, as the cartesian families do.
-  if (!(pw > 0) || !(ph > 0)) return;
+  if (!(pw > 0) || !(ph > 0)) {
+    drawLegendForLayout(ctx, legendChart, pieLeg, x, y, w, h, plotLeft, plotTop, pw, ph, titleH + 2, ptToPx);
+    return;
+  }
   paintPlotAreaFrame(
     ctx, chart, plotLeft, plotTop, pw, ph, ptToPx, shapeRotationDeg,
   );

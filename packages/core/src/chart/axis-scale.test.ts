@@ -207,6 +207,61 @@ describe('planLinearValueAxis (bounded automatic value-axis policy)', () => {
     expect(planLinearValueAxis({ dataMin: 0, dataMax: 45, axisLenPt: 300 }).majorUnit).toBe(5);
   });
 
+  // Axis length and automatic unit in PDFs of Word, Arial 10 pt unless noted.
+  it.each([
+    [3, 25.3, 11.17, 5], [3, 37.3, 11.17, 2], [3, 73.3, 11.17, 1], [3, 95.3, 11.17, 0.5],
+    [4, 37.3, 11.17, 5], [4, 55.3, 11.17, 2], [4, 95.3, 11.17, 1], [4, 125.3, 11.17, 0.5],
+    [73, 55.3, 11.17, 50], [73, 95.3, 11.17, 20], [73, 125.3, 11.17, 10],
+    [1000, 25.3, 11.17, 2000], [1000, 73.3, 11.17, 500], [1000, 95.3, 11.17, 200], [1000, 265.4, 11.17, 200],
+    [3, 46.6, 15.64, 2], [3, 172.6, 15.64, 0.5], [3, 68.7, 31.28, 5], [3, 140.7, 31.28, 1],
+  ])('gives the labels of 0 to %s on %s pt with a line of %s pt room: unit %s', (dataMax, axisLenPt, labelLinePt, unit) => {
+    expect(planLinearValueAxis({
+      dataMin: 0, dataMax, axisLenPt, labelLinePt, axisOrientation: 'vertical',
+    }).majorUnit).toBe(unit);
+  });
+
+  it('gives the labels between authored bounds and of percentages the same room', () => {
+    const unit = (axisLenPt: number, bounds: object) => planLinearValueAxis({
+      dataMin: 0, dataMax: 3, axisLenPt, labelLinePt: 11.17, axisOrientation: 'vertical', ...bounds,
+    }).majorUnit;
+    expect([37.3, 73.3, 109.3].map(length => unit(length, { explicitMin: 0, explicitMax: 4 }))).toEqual([2, 1, 0.5]);
+    expect([37.3, 73.3].map(length => unit(length, { explicitMax: 4 }))).toEqual([2, 1]);
+    expect([25.3, 37.3, 55.3, 73.3, 109.3, 181.3].map(length => (
+      automaticPercentMajorUnit(0, 100, 'vertical', length, 11.17)
+    ))).toEqual([100, 50, 50, 20, 20, 10]);
+  });
+
+  it.each([
+    // Word's labels between two authored bounds that are no multiple of the unit.
+    [0, 50, 49.3, [0, 20, 40]], [0, 50, 73.3, [0, 10, 20, 30, 40, 50]],
+    [10, 95, 61.3, [10, 60]], [10, 95, 73.3, [10, 30, 50, 70, 90]],
+    [0, 7, 49.3, [0, 5]], [0, 7, 61.3, [0, 2, 4, 6]], [0, 7, 91.3, [0, 1, 2, 3, 4, 5, 6, 7]],
+    [-5, 10, 86, [-5, 0, 5, 10]], [-5, 10, 122, [-5, -3, -1, 1, 3, 5, 7, 9]],
+  ])('counts a shorter last interval between %d and %d on %d pt', (explicitMin, explicitMax, axisLenPt, expected) => {
+    expect(planLinearValueAxis({
+      dataMin: explicitMin, dataMax: explicitMax, explicitMin, explicitMax,
+      axisLenPt, labelLinePt: 11.17, axisOrientation: 'vertical',
+    }).majorTicks).toEqual(expected);
+  });
+
+  it('stays bounded on axes that are too low for their labels', () => {
+    const plan = (dataMin: number, dataMax: number, axisLenPt: number, bounds: object = {}) => planLinearValueAxis({
+      dataMin, dataMax, axisLenPt, labelLinePt: 11.17, axisOrientation: 'vertical', ...bounds,
+    });
+    for (const axisLenPt of [30, 12, 1, 0, -5]) {
+      expect(plan(-5, 10, axisLenPt).majorTicks, `${axisLenPt} pt`).toEqual([-20, 0, 20]);
+      expect(plan(-10, 5, axisLenPt).majorTicks).toEqual([-20, 0, 20]);
+      expect(plan(-3, -1, axisLenPt).majorTicks).toEqual([-5, 0]);
+      expect(plan(95, 103, axisLenPt).majorTicks).toEqual([90, 100, 110]);
+      expect(plan(-5, 10, axisLenPt, { explicitMin: -5, explicitMax: 10 }).majorTicks).toEqual([-5, 5]);
+      expect(plan(1, 3, axisLenPt, { explicitMin: 0, explicitMax: 4 }).majorTicks).toEqual([0, 2, 4]);
+      expect(automaticPercentMajorUnit(-100, 100, 'vertical', axisLenPt, 11.17)).toBe(100);
+      expect(automaticPercentMajorUnit(0, 100, 'vertical', axisLenPt, 11.17)).toBe(100);
+    }
+    expect(plan(-1e300, 1e300, 1).max).toBeLessThanOrEqual(1e301);
+    expect(plan(-Number.MAX_VALUE, Number.MAX_VALUE, 1).majorTicks.length).toBeGreaterThan(0);
+  });
+
   it('keeps an authored major unit authoritative over the automatic ten-interval rule', () => {
     expect(planLinearValueAxis({
       dataMin: 18,
@@ -519,6 +574,27 @@ describe('logAxisScale (power-of-base bounds + gridline exponents)', () => {
     expect(s.min).toBe(1);
     expect(s.max).toBe(1000);
     expect(s.lines).toEqual([1, 10, 100, 1000]);
+  });
+  it.each([
+    [20, 3000, 10, 1, 10000], [120, 900, 10, 1, 1000], [0.3, 40, 10, 0.1, 100],
+    [0.002, 0.005, 10, 0.001, 1], [3, 50, 2, 1, 64], [1, 1, 10, 1, 10],
+  ])('always contains 1: %d to %d in base %d gives %d to %d', (dataMin, dataMax, base, min, max) => {
+    const scale = logAxisScale(dataMin, dataMax, base);
+    expect(scale.min).toBeCloseTo(min, 12);
+    expect(scale.max).toBeCloseTo(max, 9);
+  });
+  it('keeps an authored end away from 1 and plans the other end', () => {
+    expect(logAxisScale(20, 3000, 10, 10)).toMatchObject({ min: 10, max: 10000 });
+    expect(logAxisScale(20, 3000, 10, null, 5000)).toMatchObject({ min: 1, max: 5000 });
+  });
+  it.each([
+    [2, 9, 10, 10, 100], [20, 80, 10, 100, 1000], [2, 9, 2, 100, 128], [2, 9, 10, 15, 100],
+  ])('ends above an authored minimum over all the data: %d to %d in base %d from %d to %d', (dataMin, dataMax, base, min, max) => {
+    expect(logAxisScale(dataMin, dataMax, base, min)).toMatchObject({ min, max });
+  });
+  it('starts below an authored maximum under all the data', () => {
+    expect(logAxisScale(20, 80, 10, null, 1)).toMatchObject({ min: 0.1, max: 1 });
+    expect(logAxisScale(20, 80, 10, null, 0.5)).toMatchObject({ min: 0.1, max: 0.5 });
   });
   it('explicit min/max override the snapped bounds', () => {
     const s = logAxisScale(3, 700, 10, 1, 100);

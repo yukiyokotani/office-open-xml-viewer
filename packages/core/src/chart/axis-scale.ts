@@ -37,13 +37,49 @@ export function niceStep(range: number, targetSteps = 5): number {
 }
 
 /**
+ * The first step of the 1/2/5 ladder from `unit` on that leaves a line of tick
+ * label text for each interval of a vertical axis and 12 pt, or the last one
+ * that still takes away intervals.
+ *
+ * `fixed` bounds stay where they are, with a last interval that may be shorter
+ * and still counts; others move out to the unit.
+ *
+ * ECMA-376 leaves an omitted `<c:majorUnit>` (§21.2.2.103) to the application.
+ * Measured in PDFs of Word for Windows: 465 of 472 automatic axes, 13 to 398 pt
+ * long with labels of 8 to 28 pt in eight fonts, follow this rule, and so do
+ * percent-stacked axes and axes with authored bounds. Five of the other seven
+ * are low plots above a category axis title, where Word leaves one step more.
+ * PowerPoint and Excel choose the same units in the 35 charts compared. In three
+ * PowerPoint charts 134 pt high, with values on both sides of zero and category
+ * labels at `low` or `high`, the unit is one step finer.
+ */
+function unitWithLabelRoom(
+  unit: number, lo: number, hi: number, axisLenPt: number | undefined, labelLinePt: number, fixed = false,
+): number {
+  if (axisLenPt == null || !isFinite(axisLenPt)) return unit;
+  const intervalsOf = (step: number): number => (
+    fixed ? Math.ceil(spanQuotient(lo, hi, step) - 1e-9) : Math.ceil(hi / step) - Math.floor(lo / step)
+  );
+  let intervals = intervalsOf(unit);
+  while (intervals > 1 && intervals * labelLinePt + 12 > axisLenPt) {
+    // An axis across zero, or one around a round number, keeps two intervals.
+    const next = ceilingNiceStep(unit * 1.5);
+    const fewer = intervalsOf(next);
+    if (!(fewer < intervals) || (fixed && next > hi - lo)) break;
+    unit = next;
+    intervals = fewer;
+  }
+  return unit;
+}
+
+/**
  * Automatic percent-stacked major unit in percentage-point data space.
  * OOXML does not define the omitted unit.  The 48-case boundary corpus found
  * two stable density classes:
  *
  * - horizontal value axes: five positive intervals, or four signed intervals;
- * - vertical value axes: the same compact density below a 120pt plot axis,
- *   otherwise ten intervals.
+ * - vertical value axes: ten intervals, or as many as {@link unitWithLabelRoom}
+ *   allows. Without the height of the labels the compact density below 120pt.
  *
  * The result stays on the shared 1/2/5 ceiling ladder. Authored majorUnit is
  * resolved by the caller and always wins over this compatibility default.
@@ -53,10 +89,14 @@ export function automaticPercentMajorUnit(
   max: number,
   orientation: 'vertical' | 'horizontal',
   axisLenPt?: number,
+  labelLinePt?: number,
 ): number {
   const lo = Number.isFinite(min) ? min : 0;
   const hi = Number.isFinite(max) ? max : 100;
   const span = hi > lo ? hi - lo : 100;
+  if (labelLinePt && orientation === 'vertical' && hi > lo) {
+    return unitWithLabelRoom(ceilingNiceStep(span / 10), lo, hi, axisLenPt, labelLinePt);
+  }
   const signed = lo < 0 && hi > 0;
   const compact = orientation === 'horizontal'
     || axisLenPt == null
@@ -125,6 +165,8 @@ export interface LinearValueAxisOptions {
   axisLenPt?: number;
   /** Physical direction of the numeric axis. Omitted keeps the legacy policy. */
   axisOrientation?: 'vertical' | 'horizontal';
+  /** Height of one line of tick labels on a vertical axis with labels. */
+  labelLinePt?: number;
   majorUnit?: number | null;
   minorUnit?: number | null;
   /** Minor positions are needed by either minor ticks or minor gridlines. */
@@ -282,10 +324,19 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
     // the 1/2/5 ladder from roughly ten intervals.  Using the plot length here
     // made ordinary vertical charts collapse to only three or four labelled
     // intervals (for example 0..600 by 200 instead of 0..600 by 100).  Physical
-    // size remains relevant only for the separately observed explicit-bounds
-    // rule below; the fully automatic compact policy is intentionally one
+    // size matters for low charts, below, and for the separately observed
+    // explicit-bounds rule; the fully automatic compact policy is otherwise one
     // shared ten-interval rule across chart families.
     autoMajor = ceilingNiceStep(hi / 10 - lo / 10);
+    if (options.labelLinePt && positiveUnit(options.majorUnit) == null) {
+      const from = finiteBound(options.explicitMin) ?? lo;
+      const to = finiteBound(options.explicitMax) ?? hi;
+      if (to > from) {
+        autoMajor = unitWithLabelRoom(
+          ceilingNiceStep(spanQuotient(from, to, 10)), from, to, options.axisLenPt, options.labelLinePt,
+        );
+      }
+    }
     autoMin = Math.floor(lo / autoMajor) * autoMajor;
     autoMax = Math.ceil(hi / autoMajor) * autoMajor;
     // Large offsets can erase sub-ULP padding/rounding. Keep a finite range
@@ -313,7 +364,8 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
   // both bounds are present and majorUnit is omitted. A bounded corpus across
   // column, stacked-column, line, area, scatter-Y, and combo axes found that
   // axes choose from the authored span, not the interior data range. The
-  // vertical fit below matched all 231 measured vertical rows. Horizontal axes
+  // vertical fit below matched all 231 measured vertical rows; it remains for
+  // axes that do not give the height of their labels. Horizontal axes
   // form a second density class: a ceiling-ladder step at roughly one interval
   // per 38pt matched all 66 measured bar/scatter-X rows, including the 1600
   // boundary and the compact-chart controls. Keeping both observations here
@@ -332,6 +384,11 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
         : 8;
       automaticMajor = ceilingNiceStep(
         spanQuotient(explicitMin, explicitMax, axisTarget),
+      );
+    } else if (options.axisOrientation === 'vertical' && options.labelLinePt) {
+      automaticMajor = unitWithLabelRoom(
+        ceilingNiceStep(spanQuotient(explicitMin, explicitMax, 10)),
+        explicitMin, explicitMax, options.axisLenPt, options.labelLinePt, true,
       );
     } else if (options.axisOrientation === 'vertical') {
       const axisTarget = options.axisLenPt != null
@@ -438,8 +495,12 @@ export function axisFraction(
 
 /** Logarithmic value-axis bounds + gridline decades. Snaps `dataMin` down and
  *  `dataMax` up to whole powers of `base` (Excel's log-axis behavior) and lists
- *  every power-of-base gridline in `[min, max]`. Explicit `<c:scaling><c:min /
- *  max>` override the snapped bounds. A non-positive `dataMin` (log undefined at
+ *  every power-of-base gridline in `[min, max]`. An automatic range always
+ *  contains 1 (base^0), above and below the data alike: PowerPoint control
+ *  exports with line, column, area and scatter charts and with base 2 and 10.
+ *  Explicit `<c:scaling><c:min / max>` override the snapped bounds; the other
+ *  end then keeps the automatic rule, at least up to the next power beyond the
+ *  explicit one (control exports). A non-positive `dataMin` (log undefined at
  *  <= 0) floors to the base's lowest decade at or below the smallest positive
  *  datum, defaulting to `base^0 = 1` when there is none. */
 export function logAxisScale(
@@ -452,15 +513,17 @@ export function logAxisScale(
   // Floor the min to a decade; clamp a non-positive min up to the smallest
   // decade that is still <= the positive max.
   const rawMin = dataMin > 0 ? dataMin : posMax;
-  const minExp = Math.floor(logB(rawMin));
-  const maxExp = Math.ceil(logB(posMax));
+  let minExp = Math.min(0, Math.floor(logB(rawMin)));
+  let maxExp = Math.max(0, minExp + 1, Math.ceil(logB(posMax)));
+  if (explicitMin != null && explicitMin > 0) maxExp = Math.max(maxExp, Math.floor(logB(explicitMin) + 1e-9) + 1);
+  if (explicitMax != null && explicitMax > 0) minExp = Math.min(minExp, Math.ceil(logB(explicitMax) - 1e-9) - 1);
   const finitePow = (exponent: number): number => {
     const value = Math.pow(b, exponent);
     if (value === 0) return Number.MIN_VALUE;
     return isFinite(value) ? value : Number.MAX_VALUE;
   };
   const min = explicitMin != null ? explicitMin : finitePow(minExp);
-  const max = explicitMax != null ? explicitMax : finitePow(Math.max(maxExp, minExp + 1));
+  const max = explicitMax != null ? explicitMax : finitePow(maxExp);
   const lines: number[] = [];
   const startExp = Math.ceil(logB(min) - 1e-9);
   const endExp = Math.floor(logB(max) + 1e-9);

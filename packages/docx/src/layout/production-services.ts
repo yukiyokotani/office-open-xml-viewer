@@ -18,6 +18,7 @@ import type { ResolvedFontMetric } from '@silurus/ooxml-core';
 import type { FontSubstituteScript } from '@silurus/ooxml-core';
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
 import { scriptScopedSubstitutedFamilies } from '../font-substitution-scope.js';
+import { fontFaceWeightCovers } from '../served-face-lines.js';
 import { appFontResourceIdentity, sourceFontLineMetrics, sourceFontResourceIdentity } from '../source-font-metrics.js';
 import type { PreparedServedFaceLines } from '../served-face-lines.js';
 import type { LoadedEmbeddedFontRoute } from '../embedded-fonts.js';
@@ -138,17 +139,6 @@ function docxScriptScopedFamilies(
  * integer-rounded advances of a hinting backend stay below 0.1% of the em. */
 const AVERAGE_WIDTH_PROBE_PT = 1000;
 
-/** A CSS font-weight descriptor (`normal`, `bold`, a number or a range)
- * covers a WordprocessingML weight. */
-function fontFaceWeightCovers(descriptor: string, weight: number): boolean {
-  const normalized = descriptor.trim().toLowerCase();
-  if (normalized === 'normal') return weight === 400;
-  if (normalized === 'bold') return weight === 700;
-  const range = /^(\d+)(?:\s+(\d+))?$/u.exec(normalized);
-  if (!range) return false;
-  return Number(range[1]) <= weight && weight <= Number(range[2] ?? range[1]);
-}
-
 /** Normalized authored families whose document data (§17.8.3.20 `w:sig@csb0`
  * code pages, else §17.8.3.2 `w:charset`) classes the authored face as Far
  * East (core far-east-class.ts). Native routes look up the record of
@@ -254,7 +244,7 @@ export function createProductionTextLayoutService(
   // Served faces are sized from their own tables (source-font-metrics.ts),
   // exactly as an installed or embedded face with the same tables.
   const sourceMetrics = options.sourceFonts || options.servedFaceLines
-    ? sourceFontLineMetrics(options.sourceFonts, fontSet, options.servedFaceLines,
+    ? sourceFontLineMetrics(options.sourceFonts, options.servedFaceLines,
       source.fonts.libreOfficeLineBoxes === true) : {};
   const appFaceIdentities = new Set(Object.values(sourceMetrics)
     .flatMap((metric) => metric.sourceIdentity?.startsWith('app-face:') ? [metric.sourceIdentity] : []));

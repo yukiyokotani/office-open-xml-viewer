@@ -88,7 +88,7 @@ const RECT: ChartRect = { x: 0, y: 0, w: 640, h: 360 };
 
 describe('Office cartesian tick-label spacing', () => {
   for (const chartType of ['line', 'area', 'stackedArea'] as const) {
-    it(`${chartType} honors the category-axis stroke and the 12pt label clearances`, () => {
+    it(`${chartType} honors the category-axis stroke and the Office label clearances`, () => {
       const rec = recordingContext();
       renderChart(rec.ctx, model(chartType), RECT, 1);
 
@@ -99,12 +99,12 @@ describe('Office cartesian tick-label spacing', () => {
       const category = rec.labels.find(label => label.text === 'A');
       expect(category?.font).toContain('12px');
       expect(category?.font).toContain('Lato');
-      expect(category?.baseline).toBe('top');
-      expect((category?.y ?? 0) - (axis?.y1 ?? 0)).toBeCloseTo(10, 4);
+      // Half a line, the ascent of 0.8 em and 0.5 pt; beside the axis 3/4 of a line.
+      expect((category?.y ?? 0) - (axis?.y1 ?? 0)).toBeCloseTo(6 + 9.6 + 0.5, 4);
 
       const value = rec.labels.find(label => label.text === '0' && label.align === 'right');
       expect(value).toBeDefined();
-      expect((axis?.x1 ?? 0) - (value?.x ?? 0)).toBeCloseTo(12, 4);
+      expect((axis?.x1 ?? 0) - (value?.x ?? 0)).toBeCloseTo(9.5, 4);
     });
   }
 
@@ -122,13 +122,13 @@ describe('Office cartesian tick-label spacing', () => {
       segment.color === '#000000' && segment.y1 === segment.y2 && segment.x2 - segment.x1 > 300,
     );
     expect(axis).toBeDefined();
-    const category = rec.labels.find(label => label.text === '0' && label.baseline === 'top');
+    const category = rec.labels.find(label => label.text === '0' && label.align === 'center');
     expect(category?.font).toContain('12px');
     expect(category?.font).toContain('Lato');
-    expect((category?.y ?? 0) - (axis?.y1 ?? 0)).toBeCloseTo(10, 4);
+    expect((category?.y ?? 0) - (axis?.y1 ?? 0)).toBeCloseTo(6 + 9.6 + 0.5, 4);
 
     const value = rec.labels.find(label => label.text === '0' && label.align === 'right');
     expect(value?.font).toContain('12px');
-    expect((axis?.x1 ?? 0) - (value?.x ?? 0)).toBeCloseTo(12, 4);
+    expect((axis?.x1 ?? 0) - (value?.x ?? 0)).toBeCloseTo(9.5, 4);
   });
 });

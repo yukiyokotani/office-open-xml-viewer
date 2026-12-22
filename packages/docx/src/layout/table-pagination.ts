@@ -36,6 +36,7 @@ import {
   tableRowBoundaryFootprintsPt,
   type TablePrefixTracks,
 } from './table.js';
+import { tableCellBlockPlacement } from './table-cell-placement.js';
 import { footnoteIdsInRetainedSlice, refersToFootnote } from './note-reference-ownership.js';
 import {
   tableFragmentPastBandPt,
@@ -197,6 +198,8 @@ export interface PageDependentTableBlockRequest {
   readonly fieldPageIndex?: number;
   readonly acquired: ParagraphLayout | TableLayout;
   readonly verticalCellMode?: TableCellVerticalMode;
+  /** That cell is in a row of exact height. */
+  readonly verticalCellExactRow?: true;
   /** The cell's TableCellLayoutInput.anchorCellContentHeightPt. */
   readonly anchorCellContentHeightPt?: number | null;
   /** The cell's TableCellLayoutInput.splitRowFragment. */
@@ -442,6 +445,10 @@ export interface TableFragmentResult {
   /** The fragment holds, at any depth, a cell unit retained alone and
    * painted unclipped past its band (WORD_OVER_BAND_CELL_UNIT). */
   readonly cellUnitPastBand?: true;
+  /** The fragment ends with a footnoted row placed whole past the band below
+   * repeated header rows: its notes start on the next page, where the body
+   * goes on above them (WORD_REPEATED_HEADER_ROW_ADMISSION, round 3). */
+  readonly defersFootnote?: true;
   readonly nextCursor: TableFragmentCursor | null;
   readonly requiresFreshPage: boolean;
   readonly floatingTablePlacements?: readonly ResolvedFloatingTablePlacementLayout[];
@@ -540,6 +547,8 @@ interface SelectedRow {
    * fragment charges no more than its band, and the row continues on the
    * next page with the unit after it. */
   readonly cellUnitPastBand?: true;
+  /** {@link TableFragmentResult.defersFootnote}, with {@link wholePastBand}. */
+  readonly defersFootnote?: true;
   /** The row's own box (cell margins, spacing, rules) exceeds a band no fresh
    * page enlarges ({@link partialRow}). Every fragment of the row repeats
    * that box, so what {@link materializeFragment} clips of it takes no
@@ -969,6 +978,7 @@ function rowForOccurrence(
               ...repeatedHeaderFieldPage(ownership, context, row),
               acquired: block.layout,
               ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
+              ...(cell.verticalText && row.heightRule === 'exact' ? { verticalCellExactRow: true as const } : {}),
               ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
               ...(cell.splitRowFragment ? { splitRowFragment: true as const } : {}),
             }),
@@ -1545,6 +1555,7 @@ function rowPagePlacement(
               ...repeatedHeaderFieldPage(ownership, context, row),
               acquired: block.layout,
               ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
+              ...(cell.verticalText && row.heightRule === 'exact' ? { verticalCellExactRow: true as const } : {}),
               ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
               // The logical row is re-acquired for the fragment that lays it
               // out, so the overlay and its story take one placement.
@@ -1969,6 +1980,7 @@ function finalFrameRow(
             ...repeatedHeaderFieldPage(ownership, context, row),
             acquired: block.layout,
             ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
+              ...(cell.verticalText && row.heightRule === 'exact' ? { verticalCellExactRow: true as const } : {}),
               ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
               ...(cell.splitRowFragment ? { splitRowFragment: true as const } : {}),
             floatingTableExclusions: Object.freeze(exclusions),
@@ -2237,7 +2249,8 @@ function selectCell(
   if (cell.verticalText) {
     // ECMA-376 §17.4.72: rotated lines run along the row, so the block axis
     // is the cell width and cannot be sliced across a page break. The first
-    // fragment owns the whole rotated content.
+    // fragment owns the whole rotated content, acquired again at that
+    // fragment's length (WORD_ROTATED_CELL_BROKEN_ROW).
     const atStart = cursor.blockIndex === 0 && cursor.paragraphLineStart === 0;
     return {
       input: { ...cell, blocks: atStart ? cell.blocks : [] },
@@ -2778,6 +2791,23 @@ function partialRow(
     && authoredTrackExceedsBand && complete && cursor.rowFragmentIndex === 0
     && context.oversizedCellPolicy !== 'overflow-first-unit';
   if (overBandTrack && canGainPageSpace) return { selected: null, next: cursor, complete: false };
+  // WORD_OVER_BAND_AT_LEAST_ROW: such an atLeast row takes the band as its
+  // height and ends there, whole and unclipped.
+  if (overBandTrack && row.heightRule === 'atLeast' && context.overBandCellUnit === 'unclipped'
+    && availableHeightPt + EPSILON_PT >= context.availableHeightPt
+    && !recoversBlockedUnits && !boxOverBand
+    && !source.input.rows[cursor.rowIndex + 1]?.cells.some((cell) => cell.verticalMerge === 'continue')
+    && !rowRefersToFootnote(source, row)) {
+    return {
+      selected: {
+        ...selectedWholeRow(
+          { ...row, heightPt: contentBandPt + verticalInsetsPt, cells: selectedCells.map((cell) => cell.input) }, 'source'),
+        wholeSource: false,
+      },
+      next: Object.freeze({ rowIndex: cursor.rowIndex + 1, rowFragmentIndex: 0, cells: Object.freeze([]) }),
+      complete: true,
+    };
+  }
   // A fragment clipped at the band end must place each admitted unit where
   // admission charged it, or a line admitted inside the band would be
   // painted beyond the clip and lost with the cursor already past it. The
@@ -3183,6 +3213,8 @@ function firstCellAnchorPastPageBand(
   for (let rowIndex = 0; rowIndex < fragment.rows.length; rowIndex += 1) {
     const row = fragment.rows[rowIndex]!;
     for (const cell of row.cells) {
+      // The block positions of a turned cell run along its turned axis.
+      if (cell.verticalText) continue;
       for (const block of cell.blocks) {
         const paragraph = block.layout;
         if (paragraph.kind !== 'paragraph') continue;
@@ -3195,7 +3227,7 @@ function firstCellAnchorPastPageBand(
           // there, as it is painted (page-layers.ts).
           const bottomPt = (drawing.anchorLayer.cellTopVertical
             ? cell.contentBounds.yPt - (cell.blockShiftPt ?? 0) + drawing.flowBounds.yPt
-            : cell.contentBounds.yPt + block.offsetPt + drawing.flowBounds.yPt - paragraph.flowBounds.yPt)
+            : tableCellBlockPlacement(cell, block).yPt + drawing.flowBounds.yPt - paragraph.flowBounds.yPt)
             + drawing.flowBounds.heightPt;
           if (bottomPt > pageBottomPt + EPSILON_PT) return rowIndex;
         }
@@ -4270,7 +4302,7 @@ function takeTableFragmentPass(
     const footnoted = belowHeader && rowRefersToFootnote(source, row);
     if (belowHeader && (footnoted ? overPageLine(source, row, context) : availablePt <= EPSILON_PT)) {
       selected.push({ ...selectedWholeRow(row, 'source', 0, false, preparedRow.resolved),
-        wholeSource: false, wholePastBand: true });
+        wholeSource: false, wholePastBand: true, ...(footnoted ? { defersFootnote: true as const } : {}) });
       floatRegistry = preparedRow.registry;
       floatParagraphId = preparedRow.nextParagraphId;
       nextCursor = rowIndex + 1 < source.input.rows.length
@@ -4612,6 +4644,7 @@ function takeTableFragmentPass(
     ...(selected.some((row) => row.wholePastBand === true) ? { wholePastBand: true as const } : {}),
     ...(selected.some((row) => row.exactPastBand === true) ? { exactRowPastBand: true as const } : {}),
     ...(selected.some((row) => row.cellUnitPastBand === true) ? { cellUnitPastBand: true as const } : {}),
+    ...(selected.some((row) => row.defersFootnote === true) ? { defersFootnote: true as const } : {}),
     nextCursor,
     requiresFreshPage: false,
     floatingTablePlacements: fragment.resolvedFloatingTables,

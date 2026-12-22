@@ -129,7 +129,6 @@ describe('authored breaks in category-axis labels', () => {
       expectNoJoinedText(broken);
       const first = label(broken, 'FY2024');
       const second = label(broken, '1Q');
-      expect(first.baseline).toBe('top');
       expect(second.x).toBe(first.x);
       expect(second.y - first.y).toBeCloseTo(LINE, 6);
       expect(label(plain, 'FY2024').y - first.y).toBeCloseTo(LINE, 6);
@@ -176,7 +175,7 @@ describe('authored breaks in category-axis labels', () => {
     const first = label(broken, 'FY2024');
     const second = label(broken, '1Q');
     expect(first.baseline).toBe('middle');
-    expect(first.align).toBe('right');
+    expect(first.align).toBe('center');
     expect(second.y - first.y).toBeCloseTo(LINE, 6);
     expect((first.y + second.y) / 2).toBeCloseTo(label(plain, 'FY2024').y, 6);
   });
@@ -403,7 +402,7 @@ describe('authored-break reservations stay on the painted side and inside the ch
     const xLines = rec.labels.filter(entry => ['a', 'b', 'c'].includes(entry.text));
     expect(xLines.length).toBeGreaterThan(0);
     for (const line of xLines) {
-      expect(line.baseline).toBe('bottom');
+      expect(line.y).toBeLessThan(RECT.h / 2);
       expect(line.y - 10).toBeGreaterThanOrEqual(RECT.y);
     }
   });

@@ -66,6 +66,7 @@ import {
   layoutVariantStoreOf,
   textAdvanceLookupOf,
 } from './layout/runtime-state.js';
+import { reloadParagraphSessionOf } from './layout/reload-paragraph-cache.js';
 import { documentOutlineForView } from './outline.js';
 import {
   type LayoutSourceStore,
@@ -953,6 +954,7 @@ export class DocxDocument {
           ...serviceOptions,
           vertAliases: doc._vertFeatureAliases ?? undefined,
           servedFaceLines,
+          reuseParagraphsAcrossLoads: true,
           nativeRouteMetrics: nativeRoutes && nativeRoutes.faces.length > 0
             ? admitDocxNativeRouteLines(nativeRoutes.lines, activeFontSet())
             : undefined,
@@ -1803,7 +1805,9 @@ export class DocxDocument {
     this._meta = null;
     docxPartFailureLog(this).close();
     this._review = EMPTY_REVIEW_SNAPSHOT;
-    documentLayoutRuntimeOf(this).services = null;
+    const layoutRuntime = documentLayoutRuntimeOf(this);
+    reloadParagraphSessionOf(layoutRuntime.services?.text)?.release();
+    layoutRuntime.services = null;
     this._bookmarkPages = null;
     this._commentAnchorRanges = null;
     this._revisionAnchorRanges = null;

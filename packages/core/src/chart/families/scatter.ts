@@ -2,15 +2,7 @@ import { chartFormatSections } from '../chart-number-format';
 // Classic scatter chart family.
 import type { ChartDisplayUnits, ChartModel, ChartRect, ChartSeries } from '../../types/chart';
 
-import {
-  computeChartFrame,
-  catAxisLabelBandH,
-  chartLegendBands,
-  chartAxisTitleBands,
-  chartTextFontSizePx,
-  categoryTickLabelGapPx,
-  valueTickLabelGapPx,
-} from '../layout.js';
+import { axisTitleFontPx, computeChartFrame, chartLegendBands, chartTextFontSizePx } from '../layout.js';
 import { planNumericValueAxis, finiteDataExtent } from '../axis-scale.js';
 import type { NumericValueAxisPlan } from '../axis-scale.js';
 import { axisLineWidthPx, resolveAxisLine } from '../axis-style.js';
@@ -20,17 +12,20 @@ import { indexChartPlotGroups } from '../plot-groups.js';
 import { paintPlotAreaFrame } from '../plot-area-frame.js';
 
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
-import { drawAxisTitles, fitValueLabelWidths } from '../shared/axis.js';
+import {
+  axisLabelBox, drawAxisTitles, drawCategoryTickLabel, frameBetweenLabels, plotSideSpacePx, plotVerticalPads,
+  primaryAxisTitleExtents, tickLabelBandPx, tickLabelGapPx, tickLabelReachPx, tickLabelWidthsPx,
+} from '../shared/axis.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, axisTickOutwardExtentPx, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catMinorGridStroke, valAxisReversed, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, axisLabelPx } from '../shared/axis.js';
-import { forEachErrorBarEndpoint, drawSecondaryValueAxis } from '../shared/secondary-axis.js';
+import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catMinorGridStroke, valAxisReversed, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, axisLabelPx } from '../shared/axis.js';
+import { forEachErrorBarEndpoint, drawSecondaryValueAxis, secondaryAxisSpace, secondaryLabelLinePt } from '../shared/secondary-axis.js';
 import type { SecondaryAxisScale } from '../shared/secondary-axis.js';
-import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
+import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { scatterXValue } from '../shared/scatter-geometry.js';
 import type { BubbleGroupSettings } from '../shared/scatter-geometry.js';
 import { drawScatterSeriesLayer, scatterSmoothCurveExtent } from '../shared/scatter-paint.js';
-import { axisCrossingValue } from '../shared/line-decorations.js';
-import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
+import { axisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
+import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText } from '../chart-text-lines.js';
 
 export function renderScatterChart(
   ctx: CanvasRenderingContext2D,
@@ -149,13 +144,10 @@ export function renderScatterChart(
     x: pairedExtents(secondaryXEntries, secondaryX?.logBase, secondaryY?.logBase).x,
     y: pairedExtents(secondaryYEntries, secondaryX?.logBase, secondaryY?.logBase).y,
   };
-  // Shared frame bands. Title + bottom axis-label bands follow PowerPoint's
-  // chart auto-layout (font-proportional, pinned to the demo slide-5 line-chart
-  // PDF); see cartesianTitleBand / catAxisLabelBandH in layout.ts. Scatter's X
+  // Shared frame bands, see officeTitleBand and OFFICE_AXIS_PT. Scatter's X
   // axis is a numeric value axis, so the bottom band holds its single line of
-  // X-value labels (sized like any value-axis label). Default 0.22 side-legend
-  // reserve unchanged.
-  const titleBand = measuredCartesianTitleBand(ctx, chart, w, h, ptToPx);
+  // X-value labels (sized like any value-axis label).
+  const titleBand = officeTitleBand(ctx, chart, w, h, ptToPx);
   const titleFontPx = titleBand.fontPx;
   const titleTopPad = titleBand.topPad;
   const xAxLabelFontPx = axisLabelPx(chart.catAxisFontSizeHpt, h, ptToPx);
@@ -164,28 +156,42 @@ export function renderScatterChart(
   const { legRightW, legLeftW, legTopH, legBottomH } = chartLegendBands(
     leg, chart.legendOverlay === true,
   );
-  const axBands = chartAxisTitleBands(chart, w, h, ptToPx);
-  const catTitlePx = axBands.catFontPx;
-  const valTitlePx = axBands.valFontPx;
-  const catTitleH = axBands.catBandH;
-  const valTitleW = axBands.valBandW;
+  const xLabelBox = axisLabelBox(ctx, chart, 'cat');
+  const yLabelBox = axisLabelBox(ctx, chart, 'val');
+  const axisTitles = primaryAxisTitleExtents(ctx, chart, w, h, ptToPx);
 
   // Title placement — manual layout overrides the auto position.
-  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx);
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx, titleBand.lines);
+
+  const yLabelLineH = !chart.valAxisHidden && chart.valAxisTickLabelPos !== 'none' && yLabelBox
+    ? yLabelBox.height * yAxLabelFontPx : 0;
+  const xLabelBandH = !chart.catAxisHidden && chart.catAxisTickLabelPos !== 'none' && xLabelBox
+    ? tickLabelBandPx(
+      tickLabelGapPx(xLabelBox, xAxLabelFontPx, 'below', ptToPx, 0), xLabelBox.height * xAxLabelFontPx, ptToPx,
+    ) : 0;
+  const topH = titleBand.bandH + legTopH;
+  // For the scales whose labels are measured below.
+  const estimatedPads = plotVerticalPads(
+    h, ptToPx, { bottom: { band: xLabelBandH, title: axisTitles.cat }, top: {}, lineH: yLabelLineH }, topH, legBottomH,
+  );
+  const phEst = h - estimatedPads.t - estimatedPads.b;
 
   // Plot area placement: honor `<c:plotArea><c:manualLayout>` when present.
   // ECMA-376: layoutTarget="inner" (default) describes the inner plot rect
   // (no axes / labels); "outer" includes axes. For scatter we treat both
   // identically (the inner padding stays the same). The pad is pure arithmetic
   // and is ignored by computeChartFrame when the manual layout applies.
+  const secondaryYFontPx = chartTextFontSizePx(secondaryY?.fontSizeHpt, ptToPx) ?? yAxLabelFontPx;
+  const secondaryYLinePt = secondaryLabelLinePt(ctx, chart, secondaryY, secondaryYFontPx, ptToPx);
   const provisionalSecondaryY = secondaryY
     ? planNumericValueAxis({
         dataMin: secondaryExtent.y.min,
         dataMax: secondaryExtent.y.max,
         explicitMin: secondaryY.min,
         explicitMax: secondaryY.max,
-        axisLenPt: Math.max(1, h * 0.7 / ptToPx),
+        axisLenPt: Math.max(1, phEst / ptToPx),
         axisOrientation: 'vertical',
+        labelLinePt: secondaryYLinePt,
         majorUnit: secondaryY.majorUnit,
         minorUnit: secondaryY.minorUnit,
         needMinor: secondaryY.minorGridlines === true
@@ -194,38 +200,24 @@ export function renderScatterChart(
         reversed: secondaryY.orientation === 'maxMin',
       })
     : null;
-  let secondaryYLabelWidth = 0;
-  let secondaryYLabelTextW = 0;
-  // Set only by the overflow fallback below; labels are then elided to it.
-  let secondaryYLabelMaxW: number | undefined;
-  if (secondaryY && provisionalSecondaryY && !secondaryY.hidden && secondaryY.tickLabelPos !== 'none') {
-    const previousFont = ctx.font;
-    ctx.font = chartFontCss(
-      chartTextFontSizePx(secondaryY.fontSizeHpt, ptToPx) ?? yAxLabelFontPx,
-      chartFontFamily(chart, secondaryY.fontFace, 'minor'),
-      secondaryY.fontBold ?? false,
-      secondaryY.fontItalic ?? false,
-    );
-    for (const value of provisionalSecondaryY.majorTicks) {
-      secondaryYLabelWidth = Math.max(
-        secondaryYLabelWidth,
-        measureAuthoredTextWidth(ctx, formatAxisTickWithUnits(value, secondaryY.formatCode, chart.date1904, secondaryY.displayUnits, chartFormatSections(secondaryY), chart.regionalFormat)),
-      );
-    }
-    secondaryYLabelTextW = secondaryYLabelWidth;
-    secondaryYLabelWidth += valueTickLabelGapPx(yAxLabelFontPx) + 4;
-    ctx.font = previousFont;
-  }
-  const secondaryXLabelHeight = secondaryX && !secondaryX.hidden && secondaryX.tickLabelPos !== 'none'
-    ? (chartTextFontSizePx(secondaryX.fontSizeHpt, ptToPx) ?? xAxLabelFontPx)
-      + categoryTickLabelGapPx(xAxLabelFontPx) + 2
-    : 0;
+  const secondaryYSpace = secondaryAxisSpace(
+    ctx, chart, secondaryY, secondaryY && provisionalSecondaryY && !secondaryY.hidden && secondaryY.tickLabelPos !== 'none'
+      ? provisionalSecondaryY.majorTicks.map(value => formatAxisTickWithUnits(
+        value, secondaryY.formatCode, chart.date1904, secondaryY.displayUnits, chartFormatSections(secondaryY),
+        chart.regionalFormat,
+      )) : [],
+    secondaryYFontPx, w, ptToPx,
+  );
+  const secondaryXFontPx = chartTextFontSizePx(secondaryX?.fontSizeHpt, ptToPx) ?? xAxLabelFontPx;
+  const secondaryXBox = secondaryX ? axisLabelBox(ctx, chart, secondaryX) : undefined;
+  const secondaryXGapPx = tickLabelGapPx(secondaryXBox, secondaryXFontPx, 'below', ptToPx, 0);
+  const secondaryXLabelBandH = secondaryX && secondaryXBox && !secondaryX.hidden && secondaryX.tickLabelPos !== 'none'
+    ? tickLabelBandPx(secondaryXGapPx, secondaryXBox.height * secondaryXFontPx, ptToPx) : 0;
   // Value tick labels with authored breaks (a number format containing a line
   // feed) stack lines: Y labels are centred on their ticks (the top label
   // rises half its extra lines), bottom X labels hang downward and top
-  // secondary X labels grow upward. Counted on provisional scales (the same
-  // 70 % axis-length estimate as the secondary Y gutter); exactly 0 without
-  // breaks.
+  // secondary X labels grow upward. Counted on provisional scales (a horizontal
+  // axis is about 70 % of the chart long); exactly 0 without breaks.
   const provisionalPlan = (
     extent: { min: number; max: number },
     explicitMin: number | null | undefined,
@@ -240,8 +232,9 @@ export function renderScatterChart(
     dataMax: explicitMax ?? extent.max,
     explicitMin,
     explicitMax,
-    axisLenPt: Math.max(1, axisLenPx * 0.7 / ptToPx),
+    axisLenPt: Math.max(1, axisLenPx / ptToPx),
     axisOrientation,
+    labelLinePt: axisOrientation === 'vertical' ? yLabelLineH / ptToPx : undefined,
     majorUnit,
     minorUnit: null,
     needMinor: false,
@@ -249,97 +242,110 @@ export function renderScatterChart(
     reversed,
   });
   const primaryYProvisional = provisionalPlan(
-    primaryExtent.y, chart.valMin, chart.valMax, h, 'vertical',
+    primaryExtent.y, chart.valMin, chart.valMax, phEst, 'vertical',
     chart.valAxisMajorUnit, chart.valAxisLogBase, valAxisReversed(chart),
   );
   const primaryXProvisional = provisionalPlan(
     primaryExtent.x,
     chart.catAxisMin ?? (textBubbleOrdinalMax == null ? null : 0),
     chart.catAxisMax ?? textBubbleOrdinalMax,
-    w, 'horizontal', chart.catAxisMajorUnit, chart.catAxisLogBase, catAxisReversed(chart),
+    w * 0.7, 'horizontal', chart.catAxisMajorUnit, chart.catAxisLogBase, catAxisReversed(chart),
   );
-  // `nextTo` labels of an axis at the far edge (top, or right for the Y axis)
-  // sit outside the plot when `crosses="max"` or a reversed opposite axis puts it
-  // there; their band moves with them. An axis that lands there because zero is
-  // the end of an all-negative range keeps its labels on the plot side. Excel
-  // does both on category axes (control for `max`: #2368). An authored
-  // `crossesAt` on a forward axis is not settled and keeps the plot side. A
-  // visible secondary axis already owns that edge, so labels then stay as well.
-  const crossesFarEdge = (
-    plan: NumericValueAxisPlan,
+  // The label band moves with labels at the far edge (top, or right for the Y
+  // axis). A visible secondary axis already owns that edge, so an axis there
+  // keeps its ticks and nextTo labels on the plot side.
+  const farSides = (
+    hidden: boolean,
+    secondary: ChartModel['secondaryValAxis'],
+    crossed: NumericValueAxisPlan,
     crossesAt: number | null | undefined,
     crosses: string | null | undefined,
-  ): boolean =>
-    plan.fraction(axisCrossingValue(crossesAt, crosses, plan.min, plan.max)) > 1 - 1e-9
-    && (plan.fraction(plan.min) > 0.5 || (crosses === 'max' && crossesAt == null));
-  const xLabelsAbove = !chart.catAxisHidden && (!secondaryX || secondaryX.hidden === true)
-    && (chart.catAxisTickLabelPos ?? 'nextTo') === 'nextTo'
-    && crossesFarEdge(primaryYProvisional, chart.catAxisCrossesAt, chart.catAxisCrosses);
-  const yLabelsRight = !chart.valAxisHidden && (!secondaryY || secondaryY.hidden === true)
-    && (chart.valAxisTickLabelPos ?? 'nextTo') === 'nextTo'
-    && crossesFarEdge(primaryXProvisional, chart.valAxisCrossesAt, chart.valAxisCrosses);
-  const primaryYLabelExtraH = chart.valAxisHidden || chart.valAxisTickLabelPos === 'none'
-    ? 0
-    : authoredExtraLinesHeight(
-      primaryYProvisional.majorTicks.map(value => formatPrimaryValueAxisTick(chart, value, false)),
-      axisLabelLineHeightPx(yAxLabelFontPx),
-    );
-  const secondaryYLabelExtraH = secondaryY && provisionalSecondaryY && !secondaryY.hidden
-    && secondaryY.tickLabelPos !== 'none'
-    ? authoredExtraLinesHeight(
-      provisionalSecondaryY.majorTicks.map(value =>
-        formatAxisTickWithUnits(value, secondaryY.formatCode, chart.date1904, secondaryY.displayUnits, chartFormatSections(secondaryY), chart.regionalFormat)),
-      axisLabelLineHeightPx(chartTextFontSizePx(secondaryY.fontSizeHpt, ptToPx) ?? yAxLabelFontPx),
-    )
-    : 0;
-  const primaryXLabelExtraH = chart.catAxisHidden || chart.catAxisTickLabelPos === 'none'
-    ? 0
-    : authoredExtraLinesHeight(
-      primaryXProvisional.majorTicks.map(value => formatAxisTickWithUnits(value, chart.catAxisFormatCode, chart.date1904, chart.catAxisDisplayUnits, chartFormatSections(chart, 'catAxisFormat'), chart.regionalFormat)),
-      axisLabelLineHeightPx(xAxLabelFontPx),
-    );
+    labelPos: string | null | undefined,
+  ) => {
+    if (hidden) return { axis: false, labels: false };
+    const far = farAxisSides(crossed, crossed.fraction, crossesAt, crosses, labelPos);
+    if (!secondary || secondary.hidden === true) return far;
+    return { axis: false, labels: far.labels && (labelPos ?? 'nextTo') !== 'nextTo' };
+  };
+  const { axis: xAxisFar, labels: xLabelsAbove } = farSides(
+    chart.catAxisHidden, secondaryX, primaryYProvisional,
+    chart.catAxisCrossesAt, chart.catAxisCrosses, chart.catAxisTickLabelPos,
+  );
+  const { axis: yAxisFar, labels: yLabelsRight } = farSides(
+    chart.valAxisHidden, secondaryY, primaryXProvisional,
+    chart.valAxisCrossesAt, chart.valAxisCrosses, chart.valAxisTickLabelPos,
+  );
+  const yLabels = yLabelLineH > 0
+    ? primaryYProvisional.majorTicks.map(value => formatPrimaryValueAxisTick(chart, value, false)) : [];
+  const xLabels = xLabelBandH > 0
+    ? primaryXProvisional.majorTicks.map(value => formatAxisTickWithUnits(value, chart.catAxisFormatCode, chart.date1904, chart.catAxisDisplayUnits, chartFormatSections(chart, 'catAxisFormat'), chart.regionalFormat))
+    : [];
+  const primaryYLabelExtraH = authoredExtraLinesHeight(yLabels, axisLabelLineHeightPx(yAxLabelFontPx));
+  const primaryXLabelExtraH = authoredExtraLinesHeight(xLabels, axisLabelLineHeightPx(xAxLabelFontPx));
   const secondaryXLabelExtraH = secondaryX && !secondaryX.hidden && secondaryX.tickLabelPos !== 'none'
     ? authoredExtraLinesHeight(
       provisionalPlan(
-        secondaryExtent.x, secondaryX.min, secondaryX.max, w, 'horizontal',
+        secondaryExtent.x, secondaryX.min, secondaryX.max, w * 0.7, 'horizontal',
         secondaryX.majorUnit, secondaryX.logBase, secondaryX.orientation === 'maxMin',
       ).majorTicks.map(value => formatAxisTickWithUnits(value, secondaryX.formatCode, chart.date1904, secondaryX.displayUnits, chartFormatSections(secondaryX), chart.regionalFormat)),
-      axisLabelLineHeightPx(chartTextFontSizePx(secondaryX.fontSizeHpt, ptToPx) ?? xAxLabelFontPx),
+      axisLabelLineHeightPx(secondaryXFontPx),
     )
     : 0;
-  // Primary X labels drawn at the high (top) plot edge grow upward, so their
+  // Primary X labels drawn above the top plot edge grow upward, so their
   // extra lines belong to the top band rather than the bottom one.
-  const primaryXLabelsHigh = chart.catAxisTickLabelPos === 'high' || xLabelsAbove;
   const valueLabelTopExtraH = Math.max(
-    Math.max(primaryYLabelExtraH, secondaryYLabelExtraH) / 2,
+    Math.max(primaryYLabelExtraH, secondaryYSpace.extraLinesH) / 2,
     secondaryXLabelExtraH,
-  ) + (primaryXLabelsHigh ? primaryXLabelExtraH : 0);
-  const primaryXLabelBottomExtraH = primaryXLabelsHigh ? 0 : primaryXLabelExtraH;
-  // Fixed gutter fractions: library policy, see ChartPad in layout.ts.
-  const pad = {
-    t: titleBand.bandH + legTopH + yAxLabelFontPx / 2 + 2 + secondaryXLabelHeight + valueLabelTopExtraH
-      + (xLabelsAbove ? catAxisLabelBandH(xAxLabelFontPx) : 0),
-    r: legRightW + (yLabelsRight ? w * 0.12 : w * 0.05) + secondaryYLabelWidth,
-    b: (chart.catAxisHidden || xLabelsAbove ? h * 0.04 : catAxisLabelBandH(xAxLabelFontPx) + primaryXLabelBottomExtraH) + catTitleH + legBottomH,
-    l: (chart.valAxisHidden || yLabelsRight ? w * 0.04 : w * 0.12) + valTitleW + legLeftW,
-  };
-  const frameParams = { titleBand, legendReserve: leg, pad, honorPlotAreaManualLayout: true };
-  let scatterFrame = computeChartFrame(chart, x, y, w, h, ptToPx, frameParams);
-  // Overflow fallback (see `fitValueLabelWidths`): only when the measured
-  // secondary tick labels leave no plot. The band enters the right pad
-  // linearly, so without label text the plot would be
-  // `pw + secondaryYLabelTextW` wide.
-  if (scatterFrame.plotRect.pw <= 0 && secondaryYLabelTextW > 0) {
-    const [fittedW] = fitValueLabelWidths(
-      [secondaryYLabelTextW], scatterFrame.plotRect.pw + secondaryYLabelTextW,
-    );
-    secondaryYLabelMaxW = fittedW;
-    secondaryYLabelWidth -= secondaryYLabelTextW - fittedW;
-    pad.r -= secondaryYLabelTextW - fittedW;
-    scatterFrame = computeChartFrame(chart, x, y, w, h, ptToPx, frameParams);
-  }
+  ) + (xLabelsAbove ? primaryXLabelExtraH : 0);
+  const primaryXLabelBottomExtraH = xLabelsAbove ? 0 : primaryXLabelExtraH;
+  // Labels next to an axis inside the plot need less room outside it.
+  const inside = (
+    crossed: NumericValueAxisPlan, crossesAt: number | null | undefined, crosses: string | null | undefined,
+    labelPos: string | null | undefined, logBase: number | null | undefined,
+  ): number => (labelPos ?? 'nextTo') === 'nextTo'
+    ? crossed.fraction(axisCrossingValue(crossesAt, crosses, crossed.min, crossed.max, logBase)) : 0;
+  const vertical = plotVerticalPads(h, ptToPx, {
+    bottom: {
+      band: xLabelsAbove ? 0 : xLabelBandH, title: axisTitles.cat,
+      inside: inside(primaryYProvisional, chart.catAxisCrossesAt, chart.catAxisCrosses, chart.catAxisTickLabelPos, chart.valAxisLogBase),
+    },
+    top: { band: secondaryXLabelBandH + (xLabelsAbove ? xLabelBandH : 0) },
+    lineH: yLabelLineH,
+  }, topH, primaryXLabelBottomExtraH + legBottomH);
+  const reach = xLabelBandH > 0 ? tickLabelReachPx(
+    ctx, chart, 'cat', xAxLabelFontPx, [0, xLabels.length - 1].flatMap(index => xLabels[index] == null
+      ? [] : [[primaryXProvisional.fraction(primaryXProvisional.majorTicks[index]), xLabels[index]] as const]), w,
+  ) : undefined;
+  const yLabelGapPx = tickLabelGapPx(yLabelBox, yAxLabelFontPx, 'beside', ptToPx, 0);
+  const {
+    frame: scatterFrame, valLabelMaxW: yLabelMaxW, secLabelW: secondaryYLabelW, secLabelMaxW: secondaryYLabelMaxW,
+  } = frameBetweenLabels(
+    [Math.max(0, ...tickLabelWidthsPx(ctx, chart, 'val', yAxLabelFontPx, yLabels)), secondaryYSpace.textW],
+    chart.plotAreaManualLayout != null,
+    (yLabelW, secondaryW) => {
+      const band = yLabels.length > 0 ? tickLabelBandPx(yLabelGapPx, yLabelW, ptToPx) : 0;
+      const secondaryBand = secondaryYSpace.gapW > 0 ? secondaryW + secondaryYSpace.gapW : 0;
+      const [left, right] = plotSideSpacePx(w, ptToPx, [
+        {
+          band: yLabelsRight ? 0 : band, title: axisTitles.val,
+          inside: inside(primaryXProvisional, chart.valAxisCrossesAt, chart.valAxisCrosses, chart.valAxisTickLabelPos, chart.catAxisLogBase),
+        },
+        { band: secondaryBand + (yLabelsRight ? band : 0), title: secondaryYSpace.title },
+      ], { reach });
+      return computeChartFrame(chart, x, y, w, h, ptToPx, {
+        titleBand, legendReserve: leg, honorPlotAreaManualLayout: true,
+        pad: {
+          t: vertical.t + valueLabelTopExtraH, b: vertical.b,
+          l: legLeftW + left.labels + left.title, r: legRightW + right.labels + right.title,
+        },
+      });
+    },
+  );
   const { px0, py0, pw, ph } = scatterFrame.plotRect;
-  if (pw <= 0 || ph <= 0) return;
+  if (pw <= 0 || ph <= 0) {
+    drawLegendForLayout(ctx, chart, leg, x, y, w, h, px0, py0, pw, ph, titleBand.bandH + 2, ptToPx);
+    return;
+  }
 
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
 
@@ -360,6 +366,7 @@ export function renderScatterChart(
     explicitMax: chart.valMax,
     axisLenPt: ph / ptToPx,
     axisOrientation: 'vertical',
+    labelLinePt: yLabelLineH / ptToPx,
     majorUnit: chart.valAxisMajorUnit,
     minorUnit: chart.valAxisMinorUnit,
     needMinor: yNeedsMinor,
@@ -412,6 +419,7 @@ export function renderScatterChart(
         explicitMax: secondaryY.max,
         axisLenPt: ph / ptToPx,
         axisOrientation: 'vertical',
+        labelLinePt: secondaryYLinePt,
         majorUnit: secondaryY.majorUnit,
         minorUnit: secondaryY.minorUnit,
         needMinor: secondaryY.minorGridlines === true
@@ -433,10 +441,10 @@ export function renderScatterChart(
 
   // Each scatter axis is a numeric value axis. Its crossing coordinate is a
   // VALUE of the opposite axis (§21.2.2.33 / §21.2.2.34), mapped through that
-  // axis's scale and orientation: autoZero is zero, or the end of the range
-  // nearest to zero; min/max follow a reversed axis to the other edge.
-  const xAxisY = toY(axisCrossingValue(chart.catAxisCrossesAt, chart.catAxisCrosses, yMin, yMax));
-  const yAxisX = toX(axisCrossingValue(chart.valAxisCrossesAt, chart.valAxisCrosses, xMin, xMax));
+  // axis's scale and orientation; min/max follow a reversed axis to the other
+  // edge.
+  const xAxisY = toY(axisCrossingValue(chart.catAxisCrossesAt, chart.catAxisCrosses, yMin, yMax, chart.valAxisLogBase));
+  const yAxisX = toX(axisCrossingValue(chart.valAxisCrossesAt, chart.valAxisCrosses, xMin, xMax, chart.catAxisLogBase));
 
   // Y-axis gridlines + labels + major tick marks. Scatter has no baseline
   // special-case, so it strokes every gridline in the resolved color/width.
@@ -445,9 +453,8 @@ export function renderScatterChart(
     const yTickFontPx = chart.valAxisFontSizeHpt != null
       ? axisLabelPx(chart.valAxisFontSizeHpt, h, ptToPx)
       : Math.max(8, Math.min(11, ph / 20));
-    const yTickGap = chart.valAxisFontSizeHpt != null
-      ? valueTickLabelGapPx(yTickFontPx)
-      : 4;
+    const yLabelAscentPx = yLabelBox && yLabelBox.ascent * yAxLabelFontPx;
+    const yTickGap = tickLabelGapPx(yLabelBox, yTickFontPx, 'beside', ptToPx, 0);
     ctx.font = chartFontCss(
       yTickFontPx,
       chartFontFamily(chart, chart.valAxisFontFace, 'minor'),
@@ -456,9 +463,6 @@ export function renderScatterChart(
     );
     const yAxisLineColor = chart.valAxisLineColor ? `#${chart.valAxisLineColor}` : undefined;
     const yAxisLineWidth = axisLineWidthPx(chart.valAxisLineWidthEmu, ptToPx);
-    const yMajorTickOutset = chart.valAxisLineHidden
-      ? 0
-      : axisTickOutwardExtentPx(chart.valAxisMajorTickMark, 'major', yAxisLineWidth, ptToPx);
     if (chart.valAxisMinorGridlines) {
       const minorGrid = valMinorGridStroke(chart, ptToPx);
       for (const value of yMinorTicks) {
@@ -476,28 +480,20 @@ export function renderScatterChart(
       }
       if (chart.valAxisTickLabelPos !== 'none') {
         ctx.fillStyle = chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555';
-        const labelPos = chart.valAxisTickLabelPos ?? 'nextTo';
-        let labelX: number;
-        if (labelPos === 'high') {
-          ctx.textAlign = 'left'; labelX = px0 + pw + yTickGap;
-        } else if (labelPos === 'low') {
-          ctx.textAlign = 'right'; labelX = px0 - yTickGap;
-        } else if (yLabelsRight) {
-          ctx.textAlign = 'left'; labelX = yAxisX + yMajorTickOutset + yTickGap;
-        } else {
-          ctx.textAlign = 'right'; labelX = yAxisX - yMajorTickOutset - yTickGap;
-        }
+        const nextTo = (chart.valAxisTickLabelPos ?? 'nextTo') === 'nextTo';
+        ctx.textAlign = yLabelsRight ? 'left' : 'right';
+        const labelX = yLabelsRight ? px0 + pw + yTickGap : (nextTo ? yAxisX : px0) - yTickGap;
         ctx.textBaseline = 'middle';
-        fillAuthoredText(ctx, formatPrimaryValueAxisTick(chart, v, false), labelX, gy, axisLabelLineHeightPx(yTickFontPx));
+        fillAuthoredText(ctx, formatPrimaryValueAxisTick(chart, v, false), labelX, gy, axisLabelLineHeightPx(yTickFontPx), yLabelMaxW);
       }
       // Scatter keeps its own undefined colour default (→ drawAxisTick's '#888'),
       // so only the width formula is shared. `axisLineWidthPx`'s 1 px fallback is
       // equivalent to undefined here (drawAxisTick treats both as a hairline).
-      drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', yAxisX, gy, yAxisLineColor, yAxisLineWidth, yLabelsRight, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash);
+      drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', yAxisX, gy, yAxisLineColor, yAxisLineWidth, yAxisFar, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash, yLabelAscentPx);
     }
     if (chart.valAxisMinorTickMark && chart.valAxisMinorTickMark !== 'none') {
       for (const value of yMinorTicks) {
-        drawAxisTick(ctx, chart.valAxisMinorTickMark, 'val', yAxisX, toY(value), yAxisLineColor, yAxisLineWidth, yLabelsRight, chart.valAxisLineHidden, 'minor', ptToPx, chart.valAxisLineDash);
+        drawAxisTick(ctx, chart.valAxisMinorTickMark, 'val', yAxisX, toY(value), yAxisLineColor, yAxisLineWidth, yAxisFar, chart.valAxisLineHidden, 'minor', ptToPx, chart.valAxisLineDash, yLabelAscentPx);
       }
     }
   }
@@ -566,9 +562,8 @@ export function renderScatterChart(
     const tickFontPx = chart.catAxisFontSizeHpt != null
       ? axisLabelPx(chart.catAxisFontSizeHpt, h, ptToPx)
       : Math.max(8, Math.min(11, ph / 20));
-    const tickGap = chart.catAxisFontSizeHpt != null
-      ? categoryTickLabelGapPx(tickFontPx)
-      : 4;
+    const xLabelAscentPx = xLabelBox && xLabelBox.ascent * xAxLabelFontPx;
+    const tickGap = tickLabelGapPx(xLabelBox, tickFontPx, 'below', ptToPx, 0);
     ctx.font = chartFontCss(
       tickFontPx,
       chartFontFamily(chart, chart.catAxisFontFace, 'minor'),
@@ -580,28 +575,21 @@ export function renderScatterChart(
     const labelPos = chart.catAxisTickLabelPos ?? 'nextTo';
     const lineWidth = axisLineWidthPx(chart.catAxisLineWidthEmu, ptToPx);
     const xAxisLineColor = chart.catAxisLineColor ? `#${chart.catAxisLineColor}` : undefined;
-    const tickOutset = chart.catAxisLineHidden
-      ? 0
-      : axisTickOutwardExtentPx(chart.catAxisMajorTickMark, 'major', lineWidth, ptToPx);
-    const labelY = labelPos === 'low'
-      ? py0 + ph + tickGap
-      : labelPos === 'high' ? py0 - tickGap
-        : xLabelsAbove ? xAxisY - tickOutset - tickGap : xAxisY + tickOutset + tickGap;
-    ctx.textBaseline = labelPos === 'high' || xLabelsAbove ? 'bottom' : 'top';
+    const labelRuleY = xLabelsAbove ? py0 : labelPos === 'nextTo' ? xAxisY : py0 + ph;
     for (const v of xMajorTicks) {
       const gx = toX(v);
       if (labelPos !== 'none') {
-        fillAuthoredText(
+        drawCategoryTickLabel(
           ctx,
           formatAxisTickWithUnits(v, chart.catAxisFormatCode, chart.date1904, chart.catAxisDisplayUnits, chartFormatSections(chart, 'catAxisFormat'), chart.regionalFormat),
-          gx, labelY, axisLabelLineHeightPx(tickFontPx),
+          gx, labelRuleY, tickGap, xLabelsAbove, 0, xLabelBox, tickFontPx,
         );
       }
-      drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', xAxisY, gx, xAxisLineColor, lineWidth, xLabelsAbove, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);
+      drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', xAxisY, gx, xAxisLineColor, lineWidth, xAxisFar, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash, xLabelAscentPx);
     }
     if (chart.catAxisMinorTickMark && chart.catAxisMinorTickMark !== 'none') {
       for (const value of xMinorTicks) {
-        drawAxisTick(ctx, chart.catAxisMinorTickMark, 'cat', xAxisY, toX(value), xAxisLineColor, lineWidth, xLabelsAbove, chart.catAxisLineHidden, 'minor', ptToPx, chart.catAxisLineDash);
+        drawAxisTick(ctx, chart.catAxisMinorTickMark, 'cat', xAxisY, toX(value), xAxisLineColor, lineWidth, xAxisFar, chart.catAxisLineHidden, 'minor', ptToPx, chart.catAxisLineDash, xLabelAscentPx);
       }
     }
   }
@@ -617,7 +605,7 @@ export function renderScatterChart(
     style: string,
     xMap: (value: number) => number,
     yMap: (value: number) => number,
-    maximum: number,
+    range: { min: number; max: number },
     displayUnits?: ChartDisplayUnits | null,
     bubbleSettings?: BubbleGroupSettings,
   ): void => {
@@ -625,7 +613,7 @@ export function renderScatterChart(
     drawScatterSeriesLayer(
       ctx, chart, entries, useIndexX, xMap, yMap, r,
       px0, py0, pw, ph, ptToPx, isBubble, style,
-      { x, y, w, h }, maximum, displayUnits, shapeRotationDeg, bubbleSettings,
+      { x, y, w, h }, range, displayUnits, shapeRotationDeg, bubbleSettings,
     );
   };
   if (chart.plotGroups == null) {
@@ -633,12 +621,12 @@ export function renderScatterChart(
     const style = isBubble ? 'marker' : (chart.scatterStyle ?? 'marker');
     drawNumericEntries(
       primaryEntries, isBubble, style, toX, toY,
-      yAxisPlan.max, chart.valAxisDisplayUnits,
+      yAxisPlan, chart.valAxisDisplayUnits,
     );
     if (secondaryEntries.length > 0 && secondaryXPlan && secondaryYPlan) {
       drawNumericEntries(
         secondaryEntries, isBubble, style, toSecondaryX, toSecondaryY,
-        secondaryYPlan.max, secondaryY?.displayUnits,
+        secondaryYPlan, secondaryY?.displayUnits,
       );
     }
   } else {
@@ -656,7 +644,7 @@ export function renderScatterChart(
         isBubble ? 'marker' : (group.scatterStyle ?? chart.scatterStyle ?? 'marker'),
         usesSecondaryX ? toSecondaryX : toX,
         usesSecondaryY ? toSecondaryY : toY,
-        usesSecondaryY && secondaryYPlan ? secondaryYPlan.max : yAxisPlan.max,
+        usesSecondaryY && secondaryYPlan ? secondaryYPlan : yAxisPlan,
         usesSecondaryY ? secondaryY?.displayUnits : chart.valAxisDisplayUnits,
         isBubble ? {
           bubbleScale: group.bubbleScale ?? chart.bubbleScale,
@@ -678,7 +666,8 @@ export function renderScatterChart(
         line.color, line.width, secondaryX.lineDash,
       );
     }
-    const fontPx = chartTextFontSizePx(secondaryX.fontSizeHpt, ptToPx) ?? xAxLabelFontPx;
+    const fontPx = secondaryXFontPx;
+    const labelAscentPx = secondaryXBox && secondaryXBox.ascent * fontPx;
     ctx.font = chartFontCss(
       fontPx,
       chartFontFamily(chart, secondaryX.fontFace, 'minor'),
@@ -687,24 +676,18 @@ export function renderScatterChart(
     );
     ctx.fillStyle = secondaryX.fontColor ? `#${secondaryX.fontColor}` : '#555';
     ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-    const tickOutset = secondaryX.lineHidden
-      ? 0
-      : axisTickOutwardExtentPx(secondaryX.majorTickMark, 'major', line.width, ptToPx);
     for (const value of secondaryXPlan.majorTicks) {
       const sx = toSecondaryX(value);
       if (secondaryX.tickLabelPos !== 'none') {
-        fillAuthoredText(
+        drawCategoryTickLabel(
           ctx,
           formatAxisTickWithUnits(value, secondaryX.formatCode, chart.date1904, secondaryX.displayUnits, chartFormatSections(secondaryX), chart.regionalFormat),
-          sx,
-          py0 - tickOutset - categoryTickLabelGapPx(fontPx),
-          axisLabelLineHeightPx(fontPx),
+          sx, py0, secondaryXGapPx, true, 0, secondaryXBox, fontPx,
         );
       }
       drawAxisTick(
         ctx, secondaryX.majorTickMark, 'cat', py0, sx, line.color, line.width,
-        true, secondaryX.lineHidden, 'major', ptToPx, secondaryX.lineDash,
+        true, secondaryX.lineHidden, 'major', ptToPx, secondaryX.lineDash, labelAscentPx,
       );
     }
     if (secondaryX.minorTickMark && secondaryX.minorTickMark !== 'none') {
@@ -712,7 +695,7 @@ export function renderScatterChart(
         drawAxisTick(
           ctx, secondaryX.minorTickMark, 'cat', py0, toSecondaryX(value), line.color,
           line.width, true, secondaryX.lineHidden, 'minor', ptToPx,
-          secondaryX.lineDash,
+          secondaryX.lineDash, labelAscentPx,
         );
       }
     }
@@ -729,13 +712,14 @@ export function renderScatterChart(
     drawSecondaryValueAxis(
       ctx, chart, secondaryY, scale, toSecondaryY, r,
       px0, py0, pw, ph, ptToPx,
-      chartTextFontSizePx(secondaryY.fontSizeHpt, ptToPx) ?? yAxLabelFontPx,
-      secondaryYLabelWidth,
+      secondaryYFontPx,
+      secondaryYSpace.gapW > 0 ? secondaryYLabelW + secondaryYSpace.gapW : 0,
       chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555',
       undefined, undefined, secondaryYLabelMaxW,
     );
   }
 
   drawLegendForLayout(ctx, chart, leg, x, y, w, h, px0, py0, pw, ph, titleBand.bandH + 2, ptToPx);
-  drawAxisTitles(ctx, chart, x, y, w, h, px0, py0, pw, ph, legLeftW, legBottomH, catTitlePx, valTitlePx);
+  drawAxisTitles(ctx, chart, x, y, w, h, px0, py0, pw, ph, legLeftW, legBottomH, axisTitleFontPx(chart.catAxisTitleFontSizeHpt, ptToPx),
+    axisTitleFontPx(chart.valAxisTitleFontSizeHpt, ptToPx), false, undefined, axisTitles);
 }

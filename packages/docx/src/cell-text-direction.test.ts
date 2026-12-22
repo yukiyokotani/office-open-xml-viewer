@@ -232,6 +232,34 @@ describe('ECMA-376 §17.4.72 cell text direction', () => {
     }
   });
 
+  it('keeps the extent of an inline picture on the page (WORD_ROTATED_CELL_INLINE_PICTURE_EXTENT)', () => {
+    // Controls: 40 by 30pt between two words, 100 by 150pt cell.
+    const word = (text: string) => ({ type: 'text', ...textRun(text) });
+    const content = [{
+      ...paraOf(''), runs: [word('A'), {
+        type: 'image', imagePath: 'word/media/image1.png', mimeType: 'image/png', widthPt: 40, heightPt: 30,
+        anchor: false, anchorXPt: 0, anchorYPt: 0, wrapSide: 'bothSides',
+      }, word('B')],
+    }] as unknown as CellElement[];
+    for (const textDirection of ['tbRl', 'btLr', 'tbRlV', undefined]) {
+      const table = layoutDocument(modelOf(tableOf([
+        row([cell('', { textDirection, content }), cell('N')], 150, 'exact'),
+      ]))).pages[0]!.layers.body.find((node) => node.kind === 'table');
+      if (table?.kind !== 'table') throw new Error('Table was not laid out');
+      const paragraph = table.rows[0]!.cells[0]!.blocks[0]!.layout;
+      if (paragraph.kind !== 'paragraph') throw new Error('Paragraph was not laid out');
+      const line = paragraph.lines[0]!;
+      const picture = line.placements.find((placement) => placement.kind === 'resource')!;
+      const tail = line.placements.filter((placement) => placement.kind === 'text').at(-1)!;
+      const [along, across] = textDirection === undefined ? [40, 30] : [30, 40];
+      expect(picture.bounds.widthPt).toBeCloseTo(along);
+      expect(picture.bounds.heightPt).toBeCloseTo(across);
+      expect(tail.bounds.xPt - picture.bounds.xPt).toBeCloseTo(along);
+      expect(line.bounds.heightPt).toBeGreaterThanOrEqual(across);
+      expect(picture).not.toHaveProperty('orientation');
+    }
+  });
+
   it('keeps a row of rotated cells one line high', () => {
     const line = firstRowHeight(tableOf([row([cell('A'), cell('N')])]));
     const rotated = (text: string) => cell(text, { textDirection: 'btLr' });
@@ -397,6 +425,27 @@ describe('ECMA-376 §17.4.72 cell text direction', () => {
     await renderDocumentToCanvas(model, canvas, 1, { dpr: 1, width: 400 });
     const text = calls.find((call) => call.text.includes('CD'))!;
     expect(text.y).toBeCloseTo(60, 0);
+  });
+
+  it('breaks rotated text along the part of its row on its page (WORD_ROTATED_CELL_BROKEN_ROW)', async () => {
+    // 40pt of the page are left: four of the neighbour's eight lines.
+    const before = Array.from({ length: 36 }, () => paraOf('x') as BodyElement);
+    const lines = async (textDirection: string, cantSplit = false) => {
+      const neighbour = { ...cell('y'), content: Array.from({ length: 8 }, () => paraOf('y')) } as DocTableCell;
+      const model = modelOf(tableOf([{ ...row([cell('ABCDEF', { textDirection }), neighbour]), cantSplit }]), before);
+      const pages: string[][] = [];
+      for (const page of [0, 1]) {
+        const { canvas, calls } = makeRecordingCanvas();
+        await renderDocumentToCanvas(model, canvas, page, { dpr: 1, width: 400 });
+        pages.push(calls.filter((call) => /[A-F]/.test(call.text)).map((call) => call.text));
+      }
+      return pages;
+    };
+    for (const direction of ['btLr', 'tbRl', 'tbRlV']) {
+      expect(await lines(direction), direction).toEqual([['ABCD', 'EF'], []]);
+      // The row that keeps together goes to the next page whole.
+      expect(await lines(direction, true), direction).toEqual([[], ['ABCDEF']]);
+    }
   });
 
   it('keeps the page-local rotated line when a neighbour holds a PAGE field', async () => {

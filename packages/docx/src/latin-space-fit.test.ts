@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { createCanvasFontRoute } from '@silurus/ooxml-core';
 import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
+import { createFontResolver } from './layout/font-service.js';
+import { createTextLayoutService } from './layout/text.js';
 import { layoutLines, type LayoutTextSeg } from './line-layout.js';
 
 const route = createCanvasFontRoute('Synthetic Latin', 'registered');
 
-function context(): CanvasRenderingContext2D {
+function context(pairs: Readonly<Record<string, number>> = {}): CanvasRenderingContext2D {
   return {
     font: '10px Synthetic Latin', letterSpacing: '0px', fontKerning: 'auto',
     measureText(text: string) {
-      const width = [...text].reduce((sum, char) => sum + (char === ' ' ? 4 : 2), 0);
+      const width = [...text].reduce((sum, char, index, chars) =>
+        sum + (char === ' ' ? 4 : 2) + (pairs[chars[index - 1] + char] ?? 0), 0);
       return { width, fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2,
         actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 } as TextMetrics;
     },
@@ -21,7 +24,7 @@ function word(text: string, ratio = 0.4, enabled = true): LayoutTextSeg {
     text, bold: false, italic: false, underline: false, strikethrough: false,
     fontSize: 10, color: null, fontFamily: 'Synthetic Latin', fontRoute: route,
     vertAlign: null, measuredWidth: 0,
-    latinSpaceAverageWidthRatio: ratio,
+    latinSpaceFloorRatio: ratio / 2,
     latinSpaceCompressionEligible: enabled ? true : undefined,
   };
 }
@@ -49,9 +52,40 @@ describe('selected-face Latin inter-word space fit', () => {
     expect(lay([word('A ', 1), word('B', 1)], 6)).toHaveLength(2);
   });
 
-  it('declines a mixed-face line', () => {
-    const other = { ...word('B'), fontRoute: createCanvasFontRoute('Other', 'registered') };
-    expect(lay([word('A '), other], 6)).toHaveLength(2);
+  it('gives each space of a mixed-face line its own floor', () => {
+    // Floors 2 and 3 leave the two 4 px spaces 2 and 1.
+    const line = (width: number, second: Partial<LayoutTextSeg> = {}) => lay([word('A '),
+      { ...word('B '), fontRoute: createCanvasFontRoute('Other', 'registered'), fontSize: 15, bold: true, ...second },
+      word('C')], width);
+    expect(line(11)).toHaveLength(1);
+    expect(line(11)[0]!.segments.map((segment) => segment.measuredWidth)).toEqual([4, 5, 2]);
+    // Both keep 0.75 of their room.
+    expect(line(12.5)[0]!.segments.map((segment) => segment.measuredWidth)).toEqual([4.75, 5.75, 2]);
+    expect(line(10.9)).toHaveLength(2);
+    // Text the rule does not cover ends it for the line.
+    expect(line(11, { latinSpaceCompressionEligible: undefined })).toHaveLength(2);
+  });
+
+  it('narrows a space in a run of its own, but not two spaces in a row', () => {
+    expect(lay([word('A'), word(' '), word('B')], 6)).toHaveLength(1);
+    expect(lay([word('A '), word(' '), word('B')], 10)).toHaveLength(1);
+    expect(lay([word('A '), word(' '), word('B')], 9.9)).toHaveLength(2);
+  });
+
+  it('fits a word whose halves differ in face as one unit', () => {
+    const half = { ...word('C'), fontRoute: createCanvasFontRoute('Other', 'registered'), joinPrev: true as const };
+    const texts = (width: number) => lay([word('A '), word('B'), half], width)
+      .map((line) => line.segments.map((segment) => (segment as LayoutTextSeg).text));
+    expect(texts(8)).toEqual([['A ', 'B', 'C']]);
+    expect(texts(7.9)).toEqual([['A '], ['B', 'C']]);
+  });
+
+  it('narrows the spaces of a justified line alike', () => {
+    const justified = (width: number) => layoutLines(context(), ['A ', 'B ', 'C ', 'D'].map((text) => word(text)),
+      width, 0, 1, [], undefined, {}, 0, undefined, undefined, 36, 0, false, true);
+    expect(justified(16)[0]!.segments.map((segment) => segment.measuredWidth)).toEqual([4 + 2 / 3, 4 + 2 / 3, 4 + 2 / 3, 2]
+      .map((width) => expect.closeTo(width, 9)));
+    expect(justified(13.9)).toHaveLength(2);
   });
 
   it('moves an opener with the mixed-face unit that ends a space-fitted line', () => {
@@ -61,6 +95,85 @@ describe('selected-face Latin inter-word space fit', () => {
     const lines = lay([word('A '), word('('), other], 7);
     expect(lines.map((line) => line.segments.map((segment) => (segment as LayoutTextSeg).text).join('')))
       .toEqual(['A ', '(B']);
+    // The space gave up 1 for the opener only.
+    expect(lines[0]!.segments[0]!.measuredWidth).toBe(6);
+  });
+
+  it('keeps on a retracted line the compression its last word needed', () => {
+    // At 27, "bb" needs 1 of the three spaces before it and "(" 7 of four;
+    // "(" then moves down with the unit of another face.
+    const other = { ...word('Z'), fontRoute: createCanvasFontRoute('Other', 'registered') };
+    const lines = lay([word('aa '), word('aa '), word('aa '), word('bb '), word('('), other], 27);
+    expect(lines.map((line) => line.segments.map((segment) => (segment as LayoutTextSeg).text)))
+      .toEqual([['aa ', 'aa ', 'aa ', 'bb '], ['(', 'Z']]);
+    const widths = lines[0]!.segments.map((segment) => segment.measuredWidth);
+    for (const width of widths.slice(0, 3)) expect(width).toBeCloseTo(8 - 1 / 3, 9);
+    expect(widths[3]).toBe(8);
+  });
+
+  it('counts per gap the room a kerned pair with the next word leaves its space', () => {
+    // xAvg/2 = 2: the space before a V kerned by 1.5 can give up 0.5, the
+    // other 2. The pair of a V and its own space narrows the V.
+    const pairs: Readonly<Record<string, number>> = { ' V': -1.5, 'V ': -1 };
+    const measured = context(pairs);
+    const textLayoutService = createTextLayoutService({ fonts: createFontResolver([]), measurer: {
+      fingerprint: 'synthetic-pairs',
+      measure: ({ text }) => ({ advancePt: measured.measureText(text).width, ascentPt: 8, descentPt: 2 }),
+    } });
+    const family = 'Synthetic Latin';
+    const words = () => ['A ', 'V ', 'B'].map((text, index): LayoutTextSeg => ({
+      ...word(text), script: 'ascii', textLayoutService, sourceRunIndex: 0,
+      textShapeRequest: {
+        text, fontSizePt: 10, kerning: true, substituteContext: { text: 'A V B', offset: index * 2 },
+        fonts: { ascii: family, highAnsi: family, eastAsia: family, complexScript: family },
+      },
+    }));
+    const widths = (width: number) => layoutLines(measured, words(), width, 0, 1)
+      .map((line) => line.segments.map((segment) => segment.measuredWidth));
+    // Natural: A 2 + 4, V -1.5 + 2 - 1 + 4, B 2.
+    expect(widths(11.5)).toEqual([[6, 3.5, 2]]);
+    // Full room 2.5. The space before the B gives way alone until both have
+    // the same room left, then both give the same amount.
+    expect(widths(9)).toEqual([[5.5, 1.5, 2]]);
+    expect(widths(10.25)).toEqual([[6, 2.25, 2]]);
+    expect(widths(9.25)).toEqual([[5.625, 1.625, 2]]);
+    expect(widths(8.9)).toHaveLength(2);
+  });
+
+  it('lets the spaces take what a hanging final mark leaves', () => {
+    const marked = (width: number, hang = true) => layoutLines(context(),
+      ['A ', 'B, ', 'C'].map((text) => ({ ...word(text), script: 'ascii' as const })), width, 0, 1, [], undefined, {}, 0, DEFAULT_KINSOKU_RULES, undefined, 36, width, false, false, false,
+      undefined, 'bounded', undefined, hang);
+    const first = (width: number, hang?: boolean) => marked(width, hang)[0]!.segments
+      .map((segment) => [(segment as LayoutTextSeg).text, segment.measuredWidth]);
+    // A 2 + 4, B 2, mark 2: the space gives up to 2.
+    expect(first(8)).toEqual([['A ', 4], ['B, ', 8]]);
+    // From here the mark hangs and the space takes the rest.
+    expect(first(7)).toEqual([['A ', 5], ['B, ', 8]]);
+    expect(first(6)).toEqual([['A ', 4], ['B, ', 8]]);
+    expect(first(5.9)).toEqual([['A ', 6]]);
+    expect(first(7, false)).toEqual([['A ', 6]]);
+  });
+
+  it('keeps a mark that ends the paragraph inside beside spaces it may narrow', () => {
+    const first = (texts: string[], width: number, ratio?: number, enabled?: boolean) => layoutLines(context(),
+      texts.map((text) => text === '\n' ? { lineBreak: true as const, fontSize: 10, measuredWidth: 0 }
+        : { ...word(text, ratio, enabled), script: 'ascii' as const }), width, 0, 1, [], undefined, {}, 0,
+      DEFAULT_KINSOKU_RULES, undefined, 36, width, false, false, false, undefined, 'bounded', undefined, true)[0]!
+      .segments.map((segment) => (segment as LayoutTextSeg).text);
+    // A 2 + 4, B 2, mark 2: down to 8 the space takes the overflow.
+    expect(first(['A ', 'B,'], 8)).toEqual(['A ', 'B,']);
+    expect(first(['A ', 'B,'], 7)).toEqual(['A ']);
+    expect(first(['A ', 'B, ', 'C'], 7)).toEqual(['A ', 'B, ']);
+    // A space after the mark still ends the paragraph; a line break does not.
+    expect(first(['A ', 'B, '], 7)).toEqual(['A ']);
+    expect(first(['A ', 'B,', '\n'], 7)).toEqual(['A ', 'B,']);
+    // The same where the space is at its floor.
+    expect(first(['A ', 'B,'], 9, 1)).toEqual(['A ']);
+    expect(first(['A ', 'B, ', 'C'], 9, 1)).toEqual(['A ', 'B, ']);
+    // Without the rule the mark hangs there, and so does it beside no space.
+    expect(first(['A ', 'B,'], 9, 1, false)).toEqual(['A ', 'B,']);
+    expect(first(['BB,'], 5, 1)).toEqual(['BB,']);
   });
 
   it('does not apply horizontal U+0020 fitting to upright vertical runs', () => {

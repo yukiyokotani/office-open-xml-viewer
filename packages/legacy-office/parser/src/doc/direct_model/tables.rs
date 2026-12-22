@@ -669,9 +669,10 @@ fn check_row_preferences(
     }
     // [MS-DOC] 2.6.3 sprmTWidthBefore/sprmTWidthAfter are the preferred widths
     // of the same leading/trailing row parts whose physical widths the grid
-    // projection emits as wBefore/wAfter. Admit them only where both agree, so
-    // the projection is the same whichever one Word lays out from. ftsNil is
-    // the documented absence of a preference.
+    // projection emits as wBefore/wAfter. A stated zero does not move a row
+    // whose stored cells start or end elsewhere: Word draws the stored cells
+    // (observed in its PDF output). Any other value is admitted only where
+    // both agree. ftsNil is the documented absence of a preference.
     for (preference, grid, physical) in [
         (
             source.preferred_before,
@@ -686,6 +687,13 @@ fn check_row_preferences(
     ] {
         match preference {
             None | Some(None) => {}
+            Some(Some(PreferredWidth::Dxa(0))) => {
+                if grid != 0 && physical != 0 {
+                    crate::rejection::ignored_value(
+                        "Word row part of zero preferred width beside stored cells",
+                    );
+                }
+            }
             Some(Some(PreferredWidth::Dxa(value)))
                 if i32::from(value) == if grid == 0 { 0 } else { physical } => {}
             Some(Some(_)) => {
@@ -781,6 +789,7 @@ fn reserve<T, A: FnMut(usize) -> Result<(), String>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::doc::table::{HORZ_MERGE_CONTINUED, HORZ_MERGE_FIRST};
 
     fn unframed() -> Result<FrameKey, String> {
         Ok(FrameKey::default())
@@ -968,8 +977,8 @@ mod tests {
                         4 => end.row.preferred_indent = Some(PreferredIndent::Dxa(preferred + 20)),
                         5 => end.row.cells[0].preferred = Some(PreferredWidth::Percent(1000)),
                         6 => {
-                            end.row.cells[0].flags = 2;
-                            end.row.cells[1].flags = 1;
+                            end.row.cells[0].flags = HORZ_MERGE_FIRST;
+                            end.row.cells[1].flags = HORZ_MERGE_CONTINUED;
                         }
                         _ => {}
                     }
@@ -1173,10 +1182,10 @@ mod tests {
         assert!(borders.tl2br.is_none());
         assert_eq!(borders.tr2bl.as_ref().unwrap().style, "single");
 
-        // The primary of a horizontal merge (TCGRF horzMerge 2) is rejected.
+        // The primary of a horizontal merge (TCGRF horzMerge) is rejected.
         let mut end = row(1, &[500, 500]);
-        end.row.cells[0].flags |= 2;
-        end.row.cells[1].flags |= 1;
+        end.row.cells[0].flags |= HORZ_MERGE_FIRST;
+        end.row.cells[1].flags |= HORZ_MERGE_CONTINUED;
         end.row.cells[0].borders[4] = diagonal();
         let mut sequence = 0;
         let mut writer = Writer::new(&mut sequence);
@@ -1701,9 +1710,9 @@ mod tests {
             let mut end = row(1, &[1000, 2000]);
             end.row.preferred_width = Some(PreferredWidth::Percent(2500));
             end.row.cells[0].preferred = Some(PreferredWidth::Dxa(720));
-            end.row.cells[0].flags = (end.row.cells[0].flags & !3) | 2;
+            end.row.cells[0].flags = (end.row.cells[0].flags & !3) | HORZ_MERGE_FIRST;
             end.row.cells[1].preferred = Some(PreferredWidth::Percent(1250));
-            end.row.cells[1].flags = (end.row.cells[1].flags & !3) | 1;
+            end.row.cells[1].flags = (end.row.cells[1].flags & !3) | HORZ_MERGE_CONTINUED;
             end
         }
 

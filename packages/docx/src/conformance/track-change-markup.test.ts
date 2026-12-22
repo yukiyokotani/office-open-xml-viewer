@@ -132,7 +132,7 @@ describe('revision colours (word-track-change-author-palette)', () => {
     expect(colors).toEqual([
       '#D13438', '#0078D4', '#5C2E91', '#498205', '#CC3595', '#7160E8',
       '#038387', '#6D5700', '#CF0F1F', '#4E6AED', '#B146C2', '#394146',
-      '#D13438', '#0078D4', '#605E5C', '#605E5C', '#0078D4',
+      '#0B6A0B', '#0078D4', '#605E5C', '#605E5C', '#D13438',
     ]);
     lines.forEach((line, index) => {
       expect(strokes(line)).toEqual(index === 13 ? S(colors[index]!) : U(colors[index]!));

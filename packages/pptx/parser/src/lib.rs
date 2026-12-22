@@ -3907,7 +3907,8 @@ mod tests {
         // `<c:date1904/>` is a direct child of `<c:chartSpace>` (ECMA-376
         // §21.2.2.38). It must thread through parse_legacy_chart into
         // ChartModel.date1904 so date-format value labels resolve against the
-        // 1904 epoch. Absent element ⇒ the 1900 default (false).
+        // 1904 epoch. An absent element means 1904 too; only `val="0"` selects
+        // the 1900 system.
         let with = r#"<?xml version="1.0"?>
 <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
  <c:date1904/>
@@ -3923,19 +3924,21 @@ mod tests {
             "<c:date1904/> must set ChartModel.date1904 = true"
         );
 
-        let without = r#"<?xml version="1.0"?>
+        let without = with.replace("<c:date1904/>", "");
+        let absent = parse_legacy_chart(&without, &HashMap::new()).expect("line chart parses");
+        assert!(absent.chart.date1904, "absent <c:date1904> means 1904");
+
+        let off = r#"<?xml version="1.0"?>
 <c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+ <c:date1904 val="0"/>
  <c:chart><c:plotArea><c:lineChart>
   <c:ser>
    <c:val><c:numRef><c:numCache><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numCache></c:numRef></c:val>
   </c:ser>
  </c:lineChart></c:plotArea></c:chart>
 </c:chartSpace>"#;
-        let chart0 = parse_legacy_chart(without, &HashMap::new()).expect("line chart should parse");
-        assert!(
-            !chart0.chart.date1904,
-            "absent <c:date1904> must leave the 1900 default"
-        );
+        let chart0 = parse_legacy_chart(off, &HashMap::new()).expect("line chart should parse");
+        assert!(!chart0.chart.date1904, "val=0 selects the 1900 system");
     }
 
     #[test]

@@ -620,40 +620,7 @@ impl XlsxChartReferenceResolver<'_, '_, '_, '_> {
         if let Some(format_code) = self.number_formats.custom_num_formats.get(&num_fmt_id) {
             return Some(format_code.clone());
         }
-        // ECMA-376 §18.8.30 built-in number formats. Chart labels only need
-        // the format code; returning it keeps the shared renderer independent
-        // of XLSX style-index semantics.
-        let built_in = match num_fmt_id {
-            0 => "General",
-            1 => "0",
-            2 => "0.00",
-            3 => "#,##0",
-            4 => "#,##0.00",
-            9 => "0%",
-            10 => "0.00%",
-            11 => "0.00E+00",
-            14 => "m/d/yy",
-            15 => "d-mmm-yy",
-            16 => "d-mmm",
-            17 => "mmm-yy",
-            18 => "h:mm AM/PM",
-            19 => "h:mm:ss AM/PM",
-            20 => "h:mm",
-            21 => "h:mm:ss",
-            22 => "m/d/yy h:mm",
-            37 => "#,##0 ;(#,##0)",
-            38 => "#,##0 ;[Red](#,##0)",
-            39 => "#,##0.00;(#,##0.00)",
-            40 => "#,##0.00;[Red](#,##0.00)",
-            45 => "mm:ss",
-            46 => "[h]:mm:ss",
-            // MS-OE376 §2.1.739(a): Office's built-in 47 includes a colon.
-            47 => "mm:ss.0",
-            48 => "##0.0E+0",
-            49 => "@",
-            _ => return None,
-        };
-        Some(built_in.to_string())
+        ooxml_common::chart::builtin_number_format_code(num_fmt_id).map(str::to_string)
     }
 }
 
@@ -1023,10 +990,15 @@ pub(crate) fn load_drawing_charts(
                     &related_parts.image_relationships,
                     theme_images,
                 );
+                let mut omissions = ooxml_common::chart::Office2007Omissions::default();
                 let user_shapes_xml = if is_chartex {
                     None
                 } else {
                     parse_guarded(&chart_xml).ok().and_then(|chart_doc| {
+                        omissions = ooxml_common::chart::Office2007Omissions::load(
+                            |part| read_zip_string(archive, part).ok(),
+                            &chart_doc,
+                        );
                         ooxml_common::chart::load_chart_user_shapes_xml(
                             |part| read_zip_string(archive, part).ok(),
                             &chart_path,
@@ -1106,6 +1078,7 @@ pub(crate) fn load_drawing_charts(
                 let Some(mut chart) = chart_opt else {
                     continue;
                 };
+                omissions.apply(&mut chart);
                 if !is_chartex {
                     apply_excel_classic_chart_space_frame(&mut chart);
                 }

@@ -100,7 +100,8 @@ async function worker(format: Format, entry: 'render-worker' | 'worker' | 'worke
   const fonts = new Set<FontFace>();
   let registeredFaces = 0;
   const scope = {
-    fonts: { add: (face: FontFace) => { registeredFaces++; fonts.add(face); }, delete: (face: FontFace) => fonts.delete(face) },
+    fonts: { add: (face: FontFace) => { registeredFaces++; fonts.add(face); }, delete: (face: FontFace) => fonts.delete(face),
+      forEach: (visit: (face: FontFace) => void) => { fonts.forEach(visit); } },
     onmessage: null as null | ((event: MessageEvent) => Promise<void>),
     postMessage: (message: Record<string, unknown>) => { messages.push(message); },
   };

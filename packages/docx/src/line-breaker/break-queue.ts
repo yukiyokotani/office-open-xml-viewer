@@ -13,6 +13,17 @@ import type { LineGapModel } from './line-gaps.js';
 import { SegmentQueue, type SegmentQueueCursor } from './segment-queue.js';
 import type { LineAdmission } from './line-admission.js';
 
+/** One gap of a line under WORD_LATIN_INTERWORD_XAVG_FLOOR. */
+export interface LatinLineGap {
+  /** The word piece whose one trailing U+0020 is the gap. */
+  readonly piece: LayoutTextSeg;
+  /** The space's own advance less its floor. */
+  readonly overFloorPx: number;
+  /** What the space can give up, 0 until the piece that follows it is on the
+   * line (their pair narrows the space, WORD_KERNED_SPACE_PAIRS). */
+  roomPx: number;
+}
+
 let asciiRetractionPattern = /[^ -~]/;
 let lastForbiddenAsciiEnds = '';
 let spacedStartPattern: RegExp | undefined;
@@ -370,6 +381,9 @@ export interface GapTransaction {
   /** WORD_NUMBERED_FIRST_LINE_GAP_FIT: `numberingHead` in a window that may
    * hang its trailing overflow punctuation (one not ending at an exclusion). */
   numberingHangingHead?: number;
+  /** The rejected head is an object: WORD_SQUARE_WRAP_GAP breaks words only,
+   * so the line keeps asking for a window that holds it. */
+  objectHead?: true;
   /** The clear of the previous line's break (§17.3.3.1 `w:clear`): only a
    * window whose cleared side(s) are free admits this line, which is then
    * float-conditioned. */
@@ -393,9 +407,11 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** Whether the paragraph has met a segment with on-demand capacities. */
     punctuationMarksSeen: false,
     justifiedUnitEnd: undefined as LayoutSeg | undefined,
-    latinLineFace: undefined as LayoutTextSeg | undefined,
-    latinLineHomogeneous: true,
-    latinLineGaps: [] as LayoutTextSeg[],
+    /** Every item so far is Latin text whose spaces may narrow. */
+    latinLineEligible: true,
+    latinLineGaps: [] as LatinLineGap[],
+    /** Sum of the `roomPx` of `latinLineGaps`. */
+    latinLineRoomPx: 0,
     /** WORD_COMPRESSED_SPACE_LINE_FIT state of the current line. */
     mixedSpace: createMixedSpaceState(),
     /** Some segment of the paragraph carries the rule's eligibility; when
@@ -405,9 +421,10 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
      * (LayoutTextSeg.languageRanges); when false a closed line is never
      * examined for language stretches (language-parts.ts). */
     languageRanges: false,
-    latinUniformGapCapacity: undefined as number | undefined,
+    /** Compression `currentWidth` already carries, and the number of leading
+     * gaps that share it once the line is materialized. */
+    latinAppliedPx: 0,
     latinAppliedGapCount: 0,
-    latinAppliedPerGap: 0,
     snapBlock: null as SnapBlockState | null,
     physicalLineIndex: 0,
     positionReferencePt: undefined as number | null | undefined,
@@ -419,6 +436,9 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** Queue item taken by the iterator and not yet committed or re-queued. */
     inHand: undefined as LayoutSeg | undefined,
     lineHeight: 0,
+    /** The line's extents are those of floating objects' anchors only
+     * (WORD_ANCHOR_LINE_HEIGHT). */
+    lineAnchorMetrics: false,
     lineAscent: 0,
     lineDescent: 0,
     /** Largest descent of the line's items before the zero floor (a vertical

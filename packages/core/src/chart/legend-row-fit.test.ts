@@ -7,10 +7,12 @@
 import { describe, it, expect } from 'vitest';
 import type { ChartModel, ChartRect, ChartSeries } from '../types/chart';
 import { renderChart } from './renderer.js';
+import { renderSimpleThreeDChart } from './three-d-renderer.js';
 import { chartLegendReserve, chartTextFontSizePx, legendRowsFitting } from './layout.js';
-import { FILLED_LEGEND_KEY_PT, LEGEND_ROW_EXTRA_PX, LEGEND_VERTICAL_PADDING } from './shared/legend.js';
+import { drawLegendForLayout, FILLED_LEGEND_KEY_PT, LEGEND_ROW_EXTRA_PX, measuredLegendReserve } from './shared/legend.js';
 
 const PT_TO_PX = 4 / 3;
+const LEGEND_VERTICAL_PADDING = 4;
 
 function barModel(over: Partial<ChartModel>, names: string[]): ChartModel {
   const categories = ['A', 'B', 'C'];
@@ -99,6 +101,13 @@ function textRecorder(widths: Record<string, number> = {}): {
   return { ctx: new Proxy(state, handler) as unknown as CanvasRenderingContext2D, texts, textYs, rects };
 }
 
+/** Paint only the legend of a ChartEx chart, whose filled keys are 7 pt squares. */
+function drawChartEx(ctx: CanvasRenderingContext2D, model: ChartModel, { x, y, w, h }: ChartRect, ptToPx: number): void {
+  const chart = { ...model, chartType: 'boxWhisker' } as ChartModel;
+  const legend = measuredLegendReserve(ctx, chart, w, h, ptToPx);
+  drawLegendForLayout(ctx, chart, legend, x, y, w, h, x, y, w, h, 2, ptToPx);
+}
+
 const RECT: ChartRect = { x: 0, y: 0, w: 640, h: 360 };
 // Six 20-character names pack into two rows at every size below; one name
 // is one row.
@@ -168,55 +177,6 @@ describe('legend row fit at fractional px/pt (top/bottom bands)', () => {
       },
     );
     expect(leg).toMatchObject({ side: 'b', reserveH: h * 0.3, rowCount: 1 });
-
-    const rec = textRecorder();
-    renderChart(
-      rec.ctx,
-      barModel({ legendPos: 'b', legendFontSizeHpt: 800 }, TWO_ROWS),
-      { x: 0, y: 0, w: 640, h },
-      PT_TO_PX,
-    );
-    const drawn = TWO_ROWS.filter(name => rec.texts.includes(name));
-    // First packed row only (four 141 px items fit the 632 px band).
-    expect(drawn).toEqual(TWO_ROWS.slice(0, 4));
-  });
-
-  it('keeps out a row the capped band is genuinely short of', () => {
-    // 1 pt at 2 px/pt with line keys (as tall as the text): rows are
-    // 2 + 4 = 6 px, five rows plus padding need 34 px, and the 30% cap of
-    // 113.3167 px leaves 33.995 px. That band is 0.005 px short, not one ULP
-    // short: four rows, as before this change.
-    const h = 113.3167;
-    // 60 px labels: a 3.2 px key + 4 + 60 = 67.2 px item fits the 132 px
-    // band alone, two do not, so each label is its own row.
-    const names = Array.from({ length: 5 }, (_, index) => `Legend #${index + 1}0`);
-    expect(names.every(name => name.length * 6 === 60)).toBe(true);
-    const rec = textRecorder();
-    renderChart(
-      rec.ctx,
-      barModel({ chartType: 'line', legendPos: 'b', legendFontSizeHpt: 100 }, names),
-      { x: 0, y: 0, w: 140, h },
-      2,
-    );
-    expect(names.filter(name => rec.texts.includes(name))).toEqual(names.slice(0, 4));
-    for (const name of names.slice(0, 4)) expect(rec.textYs.get(name)!).toBeLessThan(h);
-    expect(rec.rects.every(rect => rect.y + rect.h <= h + 1e-9)).toBe(true);
-  });
-
-  it('admits the roundoff row under tall filled keys', () => {
-    // 1.03 pt at 2.5 px/pt: 2.575 px text, 6.575 px rows, two rows reserved
-    // in 17.15 px. The text layout floored this to one row; the second row
-    // is the roundoff case this change restores. Its 17.5 px filled keys are
-    // painted smaller to fit the rows (#2632); the row count is unaffected.
-    const rec = textRecorder({ Alpha: 65, Bravo: 65 });
-    renderChart(
-      rec.ctx,
-      barModel({ legendPos: 'b', legendFontSizeHpt: 103 }, ['Alpha', 'Bravo']),
-      { x: 0, y: 0, w: 150, h: 200 },
-      2.5,
-    );
-    expect(rec.texts).toContain('Alpha');
-    expect(rec.texts).toContain('Bravo');
   });
 
   // Earlier review cases: the text pitch and padding stay as they were, so
@@ -230,13 +190,6 @@ describe('legend row fit at fractional px/pt (top/bottom bands)', () => {
     x: 0.05, y: 0.5, w: 0.9, h: boxH / h,
   });
 
-  it('6 pt: two rows in a 28.5 px capped band', () => {
-    const rec = textRecorder(SMALL_TEXT_WIDTHS);
-    renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 600 }, SMALL_TEXT_NAMES),
-      { x: 0, y: 0, w: 150, h: 95 }, PT_TO_PX);
-    expect(drawnOf(SMALL_TEXT_NAMES, rec.texts)).toEqual(['Alpha', 'Bravo']);
-  });
-
   it('6 pt: one row in a 16.5 px manual box', () => {
     const rec = textRecorder(SMALL_TEXT_WIDTHS);
     renderChart(rec.ctx, barModel({
@@ -245,28 +198,12 @@ describe('legend row fit at fractional px/pt (top/bottom bands)', () => {
     expect(drawnOf(SMALL_TEXT_NAMES, rec.texts)).toEqual(['Alpha']);
   });
 
-  it('3 pt: one row in a 12.6 px capped band', () => {
-    const rec = textRecorder();
-    renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 300 }, ['Alpha']),
-      { x: 0, y: 0, w: 150, h: 42 }, PT_TO_PX);
-    expect(rec.texts).toContain('Alpha');
-  });
-
   it('3 pt: one row in a 13 px manual box', () => {
     const rec = textRecorder();
     renderChart(rec.ctx, barModel({
       legendPos: 'b', legendFontSizeHpt: 300, legendManualLayout: manualBottom(95, 13),
     }, ['Alpha']), { x: 0, y: 0, w: 150, h: 95 }, PT_TO_PX);
     expect(rec.texts).toContain('Alpha');
-  });
-
-  it('3 pt: both rows of a 20 px band', () => {
-    // 120 px and 45 px labels: 9.33 + 4 + 120 and 9.33 + 4 + 45 px items do
-    // not share the 142 px band, so two 8 px rows need 20 px.
-    const rec = textRecorder({ Alpha: 120, Bravo: 45 });
-    renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 300 }, ['Alpha', 'Bravo']),
-      { x: 0, y: 0, w: 150, h: 68 }, PT_TO_PX);
-    expect(drawnOf(['Alpha', 'Bravo'], rec.texts)).toEqual(['Alpha', 'Bravo']);
   });
 
   it('counts reserved rows for automatic bands, the strict floor otherwise', () => {
@@ -351,7 +288,7 @@ describe('side legend text fit at fractional px/pt', () => {
     // A manual column whose text slot is 59.9921875 px: "North West"
     // measures 60 px, so it wraps, as before.
     const slot = 59.9921875;
-    const boxW = 7 + 4 + slot; // filled key at 1 px/pt + gap + slot
+    const boxW = 6.35 + slot; // key (4.5) and gap of 10 pt text at 1 px/pt
     const rec = textRecorder();
     renderChart(rec.ctx, barModel({
       legendPos: 'r',
@@ -366,11 +303,10 @@ describe('side legend text fit at fractional px/pt', () => {
   });
 
   it('keeps the keys of a manual side legend too narrow for any text', () => {
-    // A 1/48-wide box (13.33 px) holds the 9.33 px filled key but no text
-    // after the 4 px gap. The text slot is negative, and a manual column
+    // A 6 px wide box holds the 4.8 px filled key but no text after the gap. The text slot is negative, and a manual column
     // uses main's exact width, so nothing may turn it positive: that would wrap each label into
     // more lines than the 20 px box holds and drop both keys.
-    const box = { x: 0.8, y: 0.1, w: 1 / 48, h: 20 / RECT.h };
+    const box = { x: 0.8, y: 0.1, w: 6 / RECT.w, h: 20 / RECT.h };
     const rec = textRecorder();
     renderChart(
       rec.ctx,
@@ -393,7 +329,7 @@ describe('side legend text fit at fractional px/pt', () => {
   });
 
   it('keeps the widest label whole when key + gap + text loses one ULP', () => {
-    // 7 pt filled key at 4/3 = 9.333… px. The column is reserved as
+    // 7 pt filled key at 4/3 = 9.333… px. A ChartEx column is reserved as
     // key + 4 + text + 8 and painted as (that - 8) - key - 4, which gives
     // 107.99627685546874 for this text width: one ULP short of the label.
     const label = 'Widest';
@@ -402,12 +338,7 @@ describe('side legend text fit at fractional px/pt', () => {
     expect(((key + 4 + textWidth) + 8 - 8) - key - 4).toBeLessThan(textWidth);
 
     const rec = textRecorder({ [label]: textWidth });
-    renderChart(
-      rec.ctx,
-      barModel({ legendPos: 'r' }, [label, 'B']),
-      RECT,
-      PT_TO_PX,
-    );
+    drawChartEx(rec.ctx, barModel({ legendPos: 'r' }, [label, 'B']), RECT, PT_TO_PX);
     expect(rec.texts).toContain(label);
   });
 });
@@ -431,7 +362,7 @@ describe('filled legend keys under small legend text (#2632)', () => {
     it(`${hpt / 100} pt bottom legend: stacked keys do not overlap and stay in the band`, () => {
       const rec = textRecorder(equalWidths);
       const rect = { x: 0, y: 0, w: 150, h: 300 };
-      renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: hpt }, names), rect, PT_TO_PX);
+      drawChartEx(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: hpt }, names), rect, PT_TO_PX);
       const keys = keysOf(rec.rects);
       expect(keys).toHaveLength(3);
       expect(overlaps(keys)).toBe(false);
@@ -440,7 +371,7 @@ describe('filled legend keys under small legend text (#2632)', () => {
 
     it(`${hpt / 100} pt right legend: stacked keys do not overlap`, () => {
       const rec = textRecorder();
-      renderChart(rec.ctx, barModel({ legendPos: 'r', legendFontSizeHpt: hpt }, names),
+      drawChartEx(rec.ctx, barModel({ legendPos: 'r', legendFontSizeHpt: hpt }, names),
         { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
       const keys = keysOf(rec.rects);
       expect(keys).toHaveLength(3);
@@ -450,7 +381,7 @@ describe('filled legend keys under small legend text (#2632)', () => {
 
   it('3 pt keys in a manual box and in capped bands do not overlap', () => {
     const manual = textRecorder();
-    renderChart(manual.ctx, barModel({
+    drawChartEx(manual.ctx, barModel({
       legendPos: 'r', legendFontSizeHpt: 300,
       legendManualLayout: { xMode: 'edge', yMode: 'edge', x: 0.7, y: 0.1, w: 0.25 },
     }, names), { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
@@ -458,7 +389,7 @@ describe('filled legend keys under small legend text (#2632)', () => {
     expect(overlaps(keysOf(manual.rects))).toBe(false);
     for (const h of [60, 68, 80, 93.33333333333333, 100, 120]) {
       const rec = textRecorder({ Alpha: 120, Bravo: 120, Charlie: 120 });
-      renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 300 }, names),
+      drawChartEx(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 300 }, names),
         { x: 0, y: 0, w: 150, h }, PT_TO_PX);
       const keys = keysOf(rec.rects);
       expect(overlaps(keys)).toBe(false);
@@ -472,7 +403,7 @@ describe('filled legend keys under small legend text (#2632)', () => {
     // coordinates; the key must still be main's.
     for (const y of [0, 0.1, 17.3, 123.45]) {
       const rec = textRecorder();
-      renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 100 }, ['Alpha']),
+      drawChartEx(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 100 }, ['Alpha']),
         { x: 0, y, w: 300, h: 200 }, PT_TO_PX);
       const keys = keysOf(rec.rects);
       expect(keys).toHaveLength(1);
@@ -496,7 +427,7 @@ describe('filled legend keys under small legend text (#2632)', () => {
     }) as unknown as CanvasRenderingContext2D;
     const model = barModel({ legendPos: 'r', legendFontSizeHpt: 300 }, names);
     model.series = model.series.map(s => ({ ...s, color: '00000000', lineColor: '000000', lineWidthEmu: 76200 }));
-    renderChart(ctx, model, { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
+    drawChartEx(ctx, model, { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
     const keyStrokes = strokes.filter(stroke => stroke.w <= KEY && stroke.h <= KEY);
     expect(keyStrokes).toHaveLength(3);
     for (const stroke of keyStrokes) {
@@ -530,7 +461,7 @@ describe('filled legend keys under small legend text (#2632)', () => {
       },
     }, ['Alpha', 'Bravo']);
     model.series = model.series.map(s => ({ ...s, color: '00000000', lineColor: '000000', lineWidthEmu: 76200 }));
-    renderChart(ctx, model, RECT, 6);
+    drawChartEx(ctx, model, RECT, 6);
     const keyStrokes = strokes.filter(stroke => stroke.w <= 42 && stroke.h <= 42);
     expect(keyStrokes).toHaveLength(2);
     for (const stroke of keyStrokes) {
@@ -543,7 +474,7 @@ describe('filled legend keys under small legend text (#2632)', () => {
     // 4 pt and larger: the 7 pt key fits the text pitch, so nothing changes.
     for (const hpt of [400, 800, 1200]) {
       const rec = textRecorder(equalWidths);
-      renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: hpt }, names),
+      drawChartEx(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: hpt }, names),
         { x: 0, y: 0, w: 150, h: 300 }, PT_TO_PX);
       const keys = keysOf(rec.rects);
       expect(keys).toHaveLength(3);
@@ -553,7 +484,7 @@ describe('filled legend keys under small legend text (#2632)', () => {
 
   it('a single 3 pt row keeps its full-size key inside the band (review r1)', () => {
     const rec = textRecorder();
-    renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 300 }, ['Alpha']),
+    drawChartEx(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 300 }, ['Alpha']),
       { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
     const keys = keysOf(rec.rects);
     expect(keys).toHaveLength(1);
@@ -564,7 +495,6 @@ describe('filled legend keys under small legend text (#2632)', () => {
 
 describe('filled legend keys keep main\'s layout (#2632 review cases)', () => {
   // Paint only: the reservation, row count, band and row positions are main's.
-  // The expected text baselines are main's output, so every case passes there.
   type Box = { x: number; y: number; w: number; h: number; fill: string };
   const KEY = FILLED_LEGEND_KEY_PT * PT_TO_PX;
   const keysOf = (rects: Box[]): Box[] =>
@@ -572,22 +502,13 @@ describe('filled legend keys keep main\'s layout (#2632 review cases)', () => {
   const ys = (rec: ReturnType<typeof textRecorder>, labels: string[]) =>
     labels.map(label => rec.textYs.get(label) ?? null);
 
-  it('a 150 x 92 chart with a 14 pt title and 3 pt legend keeps its plot (r2)', () => {
-    const rec = textRecorder({ 'Long series label': 120, Short: 45 });
-    renderChart(rec.ctx, barModel({
-      title: 'Title', titleFontSizeHpt: 1400, legendPos: 'b', legendFontSizeHpt: 300,
-    }, ['Long series label', 'Short']), { x: 0, y: 0, w: 150, h: 92 }, PT_TO_PX);
-    expect(rec.texts).toEqual(expect.arrayContaining(['A', 'B', 'C']));
-    expect(ys(rec, ['Long series label', 'Short'])).toEqual([78, 86]);
-  });
-
   it('a manual legend without h keeps main\'s box, rows and keys (r2)', () => {
     const rec = textRecorder();
-    renderChart(rec.ctx, barModel({
+    drawChartEx(rec.ctx, barModel({
       legendPos: 'r', legendFontSizeHpt: 300,
       legendManualLayout: { xMode: 'edge', yMode: 'edge', x: 0.7, y: 0.1, w: 0.25 },
     }, ['Alpha', 'Bravo', 'Charlie']), { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
-    expect(ys(rec, ['Alpha', 'Bravo', 'Charlie'])).toEqual([94.375, 102.375, 110.375]);
+    expect(ys(rec, ['Alpha', 'Bravo', 'Charlie'])).toEqual([110, 118, 126]);
     expect(keysOf(rec.rects)).toHaveLength(3);
   });
 
@@ -595,7 +516,7 @@ describe('filled legend keys keep main\'s layout (#2632 review cases)', () => {
     const rec = textRecorder({ Alpha: 120, Bravo: 120, Charlie: 120, Delta: 120 });
     const model = barModel({ legendPos: 'b', legendFontSizeHpt: 300 }, ['Alpha', 'Bravo', 'Charlie', 'Delta']);
     model.series = model.series.map((s, i) => (i === 0 ? s : { ...s, seriesType: 'line' }));
-    renderChart(rec.ctx, model, { x: 0, y: 0, w: 150, h: 80 }, PT_TO_PX);
+    drawChartEx(rec.ctx, model, { x: 0, y: 0, w: 150, h: 80 }, PT_TO_PX);
     expect(ys(rec, ['Alpha', 'Bravo', 'Charlie', 'Delta'])).toEqual([62, 70, null, null]);
   });
 
@@ -610,22 +531,15 @@ describe('filled legend keys keep main\'s layout (#2632 review cases)', () => {
     ];
     for (const [h, rows] of expected) {
       const rec = textRecorder({ Alpha: 120, Bravo: 120, Charlie: 120 });
-      renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 300 }, ['Alpha', 'Bravo', 'Charlie']),
+      drawChartEx(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 300 }, ['Alpha', 'Bravo', 'Charlie']),
         { x: 0, y: 0, w: 150, h }, PT_TO_PX);
       expect(ys(rec, ['Alpha', 'Bravo', 'Charlie'])).toEqual(rows);
     }
   });
 
-  it('a single-row legend whose key fits takes nothing more from the plot (r1)', () => {
-    const rec = textRecorder();
-    renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 300 }, ['Alpha']),
-      { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
-    expect(ys(rec, ['Alpha', 'A'])).toEqual([194, 166.25]);
-  });
-
   it('keeps marker-only keys of a narrow side legend at full size (r1)', () => {
-    // 8 pt at 4/3: the marker key is 17.07 px wide; a 19 px column holds it
-    // but no text, so each entry is 4 px tall. Marker keys keep their size.
+    // 8 pt at 4/3: a 26 px column holds the 25.6 px line key but no text, so
+    // each entry is 4 px tall. Marker keys keep their size.
     const radii = (boxW: number, boxH: number): number[] => {
       const arcs: number[] = [];
       const state: Record<string, unknown> = {
@@ -659,9 +573,321 @@ describe('filled legend keys keep main\'s layout (#2632 review cases)', () => {
       }, []), RECT, PT_TO_PX);
       return arcs;
     };
-    const narrow = radii(19, 30);
+    const narrow = radii(26, 30);
     const wide = radii(120, 0.5 * RECT.h);
     expect(narrow.length).toBeGreaterThan(0);
     expect(narrow[narrow.length - 1]).toBeCloseTo(wide[wide.length - 1], 9);
+  });
+});
+
+describe('distance from a legend to the chart edge', () => {
+  /** `alignedExtra` is added to widths measured with a set `textAlign`. */
+  const recordText = (chart: ChartModel, rect: ChartRect, alignedExtra = 0) => {
+    const drawn = new Map<string, { x: number; y: number }>();
+    const state: Record<string, unknown> = { font: '10px sans-serif', globalAlpha: 1 };
+    const ctx = new Proxy(state, {
+      get(_t, prop: string) {
+        if (prop === 'measureText') {
+          return (t: string) => ({ width: String(t).length * 6 + (state.textAlign ? alignedExtra : 0) });
+        }
+        if (prop === 'fillText') return (t: string, x: number, y: number) => { drawn.set(String(t), { x, y }); };
+        if (prop === 'getLineDash') return () => [];
+        if (prop === 'createLinearGradient' || prop === 'createRadialGradient') {
+          return () => ({ addColorStop() {} });
+        }
+        return prop in state ? state[prop] : () => undefined;
+      },
+      set(_t, prop: string, value) { state[prop] = value; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+    renderChart(ctx, chart, rect, PT_TO_PX, 0, { render: renderSimpleThreeDChart });
+    return drawn;
+  };
+  /** Text of 3-D bottom legends to the chart edge. */
+  const EDGE = 9.6 * PT_TO_PX;
+
+  it.each([300, 800, 1000])('reserves the row of a bottom legend with %i/100 pt text and 6 pt', (hpt) => {
+    // The rows have the ascent and descent of the font, without font boxes 1 em.
+    const row = chartTextFontSizePx(hpt, PT_TO_PX)! + 5.9 * PT_TO_PX;
+    const at = (over: Partial<ChartModel>) => recordText(
+      barModel({ legendPos: 'b', legendFontSizeHpt: hpt, ...over }, ['Alpha']), RECT,
+    );
+    expect(at({}).get('Alpha')!.y).toBeCloseTo(RECT.h - 6 * PT_TO_PX - row / 2, 9);
+    // The plot, and so its category labels, end above the legend too.
+    const reserve = row + 6 * PT_TO_PX;
+    expect(at({ showLegend: false }).get('A')!.y - at({}).get('A')!.y).toBeCloseTo(reserve, 0);
+  });
+
+  it('keeps 9.6 pt below the bottom legend of a 3-D chart', () => {
+    const row = Math.max(chartTextFontSizePx(1000, PT_TO_PX)! * 1.45, 12);
+    const drawn = recordText(barModel({
+      threeD: { rotationX: 15, rotationY: 20, perspective: 30 }, legendFontSizeHpt: 1000,
+    }, ['Alpha']), RECT);
+    expect(drawn.get('Alpha')!.y).toBeCloseTo(RECT.h - EDGE - row / 2, 9);
+  });
+
+  it('gives the rows of a capped legend precedence over the margin', () => {
+    const metrics = { itemWidths: [400, 400, 400], rowHeight: 20, itemGap: 12, horizontalPadding: 8, verticalPadding: 4 };
+    const reserve = (h: number, side: 'b' | 't' = 'b') => chartLegendReserve(
+      barModel({ legendPos: side }, ONE_ROW), 640, h, { ...metrics, bottomMargin: 10 },
+    )!;
+    expect(reserve(400)).toMatchObject({ reserveH: 74, rowCount: 3, boxH: 64 });
+    expect(reserve(220)).toMatchObject({ reserveH: 66, rowCount: 3, boxH: 64 });
+    expect(reserve(200)).toMatchObject({ reserveH: 60, rowCount: 2 });
+    expect(reserve(200).boxH).toBeUndefined();
+    expect(reserve(400, 't').reserveH).toBe(64);
+  });
+
+  // See OFFICE_LEGEND_PT; a slot is 0.9 of a 10 pt line wide.
+  const PT = PT_TO_PX;
+  const contentW = (name: string) => 9 * PT + name.length * 6;
+  const TEXT_EDGE = 10.15 * PT;
+  // Two categories, a quarter of the plot from each side, bound a column plot.
+  const plotOf = (chart: ChartModel, rect: ChartRect) => {
+    const drawn = recordText({ ...chart, categories: ['A', 'B'] }, rect);
+    const [a, b] = [drawn.get('A')!.x, drawn.get('B')!.x];
+    return { drawn, left: a - (b - a) / 2, right: b + (b - a) / 2 };
+  };
+
+  it.each(['r', 'tr'] as const)('gives a %s legend the space Office does', (legendPos) => {
+    for (const name of ['Al', 'A longer entry']) {
+      const { drawn, right } = plotOf(barModel({ legendPos }, [name]), RECT);
+      expect(drawn.get(name)!.x + name.length * 6).toBeCloseTo(RECT.w - TEXT_EDGE, 9);
+      expect(right).toBeCloseTo(RECT.w - contentW(name) - 23 * PT, 6);
+    }
+  });
+
+  it('gives a left legend the same space', () => {
+    const name = 'Alpha';
+    const none = plotOf(barModel({ showLegend: false }, [name]), RECT);
+    const { drawn, left } = plotOf(barModel({ legendPos: 'l' }, [name]), RECT);
+    expect(drawn.get(name)!.x).toBeCloseTo(16.85 * PT, 9);
+    expect(left - none.left).toBeCloseTo(contentW(name) + 12 * PT, 6);
+  });
+
+  // A third of 492 px less the 12 px slot and 3.2 pt leaves 24 characters.
+  it('wraps longer entries and makes the legend as wide as the longest line', () => {
+    const rect = { x: 0, y: 0, w: 492, h: 360 };
+    const { drawn, right } = plotOf(barModel({ legendPos: 'r' }, [
+      'Revenue from services in northern Europe',
+      'Internationalisation-and-localisation-costs',
+      '漢'.repeat(24) + '、字',
+    ]), rect);
+    const lines = [...drawn.keys()].filter(text => text.length > 3);
+    expect(lines).toEqual([
+      'Revenue from services in', 'northern Europe',
+      'Internationalisation-', 'and-localisation-costs',
+      '漢'.repeat(23),
+    ]);
+    expect(drawn.has('漢、字')).toBe(true); // no line starts with a comma
+    const widest = 'Revenue from services in';
+    expect(drawn.get(widest)!.x + widest.length * 6).toBeCloseTo(rect.w - TEXT_EDGE, 9);
+    expect(right).toBeCloseTo(rect.w - contentW(widest) - 23 * PT, 6);
+  });
+
+  it('keeps every row as high as the one with the most lines, centred on the chart', () => {
+    const names = ['Alpha', 'Revenue from services in northern Europe', 'Omega'];
+    const drawn = recordText(barModel({ legendPos: 'r', legendFontSizeHpt: 1000 }, names), { x: 0, y: 0, w: 492, h: 360 });
+    const line = 10 * PT;
+    const row = 2 * line + 5.9 * PT;
+    const top = 180 - 1.5 * row + 5.9 * PT / 2 + line / 2;
+    expect(drawn.get('Alpha')!.y).toBeCloseTo(top, 9);
+    expect(drawn.get('Revenue from services in')!.y).toBeCloseTo(top + row, 9);
+    expect(drawn.get('northern Europe')!.y).toBeCloseTo(top + row + line, 9);
+    expect(drawn.get('Omega')!.y).toBeCloseTo(top + 2 * row, 9);
+  });
+
+  // Without font boxes a title line is one font size high, and the band has 9 pt more.
+  it.each([[null, 0], [1400, 23], [2400, 33]] as const)(
+    'centres a right legend below a title of %s and starts a top-right one there', (size, titlePt) => {
+      const at = (legendPos: 'r' | 'tr', n: number) => recordText(barModel({
+        legendPos, legendFontSizeHpt: 1000, title: size ? 'Title' : null, titleFontSizeHpt: size,
+      }, Array.from({ length: n }, (_, i) => `n${i}`)), { x: 0, y: 0, w: 480, h: 360 });
+      const row = 15.9 * PT;
+      const title = titlePt * PT;
+      expect(at('r', 3).get('n0')!.y).toBeCloseTo(title + (360 - title) / 2 - row, 9);
+      expect(at('tr', 3).get('n0')!.y).toBeCloseTo(title + 5.8 * PT + row / 2, 9);
+      expect(at('tr', 40).get('n0')!.y).toBeCloseTo(title + 11.8 * PT + row / 2, 9);
+    });
+
+  it('leaves out whole entries from the end, and lines only of a single entry', () => {
+    const words = (n: number, word: string) => Array.from({ length: n }, (_, i) => `${word}${i}`.padEnd(20, '-')).join(' ');
+    const shown = (names: string[], h: number) => {
+      const recorder = textRecorder();
+      renderChart(recorder.ctx, barModel({ legendPos: 'r', legendFontSizeHpt: 1000 }, names), { x: 0, y: 0, w: 480, h }, PT);
+      return recorder.texts.filter(text => text.endsWith('--')).map(text => text.replace(/-+$/, ''));
+    };
+    const names = [words(3, 'a'), words(3, 'b'), words(3, 'c')];
+    const room = 3 * (3 * 10 * PT + 5.9 * PT) + 2 * 9 * PT;
+    expect(shown(names, room + 0.1)).toHaveLength(9);
+    expect(shown(names, room - 0.1)).toEqual(['a0', 'a1', 'a2', 'b0', 'b1', 'b2']);
+  });
+
+  it('ends the last visible line of an entry higher than the chart with an ellipsis', () => {
+    // 200 px less twice 9 pt hold 13 lines of 10 pt; the entry has 30 lines.
+    const recorder = textRecorder();
+    const name = ['line0 is long', ...Array.from({ length: 29 }, (_, i) => `line${i + 1}`)].join('\n');
+    renderChart(recorder.ctx, barModel({ legendPos: 'r', legendFontSizeHpt: 1000 }, [name, 'b']), { x: 0, y: 0, w: 480, h: 200 }, PT);
+    const lines = recorder.texts.filter(text => text.startsWith('line'));
+    expect(lines).toEqual([...name.split('\n').slice(0, 12), 'line12…']);
+    const middle = (recorder.textYs.get('line0 is long')! + recorder.textYs.get('line12…')!) / 2;
+    expect(middle).toBeCloseTo(100, 9);
+    expect(recorder.texts).not.toContain('b');
+  });
+
+  // Office shows 5 of 8 entries with 3 lines in a 216 pt chart. Chromium rounds
+  // font boxes to whole pixels: 11.25 pt at 4/3 and 11.33 pt at 1.5, not 11.17.
+  it.each([1, 4 / 3, 1.5])('shows the same entries at %f px per pt', (scale) => {
+    const recorder = textRecorder();
+    const ctx = new Proxy(recorder.ctx, {
+      get: (target, prop) => prop !== 'measureText' ? Reflect.get(target, prop) : (text: string) => {
+        const size = Number.parseFloat(/([\d.]+)px/.exec(target.font)![1]);
+        return {
+          width: text.length, fontBoundingBoxAscent: Math.round(0.905 * size),
+          fontBoundingBoxDescent: Math.round(0.212 * size),
+        };
+      },
+      set: (target, prop, value) => Reflect.set(target, prop, value),
+    });
+    const names = Array.from({ length: 8 }, (_, i) => `n${i}\nx\ny`);
+    renderChart(ctx, barModel({ legendPos: 'r', legendFontSizeHpt: 1000 }, names),
+      { x: 0, y: 0, w: 360 * scale, h: 216 * scale }, scale);
+    expect(recorder.texts.filter(text => /^n\d$/.test(text))).toEqual(['n0', 'n1', 'n2', 'n3', 'n4']);
+  });
+
+  it('puts the key at the height of the first line', () => {
+    const recorder = textRecorder();
+    renderChart(recorder.ctx, barModel({ legendPos: 'r', legendFontSizeHpt: 1000 }, ['one\ntwo\nthree']), RECT, PT);
+    const side = 4.5 * PT;
+    const key = recorder.rects.find(rect => Math.abs(rect.w - side) < 1e-9 && Math.abs(rect.h - side) < 1e-9)!;
+    expect(key.y + side / 2).toBeCloseTo(recorder.textYs.get('one')!, 9);
+  });
+
+  it('moves the wrapped legend by a manual layout without a size', () => {
+    const names = ['Alpha', 'Revenue from services in northern Europe'];
+    const rect = { x: 0, y: 0, w: 500, h: 360 };
+    const at = (legendManualLayout: ChartModel['legendManualLayout']) =>
+      recordText(barModel({ legendPos: 'r', legendManualLayout }, names), rect);
+    const automatic = at(null);
+    const moved = at({ xMode: 'factor', yMode: 'factor', x: -0.1, y: 0.05 });
+    for (const line of ['Alpha', 'Revenue from services in', 'northern Europe']) {
+      expect(moved.get(line)!.x).toBeCloseTo(automatic.get(line)!.x - 50, 9);
+      expect(moved.get(line)!.y).toBeCloseTo(automatic.get(line)!.y + 18, 9);
+    }
+  });
+
+  it.each(['r', 'tr', 'l'] as const)('gives the names beside mixed keys one %s column', (legendPos) => {
+    const names = ['North', 'Trend'];
+    const model = barModel({ legendPos, legendFontSizeHpt: 1000 }, names);
+    model.series[1].seriesType = 'line';
+    const { drawn, right } = plotOf(model, RECT);
+    const [north, trend] = names.map(name => drawn.get(name)!);
+    expect(north.x).toBe(trend.x);
+    const content = 24 * PT + 5 * 6; // the slot of the line key
+    if (legendPos === 'l') expect(north.x).toBeCloseTo(31.85 * PT, 9);
+    else {
+      expect(north.x + 30).toBeCloseTo(RECT.w - TEXT_EDGE, 9);
+      expect(right).toBeCloseTo(RECT.w - content - 23 * PT, 6);
+    }
+  });
+
+  it.each([
+    ['a line without paint and a marker', { seriesType: 'line', lineHidden: true, showMarker: true, markerSymbol: 'circle' }],
+    ['a line without paint or marker', { seriesType: 'line', lineHidden: true, showMarker: false }],
+    ['stock without a line', { seriesType: 'stock', lineHidden: true }],
+  ] as Array<[string, Partial<ChartSeries>]>)('keeps the small key beside %s', (_what, over) => {
+    const model = barModel({ legendPos: 'r', legendFontSizeHpt: 1000 }, ['North', 'Trend']);
+    Object.assign(model.series[1], over);
+    const { drawn, right } = plotOf(model, RECT);
+    expect(drawn.get('North')!.x).toBe(drawn.get('Trend')!.x);
+    expect(right).toBeCloseTo(RECT.w - contentW('North') - 23 * PT, 6);
+  });
+
+  it('keeps the longest word whole when its width changes with textAlign', () => {
+    const names = ['North', 'Mediterranean'];
+    const drawn = recordText(barModel({ legendPos: 'r' }, names), RECT, 0.0002);
+    for (const name of names) expect(drawn.has(name)).toBe(true);
+  });
+
+  it('gives a stock chart the plot margin beside its legend', () => {
+    const { right } = plotOf(barModel({ chartType: 'stock', legendPos: 'r' }, ['High', 'Low', 'Close']), RECT);
+    const { right: bare } = plotOf(barModel({ chartType: 'stock', showLegend: false }, ['High', 'Low', 'Close']), RECT);
+    expect(bare).toBeCloseTo(RECT.w - 11 * PT, 6);
+    expect(right).toBeCloseTo(RECT.w - (24 * PT + 30) - 23 * PT, 6);
+  });
+
+  it('keeps title and legend of a low chart, and the plot while it has some height', () => {
+    const texts = (h: number) => [...recordText(barModel({
+      title: 'Title', titleFontSizeHpt: 1400, legendPos: 'b', legendFontSizeHpt: 300,
+    }, ['Long series label', 'Short']), { x: 0, y: 0, w: 150, h }).keys()];
+    expect(texts(80)).toEqual(['Title', 'Long series label', 'Short']);
+    expect(texts(100)).toEqual(expect.arrayContaining(['Title', 'A', 'B', 'C', 'Long series label', 'Short']));
+  });
+
+  it('shares the height left in a low chart between plot and axis labels', () => {
+    // 108 pt high, four entries in one column: Office leaves 5.1 pt to the plot.
+    const heights = [90, 108, 120, 144].map((h) => {
+      const recorder = textRecorder({});
+      const lines: number[] = [];
+      const ctx = new Proxy(recorder.ctx, {
+        get: (target, prop) => prop === 'moveTo'
+          ? (_x: number, y: number) => { if (String(target.strokeStyle).toUpperCase() === '#FF00FF') lines.push(y); }
+          : Reflect.get(target, prop),
+        set: (target, prop, value) => Reflect.set(target, prop, value),
+      });
+      renderChart(ctx, barModel({
+        legendPos: 'b', legendFontSizeHpt: 1000, catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000,
+        valAxisMajorGridlines: true, valAxisGridlineColor: 'FF00FF', valMin: 0, valMax: 5,
+      }, Array.from({ length: 4 }, (_, i) => `Entry number ${i} of the legend`)), { x: 0, y: 0, w: 300, h }, 1);
+      return lines.length ? Math.max(...lines) - Math.min(...lines) : 0;
+    });
+    expect(heights[0]).toBe(0);
+    expect(heights[1]).toBeGreaterThan(4);
+    expect(heights[1]).toBeLessThan(9);
+    expect(heights[2]).toBeGreaterThan(heights[1]);
+    expect(heights[3]).toBeGreaterThan(30);
+  });
+
+  // Legends once took the whole height of low charts, which stayed blank.
+  it.each([
+    'clusteredBar', 'clusteredBarH', 'stackedBar', 'line', 'area', 'scatter', 'bubble', 'stock', 'pie', 'doughnut', 'radar',
+  ])('never leaves a small %s chart blank', (chartType) => {
+    let seed = 7;
+    const random = (max: number) => (seed = seed * 48271 % 2147483647) % max;
+    for (let round = 0; round < 150; round++) {
+      const legendPos = (['b', 't', 'r', 'l', 'tr'] as const)[round % 5];
+      const names = Array.from({ length: 2 + random(8) }, (_, i) => `N${i} ${'revenue '.repeat(random(7))}`.trim());
+      const model = barModel({
+        chartType, legendPos, title: round % 3 ? 'Title' : null, titleFontSizeHpt: 1400,
+        legendFontSizeHpt: 700 + 100 * random(11), catAxisTitle: round % 4 ? null : 'Axis',
+      }, names);
+      if (chartType === 'pie' || chartType === 'doughnut') {
+        Object.assign(model, { categories: names, series: [{ name: 'S', values: names.map((_, i) => i + 1), categories: names }] });
+      }
+      const rect = { x: 0, y: 0, w: 110 + random(300), h: 80 + random(180) };
+      const drawn = [...recordText(model, rect).keys()];
+      const what = `${rect.w} x ${rect.h} ${legendPos} ${names.length}`;
+      if (model.title) expect(drawn, what).toContain('Title');
+      expect(drawn.some(text => text.startsWith('N')), what).toBe(true);
+    }
+  });
+
+  it('keeps an outline-only key with an outline wider than the key drawable', () => {
+    const strokes: Array<{ w: number; h: number }> = [];
+    const ctx = new Proxy(textRecorder().ctx, {
+      get: (target, prop) => prop === 'strokeRect'
+        ? (_x: number, _y: number, w: number, h: number) => { strokes.push({ w, h }); }
+        : Reflect.get(target, prop),
+      set: (target, prop, value) => Reflect.set(target, prop, value),
+    });
+    const model = barModel({ legendPos: 'r', legendFontSizeHpt: 300 }, ['Alpha']);
+    Object.assign(model.series[0], { color: '00000000', lineColor: '000000', lineWidthEmu: 76200 });
+    renderChart(ctx, model, RECT, PT);
+    const key = strokes.find(stroke => stroke.w < 1.35 * PT)!;
+    expect(Math.min(key.w, key.h)).toBeGreaterThan(0);
+  });
+
+  it('keeps the plot of a legend that overlays it', () => {
+    const at = (over: Partial<ChartModel>) => plotOf(barModel({ legendPos: 'r', ...over }, ['Alpha']), RECT);
+    expect(at({ legendOverlay: true }).right).toBeCloseTo(at({ showLegend: false }).right, 9);
   });
 });

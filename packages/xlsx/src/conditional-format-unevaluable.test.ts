@@ -56,15 +56,15 @@ describe('parser-preserved unimplemented formula inlets', () => {
 });
 
 describe('expression ingress', () => {
-  // Mathematically TRUE (1*1+2*1>0), but SUMPRODUCT is not in the
+  // Mathematically TRUE ((1-1)^2+(2-1)^2>0), but SUMXMY2 is not in the
   // evaluator's function table.
-  const sumproductCells = [num(1, 1, 1), num(2, 1, 2), num(1, 2, 1), num(2, 2, 1), num(1, 3, 5)];
-  const sumproduct: CfRule = {
-    type: 'expression', formula: 'SUMPRODUCT(A1:A2,B1:B2)>0', dxfId: 1, priority: 1, stopIfTrue: true,
+  const unlistedCells = [num(1, 1, 1), num(2, 1, 2), num(1, 2, 1), num(2, 2, 1), num(1, 3, 5)];
+  const unlisted: CfRule = {
+    type: 'expression', formula: 'SUMXMY2(A1:A2,B1:B2)>0', dxfId: 1, priority: 1, stopIfTrue: true,
   };
 
-  it('an unsupported SUMPRODUCT keeps the lower rule and does not stop', () => {
-    const ws = sheet(sumproductCells, [{ sqref: [C1], rules: [lowerRed, sumproduct] }]);
+  it('an unsupported SUMXMY2 keeps the lower rule and does not stop', () => {
+    const ws = sheet(unlistedCells, [{ sqref: [C1], rules: [lowerRed, unlisted] }]);
     const before = structuredClone(ws.rows);
     const result = evaluate(ws, 1, 3);
     expect(result.fontColor).toBeUndefined();
@@ -76,7 +76,7 @@ describe('expression ingress', () => {
   it('valid FALSE / zero / Excel error results are no-matches that do not stop', () => {
     for (const formula of ['FALSE', '0', '#N/A=1', '1/0>0', 'A1>100']) {
       const rule: CfRule = { type: 'expression', formula, dxfId: 1, priority: 1, stopIfTrue: true };
-      const result = evaluate(sheet(sumproductCells, [{ sqref: [C1], rules: [rule, lowerRed] }]), 1, 3);
+      const result = evaluate(sheet(unlistedCells, [{ sqref: [C1], rules: [rule, lowerRed] }]), 1, 3);
       expect(result.fill?.fgColor, formula).toBe('#FF0000');
     }
   });
@@ -90,8 +90,8 @@ describe('expression ingress', () => {
 
   it('a supported stopping rule prevents evaluation of lower rules', () => {
     const stop: CfRule = { type: 'expression', formula: 'TRUE', dxfId: 1, priority: 1, stopIfTrue: true };
-    const lower = { ...sumproduct, priority: 2, stopIfTrue: false };
-    const result = evaluate(sheet(sumproductCells, [{ sqref: [C1], rules: [stop, lower, lowerRed] }]), 1, 3);
+    const lower = { ...unlisted, priority: 2, stopIfTrue: false };
+    const result = evaluate(sheet(unlistedCells, [{ sqref: [C1], rules: [stop, lower, lowerRed] }]), 1, 3);
     expect(result.fontColor).toBe('#0000FF');
     expect(result.fill).toBeUndefined();
   });
@@ -113,14 +113,14 @@ describe('cellIs ingress', () => {
   const run = (rule: CfRule, extra: Cell[] = []) =>
     evaluate(sheet([num(1, 3, 5), ...extra], [{ sqref: [C1], rules: [rule, lowerRed] }]), 1, 3);
 
-  it('an operand outside the literal/reference grammar neither formats nor stops', () => {
-    const result = run(cellIs('greaterThan', ['A1+1']), [num(1, 1, 1)]);
+  it('an operand that cannot be evaluated neither formats nor stops', () => {
+    const result = run(cellIs('greaterThan', ['UNKNOWN(A1)+1']), [num(1, 1, 1)]);
     expect(result.fill?.fgColor).toBe('#FF0000');
     expect(result.fontColor).toBeUndefined();
   });
 
-  it('a cached Excel error, a blank and a type mismatch are no-matches', () => {
-    for (const extra of [[err(1, 2, '#N/A')], [], [at(1, 2, { type: 'bool', bool: false })], [at(1, 2, { type: 'text', text: 'x' })]]) {
+  it('a cached Excel error and values of a later type are no-matches', () => {
+    for (const extra of [[err(1, 2, '#N/A')], [at(1, 2, { type: 'bool', bool: false })], [at(1, 2, { type: 'text', text: 'x' })]]) {
       const result = run(cellIs('greaterThan', ['$B$1']), extra);
       expect(result.fill?.fgColor).toBe('#FF0000');
       expect(result.fontColor).toBeUndefined();
@@ -150,7 +150,7 @@ describe('scale-rule activity ingress', () => {
     evaluate(sheet([num(1, 1, 1), num(2, 1, 5), num(3, 1, 9), ...extra], [{ sqref: [A1_A3], rules: [rule, lowerRed] }]), 2, 1);
 
   it('an unsupported activity formula neither paints nor stops', () => {
-    for (const formula of ['SUM(A1:A2)', 'SUMPRODUCT(A1:A3)']) {
+    for (const formula of ['UNKNOWN(A1:A2)', 'LAMBDA(1)']) {
       const result = run(bar(formula));
       expect(result.dataBar, formula).toBeUndefined();
       expect(result.fill?.fgColor, formula).toBe('#FF0000');
@@ -194,8 +194,17 @@ describe('cfvo threshold ingress', () => {
     cfvos: [{ kind: 'percent', value: '0' }, middle, { kind: 'percent', value: '67' }],
   });
 
-  it('formula thresholds (including the numeric-prefix 1+1) are skipped in all three types', () => {
-    for (const value of ['$A$1', '1+1', 'MAX(A1:A3)']) {
+  it('formula thresholds are evaluated in all three types', () => {
+    // The formatted cell is 5, over 1..9.
+    expect(run(scale({ kind: 'formula', value: '$A$2' })).fill?.fgColor).toBe('#000000');
+    expect(run(bar({ kind: 'num', value: '$A$1+0' })).dataBar?.ratio).toBe(0.5);
+    expect(run(bar({ kind: 'num', value: '1+1' })).dataBar?.ratio).toBeCloseTo(3 / 7);
+    expect(run(icons({ kind: 'formula', value: 'MAX($A$1:$A$3)-4' })).iconSet?.index).toBe(1);
+    expect(run(icons({ kind: 'formula', value: 'MAX($A$1:$A$3)' })).iconSet?.index).toBe(0);
+  });
+
+  it('a threshold formula without a numeric result is skipped in all three types', () => {
+    for (const value of ['"x"', 'TRUE', '1/0', 'UNKNOWN(1)', '$A$1:$A$3']) {
       const formula: CfValue = { kind: 'formula', value };
       expect(run(scale(formula)).fill?.fgColor, value).toBe('#FF0000'); // no guessed scale; lower rule paints
       const dataBar = run(bar(formula));
@@ -205,8 +214,12 @@ describe('cfvo threshold ingress', () => {
       expect(iconSet.iconSet, value).toBeUndefined();
       expect(iconSet.fill?.fgColor, value).toBe('#FF0000');
     }
-    // A num threshold written as a formula is not read as its numeric prefix.
-    expect(run(bar({ kind: 'num', value: '1+1' })).dataBar).toBeUndefined();
+  });
+
+  it('a threshold formula that refers to a blank cell is 0', () => {
+    const run0 = (value: string) => run(scale({ kind: 'formula', value })).fill?.fgColor;
+    expect(run0('$C$1')).toBe(run0('0'));
+    expect(run0('$C$1')).not.toBe('#FF0000');
   });
 
   it('a formula threshold without text is skipped', () => {
@@ -230,7 +243,7 @@ describe('cfvo threshold ingress', () => {
   });
 
   it('an inactive rule with an unresolvable threshold neither paints nor stops', () => {
-    const rule: CfRule = { ...(bar({ kind: 'formula', value: '$A$1' }) as Extract<CfRule, { type: 'dataBar' }>), activeFormula: '0' };
+    const rule: CfRule = { ...(bar({ kind: 'formula', value: '$C$1' }) as Extract<CfRule, { type: 'dataBar' }>), activeFormula: '0' };
     const result = run(rule);
     expect(result.dataBar).toBeUndefined();
     expect(result.fill?.fgColor).toBe('#FF0000');

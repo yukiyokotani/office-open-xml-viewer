@@ -195,12 +195,14 @@ function documentWith(runs: DocRun[], fonts: Readonly<{
 }
 
 /** A Canvas whose every scalar advances half an em, at any size. */
-function halfEmContext(): CanvasRenderingContext2D {
+const halfEmContext = (): CanvasRenderingContext2D => fixedEmContext(0.5);
+
+function fixedEmContext(advanceEm: number): CanvasRenderingContext2D {
   const ctx = {
     font: '10px serif', letterSpacing: '0px', fontKerning: 'auto',
     measureText(text: string) {
       const px = Number.parseFloat(/([\d.]+)px/.exec(ctx.font)?.[1] ?? '10');
-      return { width: [...text].length * px / 2,
+      return { width: [...text].length * px * advanceEm,
         actualBoundingBoxAscent: px * 0.8, actualBoundingBoxDescent: px * 0.2,
         fontBoundingBoxAscent: px * 0.8, fontBoundingBoxDescent: px * 0.2 } as TextMetrics;
     },
@@ -275,10 +277,23 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
     expect(layoutServices.text.averageCharWidthRatio?.(font)).toBeCloseTo(0.5, 9);
     const segments = buildSegments([run('two words')], {
       pageIndex: 0, totalPages: 1, layoutServices, characterSpacingControl: 'compressPunctuation',
-      compat: { ...DEFAULT_DOCX_COMPAT_PROFILE, latinInterwordXavgFloor: 'always' },
+      compat: { ...DEFAULT_DOCX_COMPAT_PROFILE, latinInterwordXavgFloor: true },
     });
     const text = segments.find((segment) => 'text' in segment) as LayoutTextSeg | undefined;
-    expect(text?.latinSpaceAverageWidthRatio).toBeCloseTo(0.5, 9);
+    expect(text?.latinSpaceFloorRatio).toBeCloseTo(0.25, 9);
+  });
+
+  it('floors Latin interword space at a quarter em where single-byte cells are balanced', () => {
+    const model = documentWith([run('two words')]);
+    // Every glyph is 0.4 em wide, so half the average width is 0.2 em.
+    const layoutServices = createLayoutServices(model, { measureContext: fixedEmContext(0.4) });
+    const floor = (balanceSingleByteDoubleByteWidth: boolean) => (buildSegments([run('two words')], {
+      pageIndex: 0, totalPages: 1, layoutServices, characterSpacingControl: 'compressPunctuation',
+      compat: { ...DEFAULT_DOCX_COMPAT_PROFILE, latinInterwordXavgFloor: true,
+        balanceSingleByteDoubleByteWidth },
+    }).find((segment) => 'text' in segment) as LayoutTextSeg | undefined)?.latinSpaceFloorRatio;
+    expect(floor(false)).toBeCloseTo(0.2, 9);
+    expect(floor(true)).toBeCloseTo(0.25, 9);
   });
 });
 
