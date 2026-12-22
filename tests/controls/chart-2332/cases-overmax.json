@@ -1,0 +1,245 @@
+[
+ {
+  "id": "overmax-01",
+  "file": "chart-2332-overmax.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "parameter": "column; showDLblsOverMax absent",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-02",
+  "file": "chart-2332-overmax.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 5,
+  "parameter": "line; showDLblsOverMax absent",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-03",
+  "file": "chart-2332-overmax.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 9,
+  "parameter": "stacked column; showDLblsOverMax absent",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-04",
+  "file": "chart-2332-overmax.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "parameter": "column; showDLblsOverMax val 0",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-05",
+  "file": "chart-2332-overmax.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 5,
+  "parameter": "line; showDLblsOverMax val 0",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-06",
+  "file": "chart-2332-overmax.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 9,
+  "parameter": "stacked column; showDLblsOverMax val 0",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-07",
+  "file": "chart-2332-overmax.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "parameter": "column; showDLblsOverMax val 1",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-08",
+  "file": "chart-2332-overmax.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 5,
+  "parameter": "line; showDLblsOverMax val 1",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-09",
+  "file": "chart-2332-overmax.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 9,
+  "parameter": "stacked column; showDLblsOverMax val 1",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-2007-01",
+  "file": "chart-2332-overmax-2007.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "parameter": "column; showDLblsOverMax absent",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-2007-02",
+  "file": "chart-2332-overmax-2007.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 5,
+  "parameter": "line; showDLblsOverMax absent",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-2007-03",
+  "file": "chart-2332-overmax-2007.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 9,
+  "parameter": "stacked column; showDLblsOverMax absent",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-2007-04",
+  "file": "chart-2332-overmax-2007.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "parameter": "column; showDLblsOverMax val 0",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-2007-05",
+  "file": "chart-2332-overmax-2007.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 5,
+  "parameter": "line; showDLblsOverMax val 0",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-2007-06",
+  "file": "chart-2332-overmax-2007.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 9,
+  "parameter": "stacked column; showDLblsOverMax val 0",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-2007-07",
+  "file": "chart-2332-overmax-2007.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "parameter": "column; showDLblsOverMax val 1",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-2007-08",
+  "file": "chart-2332-overmax-2007.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 5,
+  "parameter": "line; showDLblsOverMax val 1",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-2007-09",
+  "file": "chart-2332-overmax-2007.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 9,
+  "parameter": "stacked column; showDLblsOverMax val 1",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-xlsx-01",
+  "file": "chart-2332-overmax-xlsx.xlsx",
+  "page": 1,
+  "row": 1,
+  "column": 1,
+  "parameter": "column; showDLblsOverMax absent",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-xlsx-02",
+  "file": "chart-2332-overmax-xlsx.xlsx",
+  "page": 1,
+  "row": 1,
+  "column": 2,
+  "parameter": "line; showDLblsOverMax absent",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-xlsx-03",
+  "file": "chart-2332-overmax-xlsx.xlsx",
+  "page": 1,
+  "row": 1,
+  "column": 3,
+  "parameter": "stacked column; showDLblsOverMax absent",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-xlsx-04",
+  "file": "chart-2332-overmax-xlsx.xlsx",
+  "page": 1,
+  "row": 2,
+  "column": 1,
+  "parameter": "column; showDLblsOverMax val 0",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-xlsx-05",
+  "file": "chart-2332-overmax-xlsx.xlsx",
+  "page": 1,
+  "row": 2,
+  "column": 2,
+  "parameter": "line; showDLblsOverMax val 0",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-xlsx-06",
+  "file": "chart-2332-overmax-xlsx.xlsx",
+  "page": 1,
+  "row": 2,
+  "column": 3,
+  "parameter": "stacked column; showDLblsOverMax val 0",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-xlsx-07",
+  "file": "chart-2332-overmax-xlsx.xlsx",
+  "page": 1,
+  "row": 3,
+  "column": 1,
+  "parameter": "column; showDLblsOverMax val 1",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-xlsx-08",
+  "file": "chart-2332-overmax-xlsx.xlsx",
+  "page": 1,
+  "row": 3,
+  "column": 2,
+  "parameter": "line; showDLblsOverMax val 1",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax-xlsx-09",
+  "file": "chart-2332-overmax-xlsx.xlsx",
+  "page": 1,
+  "row": 3,
+  "column": 3,
+  "parameter": "stacked column; showDLblsOverMax val 1",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ }
+]
