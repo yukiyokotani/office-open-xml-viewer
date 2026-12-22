@@ -1054,6 +1054,76 @@ mod tests {
     }
 
     #[test]
+    fn title_of_a_secondary_value_axis_is_not_the_title_of_the_primary_one() {
+        let title = |text: &str| {
+            format!(
+                r#"<c:title><c:tx><c:rich><a:p><a:r><a:t>{text}</a:t></a:r></a:p></c:rich></c:tx></c:title>"#
+            )
+        };
+        let values =
+            r#"<c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit>"#;
+        let parse = |groups: String, axes: String| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>{groups}{axes}</c:plotArea></c:chart></c:chartSpace>"#
+            );
+            parse_chart_part(
+                chart_space_of(&xml).root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("chart with two value axes")
+        };
+        let secondary = |model: &ChartModel| {
+            let axis = model.secondary_val_axis.as_ref().expect("secondary axis");
+            axis.title.clone()
+        };
+
+        // Columns with a line on the right axis, written before the left one.
+        let combo = |left: &str| {
+            parse(
+                format!(
+                    r#"<c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:val>{values}</c:val></c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>
+                      <c:lineChart><c:ser><c:idx val="1"/><c:val>{values}</c:val></c:ser><c:axId val="3"/><c:axId val="4"/></c:lineChart>"#
+                ),
+                format!(
+                    r#"<c:valAx><c:axId val="4"/><c:axPos val="r"/>{}<c:crossAx val="3"/><c:crosses val="max"/></c:valAx>
+                      <c:catAx><c:axId val="1"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx>
+                      <c:valAx><c:axId val="2"/><c:axPos val="l"/>{left}<c:crossAx val="1"/></c:valAx>
+                      <c:catAx><c:axId val="3"/><c:delete val="1"/><c:axPos val="b"/><c:crossAx val="4"/></c:catAx>"#,
+                    title("Right"),
+                ),
+            )
+        };
+        let model = combo("");
+        assert_eq!(model.val_axis_title, None);
+        assert_eq!(secondary(&model).as_deref(), Some("Right"));
+        let model = combo(&title("Left"));
+        assert_eq!(model.val_axis_title.as_deref(), Some("Left"));
+        assert_eq!(secondary(&model).as_deref(), Some("Right"));
+
+        // Horizontal bars with scatter points on axes of their own.
+        let model = parse(
+            format!(
+                r#"<c:barChart><c:barDir val="bar"/><c:ser><c:idx val="0"/><c:val>{values}</c:val></c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>
+                  <c:scatterChart><c:ser><c:idx val="1"/><c:xVal>{values}</c:xVal><c:yVal>{values}</c:yVal></c:ser><c:axId val="3"/><c:axId val="4"/></c:scatterChart>"#
+            ),
+            format!(
+                r#"<c:catAx><c:axId val="1"/><c:axPos val="l"/><c:crossAx val="2"/></c:catAx>
+                  <c:valAx><c:axId val="2"/><c:axPos val="b"/><c:crossAx val="1"/></c:valAx>
+                  <c:valAx><c:axId val="4"/><c:axPos val="r"/>{}<c:crossAx val="3"/><c:crosses val="max"/></c:valAx>
+                  <c:valAx><c:axId val="3"/><c:axPos val="b"/>{}<c:crossAx val="4"/></c:valAx>"#,
+                title("Y2"),
+                title("X2"),
+            ),
+        );
+        assert_eq!(model.chart_type, "clusteredBarH");
+        assert_eq!(model.val_axis_title, None);
+        assert_eq!(model.cat_axis_title, None);
+    }
+
+    #[test]
     fn horizontal_bar_keeps_the_secondary_category_title_as_the_primary_fallback() {
         let xml = format!(
             r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>

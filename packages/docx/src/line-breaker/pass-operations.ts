@@ -1,5 +1,6 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
 import { materializeOnDemandCompression, onDemandHangingMark } from './punctuation-on-demand.js';
+import { settleClosedPairs } from './closing-pair-advance.js';
 import { isTopLineInkless, topLineAllowance, topLineAllowanceAvailable } from './top-line-punctuation.js';
 import { holdsUnreadText, inkAdvance, wholeOverlongRest, WINDOW_LINES } from './overlong-window.js';
 import { advanceLineBoundary } from './source-cursor.js';
@@ -56,6 +57,7 @@ import {
   commitMixedLineItem,
   createMixedSpaceState,
   performSettleMixedSpaces,
+  textBeforeWordOverflows,
   type MixedSpaceCandidate,
 } from './mixed-space-fit.js';
 import { applyBidiTabPostPass } from './tabs.js';
@@ -1430,8 +1432,9 @@ export function performFlush(
     const overflow = Math.min(breakerState.punctuationCompressionPx,
       Math.max(0, breakerState.currentWidth - (hanging?.advancePx ?? 0) - operationState.availW()));
     breakerState.currentWidth -= materializeOnDemandCompression(breakerState.currentLine, overflow, scale, operationState.characterGrid,
-      hanging);
+      hanging, breakerState.punctuationOverhangs);
   }
+  settleClosedPairs(breakerState.currentLine, scale);
   // The line's content and widths are decided. A segment holding several
   // applied §17.3.2.20 languages (a language seam is never a segment
   // boundary while lines are broken) becomes one segment per language here,
@@ -2635,7 +2638,7 @@ export function performFitLatinSpaces(
   next: LayoutTextSeg,
   nextFitWidth: number,
 ): boolean {
-  const { breakerState, availW, fitsMeasuredWidth } = operationState;
+  const { breakerState, availW, fitsMeasuredWidth, strNaturalAdvance } = operationState;
   if (!latinSpacesMayNarrow(operationState, next)) return false;
   const lastGap = breakerState.latinLineGaps.at(-1)!;
   const roomPx = breakerState.latinLineRoomPx + (lastGap.piece === breakerState.currentLine.at(-1)
@@ -2645,7 +2648,9 @@ export function performFitLatinSpaces(
   const required = Math.max(0, breakerState.currentWidth + restored + nextFitWidth - availW());
   if (
     required > roomPx ||
-    !fitsMeasuredWidth(breakerState.currentWidth + restored + nextFitWidth - required, availW())
+    !fitsMeasuredWidth(breakerState.currentWidth + restored + nextFitWidth - required, availW()) ||
+    (required > 0 && textBeforeWordOverflows(
+      breakerState.currentLine, breakerState.currentWidth + restored, availW(), strNaturalAdvance))
   ) {
     return false;
   }

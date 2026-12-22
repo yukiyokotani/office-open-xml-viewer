@@ -2001,9 +2001,15 @@ pub(super) fn parse_classic_impl(
             // so a bare `<c:marker/>` enables markers (val default true); absent
             // ⇒ false (line series draw no markers unless opted in).
             let chart_marker_default = group.and_then(|g| bool_child(g, "marker")).unwrap_or(false);
-            let chart_smooth_default = group
-                .filter(|owner| owner.tag_name().name() == "lineChart")
-                .and_then(|owner| bool_child(owner, "smooth"));
+            // §21.2.2.194 states no default for an omitted element: Word,
+            // PowerPoint and Excel draw a 2-D line or scatter series without
+            // `<c:smooth>` as a curve, except in files of Office 2007
+            // ([`super::Office2007Omissions`]).
+            let chart_smooth_default = group.and_then(|owner| match owner.tag_name().name() {
+                "lineChart" => Some(bool_child(owner, "smooth").unwrap_or(true)),
+                "scatterChart" => Some(true),
+                _ => None,
+            });
             let marker_node = child(*ser, "marker");
             let (
                 (
@@ -2814,6 +2820,15 @@ pub(super) fn parse_classic_impl(
             && Some(ax) == secondary_cat_ax
             && Some(ax) != cat_ax
             && secondary_cat_axis.as_ref().is_some_and(|axis| !axis.hidden)
+        {
+            continue;
+        }
+        // A secondary value axis, or the X axis of points over bars, keeps its
+        // title in its own model. The second X axis of a pure scatter chart
+        // still lends its title, as its own is not painted.
+        if ax.tag_name().name() == "valAx"
+            && Some(ax) != val_ax
+            && (Some(ax) == secondary_val_ax || (!is_scatter_axes && Some(ax) == secondary_cat_ax))
         {
             continue;
         }

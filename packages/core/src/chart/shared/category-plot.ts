@@ -81,6 +81,7 @@ export function categoryPlotSpace(
     catTitlePx: titleBands.catFontPx, valTitlePx: titleBands.valFontPx, axisTitles,
     hasDataTable, tableOwnsCategoryLabels, dataTableGap, dataTableBaseH,
     heightPx: h - estimated.t - estimated.b,
+    valLabelLinePt: showsValueLabels && valBox ? valBox.height * valFontPx / ptToPx : undefined,
     /** Longest text of a turned category label in an automatic plot. */
     turnedLabelMaxPx: chart.plotAreaManualLayout ? undefined : turned?.maxWidthPx,
     /** `edges`: the axes and their labels stand at the left and bottom edge of the

@@ -31,7 +31,7 @@ import { chartDataTableCategoryWidth, measureChartDataTable, drawChartDataTable 
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, planValueAxis, catLabelsVisible, catLabelRotationRad } from '../shared/axis.js';
 import { drawSeriesTrendlines } from '../shared/trendline.js';
-import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
+import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, secondaryLabelLinePt, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, drawSeriesDataLabels } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
@@ -145,12 +145,13 @@ export function renderStockChart(
     const curve = overlayCurveExtent(lineSeries, sec?.logBase);
     if (curve) secondaryCurveValues.push(...curve);
   }
+  const secTickFontPx = Math.max(8, Math.min(11, h / 20));
+  const secFontPx = chartTextFontSizePx(sec?.fontSizeHpt, ptToPx) ?? secTickFontPx;
   const secScale = computeSecondaryAxis(
     sec, scaleSeries, phEst / ptToPx, 'y', false, false, undefined, undefined,
     secondaryCurveValues,
+    secondaryLabelLinePt(ctx, chart, sec, secFontPx, ptToPx),
   );
-  const secTickFontPx = Math.max(8, Math.min(11, h / 20));
-  const secFontPx = chartTextFontSizePx(sec?.fontSizeHpt, ptToPx) ?? secTickFontPx;
   const secSpace = secondaryAxisSpace(
     ctx, chart, sec, sec && secScale && !sec.hidden && sec.tickLabelPos !== 'none'
       ? secScale.majorLines.map(value => formatAxisTickWithUnits(
@@ -194,10 +195,13 @@ export function renderStockChart(
   if (!isFinite(dataMin)) { dataMin = 0; dataMax = 1; }
   if (chart.valMin != null) dataMin = chart.valMin;
   if (chart.valMax != null) dataMax = chart.valMax;
+  const planStock = (heightPx: number) => planValueAxis(
+    chart, dataMin, dataMax, heightPx / ptToPx, false, 'vertical', undefined, space.valLabelLinePt,
+  );
 
   const {
     px0, py0, pw, valLabelMaxW, secLabelMaxW, secLabelBandW, secondaryW, ...stockFrame
-  } = space.frame(planValueAxis(chart, dataMin, dataMax, phEst / ptToPx), false, secSpace, { edges: true });
+  } = space.frame(planStock(phEst), false, secSpace, { edges: true });
   let { ph } = stockFrame;
   drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx, titleBand.lines);
   if (pw <= 0 || ph <= 0) {
@@ -238,7 +242,7 @@ export function renderStockChart(
 
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
 
-  const plan = planValueAxis(chart, dataMin, dataMax, ph / ptToPx);
+  const plan = planStock(ph);
   if (plan.max - plan.min === 0) return;
   const toY = (v: number) => py0 + ph - plan.frac(v) * ph;
   const toYSecondary = secScale?.makeToY(py0, ph) ?? toY;
