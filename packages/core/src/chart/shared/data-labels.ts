@@ -576,7 +576,7 @@ export function drawCategoryDataLabels(
   cats: string[],
   n: number,
   xAt: (ci: number) => number,
-  yAt: (v: number) => number,
+  yAt: (value: number, ci: number) => number,
   plotted: (ci: number) => number,
   ph: number,
   ptToPx: number,
@@ -657,7 +657,7 @@ export function drawCategoryDataLabels(
       ? richFontFamilyForFace(labelFace)
       : fontFamily;
     drawDataLabelText(
-      ctx, xAt(ci), yAt(anchorValue), label, pos, fontSizePx, color, bold, labelFont,
+      ctx, xAt(ci), yAt(anchorValue, ci), label, pos, fontSizePx, color, bold, labelFont,
       markerGapAt?.(ci) ?? 0,
       bounds, ovr?.manualLayout,
       layoutReferenceRect,

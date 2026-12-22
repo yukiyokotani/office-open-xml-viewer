@@ -90,13 +90,26 @@ test('a visible or reversed secondary category axis stays outside the shared pai
     .toBe('unsupported');
 });
 
-test('date axes and horizontal bars keep a deleted secondary category axis outside', () => {
+test('date axes keep a deleted secondary category axis outside', () => {
   expect(classicPlotDispatch(combo(['line', 'line'], { hidden: true, dateAxis: true }))).toBe('unsupported');
   expect(classicPlotDispatch({ ...combo(['line', 'line'], { hidden: true }), catAxisIsDate: true }))
     .toBe('unsupported');
-  const horizontal = combo(['bar', 'line'], { hidden: true });
-  (horizontal.plotGroups as ChartPlotGroup[])[0].barDirection = 'bar';
-  expect(classicPlotDispatch(horizontal)).toBe('unsupported');
+});
+
+test('a line on deleted secondary categories shares the plot of horizontal bars', () => {
+  const horizontal = (extra: object = {}, axis: object = {}): ChartModel => {
+    const model = combo(['bar', 'line'], { hidden: true });
+    (model.plotGroups as ChartPlotGroup[])[0].barDirection = 'bar';
+    return { ...model, secondaryValAxis: { ...model.secondaryValAxis, crosses: 'max', ...axis }, ...extra } as ChartModel;
+  };
+  expect(classicPlotDispatch(horizontal())).toBe('bar-combo');
+  // What no control shows keeps the placeholder, so that no line is dropped.
+  for (const chart of [
+    horizontal({}, { crosses: 'autoZero' }), horizontal({}, { orientation: 'maxMin' }),
+    horizontal({}, { crossBetween: 'midCat' }), horizontal({ catAxisCrossBetween: 'midCat' }),
+    horizontal({ valAxisOrientation: 'maxMin' }), horizontal({ catAxisOrientation: 'maxMin' }),
+    horizontal({ catAxisIsDate: true }), horizontal({ secondaryCatAxis: { hidden: false } }),
+  ]) expect(classicPlotDispatch(chart)).toBe('unsupported');
 });
 
 test('bar routes keep a deleted secondary category axis they drew before sharing', () => {

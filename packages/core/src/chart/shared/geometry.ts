@@ -8,6 +8,11 @@ export function clamp(v: number, lo: number, hi: number): number {
 }
 
 
+/** Whether a plotted y lies above or below the plot, beyond rounding. */
+export const leavesPlot = (y: number, plotTop: number, plotHeight: number): boolean =>
+  y < plotTop - 0.01 || y > plotTop + plotHeight + 0.01;
+
+
 /** Append `pts` to the CURRENT path starting from `pts[0]` (which the caller has
  *  already `moveTo`'d, or the first point is the current pen position). When
  *  `smooth` and there are ≥3 points, draw a Catmull-Rom → cubic-Bézier curve

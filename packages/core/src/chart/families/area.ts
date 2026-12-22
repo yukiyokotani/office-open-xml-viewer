@@ -52,7 +52,7 @@ import {
   measureChartDataTable, drawChartDataTable,
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { catLabelsVisible, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, axisLabelPx, axisLabelAscentPx } from '../shared/axis.js';
+import { catLabelsVisible, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, axisLabelAscentPx } from '../shared/axis.js';
 import { drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
@@ -61,29 +61,14 @@ import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selected
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { axisCrossingValue, categoryAxisCrossingValue, drawLineGroupDecorations, farAxisSides } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
-import { appendCurve } from '../shared/geometry.js';
+import { appendCurve, leavesPlot } from '../shared/geometry.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
-import { drawCategoryErrorBars, scaledErrorBars } from '../shared/error-bars.js';
+import { drawCategoryErrorBars, withPercentErrorBars } from '../shared/error-bars.js';
 import { paintClassicDataPointPath } from '../shared/chartex-style.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Area chart
 // ═══════════════════════════════════════════════════════════════════════════
-/** Scale the error amounts of percent-stacked series like their values: to 100
- * on an axis of percent groups only, else to 1. */
-function withPercentErrorBars(chart: ChartModel): ChartModel {
-  const groups = indexChartPlotGroups(chart);
-  return { ...chart, series: chart.series.map((series, index) => {
-    const group = groups[index];
-    if (!series.errBars?.length || group?.grouping !== 'percentStacked') return series;
-    const multiplier = groups.every(other =>
-      other?.valueAxis !== group.valueAxis || other?.grouping === 'percentStacked') ? 100 : 1;
-    const members = chart.series.slice(group.seriesStart, group.seriesStart + group.seriesCount);
-    return { ...series, errBars: scaledErrorBars(series.errBars, ci =>
-      multiplier / (members.reduce((sum, member) => sum + Math.abs(member.values[ci] ?? 0), 0) || 1)) };
-  }) };
-}
-
 export function renderAreaChart(
   ctx: CanvasRenderingContext2D,
   chart: ChartModel,
@@ -96,7 +81,7 @@ export function renderAreaChart(
    * painted. */
   mixed = false,
 ): void {
-  if (mixed) chart = withPercentErrorBars(chart);
+  chart = withPercentErrorBars(chart);
   const { x, y, w, h } = r;
   const cats = chartCategories(chart);
   const catsNumeric = chartCategoriesNumeric(chart);
@@ -343,66 +328,53 @@ export function renderAreaChart(
   const computeAreaDataExtent = (): { min: number; max: number } => {
     let min = Infinity;
     let max = -Infinity;
+    const include = (value: number): void => {
+      if (!hasPlaceOnAxis(value, chart.valAxisLogBase, axisIsPercent)) return;
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    };
     for (let ci = 0; ci < n; ci++) {
       for (let areaIndex = 0; areaIndex < areaSeries.length; areaIndex++) {
         const { series } = areaSeries[areaIndex];
         if (isSecondarySeries(series) || series.values[ci] == null) continue;
-        min = Math.min(min, areaBaseValues[areaIndex][ci], areaTopValues[areaIndex][ci]);
-        max = Math.max(max, areaBaseValues[areaIndex][ci], areaTopValues[areaIndex][ci]);
+        include(areaBaseValues[areaIndex][ci]);
+        include(areaTopValues[areaIndex][ci]);
       }
       for (const { series } of lineSeries) {
         if (isSecondarySeries(series)) continue;
         const value = lineValue(series, ci);
-        if (value == null) continue;
-        min = Math.min(min, value);
-        max = Math.max(max, value);
+        if (value != null) include(value);
       }
     }
     if (!isFinite(min) || !isFinite(max)) return { min: 0, max: 1 };
     if (axisIsPercent) return { min: min < 0 ? -100 : 0, max: max > 0 ? 100 : 0 };
     return { min, max };
   };
-  let areaExtent = computeAreaDataExtent();
-  if (mixed || !axisIsPercent) {
-    const includeEndpoint = (value: number): void => {
-      areaExtent = {
-        min: Math.min(areaExtent.min, value),
-        max: Math.max(areaExtent.max, value),
-      };
-    };
-    for (let areaIndex = 0; areaIndex < areaSeries.length; areaIndex++) {
-      const { series } = areaSeries[areaIndex];
-      if (isSecondarySeries(series)) continue;
-      forEachErrorBarEndpoint(
-        series,
-        'y',
-        index => {
-          if (series.values[index] == null) return null;
-          return areaTopValues[areaIndex][index];
-        },
-        includeEndpoint,
-      );
+  const areaExtent = computeAreaDataExtent();
+  // On a percentStacked axis planValueAxis snaps error bars and curves to the
+  // percent unit.
+  const percentExtent: [number, number] = [0, 0];
+  const includeDrawn = (value: number): void => {
+    if (axisIsPercent) widenExtent(percentExtent, value);
+    else if (hasPlaceOnAxis(value, chart.valAxisLogBase, false)) {
+      areaExtent.min = Math.min(areaExtent.min, value);
+      areaExtent.max = Math.max(areaExtent.max, value);
     }
-    for (const { series } of lineSeries) {
-      if (isSecondarySeries(series)) continue;
-      forEachErrorBarEndpoint(series, 'y', index => lineValue(series, index), includeEndpoint);
-    }
+  };
+  for (let areaIndex = 0; areaIndex < areaSeries.length; areaIndex++) {
+    const { series } = areaSeries[areaIndex];
+    if (isSecondarySeries(series)) continue;
+    forEachErrorBarEndpoint(
+      series,
+      'y',
+      index => series.values[index] == null ? null : areaTopValues[areaIndex][index],
+      includeDrawn,
+    );
   }
-  let percentCurve: [number, number] | null = null;
   for (const { series, chartIndex } of lineSeries) {
     if (isSecondarySeries(series)) continue;
-    const curve = lineCurveExtent(series, chartIndex, chart.valAxisLogBase);
-    if (!curve) continue;
-    if (axisIsPercent) {
-      percentCurve = percentCurve
-        ? [Math.min(percentCurve[0], curve[0]), Math.max(percentCurve[1], curve[1])]
-        : curve;
-    } else {
-      areaExtent = {
-        min: Math.min(areaExtent.min, curve[0]),
-        max: Math.max(areaExtent.max, curve[1]),
-      };
-    }
+    forEachErrorBarEndpoint(series, 'y', index => lineValue(series, index), includeDrawn);
+    lineCurveExtent(series, chartIndex, chart.valAxisLogBase)?.forEach(includeDrawn);
   }
   const provisionalScale = planValueAxis(
     chart,
@@ -411,7 +383,7 @@ export function renderAreaChart(
     phEst / ptToPx,
     axisIsPercent,
     'vertical',
-    percentCurve,
+    percentExtent,
   );
   const manualValTickFontPx = chart.valAxisFontSizeHpt != null
     ? valAxFontPx
@@ -592,7 +564,7 @@ export function renderAreaChart(
   // Value axis is vertical → length = plot height (axis-length-aware auto major unit). An
   // explicit `<c:valAx><c:majorUnit>` (§21.2.2.103) overrides the auto step.
   const areaPlan = planValueAxis(
-    chart, areaExtent.min, areaExtent.max, ph / ptToPx, axisIsPercent, 'vertical', percentCurve,
+    chart, areaExtent.min, areaExtent.max, ph / ptToPx, axisIsPercent, 'vertical', percentExtent,
   );
 
   // crossBetween="between" (Office's default; ECMA-376 §21.2.2.32 leaves the
@@ -723,6 +695,14 @@ export function renderAreaChart(
     // Kept for symmetry with the line renderer above rather than dropped.
     const smooth = s.smooth === true;
     const paintAreaSeries = (target: CanvasRenderingContext2D): void => {
+      // An area beyond an authored bound ends at the plot edge (inferred).
+      const cut = cats.some((_, ci) => leavesPlot(yOf(plottedAreaValue(areaIndex, ci)), py0, ph));
+      if (cut) {
+        target.save();
+        target.beginPath();
+        target.rect(px0, py0, pw, ph);
+        target.clip();
+      }
       target.beginPath();
       if (stackedByArea[areaIndex]) {
         const topPts = [];
@@ -753,6 +733,7 @@ export function renderAreaChart(
         target, chart, 'dataPoint', s, undefined, styleIndex, color,
         1.5, ptToPx, { x: px0, y: py0, w: pw, h: ph }, shapeRotationDeg,
       )) target.stroke();
+      if (cut) target.restore();
     };
     paintChartStyleEffects(
       ctx,
@@ -881,8 +862,17 @@ export function renderAreaChart(
       // above), so every category index is a "plotted" point here regardless
       // of dispBlanksAs — pass true unconditionally (byte-stable: unchanged
       // from before this parameter existed).
+      // A label sits at half the height of the band its area fills (PowerPoint
+      // control exports of lone and stacked areas, also beside a line).
+      const baseY = categoryAxisYFor(s);
+      const onLogAxis = ((isSecondarySeries(s) ? sec?.logBase : chart.valAxisLogBase) ?? 0) >= 2;
+      const edgeY = (value: number): number => onLogAxis && value <= 0 ? baseY : yOf(value);
+      const rests = stackedByArea[areaIndex]
+        && !areaGroupMembers.some(group => group.areaIndices[0] === areaIndex);
+      const labelY = (value: number, ci: number): number =>
+        (edgeY(value) + (rests ? edgeY(areaBaseValues[areaIndex][ci]) : baseY)) / 2;
       drawCategoryDataLabels(
-        ctx, s, cats, n, toX, yOf, plottedOf, ph, ptToPx, chart.date1904 ?? false, true,
+        ctx, s, cats, n, toX, labelY, plottedOf, ph, ptToPx, chart.date1904 ?? false, true,
         chartFontFamily(chart, chart.dataLabelFontFace, 'minor'),
         // §21.2.2.48 `<c:dLblPos>` precedence: chart-level position, else the
         // area-chart default `'ctr'` (centered on the point, ECMA-376 default

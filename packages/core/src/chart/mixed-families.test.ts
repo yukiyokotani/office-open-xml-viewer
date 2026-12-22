@@ -527,19 +527,22 @@ describe('area, column and line groups', () => {
     expect(clips({ catAxisCrossBetween: 'midCat' })).toBe(clips({}) + 3);
   });
 
-  it('leaves columns without area or line in their bands for midCat', () => {
-    const own = (extra: Partial<ChartModel>) => marksOf(render(model([bar(), bar('secondary')], extra)).marks, 0);
-    expect(own({ catAxisCrossBetween: 'midCat' })).toEqual(own({}));
+  it.each([
+    ['alone', [bar()], {}],
+    ['on both axes', [bar(), bar('secondary')], {}],
+    ['below a line with its own visible categories', [bar(), line('secondary')], { secondaryCatAxis: { hidden: false, crosses: 'max' } }],
+  ] as [string, Group[], object][])('centers columns %s on the tick marks for midCat', (_, groups, extra) => {
+    const { marks, texts, clips } = render(model(groups, { ...extra, catAxisCrossBetween: 'midCat' }));
+    const labels = ['a', 'b', 'c'].map(name => texts.find(({ text }) => text === name)!.x);
+    marksOf(marks, 0).forEach((column, index) =>
+      expect((Math.min(...xs(column)) + Math.max(...xs(column))) / 2).toBeCloseTo(labels[index], 6));
+    expect(clips).toBeGreaterThanOrEqual(3);
   });
 
-  it.each([
-    ['a single category', () => ({ categories: ['a'] }), [
-      { kind: 'bar', series: [{ values: [40] }] }, { kind: 'line', series: [{ values: [60] }] }]],
-    ['a line with its own visible categories', () => ({ secondaryCatAxis: { hidden: false, crosses: 'max' } }), [
-      bar(), line('secondary')]],
-  ] as [string, () => object, Group[]][])('keeps the columns in their bands for midCat with %s', (_, extra, groups) => {
+  it('keeps the columns in their bands for midCat with a single category', () => {
+    const groups: Group[] = [{ kind: 'bar', series: [{ values: [40] }] }, { kind: 'line', series: [{ values: [60] }] }];
     const columns = (crossing: string) => marksOf(render(model(groups, {
-      ...extra(), catAxisCrossBetween: crossing,
+      categories: ['a'], catAxisCrossBetween: crossing,
     } as Partial<ChartModel>)).marks, 0);
     expect(columns('between').length).toBeGreaterThan(0);
     expect(columns('midCat')).toEqual(columns('between'));
@@ -741,12 +744,50 @@ describe('a line over horizontal bars', () => {
     expect(texts.map(({ text }) => text)).toContain('200');
   });
 
+  it('runs from right to left with reversed categories', () => {
+    const line = (extra: object) => {
+      const chart = scene(extra);
+      chart.series[1] = { ...chart.series[1], values: [20, 40, 80] };
+      return marksOf(render(chart).marks, 1).find(({ op }) => op === 'stroke')!;
+    };
+    const [forward, reversed] = [line({}), line({ catAxisOrientation: 'maxMin' })];
+    // Its values keep growing upward.
+    for (const mark of [forward, reversed]) {
+      expect(ys(mark)).toEqual([...ys(mark)].sort((a, b) => b - a));
+    }
+    expect(xs(forward)).toEqual([...xs(forward)].sort((a, b) => a - b));
+    expect(xs(reversed)).toEqual([...xs(reversed)].sort((a, b) => b - a));
+  });
+
+  it('on secondary axes follows a value axis at the right', () => {
+    const { marks, texts } = render(scene({
+      valMax: 100, secondaryValAxis: { hidden: false, min: 0, max: 600, crosses: 'max' },
+    }, 'secondary'));
+    const line = marksOf(marks, 1).find(({ op }) => op === 'stroke')!;
+    const [low, high] = ['0', '600'].map(value => texts.filter(({ text }) => text === value).at(-1)!);
+    const right = texts.find(({ text }) => text === '100')!.x;
+    // The axis is upright, beside the end of the bars' own axis.
+    expect(low.x).toBeCloseTo(high.x, 6);
+    expect(high.x).toBeGreaterThan(right);
+    expect(high.x).toBeLessThan(400);
+    expect(ys(line)[0]).toBeCloseTo(low.y + (high.y - low.y) * 60 / 600, 0);
+    expect(xs(line).at(-1)).toBeLessThan(right);
+  });
+
+  it('keeps its value axis inside an authored outer plot rectangle', () => {
+    const { texts } = render(scene({
+      valMax: 100, secondaryValAxis: { hidden: false, min: 0, max: 600, crosses: 'max' },
+      plotAreaManualLayout: { layoutTarget: 'outer', xMode: 'edge', yMode: 'edge', x: 0, y: 0, w: 1, h: 0.9 },
+    }, 'secondary'));
+    // The label starts at x and is 18 px wide; the rectangle ends at 400.
+    expect(texts.find(({ text }) => text === '600')!.x + 18).toBeLessThanOrEqual(400);
+  });
+
   it('is left out where no control shows it', () => {
     expect(drawn(scene())).toBe(true);
     for (const extra of [
-      { catAxisOrientation: 'maxMin' }, { valAxisOrientation: 'maxMin' }, { catAxisCrossBetween: 'midCat' },
+      { valAxisOrientation: 'maxMin' }, { catAxisCrossBetween: 'midCat' },
     ]) expect(drawn(scene(extra)), JSON.stringify(extra)).toBe(false);
-    expect(drawn(scene({}, 'secondary'))).toBe(false);
     const dates = { categories: ['45000', '45001', '45002'], catAxisIsDate: true };
     expect(drawn(scene(dates))).toBe(false);
     // Columns over horizontal bars: two bar groups, the first one horizontal.
@@ -764,13 +805,18 @@ describe('a line over horizontal bars', () => {
     expect(drawn(three)).toBe(false);
   });
 
-  it('paints no labels and no drop lines of the line', () => {
+  it('labels its points to the right, but paints no drop lines', () => {
     const chart = scene({ lineGroupDecorations: [{ groupIndex: 0, dropLines: { color: 'BB0002' } }] });
     chart.series[1] = {
       ...chart.series[1], values: [61, 41, 62], seriesDataLabels: { showVal: true },
     } as unknown as ChartSeries;
     const { marks, texts } = render(chart);
-    expect(texts.map(({ text }) => text)).not.toContain('61');
+    const line = marksOf(marks, 1).find(({ op }) => op === 'stroke')!;
+    ['61', '41', '62'].forEach((value, index) => {
+      const label = texts.find(({ text }) => text === value)!;
+      expect(label.x).toBeGreaterThan(xs(line)[index]);
+      expect(label.y).toBeCloseTo(ys(line)[index], 6);
+    });
     expect(marks.some(({ color }) => color === 'BB0002')).toBe(false);
   });
 });
@@ -864,5 +910,174 @@ describe('the number format of a percent axis', () => {
 
   it.each(['primary', 'secondary'] as const)('stays 0%% on the %s axis when General is linked or absent', axis => {
     for (const format of [general(true), general(), undefined]) expect(ticks(axis, format)).toContain('100%');
+  });
+});
+
+describe('an automatic logarithmic axis', () => {
+  const KINDS: Kind[] = ['line', 'area', 'bar'];
+  const chartTypes = { line: 'line', area: 'area', bar: 'clusteredBar' };
+  const scene = (kind: Kind, values: (number | null)[], extra: object = {}, axis?: 'secondary') => {
+    const log = { valMin: null, valMax: null, valAxisLogBase: 10, ...extra };
+    const chart = model([
+      ...(axis ? [{ kind: 'bar', series: [{ values: [1, 1, 1] }] } as Group] : []), { kind, axis, series: [{ values }] },
+    ], (axis ? { secondaryValAxis: { hidden: false, crosses: 'max', logBase: 10 } } : {
+      chartType: chartTypes[kind], ...log,
+    }) as unknown as Partial<ChartModel>);
+    const { marks, texts, clips } = render(chart);
+    const label = (text: string) => texts.find(entry => entry.text === text);
+    const decades = texts.map(({ text }) => text).filter(text => /^(0\.0*1|10*)$/.test(text));
+    return { marks: marksOf(marks, axis ? 1 : 0), label, decades, clips };
+  };
+
+  it.each(KINDS)('of a %s chart starts at 1 below larger values', kind => {
+    const { marks, decades, label } = scene(kind, [20, 300, 3000]);
+    expect(new Set(decades)).toEqual(new Set(['1', '10', '100', '1000', '10000']));
+    // The smallest value is drawn, within the axis.
+    const step = label('1')!.y - label('10')!.y;
+    const level = label('10000')!.y + step * Math.log10(10000 / 20);
+    const drawn = marks.flatMap(ys);
+    expect(drawn.some(y => Math.abs(y - level) < 5)).toBe(true);
+    expect(Math.max(...drawn)).toBeLessThan(label('1')!.y + 5);
+  });
+
+  it.each(KINDS)('of a %s chart reaches down to the smallest positive value', kind => {
+    // Zero and a blank have no place on the axis and do not hide small values.
+    expect(scene(kind, [0, 0.002, 300]).decades).toEqual(expect.arrayContaining(['0.001', '1', '1000']));
+    expect(scene(kind, [null, 0.002, 300]).decades).toContain('0.001');
+    expect(scene(kind, [0, 0.002, 300], {}, 'secondary').decades).toContain('0.001');
+  });
+
+  it('cuts an area beyond an authored bound at the plot edge', () => {
+    expect(scene('area', [5, 300, 3000], { valMin: 10 }).clips).toBe(1);
+    expect(scene('area', [20, 300, 3000], { valMin: 10 }).clips).toBe(0);
+    expect(scene('area', [20, 300, 3000], { valMax: 1000 }).clips).toBe(1);
+    const behind = (valMax: number): number => render(model([
+      { kind: 'bar', series: [{ values: [1, 1, 1] }] }, { kind: 'area', series: [{ values: [5, 30, 50] }] },
+    ], { valMin: 0, valMax })).clips;
+    expect([behind(50), behind(40)]).toEqual([0, 1]);
+  });
+});
+
+describe('error bars of lone percent stacks', () => {
+  // The first category adds up to 40, the second to 400: 40 is 100 % and 10 %.
+  const chart = (kind: 'area' | 'line', amount: number, extra: object = {}): ChartModel => model([{
+    kind, grouping: 'percentStacked', series: [
+      { values: [30, 100], errBars: [{ dir: 'y', barType: 'both', plus: [amount, amount], minus: [amount, amount] }] },
+      { values: [10, 300] },
+    ] as unknown as Group['series'],
+  }], {
+    chartType: kind === 'line' ? 'stackedLinePct' : 'stackedAreaPct', categories: ['a', 'b'],
+    valMin: null, valMax: null, ...extra,
+  });
+  const drawn = (scene: ChartModel, height = 300) => {
+    const { marks, texts } = render(scene, (ctx, model, rect, pt) => renderChart(ctx, model, { ...rect, h: height }, pt));
+    const ticks = texts.filter(({ text }) => text.endsWith('%'));
+    const at = (text: string) => ticks.find(tick => tick.text === text)!.y;
+    const unit = (at('0%') - at('100%')) / 100;
+    const bars = marksOf(marks, 0).filter(mark => mark.op === 'stroke' && mark.points.length === 2
+      && xs(mark)[0] === xs(mark)[1]).map(mark => Math.abs(ys(mark)[0] - ys(mark)[1]) / unit);
+    return { ticks: ticks.map(({ text }) => text), bars };
+  };
+
+  it.each(['line', 'area'] as const)('are shares of the category total in a %s chart', kind => {
+    for (const scene of [chart(kind, 4), { ...chart(kind, 4), plotGroups: undefined }]) {
+      const { bars, ticks } = drawn(scene);
+      expect(bars.map(length => Math.round(length))).toEqual([10, 10, 1, 1]);
+      expect(ticks).toHaveLength(11);
+    }
+  });
+
+  it.each(['line', 'area'] as const)('widen the axis of a %s chart by whole steps', kind => {
+    // 75 % +- 100 % runs from -25 % to 175 %.
+    expect(new Set(drawn(chart(kind, 40), 120).ticks))
+      .toEqual(new Set(['-50%', '0%', '50%', '100%', '150%', '200%']));
+    expect(drawn(chart(kind, 40, { valMin: 0 }), 120).ticks).not.toContain('-50%');
+  });
+
+  it.each(['line', 'area'] as const)('that end at the top keep the axis of a %s chart', kind => {
+    // As rounded shares, 10 + 2 of 12 passes 100 %.
+    const scene = chart(kind, 2);
+    scene.series = [[10, 10], [2, 2]].map((values, index) => ({ ...scene.series[index], values }));
+    expect(drawn(scene).ticks.at(-1)).toBe('100%');
+    expect(drawn(scene).ticks).toHaveLength(11);
+  });
+
+  it('widen the axis of a column chart by whole steps', () => {
+    const scene = chart('line', 40);
+    const columns = {
+      ...scene, chartType: 'stackedBarPct', plotGroups: scene.plotGroups!.map(group => ({ ...group, kind: 'bar', barDirection: 'col' })),
+      series: scene.series.map(series => ({ ...series, seriesType: 'bar', barGroupIndex: 0, barGroupGrouping: 'percentStacked' })),
+    } as unknown as ChartModel;
+    expect(new Set(drawn(columns, 120).ticks)).toEqual(new Set(['-50%', '0%', '50%', '100%', '150%', '200%']));
+  });
+});
+
+describe('labels at the edge of their shape', () => {
+  const labelled = { seriesDataLabels: { showVal: true } } as unknown as Partial<ChartSeries>;
+  const area = (grouping?: string): Group => ({ kind: 'area', grouping, series: [{ values: [71, 61, 83], ...labelled }] });
+  const line: Group = { kind: 'line', series: [{ values: [60, 40, 60] }] };
+  const bar: Group = { kind: 'bar', series: [{ values: [10, 20, 10] }] };
+  const place = (groups: Group[], extra: object = {}) => {
+    const { texts } = render(model(groups, extra));
+    const at = (text: string) => texts.find(entry => entry.text === text)!.y;
+    return { at, level: (value: number) => at('0') + (at('100') - at('0')) * value / 100 };
+  };
+
+  it.each([
+    ['an area and a line', [area(), line]], ['a line and an area', [line, area()]],
+    ['an area, columns and a line', [area(), bar, line]], ['a lone area', [area()]],
+    ['an area and columns', [area(), bar]], ['a lone area group that stacks', [area('stacked')]],
+  ] as [string, Group[]][])('put the value of an area at half its height in %s', (_, groups) => {
+    const { at, level } = place(groups);
+    for (const value of [71, 61, 83]) expect(at(String(value))).toBeCloseTo(level(value / 2), 0);
+  });
+
+  it.each([['alone', []], ['beside a line', [line]], ['beside columns and a line', [bar, line]]] as [string, Group[]][])('put the value of a stacked area in the middle of its band %s', (_, others) => {
+    const stack: Group = { kind: 'area', grouping: 'stacked', series: [
+      { values: [44, 33, 44], ...labelled }, { values: [31, 41, 21], ...labelled },
+    ] };
+    const { at, level } = place([stack, ...others]);
+    expect(at('33')).toBeCloseTo(level(16.5), 0);
+    for (const [text, middle] of [['31', 59.5], ['41', 53.5], ['21', 54.5]] as [string, number][]) {
+      expect(at(text)).toBeCloseTo(level(middle), 0);
+    }
+  });
+
+  /** The clip rectangle of the label `wanted`. */
+  const clipOf = (chart: ChartModel, wanted: string): Point[][] => {
+    const cuts: Point[][] = [];
+    render(chart, (ctx, ...rest) => {
+      let rect: Point[] = [];
+      renderChart(new Proxy(ctx, {
+        get: (target, key) => key === 'rect' ? (x: number, y: number, w: number, h: number) => { rect = [[x, y], [x + w, y + h]]; }
+          : key === 'fillText' ? (text: string) => { if (text === wanted) cuts.push(rect); }
+            : Reflect.get(target, key),
+        set: (target, key, value) => Reflect.set(target, key, value),
+      }), ...rest);
+    });
+    return cuts;
+  };
+  const whole: Point[][] = [[[0, 0], [400, 300]]];
+
+  it('are not cut above the plot over a tall column', () => {
+    expect(clipOf(model([{ kind: 'bar', series: [{ values: [40, 99, 30], ...labelled }] }]), '99')).toEqual(whole);
+  });
+
+  it.each(['col', 'bar'])('stand beyond the axis for a %s that ends below an authored minimum', barDirection => {
+    const chart = (value: number) => {
+      const made = model([{ kind: 'bar', series: [{ values: [40, value, 30], ...labelled }] }], { valMin: 0 });
+      for (const group of made.plotGroups!) (group as { barDirection?: string }).barDirection = barDirection;
+      return { ...made, chartType: barDirection === 'col' ? 'clusteredBar' : 'clusteredBarH' } as ChartModel;
+    };
+    const at = (value: number, text = String(value)) =>
+      render(chart(value)).texts.find(entry => entry.text === text)![barDirection === 'col' ? 'y' : 'x'];
+    const outward = barDirection === 'col' ? 1 : -1;
+    expect(clipOf(chart(-3), '-3')).toEqual(whole);
+    expect(at(-3) * outward).toBeGreaterThan(at(-3, '0') * outward - 1);
+    if (barDirection === 'col') expect(at(-7) - at(-3)).toBeCloseTo((at(-3, '0') - at(-3, '100')) * 4 / 100, 1);
+    // The frame of the chart holds a value far below.
+    expect(at(-90)).toBeGreaterThanOrEqual(0);
+    expect(at(-90)).toBeLessThanOrEqual(300);
+    expect(at(-90)).toBe(at(-95));
   });
 });

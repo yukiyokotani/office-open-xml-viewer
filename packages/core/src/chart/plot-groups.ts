@@ -1,4 +1,5 @@
 import type { ChartModel, ChartPlotGroup } from '../types/chart.js';
+import { isCrossBetween } from './axis-style.js';
 import { chartCategories } from './category-spacing.js';
 
 export type ClassicPlotDispatch =
@@ -94,6 +95,23 @@ export function legendFollowsFamilyOrder(chart: ChartModel): boolean {
     && groups.some(group => group.valueAxis === 'secondary');
 }
 
+/** Whether the lines over horizontal bars can be painted. PowerPoint control
+ * exports: a line keeps upright axes of its own, categories across the plot
+ * width and values up its height. On the primary axes its values use the scale
+ * of the bars, whose axes alone are drawn, and reversed categories run from
+ * right to left. On secondary axes with deleted categories its value axis
+ * stands at the right (`crosses="max"`). No control covers another place of
+ * that axis, a reversed value axis, midCat, dates or a third family. */
+export function drawsLinesOverHorizontalBars(chart: ChartModel): boolean {
+  const axis = chart.secondaryValAxis;
+  const groups = chart.plotGroups?.filter(group => group.seriesCount > 0) ?? [];
+  return groups.length > 0 && isCrossBetween(chart) && chart.valAxisOrientation !== 'maxMin'
+    && groups.every(({ kind, categoryAxis, valueAxis }) =>
+      (kind === 'bar' || kind === 'line') && categoryAxis === valueAxis
+      && (valueAxis === 'primary' || (kind === 'line' && valueAxis === 'secondary'
+        && axis?.crosses === 'max' && axis.orientation !== 'maxMin' && axis.crossBetween !== 'midCat')));
+}
+
 /** Determine only the Office-observed/spec-safe mixed-family routing boundary.
  * `mixed-bar` and `mixed-area` use the column and area painters like
  * `bar-combo` and `area-groups`, with the rules of an area/column/line mix. */
@@ -127,7 +145,8 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
   //   series must carry the same count (group order does not matter: the
   //   model's categories come from the first series, whichever axis it uses);
   // - date axes keep their own date scales;
-  // - the horizontal bar painter has no secondary value axis.
+  // - horizontal bars have no secondary axes; only a line over them has
+  //   (`drawsLinesOverHorizontalBars`).
   // crossBetween (§21.2.2.32) of the secondary value axis is ignored: a midCat
   // area over `between` columns keeps their bands (PowerPoint control export).
   // The reverse, a `between` group over a midCat primary axis, is inferred.
@@ -156,7 +175,7 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
     && (chart.catAxisOrientation ?? 'minMax') === 'minMax'
     && chart.secondaryCatAxis.dateAxis !== true
     && chart.catAxisIsDate !== true
-    && !horizontalBars
+    && (!horizontalBars || drawsLinesOverHorizontalBars(chart))
     // A series without categories of its own (`categories` absent, which the
     // parser also emits for the first series) falls back to the chart's
     // categories (ChartSeries contract), so it carries their count.
@@ -255,7 +274,7 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
   // first, then columns, then lines, whatever the file order and axes; each
   // group stacks by itself, and the groups of one family are painted in file
   // order. Outside the rule:
-  // - horizontal bars, which draw only the one primary line of `bar-combo`;
+  // - horizontal bars, which draw only the one line group of `bar-combo`;
   // - a column or stacked area group on a visible secondary category axis
   //   (`usesVisibleSecondaryCategories`).
   if ([...kinds].every(kind => kind === 'bar' || kind === 'area' || kind === 'line')) {

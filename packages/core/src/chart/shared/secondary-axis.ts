@@ -10,7 +10,7 @@ import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
-import { catAxisReversed, catLabelRotationRad, axisLabelAscentPx, axisLabelPx, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, percentAxisFormatCode, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, valueAxisUnitInRendererSpace } from './axis.js';
+import { catAxisReversed, catLabelRotationRad, axisLabelAscentPx, axisLabelPx, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, hasPlaceOnAxis, percentAxisFormatCode, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, valueAxisUnitInRendererSpace } from './axis.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
 
@@ -154,7 +154,7 @@ export function computeSecondaryAxis(
   let dMin = Infinity;
   let dMax = -Infinity;
   const include = (value: number): void => {
-    if (!Number.isFinite(value)) return;
+    if (!Number.isFinite(value) || !hasPlaceOnAxis(value, sec.logBase, percentStacked)) return;
     dMin = Math.min(dMin, value);
     dMax = Math.max(dMax, value);
   };
