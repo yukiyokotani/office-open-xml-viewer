@@ -209,6 +209,19 @@ describe('plain layout data snapshots', () => {
     expect(structuredClone(sealed)).toEqual({ first: { value: 1 }, second: { value: 1 } });
   });
 
+  it('gives a derived graph engine provenance only if every root it shares has it', () => {
+    const source = snapshotPlainData({ rows: [{ xPt: 1 }] }, 'layout payload');
+    // Sealed in place: processed, but a caller may have supplied its nodes.
+    const unattested = sealPlainData({ xPt: 2 }, 'layout payload');
+    const derive = (block: object) => sealEngineDerivedPlainData(
+      { source, page: { block } }, 'layout payload', [source], true);
+
+    expect(hasEngineProvenance(source)).toBe(true);
+    expect(hasEngineProvenance(unattested)).toBe(false);
+    expect(hasEngineProvenance(derive(source.rows))).toBe(true);
+    expect(hasEngineProvenance(derive(unattested))).toBe(false);
+  });
+
   it('preserves an own enumerable __proto__ data property like structuredClone', () => {
     const source = Object.defineProperty({ marker: 1 }, '__proto__', {
       value: { polluted: false },
