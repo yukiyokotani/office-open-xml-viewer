@@ -25,7 +25,9 @@ const chart = (chartType: string, members: ChartSeries[], extra: object = {}): C
 } as unknown as ChartModel);
 
 /** Trendlines, category ticks and texts of a chart. */
-function render(model: ChartModel): { trends: Point[][]; ticks: number[]; at: (text: string) => Point; texts: string[] } {
+function render(model: ChartModel): { trends: Point[][]; ticks: number[]; at: (text: string) => Point; texts: string[]; ops: string[] } {
+  const ops: string[] = [];
+  const near = (...values: number[]): string => values.map(value => value.toFixed(3)).join(' ');
   const strokes: { color: string; points: Point[] }[] = [];
   const texts: (Point & { text: string })[] = [];
   let points: Point[] = [];
@@ -34,8 +36,12 @@ function render(model: ChartModel): { trends: Point[][]; ticks: number[]; at: (t
   const calls: Record<string, unknown> = {
     measureText: (text: string) => ({ width: text.length * 5 }), getLineDash: () => [],
     beginPath: () => { points = []; }, moveTo: add, lineTo: add,
-    stroke: () => { strokes.push({ color: String(state.strokeStyle).toUpperCase(), points }); },
-    fillText: (text: string, x: number, y: number) => { texts.push({ text, x, y }); },
+    stroke: () => { strokes.push({ color: String(state.strokeStyle).toUpperCase(), points });
+      if (String(state.strokeStyle).toUpperCase() !== `#${TREND}`) ops.push(`${state.strokeStyle} ${points.map(({ x, y }) => near(x, y)).join(' ')}`);
+    },
+    fillRect: (...box: number[]) => { ops.push(`box ${near(...box)}`); },
+    strokeRect: (...box: number[]) => { ops.push(`frame ${near(...box)}`); },
+    fillText: (text: string, x: number, y: number) => { texts.push({ text, x, y }); if (text) ops.push(`${text} ${near(x, y)}`); },
   };
   const ctx = new Proxy(state, {
     get: (target, key: string) => target[key] ?? calls[key] ?? (() => undefined),
@@ -47,6 +53,7 @@ function render(model: ChartModel): { trends: Point[][]; ticks: number[]; at: (t
     ticks: strokes.filter(({ color, points: [a, b] }) => color === `#${TICK}` && a.x === b.x).map(stroke => stroke.points[0].x),
     at: text => texts.find(entry => entry.text === text)!,
     texts: texts.map(entry => entry.text),
+    ops,
   };
 }
 
@@ -92,8 +99,21 @@ describe('trendlineSlots', () => {
     expect(trendlineSlots(shared)).toEqual({ before: 0, after: 2 });
   });
 
+  it('takes no slots from trendlines of points with numeric x values', () => {
+    const axis = { hidden: false, min: null, max: null };
+    const combo = chart('clusteredBar', [series(null), series({ forward: 3, backward: 2 }, { seriesType: 'scatter' })], {
+      plotGroups: ['bar', 'scatter'].map((kind, index) => ({
+        kind, seriesStart: index, seriesCount: 1, seriesAxis: 'none',
+        categoryAxis: index ? 'secondary' : 'primary', valueAxis: index ? 'secondary' : 'primary',
+      })),
+      secondaryCatAxis: axis, secondaryValAxis: axis,
+    });
+    expect(trendlineSlots(combo)).toEqual({ before: 0, after: 0 });
+  });
+
   it('bounds a broken period', () => {
-    expect(after(1e12)).toBe(512);
+    const count = (forward: number): number => categorySlots(chart('line', [series({ forward })]), 5).count;
+    expect(count(1e12)).toBe(517);
     expect(after(Number.NaN)).toBe(0);
     expect(after(-3)).toBe(0);
   });
@@ -130,6 +150,20 @@ describe('the category axis with trendline periods', () => {
     expect(end.y).toBeCloseTo(picture.at('E').y - 2 * slot, 6);
   });
 
+  it('marks ticks and gridlines from category 1 on', () => {
+    const trend = { forward: 1, backward: 2 };
+    const at = (extra: object, type = 'clusteredBar'): number[] =>
+      render(chart(type, [series(trend)], { catAxisMajorTickMark: 'out', ...extra })).ticks;
+    const plain = render(chart('clusteredBar', [series(trend)]));
+    const start = plain.at('A').x - slotWidth(plain) / 2;
+    expect(plain.ticks.map(x => (x - start) / slotWidth(plain)).map(Math.round)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(at({ catAxisTickMarkSkip: 2 }).map(x => Math.round((x - start) / slotWidth(plain)))).toEqual([0, 2, 4, 6]);
+    expect(at({ catAxisTickMarkSkip: 2 }, 'line')).toHaveLength(4);
+    const minor = { catAxisMajorTickMark: 'none', catAxisMinorTickMark: 'out' };
+    expect(at(minor)[0]).toBeCloseTo(plain.at('A').x, 6);
+    expect(at({ catAxisMajorTickMark: 'none', catAxisMajorGridlines: true, catAxisGridlineColor: TICK }).length).toBeLessThan(8);
+  });
+
   it('mirrors them on a reversed axis', () => {
     const picture = render(chart('line', [series({ forward: 2 })], { catAxisOrientation: 'maxMin' }));
     const slot = picture.at('A').x - picture.at('B').x;
@@ -144,6 +178,37 @@ describe('the category axis with trendline periods', () => {
     expect(second[0].x - first[0].x).toBeGreaterThan(5);
     expect(second[1].x - first[1].x).toBeCloseTo(second[0].x - first[0].x, 6);
     expect((first[0].x + second[0].x) / 2).toBeCloseTo(picture.at('A').x, 6);
+  });
+
+  // Periods lay a chart out like the same number of empty categories.
+  const DECORATED = {
+    catAxisMajorGridlines: true, catAxisMinorTickMark: 'out', valAxisCrosses: 'min', showDataLabels: true,
+    upDownBars: { upFill: { color: '00AA00' }, downFill: { color: 'AA0000' } }, stockUpDownBars: true, hiLowLines: true, dropLines: true,
+  };
+  const LEVELS = [NAMES, ['X', '', '', 'Y', '']];
+  const TABLE = { showHorizontalBorder: true, showVerticalBorder: true, showOutline: true, showKeys: false };
+  it.each(FAMILIES.concat('clusteredBarH').flatMap(type => [
+    [type, 'decorated', DECORATED], [type, 'midCat', { ...DECORATED, catAxisCrossBetween: 'midCat' }],
+    [type, 'reversed', { ...DECORATED, catAxisOrientation: 'maxMin' }],
+    ...(type === 'clusteredBar' ? [[type, 'levels', { valAxisCrosses: 'min', categoryLevels: LEVELS }]] : []),
+    ...(type === 'clusteredBarH' ? [] : [[type, 'table', { valAxisCrosses: 'min', dataTable: TABLE }], [type, 'reversed table', { valAxisCrosses: 'min', dataTable: TABLE, catAxisOrientation: 'maxMin' }]]),
+  ]) as [string, string, object][])('lays a %s chart out as with empty categories: %s', (type, _name, extra) => {
+    // An empty name behind the categories would widen the last outer group.
+    const levels = (extra as { categoryLevels?: string[][] }).categoryLevels;
+    const values = [[40, 55, 70, 45, 75], [20, 30, 40, 15, 50], VALUES];
+    const lines = (trend: Trend | null, pad: (list: number[]) => (number | null)[]): ChartSeries[] =>
+      values.map((list, index) => series(index === 2 ? trend : null, { values: pad(list), color: `0000A${index}` }));
+    const around = <T,>(list: T[], blank: T): T[] =>
+      [blank, blank, ...list, ...(levels ? [] : [blank])];
+    const longer = render(chart(type, lines({ forward: levels ? 0 : 1, backward: 2 }, list => list), extra));
+    const padded = render(chart(type, lines(null, list => around<number | null>(list, null)), {
+      ...extra, categories: around(NAMES, ''), ...(levels ? { categoryLevels: levels.map(level => around(level, '')) } : {}),
+    }));
+    expect(longer.ops.length).toBeGreaterThan(20);
+    expect(longer.ops.filter(op => !padded.ops.includes(op)
+      // An area falls to zero at an empty category; the brackets of levels that
+      // fill the axis also paint its ticks.
+      && !(type === 'area' && op.startsWith('#0000A')) && !(levels && op.startsWith(`#${TICK}`)))).toEqual([]);
   });
 
   it('spans all categories, also those without a value', () => {
@@ -210,6 +275,29 @@ describe('trendlines on a date axis', () => {
   it('fits against the dates, with serials in the equation', () => {
     const { texts } = render(dated('line', { dispEq: true, labelFormatCode: '0.000' }));
     expect(texts.find(text => text.startsWith('y ='))).toBe('y = 2.231x − 100364.812');
+  });
+
+  it('spans dates in any order, and draws no singular polynomial', () => {
+    const unordered = render(dated('line', { forward: 1 }, { categories: ['45001', '45007', '45000', '45006', '45003'] }));
+    expect(unordered.trends[0][1].x).toBeGreaterThan(unordered.at('45007').x);
+    const months = { categories: ['45000', '45001', '45002', '45003', '45020'], catAxisBaseTimeUnit: 'months' };
+    expect(render(dated('line', { trendlineType: 'poly', order: 2 }, months)).trends).toEqual([]);
+  });
+
+  it('samples curves over the periods', () => {
+    const { trends: [curve], at } = render(chart('line', [series({ trendlineType: 'log', forward: 1, backward: 0.5 })]));
+    const slot = at('B').x - at('A').x;
+    expect(curve[0].x).toBeCloseTo(at('A').x - slot / 2, 6);
+    expect(curve.at(-1)!.x).toBeCloseTo(at('E').x + slot, 6);
+  });
+
+  it('extends dates beyond the tick ceiling, but within the calendar', () => {
+    const { positions } = planDateCategoryAxis({ categories: GAPS, unitsAfter: 730 })!;
+    expect(positions[1] - positions[0]).toBeCloseTo(1 / 738, 9);
+    for (const baseTimeUnit of ['days', 'months', 'years']) {
+      const plan = planDateCategoryAxis({ categories: GAPS, unitsBefore: 1e15, unitsAfter: 1e15, baseTimeUnit })!;
+      expect(plan.positions.every(Number.isFinite)).toBe(true);
+    }
   });
 
   it('keeps authored bounds of the axis', () => {

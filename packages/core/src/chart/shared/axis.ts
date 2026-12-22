@@ -594,8 +594,8 @@ export function catMinorGridStroke(chart: ChartModel, ptToPx: number): { color: 
  *  major gridlines. With crossBetween="between" (the bar/column default) they sit
  *  on the `count+1` band BOUNDARIES; under "midCat" at the `count` category
  *  CENTERS (§21.2.2.100/§21.2.2.32). They start where category 1 does: the slots
- *  of a backward trendline period have no tick marks (PowerPoint control exports
- *  chart-2332-trend and -trend2); that gridlines follow the ticks is inferred.
+ *  of a backward trendline period have neither gridlines nor tick marks (PowerPoint
+ *  control exports chart-2332-trend, -trend2 and -trend3).
  *  `horizontal`: the categories run upwards. */
 export function catGridlineFractions(
   chart: ChartModel, slots: CategorySlots, horizontal = false, skip = 1,

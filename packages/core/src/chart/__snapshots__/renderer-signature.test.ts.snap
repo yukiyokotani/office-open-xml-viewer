@@ -977,14 +977,8 @@ stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 36.06,55.7
-lineTo 40.38,55.7
-stroke ss=#aaa lw=1 dash=
-setLineDash
-setLineDash
-beginPath
-moveTo 36.06,153.39
-lineTo 40.38,153.39
+moveTo 36.06,348.77
+lineTo 40.38,348.77
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
@@ -995,8 +989,14 @@ stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 36.06,348.77
-lineTo 40.38,348.77
+moveTo 36.06,153.39
+lineTo 40.38,153.39
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo 36.06,55.7
+lineTo 40.38,55.7
 stroke ss=#aaa lw=1 dash=
 setLineDash
 set font=10.5px sans-serif
