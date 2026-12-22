@@ -3099,7 +3099,7 @@ export function drawBarDataLabel(
 ): void {
   // A label past the end of its bar is drawn whole at the value, also above the
   // plot and, for a value below an authored minimum, beyond the axis; the chart
-  // frame holds it (PowerPoint control exports). A value above the maximum,
+  // frame holds it (PowerPoint control exports of the left and top edges). A value above the maximum,
   // which `showDLblsOverMax` admits, keeps to the plot (no control).
   const past = position !== 'inBase' && position !== 'inEnd' && position !== 'ctr'
     && uncut?.every(Number.isFinite) ? uncut : undefined;
