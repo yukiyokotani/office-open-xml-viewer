@@ -88,7 +88,7 @@ import { dataLabelWithinAxisMaximum, customRichDataLabelOptions, drawBoundedData
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar, chartStyleRoleLeaderLine, drawDropLineEnvelopes } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue } from '../shared/line-decorations.js';
-import { drawCategoryErrorBars, errorBarLineWidthPx } from '../shared/error-bars.js';
+import { drawCategoryErrorBars, errorBarLineWidthPx, percentAxisErrorBars } from '../shared/error-bars.js';
 import { mixedGroupPaintRank, usesVisibleSecondaryLineCategories } from '../plot-groups.js';
 import { rejectOversizedCanvasChart } from '../shared/resource.js';
 import { scatterXValue } from '../shared/scatter-geometry.js';
@@ -613,6 +613,15 @@ export function renderBarChart(
   const primaryPercentAxis = primaryPlotGroups.length > 0
     ? primaryPlotGroups.every(group => group.grouping === 'percentStacked')
     : primaryBarSeries.some(groupIsPercent);
+  const secondaryPlotGroups = (chart.plotGroups ?? []).filter(group =>
+    group.seriesCount > 0 && group.valueAxis === 'secondary'
+  );
+  const secondaryPercentAxis = secondaryPlotGroups.length > 0
+    ? secondaryPlotGroups.every(group => group.grouping === 'percentStacked')
+    : secondaryBarSeries.some(groupIsPercent);
+  const overlayErrors = (series: ChartSeries): ChartSeries['errBars'] =>
+    (isSecondarySeries(series) ? secondaryPercentAxis : mixed && primaryPercentAxis)
+      ? percentAxisErrorBars(series.errBars) : series.errBars;
   let dataMax = 0;
   let dataMin = 0;
   for (let ci = 0; ci < n; ci++) {
@@ -721,7 +730,7 @@ export function renderBarChart(
   for (const series of [...lineSeries, ...areaSeries]) {
     if (sec && isSecondarySeries(series)) continue;
     forEachErrorBarEndpoint(
-      series,
+      mixed ? { ...series, errBars: overlayErrors(series) } : series,
       'y',
       index => series.values[index] == null
         ? null : mixed ? overlayValue(series, index) : series.values[index],
@@ -754,18 +763,6 @@ export function renderBarChart(
   // reuse); the fallback keeps the no-secondary path unchanged.
   const renderedBarSeries = new Set(barSeries);
   const allBarSeriesSet = new Set(allBarSeries);
-  const secondaryPlotGroups = (chart.plotGroups ?? []).filter(group =>
-    group.seriesCount > 0 && group.valueAxis === 'secondary'
-  );
-  const secondaryPercentAxis = secondaryPlotGroups.length > 0
-    ? secondaryPlotGroups.every(group => group.grouping === 'percentStacked')
-    : secondaryBarSeries.some(groupIsPercent);
-  const secondaryOverlayErrors = (series: ChartSeries): ChartSeries['errBars'] =>
-    !secondaryPercentAxis ? series.errBars : series.errBars?.map(errorBars => ({
-      ...errorBars,
-      plus: errorBars.plus.map(value => value == null ? value : value * 100),
-      minus: errorBars.minus.map(value => value == null ? value : value * 100),
-    }));
   const secondaryScaleSeries = chart.series
     .filter(series => !allBarSeriesSet.has(series) || renderedBarSeries.has(series))
     .map(series => {
@@ -779,7 +776,7 @@ export function renderBarChart(
           values: (independentLineSeries.has(series)
             ? series.values.slice(0, secondaryCategories.length)
             : series.values).map((value, index) => value == null ? value : overlayValue(series, index)),
-          errBars: secondaryOverlayErrors(series),
+          errBars: overlayErrors(series),
         };
       }
       if (renderedBarSeries.has(series)) {
@@ -796,7 +793,7 @@ export function renderBarChart(
       return {
         ...series,
         values: series.values.map(value => value == null ? value : value * 100),
-        errBars: secondaryOverlayErrors(series),
+        errBars: overlayErrors(series),
       };
     });
   if (secondaryPercentAxis && secondaryBarSeries[0]) {
@@ -1656,8 +1653,7 @@ export function renderBarChart(
   const paintOverlayErrorBars = (
     series: ChartSeries, color: string, xAt: (index: number) => number, count: number,
   ): void => {
-    const authored = isSecondarySeries(series) ? secondaryOverlayErrors(series) : series.errBars;
-    for (const errorBars of authored ?? []) {
+    for (const errorBars of overlayErrors(series) ?? []) {
       drawCategoryErrorBars(
         ctx, series, chartStyleRoleErrorBar(chart, errorBars),
         Math.min(count, series.values.length), xAt,
@@ -1691,7 +1687,7 @@ export function renderBarChart(
         if (s.sourceHidden?.[ci] === true) continue;
         const raw = s.values[ci];
         if (raw == null || !dataLabelWithinAxisMaximum(
-          chart, raw, secondary && secScale ? secScale.max : plan.max,
+          chart, overlayValue(s, ci), secondary && secScale ? secScale.max : plan.max,
         )) continue;
         const label = resolveChartExLabel(
           chart, s, ci, pointCategoryText(s, ci), raw,

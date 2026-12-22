@@ -39,7 +39,8 @@ export function dataLabelWithinAxisMaximum(
 ): boolean {
   return chart.showDataLabelsOverMax === true
     || !Number.isFinite(axisMaximum)
-    || plottedValue <= axisMaximum;
+    // Summed shares of a percent stack can end just above 100.
+    || plottedValue <= axisMaximum + Math.abs(axisMaximum) * 1e-9;
 }
 
 

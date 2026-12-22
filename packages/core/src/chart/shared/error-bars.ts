@@ -88,6 +88,15 @@ export function drawSeriesErrorBars(
 }
 
 
+/** Error amounts of a series on a percent axis, whose plotted values run to
+ * 100 while the file's axis values are ratios. */
+export const percentAxisErrorBars = (errBars: ChartSeries['errBars']): ChartSeries['errBars'] =>
+  errBars?.map(errorBars => ({
+    ...errorBars,
+    plus: errorBars.plus.map(value => value == null ? value : value * 100),
+    minus: errorBars.minus.map(value => value == null ? value : value * 100),
+  }));
+
 /** Draw error bars for a category-axis series (line / area). Mirrors the scatter
  *  {@link drawSeriesErrorBars} cap/dash geometry, but maps points by CATEGORY
  *  INDEX (`xAt(ci)`) with a per-series value→px mapping (`yAt`) instead of the

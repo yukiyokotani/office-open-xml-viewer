@@ -80,25 +80,26 @@ export function usesVisibleSecondaryLineCategories(
     && chart.secondaryValAxis != null;
 }
 
-const FAMILY_PAINT_ORDER: readonly string[] = ['area', 'bar', 'line'];
-
-/** Paint position of a group in an area/column/line mix: by family, and
- * within a family the secondary axis group last (PowerPoint control exports). */
+/** Paint position of a group among the groups of its family in an
+ * area/column/line mix: the secondary axis group covers the primary one. The
+ * PowerPoint control exports show it for columns and lines whose primary group
+ * is written first; for areas, and for a secondary group written first, it is
+ * the same reading applied further. */
 export function mixedGroupPaintRank(group: ChartPlotGroup | undefined): number {
-  return FAMILY_PAINT_ORDER.indexOf(group?.kind ?? '') * 2
-    + (group?.valueAxis === 'secondary' ? 1 : 0);
+  return group?.valueAxis === 'secondary' ? 1 : 0;
 }
 
 /** Legend entries keep the file order, except where area, column and line
- * groups share a plot that has a secondary axis: there PowerPoint lists the
- * families in paint order (control exports: column, area, secondary line
- * reads area, column, line; line, column, area on one axis pair keeps the
- * file order). No control reorders a two-family legend, so those keep it. */
+ * groups share a plot that has a secondary axis: there they are listed area,
+ * column, line. One PowerPoint control export reorders (column, area,
+ * secondary line reads area, column, line); line, column, area on one axis
+ * pair keeps the file order. Undecided: "any group on a secondary axis",
+ * without the three families, explains every export too, because their
+ * two-family charts are already written in that order. */
 export function legendFollowsFamilyOrder(chart: ChartModel): boolean {
   const groups = (chart.plotGroups ?? []).filter(group => group.seriesCount > 0);
-  return FAMILY_PAINT_ORDER.every(kind => groups.some(group => group.kind === kind))
-    && groups.some(group => group.valueAxis === 'secondary')
-    && groups.every(group => FAMILY_PAINT_ORDER.includes(group.kind));
+  return ['area', 'bar', 'line'].every(kind => groups.some(group => group.kind === kind))
+    && groups.some(group => group.valueAxis === 'secondary');
 }
 
 /** Determine only the Office-observed/spec-safe mixed-family routing boundary.
@@ -261,15 +262,15 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
   }
   // Every other mix of area, column and line groups, in any file order and
   // on either value axis. PowerPoint control exports: areas are painted
-  // first, then columns, then lines, whatever the file order and axes; the
-  // secondary group of a family covers its primary group; each group stacks
-  // by itself. `mixedGroupPaintRank` holds the order. Outside the rule:
+  // first, then columns, then lines, whatever the file order and axes; each
+  // group stacks by itself. `mixedGroupPaintRank` orders the groups of one
+  // family. Outside the rule:
   // - horizontal bars, whose painter has no line or area geometry;
   // - a column or area group on a visible secondary category axis: only the
   //   line overlay has its own category scale (no control yet);
-  // - columns on tick marks (crossBetween="midCat"): the column painter always
-  //   gives a category a whole band, which would shift columns away from
-  //   their labels and from the area and line points (no control yet).
+  // - columns with crossBetween="midCat": the column painter puts all three
+  //   families at the centers of whole category bands, while midCat asks for
+  //   points on the tick marks (no control yet for where columns then go).
   if ([...kinds].every(kind => kind === 'bar' || kind === 'area' || kind === 'line')) {
     if (horizontalBars || (kinds.has('bar') && chart.catAxisCrossBetween === 'midCat')
       || !groups.every(group => onPrimaryCategories(group)

@@ -19,6 +19,7 @@ function render(chart: ChartModel): { marks: Mark[]; texts: { text: string; x: n
   const calls: Record<string, (...args: never[]) => unknown> = {
     measureText: (text: string) => ({ width: text.length * 6 }),
     beginPath: () => { points = []; },
+    arc: (x: number, y: number) => { points.push([x, y]); },
     moveTo: (x: number, y: number) => { points.push([x, y]); },
     lineTo: (x: number, y: number) => { points.push([x, y]); },
     rect: (x: number, y: number, w: number, h: number) => { points.push([x, y], [x + w, y + h]); },
@@ -46,7 +47,8 @@ interface Group {
   grouping?: string;
   series: (Partial<ChartSeries> & { values: (number | null)[] })[];
 }
-const COLORS = ['AA0001', 'AA0002', 'AA0003', 'AA0004'];
+const STACK = [60.5, 70.7, 17.2, 45.1];
+const COLORS = ['AA0001', 'AA0002', 'AA0003', 'AA0004', 'AA0005', 'AA0006'];
 
 function model(groups: Group[], extra: Partial<ChartModel> = {}): ChartModel {
   const kindCount: Record<Kind, number> = { area: 0, bar: 0, line: 0 };
@@ -216,5 +218,209 @@ describe('area, column and line groups', () => {
     const keys = painted.slice(-3).map(mark => mark.color);
     expect(new Set(keys).size).toBe(3);
     for (const key of keys) expect(painted.slice(0, -3).some(mark => mark.color === key), key).toBe(true);
+  });
+
+  // [name, column groups]: the area painter and the column painter.
+  const painters: [string, Group[]][] = [
+    ['area painter', []],
+    ['column painter', [{ kind: 'bar', series: [{ values: [1, 1, 1], color: 'CC0000' }] }]],
+  ];
+  const showVal = { seriesDataLabels: { showVal: true } } as unknown as Partial<ChartSeries>;
+  const errors = (amount: number, color = 'BB0001'): Partial<ChartSeries> => ({
+    errBars: [{
+      dir: 'y', barType: 'plus', plus: [amount, amount, amount], minus: [], color, noEndCap: true,
+    }],
+  } as unknown as Partial<ChartSeries>);
+  const auto = { valMin: null, valMax: null } as Partial<ChartModel>;
+  const strokes = (marks: Mark[], color: string): Mark[] =>
+    marks.filter(mark => mark.op === 'stroke' && mark.color === color);
+  const length = (mark: Mark): number => Math.max(...ys(mark)) - Math.min(...ys(mark));
+  const lineOf = (marks: Mark[], index: number): Mark => strokes(marks, COLORS[index])[0];
+  const inPlot = (marks: Mark[]): void => {
+    for (const mark of marks) {
+      expect(Math.min(...ys(mark))).toBeGreaterThanOrEqual(0);
+      expect(Math.max(...ys(mark))).toBeLessThanOrEqual(300);
+    }
+  };
+
+  describe.each(painters)('%s', (_, columns) => {
+    it('orders primary before secondary within areas and within lines', () => {
+      const { marks } = render(model([
+        line('secondary'), area('secondary'), line(), area(), ...columns,
+      ]));
+      expect(paintOrder(marks)).toEqual([4, 2, 3, 1]);
+    });
+
+    it('labels percent groups whose raw values exceed the axis', () => {
+      const values = [[250, 50, 250], [150, 50, 150]];
+      for (const kind of ['area', 'line'] as const) {
+        const { texts } = render(model([
+          { kind, axis: 'secondary', grouping: 'percentStacked', series: values.map(v => ({ values: v, ...showVal })) },
+          { kind: kind === 'area' ? 'line' : 'area', series: [{ values: [1, 2, 3] }] }, ...columns,
+        ], { secondaryValAxis: { hidden: true, crosses: 'max' } } as unknown as Partial<ChartModel>));
+        expect(texts.filter(({ text }) => text === '250' || text === '150'), kind).toHaveLength(4);
+      }
+    });
+
+    it('writes the share of a percent line as its percentage', () => {
+      const showPercent = { seriesDataLabels: { showPercent: true } } as unknown as Partial<ChartSeries>;
+      const { texts } = render(model([
+        { kind: 'line', grouping: 'percentStacked', series: [
+          { values: [1, 1, 1], ...showPercent }, { values: [3, 3, 3], ...showPercent },
+        ] },
+        { kind: 'area', axis: 'secondary', series: [{ values: [1, 2, 3] }] },
+      ].concat(columns as never) as Group[], auto));
+      expect(texts.filter(({ text }) => text === '25%')).toHaveLength(3);
+      expect(texts.filter(({ text }) => text === '75%')).toHaveLength(3);
+    });
+
+    it.each([undefined, 'secondary'] as const)('draws error amounts as shares on a percent axis (%s)', axis => {
+      const other = axis ? undefined : 'secondary' as const;
+      const { marks } = render(model([
+        { kind: 'line', axis, grouping: 'percentStacked', series: [
+          { values: [1, 1, 1], ...errors(0.25) }, { values: [3, 3, 3], ...errors(0.25, 'BB0002') },
+        ] },
+        { kind: 'area', axis: other, series: [{ values: [1, 2, 3] }] },
+        ...columns.map(group => ({ ...group, axis: other })),
+      ], { ...auto, secondaryValAxis: { hidden: false, crosses: 'max' } } as unknown as Partial<ChartModel>));
+      // The lines are 75 points apart, an amount of 0.25 is 25 points; the
+      // endpoint at 125 stays in the plot.
+      const gap = ys(lineOf(marks, 0))[0] - ys(lineOf(marks, 1))[0];
+      expect(gap).toBeGreaterThan(50);
+      const bars = strokes(marks, 'BB0001');
+      expect(length(bars[0])).toBeCloseTo(gap / 3, 6);
+      inPlot(strokes(marks, 'BB0002'));
+    });
+
+    it('scales the axis to the error bars of a stacked line', () => {
+      const { marks } = render(model([
+        { kind: 'line', grouping: 'stacked', series: [{ values: [50, 50, 50] }, { values: [50, 50, 50], ...errors(90) }] },
+        { kind: 'area', series: [{ values: [9, 9, 9] }] }, ...columns,
+      ], auto));
+      const bars = strokes(marks, 'BB0001');
+      expect(bars).toHaveLength(3);
+      inPlot(bars);
+    });
+
+    it('counts a blank cell of a stacked line as 0', () => {
+      const { marks } = render(model([
+        { kind: 'line', grouping: 'stacked', series: [{ values: [20, 20, 20] }, { values: [30, null, 30] }] },
+        area(), ...columns,
+      ], { dispBlanksAs: 'gap' }));
+      const [first, second] = [0, 1].map(index => ys(lineOf(marks, index)));
+      expect(second).toHaveLength(3);
+      expect(second[1]).toBeCloseTo(first[1], 6);
+    });
+
+    it('puts markers of a stacked line on the line', () => {
+      const { marks } = render(model([
+        { kind: 'line', grouping: 'stacked', series: [
+          { values: [20, 20, 20] }, { values: [30, 30, 30], showMarker: true, markerSymbol: 'circle' },
+        ] },
+        area(), ...columns,
+      ]));
+      const own = marksOf(marks, 1);
+      const markers = own.filter(mark => mark.op === 'fill');
+      expect(markers).toHaveLength(3);
+      expect(markers[0].points[0][1]).toBeCloseTo(ys(lineOf(marks, 1))[0], 6);
+    });
+
+    it('ends secondary drop lines at the secondary axis crossing', () => {
+      // The primary axis crosses at the middle, the secondary at the bottom.
+      const { marks } = render(model([
+        area('secondary'), line('secondary'), { kind: 'line', series: [{ values: [0, 0, 0] }] }, ...columns,
+      ], {
+        valMin: -100,
+        areaGroupDecorations: [{ groupIndex: 0, dropLines: { color: 'BB0002' } }],
+        lineGroupDecorations: [{ groupIndex: 0, dropLines: { color: 'BB0003' } }],
+      } as unknown as Partial<ChartModel>));
+      const middle = ys(lineOf(marks, 2))[0];
+      for (const color of ['BB0002', 'BB0003']) {
+        const drops = strokes(marks, color);
+        expect(drops, color).toHaveLength(3);
+        for (const drop of drops) expect(Math.max(...ys(drop))).toBeGreaterThan(middle + 50);
+      }
+    });
+
+    it('draws up/down bars and the trendline of an area', () => {
+      const { marks } = render(model([
+        { kind: 'line', series: [{ values: [10, 20, 30] }, { values: [40, 50, 60] }] },
+        { kind: 'area', series: [{ values: [70, 60, 80], trendLines: [{ trendlineType: 'linear', lineColor: 'BB0004' }] }] },
+        ...columns,
+      ] as unknown as Group[], {
+        lineGroupDecorations: [{ groupIndex: 0, upDownBars: { gapWidthPercent: 100, up: { fillColor: 'BB0005' }, down: {} } }],
+      } as unknown as Partial<ChartModel>));
+      expect(strokes(marks, 'BB0004').length).toBeGreaterThan(0);
+      expect(marks.filter(mark => mark.op === 'fill' && mark.color === 'BB0005')).toHaveLength(3);
+    });
+  });
+
+  it('places a stacked secondary area by its own axis', () => {
+    const lineGroup: Group = { kind: 'line', series: [{ values: [1000, 900, 1000] }] };
+    const stack: Group = { kind: 'area', axis: 'secondary', grouping: 'stacked', series: [{ values: [10, 10, 10] }, { values: [10, 10, 10] }] };
+    for (const groups of [[stack, lineGroup], [lineGroup, stack]]) {
+      const { marks } = render(model(groups, {
+        ...auto, secondaryValAxis: { hidden: false, min: 0, max: 20, crosses: 'max' },
+      } as unknown as Partial<ChartModel>));
+      const first = groups[0] === stack ? 0 : 1;
+      const fills = [first, first + 1].map(index => marksOf(marks, index).find(mark => mark.op === 'fill')!);
+      inPlot(fills);
+      expect(length(fills[0])).toBeGreaterThan(80);
+      expect(length(fills[1])).toBeCloseTo(length(fills[0]), 6);
+    }
+  });
+
+  it('puts an area on the tick marks below a line on visible secondary axes', () => {
+    const visible = { secondaryCatAxis: { hidden: false, crosses: 'max' } } as unknown as Partial<ChartModel>;
+    const spread = (extra: Partial<ChartModel>): number => {
+      const fill = marksOf(render(model([area(), line('secondary')], { ...visible, ...extra })).marks, 0)[0];
+      return Math.max(...xs(fill)) - Math.min(...xs(fill));
+    };
+    expect(spread({ catAxisCrossBetween: 'midCat' })).toBeCloseTo(spread({}) * 3 / 2, 6);
+  });
+
+  it('keeps a trendline entry behind its series in the reordered legend', () => {
+    const trend = { trendLines: [{ trendlineType: 'linear', name: 'S9' }] } as unknown as Partial<ChartSeries>;
+    expect(legendOrder([
+      bar(), { kind: 'area', series: [{ values: [70, 60, 80], ...trend }] }, line('secondary'),
+    ])).toEqual(['S2', 'S9', 'S1', 'S3']);
+  });
+
+  it('filters hidden rows from the area but not from the line\'s own categories', () => {
+    const own = line('secondary');
+    own.series[0].categories = ['x', 'y', 'z'];
+    const { texts } = render(model([area(), own], {
+      plotVisibleOnly: true, categorySourceHidden: [false, true, false],
+      secondaryCatAxis: { hidden: false, crosses: 'max' },
+    } as unknown as Partial<ChartModel>));
+    const names = texts.map(({ text }) => text).filter(text => /^[abcxyz]$/.test(text)).sort();
+    expect(names).toEqual(['a', 'c', 'x', 'y', 'z']);
+  });
+
+  it('labels the top of a percent stack whose shares do not sum to exactly 100', () => {
+    const groups: Group[] = [
+      { kind: 'line', axis: 'secondary', grouping: 'percentStacked', series: STACK.map(value => ({ values: [value, value, value], ...showVal })) },
+      bar(), area(),
+    ];
+    const total = STACK.reduce((sum, value) => sum + value, 0);
+    expect(STACK.reduce((sum, value) => sum + value / total * 100, 0)).toBeGreaterThan(100);
+    const { texts } = render(model(groups, {
+      secondaryValAxis: { hidden: true, crosses: 'max' },
+    } as unknown as Partial<ChartModel>));
+    expect(texts.filter(({ text }) => text === String(STACK.at(-1)))).toHaveLength(3);
+  });
+
+  it('leaves horizontal bars with a secondary percent area as they were', () => {
+    const chart = (extra: Partial<ChartSeries>): ChartModel => {
+      const horizontal = model([
+        { kind: 'bar', series: [{ values: [40, 90, 30] }] },
+        { kind: 'area', axis: 'secondary', grouping: 'percentStacked', series: [{ values: [1, 2, 3], ...extra }] },
+      ], { ...auto, chartType: 'clusteredBarH' });
+      horizontal.plotGroups![0].barDirection = 'bar';
+      horizontal.plotGroups![1].categoryAxis = 'primary';
+      return horizontal;
+    };
+    expect(paintOrder(render(chart({})).marks)).toContain(1);
+    expect(render(chart(errors(2))).texts).toEqual(render(chart({})).texts);
   });
 });

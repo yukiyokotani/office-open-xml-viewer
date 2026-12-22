@@ -63,12 +63,21 @@ import { axisCrossingValue, categoryAxisCrossingValue, drawLineGroupDecorations 
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
 import { appendCurve } from '../shared/geometry.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
-import { drawCategoryErrorBars } from '../shared/error-bars.js';
+import { drawCategoryErrorBars, percentAxisErrorBars } from '../shared/error-bars.js';
 import { paintClassicDataPointPath } from '../shared/chartex-style.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Area chart
 // ═══════════════════════════════════════════════════════════════════════════
+/** Scale the error amounts of the series whose value axis is a percent axis. */
+function withPercentAxisErrorBars(chart: ChartModel): ChartModel {
+  const groups = indexChartPlotGroups(chart);
+  return { ...chart, series: chart.series.map((series, index) =>
+    series.errBars?.length && groups.every(group =>
+      group?.valueAxis !== groups[index]?.valueAxis || group?.grouping === 'percentStacked')
+      ? { ...series, errBars: percentAxisErrorBars(series.errBars) } : series) };
+}
+
 export function renderAreaChart(
   ctx: CanvasRenderingContext2D,
   chart: ChartModel,
@@ -77,10 +86,11 @@ export function renderAreaChart(
   shapeRotationDeg = 0,
   /** The `mixed-area` route (plot-groups.ts): area and line groups in any
    * order, stacked or not. It also paints the line groups' drop lines, high-low
-   * lines and up/down bars; `area-groups` charts keep what they have always
+   * lines and up/down bars and the areas' trendlines; `area-groups` charts keep what they have always
    * painted. */
   mixed = false,
 ): void {
+  if (mixed) chart = withPercentAxisErrorBars(chart);
   const { x, y, w, h } = r;
   const cats = chartCategories(chart);
   const catsNumeric = chartCategoriesNumeric(chart);
@@ -110,11 +120,8 @@ export function renderAreaChart(
     grouping: legacyGrouping,
   }];
   if (mixed) {
-    const inPaintOrder = (a: { chartIndex: number }, b: { chartIndex: number }): number =>
-      mixedGroupPaintRank(plotGroupBySeries[a.chartIndex])
-        - mixedGroupPaintRank(plotGroupBySeries[b.chartIndex]);
-    areaSeries.sort(inPaintOrder);
-    lineSeries.sort(inPaintOrder);
+    lineSeries.sort((a, b) => mixedGroupPaintRank(plotGroupBySeries[a.chartIndex])
+      - mixedGroupPaintRank(plotGroupBySeries[b.chartIndex]));
     sourceAreaGroups.sort((a, b) => mixedGroupPaintRank(a) - mixedGroupPaintRank(b));
   }
   const areaIndexAtChartIndex = new Array<number>(chart.series.length).fill(-1);
@@ -351,7 +358,7 @@ export function renderAreaChart(
     return { min, max };
   };
   let areaExtent = computeAreaDataExtent();
-  if (!axisIsPercent) {
+  if (mixed || !axisIsPercent) {
     const includeEndpoint = (value: number): void => {
       areaExtent = {
         min: Math.min(areaExtent.min, value),
@@ -657,9 +664,6 @@ export function renderAreaChart(
     const fillDecision = classicDataPointFillDecision(chart, s, undefined, styleIndex);
     const baseY = py0 + ph;
     const yOf = yMapFor(s);
-    // `area-groups` has always placed a stacked group by the primary scale,
-    // also one on the secondary axis; a mix uses the group's own axis.
-    const stackY = mixed ? yOf : toY;
 
     // Smooth (`<c:ser><c:smooth>`, §21.2.2.194) curves the top edge through the
     // points; the baseline connection stays straight. Non-smooth keeps the exact
@@ -677,12 +681,12 @@ export function renderAreaChart(
       if (stackedByArea[areaIndex]) {
         const topPts = [];
         for (let ci = 0; ci < n; ci++) {
-          topPts.push({ x: toX(ci), y: stackY(areaTopValues[areaIndex][ci]) });
+          topPts.push({ x: toX(ci), y: yOf(areaTopValues[areaIndex][ci]) });
         }
         target.moveTo(topPts[0].x, topPts[0].y);
         appendCurve(target, topPts, smooth);
         for (let ci = n - 1; ci >= 0; ci--) {
-          target.lineTo(toX(ci), stackY(areaBaseValues[areaIndex][ci]));
+          target.lineTo(toX(ci), yOf(areaBaseValues[areaIndex][ci]));
         }
       } else {
         const topPts = [];
@@ -793,6 +797,10 @@ export function renderAreaChart(
           ctx, s, chartStyleRoleErrorBar(chart, eb), n, toX, yOf, plottedOf, color, ptToPx,
         );
       }
+      if (mixed) drawSeriesTrendlines(
+        ctx, s, color, toX, yOf, ptToPx, undefined,
+        { chart, chartRect: r, plotRect: { x: px0, y: py0, w: pw, h: ph }, shapeRotationDeg },
+      );
       // Markers only when the series opts in (`<c:marker>` symbol/size/… — area
       // charts default to NO markers, so nothing fires without explicit detail).
       const seriesMarkersVisible = (s.showMarker === true || seriesHasMarkerDetail(s))
