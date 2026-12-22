@@ -1,3 +1,4 @@
+import { LayoutInvariantError } from './diagnostics.js';
 import type { PageNoteFlow, PageNoteSource } from './page-note-area.js';
 
 /** Internal control transfer to the live page's immutable source checkpoint. */
@@ -147,7 +148,11 @@ export class PageNoteController {
   beforePageClose(): void {
     const search = this.search;
     if (!search) return;
-    if (search.finalizing) throw new Error('Balanced page note area lost an admitted reference');
+    // A body placed around floats can flow differently in the balanced area
+    // than in the trial that this area was chosen from.
+    if (search.finalizing) {
+      throw new LayoutInvariantError('NON_CONVERGENCE', 'Balanced page note area lost an admitted reference');
+    }
     search.outcomes.set(this.retained.heightPt, false);
     search.upperPt = search.capacityPt;
     this.nextTrial();
