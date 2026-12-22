@@ -66,7 +66,7 @@ export interface OpenDocxDocumentOptions extends OoxmlNodeSessionOptions {
    * Opt-in OMML equation engine, as in the browser: pass `math` of the separate
    * `@silurus/ooxml/math` entry. Equations are converted before pagination,
    * which reads their size, and need a global `Path2D` of the canvas package
-   * behind `factory`. Without the option or without `Path2D`, the place of an
+   * behind `factory`, set before the document is opened. Without the option or without `Path2D`, the place of an
    * equation stays blank.
    */
   math?: MathRenderer;

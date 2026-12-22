@@ -212,8 +212,10 @@ shapes / text boxes the same way.)
 
 The DOCX and PPTX sessions of `@silurus/ooxml/node` take the same option. The engine
 draws through `Path2D`, which Node does not have: make the class of your canvas package
-global once, before you render. `skia-canvas` and `@napi-rs/canvas` both export it, and
-neither installs it.
+global once, before you open a document: a DOCX session converts its equations while it
+opens. `skia-canvas` and `@napi-rs/canvas` both export it, and neither installs it. Your
+deployment must include the file of the engine, `mathjax-stix2.js`: if it cannot be loaded,
+a DOCX with equations does not open with this option.
 
 ```javascript
 import { Canvas, loadImage, Path2D } from 'skia-canvas';
