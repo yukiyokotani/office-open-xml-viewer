@@ -4,7 +4,7 @@ import type { ChartModel, ChartSeries } from '../types/chart';
 import { renderChart } from './renderer.js';
 
 interface Box { x0: number; y0: number; x1: number; y1: number }
-interface Mark { op: 'stroke' | 'marker'; color: string; box: Box }
+interface Mark { op: 'stroke' | 'marker'; color: string; box: Box; clip: Box }
 interface Text { text: string; x: number; y: number }
 
 /** Every stroke and marker as its box after clipping, and every text. */
@@ -29,6 +29,7 @@ function render(chart: ChartModel): { marks: Mark[]; texts: Text[] } {
       op: arcs ? 'marker' : 'stroke',
       color: String(state[style]).toUpperCase().replace('#', ''),
       box: meet(clip, { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }),
+      clip,
     });
   };
   const add = (x: number, y: number): void => { points.push([x, y]); };
@@ -128,4 +129,43 @@ describe.each(Object.keys(FAMILIES))('points beyond the axis range: %s', name =>
     expect(label.y).toBeGreaterThan(bottom);
     expect(label.y).toBeCloseTo(at(17), 3);
   });
+});
+
+it('cuts bubbles at the plot edge on both axes', () => {
+  const { marks, texts } = render(chart('bubble', [series({
+    values: [85, 78, 25, 50], categories: ['1', '2', '3', '4'], bubbleSizes: [4, 4, 4, 4],
+  } as unknown as Partial<ChartSeries>)], { bubbleScale: 100, catAxisMin: 1, catAxisMax: 4 }));
+  const [top, bottom] = plot(texts);
+  const bubbles = marks.filter(({ op, color }) => op === 'marker' && color === COLOR);
+  expect(bubbles).toHaveLength(4);
+  for (const { clip } of bubbles) {
+    expect([clip.y0, clip.y1]).toEqual([expect.closeTo(top, 3), expect.closeTo(bottom, 3)]);
+    expect(clip.x1 - clip.x0).toBeLessThan(400);
+  }
+});
+
+it.each([
+  ['stacked', 115, 20],
+  ['percentStacked', 35, 10],
+])('places the error bars of %s lines over columns at the plotted value', (grouping, end, size) => {
+  const percent = grouping === 'percentStacked';
+  const lines = percent ? [50, 150] : [50, 45];
+  const amount = [20, 20, 20, 20, 20];
+  const members = [columns, ...lines.map((value, index) => series({
+    seriesType: 'line', values: VALUES.map(() => value), lineGroupIndex: 0,
+    ...(index === (percent ? 0 : 1)
+      ? { errBars: [{ dir: 'y', barType: 'both', plus: amount, minus: amount, color: ERROR }] } : {}),
+  } as unknown as Partial<ChartSeries>))];
+  const groups = [
+    { ...GROUPS![0], ...(percent ? { grouping } : {}) },
+    { ...GROUPS![1], seriesCount: 2, grouping },
+  ];
+  const { marks, texts } = render(chart(percent ? 'stackedBarPct' : 'clusteredBar', members, {
+    plotGroups: groups, valMin: undefined, valMax: undefined,
+  } as unknown as Partial<ChartModel>));
+  const y = (value: number): number => texts.find(({ text }) => text === (percent ? `${value}%` : String(value)))!.y;
+  const unit = (y(0) - y(20)) / 20;
+  const ends = marks.filter(({ color }) => color === ERROR).flatMap(({ box }) => [box.y0, box.y1]);
+  expect((y(0) - Math.min(...ends)) / unit).toBeCloseTo(end, 3);
+  expect((Math.max(...ends) - Math.min(...ends)) / unit).toBeCloseTo(2 * size, 3);
 });

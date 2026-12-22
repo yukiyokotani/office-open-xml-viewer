@@ -773,29 +773,29 @@ export function renderAreaChart(
       continue;
     }
     const members = decorationAreaGroupMembers.get(decoration.groupIndex) ?? [];
-    for (let categoryIndex = 0; categoryIndex < n; categoryIndex++) {
-      let minY = Infinity;
-      let maxY = -Infinity;
-      let hasPoint = false;
-      for (const member of members) {
-        if (member.series.values[categoryIndex] == null) continue;
-        const pointY = yMapFor(member.series)(
-          plottedAreaValue(member.areaIndex, categoryIndex),
-        );
-        const axisY = categoryAxisYFor(member.series);
-        if (!Number.isFinite(pointY) || !Number.isFinite(axisY)) continue;
-        minY = Math.min(minY, pointY, axisY);
-        maxY = Math.max(maxY, pointY, axisY);
-        hasPoint = true;
-      }
-      if (!hasPoint || Math.abs(maxY - minY) < 0.01) continue;
-      paintWithin(ctx, valueRows, () => {
+    paintWithin(ctx, valueRows, () => {
+      for (let categoryIndex = 0; categoryIndex < n; categoryIndex++) {
+        let minY = Infinity;
+        let maxY = -Infinity;
+        let hasPoint = false;
+        for (const member of members) {
+          if (member.series.values[categoryIndex] == null) continue;
+          const pointY = yMapFor(member.series)(
+            plottedAreaValue(member.areaIndex, categoryIndex),
+          );
+          const axisY = categoryAxisYFor(member.series);
+          if (!Number.isFinite(pointY) || !Number.isFinite(axisY)) continue;
+          minY = Math.min(minY, pointY, axisY);
+          maxY = Math.max(maxY, pointY, axisY);
+          hasPoint = true;
+        }
+        if (!hasPoint || Math.abs(maxY - minY) < 0.01) continue;
         ctx.beginPath();
         ctx.moveTo(toX(categoryIndex), minY);
         ctx.lineTo(toX(categoryIndex), maxY);
         ctx.stroke();
-      });
-    }
+      }
+    });
   }
 
   // Markers, error bars, and per-point data labels for area series. Drawn in a

@@ -274,7 +274,6 @@ export function drawScatterSeriesLayer(
         const dpt = pointOverrides.get(ci);
         const defaultSymbol = isBubble ? 'circle' : (s.automaticMarkerSymbol ?? 'circle');
         const symbol = effectiveMarkerSymbol(s, dpt, defaultSymbol, seriesMarkersVisible);
-        // No control shows a bubble around a point beyond the bounds.
         if (symbol === 'none' || (!isBubble
           && (leavesPlot(toY(yv), py0, ph) || leavesPlot(toX(xv), px0, pw)))) continue;
         let sizePt = dpt?.markerSize ?? s.markerSize ?? 5;
@@ -306,7 +305,7 @@ export function drawScatterSeriesLayer(
           ? axisLineWidthPx(lineWidthEmu, ptToPx)
           : undefined;
         const isThreeD = isBubble ? bubblePointIsThreeD(s, dpt) : false;
-        drawChartMarker(
+        const paintMarker = (): void => drawChartMarker(
           ctx, chart, s, dpt, ci, toX(xv), toY(yv), symbol, sizePt, fill, line, ptToPx, lineWidthPx,
           isBubble ? bubbleFill!.paint : markerFillPaintFor(s, dpt, ci), shapeRotationDeg,
           isBubble ? bubbleLine!.paint : undefined,
@@ -317,6 +316,7 @@ export function drawScatterSeriesLayer(
           isThreeD,
           isBubble,
         );
+        if (isBubble) paintWithin(ctx, plotRect, paintMarker); else paintMarker();
       }
     }
   }

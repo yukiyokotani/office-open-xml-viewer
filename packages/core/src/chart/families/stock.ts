@@ -457,20 +457,20 @@ export function renderStockChart(
     if ((lineStyle.paintAuthored !== true || lineStyle.color != null)
       && (lineStyle.color != null || lineStyle.widthEmu != null || lineStyle.dash != null)
       && applyDecorationLineStyle(ctx, lineStyle, ptToPx)) {
-      for (let ci = 0; ci < n; ci++) {
-        const hi = highS.values[ci];
-        const lo = lowS.values[ci];
-        if (hi == null || lo == null) continue;
-        const cx = toX(ci);
-        const highToY = toYFor(highS);
-        const lowToY = toYFor(lowS);
-        paintWithin(ctx, valueRows, () => {
+      paintWithin(ctx, valueRows, () => {
+        for (let ci = 0; ci < n; ci++) {
+          const hi = highS.values[ci];
+          const lo = lowS.values[ci];
+          if (hi == null || lo == null) continue;
+          const cx = toX(ci);
+          const highToY = toYFor(highS);
+          const lowToY = toYFor(lowS);
           ctx.beginPath();
           ctx.moveTo(cx, highToY(hi));
           ctx.lineTo(cx, lowToY(lo));
           ctx.stroke();
-        });
-      }
+        }
+      });
     }
   }
 

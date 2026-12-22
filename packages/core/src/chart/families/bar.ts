@@ -628,7 +628,7 @@ export function renderBarChart(
     ? secondaryPlotGroups.every(group => group.grouping === 'percentStacked')
     : secondaryBarSeries.some(groupIsPercent);
   const overlayErrors = (series: ChartSeries): ChartSeries['errBars'] => {
-    const factors = mixed || isSecondarySeries(series) ? overlayPercentFactors.get(series) : undefined;
+    const factors = overlayPercentFactors.get(series);
     return factors ? scaledErrorBars(series.errBars, index => factors[index] ?? 1) : series.errBars;
   };
   let dataMax = 0;
@@ -732,10 +732,10 @@ export function renderBarChart(
   for (const series of [...lineSeries, ...areaSeries]) {
     if (sec && isSecondarySeries(series)) continue;
     forEachErrorBarEndpoint(
-      mixed ? { ...series, errBars: overlayErrors(series) } : series,
+      { ...series, errBars: overlayErrors(series) },
       'y',
       index => series.values[index] == null
-        ? null : mixed ? overlayValue(series, index) : series.values[index],
+        ? null : overlayValue(series, index),
       includeDrawn,
     );
   }
