@@ -22,10 +22,12 @@ function recorder() {
         return (text: string) => {
           const size = Number(/([\d.]+)px/.exec(String(state.font))![1]);
           const tall = String(state.font).includes('Tall');
+          // As in a browser, the box is measured from the current baseline.
+          const shift = state.textBaseline === 'middle' ? size * 0.35 : state.textBaseline === 'top' ? size * 0.8 : 0;
           return {
             width: width(text),
-            fontBoundingBoxAscent: size * (tall ? 1.1 : 0.9),
-            fontBoundingBoxDescent: size * (tall ? 0.4 : 0.2),
+            fontBoundingBoxAscent: size * (tall ? 1.1 : 0.9) - shift,
+            fontBoundingBoxDescent: size * (tall ? 0.4 : 0.2) + shift,
           };
         };
       }
