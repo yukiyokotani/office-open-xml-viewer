@@ -49,6 +49,20 @@ test('PPTX admits only the font-source barrier in place of the Google lease barr
   assert.throws(() => auditAwaitCase('sample.ts', 'load', previous, changed), /OOXML awaits changed/);
 });
 
+test('the Node DOCX session admits only the opt-in math barrier after the acquisition', () => {
+  const file = 'packages/node/src/docx.ts';
+  const audit = (body) => auditAwaitCase(file, 'openDocxDocument',
+    'async function openDocxDocument() { await acquireDocxNodeDocument(); await publish(); }',
+    `async function openDocxDocument() { ${body} }`);
+  const math = 'options.math && await prepareNodeMath();';
+  assert.equal(audit(`await acquireDocxNodeDocument(); ${math} await publish();`), 2);
+  for (const body of [
+    'await acquireDocxNodeDocument(); await prepareNodeMath(); await publish();',
+    `${math} await acquireDocxNodeDocument(); await publish();`,
+    `await acquireDocxNodeDocument(); ${math} ${math} await publish();`,
+  ]) assert.throws(() => audit(body), /OOXML awaits changed/);
+});
+
 test('DOCX admits only the native route barrier after math preparation', () => {
   const file = 'packages/docx/src/document.ts';
   const previous = 'async function load() { await parse(); await prepareMathRuns(); await publish(); }';

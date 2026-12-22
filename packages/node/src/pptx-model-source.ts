@@ -42,6 +42,7 @@ export async function openPptxSource(
     acquired.parsedTextChain,
     acquired.tableRowHeightRule,
     acquired.internalLimitScale,
+    options.math,
   );
 }
 
