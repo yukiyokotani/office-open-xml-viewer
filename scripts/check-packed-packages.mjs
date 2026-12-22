@@ -103,6 +103,14 @@ for (const [entry, key] of [['chart-ex','chartEx'], ['tiff','tiff']]) assert.equ
   await assert.rejects(metafile.render(wmf), /installOffscreenCanvasShim/);
 }
 {
+  // The equation engine loads its asset next to the entry; a Node session
+  // takes it through the math option.
+  const { math } = await import('@silurus/ooxml/math');
+  await math.loadMathJax();
+  const equation = await math.mathMLToSvg('<math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math>');
+  assert.ok(equation.widthEm > 0 && equation.svg.includes('<path'));
+}
+{
   // Node resolves the classic chart renderer's lazy chunk next to the entry.
   const dist = new URL('.', import.meta.resolve('@silurus/ooxml/node'));
   const { readdir } = await import('node:fs/promises');

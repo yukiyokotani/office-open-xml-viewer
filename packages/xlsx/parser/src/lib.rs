@@ -854,6 +854,14 @@ fn finalize_projected_sheet_reusing(
             }
         });
     }
+    // Excel reads every chart in the date system of its workbook and ignores
+    // `<c:date1904>` (ECMA-376 §21.2.2.38). Its PDF export of 16 line charts
+    // shows this for an absent, bare, 0 and 1 element, cell references and
+    // literal data, in a 1900 and a 1904 workbook, on category axes. Value axes,
+    // data labels and ChartEx parts, which have no such element, are inferred.
+    for anchor in &mut charts {
+        anchor.chart.date1904 = shared.date1904;
+    }
     ws.charts = charts;
     let chart_usage = reference_session.usage_without_sheet(name);
     if let Some(parts) = reuse {
@@ -7004,15 +7012,22 @@ mod chartsheet_tests {
     use zip::write::SimpleFileOptions;
 
     fn chartsheet_bytes() -> Vec<u8> {
+        chartsheet_bytes_with("", "")
+    }
+
+    fn chartsheet_bytes_with(workbook_pr: &str, chart_date_system: &str) -> Vec<u8> {
+        let workbook = format!(
+            r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">{workbook_pr}<sheets><sheet name="Map" sheetId="1" r:id="rSheet"/></sheets></workbook>"#
+        );
+        let chart = format!(
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{chart_date_system}<c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:cat><c:strLit><c:pt idx="0"><c:v>A</c:v></c:pt></c:strLit></c:cat><c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#
+        );
         let mut bytes = Vec::new();
         {
             let mut zip = zip::ZipWriter::new(Cursor::new(&mut bytes));
             let options = SimpleFileOptions::default();
             let files = [
-                (
-                    "xl/workbook.xml",
-                    r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Map" sheetId="1" r:id="rSheet"/></sheets></workbook>"#,
-                ),
+                ("xl/workbook.xml", workbook.as_str()),
                 (
                     "xl/_rels/workbook.xml.rels",
                     r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rSheet" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet" Target="chartsheets/sheet1.xml"/></Relationships>"#,
@@ -7033,10 +7048,7 @@ mod chartsheet_tests {
                     "xl/drawings/_rels/drawing1.xml.rels",
                     r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/></Relationships>"#,
                 ),
-                (
-                    "xl/charts/chart1.xml",
-                    r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:cat><c:strLit><c:pt idx="0"><c:v>A</c:v></c:pt></c:strLit></c:cat><c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#,
-                ),
+                ("xl/charts/chart1.xml", chart.as_str()),
             ];
             for (path, content) in files {
                 zip.start_file(path, options).unwrap();
@@ -7046,6 +7058,36 @@ mod chartsheet_tests {
             zip.finish().unwrap();
         }
         bytes
+    }
+
+    /// Excel control: the workbook decides the date system of its charts,
+    /// whatever the chart part says.
+    #[test]
+    fn charts_take_the_date_system_of_the_workbook() {
+        for (workbook_pr, expected) in [
+            ("", false),
+            (r#"<workbookPr date1904="0"/>"#, false),
+            (r#"<workbookPr date1904="1"/>"#, true),
+        ] {
+            for element in [
+                "",
+                "<c:date1904/>",
+                r#"<c:date1904 val="0"/>"#,
+                r#"<c:date1904 val="1"/>"#,
+            ] {
+                let json =
+                    parse_sheet_native(&chartsheet_bytes_with(workbook_pr, element), 0, "Map")
+                        .expect("chart sheet");
+                let sheet: serde_json::Value = serde_json::from_str(&json).unwrap();
+                let chart = &sheet["charts"][0]["chart"];
+                assert!(chart.is_object(), "{json}");
+                assert_eq!(
+                    chart["date1904"].as_bool().unwrap_or(false),
+                    expected,
+                    "workbook {workbook_pr:?}, chart {element:?}",
+                );
+            }
+        }
     }
 
     fn chartsheet_archive() -> XlsxZip {
