@@ -1,0 +1,126 @@
+[
+ {
+  "id": "xls-cf-stop",
+  "file": "xls-08-cf-stop.xls",
+  "where": "A1 and B1 (C1 has the second rule only)",
+  "question": "No CFEx states stop-if-true. Both rules of A1 (one CondFmt) and of B1 (two CondFmt) are true: red text, then yellow fill.",
+  "candidates": [
+   {
+    "rule": "only the first applies",
+    "predicts": "A1 and B1 red text without fill, C1 yellow"
+   },
+   {
+    "rule": "both apply",
+    "predicts": "A1 and B1 red text on yellow, C1 yellow"
+   }
+  ]
+ },
+ {
+  "id": "xls-row-height-low",
+  "file": "xls-09-low-rows.xls",
+  "where": "rows 1 and 2 (row 3 is 36 pt)",
+  "question": "miyRw 1 and 0 are below the minimum 2. How high are the rows?",
+  "candidates": [
+   {
+    "rule": "as written",
+    "predicts": "no visible row 1 and 2"
+   },
+   {
+    "rule": "default height",
+    "predicts": "the height of an empty row 4"
+   }
+  ]
+ },
+ {
+  "id": "doc-size-1",
+  "file": "doc-08-character-size.doc",
+  "where": "SIZEONE",
+  "question": "sprmCHps 1. Is it 0.5 pt as size 0 was?",
+  "candidates": [
+   {
+    "rule": "as written",
+    "predicts": "0.5 pt"
+   },
+   {
+    "rule": "clamped",
+    "predicts": "1 pt"
+   }
+  ]
+ },
+ {
+  "id": "doc-size-6000",
+  "file": "doc-08-character-size.doc",
+  "where": "SIZETWO",
+  "question": "sprmCHps 6000 exceeds the maximum 3276; doc-01 could not tell 1638 pt from 1638.5 pt.",
+  "candidates": [
+   {
+    "rule": "clamped",
+    "predicts": "1638 pt, one letter per page"
+   },
+   {
+    "rule": "as written",
+    "predicts": "3000 pt"
+   },
+   {
+    "rule": "ignored",
+    "predicts": "12 pt"
+   }
+  ]
+ },
+ {
+  "id": "doc-border-ff-space",
+  "file": "doc-09-border-type.doc",
+  "where": "BORDERONE (3 pt line, space 0.05 in) and BORDERTWO (1 pt line, space 0.2 in)",
+  "question": "In doc-02 the top and left lines of a 0xFF box were 7 pt further out than those of a single box. What does the distance depend on?",
+  "candidates": [
+   {
+    "rule": "constant",
+    "predicts": "7 pt more than the stored space for both"
+   },
+   {
+    "rule": "width",
+    "predicts": "more for BORDERONE"
+   },
+   {
+    "rule": "space",
+    "predicts": "more for BORDERTWO"
+   }
+  ]
+ },
+ {
+  "id": "doc-wrap-distance-2",
+  "file": "doc-10-wrap-distance.doc",
+  "where": "text on both sides of the rectangle",
+  "question": "dxWrapDistLeft and dxWrapDistRight are -90560 EMU (-7.13 pt). The narrow words show the limit, which the long words of doc-03 did not.",
+  "candidates": [
+   {
+    "rule": "zero",
+    "predicts": "text up to the edges of the shape"
+   },
+   {
+    "rule": "as written",
+    "predicts": "text up to 7.13 pt inside the shape"
+   },
+   {
+    "rule": "default",
+    "predicts": "a 9 pt gap on both sides"
+   }
+  ]
+ },
+ {
+  "id": "doc-callout-drop",
+  "file": "doc-12-callout-drop.doc",
+  "where": "the leader line, against doc-11 without the three properties",
+  "question": "A type 42 callout with dxyCalloutDropSpecified, dxyCalloutLengthSpecified and Callout Booleans 0x007F004E. Do they change the shape?",
+  "candidates": [
+   {
+    "rule": "ignored",
+    "predicts": "the picture of doc-11"
+   },
+   {
+    "rule": "used",
+    "predicts": "another leader, a border or an accent bar"
+   }
+  ]
+ }
+]

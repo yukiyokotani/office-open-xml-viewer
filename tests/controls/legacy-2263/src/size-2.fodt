@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+<office:automatic-styles>
+<style:style style:name="T1" style:family="text"><style:text-properties fo:font-size="15.5pt"/></style:style>
+<style:style style:name="T2" style:family="text"><style:text-properties fo:font-size="16.5pt"/></style:style>
+<style:style style:name="B1" style:family="paragraph"><style:paragraph-properties fo:border="3pt solid #123456" fo:padding="0.05in"/></style:style>
+<style:style style:name="B2" style:family="paragraph"><style:paragraph-properties fo:border="1pt solid #654321" fo:padding="0.2in"/></style:style>
+<style:style style:name="G1" style:family="graphic"><style:graphic-properties style:wrap="parallel" style:number-wrapped-paragraphs="no-limit" fo:margin-left="0.111in" fo:margin-right="0.122in" fo:margin-top="0.133in" fo:margin-bottom="0.144in" draw:fill="solid" draw:fill-color="#cccccc" style:horizontal-pos="from-left" style:horizontal-rel="paragraph" style:vertical-pos="from-top" style:vertical-rel="paragraph"/></style:style>
+</office:automatic-styles>
+<office:body><office:text>
+<text:p>before <text:span text:style-name="T1">SIZEONE</text:span> after</text:p>
+<text:p>before <text:span text:style-name="T2">SIZETWO</text:span> after</text:p>
+<text:p text:style-name="B1">BORDERONE</text:p><text:p>between</text:p>
+<text:p text:style-name="B2">BORDERTWO</text:p>
+<text:p><draw:rect text:anchor-type="paragraph" draw:style-name="G1" svg:width="1.5in" svg:height="1in" svg:x="2in" svg:y="0.1in"/>i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i i</text:p>
+</office:text></office:body></office:document>
