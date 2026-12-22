@@ -13,14 +13,13 @@ import { elideToWidth } from '../text-elide.js';
 import { axisLineWidthPx } from '../axis-style.js';
 import { chartVariesColorsByPoint, legendIsCategoryDriven } from '../legend-entry-plan.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
-import { dashPatternForPreset } from './geometry.js';
+import { dashPatternForPreset, paintWithin } from './geometry.js';
 
 
 export interface TrendlineLabelContext {
   chart: ChartModel;
   chartRect: ChartRect;
   plotRect: ChartRect;
-  clipLineToPlot?: boolean;
   automaticAnchor?: { x: number; y: number };
   shapeRotationDeg?: number;
 }
@@ -318,28 +317,19 @@ export function drawSeriesTrendlines(
       : ({ x: toX(x), y: toY(fys[index]) }));
     if (!mapped.every(point => Number.isFinite(point.x) && Number.isFinite(point.y))) continue;
   if (!tl.lineHidden && (tl.linePaintAuthored !== true || tl.lineColor != null)) {
-      if (labelContext?.clipLineToPlot) {
-        ctx.save();
+      const stroke = (): void => {
+        ctx.strokeStyle = tl.lineColor ? `#${tl.lineColor}` : seriesColor;
+        ctx.lineWidth = tl.lineWidthEmu ? axisLineWidthPx(tl.lineWidthEmu, ptToPx) : 1.5;
+        // DrawingML line presets are authored paint; omission means solid.
+        ctx.setLineDash(dashPatternForPreset(tl.lineDash ?? undefined, ctx.lineWidth));
         ctx.beginPath();
-        ctx.rect(
-          labelContext.plotRect.x,
-          labelContext.plotRect.y,
-          labelContext.plotRect.w,
-          labelContext.plotRect.h,
-        );
-        ctx.clip();
-      }
-      ctx.strokeStyle = tl.lineColor ? `#${tl.lineColor}` : seriesColor;
-      ctx.lineWidth = tl.lineWidthEmu ? axisLineWidthPx(tl.lineWidthEmu, ptToPx) : 1.5;
-      // DrawingML line presets are authored paint; omission means solid.
-      ctx.setLineDash(dashPatternForPreset(tl.lineDash ?? undefined, ctx.lineWidth));
-      ctx.beginPath();
-      for (let i = 0; i < mapped.length; i++) {
-        const { x: px, y: py } = mapped[i];
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.stroke();
-      if (labelContext?.clipLineToPlot) ctx.restore();
+        for (let i = 0; i < mapped.length; i++) {
+          const { x: px, y: py } = mapped[i];
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      };
+      if (labelContext) paintWithin(ctx, labelContext.plotRect, stroke); else stroke();
     }
     drawTrendlineLabel(ctx, tl, stats, ptToPx, labelContext ? {
       ...labelContext,
