@@ -400,9 +400,8 @@ export interface TextClusterLayout {
 export interface JoinedTextPiece {
   /** Source letters between the join controls that select their forms. */
   readonly text: string;
-  /** From the operation's origin along the line, physically left to right. */
+  /** Left edge along the line, from the operation's origin. */
   readonly offsetPt: number;
-  readonly direction: TextDirection;
 }
 
 export interface TextPaintOp {

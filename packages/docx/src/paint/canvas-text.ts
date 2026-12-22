@@ -403,14 +403,14 @@ function paintLineContents(
       const originYPt = placement.origin.yPt + op.offset.yPt + shiftYPt;
       const glyphOffsetXPt = op.glyphOffsetPt?.xPt ?? 0;
       const glyphOffsetYPt = op.glyphOffsetPt?.yPt ?? 0;
-      const drawSpaced = (xPt: number, yPt: number): void => {
+      const drawAlong = (xPt: number, yPt: number): void => {
         if (!op.joinedPieces) {
           drawText(context, font, text, xPt, yPt, lang);
           return;
         }
         ctx.letterSpacing = '0px';
+        ctx.direction = 'rtl';
         for (const piece of op.joinedPieces) {
-          ctx.direction = piece.direction;
           drawText(context, font, piece.text, xPt + piece.offsetPt / op.scaleX, yPt, lang);
         }
       };
@@ -451,11 +451,11 @@ function paintLineContents(
         ctx.translate(originXPt + glyphOffsetXPt, originYPt + glyphOffsetYPt);
         ctx.scale(op.scaleX, 1);
         ctx.letterSpacing = `${op.letterSpacingPt / op.scaleX}px`;
-        drawSpaced(0, 0);
+        drawAlong(0, 0);
         ctx.restore();
       } else {
         ctx.letterSpacing = `${op.letterSpacingPt}px`;
-        drawSpaced(originXPt + glyphOffsetXPt, originYPt + glyphOffsetYPt);
+        drawAlong(originXPt + glyphOffsetXPt, originYPt + glyphOffsetYPt);
       }
     };
     const paintPass = (shiftXPt: number, shiftYPt: number, stroke: boolean): void => {

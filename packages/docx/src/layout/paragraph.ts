@@ -12,7 +12,6 @@ import {
   countedSpacingAdvance,
   countSpacingCharacters,
   bidiLevelChanges,
-  bidiPlacedOffsets,
   hasCursiveJoining,
   resolvedBidiLevels,
   textSpacingAdvance,
@@ -84,8 +83,7 @@ import {
 } from '../line-layout.js';
 import {
   calcEffectiveFontPx, EAST_ASIAN_RE, independentTextShapeRequest, LIST_LABEL_PICTURE_INSET_PT,
-  replaceTextShapeRequest,
-  sequenceProbeShapeRequest, sliceTextShapeRequest, sliceSemanticSlotSpans, shapeRunToDocRun,
+  replaceTextShapeRequest, sequenceProbeShapeRequest, sliceTextShapeRequest, sliceSemanticSlotSpans, shapeRunToDocRun,
 } from './text.js';
 import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
 import { numberTrackChangeMarkup, runRules, trackChangeMarkup, type TrackChangeMarkup } from './track-changes.js';
@@ -1180,11 +1178,65 @@ function levelDirection(level: number): 'ltr' | 'rtl' {
   return level % 2 === 1 ? 'rtl' : 'ltr';
 }
 
+/** WORD_CONDENSED_SPACING_ADVANCE_FLOOR splits a segment's paint at floored
+ * clusters, and Canvas resolves bidirectional order only inside one
+ * `fillText`. Place the split operations as the single operation they replace
+ * would have been drawn: UAX#9 levels of the painted text in the paint
+ * direction (Canvas applies no higher-level overrides), then each L2 reversal
+ * (highest level first, down to the lowest odd level) mirrors its contiguous
+ * run of operations within the run's own span. Operations are level-uniform
+ * (split at level changes). A floored cluster drawn alone at an odd level
+ * keeps its glyph's trailing edge on the right-to-left pen, its drawn
+ * advance behind it. Work is linear per level. */
+function bidiPlacedOffsets(
+  items: readonly Readonly<{ xPt: number; advancePt: number; drawnAdvancePt?: number; level: number }>[],
+): number[] {
+  const xs = items.map((item) => item.xPt);
+  let order = items.map((_, index) => index);
+  let highest = 0;
+  let lowestOdd = Number.POSITIVE_INFINITY;
+  for (const item of items) {
+    highest = Math.max(highest, item.level);
+    if (item.level % 2 === 1) lowestOdd = Math.min(lowestOdd, item.level);
+  }
+  for (let level = highest; level >= lowestOdd; level -= 1) {
+    const next: number[] = [];
+    let cursor = 0;
+    while (cursor < order.length) {
+      if (items[order[cursor]!]!.level < level) {
+        next.push(order[cursor]!);
+        cursor += 1;
+        continue;
+      }
+      let end = cursor;
+      let startPt = Number.POSITIVE_INFINITY;
+      let endPt = Number.NEGATIVE_INFINITY;
+      while (end < order.length && items[order[end]!]!.level >= level) {
+        const index = order[end]!;
+        startPt = Math.min(startPt, xs[index]!);
+        endPt = Math.max(endPt, xs[index]! + items[index]!.advancePt);
+        end += 1;
+      }
+      for (let member = end - 1; member >= cursor; member -= 1) {
+        const index = order[member]!;
+        xs[index] = startPt + endPt - xs[index]! - items[index]!.advancePt;
+        next.push(index);
+      }
+      cursor = end;
+    }
+    order = next;
+  }
+  return items.map((item, index) => item.drawnAdvancePt !== undefined && item.level % 2 === 1
+    ? xs[index]! + item.advancePt - item.drawnAdvancePt
+    : xs[index]!);
+}
+
 /** Adds the joined pieces of tracked cursive operations (trackedCursivePieces)
  * to a segment's placed operations. The operations themselves, and all that
- * reads them, stay as they are. A run without its own tracking (text spread
- * by justification or the character grid alone) and w:fitText keep their contextual paint.
- * `authority` is the segment that holds the shaping request (SourceSpaceCells). */
+ * reads them, stay as they are. A run without its own tracking (text spread by
+ * justification or the character grid alone) and w:fitText keep their
+ * contextual paint. `authority` is the segment that holds the shaping request
+ * (SourceSpaceCells). */
 function withJoinedPieces(
   segment: MeasuredTextPlanSegment,
   authority: MeasuredTextPlanSegment,
@@ -1192,37 +1244,34 @@ function withJoinedPieces(
   clusters: readonly TextClusterLayout[],
   visibleEnd: number,
 ): readonly TextPaintOp[] {
-  const service = authority.textLayoutService;
-  const request = authority.textShapeRequest;
+  const { textLayoutService: service, textShapeRequest: request } = authority;
   const gridPt = segment.characterGridDeltaPt ?? 0;
   if (!service || !request || segment.fitText
-    || !segment.basePaintOps.some((operation) => operation.letterSpacingPt !== gridPt)
-    || !hasCursiveJoining(segment.text)) return operations;
+    || !segment.basePaintOps.some((operation) => operation.letterSpacingPt !== gridPt)) return operations;
+  const measure = (text: string, letterSpacingPt = 0) => {
+    const probe = {
+      ...sequenceProbeShapeRequest(request, text),
+      fontSizePt: segment.fontSizePt, letterSpacingPt, measure: true, clusterGeometry: false,
+    };
+    const { spans, advancePt, inkBounds } = service.shapeDirected?.({ ...probe, baseDirection: 'rtl' })
+      ?? service.shape(probe);
+    // Only what the placement's own face draws can stand in for its text.
+    return inkBounds && spans.every((span) => span.fontRoute.fingerprint === segment.fontRoute.fingerprint)
+      ? { ...inkBounds, advancePt } : undefined;
+  };
   const advances = operationVisibleAdvancesPt(operations, clusters, visibleEnd);
   return operations.map((operation, index) => {
-    const pitchPt = operation.letterSpacingPt;
-    const joinedPieces = pitchPt !== gridPt && hasCursiveJoining(operation.text) ? trackedCursivePieces({
-      text: operation.text,
-      direction: operation.direction,
-      scaleX: operation.scaleX,
+    const { text, direction, scaleX, letterSpacingPt: pitchPt } = operation;
+    const joinedPieces = pitchPt !== gridPt && hasCursiveJoining(text) ? trackedCursivePieces({
+      text, direction, scaleX, measure,
       fontSizePt: segment.fontSizePt,
       // The clusters are those of the text before its kashidas.
       boxAdvancePt: operation.sourceMapping === 'kashida'
         ? segment.measuredWidthPt - clusters.reduce((sum, cluster) =>
             cluster.range.start >= visibleEnd ? sum + cluster.advancePt : sum, 0)
         : advances[index]!,
-      spacingPt: (text) => textSpacingAdvance(text, gridPt, pitchPt - gridPt, pitchPt),
-      measure: (text, baseDirection) => {
-        const probe = {
-          ...sequenceProbeShapeRequest(request, text),
-          fontSizePt: segment.fontSizePt, letterSpacingPt: 0, measure: true, clusterGeometry: false,
-        };
-        const shaped = service.shapeDirected?.({ ...probe, baseDirection }) ?? service.shape(probe);
-        // Only what the placement's own face draws can stand in for its text.
-        return shaped.spans.every((span) => span.fontRoute.fingerprint === segment.fontRoute.fingerprint)
-          ? { advancePt: shaped.advancePt, ascentPt: shaped.inkBounds?.ascentPt, descentPt: shaped.inkBounds?.descentPt }
-          : undefined;
-      },
+      spacingPt: (part) => textSpacingAdvance(part, gridPt, pitchPt - gridPt, pitchPt),
+      elongated: operation.sourceMapping === 'kashida',
     }) : undefined;
     return joinedPieces ? { ...operation, joinedPieces } : operation;
   });

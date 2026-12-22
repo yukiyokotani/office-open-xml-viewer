@@ -18,7 +18,10 @@ const mainStreams = JSON.parse(readFileSync(
 // line-end space out of justification slack: only its gap offsets changed.
 // 'kashida' (highKashida) was re-recorded for WORD_KASHIDA_LINE_FIT: its
 // over-wide Latin run now force-breaks at 0.8 of the width; every advance,
-// transform and fill keeps its arithmetic.
+// transform and fill keeps its arithmetic. Its two elongated words were
+// re-recorded for WORD_CURSIVE_LETTER_TRACKING: this canvas does not space
+// joined letters and counts a join control as a letter, so each is drawn whole
+// and untracked, ending at the right edge of its unchanged advance.
 // 'vertical' and 'vertical-upright' were re-recorded for
 // WORD_VERTICAL_LINE_CENTRED_BOX: only the cross-line translate of each glyph
 // moved to the centred line axis; advances and fills are unchanged.

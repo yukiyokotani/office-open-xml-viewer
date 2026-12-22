@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import { makeRecordingCanvas } from './test-support/recording-canvas.test-support.js';
-import { trackedCursivePieces, type CursiveMeasurement } from './layout/cursive-tracking.js';
+import { trackedCursivePieces, type CursiveBox } from './layout/cursive-tracking.js';
 import { createFontResolver } from './layout/font-service.js';
 import { createTextLayoutService, sequenceProbeShapeRequest, type TextShapeRequest } from './layout/text.js';
 import { eastAsianUprightPaintOps } from './layout/vertical-glyph-orientation.js';
 import { paintLayoutPage } from './paint/canvas-page.js';
-import { textSpacingAdvance } from './character-spacing.js';
+import { countSpacingCharacters, textSpacingAdvance } from './character-spacing.js';
 import type { TextPlacement } from './layout/types.js';
 import type { BodyElement, DocParagraph, DocxTextRun, SectionProps } from './types';
 
@@ -15,12 +15,22 @@ import type { BodyElement, DocParagraph, DocxTextRun, SectionProps } from './typ
 // depends on whether it joins on either side, lam-alef is one ligature, and
 // join controls draw nothing.
 const Z = '\u200D';
-const N = '\u200C';
 const DUAL = 'بيتسملحهكن\u0640';
 const RIGHT = 'اد';
 
+interface Face {
+  /** A word that is one narrower glyph. */
+  readonly ligature?: string;
+  /** Whole words ink higher than their letters. */
+  readonly raised?: boolean;
+  /** Every letter has one form, whatever it joins. */
+  readonly formless?: boolean;
+  /** The engine applies letterSpacing between joined letters. */
+  readonly spacesJoins?: boolean;
+}
+
 /** 10-unit em: isolated 8, one join 6, two joins 4; lam-alef ligature 7. */
-function shape(text: string, options: { ligature?: string; raised?: boolean } = {}): CursiveMeasurement {
+function shape(text: string, face: Face = {}, letterSpacingPt = 0): CursiveBox {
   let advancePt = 0;
   const units = [...text];
   const letter = (at: number, step: number): string | undefined => {
@@ -33,80 +43,117 @@ function shape(text: string, options: { ligature?: string; raised?: boolean } = 
     && (DUAL.includes(character) || RIGHT.includes(character) || character === Z);
   for (let index = 0; index < units.length; index += 1) {
     const unit = units[index]!;
-    if (unit === Z || unit === N || /\p{M}/u.test(unit)) continue;
+    if (unit === Z || /\p{M}/u.test(unit)) continue;
     if (!DUAL.includes(unit) && !RIGHT.includes(unit)) { advancePt += 5; continue; }
+    if (face.spacesJoins) advancePt += letterSpacingPt;
     if (unit === 'ل' && letter(index, 1) === 'ا') { advancePt += 7; index += 1; continue; }
     const joins = Number(joinsNext(letter(index, -1))) + Number(joinsNext(unit) && joinsPrevious(letter(index, 1)));
-    advancePt += 8 - 2 * joins;
+    advancePt += face.formless ? 6 : 8 - 2 * joins;
   }
-  if (options.ligature && text.includes(options.ligature)) advancePt -= 3;
-  return { advancePt, ascentPt: options.raised && text.includes('محمد') ? 9 : 7, descentPt: 2 };
+  if (face.ligature && text.includes(face.ligature)) advancePt -= 3;
+  return {
+    advancePt, xMinPt: 0, xMaxPt: advancePt,
+    ascentPt: face.raised && text.includes('محمد') ? 9 : 7, descentPt: 2,
+  };
 }
 
-const plan = (
-  text: string, pitchPt: number, options: Parameters<typeof shape>[1] = {}, scaleX = 1,
-) => trackedCursivePieces({
-  text,
-  direction: 'rtl',
-  scaleX,
-  fontSizePt: 10,
-  // The retained advance of the operation: natural plus pitch, unfloored.
-  boxAdvancePt: Math.max(0, shape(text, options).advancePt * scaleX + textSpacingAdvance(text, 0, pitchPt, pitchPt)),
-  spacingPt: (part) => textSpacingAdvance(part, 0, pitchPt, pitchPt),
-  measure: (part) => shape(part, options),
-})?.map((piece) => [piece.text, piece.offsetPt]);
+function plan(text: string, pitchPt: number, face: Face = {}, scaleX = 1, elongated = false, asked: string[] = []) {
+  const spacingPt = (part: string) => textSpacingAdvance(part, 0, pitchPt, pitchPt);
+  return trackedCursivePieces({
+    text, direction: 'rtl', scaleX, fontSizePt: 10, spacingPt, elongated,
+    boxAdvancePt: Math.max(0, shape(text, face).advancePt * scaleX + spacingPt(text)),
+    measure: (part, letterSpacingPt) => {
+      asked.push(part);
+      return shape(part, face, letterSpacingPt);
+    },
+  })?.map((piece) => [piece.text, piece.offsetPt]);
+}
+
+describe('#1981 the pitch of a cursive letter', () => {
+  it('gives a lam-alef one pitch, also where its letters are counted apart', () => {
+    expect(countSpacingCharacters('سلام')).toEqual({ scalars: 4, pitchBearing: 3 });
+    expect(countSpacingCharacters('سلام', 1, 2).pitchBearing).toBe(1);
+    expect(countSpacingCharacters('سلام', 2, 3).pitchBearing).toBe(0);
+    // A mark on the lam does not part the ligature; U+200C does.
+    expect(countSpacingCharacters('لَا', 2, 3).pitchBearing).toBe(0);
+    expect(countSpacingCharacters('ل\u200Cا', 2, 3).pitchBearing).toBe(1);
+    expect(countSpacingCharacters('باب').pitchBearing).toBe(3);
+  });
+});
 
 describe('#1981 tracked cursive pieces', () => {
   it('places every joined form at its expanded pen, right to left', () => {
     // محمد: 6+4+4+6 = 20, +3 each: pens from the right edge (32) 0, 9, 16, 23.
     expect(plan('محمد', 3)).toEqual([
-      [`م${Z}`, 26], [`${Z}ح${Z}`, 19], [`${Z}م${Z}`, 12], [`${Z}د${N}`, 3],
+      [`م${Z}`, 26], [`${Z}ح${Z}`, 19], [`${Z}م${Z}`, 12], [`${Z}د`, 3],
     ]);
   });
 
   it('places condensed letters above the floor at their signed pens', () => {
     expect(plan('محمد', -1)).toEqual([
-      [`م${Z}`, 10], [`${Z}ح${Z}`, 7], [`${Z}م${Z}`, 4], [`${Z}د${N}`, -1],
+      [`م${Z}`, 10], [`${Z}ح${Z}`, 7], [`${Z}م${Z}`, 4], [`${Z}د`, -1],
     ]);
   });
 
-  it('stacks letters condensed past their advance on one right edge', () => {
+  it.each([{}, { spacesJoins: true }])('stacks letters condensed past their advance on one right edge (%o)', (face) => {
     // Every pen stays at the right edge (0): each glyph ends there.
-    expect(plan('محمد', -20)).toEqual([
-      [`م${Z}`, -6], [`${Z}ح${Z}`, -4], [`${Z}م${Z}`, -4], [`${Z}د${N}`, -6],
+    expect(plan('محمد', -20, face)).toEqual([
+      [`م${Z}`, -6], [`${Z}ح${Z}`, -4], [`${Z}م${Z}`, -4], [`${Z}د`, -6],
     ]);
   });
 
   it('keeps a mark with its base and lam-alef as one ligature with one pitch', () => {
-    // بِلا: ب with its kasra, then the ligature: a pitch each.
-    expect(plan('بِلا', 3)).toEqual([[`بِ${Z}`, 13], [`${Z}لا${N}`, 3]]);
+    expect(plan('بِلا', 3)).toEqual([[`بِ${Z}`, 13], [`${Z}لا`, 3]]);
   });
 
-  it('breaks no join where the letters do not join', () => {
-    // د joins only backwards: the letter after it takes no ZWJ.
-    expect(plan('ادب', 3)?.map(([text]) => text)).toEqual([`ا${N}`, `د${N}`, `ب${N}`]);
+  it('adds no control where the letters do not join', () => {
+    // د joins only backwards. A bracket beside a control is drawn unmirrored.
+    expect(plan('ادب', 3)?.map(([text]) => text)).toEqual(['ا', 'د', 'ب']);
+    expect(plan('(اد)', 3)?.map(([text]) => text)).toEqual(['(', 'ا', 'د', ')']);
   });
 
-  it('keeps digits in left-to-right order inside a right-to-left operation', () => {
-    const pieces = plan('ب 12', 2)!;
-    const at = (text: string) => pieces.find(([part]) => String(part).includes(text))![1] as number;
-    expect(at('1')).toBeLessThan(at('2'));
-    expect(at('2')).toBeLessThan(at('ب'));
+  it('leaves text that holds a left-to-right part or a bidi control to the engine', () => {
+    expect(plan('ب 12', 2)).toBeUndefined();
+    expect(plan('\u202Bبد\u202C', 2)).toBeUndefined();
   });
 
   it('scales glyph advances but not the pitch', () => {
     expect(plan('محمد', 3, {}, 2)!.map(([, offset]) => offset)).toEqual([40, 29, 18, 3]);
   });
 
-  it('leaves the operation alone where the face shapes across the cuts', () => {
-    // A ligature of the whole word, or a glyph the face raises in it, is not
-    // what the separate letters draw.
-    expect(plan('محمد', 3, { ligature: 'محمد' })).toBeUndefined();
-    expect(plan('محمد', 3, { raised: true })).toBeUndefined();
+  it('draws the text whole, from its reading start, where its letters cannot replace it', () => {
+    // A ligature of the word, a glyph the face raises in it, a face without
+    // joined forms: 17 or 20 or 24 wide in a box four pitches wider.
+    expect(plan('محمد', 3, { ligature: 'محمد' })).toEqual([['محمد', 12]]);
+    expect(plan('محمد', 3, { raised: true })).toEqual([['محمد', 12]]);
+    expect(plan('محمد', 3, { formless: true })).toEqual([['محمد', 12]]);
   });
 
-  it('never paints backwards where such a face takes the floor', () => {
-    expect(plan('محمد', -20, { ligature: 'محمد' })).toEqual([[`محمد${N}`, -17]]);
+  it('connects the kashidas of justification to each other and to the next letter', () => {
+    // ب 6, then two kashidas of 4 and their pitches of 3, then د 6.
+    const pieces = plan('ب\u0640\u0640د', 3, {}, 1, true)!;
+    const kashidas = pieces.filter(([text]) => String(text).includes('\u0640')).map(([, offset]) => Number(offset));
+    const ink = kashidas.sort((left, right) => left - right).map((offset) => [offset, offset + 4]);
+    expect(ink[0]![0]).toBe(9); // The right edge of د: its box is 0-9, its pitch 0-3.
+    expect(ink.at(-1)![1]).toBe(23); // One pitch left of ب, which is at 26-32.
+    for (const [index, [start]] of ink.slice(1).entries()) expect(start).toBeLessThanOrEqual(ink[index]![1]!);
+  });
+
+  // WebKit draws a marked letter beside a join control off its baseline in
+  // some faces and a lone bracket unmirrored, with unchanged metrics: nothing
+  // measured afterwards could reject such a unit.
+  it('asks an engine that spaces joined letters for no separate unit', () => {
+    const asked: string[] = [];
+    for (const text of ['محمد', 'مُحَمَّدٌ', '(محمد)', 'سلام']) {
+      for (const pitchPt of [6, 0.75, -0.5]) {
+        expect(plan(text, pitchPt, { spacesJoins: true }, 1, false, asked)?.length).toBeUndefined();
+      }
+    }
+    for (const text of ['مُحَمَّدٌ', '(محمد)']) {
+      expect(plan(text, -20, { spacesJoins: true }, 1, false, asked)).toBeUndefined();
+    }
+    expect(asked.filter((text) => /[\u200C\u200D]/u.test(text) && /[^\p{L}\u0640\u200D]/u.test(text))).toEqual([]);
+    expect(asked).not.toContain('(');
   });
 });
 
@@ -116,7 +163,7 @@ const section: SectionProps = {
   headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false,
 };
 
-function context(): CanvasRenderingContext2D {
+function context(face: Face = {}, asked: string[] = []): CanvasRenderingContext2D {
   let font = '10px serif';
   let direction: CanvasDirection = 'ltr';
   return {
@@ -126,11 +173,13 @@ function context(): CanvasRenderingContext2D {
     get font() { return font; },
     set font(value: string) { font = value; },
     letterSpacing: '0px',
-    measureText: (text: string) => {
+    measureText(this: { letterSpacing: string }, text: string) {
+      asked.push(text);
       const scale = parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)![1]!) / 10;
       // In a left-to-right paragraph the outer join controls take its level
       // and are shaped apart from the letters (Chromium, Firefox).
-      const shaped = shape(direction === 'rtl' ? text : text.replace(/^\u200D|\u200D$/gu, ''));
+      const shaped = shape(direction === 'rtl' ? text : text.replace(/^\u200D|\u200D$/gu, ''),
+        face, parseFloat(this.letterSpacing) / scale);
       return {
         width: shaped.advancePt * scale,
         fontBoundingBoxAscent: 8 * scale, fontBoundingBoxDescent: 2 * scale,
@@ -141,7 +190,7 @@ function context(): CanvasRenderingContext2D {
   } as unknown as CanvasRenderingContext2D;
 }
 
-function layout(text: string, charSpacing: number | undefined, page: Partial<SectionProps> = {}, extra: Partial<DocxTextRun> = {}, alignment = 'left') {
+function layout(text: string, charSpacing: number | undefined, page: Partial<SectionProps> = {}, extra: Partial<DocxTextRun> = {}, alignment = 'left', canvas = context()) {
   const run = {
     type: 'text', text, bold: false, italic: false, underline: false, strikethrough: false,
     fontSize: 20, color: null, fontFamily: 'NotInMetrics', isLink: false, background: null,
@@ -152,7 +201,7 @@ function layout(text: string, charSpacing: number | undefined, page: Partial<Sec
     spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
     runs: [run], defaultFontSize: 20, defaultFontFamily: 'NotInMetrics', bidi: true,
   } as unknown as BodyElement;
-  return layoutBodyModel([paragraph], { ...section, ...page } as SectionProps, context());
+  return layoutBodyModel([paragraph], { ...section, ...page } as SectionProps, canvas);
 }
 
 function placement(result: ReturnType<typeof layout>): TextPlacement {
@@ -170,9 +219,18 @@ describe('#1981 tracked cursive runs in the document pipeline', () => {
     expect(text.paintOps.map((op) => [op.text, op.letterSpacingPt])).toEqual([['محمد', 3]]);
     // Twice the 10-unit em; the last piece keeps its own pitch behind it.
     expect(text.paintOps[0]!.joinedPieces?.map((piece) => [piece.text, piece.offsetPt])).toEqual([
-      [`م${Z}`, 40], [`${Z}ح${Z}`, 29], [`${Z}م${Z}`, 18], [`${Z}د${N}`, 3],
+      [`م${Z}`, 40], [`${Z}ح${Z}`, 29], [`${Z}م${Z}`, 18], [`${Z}د`, 3],
     ]);
     expect(text.advancePt).toBeCloseTo(52, 9);
+  });
+
+  it.each(['مُحَمَّدٌ', '(محمد)'])('keeps the operation and its probes in an engine that spaces joined letters (%s)', (text) => {
+    for (const spacing of [3, 0.75, -0.5]) {
+      const asked: string[] = [];
+      const word = placement(layout(text, spacing, {}, {}, 'left', context({ spacesJoins: true }, asked)));
+      expect(word.paintOps.map((op) => [op.text, op.letterSpacingPt, op.joinedPieces])).toEqual([[text, spacing, undefined]]);
+      expect(asked.filter((part) => /[\u200C\u200D]/u.test(part))).toEqual([]);
+    }
   });
 
   it('places the words of a justified line, whose cells carry no shaping request', () => {
@@ -232,7 +290,7 @@ describe('#1981 tracked cursive runs in the document pipeline', () => {
       [...new Set(service.shape(request).spans.map((span) => span.fontRoute.fingerprint))];
     const own = routes(word);
     expect(own).toHaveLength(1);
-    for (const letter of text) expect(routes(sequenceProbeShapeRequest(word, `${Z}${letter}${N}`))).toEqual(own);
+    for (const letter of text) expect(routes(sequenceProbeShapeRequest(word, `${Z}${letter}`))).toEqual(own);
   });
 
   it('leaves text pitched by the character grid alone as it was', () => {
@@ -263,7 +321,7 @@ describe('#1981 tracked cursive runs in the document pipeline', () => {
     const originPt = placement(result).origin.xPt;
     expect(fills.map((fill) => [fill.text, fill.x, fill.letterSpacing])).toEqual([
       [`م${Z}`, originPt + 40, '0px'], [`${Z}ح${Z}`, originPt + 29, '0px'],
-      [`${Z}م${Z}`, originPt + 18, '0px'], [`${Z}د${N}`, originPt + 3, '0px'],
+      [`${Z}م${Z}`, originPt + 18, '0px'], [`${Z}د`, originPt + 3, '0px'],
     ]);
   });
 });
