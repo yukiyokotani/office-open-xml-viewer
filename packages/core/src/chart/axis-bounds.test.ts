@@ -233,6 +233,18 @@ describe('labels beyond the axis range (§21.2.2.180)', () => {
     expect(shown(texts, [10])).toEqual([]);
   });
 
+  it.each(['ctr', 'inEnd'])('keeps the %s labels of halved outer columns in the plot', position => {
+    const { texts, marks } = render(chart('clusteredBar', [series({
+      values: [41, 52, 63], errBars, seriesDataLabels: { ...labels, position },
+    } as unknown as Partial<ChartSeries>)], {
+      categories: ['1', '2', '3'], valMin: 0, catAxisCrossBetween: 'midCat',
+    } as unknown as Partial<ChartModel>));
+    const { clip } = marks.find(({ color }) => color === ERROR)!;
+    const at = (text: string): number => texts.find(label => label.text === text)!.x;
+    // The label is 12 px wide and would stand on the edge.
+    expect([at('41'), at('63')]).toEqual([clip.x0 + 6, clip.x1 - 6]);
+  });
+
   it('compares the labels of a stock chart with the axis of their series', () => {
     const values = [[62, 63, 64], [66, 67, 68], [51, 52, 53], [57, 58, 59]];
     const members = values.map((list, index) => series({
