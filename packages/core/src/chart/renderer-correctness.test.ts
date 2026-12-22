@@ -18755,6 +18755,31 @@ describe('radar value-axis planning', () => {
         .toBe(categories.join('').replace(/\s/g, ''));
     });
 
+  it.each([
+    ['an inner plot that is the ring', 480, 288, { layoutTarget: 'inner', x: 0.27, y: 0.15, w: 0.42, h: 0.7 }],
+    ['an inner plot at the left side', 480, 288, { layoutTarget: 'inner', x: 0, y: 0.15, w: 0.42, h: 0.7 }],
+    ['an inner plot at the right side', 480, 288, { layoutTarget: 'inner', x: 0.58, y: 0.15, w: 0.42, h: 0.7 }],
+    ['a small outer plot', 480, 288, { layoutTarget: 'outer', x: 0.27, y: 0.15, w: 0.42, h: 0.7 }],
+    ['a small automatic plot', 240, 240, null],
+  ])('keeps words whole and inside the chart beside %s', (_name, w, h, layout) => {
+    const categories = ['Quality', 'Problem solving', 'Planning', 'Team', 'Tech skills', 'Leading'];
+    const rec = recordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'radar', radarStyle: 'standard', categories, showLegend: false,
+      series: [series({ name: 'S', values: [2, 3, 4, 5, 6, 7] })],
+      catAxisLabelAlignment: 'ctr', catAxisFontSizeHpt: 700, valAxisHidden: true,
+      plotAreaManualLayout: layout && { xMode: 'edge', yMode: 'edge', ...layout },
+    }), { x: 0, y: 0, w, h }, 4 / 3);
+    const words = categories.flatMap(name => name.split(' '));
+    for (const line of rec.texts) {
+      for (const word of line.text.split(' ')) expect(words).toContain(word);
+      const width = rec.ctx.measureText(line.text).width;
+      const left = line.x - (line.align === 'right' ? width : line.align === 'center' ? width / 2 : 0);
+      expect(left).toBeGreaterThanOrEqual(-1e-6);
+      expect(left + width).toBeLessThanOrEqual(w + 1e-6);
+    }
+  });
+
   it('centres the lines of a wrapped radar label beside its vertex, on the height of one line', () => {
     const label = (name: string) => {
       const rec = recordingCtx();

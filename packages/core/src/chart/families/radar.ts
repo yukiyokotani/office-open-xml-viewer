@@ -39,6 +39,11 @@ import { drawChartMarker } from '../shared/markers.js';
 import { clamp } from '../shared/geometry.js';
 import { paintClassicDataPointPath } from '../shared/chartex-style.js';
 
+/** The part of the plot width (of the chart width under a manual layout) that
+ * a category label beside the ring may always take. Word gives such labels
+ * about a fifth of the chart in its PDFs of radar charts 82 mm wide. */
+const RADAR_LABEL_WIDTH_FRACTION = 0.2;
+
 // ═══════════════════════════════════════════════════════════════════════════
 // Radar / Spider chart
 // ═══════════════════════════════════════════════════════════════════════════
@@ -88,10 +93,45 @@ export function renderRadarChart(
     && Number.isFinite(manualLayout.w)
     && Number.isFinite(manualLayout.h)
     && frame.plotAreaManualLayoutApplied;
-  const rd = hasExplicitInnerSize
-    ? Math.min(pw, ph) / 2
-    // Automatic radar radius (38 % of the plot): library policy (#11).
-    : Math.min(pw, ph) * 0.38;
+  // Automatic radar radius (38 % of the plot): library policy (#11).
+  const automaticRadius = Math.min(pw, ph) * 0.38;
+
+  const radarCatFontPx = chart.catAxisFontSizeHpt != null
+    ? axisLabelPx(chart.catAxisFontSizeHpt, h, ptToPx)
+    : Math.max(8, Math.min(11, (hasExplicitInnerSize ? Math.min(pw, ph) / 2 : automaticRadius) * 0.2));
+  const radarCatFont = chartFontCss(
+    radarCatFontPx,
+    chartFontFamily(chart, chart.catAxisFontFace, 'minor'),
+    chart.catAxisFontBold ?? false,
+    chart.catAxisFontItalic ?? false,
+  );
+  const angle0 = -Math.PI / 2;
+  const spoke  = (i: number) => angle0 + (i / n) * Math.PI * 2;
+  const radialLabelOffset = categoryLabelOffsetPx(12, chart.catAxisLabelOffsetPercent);
+  // Spoke labels are drawn outside the ring, in the room up to the side of the
+  // plot, or of the chart where a manual layout places the plot: such a plot
+  // rectangle need not leave any room for them (an `inner` one is the ring).
+  const labelLeftX = frame.plotAreaManualLayoutApplied ? x : plotLeft;
+  const labelRightX = frame.plotAreaManualLayoutApplied ? x + w : plotLeft + pw;
+  const minLabelWidthPx = (labelRightX - labelLeftX) * RADAR_LABEL_WIDTH_FRACTION;
+  const radarLabels = chart.catAxisHidden || !catLabelsVisible(chart)
+    ? []
+    // §21.2.2.71: format numeric-serial categories via the category-axis
+    // numFmt; string spoke labels pass through unchanged.
+    : cats.map(cat => formatCategoryLabelText((cat ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catsNumeric, chart.regionalFormat));
+  // An automatic ring gives way to the words beside it, as in Word, down to
+  // that label width and at most to half its radius.
+  let rd = hasExplicitInnerSize ? Math.min(pw, ph) / 2 : automaticRadius;
+  if (!frame.plotAreaManualLayoutApplied && pw / 2 - rd - radialLabelOffset < minLabelWidthPx) {
+    ctx.font = radarCatFont;
+    radarLabels.forEach((label, i) => {
+      const reach = Math.abs(Math.cos(spoke(i)));
+      if (reach <= 0.1) return;
+      const wordPx = Math.max(...label.text.split(/\s+/).map(word => ctx.measureText(word).width));
+      rd = Math.min(rd, (pw / 2 - Math.min(wordPx, minLabelWidthPx)) / reach - radialLabelOffset);
+    });
+    rd = Math.max(rd, automaticRadius / 2);
+  }
 
   let dataMin = Infinity;
   let dataMax = -Infinity;
@@ -131,9 +171,6 @@ export function renderRadarChart(
     reversed: valAxisReversed(chart),
   });
   const radarFrac = (value: number): number => clamp(radarAxisPlan.fraction(value), 0, 1);
-
-  const angle0 = -Math.PI / 2;
-  const spoke  = (i: number) => angle0 + (i / n) * Math.PI * 2;
 
   // Rings sit on the value-axis MAJOR ticks — i.e. at value `ri * step`, whose
   // radius is proportional to the value (`v / axMax`). Deriving the radius from
@@ -229,29 +266,19 @@ export function renderRadarChart(
     }
   }
 
-  const radarCatFontPx = chart.catAxisFontSizeHpt != null
-    ? axisLabelPx(chart.catAxisFontSizeHpt, h, ptToPx)
-    : Math.max(8, Math.min(11, rd * 0.2));
-  ctx.font = chartFontCss(
-    radarCatFontPx,
-    chartFontFamily(chart, chart.catAxisFontFace, 'minor'),
-    chart.catAxisFontBold ?? false,
-    chart.catAxisFontItalic ?? false,
-  );
+  ctx.font = radarCatFont;
   ctx.fillStyle = chart.catAxisFontColor ? `#${chart.catAxisFontColor}` : '#444';
-  // Spoke labels radiate from just outside the ring. Each has the room between
-  // its anchor and the nearest horizontal plot edge; a longer label wraps there
-  // instead of overrunning the chart frame, and loses no text: a Word PDF of
-  // radar charts 82 mm wide wraps the same labels. Left/right-aligned labels extend
-  // toward one edge and are centred on the height of their vertex; centered
-  // (top/bottom) labels straddle the anchor, so they have twice the smaller
-  // side, and further lines grow away from the ring.
-  const plotLeftX = cx2 - pw / 2;
-  const plotRightX = cx2 + pw / 2;
+  // Spoke labels radiate from just outside the ring. A label longer than its
+  // room wraps there and loses no text: a Word PDF of radar charts 82 mm wide
+  // wraps the same labels. Left/right-aligned labels extend toward one side
+  // and are centred on the height of their vertex; centered (top/bottom)
+  // labels straddle the anchor, so they have twice the smaller side, and
+  // further lines grow away from the ring. Where the ring leaves no room (a
+  // plot at the side of the chart), the label keeps the minimum width and
+  // moves inwards, over the ring, instead of standing one letter per line.
   const radarCatLineHeightPx = axisLabelLineHeightPx(radarCatFontPx);
-  if (!chart.catAxisHidden && catLabelsVisible(chart)) for (let i = 0; i < n; i++) {
+  radarLabels.forEach((label, i) => {
     const a = spoke(i);
-    const radialLabelOffset = categoryLabelOffsetPx(12, chart.catAxisLabelOffsetPercent);
     const lx = cx2 + Math.cos(a) * (rd + radialLabelOffset);
     const ly = cy2 + Math.sin(a) * (rd + radialLabelOffset);
     // `lblAlgn="ctr"` (§21.2.2.90), which Office writes on every category axis,
@@ -263,21 +290,24 @@ export function renderRadarChart(
       : authoredAlignment === 'r'
         ? 'right'
         : Math.cos(a) < -0.1 ? 'right' : Math.cos(a) > 0.1 ? 'left' : 'center';
-    const maxPx = Math.max(1,
-      side === 'right' ? lx - plotLeftX
-        : side === 'left' ? plotRightX - lx
-          : 2 * Math.min(plotRightX - lx, lx - plotLeftX));
-    // §21.2.2.71: format numeric-serial categories via the category-axis
-    // numFmt; string spoke labels pass through unchanged.
-    const label = formatCategoryLabelText((cats[i] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catsNumeric, chart.regionalFormat);
+    const maxPx = Math.max(1, minLabelWidthPx,
+      side === 'right' ? lx - labelLeftX
+        : side === 'left' ? labelRightX - lx
+          : 2 * Math.min(labelRightX - lx, lx - labelLeftX));
     const lines = measureAuthoredTextWidth(ctx, label.text) <= maxPx
       ? authoredTextLines(label.text)
       : wrapMeasuredText(ctx, label, maxPx);
+    const blockPx = Math.max(...lines.map(line => ctx.measureText(line).width));
+    const beforeAnchorPx = side === 'right' ? blockPx : side === 'left' ? 0 : blockPx / 2;
+    const anchorX = Math.max(
+      labelLeftX + beforeAnchorPx,
+      Math.min(lx, labelRightX - (blockPx - beforeAnchorPx)),
+    );
     const outward = side === 'center'
       ? Math.sign(Math.sin(a)) * (lines.length - 1) * radarCatLineHeightPx / 2
       : 0;
-    fillSideLabelLines(ctx, lines, lx, ly + outward, side, radarCatLineHeightPx);
-  }
+    fillSideLabelLines(ctx, lines, anchorX, ly + outward, side, radarCatLineHeightPx);
+  });
 
   // ECMA-376 §21.2.3.10 c:radarStyle — "filled" closes the polygon with a
   // translucent area fill; "standard" / "marker" (and default) draw the
