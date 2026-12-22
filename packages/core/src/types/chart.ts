@@ -1610,9 +1610,13 @@ export interface ChartModel {
    * renderer then falls back to its own `CHART_PALETTE`.
    */
   chartexAccents?: string[] | null;
-  /** Total color set resolved from the linked Chart Colors part. */
+  /**
+   * Colors of the automatically colored objects, resolved from the linked
+   * Chart Colors part with its method already applied: an object takes the
+   * entry at its index modulo the length.
+   */
   chartexColorPalette?: Array<string | null> | null;
-  /** `<cs:colorStyle meth>`; unknown methods have `cycle` semantics. */
+  /** Authored `<cs:colorStyle meth>`, already applied to `chartexColorPalette`. */
   chartexColorStyleMethod?: string | null;
   /**
    * Bounded effective paint recipes for every paint-bearing linked Chart
