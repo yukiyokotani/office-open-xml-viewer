@@ -3,7 +3,7 @@ import { createLayoutServices } from './layout-runtime.js';
 import { measureParagraphIntrinsicWidths } from './layout/intrinsic-width.js';
 import { compatProfile } from './test-support/compat-environment.test-support.js';
 import {
-  canvas, initParser, lineText, paragraphLayouts, parse, r, runs, type Options,
+  canvas, initParser, inkRightPt, lineText, paragraphLayouts, parse, r, runs, type Options,
 } from './test-support/one-paragraph-layout.test-support.js';
 import type { ParagraphLayoutContext } from './layout-context.js';
 import { resolveWordKinsokuRules } from '@silurus/ooxml-core';
@@ -321,6 +321,45 @@ describe('WORD_DASH_LINE_BREAKS', () => {
         // The same mark without a dash.
         expect(lines(r('\u201cbbbb\u201d')), eastAsia).toBe('\u201cbbbb|\u201d');
       }
+    }
+  });
+
+  it.each([
+    // The dash is cut from its word when the bracketed unit is wider than the
+    // line: no opening mark ends a line, no closing mark leads one.
+    ['\uff0810\u2013\uff1f\uff09', 30, '\uff0810|\u2013\uff1f\uff09'],
+    ['\uff0810\u2013\uff1f\uff09', 40, '\uff0810|\u2013\uff1f\uff09'],
+    ['\uff0810\u2013\uff1f\uff09', 50, '\uff0810|\u2013\uff1f\uff09'],
+    ['\uff0810\u2013\uff1f\uff09', 60, '\uff0810\u2013\uff1f\uff09'],
+    ['\u300caa\u2014\u3002\u300d', 40, '\u300caa|\u2014\u3002\u300d'],
+    ['\uff08aa\u201325\uff09', 30, '\uff08aa|\u2013|25\uff09'],
+    ['\u6f22\u6f22\u300eaa\u201325\u300f', 40, '\u6f22\u6f22|\u300eaa\u2013|25\u300f'],
+    ['(\uff08aa\uff09)\u2013bb', 50, '(\uff08|aa\uff09)\u2013|bb'],
+    ['aa\uff08\u2013bb)', 30, 'aa|\uff08\u2013|bb)'],
+  ])('cuts %s at %ipt before the dash', (token, widthPt, expected) => {
+    for (const eastAsia of ['ja-JP', 'zh-CN']) for (const sectionProperties of ['', '<w:docGrid w:type="lines" w:linePitch="360"/>']) {
+      for (const options of [{ table: true }, { table: true, autoFit: true }, {}]) {
+        for (const alternate of [COLOUR, BOLD]) for (const parts of partitions(token)) {
+          expect(wrapped(runs(parts, '', alternate), { ...options, widthPt, eastAsia, sectionProperties }),
+            JSON.stringify([eastAsia, options, sectionProperties, alternate, parts])).toBe(expected);
+        }
+      }
+    }
+  });
+
+  it('cuts at the dash under the established rules, and at no wider intrinsic minimum', () => {
+    // The word before the token is cut, which lays the paragraph out again.
+    const after = (token: string, widthPt: number) =>
+      wrapped(r(`${'w'.repeat(15)} ${token}`), { eastAsia: 'ja-JP', widthPt, table: true }).split('|').slice(Math.ceil(150 / widthPt)).join('|');
+    expect(after('\uff0810\u2013\uff1f\uff09', 30)).toBe('\uff0810|\u2013\uff1f\uff09');
+    expect(after('aa\u2014\uff1f\u201d', 30)).toBe('aa|\u2014\uff1f\u201d');
+    expect(after('\uff08\u6f22\u6f22\u2013\u201d\uff09', 40)).toBe('\uff08\u6f22\u6f22|\u2013\u201d\uff09');
+    expect(after('\u6f22\u6f22\u2014\u201c\u6f22\u6f22\u201d', 30)).toBe('\u6f22\u6f22\u2014|\u201c\u6f22|\u6f22\u201d');
+    expect(wrapped(r('aa(\u6f22\u6f22)\u2013)'), { eastAsia: 'ja-JP', widthPt: 30, table: true })).toBe('aa|(\u6f22|\u6f22)|\u2013)');
+    // An AutoFit column at its minimum holds every line.
+    for (const token of ['\uff0810\u2013\uff1f\uff09', 'aa-\u201c\u300cbb\u300d\u201d', 'aa(\u6f22\u6f22)\u2014)']) {
+      const cell = paragraphLayouts(parse(r(token), { eastAsia: 'ja-JP', widthPt: 20, table: true, autoFit: true }))[0]!;
+      for (const line of cell.lines) expect(inkRightPt(line), token).toBeLessThanOrEqual(cell.flowBounds.widthPt + 1e-6);
     }
   });
 

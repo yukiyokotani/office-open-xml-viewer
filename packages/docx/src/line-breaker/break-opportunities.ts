@@ -5,7 +5,7 @@ import { segmentPunctuationRange } from './language-parts.js';
 import { gluedMemberMayRetract, isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
 import { holdsUnreadText, requeueWiderWindow, unreadFollowingCharacter, wholeOverlongRest, WINDOW_LINES, windowOverlongText } from './overlong-window.js';
-import { type LineStartPiece, type UnitText, lineClusterContinuation, markOfCjkText, perLanguageTables, queueRetraction, seamLeadForbidden, spacedKinsokuEdges, textBreakForbidden } from './kinsoku.js';
+import { type FollowingUnit, type LineStartPiece, type UnitText, gluedDash, lineClusterContinuation, markOfCjkText, perLanguageTables, queueRetraction, seamLeadForbidden, spacedKinsokuEdges, textBreakForbidden } from './kinsoku.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
 import {
@@ -1768,14 +1768,14 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // mark of CJK text (markOfCjkText), fitText cells, tate-chu-yoko cells
       // (set on one line whole, §17.3.2.10) and a member that fits as placed
       // keep the member on the line.
-      // WORD_KINSOKU_TABLES: a member led by such a mark whose first
-      // grapheme does not fit pulls the end of the line down with it, as the
-      // same character inside one run does (retractLeadingKinsoku). When
-      // nothing on the line can move the member stays on the line, which the
+      // §17.3.1.16: a member led by such a mark whose first grapheme does
+      // not fit pulls the end of the line down with it, as the same character
+      // inside one run does (retractLeadingKinsoku). When nothing on the
+      // line can move the member stays on the line, which under the tables the
       // paragraph's fallback to the established rules then decides
       // (paragraph-measure.ts).
-      const tableLeader = markOfCjkText(breakerState.currentLine, s.text.codePointAt(0) ?? -1, context.lineEdgeRules);
-      if (tableLeader && gluedMemberMayRetract(s, context.kinsoku)
+      const tableLeader = !gluedDash(s) && markOfCjkText(breakerState.currentLine, s.text.codePointAt(0) ?? -1, context.lineEdgeRules);
+      if (tableLeader && context.kinsoku.enabled && s.hardJoinPrev !== true
         && placedAdvanceExceeds(context, s, forbiddenHead(s, context.lineEdgeRules)) && placedUnitOf(s) === undefined
         && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true) {
         const retraction = context.retractCurrentLineForLeadingKinsoku(s);
@@ -1849,6 +1849,14 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
         }
       }
       let split = emergencyTextSplit(s, remaining, !seamBreakable);
+      // A mark that ends CJK text, the dashes between them included, takes
+      // the dash before it down (§17.3.1.16).
+      if (seamBreakable && gluedDash(s)) {
+        while (split > 0 && split < s.text.length && markOfCjkText(
+          [...breakerState.currentLine, { ...s, text: s.text.slice(0, split) }], s.text.codePointAt(split)!, context.lineEdgeRules)) {
+          split = graphemeClusterOffsets(s.text.slice(0, split)).at(-1) ?? 0;
+        }
+      }
       // A line with nothing visible on it still takes a grapheme.
       if (split === 0 && seamBreakable && !(breakerState.currentWidth > 0)) split = emergencyTextSplit(s, remaining, true);
       if ((remaining > 0 || s.hardJoinPrev === true) && split >= s.text.length && requeueWiderWindow(context, s)) return;
@@ -1869,6 +1877,17 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
         );
       }
       if (seamBreakable && split < s.text.length) {
+        // §17.3.1.16 keeps an opening mark off the line's end before the
+        // emergency cut at a glued dash.
+        if (split === 0 && gluedDash(s) && lineEndsForbidden(context)) {
+          const retraction = context.retractToUnprotectedBoundary();
+          if (retraction.kind === 'retracted') {
+            flush(undefined, false, retraction.tail.src);
+            breakerState.queue.unshift(s);
+            queueRetraction(breakerState.queue, retraction);
+            return;
+          }
+        }
         // The line ends at the split; the rest leads the next line, where it
         // is admitted afresh instead of measuring the joined chain again.
         if (split > 0) {
@@ -2035,7 +2054,27 @@ function minimalUnit(context: BreakOpportunityIteratorContext, s: LayoutTextSeg,
   return () => ({ pieces: [{ segment: s, text: context.minimalLegalText(s) }], width });
 }
 
-/** `unitWidth`, `emergencyLeadWidth` and the unit text's width are the
+/** The smallest legal line head of `s` as the lead of a unit that breaks
+ * between any two of its graphemes. */
+function minimalLead(context: BreakOpportunityIteratorContext, s: LayoutTextSeg): FollowingUnit {
+  const width = minimalLeadWidth(context, s);
+  return { width, text: minimalUnit(context, s, width) };
+}
+
+/** The text before the first glued dash (gluedDash) of the unit `pieces` that
+ * `s`, `w` wide, leads: where the unit is cut when it is wider than its line. */
+function leadBeforeGluedDash(
+  context: BreakOpportunityIteratorContext, s: LayoutTextSeg, w: number,
+  pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[],
+): FollowingUnit | undefined {
+  const end = pieces.findIndex(({ segment }, index) => index > 0 && gluedDash(segment));
+  if (end < 0) return undefined;
+  const lead = pieces.slice(0, end);
+  const width = lead.reduce((sum, piece, index) => index === 0 ? w : sum + context.segAdvance(piece.segment), 0);
+  return { width, text: () => ({ pieces: lead, width }) };
+}
+
+/** `unitWidth`, the emergency lead's and the unit text's width are the
  * unit's placement where it stands, after the item ending the line: with
  * the automatic gap and the WORD_KERNED_SPACE_PAIRS pair it takes there.
  * That item stays its predecessor when the line's end moves down, so the
@@ -2044,27 +2083,26 @@ function endLineBefore(
   context: BreakOpportunityIteratorContext,
   s: LayoutTextSeg,
   unitWidth: number,
-  emergencyLeadWidth: number | undefined,
+  emergencyLead: FollowingUnit | undefined,
   /** The pieces of the unit `unitWidth` fits, with the width its caller
    * measured them before that fit. */
   unitText: () => UnitText,
 ): boolean {
   const { breakerState } = context;
-  // `emergencyLeadWidth`: the unit may break after its first legal piece,
-  // so the forbidden end also moves down when it fits beside that piece.
+  // `emergencyLead`: the unit may break after this first piece of it, so the
+  // forbidden end also moves down when it fits beside that piece.
   // The moved text leads a whole continuation line; under the tables the
   // moved text and the unit are measured as that line's start
   // (KinsokuLine.lineStartAdvance).
   const tables = perLanguageTables(context.kinsoku);
   const nextLine = tables ? lineFitWidth(context, breakerState.lineMaxWidth) : wholeLineMeasure(context);
   const unit = { width: unitWidth, text: unitText };
-  const emergencyLead = emergencyLeadWidth === undefined ? undefined
-    : { width: emergencyLeadWidth, text: minimalUnit(context, s, emergencyLeadWidth) };
   const retraction = context.retractLineEndForbidden(s, (moved) => context.fitsMeasuredWidth(moved(unit), nextLine)
     || (emergencyLead !== undefined && context.fitsMeasuredWidth(moved(emergencyLead), nextLine)));
   // A forbidden end that cannot move (it is all the line holds) stays
   // beside the unit's emergency prefix rather than ending the line alone.
-  if (emergencyLeadWidth !== undefined && retraction.kind !== 'retracted' && lineEndsForbidden(context)) return false;
+  if (emergencyLead !== undefined && retraction.kind !== 'retracted' && lineEndsForbidden(context)
+    && context.fitsMeasuredWidth(breakerState.currentWidth + emergencyLead.width, context.availW())) return false;
   context.flush(undefined, false, retraction.kind === 'retracted' ? retraction.tail.src : s.src);
   if (retraction.kind !== 'retracted') {
     // `s` goes on to lead the fresh line without being processed again.
@@ -2306,7 +2344,7 @@ function prepareAtomicTextFit(
         // §17.3.1.16: a line-end-forbidden end moves down when it fits
         // beside the leader's first legal piece, as the leader may break
         // there on the fresh line.
-        if (endLineBefore(context, s, wholeFitWidth, minimalLeadWidth(context, s), () => whole)) return true;
+        if (endLineBefore(context, s, wholeFitWidth, minimalLead(context, s), () => whole)) return true;
         // A forbidden end that cannot move kept the line open: the leader
         // goes on to its emergency split beside it.
         if (breakerState.currentLine.length === 0) {
@@ -2362,7 +2400,7 @@ function prepareAtomicTextFit(
       // overlong unit still breaks at its emergency boundaries, so a
       // line-end-forbidden end moves down beside the unit's first piece.
       const hardUnit = group.pieces.some((piece) => (piece.segment as LayoutTextSeg).hardJoinPrev === true);
-      if (endLineBefore(context, s, groupFitWidth, hardUnit ? minimalLeadWidth(context, s) : undefined,
+      if (endLineBefore(context, s, groupFitWidth, hardUnit ? minimalLead(context, s) : leadBeforeGluedDash(context, s, w, group.pieces),
         () => group)) return true;
     }
   }
