@@ -17,6 +17,7 @@ import {
   computeChartFrame,
   catAxisLabelBandH,
   chartLegendBands,
+  plotRightPad,
   chartAxisTitleBands,
   chartTextFontSizePx,
   chartManualOuterAxisInsets,
@@ -39,7 +40,7 @@ import { paintPlotAreaFrame } from '../plot-area-frame.js';
 import { chartColor, indexPointOverrides, applyClassicStyleLine, paintClassicVaryingLineSegments, chartExSeriesFormatIndex } from '../shared/palette.js';
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
-import { axisLabelAscentPx, drawAxisTitles, fitValueLabelWidths, moveOuterAxisInsets, valueAxisPlacement } from '../shared/axis.js';
+import { axisLabelAscentPx, drawAxisTitles, fitValueLabelWidths, moveOuterAxisInsets, valueAxisPlacement, plotTopMarginPx } from '../shared/axis.js';
 import {
   chartDataTableSharesCategoryAxis, chartDataTableGap, chartDataTableCategoryWidth,
   chartHasDataTable, chartDataTableBaseHeight, chartDataTableHeaderWidth,
@@ -50,13 +51,13 @@ import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, v
 import { drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
-import { dataLabelWithinAxisMaximum, drawDataLabelText, drawCategoryDataLabels } from '../shared/data-labels.js';
+import { dataLabelWithinAxis, drawDataLabelText, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
 import { chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
-import { appendCurve } from '../shared/geometry.js';
+import { appendCurve, leavesPlot, paintWithin } from '../shared/geometry.js';
 import { drawCategoryErrorBars, withPercentErrorBars } from '../shared/error-bars.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -272,7 +273,8 @@ export function renderLineChart(
     ? dataTableBaseH + dataTableGap
     : catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent))
     + catTitleH + legBottomH;
-  const phEst = h - padT - padB;
+  const topMargin = plotTopMarginPx(ctx, chart, h, valAxFontPx, ptToPx);
+  const phEst = h - Math.max(padT, topMargin) - padB;
 
   // Secondary value-axis scale (shared helper). Its axis is the vertical right
   // edge, so its length is the plot height. Null when there is no secondary axis.
@@ -326,7 +328,7 @@ export function renderLineChart(
   let secLabelBandW = secLabelGapW > 0 ? secLabelTextW + secLabelGapW : 0;
   // Set only by the overflow fallback below; labels are then elided to it.
   let secLabelMaxW: number | undefined;
-  let titleRightBandW = legRightW + w * 0.05 + secLabelBandW + secTitleBandW;
+  let titleRightBandW = legRightW + plotRightPad(leg, chart.legendOverlay === true, w * 0.05) + secLabelBandW + secTitleBandW;
 
   const provisionalPlan = planValueAxis(
     chart, dataMin, dataMax, phEst / ptToPx, axisIsPercent, 'vertical', percentExtent,
@@ -399,7 +401,7 @@ export function renderLineChart(
   // Pad based on actual label metrics rather than magic percents so an explicit
   // <c:txPr sz="1000"> (10pt) correctly compresses the plot area.
   const pad = {
-    t: padT,
+    t: Math.max(padT, topMargin + valueLabelTopExtraH),
     r: titleRightBandW,
     b: padB,
     l: titleLeftBandW,
@@ -480,7 +482,7 @@ export function renderLineChart(
     titleTopPad = titleBand.topPad;
     titleH = titleBand.bandH;
     padT = titleH + legTopH + valAxFontPx / 2 + 2 + valueLabelTopExtraH + categoryTopBandH;
-    pad.t = padT;
+    pad.t = Math.max(padT, topMargin + valueLabelTopExtraH);
     lineFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
       titleBand,
       legendReserve: leg,
@@ -682,7 +684,7 @@ export function renderLineChart(
   const lineSeriesIndex = new Map(
     chart.series.map((series, seriesIndex) => [series, seriesIndex]),
   );
-  drawLineGroupDecorations(
+  paintWithin(ctx, { x, y: py0, w, h: ph }, () => drawLineGroupDecorations(
     ctx, chart, n, toX, yMapFor,
     categoryAxisYFor,
     (series, index) => {
@@ -690,7 +692,7 @@ export function renderLineChart(
       return seriesIndex != null ? plotted(seriesIndex, index) : null;
     },
     decorationSlotWidth, ptToPx, shapeRotationDeg, 'background',
-  );
+  ));
 
   // Line width and marker size come from OOXML in points (<a:ln w=EMU> /
   // <c:marker><c:size val=pt>). Omitted series strokes keep the PowerPoint
@@ -704,6 +706,8 @@ export function renderLineChart(
   // series geometry, so collect the label painters and flush them only after
   // every line, error bar, marker, and trendline has been painted.
   const deferredDataLabels: Array<() => void> = [];
+  const lineBounds = { x: px0, y: py0, w: pw, h: ph };
+  const valueRows = { x, y: py0, w, h: ph };
   for (let si = 0; si < chart.series.length; si++) {
     const s = chart.series[si];
     const seriesStacked = stackedBySeries[si];
@@ -717,25 +721,26 @@ export function renderLineChart(
     const smooth = s.smooth === true;
     const runs: IndexedLinePoint[][] = classicLineRunIndices(s, n, dispBlanks, seriesStacked)
       .map(run => run.map(ci => ({ x: toX(ci), y: yOf(plotted(si, ci)), index: ci })));
-    const lineBounds = { x: px0, y: py0, w: pw, h: ph };
     if (chartSeriesVariesByPoint(chart, si)) {
-      paintClassicVaryingLineSegments(
+      paintWithin(ctx, valueRows, () => paintClassicVaryingLineSegments(
         ctx, chart, s, runs, smooth, false, color, lineWidthPx,
         ptToPx, lineBounds, shapeRotationDeg,
-      );
+      ));
     } else {
       const paintSeriesLine = (target: CanvasRenderingContext2D): void => {
         if (!applyClassicStyleLine(
           target, chart, 'dataPointLine', s, undefined, styleIndex, color,
           lineWidthPx, ptToPx, lineBounds, shapeRotationDeg,
         )) return;
-        target.beginPath();
-        for (const points of runs) {
-          if (points.length === 0) continue;
-          target.moveTo(points[0].x, points[0].y);
-          appendCurve(target, points, smooth);
-        }
-        target.stroke();
+        paintWithin(target, valueRows, () => {
+          target.beginPath();
+          for (const points of runs) {
+            if (points.length === 0) continue;
+            target.moveTo(points[0].x, points[0].y);
+            appendCurve(target, points, smooth);
+          }
+          target.stroke();
+        });
       };
       paintChartStyleEffects(
         ctx,
@@ -752,9 +757,9 @@ export function renderLineChart(
     // dots overlay the bar tips. Only fires for series that carry them.
     const plottedOf = (ci: number): number => plotted(si, ci);
     for (const eb of s.errBars ?? []) {
-      drawCategoryErrorBars(
+      paintWithin(ctx, valueRows, () => drawCategoryErrorBars(
         ctx, s, chartStyleRoleErrorBar(chart, eb), n, toX, yOf, plottedOf, color, ptToPx,
-      );
+      ));
     }
 
     ctx.fillStyle = color;
@@ -785,11 +790,7 @@ export function renderLineChart(
           // §21.2.2.48 `<c:dLblPos>` precedence: per-point/series positions win,
           // else the chart-level position, else the line-chart default `'r'`.
           chart.dataLabelPosition ?? 'r',
-          // Automatic endpoint labels may occupy the chart gutter outside the
-          // plot area (the plot's manual layout often reserves that space).
-          // Keep vertical clipping aligned to the plot, but clamp horizontally
-          // to the chart rectangle so `l`/`r` remain outside the end markers.
-          { x, y: py0, w, h: ph },
+          { x, y, w, h },
           { x, y, w, h },
           percentBySeries[si] && seriesPercentTotals
             ? ci => (s.values[ci] ?? 0) / seriesPercentTotals[ci]
@@ -805,9 +806,9 @@ export function renderLineChart(
           face => chartFontFamily(chart, face, 'minor'),
           isSecondarySeries(s) ? sec?.displayUnits : chart.valAxisDisplayUnits,
           ci => dataLabelLegendKey(si, ci),
-          value => dataLabelWithinAxisMaximum(
+          value => dataLabelWithinAxis(
             chart, value,
-            isSecondarySeries(s) && secScale ? secScale.max : plan.max,
+            isSecondarySeries(s) && secScale ? secScale : plan,
           ),
           shapeRotationDeg,
           selectedCategoriesNumeric(chart, cats, catsNumeric, s),
@@ -821,7 +822,7 @@ export function renderLineChart(
       // "gap"/"span" leave the hole empty.
       if (!seriesStacked && s.values[ci] == null && dispBlanks !== 'zero') continue;
       const pv = plotted(si, ci);
-      if (drawMarkers) {
+      if (drawMarkers && !leavesPlot(yOf(pv), py0, ph)) {
         const dpt = pointOverrides.get(ci);
         if (hasMarkerDetail || pointHasMarkerDetail(dpt)) {
           const symbol = effectiveMarkerSymbol(s, dpt, 'circle', seriesMarkersVisible);
@@ -867,7 +868,7 @@ export function renderLineChart(
             chart.dataLabelFontColor ?? undefined, chart.dataLabelFontBold ?? false,
             chartFontFamily(chart, chart.dataLabelFontFace, 'minor'),
             drawMarkers ? markerR + 1 : 2,
-            { x: px0, y: py0, w: pw, h: ph },
+            { x, y, w, h },
           );
         }
       });
@@ -885,7 +886,7 @@ export function renderLineChart(
     );
   }
 
-  drawLineGroupDecorations(
+  paintWithin(ctx, { x, y: py0, w, h: ph }, () => drawLineGroupDecorations(
     ctx, chart, n, toX, yMapFor,
     categoryAxisYFor,
     (series, index) => {
@@ -893,7 +894,7 @@ export function renderLineChart(
       return seriesIndex != null ? plotted(seriesIndex, index) : null;
     },
     decorationSlotWidth, ptToPx, shapeRotationDeg, 'foreground',
-  );
+  ));
 
   for (const drawLabels of deferredDataLabels) drawLabels();
 

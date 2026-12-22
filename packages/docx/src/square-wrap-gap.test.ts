@@ -1,0 +1,161 @@
+import { describe, expect, it } from 'vitest';
+import { layoutBodyModel } from './test-support/document-layout.test-support.js';
+import { canvas } from './test-support/one-paragraph-layout.test-support.js';
+import type { ParagraphLayout } from './layout/types.js';
+import type { BodyElement, DocParagraph, SectionProps } from './types';
+
+// WORD_SQUARE_WRAP_GAP: a 200pt column from (20, 20), 10pt text of 5pt a
+// character on 10pt lines, and a picture from y 20 to 75.
+
+const SECTION = {
+  pageWidth: 240, pageHeight: 400, marginTop: 20, marginRight: 20, marginBottom: 20, marginLeft: 20,
+  headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false,
+} as SectionProps;
+const BOTTOM = 75;
+
+type Run = DocParagraph['runs'][number];
+const picture = (from: number, to: number, extra: object = {}): Run => ({
+  type: 'image', imagePath: 'word/media/image1.png', mimeType: 'image/png', widthPt: to - from, heightPt: BOTTOM - 20,
+  anchor: true, anchorXPt: from, anchorYPt: 20, anchorXFromMargin: true, anchorYFromPara: false,
+  anchorXRelativeFrom: 'margin', anchorYRelativeFrom: 'page', wrapMode: 'square', wrapSide: 'bothSides',
+  distLeft: 0, distRight: 0, distTop: 0, distBottom: 0, allowOverlap: true, ...extra,
+} as Run);
+const text = (value: string): Run => ({
+  type: 'text', text: value, bold: false, italic: false, underline: false, strikethrough: false,
+  fontSize: 10, color: null, fontFamily: 'Face', isLink: false, background: null, vertAlign: null, hyperlink: null,
+} as Run);
+const para = (runs: Run[], extra: object = {}): BodyElement => ({
+  type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+  spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
+  runs, defaultFontSize: 10, defaultFontFamily: 'Face', widowControl: false,
+  paragraphMarkFontFacts: { fontFamily: 'Face', fontSize: 10 }, ...extra,
+} as unknown as BodyElement);
+
+type Mode = number | undefined;
+function paragraphs(body: BodyElement[], compatibilityMode: Mode): ParagraphLayout[] {
+  const layout = layoutBodyModel(body, SECTION, canvas(), {}, { compatibilityMode });
+  return layout.pages[0]!.layers.body.filter((node): node is ParagraphLayout => node.kind === 'paragraph');
+}
+/** The lines of the first paragraph as [text, x in the column, top]. */
+function lines(value: string, pictures: Run[], mode: Mode, extra: object = {}) {
+  return paragraphs([para([...pictures, text(value)], extra)], mode)[0]!.lines.map((line) => {
+    const texts = line.placements.filter((item) => item.kind === 'text');
+    return [texts.map((item) => item.text).join(''), Math.round((texts[0]?.bounds.xPt ?? 20) - 20),
+      Math.round(line.bounds.yPt)];
+  });
+}
+/** Where the text after an empty paragraph starts. */
+const afterEmpty = (pictures: Run[], mode: Mode, extra: object = {}) =>
+  Math.round(paragraphs([para(pictures, extra), para([text('z')], { indentLeft: 0 })], mode).at(-1)!.lines[0]!.bounds.yPt);
+
+const EARLIER = [undefined, 11, 12, 14] as const;
+const ALL = [...EARLIER, 15] as const;
+
+describe('the least gap beside a drawing with square wrapping', () => {
+  it.each(ALL)('holds a one-letter word from 18pt on in mode %s', (mode) => {
+    for (const [pictures, x] of [
+      [(gap: number) => [picture(gap, 200)], 0],
+      [(gap: number) => [picture(0, 200 - gap)], 182],
+      [(gap: number) => [picture(0, 80), picture(80 + gap, 200)], 80],
+    ] as const) {
+      expect(lines('i', pictures(17.5), mode)).toEqual([['i', 0, BOTTOM]]);
+      expect(lines('i', pictures(18), mode)).toEqual([['i', x, 20]]);
+    }
+  });
+
+  it.each(ALL)('holds an empty paragraph from 18pt on in mode %s, whatever its mark or its indent leaves', (mode) => {
+    expect(afterEmpty([picture(17.5, 200)], mode)).toBe(BOTTOM + 10);
+    expect(afterEmpty([picture(18, 200)], mode)).toBe(30);
+    expect(afterEmpty([picture(20, 200)], mode, { indentLeft: 15 })).toBe(30);
+  });
+
+  it('leaves a tight contour its own least gap', () => {
+    const tight = picture(17, 200, { wrapMode: 'tight' });
+    expect(lines('i', [tight], 15)).toEqual([['i', 0, 20]]);
+  });
+});
+
+describe('a word wider than the gap', () => {
+  const word = 'abcdefghij'; // 50pt
+
+  it('goes directly below the picture from mode 15', () => {
+    expect(lines(word, [picture(40, 200)], 15)).toEqual([[word, 0, BOTTOM]]);
+    expect(lines(word, [picture(40, 160)], 15)).toEqual([[word, 0, BOTTOM]]);
+  });
+
+  it.each(EARLIER)('is broken in the only gap in mode %s', (mode) => {
+    expect(lines(word, [picture(40, 200)], mode)).toEqual([['abcdefgh', 0, 20], ['ij', 0, 30]]);
+    // 10pt on the right is no gap.
+    expect(lines(word, [picture(40, 190)], mode)).toEqual([['abcdefgh', 0, 20], ['ij', 0, 30]]);
+    expect(lines(word, [picture(0, 160)], mode)).toEqual([['abcdefgh', 160, 20], ['ij', 160, 30]]);
+    expect(lines(`ab ${word}`, [picture(40, 200)], mode))
+      .toEqual([['ab ', 0, 20], ['abcdefgh', 0, 30], ['ij', 0, 40]]);
+  });
+
+  it.each(EARLIER)('is broken in the first paragraph of the page also with keepLines in mode %s', (mode) => {
+    expect(lines(word, [picture(40, 200)], mode, { keepLines: true })).toEqual([['abcdefgh', 0, 20], ['ij', 0, 30]]);
+  });
+
+  it.each(ALL)('stays whole below the picture in a later paragraph with keepLines in mode %s', (mode) => {
+    const kept = { keepLines: true };
+    // A line of 10pt above.
+    const lines = (value: string, pictures: Run[], mode: Mode, extra: object) =>
+      paragraphs([para([]), para([...pictures, text(value)], extra)], mode)[1]!.lines.map((line) => {
+        const texts = line.placements.filter((item) => item.kind === 'text');
+        return [texts.map((item) => item.text).join(''), Math.round(texts[0]!.bounds.xPt - 20), Math.round(line.bounds.yPt)];
+      });
+    expect(lines(word, [picture(40, 200)], mode, kept)).toEqual([[word, 0, BOTTOM]]);
+    expect(lines(word, [picture(0, 160)], mode, kept)).toEqual([[word, 0, BOTTOM]]);
+    expect(lines(`ab ${word}`, [picture(40, 200)], mode, kept)).toEqual([['ab ', 0, 30], [word, 0, BOTTOM]]);
+    expect(lines('ab cd', [picture(20, 200)], mode, kept)).toEqual([['ab ', 0, 30], ['cd', 0, 40]]);
+    expect(lines('abcdef', [picture(60, 200)], mode, { ...kept, indentLeft: 72 })).toEqual([['abcdef', 72, BOTTOM]]);
+  });
+
+  it.each(EARLIER)('steps down by lines beside two gaps in mode %s', (mode) => {
+    expect(lines(word, [picture(40, 160)], mode)).toEqual([[word, 0, 80]]);
+    expect(lines(word, [picture(40, 150)], mode)).toEqual([[word, 150, 20]]);
+  });
+
+  it('keeps a paragraph that reaches out of its column where it starts, before mode 15', () => {
+    expect(lines('ab', [picture(40, 200)], 14, { indentLeft: -10 })).toEqual([['ab', -10, 20]]);
+  });
+
+  it.each(ALL)('sets a wider inline picture below the drawing in mode %s', (mode) => {
+    const inline = picture(0, 60, { anchor: false, inlinePicture: true });
+    const [line] = paragraphs([para([picture(40, 200), inline])], mode)[0]!.lines;
+    expect(Math.round(line!.bounds.yPt)).toBe(BOTTOM);
+  });
+
+  it('starts at the only gap where the paragraph lies outside it, before mode 15', () => {
+    expect(lines('ab', [picture(0, 100)], 14, { indentRight: 150 }))
+      .toEqual([['a', 100, 20], ['b', 100, 30]]);
+    expect(afterEmpty([picture(0, 100)], 14, { indentRight: 150 })).toBe(30);
+    expect(afterEmpty([picture(0, 100)], 15, { indentRight: 150 })).toBe(BOTTOM + 10);
+  });
+
+  it.each(EARLIER)('holds an empty paragraph indented past the only gap in mode %s', (mode) => {
+    for (const indentLeft of [20, 25, 100]) expect(afterEmpty([picture(20, 200)], mode, { indentLeft })).toBe(30);
+  });
+
+  const PAST = [{ indentLeft: 72 }, { indentLeft: 90, indentFirst: -18 }, { indentFirst: 72 }];
+
+  it.each(EARLIER)('is set one character a line where its text starts past the only gap in mode %s', (mode) => {
+    for (const extra of PAST) {
+      const [first, second, ...rest] = lines('abcdefgh', [picture(60, 200)], mode, extra);
+      expect(first, JSON.stringify(extra)).toEqual(['a', 72, 20]);
+      const { indentLeft = 0 } = extra as { indentLeft?: number };
+      expect(second, JSON.stringify(extra)).toEqual(indentLeft ? ['b', indentLeft, 30] : ['bcdefgh', 0, 30]);
+      // Each line is a line of its own: no two at one height.
+      expect(new Set([first, second, ...rest].map((line) => line![2])).size).toBe(rest.length + 2);
+    }
+    // The mirror: `indentLeft` is the leading, right side.
+    expect(lines('ab', [picture(0, 140)], mode, { indentLeft: 72, bidi: true })).toEqual([['a', 123, 20], ['b', 123, 30]]);
+  });
+
+  it('goes below the picture where its text starts past the only gap from mode 15', () => {
+    for (const extra of PAST) {
+      expect(lines('abcdef', [picture(60, 200)], 15, extra), JSON.stringify(extra)).toEqual([['abcdef', 72, BOTTOM]]);
+    }
+    expect(lines('abcdef', [picture(0, 140)], 15, { indentLeft: 72, bidi: true }).map(([, , y]) => y)).toEqual([BOTTOM]);
+  });
+});

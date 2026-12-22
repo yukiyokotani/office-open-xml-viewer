@@ -747,6 +747,7 @@ describe('layout compatibility inventory', () => {
     expect(WORD_TRACK_CHANGE_AUTHOR_COLORS).toEqual([
       '#D13438', '#0078D4', '#5C2E91', '#498205', '#CC3595', '#7160E8',
       '#038387', '#6D5700', '#CF0F1F', '#4E6AED', '#B146C2', '#394146',
+      '#0B6A0B',
     ]);
     expect(WORD_TRACK_CHANGE_NO_AUTHOR_COLOR).toBe('#605E5C');
     expect(WORD_TRACK_CHANGE_MOVE_COLOR).toBe('#2C6234');
