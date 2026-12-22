@@ -291,6 +291,15 @@ export const COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION = new Set([
   '、', '。', '，', '．', '」', '』', '】', '）', '］', '｝',
 ]);
 
+/** Full-width marks that give way before their ink too, only on a line that
+ * needs it (WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND): the share of the
+ * half cell each may give that lies before the ink. JLReq cl-05 has a quarter
+ * of a cell on both sides, an opening bracket its half before the ink. */
+export const ON_DEMAND_LEADING_BLANK_SHARE: ReadonlyMap<string, number> = new Map([
+  ['・', 0.5], ['：', 0.5], ['；', 0.5],
+  ['（', 1], ['「', 1], ['『', 1], ['【', 1], ['［', 1], ['｛', 1],
+]);
+
 
 /** Full-width Japanese kana characters for
  * `compressPunctuationAndJapaneseKana`. The ranges follow Unicode's Hiragana,

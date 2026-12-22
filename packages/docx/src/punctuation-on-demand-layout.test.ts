@@ -189,11 +189,14 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
     expect(columns('compressPunctuation') - columns('compressPunctuationAndJapaneseKana')).toBeCloseTo(10, 6);
   });
 
-  it('leaves rotated table cells to the previous compression', () => {
-    for (const direction of ['tbRl', 'btLr']) {
+  it('compresses the marks of a rotated table cell only on demand', () => {
+    for (const direction of ['tbRl', 'btLr', 'tbRlV']) {
       const tcPr = `<w:textDirection w:val="${direction}"/>`;
-      expect(markAdvance(table(cell('甲甲甲、甲甲甲', tcPr)))).toBe(130);
-      expect(markAdvance(table(cell('甲甲甲、甲甲甲', tcPr, 0), '<w:tblW w:w="0" w:type="auto"/>'))).toBe(130);
+      expect(markAdvance(table(cell('甲甲甲、甲甲甲', tcPr)))).toBe(140);
+      expect(markAdvance(table(cell('甲甲甲、甲甲甲', tcPr, 0), '<w:tblW w:w="0" w:type="auto"/>'))).toBe(140);
+      // A row 5pt shorter than the seven cells keeps them on one line.
+      const low = table(cell('甲甲甲、甲甲甲', tcPr)).replace('<w:trHeight w:val="4000"/>', '<w:trHeight w:val="2700" w:hRule="exact"/>');
+      expect(markAdvance(low)).toBeCloseTo(135, 6);
     }
   });
 

@@ -511,6 +511,10 @@ export interface LayoutTextSeg extends LayoutSegSource {
      * spacing a second time, this much (its effective spacing is
      * {@link charSpacing} plus this). */
     balancedSpacingPt?: number;
+    /** The share of the capacity that lies before the mark's ink; absent for
+     * a mark that gives only after it. It counts only where text precedes the
+     * mark on the line. */
+    leadingShare?: number;
   }>[];
   /** Effective `w:lang/@w:eastAsia` consumed by the isolated
    *  {@link wordIsOverflowPunctuation} compatibility projection. */
@@ -1056,6 +1060,9 @@ export interface LineLayoutEnvironment {
    * quarter-turned frame (WORD_RUBY_ALIGN_PLACEMENT: a rightVertical ruby
    * guide stands as a column right of its base there). */
   readonly horizontalLineFlow?: true;
+  /** The paragraph stands in a rotated table cell of a horizontal section,
+   * in no other quarter-turned frame. */
+  readonly rotatedCellFlow?: true;
   /** The paragraph keeps Word's line boxes under a LibreOffice producer
    * (keepsWordLineBoxes). */
   readonly wordLineBoxes?: boolean;

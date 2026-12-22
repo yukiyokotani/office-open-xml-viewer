@@ -66,7 +66,7 @@ import {
   rebaseSeaBreaks,
 } from './text-runs.js';
 import { LINE_FIT_EPSILON_PX, fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
-import { isTabBoundary, onDemandCandidateCellPx, onDemandLineFacts, onDemandPrefixFacts, settledCompressionPx, trailingLatinWordStart } from './punctuation-on-demand.js';
+import { closesLeadingBlank, isTabBoundary, onDemandCandidateCellPx, onDemandLineFacts, onDemandPrefixFacts, settledCompressionPx, trailingLatinWordStart } from './punctuation-on-demand.js';
 import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, type PassOperationState } from './pass-operations.js';
 
 /** The iterator reads only its declared slice of the explicit pass state. */
@@ -1545,6 +1545,7 @@ function onDemandUnitOverflow(
   const lastItem = breakerState.currentLine.at(-1);
   let lastText = lastItem !== undefined && 'text' in lastItem ? lastItem.text : '';
   let afterText = lastText.length > 0;
+  let leadingCloses = closesLeadingBlank(lastItem);
   for (const piece of visible) {
     if (!('text' in piece.segment)) {
       if (isTabBoundary(piece.segment)) {
@@ -1553,16 +1554,18 @@ function onDemandUnitOverflow(
       }
       cells += 1;
       afterText = false;
+      leadingCloses = false;
       lastText = '';
       continue;
     }
     if (piece.text.length === 0) continue;
     const facts = onDemandPrefixFacts(piece.segment, scale, afterText, context.characterGrid,
-      trailingLatinWordStart(lastText) !== undefined)(piece.text.length);
+      trailingLatinWordStart(lastText) !== undefined, leadingCloses)(piece.text.length);
     capacity += facts.capacity;
     marks += facts.marks;
     cells += facts.cells;
     afterText = true;
+    leadingCloses = closesLeadingBlank(piece.segment);
     lastText = piece.text;
   }
   // The candidate cell is the unit's last grapheme, or the whole Latin word
@@ -2748,7 +2751,7 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     const lastItem = breakerState.currentLine.at(-1);
     const lastText = lastItem !== undefined && 'text' in lastItem ? lastItem.text : '';
     const afterLatinWord = trailingLatinWordStart(lastText) !== undefined;
-    const prefixFacts = onDemandPrefixFacts(s, scale, lastText.length > 0, characterGrid, afterLatinWord);
+    const prefixFacts = onDemandPrefixFacts(s, scale, lastText.length > 0, characterGrid, afterLatinWord, closesLeadingBlank(lastItem));
     // A head that only continues the line's last Latin word extends that word
     // as the candidate cell, across the formatting seam.
     const lineWordPx = afterLatinWord

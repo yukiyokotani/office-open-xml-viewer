@@ -431,7 +431,7 @@ export function tightHorizontalGraphemeInk(
   segment: LayoutTextSeg,
   grapheme: string,
   start = 0,
-): Readonly<{ advancePt: number; xMinPt: number; xMaxPt: number }> | undefined {
+): Readonly<{ advancePt: number; xMinPt: number; xMaxPt: number; route: string | undefined }> | undefined {
   if (!segment.textLayoutService || !segment.textShapeRequest || grapheme.length === 0) {
     return undefined;
   }
@@ -454,6 +454,7 @@ export function tightHorizontalGraphemeInk(
     advancePt: shaped.advancePt * scale,
     xMinPt: shaped.inkBounds.xMinPt * scale,
     xMaxPt: shaped.inkBounds.xMaxPt * scale,
+    route: shaped.spans[0]?.fontRoute.fingerprint,
   };
 }
 

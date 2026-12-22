@@ -115,9 +115,12 @@ export function paragraphMeasurementEnvironment(
   if (verticalFrameLines) environment.verticalFrameLines = verticalFrameLines;
   // The flow of the story actually entered: an intrinsic cell measurement
   // enters a rotated cell its parent's environment does not show.
-  if (environment.pageWritingMode === 'horizontal-tb' && !environment.verticalCJK && !state.verticalCJK
-    && storyHoldsHorizontalLines(closingPairSourceStory)) {
-    environment.horizontalLineFlow = true;
+  if (environment.pageWritingMode === 'horizontal-tb' && !environment.verticalCJK && !state.verticalCJK) {
+    if (storyHoldsHorizontalLines(closingPairSourceStory)) environment.horizontalLineFlow = true;
+    else if (closingPairSourceStory?.verticalCell && !closingPairSourceStory.verticalFrameLines
+      && !closingPairSourceStory.quarterTurned && !closingPairSourceStory.withinRotatedFrame) {
+      environment.rotatedCellFlow = true;
+    }
   }
   if (closingPairSourceStory?.story === 'body' && closingPairSourceStory.containers.length === 0) {
     environment.closingPairRootSource = true;

@@ -7,13 +7,18 @@
 // One invariant keeps paint safe: the glyph part of a capacity is exactly the
 // compression the unconditional path computes for that mark, after all of its
 // passes (ink clearance, closing-pair retention, contextual floors), and an
-// admitted line applies at most that amount at the same place. Only blank
-// space is added: half the run spacing, half the grid delta and the
-// automatic East Asian/Latin gap.
+// admitted line applies at most that amount at the same place. A mark that
+// path never compresses (ON_DEMAND_LEADING_BLANK_SHARE) gives at most the
+// blank measured beside its ink. Only blank space is added: half the run
+// spacing, half the grid delta and the automatic East Asian/Latin gap.
 
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
-import { autoSpaceLeadingAdvancePx, segmentCharacterGridDeltaPx } from './advance.js';
+import { independentTextShapeRequest } from '../layout/text.js';
+import {
+  autoSpaceLeadingAdvancePx, contextualHorizontalGraphemeAdvances, segmentCharacterGridDeltaPx, tightHorizontalGraphemeInk,
+} from './advance.js';
 import type { DocGridCtx, LayoutImageSeg, LayoutMathSeg, LayoutSeg, LayoutTabSeg, LayoutTextSeg } from './model.js';
+import { ON_DEMAND_LEADING_BLANK_SHARE } from './text-runs.js';
 
 type LineItem = LayoutTextSeg | LayoutImageSeg | LayoutMathSeg | LayoutTabSeg;
 
@@ -23,7 +28,8 @@ type LineItem = LayoutTextSeg | LayoutImageSeg | LayoutMathSeg | LayoutTabSeg;
  * entry only where that path has one, except a mark `eligible` would compress
  * in a run whose positive spacing suppresses the compression
  * (wordDocumentCharacterCompressionApplies): its entry has no glyph part, so
- * only the blank its spacing adds counts. */
+ * only the blank its spacing adds counts. The marks that give way before
+ * their ink are added here ({@link leadingBlankCapacities}). */
 export function deferPunctuationCompressions(
   segs: readonly LayoutSeg[],
   eligible: (grapheme: string) => boolean,
@@ -49,8 +55,55 @@ export function deferPunctuationCompressions(
       }
       if (capacities.length > 0) seg.punctuationCompressionCapacities = Object.freeze(capacities);
     }
+    const leading = leadingBlankCapacities(seg);
+    if (leading.length > 0) {
+      seg.punctuationCompressionCapacities = Object.freeze([...(seg.punctuationCompressionCapacities ?? []), ...leading]
+        .sort((left, right) => left.end - right.end));
+    }
   }
 }
+
+/** The capacities of the marks of `seg` that give way before their ink
+ * (ON_DEMAND_LEADING_BLANK_SHARE): half of a full ideographic cell, on each
+ * side no more than the blank beside the ink, less what the platform's own
+ * kerning took from the mark or from the character before it. Under a
+ * positive spacing only the blank the spacing adds counts, as for the other
+ * marks. */
+function leadingBlankCapacities(seg: LayoutTextSeg): Capacity[] {
+  const capacities: Capacity[] = [];
+  let contextual: ReadonlyMap<number, number> | undefined;
+  let cellPt: number | undefined;
+  for (let index = 0; index < seg.text.length; index += 1) {
+    const share = ON_DEMAND_LEADING_BLANK_SHARE.get(seg.text[index]!);
+    if (share === undefined) continue;
+    const end = index + 1;
+    if ((seg.charSpacing ?? 0) > 0) {
+      capacities.push(Object.freeze({ end, adjustmentPt: 0, leadingShare: share }));
+      continue;
+    }
+    const ink = tightHorizontalGraphemeInk(seg, seg.text[index]!, index);
+    if (ink === undefined) continue;
+    if (cellPt === undefined) {
+      const cell = seg.textLayoutService!.shape({
+        ...independentTextShapeRequest(seg.textShapeRequest!, '\u4e00'),
+        fontHint: 'eastAsia', measure: true, clusterGeometry: false,
+      });
+      cellPt = cell.spans[0]?.fontRoute.fingerprint === ink.route ? cell.advancePt * (seg.charScale ?? 1) : 0;
+      contextual = contextualHorizontalGraphemeAdvances(seg);
+    }
+    // A mark on a proportional advance has no blank to give.
+    if (!(cellPt > 0) || ink.advancePt < cellPt - 1e-6) continue;
+    const before = index > 0 ? tightHorizontalGraphemeInk(seg, seg.text[index - 1]!, index - 1)?.advancePt : undefined;
+    const kernedPt = [[end, ink.advancePt] as const, [index, before] as const].reduce((sum, [position, advancePt]) =>
+      sum + (advancePt === undefined ? 0 : Math.max(0, advancePt - (contextual?.get(position) ?? advancePt))), 0);
+    const leadingPt = Math.max(0, Math.min(ink.xMinPt, cellPt / 2 * share) - kernedPt * share);
+    const trailingPt = Math.max(0, Math.min(ink.advancePt - ink.xMaxPt, cellPt / 2 * (1 - share)) - kernedPt * (1 - share));
+    const totalPt = leadingPt + trailingPt;
+    if (totalPt > 0) capacities.push(Object.freeze({ end, adjustmentPt: -totalPt, leadingShare: leadingPt / totalPt }));
+  }
+  return capacities;
+}
+
 /** A resolved tab is a hard boundary: compression before its stop never
  * buys room after it, so only what follows the line's last tab lends
  * capacity, whatever the tab's alignment (an aligned cell that overflows
@@ -88,6 +141,14 @@ function fixedWidth(seg: LayoutTextSeg): boolean {
   return seg.fitTextRegionIndex !== undefined || seg.fitTextVal !== undefined || seg.rubyGroup !== undefined;
 }
 
+/** Whether the blank before the first mark of the next segment can close: it
+ * draws the mark towards the text before it, so a line start, a tab, an
+ * object or a fixed-width unit leaves it. A ・ that starts the line gives
+ * half as much for that reason, as in Word. */
+export function closesLeadingBlank(previous: LayoutSeg | undefined): boolean {
+  return previous !== undefined && 'text' in previous && previous.text.length > 0 && !fixedWidth(previous);
+}
+
 /** The first segment of a fixed-width unit: a ruby cell's first member, or
  * a fitText region's first segment. */
 function startsFixedUnit(seg: LayoutTextSeg): boolean {
@@ -105,11 +166,14 @@ type Capacity = NonNullable<LayoutTextSeg['punctuationCompressionCapacities']>[n
  * less than half an em on a narrowed grid and more on a widened one; the
  * grid controls with a trailing digit unit, whose admission only the marks
  * bound, pin it from charSpace -3426 to 6752). */
-function capacityPx(seg: LayoutTextSeg, entry: Capacity, scale: number, grid: DocGridCtx | undefined): number {
+function capacityPx(
+  seg: LayoutTextSeg, entry: Capacity, scale: number, grid: DocGridCtx | undefined, leadingCloses: boolean,
+): number {
   // The mark's effective run spacing: twice the authored spacing for a
   // double-width mark (WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH).
-  return Math.max(0, (-entry.adjustmentPt + ((seg.charSpacing ?? 0) + (entry.balancedSpacingPt ?? 0)) / 2) * scale
+  const px = Math.max(0, (-entry.adjustmentPt + ((seg.charSpacing ?? 0) + (entry.balancedSpacingPt ?? 0)) / 2) * scale
     + segmentCharacterGridDeltaPx(seg, grid, scale) / 2);
+  return entry.end === 1 && !leadingCloses ? px * (1 - (entry.leadingShare ?? 0)) : px;
 }
 
 /** The WORD_EAST_ASIAN_AUTO_SPACE gap (px) before `seg` when text precedes it
@@ -192,7 +256,10 @@ export function onDemandLineFacts(line: readonly LineItem[], scale: number, grid
   let capacity = 0, marks = 0, cells = 0;
   let earlierText = false;
   let endsLatinWord = false;
+  let previous: LineItem | undefined;
   for (const item of line) {
+    const leadingCloses = closesLeadingBlank(previous);
+    if (!('text' in item) || item.text.length > 0) previous = item;
     if (!('text' in item)) {
       if (isTabBoundary(item)) {
         capacity = 0;
@@ -216,7 +283,9 @@ export function onDemandLineFacts(line: readonly LineItem[], scale: number, grid
     if (endsLatinWord && isLatinWordUnit(item.text.charCodeAt(0))) cells -= 1;
     endsLatinWord = isLatinWordUnit(item.text.charCodeAt(item.text.length - 1));
     for (const entry of item.punctuationCompressionCapacities ?? []) {
-      capacity += capacityPx(item, entry, scale, grid);
+      const px = capacityPx(item, entry, scale, grid, leadingCloses);
+      if (px === 0 && entry.leadingShare !== undefined) continue;
+      capacity += px;
       marks += 1;
     }
     const gap = autoSpaceGapPx(item, scale, earlierText);
@@ -238,6 +307,7 @@ export function onDemandPrefixFacts(
   afterText: boolean,
   grid: DocGridCtx | undefined,
   afterLatinWord = false,
+  leadingCloses = afterText,
 ): (prefixLength: number) => OnDemandFacts {
   const entries = seg.punctuationCompressionCapacities ?? [];
   const boundaries = [...graphemeClusterOffsets(seg.text), seg.text.length];
@@ -252,7 +322,9 @@ export function onDemandPrefixFacts(
     let capacity = gap, marks = 0;
     for (const entry of entries) {
       if (entry.end > prefixLength) break;
-      capacity += capacityPx(seg, entry, scale, grid);
+      const px = capacityPx(seg, entry, scale, grid, leadingCloses);
+      if (px === 0 && entry.leadingShare !== undefined) continue;
+      capacity += px;
       marks += 1;
     }
     let cells = (gap > 0 ? 1 : 0)
@@ -305,7 +377,8 @@ export function onDemandHangingMark(
 
 /** Move `overflowPx` of an admitted line into the punctuation compressions of
  * its segments, in proportion to each mark's capacity, at the place the
- * unconditional path compresses it (the end of the mark), and an automatic
+ * unconditional path compresses it (the end of the mark) or, for its leading
+ * share, at the end of the character before the mark, and an automatic
  * East Asian/Latin gap its own width. A mark past `visibleEnd`, and anything
  * after its segment (hanging whitespace), hangs and, as at admission, takes
  * none; nothing before the line's last tab takes any. Returns the width
@@ -320,6 +393,9 @@ export function materializeOnDemandCompression(
   if (!(overflowPx > 0)) return 0;
   // The shares the visible line holds: a gap (`end` undefined) or a mark.
   const shares: Array<{ item: LayoutTextSeg; end?: number; px: number }> = [];
+  const add = (item: LayoutTextSeg, end: number, px: number): void => {
+    if (px > 0) shares.push({ item, end, px });
+  };
   let previousText: LayoutTextSeg | undefined;
   for (const item of line) {
     if (!('text' in item)) {
@@ -333,8 +409,11 @@ export function materializeOnDemandCompression(
     if (gap > 0) shares.push({ item, px: gap });
     for (const entry of item.punctuationCompressionCapacities ?? []) {
       if (item === visibleEnd?.segment && entry.end > visibleEnd.end) continue;
-      const px = capacityPx(item, entry, scale, grid);
-      if (px > 0) shares.push({ item, end: entry.end, px });
+      const px = capacityPx(item, entry, scale, grid, true);
+      const leadingPx = px * (entry.leadingShare ?? 0);
+      if (entry.end > 1) add(item, entry.end - 1, leadingPx);
+      else if (closesLeadingBlank(previousText)) add(previousText!, previousText!.text.length, leadingPx);
+      add(item, entry.end, px - leadingPx);
     }
     if (item === visibleEnd?.segment) break;
     previousText = item;

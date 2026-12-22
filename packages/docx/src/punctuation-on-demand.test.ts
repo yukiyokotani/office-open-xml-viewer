@@ -7,7 +7,7 @@ import {
   onDemandLineFacts,
   trailingLatinWordStart,
 } from './line-breaker/punctuation-on-demand.js';
-import { layoutStubParagraph } from './test-support/word-space-fit.test-support.js';
+import { FONTS, layoutStubParagraph } from './test-support/word-space-fit.test-support.js';
 
 describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND', () => {
   it('applies to mode-15 justified and distributed paragraphs only', () => {
@@ -91,6 +91,45 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND', () => {
       expect(width(lines[0]!)).toBeCloseTo(645.5, 3);
     });
 
+    describe('marks with blank before their ink', () => {
+      // The fixture face has no such glyph: 一-em cells with the ink of a
+      // centred dot and of an opening bracket.
+      const face = FONTS['BIZ UDGothic|700']!;
+      const em = face.unitsPerEm;
+      Object.assign(face.advances, { '・': em, '（': em, '一': em });
+      Object.assign(face.ink, { '・': [em * 0.4, em * 0.6], '（': [em * 0.6, em * 0.9], '一': [em * 0.05, em * 0.95] });
+      const cells = (marks: Readonly<Record<number, string>>) =>
+        Array.from({ length: 20 }, (_, index) => marks[index] ?? '甲').join('') + '甲'.repeat(6);
+      const first = (marks: Readonly<Record<number, string>>, overflowPt: number, mode = 15, justification: 'both' | 'left' = 'both') =>
+        layoutStubParagraph({
+          runs: [{ ...run, text: cells(marks) }], bandPt: 200 - overflowPt, justification,
+          environment: { compatibilityMode: mode, characterSpacingControl: 'compressPunctuation' },
+        })[0]!.map((segment) => segment.text).join('').length;
+
+      it.each(['・', '（'])('gives half a cell of one %s inside the line', (mark) => {
+        expect(first({ 9: mark }, 5)).toBe(20);
+        expect(first({ 9: mark }, 5.05)).toBe(19);
+        expect(first({ 9: mark }, 1, 15, 'left')).toBe(19);
+      });
+
+      it('gives half as much of a ・ that starts the line, and nothing of a （', () => {
+        expect(first({ 0: '・' }, 2.5)).toBe(20);
+        expect(first({ 0: '・' }, 2.55)).toBe(19);
+        expect(first({ 0: '（' }, 0.5)).toBe(19);
+      });
+
+      it('shares the overflow with the other marks of the line', () => {
+        // Word: C up to 7.5pt for two marks, 8.5pt for four.
+        const pairs: Readonly<Record<number, string>>[] = [{ 4: '・', 10: '、' }, { 9: '・', 10: '・' }, { 4: '（', 10: '・' }];
+        for (const marks of pairs) {
+          expect(first(marks, 7.5)).toBe(20);
+          expect(first(marks, 8.5)).toBe(19);
+        }
+        expect(first({ 3: '・', 7: '・', 11: '・', 15: '・' }, 8.5)).toBe(20);
+        expect(first({ 3: '・', 7: '・', 11: '・', 15: '・' }, 9)).toBe(19);
+      });
+    });
+
     it('leaves left-aligned paragraphs to their full cells', () => {
       expect(layout(219, 'left').length).toBeGreaterThan(1);
     });
@@ -128,6 +167,23 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND', () => {
       expect(items[2]!.autoSpaceLeadingPx).toBeCloseTo(1.5, 9);
       expect(items[2]!.measuredWidth).toBeCloseTo(21.5, 9);
       expect(items[1]!.punctuationCompressions).toEqual([{ end: 1, adjustmentPt: -2 }]);
+    });
+
+    it('closes the blank before a mark at the end of the character before it', () => {
+      const dot = (text: string, end: number) =>
+        seg(text, { measuredWidth: 10 * text.length, punctuationCompressionCapacities: [{ end, adjustmentPt: -5, leadingShare: 0.5 }] });
+      const inside = [dot('甲・甲', 2)];
+      expect(materializeOnDemandCompression(inside, 3, 1, undefined)).toBeCloseTo(3, 9);
+      expect(inside[0]!.punctuationCompressions).toEqual([{ end: 1, adjustmentPt: -1.5 }, { end: 2, adjustmentPt: -1.5 }]);
+      const acrossSeam = [seg('甲', { measuredWidth: 10 }), dot('・', 1)];
+      expect(onDemandLineFacts(acrossSeam, 1, undefined)).toEqual({ capacity: 5, marks: 1, cells: 2 });
+      materializeOnDemandCompression(acrossSeam, 3, 1, undefined);
+      expect(acrossSeam.map((item) => item.punctuationCompressions)).toEqual([
+        [{ end: 1, adjustmentPt: -1.5 }], [{ end: 1, adjustmentPt: -1.5 }]]);
+      const lineStart = [dot('・', 1), seg('甲', { measuredWidth: 10 })];
+      expect(onDemandLineFacts(lineStart, 1, undefined)).toEqual({ capacity: 2.5, marks: 1, cells: 2 });
+      expect(materializeOnDemandCompression(lineStart, 2.5, 1, undefined)).toBeCloseTo(2.5, 9);
+      expect(lineStart[0]!.punctuationCompressions).toEqual([{ end: 1, adjustmentPt: -2.5 }]);
     });
   });
 });
