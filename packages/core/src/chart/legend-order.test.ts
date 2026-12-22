@@ -95,7 +95,7 @@ describe('order of the legend entries', () => {
     for (const [legendPos, expected] of [['r', 'T S U'], ['b', FILE]] as const) {
       expect(order(model([bars, { kind: 'line', names: 'U' }], { legendPos }))).toBe(expected);
       expect(order(model([
-        { kind: 'bar', dir: 'bar', names: 'ST' }, { kind: 'bar', dir: 'bar', names: 'U', secondary: true },
+        { kind: 'bar', dir: 'bar', names: 'ST' }, { kind: 'line', names: 'U', secondary: true },
       ], { legendPos }))).toBe('T S U');
     }
   });
