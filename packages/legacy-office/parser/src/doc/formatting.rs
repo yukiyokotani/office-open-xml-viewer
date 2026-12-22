@@ -747,7 +747,12 @@ impl<'a> Formatting<'a> {
                 if code == 0x7469 && self.plain_html_blocks {
                     // MS-DOC 2.4.3: rows whose sprmTIpgp operands differ are
                     // rows of different tables, whatever the blocks look like.
-                    properties.row.identity.insert(code, operand.to_vec());
+                    // The default is 0, no block (2.6.3).
+                    if operand.iter().all(|&byte| byte == 0) {
+                        properties.row.identity.remove(&code);
+                    } else {
+                        properties.row.identity.insert(code, operand.to_vec());
+                    }
                     return Ok(());
                 }
                 if interpret_table_styles && _from_piece && !piece_started {
@@ -1403,6 +1408,14 @@ mod tests {
         let first = formatting.table_properties_native(0, 1, &row).unwrap();
         let second = formatting.table_properties_native(0, 1, &other).unwrap();
         assert_ne!(first.row.identity, second.row.identity);
+        // A stated 0 is no block, and sprmTIstd does not preserve a block.
+        let mut identity = |sprms: &[&[u8]]| {
+            let row = formatting.table_properties_native(0, 1, sprms).unwrap().row;
+            row.identity.contains_key(&0x7469)
+        };
+        assert!(identity(&row));
+        assert!(!identity(&[&[0x69, 0x74, 0, 0, 0, 0]]));
+        assert!(!identity(&[&[row[0], &[0x3a, 0x56, 0xff, 0x0f]].concat()]));
     }
 
     fn stylesheet_with_style_flags(base_size: u16, flags: &[(u16, u16, u16)]) -> Vec<u8> {
