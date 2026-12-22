@@ -52,10 +52,14 @@ export function measureFontFaceNormalLines(
   // (catalog fallback) when no measured scale is linear.
   let pending = requests.flatMap((request, index) => request.face.status === 'loaded' ? [{ index, request, em: emPx }] : []);
   for (let attempt = 0; attempt < LINEAR_PROBE_ATTEMPTS && pending.length > 0; attempt++) {
-    const boxes = measureNormalBoxes(pending.flatMap(({ request, em }) => [
-      { family: request.face.family, weight: request.weight, style: request.style, em },
-      { family: request.face.family, weight: request.weight, style: request.style, em: em / 2 },
-    ]), context, ownerDocument);
+    const boxes = measureNormalBoxes(pending.flatMap(({ request, em }) => {
+      // FontFace.family comes back quoted in some engines for some names.
+      const family = unquoted(request.face.family);
+      return [
+        { family, weight: request.weight, style: request.style, em },
+        { family, weight: request.weight, style: request.style, em: em / 2 },
+      ];
+    }), context, ownerDocument);
     const next: typeof pending = [];
     pending.forEach((item, position) => {
       const full = boxes[position * 2];
