@@ -3076,6 +3076,8 @@ pub(super) fn parse_classic_impl(
         .and_then(extract_legend_manual_layout);
     let (legend_overlay, legend_entries) = extract_legend_overrides(root, color_resolver);
 
+    let title_overlay = title_node_opt.and_then(|title| bool_child(title, "overlay"));
+
     // Chart-title `<c:title><c:layout><c:manualLayout>` (ECMA-376 §21.2.2.88).
     let title_manual_layout = title_node_opt
         .and_then(|t| child(t, "layout"))
@@ -3521,6 +3523,7 @@ pub(super) fn parse_classic_impl(
         legend_manual_layout,
         legend_overlay,
         legend_entries,
+        title_overlay,
         title_manual_layout,
         cat_axis_crosses,
         cat_axis_crosses_at,

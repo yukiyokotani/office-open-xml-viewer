@@ -1270,6 +1270,9 @@ export interface ChartModel {
    */
   catAxisMin?: number | null;
   catAxisMax?: number | null;
+  /** `<c:title><c:overlay>` of the chart title (ECMA-376 §21.2.2.132): the title
+   *  is painted over the plot and takes no room of the automatic layout. */
+  titleOverlay?: boolean | null;
   /**
    * `<c:title><c:layout><c:manualLayout>` (ECMA-376 §21.2.2.27) absolute
    * placement for the chart title.
