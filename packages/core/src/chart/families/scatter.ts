@@ -719,7 +719,6 @@ export function renderScatterChart(
       chartTextFontSizePx(secondaryY.fontSizeHpt, ptToPx) ?? yAxLabelFontPx,
       secondaryYLabelWidth,
       chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555',
-      chart.date1904,
       undefined, undefined, secondaryYLabelMaxW,
     );
   }

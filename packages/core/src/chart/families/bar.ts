@@ -81,9 +81,9 @@ import {
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout, LEGEND_HORIZONTAL_INSET, LEGEND_HORIZONTAL_PADDING } from '../shared/legend.js';
 import type { DataLabelLegendKey, MeasuredLegendLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, axisTickLengthPx, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, planValueAxis, axisLabelPx, fitValueLabelWidths, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
+import { drawAxisTick, strokeAxisSegment, axisTickLengthPx, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, axisLabelPx, fitValueLabelWidths, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline.js';
-import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
+import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
 import { dataLabelWithinAxisMaximum, customRichDataLabelOptions, drawBoundedDataLabelText, drawDataLabelText } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
@@ -960,14 +960,7 @@ export function renderBarChart(
       ctx.font = `${secFontPx}px ${chartFontFamily(chart, sec.fontFace, 'minor')}`;
       let wmax = 0;
       for (const value of secScale?.majorLines ?? []) {
-        wmax = Math.max(wmax, measureAuthoredTextWidth(ctx, formatAxisTickWithUnits(
-          secondaryPercentAxis ? value / 100 : value,
-          sec.formatCode ?? null,
-          chart.date1904,
-          sec.displayUnits,
-          chartFormatSections(sec),
-          chart.regionalFormat,
-        )));
+        wmax = Math.max(wmax, measureAuthoredTextWidth(ctx, formatSecondaryValueAxisTick(chart, sec, value, secondaryPercentAxis)));
       }
       secLabelTextW = wmax;
     }
@@ -1002,14 +995,7 @@ export function renderBarChart(
       );
     const secondaryValueLabelExtraH = sec && !sec.hidden && sec.tickLabelPos !== 'none' && !isH
       ? authoredExtraLinesHeight(
-        (secScale?.majorLines ?? []).map(value => formatAxisTickWithUnits(
-          secondaryPercentAxis ? value / 100 : value,
-          sec.formatCode ?? null,
-          chart.date1904,
-          sec.displayUnits,
-          chartFormatSections(sec),
-          chart.regionalFormat,
-        )),
+        (secScale?.majorLines ?? []).map(value => formatSecondaryValueAxisTick(chart, sec, value, secondaryPercentAxis)),
         axisLabelLineHeightPx(secFontPx),
       )
       : 0;
@@ -2858,7 +2844,7 @@ export function renderBarChart(
   if (sec && secScale) {
     drawSecondaryValueAxis(
       ctx, chart, sec, secScale, toYSecondary, r, px0, py0, pw, ph, ptToPx,
-      secFontPx, secLabelBandW, valLabelColor, chart.date1904, secondaryPercentAxis,
+      secFontPx, secLabelBandW, valLabelColor, secondaryPercentAxis,
       primaryAxisRight ? 'left' : 'right', secLabelMaxW,
     );
   }

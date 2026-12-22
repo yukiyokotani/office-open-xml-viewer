@@ -807,7 +807,7 @@ export function renderStockChart(
     drawSecondaryValueAxis(
       ctx, chart, sec, secScale, toYSecondary, r,
       px0, py0, pw, ph, ptToPx,
-      secFontPx, secLabelBandW, primaryLabelColor, chart.date1904,
+      secFontPx, secLabelBandW, primaryLabelColor,
       undefined, undefined, secLabelMaxW,
     );
   }

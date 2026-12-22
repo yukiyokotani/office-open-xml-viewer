@@ -46,9 +46,9 @@ import {
   measureChartDataTable, drawChartDataTable,
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, displayUnitDivisor, formatAxisTickWithUnits, planValueAxis, axisLabelPx, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
+import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, displayUnitDivisor, planValueAxis, axisLabelPx, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { drawSeriesTrendlines } from '../shared/trendline.js';
-import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
+import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
 import { dataLabelWithinAxisMaximum, drawDataLabelText, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
@@ -146,10 +146,8 @@ export function renderLineChart(
   // the right (ECMA-376 §21.2.2.* — a second `<c:valAx>` with axPos="r"). `sec`
   // is non-null only when the axis is declared AND at least one series opts in;
   // secondary series are then excluded from the PRIMARY scale and mapped through
-  // the secondary one. Stacked line charts stack ALL series onto the primary
-  // axis (a percentStacked/stacked secondary combo is not an Office construct),
-  // so the split only applies to plain (unstacked) line charts. When `sec` is
-  // null every series stays on the primary axis, identical to the pre-CH7 path.
+  // the secondary one. Each group stacks on its own axis. When `sec` is null
+  // every series stays on the primary axis.
   const secondaryGroups = lineGroups.filter(group => group.valueAxis === 'secondary');
   const secondaryAxisIsPercent = secondaryGroups.length > 0
     && secondaryGroups.every(group => group.grouping === 'percentStacked');
@@ -305,7 +303,7 @@ export function renderLineChart(
     );
     let wmax = 0;
     for (const value of secScale.majorLines) {
-      wmax = Math.max(wmax, measureAuthoredTextWidth(ctx, formatAxisTickWithUnits(value, sec.formatCode ?? null, chart.date1904, sec.displayUnits, chartFormatSections(sec), chart.regionalFormat)));
+      wmax = Math.max(wmax, measureAuthoredTextWidth(ctx, formatSecondaryValueAxisTick(chart, sec, value, secondaryAxisIsPercent)));
     }
     secLabelTextW = wmax;
     ctx.font = prevFont;
@@ -370,7 +368,7 @@ export function renderLineChart(
       ),
     sec && secScale && !sec.hidden && sec.tickLabelPos !== 'none'
       ? authoredExtraLinesHeight(
-        secScale.majorLines.map(value => formatAxisTickWithUnits(value, sec.formatCode ?? null, chart.date1904, sec.displayUnits, chartFormatSections(sec), chart.regionalFormat)),
+        secScale.majorLines.map(value => formatSecondaryValueAxisTick(chart, sec, value, secondaryAxisIsPercent)),
         axisLabelLineHeightPx(secFontPx),
       )
       : 0,
@@ -940,8 +938,8 @@ export function renderLineChart(
     const primaryLabelColor = chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555';
     drawSecondaryValueAxis(
       ctx, chart, sec, secScale, toYSecondary, r, px0, py0, pw, ph, ptToPx,
-      secFontPx, secLabelBandW, primaryLabelColor, chart.date1904,
-      undefined, undefined, secLabelMaxW,
+      secFontPx, secLabelBandW, primaryLabelColor,
+      secondaryAxisIsPercent, undefined, secLabelMaxW,
     );
   }
 
