@@ -66,7 +66,7 @@ pub(super) fn effective_axis_format_code(
 
 /// ECMA-376 §18.8.30 built-in number formats by id. Chart labels only need
 /// the format code; returning it keeps the shared renderer independent of
-/// worksheet style indices. BIFF8 uses the same ids (MS-XLS IFmt).
+/// worksheet style indices.
 pub fn builtin_number_format_code(id: u32) -> Option<&'static str> {
     Some(match id {
         0 => "General",
