@@ -2,12 +2,18 @@
 // the legend order are those of PowerPoint control exports.
 import { describe, expect, it } from 'vitest';
 import type { ChartModel, ChartSeries } from '../types/chart';
+import { renderChartExChart } from './chart-ex-renderer.js';
 import { renderChart } from './renderer.js';
+import { renderSimpleThreeDChart } from './three-d-renderer.js';
 
 type Point = [number, number];
 interface Mark { op: 'fill' | 'stroke'; color: string; points: Point[] }
 
-function render(chart: ChartModel): {
+type Painter = (
+  ctx: CanvasRenderingContext2D, chart: ChartModel, rect: { x: number; y: number; w: number; h: number }, ptToPx: number,
+) => unknown;
+
+function render(chart: ChartModel, painter: Painter = renderChart): {
   marks: Mark[]; texts: { text: string; x: number; y: number }[]; clips: number;
 } {
   let clips = 0;
@@ -40,7 +46,7 @@ function render(chart: ChartModel): {
     get: (target, key: string) => key in target ? target[key] : calls[key] ?? (() => undefined),
     set: (target, key: string, value) => { target[key] = value; return true; },
   });
-  renderChart(ctx as unknown as CanvasRenderingContext2D, chart, { x: 0, y: 0, w: 400, h: 300 }, 1);
+  painter(ctx as unknown as CanvasRenderingContext2D, chart, { x: 0, y: 0, w: 400, h: 300 }, 1);
   return { marks, texts, clips };
 }
 
@@ -645,6 +651,15 @@ describe('a line over columns', () => {
     expect(at({ dataLabelPosition: 'ctr' } as Partial<ChartModel>)).toEqual(at({}));
   });
 
+  it('leaves the cumulative line of a ChartEx Pareto chart unlabelled', () => {
+    const { texts } = render(model([{ kind: 'bar', series: [{ values: [43, 87, 33] }] }], {
+      chartType: 'pareto', plotGroups: undefined, showDataLabels: true, valMax: null,
+    } as unknown as Partial<ChartModel>), renderChartExChart);
+    expect(texts.filter(({ text }) => /^(43|87|33)$/.test(text))).toHaveLength(3);
+    // The line runs over the cumulative shares 87/163, 130/163 and 1.
+    expect(texts.filter(({ text }) => /^0?\.\d/.test(text) || text === '1')).toEqual([]);
+  });
+
   it('keeps the column labels as they are when only the columns have labels', () => {
     const off = { showVal: false };
     const { texts } = render(model([
@@ -698,6 +713,23 @@ describe('a line over horizontal bars', () => {
       { catAxisOrientation: 'maxMin' }, { valAxisOrientation: 'maxMin' }, { catAxisCrossBetween: 'midCat' },
     ]) expect(drawn(scene(extra)), JSON.stringify(extra)).toBe(false);
     expect(drawn(scene({}, 'secondary'))).toBe(false);
+    const dates = { categories: ['45000', '45001', '45002'], catAxisIsDate: true };
+    expect(drawn(scene(dates))).toBe(false);
+    // Columns over horizontal bars: two bar groups, the first one horizontal.
+    const both = scene();
+    both.series = [...both.series, { ...both.series[0], color: COLORS[2] }]
+      .map((series, index) => ({ ...series, barGroupIndex: index, barGroupDirection: index === 2 ? 'col' : 'bar' }));
+    expect(drawn({ ...both, plotGroups: undefined })).toBe(false);
+  });
+
+  it('paints no labels and no drop lines of the line', () => {
+    const chart = scene({ lineGroupDecorations: [{ groupIndex: 0, dropLines: { color: 'BB0002' } }] });
+    chart.series[1] = {
+      ...chart.series[1], values: [61, 41, 62], seriesDataLabels: { showVal: true },
+    } as unknown as ChartSeries;
+    const { marks, texts } = render(chart);
+    expect(texts.map(({ text }) => text)).not.toContain('61');
+    expect(marks.some(({ color }) => color === 'BB0002')).toBe(false);
   });
 });
 
@@ -734,6 +766,13 @@ describe('percent stacks', () => {
     expect(ticks(grouped, extra)).toEqual(TENS);
   });
 
+  it('of columns keep the axis when a zero error bar ends at the top', () => {
+    const errBars = [{ dir: 'y', barType: 'plus', plus: [0, 0, 0], minus: [] }];
+    const group = percent('bar');
+    group.series = group.series.map(member => ({ ...member, errBars, barGroupIndex: 0, barGroupGrouping: 'percentStacked' })) as unknown as Group['series'];
+    expect(ticks([group], { chartType: 'stackedBarPct' })).toEqual(TENS);
+  });
+
   it('of negative columns end the axis at -100 %', () => {
     const chart = [percent('bar', undefined, -1)];
     chart[0].series = chart[0].series.map(member => ({ ...member, barGroupIndex: 0, barGroupGrouping: 'percentStacked' }));
@@ -760,6 +799,18 @@ describe('the number format of a percent axis', () => {
     const shown = ticks(axis, general(false));
     expect(shown).toEqual(expect.arrayContaining(['0', '1']));
     expect(shown.some(text => text.endsWith('%'))).toBe(false);
+  });
+
+  it('shows ratios for an authored General in a 3-D chart', () => {
+    const chart = model([{ kind: 'bar', grouping: 'percentStacked', series: [{ values: [1, 1, 1] }, { values: [3, 3, 3] }] }]);
+    const texts = (format: object | undefined) => render({
+      ...chart, chartType: 'stackedBarPct', valMin: null, valMax: null, valAxisNumberFormat: format,
+      threeD: { rotationX: 15, rotationY: 20, perspective: 30 },
+      plotGroups: chart.plotGroups!.map(group => ({ ...group, kind: 'bar3D' })),
+    } as unknown as ChartModel, renderSimpleThreeDChart).texts.map(({ text }) => text);
+    expect(texts(undefined)).toContain('100%');
+    expect(texts(general(false))).toContain('1');
+    expect(texts(general(false)).some(text => text.endsWith('%'))).toBe(false);
   });
 
   it.each(['primary', 'secondary'] as const)('stays 0%% on the %s axis when General is linked or absent', axis => {
