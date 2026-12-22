@@ -61,6 +61,7 @@ import {
 } from '@silurus/ooxml-core/worker';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import { engineLoad, throwIfAborted, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
+import { deferred } from '@silurus/ooxml-core/internal/deferred';
 import type { ParsedWorkbook, Worksheet, ViewportRange, RenderViewportOptions, XlsxRenderViewportOptions, WorkerRequest, WorkerResponse, Cell, SheetVisibility, XlsxComment, Row, XlsxLoadedFontSources } from './types.js';
 import { selectSheetVisibility } from './sheet-visibility.js';
 import { renderWorksheetViewport, xlsxRenderCommitGuardOf } from './render-orchestrator.js';
@@ -1903,12 +1904,7 @@ export class XlsxWorkbook {
     const sheetMeta = this.parsedWorkbook.workbook.sheets[sheetIndex];
     if (!sheetMeta) return Promise.reject(new Error(`Sheet index ${sheetIndex} out of range`));
 
-    let resolveLoad!: (worksheet: Worksheet) => void;
-    let rejectLoad!: (error: unknown) => void;
-    const load = new Promise<Worksheet>((resolve, reject) => {
-      resolveLoad = resolve;
-      rejectLoad = reject;
-    });
+    const { promise: load, resolve: resolveLoad, reject: rejectLoad } = deferred<Worksheet>();
     // The composite render promise is the primary caller. A concurrent
     // getWorksheet may also observe `load`, but a lone failed render must not
     // leave this coordination promise as an unhandled rejection.

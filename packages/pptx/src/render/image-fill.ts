@@ -1,0 +1,425 @@
+/** Blip fills: cache keys, decode options, tiling and the prepared fill of a shape. */
+import type { PictureElement, TileInfo, ImageFill } from '../types';
+import {
+  EMU_PER_INCH, EMU_PER_PX, createAuxCanvas, MAX_CANVAS_DIMENSION, MAX_CANVAS_AREA,
+  imageEffectError, imageEffectOutsetPeriods, imageEffectFrame, stretchedSourceFrame,
+  duotoneCacheKey, type BlipPixelEffects, drawImageCropped, sourceRasterTargetSize,
+  OoxmlDecodedImageLimitError, MAX_IMAGE_EFFECT_PASSES, MAX_IMAGE_EFFECT_PIXEL_WORK, OoxmlError,
+  type SvgImageSource, type DecodedImageTargetPlan,
+} from '@silurus/ooxml-core';
+import { emuToPx, type PreparedShapeFill } from './context.js';
+
+export function rasterTargetOptions(
+  widthCssPx: number,
+  heightCssPx: number,
+  dpr: number,
+  srcRect?: PictureElement['srcRect'],
+): { targetWidthPx: number; targetHeightPx: number } | undefined {
+  const target = sourceRasterTargetSize(
+    Math.abs(widthCssPx * dpr),
+    Math.abs(heightCssPx * dpr),
+    srcRect,
+  );
+  return target
+    ? { targetWidthPx: target.width, targetHeightPx: target.height }
+    : undefined;
+}
+
+export type PlannedRasterOptions = {
+  targetWidthPx: number;
+  targetHeightPx: number;
+  maxRetainedPixels: number;
+};
+
+/** Authored effect diagnostics are terminal even at image decode/fallback
+ * boundaries. Containing them as a missing image would silently accept only
+ * part of a CT_Blip chain. Resource and codec failures keep their own policy. */
+/** A fill that carries a CT_Blip chain is strict across its whole
+ * preparation: a native failure before the shared effect loader (for example
+ * tile-source inspection) is normalized to the same typed effect diagnostic
+ * instead of being contained as a missing fill. */
+export function strictEffectPreparation<T>(
+  blip: { readonly blipEffects?: readonly unknown[] | null },
+  pending: Promise<T>,
+): Promise<T> {
+  return blip.blipEffects?.length
+    ? pending.catch((error: unknown) => { throw imageEffectError(error); })
+    : pending;
+}
+
+export function isUnsupportedBlipEffectError(error: unknown): boolean {
+  return error instanceof OoxmlError && error.code === 'unsupported-image-effect';
+}
+
+/** The decode-time pixel transform of a blip: its ordered CT_Blip effects
+ *  (with the duotone at its position) when it carries any, otherwise just the
+ *  duotone, so a duotone-only or plain picture keeps its existing cache key. */
+export type BlipHostOrientation = { readonly rotation?: number; readonly flipH?: boolean; readonly flipV?: boolean };
+
+export function pixelTransform(blip: BlipHostOrientation & {
+  readonly rotWithShape?: boolean;
+  readonly duotone?: import('@silurus/ooxml-core').Duotone | null;
+  readonly blipEffects?: readonly import('@silurus/ooxml-core').BlipEffect[] | null;
+  readonly tile?: unknown;
+  readonly dpi?: number;
+}, host: BlipHostOrientation = blip): import('@silurus/ooxml-core').Duotone | BlipPixelEffects | undefined {
+  if (!blip.blipEffects?.length) return blip.duotone ?? undefined;
+  // §20.1.8.58: a tile's physical size is set by the fill DPI, not by the
+  // containing shape, so a tiled chain samples the source at that DPI (hosts
+  // then pass no shape extent, see tiledEffectExtent).
+  const tiledEmuPerPixel = blip.tile
+    ? EMU_PER_INCH / (blip.dpi != null && blip.dpi > 0 ? blip.dpi : 96)
+    : undefined;
+  return { effects: blip.blipEffects, duotone: blip.duotone ?? null,
+    // §20.1.8.14: effects belong to the image-fill brush. If its
+    // painter counter-rotates the brush, its net host rotation is zero;
+    // using the containing shape's rotation here cancels it a second time.
+    hostRotation: blip.rotWithShape === false ? 0 : host.rotation, hostFlipH: host.flipH, hostFlipV: host.flipV,
+    ...(tiledEmuPerPixel === undefined ? {} : { emuPerPixelX: tiledEmuPerPixel, emuPerPixelY: tiledEmuPerPixel }) };
+}
+
+/** Physical extent passed to the shared effect loader: none for a tiled
+ * effect chain (sampled at the fill DPI, see pixelTransform), else the frame. */
+export function tiledEffectExtent(
+  fill: { readonly tile?: unknown; readonly blipEffects?: readonly unknown[] | null },
+  widthPt: number, heightPt: number,
+): { widthPt: number; heightPt: number } {
+  return fill.tile && fill.blipEffects?.length ? { widthPt: 0, heightPt: 0 } : { widthPt, heightPt };
+}
+
+export function imagePlanKey(
+  path: string,
+  duotone?: import('@silurus/ooxml-core').Duotone | BlipPixelEffects | null,
+): string {
+  return duotoneCacheKey(path, duotone);
+}
+
+export function plannedRasterOptions(
+  plan: DecodedImageTargetPlan,
+  key: string,
+): PlannedRasterOptions | undefined {
+  const target = plan.targets.get(key);
+  return target ? {
+    targetWidthPx: target.width,
+    targetHeightPx: target.height,
+    // A restricted variant key prevents a larger cached zoom level from being
+    // substituted into a pass whose aggregate plan charged only this surface.
+    maxRetainedPixels: target.maxRetainedPixels,
+  } : undefined;
+}
+
+/**
+ * Compute the anchor (origin) of the first tile inside the fill box for a
+ * given §20.1.8.41 ST_RectAlignment value. The returned point is where the
+ * tile grid is registered; tx/ty then shift it further. The pattern is then
+ * phase-shifted so a tile edge passes through this anchor.
+ *
+ * - `tl` → box origin (0,0); the first tile's top-left sits at the box origin.
+ * - `ctr` → box centre; a tile is centred in the box.
+ * - `br` → box bottom-right corner; a tile's bottom-right sits there.
+ * etc. The anchor is expressed as the position (px) of the tile's top-left
+ * for the corresponding alignment, before tx/ty.
+ */
+export function tileAnchorOffset(
+  algn: string,
+  boxW: number,
+  boxH: number,
+  tileW: number,
+  tileH: number,
+): { ax: number; ay: number } {
+  // Horizontal: tl/l/bl = left, t/ctr/b = centre, tr/r/br = right.
+  let ax: number;
+  if (algn === 't' || algn === 'ctr' || algn === 'b') {
+    ax = (boxW - tileW) / 2;
+  } else if (algn === 'tr' || algn === 'r' || algn === 'br') {
+    ax = boxW - tileW;
+  } else {
+    ax = 0; // tl, l, bl (and any unknown) anchor left.
+  }
+  // Vertical: tl/t/tr = top, l/ctr/r = middle, bl/b/br = bottom.
+  let ay: number;
+  if (algn === 'l' || algn === 'ctr' || algn === 'r') {
+    ay = (boxH - tileH) / 2;
+  } else if (algn === 'bl' || algn === 'b' || algn === 'br') {
+    ay = boxH - tileH;
+  } else {
+    ay = 0; // tl, t, tr (and any unknown) anchor top.
+  }
+  return { ax, ay };
+}
+
+/** Native pixel extent of the §20.1.8.55 source rectangle duplicated by tile
+ * mode. The logical rectangle can be larger than the bitmap for negative
+ * outsets; that extra extent remains transparent when painted. */
+export function tileSourceExtent(
+  width: number,
+  height: number,
+  srcRect?: PictureElement['srcRect'],
+): { width: number; height: number } {
+  return {
+    width: width * (srcRect ? 1 - srcRect.l - srcRect.r : 1),
+    height: height * (srcRect ? 1 - srcRect.t - srcRect.b : 1),
+  };
+}
+
+/**
+ * Paint a tiled blip background (ECMA-376 §20.1.8.58 CT_TileInfoProperties).
+ *
+ * The blip repeats at its native pixel size (interpreted at its authored DPI)
+ * scaled by sx/sy and the slide `scale`. `flip` mirrors alternate tiles, which
+ * we pre-compose into a 2×2 "super-tile" so a plain `repeat` pattern reproduces
+ * the mirror cadence. `algn` registers the grid against a box corner/edge and
+ * tx/ty add a further EMU offset. The whole pattern is phase-shifted via a
+ * `DOMMatrix` translate on the pattern transform.
+ *
+ * The caller has already clipped to the fill box and set globalAlpha. Background
+ * callers omit `dpi` and preserve their prior 96-DPI behavior. `coverage` can
+ * extend beyond this alignment box when the caller counter-rotates the brush;
+ * expanding coverage must not shift the tile registration or phase.
+ */
+export function paintTiledBackground(
+  ctx: CanvasRenderingContext2D,
+  bitmap: SvgImageSource,
+  tile: TileInfo,
+  canvasW: number,
+  canvasH: number,
+  scale: number,
+  srcRect?: PictureElement['srcRect'],
+  intrinsicSize?: Readonly<{ width: number; height: number }>,
+  dpi = 96,
+  coverage = { x: 0, y: 0, w: canvasW, h: canvasH },
+): boolean {
+  // Native tile size in slide px: image px → EMU @96dpi → × sx/sy → × scale.
+  // §20.1.8.55 applies before the fill mode: for tile mode the cropped source
+  // rectangle is the content duplicated (Annex L.4.8.4.3), so its logical
+  // width/height determine the native tile extent. Negative edges retain their
+  // transparent outset through drawImageCropped below.
+  // Established shape compatibility defaults remain local to the PPTX shape
+  // renderer; the shared model preserves absence for spec-first chart paint.
+  // Without raster header dimensions (SVG, metafile) the authored frame of an
+  // effect-grown grid, not the grown grid, is the native tile extent.
+  const effectFrame = imageEffectFrame(bitmap);
+  const source = tileSourceExtent(
+    intrinsicSize?.width ?? effectFrame?.width ?? bitmap.width,
+    intrinsicSize?.height ?? effectFrame?.height ?? bitmap.height,
+    srcRect,
+  );
+  // A blip without an authored DPI uses the 96-DPI EMU-per-px basis.
+  const pixelToEmu = EMU_PER_PX * 96 / dpi;
+  const tileW = source.width * pixelToEmu * (tile.sx ?? 1) * scale;
+  const tileH = source.height * pixelToEmu * (tile.sy ?? 1) * scale;
+  if (![tileW, tileH].every(v => Number.isFinite(v) && v > 0)) {
+    throw new OoxmlError('unsupported-image-effect', 'Unrepresentable picture tile size');
+  }
+
+  const flipX = tile.flip === 'x' || tile.flip === 'xy';
+  const flipY = tile.flip === 'y' || tile.flip === 'xy';
+
+  // Build the repeating cell. Without flip it is one tile; with flip it is a
+  // 2×2 block whose neighbours are mirrored, so the seam between repeats is a
+  // mirror line (PowerPoint's tile-flip behaviour).
+  const cellW = tileW * (flipX ? 2 : 1);
+  const cellH = tileH * (flipY ? 2 : 1);
+  // createAuxCanvas rounds each requested axis up. Charge the actual allocation,
+  // not the fractional geometry, so two individually-safe fractions cannot
+  // cross the retained scratch-area limit after independent ceil operations.
+  if (!Number.isFinite(cellW) || !Number.isFinite(cellH)) {
+    throw new OoxmlError('unsupported-image-effect', 'Unrepresentable picture tile cell');
+  }
+  // Preserve the previous rasterization for cells that fit: draw at the
+  // authored size into the ceil-sized canvas and repeat those integer pixels.
+  // Normalizing even fractional cells to their exact extent changes sampling
+  // and seam placement. Only cells previously omitted use the bounded path.
+  let scratchW = Math.max(1, Math.ceil(cellW));
+  let scratchH = Math.max(1, Math.ceil(cellH));
+  const oversized = scratchW > MAX_CANVAS_DIMENSION || scratchH > MAX_CANVAS_DIMENSION
+    || scratchW > Math.floor(MAX_CANVAS_AREA / scratchH);
+  if (oversized) {
+    // Raster size is resource policy, not a DrawingML geometry limit. Avoid
+    // upsampling small sources; the pattern transform restores the authored
+    // extent (§20.1.8.58), including mirrored-neighbour cadence.
+    scratchW = Math.min(MAX_CANVAS_DIMENSION,
+      Math.max(1, Math.ceil(Math.min(cellW, source.width * (flipX ? 2 : 1)))));
+    scratchH = Math.min(MAX_CANVAS_DIMENSION,
+      Math.max(1, Math.ceil(Math.min(cellH, source.height * (flipY ? 2 : 1)))));
+    if (scratchW * scratchH > MAX_CANVAS_AREA) {
+      const reduction = Math.sqrt(MAX_CANVAS_AREA / (scratchW * scratchH));
+      scratchW = Math.max(1, Math.floor(scratchW * reduction));
+      scratchH = Math.max(1, Math.floor(scratchH * reduction));
+    }
+  }
+  const rasterScaleX = oversized ? scratchW / cellW : 1;
+  const rasterScaleY = oversized ? scratchH / cellH : 1;
+  const aux = createAuxCanvas(scratchW, scratchH);
+  if (!aux) throw new OoxmlError('unsupported-image-effect', 'Picture tile surface unavailable');
+  const actx = aux.getContext('2d') as CanvasRenderingContext2D | null;
+  if (!actx) throw new OoxmlError('unsupported-image-effect', 'Picture tile surface unavailable');
+
+  actx.scale(rasterScaleX, rasterScaleY);
+  const drawCell = (cx: number, cy: number, mx: boolean, my: boolean) => {
+    actx.save();
+    actx.translate(cx + (mx ? tileW : 0), cy + (my ? tileH : 0));
+    actx.scale(mx ? -1 : 1, my ? -1 : 1);
+    drawImageCropped(actx, bitmap, srcRect, 0, 0, tileW, tileH);
+    actx.restore();
+  };
+  // A CT_Blip effect outset (blur grow, glow, shadow) overlaps neighbouring
+  // tiles (§20.1.8.58 repeats the authored frame). The pattern cell is one
+  // period, so draw every neighbour whose outset reaches it, wrapped by whole
+  // cells; the period itself is unchanged.
+  const reach = imageEffectOutsetPeriods(bitmap, srcRect != null);
+  const padCellsX = Math.ceil(reach.x / (flipX ? 2 : 1));
+  const padCellsY = Math.ceil(reach.y / (flipY ? 2 : 1));
+  const wrapDraws = (2 * padCellsX + 1) * (2 * padCellsY + 1) * (flipX ? 2 : 1) * (flipY ? 2 : 1);
+  if (!Number.isSafeInteger(wrapDraws) || wrapDraws > MAX_IMAGE_EFFECT_PASSES * MAX_IMAGE_EFFECT_PASSES) {
+    aux.width = 0;
+    throw new OoxmlDecodedImageLimitError('image-effect-work', MAX_IMAGE_EFFECT_PASSES * MAX_IMAGE_EFFECT_PASSES,
+      Number.isSafeInteger(wrapDraws) ? wrapDraws : Number.MAX_SAFE_INTEGER);
+  }
+  // Each wrapped draw can touch the whole scratch cell; charge that pixel work
+  // against the shared effect work ceiling before drawing (resource policy).
+  const wrapWork = wrapDraws > (flipX ? 2 : 1) * (flipY ? 2 : 1) ? wrapDraws * scratchW * scratchH : 0;
+  if (!Number.isSafeInteger(wrapWork) || wrapWork > MAX_IMAGE_EFFECT_PIXEL_WORK) {
+    aux.width = 0;
+    throw new OoxmlDecodedImageLimitError('image-effect-work', MAX_IMAGE_EFFECT_PIXEL_WORK,
+      Number.isSafeInteger(wrapWork) ? wrapWork : Number.MAX_SAFE_INTEGER);
+  }
+  for (let j = -padCellsY; j <= padCellsY; j++) {
+    for (let i = -padCellsX; i <= padCellsX; i++) {
+      const ox = i * cellW, oy = j * cellH;
+      // Top-left tile is always un-mirrored; mirror the X/Y neighbours.
+      drawCell(ox, oy, false, false);
+      if (flipX) drawCell(ox + tileW, oy, true, false);
+      if (flipY) drawCell(ox, oy + tileH, false, true);
+      if (flipX && flipY) drawCell(ox + tileW, oy + tileH, true, true);
+    }
+  }
+
+  const pattern = ctx.createPattern(aux as unknown as CanvasImageSource, 'repeat');
+  if (!pattern) throw new OoxmlError('unsupported-image-effect', 'Picture tile surface unavailable');
+
+  // Phase: register the grid against the alignment anchor, then add tx/ty.
+  // PowerPoint registers an omitted algn at the top-left. CT_TileInfoProperties
+  // itself declares no schema default, so keep this host observation here rather
+  // than normalizing it in the shared OOXML parser.
+  const { ax, ay } = tileAnchorOffset(tile.algn ?? 'tl', canvasW, canvasH, tileW, tileH);
+  const px = ax + emuToPx(tile.tx ?? 0, scale);
+  const py = ay + emuToPx(tile.ty ?? 0, scale);
+  if (![px, py].every(Number.isFinite)) throw new OoxmlError('unsupported-image-effect', 'Unrepresentable picture tile phase');
+  // `setTransform` exists where DOMMatrix is available (browser + skia-canvas).
+  // The translate aligns a cell origin with (px, py); `repeat` covers the box.
+  if (typeof pattern.setTransform === 'function' && typeof DOMMatrix !== 'undefined') {
+    pattern.setTransform(new DOMMatrix().translateSelf(px, py).scaleSelf(1 / rasterScaleX, 1 / rasterScaleY));
+    ctx.fillStyle = pattern;
+    ctx.fillRect(coverage.x, coverage.y, coverage.w, coverage.h);
+  } else {
+    // Fallback: bake the phase into the fill origin by translating the context.
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.scale(1 / rasterScaleX, 1 / rasterScaleY);
+    ctx.fillStyle = pattern;
+    ctx.fillRect((coverage.x - px) * rasterScaleX, (coverage.y - py) * rasterScaleY,
+      coverage.w * rasterScaleX, coverage.h * rasterScaleY);
+    ctx.restore();
+  }
+  return true;
+}
+
+/** Key of one prepared (decoded + pixel-transformed) shape blip. The decode
+ * applies the CT_Blip effects (§20.1.8.13) in document order, so the key must
+ * carry the complete ordered transform, not only the source path: two shapes
+ * that share a PNG but differ in grayscl/biLevel/clrChange/lum/duotone need
+ * distinct prepared images. `imagePlanKey` is the same path + ordered-effect
+ * key the decode cache uses. */
+export function shapeFillKey(fill: ImageFill, widthEmu: number, heightEmu: number, host: BlipHostOrientation = {}): string {
+  return JSON.stringify([
+    fill.svgImagePath ?? null,
+    imagePlanKey(fill.imagePath, pixelTransform(fill, host)),
+    // §20.1.8.15 rad uses physical coordinates. Prepared identity and paint
+    // lookup must retain the same authored frame as the effect decoder: the
+    // full source frame of a stretched fill (fillRect/srcRect included).
+    ...(fill.blipEffects?.length
+      ? (frame => [frame.width, frame.height])(fill.tile
+        ? { width: widthEmu, height: heightEmu }
+        : stretchedSourceFrame(widthEmu, heightEmu, fill.srcRect, fill.fillRect))
+      : []),
+  ]);
+}
+
+/** EG_FillModeProperties (§20.1.8.14) is an optional choice of `tile` or
+ * `stretch` with no schema default, and the two are mutually exclusive. An
+ * ordinary shape paints a blip only when exactly one mode is authored: an
+ * omitted mode has no specified placement and no Office evidence here, and a
+ * tile+stretch pair is schema-invalid, so both fail closed (nothing is
+ * painted, as before shape image fills were supported). This is the same rule
+ * as the core chart picture-fill path. */
+export function shapeImageFillModeIsPaintable(fill: ImageFill): boolean {
+  return (fill.tile != null) !== (fill.stretch === true);
+}
+
+/** Paint a predecoded shape blip into the current geometry path. */
+export function paintPreparedShapeImageFill(
+  ctx: CanvasRenderingContext2D,
+  fill: ImageFill,
+  prepared: PreparedShapeFill | null | undefined,
+  bounds: Readonly<{ x: number; y: number; w: number; h: number }>,
+  scale: number,
+  evenOdd = false,
+  shapeTransform: Readonly<{ rotation: number; flipH: boolean; flipV: boolean }> = { rotation: 0, flipH: false, flipV: false },
+): boolean {
+  if (![bounds.x, bounds.y, bounds.w, bounds.h, scale].every(Number.isFinite) || bounds.w < 0 || bounds.h < 0) {
+    throw new OoxmlError('unsupported-image-effect', 'Invalid image fill geometry');
+  }
+  if (!prepared || !(bounds.w > 0) || !(bounds.h > 0)) return false;
+  if (!shapeImageFillModeIsPaintable(fill)) return false;
+  const { x, y, w, h } = bounds;
+  ctx.save();
+  try {
+    ctx.clip(evenOdd ? 'evenodd' : 'nonzero');
+    if (fill.alpha != null) ctx.globalAlpha *= Math.max(0, Math.min(1, fill.alpha));
+    // CT_BlipFillProperties (§20.1.8.14): keep the clipped shape geometry,
+    // but cancel its rotation about the fill-box centre. A reflected local
+    // frame reverses the rotation sign (R F R = F); the reflection itself is
+    // retained because rotWithShape controls rotation, not flips.
+    let fillRotation = 0;
+    if (fill.rotWithShape === false && shapeTransform.rotation !== 0) {
+      const sign = shapeTransform.flipH !== shapeTransform.flipV ? 1 : -1;
+      ctx.translate(x + w / 2, y + h / 2);
+      fillRotation = sign * shapeTransform.rotation * Math.PI / 180;
+      ctx.rotate(fillRotation);
+      ctx.translate(-(x + w / 2), -(y + h / 2));
+    }
+    if (fill.tile) {
+      // §20.1.8.58 repeats across the entire clipped shape. Counter-rotation
+      // changes the clip's extent in the brush frame, not the tile's phase or
+      // its alignment box. Cover the inverse-rotated box about the same centre.
+      const cos = Math.abs(Math.cos(fillRotation));
+      const sin = Math.abs(Math.sin(fillRotation));
+      const coverW = w * cos + h * sin;
+      const coverH = w * sin + h * cos;
+      ctx.translate(x, y);
+      try {
+        return paintTiledBackground(
+          ctx, prepared.image, fill.tile, w, h, scale, fill.srcRect, prepared.intrinsicSize,
+          fill.dpi && fill.dpi > 0 ? fill.dpi : 96,
+          { x: (w - coverW) / 2, y: (h - coverH) / 2, w: coverW, h: coverH },
+        );
+      } catch (error) {
+        // A fill carrying a CT_Blip chain is strict end to end: a native tile
+        // surface/pattern failure is its typed diagnostic.
+        throw fill.blipEffects?.length ? imageEffectError(error) : error;
+      }
+    }
+    const rect = fill.fillRect ?? {};
+    const dx = x + (rect.l ?? 0) * w;
+    const dy = y + (rect.t ?? 0) * h;
+    const dw = (1 - (rect.l ?? 0) - (rect.r ?? 0)) * w;
+    const dh = (1 - (rect.t ?? 0) - (rect.b ?? 0)) * h;
+    if (![dx, dy, dw, dh].every(Number.isFinite)) throw new OoxmlError('unsupported-image-effect', 'Unrepresentable image fill rectangle');
+    if (!(dw > 0) || !(dh > 0)) return false;
+    drawImageCropped(ctx, prepared.image, fill.srcRect, dx, dy, dw, dh);
+    return true;
+  } finally {
+    ctx.restore();
+  }
+}
