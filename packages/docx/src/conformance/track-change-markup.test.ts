@@ -8,8 +8,9 @@ import { normalizeInternalDocumentModel } from '../parser-model.js';
 import { createLayoutServices } from '../layout-runtime.js';
 import { layoutDocument } from '../document-layout.js';
 import type {
-  DeepReadonly, DocumentLayout, LineLayout, PaintNode, TextDecorationLayout, TextPlacement,
+  DeepReadonly, DocumentLayout, LayoutPage, LineLayout, PaintNode, TextDecorationLayout, TextPlacement,
 } from '../layout/types.js';
+import { paintLayoutPageContent } from '../paint/canvas-page.js';
 import { generateFixtureDocx } from './generate.js';
 
 // The §17.13.5 markup view (`word-track-change-decoration`,
@@ -457,5 +458,115 @@ describe('the final view', () => {
     const kept = run('kept', '<w:u w:val="double"/><w:color w:val="E97132"/>');
     expect(texts(paragraph(range('moveTo', 'm', change('moveTo', kept)) + change('del', run('gone')))))
       .toEqual(texts(paragraph(kept)));
+  });
+});
+
+describe('margin change bars (word-track-change-bar)', () => {
+  const ins = (text: string) => paragraph(change('ins', run(text)));
+  const row = (cells: readonly string[], properties = '') => `<w:tr>${cells.map((content) =>
+    `<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>${properties}</w:tcPr>${content}</w:tc>`).join('')}</w:tr>`;
+  const table = (rows: string, properties = '') => `<w:tbl><w:tblPr>${properties}</w:tblPr>${rows}</w:tbl>`;
+  const floating = (x: number, y: number) =>
+    `<w:tblpPr w:horzAnchor="page" w:vertAnchor="page" w:tblpX="${x * 20}" w:tblpY="${y * 20}"/>`;
+  const SECTION = '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>';
+
+  /** Where the page paints each text, from the translations it paints with. */
+  function paintedBaselines(page: DeepReadonly<LayoutPage>): Map<string, number> {
+    const baselines = new Map<string, number>();
+    const stack: DOMMatrix2DInit[] = [];
+    let matrix = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+    const transform = (a: number, b: number, c: number, d: number, e: number, f: number) => {
+      const m = matrix;
+      matrix = {
+        a: m.a * a + m.c * b, b: m.b * a + m.d * b, c: m.a * c + m.c * d, d: m.b * c + m.d * d,
+        e: m.a * e + m.c * f + m.e, f: m.b * e + m.d * f + m.f,
+      };
+    };
+    const ctx = new Proxy({
+      save: () => { stack.push(matrix); },
+      restore: () => { matrix = stack.pop() as typeof matrix; },
+      transform, translate: (x: number, y: number) => transform(1, 0, 0, 1, x, y),
+      fillText: (text: string, x: number, y: number) => {
+        baselines.set(text, matrix.b * x + matrix.d * y + matrix.f);
+      },
+    } as Record<string, unknown>, { get: (target, key: string) => target[key] ?? (() => {}) });
+    paintLayoutPageContent(page as LayoutPage, {
+      ctx: ctx as unknown as CanvasRenderingContext2D, scale: 1, dpr: 1,
+      resources: { paint: () => {} },
+    });
+    return baselines;
+  }
+
+  /** Every line with a revision, and no other, has a bar, where it is painted;
+   * lines side by side share one. */
+  function expectBarsAtTheirLines(layout: DeepReadonly<DocumentLayout>, texts: readonly string[]): void {
+    const seen: string[] = [];
+    for (const page of layout.pages) {
+      const baselines = paintedBaselines(page);
+      const lines = [...linesByText(page.layers)].filter(([text]) => texts.includes(text)).map(([text, line]) => {
+        seen.push(text);
+        return { top: baselines.get(text)! - (line.baselinePt - line.bounds.yPt), height: line.bounds.heightPt };
+      });
+      const expected = lines.filter(({ top }, index) =>
+        lines.findIndex((other) => Math.abs(other.top - top) < 1e-6) === index);
+      const byTop = (left: { top: number }, right: { top: number }) => left.top - right.top;
+      const bars = (page.changeBars ?? []).map(({ bounds }) => ({ top: bounds.yPt, height: bounds.heightPt }));
+      expect(bars).toHaveLength(expected.length);
+      expected.sort(byTop);
+      bars.sort(byTop).forEach((bar, index) => {
+        expect(bar.top).toBeCloseTo(expected[index]!.top, 6);
+        expect(bar.height).toBeCloseTo(expected[index]!.height, 6);
+      });
+    }
+    expect(seen.sort()).toEqual([...texts].sort());
+  }
+
+  it.each([
+    ['a table', table(row([paragraph(run('kept')), ins('cell')]) + row([ins('next'), paragraph(run('kept'))])), ['cell', 'next']],
+    ['a cell aligned to its bottom', table(row([ins('one') + ins('two') + ins('three'), ins('low')], '<w:vAlign w:val="bottom"/>')),
+      ['one', 'two', 'three', 'low']],
+    ['cells side by side', table(row([ins('left'), ins('right')])), ['left', 'right']],
+    ['a nested table', table(row([paragraph(run('kept')) + table(row([ins('inner')])) + ins('after')])), ['inner', 'after']],
+    ['a floating table', table(row([ins('float')]), floating(200, 300)), ['float']],
+    ['a floating table in a cell', table(row([table(row([ins('float')]), floating(200, 300)) + ins('host')])), ['float', 'host']],
+  ])('lie beside the lines of %s', (_name, content, texts) => {
+    const layout = layoutOf(generateFixtureDocx(paragraph(run('before')) + content + ins('last'), {}, '', SECTION));
+    expectBarsAtTheirLines(layout, [...texts, 'last']);
+    expect(layout.pages[0]!.changeBars!.every(({ bounds }) => bounds.yPt >= 72)).toBe(true);
+  });
+
+  it('lie beside the lines of a table on each of its pages', () => {
+    const texts = Array.from({ length: 90 }, (_, index) => `r${index}`);
+    const layout = layoutOf(generateFixtureDocx(table(texts.map((text) => row([ins(text)])).join('')) + paragraph(''), {}, '', SECTION));
+    expect(layout.pages.length).toBeGreaterThan(1);
+    expectBarsAtTheirLines(layout, texts);
+  });
+
+  it('lie beside the lines of tables in columns', () => {
+    const texts = Array.from({ length: 90 }, (_, index) => `r${index}`);
+    const layout = layoutOf(generateFixtureDocx(table(texts.map((text) => row([ins(text)])).join('')) + paragraph(''), {}, '',
+      SECTION.replace('</w:sectPr>', '<w:cols w:num="2" w:space="720"/></w:sectPr>')));
+    expect(layout.pages).toHaveLength(1);
+    expectBarsAtTheirLines(layout, texts);
+  });
+
+  it('span the height of a line that runs down a rotated cell', () => {
+    const height = '<w:trPr><w:trHeight w:val="2000" w:hRule="exact"/></w:trPr>';
+    const layout = layoutOf(generateFixtureDocx(paragraph(run('before'))
+      + table(row([ins('turned')], '<w:textDirection w:val="tbRl"/>').replace('<w:tr>', `<w:tr>${height}`)) + paragraph(''), {}, '', SECTION));
+    const [before] = linesOf(layout.pages[0]!.layers.body);
+    const [bar, ...none] = layout.pages[0]!.changeBars!;
+    expect(none).toEqual([]);
+    expect(bar!.bounds.yPt).toBeGreaterThanOrEqual(before!.bounds.yPt + before!.bounds.heightPt);
+    expect(bar!.bounds.heightPt).toBeCloseTo(36, 6); // six letters of 6pt
+  });
+
+  it('lie beside the lines of headers and footers', () => {
+    const layout = layoutOf(generateFixtureDocx(ins('body'), {
+      'word/header1.xml': `<w:hdr ${W}>${ins('head')}${table(row([ins('cell')]))}${paragraph(run('kept'))}</w:hdr>`,
+      'word/footer1.xml': `<w:ftr ${W}>${paragraph(run('kept'))}${ins('foot')}</w:ftr>`,
+    }, relationship('h1', 'header', 'header1.xml') + relationship('f1', 'footer', 'footer1.xml'),
+    SECTION.replace('<w:sectPr>', '<w:sectPr><w:headerReference w:type="default" r:id="h1"/><w:footerReference w:type="default" r:id="f1"/>')));
+    expectBarsAtTheirLines(layout, ['body', 'head', 'cell', 'foot']);
   });
 });

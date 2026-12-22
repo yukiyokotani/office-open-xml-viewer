@@ -184,10 +184,13 @@ export const WORD_TRACK_CHANGE_MOVE_COLOR = '#2C6234';
 export const WORD_TRACK_CHANGE_BAR = defineCompatibilityRule({
   id: 'word-track-change-bar',
   evidence: {
-    kind: 'library-policy',
-    reference: 'packages/docx/src/track-changes-markup-layout.test.ts#emits one margin change bar per line containing revision text in the markup view',
+    kind: 'office-observation',
+    syntheticFixtureId: 'track-change-decoration-controls',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
   },
-  description: 'In the markup view, draw a vertical change bar in the margin beside every line that contains tracked-change content, matching the Word reviewing-pane convention (an app convention; ECMA-376 defines no bar geometry). Library policy, no Office measurement: change-bar placement is an application convention (PR #1358); ECMA-376 §17.13 defines no display.',
+  description: 'ECMA-376 §17.13 defines no display of revisions. Windows Word 16.0.20625 (default track-changes options, PDF export with markup) draws a black vertical bar 0.72pt wide near the middle of the left margin (24.96 to 25.68pt from the page edge, margin 50.04pt) beside every line of the body and of the header that contains revised text, and none beside the paragraph without. The bar of a line in a table row covers that line at its place on the page, once for the two revised cells of the row, and joins the bar of the line above it. The library draws a bar 0.75pt wide at half the margin beside each such line of the body, header and footer, one for lines side by side. Not measured, library policy: footers, several columns (one bar position for all), rotated cell text (the extent of its line down the page), and no bars for footnotes, endnotes and text boxes.',
 });
 
 const NO_TRACK_CHANGE_DECORATION = Object.freeze({
