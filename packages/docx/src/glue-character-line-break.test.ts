@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
+import { seaWordBreakOffsets } from '@silurus/ooxml-core';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import { splitTextForLayout } from './line-breaker/text-runs.js';
+import { layoutLines, type LayoutTextSeg } from './line-layout.js';
 import { SegmentQueue } from './line-breaker/segment-queue.js';
 import { buildSegments } from './line-breaker/segment-builder.js';
 import type { LineLayoutEnvironment } from './line-breaker/model.js';
@@ -199,6 +201,19 @@ describe('overlong glued units', () => {
     }
   });
 
+  it('keeps charged spaces of an emergency break inside the band', () => {
+    // wordWrap off on a right-to-left line charges a line-end space
+    // (lineEndSpaceCharged): spaces that do not fit begin the next line.
+    for (const band of [1, 2, 3, 4, 5, 7]) {
+      for (const cs of [false, true]) {
+        const result = lines(['b    c    de'], 40 + band * 10, section.pageHeight, { cs },
+          { wordWrap: false, bidi: true, alignment: 'right' });
+        expect(Math.max(...result.map((line) => line.length))).toBeLessThanOrEqual(band);
+        expect([...result.join('')].sort().join('')).toBe('        bcde');
+      }
+    }
+  });
+
   it('leaves no opening bracket at the end of an emergency break', () => {
     const result = lines(['漢字（文', '\u00a0英語表記'], 80);
     expect(result.join('')).toBe('漢字（文\u00a0英語表記');
@@ -217,6 +232,36 @@ describe('glued units broken between graphemes', () => {
     const result = lines(['ProductX\u00a0Internation', 'al'], 140);
     expect(result.join('')).toBe('ProductX\u00a0International');
     expect(Math.max(...result.map((line) => line.replace(/ +$/u, '').length))).toBeLessThanOrEqual(10);
+  });
+});
+
+describe('glue characters between South-East Asian words', () => {
+  // A band of ten characters. No line fits the two words and the glue between
+  // them, so each word is broken at its own dictionary break.
+  const WORD = 'ภาษาไทย';
+  const joined = (glue: string) => {
+    const ends = seaWordBreakOffsets(WORD);
+    const inner = ends.filter((offset) => offset > 0 && offset < WORD.length);
+    expect(inner.length).toBeGreaterThan(0);
+    const cut = inner.at(-1)!;
+    return [WORD.slice(0, cut), `${WORD.slice(cut)}${glue}${WORD.slice(0, cut)}`, WORD.slice(cut)];
+  };
+
+  it.each([['a no-break space', '\u00a0'], ['a space before one', ' \u00a0'], ['a word joiner', '\u2060']])(
+    'breaks at a dictionary break beside %s, however the runs are cut', (_name, glue) => {
+      const expected = joined(glue);
+      for (const runs of [[`${WORD}${glue}${WORD}`], [WORD, `${glue}${WORD}`], [`${WORD}${glue}`, WORD],
+        [WORD, glue, WORD], [`${WORD}${glue.slice(0, -1)}`, `${glue.slice(-1)}${WORD}`]]) {
+        expect(lines(runs, 140)).toEqual(expected);
+      }
+    },
+  );
+
+  it('moves the last word of a line down with the unit it is glued to', () => {
+    const [head, , tail] = joined('') as [string, string, string];
+    for (const runs of [[`${WORD} \u00a0${tail}`], [`${WORD} `, `\u00a0${tail}`]]) {
+      expect(lines(runs, 130)).toEqual([head, `${tail} \u00a0${tail}`]);
+    }
   });
 });
 
@@ -297,6 +342,25 @@ describe('glue protection work bounds', () => {
       SegmentQueue.prototype[Symbol.iterator] = iterator;
     }
   }, 60_000);
+
+  it('reads a chain with no legal boundary once per member', () => {
+    // Members `a-` of authored noBreakHyphens in runs of their own: no line
+    // may end anywhere in the chain, and every member overflows the line.
+    const read = (n: number) => {
+      let reads = 0;
+      const edge = { get start() { reads += 1; return 1; }, end: 2 };
+      const chain = Array.from({ length: n }, (_, index) => ({
+        text: 'a-', bold: index % 2 === 1, italic: false, underline: false, strikethrough: false,
+        fontSize: 10, color: null, fontFamily: 'T', vertAlign: null, measuredWidth: 0,
+        ...(index > 0 ? { joinPrev: true, hardJoinPrev: true } : {}), noBreakRanges: [edge],
+      }) as unknown as LayoutTextSeg);
+      const result = layoutLines(makeCtx(), chain, 50, 0, 1, [], undefined, {}, 0);
+      expect(result).toHaveLength(1);
+      expect(result[0]!.segments).toHaveLength(n);
+      return reads;
+    };
+    expect(read(1024) / read(256)).toBeLessThan(5);
+  });
 
   it('projects protected offsets onto external link tokens in linear time', () => {
     const run = (text: string) => ({

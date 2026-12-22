@@ -867,20 +867,25 @@ function retractAt(context: KinsokuLine, point: RetractionPoint): CrossRunKinsok
  * leads the next line is hard-joined to the line's end and no grapheme of
  * it fits, so the line ends at its last grapheme boundary that is neither,
  * keeping content on the line; the text after it moves down. 'blocked' when
- * there is none. Only the protected stretch before the line's end is read. */
+ * there is none. Only the protected stretch before the line's end is read,
+ * and only once: a boundary inside the line stays what it is whatever
+ * follows the line, so a search that found none is kept
+ * (`unprotectedBlockedLength`) and a later one stops there. */
 export function retractToUnprotectedBoundary(context: KinsokuLine): CrossRunKinsokuRetraction {
-  const point = unprotectedBoundary(context.breakerState.currentLine, context.kinsoku, context.spaced);
+  const point = unprotectedBoundary(context.breakerState, context.kinsoku, context.spaced);
   return point ? retractLineFrom(context, point) : { kind: 'blocked' };
 }
 
 function unprotectedBoundary(
-  line: readonly LineItem[],
+  breakerState: BreakerState,
   kinsoku: KinsokuRules,
   spaced: SpacedKinsokuEdges | undefined,
 ): LinePoint | undefined {
+  const line = breakerState.currentLine;
   let protectedIndex = -1;
   let protectedOffsets: ReadonlySet<number> = new Set();
-  for (let point = previousPoint(line, { index: line.length, offset: 0 }); point; point = previousPoint(line, point)) {
+  for (let point = previousPoint(line, { index: line.length, offset: 0 });
+    point && point.index >= breakerState.unprotectedBlockedLength; point = previousPoint(line, point)) {
     const cut = line[point.index];
     if (!isText(cut) || placedUnitOf(cut)) break;
     if (point.offset === 0) {
@@ -906,6 +911,10 @@ function unprotectedBoundary(
       : establishedBreakForbidden(codePointEndingAt(line, point), lead, kinsoku))) continue;
     return point;
   }
+  // The seam at an empty item that ends the line is the next text's: open.
+  let blocked = line.length;
+  while (blocked > 0 && isText(line[blocked - 1]) && (line[blocked - 1] as LayoutTextSeg).text === '') blocked -= 1;
+  breakerState.unprotectedBlockedLength = blocked;
   return undefined;
 }
 
