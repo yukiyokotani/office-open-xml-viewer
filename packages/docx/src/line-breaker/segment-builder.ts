@@ -2375,6 +2375,10 @@ function emitResolvedTextSegment(
         }
       : {}),
     ...(useFeEastAsianMetric ? { metricEastAsian: true as const } : {}),
+    ...(useFeEastAsianMetric && resolvedScript !== 'eastAsia' && !EAST_ASIAN_RE.test(text)
+      && resolvedSpan !== undefined && resolvedSpan.font.authoredFarEast !== true
+      && resourceFamilyLineMetric?.farEastCodePage !== true
+      ? { ownFaceGridCells: true as const } : {}),
     bold,
     italic,
     underline: base.underline,
