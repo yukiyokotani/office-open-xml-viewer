@@ -4416,6 +4416,24 @@ mod field_revision_tests {
         let result =
             crate::doc::direct_model(&CompoundFile::open(&source).unwrap(), 1024 * 1024).unwrap();
         assert_eq!(kinds(paragraphs(&result)[0]), [Some("deletion")]);
+        let [deleted] = &result.document.revisions[..] else {
+            panic!("expected one revision");
+        };
+        assert_eq!(
+            (deleted.kind.as_str(), deleted.text.as_str()),
+            ("deletion", "1")
+        );
+        // Hidden code: the deleted result still formats and shows the field.
+        let hidden = [&[0x3c, 0x08, 1], DELETED].concat();
+        let source = marked_source(&[
+            ("\u{13}PAGE\u{14}", &hidden),
+            ("1", DELETED),
+            ("\u{15}", &hidden),
+            ("\r", &[]),
+        ]);
+        let result =
+            crate::doc::direct_model(&CompoundFile::open(&source).unwrap(), 1024 * 1024).unwrap();
+        assert_eq!(kinds(paragraphs(&result)[0]), [Some("deletion")]);
     }
 
     /// The inserting author of deleted text is one more owned name per copy.

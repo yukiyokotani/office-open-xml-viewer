@@ -1258,25 +1258,35 @@ fn evaluated_field_run(
         formatting.direct_revision(style, table_style, fc, piece.prm, &story.prcs)
     };
     let own = revision(begin)?;
+    let is_deletion = |revision: &Option<docx_model::RunRevision>| {
+        revision
+            .as_ref()
+            .is_some_and(|revision| revision.kind == "deletion")
+    };
+    // The characters of a field deleted as a whole are its deleted text.
+    let whole = is_deletion(&own);
     let mut result = String::new();
     let mut first_kept = None;
     for (character, &cp) in field.cached_result.chars().zip(&field.result_cps) {
-        if revision(cp)?.is_none_or(|revision| revision.kind != "deletion") {
+        if whole || !is_deletion(&revision(cp)?) {
             result.push(character);
             first_kept.get_or_insert(cp);
         }
     }
-    // A result character that gives the format gives way to the first one
-    // that is not deleted, or else to the instruction.
-    let kept = |cp: usize| {
-        if field.result_cps.contains(&cp) {
-            first_kept
-        } else {
+    // A deleted character that gives the format gives way to the first result
+    // character that is not deleted, or else to the instruction.
+    let mut kept = |cp: usize| -> Result<Option<usize>, String> {
+        Ok(if whole || !is_deletion(&revision(cp)?) {
             Some(cp)
-        }
+        } else {
+            first_kept
+        })
     };
-    let format_cp = kept(field.format_cp).unwrap_or(begin + 1);
-    let agreeing_result_cp = field.agreeing_result_cp.and_then(kept);
+    let format_cp = kept(field.format_cp)?.unwrap_or(begin + 1);
+    let agreeing_result_cp = match field.agreeing_result_cp {
+        Some(cp) => kept(cp)?,
+        None => None,
+    };
     let checkbox = field
         .form_data_cp
         .map(|data_cp| {
