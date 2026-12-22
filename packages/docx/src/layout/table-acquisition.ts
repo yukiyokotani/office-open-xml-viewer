@@ -69,7 +69,8 @@ export interface RetainedTableAcquisitionDependencies<State> {
     verticalMode: TableCellVerticalMode | undefined,
     /** layoutInCellAnchorCellHeightPt: the content height of the cell box
      * its layoutInCell anchors align in; null where the cell has none. */
-    anchorCellMinimumHeightPt?: number | null): State;
+    anchorCellMinimumHeightPt?: number | null,
+    exactRow?: boolean): State;
   acquireParagraph(
     state: State,
     paragraph: ParagraphLayoutSource,
@@ -852,7 +853,8 @@ export function acquireRetainedTable<State>(
                 - (formatMargins.left + formatMargins.right) - cellBorderInsetsPt,
             ),
             createCellState: (state, width, sourceCell) =>
-              dependencies.createCellState(state, width, sourceCell, verticalMode, anchorCellContentHeightPt),
+              dependencies.createCellState(state, width, sourceCell, verticalMode, anchorCellContentHeightPt,
+                rowFormat?.height?.rule === 'exact'),
             acquireParagraph: (
               cellState,
               paragraph,
