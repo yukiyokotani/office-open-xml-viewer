@@ -9,7 +9,7 @@ const require = createRequire(new URL('../package.json', import.meta.url));
 const ts = require('typescript-compiler-api');
 const typesDir = path.resolve(process.cwd(), 'dist/types');
 const formats = ['docx', 'pptx', 'xlsx'];
-const files = ['index', ...formats, 'math', 'three-d', 'region-map', 'chart-ex', 'tiff', 'internal-companion', 'node']
+const files = ['index', ...formats, 'math', 'three-d', 'region-map', 'chart-ex', 'tiff', 'metafile', 'internal-companion', 'node']
   .map((entry) => path.join(typesDir, `${entry}.d.ts`));
 
 const legacyTypesDir = path.resolve('packages/legacy-office/dist/types');
@@ -125,6 +125,13 @@ assert.deepEqual(
   [...tiffExports.keys()].sort(),
   ['TiffDecodeError', 'TiffRenderOptions', 'TiffRenderer', 'isTiffDecodeError', 'tiff'],
   'The ./tiff declaration entry must expose the runtime codec and its shared contract.',
+);
+
+const metafileExports = moduleExports(path.join(typesDir, 'metafile.d.ts'));
+assert.deepEqual(
+  [...metafileExports.keys()].sort(),
+  ['MetafileRenderOptions', 'MetafileRenderer', 'metafile'],
+  'The ./metafile declaration entry must expose only the stand-alone renderer and its types.',
 );
 
 for (const [entry, constant, factory, options] of [

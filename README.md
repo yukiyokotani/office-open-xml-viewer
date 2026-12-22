@@ -346,6 +346,26 @@ See [Production decisions](https://ooxml.silurus.dev/production/) for the full
 module list and [Bundle size](https://ooxml.silurus.dev/bundle-size/) for current
 measurements.
 
+### Stand-alone EMF and WMF pictures
+
+Documents draw their EMF and WMF pictures without an extra import. As a small
+by-product, `@silurus/ooxml/metafile` renders a stand-alone EMF or WMF file to a
+bitmap. It is not a viewer option.
+
+```typescript
+import { metafile } from '@silurus/ooxml/metafile';
+
+const bitmap = await metafile.render(bytes, { targetWidthPx: 800 });
+```
+
+With one of `targetWidthPx` and `targetHeightPx` the bitmap keeps the aspect
+ratio of the size the file states, and without either it has that size at 96
+pixels per inch. Very large sizes are reduced in proportion. The result is `null`
+when the bytes are not an EMF or WMF or the picture draws nothing. `render()`
+rejects where there is no canvas; in Node, call `installOffscreenCanvasShim` and
+`installImageBitmapShim` from `@silurus/ooxml/node` first. The bitmap is then a
+canvas of the package behind the shims.
+
 ### Off-main-thread rendering
 
 By default the headless engines parse in a worker but render on the main thread.
