@@ -3,9 +3,10 @@ import { formatSectionLocales } from '@silurus/ooxml-core';
 import { DXF_FONT_TOGGLES, dxfFontToggle } from './dxf-font.js';
 import { decodeCfLiteral } from './cf-operand.js';
 import {
-  beginFormulaPass, compileRuleFormula, createFormulaWorkBudget, evaluateRule, FORMULA_WORK_UNITS,
+  beginFormulaPass, cellValueToEval, compileRuleFormula, createFormulaWorkBudget, evaluateRule, FORMULA_WORK_UNITS,
   type FormulaEvaluation, formulaEvaluationToBool, type FormulaWorkBudget, type RuleFormula, type SheetCtx, sheetContext,
 } from './formula.js';
+import { applyCmp, FormulaErrorValue, FormulaFailure, type PlainScalar, UNMETERED } from './formula-values.js';
 import { buildCellCoordinateIndex } from './renderer-coordinate-index.js';
 import { getWorksheetPolicy } from './worksheet-policy-context.js';
 
@@ -150,12 +151,6 @@ function cellNumericValue(cell: Cell | undefined): number | null {
   return null;
 }
 
-function cellTextValue(cell: Cell | undefined): string | null {
-  if (!cell) return null;
-  if (cell.value.type === 'text') return cell.value.text;
-  return null;
-}
-
 function collectNumericValuesInRanges(worksheet: Worksheet, ranges: WorksheetCellRange[]): number[] {
   const out: number[] = [];
   for (const row of worksheet.rows) {
@@ -259,7 +254,8 @@ export function compileCf(
       const compiledFormula = compileRuleFormula(formula, sheet, [{ top, left, bottom: top, right: left }]);
       if (compiledFormula.paint > MAX_RULE_UNITS) return undefined;
       const value = resultValue(evaluateRule(compiledFormula, sheet, top, left, createFormulaWorkBudget()));
-      return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+      // A blank cell is 0 (observed in a PDF export).
+      return value === null ? 0 : typeof value === 'number' && Number.isFinite(value) ? value : undefined;
     });
     for (const rule of cf.rules) {
       const entry: CompiledCfRule = { rule, sqref: cf.sqref, extra: createFormulaWorkBudget() };
@@ -352,17 +348,29 @@ const CELL_IS_OPERATORS: ReadonlySet<string> = new Set([
   'beginsWith', 'endsWith',
 ]);
 
-function cellIsMatch(num: number, operator: string, args: number[]): boolean {
-  switch (operator) {
-    case 'greaterThan': return num > (args[0] ?? 0);
-    case 'greaterThanOrEqual': return num >= (args[0] ?? 0);
-    case 'lessThan': return num < (args[0] ?? 0);
-    case 'lessThanOrEqual': return num <= (args[0] ?? 0);
-    case 'equal': return num === (args[0] ?? 0);
-    case 'notEqual': return num !== (args[0] ?? 0);
-    case 'between': return num >= (args[0] ?? 0) && num <= (args[1] ?? 0);
-    case 'notBetween': return num < (args[0] ?? 0) || num > (args[1] ?? 0);
-    default: return false;
+/** Compares as the operators of a formula do (see `applyCmp`): a blank cell or
+ * operand reads as 0 or empty text, and numbers precede text and text the
+ * logicals. The bounds of a range may be in either order. All of this was
+ * observed in a PDF export. */
+function cellIsMatch(value: PlainScalar, operator: string, args: PlainScalar[]): boolean {
+  const is = (op: string, i = 0) => applyCmp(op, value, args[i]!, UNMETERED);
+  const between = () => (is('>=') && is('<=', 1)) || (is('>=', 1) && is('<='));
+  try {
+    switch (operator) {
+      case 'greaterThan': return is('>');
+      case 'greaterThanOrEqual': return is('>=');
+      case 'lessThan': return is('<');
+      case 'lessThanOrEqual': return is('<=');
+      case 'equal': return is('=');
+      case 'notEqual': return is('<>');
+      case 'between': return between();
+      case 'notBetween': return !between();
+      default: return false;
+    }
+  } catch (error) {
+    // Texts whose order is not established.
+    if (error instanceof FormulaFailure) return false;
+    throw error;
   }
 }
 
@@ -376,7 +384,8 @@ function cellIsOperand(f: string, compile: (formula: string) => RuleFormula): Ce
   return literal !== undefined ? { literal } : { formula: compile(f) };
 }
 
-function cellIsTextMatch(text: string, operator: string, args: string[]): boolean {
+/** The operators that compare one text with another; undefined for the rest. */
+function cellIsTextMatch(text: string, operator: string, args: string[]): boolean | undefined {
   const a = args[0] ?? '';
   const b = args[1] ?? '';
   const ci = (s: string) => s.toLowerCase();
@@ -389,7 +398,7 @@ function cellIsTextMatch(text: string, operator: string, args: string[]): boolea
     case 'endsWith':      return ci(text).endsWith(ci(a));
     case 'between':       return ci(text) >= ci(a) && ci(text) <= ci(b);
     case 'notBetween':    return ci(text) <  ci(a) || ci(text) >  ci(b);
-    default: return false;
+    default: return undefined;
   }
 }
 
@@ -554,16 +563,15 @@ export function evaluateCf(
       if (!CELL_IS_OPERATORS.has(rule.operator) || cellIsOperands.length < arity) {
         // no match
       } else {
-        // An operand that is an error or cannot be evaluated, or whose type
-        // differs from the cell's (blank and logical included), is no match.
+        // An error, or an operand that cannot be evaluated, is no match.
         const operands = cellIsOperands.map(operand => ('literal' in operand
           ? operand.literal
           : resultValue(evaluateRule(operand.formula, cfCtx.sheet!, row, col, entry.extra))));
-        const textVal = cellTextValue(cell);
-        if (numVal != null && operands.every(a => typeof a === 'number')) {
-          matched = cellIsMatch(numVal, rule.operator, operands as number[]);
-        } else if (textVal != null && operands.every(a => typeof a === 'string')) {
-          matched = cellIsTextMatch(textVal, rule.operator, operands as string[]);
+        const value = cellValueToEval(cell);
+        if (!(value instanceof FormulaErrorValue) && !operands.includes(undefined)) {
+          matched = (typeof value === 'string' && operands.every(a => typeof a === 'string')
+            ? cellIsTextMatch(value, rule.operator, operands as string[]) : undefined)
+            ?? cellIsMatch(value, rule.operator, operands as PlainScalar[]);
         }
       }
       if (matched) applyDxfToResult(result, rule.dxfId != null ? dxfs[rule.dxfId] : null);

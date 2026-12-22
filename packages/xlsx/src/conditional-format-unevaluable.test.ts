@@ -119,8 +119,8 @@ describe('cellIs ingress', () => {
     expect(result.fontColor).toBeUndefined();
   });
 
-  it('a cached Excel error, a blank and a type mismatch are no-matches', () => {
-    for (const extra of [[err(1, 2, '#N/A')], [], [at(1, 2, { type: 'bool', bool: false })], [at(1, 2, { type: 'text', text: 'x' })]]) {
+  it('a cached Excel error and values of a later type are no-matches', () => {
+    for (const extra of [[err(1, 2, '#N/A')], [at(1, 2, { type: 'bool', bool: false })], [at(1, 2, { type: 'text', text: 'x' })]]) {
       const result = run(cellIs('greaterThan', ['$B$1']), extra);
       expect(result.fill?.fgColor).toBe('#FF0000');
       expect(result.fontColor).toBeUndefined();
@@ -204,7 +204,7 @@ describe('cfvo threshold ingress', () => {
   });
 
   it('a threshold formula without a numeric result is skipped in all three types', () => {
-    for (const value of ['$C$1', '"x"', '1/0', 'UNKNOWN(1)', '$A$1:$A$3']) {
+    for (const value of ['"x"', 'TRUE', '1/0', 'UNKNOWN(1)', '$A$1:$A$3']) {
       const formula: CfValue = { kind: 'formula', value };
       expect(run(scale(formula)).fill?.fgColor, value).toBe('#FF0000'); // no guessed scale; lower rule paints
       const dataBar = run(bar(formula));
@@ -214,6 +214,12 @@ describe('cfvo threshold ingress', () => {
       expect(iconSet.iconSet, value).toBeUndefined();
       expect(iconSet.fill?.fgColor, value).toBe('#FF0000');
     }
+  });
+
+  it('a threshold formula that refers to a blank cell is 0', () => {
+    const run0 = (value: string) => run(scale({ kind: 'formula', value })).fill?.fgColor;
+    expect(run0('$C$1')).toBe(run0('0'));
+    expect(run0('$C$1')).not.toBe('#FF0000');
   });
 
   it('a formula threshold without text is skipped', () => {

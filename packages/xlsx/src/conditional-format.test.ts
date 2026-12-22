@@ -628,8 +628,8 @@ describe('stopIfTrue needs an established match', () => {
     // A cell reference reads the cached value (Excel: 5 > $B$1 = 3 matches).
     expect(evalAt([cellIs('greaterThan', '$B$1'), lowerRed], [numCell(1, 2, 3)]).fontColor).toBeUndefined();
     expect(evalAt([cellIs('greaterThan', '$B$1'), lowerRed], [numCell(1, 2, 9)]).fontColor).toBe('#FF0000');
-    // A blank or logical referenced value is not converted.
-    expect(evalAt([cellIs('greaterThan', '$B$1'), lowerRed]).fontColor).toBe('#FF0000');
+    // A blank reads as 0, and a logical follows every number.
+    expect(evalAt([cellIs('greaterThan', '$B$1'), lowerRed]).fontColor).toBeUndefined();
     const bool: Cell = { row: 1, col: 2, value: { type: 'bool', bool: false }, styleIndex: 0 };
     expect(evalAt([cellIs('greaterThan', '$B$1'), lowerRed], [bool]).fontColor).toBe('#FF0000');
     // Errors, unsettled conversions, areas and unknown functions: no match,
