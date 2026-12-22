@@ -74,6 +74,21 @@ const add = (name, title, box, cases) => decks.push({ name, title, box, cases: c
     c('negative values; area, column, line', A(0, [1, 2], [50, -30, 60, -40, 20]) + B(1, [1, 2], [-40, 60, -20, 50, -60]) + L(2, [1, 2], [20, -50, 30, 10, -20]) + catVal({ lbl: 'low' }, {}), 'Automatic scale and fill base of the area.'),
     c('date axis; area, column, line', (() => { const dates = [45292, 45293, 45295, 45296, 45299]; const o = { dates }; return G('area', 'standard', [1, 2], 0, [up], [GREEN], o) + G('bar', 'clustered', [1, 2], 1, [zig], [BLUE], o) + G('line', 'standard', [1, 2], 2, [line], [ORANGE], o); })() + axis('dateAx', 1, 2, 'b', { code: 'd', base: 'days', major: 1, majorTime: 'days' }) + axis('valAx', 2, 1, 'l', big), 'Widths and positions on a date axis.'),
   ]);
+
+  // ── combo3: legend order with two families, negative and blank values of stacked areas ──
+  const legend = 'In which order does the legend list the series?';
+  const stacked = (sets, o) => G('area', 'stacked', [1, 2], 0, sets, [GREEN, RED], o);
+  // Drops the third point of the first series; c:dispBlanksAs is gap.
+  const blank = (xml) => xml.replace(/(<c:val>.*?)<c:pt idx="2">.*?<\/c:pt>/s, '$1');
+  add('combo3', 'Legend order and stacked areas beside columns', 'Combination charts and secondary axes', [
+    c('column, area secondary', B(0) + A(1, [3, 4]) + S + P, legend),
+    c('line, column secondary', L(0) + B(1, [3, 4]) + S + P, legend),
+    c('line, area secondary', L(0) + A(1, [3, 4]) + S + P, legend),
+    c('line, column, area; same axes', L(0) + B(1) + A(2) + P, legend),
+    c('stacked area with negatives, column', stacked([[40, -20, 30, -10, 20], [20, 30, -20, -30, 20]]) + B(2, [1, 2], flat) + catVal({ lbl: 'low' }, {}), 'Do negative areas stack apart from the positive ones?'),
+    c('stacked area with one blank, column', blank(stacked([[40, 30, 35, 30, 40], flat])) + B(2, [1, 2], [10, 10, 10, 10, 10]) + P, 'Is there a gap, or does the blank count as zero?'),
+    c('column, area; crossBetween midCat', B(0) + A(1) + catVal({}, { ...big, between: 'midCat' }), 'Are the outer columns cut, or is there half a category at the ends?'),
+  ]);
 }
 
 // ── dates: automatic units of a date axis ──
@@ -371,6 +386,19 @@ const add = (name, title, box, cases) => decks.push({ name, title, box, cases: c
     c('waterfall: 8 points, 1 total', 'withinLinear', [1], 8, falls([40, 30, -20, -10, 20, -10, 10, 60], [7])),
     c('waterfall: 8 points, 3 totals', 'withinLinear', [1], 8, falls([40, 30, 70, -10, 20, 80, -10, 70], [2, 5, 7])),
     c('waterfall: 5 points, no total', 'withinLinear', [1], 5, falls([40, 30, -20, -10, 20], [])),
+  ]);
+
+  // ── colors4: one colour per series, or per format index? ──
+  const columns = (names, id) => ({ data: names.map((_, i) => [i, rows(['A', 'B', 'C'], [30, 50, 40].map((x) => x - 10 * i))]), ax: value, plot: names.map((name, i) => series('clusteredColumn', id, i, name)).join('') });
+  const pareto = (names, id) => ({
+    data: [[0, rows(names, [50, 30, 15, 5])]], ax: { ...value, val2: { min: 0, max: 1, units: 'percentage' } },
+    plot: `${series('clusteredColumn', id, 0, 'S', '<cx:layoutPr><cx:aggregation/></cx:layoutPr><cx:axisId val="1"/>')}<cx:series layoutId="paretoLine" ownerIdx="0" uniqueId="${uniqueId(id * 10 + 1)}"><cx:axisId val="2"/></cx:series>`,
+  });
+  const indexed = (names, id) => { const b = box(names, id); let i = 0; return { ...b, plot: b.plot.replace(/<cx:series /g, () => `<cx:series formatIdx="${[0, 3, 5][i++]}" `) }; };
+  add('colors4', 'Colours of series', 'Linear Chart Colors methods', [
+    c('column: 3 series', 'withinLinear', [1], 3, columns),
+    c('pareto: column and line', 'withinLinear', [1], 4, pareto),
+    c('box and whisker: format indexes 0, 3, 5', 'withinLinear', [1], 3, indexed),
   ]);
 }
 

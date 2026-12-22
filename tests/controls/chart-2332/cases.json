@@ -280,6 +280,76 @@
   "question": "Widths and positions on a date axis."
  },
  {
+  "id": "combo3-01",
+  "file": "chart-2332-combo3.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "column, area secondary",
+  "question": "In which order does the legend list the series?"
+ },
+ {
+  "id": "combo3-02",
+  "file": "chart-2332-combo3.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "line, column secondary",
+  "question": "In which order does the legend list the series?"
+ },
+ {
+  "id": "combo3-03",
+  "file": "chart-2332-combo3.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "line, area secondary",
+  "question": "In which order does the legend list the series?"
+ },
+ {
+  "id": "combo3-04",
+  "file": "chart-2332-combo3.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "line, column, area; same axes",
+  "question": "In which order does the legend list the series?"
+ },
+ {
+  "id": "combo3-05",
+  "file": "chart-2332-combo3.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "stacked area with negatives, column",
+  "question": "Do negative areas stack apart from the positive ones?"
+ },
+ {
+  "id": "combo3-06",
+  "file": "chart-2332-combo3.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "stacked area with one blank, column",
+  "question": "Is there a gap, or does the blank count as zero?"
+ },
+ {
+  "id": "combo3-07",
+  "file": "chart-2332-combo3.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "column, area; crossBetween midCat",
+  "question": "Are the outer columns cut, or is there half a category at the ends?"
+ },
+ {
   "id": "dates-01",
   "file": "chart-2332-dates.pptx",
   "slide": 1,
@@ -3157,6 +3227,36 @@
   "column": 10,
   "checkbox": "Linear Chart Colors methods",
   "parameter": "waterfall: 5 points, no total",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors4-01",
+  "file": "chart-2332-colors4.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "column: 3 series",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors4-02",
+  "file": "chart-2332-colors4.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "pareto: column and line",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors4-03",
+  "file": "chart-2332-colors4.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "box and whisker: format indexes 0, 3, 5",
   "question": "Colour of every point: brightness endpoints and spacing of the linear method."
  },
  {
