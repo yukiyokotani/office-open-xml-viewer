@@ -231,6 +231,19 @@ describe('planLinearValueAxis (bounded automatic value-axis policy)', () => {
     ))).toEqual([100, 50, 50, 20, 20, 10]);
   });
 
+  it.each([
+    // Word's labels between two authored bounds that are no multiple of the unit.
+    [0, 50, 49.3, [0, 20, 40]], [0, 50, 73.3, [0, 10, 20, 30, 40, 50]],
+    [10, 95, 61.3, [10, 60]], [10, 95, 73.3, [10, 30, 50, 70, 90]],
+    [0, 7, 49.3, [0, 5]], [0, 7, 61.3, [0, 2, 4, 6]], [0, 7, 91.3, [0, 1, 2, 3, 4, 5, 6, 7]],
+    [-5, 10, 86, [-5, 0, 5, 10]], [-5, 10, 122, [-5, -3, -1, 1, 3, 5, 7, 9]],
+  ])('counts a shorter last interval between %d and %d on %d pt', (explicitMin, explicitMax, axisLenPt, expected) => {
+    expect(planLinearValueAxis({
+      dataMin: explicitMin, dataMax: explicitMax, explicitMin, explicitMax,
+      axisLenPt, labelLinePt: 11.17, axisOrientation: 'vertical',
+    }).majorTicks).toEqual(expected);
+  });
+
   it('stays bounded on axes that are too low for their labels', () => {
     const plan = (dataMin: number, dataMax: number, axisLenPt: number, bounds: object = {}) => planLinearValueAxis({
       dataMin, dataMax, axisLenPt, labelLinePt: 11.17, axisOrientation: 'vertical', ...bounds,

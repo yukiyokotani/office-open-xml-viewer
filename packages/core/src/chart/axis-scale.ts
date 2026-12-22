@@ -41,7 +41,8 @@ export function niceStep(range: number, targetSteps = 5): number {
  * label text for each interval of a vertical axis and 12 pt, or the last one
  * that still takes away intervals.
  *
- * `fixed` bounds stay where they are; others move out to the unit.
+ * `fixed` bounds stay where they are, with a last interval that may be shorter
+ * and still counts; others move out to the unit.
  *
  * ECMA-376 leaves an omitted `<c:majorUnit>` (§21.2.2.103) to the application.
  * Measured in PDFs of Word for Windows: 465 of 472 automatic axes, 13 to 398 pt
@@ -57,14 +58,14 @@ function unitWithLabelRoom(
 ): number {
   if (axisLenPt == null || !isFinite(axisLenPt)) return unit;
   const intervalsOf = (step: number): number => (
-    fixed ? Math.floor((hi - lo) / step + 1e-9) : Math.ceil(hi / step) - Math.floor(lo / step)
+    fixed ? Math.ceil(spanQuotient(lo, hi, step) - 1e-9) : Math.ceil(hi / step) - Math.floor(lo / step)
   );
   let intervals = intervalsOf(unit);
   while (intervals > 1 && intervals * labelLinePt + 12 > axisLenPt) {
     // An axis across zero, or one around a round number, keeps two intervals.
     const next = ceilingNiceStep(unit * 1.5);
     const fewer = intervalsOf(next);
-    if (!(fewer < intervals && fewer > 0)) break;
+    if (!(fewer < intervals) || (fixed && next > hi - lo)) break;
     unit = next;
     intervals = fewer;
   }
