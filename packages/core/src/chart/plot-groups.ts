@@ -128,8 +128,9 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
   //   model's categories come from the first series, whichever axis it uses);
   // - date axes keep their own date scales;
   // - the horizontal bar painter has no secondary value axis.
-  // crossBetween (§21.2.2.32) of the secondary value axis has no effect: a
-  // midCat area over columns keeps their bands (PowerPoint control export).
+  // crossBetween (§21.2.2.32) of the secondary value axis is ignored: a midCat
+  // area over `between` columns keeps their bands (PowerPoint control export).
+  // The reverse, a `between` group over a midCat primary axis, is inferred.
   // A group on a deleted secondary category axis that cannot share is left
   // unsupported where sharing opened the route: a line or area group (those
   // routes accepted primary category axes only), and any group whose axis
