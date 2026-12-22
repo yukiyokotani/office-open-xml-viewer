@@ -168,19 +168,17 @@ export function renderRadarChart(
     if (majorGrid.dash.length > 0) ctx.setLineDash(previousDash);
   }
 
-  // The spokes are the line of the value axis: Office draws none where the axis
-  // has `<a:ln><a:noFill/>` (Windows Excel and PowerPoint PDFs).
   ctx.strokeStyle = '#bbb'; ctx.lineWidth = 0.5;
-  if (!chart.valAxisLineHidden) for (let i = 0; i < n; i++) {
+  for (let i = 0; i < n; i++) {
     const a = spoke(i);
     ctx.beginPath(); ctx.moveTo(cx2, cy2);
     ctx.lineTo(cx2 + Math.cos(a) * rd, cy2 + Math.sin(a) * rd); ctx.stroke();
   }
 
   // Radial tick labels on the top (12 o'clock) spoke — Excel places the value
-  // axis there for radar charts, from the axis minimum at the center outwards
-  // (Windows Excel and PowerPoint PDFs show the 0). Respect
-  // <c:valAx><c:delete val="1"/> when the caller hides the axis.
+  // axis there for radar charts. Respect <c:valAx><c:delete val="1"/> when the
+  // caller hides the axis, and skip the 0-label at the center to avoid
+  // overlapping the origin point.
   if (!chart.valAxisHidden) {
     const valAxPx = axisLabelPx(chart.valAxisFontSizeHpt, h, ptToPx);
     ctx.font = chartFontCss(
@@ -192,11 +190,11 @@ export function renderRadarChart(
     ctx.fillStyle = chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    for (const v of radarAxisPlan.majorTicks) {
+    for (const v of ringValues) {
       const rr = radarFrac(v) * rd;
       const y = cy2 - rr;
       const valAxisLine = resolveAxisLine(chart.valAxisLineColor, chart.valAxisLineWidthEmu, ptToPx);
-      if (rr > 0) drawAxisTick(
+      drawAxisTick(
         ctx, chart.valAxisMajorTickMark, 'val', cx2, y,
         valAxisLine.color, valAxisLine.width, false, chart.valAxisLineHidden, 'major', ptToPx,
         chart.valAxisLineDash,
@@ -249,15 +247,14 @@ export function renderRadarChart(
     const radialLabelOffset = categoryLabelOffsetPx(12, chart.catAxisLabelOffsetPercent);
     const lx = cx2 + Math.cos(a) * (rd + radialLabelOffset);
     const ly = cy2 + Math.sin(a) * (rd + radialLabelOffset);
-    // `lblAlgn="ctr"` (§21.2.2.90), which Office writes on every category axis,
-    // keeps a label outside its vertex instead of centring it on the anchor
-    // (Windows Excel and PowerPoint PDFs). `l` and `r` are unmeasured.
     const authoredAlignment = chart.catAxisLabelAlignment;
     const align: CanvasTextAlign = authoredAlignment === 'l'
       ? 'left'
       : authoredAlignment === 'r'
         ? 'right'
-        : Math.cos(a) < -0.1 ? 'right' : Math.cos(a) > 0.1 ? 'left' : 'center';
+        : authoredAlignment === 'ctr'
+          ? 'center'
+          : Math.cos(a) < -0.1 ? 'right' : Math.cos(a) > 0.1 ? 'left' : 'center';
     ctx.textAlign = align;
     const maxPx =
       align === 'right' ? lx - plotLeftX

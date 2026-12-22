@@ -2360,12 +2360,12 @@ export function renderBarChart(
         const boxStart = x + legLeftW + valTitleW;
         const boxEnd = px0 - gap;
         const alignment = chart.catAxisLabelAlignment;
-        // Labels beside a vertical axis end at it. `lblAlgn="ctr"` (§21.2.2.90),
-        // which Office writes on every category axis, does not centre them in
-        // the gutter: a Windows Excel PDF of the demo workbook aligns the right
-        // ends of labels of unequal width. `l` is unmeasured.
-        const lx = alignment === 'l' ? boxStart : boxEnd;
-        ctx.textAlign = alignment === 'l' ? 'left' : 'right';
+        const lx = alignment === 'l'
+          ? boxStart
+          : alignment === 'ctr' ? (boxStart + boxEnd) / 2 : boxEnd;
+        // Horizontal bars historically right-align omitted category labels in
+        // the left gutter. `lblAlgn` only replaces that default when authored.
+        ctx.textAlign = alignment === 'l' ? 'left' : alignment === 'ctr' ? 'center' : 'right';
         ctx.textBaseline = 'middle';
         fillAuthoredText(ctx, raw, lx, ly, axisLabelLineHeightPx(drawnCatTickFontPx), horizLabelMaxPx);
       }
