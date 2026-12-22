@@ -17,8 +17,8 @@
  *   it by the SHA-256 of its bytes, which is its family name
  *   (embedded-fonts.ts).
  *
- * A value the walk cannot write down (a function, a class instance) makes the
- * paragraph ineligible, as does anything {@link eligible} declines.
+ * A value the walk cannot write down (a function, a class instance, a cycle)
+ * makes the paragraph ineligible, as does anything {@link eligible} declines.
  *
  * **What the realm adds** (above all `@font-face` rules and script-registered
  * faces of the page) is identified by {@link RealmState}. It is read when the
@@ -115,7 +115,7 @@ const abandoned = new FinalizationRegistry<object>(release);
 function factNumber(value: string): number {
   let number = facts.get(value);
   if (number === undefined) {
-    const bytes = value.length;
+    const bytes = stringBytes(value);
     if (factBytes + bytes > MAX_FACT_BYTES) clear();
     number = ++factSerial;
     facts.set(value, number);
@@ -148,8 +148,9 @@ class UnkeyableValue extends Error {}
 const MAX_PLAIN_DEPTH = 32;
 const plainPrototypes: readonly unknown[] = [Object.prototype, null];
 
-/** The exact text of plain data, sets and maps. */
-function spell(value: unknown): string {
+/** The exact text of plain data, sets and maps. `parents`: the objects being
+ * written, which a cycle would enter again. */
+function spell(value: unknown, parents: object[] = []): string {
   switch (typeof value) {
     case 'string': return JSON.stringify(value);
     case 'number': return Object.is(value, -0) ? '-0' : String(value);
@@ -158,38 +159,52 @@ function spell(value: unknown): string {
     default: throw new UnkeyableValue();
   }
   if (value === null) return 'null';
-  if (Array.isArray(value)) return `[${value.map(spell).join()}]`;
-  if (value instanceof Set) return `S${spell([...value])}`;
-  if (value instanceof Map) return `M${spell([...value])}`;
-  if (!plainPrototypes.includes(Object.getPrototypeOf(value))) throw new UnkeyableValue();
-  let text = '{';
-  for (const key of Object.keys(value)) {
-    const item = (value as Record<string, unknown>)[key];
-    if (item !== undefined) text += `${JSON.stringify(key)}:${spell(item)},`;
+  if (parents.includes(value)) throw new UnkeyableValue();
+  parents.push(value);
+  let text: string;
+  if (Array.isArray(value)) text = `[${value.map((item) => spell(item, parents)).join()}]`;
+  else if (value instanceof Set) text = `S${spell([...value], parents)}`;
+  else if (value instanceof Map) text = `M${spell([...value], parents)}`;
+  else if (!plainPrototypes.includes(Object.getPrototypeOf(value))) throw new UnkeyableValue();
+  else {
+    text = '{';
+    for (const key of Object.keys(value)) {
+      const item = (value as Record<string, unknown>)[key];
+      if (item !== undefined) text += `${JSON.stringify(key)}:${spell(item, parents)},`;
+    }
+    text += '}';
   }
-  return `${text}}`;
+  parents.pop();
+  return text;
 }
 
-/** Estimated heap bytes of plain data; throws on anything else, which could
- * keep the document that made it alive. What two parents share counts twice,
- * and a cycle is no plain data. */
-function plainBytes(value: unknown, depth = 0): number {
+/** Heap bytes of a string: one per character, or two if any needs them. */
+function stringBytes(text: string): number {
+  return /[^\u0000-\u00ff]/.test(text) ? 2 * text.length : text.length;
+}
+
+/** Estimated heap bytes of plain data, with slots of 8 bytes (Chromium's take
+ * 4); throws on anything else, which could keep the document that made it
+ * alive. What the parts of one value share counts once (`seen`; equal strings
+ * are nearly always one), what two kept values share twice. */
+function plainBytes(value: unknown, seen = new Set<unknown>(), depth = 0): number {
   switch (typeof value) {
-    case 'string': return value.length;
-    case 'number': return 8;
-    case 'boolean': case 'undefined': return 0;
-    case 'object': break;
+    case 'string': case 'object': break;
+    // In the slot of its parent.
+    case 'number': case 'boolean': case 'undefined': return 0;
     default: throw new UnkeyableValue();
   }
-  if (value === null) return 0;
+  if (value === null || seen.has(value)) return 0;
+  seen.add(value);
+  if (typeof value === 'string') return stringBytes(value);
   if (depth > MAX_PLAIN_DEPTH) throw new UnkeyableValue();
   let bytes = 24;
   if (Array.isArray(value)) {
-    for (const item of value) bytes += 8 + plainBytes(item, depth + 1);
+    for (const item of value) bytes += 8 + plainBytes(item, seen, depth + 1);
     return bytes;
   }
   if (!plainPrototypes.includes(Object.getPrototypeOf(value))) throw new UnkeyableValue();
-  for (const key in value) bytes += 8 + plainBytes((value as Record<string, unknown>)[key], depth + 1);
+  for (const key in value) bytes += 8 + plainBytes((value as Record<string, unknown>)[key], seen, depth + 1);
   return bytes;
 }
 
@@ -396,8 +411,9 @@ export class ReloadParagraphSession {
     dependsOnPosition: boolean,
   ): Readonly<{ handle: ReloadParagraphHandle; placed?: AcquiredParagraphResult; lines?: MeasuredParagraph }> | undefined {
     activity++;
-    if (records.size === 0 || !this.current() || !eligible(paragraph, options)
-      || !records.has(this.content(paragraph))) return undefined;
+    if (records.size === 0 || !this.current() || !eligible(paragraph, options)) return undefined;
+    const content = this.content(paragraph);
+    if (content === undefined || !records.has(content)) return undefined;
     const handle = this.handle(paragraph, options, dependsOnPosition);
     if (!handle) return undefined;
     const placed = this.get(handle, handle.placed) as AcquiredParagraphResult | undefined;
@@ -450,11 +466,6 @@ export class ReloadParagraphSession {
    * whether nothing is left at `deadline`. */
   private keepNoted(deadline: number): boolean {
     const usable = this.current() && (this.realmCompared ||= this.sameRealm());
-    if (usable && this.fonts.size > 0) {
-      let fonts = referenceFonts.get(this.services());
-      if (!fonts) referenceFonts.set(this.services(), fonts = new Set());
-      for (const font of this.fonts) fonts.add(font);
-    }
     const keep = (note: Note): void => {
       if (!usable || this.full) return;
       const handle = note.handle ?? this.handle(note.paragraph, note.options, note.dependsOnPosition);
@@ -463,6 +474,11 @@ export class ReloadParagraphSession {
       if (note.placed && !(handle.lines && retainedBytes > SPARE_BYTES)) this.set(handle, handle.placed, withoutSegments(note.placed));
     };
     try {
+      if (usable && this.fonts.size > 0) {
+        let fonts = referenceFonts.get(this.services());
+        if (!fonts) referenceFonts.set(this.services(), fonts = new Set());
+        for (const font of this.fonts) fonts.add(font);
+      }
       while (this.notedLines.length > 0) {
         if (performance.now() > deadline) return false;
         keep(this.notedLines.shift()!);
@@ -488,6 +504,8 @@ export class ReloadParagraphSession {
   ): ReloadParagraphHandle | undefined {
     if (options.environment.layoutServices?.text !== this.options.text
       || options.measurer.context !== this.options.measureContext) return undefined;
+    const content = this.content(paragraph);
+    if (content === undefined) return undefined;
     try {
       const shared = `${this.services()};${this.environmentKey(paragraph, options)}${this.contextKey(options.context)}`;
       let placed = 'P', lines = 'L';
@@ -512,7 +530,7 @@ export class ReloadParagraphSession {
       return {
         placed: placed + shared,
         lines: dependsOnPosition ? undefined : lines + shared,
-        content: this.content(paragraph),
+        content,
       };
     } catch (error) {
       if (error instanceof UnkeyableValue) return undefined;
@@ -536,7 +554,7 @@ export class ReloadParagraphSession {
   private set(handle: ReloadParagraphHandle, key: string, value: object): void {
     let record = records.get(handle.content);
     if (record?.variants.has(key)) return;
-    let bytes = key.length + (record ? 0 : handle.content.length);
+    let bytes = stringBytes(key) + (record ? 0 : stringBytes(handle.content));
     try {
       bytes += plainBytes(value);
     } catch (error) {
@@ -584,11 +602,15 @@ export class ReloadParagraphSession {
   }
 
   /** Paragraphs come from the document's sealed source (layout-source-store.ts),
-   * so the text of one object never changes. */
-  private content(paragraph: ParagraphAcquisitionInput): string {
+   * so the text of one object never changes. Undefined where it has none. */
+  private content(paragraph: ParagraphAcquisitionInput): string | undefined {
     let text = this.contents.get(paragraph);
     if (text === undefined) {
-      text = JSON.stringify(paragraph);
+      try {
+        text = spell(paragraph);
+      } catch {
+        return undefined;
+      }
       if (Object.isFrozen(paragraph)) this.contents.set(paragraph, text);
     }
     return text;

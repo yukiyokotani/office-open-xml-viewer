@@ -107,9 +107,9 @@ interface Variation {
   options?: Partial<ParagraphAcquisitionOptions>;
 }
 
-function acquire(document: Loaded, paragraph: DocParagraph, variation: Variation = {}) {
+function optionsOf(document: Loaded, variation: Variation = {}): ParagraphAcquisitionOptions {
   const at = variation.options?.source ?? source;
-  return acquireParagraphResult(paragraphAcquisitionInput(paragraph, at), {
+  return {
     id: 'paragraph:0', source: at, flowDomainId: 'body:page:0:column:0', ordinaryFlow: true,
     context: { ...baseContext, ...variation.context },
     placement: {
@@ -124,7 +124,12 @@ function acquire(document: Loaded, paragraph: DocParagraph, variation: Variation
     },
     exclusions: [], paragraphBorderEdges: { top: 'top', bottom: 'bottom' }, trailingExtentPt: 0,
     ...variation.options,
-  });
+  };
+}
+
+function acquire(document: Loaded, paragraph: DocParagraph, variation: Variation = {}) {
+  const options = optionsOf(document, variation);
+  return acquireParagraphResult(paragraphAcquisitionInput(paragraph, options.source), options);
 }
 
 /** Whether the paragraph text was measured since `from`. */
@@ -269,6 +274,29 @@ describe('reuse of paragraph measurements by the next document', () => {
     }] as never } });
     vi.advanceTimersByTime(SETTLED_MS);
     expect(reloadParagraphCacheUsage().paragraphs).toBe(0);
+  });
+
+  it('measures a paragraph whose input has a cycle or a value it cannot write down', () => {
+    const cycle: { self?: unknown } = {};
+    cycle.self = [cycle, cycle];
+    for (const [paragraph, variation] of [
+      [paragraphOf(), { options: { laterAddition: cycle } as never }],
+      [paragraphOf(), { environment: { laterAddition: cycle } as never }],
+      [paragraphOf(undefined, { laterAddition: new Date(0) }), {}],
+    ] as const) {
+      acquire(load(), paragraphOf());
+      acquire(load(), paragraph, variation);
+      const next = load();
+      acquire(next, paragraph, variation);
+      expect(measuredWords(next)).toBe(true);
+    }
+  });
+
+  it('tells apart the maps and sets of a paragraph', () => {
+    acquire(load(), paragraphOf(undefined, { laterAddition: new Map([['a', 1]]) }));
+    const next = load();
+    acquire(next, paragraphOf(undefined, { laterAddition: new Map([['a', 2]]) }));
+    expect(measuredWords(next)).toBe(true);
   });
 
   it('separates services and the faces of the page', () => {
@@ -472,6 +500,20 @@ describe('reuse of paragraph measurements by the next document', () => {
     }
     for (const session of sessions) session.release();
     vi.advanceTimersByTime(RETENTION_MS);
+  });
+
+  it('counts once what the parts of one result share', () => {
+    const facts = Array.from({ length: 1000 }, (_, index) => index);
+    const bytesOf = (part: () => number[]): number => {
+      const document = load();
+      const before = reloadParagraphCacheUsage().bytes;
+      const lines = Array.from({ length: 40 }, () => ({ layout: { segments: [], part: part() } }));
+      document.session.record(paragraphAcquisitionInput(paragraphOf([run(String(before))]), source),
+        optionsOf(document), true, undefined, undefined, { measured: { lines } } as never);
+      vi.advanceTimersByTime(SETTLED_MS);
+      return reloadParagraphCacheUsage().bytes - before;
+    };
+    expect(bytesOf(() => facts) * 10).toBeLessThan(bytesOf(() => [...facts]));
   });
 
   it('stays within its size and prefers the document in use', () => {
