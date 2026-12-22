@@ -124,6 +124,20 @@ describe('a line with authored spacing on a line grid', () => {
   });
 });
 
+// Yu Mincho's single line is 1.673 em: 1.3 times its box, by its code pages.
+describe('Latin text in a Far East face on a line grid', () => {
+  it.each([[14, 20, 40], [20, 20, 40], [30, 20, 60], [10.5, 18, 18], [11, 18, 36]])('takes whole cells of its single line at %s pt on a %s pt grid', (size, pitch, advance) => {
+    const wide: ResolvedFontMetric = { ...FACE, farEastCodePage: true, lineHeightRatio: 1.673 };
+    const line = (spacing: LineSpacing | null, section: SectionProps) => (layoutBodyModel([para([run('ab', size)], spacing, size)],
+      section, measureContext(), {}, { compatibilityMode: 15 }, { 'own face': wide }).pages[0]!.layers.body[0] as ParagraphLayout).lines[0]!;
+    const grid = { ...GRID, docGridLinePitch: pitch } as SectionProps;
+    for (const spacing of [null, authored('auto', 1), authored('atLeast', 5)]) {
+      expect(line(spacing, grid).advancePt).toBeCloseTo(advance, 6);
+    }
+    expect(line(null, SECTION).advancePt).toBeCloseTo(size * 1.673, 6);
+  });
+});
+
 // useFELayout counts a Latin line's cells as East Asian text's are. Here the
 // face has no line data: only its measured box (1.2 em) is known.
 describe('a Latin line with authored spacing under useFELayout', () => {

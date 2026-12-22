@@ -286,8 +286,8 @@ export interface LayoutTextSeg extends LayoutSegSource {
   fontRoute?: CanvasFontRoute;
   /** Selected-route line ratio. It may come from parsed font bytes or a bounded
    * Canvas measurement; the latter does not reveal OpenType table identity. */
-  /** Admitted reference profile has no Far East code-page bits; its Latin
-   * single-line design height owns whole line-grid cells (#1674). */
+  /** The face's line data carries its code-page class, so the design single
+   * line of Latin text in it takes whole line-grid cells (#1674). */
   resolvedLatinGridCellAllocation?: boolean;
   /** The admitted resource or reference profile sets an OS/2 Far East
    * code-page bit (Word's 1.3 x usWin single-line class). */

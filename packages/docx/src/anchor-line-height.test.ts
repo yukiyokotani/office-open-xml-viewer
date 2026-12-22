@@ -125,6 +125,17 @@ describe('the anchor of a floating object', () => {
     expect(heightPt([...anchor, text('ab')], {}, grid)).toBeCloseTo(heightPt([text('ab')], {}, grid), 6);
   });
 
+  it('leaves the grid cells of the text after it alone', () => {
+    const grid = { docGridType: 'lines', docGridLinePitch: 18 };
+    const anchor = [host({ fontSize: 24, eastAsian: true }), image('none')];
+    const eastAsian = { fontFamily: 'East Asian Face', fontFamilyEastAsia: 'East Asian Face' };
+    expect(heightPt([...anchor, text('漢', eastAsian)], {}, grid)).toBeCloseTo(18, 6);
+    // A Latin line of a face without line data keeps its own height above one cell.
+    const unresolved = text('ab', { fontSize: 20, fontFamily: 'No Face' });
+    expect(heightPt([...anchor, unresolved], {}, grid)).toBeCloseTo(heightPt([unresolved], {}, grid), 6);
+    expect(heightPt([unresolved], {}, grid)).not.toBeCloseTo(36, 6);
+  });
+
   it('adds nothing to any line of a wrapped paragraph', () => {
     const words = Array.from({ length: 60 }, () => 'word').join(' ');
     const anchor = [host({ fontSize: 24 }), image('none')];

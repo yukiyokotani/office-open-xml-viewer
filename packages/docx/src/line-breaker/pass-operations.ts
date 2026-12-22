@@ -2081,7 +2081,7 @@ function addLineMetrics(
   if ('text' in s && s.floatingAnchor === true) {
     if (breakerState.lineHeight > 0 && !breakerState.lineAnchorMetrics) return;
     breakerState.lineAnchorMetrics = true;
-  } else if (breakerState.lineAnchorMetrics && !('imagePath' in s && s.anchor)) {
+  } else if (breakerState.lineAnchorMetrics) {
     resetLineExtents(operationState);
   }
   if (h > breakerState.lineHeight) breakerState.lineHeight = h;
@@ -2207,7 +2207,7 @@ function sizeTabOnlyLine(operationState: PassOperationState): Partial<PassOperat
   let fragment: readonly LayoutSeg[] | undefined = currentLine;
   for (let index = lines.length; fragment !== undefined;) {
     for (const s of fragment) {
-      if ('imagePath' in s ? s.anchor : 'text' in s && s.floatingAnchor === true) continue;
+      if ('text' in s && s.floatingAnchor === true) continue;
       if (!('isTab' in s) || !s.runCharacter || s.listLabel !== undefined) return undefined;
       tabs.push(s);
     }

@@ -2395,7 +2395,7 @@ function emitResolvedTextSegment(
     fontSource: resolvedSpan?.font.source,
     fontRoute: resolvedSpan?.fontRoute,
     resolvedLineHeightRatio: familyLineMetric?.lineHeightRatio,
-    resolvedLatinGridCellAllocation: resourceFamilyLineMetric?.farEastCodePage === false,
+    resolvedLatinGridCellAllocation: resourceFamilyLineMetric?.farEastCodePage !== undefined,
     ...(resourceFamilyLineMetric?.farEastCodePage === true
       ? { resolvedFarEastLineClass: true as const } : {}),
     ...(environment.verticalFrameLines ? { verticalFrameRun: environment.verticalFrameLines } : {}),
