@@ -302,6 +302,8 @@ export function renderBarChart(
   };
   const overlayPlottedValues = new Map<ChartSeries, number[]>();
   const overlayBaseValues = new Map<ChartSeries, number[]>();
+  // Members of a stacked overlay group that rest on the member below them.
+  const restsOnOverlay = new Set<ChartSeries>();
   for (const series of [...lineSeries, ...areaSeries]) {
     const count = overlayCountFor(series);
     overlayPlottedValues.set(series, Array.from(
@@ -316,6 +318,7 @@ export function renderBarChart(
     const percentGroup = group.grouping === 'percentStacked';
     const multiplier = percentGroup && axisUsesPercentSpace(group) ? 100 : 1;
     const count = overlayCountFor(members[0]);
+    if (stackedGroup) members.slice(1).forEach(series => restsOnOverlay.add(series));
     for (let categoryIndex = 0; categoryIndex < count; categoryIndex++) {
       const denominator = percentGroup
         ? members.reduce((sum, series) => sum + Math.abs(series.values[categoryIndex] ?? 0), 0) || 1
@@ -841,7 +844,7 @@ export function renderBarChart(
   };
   const { color: catLineColor, width: catLineW } = resolveAxisLine(chart.catAxisLineColor, chart.catAxisLineWidthEmu, ptToPx);
   const drawCatLine = !chart.catAxisHidden && !chart.catAxisLineHidden;
-  const primaryLabelsVisible = !chart.catAxisHidden && catLabelsVisible(chart) && !tableOwnsCategoryLabels;
+  const primaryLabelsVisible = !chart.catAxisHidden && catLabelsVisible(chart) && (isH || !tableOwnsCategoryLabels);
   const visibleSecondaryCat = secondaryCat && !secondaryCat.hidden && secondaryCategories.length > 0
     ? secondaryCat : null;
   const resolveSecondaryBands = (plan: ReturnType<typeof planPrimaryScale>, secScale: ReturnType<typeof planSecondaryScale>) => {
@@ -1676,8 +1679,9 @@ export function renderBarChart(
 
   // A classic combo chart may place an `<c:areaChart>` group behind a
   // `<c:barChart>` group. Area series are not bars: they share the category
-  // coordinate system, map through their bound value axis, and fill from the
-  // zero baseline to their authored top edge. Paint them before columns so the
+  // coordinate system, map through their bound value axis, and fill as in an
+  // area chart: from the category axis, or from the area below in a stack
+  // (inferred from the area controls, no control covers a combo). Paint them before columns so the
   // later bar group remains visible, matching Excel's foreground columns for
   // this mixed-family layout.
   for (let si = 0; si < areaSeries.length; si++) {
@@ -1687,9 +1691,11 @@ export function renderBarChart(
     const styleIndex = chartExSeriesFormatIndex(series, chartIndex);
     const color = chartColor(chartIndex, series);
     const fillDecision = classicDataPointFillDecision(chart, series, undefined, styleIndex);
-    const yOf = sec && series.useSecondaryAxis === true
-      ? toYSecondarySeries
-      : toYPrimaryLine;
+    const secondary = sec != null && series.useSecondaryAxis === true;
+    const toAxisY = secondary ? toYSecondarySeries : toYPrimaryLine;
+    const axisY = secondary ? secondaryBarBaseY : primaryCatAxisY;
+    const onLogAxis = ((secondary ? sec.logBase : chart.valAxisLogBase) ?? 0) >= 2;
+    const yOf = (value: number): number => onLogAxis && value <= 0 ? axisY : toAxisY(value);
     const dispBlanks = chart.dispBlanksAs ?? 'zero';
     let run: Array<{ x: number; y: number; baseY: number }> = [];
     const paintRun = (): void => {
@@ -1736,7 +1742,7 @@ export function renderBarChart(
       run.push({
         x: categoryCenterX(ci),
         y: yOf(overlayValue(series, ci)),
-        baseY: yOf(overlayBase(series, ci)),
+        baseY: restsOnOverlay.has(series) ? yOf(overlayBase(series, ci)) : axisY,
       });
     }
     paintRun();
@@ -2335,7 +2341,7 @@ export function renderBarChart(
     );
   }
 
-  if ((!tableOwnsCategoryLabels || isH) && !chart.catAxisHidden && catLabelsVisible(chart)) {
+  if (primaryLabelsVisible) {
     // `<c:catAx><c:txPr>…<a:solidFill>` colors the category tick labels.
     ctx.fillStyle = chart.catAxisFontColor ? `#${chart.catAxisFontColor}` : '#555';
     const drawnCatTickFontPx = chart.catAxisFontSizeHpt != null

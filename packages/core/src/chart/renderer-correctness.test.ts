@@ -26355,12 +26355,16 @@ describe('category-chart axis crossing (§21.2.2.33 / §21.2.2.34, PowerPoint co
       expect(right).toBeLessThan(band.right);
       expect(plot.x).toBeLessThan(RECT.w * 0.05);
       const atAxis = over.catAxisTickLabelPos ? plot.x : right;
-      const ticks = rec.strokedPaths.filter(path => path.strokeStyle === '#AA0000'
-        && path.points.length === 2 && path.points[0].y === path.points[1].y);
-      expect(ticks.length).toBeGreaterThan(0);
-      for (const tick of ticks) {
-        const outer = tick.points.map(point => point.x - atAxis).sort((a, b) => Math.abs(b) - Math.abs(a))[0];
-        expect(Math.sign(outer)).toBe(over.catAxisTickLabelPos ? -1 : 1);
+      const minor = render({ chartType: 'clusteredBarH', catAxisMinorTickMark: 'out', ...over });
+      const minorAxis = over.catAxisTickLabelPos ? minor.plot.x : minor.right;
+      for (const [paths, axisX] of [[rec.strokedPaths, atAxis], [minor.rec.strokedPaths, minorAxis]] as const) {
+        const ticks = paths.filter(path => path.strokeStyle === '#AA0000'
+          && path.points.length === 2 && path.points[0].y === path.points[1].y);
+        expect(ticks.length).toBeGreaterThan(0);
+        for (const tick of ticks) {
+          const outer = tick.points.map(point => point.x - axisX).sort((a, b) => Math.abs(b) - Math.abs(a))[0];
+          expect(Math.sign(outer)).toBe(over.catAxisTickLabelPos ? -1 : 1);
+        }
       }
     }
     const both = render({ chartType: 'clusteredBarH', catAxisCrosses: 'max', valAxisOrientation: 'maxMin' });
@@ -26375,6 +26379,85 @@ describe('category-chart axis crossing (§21.2.2.33 / §21.2.2.34, PowerPoint co
     expect(plot.x).toBeCloseTo(RECT.x + RECT.w * 0.1, 6);
     expect(text('A').x).toBeGreaterThan(right);
     expect(text('A').x).toBeLessThan(RECT.x + RECT.w * 0.9);
+    // The band is as wide as the one the same labels take on the left.
+    const left = render({
+      chartType: 'clusteredBarH',
+      plotAreaManualLayout: { layoutTarget: 'outer', xMode: 'edge', yMode: 'edge', x: 0.1, y: 0.1, w: 0.8, h: 0.8 },
+    } as Partial<ChartModel>);
+    expect(RECT.w * 0.9 - right).toBeCloseTo(left.plot.x - RECT.w * 0.1, 6);
+  });
+
+  it('keeps labels, axis and ticks of horizontal bars together above a data table', () => {
+    const { right, text, cat } = render({
+      chartType: 'clusteredBarH', catAxisCrosses: 'max',
+      dataTable: { showHorizontalBorder: false, showVerticalBorder: false, showOutline: false, showKeys: false },
+    });
+    expect(cat()[0].x).toBeCloseTo(right, 6);
+    expect(text('A').x).toBeGreaterThan(right);
+  });
+
+  it.each([false, true])('fills areas behind columns to the category axis (stacked %s)', stacked => {
+    const { rec, plot, bottom, cat, bars } = render({
+      catAxisCrossesAt: 30,
+      series: [
+        series({ values: [20, 30, 50, 40, 30], color: '123456' }),
+        series({ values: [20, 30, 50, 40, 30], color: '654321', seriesType: 'area' }),
+        series({ values: [10, 10, 10, 10, 10], color: '654322', seriesType: 'area' }),
+      ],
+      plotGroups: [
+        plotGroup('bar', 0, 1, { grouping: 'clustered', valueAxis: 'primary' }),
+        plotGroup('area', 1, 2, { grouping: stacked ? 'stacked' : 'standard', valueAxis: 'primary' }),
+      ],
+    } as Partial<ChartModel>);
+    const level = (value: number) => bottom - value / 60 * plot.h;
+    const [first, second] = rec.filledPaths.filter(path => path.points.length >= 10)
+      .map(path => path.points.slice(-5).map(point => point.y));
+    expect(cat()[0].y).toBeCloseTo(level(30), 6);
+    expect(bars[2].y + bars[2].h).toBeCloseTo(level(30), 6);
+    first.forEach(y => expect(y).toBeCloseTo(level(30), 6));
+    second.forEach((y, index) => expect(y).toBeCloseTo(level(stacked ? [30, 40, 50, 30, 20][index] : 30), 6));
+  });
+
+  it.each([['stackedArea', false], ['clusteredBar', false], ['clusteredBar', true]] as const)(
+    '%s: areas keep a blank or zero on the logarithmic axis (stacked %s)', (chartType, stacked) => {
+      const { rec, plot, bottom } = render({
+        chartType, valAxisLogBase: 10, valMin: 1, valMax: 1000, valAxisMajorUnit: null,
+        series: [
+          ...(chartType === 'clusteredBar' ? [series({ values: [20, 30, 50, 40, 30], color: '123456' })] : []),
+          series({ values: [20, null, 50, 0, 3], color: '654321', seriesType: 'area' }),
+          series({ values: [0, null, 5, 0, 3], color: '654322', seriesType: 'area' }),
+        ],
+        ...(chartType === 'clusteredBar' ? { plotGroups: [
+          plotGroup('bar', 0, 1, { grouping: 'clustered', valueAxis: 'primary' }),
+          plotGroup('area', 1, 2, { grouping: stacked ? 'stacked' : 'standard', valueAxis: 'primary' }),
+        ] } : {}),
+      } as Partial<ChartModel>);
+      const fills = rec.filledPaths.filter(path => path.points.length >= 10);
+      expect(fills).toHaveLength(2);
+      for (const point of fills.flatMap(path => path.points)) {
+        expect(point.y).toBeGreaterThanOrEqual(plot.y - 1e-6);
+        expect(point.y).toBeLessThanOrEqual(bottom + 1e-6);
+      }
+    });
+
+  it('maps a stacked area on the secondary axis through that axis', () => {
+    const { rec, plot, bottom } = render({
+      chartType: 'stackedArea',
+      series: [
+        series({ values: [20, 30, 50, 40, 30], color: '654321' }),
+        series({ values: [5, 5, 5, 5, 5], color: '123456', useSecondaryAxis: true }),
+      ],
+      plotGroups: [
+        plotGroup('area', 0, 1, { grouping: 'stacked', valueAxis: 'primary' }),
+        plotGroup('area', 1, 1, { grouping: 'stacked', valueAxis: 'secondary' }),
+      ],
+      secondaryValAxis: {
+        min: 0, max: 10, title: null, hidden: false, formatCode: null, majorTickMark: 'none', lineHidden: false,
+      },
+    } as Partial<ChartModel>);
+    const fill = rec.filledPaths.filter(path => path.points.length >= 10)[1].points.map(point => point.y);
+    expect(Math.min(...fill)).toBeCloseTo(plot.y + plot.h / 2, 6);
+    expect(Math.max(...fill)).toBeCloseTo(bottom, 6);
   });
 
   it.each(['clusteredBar', 'area'])('%s: a blank or zero on a secondary logarithmic axis stays at its base', chartType => {

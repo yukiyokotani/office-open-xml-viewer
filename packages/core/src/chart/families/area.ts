@@ -656,10 +656,9 @@ export function renderAreaChart(
     const baseY = categoryAxisYFor(s);
     const firstOfStack = areaGroupMembers.some(group => group.areaIndices[0] === areaIndex);
     const onLogAxis = ((isSecondarySeries(s) ? sec?.logBase : chart.valAxisLogBase) ?? 0) >= 2;
-    // Unstacked secondary series ride their own vertical scale; the stacked
-    // branch is never reached with a secondary axis (`sec` is null when
-    // stacked), so its `toY` mapping stays the primary one.
-    const yOf = yMapFor(s);
+    // Secondary series, stacked or not, ride their own vertical scale.
+    const toAxisY = yMapFor(s);
+    const yOf = (value: number): number => onLogAxis && value <= 0 ? baseY : toAxisY(value);
 
     // Smooth (`<c:ser><c:smooth>`, §21.2.2.194) curves the top edge through the
     // points; the baseline connection stays straight. Non-smooth keeps the exact
@@ -677,18 +676,17 @@ export function renderAreaChart(
       if (stackedByArea[areaIndex]) {
         const topPts = [];
         for (let ci = 0; ci < n; ci++) {
-          topPts.push({ x: toX(ci), y: toY(areaTopValues[areaIndex][ci]) });
+          topPts.push({ x: toX(ci), y: yOf(areaTopValues[areaIndex][ci]) });
         }
         target.moveTo(topPts[0].x, topPts[0].y);
         appendCurve(target, topPts, smooth);
         for (let ci = n - 1; ci >= 0; ci--) {
-          target.lineTo(toX(ci), firstOfStack ? baseY : toY(areaBaseValues[areaIndex][ci]));
+          target.lineTo(toX(ci), firstOfStack ? baseY : yOf(areaBaseValues[areaIndex][ci]));
         }
       } else {
         const topPts = [];
         for (let ci = 0; ci < n; ci++) {
-          const value = s.values[ci] ?? 0;
-          topPts.push({ x: toX(ci), y: onLogAxis && value <= 0 ? baseY : yOf(value) });
+          topPts.push({ x: toX(ci), y: yOf(s.values[ci] ?? 0) });
         }
         target.moveTo(toX(0), baseY);
         target.lineTo(topPts[0].x, topPts[0].y);

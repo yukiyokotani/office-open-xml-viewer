@@ -233,7 +233,9 @@ export function categoryAxisCrossingValue(
  *  - `low` / `high` labels sit at the low / high VALUE end of the crossed axis,
  *    so reversing that axis exchanges their edges (PowerPoint control exports
  *    for scatter; inferred for the category labels of the other families).
- *    nextTo labels follow the axis. */
+ *    nextTo labels are far with the axis. An axis inside the plot is not far;
+ *    the caller places its labels, and horizontal bars leave the category
+ *    labels at the left edge then. */
 export function farAxisSides(
   crossed: { min: number; max: number },
   fraction: (value: number) => number,
