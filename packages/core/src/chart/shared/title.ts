@@ -1,13 +1,12 @@
 // Classic chart title helpers.
 import type { ChartModel, ChartTextRun } from '../../types/chart';
 import { cartesianTitleBand, chartTextFontSizePx, chartTitleFontPx, resolveManualLayoutRect, titleExtraLinesPx } from '../layout.js';
-import { fillAuthoredText, fillAuthoredTextDownward, measureAuthoredTextWidth } from '../chart-text-lines.js';
+import { fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import type { ChartTitleBand } from '../layout.js';
 import { rawLinkedChartStyleRole } from '../effective-style.js';
 import { paintChartLabelBox, titleFrameRect } from '../label-box.js';
-import { chartFallbackFontStack, chartFaceWithFallback, chartFontCss, resolveThemeFontRef } from './fonts.js';
+import { chartFallbackFontStack, chartFaceWithFallback, chartFontCss, resolveThemeFontRef, textLineBox } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
-import { SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM } from '../../text/synthetic-em-box.js';
 
 
 export interface ResolvedTitlePiece {
@@ -111,29 +110,6 @@ function resolveChartTitleLines(
 }
 
 
-/** Line box of the current `ctx.font`, which is `fontPx` high. Measured at
- *  1000 px, because Chromium rounds a font box to whole pixels: up to 5 % of a
- *  10 pt line, which would leave out legend entries at some scales only. */
-function fontBoxPx(ctx: CanvasRenderingContext2D, fontPx: number): { ascent: number; descent: number } {
-  // Not by writing the old value back: skia-canvas reads `font` without italic.
-  ctx.save();
-  ctx.font = ctx.font.replace(/[\d.]+px/, '1000px');
-  const box = ctx.measureText('0');
-  ctx.restore();
-  const known = box.fontBoundingBoxAscent + box.fontBoundingBoxDescent > 0;
-  return {
-    ascent: fontPx * (known ? box.fontBoundingBoxAscent / 1000 : SYNTHETIC_ASCENT_EM),
-    descent: fontPx * (known ? box.fontBoundingBoxDescent / 1000 : SYNTHETIC_DESCENT_EM),
-  };
-}
-
-/** Height of that box. */
-export function fontLineBoxPx(ctx: CanvasRenderingContext2D, fontPx: number): number {
-  const { ascent, descent } = fontBoxPx(ctx, fontPx);
-  return ascent + descent;
-}
-
-
 /** Automatic title of a classic 2-D chart, in pt. ECMA-376 leaves it to the
  *  application. Measured in PDFs of Word, PowerPoint and Excel for Windows, which
  *  agree within 0.3 pt: 8 to 44 pt text in five fonts, charts 180 to 720 pt wide
@@ -159,10 +135,9 @@ export function officeTitleBand(
   if (!chart.title && !chart.titlePresent) return { fontPx: 0, topPad: 0, bottomPad: 0, bandH: 0 };
   const fontPx = chartTitleFontPx(chart, h, ptToPx);
   ctx.save();
-  // A plain title is painted unwrapped, see drawChartTitle.
-  const lines = resolveChartTitleLines(
-    ctx, chart, chart.titleRichRuns?.length ? Math.max(1, w * OFFICE_TITLE_WIDTH_FRAC) : Infinity, fontPx,
-  );
+  // Bold is the default of a plain title, see drawChartTitle.
+  if (!chart.titleRichRuns?.length) chart = { ...chart, titleFontBold: chart.titleFontBold ?? true };
+  const lines = resolveChartTitleLines(ctx, chart, Math.max(1, w * OFFICE_TITLE_WIDTH_FRAC), fontPx);
   const empty = chartTitleRunFont(chart, { text: '' }, fontPx);
   let textH = 0;
   for (const line of lines) {
@@ -171,10 +146,9 @@ export function officeTitleBand(
     line.ascent = 0;
     let descent = 0;
     for (const [font, size] of runs) {
-      ctx.font = font;
-      const box = fontBoxPx(ctx, size);
-      line.ascent = Math.max(line.ascent, box.ascent);
-      descent = Math.max(descent, box.descent);
+      const box = textLineBox(ctx, font);
+      line.ascent = Math.max(line.ascent, box.ascent * size);
+      descent = Math.max(descent, (box.height - box.ascent) * size);
     }
     line.height = line.ascent + descent;
     textH += line.height;
@@ -226,7 +200,8 @@ function drawChartTitle(
   // Preserve the established single-fillText path for callers/models without
   // formatted DrawingML runs. Besides avoiding unnecessary tokenization, this
   // keeps the public Canvas contract (center-aligned title anchor) unchanged.
-  if (!chart.titleRichRuns?.length) {
+  const plain = !chart.titleRichRuns?.length;
+  if (plain && !officeLines) {
     const titleFace = resolveThemeFontRef(chart, chart.titleFontFace);
     const face = titleFace
       ? chartFaceWithFallback(titleFace, chart)
@@ -240,15 +215,6 @@ function drawChartTitle(
     ctx.fillStyle = chart.titleFontColor ? `#${chart.titleFontColor}` : '#333';
     ctx.textAlign = 'center';
     const measuredWidth = Math.min(w, measureAuthoredTextWidth(ctx, chart.title));
-    if (officeLines) {
-      ctx.textBaseline = 'alphabetic';
-      const { height, ascent = 0 } = officeLines[0];
-      paintChartLabelBox(ctx, titleBox, titleFrameRect({
-        x: x + (w - measuredWidth) / 2, y, w: measuredWidth, h: height * officeLines.length,
-      }, 0, titlePtToPx), titlePtToPx);
-      fillAuthoredTextDownward(ctx, chart.title, x + w / 2, y + ascent, height);
-      return;
-    }
     ctx.textBaseline = 'top';
     // Authored breaks stack lines one font size apart (the rich-title line
     // pitch) below the first; the band reserved them (`withPlainTitleBreaks`).
@@ -271,10 +237,17 @@ function drawChartTitle(
     w: boxWidth,
     h: boxHeight,
   }, officeLines ? 0 : Math.max(...lines.map(line => line.height), fontSize), titlePtToPx), titlePtToPx);
-  ctx.textAlign = 'left';
+  ctx.textAlign = plain ? 'center' : 'left';
   ctx.textBaseline = officeLines ? 'alphabetic' : 'top';
   let lineY = y;
   for (const line of lines) {
+    if (plain && line.pieces.length > 0) {
+      ctx.font = line.pieces[0].font;
+      ctx.fillStyle = line.pieces[0].color;
+      ctx.fillText(line.pieces.map(piece => piece.text).join('').trimEnd(), x + w / 2, lineY + (line.ascent ?? 0));
+      lineY += line.height;
+      continue;
+    }
     let pieceX = x + (w - line.width) / 2;
     for (const piece of line.pieces) {
       ctx.font = piece.font;

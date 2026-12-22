@@ -438,6 +438,9 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** Queue item taken by the iterator and not yet committed or re-queued. */
     inHand: undefined as LayoutSeg | undefined,
     lineHeight: 0,
+    /** The line's extents are those of floating objects' anchors only
+     * (WORD_ANCHOR_LINE_HEIGHT). */
+    lineAnchorMetrics: false,
     lineAscent: 0,
     lineDescent: 0,
     /** Largest descent of the line's items before the zero floor (a vertical

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { evaluateFormula, formulaEvaluationToBool } from './formula.js';
+import { formulaEvaluationToBool } from './formula.js';
+import { evaluateFormula } from './formula-fixture.js';
 import type { Cell } from './types.js';
 
 /** The conditional-formatting match: evaluate, then convert the evaluation. */
@@ -109,7 +110,7 @@ describe('CF1547 existing scalar error and count results', () => {
     expect(ev('ISERR(EXP(1000))')).toBe(true);
     expect(ev('ISNA(EXP(1000))')).toBe(false);
     expect(evaluateFormula('POWER(0,0)', ctx())).toEqual({ kind: 'error' });
-    expect(ev('COUNTIF(POWER(0,0),"#DIV/0!")=1')).toBe(true);
+    expect(ev('COUNTIF(POWER(0,0),"#NUM!")=1')).toBe(true);
     expect(ev('COUNTIF(POWER(0,-1),"#DIV/0!")=1')).toBe(true);
     expect(ev('COUNTIF(EXP(1000),"#NUM!")=1')).toBe(true);
     expect(evaluateFormula('POWER(0,2)', ctx())).toEqual({ kind: 'value', value: 0 });
@@ -340,8 +341,9 @@ describe('evalFormulaToBool — conditional aggregates', () => {
   it('rejects a resized target whose top-left is outside the worksheet grid', () => {
     const c = { ...ctx({ cells: [numCell(1, 1, 1), numCell(2, 1, 1), numCell(1, 2, 10)] }), anchorRow: 2 };
     expect(evaluateFormula('SUMIF($A$1:$A$2,1,$B1)', c)).toEqual({ kind: 'unsupported' });
+    // One column to the left of A is XFD, where the resized target fits.
     const left = { ...c, anchorRow: 1, anchorCol: 2 };
-    expect(evaluateFormula('SUMIF($A$1:$A$2,1,A$1)', left)).toEqual({ kind: 'unsupported' });
+    expect(evaluateFormula('SUMIF($A$1:$A$2,1,A$1)', left)).toEqual({ kind: 'value', value: 0 });
   });
 
   it('SUMIF resizes sum_range from its top-left cell to the criteria range dimensions', () => {
@@ -416,9 +418,10 @@ describe('evalFormulaToBool — WEEKDAY', () => {
     expect(ev('WEEKDAY(45292,3)=0')).toBe(true);
   });
 
-  it('reads the correct weekday for serial 1 after leap-bug compensation', () => {
-    // 1900-01-01 is a Monday → default return-type 1 gives 2.
-    expect(ev('WEEKDAY(1)=2')).toBe(true);
+  it('counts weekdays by serial number before March 1900, as Excel does', () => {
+    // 1900-01-01 was a Monday; Excel shows Sunday (Microsoft KB 214326).
+    expect(ev('WEEKDAY(1)=1')).toBe(true);
+    expect(ev('WEEKDAY(0)=7')).toBe(true);
   });
 });
 
@@ -496,9 +499,11 @@ describe('CF formula error values and lazy evaluation', () => {
     expect(ev('MOD(ROW()-ROW($A$2),2)=1', c)).toBe(true);
   });
 
-  it('rejects ranges larger than the evaluation cap instead of truncating them', () => {
-    const c = ctx({ cells: [numCell(4500, 1, 1)] });
-    expect(evaluateFormula('COUNTIF($A$1:$A$5000,1)', c)).toEqual({ kind: 'unsupported' });
+  it('reads the cells of a large range, and rejects one an operator would have to write out', () => {
+    const c = ctx({ cells: [numCell(300_000, 1, 1)] });
+    expect(evaluateFormula('COUNTIF(A1:A300000,1)', c)).toEqual({ kind: 'value', value: 1 });
+    expect(evaluateFormula('SUMPRODUCT(($A$1:$B$300000>0)*1)', c)).toEqual({ kind: 'unsupported' });
+    expect(evaluateFormula('COUNTIF(A1:B300000,1)', c)).toEqual({ kind: 'value', value: 1 });
   });
 });
 

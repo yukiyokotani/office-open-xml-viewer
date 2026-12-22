@@ -447,21 +447,29 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
   return before + operationState.strAdvance(segment, characters.slice(0, -1).join(''));
 }
 
-/** Vertical allocation belongs to the physical line; only a failed gap
- * continuation opens a new line. Horizontal queue/fit state resets per gap. */
-function resetPhysicalLineMetrics({ breakerState }: PassOperationState): void {
+/** The extents a floating object's anchor can give a line. */
+function resetLineExtents({ breakerState }: PassOperationState): void {
+  breakerState.lineAnchorMetrics = false;
   breakerState.lineHeight = 0;
   breakerState.lineAscent = 0;
   breakerState.lineDescent = 0;
   breakerState.lineSignedDescent = Number.NEGATIVE_INFINITY;
   breakerState.lineSignedAscent = Number.NEGATIVE_INFINITY;
   breakerState.lineIntendedSingle = 0;
+  breakerState.lineGridCountSingle = 0;
+  breakerState.lineLatinGridCountSingle = 0;
+  breakerState.lineEastAsian = false;
+}
+
+/** Vertical allocation belongs to the physical line; only a failed gap
+ * continuation opens a new line. Horizontal queue/fit state resets per gap. */
+function resetPhysicalLineMetrics(operationState: PassOperationState): void {
+  const { breakerState } = operationState;
+  resetLineExtents(operationState);
   breakerState.lineHasInlinePicture = false;
   breakerState.linePictureMarkSingle = 0;
   breakerState.lineObjectBaselineMinimum = 0;
   breakerState.lineObjectAdvanceMinimum = 0;
-  breakerState.lineGridCountSingle = 0;
-  breakerState.lineLatinGridCountSingle = 0;
   breakerState.lineVisibleAscent = 0;
   breakerState.lineVisibleDescent = 0;
   breakerState.lineVisibleIntendedSingle = 0;
@@ -470,7 +478,6 @@ function resetPhysicalLineMetrics({ breakerState }: PassOperationState): void {
   breakerState.lineMarkerHeight = 0;
   breakerState.lineMarkerAscent = 0;
   breakerState.lineHasRuby = false;
-  breakerState.lineEastAsian = false;
   breakerState.positionReferencePt = undefined;
   breakerState.firstPositioned = undefined;
   breakerState.uniformPositionEligible = true;
@@ -1602,16 +1609,31 @@ export function performFlush(
   // Admission-only C0 lines have no retained gap-plan consumer. Accepted
   // contraction still rebuilds from the actual closing members (including
   // forced followers/retraction) before the existing overflow clamp.
-  const justifiedGapPlan = justifiedCompressionApplies(operationState)
-    && (!operationState.justifiedCompressionAdmissionOnly || breakerState.justifiedCompressionPx > 0)
+  const contracts = justifiedCompressionApplies(operationState);
+  let compressionPx = breakerState.justifiedCompressionPx;
+  let justifiedGapPlan = contracts && (!operationState.justifiedCompressionAdmissionOnly || compressionPx > 0)
     ? lineGapModel(breakerState.currentLine.map(s => gapSegment(operationState, s)))
     : undefined;
+  const lineEnd = operationState.isJustified ? overflowingLineEnd(operationState, /[ \u3000]+$/u) : undefined;
+  let hangingMarkPx = lineEnd && fitsLineWidth(lineEnd.overflowPx, lineEnd.hangingMarkPx) ? lineEnd.hangingMarkPx : 0;
+  if (hangingMarkPx > 0 && operationState.justifiedCompression === true && !operationState.baseRtl) {
+    // WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND: in mode 15 the mark stays
+    // inside where the line's spaces can take the whole overflow.
+    const model = justifiedGapPlan ?? lineGapModel(breakerState.currentLine.map(s => gapSegment(operationState, s)));
+    const overflowPx = model.visibleWidthPx - operationState.availW();
+    if (!wordJustifiedCompressionExceedsCap(overflowPx, model.S)) {
+      hangingMarkPx = 0;
+      if (contracts) {
+        justifiedGapPlan = model;
+        compressionPx = overflowPx;
+      }
+    }
+  }
   // A line of list-label segments only leaves the first-line indent to the
   // next line: label lines keep it through the body's first line.
   const listLabelOnly = breakerState.currentLine.length > 0
     && breakerState.currentLine.every(isListLabelItem);
   const unsafe = kinsokuTablesUnsafe(operationState);
-  const lineEnd = operationState.isJustified ? overflowingLineEnd(operationState, /[ \u3000]+$/u) : undefined;
   const cutWord = kinsokuTablesCutWord(operationState) || kinsokuTablesForbiddenEnd(operationState);
   if ((unsafe || cutWord) && operationState.kinsokuTablesStop === true) throw new KinsokuTablesUnsafeStop();
   if (cutWord) breakerState.lines.at(-1)!.kinsokuTablesUnsafe = true;
@@ -1639,7 +1661,7 @@ export function performFlush(
           // line afterwards (a kinsoku leader or glued follower) overflows
           // beyond it instead of shrinking gaps past the accepted amount.
           justifiedCompressionPx: Math.min(
-            breakerState.justifiedCompressionPx,
+            compressionPx,
             Math.max(0, justifiedGapPlan.visibleWidthPx - operationState.availW()),
           ),
           gapPlan: {
@@ -1649,8 +1671,7 @@ export function performFlush(
             expansionGaps: withoutLatinIdeographicSpaceGaps(breakerState.currentLine),
           },
         } : {}),
-    ...(lineEnd && lineEnd.hangingMarkPx > 0 && fitsLineWidth(lineEnd.overflowPx, lineEnd.hangingMarkPx)
-      ? { hangingMarkPx: lineEnd.hangingMarkPx } : {}),
+    ...(hangingMarkPx > 0 ? { hangingMarkPx } : {}),
     segments: breakerState.currentLine,
     height: h,
     ascent: asc,
@@ -2099,6 +2120,14 @@ function addLineMetrics(
   desc: number,
 ): void {
   const { breakerState, effectiveFontPx, ctx, scale, fontFamilyClasses } = operationState;
+  // WORD_ANCHOR_LINE_HEIGHT: a floating object's anchor adds nothing beside
+  // other content, before or after it.
+  if ('text' in s && s.floatingAnchor === true) {
+    if (breakerState.lineHeight > 0 && !breakerState.lineAnchorMetrics) return;
+    breakerState.lineAnchorMetrics = true;
+  } else if (breakerState.lineAnchorMetrics) {
+    resetLineExtents(operationState);
+  }
   if (h > breakerState.lineHeight) breakerState.lineHeight = h;
   if ('imagePath' in s && s.inlinePicture === true) {
     breakerState.lineHasInlinePicture = true;
@@ -2222,6 +2251,7 @@ function sizeTabOnlyLine(operationState: PassOperationState): Partial<PassOperat
   let fragment: readonly LayoutSeg[] | undefined = currentLine;
   for (let index = lines.length; fragment !== undefined;) {
     for (const s of fragment) {
+      if ('text' in s && s.floatingAnchor === true) continue;
       if (!('isTab' in s) || !s.runCharacter || s.listLabel !== undefined) return undefined;
       tabs.push(s);
     }
