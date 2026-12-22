@@ -676,6 +676,7 @@ function acquisitionLocation(state: BodyPaginationState): BodyAcquisitionLocatio
       ),
     }),
     ...(state.flow.cursorBlockPt === state.flow.pageContentStartBlockPt ? { opensPageColumn: true } : {}),
+    pageExtentPt: state.flow.pageContentEndBlockPt - state.flow.pageContentStartBlockPt,
   });
 }
 

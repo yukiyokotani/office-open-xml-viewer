@@ -8410,8 +8410,10 @@ function measureInPictureStrips(
 ): MeasuredParagraph {
   const { paragraphXPt, availableWidthPt } = placement;
   const wrap = placement.wrap!;
-  const startsParagraph = placement.keepsLinesInStrip === 'all';
-  let measured = measure(placement);
+  const startsParagraph = placement.keepsLinesInStrip !== 'afterFirst';
+  const pageExtentPt = (startsParagraph ? placement.keepsLinesInStrip?.pageExtentPt : undefined) ?? Number.POSITIVE_INFINITY;
+  const whole = measure(placement);
+  let measured = whole;
   let first = 0;
   let fromPt = Number.NEGATIVE_INFINITY;
   const spaceBeforePt = startsParagraph && !placement.suppressSpaceBefore ? measured.requestedSpaceBeforePt : 0;
@@ -8441,7 +8443,10 @@ function measureInPictureStrips(
       input.topYPt >= fromPt && input.topYPt < restartPt ? { ...input, topYPt: restartPt } : input) } });
     index = first;
   }
-  return measured;
+  // Higher than a page with the strips above it, the paragraph cannot stand in
+  // one: it moves to the next page, or breaks here, as without the rule.
+  const last = measured.lines.at(-1);
+  return last !== undefined && last.topYPt + last.advancePt - placement.startYPt > pageExtentPt ? whole : measured;
 }
 
 function canonicalOwnedExclusions(
@@ -8652,7 +8657,9 @@ function paragraphAcquisitionKey(
           plainPlacement.noWrap ?? false,
           wrapIdentity,
           ...(clears ? [clearStopYPt ?? null] : []),
-          ...(plainPlacement.keepsLinesInStrip ? [plainPlacement.keepsLinesInStrip] : []),
+          ...(plainPlacement.keepsLinesInStrip === undefined ? []
+            : plainPlacement.keepsLinesInStrip === 'afterFirst' ? ['afterFirst']
+              : ['all', plainPlacement.keepsLinesInStrip.pageExtentPt ?? null]),
         ],
     [
       context.lineGrid.active,

@@ -201,6 +201,31 @@ describe('word-keep-lines-picture-strips', () => {
   /** The tops of a paragraph's lines, the first of its page. */
   const firstTops = (value: string, pictures: Run[]) => lines(value, pictures, 14, kept).map(([, , y]) => y);
 
+  it('moves a paragraph that is too high for a page below its picture as without the rule', () => {
+    // A page holds 36 lines, the picture stands below two of the paragraph's.
+    const own = (heightPt: number) => picture(0, 200, {
+      heightPt, anchorYPt: 25, anchorYFromPara: true, anchorYRelativeFrom: 'paragraph', wrapMode: 'topAndBottom',
+    });
+    const pages = (count: number, before: number, heightPt = 55) => {
+      const body = [...Array.from({ length: before }, () => para([text('x')])),
+        para([own(heightPt), text(Array(count).fill(line).join(' '))], kept)];
+      return layoutBodyModel(body, SECTION, canvas(), {}, { compatibilityMode: 14 }).pages.map((page) =>
+        page.layers.body.flatMap((node) => node.kind === 'paragraph' ? node.lines : []).map((item) => Math.round(item.bounds.yPt)));
+    };
+    // 29 lines below the picture end 370pt from the start, one more than a page.
+    const high = pages(29, 5);
+    expect(high.map((page) => page.length)).toEqual([5, 29]);
+    expect(high[1]!.slice(0, 4)).toEqual([20, 30, 100, 110]);
+    expect(pages(28, 0)[0]).toHaveLength(28);
+    // 14 lines and a picture of 200pt fit a page only with two lines above it.
+    const tall = pages(14, 3, 200);
+    expect(tall.map((page) => page.length)).toEqual([3, 14]);
+    expect(tall[1]!.slice(0, 4)).toEqual([20, 30, 245, 255]);
+    // Four lines below the picture fit a page, but not this one.
+    expect(pages(4, 25).map((page) => page.length)).toEqual([25, 4]);
+    expect(pages(4, 23)[0]!.slice(23)).toEqual([330, 340, 350, 360]);
+  });
+
   it('ends below a second picture that follows one that moved a line down', () => {
     // The line after the first strip moves from 30 to 60, and 60 to 75 is too
     // low for the rest.

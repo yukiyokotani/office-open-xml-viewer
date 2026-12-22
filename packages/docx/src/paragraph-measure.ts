@@ -111,8 +111,9 @@ export interface ParagraphPlacement {
   readonly clearStopYPt?: number;
   readonly suppressSpaceBefore: boolean;
   /** A body paragraph with w:keepLines: which of its lines WORD_KEEP_LINES_PICTURE_STRIPS
-   * keeps in one strip; `afterFirst` for the first paragraph of a page or column. */
-  readonly keepsLinesInStrip?: 'all' | 'afterFirst';
+   * keeps in one strip: `afterFirst` for the first paragraph of a page or column,
+   * else all of them, on a page of the given height. */
+  readonly keepsLinesInStrip?: 'afterFirst' | Readonly<{ pageExtentPt?: number }>;
   readonly wrap?: WrapOracle;
   /** DrawingML wrap=none: keep the real alignment band, allow inline overflow. */
   readonly noWrap?: boolean;
