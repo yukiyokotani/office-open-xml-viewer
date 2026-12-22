@@ -11536,7 +11536,7 @@ describe('ChartEx flat layouts dispatch to semantic renderers', () => {
       const classic = paintRect(baseModel({ ...common, chartType: 'clusteredBar' }));
       const chartEx = paintRect(baseModel({ ...common, chartType: 'clusteredColumn' }));
       // Only the classic plot has the measured margins.
-      expect((chartEx as number) / (classic as number)).toBeCloseTo(1, 0);
+      expect(Math.abs((chartEx as number) / (classic as number) - 1)).toBeLessThan(0.1);
     });
 
     it('preflights a point picture over series noFill and excludes a point noFill', () => {
