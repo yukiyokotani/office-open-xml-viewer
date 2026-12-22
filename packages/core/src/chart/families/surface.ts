@@ -13,6 +13,7 @@ import {
   catAxisLabelBandH,
   chartLegendBands,
   chartTextFontSizePx,
+  plotBottomPadPx,
 } from '../layout.js';
 import { automaticSurfaceMajorUnit, MAX_AXIS_TICKS } from '../axis-scale.js';
 import { axisLineWidthPx, resolveGridline, isCrossBetween } from '../axis-style.js';
@@ -612,10 +613,11 @@ export function renderSurfaceChart(
   const catFontPx = axisLabelPx(chart.catAxisFontSizeHpt, h, ptToPx);
   const seriesAxis = chart.threeD?.seriesAxis;
   const seriesFontPx = chartTextFontSizePx(seriesAxis?.fontSizeHpt, ptToPx) ?? catFontPx;
+  const padT = titleBand.bandH + legTopH + seriesFontPx / 2;
   const pad = {
-    t: titleBand.bandH + legTopH + seriesFontPx / 2,
+    t: padT,
     r: legRightW + seriesFontPx * 3.2 + 12,
-    b: catAxisLabelBandH(catFontPx, chart.catAxisLabelOffsetPercent) + legBottomH,
+    b: plotBottomPadPx(h, padT, catAxisLabelBandH(catFontPx, chart.catAxisLabelOffsetPercent), legBottomH, ptToPx),
     l: legLeftW + catFontPx * 1.5,
   };
   const frame = computeChartFrame(chart, x, y, w, h, ptToPx, {
@@ -625,13 +627,19 @@ export function renderSurfaceChart(
     honorPlotAreaManualLayout: true,
   });
   const { px0, py0, pw, ph } = frame.plotRect;
-  if (!(pw > 0) || !(ph > 0)) return;
   drawChartTitleForLayout(
     ctx, chart,
     chart.titleManualLayout || !chart.titleRichRuns?.length ? x : px0, y,
     chart.titleManualLayout || !chart.titleRichRuns?.length ? w : pw, h,
     y + titleBand.topPad, titleBand.fontPx,
   );
+  const drawLegend = (): void => drawLegendForLayout(
+    ctx, legendChart, legend, x, y, w, h, px0, py0, pw, ph, titleBand.bandH + 2, ptToPx, legendFillPaints,
+  );
+  if (!(pw > 0) || !(ph > 0)) {
+    drawLegend();
+    return;
+  }
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
 
   let projection = planChartThreeDProjection(surfaceView, { x: px0, y: py0, w: pw, h: ph }, {
@@ -1505,20 +1513,5 @@ export function renderSurfaceChart(
       }
     }
   }
-  drawLegendForLayout(
-    ctx,
-    legendChart,
-    legend,
-    x,
-    y,
-    w,
-    h,
-    px0,
-    py0,
-    pw,
-    ph,
-    titleBand.bandH + 2,
-    ptToPx,
-    legendFillPaints,
-  );
+  drawLegend();
 }

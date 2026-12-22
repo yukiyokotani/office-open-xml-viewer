@@ -89,6 +89,16 @@ describe('title of a classic 2-D chart', () => {
     expect(band(78).bandH - band(79).bandH).toBeCloseTo(14 * 1.1, 9);
   });
 
+  it('also breaks a title without rich text', () => {
+    const title = 'aaaa bbbb cccc';
+    const lines = title.split(' ');
+    const { texts, plotTop } = draw({ title }, 70);
+    const drawn = lines.map(text => texts.find(call => call.text === text)!);
+    expect(drawn.map(call => call.x)).toEqual([35, 35, 35]);
+    expect(drawn[2].y - drawn[1].y).toBeCloseTo(14 * 1.1, 9);
+    expect(plotTop - draw({ title: 'aaaa' }, 70).plotTop).toBeCloseTo(2 * 14 * 1.1, 9);
+  });
+
   it('gives a line of several fonts the largest ascent and descent', () => {
     const { texts } = draw(runs({ text: 'big', fontSizeHpt: 2000 }, { text: 'Low', fontFace: 'Tall' }, { text: '\nnext' }));
     const [big, low, next] = ['big', 'Low', 'next'].map(text => texts.find(call => call.text === text)!);
