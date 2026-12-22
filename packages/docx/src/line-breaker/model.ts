@@ -293,9 +293,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   resolvedDesignAscentRatio?: number;
   resolvedDesignDescentRatio?: number;
   resolvedEastAsianLineHeightRatio?: number;
-  /** Selected-face OS/2 xAvgCharWidth / unitsPerEm. The bounded inter-word
-   * minimum uses half this scalar; it is never a natural advance. */
-  latinSpaceAverageWidthRatio?: number;
+  /** Least advance of this segment's U+0020 on a homogeneous Latin line, per
+   * unit of font size (wordLatinSpaceFloorRatio); never a natural advance. */
+  latinSpaceFloorRatio?: number;
   /** Set only when the document requests the registered compression mode. */
   latinSpaceCompressionEligible?: true;
   /** Retained paint advance is shorter than the natural space by this amount. */

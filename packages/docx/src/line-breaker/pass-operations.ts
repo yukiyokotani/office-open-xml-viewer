@@ -226,7 +226,7 @@ export function performSameLatinSpaceFace(
     !reference.verticalRun &&
     !candidate.tateChuYoko &&
     !reference.tateChuYoko &&
-    candidate.latinSpaceAverageWidthRatio === reference.latinSpaceAverageWidthRatio &&
+    candidate.latinSpaceFloorRatio === reference.latinSpaceFloorRatio &&
     (candidate.fontRoute?.fingerprint === reference.fontRoute?.fingerprint
       || ((candidate.fontRoute?.lang !== undefined || reference.fontRoute?.lang !== undefined)
         && sameRouteFaces(candidate.fontRoute, reference.fontRoute))) &&
@@ -264,7 +264,7 @@ export function performMaterializeLatinSpaceCompression(operationState: PassOper
 function latinSpaceOverFloorPx(operationState: PassOperationState, piece: LayoutTextSeg, spacePx: number): number {
   const { scale, characterGrid } = operationState;
   return spacePx - (
-    ((calcEffectiveFontPx(piece, scale) * piece.latinSpaceAverageWidthRatio!) / 2) * charScaleFactor(piece)
+    calcEffectiveFontPx(piece, scale) * piece.latinSpaceFloorRatio! * charScaleFactor(piece)
     + segmentCharacterGridDeltaPx(piece, characterGrid, scale)
   );
 }
@@ -2043,7 +2043,7 @@ export function performAddToLine(
   }
   if (
     'text' in s &&
-    s.latinSpaceCompressionEligible === true && s.latinSpaceAverageWidthRatio != null &&
+    s.latinSpaceCompressionEligible === true && s.latinSpaceFloorRatio != null &&
     s.fontRoute
   ) {
     if (breakerState.latinLineFace && !sameLatinSpaceFace(s, breakerState.latinLineFace)) {
@@ -2532,7 +2532,7 @@ export function performFitHomogeneousLatinSpaces(
     characterGrid?.type === 'snapToChars' ||
     (characterGrid?.type === 'linesAndChars' && next.widthBalanceGridDeltaFactor !== 0.5) ||
     next.latinSpaceCompressionEligible !== true ||
-    next.latinSpaceAverageWidthRatio == null ||
+    next.latinSpaceFloorRatio == null ||
     !next.fontRoute ||
     next.rtl ||
     next.verticalRun ||

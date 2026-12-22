@@ -24,7 +24,7 @@ function word(text: string, ratio = 0.4, enabled = true): LayoutTextSeg {
     text, bold: false, italic: false, underline: false, strikethrough: false,
     fontSize: 10, color: null, fontFamily: 'Synthetic Latin', fontRoute: route,
     vertAlign: null, measuredWidth: 0,
-    latinSpaceAverageWidthRatio: ratio,
+    latinSpaceFloorRatio: ratio / 2,
     latinSpaceCompressionEligible: enabled ? true : undefined,
   };
 }

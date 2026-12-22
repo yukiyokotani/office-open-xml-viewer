@@ -45,6 +45,7 @@ import {
   wordSourceRunSpaceContinuesSequence,
   wordBalancedConsecutiveSpaceCellApplies,
   wordBalancedLinesAndCharsGridDeltaFactor,
+  wordLatinSpaceFloorRatio,
   wordExternalLinkSyntaxBreakOffsets,
   isWordLineBreakDash,
   wordDashBreaksBefore,
@@ -2401,7 +2402,12 @@ function emitResolvedTextSegment(
       : {}),
     resolvedEastAsianLineHeightRatio: familyLineMetric?.eastAsianLineHeightRatio,
     ...(latinSpaceAverageWidthRatio != null && latinSpaceAverageWidthRatio > 0
-      ? { latinSpaceAverageWidthRatio, latinSpaceCompressionEligible: true as const }
+      ? {
+          latinSpaceFloorRatio: wordLatinSpaceFloorRatio(
+            latinSpaceAverageWidthRatio, compatOf(environment).balanceSingleByteDoubleByteWidth,
+          ),
+          latinSpaceCompressionEligible: true as const,
+        }
       : {}),
     ...(mixedSpaceAverageWidthRatio != null && mixedSpaceAverageWidthRatio > 0
       ? { mixedSpaceAverageWidthRatio }
