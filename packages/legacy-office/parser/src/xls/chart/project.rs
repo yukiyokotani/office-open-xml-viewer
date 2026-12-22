@@ -423,6 +423,9 @@ pub(crate) fn project_bounded(
         })
     };
     let mut model = ChartModel {
+        // Labels beyond the axis range are hidden as in files of Office 2007;
+        // no Excel export of an .xls file covers it.
+        show_data_labels_over_max: Some(false),
         chart_type: chart_type(primary.kind),
         title: raw.title.clone(),
         title_present: raw.title.is_some(),
@@ -942,6 +945,21 @@ pub(crate) fn project_bounded(
         model.val_axis_major_unit = axis.major.map(canonical_value);
         model.val_axis_minor_unit = axis.minor.map(canonical_value);
         model.val_axis_orientation = axis.reversed.then(|| "maxMin".into());
+    }
+    // As in DrawingML, only a category axis has label and tick mark skips. A date
+    // axis (AxcExt.fDateAxis) stays a category axis with one label per category,
+    // evenly spaced, and its AxcExt units and bounds are not projected: the
+    // bar, line and area renderers label a date axis at the ticks of
+    // `date-axis.ts` alone. That plan has none for an automatic interval, and
+    // none before the first date, so dates within one month at a monthly
+    // interval could lose every label.
+    if let Some(axis) = raw
+        .axes
+        .iter()
+        .find(|a| a.kind == 0 && a.axis_group == 0 && !a.date_axis)
+    {
+        model.cat_axis_tick_label_skip = axis.tick_label_skip.filter(|_| !axis.auto_label_skip);
+        model.cat_axis_tick_mark_skip = axis.tick_mark_skip;
     }
     // MS-XLS 2.4.327: authored Tick locations belong to their enclosing axis,
     // not to the chart or the other axis group. Preserve them in the existing

@@ -8,8 +8,7 @@ import { p, r, spacing } from '../lib/wml.mjs';
 // The table section's header holds one line fewer than reaches the bottom
 // margin, which leaves a 12 pt body band; the row lines are 24 pt exact.
 // The document is in compatibility mode 15.
-// Expected in Word, from controls on a smaller page (#2505) and not yet
-// verified for this file (its Office reference PDFs are pending): each line
+// Word (the PDF, and controls on a smaller page, #2505): each line
 // of row 1 starts a page of its own, painted whole past the band, and
 // nothing of it is clipped; row 2 takes the next page, and the sentence
 // after the table the page after that.

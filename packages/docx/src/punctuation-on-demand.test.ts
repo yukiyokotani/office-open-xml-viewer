@@ -174,7 +174,7 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND', () => {
       expect(items[1]!.punctuationCompressions).toEqual([{ end: 1, adjustmentPt: -2 }]);
     });
 
-    it('closes the blank before a mark at the end of the character before it', () => {
+    it('closes the blank before a mark, which moves over the segment before it', () => {
       const dot = (text: string, end: number) =>
         seg(text, { measuredWidth: 10 * text.length, punctuationCompressionCapacities: [{ end, adjustmentPt: -5, leadingShare: 0.5 }] });
       const inside = [dot('甲・甲', 2)];
@@ -183,8 +183,8 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND', () => {
       const acrossSeam = [seg('甲', { measuredWidth: 10 }), dot('・', 1)];
       expect(onDemandLineFacts(acrossSeam, 1, undefined)).toEqual({ capacity: 5, marks: 1, cells: 2, gaps: 0 });
       materializeOnDemandCompression(acrossSeam, 3, 1, undefined);
-      expect(acrossSeam.map((item) => item.punctuationCompressions)).toEqual([
-        [{ end: 1, adjustmentPt: -1.5 }], [{ end: 1, adjustmentPt: -1.5 }]]);
+      expect(acrossSeam.map((item) => [item.measuredWidth, item.leadingWordBoundaryPx, item.punctuationCompressions])).toEqual([
+        [10, undefined, undefined], [7, -1.5, [{ end: 1, adjustmentPt: -1.5 }]]]);
       const lineStart = [dot('・', 1), seg('甲', { measuredWidth: 10 })];
       expect(onDemandLineFacts(lineStart, 1, undefined)).toEqual({ capacity: 2.5, marks: 0.5, cells: 2, gaps: 0 });
       expect(materializeOnDemandCompression(lineStart, 2.5, 1, undefined)).toBeCloseTo(2.5, 9);

@@ -329,7 +329,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
     offsetPt: number;
     advancePt: number;
   }>[];
-  /** Same-line native boundary advance; also shifts retained glyph origins. */
+  /** Same-line native boundary advance, and the blank a mark gives before its
+   * ink (WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND); also shifts retained
+   * glyph origins. */
   leadingWordBoundaryPx?: number;
   /** WORD_EAST_ASIAN_AUTO_SPACE gap (pt) owed before this segment's first
    * character when its partner across a §17.3.1.2-3 boundary precedes it on
@@ -907,9 +909,8 @@ export interface WrapLayoutCtx {
   /** Trailing grid leading a line's exclusion probe leaves out
    * (WORD_GRID_LINE_CONTENT_FIT_ADMISSION, compatibility mode 15). */
   probeTrailingLeading?: (line: LayoutLine, advancePx: number) => number;
-  /** Preserve the pre-15 allocation of an anchor-only line when a float
-   * narrows or displaces it (WORD_OVERLONG_HEAD_AFTER_ANCHOR scope policy). */
-  preservePre15AnchorLine?: boolean;
+  /** The paragraph's part of LineFloatReference.keepsHead. */
+  keepsHead?: boolean;
   startPageY: number;   // absolute canvas Y where the first line should start
   paraX: number;        // absolute canvas X of the paragraph's INDENTED text left edge
   /** Absolute canvas X of the paragraph's raw COLUMN left edge. Distinct from
@@ -947,6 +948,8 @@ export interface WrapLayoutCtx {
     admitsWindow?: LineWindowAdmission;
     /** Events and stop line that admission test needs (LineSweepHints). */
     sweepHints?: LineSweepHints;
+    /** LineFloatReference.keepsHead of this line. */
+    keepsHead?: boolean;
   }) => {
     topYPt: number;
     xOffsetPt: number;

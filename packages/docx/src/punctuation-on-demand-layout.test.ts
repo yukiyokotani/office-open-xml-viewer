@@ -107,6 +107,11 @@ function layout(body: string, sectPr = '', settings?: string) {
 
 /** Marks whose ink ends a quarter em into their cell when they end a text. */
 let inkEndsEarly = /[、）]$/u;
+/** With this set, ` .,i` have a quarter of an em and a lone opening bracket
+ * or ・：； the blank of a Japanese face before its ink. */
+let narrowLatin = false;
+const blankBeforeInk = (text: string) => !narrowLatin ? 0
+  : /^[（「『【［｛〔〈《“‘]$/u.test(text) ? 0.5 : /^[・：；]$/u.test(text) ? 0.375 : 0;
 
 /** Ideographs and marks a full em, ASCII half an em; the ink of a trailing 、
  * or ） (and of the marks of {@link inkEndsEarly}) ends a quarter em into
@@ -121,10 +126,10 @@ function measureContext(): CanvasRenderingContext2D {
     measureText: (text: string) => {
       const px = parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
       const width = [...text.replace(/[\u200b-\u200d\u2060\ufeff]/g, '')]
-        .reduce((sum, character) => sum + (character.charCodeAt(0) < 0x80 ? 0.5 : 1) * px, 0);
+        .reduce((sum, character) => sum + (character.charCodeAt(0) < 0x80 ? (narrowLatin && ' .,i'.includes(character) ? 0.25 : 0.5) : 1) * px, 0);
       return {
         width,
-        actualBoundingBoxLeft: 0,
+        actualBoundingBoxLeft: -blankBeforeInk(text) * px,
         actualBoundingBoxRight: inkEndsEarly.test(text) ? width - 0.75 * px : width,
         fontBoundingBoxAscent: px * 0.8,
         fontBoundingBoxDescent: px * 0.2,
@@ -314,6 +319,42 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
         expect(end - markPt).toBeLessThanOrEqual(72 + 81 + 1e-6);
       }
     } finally {
+      inkEndsEarly = /[、）]$/u;
+    }
+  });
+
+  it('gives every pair of a narrow character and a mark a finite, non-negative width', () => {
+    // Justified paragraphs of 24 cells with the pair at four places, split at
+    // every seam or in one run, in bands that ask each mark for its room.
+    const advances = (value: unknown): number[] => {
+      if (Array.isArray(value)) return value.flatMap(advances);
+      if (!value || typeof value !== 'object') return [];
+      const record = value as Record<string, unknown>;
+      return [...(record.kind === 'text' ? [record.advancePt as number] : []), ...Object.values(record).flatMap(advances)];
+    };
+    let seed = 1;
+    const random = (count: number) => (seed = seed * 48271 % 2147483647) % count;
+    narrowLatin = true;
+    inkEndsEarly = /[、。，．）」』】］｝〕〉》”’]$/u;
+    try {
+      for (const mode of [14, 15]) {
+        let body = '';
+        for (const narrow of [' ', '.', ',', 'i', '1', '. ']) {
+          for (const mark of '（「『【［｛〔〈《“‘）」』】］｝〕〉》”’、。，．・：；') {
+            const pieces = Array.from({ length: 24 }, () => '甲');
+            for (let count = 0; count < 4; count += 1) pieces.splice(1 + random(pieces.length - 1), 0, ...(random(2) ? [narrow, mark] : [mark, narrow]));
+            const extra = random(3) === 0 ? '<w:spacing w:val="-10"/>' : '';
+            const runs = random(2) ? pieces.map((piece) => run10(piece, extra)).join('') : run10(pieces.join(''), extra);
+            body += paragraph(runs, { bandPt: 200 + random(80) / 2 });
+          }
+        }
+        const pages = layout(body, '', settings().replace('w:val="15"', `w:val="${mode}"`));
+        const found = advances(pages.map((page) => page.layers));
+        expect(found.length).toBeGreaterThan(300);
+        expect(found.filter((advancePt) => !(advancePt >= 0 && Number.isFinite(advancePt)))).toEqual([]);
+      }
+    } finally {
+      narrowLatin = false;
       inkEndsEarly = /[、）]$/u;
     }
   });

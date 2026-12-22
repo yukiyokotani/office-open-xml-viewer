@@ -17,6 +17,10 @@ import type {
   ResolvedFloatingTablePlacementLayout,
 } from './types.js';
 
+/** Where a table is placed from when that is not its authored place:
+ * `settled` when the caller already resolved it against the other floats. */
+export type FloatingTableStart = Readonly<{ xPt: number; yPt: number; settled: boolean }>;
+
 export interface FloatingTablePlacementTransaction {
   readonly coordinateSpace: FloatRegistrySnapshotPt['coordinateSpace'];
   readonly flowDomainId: string;
@@ -212,6 +216,8 @@ export function resolveFloatingTablePlacementInTransaction(
   placement: FloatingTablePlacementLayout,
   frames: FloatingTableReferenceFramesPt,
   transaction: FloatingTablePlacementTransaction,
+  /** Decided by the body's table measurement. */
+  start?: FloatingTableStart,
 ): Readonly<{
   placement: ResolvedFloatingTablePlacementLayout;
   transaction: FloatingTablePlacementTransaction;
@@ -228,7 +234,8 @@ export function resolveFloatingTablePlacementInTransaction(
       transaction,
     });
   }
-  const initial = resolveFloatingTablePlacement(placement, frames);
+  const initial = start ? resolvedPlacement(placement, start.xPt, start.yPt)
+    : resolveFloatingTablePlacement(placement, frames);
   const participant: FloatPlacementParticipant = {
     occurrenceId: placement.occurrenceId,
     kind: 'table',
@@ -237,7 +244,7 @@ export function resolveFloatingTablePlacementInTransaction(
     bounds: initial.bounds,
     exclusionBounds: initial.exclusionBounds,
   };
-  const position = resolveFloatPlacement({
+  const position = start?.settled ? start : resolveFloatPlacement({
     moving: participant,
     blockers: registry
       .filter((entry) => entry.kind !== 'shape' || entry.wrap !== undefined)
@@ -250,12 +257,8 @@ export function resolveFloatingTablePlacementInTransaction(
     overlapEpsilonPt: FLOAT_OVERLAP_EPS,
     rightBoundarySlackPt: FLOAT_PAGE_RIGHT_SLACK,
     pageVerticalBoundsPt: { topPt: frames.page.yPt, bottomPt: frames.page.yPt + frames.page.heightPt },
-  });
-  const finalPlacement = resolvedPlacement(
-    placement,
-    position.bounds.xPt,
-    position.bounds.yPt,
-  );
+  }).bounds;
+  const finalPlacement = resolvedPlacement(placement, position.xPt, position.yPt);
   const entry = Object.freeze({
     kind: 'table' as const,
     occurrenceId: placement.occurrenceId,

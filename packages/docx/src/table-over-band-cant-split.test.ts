@@ -360,17 +360,20 @@ describe('rows without a selectable unit', () => {
 
   // #2609: the same rows without cantSplit. Nothing in them can be cut, so
   // each is one fragment clipped at the band end, as the cantSplit row above,
-  // and the next row starts the next page.
-  it.each([['before mode 15', undefined], ['mode 15', 15 as const]])('places a cell-less or vMerge-only row without cantSplit clipped at the band end (%s)', (_name, mode) => {
+  // and the next row starts the next page. In mode 15 the row ends at the
+  // band without a clip, but not one whose vertical merge goes on in the next
+  // row (word-over-band-at-least-row).
+  it.each([['before mode 15', undefined], ['mode 15', 15 as const]])('places a cell-less or vMerge-only row without cantSplit in the band (%s)', (_name, mode) => {
     for (const [rows, expected] of [
       [cellLess(AT_LEAST), ['', 'R2,AFTER']],
       [merged(AT_LEAST, 'restart', '<w:p/>') + merged(AT_LEAST, 'continue', '<w:p/>'), ['', '', 'R2,AFTER']],
     ] as const) {
       const pages = layout(`${table(rows + row(para('R2')))}${para('AFTER')}`, mode);
       expect(textsOf(pages)).toEqual(expected);
-      for (const page of pages.slice(0, -1)) {
+      for (const [index, page] of pages.slice(0, -1).entries()) {
         expect(tableOf(page)!.flowBounds.heightPt).toBe(BAND_PT);
-        expect(tableOf(page)!.clipBounds?.heightPt).toBe(BAND_PT);
+        const mergeGoesOn = index < pages.length - 2;
+        expect(tableOf(page)!.clipBounds?.heightPt).toBe(mode === undefined || mergeGoesOn ? BAND_PT : undefined);
       }
     }
   });
@@ -563,15 +566,16 @@ describe('adjacent same-style tables', () => {
     expect(shown(two)).toEqual(shown(one));
   });
 
-  it.each([['exact', undefined, 0], ['exact', 15, 240], ['atLeast', undefined, 0], ['atLeast', 15, 0]] as const)('a group places the %s track of a row without cantSplit as one table does (mode %s; #2610)', (rule, mode, offsetPt) => {
+  it.each([['exact', undefined, 0], ['exact', 15, 240], ['atLeast', undefined, 0], ['atLeast', 15, 90]] as const)('a group places the %s track of a row without cantSplit as one table does (mode %s; #2610)', (rule, mode, offsetPt) => {
     // A 100pt row, then a 250pt row whose one line is bottom-aligned in its
     // track, as one table and as adjacent tables of one style (§17.4.37).
     // An exact row is one unit (word-over-band-exact-row): painted whole in
     // mode 15, the line where its track puts it (the last 10pt of the 250pt,
     // past the band end); clipped at the band end before mode 15 and laid
-    // out from its top. An atLeast row whose track exceeds every band is
-    // clipped at the band end and laid out from its top in both modes
-    // (TableFragmentContext.clipsOverBandTrack).
+    // out from its top. An atLeast row whose track exceeds every band ends
+    // at the band in mode 15, the line in its last 10pt
+    // (word-over-band-at-least-row), and is clipped at the band end and laid
+    // out from its top before (TableFragmentContext.clipsOverBandTrack).
     const tall = row(para('B'), `<w:trHeight w:val="5000" w:hRule="${rule}"/>`)
       .replace('</w:tcPr>', '<w:vAlign w:val="bottom"/></w:tcPr>');
     const offsetsOf = (pages: Pages) => {

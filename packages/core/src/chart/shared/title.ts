@@ -7,6 +7,7 @@ import { rawLinkedChartStyleRole } from '../effective-style.js';
 import { paintChartLabelBox, titleFrameRect } from '../label-box.js';
 import { chartFallbackFontStack, chartFaceWithFallback, chartFontCss, resolveThemeFontRef } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
+import { SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM } from '../../text/synthetic-em-box.js';
 
 
 export interface ResolvedTitlePiece {
@@ -100,6 +101,36 @@ function resolveChartTitleLines(
     }
   }
   return lines;
+}
+
+
+/** Height of the line box (ascent and descent) of the current `ctx.font`,
+ *  which is `fontPx` high. Measured at 1000 px, because Chromium rounds a font
+ *  box to whole pixels: up to 5 % of a 10 pt line, which would leave out
+ *  legend entries at some scales only. */
+export function fontLineBoxPx(ctx: CanvasRenderingContext2D, fontPx: number): number {
+  const { font } = ctx;
+  ctx.font = font.replace(/[\d.]+px/, '1000px');
+  const box = ctx.measureText('0');
+  ctx.font = font;
+  const height = (box.fontBoundingBoxAscent + box.fontBoundingBoxDescent) / 1000;
+  return fontPx * (height > 0 ? height : SYNTHETIC_ASCENT_EM + SYNTHETIC_DESCENT_EM);
+}
+
+
+/** Height of the title's line boxes in the metrics of its fonts. */
+export function chartTitleLineBoxesPx(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, w: number, fontPx: number,
+): number {
+  ctx.save();
+  // A plain title is painted unwrapped, see drawChartTitle.
+  const lines = resolveChartTitleLines(ctx, chart, chart.titleRichRuns?.length ? Math.max(1, w) : Infinity, fontPx);
+  const height = lines.reduce((sum, line) => sum + Math.max(0, ...line.pieces.map(piece => {
+    ctx.font = piece.font;
+    return fontLineBoxPx(ctx, line.height);
+  })), 0);
+  ctx.restore();
+  return height;
 }
 
 
