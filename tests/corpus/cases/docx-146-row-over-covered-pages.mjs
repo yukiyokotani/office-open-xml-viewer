@@ -8,6 +8,7 @@ import { p, r } from '../lib/wml.mjs';
 // second page on (w:titlePg leaves the first page without a header). The
 // specification does not say where the rest of the row goes. Word (#2505,
 // #2651, mode 15) puts one line on each later page, below the header.
+// Word shows only the first 40% of the page of such a header (docx-116).
 // docx-116 has the same header with one line of band left. Where the sentence
 // after the table goes was not measured: compare the PDF.
 const { LINE, LINES, PAGE_H, MARGIN, LIVE_W, HEADER_DIST } = DOCX;
@@ -43,8 +44,8 @@ export default {
       title: 'Row over covered pages',
       verify: [
         `Verify: page 2 has lines 1-${LINES} of the row and no header.`,
-        `Pages 3-5 have the ${HEADER_LINES}-line header and below it one`,
-        `line each, ${LINES + 1} to ${ROW_LINES}.`,
+        `Pages 3-5 keep the room of the ${HEADER_LINES}-line header and have`,
+        `one line each below it, ${LINES + 1} to ${ROW_LINES}.`,
       ],
     }),
     { kind: 'section', type: 'nextPage', refs: COVERING_REF, headerDist: HEADER_DIST, titlePg: true },
