@@ -196,6 +196,13 @@ export function retainedEmphasisGlyphs(input: Readonly<{
   clusterInk: readonly RetainedEmphasisClusterInk[];
   mark: RetainedEmphasisMarkInput;
   scaleX: number;
+  /** The colour of the mark over the cluster at a source offset, where the
+   * piece holds several (TextPlacement.paintSpans). */
+  colorAt?: (offset: number) => RetainedEmphasisMarkInput['color'];
+  /** By cluster: the left edge of the cluster's glyph where it is painted,
+   * when that is not its logical pen from `origin` (a piece with
+   * right-to-left text paints in visual order). */
+  glyphStartsPt?: readonly number[];
 }>): readonly RetainedGlyphPaintOperation[] {
   const markWidthPt = input.mark.inkBounds.xMaxPt - input.mark.inkBounds.xMinPt;
   const markHeightPt = input.mark.inkBounds.ascentPt + input.mark.inkBounds.descentPt;
@@ -205,12 +212,14 @@ export function retainedEmphasisGlyphs(input: Readonly<{
   const operations: RetainedGlyphPaintOperation[] = [];
   for (const ink of input.clusterInk) {
     if (/^\s+$/u.test(ink.text)) continue;
-    const cluster = input.clusters.find((candidate) =>
+    const index = input.clusters.findIndex((candidate) =>
       candidate.range.start === ink.range.start && candidate.range.end === ink.range.end);
+    const cluster = input.clusters[index];
     if (!cluster) throw new Error('Retained emphasis cluster ink does not match shaped cluster geometry');
     // The ink is measured from the cluster's pen, which a cluster that is a
     // whole grid cell keeps inside its advance (glyphOffsetPt).
-    const penPt = input.origin.xPt + cluster.offset.xPt + (cluster.glyphOffsetPt ?? 0);
+    const penPt = input.glyphStartsPt?.[index]
+      ?? input.origin.xPt + cluster.offset.xPt + (cluster.glyphOffsetPt ?? 0);
     const baseLeftPt = penPt + ink.ink.xMinPt * input.scaleX;
     const baseRightPt = penPt + ink.ink.xMaxPt * input.scaleX;
     const markOriginXPt = (baseLeftPt + baseRightPt) / 2
@@ -226,7 +235,7 @@ export function retainedEmphasisGlyphs(input: Readonly<{
       fontSizePt: input.mark.fontSizePt,
       fontWeight: input.mark.fontWeight,
       fontStyle: input.mark.fontStyle,
-      color: input.mark.color,
+      color: input.colorAt?.(ink.range.start) ?? input.mark.color,
       inkBounds: input.mark.inkBounds,
     });
   }

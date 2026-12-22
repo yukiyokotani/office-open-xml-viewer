@@ -648,13 +648,18 @@ describe('table intrinsic content widths', () => {
   });
 
   it('judges the glued word on the runs layout breaks, before the intrinsic merge', () => {
-    // "\tAB" then a red "CDEF": a formatting seam inside the word puts it out
-    // of WORD_TAB_GLUED_TO_FOLLOWING_TEXT's scope, so the stop alone counts.
-    const red = { ...textRun('CDEF'), color: 'FF0000' } as DocParagraph['runs'][number];
-    const seam = table([row([cell([paragraph([textRun('\tAB'), red], {
+    // "\tAB" then a bold "CDEF": a seam that changes a metric inside the word
+    // puts it out of WORD_TAB_GLUED_TO_FOLLOWING_TEXT's scope, so the stop
+    // alone counts. A red "CDEF" is the same word (FORMATTING_SEAM_NO_BREAK).
+    const widthWith = (second: DocParagraph['runs'][number]) => resolveColumnWidths(
+      table([row([cell([paragraph([textRun('\tAB'), second], {
+        tabStops: [{ pos: 60, alignment: 'left', leader: 'none' }],
+      }) as CellElement])])], [0]), 400, columnState(measuringContext()));
+    expect(widthWith({ ...textRun('CDEF'), bold: true } as DocParagraph['runs'][number])).toEqual([60]);
+    expect(widthWith({ ...textRun('CDEF'), color: 'FF0000' } as DocParagraph['runs'][number])).toEqual([90]);
+    expect(resolveColumnWidths(table([row([cell([paragraph([textRun('\tABCDEF')], {
       tabStops: [{ pos: 60, alignment: 'left', leader: 'none' }],
-    }) as CellElement])])], [0]);
-    expect(resolveColumnWidths(seam, 400, columnState(measuringContext()))).toEqual([60]);
+    }) as CellElement])])], [0]), 400, columnState(measuringContext()))).toEqual([90]);
 
     // Only the first word after the tab counts: a later hyphen does not
     // take "ABC" out of scope (60 + 15).

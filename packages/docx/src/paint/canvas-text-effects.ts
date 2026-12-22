@@ -2,12 +2,15 @@ import type { RetainedTextEffects } from '../layout/types.js';
 import type { CanvasPaintContext } from './types.js';
 
 /** Paints a run's glyphs once at (`shiftXPt`, `shiftYPt`) from their retained
- * origins in the current fill colour, or stroked when `stroke` is set. */
-export type TextEffectPass = (shiftXPt: number, shiftYPt: number, stroke: boolean) => void;
+ * origins in the current fill colour, or stroked when `stroke` is set.
+ * `tint` is the share towards white of the fill colour set for the pass
+ * (absent: the glyph colour itself), for a pass that draws glyphs of
+ * several colours and sets each itself ({@link towardsWhite}). */
+export type TextEffectPass = (shiftXPt: number, shiftYPt: number, stroke: boolean, tint?: number) => void;
 
 /** `color` carried `share` of the way towards white, or `color` itself when
  * the canvas does not report it as an opaque sRGB colour. */
-function towardsWhite(context: CanvasPaintContext, color: string, share: number): string {
+export function towardsWhite(context: CanvasPaintContext, color: string, share: number): string {
   const { ctx } = context;
   ctx.fillStyle = color;
   // The canvas serializes an opaque colour as #rrggbb, whatever its source
@@ -38,14 +41,14 @@ export function paintTextEffects(
     const step = effects.relief.kind === 'emboss' ? -effects.relief.stepPt : effects.relief.stepPt;
     if (effects.relief.kind === 'emboss') {
       ctx.fillStyle = light;
-      pass(0, 0, false);
+      pass(0, 0, false, effects.relief.tint);
       ctx.fillStyle = color;
       pass(2 * step, 2 * step, false);
     } else {
       ctx.fillStyle = color;
       pass(2 * step, 2 * step, false);
       ctx.fillStyle = light;
-      pass(0, 0, false);
+      pass(0, 0, false, effects.relief.tint);
       ctx.fillStyle = color;
     }
     pass(step, step, false);
@@ -53,7 +56,7 @@ export function paintTextEffects(
   }
   if (effects.shadow) {
     ctx.fillStyle = towardsWhite(context, color, effects.shadow.tint);
-    pass(effects.shadow.offset.xPt, effects.shadow.offset.yPt, false);
+    pass(effects.shadow.offset.xPt, effects.shadow.offset.yPt, false, effects.shadow.tint);
     ctx.fillStyle = color;
   }
   if (effects.outlineWidthPt === undefined) {

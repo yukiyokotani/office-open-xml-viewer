@@ -200,13 +200,19 @@ describe('WORD_LINE_END_JUSTIFICATION', () => {
     const [fit] = lines(para([textRun('ab', region), textRun('cd', { ...region, ...red })], 'distribute'));
     expect(origins(fit!)).toEqual([20, 40].map((x) => expect.closeTo(x)));
     // Two flags in separate runs are two clusters: the gap opens.
+    // (The runs differ only in paint: they are one piece of two clusters.)
     const [flags] = lines(para([textRun('\u{1F1FA}\u{1F1F8}'), textRun('\u{1F1E8}\u{1F1E6}', red)], 'distribute'));
-    expect(origins(flags!)).toEqual([20, 360].map((x) => expect.closeTo(x)));
+    expect(flags!.placements.flatMap((p) => p.kind === 'text'
+      ? p.clusters.map((cluster) => p.origin.xPt + cluster.offset.xPt) : []))
+      .toEqual([20, 360].map((x) => expect.closeTo(x)));
     // An emoji ZWJ sequence split across runs stays one cluster.
     const [zwj] = lines(para([textRun('\u{1F469}\u200d'), textRun('\u{1F680}ab', red)], 'distribute'));
-    const [woman, rocket] = zwj!.placements.filter((p): p is TextPlacement => p.kind === 'text')
-      .sort((x, y) => x.origin.xPt - y.origin.xPt);
-    expect(rocket!.origin.xPt).toBeCloseTo(woman!.origin.xPt + woman!.advancePt);
+    // (No gap opens before the rocket, whose run differs only in paint.)
+    const clusters = zwj!.placements.flatMap((p) => p.kind === 'text'
+      ? p.clusters.map((cluster) => ({ start: cluster.range.start, xPt: p.origin.xPt + cluster.offset.xPt, advancePt: cluster.advancePt })) : []);
+    const rocket = clusters.find((cluster) => cluster.start === 3)!;
+    const before = clusters.filter((cluster) => cluster.start < 3);
+    expect(rocket.xPt).toBeCloseTo(before[0]!.xPt + before.reduce((sum, cluster) => sum + cluster.advancePt, 0));
   });
 
   it('keeps a right-to-left CJK line whose gaps stay closed at its logical start', () => {
@@ -239,8 +245,8 @@ describe('WORD_LINE_END_JUSTIFICATION', () => {
   });
 
   it('keeps regional-indicator pairs whole across runs when spreading characters', () => {
-    // '\u{1F1FA}' + red '\u{1F1F8}\u{1F1E8}\u{1F1E6}ab': the flags pair as US, CA.
-    const [line] = lines(para([textRun('\u{1F1FA}'), textRun('\u{1F1F8}\u{1F1E8}\u{1F1E6}ab', { color: 'FF0000' })],
+    // '\u{1F1FA}' + bold '\u{1F1F8}\u{1F1E8}\u{1F1E6}ab': the flags pair as US, CA.
+    const [line] = lines(para([textRun('\u{1F1FA}'), textRun('\u{1F1F8}\u{1F1E8}\u{1F1E6}ab', { bold: true })],
       'distribute'));
     const [us, flags] = line!.placements.filter((p): p is TextPlacement => p.kind === 'text')
       .sort((a, b) => a.origin.xPt - b.origin.xPt);
@@ -252,6 +258,17 @@ describe('WORD_LINE_END_JUSTIFICATION', () => {
     const ab = line!.placements.filter((p): p is TextPlacement => p.kind === 'text' && p.text === 'ab')[0]!;
     const b = ab.clusters.at(-1)!;
     expect(ab.origin.xPt + b.offset.xPt + b.advancePt).toBeCloseTo(380);
+    // A paint seam beside a regional indicator is the same seam: the two
+    // paints are two texts (FORMATTING_SEAM_NO_BREAK, text-sequence.ts
+    // paintsStayApart). A paint seam between other clusters is none: the
+    // clusters stand as those of one run.
+    const clusterXs = (runs: DocParagraph['runs']) => lines(para(runs, 'distribute'))[0]!.placements
+      .filter((p): p is TextPlacement => p.kind === 'text')
+      .flatMap((p) => p.clusters.map((cluster) => p.origin.xPt + cluster.offset.xPt)).sort((a, b) => a - b);
+    expect(clusterXs([textRun('\u{1F1FA}'), textRun('\u{1F1F8}\u{1F1E8}\u{1F1E6}ab', { color: 'FF0000' })]))
+      .toEqual(clusterXs([textRun('\u{1F1FA}'), textRun('\u{1F1F8}\u{1F1E8}\u{1F1E6}ab', { bold: true })]));
+    expect(clusterXs([textRun('\u{1F1FA}\u{1F1F8}\u{1F1E8}\u{1F1E6}a'), textRun('b', { color: 'FF0000' })]))
+      .toEqual(clusterXs([textRun('\u{1F1FA}\u{1F1F8}\u{1F1E8}\u{1F1E6}ab')]));
   });
 
   it('gives a text-box paragraph no page or column break of its host', () => {
