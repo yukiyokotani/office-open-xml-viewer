@@ -276,12 +276,14 @@ describe('complete DOCX parser inputs preserve formatting-only split invariance'
     expect(lines(['AAAA a\u2011\u0301b'])).toEqual(['AAAA', 'a-\u0301b']);
     expect(lines(['AAAA a\u2011', '\u0301b'], ['', '<w:b/>'])).toEqual(['AAAA', 'a-\u0301b']);
   });
-  it('keeps a parenthesized signed number intact across a genuine formatting seam', () => {
+  // WORD_DASH_LINE_BREAKS: a sign breaks after itself across the seam as
+  // inside one run; LB21a still keeps a Hebrew letter's hyphen.
+  it('breaks after the hyphen of a signed number across a genuine formatting seam, LB21a aside', () => {
     const doc = parsedDocument(['AA (-', '123)'], 'rsid', {}, ['', '<w:b/>'],
       { alignment: 'left', widthPt: 66 });
     const body = geometry(paragraphs(layoutDocument(doc, createLayoutServices(doc, { measureContext: context() })))
       .filter(p => p.source.story === 'body' && p.source.path.length === 1))[0];
-    expect(body?.lines.map(l => l.text.trim())).toEqual(['AA', '(-123)']);
+    expect(body?.lines.map(l => l.text.trim())).toEqual(['AA (-', '123)']);
     const hebrew = parsedDocument(['AA א-', 'b'], 'rsid', {}, ['', '<w:b/>'],
       { alignment: 'left', widthPt: 46 });
     const hebrewBody = geometry(paragraphs(layoutDocument(hebrew,
@@ -311,16 +313,16 @@ describe('complete DOCX parser inputs preserve formatting-only split invariance'
     expect(lines(['AAAA ab-cd'])).toEqual(['AAAA ab-', 'cd']);
     expect(lines(['AAAA ab-c', 'd'], ['', '<w:b/>'])).toEqual(['AAAA ab-', 'cd']);
   });
-  it('prefers the CJK to whole-word boundary across actual Latin formatting changes', () => {
+  it('breaks a word after CJK text at its hyphen across actual Latin formatting changes', () => {
     const lines = (parts: string[], properties: string[]) => {
       const doc = parsedDocument(parts, 'rsid', {}, properties,
         { alignment: 'left', widthPt: 65 });
       return geometry(paragraphs(layoutDocument(doc, createLayoutServices(doc, { measureContext: context() })))
         .filter(p => p.source.story === 'body' && p.source.path.length === 1))[0]?.lines.map(l => l.text.trim());
     };
-    expect(lines(['日日E-mail'], [])).toEqual(['日日', 'E-mail']);
+    expect(lines(['日日E-mail'], [])).toEqual(['日日E-', 'mail']);
     expect(lines(['日日', 'E-', 'mail'], ['', '<w:b/>', '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/>']))
-      .toEqual(['日日', 'E-mail']);
+      .toEqual(['日日E-', 'mail']);
   });
   it('fits the visible justified prefix across a real formatting boundary in mode 14', () => {
     const acquire = (parts: string[], properties: string[]) => {

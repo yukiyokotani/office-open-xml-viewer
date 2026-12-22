@@ -5,7 +5,7 @@ import { segmentPunctuationRange } from './language-parts.js';
 import { gluedMemberMayRetract, isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
 import { holdsUnreadText, requeueWiderWindow, unreadFollowingCharacter, wholeOverlongRest, WINDOW_LINES, windowOverlongText } from './overlong-window.js';
-import { type LineStartPiece, type UnitText, lineClusterContinuation, perLanguageTables, queueRetraction, seamLeadForbidden, spacedKinsokuEdges, textBreakForbidden } from './kinsoku.js';
+import { type FollowingUnit, type LineStartPiece, type UnitText, gluedDash, lineClusterContinuation, markOfCjkText, perLanguageTables, queueRetraction, seamLeadForbidden, spacedKinsokuEdges, textBreakForbidden } from './kinsoku.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
 import {
@@ -564,23 +564,19 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
   // Complete-unit justified admission precedes the ordinary natural-only
   // joined-unit preflight, so a style/source seam cannot bypass compression.
   s.measuredWidth = w;
-  // A whole word after an ideograph owns a WORD_EAST_ASIAN_AUTO_SPACE gap of
-  // the justified-compression family; it is admitted as one unit either way.
   // Admission-only paragraphs keep the ordinary natural-fit authority. A
   // complete single piece that already fits needs neither a second box/space
   // acquisition nor a contraction model. Pending/refused units and accepted
   // contraction retain their existing owner; source followers and internal
   // opportunities defer to the complete-unit path below.
-  const completeUnitFitApplies = !prefersWholeWordAtScriptBoundary(context, s) || s.autoSpaceBeforePt !== undefined;
-  const ordinaryAdmissionCertified = completeUnitFitApplies
-    && context.justifiedCompressionAdmissionOnly === true
+  const ordinaryAdmissionCertified = context.justifiedCompressionAdmissionOnly === true
     && justifiedCompressionApplies(context)
     && breakerState.justifiedUnitEnd === undefined
     && !(breakerState.justifiedCompressionPx > 0)
     && !s.optionalHyphenWord && s.explicitBreaks === undefined
     && context.fitsMeasuredWidth(breakerState.currentWidth + wForFit, availW())
     && candidateUnitIsSingleton(s, breakerState.queue.peek());
-  if (!rubyCell && completeUnitFitApplies && !ordinaryAdmissionCertified
+  if (!rubyCell && !ordinaryAdmissionCertified
     && fitJustifiedCompression(context, s,
       context.justifiedCompressionAdmissionOnly === true ? segmentBox : undefined,
       // §17.3.1.16 under the tables: a line ended before a refused unit
@@ -1461,15 +1457,6 @@ function fitMixedSpaces(
   return true;
 }
 
-/** Whole-word admission at a CJK boundary precedes any ordinary hyphen
- * fallback. Evaluate at the word's origin, before a formatting prefix is placed. */
-function prefersWholeWordAtScriptBoundary(context: BreakOpportunityIteratorContext, s: LayoutTextSeg): boolean {
-  const previous = context.breakerState.currentLine.at(-1);
-  const previousChar = previous && 'text' in previous ? [...previous.text].at(-1) : undefined;
-  return s.hyperlink?.kind !== 'external' && previousChar !== undefined
-    && hasCJKBreakOpportunity(previousChar) && !hasCJKBreakOpportunity(s.text);
-}
-
 /** A pre-flush (an atomic group or a SEA chunk moved to a fresh line) can
  * leave a segment fitted with its WORD_EAST_ASIAN_AUTO_SPACE gap at a line
  * start; release the gap before the line-start fit. */
@@ -1746,8 +1733,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     // A prefix keeps the piece's leading seam pair (WORD_KERNED_SPACE_PAIRS),
     // which placement charges; admit it against the same remaining width.
     const leadingSeamPair = s.leadingWordBoundaryPx ?? 0;
-    const semanticSplit = prefersWholeWordAtScriptBoundary(context, s)
-      ? 0 : explicitTextSplit(s, availW() - breakerState.currentWidth - leadingSeamPair);
+    const semanticSplit = explicitTextSplit(s, availW() - breakerState.currentWidth - leadingSeamPair);
     if (semanticSplit > 0 && semanticSplit < s.text.length) {
       const prefix = s.text.slice(0, semanticSplit);
       const pw = strNaturalAdvance(s, prefix);
@@ -1779,17 +1765,17 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // graphemes anyway, at this seam too when none of the member fits
       // (the whole-word rule of §17.3.1 has no break left to offer). Seams
       // inside a cluster, hard joins, a member led by a line-start-forbidden
-      // character, fitText cells, tate-chu-yoko cells (set on one line
-      // whole, §17.3.2.10) and a member that fits as placed keep the member
-      // on the line.
-      // WORD_KINSOKU_TABLES: a member led by a mark of the table whose first
-      // grapheme does not fit pulls the end of the line down with it, as the
-      // same character inside one run does (retractLeadingKinsoku). When
-      // nothing on the line can move the member stays on the line, which the
+      // mark of CJK text (markOfCjkText), fitText cells, tate-chu-yoko cells
+      // (set on one line whole, §17.3.2.10) and a member that fits as placed
+      // keep the member on the line.
+      // §17.3.1.16: a member led by such a mark whose first grapheme does
+      // not fit pulls the end of the line down with it, as the same character
+      // inside one run does (retractLeadingKinsoku). When nothing on the
+      // line can move the member stays on the line, which under the tables the
       // paragraph's fallback to the established rules then decides
       // (paragraph-measure.ts).
-      const tableLeader = context.lineEdgeRules.lineStartForbidden.has(s.text.codePointAt(0) ?? -1);
-      if (tableLeader && gluedMemberMayRetract(s, context.kinsoku)
+      const tableLeader = !gluedDash(s) && markOfCjkText(breakerState.currentLine, s.text.codePointAt(0) ?? -1, context.lineEdgeRules);
+      if (tableLeader && context.kinsoku.enabled && s.hardJoinPrev !== true
         && placedAdvanceExceeds(context, s, forbiddenHead(s, context.lineEdgeRules)) && placedUnitOf(s) === undefined
         && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true) {
         const retraction = context.retractCurrentLineForLeadingKinsoku(s);
@@ -1863,6 +1849,14 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
         }
       }
       let split = emergencyTextSplit(s, remaining, !seamBreakable);
+      // A mark that ends CJK text, the dashes between them included, takes
+      // the dash before it down (§17.3.1.16).
+      if (seamBreakable && gluedDash(s)) {
+        while (split > 0 && split < s.text.length && markOfCjkText(
+          [...breakerState.currentLine, { ...s, text: s.text.slice(0, split) }], s.text.codePointAt(split)!, context.lineEdgeRules)) {
+          split = graphemeClusterOffsets(s.text.slice(0, split)).at(-1) ?? 0;
+        }
+      }
       // A line with nothing visible on it still takes a grapheme.
       if (split === 0 && seamBreakable && !(breakerState.currentWidth > 0)) split = emergencyTextSplit(s, remaining, true);
       if ((remaining > 0 || s.hardJoinPrev === true) && split >= s.text.length && requeueWiderWindow(context, s)) return;
@@ -1883,6 +1877,17 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
         );
       }
       if (seamBreakable && split < s.text.length) {
+        // §17.3.1.16 keeps an opening mark off the line's end before the
+        // emergency cut at a glued dash.
+        if (split === 0 && gluedDash(s) && lineEndsForbidden(context)) {
+          const retraction = context.retractToUnprotectedBoundary();
+          if (retraction.kind === 'retracted') {
+            flush(undefined, false, retraction.tail.src);
+            breakerState.queue.unshift(s);
+            queueRetraction(breakerState.queue, retraction);
+            return;
+          }
+        }
         // The line ends at the split; the rest leads the next line, where it
         // is admitted afresh instead of measuring the joined chain again.
         if (split > 0) {
@@ -2049,7 +2054,27 @@ function minimalUnit(context: BreakOpportunityIteratorContext, s: LayoutTextSeg,
   return () => ({ pieces: [{ segment: s, text: context.minimalLegalText(s) }], width });
 }
 
-/** `unitWidth`, `emergencyLeadWidth` and the unit text's width are the
+/** The smallest legal line head of `s` as the lead of a unit that breaks
+ * between any two of its graphemes. */
+function minimalLead(context: BreakOpportunityIteratorContext, s: LayoutTextSeg): FollowingUnit {
+  const width = minimalLeadWidth(context, s);
+  return { width, text: minimalUnit(context, s, width) };
+}
+
+/** The text before the first glued dash (gluedDash) of the unit `pieces` that
+ * `s`, `w` wide, leads: where the unit is cut when it is wider than its line. */
+function leadBeforeGluedDash(
+  context: BreakOpportunityIteratorContext, s: LayoutTextSeg, w: number,
+  pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[],
+): FollowingUnit | undefined {
+  const end = pieces.findIndex(({ segment }, index) => index > 0 && gluedDash(segment));
+  if (end < 0) return undefined;
+  const lead = pieces.slice(0, end);
+  const width = lead.reduce((sum, piece, index) => index === 0 ? w : sum + context.segAdvance(piece.segment), 0);
+  return { width, text: () => ({ pieces: lead, width }) };
+}
+
+/** `unitWidth`, the emergency lead's and the unit text's width are the
  * unit's placement where it stands, after the item ending the line: with
  * the automatic gap and the WORD_KERNED_SPACE_PAIRS pair it takes there.
  * That item stays its predecessor when the line's end moves down, so the
@@ -2058,27 +2083,26 @@ function endLineBefore(
   context: BreakOpportunityIteratorContext,
   s: LayoutTextSeg,
   unitWidth: number,
-  emergencyLeadWidth: number | undefined,
+  emergencyLead: FollowingUnit | undefined,
   /** The pieces of the unit `unitWidth` fits, with the width its caller
    * measured them before that fit. */
   unitText: () => UnitText,
 ): boolean {
   const { breakerState } = context;
-  // `emergencyLeadWidth`: the unit may break after its first legal piece,
-  // so the forbidden end also moves down when it fits beside that piece.
+  // `emergencyLead`: the unit may break after this first piece of it, so the
+  // forbidden end also moves down when it fits beside that piece.
   // The moved text leads a whole continuation line; under the tables the
   // moved text and the unit are measured as that line's start
   // (KinsokuLine.lineStartAdvance).
   const tables = perLanguageTables(context.kinsoku);
   const nextLine = tables ? lineFitWidth(context, breakerState.lineMaxWidth) : wholeLineMeasure(context);
   const unit = { width: unitWidth, text: unitText };
-  const emergencyLead = emergencyLeadWidth === undefined ? undefined
-    : { width: emergencyLeadWidth, text: minimalUnit(context, s, emergencyLeadWidth) };
   const retraction = context.retractLineEndForbidden(s, (moved) => context.fitsMeasuredWidth(moved(unit), nextLine)
     || (emergencyLead !== undefined && context.fitsMeasuredWidth(moved(emergencyLead), nextLine)));
   // A forbidden end that cannot move (it is all the line holds) stays
   // beside the unit's emergency prefix rather than ending the line alone.
-  if (emergencyLeadWidth !== undefined && retraction.kind !== 'retracted' && lineEndsForbidden(context)) return false;
+  if (emergencyLead !== undefined && retraction.kind !== 'retracted' && lineEndsForbidden(context)
+    && context.fitsMeasuredWidth(breakerState.currentWidth + emergencyLead.width, context.availW())) return false;
   context.flush(undefined, false, retraction.kind === 'retracted' ? retraction.tail.src : s.src);
   if (retraction.kind !== 'retracted') {
     // `s` goes on to lead the fresh line without being processed again.
@@ -2290,12 +2314,11 @@ function prepareAtomicTextFit(
 ): boolean {
   const { breakerState, flush, availW, segAdvance, strAdvance } = context;
   const { s, w, trailingSpaceW, sDictSea, fitWidthFor } = frame;
-  const preferWholeWord = prefersWholeWordAtScriptBoundary(context, s);
   const follower = breakerState.queue.peek() as LayoutTextSeg | undefined;
   // A leader's own internal opportunity ends the admission unit. If its
   // full segment fits but the next legal follower prefix does not, select
   // that opportunity before placing the leader; otherwise the tail forces overflow.
-  if (!preferWholeWord && s.explicitBreaks && follower?.joinPrev) {
+  if (s.explicitBreaks && follower?.joinPrev) {
     const whole = measureJoinedTextUnit(s, breakerState.queue, context, w, trailingSpaceW, 0, false, 'whole-leader',
       joinedUnitInkBound(context));
     const wholeFitWidth = fitWidthFor(whole.width, whole.trailingSpace, whole.next, whole.pieces);
@@ -2321,7 +2344,7 @@ function prepareAtomicTextFit(
         // §17.3.1.16: a line-end-forbidden end moves down when it fits
         // beside the leader's first legal piece, as the leader may break
         // there on the fresh line.
-        if (endLineBefore(context, s, wholeFitWidth, minimalLeadWidth(context, s), () => whole)) return true;
+        if (endLineBefore(context, s, wholeFitWidth, minimalLead(context, s), () => whole)) return true;
         // A forbidden end that cannot move kept the line open: the leader
         // goes on to its emergency split beside it.
         if (breakerState.currentLine.length === 0) {
@@ -2346,7 +2369,7 @@ function prepareAtomicTextFit(
     placedUnitOf(s) === undefined &&
     !listLabelOnlyLine &&
     breakerState.currentLine.length > 0 &&
-    (follower?.joinPrev || preferWholeWord && follower?.explicitBreakBefore) &&
+    follower?.joinPrev &&
     ((breakerState.queue.peek() as LayoutTextSeg | undefined)?.hardJoinPrev === true ||
       !hasCJKBreakOpportunity(s.text)) &&
     // A SEA (Thai/Lao/Khmer) lead with usable word breaks is NOT atomic — the
@@ -2354,7 +2377,7 @@ function prepareAtomicTextFit(
     ((breakerState.queue.peek() as LayoutTextSeg | undefined)?.hardJoinPrev === true ||
       !(s.seaBreaks && s.seaBreaks.length > 0))
   ) {
-    const group = measureJoinedTextUnit(s, breakerState.queue, context, w, trailingSpaceW, 0, false, preferWholeWord ? 'whole-word' : 'prefix',
+    const group = measureJoinedTextUnit(s, breakerState.queue, context, w, trailingSpaceW, 0, false, 'prefix',
       joinedUnitInkBound(context));
     const groupFitWidth = fitWidthFor(group.width, group.trailingSpace, group.next, group.pieces);
     // WORD_OVERLONG_HEAD_AFTER_ANCHOR: a line holding only inkless items
@@ -2377,7 +2400,7 @@ function prepareAtomicTextFit(
       // overlong unit still breaks at its emergency boundaries, so a
       // line-end-forbidden end moves down beside the unit's first piece.
       const hardUnit = group.pieces.some((piece) => (piece.segment as LayoutTextSeg).hardJoinPrev === true);
-      if (endLineBefore(context, s, groupFitWidth, hardUnit ? minimalLeadWidth(context, s) : undefined,
+      if (endLineBefore(context, s, groupFitWidth, hardUnit ? minimalLead(context, s) : leadBeforeGluedDash(context, s, w, group.pieces),
         () => group)) return true;
     }
   }

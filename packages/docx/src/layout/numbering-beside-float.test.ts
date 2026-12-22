@@ -342,7 +342,10 @@ describe('numbered first line across float gaps (#2055, word-numbered-first-line
     // leaves 15pt after its body and hangs it.
     const custom = { marker: '1', ind: '<w:tabs><w:tab w:val="left" w:pos="1700"/><w:tab w:val="left" w:pos="9780"/></w:tabs><w:ind w:left="0" w:hanging="0"/>' };
     expect(anchoredParagraphLines(squareShape(40, 100, 50, 60), '.', custom,
-      { compatibilityMode: 15, advancePt: 20 })[0]).toMatchObject({ topPt: 0, text: '.' });
+      { compatibilityMode: 14, advancePt: 20 })[0]).toMatchObject({ topPt: 0, text: '.' });
+    // Mode 15 hangs no mark (WORD_JUSTIFICATION_PUNCTUATION_HANG).
+    expect(anchoredParagraphLines(squareShape(40, 100, 50, 60), '.', custom,
+      { compatibilityMode: 15, advancePt: 20 })[0]).toMatchObject({ topPt: 60, text: '.' });
   });
 
   it('does not hang punctuation in a retried gap that ends at an exclusion', () => {
@@ -391,11 +394,12 @@ describe('over-wide first word after a float anchor (#2057, word-overlong-head-a
   it('keeps the established empty line before a joined unit holding SEA dictionary text (unmeasured)', () => {
     // A Thai word and a bold "!" in separate runs (110pt per character, 550pt
     // in all) after the anchor of a float past the band edge: the joined-run
-    // preflight still ends the anchor-only line first for SEA text.
+    // preflight still ends the anchor-only line first for SEA text; the word is
+    // then cut before the "!", which does not fit.
     const thai = '\u0e20\u0e32\u0e29\u0e32';
     const lines = anchoredParagraphLines(squareShape(24, 505, 1, 10), [thai, '!'], null, { advancePt: 110 });
     expect(lines.map(({ topPt, text }) => ({ topPt, text }))).toEqual([
-      { topPt: 0, text: '' }, { topPt: 10, text: `${thai}!` },
+      { topPt: 0, text: '' }, { topPt: 10, text: thai },
     ]);
   });
 

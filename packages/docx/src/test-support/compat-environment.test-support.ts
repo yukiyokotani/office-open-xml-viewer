@@ -26,7 +26,9 @@ export function withCompat<T extends object>(
   const rest: Record<string, unknown> = {};
   let present = false;
   for (const [key, value] of Object.entries(environment)) {
-    if ((SETTINGS_KEYS as readonly string[]).includes(key)) {
+    // The rules that read the setting itself take it from the environment.
+    if (key === 'characterSpacingControl') { settings[key] = value; rest[key] = value; }
+    else if ((SETTINGS_KEYS as readonly string[]).includes(key)) {
       present = true;
       settings[key] = value;
     } else {

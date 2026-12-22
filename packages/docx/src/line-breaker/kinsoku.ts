@@ -1,8 +1,9 @@
 import { advanceLineBoundary } from './source-cursor.js';
 import { retractLineItems } from './line-admission.js';
+import { isWordLineBreakDash } from '../layout/line-compatibility.js';
 import { placedUnitOf } from './ruby-cell.js';
 import type { KinsokuRules } from '@silurus/ooxml-core';
-import { DEFAULT_KINSOKU_RULES, graphemeClusterOffsets, isCjkBreakChar } from '@silurus/ooxml-core';
+import { DEFAULT_KINSOKU_RULES, graphemeClusterOffsets, isCjkBreakChar, lineBreakClass } from '@silurus/ooxml-core';
 import type { TextBreakWindow } from './text-break-window.js';
 import { type LayoutImageSeg, type LayoutMathSeg, type LayoutSeg, type LayoutTabSeg, type LayoutTextSeg } from './model.js';
 import { gluedMemberMayRetract, isInklessLineItem, type createLineBreakerState } from './break-queue.js';
@@ -449,6 +450,34 @@ function cjkSeamLeadForbidden(
   return isCjkBreakChar(lead) || (end !== undefined && isCjkBreakChar(end));
 }
 
+/** A dash glued to the text before it (WORD_DASH_LINE_BREAKS): the seam is no
+ * ordinary break, but a unit wider than its line is cut there. */
+export function gluedDash(item: LayoutTextSeg): boolean {
+  return item.joinPrev === true && item.hardJoinPrev !== true && isWordLineBreakDash(item.text.codePointAt(0) ?? -1);
+}
+
+/** Whether the per-character table keeps `lead` from beginning a line after
+ * `line`: a CJK mark, or a mark that ends CJK text, itself or after other such
+ * marks and dashes (WORD_DASH_LINE_BREAKS). A mark of a word of another script
+ * is not: a unit wider than its line is cut before it as before any character
+ * (WORD_OVERLONG_TOKEN_EMERGENCY_BREAK). */
+export function markOfCjkText(
+  line: readonly LineItem[], lead: number, kinsoku: Pick<KinsokuRules, 'lineStartForbidden'>,
+): boolean {
+  if (!kinsoku.lineStartForbidden.has(lead)) return false;
+  let base = lead;
+  for (let point: LinePoint = { index: line.length, offset: 0 };
+    kinsoku.lineStartForbidden.has(base) || isWordLineBreakDash(base);) {
+    if (isCjkBreakChar(base)) return true;
+    const before = clusterBaseEndingAt(line, point);
+    const previous = previousPoint(line, point);
+    if (before === undefined || previous === undefined) return false;
+    base = before;
+    point = previous;
+  }
+  return isCjkBreakChar(base) || lineBreakClass(base) === 'ID';
+}
+
 /** UAX #14 LB13: ASCII closing punctuation (CL, CP), exclamation (EX) and
  * infix separators (IS) that no break may precede, in any script. */
 const UAX14_LB13_ASCII_NON_STARTERS: ReadonlySet<number> = new Set([...'!),.:;?]}'].map((ch) => ch.codePointAt(0)!));
@@ -616,7 +645,8 @@ function lineRetractionPoint(
 /** lineRetractionPoint under the established rules: the last boundary at
  * or before the line end (`mustMove`: strictly before it) that leaves no
  * line-end-forbidden character ending the line, no line-start-forbidden
- * character or space leading the next and no grapheme cluster cut. */
+ * character (a glued dash excepted: gluedDash) or space leading the next and
+ * no grapheme cluster cut. */
 function establishedLineRetractionPoint(
   breakerState: BreakerState,
   kinsoku: KinsokuRules,
@@ -635,7 +665,8 @@ function establishedLineRetractionPoint(
     const lead = codePointLeadingAt(line, point, next);
     const end = codePointEndingAt(line, point);
     if (splitsCluster(line, point, lead)) continue;
-    if (lead !== undefined
+    const item = line[point.index];
+    if (lead !== undefined && !(point.offset === 0 && isText(item) && gluedDash(item))
       && (WHITESPACE_RE.test(String.fromCodePoint(lead)) || kinsoku.lineStartForbidden.has(lead))) continue;
     if (end !== undefined && kinsoku.lineEndForbidden.has(end)) continue;
     if (point.offset === 0 && !contentBefore(line, point.index)) break;

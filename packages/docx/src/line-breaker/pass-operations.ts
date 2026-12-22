@@ -369,7 +369,7 @@ export function minimalLegalTextPrefix(operationState: PassOperationState, segme
  * overflow punctuation mark. `head` itself when the unit has no such mark. */
 function hangingHeadWidth(operationState: PassOperationState, head: number): number {
   const { breakerState, overflowPunct } = operationState;
-  if (!overflowPunct) return head;
+  if (!overflowPunct || operationState.cjkClosingMarkHang === 'none') return head;
   const items = breakerState.queue[Symbol.iterator]();
   let item = items.next();
   // As at break time, a lone mark may hang after any item already on the

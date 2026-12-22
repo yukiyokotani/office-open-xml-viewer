@@ -46,6 +46,10 @@ import {
   wordBalancedConsecutiveSpaceCellApplies,
   wordBalancedLinesAndCharsGridDeltaFactor,
   wordExternalLinkSyntaxBreakOffsets,
+  isWordLineBreakDash,
+  wordDashBreaksBefore,
+  wordDashBreaksWords,
+  wordDashJoinsAfter,
   wordInlineDrawingTurnsFootprint,
   wordInlinePictureClipsToLine,
   WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM,
@@ -752,6 +756,9 @@ function widthBalanceSpaceAdjustmentPartsOf(
   return differs ? Object.freeze(parts) : undefined;
 }
 
+/** A group that holds a WORD_DASH_LINE_BREAKS dash. */
+const DASH_RE = /[-\u2013\u2014]/u;
+
 /** Resolve source-level no-break ownership and adjacent UAX14/fitText seams
  * after every display segment has been emitted. */
 /** Linear projection onto immutable offset windows. A real source/font seam
@@ -785,13 +792,16 @@ export function finalizeBuiltSegments(
   projectNoBreakRanges(runs, segs);
   protectGlueCharacters(segs);
 
-  // ECMA-376 §17.3.3.18 permits ordinary U+002D breaks, including numeric
-  // identifiers. This DOCX tailoring overrides LB25 only inside a word:
-  // signed numbers after an opening bracket/start and LB21a's Hebrew-to-other
-  // boundary retain their Unicode protection. LB9 combining bases and grapheme
-  // boundaries use the complete displayed text, irrespective of font/run seams.
-  // This acquires opportunities, without splitting or merging shaped segments.
-  // Atomic cells and external-link syntax have their own owners below.
+  // WORD_DASH_LINE_BREAKS: the opportunities after U+002D (ECMA-376
+  // §17.3.3.18), U+2013 and U+2014 that the document has (dashLineBreaks),
+  // and the seams beside them that are none.
+  // LB9 combining bases and grapheme boundaries use the complete displayed
+  // text, irrespective of font/run seams. This acquires opportunities, without
+  // splitting or merging shaped segments. Atomic cells and external-link
+  // syntax have their own owners below. The kinsoku rules of the pass veto an
+  // opportunity, except the one of a U+002D between letters or digits.
+  const tables = environment.kinsoku?.enabled ? environment.kinsoku : DEFAULT_KINSOKU_RULES;
+  const { dashLineBreaks } = compatOf(environment);
   let rubyOwnedRuns: Set<number | undefined> | undefined;
   for (const segment of segs) {
     if ('text' in segment && rubyCellOf(segment)) (rubyOwnedRuns ??= new Set()).add(segment.sourceRunIndex);
@@ -803,13 +813,13 @@ export function finalizeBuiltSegments(
     if (!ordinary(segs[start]!)) { start++; continue; }
     let end = start;
     const group: LayoutTextSeg[] = [];
-    let hasHyphen = false;
+    let hasDash = false;
     while (end < segs.length && ordinary(segs[end]!)) {
       const segment = segs[end++] as LayoutTextSeg;
       group.push(segment);
-      hasHyphen ||= segment.text.includes('-');
+      hasDash ||= DASH_RE.test(segment.text);
     }
-    if (hasHyphen) {
+    if (hasDash) {
       const text = group.map(segment => segment.text).join('');
       const boundaries = [...graphemeClusterOffsets(text), text.length];
       let boundaryIndex = 0;
@@ -827,36 +837,39 @@ export function finalizeBuiltSegments(
         origin += segment.text.length;
       }
       const offsets: number[] = [];
-      const prohibitedHyphenEnds = new Set<number>();
+      const gluedSeams = new Set<number>();
       let cursor = 0;
-      let baseClass: ReturnType<typeof lineBreakClass> | undefined;
-      const wordClass = (c: typeof baseClass) => c === 'AL' || c === 'HL' || c === 'NU';
+      let base: number | undefined;
+      const inWord = (cp: number | undefined) => cp !== undefined && /^(?:AL|HL|NU)$/u.test(lineBreakClass(cp));
       for (const scalar of text) {
-        const cls = lineBreakClass(scalar.codePointAt(0)!);
+        const codePoint = scalar.codePointAt(0)!;
+        const cls = lineBreakClass(codePoint);
         const offset = cursor + scalar.length;
         while (boundaries[boundaryIndex]! <= cursor) boundaryIndex++;
         const clusterEnd = boundaries[boundaryIndex]!;
-        if (scalar === '-' && clusterEnd < text.length) {
-          prohibitedHyphenEnds.add(clusterEnd);
-          const rightClass = lineBreakClass(text.codePointAt(clusterEnd)!);
-          if (wordClass(baseClass) && wordClass(rightClass) && !(baseClass === 'HL' && rightClass !== 'HL')
+        const dash = isWordLineBreakDash(codePoint);
+        if (dash && base !== undefined && wordDashJoinsAfter(base)) gluedSeams.add(cursor);
+        if (dash && clusterEnd < text.length) {
+          const after = text.codePointAt(clusterEnd)!;
+          const vetoed = seamLeadForbidden(after, tables) || tables.lineEndForbidden.has(codePoint);
+          if (wordDashBreaksBefore(base, codePoint, after, dashLineBreaks)
+            && (!vetoed || codePoint === 0x2d && inWord(base) && inWord(after))
             && text.codePointAt(clusterEnd - 1) !== 0x200d
             && !protectedOffsets.has(offset) && !protectedOffsets.has(clusterEnd)) {
             offsets.push(clusterEnd);
-            prohibitedHyphenEnds.delete(clusterEnd);
-          }
+          } else if (codePoint === 0x2d || !wordDashBreaksWords(codePoint, dashLineBreaks)) gluedSeams.add(clusterEnd);
         }
         // LB9: CM/ZWJ inherit a preceding base; the grapheme check above still
-        // places any hyphen opportunity after its complete extended grapheme.
-        if (cls !== 'CM' && cls !== 'ZWJ') baseClass = cls;
+        // places any dash opportunity after its complete extended grapheme.
+        if (cls !== 'CM' && cls !== 'ZWJ') base = codePoint;
         cursor = offset;
       }
       projectTextBreakOffsets(group, Object.freeze(offsets));
-      // A rendering seam after a rejected hyphen is not an alternate route
+      // A rendering seam at a rejected boundary is not an alternate route
       // around the complete-text classifier (including Hebrew and signs).
       let seam = 0;
       for (const segment of group) {
-        if (prohibitedHyphenEnds.has(seam)) segment.joinPrev = true;
+        if (gluedSeams.has(seam)) segment.joinPrev = true;
         seam += segment.text.length;
       }
     }

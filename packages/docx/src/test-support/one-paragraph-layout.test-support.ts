@@ -48,6 +48,8 @@ export interface Options {
   readonly widthPt?: number;
   readonly eastAsia?: string;
   readonly settings?: string;
+  /** 15 when absent; `null` authors none. */
+  readonly compatibilityMode?: number | null;
   readonly paragraphProperties?: string;
   readonly table?: boolean;
   /** With `table`: an AutoFit table of preferred width `widthPt`. */
@@ -65,7 +67,7 @@ export function parse(content: string, options: Options = {}): DocxDocumentModel
   const files = new Map<string, string>([
     ['word/document.xml', `<w:document xmlns:w="${W}"><w:body>${body}<w:sectPr><w:pgSz w:w="${options.table ? width + 2000 : width}" w:h="40000"/><w:pgMar w:top="400" w:right="0" w:bottom="400" w:left="0" w:header="0" w:footer="0"/>${options.sectionProperties ?? ''}</w:sectPr></w:body></w:document>`],
     ['word/styles.xml', `<w:styles xmlns:w="${W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Probe" w:hAnsi="Probe" w:eastAsia="Probe" w:cs="Probe"/><w:sz w:val="40"/>${options.eastAsia ? `<w:lang w:val="en-US" w:eastAsia="${options.eastAsia}"/>` : ''}</w:rPr></w:rPrDefault></w:docDefaults></w:styles>`],
-    ['word/settings.xml', `<w:settings xmlns:w="${W}">${options.settings ?? ''}<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat></w:settings>`],
+    ['word/settings.xml', `<w:settings xmlns:w="${W}">${options.settings ?? ''}${options.compatibilityMode === null ? '' : `<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${options.compatibilityMode ?? 15}"/></w:compat>`}</w:settings>`],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/><Relationship Id="t" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>`],
     ['_rels/.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`],
     ['[Content_Types].xml', `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>`],
