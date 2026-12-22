@@ -10332,6 +10332,10 @@ export function sliceParagraphLayout(
     spacing: {
       beforePt: continuation.continuesFromPrevious ? 0 : acquired.spacing.beforePt,
       afterPt: continuation.continuesOnNext ? 0 : acquired.spacing.afterPt,
+      ...(acquired.spacing.borderBeforePt && !continuation.continuesFromPrevious
+        ? { borderBeforePt: acquired.spacing.borderBeforePt } : {}),
+      ...(acquired.spacing.borderAfterPt && !continuation.continuesOnNext
+        ? { borderAfterPt: acquired.spacing.borderAfterPt } : {}),
     },
     inkBounds: decoration?.box ?? lineInkBounds,
     borders: decoration?.borders ?? acquired.borders
