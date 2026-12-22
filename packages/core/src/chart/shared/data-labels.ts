@@ -451,7 +451,10 @@ function drawBoundedDataLabelWithLegendKey(
   if (text && !richBlock) {
     lines = fitStyledDataLabelLines(
       source,
-      Math.max(0, placement.maxWidth - keyWidth - gap),
+      // Subtracting the key from the uncut width could round below the text.
+      sourceRotated.w === sourceWidth && placement.maxWidth >= sourceWidth
+        ? sourceTextWidth + insets.left + insets.right
+        : Math.max(0, placement.maxWidth - keyWidth - gap),
       placement.maxHeight,
       lineHeight,
       value => ctx.measureText(value).width,
