@@ -86,6 +86,33 @@ describe('a line of tabs alone', () => {
     }
   });
 
+  // Word gives every one of these the mark's line, in modes 12, 14 and 15.
+  it.each([12, 14, 15])('has the mark\'s line under every spacing rule and grid in mode %s', (compatibilityMode) => {
+    const grid = { docGridType: 'lines', docGridLinePitch: 18 };
+    const ptab = { type: 'ptab', alignment: 'right', relativeTo: 'margin', leader: 'none', fontSize: 24 } as Run;
+    for (const section of [SECTION, { ...SECTION, ...grid } as SectionProps]) {
+      for (const lineSpacing of [
+        null, { rule: 'auto', value: 1.5, explicit: true },
+        { rule: 'exact', value: 20, explicit: true }, { rule: 'atLeast', value: 18, explicit: true },
+      ]) {
+        const after = (runs: Run[]) => (layoutBodyModel([para(runs, { lineSpacing }), para([run('ab')])], section,
+          roundingContext(), {}, { compatibilityMode }, { 'own face': FACE })
+          .pages[0]!.layers.body[1] as ParagraphLayout).lines[0]!.baselinePt;
+        const mark = after([]);
+        expect(after([run('\t\t', { fontSize: 24 })])).toBeCloseTo(mark, 6);
+        expect(after([ptab])).toBeCloseTo(mark, 6);
+      }
+    }
+  });
+
+  it('has its own run\'s line where it wraps, and the mark\'s where it ends the paragraph', () => {
+    // The column holds seven default stops.
+    const [first, last, ...rest] = lines(para([run('\t'.repeat(10), { fontSize: 24 })]));
+    expect(rest).toHaveLength(0);
+    expect(first!.advancePt).toBeCloseTo(28.8, 6);
+    expect(last!.advancePt).toBeCloseTo(14.4, 6);
+  });
+
   it.each([
     ['a face with parsed metrics', {}],
     ['a face installed on the host', { fontFamily: 'Host Face' }],

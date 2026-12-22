@@ -2171,10 +2171,11 @@ function addLineMetrics(
 
 /** A tab sizes a line with other content by its em box only (the content's
  * face decides the line). A line of tabs alone has no other content: replace
- * the em boxes with the box of a character of each run (§17.3.1.33). The
- * paragraph's last line then takes its mark's box instead, in
- * measureParagraph (WORD_TAB_ONLY_LINE_MARK_HEIGHT). A list label's separator
- * tab adds no metrics to its line, and an item without run fonts
+ * the em boxes with the box of a character of each run (§17.3.1.33), which
+ * WORD_TAB_ONLY_LINE_MARK_HEIGHT gives a wrapped line and, for want of the
+ * break's own properties, a line before a manual break. measureParagraph
+ * gives the paragraph's last line its mark's box instead. A list label's
+ * separator tab adds no metrics to its line, and an item without run fonts
  * (w:ptab) or with a producer's own box (LIBREOFFICE_FONT_LINE_BOX) keeps
  * the box it has.
  *
