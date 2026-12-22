@@ -1,4 +1,5 @@
 import { counterRotatedFillTransform } from './fill-frame';
+import { hexRgb } from './hex-rgb';
 import type { GradientFill, GradientStop } from '../types/common';
 import { createAuxCanvasForContext } from '../canvas/aux-canvas';
 import { brushSurfaceUnavailable } from '../canvas/strict-brush-surface';
@@ -257,8 +258,7 @@ function colorTable(ctx: CanvasRenderingContext2D, stops: readonly GradientStop[
 
 function rgba(color: string): [number, number, number, number] {
   const hex = color.replace(/^#/, '');
-  const value = (offset: number) => Number.parseInt(hex.slice(offset, offset + 2), 16);
-  return [value(0), value(2), value(4), hex.length >= 8 ? value(6) : 255];
+  return [...hexRgb(hex), hex.length >= 8 ? Number.parseInt(hex.slice(6, 8), 16) : 255];
 }
 
 /** Gradient position of point (u, v) in the band of edge a→b, or -1. The band

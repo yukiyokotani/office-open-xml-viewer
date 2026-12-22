@@ -96,6 +96,45 @@ fn child(parent: Ctx, local: &[u8]) -> Option<Ctx> {
 /// pgBorders / cols / footnotePr, and a leaf written with an end tag.
 const MAX_DEPTH: usize = 5;
 
+/// word-section-mark-page-break: whether anything but the paragraph mark
+/// stands after the last page break of a paragraph, or in all of it where it
+/// has none. Only the elements named here carry nothing; whatever else the
+/// source holds, known or not and shown or not, counts as content.
+struct Tail {
+    /// Open elements below the paragraph; `run`: the outermost is a run.
+    depth: usize,
+    run: bool,
+    bare: bool,
+}
+
+impl Tail {
+    fn element(&mut self, local: Option<&[u8]>, page_break: impl FnOnce() -> bool, empty: bool) {
+        match (self.depth, local) {
+            (0, Some(b"r")) => self.run = true,
+            (0, local) => {
+                self.run = false;
+                self.bare &= matches!(
+                    local,
+                    Some(
+                        b"pPr"
+                            | b"bookmarkStart"
+                            | b"bookmarkEnd"
+                            | b"proofErr"
+                            | b"permStart"
+                            | b"permEnd"
+                    )
+                );
+            }
+            (1, Some(b"rPr" | b"lastRenderedPageBreak")) if self.run => {}
+            (1, Some(b"br")) if self.run => self.bare = page_break(),
+            (1, _) if self.run => self.bare = false,
+            // Properties, or inside an element that already counts.
+            _ => {}
+        }
+        self.depth += usize::from(!empty);
+    }
+}
+
 /// Raw scan of one body paragraph.
 pub(crate) struct BreakLineSourceScan {
     /// Open contexts, `stack[..depth]`, inline: no allocation per paragraph.
@@ -105,6 +144,7 @@ pub(crate) struct BreakLineSourceScan {
     text_ok: bool,
     page_breaks: usize,
     preserved_text: bool,
+    tail: Tail,
 }
 
 impl BreakLineSourceScan {
@@ -125,6 +165,11 @@ impl BreakLineSourceScan {
             text_ok: direct_body_child && paragraph && successor,
             page_breaks: 0,
             preserved_text: false,
+            tail: Tail {
+                depth: 0,
+                run: false,
+                bare: paragraph,
+            },
         }
     }
 
@@ -145,11 +190,14 @@ impl BreakLineSourceScan {
         context: &NamespaceContext,
         empty: bool,
     ) {
+        let local = start.local_name();
+        let local = local.as_ref();
+        let is_page_break = || w_attribute(start, context, b"type").as_deref() == Some("page");
+        self.tail
+            .element(is_w_ns(namespace).then_some(local), is_page_break, empty);
         if self.dead() {
             return;
         }
-        let local = start.local_name();
-        let local = local.as_ref();
         let Some(parent) = self.top() else {
             self.decline();
             return;
@@ -180,7 +228,7 @@ impl BreakLineSourceScan {
             // No break of any kind in a successor; exactly one authored page
             // break, and no other break, in a break paragraph.
             self.text_ok = false;
-            if w_attribute(start, context, b"type").as_deref() == Some("page") {
+            if is_page_break() {
                 self.page_breaks += 1;
             } else {
                 self.break_ok = false;
@@ -200,7 +248,14 @@ impl BreakLineSourceScan {
         self.depth.checked_sub(1).map(|index| self.stack[index])
     }
 
+    /// Whether only the paragraph mark follows the last page break, or the
+    /// paragraph is only its mark.
+    pub(crate) fn tail_is_bare(&self) -> bool {
+        self.tail.bare
+    }
+
     pub(crate) fn end(&mut self) {
+        self.tail.depth = self.tail.depth.saturating_sub(1);
         if !self.dead() {
             self.depth = self.depth.saturating_sub(1);
         }

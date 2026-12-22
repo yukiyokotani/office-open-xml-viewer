@@ -107,6 +107,13 @@ export interface DocxCompatProfile {
    * table that does not fit a page and excepts no nested table).
    * @compatRule word-nested-table-header-rows-once */
   readonly nestedTableHeaderRows: 'once' | 'repeat';
+  /** Whether the text of a rotated table cell can make its row taller and
+   * its AutoFit column wider. In Word it cannot (compatibility modes 14 and
+   * 15 measured); mode 11, which the DOC reader uses, is unmeasured, and the
+   * producer setting `__plainTableRowPagination` fits the row to the text.
+   * @compatRule word-rotated-cell-auto-row-height
+   * @compatRule word-rotated-cell-auto-fit-width */
+  readonly rotatedTextSizesTable: boolean;
   /** The fields of a header row (§17.4.49) repeated on a later page: Word
    * shows the results of the row's first occurrence in every compatibility
    * mode (`first-occurrence`). A model under the producer setting
@@ -295,8 +302,9 @@ export interface DocxCompatProfile {
    */
   readonly tabDisplacedReadingFrame: boolean;
   /**
-   * Document gate of the Latin interword floor: always, only for runs without
-   * an explicit kerning threshold, or never.
+   * Document gate of the Latin interword floor: always (below mode 15), only
+   * for runs without an explicit kerning threshold (omitted mode), or never
+   * (mode 15 and above).
    * @compatRule word-latin-interword-xavg-floor
    */
   readonly latinInterwordXavgFloor: 'always' | 'without-explicit-kerning' | 'never';
@@ -379,6 +387,10 @@ export interface DocxCompatProfile {
   readonly doNotUseIndentAsNumberingTabStop: boolean;
   /** @compatSetting ECMA-376 Part 4 §14.8.3.31 */
   readonly noTabHangInd: boolean;
+  /** Whether a section-ending mark that would stand alone on its page has
+   * none: compatibility mode omitted, 12, 14 or 15 (mode 11 is unmeasured).
+   * @compatRule word-section-mark-page-break */
+  readonly loneSectionMarkCollapses: boolean;
 }
 
 /** The `w:settings` facts the profile reads, plus the producer (non-DOCX)
@@ -436,6 +448,7 @@ export function buildDocxCompatProfile(
     overBandCellUnit: settings?.__plainTableRowPagination === true ? 'clip'
       : mode15 ? 'unclipped' : 'clip',
     nestedTableHeaderRows: settings?.__plainTableRowPagination === true ? 'repeat' : 'once',
+    rotatedTextSizesTable: settings?.__plainTableRowPagination === true || mode === 11,
     repeatedHeaderRowFields: settings?.__plainTableRowPagination === true ? 'each-page' : 'first-occurrence',
     continuousSectionKeepsFootnotePage: mode15,
     footnoteLayoutLikeWW8: flag(settings?.footnoteLayoutLikeWW8),
@@ -471,7 +484,7 @@ export function buildDocxCompatProfile(
     // OpenType independence is measured in mode 14 only.
     latinInterwordXavgFloor: authoredPreMode15
       ? (mode14 || !enableOpenTypeFeatures ? 'always' : 'never')
-      : (!lineWrapLikeWord6 && !enableOpenTypeFeatures ? 'without-explicit-kerning' : 'never'),
+      : (omitted && !lineWrapLikeWord6 && !enableOpenTypeFeatures ? 'without-explicit-kerning' : 'never'),
     compressedSpaceLineFitMode: authoredPreMode15,
     firstOwnerClosingPairAdvance: omitted || measuredMode,
     characterSpacingKeepsPunctuationCells: mode15,
@@ -492,6 +505,7 @@ export function buildDocxCompatProfile(
     ww11IndentRules,
     doNotUseIndentAsNumberingTabStop,
     noTabHangInd,
+    loneSectionMarkCollapses: omitted || mode === 12 || mode14 || mode15,
   });
 }
 

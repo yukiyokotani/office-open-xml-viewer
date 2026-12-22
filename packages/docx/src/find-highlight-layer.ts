@@ -156,8 +156,8 @@ function measuredSliceInterval(
   // Match offsets are UTF-16; count tracking with the same rendered-
   // character rule as layout. Marks and unselected SHY add no run pitch.
   // Exclude the pitch following the slice's final rendered character.
-  const sliceCount = countSpacingCharacters(run.text.slice(start, end)).pitchBearing;
-  const prefixCount = countSpacingCharacters(run.text.slice(0, start)).pitchBearing;
+  const sliceCount = countSpacingCharacters(run.text, start, end).pitchBearing;
+  const prefixCount = countSpacingCharacters(run.text, 0, start).pitchBearing;
   const pitchedX = extent.x + prefixCount * pitch;
   // Keep main's multiply-before-add order for ordinary slices as well.
   const pitchedWidth = extent.width + Math.max(0, sliceCount - 1) * pitch;

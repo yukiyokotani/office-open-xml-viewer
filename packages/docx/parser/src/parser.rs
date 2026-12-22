@@ -6,13 +6,14 @@ use ooxml_common::depth::{parse_guarded, DepthGuard};
 use ooxml_common::drawing::{parse_xsd_bool, DrawingGroupSpec, DrawingGroupTransform, DrawingRect};
 use ooxml_common::fill::{parse_fill_rect, parse_tile};
 use ooxml_common::ns::{attr_ns, is_w_ns, is_wp_ns, math, relationships, wordprocessingml};
-use ooxml_common::package_session::{
-    PackageEntryStream, PackageOperation, PackageSessionHandle, RetainedPackageOperation,
-};
+use ooxml_common::package_session::PackageEntryStream;
 use ooxml_common::rels::{
     parse_rels as parse_opc_rels, relationship_part_path, resolve_part_name, RelTarget, TargetMode,
 };
-use ooxml_common::resource::ResourceUsage;
+use ooxml_common::resource::OoxmlFormat;
+use ooxml_common::retained_package::{
+    read_zip_bytes, read_zip_string, FormatPackage, RetainedPackage,
+};
 // Production parses go through `ooxml_common::depth::parse_guarded` (depth-guarded
 // before retaining a DOM). The `XmlDoc` alias survives only for
 // the in-module unit tests, which parse trusted, hand-written fixtures directly.
@@ -96,8 +97,7 @@ const DEFAULT_FONT_SIZE: f64 = 10.0; // pt fallback
 /// call owns one explicit operation. Focused parser tests lazily receive a
 /// compatibility operation while using the same bounded decoder path.
 pub(crate) struct Zip {
-    session: PackageSessionHandle,
-    operation: RetainedPackageOperation,
+    package: RetainedPackage,
 }
 
 impl Zip {
@@ -105,60 +105,26 @@ impl Zip {
     pub(crate) fn new(source: std::io::Cursor<Vec<u8>>) -> Result<Self, String> {
         open_zip(source.into_inner())
     }
-
-    pub(crate) fn begin_operation(&mut self, name: &str) -> Result<(), String> {
-        self.operation.begin(&self.session, name)
-    }
-
-    pub(crate) fn operation(&mut self) -> Result<&PackageOperation, String> {
-        #[cfg(test)]
-        let compatibility_name = Some("docx-parser-compat");
-        #[cfg(not(test))]
-        let compatibility_name = None;
-        self.operation.operation(&self.session, compatibility_name)
-    }
-
-    pub(crate) fn operation_usage(&self) -> Option<ResourceUsage> {
-        self.operation.usage()
-    }
-
-    pub(crate) fn usage(&self) -> ResourceUsage {
-        self.session.usage()
-    }
-
-    pub(crate) fn finish_operation(&mut self) -> Result<(), String> {
-        self.operation.finish()
-    }
-
-    pub(crate) fn cancel_operation(&mut self) {
-        self.operation.cancel();
-    }
-
-    pub(crate) fn run_operation<T>(
-        &mut self,
-        name: &str,
-        run: impl FnOnce(&mut Self) -> Result<T, String>,
-    ) -> Result<T, String> {
-        self.begin_operation(name)?;
-        let _resource_scope = self.operation()?.resource_scope()?;
-        let result = run(self);
-        self.operation.settle(&self.session, result)
-    }
-
-    pub(crate) fn assert_healthy(&self) -> Result<(), String> {
-        self.session.assert_healthy()
-    }
-
-    /// Stored ZIP item name of the part equivalent to `path` (ECMA-376 Part 2
-    /// §6.2.2.3: ASCII case folding and percent-encoded unreserved
-    /// characters). Consults only the central directory; nothing is inflated.
-    fn entry_name(&self, path: &str) -> Option<String> {
-        self.session.entry_name(path)
-    }
 }
 
-fn read_zip_string(zip: &mut Zip, path: &str) -> Result<String, String> {
-    zip.operation()?.read_string(path)
+impl FormatPackage for Zip {
+    const FORMAT: OoxmlFormat = OoxmlFormat::Docx;
+    #[cfg(test)]
+    const COMPATIBILITY_OPERATION: Option<&'static str> = Some("docx-parser-compat");
+    #[cfg(not(test))]
+    const COMPATIBILITY_OPERATION: Option<&'static str> = None;
+
+    fn from_retained(package: RetainedPackage) -> Self {
+        Self { package }
+    }
+
+    fn retained(&self) -> &RetainedPackage {
+        &self.package
+    }
+
+    fn retained_mut(&mut self) -> &mut RetainedPackage {
+        &mut self.package
+    }
 }
 
 fn open_document_body_projector(
@@ -173,10 +139,6 @@ fn open_document_body_projector(
         Some(reporter),
         rids,
     ))
-}
-
-pub(crate) fn read_zip_bytes(zip: &mut Zip, path: &str) -> Result<Vec<u8>, String> {
-    zip.operation()?.read_bytes(path)
 }
 
 /// Section-level header/footer references collected from sectPr.
@@ -958,6 +920,39 @@ mod private_typography_wire_tests {
         assert_eq!(ruby["guideRuns"][0]["rtl"], false);
         assert_eq!(ruby["guideRuns"][0]["cs"], false);
         assert!(ruby["guideRuns"][0]["fontHint"].is_null());
+        assert!(ruby.get("runFontSizePt").is_none());
+    }
+
+    #[test]
+    fn right_vertical_ruby_keeps_the_size_of_the_run_that_holds_it() {
+        let styles = StyleMap::parse(
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="18"/></w:rPr></w:rPrDefault></w:docDefaults>
+              <w:style w:type="character" w:styleId="Mid"><w:rPr><w:sz w:val="26"/></w:rPr></w:style>
+            </w:styles>"#,
+        );
+        for (run_properties, expected) in [
+            ("", 9.0),
+            (r#"<w:rPr><w:rStyle w:val="Mid"/></w:rPr>"#, 13.0),
+            (r#"<w:rPr><w:sz w:val="60"/></w:rPr>"#, 30.0),
+        ] {
+            let paragraph = parse_p(
+                &format!(
+                    r#"<w:r>{run_properties}<w:ruby>
+                      <w:rubyPr><w:rubyAlign w:val="rightVertical"/><w:hps w:val="20"/><w:hpsBaseText w:val="80"/></w:rubyPr>
+                      <w:rt><w:r><w:t>かん</w:t></w:r></w:rt>
+                      <w:rubyBase><w:r><w:rPr><w:sz w:val="40"/></w:rPr><w:t>漢</w:t></w:r></w:rubyBase>
+                    </w:ruby></w:r>"#
+                ),
+                &styles,
+            );
+            let run = first_run_json(&paragraph, "text");
+            assert_eq!(run["fontSize"], 20.0);
+            assert_eq!(
+                run["__typographyAcquisition"]["ruby"]["runFontSizePt"],
+                expected
+            );
+        }
     }
 
     #[test]
@@ -1152,50 +1147,10 @@ fn resolve_section_refs(
     out
 }
 
-/// Open a docx ZIP container, tagging a failure with the container part name.
-/// Internal and test helper only: public entry points admit input through
-/// [`open_document_package`], which also enforces the OPC shape.
+/// Open a docx ZIP container without OPC admission.
 #[cfg(test)]
 pub(crate) fn open_zip(data: Vec<u8>) -> Result<Zip, String> {
-    open_zip_with_limits(data, None, None)
-}
-
-pub(crate) fn open_zip_with_limits(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-) -> Result<Zip, String> {
-    open_zip_with_policy(
-        data,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        None,
-        None,
-    )
-}
-
-pub(crate) fn open_zip_with_policy(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-    max_archive_entries: Option<u64>,
-    internal_limit_scale: Option<u32>,
-) -> Result<Zip, String> {
-    PackageSessionHandle::open_with_governor(
-        data,
-        ooxml_common::resource::ResourceGovernor::from_wasm_with_scale(
-            ooxml_common::resource::OoxmlFormat::Docx,
-            max_archive_entry_bytes,
-            max_total_inflated_bytes,
-            max_archive_entries,
-            internal_limit_scale,
-        ),
-    )
-    .map(|session| Zip {
-        session,
-        operation: RetainedPackageOperation::new("docx"),
-    })
-    .map_err(ooxml_common::zip::tag_container_error)
+    Zip::open_container(data, None, None)
 }
 
 /// Test fixtures build packages through the public admission boundary, so each
@@ -1218,36 +1173,6 @@ pub(crate) fn write_test_content_types<W: std::io::Write + std::io::Seek>(
         .expect("test fixture writes to an in-memory ZIP");
 }
 
-/// Admit a public-boundary input as a WordprocessingML package.
-///
-/// Fails closed with the `ooxml_common::opc` not-OOXML envelope when the bytes
-/// are not a readable ZIP, the ZIP is not an OPC package, or the package lacks
-/// `word/document.xml`. None of these is a damaged document that Word would
-/// partially display, so no placeholder [`Document`] (which would carry a 0x0
-/// section) is produced. Damage inside an admitted package — for example a
-/// malformed `word/document.xml` — still degrades per part inside [`parse`].
-pub(crate) fn open_document_package(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-    max_archive_entries: Option<u64>,
-    internal_limit_scale: Option<u32>,
-) -> Result<Zip, String> {
-    let zip = open_zip_with_policy(
-        data,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        max_archive_entries,
-        internal_limit_scale,
-    )
-    .map_err(ooxml_common::opc::container_open_error)?;
-    ooxml_common::opc::require_ooxml_package(
-        &zip.session,
-        ooxml_common::resource::OoxmlFormat::Docx,
-    )?;
-    Ok(zip)
-}
-
 /// Parse a docx from raw archive bytes. Thin wrapper that opens a fresh
 /// [`Zip`] (owning a copy of `data`) and delegates to [`parse`]. Kept so the
 /// free `parse_docx` WASM entry point and the native `parse_docx_native` path
@@ -1255,7 +1180,7 @@ pub(crate) fn open_document_package(
 /// [`parse`] directly on its retained archive to avoid re-opening it per call.
 ///
 /// Input that is not a WordprocessingML package is rejected by
-/// [`open_document_package`].
+/// [`FormatPackage::open_package`].
 #[cfg(any(test, not(target_arch = "wasm32")))]
 pub fn parse_from_bytes(data: &[u8]) -> Result<Document, String> {
     parse_from_bytes_with_limits(data, None, None, "parse")
@@ -1268,7 +1193,7 @@ pub(crate) fn parse_from_bytes_with_limits(
     max_total_inflated_bytes: Option<u64>,
     operation: &str,
 ) -> Result<Document, String> {
-    let mut zip = open_document_package(
+    let mut zip = Zip::open_package(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
@@ -1284,7 +1209,7 @@ pub(crate) fn parse_from_bytes_streamed_with_limits(
     max_total_inflated_bytes: Option<u64>,
     operation: &str,
 ) -> Result<Document, String> {
-    let mut zip = open_document_package(
+    let mut zip = Zip::open_package(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
@@ -2316,6 +2241,7 @@ impl DocxBodyCursor {
                 .ok_or_else(|| "document body cursor environment is unavailable".to_string())?;
             let semantic = &mut self.semantic;
             semantic.break_line_source = block.break_line_source;
+            semantic.bare_tail = block.bare_tail;
             let diagnostics = &mut self.diagnostics;
             let table_sequence = self.table_sequences[block.ordinal];
             let emitted_body_len = self.emitted_body_len;
@@ -2809,11 +2735,7 @@ fn canonical_long_hex_number(value: &str) -> Option<String> {
 }
 
 fn parse_w12_on_off(value: &str) -> Option<bool> {
-    match collapse_xml_schema_whitespace(value).as_str() {
-        "1" | "true" | "on" => Some(true),
-        "0" | "false" | "off" => Some(false),
-        _ => None,
-    }
+    parse_on_off(&collapse_xml_schema_whitespace(value))
 }
 
 /// Parse word/commentsExtended.xml into a `paraId → info` map. Attribute
@@ -6734,6 +6656,11 @@ struct BodyParseCursor {
     /// streamed main body sets it; elsewhere it stays `Unmeasured`, so no
     /// break line and no successor fact is given.
     break_line_source: BreakLineSource,
+    /// word-section-mark-page-break: `ProjectedBodyBlock::bare_tail` of the
+    /// block being parsed, and whether the block before it ended in a page
+    /// break that only its mark follows. False outside the streamed main body.
+    bare_tail: bool,
+    after_bare_break: bool,
 }
 
 impl BodyParseCursor {
@@ -6799,6 +6726,7 @@ impl BodyParseCursor {
         source_body_index: usize,
         diagnostics: Option<&mut Vec<ParseDiagnostic>>,
     ) -> Vec<BodyElement> {
+        let after_bare_break = std::mem::take(&mut self.after_bare_break);
         let mut output = Vec::new();
         let mut child_diagnostics = Vec::new();
         // Blocks are WordprocessingML elements by expanded name: a foreign
@@ -6936,6 +6864,9 @@ impl BodyParseCursor {
                 } else {
                     None
                 };
+                // word-section-mark-page-break; a mark inside a field result
+                // is unmeasured.
+                let bare_tail = self.bare_tail && self.field.top().is_none();
                 let mut push_section_break =
                     |output: &mut Vec<BodyElement>, line: Option<Box<DocParagraph>>| {
                         if let Some(sect_pr) = paragraph_sect_pr {
@@ -6944,8 +6875,22 @@ impl BodyParseCursor {
                                 section_hf,
                                 format!("section:{}", self.section_ordinal),
                             );
-                            if let BodyElement::SectionBreak { break_line, .. } = &mut element {
+                            if let BodyElement::SectionBreak {
+                                break_line,
+                                section_placement,
+                                ..
+                            } = &mut element
+                            {
                                 *break_line = line;
+                                section_placement.ending_mark_alone = bare_tail
+                                    && match output.as_slice() {
+                                        [.., BodyElement::PageBreak { .. }] => true,
+                                        [BodyElement::Paragraph(mark)] => {
+                                            (after_bare_break || mark.page_break_before)
+                                                && mark.frame_pr.is_none()
+                                        }
+                                        _ => false,
+                                    };
                             }
                             output.push(element);
                             self.section_ordinal += 1;
@@ -6960,9 +6905,11 @@ impl BodyParseCursor {
                         // physical transition, so retaining both would create a
                         // spurious blank page. `continuous` and `nextColumn` do
                         // not subsume the authored page break and therefore keep
-                        // both events in source order.
-                        let section_subsumes_page_break =
-                            paragraph_sect_pr.is_some_and(|sect_pr| {
+                        // both events in source order, and so does a break
+                        // whose own mark stands on the new page
+                        // (word-section-mark-page-break).
+                        let section_subsumes_page_break = !lone_break_split_mark
+                            && paragraph_sect_pr.is_some_and(|sect_pr| {
                                 !matches!(
                                     read_section_break_type(sect_pr).as_deref(),
                                     Some("continuous" | "nextColumn")
@@ -7060,6 +7007,8 @@ impl BodyParseCursor {
                         push_section_break(&mut output, None);
                     }
                 }
+                self.after_bare_break =
+                    bare_tail && matches!(output.last(), Some(BodyElement::PageBreak { .. }));
             }
             "tbl" if table_has_rows(child) => {
                 let table = parse_table_with_diagnostics(
@@ -8020,6 +7969,7 @@ fn section_placement_wire(
             page_borders: None,
             page_geometry: None,
             page_orient: None,
+            ending_mark_alone: false,
         };
     };
     SectionPlacementWire {
@@ -8051,6 +8001,7 @@ fn section_placement_wire(
                 .unwrap_or(true)
         }),
         // No Transitional token selects the counter-clockwise frame.
+        ending_mark_alone: false,
         section_flow: None,
         page_borders_authored: child_w(sect_pr, "pgBorders").map(|_| true),
         page_borders: parse_page_borders(sect_pr),
@@ -10730,8 +10681,11 @@ fn ruby_typography_wire(
             })
         })
         .collect();
+    let run_font_size_pt = (align_value.as_deref() == Some("rightVertical"))
+        .then(|| base_fmt.font_size.unwrap_or(DEFAULT_FONT_SIZE));
     RubyTypographyWire {
         align: parsed_typography_value(align_raw, align_value),
+        run_font_size_pt,
         base_font_size_pt: half_points("hpsBaseText"),
         raise_pt: half_points("hpsRaise"),
         language: parsed_typography_value(language_raw, language_value),
@@ -16866,13 +16820,7 @@ fn vml_shape_type_preset(spt: u16) -> Option<&'static str> {
     }
 }
 
-fn vml_direct_child<'a, 'input>(
-    node: roxmltree::Node<'a, 'input>,
-    local_name: &str,
-) -> Option<roxmltree::Node<'a, 'input>> {
-    node.children()
-        .find(|child| child.is_element() && child.tag_name().name() == local_name)
-}
+use ooxml_common::xml_node::child as vml_direct_child;
 
 fn vml_decoration_attr<'a>(
     shape: roxmltree::Node<'a, '_>,
@@ -24524,7 +24472,10 @@ mod split_page_break_mark_tests {
             ("<w:splitPgBreakAndParaMark w:val=\"0\"/>", "", "", 2),
             ("", "", "", 2),
             ("<w:splitPgBreakAndParaMark/>", "<w:t>after</w:t>", "", 3),
-            ("<w:splitPgBreakAndParaMark/>", "", "<w:sectPr/>", 2),
+            // The section start stands for the break only without a split mark
+            // (word-section-mark-page-break).
+            ("", "", "<w:sectPr/>", 2),
+            ("<w:splitPgBreakAndParaMark/>", "", "<w:sectPr/>", 4),
             // Mode 15 keeps the mark in the model too; the break line flags
             // it for layout, which drops it only where it places the line.
             (
@@ -24598,7 +24549,10 @@ mod split_page_break_mark_tests {
                     "{setting} / {prefix} / {tail}"
                 );
                 if !section.is_empty() {
-                    assert!(matches!(document.body[0], BodyElement::SectionBreak { .. }));
+                    assert!(matches!(
+                        document.body[expected - 2],
+                        BodyElement::SectionBreak { .. }
+                    ));
                     continue;
                 }
                 assert!(matches!(
@@ -40648,6 +40602,34 @@ mod streamed_body_equivalence_tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn mce_projection_keeps_paragraph_ids_of_an_ignorable_w14() {
+        // Word declares w14 Ignorable in the documents it saves. The paragraph
+        // identity survives, while a Choice requiring w14 still takes its
+        // Fallback and the w14:anchorId of a VML shape stays dropped.
+        let w14 = crate::xml_util::W14_NS;
+        let xml = format!(
+            r#"<w:document xmlns:w="{}" xmlns:mc="{}" xmlns:w14="{w14}" xmlns:v="urn:schemas-microsoft-com:vml" mc:Ignorable="w14"><w:body>
+                <w:p w14:paraId="1A2B3C4D"><w:r><w:t>Body</w:t></w:r></w:p>
+                <w:tbl><w:tr><w:tc><w:p w14:paraId="2B3C4D5E"><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+                <w:p><mc:AlternateContent><mc:Choice Requires="w14"><w:r><w:t>Choice</w:t></w:r></mc:Choice><mc:Fallback><w:r><w:t>Fallback</w:t></w:r></mc:Fallback></mc:AlternateContent></w:p>
+                <w:p><w:r><w:pict><v:rect w14:anchorId="3C4D5E6F" style="width:72pt;height:36pt"/></w:pict></w:r></w:p>
+                <w:sectPr/>
+            </w:body></w:document>"#,
+            wordprocessingml::TRANSITIONAL,
+            ooxml_common::bounded_xml::MCE_NS,
+        );
+        let document = parse_with(&build_docx(&xml), parse_streamed);
+        let body = serde_json::to_value(document.body).unwrap();
+        assert_eq!(body[0]["paragraphId"], "1A2B3C4D");
+        assert_eq!(
+            body[1]["rows"][0]["cells"][0]["content"][0]["paragraphId"],
+            "2B3C4D5E"
+        );
+        assert_eq!(body[2]["runs"][0]["text"], "Fallback");
+        assert!(!body[3].to_string().contains("unsupportedTextBoxBlock"));
     }
 
     #[test]

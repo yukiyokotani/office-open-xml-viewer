@@ -104,9 +104,12 @@ fn decode_payload(
     let stored = number(header, 28) as usize;
     let source_range = start + 34..record.payload.len();
     let bytes = &record.payload[source_range.clone()];
-    // cbSave must describe the bytes actually present: structural framing,
-    // not admission by compressed size.
-    if bytes.len() != stored || header[33] != 0xfe {
+    // cbSave is "the compressed size, in bytes, of the metafile" (MS-ODRAW
+    // 2.2.31). A record may hold more bytes than that after a compressed
+    // metafile: the stream ends itself, and `inflate_exact` accepts it only
+    // when it uses exactly cbSave bytes and produces cbSize.
+    let raw = header[32] == 0xfe;
+    if bytes.len() < stored || (raw && bytes.len() != stored) || header[33] != 0xfe {
         return Err(unsupported("invalid OfficeArt metafile size or filter"));
     }
     // The cap is charged by produced bytes only: the bytes present for an
@@ -121,13 +124,15 @@ fn decode_payload(
             DecodedBytes::Source(source_range)
         }
         0 => DecodedBytes::Owned(
-            inflate_exact(bytes, expanded, stored, cap).map_err(|error| match error {
-                InflateError::Invalid => unsupported("invalid compressed OfficeArt metafile"),
-                InflateError::SizeMismatch => {
-                    unsupported("OfficeArt metafile decompression size mismatch")
-                }
-                InflateError::OverBudget => over_budget(),
-            })?,
+            inflate_exact(&bytes[..stored], expanded, stored, cap).map_err(
+                |error| match error {
+                    InflateError::Invalid => unsupported("invalid compressed OfficeArt metafile"),
+                    InflateError::SizeMismatch => {
+                        unsupported("OfficeArt metafile decompression size mismatch")
+                    }
+                    InflateError::OverBudget => over_budget(),
+                },
+            )?,
         ),
         _ => return Err(unsupported("unsupported OfficeArt metafile compression")),
     };
@@ -793,6 +798,15 @@ pub(super) mod tests {
             let stored = (bad.len() - start - 34) as u32;
             bad[start + 28..start + 32].copy_from_slice(&stored.to_le_bytes());
             assert!(parse(&bad, two, &mut 100, usize::MAX).is_err());
+            // Bytes past cbSave are not part of the metafile, but only a
+            // compressed stream proves where it ends.
+            let mut longer = data.clone();
+            longer.extend([0x43, 5]);
+            let output = parse(&longer, two, &mut 2, source.len()).unwrap().unwrap();
+            assert_eq!(output.as_ref(), source);
+            let mut raw = payload(&source, two);
+            raw.push(0);
+            assert!(parse(&raw, two, &mut 2, source.len() + 1).is_err());
         }
     }
     #[test]

@@ -138,6 +138,7 @@ import { solveExactTranslation, storyAnchorPageFrames, type StoryPageFrames } fr
 import { ExactConvergenceError } from './convergence.js';
 import { LayoutInvariantError } from './diagnostics.js';
 import { measureParagraphIntrinsicWidths, measureTableCellIntrinsicWidths } from './intrinsic-width.js';
+import { measureParagraph } from '../paragraph-measure.js';
 // ── Line-layout engine (segmentation + line-breaking + measurement) ──────────
 // Body acquisition drives the pure root line-layout kernel through this
 // one-directional dependency, with mutable acquisition state owned under layout/.
@@ -160,11 +161,11 @@ import {
   layoutWholeTableOnPage,
   type PageDependentTableBlockRequest,
 } from './table-pagination.js';
-import { paragraphGapAdjustment, paragraphGapFoldOf } from './paragraph-spacing.js';
+import { paragraphGapAdjustment, paragraphGapFoldOf, paragraphGapPt } from './paragraph-spacing.js';
 import { bottomBorderExtentPt, frameBottomBorderExtentPt, resolveParagraphBorderEdges, topBorderExtentPt, type ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import { acquireParagraphResult, acquireRetainedFrameGroup, anchorAxisOwnership, anchorCollisionBlockers, anchorObstacleMove, bodyFrameGroupFor, bodyParagraphBorderEdgesFor, projectPhysicalAnchorResult, retainedFrameMaximumBaselineLoweringPt, engineContinuation, sliceParagraphLayout, type BodyFrameGroup } from './paragraph.js';
 import { libreOfficeProportionalLineAdmissionExtentPt, pageEdgeOverhangOf, wordFinalParagraphAdmissionExtentPt, wordGridLeadingWrapExclusionOverlaps, wordLoweredDropCapAnchorLeadingPt, noteSeparatorArea, noteSeparatorRuleSpan, wordNoteSeparatorRuleDropPt, wordNoteSeparatorRuleWidthPt } from './body-pagination-compatibility.js';
-import { WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT, WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT, WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT, WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT, wordGridFrameCarrierSourceOwnsNoFlow } from './table-compatibility.js';
+import { WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT, WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT, WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT, WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT, wordAutofitEmptyParagraphHasNoIntrinsicContent, wordGridFrameCarrierSourceOwnsNoFlow } from './table-compatibility.js';
 import type { CompleteTextBoxStoryAcquirer } from './paragraph.js';
 import type { UprightDrawingPin } from './body-layout-kernel.js';
 import type { AnchorFloatRegistrationState, BodyAcquisitionState, BodyMeasurementContext, CompleteTextBoxStoryOwner, PhysicalAnchorFrame, RetainedTableRecord } from './acquisition-context.js';
@@ -333,6 +334,7 @@ function buildMeasureState(
       // text-box table keep the group.
       splitsChangedBorderBox: (state) => state.storyContext?.mainBodyFlow === true
         && state.layoutSettings.compat.paragraphBorderBoxSplitsOnEdgeChange,
+      rotatedTextSizesTable: (state) => state.layoutSettings.compat.rotatedTextSizesTable,
       nestedTablesRepeatHeaderRows: (state) => state.layoutSettings.compat.nestedTableHeaderRows === 'repeat',
       withFieldPage: (state, fieldPageIndex) => ({ ...state, ...repeatedHeaderFieldPage(state, fieldPageIndex) }),
       tableFormat: bodyAcquisitionInputProjections.tableFormatInput,
@@ -4798,11 +4800,39 @@ function acquireTableColumnInput(
       });
     });
     return (cell, preferredWidth) => {
+      const verticalMode = verticalCellMode(cell as Parameters<typeof verticalCellMode>[0]);
+      if (verticalMode !== undefined && ownerLayout !== 'fixed' && !state.layoutSettings.compat.rotatedTextSizesTable) {
+        // WORD_ROTATED_CELL_AUTO_FIT_WIDTH: the unwrapped lines, as cell
+        // acquisition measures them, stand across the column.
+        const cellState = withTableCellStory({ ...state, storyContext: ownerStory }, false, verticalMode);
+        const environment = paragraphMeasurementEnvironment(cellState);
+        const margins = ownerMargins.get(cell as object) ?? effCellMargins(cell, owner);
+        const insetPt = margins.left + margins.right;
+        let extentPt = insetPt;
+        if (cell.content.every((block) => block.type === 'paragraph' && wordAutofitEmptyParagraphHasNoIntrinsicContent(block))) {
+          return { minWidthPt: insetPt, maxWidthPt: insetPt, horizontalInsetPt: insetPt };
+        }
+        let previous: ParagraphLayoutSource | null = null;
+        let previousAfterPt = 0;
+        for (const paragraph of cell.content) {
+          if (paragraph.type !== 'paragraph') continue;
+          const measured = measureParagraph(paragraph, resolveStateParagraphLayoutContext(cellState, paragraph), {
+            startYPt: 0, paragraphXPt: 0, availableWidthPt: Number.MAX_SAFE_INTEGER,
+            maximumYPt: Number.POSITIVE_INFINITY, suppressSpaceBefore: true,
+          }, { context: state.ctx, fontFamilyClasses: state.fontFamilyClasses }, environment);
+          extentPt += paragraphGapPt(previous, paragraph, previousAfterPt, measured.requestedSpaceBeforePt,
+            paragraphGapFoldOf(state.layoutSettings.compat)) + measured.contentEndYPt - measured.contentStartYPt;
+          previous = paragraph;
+          previousAfterPt = measured.requestedSpaceAfterPt;
+        }
+        extentPt += previousAfterPt;
+        return { minWidthPt: extentPt, maxWidthPt: extentPt, horizontalInsetPt: insetPt };
+      }
       const cellStory = enterTableCellStoryContext(ownerStory, tableCellFlowsHorizontally(cell));
       // A cell laid out in a rotated frame (verticalCellMode) holds no
       // horizontal lines, which cell acquisition enters it with; the intrinsic
       // measurement keeps the parent's other environment policies.
-      const cellRotated = verticalCellMode(cell as Parameters<typeof verticalCellMode>[0]) !== undefined;
+      const cellRotated = verticalMode !== undefined;
       const cellEnvironment = (): ReturnType<typeof paragraphMeasurementEnvironment> => {
         const environment = paragraphMeasurementEnvironment(state, cellStory);
         // An upright table of a vertical section holds horizontal lines
