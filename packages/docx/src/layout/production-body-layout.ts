@@ -3635,6 +3635,21 @@ function resetBodyPageAcquisition(
   setBodyAcquisitionLocation(services, state, sessionState, next);
 }
 
+function captureBodyPageAcquisition(context: BodySessionDependencies): () => void {
+  const { state, sessionState } = context;
+  const { floatRegistry, drawingCollisionRegistry } = sessionState;
+  const { floatParaSeq } = state;
+  const floats = [...state.floats];
+  const prescanned = new Set(state.pageAnchorPrescanned);
+  return () => {
+    state.floats = [...floats];
+    state.floatParaSeq = floatParaSeq;
+    state.pageAnchorPrescanned = new Set(prescanned);
+    sessionState.floatRegistry = floatRegistry;
+    sessionState.drawingCollisionRegistry = drawingCollisionRegistry;
+  };
+}
+
 function bodyFlowRegistrySnapshot(
   context: BodySessionDependencies,
 ): ReturnType<NonNullable<BodyLayoutSession['flowRegistrySnapshot']>> {
@@ -4487,6 +4502,7 @@ function openConcreteBodyLayoutSession(
     ): ReturnType<NonNullable<BodyLayoutSession['resetPageAcquisition']>> {
       return resetBodyPageAcquisition(sessionDependencies, next);
     },
+    capturePageAcquisition: () => captureBodyPageAcquisition(sessionDependencies),
     moveAcquisitionCursor: (next) =>
       setBodyAcquisitionLocation(services, state, sessionState, next),
     flowRegistrySnapshot(): ReturnType<NonNullable<BodyLayoutSession['flowRegistrySnapshot']>> {
