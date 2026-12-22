@@ -1,6 +1,6 @@
 # Visual regression harness
 
-`AGENTS.md` ("Visual Regression Tests") states the rules: the oracle is the
+[`docs/workflow/vrt.md`](../../docs/workflow/vrt.md) states the rules: the oracle is the
 previous renderer, the baseline is bound to a checkout, and every difference
 must be adjudicated. This file holds the procedures that go with them.
 
@@ -58,14 +58,13 @@ them fails and names the directories for the operator to delete.
 
 When a harness change is bootstrapped against an older baseline
 (`VRT_ALLOW_HARNESS_CHANGES=1`, with the allowlist in `private-corpus.mjs`),
-two more things are allowed:
+two of the listed files may differ only in part:
 
 - In `pnpm-lock.yaml`, the harness skips complete `@fontsource/*` entries
   for the three format importers, packages and snapshots. All other
   nonblank lines must match in order.
-- The inputs under `packages/<fmt>/public/corpus/`. Git ignores them before
-  the corpus is tracked, so the bootstrap may copy them in. The manifests
-  bind them by SHA-256 like every other input.
+- In a package's `vite.config.ts`, only `@ooxml-test-*` alias lines, through
+  which the fixtures load optional renderers, may be added or removed.
 
 ## Added or changed public specimens
 
@@ -95,7 +94,7 @@ forgotten, renamed or stale copy fails the comparison. When the baseline
 revision's harness differs from this one (always when its `private-corpus.mjs`
 has no `routeSelfVrtInput`: it would write manifests without the `input`
 record), also copy every VRT harness file that differs (the allowlist `VRT_HARNESS_PATHS`
-in `tests/visual/private-corpus.mjs`: the package manifests, Playwright configs,
+in `tests/visual/private-corpus.mjs`: the package manifests, Playwright and Vite configs,
 fixtures and specs, the harness modules and `pnpm-lock.yaml`), then run
 `pnpm install` and set `VRT_ALLOW_HARNESS_CHANGES=1` for both runs (harness
 bootstrap above).

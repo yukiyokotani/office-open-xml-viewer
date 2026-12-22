@@ -20,6 +20,7 @@ const entries = process.argv.length > 2 ? process.argv.slice(2) : [
   'region-map',
   'chart-ex',
   'tiff',
+  'metafile',
   'internal-companion',
   'node',
 ];

@@ -1439,10 +1439,15 @@ export interface PageSectionRegion {
   readonly columnIndexes: readonly number[];
   readonly flowDomainIds: readonly string[];
   readonly section: DeepReadonly<SectionLayoutContext>;
+  /** §17.13.6.2 bookmarks of the mark that ends the section before and is not
+   * laid out: they resolve to the start of this region. */
+  readonly openingBookmarks?: readonly string[];
 }
 
 export interface PageBookmarkStart {
   readonly name: string;
+  /** The paragraph that owns the bookmark, or the section region that opens
+   * at it (PageSectionRegion.openingBookmarks). */
   readonly nodeId: LayoutNodeId;
   readonly sectionOccurrenceId: string;
 }

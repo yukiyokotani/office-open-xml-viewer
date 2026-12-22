@@ -1,3 +1,4 @@
+import { isLamAlef } from './arabic-joining.js';
 import { orientation, visiblePieces } from './run-clip.js';
 import type { DocxClipRegion, DocxTextRunInfo } from './types.js';
 
@@ -26,7 +27,11 @@ import type { DocxClipRegion, DocxTextRunInfo } from './types.js';
  *    never makes text visible, and never hides it.
  * 4. A find highlight is the glyph rects of the matched characters cut to
  *    the clips: it lies inside the painted glyphs and the clips, and covers
- *    all of both. A comment highlight marks a range of source runs, and
+ *    all of both. Characters drawn as one glyph take equal shares of its rect
+ *    (a conjunct, a base with its marks, joined emoji) or their own clusters'
+ *    (a lam-alef ligature), which divides a glyph no paint divides: a glyph
+ *    the clips cut is therefore visible, and marked, as a whole for any of
+ *    its characters. A comment highlight marks a range of source runs, and
  *    everything in the range belongs to it: each cluster's glyph rect
  *    widened along the run to its advance (the tracking, justification or
  *    elongation after it), and the box of each tab and inline object of the
@@ -117,6 +122,62 @@ function clusterRect(
   return { x: x + width * (box.rtl ? 1 - to : from), y, width: part, height };
 }
 
+/** Whether `rect` lies inside every clip of `run`, answered from its corners
+ * alone: most text does, and cutting it to the clips costs far more. False
+ * where a clip is a union of rectangles, which this does not decide. */
+function insideClips(run: Run, rect: RunRect): boolean {
+  const [a, b, c, d] = orientation(run.transform);
+  return (run.clips ?? []).every((clip) => {
+    if (clip.rects) return false;
+    const [ca, cb, cc, cd] = orientation(clip.transform);
+    for (const x of [rect.x, rect.x + rect.width]) {
+      for (const y of [rect.y, rect.y + rect.height]) {
+        const dx = run.x + a * x + c * y - clip.x;
+        const dy = run.y + b * x + d * y - clip.y;
+        const along = ca * dx + cb * dy;
+        const across = cc * dx + cd * dy;
+        if (along < -TOUCH || along > clip.width + TOUCH || across < -TOUCH || across > clip.height + TOUCH) return false;
+      }
+    }
+    return true;
+  });
+}
+
+/** Whether the clips of `run` hide a part of `rect`. */
+function runRectCut(run: Run, rect: RunRect): boolean {
+  if (insideClips(run, rect)) return false;
+  const shown = mergeRunRects(clipRunRect(run, rect)).reduce((sum, part) => sum + part.width * part.height, 0);
+  return shown < rect.width * rect.height - TOUCH * (rect.width + rect.height);
+}
+
+/** The rect of the whole glyph that draws the box at `index`, when the clips
+ * hide a part of it and the asked characters (all of the box's, or a
+ * `share` of them) are not all it draws; null otherwise. */
+function cutGlyphRect(
+  run: Run,
+  boxes: NonNullable<Run['clusterBoxes']>,
+  index: number,
+  share: boolean,
+  across: Readonly<{ y: number; height: number }>,
+): RunRect | null {
+  const box = boxes[index]!;
+  const previous = boxes[index - 1];
+  const next = boxes[index + 1];
+  const letter = run.text.charCodeAt(box.start);
+  const other = previous && isLamAlef(run.text.charCodeAt(previous.start), letter) ? previous
+    : next && isLamAlef(letter, run.text.charCodeAt(next.start)) ? next : undefined;
+  if (!other && !share) return null;
+  let whole = clusterRect(run, box, true, across);
+  // A ligature's clusters lie over the same interval across the run; one
+  // that advances nothing has no rect.
+  const rest = other ? clusterRect(run, other, true, across) : null;
+  if (whole && rest) {
+    const x = Math.min(whole.x, rest.x);
+    whole = { ...whole, x, width: Math.max(whole.x + whole.width, rest.x + rest.width) - x };
+  } else whole ??= rest;
+  return whole && runRectCut(run, whole) ? whole : null;
+}
+
 function clusterRects(run: Run, start: number, end: number, glyph: boolean): RunRect[] {
   const boxes = run.clusterBoxes;
   const across = glyph ? runFontBox(run) : { y: 0, height: run.h };
@@ -134,15 +195,18 @@ function clusterRects(run: Run, start: number, end: number, glyph: boolean): Run
     const box = boxes[index]!;
     // A range that covers part of a cluster takes that share of its box.
     const length = Math.max(1, box.end - box.start);
-    const rect = clusterRect(run, box, glyph, across,
-      (Math.max(start, box.start) - box.start) / length, (Math.min(end, box.end) - box.start) / length);
+    const from = (Math.max(start, box.start) - box.start) / length;
+    const to = (Math.min(end, box.end) - box.start) / length;
+    const rect = (glyph && run.clips ? cutGlyphRect(run, boxes, index, from > 0 || to < 1, across) : null)
+      ?? clusterRect(run, box, glyph, across, from, to);
     if (rect) rects.push(rect);
   }
   return rects;
 }
 
 /** The glyph rects (invariant 1) of the characters `[start, end)` of `run`,
- * one per cluster, in source order; clusters that paint nothing have none. */
+ * one per cluster, in source order; clusters that paint nothing have none,
+ * and those of a glyph the clips cut have that glyph's (invariant 4). */
 export function runGlyphRects(run: Run, start = 0, end = run.text.length): RunRect[] {
   return clusterRects(run, start, end, true);
 }
@@ -217,7 +281,7 @@ export function clipRunRect(run: Run, rect: RunRect): RunRect[] {
 
 /** Whether the clips of `run` leave any of `rect` visible (invariant 3). */
 export function runRectVisible(run: Run, rect: RunRect): boolean {
-  return clipRunRect(run, rect).length > 0;
+  return (rect.width > TOUCH && rect.height > TOUCH && insideClips(run, rect)) || clipRunRect(run, rect).length > 0;
 }
 
 /** Whether any glyph of the characters `[start, end)` of `run` is painted

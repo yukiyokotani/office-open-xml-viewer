@@ -493,6 +493,7 @@ function pageRegion(
   blockStartPt = interval.blockStartPt,
   columnIndexes: readonly number[] = sectionContextForPage(owner, pageIndex)
     .columns.map((_, index) => index),
+  sectionStart = false,
 ): PageSectionRegionInput {
   const context = sectionContextForPage(owner, pageIndex);
   return Object.freeze({
@@ -513,6 +514,7 @@ function pageRegion(
         inlineExtentPt: column.wPt,
       });
     })),
+    ...(sectionStart && owner.openingBookmarks ? { openingBookmarks: owner.openingBookmarks } : {}),
   });
 }
 
@@ -548,6 +550,7 @@ function openDraft(
   owner: BodySectionLayoutInput,
   pageIndex: number,
   interval: ReservedBodyInterval,
+  sectionStart = false,
 ): CanonicalPageDraft {
   const context = sectionContextForPage(owner, pageIndex);
   return createCanonicalPageDraft({
@@ -555,7 +558,7 @@ function openDraft(
     physicalPage: physicalPage(context, interval),
     sectionOccurrenceId: owner.sectionOccurrenceId,
     section: context,
-    region: pageRegion(owner, pageIndex, interval),
+    region: pageRegion(owner, pageIndex, interval, undefined, undefined, sectionStart),
   });
 }
 
@@ -694,7 +697,7 @@ function transitionFactory(
         pageContentStartBlockPt: interval.blockStartPt,
         pageContentEndBlockPt: interval.blockEndPt,
       });
-      return { page: openDraft(nextOwner, event.pageIndex, interval), flow };
+      return { page: openDraft(nextOwner, event.pageIndex, interval, event.reason === 'section-break'), flow };
     },
     openParityBlankPage(event) {
       const blankOwner = owner(event.sectionOccurrenceId);
@@ -758,6 +761,7 @@ function transitionFactory(
             pageInterval,
             flow.regionStartBlockPt,
             event.columnSubset,
+            true,
           ),
         ),
       });
@@ -1005,6 +1009,12 @@ function effectiveBreakLineSuccessor(
     }
   }
   let index = breakIndex + (splitMark ? 2 : 1);
+  // WORD_SECTION_MARK_PAGE_BREAK: the lone mark before a section start that
+  // stands for the break.
+  const breakEntry = sequence[breakIndex];
+  const loneMark = breakEntry?.kind === 'authored-break' && breakEntry.sectionStartReplacesBreak === true
+    && sequence[index]?.kind === 'body-block';
+  if (loneMark) index++;
   // The splitter emits both the page break and its section boundary.
   // Only pass over a boundary that can stand for the break.
   const boundary = sequence[index];
@@ -1012,6 +1022,8 @@ function effectiveBreakLineSuccessor(
     && boundary.section.startType === 'nextPage') {
     const incoming = sectionContextForPage(boundary.section, sectionPageIndex);
     if (incoming.columns.length > 1 || sectionWritingMode(incoming) !== 'horizontal-tb') return 'decline';
+    // The mark is what follows the break; nothing of the next section does.
+    if (loneMark) return index;
     index++;
   }
   const entry = sequence[index];
@@ -1024,7 +1036,7 @@ function effectiveBreakLineSuccessor(
     && block.framed === undefined
     && block.textFrameMember !== true
     && !block.pageBreakBefore
-    && block.continuousSectionRole === undefined
+    && block.sectionMarkRole === undefined
     && (block.pageOwnedAnchorOccurrenceIds?.length ?? 0) === 0
     ? index
     : 'decline';
@@ -4159,7 +4171,7 @@ function* paginateBodyPassSteps(
       // entry is the destination page's standalone start below.
       const successor = entry.break === 'page' && entry.breakLine
         ? effectiveBreakLineSuccessor(input.sequence, entryIndex, splitMark,
-          entry.breakLineSpaces ? state.flow.pageIndex : undefined)
+          entry.breakLineSpaces || entry.sectionStartReplacesBreak ? state.flow.pageIndex : undefined)
         : 'decline';
       const lineApplies = successor !== 'decline'
         && (yield* placeBreakLine(entryIndex, entry));
@@ -4168,7 +4180,7 @@ function* paginateBodyPassSteps(
       // (#2505 r9); elsewhere the mark is laid out as before.
       skippedSplitMarkEntryIndex = splitMark && lineApplies ? entryIndex + 1 : -1;
       // Leave the transition to the section entry when it owns the break.
-      if (lineApplies && typeof successor === 'number' && input.sequence[successor - 1]?.kind === 'begin-section') continue;
+      if (entry.sectionStartReplacesBreak || lineApplies && typeof successor === 'number' && input.sequence[successor - 1]?.kind === 'begin-section') continue;
       const pageIndexBeforeBreak = state.flow.pageIndex;
       const region = activeRegion(state);
       if (entry.leadingLine && compat.leadingColumnBreakLine && !keptHostFloatEndsPage
@@ -4321,7 +4333,7 @@ function* paginateBodyPassSteps(
     }
     const block = entry.kind === 'adjacent-table-group' ? entry : entry.block;
     if (block.kind === 'paragraph') {
-      if (block.continuousSectionRole === 'collapse-mark') {
+      if (block.sectionMarkRole === 'collapse-mark') {
         continue;
       }
       if (block.pageBreakBefore && resumed?.kind !== 'paragraph') {
@@ -4336,7 +4348,7 @@ function* paginateBodyPassSteps(
         : paragraphGapAdjustment(previousParagraph, block, previousAfterPt,
           block.spaceBeforePt,
           paragraphGapFoldOf(compat));
-      const spacingOverlap = block.continuousSectionRole === 'drop-previous-after'
+      const spacingOverlap = block.sectionMarkRole === 'drop-previous-after'
         ? previousAfterPt
         : spacing.overlap;
       // WORD_TEXT_FRAME_PRECEDING_TEXT_PUSH: the preceding in-flow cursor,
@@ -4551,14 +4563,14 @@ function* paginateBodyPassSteps(
             if (nextBlock.kind === 'paragraph') {
               // WORD_CONTINUOUS_SECTION_MARK_SPACING: a collapsed mark takes
               // no space here either; the section start that follows ends the set.
-              if (nextBlock.continuousSectionRole === 'collapse-mark') continue;
+              if (nextBlock.sectionMarkRole === 'collapse-mark') continue;
               if (nextBlock.pageBreakBefore) break;
               const previousAfterPt = previousKeepParagraph.spaceAfterPt;
               const gap = paragraphGapAdjustment(previousKeepParagraph, nextBlock, previousAfterPt,
                 nextBlock.spaceBeforePt, paragraphGapFoldOf(compat));
               suppressSpaceBefore = gap.suppressBefore;
               if (!nextBlock.textFrameMember) {
-                const overlap = nextBlock.continuousSectionRole === 'drop-previous-after'
+                const overlap = nextBlock.sectionMarkRole === 'drop-previous-after'
                   ? previousAfterPt : gap.overlap;
                 keepSetExtentPt = Math.max(state.flow.regionStartBlockPt - location.cursorPt.yPt,
                   keepSetExtentPt - overlap);
