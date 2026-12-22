@@ -431,10 +431,11 @@ function chartStyleRoleAxisLine(
 }
 
 
-/** The flat axis model can carry a resolved solid color but not an arbitrary
- * DrawingML stroke paint. Preserve authored ownership by suppressing an
- * unresolved/structured paint here instead of reviving the semantic black
- * fallback in `resolveAxisLine`. */
+/** The flat axis model can carry a color but not an arbitrary DrawingML stroke
+ * paint; the parser flattens direct gradient and pattern lines to one color.
+ * Preserve authored ownership by suppressing an unresolved direct paint, or a
+ * structured paint inherited from a style role, here instead of reviving the
+ * semantic black fallback in `resolveAxisLine`. */
 function chartAxisLineIsHidden(line: ChartDecorationLineStyle): boolean {
   return line.hidden === true || (line.paintAuthored === true && line.color == null);
 }

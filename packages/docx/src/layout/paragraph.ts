@@ -32,6 +32,7 @@ import { shadowInkBounds } from './vml-shadow.js';
 import { createParagraphAnchorReferenceWorkBudget } from './resource-budgets.js';
 import { addExactRational, exactRationalFromNumber, exactRationalToNumberUp } from './exact-geometry.js';
 import { revisionIsOmitted } from './revision-visibility.js';
+import { trackedCursivePieces } from './cursive-tracking.js';
 import { wordArabicTextKerned, wordEastAsianAutoSpaceJustifiedMaximumPt, wordKerningApplies, wordLineEndSpaceHangs, wordRtlLineEndSpaceHangs, wordSoftLineJustifiesAtSpacesOnly } from './line-compatibility.js';
 import type { LineGapPlan } from '../line-breaker/line-gaps.js';
 import { distributeLineSlack as distributeProportionalSlack, enumerateGaps, graphemeClusterOffsets, isSeaGraphemeExtend, type LineGap } from '@silurus/ooxml-core';
@@ -82,7 +83,7 @@ import {
 } from '../line-layout.js';
 import {
   calcEffectiveFontPx, EAST_ASIAN_RE, independentTextShapeRequest, LIST_LABEL_PICTURE_INSET_PT,
-  replaceTextShapeRequest, sliceTextShapeRequest, sliceSemanticSlotSpans, shapeRunToDocRun,
+  replaceTextShapeRequest, sequenceProbeShapeRequest, sliceTextShapeRequest, sliceSemanticSlotSpans, shapeRunToDocRun,
 } from './text.js';
 import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
 import { numberTrackChangeMarkup, runRules, trackChangeMarkup, type TrackChangeMarkup } from './track-changes.js';
@@ -354,6 +355,8 @@ interface RetainedTextGeometryPlan {
     authoredStyle?: string;
     color: string;
     probe: RetainedInkMetric;
+    /** Set on raised and lowered text (joinRaisedUnderlines). */
+    vertAlign?: 'super' | 'sub';
   }>;
   readonly strike?: Readonly<{
     double: boolean;
@@ -922,7 +925,8 @@ function contextualTextFloors(segment: MeasuredTextPlanSegment, text: string): b
     clusterGeometry: true,
   });
   return (shaped.clusters ?? []).some((cluster) => condensedClusterFloorPx(
-    text.slice(cluster.range.start, cluster.range.end),
+    text,
+    cluster.range,
     cluster.advancePt * scaleX,
     gridPt,
     pitchPt - gridPt,
@@ -962,7 +966,8 @@ function contextualAdvance(segment: MeasuredTextPlanSegment, text: string): numb
   });
   const floorPt = floors
     ? (shaped.clusters ?? []).reduce((sum, cluster) => sum + condensedClusterFloorPx(
-        text.slice(cluster.range.start, cluster.range.end),
+        text,
+        cluster.range,
         cluster.advancePt * scaleX,
         gridPt,
         pitchPt - gridPt,
@@ -1225,6 +1230,52 @@ function bidiPlacedOffsets(
   return items.map((item, index) => item.drawnAdvancePt !== undefined && item.level % 2 === 1
     ? xs[index]! + item.advancePt - item.drawnAdvancePt
     : xs[index]!);
+}
+
+/** Adds the joined pieces of tracked cursive operations (trackedCursivePieces)
+ * to a segment's placed operations. The operations themselves, and all that
+ * reads them, stay as they are. A run without its own tracking (text spread by
+ * justification or the character grid alone) and w:fitText keep their
+ * contextual paint. `authority` is the segment that holds the shaping request
+ * (SourceSpaceCells). */
+function withJoinedPieces(
+  segment: MeasuredTextPlanSegment,
+  authority: MeasuredTextPlanSegment,
+  operations: readonly TextPaintOp[],
+  clusters: readonly TextClusterLayout[],
+  visibleEnd: number,
+): readonly TextPaintOp[] {
+  const { textLayoutService: service, textShapeRequest: request } = authority;
+  const gridPt = segment.characterGridDeltaPt ?? 0;
+  if (!service || !request || segment.fitText
+    || !segment.basePaintOps.some((operation) => operation.letterSpacingPt !== gridPt)) return operations;
+  const measure = (text: string, letterSpacingPt = 0) => {
+    const probe = {
+      ...sequenceProbeShapeRequest(request, text),
+      fontSizePt: segment.fontSizePt, letterSpacingPt, measure: true, clusterGeometry: false,
+    };
+    const { spans, advancePt, inkBounds } = service.shapeDirected?.({ ...probe, baseDirection: 'rtl' })
+      ?? service.shape(probe);
+    // Only what the placement's own face draws can stand in for its text.
+    return inkBounds && spans.every((span) => span.fontRoute.fingerprint === segment.fontRoute.fingerprint)
+      ? { ...inkBounds, advancePt } : undefined;
+  };
+  const advances = operationVisibleAdvancesPt(operations, clusters, visibleEnd);
+  return operations.map((operation, index) => {
+    const { text, direction, scaleX, letterSpacingPt: pitchPt } = operation;
+    const joinedPieces = pitchPt !== gridPt && hasCursiveJoining(text) ? trackedCursivePieces({
+      text, direction, scaleX, measure,
+      fontSizePt: segment.fontSizePt,
+      // The clusters are those of the text before its kashidas.
+      boxAdvancePt: operation.sourceMapping === 'kashida'
+        ? segment.measuredWidthPt - clusters.reduce((sum, cluster) =>
+            cluster.range.start >= visibleEnd ? sum + cluster.advancePt : sum, 0)
+        : advances[index]!,
+      spacingPt: (part) => textSpacingAdvance(part, gridPt, pitchPt - gridPt, pitchPt),
+      elongated: operation.sourceMapping === 'kashida',
+    }) : undefined;
+    return joinedPieces ? { ...operation, joinedPieces } : operation;
+  });
 }
 
 /** Per-operation visible advance from the retained clusters (both run in
@@ -1678,6 +1729,74 @@ function paintSpanStretches(
   return { stretches, owners };
 }
 
+/** `word-shifted-underline-geometry`: the underline of a superscript that
+ * touches the underline of text on the baseline, in the same style, lies at
+ * the place and has the thickness of that one, and keeps its colour.
+ * `shifted`: the raised and lowered placements with an underline, by index.
+ * `merged`: the rules were joined before and the adjacent ones have become one
+ * since (coalesceAdjacentDecorations); a joined rule follows the height that
+ * the one beside it took then. A rule that goes on past its superscript is the
+ * line of the text after it and stays. */
+function joinRaisedUnderlines(
+  placements: ParagraphPlacement[],
+  shifted: ReadonlyMap<number, 'super' | 'sub'>,
+  merged?: Readonly<{ overSide: boolean }>,
+): void {
+  if (![...shifted.values()].includes('super')) return;
+  type Rule = { index: number; joins: boolean; carries: boolean; strokes: TextDecorationLayout[] };
+  const rules: Rule[] = [];
+  placements.forEach((placement, index) => {
+    if (placement.kind !== 'text' && placement.kind !== 'tab') return;
+    const own: Rule[] = [];
+    for (const decoration of placement.decorations ?? []) {
+      if (decoration.kind !== 'underline') continue;
+      // (Strokes of one rule start together.)
+      const rule = own.find(({ strokes }) => strokes[0]!.from.xPt === decoration.from.xPt);
+      if (rule) {
+        rule.strokes.push(decoration);
+        continue;
+      }
+      const endPt = merged && placement.kind === 'text'
+        ? placement.bounds.xPt + placement.advancePt + (placement.ownedTrailingSlackPt ?? 0) : Infinity;
+      const goesOn = decoration.to.xPt > endPt && !sameCoordinateWithinFloatingPrecision(decoration.to.xPt, endPt);
+      own.push({
+        index, joins: shifted.get(index) === 'super' && !goesOn, carries: !shifted.has(index) || goesOn, strokes: [decoration],
+      });
+    }
+    rules.push(...own);
+  });
+  const join = (rule: Rule, beside: Rule | undefined, seamPt: number, besideSeamPt: number | undefined): void => {
+    if (!rule.joins || rule.carries || !beside?.carries || besideSeamPt === undefined
+      || beside.strokes.length !== rule.strokes.length
+      || beside.strokes[0]!.authoredStyle !== rule.strokes[0]!.authoredStyle
+      || (merged && beside.strokes[0]!.widthPt !== rule.strokes[0]!.widthPt)
+      || !sameCoordinateWithinFloatingPrecision(seamPt, besideSeamPt)) return;
+    const joined = rule.strokes.map((stroke, at): TextDecorationLayout => {
+      const { from, widthPt, dashPatternPt, path } = beside.strokes[at]!;
+      const yPt = !merged ? from.yPt
+        : merged.overSide ? Math.min(from.yPt, stroke.from.yPt) : Math.max(from.yPt, stroke.from.yPt);
+      const start = { xPt: stroke.from.xPt, yPt };
+      const end = { xPt: stroke.to.xPt, yPt };
+      return {
+        ...stroke, from: start, to: end, widthPt,
+        ...(dashPatternPt ? { dashPatternPt } : {}),
+        ...(path ? { path: retainedWavePath(start, end, widthPt, retainedWavePhase(beside.strokes[at]!)) } : {}),
+      };
+    });
+    const placement = placements[rule.index] as TextPlacement;
+    placements[rule.index] = {
+      ...placement,
+      decorations: placement.decorations!.map((decoration) => joined[rule.strokes.indexOf(decoration)] ?? decoration),
+    };
+    rule.strokes = joined;
+    rule.carries = true;
+  };
+  rules.forEach((rule, at) => join(rule, rules[at - 1], rule.strokes[0]!.from.xPt, rules[at - 1]?.strokes[0]!.to.xPt));
+  for (let at = rules.length - 2; at >= 0; at -= 1) {
+    join(rules[at]!, rules[at + 1], rules[at]!.strokes[0]!.to.xPt, rules[at + 1]!.strokes[0]!.from.xPt);
+  }
+}
+
 /** Adjacent underlined source runs form one visual rule. Use a common
  * clearance below every glyph in the contiguous span; acquiring each run in
  * isolation instead creates stepped solid rules and restarts dash/wave phase
@@ -1892,6 +2011,8 @@ export function planLine(input: PlanLineInput): LineLayout {
   }
   const sourceCells: SourceSpaceCells | undefined = resolved?.view === 'cells'
     ? preparedSourceCells!.materialize() : undefined;
+  /** Source cells carry no shaping request; their parent segment holds it. */
+  const parentSegments = segments;
   if (sourceCells) segments = sourceCells.segments;
   const visual = resolved ? {
     order: resolved.order,
@@ -2232,6 +2353,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   }
   const placements: ParagraphPlacement[] = [];
   let hasRubyGuide = false;
+  const shiftedUnderlines = new Map<number, 'super' | 'sub'>();
   const terminalDecorationTrims = new Map<number, Readonly<{ trimPt: number; fromPt: number }>>();
   for (const segmentIndex of visual.order) {
     const segment = segments[segmentIndex];
@@ -2374,9 +2496,11 @@ export function planLine(input: PlanLineInput): LineLayout {
         segment.range.start + trailingWhitespaceStart,
         levelUniformSplitPaint === true,
       );
-      const paintOps = direction === 'rtl'
+      const parent = sourceCells
+        ? parentSegments[sourceCells.projection[segmentIndex]!.parentIndex]! : segment;
+      const paintOps = withJoinedPieces(segment, parent.kind === 'text' ? parent : segment, direction === 'rtl'
         ? retainedRtlPaintOperations(placedPaintOps, textGeometry.clusters)
-        : placedPaintOps;
+        : placedPaintOps, textGeometry.clusters, segment.range.start + trailingWhitespaceStart);
       // `word-run-decoration-justified-advance`
       const ownedTrailingSlackPt = geometryStretch?.trailingGap ? geometryStretch.trailingDelta ?? perGapPt : 0;
       const origin = { xPt: xPt + rtlLeadingGapPt, yPt: line.baselinePt };
@@ -2609,6 +2733,10 @@ export function planLine(input: PlanLineInput): LineLayout {
         });
       }
       if (placed.ruby) hasRubyGuide = true;
+      // (The runs of one piece have one vertical alignment.)
+      const shift = (retainedGeometry?.underline
+        ?? paintPlan?.find((span) => span.geometry?.underline)?.geometry?.underline)?.vertAlign;
+      if (shift) shiftedUnderlines.set(placements.length, shift);
       placements.push(spanned);
     }
     xPt += widthPt;
@@ -2646,6 +2774,7 @@ export function planLine(input: PlanLineInput): LineLayout {
       };
     });
   }
+  joinRaisedUnderlines(placements, shiftedUnderlines);
   // WORD_LINE_END_SPACE_HANGS: no decoration over the hanging line-end
   // spaces; with ulTrailSpace (§17.15.3.8) they keep every decoration up to
   // the line's band edge. A snapToChars underline keeps
@@ -2705,7 +2834,9 @@ export function planLine(input: PlanLineInput): LineLayout {
     placements[start] = { ...first, runBorderFragments: fragments };
     start = end;
   }
-  coalesceAdjacentDecorations(placements, input.underlineOverSide === true);
+  const overSide = input.underlineOverSide === true;
+  coalesceAdjacentDecorations(placements, overSide);
+  joinRaisedUnderlines(placements, shiftedUnderlines, { overSide });
   // The slack distribution (with its widening of automatic East Asian gaps)
   // and kashida elongation; natural advances, seams and tab advances excluded.
   const justificationExpansionPt = distributedWidthPt + kashidaAppliedPt;
@@ -3932,7 +4063,10 @@ function retainedGeometryPlan(
   if (!service || !request) {
     throw new Error('Retained typography geometry requires TextLayoutService');
   }
-  const glyphProbe = (text: string, fontSizePt = request.fontSizePt): RetainedInkMetric => {
+  // Rules take the size raised or lowered text is painted at
+  // (`word-strike-geometry`, `word-shifted-underline-geometry`).
+  const fontSizePt = calcEffectiveFontPx({ fontSize: request.fontSizePt, vertAlign: segment.vertAlign }, 1);
+  const glyphProbe = (text: string): RetainedInkMetric => {
     const measured = service.shape({ ...independentTextShapeRequest(request, text), fontSizePt, measure: true });
     const span = measured.spans[0];
     if (!span || measured.spans.length !== 1 || span.start !== 0 || span.end !== text.length) {
@@ -3952,15 +4086,15 @@ function retainedGeometryPlan(
     ascentPt: fontBox.ascentPt,
     descentPt: fontBox.descentPt,
     inkBounds: ink && segment.underline
-      ? completeInkBounds(service.shape({ ...sliceTextShapeRequest(request, ink.start, ink.end), measure: true }))
+      ? completeInkBounds(service.shape({ ...sliceTextShapeRequest(request, ink.start, ink.end), fontSizePt, measure: true }))
       : segment.selectedFaceInkBounds,
   };
-  const underline = rules.underline ? { ...rules.underline, probe: glyphProbe('_') } : undefined;
-  const strike = rules.strike ? {
-    ...rules.strike,
-    // `word-strike-geometry`: at the size of the raised or lowered text.
-    probe: glyphProbe('-', calcEffectiveFontPx({ fontSize: request.fontSizePt, vertAlign: segment.vertAlign }, 1)),
+  const underline = rules.underline ? {
+    ...rules.underline,
+    probe: glyphProbe('_'),
+    ...(segment.vertAlign ? { vertAlign: segment.vertAlign } : {}),
   } : undefined;
+  const strike = rules.strike ? { ...rules.strike, probe: glyphProbe('-') } : undefined;
   const emphasis = segment.emphasisMark ? (() => {
     const glyph = emphasisGlyph(segment.emphasisMark);
     // The mark is generated text that is painted: its route language is
@@ -4114,7 +4248,7 @@ function textPlanSegment(
   let clusters: TextClusterLayout[] = (shapedClusters ?? []).map((cluster, index): TextClusterLayout => {
     const prefix = segment.text.slice(0, cluster.range.start);
     const text = segment.text.slice(cluster.range.start, cluster.range.end);
-    const counts = countSpacingCharacters(text);
+    const counts = countSpacingCharacters(segment.text, cluster.range.start, cluster.range.end);
     const clusterSpacingPt = countedSpacingAdvance(counts, gridPt, trackingPt, pitchPt);
     const prefixSpacingPt = countedSpacingAdvance(
       { scalars: precedingScalars, pitchBearing: precedingPitchBearing }, gridPt, trackingPt, pitchPt,
@@ -4484,16 +4618,8 @@ function textPlanSegment(
     ?.some((compression) => compression.end < segment.text.length) ?? false;
   // A floored cluster cannot share Canvas letterSpacing with its neighbours:
   // its pen must stop at the floor, so it paints from its own retained origin.
-  // A cursive cluster stays in its contextual operation: splitting it would
-  // break its joined forms, and Canvas applies no tracking inside cursive
-  // scripts, so its paint is untracked whatever the pitch.
-  // Known limitation (accepted scope of #1975): an over-condensed cursive run
-  // is laid out, wrapped, aligned and hit-tested at Word's floored per-
-  // character advances, but its glyphs paint at their natural contextual
-  // advances instead of stacking. This is the same pre-existing gap as every
-  // tracked cursive run (Canvas letterSpacing is ignored for Arabic); painting
-  // stacked joined forms needs per-glyph joined-form placement, tracked as a
-  // follow-up (#1981).
+  // A cursive cluster stays in its contextual operation, whose joined forms
+  // trackedCursivePieces places at the tracked pens (withJoinedPieces).
   const splitFlooredStarts = new Set<number>();
   if (flooredClusterNaturalPt.size > 0) {
     for (const cluster of clusters) {

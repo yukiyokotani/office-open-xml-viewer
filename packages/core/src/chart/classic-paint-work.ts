@@ -207,14 +207,15 @@ function classicDataMarkPaintWorkCountImpl(
       }
       if (family === 'ofPie') {
         const secondary = planOfPieSecondaryIndices(chart.ofPie, series.values);
-        const aggregateSource = secondary == null ? undefined : [...secondary].find(pointIndex =>
+        // The aggregate slice is painted as the point after the last one.
+        const aggregate = series.values.length;
+        if (secondary != null && [...secondary].some(pointIndex =>
           finiteNonzero(series.values[pointIndex])
-        );
-        if (aggregateSource != null && !chargeDatum(
+        ) && !chargeDatum(
           series,
-          directPoints.get(aggregateSource),
-          styleIndexAt(aggregateSource),
-          aggregateSource,
+          directPoints.get(aggregate),
+          styleIndexAt(aggregate),
+          aggregate,
           'dataPoint',
           true,
           chartRect?.w ?? 1,
