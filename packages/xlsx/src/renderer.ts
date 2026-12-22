@@ -1639,6 +1639,16 @@ export function generalHorizontalAlignment(type: CellValue['type']): 'left' | 'r
   return 'left';
 }
 
+/** The horizontal alignment a cell paints with. A number whose format has a
+ *  text section alone is displayed as text (ECMA-376 §18.8.30 `@`), so under
+ *  `general` it is left-aligned: Windows Excel paints the number 12345.678
+ *  under `@`, built-in 49 and `"ID "@` at the left padding, where the string
+ *  "12345.678" starts, and under General at the right (control workbook of
+ *  issue #2592; public specimen xlsx-024). */
+function cellHorizontalAlignment(cell: Cell, xf: CellXf, formatted: FormattedCell): string {
+  return xf.alignH ?? (formatted.textFormat ? 'left' : generalHorizontalAlignment(cell.value.type));
+}
+
 /** Cell geometry + alignment shared by the rich-text draw helpers (wrap and
  *  non-wrap). `alignH`/`alignV` accept the raw `xf` strings; any value other
  *  than `right`/`center` anchors left, and other than `top`/`center` anchors
@@ -2657,7 +2667,7 @@ function renderQuadrant(
     ctx.fillStyle = textColor ? hexToRgba(textColor) : '#000000';
 
     const paddingX = 3, paddingY = 2;
-    const alignH = xf.alignH ?? generalHorizontalAlignment(cell.value.type);
+    const alignH = cellHorizontalAlignment(cell, xf, unfitted);
     const alignV = xf.alignV ?? 'bottom';
     // Indent: ECMA-376 §18.8.1 alignment@indent — one level indents by 3
     // character widths (MDW) of the workbook's normal-style font.
@@ -3057,7 +3067,7 @@ function renderQuadrant(
       const paddingX = 3;
       const paddingY = 2;
       const isNumeric = cell.value.type === 'number';
-      const alignH = xf.alignH ?? generalHorizontalAlignment(cell.value.type);
+      const alignH = cellHorizontalAlignment(cell, xf, unfitted);
       const alignV = xf.alignV ?? 'bottom';
       // Indent: ECMA-376 §18.8.1 alignment@indent — one level indents by 3
       // character widths (MDW) of the workbook's normal-style font.
