@@ -53,12 +53,13 @@ export interface ChartLegendReserve {
    * (false when its width cap cut it). Paint then knows the widest text fits,
    * whatever roundoff recovering it from the column width introduces. */
   sideFitsWidest?: boolean;
-  /** Classic 2-D left/right legends: the width of the entries within
-   * `reserveW` (see {@link OFFICE_SIDE_LEGEND_PT}). */
-  sideContentW?: number;
-  /** Set with `sideContentW`: the plot's distance to `reserveW` beside a right
+  /** Classic 2-D legends: the plot's distance to `reserveW` beside a right
    * legend, in place of the family's own right pad. */
   plotMarginW?: number;
+  /** Classic 2-D top-right legends: the height they take above and below the
+   * plot, besides `reserveW`. */
+  topH?: number;
+  bottomH?: number;
 }
 
 /** Whole legend rows of `rowHeight` that fit in `height` after `padding`, by
@@ -78,67 +79,15 @@ export interface ChartLegendMetrics {
   itemGap: number;
   horizontalPadding: number;
   verticalPadding: number;
-  /** Px per pt when a left/right legend takes the space Office gives it;
-   * absent for ChartEx and the classic 3-D renderer, which are unmeasured. */
-  officeSidePtToPx?: number;
   /** Free space kept between a bottom legend's box and the chart edge; ignored
    * on the other sides. */
   bottomMargin?: number;
 }
 
-/** Distance from the text of an automatic bottom or right legend to the chart
- *  edge. Windows Office PDFs (Excel, PowerPoint, Word) keep 9.5 to 9.8 pt below
- *  the line box of a bottom legend with 7 to 10 pt text, the same in every
- *  chart family measured, 3-D bars included; the text of a right legend with 8
- *  or 10 pt text ends 9.6 to 10.3 pt from the edge, and Excel for Windows and
- *  Mac puts a top-right one at the same x. Top, ChartEx and 3-D side legends
- *  keep the library's padding. */
-export const LEGEND_EDGE_MARGIN_PT = 9.6;
-
-/** Space of an automatic left or right legend, in pt. Measured in Windows Word,
- *  PowerPoint and Excel PDFs of the same charts, which agree within 0.3 pt:
- *  widths of 240 to 480 pt, 10 and 14 pt text, pie, column and line charts.
- *
- *  - The legend takes its entries and `bandExtra` from the chart. The plot keeps
- *    the margin it has in a chart without a legend, `plotMargin`, so 16 pt
- *    remain between it and the keys of a right legend.
- *  - The keys of a left legend start `leftEdge` from the chart edge.
- *  - Entries are at most a third of the chart less `maxWidthInset` wide (bounds
- *    from the line breaks: 2.9 to 3.6 pt). There is no minimum width.
- *  - All keys are equally wide, so that the names start at one x: as wide as a
- *    line key when a series draws its line, else as a filled key, also those of
- *    series with only a marker or with neither (Excel, and PowerPoint controls
- *    of columns with lines, scatter markers and stock series, which show the
- *    same in bottom legends).
- *
- *  Entries wider than that wrap, without a limit of lines or an ellipsis, and
- *  the legend is then as wide as its longest line. All entries are as high as
- *  the one with the most lines: its lines, each the ascent and descent of the
- *  font, and `rowExtra` (Arial, Noto Sans and Aptos Narrow at 8 to 10 pt). The
- *  text starts at the top of its row and the key stands at the first line.
- *  Entries that do not fit the height are left out whole from the end; the rest
- *  is centred below the title, which takes its line boxes and `titleExtra` (14
- *  and 24 pt titles). `endMargin` stays free at both ends (bounds from the
- *  entries left out: 8.3 to 9.3 pt). A top-right legend that shows all entries
- *  starts `topRightEdge` below the chart edge or the title instead.
- *
- *  Surface charts take the legend's space from here but keep their own right
- *  pad, which holds the series-axis labels. */
-export const OFFICE_SIDE_LEGEND_PT = {
-  bandExtra: 14.6, plotMargin: 11, leftEdge: 10.8, maxWidthInset: 3,
-  rowExtra: 5.9, endMargin: 9, titleExtra: 9.6, topRightEdge: 5.8,
-} as const;
-
-/** Widest entry, in px, of a side legend that follows
- *  {@link OFFICE_SIDE_LEGEND_PT}. 40 % of the chart is library policy: it only
- *  cuts charts narrower than any measured, where the fixed margins would leave
- *  too little for the plot. */
-export function sideLegendMaxContentW(w: number, ptToPx: number): number {
-  return Math.max(0, Math.min(
-    w / 3 - OFFICE_SIDE_LEGEND_PT.maxWidthInset * ptToPx,
-    w * 0.4 - OFFICE_SIDE_LEGEND_PT.bandExtra * ptToPx,
-  ));
-}
+/** Distance from the text of the bottom legend of a 3-D chart to the chart edge,
+ *  as measured for 3-D bars in Windows Office PDFs (9.5 to 9.8 pt with 7 to
+ *  10 pt text). Classic 2-D legends follow office-legend.ts. */
+const LEGEND_EDGE_MARGIN_PT = 9.6;
 
 /** Library policy: a chart no taller than this keeps its few points for the
  *  plot, which a title and the margin together would remove. The margin grows
@@ -333,9 +282,8 @@ export function chartTitleBand(
  *  application-defined). The 30 % cap of the chart height is library policy
  *  (from the shared measured-legend layout, #1243) that keeps the majority of
  *  the frame for the plot, as are the 80 px minimum and 30 % cap of the side
- *  width, which apply to ChartEx and 3-D charts only; no Office measurement is
- *  recorded for them. Classic 2-D side legends follow
- *  {@link OFFICE_SIDE_LEGEND_PT}. */
+ *  width; no Office measurement is recorded for them. For ChartEx and 3-D charts
+ *  only, classic 2-D legends follow office-legend.ts. */
 export function chartLegendReserve(
   chart: ChartModel,
   w: number,
@@ -345,19 +293,6 @@ export function chartLegendReserve(
   if (!chart.showLegend) return null;
   const pos = chart.legendPos ?? 'r';
   const side: ChartLegendSide = pos === 'l' ? 'l' : pos === 't' ? 't' : pos === 'b' ? 'b' : 'r';
-  if ((side === 'r' || side === 'l') && metrics.officeSidePtToPx != null) {
-    const scale = metrics.officeSidePtToPx;
-    const sideContentW = Math.min(
-      Math.max(0, ...metrics.itemWidths), sideLegendMaxContentW(w, scale),
-    );
-    return {
-      side,
-      reserveW: Math.min(w * 0.4, sideContentW + OFFICE_SIDE_LEGEND_PT.bandExtra * scale),
-      reserveH: 0,
-      sideContentW,
-      plotMarginW: OFFICE_SIDE_LEGEND_PT.plotMargin * scale,
-    };
-  }
   if (side === 'r' || side === 'l') {
     const minWidth = Math.min(80, w * 0.3);
     // The 30% cap leaves the majority of the frame to the plot, but permits a
@@ -413,8 +348,8 @@ export function chartLegendBands(
   return {
     legRightW: leg?.side === 'r' ? leg.reserveW : 0,
     legLeftW: leg?.side === 'l' ? leg.reserveW : 0,
-    legTopH: leg?.side === 't' ? leg.reserveH : 0,
-    legBottomH: leg?.side === 'b' ? leg.reserveH : 0,
+    legTopH: leg?.side === 't' ? leg.reserveH : leg?.topH ?? 0,
+    legBottomH: leg?.side === 'b' ? leg.reserveH : leg?.bottomH ?? 0,
   };
 }
 
@@ -616,22 +551,20 @@ const CAT_AXIS_LABEL_BAND_FONT_FRAC = 2.75;
 // Word's classic 2-D column-chart auto layout is observably distinct from the
 // PowerPoint/Excel default above. ECMA-376 does not prescribe this geometry.
 // A Word-produced sweep of every built-in numeric style (1..48), with automatic
-// layout, selected 2.15/3.05 for the title/category bands: all 48 cases moved
-// toward the Office render. Neighbor probes (2.14/3.00, 2.16/3.05, 2.15/3.15)
-// were worse. The DOCX adapter only opts in single-group, 2-D vertical columns;
-// manual layouts, horizontal bars, 3-D charts, combinations, and other families
-// remain on the shared default because they were counterexamples or untested.
-const WORD_CLASSIC_COLUMN_TITLE_BAND_FONT_FRAC = 2.15;
+// layout, selected 3.05 for the category band: all 48 cases moved toward the
+// Office render. Neighbor probes (3.00, 3.15) were worse. The DOCX adapter only
+// opts in single-group, 2-D vertical columns; manual layouts, horizontal bars,
+// 3-D charts, combinations, and other families remain on the shared default
+// because they were counterexamples or untested.
 const WORD_CLASSIC_COLUMN_CAT_AXIS_LABEL_BAND_FONT_FRAC = 3.05;
 
-/** Font-proportional TITLE band for a cartesian chart (bar/line/area/scatter).
- *  Replaces the frac-based {@link chartTitleBand} for these families: the total
+/** Font-proportional TITLE band of ChartEx, surface and 3-D charts; the classic
+ *  2-D families use `officeTitleBand` of shared/title.ts. The total
  *  band height is `titleFontPx × TITLE_BAND_FONT_FRAC` (independent of the chart
  *  height) so the title reserves the same fraction of its own text regardless of
  *  frame size. `topPad` (the draw offset) keeps the font-proportional inset from
  *  {@link TITLE_TOP_PAD_FONT_FRAC}, clamped inside the band. Collapses to zero
- *  when there is no title. The radial families (pie/radar) keep {@link
- *  chartTitleBand} via `computeChartFrame`, so this change does not touch them. */
+ *  when there is no title. */
 export function cartesianTitleBand(
   chart: ChartModel,
   h: number,
@@ -639,10 +572,7 @@ export function cartesianTitleBand(
 ): ChartTitleBand {
   if (!chart.title && !chart.titlePresent) return { fontPx: 0, topPad: 0, bottomPad: 0, bandH: 0 };
   const fontPx = chartTitleFontPx(chart, h, ptToPx);
-  const bandFrac = chart.cartesianAutoLayoutProfile === 'wordClassicColumn'
-    ? WORD_CLASSIC_COLUMN_TITLE_BAND_FONT_FRAC
-    : TITLE_BAND_FONT_FRAC;
-  const bandH = fontPx * bandFrac;
+  const bandH = fontPx * TITLE_BAND_FONT_FRAC;
   const topPad = Math.min(Math.max(0, bandH - fontPx), fontPx * TITLE_TOP_PAD_FONT_FRAC);
   const bottomPad = bandH - fontPx - topPad;
   return withPlainTitleBreaks(chart, { fontPx, topPad, bottomPad, bandH });
@@ -663,6 +593,19 @@ export function catAxisLabelBandH(
     ? WORD_CLASSIC_COLUMN_CAT_AXIS_LABEL_BAND_FONT_FRAC
     : CAT_AXIS_LABEL_BAND_FONT_FRAC;
   return catAxFontPx * bandFrac + offsetGap - defaultGap;
+}
+
+/** Bottom pad of a plot over axis labels in `labelBandH` and `otherH` (legend
+ *  and axis title). Office keeps the title, the legend and the axis titles at
+ *  their size. Where little height is left between them, the label band and the
+ *  plot share it: the plot gets half of what exceeds 14 pt (within 0.2 pt in the
+ *  low charts of office-legend.ts with 10 pt axis labels, 3 pt too little with
+ *  20 pt labels). */
+export function plotBottomPadPx(
+  h: number, padT: number, labelBandH: number, otherH: number, ptToPx: number,
+): number {
+  const room = Math.max(0, h - padT - otherH);
+  return otherH + Math.min(labelBandH, room, (room + 14 * ptToPx) / 2);
 }
 
 /** Office's default distance from an axis rule to one line of tick-label text,
@@ -758,11 +701,10 @@ export interface ChartPad {
  *  (cartesian) or `radialGapFrac` (radial) selects the frame shape.
  *
  *  Title band: provide EITHER a pre-computed `titleBand` (the cartesian families
- *  fold {@link cartesianTitleBand} into their `pad` and pass the SAME band here,
- *  so `frame.title` matches the real reserved band) OR the frac pair
- *  `titleTopPadFrac` / `titleBottomPadFrac` (the radial families let
- *  `computeChartFrame` build the frac-based {@link chartTitleBand}). `titleBand`
- *  wins when both are set.
+ *  fold it into their `pad` and pass the SAME band here, so `frame.title` matches
+ *  the real reserved band) OR the frac pair `titleTopPadFrac` /
+ *  `titleBottomPadFrac` (ChartEx radial charts let `computeChartFrame` build the
+ *  frac-based {@link chartTitleBand}). `titleBand` wins when both are set.
  *
  *  - `pad`: fully-resolved cartesian plot pad. Its presence means "cartesian".
  *  - `plotAreaManualLayout`: honored (overrides `pad`) when present with w/h,
@@ -770,7 +712,7 @@ export interface ChartPad {
  *  - `radialGapFrac`: for pie/radar, the extra `h * frac` gap subtracted below
  *    the title/legend before centring the plot. Presence means "radial". */
 export interface FrameParams {
-  /** Pre-computed title band (cartesian). When set, `frame.title` is exactly
+  /** Pre-computed title band. When set, `frame.title` is exactly
    *  this — matching the band the caller already folded into `pad.t` — instead
    *  of a frac-derived band that would disagree with the plot rect. */
   titleBand?: ChartTitleBand;

@@ -52,9 +52,40 @@ describe('selected-face Latin inter-word space fit', () => {
     expect(lay([word('A ', 1), word('B', 1)], 6)).toHaveLength(2);
   });
 
-  it('declines a mixed-face line', () => {
-    const other = { ...word('B'), fontRoute: createCanvasFontRoute('Other', 'registered') };
-    expect(lay([word('A '), other], 6)).toHaveLength(2);
+  it('gives each space of a mixed-face line its own floor', () => {
+    // Floors 2 and 3 leave the two 4 px spaces 2 and 1.
+    const line = (width: number, second: Partial<LayoutTextSeg> = {}) => lay([word('A '),
+      { ...word('B '), fontRoute: createCanvasFontRoute('Other', 'registered'), fontSize: 15, bold: true, ...second },
+      word('C')], width);
+    expect(line(11)).toHaveLength(1);
+    expect(line(11)[0]!.segments.map((segment) => segment.measuredWidth)).toEqual([4, 5, 2]);
+    // Both keep 0.75 of their room.
+    expect(line(12.5)[0]!.segments.map((segment) => segment.measuredWidth)).toEqual([4.75, 5.75, 2]);
+    expect(line(10.9)).toHaveLength(2);
+    // Text the rule does not cover ends it for the line.
+    expect(line(11, { latinSpaceCompressionEligible: undefined })).toHaveLength(2);
+  });
+
+  it('narrows a space in a run of its own, but not two spaces in a row', () => {
+    expect(lay([word('A'), word(' '), word('B')], 6)).toHaveLength(1);
+    expect(lay([word('A '), word(' '), word('B')], 10)).toHaveLength(1);
+    expect(lay([word('A '), word(' '), word('B')], 9.9)).toHaveLength(2);
+  });
+
+  it('fits a word whose halves differ in face as one unit', () => {
+    const half = { ...word('C'), fontRoute: createCanvasFontRoute('Other', 'registered'), joinPrev: true as const };
+    const texts = (width: number) => lay([word('A '), word('B'), half], width)
+      .map((line) => line.segments.map((segment) => (segment as LayoutTextSeg).text));
+    expect(texts(8)).toEqual([['A ', 'B', 'C']]);
+    expect(texts(7.9)).toEqual([['A '], ['B', 'C']]);
+  });
+
+  it('narrows the spaces of a justified line alike', () => {
+    const justified = (width: number) => layoutLines(context(), ['A ', 'B ', 'C ', 'D'].map((text) => word(text)),
+      width, 0, 1, [], undefined, {}, 0, undefined, undefined, 36, 0, false, true);
+    expect(justified(16)[0]!.segments.map((segment) => segment.measuredWidth)).toEqual([4 + 2 / 3, 4 + 2 / 3, 4 + 2 / 3, 2]
+      .map((width) => expect.closeTo(width, 9)));
+    expect(justified(13.9)).toHaveLength(2);
   });
 
   it('moves an opener with the mixed-face unit that ends a space-fitted line', () => {

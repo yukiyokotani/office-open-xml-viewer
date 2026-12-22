@@ -327,21 +327,23 @@ describe('WORD_DASH_LINE_BREAKS', () => {
   it.each([
     // The dash is cut from its word when the bracketed unit is wider than the
     // line: no opening mark ends a line, no closing mark leads one.
-    ['\uff0810\u2013\uff1f\uff09', 30, '\uff0810|\u2013\uff1f\uff09'],
-    ['\uff0810\u2013\uff1f\uff09', 40, '\uff0810|\u2013\uff1f\uff09'],
-    ['\uff0810\u2013\uff1f\uff09', 50, '\uff0810|\u2013\uff1f\uff09'],
+    // The least width of an AutoFit column holds that unit
+    // (WORD_AUTOFIT_LATIN_WORD_WITH_MARK): its lines are the last value.
+    ['\uff0810\u2013\uff1f\uff09', 30, '\uff0810|\u2013\uff1f\uff09', '\uff0810\u2013\uff1f\uff09'],
+    ['\uff0810\u2013\uff1f\uff09', 40, '\uff0810|\u2013\uff1f\uff09', '\uff0810\u2013\uff1f\uff09'],
+    ['\uff0810\u2013\uff1f\uff09', 50, '\uff0810|\u2013\uff1f\uff09', '\uff0810\u2013\uff1f\uff09'],
     ['\uff0810\u2013\uff1f\uff09', 60, '\uff0810\u2013\uff1f\uff09'],
-    ['\u300caa\u2014\u3002\u300d', 40, '\u300caa|\u2014\u3002\u300d'],
-    ['\uff08aa\u201325\uff09', 30, '\uff08aa|\u2013|25\uff09'],
+    ['\u300caa\u2014\u3002\u300d', 40, '\u300caa|\u2014\u3002\u300d', '\u300caa\u2014\u3002\u300d'],
+    ['\uff08aa\u201325\uff09', 30, '\uff08aa|\u2013|25\uff09', '\uff08aa\u2013|25\uff09'],
     ['\u6f22\u6f22\u300eaa\u201325\u300f', 40, '\u6f22\u6f22|\u300eaa\u2013|25\u300f'],
-    ['(\uff08aa\uff09)\u2013bb', 50, '(\uff08|aa\uff09)\u2013|bb'],
+    ['(\uff08aa\uff09)\u2013bb', 50, '(\uff08|aa\uff09)\u2013|bb', '(\uff08aa\uff09)\u2013|bb'],
     ['aa\uff08\u2013bb)', 30, 'aa|\uff08\u2013|bb)'],
-  ])('cuts %s at %ipt before the dash', (token, widthPt, expected) => {
+  ] as Array<[string, number, string, string?]>)('cuts %s at %ipt before the dash', (token, widthPt, expected, autoFit = expected) => {
     for (const eastAsia of ['ja-JP', 'zh-CN']) for (const sectionProperties of ['', '<w:docGrid w:type="lines" w:linePitch="360"/>']) {
       for (const options of [{ table: true }, { table: true, autoFit: true }, {}]) {
         for (const alternate of [COLOUR, BOLD]) for (const parts of partitions(token)) {
           expect(wrapped(runs(parts, '', alternate), { ...options, widthPt, eastAsia, sectionProperties }),
-            JSON.stringify([eastAsia, options, sectionProperties, alternate, parts])).toBe(expected);
+            JSON.stringify([eastAsia, options, sectionProperties, alternate, parts])).toBe('autoFit' in options ? autoFit : expected);
         }
       }
     }

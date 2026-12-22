@@ -69,8 +69,8 @@ export interface KinsokuLine {
   /** Present when the pass enforces kinsoku across spaces (spacedKinsokuEdges). */
   readonly spaced?: SpacedKinsokuEdges;
   /** Shrinks the line's Latin spaces by what `next`, `nextFitWidth` wide,
-   * needs to fit (performFitHomogeneousLatinSpaces). */
-  readonly fitHomogeneousLatinSpaces: (next: LayoutTextSeg, nextFitWidth: number) => boolean;
+   * needs to fit (performFitLatinSpaces). */
+  readonly fitLatinSpaces: (next: LayoutTextSeg, nextFitWidth: number) => boolean;
   readonly strAdvance: (
     segment: LayoutTextSeg,
     text: string,
@@ -845,7 +845,7 @@ function retractLineFrom(context: KinsokuLine, point: LinePoint): CrossRunKinsok
     const headNaturalW = context.strNaturalAdvance(cut, headText);
     const seamPair = Math.max(cut.leadingWordBoundaryPx ?? 0, -headNaturalW);
     const headW = headNaturalW + seamPair;
-    context.fitHomogeneousLatinSpaces(cut, headW);
+    context.fitLatinSpaces(cut, headW);
     context.addToLine({
       ...cut,
       ...RESET_SLICED_TEXT_MEASUREMENT,

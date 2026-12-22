@@ -1262,7 +1262,7 @@
   "pptx-026-custom-geometry-text-rect.win.pdf": {
     "source": "e8a60757f0c4b20dfae5cbff29aef947c315f30beaeae947c4a8c0f82b5b9ed4",
     "pdf": "df633e0ca6b65fd0d1047a112b949b70caebb18adebf3f5f8e37e3a7022eceed"
-    },
+  },
   "pptx-027-area-column-line-chart.win.pdf": {
     "source": "c24e05c491cd9621c46c973c2138aefa61085964de27b572fd897790f5d5cd43",
     "pdf": "c6b5272489debce3a6eafd096b6c604c69103de8e07df12c6f6900b2ecc73384"
@@ -1310,5 +1310,13 @@
   "xlsx-027-shared-category-secondary-value.win.pdf": {
     "source": "c89a2908279c966d5e574705cca0fb2327500c444624e91b17a6579920f2f0a1",
     "pdf": "0fff61dfd1a1c4dd55f00a84efdca11cf09ac0fe5ac2b20031df94c390eb9ed7"
+  },
+  "xlsx-028-long-value-axis-labels.win.pdf": {
+    "source": "49d888413d016237cf67a1d40dcc81d572d82388991ebe27fdbf5569d634f7b2",
+    "pdf": "5f4c4792bfdb67428bb43ede02c473aaecd177d85aa4361aa6ad20132016a6bf"
+  },
+  "xlsx-029-small-legend-keys.win.pdf": {
+    "source": "4e970f94ac752c0b2b43bd84eacc6834e3b2668f3d81cd0c80a50425c1656a4d",
+    "pdf": "7cc052a9d9c1c359e4b9c0c3db4418abd4b9c897b710dca52d173e0e6115d62b"
   }
 }

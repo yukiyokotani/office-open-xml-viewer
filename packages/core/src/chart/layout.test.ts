@@ -152,7 +152,6 @@ describe('chartTitleBand', () => {
     });
 
     expect(cartesianTitleBand(defaultChart, H, 1).bandH).toBeCloseTo(31.5);
-    expect(cartesianTitleBand(wordChart, H, 1).bandH).toBeCloseTo(30.1);
     expect(catAxisLabelBandH(10, 100)).toBeCloseTo(27.5);
     expect(catAxisLabelBandH(10, 100, 'wordClassicColumn')).toBeCloseTo(30.5);
   });

@@ -407,8 +407,8 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** Whether the paragraph has met a segment with on-demand capacities. */
     punctuationMarksSeen: false,
     justifiedUnitEnd: undefined as LayoutSeg | undefined,
-    latinLineFace: undefined as LayoutTextSeg | undefined,
-    latinLineHomogeneous: true,
+    /** Every item so far is Latin text whose spaces may narrow. */
+    latinLineEligible: true,
     latinLineGaps: [] as LatinLineGap[],
     /** Sum of the `roomPx` of `latinLineGaps`. */
     latinLineRoomPx: 0,
