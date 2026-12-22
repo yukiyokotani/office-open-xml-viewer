@@ -24,13 +24,16 @@ pub(super) struct DirectShapeLine {
 }
 
 impl DirectShapeLine {
-    /// Colour for a carrier that cannot hold a structured line paint (axis,
-    /// gridline, trendline, error bar, data table, up/down bar outline).
-    /// PowerPoint control exports draw gradient and pattern paint on these
-    /// lines. One representative colour keeps the line visible without a fill
-    /// per carrier in the model: a gradient's first stop, or its most opaque
-    /// one so that a faded end does not hide the line, and a pattern's
-    /// foreground. `noFill` and unresolved paint stay `None`.
+    /// Flat colour of an axis, gridline, trendline, error bar, data table or
+    /// up/down bar outline. PowerPoint control exports draw gradient and
+    /// pattern paint on these lines (issue #2332; up/down bars and minor
+    /// gridlines are assumed to follow). The renderer strokes them with one
+    /// colour and would hide them without it. Painting the structured fill the
+    /// model also carries needs its own stroke path per chart family, which
+    /// thin lines do not repay. Library policy: a gradient gives its first
+    /// stop, or its most opaque one so that a faded end does not hide the
+    /// line, and a pattern its foreground. `noFill` and unresolved paint stay
+    /// `None`.
     pub(super) fn flat_color(&self) -> Option<String> {
         self.color.clone().or_else(|| match self.fill.as_ref()? {
             ChartStyleFill::Gradient { stops, .. } => stops
