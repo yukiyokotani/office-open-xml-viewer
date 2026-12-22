@@ -11,8 +11,7 @@ type BreakerState = ReturnType<typeof createLineBreakerState>;
 const LINE_ADMISSION_KEYS = [
   'justifiedUnitEnd',
   'justifiedGapModel',
-  'latinLineFace',
-  'latinLineHomogeneous',
+  'latinLineEligible',
   'latinLineRoomPx',
   'lineLabelShiftPx',
   'lineHasInk',
@@ -75,8 +74,7 @@ export function captureLineAdmission(
     // dynamic reads and writes of copying the rollback fields in a loop.
     justifiedUnitEnd: breakerState.justifiedUnitEnd,
     justifiedGapModel: breakerState.justifiedGapModel,
-    latinLineFace: breakerState.latinLineFace,
-    latinLineHomogeneous: breakerState.latinLineHomogeneous,
+    latinLineEligible: breakerState.latinLineEligible,
     latinLineRoomPx: breakerState.latinLineRoomPx,
     lineLabelShiftPx: breakerState.lineLabelShiftPx,
     lineHasInk: breakerState.lineHasInk,

@@ -293,8 +293,8 @@ export interface LayoutTextSeg extends LayoutSegSource {
   resolvedDesignAscentRatio?: number;
   resolvedDesignDescentRatio?: number;
   resolvedEastAsianLineHeightRatio?: number;
-  /** Least advance of this segment's U+0020 on a homogeneous Latin line, per
-   * unit of font size (wordLatinSpaceFloorRatio); never a natural advance. */
+  /** Least advance of this segment's U+0020 on a Latin line, per unit of
+   * font size (wordLatinSpaceFloorRatio); never a natural advance. */
   latinSpaceFloorRatio?: number;
   /** Set only when the document requests the registered compression mode. */
   latinSpaceCompressionEligible?: true;
