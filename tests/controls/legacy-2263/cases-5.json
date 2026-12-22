@@ -1,0 +1,8 @@
+[
+ {
+  "id": "docx-border-shadow",
+  "file": "border-shadow-15.docx",
+  "where": "pages 1 and 2 runs (w:bdr), page 3 paragraphs (w:pBdr), then one page per page border; each line names its border",
+  "question": "How far does w:shadow move or thicken each edge, by border width, style and space; which edges need the attribute; and does it change the advance of the text or the height of the line?"
+ }
+]
