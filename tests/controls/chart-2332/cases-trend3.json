@@ -1,0 +1,362 @@
+[
+  {
+    "id": "trend3-01",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 1,
+    "parameter": "polynomial 2",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-02",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 4,
+    "parameter": "polynomial 3, 0.000, R2",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-03",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 7,
+    "parameter": "polynomial 2, intercept 10, 0.000, R2",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-04",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 10,
+    "parameter": "column, polynomial 4, 0.00",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-05",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 1,
+    "parameter": "exponential",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-06",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 4,
+    "parameter": "exponential, falling, 0.000, R2",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-07",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 7,
+    "parameter": "exponential, intercept 20, 0.000, R2",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-08",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 10,
+    "parameter": "logarithmic",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-09",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 1,
+    "parameter": "logarithmic, falling, 0.000, R2",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-10",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 4,
+    "parameter": "power",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-11",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 7,
+    "parameter": "power, falling, 0.000, R2",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-12",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 10,
+    "parameter": "linear, intercept 0",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-13",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 1,
+    "parameter": "linear, y = x",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-14",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 4,
+    "parameter": "linear, y = -x + 9",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-15",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 7,
+    "parameter": "linear, constant values",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-16",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 10,
+    "parameter": "linear, large values, #,##0.0",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-17",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 1,
+    "parameter": "linear, large values, General",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-18",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 4,
+    "parameter": "linear, small values, General",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-19",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 7,
+    "parameter": "exponential with a zero value",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-20",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 10,
+    "parameter": "power, 0",
+    "question": "Text of the equation, and the value of R squared."
+  },
+  {
+    "id": "trend3-21",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 1,
+    "parameter": "line, dates, crossesAt inside",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend3-22",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 4,
+    "parameter": "line, dates midCat, crossesAt inside",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend3-23",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 7,
+    "parameter": "column, dates, crossesAt inside",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend3-24",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 10,
+    "parameter": "area, dates midCat, crossesAt inside",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend3-25",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 3,
+    "row": 1,
+    "column": 1,
+    "parameter": "line, dates, crossesAt before the first",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend3-26",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 3,
+    "row": 1,
+    "column": 4,
+    "parameter": "line, dates, crossesAt after the last",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend3-27",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 3,
+    "row": 1,
+    "column": 7,
+    "parameter": "line, dates, crossesAt the last",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend3-28",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 3,
+    "row": 1,
+    "column": 10,
+    "parameter": "line, dates reversed, crossesAt inside",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend3-29",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 3,
+    "row": 2,
+    "column": 1,
+    "parameter": "line, months, crossesAt in mid-March",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend3-30",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 3,
+    "row": 2,
+    "column": 4,
+    "parameter": "line, dates, crosses max",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend3-31",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 3,
+    "row": 2,
+    "column": 7,
+    "parameter": "both category axes at the bottom, labels next to",
+    "question": "Places of both category axes and their labels, and the bottom of the plot."
+  },
+  {
+    "id": "trend3-32",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 3,
+    "row": 2,
+    "column": 10,
+    "parameter": "both category axes at the bottom, second labels low",
+    "question": "Places of both category axes and their labels, and the bottom of the plot."
+  },
+  {
+    "id": "trend3-33",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 3,
+    "row": 3,
+    "column": 1,
+    "parameter": "both category axes at the bottom, second labels none",
+    "question": "Places of both category axes and their labels, and the bottom of the plot."
+  },
+  {
+    "id": "trend3-34",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 3,
+    "row": 3,
+    "column": 4,
+    "parameter": "both category axes at the bottom, second crosses max",
+    "question": "Places of both category axes and their labels, and the bottom of the plot."
+  },
+  {
+    "id": "trend3-35",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 3,
+    "row": 3,
+    "column": 7,
+    "parameter": "secondary area, both category axes at the bottom",
+    "question": "Places of both category axes and their labels, and the bottom of the plot."
+  },
+  {
+    "id": "trend3-36",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 3,
+    "row": 3,
+    "column": 10,
+    "parameter": "both category axes at the bottom, titles",
+    "question": "Places of both category axes and their labels, and the bottom of the plot."
+  },
+  {
+    "id": "trend3-37",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 4,
+    "row": 1,
+    "column": 1,
+    "parameter": "column, category gridlines and minor ticks, backward 2, forward 1",
+    "question": "Which slots have gridlines and tick marks, and where does the trendline end?"
+  },
+  {
+    "id": "trend3-38",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 4,
+    "row": 1,
+    "column": 4,
+    "parameter": "line midCat, category gridlines, backward 2",
+    "question": "Which slots have gridlines and tick marks, and where does the trendline end?"
+  },
+  {
+    "id": "trend3-39",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 4,
+    "row": 1,
+    "column": 7,
+    "parameter": "column with a scatter trendline, forward 2",
+    "question": "Which slots have gridlines and tick marks, and where does the trendline end?"
+  },
+  {
+    "id": "trend3-40",
+    "file": "chart-2332-trend3.pptx",
+    "slide": 4,
+    "row": 1,
+    "column": 10,
+    "parameter": "line, 400 days, forward 730",
+    "question": "Which slots have gridlines and tick marks, and where does the trendline end?"
+  }
+]

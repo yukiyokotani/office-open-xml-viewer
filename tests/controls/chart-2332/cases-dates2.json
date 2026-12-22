@@ -1,0 +1,371 @@
+[
+  {
+    "id": "dates2-01",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 1,
+    "parameter": "15 days, major 1 day",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-02",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 4,
+    "parameter": "15 days, no major unit",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-03",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 7,
+    "parameter": "15 days, major 1 day, column",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-04",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 10,
+    "parameter": "15 days, major 1 day, area",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-05",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 1,
+    "parameter": "15 days, major 1 day, labels at 0 degrees",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-06",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 4,
+    "parameter": "15 days, major 1 day, labels at 45 degrees",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-07",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 7,
+    "parameter": "15 days, major 1 day, labels at -90 degrees",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-08",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 10,
+    "parameter": "15 days, major 1 day, 14 pt",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-09",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 1,
+    "parameter": "31 days, major 1 day",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-10",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 4,
+    "parameter": "31 days, major 1 day, labels at 0 degrees",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-11",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 7,
+    "parameter": "90 days, major 1 day",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-12",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 10,
+    "parameter": "90 days, major 7 days",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-13",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 1,
+    "parameter": "15 days, major 1 day, bars",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-14",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 4,
+    "parameter": "60 days, major 1 day, bars",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-15",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 7,
+    "parameter": "24 month starts, major 1 month",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-16",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 10,
+    "parameter": "24 month starts, major 1 month, labels at 0 degrees",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-17",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 1,
+    "parameter": "month ends, base days, major 1 month",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-18",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 4,
+    "parameter": "month ends, base days, major 1 month, midCat",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-19",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 7,
+    "parameter": "month ends, base months, major 1 month",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-20",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 10,
+    "parameter": "month ends, no units",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-21",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 1,
+    "parameter": "17th of each month, base days, major 1 month",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-22",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 4,
+    "parameter": "17th of each month, base days, major 2 months",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-23",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 7,
+    "parameter": "17th of each month, base days, major 1 month, minimum 1 January",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-24",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 10,
+    "parameter": "quarters from 15 March, base months, major 1 year",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-25",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 3,
+    "row": 1,
+    "column": 1,
+    "parameter": "no first date",
+    "question": "Where does the axis start, and where is the point without a date?"
+  },
+  {
+    "id": "dates2-26",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 3,
+    "row": 1,
+    "column": 4,
+    "parameter": "no middle date",
+    "question": "Where does the axis start, and where is the point without a date?"
+  },
+  {
+    "id": "dates2-27",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 3,
+    "row": 1,
+    "column": 7,
+    "parameter": "no last date",
+    "question": "Where does the axis start, and where is the point without a date?"
+  },
+  {
+    "id": "dates2-28",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 3,
+    "row": 1,
+    "column": 10,
+    "parameter": "days, no first date, major 1 day",
+    "question": "Where does the axis start, and where is the point without a date?"
+  },
+  {
+    "id": "dates2-29",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 3,
+    "row": 2,
+    "column": 1,
+    "parameter": "days, no middle date",
+    "question": "Where does the axis start, and where is the point without a date?"
+  },
+  {
+    "id": "dates2-30",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 3,
+    "row": 2,
+    "column": 4,
+    "parameter": "days, no middle date, column",
+    "question": "Where does the axis start, and where is the point without a date?"
+  },
+  {
+    "id": "dates2-31",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 3,
+    "row": 2,
+    "column": 7,
+    "parameter": "days, no middle date and value",
+    "question": "Where does the axis start, and where is the point without a date?"
+  },
+  {
+    "id": "dates2-32",
+    "file": "chart-2332-dates2.pptx",
+    "slide": 3,
+    "row": 2,
+    "column": 10,
+    "parameter": "days, no dates at all",
+    "question": "Where does the axis start, and where is the point without a date?"
+  },
+  {
+    "id": "dates2-cells-01",
+    "file": "chart-2332-dates2-cells.xlsx",
+    "page": 1,
+    "row": 1,
+    "column": 1,
+    "parameter": "15 days, major 1 day",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-cells-02",
+    "file": "chart-2332-dates2-cells.xlsx",
+    "page": 1,
+    "row": 1,
+    "column": 2,
+    "parameter": "15 days, major 1 day, column",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-cells-03",
+    "file": "chart-2332-dates2-cells.xlsx",
+    "page": 1,
+    "row": 1,
+    "column": 3,
+    "parameter": "15 days, no units",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-cells-04",
+    "file": "chart-2332-dates2-cells.xlsx",
+    "page": 1,
+    "row": 2,
+    "column": 1,
+    "parameter": "month ends, base days, major 1 month",
+    "question": "Which dates are labelled, are the labels turned, and where are the tick marks?"
+  },
+  {
+    "id": "dates2-cells-05",
+    "file": "chart-2332-dates2-cells.xlsx",
+    "page": 1,
+    "row": 2,
+    "column": 2,
+    "parameter": "no first date",
+    "question": "Where does the axis start, and where is the point without a date?"
+  },
+  {
+    "id": "dates2-cells-06",
+    "file": "chart-2332-dates2-cells.xlsx",
+    "page": 1,
+    "row": 2,
+    "column": 3,
+    "parameter": "no middle date",
+    "question": "Where does the axis start, and where is the point without a date?"
+  },
+  {
+    "id": "dates2-cells-07",
+    "file": "chart-2332-dates2-cells.xlsx",
+    "page": 1,
+    "row": 3,
+    "column": 1,
+    "parameter": "no middle date, column",
+    "question": "Where does the axis start, and where is the point without a date?"
+  },
+  {
+    "id": "dates2-cells-08",
+    "file": "chart-2332-dates2-cells.xlsx",
+    "page": 1,
+    "row": 3,
+    "column": 2,
+    "parameter": "no last date",
+    "question": "Where does the axis start, and where is the point without a date?"
+  },
+  {
+    "id": "dates2-cells-09",
+    "file": "chart-2332-dates2-cells.xlsx",
+    "page": 1,
+    "row": 3,
+    "column": 3,
+    "parameter": "text as middle date",
+    "question": "Where does the axis start, and where is the point without a date?"
+  }
+]
