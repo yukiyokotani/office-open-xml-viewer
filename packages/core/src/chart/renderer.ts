@@ -94,6 +94,10 @@ const groupedFamilyRenderers: Record<string, ClassicFamilyRenderer> = {
   'bar-combo': barFamily,
   'line-groups': renderLineChart,
   'area-groups': renderAreaChart,
+  'mixed-bar': (ctx, chart, rect, ptToPx, rotation) =>
+    renderBarChart(ctx, chart, rect, ptToPx, { mixed: true }, rotation),
+  'mixed-area': (ctx, chart, rect, ptToPx, rotation) =>
+    renderAreaChart(ctx, chart, rect, ptToPx, rotation, true),
   'scatter-bubble': renderScatterChart,
   'stock-line': renderStockChart,
 };

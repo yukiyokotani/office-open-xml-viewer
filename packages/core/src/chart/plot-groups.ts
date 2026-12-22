@@ -3,7 +3,7 @@ import { chartCategories } from './category-spacing.js';
 
 export type ClassicPlotDispatch =
   | 'legacy' | 'bar-combo' | 'line-groups' | 'area-groups' | 'scatter-bubble'
-  | 'stock-line' | 'unsupported';
+  | 'mixed-bar' | 'mixed-area' | 'stock-line' | 'unsupported';
 
 const THREE_D_GROUPS = new Set(['area3D', 'line3D', 'pie3D', 'bar3D', 'surface3D']);
 
@@ -80,7 +80,30 @@ export function usesVisibleSecondaryLineCategories(
     && chart.secondaryValAxis != null;
 }
 
-/** Determine only the Office-observed/spec-safe mixed-family routing boundary. */
+const FAMILY_PAINT_ORDER: readonly string[] = ['area', 'bar', 'line'];
+
+/** Paint position of a group in an area/column/line mix: by family, and
+ * within a family the secondary axis group last (PowerPoint control exports). */
+export function mixedGroupPaintRank(group: ChartPlotGroup | undefined): number {
+  return FAMILY_PAINT_ORDER.indexOf(group?.kind ?? '') * 2
+    + (group?.valueAxis === 'secondary' ? 1 : 0);
+}
+
+/** Legend entries keep the file order, except where area, column and line
+ * groups share a plot that has a secondary axis: there PowerPoint lists the
+ * families in paint order (control exports: column, area, secondary line
+ * reads area, column, line; line, column, area on one axis pair keeps the
+ * file order). No control reorders a two-family legend, so those keep it. */
+export function legendFollowsFamilyOrder(chart: ChartModel): boolean {
+  const groups = (chart.plotGroups ?? []).filter(group => group.seriesCount > 0);
+  return FAMILY_PAINT_ORDER.every(kind => groups.some(group => group.kind === kind))
+    && groups.some(group => group.valueAxis === 'secondary')
+    && groups.every(group => FAMILY_PAINT_ORDER.includes(group.kind));
+}
+
+/** Determine only the Office-observed/spec-safe mixed-family routing boundary.
+ * `mixed-bar` and `mixed-area` use the column and area painters like
+ * `bar-combo` and `area-groups`, with the rules of an area/column/line mix. */
 export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
   if (chart.plotGroups == null || chart.plotGroups.length <= 1) return 'legacy';
   if (!chartPlotGroupsAreValid(chart)) return 'unsupported';
@@ -192,7 +215,7 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
     if (kind === 'line' || kind === 'area') {
       // Standalone line/area painters share one category scale across groups.
       // The independent visible secondary category scale is supported by the
-      // column + line route below.
+      // mixed-family routes below.
       if (!groups.every(onPrimaryCategories)) return 'unsupported';
       return kind === 'line' ? 'line-groups' : 'area-groups';
     }
@@ -212,13 +235,9 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
     if (overlay == null || !onPrimaryCategories(overlay)) return 'unsupported';
     return 'bar-combo';
   }
-  // The area painter maps each group through its own value axis but draws
-  // line groups unstacked, so a stacked line group keeps the original
-  // primary-axes boundary.
   if (groups.length === 2 && groups[0].kind === 'area' && groups[1].kind === 'line'
-    && (groups.every(group => group.categoryAxis === 'primary' && group.valueAxis === 'primary')
-      || (groups.every(onPrimaryCategories)
-        && (groups[1].grouping ?? 'standard') === 'standard'))) {
+    && groups.every(onPrimaryCategories)
+    && (groups[1].grouping ?? 'standard') === 'standard') {
     return 'area-groups';
   }
   if (kinds.size === 2 && kinds.has('bar') && kinds.has('line')) {
@@ -239,7 +258,23 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
       && (groups.every(onPrimaryCategories) || hasIndependentLineCategories)) {
       return 'bar-combo';
     }
-    return 'unsupported';
+  }
+  // Every other mix of area, column and line groups, in any file order and
+  // on either value axis. PowerPoint control exports: areas are painted
+  // first, then columns, then lines, whatever the file order and axes; the
+  // secondary group of a family covers its primary group; each group stacks
+  // by itself. `mixedGroupPaintRank` holds the order. Outside the rule:
+  // - horizontal bars, whose painter has no line or area geometry;
+  // - a column or area group on a visible secondary category axis: only the
+  //   line overlay has its own category scale (no control yet);
+  // - columns on tick marks (crossBetween="midCat"): the column painter always
+  //   gives a category a whole band, which would shift columns away from
+  //   their labels and from the area and line points (no control yet).
+  if ([...kinds].every(kind => kind === 'bar' || kind === 'area' || kind === 'line')) {
+    if (horizontalBars || (kinds.has('bar') && chart.catAxisCrossBetween === 'midCat')
+      || !groups.every(group => onPrimaryCategories(group)
+        || usesVisibleSecondaryLineCategories(chart, group))) return 'unsupported';
+    return kinds.has('bar') || !groups.every(onPrimaryCategories) ? 'mixed-bar' : 'mixed-area';
   }
   if ([...kinds].every(kind => kind === 'scatter' || kind === 'bubble')) {
     if (groups.length > 2) return 'unsupported';

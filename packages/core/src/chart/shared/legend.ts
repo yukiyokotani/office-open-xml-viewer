@@ -1,8 +1,8 @@
 // Classic chart legend helpers.
 import type { Fill } from '../../types/common';
-import type { ChartDataPointOverride, ChartExElementStyle, ChartLegendEntryOverride, ChartModel, ChartSeries } from '../../types/chart';
+import type { ChartDataPointOverride, ChartExElementStyle, ChartLegendEntryOverride, ChartModel, ChartPlotGroupKind, ChartSeries } from '../../types/chart';
 import { chartDataPointStyleRole, chartPlotGroupForSeries, chartSeriesSourceIndex, chartSeriesVariesByPoint, chartStyleDashChoice, rawLinkedChartStyleRole } from '../effective-style.js';
-import { markerChartTypeForPlotGroup } from '../plot-groups.js';
+import { legendFollowsFamilyOrder, markerChartTypeForPlotGroup } from '../plot-groups.js';
 import { bubblePointIsThreeD, effectiveMarkerSymbol, markerFillColorFor, markerFillPaintFor, seriesLegendMarkerIsVisible, seriesMarkerFillColor, seriesMarkerFillPaint } from '../marker-style.js';
 import { chartStyleEffectOwner, paintChartStyleEffects } from '../style-effects.js';
 import { chartStyleDirectFillDecision, chartStyleDirectLineDecision, chartStyleFillDecision, chartStyleLineDecision } from '../style-paint.js';
@@ -536,6 +536,22 @@ export interface LegendEntry {
   directEffectIndex: number;
   fallbackEffectIndex: number;
   textOverride: ChartLegendEntryOverride | null;
+  /** Family of the owning chart group; absent for a trendline entry. */
+  groupKind?: ChartPlotGroupKind;
+}
+
+
+/** Entries in the order the legend box lists them. `<c:legendEntry idx>` is
+ * resolved before, against the file order. A trendline follows its series. */
+function legendDisplayOrder(
+  chart: ChartModel | undefined,
+  entries: LegendEntry[],
+): LegendEntry[] {
+  if (!chart || !legendFollowsFamilyOrder(chart)) return entries;
+  let kind: ChartPlotGroupKind | undefined;
+  const byFamily: Record<string, LegendEntry[]> = { area: [], bar: [], line: [] };
+  for (const entry of entries) byFamily[kind = entry.groupKind ?? kind ?? 'line']!.push(entry);
+  return [...byFamily.area!, ...byFamily.bar!, ...byFamily.line!];
 }
 
 
@@ -665,6 +681,7 @@ export function buildLegendEntries(
           ? i : first ? chartExSeriesFormatIndex(first, sourceSeriesIndex) : styleIndex,
         fallbackEffectIndex: styleIndex,
         textOverride: null,
+        groupKind: group?.kind,
       };
     });
     return applyLegendEntryOverrides(entries, entryOverrides);
@@ -762,6 +779,7 @@ export function buildLegendEntries(
       directEffectIndex: styleIndex,
       fallbackEffectIndex: styleIndex,
       textOverride: null,
+      groupKind: chart && chartSeriesSourceIndex(chart, s) >= 0 ? group?.kind : undefined,
     };
   });
   return applyLegendEntryOverrides(entries, entryOverrides);
@@ -1003,7 +1021,7 @@ export function measuredLegendReserve(
 ): MeasuredLegendLayout | null {
   if (!chart.showLegend) return null;
   const style = legendTextStyle(chart, ptToPx);
-  const entries = buildLegendEntries(
+  const entries = legendDisplayOrder(chart, buildLegendEntries(
     legendSeriesWithTrendlines(chart),
     chart.chartType,
     chart.scatterStyle,
@@ -1014,7 +1032,7 @@ export function measuredLegendReserve(
     chart.legendEntries ?? [],
     chart.radarStyle,
     chart,
-  );
+  ));
   const entryStyles = entries.map(entry =>
     legendEntryTextStyle(chart, style, entry.textOverride, ptToPx)
   );
@@ -1074,7 +1092,7 @@ export function drawLegend(
   automatic = false,
 ): void {
   const gap = LEGEND_SWATCH_TEXT_GAP;
-  const entries = buildLegendEntries(
+  const entries = legendDisplayOrder(chartForEntryStyles, buildLegendEntries(
     series,
     chartType,
     scatterStyle,
@@ -1085,7 +1103,7 @@ export function drawLegend(
     chartForEntryStyles?.legendEntries ?? [],
     chartForEntryStyles?.radarStyle,
     chartForEntryStyles,
-  );
+  ));
   const canReuseMeasure = measured != null
     && measured.measuredLabels.length === entries.length
     && measured.measuredLabels.every((label, index) => label === entries[index].label);

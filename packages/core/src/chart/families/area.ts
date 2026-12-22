@@ -32,7 +32,7 @@ import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, meas
 
 import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
 
-import { indexChartPlotGroups } from '../plot-groups.js';
+import { indexChartPlotGroups, mixedGroupPaintRank } from '../plot-groups.js';
 
 import {
   chartDataPointStyleRole,
@@ -59,7 +59,7 @@ import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/t
 import { dataLabelWithinAxisMaximum, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar } from '../shared/style-roles.js';
-import { axisCrossingValue, categoryAxisCrossingValue } from '../shared/line-decorations.js';
+import { axisCrossingValue, categoryAxisCrossingValue, drawLineGroupDecorations } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
 import { appendCurve } from '../shared/geometry.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
@@ -75,6 +75,11 @@ export function renderAreaChart(
   r: ChartRect,
   ptToPx: number,
   shapeRotationDeg = 0,
+  /** The `mixed-area` route (plot-groups.ts): area and line groups in any
+   * order, stacked or not. It also paints the line groups' drop lines, high-low
+   * lines and up/down bars; `area-groups` charts keep what they have always
+   * painted. */
+  mixed = false,
 ): void {
   const { x, y, w, h } = r;
   const cats = chartCategories(chart);
@@ -83,7 +88,8 @@ export function renderAreaChart(
   const dataLabelLegendKey = createDataLabelLegendKeyResolver(chart, ptToPx);
   // A plot area can contain both `<c:areaChart>` and `<c:lineChart>` groups.
   // Only the ordered area-group series participate in the filled stack; line
-  // series share the axes but remain independent overlays (§21.2.2.145).
+  // series share the axes but remain independent overlays (§21.2.2.145), and a
+  // stacked line group stacks by itself (PowerPoint control export).
   const areaSeries = chart.series
     .map((series, chartIndex) => ({ series, chartIndex }))
     .filter(({ series }) => series.seriesType == null || series.seriesType === 'area');
@@ -103,6 +109,14 @@ export function renderAreaChart(
     seriesAxis: 'none' as const,
     grouping: legacyGrouping,
   }];
+  if (mixed) {
+    const inPaintOrder = (a: { chartIndex: number }, b: { chartIndex: number }): number =>
+      mixedGroupPaintRank(plotGroupBySeries[a.chartIndex])
+        - mixedGroupPaintRank(plotGroupBySeries[b.chartIndex]);
+    areaSeries.sort(inPaintOrder);
+    lineSeries.sort(inPaintOrder);
+    sourceAreaGroups.sort((a, b) => mixedGroupPaintRank(a) - mixedGroupPaintRank(b));
+  }
   const areaIndexAtChartIndex = new Array<number>(chart.series.length).fill(-1);
   for (let areaIndex = 0; areaIndex < areaSeries.length; areaIndex++) {
     areaIndexAtChartIndex[areaSeries[areaIndex].chartIndex] = areaIndex;
@@ -165,6 +179,27 @@ export function renderAreaChart(
       }
     }
   }
+  // Cumulative or percent values of the stacked line groups. A blank cell adds
+  // 0, as in the line painter; an unstacked line keeps its own values.
+  const lineTopValues = new Map<ChartSeries, number[]>();
+  const linePercentTotals = new Map<ChartSeries, number[]>();
+  for (const group of chart.plotGroups ?? []) {
+    if (group.kind !== 'line' || (group.grouping ?? 'standard') === 'standard') continue;
+    const members = chart.series.slice(group.seriesStart, group.seriesStart + group.seriesCount);
+    const totals = cats.map((_, ci) => group.grouping === 'percentStacked'
+      ? members.reduce((sum, series) => sum + Math.abs(series.values[ci] ?? 0), 0) || 1 : 0);
+    const multiplier = allPercentByAreaAxis.get(group.valueAxis) === true ? 100 : 1;
+    const running = new Array<number>(n).fill(0);
+    for (const series of members) {
+      if (group.grouping === 'percentStacked') linePercentTotals.set(series, totals);
+      lineTopValues.set(series, totals.map((total, ci) => running[ci]
+        += (series.values[ci] ?? 0) * (total > 0 ? multiplier / total : 1)));
+    }
+  }
+  const lineValue = (series: ChartSeries, ci: number): number | null => {
+    const stackedTops = lineTopValues.get(series);
+    return stackedTops ? stackedTops[ci] ?? null : series.values[ci] ?? null;
+  };
   const primaryAxisGroups = axisPlanningGroups.filter(group => group.valueAxis !== 'secondary');
   const axisIsPercent = primaryAxisGroups.length > 0
     && primaryAxisGroups.every(group => group.grouping === 'percentStacked');
@@ -238,8 +273,8 @@ export function renderAreaChart(
       return null;
     }
     return smoothCurveExtent(
-      classicLineRunIndices(series, n, chart.dispBlanksAs)
-        .map(run => run.map(ci => series.values[ci] ?? 0)),
+      classicLineRunIndices(series, n, chart.dispBlanksAs, lineTopValues.has(series))
+        .map(run => run.map(ci => lineValue(series, ci) ?? 0)),
       logBase,
     );
   };
@@ -261,7 +296,7 @@ export function renderAreaChart(
     series => seriesUsesSecondary(series),
     (series, pointIndex) => {
       const areaIndex = areaIndexBySeries.get(series);
-      if (areaIndex == null) return series.values[pointIndex] ?? null;
+      if (areaIndex == null) return lineValue(series, pointIndex);
       return series.values[pointIndex] == null
         ? null : areaTopValues[areaIndex][pointIndex] ?? null;
     },
@@ -305,7 +340,7 @@ export function renderAreaChart(
       }
       for (const { series } of lineSeries) {
         if (isSecondarySeries(series)) continue;
-        const value = series.values[ci];
+        const value = lineValue(series, ci);
         if (value == null) continue;
         min = Math.min(min, value);
         max = Math.max(max, value);
@@ -338,7 +373,7 @@ export function renderAreaChart(
     }
     for (const { series } of lineSeries) {
       if (isSecondarySeries(series)) continue;
-      forEachErrorBarEndpoint(series, 'y', index => series.values[index] ?? null, includeEndpoint);
+      forEachErrorBarEndpoint(series, 'y', index => lineValue(series, index), includeEndpoint);
     }
   }
   let percentCurve: [number, number] | null = null;
@@ -621,10 +656,10 @@ export function renderAreaChart(
     const styleIndex = chartExSeriesFormatIndex(s, chartIndex);
     const fillDecision = classicDataPointFillDecision(chart, s, undefined, styleIndex);
     const baseY = py0 + ph;
-    // Unstacked secondary series ride their own vertical scale; the stacked
-    // branch is never reached with a secondary axis (`sec` is null when
-    // stacked), so its `toY` mapping stays the primary one.
     const yOf = yMapFor(s);
+    // `area-groups` has always placed a stacked group by the primary scale,
+    // also one on the secondary axis; a mix uses the group's own axis.
+    const stackY = mixed ? yOf : toY;
 
     // Smooth (`<c:ser><c:smooth>`, §21.2.2.194) curves the top edge through the
     // points; the baseline connection stays straight. Non-smooth keeps the exact
@@ -642,12 +677,12 @@ export function renderAreaChart(
       if (stackedByArea[areaIndex]) {
         const topPts = [];
         for (let ci = 0; ci < n; ci++) {
-          topPts.push({ x: toX(ci), y: toY(areaTopValues[areaIndex][ci]) });
+          topPts.push({ x: toX(ci), y: stackY(areaTopValues[areaIndex][ci]) });
         }
         target.moveTo(topPts[0].x, topPts[0].y);
         appendCurve(target, topPts, smooth);
         for (let ci = n - 1; ci >= 0; ci--) {
-          target.lineTo(toX(ci), toY(areaBaseValues[areaIndex][ci]));
+          target.lineTo(toX(ci), stackY(areaBaseValues[areaIndex][ci]));
         }
       } else {
         const topPts = [];
@@ -820,8 +855,16 @@ export function renderAreaChart(
   }
 
   // Paint `<c:lineChart>` groups after the area fills, using the same category
-  // and value-axis transforms. They do not alter the area stack. This is the
-  // OOXML combo-chart z-order: later chart groups overlay earlier ones.
+  // and value-axis transforms. They do not alter the area stack. Lines cover
+  // areas whatever the file order (PowerPoint control exports).
+  const drawLineDecorations = (phase: 'background' | 'foreground'): void => {
+    if (mixed) drawLineGroupDecorations(
+      ctx, chart, n, toX, yMapFor, categoryAxisYFor,
+      (series, index) => series.values[index] == null ? null : lineValue(series, index),
+      pw / Math.max(1, between ? n : n - 1), ptToPx, shapeRotationDeg, phase,
+    );
+  };
+  drawLineDecorations('background');
   for (const { series: s, chartIndex } of lineSeries) {
     const pointOverrides = indexPointOverrides(s.dataPointOverrides);
     const color = chartColor(chartIndex, s);
@@ -829,8 +872,9 @@ export function renderAreaChart(
     const styleIndex = chartExSeriesFormatIndex(s, chartIndex);
     const yOf = yMapFor(s);
     const varyingLinePaint = chartSeriesVariesByPoint(chart, chartIndex);
-    const overlayRuns: IndexedLinePoint[][] = classicLineRunIndices(s, n, chart.dispBlanksAs)
-      .map(run => run.map(ci => ({ x: toX(ci), y: yOf(s.values[ci] ?? 0), index: ci })));
+    const overlayRuns: IndexedLinePoint[][] = classicLineRunIndices(
+      s, n, chart.dispBlanksAs, lineTopValues.has(s),
+    ).map(run => run.map(ci => ({ x: toX(ci), y: yOf(lineValue(s, ci) ?? 0), index: ci })));
     const paintOverlayLine = (target: CanvasRenderingContext2D): void => {
       if (!applyClassicStyleLine(
         target, chart, 'dataPointLine', s, undefined, styleIndex, color,
@@ -862,7 +906,7 @@ export function renderAreaChart(
       );
     }
 
-    const plottedOf = (ci: number): number => s.values[ci] ?? 0;
+    const plottedOf = (ci: number): number => lineValue(s, ci) ?? 0;
     for (const eb of s.errBars ?? []) {
       drawCategoryErrorBars(
         ctx, s, chartStyleRoleErrorBar(chart, eb), n, toX, yOf, plottedOf, stroke, ptToPx,
@@ -879,7 +923,7 @@ export function renderAreaChart(
         const symbol = effectiveMarkerSymbol(s, dpt, 'circle', seriesMarkersVisible);
         if (symbol === 'none') continue;
         drawChartMarker(
-          ctx, chart, s, dpt, ci, toX(ci), yOf(value), symbol, dpt?.markerSize ?? s.markerSize ?? 5,
+          ctx, chart, s, dpt, ci, toX(ci), yOf(plottedOf(ci)), symbol, dpt?.markerSize ?? s.markerSize ?? 5,
           markerFillColorFor(s, dpt, ci, stroke),
           dpt?.markerLine ?? s.markerLine ?? null, ptToPx,
           (dpt?.markerLineWidthEmu ?? s.markerLineWidthEmu) != null
@@ -894,7 +938,8 @@ export function renderAreaChart(
       chartFontFamily(chart, chart.dataLabelFontFace, 'minor'), chart.dataLabelPosition ?? 'r',
       { x: px0, y: py0, w: pw, h: ph },
       { x, y, w, h },
-      undefined,
+      linePercentTotals.has(s)
+        ? ci => (s.values[ci] ?? 0) / linePercentTotals.get(s)![ci] : undefined,
       undefined,
       face => chartFontFamily(chart, face, 'minor'),
       isSecondarySeries(s) ? sec?.displayUnits : chart.valAxisDisplayUnits,
@@ -915,6 +960,7 @@ export function renderAreaChart(
       },
     );
   }
+  drawLineDecorations('foreground');
 
   // Value-axis tick marks + labels. The gridlines themselves were already laid
   // down UNDER the series (above the fill loop); here we only add the tick marks

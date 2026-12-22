@@ -237,7 +237,7 @@ export function applyPlotVisibleOnly(chart: ChartModel): ChartModel {
   // The chart-level category mask describes the shared list from the
   // first series. A distinct list on the other axis has different source rows.
   const groups = categoryPlan && chart.secondaryCatAxis != null && chart.secondaryCatAxis.hidden !== true
-    && classicPlotDispatch(chart) === 'bar-combo'
+    && classicPlotDispatch(chart) !== 'unsupported'
     && chart.plotGroups?.some(group => usesVisibleSecondaryLineCategories(chart, group))
     ? indexChartPlotGroups(chart) : null;
   const sharedCategoryAxis = groups?.[0]?.categoryAxis;
