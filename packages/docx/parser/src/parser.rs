@@ -2349,6 +2349,7 @@ impl DocxBodyCursor {
                 .ok_or_else(|| "document body cursor environment is unavailable".to_string())?;
             let semantic = &mut self.semantic;
             semantic.break_line_source = block.break_line_source;
+            semantic.bare_tail = block.bare_tail;
             let diagnostics = &mut self.diagnostics;
             let table_sequence = self.table_sequences[block.ordinal];
             let emitted_body_len = self.emitted_body_len;
@@ -6767,6 +6768,11 @@ struct BodyParseCursor {
     /// streamed main body sets it; elsewhere it stays `Unmeasured`, so no
     /// break line and no successor fact is given.
     break_line_source: BreakLineSource,
+    /// word-section-mark-page-break: `ProjectedBodyBlock::bare_tail` of the
+    /// block being parsed, and whether the block before it ended in a page
+    /// break that only its mark follows. False outside the streamed main body.
+    bare_tail: bool,
+    after_bare_break: bool,
 }
 
 impl BodyParseCursor {
@@ -6832,6 +6838,7 @@ impl BodyParseCursor {
         source_body_index: usize,
         diagnostics: Option<&mut Vec<ParseDiagnostic>>,
     ) -> Vec<BodyElement> {
+        let after_bare_break = std::mem::take(&mut self.after_bare_break);
         let mut output = Vec::new();
         let mut child_diagnostics = Vec::new();
         // Blocks are WordprocessingML elements by expanded name: a foreign
@@ -6969,6 +6976,9 @@ impl BodyParseCursor {
                 } else {
                     None
                 };
+                // word-section-mark-page-break; a mark inside a field result
+                // is unmeasured.
+                let bare_tail = self.bare_tail && self.field.top().is_none();
                 let mut push_section_break =
                     |output: &mut Vec<BodyElement>, line: Option<Box<DocParagraph>>| {
                         if let Some(sect_pr) = paragraph_sect_pr {
@@ -6977,8 +6987,22 @@ impl BodyParseCursor {
                                 section_hf,
                                 format!("section:{}", self.section_ordinal),
                             );
-                            if let BodyElement::SectionBreak { break_line, .. } = &mut element {
+                            if let BodyElement::SectionBreak {
+                                break_line,
+                                section_placement,
+                                ..
+                            } = &mut element
+                            {
                                 *break_line = line;
+                                section_placement.ending_mark_alone = bare_tail
+                                    && match output.as_slice() {
+                                        [.., BodyElement::PageBreak { .. }] => true,
+                                        [BodyElement::Paragraph(mark)] => {
+                                            (after_bare_break || mark.page_break_before)
+                                                && mark.frame_pr.is_none()
+                                        }
+                                        _ => false,
+                                    };
                             }
                             output.push(element);
                             self.section_ordinal += 1;
@@ -6993,9 +7017,11 @@ impl BodyParseCursor {
                         // physical transition, so retaining both would create a
                         // spurious blank page. `continuous` and `nextColumn` do
                         // not subsume the authored page break and therefore keep
-                        // both events in source order.
-                        let section_subsumes_page_break =
-                            paragraph_sect_pr.is_some_and(|sect_pr| {
+                        // both events in source order, and so does a break
+                        // whose own mark stands on the new page
+                        // (word-section-mark-page-break).
+                        let section_subsumes_page_break = !lone_break_split_mark
+                            && paragraph_sect_pr.is_some_and(|sect_pr| {
                                 !matches!(
                                     read_section_break_type(sect_pr).as_deref(),
                                     Some("continuous" | "nextColumn")
@@ -7093,6 +7119,8 @@ impl BodyParseCursor {
                         push_section_break(&mut output, None);
                     }
                 }
+                self.after_bare_break =
+                    bare_tail && matches!(output.last(), Some(BodyElement::PageBreak { .. }));
             }
             "tbl" if table_has_rows(child) => {
                 let table = parse_table_with_diagnostics(
@@ -8053,6 +8081,7 @@ fn section_placement_wire(
             page_borders: None,
             page_geometry: None,
             page_orient: None,
+            ending_mark_alone: false,
         };
     };
     SectionPlacementWire {
@@ -8084,6 +8113,7 @@ fn section_placement_wire(
                 .unwrap_or(true)
         }),
         // No Transitional token selects the counter-clockwise frame.
+        ending_mark_alone: false,
         section_flow: None,
         page_borders_authored: child_w(sect_pr, "pgBorders").map(|_| true),
         page_borders: parse_page_borders(sect_pr),
@@ -24554,7 +24584,10 @@ mod split_page_break_mark_tests {
             ("<w:splitPgBreakAndParaMark w:val=\"0\"/>", "", "", 2),
             ("", "", "", 2),
             ("<w:splitPgBreakAndParaMark/>", "<w:t>after</w:t>", "", 3),
-            ("<w:splitPgBreakAndParaMark/>", "", "<w:sectPr/>", 2),
+            // The section start stands for the break only without a split mark
+            // (word-section-mark-page-break).
+            ("", "", "<w:sectPr/>", 2),
+            ("<w:splitPgBreakAndParaMark/>", "", "<w:sectPr/>", 4),
             // Mode 15 keeps the mark in the model too; the break line flags
             // it for layout, which drops it only where it places the line.
             (
@@ -24628,7 +24661,10 @@ mod split_page_break_mark_tests {
                     "{setting} / {prefix} / {tail}"
                 );
                 if !section.is_empty() {
-                    assert!(matches!(document.body[0], BodyElement::SectionBreak { .. }));
+                    assert!(matches!(
+                        document.body[expected - 2],
+                        BodyElement::SectionBreak { .. }
+                    ));
                     continue;
                 }
                 assert!(matches!(
@@ -40631,6 +40667,34 @@ mod streamed_body_equivalence_tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn mce_projection_keeps_paragraph_ids_of_an_ignorable_w14() {
+        // Word declares w14 Ignorable in the documents it saves. The paragraph
+        // identity survives, while a Choice requiring w14 still takes its
+        // Fallback and the w14:anchorId of a VML shape stays dropped.
+        let w14 = crate::xml_util::W14_NS;
+        let xml = format!(
+            r#"<w:document xmlns:w="{}" xmlns:mc="{}" xmlns:w14="{w14}" xmlns:v="urn:schemas-microsoft-com:vml" mc:Ignorable="w14"><w:body>
+                <w:p w14:paraId="1A2B3C4D"><w:r><w:t>Body</w:t></w:r></w:p>
+                <w:tbl><w:tr><w:tc><w:p w14:paraId="2B3C4D5E"><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+                <w:p><mc:AlternateContent><mc:Choice Requires="w14"><w:r><w:t>Choice</w:t></w:r></mc:Choice><mc:Fallback><w:r><w:t>Fallback</w:t></w:r></mc:Fallback></mc:AlternateContent></w:p>
+                <w:p><w:r><w:pict><v:rect w14:anchorId="3C4D5E6F" style="width:72pt;height:36pt"/></w:pict></w:r></w:p>
+                <w:sectPr/>
+            </w:body></w:document>"#,
+            wordprocessingml::TRANSITIONAL,
+            ooxml_common::bounded_xml::MCE_NS,
+        );
+        let document = parse_with(&build_docx(&xml), parse_streamed);
+        let body = serde_json::to_value(document.body).unwrap();
+        assert_eq!(body[0]["paragraphId"], "1A2B3C4D");
+        assert_eq!(
+            body[1]["rows"][0]["cells"][0]["content"][0]["paragraphId"],
+            "2B3C4D5E"
+        );
+        assert_eq!(body[2]["runs"][0]["text"], "Fallback");
+        assert!(!body[3].to_string().contains("unsupportedTextBoxBlock"));
     }
 
     #[test]

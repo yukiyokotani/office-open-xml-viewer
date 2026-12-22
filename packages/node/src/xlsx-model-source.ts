@@ -6,6 +6,7 @@ import {
 } from '@silurus/ooxml-xlsx/internal/session';
 import { WorksheetPullWorker as SourcePullWorker } from '@silurus/ooxml-xlsx/internal/source-pull-worker';
 import { GridGeometry } from '@silurus/ooxml-xlsx/internal/grid-geometry';
+import { throwIfAborted } from '@silurus/ooxml-core/internal/abort';
 import type { OoxmlNodeSessionOptions } from './session-options.ts';
 import { resolveNodeSessionInput } from './model-source.ts';
 import { XlsxWorkbookSessionImpl, type OpenXlsxWorkbookOptions, type XlsxWorksheetRowChunk } from './xlsx.ts';
@@ -91,11 +92,7 @@ export async function acquireXlsxInput(
         ? measureHostLayoutFont(font, context as unknown as CanvasRenderingContext2D)
         : undefined;
     }, { approximate: !options.factory });
-    if (options.signal?.aborted) {
-      const error = new Error('XLSX workbook session was aborted');
-      error.name = 'AbortError';
-      throw error;
-    }
+    throwIfAborted(options.signal, 'XLSX workbook session was aborted');
   } catch (error) {
     try { opened.close(); } catch {}
     throw error;

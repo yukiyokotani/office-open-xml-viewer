@@ -53,6 +53,8 @@ export interface PageSectionRegionInput {
   /** Defaults to every authored section column for ordinary full-width regions. */
   readonly columnIndexes?: readonly number[];
   readonly columns: readonly LogicalColumnInput[];
+  /** BodySectionLayoutInput.openingBookmarks, on the section's first region. */
+  readonly openingBookmarks?: readonly string[];
 }
 
 export interface LayoutPageAccumulatorInput {
@@ -348,6 +350,7 @@ function buildRegions(
       columnIndexes: Object.freeze([...columnIndexes]),
       flowDomainIds,
       section: input.section,
+      ...(input.openingBookmarks ? { openingBookmarks: input.openingBookmarks } : {}),
     });
   }
 
@@ -427,9 +430,17 @@ export function derivePageBookmarkStarts(
   paint: readonly PaintNode[],
   defaultSectionOccurrenceId: string,
   sectionByDomain: ReadonlyMap<string, string>,
+  regions: readonly PageSectionRegion[],
 ): readonly PageBookmarkStart[] {
   const starts: PageBookmarkStart[] = [];
   const seen = new Set<string>();
+  for (const region of regions) {
+    for (const name of region.openingBookmarks ?? []) {
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      starts.push({ name, nodeId: region.id, sectionOccurrenceId: region.sectionOccurrenceId });
+    }
+  }
   for (const node of paint) {
     const sectionOccurrenceId = sectionByDomain.get(node.flowDomainId)
       ?? defaultSectionOccurrenceId;
@@ -476,6 +487,7 @@ export function deriveRetainedPageBookmarkStarts(
     orderedPagePaintNodes(page),
     page.sectionOccurrenceId ?? '',
     sectionByDomain,
+    page.sectionRegions ?? [],
   );
 }
 
@@ -519,6 +531,7 @@ export function createLayoutPage(input: LayoutPageFactoryInput): LayoutPage {
       input.paint.map(({ node }) => node),
       input.sectionOccurrenceId,
       sectionByDomain,
+      regions,
     ),
     pageNumber: input.pageNumber,
     sectionRegions: regions,
