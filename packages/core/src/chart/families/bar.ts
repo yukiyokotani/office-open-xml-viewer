@@ -24,6 +24,7 @@ import {
   computeChartFrame,
   catAxisLabelBandH,
   chartLegendBands,
+  plotRightPad,
   chartAxisTitleBands,
   axisTitleFontPx,
   chartTextFontSizePx,
@@ -580,11 +581,12 @@ export function renderBarChart(
     horizontalCategoryLabelBandW,
     Math.max(0, w / 2 - valTitleW - legLeftW),
   );
+  const rightPad = plotRightPad(leg, chart.legendOverlay === true, w * 0.03);
   // Horizontal bars run the value axis along the (wide) bottom, so its length is
   // the plot WIDTH. Estimate it from the same measured category-label band that
   // the final frame uses so automatic tick density agrees with painted geometry.
   const pwEst = isH
-    ? w - ((chart.catAxisHidden ? w * 0.03 : automaticHorizontalCategoryLabelBandW) + valTitleW + legLeftW) - (legRightW + w * 0.03)
+    ? w - ((chart.catAxisHidden ? w * 0.03 : automaticHorizontalCategoryLabelBandW) + valTitleW + legLeftW) - (legRightW + rightPad)
     : 0;
   const plottedBarValue = (seriesIndex: number, categoryIndex: number): number => {
     const owner = barSeries[seriesIndex];
@@ -1042,7 +1044,7 @@ export function renderBarChart(
       // Fixed gutter fractions: library policy, see ChartPad in layout.ts.
       const pad = {
         t: padT,
-        r: legRightW + (categoryLabelsRight ? automaticHorizontalCategoryLabelBandW : w * 0.03)
+        r: legRightW + (categoryLabelsRight ? automaticHorizontalCategoryLabelBandW : rightPad)
           + (primaryAxisRight ? valLabelBandW + valTitleW : secLabelBandW + secTitleBandW),
         b: padB + secondaryBottomBandH + (valueLabelsTop ? 0 : horizontalValueLabelExtraH)
           - (categoryLabelsAbove && !hasDataTable ? categoryTopBandH - h * 0.04 : 0),

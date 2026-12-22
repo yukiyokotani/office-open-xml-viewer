@@ -721,31 +721,46 @@ describe('distance from a legend to the chart edge', () => {
     expect(reserve(400, 't').reserveH).toBe(64);
   });
 
-  it('ends the text of a right legend 9.6 pt from the edge without moving the plot', () => {
-    const at = (legendPos: 'r' | 'tr' | 'l') => recordText(barModel({ legendPos }, ['Alpha']), RECT);
-    const right = at('r');
-    expect(right.get('Alpha')!.x + 'Alpha'.length * 6).toBeCloseTo(RECT.w - EDGE, 9);
-    // The plot is as wide as beside a left legend, whose column is the same.
-    const step = (drawn: ReturnType<typeof at>) => drawn.get('C')!.x - drawn.get('A')!.x;
-    expect(step(right)).toBeCloseTo(step(at('l')), 9);
-    // Excel puts a top-right legend at the same x as a right one.
-    expect(at('tr').get('Alpha')).toEqual(right.get('Alpha'));
+  // Chart edge to entries 9.6 pt, entries to plot 16 pt (right); 10.8 pt and
+  // the plot's own band after entries + 14.6 pt (left).
+  const PT = PT_TO_PX;
+  const contentW = (name: string) => FILLED_LEGEND_KEY_PT * PT + 4 + name.length * 6;
+  // Two categories, a quarter of the plot from each side, bound a column plot.
+  const plotOf = (chart: ChartModel, rect: ChartRect) => {
+    const drawn = recordText({ ...chart, categories: ['A', 'B'] }, rect);
+    const [a, b] = [drawn.get('A')!.x, drawn.get('B')!.x];
+    return { drawn, left: a - (b - a) / 2, right: b + (b - a) / 2 };
+  };
+
+  it.each(['r', 'tr'] as const)('gives a %s legend the space Office does', (legendPos) => {
+    for (const name of ['Al', 'A longer entry']) {
+      const { drawn, right } = plotOf(barModel({ legendPos }, [name]), RECT);
+      expect(drawn.get(name)!.x + name.length * 6).toBeCloseTo(RECT.w - EDGE, 9);
+      expect(right).toBeCloseTo(RECT.w - contentW(name) - 25.6 * PT, 6);
+    }
   });
 
-  it('leaves a right legend cut at the 30 % cap in its column', () => {
+  it('gives a left legend the same space', () => {
+    const name = 'Alpha';
+    const none = plotOf(barModel({ showLegend: false }, [name]), RECT);
+    const { drawn, left } = plotOf(barModel({ legendPos: 'l' }, [name]), RECT);
+    expect(drawn.get(name)!.x).toBeCloseTo(10.8 * PT + contentW(name) - name.length * 6, 9);
+    expect(left - none.left).toBeCloseTo(contentW(name) + 14.6 * PT, 6);
+  });
+
+  it('limits side entries to a third of the chart less 3 pt', () => {
     const name = 'A legend entry much longer than the column';
-    const long = name.length * 6;
-    const at = (legendPos: 'r' | 'tr', w: number) => {
-      const drawn = recordText(barModel({ legendPos }, [name]), { x: 0, y: 0, w, h: 360 });
-      return [...drawn].find(([text]) => text.startsWith('A legend'))![1].x;
-    };
-    // The column starts 4 px inside the reserved 30 %, the text after its key.
-    const key = at('r', 400) - (400 * 0.7 + 4);
-    expect(key).toBeGreaterThan(0);
-    expect(key).toBeLessThan(30);
-    expect(at('r', 600) - (600 * 0.7 + 4)).toBeCloseTo(key, 9);
-    expect(at('tr', 600)).toBe(at('r', 600));
-    // Uncut in a wider chart: its text ends at the column, 8 px from the edge.
-    expect(at('r', 2000)).toBeCloseTo(2000 - 8 - long, 9);
+    const width = 480;
+    const cap = width / 3 - 3 * PT;
+    expect(contentW(name)).toBeGreaterThan(cap);
+    const { drawn, right } = plotOf(barModel({ legendPos: 'r' }, [name]), { x: 0, y: 0, w: width, h: 360 });
+    const text = [...drawn].find(([label]) => label.startsWith('A legend'))![1];
+    expect(text.x).toBeCloseTo(width - EDGE - cap + contentW(''), 9);
+    expect(right).toBeCloseTo(width - cap - 25.6 * PT, 6);
+  });
+
+  it('keeps the plot of a legend that overlays it', () => {
+    const at = (over: Partial<ChartModel>) => plotOf(barModel({ legendPos: 'r', ...over }, ['Alpha']), RECT);
+    expect(at({ legendOverlay: true }).right).toBeCloseTo(at({ showLegend: false }).right, 9);
   });
 });

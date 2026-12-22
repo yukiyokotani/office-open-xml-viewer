@@ -14,7 +14,7 @@ import { drawingmlLineDashArray } from '../../draw/dash.js';
 import { chartVariesColorsByPoint, legendEntryGlobalIndex, legendEntryRanges, legendIsCategoryDriven } from '../legend-entry-plan.js';
 import { classicDataPointFillDecision, classicDataPointLineStyle } from '../classic-data-point-style.js';
 import {
-  chartLegendReserve, chartTextFontSizePx, LEGEND_EDGE_MARGIN_PT, legendBottomMarginPx, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
+  chartLegendReserve, chartTextFontSizePx, LEGEND_EDGE_MARGIN_PT, legendBottomMarginPx, OFFICE_SIDE_LEGEND_PT, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
 } from '../layout.js';
 import type { ChartLegendReserve } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
@@ -1058,6 +1058,7 @@ export function measuredLegendReserve(
     itemGap: LEGEND_ITEM_GAP,
     horizontalPadding: horizontal ? LEGEND_HORIZONTAL_PADDING : LEGEND_SIDE_PADDING,
     verticalPadding: LEGEND_VERTICAL_PADDING,
+    ...(chartModelIsChartEx(chart) ? {} : { officeSidePtToPx: ptToPx }),
     bottomMargin: chartModelIsChartEx(chart)
       ? 0 : legendBottomMarginPx(h, ptToPx, LEGEND_VERTICAL_PADDING),
   });
@@ -1316,24 +1317,25 @@ export function drawLegendForLayout(
     Math.max(0, leg.reserveW) / 2,
   );
   const sideContentWidth = Math.max(0, leg.reserveW - sideInset * 2);
-  // The column keeps its width, which already matches the room Office gives a
-  // right or top-right legend; the entries end at Office's distance from the
-  // chart edge as far as the column allows. Entries cut at the 30 % cap have no
-  // width of their own to place, so their column stays where it is.
-  const rightContentWidth = leg.sideFitsWidest && !chartModelIsChartEx(chart)
-    ? Math.min(sideContentWidth, Math.max(0, ...leg.itemWidths))
-    : null;
+  // The entries of a classic side legend stand at Office's distance from the
+  // chart edge; ChartEx legends fill their column.
+  const contentW = leg.sideContentW;
   const defaultBox = leg.side === 'r'
     ? {
-        x: rightContentWidth != null
-          ? x + w - Math.min(leg.reserveW, rightContentWidth + LEGEND_EDGE_MARGIN_PT * ptToPx)
+        x: contentW != null
+          ? x + w - contentW - LEGEND_EDGE_MARGIN_PT * ptToPx
           : x + w - leg.reserveW + sideInset,
         y: py0,
-        w: rightContentWidth ?? sideContentWidth,
+        w: contentW ?? sideContentWidth,
         h: ph,
       }
     : leg.side === 'l'
-      ? { x: x + sideInset, y: py0, w: sideContentWidth, h: ph }
+      ? {
+          x: x + (contentW != null ? OFFICE_SIDE_LEGEND_PT.leftEdge * ptToPx : sideInset),
+          y: py0,
+          w: contentW ?? sideContentWidth,
+          h: ph,
+        }
       : leg.side === 't'
         ? {
             x: x + LEGEND_HORIZONTAL_INSET,

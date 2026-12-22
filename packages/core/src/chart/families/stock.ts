@@ -15,6 +15,7 @@ import {
   computeChartFrame,
   catAxisLabelBandH,
   chartLegendBands,
+  plotRightPad,
   chartAxisTitleBands,
   chartTextFontSizePx,
 } from '../layout.js';
@@ -270,7 +271,7 @@ export function renderStockChart(
   // Fixed gutter terms: library policy, see ChartPad in layout.ts.
   const pad = {
     t: padT + valueLabelTopExtraH,
-    r: legRightW + w * 0.05 + secLabelBandW + secTitleBandW,
+    r: legRightW + plotRightPad(leg, chart.legendOverlay === true, w * 0.05) + secLabelBandW + secTitleBandW,
     b: padB,
     l: legLeftW + Math.max(valAxFontPx * 2.2 + 4 + valLabelGapPx + valTitleW, dataTableHeaderW),
   };

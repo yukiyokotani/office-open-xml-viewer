@@ -19,6 +19,7 @@ import {
   computeChartFrame,
   catAxisLabelBandH,
   chartLegendBands,
+  plotRightPad,
   chartAxisTitleBands,
   chartTextFontSizePx,
   chartManualOuterAxisInsets,
@@ -464,7 +465,7 @@ export function renderAreaChart(
   // Fixed gutter fractions: library policy, see ChartPad in layout.ts.
   const pad = {
     t: padT + valueLabelTopExtraH,
-    r: legRightW + w * 0.05 + secLabelBandW + secTitleBandW,
+    r: legRightW + plotRightPad(leg, chart.legendOverlay === true, w * 0.05) + secLabelBandW + secTitleBandW,
     b: padB,
     l: legLeftW + Math.max(w * 0.12 + valTitleW, dataTableHeaderW),
   };

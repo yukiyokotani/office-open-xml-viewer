@@ -17,6 +17,7 @@ import {
   computeChartFrame,
   catAxisLabelBandH,
   chartLegendBands,
+  plotRightPad,
   chartAxisTitleBands,
   chartTextFontSizePx,
   chartManualOuterAxisInsets,
@@ -326,7 +327,7 @@ export function renderLineChart(
   let secLabelBandW = secLabelGapW > 0 ? secLabelTextW + secLabelGapW : 0;
   // Set only by the overflow fallback below; labels are then elided to it.
   let secLabelMaxW: number | undefined;
-  let titleRightBandW = legRightW + w * 0.05 + secLabelBandW + secTitleBandW;
+  let titleRightBandW = legRightW + plotRightPad(leg, chart.legendOverlay === true, w * 0.05) + secLabelBandW + secTitleBandW;
 
   const provisionalPlan = planValueAxis(
     chart, dataMin, dataMax, phEst / ptToPx, axisIsPercent, 'vertical', percentExtent,

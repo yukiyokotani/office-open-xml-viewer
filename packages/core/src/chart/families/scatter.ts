@@ -6,6 +6,7 @@ import {
   computeChartFrame,
   catAxisLabelBandH,
   chartLegendBands,
+  plotRightPad,
   chartAxisTitleBands,
   chartTextFontSizePx,
   categoryTickLabelGapPx,
@@ -322,7 +323,7 @@ export function renderScatterChart(
   const pad = {
     t: titleBand.bandH + legTopH + yAxLabelFontPx / 2 + 2 + secondaryXLabelHeight + valueLabelTopExtraH
       + (xLabelsAbove ? catAxisLabelBandH(xAxLabelFontPx) : 0),
-    r: legRightW + (yLabelsRight ? w * 0.12 : w * 0.05) + secondaryYLabelWidth,
+    r: legRightW + (yLabelsRight ? w * 0.12 : plotRightPad(leg, chart.legendOverlay === true, w * 0.05)) + secondaryYLabelWidth,
     b: (chart.catAxisHidden || xLabelsAbove ? h * 0.04 : catAxisLabelBandH(xAxLabelFontPx) + primaryXLabelBottomExtraH) + catTitleH + legBottomH,
     l: (chart.valAxisHidden || yLabelsRight ? w * 0.04 : w * 0.12) + valTitleW + legLeftW,
   };
