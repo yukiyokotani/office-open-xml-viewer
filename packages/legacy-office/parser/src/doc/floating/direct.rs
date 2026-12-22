@@ -814,6 +814,21 @@ fn direct_shape(
     remaining_bytes: &mut usize,
 ) -> Result<DirectFloatingShape, String> {
     let mut acquisition = acquisition(facts, occurrence_id.into(), placed);
+    // An outline outside the box widens the box the text wraps around, as
+    // the effect extent of a DrawingML anchor does (ECMA-376 20.4.2.6).
+    if shape.overhang != [0.0; 4] && placed.group.is_none() && placed.rotation == 0.0 {
+        let [mut left, mut top, mut right, mut bottom] = shape.overhang;
+        if placed.flip[0] {
+            (left, right) = (right, left);
+        }
+        if placed.flip[1] {
+            (top, bottom) = (bottom, top);
+        }
+        let [_, _, width, height] = placed.frame;
+        acquisition.parent_effect_extent = valid_edges(
+            [left * width, top * height, right * width, bottom * height].map(|emu| emu as u32),
+        );
+    }
     let member = placed.group.map_or(0, |(index, _)| index as u32);
     let [relative_width, relative_height] = shape.relative_size;
     let axis = |size: Option<(f64, &'static str)>| {
@@ -862,7 +877,7 @@ fn direct_shape(
         z_order: facts.z_order.saturating_add(member),
         preset_geometry: shape.preset.map(str::to_owned),
         subpaths: shape.subpaths.clone(),
-        subpath_paint: Vec::new(),
+        subpath_paint: shape.path_paint.clone(),
         adj_values: shape.adjustments.clone(),
         fill,
         stroke: line.map(|line| line.color.clone()),
@@ -923,6 +938,10 @@ fn direct_shape(
         total.add(
             std::mem::size_of::<Vec<PathCmd>>() + path.capacity() * std::mem::size_of::<PathCmd>(),
         )?;
+    }
+    for paint in &run.subpath_paint {
+        total
+            .add(std::mem::size_of_val(paint) + paint.fill.as_ref().map_or(0, String::capacity))?;
     }
     let ends = |end: &Option<LineEnd>| {
         end.as_ref().map_or(0, |end| {
@@ -1066,6 +1085,72 @@ mod tests {
             selected_images: std::collections::BTreeSet::from([7]),
             omitted: false,
         }
+    }
+
+    /// Word's PDFs of an arc and of type 42 callouts: the arc has its line on
+    /// the curve only, and text keeps clear of the leader outside the box.
+    #[test]
+    fn paths_with_paint_and_leaders_outside_the_box_reach_the_model() {
+        use shape::tests::{container, read};
+        let drawing = ResolvedDrawing {
+            content: Content::Group(Vec::new()),
+            inline: false,
+            shape_id: 1,
+            extent: [127_000, 254_000],
+            flip: [false; 2],
+            rotation: 0.0,
+            x_emu: 0,
+            y_emu: 0,
+            horizontal: "page",
+            vertical: "paragraph",
+            align: [None; 2],
+            wrapping: 2,
+            side: "bothSides",
+            behind: false,
+            locked: false,
+            distances: [0; 4],
+            in_cell: true,
+            overlap: true,
+            z_order: 0,
+            occurrence: 0,
+            wrap_polygon: None,
+        };
+        let project = |facts: &shape::Facts, rotation, flip, group| {
+            let placed = Placed {
+                frame: [0.0, 0.0, 127_000.0, 254_000.0],
+                rotation,
+                flip,
+                group,
+            };
+            let mut budget = 1 << 20;
+            direct_shape(None, &drawing, facts, &placed, 1, "s", &mut budget)
+                .unwrap()
+                .shape
+        };
+        let arc = read(19, 0xa00, &container(&[], &[], &[]), [127_000, 254_000]).unwrap();
+        let shape = project(&arc, 0.0, [false; 2], None);
+        let strokes: Vec<_> = shape
+            .subpath_paint
+            .iter()
+            .map(|paint| paint.stroke)
+            .collect();
+        assert_eq!(strokes, [false, true]);
+
+        // The tip is half a width right of the box and a quarter below it.
+        let adjust = [(0x147, 32_400), (0x148, 27_000)];
+        let callout = read(42, 0xa00, &container(&adjust, &[], &[]), [127_000, 254_000]).unwrap();
+        let clear = |rotation, flip, group| {
+            let edges = project(&callout, rotation, flip, group)
+                .anchor_acquisition
+                .unwrap()
+                .parent_effect_extent;
+            [edges.left_pt, edges.top_pt, edges.right_pt, edges.bottom_pt]
+                .map(|edge| edge.unwrap_or(0.0).round())
+        };
+        let default_left = clear(0.0, [false; 2], None)[0];
+        assert_eq!(clear(0.0, [false; 2], None), [default_left, 0.0, 5.0, 5.0]);
+        assert_eq!(clear(0.0, [true; 2], None), [5.0, 5.0, default_left, 0.0]);
+        assert_eq!(clear(90.0, [false; 2], None), [0.0; 4]);
     }
 
     #[test]

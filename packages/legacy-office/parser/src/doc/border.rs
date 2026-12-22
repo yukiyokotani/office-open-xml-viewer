@@ -17,7 +17,8 @@ struct BorderFacts {
     style: String,
     color: Option<String>,
     width_eighth_points: Option<u8>,
-    space_points: Option<u8>,
+    /// Eighths of a point: the stored whole points, see `Border::paragraph`.
+    space_eighth_points: Option<u16>,
     shadow: Option<bool>,
     frame: Option<bool>,
 }
@@ -64,7 +65,25 @@ impl Border {
         if side == 0 || side == 1 || side == 4 {
             value[flags] &= !0x40;
         }
-        Self::read(&value[..size], old)
+        // BrcType 0xFF (2.9.22): Word prints a paragraph box of this type as
+        // single lines of the stored width and color. Each border takes
+        // eight line widths, and its line is the topmost or leftmost of
+        // them: in Word's PDFs the top and left lines of 1 pt boxes are
+        // 7 pt further out than those of single boxes, and of a 3 pt box
+        // 21 pt, whatever the stored space (4 and 14 pt). The model cannot hold the seven widths below the bottom
+        // line, by which the next paragraph is too high here.
+        let kind = size - 3;
+        if value[kind] != 0xff {
+            return Self::read(&value[..size], old);
+        }
+        value[kind] =
+            crate::rejection::approximated("unsupported Word border type 0xFF ignore semantics", 1);
+        let mut border = Self::read(&value[..size], old)?;
+        if let Some(facts) = border.facts.as_mut().filter(|_| side < 2) {
+            let width = u16::from(facts.width_eighth_points.unwrap_or(0));
+            facts.space_eighth_points = facts.space_eighth_points.map(|space| space + 7 * width);
+        }
+        Ok(border)
     }
 
     pub fn read(bytes: &[u8], old: bool) -> Result<Self, String> {
@@ -78,7 +97,7 @@ impl Border {
                     style: "nil".into(),
                     color: None,
                     width_eighth_points: None,
-                    space_points: None,
+                    space_eighth_points: None,
                     shadow: None,
                     frame: None,
                 }),
@@ -135,9 +154,10 @@ impl Border {
             // MS-DOC 2.9.22 lists 0xFF without a drawing. Direct modern
             // sprmTSetBrc cell assignments are normalized to the single
             // border Word prints before they reach this decoder
-            // (PreparedBorder::read_cell_assignment). Other carriers
-            // (paragraph, row-array, TC80, old and table-style borders) have
-            // no Word evidence yet and stay unsupported. The exact Nil
+            // (PreparedBorder::read_cell_assignment), and so are paragraph
+            // borders (Border::paragraph). Other carriers (row-array, TC80,
+            // old cell and table-style borders) have no Word evidence yet
+            // and stay unsupported. The exact Nil
             // sentinel was handled before interpreting these fields.
             0xff => {
                 return Err(unsupported(
@@ -169,7 +189,7 @@ impl Border {
                 style: style.into(),
                 color: Some(color),
                 width_eighth_points: Some(width),
-                space_points: Some(space),
+                space_eighth_points: Some(u16::from(space) * 8),
                 shadow: Some(shadow),
                 frame: Some(frame),
             }),
@@ -254,7 +274,9 @@ impl Border {
             space: if cleared {
                 0.0
             } else {
-                value.space_points.map_or(1.0, f64::from)
+                value
+                    .space_eighth_points
+                    .map_or(1.0, |v| f64::from(v) / 8.0)
             },
         }
     }
@@ -269,10 +291,10 @@ impl Border {
             raw: Some(raw),
             value: Some(normalized),
         };
-        let number = |raw: u8, divisor: f64| TypographyValueWire {
+        let number = |raw: f64, points: f64| TypographyValueWire {
             status: Valid,
             raw: Some(raw.to_string()),
-            value: Some(f64::from(raw) / divisor),
+            value: Some(points),
         };
         let boolean = |raw: bool| TypographyValueWire {
             status: Valid,
@@ -288,11 +310,11 @@ impl Border {
                 .unwrap_or_default(),
             size_pt: value
                 .width_eighth_points
-                .map(|raw| number(raw, 8.0))
+                .map(|raw| number(raw.into(), f64::from(raw) / 8.0))
                 .unwrap_or_default(),
             space_pt: value
-                .space_points
-                .map(|raw| number(raw, 1.0))
+                .space_eighth_points
+                .map(|raw| number(f64::from(raw) / 8.0, f64::from(raw) / 8.0))
                 .unwrap_or_default(),
             shadow: value.shadow.map(boolean).unwrap_or_default(),
             frame: value.frame.map(boolean).unwrap_or_default(),
@@ -412,6 +434,20 @@ mod tests {
             raw(&Border::paragraph(&[0, 1, 2, 3, 255, 255, 255, 255], false, 3).unwrap()),
             nil()
         );
+        // Type 0xFF is drawn as a single line on a paragraph only.
+        for (old, bytes) in [
+            (false, &[0x65, 0x43, 0x21, 0, 8, 0xff, 4, 0][..]),
+            (true, &[8, 0xff, 1, 4]),
+        ] {
+            let ignored = Border::paragraph(bytes, old, 0).unwrap().direct_spec();
+            assert_eq!((ignored.style.as_str(), ignored.width), ("single", 1.0));
+            assert!(Border::read(bytes, old).is_err());
+            // Seven line widths further out above and to the left only.
+            for (side, space) in [(0, 11.0), (1, 11.0), (2, 4.0), (3, 4.0)] {
+                let edge = Border::paragraph(bytes, old, side).unwrap().direct_edge();
+                assert_eq!(edge.space, space, "{side}");
+            }
+        }
         for kind in [0x1a, 0x1b] {
             assert!(Border::paragraph(&[8, kind, 0, 0], true, 0).is_err());
             assert!(Border::paragraph(&[0, 0, 0, 0, 8, kind, 0, 0], false, 0).is_ok());

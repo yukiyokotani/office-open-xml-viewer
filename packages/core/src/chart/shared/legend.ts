@@ -1,8 +1,8 @@
 // Classic chart legend helpers.
 import type { Fill } from '../../types/common';
-import type { ChartDataPointOverride, ChartExElementStyle, ChartLegendEntryOverride, ChartModel, ChartSeries } from '../../types/chart';
-import { chartDataPointStyleRole, chartPlotGroupForSeries, chartSeriesSourceIndex, chartSeriesVariesByPoint, chartStyleDashChoice, rawLinkedChartStyleRole } from '../effective-style.js';
-import { markerChartTypeForPlotGroup } from '../plot-groups.js';
+import type { ChartDataPointOverride, ChartExElementStyle, ChartLegendEntryOverride, ChartModel, ChartPlotGroupKind, ChartSeries } from '../../types/chart';
+import { chartDataPointStyleRole, chartModelIsChartEx, chartPlotGroupForSeries, chartSeriesSourceIndex, chartSeriesVariesByPoint, chartStyleDashChoice, rawLinkedChartStyleRole } from '../effective-style.js';
+import { legendFollowsFamilyOrder, markerChartTypeForPlotGroup } from '../plot-groups.js';
 import { bubblePointIsThreeD, effectiveMarkerSymbol, markerFillColorFor, markerFillPaintFor, seriesLegendMarkerIsVisible, seriesMarkerFillColor, seriesMarkerFillPaint } from '../marker-style.js';
 import { chartStyleEffectOwner, paintChartStyleEffects } from '../style-effects.js';
 import { chartStyleDirectFillDecision, chartStyleDirectLineDecision, chartStyleFillDecision, chartStyleLineDecision } from '../style-paint.js';
@@ -14,7 +14,7 @@ import { drawingmlLineDashArray } from '../../draw/dash.js';
 import { chartVariesColorsByPoint, legendEntryGlobalIndex, legendEntryRanges, legendIsCategoryDriven } from '../legend-entry-plan.js';
 import { classicDataPointFillDecision, classicDataPointLineStyle } from '../classic-data-point-style.js';
 import {
-  chartLegendReserve, chartTextFontSizePx, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
+  chartLegendReserve, chartTextFontSizePx, LEGEND_EDGE_MARGIN_PT, legendBottomMarginPx, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
 } from '../layout.js';
 import type { ChartLegendReserve } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
@@ -536,6 +536,22 @@ export interface LegendEntry {
   directEffectIndex: number;
   fallbackEffectIndex: number;
   textOverride: ChartLegendEntryOverride | null;
+  /** Family of the owning chart group; absent for a trendline entry. */
+  groupKind?: ChartPlotGroupKind;
+}
+
+
+/** Entries in the order the legend box lists them. `<c:legendEntry idx>` is
+ * resolved before, against the file order. A trendline follows its series. */
+function legendDisplayOrder(
+  chart: ChartModel | undefined,
+  entries: LegendEntry[],
+): LegendEntry[] {
+  if (!chart || !legendFollowsFamilyOrder(chart)) return entries;
+  let kind: ChartPlotGroupKind | undefined;
+  const byFamily: Record<string, LegendEntry[]> = { area: [], bar: [], line: [] };
+  for (const entry of entries) byFamily[kind = entry.groupKind ?? kind ?? 'line']!.push(entry);
+  return [...byFamily.area!, ...byFamily.bar!, ...byFamily.line!];
 }
 
 
@@ -665,6 +681,7 @@ export function buildLegendEntries(
           ? i : first ? chartExSeriesFormatIndex(first, sourceSeriesIndex) : styleIndex,
         fallbackEffectIndex: styleIndex,
         textOverride: null,
+        groupKind: group?.kind,
       };
     });
     return applyLegendEntryOverrides(entries, entryOverrides);
@@ -762,6 +779,7 @@ export function buildLegendEntries(
       directEffectIndex: styleIndex,
       fallbackEffectIndex: styleIndex,
       textOverride: null,
+      groupKind: chart && chartSeriesSourceIndex(chart, s) >= 0 ? group?.kind : undefined,
     };
   });
   return applyLegendEntryOverrides(entries, entryOverrides);
@@ -1003,7 +1021,7 @@ export function measuredLegendReserve(
 ): MeasuredLegendLayout | null {
   if (!chart.showLegend) return null;
   const style = legendTextStyle(chart, ptToPx);
-  const entries = buildLegendEntries(
+  const entries = legendDisplayOrder(chart, buildLegendEntries(
     legendSeriesWithTrendlines(chart),
     chart.chartType,
     chart.scatterStyle,
@@ -1014,7 +1032,7 @@ export function measuredLegendReserve(
     chart.legendEntries ?? [],
     chart.radarStyle,
     chart,
-  );
+  ));
   const entryStyles = entries.map(entry =>
     legendEntryTextStyle(chart, style, entry.textOverride, ptToPx)
   );
@@ -1040,6 +1058,8 @@ export function measuredLegendReserve(
     itemGap: LEGEND_ITEM_GAP,
     horizontalPadding: horizontal ? LEGEND_HORIZONTAL_PADDING : LEGEND_SIDE_PADDING,
     verticalPadding: LEGEND_VERTICAL_PADDING,
+    bottomMargin: chartModelIsChartEx(chart)
+      ? 0 : legendBottomMarginPx(h, ptToPx, LEGEND_VERTICAL_PADDING),
   });
   return reserve ? {
     ...reserve,
@@ -1074,7 +1094,7 @@ export function drawLegend(
   automatic = false,
 ): void {
   const gap = LEGEND_SWATCH_TEXT_GAP;
-  const entries = buildLegendEntries(
+  const entries = legendDisplayOrder(chartForEntryStyles, buildLegendEntries(
     series,
     chartType,
     scatterStyle,
@@ -1085,7 +1105,7 @@ export function drawLegend(
     chartForEntryStyles?.legendEntries ?? [],
     chartForEntryStyles?.radarStyle,
     chartForEntryStyles,
-  );
+  ));
   const canReuseMeasure = measured != null
     && measured.measuredLabels.length === entries.length
     && measured.measuredLabels.every((label, index) => label === entries[index].label);
@@ -1117,7 +1137,7 @@ export function drawLegend(
     // The automatic band shows exactly the rows its reserve counted; any
     // other box (manual layout, re-measured labels) keeps the strict fit.
     const reservedRows = automatic && canReuseMeasure && measured.rowCount != null
-      && lh === measured.reserveH ? measured.rowCount : null;
+      && lh === (measured.boxH ?? measured.reserveH) ? measured.rowCount : null;
     const visibleRows = rows.slice(
       0,
       reservedRows ?? legendRowsFitting(lh, rowH, LEGEND_VERTICAL_PADDING),
@@ -1296,11 +1316,19 @@ export function drawLegendForLayout(
     Math.max(0, leg.reserveW) / 2,
   );
   const sideContentWidth = Math.max(0, leg.reserveW - sideInset * 2);
+  // The column keeps its width, which already matches the room Office gives a
+  // right legend; the entries end at Office's distance from the chart edge as
+  // far as the column allows.
+  const rightContentWidth = chart.legendPos !== 'tr' && !chartModelIsChartEx(chart)
+    ? Math.min(sideContentWidth, Math.max(0, ...leg.itemWidths))
+    : null;
   const defaultBox = leg.side === 'r'
     ? {
-        x: x + w - leg.reserveW + sideInset,
+        x: rightContentWidth != null
+          ? x + w - Math.min(leg.reserveW, rightContentWidth + LEGEND_EDGE_MARGIN_PT * ptToPx)
+          : x + w - leg.reserveW + sideInset,
         y: py0,
-        w: sideContentWidth,
+        w: rightContentWidth ?? sideContentWidth,
         h: ph,
       }
     : leg.side === 'l'
@@ -1316,7 +1344,7 @@ export function drawLegendForLayout(
             x: x + LEGEND_HORIZONTAL_INSET,
             y: y + h - leg.reserveH,
             w: Math.max(0, w - LEGEND_HORIZONTAL_PADDING),
-            h: leg.reserveH,
+            h: leg.boxH ?? leg.reserveH,
           };
   const defaultOrientation = leg.side === 't' || leg.side === 'b' ? 'horizontal' : 'vertical';
   // `<c:legend><c:manualLayout>` (§21.2.2.31) wins over the side-based

@@ -22,7 +22,7 @@ import type {
 type DrawEvent =
   | { kind: 'fillRect'; x: number; y: number; w: number; h: number; style: string }
   | { kind: 'strokeLine'; x1: number; y1: number; x2: number; y2: number; style: string; lineWidth: number }
-  | { kind: 'fillText'; text: string; x: number };
+  | { kind: 'fillText'; text: string; x: number; y: number };
 
 interface RetainedFrame {
   left: number;
@@ -86,12 +86,20 @@ function makeRecordingCanvas(): {
     letterSpacing: '0px',
     measureText: (s: string) => {
       const p = px();
+      // The hyphen that places a strike is a thin bar, 0.1 em thick with its
+      // centre 0.25 em above the baseline; the equals sign spans 0.5 em.
+      const ink = s === '-' ? { actualBoundingBoxAscent: p * 0.3, actualBoundingBoxDescent: p * -0.2 }
+        // The low line that places an underline: 0.1 em thick, 0.3 em below.
+        : s === '_' ? { actualBoundingBoxAscent: p * -0.25, actualBoundingBoxDescent: p * 0.35 }
+        // A descender 0.5 em deep.
+        : s.includes('Q') ? { actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.5 }
+        : s === '=' ? { actualBoundingBoxAscent: p * 0.5, actualBoundingBoxDescent: 0 }
+          : { actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.2 };
       return {
         width: [...s].length * p,
         fontBoundingBoxAscent: p * 0.8,
         fontBoundingBoxDescent: p * 0.2,
-        actualBoundingBoxAscent: p * 0.8,
-        actualBoundingBoxDescent: p * 0.2,
+        ...ink,
       } as TextMetrics;
     },
     save() {}, restore() {}, beginPath() { path = []; }, closePath() {},
@@ -114,8 +122,8 @@ function makeRecordingCanvas(): {
       events.push({ kind: 'fillRect', x, y, w, h, style: String(this.fillStyle) });
     },
     strokeRect() {},
-    fillText(text: string, x: number, _y: number) {
-      events.push({ kind: 'fillText', text, x });
+    fillText(text: string, x: number, y: number) {
+      events.push({ kind: 'fillText', text, x, y });
     },
     strokeText() {},
     fillStyle: '#000', strokeStyle: '#000', lineWidth: 1,
@@ -176,10 +184,11 @@ async function render(
   paraExtra: Partial<DocParagraph> = {},
   pageWidth = 400,
   sectionExtra: Partial<SectionProps> = {},
+  dpr = 1,
 ) {
   const { canvas, events } = makeRecordingCanvas();
   await renderDocumentToCanvas(paraDoc(runs, paraExtra, pageWidth, sectionExtra), canvas, 0, {
-    dpr: 1,
+    dpr,
     width: pageWidth, // scale = 1 (px per pt) so geometry is in pt-equivalent px
   });
   return events;
@@ -362,6 +371,151 @@ describe('highlight fill spans justification slack (§17.3.2.15 highlight + §17
     for (let i = 0; i < line0.length - 1; i++) {
       expect(line0[i].x + line0[i].w).toBeCloseTo(line0[i + 1].x, 5);
     }
+  });
+});
+
+describe('strike geometry (word-strike-geometry)', () => {
+  /** Thickness and height above the text's own baseline of each strike, on a
+   * raster that moves a stroke by 1/32 at most to align it to its pixels. */
+  const strikesOf = async (extra: Partial<DocxTextRun>) => {
+    const events = await render([textRun('AB', extra)], {}, 400, {}, 16);
+    const text = events.find((event) => event.kind === 'fillText');
+    if (text?.kind !== 'fillText') throw new Error('unreachable');
+    return events.flatMap((event) => event.kind === 'strokeLine'
+      ? [{ thickness: event.lineWidth, height: text.y - event.y1 }] : []);
+  };
+
+  it.each([
+    ['normal text', {}, 20],
+    ['superscript', { vertAlign: 'super' as const }, 13],
+    ['subscript', { vertAlign: 'sub' as const }, 13],
+  ])('takes thickness, height and spacing in %s from the size painted', async (_name, extra, em) => {
+    const run = { fontSize: 20, ...extra };
+    const [single, ...none] = await strikesOf({ ...run, strikethrough: true });
+    expect(none).toEqual([]);
+    expect(single!.thickness).toBeCloseTo(0.1 * em, 1);
+    expect(single!.height).toBeCloseTo(0.25 * em, 1);
+    // Two strokes of the same thickness, one thickness apart, about the
+    // height of the single one.
+    const double = await strikesOf({ ...run, doubleStrikethrough: true });
+    expect(double).toHaveLength(2);
+    for (const { thickness } of double) expect(thickness).toBeCloseTo(0.1 * em, 1);
+    expect(double[0]!.height).toBeCloseTo(0.35 * em, 1);
+    expect(double[1]!.height).toBeCloseTo(0.15 * em, 1);
+  });
+
+  it('strikes the small capitals of a word at one height', async () => {
+    const strikes = await strikesOf({ smallCaps: true, text: 'Ab', strikethrough: true });
+    expect(new Set(strikes.map(({ height }) => height.toFixed(6))).size).toBe(1);
+  });
+});
+
+describe('underline of raised and lowered text (word-shifted-underline-geometry)', () => {
+  /** Colour, extent, thickness and depth below the line's baseline of each
+   * underline, in order along the line. */
+  const underlinesOf = async (runs: readonly Partial<DocxTextRun>[]) => {
+    const events = await render(runs.map((extra) => textRun('AB', { fontSize: 20, underline: true, ...extra })), {}, 400, {}, 16);
+    const baseline = events.flatMap((event) => event.kind === 'fillText' ? [event.y] : [])[runs.findIndex(({ vertAlign }) => !vertAlign)]!;
+    return events.flatMap((event) => event.kind === 'strokeLine'
+      ? [{ from: event.x1, to: event.x2, thickness: event.lineWidth, depth: event.y1 - baseline, style: event.style }] : [])
+      .sort((left, right) => left.from - right.from || left.depth - right.depth);
+  };
+  const superscript = { vertAlign: 'super' as const };
+  const subscript = { vertAlign: 'sub' as const };
+
+  it.each([
+    ['superscript', superscript],
+    ['subscript', subscript],
+  ])('takes thickness and depth of %s alone from the size painted', async (_name, extra) => {
+    const events = await render([textRun('AB', { fontSize: 20, underline: true, ...extra })], {}, 400, {}, 16);
+    const text = events.find((event) => event.kind === 'fillText');
+    const [line, ...none] = events.filter((event) => event.kind === 'strokeLine');
+    if (text?.kind !== 'fillText' || line?.kind !== 'strokeLine') throw new Error('unreachable');
+    expect(none).toEqual([]);
+    expect(line.lineWidth).toBeCloseTo(1.3, 1);
+    expect(line.y1 - text.y).toBeCloseTo(3.9, 1);
+  });
+
+  it.each([
+    ['after', [{}, superscript]],
+    ['before', [superscript, {}]],
+    ['between', [{}, superscript, {}]],
+    ['twice after', [{}, superscript, { ...superscript, bold: true }]],
+  ])('draws one line under a superscript %s text on the baseline', async (_name, runs) => {
+    const [line, ...none] = await underlinesOf(runs);
+    expect(none).toEqual([]);
+    expect(line!.thickness).toBeCloseTo(2, 1);
+    expect(line!.depth).toBeCloseTo(6, 1);
+  });
+
+  it('keeps the colour of a superscript in the line it shares', async () => {
+    const lines = await underlinesOf([{}, { ...superscript, underlineColor: 'ff0000' }, {}]);
+    expect(lines.map(({ style }) => style)).toEqual(['#000000', '#ff0000', '#000000']);
+    for (const { thickness, depth } of lines) {
+      expect(thickness).toBeCloseTo(2, 1);
+      expect(depth).toBeCloseTo(6, 1);
+    }
+  });
+
+  it('shares both strokes of a double underline', async () => {
+    const own = await underlinesOf([{ underlineStyle: 'double' }]);
+    const shared = await underlinesOf([{ underlineStyle: 'double' }, { ...superscript, underlineStyle: 'double' }]);
+    const place = (lines: typeof own) => lines.map(({ thickness, depth }) => ({ thickness, depth }));
+    expect(own).toHaveLength(2);
+    expect(place(shared)).toEqual(place(own));
+  });
+
+  it('does not share the line of another style', async () => {
+    const lines = await underlinesOf([{ underlineStyle: 'double' }, superscript]);
+    expect(lines).toHaveLength(3);
+    expect(lines[2]!.thickness).toBeCloseTo(1.3, 1);
+  });
+
+  it('follows the line beside it to the height that clears a descender', async () => {
+    const blue = { underlineColor: '0000ff' };
+    const lines = await underlinesOf([{ ...blue, text: 'QQ' }, { ...blue, bold: true }, { ...superscript, underlineColor: 'ff0000' }]);
+    expect(lines.map(({ style }) => style)).toEqual(['#0000ff', '#ff0000']);
+    for (const { thickness, depth } of lines) {
+      expect(thickness).toBeCloseTo(2, 1);
+      expect(depth).toBeCloseTo(11, 1);
+    }
+  });
+
+  it('keeps a line that a superscript starts at the height of its own text', async () => {
+    const blue = { underlineColor: '0000ff' };
+    const lines = await underlinesOf([{ ...blue, ...superscript }, blue, { text: 'QQ', underlineColor: 'ff0000' }]);
+    expect(lines.map(({ style }) => style)).toEqual(['#0000ff', '#ff0000']);
+    expect(lines[0]!.depth).toBeCloseTo(6, 1);
+    expect(lines[1]!.depth).toBeCloseTo(11, 1);
+  });
+
+  it('shares the line of the text on the baseline, not that of a subscript', async () => {
+    const lines = await underlinesOf([{}, superscript, subscript, {}]);
+    expect(lines.map(({ thickness }) => Math.round(thickness * 10))).toEqual([20, 13, 20]);
+    // The first line runs under the superscript, up to the subscript.
+    const [first, second] = lines;
+    expect(second!.from).toBeCloseTo(first!.to, 6);
+    expect(first!.to - first!.from).toBeGreaterThan(40 + 13);
+    expect(first!.depth).toBeCloseTo(6, 1);
+  });
+
+  it('draws one line under a superscript and a subscript without text on the baseline beside them', async () => {
+    const events = await render([subscript, superscript].map((extra) =>
+      textRun('AB', { fontSize: 20, underline: true, ...extra })), {}, 400, {}, 16);
+    const texts = events.flatMap((event) => event.kind === 'fillText' ? [event.y] : []);
+    const lines = events.flatMap((event) => event.kind === 'strokeLine' ? [event] : []);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.lineWidth).toBeCloseTo(1.3, 1);
+    expect(lines[0]!.y1 - Math.max(...texts)).toBeCloseTo(3.9, 1);
+  });
+
+  it('breaks the line at a subscript', async () => {
+    const lines = await underlinesOf([{}, subscript, {}]);
+    expect(lines).toHaveLength(3);
+    expect(lines.map(({ thickness }) => Math.round(thickness * 10))).toEqual([20, 13, 20]);
+    expect(lines[0]!.depth).toBeCloseTo(6, 1);
+    expect(lines[1]!.depth).toBeGreaterThan(4.5);
+    expect(lines[2]!.depth).toBeCloseTo(6, 1);
   });
 });
 

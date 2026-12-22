@@ -44,9 +44,12 @@ Other committed generators live beside their output:
 | Script | Purpose |
 | --- | --- |
 | `append-wasm-reinit.mjs` | Adds the `reinit()` export to wasm-bindgen glue (each package's `wasm` script). |
+| `build-opendocument-wasm.mjs` | Builds one OpenDocument reader per `./<format>` export (`pnpm build:wasm:opendocument`, part of `pnpm build:wasm`). |
+| `list-wasm-outputs.mjs` | Lists the directories `pnpm build:wasm` writes; CI archives and verifies them. |
 | `build-model-source-sidecars.mjs` | Builds the self-contained optional worker sidecars: model-source owners and the PPTX font-demand collector (`pnpm build`). |
 | `bundle-declarations.mjs` | Bundles the published `.d.ts` entries (`pnpm build`). |
 | `docx-compatibility-build.mjs` | Freezes DOCX compatibility rule metadata for Vite, Storybook and the site. Its evidence ledger is `docx-compatibility-microsoft-evidence.json`. |
+| `published-whitespace-plugin.mjs` | Removes whitespace from the published ES chunks and keeps their annotations (`vite.config.ts`). |
 | `optional-renderer-markers.mjs` | Emits the ownership markers that the optional-renderer checks read. |
 | `module-stats-plugin.mjs` | Build diagnostics for `check-model-source-lazy-graph.mjs` when `OOXML_MODULE_STATS` is set. |
 | `build-worker-consumer-fixture.mjs` | Builds the consumer app for `pnpm test:production-render-workers`. |
@@ -60,7 +63,8 @@ from `.github/workflows/ci.yml`.
   `check-viewer-api-symmetry.mjs`.
 - Bundle shape: `check-no-inline-wasm.mjs`, `check-relative-wasm-urls.mjs`,
   `check-production-render-workers.mjs`, `check-font-source-tree-shaking.mjs`,
-  `check-optional-entries.mjs` (optional renderers and legacy model sources),
+  `check-optional-entries.mjs` (optional renderers, the lazy classic chart
+  renderer and legacy model sources),
   `check-legacy-wasm-exports.mjs`.
 - Module boundaries: `check-core-legacy-boundary.mjs`,
   `check-docx-layout-boundaries.mjs`, `check-model-source-lazy-graph.mjs`,
@@ -70,6 +74,8 @@ from `.github/workflows/ci.yml`.
   run by `pnpm lint`.
 - Deleted code that must not return: `tombstones.mjs` (the list) and
   `check-tombstones.mjs`.
+- Rust and TypeScript model types: `check-model-wire-drift.mjs`, with the
+  accepted differences in `model-wire-drift-allowlist.mjs`.
 - DOCX compatibility evidence: `check-docx-compatibility-evidence.mjs`.
 
 ## Release

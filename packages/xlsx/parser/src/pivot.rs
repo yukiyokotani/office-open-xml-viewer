@@ -2,6 +2,7 @@ use crate::read_zip_string;
 use ooxml_common::{
     depth::parse_guarded,
     ns::{is_x_ns, relationships},
+    retained_package::FormatPackage,
 };
 
 const PACKAGE_REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";

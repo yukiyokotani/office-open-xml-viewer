@@ -17,6 +17,70 @@ describe('classic chart date-axis planning', () => {
     expect(plan!.minorTicks).toEqual([]);
   });
 
+  const day = (count: number, start = 46389) =>
+    Array.from({ length: count }, (_, index) => String(start + index));
+  const automatic = (categories: string[], minLabelFraction: number, extra = {}) =>
+    planDateCategoryAxis({ categories, minLabelFraction, ...extra })!.majorTicks
+      .map(tick => excelSerialToUtcDate(tick.serial).toISOString().slice(0, 10));
+
+  // Control chart-2332-dates: the steps PowerPoint takes as the labels get
+  // less room, counted from the first date (2027-01-02 is serial 46389).
+  it.each([
+    [10, 0.08, ['2027-01-02', '2027-01-03']],
+    [20, 0.08, ['2027-01-02', '2027-01-04']],
+    [45, 0.08, ['2027-01-02', '2027-01-09']],
+    [365, 0.07, ['2027-01-02', '2027-02-02']],
+    [730, 0.3, ['2027-01-02', '2028-01-02']],
+  ])('steps %i daily categories automatically at label share %d', (count, share, first) => {
+    expect(automatic(day(count), share, { baseTimeUnit: 'days' }).slice(0, 2)).toEqual(first);
+  });
+
+  it('labels the first day when its data carries a time', () => {
+    const at8 = (count: number) => day(count).map(serial => String(Number(serial) + 1 / 3));
+    expect(automatic(at8(10), 0.15, { baseTimeUnit: 'days' }))
+      .toEqual(['2027-01-02', '2027-01-04', '2027-01-06', '2027-01-08', '2027-01-10']);
+    expect(automatic(at8(28), 0.3, { baseTimeUnit: 'days' })[0]).toBe('2027-01-02');
+  });
+
+  it('derives the base unit and steps months and years by whole counts', () => {
+    const starts = (count: number, step: number) => Array.from({ length: count }, (_, index) =>
+      String(Date.UTC(2024, index * step, 1) / 86_400_000 + 25_569));
+    expect(automatic(starts(12, 1), 0.08)).toHaveLength(12);
+    expect(automatic(starts(60, 1), 0.066).slice(0, 2)).toEqual(['2024-01-01', '2024-05-01']);
+    expect(automatic(starts(12, 3), 0.066).slice(0, 2)).toEqual(['2024-01-01', '2024-04-01']);
+    expect(automatic(starts(6, 12), 0.1).slice(0, 2)).toEqual(['2024-01-01', '2025-01-01']);
+  });
+
+  it.each([
+    ['28 days apart', 13, 28],
+    ['30 days apart', 13, 30],
+    ['365 days apart across a leap year', 2, 365],
+  ])('keeps dates %s in separate positions', (_name, count, step) => {
+    // 2024-01-01: two of these dates share one month, or one year.
+    const categories = Array.from({ length: count }, (_, index) => String(45292 + index * step));
+    const plan = planDateCategoryAxis({ categories })!;
+    expect(new Set(plan.positions).size).toBe(count);
+  });
+
+  it('gives one label per base unit when the major unit is finer', () => {
+    const categories = ['44927', '44958', '44986'];
+    const fine = { baseTimeUnit: 'months', majorTimeUnit: 'days' };
+    for (const majorUnit of [null, 1, 7]) {
+      expect(automatic(categories, 0.1, { ...fine, majorUnit }))
+        .toEqual(['2023-01-01', '2023-02-01', '2023-03-01']);
+    }
+  });
+
+  it('keeps month ends inside their month and centres labels in the base unit', () => {
+    const plan = planDateCategoryAxis({
+      categories: day(120, 46418), baseTimeUnit: 'days', minLabelFraction: 0.2,
+    })!;
+    expect(plan.majorTicks.map(tick => excelSerialToUtcDate(tick.serial).getUTCDate()))
+      .toEqual([31, 28, 31, 30]);
+    expect(plan.majorTicks[0]!.fraction).toBe(0);
+    expect(plan.majorTicks[0]!.labelFraction).toBeCloseTo(0.5 / 120);
+  });
+
   it('uses base-month buckets and calendar-aligned major/minor ticks', () => {
     const plan = planDateCategoryAxis({
       categories: ['45658', '45688', '45719', '45748', '45778', '45808', '45838'],
@@ -139,7 +203,7 @@ describe('classic chart date-axis planning', () => {
     });
 
     expect(plan).not.toBeNull();
-    expect(plan!.majorTicks).toEqual([{ serial: 45659, fraction: 1 }]);
+    expect(plan!.majorTicks).toEqual([{ serial: 45659, fraction: 1, labelFraction: 1 }]);
     expect(plan!.minorTicks).toEqual([]);
   });
 

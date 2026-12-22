@@ -58,7 +58,7 @@ import {
 import { chartColor } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { strokeAxisSegment, axisTickLengthPx, valMinorGridStroke, catMinorGridStroke, catGridlineFractions, valAxisReversed, catAxisReversed, drawValMajorGridlines, planValueAxis, axisLabelPx } from '../shared/axis.js';
+import { strokeAxisSegment, axisTickSideLengthPx, valMinorGridStroke, catMinorGridStroke, catGridlineFractions, valAxisReversed, catAxisReversed, drawValMajorGridlines, planValueAxis, axisLabelPx, axisLabelAscentPx } from '../shared/axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
 import { localizedCategoryText } from '../chart-number-format.js';
@@ -1293,6 +1293,7 @@ export function renderSurfaceChart(
     lineWidth: number,
     lineHidden: boolean,
     level: 'major' | 'minor',
+    labelAscentPx: number | undefined,
     dash?: string | null,
   ): void => {
     if (lineHidden || mode == null || mode === 'none') return;
@@ -1309,8 +1310,7 @@ export function renderSurfaceChart(
       normalX = -normalX;
       normalY = -normalY;
     }
-    const length = axisTickLengthPx(level, lineWidth, ptToPx);
-    const sideLength = mode === 'cross' ? length / 2 : length;
+    const sideLength = axisTickSideLengthPx(mode, level, lineWidth, ptToPx, labelAscentPx);
     const outer = mode === 'out' || mode === 'cross' ? sideLength : 0;
     const inner = mode === 'in' || mode === 'cross' ? sideLength : 0;
     strokeAxisSegment(
@@ -1343,6 +1343,7 @@ export function renderSurfaceChart(
   const categoryAxisColor = chart.catAxisLineColor
     ? `#${chart.catAxisLineColor}` : '#000000';
   const categoryAxisSuppressed = chart.catAxisHidden || chart.catAxisLineHidden === true;
+  const catLabelAscentPx = axisLabelAscentPx(ctx, chart, 'cat', catFontPx);
   const categoryTickSkip = Math.max(1, Math.floor(chart.catAxisTickMarkSkip ?? 1));
   for (let column = 0; column < columnCount; column += categoryTickSkip) {
     drawSurfaceAxisTick(
@@ -1354,6 +1355,7 @@ export function renderSurfaceChart(
       surfaceCatLineWidth,
       categoryAxisSuppressed,
       'major',
+      catLabelAscentPx,
       chart.catAxisLineDash,
     );
   }
@@ -1372,6 +1374,7 @@ export function renderSurfaceChart(
         surfaceCatLineWidth,
         categoryAxisSuppressed,
         'minor',
+        catLabelAscentPx,
         chart.catAxisLineDash,
       );
     }
@@ -1420,6 +1423,7 @@ export function renderSurfaceChart(
     );
     const seriesAxisColor = seriesAxis?.lineColor
       ? `#${seriesAxis.lineColor}` : '#000000';
+    const seriesLabelAscentPx = axisLabelAscentPx(ctx, chart, seriesAxis, seriesFontPx);
     const seriesTickSkip = Math.max(1, Math.floor(seriesAxis?.tickMarkSkip ?? 1));
     for (let row = 0; row < rowCount; row += seriesTickSkip) {
       drawSurfaceAxisTick(
@@ -1431,6 +1435,7 @@ export function renderSurfaceChart(
         seriesAxisWidth,
         seriesAxis?.lineHidden === true,
         'major',
+        seriesLabelAscentPx,
         seriesAxis?.lineDash,
       );
     }
@@ -1445,6 +1450,7 @@ export function renderSurfaceChart(
           seriesAxisWidth,
           seriesAxis.lineHidden === true,
           'minor',
+          seriesLabelAscentPx,
           seriesAxis.lineDash,
         );
       }

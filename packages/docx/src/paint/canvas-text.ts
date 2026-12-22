@@ -271,8 +271,37 @@ function lineFrameMatrix(
 }
 
 /** WORD_CELL_CONTENT_CLIP: paints the placements `[start, end)` of a line,
- * and its bar-tab rules when `barTabs` is set. */
-type LinePlacementRun = Readonly<{ start: number; end: number; barTabs: boolean }>;
+ * and the ground of the whole line when `ground` is set. */
+type LinePlacementRun = Readonly<{ start: number; end: number; ground: boolean }>;
+
+type LinePlacement = ParagraphLayout['lines'][number]['placements'][number];
+
+function placementHasBackground(placement: LinePlacement): placement is Extract<LinePlacement, { kind: 'text' }> {
+  return placement.kind === 'text' && placement.hidden !== true
+    && (placement.highlightFragments !== undefined || !!placement.background || !!placement.highlight);
+}
+
+/** What lies beneath all glyphs, marks and rules of a line: its bar-tab rules
+ * and the backgrounds of its runs (WORD_LINE_BACKGROUND_ORDER). */
+function paintLineGround(line: ParagraphLayout['lines'][number], context: CanvasPaintContext): void {
+  const { ctx } = context;
+  for (const rule of line.barTabRules ?? []) {
+    paintStrokeSegment(rule, context, oneDevicePixelCssWidth(context));
+  }
+  for (const placement of line.placements) {
+    if (!placementHasBackground(placement)) continue;
+    // ECMA-376 Part 1 §17.3.2.15: run highlighting supersedes shading.
+    if (placement.highlightFragments) {
+      for (const fragment of placement.highlightFragments) {
+        ctx.fillStyle = fragment.color;
+        ctx.fillRect(fragment.rect.xPt, fragment.rect.yPt, fragment.rect.widthPt, fragment.rect.heightPt);
+      }
+    } else {
+      ctx.fillStyle = placement.highlight ?? placement.background ?? '#000000';
+      ctx.fillRect(placement.bounds.xPt, placement.bounds.yPt, placement.bounds.widthPt, placement.bounds.heightPt);
+    }
+  }
+}
 
 function paintLineContents(
   line: ParagraphLayout['lines'][number],
@@ -280,11 +309,7 @@ function paintLineContents(
   run?: LinePlacementRun,
 ): void {
   const { ctx } = context;
-  if (run?.barTabs ?? true) {
-    for (const rule of line.barTabRules ?? []) {
-      paintStrokeSegment(rule, context, oneDevicePixelCssWidth(context));
-    }
-  }
+  if (run?.ground ?? true) paintLineGround(line, context);
   const placements = run ? line.placements.slice(run.start, run.end) : line.placements;
   for (const placement of placements) {
     // A hidden numbering label keeps its geometry but paints nothing.
@@ -356,16 +381,6 @@ function paintLineContents(
         `Unsupported retained typography geometry: ${placement.unsupportedGeometry.join(', ')}`,
       );
     }
-    // ECMA-376 Part 1 §17.3.2.15: run highlighting supersedes shading.
-    if (placement.highlightFragments) {
-      for (const fragment of placement.highlightFragments) {
-        ctx.fillStyle = fragment.color;
-        ctx.fillRect(fragment.rect.xPt, fragment.rect.yPt, fragment.rect.widthPt, fragment.rect.heightPt);
-      }
-    } else if (placement.background || placement.highlight) {
-      ctx.fillStyle = placement.highlight ?? placement.background ?? '#000000';
-      ctx.fillRect(placement.bounds.xPt, placement.bounds.yPt, placement.bounds.widthPt, placement.bounds.heightPt);
-    }
     const color = textColor(placement, context);
     ctx.fillStyle = color;
     const font = canvasFontString(
@@ -403,6 +418,17 @@ function paintLineContents(
       const originYPt = placement.origin.yPt + op.offset.yPt + shiftYPt;
       const glyphOffsetXPt = op.glyphOffsetPt?.xPt ?? 0;
       const glyphOffsetYPt = op.glyphOffsetPt?.yPt ?? 0;
+      const drawAlong = (xPt: number, yPt: number): void => {
+        if (!op.joinedPieces) {
+          drawText(context, font, text, xPt, yPt, lang);
+          return;
+        }
+        ctx.letterSpacing = '0px';
+        ctx.direction = 'rtl';
+        for (const piece of op.joinedPieces) {
+          drawText(context, font, piece.text, xPt + piece.offsetPt / op.scaleX, yPt, lang);
+        }
+      };
       if (op.glyphOrientation === 'upright') {
         if (lang === undefined) ctx.save();
         else saveCanvasState(ctx, lang);
@@ -440,11 +466,11 @@ function paintLineContents(
         ctx.translate(originXPt + glyphOffsetXPt, originYPt + glyphOffsetYPt);
         ctx.scale(op.scaleX, 1);
         ctx.letterSpacing = `${op.letterSpacingPt / op.scaleX}px`;
-        drawText(context, font, text, 0, 0, lang);
+        drawAlong(0, 0);
         ctx.restore();
       } else {
         ctx.letterSpacing = `${op.letterSpacingPt}px`;
-        drawText(context, font, text, originXPt + glyphOffsetXPt, originYPt + glyphOffsetYPt, lang);
+        drawAlong(originXPt + glyphOffsetXPt, originYPt + glyphOffsetYPt);
       }
     };
     const paintPass = (shiftXPt: number, shiftYPt: number, stroke: boolean): void => {
@@ -627,15 +653,15 @@ function paintParagraphContents(
     // order; consecutive clipped runs, across lines too, share one frame.
     const segments: Array<Readonly<{ line: ParagraphLayout['lines'][number]; run: LinePlacementRun; escapes: boolean }>> = [];
     for (const line of node.lines) {
-      // Bar-tab rules are line ink under the clip, never escaping content.
-      if ((line.barTabRules?.length ?? 0) > 0) {
-        segments.push({ line, run: { start: 0, end: 0, barTabs: true }, escapes: false });
+      // The line's ground is under the clip, never escaping content.
+      if ((line.barTabRules?.length ?? 0) > 0 || line.placements.some(placementHasBackground)) {
+        segments.push({ line, run: { start: 0, end: 0, ground: true }, escapes: false });
       }
       const escapes = line.placements.map((placement) => placement.kind === 'resource' && placement.escapesCellClip === true);
       for (let start = 0; start < escapes.length;) {
         let end = start + 1;
         while (end < escapes.length && escapes[end] === escapes[start]) end++;
-        segments.push({ line, run: { start, end, barTabs: false }, escapes: escapes[start] === true });
+        segments.push({ line, run: { start, end, ground: false }, escapes: escapes[start] === true });
         start = end;
       }
     }

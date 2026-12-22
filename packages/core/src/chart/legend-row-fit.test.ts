@@ -7,6 +7,7 @@
 import { describe, it, expect } from 'vitest';
 import type { ChartModel, ChartRect, ChartSeries } from '../types/chart';
 import { renderChart } from './renderer.js';
+import { renderSimpleThreeDChart } from './three-d-renderer.js';
 import { chartLegendReserve, chartTextFontSizePx, legendRowsFitting } from './layout.js';
 import { FILLED_LEGEND_KEY_PT, LEGEND_ROW_EXTRA_PX, LEGEND_VERTICAL_PADDING } from './shared/legend.js';
 
@@ -564,7 +565,8 @@ describe('filled legend keys under small legend text (#2632)', () => {
 
 describe('filled legend keys keep main\'s layout (#2632 review cases)', () => {
   // Paint only: the reservation, row count, band and row positions are main's.
-  // The expected text baselines are main's output, so every case passes there.
+  // The expected text baselines are main's output, less the bottom margin in
+  // charts taller than 75 pt.
   type Box = { x: number; y: number; w: number; h: number; fill: string };
   const KEY = FILLED_LEGEND_KEY_PT * PT_TO_PX;
   const keysOf = (rects: Box[]): Box[] =>
@@ -606,7 +608,7 @@ describe('filled legend keys keep main\'s layout (#2632 review cases)', () => {
       [80, [62, 70, null]],
       [93.33333333333333, [71.33333333333333, 79.33333333333333, null]],
       [100, [78, 86, 94]],
-      [120, [98, 106, 114]],
+      [120, [90, 98, 106]], // the 8 px the rows leave of the cap
     ];
     for (const [h, rows] of expected) {
       const rec = textRecorder({ Alpha: 120, Bravo: 120, Charlie: 120 });
@@ -620,7 +622,8 @@ describe('filled legend keys keep main\'s layout (#2632 review cases)', () => {
     const rec = textRecorder();
     renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 300 }, ['Alpha']),
       { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
-    expect(ys(rec, ['Alpha', 'A'])).toEqual([194, 166.25]);
+    // Both move by the 10.8 px bottom margin (9.6 pt less half the padding).
+    expect(ys(rec, ['Alpha', 'A'])).toEqual([183.2, 155.45]);
   });
 
   it('keeps marker-only keys of a narrow side legend at full size (r1)', () => {
@@ -663,5 +666,66 @@ describe('filled legend keys keep main\'s layout (#2632 review cases)', () => {
     const wide = radii(120, 0.5 * RECT.h);
     expect(narrow.length).toBeGreaterThan(0);
     expect(narrow[narrow.length - 1]).toBeCloseTo(wide[wide.length - 1], 9);
+  });
+});
+
+describe('distance from a legend to the chart edge', () => {
+  const recordText = (chart: ChartModel, rect: ChartRect) => {
+    const drawn = new Map<string, { x: number; y: number }>();
+    const state: Record<string, unknown> = { font: '10px sans-serif', globalAlpha: 1 };
+    const ctx = new Proxy(state, {
+      get(_t, prop: string) {
+        if (prop === 'measureText') return (t: string) => ({ width: String(t).length * 6 });
+        if (prop === 'fillText') return (t: string, x: number, y: number) => { drawn.set(String(t), { x, y }); };
+        if (prop === 'getLineDash') return () => [];
+        if (prop === 'createLinearGradient' || prop === 'createRadialGradient') {
+          return () => ({ addColorStop() {} });
+        }
+        return prop in state ? state[prop] : () => undefined;
+      },
+      set(_t, prop: string, value) { state[prop] = value; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+    renderChart(ctx, chart, rect, PT_TO_PX, 0, { render: renderSimpleThreeDChart });
+    return drawn;
+  };
+  const EDGE = 9.6 * PT_TO_PX;
+
+  it.each([300, 800, 1000])('keeps 9.6 pt below a bottom legend with %i/100 pt text', (hpt) => {
+    const row = chartTextFontSizePx(hpt, PT_TO_PX)! + LEGEND_ROW_EXTRA_PX;
+    const at = (over: Partial<ChartModel>) => recordText(
+      barModel({ legendPos: 'b', legendFontSizeHpt: hpt, ...over }, ['Alpha']), RECT,
+    );
+    expect(at({}).get('Alpha')!.y).toBeCloseTo(RECT.h - EDGE - row / 2, 9);
+    // The plot, and so its category labels, end above the margin too.
+    const reserve = row + LEGEND_VERTICAL_PADDING + EDGE - LEGEND_VERTICAL_PADDING / 2;
+    expect(at({ showLegend: false }).get('A')!.y - at({}).get('A')!.y).toBeCloseTo(reserve, 0);
+  });
+
+  it('keeps the same distance in a 3-D chart', () => {
+    const row = Math.max(chartTextFontSizePx(1000, PT_TO_PX)! * 1.45, 12);
+    const drawn = recordText(barModel({
+      threeD: { rotationX: 15, rotationY: 20, perspective: 30 }, legendFontSizeHpt: 1000,
+    }, ['Alpha']), RECT);
+    expect(drawn.get('Alpha')!.y).toBeCloseTo(RECT.h - EDGE - row / 2, 9);
+  });
+
+  it('gives the rows of a capped legend precedence over the margin', () => {
+    const metrics = { itemWidths: [400, 400, 400], rowHeight: 20, itemGap: 12, horizontalPadding: 8, verticalPadding: 4 };
+    const reserve = (h: number, side: 'b' | 't' = 'b') => chartLegendReserve(
+      barModel({ legendPos: side }, ONE_ROW), 640, h, { ...metrics, bottomMargin: 10 },
+    )!;
+    expect(reserve(400)).toMatchObject({ reserveH: 74, rowCount: 3, boxH: 64 });
+    expect(reserve(220)).toMatchObject({ reserveH: 66, rowCount: 3, boxH: 64 });
+    expect(reserve(200)).toMatchObject({ reserveH: 60, rowCount: 2 });
+    expect(reserve(200).boxH).toBeUndefined();
+    expect(reserve(400, 't').reserveH).toBe(64);
+  });
+
+  it('ends the text of a right legend 9.6 pt from the edge without moving the plot', () => {
+    const at = (legendPos: 'r' | 'tr') => recordText(barModel({ legendPos }, ['Alpha']), RECT);
+    const right = at('r');
+    expect(right.get('Alpha')!.x + 'Alpha'.length * 6).toBeCloseTo(RECT.w - EDGE, 9);
+    expect(right.get('C')!.x).toBe(at('tr').get('C')!.x);
+    expect(at('tr').get('Alpha')!.x).toBeLessThan(right.get('Alpha')!.x);
   });
 });

@@ -1,4 +1,4 @@
-import { resolveRegionalFormat, resolveCjkFallback, type CjkFallback, type CjkLang, type ModelSource } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, resolveCjkFallback, type CjkFallback, type CjkLang, type MathRenderer, type ModelSource } from '@silurus/ooxml-core';
 import {
   dropDecodedBitmapCache,
   dropSvgImageCache,
@@ -43,6 +43,14 @@ const getPptxWasmModule = createLazyWasmModule(() => resolveWasm(
 /** Options for the bounded Node presentation session. */
 export type OpenPptxPresentationOptions = OoxmlNodeSessionOptions & {
   cjkFallback?: CjkFallback;
+  /**
+   * Opt-in OMML equation engine for `renderSlide`, as in the browser: pass
+   * `math` of the separate `@silurus/ooxml/math` entry. It needs a global
+   * `Path2D` of the canvas package behind `factory`. Without the option,
+   * equations are left out; an equation that cannot be converted, for example
+   * without `Path2D`, shows its authored preview or a placeholder.
+   */
+  math?: MathRenderer;
   /**
    * Opt-in model source for presentation input that is not an OOXML package (a
    * `ModelSource<'pptx'>`). When its `claim()` accepts the bytes, it opens them
@@ -124,6 +132,7 @@ async function openPptxPresentationImpl(
     true,
     undefined,
     acquired.internalLimitScale,
+    options.math,
   );
 }
 
@@ -164,6 +173,7 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
      * every table of the slides (applyTableRowHeightRule). */
     private readonly tableRowHeightRule: TableRowHeightRule | undefined = undefined,
     internalLimitScale = 1,
+    private readonly math?: MathRenderer,
   ) {
     this.rawParts = BoundedRawPartCache.forPackage(internalLimitScale);
     this.slideCount = bootstrap.slideCount;
@@ -244,6 +254,7 @@ export class PptxPresentationSessionImpl implements PptxPresentationSession {
       await renderSlideNode(canvas, presentation, 0, {
         ...options,
         cjkFallback: this.cjkFallback,
+        math: this.math,
         regionalFormat: this.regionalFormat,
         fetchImage: this.fetchImage,
         fetchMedia: this.fetchMedia,
