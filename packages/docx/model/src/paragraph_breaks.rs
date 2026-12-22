@@ -1,8 +1,7 @@
 //! Shared paragraph hard-break normalization policy. Authoritative page and
 //! column breaks become body-level pieces; rendered-page cache hints are
 //! removed. Whitespace and line-break-only chunks are not visible paragraphs.
-//! Leading ones are omitted, and so are trailing ones without text; white space
-//! after the last break is kept. Trailing hard breaks are retained
+//! Leading empty chunks are omitted, while trailing hard breaks are retained
 //! and marked as belonging to the source paragraph. splitPgBreakAndParaMark
 //! additionally retains the final paragraph mark after a terminal page break;
 //! a terminal column break always retains it.
@@ -202,17 +201,8 @@ pub fn visit_para_on_page_breaks<E>(
                 )
         })
     };
-    // White space after the last break is text on the page it opens; a line
-    // break there leaves nothing (word-section-mark-page-break).
-    let has_text = |runs: &[DocRun]| {
-        runs.iter()
-            .any(|run| matches!(run, DocRun::Text(text) if !text.text.is_empty()))
-    };
     let mut retained_chunks = chunks.len();
-    while retained_chunks > 1
-        && !has_visible(&chunks[retained_chunks - 1])
-        && !has_text(&chunks[retained_chunks - 1])
-    {
+    while retained_chunks > 1 && !has_visible(&chunks[retained_chunks - 1]) {
         work(1);
         retained_chunks -= 1;
     }
@@ -374,44 +364,6 @@ mod tests {
                 _ => assert!(matches!(pieces[1], ParaPiece::PageBreak { .. })),
             }
             assert!(matches!(&pieces[2], ParaPiece::Para(p) if p.runs.is_empty()));
-        }
-    }
-
-    #[test]
-    fn white_space_after_the_last_break_stays_on_the_page_it_opens() {
-        let text = |text: &str| {
-            DocRun::Text(Box::new(crate::TextRun {
-                text: text.into(),
-                ..Default::default()
-            }))
-        };
-        let of = |break_type| DocRun::Break {
-            break_type,
-            clear: None,
-        };
-        for (after, kept) in [
-            (vec![], false),
-            (vec![text("")], false),
-            (vec![of(BreakType::RenderedPage)], false),
-            (vec![of(BreakType::Line)], false),
-            (vec![text(" ")], true),
-            (vec![text("\t")], true),
-        ] {
-            for before in [vec![], vec![text("A")]] {
-                let paragraphs = before.len() + usize::from(kept);
-                let mut runs = before;
-                runs.push(of(BreakType::Page));
-                runs.extend(after.iter().cloned());
-                let pieces = split_para_on_page_breaks(
-                    DocParagraph {
-                        runs,
-                        ..Default::default()
-                    },
-                    false,
-                );
-                assert_eq!(pieces.len(), 1 + paragraphs);
-                assert_eq!(matches!(pieces.last(), Some(ParaPiece::Para(_))), kept);
-            }
         }
     }
 

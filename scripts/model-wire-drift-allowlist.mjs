@@ -152,6 +152,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'AnchorHostMetrics<type=anchorHost>.__listLabel: missing-in-ts': 'internal channel',
     'BodyElement<type=columnBreak>.__leadingLine: missing-in-ts': 'internal channel',
     'BodyElement<type=pageBreak>.__breakLine: missing-in-ts': 'internal channel',
+    'BodyElement<type=pageBreak>.__breakLineSplitMark: missing-in-ts': 'internal channel',
     'BodyElement<type=pageBreak>.__pageBreakBefore: missing-in-ts': 'internal channel',
     'BodyElement<type=sectionBreak>.__breakLine: missing-in-ts': 'internal channel',
     'BodyElement<type=sectionBreak>.__sectionPlacement: missing-in-ts': 'internal channel',

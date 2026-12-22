@@ -790,8 +790,8 @@ interface InternalSectionPlacementWire {
   }> | null;
   /** §17.6.13 pgSz/@orient; present whenever the sectPr authors pgSz. */
   readonly pageOrient?: string | null;
-  /** The paragraph that ends the section holds content the model leaves out. */
-  readonly endingMarkContent?: boolean;
+  /** The section ends in a mark that would stand alone on its page. */
+  readonly endingMarkAlone?: boolean;
 }
 
 type InternalSectionBreak = Extract<BodyElement, { type: 'sectionBreak' }> & {
@@ -1386,6 +1386,20 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
     // Note shapes the paragraph carries (withNoteShapeHostParagraph), placed
     // after its own content: drawings and anchors, never text.
     ...(carriesAnchorRuns ? { carriedAnchorRuns: true as const } : {}),
+    // A paragraph that is only its mark: no content (carried note shapes
+    // included), nothing that anchors (bookmarks §17.13.6.2, comment ranges
+    // §17.13.4) and nothing a mark paints by itself (numbering, borders,
+    // shading).
+    ...(paragraph.runs.length === 0
+      && !carriesAnchorRuns
+      && !paragraphHasUnavailableDrawing(paragraph)
+      && (paragraph.bookmarks?.length ?? 0) === 0
+      && (paragraph.commentMarks?.length ?? 0) === 0
+      && paragraph.numbering == null
+      && !paragraph.borders
+      && !paragraph.shading
+      ? { markOnly: true as const }
+      : {}),
     ...(pageOwnedAnchorOccurrenceIds.length === 0 ? {} : { pageOwnedAnchorOccurrenceIds }),
   });
 }
@@ -1493,20 +1507,26 @@ export function leadingColumnBreakLine(element: InternalColumnBreak): DocParagra
  * so the public BodyElement carries no private field. */
 type InternalBreakLineCarrier = Extract<BodyElement, { type: 'pageBreak' | 'sectionBreak' }> & {
   __breakLine?: DocParagraph;
+  /** The next element is a split mark that layout drops where it places the line. */
+  __breakLineSplitMark?: boolean;
 };
-const pageBreakLines = new WeakMap<BodyElement, DocParagraph>();
+type PageBreakLineFacts = Readonly<{ line: DocParagraph; splitMark: boolean }>;
+const pageBreakLines = new WeakMap<BodyElement, PageBreakLineFacts>();
 
-function pageBreakLine(element: InternalBreakLineCarrier): DocParagraph | undefined {
-  return pageBreakLines.get(element) ?? element.__breakLine;
+function pageBreakLine(element: InternalBreakLineCarrier): PageBreakLineFacts | undefined {
+  return pageBreakLines.get(element)
+    ?? (element.__breakLine
+      ? { line: element.__breakLine, splitMark: element.__breakLineSplitMark === true }
+      : undefined);
 }
 
 /** Layout input of a break line: the line to measure, and whether the
  * paragraph's pageBreakBefore (§17.3.1.23) starts a page before it. Layout
  * applies both together or neither, so a context that keeps the earlier path
  * also keeps the earlier single transition. */
-function breakLineEntryFields(breakLine: DocParagraph | undefined, source: SourceRef) {
-  if (!breakLine) return {};
-  const { __breakLineSpaces, ...line } = breakLine as DocParagraph & { __breakLineSpaces?: true };
+function breakLineEntryFields(facts: PageBreakLineFacts | undefined, source: SourceRef) {
+  if (!facts) return {};
+  const { __breakLineSpaces, ...line } = facts.line as DocParagraph & { __breakLineSpaces?: true };
   const startsPage = line.pageBreakBefore;
   line.pageBreakBefore = false;
   return {
@@ -1516,6 +1536,7 @@ function breakLineEntryFields(breakLine: DocParagraph | undefined, source: Sourc
       type: 'paragraph' as const,
     },
     ...(startsPage === true ? { breakLineStartsPage: true as const } : {}),
+    ...(facts.splitMark ? { breakLineSplitMark: true as const } : {}),
     breakLineFamilies: breakLineFamilies(line),
   };
 }
@@ -1543,22 +1564,24 @@ function detachPageBreakLine<T extends InternalBreakLineCarrier>(
   consumeOwned: boolean,
   fixed: boolean,
   neighbourhood?: AutomaticSpacingNeighbourhood,
-): [T, DocParagraph | undefined] {
+): [T, PageBreakLineFacts | undefined] {
   const raw = element.__breakLine;
   const line = raw?.beforeAutospacing
     ? { ...raw, ...resolveAutomaticParagraphMarginsPt(raw, fixed, neighbourhood) }
     : raw;
-  if (!line) return [element, undefined];
+  if (!line && element.__breakLineSplitMark === undefined) return [element, undefined];
+  const facts = line ? { line, splitMark: element.__breakLineSplitMark === true } : undefined;
   if (consumeOwned) {
     delete element.__breakLine;
-    return [element, line];
+    delete element.__breakLineSplitMark;
+    return [element, facts];
   }
-  const { __breakLine: _privateLine, ...rest } = element;
-  return [rest as T, line];
+  const { __breakLine: _privateLine, __breakLineSplitMark: _privateSplitMark, ...rest } = element;
+  return [rest as T, facts];
 }
 
-function attachPageBreakLine<T extends BodyElement>(element: T, line: DocParagraph | undefined): T {
-  if (line) pageBreakLines.set(element, line);
+function attachPageBreakLine<T extends BodyElement>(element: T, facts: PageBreakLineFacts | undefined): T {
+  if (facts) pageBreakLines.set(element, facts);
   return element;
 }
 
@@ -1652,8 +1675,8 @@ function bodyLayoutSequenceInput(
         kind: 'begin-section' as const,
         source,
         section: sectionAtMarker(entryBodyIndex),
-        ...((element as InternalSectionBreak).__sectionPlacement?.endingMarkContent
-          ? { endingMarkContent: true as const } : {}),
+        ...((element as InternalSectionBreak).__sectionPlacement?.endingMarkAlone
+          ? { endingMarkAlone: true as const } : {}),
         ...breakLineEntryFields(breakLine, source),
       });
     }

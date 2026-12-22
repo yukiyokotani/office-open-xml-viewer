@@ -28,7 +28,7 @@ const TABLE = '<w:tbl><w:tblPr><w:tblW w:w="2000" w:type="dxa"/></w:tblPr><w:tbl
 
 type Settings = Readonly<{ mode?: number; split?: boolean }>;
 
-function layoutPages(body: string, { mode, split }: Settings, final = sect()) {
+function documentOf(body: string, { mode, split }: Settings, final = sect()) {
   const bytes = storedZip([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/></Types>'],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="s" Type="${rel}/settings" Target="settings.xml"/></Relationships>`],
@@ -36,7 +36,11 @@ function layoutPages(body: string, { mode, split }: Settings, final = sect()) {
       + `${mode === undefined ? '' : `<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/>`}</w:compat></w:settings>`],
     ['word/document.xml', `<w:document xmlns:w="${w}"><w:body>${body}${final}</w:body></w:document>`],
   ]);
-  const document = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes)))).document;
+  return normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(parse_docx(bytes)))).document;
+}
+
+function layoutPages(body: string, settings: Settings, final = sect()) {
+  const document = documentOf(body, settings, final);
   const measureContext = {
     font: '10px serif', letterSpacing: '0px', fontKerning: 'none',
     measureText(this: { font: string }, text: string) {
@@ -100,45 +104,73 @@ describe('page break before an empty section-ending paragraph', () => {
       expect(pages(body, { mode, split: true }, final)).toEqual(split);
     });
   }
+  // The mark is alone only where the source holds nothing else: what these
+  // elements stand for never decides it (Word was measured for the first six
+  // and for hidden text, a tab, a line break and white space).
+  const field = (code: string) => '<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+    + `<w:r><w:instrText xml:space="preserve"> ${code} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+  const HINT = '<w:r><w:lastRenderedPageBreak/></w:r>';
   const HIDDEN = '<w:r><w:rPr><w:vanish/></w:rPr><w:t>h</w:t></w:r>';
-  it.each([
-    ['a preserved space', run(' '), true],
-    ['a preserved space in the run of the break', '', true, '<w:r><w:br w:type="page"/><w:t xml:space="preserve"> </w:t></w:r>'],
-    ['a preserved space behind a layout-cache hint', `<w:r><w:lastRenderedPageBreak/><w:t xml:space="preserve"> </w:t></w:r>`, true],
-    ['a tab', '<w:r><w:tab/></w:r>', true],
-    ['a no-break space', run('\u00a0'), true],
-    ['a line break', '<w:r><w:br/></w:r>', false],
-    ['an empty run', '<w:r/>', false],
-    ['a bookmark', BOOKMARK, false],
-    ['hidden text', HIDDEN, false],
-  ])('gives what follows the break, %s, its page only where it takes room', (_content, after, keeps, breakRun = br) => {
-    const expected = keeps ? ['A', '', 'B'] : ['A', 'B'];
-    const visible = (settings: Settings, body: string) => pages(body, settings).map((text) => text.trim());
-    for (const mode of [undefined, 12, 14, 15]) {
-      expect(visible({ mode }, `${para(run('A') + breakRun + after)}${mark()}${B}`)).toEqual(expected);
-      expect(visible({ mode }, `${para(run('A'))}${para(breakRun + after)}${mark()}${B}`)).toEqual(expected);
-      expect(visible({ mode }, `${mark('', run('A') + breakRun + after)}${B}`)).toEqual(expected);
+  const COMMENT = '<w:r><w:commentReference w:id="1"/></w:r>';
+  const EMPTY: readonly (readonly [string, string])[] = [
+    ['an empty run', '<w:r/>'],
+    ['a run with only properties', '<w:r><w:rPr><w:b/></w:rPr></w:r>'],
+    ['a bookmark', BOOKMARK],
+    ['a layout-cache hint', HINT],
+    ['a proofing mark', '<w:proofErr w:type="spellStart"/><w:proofErr w:type="spellEnd"/>'],
+    ['a permission range', '<w:permStart w:id="1" w:edGrp="everyone"/><w:permEnd w:id="1"/>'],
+    ['a bookmark, a hint and an empty run', `${BOOKMARK}${HINT}<w:r/>`],
+  ];
+  const CONTENT: readonly (readonly [string, string])[] = [
+    ['a preserved space', run(' ')],
+    ['a no-break space', run('\u00a0')],
+    ['a tab', '<w:r><w:tab/></w:r>'],
+    ['a line break', '<w:r><w:br/></w:r>'],
+    ['hidden text', HIDDEN],
+    ['hidden text behind a hint', HINT + HIDDEN],
+    ['a comment reference', COMMENT],
+    ['a comment reference behind a hint', HINT + COMMENT],
+    ['a comment range', '<w:commentRangeStart w:id="1"/><w:commentRangeEnd w:id="1"/>'],
+    ['a footnote reference', '<w:r><w:footnoteReference w:id="2"/></w:r>'],
+    ['an XE field', field('XE "index"')],
+    ['a TC field', field('TC "entry"')],
+    ['a SET field', field('SET x "1"')],
+    ['a simple field', '<w:fldSimple w:instr=" XE &quot;index&quot; "/>'],
+    ['a content control', '<w:sdt><w:sdtContent><w:r/></w:sdtContent></w:sdt>'],
+    ['a smart tag', '<w:smartTag w:element="e" w:uri="urn:x"><w:r/></w:smartTag>'],
+    ['an inserted run', '<w:ins w:id="3" w:author="a"><w:r/></w:ins>'],
+    ['a deleted run', '<w:del w:id="3" w:author="a"><w:r><w:delText>d</w:delText></w:r></w:del>'],
+    ['a drawing', '<w:r><w:drawing/></w:r>'],
+    ['an ignorable element', '<x:mark xmlns:x="urn:x" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="x"/>'],
+    ['an unknown run child', '<w:r><w:unknownContent/></w:r>'],
+  ];
+  const cases = [...EMPTY.map(([name, xml]) => [name, xml, false] as const), ...CONTENT.map(([name, xml]) => [name, xml, true] as const)];
+  it.each(cases)('decides by the source for %s after the break and in the mark\'s paragraph', (_name, xml, keeps) => {
+    for (const mode of [undefined, 14, 15]) {
+      const count = (body: string) => layoutPages(body, { mode }).length;
+      const expected = keeps ? 3 : 2;
+      expect(count(`${para(run('A') + br + xml)}${mark()}${B}`), 'after the break').toBe(expected);
+      expect(count(`${mark('', run('A') + br + xml)}${B}`), 'after the break of the section-ending paragraph').toBe(expected);
+      expect(count(`${A}${mark('', xml)}${B}`), 'in the mark\'s paragraph').toBe(expected);
     }
   });
 
-  it.each([
-    ['hidden text', HIDDEN, true],
-    ['a tab', '<w:r><w:tab/></w:r>', true],
-    ['an empty run', '<w:r/>', false],
-  ])('gives a section-ending paragraph that holds %s its page only where that is content', (_content, content, keeps) => {
-    for (const mode of [undefined, 12, 14, 15]) {
-      expect(pages(`${A}${mark('', content)}${B}`, { mode }).map((text) => text.trim()))
-        .toEqual(keeps ? ['A', '', 'B'] : ['A', 'B']);
-    }
+  it('judges what follows the last page break only', () => {
+    expect(pages(`${para(run('A') + HIDDEN + COMMENT + br)}${mark()}${B}`, { mode: 15 })).toEqual(['A', 'B']);
+    expect(pages(`${para(run('A') + br)}${mark('', br)}${B}`, { mode: 15 })).toEqual(['A', '', 'B']);
   });
 
-  it('gives white space after a break a line of its own above the next paragraph', () => {
-    const top = (after: string) => layoutPages(`${para(run('A') + br + after)}${B}`, { mode: 15 })[1]!
-      .layers.body.at(-1)!.flowBounds.yPt;
-    const line = layoutPages(`${para('')}${B}`, { mode: 15 })[0]!.layers.body.at(-1)!.flowBounds.yPt - 20;
-    expect(top(run(' ')) - top('')).toBeCloseTo(line);
-    expect(top('<w:r><w:tab/></w:r>') - top('')).toBeCloseTo(line);
-    expect(top('<w:r><w:br/></w:r>')).toBe(top(''));
+  it('keeps the page for a mark in an unmeasured compatibility mode', () => {
+    expect(pages(`${A}${mark()}${B}`, { mode: 11 })).toEqual(['A', '', 'B']);
+  });
+
+  it('keeps the anchors of a page-break paragraph whose mark is split in mode 15', () => {
+    const broken = para('<w:bookmarkStart w:id="2" w:name="dest"/><w:commentRangeStart w:id="1"/>'
+      + `${br}<w:commentRangeEnd w:id="1"/>${COMMENT}<w:bookmarkEnd w:id="2"/>`);
+    const body = `${para(run('A'))}${broken}${B}`;
+    const settings = { mode: 15, split: true };
+    expect(layoutPages(body, settings).map((page) => page.bookmarkStarts.map((start) => start.name))).toEqual([[], ['dest']]);
+    expect(JSON.stringify(documentOf(body, settings).body)).toContain('"commentMarks":[{');
   });
 
   it.each([

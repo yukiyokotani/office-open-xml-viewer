@@ -73,8 +73,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     ww11IndentRules: s.ww11IndentRules === true,
     doNotUseIndentAsNumberingTabStop: s.doNotUseIndentAsNumberingTabStop === true,
     noTabHangInd: s.noTabHangInd === true,
-    sectionMarkPage: s.__wholeHeaderFooterStories !== true && (s.compatibilityMode === undefined || [12, 14, 15].includes(s.compatibilityMode))
-      ? 'collapses' : 'stays',
+    loneSectionMarkCollapses: mode === undefined || [12, 14, 15].includes(mode),
   };
 }
 
@@ -183,21 +182,6 @@ describe('DocxCompatProfile', () => {
           .toBe(settings.compatibilityMode === 15
             || (settings.footnoteLayoutLikeWW8 === true && !hasColumnBands));
       }
-    }
-  });
-
-  it('collapses the page of a section-ending mark in the measured Word modes only', () => {
-    const page = (settings: DocxCompatSettingsInput) => buildDocxCompatProfile(settings).sectionMarkPage;
-    for (const compatibilityMode of [undefined, 12, 14, 15]) {
-      expect(page({ compatibilityMode })).toBe('collapses');
-      expect(page({ compatibilityMode, splitPgBreakAndParaMark: true }))
-        .toBe(compatibilityMode === 15 ? 'collapses' : 'split-mark');
-      // The OpenDocument reader.
-      expect(page({ compatibilityMode, __wholeHeaderFooterStories: true })).toBe('stays');
-    }
-    // Mode 11, that of the DOC reader too, is unmeasured.
-    for (const splitPgBreakAndParaMark of [false, true]) {
-      expect(page({ compatibilityMode: 11, splitPgBreakAndParaMark })).toBe('stays');
     }
   });
 

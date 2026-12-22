@@ -141,8 +141,7 @@ export interface DocSettings {
    * continuous section break on a page containing earlier footnotes. */
   footnoteLayoutLikeWW8?: boolean;
   /** @internal ECMA-376 Part 4 §14.8.3.38; the parser already applies this
-   *  setting to terminal page breaks. Layout reads it only for
-   *  word-section-mark-page-break; it is not a renderer model option. */
+   *  setting to terminal page breaks, so it is not a renderer model option. */
   splitPgBreakAndParaMark?: boolean;
   /** ECMA-376 Part 4 §14.8.3.15 fixed HTML automatic paragraph margins. */
   doNotUseHtmlParagraphAutoSpacing?: boolean;

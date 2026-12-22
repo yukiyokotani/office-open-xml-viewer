@@ -1268,11 +1268,11 @@ pub struct SectionPlacementWire {
     /// only to arrange two editing pages on one sheet (§§17.15.1.11/.13/.64).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page_orient: Option<String>,
-    /// word-section-mark-page-break: the paragraph that ends this section has
-    /// no run in the model, but its source has one with content (hidden text,
-    /// a field code), so it is more than its mark.
+    /// word-section-mark-page-break: the section ends in a paragraph mark that
+    /// would stand alone on its page, because the source has nothing else
+    /// after the page break, or w:pageBreakBefore, that opens the page.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub ending_mark_content: bool,
+    pub ending_mark_alone: bool,
 }
 
 /// See [`SectionPlacementWire::section_flow`].
@@ -1357,6 +1357,17 @@ pub enum BodyElement {
         /// where the mark does not follow the break on its line.
         #[serde(rename = "__breakLine", skip_serializing_if = "Option::is_none")]
         break_line: Option<Box<DocParagraph>>,
+        /// Parser-private (word-page-break-line-occupancy): the next body
+        /// element is the paragraph mark that §14.8.3.38
+        /// splitPgBreakAndParaMark retains after this break, which Word
+        /// ignores (compatibility mode 15) where the break line applies.
+        /// Layout decides: it drops that mark where it places the line and
+        /// lays it out as before elsewhere.
+        #[serde(
+            rename = "__breakLineSplitMark",
+            skip_serializing_if = "Option::is_none"
+        )]
+        break_line_split_mark: Option<bool>,
     },
     /// ECMA-376 §17.3.3.1 `<w:br w:type="column"/>` — force the following
     /// content into the next newspaper column of the current section (or the

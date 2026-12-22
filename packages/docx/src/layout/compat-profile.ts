@@ -379,14 +379,10 @@ export interface DocxCompatProfile {
   readonly doNotUseIndentAsNumberingTabStop: boolean;
   /** @compatSetting ECMA-376 Part 4 §14.8.3.31 */
   readonly noTabHangInd: boolean;
-  /** Whether a section-ending mark alone after a page transition has a page
-   * of its own: it has none (`collapses`), or only the mark that
-   * splitPgBreakAndParaMark (ignored in mode 15) puts after a page break has
-   * one (`split-mark`). In mode 11 (unmeasured, the DOC reader's mode too) and
-   * for the OpenDocument reader (`__wholeHeaderFooterStories`) it always has
-   * one (`stays`).
+  /** Whether a section-ending mark that would stand alone on its page has
+   * none: compatibility mode omitted, 12, 14 or 15 (mode 11 is unmeasured).
    * @compatRule word-section-mark-page-break */
-  readonly sectionMarkPage: 'collapses' | 'split-mark' | 'stays';
+  readonly loneSectionMarkCollapses: boolean;
 }
 
 /** The `w:settings` facts the profile reads, plus the producer (non-DOCX)
@@ -395,7 +391,7 @@ export type DocxCompatSettingsInput = Partial<Pick<DocSettings,
   | 'compatibilityMode' | 'footnoteLayoutLikeWW8' | 'adjustLineHeightInTable' | 'useFeLayout'
   | 'balanceSingleByteDoubleByteWidth' | 'lineWrapLikeWord6' | 'enableOpenTypeFeatures'
   | 'ulTrailSpace' | 'doNotExpandShiftReturn' | 'doNotSuppressIndentation' | 'ww11IndentRules'
-  | 'doNotUseIndentAsNumberingTabStop' | 'noTabHangInd' | 'splitPgBreakAndParaMark' | 'doNotUseHtmlParagraphAutoSpacing'
+  | 'doNotUseIndentAsNumberingTabStop' | 'noTabHangInd' | 'doNotUseHtmlParagraphAutoSpacing'
   | 'characterSpacingControl'>>
   & {
     readonly __footnoteColumnBands?: boolean;
@@ -500,9 +496,7 @@ export function buildDocxCompatProfile(
     ww11IndentRules,
     doNotUseIndentAsNumberingTabStop,
     noTabHangInd,
-    sectionMarkPage: settings?.__wholeHeaderFooterStories === true
-      || !(omitted || mode === 12 || mode14 || mode15) ? 'stays'
-      : !mode15 && settings?.splitPgBreakAndParaMark === true ? 'split-mark' : 'collapses',
+    loneSectionMarkCollapses: omitted || mode === 12 || mode14 || mode15,
   });
 }
 

@@ -96,7 +96,7 @@ const withoutBreakLineFacts = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(withoutBreakLineFacts);
   if (value && typeof value === 'object') {
     return Object.fromEntries(Object.entries(value)
-      .filter(([key]) => key !== '__breakLine' && key !== '__measuredText')
+      .filter(([key]) => key !== '__breakLine' && key !== '__breakLineSplitMark' && key !== '__measuredText')
       .map(([key, entry]) => [key, withoutBreakLineFacts(entry)]));
   }
   return value;
@@ -379,16 +379,17 @@ describe('parser facts that layout may decline', () => {
       .toEqual(['A', 'B']);
   });
 
-  it('ignores splitPgBreakAndParaMark in mode 15 where the break line does not apply', () => {
-    // A 150pt mark line: a vertical section places no break line, and the
-    // mark takes no line after the break there either.
+  it('keeps the split mark in mode 15 where the break line does not apply', () => {
+    // A 150pt mark line: in a vertical section (160pt band) the mark is laid
+    // out after the break as before; horizontally mode 15 ignores the split
+    // mark and the line moves on from page 1.
     const body = `${para('A')}${breakPara('<w:spacing w:line="3000" w:lineRule="exact"/>')}${para('B')}${para('C')}`;
-    expect(layout(body, { mode: 15, splitMark: true, section: '<w:textDirection w:val="tbRl"/>' })).toEqual(['A', 'B,C']);
+    expect(layout(body, { mode: 15, splitMark: true, section: '<w:textDirection w:val="tbRl"/>' })).toEqual(['A', 'B', 'C']);
     expect(layout(body, { mode: 15, splitMark: true })).toEqual(['A', '', 'B,C']);
   });
 
   it.each(['vertical', 'field', 'section', 'pageBreakBeforeNext', 'columns', 'frameNext', 'collapsedMarkNext',
-    'objectNext', 'floatingTableNext', 'sectionCarried', 'fieldNext', 'revisedBreak',
+    'objectNext', 'floatingTableNext', 'sectionCarried', 'fieldNext', 'bookmarkedSplitMark', 'revisedBreak',
     'carriedAnchors', 'tabNext', 'foreignMarker', 'specialRunNext', 'compatibilityMarkup',
     'compatibilityTableNext', 'provenance'] as const)(
     'lays out random documents in excluded contexts (%s) as without the break-line facts',
@@ -417,7 +418,8 @@ describe('parser facts that layout may decline', () => {
  * paragraph with objects or a floating table right after the break, and
  * a break whose nextPage section start carries the line before an
  * unmeasured successor, a successor holding a field (also after a section
- * start carrying the line), a break or mark under revision (both views), and
+ * start carrying the line), and a split mark (always on, mode 15) that
+ * carries a bookmark, a break or mark under revision (both views), and
  * note shapes carried by the last paragraph after a break (markup view),
  * a successor holding a tab, and a break paragraph holding a revision
  * range or an element outside the measured content (also in the break
@@ -428,7 +430,7 @@ describe('parser facts that layout may decline', () => {
  * of PROVENANCE anywhere in a break paragraph, the block after it, or both.
  * Sections may have two columns in every context. */
 type ExcludedContext = 'vertical' | 'field' | 'section' | 'pageBreakBeforeNext' | 'columns' | 'frameNext' | 'collapsedMarkNext'
-  | 'objectNext' | 'floatingTableNext' | 'sectionCarried' | 'fieldNext' | 'revisedBreak'
+  | 'objectNext' | 'floatingTableNext' | 'sectionCarried' | 'fieldNext' | 'bookmarkedSplitMark' | 'revisedBreak'
   | 'carriedAnchors' | 'tabNext' | 'foreignMarker' | 'specialRunNext' | 'compatibilityMarkup'
   | 'compatibilityTableNext' | 'provenance';
 
@@ -525,6 +527,7 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
         ? pick(['w:del', 'w:ins', 'w:moveFrom', 'w:moveTo', 'w:rPrChange']) : null;
       const pPr = [
         rnd() < 0.2 ? '<w:keepNext/>' : '',
+        context === 'bookmarkedSplitMark' && rnd() < 0.3 ? '<w:shd w:val="clear" w:color="auto" w:fill="FFEE00"/>' : '',
         rnd() < 0.25 ? '<w:pageBreakBefore/>' : '',
         rnd() < 0.15 ? '<w:framePr w:w="1000" w:wrap="around" w:vAnchor="text" w:hAnchor="text"/>' : '',
         pick(['', '<w:spacing w:line="1800" w:lineRule="exact"/>', '<w:spacing w:line="3000" w:lineRule="exact"/>',
@@ -558,7 +561,8 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
         '<w:unknownMark/>', '<w:permStart w:id="1"/>',
         '<w:r><w:rPr><x:unknown xmlns:x="urn:x"/></w:rPr></w:r>',
       ]) : '';
-      blocks.push(`<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${revised(field(runs))}${marker}</w:p>`);
+      const anchor = context === 'bookmarkedSplitMark' ? `<w:bookmarkStart w:id="${i}" w:name="B${i}"/>` : '';
+      blocks.push(`<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${anchor}${revised(field(runs))}${marker}${anchor ? `<w:bookmarkEnd w:id="${i}"/>` : ''}</w:p>`);
       if (context === 'pageBreakBeforeNext') blocks.push(`<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>H${i}</w:t></w:r></w:p>`);
       if (context === 'frameNext') blocks.push(FRAME(`F${i}`));
       if (context === 'collapsedMarkNext') blocks.push(`<w:p><w:pPr>${sect('continuous')}</w:pPr></w:p>`);
@@ -599,11 +603,13 @@ function randomBreakDocument(seed: number, context: ExcludedContext) {
       if (where >= 0.33 && i + 1 < blocks.length) blocks[i + 1] = withProvenance(blocks[i + 1]!, pick(PROVENANCE_KINDS), rnd());
     }
   }
-  const mode = pick([undefined, 12, 14, 15] as const);
-  const split = rnd() < 0.4;
+  const mode = context === 'bookmarkedSplitMark' ? 15 : pick([undefined, 12, 14, 15] as const);
+  const split = context === 'bookmarkedSplitMark' || rnd() < 0.4;
   if (context === 'carriedAnchors') {
-    // The shape rides the text after the break.
-    blocks.push(`<w:p><w:r><w:t>REF</w:t></w:r>${NOTE_REF}</w:p>`, BREAK, para('Z'));
+    // The shape rides the text after the break, or the retained split mark
+    // when the body ends with a cell-less row.
+    blocks.push(`<w:p><w:r><w:t>REF</w:t></w:r>${NOTE_REF}</w:p>`, BREAK,
+      split && mode === 15 && rnd() < 0.5 ? CELLLESS_TABLE : para('Z'));
   }
   const finalSection = sect(pick(types));
   const footnotes = context === 'carriedAnchors' ? DELETED_RECT_NOTE
@@ -831,6 +837,17 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     expect(layout(`${lines('L', 10)}${BREAK}${FIELD_PARAGRAPHS[0]('TEXT')}`, { mode: 15 })).toEqual([range('L', 10), 'TEXT']);
   });
 
+  it('keeps a split mark that carries a bookmark, which resolves where the mark is laid out', () => {
+    for (const k of [9, 10]) {
+      const body = `${lines('L', k)}<w:p><w:bookmarkStart w:id="0" w:name="bm"/><w:r><w:br w:type="page"/></w:r><w:bookmarkEnd w:id="0"/></w:p>${para('TEXT')}`;
+      const options = { mode: 15, splitMark: true } as const;
+      expect(geometryAndBookmarks(body, options)).toEqual(geometryAndBookmarks(body, { ...options, withoutBreakLines: true }));
+      expect(layoutPages(body, options)[1]!.bookmarkStarts.map((start) => start.name)).toEqual(['bm']);
+    }
+    // A bare split mark is still replaced by the line (r9).
+    expect(layout(`${lines('L', 10)}${BREAK}${para('TEXT')}`, { mode: 15, splitMark: true })).toEqual([range('L', 10), '', 'TEXT']);
+  });
+
   it('keeps the earlier path where the break or its mark is under revision', () => {
     for (const view of [false, true]) {
       for (const k of [0, 9, 10]) {
@@ -915,10 +932,10 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
       .toEqual([range('L', 10), 'END', 'TEXT']);
   });
 
-  it('keeps the earlier path where note shapes ride the successor', () => {
+  it('keeps the earlier path where note shapes ride the split mark or the successor', () => {
     // Markup view: a deleted note shape rides the last laid-out paragraph,
-    // the text after the break or, where the body ends with a cell-less row,
-    // the paragraph before it.
+    // here the retained split mark (the body ends with a cell-less row) or
+    // the text after the break.
     const options = { mode: 15, splitMark: true, markup: true, footnotes: DELETED_RECT_NOTE } as const;
     for (const k of [9, 10]) {
       for (const tail of [CELLLESS_TABLE, para('TEXT')]) {

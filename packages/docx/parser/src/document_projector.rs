@@ -54,6 +54,8 @@ pub(crate) struct ProjectedBodyBlock {
     /// word-page-break-line-occupancy: the verdict of the raw source scan
     /// (`break_line_source`), taken before any Part 3 processing.
     pub(crate) break_line_source: BreakLineSource,
+    /// `BreakLineSourceScan::tail_is_bare`.
+    pub(crate) bare_tail: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1461,6 +1463,10 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             self.background = Some(capture.xml);
             return Ok(None);
         }
+        let bare_tail = capture
+            .scan
+            .as_ref()
+            .is_some_and(BreakLineSourceScan::tail_is_bare);
         let break_line_source = capture
             .scan
             .map_or(BreakLineSource::Unmeasured, BreakLineSourceScan::finish);
@@ -1488,6 +1494,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             local_name: capture.local_name,
             xml: capture.xml,
             break_line_source,
+            bare_tail,
         }))
     }
 
