@@ -35,14 +35,15 @@ describe('comparison operators', () => {
     ['"abc"="ABC"', true], ['"abc"<>"ABC"', false], ['A6="école"', true],
     ['"a"<"B"', true], ['"Zeta"<"alpha"', false], ['"10"<"9"', true], ['"9"<"A"', true],
     ['TRUE>FALSE', true], ['1<2', true],
+    // Numbers precede text and text the logicals (§18.17.7.204).
+    ['A1<A2', true], ['A3>1', true], ['"a">1', true], ['""<1', false], ['A2<A3', true],
+    // A blank orders as empty text, before any other.
+    ['A4<"0"', true], ['A7>A4', true],
   ] as const)('%s', (formula, expected) => {
     expect(ev(formula)).toEqual(value(expected));
   });
 
   it.each([
-    // The order across types is implementation-defined (OpenFormula §6.4.9),
-    // and how a blank orders against text is not established.
-    'A1<A2', 'A3>1', '"a">1', 'A4<"0"',
     // Undocumented case mappings and orders with punctuation or spaces.
     'A5="STRASSE"', '"ς"="Σ"', 'A7<"ab"', '"a-b">"a"', '"é"<"f"',
     // Compatibility capitals that share a lowering with another letter
@@ -135,8 +136,8 @@ describe('criteria', () => {
     // Locale-dependent operands, a stray tilde, and long criteria.
     'COUNTIF(B1:B4,"5%")', 'COUNTIF(B1:B4,">1,000")', 'COUNTIF(B1:B4,"1/2/2024")',
     'COUNTIF(A1:A4,"a~b")', 'COUNTIF(A1:A4,"a~")', `COUNTIF(A1:A4,"${'x'.repeat(256)}")`,
-    // An empty-cell criterion for COUNTIF/SUMIF, a multi-cell criterion.
-    'COUNTIF(B1:B4,A8)', 'SUMIF(B1:B4,A8)', 'COUNTIF(B1:B4,B1:B2)',
+    // An empty-cell criterion for COUNTIF/SUMIF.
+    'COUNTIF(B1:B4,A8)', 'SUMIF(B1:B4,A8)',
     // A non-ASCII case mapping that changes length.
     'COUNTIF(A1:A4,"ß")',
   ])('%s is unsupported', (formula) => {
@@ -274,7 +275,7 @@ describe('AND and OR', () => {
   });
 
   it('evaluates every AND/OR argument before an error decides', () => {
-    expect(evaluateFormula('ISERROR(AND(#N/A,COUNT(A1:A5000)))', ctx())).toEqual(unsupported);
+    expect(evaluateFormula('ISERROR(AND(#N/A,LEN(1E15)))', ctx())).toEqual(unsupported);
   });
 
   it('propagates IFS condition errors through ROWS', () => {
@@ -333,9 +334,9 @@ describe('render-wide work budget', () => {
   it('leaves a formula unsupported once the shared budget is spent', () => {
     const budget = createFormulaWorkBudget(10_000);
     const c = { ...ctx(cells), budget };
-    expect(evaluateFormula('COUNTIF($A$1:$A$4000,">5")>0', c)).toEqual(value(true));
-    expect(evaluateFormula('COUNTIF($A$1:$A$4000,">5")>0', c)).toEqual(value(true));
-    expect(evaluateFormula('COUNTIF($A$1:$A$4000,">5")>0', c)).toEqual(unsupported);
+    expect(evaluateFormula('COUNTIF($A$1:$A$4000,">"&5+B1)>0', c)).toEqual(value(true));
+    expect(evaluateFormula('COUNTIF($A$1:$A$4000,">"&5+B1)>0', c)).toEqual(value(true));
+    expect(evaluateFormula('COUNTIF($A$1:$A$4000,">"&5+B1)>0', c)).toEqual(unsupported);
     expect(evaluateFormula('TRUE', c)).toEqual(unsupported);
   });
 
@@ -359,7 +360,7 @@ describe('render-wide work budget', () => {
     const c = ctx(Array.from({ length: 1000 }, (_, i) => t(i + 1, 1, 'x' + '1'.repeat(32_000) + i)));
     const start = performance.now();
     for (let i = 0; i < 30; i++) {
-      expect(evaluateFormula('COUNTIF($A$1:$A$1000,1)=0', c)).toEqual(value(true));
+      expect(evaluateFormula('COUNTIF($A$1:$A$1000,1+B1)=0', c)).toEqual(value(true));
     }
     expect(performance.now() - start).toBeLessThan(500);
     // A long text that could still be a number is not settled.
@@ -401,7 +402,7 @@ describe('render-wide work budget', () => {
     const c = ctx(Array.from({ length: 128 }, (_, i) => t(i + 1, 1, 'x'.repeat(510) + i + 'y')));
     const spent = () => {
       const budget = createFormulaWorkBudget(1 << 24);
-      expect(evaluateFormula('COUNTIF($A$1:$A$128,1)=0', { ...c, budget })).toEqual(value(true));
+      expect(evaluateFormula('COUNTIF($A$1:$A$128,1+B1)=0', { ...c, budget })).toEqual(value(true));
       return (1 << 24) - budget.remaining;
     };
     const first = spent();
@@ -456,7 +457,7 @@ describe('render-wide work budget', () => {
       mergeCells: [], freezeRows: 0, freezeCols: 0, images: [], charts: [],
       conditionalFormats: [{
         sqref: [{ top: 1, left: 2, bottom: 4000, right: 2 }],
-        rules: [{ type: 'expression', formula: 'COUNTIF($A$1:$A$4000,">-1")=4000', dxfId: 0, priority: 1, stopIfTrue: false }],
+        rules: [{ type: 'expression', formula: 'COUNTIF($A$1:$A$4000,">-1"&C1)=4000', dxfId: 0, priority: 1, stopIfTrue: false }],
       }],
     };
     const cf = compileCf(ws);

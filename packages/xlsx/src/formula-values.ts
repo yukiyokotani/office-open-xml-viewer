@@ -17,6 +17,9 @@ export interface EvalCtx {
   /** Work budget shared by every evaluation of one render pass; see
    *  `FormulaWorkBudget`. Absent: each call gets its own budget. */
   budget?: FormulaWorkBudget;
+  /** The sheet's own name: a reference qualified with it is a plain one, and
+   *  one qualified with another sheet is unsupported. Absent: not checked. */
+  sheetName?: string;
 }
 
 /** Library resource policy, not an Excel limit (#1547): the evaluation work
@@ -59,8 +62,27 @@ export class FormulaErrorValue {
 }
 
 export type EvalScalar = number | boolean | string | null | FormulaErrorValue;
-export type EvalValue = EvalScalar | EvalScalar[];
-type PlainScalar = Exclude<EvalScalar, FormulaErrorValue>;
+export interface ValueIndex {
+  /** By number, or by folded text. */
+  entries: Map<number | string, { first: number; count: number }>;
+  /** Some text may be read as a number, or has no established case fold.
+   *  A criterion then decides cell by cell. */
+  numberLike: boolean;
+  unfoldable: boolean;
+}
+
+/** A rectangle of values in row-major order, `cols` wide. `more` counts the
+ * rows a whole-column reference leaves out: every one of them is blank and is
+ * represented by the last row kept, so an element-wise result represents them
+ * the same way. */
+export interface EvalArray extends Array<EvalScalar> {
+  cols: number;
+  more: number;
+  /** Equality indexes by vector; present on an area the sheet store keeps. */
+  indexes?: Map<string, ValueIndex>;
+}
+export type EvalValue = EvalScalar | EvalArray;
+export type PlainScalar = Exclude<EvalScalar, FormulaErrorValue>;
 
 type FailureKind = 'unsupported' | 'invalid' | 'error';
 
@@ -81,21 +103,94 @@ export class FormulaFailure extends Error {
   }
 }
 
-/** Flatten nested scalars and arrays to a flat list of scalars. */
-export function flatten(v: EvalValue): EvalScalar[] {
-  return Array.isArray(v) ? v : [v];
+/** A function: its argument counts, a bit mask of the arguments that take an
+ * area (-1: every one; over any other argument an area makes the call
+ * element-wise), and its implementation outside formula.ts. */
+export type FormulaFunction = readonly [
+  min: number, max: number, areas?: number,
+  run?: (args: EvalValue[], ctx: EvalCtx, isReference: (i: number) => boolean) => EvalValue,
+];
+
+export function evalArray(values: EvalScalar[], cols: number, more = 0): EvalArray {
+  return Object.assign(values, { cols, more });
 }
 
-/** Unwrap an array value to its first scalar element (Excel's intersection
- *  behavior is not modeled; we collapse ranges to the first cell when a
- *  scalar is required). */
+/** Whether `v` has more than one element: a 1x1 area behaves as its cell. */
+export function isMulti(v: EvalValue): v is EvalArray {
+  return Array.isArray(v) && v.length > 1;
+}
+
+// Library resource policy, not an Excel limit: the elements one element-wise
+// result, or one range read for a single cell, may have. A larger one is
+// unsupported rather than truncated, because a partial range silently changes
+// COUNTIF/SUM/... results.
+export const MAX_RANGE_CELLS = 4096;
+
+/** Applies a scalar function to its arguments element by element. A
+ * conditional-formatting formula is an array formula, so an operator or a
+ * scalar argument that receives an area yields an array: a single row or
+ * column extends to the other operand's size, and a position outside a
+ * larger-than-one operand is #N/A. An element's error stays in that element. */
+export function broadcast(args: EvalValue[], ctx: EvalCtx, f: (values: EvalScalar[]) => EvalScalar): EvalValue {
+  let rows = 1;
+  let cols = 1;
+  let more = 0;
+  for (const a of args) {
+    if (!isMulti(a)) continue;
+    const height = a.length / a.cols;
+    if (height > 1) {
+      if (rows > 1 && more !== a.more) throw new FormulaFailure('unsupported');
+      more = a.more;
+    }
+    rows = Math.max(rows, height);
+    cols = Math.max(cols, a.cols);
+  }
+  if (rows * cols > MAX_RANGE_CELLS) throw new FormulaFailure('unsupported');
+  spend(ctx, rows * cols);
+  const out: EvalScalar[] = [];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      out.push(errorValue(() => f(args.map((a) => {
+        if (!Array.isArray(a)) return a;
+        const row = a.length === a.cols ? 0 : r;
+        const col = a.cols === 1 ? 0 : c;
+        return row * a.cols < a.length && col < a.cols ? a[row * a.cols + col]! : formulaError('#N/A');
+      }))));
+    }
+  }
+  return out.length === 1 ? out[0]! : evalArray(out, cols, more);
+}
+
+/** Runs an evaluation step, turning a raised Excel error into its value;
+ *  library admission and programming failures remain exceptions. */
+export function errorValue<T>(step: () => T): T | FormulaErrorValue {
+  try {
+    return step();
+  } catch (error) {
+    if (error instanceof FormulaFailure && error.kind === 'error') return formulaError(error.code ?? '#VALUE!');
+    throw error;
+  }
+}
+
+/** The elements of a value, charged to the budget when the value is an area
+ * the sheet store keeps. The rows a whole-column area leaves out repeat its
+ * last one: a value there would have to be counted that often, so only blanks
+ * are accepted, or with `zeros` anything that adds nothing to the result. */
+export function flatten(v: EvalValue, ctx: EvalCtx, zeros = false): EvalScalar[] {
+  if (!Array.isArray(v)) return [v];
+  if (v.indexes) spend(ctx, v.length);
+  if (v.more && v.slice(-v.cols).some((x) => (zeros ? x : x !== null))) throw new FormulaFailure('unsupported');
+  return v;
+}
+
+/** The value of a scalar position. An array there takes its first element, as
+ *  Excel does with the array result of a conditional-formatting formula. */
 export function toScalar(v: EvalValue): EvalScalar {
-  return Array.isArray(v) ? (v[0] ?? 0) : v;
+  return Array.isArray(v) ? v[0]! : v;
 }
 
-/** A scalar argument of the extended CF functions. An area with one cell
- * retains its blank or error. A larger area needs intersection/array
- * semantics that this evaluator does not model (§18.17.2.4). */
+/** A scalar argument that has no array form here. An area with one cell
+ * retains its blank or error; a larger area is unsupported. */
 export function singleCellValue(v: EvalValue): EvalScalar {
   if (!Array.isArray(v)) return v;
   if (v.length !== 1) throw new FormulaFailure('unsupported');
@@ -112,8 +207,8 @@ export function operand(v: EvalValue): PlainScalar {
 
 /** SUM/MIN/MAX/AVERAGE/AND/OR propagate an error anywhere in their
  *  arguments, including inside a referenced range. */
-export function flattenPropagatingErrors(args: EvalValue[]): PlainScalar[] {
-  return args.flatMap(flatten).map(v => operand(v));
+export function flattenPropagatingErrors(args: EvalValue[], ctx: EvalCtx, zeros = false): PlainScalar[] {
+  return args.flatMap(a => flatten(a, ctx, zeros)).map(v => operand(v));
 }
 
 /** Logical operand (§18.17.2.2: 0 tests FALSE, any other number TRUE; an
@@ -231,6 +326,10 @@ export function asciiFold(name: string): string {
   return name.replace(/[A-Z]+/gu, (letters) => letters.toLowerCase());
 }
 
+function typeRank(v: PlainScalar): number {
+  return typeof v === 'number' ? 0 : typeof v === 'string' ? 1 : 2;
+}
+
 /** Comparison operators (§18.17.2.2). ECMA-376 and Microsoft's operator
  * documentation do not define how they treat differently typed operands; the
  * OASIS OpenFormula specification (§6.4.7–6.4.9, written to describe the
@@ -241,29 +340,25 @@ export function asciiFold(name: string): string {
  * - Two texts compare without regard to case (Microsoft: comparisons and
  *   criteria are not case-sensitive; EXACT is the case-sensitive test).
  * - Operands of different types are never equal: `=` is FALSE and `<>` TRUE
- *   ("1"=1 and TRUE=1 are FALSE). Their order is implementation-defined, so
- *   `<`, `<=`, `>`, `>=` across types are unsupported.
+ *   ("1"=1 and TRUE=1 are FALSE). Their order is implementation-defined; it
+ *   is taken from the ascending order ECMA-376 gives for lookup tables
+ *   (§18.17.7.204): numbers, text, FALSE, TRUE.
  * Error operands have already propagated (see `operand`). */
 export function applyCmp(op: string, a: PlainScalar, b: PlainScalar, ctx: EvalCtx): boolean {
   if (a === null && b === null) return op === '=' || op === '<=' || op === '>=';
-  // A blank equals empty text, but how it orders against text is not
-  // established (the previous evaluator read it as 0 against digit text).
-  if ((a === null && typeof b === 'string') || (b === null && typeof a === 'string')) {
-    if (op !== '=' && op !== '<>') throw new FormulaFailure('unsupported');
-  }
   if (a === null) a = typeof b === 'number' ? 0 : typeof b === 'string' ? '' : false;
   if (b === null) b = typeof a === 'number' ? 0 : typeof a === 'string' ? '' : false;
   let order: number;
   if (typeof a !== typeof b) {
     if (op === '=') return false;
     if (op === '<>') return true;
-    throw new FormulaFailure('unsupported');
-  }
-  if (typeof a === 'string') {
+    order = typeRank(a) - typeRank(b);
+  } else if (typeof a === 'string') {
     const t = b as string;
     spend(ctx, a.length + t.length);
     if (op === '=' || op === '<>') return textEquals(a, t) === (op === '=');
-    order = textOrder(a, t);
+    // Empty text precedes any other.
+    order = a && t ? textOrder(a, t) : a.length - t.length;
   } else {
     const x = Number(a);
     const y = Number(b);
@@ -310,7 +405,7 @@ export function foldText(s: string): string {
   return lower;
 }
 
-function textEquals(a: string, b: string): boolean {
+export function textEquals(a: string, b: string): boolean {
   return a === b || foldText(a) === foldText(b);
 }
 
@@ -429,4 +524,35 @@ export function textOperandMatch(pattern: WildcardPattern | string, text: string
   if (typeof pattern === 'string') return folded === pattern;
   checkSingleWildcard(pattern, folded);
   return wildcardMatch(pattern, folded, 0, false, ctx);
+}
+
+// ── Text that may be a number ──────────────────────────────────────────────
+
+// Library policy: text that Excel might read as a number in some locale
+// (separators, currency, percent, dates, times, exponents) is not compared
+// as either a number or a text without Excel evidence.
+const NUMBER_LIKE_CHARS = /^[\s\d.,:/+\-%$¥€£()eE]*$/u;
+const DIGIT = /\d/u;
+
+export function isNumberLikeText(s: string): boolean {
+  return NUMBER_LIKE_CHARS.test(s) && DIGIT.test(s);
+}
+
+// Library resource bound, not an Excel rule: a cell text is classified from
+// at most this many characters at each end, and charged that bounded scan
+// on every evaluation (no cache, so the charge never depends on earlier
+// passes). A longer text whose ends could both belong to a number is
+// unsupported: whether Excel reads such text as a number is not documented.
+const NUMBER_LIKE_SCAN = 32;
+
+/** Whether a cell text may be read as a number (see isNumberLikeText). */
+export function cellTextIsNumberLike(s: string, ctx: EvalCtx): boolean {
+  if (s.length <= 2 * NUMBER_LIKE_SCAN) {
+    spend(ctx, s.length);
+    return isNumberLikeText(s);
+  }
+  spend(ctx, 2 * NUMBER_LIKE_SCAN);
+  if (!NUMBER_LIKE_CHARS.test(s.slice(0, NUMBER_LIKE_SCAN))) return false;
+  if (!NUMBER_LIKE_CHARS.test(s.slice(-NUMBER_LIKE_SCAN))) return false;
+  throw new FormulaFailure('unsupported');
 }

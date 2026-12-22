@@ -1,12 +1,14 @@
 import { excelSerialToUtcDate, isExcelDisplayDateSerial, utcDateToExcelSerial } from '@silurus/ooxml-core';
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
 import type { Cell, DefinedName } from './types.js';
+import { indexPart, LOOKUP_FUNCTIONS, valueIndex } from './formula-lookup.js';
 import {
-  type EvalCtx, type EvalScalar, type EvalValue, FormulaErrorValue, type FormulaEvaluation, FormulaFailure,
-  applyCmp, asciiFold, checkSingleWildcard, compilePattern, createFormulaWorkBudget, extendedNumber, flatten,
-  flattenPropagatingErrors, foldText, formulaError, isLogicalSpelling, operand, orderKey, parseNumericText,
-  singleCellValue, spend, textLogical, textOperandMatch, textOrder, toBool, toNum, toScalar, toStr,
-  wildcardMatch, wildcardStepLimit,
+  applyCmp, asciiFold, broadcast, cellTextIsNumberLike, checkSingleWildcard, compilePattern,
+  createFormulaWorkBudget, errorValue, evalArray, type EvalArray, type EvalCtx, type EvalScalar, type EvalValue,
+  extendedNumber, flatten, flattenPropagatingErrors, foldText, formulaError, FormulaErrorValue,
+  type FormulaEvaluation, FormulaFailure, type FormulaFunction, type FormulaWorkBudget, isLogicalSpelling,
+  isMulti, isNumberLikeText, MAX_RANGE_CELLS, operand, orderKey, parseNumericText, singleCellValue, spend,
+  textEquals, textOperandMatch, toBool, toNum, toScalar, toStr, wildcardMatch, wildcardStepLimit,
 } from './formula-values.js';
 export {
   createFormulaWorkBudget, FORMULA_PASS_WORK_UNITS, type FormulaEvaluation, type FormulaWorkBudget,
@@ -17,13 +19,14 @@ const MAX_WORKSHEET_ROW = 1_048_576;
 const MAX_WORKSHEET_COL = 16_384;
 
 // ────────────────────────────────────────────────────────────────
-// Formula evaluator (conditional-formatting `expression` rules)
+// Formula evaluator (conditional-formatting rules)
 //
-// Handles the narrow subset of Excel formulas used by CF expression rules:
-// numeric/boolean literals, cell references (A1-style, with $ absolute
-// markers), defined-name resolution, comparison/arithmetic operators, error
-// values, and the functions listed in `FUNCTION_ARITY`. An expression is
-// parsed completely before it is evaluated against cached cell values.
+// Handles the formulas of conditional-formatting rules: literals, A1-style
+// references to the rule's own sheet (with $ absolute markers, whole columns
+// and rows), defined names, operators, error values, and the functions listed
+// in `FUNCTIONS`. An area where a scalar is expected makes an operator or a
+// function element-wise. An expression is parsed completely before it is
+// evaluated against cached cell values.
 // Formula strings embed relative references that shift based on
 // the evaluation cell's offset from an anchor cell:
 //   - CF formulas use the top-left of the rule's `sqref` as anchor
@@ -65,7 +68,7 @@ export function formulaEvaluationToBool(result: FormulaEvaluation): boolean {
 
 export function evaluateFormula(formula: string, ctx: EvalCtx): FormulaEvaluation {
   try {
-    const value = evalFormula(formula, withBudget(ctx));
+    const value = evalFormula(formula, sheetContext(ctx));
     if (value instanceof FormulaErrorValue) return { kind: 'error' };
     return { kind: 'value', value };
   } catch (error) {
@@ -75,15 +78,41 @@ export function evaluateFormula(formula: string, ctx: EvalCtx): FormulaEvaluatio
   }
 }
 
-function withBudget(ctx: EvalCtx): EvalCtx {
-  return ctx.budget ? ctx : { ...ctx, budget: createFormulaWorkBudget() };
+/** What the evaluator keeps for one sheet, so that a formula is parsed once
+ * and an absolute range is read once, not once per formatted cell. Cached
+ * values never change after a worksheet is loaded. A pass is charged the same
+ * whether or not an entry exists already; filling the store is bounded for
+ * the whole sheet instead, by the cells it keeps and by its own budget. */
+interface SheetStore {
+  names: ReadonlyMap<string, DefinedName>;
+  date1904?: boolean;
+  formulas: Map<string, FormulaNode | FormulaFailure>;
+  ranges: Map<string, EvalArray>;
+  heldCells: number;
+  lastRow?: number;
+  budget: FormulaWorkBudget;
+}
+const sheetStores = new WeakMap<ReadonlyMap<string, Cell>, SheetStore>();
+
+type SheetCtx = EvalCtx & { budget: FormulaWorkBudget; store: SheetStore };
+
+function sheetContext(ctx: EvalCtx): SheetCtx {
+  let store = sheetStores.get(ctx.cellIndex);
+  if (store?.names !== ctx.definedNames || store.date1904 !== ctx.date1904) {
+    store = {
+      names: ctx.definedNames, date1904: ctx.date1904, formulas: new Map(), ranges: new Map(), heldCells: 0,
+      budget: createFormulaWorkBudget(),
+    };
+    sheetStores.set(ctx.cellIndex, store);
+  }
+  return { ...ctx, budget: ctx.budget ?? createFormulaWorkBudget(), store: store! };
 }
 
 // Inspect an Excel error code directly without changing the CF matcher's result
 // contract or doing any additional work on its evaluation path.
 evaluateFormula.withErrorCode = (formula: string, ctx: EvalCtx) => {
   try {
-    const value = evalFormula(formula, withBudget(ctx));
+    const value = evalFormula(formula, sheetContext(ctx));
     return value instanceof FormulaErrorValue
       ? { kind: 'error', code: value.code } as const
       : { kind: 'value', value } as const;
@@ -102,7 +131,7 @@ interface Tok {
 
 const OP_CHARS = new Set(['<', '>', '=', '+', '-', '*', '/', '&', '^', '%']);
 
-function tokenize(formula: string): Tok[] {
+function tokenize(formula: string, sheetName?: string): Tok[] {
   const toks: Tok[] = [];
   let i = 0;
   const s = formula;
@@ -155,6 +184,18 @@ function tokenize(formula: string): Tok[] {
       }
       continue;
     }
+    // A reference qualified with this sheet's own name is a plain reference.
+    // [MS-OI29500] 3.2.3.1.2 excludes sheet-qualified references from a
+    // cfRule, but a defined name's formula always carries them. The cached
+    // values of another sheet are not available here (each sheet is parsed on
+    // its own), so its cells are unsupported, never read from this sheet.
+    if (c === "'") {
+      const m = /^'((?:[^']|'')*)'!/u.exec(s.slice(i));
+      if (!m) throw new FormulaFailure('unsupported');
+      checkSheet(m[1]!.replace(/''/gu, "'"), sheetName);
+      i += m[0].length;
+      continue;
+    }
     // Reference or identifier: may start with $, letters, or letters+digits.
     // Defined names allow letters, digits, '_', '.'; cell refs are
     // `$?[A-Z]+\$?[0-9]+` (case-insensitive) inside the worksheet grid. A
@@ -166,6 +207,7 @@ function tokenize(formula: string): Tok[] {
       while (j < s.length && (s[j] === '$' || isIdentPart(s[j]))) j++;
       const text = s.slice(i, j);
       i = j;
+      if (s[i] === '!') { checkSheet(text, sheetName); i++; continue; }
       const ref = s[i] === '(' ? null : tryParseCellRef(text);
       if (ref) {
         toks.push({ kind: 'ref', text, ref });
@@ -176,15 +218,23 @@ function tokenize(formula: string): Tok[] {
       }
       continue;
     }
-    // Sheet-qualified references, arrays and future syntax are outside this
+    // External references, arrays and future syntax are outside this
     // evaluator. Skipping a token would evaluate a different expression.
     throw new FormulaFailure('unsupported');
   }
   return toks;
 }
 
+function checkSheet(qualifier: string, sheetName: string | undefined): void {
+  if (sheetName !== undefined && qualifier !== sheetName && !textEquals(qualifier, sheetName)) {
+    throw new FormulaFailure('unsupported');
+  }
+}
+
+// Names and sheet names may use any letter; every non-ASCII character is
+// taken as one, and a spelling that names nothing is unsupported.
 function isIdentStart(c: string): boolean {
-  return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c === '_';
+  return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c === '_' || c > '\x7f';
 }
 
 function isIdentPart(c: string): boolean {
@@ -223,6 +273,22 @@ function tryParseCellRef(s: string): { colAbs: boolean; col: number; rowAbs: boo
 
 type CellRef = { colAbs: boolean; col: number; rowAbs: boolean; row: number };
 
+/** The two corners of a whole-column (`$A:$C`) or whole-row (`1:3`) range. */
+function wholeRange(from: string, to: string | undefined): FormulaNode {
+  const spelling = /^(\$?)(?:([A-Za-z]{1,3})|(\d{1,7}))$/u;
+  const a = spelling.exec(from);
+  const b = spelling.exec(to ?? '');
+  if (!a || !b || !a[2] !== !b[2]) throw new FormulaFailure('unsupported');
+  const corner = (m: RegExpExecArray, last: boolean): CellRef => {
+    const ref = m[2]
+      ? tryParseCellRef(`${m[0]}$${last ? MAX_WORKSHEET_ROW : 1}`)
+      : tryParseCellRef(`$${last ? 'XFD' : 'A'}${m[0]}`);
+    if (!ref) throw new FormulaFailure('unsupported');
+    return ref;
+  };
+  return { t: 'range', a: corner(a, false), b: corner(b, true) };
+}
+
 // The whole expression is parsed into a tree before anything is evaluated, so
 // IF evaluates only the selected branch and IFERROR/IS* observe an error
 // value produced anywhere inside their argument (see `callFunc`).
@@ -230,13 +296,15 @@ type FormulaNode =
   | { t: 'lit'; v: EvalScalar }
   | { t: 'ref'; ref: CellRef }
   | { t: 'range'; a: CellRef; b: CellRef }
-  | { t: 'neg' | 'pos'; e: FormulaNode }
+  | { t: 'neg' | 'pos' | 'pct'; e: FormulaNode }
   /** A comparison (not chained: a second comparison operator is unsupported). */
   | { t: 'bin'; op: string; l: FormulaNode; r: FormulaNode }
-  /** A left-associative `&`, `+`/`-` or `*`/`/` run, kept flat so evaluation
-   *  loops over it instead of recursing once per operator. */
+  /** A left-associative `&`, `+`/`-`, `*`/`/` or `^` run, kept flat so
+   *  evaluation loops over it instead of recursing once per operator. */
   | { t: 'chain'; first: FormulaNode; rest: { op: string; r: FormulaNode }[] }
-  | { t: 'call'; name: string; args: FormulaNode[] }
+  /** `fixed`: the result does not depend on the formatted cell, so it is
+   *  computed once per sheet and kept in `result`. */
+  | { t: 'call'; name: string; args: FormulaNode[]; fixed: boolean; result?: EvalValue | FormulaFailure }
   /** A workbook defined name; its body anchors relative references at A1. */
   | { t: 'name'; body: FormulaNode };
 
@@ -245,6 +313,7 @@ interface Parser {
   pos: number;
   budget: ParseBudget;
   names: ReadonlyMap<string, DefinedName>;
+  sheetName?: string;
   nameDepth: number;
 }
 
@@ -276,11 +345,23 @@ function lookupDefinedName(names: ReadonlyMap<string, DefinedName>, spelling: st
   return key === undefined ? undefined : names.get(key);
 }
 
-function evalFormula(formula: string, ctx: EvalCtx): EvalValue {
-  // Parsing costs the source length; an exhausted pass parses nothing.
+function evalFormula(formula: string, ctx: SheetCtx): EvalValue {
+  // The source length is charged on every evaluation, parsed or not; an
+  // exhausted pass parses nothing.
   spend(ctx, formula.length + 1);
-  return evaluate(parseFormula(formula, ctx.definedNames, ctx.depth,
-    { depth: 0, remainingNameSourceUnits: MAX_EXPANDED_NAME_SOURCE_UNITS }), ctx);
+  let node = ctx.store.formulas.get(formula);
+  if (!node) {
+    try {
+      node = parseFormula(formula, ctx.definedNames, ctx.depth,
+        { depth: 0, remainingNameSourceUnits: MAX_EXPANDED_NAME_SOURCE_UNITS }, ctx.sheetName);
+    } catch (error) {
+      if (!(error instanceof FormulaFailure)) throw error;
+      node = error;
+    }
+    ctx.store.formulas.set(formula, node);
+  }
+  if (node instanceof FormulaFailure) throw node;
+  return evaluate(node, ctx);
 }
 
 function parseFormula(
@@ -288,15 +369,33 @@ function parseFormula(
   names: ReadonlyMap<string, DefinedName>,
   nameDepth: number,
   budget: ParseBudget,
+  sheetName?: string,
 ): FormulaNode {
   // The stored grammar is an expression; accept the conventional display '='
   // prefix too, without interpreting a second '=' as an empty operand.
   const source = formula.trim();
-  const toks = tokenize(source.startsWith('=') ? source.slice(1) : source);
-  const p: Parser = { toks, pos: 0, budget, names, nameDepth };
+  const toks = tokenize(source.startsWith('=') ? source.slice(1) : source, sheetName);
+  const p: Parser = { toks, pos: 0, budget, names, nameDepth, sheetName };
   const node = parseExpr(p);
   if (p.pos !== toks.length) throw new FormulaFailure('unsupported');
   return node;
+}
+
+/** Functions whose value changes without their arguments changing. */
+const VOLATILE_FUNCTIONS = new Set(['TODAY', 'NOW']);
+
+/** Whether `n` has the same value for every formatted cell. */
+function isFixed(n: FormulaNode): boolean {
+  switch (n.t) {
+    case 'lit': return true;
+    case 'ref': return n.ref.colAbs && n.ref.rowAbs;
+    case 'range': return n.a.colAbs && n.a.rowAbs && n.b.colAbs && n.b.rowAbs;
+    case 'neg': case 'pos': case 'pct': return isFixed(n.e);
+    case 'bin': return isFixed(n.l) && isFixed(n.r);
+    case 'chain': return isFixed(n.first) && n.rest.every(part => isFixed(part.r));
+    case 'call': return n.fixed;
+    case 'name': return isFixed(n.body);
+  }
 }
 
 function peek(p: Parser): Tok | undefined { return p.toks[p.pos]; }
@@ -336,7 +435,15 @@ function parseChain(p: Parser, ops: readonly string[], parseOperand: (p: Parser)
 
 function parseConcat(p: Parser): FormulaNode { return parseChain(p, ['&'], parseAdd); }
 function parseAdd(p: Parser): FormulaNode { return parseChain(p, ['+', '-'], parseMul); }
-function parseMul(p: Parser): FormulaNode { return parseChain(p, ['*', '/'], parseUnary); }
+function parseMul(p: Parser): FormulaNode { return parseChain(p, ['*', '/'], parsePow); }
+// Microsoft's operator precedence: negation binds tighter than `%`, `%` than
+// `^`, and `^` than `*` and `/`, so -2^2 is 4. Equal operators run left to right.
+function parsePow(p: Parser): FormulaNode { return parseChain(p, ['^'], parsePercent); }
+function parsePercent(p: Parser): FormulaNode {
+  let e = parseUnary(p);
+  while (peek(p)?.kind === 'op' && peek(p)!.text === '%') { consume(p); e = { t: 'pct', e }; }
+  return e;
+}
 
 // §18.17.3: a numeric result outside the representable range is #NUM!.
 // Use only for direct arithmetic and the EXP/POWER results below. A blanket
@@ -347,7 +454,7 @@ function numericResult(value: number): EvalScalar {
   return Number.isFinite(value) ? value : formulaError('#NUM!');
 }
 
-function applyBinary(op: string, a: EvalValue, b: EvalValue, ctx: EvalCtx): EvalValue {
+function applyBinary(op: string, a: EvalScalar, b: EvalScalar, ctx: EvalCtx): EvalScalar {
   // Operands are coerced left to right, so the left operand's error wins.
   switch (op) {
     case '&': {
@@ -365,8 +472,24 @@ function applyBinary(op: string, a: EvalValue, b: EvalValue, ctx: EvalCtx): Eval
       // zero (a blank divisor reads as 0), never a numeric placeholder.
       return d === 0 ? formulaError('#DIV/0!') : numericResult(n / d);
     }
+    case '^': return power(toNum(a), toNum(b));
     default:  return applyCmp(op, operand(a), operand(b), ctx);
   }
+}
+
+/** An operator on two values, element by element when either is an array. */
+function binary(op: string, l: EvalValue, r: EvalValue, ctx: EvalCtx): EvalValue {
+  return isMulti(l) || isMulti(r)
+    ? broadcast([l, r], ctx, ([a, b]) => applyBinary(op, a!, b!, ctx))
+    : applyBinary(op, toScalar(l), toScalar(r), ctx);
+}
+
+function power(base: number, exponent: number): EvalScalar {
+  // §18.17.7.255: zero to a nonpositive power is #DIV/0!; negative
+  // bases with fractional exponents and unrepresentable results are #NUM!.
+  // The section explicitly includes exponent zero in the #DIV/0! domain.
+  if (base === 0 && exponent <= 0) return formulaError('#DIV/0!');
+  return numericResult(Math.pow(base, exponent));
 }
 
 function parseUnary(p: Parser): FormulaNode {
@@ -382,9 +505,22 @@ function parseUnary(p: Parser): FormulaNode {
   }
 }
 
+/** An empty argument, as in `MATCH(A1,$B:$B,)`: a blank, which reads as 0,
+ *  FALSE or empty text ([MS-OI29500] 3.2.3.1.2 admits them in a rule). */
+const EMPTY_ARGUMENT: FormulaNode = { t: 'lit', v: null };
+
+function parseArgument(p: Parser): FormulaNode {
+  const next = peek(p)?.kind;
+  return next === 'comma' || next === 'rparen' ? EMPTY_ARGUMENT : parseExpr(p);
+}
+
 function parsePrimary(p: Parser): FormulaNode {
   const t = consume(p);
   if (!t) throw new FormulaFailure('invalid');
+  if ((t.kind === 'num' || t.kind === 'name') && peek(p)?.kind === 'colon') {
+    consume(p);
+    return wholeRange(t.text, consume(p)?.text);
+  }
   if (t.kind === 'num') return { t: 'lit', v: parseFloat(t.text) };
   if (t.kind === 'str') return { t: 'lit', v: t.text };
   if (t.kind === 'bool') return { t: 'lit', v: t.text === 'TRUE' };
@@ -411,17 +547,23 @@ function parsePrimary(p: Parser): FormulaNode {
       consume(p);
       const args: FormulaNode[] = [];
       if (peek(p)?.kind !== 'rparen') {
-        args.push(parseExpr(p));
+        args.push(parseArgument(p));
         while (peek(p)?.kind === 'comma') {
           consume(p);
-          args.push(parseExpr(p));
+          args.push(parseArgument(p));
         }
       }
       const next = consume(p);
       if (!next || next.kind !== 'rparen') throw new FormulaFailure('invalid');
       const name = functionName(t.text);
       checkArity(name, args.length);
-      return { t: 'call', name, args };
+      // An aggregate counts an empty argument in its own way.
+      if (args.includes(EMPTY_ARGUMENT) && FUNCTIONS[name]![2] === -1 && name !== 'INDEX') {
+        throw new FormulaFailure('unsupported');
+      }
+      const fixed = args.every(isFixed) && !VOLATILE_FUNCTIONS.has(name)
+        && !(args.length === 0 && (name === 'ROW' || name === 'COLUMN'));
+      return { t: 'call', name, args, fixed };
     }
     // Library admission is whole-expression, independently of IF's lazy
     // value evaluation: an unsupported name/body cannot be hidden in the
@@ -430,45 +572,56 @@ function parsePrimary(p: Parser): FormulaNode {
     if (!dn || p.nameDepth >= MAX_DEFINED_NAME_DEPTH) throw new FormulaFailure('unsupported');
     if (dn.formula.length > p.budget.remainingNameSourceUnits) throw new FormulaFailure('unsupported');
     p.budget.remainingNameSourceUnits -= dn.formula.length;
-    // Strip `SheetName!` prefix if present; keep just the ref body.
-    return { t: 'name', body: parseFormula(stripSheetPrefix(dn.formula), p.names, p.nameDepth + 1, p.budget) };
+    return { t: 'name', body: parseFormula(dn.formula, p.names, p.nameDepth + 1, p.budget, p.sheetName) };
   }
   throw new FormulaFailure('invalid');
 }
 
-function evaluate(n: FormulaNode, ctx: EvalCtx): EvalValue {
-  try {
-    return evaluateNode(n, ctx);
-  } catch (error) {
-    // Excel errors are values at every expression boundary, including a
-    // compound operator expression. ISNUMBER/COUNT must inspect them just
-    // as they inspect a cached error cell. Only operand coercion propagates
-    // them; library admission and programming failures remain exceptions.
-    if (error instanceof FormulaFailure && error.kind === 'error') {
-      return formulaError(error.code ?? '#VALUE!');
-    }
-    throw error;
-  }
+function evaluate(n: FormulaNode, ctx: SheetCtx): EvalValue {
+  // Excel errors are values at every expression boundary, including a
+  // compound operator expression. ISNUMBER/COUNT must inspect them just
+  // as they inspect a cached error cell. Only operand coercion raises them.
+  return errorValue(() => evaluateNode(n, ctx));
 }
 
-function evaluateNode(n: FormulaNode, ctx: EvalCtx): EvalValue {
+function evaluateNode(n: FormulaNode, ctx: SheetCtx): EvalValue {
   spend(ctx, 1);
   switch (n.t) {
     case 'lit': return n.v;
     case 'ref': return resolveRef(n.ref, ctx);
-    case 'range': return resolveRange(n.a, n.b, ctx);
-    case 'neg': return -toNum(evaluate(n.e, ctx));
-    case 'pos': return toNum(evaluate(n.e, ctx));
-    case 'bin': return applyBinary(n.op, evaluate(n.l, ctx), evaluate(n.r, ctx), ctx);
+    case 'range': return readRect(rangeRect(n.a, n.b, ctx), ctx);
+    case 'neg': return unary(n.e, ctx, (v) => -v);
+    case 'pos': return unary(n.e, ctx, (v) => v);
+    case 'pct': return unary(n.e, ctx, (v) => v / 100);
+    case 'bin': return binary(n.op, evaluate(n.l, ctx), evaluate(n.r, ctx), ctx);
     case 'chain': {
       let acc = evaluate(n.first, ctx);
-      for (const { op, r } of n.rest) acc = applyBinary(op, acc, evaluate(r, ctx), ctx);
+      for (const { op, r } of n.rest) acc = binary(op, acc, evaluate(r, ctx), ctx);
       return acc;
     }
-    case 'call': return callFunc(n.name, n.args, ctx);
+    case 'call': return n.fixed ? fixedResult(n, ctx) : callFunc(n.name, n.args, ctx);
     // Workbook-level defined names anchor at A1 for relative-ref shifts.
     case 'name': return evaluate(n.body, { ...ctx, anchorRow: 1, anchorCol: 1 });
   }
+}
+
+function unary(e: FormulaNode, ctx: SheetCtx, f: (v: number) => number): EvalValue {
+  return broadcast([evaluate(e, ctx)], ctx, ([v]) => f(toNum(v!)));
+}
+
+/** The value of a call whose arguments are all absolute, e.g. the
+ *  AVERAGE($B$2:$B$900) every cell of a rule compares with. */
+function fixedResult(n: FormulaNode & { t: 'call' }, ctx: SheetCtx): EvalValue {
+  if (n.result === undefined) {
+    try {
+      n.result = errorValue(() => callFunc(n.name, n.args, { ...ctx, budget: ctx.store.budget }));
+    } catch (error) {
+      if (!(error instanceof FormulaFailure)) throw error;
+      n.result = error;
+    }
+  }
+  if (n.result instanceof FormulaFailure) throw n.result;
+  return n.result;
 }
 
 // Argument counts of the supported functions, from their signatures in
@@ -477,33 +630,34 @@ function evaluateNode(n: FormulaNode, ctx: EvalCtx): EvalValue {
 // invalid rather than evaluated with a missing argument read as blank (which
 // made NOT() TRUE). The 255-argument ceiling is library admission policy,
 // not a normative maximum: §18.17.2 encourages support for at least 255.
-// IF requires its logical test and value-if-true slot (§18.17.7.147);
-// empty argument slots remain outside this evaluator's grammar. Names not
-// listed are not implemented and fail as
+// IF requires its logical test and value-if-true slot (§18.17.7.147). Names
+// not listed are not implemented and fail as
 // unsupported during whole-expression admission, including an unused IF branch.
-const FUNCTION_ARITY: Readonly<Record<string, readonly [min: number, max: number]>> = {
-  AND: [1, 255], OR: [1, 255], NOT: [1, 1], IF: [2, 3], IFERROR: [2, 2], IFS: [2, 254],
+// The third entry says which arguments take an area; see `FormulaFunction`.
+const FUNCTIONS: Readonly<Record<string, FormulaFunction>> = {
+  AND: [1, 255, -1], OR: [1, 255, -1], NOT: [1, 1], IF: [2, 3], IFERROR: [2, 2], IFS: [2, 254, -1],
   TRUE: [0, 0], FALSE: [0, 0],
   ISBLANK: [1, 1], ISNUMBER: [1, 1], ISTEXT: [1, 1], ISNONTEXT: [1, 1],
   ISERROR: [1, 1], ISERR: [1, 1], ISNA: [1, 1], ISLOGICAL: [1, 1],
   ROUNDDOWN: [2, 2], ROUNDUP: [2, 2], ROUND: [2, 2], INT: [1, 1], TRUNC: [1, 2],
   CEILING: [2, 2], FLOOR: [2, 2], MOD: [2, 2], POWER: [2, 2], SQRT: [1, 1],
   ABS: [1, 1], SIGN: [1, 1], EXP: [1, 1], LN: [1, 1], LOG10: [1, 1],
-  MIN: [1, 255], MAX: [1, 255], SUM: [1, 255], AVERAGE: [1, 255],
-  COUNT: [1, 255], COUNTA: [1, 255], COUNTBLANK: [1, 1],
-  COUNTIF: [2, 2], SUMIF: [2, 3], AVERAGEIF: [2, 3],
+  MIN: [1, 255, -1], MAX: [1, 255, -1], SUM: [1, 255, -1], AVERAGE: [1, 255, -1],
+  COUNT: [1, 255, -1], COUNTA: [1, 255, -1], COUNTBLANK: [1, 1, -1],
+  COUNTIF: [2, 2, 1], SUMIF: [2, 3, 5], AVERAGEIF: [2, 3, 5],
   LEN: [1, 1], LEFT: [1, 2], RIGHT: [1, 2], MID: [3, 3], UPPER: [1, 1], LOWER: [1, 1],
   TRIM: [1, 1], EXACT: [2, 2], FIND: [2, 3], SEARCH: [2, 3],
   CONCATENATE: [1, 255],
   // Later Excel CONCAT syntax admits at most 253 text arguments:
   // https://support.microsoft.com/en-us/excel/functions/concat-function
-  CONCAT: [1, 253], T: [1, 1], N: [1, 1], VALUE: [1, 1],
-  ROW: [0, 1], COLUMN: [0, 1],
+  CONCAT: [1, 253, -1], T: [1, 1, -1], N: [1, 1, -1], VALUE: [1, 1],
+  ROW: [0, 1, -1], COLUMN: [0, 1, -1],
   TODAY: [0, 0], NOW: [0, 0], DATE: [3, 3], YEAR: [1, 1], MONTH: [1, 1], DAY: [1, 1],
-  WEEKDAY: [1, 2], EDATE: [2, 2], EOMONTH: [2, 2],
+  WEEKDAY: [1, 2], EDATE: [2, 2, -1], EOMONTH: [2, 2, -1],
   IFNA: [2, 2], NA: [0, 0],
-  COUNTIFS: [2, 254], SUMIFS: [3, 255], AVERAGEIFS: [3, 255], MAXIFS: [3, 255], MINIFS: [3, 255],
-  ISEVEN: [1, 1], ISODD: [1, 1], ROWS: [1, 1], COLUMNS: [1, 1],
+  COUNTIFS: [2, 254, -1], SUMIFS: [3, 255, -1], AVERAGEIFS: [3, 255, -1], MAXIFS: [3, 255, -1], MINIFS: [3, 255, -1],
+  ISEVEN: [1, 1, -1], ISODD: [1, 1, -1], ROWS: [1, 1, -1], COLUMNS: [1, 1, -1],
+  CHOOSE: [2, 255], ...LOOKUP_FUNCTIONS,
 };
 
 // Functions added after ECMA-376 are stored with the `_xlfn.` prefix
@@ -519,9 +673,8 @@ function functionName(spelling: string): string {
 }
 
 function checkArity(name: string, count: number): void {
-  const arity = ownValue(FUNCTION_ARITY, name);
+  const arity = ownValue(FUNCTIONS, name);
   if (!arity) throw new FormulaFailure('unsupported');
-  // IFS takes condition/value pairs.
   // IFS and COUNTIFS take condition/value or range/criteria pairs; the other
   // *IFS functions add a leading target range.
   const pairs = name === 'IFS' || name === 'COUNTIFS';
@@ -531,20 +684,19 @@ function checkArity(name: string, count: number): void {
   }
 }
 
-function stripSheetPrefix(formula: string): string {
-  // Match `'Sheet Name'!ref` or `SheetName!ref`. Only the leading reference
-  // prefix is stripped; we don't need cross-sheet lookups because defined
-  // names here point to cells on the active sheet.
-  const m = formula.match(/^(?:'[^']*'|[A-Za-z_][A-Za-z0-9_.]*)!(.*)$/);
-  return m ? m[1] : formula;
-}
-
-/** Sheet coordinates of a reference evaluated at `ctx`'s cell. */
+/** Sheet coordinates of a reference evaluated at `ctx`'s cell. An offset that
+ * leaves the sheet continues from its opposite edge ([MS-XLSB] 2.5.98.92
+ * RgceLocRel): Excel writes the cell above a rule anchored in row 1 as row
+ * 1048576. */
 function refCoord(ref: CellRef, ctx: EvalCtx): { row: number; col: number } {
   return {
-    col: ref.colAbs ? ref.col : ref.col + (ctx.col - ctx.anchorCol),
-    row: ref.rowAbs ? ref.row : ref.row + (ctx.row - ctx.anchorRow),
+    col: ref.colAbs ? ref.col : wrap(ref.col + (ctx.col - ctx.anchorCol), MAX_WORKSHEET_COL),
+    row: ref.rowAbs ? ref.row : wrap(ref.row + (ctx.row - ctx.anchorRow), MAX_WORKSHEET_ROW),
   };
+}
+
+function wrap(n: number, size: number): number {
+  return ((n - 1) % size + size) % size + 1;
 }
 
 function resolveRef(ref: CellRef, ctx: EvalCtx): EvalScalar {
@@ -552,12 +704,15 @@ function resolveRef(ref: CellRef, ctx: EvalCtx): EvalScalar {
   return cellValueToEval(ctx.cellIndex.get(`${row}:${col}`));
 }
 
-// Library resource policy, not an Excel limit: bound the per-cell work of a
-// pathological range. A larger range is unsupported rather than truncated,
-// because a partial range silently changes COUNTIF/SUM/... results.
-const MAX_RANGE_CELLS = 4096;
+// Library resource policy: a range with absolute rows denotes the same few
+// areas for every formatted cell, so it is read once and kept, and may then
+// be larger than MAX_RANGE_CELLS. A full store is emptied, at a charge that
+// bounds how often one pass can do it.
+const MAX_HELD_RANGE_CELLS = 1 << 20;
+const MAX_KEPT_RANGE_CELLS = 1 << 17;
 
-interface CellRect { r1: number; c1: number; r2: number; c2: number }
+/** `keep`: the rows are absolute, so the area may be kept for the sheet. */
+interface CellRect { r1: number; c1: number; r2: number; c2: number; keep?: boolean }
 
 function rangeRect(a: CellRef, b: CellRef, ctx: EvalCtx): CellRect {
   const pa = refCoord(a, ctx);
@@ -565,88 +720,100 @@ function rangeRect(a: CellRef, b: CellRef, ctx: EvalCtx): CellRect {
   return {
     r1: Math.min(pa.row, pb.row), c1: Math.min(pa.col, pb.col),
     r2: Math.max(pa.row, pb.row), c2: Math.max(pa.col, pb.col),
+    keep: a.rowAbs && b.rowAbs,
   };
 }
 
-/** Cached values of `rect` in row-major order. */
-function readRect({ r1, c1, r2, c2 }: CellRect, ctx: EvalCtx): EvalScalar[] {
-  const cells = (r2 - r1 + 1) * (c2 - c1 + 1);
-  if (cells > MAX_RANGE_CELLS) throw new FormulaFailure('unsupported');
-  spend(ctx, cells);
+/** The last row of the sheet that has a cell. */
+function lastRow(ctx: SheetCtx): number {
+  let last = ctx.store.lastRow;
+  if (last === undefined) {
+    last = 0;
+    for (const cell of ctx.cellIndex.values()) last = Math.max(last, cell.row);
+    ctx.store.lastRow = last;
+  }
+  return last;
+}
+
+/** Cached values of `rect`. A large area stops one row below the last cell of
+ *  the sheet; see `EvalArray.more`. A kept area is charged where it is scanned
+ *  (`flatten`), any other one here. */
+function readRect({ r1, c1, r2, c2, keep }: CellRect, ctx: SheetCtx): EvalArray {
+  const cols = c2 - c1 + 1;
+  let end = r2;
+  if ((r2 - r1 + 1) * cols > MAX_RANGE_CELLS) end = Math.min(r2, Math.max(r1, lastRow(ctx) + 1));
+  const { store } = ctx;
+  const key = `${r1}:${c1}:${r2}:${c2}`;
+  const cells = (end - r1 + 1) * cols;
+  if (cells > (keep ? MAX_KEPT_RANGE_CELLS : MAX_RANGE_CELLS)) throw new FormulaFailure('unsupported');
+  const kept = store.ranges.get(key);
+  if (kept) return kept;
+  if (!keep) spend(ctx, cells);
   const out: EvalScalar[] = [];
-  for (let r = r1; r <= r2; r++) {
+  for (let r = r1; r <= end; r++) {
     for (let c = c1; c <= c2; c++) {
       out.push(cellValueToEval(ctx.cellIndex.get(`${r}:${c}`)));
     }
   }
-  return out;
-}
-
-function resolveRange(a: CellRef, b: CellRef, ctx: EvalCtx): EvalScalar[] {
-  return readRect(rangeRect(a, b, ctx), ctx);
+  const values = evalArray(out, cols, r2 - end);
+  if (keep) {
+    values.indexes = new Map();
+    if (store.heldCells + cells > MAX_HELD_RANGE_CELLS) {
+      spend(ctx, MAX_HELD_RANGE_CELLS);
+      store.ranges.clear();
+      store.heldCells = 0;
+    }
+    store.heldCells += cells;
+    store.ranges.set(key, values);
+  }
+  return values;
 }
 
 /** The cell rectangle a reference node denotes at `ctx`, or null for any
  *  other expression. A defined name's body anchors at A1, as in `evaluate`. */
-function referenceRect(n: FormulaNode, ctx: EvalCtx): CellRect | null {
+function referenceRect(n: FormulaNode, ctx: SheetCtx): CellRect | null {
   switch (n.t) {
-    case 'ref': { const { row, col } = refCoord(n.ref, ctx); return { r1: row, c1: col, r2: row, c2: col }; }
+    case 'ref': { const { row, col } = refCoord(n.ref, ctx); return { r1: row, c1: col, r2: row, c2: col, keep: n.ref.rowAbs }; }
     case 'range': return rangeRect(n.a, n.b, ctx);
     case 'name': return referenceRect(n.body, { ...ctx, anchorRow: 1, anchorCol: 1 });
+    case 'call': {
+      // INDEX of a reference is itself a reference (§18.17.7.166).
+      const area = n.name === 'INDEX' ? referenceRect(n.args[0]!, ctx) : null;
+      if (!area) return null;
+      const part = indexPart(area.r2 - area.r1 + 1, area.c2 - area.c1 + 1,
+        n.args.map((node, i) => (i ? evaluate(node, ctx) : null)));
+      const r1 = area.r1 + part.r;
+      const c1 = area.c1 + part.c;
+      return {
+        r1, c1, r2: r1 + part.rows - 1, c2: c1 + part.cols - 1,
+        keep: area.keep && r1 === area.r1 && part.rows > 1,
+      };
+    }
     default: return null;
   }
 }
 
-function containsRange(n: FormulaNode): boolean {
-  switch (n.t) {
-    case 'range': return true;
-    case 'name': return containsRange(n.body);
-    case 'neg': case 'pos': return containsRange(n.e);
-    case 'bin': return containsRange(n.l) || containsRange(n.r);
-    case 'chain': return containsRange(n.first) || n.rest.some(part => containsRange(part.r));
-    case 'call': return n.args.some(containsRange);
-    default: return false;
-  }
-}
-
-// Preserve the selected rectangle for ROWS/COLUMNS only. A null shape is
-// a scalar. Cell contents matter only in a condition or scalar expression.
-function referenceShape(n: FormulaNode, ctx: EvalCtx): CellRect | FormulaErrorValue | null {
-  if (n.t === 'name') return referenceShape(n.body, { ...ctx, anchorRow: 1, anchorCol: 1 });
+/** ROWS or COLUMNS. A selected reference is measured without reading it:
+ * cell contents matter only in a condition or in a computed argument. */
+function extent(n: FormulaNode, ctx: SheetCtx, vertical: boolean): EvalScalar {
+  if (n.t === 'name') return extent(n.body, { ...ctx, anchorRow: 1, anchorCol: 1 }, vertical);
   const rect = referenceRect(n, ctx);
-  if (rect) {
-    return rect.r1 < 1 || rect.c1 < 1 || rect.r2 > MAX_WORKSHEET_ROW || rect.c2 > MAX_WORKSHEET_COL
-      ? formulaError('#REF!') : rect;
-  }
-  if (n.t === 'call') {
-    const args = n.args;
-    if (n.name === 'IF' || n.name === 'IFS') {
-      const isIf = n.name === 'IF';
-      for (let i = 0; i < (isIf ? 1 : args.length); i += 2) {
-        // An array condition selects element-wise (an array result whose
-        // shape this flat value model does not keep).
-        // A computed condition over a range (A1:A2>0) is an array too, even
-        // though the comparison collapses it to one value here.
-        if (containsRange(args[i])) throw new FormulaFailure('unsupported');
-        const test = singleCellValue(evaluate(args[i], ctx));
-        if (test instanceof FormulaErrorValue) return test;
-        const condition = isIf ? toBool(test) : ifsCondition(test);
-        if (condition instanceof FormulaErrorValue) return condition;
-        if (condition) return referenceShape(args[i + 1], ctx);
-      }
-      if (!isIf) return formulaError('#N/A');
-      return args[2] ? referenceShape(args[2], ctx) : null;
+  if (rect) return vertical ? rect.r2 - rect.r1 + 1 : rect.c2 - rect.c1 + 1;
+  if (n.t === 'call' && (n.name === 'IF' || n.name === 'IFS')) {
+    const isIf = n.name === 'IF';
+    for (let i = 0; i < (isIf ? 1 : n.args.length); i += 2) {
+      const test = evaluate(n.args[i]!, ctx);
+      if (isIf && isMulti(test)) break;
+      const condition = isIf ? toBool(test) : ifsCondition(test);
+      if (condition instanceof FormulaErrorValue) return condition;
+      if (condition) return extent(n.args[i + 1]!, ctx, vertical);
+      if (isIf) return n.args[2] ? extent(n.args[2], ctx, vertical) : 1;
     }
   }
-  // IFERROR/IFNA and other functions return values, not references: a
-  // scalar result counts as 1x1 and an error result propagates. A multi-cell
-  // range anywhere below can make the result an array, whose shape this
-  // evaluator collapses (e.g. IFERROR keeps the first cell), so it is
-  // unsupported rather than counted as 1.
-  if (containsRange(n)) throw new FormulaFailure('unsupported');
   const value = evaluate(n, ctx);
-  if (Array.isArray(value)) throw new FormulaFailure('unsupported');
-  return value instanceof FormulaErrorValue ? value : null;
+  if (value instanceof FormulaErrorValue) return value;
+  if (!Array.isArray(value)) return 1;
+  return vertical ? value.length / value.cols + value.more : value.cols;
 }
 
 /** SUMIF sum_range / AVERAGEIF average_range. Microsoft's SUMIF and
@@ -661,16 +828,16 @@ function referenceShape(n: FormulaNode, ctx: EvalCtx): CellRect | FormulaErrorVa
  * branch behavior without re-evaluating a condition to infer a rectangle.
  * Library policy, without Excel evidence: a resized rectangle outside the
  * worksheet grid is unsupported. */
-function resizedTargetValues(rangeNode: FormulaNode, targetNode: FormulaNode, ctx: EvalCtx): EvalScalar[] | null {
+function resizedTargetValues(rangeNode: FormulaNode, targetNode: FormulaNode, ctx: SheetCtx): EvalArray | null {
   const range = referenceRect(rangeNode, ctx);
   const target = referenceRect(targetNode, ctx);
   if (!range || !target) return null;
   const r2 = target.r1 + (range.r2 - range.r1);
   const c2 = target.c1 + (range.c2 - range.c1);
-  if (target.r1 < 1 || target.c1 < 1 || r2 > MAX_WORKSHEET_ROW || c2 > MAX_WORKSHEET_COL) {
+  if (r2 > MAX_WORKSHEET_ROW || c2 > MAX_WORKSHEET_COL) {
     throw new FormulaFailure('unsupported');
   }
-  return readRect({ r1: target.r1, c1: target.c1, r2, c2 }, ctx);
+  return readRect({ r1: target.r1, c1: target.c1, r2, c2, keep: range.keep && target.keep }, ctx);
 }
 
 function cellValueToEval(cell: Cell | undefined): EvalScalar {
@@ -693,56 +860,61 @@ function cellValueToEval(cell: Cell | undefined): EvalScalar {
   }
 }
 
-function callFunc(name: string, argNodes: FormulaNode[], ctx: EvalCtx): EvalValue {
-  const arg = (i: number) => evaluate(argNodes[i], ctx);
+function callFunc(name: string, argNodes: FormulaNode[], ctx: SheetCtx): EvalValue {
+  const arg = (i: number) => evaluate(argNodes[i]!, ctx);
   // Functions that must not evaluate every argument first.
   switch (name) {
     // IF returns the selected branch only (§18.17.7.147): an error in a branch
     // not taken, e.g. the division in IF(B1=0,FALSE,A1/B1>1), does not
     // become the result. An error in a condition does.
-    case 'IF':
-      if (toBool(arg(0))) return arg(1);
-      return argNodes.length > 2 ? arg(2) : false;
-    // IFERROR and ISERROR/ISERR/ISNA test for an error value; a blank is not
-    // one. ISERR excludes #N/A and ISNA accepts only #N/A.
-    case 'IFERROR': {
-      const v = toScalar(arg(0));
-      // §18.17.7.148: an empty-cell argument is treated as empty text,
-      // rather than remaining an empty-cell value for ISBLANK to observe.
-      return (v instanceof FormulaErrorValue ? arg(1) : v) ?? '';
+    case 'IF': {
+      const test = arg(0);
+      if (!isMulti(test)) return toBool(test) ? arg(1) : argNodes.length > 2 ? arg(2) : false;
+      // An element that selects an empty cell is 0, as in MIN(IF(…)).
+      return broadcast([test, arg(1), argNodes.length > 2 ? arg(2) : false], ctx,
+        ([t, a, b]) => (toBool(t!) ? a : b) ?? 0);
     }
+    case 'CHOOSE': {
+      const index = arg(0);
+      const pick = (v: EvalValue): number => {
+        const k = Math.trunc(toNum(v));
+        if (k < 1 || k >= argNodes.length) throw new FormulaFailure('error', '#VALUE!');
+        return k;
+      };
+      if (!isMulti(index)) return arg(pick(index));
+      return broadcast([index, ...argNodes.slice(1).map((n) => evaluate(n, ctx))], ctx, (v) => v[pick(v[0]!)] ?? 0);
+    }
+    // §18.17.7.148: IFERROR reads an empty-cell argument as empty text,
+    // rather than leaving an empty-cell value for ISBLANK to observe.
+    case 'IFERROR':
     case 'IFNA': {
-      const v = singleCellValue(arg(0));
-      return (v instanceof FormulaErrorValue && v.code === '#N/A' ? singleCellValue(arg(1)) : v) ?? '';
+      const replaced = (v: EvalScalar) => v instanceof FormulaErrorValue && (name === 'IFERROR' || v.code === '#N/A');
+      const v = arg(0);
+      if (isMulti(v)) return broadcast([v, arg(1)], ctx, ([x, y]) => (replaced(x!) ? y : x) ?? '');
+      const s = toScalar(v);
+      return (replaced(s) ? arg(1) : s) ?? '';
     }
     case 'ROWS':
-    case 'COLUMNS': {
-      const shape = referenceShape(argNodes[0], ctx);
-      if (shape instanceof FormulaErrorValue) return shape;
-      if (!shape) return 1;
-      return name === 'ROWS' ? shape.r2 - shape.r1 + 1 : shape.c2 - shape.c1 + 1;
-    }
-    case 'ISERROR':    return toScalar(arg(0)) instanceof FormulaErrorValue;
-    case 'ISERR':      { const v = toScalar(arg(0)); return v instanceof FormulaErrorValue && v.code !== '#N/A'; }
-    case 'ISNA':       { const v = toScalar(arg(0)); return v instanceof FormulaErrorValue && v.code === '#N/A'; }
+    case 'COLUMNS':    return extent(argNodes[0]!, ctx, name === 'ROWS');
     // ROW()/COLUMN() are the evaluated cell; with a reference argument they
-    // are that reference's row/column. Other argument forms are not modeled.
+    // are that reference's row or column numbers.
     case 'ROW':
     case 'COLUMN': {
       const node = argNodes[0];
-      const at = node === undefined ? ctx : node.t === 'ref' ? refCoord(node.ref, ctx) : null;
-      if (!at) throw new FormulaFailure('unsupported');
-      return name === 'ROW' ? at.row : at.col;
+      const rect = node ? referenceRect(node, ctx) : { r1: ctx.row, c1: ctx.col, r2: ctx.row, c2: ctx.col };
+      if (!rect) throw new FormulaFailure('unsupported');
+      const [from, to] = name === 'ROW' ? [rect.r1, rect.r2] : [rect.c1, rect.c2];
+      const n = to - from + 1;
+      if (n === 1) return from;
+      if (n > MAX_RANGE_CELLS) throw new FormulaFailure('unsupported');
+      spend(ctx, n);
+      return evalArray(Array.from({ length: n }, (_, i) => from + i), name === 'ROW' ? 1 : n);
     }
-    // Direct target references are resized; computed targets retain evaluation.
-    case 'SUMIF':
-    case 'AVERAGEIF': {
-      const source = flatten(arg(0));
-      const criteria = arg(1);
-      const target = argNodes.length > 2
-        ? resizedTargetValues(argNodes[0], argNodes[2], ctx) ?? flatten(arg(2))
-        : null;
-      return name === 'SUMIF' ? sumIf(source, criteria, target, ctx) : averageIf(source, criteria, target, ctx);
+    case 'INDEX': {
+      const rect = referenceRect({ t: 'call', name, args: argNodes, fixed: false }, ctx);
+      if (!rect) break;
+      const values = readRect(rect, ctx);
+      return values.length === 1 ? values[0]! : values;
     }
     case 'COUNTIFS':
     case 'SUMIFS':
@@ -757,13 +929,33 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: EvalCtx): EvalValu
       return name === 'AND' ? values.every(Boolean) : values.some(Boolean);
     }
   }
-  const args = argNodes.map(n => evaluate(n, ctx));
+  // Direct target references of SUMIF and AVERAGEIF are resized.
+  const args = argNodes.map((n, i) => (i === 2 && (name === 'SUMIF' || name === 'AVERAGEIF')
+    && resizedTargetValues(argNodes[0]!, n, ctx)) || evaluate(n, ctx));
+  const [, , areas = 0, run] = ownValue(FUNCTIONS, name)!;
+  const isArea = (i: number) => ((areas >> i) & 1) === 1;
+  const call = (values: EvalValue[]) => (run
+    ? run(values, ctx, (i) => Array.isArray(values[i]) || referenceRect(argNodes[i]!, ctx) !== null)
+    : callBuiltin(name, values, ctx));
+  if (!args.some((a, i) => isMulti(a) && !isArea(i))) return call(args);
+  return broadcast(args.map((a, i) => (isArea(i) ? null : a)), ctx,
+    (values) => toScalar(call(values.map((v, i) => (isArea(i) ? args[i]! : v)))));
+}
+
+/** Functions of already evaluated arguments. An area reaches only the
+ *  arguments that `FUNCTIONS` marks. */
+function callBuiltin(name: string, args: EvalValue[], ctx: SheetCtx): EvalValue {
   switch (name) {
     // ── Logic ───────────────────────────────────────────────────────────────
     case 'NOT':        return !toBool(args[0]);
     case 'TRUE':       return true;
     case 'FALSE':      return false;
     // ── Type checks ─────────────────────────────────────────────────────────
+    // A blank is not an error value. ISERR excludes #N/A and ISNA accepts
+    // only #N/A.
+    case 'ISERROR':    return toScalar(args[0]) instanceof FormulaErrorValue;
+    case 'ISERR':      { const v = toScalar(args[0]); return v instanceof FormulaErrorValue && v.code !== '#N/A'; }
+    case 'ISNA':       { const v = toScalar(args[0]); return v instanceof FormulaErrorValue && v.code === '#N/A'; }
     // ISBLANK tests for an empty cell: an empty-text value is not one.
     case 'ISBLANK':    return toScalar(args[0]) === null;
     case 'ISNUMBER':   return typeof toScalar(args[0]) === 'number';
@@ -799,14 +991,7 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: EvalCtx): EvalValu
     // Domain failures are §18.17 error values (#DIV/0!, #NUM!), not blanks
     // that a comparison would read as 0.
     case 'MOD':        { const a = toNum(args[0]); const b = toNum(args[1]); return b === 0 ? formulaError('#DIV/0!') : a - Math.floor(a / b) * b; }
-    case 'POWER': {
-      const base = toNum(args[0]); const exponent = toNum(args[1]);
-      // §18.17.7.255: zero to a nonpositive power is #DIV/0!; negative
-      // bases with fractional exponents and unrepresentable results are #NUM!.
-      // The section explicitly includes exponent zero in the #DIV/0! domain.
-      if (base === 0 && exponent <= 0) return formulaError('#DIV/0!');
-      return numericResult(Math.pow(base, exponent));
-    }
+    case 'POWER':      return power(toNum(args[0]), toNum(args[1]));
     case 'SQRT':       { const n = toNum(args[0]); return n < 0 ? formulaError('#NUM!') : Math.sqrt(n); }
     case 'ABS':        return Math.abs(toNum(args[0]));
     case 'SIGN':       { const n = toNum(args[0]); return n > 0 ? 1 : n < 0 ? -1 : 0; }
@@ -814,16 +999,24 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: EvalCtx): EvalValu
     case 'LN':         { const n = toNum(args[0]); return n <= 0 ? formulaError('#NUM!') : Math.log(n); }
     case 'LOG10':      { const n = toNum(args[0]); return n <= 0 ? formulaError('#NUM!') : Math.log10(n); }
     // ── Aggregates ──────────────────────────────────────────────────────────
-    case 'MIN':        { const ns = flattenPropagatingErrors(args).filter(v => typeof v === 'number') as number[]; return ns.length ? Math.min(...ns) : 0; }
-    case 'MAX':        { const ns = flattenPropagatingErrors(args).filter(v => typeof v === 'number') as number[]; return ns.length ? Math.max(...ns) : 0; }
-    case 'SUM':        return flattenPropagatingErrors(args).reduce<number>((s, v) => s + (typeof v === 'number' ? v : 0), 0);
-    case 'AVERAGE':    { const ns = flattenPropagatingErrors(args).filter(v => typeof v === 'number') as number[]; return ns.length ? ns.reduce((s, v) => s + v, 0) / ns.length : formulaError('#DIV/0!'); }
-    case 'COUNT':      return args.flatMap(flatten).filter(v => typeof v === 'number').length;
+    // No number at all is 0 (`Infinity % Infinity` is NaN).
+    case 'MIN':        return numbersOf(args, ctx).reduce((a, b) => Math.min(a, b), Infinity) % Infinity || 0;
+    case 'MAX':        return numbersOf(args, ctx).reduce((a, b) => Math.max(a, b), -Infinity) % Infinity || 0;
+    case 'SUM':        return numbersOf(args, ctx).reduce((a, b) => a + b, 0);
+    case 'AVERAGE':    { const ns = numbersOf(args, ctx, false); return ns.length ? ns.reduce((a, b) => a + b, 0) / ns.length : formulaError('#DIV/0!'); }
+    case 'COUNT':      return args.flatMap(a => flatten(a, ctx)).filter(v => typeof v === 'number').length;
     // Microsoft COUNTA documentation counts empty text, including cached "";
     // an absent/empty cell is null, which remains excluded.
-    case 'COUNTA':     return args.flatMap(flatten).filter(v => v != null).length;
-    case 'COUNTBLANK': return args.flatMap(flatten).filter(v => v == null || v === '').length;
-    case 'COUNTIF':    return countIf(flatten(args[0]), args[1], ctx);
+    case 'COUNTA':     return args.flatMap(a => flatten(a, ctx)).filter(v => v != null).length;
+    case 'COUNTBLANK': return countWhere(args[0]!, v => v == null || v === '', ctx);
+    case 'COUNTIF':    return countIf(args[0]!, args[1]!, ctx);
+    case 'SUMIF':
+    case 'AVERAGEIF': {
+      const [source, , target] = args;
+      if (Array.isArray(source) && Array.isArray(target) && source.more !== target.more) throw new FormulaFailure('unsupported');
+      return (name === 'SUMIF' ? sumIf : averageIf)(flatten(source!, ctx, true), args[1]!,
+        target === undefined ? null : flatten(target, ctx, true), ctx);
+    }
     // ── Text ────────────────────────────────────────────────────────────────
     case 'LEN':        return toStr(args[0]).length;
     // ECMA-376 §18.17.7.191/275: negative LEFT/RIGHT counts are #VALUE!,
@@ -858,7 +1051,7 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: EvalCtx): EvalValu
     }
     case 'CONCATENATE':
     case 'CONCAT': {
-      const parts = args.flatMap(flatten).map(v => toStr(v));
+      const parts = args.flatMap(a => flatten(a, ctx)).map(v => toStr(v));
       let length = 0;
       for (const part of parts) length += part.length;
       spend(ctx, length);
@@ -883,14 +1076,16 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: EvalCtx): EvalValu
     case 'YEAR':       return serialToDate(toNum(args[0]), ctx.date1904).y;
     case 'MONTH':      return serialToDate(toNum(args[0]), ctx.date1904).m;
     case 'DAY':        return serialToDate(toNum(args[0]), ctx.date1904).d;
-    case 'WEEKDAY':    {
-      // return type 1 (Sun=1..Sat=7) default; type 2 = Mon=1..Sun=7; type 3 = Mon=0..Sun=6.
-      const d = serialToJsDate(toNum(args[0]), ctx.date1904);
-      const jsDow = d.getUTCDay(); // Sun=0..Sat=6
-      const rt = toNum(args[1] ?? 1);
-      if (rt === 2) return jsDow === 0 ? 7 : jsDow;
-      if (rt === 3) return jsDow === 0 ? 6 : jsDow - 1;
-      return jsDow + 1;
+    case 'WEEKDAY': {
+      // §18.17.7.344. The count runs over serial numbers, so it is also what
+      // Excel shows for its 1900 days before March (Microsoft KB 214326).
+      const serial = Math.floor(toNum(args[0]));
+      if (!isExcelDisplayDateSerial(serial, ctx.date1904)) return formulaError('#NUM!');
+      const type = Math.trunc(toNum(args[1] ?? 1));
+      const sunday = (serial + (ctx.date1904 ? 5 : 6)) % 7;
+      if (type === 3) return (sunday + 6) % 7;
+      const first = type === 1 ? 0 : type === 2 ? 1 : type >= 11 && type <= 17 ? type - 10 : -1;
+      return first < 0 ? formulaError('#NUM!') : (sunday + 7 - first % 7) % 7 + 1;
     }
     default:
       throw new FormulaFailure('unsupported');
@@ -923,7 +1118,7 @@ function containsError(v: EvalValue): boolean {
  * values of FALSE pairs) is not documented: every argument is evaluated, as
  * before, and an error value in an argument the result does not depend on
  * makes the result unsupported instead of propagating it. */
-function ifs(argNodes: FormulaNode[], ctx: EvalCtx): EvalValue {
+function ifs(argNodes: FormulaNode[], ctx: SheetCtx): EvalValue {
   const values = argNodes.map(n => evaluate(n, ctx));
   let result: EvalValue = formulaError('#N/A');
   let used = values.length;
@@ -952,7 +1147,7 @@ function ifs(argNodes: FormulaNode[], ctx: EvalCtx): EvalValue {
  * and logicals count; in an array or cell reference, text and empty cells are
  * ignored; no logical value at all is #VALUE!. An error propagates. A direct
  * text argument is not specified (see textLogical) and is unsupported. */
-function logicalArguments(argNodes: FormulaNode[], ctx: EvalCtx): boolean[] {
+function logicalArguments(argNodes: FormulaNode[], ctx: SheetCtx): boolean[] {
   const out: boolean[] = [];
   // §18.17.7.9: every argument is evaluated before any value is inspected,
   // so an unsupported argument is not hidden behind an earlier error.
@@ -960,7 +1155,7 @@ function logicalArguments(argNodes: FormulaNode[], ctx: EvalCtx): boolean[] {
   for (let i = 0; i < argNodes.length; i++) {
     const value = values[i]!;
     const reference = Array.isArray(value) || referenceRect(argNodes[i]!, ctx) !== null;
-    for (const v of flatten(value)) {
+    for (const v of flatten(value, ctx, true)) {
       if (v instanceof FormulaErrorValue) throw new FormulaFailure('error', v.code);
       if (typeof v === 'boolean') out.push(v);
       else if (typeof v === 'number') out.push(v !== 0);
@@ -1019,6 +1214,11 @@ function search(needle: string, text: string, start: number, ctx: EvalCtx): Eval
   return at + 1;
 }
 
+/** The numbers among the arguments' elements; the first error propagates. */
+function numbersOf(args: EvalValue[], ctx: EvalCtx, zeros = true): number[] {
+  return flattenPropagatingErrors(args, ctx, zeros).filter(v => typeof v === 'number') as number[];
+}
+
 /** §18.17.7.278 ROUND. Normative: digits 0–4 round down and 5–9 round up by
  * magnitude, so ties round away from zero (ROUND(-1.475,2) = -1.48).
  * Library policy: the digits are x's shortest round-trip decimal spelling.
@@ -1067,38 +1267,14 @@ function roundHalfAwayFromZero(x: number, digits: number): number {
 
 /** A whole-cell predicate; throws `unsupported` where Excel's result is not
  *  established. */
-type Criterion = (v: EvalScalar) => boolean;
+interface Criterion {
+  (v: EvalScalar): boolean;
+  /** The criterion matches exactly the numbers, or the folded texts, equal
+   *  to this; set only where a value index can answer it. */
+  key?: number | string;
+}
 
-// Library policy: text that Excel might read as a number in some locale
-// (separators, currency, percent, dates, times, exponents) is not compared
-// as either a number or a text without Excel evidence.
-const NUMBER_LIKE_CHARS = /^[\s\d.,:/+\-%$¥€£()eE]*$/u;
-const DIGIT = /\d/u;
 const MAX_CRITERIA_TEXT = 255;
-const ERROR_CODES = new Set(['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A', '#GETTING_DATA']);
-
-function isNumberLikeText(s: string): boolean {
-  return NUMBER_LIKE_CHARS.test(s) && DIGIT.test(s);
-}
-
-// Library resource bound, not an Excel rule: a cell text is classified from
-// at most this many characters at each end, and charged that bounded scan
-// on every evaluation (no cache, so the charge never depends on earlier
-// passes). A longer text whose ends could both belong to a number is
-// unsupported: whether Excel reads such text as a number is not documented.
-const NUMBER_LIKE_SCAN = 32;
-
-/** Whether a cell text may be read as a number (see isNumberLikeText). */
-function cellTextIsNumberLike(s: string, ctx: EvalCtx): boolean {
-  if (s.length <= 2 * NUMBER_LIKE_SCAN) {
-    spend(ctx, s.length);
-    return isNumberLikeText(s);
-  }
-  spend(ctx, 2 * NUMBER_LIKE_SCAN);
-  if (!NUMBER_LIKE_CHARS.test(s.slice(0, NUMBER_LIKE_SCAN))) return false;
-  if (!NUMBER_LIKE_CHARS.test(s.slice(-NUMBER_LIKE_SCAN))) return false;
-  throw new FormulaFailure('unsupported');
-}
 
 function compareNumbers(op: string, a: number, b: number): boolean {
   switch (op) {
@@ -1113,7 +1289,7 @@ function compareNumbers(op: string, a: number, b: number): boolean {
 
 /** A number criterion with comparison `op`. */
 function numberCriterion(op: string, n: number, ctx: EvalCtx): Criterion {
-  return (v) => {
+  return Object.assign((v: EvalScalar) => {
     if (typeof v === 'number') return compareNumbers(op, v, n);
     // Numeric text: whether Excel reads it as the number is not documented.
     if (typeof v === 'string' && cellTextIsNumberLike(v, ctx)) throw new FormulaFailure('unsupported');
@@ -1122,7 +1298,7 @@ function numberCriterion(op: string, n: number, ctx: EvalCtx): Criterion {
     // Text, blank, logical and error cells are not that number: only `<>`
     // matches them (the previous evaluator's result; OpenFormula §4.11.8).
     return op === '<>';
-  };
+  }, op === '=' ? { key: n } : {});
 }
 
 /** A text criterion with `=`/`<>`/no operator: wildcard text equality. */
@@ -1131,7 +1307,9 @@ function textEqualityCriterion(op: string, operand: string, ctx: EvalCtx): Crite
   const equal = op !== '<>';
   const logicalSpelling = isLogicalSpelling(operand);
   const foldedOperand = asciiFold(operand);
-  return (v) => {
+  // A spelling that may also name a logical or an error value has no key.
+  const key = equal && typeof pattern === 'string' && !logicalSpelling && operand[0] !== '#' ? pattern : undefined;
+  return Object.assign((v: EvalScalar) => {
     if (typeof v === 'string') return textOperandMatch(pattern, v, ctx) === equal;
     if (typeof v === 'boolean') {
       // "TRUE"/"FALSE" as written match the logical (the previous
@@ -1151,7 +1329,7 @@ function textEqualityCriterion(op: string, operand: string, ctx: EvalCtx): Crite
     }
     // A number or a blank is never equal to non-numeric text.
     return !equal;
-  };
+  }, { key });
 }
 
 /** An empty operand ("", "=" or "<>"): `=` matches a blank cell, `<>` any
@@ -1240,11 +1418,26 @@ function averageIfCriterion(criterion: Criterion): Criterion {
   return (v) => v !== null && typeof v !== 'boolean' && criterion(v);
 }
 
-function countIf(source: EvalScalar[], criteria: EvalValue, ctx: EvalCtx): number {
-  const pred = compileCriterion(criteria, false, ctx);
+/** How many elements satisfy `pred`, with the rows a whole-column area leaves
+ *  out counted as its last one. */
+function countWhere(source: EvalValue, pred: Criterion, ctx: EvalCtx): number {
+  const values = flatten(source, ctx, true);
+  const [cols, more] = Array.isArray(source) ? [source.cols, source.more] : [1, 0];
   let n = 0;
-  for (const v of source) if (pred(v)) n++;
+  values.forEach((v, i) => { if (pred(v)) n += i >= values.length - cols ? 1 + more : 1; });
   return n;
+}
+
+function countIf(source: EvalValue, criteria: EvalValue, ctx: EvalCtx): number {
+  const pred = compileCriterion(criteria, false, ctx);
+  const { key } = pred;
+  if (key !== undefined && Array.isArray(source)) {
+    const index = valueIndex(source);
+    if (index && !(typeof key === 'number' ? index.numberLike : index.unfoldable)) {
+      return index.entries.get(key)?.count ?? 0;
+    }
+  }
+  return countWhere(source, pred, ctx);
 }
 
 function sumIf(source: EvalScalar[], criteria: EvalValue, sumRange: EvalScalar[] | null, ctx: EvalCtx): number {
@@ -1289,13 +1482,10 @@ function averageIf(source: EvalScalar[], criteria: EvalValue, averageRange: Eval
 }
 
 /** The rectangle of a *IFS range argument, which must be a reference (ECMA-376
- * §18.17.7.21/56/309: "reference"); a computed range is unsupported, as is a
- * rectangle shifted outside the worksheet grid. */
-function ifsRect(node: FormulaNode, ctx: EvalCtx): CellRect {
+ * §18.17.7.21/56/309: "reference"); a computed range is unsupported. */
+function ifsRect(node: FormulaNode, ctx: SheetCtx): CellRect {
   const rect = referenceRect(node, ctx);
-  if (!rect || rect.r1 < 1 || rect.c1 < 1 || rect.r2 > MAX_WORKSHEET_ROW || rect.c2 > MAX_WORKSHEET_COL) {
-    throw new FormulaFailure('unsupported');
-  }
+  if (!rect) throw new FormulaFailure('unsupported');
   return rect;
 }
 
@@ -1317,12 +1507,19 @@ function ifsRect(node: FormulaNode, ctx: EvalCtx): CellRect {
  *   empty target is unsupported when reading it as 0 would change the result;
  *   matched text, logical or error targets are unsupported.
  */
-function ifsFunction(name: string, argNodes: FormulaNode[], ctx: EvalCtx): EvalScalar {
+function ifsFunction(name: string, argNodes: FormulaNode[], ctx: SheetCtx): EvalScalar {
   const first = name === 'COUNTIFS' ? 0 : 1;
   const shapeError = name === 'MAXIFS' || name === 'MINIFS'
     ? () => formulaError('#VALUE!')
     : () => { throw new FormulaFailure('unsupported'); };
   const criteria: { values: EvalScalar[]; match: Criterion }[] = [];
+  let more = 0;
+  const read = (rect: CellRect): EvalScalar[] => {
+    const area = readRect(rect, ctx);
+    if (criteria.length && area.more !== more) throw new FormulaFailure('unsupported');
+    more = area.more;
+    return flatten(area, ctx, true);
+  };
   let shape: CellRect | null = null;
   const sameShape = (a: CellRect, b: CellRect) => a.r2 - a.r1 === b.r2 - b.r1 && a.c2 - a.c1 === b.c2 - b.c1;
   for (let i = first; i < argNodes.length; i += 2) {
@@ -1330,13 +1527,13 @@ function ifsFunction(name: string, argNodes: FormulaNode[], ctx: EvalCtx): EvalS
     if (!shape) shape = rect;
     else if (!sameShape(rect, shape)) return shapeError();
     const match = ifsCriterion(compileCriterion(evaluate(argNodes[i + 1]!, ctx), true, ctx));
-    criteria.push({ values: readRect(rect, ctx), match });
+    criteria.push({ values: read(rect), match });
   }
   let target: EvalScalar[] | null = null;
   if (first === 1) {
     const rect = ifsRect(argNodes[0]!, ctx);
     if (!sameShape(rect, shape!)) return shapeError();
-    target = readRect(rect, ctx);
+    target = read(rect);
   }
   const length = criteria[0]!.values.length;
   let count = 0;
@@ -1349,7 +1546,8 @@ function ifsFunction(name: string, argNodes: FormulaNode[], ctx: EvalCtx): EvalS
       if (!c.match(c.values[i]!)) { all = false; break; }
     }
     if (!all) continue;
-    if (!target) { count++; continue; }
+    // The last row also stands for the blank ones a whole column leaves out.
+    if (!target) { count += i < length - (shape!.c2 - shape!.c1 + 1) ? 1 : 1 + more; continue; }
     const t = target[i]!;
     if (typeof t === 'number') {
       count++;
