@@ -38,7 +38,7 @@ import type {
 import { blipEffectsMayExtendCoverage, blipPixelEffectsKey, imageEffectFrame, stretchedSourceFrame, type BlipEffect, type BlipPixelEffects } from '@silurus/ooxml-core';
 import { usesPathShade, trackPaintPath, currentStrokeBounds, chartImageFillStoreLookup, paintOptionalImagePlaceholder, pathFillModeOverlay, withDrawingMLShapeTransform, buildPresetGeometryFillPath } from '@silurus/ooxml-core';
 import { placePhoneticRuns } from './phonetic.js';
-import { resolveRegionalFormat, crispOffset, renderChart, renderSparkline, renderPresetShape, createAuxCanvas, PT_TO_PX, EMU_PER_PX, mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, cjkLangFromCharset, genericClassFromSpreadsheetFamily, cjkFallbackChain, NON_CJK_SANS_FALLBACKS, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexToRgba, verticalTrLongMark, verticalVertGlyphReachable, drawEaVertRun, eaVertRunAdvance, applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent, lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader, drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd, type SparklineModel, type MathNode, type MathRenderer, type RasterizedMathSvg } from '@silurus/ooxml-core';
+import { resolveRegionalFormat, crispOffset, renderChart, renderSparkline, renderPresetShape, createAuxCanvas, PT_TO_PX, EMU_PER_INCH, EMU_PER_PX, mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, cjkLangFromCharset, genericClassFromSpreadsheetFamily, cjkFallbackChain, NON_CJK_SANS_FALLBACKS, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexRgb, hexToRgba, verticalTrLongMark, verticalVertGlyphReachable, drawEaVertRun, eaVertRunAdvance, applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent, lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader, drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd, type SparklineModel, type MathNode, type MathRenderer, type RasterizedMathSvg } from '@silurus/ooxml-core';
 import {
   canvasPaintingFaceBox, canvasShapeFontBoxProbe, excelShapeSpacing, shapePaintingFaces, shapeRunLineRatios,
   type ShapeRunLineRatios,
@@ -157,7 +157,7 @@ export function blipEffectFramePt(frame?: XlsxPictureEffectFrame): { widthPt: nu
   }
   // The srcRect window is stretched over the picture, so the full source
   // frame is the picture extent divided by the visible source fraction.
-  const full = stretchedSourceFrame(frame.cx / 12700, frame.cy / 12700, frame.srcRect, null);
+  const full = stretchedSourceFrame(frame.cx / EMU_PER_PT, frame.cy / EMU_PER_PT, frame.srcRect, null);
   return { widthPt: full.width, heightPt: full.height };
 }
 
@@ -1051,12 +1051,8 @@ function drawCommentMarker(
 function blendHex(fgHex: string, bgHex: string, fgCoverage: number): string {
   const fh = fgHex.replace('#', '');
   const bh = bgHex.replace('#', '');
-  const fr = parseInt(fh.slice(0, 2), 16);
-  const fg = parseInt(fh.slice(2, 4), 16);
-  const fb = parseInt(fh.slice(4, 6), 16);
-  const br = parseInt(bh.slice(0, 2), 16);
-  const bg = parseInt(bh.slice(2, 4), 16);
-  const bb = parseInt(bh.slice(4, 6), 16);
+  const [fr, fg, fb] = hexRgb(fh);
+  const [br, bg, bb] = hexRgb(bh);
   const c = Math.min(1, Math.max(0, fgCoverage));
   const r = Math.round(fr * c + br * (1 - c));
   const g = Math.round(fg * c + bg * (1 - c));
@@ -6017,7 +6013,7 @@ export function drawShapeText(
       tabStops: p.tabStops?.map((tab) => ({
         pos: tab.pos / EMU_PER_PX * cs, algn: tab.algn,
       })),
-      defaultTabSize: (p.defTabSz ?? 914400) / EMU_PER_PX * cs,
+      defaultTabSize: (p.defTabSz ?? EMU_PER_INCH) / EMU_PER_PX * cs,
       tabStartPen: (index) => marLpx + (index === 0 ? firstLineIndent : 0),
     });
     // A display equation always closes the pending line first. When nothing
