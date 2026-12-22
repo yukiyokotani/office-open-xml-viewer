@@ -418,7 +418,8 @@ export interface LineFloatReference {
   /** WORD_SQUARE_WRAP_GAP before mode 15 (`soleGapWindow`). */
   readonly soleGapHoldsLine?: boolean;
   /** The line starts with an object, follows a clearing break or belongs to a
-   * paragraph with a tab or w:keepLines: `soleGapHoldsLine` does not apply. */
+   * paragraph with a tab, or one with w:keepLines that does not open its page
+   * or column: `soleGapHoldsLine` does not apply. */
   readonly keepsHead?: boolean;
 }
 

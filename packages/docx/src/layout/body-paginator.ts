@@ -675,6 +675,7 @@ function acquisitionLocation(state: BodyPaginationState): BodyAcquisitionLocatio
         activeBlockEndPt(state) - state.footnoteReservePt - state.flow.cursorBlockPt,
       ),
     }),
+    ...(state.flow.cursorBlockPt === state.flow.pageContentStartBlockPt ? { opensPageColumn: true } : {}),
   });
 }
 

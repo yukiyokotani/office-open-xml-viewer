@@ -110,6 +110,9 @@ export interface ParagraphPlacement {
    *  break, the only one it can change. */
   readonly clearStopYPt?: number;
   readonly suppressSpaceBefore: boolean;
+  /** Set only with w:keepLines: the paragraph is the first of its page or
+   * column, so it cannot move down as a whole (WORD_SQUARE_WRAP_GAP (4)). */
+  readonly opensPageColumn?: boolean;
   readonly wrap?: WrapOracle;
   /** DrawingML wrap=none: keep the real alignment band, allow inline overflow. */
   readonly noWrap?: boolean;
@@ -769,7 +772,7 @@ export function measureParagraph(
     ? {
         startPageY: cursorPt,
         // WORD_SQUARE_WRAP_GAP (4).
-        keepsHead: paragraph.keepLines === true || segments.some((segment) => 'isTab' in segment),
+        keepsHead: (paragraph.keepLines === true && !placement.opensPageColumn) || segments.some((segment) => 'isTab' in segment),
         resolveLines: resolveTabLineMark,
         resolveLineAdvances: (lines) => allocateLines(lines).allocations.map(line => line.advancePt),
         paraX: paragraphXPt,

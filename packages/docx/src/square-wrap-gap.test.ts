@@ -92,12 +92,22 @@ describe('a word wider than the gap', () => {
       .toEqual([['ab ', 0, 20], ['abcdefgh', 0, 30], ['ij', 0, 40]]);
   });
 
-  it.each(ALL)('stays whole below the picture in a paragraph with keepLines in mode %s', (mode) => {
+  it.each(EARLIER)('is broken in the first paragraph of the page also with keepLines in mode %s', (mode) => {
+    expect(lines(word, [picture(40, 200)], mode, { keepLines: true })).toEqual([['abcdefgh', 0, 20], ['ij', 0, 30]]);
+  });
+
+  it.each(ALL)('stays whole below the picture in a later paragraph with keepLines in mode %s', (mode) => {
     const kept = { keepLines: true };
+    // A line of 10pt above.
+    const lines = (value: string, pictures: Run[], mode: Mode, extra: object) =>
+      paragraphs([para([]), para([...pictures, text(value)], extra)], mode)[1]!.lines.map((line) => {
+        const texts = line.placements.filter((item) => item.kind === 'text');
+        return [texts.map((item) => item.text).join(''), Math.round(texts[0]!.bounds.xPt - 20), Math.round(line.bounds.yPt)];
+      });
     expect(lines(word, [picture(40, 200)], mode, kept)).toEqual([[word, 0, BOTTOM]]);
     expect(lines(word, [picture(0, 160)], mode, kept)).toEqual([[word, 0, BOTTOM]]);
-    expect(lines(`ab ${word}`, [picture(40, 200)], mode, kept)).toEqual([['ab ', 0, 20], [word, 0, BOTTOM]]);
-    expect(lines('ab cd', [picture(20, 200)], mode, kept)).toEqual([['ab ', 0, 20], ['cd', 0, 30]]);
+    expect(lines(`ab ${word}`, [picture(40, 200)], mode, kept)).toEqual([['ab ', 0, 30], [word, 0, BOTTOM]]);
+    expect(lines('ab cd', [picture(20, 200)], mode, kept)).toEqual([['ab ', 0, 30], ['cd', 0, 40]]);
     expect(lines('abcdef', [picture(60, 200)], mode, { ...kept, indentLeft: 72 })).toEqual([['abcdef', 72, BOTTOM]]);
   });
 

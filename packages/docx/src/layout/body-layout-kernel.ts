@@ -51,6 +51,9 @@ export interface BodyAcquisitionLocation {
   readonly section: DeepReadonly<SectionLayoutContext>;
   readonly cursorPt: PointPt;
   readonly availableBounds: LayoutRect;
+  /** The cursor is at the page's content start: the next block is the first
+   * of its page, or of a column that starts there. */
+  readonly opensPageColumn?: boolean;
 }
 
 export interface BodyLayoutSessionInput {

@@ -8480,6 +8480,7 @@ function paragraphAcquisitionKey(
           plainPlacement.noWrap ?? false,
           wrapIdentity,
           ...(clears ? [clearStopYPt ?? null] : []),
+          ...(plainPlacement.opensPageColumn ? ['opensPageColumn'] : []),
         ],
     [
       context.lineGrid.active,
