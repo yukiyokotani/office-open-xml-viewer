@@ -115,17 +115,28 @@ describe('a word wider than the gap', () => {
   });
 
   it.each(EARLIER)('holds an empty paragraph indented past the only gap in mode %s', (mode) => {
-    for (const indentLeft of [20, 25]) expect(afterEmpty([picture(20, 200)], mode, { indentLeft })).toBe(30);
+    for (const indentLeft of [20, 25, 100]) expect(afterEmpty([picture(20, 200)], mode, { indentLeft })).toBe(30);
   });
 
-  it.each(ALL)('goes below the picture where its text starts past the only gap in mode %s', (mode) => {
-    const [gap, first] = [[picture(60, 200)], 'abcdef'];
-    for (const extra of [{ indentLeft: 72 }, { indentLeft: 90, indentFirst: -18 }, { indentFirst: 72 }]) {
-      const [[, x, y]] = lines(`${first} ghijkl`, gap, mode, extra) as [[string, number, number]];
-      expect([x, y], JSON.stringify(extra)).toEqual([72, BOTTOM]);
+  const PAST = [{ indentLeft: 72 }, { indentLeft: 90, indentFirst: -18 }, { indentFirst: 72 }];
+
+  it.each(EARLIER)('is set one character a line where its text starts past the only gap in mode %s', (mode) => {
+    for (const extra of PAST) {
+      const [first, second, ...rest] = lines('abcdefgh', [picture(60, 200)], mode, extra);
+      expect(first, JSON.stringify(extra)).toEqual(['a', 72, 20]);
+      const { indentLeft = 0 } = extra as { indentLeft?: number };
+      expect(second, JSON.stringify(extra)).toEqual(indentLeft ? ['b', indentLeft, 30] : ['bcdefgh', 0, 30]);
+      // Each line is a line of its own: no two at one height.
+      expect(new Set([first, second, ...rest].map((line) => line![2])).size).toBe(rest.length + 2);
     }
     // The mirror: `indentLeft` is the leading, right side.
-    const mirrored = lines(`${first} ghijkl`, [picture(0, 140)], mode, { indentLeft: 72, bidi: true });
-    expect(mirrored.map(([, , y]) => y)).toEqual([BOTTOM]);
+    expect(lines('ab', [picture(0, 140)], mode, { indentLeft: 72, bidi: true })).toEqual([['a', 123, 20], ['b', 123, 30]]);
+  });
+
+  it('goes below the picture where its text starts past the only gap from mode 15', () => {
+    for (const extra of PAST) {
+      expect(lines('abcdef', [picture(60, 200)], 15, extra), JSON.stringify(extra)).toEqual([['abcdef', 72, BOTTOM]]);
+    }
+    expect(lines('abcdef', [picture(0, 140)], 15, { indentLeft: 72, bidi: true }).map(([, , y]) => y)).toEqual([BOTTOM]);
   });
 });

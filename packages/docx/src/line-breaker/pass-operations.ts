@@ -729,7 +729,7 @@ function placeLineWindow(
     const admits = textWindow && clearAdmits
       ? (window: Readonly<{ topY: number; xOffset: number; maxWidth: number }>) =>
         clearAdmits(x, window) && (givenAdmits === undefined || givenAdmits(window))
-      : givenAdmits ?? (transaction.objectHead ? () => true : undefined);
+      : givenAdmits;
     const hints = baselineHints ?? (textWindow ? clearHints : undefined);
     // LibreOffice measures the paragraph's indents from the edge of the
     // area beside a float: the window is solved on the column band and the
@@ -762,7 +762,7 @@ function placeLineWindow(
         squareMinimumStartWidthPt: requiredWidth, probeHeightPt: height,
         paragraphXPt: x, maximumWidthPt: width,
         columnXPt: wrapCtx.columnXPt, columnWidthPt: wrapCtx.columnWidthPt,
-        ...(wrapCtx.text ? { text: { indentPt: breakerState.isFirst ? Math.max(0, firstIndent) : 0, ...wrapCtx.text } } : {}),
+        ...(transaction.objectHead || clear !== undefined || wrapCtx.tabbed ? { keepsHead: true } : {}),
         ...(admits ? { admitsWindow: admits } : {}),
         ...(hints ? { sweepHints: hints } : {}),
       });

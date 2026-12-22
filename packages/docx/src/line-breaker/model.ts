@@ -1,7 +1,7 @@
 import type { BreakClear, LineSpacing, TabStop, DocxRunBorder, DocxRunEffects, EmphasisMark } from '../types';
 import type { CanvasFontRoute, HyperlinkTarget, KinsokuRules, NumberFormat, Duotone, ResolvedFontMetric } from '@silurus/ooxml-core';
 import {
-  type ClearBreakQuery, type ClearBreakAction, type FloatRect, type LineSweepHints, type LineTextStart, type LineWindowAdmission,
+  type ClearBreakQuery, type ClearBreakAction, type FloatRect, type LineSweepHints, type LineWindowAdmission,
 } from '../float-layout.js';
 import type { LayoutServices } from '../layout/types.js';
 import type { DocxCompatProfile } from '../layout/compat-profile.js';
@@ -891,8 +891,8 @@ export interface WrapLayoutCtx {
   /** Trailing grid leading a line's exclusion probe leaves out
    * (WORD_GRID_LINE_CONTENT_FIT_ADMISSION, compatibility mode 15). */
   probeTrailingLeading?: (line: LayoutLine, advancePx: number) => number;
-  /** The paragraph has more than anchors (LineFloatReference.text). */
-  text?: Pick<LineTextStart, 'tabbed'>;
+  /** The paragraph has a tab (LineFloatReference.keepsHead). */
+  tabbed?: boolean;
   startPageY: number;   // absolute canvas Y where the first line should start
   paraX: number;        // absolute canvas X of the paragraph's INDENTED text left edge
   /** Absolute canvas X of the paragraph's raw COLUMN left edge. Distinct from
@@ -930,8 +930,8 @@ export interface WrapLayoutCtx {
     admitsWindow?: LineWindowAdmission;
     /** Events and stop line that admission test needs (LineSweepHints). */
     sweepHints?: LineSweepHints;
-    /** LineFloatReference.text of this line. */
-    text?: LineTextStart;
+    /** LineFloatReference.keepsHead of this line. */
+    keepsHead?: boolean;
   }) => {
     topYPt: number;
     xOffsetPt: number;

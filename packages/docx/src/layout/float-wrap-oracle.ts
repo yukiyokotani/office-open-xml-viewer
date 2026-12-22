@@ -7,7 +7,6 @@ import {
   type ClearBreakAction,
   type FloatRect,
   type LineFloatReference,
-  type LineTextStart,
   type LineSweepHints,
   type LineWindowAdmission,
 } from './float-wrap.js';
@@ -34,8 +33,8 @@ export interface WrapOracle {
     readonly admitsWindow?: LineWindowAdmission;
     /** Events and stop line that admission test needs (LineSweepHints). */
     readonly sweepHints?: LineSweepHints;
-    /** LineFloatReference.text of this line. */
-    readonly text?: LineTextStart;
+    /** LineFloatReference.keepsHead of this line. */
+    readonly keepsHead?: boolean;
   }): {
     readonly topYPt: number;
     readonly xOffsetPt: number;
@@ -77,7 +76,7 @@ export function createFloatWrapOracle(
       columnWidthPt,
       admitsWindow,
       sweepHints,
-      text,
+      keepsHead,
     }) => {
       const lineReference = reference ?? {
         xLeftPt: paragraphXPt,
@@ -93,7 +92,7 @@ export function createFloatWrapOracle(
         prepared,
         columnXPt,
         columnXPt + columnWidthPt,
-        text ? { ...lineReference, text } : lineReference,
+        keepsHead ? { ...lineReference, keepsHead } : lineReference,
         squareMinimumStartWidthPt ?? minimumStartWidthPt,
         admitsWindow,
         sweepHints,

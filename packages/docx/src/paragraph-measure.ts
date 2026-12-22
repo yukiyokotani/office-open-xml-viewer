@@ -1,5 +1,4 @@
 import { layoutLimitScaleOf } from './layout/runtime-state.js';
-import { isInklessLineItem } from './line-breaker/break-queue.js';
 import { closingPairScopeApplies } from './line-breaker/closing-pair-advance.js';
 import { segmentsHaveRtl } from './bidi-line.js';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './layout/specified-line-spacing.js';
@@ -708,7 +707,7 @@ export function measureParagraph(
   const wrapContext: WrapLayoutCtx | undefined = placement.wrap
     ? {
         startPageY: cursorPt,
-        ...(segments.every(isInklessLineItem) ? {} : { text: { tabbed: segments.some((segment) => 'isTab' in segment) } }),
+        tabbed: segments.some((segment) => 'isTab' in segment),
         resolveLineAdvances: (lines) => allocateLines(lines).allocations.map(line => line.advancePt),
         paraX: paragraphXPt,
         // Raw COLUMN band (placement) for the topAndBottom gate; paraX above is

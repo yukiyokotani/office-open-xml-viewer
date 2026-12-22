@@ -417,16 +417,9 @@ export interface LineFloatReference {
   readonly stepThroughPolygons?: boolean;
   /** WORD_SQUARE_WRAP_GAP before mode 15 (`soleGapWindow`). */
   readonly soleGapHoldsLine?: boolean;
-  /** The line asked about holds text; absent for the line of a paragraph mark. */
-  readonly text?: LineTextStart;
-}
-
-export interface LineTextStart {
-  /** The line's positive first-line indent (§17.3.1.12), which leaves that much
-   * of its window without text; 0 on the other lines. */
-  readonly indentPt: number;
-  /** The paragraph has a tab, whose stop would lead out of a window without width. */
-  readonly tabbed: boolean;
+  /** The line starts with an object, follows a clearing break or belongs to a
+   * paragraph with a tab: `soleGapHoldsLine` does not apply. */
+  readonly keepsHead?: boolean;
 }
 
 function effectiveWrapSide(
@@ -1068,11 +1061,9 @@ function usableColumnGaps(
 }
 
 /** WORD_SQUARE_WRAP_GAP before mode 15: the window of a line in the column's
- * only usable gap, whatever the line needs. A paragraph that starts before or in
- * the gap but whose far indent leaves it no width there keeps a window without
- * width at that place, and so does a paragraph mark that starts past the gap. Null
- * where the line's text would start past the gap: the ordinary search then takes
- * the line below the object. */
+ * only usable gap, whatever the line needs. Where the paragraph's indents leave
+ * no width in the gap, a window without width stands at the start of the later of
+ * the two, gap or paragraph. */
 function soleGapWindow(
   gaps: readonly Readonly<{ l: number; r: number }>[] | null,
   topY: number,
@@ -1087,15 +1078,8 @@ function soleGapWindow(
   // A paragraph may reach out of its column.
   const left = l === columnXLeftPt ? paraXLeft : Math.max(l, paraXLeft);
   const right = r === columnXRightPt ? paraXRight : Math.min(r, paraXRight);
-  const { text } = reference;
-  if (right > left) {
-    return text && right - left <= text.indentPt ? null
-      : { topY, xOffset: left - paraXLeft, maxWidth: right - left };
-  }
-  const rtl = reference.readingDirection === 'rtl';
-  const past = rtl ? right <= l : left >= r;
-  if (text && (text.tabbed || past)) return null;
-  return { topY, xOffset: (rtl ? past ? r : right : past ? l : left) - paraXLeft, maxWidth: 0 };
+  return right > left ? { topY, xOffset: left - paraXLeft, maxWidth: right - left }
+    : { topY, xOffset: (reference.readingDirection === 'rtl' ? right : left) - paraXLeft, maxWidth: 0 };
 }
 
 function lineWindowAtY(
@@ -3255,9 +3239,8 @@ function computePreparedLineFloatWindowCore(
   // refuses at all (`clearRefusalCover`, below).
   let floor = topY;
   const active = hints === undefined ? null : activeFloats(scope, probeH, counters);
-  // An admission test or a stop line (a numbered first line, an object, a
-  // clearing break, a later gap of the same line) judges each window itself.
-  const usableGaps = reference.soleGapHoldsLine === true && admitsWindow === undefined && hints === undefined
+  // A stop line (a later gap of the same line) judges each window itself.
+  const usableGaps = reference.soleGapHoldsLine === true && !reference.keepsHead && hints === undefined
     && hasSquareLeastBoundedGap(whole)
     ? (y: number) => usableColumnGaps(
       whole, y, probeH, paraXLeft, paraXRight, columnXLeftPt, columnXRightPt, reference) : null;
