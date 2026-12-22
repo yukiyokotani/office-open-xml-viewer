@@ -17,6 +17,10 @@ import type {
   ResolvedFloatingTablePlacementLayout,
 } from './types.js';
 
+/** Where a table is placed from when that is not its authored place:
+ * `settled` when the caller already resolved it against the other floats. */
+export type FloatingTableStart = Readonly<{ xPt: number; yPt: number; settled: boolean }>;
+
 export interface FloatingTablePlacementTransaction {
   readonly coordinateSpace: FloatRegistrySnapshotPt['coordinateSpace'];
   readonly flowDomainId: string;
@@ -212,9 +216,8 @@ export function resolveFloatingTablePlacementInTransaction(
   placement: FloatingTablePlacementLayout,
   frames: FloatingTableReferenceFramesPt,
   transaction: FloatingTablePlacementTransaction,
-  /** The table's place when the caller already resolved it against the other
-   * floats (the body's table measurement). */
-  settledAt?: Readonly<{ xPt: number; yPt: number }>,
+  /** Decided by the body's table measurement. */
+  start?: FloatingTableStart,
 ): Readonly<{
   placement: ResolvedFloatingTablePlacementLayout;
   transaction: FloatingTablePlacementTransaction;
@@ -231,7 +234,8 @@ export function resolveFloatingTablePlacementInTransaction(
       transaction,
     });
   }
-  const initial = resolveFloatingTablePlacement(placement, frames);
+  const initial = start ? resolvedPlacement(placement, start.xPt, start.yPt)
+    : resolveFloatingTablePlacement(placement, frames);
   const participant: FloatPlacementParticipant = {
     occurrenceId: placement.occurrenceId,
     kind: 'table',
@@ -240,7 +244,7 @@ export function resolveFloatingTablePlacementInTransaction(
     bounds: initial.bounds,
     exclusionBounds: initial.exclusionBounds,
   };
-  const position = settledAt ?? resolveFloatPlacement({
+  const position = start?.settled ? start : resolveFloatPlacement({
     moving: participant,
     blockers: registry
       .filter((entry) => entry.kind !== 'shape' || entry.wrap !== undefined)

@@ -86,6 +86,13 @@ describe('a text-anchored table over the lines before it', () => {
     expect(places(head + tall(12) + NEXT)).toMatchObject({ R: [1, 39, 20], H: [1, 279], N: [1, 303] });
   });
 
+  it('stops at the top of the page beside another floating table too', () => {
+    // From y 60 the table would start 100pt over the page.
+    const other = table({ ...open, vAnchor: 'page', y: 200, label: 'O' });
+    expect(places(lines(4) + other + table({ ...open, y: -160 }) + NEXT)).toMatchObject({ R: [1, 0, 20], O: [1, 200, 20] });
+    expect(places(lines(4) + other + table({ y: -160, rows: 2 }) + NEXT)).toMatchObject({ R: [1, 0, 20], O: [1, 200, 20] });
+  });
+
   it('starts the next page with all its rows when it would divide over a line', () => {
     // 3 rows of 6 would fit below the lines, and 14 of 16 below H.
     expect(over(-10, { rows: 6 }, 21)).toMatchObject({ A: [1, 230], C: [1, 250], R: [2, 10, 20], N: [2, 130] });

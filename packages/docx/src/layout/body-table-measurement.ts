@@ -25,6 +25,7 @@ import {
   beginFloatingTablePlacementTransaction,
   floatingTableRegistryDelta,
   resolveFloatingTablePlacementInTransaction,
+  type FloatingTableStart,
 } from './floating-table-transaction.js';
 import {
   floatRegistryParticipant,
@@ -2507,13 +2508,12 @@ function measurePositionedTable(
       : request.freshPageBlockExtentPt;
   // `word-text-table-earlier-line-push`: a text-anchored table that was pinned
   // over earlier lines keeps that place, and a negative tblpY takes none over
-  // the page top (one beside other floating tables is placed against them).
-  const settledAt = positioning.vertAnchor !== 'text' ? undefined
-    : ownPrescan ? { xPt: ownPrescan.bounds.xPt, yPt: ownPrescan.bounds.yPt }
+  // the page top.
+  const start: FloatingTableStart | undefined = positioning.vertAnchor !== 'text' ? undefined
+    : ownPrescan ? { xPt: ownPrescan.bounds.xPt, yPt: ownPrescan.bounds.yPt, settled: true }
     : state.layoutSettings.compat.textTableMovesEarlierLines && raw.y < frames.page.yPt
       && state.verticalPhys === undefined
-      && sessionState.floatRegistry.entries.every((entry) => entry.kind !== 'table')
-      ? { xPt: raw.x, yPt: frames.page.yPt }
+      ? { xPt: raw.x, yPt: frames.page.yPt, settled: false }
       : undefined;
   const transaction = convergeFloatingParentTransaction(context, request, operations, {
     table,
@@ -2522,7 +2522,7 @@ function measurePositionedTable(
     positioning,
     frames,
     raw,
-    ...(settledAt ? { settledAt } : {}),
+    ...(start ? { start } : {}),
     nestedAcquisitionRegistry,
     admissionBlockEndPt,
     freshAdmissionHeightPt,
@@ -2644,8 +2644,7 @@ interface FloatingConvergenceFrame {
   readonly positioning: PositionedTableFrame['authoredPositioning'];
   readonly frames: Parameters<typeof resolveFloatingTableBoxPt>[1];
   readonly raw: ReturnType<typeof resolveFloatingTableBoxPt>;
-  /** The table's place, when the caller decided it. */
-  readonly settledAt?: Readonly<{ xPt: number; yPt: number }>;
+  readonly start?: FloatingTableStart;
   readonly nestedAcquisitionRegistry: FloatRegistrySnapshotPt;
   readonly admissionBlockEndPt: number;
   readonly freshAdmissionHeightPt: number;
@@ -2665,7 +2664,7 @@ function convergeFloatingParentTransaction(
     positioning,
     frames,
     raw,
-    settledAt,
+    start,
     nestedAcquisitionRegistry,
     admissionBlockEndPt,
     freshAdmissionHeightPt,
@@ -2682,7 +2681,7 @@ function convergeFloatingParentTransaction(
         ) {
           return previous;
         }
-        const parentFrame = previous?.resolved.placement ?? settledAt ?? {
+        const parentFrame = previous?.resolved.placement ?? start ?? {
           xPt: raw.x,
           yPt: raw.y,
         };
@@ -2772,7 +2771,7 @@ function convergeFloatingParentTransaction(
             sessionState.floatRegistry.coordinateSpace,
             sessionState.floatRegistry.flowDomainId,
           ),
-          settledAt,
+          start,
         );
         const fingerprint = JSON.stringify({
           parentFrame: {
