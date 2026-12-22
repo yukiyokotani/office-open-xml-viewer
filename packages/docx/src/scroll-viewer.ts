@@ -1171,7 +1171,10 @@ export class DocxScrollViewer implements ZoomableViewer {
     this._navigation.scrollToUnit(index, opts);
   }
 
-  /** Reveal an authored comment through the DOCX anchor navigation adapter. */
+  /** Reveal an authored comment through the DOCX anchor navigation adapter.
+   * While the document is still loading, a comment that the pages laid out so
+   * far do not show is awaited until the complete layout; the call rejects if
+   * that layout fails or the viewer is destroyed. */
   async goToComment(
     commentId: string,
     opts?: { pageIndex?: number; behavior?: 'auto' | 'smooth' },
