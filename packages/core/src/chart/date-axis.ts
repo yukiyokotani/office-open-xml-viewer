@@ -6,7 +6,9 @@ export type ChartDateTimeUnit = 'days' | 'months' | 'years';
 export interface DateCategoryAxisPlan {
   positions: number[];
   categoryBandFractions: number[];
-  majorTicks: Array<{ serial: number; fraction: number }>;
+  /** `labelFraction` is the centre of the base unit the tick opens; Office
+   * centres the label there while the tick mark stays on the boundary. */
+  majorTicks: Array<{ serial: number; fraction: number; labelFraction: number }>;
   minorTicks: Array<{ serial: number; fraction: number }>;
 }
 
@@ -22,6 +24,8 @@ export interface DateCategoryAxisOptions {
   explicitMax?: number | null;
   crossBetween?: boolean;
   reversed?: boolean;
+  /** Axis share one label needs. Enables the automatic major interval. */
+  minLabelFraction?: number | null;
 }
 
 function timeUnit(value: string | null | undefined): ChartDateTimeUnit | null {
@@ -41,6 +45,8 @@ function addUnits(date: Date, count: number, unit: ChartDateTimeUnit): Date {
   const result = new Date(date.getTime());
   if (unit === 'months') result.setUTCMonth(result.getUTCMonth() + count);
   else result.setUTCFullYear(result.getUTCFullYear() + count);
+  // Jan 31 plus one month is the last day of February, not March 3.
+  if (result.getUTCDate() !== date.getUTCDate()) result.setUTCDate(0);
   return result;
 }
 
@@ -52,6 +58,39 @@ function unitCoordinate(date: Date, unit: ChartDateTimeUnit): number {
   }
 }
 
+const UNIT_DAYS: Record<ChartDateTimeUnit, number> = { days: 1, months: 28, years: 365 };
+
+/** Without `c:baseTimeUnit` Office takes the largest unit that still keeps the
+ * dates apart: month starts and quarters give months, year starts give years.
+ * The spacing alone is not enough, since two dates 28 or 30 days apart can
+ * share one month. */
+function derivedBaseUnit(serials: readonly number[], date1904: boolean): ChartDateTimeUnit {
+  const days = [...new Set(serials.map(Math.floor))].sort((a, b) => a - b);
+  if (days.length < 2) return 'days';
+  const gap = days.reduce(
+    (least, day, index) => index ? Math.min(least, day - days[index - 1]) : least, Infinity,
+  );
+  const dates = days.map(day => excelSerialToUtcDate(day, date1904));
+  return (['years', 'months'] as const).find(unit => gap >= UNIT_DAYS[unit]
+    && new Set(dates.map(date => unitCoordinate(date, unit))).size === days.length) ?? 'days';
+}
+
+/** Smallest interval that gives each label its room. PowerPoint steps daily
+ * data by 1, 2 or 7 days, then months, then years, and month or year data by
+ * any whole count (control chart-2332-dates). The 3 and 6 month steps are
+ * library policy for labels that stay horizontal where Office rotates them. */
+function automaticInterval(
+  unit: ChartDateTimeUnit,
+  minUnits: number,
+): { unit: ChartDateTimeUnit; step: number } {
+  if (unit !== 'days') return { unit, step: Math.max(1, Math.ceil(minUnits - 1e-9)) };
+  for (const step of [1, 2, 7]) if (step >= minUnits) return { unit, step };
+  for (const step of [1, 3, 6]) {
+    if (step * UNIT_DAYS.months >= minUnits) return { unit: 'months', step };
+  }
+  return { unit: 'years', step: Math.ceil(minUnits / UNIT_DAYS.years) };
+}
+
 /**
  * Plan a classic DrawingML `<c:dateAx>` from its authored serial categories.
  * CT_DateAx supplies a `baseTimeUnit`: values within one base calendar unit
@@ -59,10 +98,9 @@ function unitCoordinate(date: Date, unit: ChartDateTimeUnit): number {
  * the January slot when the base unit is months). Major/minor ticks advance on
  * authored UTC calendar boundaries rather than on elapsed-day fractions.
  *
- * OOXML does not define the application's automatic major/minor interval when
- * the corresponding unit is omitted. Category coordinates are nevertheless
- * always calendar coordinates; tick arrays remain empty until a separately
- * validated application-compatible automatic interval is available.
+ * OOXML does not define the automatic major interval. It is planned from
+ * `minLabelFraction` and counted from the first date, as in PowerPoint; an
+ * omitted minor unit adds no ticks, also as in PowerPoint.
  */
 export function planDateCategoryAxis(
   options: DateCategoryAxisOptions,
@@ -71,8 +109,13 @@ export function planDateCategoryAxis(
   if (serials.length === 0 || serials.some(value => !Number.isFinite(value))) return null;
 
   const date1904 = options.date1904 === true;
-  const baseUnit = timeUnit(options.baseTimeUnit) ?? 'days';
-  const majorUnit = timeUnit(options.majorTimeUnit) ?? baseUnit;
+  const baseUnit = timeUnit(options.baseTimeUnit)
+    ?? derivedBaseUnit(serials, date1904);
+  // Major units finer than the base unit would stack their labels on one
+  // category slot, so the base unit is the finest major unit.
+  const authoredMajorUnit = timeUnit(options.majorTimeUnit) ?? baseUnit;
+  const majorIsFiner = UNIT_DAYS[authoredMajorUnit] < UNIT_DAYS[baseUnit];
+  const majorUnit = majorIsFiner ? baseUnit : authoredMajorUnit;
   const minorUnit = timeUnit(options.minorTimeUnit) ?? baseUnit;
   const authoredStep = (
     value: number | null | undefined,
@@ -86,11 +129,11 @@ export function planDateCategoryAxis(
     if (unit === 'days') return value;
     // ST_AxisUnit permits positive doubles, but neither ECMA-376 nor MS-OE376
     // defines fractional calendar-month/year arithmetic. Preserve integral
-    // authored calendar units and fail closed for fractional ones instead of
-    // extrapolating a cadence from a finite set of application observations.
+    // authored calendar units; a fractional major one becomes automatic.
+    // PowerPoint's own labels stop matching their ticks there.
     return Number.isInteger(value) ? value : null;
   };
-  const majorStep = authoredStep(options.majorUnit, majorUnit);
+  const majorStep = majorIsFiner ? null : authoredStep(options.majorUnit, majorUnit);
   const minorStep = authoredStep(options.minorUnit, minorUnit);
 
   const coordinate = (serial: number): number =>
@@ -149,29 +192,40 @@ export function planDateCategoryAxis(
   const tickMaxSerial = authoredMax != null && Number.isFinite(authoredMax)
     ? authoredMax
     : serialMax;
+  // Compared in base units, so data from mid-January still opens the January
+  // bucket of a month-based axis.
+  const firstCoordinate = coordinate(baseUnit === 'days' ? Math.ceil(tickMinSerial) : tickMinSerial);
+  const lastCoordinate = coordinate(tickMaxSerial);
   const planTicks = (
     unit: ChartDateTimeUnit,
     step: number | null,
+    originUnit = unit,
   ): DateCategoryAxisPlan['majorTicks'] => {
     if (step == null) return [];
-    let tickDate = floorToUnit(excelSerialToUtcDate(tickMinSerial, date1904), unit);
+    const origin = floorToUnit(excelSerialToUtcDate(tickMinSerial, date1904), originUnit);
+    let index = 0;
+    let tickDate = origin;
     let tickSerial = utcDateToExcelSerial(tickDate, date1904);
-    for (let count = 0; tickSerial < tickMinSerial && count < MAX_AXIS_TICKS; count++) {
-      const nextDate = addUnits(tickDate, step, unit);
+    for (let count = 0; coordinate(tickSerial) < firstCoordinate && count < MAX_AXIS_TICKS; count++) {
+      const nextDate = addUnits(origin, ++index * step, unit);
       const nextSerial = utcDateToExcelSerial(nextDate, date1904);
       if (!(nextSerial > tickSerial)) return [];
       tickDate = nextDate;
       tickSerial = nextSerial;
     }
-    if (tickSerial < tickMinSerial) return [];
+    if (coordinate(tickSerial) < firstCoordinate) return [];
     const ticks: DateCategoryAxisPlan['majorTicks'] = [];
-    while (tickSerial <= tickMaxSerial) {
+    while (coordinate(tickSerial) <= lastCoordinate) {
       // An authored interval remains authored: when it exceeds the shared
       // tick-layer ceiling, omit the whole layer instead of painting a prefix
       // or inventing a coarser interval.
       if (ticks.length === MAX_AXIS_TICKS) return [];
-      ticks.push({ serial: tickSerial, fraction: axisFraction(tickSerial) });
-      const nextDate = addUnits(tickDate, step, unit);
+      ticks.push({
+        serial: tickSerial,
+        fraction: axisFraction(tickSerial),
+        labelFraction: categoryFraction(tickSerial),
+      });
+      const nextDate = addUnits(origin, ++index * step, unit);
       const nextSerial = utcDateToExcelSerial(nextDate, date1904);
       if (!(nextSerial > tickSerial)) break;
       tickDate = nextDate;
@@ -179,7 +233,13 @@ export function planDateCategoryAxis(
     }
     return ticks;
   };
-  const majorTicks = planTicks(majorUnit, majorStep);
+  const minLabelFraction = options.minLabelFraction;
+  const automatic = majorStep == null && minLabelFraction != null && minLabelFraction > 0
+    ? automaticInterval(majorUnit, minLabelFraction * range * UNIT_DAYS[baseUnit] / UNIT_DAYS[majorUnit])
+    : null;
+  const majorTicks = automatic
+    ? planTicks(automatic.unit, automatic.step, baseUnit)
+    : planTicks(majorUnit, majorStep);
   const majorCoordinates = new Set(majorTicks.map(tick => coordinate(tick.serial)));
   const minorTicks = minorStep == null
     ? []

@@ -9277,7 +9277,27 @@ describe('CH5 — category axis numFmt applies to category tick labels (§21.2.2
     expect(range[0].x + range[0].w).toBeCloseTo(range[1].x);
   });
 
-  it('keeps fractional calendar-unit labels fail-closed while sharing series positions', () => {
+  it.each(['line', 'stock'] as const)('keeps automatic %s date labels complete and apart', chartType => {
+    // Measured in the first and last month alone, September would overlap.
+    const rec = recordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType,
+      categories: Array.from({ length: 13 }, (_, month) =>
+        String(Date.UTC(2023, 4 + month, 1) / 86_400_000 + 25_569)),
+      catAxisIsDate: true,
+      catAxisFormatCode: 'mmmm yyyy',
+      series: [30, 10, 20].map(value => series({ values: Array(13).fill(value) })),
+    }), RECT, 1);
+    const labels = rec.texts.filter(text => / 202[34]$/.test(text.text));
+    expect(labels.length).toBeGreaterThan(2);
+    const width = (text: string) => rec.ctx.measureText(text).width;
+    for (let index = 1; index < labels.length; index++) {
+      const [left, right] = [labels[index - 1], labels[index]];
+      expect(right.x - left.x).toBeGreaterThan((width(left.text) + width(right.text)) / 2);
+    }
+  });
+
+  it('labels a fractional calendar unit automatically while sharing series positions', () => {
     const rec = strokedPolylineCtx();
     renderChart(rec.ctx, baseModel({
       chartType: 'line',
@@ -9303,7 +9323,8 @@ describe('CH5 — category axis numFmt applies to category tick labels (§21.2.2
     }), RECT, 1);
 
     const labels = rec.texts.map(text => text.text);
-    expect(labels.some(label => label.includes('/2024'))).toBe(false);
+    expect(labels.filter(label => label.includes('/2024')))
+      .toEqual(['1/1/2024', '2/1/2024', '3/1/2024', '4/1/2024']);
     const primary = rec.strokes.find(stroke => stroke.ss === '#4472C4' && stroke.points.length === 3);
     const secondary = rec.strokes.find(stroke => stroke.ss === '#ED7D31' && stroke.points.length === 3);
     expect(primary).toBeDefined();

@@ -13,7 +13,8 @@ import originMain from './category-separators.origin-main.json';
 // `localizedCategoryText`): separators only. For one representative chart per
 // paint-site class,
 // - en-US matches the frozen origin/main capture, with day-spaced date
-//   ticks for the four half-day major interval cases (#2369);
+//   ticks for the four half-day major interval cases (#2369), whose labels
+//   sit at the centre of their day as in PowerPoint (#2332);
 // - fr-FR paints the same labels in the same places, differing only in the
 //   decimal (`,`) and group (U+202F) separators of numbers;
 // - authored text (no numbers, no formats) paints under fr-FR exactly what
