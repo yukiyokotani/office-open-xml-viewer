@@ -13653,6 +13653,33 @@ describe('CH9 — error-bar stroke width follows the chart scale (§20.1.2.2.24)
   );
 });
 
+describe('CH9 — error-bar cap length (§21.2.2.20)', () => {
+  // PowerPoint control exports (chart-2332-errbars): 4.5 pt at every line width.
+  it.each([
+    ['line', 'y'], ['area', 'y'], ['stock', 'y'], ['clusteredColumn', 'y'],
+    ['clusteredBarH', 'x'], ['scatter', 'y'], ['scatter', 'x'],
+  ])('%s: %s caps keep one length whatever the line width', (chartType, dir) => {
+    for (const lineWidthEmu of [undefined, 3_175, 127_000]) {
+      const rec = segRecordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType, categories: ['1', '2'], valAxisMajorGridlines: false,
+        series: [series({
+          values: [10, 20],
+          errBars: [{
+            dir, barType: 'plus', plus: [2, 2], minus: [null, null],
+            noEndCap: false, color: 'AABBCC', lineWidthEmu,
+          }],
+        })],
+      }), RECT, 2);
+      const lengths = rec.segs.filter(segment => segment.ss === '#AABBCC')
+        .filter(segment => dir === 'y' ? segment.y0 === segment.y1 : segment.x0 === segment.x1)
+        .map(segment => Math.hypot(segment.x1 - segment.x0, segment.y1 - segment.y0));
+      expect(lengths).toHaveLength(2);
+      for (const length of lengths) expect(length).toBeCloseTo(9, 9);
+    }
+  });
+});
+
 describe('CH9 — scatter error-bar cap geometry (§21.2.2.20)', () => {
   it('keeps an x-error-bar end cap within an overlaid endpoint marker diameter', () => {
     const rec = markerRecordingCtx();
