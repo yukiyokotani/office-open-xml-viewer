@@ -1613,14 +1613,17 @@ export function renderBarChart(
   // midCat puts the points on the tick marks. PowerPoint control exports: alone
   // and beside an area or a line, columns stay centered on the points, one step
   // is their whole category, and the plot edge cuts the outer ones. Columns on
-  // the secondary axis are inferred. A date axis keeps its own plan, and no
-  // control covers horizontal bars.
-  const pointsOnTicks = !isH && !dateAxisPlan && n > 1 && !isCrossBetween(chart);
+  // the secondary axis are inferred. Horizontal bars do the same in Word and
+  // PowerPoint. A date axis keeps its own plan.
+  const pointsOnTicks = !dateAxisPlan && n > 1 && !isCrossBetween(chart);
   const categoryGap = (horizontal: boolean): number =>
-    horizontal ? ph / n : pw / (pointsOnTicks ? n - 1 : n);
-  const categoryOrigin = (horizontal: boolean): number => horizontal
-    ? py0 : pointsOnTicks ? px0 - categoryGap(false) / 2 : px0;
+    (horizontal ? ph : pw) / (pointsOnTicks ? n - 1 : n);
+  const categoryOrigin = (horizontal: boolean): number =>
+    (horizontal ? py0 : px0) - (pointsOnTicks ? categoryGap(horizontal) / 2 : 0);
   const catGap = categoryGap(isH);
+  const clipOuterBars = (paint: () => void): void => {
+    if (pointsOnTicks) paintWithin(ctx, { x: px0, y: py0, w: pw, h: ph }, paint); else paint();
+  };
   const catRev = catAxisReversed(chart);
   const categorySlotIndex = (ci: number, horizontal: boolean): number => horizontal
     ? (catRev ? ci : n - 1 - ci)
@@ -1634,8 +1637,10 @@ export function renderBarChart(
       - categoryBandSize(ci, horizontal) / 2
     : categoryOrigin(horizontal)
       + categorySlotIndex(ci, horizontal) * categoryGap(horizontal);
+  // The dates of horizontal bars are placed from the top. A line over them runs
+  // across the plot in the order of the categories.
   const categoryCenterX = (ci: number): number => dateAxisPlan
-    ? px0 + dateAxisPlan.positions[ci]! * pw
+    ? px0 + (isH ? 1 - dateAxisPlan.positions[ci]! : dateAxisPlan.positions[ci]!) * pw
     : categoryOrigin(false) + categorySlotIndex(ci, false) * categoryGap(false) + categoryGap(false) / 2;
   const clusterGeometry = (group: readonly ChartSeries[], categorySize: number) => {
     const owner = group[0];
@@ -2158,13 +2163,7 @@ export function renderBarChart(
           valueClipStart: py0,
           valueClipEnd: py0 + ph,
         })) {
-          if (pointsOnTicks) {
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(px0, py0, pw, ph);
-            ctx.clip();
-          }
-          paintChartStyleEffects(
+          clipOuterBars(() => paintChartStyleEffects(
             ctx,
             pointEffect,
             chartDataPointStyleRole(chart, 'dataPoint', sourceSeriesIndices.get(s) ?? si),
@@ -2172,8 +2171,7 @@ export function renderBarChart(
             { x: bx, y: by, w: barW, h: barH },
             ptToPx,
             target => paintBarAt(target, bx, by, barW, barH),
-          );
-          if (pointsOnTicks) ctx.restore();
+          ));
         }
         const seriesLabels = s.seriesDataLabels;
         const label = resolveChartExLabel(
@@ -2273,7 +2271,7 @@ export function renderBarChart(
           valueClipStart: px0,
           valueClipEnd: px0 + pw,
         })) {
-          paintChartStyleEffects(
+          clipOuterBars(() => paintChartStyleEffects(
             ctx,
             pointEffect,
             chartDataPointStyleRole(chart, 'dataPoint', sourceSeriesIndices.get(s) ?? si),
@@ -2281,7 +2279,7 @@ export function renderBarChart(
             { x: bx, y: by, w: barL, h: barW },
             ptToPx,
             target => paintBarAt(target, bx, by, barL, barW),
-          );
+          ));
         }
         const seriesLabels = s.seriesDataLabels;
         const label = resolveChartExLabel(
@@ -2564,7 +2562,7 @@ export function renderBarChart(
       } else {
         const ly = entry.fraction != null
           ? py0 + entry.fraction * ph
-          : py0 + categorySlotIndex(entry.categoryIndex, true) * catGap + catGap / 2;
+          : categoryStart(entry.categoryIndex, true) + catGap / 2;
         const boxStart = categoryLabelsRight ? px0 + pw + gap : x + legLeftW + catTitleBandW + tickLabelBandPx(0, 0, ptToPx);
         const boxEnd = horizLabelAxisX - gap;
         // Labels on the right start beside the axis; a PowerPoint control
@@ -2683,7 +2681,7 @@ export function renderBarChart(
     }
   }
 
-  if (lineSeries.length > 0 && (!isH || (linesOverBars && !dateAxisPlan))) {
+  if (lineSeries.length > 0 && (!isH || linesOverBars)) {
     const drawDecorations = (phase: 'background' | 'foreground'): void => {
       // No control shows them over horizontal bars.
       if (isH) return;
