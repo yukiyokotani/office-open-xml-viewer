@@ -67,6 +67,9 @@ export interface FormattedCell {
   /** The General number is shown through a text format (`@`, built-in 49) or
    *  between literals; see {@link generalForms} for what that changes. */
   generalComposed?: boolean;
+  /** The format has a text section alone (`@`, built-in 49, `"ID "@`): the
+   *  number is aligned as text under General alignment. */
+  textFormat?: boolean;
 }
 
 type GeneralSectionAffixes = NonNullable<ReturnType<typeof generalSectionAffixes>>;
@@ -784,7 +787,7 @@ function applyFormat(
   if (builtinNumeric) return applyFormatCode(num, builtinNumeric, date1904, undefined, undefined, regionalFormat);
   // 49 (`@`) has no numeric section: like an authored `@` code, a number
   // under it shows as General.
-  if (numFmtId === 49) return { text: formatGeneralText(num, regionalFormat), general: true, generalComposed: true };
+  if (numFmtId === 49) return { text: formatGeneralText(num, regionalFormat), general: true, generalComposed: true, textFormat: true };
   // 0 (General) and every unknown id.
   return { text: formatGeneralText(num, regionalFormat), general: true };
 }
@@ -1361,7 +1364,7 @@ function applyFormatCode(
   // text section left out (§18.8.30); shared with chart labels.
   const selected = selectFormatSection(num, formatCode);
   // A code with a text section alone (`@`, `"ID "@`): the number shows as General.
-  if (selected === null) return { text: formatGeneralText(num, regionalFormat), general: true, generalComposed: true };
+  if (selected === null) return { text: formatGeneralText(num, regionalFormat), general: true, generalComposed: true, textFormat: true };
   // No criterion met and no else → Excel shows "#" across the cell.
   if (selected === 'none') return { text: '#' };
   const { section: chosen, useMagnitude } = selected;

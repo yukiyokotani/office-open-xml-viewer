@@ -12,7 +12,11 @@ const PAIR: usize = 109;
 
 /// Whether every block of the document has the default margins (0) and
 /// borders (none), so belonging to one adds nothing that is drawn. It still
-/// separates tables (2.4.3). An array that is absent or does not read as a
+/// separates tables (2.4.3). It also separates paragraph borders: 2.6.2
+/// (sprmPBrcTop80 and its siblings) joins equal borders only within one
+/// block. The DOCX model cannot say that, so adjacent paragraphs with equal
+/// borders in two plain blocks are drawn in one box, without the lines
+/// between them. An array that is absent or does not read as a
 /// PGPArray does not show that.
 pub(super) fn are_plain(word: &[u8], table: &[u8]) -> bool {
     if u16_at(word, FIB_COUNT).is_ok_and(|count| usize::from(count) <= PAIR) {

@@ -124,6 +124,29 @@ pub fn load_chart_user_shapes_xml(
     read_part(&user_shapes_path)
 }
 
+/// Whether a chart without `<c:date1904>` counts its dates from 1900: only in a
+/// file that Office 2007 saved, which omits the element for that system. The
+/// file names its writer in `<AppVersion>` 12 of the extended properties part
+/// (ECMA-376 Part 1 §22.2). PowerPoint and Word control exports: 1900 with
+/// version 12, and 1904 (the parser's reading) with version 16, with a part
+/// that names no version and without the part. Versions 14 and 15 are inferred,
+/// and whether Office also looks at the application name is not measured.
+///
+/// The part is read only for a chart without the element.
+pub fn omitted_date1904_means_1900(
+    read_part: impl FnOnce(&str) -> Option<String>,
+    chart_doc: &roxmltree::Document<'_>,
+) -> bool {
+    crate::xml_node::child(chart_doc.root_element(), "date1904").is_none()
+        && read_part("docProps/app.xml").is_some_and(|xml| {
+            crate::depth::parse_guarded(&xml).is_ok_and(|doc| {
+                crate::xml_node::child(doc.root_element(), "AppVersion")
+                    .and_then(|version| version.text())
+                    .is_some_and(|text| text.trim().split('.').next() == Some("12"))
+            })
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,5 +287,34 @@ mod tests {
             );
             assert_eq!(shapes.as_deref(), expected, "TargetMode attribute {mode:?}");
         }
+    }
+
+    #[test]
+    fn omitted_date1904_means_1900_only_in_files_of_office_2007() {
+        let chart = |inner: &str| {
+            format!(
+                r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">{inner}</c:chartSpace>"#
+            )
+        };
+        let app = |version: &str| {
+            format!(
+                r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><AppVersion>{version}</AppVersion></Properties>"#
+            )
+        };
+        let read = |inner: &str, app_xml: Option<String>| {
+            let xml = chart(inner);
+            let doc = roxmltree::Document::parse(&xml).unwrap();
+            omitted_date1904_means_1900(|part| app_xml.filter(|_| part == "docProps/app.xml"), &doc)
+        };
+        assert!(read("", Some(app("12.0000"))));
+        for version in ["16.0000", "120.0", "1.2", ""] {
+            assert!(!read("", Some(app(version))), "{version:?}");
+        }
+        assert!(!read("", None));
+        assert!(!read("", Some("<broken".to_owned())));
+        // An authored element decides alone, and app.xml is not read for it.
+        let xml = chart("<c:date1904/>");
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        assert!(!omitted_date1904_means_1900(|_| unreachable!(), &doc));
     }
 }
