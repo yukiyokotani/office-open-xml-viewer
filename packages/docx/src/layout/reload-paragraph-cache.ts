@@ -21,7 +21,7 @@
  * paragraph ineligible, as does anything {@link eligible} declines.
  *
  * **What the realm adds** (above all `@font-face` rules and script-registered
- * faces of the page) is identified by {@link realmState}. It is read when the
+ * faces of the page) is identified by {@link RealmState}. It is read when the
  * services are made and once in every turn the cache is used, because it can
  * only change between two turns. When it changed, the session neither reads
  * nor writes any more: the document's own text service may already mix both
@@ -100,6 +100,8 @@ function release(holder: object): void {
   if (!holders.delete(holder) || holders.size > 0) return;
   clearTimeout(expiry);
   expiry = later(() => {
+    // Nothing may be kept after this: no timer would drop it again.
+    for (const session of openSessions) session.discardNoted();
     clear();
     referenceFonts.clear();
   }, RETENTION_MS);
@@ -202,26 +204,68 @@ function objectNumber(value: object): number {
 
 /** What the realm, not the document, contributes to a measurement: the
  * ambient language and raster scale of its canvases, the bidi provider, and
- * which faces the page itself registered, and whether each is loaded. The
- * library's own private families are left out: a route names them, and their
- * names stand for their bytes (embedded fonts, sentinels) or for one document
- * (served fonts, whose documents get no session). */
-function realmState(fonts: FontFaceSet): string {
-  const language = typeof document === 'undefined' ? undefined : document.documentElement?.lang;
-  let state = spell([language, globalThis.devicePixelRatio, objectNumber(getBidiEngineLifecycleToken())]);
-  fonts.forEach((face) => {
-    if (/^["']?(?:__ooxml_|ooxml-)/.test(face.family)) return;
-    state += `${spell([objectNumber(face), face.status, face.family, face.weight, face.style, face.stretch,
-      face.unicodeRange, face.featureSettings, face.variationSettings,
-      face.ascentOverride, face.descentOverride, face.lineGapOverride])};`;
-  });
-  return state;
+ * the faces the page itself registered. */
+class RealmState {
+  private readonly ambient = ambientState();
+  private readonly faces: FontFace[] = [];
+  private readonly statuses: FontFaceLoadStatus[] = [];
+
+  constructor(private readonly fonts: FontFaceSet) {
+    fonts.forEach((face) => {
+      if (isPrivateFace(face)) return;
+      this.faces.push(face);
+      this.statuses.push(face.status);
+    });
+  }
+
+  /** Asked once per turn, also of a page with a thousand faces: it compares
+   * identities and load states only. */
+  unchanged(): boolean {
+    let index = 0;
+    let same = true;
+    this.fonts.forEach((face) => {
+      if (!same || (face === this.faces[index] && face.status === this.statuses[index])) {
+        index++;
+        return;
+      }
+      same = isPrivateFace(face);
+    });
+    if (!same || index !== this.faces.length) return false;
+    const ambient = ambientState();
+    return this.ambient.every((fact, at) => Object.is(fact, ambient[at]));
+  }
+
+  /** The exact text of the state. Reading every descriptor of a thousand
+   * faces takes some milliseconds, so a document does it when it opens and
+   * again before it keeps something: results measured while a script rewrote
+   * a descriptor must not be kept under either state. */
+  text(): string {
+    return spell([this.ambient, this.faces.map((face) => [objectNumber(face), face.status, face.family,
+      face.weight, face.style, face.stretch, face.unicodeRange, (face as { sizeAdjust?: string }).sizeAdjust, face.featureSettings, face.variationSettings,
+      face.ascentOverride, face.descentOverride, face.lineGapOverride])]);
+  }
+}
+
+function ambientState(): readonly unknown[] {
+  return [typeof document === 'undefined' ? undefined : document.documentElement?.lang,
+    globalThis.devicePixelRatio, objectNumber(getBidiEngineLifecycleToken())];
+}
+
+/** The library's own private families are no part of the realm's state: a
+ * route names them, and their names stand for their bytes (embedded fonts,
+ * sentinels) or for one document (served fonts, whose documents get no
+ * session). */
+function isPrivateFace(face: FontFace): boolean {
+  return /^["']?(?:__ooxml_|ooxml-)/.test(face.family);
 }
 
 /** Quiet time after the last measurement before results are kept, and the
  * longest stretch of that work in one task. */
 const SETTLE_MS = 250;
 const SLICE_MS = 4;
+/** The most of it done at once for the next document, which may be the same
+ * one reloaded before the realm was idle. The rest stays noted. */
+const HANDOVER_MS = 50;
 /** Placements noted per paragraph, as in the document's own cache. */
 const MAX_NOTED_PLACEMENTS = 2;
 
@@ -266,11 +310,17 @@ export interface ReloadParagraphSessionOptions {
 
 export class ReloadParagraphSession {
   private readonly serial = ++sessionSerial;
-  private readonly realm: string;
-  private readonly services: number;
+  private readonly realm: RealmState;
+  private readonly realmText: string;
+  /** Nothing was measured since the state of the realm was compared in full. */
+  private realmCompared = false;
+  private servicesFact: number | undefined;
+  /** The cache has no room left for this document. */
+  private full = false;
   private readonly factNumbers = new WeakMap<object, number>();
   private readonly contents = new WeakMap<object, string>();
   private usable = true;
+  private released = false;
   private checked = false;
   private readonly holder = {};
   private readonly notedLines: Note[] = [];
@@ -281,12 +331,18 @@ export class ReloadParagraphSession {
   private adoptedFonts = 0;
 
   constructor(private readonly options: ReloadParagraphSessionOptions) {
-    for (const session of openSessions) session.keepNoted(Infinity);
-    this.realm = realmState(options.fonts);
+    const deadline = performance.now() + HANDOVER_MS;
+    for (const session of openSessions) session.keepNoted(deadline);
+    this.realm = new RealmState(options.fonts);
+    this.realmText = this.realm.text();
     clearTimeout(expiry);
     holders.add(this.holder);
     abandoned.register(this, this.holder);
-    this.services = factNumber(spell([options.text.fingerprint, options.serviceFacts, this.realm]));
+  }
+
+  private services(): number {
+    return this.servicesFact ??= factNumber(
+      spell([this.options.text.fingerprint, this.options.serviceFacts, this.realmText]));
   }
 
   /** A shorthand this document measures at the reference em. */
@@ -301,7 +357,7 @@ export class ReloadParagraphSession {
    * that do use the reference em are noted: an undecided one paints at its own
    * size. False when this document decides otherwise. */
   private adoptReferenceFonts(): boolean {
-    const fonts = referenceFonts.get(this.services);
+    const fonts = referenceFonts.get(this.services());
     if (!fonts || fonts.size === this.adoptedFonts) return true;
     this.adoptedFonts = fonts.size;
     for (const font of fonts) if (!this.options.usesReferenceEm(font)) return this.usable = false;
@@ -310,7 +366,14 @@ export class ReloadParagraphSession {
 
   /** The document is destroyed; {@link RETENTION_MS} starts with the last. */
   release(): void {
+    this.released = true;
     release(this.holder);
+  }
+
+  discardNoted(): void {
+    this.notedLines.length = 0;
+    this.notedPlacements.clear();
+    openSessions.delete(this);
   }
 
   /** What another document measured for the same paragraph: the complete
@@ -340,7 +403,7 @@ export class ReloadParagraphSession {
     lines: MeasuredParagraph | undefined,
     placed: AcquiredParagraphResult,
   ): void {
-    if (!this.current() || !eligible(paragraph, options)) return;
+    if (this.released || this.full || !this.current() || !eligible(paragraph, options)) return;
     // Page and note facts may belong to tables the document still fills.
     const handle = known ?? (paragraph.runs.some((run) => run.type === 'field'
       || (run.type === 'text' && run.noteRef !== undefined))
@@ -352,6 +415,7 @@ export class ReloadParagraphSession {
     placements.push({ ...shared, placed });
     if (placements.length > MAX_NOTED_PLACEMENTS) placements.shift();
     this.noteCount++;
+    this.realmCompared = false;
     openSessions.add(this);
     this.settling ??= this.settleAfter(SETTLE_MS);
   }
@@ -369,28 +433,34 @@ export class ReloadParagraphSession {
   /** Keeps what was noted, lines first: they are worth the most. Returns
    * whether nothing is left at `deadline`. */
   private keepNoted(deadline: number): boolean {
-    const usable = this.current();
+    const usable = this.current() && this.sameRealm();
     if (usable && this.fonts.size > 0) {
-      let fonts = referenceFonts.get(this.services);
-      if (!fonts) referenceFonts.set(this.services, fonts = new Set());
+      let fonts = referenceFonts.get(this.services());
+      if (!fonts) referenceFonts.set(this.services(), fonts = new Set());
       for (const font of this.fonts) fonts.add(font);
     }
     const keep = (note: Note): void => {
-      const handle = usable ? note.handle ?? this.handle(note.paragraph, note.options, note.dependsOnPosition) : undefined;
+      if (!usable || this.full) return;
+      const handle = note.handle ?? this.handle(note.paragraph, note.options, note.dependsOnPosition);
       if (!handle) return;
       if (note.lines && handle.lines) this.set(handle, handle.lines, withTextService(note.lines, undefined));
       if (note.placed && !(handle.lines && retainedBytes > SPARE_BYTES)) this.set(handle, handle.placed, withoutSegments(note.placed));
     };
-    while (this.notedLines.length > 0) {
-      if (performance.now() > deadline) return false;
-      keep(this.notedLines.shift()!);
+    try {
+      while (this.notedLines.length > 0) {
+        if (performance.now() > deadline) return false;
+        keep(this.notedLines.shift()!);
+      }
+      for (const [paragraph, notes] of this.notedPlacements) {
+        if (performance.now() > deadline) return false;
+        this.notedPlacements.delete(paragraph);
+        notes.forEach(keep);
+      }
+    } catch {
+      // Keeping is optional, and this may run inside another document's load.
+      this.usable = false;
     }
-    for (const [paragraph, notes] of this.notedPlacements) {
-      if (performance.now() > deadline) return false;
-      this.notedPlacements.delete(paragraph);
-      notes.forEach(keep);
-    }
-    openSessions.delete(this);
+    this.discardNoted();
     return true;
   }
 
@@ -403,7 +473,7 @@ export class ReloadParagraphSession {
     if (options.environment.layoutServices?.text !== this.options.text
       || options.measurer.context !== this.options.measureContext) return undefined;
     try {
-      const shared = `${this.services}${this.environmentKey(paragraph, options)}${this.contextKey(options.context)}`;
+      const shared = `${this.services()};${this.environmentKey(paragraph, options)}${this.contextKey(options.context)}`;
       let placed = 'P', lines = 'L';
       const item = (key: string, value: unknown) => {
         const text = `${key}:${spell(value)},`;
@@ -458,7 +528,10 @@ export class ReloadParagraphSession {
       throw error;
     }
     if (record) this.touch(handle.content, record);
-    if (!makeRoom(bytes, this.serial)) return;
+    if (!makeRoom(bytes, this.serial)) {
+      this.full = true;
+      return;
+    }
     if (!record) records.set(handle.content, record = { session: this.serial, bytes: 0, variants: new Map() });
     record.variants.set(key, { bytes, value });
     record.bytes += bytes;
@@ -473,9 +546,14 @@ export class ReloadParagraphSession {
     }
   }
 
+  private sameRealm(): boolean {
+    this.usable = this.realmCompared ||= this.realm.text() === this.realmText;
+    return this.usable;
+  }
+
   private current(): boolean {
     if (this.usable && !this.checked) {
-      this.usable = realmState(this.options.fonts) === this.realm;
+      this.usable = this.realm.unchanged();
       // The microtask runs before the event loop takes another task, and
       // nothing but another task (or later microtask) can change the faces.
       this.checked = true;

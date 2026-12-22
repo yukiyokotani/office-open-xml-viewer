@@ -299,6 +299,15 @@ describe('reuse of paragraph measurements by the next document', () => {
     });
   });
 
+  it('keeps nothing measured while a descriptor of a page face was rewritten', () => {
+    const face = { family: 'Host', status: 'loaded', ascentOverride: 'normal' } as Face & { ascentOverride: string };
+    const first = load({ faces: [face] });
+    acquire(first, paragraphOf());
+    face.ascentOverride = '50%';
+    vi.advanceTimersByTime(SETTLED_MS);
+    expect(reloadParagraphCacheUsage().paragraphs).toBe(0);
+  });
+
   it('decides the reference em again for every shorthand a result depends on', () => {
     const first = load();
     first.session.noteReferenceFont('10px Test Sans');
@@ -346,6 +355,61 @@ describe('reuse of paragraph measurements by the next document', () => {
     expect(reloadParagraphCacheUsage().paragraphs).toBe(1);
     vi.advanceTimersByTime(1);
     expect(reloadParagraphCacheUsage()).toEqual({ paragraphs: 0, bytes: 0 });
+  });
+
+  it('drops what a destroyed document still had to keep when its time is over', () => {
+    const now = vi.spyOn(performance, 'now');
+    // Every reading of the clock ends a slice, as slow as a throttled tab.
+    let clock = 0;
+    now.mockImplementation(() => clock += 1_000);
+    const first = load();
+    for (let index = 0; index < 60; index++) acquire(first, paragraphOf([run(`words ${index}`)]));
+    first.session.release();
+    acquire(first, paragraphOf([run('words after the end')]));
+    vi.setSystemTime(Date.now());
+    vi.advanceTimersByTime(RETENTION_MS + 1);
+    now.mockRestore();
+    vi.advanceTimersByTime(10 * RETENTION_MS);
+    expect(reloadParagraphCacheUsage()).toEqual({ paragraphs: 0, bytes: 0 });
+  });
+
+  it('does not run the numbers of two facts together', async () => {
+    // A module of its own, so that the numbers are known: services 1 with
+    // classes 22 and services 12 with classes 2 differ.
+    const path = './reload-paragraph-cache.js?own-numbers';
+    const own = await import(/* @vite-ignore */ path) as typeof import('./reload-paragraph-cache.js');
+    const base = load();
+    const paragraph = paragraphAcquisitionInput(paragraphOf(), source);
+    const open = (facts: unknown) => own.attachReloadParagraphSession({
+      text: base.services.text, measureContext: base.measureContext, fonts: fontSet([]),
+      serviceFacts: facts, usesReferenceEm: () => true,
+    })!;
+    const optionsWith = (classes: object) => ({
+      id: 'p', source, flowDomainId: 'f', ordinaryFlow: true, context: baseContext, exclusions: [],
+      placement: { startYPt: 1, paragraphXPt: 1, availableWidthPt: 100, maximumYPt: 700, suppressSpaceBefore: false },
+      measurer: { context: base.measureContext, fontFamilyClasses: classes },
+      environment: { layoutServices: base.services },
+    }) as unknown as ParagraphAcquisitionOptions;
+    const result = acquire(base, paragraphOf());
+    const keep = (session: ReloadParagraphSession, classes: object) => {
+      session.record(paragraph, optionsWith(classes), true, undefined, undefined, result);
+      vi.advanceTimersByTime(SETTLED_MS);
+    };
+    const shared = { family: 'shared' };
+    const sessions = [open(0)];
+    keep(sessions[0]!, shared);
+    // A round uses up one number for its services and two for its classes, so
+    // that both reach every remainder.
+    for (let round = 1; round <= 30; round++) {
+      const later = open(round);
+      sessions.push(later);
+      keep(later, shared);
+      for (const family of [`${round}a`, `${round}b`]) {
+        expect(sessions[0]!.find(paragraph, optionsWith({ family }), true)?.placed, family).toBeUndefined();
+      }
+    }
+    for (const session of sessions) session.release();
+    vi.advanceTimersByTime(RETENTION_MS);
   });
 
   it('stays within its size and prefers the document in use', () => {
