@@ -543,4 +543,15 @@ describe('word-note-separator-geometry', () => {
     expect(bands(plain)[0]).toEqual(bands(render(control({ kind: 'footnote' })))[0]);
     expect(ruleOf(leadingOf(plain))!.from.xPt).toBeCloseTo(72, 6);
   });
+
+  it('gives a separator story line of one tab the line of its paragraph mark', () => {
+    // WORD_TAB_ONLY_LINE_MARK_HEIGHT: the 20pt tab does not enter the band.
+    const heightPt = (second: string) => {
+      const note = separatorOf(`<w:p><w:r><w:separator/></w:r></w:p>${second}`);
+      return note.flowBounds.heightPt - note.story.advancePt;
+    };
+    const empty = heightPt('<w:p/>');
+    expect(empty).toBeGreaterThan(heightPt(''));
+    expect(heightPt('<w:p><w:r><w:rPr><w:sz w:val="40"/></w:rPr><w:tab/></w:r></w:p>')).toBeCloseTo(empty, 6);
+  });
 });
