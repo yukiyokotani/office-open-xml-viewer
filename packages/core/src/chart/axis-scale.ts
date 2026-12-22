@@ -42,7 +42,7 @@ export function niceStep(range: number, targetSteps = 5): number {
  *
  * ECMA-376 leaves an omitted `<c:majorUnit>` (§21.2.2.103) to the application.
  * Measured in PDFs of Word for Windows: 465 of 472 automatic axes, 13 to 398 pt
- * long with labels of 8 to 28 pt in seven fonts, follow this rule, and so do
+ * long with labels of 8 to 28 pt in eight fonts, follow this rule, and so do
  * percent-stacked axes and axes with authored bounds. Five of the other seven
  * are low plots above a category axis title, where Word leaves one step more.
  * PowerPoint and Excel choose the same units.
