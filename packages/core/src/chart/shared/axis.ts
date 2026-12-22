@@ -1,5 +1,5 @@
 // Classic chart axis helpers.
-import type { ChartDisplayUnits, ChartLabelBox, ChartManualLayout, ChartModel, ChartRect, SecondaryValueAxis } from '../../types/chart';
+import type { ChartAxisNumberFormat, ChartDisplayUnits, ChartLabelBox, ChartManualLayout, ChartModel, ChartRect, SecondaryValueAxis } from '../../types/chart';
 import { isCrossBetween, resolveGridline } from '../axis-style.js';
 import { chartFormatSections, type ChartFormatSections, formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
 import type { ChartLabelText } from '../chart-number-format.js';
@@ -370,6 +370,18 @@ export function valueAxisUnitInRendererSpace(
 }
 
 
+/** Number format of a percent-stacked value axis, whose ticks are ratios. The
+ * parser reports no code for `General`, linked or not. PowerPoint control
+ * export: an authored `General` with sourceLinked="0" shows 0 to 1. Linked
+ * (the default when omitted) or without `c:numFmt` the axis reads 0%. */
+export function percentAxisFormatCode(
+  code: string | null | undefined,
+  authored: ChartAxisNumberFormat | null | undefined,
+): string {
+  return code ?? (authored?.authoredCode === 'General' && authored.sourceLinked === false ? 'General' : '0%');
+}
+
+
 /** Format a primary value-axis tick from the renderer's data space. For a
  * percentStacked chart the plotted values are percentage points, while the
  * axis numFmt still expects the OOXML ratio (0.5 → 50%). */
@@ -380,7 +392,8 @@ export function formatPrimaryValueAxisTick(
 ): string {
   return formatChartValWithCode(
     (percentStacked ? value / 100 : value) / displayUnitDivisor(chart.valAxisDisplayUnits),
-    percentStacked ? (chart.valAxisFormatCode ?? '0%') : chart.valAxisFormatCode,
+    percentStacked
+      ? percentAxisFormatCode(chart.valAxisFormatCode, chart.valAxisNumberFormat) : chart.valAxisFormatCode,
     chart.date1904,
     chartFormatSections(chart, 'valAxisFormat'),
     chart.regionalFormat,

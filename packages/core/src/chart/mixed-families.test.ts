@@ -740,3 +740,29 @@ describe('percent stacks', () => {
     expect(ticks(chart, { chartType: 'stackedBarPct' })).toEqual(TENS.map(text => text === '0%' ? text : `-${text}`).reverse());
   });
 });
+
+describe('the number format of a percent axis', () => {
+  const general = (sourceLinked?: boolean) => ({ authoredCode: 'General', sourceLinked });
+  const ticks = (axis: 'primary' | 'secondary', format: object | undefined): string[] => {
+    const stack: Group = {
+      kind: 'line', grouping: 'percentStacked', axis: axis === 'secondary' ? axis : undefined,
+      series: [{ values: [1, 1, 1] }, { values: [3, 3, 3] }],
+    };
+    return render(model(axis === 'secondary' ? [{ kind: 'bar', series: [{ values: [1, 1, 1] }] }, stack] : [stack], {
+      ...(axis === 'primary' ? { chartType: 'stackedLinePct', valMax: null, valMin: null, valAxisNumberFormat: format } : {
+        valAxisHidden: true, secondaryValAxis: { hidden: false, crosses: 'max', numberFormat: format },
+      }),
+      valAxisMajorUnit: 0.5,
+    } as unknown as Partial<ChartModel>)).texts.map(({ text }) => text);
+  };
+
+  it.each(['primary', 'secondary'] as const)('shows ratios for an authored General on the %s axis', axis => {
+    const shown = ticks(axis, general(false));
+    expect(shown).toEqual(expect.arrayContaining(['0', '1']));
+    expect(shown.some(text => text.endsWith('%'))).toBe(false);
+  });
+
+  it.each(['primary', 'secondary'] as const)('stays 0%% on the %s axis when General is linked or absent', axis => {
+    for (const format of [general(true), general(), undefined]) expect(ticks(axis, format)).toContain('100%');
+  });
+});

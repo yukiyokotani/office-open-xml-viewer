@@ -10,7 +10,7 @@ import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
-import { catAxisReversed, catLabelRotationRad, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, valueAxisUnitInRendererSpace } from './axis.js';
+import { catAxisReversed, catLabelRotationRad, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, percentAxisFormatCode, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, valueAxisUnitInRendererSpace } from './axis.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
 
@@ -251,7 +251,7 @@ export function formatSecondaryValueAxisTick(
 ): string {
   return formatAxisTickWithUnits(
     percentStacked ? value / 100 : value,
-    sec.formatCode ?? (percentStacked ? '0%' : null),
+    percentStacked ? percentAxisFormatCode(sec.formatCode, sec.numberFormat) : sec.formatCode ?? null,
     chart.date1904,
     sec.displayUnits,
     chartFormatSections(sec),

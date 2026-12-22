@@ -26,6 +26,7 @@ import { dataLabelIsDeleted } from './data-label-style.js';
 
 import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 import { pptxPresetDashArray } from '../draw/dash.js';
+import { percentAxisFormatCode } from './shared/axis.js';
 import { finiteDataExtent, planNumericValueAxis, type NumericValueAxisPlan } from './axis-scale.js';
 import { chartFormatSections, formatCategoryLabel, formatChartValWithCode, localizedCategoryText } from './chart-number-format.js';
 import {
@@ -4497,7 +4498,8 @@ function renderCartesian(
               && displayUnitDivisor > 0
             ? value / displayUnitDivisor
             : value,
-        percent ? chart.valAxisFormatCode ?? '0%' : chart.valAxisFormatCode,
+        percent
+          ? percentAxisFormatCode(chart.valAxisFormatCode, chart.valAxisNumberFormat) : chart.valAxisFormatCode,
         chart.date1904,
         chartFormatSections(chart, 'valAxisFormat'),
         chart.regionalFormat,
