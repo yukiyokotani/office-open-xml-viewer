@@ -5,7 +5,7 @@ use crate::worksheet_reference::{
     parse_a1_range, resolve_worksheet_reference_with_visibility, resolve_worksheet_visibility,
     split_sheet_ref, ReferencedCellValue, ResolvedWorksheetReference, WorksheetReferenceSession,
 };
-use crate::{parse_rels_map, resolve_fill_color, resolve_sheet_path, resolve_zip_path};
+use crate::{parse_rels_map, resolve_sheet_path, resolve_zip_path};
 use ooxml_common::depth::parse_guarded;
 use ooxml_common::ns::{is_c_ns, is_r_ns, is_x_ns, is_xdr_ns};
 use ooxml_common::package_session::PackageLimitReporter;
@@ -1098,7 +1098,9 @@ struct XlsxColorResolver<'a> {
 
 impl ooxml_common::chart::ColorResolver for XlsxColorResolver<'_> {
     fn resolve_solid_fill(&self, node: roxmltree::Node<'_, '_>) -> Option<String> {
-        resolve_fill_color(&node, self.theme_colors)
+        // The colour of tick labels, legend and data-label text comes through
+        // here, which Excel writes as `tx1` with lumMod 65 % / lumOff 35 %.
+        parse_drawingml_color(node, self.theme_colors).map(|hex| hex.to_lowercase())
     }
 
     fn resolve_scheme_color(&self, name: &str) -> Option<String> {
@@ -1114,9 +1116,7 @@ impl ooxml_common::chart::ColorResolver for XlsxColorResolver<'_> {
     /// Shape fills (series / marker / dPt / errBars) resolve through the FULL
     /// DrawingML color grammar (transforms included), matching the historical
     /// `extract_solid_fill_in_drawingml` path so a scheme-color marker with a
-    /// `lumMod`/`lumOff` tint renders at the right strength. This is deliberately
-    /// heavier than [`Self::resolve_solid_fill`] (which xlsx keeps for callers
-    /// that pass an already-selected solidFill node).
+    /// `lumMod`/`lumOff` tint renders at the right strength.
     fn resolve_shape_fill(&self, parent: roxmltree::Node<'_, '_>) -> Option<String> {
         extract_solid_fill_in_drawingml(&parent, self.theme_colors)
     }
@@ -1195,13 +1195,16 @@ pub(crate) fn extract_solid_fill_in_drawingml(
     parent
         .children()
         .filter(|n| n.is_element() && n.tag_name().name() == "solidFill")
-        .find_map(|fill| {
-            ooxml_common::color::parse_color_node(
-                fill,
-                &crate::drawing::XlsxSchemeResolver { theme_colors },
-                ooxml_common::color::TintMode::PowerPointLinear,
-            )
-        })
+        .find_map(|fill| parse_drawingml_color(fill, theme_colors))
+}
+
+/// The colour of a `<a:solidFill>`, transforms included, as uppercase hex.
+fn parse_drawingml_color(solid_fill: roxmltree::Node, theme_colors: &[String]) -> Option<String> {
+    ooxml_common::color::parse_color_node(
+        solid_fill,
+        &crate::drawing::XlsxSchemeResolver { theme_colors },
+        ooxml_common::color::TintMode::PowerPointLinear,
+    )
 }
 
 #[cfg(test)]
@@ -1418,6 +1421,53 @@ mod solid_fill_color_tests {
         )
         .unwrap();
         assert_eq!(chart.series[0].color.as_deref(), Some("A6A6A6"));
+    }
+
+    /// The text colour Excel writes for every chart part of its current styles.
+    /// A Windows Excel PDF of the demo workbook paints these labels 595959.
+    #[test]
+    fn chart_text_colors_apply_their_luminance_transforms() {
+        let text = |tag: &str| {
+            format!(
+                r#"<c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr><a:solidFill><a:schemeClr val="{tag}">
+                  <a:lumMod val="65000"/><a:lumOff val="35000"/>
+                </a:schemeClr></a:solidFill></a:defRPr></a:pPr></a:p></c:txPr>"#
+            )
+        };
+        let xml = format!(
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="{A_NS}">
+              <c:chart><c:plotArea><c:barChart>
+                <c:barDir val="col"/><c:grouping val="clustered"/>
+                <c:ser><c:idx val="0"/><c:order val="0"/>
+                  <c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val>
+                </c:ser><c:axId val="1"/><c:axId val="2"/>
+              </c:barChart>
+              <c:catAx><c:axId val="1"/>{0}<c:crossAx val="2"/></c:catAx>
+              <c:valAx><c:axId val="2"/>{0}<c:crossAx val="1"/></c:valAx>
+              </c:plotArea><c:legend>{0}</c:legend></c:chart>
+            </c:chartSpace>"#,
+            text("tx1")
+        );
+        let doc = Document::parse(&xml).unwrap();
+        let mut colors = theme();
+        colors[0] = "#000000".into();
+        let resolver = XlsxColorResolver {
+            theme_colors: &colors,
+            theme_major_font_latin: None,
+            theme_minor_font_latin: None,
+            theme_format_scheme: None,
+        };
+        let chart = ooxml_common::chart::parse_chart_part(
+            doc.root_element(),
+            &ooxml_common::chart::ChartParseContext {
+                color_resolver: Some(&resolver),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(chart.cat_axis_font_color.as_deref(), Some("595959"));
+        assert_eq!(chart.val_axis_font_color.as_deref(), Some("595959"));
+        assert_eq!(chart.legend_font_color.as_deref(), Some("595959"));
     }
 
     #[test]
