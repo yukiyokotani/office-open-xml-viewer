@@ -569,6 +569,29 @@ mod tests {
             .is_err());
     }
 
+    /// Excel's PDF of rows of 1 and 0 twips: neither takes any space.
+    #[test]
+    fn rows_below_two_twips_keep_their_height() {
+        let mut geometry = Geometry::default();
+        for (index, height) in [(0, 1), (1, 0)] {
+            let data = [index, 0, 0, 0, 1, 0, height, 0, 0, 0, 0, 0, 0x40, 1, 15, 0];
+            geometry
+                .read(&Record {
+                    kind: 0x0208,
+                    offset: 0,
+                    data: &data,
+                })
+                .unwrap();
+        }
+        let mut model = worksheet();
+        model.rows = vec![row(1), row(2)];
+        geometry
+            .project(&mut model, None, &mut unbounded())
+            .unwrap();
+        assert_eq!(model.row_heights[&1], 0.05);
+        assert_eq!(model.row_heights[&2], 0.0);
+    }
+
     #[test]
     fn model_projection_preserves_defaults_rows_columns_and_flags() {
         let mut geometry = Geometry::default();

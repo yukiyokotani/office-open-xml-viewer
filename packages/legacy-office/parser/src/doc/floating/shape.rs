@@ -245,7 +245,9 @@ fn arc() -> (Vec<Vec<PathCmd>>, Vec<PathPaint>) {
         },
     ];
     let mut sector = curve.to_vec();
-    sector.extend([PathCmd::LineTo { x: 0.0, y: 1.0 }, PathCmd::Close]);
+    // Left open, which a fill closes: the renderer takes the line's start
+    // decoration from the first outline and gives none to a closed one.
+    sector.push(PathCmd::LineTo { x: 0.0, y: 1.0 });
     let paint = |fill: Option<&str>, stroke| PathPaint {
         fill_rule: None,
         fill: fill.map(Into::into),
@@ -1217,7 +1219,7 @@ fn rgb(color: u32, alpha: u32) -> Result<String, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn record(kind: u16, options: u16, body: &[u8]) -> Vec<u8> {
@@ -1240,7 +1242,7 @@ mod tests {
         record(kind, ((properties.len() as u16) << 4) | 3, &body)
     }
 
-    fn container(primary: &[(u16, u32)], tertiary: &[(u16, u32)], extra: &[u8]) -> Vec<u8> {
+    pub fn container(primary: &[(u16, u32)], tertiary: &[(u16, u32)], extra: &[u8]) -> Vec<u8> {
         record(
             0xf004,
             15,
@@ -1253,7 +1255,7 @@ mod tests {
         )
     }
 
-    fn read(kind: u16, flags: u32, bytes: &[u8], extent: [i64; 2]) -> Result<Facts, String> {
+    pub fn read(kind: u16, flags: u32, bytes: &[u8], extent: [i64; 2]) -> Result<Facts, String> {
         let (shape, _) = crate::officeart::record_with_end(bytes, 0, &mut 1000, "test").unwrap();
         Facts::read(kind, flags, false, shape, extent, &mut 1000)
     }
@@ -1572,8 +1574,10 @@ mod tests {
             length: "sm",
         };
         for flags in [0xa00, 0xa40, 0xa80, 0xac0] {
-            let callout = read(51, flags, &bytes, [9000, 3000]).unwrap();
-            assert_eq!(callout.line.unwrap().ends, [Some(end), Some(start)]);
+            for kind in [42, 51] {
+                let callout = read(kind, flags, &bytes, [9000, 3000]).unwrap();
+                assert_eq!(callout.line.unwrap().ends, [Some(end), Some(start)]);
+            }
             for kind in [20, 32, 38] {
                 let connector = read(kind, flags, &bytes, [9000, 3000]).unwrap();
                 assert_eq!(connector.line.unwrap().ends, [Some(start), Some(end)]);
@@ -2104,6 +2108,7 @@ mod tests {
         // An arc is filled to its corner and has its line on the curve only.
         let facts = read(19, 0xa00, &container(&[], &[], &[]), [9000, 3000]).unwrap();
         assert_eq!((facts.preset, facts.subpaths.len()), (None, 2));
+        assert!(!matches!(facts.subpaths[0].last(), Some(PathCmd::Close)));
         assert!(!facts.path_paint[0].stroke && facts.path_paint[0].fill.is_none());
         assert!(facts.path_paint[1].stroke && facts.path_paint[1].fill.is_some());
         assert!(best_effort().is_empty());

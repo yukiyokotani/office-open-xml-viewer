@@ -70,7 +70,7 @@ impl Border {
         // eight line widths, and its line is the topmost or leftmost of
         // them: in Word's PDFs the top and left lines of 1 pt boxes are
         // 7 pt further out than those of single boxes, and of a 3 pt box
-        // 21 pt. The model cannot hold the seven widths below the bottom
+        // 21 pt, whatever the stored space (4 and 14 pt). The model cannot hold the seven widths below the bottom
         // line, by which the next paragraph is too high here.
         let kind = size - 3;
         if value[kind] != 0xff {

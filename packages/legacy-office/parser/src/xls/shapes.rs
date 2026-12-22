@@ -690,13 +690,19 @@ impl Leaf {
             table.add(opid, value)?;
         }
         // fAutoTextMargin (2.3.21.15) replaces the margins a shape states.
-        // One from the drawing defaults does not: Excel's PDF of shapes with
-        // margins of 0 under such a default has the text at their edge.
-        let automatic_margins = table.boolean(0xbf, 3).unwrap_or(
-            defaults.boolean(0xbf, 3) == Some(true)
-                && !(0x81..=0x84).any(|id| table.values.contains_key(&id)),
-        );
-        let table = table.with_defaults(defaults);
+        // One from the drawing defaults replaces only those of the defaults:
+        // Excel's PDF of shapes with margins of 0 under such a default has
+        // the text at their edge.
+        let automatic_margins = table.boolean(0xbf, 3);
+        let stated = [0x81, 0x82, 0x83, 0x84].map(|id| table.values.contains_key(&id));
+        let mut table = table.with_defaults(defaults);
+        if automatic_margins.is_none() && defaults.boolean(0xbf, 3) == Some(true) {
+            for (id, stated) in (0x81..).zip(stated) {
+                if !stated {
+                    table.values.remove(&id);
+                }
+            }
+        }
         let mut paint = Paint::default();
         let mut margins = DEFAULT_MARGINS;
         let mut wrap = "square";
@@ -864,7 +870,7 @@ impl Leaf {
         if table.boolean(0x33f, 6).is_some() || table.boolean(0x33f, 7).is_some() {
             return Err(unsupported("XLS drawing flip overrides are not projected"));
         }
-        if automatic_margins {
+        if automatic_margins == Some(true) {
             margins = DEFAULT_MARGINS;
         }
 
