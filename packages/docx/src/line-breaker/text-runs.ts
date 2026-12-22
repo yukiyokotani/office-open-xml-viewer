@@ -2,7 +2,7 @@ import type { DocxTextRun, FieldRun } from '../types';
 import type { NumberFormat } from '@silurus/ooxml-core';
 import { isCjkBreakChar, isComplexScriptCodePoint, formatOrdinalNumber, parseFieldFormatSwitch, formatDateTimePicture, parseDateTimePictureSwitch, lineBreakClass } from '@silurus/ooxml-core';
 import { scriptSlot, type ParagraphLayoutRun } from '../layout/text.js';
-import { RTL_PRIMARY_SUBTAGS } from '../layout/line-compatibility.js';
+import { RTL_PRIMARY_SUBTAGS, wordIsTraditionalChinese } from '../layout/line-compatibility.js';
 import { wordNeutralAttachesToActiveScript } from '../layout/script-compatibility.js';
 import type { LayoutTextSeg, LineLayoutEnvironment } from './model.js';
 
@@ -263,19 +263,28 @@ export function resolveFieldText(f: FieldRun, environment: LineLayoutEnvironment
 
 
 /** Whether the character of `segment` at `offset` divides like an ideograph
- * (WORD_AUTOFIT_LATIN_WORD_WITH_MARK): one of the East Asian ranges, or one
- * that takes the run's East Asian font (§17.3.2.26), which a symbol does only
- * with w:hint="eastAsia", in Japanese or Chinese text or where no East Asian
- * language is known. */
+ * (WORD_AUTOFIT_LATIN_WORD_WITH_MARK): one of the East Asian ranges, an emoji
+ * beyond U+FFFF, or with w:hint="eastAsia" one that takes the run's East Asian
+ * font (§17.3.2.26), in Japanese or Chinese text or, but for a letter, where no
+ * East Asian language is known. */
 export function dividesLikeIdeograph(segment: LayoutTextSeg, offset: number): boolean {
   const codePoint = segment.text.codePointAt(offset) ?? 0;
   if (codePoint <= 0x7f) return false;
   // The planes of ideographs (CJK Unified Ideographs Extension B onwards).
   if (isCjkBreakChar(codePoint) || codePoint >= 0x20000 && codePoint <= 0x3ffff) return true;
   const request = segment.textShapeRequest;
-  return request !== undefined && /^(?:(?:ja|zh)(?:[-_]|$)|$)/iu.test(request.eastAsiaLanguage ?? '')
-    && scriptSlot(codePoint, request.complexScript ?? false,
-      request.fontHint, request.eastAsiaLanguage, request.eastAsiaFontCharset) === 'eastAsia';
+  if (request === undefined) return false;
+  const language = (request.eastAsiaLanguage ?? '').toLowerCase();
+  const known = /^(?:ja|zh)(?:[-_]|$)/u.test(language);
+  if (!known && language !== '') return false;
+  const character = String.fromCodePoint(codePoint);
+  // The slot table (§17.3.2.26) gives the East Asian font to every character
+  // beyond U+FFFF, letters of other scripts too.
+  if (request.fontHint !== 'eastAsia') return codePoint > 0xffff && request.complexScript !== true && /\p{Emoji}/u.test(character);
+  if (!known && /\p{L}/u.test(character)) return false;
+  if (codePoint === 0xb7 && known && language.startsWith('zh') && !wordIsTraditionalChinese(language)) return false;
+  return scriptSlot(codePoint, request.complexScript ?? false,
+    request.fontHint, request.eastAsiaLanguage, request.eastAsiaFontCharset) === 'eastAsia';
 }
 
 /** Returns true when any code point of `text` permits a line break between

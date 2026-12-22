@@ -1713,6 +1713,11 @@ export const RTL_PRIMARY_SUBTAGS = new Set([
   'ar', 'fa', 'ur', 'he', 'iw', 'yi', 'ji', 'ps', 'sd', 'ug', 'dv', 'syr', 'ckb',
 ]);
 
+/** Whether a Chinese language tag, in lower case, names Traditional Chinese. */
+export function wordIsTraditionalChinese(language: string): boolean {
+  return /(?:^|-)(?:tw|hk|mo)(?:-|$)|hant/u.test(language);
+}
+
 /** Compatibility projection governed by
  * {@link WORD_OVERFLOW_PUNCTUATION_LANGUAGE_SETS}. */
 export function wordIsOverflowPunctuation(
@@ -1727,7 +1732,7 @@ export function wordIsOverflowPunctuation(
   if (normalized?.startsWith('ja')) return WORD_OVERFLOW_PUNCTUATION.ja.has(character);
   if (normalized?.startsWith('ko')) return WORD_OVERFLOW_PUNCTUATION.ko.has(character);
   if (normalized?.startsWith('zh')) {
-    return (/(?:^|-)(?:tw|hk|mo)(?:-|$)|hant/u.test(normalized)
+    return (wordIsTraditionalChinese(normalized)
       ? WORD_OVERFLOW_PUNCTUATION.zhHant
       : WORD_OVERFLOW_PUNCTUATION.zhHans).has(character);
   }

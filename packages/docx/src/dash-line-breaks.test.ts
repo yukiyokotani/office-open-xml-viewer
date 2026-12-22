@@ -332,6 +332,29 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     expect(wrapped(r('AB ') + r('CDEF\u25cb', HINT), { eastAsia: 'ja-JP', widthPt: 60 })).toBe('AB |CDEF\u25cb');
   });
 
+  it('keeps letters whole that take no East Asian font by a hint in a known language', () => {
+    const HINT = '<w:rFonts w:hint="eastAsia"/>';
+    const lines = (token: string, eastAsia?: string, rPr = '') =>
+      wrapped(r('AB ') + r(token, rPr), { ...(eastAsia ? { eastAsia } : {}), widthPt: 60 });
+    // Letters beyond U+FFFF of no ideographic plane, without the hint: Gothic,
+    // Adlam, Chakma, Arabic and mathematical letters.
+    for (const letter of ['\u{10330}', '\u{1e900}', '\u{11103}', '\u{10ec3}', '\u{1d400}']) for (const eastAsia of ['ja-JP', 'zh-CN', undefined]) {
+      expect(lines(letter.repeat(5), eastAsia), `${letter} ${eastAsia}`).toBe(`AB |${letter.repeat(5)}`);
+    }
+    // Emoji divide.
+    for (const eastAsia of ['ja-JP', 'zh-CN', undefined]) {
+      expect(lines('\u{1f600}'.repeat(5), eastAsia), String(eastAsia)).toBe(`AB ${'\u{1f600}'.repeat(3)}|${'\u{1f600}'.repeat(2)}`);
+    }
+    // Hinted letters where no East Asian language is known; symbols divide.
+    for (const word of ['\u043f\u0440\u0438\u0432\u0435', '\u03b1\u03b2\u03b3\u03b4\u03b5']) {
+      expect(lines(word, undefined, HINT)).toBe(`AB |${word}`);
+    }
+    expect(lines('\u25cb'.repeat(5), undefined, HINT)).toBe('AB \u25cb\u25cb\u25cb|\u25cb\u25cb');
+    // A middle dot is a letter of the word in Simplified Chinese only.
+    expect(lines('kN\u00b7mm', 'zh-CN', HINT)).toBe('AB |kN\u00b7mm');
+    for (const eastAsia of ['zh-TW', 'ja-JP']) expect(lines('kN\u00b7mm', eastAsia, HINT), eastAsia).toBe('AB kN\u00b7|mm');
+  });
+
   it('hangs no closing mark of a unit after a dash', () => {
     // WORD_JUSTIFICATION_PUNCTUATION_HANG: none in a table cell or in mode 15,
     // with or without a document grid.
