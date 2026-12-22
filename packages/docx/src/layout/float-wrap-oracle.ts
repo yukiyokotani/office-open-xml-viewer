@@ -2,6 +2,7 @@ import {
   prepareFloatWrap,
   computePreparedLineFloatWindow,
   classifyClearBreak,
+  pictureStripEnd,
   skipPastTopAndBottom,
   type ClearBreakQuery,
   type ClearBreakAction,
@@ -51,6 +52,9 @@ export interface WrapOracle {
   /** What a clearing text-wrapping break does on its own line
    *  (`classifyClearBreak`). Absent: the boundary has no objects. */
   clearBreak?(query: ClearBreakQuery): ClearBreakAction;
+  /** `pictureStripEnd` in the column band of `lineWindow`. */
+  stripEnd?(topYPt: number, heightPt: number, nextTopYPt: number, nextHeightPt: number,
+    columnXPt: number, columnWidthPt: number): number | null;
 }
 
 /** Adapt immutable scale-1 exclusion geometry to the paragraph placement
@@ -110,5 +114,8 @@ export function createFloatWrapOracle(
       xRightPt: query.breakLineXPt + query.breakLineWidthPt,
       readingDirection: 'ltr',
     }),
+    stripEnd: (topYPt, heightPt, nextTopYPt, nextHeightPt, columnXPt, columnWidthPt) => pictureStripEnd(
+      prepared, topYPt, heightPt, nextTopYPt, nextHeightPt, columnXPt, columnXPt + columnWidthPt,
+      reference ?? { xLeftPt: columnXPt, xRightPt: columnXPt + columnWidthPt, readingDirection: 'ltr' }),
   };
 }

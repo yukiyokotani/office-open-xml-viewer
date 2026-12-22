@@ -619,7 +619,7 @@ describe('lineRule=auto (multiple spacing) pins the baseline at natural ascent �
   });
 });
 
-describe('lineRule=exact puts the baseline four fifths down; atLeast keeps the centred placement', () => {
+describe('lineRule=exact puts the baseline four fifths down; atLeast adds its space above the text', () => {
   it('exact 20pt puts the baseline 16pt below the line top (WORD_EXACT_LINE_BASELINE)', async () => {
     const calls = await renderAndRead(paragraph('T', exact(20)));
     const t = calls.find((c) => c.text === 'T');
@@ -628,12 +628,12 @@ describe('lineRule=exact puts the baseline four fifths down; atLeast keeps the c
     expect(t!.y).toBeCloseTo(16, TOL);
   });
 
-  it('atLeast 20pt centres the glyph box (half-leading above and below)', async () => {
+  it('atLeast 20pt puts the added space above the glyph box (WORD_AT_LEAST_LINE_LEADING_BEFORE)', async () => {
     const calls = await renderAndRead(paragraph('T', atLeast(20)));
     const t = calls.find((c) => c.text === 'T');
     expect(t).toBeDefined();
-    // atLeast → max(natural 10, 20) = 20; centred: top + (20 − 10)/2 + 8 = 13.
-    expect(t!.y).toBeCloseTo(13, TOL);
+    // atLeast → max(natural 10, 20) = 20; the 10 added lie above: top + 10 + 8 = 18.
+    expect(t!.y).toBeCloseTo(18, TOL);
   });
 
   it('atLeast below natural collapses to natural (no extra, baseline at ascent)', async () => {

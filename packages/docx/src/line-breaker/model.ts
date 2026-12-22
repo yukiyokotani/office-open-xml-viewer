@@ -260,6 +260,10 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * East Asian code point. This covers an East-Asian anchor host and the
    * w:useFELayout + rFonts@hint=eastAsia compatibility path. */
   metricEastAsian?: true;
+  /** With {@link metricEastAsian}: the text is neither East Asian nor set in a
+   * Far East face, so its grid cells are counted from this face's own single
+   * line (WORD_USE_FE_LAYOUT_INHERITED_GRID_MINIMUM). */
+  ownFaceGridCells?: true;
   bold: boolean;
   italic: boolean;
   underline: boolean;
@@ -294,9 +298,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   resolvedDesignAscentRatio?: number;
   resolvedDesignDescentRatio?: number;
   resolvedEastAsianLineHeightRatio?: number;
-  /** Selected-face OS/2 xAvgCharWidth / unitsPerEm. The bounded inter-word
-   * minimum uses half this scalar; it is never a natural advance. */
-  latinSpaceAverageWidthRatio?: number;
+  /** Least advance of this segment's U+0020 on a homogeneous Latin line, per
+   * unit of font size (wordLatinSpaceFloorRatio); never a natural advance. */
+  latinSpaceFloorRatio?: number;
   /** Set only when the document requests the registered compression mode. */
   latinSpaceCompressionEligible?: true;
   /** Retained paint advance is shorter than the natural space by this amount. */

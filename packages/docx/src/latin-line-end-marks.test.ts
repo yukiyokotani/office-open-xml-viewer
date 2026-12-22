@@ -107,6 +107,14 @@ describe('word-latin-line-end-marks-mode15', () => {
     }
   });
 
+  it('keeps a mark after a digit inside as one after a letter', () => {
+    const number = para(`${LEAD}HHHHHH9, tttt tttt`, 'left');
+    for (const compatibilityMode of [15, 16]) {
+      expect(firstLine(number, { compatibilityMode }), String(compatibilityMode)).toBe(PUSHED);
+    }
+    expect(firstLine(number, { compatibilityMode: 14 })).toBe(`${LEAD}HHHHHH9,`);
+  });
+
   it('lets the mark extend past the limit below mode 15', () => {
     for (const settings of [undefined, { compatibilityMode: 11 }, { compatibilityMode: 12 }, { compatibilityMode: 14 }] as Array<DocSettings | undefined>) {
       for (const alignment of ['left', 'center', 'right'] as const) {
@@ -150,9 +158,10 @@ describe('word-latin-line-end-marks-mode15', () => {
     expect(wordOverflowPunctuation(true, 'left', true, false, 'paragraphs')).toBe('latin-marks-inside');
     expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', '.', 'H')).toBe(true);
     expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', '.', '\u00e9')).toBe(true);
+    expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', ',', '4')).toBe(true);
     // Another mark, other text before it, or the plain setting keep the extension.
     expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', ')', 'H')).toBe(false);
-    for (const previous of ['\u05d6', '\u65e5', '9', '\u2163', ')', undefined]) {
+    for (const previous of ['\u05d6', '\u65e5', '\u0669', '\u2163', ')', undefined]) {
       expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', '.', previous), String(previous)).toBe(false);
     }
     expect(wordLatinLineEndMarkStaysInside(true, '.', 'H')).toBe(false);

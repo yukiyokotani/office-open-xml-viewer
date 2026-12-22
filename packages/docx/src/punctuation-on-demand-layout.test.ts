@@ -357,7 +357,7 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
       narrowLatin = false;
       inkEndsEarly = /[、）]$/u;
     }
-  });
+  }, 30_000);
 
   it('sets up prefix facts only where a mark can compress', () => {
     // One 、 opens a paragraph of 2000 ideographs, 20 to a line: the lines

@@ -174,6 +174,7 @@ type AcquisitionInputClass = 'services' | 'engine-run' | 'primitive';
 const acquisitionOptionClasses: Record<keyof ParagraphAcquisitionOptions, AcquisitionInputClass> = {
   id: 'primitive', flowDomainId: 'primitive', ordinaryFlow: 'primitive',
   anchorCellContentHeightPt: 'primitive', anchorCellSplitRow: 'primitive',
+  anchorCellExactRow: 'primitive',
   storyAnchorMarginBottomPt: 'primitive', carriedNoteMarginBottomPt: 'primitive',
   containerShading: 'primitive', frameGroupMember: 'primitive', trailingExtentPt: 'primitive',
   continuesFromPrevious: 'primitive', sourceRangeStart: 'primitive',

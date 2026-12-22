@@ -161,6 +161,8 @@ export interface BodyAcquisitionState extends AnchorFloatRegistrationState {
   /** That cell is a fragment of a row split across pages
    * (TableCellLayoutInput.splitRowFragment). */
   anchorCellSplitRow?: boolean;
+  /** That cell is in a row of exact height (WORD_ROTATED_CELL_FLOATING_PICTURE). */
+  anchorCellExactRow?: boolean;
   textBoxStoryHostFrames?: Readonly<{
     frames: Readonly<{ page: LayoutRect; margin: LayoutRect }>;
     flowPt: Readonly<{ xPt: number; yPt: number }>;

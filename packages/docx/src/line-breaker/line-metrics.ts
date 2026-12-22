@@ -4,7 +4,7 @@ import { canvasFontRouteFaces, measureResolvedCanvasFontBoxRatio, SYNTHETIC_ASCE
 import type { NumberingMarkerShapeInput } from '../layout/types.js';
 import type { MeasurementTextContext } from '../layout/measurement-capabilities.js';
 import type { ParagraphLayoutSource, TextLayoutService } from '../layout/text.js';
-import { wordDegenerateLineSpacingIsSingle, wordEastAsianGridLineCells, wordFarEastSingleLinePx, wordGridAtLeastLineHeightPx, wordUseFeLayoutInheritedGridHeightPx, wordUseFeLayoutParagraphMarkGridAdvancePx, wordInlinePictureAutoLineHeightPx, wordLatinDesignGridSingleHeight, gridCellsExtent, WORD_EMPTY_MARK_ASCII_FACE, WORD_EMPTY_MARK_DESIGN_GRID_CELLS, wordVerticalSingleLinePx } from '../layout/line-compatibility.js';
+import { wordDegenerateLineSpacingIsSingle, wordEastAsianGridLineCells, wordFarEastSingleLinePx, wordUseFeLayoutInheritedGridHeightPx, wordUseFeLayoutParagraphMarkGridAdvancePx, wordInlinePictureAutoLineHeightPx, wordLatinDesignGridSingleHeight, gridCellsExtent, WORD_EMPTY_MARK_ASCII_FACE, WORD_EMPTY_MARK_DESIGN_GRID_CELLS, WORD_GRID_SPECIFIED_LINE_CELLS, wordVerticalSingleLinePx } from '../layout/line-compatibility.js';
 import { type DocGridCtx, type LayoutLine } from './model.js';
 import { isGridLineRule } from './advance.js';
 import { buildFont, getDefaultFontFamily, getDefaultFontSize } from './font-routes.js';
@@ -62,13 +62,12 @@ export function eastAsianGridCountSinglePx(intendedSinglePx: number, emPx: numbe
  * (fontBoundingBoxAscent + fontBoundingBoxDescent) per ECMA-376 §17.3.1.33.
  *
  *   auto    → natural × value ("single" = 1 natural line, "double" = 2).
- *             When the docGrid line axis is active, the
- *             multiplier applies against the grid pitch instead, with a
- *             floor of the natural line height.
+ *             When the docGrid line axis is active, the multiplier applies
+ *             against the grid pitch instead, with a floor of the line's
+ *             whole cells (`word-grid-specified-line-cells`).
  *   exact   → value in pt, converted to px (ignores font and grid).
- *   atLeast → max(natural, authored minimum, active grid minimum).
- *             `word-grid-at-least-tall-line-unsnapped` owns the explicit
- *             tall-line compatibility branch.
+ *   atLeast → max(natural, authored minimum), and on an active grid at least
+ *             the line's whole cells (`word-grid-specified-line-cells`).
  *   null    → natural, or grid pitch if the section defines one.
  *
  * Exported for unit tests only — not part of the package API (not
@@ -175,7 +174,12 @@ export function lineBoxHeight(
           ? wordUseFeLayoutInheritedGridHeightPx(allocated, pitchPx, ls.value)
           : allocated;
       }
-      return ls.value === 1 ? gridSingleCell() : Math.max(natural, pitchPx * ls.value);
+      void WORD_GRID_SPECIFIED_LINE_CELLS;
+      // WORD_GRID_SPECIFIED_LINE_CELLS: the multiple applies to the pitch and
+      // never cuts the line below its whole cells. Those count East Asian
+      // text only, so taller Latin text, raised text or an inline object
+      // beside it keeps its natural height.
+      return ls.value === 1 ? gridSingleCell() : Math.max(natural, gridSingleCell(), pitchPx * ls.value);
     }
     if (inlinePictureTextSinglePx > 0 && ls.value >= 1) {
       // The object owns its baseline-union extent; the authored auto leading
@@ -200,15 +204,14 @@ export function lineBoxHeight(
   }
   if (ls.rule === 'exact') return ls.value * scale;
   if (ls.rule === 'atLeast') {
-    // §17.18.48 establishes the authored minimum and §17.6.5 establishes the
-    // grid pitch, but neither clause specifies how a tall, plain line with an
-    // explicit atLeast value combines with whole-cell grid allocation.
-    // `word-grid-at-least-tall-line-unsnapped` preserves the raw content height;
-    // ruby and inherited-only spacing retain their established whole-cell path.
-    const gridMinimum = hasGrid
-      ? (hasRuby || inheritedOnly ? gridSingleCell() : pitchPx)
-      : 0;
-    return wordGridAtLeastLineHeightPx(natural, ls.value * scale, gridMinimum);
+    // WORD_GRID_SPECIFIED_LINE_CELLS: on a grid the minimum is a floor of the
+    // line's whole cells, and a minimum of zero takes the line off the grid:
+    // it keeps the single line whose cells are counted otherwise.
+    // A negative value was not measured: it keeps one pitch as its floor.
+    const cells = !hasGrid ? 0
+      : ls.value === 0 ? (eastAsian ? gridCountSinglePx ?? 0 : 0)
+      : ls.value < 0 && !hasRuby && !inheritedOnly ? pitchPx : gridSingleCell();
+    return Math.max(natural, cells, ls.value * scale);
   }
   return natural;
 }
@@ -380,6 +383,7 @@ export function paragraphMarkLineMetrics(
   let asc: number;
   let desc: number;
   let nativeMarkRatio: number | null = null;
+  let ownFaceGridCells = false;
   if (textLayoutService) {
     const bold = markWeight >= 600;
     const italic = markStyle === 'italic';
@@ -424,6 +428,7 @@ export function paragraphMarkLineMetrics(
     // ownership does not apply (see metricCoversText).
     const gridActive = (grid?.linePitchPt ?? 0) > 0 && grid?.type != null && grid.type !== 'default';
     const projection = fontLineBoxProjection(textLayoutService, gridActive);
+    ownFaceGridCells = !markUsesEastAsianFace && selectedFont !== undefined && selectedFont.authoredFarEast !== true;
     resolvedLocalFont = selectedFont
       ? projectedResourceMetric(selectResourceMetric(indexedFontMetrics(
           textLayoutService.fontMetrics ?? textLayoutService.localMetrics,
@@ -514,7 +519,11 @@ export function paragraphMarkLineMetrics(
   }
   const gridCountSingle = eastAsian
     ? Math.max(
-        eastAsianGridCountSinglePx(designIntendedSingle, fs * scale),
+        // As Latin text: a Latin mark face counts from its own single line,
+        // measured if need be.
+        ownFaceGridCells && resolvedLocalFont?.farEastCodePage !== true
+          ? designIntendedSingle || intendedSingle || asc + desc
+          : eastAsianGridCountSinglePx(designIntendedSingle, fs * scale),
         minimumAscentPx > 0 ? asc + desc : 0,
       )
     : undefined;
@@ -522,14 +531,9 @@ export function paragraphMarkLineMetrics(
   // mark counts whole cells from its face's admitted design single line, of
   // either code-page class. A Canvas-only box keeps the one-cell floor.
   void WORD_EMPTY_MARK_DESIGN_GRID_CELLS;
-  // The controls are automatic single lines (authored or omitted spacing);
-  // atLeast minima and other multiples keep their own grid allocation.
-  const singleSpacing = effectiveLineSpacing == null
-    || (effectiveLineSpacing.rule === 'auto' && effectiveLineSpacing.value === 1)
-    || wordDegenerateLineSpacingIsSingle(effectiveLineSpacing.rule, effectiveLineSpacing.value);
   // Word line boxes only: another producer's grid lines keep their own boxes.
   const wordLineBoxes = producesWordLineBoxes(textLayoutService);
-  const markGridCountSingle = emptyMark && wordLineBoxes && singleSpacing && !eastAsian
+  const markGridCountSingle = emptyMark && wordLineBoxes && !eastAsian
     && minimumAscentPx <= 0 ? designIntendedSingle : 0;
   const ordinaryAdvancePx = lineBoxHeight(
     effectiveLineSpacing,
