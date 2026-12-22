@@ -291,7 +291,8 @@ fn group_properties<'a>(
                 Ok(())
             }
             0x40..=0x7f | 0x384..=0x388 | 0x38f..=0x392 | 0x3aa | 0x3bf | 0x7c4 | 0x7c5 => Ok(()),
-            0x7c0..=0x7c3 if value == 0 => Ok(()),
+            0x7c0 | 0x7c1 if value == 0 => Ok(()),
+            0x7c2 | 0x7c3 if super::shape::no_relative_position(value) => Ok(()),
             // Diagram properties (MS-ODRAW 2.3.17): dgmt and its siblings
             // describe how an editor lays the group out as a diagram or a
             // drawing canvas. The members carry their own geometry.
