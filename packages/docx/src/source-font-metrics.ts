@@ -10,7 +10,7 @@ import {
   type LoadedFontSources,
 } from '@silurus/ooxml-core/internal/font-sources';
 import { wordOpenTypeAutoLineRatios } from './layout/line-compatibility.js';
-import { NO_SERVED_FACE_LINES, WML_TUPLES, tupleKey, type PreparedServedFaceLines, type ServedFaceLine } from './served-face-lines.js';
+import { NO_SERVED_FACE_LINES, WML_TUPLES, frozenRanges, normalizedRanges, tupleKey, type PreparedServedFaceLines, type ServedFaceLine } from './served-face-lines.js';
 
 /** Resource identity of the faces a font source serves under one family. The
  * resolver gives the served route this identity, and only metrics built here
@@ -35,20 +35,9 @@ export function wordResourceLineMetric(openType: OpenTypeLineMetrics): {
   return wordOpenTypeAutoLineRatios({ ...openType, farEastCodePage: openType.farEastCodePage }) ?? undefined;
 }
 
-type Range = readonly [number, number];
+export { frozenRanges, normalizedRanges };
 
-export function normalizedRanges(ranges: readonly Range[]): [number, number][] {
-  const merged: [number, number][] = [];
-  for (const [lo, hi] of [...ranges].sort((a, b) => a[0] - b[0])) {
-    const last = merged[merged.length - 1];
-    if (last && lo <= last[1] + 1) last[1] = Math.max(last[1], hi);
-    else merged.push([lo, hi]);
-  }
-  return merged;
-}
-
-export const frozenRanges = (ranges: readonly Range[]) =>
-  Object.freeze(normalizedRanges(ranges).map((range) => Object.freeze(range as Range)));
+const EVERY_SCALAR = frozenRanges([[0, 0x10ffff]]);
 
 export const displayFamily = (family: string) => family.trim().replace(/^(['"])(.*)\1$/, '$2');
 
@@ -148,7 +137,7 @@ export function sourceFontLineMetrics(
       if (!measured) continue;
       metrics[`${identity}\u0000${weight}\u0000${style}`] = Object.freeze({
         family, weight, style, sourceIdentity: identity, synthesized: false, ...measured,
-        unicodeRanges: frozenRanges(ownership.ranges?.[tupleKey(weight, style)] ?? [[0, 0x10ffff]]),
+        unicodeRanges: ownership.ranges?.[tupleKey(weight, style)] ?? EVERY_SCALAR,
       });
     }
   }
