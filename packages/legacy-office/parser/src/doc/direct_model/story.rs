@@ -155,6 +155,15 @@ pub(super) fn project(
             // footers), and header placement is unobserved: keep refusing.
             formatting.unsupported_paragraph_properties = true;
         }
+        if !main_story
+            && direct
+                .native_frame
+                .as_ref()
+                .is_some_and(|facts| facts.is_left_of_text())
+        {
+            // The Word control is a main-story one.
+            formatting.unsupported_paragraph_properties = true;
+        }
         match (
             context,
             direct

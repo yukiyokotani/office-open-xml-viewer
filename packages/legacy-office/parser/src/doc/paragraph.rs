@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 mod direct;
 mod frame;
 mod shading;
+pub(super) use frame::keep_left_frames_on_page;
 pub(super) use frame::FrameGap;
 pub(in crate::doc) use frame::TableParagraphFrame;
 pub(in crate::doc) use frame::{FrameOrigin, FrameOrigins, FrameProperty, NativeFrameFacts};

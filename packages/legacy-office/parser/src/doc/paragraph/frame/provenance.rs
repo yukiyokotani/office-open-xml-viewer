@@ -117,6 +117,11 @@ impl NativeFrameFacts {
         self.frame.lacks_anchor()
     }
 
+    /// See `Frame::is_left_of_text`.
+    pub(in crate::doc) fn is_left_of_text(&self) -> bool {
+        self.frame.is_left_of_text()
+    }
+
     /// See `Frame::is_anchorless_offset_only`.
     pub(in crate::doc) fn is_anchorless_offset_only(&self) -> bool {
         self.frame.is_anchorless_offset_only()

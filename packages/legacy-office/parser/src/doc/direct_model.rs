@@ -182,6 +182,12 @@ pub(super) fn build(
                 == Some(true),
             &mut table_sequence,
         )?;
+        super::paragraph::keep_left_frames_on_page(
+            &mut body[section_start..],
+            ending
+                .as_ref()
+                .map_or(section.margin_left, |ending| ending.geom.margin_left),
+        );
         if super::character::Properties::unrenderable_east_asian_vertical(
             &body[section_start..],
             vertical_flow,
