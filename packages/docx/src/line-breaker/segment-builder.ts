@@ -3004,6 +3004,7 @@ function appendRunsToSegments(
       segs.push({
         text: '',
         metricOnly: true,
+        ...(environment.layoutServices?.text.libreOfficeLineBoxes === true ? {} : { floatingAnchor: true as const }),
         ...(eastAsian ? { metricEastAsian: true as const } : {}),
         bold,
         italic,

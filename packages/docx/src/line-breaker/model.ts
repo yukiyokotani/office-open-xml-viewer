@@ -250,6 +250,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   /** Zero-advance anchor-character placeholder: contributes run metrics to the
    * line box but paints no glyph. */
   metricOnly?: true;
+  /** The anchor of a floating object: its metrics count only in a line that
+   * holds nothing but such anchors (WORD_ANCHOR_LINE_HEIGHT). */
+  floatingAnchor?: true;
   /** Reserved-separator participant only (rule control or
    * content mark): the bounded selected-face probe whose vertical metrics the
    * metric-only segment keeps. Never display text, glyph ownership, source
