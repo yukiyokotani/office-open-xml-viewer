@@ -14,7 +14,7 @@ import { drawingmlLineDashArray } from '../../draw/dash.js';
 import { chartVariesColorsByPoint, legendEntryGlobalIndex, legendEntryRanges, legendIsCategoryDriven } from '../legend-entry-plan.js';
 import { classicDataPointFillDecision, classicDataPointLineStyle } from '../classic-data-point-style.js';
 import {
-  chartLegendReserve, chartTextFontSizePx, chartTitleFontPx, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
+  chartLegendReserve, chartTextFontSizePx, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
 } from '../layout.js';
 import { layoutOfficeLegend, OFFICE_LEGEND_KEY_EM, OFFICE_LEGEND_PT, OFFICE_LEGEND_SLOT_EM } from '../office-legend.js';
 import type { OfficeLegendLayout } from '../office-legend.js';
@@ -29,7 +29,7 @@ import { chartFaceWithFallback, resolveThemeFontRef } from './fonts.js';
 import { dashPatternForPreset } from './geometry.js';
 import { wrapMeasuredText } from './axis.js';
 import { breakDrawingMlText } from '../../drawingml-text/break.js';
-import { chartTitleLineBoxesPx, fontLineBoxPx } from './title.js';
+import { fontLineBoxPx, officeTitleBand } from './title.js';
 import { authoredLineCount, authoredTextLines, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { legendSeriesWithTrendlines } from './trendline.js';
 
@@ -1071,10 +1071,7 @@ function measureOfficeLegend(
     side: pos === 'l' || pos === 't' || pos === 'b' ? pos : 'r',
     topRight: pos === 'tr',
     w, h, ptToPx, slotW, filledKeys, lineHeights,
-    titleH: chart.title || chart.titlePresent
-      ? chartTitleLineBoxesPx(ctx, chart, w, chartTitleFontPx(chart, h, ptToPx))
-        + OFFICE_LEGEND_PT.titleExtra * ptToPx
-      : 0,
+    titleH: officeTitleBand(ctx, chart, w, h, ptToPx).bandH,
     breakLines(index, maxTextW) {
       const { label } = entries[index];
       const width = textWidths[index];

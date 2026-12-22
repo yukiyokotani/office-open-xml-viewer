@@ -27,7 +27,7 @@ import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js'
 import { drawAxisTick, strokeAxisSegment, axisTickOutwardExtentPx, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catMinorGridStroke, valAxisReversed, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, axisLabelPx, axisLabelAscentPx } from '../shared/axis.js';
 import { forEachErrorBarEndpoint, drawSecondaryValueAxis } from '../shared/secondary-axis.js';
 import type { SecondaryAxisScale } from '../shared/secondary-axis.js';
-import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
+import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { scatterXValue } from '../shared/scatter-geometry.js';
 import type { BubbleGroupSettings } from '../shared/scatter-geometry.js';
 import { drawScatterSeriesLayer, scatterSmoothCurveExtent } from '../shared/scatter-paint.js';
@@ -151,13 +151,10 @@ export function renderScatterChart(
     x: pairedExtents(secondaryXEntries, secondaryX?.logBase, secondaryY?.logBase).x,
     y: pairedExtents(secondaryYEntries, secondaryX?.logBase, secondaryY?.logBase).y,
   };
-  // Shared frame bands. Title + bottom axis-label bands follow PowerPoint's
-  // chart auto-layout (font-proportional, pinned to the demo slide-5 line-chart
-  // PDF); see cartesianTitleBand / catAxisLabelBandH in layout.ts. Scatter's X
+  // Shared frame bands, see officeTitleBand and catAxisLabelBandH. Scatter's X
   // axis is a numeric value axis, so the bottom band holds its single line of
-  // X-value labels (sized like any value-axis label). Default 0.22 side-legend
-  // reserve unchanged.
-  const titleBand = measuredCartesianTitleBand(ctx, chart, w, h, ptToPx);
+  // X-value labels (sized like any value-axis label).
+  const titleBand = officeTitleBand(ctx, chart, w, h, ptToPx);
   const titleFontPx = titleBand.fontPx;
   const titleTopPad = titleBand.topPad;
   const xAxLabelFontPx = axisLabelPx(chart.catAxisFontSizeHpt, h, ptToPx);
@@ -173,7 +170,7 @@ export function renderScatterChart(
   const valTitleW = axBands.valBandW;
 
   // Title placement — manual layout overrides the auto position.
-  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx);
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx, titleBand.lines);
 
   // Plot area placement: honor `<c:plotArea><c:manualLayout>` when present.
   // ECMA-376: layoutTarget="inner" (default) describes the inner plot rect
@@ -325,7 +322,7 @@ export function renderScatterChart(
     t: Math.max(
       titleBand.bandH + legTopH + yAxLabelFontPx / 2 + 2 + secondaryXLabelHeight + valueLabelTopExtraH
         + (xLabelsAbove ? catAxisLabelBandH(xAxLabelFontPx) : 0),
-      legTopH + plotTopMarginPx(ctx, chart, h, yAxLabelFontPx, ptToPx) + valueLabelTopExtraH,
+      titleBand.bandH + legTopH + plotTopMarginPx(ctx, chart, h, yAxLabelFontPx, ptToPx) + valueLabelTopExtraH,
     ),
     r: legRightW + (yLabelsRight ? w * 0.12 : plotRightPad(leg, chart.legendOverlay === true, w * 0.05)) + secondaryYLabelWidth,
     b: 0,

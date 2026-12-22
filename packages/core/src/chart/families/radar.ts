@@ -33,7 +33,7 @@ import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import { drawAxisTick, valGridStroke, valMinorGridStroke, valAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, axisLabelPx, axisLabelAscentPx, catLabelsVisible, wrapMeasuredText } from '../shared/axis.js';
-import { drawChartTitleForLayout } from '../shared/title.js';
+import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
 import { drawChartMarker } from '../shared/markers.js';
 import { clamp } from '../shared/geometry.js';
@@ -59,19 +59,16 @@ export function renderRadarChart(
   const catsNumeric = chartCategoriesNumeric(chart);
   const n = cats.length; if (n < 3) return;
 
-  // Shared frame (radial form). Radar uses title pads 0.035 / 0.035 and the
-  // default 0.22 side-legend reserve (unlike pie's 0.28). Params keep pixels
-  // unchanged.
+  // Shared frame (radial form).
   const leg = measuredLegendReserve(ctx, chart, w, h, ptToPx);
+  const titleBand = officeTitleBand(ctx, chart, w, h, ptToPx);
   const frame = computeChartFrame(chart, x, y, w, h, ptToPx, {
-    titleTopPadFrac: 0.035,
-    titleBottomPadFrac: 0.035,
+    titleBand,
     legendReserve: leg,
     radialGapFrac: 0.02,
     honorPlotAreaManualLayout: true,
   });
-  const titleFontPx = frame.title.fontPx;
-  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + frame.title.topPad, titleFontPx);
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
 
   const { px0: plotLeft, py0: plotTop, pw, ph } = frame.plotRect;
   // A title band grown by authored lines can exhaust a small frame; paint no

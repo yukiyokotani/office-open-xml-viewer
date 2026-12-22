@@ -57,7 +57,7 @@ import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForL
 import { catLabelsVisible, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, axisLabelAscentPx } from '../shared/axis.js';
 import { drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
-import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
+import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar } from '../shared/style-roles.js';
@@ -222,11 +222,8 @@ export function renderAreaChart(
     return sec != null && seriesUsesSecondary(series);
   };
 
-  // Shared frame bands. Title + category-label bands follow PowerPoint's chart
-  // auto-layout (font-proportional, pinned to the demo slide-5 line-chart PDF);
-  // see cartesianTitleBand / catAxisLabelBandH in layout.ts. The default 0.22
-  // side-legend reserve is unchanged.
-  const titleBand = measuredCartesianTitleBand(ctx, chart, w, h, ptToPx);
+  // Shared frame bands, see officeTitleBand and catAxisLabelBandH.
+  const titleBand = officeTitleBand(ctx, chart, w, h, ptToPx);
   const titleFontPx = titleBand.fontPx;
   const titleTopPad = titleBand.topPad;
   const titleH = titleBand.bandH;
@@ -254,7 +251,7 @@ export function renderAreaChart(
   // Top: title band + half a value-axis label above the top gridline. Bottom:
   // PowerPoint's category-label band (gap + line-height + margin).
   let padT = titleH + legTopH + valAxFontPx / 2 + 2;
-  const topMargin = legTopH + plotTopMarginPx(ctx, chart, h, valAxFontPx, ptToPx);
+  const topMargin = titleH + legTopH + plotTopMarginPx(ctx, chart, h, valAxFontPx, ptToPx);
   let padB = plotBottomPadPx(
     h, Math.max(padT, topMargin),
     hasDataTable ? 0 : catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent),
@@ -477,7 +474,7 @@ export function renderAreaChart(
     pad.r = legRightW + Math.max(w * 0.12, primaryLabelWidth + w * 0.05) + valTitleW;
   }
 
-  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx);
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx, titleBand.lines);
 
   let areaFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
     titleBand,

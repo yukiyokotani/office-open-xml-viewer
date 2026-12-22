@@ -1129,7 +1129,7 @@ it('wires the Word classic-column profile into bar auto-layout only', () => {
   expect(wordLayout.gridYs).toHaveLength(defaultLayout.gridYs.length);
   expect(wordLayout.gridYs.length).toBeGreaterThan(0);
   expect(Math.max(...defaultLayout.gridYs) - Math.max(...wordLayout.gridYs)).toBeCloseTo(3);
-  expect(Math.min(...defaultLayout.gridYs) - Math.min(...wordLayout.gridYs)).toBeCloseTo(1.4);
+  expect(Math.min(...wordLayout.gridYs)).toBeCloseTo(Math.min(...defaultLayout.gridYs));
   expect(wordLayout.rec.rects).toHaveLength(defaultLayout.rec.rects.length);
 });
 

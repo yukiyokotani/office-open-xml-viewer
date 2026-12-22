@@ -53,8 +53,6 @@ export const OFFICE_LEGEND_PT = {
   sideBand: 12, plotMargin: 11, rightEdge: 10.5, leftEdge: 7.5, sideEnd: 9,
   filledInset: 3.2,
   topEdge: 5.8, topRightMargin: 6,
-  /** Height of the title besides its line boxes (14 and 24 pt titles). */
-  titleExtra: 9.6,
   /** What one row, or several, reserve besides their height. */
   oneRowBand: 6, rowsBand: 4.5,
 } as const;

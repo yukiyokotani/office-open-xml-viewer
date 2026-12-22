@@ -551,22 +551,20 @@ const CAT_AXIS_LABEL_BAND_FONT_FRAC = 2.75;
 // Word's classic 2-D column-chart auto layout is observably distinct from the
 // PowerPoint/Excel default above. ECMA-376 does not prescribe this geometry.
 // A Word-produced sweep of every built-in numeric style (1..48), with automatic
-// layout, selected 2.15/3.05 for the title/category bands: all 48 cases moved
-// toward the Office render. Neighbor probes (2.14/3.00, 2.16/3.05, 2.15/3.15)
-// were worse. The DOCX adapter only opts in single-group, 2-D vertical columns;
-// manual layouts, horizontal bars, 3-D charts, combinations, and other families
-// remain on the shared default because they were counterexamples or untested.
-const WORD_CLASSIC_COLUMN_TITLE_BAND_FONT_FRAC = 2.15;
+// layout, selected 3.05 for the category band: all 48 cases moved toward the
+// Office render. Neighbor probes (3.00, 3.15) were worse. The DOCX adapter only
+// opts in single-group, 2-D vertical columns; manual layouts, horizontal bars,
+// 3-D charts, combinations, and other families remain on the shared default
+// because they were counterexamples or untested.
 const WORD_CLASSIC_COLUMN_CAT_AXIS_LABEL_BAND_FONT_FRAC = 3.05;
 
-/** Font-proportional TITLE band for a cartesian chart (bar/line/area/scatter).
- *  Replaces the frac-based {@link chartTitleBand} for these families: the total
+/** Font-proportional TITLE band of ChartEx, surface and 3-D charts; the classic
+ *  2-D families use `officeTitleBand` of shared/title.ts. The total
  *  band height is `titleFontPx × TITLE_BAND_FONT_FRAC` (independent of the chart
  *  height) so the title reserves the same fraction of its own text regardless of
  *  frame size. `topPad` (the draw offset) keeps the font-proportional inset from
  *  {@link TITLE_TOP_PAD_FONT_FRAC}, clamped inside the band. Collapses to zero
- *  when there is no title. The radial families (pie/radar) keep {@link
- *  chartTitleBand} via `computeChartFrame`, so this change does not touch them. */
+ *  when there is no title. */
 export function cartesianTitleBand(
   chart: ChartModel,
   h: number,
@@ -574,10 +572,7 @@ export function cartesianTitleBand(
 ): ChartTitleBand {
   if (!chart.title && !chart.titlePresent) return { fontPx: 0, topPad: 0, bottomPad: 0, bandH: 0 };
   const fontPx = chartTitleFontPx(chart, h, ptToPx);
-  const bandFrac = chart.cartesianAutoLayoutProfile === 'wordClassicColumn'
-    ? WORD_CLASSIC_COLUMN_TITLE_BAND_FONT_FRAC
-    : TITLE_BAND_FONT_FRAC;
-  const bandH = fontPx * bandFrac;
+  const bandH = fontPx * TITLE_BAND_FONT_FRAC;
   const topPad = Math.min(Math.max(0, bandH - fontPx), fontPx * TITLE_TOP_PAD_FONT_FRAC);
   const bottomPad = bandH - fontPx - topPad;
   return withPlainTitleBreaks(chart, { fontPx, topPad, bottomPad, bandH });
@@ -706,11 +701,10 @@ export interface ChartPad {
  *  (cartesian) or `radialGapFrac` (radial) selects the frame shape.
  *
  *  Title band: provide EITHER a pre-computed `titleBand` (the cartesian families
- *  fold {@link cartesianTitleBand} into their `pad` and pass the SAME band here,
- *  so `frame.title` matches the real reserved band) OR the frac pair
- *  `titleTopPadFrac` / `titleBottomPadFrac` (the radial families let
- *  `computeChartFrame` build the frac-based {@link chartTitleBand}). `titleBand`
- *  wins when both are set.
+ *  fold it into their `pad` and pass the SAME band here, so `frame.title` matches
+ *  the real reserved band) OR the frac pair `titleTopPadFrac` /
+ *  `titleBottomPadFrac` (ChartEx radial charts let `computeChartFrame` build the
+ *  frac-based {@link chartTitleBand}). `titleBand` wins when both are set.
  *
  *  - `pad`: fully-resolved cartesian plot pad. Its presence means "cartesian".
  *  - `plotAreaManualLayout`: honored (overrides `pad`) when present with w/h,
@@ -718,7 +712,7 @@ export interface ChartPad {
  *  - `radialGapFrac`: for pie/radar, the extra `h * frac` gap subtracted below
  *    the title/legend before centring the plot. Presence means "radial". */
 export interface FrameParams {
-  /** Pre-computed title band (cartesian). When set, `frame.title` is exactly
+  /** Pre-computed title band. When set, `frame.title` is exactly
    *  this — matching the band the caller already folded into `pad.t` — instead
    *  of a frac-derived band that would disagree with the plot rect. */
   titleBand?: ChartTitleBand;

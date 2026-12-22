@@ -696,8 +696,8 @@ describe('distance from a legend to the chart edge', () => {
     expect(drawn.get('Omega')!.y).toBeCloseTo(top + 2 * row, 9);
   });
 
-  // Without font boxes a title line is one font size high, and 9.6 pt follow it.
-  it.each([[null, 0], [1400, 23.6], [2400, 33.6]] as const)(
+  // Without font boxes a title line is one font size high, and the band has 9 pt more.
+  it.each([[null, 0], [1400, 23], [2400, 33]] as const)(
     'centres a right legend below a title of %s and starts a top-right one there', (size, titlePt) => {
       const at = (legendPos: 'r' | 'tr', n: number) => recordText(barModel({
         legendPos, legendFontSizeHpt: 1000, title: size ? 'Title' : null, titleFontSizeHpt: size,
@@ -819,8 +819,8 @@ describe('distance from a legend to the chart edge', () => {
     const texts = (h: number) => [...recordText(barModel({
       title: 'Title', titleFontSizeHpt: 1400, legendPos: 'b', legendFontSizeHpt: 300,
     }, ['Long series label', 'Short']), { x: 0, y: 0, w: 150, h }).keys()];
-    expect(texts(92)).toEqual(['Title', 'Long series label', 'Short']);
-    expect(texts(110)).toEqual(expect.arrayContaining(['Title', 'A', 'B', 'C', 'Long series label', 'Short']));
+    expect(texts(80)).toEqual(['Title', 'Long series label', 'Short']);
+    expect(texts(92)).toEqual(expect.arrayContaining(['Title', 'A', 'B', 'C', 'Long series label', 'Short']));
   });
 
   it('shares the height left in a low chart between plot and axis labels', () => {
