@@ -668,7 +668,7 @@ describe('noBreakHyphen (§17.3.3.18) and softHyphen (§17.3.3.29)', () => {
         underline: parsed.underline, strikethrough: parsed.strikethrough,
         fontSize: parsed.fontSize, color: parsed.color, vertAlign: parsed.vertAlign,
         fontFamily: 'Synthetic Latin', fontRoute: route, measuredWidth: 0,
-        latinSpaceAverageWidthRatio: 0.4, latinSpaceCompressionEligible: true,
+        latinSpaceFloorRatio: 0.2, latinSpaceCompressionEligible: true,
       };
     };
     const { canvas } = makeRecordingCanvas(text => [...text].reduce((sum, c) => sum + (c === ' ' ? 4 : 2), 0));

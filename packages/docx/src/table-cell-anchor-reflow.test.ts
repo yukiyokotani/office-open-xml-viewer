@@ -1665,7 +1665,7 @@ describe('word-rotated-cell-floating-picture', () => {
   /** The 40 by 30pt picture of a 100 by 150pt cell as painted, relative to the cell. */
   const painted = (
     textDirection: string, mode: number, wrapKind: 'none' | 'square' | 'tight' | 'topAndBottom',
-    dx: number, dy: number, axes: { horizontal?: object; vertical?: object } = {},
+    dx: number, dy: number, axes: { horizontal?: object; vertical?: object } = {}, exactRowPt = 0,
   ) => {
     const runs = anchoredImageRuns({
       verticalRelativeFrom: 'paragraph', horizontalOffsetPt: dx, verticalOffsetPt: dy, widthPt: 40, heightPt: 30, wrapKind,
@@ -1675,9 +1675,11 @@ describe('word-rotated-cell-floating-picture', () => {
         ...anchor, horizontal: { ...anchor.horizontal, ...axes.horizontal }, vertical: { ...anchor.vertical, ...axes.vertical },
       } } as unknown as typeof run : run;
     });
-    const document = model([paragraph([...runs, textRun('A B')])], 100, 150);
+    const document = model([paragraph([...runs, textRun('A B')])], 100, exactRowPt || 150);
     document.settings = { compatibilityMode: mode };
-    ((document.body[0] as unknown as DocTable).rows[0]!.cells[0] as unknown as { textDirection: string }).textDirection = textDirection;
+    const row = (document.body[0] as unknown as DocTable).rows[0]! as unknown as { rowHeightRule: string; cells: { textDirection: string }[] };
+    row.cells[0]!.textDirection = textDirection;
+    row.rowHeightRule = exactRowPt ? 'exact' : 'atLeast';
     const layout = layoutDocument(document, createLayoutServices(document, { measureContext: makeCtx() }), { currentDateMs: 0 });
     const entry = layout.pages[0]!.layers.paintOrder.find((candidate) => candidate.kind === 'drawing');
     if (entry?.kind !== 'drawing') throw new Error('Expected the picture');
@@ -1719,6 +1721,22 @@ describe('word-rotated-cell-floating-picture', () => {
   ] as const)('places a picture in a %s cell with %s wrapping at %i, %i as Word does', (direction, wrap, dx, dy, mode15, mode14) => {
     expect(painted(direction, 15, wrap, dx, dy)).toEqual({ at: mode15, cut: wrap !== 'none' });
     expect(painted(direction, 14, wrap, dx, dy)).toEqual({ at: mode14, cut: false });
+  });
+
+  it.each(['btLr', 'tbRl'])('keeps a wrapping picture of a %s cell in a row of exact height in every mode', (direction) => {
+    const x = direction === 'btLr' ? 0 : 60;
+    for (const mode of [12, 14, 15]) {
+      // A row of 50pt holds the picture of 30pt; from the bottom of a btLr cell, the top of a tbRl cell.
+      for (const [dy, top] of [[100, 20], [-100, 0], [direction === 'btLr' ? -40 : 10, 10]] as const) {
+        expect(painted(direction, mode, 'square', 0, dy, {}, 50)).toEqual({ at: [x, top], cut: mode === 15 });
+      }
+      // One of 20pt shows its upper part, in mode 15 a btLr cell its lower part.
+      for (const dy of [-40, 0, 100]) {
+        expect(painted(direction, mode, 'square', 0, dy, {}, 20))
+          .toEqual({ at: [x, direction === 'btLr' && mode === 15 ? -10 : 0], cut: true });
+      }
+      expect(painted(direction, mode, 'none', 0, 100, {}, 50)).toEqual({ at: [x === 0 ? 0 : 100, direction === 'btLr' ? 150 : 100], cut: false });
+    }
   });
 
   it('aligns to the corner where the text starts and to the top of the cell', () => {

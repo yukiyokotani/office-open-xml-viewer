@@ -259,6 +259,10 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * East Asian code point. This covers an East-Asian anchor host and the
    * w:useFELayout + rFonts@hint=eastAsia compatibility path. */
   metricEastAsian?: true;
+  /** With {@link metricEastAsian}: the text is neither East Asian nor set in a
+   * Far East face, so its grid cells are counted from this face's own single
+   * line (WORD_USE_FE_LAYOUT_INHERITED_GRID_MINIMUM). */
+  ownFaceGridCells?: true;
   bold: boolean;
   italic: boolean;
   underline: boolean;
@@ -293,9 +297,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   resolvedDesignAscentRatio?: number;
   resolvedDesignDescentRatio?: number;
   resolvedEastAsianLineHeightRatio?: number;
-  /** Selected-face OS/2 xAvgCharWidth / unitsPerEm. The bounded inter-word
-   * minimum uses half this scalar; it is never a natural advance. */
-  latinSpaceAverageWidthRatio?: number;
+  /** Least advance of this segment's U+0020 on a homogeneous Latin line, per
+   * unit of font size (wordLatinSpaceFloorRatio); never a natural advance. */
+  latinSpaceFloorRatio?: number;
   /** Set only when the document requests the registered compression mode. */
   latinSpaceCompressionEligible?: true;
   /** Retained paint advance is shorter than the natural space by this amount. */
@@ -328,7 +332,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
     offsetPt: number;
     advancePt: number;
   }>[];
-  /** Same-line native boundary advance; also shifts retained glyph origins. */
+  /** Same-line native boundary advance, and the blank a mark gives before its
+   * ink (WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND); also shifts retained
+   * glyph origins. */
   leadingWordBoundaryPx?: number;
   /** WORD_EAST_ASIAN_AUTO_SPACE gap (pt) owed before this segment's first
    * character when its partner across a §17.3.1.2-3 boundary precedes it on
@@ -511,6 +517,10 @@ export interface LayoutTextSeg extends LayoutSegSource {
      * spacing a second time, this much (its effective spacing is
      * {@link charSpacing} plus this). */
     balancedSpacingPt?: number;
+    /** The share of the capacity that lies before the mark's ink; absent for
+     * a mark that gives only after it. It counts only where text precedes the
+     * mark on the line. */
+    leadingShare?: number;
   }>[];
   /** Effective `w:lang/@w:eastAsia` consumed by the isolated
    *  {@link wordIsOverflowPunctuation} compatibility projection. */
@@ -1057,6 +1067,9 @@ export interface LineLayoutEnvironment {
    * quarter-turned frame (WORD_RUBY_ALIGN_PLACEMENT: a rightVertical ruby
    * guide stands as a column right of its base there). */
   readonly horizontalLineFlow?: true;
+  /** The paragraph stands in a rotated table cell of a horizontal section,
+   * in no other quarter-turned frame. */
+  readonly rotatedCellFlow?: true;
   /** The paragraph keeps Word's line boxes under a LibreOffice producer
    * (keepsWordLineBoxes). */
   readonly wordLineBoxes?: boolean;
