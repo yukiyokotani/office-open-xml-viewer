@@ -302,7 +302,7 @@ struct Table<'a> {
 /// default, states that the position "is not a relative percentage offset and
 /// is not specified by this field", so the anchor places the shape.
 pub(super) fn no_relative_position(value: u32) -> bool {
-    matches!(value, 0 | 0xffff_d8ef)
+    value == 0xffff_d8ef
 }
 
 impl<'a> Table<'a> {
@@ -508,7 +508,7 @@ impl<'a> Table<'a> {
                 // exist is drawn dashed. Both default to 0, so a set that
                 // turns on neither leaves the shape its one line style.
                 0x57f | 0x5bf | 0x5ff | 0x63f if value & (value >> 16) & 0x9 == 0 => {}
-                0x7c2 | 0x7c3 if no_relative_position(value) => {}
+                0x7c2 | 0x7c3 if value == 0 || no_relative_position(value) => {}
                 // pctHorizPos/pctVertPos (2.3.5.3-2.3.5.4) have no Word
                 // evidence in the corpus yet.
                 0x7c2 | 0x7c3 => {

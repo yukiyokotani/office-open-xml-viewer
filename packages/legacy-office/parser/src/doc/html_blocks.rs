@@ -11,8 +11,9 @@ const FIB_COUNT: usize = 0x98;
 const PAIR: usize = 109;
 
 /// Whether every block of the document has the default margins (0) and
-/// borders (none), so belonging to one changes nothing that is drawn. An array
-/// that is absent or does not read as a PGPArray does not show that.
+/// borders (none), so belonging to one adds nothing that is drawn. It still
+/// separates tables (2.4.3). An array that is absent or does not read as a
+/// PGPArray does not show that.
 pub(super) fn are_plain(word: &[u8], table: &[u8]) -> bool {
     if u16_at(word, FIB_COUNT).is_ok_and(|count| usize::from(count) <= PAIR) {
         return false;
@@ -77,5 +78,21 @@ mod tests {
         assert_eq!(plain(&[info(0, &[]), vec![0]].concat()), Some(false));
         // Fewer option bytes than grfElements names.
         assert_eq!(plain(&info(0x001, &[0, 0])), None);
+    }
+
+    #[test]
+    fn the_array_is_read_from_its_fib_pair() {
+        // [MS-DOC] FibRgFcLcb2002: fcPlcfPgp follows the 93 pairs of
+        // FibRgFcLcb97, the 15 of FibRgFcLcb2000 and one unused pair.
+        let table = [vec![0xff; 4], vec![1, 0], vec![0; 14]].concat();
+        let mut word = vec![0; 0x9a + 136 * 8];
+        word[0x98] = 136;
+        let at = 0x9a + (93 + 15 + 1) * 8;
+        word[at] = 4;
+        word[at + 4] = 16;
+        assert!(are_plain(&word, &table));
+        // A Word 2000 file ends before the pair.
+        word[0x98] = 108;
+        assert!(!are_plain(&word, &table));
     }
 }

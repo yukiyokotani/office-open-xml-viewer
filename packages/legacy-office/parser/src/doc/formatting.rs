@@ -123,7 +123,7 @@ pub struct Formatting<'a> {
     pub unsupported_piece_properties: bool,
     pub missing_tables: bool,
     pub unsupported_table_properties: bool,
-    /// sprmPIpgp and sprmTIpgp change nothing (see `html_blocks`).
+    /// No HTML block has margins or borders of its own (see `html_blocks`).
     plain_html_blocks: bool,
     /// MS-DOC 2.5.6 fcSttbfRMark/lcbSttbfRMark: raw SttbfRMark (revision
     /// author names), decoded only when a revision mark is projected. `None`
@@ -745,6 +745,9 @@ impl<'a> Formatting<'a> {
             piece_filter,
             |code, operand, _, _from_piece| {
                 if code == 0x7469 && self.plain_html_blocks {
+                    // MS-DOC 2.4.3: rows whose sprmTIpgp operands differ are
+                    // rows of different tables, whatever the blocks look like.
+                    properties.row.identity.insert(code, operand.to_vec());
                     return Ok(());
                 }
                 if interpret_table_styles && _from_piece && !piece_started {
@@ -1346,16 +1349,23 @@ mod tests {
         };
         // Style 0 is centred; style 1 is a character style, style 2 empty.
         const CENTERED: &[u8] = &[0x61, 0x24, 1];
-        for (istd, expected) in [
-            (0u16, 0usize),
-            (1, STI_NIL),
-            (2, STI_NIL),
-            (0xffff, STI_NIL),
+        for (istd, applied, expected) in [
+            (0u16, None, 0usize),
+            (1, None, STI_NIL),
+            (2, None, STI_NIL),
+            (0xffff, None, STI_NIL),
+            // sprmPIstd naming the character style.
+            (0, Some(1u16), STI_NIL),
         ] {
             let (mut word, table) = fkp::tests::fixture(Kind::Paragraph);
             word[552] = 0;
             word[553] = 1;
             word[554..556].copy_from_slice(&istd.to_le_bytes());
+            if let Some(applied) = applied {
+                word[553] = 3;
+                word[556..558].copy_from_slice(&[0x00, 0x46]);
+                word[558..560].copy_from_slice(&applied.to_le_bytes());
+            }
             let mut formatting = empty();
             formatting.paragraphs = Index::read(&word, &table, Kind::Paragraph).unwrap();
             formatting.styles = vec![style(1, CENTERED), style(2, &[]), None];
@@ -1365,14 +1375,14 @@ mod tests {
                 .direct_paragraph(id, None, 109, 0, &[])
                 .unwrap()
                 .paragraph;
-            assert_eq!(paragraph.alignment.as_str() == "center", istd == 0);
+            assert_eq!(paragraph.alignment.as_str() == "center", expected == 0);
         }
     }
 
     /// sprmPIpgp and sprmTIpgp matter only when a block has margins or
     /// borders (`html_blocks`).
     #[test]
-    fn plain_html_blocks_leave_paragraphs_and_rows_unchanged() {
+    fn plain_html_blocks_only_separate_tables() {
         const BLOCK: &[u8] = &[0x65, 0x64, 1, 0, 0, 0];
         let row = [&[0x69, 0x74, 1, 0, 0, 0][..]];
         for plain in [true, false] {
@@ -1386,6 +1396,13 @@ mod tests {
             formatting.table_properties_native(0, 1, &row).unwrap();
             assert_eq!(formatting.unsupported_table_properties, !plain);
         }
+        let mut formatting = empty();
+        formatting.plain_html_blocks = true;
+        formatting.interpret_table_styles = true;
+        let other = [&[0x69, 0x74, 2, 0, 0, 0][..]];
+        let first = formatting.table_properties_native(0, 1, &row).unwrap();
+        let second = formatting.table_properties_native(0, 1, &other).unwrap();
+        assert_ne!(first.row.identity, second.row.identity);
     }
 
     fn stylesheet_with_style_flags(base_size: u16, flags: &[(u16, u16, u16)]) -> Vec<u8> {
