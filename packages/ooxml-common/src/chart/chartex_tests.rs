@@ -1541,7 +1541,7 @@ mod tests {
             // merges them.
             ("sunburst", &[branches][..], 1, 2),
             ("treemap", &[branches][..], 1, 4),
-            ("waterfall", &[leaves][..], 1, 3),
+            ("waterfall", &[leaves][..], 1, 4),
             ("funnel", &[leaves][..], 1, 1),
             ("clusteredColumn", &[leaves][..], 3, 3),
         ] {

@@ -1379,8 +1379,9 @@ fn parse_chartex_impl(
                 })
                 .count()
         }
-        // Increase, decrease and total.
-        "waterfall" => 3,
+        // Increase, decrease and total take the first three of four steps in
+        // PowerPoint's export; no object shows the fourth.
+        "waterfall" => 4,
         "funnel" => 1,
         // One color per series, selected by its format index.
         _ => all_series_nodes

@@ -1866,7 +1866,6 @@ mod tests {
     fn linear_chart_colors_give_each_object_the_brightness_powerpoint_exports() {
         // Legend swatches of PowerPoint sunburst exports (accent1 4472C4,
         // accent2 ED7D31, accent3 A5A5A5), read back as 8-bit colors.
-        // The last entry for seven branches had no legend row; it is computed.
         let within: [&[&str]; 7] = [
             &["4472C4"],
             &["3B64AD", "8FA2D4"],
@@ -1875,10 +1874,30 @@ mod tests {
             &["315493", "3B64AD", "4472C4", "8FA2D4", "BAC4E2"],
             &["2F528F", "3960A7", "406DBB", "6D89CB", "9EADD8", "C0C9E4"],
             &[
-                "2E4F8B", "375DA1", "3D68B3", "4472C4", "8197D0", "A7B5DB", "C4CDE6",
+                "2E4F8B", "375DA1", "3D68B3", "4472C4", "8197D0", "A7B5DB", "C3CCE5",
             ],
         ];
-        let across: &[&str] = &["375DA1", "C46627", "888888", "4472C4", "ED7D31", "A5A5A5"];
+        // (base colors, expected). A seventh object has no legend row and is
+        // read from its sector.
+        let across: [(usize, &[&str]); 9] = [
+            (3, &["4472C4", "ED7D31"]),
+            (3, &["3B64AD", "D26E2A", "929292"]),
+            (3, &["3B64AD", "D26E2A", "929292", "8FA2D4"]),
+            (3, &["3B64AD", "D26E2A", "929292", "8FA2D4", "F1A78A"]),
+            (
+                3,
+                &["375DA1", "C46627", "888888", "4472C4", "ED7D31", "A5A5A5"],
+            ),
+            (
+                3,
+                &[
+                    "375DA1", "C46627", "888888", "4472C4", "ED7D31", "A5A5A5", "A7B5DB",
+                ],
+            ),
+            (2, &["3B64AD", "D26E2A", "8FA2D4"]),
+            (2, &["375DA1", "C46627", "4472C4", "ED7D31"]),
+            (2, &["375DA1", "C46627", "4472C4", "ED7D31", "A7B5DB"]),
+        ];
         let colors_for = |method: &str, colors: &str, count: usize| {
             parse_chart_color_style(
                 &format!(
@@ -1915,10 +1934,24 @@ mod tests {
                 expected.iter().rev().copied().collect(),
             );
         }
-        assert_close(colors_for("acrossLinear", accents, 6), across.to_vec());
-        assert_close(
-            colors_for("acrossLinearReversed", accents, 6),
-            across.iter().rev().copied().collect(),
+        let two_accents = r#"<a:srgbClr val="4472C4"/><a:srgbClr val="ED7D31"/>"#;
+        for (base, expected) in across {
+            let colors = if base == 2 { two_accents } else { accents };
+            assert_close(
+                colors_for("acrossLinear", colors, expected.len()),
+                expected.to_vec(),
+            );
+            assert_close(
+                colors_for("acrossLinearReversed", colors, expected.len()),
+                expected.iter().rev().copied().collect(),
+            );
+        }
+        // An unresolved color keeps its place in every step.
+        let gap = r#"<a:srgbClr val="4472C4"/><a:schemeClr val="unknown"/>"#;
+        let with_gap = colors_for("acrossLinear", gap, 4);
+        assert_eq!(
+            with_gap.iter().map(Option::is_some).collect::<Vec<_>>(),
+            [true, false, true, false],
         );
         // The list is bounded; further objects cycle through it.
         assert_eq!(
