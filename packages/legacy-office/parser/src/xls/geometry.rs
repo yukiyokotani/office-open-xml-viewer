@@ -213,10 +213,10 @@ impl Geometry {
             0x0208 => {
                 let row = u16_at(data, 0)?;
                 let height = u16_at(data, 6)?;
-                // Row.miyRw (2.4.221) MUST be 2..=8192 twips. Excel prints a
-                // greater height as written: a row of 0x8000 is 1638.4 pt
-                // and one of 13065 is 653.25 pt high.
-                if u16_at(data, 2)? > 255 || u16_at(data, 4)? > 256 || height < 2 {
+                // Row.miyRw (2.4.221) MUST be 2..=8192 twips. Excel prints
+                // any other height as written too: a row of 0x8000 is
+                // 1638.4 pt high, and rows of 1 and 0 leave no space.
+                if u16_at(data, 2)? > 255 || u16_at(data, 4)? > 256 {
                     return Err(unsupported("invalid BIFF row dimensions"));
                 }
                 self.rows.insert(row, (height, u32_at(data, 12)?));
@@ -563,7 +563,8 @@ mod tests {
             .read(&Record {
                 kind: 0x0208,
                 offset: 0,
-                data: &[0; 16]
+                // colMac 257
+                data: &[0, 0, 0, 0, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]
             })
             .is_err());
     }

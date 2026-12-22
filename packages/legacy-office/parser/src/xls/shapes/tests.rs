@@ -327,6 +327,15 @@ fn explicit_margins_apply_only_without_automatic_margins() {
         .text
         .unwrap();
     assert_eq!([text.l_ins, text.t_ins], [91_440, 45_720]);
+    // The automatic margins of the drawing defaults do not replace margins
+    // the shape states.
+    let shape = source(&owned, 202, &[explicit[0], explicit[1], (0x00bf, 0)]);
+    let text = project(&owned, &excel_defaults(), &shape, 0xa00)
+        .unwrap()
+        .unwrap()
+        .text
+        .unwrap();
+    assert_eq!([text.l_ins, text.t_ins], [0, 12_700]);
 }
 
 #[test]

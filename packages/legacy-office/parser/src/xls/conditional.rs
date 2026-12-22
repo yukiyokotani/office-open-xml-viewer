@@ -23,10 +23,9 @@
 //! shows it, and a data bar runs from the left over the whole cell width.
 //!
 //! What this module does not project yet rejects the workbook: CF rules
-//! without a CFEx where their order or stop-if-true is open (see
-//! `classic_rules`), inactive rules, filter CF12 rules, stop-if-true on rule
-//! types the model cannot mark, activity formulas and strict icon
-//! thresholds.
+//! without a CFEx beside rules with a stated priority (see `classic_rules`),
+//! inactive rules, filter CF12 rules, stop-if-true on rule types the model
+//! cannot mark, activity formulas and strict icon thresholds.
 
 mod dxf;
 pub(super) mod formula;
@@ -90,8 +89,6 @@ struct ClassicRule<'a> {
     rgce1: &'a [u8],
     rgce2: &'a [u8],
     dxf: xlsx_model::Dxf,
-    /// The "ninch" bits of its DXFN (2.5.95): properties it leaves unchanged.
-    unchanged: u32,
 }
 
 /// Project every conditional format of one worksheet; differential formats
@@ -216,48 +213,21 @@ pub(super) fn project(
     Ok(output)
 }
 
-/// Range pairs compared to find the CF rules without a CFEx that share cells.
-const MAX_RANGE_PAIRS: usize = 1 << 24;
-
 /// CF rules of a worksheet without CFEx records, as Excel 2003 and other
-/// writers store them. MS-XLS gives a priority only through a CFEx (2.5.27).
-/// Excel applies an earlier record before a later one, in one CondFmt and
-/// across overlapping ones: its PDF of two blocks of two rules each shows the
-/// first true rule in record order.
+/// writers store them. MS-XLS gives a priority and stop-if-true only through
+/// a CFEx (2.5.27). Excel applies the first true rule in record order alone,
+/// in one CondFmt and across overlapping ones: its PDF of a rule for red text
+/// before one for a yellow fill shows the red text without the fill.
 ///
-/// Neither the specification nor that control says whether a true rule
-/// stops the later ones. That is open only where a later rule of the same
-/// cells changes a property an earlier one leaves unchanged; such a sheet is
-/// rejected, and so is one that has rules with a stated priority as well.
+/// Nothing orders these rules among those of the sheet that state a priority;
+/// a sheet with both is rejected.
 fn classic_rules(
     classics: Vec<Classic<'_>>,
     context: &Context<'_>,
     output: &mut [xlsx_model::ConditionalFormat],
     dxfs: &mut Vec<xlsx_model::Dxf>,
 ) -> Result<(), String> {
-    let mut open = output.iter().any(|format| !format.rules.is_empty());
-    let mut pairs = MAX_RANGE_PAIRS;
-    for (index, later) in classics.iter().enumerate() {
-        for (rule_index, rule) in later.rules.iter().flatten().enumerate() {
-            for earlier in &classics[..=index] {
-                let same = std::ptr::eq(earlier, later);
-                let rules = if same {
-                    &earlier.rules[..rule_index]
-                } else {
-                    &earlier.rules[..]
-                };
-                pairs = pairs
-                    .checked_sub(1)
-                    .ok_or_else(|| crate::rejection::resource("too many XLS CF ranges"))?;
-                if rules.iter().flatten().all(|first| first.covers(rule)) {
-                    continue;
-                }
-                open |=
-                    same || overlap(&output[earlier.format], &output[later.format], &mut pairs)?;
-            }
-        }
-    }
-    if open {
+    if output.iter().any(|format| !format.rules.is_empty()) {
         return Err(unsupported(
             "XLS CF rule without a CFEx priority is not projected",
         ));
@@ -279,87 +249,13 @@ fn classic_rules(
                 &[],
                 classic.anchor,
                 priority,
-                false,
+                true,
                 dxf_id,
                 context,
             )?);
         }
     }
     Ok(())
-}
-
-/// Whether two formats have a cell in common.
-fn overlap(
-    a: &xlsx_model::ConditionalFormat,
-    b: &xlsx_model::ConditionalFormat,
-    pairs: &mut usize,
-) -> Result<bool, String> {
-    *pairs = a
-        .sqref
-        .len()
-        .checked_mul(b.sqref.len())
-        .and_then(|count| pairs.checked_sub(count))
-        .ok_or_else(|| crate::rejection::resource("too many XLS CF ranges"))?;
-    Ok(a.sqref.iter().any(|a| {
-        b.sqref.iter().any(|b| {
-            a.top <= b.bottom && b.top <= a.bottom && a.left <= b.right && b.left <= a.right
-        })
-    }))
-}
-
-impl ClassicRule<'_> {
-    /// Whether this rule changes every property `later` changes, so that a
-    /// cell both apply to looks the same with and without `later`.
-    fn covers(&self, later: &Self) -> bool {
-        if self.unchanged & !later.unchanged != 0 {
-            return false;
-        }
-        // The model does not hold that a rule states no fill or no line, so
-        // the value of a later rule would show.
-        if later.dxf.fill.is_some() && self.dxf.fill.is_none() {
-            return false;
-        }
-        if let Some(border) = &later.dxf.border {
-            let own = self.dxf.border.clone().unwrap_or_default();
-            if [
-                (&own.left, &border.left),
-                (&own.right, &border.right),
-                (&own.top, &border.top),
-                (&own.bottom, &border.bottom),
-                (&own.diagonal_up, &border.diagonal_up),
-                (&own.diagonal_down, &border.diagonal_down),
-            ]
-            .iter()
-            .any(|(own, later)| own.is_none() && later.is_some())
-            {
-                return false;
-            }
-        }
-        let Some(font) = &later.dxf.font else {
-            return true;
-        };
-        let Some(own) = &self.dxf.font else {
-            return false;
-        };
-        let (a, b) = (
-            self.dxf.font_toggles.unwrap_or_default(),
-            later.dxf.font_toggles.unwrap_or_default(),
-        );
-        [
-            (a.bold.is_some(), b.bold.is_some()),
-            (a.italic.is_some(), b.italic.is_some()),
-            (a.underline.is_some(), b.underline.is_some()),
-            (a.strike.is_some(), b.strike.is_some()),
-            (own.color.is_some(), font.color.is_some()),
-            (
-                own.color.is_some() || a.automatic_color.is_some(),
-                b.automatic_color.is_some(),
-            ),
-            (own.name.is_some(), font.name.is_some()),
-        ]
-        .iter()
-        .all(|(own, later)| *own || !later)
-    }
 }
 
 /// Top-left cell (zero-based row, column) of a Ref8U bound.
@@ -469,9 +365,6 @@ fn cf<'a>(data: &'a [u8], context: &Context<'_>) -> Result<ClassicRule<'a>, Stri
         rgce1,
         rgce2,
         dxf,
-        // The property bits up to the font identifier; alignment and
-        // protection blocks are not part of the model's format.
-        unchanged: u32_at(data, 6)? & 0x003f_ffff,
     })
 }
 
@@ -1409,11 +1302,10 @@ mod tests {
         (0x01b0, data)
     }
 
-    /// A formula rule whose DXFN changes only the properties of `changed`,
-    /// a bit of the top (0x1000) or bottom (0x2000) line.
-    fn plain(changed: u32) -> (u16, Vec<u8>) {
+    /// A formula rule whose DXFN changes nothing.
+    fn plain() -> (u16, Vec<u8>) {
         let mut data = vec![2, 0, 2, 0, 0, 0];
-        data.extend((0x003f_ffffu32 & !changed).to_le_bytes());
+        data.extend(0x003f_ffffu32.to_le_bytes());
         data.extend([0, 0, 0x1d, 1]);
         (0x01b1, data)
     }
@@ -1423,71 +1315,50 @@ mod tests {
         // LibreOffice gives every CondFmt the nID 0.
         let formats = project_records(&[
             columns(2, 0, 0, 3),
-            plain(0),
-            plain(0),
+            plain(),
+            plain(),
             columns(1, 0, 1, 4),
-            plain(0),
+            plain(),
         ])
         .unwrap();
-        let priorities: Vec<Vec<i32>> = formats
+        let priorities: Vec<Vec<(i32, bool)>> = formats
             .iter()
             .map(|format| {
                 format
                     .rules
                     .iter()
                     .map(|rule| match rule {
-                        xlsx_model::CfRule::Expression { priority, .. } => *priority,
+                        xlsx_model::CfRule::Expression {
+                            priority,
+                            stop_if_true,
+                            ..
+                        } => (*priority, *stop_if_true),
                         other => panic!("{other:?}"),
                     })
                     .collect()
             })
             .collect();
-        assert_eq!(priorities, [vec![1, 2], vec![3]]);
+        assert_eq!(priorities, [vec![(1, true), (2, true)], vec![(3, true)]]);
     }
 
     #[test]
-    fn rules_whose_stop_if_true_would_show_need_a_cfex() {
-        const TOP: u32 = 0x1000;
-        const BOTTOM: u32 = 0x2000;
-        let two = |first, second, left| {
-            project_records(&[
-                columns(1, 1, 0, 3),
-                plain(first),
-                columns(1, 2, left, 9),
-                plain(second),
-            ])
-        };
-        assert!(two(TOP | BOTTOM, TOP, 3).is_ok());
-        assert!(two(TOP, BOTTOM, 4).is_ok());
-        assert!(two(TOP, BOTTOM, 3).is_err());
-        assert!(project_records(&[columns(2, 1, 0, 0), plain(TOP), plain(BOTTOM)]).is_err());
-        // A stated "no line" is not in the model: a later line would show.
-        let line = |style: u8| {
-            let (kind, mut data) = plain(TOP);
-            data[9] |= 0x10;
-            data.splice(12..12, [0, style, 0, 0, 0, 0, 0, 0]);
-            (kind, data)
-        };
-        let lines = |first, second| {
-            project_records(&[columns(2, 1, 0, 0), line(first), line(second)]).is_ok()
-        };
-        assert!(lines(1, 2) && lines(1, 0) && !lines(0, 1));
+    fn a_cfex_and_a_rule_without_one_need_a_common_order() {
         // A CFEx cannot name one of two CondFmt records with its nID, and
         // stated priorities do not order the rules without one.
         let extension = (0x087b, cf_ex(1, 0, 1, 0, &[]));
         assert!(project_records(&[
             columns(1, 1, 0, 0),
-            plain(0),
+            plain(),
             columns(1, 1, 4, 4),
-            plain(0),
+            plain(),
             extension.clone(),
         ])
         .is_err());
         assert!(project_records(&[
             columns(1, 1, 0, 0),
-            plain(0),
+            plain(),
             columns(1, 2, 4, 4),
-            plain(0),
+            plain(),
             extension,
         ])
         .is_err());
