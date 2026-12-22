@@ -6,21 +6,20 @@ use ooxml_common::json_measurement::{
     measure_json, serialize_json, serialize_json_string, serialize_json_with_limit,
 };
 use ooxml_common::ns::{is_p_ns, is_r_ns};
-use ooxml_common::package_session::{
-    PackageLimitReporter, PackageOperation, PackageSessionHandle, RetainedPackageOperation,
-};
+use ooxml_common::package_session::PackageLimitReporter;
 use ooxml_common::pull::insufficient_credit_error;
 use ooxml_common::rels::{parse_rels as parse_opc_rels, relationship_part_path, TargetMode};
 use ooxml_common::resource::{
-    observe_clamped_limit, HardResourceLimitKind, ResourceUsage, HARD_MAX_EMBEDDED_FONT_BYTES,
-    HARD_MAX_PPTX_BOOTSTRAP_JSON_BYTES, HARD_MAX_PPTX_BOOTSTRAP_PROJECTION_BYTES,
-    HARD_MAX_PPTX_BOOTSTRAP_SLIDES, HARD_MAX_PPTX_MARKDOWN_BYTES,
-    HARD_MAX_PPTX_MATERIALIZED_SLIDE_JSON_BYTES, HARD_MAX_PPTX_SHARED_CACHE_ENTRIES,
-    HARD_MAX_PPTX_SHARED_CACHE_PROJECTION_BYTES, HARD_MAX_PPTX_SHARED_DEPENDENCY_PROJECTION_BYTES,
-    HARD_MAX_PPTX_SHARED_DEPENDENCY_XML_BYTES, HARD_MAX_PPTX_SLIDE_JSON_BYTES,
-    HARD_MAX_PPTX_SLIDE_XML_BYTES, HARD_MAX_PPTX_SLIDE_XML_DOM_COMPLEXITY,
-    HARD_MAX_XML_DOM_COMPLEXITY, MAX_WASM_LIMIT_WITH_PROBE,
+    observe_clamped_limit, HardResourceLimitKind, OoxmlFormat, ResourceUsage,
+    HARD_MAX_EMBEDDED_FONT_BYTES, HARD_MAX_PPTX_BOOTSTRAP_JSON_BYTES,
+    HARD_MAX_PPTX_BOOTSTRAP_PROJECTION_BYTES, HARD_MAX_PPTX_BOOTSTRAP_SLIDES,
+    HARD_MAX_PPTX_MARKDOWN_BYTES, HARD_MAX_PPTX_MATERIALIZED_SLIDE_JSON_BYTES,
+    HARD_MAX_PPTX_SHARED_CACHE_ENTRIES, HARD_MAX_PPTX_SHARED_CACHE_PROJECTION_BYTES,
+    HARD_MAX_PPTX_SHARED_DEPENDENCY_PROJECTION_BYTES, HARD_MAX_PPTX_SHARED_DEPENDENCY_XML_BYTES,
+    HARD_MAX_PPTX_SLIDE_JSON_BYTES, HARD_MAX_PPTX_SLIDE_XML_BYTES,
+    HARD_MAX_PPTX_SLIDE_XML_DOM_COMPLEXITY, HARD_MAX_XML_DOM_COMPLEXITY, MAX_WASM_LIMIT_WITH_PROBE,
 };
+use ooxml_common::retained_package::{FormatPackage, RetainedPackage};
 use std::collections::HashMap;
 #[cfg(test)]
 use std::io::Cursor;
@@ -259,7 +258,7 @@ pub fn extract_media(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
 ) -> Result<Vec<u8>, JsValue> {
-    extract_entry_with_limits(
+    PptxZip::extract_entry(
         data,
         path,
         max_archive_entry_bytes,
@@ -279,7 +278,7 @@ pub fn extract_image(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
 ) -> Result<Vec<u8>, JsValue> {
-    extract_entry_with_limits(
+    PptxZip::extract_entry(
         data,
         path,
         max_archive_entry_bytes,
@@ -297,7 +296,7 @@ pub fn extract_font(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
 ) -> Result<Vec<u8>, JsValue> {
-    let zip = open_zip_with_limits(
+    let zip = PptxZip::open_container(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
@@ -622,7 +621,7 @@ impl PptxArchive {
         internal_limit_scale: Option<u32>,
     ) -> Result<PptxArchive, JsValue> {
         console_error_panic_hook::set_once();
-        let archive = open_presentation_package(
+        let archive = PptxZip::open_package(
             data,
             max_archive_entry_bytes,
             max_total_inflated_bytes,
@@ -660,7 +659,7 @@ impl PptxArchive {
             }
             shared.finish(slides).map_err(|e| e.to_string())
         })();
-        let presentation = settle_pptx_operation(&mut self.archive, result)?;
+        let presentation = self.archive.settle_operation(result)?;
         serialize_json(&presentation).map_err(|e| format!("serialize error: {e}"))
     }
 
@@ -686,7 +685,7 @@ impl PptxArchive {
                 .expect("presentation loaded above");
             serialize_presentation_bootstrap(shared, &reporter)
         })();
-        settle_pptx_operation(&mut self.archive, result)
+        self.archive.settle_operation(result)
     }
 
     /// Prepare or replay one complete random-access slide. The unit is never
@@ -744,7 +743,7 @@ impl PptxArchive {
         if self.presentation.is_none() {
             self.archive.begin_operation("presentation-bootstrap")?;
             let bootstrap = self.ensure_presentation();
-            settle_pptx_operation(&mut self.archive, bootstrap)?;
+            self.archive.settle_operation(bootstrap)?;
         }
         self.archive.begin_operation("slide-cursor")?;
         let mut journal = SlideCacheJournal::begin(
@@ -820,7 +819,7 @@ impl PptxArchive {
             return Err(error);
         }
         let zip = &mut self.archive;
-        self.last_slide_usage = zip.operation.usage();
+        self.last_slide_usage = zip.operation_usage();
         if let Err(error) = zip.finish_operation() {
             self.cancel_slide();
             return Err(error);
@@ -841,7 +840,7 @@ impl PptxArchive {
                 journal.rollback(shared);
             }
         }
-        self.last_slide_usage = self.archive.operation.usage();
+        self.last_slide_usage = self.archive.operation_usage();
         self.archive.cancel_operation();
     }
 
@@ -853,8 +852,7 @@ impl PptxArchive {
     pub fn slide_cursor_resource_usage(&self) -> Result<Vec<u8>, JsValue> {
         let usage = self
             .archive
-            .operation
-            .usage()
+            .operation_usage()
             .or(self.last_slide_usage)
             .ok_or_else(|| JsValue::from_str("slide cursor usage is unavailable"))?;
         serialize_json(&usage)
@@ -920,7 +918,7 @@ impl PptxArchive {
             self.presentation = Some(shared);
             rendered
         })();
-        settle_pptx_operation(&mut self.archive, result)
+        self.archive.settle_operation(result)
     }
 }
 
@@ -932,8 +930,7 @@ impl PptxArchive {
 /// public call share one explicit operation; focused parser tests lazily receive
 /// a compatibility operation while using the same bounded reader path.
 pub(crate) struct PptxZip {
-    session: PackageSessionHandle,
-    operation: RetainedPackageOperation,
+    package: RetainedPackage,
     /// spid-only OLE previews: one filtered index per distinct VML drawing
     /// part read in this operation (shared by every host part that uses it),
     /// plus the current host's VML part. Cleared at every operation start, so
@@ -941,55 +938,37 @@ pub(crate) struct PptxZip {
     pub(crate) ole_vml_previews: VmlOlePreviewCache,
 }
 
+impl FormatPackage for PptxZip {
+    const FORMAT: OoxmlFormat = OoxmlFormat::Pptx;
+    #[cfg(test)]
+    const COMPATIBILITY_OPERATION: Option<&'static str> = Some("pptx-parser-compat");
+    #[cfg(not(test))]
+    const COMPATIBILITY_OPERATION: Option<&'static str> = None;
+
+    fn from_retained(package: RetainedPackage) -> Self {
+        Self {
+            package,
+            ole_vml_previews: VmlOlePreviewCache::default(),
+        }
+    }
+
+    fn retained(&self) -> &RetainedPackage {
+        &self.package
+    }
+
+    fn retained_mut(&mut self) -> &mut RetainedPackage {
+        &mut self.package
+    }
+
+    fn operation_starting(&mut self) {
+        self.ole_vml_previews.clear();
+    }
+}
+
 impl PptxZip {
     #[cfg(test)]
     pub(crate) fn new(source: Cursor<Vec<u8>>) -> Result<Self, String> {
-        open_zip(source.into_inner())
-    }
-
-    fn begin_operation(&mut self, name: &str) -> Result<(), String> {
-        self.ole_vml_previews.clear();
-        self.operation.begin(&self.session, name)
-    }
-
-    fn operation(&mut self) -> Result<&PackageOperation, String> {
-        #[cfg(test)]
-        let compatibility_name = Some("pptx-parser-compat");
-        #[cfg(not(test))]
-        let compatibility_name = None;
-        self.operation.operation(&self.session, compatibility_name)
-    }
-
-    #[cfg(test)]
-    fn active_operation(&self) -> Result<&PackageOperation, String> {
-        self.operation.active()
-    }
-
-    fn finish_operation(&mut self) -> Result<(), String> {
-        self.operation.finish()
-    }
-
-    fn cancel_operation(&mut self) {
-        self.operation.cancel();
-    }
-
-    fn run_operation<T>(
-        &mut self,
-        name: &str,
-        run: impl FnOnce(&mut Self) -> Result<T, String>,
-    ) -> Result<T, String> {
-        self.begin_operation(name)?;
-        let _resource_scope = self.operation()?.resource_scope()?;
-        let result = run(self);
-        self.operation.settle(&self.session, result)
-    }
-
-    fn assert_healthy(&self) -> Result<(), String> {
-        self.session.assert_healthy()
-    }
-
-    fn usage(&self) -> ResourceUsage {
-        self.session.usage()
+        Self::open_container(source.into_inner(), None, None)
     }
 
     /// Raw package parts are independent of the retained slide cursor. Give
@@ -1001,14 +980,15 @@ impl PptxZip {
         operation_name: &str,
         path: &str,
     ) -> Result<Vec<u8>, String> {
-        self.session
+        self.package
+            .session()
             .run_operation(operation_name, |operation| operation.read_bytes(path))
     }
 
     fn read_font_part(&self, path: &str) -> Result<Vec<u8>, String> {
         let limit = HardResourceLimitKind::EmbeddedFontBytes.effective(
             HARD_MAX_EMBEDDED_FONT_BYTES,
-            self.session.internal_limit_scale(),
+            self.package.session().internal_limit_scale(),
         );
         self.read_font_part_with_limit(path, limit.min(MAX_WASM_LIMIT_WITH_PROBE))
     }
@@ -1016,24 +996,12 @@ impl PptxZip {
     fn read_font_part_with_limit(&self, path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
         let max_bytes = usize::try_from(max_bytes)
             .map_err(|_| "embedded-font byte limit does not fit this target".to_string())?;
-        self.session.run_operation("extract-font", |operation| {
-            operation.read_bytes_bounded(path, max_bytes)
-        })
+        self.package
+            .session()
+            .run_operation("extract-font", |operation| {
+                operation.read_bytes_bounded(path, max_bytes)
+            })
     }
-
-    fn index_for_name(&self, path: &str) -> Option<()> {
-        self.session.contains_entry(path).then_some(())
-    }
-
-    /// Stored ZIP item name of the part equivalent to `path` (ECMA-376 Part 2
-    /// §6.2.2.3), i.e. the entry's identity independent of name spelling.
-    fn entry_name(&self, path: &str) -> Option<String> {
-        self.session.entry_name(path)
-    }
-}
-
-fn settle_pptx_operation<T>(zip: &mut PptxZip, result: Result<T, String>) -> Result<T, String> {
-    zip.operation.settle(&zip.session, result)
 }
 
 pub(crate) fn read_zip_str(
@@ -1143,10 +1111,6 @@ fn read_pptx_dependency_xml(
         pptx_internal_limits().xml_dom_complexity,
     )
     .map_err(Into::into)
-}
-
-pub(crate) fn read_zip_bytes(zip: &mut PptxZip, path: &str) -> Result<Vec<u8>, String> {
-    zip.operation()?.read_bytes(path)
 }
 
 pub(crate) fn read_zip_head(
@@ -2291,53 +2255,6 @@ fn parse_comment_authors(author_xml: Option<&str>) -> HashMap<String, String> {
 //  Presentation parser
 // ===========================
 
-/// Open a ZIP container without OPC admission, tagging a failure with the
-/// container part name. Internal, entry-extraction, and test helper only: public
-/// presentation entry points admit input through [`open_presentation_package`].
-#[cfg(test)]
-pub(crate) fn open_zip(data: Vec<u8>) -> Result<PptxZip, String> {
-    open_zip_with_limits(data, None, None)
-}
-
-fn open_zip_with_limits(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-) -> Result<PptxZip, String> {
-    open_zip_with_policy(
-        data,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        None,
-        None,
-    )
-}
-
-fn open_zip_with_policy(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-    max_archive_entries: Option<u64>,
-    internal_limit_scale: Option<u32>,
-) -> Result<PptxZip, String> {
-    PackageSessionHandle::open_with_governor(
-        data,
-        ooxml_common::resource::ResourceGovernor::from_wasm_with_scale(
-            ooxml_common::resource::OoxmlFormat::Pptx,
-            max_archive_entry_bytes,
-            max_total_inflated_bytes,
-            max_archive_entries,
-            internal_limit_scale,
-        ),
-    )
-    .map(|session| PptxZip {
-        session,
-        operation: RetainedPackageOperation::new("pptx"),
-        ole_vml_previews: VmlOlePreviewCache::default(),
-    })
-    .map_err(ooxml_common::zip::tag_container_error)
-}
-
 /// Test fixtures build packages through the public admission boundary, so each
 /// synthetic ZIP must carry the OPC Media Types stream.
 #[cfg(test)]
@@ -2358,35 +2275,6 @@ pub(crate) fn write_test_content_types<W: std::io::Write + std::io::Seek>(
         .expect("test fixture writes to an in-memory ZIP");
 }
 
-/// Admit a public-boundary input as a PresentationML package.
-///
-/// Fails closed with the `ooxml_common::opc` not-OOXML envelope when the bytes
-/// are not a readable ZIP, the ZIP is not an OPC package, or the package lacks
-/// `ppt/presentation.xml`; no placeholder [`Presentation`] is fabricated. Damage
-/// inside an admitted package (a broken slide part) still degrades per slide
-/// inside [`parse_presentation`].
-fn open_presentation_package(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-    max_archive_entries: Option<u64>,
-    internal_limit_scale: Option<u32>,
-) -> Result<PptxZip, String> {
-    let zip = open_zip_with_policy(
-        data,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        max_archive_entries,
-        internal_limit_scale,
-    )
-    .map_err(ooxml_common::opc::container_open_error)?;
-    ooxml_common::opc::require_ooxml_package(
-        &zip.session,
-        ooxml_common::resource::OoxmlFormat::Pptx,
-    )?;
-    Ok(zip)
-}
-
 /// Parse a presentation from raw archive bytes. Thin wrapper that opens a fresh
 /// owned [`PptxZip`] (copying `data`) and delegates to [`parse_presentation`].
 /// Kept so the free `parse_pptx` / `pptx_to_markdown` WASM entry points and the
@@ -2395,7 +2283,7 @@ fn open_presentation_package(
 /// archive to avoid re-opening it per call.
 ///
 /// Input that is not a PresentationML package is rejected by
-/// [`open_presentation_package`].
+/// [`FormatPackage::open_package`].
 fn parse_presentation_from_bytes(data: &[u8]) -> Result<Presentation, Box<dyn std::error::Error>> {
     parse_presentation_from_bytes_with_limits(data, None, None, "parse").map_err(Into::into)
 }
@@ -2406,7 +2294,7 @@ fn parse_presentation_from_bytes_with_limits(
     max_total_inflated_bytes: Option<u64>,
     operation: &str,
 ) -> Result<Presentation, String> {
-    let mut zip = open_presentation_package(
+    let mut zip = PptxZip::open_package(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
@@ -2426,7 +2314,7 @@ fn render_markdown_from_bytes_with_limits(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
 ) -> Result<String, String> {
-    let mut zip = open_presentation_package(
+    let mut zip = PptxZip::open_package(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
@@ -2481,21 +2369,6 @@ fn render_markdown_from_shared(
     rendered.push_str(&review_comments.into_string());
     zip.assert_healthy()?;
     Ok(rendered)
-}
-
-fn extract_entry_with_limits(
-    data: &[u8],
-    path: &str,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-    operation: &str,
-) -> Result<Vec<u8>, String> {
-    let mut zip = open_zip_with_limits(
-        data.to_vec(),
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-    )?;
-    zip.run_operation(operation, |zip| read_zip_bytes(zip, path))
 }
 
 fn parse_presentation(zip: &mut PptxZip) -> Result<Presentation, Box<dyn std::error::Error>> {
@@ -14918,7 +14791,7 @@ mod tests {
             };
             assert_rejected(
                 "archive",
-                open_presentation_package(bytes.to_vec(), None, None, None, None)
+                PptxZip::open_package(bytes.to_vec(), None, None, None, None)
                     .err()
                     .expect("archive rejects"),
             );
@@ -15047,7 +14920,7 @@ mod tests {
     #[test]
     fn slide_resource_overrun_is_typed_attributed_and_poisons_the_package() {
         const LIMIT: u64 = 2048;
-        let mut zip = open_zip_with_limits(forged_slide_package(), Some(LIMIT), Some(64 * 1024))
+        let mut zip = PptxZip::open_container(forged_slide_package(), Some(LIMIT), Some(64 * 1024))
             .expect("forged declaration passes package preflight");
         let error = zip
             .run_operation("parse", |zip| {
@@ -15112,7 +14985,7 @@ mod tests {
         assert_eq!(picture.intrinsic_width_px, Some(640));
         assert_eq!(picture.intrinsic_height_px, Some(480));
 
-        let error = extract_entry_with_limits(
+        let error = PptxZip::extract_entry(
             &data,
             "ppt/media/large.png",
             None,
@@ -15136,7 +15009,7 @@ mod tests {
 
     #[test]
     fn free_extract_preserves_the_tagged_ordinary_container_error() {
-        let error = extract_entry_with_limits(
+        let error = PptxZip::extract_entry(
             b"not a zip package",
             "ppt/media/image1.png",
             None,

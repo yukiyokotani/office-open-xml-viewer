@@ -95,8 +95,8 @@ export function retainedWavePhase(decoration: Readonly<{ from: PointPt; path?: r
 }
 
 /** Retains underline and strike geometry from selected-face glyph probes. `_`
- * supplies the face's low-line position/thickness; `-` and `=` supply the
- * strike bands. The actual run ink is the collision boundary when a face's
+ * supplies the face's low-line position/thickness; `-` supplies the strike
+ * (`word-strike-geometry`). The actual run ink is the collision boundary when a face's
  * native low-line would otherwise intersect a descending glyph. */
 export function retainedTextDecorations(input: Readonly<{
   origin: PointPt;
@@ -107,18 +107,21 @@ export function retainedTextDecorations(input: Readonly<{
   strike?: Readonly<{
     double: boolean;
     probe: RetainedInkMetric;
-    doubleProbe?: RetainedInkMetric;
-    /** Stroke colour override (markup-view revision strikes use the stable
-     *  author colour); absent = the run text colour. */
-    color?: string;
   }>;
 }>): readonly TextDecorationLayout[] {
   const decorations: TextDecorationLayout[] = [];
   const rightPt = input.origin.xPt + input.advancePt;
   if (input.underline) {
-    const strokeWidthPt = inkStrokeWidth(input.underline.probe);
-    const nativeCenterPt = input.origin.yPt
-      + (inkTop(input.underline.probe) + inkBottom(input.underline.probe)) / 2;
+    const nativeWidthPt = inkStrokeWidth(input.underline.probe);
+    // Half the distance from the baseline to the upper edge of the low line.
+    const thickTopPt = input.underline.authoredStyle === 'thick'
+      ? Math.max(0, inkTop(input.underline.probe) / 2) : undefined;
+    // `word-thick-underline-geometry`
+    const strokeWidthPt = thickTopPt === undefined
+      ? nativeWidthPt : nativeWidthPt / 2 + Math.max(1, thickTopPt);
+    const nativeCenterPt = input.origin.yPt + (thickTopPt === undefined
+      ? (inkTop(input.underline.probe) + inkBottom(input.underline.probe)) / 2
+      : thickTopPt + strokeWidthPt / 2);
     const clearCenterPt = input.origin.yPt + inkBottom(input.base) + strokeWidthPt / 2;
     const centerPt = Math.max(nativeCenterPt, clearCenterPt);
     const style = underlineStyle(input.underline.authoredStyle);
@@ -150,23 +153,15 @@ export function retainedTextDecorations(input: Readonly<{
     }
   }
   if (input.strike) {
-    const strikeColor = input.strike.color ?? input.color;
     const strokeWidthPt = inkStrokeWidth(input.strike.probe);
-    if (input.strike.double && input.strike.doubleProbe) {
-      const topPt = input.origin.yPt + inkTop(input.strike.doubleProbe) + strokeWidthPt / 2;
-      const bottomPt = input.origin.yPt + inkBottom(input.strike.doubleProbe) - strokeWidthPt / 2;
-      for (const yPt of [topPt, bottomPt]) decorations.push({
-        kind: 'strikethrough', color: strikeColor, widthPt: strokeWidthPt, style: 'solid',
-        from: { xPt: input.origin.xPt, yPt }, to: { xPt: rightPt, yPt },
-      });
-    } else {
-      const yPt = input.origin.yPt
-        + (inkTop(input.strike.probe) + inkBottom(input.strike.probe)) / 2;
-      decorations.push({
-        kind: 'strikethrough', color: strikeColor, widthPt: strokeWidthPt, style: 'solid',
-        from: { xPt: input.origin.xPt, yPt }, to: { xPt: rightPt, yPt },
-      });
-    }
+    const centerPt = input.origin.yPt
+      + (inkTop(input.strike.probe) + inkBottom(input.strike.probe)) / 2;
+    const centersPt = input.strike.double
+      ? [centerPt - strokeWidthPt, centerPt + strokeWidthPt] : [centerPt];
+    for (const yPt of centersPt) decorations.push({
+      kind: 'strikethrough', color: input.color, widthPt: strokeWidthPt, style: 'solid',
+      from: { xPt: input.origin.xPt, yPt }, to: { xPt: rightPt, yPt },
+    });
   }
   return decorations;
 }

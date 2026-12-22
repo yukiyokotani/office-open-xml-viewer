@@ -308,7 +308,8 @@ export const TrackedChanges: Story = {
       await viewer.load(copy);
       status.textContent =
         'Synthetic redistributable fixture \u2014 toggle the markup view: deletions appear '
-        + 'struck through and insertions underlined in per-author colours, with margin change bars.';
+        + 'struck through and insertions underlined in per-author colours, the move with double '
+        + 'lines in green, with margin change bars.';
     }
 
     markupBtn.addEventListener('click', () => {

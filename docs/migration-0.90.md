@@ -574,23 +574,11 @@ warning.
 ### First-display time
 
 With font sources the library downloads each face file itself (to read its
-metrics) and registers it for every document that loads. Measured against
-0.89.11 with `fonts: [googleFonts()]` in Chromium, median time to the first
-painted page:
-
-| Japanese documents and decks | Change from 0.89.11 |
-| --- | --- |
-| Empty cache, main thread | 19–44% sooner |
-| Empty cache, worker mode | up to 51% sooner |
-| Warm cache, main thread | 13–42% later (for example 487 → 651 ms) |
-| Warm cache, worker mode | about the same or sooner |
-
-The warm main-thread case is slower because 0.89 left a warm load to the
-browser's font cache, while 0.90 fetches the files again (normally from the
-HTTP cache) and registers the faces again on the page's thread. If repeated
-openings of CJK documents matter more than the first one, use
-`mode: 'worker'`. Latin documents differ by tens of milliseconds at most.
-Without a font source nothing is downloaded and these numbers do not apply.
+metrics) and registers it for every document that loads. Repeated openings
+fetch the files again (normally from the HTTP cache) and register the faces
+again; in `mode: 'main'` this happens on the page's thread. If repeated openings of
+CJK documents matter more than the first one, use `mode: 'worker'`. Without a
+font source nothing is downloaded.
 
 ### Implementation notes
 
@@ -626,10 +614,3 @@ licences of the fonts it serves, and for any embed code, usage tracking or
 other terms a font provider requires (see
 [Hosted font services](#hosted-font-services)). Google Fonts' Carlito, Caladea, Libre Franklin
 and Noto families are licensed under the SIL Open Font License.
-
-## `useGoogleFonts` in 0.91
-
-0.91.0 removes `useGoogleFonts` from the `LoadOptions` type. At run time a
-passed value is ignored with the deprecation warning: it loads no web fonts,
-and it never throws. Replace it with `fonts` before upgrading to keep loading
-Google Fonts.

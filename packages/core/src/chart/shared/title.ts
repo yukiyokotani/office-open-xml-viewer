@@ -4,7 +4,7 @@ import { cartesianTitleBand, chartTextFontSizePx, resolveManualLayoutRect, title
 import { fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import type { ChartTitleBand } from '../layout.js';
 import { rawLinkedChartStyleRole } from '../effective-style.js';
-import { paintChartLabelBox } from '../label-box.js';
+import { paintChartLabelBox, titleFrameRect } from '../label-box.js';
 import { chartFallbackFontStack, chartFaceWithFallback, chartFontCss, resolveThemeFontRef } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
 
@@ -158,12 +158,12 @@ function drawChartTitle(
     // Authored breaks stack lines one font size apart (the rich-title line
     // pitch) below the first; the band reserved them (`withPlainTitleBreaks`).
     const measuredWidth = Math.min(w, measureAuthoredTextWidth(ctx, chart.title));
-    paintChartLabelBox(ctx, titleBox, {
+    paintChartLabelBox(ctx, titleBox, titleFrameRect({
       x: x + (w - measuredWidth) / 2,
       y,
       w: measuredWidth,
-      h: fontSize * 1.2 + titleExtraLinesPx(chart.title, fontSize),
-    }, titlePtToPx);
+      h: fontSize + titleExtraLinesPx(chart.title, fontSize),
+    }, fontSize, titlePtToPx), titlePtToPx);
     fillAuthoredText(ctx, chart.title, x + w / 2, y, fontSize);
     return;
   }
@@ -171,12 +171,12 @@ function drawChartTitle(
   const lines = resolveChartTitleLines(ctx, chart, Math.max(1, w), fontSize);
   const boxWidth = Math.min(w, Math.max(...lines.map(line => line.width), 0));
   const boxHeight = lines.reduce((sum, line) => sum + line.height, 0);
-  paintChartLabelBox(ctx, titleBox, {
+  paintChartLabelBox(ctx, titleBox, titleFrameRect({
     x: x + (w - boxWidth) / 2,
     y,
     w: boxWidth,
     h: boxHeight,
-  }, titlePtToPx);
+  }, Math.max(...lines.map(line => line.height), fontSize), titlePtToPx), titlePtToPx);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   let lineY = y;

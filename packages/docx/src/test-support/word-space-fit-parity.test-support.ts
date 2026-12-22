@@ -3,7 +3,8 @@
 // historical digests retain origin/main (4a387ebcb) except Latin compression
 // groups below compatibility mode 15, corrected for the Windows-observed
 // kerning/OpenType (mode 14) and kerning/lineWrapLikeWord6 (mode 11)
-// independence of WORD_LATIN_INTERWORD_XAVG_FLOOR.
+// independence of WORD_LATIN_INTERWORD_XAVG_FLOOR, and mode-15
+// compressPunctuation groups, which that rule leaves at natural widths.
 import { createHash } from 'node:crypto';
 import { layoutStubParagraph, type StubParagraph, type StubRun } from './word-space-fit.test-support.js';
 

@@ -211,6 +211,9 @@ interface InternalNoBreakHyphenWire {
 export interface InternalRunFontFacts extends InternalRunSlotMetadata {
   /** Numbering-level facts: the level rPr is `w:vanish` (§17.9.6 + §17.3.2.41). */
   vanish?: boolean;
+  /** Numbering-level facts: the author ("" if omitted) of the tracked insertion
+   * of the paragraph mark (§17.13.5.18). */
+  insertedBy?: string;
   fontFamily?: string | null;
   fontSize?: number;
   bold?: boolean;
@@ -790,6 +793,8 @@ interface InternalSectionPlacementWire {
   }> | null;
   /** §17.6.13 pgSz/@orient; present whenever the sectPr authors pgSz. */
   readonly pageOrient?: string | null;
+  /** The section ends in a mark that would stand alone on its page. */
+  readonly endingMarkAlone?: boolean;
 }
 
 type InternalSectionBreak = Extract<BodyElement, { type: 'sectionBreak' }> & {
@@ -1355,6 +1360,7 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
       return [anchorOccurrenceKey(source, acquisition.occurrenceId)];
     }),
   )]);
+  const inkless = !paragraphHasUnavailableDrawing(paragraph) && isInklessParagraph(paragraph);
   return Object.freeze({
     kind: 'paragraph' as const,
     source,
@@ -1371,7 +1377,8 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
     spaceAfterPt: joinsNext ? 0 : paragraph.spaceAfter ?? 0,
     contextualSpacing: paragraph.contextualSpacing === true,
     styleId: paragraph.styleId ?? null,
-    inkless: !paragraphHasUnavailableDrawing(paragraph) && isInklessParagraph(paragraph),
+    inkless,
+    ...(inkless && paragraph.bookmarks?.length ? { bookmarks: paragraph.bookmarks } : {}),
     onlyTextualContent: !paragraphHasUnavailableDrawing(paragraph)
       && paragraph.runs.every((run) => run.type === 'text'
         || (run.type === 'break' && run.breakType === 'line')),
@@ -1671,6 +1678,8 @@ function bodyLayoutSequenceInput(
         kind: 'begin-section' as const,
         source,
         section: sectionAtMarker(entryBodyIndex),
+        ...((element as InternalSectionBreak).__sectionPlacement?.endingMarkAlone
+          ? { endingMarkAlone: true as const } : {}),
         ...breakLineEntryFields(breakLine, source),
       });
     }
@@ -2137,6 +2146,7 @@ export function numberingMarkerShapeInput(
     kerning: wordKerningApplies(fontSizePt, facts?.kerning, 'size-comparison'),
     // §17.9.6 + §17.3.2.41: the label is hidden, its suffix is not.
     ...(facts?.vanish === true ? { hidden: true as const } : {}),
+    ...(facts?.insertedBy === undefined ? {} : { insertedBy: facts.insertedBy }),
   };
   // (Inline field reads: properties naming no language beyond w:eastAsia call nothing.)
   if (facts && (facts.lang !== undefined || facts.langBidi !== undefined

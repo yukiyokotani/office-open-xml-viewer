@@ -5,7 +5,7 @@ import type {
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutDocument } from './document-layout.js';
 import type { DeepReadonly, DocumentLayout, PaintNode, TextPlacement } from './layout/types.js';
-import { WORD_TRACK_CHANGE_AUTHOR_COLORS } from './layout/paint-compatibility.js';
+import { WORD_TRACK_CHANGE_AUTHOR_COLORS, WORD_TRACK_CHANGE_NO_AUTHOR_COLOR } from './layout/paint-compatibility.js';
 import {
   bodyLayoutKernelOf,
   createFieldAcquisitionServicesView,
@@ -14,12 +14,14 @@ import {
 } from './layout/runtime-state.js';
 
 // ECMA-376 §17.13.5 markup view rendering (`word-track-change-decoration` +
-// `word-track-change-author-palette` + `word-track-change-bar`): insertions
-// are underlined and deletions struck through, moved-in/moved-away text gets
-// the double variant of the same line, both in the stable per-author colour
-// (first appearance in document run order indexes the eight-colour palette),
-// and every line containing revision content gets a vertical change bar in
-// the left page margin. The default final-view variant carries none of this.
+// `word-track-change-author-palette` + `word-track-change-bar`) of a model
+// without parser-private facts: insertions are underlined and deletions
+// struck through in the stable per-author colour (first appearance in
+// document run order indexes the palette), move containers not known to be a
+// pair likewise, and every line containing revision content gets a vertical
+// change bar in the left page margin. The default final-view variant carries
+// none of this. (conformance/track-change-markup.test.ts covers the parsed
+// facts.)
 
 function makeCtx(): CanvasRenderingContext2D {
   let font = '10px serif';
@@ -195,7 +197,7 @@ describe('story revision colours across paragraph acquisition passes', () => {
 });
 
 describe('markup-view revision decorations (§17.13.5)', () => {
-  it('underlines insertions and strikes deletions with single lines, moves with double lines, in first-appearance author colours', () => {
+  it('underlines insertions and strikes deletions, unpaired move containers alike, in first-appearance author colours', () => {
     const layout = layoutOf(revisionDoc(), true);
     const revisionParagraph = layout.pages[0]?.layers.body.find((node) => node.kind === 'paragraph');
     if (!revisionParagraph || revisionParagraph.kind !== 'paragraph') throw new Error('missing revision paragraph');
@@ -215,21 +217,15 @@ describe('markup-view revision decorations (§17.13.5)', () => {
     };
     expect(decorationsOf('added')).toEqual([{ kind: 'underline', color: ALICE_COLOR }]);
     expect(decorationsOf('gone')).toEqual([{ kind: 'strikethrough', color: BOB_COLOR }]);
-    expect(decorationsOf('moved-away')).toEqual([
-      { kind: 'strikethrough', color: BOB_COLOR },
-      { kind: 'strikethrough', color: BOB_COLOR },
-    ]);
-    expect(decorationsOf('moved-in')).toEqual([
-      { kind: 'underline', color: BOB_COLOR },
-      { kind: 'underline', color: BOB_COLOR },
-    ]);
+    expect(decorationsOf('moved-away')).toEqual([{ kind: 'strikethrough', color: BOB_COLOR }]);
+    expect(decorationsOf('moved-in')).toEqual([{ kind: 'underline', color: BOB_COLOR }]);
     expect(decorationsOf('kept ')).toEqual([]);
   });
 
-  it('an authorless revision still receives a stable palette colour', () => {
+  it('an authorless revision receives the colour of no author', () => {
     const layout = layoutOf(doc([para(textRun('anon', { kind: 'insertion' }))]), true);
     expect(placementByText(layout, 'anon').decorations).toEqual([
-      expect.objectContaining({ kind: 'underline', color: ALICE_COLOR }),
+      expect.objectContaining({ kind: 'underline', color: WORD_TRACK_CHANGE_NO_AUTHOR_COLOR }),
     ]);
   });
 
@@ -256,9 +252,9 @@ describe('markup-view margin change bars (word-track-change-bar)', () => {
     expect(bars).toHaveLength(revisionLines.length);
     expect(revisionLines.length).toBeGreaterThan(0);
     for (const [index, bar] of bars.entries()) {
-      // Centered in the 20pt left margin at the fixed 0.75pt convention width.
+      // From half the 20pt left margin on, at the fixed 0.75pt convention width.
       expect(bar.bounds.widthPt).toBeCloseTo(0.75, 6);
-      expect(bar.bounds.xPt).toBeCloseTo(20 / 2 - 0.75 / 2, 6);
+      expect(bar.bounds.xPt).toBeCloseTo(20 / 2, 6);
       // Every bar spans its own revision line, including a wrapped tail.
       expect(bar.bounds.yPt).toBeCloseTo(revisionLines[index]!.bounds.yPt, 6);
       expect(bar.bounds.heightPt).toBeCloseTo(revisionLines[index]!.bounds.heightPt, 6);

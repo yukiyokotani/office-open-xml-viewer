@@ -396,6 +396,14 @@ export interface TextClusterLayout {
   readonly glyphOffsetPt?: number;
 }
 
+/** One joined form of a tracked cursive operation (trackedCursivePieces). */
+export interface JoinedTextPiece {
+  /** Source letters between the join controls that select their forms. */
+  readonly text: string;
+  /** Left edge along the line, from the operation's origin. */
+  readonly offsetPt: number;
+}
+
 export interface TextPaintOp {
   readonly text: string;
   readonly range: TextRange;
@@ -420,6 +428,9 @@ export interface TextPaintOp {
    * whose advance took the zero floor; its glyph's natural advance. RTL paint
    * anchors the glyph's trailing (left) edge on the pen with it. */
   readonly naturalAdvancePt?: number;
+  /** Paint alone: drawn without Canvas tracking in place of `text`, which
+   * with its range, offset and spacing still describes the operation. */
+  readonly joinedPieces?: readonly JoinedTextPiece[];
   /** Selected-face ink relative to this operation's alphabetic baseline.
    * Pagination may consume it, but paint must never reconstruct it. */
   readonly inkBounds?: GlyphInkBounds;
@@ -908,8 +919,8 @@ export interface LineNumberPaintOperation {
 }
 
 /** Markup-view tracked-change margin bar (`word-track-change-bar`): a
- * vertical rule centered in the left page margin beside a line that contains
- * revision content. Attached only to markup-variant layouts; paint reads
+ * rule in the page margin beside a line that contains revision content, in
+ * physical page points. Attached only to markup-variant layouts; paint reads
  * bounds only. */
 export interface ChangeBarLayout {
   readonly bounds: LayoutRect;
@@ -1433,10 +1444,15 @@ export interface PageSectionRegion {
   readonly columnIndexes: readonly number[];
   readonly flowDomainIds: readonly string[];
   readonly section: DeepReadonly<SectionLayoutContext>;
+  /** §17.13.6.2 bookmarks of the mark that ends the section before and is not
+   * laid out: they resolve to the start of this region. */
+  readonly openingBookmarks?: readonly string[];
 }
 
 export interface PageBookmarkStart {
   readonly name: string;
+  /** The paragraph that owns the bookmark, or the section region that opens
+   * at it (PageSectionRegion.openingBookmarks). */
   readonly nodeId: LayoutNodeId;
   readonly sectionOccurrenceId: string;
 }
@@ -1569,6 +1585,9 @@ export interface NumberingMarkerShapeInput {
    * index skip it. Space/nothing suffixes never reach layout hidden — the
    * parser emits them as an empty label. */
   readonly hidden?: true;
+  /** The paragraph mark is a tracked insertion (§17.13.5.18) by this author ("" if
+   * none): the markup view shows the label as part of it. */
+  readonly insertedBy?: string;
 }
 
 export interface ParagraphLayoutInput {

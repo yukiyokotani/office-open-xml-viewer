@@ -341,12 +341,12 @@ describe('contexts that keep the earlier path', () => {
       .toEqual([range('L', 10), '', 'TEXT']);
   });
 
-  it('keeps one transition for a page break before a page-advancing section start', () => {
-    // The break paragraph ends a section that started continuous; the next
-    // (final) section starts on a new page, which advances the page again.
+  it('advances once for a break whose section-ending paragraph closes a continuous section', () => {
+    // The next (final) section starts on a new page, which stands for the
+    // break; a line that does not fit moves on first.
     const ending = `<w:p><w:pPr>${sectPr('<w:type w:val="continuous"/>')}</w:pPr><w:r><w:br w:type="page"/></w:r></w:p>`;
     expect(layout(`${lines('L', 10)}${ending}${para('TEXT')}`, { mode: 15 })).toEqual([range('L', 10), '', 'TEXT']);
-    expect(layout(`${lines('L', 9)}${ending}${para('TEXT')}`, { mode: 15 })).toEqual([range('L', 9), '', 'TEXT']);
+    expect(layout(`${lines('L', 9)}${ending}${para('TEXT')}`, { mode: 15 })).toEqual([range('L', 9), 'TEXT']);
   });
 
   it('folds pageBreakBefore into the break in a vertical section, as before', () => {
@@ -946,6 +946,15 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
         same(body, { ...options, splitMark: false });
       }
     }
+  });
+
+  it('keeps the page of a section-ending mark that carries note shapes', () => {
+    // Markup view: the deleted note shape rides the mark, the last paragraph.
+    const pages = geometryAndBookmarks(
+      `<w:p><w:r><w:t>A</w:t></w:r>${NOTE_REF}<w:r><w:br w:type="page"/></w:r></w:p><w:p><w:pPr>${sectPr()}</w:pPr></w:p>`,
+      { mode: 15, markup: true, footnotes: DELETED_RECT_NOTE },
+    );
+    expect(pages.filter((page) => page.endsWith('~1'))).toHaveLength(1);
   });
 
   it('keeps the earlier path before a page-anchored frame', () => {

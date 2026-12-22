@@ -173,6 +173,30 @@ describe('AutoFit column widths from content and preferred widths', () => {
     expectWidths(columns(body).outer, expected);
   });
 
+  it('sizes the column of a rotated cell by the lines across it (WORD_ROTATED_CELL_AUTO_FIT_WIDTH)', () => {
+    // Windows Word controls: text length, indents and noWrap take no part.
+    const btLr = '<w:textDirection w:val="btLr"/>';
+    const first = (rotated: string, mode = 15) => columns(table(AUTO, [25, 200], [rotated + cell('Body', 200)]), mode).outer[0]!;
+    const one = first(cell(TWO, null, btLr));
+    expect(one).toBeGreaterThan(11.4);
+    expect(one).toBeLessThan(12.5);
+    for (const text of [SHORT, LONG, 'W'.repeat(30)]) {
+      expect(first(cell(text, null, btLr))).toBeCloseTo(one, 5);
+      expect(first(cell(text, 5, btLr))).toBeCloseTo(one, 5);
+      expect(first(cell(text, 25, btLr))).toBe(25);
+      expect(first(cell(text, 25, btLr), 14)).toBe(25);
+    }
+    expect(first(cell(LONG, null, `<w:noWrap/>${btLr}`))).toBeCloseTo(one, 5);
+    expect(first(cell('', null, btLr).replace(/<w:r>.*?<\/w:r>/, ''))).toBeLessThan(1.5);
+    const line = first(cell(TWO, null, btLr, paragraph(TWO))) - one;
+    expect(line).toBeCloseTo(one - 1, 5);
+    const spaced = (properties: string) => cell(LONG, null, btLr).replace('<w:p>', `<w:p><w:pPr>${properties}</w:pPr>`);
+    expect(first(spaced('<w:ind w:left="400"/>'))).toBeCloseTo(one, 5);
+    expect(first(spaced('<w:spacing w:before="240" w:after="240"/>'))).toBeCloseTo(one + 24, 5);
+    expect(first(cell(LONG, null, `<w:tcMar><w:left w:w="400" w:type="dxa"/><w:right w:w="400" w:type="dxa"/></w:tcMar>${btLr}`)))
+      .toBeCloseTo(one - 1 + 40, 5);
+  });
+
   it('holds a table to the text width the same way', () => {
     // The table's border box, half a 0.5 pt rule beyond the grid on either
     // side, is held to the 465.3 pt of text width.

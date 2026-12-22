@@ -440,8 +440,8 @@
       "normal 400 20px \"Arial\", \"Arial\", \"Noto Sans\", \"Noto Naskh Arabic\", \"Noto Sans Arabic\", sans-serif, system-ui, \"Noto Sans Hebrew\", \"Noto Sans Thai\", \"Noto Sans Devanagari\", \"Noto Sans JP\", \"Noto Sans SC\", \"Noto Sans TC\", \"Noto Sans KR\""
     ],
     "fills": [
-      ["بببــــــــــــب",0,0,0,"0.9741950757575757px","normal",4.31421875,19.2607421875,0.66,1],
-      ["بببـــــــــــــب",0,0,0,"0.9741950757575757px","normal",127.40937750000002,19.2607421875,0.66,1],
+      ["بببــــــــــــب",15.587121212121223,0,0,"0px","normal",4.31421875,19.2607421875,0.66,1],
+      ["بببـــــــــــــب",16.561316287878814,0,0,"0px","normal",127.40937750000002,19.2607421875,0.66,1],
       ["WWWWWWWWWWWWWWWWWWWWWWWWWWW",0,0,0,"0.9741950757575757px","normal",0,43.2607421875,0.66,1],
       ["WWWWWWWWWWWWWWWWWWWWWWWWWWW",0,0,0,"0.9741950757575757px","normal",0,67.2607421875,0.66,1],
       ["WWWWWW",0,0,0,"0.9741950757575757px","normal",0,91.2607421875,0.66,1]

@@ -23,6 +23,35 @@ pub(super) struct DirectShapeLine {
     pub(super) paint_authored: Option<bool>,
 }
 
+impl DirectShapeLine {
+    /// Flat colour of an axis, gridline, trendline, error bar, data table or
+    /// up/down bar outline. PowerPoint control exports draw gradient and
+    /// pattern paint on these lines (issue #2332; up/down bars and minor
+    /// gridlines are assumed to follow). The renderer strokes them with one
+    /// colour and would hide them without it. Painting the structured fill the
+    /// model also carries needs its own stroke path per chart family, which
+    /// thin lines do not repay. Library policy: a gradient gives its first
+    /// stop, or its most opaque one so that a faded end does not hide the
+    /// line, and a pattern its foreground. `noFill` and unresolved paint stay
+    /// `None`.
+    pub(super) fn flat_color(&self) -> Option<String> {
+        self.color.clone().or_else(|| match self.fill.as_ref()? {
+            ChartStyleFill::Gradient { stops, .. } => stops
+                .iter()
+                .rev()
+                .max_by_key(|stop| {
+                    stop.color
+                        .get(6..8)
+                        .and_then(|alpha| u8::from_str_radix(alpha, 16).ok())
+                        .unwrap_or(u8::MAX)
+                })
+                .map(|stop| stop.color.clone()),
+            ChartStyleFill::Pattern { fg, .. } => Some(fg.clone()),
+            _ => None,
+        })
+    }
+}
+
 pub(super) fn extract_direct_shape_fill(
     shape: Option<Node>,
     resolver: &dyn ColorResolver,
@@ -502,7 +531,7 @@ pub(super) fn extract_series_trendlines_with_paint_policy(
                 )
             }),
             label_text_align,
-            line_color: direct_line.color,
+            line_color: direct_line.flat_color(),
             line_width_emu: direct_line.width_emu,
             line_dash: direct_line.dash,
             line_hidden: direct_line.hidden,
@@ -665,7 +694,8 @@ pub(super) fn extract_axis_tick_label_color(
 /// `<c:catAx|valAx><c:spPr><a:ln>` axis-line style (ECMA-376 §21.2.2.* line
 /// properties via DrawingML §20.1.2.2.24). Returns `(color, width_emu, no_fill)`:
 ///
-///  - `color`: resolved hex (no `#`) when the line carries a `<a:solidFill>`.
+///  - `color`: resolved hex (no `#`) of a `<a:solidFill>`, or the
+///    [`DirectShapeLine::flat_color`] of a gradient or pattern line.
 ///  - `width_emu`: the `<a:ln w>` width in EMU when present.
 ///  - `no_fill`: true when the line is explicitly `<a:noFill>`. The shared
 ///    model records this separately from axis deletion; Office suppresses the
@@ -677,7 +707,10 @@ pub(super) fn extract_axis_line_style(
     axis_node: Node,
     resolver: &dyn ColorResolver,
 ) -> (Option<String>, Option<u32>, bool) {
-    extract_sp_pr_ln_style(axis_node, resolver)
+    let (color, width, no_fill) = extract_sp_pr_ln_style(axis_node, resolver);
+    // Only a line without a resolved solid pays for the structured parse.
+    let color = color.or_else(|| extract_direct_shape_line(axis_node, resolver).flat_color());
+    (color, width, no_fill)
 }
 
 /// `<c:catAx|dateAx|valAx|serAx><c:spPr><a:ln><a:prstDash val>`.
@@ -693,8 +726,9 @@ pub(super) fn extract_axis_line_dash(axis_node: Node) -> Option<String> {
 
 /// `<…><c:spPr><a:ln>` line style for any node that carries a `<c:spPr>` shape
 /// property (an axis, a `<c:majorGridlines>` element, etc.). Returns
-/// `(color, width_emu, no_fill)` with the same contract as
-/// [`extract_axis_line_style`]:
+/// `(color, width_emu, no_fill)`. Unlike [`extract_axis_line_style`], gradient
+/// and pattern paint yields no colour here, because series and data-point
+/// callers carry the full paint separately:
 ///
 ///  - `color`: resolved hex (no `#`) when the line carries a `<a:solidFill>`.
 ///  - `width_emu`: the `<a:ln w>` width in EMU when present.
@@ -757,7 +791,7 @@ pub(super) fn parse_chart_up_down_bar_paint(
         fill: direct_fill.fill,
         fill_paint_authored: direct_fill.paint_authored,
         fill_hidden: direct_fill.hidden,
-        line_color: direct_line.color,
+        line_color: direct_line.flat_color(),
         line_paint_authored: direct_line.paint_authored,
         line_width_emu: direct_line.width_emu,
         line_dash: direct_line.dash,

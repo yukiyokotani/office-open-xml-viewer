@@ -3,12 +3,12 @@ import type { ChartDisplayUnits, ChartLabelBox, ChartManualLayout, ChartModel, C
 import { isCrossBetween, resolveGridline } from '../axis-style.js';
 import { chartFormatSections, type ChartFormatSections, formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
 import type { ChartLabelText } from '../chart-number-format.js';
-import { axisTitleBreakThicknessPx, axisTitleMargin, axisTitleRotationRad, chartTextFontSizePx, resolveManualLayoutRect, titleExtraLinesPx } from '../layout.js';
+import { axisTitleBreakThicknessPx, axisTitleFontPx, axisTitleMargin, axisTitleRotationRad, chartTextFontSizePx, resolveManualLayoutRect, titleExtraLinesPx } from '../layout.js';
 import type { ChartAxisTitleSide } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
 import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import type { ChartExStyle } from './chartex-style.js';
-import { paintChartLabelBox } from '../label-box.js';
+import { paintChartLabelBox, titleFrameRect } from '../label-box.js';
 import { rawLinkedChartStyleRole } from '../effective-style.js';
 import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.js';
 import { dashPatternForPreset } from './geometry.js';
@@ -300,6 +300,18 @@ export function catGridlineFractions(chart: ChartModel, n: number): number[] {
     fracs.push(onBoundary ? ci / n : (n === 1 ? 0.5 : ci / (n - 1)));
   }
   return fracs;
+}
+
+/** Major category tick marks: the gridline positions, less those skipped by
+ * `c:tickMarkSkip`, on the side the axis orientation puts them. A tick at the
+ * centre of a band would run through its label (PowerPoint control exports,
+ * line and stock charts). */
+export function catTickFractions(chart: ChartModel, n: number): number[] {
+  const skip = Math.max(1, Math.floor(chart.catAxisTickMarkSkip ?? 1));
+  const reversed = catAxisReversed(chart);
+  return catGridlineFractions(chart, n)
+    .filter((_, index) => index % skip === 0)
+    .map(fraction => reversed ? 1 - fraction : fraction);
 }
 
 
@@ -905,12 +917,12 @@ export function drawAxisTitle(
   ctx.translate(resolvedAnchorX, resolvedAnchorY);
   if (rotation !== 0) ctx.rotate(rotation);
   const textWidth = measureAuthoredTextWidth(ctx, label);
-  paintChartLabelBox(ctx, box, {
+  paintChartLabelBox(ctx, box, titleFrameRect({
     x: -textWidth / 2,
     y: -textHeight / 2,
     w: textWidth,
     h: textHeight,
-  }, ptToPx);
+  }, fontSizePx, ptToPx), ptToPx);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   fillAuthoredText(ctx, label, 0, 0, fontSizePx);
   ctx.restore();
@@ -954,7 +966,10 @@ export function drawAxisTitles(
     authoredVerticalMode: ChartModel['catAxisTitleVerticalMode'],
     manualLayout: ChartManualLayout | null | undefined,
     directStyle: ChartExStyle | null | undefined,
+    fontSizeHpt: number | null | undefined,
   ): void => {
+    // The frame outline is in points; the title font gives the host scale.
+    const titlePtToPx = fontSizePx / axisTitleFontPx(fontSizeHpt, 1);
     const box = effectiveLinkedLabelBox(
       chart,
       directStyle ? { style: directStyle } : undefined,
@@ -974,7 +989,7 @@ export function drawAxisTitles(
         py0 + ph / 2,
         side, fontSizePx, bold, italic, color, ph, fontFamily, authoredRotation,
         authoredVerticalMode, manualLayout, { x, y, w, h }, box,
-        fontSizePx / 10,
+        titlePtToPx,
       );
       return;
     }
@@ -984,7 +999,7 @@ export function drawAxisTitles(
       y + h - legBottomH - axisTitleMargin(h) - fontSizePx / 2 - extra,
       side, fontSizePx, bold, italic, color, pw, fontFamily, authoredRotation,
       authoredVerticalMode, manualLayout, { x, y, w, h }, box,
-      fontSizePx / 10,
+      titlePtToPx,
     );
   };
   if (chart.valAxisTitle) {
@@ -996,6 +1011,7 @@ export function drawAxisTitles(
       chart.valAxisTitleVerticalMode,
       chart.valAxisTitleManualLayout,
       chart.valAxisTitleStyle,
+      chart.valAxisTitleFontSizeHpt,
     );
   }
   if (chart.catAxisTitle) {
@@ -1007,6 +1023,7 @@ export function drawAxisTitles(
       chart.catAxisTitleVerticalMode,
       chart.catAxisTitleManualLayout,
       chart.catAxisTitleStyle,
+      chart.catAxisTitleFontSizeHpt,
     );
   }
 }

@@ -10,6 +10,7 @@
 
 use crate::break_line_source::{BreakLineSource, BreakLineSourceScan};
 use crate::chartex_choice::{self, Facts, Verdict, CHARTEX_NS, PATH};
+use crate::move_ranges::MoveRanges;
 use std::collections::HashSet;
 use std::io::BufRead;
 use std::rc::Rc;
@@ -54,6 +55,8 @@ pub(crate) struct ProjectedBodyBlock {
     /// word-page-break-line-occupancy: the verdict of the raw source scan
     /// (`break_line_source`), taken before any Part 3 processing.
     pub(crate) break_line_source: BreakLineSource,
+    /// `BreakLineSourceScan::tail_is_bare`.
+    pub(crate) bare_tail: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,6 +179,9 @@ pub(crate) struct DocumentBodyProjector<R: BufRead> {
     /// for the semantic body pass (`with_break_line_classification`), not
     /// for preflight or the REF pass, which read no verdict.
     classify_break_lines: bool,
+    /// Move ranges whose markers stand between body blocks (`move_ranges`).
+    /// The preflight pass adds each block's own elements in document order.
+    pub(crate) move_ranges: MoveRanges,
     finished: bool,
 }
 
@@ -209,6 +215,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             discarded_provisional_choices: 0,
             break_line_successor: false,
             classify_break_lines: false,
+            move_ranges: MoveRanges::default(),
             finished: false,
         }
     }
@@ -268,20 +275,20 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     let (kind, mce_scope) =
                         self.classify_processed_element(namespace, &start, &context, visible)?;
                     if self.capture.is_some() {
-                        if let ProcessedElementKind::Retained { opaque, .. } = &kind {
+                        if let ProcessedElementKind::Retained { .. } = &kind {
                             if visible {
                                 self.append_retained_element(
-                                    &start, &context, &mce_scope, *opaque, false,
+                                    &start, &context, &mce_scope, &kind, false,
                                 )?;
                             }
                         }
-                    } else if let ProcessedElementKind::Retained { opaque, .. } = &kind {
+                    } else if let ProcessedElementKind::Retained { .. } = &kind {
                         if visible
                             && self.handle_start(namespace, &start, next_depth, source_offset)?
                         {
                             self.start_raw_scan(namespace, &start);
                             self.append_retained_element(
-                                &start, &context, &mce_scope, *opaque, false,
+                                &start, &context, &mce_scope, &kind, false,
                             )?;
                         }
                     }
@@ -321,9 +328,9 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     self.reject_empty_provisional_choice(&kind);
                     if self.capture.is_some() {
                         match kind {
-                            ProcessedElementKind::Retained { opaque, .. } if visible => {
+                            ProcessedElementKind::Retained { .. } if visible => {
                                 self.append_retained_element(
-                                    &empty, &context, &mce_scope, opaque, true,
+                                    &empty, &context, &mce_scope, &kind, true,
                                 )?;
                             }
                             ProcessedElementKind::AlternateContent {
@@ -338,11 +345,11 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                         }
                     } else {
                         match kind {
-                            ProcessedElementKind::Retained { opaque, .. } if visible => {
+                            ProcessedElementKind::Retained { .. } if visible => {
                                 if self.handle_empty(namespace, &empty, source_offset)? {
                                     self.start_raw_scan(namespace, &empty);
                                     self.append_retained_element(
-                                        &empty, &context, &mce_scope, opaque, true,
+                                        &empty, &context, &mce_scope, &kind, true,
                                     )?;
                                     if let Some(block) = self.finish_capture()? {
                                         return Ok(Some(block));
@@ -1000,9 +1007,17 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         element: &BytesStart<'_>,
         context: &NamespaceContext,
         scope: &StreamedMceScope,
-        opaque: bool,
+        kind: &ProcessedElementKind,
         empty: bool,
     ) -> Result<(), String> {
+        let ProcessedElementKind::Retained {
+            namespace,
+            local_name,
+            opaque,
+        } = kind
+        else {
+            unreachable!("only retained elements are appended")
+        };
         let capture = self.capture.as_ref().expect("retained element has capture");
         let block_root = capture.root_depth == self.depth + 1;
         let processed_parent = self
@@ -1029,6 +1044,15 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         } else {
             None
         };
+        // The parser reads a paragraph's w14:paraId ([MS-DOCX] §2.6.2.3), so an
+        // Ignorable w14 declaration does not drop the w14 attributes of w:p.
+        // Other elements lose theirs: the VML reader takes an attribute it does
+        // not know, such as w14:anchorId, for an unsupported drawing mode.
+        let is_paragraph = is_w_ns(namespace.as_deref()) && local_name == "p";
+        let reads_attribute_namespace = |namespace: &str| {
+            docx_understands_namespace(namespace)
+                || (is_paragraph && namespace == crate::xml_util::W14_NS)
+        };
         let result = bounded_xml::append_projected_start_tag(
             &mut self
                 .capture
@@ -1039,7 +1063,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             element,
             bounded_xml::StartTagProjection {
                 repair,
-                mce: (!opaque).then_some((scope, &docx_understands_namespace)),
+                mce: (!opaque).then_some((scope, &reads_attribute_namespace)),
                 empty,
             },
             self.block_xml_limit,
@@ -1172,6 +1196,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             return Ok(true);
         }
         self.observe_sdt_metadata(is_word, &local_name, start, next_depth)?;
+        self.observe_move_range(is_word, &local_name, start)?;
         if self.at_logical_level() && is_word && local_name == "sdt" {
             self.sdts.push(SdtFrame {
                 open_depth: next_depth,
@@ -1257,6 +1282,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         let local_name = local_name(empty)?;
         let is_word = is_w_ns(namespace);
         self.observe_sdt_metadata(is_word, &local_name, empty, self.depth)?;
+        self.observe_move_range(is_word, &local_name, empty)?;
         if !(self.is_document_background(is_word, &local_name)
             || self.at_logical_level() && is_word && is_body_block(&local_name))
         {
@@ -1349,6 +1375,24 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                 == Some("Cover Pages")
         {
             sdt.cover_pages = true;
+        }
+        Ok(())
+    }
+
+    /// A move range marker outside every body block (`move_ranges`).
+    fn observe_move_range(
+        &mut self,
+        is_word: bool,
+        local_name: &str,
+        element: &BytesStart<'_>,
+    ) -> Result<(), String> {
+        if is_word && MoveRanges::reads(local_name) {
+            let [id, name] = ["id", "name"].map(|name| {
+                attribute_value(self.reader.reader(), element, name, &|namespace| {
+                    is_w_ns(Some(namespace))
+                })
+            });
+            self.move_ranges.observe(local_name, id?, name?);
         }
         Ok(())
     }
@@ -1461,6 +1505,10 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             self.background = Some(capture.xml);
             return Ok(None);
         }
+        let bare_tail = capture
+            .scan
+            .as_ref()
+            .is_some_and(BreakLineSourceScan::tail_is_bare);
         let break_line_source = capture
             .scan
             .map_or(BreakLineSource::Unmeasured, BreakLineSourceScan::finish);
@@ -1488,6 +1536,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             local_name: capture.local_name,
             xml: capture.xml,
             break_line_source,
+            bare_tail,
         }))
     }
 
