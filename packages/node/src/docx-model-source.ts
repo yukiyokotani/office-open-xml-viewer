@@ -25,6 +25,7 @@ import { resolveNodeSessionInput } from './model-source.ts';
 import {
   admitDocxPictureSession,
   DocxDocumentSessionImpl,
+  prepareNodeMath,
   type DocxDocumentSession,
   type DocxPageRenderOptions,
   type DocxPictureSession,
@@ -59,8 +60,11 @@ export async function openDocxSource(
       error.name = 'AbortError';
       throw error;
     }
+    const equations = options.math
+      && await prepareNodeMath(acquired.result.mathOccurrences, options.math, options.factory, options.signal);
     const measurementCanvas = options.factory.createCanvas(1, 1);
     const services = createLayoutServices(acquired.result, {
+      ...equations,
       internalLimitScale: acquired.internalLimitScale,
       cjkFallback,
       measureContext: measurementCanvas.getContext('2d') as CanvasRenderingContext2D,

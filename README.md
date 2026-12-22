@@ -210,6 +210,33 @@ per-render argument. (Excel stores "Insert > Equation" as OMML inside the shared
 DrawingML `<xdr:txBody>` grammar, so `XlsxViewer` renders equations embedded in
 shapes / text boxes the same way.)
 
+The DOCX and PPTX sessions of `@silurus/ooxml/node` take the same option. The engine
+draws through `Path2D`, which Node does not have: make the class of your canvas package
+global once, before you render. `skia-canvas` and `@napi-rs/canvas` both export it, and
+neither installs it.
+
+```javascript
+import { Canvas, loadImage, Path2D } from 'skia-canvas';
+import { math } from '@silurus/ooxml/math';
+import { openDocxDocument } from '@silurus/ooxml/node';
+
+Object.assign(globalThis, { Path2D });
+const factory = {
+  createCanvas: (width, height) => new Canvas(width, height),
+  loadImage: (bytes) => loadImage(Buffer.from(bytes)),
+};
+const session = await openDocxDocument(bytes, { factory, math });
+const canvas = await session.renderPage(0, { width: 800 });
+await session.close();
+```
+
+Without `math`, equations are not drawn and the engine is not loaded, as in the browser.
+With `math` but without a global `Path2D`, nothing fails: the place of an equation stays
+blank on a DOCX page, and a PPTX slide shows the authored preview of the equation or a
+placeholder. `renderSlideNode`
+also takes `math`. The XLSX session reads rows and pictures and draws nothing, so it has
+no such option.
+
 ### Experimental legacy DOC, XLS, and PPT sources
 
 Legacy binary Office files can be read directly into the ordinary document,
