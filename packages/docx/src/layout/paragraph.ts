@@ -354,6 +354,8 @@ interface RetainedTextGeometryPlan {
     authoredStyle?: string;
     color: string;
     probe: RetainedInkMetric;
+    /** Set on raised and lowered text (joinRaisedUnderlines). */
+    vertAlign?: 'super' | 'sub';
   }>;
   readonly strike?: Readonly<{
     double: boolean;
@@ -1678,6 +1680,65 @@ function paintSpanStretches(
   return { stretches, owners };
 }
 
+/** `word-shifted-underline-geometry`: the underline of a superscript that
+ * touches the underline of text on the baseline, in the same style, lies at
+ * the place and has the thickness of that one, and keeps its colour.
+ * `shifted`: the raised and lowered placements with an underline, by index.
+ * `merged`: the rules were joined before and the adjacent ones have become one
+ * since (coalesceAdjacentDecorations); a joined rule follows the height that
+ * the one beside it took then. */
+function joinRaisedUnderlines(
+  placements: ParagraphPlacement[],
+  shifted: ReadonlyMap<number, 'super' | 'sub'>,
+  merged?: Readonly<{ overSide: boolean }>,
+): void {
+  if (![...shifted.values()].includes('super')) return;
+  type Rule = { index: number; joins: boolean; carries: boolean; strokes: TextDecorationLayout[] };
+  const rules: Rule[] = [];
+  placements.forEach((placement, index) => {
+    if (placement.kind !== 'text' && placement.kind !== 'tab') return;
+    const own: Rule[] = [];
+    for (const decoration of placement.decorations ?? []) {
+      if (decoration.kind !== 'underline') continue;
+      // (Strokes of one rule start together.)
+      const rule = own.find(({ strokes }) => strokes[0]!.from.xPt === decoration.from.xPt);
+      if (rule) rule.strokes.push(decoration);
+      else own.push({ index, joins: shifted.get(index) === 'super', carries: !shifted.has(index), strokes: [decoration] });
+    }
+    rules.push(...own);
+  });
+  const join = (rule: Rule, beside: Rule | undefined, seamPt: number, besideSeamPt: number | undefined): void => {
+    if (!rule.joins || rule.carries || !beside?.carries || besideSeamPt === undefined
+      || beside.strokes.length !== rule.strokes.length
+      || beside.strokes[0]!.authoredStyle !== rule.strokes[0]!.authoredStyle
+      || (merged && beside.strokes[0]!.widthPt !== rule.strokes[0]!.widthPt)
+      || !sameCoordinateWithinFloatingPrecision(seamPt, besideSeamPt)) return;
+    const joined = rule.strokes.map((stroke, at): TextDecorationLayout => {
+      const { from, widthPt, dashPatternPt, path } = beside.strokes[at]!;
+      const yPt = !merged ? from.yPt
+        : merged.overSide ? Math.min(from.yPt, stroke.from.yPt) : Math.max(from.yPt, stroke.from.yPt);
+      const start = { xPt: stroke.from.xPt, yPt };
+      const end = { xPt: stroke.to.xPt, yPt };
+      return {
+        ...stroke, from: start, to: end, widthPt,
+        ...(dashPatternPt ? { dashPatternPt } : {}),
+        ...(path ? { path: retainedWavePath(start, end, widthPt, retainedWavePhase(beside.strokes[at]!)) } : {}),
+      };
+    });
+    const placement = placements[rule.index] as TextPlacement;
+    placements[rule.index] = {
+      ...placement,
+      decorations: placement.decorations!.map((decoration) => joined[rule.strokes.indexOf(decoration)] ?? decoration),
+    };
+    rule.strokes = joined;
+    rule.carries = true;
+  };
+  rules.forEach((rule, at) => join(rule, rules[at - 1], rule.strokes[0]!.from.xPt, rules[at - 1]?.strokes[0]!.to.xPt));
+  for (let at = rules.length - 2; at >= 0; at -= 1) {
+    join(rules[at]!, rules[at + 1], rules[at]!.strokes[0]!.to.xPt, rules[at + 1]!.strokes[0]!.from.xPt);
+  }
+}
+
 /** Adjacent underlined source runs form one visual rule. Use a common
  * clearance below every glyph in the contiguous span; acquiring each run in
  * isolation instead creates stepped solid rules and restarts dash/wave phase
@@ -2232,6 +2293,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   }
   const placements: ParagraphPlacement[] = [];
   let hasRubyGuide = false;
+  const shiftedUnderlines = new Map<number, 'super' | 'sub'>();
   const terminalDecorationTrims = new Map<number, Readonly<{ trimPt: number; fromPt: number }>>();
   for (const segmentIndex of visual.order) {
     const segment = segments[segmentIndex];
@@ -2609,6 +2671,10 @@ export function planLine(input: PlanLineInput): LineLayout {
         });
       }
       if (placed.ruby) hasRubyGuide = true;
+      // (The runs of one piece have one vertical alignment.)
+      const shift = (retainedGeometry?.underline
+        ?? paintPlan?.find((span) => span.geometry?.underline)?.geometry?.underline)?.vertAlign;
+      if (shift) shiftedUnderlines.set(placements.length, shift);
       placements.push(spanned);
     }
     xPt += widthPt;
@@ -2646,6 +2712,7 @@ export function planLine(input: PlanLineInput): LineLayout {
       };
     });
   }
+  joinRaisedUnderlines(placements, shiftedUnderlines);
   // WORD_LINE_END_SPACE_HANGS: no decoration over the hanging line-end
   // spaces; with ulTrailSpace (§17.15.3.8) they keep every decoration up to
   // the line's band edge. A snapToChars underline keeps
@@ -2705,7 +2772,9 @@ export function planLine(input: PlanLineInput): LineLayout {
     placements[start] = { ...first, runBorderFragments: fragments };
     start = end;
   }
-  coalesceAdjacentDecorations(placements, input.underlineOverSide === true);
+  const overSide = input.underlineOverSide === true;
+  coalesceAdjacentDecorations(placements, overSide);
+  joinRaisedUnderlines(placements, shiftedUnderlines, { overSide });
   // The slack distribution (with its widening of automatic East Asian gaps)
   // and kashida elongation; natural advances, seams and tab advances excluded.
   const justificationExpansionPt = distributedWidthPt + kashidaAppliedPt;
@@ -3932,7 +4001,10 @@ function retainedGeometryPlan(
   if (!service || !request) {
     throw new Error('Retained typography geometry requires TextLayoutService');
   }
-  const glyphProbe = (text: string, fontSizePt = request.fontSizePt): RetainedInkMetric => {
+  // Rules take the size raised or lowered text is painted at
+  // (`word-strike-geometry`, `word-shifted-underline-geometry`).
+  const fontSizePt = calcEffectiveFontPx({ fontSize: request.fontSizePt, vertAlign: segment.vertAlign }, 1);
+  const glyphProbe = (text: string): RetainedInkMetric => {
     const measured = service.shape({ ...independentTextShapeRequest(request, text), fontSizePt, measure: true });
     const span = measured.spans[0];
     if (!span || measured.spans.length !== 1 || span.start !== 0 || span.end !== text.length) {
@@ -3952,15 +4024,15 @@ function retainedGeometryPlan(
     ascentPt: fontBox.ascentPt,
     descentPt: fontBox.descentPt,
     inkBounds: ink && segment.underline
-      ? completeInkBounds(service.shape({ ...sliceTextShapeRequest(request, ink.start, ink.end), measure: true }))
+      ? completeInkBounds(service.shape({ ...sliceTextShapeRequest(request, ink.start, ink.end), fontSizePt, measure: true }))
       : segment.selectedFaceInkBounds,
   };
-  const underline = rules.underline ? { ...rules.underline, probe: glyphProbe('_') } : undefined;
-  const strike = rules.strike ? {
-    ...rules.strike,
-    // `word-strike-geometry`: at the size of the raised or lowered text.
-    probe: glyphProbe('-', calcEffectiveFontPx({ fontSize: request.fontSizePt, vertAlign: segment.vertAlign }, 1)),
+  const underline = rules.underline ? {
+    ...rules.underline,
+    probe: glyphProbe('_'),
+    ...(segment.vertAlign ? { vertAlign: segment.vertAlign } : {}),
   } : undefined;
+  const strike = rules.strike ? { ...rules.strike, probe: glyphProbe('-') } : undefined;
   const emphasis = segment.emphasisMark ? (() => {
     const glyph = emphasisGlyph(segment.emphasisMark);
     // The mark is generated text that is painted: its route language is
