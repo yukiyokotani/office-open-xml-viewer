@@ -1074,7 +1074,7 @@ describe('labels at the edge of their shape', () => {
     const outward = barDirection === 'col' ? 1 : -1;
     expect(clipOf(chart(-3), '-3')).toEqual(whole);
     expect(at(-3) * outward).toBeGreaterThan(at(-3, '0') * outward - 1);
-    if (barDirection === 'col') expect(at(-7) - at(-3)).toBeCloseTo((at(-3, '0') - at(-3, '100')) * 4 / 100, 1);
+    if (barDirection === 'col') expect(at(-3) - at(-1)).toBeCloseTo((at(-3, '0') - at(-3, '100')) * 2 / 100, 1);
     // The frame of the chart holds a value far below.
     expect(at(-90)).toBeGreaterThanOrEqual(0);
     expect(at(-90)).toBeLessThanOrEqual(300);

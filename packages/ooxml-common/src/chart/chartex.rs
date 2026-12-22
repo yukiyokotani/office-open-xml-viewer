@@ -2453,6 +2453,7 @@ fn parse_chartex_impl(
         legend_manual_layout: None,
         legend_overlay: None,
         legend_entries: None,
+        title_overlay: None,
         title_manual_layout: None,
         cat_axis_crosses: None,
         cat_axis_crosses_at: None,

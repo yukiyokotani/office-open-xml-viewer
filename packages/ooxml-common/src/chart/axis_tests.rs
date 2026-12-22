@@ -1087,6 +1087,53 @@ mod tests {
     }
 
     #[test]
+    fn value_axis_title_of_horizontal_bars_is_not_a_category_title() {
+        let title = |text: &str, size: u32| {
+            format!(
+                r#"<c:title><c:tx><c:rich><a:p><a:r><a:rPr sz="{size}"/><a:t>{text}</a:t></a:r></a:p></c:rich></c:tx></c:title>"#
+            )
+        };
+        let titles = |dir: &str, category: &str, value: &str| {
+            let (cat_pos, val_pos) = if dir == "bar" { ("l", "b") } else { ("b", "l") };
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>
+                  <c:barChart><c:barDir val="{dir}"/><c:ser><c:idx val="0"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser>
+                    <c:axId val="1"/><c:axId val="2"/></c:barChart>
+                  <c:catAx><c:axId val="1"/><c:axPos val="{cat_pos}"/>{category}<c:crossAx val="2"/></c:catAx>
+                  <c:valAx><c:axId val="2"/><c:axPos val="{val_pos}"/>{value}<c:crossAx val="1"/></c:valAx>
+                </c:plotArea></c:chart></c:chartSpace>"#,
+            );
+            let doc = chart_space_of(&xml);
+            let model = parse_chart_part(
+                doc.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("bar chart");
+            (
+                model.cat_axis_title,
+                model.cat_axis_title_font_size_hpt,
+                model.val_axis_title,
+                model.val_axis_title_font_size_hpt,
+            )
+        };
+        let (quarter, amount) = (title("Quarter", 900), title("Amount", 1200));
+        let some = |text: &str| Some(text.to_string());
+        for dir in ["bar", "col"] {
+            assert_eq!(
+                titles(dir, &quarter, &amount),
+                (some("Quarter"), Some(900), some("Amount"), Some(1200)),
+            );
+            assert_eq!(
+                titles(dir, "", &amount),
+                (None, None, some("Amount"), Some(1200)),
+            );
+        }
+    }
+
+    #[test]
     fn line_first_combo_retains_distinct_primary_column_hierarchy() {
         let xml = format!(
             r#"<c:chartSpace xmlns:c="{C_NS}"><c:chart><c:plotArea>

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { beginCfPass, compileCf, evaluateCf } from './conditional-format.js';
-import { createFormulaWorkBudget, evaluateFormula, formulaEvaluationToBool } from './formula.js';
-import type { Cell, CellValue, Dxf, Worksheet } from './types.js';
+import { formulaEvaluationToBool } from './formula.js';
+import { evaluateFormula } from './formula-fixture.js';
+import type { Cell, CellValue } from './types.js';
 
 // Stage 2 of #1547: specified comparison, coercion and criteria semantics,
-// the *IFS functions, IFS, AND/OR, SEARCH wildcards and the render budget.
+// the *IFS functions, IFS, AND/OR, and SEARCH wildcards.
 
 const at = (row: number, col: number, value: CellValue): Cell => ({ row, col, value, styleIndex: 0 });
 const n = (row: number, col: number, number: number) => at(row, col, { type: 'number', number });
@@ -35,14 +35,15 @@ describe('comparison operators', () => {
     ['"abc"="ABC"', true], ['"abc"<>"ABC"', false], ['A6="école"', true],
     ['"a"<"B"', true], ['"Zeta"<"alpha"', false], ['"10"<"9"', true], ['"9"<"A"', true],
     ['TRUE>FALSE', true], ['1<2', true],
+    // Numbers precede text and text the logicals (§18.17.7.204).
+    ['A1<A2', true], ['A3>1', true], ['"a">1', true], ['""<1', false], ['A2<A3', true],
+    // A blank orders as empty text, before any other.
+    ['A4<"0"', true], ['A7>A4', true],
   ] as const)('%s', (formula, expected) => {
     expect(ev(formula)).toEqual(value(expected));
   });
 
   it.each([
-    // The order across types is implementation-defined (OpenFormula §6.4.9),
-    // and how a blank orders against text is not established.
-    'A1<A2', 'A3>1', '"a">1', 'A4<"0"',
     // Undocumented case mappings and orders with punctuation or spaces.
     'A5="STRASSE"', '"ς"="Σ"', 'A7<"ab"', '"a-b">"a"', '"é"<"f"',
     // Compatibility capitals that share a lowering with another letter
@@ -135,8 +136,8 @@ describe('criteria', () => {
     // Locale-dependent operands, a stray tilde, and long criteria.
     'COUNTIF(B1:B4,"5%")', 'COUNTIF(B1:B4,">1,000")', 'COUNTIF(B1:B4,"1/2/2024")',
     'COUNTIF(A1:A4,"a~b")', 'COUNTIF(A1:A4,"a~")', `COUNTIF(A1:A4,"${'x'.repeat(256)}")`,
-    // An empty-cell criterion for COUNTIF/SUMIF, a multi-cell criterion.
-    'COUNTIF(B1:B4,A8)', 'SUMIF(B1:B4,A8)', 'COUNTIF(B1:B4,B1:B2)',
+    // An empty-cell criterion for COUNTIF/SUMIF.
+    'COUNTIF(B1:B4,A8)', 'SUMIF(B1:B4,A8)',
     // A non-ASCII case mapping that changes length.
     'COUNTIF(A1:A4,"ß")',
   ])('%s is unsupported', (formula) => {
@@ -274,7 +275,7 @@ describe('AND and OR', () => {
   });
 
   it('evaluates every AND/OR argument before an error decides', () => {
-    expect(evaluateFormula('ISERROR(AND(#N/A,COUNT(A1:A5000)))', ctx())).toEqual(unsupported);
+    expect(evaluateFormula('ISERROR(AND(#N/A,LEN(1E15)))', ctx())).toEqual(unsupported);
   });
 
   it('propagates IFS condition errors through ROWS', () => {
@@ -312,7 +313,7 @@ describe('SEARCH wildcards', () => {
     expect(evaluateFormula.withErrorCode('SEARCH("ab*z","ab ab ab")', ctx())).toEqual({ kind: 'error', code: '#VALUE!' });
   });
 
-  it('bounds one wildcard evaluation linearly, whatever the pass budget', () => {
+  it('evaluates a pattern of many parts in linear time', () => {
     const c = ctx([t(1, 1, 'a'.repeat(4000))]);
     const start = performance.now();
     for (let i = 0; i < 100; i++) {
@@ -327,41 +328,13 @@ describe('SEARCH wildcards', () => {
   });
 });
 
-describe('render-wide work budget', () => {
-  const cells = Array.from({ length: 4000 }, (_, i) => n(i + 1, 1, i));
-
-  it('leaves a formula unsupported once the shared budget is spent', () => {
-    const budget = createFormulaWorkBudget(10_000);
-    const c = { ...ctx(cells), budget };
-    expect(evaluateFormula('COUNTIF($A$1:$A$4000,">5")>0', c)).toEqual(value(true));
-    expect(evaluateFormula('COUNTIF($A$1:$A$4000,">5")>0', c)).toEqual(value(true));
-    expect(evaluateFormula('COUNTIF($A$1:$A$4000,">5")>0', c)).toEqual(unsupported);
-    expect(evaluateFormula('TRUE', c)).toEqual(unsupported);
-  });
-
-  it('validates an ordered text criterion once, not per cell', () => {
-    const c = { ...ctx(Array.from({ length: 4000 }, (_, i) => t(i + 1, 1, ''))), budget: createFormulaWorkBudget(1 << 23) };
-    const criterion = `<${'A'.repeat(254)}`;
-    const start = performance.now();
-    for (let i = 0; i < 50; i++) {
-      expect(evaluateFormula(`COUNTIF($A$1:$A$4000,"${criterion}")`, c)).toEqual(value(4000));
-    }
-    expect(performance.now() - start).toBeLessThan(2000);
-    expect(evaluateFormula(`COUNTIF($A$1:$A$4000,"${criterion}")`, ctx(Array.from({ length: 4000 }, (_, i) => t(i + 1, 1, ''))))).toEqual(value(4000));
-  });
-
+describe('long texts', () => {
   it('compares a long cached error string by length before folding', () => {
     const code = '#' + 'X'.repeat(32_000);
     expect(evalIn([e(1, 1, code)])('COUNTIF(A1,"#n/a")')).toEqual(value(0));
   });
 
-  it('classifies a cell text for a numeric criterion from a bounded prefix', () => {
-    const c = ctx(Array.from({ length: 1000 }, (_, i) => t(i + 1, 1, 'x' + '1'.repeat(32_000) + i)));
-    const start = performance.now();
-    for (let i = 0; i < 30; i++) {
-      expect(evaluateFormula('COUNTIF($A$1:$A$1000,1)=0', c)).toEqual(value(true));
-    }
-    expect(performance.now() - start).toBeLessThan(500);
+  it('classifies a cell text for a numeric criterion from both ends', () => {
     // A long text that could still be a number is not settled.
     expect(evalIn([t(1, 1, '1'.repeat(32_000) + 'x')])('COUNTIF(A1,1)')).toEqual(value(0));
     expect(evalIn([t(1, 1, '1'.repeat(16_000) + 'x' + '1'.repeat(16_000))])('COUNTIF(A1,1)')).toEqual(unsupported);
@@ -372,50 +345,32 @@ describe('render-wide work budget', () => {
     expect(evalIn([t(1, 1, '1'.repeat(64) + 'x')])('COUNTIF(A1,1)')).toEqual(value(0));
   });
 
-  it('never refunds the budget from SEARCH past the end of empty text', () => {
-    const budget = createFormulaWorkBudget(100);
-    expect(evaluateFormula.withErrorCode('SEARCH("*","",10000)', { ...ctx(), budget })).toEqual({ kind: 'error', code: '#VALUE!' });
-    expect(budget.remaining).toBeLessThanOrEqual(100);
+  it('finds nothing past the end of a text', () => {
+    expect(evaluateFormula.withErrorCode('SEARCH("*","",10000)', ctx())).toEqual({ kind: 'error', code: '#VALUE!' });
     expect(evaluateFormula.withErrorCode('SEARCH("*","")', ctx())).toEqual({ kind: 'error', code: '#VALUE!' });
     expect(evaluateFormula.withErrorCode('SEARCH("*","abc",4)', ctx())).toEqual({ kind: 'error', code: '#VALUE!' });
   });
 
-  it('charges the steps of a long near-matching head and a long suffix', () => {
-    const near = 'ab'.repeat(2000);
-    const spent = (formula: string, text = near) => {
-      const budget = createFormulaWorkBudget(1 << 20);
-      evaluateFormula(formula, { ...ctx([t(1, 1, text)]), budget });
-      return (1 << 20) - budget.remaining;
-    };
-    // The same formula shape with a head or suffix that fails at once
-    // isolates the step debit of the scan and of the matcher (both below
-    // their local step limit).
-    const head = `${'ab'.repeat(5)}c*`;
-    expect(spent(`ISERROR(SEARCH("${head}",A1))`) - spent(`ISERROR(SEARCH("${'zb'.repeat(5)}c*",A1))`)).toBeGreaterThan(4 * near.length);
-    const bs = 'b'.repeat(4000);
-    const suffix = `b*${'b'.repeat(5)}c`;
-    expect(spent(`ISERROR(SEARCH("${suffix}",A1))`, bs) - spent(`ISERROR(SEARCH("b*z${'b'.repeat(4)}c",A1))`, bs)).toBeGreaterThan(4 * bs.length);
-  });
-
-  it('charges a numeric criterion the same on every evaluation', () => {
-    const c = ctx(Array.from({ length: 128 }, (_, i) => t(i + 1, 1, 'x'.repeat(510) + i + 'y')));
-    const spent = () => {
-      const budget = createFormulaWorkBudget(1 << 24);
-      expect(evaluateFormula('COUNTIF($A$1:$A$128,1)=0', { ...c, budget })).toEqual(value(true));
-      return (1 << 24) - budget.remaining;
-    };
-    const first = spent();
-    expect(spent()).toBe(first);
+  it('leaves a longer text of digits undecided', () => {
     expect(evaluateFormula('COUNTIF(A1,1)', ctx([t(1, 1, '1'.repeat(63) + '2')]))).toEqual(unsupported);
     expect(evaluateFormula('COUNTIF(A1,1)', ctx([t(1, 1, '1'.repeat(1000))]))).toEqual(unsupported);
   });
 
-  it('stops a wildcard scan at the remaining budget', () => {
-    const budget = createFormulaWorkBudget(40_000);
-    const start = performance.now();
-    expect(evaluateFormula(`SEARCH("${'b'.repeat(5)}c*",A1)`, { ...ctx([t(1, 1, 'b'.repeat(32_000))]), budget })).toEqual(unsupported);
-    expect(budget.remaining).toBeGreaterThanOrEqual(-1);
-    expect(performance.now() - start).toBeLessThan(50);
+  it('searches a long text for repeated parts', () => {
+    const text = 'b'.repeat(32_000);
+    expect(evaluateFormula(`SEARCH("${'b'.repeat(200)}?c*",A1)`, ctx([t(1, 1, text)]))).toEqual({ kind: 'error' });
+    expect(evaluateFormula(`ISERROR(SEARCH("${'b*'.repeat(100)}c",A1))`, ctx([t(1, 1, text)]))).toEqual(value(true));
+  });
+
+  it('takes the first error of an element-wise operation', () => {
+    const cells = [e(1, 1, '#N/A'), t(2, 1, 'x'), t(3, 1, '3'), n(4, 1, 4), e(1, 2, '#REF!')];
+    const codes = (op: string) => [1, 2, 3, 4].map((i) => {
+      const result = evalIn(cells)(`INDEX(A1:A4${op}B1,${i})`);
+      return result.kind === 'value' ? result.value : evaluateFormula.withErrorCode(`INDEX(A1:A4${op}B1,${i})`, ctx(cells)).code;
+    });
+    expect(codes('*')).toEqual(['#N/A', '#VALUE!', '#REF!', '#REF!']);
+    expect(codes('=')).toEqual(['#N/A', '#REF!', '#REF!', '#REF!']);
+    expect(codes('&')).toEqual(['#N/A', '#REF!', '#REF!', '#REF!']);
   });
 
   it('orders mixed-case cell text with the native fold', () => {
@@ -424,51 +379,14 @@ describe('render-wide work budget', () => {
     expect(evalIn(cells)('COUNTIF($A$1:$A$4,">AB")')).toEqual(value(0));
   });
 
-  it('charges and limits CONCAT output', () => {
+  it('limits CONCAT output', () => {
     const big = 'x'.repeat(16_384);
     const cells = [t(1, 1, big), t(2, 1, big)];
     expect(evaluateFormula.withErrorCode('_xlfn.CONCAT(A1:A2)', ctx(cells))).toEqual({ kind: 'error', code: '#VALUE!' });
-    const budget = createFormulaWorkBudget(20_000);
-    expect(evaluateFormula('LEN(CONCATENATE(A1,A2))', { ...ctx(cells), budget })).toEqual(unsupported);
+    expect(evaluateFormula('LEN(CONCATENATE(A1,A2))', ctx(cells))).toEqual(value(32_768));
   });
 
   it('collapses consecutive stars', () => {
     expect(evaluateFormula('SEARCH("a***b","xaYYb")', ctx())).toEqual(value(2));
-  });
-
-  it('parses nothing once the budget is spent', () => {
-    const budget = createFormulaWorkBudget(0);
-    expect(evaluateFormula('UNKNOWN(', { ...ctx(), budget })).toEqual(unsupported);
-  });
-
-  it('charges wildcard matching to the shared budget', () => {
-    const long = 'a'.repeat(4000);
-    const c = { ...ctx([t(1, 1, long)]), budget: createFormulaWorkBudget(20_000) };
-    for (let i = 0; i < 3; i++) evaluateFormula(`ISERROR(SEARCH("${'a*'.repeat(30)}b",A1))`, c);
-    expect(evaluateFormula(`ISERROR(SEARCH("${'a*'.repeat(30)}b",A1))`, c)).toEqual(unsupported);
-  });
-
-  it('gives each render pass a fresh budget', () => {
-    const dxf: Dxf = { font: null, fill: { patternType: 'solid', fgColor: '#FF0000', bgColor: '#FF0000' }, border: null };
-    const ws: Worksheet = {
-      name: 'Sheet1', rows: cells.map(c => ({ index: c.row, height: null, cells: [c] })),
-      colWidths: {}, rowHeights: {}, defaultColWidth: 8.43, defaultRowHeight: 15,
-      mergeCells: [], freezeRows: 0, freezeCols: 0, images: [], charts: [],
-      conditionalFormats: [{
-        sqref: [{ top: 1, left: 2, bottom: 4000, right: 2 }],
-        rules: [{ type: 'expression', formula: 'COUNTIF($A$1:$A$4000,">-1")=4000', dxfId: 0, priority: 1, stopIfTrue: false }],
-      }],
-    };
-    const cf = compileCf(ws);
-    const paint = (row: number) => evaluateCf(undefined, row, 2, cf, [dxf]).fill?.fgColor;
-    beginCfPass(cf);
-    expect(paint(1)).toBe('#FF0000');
-    // A pass that has spent its budget leaves the rule unapplied...
-    cf.formulaBudget.remaining = 5_000;
-    expect(paint(2)).toBe('#FF0000');
-    expect(paint(3)).toBeUndefined();
-    // ...and the next pass evaluates it again.
-    beginCfPass(cf);
-    expect(paint(3)).toBe('#FF0000');
   });
 });

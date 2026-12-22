@@ -12,24 +12,13 @@ import {
   pointHasMarkerDetail,
 } from '../marker-style.js';
 
-import {
-  AXIS_OUTER_TEXT_MARGIN_PT,
-  computeChartFrame,
-  catAxisLabelBandH,
-  chartLegendBands,
-  plotRightPad,
-  chartAxisTitleBands,
-  chartTextFontSizePx,
-  chartManualOuterAxisInsets,
-  categoryTickLabelGapPx,
-  valueTickLabelGapPx,
-} from '../layout.js';
+import { chartTextFontSizePx } from '../layout.js';
 
 import { axisLineWidthPx, resolveAxisLine, isCrossBetween } from '../axis-style.js';
 import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
-import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
+import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText } from '../chart-text-lines.js';
 
-import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
+import { categoryLabelAnchorFraction } from '../category-spacing.js';
 
 import { effectiveDataLabelLabel } from '../data-label-content.js';
 
@@ -40,22 +29,19 @@ import { paintPlotAreaFrame } from '../plot-area-frame.js';
 import { chartColor, indexPointOverrides, applyClassicStyleLine, paintClassicVaryingLineSegments, chartExSeriesFormatIndex } from '../shared/palette.js';
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
-import { axisLabelAscentPx, drawAxisTitles, fitValueLabelWidths, moveOuterAxisInsets, valueAxisPlacement, plotTopMarginPx } from '../shared/axis.js';
-import {
-  chartDataTableSharesCategoryAxis, chartDataTableGap, chartDataTableCategoryWidth,
-  chartHasDataTable, chartDataTableBaseHeight, chartDataTableHeaderWidth,
-  measureChartDataTable, drawChartDataTable,
-} from '../shared/data-table.js';
+import { drawAxisTitles, drawCategoryTickLabel } from '../shared/axis.js';
+import { categoryPlotSpace } from '../shared/category-plot.js';
+import { chartDataTableCategoryWidth, measureChartDataTable, drawChartDataTable } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, displayUnitDivisor, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
+import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, displayUnitDivisor, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, catLabelsVisible, catLabelRotationRad } from '../shared/axis.js';
 import { drawSeriesTrendlines } from '../shared/trendline.js';
-import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
-import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
+import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
+import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, drawDataLabelText, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
 import { chartStyleRoleErrorBar } from '../shared/style-roles.js';
-import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
+import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
 import { appendCurve, leavesPlot, paintWithin } from '../shared/geometry.js';
 import { drawCategoryErrorBars, withPercentErrorBars } from '../shared/error-bars.js';
@@ -234,47 +220,19 @@ export function renderLineChart(
   if (chart.valMax != null) dataMax = axisIsPercent ? chart.valMax * 100 : chart.valMax;
   else if (axisIsPercent && dataMax < 0) dataMax = 0;
 
-  // Shared frame bands. Title + category-label bands follow PowerPoint's chart
-  // auto-layout (font-proportional, pinned to the demo slide-5 line-chart PDF);
-  // see cartesianTitleBand / catAxisLabelBandH in layout.ts. The default 0.22
-  // side-legend reserve is unchanged.
-  let titleBand = measuredCartesianTitleBand(ctx, chart, w, h, ptToPx);
-  let titleFontPx = titleBand.fontPx;
-  let titleTopPad = titleBand.topPad;
-  let titleH = titleBand.bandH;
+  // Shared frame bands, see officeTitleBand and OFFICE_AXIS_PT.
+  const titleBand = officeTitleBand(ctx, chart, w, h, ptToPx);
+  const titleFontPx = titleBand.fontPx;
+  const titleTopPad = titleBand.topPad;
+  const titleH = titleBand.bandH;
   const leg = measuredLegendReserve(ctx, chart, w, h, ptToPx);
-  const { legRightW, legLeftW, legTopH, legBottomH } = chartLegendBands(
-    leg, chart.legendOverlay === true,
-  );
-  const catAxFontPx = axisLabelPx(chart.catAxisFontSizeHpt, h, ptToPx);
-  const valAxFontPx = axisLabelPx(chart.valAxisFontSizeHpt, h, ptToPx);
-  const catLabelAscentPx = axisLabelAscentPx(ctx, chart, 'cat', catAxFontPx);
-  const valLabelAscentPx = axisLabelAscentPx(ctx, chart, 'val', valAxFontPx);
-  // Axis-title bands use the real title font (XML @sz when set), independent of
-  // the tick-label sizes above, so 18pt titles get a wide enough gutter.
-  const axBands = chartAxisTitleBands(chart, w, h, ptToPx);
-  const catTitlePx = axBands.catFontPx;
-  const valTitlePx = axBands.valFontPx;
-  const catTitleH = axBands.catBandH;
-  const valTitleW = axBands.valBandW;
-  const hasDataTable = chartHasDataTable(chart);
-  const tableOwnsCategoryLabels = hasDataTable && chartDataTableSharesCategoryAxis(chart);
-  let dataTableGap = chartDataTableGap(chart, catAxFontPx);
-  const dataTableBaseH = chartDataTableBaseHeight(chart, ptToPx);
-  const dataTableHeaderW = chartDataTableHeaderWidth(ctx, chart, ptToPx);
-
-  // Vertical pads (independent of the right gutter) so an estimated plot height
-  // is known before the secondary-axis scale + right-gutter measurement — the
-  // same up-front ordering the bar renderer uses. The top adds half a value-axis
-  // label so the topmost gridline label rides above the plot; the bottom reserves
-  // PowerPoint's full category-label band (gap + line-height + margin).
-  let padT = titleH + legTopH + valAxFontPx / 2 + 2;
-  let padB = (hasDataTable
-    ? dataTableBaseH + dataTableGap
-    : catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent))
-    + catTitleH + legBottomH;
-  const topMargin = plotTopMarginPx(ctx, chart, h, valAxFontPx, ptToPx);
-  const phEst = h - Math.max(padT, topMargin) - padB;
+  const space = categoryPlotSpace(ctx, chart, r, ptToPx, titleBand, leg, cats, catsNumeric, [6, 5]);
+  const {
+    legRightW, legLeftW, legBottomH, catFontPx: catAxFontPx, valFontPx: valAxFontPx, catBox, catLabelAscentPx,
+    valLabelAscentPx, catLabelGapPx, valLabelGapPx, catTitlePx, valTitlePx, axisTitles, hasDataTable,
+    tableOwnsCategoryLabels, dataTableBaseH, heightPx: phEst,
+  } = space;
+  let { dataTableGap } = space;
 
   // Secondary value-axis scale (shared helper). Its axis is the vertical right
   // edge, so its length is the plot height. Null when there is no secondary axis.
@@ -298,210 +256,27 @@ export function renderLineChart(
   // axis, so `pad.r` is unchanged on the common single-axis path.
   const secTickFontPx = Math.max(8, Math.min(11, h / 20));
   const secFontPx = chartTextFontSizePx(sec?.fontSizeHpt, ptToPx) ?? secTickFontPx;
-  let secLabelTextW = 0;
-  if (sec && secScale && !sec.hidden) {
-    const prevFont = ctx.font;
-    ctx.font = chartFontCss(
-      secFontPx,
-      chartFontFamily(chart, sec.fontFace, 'minor'),
-      false,
-      sec.fontItalic ?? false,
-    );
-    let wmax = 0;
-    for (const value of secScale.majorLines) {
-      wmax = Math.max(wmax, measureAuthoredTextWidth(ctx, formatSecondaryValueAxisTick(chart, sec, value, secondaryAxisIsPercent)));
-    }
-    secLabelTextW = wmax;
-    ctx.font = prevFont;
-  }
-  const secTitleBandW = sec && sec.title
-    ? secondaryAxisTitleBandW(sec, ptToPx)
-    : 0;
-
-  // Fixed gutter terms (2.2 x label font + 10 px, 5 % right): library policy,
-  // see ChartPad in layout.ts.
-  let titleLeftBandW = legLeftW + Math.max(
-    valAxFontPx * 2.2 + 10 + valTitleW,
-    dataTableHeaderW,
+  const secSpace = secondaryAxisSpace(
+    ctx, chart, sec, sec && secScale && !sec.hidden && sec.tickLabelPos !== 'none'
+      ? secScale.majorLines.map(value => formatSecondaryValueAxisTick(chart, sec, value, secondaryAxisIsPercent)) : [],
+    secFontPx, w, ptToPx,
   );
-  const secLabelGapW = sec && secScale && !sec.hidden ? 18 : 0;
-  let secLabelBandW = secLabelGapW > 0 ? secLabelTextW + secLabelGapW : 0;
-  // Set only by the overflow fallback below; labels are then elided to it.
-  let secLabelMaxW: number | undefined;
-  let titleRightBandW = legRightW + plotRightPad(leg, chart.legendOverlay === true, w * 0.05) + secLabelBandW + secTitleBandW;
 
   const provisionalPlan = planValueAxis(
     chart, dataMin, dataMax, phEst / ptToPx, axisIsPercent, 'vertical', percentExtent,
   );
-  const valueAxis = valueAxisPlacement(chart, n);
-  const valueRight = valueAxis.labels === 1;
-  const categorySides = farAxisSides(
-    provisionalPlan, provisionalPlan.frac,
-    chart.catAxisCrossesAt, chart.catAxisCrosses, chart.catAxisTickLabelPos,
-  );
-  // Rotated labels keep hanging from their anchor.
-  const categoryLabelsAbove = categorySides.labels && !chart.catAxisHidden
-    && !tableOwnsCategoryLabels && catLabelRotationRad(chart) === 0;
-  const categoryTopBandH = categoryLabelsAbove
-    ? catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent) : 0;
-  padT += categoryTopBandH;
-  if (categoryLabelsAbove && !hasDataTable) padB -= categoryTopBandH - h * 0.04;
-  let primaryLabelWidth = 0;
-  if (
-    !chart.valAxisHidden
-    && chart.valAxisTickLabelPos !== 'none'
-    && (chart.chartexParetoSortDescending != null || valueRight
-      || (chart.plotAreaManualLayout != null
-        && chart.plotAreaManualLayout.layoutTarget !== 'inner'))
-  ) {
-    const previousFont = ctx.font;
-    ctx.font = chartFontCss(
-      valAxFontPx,
-      chartFontFamily(chart, chart.valAxisFontFace, 'minor'),
-      chart.valAxisFontBold ?? false,
-      chart.valAxisFontItalic ?? false,
-    );
-    for (const value of provisionalPlan.majorLines) {
-      primaryLabelWidth = Math.max(
-        primaryLabelWidth,
-        measureAuthoredTextWidth(ctx, formatPrimaryValueAxisTick(chart, value, axisIsPercent)),
-      );
-    }
-    ctx.font = previousFont;
+  const {
+    px0, pw, valLabelMaxW, secLabelMaxW, secLabelBandW, secondaryW, valueAxis, valueRight, categorySides,
+    categoryLabelsAbove, ...lineFrame
+  } = space.frame(provisionalPlan, axisIsPercent, secSpace);
+  let { py0, ph } = lineFrame;
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx, titleBand.lines);
+  if (pw <= 0 || ph <= 0) {
+    drawLegendForLayout(ctx, chart, leg, x, y, w, h, px0, py0, pw, ph, titleH + 2, ptToPx);
+    return;
   }
-  // Standalone ChartEx Pareto has a percentage axis at the chart edge. A
-  // measured 100% tick needs more width than the ordinary line-axis estimate.
-  if (chart.chartexParetoSortDescending != null) {
-    titleLeftBandW = Math.max(titleLeftBandW,
-      legLeftW + primaryLabelWidth + 10 + valTitleW);
-  }
-  if (valueRight) {
-    titleLeftBandW = legLeftW + Math.max(w * 0.05, dataTableHeaderW);
-    titleRightBandW = legRightW + w * 0.02
-      + Math.max(valAxFontPx * 2.2, primaryLabelWidth) + 10 + valTitleW;
-  }
-  // Value tick labels with authored breaks (a number format containing a line
-  // feed) are centred on their ticks, so the top label rises half its extra
-  // lines above the single-line half-label reserve. Exactly 0 without breaks.
-  const valueLabelTopExtraH = Math.max(
-    chart.valAxisHidden || chart.valAxisTickLabelPos === 'none'
-      ? 0
-      : authoredExtraLinesHeight(
-        provisionalPlan.majorLines.map(value => formatPrimaryValueAxisTick(chart, value, axisIsPercent)),
-        axisLabelLineHeightPx(valAxFontPx),
-      ),
-    sec && secScale && !sec.hidden && sec.tickLabelPos !== 'none'
-      ? authoredExtraLinesHeight(
-        secScale.majorLines.map(value => formatSecondaryValueAxisTick(chart, sec, value, secondaryAxisIsPercent)),
-        axisLabelLineHeightPx(secFontPx),
-      )
-      : 0,
-  ) / 2;
-  padT += valueLabelTopExtraH;
-  // Pad based on actual label metrics rather than magic percents so an explicit
-  // <c:txPr sz="1000"> (10pt) correctly compresses the plot area.
-  const pad = {
-    t: Math.max(padT, topMargin + valueLabelTopExtraH),
-    r: titleRightBandW,
-    b: padB,
-    l: titleLeftBandW,
-  };
 
-  const manualOuterInsets = chartManualOuterAxisInsets({
-    valAxisHidden: chart.valAxisHidden,
-    catAxisHidden: chart.catAxisHidden,
-    valLabelWidth: primaryLabelWidth,
-    valLabelFontPx: valAxFontPx,
-    catLabelFontPx: catAxFontPx,
-    valLabelGapPx: chart.valAxisFontSizeHpt != null
-      ? valueTickLabelGapPx(valAxFontPx)
-      : 6,
-    catLabelGapPx: chart.catAxisFontSizeHpt != null
-      ? categoryLabelOffsetPx(
-        categoryTickLabelGapPx(catAxFontPx),
-        chart.catAxisLabelOffsetPercent,
-      )
-      : categoryLabelOffsetPx(5, chart.catAxisLabelOffsetPercent),
-    outerTextMarginPx: AXIS_OUTER_TEXT_MARGIN_PT * ptToPx,
-    valTitleBandW: valTitleW,
-    catTitleBandH: catTitleH,
-    secondaryBandW: secLabelBandW + secTitleBandW,
-    valLabelExtraTopPx: valueLabelTopExtraH,
-  });
-  moveOuterAxisInsets(manualOuterInsets, valueRight, categoryLabelsAbove, catTitleH);
-
-  let lineFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
-    titleBand,
-    legendReserve: leg,
-    pad,
-    honorPlotAreaManualLayout: true,
-    manualOuterInsets,
-  });
-  // Overflow fallback (see `fitValueLabelWidths`): when the measured secondary
-  // tick labels leave no plot, or primary labels at the right take more width
-  // than the plot. The band enters the right pad and an outer-layout inset
-  // linearly, so without label text the plot would be `pw + rightLabelW` wide.
-  // Primary labels keep at least the band they have at the left.
-  let valLabelMaxW: number | undefined;
-  const rightLabelW = valueRight ? primaryLabelWidth : secLabelTextW;
-  const minLabelW = valueRight ? valAxFontPx * 2.2 : 0;
-  if (rightLabelW > minLabelW && (valueRight
-    ? rightLabelW > lineFrame.plotRect.pw && chart.plotAreaManualLayout?.layoutTarget !== 'inner'
-    : lineFrame.plotRect.pw <= 0)) {
-    const [fittedW] = fitValueLabelWidths([rightLabelW], lineFrame.plotRect.pw + rightLabelW);
-    const labelMaxW = Math.max(minLabelW, fittedW);
-    const narrowedW = rightLabelW - labelMaxW;
-    if (valueRight) valLabelMaxW = labelMaxW;
-    else {
-      secLabelMaxW = labelMaxW;
-      secLabelBandW -= narrowedW;
-    }
-    pad.r -= narrowedW;
-    if (manualOuterInsets.r > 0) manualOuterInsets.r -= narrowedW;
-    lineFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
-      titleBand,
-      legendReserve: leg,
-      pad,
-      honorPlotAreaManualLayout: true,
-      manualOuterInsets,
-    });
-  }
-  // The automatic title box follows the inner plot width. Resolve that width
-  // from the same frame that owns the axis/legend gutters, then run one stable
-  // vertical-layout pass if wrapping adds title lines.
-  const plotWidthTitleBand = measuredCartesianTitleBand(
-    ctx,
-    chart,
-    lineFrame.plotRect.pw,
-    h,
-    ptToPx,
-  );
-  if (Math.abs(plotWidthTitleBand.bandH - titleBand.bandH) > 0.01) {
-    titleBand = plotWidthTitleBand;
-    titleFontPx = titleBand.fontPx;
-    titleTopPad = titleBand.topPad;
-    titleH = titleBand.bandH;
-    padT = titleH + legTopH + valAxFontPx / 2 + 2 + valueLabelTopExtraH + categoryTopBandH;
-    pad.t = Math.max(padT, topMargin + valueLabelTopExtraH);
-    lineFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
-      titleBand,
-      legendReserve: leg,
-      pad,
-      honorPlotAreaManualLayout: true,
-      manualOuterInsets,
-    });
-  }
-  const { px0, pw } = lineFrame.plotRect;
-  let { py0, ph } = lineFrame.plotRect;
-  drawChartTitleForLayout(
-    ctx, chart,
-    chart.titleManualLayout || !chart.titleRichRuns?.length ? x : px0, y,
-    chart.titleManualLayout || !chart.titleRichRuns?.length ? w : pw, h,
-    y + titleTopPad, titleFontPx,
-  );
-  if (pw <= 0 || ph <= 0) return;
-
-  const dataTableWidth = chartDataTableCategoryWidth(chart, pw, secLabelBandW + secTitleBandW);
+  const dataTableWidth = chartDataTableCategoryWidth(chart, pw, secondaryW);
   const dataTableLayout = hasDataTable
     ? measureChartDataTable(ctx, chart, dataTableWidth / n, ptToPx)
     : null;
@@ -615,12 +390,9 @@ export function renderLineChart(
       if (drawLabels) {
         ctx.fillStyle = chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555';
         ctx.textAlign = valueAxis.labelsFar ? 'left' : 'right';
-        const gap = chart.valAxisFontSizeHpt != null
-          ? valueTickLabelGapPx(valAxFontPx)
-          : 6;
         fillAuthoredText(
           ctx, formatPrimaryValueAxisTick(chart, v, axisIsPercent),
-          px0 + valueAxis.labels * pw + (valueAxis.labelsFar ? gap : -gap), gy,
+          px0 + valueAxis.labels * pw + (valueAxis.labelsFar ? valLabelGapPx : -valLabelGapPx), gy,
           axisLabelLineHeightPx(valAxFontPx), valLabelMaxW,
         );
       }
@@ -962,17 +734,12 @@ export function renderLineChart(
       // category-axis numFmt; string categories pass through unchanged.
       const label = entry.label;
       if (!label) continue;
-      const gap = categoryLabelOffsetPx(
-        chart.catAxisFontSizeHpt != null
-          ? categoryTickLabelGapPx(catAxFontPx)
-          : 5,
-        chart.catAxisLabelOffsetPercent,
-      );
       const labelAxisY = categoryLabelsNextTo
         ? primaryCategoryAxisY
         : categorySides.labels ? py0 : py0 + ph;
-      if (categoryLabelsAbove) ctx.textBaseline = 'bottom';
-      drawRotatedCatLabel(ctx, label, tx, labelAxisY + (categoryLabelsAbove ? -gap : gap), rotRad, axisLabelLineHeightPx(catAxFontPx));
+      drawCategoryTickLabel(
+        ctx, label, tx, labelAxisY, catLabelGapPx, categoryLabelsAbove, rotRad, catBox, catAxFontPx,
+      );
     }
   }
 
@@ -994,5 +761,5 @@ export function renderLineChart(
   }
 
   drawLegendForLayout(ctx, chart, leg, x, y, w, h, px0, py0, pw, ph, titleH + 2, ptToPx);
-  drawAxisTitles(ctx, chart, x, y, w, h, px0, py0, pw, ph, legLeftW, legBottomH, catTitlePx, valTitlePx, false, valueRight ? x + w - legRightW : undefined);
+  drawAxisTitles(ctx, chart, x, y, w, h, px0, py0, pw, ph, legLeftW, legBottomH, catTitlePx, valTitlePx, false, valueRight ? x + w - legRightW : undefined, axisTitles);
 }
