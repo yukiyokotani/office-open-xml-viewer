@@ -2171,12 +2171,14 @@ mod tests {
             (0x3aa, 5),
             (0x7c4, 0),
             (0xc380, name.len() as u32),
+            // fillBlipName, last because its data follows the name's.
+            (0xc187, name.len() as u32),
         ] {
             body.extend(key.to_le_bytes());
             body.extend(value.to_le_bytes());
         }
-        body.extend(name);
-        let bytes = record(0xf004, 15, &record(0xf00b, (7 << 4) | 3, &body));
+        body.extend([name, name].concat());
+        let bytes = record(0xf004, 15, &record(0xf00b, (8 << 4) | 3, &body));
         assert!(read(1, 0xa00, &bytes, [9, 9]).is_ok());
     }
 }

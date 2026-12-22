@@ -388,6 +388,8 @@ impl Row {
             self.cant_split = false;
             self.position.reset_no_overlap_at_tistd();
             self.identity.remove(&0x3465);
+            // 2.6.3 does not list sprmTIpgp among what sprmTIstd preserves.
+            self.identity.remove(&0x7469);
         }
     }
 
