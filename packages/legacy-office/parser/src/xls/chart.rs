@@ -7,7 +7,7 @@ mod checksum;
 mod project;
 mod reader;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use super::drawing_anchors::{self, CellCorner};
 use super::{rich, styles, theme, u16_at, unsupported, CellValue, Record, SheetData};

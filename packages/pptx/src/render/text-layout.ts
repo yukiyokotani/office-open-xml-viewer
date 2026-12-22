@@ -414,8 +414,14 @@ export function paragraphInputRuns(
     // (normalizeFontFamily) only measures and paints, so the record is read
     // under the authored typeface.
     const childAttributes = run.characterChildAttributes;
-    const fontDataFor = (slot: PptxFontSlot, face: string | null | undefined): PptxTextFontData | undefined =>
-      runTextFontData(childAttributes, slot, face ? authoredFamilyOf(face, rc) : face);
+    // Asked for every cluster: one answer per slot and face of the run.
+    const fontData = new Map<string, PptxTextFontData | undefined>();
+    const fontDataFor = (slot: PptxFontSlot, face: string | null | undefined): PptxTextFontData | undefined => {
+      if (!childAttributes?.[slot] || !face) return undefined;
+      const key = `${slot}\0${face}`;
+      if (!fontData.has(key)) fontData.set(key, runTextFontData(childAttributes, slot, authoredFamilyOf(face, rc)));
+      return fontData.get(key);
+    };
     const eaSlot: PptxFontSlot = run.fontFamilyEa ? 'ea' : 'latin';
     const eaRc = emptyEaLang ? { ...rc, cjkFallback: emptyEaLang } : rc;
     const eaFont = buildFont(bold, italic, drawSizePx, familyEa, eaRc, rawText, fontDataFor(eaSlot, familyEa));

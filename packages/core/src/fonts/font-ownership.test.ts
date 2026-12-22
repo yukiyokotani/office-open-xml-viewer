@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fontFamilyOwningText, SENTINELS, SENTINEL_UPM } from './route-sentinels';
+import { fontFamilyOwningAscii, fontFamilyOwningText, SENTINELS, SENTINEL_UPM } from './route-sentinels';
 import { stackedFontDrawsVerticalForm } from '../drawingml-text/stacked-faces';
 import { parseFamilyList } from '../internal/css-font-family';
 
@@ -60,6 +60,38 @@ describe('fontFamilyOwningText', () => {
     expect(fontFamilyOwningText(realm, '12px "Latin Face", "Wide Face"', 'A'))
       .toMatchObject({ family: 'Latin Face' });
     expect(fontFamilyOwningText(realm, '12px "Latin Face"', '一')).toBeNull();
+    // Whether a generic was asked on the way.
+    expect(fontFamilyOwningText(realm, '12px "Latin Face", "Wide Face", serif', '一')?.pastGeneric).toBe(false);
+    expect(fontFamilyOwningText(realm, '12px "Latin Face", serif, "Wide Face"', '一')?.pastGeneric).toBe(true);
+  });
+});
+
+describe('fontFamilyOwningAscii', () => {
+  const ascii = String.fromCharCode(...Array.from({ length: 95 }, (_, index) => 0x20 + index));
+
+  it('answers for every printable-ASCII text what the text itself would', () => {
+    const cases: [Record<string, string>, string][] = [
+      [{ 'Latin Face': ascii }, '12px "Latin Face", "Wide Face"'],
+      // The first face draws no ASCII at all; the second owns all of it.
+      [{ 'Han Face': '一二', 'Latin Face': ascii }, 'bold 9px "Han Face", "Latin Face", serif'],
+      [{ 'Han Face': '一二' }, '12px "Han Face", "Absent Face"'],
+    ];
+    for (const [coverage, font] of cases) {
+      const realm = fakeRealm(coverage);
+      const all = fontFamilyOwningAscii(realm, font);
+      for (const text of [...ascii, 'Ab c', ascii]) {
+        expect(fontFamilyOwningText(realm, font, text), `${font} ${text}`).toEqual(all);
+      }
+    }
+  });
+
+  it('declines when a face draws only some of the characters', () => {
+    // One missing character is enough, whichever family has it.
+    const partial = fakeRealm({ 'Latin Face': ascii.replace('~', ''), 'Wide Face': ascii });
+    expect(fontFamilyOwningAscii(partial, '12px "Latin Face", "Wide Face"')).toBe('mixed');
+    expect(fontFamilyOwningAscii(partial, '12px "Wide Face", "Latin Face"')).toMatchObject({ family: 'Wide Face' });
+    const one = fakeRealm({ 'Symbol Face': 'A', 'Wide Face': ascii });
+    expect(fontFamilyOwningAscii(one, '12px "Symbol Face", "Wide Face"')).toBe('mixed');
   });
 });
 

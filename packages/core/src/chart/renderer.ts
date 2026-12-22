@@ -16,7 +16,9 @@ import { createAuxCanvas } from '../canvas/aux-canvas.js';
 import { OoxmlError } from '../errors/ooxml-error.js';
 import { imageEffectError } from '../image/image-effect-error.js';
 
-import { paintChartStyleEffects, withChartEffectBudget } from './style-effects.js';
+import {
+  chartStyleEffectRecipe, paintChartStyleEffects, withChartEffectBudget,
+} from './style-effects.js';
 
 import { strokeChartFrameRect } from './compound-frame.js';
 
@@ -123,6 +125,43 @@ const classicFamilyRenderers: Record<string, ClassicFamilyRenderer> = {
   surface3D: renderSurfaceChart,
 };
 
+/** Stroke the explicit chart border, drawn only when DrawingML declares a
+ * paintable line. */
+function strokeChartAreaOutline(
+  ctx: CanvasRenderingContext2D,
+  chart: ChartModel,
+  { x, y, w, h }: ChartRect,
+  ptToPx: number,
+  shapeRotationDeg: number,
+): void {
+  if (chart.chartBorderHidden === true) return;
+  const stroke = chart.chartBorderLineFill
+    ? resolveFill(chart.chartBorderLineFill, ctx, x, y, w, h, shapeRotationDeg)
+    : chart.chartBorderColor ? `#${chart.chartBorderColor}` : null;
+  if (!stroke) return;
+  ctx.save();
+  ctx.strokeStyle = stroke;
+  // `<a:ln>` with no `@w` means width 0 per ECMA-376 §20.1.2.2.24, i.e. invisible;
+  // but Excel renders a fill-without-width line as a ~hairline, so we draw 1px to
+  // match the app rather than dropping a declared border.
+  const totalLineWidth = chart.chartBorderWidthEmu
+    ? Math.max(0.5, chart.chartBorderWidthEmu / EMU_PER_PT) * ptToPx
+    : 1;
+  ctx.setLineDash(dashPatternForLine(
+    chart.chartBorderCustomDash, chart.chartBorderDash, totalLineWidth,
+  ));
+  ctx.lineCap = chart.chartBorderCap === 'rnd'
+    ? 'round' : chart.chartBorderCap === 'sq' ? 'square' : 'butt';
+  ctx.lineJoin = chart.chartBorderJoin === 'round' || chart.chartBorderJoin === 'bevel'
+    ? chart.chartBorderJoin : 'miter';
+  // Inset by half the line width so the full stroke stays inside the rect.
+  strokeChartFrameRect(
+    ctx, x, y, w, h, totalLineWidth, chart.chartBorderCompound,
+    chart.roundedCorners === true ? CHART_SPACE_CORNER_RADIUS_PT * ptToPx : 0,
+  );
+  ctx.restore();
+}
+
 /**
  * Render a chart (background frame + dispatch on `chartType`).
  * `rect` is in pixel coordinates on the target canvas.
@@ -163,6 +202,13 @@ function renderChartImpl(
   // the whole body in a single save/restore here fixes it once for every
   // caller instead of requiring each call site to remember to do so.
   ctx.save();
+  // PowerPoint strokes the chart-area outline after everything else in the
+  // frame (control exports of of-pie, bar, line, area, scatter, bubble and
+  // stock charts and their combinations). Other families and hosts follow by
+  // extension: a plot area that reaches the chart edge, as in pie, doughnut
+  // and radar charts, must not erase the outline. Every return path below
+  // ends with it, except for an outline with chart-area effects.
+  let strokeOutlineLast: (() => void) | undefined;
   try {
     // Refuse oversized caller-supplied classic models before visibility/style
     // projections allocate replacement series, override, or trendline arrays.
@@ -186,6 +232,18 @@ function renderChartImpl(
     // `roundedCorners` rounds that frame; it does not clip labels or other chart
     // content. Office-produced PPTX output keeps axis labels outside the rounded
     // frame silhouette visible. Picture fill alone needs a temporary local clip.
+    // An outline that casts a shadow or glow belongs to the frame silhouette
+    // and stays with it; stroking it twice would darken a translucent line.
+    // Limitation: the plot can still cover that outline. PowerPoint's order
+    // for this case is not measured.
+    const hasEffects = chartStyleEffectRecipe(
+      chart.chartAreaStyle, chart.chartStyleRoles?.chartArea, 0,
+    ) != null;
+    if (!hasEffects) {
+      const outlined = chart;
+      strokeOutlineLast = () =>
+        strokeChartAreaOutline(ctx, outlined, rect, ptToPx, shapeRotationDeg);
+    }
     paintChartStyleEffects(
       ctx,
       chart.chartAreaStyle,
@@ -219,40 +277,7 @@ function renderChartImpl(
           fillChartSpace(target);
         }
 
-        // Explicit chart border — drawn only when DrawingML declares a paintable
-        // line. Width comes from
-        // `<a:ln@w>` (EMU → pt → px); absent width falls back to a 1px hairline.
-        if (chart.chartBorderHidden !== true
-          && (chart.chartBorderLineFill || chart.chartBorderColor)) {
-          target.save();
-          const stroke = chart.chartBorderLineFill
-            ? resolveFill(chart.chartBorderLineFill, target, x, y, w, h, shapeRotationDeg)
-            : chart.chartBorderColor ? `#${chart.chartBorderColor}` : null;
-          if (!stroke) {
-            target.restore();
-          } else {
-            target.strokeStyle = stroke;
-            // `<a:ln>` with no `@w` means width 0 per ECMA-376 §20.1.2.2.24, i.e. invisible;
-            // but Excel renders a fill-without-width line as a ~hairline, so we draw 1px to
-            // match the app rather than dropping a declared border.
-            const totalLineWidth = chart.chartBorderWidthEmu
-              ? Math.max(0.5, chart.chartBorderWidthEmu / EMU_PER_PT) * ptToPx
-              : 1;
-            target.setLineDash(dashPatternForLine(
-              chart.chartBorderCustomDash, chart.chartBorderDash, totalLineWidth,
-            ));
-            target.lineCap = chart.chartBorderCap === 'rnd'
-              ? 'round' : chart.chartBorderCap === 'sq' ? 'square' : 'butt';
-            target.lineJoin = chart.chartBorderJoin === 'round' || chart.chartBorderJoin === 'bevel'
-              ? chart.chartBorderJoin : 'miter';
-            // Inset by half the line width so the full stroke stays inside the rect.
-            strokeChartFrameRect(
-              target, x, y, w, h, totalLineWidth, chart.chartBorderCompound,
-              rounded ? cornerRadius : 0,
-            );
-            target.restore();
-          }
-        }
+        if (hasEffects) strokeChartAreaOutline(target, chart, rect, ptToPx, shapeRotationDeg);
       },
     );
 
@@ -370,6 +395,7 @@ function renderChartImpl(
     drawChartTextBoxes(ctx, chart, rect, ptToPx);
   } finally {
     ctx.restore();
+    strokeOutlineLast?.();
   }
 }
 
