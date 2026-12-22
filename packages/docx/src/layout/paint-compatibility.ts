@@ -48,7 +48,7 @@ export const WORD_TRACK_CHANGE_AUTHOR_PALETTE = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.13.5 defines no revision display. Windows Word 16.0.20625 (default track-changes options, PDF export with markup) paints the text and the revision rule of an insertion or deletion in one colour per author: the twelve authors of the control, in order of first appearance, take the twelve colours of WORD_TRACK_CHANGE_AUTHOR_COLORS, and an author who returns keeps the colour. Revisions with an empty w:author were #605E5C in the same control; they came after the twelve authors, so the control does not separate an empty author from a thirteenth one. The library gives every revision without an author #605E5C and counts it as no author. Not measured, library policy: a thirteenth author starts the palette again, the author of a move takes a place in the order although the move is not painted in it, and authors found only outside the main text follow those of the main text: of text boxes, footnotes, endnotes, headers, then footers.',
+  description: 'ECMA-376 §17.13.5 defines no revision display. Windows Word 16.0.20625 (default track-changes options, PDF export with markup) paints the text and the revision rule of an insertion or deletion in one colour per author: the twelve authors of the control, in order of first appearance, take the first twelve colours of WORD_TRACK_CHANGE_AUTHOR_COLORS, the thirteenth author of public specimen docx-138 takes the thirteenth, and an author who returns keeps the colour. Revisions with an empty w:author were #605E5C in the same control. The library gives every revision without an author #605E5C and counts it as no author. Not measured, library policy: a fourteenth author starts the palette again, the author of a move takes a place in the order although the move is not painted in it, and authors found only outside the main text follow those of the main text: of text boxes, footnotes, endnotes, headers, then footers.',
 });
 
 export const WORD_TRACK_CHANGE_DECORATION = defineCompatibilityRule({
@@ -149,6 +149,7 @@ export const WORD_TRACK_CHANGE_AUTHOR_COLORS = Object.freeze([
   '#4E6AED',
   '#B146C2',
   '#394146',
+  '#0B6A0B',
 ] as const);
 
 /** `word-track-change-author-palette`: a revision without an author. */
