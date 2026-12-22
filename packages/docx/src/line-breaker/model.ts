@@ -851,6 +851,9 @@ export interface LayoutLine {
    *  counting without depending on a substituted face's Canvas box
    *  (§17.6.5). */
   gridCountSingle: number;
+  /** px — advance of the paragraph mark's line where the mark, not the
+   * content, sizes this line (WORD_TAB_ONLY_LINE_MARK_HEIGHT). */
+  markAdvance?: number;
   /** Additional horizontal offset (px) from paraX, caused by wrap-around floats. */
   xOffset: number;
   /** Effective available width (px) for this line after float exclusion. */
@@ -947,6 +950,9 @@ export interface WrapLayoutCtx {
   referenceWidthPt?: number;
   /** Reading order of the first line intersecting a centered `largest` object. */
   readingDirection?: 'ltr' | 'rtl';
+  /** Settles the metrics of a pass's lines before anything reads them: the
+   * advances, the exclusion probes and the published lines. */
+  resolveLines?: (lines: LayoutLine[]) => LayoutLine[];
   /** Paragraph-wide allocation (ruby, spacing, grid and inline objects).
    * Supplies both float probes and physical-line cursor advancement. */
   resolveLineAdvances?: (lines: readonly LayoutLine[]) => readonly number[];
@@ -1003,6 +1009,8 @@ export interface LineLayoutEnvironment {
   readonly closingPairRootSource?: true;
   /** Resolved once from root provenance, paragraph direction and axes. */
   readonly closingPairAdvanceAdmitted?: boolean;
+  /** The paragraph's lines share the allocation of its ruby. */
+  readonly paragraphHasRuby?: boolean;
   /** WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS for this
    * paragraph (wordCharacterSpacingKeepsPunctuationCells): characterSpacingControl
    * leaves full-width punctuation at its natural cell. Absent means false. */

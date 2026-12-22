@@ -427,6 +427,7 @@ export function measureParagraph(
   const segments = buildSegments(paragraph.runs, {
     ...environment,
     closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context, environment),
+    paragraphHasRuby: context.hasRuby,
     characterSpacingKeepsPunctuationCells:
       wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.alignment),
     punctuationCompressionOnDemand: wordJustifiedPunctuationOnDemandApplies(
@@ -549,33 +550,33 @@ export function measureParagraph(
     context.lineGrid.active || !compat.specifiedTextLineBoxMode15);
   /** WORD_TAB_ONLY_LINE_MARK_HEIGHT: the paragraph's last line, holding only
    * tabs in every fragment a float splits it into, is as high as an empty
-   * paragraph's mark line. */
-  const withTabLineMark = (lines: readonly LayoutLine[]) => {
+   * paragraph's mark line. Resolved on the lines of each breaker pass, so that
+   * float probes, allocation and placement read the same line. A ruby
+   * paragraph keeps its uniform allocation
+   * (word-ruby-paragraph-uniform-line-advance). */
+  const resolveTabLineMark = (lines: LayoutLine[]): LayoutLine[] => {
     const last = lines.at(-1);
+    if (!last || context.hasRuby || last.endsWithBreak === true
+      || last.consumedEnd?.segIndex !== segments.length) return lines;
     let start = lines.length - 1;
-    while (start > 0 && last!.physicalLineIndex !== undefined
-      && lines[start - 1]!.physicalLineIndex === last!.physicalLineIndex) start -= 1;
+    while (start > 0 && last.physicalLineIndex !== undefined
+      && lines[start - 1]!.physicalLineIndex === last.physicalLineIndex) start -= 1;
     const fragments = lines.slice(start);
-    if (!last || last.endsWithBreak === true || last.consumedEnd?.segIndex !== segments.length
-      || fragments.every((line) => line.segments.length === 0)
+    if (fragments.every((line) => line.segments.length === 0)
       || !fragments.every((line) => line.segments.every((segment) => 'isTab' in segment && segment.listLabel === undefined))
       || (environment.layoutServices?.text.libreOfficeLineBoxes === true && !keepsWordLineBoxes(paragraph.runs))) {
-      return { lines, markStart: lines.length, markAdvancePt: 0 };
+      return lines;
     }
     void WORD_TAB_ONLY_LINE_MARK_HEIGHT;
     const mark = markLineMetrics(true, start === 0 ? firstLinePictureMarkerHeightPt ?? 0 : 0);
-    return {
-      lines: [...lines.slice(0, start), ...fragments.map((line): LayoutLine => ({
-        ...line,
-        ascent: mark.ascentPx, descent: mark.descentPx, intendedSingle: mark.intendedSinglePx,
-        visibleAscent: mark.ascentPx, visibleDescent: mark.descentPx, visibleIntendedSingle: mark.intendedSinglePx,
-      }))],
-      markStart: start,
-      markAdvancePt: mark.advancePx,
-    };
+    return [...lines.slice(0, start), ...fragments.map((line): LayoutLine => ({
+      ...line,
+      ascent: mark.ascentPx, descent: mark.descentPx, intendedSingle: mark.intendedSinglePx,
+      visibleAscent: mark.ascentPx, visibleDescent: mark.descentPx, visibleIntendedSingle: mark.intendedSinglePx,
+      markAdvance: mark.advancePx,
+    }))];
   };
-  const allocateLines = (measured: readonly LayoutLine[]) => {
-    const { lines, markStart, markAdvancePt } = withTabLineMark(measured);
+  const allocateLines = (lines: readonly LayoutLine[]) => {
     // `word-ruby-paragraph-uniform-line-advance`
     let uniformRubyAdvancePt = context.hasRuby
       ? snapParagraphLineToGrid(
@@ -610,7 +611,7 @@ export function measureParagraph(
     for (const [lineIndex, fragment] of lines.entries()) {
       const firstPhysicalLine = holdsPictureMarker(fragment, lineIndex);
       // The mark's box of a line of tabs already holds the bullet.
-      const originalLine = firstPhysicalLine && lineIndex !== 0 && lineIndex < markStart
+      const originalLine = firstPhysicalLine && lineIndex !== 0 && fragment.markAdvance === undefined
         ? {
             ...fragment,
             ascent: Math.max(fragment.ascent, pictureMarkerHeightPt!),
@@ -690,7 +691,7 @@ export function measureParagraph(
         : undefined;
       // Automatic multiples add the text's own leading to the raised box; an
       // atLeast line takes the larger of its minimum and that box (below).
-      let advancePt = lineIndex >= markStart && line === fragment ? markAdvancePt
+      let advancePt = fragment.markAdvance !== undefined && line === fragment ? fragment.markAdvance
         : specified ? specified.advancePt
         : markerRaisesBox && context.lineSpacing?.rule !== 'atLeast'
         ? markerNaturalPt + textSinglePt * ((context.lineSpacing?.value ?? 1) - 1)
@@ -740,6 +741,7 @@ export function measureParagraph(
     ? {
         startPageY: cursorPt,
         preservePre15AnchorLine: compat.preservePre15AnchorLine,
+        resolveLines: resolveTabLineMark,
         resolveLineAdvances: (lines) => allocateLines(lines).allocations.map(line => line.advancePt),
         paraX: paragraphXPt,
         // Raw COLUMN band (placement) for the topAndBottom gate; paraX above is
@@ -869,6 +871,7 @@ export function measureParagraph(
     return measureParagraph(paragraph, establishedParagraphContext(context), placement, measurer, environment,
       continuation);
   }
+  if (!wrapContext) lines = resolveTabLineMark(lines);
   if (lines.length === 0) return measureMarkOnly(!segments.some(segment => 'imagePath' in segment && segment.anchor));
   // WORD_VERTICAL_LINE_CENTRED_BOX: the empty line a terminal manual break
   // opens (§17.3.3.1) holds only the paragraph mark, so a vertical line is

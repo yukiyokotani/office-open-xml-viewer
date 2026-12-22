@@ -195,3 +195,102 @@ describe('a line split by a float', () => {
     expect(line.baselinePt).toBeCloseTo(20 + 22.8, 6);
   });
 });
+
+// WORD_TAB_ONLY_LINE_MARK_HEIGHT: what else decides a line's advance keeps doing so.
+describe('the mark\'s line and the other line allocations', () => {
+  const GRID = { ...SECTION, docGridType: 'lines', docGridLinePitch: 18 } as SectionProps;
+  const lineBreak = { type: 'break', breakType: 'line' } as Run;
+  const layout = (body: BodyElement[], section: SectionProps = SECTION) => layoutBodyModel(body, section,
+    roundingContext(), {}, { compatibilityMode: 15 }, { 'own face': FACE });
+  const first = (body: BodyElement[], section?: SectionProps) =>
+    layout(body, section).pages[0]!.layers.body[0] as ParagraphLayout;
+  const mark = (fontSize: number) => ({
+    defaultFontSize: fontSize, paragraphMarkFontFacts: { fontFamily: 'Own Face', fontSize },
+  });
+
+  it('keeps a tall mark\'s line clear of a picture on a document grid', () => {
+    const picture = {
+      type: 'image', imagePath: 'word/media/image1.png', mimeType: 'image/png', widthPt: 60, heightPt: 80,
+      anchor: true, anchorXPt: 85, anchorYPt: 35, anchorXFromMargin: true, anchorYFromPara: true,
+      anchorXRelativeFrom: 'margin', anchorYRelativeFrom: 'paragraph', wrapMode: 'square', wrapSide: 'bothSides',
+      distLeft: 0, distRight: 0, distTop: 0, distBottom: 0,
+    } as Run;
+    const [line] = first([para([picture, run('\t\t', { fontSize: 11 })], {
+      ...mark(36), tabStops: [60, 220].map((pos) => ({ pos, alignment: 'left', leader: 'dot' })),
+    })], GRID).lines;
+    expect(line!.advancePt).toBeCloseTo(54, 6);
+    // The picture covers 105-165 pt across; its top is inside the line.
+    const leaders = line!.placements.flatMap((placement) =>
+      placement.kind === 'tab' ? placement.leaderGlyphs ?? [] : []);
+    expect(leaders.length).toBeGreaterThan(0);
+    expect(leaders.filter(({ origin }) => origin.xPt >= 105 && origin.xPt < 165)).toHaveLength(0);
+  });
+
+  it('keeps the one advance of a ruby paragraph', () => {
+    const ruby = run('\u6f22', { fontSize: 32, ruby: { text: '\u304b\u3093', fontSizePt: 12, hpsRaisePt: 24 } } as object);
+    const { pages } = layout([para([ruby, lineBreak, run('\t')]), para([run('next')])],
+      { ...GRID, pageHeight: 160 } as SectionProps);
+    expect((pages[0]!.layers.body[0] as ParagraphLayout).lines.map((line) => line.advancePt)).toEqual([54, 54]);
+    expect(pages).toHaveLength(2);
+  });
+
+  it('leaves a ruby paragraph\'s allocation alone where a line of tabs would exceed it', () => {
+    const ruby = run('\u6f22', { ruby: { text: '\u304b', fontSizePt: 6, hpsRaisePt: 10 } } as object);
+    const tabs = (extra: object) => first([para([ruby, lineBreak, run('\t', { fontSize: 40 }), ...(extra as Run[])],
+      mark(60))]).lines.map((line) => line.advancePt);
+    const [text, last] = tabs([]);
+    expect(last).toBeCloseTo(text!, 6);
+    expect(last).toBeLessThan(60);
+  });
+
+  // One 24 pt tab against an empty paragraph with the same 12 pt mark: the
+  // following paragraph starts at the same place.
+  const nextBaseline = (runs: Run[], extra: object, section: SectionProps, before: BodyElement[] = []) =>
+    (layout([...before, para(runs, extra), para([run('ab')]), para([run('ab')])], section)
+      .pages[0]!.layers.body.at(-1) as ParagraphLayout).lines[0]!.baselinePt;
+  const SPACINGS = [null, { rule: 'auto', value: 1.5, explicit: true },
+    { rule: 'atLeast', value: 18, explicit: true }, { rule: 'exact', value: 20, explicit: true }];
+  const VERTICAL = { textDirection: 'tbRl' };
+  const FRAME = { lines: 2, wrap: 'around', hAnchor: 'margin', vAnchor: 'text', x: 0, y: 0, w: 60, h: 0,
+    hRule: 'auto', hSpace: 0, vSpace: 0, xAlign: null, yAlign: null };
+
+  it.each([
+    ['vertical text', VERTICAL, false],
+    ['vertical text on a line grid', { ...VERTICAL, docGridType: 'lines', docGridLinePitch: 18 }, false],
+    ['text beside a drop cap', {}, true],
+    ['text beside a drop cap on a line grid', { docGridType: 'lines', docGridLinePitch: 18 }, true],
+  ])('is as high as an empty paragraph in %s', (_name, extra, dropCap) => {
+    const section = { ...SECTION, ...extra } as SectionProps;
+    const cap = dropCap ? [para([run('D', { fontSize: 24 })], { framePr: { ...FRAME, dropCap: 'drop' } })] : [];
+    for (const lineSpacing of SPACINGS) {
+      expect(nextBaseline([run('\t', { fontSize: 24 })], { lineSpacing }, section, cap))
+        .toBeCloseTo(nextBaseline([], { lineSpacing }, section, cap), 6);
+    }
+  });
+
+  it.each(['none', 'drop'])('is as high as an empty paragraph in a frame (dropCap %s)', (dropCap) => {
+    for (const section of [SECTION, GRID]) {
+      for (const lineSpacing of SPACINGS) {
+        const height = (runs: Run[]) => first([
+          para(runs, { framePr: { ...FRAME, dropCap }, lineSpacing }), para([run('ab')])], section).flowBounds.heightPt;
+        expect(height([run('\t', { fontSize: 24 })])).toBeCloseTo(height([]), 6);
+      }
+    }
+  });
+
+  it('still holds a list picture in whole grid cells', () => {
+    const numbering = { numId: 1, level: 0, format: 'bullet', text: '', indentLeft: 0, tab: 0, suff: 'nothing',
+      picBulletImagePath: 'word/media/bullet.png', picBulletMimeType: 'image/png',
+      picBulletWidthPt: 30, picBulletHeightPt: 30 };
+    expect(first([para([run('\t')], { numbering })], GRID).lines[0]!.advancePt).toBeCloseTo(36, 6);
+    expect(first([para([run('\t')], { numbering, lineSpacing: SPACINGS[3] })], GRID).lines[0]!.advancePt)
+      .toBeCloseTo(20, 6);
+  });
+
+  it('still holds a list number taller than the mark', () => {
+    // The number is as large as the first run: 0.95 x 24 pt over the mark's 3 pt.
+    const numbering = { numId: 1, level: 0, format: 'decimal', text: '1.', indentLeft: 0, tab: 0, suff: 'nothing',
+      fontFamily: 'Own Face' };
+    expect(first([para([run('\t', { fontSize: 24 })], { numbering })]).lines[0]!.advancePt).toBeCloseTo(25.8, 6);
+  });
+});

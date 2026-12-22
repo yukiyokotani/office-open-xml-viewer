@@ -2839,7 +2839,8 @@ function appendRunsToSegments(
             // box, not the synthetic em box.
             ...(environment.layoutServices?.text.libreOfficeLineBoxes === true && environment.lineGridActive !== true
               && environment.verticalCJK !== true && environment.wordLineBoxes !== true
-              ? tabFaceLineBox(t, environment, selectedMetric) : { runCharacter }),
+              ? tabFaceLineBox(t, environment, selectedMetric)
+              : environment.paragraphHasRuby === true ? {} : { runCharacter }),
             bold: t.bold,
             italic: t.italic,
             sourceRunIndex: runIndex,
