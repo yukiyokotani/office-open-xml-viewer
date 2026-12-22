@@ -1990,7 +1990,9 @@ function fitNumberToCell(
   const measure = symbolMeasure ?? ((text: string) => ctx.measureText(text).width);
   const metric = numberCellFontMetric(ctx, rc.numberMetrics, fitFont, rc.cs, cjkFallback, rc.mdw, symbolMeasure);
   const availableW = cellW - iconW - indentW - metric.padding;
-  const hashCount = () => hashFillCount(measure('#'), metric, availableW);
+  // The fill does not keep the indent: Excel paints the same marks at the
+  // same place under every indent (control workbook of issue #2592).
+  const hashCount = () => hashFillCount(measure('#'), metric, availableW + indentW);
   let fit: NumberCellFit;
   if (formatted.fill) {
     fit = { formatted, hashCount: hashCount() };
@@ -2073,9 +2075,12 @@ function numberPaintRoom(alignH: string, cellW: number, reservedW: number, paddi
  * Formatting APIs expose only '#'; painting repeats it in the cell and keeps
  * the marker horizontal even for wrapped or rotated cells.
  *
- * With `counted`, the marks the width test counted are laid out in its
- * span after `reservedW` (indent, icon) and narrowed into it where Canvas
- * paints them wider; a count of none leaves the cell empty.
+ * With `counted`, the marks the width test counted are centred in its span,
+ * whatever the alignment, indent or icon of the cell: Windows Excel centres
+ * them under left, right, center and General alignment, under indents of 1 to
+ * 3 and beside an icon (control workbooks of issue #2592; public specimens
+ * xlsx-024 and xlsx-026). They are narrowed into the span less `iconW` where
+ * Canvas paints them wider; a count of none leaves the cell empty.
  *
  * Without it (a cell the width test does not cover: shrink-to-fit, rotated,
  * fill, justify or distributed), as many marks as the cell's own `cellW`
@@ -2092,7 +2097,7 @@ function drawHashFill(
   ctx: CanvasRenderingContext2D,
   cx: number, cy: number, cellW: number, cellH: number,
   alignV: string, font: CellFont, cs: number, canvasW: number, cjkFallback?: CjkLang,
-  counted?: { count: number; x: number; width: number; reservedW: number },
+  counted?: { count: number; x: number; width: number; iconW: number },
 ): void {
   if (counted?.count === 0) return;
   const padding = 3;
@@ -2106,14 +2111,14 @@ function drawHashFill(
   let origin: number;
   let step = hashWidth;
   if (counted) {
-    const { reservedW } = counted;
     count = counted.count;
-    if (!(counted.width > reservedW)) return;
-    // From the inset the span has room for to one pixel from its right edge.
-    const inset = Math.min(padding, (counted.width - reservedW) / 4);
-    origin = counted.x + reservedW + inset;
-    const room = counted.width - reservedW - inset - Math.min(1, inset);
+    const span = counted.width - counted.iconW;
+    if (!(span > 0)) return;
+    // The inset the span has room for, and one pixel from its right edge.
+    const inset = Math.min(padding, span / 4);
+    const room = span - inset - Math.min(1, inset);
     step = Math.min(hashWidth, room / count);
+    origin = counted.x + (counted.width - count * step) / 2;
     condenseToCell(ctx, count * hashWidth, room, origin);
   } else {
     count = Math.max(1, Math.floor((cellW - 2 * padding) / hashWidth));
@@ -2742,7 +2747,7 @@ function renderQuadrant(
 
     if (formatted.fill) {
       drawHashFill(ctx, aCx, aCy, cW, cH, alignV, fontForDraw, cs, rc.canvasW, cjkFallback, fit.hashCount === undefined
-        ? undefined : { count: fit.hashCount, x: aCx, width: cW, reservedW: leftPad - paddingX });
+        ? undefined : { count: fit.hashCount, x: aCx, width: cW, iconW });
       ctx.restore();
       continue;
     }
@@ -3353,7 +3358,7 @@ function renderQuadrant(
 
       if (formatted.fill) {
         drawHashFill(ctx, cx, cy, cellW, cellH, alignV, fontForDraw, cs, rc.canvasW, cjkFallback, fit.hashCount === undefined
-          ? undefined : { count: fit.hashCount, x: drawX, width: drawW, reservedW: leftPad - paddingX });
+          ? undefined : { count: fit.hashCount, x: drawX, width: drawW, iconW: iconPad });
         ctx.restore();
         // A number too wide for its cell is still the cell's text.
         if (!unfitted.fill) reportTextRun();

@@ -120,3 +120,14 @@ describe('the indent of a cell (§18.8.1: three spaces of the normal font a leve
     }
   });
 });
+
+describe('the "#" fill of a number', () => {
+  it('is centred in the cell under every alignment and indent', () => {
+    for (const xf of [{}, { alignH: 'left' }, { alignH: 'right' }, { alignH: 'center' },
+      { alignH: 'left', indent: 3 }, { alignH: 'right', indent: 2 }]) {
+      const fill = paint(number(1234567), xf, { formatCode: '0', px: 38 });
+      expect(fill.text).toBe('####');
+      expect((fill.left + fill.right) / 2).toBeCloseTo(19, 6);
+    }
+  });
+});
