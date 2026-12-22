@@ -7,7 +7,9 @@
 use std::borrow::Borrow;
 
 use super::{
-    table::{Cell, PreferredIndent, Properties, Row},
+    table::{
+        continues_horizontal_merge, starts_horizontal_merge, Cell, PreferredIndent, Properties, Row,
+    },
     unsupported,
 };
 
@@ -451,15 +453,20 @@ pub(super) fn plan<P: Default, A: FnMut(usize) -> Result<(), String>>(
             .zip(contents)
             .enumerate()
             .peekable();
-        while let Some((i, (source, content))) = entries.next() {
+        while let Some((i, (mut source, content))) = entries.next() {
             let mut end = i + 1;
             let mut width = source.width;
-            if source.flags & 3 >= 2 {
+            if starts_horizontal_merge(source.flags) {
                 while entries
                     .peek()
-                    .is_some_and(|(_, (cell, _))| cell.flags & 3 == 1)
+                    .is_some_and(|(_, (cell, _))| continues_horizontal_merge(cell.flags))
                 {
-                    let (_, (continued, _discarded_content)) = entries.next().expect("peeked cell");
+                    let (_, (mut continued, _discarded_content)) =
+                        entries.next().expect("peeked cell");
+                    // The merged cell ends at the right edge of its last cell:
+                    // fdo68967 and tdf106799 store the outer right border
+                    // there and zero in the first cell.
+                    source.borders[3] = continued.borders[3].take();
                     width = width
                         .checked_add(continued.width)
                         .ok_or("OUTPUT_TOO_LARGE")?;
@@ -618,6 +625,7 @@ fn reserve_exact<T, A: FnMut(usize) -> Result<(), String>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::doc::table::{HORZ_MERGE_CONTINUED, HORZ_MERGE_FIRST};
 
     impl Payload for Vec<usize> {
         fn append<A: FnMut(usize) -> Result<(), String>>(
@@ -683,9 +691,9 @@ mod tests {
                 .unwrap();
         }
         let mut first = cell(10);
-        first.flags = 2;
+        first.flags = HORZ_MERGE_FIRST;
         let mut continuation = cell(10);
-        continuation.flags = 1;
+        continuation.flags = HORZ_MERGE_CONTINUED;
         assembler
             .push_raw(
                 properties(1, true, vec![first, continuation]),
@@ -1351,6 +1359,87 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn horizontal_merges_keep_the_text_of_each_first_cell() {
+        // (stored flags, then sprmTMerge range) -> (source cells, vertical merge).
+        for (flags, merge, expected) in [
+            (vec![1, 2, 1, 2], None, vec![(0, 2, 0), (2, 4, 0)]),
+            (
+                vec![0, 0, 1, 2],
+                None,
+                vec![(0, 1, 0), (1, 2, 0), (2, 4, 0)],
+            ),
+            // Value 3 is a first cell too.
+            (vec![3, 2, 2, 0], None, vec![(0, 3, 0), (3, 4, 0)]),
+            // The definition merges the first pair, sprmTMerge the second.
+            (vec![1, 2, 0, 0], Some([2, 4]), vec![(0, 2, 0), (2, 4, 0)]),
+            // The first cell of the row is merged vertically as well.
+            (
+                vec![1 | 3 << 5, 2, 1 << 5, 0],
+                None,
+                vec![(0, 2, 3), (2, 3, 1), (3, 4, 0)],
+            ),
+        ] {
+            let mut row = Row::default();
+            row.cells = flags
+                .iter()
+                .map(|flags| Cell {
+                    flags: *flags,
+                    ..cell(10)
+                })
+                .collect();
+            if let Some(range) = merge {
+                row.apply(0x5624, &range).unwrap();
+            }
+            let table = plan(
+                RawTable {
+                    depth: 1,
+                    rows: vec![raw(row, vec![0, 1, 2, 3])],
+                },
+                &mut |_| Ok(()),
+            )
+            .unwrap();
+            let cells = &table.rows[0].cells;
+            assert_eq!(
+                cells
+                    .iter()
+                    .map(|cell| (cell.source_index, cell.source_end, cell.vertical))
+                    .collect::<Vec<_>>(),
+                expected,
+                "{flags:?}"
+            );
+            assert!(cells.iter().all(|cell| cell.content == cell.source_index));
+        }
+    }
+
+    #[test]
+    fn a_horizontal_merge_takes_the_right_border_of_its_last_cell() {
+        // Row of fdo68967: the first cell stores top, left and bottom, the
+        // last one top, bottom and the outer right border.
+        let mut definition = vec![46, 0, 2, 0, 0, 0xe8, 3, 0xd0, 7];
+        let line = [6, 1, 0, 0];
+        for (flags, edges) in [
+            (1u8, [line, line, line, [0; 4]]),
+            (2, [line, [0; 4], line, line]),
+        ] {
+            definition.extend([flags, 0, 0, 0]);
+            definition.extend(edges.concat());
+        }
+        let mut row = Row::default();
+        row.apply(0xd608, &definition).unwrap();
+        let table = plan(
+            RawTable {
+                depth: 1,
+                rows: vec![raw(row, vec![(), ()])],
+            },
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+        let cells = &table.rows[0].cells;
+        assert_eq!(cells.len(), 1);
+        assert!(cells[0].source.borders[..4].iter().all(Option::is_some));
     }
 
     #[test]
