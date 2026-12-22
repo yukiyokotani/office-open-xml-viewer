@@ -1115,6 +1115,8 @@ fn drawing_group_hidden_and_property_checks() {
     assert!(group_hidden(&defaults, &group(&[(0x03bf, 0x0002_0002)])).unwrap());
     // Rotation belongs to the group frame and is composed with the members.
     assert!(!group_hidden(&defaults, &group(&[(0x0004, 1)])).unwrap());
+    // lidRegroup is an editor's identifier.
+    assert!(!group_hidden(&defaults, &group(&[(0x0388, 1)])).unwrap());
     assert!(group_hidden(&defaults, &group(&[(0x0200, 1)])).is_err());
 }
 
