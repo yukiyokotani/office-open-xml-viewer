@@ -688,6 +688,7 @@ export function renderStockChart(
         toYFor(stockSeries),
         index => stockSeries.values[index] ?? 0,
         color,
+        ptToPx,
       );
     }
   }

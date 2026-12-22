@@ -757,7 +757,7 @@ export function renderAreaChart(
       // Error bars first (markers overlay their tips).
       for (const eb of s.errBars ?? []) {
         drawCategoryErrorBars(
-          ctx, s, chartStyleRoleErrorBar(chart, eb), n, toX, yOf, plottedOf, color,
+          ctx, s, chartStyleRoleErrorBar(chart, eb), n, toX, yOf, plottedOf, color, ptToPx,
         );
       }
       // Markers only when the series opts in (`<c:marker>` symbol/size/… — area
@@ -867,7 +867,7 @@ export function renderAreaChart(
     const plottedOf = (ci: number): number => s.values[ci] ?? 0;
     for (const eb of s.errBars ?? []) {
       drawCategoryErrorBars(
-        ctx, s, chartStyleRoleErrorBar(chart, eb), n, toX, yOf, plottedOf, stroke,
+        ctx, s, chartStyleRoleErrorBar(chart, eb), n, toX, yOf, plottedOf, stroke, ptToPx,
       );
     }
     const seriesMarkersVisible = (s.showMarker === true || seriesHasMarkerDetail(s))

@@ -13593,6 +13593,33 @@ describe('CH9 — line/area draw per-series error bars (§21.2.2.20)', () => {
   });
 });
 
+describe('CH9 — error-bar stroke width follows the chart scale (§20.1.2.2.24)', () => {
+  it.each(['line', 'area', 'stock', 'scatter', 'clusteredColumn'])(
+    '%s: authored and default widths are points, not canvas pixels',
+    chartType => {
+      const width = (lineWidthEmu: number | undefined, ptToPx: number): number => {
+        const rec = segRecordingCtx();
+        renderChart(rec.ctx, baseModel({
+          chartType, categories: ['1', '2'], valAxisMajorGridlines: false,
+          series: [series({
+            values: [10, 20],
+            errBars: [{
+              dir: 'y', barType: 'plus', plus: [2, 2], minus: [null, null],
+              noEndCap: true, color: 'AABBCC', lineWidthEmu,
+            }],
+          })],
+        }), RECT, ptToPx);
+        const bars = rec.segs.filter(segment => segment.ss === '#AABBCC');
+        expect(bars).toHaveLength(2);
+        return bars[0].lw;
+      };
+      expect(width(28_575, 1)).toBeCloseTo(2.25, 9);
+      expect(width(28_575, 2)).toBeCloseTo(4.5, 9);
+      expect(width(undefined, 2)).toBeCloseTo(1.5, 9);
+    },
+  );
+});
+
 describe('CH9 — scatter error-bar cap geometry (§21.2.2.20)', () => {
   it('keeps an x-error-bar end cap within an overlaid endpoint marker diameter', () => {
     const rec = markerRecordingCtx();
