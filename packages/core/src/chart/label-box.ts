@@ -135,8 +135,11 @@ export function paintChartLabelBox(
           ? resolveFill(box.fillPaint, target, rect.x, rect.y, rect.w, rect.h, shapeRotationDeg)
           : box.fill ? `#${box.fill}` : null;
       if (fill) {
+        // Title callers set the text paint before the box; keep it.
+        const textPaint = target.fillStyle;
         target.fillStyle = fill;
         target.fillRect(rect.x, rect.y, rect.w, rect.h);
+        target.fillStyle = textPaint;
       }
     }
     if (box.borderHidden === true) return;
