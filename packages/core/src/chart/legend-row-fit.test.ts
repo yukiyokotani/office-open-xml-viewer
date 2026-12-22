@@ -812,6 +812,18 @@ describe('distance from a legend to the chart edge', () => {
     }
   });
 
+  it.each([
+    ['a line without paint and a marker', { seriesType: 'line', lineHidden: true, showMarker: true, markerSymbol: 'circle' }],
+    ['a line without paint or marker', { seriesType: 'line', lineHidden: true, showMarker: false }],
+    ['stock without a line', { seriesType: 'stock', lineHidden: true }],
+  ] as Array<[string, Partial<ChartSeries>]>)('keeps the small key beside %s', (_what, over) => {
+    const model = barModel({ legendPos: 'r', legendFontSizeHpt: 1000 }, ['North', 'Trend']);
+    Object.assign(model.series[1], over);
+    const { drawn, right } = plotOf(model, RECT);
+    expect(drawn.get('North')!.x).toBe(drawn.get('Trend')!.x);
+    expect(right).toBeCloseTo(RECT.w - contentW('North') - 25.6 * PT, 6);
+  });
+
   it('keeps the longest word whole when its width changes with textAlign', () => {
     const names = ['North', 'Mediterranean'];
     const drawn = recordText(barModel({ legendPos: 'r' }, names), RECT, 0.0002);
@@ -822,7 +834,7 @@ describe('distance from a legend to the chart edge', () => {
     const { right } = plotOf(barModel({ chartType: 'stock', legendPos: 'r' }, ['High', 'Low', 'Close']), RECT);
     const { right: bare } = plotOf(barModel({ chartType: 'stock', showLegend: false }, ['High', 'Low', 'Close']), RECT);
     const leg = chartLegendReserve(barModel({ legendPos: 'r' }, []), RECT.w, RECT.h, {
-      itemWidths: [10 * PT * 1.6 + 4 + 5 * 6], rowHeight: 0, itemGap: 0,
+      itemWidths: [16 * PT + 4 + 5 * 6], rowHeight: 0, itemGap: 0,
       horizontalPadding: 0, verticalPadding: 0, officeSidePtToPx: PT,
     })!;
     expect(bare).toBeCloseTo(RECT.w * 0.95, 6);

@@ -105,8 +105,11 @@ export const LEGEND_EDGE_MARGIN_PT = 9.6;
  *  - The keys of a left legend start `leftEdge` from the chart edge.
  *  - Entries are at most a third of the chart less `maxWidthInset` wide (bounds
  *    from the line breaks: 2.9 to 3.6 pt). There is no minimum width.
- *  - Keys of different kinds (columns and a line) all take the width of the
- *    widest, so that the names start at one x (one Excel PDF).
+ *  - All keys are equally wide, so that the names start at one x: as wide as a
+ *    line key when a series draws its line, else as a filled key, also those of
+ *    series with only a marker or with neither (Excel, and PowerPoint controls
+ *    of columns with lines, scatter markers and stock series, which show the
+ *    same in bottom legends).
  *
  *  Entries wider than that wrap, without a limit of lines or an ellipsis, and
  *  the legend is then as wide as its longest line. All entries are as high as

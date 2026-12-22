@@ -377,10 +377,8 @@ export function drawLegendSwatch(
   // connecting stroke first, then the marker centered on it. Markers-only
   // scatter skips the stroke.
   if (marker && !marker.withLine) {
-    // Excel's legend marker is about 7pt beside a 12pt label; keeping it near
-    // 0.58× the row height also leaves the surrounding key visually balanced.
     drawMarker(
-      ctx, x + w / 2, y + h / 2, marker.symbol, h * 0.58 / ptToPx,
+      ctx, x + w / 2, y + h / 2, marker.symbol, h * LEGEND_MARKER_EM / ptToPx,
       marker.fill, marker.line, ptToPx,
       marker.lineWidthEmu != null ? axisLineWidthPx(marker.lineWidthEmu, ptToPx) : undefined,
       marker.fillPaint, shapeRotationDeg,
@@ -402,7 +400,7 @@ export function drawLegendSwatch(
   );
   if (marker) {
     drawMarker(
-      ctx, x + w / 2, y + h / 2, marker.symbol, h * 0.58 / ptToPx,
+      ctx, x + w / 2, y + h / 2, marker.symbol, h * LEGEND_MARKER_EM / ptToPx,
       marker.fill, marker.line, ptToPx,
       marker.lineWidthEmu != null ? axisLineWidthPx(marker.lineWidthEmu, ptToPx) : undefined,
       marker.fillPaint, shapeRotationDeg,
@@ -875,6 +873,10 @@ const DEFAULT_LEGEND_STYLE: LegendTextStyle = {
 
 export const LEGEND_SWATCH_TEXT_GAP = 4;
 
+/** Legend marker size per text size: Excel's is about 7 pt beside a 12 pt
+ *  label. */
+const LEGEND_MARKER_EM = 0.58;
+
 const LEGEND_ITEM_GAP = 12;
 
 export const LEGEND_ROW_EXTRA_PX = 4;
@@ -1005,8 +1007,24 @@ function sideLegendLabelLines(
 }
 
 
+/** Key width all entries of a side legend share, see OFFICE_SIDE_LEGEND_PT. */
+function sharedLegendKeyWidth(
+  entries: readonly LegendEntry[],
+  swatches: readonly number[],
+  fontSizes: readonly number[],
+  ptToPx: number,
+): number {
+  return Math.max(0, ...entries.map((entry, index) => {
+    if (entry.swatchStyle === 'line' && entry.outlinePaint !== null
+      && entry.marker?.withLine !== false) return swatches[index];
+    return Math.max(FILLED_LEGEND_KEY_PT * ptToPx, entry.marker ? fontSizes[index] * LEGEND_MARKER_EM : 0);
+  }));
+}
+
+
 /** Wrapped entries of a side legend that follows OFFICE_SIDE_LEGEND_PT. */
 interface SideLegendRows {
+  keyW: number;
   lines: string[][];
   lineHeights: number[];
   /** Height of every row; the first line starts `extra / 2` below its top. */
@@ -1078,8 +1096,8 @@ export function measuredLegendReserve(
   let sideRows: SideLegendRows | undefined;
   let sideWidths: number[] | undefined;
   if (!horizontal && !chartModelIsChartEx(chart)) {
-    // One key slot for all entries.
-    const textX = Math.max(0, ...swatches) + LEGEND_SWATCH_TEXT_GAP;
+    const keyW = sharedLegendKeyWidth(entries, swatches, fontSizes, ptToPx);
+    const textX = keyW + LEGEND_SWATCH_TEXT_GAP;
     const maxTextPx = sideLegendMaxContentW(w, ptToPx) - textX;
     const lines: string[][] = [];
     const lineHeights: number[] = [];
@@ -1096,7 +1114,7 @@ export function measuredLegendReserve(
     });
     const extra = OFFICE_SIDE_LEGEND_PT.rowExtra * ptToPx;
     sideRows = {
-      lines, lineHeights, extra,
+      keyW, lines, lineHeights, extra,
       rowH: extra + Math.max(0, ...lines.map((rows, index) => rows.length * lineHeights[index])),
     };
   }
@@ -1299,7 +1317,7 @@ export function drawLegend(
     ? ly + (lh - visibleHeight) / 2
     : ly;
   for (let i = 0; i < visibleCount; i++) {
-    const sw = sideRows ? widestKey : swatches[i];
+    const sw = sideRows?.keyW ?? swatches[i];
     const entryH = entryHeights[i];
     if (lw < sw) {
       ry += entryH;
