@@ -144,6 +144,8 @@ fn no_decode(_: &[u8]) -> Option<super::super::styles::ChartFont> {
 
 fn palette() -> Palette<'static> {
     Palette {
+        format_record: &|ifmt| (ifmt == 164).then(|| "0.0\"x\"".into()),
+        source_format: &|_| None,
         global_font: &no_font,
         decode_font: &no_decode,
         global_font_count: 0,
@@ -920,6 +922,32 @@ pub(in crate::xls) fn worksheet_chart_stream() -> Vec<u8> {
     stream(&records)
 }
 
+/// The substream of a worksheet whose chart reads its dates from A2:A3 (XF 1)
+/// and its values from B2:B3 (XF 2) through EXTERNSHEET entry 0. As Excel
+/// writes a chart with default axes, its axes carry no IFmtRecord.
+pub(in crate::xls) fn worksheet_date_chart_stream(dates: [f64; 2]) -> Vec<u8> {
+    let mut records = vec![
+        record(0x0809, u16s(&[0x0600, 0x0010, 0, 0])),
+        record(0x0225, u16s(&[0, 300])),
+        record(0x0055, u16s(&[8])),
+    ];
+    for (row, date) in [1u16, 2].into_iter().zip(dates) {
+        for (column, value) in [(0u16, date), (1, 0.25)] {
+            let mut data = u16s(&[row, column, column + 1]);
+            data.extend(value.to_le_bytes());
+            records.push(record(0x0203, data));
+        }
+    }
+    let mut objects = chart_objects(1, &u16s(&[0, 1, 0, 1, 0, 3, 0, 3, 0]));
+    // Without its data cache the chart reads the referenced cells.
+    objects.retain(|(kind, _)| !matches!(kind, 0x1065 | 0x0203 | 0x0204));
+    insert_axes(&mut objects, [None, None]);
+    records.extend(objects);
+    records.push(record(0x023e, [u16s(&[0x00b6]), vec![0; 16]].concat()));
+    records.push(record(0x000a, vec![]));
+    stream(&records)
+}
+
 /// The chart sheet of `chart_sheet_records(objects)`: its chart area and
 /// own chart, then each embedded chart's rectangle and chart, as JSON (a
 /// chart model is large, so none is kept on the caller's stack).
@@ -995,4 +1023,213 @@ fn chart_objects_of_a_chart_sheet_are_drawn_over_its_chart() {
     assert!(projected_chart_sheet(&owned)
         .expect_err("rejected")
         .contains("nested BIFF substream inside a chart"));
+}
+
+/// Give the chart one axis of each kind, whose IFmtRecord is
+/// `axis_formats[kind]` when given.
+fn insert_axes(owned: &mut Vec<(u16, Vec<u8>)>, axis_formats: [Option<u16>; 2]) {
+    let at = owned.iter().position(|r| r.0 == 0x1014).unwrap();
+    let axes = axis_formats.iter().enumerate().flat_map(|(kind, ifmt)| {
+        let mut axis = vec![
+            record(0x101d, [u16s(&[kind as u16]), vec![0; 16]].concat()),
+            record(0x1033, vec![]),
+        ];
+        axis.extend(ifmt.map(|ifmt| record(0x104e, u16s(&[ifmt]))));
+        axis.push(record(0x1034, vec![]));
+        axis
+    });
+    owned.splice(at..at, axes.collect::<Vec<_>>());
+}
+
+/// `bar_chart` with numeric category values and the axes of `insert_axes`.
+fn formatted_chart(axis_formats: [Option<u16>; 2]) -> Vec<(u16, Vec<u8>)> {
+    let mut owned = bar_chart(true, None);
+    for (point, label) in owned
+        .iter_mut()
+        .filter(|(kind, _)| *kind == 0x0204)
+        .enumerate()
+    {
+        let mut data = u16s(&[point as u16, 0, 0]);
+        data.extend((45_000.0 + point as f64).to_le_bytes());
+        *label = record(0x0203, data);
+    }
+    insert_axes(&mut owned, axis_formats);
+    owned
+}
+
+/// Set fUnlinkedIfmt and ifmt of the series' BRAI for `part`.
+fn set_part_format(owned: &mut [(u16, Vec<u8>)], part: u8, unlinked: bool, ifmt: u16) {
+    let brai = owned
+        .iter_mut()
+        .find(|(kind, data)| *kind == 0x1051 && data[0] == part)
+        .unwrap();
+    brai.1[2] = unlinked.into();
+    brai.1[4..6].copy_from_slice(&ifmt.to_le_bytes());
+}
+
+fn project_formats(
+    owned: &[(u16, Vec<u8>)],
+    source: &dyn Fn(&[u8]) -> Option<u16>,
+) -> ooxml_common::chart::ChartModel {
+    let mut resources = palette();
+    resources.source_format = source;
+    project(&read(&as_records(owned)).unwrap(), &resources, &|_| None).unwrap()
+}
+
+#[test]
+fn linked_axes_and_series_take_the_format_of_the_source_cells() {
+    // The rgce column tells the values (1) from the categories (0).
+    let source = |rgce: &[u8]| Some(if rgce[7] == 1 { 10 } else { 14 });
+    let mut owned = formatted_chart([None, None]);
+    // A linked part's stored ifmt is stale: Excel leaves undefined ids there.
+    set_part_format(&mut owned, 2, false, 0x0169);
+    let model = project_formats(&owned, &source);
+    assert_eq!(model.categories, ["45000", "45001"]);
+    assert_eq!(model.cat_axis_format_code.as_deref(), Some("m/d/yy"));
+    assert_eq!(model.val_axis_format_code.as_deref(), Some("0.00%"));
+    assert_eq!(model.cat_axis_number_format, None);
+    let series = &model.series[0];
+    assert_eq!(series.cat_format_code.as_deref(), Some("m/d/yy"));
+    assert_eq!(series.cat_format_builtin_id, Some(14));
+    assert_eq!(series.val_format_code.as_deref(), Some("0.00%"));
+    // Without the source cells the stored ids are used, if anything defines them.
+    let model = project_formats(&owned, &|_| None);
+    assert_eq!(model.cat_axis_format_code, None);
+    set_part_format(&mut owned, 2, false, 164);
+    let model = project_formats(&owned, &|_| None);
+    assert_eq!(model.cat_axis_format_code.as_deref(), Some("0.0\"x\""));
+}
+
+#[test]
+fn unlinked_formats_win_over_the_source_cells() {
+    let source = |_: &[u8]| Some(10);
+    let mut owned = formatted_chart([Some(17), Some(0)]);
+    set_part_format(&mut owned, 1, true, 164);
+    let model = project_formats(&owned, &source);
+    // The IFmtRecord of an axis, General included, is the axis' own format.
+    assert_eq!(model.cat_axis_format_code.as_deref(), Some("mmm-yy"));
+    assert_eq!(model.val_axis_format_code, None);
+    let authored = model.val_axis_number_format.unwrap();
+    assert_eq!(authored.authored_code, "General");
+    assert_eq!(authored.source_linked, Some(false));
+    let series = &model.series[0];
+    assert_eq!(series.val_format_code.as_deref(), Some("0.0\"x\""));
+    assert_eq!(series.cat_format_code.as_deref(), Some("0.00%"));
+}
+
+#[test]
+fn number_formats_leave_text_categories_and_percent_axes_alone() {
+    let source = |_: &[u8]| Some(3);
+    let mut owned = formatted_chart([None, None]);
+    owned.iter_mut().find(|r| r.0 == 0x1017).unwrap().1 = u16s(&[0, 150, 6]);
+    let model = project_formats(&owned, &source);
+    assert_eq!(model.chart_type, "stackedBarPct");
+    assert_eq!(model.val_axis_format_code, None);
+    assert_eq!(model.series[0].val_format_code.as_deref(), Some("#,##0"));
+
+    // "North" and "South" of `bar_chart`, in cells with a number format.
+    let mut owned = formatted_chart([Some(3), None]);
+    owned.retain(|(kind, _)| *kind != 0x0203);
+    let labels = bar_chart(true, None);
+    let labels = labels.into_iter().filter(|(kind, _)| *kind == 0x0204);
+    let at = owned.len() - 1;
+    owned.splice(at..at, labels);
+    let model = project_formats(&owned, &source);
+    assert_eq!(model.categories, ["North", "South"]);
+    assert_eq!(model.cat_axis_format_code, None);
+    assert_eq!(model.series[0].cat_format_code, None);
+}
+
+/// A data label Text with the BRAI format `(unlinked, ifmt)`, linked to
+/// series 0 and `point`.
+fn label_text(point: u16, (unlinked, ifmt): (bool, u16)) -> Vec<(u16, Vec<u8>)> {
+    let mut number_format = brai(0, None);
+    number_format[2] = unlinked.into();
+    number_format[4..6].copy_from_slice(&ifmt.to_le_bytes());
+    vec![
+        record(0x1025, vec![0; 32]),
+        record(0x1033, vec![]),
+        record(0x1051, number_format),
+        record(0x1027, u16s(&[4, 0, point])),
+        record(0x1034, vec![]),
+    ]
+}
+
+#[test]
+fn data_labels_take_the_format_of_their_text() {
+    // The values are in column 1; the bubble sizes have no source cells.
+    let source = |rgce: &[u8]| (rgce[7] == 1).then_some(4);
+    // (AttachedLabel flags, chart group default, series text, point 1 text)
+    // -> series code, point 1 override.
+    type Format = Option<(bool, u16)>;
+    let case = |flags: u16, default: Format, series: Format, point: Format| {
+        let mut owned = formatted_chart([None, None]);
+        let at = owned.iter().position(|r| r.0 == 0x1007).unwrap();
+        owned.insert(at, record(0x100c, u16s(&[flags])));
+        let mut sizes = brai(3, None);
+        (sizes[2], sizes[4]) = (1, 3);
+        let at = owned.iter().position(|r| r.0 == 0x1006).unwrap();
+        owned.insert(at, record(0x1051, sizes));
+        if let Some(format) = default {
+            // Inside the chart group; id 0 formats other labels than id 1.
+            let at = owned.iter().position(|r| r.0 == 0x1017).unwrap() + 1;
+            let mut texts = Vec::new();
+            for (id, format) in [(0, (true, 1)), (1, format)] {
+                texts.push(record(0x1024, u16s(&[id])));
+                // Excel links these texts to series 0, point 0.
+                texts.extend(label_text(0, format));
+            }
+            owned.splice(at..at, texts);
+        }
+        // Before the End of the Chart block.
+        let at = owned.iter().position(|r| r.0 == 0x1065).unwrap() - 1;
+        let mut texts = Vec::new();
+        if let Some(format) = series {
+            texts.extend(label_text(u16::MAX, format));
+        }
+        if let Some(format) = point {
+            texts.extend(label_text(1, format));
+        }
+        owned.splice(at..at, texts);
+        let model = project_formats(&owned, &source);
+        let series = &model.series[0];
+        let point = series.data_label_overrides.as_ref().map(|overrides| {
+            assert_eq!(overrides.len(), 1);
+            assert_eq!(overrides[0].idx, 1);
+            overrides[0].format_code.clone().unwrap()
+        });
+        let code = series.series_data_labels.clone().unwrap().format_code;
+        (code, point)
+    };
+    let code = |text: &str| Some(text.to_owned());
+    let (value, percent) = (1, 2);
+    let (linked, custom) = (Some((false, 0)), Some((true, 164)));
+    let general = Some((true, 0));
+    // A label of the bubble size alone has the format of the sizes.
+    assert_eq!(case(0x20, None, linked, None), (code("#,##0"), None));
+    // Linked: the values' format, and the renderer's 0% for percentages.
+    assert_eq!(case(value, None, None, None), (code("#,##0.00"), None));
+    assert_eq!(case(value, None, linked, linked), (code("#,##0.00"), None));
+    assert_eq!(case(percent, None, linked, None), (None, None));
+    // A label of a value and a percentage has one code for both.
+    assert_eq!(
+        case(value | percent, None, custom, linked),
+        (code("0.0\"x\""), None)
+    );
+    // The series text wins over the group default, the point over both.
+    assert_eq!(case(value, linked, custom, None), (code("0.0\"x\""), None));
+    assert_eq!(case(value, custom, None, None), (code("0.0\"x\""), None));
+    assert_eq!(case(value, custom, linked, None), (code("#,##0.00"), None));
+    assert_eq!(
+        case(value, None, custom, linked),
+        (code("0.0\"x\""), code("#,##0.00"))
+    );
+    assert_eq!(
+        case(value, None, linked, general),
+        (code("#,##0.00"), code("General"))
+    );
+    assert_eq!(
+        case(percent, None, Some((true, 10)), linked),
+        (code("0.00%"), code("0%"))
+    );
 }
