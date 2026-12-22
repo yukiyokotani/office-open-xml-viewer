@@ -142,15 +142,17 @@ describe('Latin text in a Far East face on a line grid', () => {
 // face has no line data: only its measured box (1.2 em) is known.
 describe('a Latin line with authored spacing under useFELayout', () => {
   /** @param charset the font table's `w:charset` of the drawn face */
-  function advance(text: string, size: number, spacing: LineSpacing, charset?: string): number {
+  function advance(text: string, size: number, spacing: LineSpacing, charset?: string, localMetrics?: Record<string, ResolvedFontMetric>): number {
     const none = { default: null, first: null, even: null };
     const model = { section: GRID, headers: none, footers: none, footnotes: [], endnotes: [], fontFamilyClasses: {},
       settings: { compatibilityMode: 15, useFeLayout: true },
       ...(charset ? { fontFamilyCharsets: { 'Own Face': charset } } : {}),
-      body: [para([run(text, size, { fontFamilyEastAsia: 'Other Face', fontHint: 'eastAsia' })], spacing, size)],
+      body: [para(text ? [run(text, size, { fontFamilyEastAsia: 'Other Face', fontHint: 'eastAsia' })] : [], spacing, size), para([run('ab', 10)], null, 10)],
     } as unknown as DocxDocumentModel;
-    const layout = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 });
-    return (layout.pages[0]!.layers.body[0] as ParagraphLayout).lines[0]!.advancePt;
+    const layout = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext(),
+      ...(localMetrics ? { localMetrics } : {}) }), { currentDateMs: 0 });
+    const [first, next] = layout.pages[0]!.layers.body as ParagraphLayout[];
+    return text ? first!.lines[0]!.advancePt : next!.flowBounds.yPt - first!.flowBounds.yPt;
   }
   const cases = [[44, authored('auto', 3.5), 63, 72], [14, authored('auto', 1.67), 30.06, 36],
     [14, authored('atLeast', 18), 18, 36], [20, authored('atLeast', 0), 24, 26]] as const;
@@ -166,6 +168,23 @@ describe('a Latin line with authored spacing under useFELayout', () => {
     for (const [size, spacing, , expected] of cases) {
       expect(advance('漢', size, spacing)).toBeCloseTo(expected, 6);
       expect(advance('ab', size, spacing, '80')).toBeCloseTo(expected, 6);
+    }
+  });
+
+  it('leaves the taller line of the East Asian face to Far East faces, by the code pages of the face too', () => {
+    const other: ResolvedFontMetric = { ...FACE, family: 'Other Face', requestedFamily: 'Other Face',
+      sourceIdentity: 'test-resource:other-face', farEastCodePage: true, lineHeightRatio: 1.6, designAscentRatio: 1.3, designDescentRatio: 0.3 };
+    const height = (farEastCodePage: boolean): number =>
+      advance('ab', 14, authored('atLeast', 18), undefined, { 'own face': { ...FACE, farEastCodePage }, 'other face': other });
+    // 14 pt: one cell for 16.8 pt, two for 22.4 pt.
+    expect(height(false)).toBeCloseTo(18, 6);
+    expect(height(true)).toBeCloseTo(36, 6);
+  });
+
+  it('counts the cells of an empty paragraph\'s mark in the same way', () => {
+    for (const [size, spacing, own, farEast] of cases) {
+      expect(advance('', size, spacing)).toBeCloseTo(own, 6);
+      expect(advance('', size, spacing, '80')).toBeCloseTo(farEast, 6);
     }
   });
 });
