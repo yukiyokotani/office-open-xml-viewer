@@ -82,13 +82,13 @@ import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForL
 import type { DataLabelLegendKey, MeasuredLegendLayout } from '../shared/legend.js';
 import { drawAxisTick, strokeAxisSegment, axisTickLengthPx, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, axisLabelPx, fitValueLabelWidths, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline.js';
-import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
+import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
 import { dataLabelWithinAxisMaximum, customRichDataLabelOptions, drawBoundedDataLabelText, drawDataLabelText } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar, chartStyleRoleLeaderLine, drawDropLineEnvelopes } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue } from '../shared/line-decorations.js';
-import { drawCategoryErrorBars, errorBarLineWidthPx, percentAxisErrorBars } from '../shared/error-bars.js';
+import { drawCategoryErrorBars, errorBarCapHalfPx, errorBarLineWidthPx, percentAxisErrorBars } from '../shared/error-bars.js';
 import { mixedGroupPaintRank, usesVisibleSecondaryLineCategories } from '../plot-groups.js';
 import { rejectOversizedCanvasChart } from '../shared/resource.js';
 import { scatterXValue } from '../shared/scatter-geometry.js';
@@ -916,11 +916,15 @@ export function renderBarChart(
   // Horizontal bar categories run from bottom to top by default in the
   // existing category-slot contract; preserve that orientation while using
   // the same calendar coordinate plan as every other date-axis family.
-  const dateAxisPlan = chartDateAxisPlan(
+  const planDates = (axisPx = 0) => chartDateAxisPlan(
     chart,
     cats,
     isH ? !catAxisReversed(chart) : catAxisReversed(chart),
+    dateLabelFraction(ctx, chart, cats, catAxFontPx, axisPx, isH),
   );
+  // Category positions do not depend on the plot size; an automatic interval
+  // does, so each layout pass plans its ticks again.
+  let dateAxisPlan = planDates();
   const chartExDateCategoryVisible = usesChartExColumnSharedPlan
     ? planChartExColumnDateCategoryVisibility(chart, barSeries, dateAxisPlan)
     : null;
@@ -1166,6 +1170,7 @@ export function renderBarChart(
     // An authored inner plot rectangle already leaves its own label band; for an
     // automatic/outer layout, move the plot bottom up by the additional wrapped
     // lines so they remain inside the chart frame.
+    if (dateAxisPlan) dateAxisPlan = planDates(isH ? ph : pw);
     const catLabelRotation = catLabelRotationRad(chart);
     const wrappedColumnCategories: string[][] = [];
     // Height the inner category labels need beyond one line (measured wraps
@@ -2433,7 +2438,7 @@ export function renderBarChart(
     const labelEntries = dateAxisPlan
       ? dateAxisPlan.majorTicks.map(tick => ({
         raw: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat),
-        fraction: tick.fraction,
+        fraction: tick.labelFraction,
         categoryIndex: -1,
       }))
       : cats.map((category, categoryIndex) => ({
@@ -3044,7 +3049,7 @@ function drawBarErrorBars(
   ctx.strokeStyle = eb.color ? `#${eb.color}` : fallbackColor;
   ctx.lineWidth = errorBarLineWidthPx(eb, ptToPx);
   ctx.setLineDash(dashPatternForPreset(eb.dash, ctx.lineWidth));
-  const capHalf = Math.max(ctx.lineWidth / 2, 2 * ptToPx);
+  const capHalf = errorBarCapHalfPx(ptToPx);
   for (let ci = 0; ci < n; ci++) {
     if (s.values[ci] == null) continue;
     const pv = plotted(ci);

@@ -131,7 +131,7 @@ const demoId = `built-in-comment-${formats.join('-')}`;
           viewer = next;
           await next.load(sampleUrl(format));
           if (request !== generation) return;
-          await next.scrollToCell('B18', { block: 'center', inline: 'center' });
+          await next.scrollToCell('B18', { align: 'center' });
           next.setSelection('B18');
         }
         if (request === generation) status.hidden = true;

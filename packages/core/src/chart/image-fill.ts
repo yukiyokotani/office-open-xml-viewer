@@ -1122,6 +1122,15 @@ function collectChartMarkerImageFillResult(
             );
             if (decision?.fillType === 'image') add(decision);
           }
+          if (chart.chartType === 'ofPie') {
+            // The aggregate slice is painted as the point after the last one.
+            const aggregate = series.values.length;
+            const decision = classicDataPointFillDecision(
+              chart, series, pointOverrides.get(aggregate),
+              variesByPoint ? aggregate : sourceSeriesIndex, aggregate,
+            );
+            if (decision?.fillType === 'image') add(decision);
+          }
         }
       }
     }
