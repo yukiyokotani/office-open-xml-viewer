@@ -2640,6 +2640,126 @@
   "question": "Rectangle of the frame around the text, and what moves because of it."
  },
  {
+  "id": "crossing2-01",
+  "file": "chart-2332-crossing2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Axis crossing",
+  "parameter": "area, mixed signs, autoZero",
+  "question": "To which value are the areas or bars filled, and where are both axes and their labels?"
+ },
+ {
+  "id": "crossing2-02",
+  "file": "chart-2332-crossing2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Axis crossing",
+  "parameter": "area, all negative, autoZero",
+  "question": "To which value are the areas or bars filled, and where are both axes and their labels?"
+ },
+ {
+  "id": "crossing2-03",
+  "file": "chart-2332-crossing2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Axis crossing",
+  "parameter": "area, category axis crosses at 25",
+  "question": "To which value are the areas or bars filled, and where are both axes and their labels?"
+ },
+ {
+  "id": "crossing2-04",
+  "file": "chart-2332-crossing2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Axis crossing",
+  "parameter": "area, category axis crosses max",
+  "question": "To which value are the areas or bars filled, and where are both axes and their labels?"
+ },
+ {
+  "id": "crossing2-05",
+  "file": "chart-2332-crossing2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Axis crossing",
+  "parameter": "area, mixed signs, category axis crosses min",
+  "question": "To which value are the areas or bars filled, and where are both axes and their labels?"
+ },
+ {
+  "id": "crossing2-06",
+  "file": "chart-2332-crossing2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Axis crossing",
+  "parameter": "stacked area, category axis crosses at 25",
+  "question": "To which value are the areas or bars filled, and where are both axes and their labels?"
+ },
+ {
+  "id": "crossing2-07",
+  "file": "chart-2332-crossing2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Axis crossing",
+  "parameter": "column, category axis crosses at 25",
+  "question": "To which value are the areas or bars filled, and where are both axes and their labels?"
+ },
+ {
+  "id": "crossing2-08",
+  "file": "chart-2332-crossing2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Axis crossing",
+  "parameter": "stacked column, category axis crosses at 25",
+  "question": "To which value are the areas or bars filled, and where are both axes and their labels?"
+ },
+ {
+  "id": "crossing2-09",
+  "file": "chart-2332-crossing2.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Axis crossing",
+  "parameter": "stacked column, category axis crosses max",
+  "question": "To which value are the areas or bars filled, and where are both axes and their labels?"
+ },
+ {
+  "id": "crossing2-10",
+  "file": "chart-2332-crossing2.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Axis crossing",
+  "parameter": "area, categories reversed",
+  "question": "To which value are the areas or bars filled, and where are both axes and their labels?"
+ },
+ {
+  "id": "crossing2-11",
+  "file": "chart-2332-crossing2.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Axis crossing",
+  "parameter": "bar, value axis reversed",
+  "question": "To which value are the areas or bars filled, and where are both axes and their labels?"
+ },
+ {
+  "id": "crossing2-12",
+  "file": "chart-2332-crossing2.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Axis crossing",
+  "parameter": "bar, category axis crosses max",
+  "question": "To which value are the areas or bars filled, and where are both axes and their labels?"
+ },
+ {
   "id": "colors-01",
   "file": "chart-2332-colors.pptx",
   "slide": 1,
@@ -2757,6 +2877,126 @@
   "column": 10,
   "checkbox": "Linear Chart Colors methods",
   "parameter": "withinLinear, accent 4, 6 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors2-01",
+  "file": "chart-2332-colors2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "acrossLinear, accents 1-3, 2 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors2-02",
+  "file": "chart-2332-colors2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "acrossLinear, accents 1-3, 3 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors2-03",
+  "file": "chart-2332-colors2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "acrossLinear, accents 1-3, 4 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors2-04",
+  "file": "chart-2332-colors2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "acrossLinear, accents 1-3, 5 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors2-05",
+  "file": "chart-2332-colors2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "acrossLinear, accents 1-3, 7 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors2-06",
+  "file": "chart-2332-colors2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "acrossLinear, accents 1-2, 3 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors2-07",
+  "file": "chart-2332-colors2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "acrossLinear, accents 1-2, 4 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors2-08",
+  "file": "chart-2332-colors2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "acrossLinear, accents 1-2, 5 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors2-09",
+  "file": "chart-2332-colors2.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "treemap: 4 branches, accent 1",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors2-10",
+  "file": "chart-2332-colors2.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "waterfall: increase, decrease, total, accent 1",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors2-11",
+  "file": "chart-2332-colors2.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "funnel: 5 points, accent 1",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors2-12",
+  "file": "chart-2332-colors2.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "box and whisker: 4 series, accent 1",
   "question": "Colour of every point: brightness endpoints and spacing of the linear method."
  },
  {

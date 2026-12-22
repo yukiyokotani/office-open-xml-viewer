@@ -252,6 +252,30 @@ const add = (name, title, box, cases) => decks.push({ name, title, box, cases: c
   ]);
 }
 
+// ── crossing2: base line of areas, stacks and bars beside an axis that is not at zero ──
+{
+  const V = [20, 30, 50, 40, 30], M = [-20, 30, -10, 40, -30], N = [-20, -30, -50, -40, -30], W = [30, 20, 10, 20, 30];
+  const q = 'To which value are the areas or bars filled, and where are both axes and their labels?';
+  const c = (label, plot, cat = {}, val = {}, dir = 'col') => ({ label, question: q, xml: chart(plot + (dir === 'bar' ? axis('catAx', 1, 2, 'l', cat) + axis('valAx', 2, 1, 'b', val) : catVal(cat, val))) });
+  const A = (sets, o) => group.area(sets.map((vals, i) => ser('area', i, { vals, color: [BLUE, ORANGE][i] })), [1, 2], o);
+  const B = (sets, o) => group.bar(sets.map((vals, i) => ser('bar', i, { vals, color: [BLUE, ORANGE][i] })), [1, 2], o);
+  const stacked = { grouping: 'stacked' };
+  add('crossing2', 'Fill base of areas and bars', 'Axis crossing', [
+    c('area, mixed signs, autoZero', A([M])),
+    c('area, all negative, autoZero', A([N])),
+    c('area, category axis crosses at 25', A([V]), { at: 25 }),
+    c('area, category axis crosses max', A([V]), { crosses: 'max' }),
+    c('area, mixed signs, category axis crosses min', A([M]), { crosses: 'min' }),
+    c('stacked area, category axis crosses at 25', A([V, W], stacked), { at: 25 }),
+    c('column, category axis crosses at 25', B([V]), { at: 25 }),
+    c('stacked column, category axis crosses at 25', B([V, W], stacked), { at: 25 }),
+    c('stacked column, category axis crosses max', B([V, W], stacked), { crosses: 'max' }),
+    c('area, categories reversed', A([V]), { orient: 'maxMin' }),
+    c('bar, value axis reversed', B([V], { dir: 'bar' }), {}, { orient: 'maxMin' }, 'bar'),
+    c('bar, category axis crosses max', B([V], { dir: 'bar' }), { crosses: 'max' }, {}, 'bar'),
+  ]);
+}
+
 // ── colors: linear Chart Colors methods on chart extensions ──
 {
   const CX1 = 'http://schemas.microsoft.com/office/drawing/2015/9/8/chartex';
@@ -264,20 +288,23 @@ const add = (name, title, box, cases) => decks.push({ name, title, box, cases: c
     return { style: { xml: style, ct: CHART_STYLE_CT, rel: `${base}chartStyle` }, colors: { xml: colors, ct: CHART_COLORS_CT, rel: `${base}chartColorStyle` } };
   };
   let k = 0;
-  const c = (label, meth, list, n) => {
+  // `other(names, k)` replaces the sunburst: { data, plot, ax, need }.
+  const c = (label, meth, list, n, other) => {
     k += 1;
     const names = Array.from({ length: n }, (_, i) => `P${i + 1}`);
-    const xml = chartExPart({
+    const alt = other?.(names, k);
+    const xml = alt ? chartExPart({ data: alt.data, titleText: `${meth} ${label.split(':')[0]}`, titlePt: 8, textPt: 7, plot: alt.plot, axesXml: axes(alt.ax ?? {}), legend: 'r' }) : chartExPart({
       data: [[0, dim('str', 'cat', { levels: [names, names] }) + dim('num', 'size', { levels: [names.map(() => 1)], formatCode: 'General' })]],
       titleText: `${meth} ${n}`, titlePt: 8, textPt: 7,
       plot: `<cx:series layoutId="sunburst" uniqueId="${uniqueId(k)}">${seriesText('Sheet1!$A$1', 'S')}<cx:dataId val="0"/></cx:series>`,
       axesXml: axes({}), legend: 'r',
     });
     const id = k;
+    const need = alt?.need ?? CX1, prefix = need === CX1 ? 'cx1' : 'cx2';
     return {
       label, kind: 'chartex', xml, ct: CHARTEX_CT, rel: CHARTEX_REL, side: side(meth, list),
       question: 'Colour of every point: brightness endpoints and spacing of the linear method.',
-      frame: (nn, f, rid) => `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:cx1="${CX1}" Requires="cx1"><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${2000 + nn}" name="colors ${id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${f.x}" y="${f.y}"/><a:ext cx="${f.cx}" cy="${f.cy}"/></p:xfrm><a:graphic><a:graphicData uri="${CHARTEX_NS}"><cx:chart xmlns:cx="${CHARTEX_NS}" r:id="${rid}"/></a:graphicData></a:graphic></p:graphicFrame></mc:Choice><mc:Fallback/></mc:AlternateContent>`,
+      frame: (nn, f, rid) => `<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:${prefix}="${need}" Requires="${prefix}"><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${2000 + nn}" name="colors ${id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="${f.x}" y="${f.y}"/><a:ext cx="${f.cx}" cy="${f.cy}"/></p:xfrm><a:graphic><a:graphicData uri="${CHARTEX_NS}"><cx:chart xmlns:cx="${CHARTEX_NS}" r:id="${rid}"/></a:graphicData></a:graphic></p:graphicFrame></mc:Choice><mc:Fallback/></mc:AlternateContent>`,
     };
   };
   add('colors', 'Linear Chart Colors methods', 'Linear Chart Colors methods', [
@@ -288,6 +315,26 @@ const add = (name, title, box, cases) => decks.push({ name, title, box, cases: c
     c('acrossLinearReversed, accents 1-3, 6 points', 'acrossLinearReversed', [1, 2, 3], 6),
     c('withinLinear, accent 2, 6 points', 'withinLinear', [2], 6),
     c('withinLinear, accent 4, 6 points', 'withinLinear', [4], 6),
+  ]);
+
+  // ── colors2: other point counts of acrossLinear, and other layouts ──
+  const series = (layout, id, i, name, extra = '') => `<cx:series layoutId="${layout}" uniqueId="${uniqueId(id * 10 + i)}">${seriesText(`Sheet1!$${'BCDE'[i]}$1`, name)}<cx:dataId val="${i}"/>${extra}</cx:series>`;
+  const rows = (names, vals) => dim('str', 'cat', { levels: [names] }) + dim('num', 'val', { levels: [vals], formatCode: 'General' });
+  const value = { cat: {}, val: {} };
+  const treemap = (names, id) => ({ data: [[0, dim('str', 'cat', { levels: [names, names] }) + dim('num', 'size', { levels: [names.map(() => 1)], formatCode: 'General' })]], plot: series('treemap', id, 0, 'S', '<cx:layoutPr><cx:parentLabelLayout val="none"/></cx:layoutPr>') });
+  const waterfall = (names, id) => ({ data: [[0, rows(names, [40, 30, -20, -10, 40])]], ax: value, plot: series('waterfall', id, 0, 'S', '<cx:layoutPr><cx:subtotals><cx:idx val="4"/></cx:subtotals></cx:layoutPr>') });
+  const funnel = (names, id) => ({ data: [[0, rows(names, [50, 40, 30, 20, 10])]], ax: { cat: {} }, need: 'http://schemas.microsoft.com/office/drawing/2015/10/21/chartex', plot: series('funnel', id, 0, 'S') });
+  const box = (names, id) => ({
+    data: names.map((_, i) => [i, dim('num', 'val', { levels: [[10, 20, 30, 40, 50].map((x) => x + 5 * i)], formatCode: 'General' })]), ax: value,
+    plot: names.map((name, i) => series('boxWhisker', id, i, name, '<cx:layoutPr><cx:visibility meanLine="0" meanMarker="1" nonoutliers="0" outliers="1"/><cx:statistics quartileMethod="exclusive"/></cx:layoutPr>')).join(''),
+  });
+  add('colors2', 'Linear Chart Colors methods, more counts and layouts', 'Linear Chart Colors methods', [
+    ...[2, 3, 4, 5, 7].map((n) => c(`acrossLinear, accents 1-3, ${n} points`, 'acrossLinear', [1, 2, 3], n)),
+    ...[3, 4, 5].map((n) => c(`acrossLinear, accents 1-2, ${n} points`, 'acrossLinear', [1, 2], n)),
+    c('treemap: 4 branches, accent 1', 'withinLinear', [1], 4, treemap),
+    c('waterfall: increase, decrease, total, accent 1', 'withinLinear', [1], 5, waterfall),
+    c('funnel: 5 points, accent 1', 'withinLinear', [1], 5, funnel),
+    c('box and whisker: 4 series, accent 1', 'withinLinear', [1], 4, box),
   ]);
 }
 
