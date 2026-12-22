@@ -28,7 +28,7 @@ import { axisLineWidthPx, resolveAxisLine, isCrossBetween } from '../axis-style.
 import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 
-import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
+import { categoryLabelAnchorFraction, categoryLabelOffsetPx, categoryTickFractions } from '../category-spacing.js';
 
 import { effectiveDataLabelLabel } from '../data-label-content.js';
 
@@ -867,10 +867,10 @@ export function renderLineChart(
     // (§21.2.2.205/§21.2.2.206). When tickLblSkip is absent every non-empty
     // cached category is paintable; sparse caches deliberately use blank
     // indices to author intervals such as every second year.
-    const tickInterval = Math.max(1, Math.floor(chart.catAxisTickMarkSkip ?? 1));
     const majorTickXs = dateAxisPlan
       ? dateAxisPlan.majorTicks.map(tick => px0 + tick.fraction * pw)
-      : Array.from({ length: Math.ceil(n / tickInterval) }, (_, index) => toX(index * tickInterval));
+      : categoryTickFractions(n, between, catRev, chart.catAxisTickMarkSkip)
+        .map(fraction => px0 + fraction * pw);
     for (const tx of majorTickXs) {
       drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', primaryCategoryAxisY, tx, primaryCatTickColor, primaryCatTickWidth, false, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);
     }

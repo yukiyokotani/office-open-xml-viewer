@@ -22,7 +22,7 @@ import {
 import { axisLineWidthPx, resolveAxisLine, isCrossBetween } from '../axis-style.js';
 import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
-import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
+import { categoryLabelAnchorFraction, categoryLabelOffsetPx, categoryTickFractions } from '../category-spacing.js';
 
 import { chartSeriesVariesByPoint } from '../effective-style.js';
 
@@ -38,7 +38,7 @@ import {
   measureChartDataTable, drawChartDataTable,
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, planValueAxis, axisLabelPx, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
+import { axisTickOutwardExtentPx, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, planValueAxis, axisLabelPx, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
@@ -260,12 +260,16 @@ export function renderStockChart(
       : 0,
   ) / 2;
 
+  // Value labels start beyond their tick marks; 6 px alone is shorter than a
+  // tick mark on a scaled page, which then strikes the label.
+  const valLabelGap = Math.max(6, chart.valAxisLineHidden ? 0
+    : 2 + axisTickOutwardExtentPx(chart.valAxisMajorTickMark, 'major', undefined, ptToPx));
   // Fixed gutter terms: library policy, see ChartPad in layout.ts.
   const pad = {
     t: padT + valueLabelTopExtraH,
     r: legRightW + w * 0.05 + secLabelBandW + secTitleBandW,
     b: padB,
-    l: legLeftW + Math.max(valAxFontPx * 2.2 + 10 + valTitleW, dataTableHeaderW),
+    l: legLeftW + Math.max(valAxFontPx * 2.2 + 4 + valLabelGap + valTitleW, dataTableHeaderW),
   };
 
   drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx);
@@ -367,7 +371,7 @@ export function renderStockChart(
         ctx.fillStyle = chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555';
         ctx.textAlign = 'right';
         fillAuthoredText(
-          ctx, formatPrimaryValueAxisTick(chart, v, false), px0 - 6, gy,
+          ctx, formatPrimaryValueAxisTick(chart, v, false), px0 - valLabelGap, gy,
           axisLabelLineHeightPx(valAxFontPx),
         );
       }
@@ -764,6 +768,12 @@ export function renderStockChart(
           categoryIndex: ci,
         };
       });
+    const tickFractions = dateAxisPlan && dateAxisPlan.majorTicks.length > 0
+      ? dateAxisPlan.majorTicks.map(tick => tick.fraction)
+      : categoryTickFractions(n, between, catRev, chart.catAxisTickMarkSkip);
+    for (const fraction of tickFractions) {
+      drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', py0 + ph, px0 + fraction * pw, stockCatLine.color, stockCatLine.width, false, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);
+    }
     for (const entry of labelEntries) {
       const anchor = entry.categoryIndex < 0
         ? null
@@ -775,7 +785,6 @@ export function renderStockChart(
           chart.catAxisLabelAlignment,
         );
       const tx = anchor ? px0 + anchor.fraction * pw : entry.x;
-      drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', py0 + ph, tx, stockCatLine.color, stockCatLine.width, false, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);
       if (!showLabels) continue;
       ctx.textAlign = anchor?.textAlign ?? 'center';
       ctx.fillStyle = catLabelColor;
