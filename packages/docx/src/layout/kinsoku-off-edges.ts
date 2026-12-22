@@ -87,11 +87,12 @@ export function paragraphOffJapaneseAdmitted(
     && settings.paragraphOffBodySource?.(paragraph) === true;
 }
 
-/** Pure immutable run proof, lazily retained by the canonical sealed store. */
-export function japaneseOffOrdinarySource(paragraph: ParagraphLayoutSource): boolean {
+/** Pure immutable run proof, lazily retained by the canonical sealed store.
+ * Explicit Chinese is of the class where `chinese` says so (mode 15). */
+export function japaneseOffOrdinarySource(paragraph: ParagraphLayoutSource, chinese: boolean): boolean {
   if (paragraph.runs.length === 0) return false;
   let language: string | undefined;
-  let initialized = false, japanese = false;
+  let initialized = false, admitted = false;
   let first: OrdinaryTextRun | undefined;
   for (const run of paragraph.runs) {
     if (run.type !== 'text' || run.rtl === true || run.cs === true || run.ruby
@@ -108,7 +109,8 @@ export function japaneseOffOrdinarySource(paragraph: ParagraphLayoutSource): boo
     // Public model runs need not carry parser-boundary acquisition facts.
     // Preserve their absence rather than asserting or inventing those fields.
     const currentLanguage = 'langEastAsia' in run ? run.langEastAsia?.toLowerCase() : undefined;
-    if (currentLanguage !== undefined && currentLanguage !== 'ja-jp') return false;
+    const explicit = currentLanguage === 'ja-jp' || (chinese && currentLanguage?.startsWith('zh-') === true);
+    if (currentLanguage !== undefined && !explicit) return false;
     if (initialized && currentLanguage !== language) return false;
     initialized = true; language = currentLanguage;
     if (first && (run.fontSize !== first.fontSize || run.fontFamily !== first.fontFamily
@@ -120,14 +122,14 @@ export function japaneseOffOrdinarySource(paragraph: ParagraphLayoutSource): boo
       || run.italic !== first.italic || run.underline !== first.underline
       || run.strikethrough !== first.strikethrough)) return false;
     first = run;
-    japanese ||= currentLanguage === 'ja-jp' || /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(run.text);
+    admitted ||= explicit || /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(run.text);
     for (const character of run.text) {
       const code = character.codePointAt(0)!;
       const type = bidiClass(code);
       if (isComplexScriptCodePoint(code) || /[\p{Cc}\p{Cf}]/u.test(character) || type === 'R' || type === 'AL' || type === 'AN') return false;
     }
   }
-  return japanese;
+  return admitted;
 }
 
 /** The prior approved legacy Thai exception owns CUT legality only. No hang,
