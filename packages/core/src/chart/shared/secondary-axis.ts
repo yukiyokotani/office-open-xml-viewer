@@ -2,6 +2,7 @@
 import type { ChartModel, ChartRect, ChartSeries, SecondaryValueAxis } from '../../types/chart';
 import { excelSerialToUtcDate } from '../../excel-date.js';
 import { planDateCategoryAxis } from '../date-axis.js';
+import { categorySlotFraction, categorySlots, trendlineSlots } from '../category-slots.js';
 import { isCrossBetween, resolveAxisLine } from '../axis-style.js';
 import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.js';
 import { axisTitleBreakThicknessPx, axisTitleFontPx, categoryTickLabelGapPx, chartTextFontSizePx } from '../layout.js';
@@ -41,7 +42,10 @@ export function chartDateAxisPlan(
   minLabelFraction: number | null = null,
 ): ReturnType<typeof planDateCategoryAxis> {
   if (chart.catAxisIsDate !== true) return null;
+  const { before, after } = trendlineSlots(chart);
   return planDateCategoryAxis({
+    unitsBefore: before,
+    unitsAfter: after,
     categories,
     date1904: chart.date1904,
     baseTimeUnit: chart.catAxisBaseTimeUnit,
@@ -423,24 +427,26 @@ export function secondaryCategoryScale(
   count: number,
   axis: SecondaryValueAxis,
   valueAxis: SecondaryValueAxis,
+  chart: ChartModel,
 ) {
   const between = (valueAxis.crossBetween ?? 'between') === 'between';
+  const slots = categorySlots(chart, count, between);
   const reversed = axis.orientation === 'maxMin';
-  const oriented = (fraction: number): number => reversed ? 1 - fraction : fraction;
-  const center = (index: number): number => oriented(between
-    ? (index + 0.5) / count
-    : count === 1 ? 0.5 : index / (count - 1));
-  const tick = (index: number): number => between ? oriented(index / count) : center(index);
+  const center = (index: number): number => categorySlotFraction(slots, index, between, reversed);
+  // Ticks count from the start of the axis, half a slot before the first centre
+  // under `between`.
+  const tick = (index: number): number => center(index - slots.before - (between ? 0.5 : 0));
   return {
     count,
-    slotCount: between ? count : Math.max(1, count - 1),
-    tickCount: count === 0 ? 0 : between ? count + 1 : count,
+    labelCount: slots.count,
+    slotCount: between ? slots.count : Math.max(1, slots.count - 1),
+    tickCount: count === 0 ? 0 : between ? slots.count + 1 : slots.count,
     center,
     tick,
     // Match the primary category axis: minor ticks divide major intervals.
     minorTick: (index: number) => (tick(index) + tick(index + 1)) / 2,
     label: (index: number) =>
-      categoryLabelAnchorFraction(index, count, between, reversed, axis.labelAlignment),
+      categoryLabelAnchorFraction(slots.before + index, slots.count, between, reversed, axis.labelAlignment),
   };
 }
 
@@ -522,7 +528,7 @@ export function drawSecondaryCategoryAxis(
     );
     ctx.fillStyle = axis.fontColor ? `#${axis.fontColor}` : '#555';
     ctx.textBaseline = labelsBelow ? 'top' : 'bottom';
-    const budget = Math.max(1, pw / scale.count - 4);
+    const budget = Math.max(1, pw / scale.labelCount - 4);
     const labelGap = Math.max(
       labelTickClearance,
       categoryLabelOffsetPx(categoryTickLabelGapPx(fontPx), axis.labelOffsetPercent),

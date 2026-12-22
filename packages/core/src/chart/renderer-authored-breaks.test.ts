@@ -292,7 +292,7 @@ describe('authored breaks in legends, data tables, secondary and ChartEx/3-D lab
     const axis = { hidden: false, tickLabelPos: 'nextTo', lineHidden: true, majorTickMark: 'none', fontSizeHpt: 1000 } as unknown as SecondaryValueAxis;
     const chart = model({});
     drawSecondaryCategoryAxis(rec.ctx, chart, axis, ['FY2024\n1Q', 'Beta'], RECT, 0, 200, 1, {
-      scale: secondaryCategoryScale(2, axis, axis),
+      scale: secondaryCategoryScale(2, axis, axis, chart),
       axisY: 100, ticksAbove: true, labelY: 100, labelSide: 'top', labelTickClearance: 0,
       titleAnchorY: 80, titleAbove: true,
     });
@@ -506,7 +506,7 @@ describe('authored breaks in titles, data-table values and short region maps', (
     const rec = recordingContext();
     const axis = { hidden: false, tickLabelPos: 'nextTo', lineHidden: true, majorTickMark: 'none', fontSizeHpt: 1000, title: 'Top\nBottom' } as unknown as SecondaryValueAxis;
     drawSecondaryCategoryAxis(rec.ctx, model({}), axis, ['Beta'], RECT, 0, 200, 1, {
-      scale: secondaryCategoryScale(1, axis, axis),
+      scale: secondaryCategoryScale(1, axis, axis, model({})),
       axisY: 100, ticksAbove: true, labelY: 100, labelSide: 'top', labelTickClearance: 0,
       titleAnchorY: 80, titleAbove: true,
     });

@@ -1,6 +1,7 @@
 // Classic chart axis helpers.
 import type { ChartAxisNumberFormat, ChartDisplayUnits, ChartLabelBox, ChartManualLayout, ChartModel, ChartRect, SecondaryValueAxis } from '../../types/chart';
 import { isCrossBetween, resolveGridline } from '../axis-style.js';
+import { categorySlots } from '../category-slots.js';
 import { chartFormatSections, type ChartFormatSections, formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
 import type { ChartLabelText } from '../chart-number-format.js';
 import { axisTitleBreakThicknessPx, axisTitleFontPx, axisTitleMargin, axisTitleRotationRad, chartTextFontSizePx, resolveManualLayoutRect, titleExtraLinesPx } from '../layout.js';
@@ -397,10 +398,15 @@ export function valueAxisPlacement(
     return { axis: 0, labels: 0, labelsFar: false };
   }
   const at = chart.valAxisCrossesAt;
-  const crossing = at != null && Number.isFinite(at)
-    ? chart.catAxisIsDate === true ? 0
-      : clamp((at - 1) / Math.max(1, isCrossBetween(chart) ? categoryCount : categoryCount - 1), 0, 1)
-    : chart.valAxisCrosses === 'max' ? 1 : 0;
+  const slots = categorySlots(chart, categoryCount);
+  // `autoZero` stands at the start of category 0, which a backward period of two
+  // or more has in the plot; `min` and a date axis keep the plot edge (PowerPoint
+  // control exports chart-2332-trend and -trend2).
+  const authored = at != null && Number.isFinite(at);
+  const slot = authored ? at : slots.before > 0 ? 0 : 1;
+  const crossing = !authored && chart.valAxisCrosses === 'max' ? 1
+    : chart.catAxisIsDate === true || (!authored && chart.valAxisCrosses === 'min') ? 0
+      : clamp((slots.before + slot - 1) / Math.max(1, isCrossBetween(chart) ? slots.count : slots.count - 1), 0, 1);
   const reversed = catAxisReversed(chart);
   const axis = reversed ? 1 - crossing : crossing;
   const labels = chart.valAxisTickLabelPos === 'low' ? (reversed ? 1 : 0)

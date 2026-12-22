@@ -603,6 +603,8 @@ export function fitTrendline(
     intercept?: number | null;
     forward?: number | null;
     backward?: number | null;
+    /** The x values that the line spans before its periods; the points otherwise. */
+    range?: readonly [number, number];
   },
 ): TrendlinePoints {
   const n = Math.min(xs.length, ys.length);
@@ -610,7 +612,7 @@ export function fitTrendline(
   if (type === 'linear') {
     const stats = linearTrendlineStats(xs, ys, opts?.intercept);
     if (!stats) return { xs: [], ys: [] };
-    const x0 = xs[0]; const x1 = xs[n - 1];
+    const [x0, x1] = opts?.range ?? [xs[0], xs[n - 1]];
     return {
       xs: [x0, x1],
       ys: [stats.slope * x0 + stats.intercept, stats.slope * x1 + stats.intercept],
@@ -650,10 +652,11 @@ export function fitTrendline(
   if (!Number.isFinite(minX) || !Number.isFinite(maxX) || maxX <= minX) {
     return { xs: [], ys: [] };
   }
+  const [rangeMin, rangeMax] = opts?.range ?? [minX, maxX];
   const backward = Number.isFinite(opts?.backward) ? Math.max(0, opts?.backward ?? 0) : 0;
   const forward = Number.isFinite(opts?.forward) ? Math.max(0, opts?.forward ?? 0) : 0;
-  let sampleMin = minX - backward;
-  const sampleMax = maxX + forward;
+  let sampleMin = rangeMin - backward;
+  const sampleMax = rangeMax + forward;
   if (type === 'log' || type === 'power') sampleMin = Math.max(Number.MIN_VALUE, sampleMin);
   if (!Number.isFinite(sampleMin) || !Number.isFinite(sampleMax) || sampleMax <= sampleMin) {
     return { xs: [], ys: [] };
