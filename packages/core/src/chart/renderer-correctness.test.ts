@@ -1775,7 +1775,7 @@ describe('chart-space background', () => {
     expect(tiny.quadratics[0]?.y).toBe(3);
   });
 
-  it('keeps both compound rails inside the rounded chart-space frame', () => {
+  it('strokes both compound rails around the rounded chart-space frame', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, baseModel({
       roundedCorners: true,
