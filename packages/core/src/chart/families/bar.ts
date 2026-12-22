@@ -38,7 +38,8 @@ import { planNumericValueAxis, finiteDataExtent } from '../axis-scale.js';
 import { axisLineWidthPx, resolveAxisLine, isCrossBetween } from '../axis-style.js';
 import { chartFormatSections, formatCategoryLabel, formatCategoryLabelText, localizedCategoryText, type ChartLabelSource, type ChartLabelText } from '../chart-number-format.js';
 import { categoryNumericAt, withDerivedHeldBreaks } from '../derived-category-labels.js';
-import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, fillAuthoredTextDownward, measureAuthoredTextWidth } from '../chart-text-lines.js';
+import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, fillAuthoredTextDownward, fillSideLabelLines, measureAuthoredTextWidth } from '../chart-text-lines.js';
+import { elideToWidth } from '../text-elide.js';
 import {
   categoryLabelAnchorFraction,
   categoryLabelOffsetPx,
@@ -2595,14 +2596,15 @@ export function renderBarChart(
         // Labels on the right start beside the axis; a PowerPoint control
         // export shows it with `lblAlgn="ctr"`, no control covers `r`.
         const alignment = categoryLabelsRight ? 'l' : chart.catAxisLabelAlignment;
-        const lx = alignment === 'l'
-          ? boxStart
-          : alignment === 'ctr' ? (boxStart + boxEnd) / 2 : boxEnd;
-        // Horizontal bars historically right-align omitted category labels in
-        // the left gutter. `lblAlgn` only replaces that default when authored.
-        ctx.textAlign = alignment === 'l' ? 'left' : alignment === 'ctr' ? 'center' : 'right';
-        ctx.textBaseline = 'middle';
-        fillAuthoredText(ctx, raw, lx, ly, axisLabelLineHeightPx(drawnCatTickFontPx), horizLabelMaxPx);
+        // Labels beside a vertical axis end at it. `lblAlgn="ctr"` (§21.2.2.90),
+        // which Office writes on every category axis, does not centre them in
+        // the gutter: PowerPoint, Word and Excel PDFs align the right ends of
+        // labels of unequal width. `l` left of the axis is unmeasured.
+        const lx = alignment === 'l' ? boxStart : boxEnd;
+        fillSideLabelLines(
+          ctx, authoredTextLines(raw).map(line => elideToWidth(ctx, line, horizLabelMaxPx)),
+          lx, ly, alignment === 'l' ? 'left' : 'right', axisLabelLineHeightPx(drawnCatTickFontPx),
+        );
       }
     }
 

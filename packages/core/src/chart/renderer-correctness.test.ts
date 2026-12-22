@@ -19033,10 +19033,23 @@ describe('CH6 — category-axis label rotation + tickLblPos (commit 2)', () => {
     const center = label('ctr');
     const right = label('r');
     expect(left.align).toBe('left');
-    expect(center.align).toBe('center');
     expect(right.align).toBe('right');
-    expect(left.x).toBeLessThan(center.x);
-    expect(center.x).toBeLessThan(right.x);
+    expect(left.x).toBeLessThan(right.x);
+    // Office ends the labels of a `ctr` axis at the axis line.
+    expect(center).toEqual(right);
+  });
+
+  it('centres the authored lines of a horizontal-bar category label in their block', () => {
+    const rec = recordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'clusteredBarH', categories: ['Wide line\nz', 'Beta'],
+      series: [series({ name: 'S', values: [10, 20] })], catAxisLabelAlignment: 'ctr',
+    }), RECT, 1);
+    const find = (name: string) => rec.texts.find(text => text.text === name)!;
+    const [wide, narrow, single] = [find('Wide line'), find('z'), find('Beta')];
+    expect([wide.align, narrow.align, single.align]).toEqual(['center', 'center', 'right']);
+    expect(narrow.x).toBe(wide.x);
+    expect(wide.x).toBeLessThan(single.x);
   });
 
   it('scales the column rule-to-label gap from the established default', () => {
