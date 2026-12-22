@@ -841,8 +841,7 @@ pub(super) fn chart_style_reference_color(
     reference: Node,
     resolver: &dyn ColorResolver,
     accent: Option<&str>,
-    palette: Option<&[Option<String>]>,
-    color_style_method: Option<&str>,
+    fixed_colors: Option<&[Option<String>]>,
 ) -> Result<Option<String>, ()> {
     const DRAWINGML_COLORS: &[&str] = &[
         "scrgbClr",
@@ -874,12 +873,9 @@ pub(super) fn chart_style_reference_color(
         accent.map(str::to_owned)
     } else {
         let index = value.parse::<usize>().unwrap_or(0);
-        palette
-            .and_then(|colors| {
-                chart_color_style_base_index(color_style_method, index, colors.len())
-                    .and_then(|mapped| colors.get(mapped))
-            })
-            .and_then(Clone::clone)
+        fixed_colors
+            .filter(|colors| !colors.is_empty())
+            .and_then(|colors| colors[index % colors.len()].clone())
     }
     .ok_or(())?;
     // CT_StyleColor is itself a DrawingML color-transform container.
@@ -898,13 +894,12 @@ pub(super) fn chart_style_placeholder(
     reference: Option<Node>,
     resolver: &dyn ColorResolver,
     accent: Option<&str>,
-    palette: Option<&[Option<String>]>,
-    color_style_method: Option<&str>,
+    fixed_colors: Option<&[Option<String>]>,
     chart_ex_role: bool,
 ) -> Option<String> {
-    match reference.map(|reference| {
-        chart_style_reference_color(reference, resolver, accent, palette, color_style_method)
-    }) {
+    match reference
+        .map(|reference| chart_style_reference_color(reference, resolver, accent, fixed_colors))
+    {
         Some(Ok(Some(color))) => Some(color),
         Some(Err(())) => None,
         // ChartEx only: a present CT_StyleReference without a color choice
@@ -915,24 +910,6 @@ pub(super) fn chart_style_placeholder(
         Some(Ok(None)) if chart_ex_role => Some("000000".to_owned()),
         Some(Ok(None)) => accent.map(str::to_owned),
         None => accent.map(str::to_owned),
-    }
-}
-
-/// MS-ODRAWXML §2.8.4.2 base-color selection. The linear brightness operation
-/// is intentionally not performed because the specification does not define
-/// its color space/range; this function only applies the normative index map
-/// before CT_StyleColor and style-matrix transforms.
-pub(super) fn chart_color_style_base_index(
-    method: Option<&str>,
-    index: usize,
-    color_count: usize,
-) -> Option<usize> {
-    if color_count == 0 {
-        return None;
-    }
-    match method {
-        Some("withinLinear" | "withinLinearReversed") => Some(0),
-        _ => Some(index % color_count),
     }
 }
 
@@ -1324,8 +1301,7 @@ pub(super) fn parse_chart_style_effects(
     local_sp_pr: Option<Node>,
     resolver: &dyn ColorResolver,
     placeholders: &[Option<&str>],
-    accents: Option<&[Option<String>]>,
-    color_style_method: Option<&str>,
+    fixed_colors: Option<&[Option<String>]>,
 ) -> ParsedChartStyleEffects {
     let direct_effect_list = local_sp_pr.and_then(|sp_pr| child(sp_pr, "effectLst"));
     let direct_effect_dag = local_sp_pr.and_then(|sp_pr| child(sp_pr, "effectDag"));
@@ -1397,8 +1373,7 @@ pub(super) fn parse_chart_style_effects(
                 Some(reference),
                 resolver,
                 *accent,
-                accents,
-                color_style_method,
+                fixed_colors,
                 // The ChartEx black placeholder was measured for fillRef and
                 // lnRef only. A colourless effectRef keeps the previous
                 // semantic-accent placeholder until an effect control exists.
@@ -1498,7 +1473,7 @@ pub(super) fn parse_direct_chart_effect_style_from_sp_pr(
         effect_authored,
         effect_no_style,
         effect_unsupported,
-    ) = parse_chart_style_effects(owner, Some(sp_pr), resolver, &placeholders, None, None);
+    ) = parse_chart_style_effects(owner, Some(sp_pr), resolver, &placeholders, None);
     ChartExElementStyle {
         shape_properties_present: Some(true),
         fill_paints: fill.fill.clone().map(|paint| vec![Some(paint)]),
@@ -1574,7 +1549,7 @@ pub(super) fn parse_chartex_element_style(
     style_node: Node,
     resolver: &dyn ColorResolver,
     accents: Option<&[Option<String>]>,
-    color_style_method: Option<&str>,
+    fixed_colors: Option<&[Option<String>]>,
     image_resolver: &dyn ChartImageResolver,
     image_source: ChartImageSource,
 ) -> ChartExElementStyle {
@@ -1582,7 +1557,7 @@ pub(super) fn parse_chartex_element_style(
         style_node,
         resolver,
         accents,
-        color_style_method,
+        fixed_colors,
         image_resolver,
         image_source,
         false,
@@ -1593,7 +1568,7 @@ fn parse_chart_style_element(
     style_node: Node,
     resolver: &dyn ColorResolver,
     accents: Option<&[Option<String>]>,
-    color_style_method: Option<&str>,
+    fixed_colors: Option<&[Option<String>]>,
     image_resolver: &dyn ChartImageResolver,
     image_source: ChartImageSource,
     chart_ex_role: bool,
@@ -1601,15 +1576,7 @@ fn parse_chart_style_element(
     use crate::line::{LineDash, LineJoin, LinePaint, LineProperties};
 
     let placeholders: Vec<Option<&str>> = accents
-        .map(|values| {
-            (0..values.len())
-                .map(|index| {
-                    chart_color_style_base_index(color_style_method, index, values.len())
-                        .and_then(|mapped| values.get(mapped))
-                        .and_then(Option::as_deref)
-                })
-                .collect()
-        })
+        .map(|values| values.iter().map(Option::as_deref).collect())
         .unwrap_or_else(|| vec![None]);
     let local_sp_pr = child(style_node, "spPr");
     let fill_ref = child(style_node, "fillRef");
@@ -1683,14 +1650,8 @@ fn parse_chart_style_element(
             fills.push(None);
             continue;
         }
-        let placeholder = chart_style_placeholder(
-            fill_ref,
-            resolver,
-            *accent,
-            accents,
-            color_style_method,
-            chart_ex_role,
-        );
+        let placeholder =
+            chart_style_placeholder(fill_ref, resolver, *accent, fixed_colors, chart_ex_role);
         let local_paint = local_sp_pr.and_then(|sp_pr| {
             parse_chart_style_paint(
                 sp_pr,
@@ -1794,14 +1755,7 @@ fn parse_chart_style_element(
     // substitution for every color. This prevents an authored unbounded-style
     // custom dash from becoming palette-size × dash-size work.
     let first_placeholder = placeholders.first().and_then(|accent| {
-        chart_style_placeholder(
-            line_ref,
-            resolver,
-            *accent,
-            accents,
-            color_style_method,
-            chart_ex_role,
-        )
+        chart_style_placeholder(line_ref, resolver, *accent, fixed_colors, chart_ex_role)
     });
     let inherited_geometry = match line_recipe.as_ref() {
         Some(ChartStyleMatrixRecipe::NoStyle) => Some(LineProperties {
@@ -1829,14 +1783,8 @@ fn parse_chart_style_element(
             if index >= parsed_line_entries {
                 return None;
             }
-            let placeholder = chart_style_placeholder(
-                line_ref,
-                resolver,
-                *accent,
-                accents,
-                color_style_method,
-                chart_ex_role,
-            );
+            let placeholder =
+                chart_style_placeholder(line_ref, resolver, *accent, fixed_colors, chart_ex_role);
             let inherited = match line_recipe.as_ref() {
                 Some(ChartStyleMatrixRecipe::NoStyle) => Some(LinePaint::NoFill),
                 Some(ChartStyleMatrixRecipe::Missing) => None,
@@ -1936,15 +1884,9 @@ fn parse_chart_style_element(
             .take(MAX_CHART_COLOR_STYLE_ENTRIES)
             .map(|accent| {
                 font_ref.and_then(|reference| {
-                    chart_style_reference_color(
-                        reference,
-                        resolver,
-                        *accent,
-                        accents,
-                        color_style_method,
-                    )
-                    .ok()
-                    .flatten()
+                    chart_style_reference_color(reference, resolver, *accent, fixed_colors)
+                        .ok()
+                        .flatten()
                 })
             })
             .collect::<Vec<_>>()
@@ -1988,8 +1930,7 @@ fn parse_chart_style_element(
         local_sp_pr,
         resolver,
         &placeholders,
-        accents,
-        color_style_method,
+        fixed_colors,
     );
 
     ChartExElementStyle {
@@ -2056,13 +1997,100 @@ fn parse_chart_style_element(
     }
 }
 
+/// A resolved Chart Colors part.
+pub(super) struct ChartColorStyle {
+    pub(super) method: String,
+    /// The total color set: every contained color, repeated for each variation.
+    pub(super) colors: Vec<Option<String>>,
+    /// A `<cs:variation>` authors color transforms.
+    varied: bool,
+}
+
+impl ChartColorStyle {
+    fn within(&self) -> bool {
+        matches!(
+            self.method.as_str(),
+            "withinLinear" | "withinLinearReversed"
+        )
+    }
+
+    /// Colors that an explicit `styleClr val="N"` selects from, by `N` modulo
+    /// the length (MS-ODRAWXML §2.8.4.1/§2.8.4.2): a within method has only
+    /// its first color.
+    pub(super) fn fixed_colors(&self) -> &[Option<String>] {
+        if self.within() {
+            &self.colors[..1]
+        } else {
+            &self.colors
+        }
+    }
+
+    /// One color for each of `count` automatically colored objects.
+    ///
+    /// MS-ODRAWXML leaves the brightness of the linear methods open. In
+    /// PowerPoint control exports (sunbursts with 2 to 7 branches for
+    /// `withinLinear`, 2 to 7 branches over 2 or 3 colors for `acrossLinear`,
+    /// and both reversed forms with 6 branches) step `k` of `m` sits at
+    /// `p = (k + 1) / (m + 1)`: below one half it is a DrawingML shade, above it a tint, each retaining
+    /// `30 % + 140 % × distance from the nearer end`, and one half is the plain
+    /// color. A within method has one step per object. An across method uses
+    /// all colors in each step and has `count / colors + 1` steps. A reversed
+    /// method reads the same list from its end. Authored variation transforms
+    /// combined with a linear method are unmeasured and get no brightness.
+    pub(super) fn object_colors(
+        &self,
+        count: usize,
+        tint_mode: crate::color::TintMode,
+    ) -> Vec<Option<String>> {
+        let base = self.fixed_colors();
+        let reversed = match self.method.as_str() {
+            "withinLinear" | "acrossLinear" => false,
+            "withinLinearReversed" | "acrossLinearReversed" => true,
+            // MS-ODRAWXML §2.8.4.1: unknown methods have cycle semantics.
+            _ => return base.to_vec(),
+        };
+        if self.varied {
+            return base.to_vec();
+        }
+        let count = count.clamp(1, MAX_CHART_LINEAR_COLORS);
+        let steps = if self.within() {
+            count
+        } else {
+            count / base.len() + 1
+        };
+        let mut colors = (0..count)
+            .map(|index| {
+                let position = index / base.len() + 1;
+                let mirrored = steps + 1 - position;
+                // Whole percent, in integers: shade rounds down, tint up.
+                let amount = match position.cmp(&mirrored) {
+                    std::cmp::Ordering::Less => {
+                        (30 + 140 * position / (steps + 1)) as f64 / 100.0 - 1.0
+                    }
+                    std::cmp::Ordering::Equal => 0.0,
+                    std::cmp::Ordering::Greater => {
+                        1.0 - (30 + (140 * mirrored).div_ceil(steps + 1)) as f64 / 100.0
+                    }
+                };
+                base[index % base.len()]
+                    .as_deref()
+                    .map(|color| crate::color::apply_signed_tint_or_shade(color, amount, tint_mode))
+            })
+            .collect::<Vec<_>>();
+        if reversed {
+            colors.reverse();
+        }
+        colors
+    }
+}
+
 /// Resolve the total color set defined by a linked Chart Colors part. Per
 /// MS-ODRAWXML §2.8.3.2, every contained color is repeated for every
 /// `<cs:variation>`, with the variation transforms appended to the base color.
 pub(super) fn parse_chart_color_style(
     xml: &str,
     resolver: &dyn ColorResolver,
-) -> Option<(String, Vec<Option<String>>)> {
+) -> Option<ChartColorStyle> {
     let document = crate::depth::parse_guarded(xml).ok()?;
     let root = document.root_element();
     let method = root.attribute("meth").unwrap_or("cycle").to_owned();
@@ -2097,8 +2125,17 @@ pub(super) fn parse_chart_color_style(
     if variations.len() > MAX_CHART_COLOR_STYLE_ENTRIES {
         return None;
     }
-    if variations.is_empty() {
-        return Some((method, colors));
+    // An empty `<cs:variation/>` is an identity variation; it only repeats the
+    // cyclic list.
+    if !variations
+        .iter()
+        .any(|variation| variation.children().any(|node| node.is_element()))
+    {
+        return Some(ChartColorStyle {
+            method,
+            colors,
+            varied: false,
+        });
     }
     if variations
         .len()
@@ -2117,7 +2154,11 @@ pub(super) fn parse_chart_color_style(
             })
         })
         .collect::<Vec<_>>();
-    Some((method, palette))
+    Some(ChartColorStyle {
+        method,
+        colors: palette,
+        varied: true,
+    })
 }
 
 /// Paint-bearing CT_ChartStyle children in schema order (MS-ODRAWXML
@@ -2214,14 +2255,14 @@ pub(super) fn parse_chart_style_role_table(
     style_root: Node,
     resolver: &dyn ColorResolver,
     palette: Option<&[Option<String>]>,
-    color_style_method: Option<&str>,
+    fixed_colors: Option<&[Option<String>]>,
     image_resolver: &dyn ChartImageResolver,
 ) -> Option<BTreeMap<String, ChartExElementStyle>> {
     parse_chart_style_role_table_for_chart(
         style_root,
         resolver,
         palette,
-        color_style_method,
+        fixed_colors,
         image_resolver,
         false,
     )
@@ -2231,7 +2272,7 @@ pub(super) fn parse_chart_style_role_table_for_chart(
     style_root: Node,
     resolver: &dyn ColorResolver,
     palette: Option<&[Option<String>]>,
-    color_style_method: Option<&str>,
+    fixed_colors: Option<&[Option<String>]>,
     image_resolver: &dyn ChartImageResolver,
     chart_ex_role: bool,
 ) -> Option<BTreeMap<String, ChartExElementStyle>> {
@@ -2287,7 +2328,7 @@ pub(super) fn parse_chart_style_role_table_for_chart(
                     role,
                     resolver,
                     palette,
-                    color_style_method,
+                    fixed_colors,
                     image_resolver,
                     ChartImageSource::Style,
                     chart_ex_role,

@@ -539,18 +539,25 @@ describe('area, column and line groups', () => {
     expect(columns('midCat')).toEqual(columns('between'));
   });
 
-  it.each([
-    ['horizontal bars', { chartType: 'clusteredBarH' }],
-    ['a date axis', { catAxisIsDate: true, categories: ['1', '2', '5'] }],
-  ] as [string, Partial<ChartModel>][])('does not cut %s for midCat', (_, extra) => {
+  it('does not cut columns on a date axis for midCat', () => {
     const clips = (crossing: string) => {
-      const chart = model([bar(), area()], { ...extra, catAxisCrossBetween: crossing });
-      if (extra.chartType) chart.plotGroups![0].barDirection = 'bar';
-      const { marks, clips: count } = render(chart);
+      const { marks, clips: count } = render(model([bar(), area()], {
+        catAxisIsDate: true, categories: ['1', '2', '5'], catAxisCrossBetween: crossing,
+      } as Partial<ChartModel>));
       expect(marksOf(marks, 0)).toHaveLength(3);
       return count;
     };
     expect(clips('midCat')).toBe(clips('between'));
+  });
+
+  it('leaves an area over horizontal bars where it was for midCat', () => {
+    const areas = (crossing: string) => {
+      const chart = model([bar(), area()], { chartType: 'clusteredBarH', catAxisCrossBetween: crossing } as Partial<ChartModel>);
+      chart.plotGroups![0].barDirection = 'bar';
+      return marksOf(render(chart).marks, 1);
+    };
+    expect(areas('between').length).toBeGreaterThan(0);
+    expect(areas('midCat')).toEqual(areas('between'));
   });
 
   it('fills an area from the visible secondary category axis at the top', () => {

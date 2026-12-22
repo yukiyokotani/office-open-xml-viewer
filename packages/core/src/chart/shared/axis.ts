@@ -4,14 +4,17 @@ import { isCrossBetween, resolveGridline } from '../axis-style.js';
 import { chartFormatSections, type ChartFormatSections, formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
 import type { ChartLabelText } from '../chart-number-format.js';
 import { axisTitleBreakThicknessPx, axisTitleFontPx, axisTitleMargin, axisTitleRotationRad, chartTextFontSizePx, resolveManualLayoutRect, titleExtraLinesPx } from '../layout.js';
-import type { ChartAxisTitleSide } from '../layout.js';
+import type { ChartAxisTitleSide, ChartPad } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
 import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import type { ChartExStyle } from './chartex-style.js';
 import { paintChartLabelBox, titleFrameRect } from '../label-box.js';
-import { rawLinkedChartStyleRole } from '../effective-style.js';
+import { chartModelIsChartEx, rawLinkedChartStyleRole } from '../effective-style.js';
 import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.js';
-import { dashPatternForPreset } from './geometry.js';
+import { FONT_BOX_PROBE_PX } from '../../fonts/face-box.js';
+import { withProbeTextState } from '../../fonts/route-sentinels.js';
+import { SYNTHETIC_ASCENT_EM } from '../../text/synthetic-em-box.js';
+import { clamp, dashPatternForPreset } from './geometry.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
 
@@ -32,18 +35,14 @@ export function drawAxisTick(
   level: 'major' | 'minor' = 'major',
   ptToPx = 1,
   dash?: string | null,
+  /** See {@link axisTickSideLengthPx}. */
+  labelAscentPx?: number,
 ): void {
   // Axis shape properties style both the rule and its tick marks. An authored
   // `<a:ln><a:noFill/>` therefore suppresses the ticks too, while labels and
   // gridlines remain independently visible.
   if (lineHidden || mode === 'none' || !mode) return;
-  // Office's vector output uses 6pt major ticks and 4pt minor ticks. Tick
-  // length still scales mildly with an unusually thick authored axis rule.
-  const len = axisTickLengthPx(level, lineWidth, ptToPx);
-  // Office's 6pt/4pt observation is the complete cross-tick length, not the
-  // length on each side of the axis. out/in use the full length on one side;
-  // cross splits it evenly around the rule.
-  const sideLen = mode === 'cross' ? len / 2 : len;
+  const sideLen = axisTickSideLengthPx(mode, level, lineWidth, ptToPx, labelAscentPx);
   const prevS = ctx.strokeStyle;
   const prevW = ctx.lineWidth;
   const prevDash = ctx.getLineDash?.() ?? [];
@@ -104,13 +103,56 @@ export function strokeAxisSegment(
 }
 
 
-export function axisTickLengthPx(
+/** Length of an axis tick mark on each side of the axis rule that it occupies.
+ *
+ *  Classic 2-D and surface axes pass `labelAscentPx` ({@link axisLabelAscentPx}).
+ *  Measured in Office vector exports, whatever the line width and chart size:
+ *  - a major tick is 1/3 of the label font's ascent: Noto Sans 7, 8 and 14 pt,
+ *    Calibri 10 pt (Word) and 18 pt (PowerPoint), Aptos Narrow 10 pt, Arial
+ *    Bold 12 pt and Calibri Italic 12 pt (Excel);
+ *  - a minor tick is 3/4 of the major one;
+ *  - `cross` has that length on both sides (the last three faces).
+ *  Inferred: other faces and axis types follow the same rule.
+ *
+ *  ChartEx axes omit it: their exports show 6 pt and 4 pt ticks, which here
+ *  still grow with an unusually thick axis rule, and `cross` halves that total. */
+export function axisTickSideLengthPx(
+  mode: string | null | undefined,
   level: 'major' | 'minor',
   lineWidth: number | undefined,
   ptToPx: number,
+  labelAscentPx?: number,
 ): number {
+  if (labelAscentPx != null) return labelAscentPx / 3 * (level === 'minor' ? 0.75 : 1);
   const baseLen = (level === 'minor' ? 4 : 6) * ptToPx;
-  return lineWidth ? Math.max(baseLen, lineWidth + 2 * ptToPx) : baseLen;
+  const total = lineWidth ? Math.max(baseLen, lineWidth + 2 * ptToPx) : baseLen;
+  return mode === 'cross' ? total / 2 : total;
+}
+
+
+/** Ascent of the face that draws an axis's tick labels, which sets the length
+ *  of the axis's classic ticks. Undefined for ChartEx, whose ticks do not
+ *  follow the font. Call it once per axis; the context state is restored.
+ *
+ *  `fontPx` is the size of {@link axisLabelPx} also where a painter draws
+ *  unsized labels in a fixed pixel range, so that ticks follow the chart scale. */
+export function axisLabelAscentPx(
+  ctx: CanvasRenderingContext2D,
+  chart: ChartModel,
+  axis: 'cat' | 'val' | Pick<SecondaryValueAxis, 'fontFace' | 'fontBold' | 'fontItalic'> | null | undefined,
+  fontPx: number,
+): number | undefined {
+  if (chartModelIsChartEx(chart)) return undefined;
+  const [face, bold, italic] = axis === 'cat'
+    ? [chart.catAxisFontFace, chart.catAxisFontBold, chart.catAxisFontItalic]
+    : axis === 'val'
+      ? [chart.valAxisFontFace, chart.valAxisFontBold, chart.valAxisFontItalic]
+      : [axis?.fontFace, axis?.fontBold, axis?.fontItalic];
+  const ascent = withProbeTextState(ctx, () => {
+    ctx.font = chartFontCss(FONT_BOX_PROBE_PX, chartFontFamily(chart, face, 'minor'), bold ?? false, italic ?? false);
+    return ctx.measureText('0').fontBoundingBoxAscent;
+  });
+  return fontPx * (ascent > 0 ? ascent / FONT_BOX_PROBE_PX : SYNTHETIC_ASCENT_EM);
 }
 
 
@@ -120,10 +162,10 @@ export function axisTickOutwardExtentPx(
   level: 'major' | 'minor',
   lineWidth: number | undefined,
   ptToPx: number,
+  labelAscentPx?: number,
 ): number {
   if (mode !== 'out' && mode !== 'cross') return 0;
-  const length = axisTickLengthPx(level, lineWidth, ptToPx);
-  return mode === 'cross' ? length / 2 : length;
+  return axisTickSideLengthPx(mode, level, lineWidth, ptToPx, labelAscentPx);
 }
 
 
@@ -328,6 +370,58 @@ export function catAxisReversed(chart: ChartModel): boolean {
 }
 
 
+/** Where the primary value axis of a category chart and its tick labels sit
+ *  along the category axis, as fractions of the plot from its default edge
+ *  (left; bottom for horizontal bars). 1 is the opposite edge, whose labels are
+ *  painted, and reserve their band, outside it.
+ *
+ *  The value axis follows the category axis (§21.2.2.33 / §21.2.2.34, PowerPoint
+ *  control exports): it crosses before the first category, after the last for
+ *  `crosses="max"`, or at the one-based category `crossesAt`: on the boundary
+ *  before it, or on its point with `crossBetween="midCat"`. Reversed categories
+ *  mirror that position. Labels of an axis inside the plot are on its left, or
+ *  on its right with reversed categories (`labelsFar`), while its ticks stay
+ *  left; above a horizontal axis is inferred (no control).
+ *
+ *  `low` / `high` labels stay at the first / last category: inferred from the
+ *  scatter controls, no category chart covers them.
+ *
+ *  A visible secondary value axis owns the opposite edge, so the primary one
+ *  then keeps the default edge. So does `crossesAt` on a date axis, which holds
+ *  a date serial instead of a category number (no control). */
+export function valueAxisPlacement(
+  chart: ChartModel,
+  categoryCount: number,
+): { axis: number; labels: number; labelsFar: boolean } {
+  if (chart.valAxisHidden || chart.secondaryValAxis?.hidden === false) {
+    return { axis: 0, labels: 0, labelsFar: false };
+  }
+  const at = chart.valAxisCrossesAt;
+  const crossing = at != null && Number.isFinite(at)
+    ? chart.catAxisIsDate === true ? 0
+      : clamp((at - 1) / Math.max(1, isCrossBetween(chart) ? categoryCount : categoryCount - 1), 0, 1)
+    : chart.valAxisCrosses === 'max' ? 1 : 0;
+  const reversed = catAxisReversed(chart);
+  const axis = reversed ? 1 - crossing : crossing;
+  const labels = chart.valAxisTickLabelPos === 'low' ? (reversed ? 1 : 0)
+    : chart.valAxisTickLabelPos === 'high' ? (reversed ? 0 : 1) : axis;
+  return { axis, labels, labelsFar: labels === 1 || (labels > 0 && reversed) };
+}
+
+
+/** Move the measured outer-layout insets with the bands of axes whose labels
+ *  sit at the opposite edge. The category title keeps the bottom edge. */
+export function moveOuterAxisInsets(
+  inset: ChartPad, valueRight: boolean, categoryTop: boolean, catTitleBandH: number,
+): void {
+  if (valueRight) [inset.l, inset.r] = [inset.r, inset.l];
+  if (categoryTop) {
+    inset.t += inset.b - catTitleBandH;
+    inset.b = catTitleBandH;
+  }
+}
+
+
 /** Whether to draw value-axis MAJOR gridlines. Office writes `<c:majorGridlines>`
  *  on the value axis by default, so the historical always-on behavior maps to
  *  "draw unless the model explicitly says the element is absent". `undefined`
@@ -435,8 +529,11 @@ export function drawChartDisplayUnitLabels(
   // Fallback anchors (fractions of the chart rect) for a label without an
   // authored manual layout: library policy. §21.2.2.46 dispUnitsLbl defines no
   // default position and no Office measurement is recorded (#1259).
+  // The label stays beside value-axis labels at the right of the plot.
+  const valueRight = /^(clusteredBar|stackedBar(Pct)?|(stacked)?(Line|line|Area|area)(Pct)?)$/.test(chart.chartType)
+    && chart.threeD == null && valueAxisPlacement(chart, chart.categories.length).labels === 1;
   const entries = [
-    { units: chart.valAxisDisplayUnits, vertical: true, fallbackX: rect.x + rect.w * 0.08, fallbackY: rect.y + rect.h * 0.12, axis: { size: chart.valAxisFontSizeHpt, bold: chart.valAxisFontBold, italic: chart.valAxisFontItalic, color: chart.valAxisFontColor, paintAuthored: chart.valAxisFontPaintAuthored, face: chart.valAxisFontFace } },
+    { units: chart.valAxisDisplayUnits, vertical: true, fallbackX: rect.x + rect.w * (valueRight ? 0.92 : 0.08), fallbackY: rect.y + rect.h * 0.12, axis: { size: chart.valAxisFontSizeHpt, bold: chart.valAxisFontBold, italic: chart.valAxisFontItalic, color: chart.valAxisFontColor, paintAuthored: chart.valAxisFontPaintAuthored, face: chart.valAxisFontFace } },
     { units: chart.catAxisDisplayUnits, vertical: false, fallbackX: rect.x + rect.w * 0.82, fallbackY: rect.y + rect.h * 0.82, axis: { size: chart.catAxisFontSizeHpt, bold: chart.catAxisFontBold, italic: chart.catAxisFontItalic, color: chart.catAxisFontColor, paintAuthored: chart.catAxisFontPaintAuthored, face: chart.catAxisFontFace } },
     { units: chart.secondaryValAxis?.displayUnits, vertical: true, fallbackX: rect.x + rect.w * 0.92, fallbackY: rect.y + rect.h * 0.12, axis: { size: chart.secondaryValAxis?.fontSizeHpt, bold: chart.secondaryValAxis?.fontBold, italic: chart.secondaryValAxis?.fontItalic, color: chart.secondaryValAxis?.fontColor, paintAuthored: chart.secondaryValAxis?.fontPaintAuthored, face: chart.secondaryValAxis?.fontFace } },
     { units: chart.secondaryCatAxis?.displayUnits, vertical: false, fallbackX: rect.x + rect.w * 0.82, fallbackY: rect.y + rect.h * 0.08, axis: { size: chart.secondaryCatAxis?.fontSizeHpt, bold: chart.secondaryCatAxis?.fontBold, italic: chart.secondaryCatAxis?.fontItalic, color: chart.secondaryCatAxis?.fontColor, paintAuthored: chart.secondaryCatAxis?.fontPaintAuthored, face: chart.secondaryCatAxis?.fontFace } },
@@ -953,6 +1050,9 @@ export function drawAxisTitles(
   legLeftW: number, legBottomH: number,
   catTitlePx: number, valTitlePx: number,
   horizontalValueAxis = false,
+  // Outer limit of the value-title band when the value axis labels are at the
+  // opposite edge: its right x, or its top y for a horizontal value axis.
+  oppositeValueTitleEdge?: number,
 ): void {
   const drawPrimaryTitle = (
     text: string,
@@ -967,6 +1067,7 @@ export function drawAxisTitles(
     manualLayout: ChartManualLayout | null | undefined,
     directStyle: ChartExStyle | null | undefined,
     fontSizeHpt: number | null | undefined,
+    oppositeEdge?: number,
   ): void => {
     // The frame outline is in points; the title font gives the host scale.
     const titlePtToPx = fontSizePx / axisTitleFontPx(fontSizeHpt, 1);
@@ -985,7 +1086,9 @@ export function drawAxisTitles(
     if (side === 'left') {
       drawAxisTitle(
         ctx, text,
-        x + legLeftW + axisTitleMargin(w) + fontSizePx / 2 + extra,
+        oppositeEdge != null
+          ? oppositeEdge - axisTitleMargin(w) - fontSizePx / 2 - extra
+          : x + legLeftW + axisTitleMargin(w) + fontSizePx / 2 + extra,
         py0 + ph / 2,
         side, fontSizePx, bold, italic, color, ph, fontFamily, authoredRotation,
         authoredVerticalMode, manualLayout, { x, y, w, h }, box,
@@ -996,7 +1099,9 @@ export function drawAxisTitles(
     drawAxisTitle(
       ctx, text,
       px0 + pw / 2,
-      y + h - legBottomH - axisTitleMargin(h) - fontSizePx / 2 - extra,
+      oppositeEdge != null
+        ? oppositeEdge + axisTitleMargin(h) + fontSizePx / 2 + extra
+        : y + h - legBottomH - axisTitleMargin(h) - fontSizePx / 2 - extra,
       side, fontSizePx, bold, italic, color, pw, fontFamily, authoredRotation,
       authoredVerticalMode, manualLayout, { x, y, w, h }, box,
       titlePtToPx,
@@ -1012,6 +1117,7 @@ export function drawAxisTitles(
       chart.valAxisTitleManualLayout,
       chart.valAxisTitleStyle,
       chart.valAxisTitleFontSizeHpt,
+      oppositeValueTitleEdge,
     );
   }
   if (chart.catAxisTitle) {
