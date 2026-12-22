@@ -97,6 +97,9 @@ impl DirectParagraphProperties {
     }
 }
 
+/// MS-DOC 2.9.260 StdfBase istdBase of a style that is based on no style.
+const STI_NIL: usize = 0x0fff;
+
 pub struct Formatting<'a> {
     pub characters: Index<'a>,
     paragraphs: Index<'a>,
@@ -120,6 +123,8 @@ pub struct Formatting<'a> {
     pub unsupported_piece_properties: bool,
     pub missing_tables: bool,
     pub unsupported_table_properties: bool,
+    /// sprmPIpgp and sprmTIpgp change nothing (see `html_blocks`).
+    plain_html_blocks: bool,
     /// MS-DOC 2.5.6 fcSttbfRMark/lcbSttbfRMark: raw SttbfRMark (revision
     /// author names), decoded only when a revision mark is projected. `None`
     /// records an out-of-range table so documents without revision marks are
@@ -173,6 +178,7 @@ impl<'a> Formatting<'a> {
             unsupported_piece_properties: false,
             missing_tables,
             unsupported_table_properties: false,
+            plain_html_blocks: super::html_blocks::are_plain(word, table),
             // FibRgFcLcb97 entry 51 (0x9A + 51 * 8).
             revision_authors: fkp::table_part(word, table, 0x232).ok(),
         })
@@ -185,14 +191,15 @@ impl<'a> Formatting<'a> {
         let (istd, applied) = fkp::paragraph_styles(&self.paragraphs, end_fc)?;
         Ok(match applied {
             Some(applied) if self.is_paragraph_style(applied) => applied,
-            // MS-DOC 2.6.2 gives such a paragraph the document defaults,
-            // which this reader does not resolve as a style: the PAPX style
-            // stands in for them.
-            Some(_) => crate::rejection::approximated(
-                "Word sprmPIstd without a paragraph style keeps the PAPX style",
-                istd,
+            None if self.is_paragraph_style(istd) || self.styles.is_empty() => istd,
+            // MS-DOC 2.6.2 sprmPIstd: an istd of an empty or nonexistent
+            // style, or of a style of a different type, "is equivalent to
+            // applying the paragraph and character document default
+            // formatting". stiNil has no properties and no base.
+            _ => crate::rejection::spec_default(
+                "Word paragraph style index references no paragraph style",
+                STI_NIL,
             ),
-            None => istd,
         })
     }
 
@@ -632,6 +639,7 @@ impl<'a> Formatting<'a> {
                 }
                 if (code >> 10) & 7 == 1
                     && !matches!(code, 0x2416 | 0x2417 | 0x6649 | 0x664a | 0x244b | 0x244c)
+                    && !(code == 0x6465 && self.plain_html_blocks)
                     && !props.apply(code, operand)?
                 {
                     self.unsupported_paragraph_properties = true;
@@ -736,6 +744,9 @@ impl<'a> Formatting<'a> {
             &mut self.budget,
             piece_filter,
             |code, operand, _, _from_piece| {
+                if code == 0x7469 && self.plain_html_blocks {
+                    return Ok(());
+                }
                 if interpret_table_styles && _from_piece && !piece_started {
                     native_geometry.begin_source();
                     piece_started = true;
@@ -1314,7 +1325,66 @@ mod tests {
             unsupported_piece_properties: false,
             missing_tables: true,
             unsupported_table_properties: false,
+            plain_html_blocks: false,
             revision_authors: Some(&[]),
+        }
+    }
+
+    /// MS-DOC 2.6.2 sprmPIstd: an istd without a paragraph style applies the
+    /// document default formatting.
+    #[test]
+    fn a_paragraph_without_a_paragraph_style_has_the_document_defaults() {
+        let style = |kind, papx: &'static [u8]| {
+            Some(Style {
+                base: STI_NIL,
+                kind,
+                chpx: &[],
+                papx,
+                table: None,
+                language_compatibility: StyleLanguageCompatibility::default(),
+            })
+        };
+        // Style 0 is centred; style 1 is a character style, style 2 empty.
+        const CENTERED: &[u8] = &[0x61, 0x24, 1];
+        for (istd, expected) in [
+            (0u16, 0usize),
+            (1, STI_NIL),
+            (2, STI_NIL),
+            (0xffff, STI_NIL),
+        ] {
+            let (mut word, table) = fkp::tests::fixture(Kind::Paragraph);
+            word[552] = 0;
+            word[553] = 1;
+            word[554..556].copy_from_slice(&istd.to_le_bytes());
+            let mut formatting = empty();
+            formatting.paragraphs = Index::read(&word, &table, Kind::Paragraph).unwrap();
+            formatting.styles = vec![style(1, CENTERED), style(2, &[]), None];
+            let id = formatting.paragraph_style(109).unwrap();
+            assert_eq!(id, expected, "{istd:#x}");
+            let paragraph = formatting
+                .direct_paragraph(id, None, 109, 0, &[])
+                .unwrap()
+                .paragraph;
+            assert_eq!(paragraph.alignment.as_str() == "center", istd == 0);
+        }
+    }
+
+    /// sprmPIpgp and sprmTIpgp matter only when a block has margins or
+    /// borders (`html_blocks`).
+    #[test]
+    fn plain_html_blocks_leave_paragraphs_and_rows_unchanged() {
+        const BLOCK: &[u8] = &[0x65, 0x64, 1, 0, 0, 0];
+        let row = [&[0x69, 0x74, 1, 0, 0, 0][..]];
+        for plain in [true, false] {
+            let mut formatting = empty();
+            formatting.plain_html_blocks = plain;
+            formatting
+                .apply_paragraph(&mut paragraph::Properties::default(), BLOCK)
+                .unwrap();
+            assert_eq!(formatting.unsupported_paragraph_properties, !plain);
+            formatting.interpret_table_styles = true;
+            formatting.table_properties_native(0, 1, &row).unwrap();
+            assert_eq!(formatting.unsupported_table_properties, !plain);
         }
     }
 
