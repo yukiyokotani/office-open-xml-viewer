@@ -74,6 +74,24 @@ describe('a text-anchored table over the lines before it', () => {
     expect(over(-50, { rows: 1 }, 27)).toMatchObject({ t27: [1, 280], A: [1, 290], C: [1, 310], R: [2, 0, 20], N: [2, 20] });
   });
 
+  it('starts the next page when the first text of the page would leave it', () => {
+    // 14 rows from y 25 leave 15pt of the page, too little for H's line of 24.
+    const head = p('H', '<w:spacing w:line="480" w:lineRule="exact"/>');
+    const tall = (rows: number) => table({ ...open, rows, y: -5 });
+    const next = { R: [2, 15, 20], N: [2, 295] };
+    expect(places(head + tall(14) + NEXT)).toMatchObject({ H: [1, 20], ...next });
+    expect(places(p('x') + p('H', '<w:pageBreakBefore/><w:spacing w:line="480" w:lineRule="exact"/>') + tall(14) + NEXT))
+      .toMatchObject({ H: [2, 20], R: [3, 15, 20], N: [3, 295] });
+    // With room for it, it moves below the table.
+    expect(places(head + tall(12) + NEXT)).toMatchObject({ R: [1, 39, 20], H: [1, 279], N: [1, 303] });
+  });
+
+  it('starts the next page with all its rows when it would divide over a line', () => {
+    // 3 rows of 6 would fit below the lines, and 14 of 16 below H.
+    expect(over(-10, { rows: 6 }, 21)).toMatchObject({ A: [1, 230], C: [1, 250], R: [2, 10, 20], N: [2, 130] });
+    expect(places(p('H') + table({ ...open, rows: 16, y: -5 }) + NEXT)).toMatchObject({ H: [1, 20], R: [2, 15, 20], N: [3, 40] });
+  });
+
   it('places several such tables from where the ones before left the text', () => {
     const one = (label: string) => table({ rows: 1, overlap: 'overlap', y: -10, label });
     expect(places(lines(3) + one('R') + p('x') + p('y') + one('S') + NEXT))
@@ -109,6 +127,26 @@ describe('a text-anchored table over the lines before it', () => {
       expect(columns(lines(27) + ANCHOR + narrow + NEXT))
         .toMatchObject({ t27: [1, 280], A: [1, 290], R: [1, 0, 155], N: [1, 40] });
     });
+
+    it('starts the next column when the first text of theirs would leave it', () => {
+      const tall = table({ ...open, rows: 14, w: 125, y: -5, hAnchor: 'text' });
+      expect(columns(p('H', '<w:spacing w:line="480" w:lineRule="exact"/>') + tall + NEXT))
+        .toMatchObject({ H: [1, 20], R: [1, 15, 155], N: [1, 295] });
+    });
+  });
+
+  it('lays out again only from the lines a table covers', () => {
+    const tables = (count: number) => {
+      const body = Array.from({ length: count }, (_, i) =>
+        p(`a${i}`) + table({ rows: 1, overlap: 'overlap', y: -5, label: `R${i}` })).join('');
+      work.blocks = 0;
+      const at = places(body + NEXT);
+      // Each table stands 5pt below the text before it, and its line below it.
+      for (let i = 0; i < count; i += 1) expect([at[`R${i}`], at[`a${i}`]]).toEqual([[1, 25 + 35 * i, 20], [1, 45 + 35 * i]]);
+      return work.blocks;
+    };
+    // A line and its table, each placed twice.
+    expect([tables(4), tables(8)]).toEqual([17, 33]);
   });
 
   it('lays out only the page of each table again', () => {

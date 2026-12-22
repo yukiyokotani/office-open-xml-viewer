@@ -515,6 +515,9 @@ export interface BodyLayoutSession {
   measureLineNumberGlyph(text: string): LineNumberGlyphMetrics;
   resetPageAcquisition(location: BodyAcquisitionLocation): void;
   moveAcquisitionCursor(location: BodyAcquisitionLocation): void;
+  /** What takes the page's float registries back to their present content
+   * (`word-text-table-earlier-line-push`). */
+  capturePageAcquisition?(): () => void;
   flowRegistrySnapshot(): BodyFlowRegistrySnapshotPt;
   commitFlowRegistryDelta(delta: BodyFlowRegistryDeltaPt): void;
   /**
