@@ -56,15 +56,15 @@ describe('parser-preserved unimplemented formula inlets', () => {
 });
 
 describe('expression ingress', () => {
-  // Mathematically TRUE (1*1+2*1>0), but SUMPRODUCT is not in the
+  // Mathematically TRUE ((1-1)^2+(2-1)^2>0), but SUMXMY2 is not in the
   // evaluator's function table.
-  const sumproductCells = [num(1, 1, 1), num(2, 1, 2), num(1, 2, 1), num(2, 2, 1), num(1, 3, 5)];
-  const sumproduct: CfRule = {
-    type: 'expression', formula: 'SUMPRODUCT(A1:A2,B1:B2)>0', dxfId: 1, priority: 1, stopIfTrue: true,
+  const unlistedCells = [num(1, 1, 1), num(2, 1, 2), num(1, 2, 1), num(2, 2, 1), num(1, 3, 5)];
+  const unlisted: CfRule = {
+    type: 'expression', formula: 'SUMXMY2(A1:A2,B1:B2)>0', dxfId: 1, priority: 1, stopIfTrue: true,
   };
 
-  it('an unsupported SUMPRODUCT keeps the lower rule and does not stop', () => {
-    const ws = sheet(sumproductCells, [{ sqref: [C1], rules: [lowerRed, sumproduct] }]);
+  it('an unsupported SUMXMY2 keeps the lower rule and does not stop', () => {
+    const ws = sheet(unlistedCells, [{ sqref: [C1], rules: [lowerRed, unlisted] }]);
     const before = structuredClone(ws.rows);
     const result = evaluate(ws, 1, 3);
     expect(result.fontColor).toBeUndefined();
@@ -76,7 +76,7 @@ describe('expression ingress', () => {
   it('valid FALSE / zero / Excel error results are no-matches that do not stop', () => {
     for (const formula of ['FALSE', '0', '#N/A=1', '1/0>0', 'A1>100']) {
       const rule: CfRule = { type: 'expression', formula, dxfId: 1, priority: 1, stopIfTrue: true };
-      const result = evaluate(sheet(sumproductCells, [{ sqref: [C1], rules: [rule, lowerRed] }]), 1, 3);
+      const result = evaluate(sheet(unlistedCells, [{ sqref: [C1], rules: [rule, lowerRed] }]), 1, 3);
       expect(result.fill?.fgColor, formula).toBe('#FF0000');
     }
   });
@@ -90,8 +90,8 @@ describe('expression ingress', () => {
 
   it('a supported stopping rule prevents evaluation of lower rules', () => {
     const stop: CfRule = { type: 'expression', formula: 'TRUE', dxfId: 1, priority: 1, stopIfTrue: true };
-    const lower = { ...sumproduct, priority: 2, stopIfTrue: false };
-    const result = evaluate(sheet(sumproductCells, [{ sqref: [C1], rules: [stop, lower, lowerRed] }]), 1, 3);
+    const lower = { ...unlisted, priority: 2, stopIfTrue: false };
+    const result = evaluate(sheet(unlistedCells, [{ sqref: [C1], rules: [stop, lower, lowerRed] }]), 1, 3);
     expect(result.fontColor).toBe('#0000FF');
     expect(result.fill).toBeUndefined();
   });

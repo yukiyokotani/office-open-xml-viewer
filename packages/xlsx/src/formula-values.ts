@@ -211,6 +211,11 @@ export function flattenPropagatingErrors(args: EvalValue[], ctx: EvalCtx, zeros 
   return args.flatMap(a => flatten(a, ctx, zeros)).map(v => operand(v));
 }
 
+/** The numbers among the arguments' elements; the first error propagates. */
+export function numbersOf(args: EvalValue[], ctx: EvalCtx, zeros = false): number[] {
+  return flattenPropagatingErrors(args, ctx, zeros).filter(v => typeof v === 'number') as number[];
+}
+
 /** Logical operand (§18.17.2.2: 0 tests FALSE, any other number TRUE; an
  * empty cell is FALSE). Neither ECMA-376 nor Microsoft's documentation says
  * how other text converts to a logical (OASIS OpenFormula §6.3.12 calls it

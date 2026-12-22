@@ -1,13 +1,15 @@
 import { excelSerialToUtcDate, isExcelDisplayDateSerial, utcDateToExcelSerial } from '@silurus/ooxml-core';
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
 import type { Cell, DefinedName } from './types.js';
+import { DATE_FUNCTIONS } from './formula-dates.js';
 import { indexPart, LOOKUP_FUNCTIONS, valueIndex } from './formula-lookup.js';
+import { STATISTICAL_FUNCTIONS } from './formula-statistics.js';
 import {
   applyCmp, asciiFold, broadcast, cellTextIsNumberLike, checkSingleWildcard, compilePattern,
   createFormulaWorkBudget, errorValue, evalArray, type EvalArray, type EvalCtx, type EvalScalar, type EvalValue,
-  extendedNumber, flatten, flattenPropagatingErrors, foldText, formulaError, FormulaErrorValue,
+  extendedNumber, flatten, foldText, formulaError, FormulaErrorValue,
   type FormulaEvaluation, FormulaFailure, type FormulaFunction, type FormulaWorkBudget, isLogicalSpelling,
-  isMulti, isNumberLikeText, MAX_RANGE_CELLS, operand, orderKey, parseNumericText, singleCellValue, spend,
+  isMulti, isNumberLikeText, MAX_RANGE_CELLS, numbersOf, operand, orderKey, parseNumericText, singleCellValue, spend,
   textEquals, textOperandMatch, toBool, toNum, toScalar, toStr, wildcardMatch, wildcardStepLimit,
 } from './formula-values.js';
 export {
@@ -657,13 +659,16 @@ const FUNCTIONS: Readonly<Record<string, FormulaFunction>> = {
   IFNA: [2, 2], NA: [0, 0],
   COUNTIFS: [2, 254, -1], SUMIFS: [3, 255, -1], AVERAGEIFS: [3, 255, -1], MAXIFS: [3, 255, -1], MINIFS: [3, 255, -1],
   ISEVEN: [1, 1, -1], ISODD: [1, 1, -1], ROWS: [1, 1, -1], COLUMNS: [1, 1, -1],
-  CHOOSE: [2, 255], ...LOOKUP_FUNCTIONS,
+  CHOOSE: [2, 255], ...LOOKUP_FUNCTIONS, ...STATISTICAL_FUNCTIONS, ...DATE_FUNCTIONS,
 };
 
 // Functions added after ECMA-376 are stored with the `_xlfn.` prefix
 // ([MS-XLSX] 2.2.2 future functions); the unprefixed spelling stays accepted
 // as before. Any other prefixed name is unsupported.
-const FUTURE_FUNCTIONS = new Set(['IFNA', 'IFS', 'CONCAT', 'MAXIFS', 'MINIFS']);
+const FUTURE_FUNCTIONS = new Set([
+  'IFNA', 'IFS', 'CONCAT', 'MAXIFS', 'MINIFS', 'ISOWEEKNUM', 'RANK.EQ', 'RANK.AVG', 'PERCENTILE.INC',
+  'PERCENTILE.EXC', 'QUARTILE.INC', 'QUARTILE.EXC', 'STDEV.S', 'STDEV.P', 'VAR.S', 'VAR.P',
+]);
 
 function functionName(spelling: string): string {
   const name = spelling.toUpperCase();
@@ -1000,10 +1005,10 @@ function callBuiltin(name: string, args: EvalValue[], ctx: SheetCtx): EvalValue 
     case 'LOG10':      { const n = toNum(args[0]); return n <= 0 ? formulaError('#NUM!') : Math.log10(n); }
     // ── Aggregates ──────────────────────────────────────────────────────────
     // No number at all is 0 (`Infinity % Infinity` is NaN).
-    case 'MIN':        return numbersOf(args, ctx).reduce((a, b) => Math.min(a, b), Infinity) % Infinity || 0;
-    case 'MAX':        return numbersOf(args, ctx).reduce((a, b) => Math.max(a, b), -Infinity) % Infinity || 0;
-    case 'SUM':        return numbersOf(args, ctx).reduce((a, b) => a + b, 0);
-    case 'AVERAGE':    { const ns = numbersOf(args, ctx, false); return ns.length ? ns.reduce((a, b) => a + b, 0) / ns.length : formulaError('#DIV/0!'); }
+    case 'MIN':        return numbersOf(args, ctx, true).reduce((a, b) => Math.min(a, b), Infinity) % Infinity || 0;
+    case 'MAX':        return numbersOf(args, ctx, true).reduce((a, b) => Math.max(a, b), -Infinity) % Infinity || 0;
+    case 'SUM':        return numbersOf(args, ctx, true).reduce((a, b) => a + b, 0);
+    case 'AVERAGE':    { const ns = numbersOf(args, ctx); return ns.length ? ns.reduce((a, b) => a + b, 0) / ns.length : formulaError('#DIV/0!'); }
     case 'COUNT':      return args.flatMap(a => flatten(a, ctx)).filter(v => typeof v === 'number').length;
     // Microsoft COUNTA documentation counts empty text, including cached "";
     // an absent/empty cell is null, which remains excluded.
@@ -1212,11 +1217,6 @@ function search(needle: string, text: string, start: number, ctx: EvalCtx): Eval
   spend(ctx, limit - steps + 1);
   if (at < 0 || !wildcardMatch(pattern, hay, at, true, ctx)) return formulaError('#VALUE!');
   return at + 1;
-}
-
-/** The numbers among the arguments' elements; the first error propagates. */
-function numbersOf(args: EvalValue[], ctx: EvalCtx, zeros = true): number[] {
-  return flattenPropagatingErrors(args, ctx, zeros).filter(v => typeof v === 'number') as number[];
 }
 
 /** §18.17.7.278 ROUND. Normative: digits 0–4 round down and 5–9 round up by

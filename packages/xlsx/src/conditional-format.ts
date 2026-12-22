@@ -35,7 +35,6 @@ export interface CompiledCfRule {
   /** Threshold admission (#1547): a cfvo the library cannot resolve without
    *  guessing. Such a scale rule is skipped (no paint, no stop). */
   thresholdUnsupported?: boolean;
-  thresholdInvalid?: boolean;
 }
 
 export interface CfContext {
@@ -112,13 +111,6 @@ function collectNumericValuesInRanges(worksheet: Worksheet, ranges: WorksheetCel
   return out;
 }
 
-/** Why a cfvo threshold could not be resolved without guessing. */
-type CfvoFailure = 'unsupported' | 'invalid';
-
-/** A resolved cfvo threshold, or the failure that keeps the rule from using a
- *  guessed threshold. */
-type CfvoResolution = number | CfvoFailure;
-
 /** Evaluates a rule's formula for the cell at `row`/`col`. Relative
  *  references are anchored at the top-left of the rule's first range. */
 function evaluateRuleFormula(
@@ -149,20 +141,20 @@ type EvaluateThreshold = (formula: string) => number | undefined;
 /**
  * The numeric parameter of a non-min/max cfvo (ECMA-376 §18.3.1.11 `val`,
  * which [MS-OI29500] restricts to a conditional-formatting formula, or the
- * x14 `xm:f` text). A formula without a numeric result is `unsupported` and a
- * `formula` cfvo without text is `invalid`, so no threshold is invented. An
- * absent value of another kind keeps the library's existing default.
+ * x14 `xm:f` text): null when a formula has no numeric result or a `formula`
+ * cfvo no text, so no threshold is invented, and undefined for an absent value
+ * of another kind, which keeps the library's existing default.
  */
-function cfvoParameter(cfv: CfValue | CfStop, evaluate: EvaluateThreshold): number | undefined | CfvoFailure {
+function cfvoParameter(cfv: CfValue | CfStop, evaluate: EvaluateThreshold): number | undefined | null {
   const text = cfv.value;
   if (text == null || text.trim() === '') {
-    return cfv.kind === 'formula' ? 'invalid' : undefined;
+    return cfv.kind === 'formula' ? null : undefined;
   }
   const literal = decodeCfLiteral(text);
-  return typeof literal === 'number' ? literal : evaluate(text) ?? 'unsupported';
+  return typeof literal === 'number' ? literal : evaluate(text) ?? null;
 }
 
-function resolveCfvoValue(cfv: CfValue | CfStop, samples: number[], evaluate: EvaluateThreshold): CfvoResolution {
+function resolveCfvoValue(cfv: CfValue | CfStop, samples: number[], evaluate: EvaluateThreshold): number | null {
   // A full-column CF range can exceed the JS argument stack. Scan in place;
   // this keeps the same extrema without spreading the whole range.
   let minv = samples.length ? Infinity : 0;
@@ -175,9 +167,9 @@ function resolveCfvoValue(cfv: CfValue | CfStop, samples: number[], evaluate: Ev
   if (cfv.kind === 'max') return maxv;
   // Unsupported x14 autoMin/autoMax need a zero clamp, not the standard
   // extrema; unknown types must not acquire the former default numeric 0.
-  if (!['num', 'formula', 'percent', 'percentile'].includes(cfv.kind)) return 'unsupported';
+  if (!['num', 'formula', 'percent', 'percentile'].includes(cfv.kind)) return null;
   const n = cfvoParameter(cfv, evaluate);
-  if (typeof n === 'string') return n;
+  if (n === null) return n;
   switch (cfv.kind) {
     case 'percent': {
       const p = n ?? 50;
@@ -196,18 +188,10 @@ function resolveCfvoValue(cfv: CfValue | CfStop, samples: number[], evaluate: Ev
 }
 
 /** Admit every threshold of a rule, or flag the rule and return undefined. */
-function admitThresholds(entry: CompiledCfRule, values: CfvoResolution[]): number[] | undefined {
-  let admitted = true;
-  for (const value of values) {
-    if (value === 'unsupported') {
-      entry.thresholdUnsupported = true;
-      admitted = false;
-    } else if (value === 'invalid') {
-      entry.thresholdInvalid = true;
-      admitted = false;
-    }
-  }
-  return admitted ? (values as number[]) : undefined;
+function admitThresholds(entry: CompiledCfRule, values: (number | null)[]): number[] | undefined {
+  if (!values.includes(null)) return values as number[];
+  entry.thresholdUnsupported = true;
+  return undefined;
 }
 
 export function compileCf(
@@ -451,10 +435,6 @@ function applyDxfToResult(result: CfResult, dxf: Dxf | null | undefined): void {
   }
 }
 
-function hasThresholdFailure(entry: CompiledCfRule): boolean {
-  return entry.thresholdUnsupported === true || entry.thresholdInvalid === true;
-}
-
 /**
  * The activity condition of a colorScale / dataBar / iconSet rule: its
  * optional formula ([MS-XLSX] 2.6.27 CT_CfRule: "When the formula returns
@@ -476,7 +456,7 @@ function admitScaleRule(
   col: number,
   cfCtx: CfContext,
 ): boolean {
-  if (hasThresholdFailure(entry)) return false;
+  if (entry.thresholdUnsupported) return false;
   return formula == null || formulaEvaluationToBool(evaluateRuleFormula(formula, entry.sqref, row, col, cfCtx));
 }
 
@@ -555,7 +535,7 @@ export function evaluateCf(
       // A scale rule "evaluates to true" for every numeric cell it formats
       // while its activity condition holds and its thresholds are admitted
       // (admitScaleRule).
-      if (numVal == null || (!hasThresholdFailure(entry) && !entry.iconThresholds?.length)) continue;
+      if (numVal == null || (!entry.thresholdUnsupported && !entry.iconThresholds?.length)) continue;
       if (!admitScaleRule(entry, rule.activeFormula, row, col, cfCtx)) continue;
       const thresholds = entry.iconThresholds;
       if (!thresholds?.length) continue;
@@ -576,7 +556,7 @@ export function evaluateCf(
         result.iconSet = { name: rule.iconSet, index: iconIdx };
       }
     } else if (rule.type === 'colorScale') {
-      if (numVal == null || (!hasThresholdFailure(entry) && !entry.scaleStops)) continue;
+      if (numVal == null || (!entry.thresholdUnsupported && !entry.scaleStops)) continue;
       if (!admitScaleRule(entry, rule.activeFormula, row, col, cfCtx)) continue;
       const scaleStops = entry.scaleStops;
       if (!scaleStops) continue;
@@ -587,7 +567,7 @@ export function evaluateCf(
       }
     } else if (rule.type === 'dataBar') {
       if (numVal == null
-        || (!hasThresholdFailure(entry) && (entry.barMin == null || entry.barMax == null))) continue;
+        || (!entry.thresholdUnsupported && (entry.barMin == null || entry.barMax == null))) continue;
       if (!admitScaleRule(entry, rule.activeFormula, row, col, cfCtx)) continue;
       const barMin = entry.barMin;
       const barMax = entry.barMax;

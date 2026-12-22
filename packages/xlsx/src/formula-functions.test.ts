@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { createFormulaWorkBudget, evaluateFormula } from './formula.js';
 import type { Cell, CellValue, DefinedName } from './types.js';
 
-// #1547: references, operators, element-wise evaluation and lookups.
+// #1547: references, operators, element-wise evaluation, lookup, statistical
+// and calendar functions.
 
 type Raw = number | string | boolean | null | { error: string };
 
@@ -136,6 +137,69 @@ describe('lookup functions', () => {
       expect(result(`MATCH("apple",${range},0)`, data)).toBe(2);
       expect(result(`COUNTIF(${range},"apple")`, data)).toBe(2);
       expect(result(`COUNTIF(${range},7)`, data)).toBe(1);
+    }
+  });
+});
+
+describe('statistical functions', () => {
+  // A: 7, 3.5, 3.5, 1, 2 (§18.17.7.269); B: numbers with a text, a logical and a blank; C: an error.
+  const data = sheet([
+    [7, 1, 2], [3.5, 'x', { error: '#N/A' }], [3.5, true, 4], [1, null, 5], [2, 4, 6],
+  ]);
+
+  it.each([
+    ['SUMPRODUCT($A$1:$A$5,$A$1:$A$5)', 49 + 12.25 * 2 + 5], ['SUMPRODUCT($B$1:$B$5)', 5], ['SUMPRODUCT($A$1:$A$5,$A$1:$A$4)', '#VALUE!'],
+    ['SUMPRODUCT($A$1:$A$2,$A$1:$B$1)', '#VALUE!'], ['SUMPRODUCT(($A$1:$A$5>2)*($B$1:$B$5<>""))', 3], ['SUMPRODUCT($C$1:$C$5)', '#N/A'],
+    ['SUMPRODUCT(--ISNUMBER(SEARCH($B$2,"ax")))', 1], ['SUMPRODUCT(($A:$A=3.5)*1)', 2], ['SUMPRODUCT($A:$A,$B:$B)', 15], ['SUMPRODUCT(($A$1:$A$5>2)*1,$A$1:$A$5)', 14],
+    ['SUMPRODUCT(($A:$A="")*1)', 'unsupported'], ['SUMPRODUCT($A$1:$A$5>2)', 0],
+    ['LARGE($A$1:$A$5,1)', 7], ['LARGE($A$1:$A$5,3)', 3.5], ['SMALL($A$1:$A$5,2)', 2], ['LARGE($A$1:$A$5,6)', '#NUM!'], ['SMALL($A$1:$A$5,0)', '#NUM!'],
+    ['LARGE($A$1:$A$5,1.5)', 'unsupported'], ['LARGE($B$1:$B$5,2)', 1], ['SMALL($C$1:$C$5,1)', '#N/A'], ['SMALL($A:$A,1)', 1], ['SUM(LARGE($A$1:$A$5,ROW($A$1:$A$2)))', 10.5],
+    ['RANK(A2,$A$1:$A$5,1)', 3], ['RANK(A1,$A$1:$A$5,1)', 5], ['RANK(A2,$A$1:$A$5)', 2], ['RANK(9,$A$1:$A$5)', '#N/A'],
+    ['_xlfn.RANK.EQ(1,$A$1:$A$5)', 5], ['_xlfn.RANK.AVG(A2,$A$1:$A$5)', 2.5], ['RANK(A4,$A:$A,0)', 5],
+    ['MEDIAN(10,20)', 15], ['MEDIAN(-3.5,1.4,6.9,-4.5)', expect.closeTo(-1.05)], ['MEDIAN($A$1:$A$5)', 3.5], ['MEDIAN($B$1:$B$5)', 2.5], ['MEDIAN($B$2)', '#NUM!'], ['MEDIAN("4",TRUE)', 2.5],
+    ['PERCENTILE($A$1:$A$5,0.25)', 2], ['PERCENTILE($A$1:$A$5,0.9)', expect.closeTo(5.6)], ['PERCENTILE($A$1:$A$5,1.1)', '#NUM!'], ['_xlfn.PERCENTILE.INC($A$1:$A$5,1)', 7],
+    ['_xlfn.PERCENTILE.EXC($A$1:$A$5,0.25)', 1.5], ['_xlfn.PERCENTILE.EXC($A$1:$A$5,0.1)', '#NUM!'],
+    ['QUARTILE($A$1:$A$5,1)', 2], ['QUARTILE($A$1:$A$5,1.9)', 2], ['QUARTILE($A$1:$A$5,4)', 7], ['QUARTILE($A$1:$A$5,5)', '#NUM!'], ['_xlfn.QUARTILE.EXC($A$1:$A$5,3)', 5.25],
+    ['_xlfn.QUARTILE.EXC($A$1:$A$5,0)', '#NUM!'], ['PERCENTILE($B$2:$B$3,0.5)', 'unsupported'],
+    ['VAR($B$1:$B$5)', 4.5], ['VARP($B$1:$B$5)', 2.25], ['_xlfn.STDEV.P($B$1:$B$5)', 1.5], ['STDEV($B$1)', '#DIV/0!'], ['STDEVP($B$1)', 0], ['STDEV(2,4,4,4,5,5,7,9)^2', expect.closeTo(32 / 7)],
+    ['STDEV.S(1,2)', expect.closeTo(Math.SQRT1_2)],
+  ])('%s', (formula, expected) => expect(result(formula, data)).toEqual(expected));
+});
+
+describe('calendar functions', () => {
+  // A: 2006-01-02 and 2006-01-16 as holidays, a Saturday, text.
+  const data = sheet([[38719, 'x'], [38733, null], [38724, null], [null, null]]);
+
+  it.each([
+    // §18.17.7.226/347 examples.
+    ['NETWORKDAYS(DATE(2006,1,1),DATE(2006,1,31))', 22], ['NETWORKDAYS(DATE(2006,1,31),DATE(2006,1,1))', -22],
+    ['NETWORKDAYS(DATE(2006,1,1),DATE(2006,2,1),$A$1:$A$4)', 21], ['NETWORKDAYS(DATE(2006,1,7),DATE(2006,1,8))', 0], ['NETWORKDAYS(DATE(2006,1,2),DATE(2006,1,2))', 1],
+    ['NETWORKDAYS(DATE(2006,1,2)+0.9,DATE(2006,1,3)+0.1)', 2], ['NETWORKDAYS(-1,5)', '#NUM!'], ['NETWORKDAYS(1,5,$B$1:$B$2)', 'unsupported'],
+    ['WORKDAY(DATE(2006,1,1),0)', 38718], ['WORKDAY(DATE(2006,1,1),1)', 38719], ['WORKDAY(DATE(2006,1,1),1,$A$1:$A$4)', 38720],
+    ['WORKDAY(DATE(2006,1,6),1)', 38726], ['WORKDAY(DATE(2006,1,9),-1)', 38723], ['WORKDAY(DATE(2006,1,7),-1)', 38723], ['WORKDAY(DATE(2006,1,17),-1,$A$1:$A$4)', 38730],
+    ['WORKDAY(DATE(2006,1,2),10,$A$1:$A$4)', 38734], ['WORKDAY(1,-10)', '#NUM!'],
+    ['WEEKNUM(DATE(2006,1,1))', 1], ['WEEKNUM(DATE(2006,1,1),1)', 1], ['WEEKNUM(DATE(2006,1,2),2)', 2], ['WEEKNUM(DATE(2006,1,1),21)', 52], ['WEEKNUM(DATE(2024,12,30),21)', 1],
+    ['_xlfn.ISOWEEKNUM(DATE(2020,12,31))', 53], ['WEEKNUM(DATE(2006,1,7),16)', 2], ['WEEKNUM(DATE(2006,12,31),17)', 53], ['WEEKNUM(DATE(2006,1,1),18)', '#NUM!'],
+    ['WEEKDAY(DATE(2006,2,1),11)', 3], ['WEEKDAY(DATE(2006,2,1),12)', 2], ['WEEKDAY(DATE(2006,2,1),3)', 2], ['WEEKDAY(DATE(2006,2,1),17)', 4], ['WEEKDAY(DATE(2006,2,1),4)', '#NUM!'], ['WEEKDAY(-1)', '#NUM!'],
+  ])('%s', (formula, expected) => expect(result(formula, data)).toEqual(expected));
+
+  it('agrees with a day-by-day count in both date systems', () => {
+    for (const date1904 of [false, true]) {
+      const ctx = { ...sheet([]), date1904 };
+      const isWorkday = (serial: number) => (result(`WEEKDAY(${serial},2)`, ctx) as number) < 6;
+      for (let start = 100; start < 107; start++) {
+        let count = isWorkday(start) ? 1 : 0;
+        for (let end = start + 1; end < start + 20; end++) {
+          if (isWorkday(end)) {
+            count++;
+            expect(result(`WORKDAY(${start},${count - (isWorkday(start) ? 1 : 0)})`, ctx)).toBe(end);
+          }
+          expect(result(`NETWORKDAYS(${start},${end})`, ctx)).toBe(count);
+          if (isWorkday(start)) {
+            expect(result(`WORKDAY(${end},${-(count - (isWorkday(end) ? 1 : 0))})`, ctx)).toBe(count - (isWorkday(end) ? 1 : 0) ? start : end);
+          }
+        }
+      }
     }
   });
 });
