@@ -15,11 +15,11 @@ heading and remove this comment. -->
 Minor release. It adds a heading outline for Word documents, cancellation of
 `load()` with an `AbortSignal`, picture reads in Node without a canvas, Word
 run effects, vertical text in Excel shapes and more conditional-format
-formulas. Font fallbacks and metrics no longer depend on font family names,
-Word line breaking and pagination follow more of the document's settings, and
-more DOC, XLS and PPT files open. It also contains the fixes of 0.91.1 and
-0.91.2. Most applications need no code change; read the next section before
-upgrading.
+formulas. Fallbacks for missing fonts are chosen from the font data in the
+document, Word line breaking and pagination follow more of the document's
+settings, and more DOC, XLS and PPT files open. It also contains the fixes of
+0.91.1 and 0.91.2. Most applications need no code change; read the next
+section before upgrading.
 
 ### Changes to check when upgrading
 
@@ -47,8 +47,8 @@ upgrading.
 - **Legacy file detection:** DOC, XLS and PPT files are recognised by the
   streams directly under the root of the file, without regard to case. An
   embedded object of another type no longer hides the type of the file. An
-  input that is no longer claimed reports `legacy-binary-format` or `not-ooxml` instead of a
-  companion error (#2540).
+  input that is no longer claimed reports `legacy-binary-format` or
+  `not-ooxml` instead of a companion error (#2540).
 
 ### Added
 
@@ -92,9 +92,9 @@ upgrading.
 
 ### Changed
 
-- **Font fallbacks and metrics:** a missing font is replaced by its family,
-  pitch, character set and PANOSE data in the document, not by its name. The
-  built-in table of metrics for certain families is removed: line heights,
+- **Font fallbacks and metrics:** the fallback for a missing font is chosen
+  from the family, pitch, character set and PANOSE data that the document
+  gives for it. The built-in table of metrics for certain families is removed: line heights,
   widths and decorations come from the face that is drawn and from the
   document. The table of substitute fonts, such as Carlito for Calibri, is
   unchanged. Pages set in a font that is neither installed nor served can
