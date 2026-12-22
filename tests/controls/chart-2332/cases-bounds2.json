@@ -1,0 +1,209 @@
+[
+  {
+    "id": "bounds2-01",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 1,
+    "parameter": "column, outEnd, 20 to 80; absent",
+    "question": "Which labels are drawn, and where?"
+  },
+  {
+    "id": "bounds2-02",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 4,
+    "parameter": "column, ctr, 20 to 80; absent",
+    "question": "Which labels are drawn, and where?"
+  },
+  {
+    "id": "bounds2-03",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 7,
+    "parameter": "column, inBase, 20 to 80; absent",
+    "question": "Which labels are drawn, and where?"
+  },
+  {
+    "id": "bounds2-04",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 10,
+    "parameter": "column, values -40 to -95, -80 to -20; absent",
+    "question": "Which labels are drawn, and where?"
+  },
+  {
+    "id": "bounds2-05",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 1,
+    "parameter": "column, outEnd, 20 to 80; val 0",
+    "question": "Which labels are drawn, and where?"
+  },
+  {
+    "id": "bounds2-06",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 4,
+    "parameter": "column, ctr, 20 to 80; val 0",
+    "question": "Which labels are drawn, and where?"
+  },
+  {
+    "id": "bounds2-07",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 7,
+    "parameter": "column, inBase, 20 to 80; val 0",
+    "question": "Which labels are drawn, and where?"
+  },
+  {
+    "id": "bounds2-08",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 10,
+    "parameter": "column, values -40 to -95, -80 to -20; val 0",
+    "question": "Which labels are drawn, and where?"
+  },
+  {
+    "id": "bounds2-09",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 1,
+    "parameter": "line with values, 20 to 80; val 0",
+    "question": "Which labels are drawn, and where?"
+  },
+  {
+    "id": "bounds2-10",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 4,
+    "parameter": "area with values, 20 to 80; val 0",
+    "question": "Which labels are drawn, and where?"
+  },
+  {
+    "id": "bounds2-11",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 7,
+    "parameter": "stack 10+30, 30+60, 15+10, 60+30; 20 to 80; val 0",
+    "question": "Which labels are drawn, and where?"
+  },
+  {
+    "id": "bounds2-12",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 10,
+    "parameter": "scatter with values, 20 to 80; val 0",
+    "question": "Which labels are drawn, and where?"
+  },
+  {
+    "id": "bounds2-13",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 1,
+    "parameter": "column, error bars 25, 20 to 80",
+    "question": "What is cut at the plot edge, and what is left out?"
+  },
+  {
+    "id": "bounds2-14",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 4,
+    "parameter": "scatter line, x 2 to 4, y 20 to 80",
+    "question": "What is cut at the plot edge, and what is left out?"
+  },
+  {
+    "id": "bounds2-15",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 7,
+    "parameter": "line, drop lines, 20 to 80",
+    "question": "What is cut at the plot edge, and what is left out?"
+  },
+  {
+    "id": "bounds2-16",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 10,
+    "parameter": "high-low lines, up/down bars, 20 to 80",
+    "question": "What is cut at the plot edge, and what is left out?"
+  },
+  {
+    "id": "bounds2-17",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 1,
+    "parameter": "stacked lines 50 and 45 over columns, error 20",
+    "question": "Axis range, and position and length of the error bars."
+  },
+  {
+    "id": "bounds2-18",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 4,
+    "parameter": "line 60 over columns, error 20, 20 to 70",
+    "question": "What is cut at the plot edge, and what is left out?"
+  },
+  {
+    "id": "bounds2-19",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 7,
+    "parameter": "line 60 on a secondary axis, error 20",
+    "question": "Axis range, and position and length of the error bars."
+  },
+  {
+    "id": "bounds2-20",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 10,
+    "parameter": "line trend, forward 2",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "bounds2-21",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 1,
+    "parameter": "line trend, forward 0.5, backward 0.5",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "bounds2-22",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 4,
+    "parameter": "column trend, forward 1.5",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "bounds2-23",
+    "file": "chart-2332-bounds2.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 7,
+    "parameter": "line trend, forward 2, midCat",
+    "question": "Number of category slots, and the ends of the trendline."
+  }
+]
