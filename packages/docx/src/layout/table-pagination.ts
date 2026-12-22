@@ -2243,7 +2243,8 @@ function selectCell(
   if (cell.verticalText) {
     // ECMA-376 §17.4.72: rotated lines run along the row, so the block axis
     // is the cell width and cannot be sliced across a page break. The first
-    // fragment owns the whole rotated content.
+    // fragment owns the whole rotated content, acquired again at that
+    // fragment's length (WORD_ROTATED_CELL_BROKEN_ROW).
     const atStart = cursor.blockIndex === 0 && cursor.paragraphLineStart === 0;
     return {
       input: { ...cell, blocks: atStart ? cell.blocks : [] },

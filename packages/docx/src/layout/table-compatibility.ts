@@ -79,6 +79,18 @@ export const WORD_ROTATED_CELL_AUTO_ROW_HEIGHT = defineCompatibilityRule({
   description: 'The text of a tbRl, btLr or tbRlV cell never makes an auto or atLeast row taller: it wraps, inside words too, along the height that the other cells or the authored minimum give the row, and what the column cannot hold is cut at the cell edge. Evidence: Windows Word 16.0.20625 PDF exports of self-authored three column tables (Calibri 11pt, 0.5pt rules, compatibility modes 14 and 15 alike): beside one 11pt line the row is 14.4pt with one short word, two words, seven words or one long word in the rotated cell, with tcW 25pt, 50pt or automatic, with one, two or three rotated paragraphs, with rotated text of 6pt to 36pt, with autofit and fixed layout, and with empty horizontal cells; beside a 24pt line it is 30.3pt; atLeast 20pt, 40pt and 100pt rows keep their minimum; a rotated cell merged over two rows adds nothing to them. Top and bottom cell margins of 10pt make it 34.4pt. A row in which every cell is rotated is one line high (13.8pt between the rules, for two or seven words, for one cell or three, and with 24pt text in one of them beside 11pt text), so the least first line of the row stands for it. Word for Mac 16.113.2 agrees (fixed width table, mode 14, 1 to 8 glyphs: one line, margins of 20pt add 20pt, a 60pt atLeast minimum and a five line neighbour decide). A 40pt by 30pt picture in the rotated cell, floating (square, top and bottom or no wrapping, layoutInCell on and off, 10pt to 120pt wide) or inline, adds nothing either and is cut at the cell edge: 13.9pt rows, and 20pt and 100pt minima keep theirs.',
 });
 
+export const WORD_ROTATED_CELL_BROKEN_ROW = defineCompatibilityRule({
+  id: 'word-rotated-cell-broken-row',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'rotated-cell-in-row-broken-across-pages',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'A row breaks across pages where its horizontal cells break, also beside a rotated cell. The whole text of the tbRl, btLr or tbRlV cell stands on the first of the pages: its lines run along the part of the row on that page, are broken and aligned (start, center) in it, and what the column cannot hold is cut at the cell edge; the other parts show an empty cell. Evidence: Windows Word PDF exports of 35 self-authored rows of 10 and 60 lines beside a rotated cell in each of the modes 14 and 15, broken after 1, 2, 4, 7 and 10 lines: after two lines "Overview" is two lines, a label of eight ideographs four lines of two, seven short words seven lines; after one line "Overview" is Ov, er, vie, w. A row with w:cantSplit or an atLeast height the page cannot hold goes to the next page whole. A rotated cell merged over whole rows takes the height of its rows on the first page the same way (44 cases in each mode). Known to differ: in mode 15 Word moved the two lines of one label merged over exact rows, one of them on the first page, to the next page as one line; one case, no rule taken from it.',
+});
+
 export const WORD_ROTATED_CELL_AUTO_FIT_WIDTH = defineCompatibilityRule({
   id: 'word-rotated-cell-auto-fit-width',
   evidence: {

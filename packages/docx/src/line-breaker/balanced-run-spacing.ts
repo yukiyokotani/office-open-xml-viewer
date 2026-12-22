@@ -18,16 +18,15 @@ import type { LayoutSeg, LayoutTextSeg, LineLayoutEnvironment } from './model.js
 
 /**
  * Whether WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH applies to the lines being
- * laid out: only lines that run in the physical horizontal direction
+ * laid out: lines that run in the physical horizontal direction
  * (LineLayoutEnvironment.horizontalLineFlow, the flow of the story actually
- * entered, so a rotated table cell is excluded in its intrinsic measurement
- * too). It was measured in such lines only; its doubled spacing and its
- * automatic gap apply there alone.
+ * entered) and the lines of a rotated table cell. It was measured in such
+ * lines only; its doubled spacing and its automatic gap apply there alone.
  */
 export function balancedRunSpacingFlows(
-  environment: Pick<LineLayoutEnvironment, 'horizontalLineFlow'>,
+  environment: Pick<LineLayoutEnvironment, 'horizontalLineFlow' | 'rotatedCellFlow'>,
 ): boolean {
-  return environment.horizontalLineFlow === true;
+  return environment.horizontalLineFlow === true || environment.rotatedCellFlow === true;
 }
 
 type EmGlyphJudge = (fontRoute: CanvasFontRoute, weight: number, style: FontStyle, grapheme: string) => boolean;

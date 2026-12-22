@@ -427,6 +427,27 @@ describe('ECMA-376 §17.4.72 cell text direction', () => {
     expect(text.y).toBeCloseTo(60, 0);
   });
 
+  it('breaks rotated text along the part of its row on its page (WORD_ROTATED_CELL_BROKEN_ROW)', async () => {
+    // 40pt of the page are left: four of the neighbour's eight lines.
+    const before = Array.from({ length: 36 }, () => paraOf('x') as BodyElement);
+    const lines = async (textDirection: string, cantSplit = false) => {
+      const neighbour = { ...cell('y'), content: Array.from({ length: 8 }, () => paraOf('y')) } as DocTableCell;
+      const model = modelOf(tableOf([{ ...row([cell('ABCDEF', { textDirection }), neighbour]), cantSplit }]), before);
+      const pages: string[][] = [];
+      for (const page of [0, 1]) {
+        const { canvas, calls } = makeRecordingCanvas();
+        await renderDocumentToCanvas(model, canvas, page, { dpr: 1, width: 400 });
+        pages.push(calls.filter((call) => /[A-F]/.test(call.text)).map((call) => call.text));
+      }
+      return pages;
+    };
+    for (const direction of ['btLr', 'tbRl', 'tbRlV']) {
+      expect(await lines(direction), direction).toEqual([['ABCD', 'EF'], []]);
+      // The row that keeps together goes to the next page whole.
+      expect(await lines(direction, true), direction).toEqual([[], ['ABCDEF']]);
+    }
+  });
+
   it('keeps the page-local rotated line when a neighbour holds a PAGE field', async () => {
     // Pagination copies a row's cells to resolve a page-dependent block; the
     // copied rotated cell still re-runs its line against the slice's rules.
