@@ -143,7 +143,7 @@ export function sideLegendMaxContentW(w: number, ptToPx: number): number {
 /** Library policy: a chart no taller than this keeps its few points for the
  *  plot, which a title and the margin together would remove. The margin grows
  *  with the height above it; the smallest chart measured, 108 pt, has it all. */
-const LEGEND_BOTTOM_MARGIN_MIN_CHART_PT = 75;
+export const EDGE_MARGIN_MIN_CHART_PT = 75;
 
 /** Free space below the default box of a bottom legend in a chart `h` px high.
  *  The box already ends half its vertical padding below the last row, whose
@@ -152,7 +152,7 @@ const LEGEND_BOTTOM_MARGIN_MIN_CHART_PT = 75;
 export function legendBottomMarginPx(
   h: number, ptToPx: number, verticalPadding: number,
 ): number {
-  const edgePt = Math.min(LEGEND_EDGE_MARGIN_PT, h / ptToPx - LEGEND_BOTTOM_MARGIN_MIN_CHART_PT);
+  const edgePt = Math.min(LEGEND_EDGE_MARGIN_PT, h / ptToPx - EDGE_MARGIN_MIN_CHART_PT);
   return Math.max(0, edgePt * ptToPx - verticalPadding / 2);
 }
 

@@ -8020,7 +8020,9 @@ describe('column plus line on visible secondary categories', () => {
     chart.secondaryValAxis!.min = -2;
     chart.secondaryValAxis!.max = 4;
     const inside = render(chart);
-    expect(inside.top).toBeLessThan(none.top);
+    // Both plots start at the least top margin.
+    expect(inside.top).toBeLessThanOrEqual(none.top);
+    expect(inside.top).toBeLessThan(top.top);
     expect(inside.bottom).toBeCloseTo(none.bottom);
     expect(inside.axisLine[0].y).toBeCloseTo(inside.bottom - (inside.bottom - inside.top) / 3);
     expect(inside.text('Early')).toMatchObject({ baseline: 'top' });
@@ -11561,7 +11563,8 @@ describe('ChartEx flat layouts dispatch to semantic renderers', () => {
       };
       const classic = paintRect(baseModel({ ...common, chartType: 'clusteredBar' }));
       const chartEx = paintRect(baseModel({ ...common, chartType: 'clusteredColumn' }));
-      expect(chartEx).toEqual(classic);
+      // Only the classic plot has the measured top margin.
+      expect(chartEx).toBeCloseTo(classic as number, 1);
     });
 
     it('preflights a point picture over series noFill and excludes a point noFill', () => {

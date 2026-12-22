@@ -11,6 +11,8 @@ set font=10.5px sans-serif
 set font=1000px sans-serif
 set font=10.5px sans-serif
 restore
+set font=1000px sans-serif
+set font=10.5px sans-serif
 set font=bold 14.700000000000001px Calibri, sans-serif
 set fillStyle=#333
 set textAlign=center
@@ -274,6 +276,8 @@ exports[`renderChart draw-call signature (characterization) > is stable for: bub
 "save
 set font=1000px sans-serif
 set font=10px sans-serif
+set font=1000px sans-serif
+set font=10px sans-serif
 set font=11px sans-serif
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
@@ -296,136 +300,136 @@ set strokeStyle=#e0e0e0
 set lineWidth=0.5
 setLineDash
 beginPath
-moveTo 88.8,301.5222
-lineTo 620,301.5222
+moveTo 88.8,301.8833
+lineTo 620,301.8833
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "0.5" 80.48,301.5222 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "0.5" 80.48,301.8833 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.48,301.5222
-lineTo 88.8,301.5222
+moveTo 84.48,301.8833
+lineTo 88.8,301.8833
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 setLineDash
 beginPath
-moveTo 88.8,267.5944
-lineTo 620,267.5944
+moveTo 88.8,268.3167
+lineTo 620,268.3167
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "1" 80.48,267.5944 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "1" 80.48,268.3167 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.48,267.5944
-lineTo 88.8,267.5944
+moveTo 84.48,268.3167
+lineTo 88.8,268.3167
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 setLineDash
 beginPath
-moveTo 88.8,233.6667
-lineTo 620,233.6667
+moveTo 88.8,234.75
+lineTo 620,234.75
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "1.5" 80.48,233.6667 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "1.5" 80.48,234.75 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.48,233.6667
-lineTo 88.8,233.6667
+moveTo 84.48,234.75
+lineTo 88.8,234.75
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 setLineDash
 beginPath
-moveTo 88.8,199.7389
-lineTo 620,199.7389
+moveTo 88.8,201.1833
+lineTo 620,201.1833
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "2" 80.48,199.7389 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "2" 80.48,201.1833 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.48,199.7389
-lineTo 88.8,199.7389
+moveTo 84.48,201.1833
+lineTo 88.8,201.1833
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 setLineDash
 beginPath
-moveTo 88.8,165.8111
-lineTo 620,165.8111
+moveTo 88.8,167.6167
+lineTo 620,167.6167
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "2.5" 80.48,165.8111 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "2.5" 80.48,167.6167 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.48,165.8111
-lineTo 88.8,165.8111
+moveTo 84.48,167.6167
+lineTo 88.8,167.6167
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 setLineDash
 beginPath
-moveTo 88.8,131.8833
-lineTo 620,131.8833
+moveTo 88.8,134.05
+lineTo 620,134.05
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "3" 80.48,131.8833 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "3" 80.48,134.05 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.48,131.8833
-lineTo 88.8,131.8833
+moveTo 84.48,134.05
+lineTo 88.8,134.05
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 setLineDash
 beginPath
-moveTo 88.8,97.9556
-lineTo 620,97.9556
+moveTo 88.8,100.4833
+lineTo 620,100.4833
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "3.5" 80.48,97.9556 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "3.5" 80.48,100.4833 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.48,97.9556
-lineTo 88.8,97.9556
+moveTo 84.48,100.4833
+lineTo 88.8,100.4833
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 setLineDash
 beginPath
-moveTo 88.8,64.0278
-lineTo 620,64.0278
+moveTo 88.8,66.9167
+lineTo 620,66.9167
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "4" 80.48,64.0278 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "4" 80.48,66.9167 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.48,64.0278
-lineTo 88.8,64.0278
+moveTo 84.48,66.9167
+lineTo 88.8,66.9167
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 setLineDash
 beginPath
-moveTo 88.8,30.1
-lineTo 620,30.1
+moveTo 88.8,33.35
+lineTo 620,33.35
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "4.5" 80.48,30.1 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "4.5" 80.48,33.35 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.48,30.1
-lineTo 88.8,30.1
+moveTo 84.48,33.35
+lineTo 88.8,33.35
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
@@ -440,7 +444,7 @@ stroke ss=#888 lw=1 dash=
 restore
 save
 beginPath
-moveTo 88.8,30.1
+moveTo 88.8,33.35
 lineTo 88.8,335.45
 stroke ss=#888 lw=1 dash=
 restore
@@ -510,32 +514,32 @@ stroke ss=#888 lw=1 dash=
 setLineDash
 save
 beginPath
-rect 88.8,30.1,531.2,305.35
+rect 88.8,33.35,531.2,302.1
 clip
 save
 set fillStyle=#4472C4
 beginPath
-arc 240.5714,199.7389,26.9894,0,6.2832
+arc 240.5714,201.1833,26.7021,0,6.2832
 fill fs=#4472C4 ga=1
 restore
 restore
 save
 beginPath
-rect 88.8,30.1,531.2,305.35
+rect 88.8,33.35,531.2,302.1
 clip
 save
 beginPath
-arc 392.3429,64.0278,38.1687,0,6.2832
+arc 392.3429,66.9167,37.7625,0,6.2832
 fill fs=#4472C4 ga=1
 restore
 restore
 save
 beginPath
-rect 88.8,30.1,531.2,305.35
+rect 88.8,33.35,531.2,302.1
 clip
 save
 beginPath
-arc 544.1143,131.8833,31.9343,0,6.2832
+arc 544.1143,134.05,31.5944,0,6.2832
 fill fs=#4472C4 ga=1
 restore
 restore
@@ -553,6 +557,8 @@ set font=10.5px sans-serif
 set font=1000px sans-serif
 set font=10.5px sans-serif
 restore
+set font=1000px sans-serif
+set font=10.5px sans-serif
 set font=1000px sans-serif
 set font=10.5px sans-serif
 set font=11px sans-serif
@@ -998,17 +1004,17 @@ set textBaseline=middle
 set font=11px sans-serif
 set fillStyle=#555
 set fillStyle=#4472C4
-fillRect 31.2,292.8367,133.6889,45.6933 fs=#4472C4
+fillRect 31.2,293.175,133.6889,45.5 fs=#4472C4
 set fillStyle=#ED7D31
-fillRect 164.8889,292.8367,106.9511,45.6933 fs=#ED7D31
+fillRect 164.8889,293.175,106.9511,45.5 fs=#ED7D31
 set fillStyle=#4472C4
-fillRect 31.2,178.6033,320.8533,45.6933 fs=#4472C4
+fillRect 31.2,179.425,320.8533,45.5 fs=#4472C4
 set fillStyle=#ED7D31
-fillRect 352.0533,178.6033,200.5333,45.6933 fs=#ED7D31
+fillRect 352.0533,179.425,200.5333,45.5 fs=#ED7D31
 set fillStyle=#4472C4
-fillRect 31.2,64.37,227.2711,45.6933 fs=#4472C4
+fillRect 31.2,65.675,227.2711,45.5 fs=#4472C4
 set fillStyle=#ED7D31
-fillRect 258.4711,64.37,294.1156,45.6933 fs=#ED7D31
+fillRect 258.4711,65.675,294.1156,45.5 fs=#ED7D31
 restore"
 `;
 
@@ -1023,6 +1029,8 @@ set font=10.5px sans-serif
 set font=1000px sans-serif
 set font=10.5px sans-serif
 restore
+set font=1000px sans-serif
+set font=10.5px sans-serif
 set font=1000px sans-serif
 set font=10.5px sans-serif
 set font=11px sans-serif
@@ -1387,6 +1395,8 @@ set font=10.5px sans-serif
 set font=1000px sans-serif
 set font=10.5px sans-serif
 restore
+set font=1000px sans-serif
+set font=10.5px sans-serif
 set font=1000px sans-serif
 set font=10.5px sans-serif
 set font=1000px sans-serif
@@ -2464,6 +2474,12 @@ set font=1000px sans-serif
 set textAlign=center
 set textBaseline=top
 set font=bold 14.700000000000001px Calibri, sans-serif
+set textBaseline=alphabetic
+set textAlign=start
+set font=1000px sans-serif
+set textAlign=center
+set textBaseline=top
+set font=bold 14.700000000000001px Calibri, sans-serif
 set font=11px sans-serif
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
@@ -2770,6 +2786,8 @@ set font=10px sans-serif
 save
 set font=10.5px sans-serif
 restore
+set font=1000px sans-serif
+set font=10.5px sans-serif
 set strokeStyle=#aaa
 beginPath
 moveTo 88.8,335.45
@@ -3014,6 +3032,8 @@ set font=10.5px sans-serif
 restore
 set font=1000px sans-serif
 set font=10.5px sans-serif
+set font=1000px sans-serif
+set font=10.5px sans-serif
 set font=11px sans-serif
 set font=10.5px sans-serif
 set font=bold 14.700000000000001px Calibri, sans-serif
@@ -3215,6 +3235,8 @@ set font=10.5px sans-serif
 restore
 set font=1000px sans-serif
 set font=10.5px sans-serif
+set font=1000px sans-serif
+set font=10.5px sans-serif
 set font=11px sans-serif
 set font=10.5px sans-serif
 save
@@ -3232,67 +3254,67 @@ fillText "0%" 100.58,335.45 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 beginPath
-moveTo 112.58,304.915
-lineTo 632.8,304.915
+moveTo 112.58,305.24
+lineTo 632.8,305.24
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "10%" 100.58,304.915 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "10%" 100.58,305.24 fs=#555 font=11px sans-serif al=right bl=middle
 beginPath
-moveTo 112.58,274.38
-lineTo 632.8,274.38
+moveTo 112.58,275.03
+lineTo 632.8,275.03
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "20%" 100.58,274.38 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "20%" 100.58,275.03 fs=#555 font=11px sans-serif al=right bl=middle
 beginPath
-moveTo 112.58,243.845
-lineTo 632.8,243.845
+moveTo 112.58,244.82
+lineTo 632.8,244.82
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "30%" 100.58,243.845 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "30%" 100.58,244.82 fs=#555 font=11px sans-serif al=right bl=middle
 beginPath
-moveTo 112.58,213.31
-lineTo 632.8,213.31
+moveTo 112.58,214.61
+lineTo 632.8,214.61
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "40%" 100.58,213.31 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "40%" 100.58,214.61 fs=#555 font=11px sans-serif al=right bl=middle
 beginPath
-moveTo 112.58,182.775
-lineTo 632.8,182.775
+moveTo 112.58,184.4
+lineTo 632.8,184.4
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "50%" 100.58,182.775 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "50%" 100.58,184.4 fs=#555 font=11px sans-serif al=right bl=middle
 beginPath
-moveTo 112.58,152.24
-lineTo 632.8,152.24
+moveTo 112.58,154.19
+lineTo 632.8,154.19
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "60%" 100.58,152.24 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "60%" 100.58,154.19 fs=#555 font=11px sans-serif al=right bl=middle
 beginPath
-moveTo 112.58,121.705
-lineTo 632.8,121.705
+moveTo 112.58,123.98
+lineTo 632.8,123.98
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "70%" 100.58,121.705 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "70%" 100.58,123.98 fs=#555 font=11px sans-serif al=right bl=middle
 beginPath
-moveTo 112.58,91.17
-lineTo 632.8,91.17
+moveTo 112.58,93.77
+lineTo 632.8,93.77
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "80%" 100.58,91.17 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "80%" 100.58,93.77 fs=#555 font=11px sans-serif al=right bl=middle
 beginPath
-moveTo 112.58,60.635
-lineTo 632.8,60.635
+moveTo 112.58,63.56
+lineTo 632.8,63.56
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "90%" 100.58,60.635 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "90%" 100.58,63.56 fs=#555 font=11px sans-serif al=right bl=middle
 beginPath
-moveTo 112.58,30.1
-lineTo 632.8,30.1
+moveTo 112.58,33.35
+lineTo 632.8,33.35
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "100%" 100.58,30.1 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "100%" 100.58,33.35 fs=#555 font=11px sans-serif al=right bl=middle
 set fillStyle=#4472C4
-fillRect 164.602,165.8111,69.3627,169.6389 fs=#4472C4
+fillRect 164.602,167.6167,69.3627,167.8333 fs=#4472C4
 set fillStyle=#ED7D31
-fillRect 164.602,30.1,69.3627,135.7111 fs=#ED7D31
+fillRect 164.602,33.35,69.3627,134.2667 fs=#ED7D31
 set fillStyle=#4472C4
-fillRect 338.0087,147.5423,69.3627,187.9077 fs=#4472C4
+fillRect 338.0087,149.5423,69.3627,185.9077 fs=#4472C4
 set fillStyle=#ED7D31
-fillRect 338.0087,30.1,69.3627,117.4423 fs=#ED7D31
+fillRect 338.0087,33.35,69.3627,116.1923 fs=#ED7D31
 set fillStyle=#4472C4
-fillRect 511.4153,202.3487,69.3627,133.1013 fs=#4472C4
+fillRect 511.4153,203.7654,69.3627,131.6846 fs=#4472C4
 set fillStyle=#ED7D31
-fillRect 511.4153,30.1,69.3627,172.2487 fs=#ED7D31
+fillRect 511.4153,33.35,69.3627,170.4154 fs=#ED7D31
 set fillStyle=#555
 set textAlign=center
 set textBaseline=top
@@ -3313,62 +3335,62 @@ stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 108.26,304.915
-lineTo 112.58,304.915
+moveTo 108.26,305.24
+lineTo 112.58,305.24
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 108.26,274.38
-lineTo 112.58,274.38
+moveTo 108.26,275.03
+lineTo 112.58,275.03
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 108.26,243.845
-lineTo 112.58,243.845
+moveTo 108.26,244.82
+lineTo 112.58,244.82
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 108.26,213.31
-lineTo 112.58,213.31
+moveTo 108.26,214.61
+lineTo 112.58,214.61
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 108.26,182.775
-lineTo 112.58,182.775
+moveTo 108.26,184.4
+lineTo 112.58,184.4
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 108.26,152.24
-lineTo 112.58,152.24
+moveTo 108.26,154.19
+lineTo 112.58,154.19
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 108.26,121.705
-lineTo 112.58,121.705
+moveTo 108.26,123.98
+lineTo 112.58,123.98
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 108.26,91.17
-lineTo 112.58,91.17
+moveTo 108.26,93.77
+lineTo 112.58,93.77
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 108.26,60.635
-lineTo 112.58,60.635
+moveTo 108.26,63.56
+lineTo 112.58,63.56
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 108.26,30.1
-lineTo 112.58,30.1
+moveTo 108.26,33.35
+lineTo 112.58,33.35
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
@@ -3415,6 +3437,8 @@ set font=1000px sans-serif
 set font=10px sans-serif
 set font=1000px sans-serif
 set font=10px sans-serif
+set font=1000px sans-serif
+set font=10px sans-serif
 set font=16.2px sans-serif
 set textBaseline=middle
 set strokeStyle=#aaa
@@ -3436,140 +3460,140 @@ fillText "0" 51.64,335.45 fs=#555 font=16.2px sans-serif al=right bl=middle
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 beginPath
-moveTo 57.64,301.5222
-lineTo 620,301.5222
+moveTo 57.64,301.8833
+lineTo 620,301.8833
 stroke ss=#e0e0e0 lw=0.5 dash=
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 53.32,301.5222
-lineTo 57.64,301.5222
+moveTo 53.32,301.8833
+lineTo 57.64,301.8833
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 setLineDash
-fillText "5" 51.64,301.5222 fs=#555 font=16.2px sans-serif al=right bl=middle
+fillText "5" 51.64,301.8833 fs=#555 font=16.2px sans-serif al=right bl=middle
 beginPath
-moveTo 57.64,267.5944
-lineTo 620,267.5944
+moveTo 57.64,268.3167
+lineTo 620,268.3167
 stroke ss=#e0e0e0 lw=0.5 dash=
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 53.32,267.5944
-lineTo 57.64,267.5944
+moveTo 53.32,268.3167
+lineTo 57.64,268.3167
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 setLineDash
-fillText "10" 51.64,267.5944 fs=#555 font=16.2px sans-serif al=right bl=middle
+fillText "10" 51.64,268.3167 fs=#555 font=16.2px sans-serif al=right bl=middle
 beginPath
-moveTo 57.64,233.6667
-lineTo 620,233.6667
+moveTo 57.64,234.75
+lineTo 620,234.75
 stroke ss=#e0e0e0 lw=0.5 dash=
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 53.32,233.6667
-lineTo 57.64,233.6667
+moveTo 53.32,234.75
+lineTo 57.64,234.75
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 setLineDash
-fillText "15" 51.64,233.6667 fs=#555 font=16.2px sans-serif al=right bl=middle
+fillText "15" 51.64,234.75 fs=#555 font=16.2px sans-serif al=right bl=middle
 beginPath
-moveTo 57.64,199.7389
-lineTo 620,199.7389
+moveTo 57.64,201.1833
+lineTo 620,201.1833
 stroke ss=#e0e0e0 lw=0.5 dash=
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 53.32,199.7389
-lineTo 57.64,199.7389
+moveTo 53.32,201.1833
+lineTo 57.64,201.1833
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 setLineDash
-fillText "20" 51.64,199.7389 fs=#555 font=16.2px sans-serif al=right bl=middle
+fillText "20" 51.64,201.1833 fs=#555 font=16.2px sans-serif al=right bl=middle
 beginPath
-moveTo 57.64,165.8111
-lineTo 620,165.8111
+moveTo 57.64,167.6167
+lineTo 620,167.6167
 stroke ss=#e0e0e0 lw=0.5 dash=
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 53.32,165.8111
-lineTo 57.64,165.8111
+moveTo 53.32,167.6167
+lineTo 57.64,167.6167
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 setLineDash
-fillText "25" 51.64,165.8111 fs=#555 font=16.2px sans-serif al=right bl=middle
+fillText "25" 51.64,167.6167 fs=#555 font=16.2px sans-serif al=right bl=middle
 beginPath
-moveTo 57.64,131.8833
-lineTo 620,131.8833
+moveTo 57.64,134.05
+lineTo 620,134.05
 stroke ss=#e0e0e0 lw=0.5 dash=
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 53.32,131.8833
-lineTo 57.64,131.8833
+moveTo 53.32,134.05
+lineTo 57.64,134.05
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 setLineDash
-fillText "30" 51.64,131.8833 fs=#555 font=16.2px sans-serif al=right bl=middle
+fillText "30" 51.64,134.05 fs=#555 font=16.2px sans-serif al=right bl=middle
 beginPath
-moveTo 57.64,97.9556
-lineTo 620,97.9556
+moveTo 57.64,100.4833
+lineTo 620,100.4833
 stroke ss=#e0e0e0 lw=0.5 dash=
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 53.32,97.9556
-lineTo 57.64,97.9556
+moveTo 53.32,100.4833
+lineTo 57.64,100.4833
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 setLineDash
-fillText "35" 51.64,97.9556 fs=#555 font=16.2px sans-serif al=right bl=middle
+fillText "35" 51.64,100.4833 fs=#555 font=16.2px sans-serif al=right bl=middle
 beginPath
-moveTo 57.64,64.0278
-lineTo 620,64.0278
+moveTo 57.64,66.9167
+lineTo 620,66.9167
 stroke ss=#e0e0e0 lw=0.5 dash=
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 53.32,64.0278
-lineTo 57.64,64.0278
+moveTo 53.32,66.9167
+lineTo 57.64,66.9167
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 setLineDash
-fillText "40" 51.64,64.0278 fs=#555 font=16.2px sans-serif al=right bl=middle
+fillText "40" 51.64,66.9167 fs=#555 font=16.2px sans-serif al=right bl=middle
 beginPath
-moveTo 57.64,30.1
-lineTo 620,30.1
+moveTo 57.64,33.35
+lineTo 620,33.35
 stroke ss=#e0e0e0 lw=0.5 dash=
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 53.32,30.1
-lineTo 57.64,30.1
+moveTo 53.32,33.35
+lineTo 57.64,33.35
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
 setLineDash
-fillText "45" 51.64,30.1 fs=#555 font=16.2px sans-serif al=right bl=middle
+fillText "45" 51.64,33.35 fs=#555 font=16.2px sans-serif al=right bl=middle
 set strokeStyle=#aaa
 set lineWidth=1
 beginPath
@@ -3577,12 +3601,12 @@ moveTo 57.64,335.45
 lineTo 620,335.45
 stroke ss=#aaa lw=1 dash=
 beginPath
-moveTo 57.64,30.1
+moveTo 57.64,33.35
 lineTo 57.64,335.45
 stroke ss=#aaa lw=1 dash=
 save
 beginPath
-rect 12,30.1,640,305.35
+rect 12,33.35,640,302.1
 clip
 restore
 set strokeStyle=#4472C4
@@ -3590,49 +3614,49 @@ set lineWidth=2.3625
 setLineDash
 save
 beginPath
-rect 12,30.1,640,305.35
+rect 12,33.35,640,302.1
 clip
 beginPath
-moveTo 57.64,267.5944
-lineTo 338.82,172.5967
-lineTo 620,220.0956
+moveTo 57.64,268.3167
+lineTo 338.82,174.33
+lineTo 620,221.3233
 stroke ss=#4472C4 lw=2.3625 dash=
 restore
 set fillStyle=#4472C4
 beginPath
-arc 57.64,267.5944,2.625,0,6.2832
+arc 57.64,268.3167,2.625,0,6.2832
 fill fs=#4472C4 ga=1
 beginPath
-arc 338.82,172.5967,2.625,0,6.2832
+arc 338.82,174.33,2.625,0,6.2832
 fill fs=#4472C4 ga=1
 beginPath
-arc 620,220.0956,2.625,0,6.2832
+arc 620,221.3233,2.625,0,6.2832
 fill fs=#4472C4 ga=1
 set strokeStyle=#ED7D31
 setLineDash
 save
 beginPath
-rect 12,30.1,640,305.35
+rect 12,33.35,640,302.1
 clip
 beginPath
-moveTo 57.64,213.31
-lineTo 338.82,70.8133
-lineTo 620,70.8133
+moveTo 57.64,214.61
+lineTo 338.82,73.63
+lineTo 620,73.63
 stroke ss=#ED7D31 lw=2.3625 dash=
 restore
 set fillStyle=#ED7D31
 beginPath
-arc 57.64,213.31,2.625,0,6.2832
+arc 57.64,214.61,2.625,0,6.2832
 fill fs=#ED7D31 ga=1
 beginPath
-arc 338.82,70.8133,2.625,0,6.2832
+arc 338.82,73.63,2.625,0,6.2832
 fill fs=#ED7D31 ga=1
 beginPath
-arc 620,70.8133,2.625,0,6.2832
+arc 620,73.63,2.625,0,6.2832
 fill fs=#ED7D31 ga=1
 save
 beginPath
-rect 12,30.1,640,305.35
+rect 12,33.35,640,302.1
 clip
 restore
 set fillStyle=#555

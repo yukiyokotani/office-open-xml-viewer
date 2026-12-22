@@ -589,7 +589,9 @@ describe('filled legend keys keep main\'s layout (#2632 review cases)', () => {
       legendPos: 'r', legendFontSizeHpt: 300,
       legendManualLayout: { xMode: 'edge', yMode: 'edge', x: 0.7, y: 0.1, w: 0.25 },
     }, ['Alpha', 'Bravo', 'Charlie']), { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
-    expect(ys(rec, ['Alpha', 'Bravo', 'Charlie'])).toEqual([94.375, 102.375, 110.375]);
+    // The box takes the height of the plot, whose top margin is 11 pt.
+    const rows = ys(rec, ['Alpha', 'Bravo', 'Charlie']);
+    [90.291667, 98.291667, 106.291667].forEach((y, index) => expect(rows[index]).toBeCloseTo(y, 5));
     expect(keysOf(rec.rects)).toHaveLength(3);
   });
 
@@ -623,7 +625,9 @@ describe('filled legend keys keep main\'s layout (#2632 review cases)', () => {
     renderChart(rec.ctx, barModel({ legendPos: 'b', legendFontSizeHpt: 300 }, ['Alpha']),
       { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
     // Both move by the 10.8 px bottom margin (9.6 pt less half the padding).
-    expect(ys(rec, ['Alpha', 'A'])).toEqual([183.2, 155.45]);
+    const [alpha, a] = ys(rec, ['Alpha', 'A']);
+    expect(alpha).toBe(183.2);
+    expect(a).toBeCloseTo(155.45, 6);
   });
 
   it('keeps marker-only keys of a narrow side legend at full size (r1)', () => {

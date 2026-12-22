@@ -46,7 +46,7 @@ import { paintPlotAreaFrame } from '../plot-area-frame.js';
 import { chartColor, indexPointOverrides, applyClassicStyleLine, paintClassicVaryingLineSegments, chartExSeriesFormatIndex } from '../shared/palette.js';
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
-import { drawAxisTitles, fitValueLabelWidths, moveOuterAxisInsets, valueAxisPlacement } from '../shared/axis.js';
+import { drawAxisTitles, fitValueLabelWidths, moveOuterAxisInsets, valueAxisPlacement, plotTopMarginPx } from '../shared/axis.js';
 import {
   chartDataTableSharesCategoryAxis, chartDataTableGap, chartDataTableCategoryWidth,
   chartHasDataTable, chartDataTableBaseHeight, chartDataTableHeaderWidth,
@@ -257,7 +257,8 @@ export function renderAreaChart(
     ? dataTableBaseH + dataTableGap
     : catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent))
     + catTitleH + legBottomH;
-  const phEst = h - padT - padB;
+  const topMargin = plotTopMarginPx(ctx, chart, h, valAxFontPx, ptToPx);
+  const phEst = h - Math.max(padT, topMargin) - padB;
 
   // A smoothed line group's automatic axis covers the curve it draws (see
   // smoothCurveExtent). On a percentStacked axis the curve goes to
@@ -464,7 +465,7 @@ export function renderAreaChart(
 
   // Fixed gutter fractions: library policy, see ChartPad in layout.ts.
   const pad = {
-    t: padT + valueLabelTopExtraH,
+    t: Math.max(padT, topMargin) + valueLabelTopExtraH,
     r: legRightW + plotRightPad(leg, chart.legendOverlay === true, w * 0.05) + secLabelBandW + secTitleBandW,
     b: padB,
     l: legLeftW + Math.max(w * 0.12 + valTitleW, dataTableHeaderW),

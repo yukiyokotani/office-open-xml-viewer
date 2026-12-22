@@ -74,7 +74,7 @@ import {
 import { chartColor, indexPointOverrides, pieSliceColor, applyClassicStyleLine, paintClassicVaryingLineSegments, chartExSeriesFormatIndex } from '../shared/palette.js';
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
-import { axisTickOutwardExtentPx, axisLabelAscentPx, drawAxisTitles, moveOuterAxisInsets, valueAxisPlacement } from '../shared/axis.js';
+import { axisTickOutwardExtentPx, axisLabelAscentPx, drawAxisTitles, moveOuterAxisInsets, valueAxisPlacement, plotTopMarginPx } from '../shared/axis.js';
 import {
   chartDataTableSharesCategoryAxis, chartDataTableGap, chartDataTableCategoryWidth,
   chartHasDataTable, chartDataTableBaseHeight, chartDataTableHeaderWidth,
@@ -544,7 +544,8 @@ export function renderBarChart(
       chart.cartesianAutoLayoutProfile,
     ))
       + multiLevelCategoryBandH + dataTableBaseH + baseDataTableGap + catTitleH + legBottomH;
-  const basePlotHeight = h - basePadT - padB;
+  const topMargin = plotTopMarginPx(ctx, chart, h, isH ? null : valAxLabelFontPx, ptToPx);
+  const basePlotHeight = h - Math.max(basePadT, topMargin) - padB;
   let horizontalCategoryLabelBandW = 0;
   if (isH && !chart.catAxisHidden && catLabelsVisible(chart)) {
     // The paint path derives an unauthored tick font from the category slot,
@@ -1045,7 +1046,7 @@ export function renderBarChart(
     const plotPads = () => {
       // Fixed gutter fractions: library policy, see ChartPad in layout.ts.
       const pad = {
-        t: padT,
+        t: Math.max(padT, topMargin + valueLabelTopExtraH),
         r: legRightW + (categoryLabelsRight ? automaticHorizontalCategoryLabelBandW : rightPad)
           + (primaryAxisRight ? valLabelBandW + valTitleW : secLabelBandW + secTitleBandW),
         b: padB + secondaryBottomBandH + (valueLabelsTop ? 0 : horizontalValueLabelExtraH)
@@ -1169,7 +1170,8 @@ export function renderBarChart(
         + topBandH + valueLabelTopExtraH
         + (valueLabelsTop ? valueTopBandH + horizontalValueLabelExtraH : 0);
       pad.t = manualHorizontalLegendPlotInset(
-        chart, leg, 't', x, y, w, h, titleBand.bandH, padT, secondaryTopBandH > 0,
+        chart, leg, 't', x, y, w, h, titleBand.bandH,
+        Math.max(padT, topMargin + valueLabelTopExtraH), secondaryTopBandH > 0,
       );
       frame = computeChartFrame(chart, x, y, w, h, ptToPx, {
         titleBand,
