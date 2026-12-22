@@ -55,12 +55,12 @@ function parseRaw(bytes: Uint8Array): DocxDocumentModel {
   }
 }
 
-function layoutOf(model: DocxDocumentModel): DeepReadonly<DocumentLayout> {
+function layoutOf(model: DocxDocumentModel, showTrackedChanges?: boolean): DeepReadonly<DocumentLayout> {
   const normalized = normalizeInternalDocumentModel(model).document;
   return layoutDocument(
     normalized,
     createLayoutServices(normalized, { measureContext: measureContext() }),
-    { currentDateMs: 0 },
+    { currentDateMs: 0, ...(showTrackedChanges === undefined ? {} : { showTrackedChanges }) },
   ) as DeepReadonly<DocumentLayout>;
 }
 
@@ -94,6 +94,26 @@ describe('tracked-changes fixture (§17.13.5, real parser)', () => {
           : [])
       : []);
     expect(revisions).toEqual(['insertion', 'deletion', 'moveFrom', 'moveTo']);
+  });
+
+  it('paints double move decorations and single ins/del decorations in the markup view', () => {
+    const layout = layoutOf(parseRaw(generateTrackedChangesDocx()), true);
+    // Body runs: 0 kept, 1 inserted, 2 deleted, 3 moveFrom, 4 moveTo, 5 tail.
+    const decorationsByRun = new Map<number, string[]>();
+    for (const placement of textPlacements(layout)) {
+      const runIndex = placement.sourceRunIndex;
+      if (runIndex === undefined) continue;
+      const kinds = placement.decorations.map((decoration) => decoration.kind);
+      const existing = decorationsByRun.get(runIndex);
+      if (existing) expect(kinds).toEqual(existing);
+      else decorationsByRun.set(runIndex, kinds);
+    }
+    expect(decorationsByRun.get(0)).toEqual([]);
+    expect(decorationsByRun.get(1)).toEqual(['underline']);
+    expect(decorationsByRun.get(2)).toEqual(['strikethrough']);
+    expect(decorationsByRun.get(3)).toEqual(['strikethrough', 'strikethrough']);
+    expect(decorationsByRun.get(4)).toEqual(['underline', 'underline']);
+    expect(decorationsByRun.get(5)).toEqual([]);
   });
 });
 
