@@ -87,6 +87,12 @@ function stylesStackText(workbook: ParsedWorkbook): boolean {
   return (workbook.styles?.cellXfs ?? []).some((xf) => xf.textRotation === 255);
 }
 
+/** The theme face a scheme font paints with in a Japanese session. */
+function japaneseThemeFace(font: CellFont | undefined, worksheet: Worksheet | undefined): string | undefined {
+  if (!font?.scheme || !worksheet || !usesJapaneseCellFonts(worksheet)) return undefined;
+  return font.scheme === 'major' ? worksheet.themeJapaneseMajorFont : worksheet.themeJapaneseMinorFont;
+}
+
 /**
  * One workbook's font demand in one realm. {@link take} returns the delta
  * accumulated since the previous call (the workbook delta first), or null when
@@ -327,10 +333,8 @@ export class XlsxFontDemand {
       } else {
         this.addText(value.text, family, [], true, ownRecords);
       }
-      if (japanese && font?.scheme) {
-        const theme = font.scheme === 'major' ? worksheet?.themeJapaneseMajorFont : worksheet?.themeJapaneseMinorFont;
-        if (theme) this.prove(theme, value.text);
-      }
+      const theme = japaneseThemeFace(font, worksheet);
+      if (theme) this.prove(theme, value.text);
       for (const phonetic of value.phoneticRuns ?? []) {
         this.addText(phonetic.text, this.phoneticFamily(value.phoneticPr), [], false, this.phoneticFont(value.phoneticPr));
       }
@@ -374,8 +378,13 @@ export class XlsxFontDemand {
       // The caption paints with the header face, items with the item-state
       // faces (renderer drawSlicerFrame); an element without a face paints
       // with the workbook default font, as a cell font naming none does.
-      const defaultFont = this.paintingFont(this.workbook.styles?.fonts?.[0]);
-      const defaultFace = defaultFont?.name?.trim() || undefined;
+      // In a Japanese session that is the theme's Japanese face if the default
+      // font has a scheme, an East Asian face whatever that font's records say
+      // (renderer resolvedThemeCellFont).
+      const font0 = this.paintingFont(this.workbook.styles?.fonts?.[0]);
+      const theme = japaneseThemeFace(font0, worksheet);
+      const defaultFont = theme ? { charset: 0x80 } : font0;
+      const defaultFace = theme || font0?.name?.trim() || undefined;
       if (defaultFace) this.addFamily(defaultFace);
       const header = slicer.style?.header;
       const itemStyles = [slicer.style?.selectedItemWithData, slicer.style?.unselectedItemWithData];
