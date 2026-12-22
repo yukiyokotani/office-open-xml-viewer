@@ -328,7 +328,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
     offsetPt: number;
     advancePt: number;
   }>[];
-  /** Same-line native boundary advance; also shifts retained glyph origins. */
+  /** Same-line native boundary advance, and the blank a mark gives before its
+   * ink (WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND); also shifts retained
+   * glyph origins. */
   leadingWordBoundaryPx?: number;
   /** WORD_EAST_ASIAN_AUTO_SPACE gap (pt) owed before this segment's first
    * character when its partner across a §17.3.1.2-3 boundary precedes it on

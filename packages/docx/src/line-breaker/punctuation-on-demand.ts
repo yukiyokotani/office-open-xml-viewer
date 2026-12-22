@@ -34,7 +34,10 @@ export function deferPunctuationCompressions(
   segs: readonly LayoutSeg[],
   eligible: (grapheme: string) => boolean,
 ): void {
+  let previous: LayoutSeg | undefined;
   for (const seg of segs) {
+    const before = previous;
+    previous = seg;
     // A fitText region or a ruby cell keeps its width (its spacing and marks
     // are inside it) and lends nothing; it keeps the unconditional path.
     if (!('text' in seg) || fixedWidth(seg)) continue;
@@ -55,7 +58,7 @@ export function deferPunctuationCompressions(
       }
       if (capacities.length > 0) seg.punctuationCompressionCapacities = Object.freeze(capacities);
     }
-    const leading = leadingBlankCapacities(seg);
+    const leading = leadingBlankCapacities(seg, before);
     if (leading.length > 0) {
       seg.punctuationCompressionCapacities = Object.freeze([...(seg.punctuationCompressionCapacities ?? []), ...leading]
         .sort((left, right) => left.end - right.end));
@@ -66,10 +69,12 @@ export function deferPunctuationCompressions(
 /** The capacities of the marks of `seg` that give way before their ink
  * (ON_DEMAND_LEADING_BLANK_SHARE): half of a full ideographic cell, on each
  * side no more than the blank beside the ink, less what the platform's own
- * kerning took from the mark or from the character before it. Under a
+ * kerning took from the mark or from the character before it, and, as inside
+ * a run (capacityPx), half of the negative spacing with which the segment
+ * before it reaches into that blank. Under a
  * positive spacing only the blank the spacing adds counts, as for the other
  * marks. */
-function leadingBlankCapacities(seg: LayoutTextSeg): Capacity[] {
+function leadingBlankCapacities(seg: LayoutTextSeg, previous: LayoutSeg | undefined): Capacity[] {
   const capacities: Capacity[] = [];
   let contextual: ReadonlyMap<number, number> | undefined;
   let cellPt: number | undefined;
@@ -96,7 +101,8 @@ function leadingBlankCapacities(seg: LayoutTextSeg): Capacity[] {
     const before = index > 0 ? tightHorizontalGraphemeInk(seg, seg.text[index - 1]!, index - 1)?.advancePt : undefined;
     const kernedPt = [[end, ink.advancePt] as const, [index, before] as const].reduce((sum, [position, advancePt]) =>
       sum + (advancePt === undefined ? 0 : Math.max(0, advancePt - (contextual?.get(position) ?? advancePt))), 0);
-    const leadingPt = Math.max(0, Math.min(ink.xMinPt, cellPt / 2 * share) - kernedPt * share);
+    const reachPt = index === 0 && previous !== undefined && 'text' in previous ? Math.max(0, -(previous.charSpacing ?? 0)) / 2 : 0;
+    const leadingPt = Math.max(0, Math.min(ink.xMinPt, cellPt / 2 * share) - kernedPt * share - reachPt);
     const trailingPt = Math.max(0, Math.min(ink.advancePt - ink.xMaxPt, cellPt / 2 * (1 - share)) - kernedPt * (1 - share));
     const totalPt = leadingPt + trailingPt;
     if (totalPt > 0) capacities.push(Object.freeze({ end, adjustmentPt: -totalPt, leadingShare: leadingPt / totalPt }));
@@ -112,8 +118,10 @@ export function isTabBoundary(item: LayoutSeg): boolean {
   return 'isTab' in item;
 }
 
-/** The width (px) the unconditional path's compression takes from the
- * marks of `items` (the glyph part of each capacity, nothing blank): after
+/** The width (px) the marks of `items` give at most (the glyph part of each
+ * capacity, without the blank its spacing and grid add; what the
+ * unconditional path takes, and the marks of ON_DEMAND_LEADING_BLANK_SHARE,
+ * which that path leaves alone): after
  * the last tab of a placed line, or up to the next tab or line break of the
  * content that follows a tab (`following`). */
 export function settledCompressionPx(items: Iterable<LayoutSeg>, scale: number, following = false): number {
@@ -378,7 +386,8 @@ export function onDemandHangingMark(
 /** Move `overflowPx` of an admitted line into the punctuation compressions of
  * its segments, in proportion to each mark's capacity, at the place the
  * unconditional path compresses it (the end of the mark) or, for its leading
- * share, at the end of the character before the mark, and an automatic
+ * share, before the mark, which moves towards the text before it whatever the
+ * width of that text (a （ after a full stop starts before the stop), and an automatic
  * East Asian/Latin gap its own width. A mark past `visibleEnd`, and anything
  * after its segment (hanging whitespace), hangs and, as at admission, takes
  * none; nothing before the line's last tab takes any. Returns the width
@@ -391,7 +400,8 @@ export function materializeOnDemandCompression(
   visibleEnd?: OnDemandVisibleEnd,
 ): number {
   if (!(overflowPx > 0)) return 0;
-  // The shares the visible line holds: a gap (`end` undefined) or a mark.
+  // The shares the visible line holds: a gap (`end` undefined) or a mark
+  // (`end` 0: the blank before the first mark of the segment).
   const shares: Array<{ item: LayoutTextSeg; end?: number; px: number }> = [];
   const add = (item: LayoutTextSeg, end: number, px: number): void => {
     if (px > 0) shares.push({ item, end, px });
@@ -411,8 +421,7 @@ export function materializeOnDemandCompression(
       if (item === visibleEnd?.segment && entry.end > visibleEnd.end) continue;
       const px = capacityPx(item, entry, scale, grid, true);
       const leadingPx = px * (entry.leadingShare ?? 0);
-      if (entry.end > 1) add(item, entry.end - 1, leadingPx);
-      else if (closesLeadingBlank(previousText)) add(previousText!, previousText!.text.length, leadingPx);
+      if (entry.end > 1 || closesLeadingBlank(previousText)) add(item, entry.end - 1, leadingPx);
       add(item, entry.end, px - leadingPx);
     }
     if (item === visibleEnd?.segment) break;
@@ -427,6 +436,12 @@ export function materializeOnDemandCompression(
     const share = px * factor;
     if (end === undefined) {
       item.autoSpaceLeadingPx = autoSpaceLeadingAdvancePx(item, scale) - share;
+      item.measuredWidth = (item.measuredWidth ?? 0) - share;
+      removed += share;
+      continue;
+    }
+    if (end === 0) {
+      item.leadingWordBoundaryPx = (item.leadingWordBoundaryPx ?? 0) - share;
       item.measuredWidth = (item.measuredWidth ?? 0) - share;
       removed += share;
       continue;
