@@ -1,3 +1,4 @@
+use crate::chart::CellStyleRuns;
 use crate::worksheet_projector::{WorksheetProjectorItem, WorksheetRowProjector};
 use crate::{attr_bool, resolve_sheet_path, Row};
 use crate::{CellRange, CellValue, SharedString, SheetMeta, XlsxZip};
@@ -537,7 +538,19 @@ impl WorksheetReferenceSession {
             return LookupBuildResult::Unavailable;
         };
         self.reusable_sources.clear();
-        parse_package_worksheet_cells(archive, part, shared_strings, max_cells, max_string_bytes)
+        let mut styles = Some(CellStyleRuns::default());
+        let result = parse_package_worksheet_cells(
+            archive,
+            part,
+            shared_strings,
+            max_cells,
+            max_string_bytes,
+            &mut styles,
+        );
+        if let (LookupBuildResult::Built(_), Some(styles)) = (&result, styles) {
+            self.chart_source_styles.insert_runs(part, styles);
+        }
+        result
     }
 
     pub(crate) fn seed_current_sheet(
@@ -869,12 +882,14 @@ pub(crate) fn package_index_parses() -> usize {
     PACKAGE_INDEX_PARSES.with(std::cell::Cell::get)
 }
 
+/// `styles` becomes `None` unless it holds every `<c r s>` of a built part.
 fn parse_package_worksheet_cells(
     archive: &mut XlsxZip,
     part: &str,
     shared_strings: &[SharedString],
     max_cells: usize,
     max_string_bytes: usize,
+    styles: &mut Option<CellStyleRuns>,
 ) -> LookupBuildResult {
     #[cfg(test)]
     PACKAGE_INDEX_PARSES.with(|parses| parses.set(parses.get() + 1));
@@ -884,9 +899,7 @@ fn parse_package_worksheet_cells(
     let Ok(entry) = operation.open_entry(part) else {
         return LookupBuildResult::Unavailable;
     };
-    let Ok(mut projector) =
-        WorksheetRowProjector::from_package_entry(entry, shared_strings, &[] as &[String])
-    else {
+    let Ok(mut projector) = WorksheetRowProjector::cached_cells(entry) else {
         return LookupBuildResult::Unavailable;
     };
     let mut builder = WorksheetCellLookupBuilder::new(max_cells, max_string_bytes);
@@ -894,6 +907,12 @@ fn parse_package_worksheet_cells(
     loop {
         match projector.next_item() {
             Ok(WorksheetProjectorItem::Row(row)) => {
+                if styles
+                    .as_mut()
+                    .is_some_and(|runs| !row.explicit_cells || runs.push_row(&row.row).is_none())
+                {
+                    *styles = None;
+                }
                 if refusal.is_none() && builder.push_row(&row.row, shared_strings).is_none() {
                     // Stop growing the index, but finish source validation.
                     // A malformed/truncated tail makes this source unavailable;

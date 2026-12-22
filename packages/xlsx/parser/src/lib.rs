@@ -40,6 +40,7 @@ use worksheet_reference::{
 #[cfg(test)]
 use worksheet_reference::{extract_reference_cells, MAX_REFERENCE_CELLS};
 
+mod worksheet_plain_rows;
 mod worksheet_projector;
 #[cfg(test)]
 use worksheet_projector::stream_worksheet_rows;
@@ -3882,7 +3883,6 @@ fn parse_row_cells(
             .filter(|s| !s.is_empty());
 
         let v_node = c_node.children().find(|n| n.tag_name().name() == "v");
-        let v_text = v_node.and_then(|n| n.text()).unwrap_or("").to_string();
 
         // ECMA-376 §§18.3.1.4/.96: CT_Cell permits an absent <v>, while
         // a present string cache can contain empty ST_Xstring text. Preserve
@@ -3902,44 +3902,8 @@ fn parse_row_cells(
                 }
                 None => CellValue::Empty,
             }
-        } else if v_text.is_empty() && !(cell_type == "str" && v_node.is_some()) {
-            CellValue::Empty
         } else {
-            match cell_type {
-                "s" => {
-                    // Ship only the shared-string index; the consumer resolves
-                    // it against the workbook `sharedStrings` table (once per
-                    // workbook, not cloned per cell). Emit `Shared`
-                    // unconditionally — an out-of-range index resolves to empty
-                    // text consumer-side, matching the historical fallback.
-                    let idx: usize = v_text.parse().unwrap_or(0);
-                    CellValue::Shared { si: idx }
-                }
-                "str" => CellValue::Text {
-                    text: v_text,
-                    runs: None,
-                    phonetic_runs: Vec::new(),
-                    phonetic_pr: None,
-                    explicit_breaks: false,
-                },
-                "b" => CellValue::Bool {
-                    bool: v_text == "1" || v_text == "true",
-                },
-                "e" => CellValue::Error { error: v_text },
-                _ => {
-                    if let Ok(n) = v_text.parse::<f64>() {
-                        CellValue::Number { number: n }
-                    } else {
-                        CellValue::Text {
-                            text: v_text,
-                            runs: None,
-                            phonetic_runs: Vec::new(),
-                            phonetic_pr: None,
-                            explicit_breaks: false,
-                        }
-                    }
-                }
-            }
+            cached_cell_value(cell_type, v_node.map(|n| n.text().unwrap_or("")))
         };
 
         // Furigana display resolves as `cell/@ph ?? row/@ph ?? false`:
@@ -3960,6 +3924,43 @@ fn parse_row_cells(
         });
     }
     Ok(cells)
+}
+
+/// The cached value of a cell that is not an inline string. `value` is the
+/// `<v>` text, `None` without a `<v>`.
+fn cached_cell_value(cell_type: &str, value: Option<&str>) -> CellValue {
+    let text = value.unwrap_or("");
+    let plain_text = || CellValue::Text {
+        text: text.to_string(),
+        runs: None,
+        phonetic_runs: Vec::new(),
+        phonetic_pr: None,
+        explicit_breaks: false,
+    };
+    if text.is_empty() && !(cell_type == "str" && value.is_some()) {
+        return CellValue::Empty;
+    }
+    match cell_type {
+        // Ship only the shared-string index; the consumer resolves
+        // it against the workbook `sharedStrings` table (once per
+        // workbook, not cloned per cell). Emit `Shared`
+        // unconditionally — an out-of-range index resolves to empty
+        // text consumer-side, matching the historical fallback.
+        "s" => CellValue::Shared {
+            si: text.parse().unwrap_or(0),
+        },
+        "str" => plain_text(),
+        "b" => CellValue::Bool {
+            bool: text == "1" || text == "true",
+        },
+        "e" => CellValue::Error {
+            error: text.to_string(),
+        },
+        _ => match text.parse::<f64>() {
+            Ok(number) => CellValue::Number { number },
+            Err(_) => plain_text(),
+        },
+    }
 }
 
 /// Parse an `ST_Boolean` (ECMA-376 §22.9.2.7, xsd:boolean) attribute value.
