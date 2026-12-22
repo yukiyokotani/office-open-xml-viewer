@@ -165,7 +165,7 @@ import { paragraphGapAdjustment, paragraphGapFoldOf, paragraphGapPt } from './pa
 import { bottomBorderExtentPt, frameBottomBorderExtentPt, resolveParagraphBorderEdges, topBorderExtentPt, type ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import { acquireParagraphResult, acquireRetainedFrameGroup, anchorAxisOwnership, anchorCollisionBlockers, anchorObstacleMove, bodyFrameGroupFor, bodyParagraphBorderEdgesFor, projectPhysicalAnchorResult, retainedFrameMaximumBaselineLoweringPt, engineContinuation, sliceParagraphLayout, type BodyFrameGroup } from './paragraph.js';
 import { libreOfficeProportionalLineAdmissionExtentPt, pageEdgeOverhangOf, wordFinalParagraphAdmissionExtentPt, wordGridLeadingWrapExclusionOverlaps, wordLoweredDropCapAnchorLeadingPt, noteSeparatorArea, noteSeparatorRuleSpan, wordNoteSeparatorRuleDropPt, wordNoteSeparatorRuleWidthPt } from './body-pagination-compatibility.js';
-import { WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT, WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT, WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT, WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT, wordAutofitEmptyParagraphHasNoIntrinsicContent, wordGridFrameCarrierSourceOwnsNoFlow } from './table-compatibility.js';
+import { WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT, WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT, WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT, WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT, wordAutofitEmptyParagraphHasNoIntrinsicContent, wordAutofitWrappingPictureWidthPt, wordGridFrameCarrierSourceOwnsNoFlow } from './table-compatibility.js';
 import type { CompleteTextBoxStoryAcquirer } from './paragraph.js';
 import type { UprightDrawingPin } from './body-layout-kernel.js';
 import type { AnchorFloatRegistrationState, BodyAcquisitionState, BodyMeasurementContext, CompleteTextBoxStoryOwner, PhysicalAnchorFrame, RetainedTableRecord } from './acquisition-context.js';
@@ -4814,6 +4814,7 @@ function acquireTableColumnInput(
         }
         let previous: ParagraphLayoutSource | null = null;
         let previousAfterPt = 0;
+        let pictureWidthPt = 0;
         for (const paragraph of cell.content) {
           if (paragraph.type !== 'paragraph') continue;
           const measured = measureParagraph(paragraph, resolveStateParagraphLayoutContext(cellState, paragraph), {
@@ -4824,8 +4825,9 @@ function acquireTableColumnInput(
             paragraphGapFoldOf(state.layoutSettings.compat)) + measured.contentEndYPt - measured.contentStartYPt;
           previous = paragraph;
           previousAfterPt = measured.requestedSpaceAfterPt;
+          pictureWidthPt = Math.max(pictureWidthPt, wordAutofitWrappingPictureWidthPt(paragraph));
         }
-        extentPt += previousAfterPt;
+        extentPt = Math.max(extentPt + previousAfterPt, insetPt + pictureWidthPt);
         return { minWidthPt: extentPt, maxWidthPt: extentPt, horizontalInsetPt: insetPt };
       }
       const cellStory = enterTableCellStoryContext(ownerStory, tableCellFlowsHorizontally(cell));
