@@ -189,12 +189,16 @@ describe('authors outside the main text (word-track-change-author-palette)', () 
 
 describe('revisions and layout', () => {
   const B = '\u0628';
-  const width = (content: string) => linesOf(layoutOf(generateFixtureDocx([
+  const lastLine = (content: string, view = true) => linesOf(layoutOf(generateFixtureDocx([
     ...Array.from({ length: 13 }, (_, index) => paragraph(change('ins', run('added'), `W${index + 1}`))),
     paragraph(content),
-  ].join(''))).pages.at(-1)!.layers.body).at(-1)!.placements
+  ].join('')), view).pages.at(-1)!.layers.body).at(-1)!;
+  const width = (content: string) => lastLine(content).placements
     .reduce((sum, item) => sum + (item.kind === 'text' ? item.advancePt : 0), 0);
   const letter = run(B, '<w:rtl/>');
+  /** Each rule as `strokes` names it, with its extent along the line. */
+  const rules = (line: Line) => line.placements.flatMap((item) => item.kind === 'text' ? item.decorations ?? [] : [])
+    .map((rule) => `${rule.kind} ${rule.color} ${rule.from.xPt - line.bounds.xPt}-${rule.to.xPt - line.bounds.xPt}`);
 
   it('shapes the text of two authors apart, whatever colours they are shown in', () => {
     // (One author's text is one text, whatever the ids of its revisions.)
@@ -205,6 +209,40 @@ describe('revisions and layout', () => {
     const moved = (half: 'moveFrom' | 'moveTo') => range(half, 'a', change(half, letter, 'W1'), 'W1')
       + range(half, 'b', change(half, letter, 'W2'), 'W2');
     expect(width(moved('moveFrom') + run(' / ') + moved('moveTo'))).toBe(12 + 18 + 12);
+  });
+
+  it('shapes deletions of one author as one text, inside and outside an insertion', () => {
+    const nested = (text: string) => change('ins', change('del', text, 'W2'), 'W1') + change('del', text, 'W2');
+    expect(width(nested(letter))).toBe(9);
+    const line = lastLine(nested(run('ab')));
+    expect(line.placements).toHaveLength(1);
+    expect(textColors(line)).toEqual({ ab: TWO });
+    expect(rules(line)).toEqual([
+      `underline ${ONE} 0-12`, `strikethrough ${TWO} 0-12`, `strikethrough ${TWO} 12-24`,
+    ]);
+    // A mark of the other run is of its base's cluster and takes its rules.
+    const mark = lastLine(change('ins', change('del', run(B, '<w:rtl/><w:u w:val="single"/>'), 'W2'), 'W1')
+      + change('del', run('\u064e', '<w:rtl/><w:u w:val="single"/>'), 'W2'));
+    expect(mark.placements).toHaveLength(1);
+    expect(rules(mark).map((rule) => rule.replace(/ [^ ]*$/u, ''))).toEqual([`underline ${ONE}`, `strikethrough ${TWO}`]);
+  });
+
+  it('shapes moves of one author as one text, paired or not', () => {
+    for (const half of ['moveFrom', 'moveTo'] as const) {
+      const other = half === 'moveFrom' ? 'moveTo' : 'moveFrom';
+      const beside = (paired: string, unpaired: string) =>
+        `</w:p>${paragraph(range(other, 'm', change(other, run('far'), 'W1'), 'W1'))}<w:p>${
+          range(half, 'm', change(half, paired, 'W1'), 'W1')}${change(half, unpaired, 'W1')}`;
+      expect(width(beside(letter, letter))).toBe(9);
+      const line = lastLine(beside(run('ab'), run('cd')));
+      expect(line.placements).toHaveLength(1);
+      expect(textColors(line)).toEqual({ ab: MOVE, cd: ONE });
+      const rule = half === 'moveFrom' ? 'strikethrough' : 'underline';
+      expect(rules(line)).toEqual([`${rule} ${MOVE} 0-12`, `${rule} ${MOVE} 0-12`, `${rule} ${ONE} 12-24`]);
+    }
+    const final = lastLine(change('moveTo', run('ab'), 'W1') + range('moveTo', 'm', change('moveTo', run('cd'), 'W1'), 'W1')
+      + run(' ') + range('moveFrom', 'm', change('moveFrom', run('far'), 'W1'), 'W1'), false);
+    expect(final.placements.some((item) => item.kind === 'text' && item.paintSpans)).toBe(false);
   });
 });
 

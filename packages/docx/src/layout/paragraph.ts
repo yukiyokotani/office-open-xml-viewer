@@ -3185,11 +3185,15 @@ function retainedBaselineOffsetPt(segment: LayoutTextSeg): number {
 
 /** The paint of `run` as its segments carry it (segment-builder.ts
  * pushSegmentPiece assigns the same values): what text-sequence.ts paintKey
- * compares. */
-function runPaint(run: import('./text.js').ParagraphTextBearingRun): Pick<LayoutTextSeg,
+ * compares, and the markup of its revision. */
+function runPaint(
+  run: import('./text.js').ParagraphTextBearingRun,
+  view: Parameters<typeof trackChangeMarkup>[1],
+): Pick<LayoutTextSeg,
   'color' | 'colorAuto' | 'background' | 'highlight' | 'underline' | 'underlineStyle' | 'underlineColor'
-  | 'strikethrough' | 'doubleStrikethrough'> {
+  | 'strikethrough' | 'doubleStrikethrough' | 'trackChangesMarkup'> {
   return {
+    trackChangesMarkup: trackChangeMarkup(run, view),
     color: run.color, colorAuto: run.colorAuto ?? false, background: run.background ?? null,
     highlight: run.highlight ?? null, underline: run.underline, underlineStyle: run.underlineStyle,
     underlineColor: run.underlineColor, strikethrough: run.strikethrough,
@@ -3207,10 +3211,15 @@ function paintStretches(
   segment: LayoutTextSeg,
   paragraph: ParagraphLayoutSource,
   owners: TextPlacement['sourceRuns'],
+  view: Parameters<typeof trackChangeMarkup>[1],
 ): Readonly<{ start: number; end: number; runIndex: number;
   run: import('./text.js').ParagraphTextBearingRun }>[] | undefined {
   if (!owners) return undefined;
   const own = sourceRunIndex(segment);
+  const keyOf = (run: import('./text.js').ParagraphTextBearingRun): string => {
+    const markup = trackChangeMarkup(run, view);
+    return markup ? `${paintKey(run)}\n${JSON.stringify(markup)}` : paintKey(run);
+  };
   const stretches: { start: number; end: number; runIndex: number; key: string | undefined;
     run: import('./text.js').ParagraphTextBearingRun }[] = [];
   for (const owner of owners) {
@@ -3223,8 +3232,8 @@ function paintStretches(
       continue;
     }
     // (Keys are built from the second owner on: most segments have one.)
-    last.key ??= paintKey(last.run);
-    const key = paintKey(run);
+    last.key ??= keyOf(last.run);
+    const key = keyOf(run);
     if (key === last.key) last.end = owner.range.end;
     else stretches.push({ ...owner.range, runIndex: owner.sourceRunIndex, key, run });
   }
@@ -4016,6 +4025,8 @@ function textPlanSegment(
    * right-to-left text on it, segmentsHaveRtl). Read only for a balanced
    * segment whose spacing varies. */
   lineMayReorder = false,
+  /** Whether and how the markup view shows revisions. */
+  view: Parameters<typeof trackChangeMarkup>[1] = {},
 ): MeasuredTextPlanSegment | MeasuredAnchorHostPlanSegment {
   if (segment.metricOnly) {
     const sourceMetrics = selectedFaceSourceMetrics(segment);
@@ -4032,14 +4043,14 @@ function textPlanSegment(
   }
   // FORMATTING_SEAM_NO_BREAK: `painted` is the segment in the paint of the
   // run that owns the start of its text. Geometry is read from `segment`.
-  const stretches = paintStretches(segment, paragraph, sourceRuns);
-  const painted: LayoutTextSeg = stretches ? { ...segment, ...runPaint(stretches[0]!.run) } : segment;
+  const stretches = paintStretches(segment, paragraph, sourceRuns, view);
+  const painted: LayoutTextSeg = stretches ? { ...segment, ...runPaint(stretches[0]!.run, view) } : segment;
   const horizontalProjection = textPlacement(painted, paragraph, sourceOffset, 0, 0, 0, 0, rubyPieces,
     stretches?.[0]!.runIndex);
   if (horizontalProjection.kind !== 'text') throw new Error('Visible text segment projected as anchor host');
   const paintPlan = stretches && stretches.length > 1 ? stretches.map((stretch): PaintSpanPlan => {
     // (The emphasis mark is the segment's, planned once below.)
-    const span: LayoutTextSeg = { ...segment, ...runPaint(stretch.run), emphasisMark: undefined };
+    const span: LayoutTextSeg = { ...segment, ...runPaint(stretch.run, view), emphasisMark: undefined };
     const color = retainedTextColor(span, retainedTypographyInput(stretch.run));
     const geometry = retainedGeometryPlan(span, sourceOffset, color,
       { start: stretch.start - sourceOffset, end: stretch.end - sourceOffset });
@@ -5408,6 +5419,7 @@ function planMeasuredLines(
           rubyPieces,
           textSegment.balancedRunSpacingAdjusted === true
             && (lineMayReorder ??= context.baseRtl || segmentsHaveRtl(raw.segments)),
+          flow,
         ));
       }
       sourceOffset = Math.max(sourceOffset, segmentOffset + occurrenceLength);
