@@ -1018,9 +1018,7 @@ export interface DocGridCtx {
  * document-level East Asian flag is used only for content-less paragraph-mark
  * metrics; content lines use ParagraphLayoutContext.hasEastAsianText. */
 export interface LineLayoutEnvironment {
-  /** Dedicated ordinary main-body-root provenance, not a float/native capability. */
-  readonly closingPairRootSource?: true;
-  /** Resolved once from root provenance, paragraph direction and axes. */
+  /** WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE applies to this paragraph's kerned marks. */
   readonly closingPairAdvanceAdmitted?: boolean;
   /** The paragraph's lines share the allocation of its ruby. */
   readonly paragraphHasRuby?: boolean;

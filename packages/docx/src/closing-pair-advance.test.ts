@@ -58,7 +58,7 @@ function service(variant: Variant = 'fixed', measured?: string[], proofs?: strin
 }
 function run(text: string, extra: Record<string, unknown> = {}) {
   return { type: 'text', text, fontSize: 12, fontFamily: 'Pair Face', fontFamilyEastAsia: 'Pair Face',
-    bold: false, italic: false, underline: false, strikethrough: false, ...extra } as DocParagraph['runs'][number];
+    bold: false, italic: false, underline: false, strikethrough: false, kerning: 1, ...extra } as DocParagraph['runs'][number];
 }
 function paragraph(runs: DocParagraph['runs']): DocParagraph {
   return { alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
@@ -99,7 +99,7 @@ describe('first-owner closing-pair allocation', () => {
     const widths = measureParagraphIntrinsicWidths(p, intrinsicContext, 10000,
       { context: canvas.getContext('2d') as CanvasRenderingContext2D, fontFamilyClasses: {} },
       { pageIndex: 0, totalPages: 1, pageWritingMode: 'horizontal-tb', documentHasEastAsianText: true,
-        compat: compatProfile({ compatibilityMode: 15 }), closingPairRootSource: true, layoutServices: services });
+        compat: compatProfile({ compatibilityMode: 15 }), layoutServices: services });
     expect(widths.maxWidthPt).toBe(510);
   });
 
@@ -108,7 +108,7 @@ describe('first-owner closing-pair allocation', () => {
     // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: a roomy line keeps 。 at
     // its cell; an admitted line takes at most what the pair retention left
     // (its ink spans half the cell), never that and the capacity again.
-    const p = { ...paragraph([run('あ。」い')]), alignment: 'justify' } as DocParagraph;
+    const p = { ...paragraph([run('あ。」い', { kerning: undefined })]), alignment: 'justify' } as DocParagraph;
     const doc = model(p);
     doc.settings = { compatibilityMode: 15, characterSpacingControl: 'compressPunctuation' } as DocxDocumentModel['settings'];
     doc.section.pageWidth = band;
@@ -121,7 +121,7 @@ describe('first-owner closing-pair allocation', () => {
     if (band === 100) expect(clusters.map(c => c.advancePt)[1]).toBe(12);
   });
 
-  it('keeps root eligibility owned through exact and reusable line cache hits', () => {
+  it('closes a pair in every story, through exact and reusable line cache hits', () => {
     const p = paragraph([run('。」')]), doc = model(p);
     const { canvas } = makeRecordingCanvas();
     const services = createParagraphAcquisitionCacheServicesView(createLayoutServicesRuntimeView(
@@ -133,20 +133,19 @@ describe('first-owner closing-pair allocation', () => {
       placement: { startYPt: 0, paragraphXPt: 0, availableWidthPt: 468, maximumYPt: 600, suppressSpaceBefore: true },
       measurer: { context: canvas.getContext('2d') as CanvasRenderingContext2D, fontFamilyClasses: {} },
       environment: { pageIndex: 0, totalPages: 1, pageWritingMode: 'horizontal-tb', documentHasEastAsianText: true,
-        compat: compatProfile({ compatibilityMode: 15 }), closingPairRootSource: true, layoutServices: services },
+        compat: compatProfile({ compatibilityMode: 15 }), layoutServices: services },
       exclusions: [], paragraphBorderEdges: { top: 'top', bottom: 'bottom' }, trailingExtentPt: 0,
     };
     const width = (o: ParagraphAcquisitionOptions) => acquireParagraphResult(input, o).layout.lines[0]!.placements
       .filter(piece => piece.kind === 'text').reduce((sum, piece) => sum + piece.advancePt, 0);
     expect(width(options)).toBe(18);
-    expect(width({ ...options, environment: { ...options.environment, closingPairRootSource: undefined } })).toBe(24);
     expect(width({ ...options, id: 'nested', source: { story: 'header', storyInstance: 'header:1', path: [0] },
-      placement: { ...options.placement, startYPt: 20 } })).toBe(24);
+      placement: { ...options.placement, startYPt: 20 } })).toBe(18);
     expect(width({ ...options, id: 'rebase', placement: { ...options.placement, startYPt: 30 } })).toBe(18);
   });
 
 
-  it('preserves unsupported Kashida and Thai full cells while projecting an observed left boundary', () => {
+  it('keeps full cells in Kashida alignments, not in Thai or left ones', () => {
     const source = 'あ。」い';
     const low = { ...paragraph([run(source)]), alignment: 'lowKashida' } as DocParagraph;
     const thai = { ...paragraph([run(source)]), alignment: 'thaiDistribute' } as DocParagraph;
@@ -164,7 +163,7 @@ describe('first-owner closing-pair allocation', () => {
       .map(cluster => [cluster.range.start, cluster.range.end, cluster.advancePt]));
     expect(advances).toEqual([
       [[0, 1, 12], [1, 2, 12], [2, 3, 12], [3, 4, 12]],
-      [[0, 1, 12], [1, 2, 12], [2, 3, 12], [3, 4, 12]],
+      [[0, 1, 12], [1, 2, 6], [2, 3, 12], [3, 4, 12]],
       [[0, 1, 12], [1, 2, 6], [2, 3, 12], [3, 4, 12]],
     ]);
   });
@@ -266,7 +265,7 @@ describe('first-owner closing-pair allocation', () => {
       .toEqual([[0, 1, 12], [1, 2, 12], [2, 3, 12], [3, 4, 12]]);
   });
 
-  it('keeps AutoFit cell intrinsic width natural inside a body-owned table', () => {
+  it('counts the closed pair in the width of an AutoFit cell', () => {
     const p = paragraph([run('。」')]);
     const borders = { top: null, right: null, bottom: null, left: null, insideH: null, insideV: null };
     const table = { type: 'table', layout: 'autofit', colWidths: [1], widthPt: 1, borders, jc: 'left',
@@ -280,32 +279,58 @@ describe('first-owner closing-pair allocation', () => {
     const services = createLayoutServicesRuntimeView(createLayoutServices(doc, { measureContext: canvas.getContext('2d') }), { text: service() });
     const published = layoutDocument(doc, services).pages[0].layers.body.find(n => n.kind === 'table');
     if (!published || published.kind !== 'table') throw Error('Missing table');
-    expect(published.columnWidthsPt).toEqual([24]);
+    expect(published.columnWidthsPt).toEqual([18]);
   });
 
-  it('does not project across a field hidden inside an identical-format sequence', () => {
+  it('closes a pair across a field', () => {
     const text = service();
     const field = { ...run('unused'), type: 'field', fieldType: 'other', instruction: 'UNKNOWN', fallbackText: '」' } as DocParagraph['runs'][number];
     const segments = buildSegments([run('。'), field], { pageIndex: 0, totalPages: 1, compat: compatProfile({ compatibilityMode: 15 }),
       closingPairAdvanceAdmitted: true, layoutServices: { text } as never });
     expect(segments.map(s => 'text' in s ? s.text : '').join('')).toBe('。」');
     expect(segments.reduce((sum, seg) => sum + ('text' in seg ? segAdvanceWidth(seg,
-      text.shape({ ...seg.textShapeRequest!, measure: true, clusterGeometry: false }).advancePt, undefined, 1) : 0), 0)).toBe(24);
+      text.shape({ ...seg.textShapeRequest!, measure: true, clusterGeometry: false }).advancePt, undefined, 1) : 0), 0)).toBe(18);
   });
 
-  it('keeps full pair cells where mode 15 keeps punctuation cells under a compressing CSC', () => {
-    // WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS.
+  it('closes a pair whatever characterSpacingControl says, and only where both marks are kerned', () => {
     const text = service();
-    const width = (env: Record<string, unknown>) => buildSegments([run('。」')], { pageIndex: 0, totalPages: 1,
+    const width = (env: Record<string, unknown>, runs = [run('。」')]) => buildSegments(runs, { pageIndex: 0, totalPages: 1,
       compat: compatProfile({ compatibilityMode: 15 }), closingPairAdvanceAdmitted: true,
       characterSpacingKeepsPunctuationCells: true, layoutServices: { text } as never, ...env })
       .reduce((sum, seg) => sum + ('text' in seg ? segAdvanceWidth(seg,
         text.shape({ ...seg.textShapeRequest!, measure: true, clusterGeometry: false }).advancePt, undefined, 1) : 0), 0);
-    expect(width({ characterSpacingControl: 'compressPunctuation' })).toBe(24);
-    expect(width({ characterSpacingControl: 'compressPunctuationAndJapaneseKana' })).toBe(24);
-    // Without a compressing setting the pair allocation is unchanged.
-    expect(width({})).toBe(18);
-    expect(width({ characterSpacingControl: 'doNotCompress' })).toBe(18);
+    for (const characterSpacingControl of [undefined, 'doNotCompress', 'compressPunctuation', 'compressPunctuationAndJapaneseKana']) {
+      expect(width({ characterSpacingControl })).toBe(18);
+    }
+    expect(width({}, [run('。」', { kerning: undefined })])).toBe(24);
+    expect(width({}, [run('。」', { kerning: 12.5 })])).toBe(24);
+    expect(width({}, [run('。', { kerning: undefined }), run('」')])).toBe(24);
+    expect(width({}, [run('。'), run('」', { kerning: undefined })])).toBe(24);
+    expect(width({}, [run('。'), run('」', { bold: true })])).toBe(18);
+    // Half of the cell with its spacing: 2 x 13 pt less 6.5 pt.
+    expect(width({}, [run('。」', { charSpacing: 1 })])).toBe(19.5);
+  });
+
+  it('closes the measured pairs of each language only', () => {
+    const text = service('admitting');
+    const closes = (pair: string, first: string, second = first) => buildSegments(
+      [run(pair[0]!, { langEastAsia: first, fontHint: 'eastAsia' }), run(pair[1]!, { langEastAsia: second, fontHint: 'eastAsia' })], { pageIndex: 0, totalPages: 1,
+        compat: compatProfile({ compatibilityMode: 15 }), closingPairAdvanceAdmitted: true, layoutServices: { text } as never })
+      .some((seg) => 'text' in seg && seg.punctuationCompressions !== undefined);
+    const tight = (pairs: string, first: string, second?: string) => pairs.split(' ').filter((pair) => closes(pair, first, second)).join(' ');
+    const all = '。」 、」 」、 」「 ）（ 「「 （「 ・「 」・ ：「 」： ；「 〉《 ”「 ．」 ，「 、・ “「 「“ 」” ”、 ”。 、“ ’」 ”“ 〔『 ］［ ｝｛ 』、 、、 。。 、。 。、 ．． ，， ・（ 」；';
+    expect(tight(all, 'ja-JP')).toBe(all);
+    expect(tight('「」 「、 ・・ ・」 「・ ・、 ：」 「： ：、 ；」 ：： ：・ 「； （・ 〗〖 〙〘 ？「 ！「 ？」 」！ …。 」… 」― ―「 」～ 々「 ー「 」ー 「　 　「 ／「 ＝「 」％ 〝「 」〟', 'ja-JP')).toBe('');
+    const base = '。」 、」 」、 」「 ）（';
+    expect(tight(base, 'zh-CN')).toBe(base);
+    expect(tight(base, 'zh-TW')).toBe('」、 」「 ）（');
+    expect(tight(base, 'zh-HK')).toBe('」、 」「 ）（');
+    expect(tight(base, 'en-US')).toBe('」「 ）（');
+    expect(tight(base, 'fr-FR')).toBe('」「 ）（');
+    expect(tight(base, 'ko-KR')).toBe('');
+    // Each mark counts in the language of its own run.
+    expect(tight(base, 'ja-JP', 'en-US')).toBe('。」 、」 」「 ）（');
+    expect(tight(base, 'en-US', 'ja-JP')).toBe('」、 」「 ）（');
   });
 
   it('preflights huge unselected font metadata before new native or proof work', () => {

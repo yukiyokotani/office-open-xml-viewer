@@ -1194,7 +1194,6 @@ export function finalizeBuiltSegments(
   }
 
   retainHorizontalPunctuationInkClearance(segs);
-  retainClosingPairAdvances(runs, environment, segs);
   // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND, WORD_LINE_END_PUNCTUATION_OVERHANG:
   // the marks keep their cells; the settled compressions become the capacities the line breaker draws on.
   if (environment.punctuationCompressionOnDemand !== undefined) {
@@ -1202,6 +1201,7 @@ export function finalizeBuiltSegments(
       grapheme, environment.characterSpacingControl, environment.characterSpacingKeepsPunctuationCells === true),
       environment.punctuationCompressionOnDemand === 'overhang');
   }
+  retainClosingPairAdvances(environment, segs);
 }
 
 /** Paragraphs LIBREOFFICE_FONT_LINE_BOX leaves on Word's projection, as

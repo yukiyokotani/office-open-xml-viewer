@@ -3,44 +3,50 @@ import { rubyCellOf } from './ruby-cell.js';
 import { checkedMetadataUtf16Work, checkedPrefixWorkTotal } from './prefix-work-budget.js';
 import { segmentsHaveRtl } from '../bidi-line.js';
 import type { ParagraphLayoutContext } from '../layout-context.js';
-import { independentTextShapeRequest, sliceTextShapeRequest, textShapeRequestAtStart, type ParagraphLayoutSource, type ParagraphTextBearingRun, type TextShapeResult, type TextLayoutService } from '../layout/text.js';
-import type { ParagraphMeasurementEnvironment } from '../paragraph-measure.js';
+import { wordKerningApplies } from '../layout/line-compatibility.js';
+import { independentTextShapeRequest, sliceTextShapeRequest, textShapeRequestAtStart, type ParagraphLayoutSource, type TextShapeResult } from '../layout/text.js';
 import { fitsLineWidth } from './fit-search.js';
 import { segmentPunctuationRange } from './language-parts.js';
 import type { LayoutSeg, LayoutTextSeg, LineLayoutEnvironment } from './model.js';
 
-/** word-first-owner-closing-pair-advance (WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE):
- * the first scalar's complete request owns the selected cell and unchanged
- * native/contextual advance. Following typography supplies adjacency only.
- * A pair no named face of its route draws, prior reductions and unsupported
- * source boundaries preserve their old geometry. Evidence and the explicit absent-EA
- * Japanese library default are registered in layout/line-compatibility.ts;
- * document CSC eligibility is independent. */
-// Pair classes of WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE: JIS X 4051 closing
-// brackets (cl-02), full stops (cl-06) and commas (cl-07) before another of
-// them or an opening bracket (cl-01), limited to the registered members.
-const CLOSING_CLASS = new Set([...'。、．，」』）】〉》〕｝']);
-const PAIR_FOLLOWER_CLASS = new Set([...'」』）】〉》〕｝、。「『（【〈《〔｛']);
-const isClosingPair = (pair: string): boolean => pair.length === 2
-  && CLOSING_CLASS.has(pair[0]!) && PAIR_FOLLOWER_CLASS.has(pair[1]!);
+/** WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE: of two adjoining full-width marks
+ * whose runs are both kerned, the first takes half its cell. The first
+ * scalar's complete request owns the selected cell and the unchanged
+ * native/contextual advance. A pair no named face of its route draws and
+ * prior reductions keep their geometry. */
+const OPENING = new Set([...'「『（【［｛〔〈《“‘']);
+const CLOSING = new Set([...'」』）】］｝〕〉》”’']);
+const STOPS = new Set([...'、。，．']);
+const MIDDLE = new Set([...'・：；']);
 
-/** Dedicated root-story provenance, resolved identically for intrinsic and
- * bounded acquisition. Compatibility shape contexts do not retain WML authority. */
-export function closingPairScopeApplies(paragraph: ParagraphLayoutSource, context: ParagraphLayoutContext,
-  environment: ParagraphMeasurementEnvironment): boolean {
-  // The registered left/both allocation excludes Kashida and Thai. A final
-  // Thai carry does not establish the soft-line tracking needed after an
-  // internal reduction; retain the whole paragraph's existing geometry until
-  // that spacing authority is established. Other alignments remain unclaimed.
-  // Read the parser-resolved value (both -> justify); unknown or missing
-  // values do not establish eligibility.
-  return (paragraph.alignment === 'left' || paragraph.alignment === 'justify')
-    && environment.closingPairRootSource === true && context.hasEastAsianText && !paragraph.framePr
-    && !context.runDirectionUnauthored && !context.baseRtl && !context.hasRuby
-    // The registered grids: lines, and lines-and-chars without a charSpace delta.
-    && (!context.characterGrid.active
-      || (context.characterGrid.kind === 'linesAndChars' && context.characterGrid.deltaPt === 0))
-    && environment.pageWritingMode === 'horizontal-tb' && !environment.verticalPageFrame;
+/** The East Asian language of a mark, as far as the pairs depend on it: null
+ * (no w:eastAsia) takes the Japanese library default. Brackets pair in every
+ * language but Korean; stops and middle marks only in Japanese and Chinese,
+ * and in traditional Chinese, whose stops stand in the middle of the cell,
+ * only as the second mark. */
+function pairLanguage(language: string | null | undefined): 'japanese' | 'traditional' | 'korean' | 'other' {
+  const tag = language?.toLowerCase() ?? 'ja';
+  if (/^ko\b/u.test(tag)) return 'korean';
+  if (/^zh-(?:.*-)?(?:tw|hk|mo|hant)\b/u.test(tag)) return 'traditional';
+  return /^(?:ja|zh)\b/u.test(tag) ? 'japanese' : 'other';
+}
+
+/** Whether two adjoining marks close up, each in the language of its run. */
+function pairCloses(first: string, firstLanguage: string | null | undefined,
+  second: string, secondLanguage: string | null | undefined): boolean {
+  const before = pairLanguage(firstLanguage), after = pairLanguage(secondLanguage);
+  if (before === 'korean' || after === 'korean') return false;
+  const closing = CLOSING.has(first), stop = STOPS.has(first);
+  if (!closing && before !== 'japanese' && !OPENING.has(first)) return false;
+  if (OPENING.has(second)) return closing || stop || OPENING.has(first) || MIDDLE.has(first);
+  return (closing || stop) && (CLOSING.has(second)
+    || after !== 'other' && (STOPS.has(second) || MIDDLE.has(second)));
+}
+
+/** The low, medium and high Kashida alignments keep every cell; right-to-left
+ * paragraphs are not measured. */
+export function closingPairScopeApplies(paragraph: ParagraphLayoutSource, context: ParagraphLayoutContext): boolean {
+  return !/Kashida$/u.test(paragraph.alignment ?? '') && !context.baseRtl;
 }
 
 /** A span whose face can be identified by name: any resolved family but a
@@ -49,83 +55,62 @@ function pairFaceIdentified(span: TextShapeResult['spans'][number] | undefined):
   return span !== undefined && span.font.source !== 'generic';
 }
 
-function ordinary(segment: LayoutSeg | undefined, runs: readonly ParagraphLayoutSource['runs'][number][]): segment is LayoutTextSeg {
-  if (!segment || !('text' in segment) || !segment.text || !segment.textShapeRequest || !segment.textLayoutService
-    || segment.metricOnly || segment.verticalRun || rubyCellOf(segment) || segment.tateChuYoko
-    || segment.optionalHyphen || segment.optionalHyphenGlyph || segment.optionalHyphenWord
-    || segment.optionalHyphenBreaks?.length || segment.noBreakRanges?.length
+/** A segment whose marks can pair: ordinary kerned text. */
+function ordinary(segment: LayoutSeg | undefined): segment is LayoutTextSeg {
+  return !(!segment || !('text' in segment) || !segment.text || !segment.textShapeRequest || !segment.textLayoutService
+    || segment.metricOnly || rubyCellOf(segment) || segment.tateChuYoko
+    || segment.optionalHyphen || segment.optionalHyphenGlyph
     || segment.fitTextRegionIndex !== undefined || segment.fitTextPerGapPx !== undefined
-    || segment.charSpacing || (segment.charScale !== undefined && segment.charScale !== 1)
-    || segment.vertAlign || segment.position) return false;
-  const run = segment.sourceRunIndex === undefined ? undefined : runs[segment.sourceRunIndex];
-  return run?.type === 'text' && !run.rtl && !run.cs && !run.allCaps && !run.smallCaps;
+    || (segment.charScale !== undefined && segment.charScale !== 1)
+    || segment.vertAlign || segment.position
+    || !(segment.textShapeRequest.kerning ?? wordKerningApplies(segment.fontSize, segment.kerning)));
 }
 const equal = (a: number, b: number) => Number.isFinite(a) && Number.isFinite(b)
   && fitsLineWidth(a, b) && fitsLineWidth(b, a);
 
-export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['runs'][number][],
-  environment: LineLayoutEnvironment, segments: LayoutSeg[]): void {
+/** The w:eastAsia language of the mark at `offset`. */
+const markLanguage = (segment: LayoutTextSeg, offset: number): string | null | undefined =>
+  segment.languageRanges === undefined ? segment.textShapeRequest!.eastAsiaLanguage
+    : segmentPunctuationRange(segment, offset)?.langEastAsia;
+
+function dropCapacity(segment: LayoutTextSeg, end: number): void {
+  const capacities = segment.punctuationCompressionCapacities?.filter((entry) => entry.end !== end);
+  segment.punctuationCompressionCapacities = capacities?.length ? Object.freeze(capacities) : undefined;
+}
+
+export function retainClosingPairAdvances(environment: LineLayoutEnvironment, segments: LayoutSeg[]): void {
   if (!environment.closingPairAdvanceAdmitted
     || !compatOf(environment).firstOwnerClosingPairAdvance) return;
-  // WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS: under a
-  // compressing characterSpacingControl Word kept the first mark of every
-  // pair at its full cell in those mode-15 controls, and the pair controls of
-  // this rule author no characterSpacingControl. Elsewhere a mark the setting
-  // already reduced is refused below, as before.
-  if (environment.characterSpacingKeepsPunctuationCells
-    && (environment.characterSpacingControl === 'compressPunctuation'
-      || environment.characterSpacingControl === 'compressPunctuationAndJapaneseKana')) return;
   const service = environment.layoutServices?.text;
   if (!service?.acquireContextualAdvances || !service.namedFamiliesDraw) return;
-  // A complete ordinary source class, including constituents hidden by an
-  // identical-format text sequence. Fields/protected/discretionary units and
-  // controls are not established pair boundaries, even if they emit no glyph.
-  if (runs.some(run => {
-    if (run.type !== 'text') return true;
-    const source: ParagraphTextBearingRun = run;
-    return source.ruby || source.rubyBaseContinuation || source.optionalHyphen || source.noteRef || source.fitTextVal != null
-      || source.noBreakRanges?.length || source.noBreakBefore || source.noBreakAfter
-      || source.eastAsianVert || source.allCaps || source.smallCaps || /[\p{Cc}\p{Cf}]/u.test(run.text);
-  })) return;
-  const groups: Array<{ segment: LayoutTextSeg; ranges: Array<{ start: number; end: number }>; pairs: string[] }> = [];
+  const groups: Array<{ segment: LayoutTextSeg; next?: LayoutTextSeg; ranges: Array<{ start: number; end: number }>; pairs: string[] }> = [];
   for (let index = 0; index < segments.length; index++) {
     const segment = segments[index];
-    if (!ordinary(segment, runs) || segment.textLayoutService !== service) continue;
-    const ranged = segment.languageRanges !== undefined;
-    if (!ranged) {
-      const language = segment.textShapeRequest!.eastAsiaLanguage?.toLowerCase();
-      if (language != null && language !== 'ja-jp') continue;
-    }
+    if (!ordinary(segment) || segment.textLayoutService !== service) continue;
     const ranges: Array<{ start: number; end: number }> = [], pairs: string[] = [];
     let compressionIndex = 0;
+    let following: LayoutTextSeg | undefined;
     for (let start = 0; start < segment.text.length; start++) {
       const first = segment.text[start]!;
+      if (!OPENING.has(first) && !CLOSING.has(first) && !STOPS.has(first) && !MIDDLE.has(first)) continue;
       let second = segment.text[start + 1];
+      let secondLanguage = second === undefined ? undefined : markLanguage(segment, start + 1);
       if (second === undefined) {
         const next = segments[index + 1];
-        if (ordinary(next, runs) && next.textLayoutService === service) {
-          const context = segment.textShapeRequest!.substituteContext;
-          const nextContext = next.textShapeRequest!.substituteContext;
-          const contiguous = context && nextContext && (
-            context.text === nextContext.text && context.offset + segment.text.length === nextContext.offset
-            || next.sourceRunIndex === segment.sourceRunIndex! + 1
-              && context.offset + segment.text.length === context.text.length && nextContext.offset === 0);
-          if (contiguous) second = next.text[0];
+        if (ordinary(next) && next.textLayoutService === service) {
+          following = next;
+          second = next.text[0];
+          secondLanguage = markLanguage(next, 0);
         }
       }
       const pair = first + (second ?? '');
       while (compressionIndex < (segment.punctuationCompressions?.length ?? 0)
         && segment.punctuationCompressions![compressionIndex]!.end < start + 1) compressionIndex++;
-      if (!isClosingPair(pair) || segment.punctuationCompressions?.[compressionIndex]?.end === start + 1) continue;
-      // The first mark owns the adjustment: its own range's w:eastAsia is
-      // the eligibility input, whatever language the follower carries.
-      if (ranged) {
-        const language = segmentPunctuationRange(segment, start)?.langEastAsia?.toLowerCase();
-        if (language != null && language !== 'ja-jp') continue;
-      }
+      if (second === undefined || !pairCloses(first, markLanguage(segment, start), second, secondLanguage)
+        || segment.punctuationCompressions?.[compressionIndex]?.end === start + 1) continue;
       ranges.push({ start, end: start + 1 }); pairs.push(pair);
     }
-    if (ranges.length) groups.push({ segment, ranges, pairs });
+    if (ranges.length) groups.push({ segment, next: following, ranges, pairs });
   }
   if (!groups.length || segmentsHaveRtl(segments)) return;
   // One atomic optional batch preflights ALL prefix/key work before native or
@@ -207,7 +192,7 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
     })
     || r.clusters.some((c, j) => !Number.isFinite(c.offsetPt) || !Number.isFinite(c.advancePt) || c.range.start !== groups[i]!.ranges[j]!.start || c.range.end !== groups[i]!.ranges[j]!.end))) return;
   for (let i = 0; i < groups.length; i++) {
-    const { segment, ranges, pairs } = groups[i]!, receipt = receipts[i]!;
+    const { segment, next, ranges, pairs } = groups[i]!, receipt = receipts[i]!;
     const request = segment.textShapeRequest!;
     const adjustments: Array<{ end: number; adjustmentPt: number }> = [];
     let spanIndex = 0;
@@ -239,16 +224,26 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
           : sliceTextShapeRequest(request, range.start, range.end + 1)
         : independentTextShapeRequest(owner, pair));
       const b = acquire(independentTextShapeRequest(owner, pair[1]!));
-      // Every comparand must be shaped through the span's route, whose
-      // identity includes its language.
-      const same = (shape: TextShapeResult) => shape.spans.length === 1
-        && shape.spans[0]!.fontRoute.fingerprint === span.fontRoute.fingerprint
+      // Every mark must be shaped through the span's route, whose identity
+      // includes its language, and the ideograph through its face: its own
+      // route orders the fallback families by the regional language.
+      const sameFace = (shape: TextShapeResult) => shape.spans.length === 1
+        && shape.spans[0]!.font.resolvedFamily === span.font.resolvedFamily
         && shape.spans[0]!.font.resourceIdentity === span.font.resourceIdentity
         && shape.spans[0]!.font.weight === span.font.weight && shape.spans[0]!.font.style === span.font.style;
-      if (![a, c, p, b].every(same) || !(a.advancePt > 0 && c.advancePt > 0 && b.advancePt > 0)
+      const same = (shape: TextShapeResult) => sameFace(shape)
+        && shape.spans[0]!.fontRoute.fingerprint === span.fontRoute.fingerprint;
+      if (![a, p, b].every(same) || !sameFace(c) || !(a.advancePt > 0 && c.advancePt > 0 && b.advancePt > 0)
         || !equal(a.advancePt, c.advancePt) || !equal(p.advancePt - b.advancePt, a.advancePt)
         || !equal(receipt.clusters[j]!.advancePt, a.advancePt)) continue;
-      adjustments.push({ end: range.end, adjustmentPt: c.advancePt / 2 - a.advancePt });
+      // Half of the cell with the spacing and the grid delta it carries.
+      const addedPt = (segment.charSpacing ?? 0) + (segment.snapToCharacterGrid === false ? 0 : environment.linesAndCharsDeltaPt ?? 0);
+      adjustments.push({ end: range.end, adjustmentPt: c.advancePt / 2 - a.advancePt - addedPt / 2 });
+      // That half is the blank before an opening second mark, or the one after
+      // the first: it is given, and the mark lends none of it on demand.
+      if (!OPENING.has(pair[1]!)) dropCapacity(segment, range.end);
+      else if (range.end < segment.text.length) dropCapacity(segment, range.end + 1);
+      else dropCapacity(next!, 1);
     }
     if (adjustments.length) segment.punctuationCompressions = Object.freeze([
       ...(segment.punctuationCompressions ?? []), ...adjustments,
