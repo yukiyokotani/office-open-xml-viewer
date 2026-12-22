@@ -1541,9 +1541,13 @@ mod tests {
             // merges them.
             ("sunburst", &[branches][..], 1, 2),
             ("treemap", &[branches][..], 1, 4),
+            // Four steps whatever the number of points.
             ("waterfall", &[leaves][..], 1, 4),
+            ("waterfall", &[&leaves[..3]][..], 1, 4),
             ("funnel", &[leaves][..], 1, 1),
             ("clusteredColumn", &[leaves][..], 3, 3),
+            // The highest format index counts, not the number of series.
+            (r#"clusteredColumn" formatIdx="5"#, &[leaves][..], 1, 6),
         ] {
             let model = model(layout, levels, series_count);
             let palette = model.chartex_color_palette.expect("colors");
