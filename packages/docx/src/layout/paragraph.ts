@@ -1,5 +1,4 @@
 import { layoutLimitScaleOf } from './runtime-state.js';
-import { closingPairScopeApplies } from '../line-breaker/closing-pair-advance.js';
 import { paintKey } from '../line-breaker/text-sequence.js';
 import { visualClusters } from './visual-cluster-geometry.js';
 import { hasNativeUnitReceipt, hasNativeVisiblePrefix } from '../line-breaker/native-unit-contract.js';
@@ -3706,9 +3705,9 @@ function retainedNumberingPlan(
   }, service);
 }
 
-/** Do not inherit the pair policy into a nested story when a caller carries
- * its parent's environment. Source ownership is known at acquisition, not paint. */
-function closingPairRootSourceEligible(options: Pick<ParagraphAcquisitionOptions,
+/** An ordinary top-level paragraph of the main body, whatever environment its
+ * caller carries. */
+function ordinaryBodyRoot(options: Pick<ParagraphAcquisitionOptions,
   'source' | 'ordinaryFlow' | 'anchorCellBounds'>): boolean {
   return options.source.story === 'body' && options.source.storyInstance === 'body'
     && options.source.path.length === 1 && options.ordinaryFlow && options.anchorCellBounds === undefined;
@@ -3722,7 +3721,7 @@ function wordAutoMultipleOverhangScope(
   options: Pick<ParagraphAcquisitionOptions,
     'source' | 'ordinaryFlow' | 'anchorCellBounds' | 'frameGroupMember'>,
 ): boolean {
-  return closingPairRootSourceEligible(options) && !paragraph.framePr && options.frameGroupMember !== true;
+  return ordinaryBodyRoot(options) && !paragraph.framePr && options.frameGroupMember !== true;
 }
 
 /** The measured frame belongs to ordinary root body paragraphs, never a
@@ -8742,8 +8741,6 @@ function paragraphAcquisitionKey(
     numberedWindowScopeEligible(options),
     // Retained line page-edge overhang (WORD_AUTO_MULTIPLE_LINE_PAGE_FIT).
     wordAutoMultipleOverhangScope(paragraph, options),
-    // This acquired geometry is shared by intrinsic and bounded consumers.
-    closingPairRootSourceEligible(options) && closingPairScopeApplies(paragraph, context, environment),
     lineOnly
       ? [plainPlacement.paragraphXPt, plainPlacement.availableWidthPt, plainPlacement.noWrap ?? false]
       : [
@@ -9232,9 +9229,6 @@ export function acquireParagraphResult(
         acquired, paragraph, { ...options, carriedNoteMarginBottomPt: marginBottomPt },
       ).layout,
     });
-  }
-  if (options.environment.closingPairRootSource && !closingPairRootSourceEligible(options)) {
-    options = { ...options, environment: { ...options.environment, closingPairRootSource: undefined } };
   }
   paragraph = fitInlineUnwrappedTextBoxes(paragraph, options);
   const cache = options.environment.layoutServices

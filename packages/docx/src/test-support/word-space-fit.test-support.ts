@@ -1,5 +1,5 @@
 import { compatOf, type DocxCompatSettingsInput } from '../layout/compat-profile.js';
-import { wordCharacterSpacingKeepsPunctuationCells, wordJustifiedPunctuationOnDemandApplies } from '../layout/line-compatibility.js';
+import { wordCharacterSpacingKeepsPunctuationCells, wordPunctuationOnDemand } from '../layout/line-compatibility.js';
 import { withCompat } from './compat-environment.test-support.js';
 // Shared stub for WORD_COMPRESSED_SPACE_LINE_FIT tests: the Word-control
 // fixture's embedded-face hmtx advances, glyf ink bounds and OS/2
@@ -251,7 +251,7 @@ export function layoutStubParagraph(paragraph: StubParagraph) {
     // As paragraph-measure.ts resolves it for the paragraph.
     characterSpacingKeepsPunctuationCells:
       wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.justification),
-    punctuationCompressionOnDemand: wordJustifiedPunctuationOnDemandApplies(
+    punctuationCompressionOnDemand: wordPunctuationOnDemand(
       { ...environment, compat: compatOf(environment) }, paragraph.justification, false),
   });
   const justified = paragraph.justification === 'both' || paragraph.justification === 'distribute';

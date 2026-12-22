@@ -351,6 +351,12 @@ export interface DocxCompatProfile {
    */
   readonly firstOwnerClosingPairAdvance: boolean;
   /**
+   * Compatibility mode omitted or below 15: a closing mark or stop keeps the
+   * half of its pair at a line end.
+   * @compatRule word-first-owner-closing-pair-advance
+   */
+  readonly closedPairSurvivesLineEnd: boolean;
+  /**
    * Compatibility mode 15: characterSpacingControl leaves full-width
    * punctuation at its natural cell (kana compression stays with the rule).
    * @compatRule word-mode15-character-spacing-keeps-punctuation-cells
@@ -519,6 +525,7 @@ export function buildDocxCompatProfile(
     latinInterwordXavgFloor: preMode15,
     compressedSpaceLineFitMode: authoredPreMode15,
     firstOwnerClosingPairAdvance: omitted || measuredMode,
+    closedPairSurvivesLineEnd: preMode15,
     characterSpacingKeepsPunctuationCells: mode15,
     dashLineBreaks: !preMode15 || !compressesPunctuation ? 'all' : mode14 ? 'en-dash' : 'none',
     gridRightIndentPitchAlignment: preMode15,
