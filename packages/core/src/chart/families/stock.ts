@@ -38,9 +38,9 @@ import {
   measureChartDataTable, drawChartDataTable,
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, planValueAxis, axisLabelPx, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
+import { axisTickOutwardExtentPx, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, planValueAxis, axisLabelPx, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { drawSeriesTrendlines } from '../shared/trendline.js';
-import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
+import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
 import { dataLabelWithinAxisMaximum, drawSeriesDataLabels } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
@@ -260,12 +260,16 @@ export function renderStockChart(
       : 0,
   ) / 2;
 
+  // Value labels start beyond their tick marks; 6 px alone is shorter than a
+  // tick mark on a scaled page, which then strikes the label.
+  const valLabelGap = Math.max(6, chart.valAxisHidden || chart.valAxisLineHidden || chart.valAxisTickLabelPos === 'none' ? 0
+    : 2 + axisTickOutwardExtentPx(chart.valAxisMajorTickMark, 'major', undefined, ptToPx));
   // Fixed gutter terms: library policy, see ChartPad in layout.ts.
   const pad = {
     t: padT + valueLabelTopExtraH,
     r: legRightW + w * 0.05 + secLabelBandW + secTitleBandW,
     b: padB,
-    l: legLeftW + Math.max(valAxFontPx * 2.2 + 10 + valTitleW, dataTableHeaderW),
+    l: legLeftW + Math.max(valAxFontPx * 2.2 + 4 + valLabelGap + valTitleW, dataTableHeaderW),
   };
 
   drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx);
@@ -304,7 +308,9 @@ export function renderStockChart(
   if (dataTableLayout && dataTableLayout.totalHeight > dataTableBaseH) {
     ph = Math.max(1, ph - (dataTableLayout.totalHeight - dataTableBaseH));
   }
-  const dateAxisPlan = chartDateAxisPlan(chart, cats);
+  const dateAxisPlan = chartDateAxisPlan(
+    chart, cats, undefined, dateLabelFraction(ctx, chart, cats, catAxFontPx, pw),
+  );
   // Authored breaks in a category label stack extra lines below the first;
   // an automatic/outer layout lifts the plot bottom by them (an authored inner
   // rectangle already leaves its own label band). Exactly 0 without breaks.
@@ -367,7 +373,7 @@ export function renderStockChart(
         ctx.fillStyle = chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555';
         ctx.textAlign = 'right';
         fillAuthoredText(
-          ctx, formatPrimaryValueAxisTick(chart, v, false), px0 - 6, gy,
+          ctx, formatPrimaryValueAxisTick(chart, v, false), px0 - valLabelGap, gy,
           axisLabelLineHeightPx(valAxFontPx),
         );
       }
@@ -745,15 +751,18 @@ export function renderStockChart(
       chart.catAxisFontBold ?? false,
       chart.catAxisFontItalic ?? false,
     );
+    // A date label may use the interval up to the next one, less the gap the
+    // date axis plans between labels.
+    const dateTicks = dateAxisPlan?.majorTicks ?? [];
     const catSlotMaxPx = dateAxisPlan
-      ? (dateAxisPlan.categoryBandFractions[0] ?? 0) * pw - 4
+      ? (dateTicks.length > 1 ? Math.abs(dateTicks[1].fraction - dateTicks[0].fraction) : 1) * pw - Math.min(4, catAxFontPx / 2)
       : (pw / n) * labelInterval - 4;
     const showLabels = !tableOwnsCategoryLabels && catLabelsVisible(chart);
     const rotRad = catLabelRotationRad(chart);
     const labelEntries = dateAxisPlan && dateAxisPlan.majorTicks.length > 0
       ? dateAxisPlan.majorTicks.map(tick => ({
         label: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat),
-        x: px0 + tick.fraction * pw,
+        x: px0 + tick.labelFraction * pw,
         categoryIndex: -1,
       }))
       : Array.from({ length: Math.ceil(n / labelInterval) }, (_, index) => {
@@ -764,6 +773,12 @@ export function renderStockChart(
           categoryIndex: ci,
         };
       });
+    const tickFractions = dateAxisPlan && dateAxisPlan.majorTicks.length > 0
+      ? dateAxisPlan.majorTicks.map(tick => tick.fraction)
+      : catTickFractions(chart, n);
+    for (const fraction of tickFractions) {
+      drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', py0 + ph, px0 + fraction * pw, stockCatLine.color, stockCatLine.width, false, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);
+    }
     for (const entry of labelEntries) {
       const anchor = entry.categoryIndex < 0
         ? null
@@ -775,7 +790,6 @@ export function renderStockChart(
           chart.catAxisLabelAlignment,
         );
       const tx = anchor ? px0 + anchor.fraction * pw : entry.x;
-      drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', py0 + ph, tx, stockCatLine.color, stockCatLine.width, false, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);
       if (!showLabels) continue;
       ctx.textAlign = anchor?.textAlign ?? 'center';
       ctx.fillStyle = catLabelColor;

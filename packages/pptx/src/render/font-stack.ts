@@ -5,7 +5,7 @@ import {
 } from '@silurus/ooxml-core/internal/font-stack';
 import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
 import {
-  type CjkLang, normalizeLocalFontMetricFamily, farEastFaceClass, fontFamilyOwningText,
+  type CjkLang, normalizeLocalFontMetricFamily, farEastFaceClass, fontFamilyOwningAscii, fontFamilyOwningText,
   type CanvasFontBoxProbeContext, type OwningFamily, cjkFallbackChain, cjkLangFromCharset,
   cssGenericFamily, genericClassFromFontData, isArabicCharset, symbolTextToUnicodeSegments,
   type SymbolTextSegment, substituteEntryCoversText,
@@ -18,7 +18,7 @@ import {
   powerPointFaceMetrics, FACE_METRICS_PROBE_PX, type PowerPointFaceMetrics,
 } from '../powerpoint-line-metrics.js';
 import { parseFontDataByte, type PptxTextFontData } from '../run-font-data.js';
-import type { RenderContext, LoadedFontSubstitutions, RenderLineFaces } from './context.js';
+import type { RenderContext, LoadedFontSubstitutions, RenderLineFaces, FontOwners } from './context.js';
 
 /**
  * Resolve OOXML theme font references (e.g. "+mn-ea", "+mj-lt") to CSS-safe font names.
@@ -262,27 +262,78 @@ function composeFont(
 }
 
 const OWNING_FACE_LIMIT = 4096;
+const PRINTABLE_ASCII_RE = /^[ -~]+$/u;
+
+/** A presentation's answers by the realm's font faces
+ *  (RenderContext.realmFaces). Only a family named before every generic of
+ *  its list is kept: a generic is another face in another language, which a
+ *  canvas inherits from where it is attached or was made, so answers that
+ *  asked one stay with their render, as does a generic's box. */
+const lineFacesByRealm = new WeakMap<object, RenderLineFaces>();
+
+export const createLineFaces = (): RenderLineFaces => ({ fonts: new Map(), lists: new Map(), metrics: new Map(), size: 0 });
 
 function renderLineFaces(rc: RenderContext): RenderLineFaces {
-  rc.lineFaces ??= { owners: new Map(), metrics: new Map() };
-  return rc.lineFaces;
+  return rc.lineFaces ??= createLineFaces();
 }
 
+function keptLineFaces(rc: RenderContext): RenderLineFaces {
+  const faces = rc.realmFaces?.();
+  if (!faces) return renderLineFaces(rc);
+  let kept = lineFacesByRealm.get(faces);
+  if (!kept) lineFacesByRealm.set(faces, kept = createLineFaces());
+  return kept;
+}
+
+function countOwner(caches: RenderLineFaces): void {
+  if (caches.size >= OWNING_FACE_LIMIT) {
+    caches.fonts.clear();
+    caches.lists.clear();
+    caches.size = 0;
+  }
+  caches.size += 1;
+}
+
+function fontOwners(caches: RenderLineFaces, font: string): FontOwners {
+  const cached = caches.fonts.get(font);
+  if (cached) return cached;
+  countOwner(caches);
+  // Ownership does not depend on the size.
+  const probe = atProbeSize(font);
+  let owners = caches.lists.get(probe);
+  if (!owners) caches.lists.set(probe, owners = { font: probe, texts: new Map() });
+  caches.fonts.set(font, owners);
+  return owners;
+}
+
+/** Texts are asked cluster by cluster, so the printable-ASCII ones, most of
+ *  a Latin deck, share one proof per list. */
 function owningFace(
   ctx: CanvasFontBoxProbeContext,
+  render: RenderLineFaces,
+  kept: RenderLineFaces,
   font: string,
   text: string,
-  rc: RenderContext,
 ): OwningFamily | null | undefined {
-  const entries = renderLineFaces(rc).owners;
-  const key = `${font}\0${text}`;
-  const cached = entries.get(key);
-  if (cached !== undefined) return cached;
-  const owner = fontFamilyOwningText(ctx, font, text);
+  const [here, across] = [fontOwners(render, font), fontOwners(kept, font)];
+  const store = (owner: OwningFamily | null | 'mixed') =>
+    owner && owner !== 'mixed' && !owner.pastGeneric ? across : here;
   // An unjudged realm (sentinels not loaded yet) is asked again next time.
+  if (PRINTABLE_ASCII_RE.test(text)) {
+    let owner = across.ascii ?? here.ascii;
+    if (owner === undefined) {
+      owner = fontFamilyOwningAscii(ctx, here.font);
+      if (owner === undefined) return undefined;
+      store(owner).ascii = owner;
+    }
+    if (owner !== 'mixed') return owner;
+  }
+  const cached = across.texts.get(text) ?? here.texts.get(text);
+  if (cached !== undefined) return cached;
+  const owner = fontFamilyOwningText(ctx, here.font, text);
   if (owner !== undefined) {
-    if (entries.size >= OWNING_FACE_LIMIT) entries.clear();
-    entries.set(key, owner);
+    countOwner(store(owner) === here ? render : kept);
+    store(owner).texts.set(text, owner);
   }
   return owner;
 }
@@ -321,24 +372,25 @@ export function lineMetricFor(
 ): PowerPointFaceMetrics | undefined {
   if (!ctx) return undefined;
   const farEast = farEastFaceClass({ charset: parseFontDataByte(fontData?.charset) });
-  // Ownership does not depend on the size; the box is read at the probe size.
   const font = paintFont ?? buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, text, fontData);
-  const owner = owningFace(ctx, font, text || ' ', rc);
-  const cache = renderLineFaces(rc).metrics;
+  const [render, kept] = [renderLineFaces(rc), keptLineFaces(rc)];
+  const owner = owningFace(ctx, render, kept, font, text || ' ');
   if (owner !== undefined) {
     if (!owner) return undefined;
     // A served or embedded alias identifies the same face. A generic or
     // substitute owns its measured box but has no claim to this charset.
-    const key = fontFamilyKey(normalizeFontFamily(family, rc));
-    const ownerFarEast = farEast && !owner.generic
-      && (fontFamilyKey(owner.family) === key || owner.family === rc.fontSources?.families.get(key));
-    return powerPointFaceMetrics(ctx, atProbeSize(owner.font), ownerFarEast, cache);
+    let ownerFarEast = farEast && !owner.generic;
+    if (ownerFarEast) {
+      const key = fontFamilyKey(normalizeFontFamily(family, rc));
+      ownerFarEast = fontFamilyKey(owner.family) === key || owner.family === rc.fontSources?.families.get(key);
+    }
+    return powerPointFaceMetrics(ctx, owner.font, ownerFarEast, (owner.generic ? render : kept).metrics);
   }
   if (CSS_GENERIC_FAMILIES.has(family)) return undefined;
   const normalized = normalizeFontFamily(family, rc);
   const embedded = rc.embeddedFontAuthoredFamilies?.has(normalized) === true;
   if (!embedded && !familyInstalled(authoredFamilyOf(normalized, rc), rc)) return undefined;
-  return powerPointFaceMetrics(ctx, buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, ''), farEast, cache);
+  return powerPointFaceMetrics(ctx, buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, ''), farEast, render.metrics);
 }
 
 /**

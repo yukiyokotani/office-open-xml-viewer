@@ -141,3 +141,37 @@ describe('PPTX symbol oracle across slide renders', () => {
     expect(probes.length).toBe(2 * judged);
   });
 });
+
+describe('realm faces of a presentation', () => {
+  it('stay one object while the faces are unchanged, across renders', async () => {
+    const reads = { ranges: 0 };
+    const face = (status: string) => ({ status, family: 'Face', weight: '400', get unicodeRange() { reads.ranges += 1; return 'U+0-10FFFF'; } });
+    const faces = [face('unloaded'), face('loaded')];
+    const { canvas } = realm(faces);
+    const cache = createSymbolFaceOracleCache();
+    const render = () => cache.oracleFor((canvas() as HTMLCanvasElement).getContext('2d') as CanvasRenderingContext2D);
+    const first = render();
+    const state = first.faces();
+    expect(state).toBeDefined();
+    const recorded = reads.ranges;
+    // No later step or render serializes the ranges again.
+    await Promise.resolve();
+    expect(first.faces()).toBe(state);
+    expect(render().faces()).toBe(state);
+    expect(reads.ranges).toBe(recorded);
+    // A face that finished loading, within the same render.
+    faces[0]!.status = 'loaded';
+    await Promise.resolve();
+    const loaded = first.faces();
+    expect(loaded).toBeDefined();
+    expect(loaded).not.toBe(state);
+    // A rewritten descriptor, by the next render.
+    faces[1]!.weight = '700';
+    expect(render().faces()).not.toBe(loaded);
+    faces.push(face('loaded'));
+    const added = render().faces();
+    expect(added).toBeDefined();
+    cache.dispose();
+    expect(render().faces()).toBeUndefined();
+  });
+});
