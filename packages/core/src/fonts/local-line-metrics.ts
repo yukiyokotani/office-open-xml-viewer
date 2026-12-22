@@ -21,7 +21,9 @@ export interface FontFaceNormalLineRequest {
 /** Measure the normal line of already-loaded faces × tuples (a variable
  * face measured at one instance, or a tuple the family synthesizes). Canvas
  * exposes its font box but omits leading; a CSS normal-line strut adds that
- * missing measurement, and U+200B creates a line without fallback glyph ink.
+ * missing measurement. A lone <br> makes that line without any character: a
+ * character outside the face's `unicode-range` (U+200B for `U+0-FF`) would
+ * add the line of a fallback font.
  * This is browser geometry, NOT access to OpenType hhea/OS/2 tables: it
  * cannot establish usWin, USE_TYPO_METRICS or code-page bits. Each family
  * must resolve to its face alone for the measurement to describe it. A
@@ -33,7 +35,7 @@ export interface FontFaceNormalLineRequest {
  * per request. Each request keeps its own attempt sequence: it halves its em
  * only while its own boxes do not scale linearly, and declines once a
  * measurement fails. The struts are independent blocks (`display: block`,
- * one U+200B each), so sharing a host changes no strut's height. */
+ * one <br> each), so sharing a host changes no strut's height. */
 export function measureFontFaceNormalLines(
   requests: readonly FontFaceNormalLineRequest[],
   fontSet: FontFaceSet,
@@ -105,7 +107,7 @@ function measureNormalBoxes(
       const font = `${style} ${weight} ${em}px ${quoteCssFontFamily(family)}`;
       const probe = ownerDocument.createElement('span');
       probe.style.cssText = `all:initial;display:block;white-space:pre;font:${font};line-height:normal;`;
-      probe.textContent = '\u200b';
+      probe.append(ownerDocument.createElement('br'));
       root.append(probe);
       return { probe, font, family };
     });

@@ -129,7 +129,9 @@ describe('served face line metrics in the browser', () => {
     if (!browser) test.skip();
     const measured = await page.evaluate(async ({ bytes, em }) => {
       const api = (window as unknown as { servedFaceTest: Api }).servedFaceTest;
-      const data = await (await fetch(`${location.origin}/fixture-fonts/ooxml-fixture-gap.ttf`)).arrayBuffer();
+      const bytesOf = async (name: string) => (await fetch(`${location.origin}/fixture-fonts/${name}.ttf`)).arrayBuffer();
+      const data = await bytesOf('ooxml-fixture-gap');
+      const flat = await bytesOf('ooxml-fixture');
       const family = 'Ooxml Split Gap';
       const space = () => new FontFace(family, data, { unicodeRange: 'U+20-5A' });
       const letters = () => new FontFace(family, data, { unicodeRange: 'U+61-7A' });
@@ -150,12 +152,16 @@ describe('served face line metrics in the browser', () => {
       return {
         spaceFirst: await pitch([space(), letters()]),
         spaceLast: await pitch([letters(), space()]),
+        flat: await pitch([new FontFace(family, flat, { unicodeRange: 'U+20-7A' })]),
         withLazyBold: await pitch([...regular, lazy], regular),
         lazyStatus: lazy.status,
       };
     }, { bytes: docx('Ooxml Split Gap'), em: EM_PX });
     expect(measured.spaceFirst).toBeCloseTo(1.3, 2);
     expect(measured.spaceLast).toBeCloseTo(1.3, 2);
+    // A face without a line gap, whose range leaves out U+200B: no fallback
+    // font takes part in its measurement.
+    expect(measured.flat).toBeCloseTo(1, 2);
     expect(measured.withLazyBold).toBeCloseTo(1.3, 2);
     // Measuring never starts the download of a face the page has not loaded.
     expect(measured.lazyStatus).toBe('unloaded');

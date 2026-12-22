@@ -10,10 +10,10 @@ function environment(height = 2355, clampPx = Infinity, heights: Record<string, 
   let appended = 0;
   const px = (font: string) => Math.min(Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? 0), clampPx);
   const familyOf = (css: string) => /px ("[^"]*")/.exec(css)?.[1] ?? '';
-  const probes: { style: { cssText: string }; textContent: string; readonly offsetHeight: number }[] = [];
+  const probes: { style: { cssText: string }; append(): void; readonly offsetHeight: number }[] = [];
   const newProbe = () => {
     const probe = {
-      style: { cssText: '' }, textContent: '',
+      style: { cssText: '' }, append() {},
       get offsetHeight() {
         reads++;
         return Math.round((heights[familyOf(probe.style.cssText).slice(1, -1)] ?? height) * px(probe.style.cssText) / 2048);
@@ -34,7 +34,7 @@ function environment(height = 2355, clampPx = Infinity, heights: Record<string, 
   const document = {
     fonts,
     body: { append() { appended++; } },
-    createElement: (tag: string) => tag === 'div' ? host : newProbe(),
+    createElement: (tag: string) => tag === 'div' ? host : tag === 'br' ? {} : newProbe(),
     defaultView: {
       getComputedStyle: (element: { style: { cssText: string } }) => ({
         fontFamily: computed.family ?? familyOf(element.style.cssText),

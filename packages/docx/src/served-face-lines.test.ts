@@ -207,7 +207,7 @@ describe('served-face probe measurements', () => {
       defaultView: { getComputedStyle: (strut: { style: { cssText: string } }) => ({ fontFamily: /px ("[^"]*")/.exec(strut.style.cssText)?.[1] ?? '' }) },
       createElement: (tag: string) => tag === 'canvas' ? { getContext: () => context }
         : tag === 'div' ? { style: { cssText: '' }, attachShadow: () => ({ append() {} }), remove() {} }
-        : { style: { cssText: '' }, textContent: '', get offsetHeight() { return hidden ? 0 : Math.round(1.3 * px(this.style.cssText)); } },
+        : { style: { cssText: '' }, append() {}, get offsetHeight() { return hidden ? 0 : Math.round(1.3 * px(this.style.cssText)); } },
     });
     try {
       const buffer = new ArrayBuffer(8);
