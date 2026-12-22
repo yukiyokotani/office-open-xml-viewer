@@ -662,12 +662,8 @@ function fittingRotatedLineLengthPt(
 
 /** WORD_ROTATED_CELL_AUTO_ROW_HEIGHT: the content height the rotated cells of an
  * auto or atLeast row ask for. Their text wraps along whatever height the row
- * has, so they need no more than the least first line of the row's cells. An
- * inline picture cannot wrap and keeps its extent along the line. */
-function rotatedCellHeightRequirementPt(
-  cells: TableLayoutInput['rows'][number]['cells'],
-  cell: TableCellLayoutInput,
-): number {
+ * has, so they need no more than the least first line of the row's cells. */
+function rotatedCellHeightRequirementPt(cells: TableLayoutInput['rows'][number]['cells']): number {
   let leastLinePt = Number.POSITIVE_INFINITY;
   for (const { blocks } of cells) {
     const first = blocks[0]?.layout;
@@ -675,14 +671,7 @@ function rotatedCellHeightRequirementPt(
       ? first.lines[0]?.advancePt ?? first.paragraphMark?.bounds.heightPt : undefined;
     if (linePt !== undefined) leastLinePt = Math.min(leastLinePt, linePt);
   }
-  let requiredPt = Number.isFinite(leastLinePt) ? leastLinePt : 0;
-  for (const { layout } of cell.blocks) {
-    if (layout.kind !== 'paragraph') continue;
-    for (const placement of layout.lines.flatMap((line) => line.placements)) {
-      if (placement.kind === 'resource' || placement.kind === 'drawing') requiredPt = Math.max(requiredPt, placement.advancePt);
-    }
-  }
-  return requiredPt;
+  return Number.isFinite(leastLinePt) ? leastLinePt : 0;
 }
 
 /** eaVert keeps East Asian clusters upright inside the rotated frame, as the
@@ -1045,7 +1034,7 @@ export function acquireRetainedTable<State>(
         ...cell,
         verticalText: {
           ...cell.verticalText,
-          requiredLineLengthPt: Math.max(cell.verticalText.requiredLineLengthPt, rotatedCellHeightRequirementPt(cells, cell)),
+          requiredLineLengthPt: Math.max(cell.verticalText.requiredLineLengthPt, rotatedCellHeightRequirementPt(cells)),
         },
       } : cell),
       // `word-nested-table-header-rows-once`: the header rows of a table in

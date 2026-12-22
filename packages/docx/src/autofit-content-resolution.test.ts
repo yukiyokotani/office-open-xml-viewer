@@ -187,6 +187,7 @@ describe('AutoFit column widths from content and preferred widths', () => {
       expect(first(cell(text, 25, btLr), 14)).toBe(25);
     }
     expect(first(cell(LONG, null, `<w:noWrap/>${btLr}`))).toBeCloseTo(one, 5);
+    expect(first(cell('', null, btLr).replace(/<w:r>.*?<\/w:r>/, ''))).toBeLessThan(1.5);
     const line = first(cell(TWO, null, btLr, paragraph(TWO))) - one;
     expect(line).toBeCloseTo(one - 1, 5);
     const spaced = (properties: string) => cell(LONG, null, btLr).replace('<w:p>', `<w:p><w:pPr>${properties}</w:pPr>`);

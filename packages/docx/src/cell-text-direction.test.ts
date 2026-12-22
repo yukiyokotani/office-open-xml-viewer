@@ -211,13 +211,20 @@ describe('ECMA-376 §17.4.72 cell text direction', () => {
     const sized = (text: string, fontSize: number) => ({
       ...paraOf(text), runs: [{ type: 'text', ...textRun(text), fontSize }], defaultFontSize: fontSize,
     }) as unknown as CellElement;
+    const pictured = (text: string, extra: object = {}) => ({
+      ...paraOf(text), runs: [{
+        type: 'image', imagePath: 'word/media/image1.png', mimeType: 'image/png', widthPt: 40, heightPt: 30,
+        anchor: false, anchorXPt: 0, anchorYPt: 0, wrapSide: 'bothSides', ...extra,
+      }, ...text ? [{ type: 'text', ...textRun(text) }] : []],
+    }) as unknown as CellElement;
     for (const textDirection of ['tbRl', 'btLr', 'tbRlV']) {
       const beside = (content: CellElement[], neighbor = cell('N')) => firstRowHeight({
         ...tableOf([row([cell('', { textDirection, content }), neighbor])]), colWidths: [25, 140],
       });
       for (const content of [
         [paraOf('A')], [paraOf('A'.repeat(60))], [paraOf('AB CD EF GH IJ')], [paraOf('AB', 'distribute')],
-        [paraOf('A'), paraOf('B'), paraOf('C')], [sized('A', 36)],
+        [paraOf('A'), paraOf('B'), paraOf('C')], [sized('A', 36)], [pictured('')], [pictured('A')],
+        [pictured('', { anchor: true, wrapMode: 'square' })],
       ]) expect(beside(content)).toBeCloseTo(line, 1);
       expect(beside([paraOf('A'.repeat(60))], cell('', { content: [sized('N', 24)] })))
         .toBeCloseTo(firstRowHeight(tableOf([row([cell('A'), cell('', { content: [sized('N', 24)] })])])), 1);
