@@ -14,7 +14,6 @@ import { establishedParagraphContext, type ParagraphLayoutContext } from '../lay
 import {
   buildFont,
   buildSegments,
-  hasCJKBreakOpportunity,
   layoutLines,
   segAdvanceWidth,
   snapToCharsAllocatedWidthPx,
@@ -31,7 +30,7 @@ import type {
   TextMeasurer,
 } from '../paragraph-measure.js';
 import { paragraphCharacterGrid } from '../paragraph-measure.js';
-import { calcEffectiveFontPx, canvasLanguageTag, languageRangeIndex, languageSlotGroup, sliceTextShapeRequest, type CanvasLanguagePin, type TextShapeRequest } from './text.js';
+import { calcEffectiveFontPx, canvasLanguageTag, languageRangeIndex, languageSlotGroup, scriptSlot, sliceTextShapeRequest, type CanvasLanguagePin, type TextShapeRequest } from './text.js';
 import { wordCharacterSpacingKeepsPunctuationCells, wordJustifiedPunctuationOnDemandApplies, wordSnapToCharsEastAsianCellCount } from './line-compatibility.js';
 import { compatOf } from './compat-profile.js';
 import type { ParagraphLayoutSource, ParagraphShapeRun, TextFontSlots } from './text.js';
@@ -706,6 +705,18 @@ function tabGlueWidthsPt(
   return widths.length === merged.filter((segment) => 'isTab' in segment).length ? widths : [];
 }
 
+/** Whether the character of `segment` at `offset` divides like an ideograph
+ * (WORD_AUTOFIT_LATIN_WORD_WITH_MARK): one of the East Asian ranges, or one
+ * that takes the run's East Asian font (§17.3.2.26), which a symbol does only
+ * with w:hint="eastAsia". */
+function dividesLikeIdeograph(segment: LayoutTextSeg, offset: number): boolean {
+  const codePoint = segment.text.codePointAt(offset) ?? 0;
+  if (codePoint <= 0x7f) return false;
+  const request = segment.textShapeRequest;
+  return isCjkBreakChar(codePoint) || (request !== undefined && scriptSlot(codePoint, request.complexScript ?? false,
+    request.fontHint, request.eastAsiaLanguage, request.eastAsiaFontCharset) === 'eastAsia');
+}
+
 /** Visit every unbreakable text atom's width in source order until `visit`
  * returns true. */
 function visitTextAtomWidths(
@@ -740,6 +751,14 @@ function visitTextAtomWidths(
     const explicitBreaks = pieces.flatMap(piece => [...textBreakOffsets(piece.segment.explicitBreaks)]
       .map(offset => piece.start + offset));
     const wordBreaks = new Set(explicitBreaks);
+    const ideographs = new Set<number>();
+    for (const { segment: piece, start } of pieces) {
+      for (let offset = 0; offset < piece.text.length; offset += 1) {
+        if (dividesLikeIdeograph(piece, offset)) ideographs.add(start + offset);
+      }
+    }
+    const ideographOffsets = [...ideographs];
+    let ideographIndex = 0;
     const firstVisible = joinedText.search(/\S/u);
     const optionalBreaks = new Map(pieces.flatMap((piece, index) => {
       const markers = piece.segment.optionalHyphen
@@ -762,7 +781,8 @@ function visitTextAtomWidths(
       const trimmedEnd = tokenStart + trimmed.length;
       tokenStart += token.length;
       if (!trimmed) continue;
-      if (!hasCJKBreakOpportunity(trimmed)) {
+      while (ideographIndex < ideographOffsets.length && ideographOffsets[ideographIndex]! < trimmedStart) ideographIndex += 1;
+      if (!((ideographOffsets[ideographIndex] ?? Infinity) < trimmedEnd)) {
         const ends: number[] = [];
         while (breakIndex < explicitBreaks.length && explicitBreaks[breakIndex] <= trimmedStart)
           breakIndex += 1;
@@ -801,7 +821,7 @@ function visitTextAtomWidths(
         // divides only where it does without them.
         const breakAllowed = previous !== undefined
           && next !== undefined
-          && (isCjkBreakChar(previous) || isCjkBreakChar(next)
+          && (ideographs.has(clusters[index - 1].start) || ideographs.has(clusters[index].start)
             || wordBreaks.has(atom.end) || optionalBreaks.has(atom.end))
           && !context.kinsoku.lineEndForbidden.has(previous)
           && !context.kinsoku.lineStartForbidden.has(next);
