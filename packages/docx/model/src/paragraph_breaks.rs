@@ -6,7 +6,7 @@
 //! additionally retains the final paragraph mark after a terminal page break;
 //! a terminal column break always retains it.
 
-use crate::{BreakType, ComplexFieldBoundaryWire, DocParagraph, DocRun};
+use crate::{BreakType, ComplexFieldBoundaryWire, DocParagraph, DocRun, RunRevision};
 
 #[cfg(test)]
 thread_local! {
@@ -76,6 +76,19 @@ pub fn remove_rendered_page_hints(para: &mut DocParagraph) {
             boundary.run_index = retained_prefix[boundary.run_index.min(para.runs.len())];
         }
     }
+    if !para.run_revisions.is_empty() {
+        let mut runs = para.runs.iter();
+        para.run_revisions.retain(|_| {
+            !matches!(
+                runs.next(),
+                Some(DocRun::Break {
+                    break_type: BreakType::RenderedPage,
+                    ..
+                })
+            )
+        });
+        clear_absent_revisions(&mut para.run_revisions);
+    }
     para.runs.retain(|run| {
         !matches!(
             run,
@@ -85,6 +98,14 @@ pub fn remove_rendered_page_hints(para: &mut DocParagraph) {
             }
         )
     });
+}
+
+/// A paragraph keeps the run-aligned §17.13.5 sidecar only while one of its
+/// runs is a revision.
+fn clear_absent_revisions(revisions: &mut Vec<Option<RunRevision>>) {
+    if revisions.iter().all(Option::is_none) {
+        *revisions = Vec::new();
+    }
 }
 
 pub fn visit_para_on_page_breaks<E>(
@@ -130,6 +151,10 @@ pub fn visit_para_on_page_breaks<E>(
     };
     let runs = std::mem::take(&mut para.runs);
     let boundaries = std::mem::take(&mut para.complex_field_boundaries);
+    // The §17.13.5 sidecar is aligned with the runs, so each piece takes the
+    // entries of its own runs; a break's entry goes with the break.
+    let mut revisions = std::mem::take(&mut para.run_revisions).into_iter();
+    let has_revisions = revisions.len() != 0;
     let run_count = runs.len();
     let mut boundaries_at =
         (!boundaries.is_empty()).then(|| (0..=run_count).map(|_| Vec::new()).collect::<Vec<_>>());
@@ -145,6 +170,7 @@ pub fn visit_para_on_page_breaks<E>(
 
     let mut chunks: Vec<Vec<DocRun>> = vec![Vec::new()];
     let mut boundary_chunks: Vec<Vec<ComplexFieldBoundaryWire>> = vec![Vec::new()];
+    let mut revision_chunks: Vec<Vec<Option<RunRevision>>> = vec![Vec::new()];
     let mut seps = Vec::new();
     for (index, run) in runs.into_iter().enumerate() {
         work(1);
@@ -158,6 +184,7 @@ pub fn visit_para_on_page_breaks<E>(
                     .push(boundary);
             }
         }
+        let revision = revisions.next().flatten();
         match run {
             DocRun::Break {
                 break_type: BreakType::Page,
@@ -165,6 +192,7 @@ pub fn visit_para_on_page_breaks<E>(
             } => {
                 chunks.push(Vec::new());
                 boundary_chunks.push(Vec::new());
+                revision_chunks.push(Vec::new());
                 seps.push(ParaPiece::PageBreak {
                     same_paragraph_as_previous: false,
                 });
@@ -175,13 +203,19 @@ pub fn visit_para_on_page_breaks<E>(
             } => {
                 chunks.push(Vec::new());
                 boundary_chunks.push(Vec::new());
+                revision_chunks.push(Vec::new());
                 seps.push(ParaPiece::ColumnBreak);
             }
             DocRun::Break {
                 break_type: BreakType::RenderedPage,
                 ..
             } => {}
-            run => chunks.last_mut().expect("seeded").push(run),
+            run => {
+                chunks.last_mut().expect("seeded").push(run);
+                if has_revisions {
+                    revision_chunks.last_mut().expect("seeded").push(revision);
+                }
+            }
         }
     }
     let local_index = chunks.last().map(Vec::len).unwrap_or(0);
@@ -254,6 +288,8 @@ pub fn visit_para_on_page_breaks<E>(
         }
         let mut chunk = para.clone();
         chunk.runs = runs;
+        chunk.run_revisions = std::mem::take(&mut revision_chunks[index]);
+        clear_absent_revisions(&mut chunk.run_revisions);
         if emitted_paragraph {
             chunk.continues_paragraph = Some(true);
         }
@@ -292,7 +328,6 @@ pub fn visit_para_on_page_breaks<E>(
             para.paragraph_id = None;
             para.bookmarks.clear();
             para.comment_marks.clear();
-            para.run_revisions.clear();
             para.borders = None;
             para.paragraph_typography_acquisition = None;
             para.shading = None;
@@ -302,7 +337,6 @@ pub fn visit_para_on_page_breaks<E>(
         } else {
             // The mark is the only paragraph left: its runs moved out, so its
             // run-indexed metadata points at the (empty) paragraph start.
-            para.run_revisions.clear();
             for mark in &mut para.comment_marks {
                 mark.run_index = 0;
             }
@@ -496,6 +530,67 @@ mod tests {
                 (kept.occurrence_id, kept.boundary.as_str(), kept.run_index),
                 (7, "end", 0)
             );
+        }
+    }
+
+    /// ECMA-376 §17.13.5: the revision sidecar names its runs by position, so
+    /// a removed page hint or a split must not move a deletion onto kept text.
+    #[test]
+    fn run_revisions_stay_with_their_runs() {
+        let text = |value: &str| {
+            DocRun::Text(Box::new(crate::TextRun {
+                text: value.into(),
+                ..Default::default()
+            }))
+        };
+        let stop = |break_type| DocRun::Break {
+            break_type,
+            clear: None,
+        };
+        let deletion = || {
+            Some(crate::RunRevision {
+                kind: "deletion".into(),
+                id: None,
+                author: None,
+                date: None,
+                typography_id: Default::default(),
+                paired_move: false,
+                inserted_by: None,
+            })
+        };
+        let pieces = |break_type| {
+            split_para_on_page_breaks(
+                DocParagraph {
+                    runs: vec![
+                        text("deleted"),
+                        stop(break_type),
+                        text("kept"),
+                        text("deleted too"),
+                        text("kept"),
+                    ],
+                    run_revisions: vec![deletion(), None, None, deletion(), None],
+                    ..Default::default()
+                },
+                false,
+            )
+            .into_iter()
+            .filter_map(|piece| match piece {
+                ParaPiece::Para(para) => Some(
+                    para.run_revisions
+                        .iter()
+                        .map(Option::is_some)
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            pieces(BreakType::RenderedPage),
+            [[true, false, true, false]]
+        );
+        for hard in [BreakType::Page, BreakType::Column] {
+            assert_eq!(pieces(hard), [vec![true], vec![false, true, false]]);
         }
     }
 
