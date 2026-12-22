@@ -108,8 +108,9 @@ function dropPairCapacity(segment: LayoutTextSeg, end: number, next: LayoutTextS
 
 /** Divide segments between two marks where the text service cannot set the
  * pair as one string: where the closed half belongs to the seam
- * (closesAtSeam), and where Canvas closes a pair the rule keeps apart, as it
- * does by itself for faces with the halt or chws features, kerned or not. */
+ * (closesAtSeam), and where Canvas closes a pair by itself, as it does for
+ * faces with the halt or chws features, kerned or not, though the rule keeps
+ * the pair apart or gives another half. */
 function divideMarkPairs(environment: LineLayoutEnvironment, segments: LayoutSeg[], survives: boolean): void {
   for (let index = 0; index < segments.length; index++) {
     const segment = segments[index];
@@ -123,7 +124,10 @@ function divideMarkPairs(environment: LineLayoutEnvironment, segments: LayoutSeg
       if (!TRIMMED.has(first) || !TRIMMED.has(second)) continue;
       const closes = kern && pairCloses(first, markLanguage(segment, at - 1), second, markLanguage(segment, at));
       const atSeam = closesAtSeam(first, second, segment, survives);
-      if (closes && (!OPENING.has(second) || segment.punctuationCompressions?.some((mark) => mark.end === at))) continue;
+      if (closes && segment.punctuationCompressions?.some((mark) => mark.end === at)) continue;
+      // Only spacing or a grid delta, half of which goes with the cell, parts
+      // such a pair from what Canvas closes.
+      if (closes && !OPENING.has(second) && equal(addedToCellPt(segment, environment), 0)) continue;
       const cells = advance(at - 1, at) + advance(at, at + 1);
       // Two full-width cells: a proportional face keeps its own pair kerning.
       if (!equal(cells, 2 * segment.fontSize)) continue;

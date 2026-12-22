@@ -335,8 +335,8 @@ describe('first-owner closing-pair allocation', () => {
     expect(build([run('甲。」乙', { langEastAsia: 'zh-TW' })])).toEqual([{ text: '甲。', width: 24 }, { text: '」乙', width: 24 }]);
     // Kerned, the platform's own closing stands and is not repeated.
     expect(build([run('甲。」乙')])).toEqual([{ text: '甲。」乙', width: 42 }]);
-    // Half of a 13 pt cell: the platform gave 6 pt of it.
-    expect(build([run('甲。」乙', { charSpacing: 1 })])).toEqual([{ text: '甲。」乙', width: 45.5 }]);
+    // Half of a 13 pt cell, not the 6 pt the platform gives.
+    expect(build([run('甲。」乙', { charSpacing: 1 })])).toEqual([{ text: '甲。', width: 19.5 }, { text: '」乙', width: 26 }]);
   });
 
   it('keeps the closed half at a line end only below mode 15, and only after a closing mark or stop', () => {
@@ -364,6 +364,17 @@ describe('first-owner closing-pair allocation', () => {
     // The platform's own closing gives the same lines.
     for (const [bandPt, mode] of [[36, 15], [54, 15], [30, 14], [54, 14]] as const) {
       expect(firstLine('」「', bandPt, mode, 'native-opening'), `${bandPt} ${mode}`).toBe(firstLine('」「', bandPt, mode));
+    }
+  });
+
+  it('paints a spaced pair closed also where the platform closes it by itself', async () => {
+    // 12pt cells with 1pt of spacing: the second mark starts one and a half cells in.
+    for (const variant of ['fixed', 'native-pair'] as const) {
+      const doc = model(paragraph([{ ...run('あ。」あ'), charSpacing: 1 } as DocParagraph['runs'][number]]));
+      const { canvas, fills } = makeRecordingCanvas();
+      const services = createLayoutServicesRuntimeView(createLayoutServices(doc, { measureContext: canvas.getContext('2d') }), { text: service(variant) });
+      await paintLayoutPage(layoutDocument(doc, services), 0, canvas, { scale: 1, dpr: 1 });
+      expect(fills.find(f => f.text.startsWith('」'))?.x, variant).toBe(19.5);
     }
   });
 
