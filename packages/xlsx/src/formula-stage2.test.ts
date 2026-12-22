@@ -377,6 +377,17 @@ describe('long texts', () => {
     }
   });
 
+  it('takes the first error of an element-wise operation', () => {
+    const cells = [e(1, 1, '#N/A'), t(2, 1, 'x'), t(3, 1, '3'), n(4, 1, 4), e(1, 2, '#REF!')];
+    const codes = (op: string) => [1, 2, 3, 4].map((i) => {
+      const result = evalIn(cells)(`INDEX(A1:A4${op}B1,${i})`);
+      return result.kind === 'value' ? result.value : evaluateFormula.withErrorCode(`INDEX(A1:A4${op}B1,${i})`, ctx(cells)).code;
+    });
+    expect(codes('*')).toEqual(['#N/A', '#VALUE!', '#REF!', '#REF!']);
+    expect(codes('=')).toEqual(['#N/A', '#REF!', '#REF!', '#REF!']);
+    expect(codes('&')).toEqual(['#N/A', '#REF!', '#REF!', '#REF!']);
+  });
+
   it('orders mixed-case cell text with the native fold', () => {
     const cells = Array.from({ length: 4 }, (_, i) => t(i + 1, 1, i % 2 ? 'Ab' : 'aB'));
     expect(evalIn(cells)('COUNTIF($A$1:$A$4,"<z")')).toEqual(value(4));

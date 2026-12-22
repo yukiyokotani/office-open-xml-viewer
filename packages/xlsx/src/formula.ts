@@ -867,10 +867,12 @@ function binary(op: string, l: EvalValue, r: EvalValue): EvalValue {
     const result = areaEquality(area, toScalar(value), op === '=');
     if (result) return result;
   }
-  return isMulti(l) || isMulti(r)
-    // An error is passed on, not raised again, which takes far longer.
-    ? broadcast([l, r], (v) => (v[0] instanceof FormulaErrorValue ? v[0] : applyBinary(op, v[0]!, v[1]!)))
-    : applyBinary(op, toScalar(l), toScalar(r));
+  if (!isMulti(l) && !isMulti(r)) return applyBinary(op, toScalar(l), toScalar(r));
+  // An error is passed on, not raised again, which takes far longer. The one of
+  // a text that is not a number comes before that of the right operand.
+  const arithmetic = /[-+*/^]/u.test(op);
+  return broadcast([l, r], ([a, b]) => (a instanceof FormulaErrorValue ? a
+    : b instanceof FormulaErrorValue && !(arithmetic && typeof a === 'string') ? b : applyBinary(op, a!, b!)));
 }
 
 function power(base: number, exponent: number): EvalScalar {
