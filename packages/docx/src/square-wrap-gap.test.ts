@@ -170,6 +170,10 @@ describe('word-keep-lines-picture-strips', () => {
   it('starts at the bottom edge of a picture between two gaps', () => {
     const long = 'ab cd ef gh ij kl mn op qr st uv wx';
     expect(later(long, [picture(20, 180)], 14)).toEqual([[long, 0, BOTTOM]]);
+    // A word that no gap holds.
+    expect(later('abcdefgh', [picture(20, 180)], 14)).toEqual([['abcdefgh', 0, BOTTOM]]);
+    expect(later('abcdefgh', [picture(20, 180)], 14, { ...kept, spaceBefore: 10 })).toEqual([['abcdefgh', 0, BOTTOM + 10]]);
+    expect(later('abcdefgh', [picture(20, 180)], 14, {})).toEqual([['abcdefgh', 0, 80]]);
   });
 
   const line = 'abcde '.repeat(6).trim(); // 175pt
@@ -190,6 +194,38 @@ describe('word-keep-lines-picture-strips', () => {
     expect(first(`${line} abcde abcde`)).toEqual([[line, 20], ['abcde abcde', 30]]);
     expect(first(`${line} ${line}`)).toEqual([[line, 20], ['abcde abcde', 30], ['abcde abcde', 40], ['abcde abcde', 50]]);
     expect(first(`${line} ${line} abcde`)).toEqual([[line, 20], [line, 60], ['abcde', 70]]);
+  });
+
+  const at = (from: number, to: number, top: number, bottom: number, extra: object = {}) =>
+    picture(from, to, { anchorYPt: top, heightPt: bottom - top, ...extra });
+  /** The tops of a paragraph's lines, the first of its page. */
+  const firstTops = (value: string, pictures: Run[]) => lines(value, pictures, 14, kept).map(([, , y]) => y);
+
+  it('ends below a second picture that follows one that moved a line down', () => {
+    // The line after the first strip moves from 30 to 60, and 60 to 75 is too
+    // low for the rest.
+    const second = at(120, 200, 75, 100);
+    const long = `${line} ${line} ${line} ${line}`;
+    for (const moving of [at(0, 200, 30, 60, { wrapMode: 'topAndBottom' }), at(0, 190, 30, 60)]) {
+      expect(firstTops(long, [moving, second])).toEqual([20, 100, 110, 120]);
+    }
+    // Pictures at the paragraph and one line below it, on both sides.
+    expect(firstTops(`abcdefghijklmnopqrst ${long}`, [at(0, 80, 20, 60), at(190, 200, 34, 74)]).at(-1)).toBe(110);
+  });
+
+  it('ends at lines without height on an edge and below a clearing break at the page end', () => {
+    const sized = (value: string, fontSize: number) => ({ ...text(value), fontSize }) as Run;
+    const lineBreak = (clear?: string) => ({ type: 'break', breakType: 'line', ...(clear ? { clear } : {}) }) as unknown as Run;
+    const zero = [sized('zz', 0), lineBreak(), sized('yy', 0), lineBreak(), text(line)];
+    const laid = paragraphs([para([at(100, 200, 30, 90)]), para(zero, kept)], 14)[1]!.lines;
+    expect(laid.map((item) => Math.round(item.bounds.yPt))).toEqual([30, 30, 30, 40]);
+    // The break at 20 finds no line above the page end at 380.
+    const past = [at(100, 200, 20, 450), at(100, 200, 460, 470), at(100, 200, 480, 500)];
+    const layout = layoutBodyModel([para([...past, text('abcde'), lineBreak('all'), text(`${line} `.repeat(40))], kept)],
+      SECTION, canvas(), {}, { compatibilityMode: 14 });
+    const all = layout.pages.flatMap((page) => page.layers.body).flatMap((node) => node.kind === 'paragraph' ? node.lines : []);
+    expect(all.flatMap((item) => item.placements).filter((item) => item.kind === 'text').map((item) => item.text)
+      .join('').replaceAll(' ', '')).toBe(`abcde${'abcde'.repeat(240)}`);
   });
 
   it('is no rule from mode 15 on or without keepLines', () => {

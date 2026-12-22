@@ -8400,8 +8400,9 @@ function measurementPlacement(
 }
 
 /** WORD_KEEP_LINES_PICTURE_STRIPS: while the lines from `first` on reach past
- * the end of their strip, they start again after it. Each round starts below
- * another edge of a picture, so the rounds end. */
+ * the end of their strip, they start again after it. A round starts below the
+ * one before it, so the rounds end also where a line has no height or the
+ * exclusions place it whatever its window. */
 function measureInPictureStrips(
   placement: MeasurementPlacement,
   measure: (placement: MeasurementPlacement) => MeasuredParagraph,
@@ -8413,21 +8414,28 @@ function measureInPictureStrips(
   let measured = measure(placement);
   let first = 0;
   let fromPt = Number.NEGATIVE_INFINITY;
+  const spaceBeforePt = startsParagraph && !placement.suppressSpaceBefore ? measured.requestedSpaceBeforePt : 0;
+  let startPt = placement.startYPt + spaceBeforePt;
   let fillsStrip = !startsParagraph;
-  for (let index = 1; index < measured.lines.length; index += 1) {
-    const before = measured.lines[index - 1]!;
+  for (let index = startsParagraph ? 0 : 1; index < measured.lines.length; index += 1) {
     const line = measured.lines[index]!;
+    // The first line leaves its strip where no gap holds its first word.
+    const before = measured.lines[index - 1] ?? { topYPt: startPt, advancePt: line.advancePt };
     const endPt = wrap.stripEnd!(before.topYPt, before.advancePt, line.topYPt, line.advancePt,
       paragraphXPt, availableWidthPt);
-    if (endPt === null) continue;
+    if (endPt === null || (index === 0 && endPt === line.topYPt)) continue;
     if (fillsStrip) {
       fillsStrip = false;
       first = index;
-      fromPt = line.topYPt;
+      // The line asks for its window at the end of the line before, which can
+      // lie above the place where it stands.
+      fromPt = before.topYPt + before.advancePt / 2;
+      startPt = line.topYPt;
       continue;
     }
-    const restartPt = endPt + (startsParagraph && !placement.suppressSpaceBefore
-      ? measured.requestedSpaceBeforePt : 0);
+    const restartPt = endPt + spaceBeforePt;
+    if (!(restartPt > startPt)) continue;
+    startPt = restartPt;
     observeBand?.(restartPt, 0, true);
     measured = measure({ ...placement, wrap: { ...wrap, lineWindow: (input) => wrap.lineWindow(
       input.topYPt >= fromPt && input.topYPt < restartPt ? { ...input, topYPt: restartPt } : input) } });
