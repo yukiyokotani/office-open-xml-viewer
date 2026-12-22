@@ -61,7 +61,9 @@ export interface DocxCompatProfile {
    * of that story in compatibility mode 15 (and any later mode); an earlier or
    * omitted mode lays it out as if the table were not there. A producer that
    * shows stories whole (`__wholeHeaderFooterStories`) keeps the text clear.
-   * @compatRule word-header-footer-positioned-table */
+   * It also selects how flow tables and footnotes of the body avoid it.
+   * @compatRule word-header-footer-positioned-table
+   * @compatRule word-body-table-at-story-table */
   readonly headerFooterTextWrapsTables: boolean;
   /** An earlier or omitted compatibility mode of a Word source (not a
    * producer that shows stories whole) places a body table row that starts a

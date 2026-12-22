@@ -124,9 +124,12 @@ export interface BodyTableAcquisitionInput {
   /** The current page's reserved body interval has zero extent: a header or
    * footer covers the body area (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP). */
   readonly emptyBodyInterval?: true;
-  /** Occurrence ids of exclusions this fragment is laid over: the page's
-   * header and footer tables, where no page offers it room beside them. */
-  readonly overlaidExclusionIds?: readonly string[];
+  /** WORD_BODY_TABLE_AT_STORY_TABLE: the positioned header and footer tables
+   * of the page, by occurrence id. `fit` is absent for the first request. A
+   * fragment that finds no room below them is then asked for `above` (the
+   * rows that end before them) and, on an empty page only, for `below` (one
+   * row that runs past the body below them) and for `over`. */
+  readonly pageStoryTables?: Readonly<{ ids: readonly string[]; fit?: 'above' | 'below' | 'over' }>;
   /** The fragment starts a page, in its first column, whose reserved body
    * interval is positive but narrower than the margins give, because a
    * header or footer story extends past its margin
@@ -229,6 +232,9 @@ export interface AcquiredTableBlock {
    * not the next column. */
   readonly requiresFreshPage?: boolean;
   readonly retryAtBlockStartPt?: number;
+  /** WORD_BODY_TABLE_AT_STORY_TABLE: the rows after this fragment are tried
+   * further down the same region first. */
+  readonly continuesInRegion?: true;
   /** `word-vertical-section-upright-block-table`: what accepting this
    * fragment adds to the page's upright blocks
    * (BodyLayoutSession.commitUprightBlocks). */

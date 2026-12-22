@@ -41,6 +41,10 @@ const section: SectionProps = {
   headerDistance: 10, footerDistance: 10, titlePage: false, evenAndOddHeaders: false,
 };
 
+const twoColumns: SectionProps = {
+  ...section, columns: { count: 2, spacePt: 20, equalWidth: true, cols: [], sep: false },
+};
+
 function textRun(text: string, fontSize = 10): BodyElement extends never ? never : DocParagraph['runs'][number] {
   const run: DocxTextRun = {
     text, bold: false, italic: false, underline: false, strikethrough: false,
@@ -60,15 +64,16 @@ function paragraph(text: string): BodyElement {
   return { type: 'paragraph', ...value } as BodyElement;
 }
 
-/** A 100pt wide table of 10pt rows. */
+/** A table of 10pt rows, 100pt wide unless `colWidths` says otherwise. */
 function table(rows: number, position: Partial<TblpPr> | null, properties: object = {}): BodyElement {
+  const [widthPt] = (properties as { colWidths?: number[] }).colWidths ?? [100];
   const none = { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null };
   return {
     type: 'table', colWidths: [100],
     rows: Array.from({ length: rows }, () => ({
       cells: [{
         content: [paragraph('t')], colSpan: 1, vMerge: null, borders: none,
-        background: null, vAlign: 'top', widthPt: 100,
+        background: null, vAlign: 'top', widthPt,
       }],
       rowHeight: null, rowHeightRule: 'auto', isHeader: false,
     })),
@@ -85,17 +90,19 @@ function table(rows: number, position: Partial<TblpPr> | null, properties: objec
 function pages(
   stories: Readonly<{ header?: BodyElement[]; footer?: BodyElement[]; body?: BodyElement[] }>,
   compatibilityMode: number,
+  footnotes: DocxDocumentModel['footnotes'] = [],
+  pageSection = section,
 ) {
   const story = (body?: BodyElement[]) => body ? { body } : null;
   const model: DocxDocumentModel = {
     body: stories.body ?? [paragraph('body')],
-    section,
+    section: pageSection,
     settings: { compatibilityMode },
     headers: { default: story(stories.header), first: null, even: null },
     footers: { default: story(stories.footer), first: null, even: null },
-    footnotes: [], endnotes: [], fontFamilyClasses: {},
+    footnotes, endnotes: [], fontFamilyClasses: {},
   };
-  const services = createLayoutServices(model, { measureContext: makeCtx() });
+  const services = createLayoutServices(model, { measureContext: makeCtx(), allowFootnoteContinuation: true });
   return layoutDocument(model, services, { currentDateMs: 0 }).pages.map((page) => page.layers);
 }
 
@@ -158,31 +165,144 @@ describe('positioned tables directly in a header or footer (§17.4.57)', () => {
     expect(lines(result[1]!.body).map(([, x]) => x)).toEqual([140, 140]);
   });
 
-  it.each([{ tblInd: 20 }, { tblInd: 20, bidiVisual: true }, { jc: 'center' }])(
-    'ignore the indent and alignment of a flow table (%o)', (properties) => {
-      const header = [table(4, { tblpX: 200, tblpY: 40 }, properties), paragraph('')];
-      const [page] = pages({ header, body: [table(1, { tblpX: 200, tblpY: 200 }, properties)] }, 15);
-      expect(boxes(page!.header)).toEqual([[200, 40]]);
-      expect(boxes(page!.body)).toEqual([[200, 200]]);
-    });
+  it('align in their anchor frame by jc, and add tblInd only before mode 15', () => {
+    const at = (properties: object, mode: number) => boxes(pages({
+      header: [table(4, { tblpX: 200, tblpY: 40 }, properties), paragraph('')],
+    }, mode)[0]!.header);
+    for (const mode of [15, 14]) {
+      expect(at({ jc: 'center' }, mode)).toEqual([[(section.pageWidth - 100) / 2, 40]]);
+      expect(at({ jc: 'right', tblInd: 20 }, mode)).toEqual([[section.pageWidth - 100, 40]]);
+    }
+    expect(at({ tblInd: 20 }, 15)).toEqual([[200, 40]]);
+    expect(at({ tblInd: 20 }, 14)).toEqual([[220, 40]]);
+  });
 
-  it('push a body table down, and lie over it where no page has room', () => {
-    const body = () => [paragraph('b'), table(3, null)];
-    const [beside] = pages({ header: [table(8, { tblpY: 20 }), paragraph('')], body: body() }, 15);
-    expect(boxes(beside!.body)).toEqual([[40, 100]]);
-    const covered = pages({ header: [table(28, { tblpY: 10 }), paragraph('')], body: body() }, 15);
-    expect(covered.map((page) => boxes(page.body))).toEqual([[], [[40, 40]]]);
+  /** Per page, the [x, y, rows] of each table fragment of the body. */
+  const fragments = (result: ReturnType<typeof pages>) => result.map((page) => page.body.flatMap((node) =>
+    node.kind === 'table' ? [[...boxes([node])[0]!, node.rows.length]] : []));
+  /** A table 300pt wide: in the body it has no room beside a story table. */
+  const wide = (rows: number, height?: number, position: Partial<TblpPr> | null = null) => {
+    const value = table(rows, position, { colWidths: [300] });
+    if (height) {
+      for (const row of (value as unknown as { rows: object[] }).rows) {
+        Object.assign(row, { rowHeight: height, rowHeightRule: 'exact' });
+      }
+    }
+    return value;
+  };
+
+  it.each([15, 14])('let a body table stand beside them, else below them (mode %d)', (mode) => {
+    const header = () => [table(8, { tblpY: 20 }), paragraph('')];
+    expect(fragments(pages({ header: header(), body: [paragraph('b'), table(3, null)] }, mode)))
+      .toEqual([[[140, 50, 3]]]);
+    expect(fragments(pages({ header: header(), body: [paragraph('b'), wide(3)] }, mode)))
+      .toEqual([[[40, 100, 3]]]);
+  });
+
+  it('keep the rows that end above a table reaching past the body', () => {
+    const footer = [table(9, { tblpY: 200 }), paragraph('')];
+    expect(fragments(pages({ footer, body: [paragraph('b'), wide(30)] }, 15)))
+      .toEqual([[[40, 50, 15]], [[40, 40, 15]]]);
+  });
+
+  it('go on below a table inside the body after the rows above it only before mode 15', () => {
+    const stories = () => ({ header: [table(5, { tblpY: 100 }), paragraph('')], body: [paragraph('b'), wide(16)] });
+    expect(fragments(pages(stories(), 15))).toEqual([[[40, 150, 11]], [[40, 40, 5]]]);
+    expect(fragments(pages(stories(), 14))).toEqual([[[40, 50, 5], [40, 150, 11]]]);
+  });
+
+  it('take one body row a page where no page has room', () => {
+    const header = [wide(28, 10, { tblpY: 10, rightFromText: 30 }), paragraph('')];
+    expect(fragments(pages({ header, body: [paragraph('b'), wide(2)] }, 14)))
+      .toEqual([[], [[40, 40, 1]], [[40, 40, 1]]]);
     // 60pt stay free below the table: too little for a row of exactly 80pt.
-    const tall = table(1, null);
-    (tall as unknown as { rows: { rowHeight: number; rowHeightRule: string }[] }).rows[0]!.rowHeight = 80;
-    (tall as unknown as { rows: { rowHeight: number; rowHeightRule: string }[] }).rows[0]!.rowHeightRule = 'exact';
-    const narrow = pages({ header: [table(15, { tblpY: 50 }), paragraph('')], body: [paragraph('b'), tall] }, 15);
-    expect(narrow.map((page) => boxes(page.body))).toEqual([[], [[40, 40]]]);
+    const inside = [wide(15, 10, { tblpY: 50, rightFromText: 30 }), paragraph('')];
+    expect(fragments(pages({ footer: inside, body: [paragraph('b'), wide(2, 80)] }, 15)))
+      .toEqual([[], [[40, 200, 1]], [[40, 200, 1]]]);
+    const past = [wide(22, 10, { tblpY: 50, rightFromText: 30 }), paragraph('')];
+    expect(fragments(pages({ footer: past, body: [paragraph('b'), wide(2, 80)] }, 15)))
+      .toEqual([[], [[40, 40, 1]], [[40, 40, 1]]]);
+  });
+
+  const noted = (text: string) => {
+    const value = paragraph(text) as unknown as DocParagraph;
+    const reference = { ...textRun('1'), noteRef: { kind: 'footnote', id: '1' } } as DocParagraph['runs'][number];
+    return { type: 'paragraph', ...value, runs: [...value.runs, reference] } as BodyElement;
+  };
+
+  it('keep footnotes beside them only from mode 15 on', () => {
+    const at = (mode: number) => pages({ footer: [table(9, { tblpY: 200 }), paragraph('')], body: [noted('b')] }, mode, [
+      { id: '1', content: [paragraph('note')] },
+    ])[0]!.notes.flatMap((note) => note.kind === 'note' ? lines(note.story.blocks).map(([, x]) => x) : []);
+    expect(at(15)).toEqual([140]);
+    expect(at(14)).toEqual([40]);
+  });
+
+  it('keep footnotes over a table that leaves them no room', () => {
+    const footer = [wide(3, 10, { tblpY: 245, rightFromText: 10 }), paragraph('')];
+    const [page] = pages({ footer, body: [noted('b')] }, 15, [{ id: '1', content: [paragraph('note note')] }]);
+    expect(page!.notes.flatMap((note) => note.kind === 'note' ? lines(note.story.blocks) : [])).toHaveLength(1);
+  });
+
+  it('keep the text of a page clear that is laid out again for its notes', () => {
+    // Mode 15 lays out a page of several columns again with the notes it found.
+    const [page] = pages({ header: [table(4, { tblpY: 20 }), paragraph('')], body: [noted('b')] }, 15,
+      [{ id: '1', content: [paragraph('note')] }], twoColumns);
+    expect(lines(page!.body)[0]!.slice(1)).toEqual([140, 40]);
+  });
+
+  it('let the rows above a table stay and the rest move beside it before mode 15', () => {
+    const stories = () => ({ footer: [table(20, { tblpY: 70 }), paragraph('')], body: [paragraph('b'), table(5, null)] });
+    expect(fragments(pages(stories(), 14))).toEqual([[[40, 50, 2], [140, 70, 3]]]);
+    expect(fragments(pages(stories(), 15))).toEqual([[[140, 50, 5]]]);
+  });
+
+  it('do not lay a flow table over a positioned table of the body', () => {
+    const footer = [wide(9, 10, { tblpY: 200 }), paragraph('')];
+    const body = [wide(3, 10, { tblpY: 60 }), paragraph('b'), wide(30)];
+    for (const mode of [15, 14]) {
+      expect(fragments(pages({ footer, body }, mode))[0]).toEqual([[40, 60, 3], [40, 90, 11]]);
+    }
+  });
+
+  it('settle a flow table beside them above a positioned table that follows it', () => {
+    const header = [table(19, { tblpY: 40, rightFromText: 10 }, { colWidths: [30] }), paragraph('')];
+    const body = [table(10, null), wide(3, 10, { tblpX: 60, tblpY: 45 }), paragraph('b')];
+    for (const mode of [15, 14]) {
+      expect(() => pages({ header, body }, mode, [], twoColumns)).not.toThrow();
+    }
   });
 
   it('keep a body table that must not overlap off them', () => {
     const own = table(2, { tblpX: 60, tblpY: 60 }, { overlap: 'never' });
     const [page] = pages({ header: [table(4, { tblpY: 50 }), paragraph('')], body: [own, paragraph('b')] }, 15);
     expect(boxes(page!.body)).toEqual([[140, 60]]);
+    // On the header table alone it counts from mode 15 on.
+    const stories = () => ({
+      header: [table(4, { tblpY: 50 }, { overlap: 'never' }), paragraph('')],
+      body: [table(2, { tblpX: 60, tblpY: 60 }), paragraph('b')],
+    });
+    expect(boxes(pages(stories(), 15)[0]!.body)).toEqual([[140, 60]]);
+    expect(boxes(pages(stories(), 14)[0]!.body)).toEqual([[60, 60]]);
+  });
+
+  it('leave the band of a footer to its text, laid out without them', () => {
+    // At the top of the page: no line of the footer meets it.
+    const footer = [table(3, { tblpY: 0, leftFromText: 40 }, { colWidths: [300] }), paragraph('foot')];
+    expect(lines(pages({ footer }, 15)[0]!.footer)).toEqual([['foot', 40, 280]]);
+  });
+
+  it('keep the text of a cell clear of a page-positioned table in it', () => {
+    const outer = table(1, { tblpX: 200, tblpY: 60 });
+    const inner = table(1, { tblpX: 200, tblpY: 60 });
+    (outer as unknown as { rows: { cells: { content: BodyElement[] }[] }[] }).rows[0]!.cells[0]!.content = [inner, paragraph('z')];
+    const [node] = pages({ header: [outer, paragraph('')] }, 15)[0]!.header;
+    const row = (node as unknown as { rows: { flowBounds: { heightPt: number } }[] }).rows[0]!;
+    expect(row.flowBounds.heightPt).toBe(20);
+  });
+
+  it('keep off each other in one header where one must not overlap', () => {
+    const header = [table(2, { tblpY: 40 }), table(2, { tblpX: 60, tblpY: 40 }, { overlap: 'never' }), paragraph('')];
+    expect(boxes(pages({ header }, 15)[0]!.header)).toEqual([[40, 40], [140, 40]]);
   });
 });

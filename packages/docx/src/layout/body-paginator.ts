@@ -2459,7 +2459,8 @@ function* paginateBodyPassSteps(
     const noteLocation = mode15NoteOwner?.section.columns.length === 1 ? mode15NoteOwner : location;
     const noteInlineExtentPt = mode15NoteOwner?.section.columns.length === 1
       ? mode15NoteOwner.availableBounds.widthPt : inlineExtentPt;
-    return session.layoutNotes({
+    const layoutNotes = session.layoutNotes.bind(session);
+    const layoutIn = (span: FootnoteInlineSpan) => layoutNotes({
       kind: 'footnote',
       referenceIds: Object.freeze([...ids]),
       pageIndex: state.flow.pageIndex,
@@ -2468,15 +2469,31 @@ function* paginateBodyPassSteps(
       container: {
         id: activeFootnoteBandId(),
         kind: 'footnote',
-        bounds: {
-          xPt: inlineSpan?.xPt ?? noteLocation.availableBounds.xPt,
-          yPt: 0,
-          widthPt: inlineSpan?.widthPt ?? noteInlineExtentPt,
-          heightPt: noteLocation.section.geometry.pageHeight,
-        },
+        bounds: { xPt: span.xPt, yPt: 0, widthPt: span.widthPt, heightPt: noteLocation.section.geometry.pageHeight },
       },
       firstOnPage,
     });
+    if (inlineSpan) return layoutIn(inlineSpan);
+    const column = { xPt: noteLocation.availableBounds.xPt, widthPt: noteInlineExtentPt };
+    const natural = layoutIn(column);
+    const storyTables = openedStoryTables.get(state.flow.pageIndex);
+    if (!storyTables || !compat.headerFooterTextWrapsTables) return natural;
+    // WORD_BODY_TABLE_AT_STORY_TABLE (4): the notes take the room beside a
+    // story table that reaches their band. A table that leaves less than the
+    // least room of an upright table's band there, or whose narrowed notes the
+    // page cannot hold, keeps the notes over it.
+    const bandEndPt = state.flow.pageContentEndBlockPt;
+    const bandStartPt = bandEndPt - state.footnoteReservePt
+      - natural.reduce((sum, note) => sum + note.advancePt, 0);
+    const met = storyTables.map(({ exclusionBounds }) => exclusionBounds).filter((bounds) =>
+      bounds.yPt < bandEndPt && bounds.yPt + bounds.heightPt > bandStartPt
+      && bounds.xPt < column.xPt + column.widthPt && bounds.xPt + bounds.widthPt > column.xPt);
+    const span = met.length === 0 ? null : uprightFootnoteBandInlineSpan(met, column,
+      location.section.grid.kind === 'none'
+        ? WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT : WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT);
+    const narrowed = span ? layoutIn(span) : natural;
+    return state.footnoteReservePt + narrowed.reduce((sum, note) => sum + note.advancePt, 0)
+      > bandEndPt - state.flow.pageContentStartBlockPt ? natural : narrowed;
   };
   /** `pending` summarises earlier reference-line plans of the fragment being
    * admitted (maintained incrementally by their owner): their notes are not
@@ -5276,8 +5293,21 @@ function* paginateBodyPassSteps(
         && previousEntry.block.keepNext === true;
       let complete = false;
       let unwrappedLocation: BodyAcquisitionLocation | undefined;
-      // The page whose header and footer tables the fragment is laid over.
-      let overlaidStoryTablesPage: number | undefined;
+      // WORD_BODY_TABLE_AT_STORY_TABLE: how the fragment `key` is being fitted
+      // to the page's header and footer tables, and where it was first tried.
+      let storyTableFit: Readonly<{
+        key: string; fit?: 'above' | 'below' | 'over'; startPt: number; belowPt: number;
+      }> | undefined;
+      const fitToStoryTables = (fit: 'above' | 'below' | 'over') => {
+        if (!storyTableFit) return;
+        const belowPt = storyTableFit.fit === undefined ? state.flow.cursorBlockPt : storyTableFit.belowPt;
+        storyTableFit = { ...storyTableFit, fit, belowPt };
+        state = Object.freeze({
+          ...state,
+          flow: Object.freeze({ ...state.flow, cursorBlockPt: fit === 'below' ? belowPt : storyTableFit.startPt }),
+        });
+        session.moveAcquisitionCursor(acquisitionLocation(state));
+      };
       // The page and fragment whose notes keep the page-end clip (below).
       let notesKeepClipAt: string | undefined;
       // The last accepted fragment is a whole row placed past a
@@ -5303,9 +5333,14 @@ function* paginateBodyPassSteps(
         }
         const initialLocation = unwrappedLocation;
         const emptyBodyInterval = state.flow.pageContentEndBlockPt <= state.flow.pageContentStartBlockPt;
+        const pageStoryTableIds = openedStoryTables.get(state.flow.pageIndex)?.map(({ id }) => id);
+        const storyTableKey = `${location.flowDomainId}:${fragmentStartKey}`;
+        const fittedToStoryTables = storyTableFit?.key === storyTableKey ? storyTableFit : undefined;
         const requestAt = (
           availableBlockExtentPt: number,
-          freshPageBlockExtentPt = freshPageExtent(state),
+          // The room below a story table is the same on every page.
+          freshPageBlockExtentPt = fittedToStoryTables?.fit === 'below'
+            ? availableBlockExtentPt : freshPageExtent(state),
         ) => session.measureTable({
             input: block,
             location,
@@ -5320,9 +5355,11 @@ function* paginateBodyPassSteps(
               ? { emptyBodyInterval: true as const }
               : atStoryNarrowedPageStart
                 ? { storyNarrowedPageStart: storyNarrowedBodyInterval() ? 'whole-row' as const : 'clipped' as const }
-                : {}),
-            ...(overlaidStoryTablesPage === state.flow.pageIndex
-              ? { overlaidExclusionIds: openedStoryTables.get(state.flow.pageIndex)?.map(({ id }) => id) ?? [] } : {}),
+                : fittedToStoryTables?.fit === 'below' ? { storyNarrowedPageStart: 'whole-row' as const } : {}),
+            ...(pageStoryTableIds ? { pageStoryTables: {
+              ids: pageStoryTableIds,
+              ...(fittedToStoryTables?.fit ? { fit: fittedToStoryTables.fit } : {}),
+            } } : {}),
             ...(followsKeepWithNext ? { followsKeepWithNext } : {}),
             lastColumnOfPage: inLastColumn(state),
             ...(pageHasSeveralColumns(state) ? { multiColumnPage: true as const } : {}),
@@ -5395,6 +5432,9 @@ function* paginateBodyPassSteps(
             || acquired.retryAtBlockStartPt <= state.flow.cursorBlockPt) {
             throw new Error('Table repositioning must advance the block cursor');
           }
+          if (storyTableFit?.key !== storyTableKey) {
+            storyTableFit = { key: storyTableKey, startPt: state.flow.cursorBlockPt, belowPt: 0 };
+          }
           state = Object.freeze({
             ...state,
             flow: Object.freeze({
@@ -5451,6 +5491,14 @@ function* paginateBodyPassSteps(
         // the band would lie over them. A fragment that admits notes is
         // taken again as the ordinary, clipped one (the same selection, so
         // the same references).
+        // Not measured below a story table: a row with footnotes, and one
+        // taller than any page.
+        if (fittedToStoryTables?.fit === 'below' && !acquired.requiresFreshFlowRegion
+          && (notes.ids.length > 0 || notes.reservePt > 0
+            || acquired.layout.flowBounds.heightPt > freshPageExtent(state))) {
+          fitToStoryTables('over');
+          continue;
+        }
         if (storyNarrowedBodyInterval() && (notes.ids.length > 0 || notes.reservePt > 0)) {
           notesKeepClipAt = narrowedBandKey;
           continue;
@@ -5639,18 +5687,14 @@ function* paginateBodyPassSteps(
             });
           }
         }
-        if (acquired.requiresFreshFlowRegion && !state.flow.pageHasContent
-          && overlaidStoryTablesPage !== state.flow.pageIndex && openedStoryTables.has(state.flow.pageIndex)
-          && state.flow.cursorBlockPt > initialLocation.cursorPt.yPt) {
-          // Only exclusions moved the table down on this empty page. Header
-          // and footer tables come back on the next one, which then offers no
-          // more room: lay the fragment over them here.
-          overlaidStoryTablesPage = state.flow.pageIndex;
-          state = Object.freeze({
-            ...state,
-            flow: Object.freeze({ ...state.flow, cursorBlockPt: initialLocation.cursorPt.yPt }),
-          });
-          session.moveAcquisitionCursor(acquisitionLocation(state));
+        if (acquired.requiresFreshFlowRegion && pageStoryTableIds && fittedToStoryTables
+          && fittedToStoryTables.fit !== 'over'
+          && (fittedToStoryTables.fit === undefined || !state.flow.pageHasContent)) {
+          // The story tables moved the fragment down and it does not fit there.
+          // Every page repeats them, so an empty page must take something.
+          fitToStoryTables(fittedToStoryTables.fit === undefined ? 'above'
+            : fittedToStoryTables.fit === 'above' && fittedToStoryTables.belowPt < state.flow.pageContentEndBlockPt
+              ? 'below' : 'over');
           continue;
         }
         if (acquired.requiresFreshFlowRegion) {
@@ -5729,7 +5773,8 @@ function* paginateBodyPassSteps(
         // alone. Drain it before scanning anchors for the next body unit.
         if (noteAlone) yield* drainPendingFootnotes(entryIndex);
         let hiddenOverflowPt = noteAlone ? 0 : acquired.unpaintedOverflowPt ?? 0;
-        rowEndsPhysicalPage = acquired.endsPhysicalPage === true || noteAlone;
+        rowEndsPhysicalPage = acquired.endsPhysicalPage === true || noteAlone
+          || fittedToStoryTables?.fit === 'over' || fittedToStoryTables?.fit === 'below';
         if (hiddenOverflowPt > 0) {
           if (!Number.isFinite(hiddenOverflowPt)) throw new Error('Table overflow extent must be finite');
           // A body's usable extent may differ on first/even/odd pages because
@@ -5776,6 +5821,8 @@ function* paginateBodyPassSteps(
           if (overflowPages > 1) severalPageOverflowEndPage = state.flow.pageIndex;
           cursor = enteringFreshRegion(cursor);
           currentEntryResume = tableResume;
+        } else if (cursor && acquired.continuesInRegion) {
+          session.moveAcquisitionCursor(acquisitionLocation(state));
         } else if (cursor && cursor.ownerSegmentEntry !== 'same-region') {
           // An empty body interval holds one row per page (#2443,
           // LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP): every column of the page

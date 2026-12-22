@@ -1778,7 +1778,15 @@ function layoutBodyStory(
     const positioning = table.type === 'table'
       ? candidate.acquisitionInputs.tableFormatInput(table).positioning : null;
     if (table.type !== 'table' || !positioning) return null;
-    return { positioning, overlap: table.overlap === 'never' ? 'never' as const : 'overlap' as const };
+    // WORD_HEADER_FOOTER_POSITIONED_TABLE (6): jc aligns the box in its
+    // anchor frame and wins over tblpX; before mode 15 tblInd adds to tblpX.
+    const aligned = table.jc === 'center' ? 'center' : table.jc === 'right' || table.jc === 'end' ? 'right' : null;
+    const shifts = positioning.xAlign == null && table.bidiVisual !== true;
+    return {
+      positioning: shifts && aligned ? { ...positioning, xAlign: aligned }
+        : shifts && !state.layoutSettings.compat.headerFooterTextWrapsTables
+          ? { ...positioning, xPt: positioning.xPt + (table.tblInd ?? 0) } : positioning,
+      overlap: table.overlap === 'never' ? 'never' as const : 'overlap' as const };
   }
   /**
    * WORD_HEADER_FOOTER_POSITIONED_TABLE: a positioned table (§17.4.57) of the
@@ -3827,9 +3835,13 @@ function registerBodyPageStoryTables(
 ): void {
   const { sessionState } = context;
   const firstParagraphId = sessionState.floatRegistry.nextParagraphId;
+  const { headerFooterTextWrapsTables } = context.state.layoutSettings.compat;
   const entries = tables.map(({ id, bounds, exclusionBounds, overlap }, index): FloatRegistryEntryPt => Object.freeze({
     kind: 'table', occurrenceId: id, exclusionId: id, paragraphId: firstParagraphId + index,
-    bounds, exclusionBounds, overlap,
+    bounds, exclusionBounds,
+    // WORD_BODY_TABLE_AT_STORY_TABLE: before mode 15 only the body table's
+    // own tblOverlap="never" keeps the two apart.
+    overlap: headerFooterTextWrapsTables ? overlap : 'overlap',
   }));
   for (const entry of entries) pageStoryTableEntries.add(entry);
   const { coordinateSpace, flowDomainId, entries: baseEntries } = sessionState.floatRegistry;
