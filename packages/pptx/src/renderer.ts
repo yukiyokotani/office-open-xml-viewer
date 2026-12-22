@@ -458,7 +458,7 @@ function pixelTransform(blip: BlipHostOrientation & {
   // containing shape, so a tiled chain samples the source at that DPI (hosts
   // then pass no shape extent, see tiledEffectExtent).
   const tiledEmuPerPixel = blip.tile
-    ? 914400 / (blip.dpi != null && blip.dpi > 0 ? blip.dpi : 96)
+    ? EMU_PER_INCH / (blip.dpi != null && blip.dpi > 0 ? blip.dpi : 96)
     : undefined;
   return { effects: blip.blipEffects, duotone: blip.duotone ?? null,
     // §20.1.8.14: effects belong to the image-fill brush. If its
@@ -2422,7 +2422,7 @@ export function layoutParagraph(
     tabStops: (para.tabStops ?? []).map((stop) => ({
       pos: emuToPx(stop.pos, scale), algn: stop.algn,
     })),
-    defaultTabSize: emuToPx(para.defTabSz ?? 914400, scale),
+    defaultTabSize: emuToPx(para.defTabSz ?? EMU_PER_INCH, scale),
     zeroAdvanceForUnstoppedTab: para.defTabSz === 0,
     loneTabAtLeftStop: rc.loneTabAtLeftStop,
     tabStartPen: (lineIndex) => para.rtl
@@ -6338,7 +6338,7 @@ export function renderTextBody(
       // Match the wrap pass: use the resolved grid or PowerPoint's 1-inch
       // default. An authored zero leaves tabs without a reachable stop in place
       // (PowerPoint PDF controls, #2376).
-      const defTabSzPx = emuToPx(entry.para.defTabSz ?? 914400, scale);
+      const defTabSzPx = emuToPx(entry.para.defTabSz ?? EMU_PER_INCH, scale);
       const widths = resolveTabWidths(items, stops, leadingIndentPx, limitPx, noStopGap, defTabSzPx);
       line = {
         ...line,

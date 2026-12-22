@@ -9,7 +9,7 @@ import { imageEffectFrame, imageEffectOutsetPeriods } from '../image/image-effec
 import type { BlipPixelEffects } from '../image/blip-effects.js';
 import type { Duotone } from '../image/duotone.js';
 import { fillCanProduceVisiblePixels } from '../shape/paint.js';
-import { EMU_PER_PT, PT_TO_PX } from '../units.js';
+import { EMU_PER_INCH, EMU_PER_PT, PT_TO_PX } from '../units.js';
 import { boxWhiskerDotCandidateCount, computeBoxWhiskerStats } from './box-whisker.js';
 import {
   classicDataLabelPointIsPainted,
@@ -271,7 +271,7 @@ export function chartImageFillPixelTransform(
   // A per-occurrence chain is sampled from the occurrence's physical frame,
   // which hosts pass as widthPt/heightPt to the shared loader.
   if (occurrence) return { effects: fill.blipEffects, duotone: fill.duotone ?? null, ...orientation };
-  const emuPerPixel = 914400 / chartImageFillEffectDpi(fill);
+  const emuPerPixel = EMU_PER_INCH / chartImageFillEffectDpi(fill);
   return {
     effects: fill.blipEffects, duotone: fill.duotone ?? null, emuPerPixelX: emuPerPixel, emuPerPixelY: emuPerPixel,
     ...orientation,
