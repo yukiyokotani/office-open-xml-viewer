@@ -64,6 +64,42 @@ pub(super) fn effective_axis_format_code(
     (!code.is_empty() && code != "General").then_some(code)
 }
 
+/// ECMA-376 §18.8.30 built-in number formats by id. Chart labels only need
+/// the format code; returning it keeps the shared renderer independent of
+/// worksheet style indices. BIFF8 uses the same ids (MS-XLS IFmt).
+pub fn builtin_number_format_code(id: u32) -> Option<&'static str> {
+    Some(match id {
+        0 => "General",
+        1 => "0",
+        2 => "0.00",
+        3 => "#,##0",
+        4 => "#,##0.00",
+        9 => "0%",
+        10 => "0.00%",
+        11 => "0.00E+00",
+        14 => "m/d/yy",
+        15 => "d-mmm-yy",
+        16 => "d-mmm",
+        17 => "mmm-yy",
+        18 => "h:mm AM/PM",
+        19 => "h:mm:ss AM/PM",
+        20 => "h:mm",
+        21 => "h:mm:ss",
+        22 => "m/d/yy h:mm",
+        37 => "#,##0 ;(#,##0)",
+        38 => "#,##0 ;[Red](#,##0)",
+        39 => "#,##0.00;(#,##0.00)",
+        40 => "#,##0.00;[Red](#,##0.00)",
+        45 => "mm:ss",
+        46 => "[h]:mm:ss",
+        // MS-OE376 §2.1.739(a): Office's built-in 47 includes a colon.
+        47 => "mm:ss.0",
+        48 => "##0.0E+0",
+        49 => "@",
+        _ => return None,
+    })
+}
+
 /// `<c:catAx|valAx><c:scaling>` — read explicit `<c:min val>` / `<c:max val>`.
 /// Returns `(min, max)`; either can be `None` when the file leaves Excel to
 /// pick the auto bound.

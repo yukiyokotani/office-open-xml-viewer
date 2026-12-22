@@ -1955,7 +1955,7 @@ pub struct ChartDataPointOverride {
 }
 
 /// Mirror of TS `ChartDataLabelOverride`.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ChartDataLabelOverride {
