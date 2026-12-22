@@ -1,0 +1,2712 @@
+[
+ {
+  "id": "combo-01",
+  "file": "chart-2332-combo.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "area, bar, line; all primary",
+  "question": "Which family is drawn on top, and does Office keep the chart as authored?"
+ },
+ {
+  "id": "combo-02",
+  "file": "chart-2332-combo.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "line, bar, area; all primary",
+  "question": "Which family is drawn on top, and does Office keep the chart as authored?"
+ },
+ {
+  "id": "combo-03",
+  "file": "chart-2332-combo.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "bar, area, line; line secondary",
+  "question": "Which family is drawn on top, and does Office keep the chart as authored?"
+ },
+ {
+  "id": "combo-04",
+  "file": "chart-2332-combo.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "area, bar; area secondary",
+  "question": "Does a secondary area cover primary columns?"
+ },
+ {
+  "id": "combo-05",
+  "file": "chart-2332-combo.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "line, area; both primary",
+  "question": "Which family is drawn on top, and does Office keep the chart as authored?"
+ },
+ {
+  "id": "combo-06",
+  "file": "chart-2332-combo.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "bar secondary, line primary",
+  "question": "Do secondary columns cover a primary line?"
+ },
+ {
+  "id": "combo-07",
+  "file": "chart-2332-combo.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "bar, line primary, line secondary",
+  "question": "Which family is drawn on top, and does Office keep the chart as authored?"
+ },
+ {
+  "id": "combo-08",
+  "file": "chart-2332-combo.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "bar prim, bar sec, line prim, line sec",
+  "question": "Which family is drawn on top, and does Office keep the chart as authored?"
+ },
+ {
+  "id": "combo-09",
+  "file": "chart-2332-combo.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "column primary, scatter secondary",
+  "question": "Which x scale places the points, and is the x axis shown?"
+ },
+ {
+  "id": "combo-13",
+  "file": "chart-2332-combo.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "volume bar primary, high-low-close secondary",
+  "question": "Volume-High-Low-Close: order, axis placement, line style."
+ },
+ {
+  "id": "combo-14",
+  "file": "chart-2332-combo.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "volume bar primary, open-high-low-close sec.",
+  "question": "Volume-Open-High-Low-Close: automatic up/down bars."
+ },
+ {
+  "id": "combo-15",
+  "file": "chart-2332-combo.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "bar, stock (HLC), line; all primary",
+  "question": "Which family is drawn on top, and does Office keep the chart as authored?"
+ },
+ {
+  "id": "combo-16",
+  "file": "chart-2332-combo.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "stacked area, stacked line, primary",
+  "question": "Do the two families stack on each other or separately?"
+ },
+ {
+  "id": "combo-17",
+  "file": "chart-2332-combo.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "stacked column + line + line, primary",
+  "question": "Two line groups on one axis pair."
+ },
+ {
+  "id": "combo-18",
+  "file": "chart-2332-combo.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "horizontal bar + line, both primary",
+  "question": "Is the line drawn, and along which axis?"
+ },
+ {
+  "id": "combo-21",
+  "file": "chart-2332-combo.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "visible secondary category axis, area line",
+  "question": "Where do the secondary categories and the line go?"
+ },
+ {
+  "id": "dates-01",
+  "file": "chart-2332-dates.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Date axes",
+  "parameter": "5 days, base days, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-02",
+  "file": "chart-2332-dates.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Date axes",
+  "parameter": "10 days, base days, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-03",
+  "file": "chart-2332-dates.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Date axes",
+  "parameter": "14 days, base days, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-04",
+  "file": "chart-2332-dates.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Date axes",
+  "parameter": "20 days, base days, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-05",
+  "file": "chart-2332-dates.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Date axes",
+  "parameter": "31 days, base days, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-06",
+  "file": "chart-2332-dates.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Date axes",
+  "parameter": "45 days, base days, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-07",
+  "file": "chart-2332-dates.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Date axes",
+  "parameter": "60 days, base days, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-08",
+  "file": "chart-2332-dates.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Date axes",
+  "parameter": "90 days, base days, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-09",
+  "file": "chart-2332-dates.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Date axes",
+  "parameter": "120 days, base days, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-10",
+  "file": "chart-2332-dates.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Date axes",
+  "parameter": "180 days, base days, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-11",
+  "file": "chart-2332-dates.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Date axes",
+  "parameter": "270 days, base days, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-12",
+  "file": "chart-2332-dates.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Date axes",
+  "parameter": "365 days, base days, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-13",
+  "file": "chart-2332-dates.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Date axes",
+  "parameter": "730 days, base days, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-14",
+  "file": "chart-2332-dates.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Date axes",
+  "parameter": "1461 days, base days, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-15",
+  "file": "chart-2332-dates.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Date axes",
+  "parameter": "6 months, base months, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-16",
+  "file": "chart-2332-dates.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Date axes",
+  "parameter": "12 months, base months, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-17",
+  "file": "chart-2332-dates.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Date axes",
+  "parameter": "18 months, base months, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-18",
+  "file": "chart-2332-dates.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Date axes",
+  "parameter": "24 months, base months, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-19",
+  "file": "chart-2332-dates.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Date axes",
+  "parameter": "36 months, base months, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-20",
+  "file": "chart-2332-dates.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Date axes",
+  "parameter": "60 months, base months, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-21",
+  "file": "chart-2332-dates.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Date axes",
+  "parameter": "120 months, base months, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-22",
+  "file": "chart-2332-dates.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Date axes",
+  "parameter": "5 years, base years, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-23",
+  "file": "chart-2332-dates.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Date axes",
+  "parameter": "12 years, base years, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-24",
+  "file": "chart-2332-dates.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Date axes",
+  "parameter": "30 years, base years, no major unit",
+  "question": "Which major unit and first label does Office choose?"
+ },
+ {
+  "id": "dates-25",
+  "file": "chart-2332-dates.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Date axes",
+  "parameter": "60 days, short label d",
+  "question": "Does the label width change the interval?"
+ },
+ {
+  "id": "dates-26",
+  "file": "chart-2332-dates.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Date axes",
+  "parameter": "60 days, 14 pt labels",
+  "question": "Does the font size change the interval?"
+ },
+ {
+  "id": "dates-27",
+  "file": "chart-2332-dates.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Date axes",
+  "parameter": "60 days, column chart",
+  "question": "Does the family change the interval?"
+ },
+ {
+  "id": "dates-28",
+  "file": "chart-2332-dates.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Date axes",
+  "parameter": "60 days, midCat",
+  "question": "Does crossBetween change the interval?"
+ },
+ {
+  "id": "dates-29",
+  "file": "chart-2332-dates.pptx",
+  "slide": 3,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Date axes",
+  "parameter": "60 days, wide",
+  "question": "Does the plot width change the interval?"
+ },
+ {
+  "id": "dates-30",
+  "file": "chart-2332-dates.pptx",
+  "slide": 3,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Date axes",
+  "parameter": "365 days, wide",
+  "question": "Does the plot width change the interval?"
+ },
+ {
+  "id": "dates-31",
+  "file": "chart-2332-dates.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Date axes",
+  "parameter": "no base unit: 12 month starts",
+  "question": "Which base unit is derived for monthly data?"
+ },
+ {
+  "id": "dates-32",
+  "file": "chart-2332-dates.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Date axes",
+  "parameter": "no base unit: 12 quarters",
+  "question": "Which base unit is derived for quarterly data?"
+ },
+ {
+  "id": "dates-33",
+  "file": "chart-2332-dates.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Date axes",
+  "parameter": "no base unit: 6 years",
+  "question": "Which base unit is derived for yearly data?"
+ },
+ {
+  "id": "dates-34",
+  "file": "chart-2332-dates.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Date axes",
+  "parameter": "no base unit: 20 weeks",
+  "question": "Which base unit is derived for weekly data?"
+ },
+ {
+  "id": "dates-35",
+  "file": "chart-2332-dates.pptx",
+  "slide": 4,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Date axes",
+  "parameter": "no base unit: 12 month ends",
+  "question": "Which base unit is derived for month ends?"
+ },
+ {
+  "id": "dates-36",
+  "file": "chart-2332-dates.pptx",
+  "slide": 4,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Date axes",
+  "parameter": "no base unit: 60 days",
+  "question": "Same as 07 without the base unit."
+ },
+ {
+  "id": "dates-37",
+  "file": "chart-2332-dates.pptx",
+  "slide": 4,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Date axes",
+  "parameter": "starts mid-month: 90 days from 17 Jan",
+  "question": "Do automatic ticks start at the first date or a calendar boundary?"
+ },
+ {
+  "id": "dates-38",
+  "file": "chart-2332-dates.pptx",
+  "slide": 4,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Date axes",
+  "parameter": "365 days, base days, majorTimeUnit months only",
+  "question": "Which count goes with an authored unit without a number?"
+ },
+ {
+  "id": "dates-39",
+  "file": "chart-2332-dates.pptx",
+  "slide": 4,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Date axes",
+  "parameter": "60 days, majorUnit 7 without a time unit",
+  "question": "Which time unit goes with an authored number?"
+ },
+ {
+  "id": "dates-40",
+  "file": "chart-2332-dates.pptx",
+  "slide": 4,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Date axes",
+  "parameter": "60 days, minor ticks, no units",
+  "question": "Which automatic minor unit is drawn?"
+ },
+ {
+  "id": "dateunits-01",
+  "file": "chart-2332-dateunits.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Date axes",
+  "parameter": "24 months, major 0.5 months",
+  "question": "How does Office step a fractional calendar unit?"
+ },
+ {
+  "id": "dateunits-02",
+  "file": "chart-2332-dateunits.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Date axes",
+  "parameter": "24 months, major 1.4 months",
+  "question": "How does Office step a fractional calendar unit?"
+ },
+ {
+  "id": "dateunits-03",
+  "file": "chart-2332-dateunits.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Date axes",
+  "parameter": "24 months, major 1.5 months",
+  "question": "How does Office step a fractional calendar unit?"
+ },
+ {
+  "id": "dateunits-04",
+  "file": "chart-2332-dateunits.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Date axes",
+  "parameter": "24 months, major 1.6 months",
+  "question": "How does Office step a fractional calendar unit?"
+ },
+ {
+  "id": "dateunits-05",
+  "file": "chart-2332-dateunits.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Date axes",
+  "parameter": "24 months, major 2.5 months",
+  "question": "How does Office step a fractional calendar unit?"
+ },
+ {
+  "id": "dateunits-06",
+  "file": "chart-2332-dateunits.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Date axes",
+  "parameter": "24 months, major 3.5 months",
+  "question": "How does Office step a fractional calendar unit?"
+ },
+ {
+  "id": "dateunits-07",
+  "file": "chart-2332-dateunits.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Date axes",
+  "parameter": "24 months, major 4.5 months",
+  "question": "How does Office step a fractional calendar unit?"
+ },
+ {
+  "id": "dateunits-08",
+  "file": "chart-2332-dateunits.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Date axes",
+  "parameter": "24 months, major 6.5 months",
+  "question": "How does Office step a fractional calendar unit?"
+ },
+ {
+  "id": "dateunits-09",
+  "file": "chart-2332-dateunits.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Date axes",
+  "parameter": "12 years, major 0.5 years",
+  "question": "How does Office step a fractional calendar unit?"
+ },
+ {
+  "id": "dateunits-10",
+  "file": "chart-2332-dateunits.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Date axes",
+  "parameter": "12 years, major 1.5 years",
+  "question": "How does Office step a fractional calendar unit?"
+ },
+ {
+  "id": "dateunits-11",
+  "file": "chart-2332-dateunits.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Date axes",
+  "parameter": "12 years, major 2.5 years",
+  "question": "How does Office step a fractional calendar unit?"
+ },
+ {
+  "id": "dateunits-12",
+  "file": "chart-2332-dateunits.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Date axes",
+  "parameter": "12 years, major 4.5 years",
+  "question": "How does Office step a fractional calendar unit?"
+ },
+ {
+  "id": "dateunits-13",
+  "file": "chart-2332-dateunits.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Date axes",
+  "parameter": "14 days, major 1.5 days",
+  "question": "How does Office step a fractional calendar unit?"
+ },
+ {
+  "id": "dateunits-14",
+  "file": "chart-2332-dateunits.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Date axes",
+  "parameter": "14 days, major 2.5 days",
+  "question": "How does Office step a fractional calendar unit?"
+ },
+ {
+  "id": "crossing-01",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, mixed signs, autoZero",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-02",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, all y negative, autoZero",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-03",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, all x negative, autoZero",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-04",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, y -60 to -10, autoZero",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-05",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, y 10 to 60, autoZero",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-06",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, x axis crosses max",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-07",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, y axis crosses max",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-08",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, crossesAt y 30, x 4",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-09",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, crossesAt outside the range",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-10",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, y reversed, autoZero",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-11",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, y reversed, x crosses max",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-12",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, y reversed, x crosses min",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-13",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, x reversed, y crosses max",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-14",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, both reversed, autoZero",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-15",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, log y, autoZero",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-16",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, log y 0.01 to 100, autoZero",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-17",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, log y, crossesAt 100",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-18",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, tick labels low, mixed signs",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-19",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, tick labels high, mixed signs",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-20",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, crossBetween between",
+  "question": "Does crossBetween inset a numeric x axis?"
+ },
+ {
+  "id": "crossing-21",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Axis crossing",
+  "parameter": "bubble, mixed signs, autoZero",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-22",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Axis crossing",
+  "parameter": "bubble, all y negative, autoZero",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-23",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Axis crossing",
+  "parameter": "line, log 0.01 to 100, autoZero",
+  "question": "Where is the category axis and where are its labels?"
+ },
+ {
+  "id": "crossing-24",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Axis crossing",
+  "parameter": "line, log, crossesAt 1",
+  "question": "Where is the category axis and where are its labels?"
+ },
+ {
+  "id": "crossing-25",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Axis crossing",
+  "parameter": "line, y reversed, crosses max",
+  "question": "Where is the category axis and where are its labels?"
+ },
+ {
+  "id": "crossing-26",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Axis crossing",
+  "parameter": "line, value axis crosses at category 3",
+  "question": "Where is the category axis and where are its labels?"
+ },
+ {
+  "id": "crossing-27",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Axis crossing",
+  "parameter": "line, value axis at category 3, midCat",
+  "question": "Where is the category axis and where are its labels?"
+ },
+ {
+  "id": "crossing-28",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Axis crossing",
+  "parameter": "line, value axis at category 3, reversed",
+  "question": "Where is the category axis and where are its labels?"
+ },
+ {
+  "id": "decor-01",
+  "file": "chart-2332-decor.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, up/down bars, style omitted",
+  "question": "Fill and outline of empty upBars / downBars."
+ },
+ {
+  "id": "decor-02",
+  "file": "chart-2332-decor.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, up/down bars, style 1",
+  "question": "Fill and outline of empty upBars / downBars."
+ },
+ {
+  "id": "decor-03",
+  "file": "chart-2332-decor.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, up/down bars, style 2",
+  "question": "Fill and outline of empty upBars / downBars."
+ },
+ {
+  "id": "decor-04",
+  "file": "chart-2332-decor.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, up/down bars, style 3",
+  "question": "Fill and outline of empty upBars / downBars."
+ },
+ {
+  "id": "decor-05",
+  "file": "chart-2332-decor.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, up/down bars, style 8",
+  "question": "Fill and outline of empty upBars / downBars."
+ },
+ {
+  "id": "decor-06",
+  "file": "chart-2332-decor.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, up/down bars, style 9",
+  "question": "Fill and outline of empty upBars / downBars."
+ },
+ {
+  "id": "decor-07",
+  "file": "chart-2332-decor.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, up/down bars, style 10",
+  "question": "Fill and outline of empty upBars / downBars."
+ },
+ {
+  "id": "decor-08",
+  "file": "chart-2332-decor.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, up/down bars, style 11",
+  "question": "Fill and outline of empty upBars / downBars."
+ },
+ {
+  "id": "decor-09",
+  "file": "chart-2332-decor.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, up/down bars, style 17",
+  "question": "Fill and outline of empty upBars / downBars."
+ },
+ {
+  "id": "decor-10",
+  "file": "chart-2332-decor.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 4,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, up/down bars, style 18",
+  "question": "Fill and outline of empty upBars / downBars."
+ },
+ {
+  "id": "decor-11",
+  "file": "chart-2332-decor.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 7,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, up/down bars, style 25",
+  "question": "Fill and outline of empty upBars / downBars."
+ },
+ {
+  "id": "decor-12",
+  "file": "chart-2332-decor.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 10,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, up/down bars, style 26",
+  "question": "Fill and outline of empty upBars / downBars."
+ },
+ {
+  "id": "decor-13",
+  "file": "chart-2332-decor.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 1,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, up/down bars, style 33",
+  "question": "Fill and outline of empty upBars / downBars."
+ },
+ {
+  "id": "decor-14",
+  "file": "chart-2332-decor.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 4,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, up/down bars, style 34",
+  "question": "Fill and outline of empty upBars / downBars."
+ },
+ {
+  "id": "decor-15",
+  "file": "chart-2332-decor.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 7,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, up/down bars, style 41",
+  "question": "Fill and outline of empty upBars / downBars."
+ },
+ {
+  "id": "decor-16",
+  "file": "chart-2332-decor.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 10,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, up/down bars, style 42",
+  "question": "Fill and outline of empty upBars / downBars."
+ },
+ {
+  "id": "decor-17",
+  "file": "chart-2332-decor.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 1,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, up/down bars, style 48",
+  "question": "Fill and outline of empty upBars / downBars."
+ },
+ {
+  "id": "decor-18",
+  "file": "chart-2332-decor.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 4,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "stock OHLC, style omitted",
+  "question": "Fill and outline of bars, colour and width of the high-low line."
+ },
+ {
+  "id": "decor-19",
+  "file": "chart-2332-decor.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 7,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "stock OHLC, style 1",
+  "question": "Fill and outline of bars, colour and width of the high-low line."
+ },
+ {
+  "id": "decor-20",
+  "file": "chart-2332-decor.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 10,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "stock OHLC, style 2",
+  "question": "Fill and outline of bars, colour and width of the high-low line."
+ },
+ {
+  "id": "decor-21",
+  "file": "chart-2332-decor.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 1,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "stock OHLC, style 3",
+  "question": "Fill and outline of bars, colour and width of the high-low line."
+ },
+ {
+  "id": "decor-22",
+  "file": "chart-2332-decor.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 4,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "stock OHLC, style 8",
+  "question": "Fill and outline of bars, colour and width of the high-low line."
+ },
+ {
+  "id": "decor-23",
+  "file": "chart-2332-decor.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 7,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "stock OHLC, style 9",
+  "question": "Fill and outline of bars, colour and width of the high-low line."
+ },
+ {
+  "id": "decor-24",
+  "file": "chart-2332-decor.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 10,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "stock OHLC, style 10",
+  "question": "Fill and outline of bars, colour and width of the high-low line."
+ },
+ {
+  "id": "decor-25",
+  "file": "chart-2332-decor.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 1,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "stock OHLC, style 11",
+  "question": "Fill and outline of bars, colour and width of the high-low line."
+ },
+ {
+  "id": "decor-26",
+  "file": "chart-2332-decor.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 4,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "stock OHLC, style 17",
+  "question": "Fill and outline of bars, colour and width of the high-low line."
+ },
+ {
+  "id": "decor-27",
+  "file": "chart-2332-decor.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 7,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "stock OHLC, style 18",
+  "question": "Fill and outline of bars, colour and width of the high-low line."
+ },
+ {
+  "id": "decor-28",
+  "file": "chart-2332-decor.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 10,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "stock OHLC, style 25",
+  "question": "Fill and outline of bars, colour and width of the high-low line."
+ },
+ {
+  "id": "decor-29",
+  "file": "chart-2332-decor.pptx",
+  "slide": 3,
+  "row": 2,
+  "column": 1,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "stock OHLC, style 26",
+  "question": "Fill and outline of bars, colour and width of the high-low line."
+ },
+ {
+  "id": "decor-30",
+  "file": "chart-2332-decor.pptx",
+  "slide": 3,
+  "row": 2,
+  "column": 4,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "stock OHLC, style 33",
+  "question": "Fill and outline of bars, colour and width of the high-low line."
+ },
+ {
+  "id": "decor-31",
+  "file": "chart-2332-decor.pptx",
+  "slide": 3,
+  "row": 2,
+  "column": 7,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "stock OHLC, style 34",
+  "question": "Fill and outline of bars, colour and width of the high-low line."
+ },
+ {
+  "id": "decor-32",
+  "file": "chart-2332-decor.pptx",
+  "slide": 3,
+  "row": 2,
+  "column": 10,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "stock OHLC, style 41",
+  "question": "Fill and outline of bars, colour and width of the high-low line."
+ },
+ {
+  "id": "decor-33",
+  "file": "chart-2332-decor.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 1,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "stock OHLC, style 42",
+  "question": "Fill and outline of bars, colour and width of the high-low line."
+ },
+ {
+  "id": "decor-34",
+  "file": "chart-2332-decor.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 4,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "stock OHLC, style 48",
+  "question": "Fill and outline of bars, colour and width of the high-low line."
+ },
+ {
+  "id": "decor-35",
+  "file": "chart-2332-decor.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 7,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, drop lines + high-low lines, style omitted",
+  "question": "Colour and width of empty dropLines / hiLowLines."
+ },
+ {
+  "id": "decor-36",
+  "file": "chart-2332-decor.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 10,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, drop lines + high-low lines, style 2",
+  "question": "Colour and width of empty dropLines / hiLowLines."
+ },
+ {
+  "id": "decor-37",
+  "file": "chart-2332-decor.pptx",
+  "slide": 4,
+  "row": 1,
+  "column": 1,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, drop lines + high-low lines, style 3",
+  "question": "Colour and width of empty dropLines / hiLowLines."
+ },
+ {
+  "id": "decor-38",
+  "file": "chart-2332-decor.pptx",
+  "slide": 4,
+  "row": 1,
+  "column": 4,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, drop lines + high-low lines, style 10",
+  "question": "Colour and width of empty dropLines / hiLowLines."
+ },
+ {
+  "id": "decor-39",
+  "file": "chart-2332-decor.pptx",
+  "slide": 4,
+  "row": 1,
+  "column": 7,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, drop lines + high-low lines, style 34",
+  "question": "Colour and width of empty dropLines / hiLowLines."
+ },
+ {
+  "id": "decor-40",
+  "file": "chart-2332-decor.pptx",
+  "slide": 4,
+  "row": 1,
+  "column": 10,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, drop lines + high-low lines, style 42",
+  "question": "Colour and width of empty dropLines / hiLowLines."
+ },
+ {
+  "id": "decor-41",
+  "file": "chart-2332-decor.pptx",
+  "slide": 4,
+  "row": 2,
+  "column": 1,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, up/down bars, gap 0",
+  "question": "Bar width at gapWidth 0."
+ },
+ {
+  "id": "decor-42",
+  "file": "chart-2332-decor.pptx",
+  "slide": 4,
+  "row": 2,
+  "column": 4,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "line, up/down bars, gap 500",
+  "question": "Bar width at gapWidth 500."
+ },
+ {
+  "id": "decor-43",
+  "file": "chart-2332-decor.pptx",
+  "slide": 4,
+  "row": 2,
+  "column": 7,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "two line groups, each with drop lines",
+  "question": "Two line groups: is every group property kept?"
+ },
+ {
+  "id": "decor-44",
+  "file": "chart-2332-decor.pptx",
+  "slide": 4,
+  "row": 2,
+  "column": 10,
+  "checkbox": "lineChart/upDownBars; Stock drop lines, high-low lines and up/down bars",
+  "parameter": "two line groups, standard + percent stacked",
+  "question": "Two line groups with different grouping."
+ },
+ {
+  "id": "errbars-01",
+  "file": "chart-2332-errbars.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "errorBar role",
+  "parameter": "line, automatic error bar line",
+  "question": "Length and stroke of the end cap."
+ },
+ {
+  "id": "errbars-02",
+  "file": "chart-2332-errbars.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "errorBar role",
+  "parameter": "line, error bar line 0.25 pt",
+  "question": "Length and stroke of the end cap."
+ },
+ {
+  "id": "errbars-03",
+  "file": "chart-2332-errbars.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "errorBar role",
+  "parameter": "line, error bar line 0.5 pt",
+  "question": "Length and stroke of the end cap."
+ },
+ {
+  "id": "errbars-04",
+  "file": "chart-2332-errbars.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "checkbox": "errorBar role",
+  "parameter": "line, error bar line 0.75 pt",
+  "question": "Length and stroke of the end cap."
+ },
+ {
+  "id": "errbars-05",
+  "file": "chart-2332-errbars.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "checkbox": "errorBar role",
+  "parameter": "line, error bar line 1.5 pt",
+  "question": "Length and stroke of the end cap."
+ },
+ {
+  "id": "errbars-06",
+  "file": "chart-2332-errbars.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "checkbox": "errorBar role",
+  "parameter": "line, error bar line 3 pt",
+  "question": "Length and stroke of the end cap."
+ },
+ {
+  "id": "errbars-07",
+  "file": "chart-2332-errbars.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "checkbox": "errorBar role",
+  "parameter": "line, error bar line 6 pt",
+  "question": "Length and stroke of the end cap."
+ },
+ {
+  "id": "errbars-08",
+  "file": "chart-2332-errbars.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "checkbox": "errorBar role",
+  "parameter": "line, error bar line 10 pt",
+  "question": "Length and stroke of the end cap."
+ },
+ {
+  "id": "errbars-09",
+  "file": "chart-2332-errbars.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "checkbox": "errorBar role",
+  "parameter": "column, error bar line 0.75 pt",
+  "question": "Length and stroke of the end cap."
+ },
+ {
+  "id": "errbars-10",
+  "file": "chart-2332-errbars.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 4,
+  "checkbox": "errorBar role",
+  "parameter": "column, narrow bars, 0.75 pt",
+  "question": "Does the bar width change the cap?"
+ },
+ {
+  "id": "errbars-11",
+  "file": "chart-2332-errbars.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 7,
+  "checkbox": "errorBar role",
+  "parameter": "area, error bar line 0.75 pt",
+  "question": "Length and stroke of the end cap."
+ },
+ {
+  "id": "errbars-12",
+  "file": "chart-2332-errbars.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 10,
+  "checkbox": "errorBar role",
+  "parameter": "scatter, x and y error bars, 0.75 pt",
+  "question": "Length and stroke of the end cap."
+ },
+ {
+  "id": "errbars-13",
+  "file": "chart-2332-errbars.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 1,
+  "checkbox": "errorBar role",
+  "parameter": "scatter, y error bars 6 pt, marker 6",
+  "question": "Cap against the marker for a thick bar."
+ },
+ {
+  "id": "errbars-14",
+  "file": "chart-2332-errbars.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 4,
+  "checkbox": "errorBar role",
+  "parameter": "line, no end cap",
+  "question": "Bar without cap (counterexample)."
+ },
+ {
+  "id": "errbars-15",
+  "file": "chart-2332-errbars.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 7,
+  "checkbox": "errorBar role",
+  "parameter": "line, dashed 1.5 pt",
+  "question": "Is the cap dashed too?"
+ },
+ {
+  "id": "strokes-01",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "category axis, gradient 0",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-02",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "category axis, gradient 90",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-03",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "category axis, pattern",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-04",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "category axis, custom dash 6-3",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-05",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "category axis, double 6 pt",
+  "question": "Is the compound outline drawn as two rails?"
+ },
+ {
+  "id": "strokes-06",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "category axis, outer shadow",
+  "question": "Is the effect drawn on this element?"
+ },
+ {
+  "id": "strokes-07",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "value axis, gradient 0",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-08",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "value axis, gradient 90",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-09",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "value axis, pattern",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-10",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "value axis, custom dash 6-3",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-11",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "value axis, double 6 pt",
+  "question": "Is the compound outline drawn as two rails?"
+ },
+ {
+  "id": "strokes-12",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "value axis, outer shadow",
+  "question": "Is the effect drawn on this element?"
+ },
+ {
+  "id": "strokes-13",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "value gridlines, gradient 0",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-14",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "value gridlines, gradient 90",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-15",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "value gridlines, pattern",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-16",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "value gridlines, custom dash 6-3",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-17",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "value gridlines, double 6 pt",
+  "question": "Is the compound outline drawn as two rails?"
+ },
+ {
+  "id": "strokes-18",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "value gridlines, outer shadow",
+  "question": "Is the effect drawn on this element?"
+ },
+ {
+  "id": "strokes-19",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "category gridlines, gradient 0",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-20",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "category gridlines, gradient 90",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-21",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "category gridlines, pattern",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-22",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "category gridlines, custom dash 6-3",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-23",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "category gridlines, double 6 pt",
+  "question": "Is the compound outline drawn as two rails?"
+ },
+ {
+  "id": "strokes-24",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "category gridlines, outer shadow",
+  "question": "Is the effect drawn on this element?"
+ },
+ {
+  "id": "strokes-25",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "drop lines, gradient 0",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-26",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "drop lines, gradient 90",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-27",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "drop lines, pattern",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-28",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "drop lines, custom dash 6-3",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-29",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 3,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "drop lines, double 6 pt",
+  "question": "Is the compound outline drawn as two rails?"
+ },
+ {
+  "id": "strokes-30",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 3,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "drop lines, outer shadow",
+  "question": "Is the effect drawn on this element?"
+ },
+ {
+  "id": "strokes-31",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 3,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "high-low lines, gradient 0",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-32",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 3,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "high-low lines, gradient 90",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-33",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "high-low lines, pattern",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-34",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "high-low lines, custom dash 6-3",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-35",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "high-low lines, double 6 pt",
+  "question": "Is the compound outline drawn as two rails?"
+ },
+ {
+  "id": "strokes-36",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "high-low lines, outer shadow",
+  "question": "Is the effect drawn on this element?"
+ },
+ {
+  "id": "strokes-37",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 4,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "trendline, gradient 0",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-38",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 4,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "trendline, gradient 90",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-39",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 4,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "trendline, pattern",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-40",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 4,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "trendline, custom dash 6-3",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-41",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 4,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "trendline, double 6 pt",
+  "question": "Is the compound outline drawn as two rails?"
+ },
+ {
+  "id": "strokes-42",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 4,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "trendline, outer shadow",
+  "question": "Is the effect drawn on this element?"
+ },
+ {
+  "id": "strokes-43",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 4,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "error bars, gradient 0",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-44",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 4,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "error bars, gradient 90",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-45",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 4,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "error bars, pattern",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-46",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 4,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "error bars, custom dash 6-3",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-47",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 4,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "error bars, double 6 pt",
+  "question": "Is the compound outline drawn as two rails?"
+ },
+ {
+  "id": "strokes-48",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 4,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "error bars, outer shadow",
+  "question": "Is the effect drawn on this element?"
+ },
+ {
+  "id": "strokes-49",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 5,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "series lines, gradient 0",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-50",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 5,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "series lines, gradient 90",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-51",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 5,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "series lines, pattern",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-52",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 5,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "series lines, custom dash 6-3",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-53",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 5,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "series lines, double 6 pt",
+  "question": "Is the compound outline drawn as two rails?"
+ },
+ {
+  "id": "strokes-54",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 5,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "series lines, outer shadow",
+  "question": "Is the effect drawn on this element?"
+ },
+ {
+  "id": "strokes-55",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 5,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "data table, gradient 0",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-56",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 5,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "data table, gradient 90",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-57",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 5,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "data table, pattern",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-58",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 5,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "data table, custom dash 6-3",
+  "question": "Extent the gradient or pattern is mapped to; dash phase."
+ },
+ {
+  "id": "strokes-59",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 5,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "data table, double 6 pt",
+  "question": "Is the compound outline drawn as two rails?"
+ },
+ {
+  "id": "strokes-60",
+  "file": "chart-2332-strokes.pptx",
+  "slide": 5,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Axis roles; Decoration lines; Linked-role effects",
+  "parameter": "data table, outer shadow",
+  "question": "Is the effect drawn on this element?"
+ },
+ {
+  "id": "ofpie-01",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "pie, gap 0, second size 75",
+  "question": "Both plot rectangles, the gap between them and the connector end points."
+ },
+ {
+  "id": "ofpie-02",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "pie, gap 50, second size 75",
+  "question": "Both plot rectangles, the gap between them and the connector end points."
+ },
+ {
+  "id": "ofpie-03",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "pie, gap 100, second size 75",
+  "question": "Both plot rectangles, the gap between them and the connector end points."
+ },
+ {
+  "id": "ofpie-04",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "pie, gap 200, second size 75",
+  "question": "Both plot rectangles, the gap between them and the connector end points."
+ },
+ {
+  "id": "ofpie-05",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "pie, gap 500, second size 75",
+  "question": "Both plot rectangles, the gap between them and the connector end points."
+ },
+ {
+  "id": "ofpie-06",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "bar, gap 0, second size 75",
+  "question": "Both plot rectangles, the gap between them and the connector end points."
+ },
+ {
+  "id": "ofpie-07",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "bar, gap 50, second size 75",
+  "question": "Both plot rectangles, the gap between them and the connector end points."
+ },
+ {
+  "id": "ofpie-08",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "bar, gap 100, second size 75",
+  "question": "Both plot rectangles, the gap between them and the connector end points."
+ },
+ {
+  "id": "ofpie-09",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "bar, gap 200, second size 75",
+  "question": "Both plot rectangles, the gap between them and the connector end points."
+ },
+ {
+  "id": "ofpie-10",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "bar, gap 500, second size 75",
+  "question": "Both plot rectangles, the gap between them and the connector end points."
+ },
+ {
+  "id": "ofpie-11",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "pie, gap 100, second size 5",
+  "question": "Both plot rectangles, the gap between them and the connector end points."
+ },
+ {
+  "id": "ofpie-12",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "pie, gap 100, second size 50",
+  "question": "Both plot rectangles, the gap between them and the connector end points."
+ },
+ {
+  "id": "ofpie-13",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "pie, gap 100, second size 100",
+  "question": "Both plot rectangles, the gap between them and the connector end points."
+ },
+ {
+  "id": "ofpie-14",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "pie, gap 100, second size 200",
+  "question": "Both plot rectangles, the gap between them and the connector end points."
+ },
+ {
+  "id": "ofpie-15",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "bar, gap 100, second size 5",
+  "question": "Both plot rectangles, the gap between them and the connector end points."
+ },
+ {
+  "id": "ofpie-16",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "bar, gap 100, second size 50",
+  "question": "Both plot rectangles, the gap between them and the connector end points."
+ },
+ {
+  "id": "ofpie-17",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "bar, gap 100, second size 100",
+  "question": "Both plot rectangles, the gap between them and the connector end points."
+ },
+ {
+  "id": "ofpie-18",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "bar, gap 100, second size 200",
+  "question": "Both plot rectangles, the gap between them and the connector end points."
+ },
+ {
+  "id": "ofpie-19",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "pie, series lines omitted",
+  "question": "Are connectors drawn without c:serLines?"
+ },
+ {
+  "id": "ofpie-20",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "bar, series lines omitted",
+  "question": "Are connectors drawn without c:serLines?"
+ },
+ {
+  "id": "ofpie-21",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "pie, series lines 3 pt red",
+  "question": "Connector end points with a visible width."
+ },
+ {
+  "id": "ofpie-22",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "bar, series lines 3 pt red",
+  "question": "Connector end points with a visible width."
+ },
+ {
+  "id": "ofpie-23",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "pie, one secondary point",
+  "question": "Geometry with a single secondary point."
+ },
+ {
+  "id": "ofpie-24",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "bar, one secondary point",
+  "question": "Geometry with a single secondary point."
+ },
+ {
+  "id": "ofpie-25",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "pie, gap and size omitted",
+  "question": "Application defaults."
+ },
+ {
+  "id": "ofpie-26",
+  "file": "chart-2332-ofpie.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Pie-of-pie / bar-of-pie",
+  "parameter": "bar, gap and size omitted",
+  "question": "Application defaults."
+ },
+ {
+  "id": "titles-01",
+  "file": "chart-2332-titles.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Chart text and title / axisTitle shape components",
+  "parameter": "title, no frame",
+  "question": "Rectangle of the frame around the text, and what moves because of it."
+ },
+ {
+  "id": "titles-02",
+  "file": "chart-2332-titles.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Chart text and title / axisTitle shape components",
+  "parameter": "title, fill and outline",
+  "question": "Rectangle of the frame around the text, and what moves because of it."
+ },
+ {
+  "id": "titles-03",
+  "file": "chart-2332-titles.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Chart text and title / axisTitle shape components",
+  "parameter": "title, fill and outline, 18 pt",
+  "question": "Do the insets scale with the font?"
+ },
+ {
+  "id": "titles-04",
+  "file": "chart-2332-titles.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Chart text and title / axisTitle shape components",
+  "parameter": "title, fill and outline, 7.2 pt insets",
+  "question": "Are authored insets used?"
+ },
+ {
+  "id": "titles-05",
+  "file": "chart-2332-titles.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Chart text and title / axisTitle shape components",
+  "parameter": "title, outline 6 pt",
+  "question": "Does the outline width change the frame?"
+ },
+ {
+  "id": "titles-06",
+  "file": "chart-2332-titles.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Chart text and title / axisTitle shape components",
+  "parameter": "title, gradient fill",
+  "question": "Rectangle of the frame around the text, and what moves because of it."
+ },
+ {
+  "id": "titles-07",
+  "file": "chart-2332-titles.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Chart text and title / axisTitle shape components",
+  "parameter": "title, outer shadow",
+  "question": "Rectangle of the frame around the text, and what moves because of it."
+ },
+ {
+  "id": "titles-08",
+  "file": "chart-2332-titles.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Chart text and title / axisTitle shape components",
+  "parameter": "title, two lines, frame",
+  "question": "Rectangle of the frame around the text, and what moves because of it."
+ },
+ {
+  "id": "titles-09",
+  "file": "chart-2332-titles.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Chart text and title / axisTitle shape components",
+  "parameter": "category axis title, frame",
+  "question": "Rectangle of the frame around the text, and what moves because of it."
+ },
+ {
+  "id": "titles-10",
+  "file": "chart-2332-titles.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Chart text and title / axisTitle shape components",
+  "parameter": "value axis title, frame, rotated",
+  "question": "Rectangle of the frame around the text, and what moves because of it."
+ },
+ {
+  "id": "colors-01",
+  "file": "chart-2332-colors.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "cycle, accents 1-3, 6 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors-02",
+  "file": "chart-2332-colors.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "withinLinear, accent 1, 2 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors-03",
+  "file": "chart-2332-colors.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "withinLinear, accent 1, 3 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors-04",
+  "file": "chart-2332-colors.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "withinLinear, accent 1, 4 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors-05",
+  "file": "chart-2332-colors.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "withinLinear, accent 1, 5 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors-06",
+  "file": "chart-2332-colors.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "withinLinear, accent 1, 6 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors-07",
+  "file": "chart-2332-colors.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "withinLinear, accent 1, 7 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors-08",
+  "file": "chart-2332-colors.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "withinLinearReversed, accent 1, 6 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors-09",
+  "file": "chart-2332-colors.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "acrossLinear, accents 1-3, 6 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors-10",
+  "file": "chart-2332-colors.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "acrossLinearReversed, accents 1-3, 6 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors-11",
+  "file": "chart-2332-colors.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "withinLinear, accent 2, 6 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors-12",
+  "file": "chart-2332-colors.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "withinLinear, accent 4, 6 points",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "combo-10",
+  "file": "chart-2332-alone-combo-10.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "column, scatter on the same primary axes",
+  "question": "Does a scatter group accept a category axis, with x = category number? Does Office open the file without repair?"
+ },
+ {
+  "id": "combo-11",
+  "file": "chart-2332-alone-combo-11.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "line, scatter on the same primary axes",
+  "question": "Same as 10 with a line group. Does Office open the file without repair?"
+ },
+ {
+  "id": "combo-12",
+  "file": "chart-2332-alone-combo-12.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "area, scatter on the same primary axes",
+  "question": "Same as 10 with an area group. Does Office open the file without repair?"
+ },
+ {
+  "id": "combo-19",
+  "file": "chart-2332-alone-combo-19.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "column + bubble on the same axes",
+  "question": "Does Office accept a bubble group in a combination? Does Office open the file without repair?"
+ },
+ {
+  "id": "combo-20",
+  "file": "chart-2332-alone-combo-20.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "column + pie",
+  "question": "Position and size of a pie over a cartesian plot. Does Office open the file without repair?"
+ },
+ {
+  "id": "crossing-29",
+  "file": "chart-2332-alone-crossing-29.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Axis crossing",
+  "parameter": "line, crossBetween omitted",
+  "question": "Which crossBetween does Office assume for a line chart? Does Office open the file without repair?"
+ }
+]
