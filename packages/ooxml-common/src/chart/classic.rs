@@ -2003,7 +2003,8 @@ pub(super) fn parse_classic_impl(
             let chart_marker_default = group.and_then(|g| bool_child(g, "marker")).unwrap_or(false);
             // §21.2.2.194 states no default for an omitted element: Word,
             // PowerPoint and Excel draw a 2-D line or scatter series without
-            // `<c:smooth>` as a curve.
+            // `<c:smooth>` as a curve, except in files of Office 2007
+            // ([`super::Office2007Omissions`]).
             let chart_smooth_default = group.and_then(|owner| match owner.tag_name().name() {
                 "lineChart" => Some(bool_child(owner, "smooth").unwrap_or(true)),
                 "scatterChart" => Some(true),
