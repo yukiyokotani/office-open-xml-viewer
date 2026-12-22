@@ -48,6 +48,7 @@ import {
   wordExternalLinkSyntaxBreakOffsets,
   isWordLineBreakDash,
   wordDashBreaksBefore,
+  wordDashBreaksWords,
   wordDashJoinsAfter,
   wordInlineDrawingTurnsFootprint,
   wordInlinePictureClipsToLine,
@@ -792,13 +793,15 @@ export function finalizeBuiltSegments(
   protectGlueCharacters(segs);
 
   // WORD_DASH_LINE_BREAKS: the opportunities after U+002D (ECMA-376
-  // §17.3.3.18), U+2013 and U+2014, and the seams before them that are none.
+  // §17.3.3.18), U+2013 and U+2014 that the document has (dashLineBreaks),
+  // and the seams beside them that are none.
   // LB9 combining bases and grapheme boundaries use the complete displayed
   // text, irrespective of font/run seams. This acquires opportunities, without
   // splitting or merging shaped segments. Atomic cells and external-link
   // syntax have their own owners below. The kinsoku rules of the pass veto an
   // opportunity, except the one of a U+002D between letters or digits.
   const tables = environment.kinsoku?.enabled ? environment.kinsoku : DEFAULT_KINSOKU_RULES;
+  const { dashLineBreaks } = compatOf(environment);
   let rubyOwnedRuns: Set<number | undefined> | undefined;
   for (const segment of segs) {
     if ('text' in segment && rubyCellOf(segment)) (rubyOwnedRuns ??= new Set()).add(segment.sourceRunIndex);
@@ -849,12 +852,12 @@ export function finalizeBuiltSegments(
         if (dash && clusterEnd < text.length) {
           const after = text.codePointAt(clusterEnd)!;
           const vetoed = seamLeadForbidden(after, tables) || tables.lineEndForbidden.has(codePoint);
-          if (wordDashBreaksBefore(base, codePoint, after)
+          if (wordDashBreaksBefore(base, codePoint, after, dashLineBreaks)
             && (!vetoed || codePoint === 0x2d && inWord(base) && inWord(after))
             && text.codePointAt(clusterEnd - 1) !== 0x200d
             && !protectedOffsets.has(offset) && !protectedOffsets.has(clusterEnd)) {
             offsets.push(clusterEnd);
-          } else if (codePoint === 0x2d) gluedSeams.add(clusterEnd);
+          } else if (codePoint === 0x2d || !wordDashBreaksWords(codePoint, dashLineBreaks)) gluedSeams.add(clusterEnd);
         }
         // LB9: CM/ZWJ inherit a preceding base; the grapheme check above still
         // places any dash opportunity after its complete extended grapheme.

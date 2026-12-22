@@ -191,16 +191,62 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     expect(wrapped(r('\u05d0\u05d0 z aaaa--bbbb nn'), { widthPt: 130 }).split('|')[1]).toBe('bbbb nn');
   });
 
-  it('breaks a word after CJK text at its en and em dashes, not at a hyphen that fits', () => {
+  it('breaks a word after CJK text at its dashes', () => {
     const han = '\u6f22'.repeat(6);
-    for (const parts of partitions('10\u201320')) {
-      expect(wrapped(r(han) + runs(parts) + r('\u6f22'), { eastAsia: 'ja-JP' }), parts.join('|')).toBe(`${han}10\u2013|20\u6f22`);
+    for (const dash of ['-', '\u2013']) for (const parts of partitions(`10${dash}20`)) {
+      expect(wrapped(r(han) + runs(parts) + r('\u6f22'), { eastAsia: 'ja-JP' }), parts.join('|')).toBe(`${han}10${dash}|20\u6f22`);
     }
     for (const dash of ['-', '\u2014']) {
       expect(wrapped(r(han + dash.repeat(6)), { eastAsia: 'ja-JP' }), dash).toBe(`${han}${dash.repeat(4)}|${dash.repeat(2)}`);
     }
-    // A hyphenated word moves whole (library policy: the measurements disagree).
-    expect(wrapped(r(`${han}10-20\u6f22`), { eastAsia: 'ja-JP' })).toBe(`${han}|10-20\u6f22`);
+  });
+
+  describe('by compatibility mode and characterSpacingControl', () => {
+    const control = (value: string) => `<w:characterSpacingControl w:val="${value}"/>`;
+    const compressing = ['compressPunctuation', 'compressPunctuationAndJapaneseKana'].map(control);
+    const kana = '\u306a\u306a\u306a\u3001';
+    const every: readonly Options[] = [
+      ...['', control('doNotCompress'), ...compressing].map(settings => ({ settings })),
+      ...[14, 12].flatMap(compatibilityMode => ['', control('doNotCompress')].map(settings => ({ compatibilityMode, settings }))),
+    ];
+    const mode14 = compressing.map(settings => ({ compatibilityMode: 14, settings }));
+    const before14 = [12, 11, null].flatMap(compatibilityMode => compressing.map(settings => ({ compatibilityMode, settings })));
+    const lines = (parts: readonly string[], widthPt: number, options: Options) =>
+      wrapped(r(parts[0]!) + runs(parts.slice(1)), { eastAsia: 'ja-JP', widthPt, ...options });
+
+    it.each<[string, string, string, number, string, string, string]>([
+      // Lead, word, tail, width: the lines where every dash breaks, in mode
+      // 14 with compression and below it.
+      ['\u306a\u306a\u306a\u306a', 'E-mail', '\u304b\u304b', 75, 'E-|mail\u304b\u304b', '|E-mail\u304b|\u304b', '|E-mail\u304b|\u304b'],
+      ['\u306a\u306a\u306a\u306a', '10\u201320', '\u304b\u304b', 75, '10\u2013|20\u304b\u304b', '10\u2013|20\u304b\u304b', '|10\u201320\u304b\u304b'],
+      ['\u306a\u306a\u306a\u306a', 'ab\u2014cd', '\u304b\u304b', 75, 'ab\u2014|cd\u304b\u304b', '|ab\u2014cd\u304b\u304b', '|ab\u2014cd\u304b\u304b'],
+      ['z ', 'aaaa-bbbb', ' nn', 100, 'aaaa-|bbbb nn', '|aaaa-bbbb |nn', '|aaaa-bbbb |nn'],
+      ['z ', 'aaaa--bbbb', ' nn', 100, 'aaaa--|bbbb nn', '|aaaa--bbbb |nn', '|aaaa--bbbb |nn'],
+      ['z ', 'aaaa\u2014bbbb', ' nn', 100, 'aaaa\u2014|bbbb nn', '|aaaa\u2014bbbb |nn', '|aaaa\u2014bbbb |nn'],
+      ['z ', 'aaaa\u2013bbbb', ' nn', 100, 'aaaa\u2013|bbbb nn', 'aaaa\u2013|bbbb nn', '|aaaa\u2013bbbb |nn'],
+      ['z ', 'aaaa\u2014\u201cbbbb\u201d', ' nn', 110, 'aaaa\u2014|\u201cbbbb\u201d nn', '|aaaa\u2014\u201cbbbb\u201d |nn', '|aaaa\u2014\u201cbbbb\u201d |nn'],
+      // Wider than its line, a word is cut where the line is full.
+      ['z ', 'aaaa-bbbbbbbb', '', 100, 'aaaa-|bbbbbbbb', '|aaaa-bbbbb|bbb', '|aaaa-bbbbb|bbb'],
+      ['\u306a\u306a', 'aaaa\u2014bbbbbbbb', '', 100, 'aaaa\u2014|bbbbbbbb', '|aaaa\u2014bbbbb|bbb', '|aaaa\u2014bbbbb|bbb'],
+      // Between CJK text the dashes keep together and the text breaks beside them.
+      ['\u306a\u306a\u306a\u306a', '--', '\u304b\u304b\u304b', 50, '-|-\u304b\u304b\u304b', '|--\u304b\u304b\u304b', '|--\u304b\u304b\u304b'],
+      ['\u306a\u306a\u306a\u306a', '--', '\u304b\u304b\u304b', 60, '--|\u304b\u304b\u304b', '--|\u304b\u304b\u304b', '--|\u304b\u304b\u304b'],
+    ])('breaks %s%s%s at %ipt', (head, word, tail, widthPt, all, enDash, none) => {
+      for (const [documents, expected] of [[every, all], [mode14, enDash], [before14, none]] as const) {
+        for (const options of documents) for (const table of [false, true]) for (const parts of partitions(word)) {
+          expect(lines([head, ...parts, tail], widthPt, { ...options, table }), JSON.stringify([options, table, parts]))
+            .toBe(head + expected);
+        }
+      }
+    });
+
+    it('breaks E-mail after an ideographic comma by the document', () => {
+      // The compressing documents below mode 15 narrow the comma to a half cell.
+      for (const options of every) expect(lines([kana, 'E-mail', '\u304b'], 75, options), JSON.stringify(options)).toBe(`${kana}E-|mail\u304b`);
+      for (const options of [...mode14, ...before14]) {
+        expect(lines([kana, 'E-mail', '\u304b'], 75, options), JSON.stringify(options)).toBe(`${kana}|E-mail\u304b`);
+      }
+    });
   });
 
   // Tokens and break orders of Windows Word 16.0.20625, at widths of this
@@ -217,9 +263,11 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     ['\u306a\u306a\u306a\u306a\u2014\u2014\u300d\u304b\u304b', 60, '\u306a\u306a\u306a\u306a\u2014|\u2014\u300d\u304b\u304b'],
     ['\u306a\u306a\u306a\u306a\u300c\u2014\u2014\u304b\u304b', 50, '\u306a\u306a\u306a\u306a|\u300c\u2014\u2014\u304b\u304b'],
     ['\u306a\u306a\u306a\u306a\u300c\u2014\u2014\u304b\u304b', 60, '\u306a\u306a\u306a\u306a\u300c\u2014|\u2014\u304b\u304b'],
-    // A word after kana breaks after its en or em dash on the line it starts
-    // on, and moves whole when not even that piece fits.
+    // A word after kana breaks after its dash on the line it starts on, and
+    // moves whole when not even that piece fits.
     ['\u306a\u306a\u306a\u306a10-20\u304b\u304b', 74, '\u306a\u306a\u306a\u306a|10-20\u304b|\u304b'],
+    ['\u306a\u306a\u306a\u306a10-20\u304b\u304b', 75, '\u306a\u306a\u306a\u306a10-|20\u304b\u304b'],
+    ['\u306a\u306a\u306a\u306aab-cd\u304b\u304b', 75, '\u306a\u306a\u306a\u306aab-|cd\u304b\u304b'],
     ['\u306a\u306a\u306a\u306a10\u201320\u304b\u304b', 75, '\u306a\u306a\u306a\u306a10\u2013|20\u304b\u304b'],
     ['\u306a\u306a\u306a\u306aab\u2014cd\u304b\u304b', 75, '\u306a\u306a\u306a\u306aab\u2014|cd\u304b\u304b'],
   ])('breaks %s at %ipt in Japanese text', (text, widthPt, expected) => {
@@ -291,7 +339,7 @@ describe('WORD_DASH_LINE_BREAKS', () => {
   });
 
   it('sizes an intrinsic minimum by the widest piece between two breaks', () => {
-    const minimum = (content: string) => {
+    const minimum = (content: string, settings: Parameters<typeof compatProfile>[0] = { compatibilityMode: 15 }) => {
       const doc = parse(content);
       const paragraph = doc.body[0] as DocParagraph & { type: 'paragraph' };
       const measure = canvas();
@@ -306,13 +354,18 @@ describe('WORD_DASH_LINE_BREAKS', () => {
       };
       return measureParagraphIntrinsicWidths(paragraph, context, 1000, { context: measure, fontFamilyClasses: {} }, {
         pageIndex: 0, totalPages: 1, pageWritingMode: 'horizontal-tb', documentHasEastAsianText: false,
-        compat: compatProfile({ compatibilityMode: 15 }),
+        compat: compatProfile(settings),
         layoutServices: createLayoutServices(doc, { measureContext: measure }),
       }).minWidthPt;
     };
     expect(minimum(r('aaaa-bbbb'))).toBeCloseTo(50, 6);
     expect(minimum(r('aaaa--bbbb'))).toBeCloseTo(50, 6);
     expect(minimum(r(`Name:${'-'.repeat(30)}`))).toBeCloseTo(60, 6);
+    // Where a document breaks no word at the dash, the word is the piece.
+    const compressing = { characterSpacingControl: 'compressPunctuation' };
+    expect(minimum(r('aaaa-bbbb'), { compatibilityMode: 14, ...compressing })).toBeCloseTo(90, 6);
+    expect(minimum(r('aaaa\u2013bbbb'), { compatibilityMode: 14, ...compressing })).toBeCloseTo(50, 6);
+    expect(minimum(r('aaaa\u2013bbbb'), { compatibilityMode: 12, ...compressing })).toBeCloseTo(90, 6);
   });
 
   it('fills every line of long condensed dash runs', () => {

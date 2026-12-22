@@ -140,7 +140,7 @@ describe('DocxCompatProfile', () => {
       const {
         latinInterwordXavgFloor: _xavg, cjkClosingMarkHangProfile: _hang,
         verticalExactLineAxisMode15: _verticalExactLineAxis,
-        latinLineEndMarksInside, overBandCantSplitRow, repeatedHeaderRowAdmission, nestedTableHeaderRows,
+        latinLineEndMarksInside, dashLineBreaks, overBandCantSplitRow, repeatedHeaderRowAdmission, nestedTableHeaderRows,
         repeatedHeaderRowFields, overBandExactRow, overBandCellUnit,
         ...booleans
       } = profile;
@@ -165,6 +165,11 @@ describe('DocxCompatProfile', () => {
       ]).toEqual(['clip', 'header-rows', 'repeat', 'each-page', 'plain', 'clip']);
       expect(latinLineEndMarksInside, JSON.stringify(settings))
         .toBe(mode === 15 || mode === 16 ? 'paragraphs' : mode === 14 ? 'cells' : 'none');
+      expect(dashLineBreaks, JSON.stringify(settings)).toBe('all');
+      for (const characterSpacingControl of ['compressPunctuation', 'compressPunctuationAndJapaneseKana', 'doNotCompress']) {
+        expect(buildDocxCompatProfile({ ...settings, characterSpacingControl }).dashLineBreaks, JSON.stringify(settings))
+          .toBe(characterSpacingControl === 'doNotCompress' || (mode ?? 0) >= 15 ? 'all' : mode === 14 ? 'en-dash' : 'none');
+      }
       expect(booleans, JSON.stringify(settings)).toEqual(previousGates(settings));
       expect(Object.isFrozen(profile)).toBe(true);
       for (const explicit of [false, true]) {

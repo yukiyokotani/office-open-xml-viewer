@@ -564,23 +564,19 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
   // Complete-unit justified admission precedes the ordinary natural-only
   // joined-unit preflight, so a style/source seam cannot bypass compression.
   s.measuredWidth = w;
-  // A whole word after an ideograph owns a WORD_EAST_ASIAN_AUTO_SPACE gap of
-  // the justified-compression family; it is admitted as one unit either way.
   // Admission-only paragraphs keep the ordinary natural-fit authority. A
   // complete single piece that already fits needs neither a second box/space
   // acquisition nor a contraction model. Pending/refused units and accepted
   // contraction retain their existing owner; source followers and internal
   // opportunities defer to the complete-unit path below.
-  const completeUnitFitApplies = !prefersWholeWordAtScriptBoundary(context, s) || s.autoSpaceBeforePt !== undefined;
-  const ordinaryAdmissionCertified = completeUnitFitApplies
-    && context.justifiedCompressionAdmissionOnly === true
+  const ordinaryAdmissionCertified = context.justifiedCompressionAdmissionOnly === true
     && justifiedCompressionApplies(context)
     && breakerState.justifiedUnitEnd === undefined
     && !(breakerState.justifiedCompressionPx > 0)
     && !s.optionalHyphenWord && s.explicitBreaks === undefined
     && context.fitsMeasuredWidth(breakerState.currentWidth + wForFit, availW())
     && candidateUnitIsSingleton(s, breakerState.queue.peek());
-  if (!rubyCell && completeUnitFitApplies && !ordinaryAdmissionCertified
+  if (!rubyCell && !ordinaryAdmissionCertified
     && fitJustifiedCompression(context, s,
       context.justifiedCompressionAdmissionOnly === true ? segmentBox : undefined,
       // §17.3.1.16 under the tables: a line ended before a refused unit
@@ -1461,30 +1457,6 @@ function fitMixedSpaces(
   return true;
 }
 
-/** Whole-word admission at a CJK boundary precedes any ordinary hyphen
- * fallback. Evaluate at the word's origin, before a formatting prefix is placed.
- * Text led by a dash and a word with an en or em dash break after their dashes
- * (WORD_DASH_LINE_BREAKS). */
-function prefersWholeWordAtScriptBoundary(context: BreakOpportunityIteratorContext, s: LayoutTextSeg): boolean {
-  const previous = context.breakerState.currentLine.at(-1);
-  const previousChar = previous && 'text' in previous ? [...previous.text].at(-1) : undefined;
-  return s.hyperlink?.kind !== 'external' && previousChar !== undefined
-    && hasCJKBreakOpportunity(previousChar) && !hasCJKBreakOpportunity(s.text)
-    && !s.text.startsWith('-')
-    && !wordHoldsLongDash(s, context.breakerState.queue);
-}
-
-function wordHoldsLongDash(s: LayoutTextSeg, following: Iterable<LayoutSeg>): boolean {
-  if (LONG_DASH_RE.test(s.text)) return true;
-  for (const next of following) {
-    if (!('text' in next) || next.joinPrev !== true && next.explicitBreakBefore !== true
-      || next.hyperlink?.kind === 'external') return false;
-    if (LONG_DASH_RE.test(next.text)) return true;
-  }
-  return false;
-}
-const LONG_DASH_RE = /[\u2013\u2014]/u;
-
 /** A pre-flush (an atomic group or a SEA chunk moved to a fresh line) can
  * leave a segment fitted with its WORD_EAST_ASIAN_AUTO_SPACE gap at a line
  * start; release the gap before the line-start fit. */
@@ -1761,8 +1733,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     // A prefix keeps the piece's leading seam pair (WORD_KERNED_SPACE_PAIRS),
     // which placement charges; admit it against the same remaining width.
     const leadingSeamPair = s.leadingWordBoundaryPx ?? 0;
-    const semanticSplit = prefersWholeWordAtScriptBoundary(context, s)
-      ? 0 : explicitTextSplit(s, availW() - breakerState.currentWidth - leadingSeamPair);
+    const semanticSplit = explicitTextSplit(s, availW() - breakerState.currentWidth - leadingSeamPair);
     if (semanticSplit > 0 && semanticSplit < s.text.length) {
       const prefix = s.text.slice(0, semanticSplit);
       const pw = strNaturalAdvance(s, prefix);
@@ -2305,12 +2276,11 @@ function prepareAtomicTextFit(
 ): boolean {
   const { breakerState, flush, availW, segAdvance, strAdvance } = context;
   const { s, w, trailingSpaceW, sDictSea, fitWidthFor } = frame;
-  const preferWholeWord = prefersWholeWordAtScriptBoundary(context, s);
   const follower = breakerState.queue.peek() as LayoutTextSeg | undefined;
   // A leader's own internal opportunity ends the admission unit. If its
   // full segment fits but the next legal follower prefix does not, select
   // that opportunity before placing the leader; otherwise the tail forces overflow.
-  if (!preferWholeWord && s.explicitBreaks && follower?.joinPrev) {
+  if (s.explicitBreaks && follower?.joinPrev) {
     const whole = measureJoinedTextUnit(s, breakerState.queue, context, w, trailingSpaceW, 0, false, 'whole-leader',
       joinedUnitInkBound(context));
     const wholeFitWidth = fitWidthFor(whole.width, whole.trailingSpace, whole.next, whole.pieces);
@@ -2361,7 +2331,7 @@ function prepareAtomicTextFit(
     placedUnitOf(s) === undefined &&
     !listLabelOnlyLine &&
     breakerState.currentLine.length > 0 &&
-    (follower?.joinPrev || preferWholeWord && follower?.explicitBreakBefore) &&
+    follower?.joinPrev &&
     ((breakerState.queue.peek() as LayoutTextSeg | undefined)?.hardJoinPrev === true ||
       !hasCJKBreakOpportunity(s.text)) &&
     // A SEA (Thai/Lao/Khmer) lead with usable word breaks is NOT atomic — the
@@ -2369,7 +2339,7 @@ function prepareAtomicTextFit(
     ((breakerState.queue.peek() as LayoutTextSeg | undefined)?.hardJoinPrev === true ||
       !(s.seaBreaks && s.seaBreaks.length > 0))
   ) {
-    const group = measureJoinedTextUnit(s, breakerState.queue, context, w, trailingSpaceW, 0, false, preferWholeWord ? 'whole-word' : 'prefix',
+    const group = measureJoinedTextUnit(s, breakerState.queue, context, w, trailingSpaceW, 0, false, 'prefix',
       joinedUnitInkBound(context));
     const groupFitWidth = fitWidthFor(group.width, group.trailingSpace, group.next, group.pieces);
     // WORD_OVERLONG_HEAD_AFTER_ANCHOR: a line holding only inkless items
