@@ -1633,3 +1633,82 @@ describe('word-layout-in-cell-reference-box across pages', () => {
     expect(painted(document(false))).toEqual(control);
   });
 });
+
+describe('word-rotated-cell-floating-picture', () => {
+  /** The 40 by 30pt picture of a 100 by 150pt cell as painted, relative to the cell. */
+  const painted = (
+    textDirection: string, mode: number, wrapKind: 'none' | 'square' | 'tight' | 'topAndBottom',
+    dx: number, dy: number, axes: { horizontal?: object; vertical?: object } = {},
+  ) => {
+    const runs = anchoredImageRuns({
+      verticalRelativeFrom: 'paragraph', horizontalOffsetPt: dx, verticalOffsetPt: dy, widthPt: 40, heightPt: 30, wrapKind,
+    }).map((run) => {
+      const anchor = (run as unknown as { __anchorAcquisition?: AnchorAcquisitionInput }).__anchorAcquisition;
+      return anchor ? { ...run, __anchorAcquisition: {
+        ...anchor, horizontal: { ...anchor.horizontal, ...axes.horizontal }, vertical: { ...anchor.vertical, ...axes.vertical },
+      } } as unknown as typeof run : run;
+    });
+    const document = model([paragraph([...runs, textRun('A B')])], 100, 150);
+    document.settings = { compatibilityMode: mode };
+    ((document.body[0] as unknown as DocTable).rows[0]!.cells[0] as unknown as { textDirection: string }).textDirection = textDirection;
+    const layout = layoutDocument(document, createLayoutServices(document, { measureContext: makeCtx() }), { currentDateMs: 0 });
+    const entry = layout.pages[0]!.layers.paintOrder.find((candidate) => candidate.kind === 'drawing');
+    if (entry?.kind !== 'drawing') throw new Error('Expected the picture');
+    const command = entry.node.commands[0]!;
+    if (command.kind !== 'resource') throw new Error('Expected a picture command');
+    let matrix = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+    const transforms = [...entry.frames.flatMap((frame) => frame.kind === 'transform' ? [frame.transform] : []), entry.node.transform!];
+    for (const next of transforms) {
+      matrix = {
+        a: matrix.a * next.a + matrix.c * next.b, b: matrix.b * next.a + matrix.d * next.b,
+        c: matrix.a * next.c + matrix.c * next.d, d: matrix.b * next.c + matrix.d * next.d,
+        e: matrix.a * next.e + matrix.c * next.f + matrix.e, f: matrix.b * next.e + matrix.d * next.f + matrix.f,
+      };
+    }
+    // Upright: the picture's own axes are the page's.
+    expect([matrix.a, matrix.b, matrix.c, matrix.d].map((value) => value + 0)).toEqual([1, 0, 0, 1]);
+    expect([command.rect.widthPt, command.rect.heightPt]).toEqual([40, 30]);
+    return {
+      at: [matrix.e + command.rect.xPt - 20, matrix.f + command.rect.yPt - 20].map((value) => Math.round(value * 1000) / 1000 + 0),
+      cut: entry.frames.some((frame) => frame.kind === 'clip' && frame.clip.widthPt === 100),
+    };
+  };
+
+  it.each([
+    // btLr: from the bottom left corner of the cell.
+    ['btLr', 'none', 0, 0, [0, 150], [0, 150]],
+    ['btLr', 'none', -60, -60, [-60, 90], [-60, 90]],
+    ['btLr', 'square', 0, 0, [0, 120], [0, 150]],
+    ['btLr', 'square', 30, -60, [30, 90], [30, 90]],
+    ['btLr', 'tight', -60, 40, [0, 120], [0, 190]],
+    ['btLr', 'topAndBottom', 10, -10, [10, 120], [10, 140]],
+    // tbRl: from the top right corner of the cell.
+    ['tbRl', 'none', 0, 0, [100, 0], [100, 0]],
+    ['tbRl', 'none', -60, -60, [40, -60], [40, -60]],
+    ['tbRl', 'square', 0, 10, [60, 10], [60, 10]],
+    ['tbRl', 'square', 0, 200, [60, 120], [60, 200]],
+    ['tbRl', 'tight', -60, 40, [40, 40], [40, 40]],
+    ['tbRl', 'topAndBottom', 30, -60, [60, 0], [60, 0]],
+  ] as const)('places a picture in a %s cell with %s wrapping at %i, %i as Word does', (direction, wrap, dx, dy, mode15, mode14) => {
+    expect(painted(direction, 15, wrap, dx, dy)).toEqual({ at: mode15, cut: wrap !== 'none' });
+    expect(painted(direction, 14, wrap, dx, dy)).toEqual({ at: mode14, cut: false });
+  });
+
+  it('aligns to the corner where the text starts and to the top of the cell', () => {
+    const horizontal = (value: string) => ({ horizontal: { choice: { kind: 'align', value } } });
+    const vertical = (relativeFrom: string, choice: object) => ({ vertical: { relativeFrom, choice } });
+    for (const mode of [14, 15]) {
+      expect(['left', 'center', 'right'].map((value) => painted('btLr', mode, 'none', 0, 0, horizontal(value)).at[0])).toEqual([0, -20, -40]);
+      expect(['left', 'center', 'right'].map((value) => painted('tbRl', mode, 'none', 0, 0, horizontal(value)).at[0])).toEqual([100, 80, 60]);
+      for (const direction of ['btLr', 'tbRl']) {
+        expect(painted(direction, mode, 'none', 0, 0, vertical('margin', { kind: 'offset', valuePt: 20 })).at[1]).toBe(20);
+        expect(painted(direction, mode, 'none', 0, 0, vertical('page', { kind: 'offset', valuePt: 120 })).at[1]).toBe(120);
+        for (const value of ['top', 'center', 'bottom']) {
+          expect(painted(direction, mode, 'none', 0, 0, vertical('margin', { kind: 'align', value })).at[1]).toBe(0);
+        }
+      }
+      expect(painted('btLr', mode, 'none', 0, 0, vertical('line', { kind: 'offset', valuePt: 20 })).at[1]).toBe(140);
+      expect(painted('tbRl', mode, 'none', 0, 0, vertical('line', { kind: 'offset', valuePt: 20 })).at[1]).toBe(20);
+    }
+  });
+});

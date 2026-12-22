@@ -30,7 +30,7 @@ import {
 import type { ParagraphLayoutSource, ParagraphShapeRun, ParagraphImageRun } from './layout/text.js';
 import type { WrapOracle } from './layout/float-wrap-oracle.js';
 import type { ClearBreakQuery } from './layout/float-wrap.js';
-import type { NumberingMarkerShapeInput, WritingMode } from './layout/types.js';
+import type { NumberingMarkerShapeInput, UprightResourceOrientation, WritingMode } from './layout/types.js';
 import { wordEmptyMarkMinimumStartWidthPx } from './layout/compatibility.js';
 import { compatOf } from './layout/compat-profile.js';
 import {
@@ -88,6 +88,9 @@ export interface ParagraphMeasurementEnvironment extends LineLayoutEnvironment {
   readonly verticalPageFrame?: boolean;
   /** Text flows along a turned text box or cell independently of the section. */
   readonly nonHorizontalContainerFlow?: true;
+  /** StoryContext.verticalCellPictureTurn. It decides extents only: cell
+   * paint (CanvasPaintContext.textBoxVerticalMode) turns the picture itself. */
+  readonly verticalCellPictureTurn?: UprightResourceOrientation;
   /** The story is a horizontal box inside a turned box, or turned by its own shape rotation. */
   readonly withinRotatedFrame?: true;
 }
@@ -453,7 +456,8 @@ export function measureParagraph(
       context.characterGrid.active && context.characterGrid.kind === 'snapToChars',
     ),
     ...(context.topLinePunct === true ? { topLinePunct: true } : {}),
-    uprightResourceOrientation: uprightResourceOrientation(environment.verticalPageFrame, environment.pageWritingMode),
+    uprightResourceOrientation: environment.verticalCellPictureTurn
+      ?? uprightResourceOrientation(environment.verticalPageFrame, environment.pageWritingMode),
     lineSpacing: context.lineSpacing,
     lineGridActive: context.lineGrid.active,
     characterGridActive: context.characterGrid.active,
