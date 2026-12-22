@@ -56,6 +56,7 @@ mod id {
     pub const SHT_PROPS: u16 = 0x1044;
     pub const SER_TO_CRT: u16 = 0x1045;
     pub const SER_PARENT: u16 = 0x104a;
+    pub const I_FMT: u16 = 0x104e;
     pub const BRAI: u16 = 0x1051;
     pub const SER_FMT: u16 = 0x105d;
     pub const BOP_POP: u16 = 0x1061;
@@ -187,6 +188,17 @@ pub(crate) struct Series {
     /// BRAI (2.4.29) worksheet references by id (0 name, 1 values,
     /// 2 categories, 3 bubble sizes): the ChartParsedFormula rgce bytes.
     pub references: [Option<Vec<u8>>; 4],
+    /// The number format of each BRAI part.
+    pub formats: [PartFormat; 4],
+}
+
+/// The number format of a BRAI record (MS-XLS 2.4.29). Excel keeps in `ifmt`
+/// the format of the first source cell while the part is linked to it.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct PartFormat {
+    /// fUnlinkedIfmt: `ifmt` is the part's own format.
+    pub unlinked: bool,
+    pub ifmt: u16,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -203,6 +215,9 @@ pub(crate) struct Axis {
     pub major_gridlines: bool,
     /// FontX.iFont of the axis labels (AXS rule).
     pub font: Option<u16>,
+    /// IFmtRecord.ifmt (AXS rule). Excel writes the record only for an axis
+    /// whose number format is not linked to the source.
+    pub number_format: Option<u16>,
     pub ticks: Option<AxisTicks>,
     pub tick_label_skip: Option<u32>,
     pub tick_mark_skip: Option<u32>,
@@ -257,6 +272,9 @@ pub(crate) struct RawChart {
     pub chart_format: Option<Format>,
     pub plot_format: Option<Format>,
     pub plot_visible_only: bool,
+    /// Number formats of data labels by ObjectLink (series, point), `None`
+    /// linked to the source; point 0xFFFF is the whole series.
+    pub label_formats: BTreeMap<(u16, u16), Option<u16>>,
     /// FontX.iFont of the chart title, legend and chart-wide default text.
     pub title_font: Option<u16>,
     pub legend_font: Option<u16>,
@@ -288,6 +306,10 @@ struct Block {
     records: Vec<(u16, Vec<u8>)>,
     data_format: Option<(u16, u16)>,
     text_link: Option<u16>,
+    /// ObjectLink (series, point) of a data label.
+    label_link: Option<(u16, u16)>,
+    /// The number format of the text's BRAI, `None` linked to the source.
+    label_format: Option<u16>,
     text: Option<String>,
     group: Option<Group>,
     axis: Option<Axis>,
@@ -304,6 +326,8 @@ impl Block {
             records: Vec::new(),
             data_format: None,
             text_link: None,
+            label_link: None,
+            label_format: None,
             text: None,
             group: None,
             axis: None,
@@ -506,6 +530,12 @@ pub(crate) fn read(
                     }
                 }
             }
+            id::I_FMT => {
+                let format = u16_at(record.data, 0)?;
+                if let Some(axis) = stack.last_mut().and_then(|b| b.axis.as_mut()) {
+                    axis.number_format = Some(format);
+                }
+            }
             id::LEGEND => {
                 let position = *record.data.get(16).unwrap_or(&7);
                 if let Some(block) = stack.last_mut() {
@@ -610,6 +640,9 @@ pub(crate) fn read(
                 let link = u16_at(record.data, 0)?;
                 if let Some(block) = stack.last_mut() {
                     block.text_link = Some(link);
+                    if link == 4 {
+                        block.label_link = Some((u16_at(record.data, 2)?, u16_at(record.data, 4)?));
+                    }
                 }
             }
             id::SER_TO_CRT => {
@@ -621,6 +654,20 @@ pub(crate) fn read(
             id::BRAI => {
                 let part = usize::from(*record.data.first().unwrap_or(&0xff));
                 let kind = *record.data.get(1).unwrap_or(&0);
+                let format = PartFormat {
+                    unlinked: u16_at(record.data, 2)? & 1 != 0,
+                    ifmt: u16_at(record.data, 4)?,
+                };
+                match stack.last_mut() {
+                    Some(block) if block.owner == Owner::Text => {
+                        block.label_format = format.unlinked.then_some(format.ifmt);
+                    }
+                    Some(Block {
+                        owner: Owner::Series(series),
+                        ..
+                    }) if part < 4 => chart.series[*series].formats[part] = format,
+                    _ => {}
+                }
                 if let (Some(Owner::Series(series)), true) =
                     (stack.last().map(|b| b.owner), part < 4 && kind == 2)
                 {
@@ -934,6 +981,13 @@ fn finish_block(
             }
             if block.text_link == Some(1) {
                 chart.title_font = block.font;
+            }
+            // Only a label attached to the chart names its series and point:
+            // the default label text of a chart group links to (0, 0) too.
+            if let (Some(Owner::Chart), Some(link)) =
+                (stack.last().map(|parent| parent.owner), block.label_link)
+            {
+                chart.label_formats.insert(link, block.label_format);
             }
             if let (Some(link), Some(text)) = (block.text_link, block.text.take()) {
                 match link {

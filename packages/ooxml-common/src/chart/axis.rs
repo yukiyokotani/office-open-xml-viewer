@@ -11,6 +11,43 @@ pub(super) fn extract_axis_format_code(axis_node: Node) -> Option<String> {
         .filter(|s| !s.is_empty() && s != "General")
 }
 
+/// ECMA-376 §18.8.30 built-in number formats (the en-US codes), by the id a
+/// cell style or a chart record names. Chart labels only need the format
+/// code; returning it keeps the shared renderer independent of the style
+/// tables of the workbook formats.
+pub fn builtin_number_format(id: u32) -> Option<&'static str> {
+    Some(match id {
+        0 => "General",
+        1 => "0",
+        2 => "0.00",
+        3 => "#,##0",
+        4 => "#,##0.00",
+        9 => "0%",
+        10 => "0.00%",
+        11 => "0.00E+00",
+        14 => "m/d/yy",
+        15 => "d-mmm-yy",
+        16 => "d-mmm",
+        17 => "mmm-yy",
+        18 => "h:mm AM/PM",
+        19 => "h:mm:ss AM/PM",
+        20 => "h:mm",
+        21 => "h:mm:ss",
+        22 => "m/d/yy h:mm",
+        37 => "#,##0 ;(#,##0)",
+        38 => "#,##0 ;[Red](#,##0)",
+        39 => "#,##0.00;(#,##0.00)",
+        40 => "#,##0.00;[Red](#,##0.00)",
+        45 => "mm:ss",
+        46 => "[h]:mm:ss",
+        // MS-OE376 §2.1.739(a): Office's built-in 47 includes a colon.
+        47 => "mm:ss.0",
+        48 => "##0.0E+0",
+        49 => "@",
+        _ => return None,
+    })
+}
+
 /// Authored `<c:numFmt>` (§21.2.2.121), kept apart from the effective tick
 /// format projected into the renderer's `*formatCode` fields. `None` for
 /// `sourceLinked` preserves omission, whose effective meaning is true.

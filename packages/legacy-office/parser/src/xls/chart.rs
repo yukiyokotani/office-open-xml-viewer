@@ -95,6 +95,21 @@ impl<'a> Cells<'a> {
         }
     }
 
+    /// The number format id of the first cell `rgce` refers to, which a
+    /// linked chart label takes (the XLSX parser reads the same cell).
+    fn number_format(&self, rgce: &[u8], styles: &styles::Styles<'_>) -> Option<u16> {
+        // ptgRef3d and ptgArea3d both start with the XTI and the first row;
+        // the first column follows the last row in an area.
+        let column = match rgce.first()? {
+            0x3a | 0x5a | 0x7a => 5,
+            0x3b | 0x5b | 0x7b => 7,
+            _ => return None,
+        };
+        let sheet = (*self.sheets_by_xti.get(usize::from(u16_at(rgce, 1).ok()?))?)?;
+        let cell = (u16_at(rgce, 3).ok()?, u16_at(rgce, column).ok()? & 0x3fff);
+        styles.xf_format(*self.sheets[sheet].1.cell_styles.get(&cell)?)
+    }
+
     fn copy_text(&self, text: &str) -> Option<reader::Cached> {
         // Count every reference before expanding one SST string into many
         // categories, including repeats across charts in this workbook.
@@ -208,7 +223,15 @@ fn with_context<R>(
     let color = |icv: u16| styles.chart_color(icv);
     let global_font = |index: u16| styles.global_font(index);
     let decode_font = |data: &[u8]| styles.chart_font(data);
+    let number_format = |id: u16| {
+        styles
+            .format_code(id)
+            .or_else(|| ooxml_common::chart::builtin_number_format(id.into()).map(str::to_owned))
+    };
+    let source_format = |rgce: &[u8]| cells.number_format(rgce, styles);
     let palette = Palette {
+        number_format: &number_format,
+        source_format: &source_format,
         global_font: &global_font,
         decode_font: &decode_font,
         global_font_count: styles.font_count(),

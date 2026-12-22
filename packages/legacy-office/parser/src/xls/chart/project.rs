@@ -4,13 +4,20 @@
 //! ignores their rgb fields on load (MS-XLS 2.4.3 footnotes <23>/<24>).
 //! Automatic formatting is left unset so the shared renderer applies its
 //! ordinary automatic series colors.
-use super::reader::{Cached, Format, GroupKind, RawChart};
+use super::reader::{Cached, Format, GroupKind, RawChart, Series};
 use ooxml_common::chart::{
-    ChartModel, ChartPlotGroup, ChartSeries, ChartThreeD, ChartThreeDSeriesAxis,
+    ChartDataLabelOverride, ChartModel, ChartPlotGroup, ChartSeries, ChartThreeD,
+    ChartThreeDSeriesAxis,
 };
 use ooxml_common::color::{parse_color_node, ThemeResolver, TintMode};
 
+/// The workbook tables the formatting of a chart resolves through.
 pub(crate) struct Palette<'a> {
+    /// The format code of a number format id: its FORMAT record (2.4.126) or
+    /// the built-in code.
+    pub number_format: &'a dyn Fn(u16) -> Option<String>,
+    /// The number format id of the first cell a BRAI reference names.
+    pub source_format: &'a dyn Fn(&[u8]) -> Option<u16>,
     /// Global Font record by FontX one-based index (2.4.123).
     pub global_font: &'a dyn Fn(u16) -> Option<super::super::styles::ChartFont>,
     /// Decode a chart-local Font record.
@@ -46,6 +53,26 @@ impl ThemeResolver for Palette<'_> {
 }
 
 impl Palette<'_> {
+    /// The code labels are drawn with; General leaves them to the renderer,
+    /// as in the XLSX projection.
+    fn format_code(&self, id: u16) -> Option<String> {
+        (self.number_format)(id).filter(|code| !code.is_empty() && code != "General")
+    }
+
+    /// The number format of a series part (BRAI id). A linked part takes the
+    /// format of its source cell: of the charts in the Apache POI test
+    /// workbooks, the cached ifmt names that cell's format or is stale (0 or
+    /// an id the workbook does not define). It stands in for a source that
+    /// cannot be read.
+    fn part_format(&self, series: &Series, part: usize) -> u16 {
+        let format = series.formats[part];
+        series.references[part]
+            .as_deref()
+            .filter(|_| !format.unlinked)
+            .and_then(self.source_format)
+            .unwrap_or(format.ifmt)
+    }
+
     /// FontX.iFont (2.4.123): 0 is the chart default font, indices up to the
     /// global count are one-based global Font records, later indices address
     /// this chart's own Font records.
@@ -441,6 +468,9 @@ pub(crate) fn project_bounded(
         model.surface_wireframe = Some(wireframe);
     }
     let mut series_models = Vec::new();
+    // Whether the category axis draws text: the chart's categories are those
+    // of its first series. A scatter axis always draws numbers.
+    let mut text_axis = false;
     for (index, series) in raw.series.iter().enumerate() {
         if series.trend_or_error {
             continue;
@@ -490,6 +520,15 @@ pub(crate) fn project_bounded(
             .collect::<Vec<_>>();
         let count = series_values.len();
         let categories = part(2, categories)?;
+        // Text is drawn as it is, whatever its cell's number format; the
+        // renderer would format text that reads as a number ("007").
+        let text_categories = !categories.is_empty()
+            && !categories
+                .iter()
+                .any(|value| matches!(value, Some(Cached::Number(_))));
+        if series_models.is_empty() {
+            text_axis = text_categories && !matches!(primary.kind, GroupKind::Scatter { .. });
+        }
         let category_count = if categories.is_empty() {
             count
         } else {
@@ -527,7 +566,15 @@ pub(crate) fn project_bounded(
             .as_ref()
             .or(group.default_format.as_ref())
             .map(|format| paint(format, palette));
+        let category_format = if text_categories {
+            0
+        } else {
+            palette.part_format(series, 2)
+        };
         let mut model_series = ChartSeries {
+            val_format_code: palette.format_code(palette.part_format(series, 1)),
+            cat_format_code: palette.format_code(category_format),
+            cat_format_builtin_id: (category_format != 0).then_some(category_format.into()),
             name: series.name.clone().unwrap_or_default(),
             values: series_values,
             series_type: Some(series_type(group.kind).into()),
@@ -596,7 +643,56 @@ pub(crate) fn project_bounded(
             .and_then(|f| f.data_labels)
             .and_then(data_labels)
         {
-            model_series.series_data_labels = Some(labels);
+            // A label linked to its source draws values in their source
+            // format and percentages as 0%. Both are named here because not
+            // every chart family falls back to the series' value format. A
+            // linked point needs its code only under a series label with its
+            // own; one code formats the whole point label, so a percentage
+            // beside a value takes the value format there. A bubble size
+            // shown without the value takes the format of the size source.
+            let source_code = if labels.show_bubble_size && !labels.show_val {
+                palette.format_code(palette.part_format(series, 3))
+            } else {
+                model_series.val_format_code.clone()
+            };
+            let series_format = raw
+                .label_formats
+                .get(&(key, 0xffff))
+                .copied()
+                .flatten()
+                .and_then(palette.number_format);
+            let linked = || {
+                if labels.show_percent && !labels.show_val && !labels.show_bubble_size {
+                    "0%".to_owned()
+                } else {
+                    source_code.clone().unwrap_or_else(|| "General".to_owned())
+                }
+            };
+            let points: Vec<_> = raw
+                .label_formats
+                .range((key, 0)..(key, 0xffff))
+                .filter_map(|(&(_, point), format)| {
+                    let code = match format {
+                        Some(id) => (palette.number_format)(*id)?,
+                        None if series_format.is_some() => linked(),
+                        None => return None,
+                    };
+                    (series_format.as_ref() != Some(&code)).then(|| ChartDataLabelOverride {
+                        idx: point.into(),
+                        format_code: Some(code),
+                        ..ChartDataLabelOverride::default()
+                    })
+                })
+                .collect();
+            if !points.is_empty() {
+                model_series.data_label_overrides = Some(points);
+            }
+            model_series.series_data_labels = Some(ooxml_common::chart::ChartSeriesDataLabels {
+                percent_format_code: (labels.show_percent && series_format.is_none())
+                    .then(|| "0%".to_owned()),
+                format_code: series_format.or_else(|| source_code.clone()),
+                ..labels
+            });
         }
         if let Some(format) = series.series_format.as_ref() {
             // AreaFormat.fInvertNeg (2.4.3) swaps the foreground and
@@ -798,6 +894,41 @@ pub(crate) fn project_bounded(
         model.val_axis_major_unit = axis.major.map(canonical_value);
         model.val_axis_minor_unit = axis.minor.map(canonical_value);
         model.val_axis_orientation = axis.reversed.then(|| "maxMin".into());
+    }
+    // An axis draws its labels in its own number format (IFmtRecord) or, linked
+    // to the source, in that of the first series it carries. The linked axis
+    // of a 100% stacked group shows shares, not the source values, so it
+    // keeps the renderer's 0%.
+    for axis in raw.axes.iter().filter(|a| a.axis_group == 0 && a.kind < 2) {
+        let linked = || {
+            let part = if axis.kind == 1 { 1 } else { 2 };
+            let shares = matches!(
+                primary.kind,
+                GroupKind::Bar { percent: true, .. }
+                    | GroupKind::Line { percent: true, .. }
+                    | GroupKind::Area { percent: true, .. }
+            );
+            raw.series
+                .iter()
+                .filter(|_| part == 2 || !shares)
+                .find(|series| {
+                    !series.trend_or_error
+                        && raw
+                            .groups
+                            .get(usize::from(series.group))
+                            .is_none_or(|group| group.axis_group == 0)
+                })
+                .map(|series| palette.part_format(series, part))
+        };
+        let code = axis
+            .number_format
+            .or_else(linked)
+            .and_then(|id| palette.format_code(id));
+        if axis.kind == 1 {
+            model.val_axis_format_code = code;
+        } else if !text_axis {
+            model.cat_axis_format_code = code;
+        }
     }
     // MS-XLS 2.4.327: authored Tick locations belong to their enclosing axis,
     // not to the chart or the other axis group. Preserve them in the existing

@@ -1092,6 +1092,53 @@ pub(super) mod tests {
         }
     }
 
+    /// Linked labels take the number format of the cells the chart reads, a
+    /// built-in one (14) and a workbook FORMAT record alike, with the date
+    /// system of the workbook.
+    #[test]
+    fn linked_chart_labels_take_the_number_formats_of_their_cells() {
+        for date1904 in [false, true] {
+            let xf = |format: u16| {
+                let mut data = [0u8; 20];
+                data[2..4].copy_from_slice(&format.to_le_bytes());
+                record(0x00e0, &data)
+            };
+            let mut font = vec![0; 16];
+            font[0] = 200;
+            font[6..8].copy_from_slice(&400u16.to_le_bytes());
+            font[14] = 5;
+            font.extend(b"Arial");
+            let globals = [
+                record(0x0022, &[u8::from(date1904), 0]),
+                record(0x0031, &font),
+                record(0x041e, b"\xa4\0\x04\0\x000.0%"),
+                xf(0),
+                xf(14),
+                xf(164),
+                // One internal SupBook, and XTI 0 on the second tab.
+                record(0x01ae, &[2, 0, 1, 4]),
+                record(0x0017, &[1, 0, 0, 0, 1, 0, 1, 0]),
+            ]
+            .concat();
+            let second = chart::tests::worksheet_formatted_chart_stream();
+            let bytes = two_tab_workbook_with(&globals, 0, second);
+            let cfb = CompoundFile::open(&bytes).unwrap();
+            let mut session = DirectSession::new(&cfb).unwrap();
+            session.configure_host_layout(Some(7.0), false).unwrap();
+            session.bootstrap().unwrap();
+            let projected = session.projected_sheet(1, "C").unwrap();
+            let chart = &projected.worksheet.charts[0].chart;
+            assert_eq!(chart.date1904, date1904);
+            assert_eq!(chart.categories, ["45000", "45001"]);
+            assert_eq!(chart.cat_axis_format_code.as_deref(), Some("m/d/yy"));
+            assert_eq!(chart.val_axis_format_code.as_deref(), Some("0.0%"));
+            let series = &chart.series[0];
+            assert_eq!(series.cat_format_code.as_deref(), Some("m/d/yy"));
+            assert_eq!(series.cat_format_builtin_id, Some(14));
+            assert_eq!(series.val_format_code.as_deref(), Some("0.0%"));
+        }
+    }
+
     /// A macro sheet substream: A1 holds the number 7, A2 the formula
     /// `=RETURN()` with the cached value FALSE.
     fn macro_substream(window_flags: u16, rgce: &[u8]) -> Vec<u8> {

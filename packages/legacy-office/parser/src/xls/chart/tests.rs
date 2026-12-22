@@ -134,6 +134,14 @@ fn palette_color(icv: u16) -> Option<String> {
     (icv == 10).then(|| "#FF0000".into())
 }
 
+fn format_code(id: u16) -> Option<String> {
+    ooxml_common::chart::builtin_number_format(id.into()).map(str::to_owned)
+}
+
+fn no_source(_: &[u8]) -> Option<u16> {
+    None
+}
+
 fn no_font(_: u16) -> Option<super::super::styles::ChartFont> {
     None
 }
@@ -144,6 +152,8 @@ fn no_decode(_: &[u8]) -> Option<super::super::styles::ChartFont> {
 
 fn palette() -> Palette<'static> {
     Palette {
+        number_format: &format_code,
+        source_format: &no_source,
         global_font: &no_font,
         decode_font: &no_decode,
         global_font_count: 0,
@@ -837,14 +847,14 @@ fn chart_sheet_records(objects: usize) -> Vec<(u16, Vec<u8>)> {
         anchor.extend(value.to_le_bytes());
     }
     let mut records = vec![own.remove(0)];
-    records.extend(chart_objects(objects, &anchor));
+    records.extend(chart_objects(objects, &anchor, &bar_chart(true, None)));
     records.extend(own);
     records
 }
 
-/// `objects` chart objects (Obj ot 5 and their chart substreams) of one
-/// sheet, each with the client anchor data `anchor`.
-fn chart_objects(objects: usize, anchor: &[u8]) -> Vec<(u16, Vec<u8>)> {
+/// `objects` chart objects (Obj ot 5 and the substream `chart`) of one sheet,
+/// each with the client anchor data `anchor`.
+fn chart_objects(objects: usize, anchor: &[u8], chart: &[(u16, Vec<u8>)]) -> Vec<(u16, Vec<u8>)> {
     let mut records = Vec::new();
     for object in 0..objects {
         let mut shape = art(
@@ -886,7 +896,7 @@ fn chart_objects(objects: usize, anchor: &[u8]) -> Vec<(u16, Vec<u8>)> {
         let mut object_record = u16s(&[0x15, 0x12, 5, 1 + object as u16, 0x4011]);
         object_record.extend([0u8; 16]);
         records.push(record(0x005d, object_record));
-        records.extend(bar_chart(true, None));
+        records.extend(chart.iter().cloned());
     }
     records
 }
@@ -908,13 +918,63 @@ pub(in crate::xls) fn chart_sheet_stream() -> Vec<u8> {
 
 /// The substream of a worksheet with one chart object over B2:C3.
 pub(in crate::xls) fn worksheet_chart_stream() -> Vec<u8> {
+    worksheet_stream(&[], bar_chart(true, None))
+}
+
+/// The substream of a worksheet whose chart, without a data cache and with
+/// linked axes, reads categories from A2:A3 (XF 1) and values from B2:B3
+/// (XF 2) through XTI 0.
+pub(in crate::xls) fn worksheet_formatted_chart_stream() -> Vec<u8> {
+    let cells: Vec<_> = [(0u16, 1u16, 45000.0f64), (1, 2, 0.5)]
+        .into_iter()
+        .flat_map(|(column, xf, value)| {
+            [1u16, 2].map(|row| {
+                let mut data = u16s(&[row, column, xf]);
+                data.extend((value + f64::from(row - 1)).to_le_bytes());
+                record(0x0203, data)
+            })
+        })
+        .collect();
+    worksheet_stream(&cells, with_axes(bar_chart(false, None), None, None))
+}
+
+/// `chart` with a primary category and value axis, each with the IFmtRecord
+/// of an axis whose format is not linked to its source.
+fn with_axes(
+    mut chart: Vec<(u16, Vec<u8>)>,
+    category: Option<u16>,
+    value: Option<u16>,
+) -> Vec<(u16, Vec<u8>)> {
+    let at = chart.iter().position(|r| r.0 == 0x1014).unwrap();
+    let axes = [(0u16, category), (1, value)]
+        .into_iter()
+        .flat_map(|(kind, format)| {
+            let mut axis = vec![
+                record(0x101d, [u16s(&[kind]), vec![0; 16]].concat()),
+                record(0x1033, vec![]),
+            ];
+            axis.extend(format.map(|id| record(0x104e, u16s(&[id]))));
+            axis.push(record(0x1034, vec![]));
+            axis
+        })
+        .collect::<Vec<_>>();
+    chart.splice(at..at, axes);
+    chart
+}
+
+fn worksheet_stream(cells: &[(u16, Vec<u8>)], chart: Vec<(u16, Vec<u8>)>) -> Vec<u8> {
     let mut records = vec![
         record(0x0809, u16s(&[0x0600, 0x0010, 0, 0])),
         record(0x0225, u16s(&[0, 300])),
         record(0x0055, u16s(&[8])),
     ];
+    records.extend(cells.iter().cloned());
     // MS-XLS 2.5.193 OfficeArtClientAnchorSheet.
-    records.extend(chart_objects(1, &u16s(&[0, 1, 0, 1, 0, 3, 0, 3, 0])));
+    records.extend(chart_objects(
+        1,
+        &u16s(&[0, 1, 0, 1, 0, 3, 0, 3, 0]),
+        &chart,
+    ));
     records.push(record(0x023e, [u16s(&[0x00b6]), vec![0; 16]].concat()));
     records.push(record(0x000a, vec![]));
     stream(&records)
@@ -995,4 +1055,214 @@ fn chart_objects_of_a_chart_sheet_are_drawn_over_its_chart() {
     assert!(projected_chart_sheet(&owned)
         .expect_err("rejected")
         .contains("nested BIFF substream inside a chart"));
+}
+
+#[test]
+fn an_unlinked_axis_format_wins_and_a_linked_one_follows_the_source() {
+    let project_with = |owned: &[(u16, Vec<u8>)], source: Option<u16>| {
+        let source = move |_: &[u8]| source;
+        let palette = Palette {
+            source_format: &source,
+            ..palette()
+        };
+        project(&read(&as_records(owned)).unwrap(), &palette, &|_| None).unwrap()
+    };
+    let codes = |model: &ooxml_common::chart::ChartModel| {
+        (
+            model.cat_axis_format_code.clone(),
+            model.val_axis_format_code.clone(),
+        )
+    };
+    let code = |text: &str| Some(text.to_owned());
+    let bar_chart = |cache, shape| {
+        let mut chart = bar_chart(cache, shape);
+        for (kind, data) in chart.iter_mut().filter(|r| r.0 == 0x0204) {
+            *kind = 0x0203;
+            data.truncate(6);
+            data.extend(45000f64.to_le_bytes());
+        }
+        chart
+    };
+    // The IFmtRecord is the axis's own; the series keep their source format.
+    let own = project_with(
+        &with_axes(bar_chart(true, None), Some(17), Some(9)),
+        Some(4),
+    );
+    assert_eq!(codes(&own), (code("mmm-yy"), code("0%")));
+    assert_eq!(own.series[0].val_format_code, code("#,##0.00"));
+    // An axis set to General is not linked.
+    let general = project_with(&with_axes(bar_chart(true, None), None, Some(0)), Some(4));
+    assert_eq!(codes(&general), (code("#,##0.00"), None));
+    // A trendline and a series on the secondary axes do not set the format.
+    let raw_with = |change: fn(&mut super::reader::RawChart)| {
+        let mut owned = with_axes(bar_chart(true, None), None, None);
+        for (_, data) in owned.iter_mut().filter(|r| r.0 == 0x1051) {
+            data[4] = 10;
+        }
+        let mut raw = read(&as_records(&owned)).unwrap();
+        let mut other = raw.series[0].clone();
+        other.formats = Default::default();
+        raw.series.insert(0, other);
+        change(&mut raw);
+        project(&raw, &palette(), &|_| None).unwrap()
+    };
+    for change in [
+        (|raw| raw.series[0].trend_or_error = true) as fn(&mut super::reader::RawChart),
+        |raw| {
+            let mut group = raw.groups[0].clone();
+            group.axis_group = 1;
+            raw.groups.push(group);
+            raw.series[0].group = 1;
+        },
+    ] {
+        assert_eq!(raw_with(change).val_axis_format_code, code("0.00%"));
+    }
+    // Without a readable source cell, the format BRAI caches.
+    let mut cached = with_axes(bar_chart(true, None), None, None);
+    for (_, data) in cached.iter_mut().filter(|r| r.0 == 0x1051) {
+        data[4] = if data[0] == 1 { 10 } else { 14 };
+    }
+    let stale = project_with(&cached, Some(3));
+    assert_eq!(codes(&stale), (code("#,##0"), code("#,##0")));
+    assert_eq!(
+        codes(&project_with(&cached, None)),
+        (code("m/d/yy"), code("0.00%"))
+    );
+    // A linked 100% stacked value axis shows shares, not the source values.
+    let bar = cached.iter().position(|r| r.0 == 0x1017).unwrap();
+    cached[bar].1[4] |= 6;
+    assert_eq!(codes(&project_with(&cached, None)), (code("m/d/yy"), None));
+}
+
+/// "Text" (ifmt 49) and any other format of a text cell leave its category
+/// as it is: a code would draw "007" as 7.
+#[test]
+fn text_categories_take_no_number_format() {
+    let mut owned = with_axes(bar_chart(true, None), Some(49), None);
+    for (_, data) in owned.iter_mut().filter(|r| r.0 == 0x1051) {
+        data[4] = 49;
+    }
+    let model = project(&read(&as_records(&owned)).unwrap(), &palette(), &|_| None).unwrap();
+    assert_eq!(model.cat_axis_format_code, None);
+    assert_eq!(model.series[0].cat_format_code, None);
+    assert_eq!(model.series[0].cat_format_builtin_id, None);
+    // The axis of a scatter chart draws numbers whatever its X source holds.
+    let group = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+    owned[group] = record(0x101b, u16s(&[100, 1, 0]));
+    let model = project(&read(&as_records(&owned)).unwrap(), &palette(), &|_| None).unwrap();
+    assert_eq!(model.cat_axis_format_code.as_deref(), Some("@"));
+}
+
+#[test]
+fn a_reference_takes_the_format_of_its_first_cell() {
+    let xfs = [0u16, 14, 10].map(|format| {
+        let mut xf = [0u8; 20];
+        xf[2..4].copy_from_slice(&format.to_le_bytes());
+        xf
+    });
+    let records = xfs.each_ref().map(|data| Record {
+        kind: 0x00e0,
+        offset: 0,
+        data,
+    });
+    let styles = super::super::styles::Styles::parse(&records).unwrap();
+    let mut sheet = super::SheetData::default();
+    sheet.cell_styles.extend([((1, 2), 1), ((2, 2), 2)]);
+    let sheets = [("S".to_owned(), sheet)];
+    let budget = std::cell::Cell::new(0);
+    let cells = super::Cells {
+        sheets_by_xti: vec![Some(0), None],
+        sheets: &sheets,
+        shared: &[],
+        budget: &budget,
+        budget_exceeded: std::cell::Cell::new(false),
+    };
+    let cell = |xti: u16, row: u16| [vec![0x3a], u16s(&[xti, row, 0xc002])].concat();
+    assert_eq!(
+        cells.number_format(&area3d(0, (1, 2), 2), &styles),
+        Some(14)
+    );
+    assert_eq!(cells.number_format(&cell(0, 2), &styles), Some(10));
+    // No such cell, and a reference to another workbook.
+    assert_eq!(cells.number_format(&cell(0, 3), &styles), None);
+    assert_eq!(cells.number_format(&cell(1, 1), &styles), None);
+}
+
+#[test]
+fn data_labels_take_their_own_format_only_when_it_is_not_linked() {
+    let label = |series: u16, point: u16, unlinked: u16, format: u16| {
+        let brai = u16s(&[0x0100, unlinked, format, 0]);
+        vec![
+            record(0x1025, vec![0; 32]),
+            record(0x1033, vec![]),
+            record(0x1051, brai),
+            record(0x1027, u16s(&[4, series, point])),
+            record(0x1034, vec![]),
+        ]
+    };
+    let labels = |flags: u16, source: u16, attached: Vec<(u16, Vec<u8>)>| {
+        let mut owned = bar_chart(true, None);
+        for (_, data) in owned.iter_mut().filter(|r| r.0 == 0x1051) {
+            data[4] = source as u8;
+        }
+        // The bubble size source has a format of its own.
+        let at = owned.iter().position(|r| r.0 == 0x1051).unwrap();
+        let mut sizes = brai(3, Some(area3d(0, (1, 2), 2)));
+        sizes[4] = 2;
+        owned.insert(at, record(0x1051, sizes));
+        // AttachedLabel: 1 shows values, 2 percentages, 0x20 bubble sizes.
+        let at = owned.iter().position(|r| r.0 == 0x1007).unwrap();
+        owned.insert(at, record(0x100c, u16s(&[flags])));
+        // The default label text of the group names series 0, point 0.
+        let at = owned.iter().position(|r| r.0 == 0x1017).unwrap() + 1;
+        owned.splice(at..at, label(0, 0, 1, 11));
+        let at = owned.iter().position(|r| r.0 == 0x1041).unwrap();
+        owned.splice(at..at, attached);
+        let raw = read(&as_records(&owned)).unwrap();
+        let model = project(&raw, &palette(), &|_| None).unwrap();
+        let series = &model.series[0];
+        let label = series.series_data_labels.clone().unwrap();
+        (
+            label.format_code,
+            label.percent_format_code,
+            series
+                .data_label_overrides
+                .iter()
+                .flatten()
+                .map(|point| (point.idx, point.format_code.clone()))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let code = |text: &str| Some(text.to_owned());
+    let linked = || label(0, 0xffff, 0, 0);
+    assert_eq!(labels(1, 0, linked()), (None, None, vec![]));
+    assert_eq!(labels(1, 10, linked()), (code("0.00%"), None, vec![]));
+    assert_eq!(labels(3, 3, linked()), (code("#,##0"), code("0%"), vec![]));
+    assert_eq!(labels(0x20, 3, linked()), (code("0.00"), None, vec![]));
+    let own = || {
+        [
+            label(0, 0xffff, 1, 10),
+            label(0, 0, 1, 10),
+            label(0, 1, 1, 0),
+            label(0, 2, 0, 0),
+            label(1, 0, 1, 9),
+        ]
+        .concat()
+    };
+    // Point 2 is linked: it draws in the source format, not the series label's.
+    for (flags, source, point) in [
+        (1, 0, "General"),
+        (1, 3, "#,##0"),
+        (2, 3, "0%"),
+        (0x20, 3, "0.00"),
+    ] {
+        assert_eq!(
+            labels(flags, source, own()),
+            (
+                code("0.00%"),
+                None,
+                vec![(1, code("General")), (2, code(point))]
+            )
+        );
+    }
 }
