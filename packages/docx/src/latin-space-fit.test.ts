@@ -101,9 +101,11 @@ describe('selected-face Latin inter-word space fit', () => {
       .map((line) => line.segments.map((segment) => segment.measuredWidth));
     // Natural: A 2 + 4, V -1.5 + 2 - 1 + 4, B 2.
     expect(widths(11.5)).toEqual([[6, 3.5, 2]]);
-    // Full room 2.5, shared in its proportion.
+    // Full room 2.5. The space before the B gives way alone until both have
+    // the same room left, then both give the same amount.
     expect(widths(9)).toEqual([[5.5, 1.5, 2]]);
-    expect(widths(10.25)).toEqual([[5.75, 2.5, 2]]);
+    expect(widths(10.25)).toEqual([[6, 2.25, 2]]);
+    expect(widths(9.25)).toEqual([[5.625, 1.625, 2]]);
     expect(widths(8.9)).toHaveLength(2);
   });
 

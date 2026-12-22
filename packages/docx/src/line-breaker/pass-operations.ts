@@ -247,11 +247,22 @@ export function performMaterializeLatinSpaceCompression(operationState: PassOper
   const { breakerState } = operationState;
   const { latinAppliedPx: appliedPx, latinAppliedGapCount: count, latinLineGaps: gaps } = breakerState;
   if (appliedPx > 0) {
-    let roomPx = 0;
-    for (let index = 0; index < count; index += 1) roomPx += gaps[index]!.roomPx;
+    // The room every gap keeps. Leaving out the gaps that hold less only
+    // raises it, so the first value that raises it no further is final.
+    let keptPx = -Infinity;
+    for (;;) {
+      let sumPx = -appliedPx;
+      let giving = 0;
+      for (let index = 0; index < count; index += 1) {
+        const { roomPx } = gaps[index]!;
+        if (roomPx > keptPx) { sumPx += roomPx; giving += 1; }
+      }
+      if (!(sumPx / giving > keptPx)) break;
+      keptPx = sumPx / giving;
+    }
     for (let index = 0; index < count; index += 1) {
-      const { piece, roomPx: ownRoomPx } = gaps[index]!;
-      const compressionPx = appliedPx * (ownRoomPx / roomPx);
+      const { piece, roomPx } = gaps[index]!;
+      const compressionPx = Math.max(0, roomPx - keptPx);
       piece.measuredWidth -= compressionPx;
       piece.latinSpaceCompressionPx = compressionPx;
     }
