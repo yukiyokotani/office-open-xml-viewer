@@ -2701,11 +2701,7 @@ fn canonical_long_hex_number(value: &str) -> Option<String> {
 }
 
 fn parse_w12_on_off(value: &str) -> Option<bool> {
-    match collapse_xml_schema_whitespace(value).as_str() {
-        "1" | "true" | "on" => Some(true),
-        "0" | "false" | "off" => Some(false),
-        _ => None,
-    }
+    parse_on_off(&collapse_xml_schema_whitespace(value))
 }
 
 /// Parse word/commentsExtended.xml into a `paraId → info` map. Attribute
@@ -16752,13 +16748,7 @@ fn vml_shape_type_preset(spt: u16) -> Option<&'static str> {
     }
 }
 
-fn vml_direct_child<'a, 'input>(
-    node: roxmltree::Node<'a, 'input>,
-    local_name: &str,
-) -> Option<roxmltree::Node<'a, 'input>> {
-    node.children()
-        .find(|child| child.is_element() && child.tag_name().name() == local_name)
-}
+use ooxml_common::xml_node::child as vml_direct_child;
 
 fn vml_decoration_attr<'a>(
     shape: roxmltree::Node<'a, '_>,
