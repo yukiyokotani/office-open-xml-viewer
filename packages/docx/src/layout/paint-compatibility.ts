@@ -72,7 +72,19 @@ export const WORD_STRIKE_GEOMETRY = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.3.2.37 strike and §17.3.2.9 dstrike put one or two horizontal lines through the centre of the text and give no geometry. In the PDF exports of Windows Word 16.0.20625 both lines of a double strike have the thickness of the single one and lie one thickness above and one below its centre. Calibri 14pt: 0.96pt thick, centre 3.00pt above the baseline, double 2.04 and 3.96pt. Its superscript, painted at 9pt: 0.60pt thick, centre 1.98pt above the raised baseline, double 1.38 and 2.58pt, so the lines take the size of the raised text. Public specimen docx-037 section E (9pt text of another face): 0.48pt thick, centre 2.64pt, double 2.16 and 3.12pt. Library reading: thickness and centre are those of the hyphen of the selected face at the size a superscript or subscript is painted at (subscript has no control); small capitals keep the size of the run, so that one word is struck at one height.',
+  description: 'ECMA-376 §17.3.2.37 strike and §17.3.2.9 dstrike put one or two horizontal lines through the centre of the text and give no geometry. In the PDF exports of Windows Word 16.0.20625 both lines of a double strike have the thickness of the single one and lie one thickness above and one below its centre. Calibri 14pt: 0.96pt thick, centre 3.00pt above the baseline, double 2.04 and 3.96pt. Its superscript, painted at 9pt: 0.60pt thick, centre 1.98pt above the raised baseline, double 1.38 and 2.58pt, so the lines take the size of the raised text. Public specimen docx-037 section E (9pt text of another face): 0.48pt thick, centre 2.64pt, double 2.16 and 3.12pt. Calibri 12 and 24pt and Times New Roman 12 and 24pt, alone and inside a struck sequence of any colour: superscript and subscript have the same lines, those of their painted size (Calibri 12pt, painted at 8.04pt: 0.48pt thick, centre 1.80pt), and each part of the sequence keeps its own. Library reading: thickness and centre are those of the hyphen of the selected face at the size a superscript or subscript is painted at (Word follows the strikeout metrics of the font, which Canvas does not give: Times New Roman 24pt is 1.20pt thick with its centre at 5.64pt, its hyphen 1.77 and 5.39pt); small capitals keep the size of the run, so that one word is struck at one height.',
+});
+
+export const WORD_SHIFTED_UNDERLINE_GEOMETRY = defineCompatibilityRule({
+  id: 'word-shifted-underline-geometry',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'shifted-text-rule-controls',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.2.40 u and §17.3.2.42 vertAlign do not say where the underline of raised or lowered text lies. In the PDF exports of Windows Word 16.0.20625 (single, double and thick, Calibri 14pt and Times New Roman 24pt) the underline of superscript or subscript text alone has the thickness and the distance from its own baseline of the painted size: Calibri 14pt 0.96pt thick, centre 2.04pt below the baseline; painted at 9pt 0.60 and 1.26pt. In an underlined sequence a superscript takes the line of the text on the baseline beside it, at that height and thickness, in its own underline colour; a subscript keeps the line of its painted size below its own baseline, and the line breaks there. Text raised by w:position shares the line in the same way. The library does the same with the low line of the selected face. Library policy where nothing is measured: the text on the baseline must touch the superscript, directly or through other superscripts, and have the same underline style; the one before it wins over the one after it.',
 });
 
 export const WORD_LINE_BACKGROUND_ORDER = defineCompatibilityRule({

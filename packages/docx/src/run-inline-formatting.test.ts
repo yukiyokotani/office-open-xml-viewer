@@ -89,6 +89,8 @@ function makeRecordingCanvas(): {
       // The hyphen that places a strike is a thin bar, 0.1 em thick with its
       // centre 0.25 em above the baseline; the equals sign spans 0.5 em.
       const ink = s === '-' ? { actualBoundingBoxAscent: p * 0.3, actualBoundingBoxDescent: p * -0.2 }
+        // The low line that places an underline: 0.1 em thick, 0.3 em below.
+        : s === '_' ? { actualBoundingBoxAscent: p * -0.25, actualBoundingBoxDescent: p * 0.35 }
         : s === '=' ? { actualBoundingBoxAscent: p * 0.5, actualBoundingBoxDescent: 0 }
           : { actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.2 };
       return {
@@ -403,6 +405,77 @@ describe('strike geometry (word-strike-geometry)', () => {
   it('strikes the small capitals of a word at one height', async () => {
     const strikes = await strikesOf({ smallCaps: true, text: 'Ab', strikethrough: true });
     expect(new Set(strikes.map(({ height }) => height.toFixed(6))).size).toBe(1);
+  });
+});
+
+describe('underline of raised and lowered text (word-shifted-underline-geometry)', () => {
+  /** Colour, extent, thickness and depth below the line's baseline of each
+   * underline, in order along the line. */
+  const underlinesOf = async (runs: readonly Partial<DocxTextRun>[]) => {
+    const events = await render(runs.map((extra) => textRun('AB', { fontSize: 20, underline: true, ...extra })), {}, 400, {}, 16);
+    const baseline = events.flatMap((event) => event.kind === 'fillText' ? [event.y] : [])[runs.findIndex(({ vertAlign }) => !vertAlign)]!;
+    return events.flatMap((event) => event.kind === 'strokeLine'
+      ? [{ from: event.x1, to: event.x2, thickness: event.lineWidth, depth: event.y1 - baseline, style: event.style }] : [])
+      .sort((left, right) => left.from - right.from || left.depth - right.depth);
+  };
+  const superscript = { vertAlign: 'super' as const };
+  const subscript = { vertAlign: 'sub' as const };
+
+  it.each([
+    ['superscript', superscript],
+    ['subscript', subscript],
+  ])('takes thickness and depth of %s alone from the size painted', async (_name, extra) => {
+    const events = await render([textRun('AB', { fontSize: 20, underline: true, ...extra })], {}, 400, {}, 16);
+    const text = events.find((event) => event.kind === 'fillText');
+    const [line, ...none] = events.filter((event) => event.kind === 'strokeLine');
+    if (text?.kind !== 'fillText' || line?.kind !== 'strokeLine') throw new Error('unreachable');
+    expect(none).toEqual([]);
+    expect(line.lineWidth).toBeCloseTo(1.3, 1);
+    expect(line.y1 - text.y).toBeCloseTo(3.9, 1);
+  });
+
+  it.each([
+    ['after', [{}, superscript]],
+    ['before', [superscript, {}]],
+    ['between', [{}, superscript, {}]],
+    ['twice after', [{}, superscript, { ...superscript, bold: true }]],
+  ])('draws one line under a superscript %s text on the baseline', async (_name, runs) => {
+    const [line, ...none] = await underlinesOf(runs);
+    expect(none).toEqual([]);
+    expect(line!.thickness).toBeCloseTo(2, 1);
+    expect(line!.depth).toBeCloseTo(6, 1);
+  });
+
+  it('keeps the colour of a superscript in the line it shares', async () => {
+    const lines = await underlinesOf([{}, { ...superscript, underlineColor: 'ff0000' }, {}]);
+    expect(lines.map(({ style }) => style)).toEqual(['#000000', '#ff0000', '#000000']);
+    for (const { thickness, depth } of lines) {
+      expect(thickness).toBeCloseTo(2, 1);
+      expect(depth).toBeCloseTo(6, 1);
+    }
+  });
+
+  it('shares both strokes of a double underline', async () => {
+    const own = await underlinesOf([{ underlineStyle: 'double' }]);
+    const shared = await underlinesOf([{ underlineStyle: 'double' }, { ...superscript, underlineStyle: 'double' }]);
+    const place = (lines: typeof own) => lines.map(({ thickness, depth }) => ({ thickness, depth }));
+    expect(own).toHaveLength(2);
+    expect(place(shared)).toEqual(place(own));
+  });
+
+  it('does not share the line of another style', async () => {
+    const lines = await underlinesOf([{ underlineStyle: 'double' }, superscript]);
+    expect(lines).toHaveLength(3);
+    expect(lines[2]!.thickness).toBeCloseTo(1.3, 1);
+  });
+
+  it('breaks the line at a subscript', async () => {
+    const lines = await underlinesOf([{}, subscript, {}]);
+    expect(lines).toHaveLength(3);
+    expect(lines.map(({ thickness }) => Math.round(thickness * 10))).toEqual([20, 13, 20]);
+    expect(lines[0]!.depth).toBeCloseTo(6, 1);
+    expect(lines[1]!.depth).toBeGreaterThan(4.5);
+    expect(lines[2]!.depth).toBeCloseTo(6, 1);
   });
 });
 
