@@ -27,7 +27,9 @@ This file records only XLSX-specific facts.
   arrays, work budget), and `src/formula-lookup.ts`, `formula-statistics.ts`
   and `formula-dates.ts` (function families). `TODAY()` / `NOW()` inside this
   evaluator refer to the current time. A formula it cannot evaluate completely
-  is unsupported and its rule does nothing. Another sheet's cells are
+  is unsupported and its rule does nothing. A rule is drawn for all its
+  matching cells or for none: `admitRules` in `src/conditional-format.ts`
+  decides once from the most work it can need. Another sheet's cells are
   unsupported, because each sheet is parsed on its own. Full evaluation is
   tracked in #1547.
 
