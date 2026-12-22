@@ -311,6 +311,22 @@ describe('first-owner closing-pair allocation', () => {
     expect(width({}, [run('。」', { charSpacing: 1 })])).toBe(19.5);
   });
 
+  it('divides a segment where the platform closes a pair that Word keeps apart', () => {
+    // Canvas closes 。」 of a face with the halt or chws features by itself.
+    const text = service('native-pair');
+    const build = (runs: DocParagraph['runs'], extra: Record<string, unknown> = {}) => buildSegments(runs, { pageIndex: 0, totalPages: 1,
+      compat: compatProfile({ compatibilityMode: 15 }), closingPairAdvanceAdmitted: true, layoutServices: { text } as never, ...extra })
+      .map((seg) => 'text' in seg ? { text: seg.text, width: segAdvanceWidth(seg,
+        text.shape({ ...seg.textShapeRequest!, measure: true, clusterGeometry: false }).advancePt, undefined, 1) } : seg);
+    expect(build([run('甲。」乙。」', { kerning: undefined })])).toEqual([
+      { text: '甲。', width: 24 }, { text: '」乙。', width: 36 }, { text: '」', width: 12 }]);
+    expect(build([run('甲。」乙', { langEastAsia: 'zh-TW' })])).toEqual([{ text: '甲。', width: 24 }, { text: '」乙', width: 24 }]);
+    // Kerned, the platform's own closing stands and is not repeated.
+    expect(build([run('甲。」乙')])).toEqual([{ text: '甲。」乙', width: 42 }]);
+    // Half of a 13 pt cell: the platform gave 6 pt of it.
+    expect(build([run('甲。」乙', { charSpacing: 1 })])).toEqual([{ text: '甲。」乙', width: 45.5 }]);
+  });
+
   it('closes the measured pairs of each language only', () => {
     const text = service('admitting');
     const closes = (pair: string, first: string, second = first) => buildSegments(

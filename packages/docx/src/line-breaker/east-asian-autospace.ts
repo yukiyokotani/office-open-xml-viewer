@@ -73,7 +73,7 @@ function lastClusterBase(text: string): string | undefined {
 /** The [start, end) piece of an ordinary text segment, with every
  * offset-bearing fact projected through the shared slicing authority. A piece
  * after the first starts at a grapheme boundary that is not a source seam. */
-function segmentPiece(segment: LayoutTextSeg, start: number, end: number): LayoutTextSeg {
+export function segmentPiece(segment: LayoutTextSeg, start: number, end: number): LayoutTextSeg {
   return {
     ...segment,
     ...RESET_SLICED_TEXT_MEASUREMENT,
