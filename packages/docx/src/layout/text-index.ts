@@ -59,6 +59,16 @@ export interface TextRunGeometry {
   readonly paragraphId?: string;
 }
 
+/** A painted line of any story, in physical page points. */
+export interface LineGeometry {
+  readonly line: ParagraphLayout['lines'][number];
+  readonly pointToPage: Matrix2DData;
+  readonly clips: readonly ElementClipGeometry[];
+  /** The page root that holds the line, and its own transform to the page. */
+  readonly rootNodeId: string;
+  readonly rootPointToPage: Matrix2DData;
+}
+
 /** Retained rectangular Canvas clip in the coordinate space where it is applied. */
 export interface ElementClipGeometry {
   readonly bounds: LayoutRect;
@@ -101,6 +111,7 @@ interface ProjectionContext {
   readonly collectTextRunSources: boolean;
   readonly collectCompletedParagraphSources: boolean;
   readonly collectDrawings: boolean;
+  readonly collectLines?: boolean;
   readonly collectRasterPaintOccurrences: boolean;
   readonly drawingEntries: ReadonlyMap<string, PagePaintDrawingEntry>;
   readonly rootPointToPage: ReadonlyMap<string, Matrix2DData>;
@@ -116,6 +127,7 @@ interface ProjectionContext {
   readonly sourceTextRuns: Map<string, Set<number>>;
   readonly completedParagraphSources: Set<string>;
   readonly drawings: DrawingGeometry[];
+  readonly lines: LineGeometry[];
   readonly inlineResources: InlineResourceGeometry[];
   readonly rasterPaintOccurrences: RasterPaintOccurrence[];
   readonly emittedRasterDrawings: Set<string>;
@@ -627,6 +639,17 @@ function visitParagraph(
   ) {
     context.completedParagraphSources.add(sourceKey(paragraph.source));
   }
+  if (context.collectLines) {
+    for (const line of paragraph.lines) {
+      context.lines.push({
+        line,
+        pointToPage: lineProjectionPointToPage(paragraph, line, projection),
+        clips: clippedProjection.clips,
+        rootNodeId: projection.rootNodeId,
+        rootPointToPage: context.rootPointToPage.get(projection.rootNodeId) ?? IDENTITY_AFFINE,
+      });
+    }
+  }
   if (context.collectTextRuns || context.collectTextRunSources) {
     const inlineTextDrawings = new Map(paragraph.drawings
       .filter((drawing) => !drawing.anchorLayer && (drawing.textBoxIds?.length ?? 0) > 0)
@@ -908,6 +931,7 @@ function pageGeometryIndex(
     collectTextRunSources: boolean;
     collectCompletedParagraphSources?: boolean;
     collectDrawings: boolean;
+    collectLines?: boolean;
     collectRasterPaintOccurrences?: boolean;
   }>,
 ): ProjectionContext {
@@ -943,6 +967,7 @@ function pageGeometryIndex(
     sourceTextRuns: new Map(),
     completedParagraphSources: new Set(),
     drawings: [],
+    lines: [],
     inlineResources: [],
     rasterPaintOccurrences: [],
     emittedRasterDrawings: new Set(),
@@ -1001,6 +1026,17 @@ export function textRunGeometryForPage(
     collectDrawings: false,
   }).runs;
   return Object.freeze(content === 'line-content' ? runs : runs.filter((geometry) => 'placement' in geometry));
+}
+
+/** The lines of a page as they are painted, those of tables, notes and text
+ * boxes included. */
+export function lineGeometryForPage(layout: DocumentLayout, pageIndex: number): readonly LineGeometry[] {
+  return pageGeometryIndex(layout, pageIndex, {
+    collectTextRuns: false,
+    collectTextRunSources: false,
+    collectDrawings: false,
+    collectLines: true,
+  }).lines;
 }
 
 /** Lightweight index of text placements that actually survived final-state

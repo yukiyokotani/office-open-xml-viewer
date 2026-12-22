@@ -79,6 +79,30 @@ describe('retained typography geometry', () => {
     });
   });
 
+  it.each([
+    // [low line centre, thickness, ink bottom] -> [top edge, thickness]
+    ['a small size', [1.4, 0.8, 0], [0.5, 1.4]],
+    ['a large size', [4.5, 1, 0], [2, 2.5]],
+    ['a descending glyph', [1.4, 0.8, 3], [3, 1.4]],
+  ] as const)('draws a thick underline as one rule for %s (word-thick-underline-geometry)', (_name, face, rule) => {
+    const [centerPt, thicknessPt, inkBottomPt] = face;
+    const underlines = retainedTextDecorations({
+      origin: { xPt: 5, yPt: 10 }, advancePt: 20,
+      base: { ascentPt: 9, descentPt: 4, inkBounds: { xMinPt: 0, xMaxPt: 20, ascentPt: 8, descentPt: inkBottomPt } },
+      color: '#000000',
+      underline: {
+        authoredStyle: 'thick', color: '#112233',
+        probe: { ascentPt: 2, descentPt: 2, inkBounds: {
+          xMinPt: 0, xMaxPt: 5, ascentPt: thicknessPt / 2 - centerPt, descentPt: centerPt + thicknessPt / 2,
+        } },
+      },
+    });
+    expect(underlines).toHaveLength(1);
+    expect(underlines[0]).toMatchObject({ kind: 'underline', style: 'solid', authoredStyle: 'thick' });
+    expect(underlines[0]!.widthPt).toBeCloseTo(rule[1], 9);
+    expect(underlines[0]!.from.yPt - underlines[0]!.widthPt / 2).toBeCloseTo(10 + rule[0], 9);
+  });
+
   it('omits absent optional authored underline style from the canonical retained node', () => {
     const [underline] = retainedTextDecorations({
       origin: { xPt: 5, yPt: 10 }, advancePt: 20,

@@ -3,6 +3,7 @@ use crate::read_zip_string;
 use crate::types::*;
 use ooxml_common::depth::parse_guarded;
 use ooxml_common::ns::is_x_ns;
+use ooxml_common::retained_package::FormatPackage;
 
 /// Resolve the workbook's default font (family, point size, and style): the
 /// first `<fonts>` entry. Returns `(None, None)` if `xl/styles.xml` is missing

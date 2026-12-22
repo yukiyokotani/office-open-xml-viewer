@@ -491,6 +491,16 @@ export function generalHorizontalAlignment(type: CellValue['type']): 'left' | 'r
   return 'left';
 }
 
+/** The horizontal alignment a cell paints with. A number whose format has a
+ *  text section alone is displayed as text (ECMA-376 §18.8.30 `@`), so under
+ *  `general` it is left-aligned: Windows Excel paints the number 12345.678
+ *  under `@`, built-in 49 and `"ID "@` at the left padding, where the string
+ *  "12345.678" starts, and under General at the right (control workbook of
+ *  issue #2592; public specimen xlsx-024). */
+export function cellHorizontalAlignment(cell: Cell, xf: CellXf, formatted: FormattedCell): string {
+  return xf.alignH ?? (formatted.textFormat ? 'left' : generalHorizontalAlignment(cell.value.type));
+}
+
 /** Cell geometry + alignment shared by the rich-text draw helpers (wrap and
  *  non-wrap). `alignH`/`alignV` accept the raw `xf` strings; any value other
  *  than `right`/`center` anchors left, and other than `top`/`center` anchors
@@ -753,8 +763,8 @@ function numberCellFontMetric(
  * Tests a number against its cell (`internal/number-cell-width.ts`; issues
  * #2179 and #2592): a General number takes the first of its forms that fits
  * ({@link fitGeneralNumber}), and a number whose text does not fit is marked
- * for the `#` fill. The cell is `cellW` wide less `reservedW` for indent or
- * an icon-set icon, and the text is measured as one line in `font`, the
+ * for the `#` fill. The cell is `cellW` wide less `iconW` for an icon-set icon
+ * and `indentW` for its indent, and the text is measured as one line in `font`, the
  * cell's font at the size it paints (a super- or subscript cell at its
  * reduced size, as Excel measures it).
  *
@@ -771,13 +781,14 @@ export function fitNumberToCell(
   font: CellFont,
   alignH: string,
   cellW: number,
-  reservedW: number,
+  iconW: number,
+  indentW: number,
   cjkFallback?: CjkLang,
 ): NumberCellFit {
   if (cell.value.type !== 'number' || xf.shrinkToFit || xf.textRotation) return { formatted };
   if (!HASH_FILL_ALIGNMENTS.has(alignH)) {
     const measure = cellTextMeasure(ctx, font, rc.cs, cjkFallback) ?? ((text: string) => ctx.measureText(text).width);
-    const availableW = cellW - reservedW - COLUMN_PADDING_PX;
+    const availableW = cellW - iconW - indentW - COLUMN_PADDING_PX;
     return { formatted: fitGeneralNumber(cell, formatted, (text) => measure(unwrappedLineText(text)) <= availableW, rc.regionalFormat) };
   }
   const fitFont = vertAlignDrawFont(font);
@@ -786,8 +797,10 @@ export function fitNumberToCell(
   const symbolMeasure = cellTextMeasure(ctx, fitFont, rc.cs, cjkFallback);
   const measure = symbolMeasure ?? ((text: string) => ctx.measureText(text).width);
   const metric = numberCellFontMetric(ctx, rc.numberMetrics, fitFont, rc.cs, cjkFallback, rc.mdw, symbolMeasure);
-  const availableW = cellW - reservedW - metric.padding;
-  const hashCount = () => hashFillCount(measure('#'), metric, availableW);
+  const availableW = cellW - iconW - indentW - metric.padding;
+  // The fill does not keep the indent: Excel paints the same marks at the
+  // same place under every indent (control workbook of issue #2592).
+  const hashCount = () => hashFillCount(measure('#'), metric, availableW + indentW);
   let fit: NumberCellFit;
   if (formatted.fill) {
     fit = { formatted, hashCount: hashCount() };
@@ -859,6 +872,39 @@ export function condenseToCell(ctx: CanvasRenderingContext2D, advance: number | 
   ctx.transform(scale, 0, 0, 1, pivotX * (1 - scale), 0);
 }
 
+/**
+ * Shrink to fit (ECMA-376 §18.8.1 `shrinkToFit`: the text is "shrunk to fit
+ * the cell width"): scales the context so that a text of the measured
+ * `advance` takes `room` px. Returns whether it did.
+ *
+ * Windows Excel lowers the font size: `12345` in a column of 1 to 9 characters
+ * prints at 0.6 to 10.4 pt with its proportions kept, and at one baseline
+ * whatever the size under the default bottom alignment (control workbook of
+ * issue #2592, public specimen xlsx-026). So both axes scale, about the
+ * baseline of a bottom-aligned line and the anchor of any other. The context
+ * must hold the font the text paints in.
+ */
+export function shrinkToCell(
+  ctx: CanvasRenderingContext2D, advance: number, room: number, pivotX: number, geom: RichCellGeom,
+): boolean {
+  if (!(advance > room) || !(room > 0)) return false;
+  const scale = room / advance;
+  const { baseline, textY } = singleLineVerticalAnchor(geom);
+  let pivotY = textY;
+  if (baseline === 'bottom') {
+    ctx.textBaseline = 'alphabetic';
+    pivotY -= ctx.measureText('0').fontBoundingBoxDescent || 0;
+  }
+  ctx.transform(scale, 0, 0, scale, pivotX * (1 - scale), pivotY * (1 - scale));
+  return true;
+}
+
+/** Whether Shrink to fit applies: §18.8.1 "Not applicable when a cell contains
+ *  multiple lines of text". A number is one line under Wrap Text too. */
+export function shrinksToFit(cell: Cell, xf: CellXf): boolean {
+  return !!xf.shrinkToFit && (!xf.wrapText || cell.value.type === 'number');
+}
+
 /** The width a one-line number may paint in a cell `cellW` wide: to one
  *  pixel from the edge it runs toward (both edges when centred). */
 export function numberPaintRoom(alignH: string, cellW: number, reservedW: number, paddingX: number): number {
@@ -870,9 +916,12 @@ export function numberPaintRoom(alignH: string, cellW: number, reservedW: number
  * Formatting APIs expose only '#'; painting repeats it in the cell and keeps
  * the marker horizontal even for wrapped or rotated cells.
  *
- * With `counted`, the marks the width test counted are laid out in its
- * span after `reservedW` (indent, icon) and narrowed into it where Canvas
- * paints them wider; a count of none leaves the cell empty.
+ * With `counted`, the marks the width test counted are centred in its span,
+ * whatever the alignment, indent or icon of the cell: Windows Excel centres
+ * them under left, right, center and General alignment, under indents of 1 to
+ * 3 and beside an icon (control workbooks of issue #2592; public specimens
+ * xlsx-024 and xlsx-026). They are narrowed into the span less `iconW` where
+ * Canvas paints them wider; a count of none leaves the cell empty.
  *
  * Without it (a cell the width test does not cover: shrink-to-fit, rotated,
  * fill, justify or distributed), as many marks as the cell's own `cellW`
@@ -889,7 +938,7 @@ export function drawHashFill(
   ctx: CanvasRenderingContext2D,
   cx: number, cy: number, cellW: number, cellH: number,
   alignV: string, font: CellFont, cs: number, canvasW: number, cjkFallback?: CjkLang,
-  counted?: { count: number; x: number; width: number; reservedW: number },
+  counted?: { count: number; x: number; width: number; iconW: number },
 ): void {
   if (counted?.count === 0) return;
   const padding = 3;
@@ -903,14 +952,14 @@ export function drawHashFill(
   let origin: number;
   let step = hashWidth;
   if (counted) {
-    const { reservedW } = counted;
     count = counted.count;
-    if (!(counted.width > reservedW)) return;
-    // From the inset the span has room for to one pixel from its right edge.
-    const inset = Math.min(padding, (counted.width - reservedW) / 4);
-    origin = counted.x + reservedW + inset;
-    const room = counted.width - reservedW - inset - Math.min(1, inset);
+    const span = counted.width - counted.iconW;
+    if (!(span > 0)) return;
+    // The inset the span has room for, and one pixel from its right edge.
+    const inset = Math.min(padding, span / 4);
+    const room = span - inset - Math.min(1, inset);
     step = Math.min(hashWidth, room / count);
+    origin = counted.x + (counted.width - count * step) / 2;
     condenseToCell(ctx, count * hashWidth, room, origin);
   } else {
     count = Math.max(1, Math.floor((cellW - 2 * padding) / hashWidth));
