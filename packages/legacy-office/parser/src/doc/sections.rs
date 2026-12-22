@@ -48,6 +48,11 @@ impl Section {
     }
 
     #[cfg(test)]
+    pub(super) fn show_first_page_stories(&mut self) {
+        self.properties.title = true;
+    }
+
+    #[cfg(test)]
     pub(super) fn header_footer_references(&self) -> &[Option<HeaderFooterReference>; 6] {
         &self.header_footer_references
     }
