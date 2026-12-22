@@ -448,7 +448,7 @@ fn condition(
         }
         // Unique (7) and duplicate (0x1B) values and the date periods
         // (0x0F..=0x18): SpreadsheetML has uniqueValues, duplicateValues and
-        // timePeriod rules, which the model keeps without evaluating them.
+        // timePeriod rules, but the model does not evaluate the first two.
         // The CF formula is the Boolean formula Excel stores for versions
         // without the template (COUNTIF over the range, comparisons with
         // TODAY()), so the rule is projected as that expression.
