@@ -2336,6 +2336,7 @@ function emitResolvedTextSegment(
     (effectiveCharacterSpacing == null || effectiveCharacterSpacing === 0) &&
     (effectiveCharacterScale == null || effectiveCharacterScale === 1);
   const latinSpaceAverageWidthRatio = latinSpaceCompressionEligible
+    || (environment.justifiedSpaceMaximumNeedsFace === true && text.includes(' '))
     ? selectedAverageWidth(resolvedSpan?.font, text)
     : undefined;
   // WORD_COMPRESSED_SPACE_LINE_FIT: U+0020 on mixed East Asian / Latin lines.
@@ -2417,7 +2418,7 @@ function emitResolvedTextSegment(
           latinSpaceFloorRatio: wordLatinSpaceFloorRatio(
             latinSpaceAverageWidthRatio, compatOf(environment).balanceSingleByteDoubleByteWidth,
           ),
-          latinSpaceCompressionEligible: true as const,
+          ...(latinSpaceCompressionEligible ? { latinSpaceCompressionEligible: true as const } : {}),
         }
       : {}),
     ...(mixedSpaceAverageWidthRatio != null && mixedSpaceAverageWidthRatio > 0

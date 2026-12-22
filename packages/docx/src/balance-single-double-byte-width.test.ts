@@ -404,13 +404,15 @@ describe('WORD_BALANCED_SPACE_CELL in justified lines', () => {
     expect(visible.at(-1)!.xPt).toBeCloseTo(20 + 90 - 5, 6);
   });
 
-  it('widens a half cell in a stretched mode 15 line by as much as a natural space', () => {
-    // 60pt of letters, one natural space and two half cells leave 6pt.
+  it('widens the natural spaces of a mode 15 line first, and then the half cells as much as them', () => {
+    // 60pt of letters, one natural space and two half cells leave 6pt: 1.25pt
+    // for the natural space (WORD_JUSTIFIED_STRETCH_ORDER) and three equal parts.
+    const part = (6 - 1.25) / 3;
     const { text, all } = firstLine('aaaa bbbb  cccc dddddddd', 78.5, 15);
     expect(text).toBe('aaaa bbbb  cccc');
     const visible = all.filter(({ character }) => character !== ' ');
-    expect(visible[4]!.xPt - visible[3]!.xPt).toBeCloseTo(5 + 2.5 + 2, 6);
-    expect(visible[8]!.xPt - visible[7]!.xPt).toBeCloseTo(5 + 10 + 4, 6);
+    expect(visible[4]!.xPt - visible[3]!.xPt).toBeCloseTo(5 + 2.5 + 1.25 + part, 6);
+    expect(visible[8]!.xPt - visible[7]!.xPt).toBeCloseTo(5 + 10 + 2 * part, 6);
   });
 
   it('leaves the whole half cell that ends a line outside the band', () => {

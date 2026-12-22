@@ -71,8 +71,8 @@ export function enumerateGaps<T extends DistributeSeg>(
     }
     if (u.ws) {
       if (state.hasContent && u.si !== final) {
-        if (opts.seaClusterSpaceGaps && opts.seaClusterGaps && state.pendingCount === 0
-          && previous?.cp !== undefined && isSeaScriptCodePoint(previous.cp) && previous.si !== final) {
+        if (opts.isGapBeforeSpace && state.pendingCount === 0
+          && previous?.cp !== undefined && opts.isGapBeforeSpace(previous.cp) && previous.si !== final) {
           const before = width(previous);
           state.pendingWidth += before;
           state.pendingCount += 1;

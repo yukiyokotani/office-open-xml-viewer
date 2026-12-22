@@ -33,9 +33,9 @@ import { createParagraphAnchorReferenceWorkBudget } from './resource-budgets.js'
 import { addExactRational, exactRationalFromNumber, exactRationalToNumberUp } from './exact-geometry.js';
 import { revisionIsOmitted } from './revision-visibility.js';
 import { trackedCursivePieces } from './cursive-tracking.js';
-import { wordArabicTextKerned, wordEastAsianAutoSpaceJustifiedMaximumPt, wordKerningApplies, wordLineEndSpaceHangs, wordRtlLineEndSpaceHangs, wordSoftLineJustifiesAtSpacesOnly } from './line-compatibility.js';
-import type { LineGapPlan } from '../line-breaker/line-gaps.js';
-import { distributeLineSlack as distributeProportionalSlack, enumerateGaps, graphemeClusterOffsets, isSeaGraphemeExtend, type LineGap } from '@silurus/ooxml-core';
+import { wordArabicTextKerned, wordEarlierJustifiedSpaceMaximumPt, wordEastAsianAutoSpaceJustifiedMaximumPt, wordKerningApplies, wordLineEndSpaceHangs, wordMode15JustifiedSpaceMaximumPt, wordRtlLineEndSpaceHangs, wordSoftLineJustifiesAtSpacesOnly } from './line-compatibility.js';
+import type { LineGapModel } from '../line-breaker/line-gaps.js';
+import { distributeLineSlack as distributeProportionalSlack, enumerateGaps, graphemeClusterOffsets, isSeaGraphemeExtend } from '@silurus/ooxml-core';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './specified-line-spacing.js';
 import { WORD_SQUARE_WRAP_LEAST_GAP_PT, wordTextBoxVerticalMode } from './compatibility.js';
 import { wordCellContentClipEscapesInlinePicture, wordExactRowDrawingKeepsBlockIntervalOnly } from './table-compatibility.js';
@@ -290,7 +290,8 @@ export type MeasuredTextPlanSegment = Readonly<
     /** WordprocessingML bidi classification facts consumed by the shared UAX#9 seam. */
     rtl?: boolean;
     digitsAsAN?: boolean;
-    /** A fixed-pitch fitText region is an atom for paragraph justification. */
+    /** A fitText region, a character-grid cell or a horizontal-in-vertical
+     * cell is an atom for paragraph justification. */
     fixedPitch?: boolean;
     /** A list label emitted as leading runs (`LayoutSegSource.listLabel`):
      * its spaces take no justification. */
@@ -308,9 +309,13 @@ export type MeasuredTextPlanSegment = Readonly<
      * so application overlays can use the same character-height rectangle. */
     selectedFaceFontBox?: Readonly<{ ascentPt: number; descentPt: number }>;
     retainedGeometry?: RetainedTextGeometryPlan;
+    /** WORD_JUSTIFIED_STRETCH_ORDER: the advance a U+0020 of this segment
+     * reaches before any other gap widens, where it does not follow from the
+     * space's own advance. */
+    widestSpacePt?: number;
     /** WORD_EAST_ASIAN_AUTO_SPACE gap before this segment's first glyph:
      * the applied advance (already in `measuredWidthPt`) and its natural
-     * quarter em. Justification widens it first (see justifiedAutoSpaceExpansion). */
+     * quarter em. */
     autoSpace?: Readonly<{ appliedPt: number; naturalPt: number }>;
     /** WORD_KERNED_SPACE_PAIRS pair with the preceding piece, already in
      * `measuredWidthPt` and in the cluster offsets. */
@@ -492,7 +497,7 @@ export interface MeasuredLinePlanInput {
   readonly justifiedCompressionPt?: number;
   /** Advance of the mark that hangs past the band (LayoutLine.hangingMarkPx). */
   readonly hangingMarkPt?: number;
-  readonly gapPlan?: LineGapPlan;
+  readonly gapPlan?: LineGapModel;
   readonly range: import('./types.js').TextRange;
   readonly topPt: number;
   readonly baselinePt: number;
@@ -529,6 +534,8 @@ export interface PlanLineInput {
   readonly doNotExpandShiftReturn?: boolean;
   /** compatibilityMode is not 15 (WORD_LINE_END_JUSTIFICATION). */
   readonly lineEndJustificationBeforeMode15?: boolean;
+  /** DocxCompatProfile.justifiesWordSpacesOnly. */
+  readonly justifiesWordSpacesOnly?: boolean;
   /** Compatibility shape-text fallback preserves its prior ordering when
    * authoritative WordprocessingML direction provenance is unavailable. */
   readonly runDirectionUnauthored?: boolean;
@@ -676,8 +683,8 @@ function lineEndOpensCjkGaps(
 
 /** WORD_LINE_END_JUSTIFICATION character spread: `slackPt` shared equally
  * after every grapheme cluster of the line's content (spaces included) but the
- * visually last one. Content starts after the last tab and the leading indent
- * whitespace; hanging line-end spaces stay outside it. */
+ * visually last one. Content starts after the list label, the last tab and the
+ * leading indent whitespace; hanging line-end spaces stay outside it. */
 function distributeCharacterSlack(
   segments: readonly MeasuredLinePlanSegment[],
   slackPt: number,
@@ -686,7 +693,9 @@ function distributeCharacterSlack(
   spacesHang: boolean,
 ): DistributeResult | null {
   let start = firstContentIndex;
-  segments.forEach((segment, index) => { if (segment.kind === 'tab') start = Math.max(start, index + 1); });
+  segments.forEach((segment, index) => {
+    if (segment.kind === 'tab' || (segment.kind === 'text' && segment.listLabel)) start = Math.max(start, index + 1);
+  });
   // Visible code-point length per text segment, after hanging line-end spaces.
   const visibleLength = new Map<number, number>();
   let hangingSuffix = spacesHang;
@@ -1593,31 +1602,6 @@ function hangingSpaceVisibleLength(
   return end;
 }
 
-/** `gaps` without the opportunities among a line's hanging line-end spaces
- * (WORD_LINE_END_SPACE_HANGS): those after the last visible character, with
- * zero-advance anchor hosts looked through. */
-function withoutHangingSpaceGaps(
-  gaps: readonly LineGap[],
-  segments: readonly MeasuredLinePlanSegment[],
-): LineGap[] {
-  let last = segments.length - 1;
-  let visibleCodePoints = 0;
-  for (; last >= 0; last -= 1) {
-    const segment = segments[last]!;
-    if (segment.kind === 'anchor-host') continue;
-    if (segment.kind !== 'text') break;
-    const visible = hangingSpaceVisibleLength(segment.text);
-    if (visible > 0) {
-      visibleCodePoints = [...segment.text.slice(0, visible)].length;
-      break;
-    }
-  }
-  // A gap at the last visible character opens only towards the hanging
-  // suffix, the line's end.
-  return gaps.filter((gap) => gap.segIndex < last
-    || (gap.segIndex === last && gap.cpOffset < visibleCodePoints - 1));
-}
-
 /** `placement` without decoration over its text after `visible` UTF-16
  * units: the hanging line-end spaces of WORD_LINE_END_SPACE_HANGS. */
 function withoutHangingSpaceDecoration(
@@ -1862,56 +1846,96 @@ function coalesceAdjacentDecorations(placements: ParagraphPlacement[], overSide 
   });
 }
 
-/** WORD_EAST_ASIAN_AUTO_SPACE under justification: positive slack first
- * widens every automatic gap on the line, in proportion to its remaining
- * room, up to half an em (twice its natural quarter em); only the rest reaches
- * the ordinary opportunities. Each widening is owned by the segment before
- * the gap as a trailing advance, exactly like an ordinary boundary gap. */
-function justifiedAutoSpaceExpansion(
+/** Code-point cut after each U+0020 of a segment -> how much wider
+ * WORD_JUSTIFIED_STRETCH_ORDER lets that space grow before any other gap. */
+function spaceStretchRooms(segment: MeasuredTextPlanSegment, beforeMode15: boolean): ReadonlyMap<number, number> {
+  const rooms = new Map<number, number>();
+  if (!segment.text.includes(' ')) return rooms;
+  let cut = 0;
+  for (const { range, advancePt } of segment.clusters) {
+    const text = segment.text.slice(range.start - segment.range.start, range.end - segment.range.start);
+    cut += [...text].length;
+    if (text !== ' ') continue;
+    const widestPt = segment.widestSpacePt ?? (beforeMode15 ? advancePt : wordMode15JustifiedSpaceMaximumPt(advancePt));
+    rooms.set(cut, Math.max(0, widestPt - advancePt));
+  }
+  return rooms;
+}
+
+/** What each of `rooms` takes of `slackPt`: all it holds while there is slack
+ * for all of them. Otherwise mode 15 fills them in proportion, and before it
+ * the largest gives way first, until what is left is the same for all. */
+function filledRooms(rooms: readonly number[], slackPt: number, beforeMode15: boolean): readonly number[] {
+  const totalPt = rooms.reduce((sum, room) => sum + room, 0);
+  if (slackPt >= totalPt) return rooms;
+  if (!beforeMode15) return rooms.map((room) => slackPt * room / totalPt);
+  const descending = [...rooms].sort((left, right) => right - left);
+  let sumPt = -slackPt;
+  let leftPt = 0;
+  for (let count = 1; count <= descending.length; count += 1) {
+    sumPt += descending[count - 1]!;
+    leftPt = sumPt / count;
+    if (leftPt >= (descending[count] ?? 0)) break;
+  }
+  return rooms.map((room) => Math.max(0, room - leftPt));
+}
+
+/** WORD_JUSTIFIED_STRETCH_ORDER: gives `slackPt` to the openings that
+ * `distribution` found on the line. */
+function inStretchOrder(
+  distribution: DistributeResult | null,
   segments: readonly MeasuredLinePlanSegment[],
   slackPt: number,
-  fromIndex = 0,
-): Readonly<{ takenPt: number; trailingByIndex: ReadonlyMap<number, number> }> | undefined {
-  if (!(slackPt > 0)) return undefined;
-  const rooms: Array<[number, number]> = [];
-  let totalRoomPt = 0;
+  fromIndex: number,
+  beforeMode15: boolean,
+): DistributeResult | null {
+  if (!distribution) return null;
+  const perSeg = new Map<number, SegStretch & { gapDeltas: number[]; trailingDelta: number }>();
+  /** A gap that widens before the others: a cut of its segment, or (-1) the segment's end. */
+  const spaces: { stretch: { gapDeltas: number[]; trailingDelta: number }; at: number; roomPt: number }[] = [];
+  const automatic: typeof spaces = [];
+  let openings = 0;
+  for (const [index, { splitBefore, trailingGap }] of distribution.perSeg) {
+    const segment = segments[index]!;
+    const stretch = {
+      splitBefore, trailingGap, internalStretch: 0, gapDeltas: splitBefore.map(() => 0), trailingDelta: 0,
+    };
+    perSeg.set(index, stretch);
+    openings += splitBefore.length + (trailingGap ? 1 : 0);
+    if (segment.kind !== 'text') continue;
+    const rooms = spaceStretchRooms(segment, beforeMode15);
+    if (rooms.size === 0) continue;
+    splitBefore.forEach((cut, at) => {
+      const roomPt = rooms.get(cut) ?? 0;
+      if (roomPt > 0) spaces.push({ stretch, at, roomPt });
+    });
+    const roomPt = trailingGap ? rooms.get([...segment.text].length) ?? 0 : 0;
+    if (roomPt > 0) spaces.push({ stretch, at: -1, roomPt });
+  }
   segments.forEach((segment, index) => {
     if (index <= fromIndex || segment.kind !== 'text' || !segment.autoSpace) return;
     const roomPt = wordEastAsianAutoSpaceJustifiedMaximumPt(segment.autoSpace.naturalPt)
       - segment.autoSpace.appliedPt;
-    if (!(roomPt > 0)) return;
-    rooms.push([index - 1, roomPt]);
-    totalRoomPt += roomPt;
+    // The gap belongs to the segment before it, like any gap between two segments.
+    const stretch = perSeg.get(index - 1);
+    if (roomPt > 0 && stretch?.trailingGap) automatic.push({ stretch, at: -1, roomPt });
   });
-  if (!(totalRoomPt > 0)) return undefined;
-  const takenPt = Math.min(slackPt, totalRoomPt);
-  const trailingByIndex = new Map<number, number>();
-  for (const [index, roomPt] of rooms) {
-    trailingByIndex.set(index, (trailingByIndex.get(index) ?? 0) + takenPt * roomPt / totalRoomPt);
-  }
-  return { takenPt, trailingByIndex };
-}
-
-/** Merge {@link justifiedAutoSpaceExpansion} into a slack distribution. */
-function withAutoSpaceExpansion(
-  stretches: ReadonlyMap<number, SegStretch> | null,
-  perGapPt: number,
-  expansion: ReturnType<typeof justifiedAutoSpaceExpansion>,
-): ReadonlyMap<number, SegStretch> | null {
-  if (!expansion) return stretches;
-  const merged = new Map(stretches ?? []);
-  for (const [index, deltaPt] of expansion.trailingByIndex) {
-    const stretch = merged.get(index);
-    const ordinaryPt = stretch?.trailingGap ? stretch.trailingDelta ?? perGapPt : 0;
-    merged.set(index, {
-      splitBefore: stretch?.splitBefore ?? [],
-      internalStretch: stretch?.internalStretch ?? 0,
-      ...(stretch?.gapDeltas ? { gapDeltas: stretch.gapDeltas } : {}),
-      trailingGap: true,
-      trailingDelta: ordinaryPt + deltaPt,
+  let restPt = slackPt;
+  for (const stage of [spaces, automatic]) {
+    const taken = filledRooms(stage.map(({ roomPt }) => roomPt), restPt, beforeMode15);
+    stage.forEach(({ stretch, at }, index) => {
+      if (at < 0) stretch.trailingDelta += taken[index]!;
+      else stretch.gapDeltas[at]! += taken[index]!;
+      restPt -= taken[index]!;
     });
   }
-  return merged;
+  const eachPt = Math.max(0, restPt) / openings;
+  for (const stretch of perSeg.values()) {
+    stretch.gapDeltas = stretch.gapDeltas.map((byPt) => byPt + eachPt);
+    stretch.internalStretch = stretch.gapDeltas.reduce((sum, byPt) => sum + byPt, 0);
+    if (stretch.trailingGap) stretch.trailingDelta += eachPt;
+  }
+  return { perGap: 0, perSeg };
 }
 
 /** Converts a measured line snapshot into final point-space visual geometry.
@@ -2147,29 +2171,39 @@ export function planLine(input: PlanLineInput): LineLayout {
   // WORD_LINE_END_JUSTIFICATION: a word-justified line without any opportunity
   // is centred instead (mode-15 distribute).
   let centreUnjustified = false;
+  // WORD_JUSTIFIED_STRETCH_ORDER. The kashida and Thai types keep one equal
+  // share for every gap of theirs.
+  const beforeMode15 = input.lineEndJustificationBeforeMode15 === true;
+  const stretchesInOrder = kashida === null && input.alignment !== 'thaiDistribute';
+  const plan = line.gapPlan;
+  // The slack of a line fitted by its visible width: the hanging line-end
+  // spaces that the fit dropped (a fitted, opaque U+3000 stays inside).
+  const visibleSlackPt = plan
+    ? effectiveAvailableWidthPt - physicalStartOffsetPt - plan.visibleWidthPx + hangingMarkPt : 0;
   if (justification === 'character' && !(line.justifiedCompressionPt! > 0)) {
     const justifySlackPt = lineSlackPt + hangingLineEndSpacePt + hangingMarkPt;
     // Cuts fall on retained cluster starts and seams on UAX #29 boundaries;
     // formatting seams that only forbid a line break still open a gap.
-    const distribution = distributeCharacterSlack(
+    const openings = distributeCharacterSlack(
       segments, justifySlackPt, firstContentIndex, visual.order,
       wordLineEndSpaceHangs(bidi, input.wordWrap !== false),
     );
+    const distribution = stretchesInOrder
+      ? inStretchOrder(openings, segments, justifySlackPt, afterLastTab, beforeMode15) : openings;
     perGapPt = distribution?.perGap ?? 0;
     stretchByIndex = distribution?.perSeg ?? null;
     distributedWidthPt = distributedDelta(distribution);
   } else if (line.justifiedCompressionPt !== undefined
     && (line.justifiedCompressionPt > 0
-      || (input.alignment !== 'distribute' && input.alignment !== 'lowKashida'))) {
+      || (input.alignment !== 'distribute' && input.alignment !== 'lowKashida'
+        && !(applyJustify && visibleSlackPt > 0)))) {
     // The added distribute/lowKashida capability owns admission and accepted
     // contraction only. Uncompressed lines retain their previous positive
     // geometry: source gaps inside opposite-direction run slices still lack
     // physical-edge ownership (#2090), so this scalar fit plan cannot replace
-    // that expansion model. Existing both/justify C0 planning stays unchanged.
-    const model = line.gapPlan;
-    if (!model) throw new Error('Justified line is missing its retained gap plan');
-    const retainedNaturalWidthPt = naturalWidthPt;
-    naturalWidthPt = model.visibleWidthPx;
+    // that expansion model.
+    if (!plan) throw new Error('Justified line is missing its retained gap plan');
+    naturalWidthPt = plan.visibleWidthPx;
     lineSlackPt = effectiveAvailableWidthPt - physicalStartOffsetPt - naturalWidthPt;
     if (applyJustify || line.justifiedCompressionPt > 0) {
       // Opportunities and measured advances belong to the breaker. No text or
@@ -2178,67 +2212,40 @@ export function planLine(input: PlanLineInput): LineLayout {
       // forced onto it afterwards, a hanging mark included, overflows the band.
       const justifySlackPt = line.justifiedCompressionPt > 0
         ? Math.max(lineSlackPt, -line.justifiedCompressionPt)
-        : lineSlackPt + hangingMarkPt;
-      const autoSpace = applyJustify ? justifiedAutoSpaceExpansion(segments, justifySlackPt, afterLastTab) : undefined;
-      const autoSpaceTakenPt = autoSpace?.takenPt ?? 0;
+        : visibleSlackPt;
       // A line ended by a manual break, or a final distribute line, is
       // justified only after its last tab (WORD_LINE_END_JUSTIFICATION).
       // A compressed line keeps the opportunities its accepted fit used.
       const afterTab = line.justifiedCompressionPt > 0 ? 0 : afterLastTab;
-      const gapSlackPt = justifySlackPt - autoSpaceTakenPt;
-      let gaps = afterTab > 0 ? model.gaps.filter((gap) => gap.segIndex >= afterTab) : model.gaps;
-      if (gapSlackPt > 0 && gaps.some((gap) => gap.stretchPx !== undefined)) {
-        gaps = gaps.map((gap) => gap.stretchPx === undefined ? gap : { ...gap, naturalPx: gap.stretchPx });
-      }
-      const expansionGaps = afterTab > 0
-        ? model.expansionGaps.filter((gap) => gap.segIndex >= afterTab)
-        : model.expansionGaps;
-      const distribution = keepGraphemeSafeCuts(distributeProportionalSlack(
-        [], gapSlackPt, {
-          gapModel: {
-            gaps,
-            state: gaps !== model.gaps
-              ? { ...model.scan, naturalGapSum: gaps.reduce((sum, gap) => sum + gap.naturalPx, 0) }
-              // The fit's sum, without gaps before a hanging U+3000 tail.
-              : { ...model.scan, naturalGapSum: model.S },
-          },
-          proportional: true,
-          unweightedExpansion: {
-            gaps: hangingLineEndSpacePt > 0
-              ? withoutHangingSpaceGaps(expansionGaps, segments)
-              : expansionGaps,
-            // The fit's visible width drops hanging line-end U+0020 and
-            // U+3000 (WORD_LINE_END_SPACE_HANGS); the unweighted expansion
-            // drops the same part, looking through zero-advance anchor hosts.
-            // A fitted (opaque) U+3000 stays inside the visible width.
-            slack: effectiveAvailableWidthPt - physicalStartOffsetPt - retainedNaturalWidthPt
-              + Math.min(hangingLineEndSpacePt, model.lineEndSeparatorPx) + hangingMarkPt - autoSpaceTakenPt,
+      const gaps = afterTab > 0 ? plan.gaps.filter((gap) => gap.segIndex >= afterTab) : plan.gaps;
+      const distribution = keepGraphemeSafeCuts(distributeProportionalSlack([], justifySlackPt, {
+        gapModel: {
+          gaps,
+          state: {
+            ...plan.scan,
+            // The fit's sum, without gaps before a hanging U+3000 tail.
+            naturalGapSum: afterTab > 0 ? gaps.reduce((sum, gap) => sum + gap.naturalPx, 0) : plan.S,
           },
         },
-      ), segments);
-      if (distribution?.usedUnweightedExpansion) {
-        naturalWidthPt = retainedNaturalWidthPt;
-        lineSlackPt = effectiveAvailableWidthPt - physicalStartOffsetPt - naturalWidthPt;
-      }
-      perGapPt = distribution?.perGap ?? 0;
-      stretchByIndex = withAutoSpaceExpansion(distribution?.perSeg ?? null, perGapPt, autoSpace);
-      distributedWidthPt = distributedDelta(distribution) + autoSpaceTakenPt;
-      centreUnjustified = justification === 'word-or-centre' && distributedWidthPt <= 0 && lineSlackPt > 0
-        && centresWithoutOpportunity(segments, distSegments, bidi, firstContentIndex) && afterLastTab === 0;
+        proportional: true,
+      }), segments);
+      stretchByIndex = distribution?.perSeg ?? null;
+      distributedWidthPt = distributedDelta(distribution);
       if (line.justifiedCompressionPt > 0
         && Math.abs(distributedWidthPt + line.justifiedCompressionPt) > 1e-7) {
-        throw new Error(`Justified fit and retained paint disagree: delta=${distributedWidthPt}, C=${line.justifiedCompressionPt}, slack=${lineSlackPt}, visible=${model.visibleWidthPx}, end=${model.lineEndSeparatorPx}`);
+        throw new Error(`Justified fit and retained paint disagree: delta=${distributedWidthPt}, C=${line.justifiedCompressionPt}, slack=${lineSlackPt}, visible=${plan.visibleWidthPx}, end=${plan.lineEndSeparatorPx}`);
       }
     }
   } else if (applyJustify) {
-    const justifySlackPt = lineSlackPt + hangingLineEndSpacePt + rtlJustifySlackBonusPt + hangingMarkPt;
-    const autoSpace = justifiedAutoSpaceExpansion(segments, justifySlackPt, afterLastTab);
-    const autoSpaceTakenPt = autoSpace?.takenPt ?? 0;
-    const residualSlackPt = justifySlackPt - autoSpaceTakenPt;
+    const justifySlackPt = plan ? visibleSlackPt
+      : lineSlackPt + hangingLineEndSpacePt + rtlJustifySlackBonusPt + hangingMarkPt;
+    const stretches = justifySlackPt > 0;
+    const inOrder = stretches && stretchesInOrder;
     // A line ended by a manual break, or a final distribute line, is justified
     // only after its last tab (WORD_LINE_END_JUSTIFICATION).
-    const distribution = keepGraphemeSafeCuts(distributeLineSlack(
-      distSegments, residualSlackPt, Math.max(firstContentIndex, afterLastTab),
+    let distribution = keepGraphemeSafeCuts(distributeLineSlack(
+      // (In stretch order only the openings are read, however small the slack.)
+      distSegments, inOrder ? Math.max(1, justifySlackPt) : justifySlackPt, Math.max(firstContentIndex, afterLastTab),
       bidi ? lastDrawnIndex : segments.length,
       -(line.baselinePt - line.topPt) * .25,
       // A justified line ended by a manual break opens only space gaps under
@@ -2246,22 +2253,30 @@ export function planLine(input: PlanLineInput): LineLayout {
       // A soft-wrapped line does too under the kashida types and
       // thaiDistribute, so a space-free CJK line keeps its natural width
       // (WORD_KASHIDA_LINE_FIT).
-      residualSlackPt > 0
+      stretches
         && !((line.endsWithBreak || (input.isLastLine && input.endsAtHardBreak === true))
           && !lineEndOpensCjkGaps(input))
         && !softLineSpacesOnly,
-      input.alignment === 'thaiDistribute' && residualSlackPt > 0,
+      input.alignment === 'thaiDistribute' && stretches,
       // Only soft-wrapped and manual-break-ended lines were measured; a piece
       // ended by a page or column break keeps the equal spread.
       input.thaiProportionalSpread === true
-        && residualSlackPt > 0 && (line.endsWithBreak || !input.isLastLine)
+        && stretches && (line.endsWithBreak || !input.isLastLine)
         ? thaiProportionalClusterAdvance(segments, bidi)
         : undefined,
+      input.alignment === 'distribute' ? 'east-asian' : input.justifiesWordSpacesOnly ? 'word-spaces' : 'no-hangul',
     ), segments);
+    if (inOrder) {
+      if (distribution && input.alignment === 'distribute' && !bidi) {
+        distribution = distributeCharacterSlack(segments, justifySlackPt, firstContentIndex, visual.order,
+          wordLineEndSpaceHangs(bidi, input.wordWrap !== false));
+      }
+      distribution = inStretchOrder(distribution, segments, justifySlackPt, afterLastTab, beforeMode15);
+    }
     perGapPt = distribution?.perGap ?? 0;
-    stretchByIndex = withAutoSpaceExpansion(distribution?.perSeg ?? null, perGapPt, autoSpace);
-    distributedWidthPt = distributedDelta(distribution) + autoSpaceTakenPt;
-    centreUnjustified = justification === 'word-or-centre' && distributedWidthPt <= 0 && residualSlackPt > 0
+    stretchByIndex = distribution?.perSeg ?? null;
+    distributedWidthPt = distributedDelta(distribution);
+    centreUnjustified = justification === 'word-or-centre' && distributedWidthPt <= 0 && stretches
       && centresWithoutOpportunity(segments, distSegments, bidi, firstContentIndex) && afterLastTab === 0;
   }
 
@@ -4979,10 +4994,11 @@ function textPlanSegment(
           }
         : {}),
     })),
-    breakBefore: segment.breakBefore !== false && !segment.joinPrev,
+    breakBefore: segment.breakBefore !== false,
     rtl: segment.rtl,
     digitsAsAN: segment.digitsAsAN,
-    fixedPitch: segment.fitTextRegionIndex !== undefined || segment.snapGridClass !== undefined,
+    fixedPitch: segment.fitTextRegionIndex !== undefined || segment.snapGridClass !== undefined
+      || segment.tateChuYoko === true,
     ...(segment.listLabel !== undefined ? { listLabel: true as const } : {}),
     ...(characterGrid?.type === 'snapToChars' && terminalUnderline
       ? { decorationTerminalAdvancePt: retainedDecorationTerminalAdvancePt }
@@ -5011,6 +5027,10 @@ function textPlanSegment(
           + (inked ? completeInkBounds(shape).xMaxPt : shape.advancePt) * scaleX };
       });
     })() : paintPlan } : {}),
+    // (Half-cell spaces, WORD_BALANCED_SPACE_CELL, do not widen first.)
+    ...(segment.widthBalanceSpaceSequence ? { widestSpacePt: 0 } : segment.latinSpaceFloorRatio !== undefined
+      ? { widestSpacePt: wordEarlierJustifiedSpaceMaximumPt(
+          calcEffectiveFontPx(segment, 1) * segment.latinSpaceFloorRatio * scaleX, trackingPt + gridPt) } : {}),
     ...(segment.autoSpaceBeforePt !== undefined && (segment.autoSpaceLeadingPx ?? 0) > 0
       ? { autoSpace: { appliedPt: segment.autoSpaceLeadingPx!, naturalPt: segment.autoSpaceBeforePt } }
       : {}),
@@ -5597,6 +5617,7 @@ function planMeasuredLines(
       ...(underlineOverSide ? { underlineOverSide: true as const } : {}),
       ...(context.runDirectionUnauthored ? { runDirectionUnauthored: true } : {}),
       ...(compat.lineEndJustificationBeforeMode15 ? { lineEndJustificationBeforeMode15: true } : {}),
+      ...(compat.justifiesWordSpacesOnly ? { justifiesWordSpacesOnly: true } : {}),
       ...(paragraph.alignment === 'thaiDistribute' && compat.thaiDistributeProportionalSpread
         && !context.characterGrid.active ? { thaiProportionalSpread: true } : {}),
       ...(context.wordWrap === false ? { wordWrap: false } : {}),

@@ -51,6 +51,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     spaceBeforeFollowsFloatPush: mode === 14 || mode === 15,
     gridLineWrapBandExcludesTrailingLeading: mode === 15,
     lineEndJustificationBeforeMode15: mode !== 15,
+    justifiesWordSpacesOnly: false,
     thaiDistributeProportionalSpread: (mode ?? 0) < 15,
     kashidaLineFitMode15: mode === 15,
     justifiedInterwordCompression: mode === 15,

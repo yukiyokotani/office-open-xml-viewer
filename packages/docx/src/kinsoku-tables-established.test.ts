@@ -182,10 +182,12 @@ describe('WORD_KINSOKU_TABLES fallback to the established rules', () => {
     // document grid in mode 15 (WORD_JUSTIFICATION_PUNCTUATION_HANG), that
     // a closing mark which begins a run of its own takes the end of a full
     // line down with it, as inside one run, instead of running past the line
-    // (49 of the paragraphs, §17.3.1.16), and that a mark hanging from a
+    // (49 of the paragraphs, §17.3.1.16), that a mark hanging from a
     // justified line starts at the end of the line (10 of the paragraphs,
-    // WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND). A change to the established
-    // rules changes it.
-    expect(digest(lines.join('\n\n'))).toBe('09738c67');
+    // WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND), and that a justified line
+    // widens its spaces first (238 of the paragraphs, with the same lines in
+    // other places, WORD_JUSTIFIED_STRETCH_ORDER). A change to the
+    // established rules changes it.
+    expect(digest(lines.join('\n\n'))).toBe('f476a451');
   }, 120_000);
 });

@@ -301,7 +301,8 @@ export interface LayoutTextSeg extends LayoutSegSource {
   resolvedDesignDescentRatio?: number;
   resolvedEastAsianLineHeightRatio?: number;
   /** Least advance of this segment's U+0020 on a Latin line, per unit of
-   * font size (wordLatinSpaceFloorRatio); never a natural advance. */
+   * font size (wordLatinSpaceFloorRatio); never a natural advance. Set where
+   * the line fit or the justification of the paragraph reads it. */
   latinSpaceFloorRatio?: number;
   /** Set only when the document requests the registered compression mode. */
   latinSpaceCompressionEligible?: true;
@@ -836,7 +837,7 @@ export interface LayoutLine {
   /** Present (including zero) for the measured proportional gap policy. The
    * natural advances stay intact; layout applies this slack once to paint. */
   justifiedCompressionPx?: number;
-  gapPlan?: import('./line-gaps.js').LineGapPlan;
+  gapPlan?: import('./line-gaps.js').LineGapModel;
   /** Justified line whose final mark hangs past the band (§17.3.1.21): the
    * advance of that mark (px), which justification leaves outside the band
    * (WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND). */
@@ -1036,6 +1037,10 @@ export interface LineLayoutEnvironment {
   /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND for this paragraph: marks
    * keep their natural cell and carry compression capacities instead. */
   readonly punctuationCompressionOnDemand?: boolean;
+  /** The paragraph is stretched under WORD_JUSTIFIED_STRETCH_ORDER with
+   * spaces whose widest advance depends on their face
+   * (wordJustifiedSpaceMaximumNeedsFace). */
+  readonly justifiedSpaceMaximumNeedsFace?: boolean;
   /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION is in scope for this paragraph
    * (ParagraphLayoutContext.topLinePunct). */
   readonly topLinePunct?: boolean;

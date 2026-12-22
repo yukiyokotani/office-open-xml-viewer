@@ -197,7 +197,7 @@ function stubRuns(paragraph: StubParagraph): DocRun[] {
   })) as unknown as DocRun[];
 }
 
-/** Production measurement and retained left-aligned paragraph layout over the
+/** Production measurement and retained paragraph layout over the
  * fixture faces, for checks on placed cluster and source-owner geometry. */
 export function retainStubParagraph(paragraph: StubParagraph) {
   const families = [...new Set(paragraph.runs.flatMap((run) => [run.ascii, run.eastAsia]))];
@@ -213,7 +213,8 @@ export function retainStubParagraph(paragraph: StubParagraph) {
     rightIndentGrid: { pitchPt: null, paragraphAllowsAdjustment: true },
     physicalIndentLeftPt: 0, physicalIndentRightPt: 0, firstIndentPt: 0,
     lineSpacing: null, spaceBeforePt: 0, spaceAfterPt: 0,
-    baseRtl: false, isJustified: false, stretchLastLine: false,
+    baseRtl: false, isJustified: paragraph.justification === 'both' || paragraph.justification === 'distribute',
+    stretchLastLine: paragraph.justification === 'distribute',
     tabStops: [...(paragraph.tabStops ?? [])], hasRuby: false, hasEastAsianText: true,
     kinsoku: DEFAULT_KINSOKU_RULES, defaultTabPt: 36,
   };
