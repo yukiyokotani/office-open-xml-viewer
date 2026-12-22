@@ -2,7 +2,9 @@ import type { Fill } from '../types/common.js';
 import type { BlipEffectFill } from './blip-effects.js';
 import type { EffectBuffer } from './blip-blur.js';
 import { imageEffectFrame } from './image-effect-frame.js';
+import { hexRgb } from '../shape/hex-rgb.js';
 import { resolveFill } from '../shape/paint.js';
+import { EMU_PER_PT } from '../units.js';
 import { withStrictBrushSurfaces } from '../canvas/strict-brush-surface.js';
 import { drawImageCropped, imageNaturalSize } from './crop.js';
 import { defaultOffscreenFactory, type OffscreenFactory } from './duotone.js';
@@ -101,7 +103,7 @@ function effectTilePlan(fill: Extract<BlipEffectFill, { fillType: 'image' }>, im
     : ['t', 'ctr', 'b'].includes(alignment) ? (w - tw) / 2 : 0;
   const ay = alignment.startsWith('b') ? h - th
     : ['l', 'ctr', 'r'].includes(alignment) ? (h - th) / 2 : 0;
-  const ox = ax + (tile.tx ?? 0) / 12700, oy = ay + (tile.ty ?? 0) / 12700;
+  const ox = ax + (tile.tx ?? 0) / EMU_PER_PT, oy = ay + (tile.ty ?? 0) / EMU_PER_PT;
   finiteGeometry(ox, oy);
   const x0 = Math.floor(-ox / tw) - padX, y0 = Math.floor(-oy / th) - padY;
   if (![x0, y0].every(Number.isSafeInteger)) rejectFillGeometry();
@@ -134,7 +136,7 @@ export function effectFillWork(fill: BlipEffectFill, input: Omit<EffectBuffer, '
     const image = runtime.images?.get(fill);
     if (!image) throw new OoxmlError('unsupported-image-effect', 'Image fill source unavailable for work planning');
     const f = input.frame ?? { x: 0, y: 0, width: input.width, height: input.height };
-    const plan = effectTilePlan(fill, image, f.width / (12700 / emuX), f.height / (12700 / emuY), hostRotation);
+    const plan = effectTilePlan(fill, image, f.width / (EMU_PER_PT / emuX), f.height / (EMU_PER_PT / emuY), hostRotation);
     if (plan) work += plan.work + pixels * plan.overlap;
   }
   return work;
@@ -147,8 +149,7 @@ export function effectFillPixels(
     const data = new Uint8ClampedArray(input.width * input.height * 4);
     if (fill.fillType === 'solid') {
       const h = fill.color.replace(/^#/, '');
-      const rgba = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16));
-      rgba.push(h.length === 8 ? parseInt(h.slice(6), 16) : 255);
+      const rgba = [...hexRgb(h), h.length === 8 ? parseInt(h.slice(6), 16) : 255];
       const frame = input.frame ?? { x: 0, y: 0, width: input.width, height: input.height };
       // A preceding grow changes the effect grid, not the authored fill box.
       // The fast solid path has the same bounds as resolveFill/fillRect below.
@@ -165,7 +166,7 @@ export function effectFillPixels(
   if (surface && !ctx) (surface as { width: number }).width = 0;
   if (!surface || !ctx) throw new OoxmlError('unsupported-image-effect', 'Image fill surface unavailable');
   const f = input.frame ?? { x: 0, y: 0, width: input.width, height: input.height };
-  const sx = 12700 / emuX, sy = 12700 / emuY;
+  const sx = EMU_PER_PT / emuX, sy = EMU_PER_PT / emuY;
   const w = f.width / sx, h = f.height / sy;
   try {
     finiteGeometry(f.x, f.y, sx, sy, w, h);

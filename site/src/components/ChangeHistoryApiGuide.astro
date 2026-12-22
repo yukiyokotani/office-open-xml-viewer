@@ -45,13 +45,13 @@ document.destroy();`;
     <>
       <p class="status"><strong>Available for DOCX.</strong> <code>DocxDocument</code> exposes read-only insertion, deletion, and move records stored in the WordprocessingML document.</p>
       <div class="availability" aria-label="DOCX change-history support">
-        <p><strong>You can</strong><span>Read detached records, inspect author/date/text metadata, and resolve their location against a rendered page.</span></p>
-        <p><strong>You cannot</strong><span>Accept, reject, or edit changes, or ask the built-in Viewer to render Word-style revision markup.</span></p>
+        <p><strong>You can</strong><span>Read detached records, inspect author/date/text metadata, resolve their location against a rendered page, and draw insertions, deletions and moves as markup with <code>showTrackedChanges</code>.</span></p>
+        <p><strong>You cannot</strong><span>Accept, reject, or edit changes.</span></p>
       </div>
       <h4>Use the records</h4>
       <p>Read <code>document.revisions</code> for an application-owned list. Call <code>revisionAnchorRanges()</code>, <code>collectPageRuns()</code>, and <code>resolveRevisionAnchorRuns()</code> only when that list must point to visible page content.</p>
       <Code code={docxExample} lang="ts" themes={codeThemes} defaultColor={false} />
-      <p class="note"><code>renderChangeList()</code> is application code. The renderer shows the accepted-final document: insertions and move destinations have their own geometry, while deletions and move sources resolve to a nearby final-state position.</p>
+      <p class="note"><code>renderChangeList()</code> is application code. By default the renderer shows the accepted-final document: insertions and move destinations have their own geometry, while deletions and move sources resolve to a nearby final-state position.</p>
     </>
   ) : format === 'xlsx' ? (
     <p class="status"><strong>Not available for XLSX.</strong> SpreadsheetML revision logs are not currently parsed or exposed. Comments remain available through <code>XlsxWorkbook.getComments(sheetIndex)</code> and the Viewer comment APIs.</p>

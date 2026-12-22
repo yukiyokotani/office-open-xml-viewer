@@ -15,13 +15,14 @@ is derived from them.
 tests/corpus/
   build.mjs            rebuild every case into packages/<fmt>/public/corpus/
   gap.mjs              coverage gap against a local private corpus (stdout only)
+  coverage-gap.mjs     renderer code coverage gap against a local private corpus
   schema-gap.mjs       coverage gap against the ECMA-376 schema vocabulary
   corpus.test.mjs      node:test suite (part of `pnpm test`)
   cases/<fmt>-NNN-<slug>.mjs   one module per specimen
   lib/grid.mjs         the grid: every length used by any case
   lib/docx.mjs, xlsx.mjs, pptx.mjs   per-format composers
   lib/opc.mjs, xml.mjs, zip.mjs      packaging
-  lib/png.mjs          deterministic PNG pictures drawn by the builder
+  lib/png.mjs, tiff.mjs, emf.mjs, wmf.mjs   deterministic pictures and metafiles
   lib/chart.mjs, drawing.mjs, iso216.mjs   shared chart, picture and data helpers
   lib/chartex.mjs      chart extension (cx) parts and their drawing anchor
   lib/features.mjs     `covers` vocabulary (extraction shared with tests/visual/corpus-features.mjs)
@@ -66,7 +67,7 @@ and ranked by the number of private files reaching them. This finds behaviour
 that structural vocabulary misses: combinations (a table inside balanced
 columns), compatibility modes and value-dependent branches. Font-resolution
 modules are excluded by default (`--exclude REGEX` to change), because the
-public corpus loads its own two families while private files fall back to
+public corpus loads its own Noto Sans families while private files fall back to
 host fonts. Parsing runs in a worker and is not measured; use `corpus:gap` for
 it. Lines executed by the same code path in two different layout states (one
 balanced page against several) look the same, so pair it with reading the
@@ -84,7 +85,9 @@ the uncovered nestings, attributes and literal values grouped by element;
 The test fails when a committed file differs by one byte from its rebuild,
 when a package is malformed, when a feature a case declares in `covers` is
 missing from the package, or when a page margin, indent, tab stop, column,
-slide offset or extent, text inset or row height leaves the grid.
+slide offset or extent, text inset or row height leaves the grid (a DOCX case
+whose subject is the page geometry sets `offGrid`, which exempts its page
+margins and column spaces).
 
 ## Reproducibility
 
@@ -153,14 +156,12 @@ VRT_ALLOW_CORPUS_INPUT_CHANGES=1 VRT_BASELINE_REVISION=$base \
 `VRT_ALLOW_CORPUS_INPUT_CHANGES=1` admits only the copied specimens
 (`tests/visual/README.md`, "Added or changed public specimens"; the same file's "Threat model" states what the bindings do and do not cover). The baseline
 must be captured by the same harness that compares it, so when the harness at `$base`
-differs from this one, bootstrap it first: copy
-`tests/visual/private-corpus.mjs`, `tests/visual/checked-read.mjs`,
-`tests/visual/corpus-features.mjs` and `packages/*/tests/visual/visual.spec.ts`
-into the baseline worktree and add `VRT_ALLOW_HARNESS_CHANGES=1` to both runs.
+differs from this one, bootstrap it first
+([harness bootstrap](../../docs/workflow/vrt.md#harness-bootstrap)).
 
 The comparison reads the baseline images from the baseline worktree itself,
-which must be a clean checkout at that revision (see `AGENTS.md`, "Visual
-regression"). Baselines live in the gitignored
+which must be a clean checkout at that revision
+([VRT](../../docs/workflow/vrt.md#what-the-harness-enforces)). Baselines live in the gitignored
 `tests/visual/baseline/public-corpus/`. The fixtures load the Noto Sans faces
 from the packages' `@fontsource` dependencies (`?fonts=corpus`), so the run
 is offline, and they fail if any declared face does not load rather than

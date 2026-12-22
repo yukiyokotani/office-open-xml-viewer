@@ -116,8 +116,8 @@ when the pattern depends on the font's metrics.
 ## Binary parts
 
 Pictures and metafiles are written by deterministic helpers in
-`tests/corpus/lib/` (`png.mjs`; `emf.mjs` for Enhanced Metafiles; `wmf.mjs`
-for Windows Metafiles). A helper
+`tests/corpus/lib/` (`png.mjs`, `tiff.mjs`; `emf.mjs` for Enhanced Metafiles;
+`wmf.mjs` for Windows Metafiles). A helper
 writes records explicitly (no external tools, no compression that varies by
 platform) and draws on the grid in device units that map to whole grid
 fields. A metafile specimen states its clip, transform and record list in
@@ -169,8 +169,8 @@ and sufficient, no decoration.
   comes out in Yu Mincho. A case that writes its own font table must start
   it with `FONT_TABLE_ENTRIES`.
 - **Colour.** Black on white; one accent, cyan `12BFD8`, only when a feature
-  needs a colour. Fills are solid; gradients appear only in the gradient
-  specimen (pptx-009).
+  needs a colour. Fills are solid; gradients appear only in specimens
+  about gradients.
 - **Text.** Original, sober and self-describing: a specimen names its own
   values (a tab stop line names its stop positions). Data are timeless,
   verifiable facts: ISO 216 sizes, unit definitions, typographic point
@@ -182,6 +182,9 @@ and sufficient, no decoration.
 
 ## Where specimens leave the grid on purpose
 
+- A DOCX case whose subject is the page geometry (exact margins, a gutter,
+  Letter paper) exports `offGrid: true`; the grid test then skips its page
+  margins and column spaces.
 - PPTX group children use the group's child coordinate space, and connector
   ends sit at the middle of shape edges (half a row); the grid test skips them.
 - DOCX inline pictures sit in a paragraph with single (auto) line spacing,

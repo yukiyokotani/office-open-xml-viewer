@@ -48,7 +48,7 @@ there.
    - deprecated API or stale version references.
 3. Sync public API documentation:
    - `site/src/lib/api-reference.ts`,
-   - `site/src/components/Capabilities.astro` when capabilities changed.
+   - `site/src/components/Capabilities.astro` when capabilities changed,
    - `site/src/pages/bundle-size.astro` with the latest production measurements.
      Measure with `node scripts/measure-bundle-size.mjs` after `pnpm build:wasm && pnpm build`.
 4. Add a new top `CHANGELOG.md` section for the version being released:
@@ -89,7 +89,9 @@ there.
    version being released: `git tag -a v<version> -m "v<version>"` and
    `git push origin v<version>`.
 10. Create the GitHub Release with notes based on the changelog and a full
-    changelog comparison link.
+    changelog comparison link. Creating it triggers
+    `.github/workflows/release-mcp-server.yml`, which attaches the MCP server
+    binaries the VS Code extension downloads.
 
 Reference images under `packages/*/tests/visual/references/` are outside the release
 checklist unless the user explicitly asks to update them.

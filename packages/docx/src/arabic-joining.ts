@@ -13,6 +13,12 @@ const LAM = 0x0644;
 const LAM_ALEF_PARTNERS = new Set([0x0627, 0x0622, 0x0623, 0x0625, 0x0671]);
 const TATWEEL = 0x0640;
 
+/** Whether lam `previous` and alef `current`, adjacent but for transparent
+ * marks, are drawn as the one obligatory ligature glyph. */
+export function isLamAlef(previous: number, current: number): boolean {
+  return previous === LAM && LAM_ALEF_PARTNERS.has(current);
+}
+
 /*
  * Priority values follow usp10.h SCRIPT_JUSTIFY and Qt's qtextengine.cpp
  * JustificationClass ranking. Letter families follow the ArabicGroup aliases
@@ -53,7 +59,7 @@ export function kashidaInsertionPoints(text: string): number[] {
 
     if (preceding >= 0) {
       const previous = cps[preceding];
-      const lamAlef = previous === LAM && LAM_ALEF_PARTNERS.has(current);
+      const lamAlef = isLamAlef(previous, current);
       if (
         !lamAlef &&
         joinsToFollowing(previous) &&

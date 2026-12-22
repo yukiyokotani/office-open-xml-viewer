@@ -1,0 +1,561 @@
+/**
+ * Cell font resolution: the faces bound to a worksheet and canvas, font stacks, theme faces and
+ * the maximum digit width.
+ */
+import { inheritCellFontLanguage, usesJapaneseCellFonts } from '../internal/cell-font-language.js';
+import {
+  type CjkLang, activeFontSet, isHTMLCanvas, substituteEntryCoversText, type FontSubstituteScript,
+  PT_TO_PX, cjkLangFromCharset, genericClassFromSpreadsheetFamily, cjkFallbackChain,
+  NON_CJK_SANS_FALLBACKS, createSymbolFaceOracle, type SymbolFaceOracle,
+  type SymbolFaceOracleCache,
+} from '@silurus/ooxml-core';
+import {
+  quoteCssFontFamily, scopeServedFontFamilies,
+} from '@silurus/ooxml-core/internal/css-font-family';
+import {
+  arabicFallbackGroup, containsArabicFallbackText,
+} from '@silurus/ooxml-core/internal/font-stack';
+import {
+  containsCjkScript, fallbackFamilyList, fallbackScriptsOf, LATIN_GENERIC_FACES, nonCjkFallbackGroups,
+  type ScriptFallbackGroup,
+} from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
+import type { Worksheet, CellFont, XlsxLoadedFontSources } from '../types.js';
+import { GridGeometry } from '../internal/grid-geometry.js';
+import { MDW_FALLBACK } from '../internal/grid-metrics.js';
+
+// A cell font naming no face paints the generic sans chain; no named face is
+// chosen in its place. The generic class of a named face comes from its
+// `<font><family>` record (§18.8.18), its CJK language from `<charset>`.
+// A family that an application font source (`LoadOptions.fonts`) actually
+// loaded for the authored face (Calibri → Carlito, …) follows it; that
+// optional route is threaded per worksheet/canvas below. No named face
+// inherits a substitute merely because its authored font is unavailable.
+// Arabic fallbacks enter a run's stack only when its text contains Arabic;
+// Noto Naskh Arabic also carries Latin glyphs, so putting it in every sans
+// stack would change the fallback class of ordinary Latin text.
+// The trailing non-CJK Noto faces (Hebrew / Thai / Devanagari, plus "Noto Sans"
+// for Cyrillic) extend the same per-glyph fallback idea to the other
+// non-Latin, non-CJK scripts: any such codepoint resolves to a real web font
+// (loaded opt-in from a font source) instead of an OS face or tofu. CJK is NOT
+// appended here — shared Han glyphs differ in shape per language, so the
+// correct Noto CJK is chosen per cell from the cell's font name; see
+// fontStackFor() / cssTailFor().
+// Viewer labels and standalone Unicode symbols keep their own sans stack.
+// They do not use the workbook's column metrics.
+const NON_CJK_SANS_TAIL = `"${NON_CJK_SANS_FALLBACKS[0]}", "${LATIN_GENERIC_FACES.sans}", sans-serif, ${
+  NON_CJK_SANS_FALLBACKS.slice(1).map((n) => `"${n}"`).join(', ')}`;
+export const DEFAULT_FONT_FAMILY = NON_CJK_SANS_TAIL;
+/** Shape-text families proven present in a canvas's realm
+ * (RenderViewportOptions.installedFontFamilies). */
+export const installedFamiliesByContext = new WeakMap<object, ReadonlySet<string>>();
+type NormalFontBinding = {
+  family: string | null;
+  hasDeclaredFace: boolean;
+  canvasMdw?: number;
+};
+const normalFontBindingByWorksheet = new WeakMap<Worksheet, NormalFontBinding>();
+type LoadedSubstitutions = XlsxLoadedFontSources['substitutions'];
+const NO_ALIASES: ReadonlyMap<string, string> = new Map();
+export const fontSourcesByContext = new WeakMap<object, XlsxLoadedFontSources>();
+const fontSourcesByWorksheet = new WeakMap<Worksheet, XlsxLoadedFontSources>();
+const fontSourceFingerprints = new WeakMap<XlsxLoadedFontSources, string>();
+const fontSourceKeyByWorksheet = new WeakMap<Worksheet, string>();
+
+/** Content identity of a loaded snapshot: every ensure publishes a new
+ *  snapshot object, so geometry invalidates only when the substitutions or
+ *  aliases that stacks read actually changed. */
+function fontSourceFingerprint(sources: XlsxLoadedFontSources | undefined): string {
+  if (!sources) return '';
+  let key = fontSourceFingerprints.get(sources);
+  if (key === undefined) {
+    key = JSON.stringify([
+      [...sources.substitutions].map(([family, sub]) => [family, sub.family, sub.script ?? '']).sort(),
+      [...sources.regularAliases].sort(),
+      [...sources.families].sort(),
+    ]);
+    fontSourceFingerprints.set(sources, key);
+  }
+  return key;
+}
+
+function bindFontSources(worksheet: Worksheet, sources: XlsxLoadedFontSources | undefined): boolean {
+  const key = fontSourceFingerprint(sources);
+  const changed = (fontSourceKeyByWorksheet.get(worksheet) ?? '') !== key;
+  fontSourceKeyByWorksheet.set(worksheet, key);
+  if (sources) fontSourcesByWorksheet.set(worksheet, sources);
+  else fontSourcesByWorksheet.delete(worksheet);
+  return changed;
+}
+
+function regularAliasOf(sources: XlsxLoadedFontSources | undefined, name: string | null | undefined): string | undefined {
+  return name ? (sources?.regularAliases ?? NO_ALIASES).get(name.trim().toLocaleLowerCase('en-US')) : undefined;
+}
+type ResolvedThemeCellFont = {
+  family: string | null; weight: number;
+  /** The records of `family` when it is not the cell font's own name. */
+  fontData?: XlsxFontData;
+};
+/** The workbook's default font, `<fonts>[0]` (§18.8.23): a cell font naming
+ *  no face paints with it, so its own records travel with its name. */
+type WorkbookDefaultFace = { readonly name: string; readonly data: XlsxFontData };
+type ThemeCellFontState = Pick<Worksheet, 'themeJapaneseMajorFont' | 'themeJapaneseMinorFont'> & {
+  japanese: boolean;
+  defaultFace?: WorkbookDefaultFace;
+  cache: Map<string, ResolvedThemeCellFont>;
+};
+// A live caller-owned canvas must not retain a worksheet's cell/resource graph
+// after workbook destruction or cache eviction. Bind only two theme names, the
+// session language snapshot, and at most eight resolved style combinations.
+export const themeCellFontByContext = new WeakMap<object, ThemeCellFontState>();
+const themeCellFontByWorksheet = new WeakMap<Worksheet, ThemeCellFontState>();
+
+function bindThemeCellFontState(ctx: CanvasRenderingContext2D, worksheet: Worksheet): void {
+  const japanese = usesJapaneseCellFonts(worksheet);
+  let state = themeCellFontByWorksheet.get(worksheet);
+  const defaultName = worksheet.defaultFontFamily?.trim() || undefined;
+  if (!state || state.japanese !== japanese
+      || state.themeJapaneseMajorFont !== worksheet.themeJapaneseMajorFont
+      || state.themeJapaneseMinorFont !== worksheet.themeJapaneseMinorFont
+      || state.defaultFace?.name !== defaultName
+      || state.defaultFace?.data.family !== worksheet.defaultFontFamilyClass
+      || state.defaultFace?.data.charset !== worksheet.defaultFontCharset) {
+    state = { themeJapaneseMajorFont: worksheet.themeJapaneseMajorFont,
+      themeJapaneseMinorFont: worksheet.themeJapaneseMinorFont, japanese, cache: new Map(),
+      ...(defaultName ? { defaultFace: { name: defaultName, data: defaultFontData(worksheet) } } : {}) };
+    inheritCellFontLanguage(worksheet, state);
+    themeCellFontByWorksheet.set(worksheet, state);
+  }
+  themeCellFontByContext.set(ctx, state);
+}
+
+function bindNormalFontState(
+  worksheet: Worksheet,
+  fontSet: FontFaceSet | null, sources: XlsxLoadedFontSources | undefined,
+  measureCtx?: CanvasRenderingContext2D,
+): void {
+  const family = worksheet.defaultFontFamily
+    ? `${worksheet.defaultFontFamily.trim().toLocaleLowerCase('en-US')}:${
+      worksheet.defaultFontBold ? 700 : 400}:${worksheet.defaultFontItalic ? 'italic' : 'normal'}`
+    : null;
+  const hasDeclaredFace = worksheet.defaultFontFamily
+    ? hasDeclaredFamilyFace(worksheet.defaultFontFamily, fontSet) : false;
+  // A default font naming no face (a stylesheet that names none) still
+  // paints cells with its stack: MDW measures that stack too.
+  const canvasMdw = measureCtx && worksheet.defaultFontSize
+    ? computeMdw(worksheet.defaultFontFamily ?? '', worksheet.defaultFontSize,
+      sources?.substitutions, worksheet.defaultFontBold ? 700 : 400,
+      worksheet.defaultFontItalic ? 'italic' : 'normal', measureCtx,
+      regularAliasOf(sources, worksheet.defaultFontFamily), sources?.families,
+      defaultFontData(worksheet))
+    : undefined;
+  const next = { family, hasDeclaredFace, canvasMdw };
+  const old = normalFontBindingByWorksheet.get(worksheet);
+  // A popup can use another FontFaceSet for the same worksheet, and loaded
+  // faces can change. Either change can alter MDW while the worksheet's
+  // cached grid geometry still has the previous column widths.
+  if (!old || old.family !== next.family || old.hasDeclaredFace !== next.hasDeclaredFace
+      || old.canvasMdw !== next.canvasMdw) GridGeometry.invalidate(worksheet);
+  normalFontBindingByWorksheet.set(worksheet, next);
+}
+
+/** Bind a canvas's font state for a worksheet: its realm's font sources,
+ * symbol oracle and shape-face presence are scoped to the canvas, not the
+ * process: popups and workers have distinct FontFaceSets. */
+export function bindXlsxCanvasFonts(
+  ctx: CanvasRenderingContext2D,
+  worksheet: Worksheet,
+  installedFamilies?: ReadonlySet<string>,
+  fontSources?: XlsxLoadedFontSources,
+  symbolFaces?: SymbolFaceOracleCache,
+): void {
+  bindThemeCellFontState(ctx, worksheet);
+  // Symbol-font codes are judged in this context's realm: by the workbook's
+  // oracle, kept while the realm's faces are unchanged, or by one of this
+  // bind alone (core symbol-face.ts, symbol-face-cache.ts).
+  symbolFacesByContext.set(ctx, symbolFaces ? symbolFaces.oracleFor(ctx) : createSymbolFaceOracle(ctx));
+  if (bindFontSources(worksheet, fontSources)) GridGeometry.invalidate(worksheet);
+  if (fontSources) fontSourcesByContext.set(ctx, fontSources);
+  else fontSourcesByContext.delete(ctx);
+  const fontSet = (isHTMLCanvas(ctx.canvas) ? ctx.canvas.ownerDocument?.fonts : undefined)
+    ?? activeFontSet();
+  bindNormalFontState(worksheet, fontSet, fontSources, ctx);
+  if (installedFamilies) installedFamiliesByContext.set(ctx, installedFamilies);
+  else installedFamiliesByContext.delete(ctx);
+}
+
+const symbolFacesByContext = new WeakMap<object, SymbolFaceOracle>();
+
+/** The symbol oracle bound to `ctx` (bindXlsxCanvasFonts), or one of
+ *  this context alone when it was never bound. */
+export function symbolOracle(ctx: CanvasRenderingContext2D): SymbolFaceOracle {
+  let oracle = symbolFacesByContext.get(ctx);
+  if (!oracle) {
+    oracle = createSymbolFaceOracle(ctx);
+    symbolFacesByContext.set(ctx, oracle);
+  }
+  return oracle;
+}
+
+export function contextRegularAlias(ctx: CanvasRenderingContext2D, name: string | null | undefined): string | undefined {
+  return regularAliasOf(fontSourcesByContext.get(ctx), name);
+}
+
+export function contextSubstitutions(ctx: CanvasRenderingContext2D): LoadedSubstitutions | undefined {
+  return fontSourcesByContext.get(ctx)?.substitutions;
+}
+
+/** A font-family list bound to `ctx` with this realm's served families
+ *  scoped: font sources register their faces under the workbook session's
+ *  private families (core source-session.ts), never under the real names,
+ *  so another open document's faces are never selected for this one. */
+export function contextScoped(ctx: CanvasRenderingContext2D, families: string): string {
+  return scopeServedFontFamilies(families, fontSourcesByContext.get(ctx)?.families);
+}
+
+/** Bind a worksheet's font sources without a canvas (main-realm geometry). */
+export function bindXlsxWorksheetFonts(
+  worksheet: Worksheet, fontSources?: XlsxLoadedFontSources,
+): void {
+  if (bindFontSources(worksheet, fontSources)) GridGeometry.invalidate(worksheet);
+  bindNormalFontState(worksheet, activeFontSet(), fontSources);
+}
+
+/** Keep a viewer-owned column metric after local font binding. The main realm
+ * owns hit testing; a worker may have a different FontFaceSet and must not
+ * silently replace the scalar while rendering the same worksheet. */
+export function pinXlsxGridGeometry(worksheet: Worksheet, mdw?: number): void {
+  if (mdw === undefined) return;
+  if (!Number.isFinite(mdw) || mdw <= 0) {
+    throw new Error('XLSX maximum digit width must be a finite positive number');
+  }
+  GridGeometry.forWorksheet(worksheet, mdw);
+}
+
+/** The font data a SpreadsheetML `<font>` records for its face: `<family>`
+ * (§18.8.18, ST_FontFamily §18.18.94) and `<charset>`. The stack is chosen
+ * from these, never from the face name; a font without them takes the sans
+ * class and the workbook's CJK fallback. */
+export interface XlsxFontData {
+  readonly family?: number;
+  readonly charset?: number;
+}
+
+/**
+ * The script coverage of a text that chooses its font stack: which fallback
+ * scripts it holds and whether a script-scoped substitute may paint it. It
+ * does not depend on the face, so one text resolved under several faces (the
+ * base context of a cluster continued by runs in other faces) is scanned once.
+ * Each answer is computed on first use.
+ */
+export class XlsxTextCoverage {
+  #cjk?: boolean;
+  #arabic?: boolean;
+  #greekCyrillic?: boolean;
+  #scripts?: ReturnType<typeof fallbackScriptsOf>;
+  readonly #substitute = new Map<FontSubstituteScript, boolean>();
+  constructor(readonly text: string) {}
+  get cjk(): boolean { return this.#cjk ??= containsCjkScript(this.text); }
+  get arabic(): boolean { return this.#arabic ??= containsArabicFallbackText(this.text); }
+  get greekCyrillic(): boolean {
+    return this.#greekCyrillic ??= /[\p{Script=Greek}\p{Script=Cyrillic}]/u.test(this.text);
+  }
+  get scripts(): ReturnType<typeof fallbackScriptsOf> { return this.#scripts ??= fallbackScriptsOf(this.text); }
+  /** Whether a loaded substitute (script-scoped or not) may paint this text. */
+  substituteCovers(entry: Readonly<{ script?: FontSubstituteScript }>): boolean {
+    if (!entry.script) return true;
+    let covers = this.#substitute.get(entry.script);
+    if (covers === undefined) {
+      covers = substituteEntryCoversText(entry, this.text, 'any');
+      this.#substitute.set(entry.script, covers);
+    }
+    return covers;
+  }
+}
+
+/**
+ * CSS font-family TAIL (everything after the cell's named face) for an xlsx
+ * cell. A cell font naming no face paints with the workbook's default font
+ * (cachedThemeCellFont); with none here, it takes the generic sans chain. A
+ * family that a font source loaded for the authored face
+ * (`substitutions`, keyed per authored family; a script-scoped substitute only
+ * for text of its script) leads the generic fallback of the face's class; no
+ * other named face is substituted. For a CJK face the matching Noto CJK
+ * leads so shared Han glyphs take the document language's shapes; see
+ * core/fonts/scripts.ts. Exported for unit testing.
+ */
+export function cssTailFor(
+  name: string | null | undefined,
+  fallback?: CjkLang,
+  substitutions?: LoadedSubstitutions,
+  text: string | XlsxTextCoverage = '',
+  fontData?: XlsxFontData,
+): string {
+  const coverage = typeof text === 'string' ? new XlsxTextCoverage(text) : text;
+  const authored = name?.trim() || null;
+  const cjk = authored ? cjkLangFromCharset(fontData?.charset) : null;
+  const generic = authored ? genericClassFromSpreadsheetFamily(fontData?.family) : null;
+  // The stack is assembled from tokens, never by splicing a joined string.
+  // The authored face's loaded substitute (design §3.6: data from loaded
+  // faces, no vendor table). A cell font naming no face has none.
+  const loaded = authored ? substitutions?.get(fontFamilyKey(authored)) : undefined;
+  const substitute = loaded && coverage.substituteCovers(loaded) ? loaded.family : undefined;
+  const serif = generic === 'serif';
+  const families: string[] = [];
+  if (cjk) {
+    // CJK Noto leads for the authored region (a native Noto CJK name a source
+    // serves under its distribution name leads it); Latin glyphs a CJK face
+    // lacks fall back by the matching generic class, never to an unrelated
+    // Office substitute.
+    if (substitute) families.push(substitute);
+    families.push(...cjkFallbackChain(cjk, serif ? 'serif' : 'sans').filter((family) => family !== substitute));
+  } else {
+    if (substitute) families.push(substitute);
+  }
+  // A CJK face's own region chain already precedes; the workbook's Han
+  // fallback joins only a non-CJK face.
+  const regional = !cjk && fallback ? cjkFallbackChain(fallback, serif ? 'serif' : 'sans') : [];
+  const classGroups = generic === 'mono' && !cjk ? [] : nonCjkFallbackGroups(serif ? 'serif' : 'sans');
+  const arabic: ScriptFallbackGroup[] = coverage.arabic ? [arabicFallbackGroup(serif)] : [];
+  const keyword = generic === 'mono' && !cjk ? 'monospace' : serif ? 'serif' : 'sans-serif';
+  // Use the host generic for the recorded class (for a non-CJK face, its
+  // Latin face first: core LATIN_GENERIC_FACES) after the authored face
+  // and any loaded substitute. A script fallback installed for coverage
+  // can have wider digits, changing both the default font’s maximum digit width and
+  // which values fit in fixed columns. Promote only scripts in this cell.
+  const regionalGroup: ScriptFallbackGroup[] = regional.length ? [{ script: 'cjk', families: regional }] : [];
+  // The first group is also the Greek and Cyrillic coverage requested
+  // by ScriptPreloadAccumulator. Retain it ahead of the generic there.
+  const promote = !cjk && classGroups.length > 0 && coverage.greekCyrillic;
+  if (promote) families.push(...classGroups[0]!.families);
+  const rest = [...(promote ? classGroups.slice(1) : classGroups), ...regionalGroup, ...arabic];
+  // Each family appears once, at its first place.
+  const seen = new Set<string>();
+  const once = (names: readonly string[]) => names.filter((name) => !seen.has(name) && !!seen.add(name));
+  return fallbackFamilyList({
+    lead: once(families),
+    ...(cjk || authored === LATIN_GENERIC_FACES[generic ?? 'sans'] ? {} : { latin: generic ?? 'sans' }),
+    generic: keyword,
+    after: rest.map((group) => ({ script: group.script, families: once(group.families) })),
+  }, coverage.scripts);
+}
+
+/** Full CSS font-family list for a cell font name (named face first). The
+ * consumer-selected region is relevant only to Han glyphs; authored CJK font
+ * names remain authoritative for every string. */
+export function fontStackFor(
+  name: string | null | undefined,
+  cjkFallback?: CjkLang,
+  text: string | XlsxTextCoverage = '',
+  substitutions?: LoadedSubstitutions,
+  regularAlias?: string,
+  fontData?: XlsxFontData,
+): string {
+  const normalized = name?.trim();
+  const coverage = typeof text === 'string' ? new XlsxTextCoverage(text) : text;
+  const fallback = coverage.cjk ? cjkFallback : undefined;
+  const regularPart = regularAlias && regularAlias.toLocaleLowerCase('en-US') !== normalized?.toLocaleLowerCase('en-US')
+    ? `${quoteCssFontFamily(regularAlias)}, ` : '';
+  return normalized
+    ? `${quoteCssFontFamily(normalized)}, ${regularPart}${cssTailFor(normalized, fallback, substitutions, coverage, fontData)}`
+    : cssTailFor(null, fallback, substitutions, coverage);
+}
+
+export const DEFAULT_FONT_SIZE = 11;
+
+/** Measure the Max Digit Width (ECMA-376 §18.3.1.13) for an arbitrary font
+ *  using Canvas2D. The maximum of `measureText('0'..'9').width` is taken.
+ *  Round to integer CSS pixels, using Windows Excel as the layout reference
+ *  independently of the viewer OS.
+ *
+ *  A bound worksheet caches the measured scalar for its current owner; each
+ *  rebind refreshes it after font preflight, without retaining that Canvas.
+ *  Direct calls measure afresh in the current realm. */
+export function computeMdw(
+  family: string, sizePt: number,
+  substitutions?: LoadedSubstitutions,
+  weight: 400 | 700 = 400,
+  style: 'normal' | 'italic' = 'normal',
+  ownerCtx?: CanvasRenderingContext2D,
+  regularAlias?: string,
+  servedFamilies?: ReadonlyMap<string, string>,
+  fontData?: XlsxFontData,
+): number {
+  const sizePx = sizePt * PT_TO_PX;
+  // A viewer-owned context resolves CSS faces in its own Document (which may
+  // be a popup). Direct calls without an owner use an off-DOM canvas.
+  const canvas = ownerCtx ? null : (typeof OffscreenCanvas !== 'undefined')
+    ? new OffscreenCanvas(1, 1)
+    : (typeof document !== 'undefined' ? document.createElement('canvas') : null);
+  const ctx = ownerCtx ?? canvas?.getContext('2d');
+  if (!ctx) return MDW_FALLBACK;
+  // Quote the family so multi-word names like "Meiryo UI" parse as one face.
+  const stylePrefix = weight !== 400 || style !== 'normal' ? `${style} ${weight} ` : '';
+  if (ownerCtx) ctx.save();
+  try {
+    ctx.font = `${stylePrefix}${sizePx}px ${scopeServedFontFamilies(
+      fontStackFor(family, undefined, '', substitutions, regularAlias, fontData),
+      servedFamilies)}`;
+    let mdw = 0;
+    for (const d of '0123456789') {
+      const w = ctx.measureText(d).width;
+      if (w > mdw) mdw = w;
+    }
+    return quantizeMdw(mdw);
+  } finally {
+    // The caller may continue measuring or painting with this same context.
+    if (ownerCtx) ctx.restore();
+  }
+}
+
+function quantizeMdw(widthPx: number): number {
+  return Math.round(widthPx) || MDW_FALLBACK;
+}
+
+function hasDeclaredFamilyFace(family: string, fontSet: FontFaceSet | null): boolean {
+  if (!fontSet || typeof fontSet[Symbol.iterator] !== 'function') return false;
+  const requested = family.trim().toLocaleLowerCase('en-US');
+  for (const face of fontSet) {
+    if (face.family.trim().replace(/^(['"])(.*)\1$/u, '$2').toLocaleLowerCase('en-US') === requested) return true;
+  }
+  return false;
+}
+
+/** Resolve the Max Digit Width from the workbook's default font face
+ *  (`<fonts>[0]`, as Excel sizes columns). ECMA-376 §18.3.1.13 defines the
+ *  source digit metric, measured on the face Canvas paints the cells with
+ *  (the installed face, or an application font source's face), so column
+ *  widths and painted text never disagree. A default font naming no face measures the stack its cells paint with; without a default
+ *  font size (or a measuring context), use the conventional 8 px fallback. */
+export function getMdwForWorksheet(ws: Pick<Worksheet,
+  'defaultFontFamily' | 'defaultFontSize' | 'defaultFontBold' | 'defaultFontItalic'
+  | 'defaultFontFamilyClass' | 'defaultFontCharset'>): number {
+  if (!ws.defaultFontSize) return MDW_FALLBACK;
+  const weight = ws.defaultFontBold ? 700 : 400;
+  const style = ws.defaultFontItalic ? 'italic' : 'normal';
+  const boundFont = normalFontBindingByWorksheet.get(ws as Worksheet);
+  return boundFont?.canvasMdw ?? computeMdw(
+    ws.defaultFontFamily ?? '', ws.defaultFontSize,
+    fontSourcesByWorksheet.get(ws as Worksheet)?.substitutions,
+    weight,
+    style,
+    undefined,
+    regularAliasOf(fontSourcesByWorksheet.get(ws as Worksheet), ws.defaultFontFamily),
+    fontSourcesByWorksheet.get(ws as Worksheet)?.families,
+    defaultFontData(ws),
+  );
+}
+
+/** `<fonts>[0]`'s own font data: MDW measures the fallback cells paint with. */
+function defaultFontData(ws: Pick<Worksheet, 'defaultFontFamilyClass' | 'defaultFontCharset'>): XlsxFontData {
+  return { family: ws.defaultFontFamilyClass, charset: ws.defaultFontCharset };
+}
+
+/** Worksheet-lifetime geometry snapshot. Font loading completes before a
+ * worksheet reaches paint; explicit model mutations invalidate this snapshot. */
+export function getGridGeometryForWorksheet(ws: Worksheet): GridGeometry {
+  return GridGeometry.forWorksheetMeasured(ws, () => getMdwForWorksheet(ws));
+}
+
+/** Excel for Mac 16.113.2 and Windows Excel 16.0.20430 (Japanese UI,
+ * with Japanese editing enabled on Windows) select the theme's Jpan face for
+ * the whole scheme-marked cell, including Latin glyphs. Controlled Excel PDFs
+ * covered minor/major, Calibri/Arial authored names, Latin/Japanese/mixed text,
+ * regular/bold/italic, Gothic/Mincho themes, absent Jpan, and absent scheme.
+ * Missing scheme or Jpan retained the authored name; major Light/Demibold
+ * retained their named weight even with bold. Italic retained the theme family.
+ *
+ * SpreadsheetML name/scheme (§18.8.29/§18.8.35) and DrawingML's supplemental
+ * font (CT_SupplementalFont) encode the choices, not Excel's UI/editing language.
+ * This is observed Office behavior, not a normative rule for every locale.
+ * Snapshot navigator.language starting with 'ja' when opening the workbook as
+ * the declared proxy on every OS. Layout and paint keep that choice until the
+ * workbook is re-opened, including sheets loaded later and worker projections.
+ * Non-Japanese Windows UI remains unverified. Keeping the authored name for
+ * non-ja viewers is library policy: default Office themes commonly include
+ * Jpan. The proxy cannot recover a producer's different UI/editing language
+ * from the workbook. */
+export function resolvedThemeCellFont(
+  font: Pick<CellFont, 'name' | 'scheme' | 'bold' | 'italic'>,
+  worksheet?: Pick<Worksheet, 'themeJapaneseMajorFont' | 'themeJapaneseMinorFont'>,
+): ResolvedThemeCellFont {
+  const fallback = { family: font.name, weight: font.bold ? 700 : 400 };
+  if (!usesJapaneseCellFonts(worksheet)) return fallback;
+  const themeFace = themeFaceForCellFont(font, worksheet);
+  if (!themeFace) return fallback;
+
+  // Library policy: the theme face takes the cell's requested weight, and
+  // CSS font matching picks the installed face of that weight or synthesizes
+  // it, the same for every face. Excel keeps a theme face's own Light or
+  // Regular weight for a bold cell and strokes it (Windows Excel 16.0.20430
+  // PDF controls: 2 Tr, em / 35); which weights a face has is not knowable
+  // from the document, so that rule is not reproduced.
+  // The theme lists the face for the script Jpan, so it is an East Asian face
+  // (charset 0x80) whatever the cell font's own records say.
+  return { family: themeFace, weight: fallback.weight, fontData: { charset: 0x80 } };
+}
+
+function themeFaceForCellFont(
+  font: Pick<CellFont, 'scheme'>,
+  worksheet?: Pick<Worksheet, 'themeJapaneseMajorFont' | 'themeJapaneseMinorFont'>,
+): string | undefined {
+  return font.scheme === 'major' ? worksheet?.themeJapaneseMajorFont
+    : font.scheme === 'minor' ? worksheet?.themeJapaneseMinorFont : undefined;
+}
+
+export function cachedThemeCellFont(font: CellFont, state?: ThemeCellFontState): ResolvedThemeCellFont {
+  const themeFace = state?.japanese && themeFaceForCellFont(font, state);
+  if (!state || !themeFace) {
+    // A font naming no face paints with the workbook's default font (CSV and
+    // a workbook whose font 0 names none keep the generic chain).
+    const unnamed = !font.name?.trim() ? state?.defaultFace : undefined;
+    return unnamed
+      ? { family: unnamed.name, weight: font.bold ? 700 : 400, fontData: unnamed.data }
+      : { family: font.name, weight: font.bold ? 700 : 400 };
+  }
+  // Two theme faces × four requested bold/italic combinations. Neither the
+  // cached values nor the state contain a reference back to the worksheet.
+  const key = `${font.scheme}:${font.bold ? 1 : 0}:${font.italic ? 1 : 0}`;
+  let selected = state.cache.get(key);
+  if (!selected) {
+    selected = resolvedThemeCellFont(font, state);
+    if (state.cache.size < 8) state.cache.set(key, selected);
+  }
+  return selected;
+}
+
+export function buildFont(
+  ctx: CanvasRenderingContext2D, font: CellFont, cs = 1, cjkFallback?: CjkLang, text = '',
+  /** The font size in px: the painted one unless a measurement needs another. */
+  sizePx = Math.max(1, Math.round(font.size * PT_TO_PX * cs)),
+): string {
+  const style = font.italic ? 'italic ' : '';
+  const selected = cachedThemeCellFont(font, themeCellFontByContext.get(ctx));
+  const weight = selected.weight === 400 ? '' : `${selected.weight} `;
+  if ((font as SymbolCellFont).symbolUnicode) return `${style}${weight}${sizePx}px ${contextScoped(ctx, SYMBOL_UNICODE_FAMILIES)}`;
+  return `${style}${weight}${sizePx}px ${cellFontFamilies(ctx, font, cjkFallback, text)}`;
+}
+
+/** The CSS family list `font` paints `text` with in `ctx`: its face, or for a
+ *  font naming no face the workbook default font (cachedThemeCellFont). */
+export function cellFontFamilies(ctx: CanvasRenderingContext2D, font: CellFont, cjkFallback?: CjkLang, text = ''): string {
+  const selected = cachedThemeCellFont(font, themeCellFontByContext.get(ctx));
+  return contextScoped(ctx, fontStackFor(
+    selected.family, cjkFallback, text,
+    contextSubstitutions(ctx),
+    contextRegularAlias(ctx, selected.family),
+    // The style font's records describe its own face only.
+    selected.fontData
+      ?? (selected.family?.trim() === font.name?.trim() ? { family: font.family, charset: font.charset } : undefined),
+  ));
+}
+
+/** A cell or run font whose text converted from a symbol encoding
+ *  (symbol-paint.ts): it keeps the authored face's size and line metrics but
+ *  paints in {@link SYMBOL_UNICODE_FAMILIES}. Renderer-internal. */
+export type SymbolCellFont = CellFont & { readonly symbolUnicode?: true };
+
+/** The Unicode fallback face of converted symbol text: the sans class tail
+ *  without the authored symbol family or its substitute (a symbol cmap would
+ *  re-read a converted U+0020..U+00FF target as its own code). */
+export const SYMBOL_UNICODE_FAMILIES = DEFAULT_FONT_FAMILY;
