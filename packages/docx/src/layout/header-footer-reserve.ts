@@ -1,10 +1,22 @@
 import { convergeLayoutSteps, type LayoutIteration } from './convergence.js';
 import { stableFingerprint } from './fingerprint.js';
-import type { StoryLayout } from './types.js';
+import type { LayoutRect, StoryLayout } from './types.js';
+
+/** A positioned header or footer table that body text keeps clear of, in page
+ * coordinates (WORD_HEADER_FOOTER_POSITIONED_TABLE). */
+export interface PageStoryTableExclusion {
+  readonly id: string;
+  readonly bounds: LayoutRect;
+  readonly exclusionBounds: LayoutRect;
+  readonly overlap: 'never' | 'overlap';
+}
 
 export interface HeaderFooterReserve {
   readonly top: number;
   readonly bottom: number;
+  /** The positioned tables of the page's header and footer that reach the
+   * body interval; absent when none does. */
+  readonly tableExclusions?: readonly PageStoryTableExclusion[];
   /** Previous-pass provenance. A physical index can change section or slot when
    * content moves; that observation cannot reserve a different destination. */
   readonly observedPage?: Readonly<{
@@ -186,7 +198,8 @@ export function* convergeHeaderFooterReserveSteps<T, Y, C>(
   let initial: HeaderFooterReserveIteration<T> | null = iteration(seed);
   seed = undefined as unknown as T;
   if (!input.requiresConvergence && initial.reserves.every(
-    (reserve) => reserve.top === 0 && reserve.bottom === 0 && reserve.footnoteTopsPt === undefined,
+    (reserve) => reserve.top === 0 && reserve.bottom === 0 && reserve.footnoteTopsPt === undefined
+      && reserve.tableExclusions === undefined,
   )) return initial;
   const steps = convergeLayoutSteps<HeaderFooterReserveIteration<T>, Y, Carried>(
     initial,

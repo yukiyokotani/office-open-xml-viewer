@@ -692,6 +692,18 @@ export const WORD_EFFECTIVE_FLOATING_TABLE_POSITIONING = defineCompatibilityRule
   description: 'Use parser-retained effective positioning status rather than lexical tblpPr presence to decide whether a table leaves ordinary flow.',
 });
 
+export const WORD_HEADER_FOOTER_POSITIONED_TABLE = defineCompatibilityRule({
+  id: 'word-header-footer-positioned-table',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'legacy-2263-positioned-header-tables',
+    application: 'Microsoft Word for Microsoft 365',
+    version: 'build not recorded in the PDF exports',
+    platform: 'Windows (ExportAsFixedFormat)',
+  },
+  description: 'ECMA-376 §17.4.57 positions a table and does not say how one directly in a header or footer acts on the story and the page body. PDF controls (compatibility modes 14 and 15, header and footer, each pair of the horizontal and vertical anchors page, margin and text, and 14 flow cases each) show: (1) The table stands where §17.4.57 puts it on the destination page; vertAnchor="text" counts from the end of the content before it. It adds nothing to the extent of the story. (2) In mode 15 the text of the story keeps clear of the table, the text before it included, and the lines this adds count in the story extent; in mode 14 the story text is laid out as if the table were not there. (3) In both modes the body text of the page keeps clear of it, as of a positioned table of the body. (4) A text-anchored table that would pass the bottom edge of the page is moved up to it. A footer is placed by its layout before that move. (5) Two tables at one place overlap (tblOverlap omitted). An omitted mode and modes below 14 follow mode 14 without a measurement. Not measured: tblOverlap="never", body tables beside a header table, notes, and vertical sections, whose body does not avoid the table here.',
+});
+
 export const WORD_TABLE_CELL_SPACING_SCOPE_SHADOW = defineCompatibilityRule({
   id: 'word-table-cell-spacing-scope-shadow',
   evidence: {

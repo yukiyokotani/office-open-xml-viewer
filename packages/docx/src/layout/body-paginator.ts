@@ -1,3 +1,4 @@
+import { translateTableLayout } from './retained-geometry-translation.js';
 import { scaleInternalLimit } from '@silurus/ooxml-core/worker';
 import { layoutLimitScaleOf } from './runtime-state.js';
 import {
@@ -182,6 +183,7 @@ import {
   DEFAULT_RESERVE_PASS_LIMIT,
   headerStoryBodyReserveExtentPt,
   headerFooterOverflowReservePt,
+  type PageStoryTableExclusion,
   reservedBodyInterval,
   selectedHeaderFooterStory,
   type HeaderFooterReserve,
@@ -1488,7 +1490,7 @@ function* paginateBodyPassSteps(
   // (zero for unseen pages), preserving its fit decisions. After rejection,
   // freshPageExtent measures unseen recovery destinations separately;
   // exact final reserve convergence still validates the resulting pages.
-  const reserveForOpening = (owner: BodySectionLayoutInput, pageIndex: number, parityBlank = false, automaticOpening = false): HeaderFooterReserve => {
+  const measureReserveForOpening = (owner: BodySectionLayoutInput, pageIndex: number, parityBlank = false, automaticOpening = false): HeaderFooterReserve => {
     // A newly measured page may be smaller than the last complete pass's
     // unseen-page fit input. If overflow leaves that physical page empty,
     // observe the geometry already opened before trying another opening.
@@ -1546,6 +1548,14 @@ function* paginateBodyPassSteps(
           : { firstContentPageIndex: context.firstContentPageIndex }) },
     });
     measuredOpeningReserves.set(pageIndex, reserve);
+    return reserve;
+  };
+  // The positioned header and footer tables of each opened page.
+  const openedStoryTables = new Map<number, readonly PageStoryTableExclusion[]>();
+  const reserveForOpening: typeof measureReserveForOpening = (owner, pageIndex, ...rest) => {
+    const reserve = measureReserveForOpening(owner, pageIndex, ...rest);
+    if (reserve.tableExclusions) openedStoryTables.set(pageIndex, reserve.tableExclusions);
+    else openedStoryTables.delete(pageIndex);
     return reserve;
   };
   const initialReserve = reserveForOpening(input.initialSection, 0);
@@ -1644,6 +1654,11 @@ function* paginateBodyPassSteps(
     }
   }
   reserveSession = session;
+  const registerPageStoryTables = () => {
+    const tables = openedStoryTables.get(state.flow.pageIndex);
+    if (tables) session.registerPageStoryTables?.(tables);
+  };
+  registerPageStoryTables();
   const recoveredFreshReserves = new Map<string, HeaderFooterReserve>();
   const freshPageExtent = (target: BodyPaginationState): number => {
     const owner = owners.get(target.flow.section.sectionOccurrenceId);
@@ -2103,6 +2118,7 @@ function* paginateBodyPassSteps(
       automaticColumnStart = null;
       const nextLocation = acquisitionLocation(state);
       session.resetPageAcquisition(nextLocation);
+      registerPageStoryTables();
       resetNotePage();
       capturePageCheckpoint(nextEntryIndex);
       if (!skipPageAnchorPrescan) yield* prescanPageAnchors(state, nextEntryIndex, scanBodyAnchors);
@@ -5796,6 +5812,7 @@ function* paginateBodyPassSteps(
       resumeEntry = restorePageCheckpoint();
       restartEntryIndex = resumeEntry.entryIndex;
       session.resetPageAcquisition(acquisitionLocation(state));
+      registerPageStoryTables();
       // The page's upright block pins hold for every layout of it, and are
       // registered first: a drawing placed when the page's layout starts
       // lies below the pinned tables.
@@ -6200,7 +6217,9 @@ function plainStoryBlock(block: PaintNode): boolean {
  * (`extentPt`), from its layout without those frames' wrap exclusions; the
  * accepted layout is laid out once more with that band and the wraps
  * (WORD_FOOTER_PAGE_FRAME_FIXED_BAND). Text a frame pushes down then extends
- * below the footer distance instead of moving the band. Every other story's
+ * below the footer distance instead of moving the band. A footer whose
+ * positioned tables depend on the page takes its band in the same way
+ * (WORD_HEADER_FOOTER_POSITIONED_TABLE). Every other story's
  * `extentPt` is its own advance.
  */
 function layoutBandStory(
@@ -6444,7 +6463,7 @@ function measurePageHeaderFooterReserve(
         displayPageNumber: pageNumber.displayNumber,
       },
     );
-    if (source === null) return 0;
+    if (source === null) return { extentPt: 0, tables: [] };
     const layoutStory = session.layoutStory;
     if (!layoutStory) {
       throw new Error('Header/footer story layout requires a story-capable layout session');
@@ -6456,7 +6475,7 @@ function measurePageHeaderFooterReserve(
     const displayedExtentPt = headerFooterReservesDisplayedPart(displayedExtentMode)
       ? headerFooterDisplayedExtentPt(section.geometry.pageHeight, displayedExtentMode)
       : Number.POSITIVE_INFINITY;
-    const { story, extentPt } = layoutBandStory((band, pagePlacedFrameWrap) => truncateStoryToDisplayedExtent(layoutStory({
+    const { story, translation, extentPt } = layoutBandStory((band, pagePlacedFrameWrap) => truncateStoryToDisplayedExtent(layoutStory({
       source,
       pageStoryOwner: owner.sectionOccurrenceId,
       pageIndex,
@@ -6489,19 +6508,43 @@ function measurePageHeaderFooterReserve(
       ...(band ? { bandTranslationPt: band } : {}),
       ...(pagePlacedFrameWrap === false ? { pagePlacedFrameWrap } : {}),
     }), displayedExtentPt), kind, section.geometry);
-    return kind === 'header' ? headerStoryBodyReserveExtentPt(story) : extentPt;
+    return {
+      extentPt: kind === 'header' ? headerStoryBodyReserveExtentPt(story) : extentPt,
+      tables: story.blocks.flatMap((block): PageStoryTableExclusion[] => {
+        if (block.kind !== 'table' || !block.storyPositioned) return [];
+        const table = translateTableLayout(block, translation);
+        return [Object.freeze({
+          id: table.id,
+          bounds: Object.freeze({ ...table.flowBounds }),
+          exclusionBounds: Object.freeze({ ...table.storyPositioned!.exclusionBounds }),
+          overlap: table.storyPositioned!.overlap,
+        })];
+      }),
+    };
   };
-  return Object.freeze({
+  const header = measure('header');
+  const footer = measure('footer');
+  const reserve = {
     top: headerFooterOverflowReservePt(
-      measure('header'),
+      header.extentPt,
       section.geometry.marginTop,
       section.geometry.headerDistance,
     ),
     bottom: headerFooterOverflowReservePt(
-      measure('footer'),
+      footer.extentPt,
       section.geometry.marginBottom,
       section.geometry.footerDistance,
     ),
+  };
+  // Only a table that reaches the body interval costs the body another pass.
+  const interval = reservedBodyInterval(section.geometry, reserve);
+  const tableExclusions = [...header.tables, ...footer.tables].filter(({ exclusionBounds }) => (
+    exclusionBounds.yPt < interval.blockEndPt
+    && exclusionBounds.yPt + exclusionBounds.heightPt > interval.blockStartPt
+  ));
+  return Object.freeze({
+    ...reserve,
+    ...(tableExclusions.length === 0 ? {} : { tableExclusions: Object.freeze(tableExclusions) }),
   });
 }
 

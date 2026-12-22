@@ -1,4 +1,5 @@
 import type { LayoutParagraphBlock } from './layout-source-store.js';
+import type { PageStoryTableExclusion } from './header-footer-reserve.js';
 import type { SectionLayoutContext } from '../layout-context.js';
 import type { LayoutOptions } from './options.js';
 import type {
@@ -512,6 +513,9 @@ export interface BodyLayoutSession {
   prescanPageAnchors?(request: PageAnchorPrescanInput): BodyFlowRegistryDeltaPt | null;
   measureLineNumberGlyph(text: string): LineNumberGlyphMetrics;
   resetPageAcquisition(location: BodyAcquisitionLocation): void;
+  /** Registers the page's positioned header and footer tables before its body
+   * is laid out (WORD_HEADER_FOOTER_POSITIONED_TABLE). */
+  registerPageStoryTables?(tables: readonly PageStoryTableExclusion[]): void;
   moveAcquisitionCursor(location: BodyAcquisitionLocation): void;
   flowRegistrySnapshot(): BodyFlowRegistrySnapshotPt;
   commitFlowRegistryDelta(delta: BodyFlowRegistryDeltaPt): void;
