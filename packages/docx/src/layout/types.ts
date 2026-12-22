@@ -1593,7 +1593,8 @@ export interface NumberingMarkerShapeInput {
   /** TextShapeRequest.scriptClassLanguage of those run properties. */
   readonly scriptClassLanguage?: string;
   readonly kerning?: boolean;
-  /** A paragraph mark's own w:position (WORD_MARK_POSITION_LINE_HEIGHT). */
+  /** The w:position of a paragraph mark (WORD_MARK_POSITION_LINE_HEIGHT) or a
+   * numbering marker (WORD_NUMBERING_MARKER_POSITION). */
   readonly positionPt?: number;
   /** The level rPr is `w:vanish` (§17.9.6 + §17.3.2.41) on a tab-suffix label:
    * the label keeps its measured width and placement, but paint and the text

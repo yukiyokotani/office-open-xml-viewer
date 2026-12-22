@@ -2047,6 +2047,23 @@ export function performAddToLine(
   if (admission) recordLineAdmission(breakerState, admission, penBeforePx);
 }
 
+/** WORD_POSITIONED_RUN_LINE_BOX: a run with ruby counts in its line where it
+ * would stand without a w:position. */
+function positionMovesLineBox(s: LayoutTextSeg): boolean {
+  return s.positionExtendsLineBox !== false
+    && (rubyCellOf(s) === undefined || rubyUsesVerticalLine(s));
+}
+
+/** WORD_POSITIONED_RUN_LINE_BOX: the w:position of a tab moves its leader, not
+ * its line; its box goes with the text before it. */
+function tabBoxPositionPt(line: readonly LayoutSeg[], tab: LayoutTabSeg): number {
+  for (let index = line.length - 1; index >= 0; index -= 1) {
+    const item = line[index]!;
+    if ('text' in item) return positionMovesLineBox(item) ? item.position ?? 0 : 0;
+  }
+  return tab.position ?? 0;
+}
+
 /** Union one item's vertical contribution into the open line. */
 function addLineMetrics(
   operationState: PassOperationState,
@@ -2056,9 +2073,9 @@ function addLineMetrics(
   desc: number,
 ): void {
   const { breakerState, effectiveFontPx, ctx, scale, fontFamilyClasses } = operationState;
-  // The item's own w:position. A tab's box is measured without it.
-  const movedPx = 'isTab' in s || ('text' in s && s.positionExtendsLineBox !== false)
-    ? (s.position ?? 0) * scale : 0;
+  // What w:position moved the item's box by. A tab's box is measured without it.
+  const movedPx = 'isTab' in s ? tabBoxPositionPt(breakerState.currentLine, s) * scale
+    : 'text' in s && positionMovesLineBox(s) ? (s.position ?? 0) * scale : 0;
   if ('isTab' in s) {
     asc += movedPx;
     desc -= movedPx;
@@ -3194,7 +3211,7 @@ export function performTextSegmentBox(
       ascent += extraPx / 2;
       descent += extraPx / 2;
     }
-    if (s.positionExtendsLineBox !== false) {
+    if (positionMovesLineBox(s)) {
       // WORD_POSITIONED_RUN_LINE_BOX: the whole box moves (§17.3.2.24).
       const positionPx = (s.position ?? 0) * scale;
       ascent += positionPx;

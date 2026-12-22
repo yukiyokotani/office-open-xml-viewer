@@ -565,11 +565,8 @@ export interface LayoutTextSeg extends LayoutSegSource {
    *  applied as a y-offset to the glyphs and decorations without changing the
    *  font size. Absent ⇒ 0. */
   position?: number;
-  /** Line-relative baseline shift in points, resolved when the line is closed.
-   * When every metric-bearing item has the same `position`, half of the common
-   * displacement is retained so its enlarged line box shares the surplus above
-   * and below the glyphs. The authored, style-resolved value remains in
-   * `position` for the retained model. */
+  /** `position` as placed: all of it, except that a vertical line whose text
+   * shares one position stays on its axis (WORD_VERTICAL_LINE_CENTRED_BOX). */
   lineRelativePosition?: number;
   /** Whether shifted ink contributes to this retained segment's line extent.
    * False only for the fixed-line-count drop-cap compatibility projection. */
@@ -628,6 +625,8 @@ export interface LayoutTabSeg extends LayoutSegSource {
   fontSize: number;  // pt — for line-height purposes
   /** pt — w:position of the tab's run, which moves its box. */
   position?: number;
+  /** `position` as placed on a horizontal line; moves leader and underline. */
+  lineRelativePosition?: number;
   /** LIBREOFFICE_FONT_LINE_BOX: the tab takes its own face's sides below
    * instead of the synthetic em box. */
   textOwnedLineBox?: true;

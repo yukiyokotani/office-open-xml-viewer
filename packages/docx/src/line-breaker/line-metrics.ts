@@ -192,10 +192,8 @@ export function lineBoxHeight(
       // ECMA-376 §17.3.2.24 defines the signed run baseline position, and
       // §17.3.1.33 defines the auto multiplier, but neither defines their
       // joint line allocation. The displacement is NOT multiplied
-      // (WORD_POSITIONED_RUN_LINE_BOX). A numbering marker taller than the line
-      // counts in the single line.
-      const single = Math.max(positionAuto.normalSinglePx, natural - positionAuto.extraPx);
-      return single * ls.value + positionAuto.extraPx;
+      // (WORD_POSITIONED_RUN_LINE_BOX).
+      return positionAuto.normalSinglePx * ls.value + positionAuto.extraPx;
     }
     return natural * ls.value;
   }
@@ -531,7 +529,7 @@ export function paragraphMarkLineMetrics(
   // WORD_MARK_POSITION_LINE_HEIGHT: the raise moves the box of the mark; what
   // it adds to the single line counts wherever the single line does.
   void WORD_MARK_POSITION_LINE_HEIGHT;
-  if (positionPt !== 0 && wordLineBoxes && !verticalLine) {
+  if (positionPt !== 0 && wordLineBoxes) {
     const natural = asc + desc;
     asc = Math.max(0, asc + positionPt * scale);
     desc = Math.max(0, desc - positionPt * scale);
@@ -632,11 +630,10 @@ export function paragraphMarkLineHeight(
   markShapeInput?: NumberingMarkerShapeInput,
   useFeLayout = false,
   emptyMark = false,
-  positionPt = 0,
 ): number {
   return paragraphMarkLineMetrics(
     para, scale, grid, paraHasRuby, eastAsian, ctx, fontFamilyClasses, effectiveLineSpacing,
-    resolvedLocalFonts, textLayoutService, markShapeInput, useFeLayout, 0, emptyMark, false, positionPt,
+    resolvedLocalFonts, textLayoutService, markShapeInput, useFeLayout, 0, emptyMark,
   ).advancePx;
 }
 

@@ -134,6 +134,11 @@ export interface LineBreakerPassInput {
   }>;
 }
 
+function runsVertically(segment: LayoutSeg): boolean {
+  return 'text' in segment
+    && (segment.verticalRun === true || segment.tateChuYoko === true || segment.verticalFrameRun === 'upright');
+}
+
 /**
  * One immutable-input line-break pass; all mutable line state is pass-local.
  * This driver is deliberately a longer, flat wiring function: it binds the
@@ -538,8 +543,10 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
         // A vertical line positioned uniformly stays on its axis
         // (WORD_VERTICAL_LINE_CENTRED_BOX); its runs paint relative to it.
         if ('text' in segment) segment.lineRelativePosition = (segment.position ?? 0)
-          - (segment.verticalRun || segment.tateChuYoko || segment.verticalFrameRun === 'upright'
-            ? positionReference ?? 0 : 0);
+          - (runsVertically(segment) ? positionReference ?? 0 : 0);
+        else if ('isTab' in segment && segment.position && !line.segments.some(runsVertically)) {
+          segment.lineRelativePosition = segment.position;
+        }
       }
     }
     start = end;

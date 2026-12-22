@@ -8956,6 +8956,7 @@ fn resolve_numbering_marker(
         color_auto,
         picture_bullet,
         marker_hidden,
+        marker_position,
     ) = num_map.get_level(num_id, marker_level).map(|level| {
         let mut marker_run = paragraph_mark_run.clone();
         apply_direct_run(&mut marker_run, &level.rpr);
@@ -8982,6 +8983,7 @@ fn resolve_numbering_marker(
             // counts. `w:specVanish` only affects the paragraph mark's joining
             // and is not read here.
             level.rpr.vanish == Some(true),
+            marker_run.position.filter(|&position| position != 0.0),
         )
     })?;
     let counter = action.fixed_counter.or(running_counter).unwrap_or(0);
@@ -8999,6 +9001,7 @@ fn resolve_numbering_marker(
     let font_facts = font_facts.map(|facts| RunFontFacts {
         vanish: marker_hidden.then_some(true),
         inserted_by,
+        position: marker_position,
         ..facts
     });
     // §17.9.24 + §17.3.2.41: a hidden label draws nothing. With a space or
@@ -38303,6 +38306,22 @@ mod numbering_marker_color_tests {
         let mark = bullet_para("", "", "<w:rPr><w:vanish/></w:rPr>", "");
         assert_eq!(mark.numbering.as_ref().unwrap().text, "•");
         assert_eq!(vanish(&mark), None);
+    }
+
+    /// §17.3.2.24 — the label takes the `w:position` of its level's rPr, else
+    /// that of the paragraph mark.
+    #[test]
+    fn numbering_marker_carries_its_resolved_position() {
+        let position = |level: &str, mark: &str| {
+            let paragraph = bullet_para(level, "", mark, "");
+            paragraph.numbering.unwrap().font_facts.unwrap().position
+        };
+        let raised = r#"<w:rPr><w:position w:val="12"/></w:rPr>"#;
+        let unmoved = r#"<w:rPr><w:position w:val="0"/></w:rPr>"#;
+        assert_eq!(position("", ""), None);
+        assert_eq!(position("", raised), Some(6.0));
+        assert_eq!(position(unmoved, raised), None);
+        assert_eq!(position(raised, ""), Some(6.0));
     }
 
     /// §17.13.5.18 — `w:ins` in the paragraph mark's rPr makes the label part of

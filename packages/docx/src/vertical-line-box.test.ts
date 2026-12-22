@@ -393,7 +393,7 @@ describe('ruby alignment (WORD_RUBY_ALIGN_PLACEMENT)', () => {
 });
 
 describe('review regressions', () => {
-  it('keeps horizontal ruby on the line baseline when its base is raised', () => {
+  it('raises horizontal ruby with its base (WORD_POSITIONED_RUN_LINE_BOX)', () => {
     const ruby = { text: 'かんじ', fontSizePt: 5, hpsRaisePt: 9 };
     const line = layoutParagraph([
       { text: '前' }, { text: '漢字', ruby, position: 4 }, { text: '後' },
@@ -402,7 +402,7 @@ describe('review regressions', () => {
     expect(line.baselinePt).toBeCloseTo(74);
     const base = textPlacements(line).find((entry) => entry.ruby)!;
     expect(base.paintOps[0]!.offset.yPt).toBeCloseTo(-4);
-    for (const op of base.ruby!.paintOps) expect(op.origin.yPt).toBeCloseTo(65);
+    for (const op of base.ruby!.paintOps) expect(op.origin.yPt).toBeCloseTo(61);
   });
 
   it.each([undefined, 'tbRl'])('widens a split base to its longer guide (%s)', (direction) => {

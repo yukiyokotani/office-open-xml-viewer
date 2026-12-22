@@ -220,7 +220,7 @@ export interface InternalRunFontFacts extends InternalRunSlotMetadata {
   bold?: boolean;
   italic?: boolean;
   kerning?: number;
-  /** Paragraph-mark facts: w:position (§17.3.2.24, pt, positive raises). */
+  /** Paragraph-mark and numbering facts: w:position (§17.3.2.24, pt, positive raises). */
   position?: number;
 }
 
@@ -2151,6 +2151,7 @@ export function numberingMarkerShapeInput(
     // §17.9.6 + §17.3.2.41: the label is hidden, its suffix is not.
     ...(facts?.vanish === true ? { hidden: true as const } : {}),
     ...(facts?.insertedBy === undefined ? {} : { insertedBy: facts.insertedBy }),
+    ...(facts?.position ? { positionPt: facts.position } : {}),
   };
   // (Inline field reads: properties naming no language beyond w:eastAsia call nothing.)
   if (facts && (facts.lang !== undefined || facts.langBidi !== undefined

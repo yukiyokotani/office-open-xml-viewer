@@ -3242,8 +3242,8 @@ pub struct RunFontFacts {
     pub lang_bidi_automatic: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kerning: Option<f64>,
-    /// Paragraph-mark facts only: ECMA-376 §17.3.2.24 `w:position` (pt,
-    /// positive raises). It adds to the height of an empty paragraph.
+    /// Paragraph-mark and numbering-marker facts only: ECMA-376 §17.3.2.24
+    /// `w:position` (pt, positive raises).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position: Option<f64>,
 }
