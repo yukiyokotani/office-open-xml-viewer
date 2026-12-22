@@ -18278,7 +18278,7 @@ describe('#738 — explicit majorUnit honored on every value axis (§21.2.2.103)
       series: [series({ name: 'S', values: [20, 60, 80, 100] })],
       valAxisMajorUnit: 70,
     });
-    // Radar skips the center 0-label, so labels are the ring values.
+    // The labels are the axis minimum and the ring values.
     expect(new Set(coarse).size).toBeLessThan(new Set(auto).size);
     expect(coarse).toContain(70);
   });
@@ -18723,6 +18723,99 @@ describe('authored minor tick marks are painted between major ticks', () => {
 });
 
 describe('radar value-axis planning', () => {
+  it('labels the axis minimum and keeps `ctr` category labels outside their vertices', () => {
+    const radar = (over: Partial<ChartModel>) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard',
+        categories: ['top', 'right', 'bottom', 'left'],
+        series: [series({ name: 'S', values: [10, 20, 30, 40] })],
+        catAxisLabelAlignment: 'ctr', ...over,
+      }), RECT, 1);
+      return rec;
+    };
+    const rec = radar({});
+    const align = (name: string) => rec.texts.find(text => text.text === name)?.align;
+    expect([align('top'), align('right'), align('bottom'), align('left')])
+      .toEqual(['center', 'left', 'center', 'right']);
+    expect(rec.texts.some(text => text.text === '0')).toBe(true);
+    expect(radar({ catAxisLabelAlignment: null }).texts).toEqual(rec.texts);
+  });
+
+  it.each([[576, 336], [480, 288], [360, 216], [300, 260], [240, 240], [220, 200]])(
+    'wraps category labels that do not fit beside a %i x %i chart and loses none of their text', (w, h) => {
+      const categories = ['Communication', 'Problem solving', 'Leadership', 'Technical skills', 'Teamwork', '計画\u3000がくしゅう'];
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard', categories, showLegend: false,
+        series: [series({ name: 'S', values: [2, 3, 4, 5, 6, 7] })],
+        catAxisLabelAlignment: 'ctr', catAxisFontSizeHpt: 900, valAxisHidden: true,
+      }), { x: 0, y: 0, w, h }, 4 / 3);
+      expect(rec.texts.map(text => text.text).join('').replace(/\s/g, ''))
+        .toBe(categories.join('').replace(/\s/g, ''));
+    });
+
+  it('centres the lines of a wrapped radar label beside its vertex, on the height of one line', () => {
+    const label = (name: string) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard', showLegend: false, valAxisHidden: true,
+        categories: ['a', name, 'c', name], series: [series({ name: 'S', values: [1, 2, 3, 4] })],
+        catAxisLabelAlignment: 'ctr', catAxisFontSizeHpt: 900,
+      }), { x: 0, y: 0, w: 320, h: 240 }, 4 / 3);
+      return rec.texts.filter(text => name.split(' ').includes(text.text));
+    };
+    const [oneRight, oneLeft] = label('b');
+    const wrapped = label('team lead');
+    expect(wrapped.map(line => [line.text, line.align])).toEqual([
+      ['team', 'center'], ['lead', 'center'], ['team', 'center'], ['lead', 'center'],
+    ]);
+    expect(wrapped[0].x).toBe(wrapped[1].x);
+    expect(wrapped[0].x).toBeGreaterThan(oneRight.x);
+    expect(wrapped[2].x).toBeLessThan(oneLeft.x);
+    expect((wrapped[0].y + wrapped[1].y) / 2).toBeCloseTo(oneRight.y, 6);
+  });
+
+  it('grows a wrapped label above the top vertex and below the bottom one', () => {
+    const lines = (name: string) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard', showLegend: false, valAxisHidden: true,
+        categories: [name, 'b', name, 'd'], series: [series({ name: 'S', values: [1, 2, 3, 4] })],
+        catAxisLabelAlignment: 'ctr', catAxisFontSizeHpt: 900,
+      }), RECT, 1);
+      return rec.texts.filter(text => text.text !== 'b' && text.text !== 'd').map(text => text.y);
+    };
+    const [top, bottom] = lines('a');
+    const wrapped = lines('a\nz');
+    expect(wrapped[1]).toBeCloseTo(top, 6);
+    expect(wrapped[0]).toBeLessThan(top);
+    expect(wrapped[2]).toBeCloseTo(bottom, 6);
+    expect(wrapped[3]).toBeGreaterThan(bottom);
+  });
+
+  it('draws the spokes only where the value axis has a line', () => {
+    const spokes = (valAxisLineHidden: boolean) => {
+      const styles: string[] = [];
+      const rec = recordingCtx();
+      const ctx = new Proxy(rec.ctx, {
+        get: (target, key) => {
+          const value = Reflect.get(target, key) as unknown;
+          if (key === 'stroke') return () => { styles.push(String(target.strokeStyle)); };
+          return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+        },
+        set: (target, key, value) => Reflect.set(target, key, value),
+      });
+      renderChart(ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard', showLegend: false, categories: ['A', 'B', 'C'],
+        series: [series({ name: 'S', values: [1, 2, 3] })], valAxisLineHidden,
+      }), RECT, 1);
+      return styles.filter(style => style === '#bbb').length;
+    };
+    expect(spokes(false)).toBe(3);
+    expect(spokes(true)).toBe(0);
+  });
+
   it('honors the authored inner plot-area layout', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, baseModel({
@@ -18811,7 +18904,8 @@ describe('radar value-axis planning', () => {
       valAxisMinorGridlines: true, valAxisMinorGridlineColor: '123456',
       valAxisMinorTickMark: 'none',
     }), RECT, 1);
-    expect(rec.texts.some(item => item.text === '50')).toBe(false);
+    // The minimum is labelled at the center; it has no ring.
+    expect(rec.texts.some(item => item.text === '50')).toBe(true);
     expect(rec.texts.some(item => item.text === '75')).toBe(true);
     expect(rec.segs.filter(segment => segment.ss === '#123456').length).toBeGreaterThan(0);
   });

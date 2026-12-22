@@ -16,8 +16,10 @@ import {
 import { computeChartFrame } from '../layout.js';
 import { automaticRadarMajorUnit, planNumericValueAxis } from '../axis-scale.js';
 import { axisLineWidthPx, resolveAxisLine } from '../axis-style.js';
-import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
-import { axisLabelLineHeightPx, fillAuthoredText } from '../chart-text-lines.js';
+import { chartFormatSections, formatCategoryLabelText } from '../chart-number-format.js';
+import {
+  authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, fillSideLabelLines, measureAuthoredTextWidth,
+} from '../chart-text-lines.js';
 import { categoryLabelOffsetPx } from '../category-spacing.js';
 
 import { chartDataPointStyleRole, chartSeriesVariesByPoint } from '../effective-style.js';
@@ -30,7 +32,7 @@ import { chartColor, indexPointOverrides, applyClassicStyleLine, paintClassicVar
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { drawAxisTick, valGridStroke, valMinorGridStroke, valAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, axisLabelPx, axisLabelAscentPx, catLabelsVisible } from '../shared/axis.js';
+import { drawAxisTick, valGridStroke, valMinorGridStroke, valAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, axisLabelPx, axisLabelAscentPx, catLabelsVisible, wrapMeasuredText } from '../shared/axis.js';
 import { drawChartTitleForLayout } from '../shared/title.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
 import { drawChartMarker } from '../shared/markers.js';
@@ -168,17 +170,19 @@ export function renderRadarChart(
     if (majorGrid.dash.length > 0) ctx.setLineDash(previousDash);
   }
 
+  // The spokes are the line of the value axis: Office draws none where the axis
+  // has `<a:ln><a:noFill/>` (Windows Excel and PowerPoint PDFs).
   ctx.strokeStyle = '#bbb'; ctx.lineWidth = 0.5;
-  for (let i = 0; i < n; i++) {
+  if (!chart.valAxisLineHidden) for (let i = 0; i < n; i++) {
     const a = spoke(i);
     ctx.beginPath(); ctx.moveTo(cx2, cy2);
     ctx.lineTo(cx2 + Math.cos(a) * rd, cy2 + Math.sin(a) * rd); ctx.stroke();
   }
 
   // Radial tick labels on the top (12 o'clock) spoke — Excel places the value
-  // axis there for radar charts. Respect <c:valAx><c:delete val="1"/> when the
-  // caller hides the axis, and skip the 0-label at the center to avoid
-  // overlapping the origin point.
+  // axis there for radar charts, from the axis minimum at the center outwards
+  // (Windows Excel and PowerPoint PDFs show the 0). Respect
+  // <c:valAx><c:delete val="1"/> when the caller hides the axis.
   if (!chart.valAxisHidden) {
     const valAxPx = axisLabelPx(chart.valAxisFontSizeHpt, h, ptToPx);
     const valLabelAscentPx = axisLabelAscentPx(ctx, chart, 'val', valAxPx);
@@ -191,11 +195,11 @@ export function renderRadarChart(
     ctx.fillStyle = chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    for (const v of ringValues) {
+    for (const v of radarAxisPlan.majorTicks) {
       const rr = radarFrac(v) * rd;
       const y = cy2 - rr;
       const valAxisLine = resolveAxisLine(chart.valAxisLineColor, chart.valAxisLineWidthEmu, ptToPx);
-      drawAxisTick(
+      if (rr > 0) drawAxisTick(
         ctx, chart.valAxisMajorTickMark, 'val', cx2, y,
         valAxisLine.color, valAxisLine.width, false, chart.valAxisLineHidden, 'major', ptToPx,
         chart.valAxisLineDash, valLabelAscentPx,
@@ -235,36 +239,44 @@ export function renderRadarChart(
     chart.catAxisFontItalic ?? false,
   );
   ctx.fillStyle = chart.catAxisFontColor ? `#${chart.catAxisFontColor}` : '#444';
-  ctx.textBaseline = 'middle';
-  // Spoke labels radiate from just outside the ring. Cap each at the room
-  // between its anchor and the nearest horizontal plot edge so long category
-  // names are elided instead of overrunning the chart frame. Left/right-aligned
-  // labels extend toward one edge; centered (top/bottom) labels straddle the
-  // anchor, so give them twice the smaller side.
+  // Spoke labels radiate from just outside the ring. Each has the room between
+  // its anchor and the nearest horizontal plot edge; a longer label wraps there
+  // instead of overrunning the chart frame, and loses no text: a Word PDF of
+  // radar charts 82 mm wide wraps the same labels. Left/right-aligned labels extend
+  // toward one edge and are centred on the height of their vertex; centered
+  // (top/bottom) labels straddle the anchor, so they have twice the smaller
+  // side, and further lines grow away from the ring.
   const plotLeftX = cx2 - pw / 2;
   const plotRightX = cx2 + pw / 2;
+  const radarCatLineHeightPx = axisLabelLineHeightPx(radarCatFontPx);
   if (!chart.catAxisHidden && catLabelsVisible(chart)) for (let i = 0; i < n; i++) {
     const a = spoke(i);
     const radialLabelOffset = categoryLabelOffsetPx(12, chart.catAxisLabelOffsetPercent);
     const lx = cx2 + Math.cos(a) * (rd + radialLabelOffset);
     const ly = cy2 + Math.sin(a) * (rd + radialLabelOffset);
+    // `lblAlgn="ctr"` (§21.2.2.90), which Office writes on every category axis,
+    // keeps a label outside its vertex instead of centring it on the anchor
+    // (Windows Excel, PowerPoint and Word PDFs). `l` and `r` are unmeasured.
     const authoredAlignment = chart.catAxisLabelAlignment;
-    const align: CanvasTextAlign = authoredAlignment === 'l'
+    const side = authoredAlignment === 'l'
       ? 'left'
       : authoredAlignment === 'r'
         ? 'right'
-        : authoredAlignment === 'ctr'
-          ? 'center'
-          : Math.cos(a) < -0.1 ? 'right' : Math.cos(a) > 0.1 ? 'left' : 'center';
-    ctx.textAlign = align;
-    const maxPx =
-      align === 'right' ? lx - plotLeftX
-        : align === 'left' ? plotRightX - lx
-          : 2 * Math.min(plotRightX - lx, lx - plotLeftX);
+        : Math.cos(a) < -0.1 ? 'right' : Math.cos(a) > 0.1 ? 'left' : 'center';
+    const maxPx = Math.max(1,
+      side === 'right' ? lx - plotLeftX
+        : side === 'left' ? plotRightX - lx
+          : 2 * Math.min(plotRightX - lx, lx - plotLeftX));
     // §21.2.2.71: format numeric-serial categories via the category-axis
     // numFmt; string spoke labels pass through unchanged.
-    const label = formatCategoryLabel((cats[i] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catsNumeric, chart.regionalFormat);
-    fillAuthoredText(ctx, label, lx, ly, axisLabelLineHeightPx(radarCatFontPx), maxPx);
+    const label = formatCategoryLabelText((cats[i] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catsNumeric, chart.regionalFormat);
+    const lines = measureAuthoredTextWidth(ctx, label.text) <= maxPx
+      ? authoredTextLines(label.text)
+      : wrapMeasuredText(ctx, label, maxPx);
+    const outward = side === 'center'
+      ? Math.sign(Math.sin(a)) * (lines.length - 1) * radarCatLineHeightPx / 2
+      : 0;
+    fillSideLabelLines(ctx, lines, lx, ly + outward, side, radarCatLineHeightPx);
   }
 
   // ECMA-376 §21.2.3.10 c:radarStyle — "filled" closes the polygon with a
