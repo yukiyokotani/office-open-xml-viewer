@@ -41,7 +41,7 @@ import {
   numberingMarkerLogicalInterval,
   type NumberingMarkerGeometry,
 } from './numbering-marker.js';
-import { wordAutofitEmptyParagraphHasNoIntrinsicContent } from './table-compatibility.js';
+import { wordAutofitEmptyParagraphHasNoIntrinsicContent, wordAutofitWrappingPictureWidthPt } from './table-compatibility.js';
 
 export interface ParagraphIntrinsicWidths {
   readonly minWidthPt: number;
@@ -92,10 +92,13 @@ export function measureTableCellIntrinsicWidths(
     const intrinsic = element.type === 'paragraph'
       ? emptyParagraph ? { minWidthPt: 0, maxWidthPt: 0 } : dependencies.paragraph(element)
       : dependencies.nestedTable(element);
-    minContentWidthPt = Math.max(minContentWidthPt, intrinsic.minWidthPt);
-    maxContentWidthPt = Math.max(maxContentWidthPt, intrinsic.maxWidthPt);
+    const pictureWidthPt = element.type === 'paragraph' && tableLayout === 'autofit'
+      ? wordAutofitWrappingPictureWidthPt(element) : 0;
+    minContentWidthPt = Math.max(minContentWidthPt, intrinsic.minWidthPt, pictureWidthPt);
+    maxContentWidthPt = Math.max(maxContentWidthPt, intrinsic.maxWidthPt, pictureWidthPt);
     noWrapContentWidthPt = Math.max(
       noWrapContentWidthPt,
+      pictureWidthPt,
       intrinsic.noWrapWidthPt ?? intrinsic.maxWidthPt,
     );
   }

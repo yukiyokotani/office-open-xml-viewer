@@ -415,6 +415,12 @@ export interface LineFloatReference {
   readonly readingDirection: 'ltr' | 'rtl';
   /** Compatibility policy projected by paragraph layout; generic geometry preserves continuous through-wrap search. */
   readonly stepThroughPolygons?: boolean;
+  /** WORD_SQUARE_WRAP_GAP before mode 15 (`soleGapWindow`). */
+  readonly soleGapHoldsLine?: boolean;
+  /** The line starts with an object, follows a clearing break or belongs to a
+   * paragraph with a tab, or one with w:keepLines that does not open its page
+   * or column: `soleGapHoldsLine` does not apply. */
+  readonly keepsHead?: boolean;
 }
 
 function effectiveWrapSide(
@@ -1012,6 +1018,69 @@ function objectIntervalsAtTop(
   return edge === null
     ? floatBlockedIntervals(float, topY, probeH, paraXLeft, paraXRight, reference, ownExtent)
     : floatBlockedIntervals(float, edge, TIGHT_EDGE_PROBE_PT, paraXLeft, paraXRight, reference, ownExtent);
+}
+
+/** WORD_SQUARE_WRAP_GAP before mode 15: the column's gaps that can hold a
+ * line of the band [topY, topY + probeH], where every object the band meets
+ * is a square one with a least width (not an upright table); null elsewhere. */
+function usableColumnGaps(
+  prepared: PreparedFloatWrap,
+  topY: number,
+  probeH: number,
+  paraXLeft: number,
+  paraXRight: number,
+  columnXLeftPt: number,
+  columnXRightPt: number,
+  reference: LineFloatReference,
+): { l: number; r: number }[] | null {
+  if (!Number.isFinite(columnXLeftPt) || !Number.isFinite(columnXRightPt)) return null;
+  const blocked: { l: number; r: number }[] = [];
+  let leastPt = 0;
+  for (const float of prepared.floats) {
+    const { rect } = float;
+    if (!floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt)
+      || rect.exemptLineTopPt === topY
+      || !(topY + probeH > rect.yTop && topY < rect.yBottom)) continue;
+    if (rect.mode !== 'square' || float.polygon || rect.bandStartInclusive || rect.leastBoundedGapPt === undefined) return null;
+    leastPt = Math.max(leastPt, rect.leastBoundedGapPt);
+    // Beside the paragraph's band an object only bounds a gap (lineObjectRole).
+    const side = floatOverlapsColumnX(rect as FloatRect, paraXLeft, paraXRight)
+      ? effectiveWrapSide(float, reference) : 'bothSides';
+    blocked.push({
+      l: side === 'right' ? columnXLeftPt : rect.xLeft,
+      r: side === 'left' ? columnXRightPt : rect.xRight,
+    });
+  }
+  if (blocked.length === 0) return null;
+  const gaps: { l: number; r: number }[] = [];
+  let cursor = columnXLeftPt;
+  for (const { l, r } of [...blocked.sort((a, b) => a.l - b.l), { l: columnXRightPt, r: columnXRightPt }]) {
+    if (l - cursor >= leastPt - FLOAT_OVERLAP_EPS) gaps.push({ l: cursor, r: l });
+    cursor = Math.max(cursor, r);
+  }
+  return gaps;
+}
+
+/** WORD_SQUARE_WRAP_GAP before mode 15: the window of a line in the column's
+ * only usable gap, whatever the line needs. Where the paragraph's indents leave
+ * no width in the gap, a window without width stands at the start of the later of
+ * the two, gap or paragraph. */
+function soleGapWindow(
+  gaps: readonly Readonly<{ l: number; r: number }>[] | null,
+  topY: number,
+  paraXLeft: number,
+  paraXRight: number,
+  columnXLeftPt: number,
+  columnXRightPt: number,
+  reference: LineFloatReference,
+): { topY: number; xOffset: number; maxWidth: number } | null {
+  if (gaps?.length !== 1) return null;
+  const { l, r } = gaps[0]!;
+  // A paragraph may reach out of its column.
+  const left = l === columnXLeftPt ? paraXLeft : Math.max(l, paraXLeft);
+  const right = r === columnXRightPt ? paraXRight : Math.min(r, paraXRight);
+  return right > left ? { topY, xOffset: left - paraXLeft, maxWidth: right - left }
+    : { topY, xOffset: (reference.readingDirection === 'rtl' ? right : left) - paraXLeft, maxWidth: 0 };
 }
 
 function lineWindowAtY(
@@ -3171,8 +3240,16 @@ function computePreparedLineFloatWindowCore(
   // refuses at all (`clearRefusalCover`, below).
   let floor = topY;
   const active = hints === undefined ? null : activeFloats(scope, probeH, counters);
+  // A stop line (a later gap of the same line) judges each window itself.
+  const usableGaps = reference.soleGapHoldsLine === true && !reference.keepsHead && hints === undefined
+    && hasSquareLeastBoundedGap(whole)
+    ? (y: number) => usableColumnGaps(
+      whole, y, probeH, paraXLeft, paraXRight, columnXLeftPt, columnXRightPt, reference) : null;
   const evaluate = (candidateY: number) => {
     if (diagnostics) diagnostics.evaluatedYCount += 1;
+    const sole = usableGaps && soleGapWindow(
+      usableGaps(candidateY), candidateY, paraXLeft, paraXRight, columnXLeftPt, columnXRightPt, reference);
+    if (sole) return sole;
     return lineWindowAtY(
       candidateY, probeH, paraXLeft, paraXRight, maxWidth, active === null ? scope : active(floor, candidateY),
       columnXLeftPt, columnXRightPt, reference,
@@ -3326,7 +3403,8 @@ function computePreparedLineFloatWindowCore(
     }
     let next: number;
     let nextOnGrid: boolean;
-    const steppingHere: boolean = cursorOnGrid && tightAt(cursor);
+    const steppingHere: boolean = cursorOnGrid && (tightAt(cursor)
+      || (pitch !== null && stepBudget > 0 && usableGaps !== null && (usableGaps(cursor)?.length ?? 0) > 1));
     // How far a refused stretch is of use to the move below: on the line
     // grid the next position is asked about by itself, so the stretch is
     // not followed; between line-step regions up to where a contour's

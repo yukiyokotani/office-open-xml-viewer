@@ -990,10 +990,15 @@ pub(crate) fn load_drawing_charts(
                     &related_parts.image_relationships,
                     theme_images,
                 );
+                let mut omissions = ooxml_common::chart::Office2007Omissions::default();
                 let user_shapes_xml = if is_chartex {
                     None
                 } else {
                     parse_guarded(&chart_xml).ok().and_then(|chart_doc| {
+                        omissions = ooxml_common::chart::Office2007Omissions::load(
+                            |part| read_zip_string(archive, part).ok(),
+                            &chart_doc,
+                        );
                         ooxml_common::chart::load_chart_user_shapes_xml(
                             |part| read_zip_string(archive, part).ok(),
                             &chart_path,
@@ -1073,6 +1078,7 @@ pub(crate) fn load_drawing_charts(
                 let Some(mut chart) = chart_opt else {
                     continue;
                 };
+                omissions.apply(&mut chart);
                 if !is_chartex {
                     apply_excel_classic_chart_space_frame(&mut chart);
                 }
