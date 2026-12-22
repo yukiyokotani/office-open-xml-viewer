@@ -2,7 +2,7 @@ import { advanceLineBoundary } from './source-cursor.js';
 import { retractLineItems } from './line-admission.js';
 import { placedUnitOf } from './ruby-cell.js';
 import type { KinsokuRules } from '@silurus/ooxml-core';
-import { DEFAULT_KINSOKU_RULES, graphemeClusterOffsets, isCjkBreakChar } from '@silurus/ooxml-core';
+import { DEFAULT_KINSOKU_RULES, graphemeClusterOffsets, isCjkBreakChar, lineBreakClass } from '@silurus/ooxml-core';
 import type { TextBreakWindow } from './text-break-window.js';
 import { type LayoutImageSeg, type LayoutMathSeg, type LayoutSeg, type LayoutTabSeg, type LayoutTextSeg } from './model.js';
 import { gluedMemberMayRetract, isInklessLineItem, type createLineBreakerState } from './break-queue.js';
@@ -447,6 +447,26 @@ function cjkSeamLeadForbidden(
   if (lead === undefined || !kinsoku.lineStartForbidden.has(lead) || spaceBefore(line, point)) return false;
   const end = clusterBaseEndingAt(line, point);
   return isCjkBreakChar(lead) || (end !== undefined && isCjkBreakChar(end));
+}
+
+/** Whether the per-character table keeps `lead` from beginning a line after
+ * `line`: a CJK mark, or a mark that ends CJK text, itself or after other such
+ * marks. A mark of a word of another script is not: a unit wider than its line
+ * is cut before it as before any character (WORD_OVERLONG_TOKEN_EMERGENCY_BREAK). */
+export function markOfCjkText(
+  line: readonly LineItem[], lead: number, kinsoku: Pick<KinsokuRules, 'lineStartForbidden'>,
+): boolean {
+  if (!kinsoku.lineStartForbidden.has(lead)) return false;
+  let base = lead;
+  for (let point: LinePoint = { index: line.length, offset: 0 }; kinsoku.lineStartForbidden.has(base);) {
+    if (isCjkBreakChar(base)) return true;
+    const before = clusterBaseEndingAt(line, point);
+    const previous = previousPoint(line, point);
+    if (before === undefined || previous === undefined) return false;
+    base = before;
+    point = previous;
+  }
+  return isCjkBreakChar(base) || lineBreakClass(base) === 'ID';
 }
 
 /** UAX #14 LB13: ASCII closing punctuation (CL, CP), exclamation (EX) and

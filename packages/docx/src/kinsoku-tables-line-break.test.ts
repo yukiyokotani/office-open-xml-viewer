@@ -360,11 +360,9 @@ describe('a table member in its own run after other text', () => {
       const forbidden = table.perCharacter && table.start.includes(mark);
       expect(lines([ideographs, mark], language(lang)), lang)
         .toEqual(forbidden ? [ideographs.slice(0, -1), `漢${mark}`] : [ideographs, mark]);
-      // Taking a digit down would cut the number: the paragraph keeps the
-      // established rules' placement (WORD_KINSOKU_TABLES library policy),
-      // where a member of the established table stays glued on the line.
-      expect(lines([full, mark], language(lang)), lang).toEqual(
-        forbidden && DEFAULT_KINSOKU_RULES.lineStartForbidden.has(mark.codePointAt(0)!) ? [full + mark] : [full, mark]);
+      // The number fills the line and has no earlier break: it is cut before
+      // the mark (WORD_OVERLONG_TOKEN_EMERGENCY_BREAK).
+      expect(lines([full, mark], language(lang)), lang).toEqual([full, mark]);
     }
   });
 

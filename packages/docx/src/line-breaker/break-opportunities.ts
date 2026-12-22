@@ -5,7 +5,7 @@ import { segmentPunctuationRange } from './language-parts.js';
 import { gluedMemberMayRetract, isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
 import { holdsUnreadText, requeueWiderWindow, unreadFollowingCharacter, wholeOverlongRest, WINDOW_LINES, windowOverlongText } from './overlong-window.js';
-import { type LineStartPiece, type UnitText, lineClusterContinuation, perLanguageTables, queueRetraction, seamLeadForbidden, spacedKinsokuEdges, textBreakForbidden } from './kinsoku.js';
+import { type LineStartPiece, type UnitText, lineClusterContinuation, markOfCjkText, perLanguageTables, queueRetraction, seamLeadForbidden, spacedKinsokuEdges, textBreakForbidden } from './kinsoku.js';
 import { lineEndSpaceCharged, lineTrailingSpaceSuffixWidth, measureFitTextUnit, measureJoinedTextUnit } from './atomic-units.js';
 import { placeOptionalHyphenPrefix, rtlLineEndSpaceInside } from './optional-hyphens.js';
 import {
@@ -1792,16 +1792,16 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // graphemes anyway, at this seam too when none of the member fits
       // (the whole-word rule of §17.3.1 has no break left to offer). Seams
       // inside a cluster, hard joins, a member led by a line-start-forbidden
-      // character, fitText cells, tate-chu-yoko cells (set on one line
-      // whole, §17.3.2.10) and a member that fits as placed keep the member
-      // on the line.
-      // WORD_KINSOKU_TABLES: a member led by a mark of the table whose first
+      // mark of CJK text (markOfCjkText), fitText cells, tate-chu-yoko cells
+      // (set on one line whole, §17.3.2.10) and a member that fits as placed
+      // keep the member on the line.
+      // WORD_KINSOKU_TABLES: a member led by such a mark whose first
       // grapheme does not fit pulls the end of the line down with it, as the
       // same character inside one run does (retractLeadingKinsoku). When
       // nothing on the line can move the member stays on the line, which the
       // paragraph's fallback to the established rules then decides
       // (paragraph-measure.ts).
-      const tableLeader = context.lineEdgeRules.lineStartForbidden.has(s.text.codePointAt(0) ?? -1);
+      const tableLeader = markOfCjkText(breakerState.currentLine, s.text.codePointAt(0) ?? -1, context.lineEdgeRules);
       if (tableLeader && gluedMemberMayRetract(s, context.kinsoku)
         && placedAdvanceExceeds(context, s, forbiddenHead(s, context.lineEdgeRules)) && placedUnitOf(s) === undefined
         && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true) {

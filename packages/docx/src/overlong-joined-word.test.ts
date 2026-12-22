@@ -251,4 +251,21 @@ describe('words of several runs wider than the line', () => {
       section = saved;
     }
   }, 60_000);
+
+  it('cuts a word before the closing mark that does not fit, in any runs', () => {
+    // Ten characters per line. A closing quotation mark is a segment of its
+    // own even in one run.
+    const cut = (...runs: string[]) => lines(runs, 140, {}, 15);
+    expect(cut('zz aaaaaaaaa\u201d)bbbb nn')).toEqual(['zz ', 'aaaaaaaaa\u201d', ')bbbb nn']);
+    expect(cut('zz aaaaaaaaaa\u201d nn')).toEqual(['zz ', 'aaaaaaaaaa', '\u201d nn']);
+    expect(cut('aaaaaaaaaa', ')bbbb')).toEqual(['aaaaaaaaaa', ')bbbb']);
+    expect(cut('aaaaaaaaaa', '. nn')).toEqual(['aaaaaaaaaa', '. nn']);
+    // An earlier break opportunity takes the word down whole.
+    expect(cut('zz-aaaaaaa\u201d nn')).toEqual(['zz-', 'aaaaaaa\u201d ', 'nn']);
+    // A mark that ends CJK text moves down with the character before it.
+    const han = '\u6f22'.repeat(10);
+    expect(cut(han, ')')).toEqual([han.slice(1), '\u6f22)']);
+    expect(cut(`${han.slice(1)})`, '\u201d')).toEqual([han.slice(2), '\u6f22)\u201d']);
+    expect(cut(`${'\u{20BB7}'.repeat(9)})`, '\u201d')).toEqual(['\u{20BB7}'.repeat(8), '\u{20BB7})\u201d']);
+  });
 });
