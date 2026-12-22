@@ -502,20 +502,35 @@ lineTo 620,335.45
 stroke ss=#888 lw=1 dash=
 setLineDash
 save
+beginPath
+rect 88.8,30.1,531.2,305.35
+clip
+save
 set fillStyle=#4472C4
 beginPath
 arc 240.5714,199.7389,26.9894,0,6.2832
 fill fs=#4472C4 ga=1
 restore
+restore
+save
+beginPath
+rect 88.8,30.1,531.2,305.35
+clip
 save
 beginPath
 arc 392.3429,64.0278,38.1687,0,6.2832
 fill fs=#4472C4 ga=1
 restore
+restore
+save
+beginPath
+rect 88.8,30.1,531.2,305.35
+clip
 save
 beginPath
 arc 544.1143,131.8833,31.9343,0,6.2832
 fill fs=#4472C4 ga=1
+restore
 restore
 restore"
 `;
@@ -1063,11 +1078,16 @@ fillText "Q3" 438.65,338.45 fs=#555 font=11px sans-serif al=center bl=top
 set strokeStyle=#ED7D31
 set lineWidth=2
 setLineDash
+save
+beginPath
+rect 12,63.175,640,272.275
+clip
 beginPath
 moveTo 125.97,172.085
 lineTo 282.31,90.4025
 lineTo 438.65,131.2438
 stroke ss=#ED7D31 lw=2 dash=
+restore
 set fillStyle=#ED7D31
 beginPath
 arc 125.97,172.085,3,0,6.2832
@@ -1466,9 +1486,18 @@ beginPath
 moveTo 84.94,63.175
 lineTo 84.94,312.95
 stroke ss=#aaa lw=1 dash=
+save
+beginPath
+rect 12,63.175,640,249.775
+clip
+restore
 set strokeStyle=#4472C4
 set lineWidth=2.3625
 setLineDash
+save
+beginPath
+rect 12,63.175,640,249.775
+clip
 beginPath
 moveTo 106.3183,250.5063
 lineTo 149.075,208.8771
@@ -1483,6 +1512,7 @@ lineTo 491.1283,167.2479
 lineTo 533.885,104.8042
 lineTo 576.6417,146.4333
 stroke ss=#4472C4 lw=2.3625 dash=
+restore
 set fillStyle=#4472C4
 beginPath
 arc 106.3183,250.5063,2.625,0,6.2832
@@ -1522,6 +1552,10 @@ arc 576.6417,146.4333,2.625,0,6.2832
 fill fs=#4472C4 ga=1
 set strokeStyle=#ED7D31
 setLineDash
+save
+beginPath
+rect 12,63.175,640,249.775
+clip
 beginPath
 moveTo 106.3183,271.3208
 lineTo 149.075,250.5063
@@ -1536,6 +1570,7 @@ lineTo 491.1283,146.4333
 lineTo 533.885,167.2479
 lineTo 576.6417,125.6188
 stroke ss=#ED7D31 lw=2.3625 dash=
+restore
 set fillStyle=#ED7D31
 beginPath
 arc 106.3183,271.3208,2.625,0,6.2832
@@ -1574,9 +1609,14 @@ beginPath
 arc 576.6417,125.6188,2.625,0,6.2832
 fill fs=#ED7D31 ga=1
 save
+beginPath
+rect 12,63.175,640,249.775
+clip
+restore
+save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 set fillStyle=#333
 set textAlign=left
@@ -1586,7 +1626,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "5" 160.8,208.8771 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1594,7 +1634,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "4" 203.5567,229.6917 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1602,7 +1642,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "6" 246.3133,188.0625 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1610,7 +1650,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "7" 289.07,167.2479 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1618,7 +1658,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "5" 331.8267,208.8771 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1626,7 +1666,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "8" 374.5833,146.4333 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1634,7 +1674,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "6" 417.34,188.0625 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1642,7 +1682,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "9" 460.0967,125.6188 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1650,7 +1690,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "7" 502.8533,167.2479 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1658,7 +1698,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "10" 545.61,104.8042 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1666,15 +1706,15 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
-fillText "8" 588.3,146.4333 fs=#333 font=16.2px sans-serif al=left bl=middle
+fillText "8" 588.3667,146.4333 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
 restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "2" 118.0433,271.3208 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1682,7 +1722,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "3" 160.8,250.5063 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1690,7 +1730,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "5" 203.5567,208.8771 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1698,7 +1738,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "4" 246.3133,229.6917 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1706,7 +1746,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "6" 289.07,188.0625 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1714,7 +1754,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "8" 331.8267,146.4333 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1722,7 +1762,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "7" 374.5833,167.2479 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1730,7 +1770,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "9" 417.34,125.6188 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1738,7 +1778,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "6" 460.0967,188.0625 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1746,7 +1786,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "8" 502.8533,146.4333 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1754,7 +1794,7 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
 fillText "7" 545.61,167.2479 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
@@ -1762,9 +1802,9 @@ restore
 save
 save
 beginPath
-rect 84.94,63.175,513.08,249.775
+rect 12,20,640,360
 clip
-fillText "9" 588.3,125.6188 fs=#333 font=16.2px sans-serif al=left bl=middle
+fillText "9" 588.3667,125.6188 fs=#333 font=16.2px sans-serif al=left bl=middle
 restore
 restore
 set fillStyle=#555
@@ -2571,6 +2611,9 @@ lineTo 591.72,312.95
 stroke ss=#888 lw=1 dash=
 setLineDash
 save
+beginPath
+rect 116.1,63.175,475.62,249.775
+clip
 set strokeStyle=#4472C4
 set lineWidth=1.5
 beginPath
@@ -3479,14 +3522,24 @@ beginPath
 moveTo 57.64,30.1
 lineTo 57.64,335.45
 stroke ss=#aaa lw=1 dash=
+save
+beginPath
+rect 12,30.1,640,305.35
+clip
+restore
 set strokeStyle=#4472C4
 set lineWidth=2.3625
 setLineDash
+save
+beginPath
+rect 12,30.1,640,305.35
+clip
 beginPath
 moveTo 57.64,267.5944
 lineTo 338.82,172.5967
 lineTo 620,220.0956
 stroke ss=#4472C4 lw=2.3625 dash=
+restore
 set fillStyle=#4472C4
 beginPath
 arc 57.64,267.5944,2.625,0,6.2832
@@ -3499,11 +3552,16 @@ arc 620,220.0956,2.625,0,6.2832
 fill fs=#4472C4 ga=1
 set strokeStyle=#ED7D31
 setLineDash
+save
+beginPath
+rect 12,30.1,640,305.35
+clip
 beginPath
 moveTo 57.64,213.31
 lineTo 338.82,70.8133
 lineTo 620,70.8133
 stroke ss=#ED7D31 lw=2.3625 dash=
+restore
 set fillStyle=#ED7D31
 beginPath
 arc 57.64,213.31,2.625,0,6.2832
@@ -3514,6 +3572,11 @@ fill fs=#ED7D31 ga=1
 beginPath
 arc 620,70.8133,2.625,0,6.2832
 fill fs=#ED7D31 ga=1
+save
+beginPath
+rect 12,30.1,640,305.35
+clip
+restore
 set fillStyle=#555
 set textAlign=center
 set textBaseline=top

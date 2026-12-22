@@ -376,6 +376,9 @@ pub(crate) fn project_bounded(
         })
     };
     let mut model = ChartModel {
+        // Labels beyond the axis range are hidden as in files of Office 2007;
+        // no Excel export of an .xls file covers it.
+        show_data_labels_over_max: Some(false),
         chart_type: chart_type(primary.kind),
         title: raw.title.clone(),
         title_present: raw.title.is_some(),
