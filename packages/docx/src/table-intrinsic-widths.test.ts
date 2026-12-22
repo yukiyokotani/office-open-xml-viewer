@@ -919,11 +919,9 @@ describe('table intrinsic content widths', () => {
 
   it('retains every rebased punctuation compression across compatible run seams', () => {
     const ctx = measuringContext();
-    const document = model([]);
-    const services = createLayoutServices(document, { measureContext: ctx });
+    const services = createLayoutServices(model([]), { measureContext: ctx });
     const source = paragraph([textRun('甲、'), textRun('乙。')]);
-
-    const intrinsic = measureParagraphIntrinsicWidths(
+    const widths = (verticalFrameLines?: 'rotated') => measureParagraphIntrinsicWidths(
       source,
       intrinsicContext(),
       200,
@@ -932,16 +930,16 @@ describe('table intrinsic content widths', () => {
         pageIndex: 0,
         totalPages: 1,
         pageWritingMode: 'horizontal-tb',
+        verticalFrameLines,
         documentHasEastAsianText: true,
         characterSpacingControl: 'compressPunctuation',
         layoutServices: services,
       },
     );
 
-    expect(intrinsic).toEqual({
-      minWidthPt: 7.5,
-      maxWidthPt: 15,
-    });
+    expect(widths('rotated')).toEqual({ minWidthPt: 7.5, maxWidthPt: 15 });
+    // A mark keeps its cell in an AutoFit column (WORD_LINE_END_PUNCTUATION_OVERHANG).
+    expect(widths()).toEqual({ minWidthPt: 10, maxWidthPt: 20 });
   });
 
   it('keeps a Latin word whole with the East Asian marks bound to it', () => {
