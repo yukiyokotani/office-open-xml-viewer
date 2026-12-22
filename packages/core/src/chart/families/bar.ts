@@ -729,8 +729,9 @@ export function renderBarChart(
       );
     }
   }
-  // Error bars of areas are drawn on the mixed route only.
-  for (const series of mixed ? [...lineSeries, ...areaSeries] : lineSeries) {
+  // No control shows an area over horizontal bars, so its decorations stay out.
+  const areaDecorations = mixed || !isH;
+  for (const series of areaDecorations ? [...lineSeries, ...areaSeries] : lineSeries) {
     if (sec && isSecondarySeries(series)) continue;
     forEachErrorBarEndpoint(
       { ...series, errBars: overlayErrors(series) },
@@ -1916,7 +1917,7 @@ export function renderBarChart(
         }
       }
     }
-    if (mixed) {
+    if (areaDecorations) {
       paintOverlayErrorBars(series, color, lineX, lineCount);
       drawSeriesTrendlines(
         ctx, series, color, lineX, yOf, ptToPx, undefined,
@@ -1929,7 +1930,7 @@ export function renderBarChart(
       (yOf(overlayValue(series, index))
         + (restsOnOverlay.has(series) ? yOf(overlayBase(series, index)) : axisY)) / 2);
   }
-  if (mixed) {
+  if (areaDecorations) {
     for (const decoration of chart.areaGroupDecorations ?? []) {
       const style = decoration.dropLines
         && chartStyleRoleLine(chart, decoration.dropLines, 'dropLine');

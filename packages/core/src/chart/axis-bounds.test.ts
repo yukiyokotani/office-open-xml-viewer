@@ -169,3 +169,16 @@ it.each([
   expect((y(0) - Math.min(...ends)) / unit).toBeCloseTo(end, 3);
   expect((Math.max(...ends) - Math.min(...ends)) / unit).toBeCloseTo(2 * size, 3);
 });
+
+it('draws the error bars of an area behind columns and fits the axis to them', () => {
+  const area = series({
+    seriesType: 'area', values: [70, 80, 90, 80, 70], areaGroupIndex: 0,
+    errBars: [{ dir: 'y', barType: 'both', plus: [30, 30, 30, 30, 30], minus: [30, 30, 30, 30, 30], color: ERROR }],
+  } as unknown as Partial<ChartSeries>);
+  const { marks, texts } = render(chart('clusteredBar', [columns, area], {
+    plotGroups: [GROUPS![0], { ...GROUPS![1], kind: 'area' }], valMin: undefined, valMax: undefined,
+  } as unknown as Partial<ChartModel>));
+  const y = (value: number): number => texts.find(({ text }) => text === String(value))!.y;
+  const ends = marks.filter(({ color }) => color === ERROR).map(({ box }) => box.y0);
+  expect((y(0) - Math.min(...ends)) / ((y(0) - y(20)) / 20)).toBeCloseTo(120, 3);
+});
