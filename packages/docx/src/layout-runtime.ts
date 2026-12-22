@@ -1,5 +1,5 @@
 import { restoreCanvasLanguage, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
-import { cjkLangFromCharset, type CjkLang, type NativeRouteLineRequest } from '@silurus/ooxml-core';
+import { cjkLangFromCharset, type CjkLang } from '@silurus/ooxml-core';
 import {
   activeFontSet,
   createReferenceAdvanceContext,
@@ -28,11 +28,16 @@ import type {
 import {
   createProductionBodyLayoutRuntime,
 } from './layout/production-body-layout.js';
-import { createProductionLayoutServices, createProductionTextLayoutService } from './layout/production-services.js';
+import {
+  createProductionLayoutServices,
+  createProductionTextLayoutService,
+  documentFamilyLineClasses,
+} from './layout/production-services.js';
 import {
   admitDocxNativeRouteLines,
   docxNativeRouteRequests,
   measureDocxNativeRouteLines,
+  type DocxNativeRouteRequest,
 } from './native-route-line-metrics.js';
 import {
   isLayoutSourceStore,
@@ -95,7 +100,7 @@ export function nativeRouteLineRequests(
   input: DocxDocumentModel | LayoutSourceStore,
   model: DocxDocumentModel,
   options: Readonly<{ fontSubstitutes?: readonly FontSubstitution[]; cjkFallback?: CjkLang }> = {},
-): NativeRouteLineRequest[] {
+): DocxNativeRouteRequest[] {
   const source = isLayoutSourceStore(input) ? input : layoutSourceStore(input);
   const service = (familiesLocated: boolean) => createProductionTextLayoutService(source, {
     fontSubstitutes: options.fontSubstitutes,
@@ -109,10 +114,14 @@ export function nativeRouteLineRequests(
   // it installed. Which one layout requests is known only after this
   // enumeration, so both are requested, for those families only.
   const altNames = source.fonts.familyAltNames;
-  return docxNativeRouteRequests(model, service(false), altNames && {
+  const text = service(false);
+  // A source with another producer's line boxes (plain or LibreOffice) keeps
+  // them: WORD_UNRECORDED_FACE_LINE_CLASS does not apply to it.
+  const classes = text.plainLineBoxes || text.libreOfficeLineBoxes ? undefined : documentFamilyLineClasses(source);
+  return docxNativeRouteRequests(model, text, altNames && {
     text: service(true),
     applies: (family) => fontFamilyAlternates(altNames, family).length > 0,
-  });
+  }, (family) => classes !== undefined && !classes.has(family.toLowerCase()));
 }
 
 /** Main-thread preparation: enumerate, measure and admit in this realm. The

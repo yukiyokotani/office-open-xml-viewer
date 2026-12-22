@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.js';
 import { buildSegments, type LayoutTextSeg } from './line-layout.js';
-import { createFontResolver, nativeRouteMetricKey } from './layout/font-service.js';
+import { createFontResolver, nativeRouteMetricKey, type NativeRouteLineMetric } from './layout/font-service.js';
 import { documentFarEastFamilies } from './layout/production-services.js';
 import { DEFAULT_DOCX_COMPAT_PROFILE } from './layout/compat-profile.js';
 import { layoutSourceStore } from './layout-source-model-adapter.js';
@@ -264,6 +264,45 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
     };
     expect(line(['Missing Face'])?.lineHeightRatio).toBeCloseTo(1.1);
     expect(line(['Painting Face'])?.lineHeightRatio).toBeCloseTo(1.3);
+  });
+
+  it('leaves the class of an unrecorded displayed family to its installed face', () => {
+    const model = {
+      ...documentWith([
+        run('x', { fontFamily: 'Unrecorded Mincho 1843', fontFamilyEastAsia: 'Zero Sig 1843' }),
+        run('x', { fontFamily: 'Recorded Serif 1843', fontFamilyEastAsia: 'Recorded Mincho 1843' }),
+        run('x', { fontFamily: 'Latin Charset 1843' }),
+      ], {
+        codePages: { 'recorded mincho 1843': '00020000', 'Recorded Serif 1843': '00000001',
+          'Absent Serif 1843': '00000001', 'Zero Sig 1843': '00000000' },
+        charsets: { 'Latin Charset 1843': '00' },
+      }),
+      majorFont: 'Undisplayed Theme 1843',
+    } as DocxDocumentModel;
+    const unrecorded = (source: Parameters<typeof nativeRouteLineRequests>[0]) => [...new Set(
+      nativeRouteLineRequests(source, model).map((request) => request.unrecordedFamily).filter(Boolean))].sort();
+    // Neither a recorded class, Far East or not, nor a theme face that no
+    // text displays asks for the installed face.
+    expect(unrecorded(model)).toEqual(['Unrecorded Mincho 1843', 'Zero Sig 1843']);
+    // Another producer's line boxes never ask.
+    for (const setting of ['__plainFontLineBoxes', '__libreOfficeLineBoxes']) {
+      expect(unrecorded({ ...model, settings: { [setting]: true } } as unknown as DocxDocumentModel), setting).toEqual([]);
+    }
+  });
+
+  it('applies the class of the installed face as its record would', () => {
+    const request = { requestedFamily: 'Painting Face' };
+    const list = createFontResolver([]).resolve(request).route.familyList;
+    const resolve = (metric: NativeRouteLineMetric, farEastFamilies: string[] = []) => createFontResolver([], {
+      farEastFamilies, nativeRouteMetrics: { [nativeRouteMetricKey(list, 400, 'normal')]: metric },
+    }).resolve(request);
+    const drawn = resolve({ ...MEASURED, drawnFarEast: true });
+    const recorded = resolve(MEASURED, ['Painting Face']);
+    expect(drawn.authoredFarEast).toBe(true);
+    const line = selectResourceMetric(new Map(), drawn, '', false);
+    expect(line?.lineHeightRatio).toBeCloseTo(1.3, 12);
+    expect(line).toMatchObject({ ...selectResourceMetric(new Map(), recorded, '', false) });
+    expect(resolve(MEASURED).authoredFarEast).toBeUndefined();
   });
 
   it('floors Latin interword space at the measured average width of the face that paints', () => {
