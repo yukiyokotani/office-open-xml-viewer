@@ -966,8 +966,8 @@ fn finalize_projected_sheet_reusing(
     // Excel reads every chart in the date system of its workbook and ignores
     // `<c:date1904>` (ECMA-376 §21.2.2.38). Its PDF export of 16 line charts
     // shows this for an absent, bare, 0 and 1 element, cell references and
-    // literal data, in a 1900 and a 1904 workbook. A ChartEx part has no such
-    // element; that it follows the workbook too is inferred.
+    // literal data, in a 1900 and a 1904 workbook, on category axes. Value axes,
+    // data labels and ChartEx parts, which have no such element, are inferred.
     for anchor in &mut charts {
         anchor.chart.date1904 = shared.date1904;
     }

@@ -2432,7 +2432,7 @@ fn parse_chartex_impl(
         radar_style: None,
         // chartEx (cx: namespace) has its own date-axis model; the legacy
         // `<c:date1904>` element does not apply here, so keep the 1900
-        // default until/unless a chartEx date system is wired.
+        // default. The xlsx parser replaces it by the workbook date system.
         date1904: false,
         // chartEx waterfall has no line/area blanks to display.
         disp_blanks_as: None,
