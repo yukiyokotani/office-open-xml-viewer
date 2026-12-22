@@ -917,6 +917,7 @@ export function planValueAxis(
   percentStacked = false,
   axisOrientation: 'vertical' | 'horizontal' = 'vertical',
   percentExtent: readonly [number, number] = [0, 0],
+  labelLinePt?: number,
 ): ValueAxisPlan {
   const reversed = valAxisReversed(chart);
   const logBase = chart.valAxisLogBase;
@@ -944,7 +945,7 @@ export function planValueAxis(
   const majorUnit = percentStacked
     && !isLog
     && !(authoredMajorUnit != null && isFinite(authoredMajorUnit) && authoredMajorUnit > 0)
-      ? automaticPercentMajorUnit(percentMin, percentMax, axisOrientation, axisLenPt)
+      ? automaticPercentMajorUnit(percentMin, percentMax, axisOrientation, axisLenPt, labelLinePt)
       : authoredMajorUnit;
   const snapUnit = majorUnit != null && isFinite(majorUnit) && majorUnit > 0 && !isLog
     ? majorUnit : null;
@@ -971,6 +972,7 @@ export function planValueAxis(
     explicitMax,
     axisLenPt,
     axisOrientation,
+    labelLinePt,
     majorUnit,
     minorUnit: mu,
     needMinor: chart.valAxisMinorGridlines === true || needsMinorTicks,

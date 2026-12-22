@@ -197,3 +197,31 @@ describe('automatic space of axis labels and titles in classic 2-D charts', () =
     expect(texts.length).toBeGreaterThan(0);
   });
 });
+
+describe('automatic value axes of low charts', () => {
+  const auto = { valMin: null, valMax: null, valAxisMajorUnit: null };
+  const numbers = (chart: ChartModel, h: number): number[] =>
+    draw(chart, 240, h).texts.map(({ text }) => Number.parseFloat(text)).filter(value => !Number.isNaN(value));
+
+  it('keeps the values across zero on the axis', () => {
+    const chart = model({
+      ...auto, categories: ['A', 'B', 'C', 'D'], series: [series([-5, 3, 10, 4])],
+      title: 'Title', titleFontSizeHpt: 1400, showLegend: true, legendPos: 'b', legendFontSizeHpt: 1000,
+    });
+    expect(numbers(chart, 108)).toEqual([-20, 0, 20]);
+    expect(numbers(chart, 216)).toEqual([-6, -4, -2, 0, 2, 4, 6, 8, 10, 12]);
+  });
+
+  it.each([
+    ['clusteredBar', {}], ['stackedBarPct', {}], ['line', {}], ['area', {}], ['scatter', { categories: ['1', '2'] }],
+    ['clusteredBar', {
+      series: [series([-2, 3]), series([-30, 70], { useSecondaryAxis: true, seriesType: 'line' })],
+      secondaryValAxis: { hidden: false, min: null, max: null, title: null, fontSizeHpt: 1000 },
+    }],
+  ] as Array<[string, object]>)('draws finite labels in charts of any height (%s %#)', (chartType, over) => {
+    for (let h = 10; h <= 150; h += 5) {
+      const labels = numbers(model({ ...auto, chartType, series: [series([-2, 3])], ...over } as Partial<ChartModel>), h);
+      expect(labels.every(value => Math.abs(value) <= 200), `${h} pt: ${labels}`).toBe(true);
+    }
+  });
+});

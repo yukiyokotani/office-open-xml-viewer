@@ -207,6 +207,48 @@ describe('planLinearValueAxis (bounded automatic value-axis policy)', () => {
     expect(planLinearValueAxis({ dataMin: 0, dataMax: 45, axisLenPt: 300 }).majorUnit).toBe(5);
   });
 
+  // Axis length and automatic unit in PDFs of Word, Arial 10 pt unless noted.
+  it.each([
+    [3, 25.3, 11.17, 5], [3, 37.3, 11.17, 2], [3, 73.3, 11.17, 1], [3, 95.3, 11.17, 0.5],
+    [4, 37.3, 11.17, 5], [4, 55.3, 11.17, 2], [4, 95.3, 11.17, 1], [4, 125.3, 11.17, 0.5],
+    [73, 55.3, 11.17, 50], [73, 95.3, 11.17, 20], [73, 125.3, 11.17, 10],
+    [1000, 25.3, 11.17, 2000], [1000, 73.3, 11.17, 500], [1000, 95.3, 11.17, 200], [1000, 265.4, 11.17, 200],
+    [3, 46.6, 15.64, 2], [3, 172.6, 15.64, 0.5], [3, 68.7, 31.28, 5], [3, 140.7, 31.28, 1],
+  ])('gives the labels of 0 to %s on %s pt with a line of %s pt room: unit %s', (dataMax, axisLenPt, labelLinePt, unit) => {
+    expect(planLinearValueAxis({
+      dataMin: 0, dataMax, axisLenPt, labelLinePt, axisOrientation: 'vertical',
+    }).majorUnit).toBe(unit);
+  });
+
+  it('gives the labels between authored bounds and of percentages the same room', () => {
+    const unit = (axisLenPt: number, bounds: object) => planLinearValueAxis({
+      dataMin: 0, dataMax: 3, axisLenPt, labelLinePt: 11.17, axisOrientation: 'vertical', ...bounds,
+    }).majorUnit;
+    expect([37.3, 73.3, 109.3].map(length => unit(length, { explicitMin: 0, explicitMax: 4 }))).toEqual([2, 1, 0.5]);
+    expect([37.3, 73.3].map(length => unit(length, { explicitMax: 4 }))).toEqual([2, 1]);
+    expect([25.3, 37.3, 55.3, 73.3, 109.3, 181.3].map(length => (
+      automaticPercentMajorUnit(0, 100, 'vertical', length, 11.17)
+    ))).toEqual([100, 50, 50, 20, 20, 10]);
+  });
+
+  it('stays bounded on axes that are too low for their labels', () => {
+    const plan = (dataMin: number, dataMax: number, axisLenPt: number, bounds: object = {}) => planLinearValueAxis({
+      dataMin, dataMax, axisLenPt, labelLinePt: 11.17, axisOrientation: 'vertical', ...bounds,
+    });
+    for (const axisLenPt of [30, 12, 1, 0, -5]) {
+      expect(plan(-5, 10, axisLenPt).majorTicks, `${axisLenPt} pt`).toEqual([-20, 0, 20]);
+      expect(plan(-10, 5, axisLenPt).majorTicks).toEqual([-20, 0, 20]);
+      expect(plan(-3, -1, axisLenPt).majorTicks).toEqual([-5, 0]);
+      expect(plan(95, 103, axisLenPt).majorTicks).toEqual([90, 100, 110]);
+      expect(plan(-5, 10, axisLenPt, { explicitMin: -5, explicitMax: 10 }).majorTicks).toEqual([-5, 5]);
+      expect(plan(1, 3, axisLenPt, { explicitMin: 0, explicitMax: 4 }).majorTicks).toEqual([0, 2, 4]);
+      expect(automaticPercentMajorUnit(-100, 100, 'vertical', axisLenPt, 11.17)).toBe(100);
+      expect(automaticPercentMajorUnit(0, 100, 'vertical', axisLenPt, 11.17)).toBe(100);
+    }
+    expect(plan(-1e300, 1e300, 1).max).toBeLessThanOrEqual(1e301);
+    expect(plan(-Number.MAX_VALUE, Number.MAX_VALUE, 1).majorTicks.length).toBeGreaterThan(0);
+  });
+
   it('keeps an authored major unit authoritative over the automatic ten-interval rule', () => {
     expect(planLinearValueAxis({
       dataMin: 18,
