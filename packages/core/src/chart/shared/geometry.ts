@@ -16,10 +16,9 @@ export const leavesPlot = (y: number, plotTop: number, plotHeight: number): bool
 /** Paint marks that follow the values, cut at `rect`. Lines, their error bars
  * and trendlines end at the plot edge, and a line on a bound loses its outer
  * half; markers of points beyond it are left out whole, and data labels only
- * stay inside the chart frame. Bubbles are cut like lines (PowerPoint control
- * exports). Inferred: scatter lines beyond the horizontal axis, stock charts,
- * ChartEx Pareto lines, error bars of columns and of the lines over them, drop
- * and high-low lines, and up/down bars. */
+ * stay inside the chart frame. Bubbles are cut like lines, and
+ * so are drop and high-low lines and up/down bars (PowerPoint control exports).
+ * Inferred: stock charts and ChartEx Pareto lines. */
 export function paintWithin(
   target: CanvasRenderingContext2D,
   rect: ChartRect,
