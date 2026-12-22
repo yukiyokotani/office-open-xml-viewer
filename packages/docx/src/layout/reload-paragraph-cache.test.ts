@@ -327,6 +327,18 @@ describe('reuse of paragraph measurements by the next document', () => {
     expect(measuredWords(next)).toBe(true);
   });
 
+  it('reads no descriptor again for a document that shares only the content of a paragraph', async () => {
+    let reads = 0;
+    const face = { family: 'Host', status: 'loaded', get unicodeRange() { reads++; return 'U+0-10FFFF'; } } as Face;
+    acquire(load({ faces: [face] }), paragraphOf());
+    const next = load({ faces: [face], serviceFacts: ['other'] });
+    const opened = reads;
+    acquire(next, paragraphOf());
+    await Promise.resolve();
+    acquire(next, paragraphOf());
+    expect(reads).toBe(opened);
+  });
+
   it('keeps nothing while another document is being laid out, and leaves no timer behind', () => {
     const now = vi.spyOn(performance, 'now');
     let clock = 0;

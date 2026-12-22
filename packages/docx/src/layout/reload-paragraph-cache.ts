@@ -311,7 +311,8 @@ export interface ReloadParagraphSessionOptions {
 }
 
 /** Lookups and notes of every document of the realm: while one of them is
- * being laid out, no other keeps its results. */
+ * being laid out, no other keeps its results. A document that takes no part in
+ * the cache is not seen; it shares its thread with the short tasks of others. */
 let activity = 0;
 
 export class ReloadParagraphSession {
@@ -395,12 +396,14 @@ export class ReloadParagraphSession {
   ): Readonly<{ handle: ReloadParagraphHandle; placed?: AcquiredParagraphResult; lines?: MeasuredParagraph }> | undefined {
     activity++;
     if (records.size === 0 || !this.current() || !eligible(paragraph, options)
-      || !records.has(this.content(paragraph)) || !this.readable() || !this.adoptReferenceFonts()) return undefined;
+      || !records.has(this.content(paragraph))) return undefined;
     const handle = this.handle(paragraph, options, dependsOnPosition);
     if (!handle) return undefined;
     const placed = this.get(handle, handle.placed) as AcquiredParagraphResult | undefined;
+    const lines = placed || !handle.lines ? undefined
+      : this.get(handle, handle.lines) as MeasuredParagraph | undefined;
+    if ((placed || lines) && !(this.readable() && this.adoptReferenceFonts())) return undefined;
     if (placed) return { handle, placed };
-    const lines = handle.lines && this.get(handle, handle.lines) as MeasuredParagraph | undefined;
     return lines ? { handle, lines: withTextService(lines, this.options.text) } : { handle };
   }
 
@@ -558,7 +561,8 @@ export class ReloadParagraphSession {
     }
   }
 
-  /** A first load finds no paragraph and never pays for this comparison. */
+  /** Asked only where a complete key was found, so a document that reuses
+   * nothing never pays for this comparison. */
   private readable(): boolean {
     return this.readableNow ||= this.sameRealm();
   }
