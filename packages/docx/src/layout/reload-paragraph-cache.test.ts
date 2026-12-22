@@ -436,9 +436,11 @@ describe('reuse of paragraph measurements by the next document', () => {
   it('does not run the numbers of two facts together', async () => {
     // A module of its own, so that the numbers are known: services 1 with
     // classes 22 and services 12 with classes 2 differ.
-    const path = './reload-paragraph-cache.js?own-numbers';
-    const own = await import(/* @vite-ignore */ path) as typeof import('./reload-paragraph-cache.js');
+    vi.resetModules();
+    const own = await import('./reload-paragraph-cache.js');
+    const { attestEngineOwnedServiceComponent } = await import('./plain-data.js');
     const base = load();
+    attestEngineOwnedServiceComponent(base.services.text);
     const paragraph = paragraphAcquisitionInput(paragraphOf(), source);
     const open = (facts: unknown) => own.attachReloadParagraphSession({
       text: base.services.text, measureContext: base.measureContext, fonts: fontSet([]), ambient: () => [],
