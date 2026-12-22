@@ -255,8 +255,8 @@ precedence.
 Missing header and footer distances use the MS-DOC 2.6.4 defaults for the
 stored producer installation language when the specification lists that
 language; explicit values, including zero, take priority. The host locale and
-the document's text language are not used. A missing distance that no listed
-language resolves rejects the document.
+the document's text language are not used. For any other language a missing
+distance is 0.5 inch (720 twips), as Word shows it for English (United Kingdom).
 
 Fields are never executed. Visible fields map onto the fields the DOCX reader
 supports:

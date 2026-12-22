@@ -124,10 +124,11 @@ pub(super) fn read(word: &[u8], table: &[u8], ccp_text: usize) -> Result<Vec<Sec
         // document text's language, the host locale or a guessed
         // base language. Explicit distances, including zero, take priority.
         let default = header_distance_for_install_lid(u16_at(word, 6)?).unwrap_or_else(|| {
-            // English (United Kingdom) files, which 2.6.4 does not list,
-            // show 720 twips in Word's PDF output, the value of most listed
-            // languages.
-            crate::rejection::spec_default("Word header distance of an unlisted language", 720)
+            // Word's PDF output of files in English (United Kingdom), which
+            // 2.6.4 does not list, shows 720 twips, as for the listed English
+            // (United States). Other unlisted languages are not measured and
+            // take the same value.
+            crate::rejection::approximated("Word header distance of an unlisted language", 720)
         });
         let default_column_spacing = column_spacing_for_install_lid(u16_at(word, 6)?);
         for distance in &mut properties.margins[4..] {

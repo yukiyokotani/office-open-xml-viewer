@@ -208,7 +208,8 @@ impl Frame {
     /// Every frame value is the MS-DOC 2.6.2 default, sprmPPc the 0 that
     /// `direct` takes for its absence: SPRMs that undo the frame of a style.
     /// Word lays the paragraph out as unframed (observed in its PDF output,
-    /// in table cells whose marks restate every default).
+    /// in table cells whose marks restate every default; elsewhere it follows
+    /// from the values being the ones an unframed paragraph has).
     fn is_reset(&self) -> bool {
         *self
             == Self {
