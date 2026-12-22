@@ -19,6 +19,9 @@ export type DataLabelAnchor =
       orientation: 'vertical' | 'horizontal';
       negative: boolean;
       position?: string;
+      /** Move an automatic label past the end of the bar into the bounds rather
+       * than cut it. */
+      held?: boolean;
     };
 
 export interface DataLabelPlacement {
@@ -193,6 +196,10 @@ export function resolveDataLabelPlacement(
     w: Math.min(textSize.w, constraint.w),
     h: Math.min(textSize.h, constraint.h),
   };
+  if (anchor.kind === 'bar' && anchor.held && !manualLayout) {
+    resolved.x = clamp(resolved.x, constraint.x, constraint.x + constraint.w - resolved.w);
+    resolved.y = clamp(resolved.y, constraint.y, constraint.y + constraint.h - resolved.h);
+  }
   let manualPositionChanged = false;
   if (manualLayout) {
     const manual = resolveManualLayoutRect(manualLayout, layoutReferenceRect, resolved);

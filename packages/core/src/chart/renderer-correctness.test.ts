@@ -15177,9 +15177,9 @@ describe('CH9 — line/area per-point data labels (§21.2.2.45)', () => {
       expect(rec.texts.find(text => text.fillStyle === '#FF0000')?.text).toBe('10');
       const upper = rec.texts.find(text => text.fillStyle === '#0000FF');
       expect(upper?.text).toBe('40');
-      const cumulativeTick = rec.texts.find(text => text.text === '50');
-      expect(cumulativeTick).toBeDefined();
-      expect(upper?.y).toBeCloseTo(cumulativeTick?.y as number, 6);
+      // An area label sits in the middle of its band, from 10 to 50.
+      const tickY = (label: string) => rec.texts.find(text => text.text === label && text.fillStyle !== '#FF0000')?.y as number;
+      expect(upper?.y).toBeCloseTo(chartType === 'stackedArea' ? tickY('0') + (tickY('50') - tickY('0')) * 0.6 : tickY('50'), 6);
     });
   }
 

@@ -1918,12 +1918,12 @@ export function renderBarChart(
         ctx, series, color, lineX, yOf, ptToPx, undefined,
         { chart, chartRect: r, plotRect: { x: px0, y: py0, w: pw, h: ph }, shapeRotationDeg },
       );
-      // Beside a line, at half the height of the area (PowerPoint control
-      // export). A stacked area, which no control shows, keeps its top edge.
-      deferOverlayLabels(series, pointOverrides, lineX, lineCount, 'ctr', () => 0,
-        lineSeries.length > 0 && !/tacked$/.test(plotGroupBySeries.get(series)?.grouping ?? '')
-          ? index => (axisY + yOf(overlayValue(series, index))) / 2 : undefined);
     }
+    // At half the height of the band the area fills (PowerPoint control exports
+    // beside columns, beside a line and of stacked areas).
+    deferOverlayLabels(series, pointOverrides, lineX, lineCount, 'ctr', () => 0, index =>
+      (yOf(overlayValue(series, index))
+        + (restsOnOverlay.has(series) ? yOf(overlayBase(series, index)) : axisY)) / 2);
   }
   if (mixed) {
     for (const decoration of chart.areaGroupDecorations ?? []) {
@@ -2262,7 +2262,7 @@ export function renderBarChart(
             ptToPx,
             mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox),
             shapeRotationDeg,
-            y1 >= py0 - 0.5 && y1 <= py0 + ph + 0.5,
+            raw <= labelAxisMaximum ? [y0, y1] : undefined,
           );
         }
       } else {
@@ -2356,7 +2356,7 @@ export function renderBarChart(
             ptToPx,
             mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox),
             shapeRotationDeg,
-            x1 >= px0 - 0.5 && x1 <= px0 + pw + 0.5,
+            raw <= labelAxisMaximum ? [x0, x1] : undefined,
           );
         }
       }
@@ -3093,21 +3093,27 @@ export function drawBarDataLabel(
   ptToPx = 1,
   labelBox?: ChartLabelBox,
   shapeRotationDeg = 0,
-  endsInPlot = true,
+  /** Base and end of the bar along the value axis, where the plot does not cut
+   * them. */
+  uncut?: readonly [number, number],
 ): void {
+  // A label past the end of its bar is drawn whole at the value, also above the
+  // plot and, for a value below an authored minimum, beyond the axis; the chart
+  // frame holds it (PowerPoint control exports). A value above the maximum,
+  // which `showDLblsOverMax` admits, keeps to the plot (no control).
+  const past = position !== 'inBase' && position !== 'inEnd' && position !== 'ctr'
+    && uncut?.every(Number.isFinite) ? uncut : undefined;
+  const start = past ? Math.min(...past) : orient === 'vertical' ? by : bx;
+  const length = past ? Math.abs(past[1] - past[0]) : barL;
   const rect = orient === 'vertical'
-    ? { x: bx, y: by, w: barW, h: barL }
-    : { x: bx, y: by, w: barL, h: barW };
-  // A label past the end of its column is drawn whole, also above the plot
-  // (PowerPoint control export; beside a horizontal bar inferred). A bar that
-  // ends beyond the axis range, which no control shows, keeps the plot clip:
-  // its label would stand on the labels of the axis.
-  const pastEnd = endsInPlot && position !== 'inBase' && position !== 'inEnd' && position !== 'ctr';
+    ? { x: bx, y: start, w: barW, h: length }
+    : { x: start, y: by, w: length, h: barW };
+  if (past && length > 0.01) negative = orient === 'vertical' ? past[1] > past[0] : past[1] < past[0];
   drawBoundedDataLabelText(
     ctx,
     text,
-    { kind: 'bar', rect, orientation: orient, negative, position: position ?? 'outEnd' },
-    pastEnd ? layoutReferenceRect : bounds,
+    { kind: 'bar', rect, orientation: orient, negative, position: position ?? 'outEnd', held: past != null },
+    past ? layoutReferenceRect : bounds,
     fontSizePx,
     color ? `#${color}` : '#333',
     manualLayout,

@@ -862,11 +862,15 @@ export function renderAreaChart(
       // above), so every category index is a "plotted" point here regardless
       // of dispBlanksAs — pass true unconditionally (byte-stable: unchanged
       // from before this parameter existed).
-      // Beside a line, a label sits at half the height of the area (PowerPoint
-      // control export). No control shows a lone or a stacked area, which keep
-      // it on the top edge.
-      const labelY = lineSeries.length > 0 && !stackedByArea[areaIndex]
-        ? (value: number): number => (yOf(value) + categoryAxisYFor(s)) / 2 : yOf;
+      // A label sits at half the height of the band its area fills (PowerPoint
+      // control exports of lone and stacked areas, also beside a line).
+      const baseY = categoryAxisYFor(s);
+      const onLogAxis = ((isSecondarySeries(s) ? sec?.logBase : chart.valAxisLogBase) ?? 0) >= 2;
+      const edgeY = (value: number): number => onLogAxis && value <= 0 ? baseY : yOf(value);
+      const rests = stackedByArea[areaIndex]
+        && !areaGroupMembers.some(group => group.areaIndices[0] === areaIndex);
+      const labelY = (value: number, ci: number): number =>
+        (edgeY(value) + (rests ? edgeY(areaBaseValues[areaIndex][ci]) : baseY)) / 2;
       drawCategoryDataLabels(
         ctx, s, cats, n, toX, labelY, plottedOf, ph, ptToPx, chart.date1904 ?? false, true,
         chartFontFamily(chart, chart.dataLabelFontFace, 'minor'),

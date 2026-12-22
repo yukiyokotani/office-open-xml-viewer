@@ -1025,16 +1025,21 @@ describe('labels at the edge of their shape', () => {
 
   it.each([
     ['an area and a line', [area(), line]], ['a line and an area', [line, area()]],
-    ['an area, columns and a line', [area(), bar, line]],
+    ['an area, columns and a line', [area(), bar, line]], ['a lone area', [area()]],
+    ['an area and columns', [area(), bar]], ['a lone area group that stacks', [area('stacked')]],
   ] as [string, Group[]][])('put the value of an area at half its height in %s', (_, groups) => {
     const { at, level } = place(groups);
     for (const value of [71, 61, 83]) expect(at(String(value))).toBeCloseTo(level(value / 2), 0);
   });
 
-  it('stay on the top edge of a lone or stacked area', () => {
-    for (const groups of [[area()], [area('stacked'), line], [bar, area('stacked'), line], [area(), bar, { ...bar, axis: 'secondary' }]] as Group[][]) {
-      const { at, level } = place(groups);
-      expect(at('61')).toBeCloseTo(level(61), 0);
+  it.each([['alone', []], ['beside a line', [line]], ['beside columns and a line', [bar, line]]] as [string, Group[]][])('put the value of a stacked area in the middle of its band %s', (_, others) => {
+    const stack: Group = { kind: 'area', grouping: 'stacked', series: [
+      { values: [44, 33, 44], ...labelled }, { values: [31, 41, 21], ...labelled },
+    ] };
+    const { at, level } = place([stack, ...others]);
+    expect(at('33')).toBeCloseTo(level(16.5), 0);
+    for (const [text, middle] of [['31', 59.5], ['41', 53.5], ['21', 54.5]] as [string, number][]) {
+      expect(at(text)).toBeCloseTo(level(middle), 0);
     }
   });
 
@@ -1058,15 +1063,21 @@ describe('labels at the edge of their shape', () => {
     expect(clipOf(model([{ kind: 'bar', series: [{ values: [40, 99, 30], ...labelled }] }]), '99')).toEqual(whole);
   });
 
-  it.each(['col', 'bar'])('stay inside the plot for a %s that ends below an authored minimum', barDirection => {
-    const chart = (valMin: number | null) => {
-      const made = model([{ kind: 'bar', series: [{ values: [40, -23, 30], ...labelled }] }], { valMin });
+  it.each(['col', 'bar'])('stand beyond the axis for a %s that ends below an authored minimum', barDirection => {
+    const chart = (value: number) => {
+      const made = model([{ kind: 'bar', series: [{ values: [40, value, 30], ...labelled }] }], { valMin: 0 });
       for (const group of made.plotGroups!) (group as { barDirection?: string }).barDirection = barDirection;
-      return { ...made, barDir: barDirection } as ChartModel;
+      return { ...made, chartType: barDirection === 'col' ? 'clusteredBar' : 'clusteredBarH' } as ChartModel;
     };
-    expect(clipOf(chart(null), '-23')).toEqual(whole);
-    const [cut] = clipOf(chart(0), '-23');
-    expect(cut).toBeDefined();
-    expect([cut]).not.toEqual(whole);
+    const at = (value: number, text = String(value)) =>
+      render(chart(value)).texts.find(entry => entry.text === text)![barDirection === 'col' ? 'y' : 'x'];
+    const outward = barDirection === 'col' ? 1 : -1;
+    expect(clipOf(chart(-3), '-3')).toEqual(whole);
+    expect(at(-3) * outward).toBeGreaterThan(at(-3, '0') * outward - 1);
+    if (barDirection === 'col') expect(at(-7) - at(-3)).toBeCloseTo((at(-3, '0') - at(-3, '100')) * 4 / 100, 1);
+    // The frame of the chart holds a value far below.
+    expect(at(-90)).toBeGreaterThanOrEqual(0);
+    expect(at(-90)).toBeLessThanOrEqual(300);
+    expect(at(-90)).toBe(at(-95));
   });
 });
