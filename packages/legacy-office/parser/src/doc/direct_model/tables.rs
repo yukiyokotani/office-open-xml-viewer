@@ -148,7 +148,14 @@ fn project_tables<A: FnMut(usize) -> Result<(), String>>(
     admit: &mut A,
 ) -> Result<Blocks, String> {
     let mut output = Blocks::default();
-    for raw in raw_tables {
+    for mut raw in raw_tables {
+        if positioning == TablePositioning::Header {
+            for row in &mut raw.rows {
+                if let Some(position) = row.source.frame_position(raw.depth, row.first.frame) {
+                    row.source.position = position;
+                }
+            }
+        }
         let cell_frame = if positioning == TablePositioning::Main {
             homogeneous_cell_frame(&raw)
         } else {

@@ -188,8 +188,14 @@ pub(super) fn project(
                     crate::rejection::skipped("Word nested cell frame offsets without sprmPPc");
                     paragraph.frame_pr = None;
                 } else if table_context
-                    .outer_row_position(paragraph_index)?
-                    .is_some_and(|position| position.matches_cell_frame(frame))
+                    .outer_row(paragraph_index)?
+                    .is_some_and(|row| {
+                        row.frame_position
+                            .as_ref()
+                            .filter(|_| positioning == TablePositioning::Header)
+                            .unwrap_or(&row.position)
+                            .matches_cell_frame(frame)
+                    })
                 {
                     // The positioned table itself carries this placement.
                     paragraph.frame_pr = None;
