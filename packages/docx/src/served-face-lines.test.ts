@@ -188,27 +188,34 @@ describe('subsets of a shared-metric style', () => {
   });
 });
 
+/** A page whose struts are 1.3 em high, or 0 while its body is hidden. */
+function stubDocument(set: FontFaceSet) {
+  const page = { hidden: false, reads: 0 };
+  const px = (css: string) => Number(/(\d+(?:\.\d+)?)px/.exec(css)?.[1] ?? 0);
+  const context = {
+    font: '',
+    measureText() {
+      const scale = px(this.font) / 1000;
+      return { fontBoundingBoxAscent: 800 * scale, fontBoundingBoxDescent: 200 * scale } as TextMetrics;
+    },
+  };
+  vi.stubGlobal('document', {
+    fonts: set,
+    body: { append() {} },
+    defaultView: { getComputedStyle: (strut: { style: { cssText: string } }) => ({ fontFamily: /px ("[^"]*")/.exec(strut.style.cssText)?.[1] ?? '' }) },
+    createElement: (tag: string) => tag === 'canvas' ? { getContext: () => context }
+      : tag === 'div' ? { style: { cssText: '' }, attachShadow: () => ({ append() {} }), remove() {} }
+      : { style: { cssText: '' }, append() {}, get offsetHeight() { page.reads++; return page.hidden ? 0 : Math.round(1.3 * px(this.style.cssText)); } },
+  });
+  return page;
+}
+
 describe('served-face probe measurements', () => {
   it('are taken per document, so no page state answers for a later document', async () => {
     G.FontFace = LoadingFontFace;
     const { set } = fakeSet();
-    let hidden = true;
-    const px = (css: string) => Number(/(\d+(?:\.\d+)?)px/.exec(css)?.[1] ?? 0);
-    const context = {
-      font: '',
-      measureText() {
-        const scale = px(this.font) / 1000;
-        return { fontBoundingBoxAscent: 800 * scale, fontBoundingBoxDescent: 200 * scale } as TextMetrics;
-      },
-    };
-    vi.stubGlobal('document', {
-      fonts: set,
-      body: { append() {} },
-      defaultView: { getComputedStyle: (strut: { style: { cssText: string } }) => ({ fontFamily: /px ("[^"]*")/.exec(strut.style.cssText)?.[1] ?? '' }) },
-      createElement: (tag: string) => tag === 'canvas' ? { getContext: () => context }
-        : tag === 'div' ? { style: { cssText: '' }, attachShadow: () => ({ append() {} }), remove() {} }
-        : { style: { cssText: '' }, append() {}, get offsetHeight() { return hidden ? 0 : Math.round(1.3 * px(this.style.cssText)); } },
-    });
+    const page = stubDocument(set);
+    page.hidden = true;
     try {
       const buffer = new ArrayBuffer(8);
       const sources = {
@@ -217,11 +224,11 @@ describe('served-face probe measurements', () => {
       } as unknown as LoadedFontSources;
       const first = await prepareServedFaceLines(sources, set, []);
       expect(first.faceLines.get(0)?.lines['400:normal']).toBeNull();
-      hidden = false;
+      page.hidden = false;
       // The first document still holds the shared probe.
       const second = await prepareServedFaceLines(sources, set, []);
       expect(second.faceLines.get(0)?.lines['400:normal']?.lineGapRatio).toBeCloseTo(0.3, 2);
-      hidden = true;
+      page.hidden = true;
       const third = await prepareServedFaceLines(sources, set, []);
       expect(third.faceLines.get(0)?.lines['400:normal']).toBeNull();
       for (const prepared of [first, second, third]) releaseFontFaces(prepared.faces);
@@ -261,6 +268,31 @@ describe('application-registered families', () => {
     // A subset the page adds later belongs to the family.
     const [third] = appRegisteredFaces(set(...faces, face('U+4E00-9FFF')), ['App JP']);
     expect(third!.record.ranges).toEqual([[0, 0xff], [0x3040, 0x30ff], [0x4e00, 0x9fff]]);
+  });
+
+  it('are read again when the page replaces a later face of the family', () => {
+    const [space, letters] = [latin(), kana()];
+    const [first] = appRegisteredFaces(set(space, letters), ['App JP']);
+    const [second] = appRegisteredFaces(set(space, kana()), ['App JP']);
+    expect(second!.record).not.toBe(first!.record);
+  });
+
+  it('keep a line for the later documents only once it was measured', async () => {
+    const faces = set(latin(), kana());
+    const page = stubDocument(faces);
+    const line = async () => (await prepareServedFaceLines(undefined, faces, ['App JP'])).familyLines.get('app jp')?.lines['400:normal'];
+    try {
+      page.hidden = true;
+      expect(await line()).toBeNull();
+      page.hidden = false;
+      expect((await line())?.lineGapRatio).toBeCloseTo(0.3, 2);
+      const { reads } = page;
+      page.hidden = true;
+      expect((await line())?.lineGapRatio).toBeCloseTo(0.3, 2);
+      expect(page.reads).toBe(reads);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('keep the Canvas box where the subset with U+0020 is absent or not loaded', () => {

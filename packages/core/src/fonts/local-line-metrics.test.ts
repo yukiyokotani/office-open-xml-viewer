@@ -74,6 +74,18 @@ describe('loaded-face normal line measurement', () => {
     expect(measureFace({ ...face } as FontFace, other)?.lineGapRatio).toBe(0);
   });
 
+  it('measures the family of a face whose name comes back quoted', () => {
+    const heights = { 'Noto Sans JP': 2966 };
+    const face = { family: 'Noto Sans JP', weight: '400', style: 'normal', status: 'loaded' } as FontFace;
+    const bare = measureFace(face, environment(2355, Infinity, heights));
+    expect(bare?.lineGapRatio).toBe((2966 - 1825 - 443) / 2048);
+    for (const family of ['"Noto Sans JP"', "'Noto Sans JP'"]) {
+      const env = environment(2355, Infinity, heights);
+      expect(measureFace({ ...face, family } as FontFace, env)).toEqual(bare);
+      expect(env.probe.style.cssText).toContain('px "Noto Sans JP"');
+    }
+  });
+
   it('normalizes by a linearly measured em when the engine clamps large sizes', () => {
     const face = { family: 'isolated-face', weight: '400', style: 'normal', status: 'loaded' } as FontFace;
     // A 2000px ceiling makes the 2048px box non-linear against 1024px; the
