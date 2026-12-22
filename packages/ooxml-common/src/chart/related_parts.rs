@@ -127,9 +127,10 @@ pub fn load_chart_user_shapes_xml(
 /// Whether a chart without `<c:date1904>` counts its dates from 1900: only in a
 /// file that Office 2007 saved, which omits the element for that system. The
 /// file names its writer in `<AppVersion>` 12 of the extended properties part
-/// (ECMA-376 Part 1 §22.2). PowerPoint and Word control exports: 1900 with that
-/// part, 1904 (the parser's reading) without it. Whether Office also looks at
-/// the application name, and how it reads other versions, is not measured.
+/// (ECMA-376 Part 1 §22.2). PowerPoint and Word control exports: 1900 with
+/// version 12, and 1904 (the parser's reading) with version 16, with a part
+/// that names no version and without the part. Versions 14 and 15 are inferred,
+/// and whether Office also looks at the application name is not measured.
 ///
 /// The part is read only for a chart without the element.
 pub fn omitted_date1904_means_1900(
