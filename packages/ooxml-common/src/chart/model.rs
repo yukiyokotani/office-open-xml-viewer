@@ -885,7 +885,8 @@ pub struct ChartModel {
     pub theme_minor_font_latin: Option<String>,
     /// `<c:date1904>` (ECMA-376 §21.2.2.38). `true` = the chart's serial dates
     /// resolve against the 1904 date system. Omitted from JSON when false (the
-    /// default 1900 system) for wire parity.
+    /// default 1900 system) for wire parity. An xlsx chart carries the date
+    /// system of its workbook instead: Excel ignores the element.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub date1904: bool,
     /// `<c:chart><c:dispBlanksAs val>` (ECMA-376 §21.2.2.42) — how blank cells
