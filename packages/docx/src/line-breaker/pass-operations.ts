@@ -1372,7 +1372,7 @@ export function performFlush(
   }
   materializeLatinSpaceCompression();
   performSettleMixedSpaces(operationState);
-  sizeTabOnlyLine(operationState);
+  const emBoxMetrics = sizeTabOnlyLine(operationState);
   // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the admitted overflow, never
   // more than the closed line's own without a mark hanging past its end (a
   // retraction may have shortened it), moves into the marks inside it.
@@ -1674,6 +1674,7 @@ export function performFlush(
   breakerState.latinUniformGapCapacity = undefined;
   breakerState.lineLabelShiftPx = 0;
   breakerState.isFirst = breakerState.isFirst && listLabelOnly;
+  if (emBoxMetrics) Object.assign(breakerState, emBoxMetrics);
   startLine(lineHeadRequirement(nextStart));
 }
 
@@ -2175,26 +2176,42 @@ function addLineMetrics(
  * measureParagraph (WORD_TAB_ONLY_LINE_MARK_HEIGHT). A list label's separator
  * tab adds no metrics to its line, and an item without run fonts
  * (w:ptab) or with a producer's own box (LIBREOFFICE_FONT_LINE_BOX) keeps
- * the box it has. */
-function sizeTabOnlyLine(operationState: PassOperationState): void {
+ * the box it has.
+ *
+ * The line is the physical one: every fragment a float splits it into counts.
+ * A later fragment may still bring other content, so the em boxes the line
+ * accumulated are returned for `performFlush` to restore after publishing. */
+function sizeTabOnlyLine(operationState: PassOperationState): Partial<PassOperationState['breakerState']> | undefined {
   const { breakerState } = operationState;
-  const { currentLine } = breakerState;
-  if (currentLine.length === 0
-    || !currentLine.every((s) => 'isTab' in s && s.runCharacter && s.listLabel === undefined)) return;
-  // Earlier fragments of a physical line split by a float share its metrics.
-  if (breakerState.lines.at(-1)?.physicalLineIndex !== breakerState.physicalLineIndex) {
-    breakerState.lineHeight = breakerState.lineAscent = breakerState.lineDescent = 0;
-    breakerState.lineSignedAscent = breakerState.lineSignedDescent = Number.NEGATIVE_INFINITY;
-    breakerState.lineVisibleAscent = breakerState.lineVisibleDescent = 0;
+  const { currentLine, lines, physicalLineIndex } = breakerState;
+  const tabs: LayoutTabSeg[] = [];
+  let fragment: readonly LayoutSeg[] | undefined = currentLine;
+  for (let index = lines.length; fragment !== undefined;) {
+    for (const s of fragment) {
+      if (!('isTab' in s) || !s.runCharacter || s.listLabel !== undefined) return undefined;
+      tabs.push(s);
+    }
+    index -= 1;
+    fragment = lines[index]?.physicalLineIndex === physicalLineIndex ? lines[index]!.segments : undefined;
   }
+  if (tabs.length === 0) return undefined;
+  const { lineHeight, lineAscent, lineDescent, lineSignedAscent, lineSignedDescent, lineIntendedSingle,
+    lineGridCountSingle, lineLatinGridCountSingle, lineVisibleAscent, lineVisibleDescent, lineVisibleIntendedSingle,
+    lineEastAsian } = breakerState;
+  breakerState.lineHeight = breakerState.lineAscent = breakerState.lineDescent = 0;
+  breakerState.lineSignedAscent = breakerState.lineSignedDescent = Number.NEGATIVE_INFINITY;
+  breakerState.lineVisibleAscent = breakerState.lineVisibleDescent = 0;
   let previousRun: number | undefined;
-  for (const tab of currentLine as LayoutTabSeg[]) {
+  for (const tab of tabs) {
     if (tab.sourceRunIndex !== undefined && tab.sourceRunIndex === previousRun) continue;
     previousRun = tab.sourceRunIndex;
     const character = tab.runCharacter!();
     const box = performTextSegmentBox(operationState, character);
     addLineMetrics(operationState, character, box.height, box.ascent, box.descent);
   }
+  return { lineHeight, lineAscent, lineDescent, lineSignedAscent, lineSignedDescent, lineIntendedSingle,
+    lineGridCountSingle, lineLatinGridCountSingle, lineVisibleAscent, lineVisibleDescent, lineVisibleIntendedSingle,
+    lineEastAsian };
 }
 
 /** Admit a metric-only picture-bullet marker that takes no width or segment

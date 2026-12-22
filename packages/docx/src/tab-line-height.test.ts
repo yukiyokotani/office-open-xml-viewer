@@ -100,3 +100,71 @@ describe('a line of tabs alone', () => {
     expect(text!.advancePt).toBeCloseTo(14.4, 6);
   });
 });
+
+// A float that a line passes on both sides splits it into fragments, which
+// share one baseline and one advance.
+describe('a line split by a float', () => {
+  const lineBreak = { type: 'break', breakType: 'line' } as Run;
+  const float = {
+    type: 'image', imagePath: 'word/media/image1.png', mimeType: 'image/png', widthPt: 60, heightPt: 80,
+    anchor: true, anchorXPt: 85, anchorYPt: 0, anchorXFromMargin: true, anchorYFromPara: true,
+    anchorXRelativeFrom: 'margin', anchorYRelativeFrom: 'paragraph', wrapMode: 'square', wrapSide: 'bothSides',
+    distLeft: 0, distRight: 0, distTop: 0, distBottom: 0,
+  } as Run;
+  const stops = (...positions: number[]) => ({
+    tabStops: positions.map((pos) => ({ pos, alignment: 'left', leader: 'dot' })),
+  });
+  const split = (runs: Run[], tabStops: object) => {
+    const layout = layoutBodyModel([para([float, ...runs], tabStops)], SECTION, roundingContext(), {},
+      { compatibilityMode: 15 }, { 'own face': FACE });
+    const [line, ...rest] = (layout.pages[0]!.layers.body[0] as ParagraphLayout).lines;
+    expect(line!.wrapFragments).toHaveLength(2);
+    for (const placement of line!.placements) {
+      if (placement.kind !== 'tab') continue;
+      expect(placement.leaderGlyphs![0]!.origin.yPt).toBeCloseTo(line!.baselinePt, 6);
+    }
+    return { line: line!, rest };
+  };
+
+  it.each([
+    ['at the paragraph end', []],
+    ['before a manual break', [lineBreak, run('ab')]],
+  ])('keeps the text\'s line when only the last fragment holds tabs %s', (_name, tail) => {
+    const { line } = split([run('ABCD', { fontSize: 36 }), run('\t'), ...tail], stops(220));
+    expect(line.advancePt).toBeCloseTo(43.2, 6);
+    expect(line.baselinePt).toBeCloseTo(20 + 34.2, 6);
+    // A larger tab counts by its em box, as in a line without a float.
+    const runs = [run('ab'), run('\t', { fontSize: 24 }), ...tail];
+    expect(box(split(runs, stops(220)).line)).toEqual(box(lines(para(runs, stops(220)))[0]));
+  });
+
+  it.each([
+    ['at the paragraph end', []],
+    ['before a manual break', [lineBreak, run('ab')]],
+  ])('keeps the text\'s line when only the first fragment holds tabs %s', (_name, tail) => {
+    const runs = [run('\t', { fontSize: 24 }), run('\t'), run('ab'), ...tail];
+    expect(box(split(runs, stops(60, 180)).line)).toEqual(box(lines(para(runs, stops(60, 180)))[0]));
+  });
+
+  // WORD_TAB_ONLY_LINE_MARK_HEIGHT
+  it('has the mark\'s line at the paragraph end when every fragment holds tabs alone', () => {
+    const { line, rest } = split([run('\t', { fontSize: 24 }), run('\t')], stops(60, 220));
+    expect(rest).toHaveLength(0);
+    expect(line.advancePt).toBeCloseTo(14.4, 6);
+    expect(line.baselinePt).toBeCloseTo(20 + 11.4, 6);
+  });
+
+  it('keeps one line when a picture bullet raises a mark line of tabs', () => {
+    const numbering = { numId: 1, level: 0, format: 'bullet', text: '', indentLeft: 0, tab: 0, suff: 'nothing',
+      picBulletImagePath: 'word/media/bullet.png', picBulletMimeType: 'image/png',
+      picBulletWidthPt: 30, picBulletHeightPt: 30 };
+    const { line } = split([run('\t'), run('\t')], { ...stops(60, 220), numbering });
+    expect(line.advancePt).toBeCloseTo(33, 6);
+  });
+
+  it('has the tallest of its runs before a manual break when every fragment holds tabs alone', () => {
+    const { line } = split([run('\t', { fontSize: 24 }), run('\t'), lineBreak, run('ab')], stops(60, 220));
+    expect(line.advancePt).toBeCloseTo(28.8, 6);
+    expect(line.baselinePt).toBeCloseTo(20 + 22.8, 6);
+  });
+});
