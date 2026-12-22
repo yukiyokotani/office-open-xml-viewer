@@ -39,7 +39,7 @@ const HALF = Array.from({ length: 30 }, () => 'word').join(' '); // 783.25 pt, 2
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 /** A run with a DrawingML picture anchored `x` pt from its column. */
-function anchored(width: number, wrap: string, { x = 0, inCell = 1 } = {}): string {
+function anchored(width: number, wrap: string, { x = 0, inCell = 1, percentWidth = null as number | null } = {}): string {
   const DML = 'http://schemas.openxmlformats.org/drawingml/2006';
   const extent = `cx="${width * 12700}" cy="381000"`;
   return `<w:r><w:drawing><wp:anchor xmlns:wp="${DML}/wordprocessingDrawing" distT="0" distB="0" distL="114300" distR="114300" `
@@ -51,7 +51,10 @@ function anchored(width: number, wrap: string, { x = 0, inCell = 1 } = {}): stri
     + '<pic:nvPicPr><pic:cNvPr id="1" name="Picture"/><pic:cNvPicPr/></pic:nvPicPr>'
     + `<pic:blipFill><a:blip xmlns:r="${REL}" r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>`
     + `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext ${extent}/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>`
-    + '</pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>';
+    + '</pic:pic></a:graphicData></a:graphic>'
+    + (percentWidth === null ? '' : '<wp14:sizeRelH xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" relativeFrom="margin">'
+      + `<wp14:pctWidth>${percentWidth * 1000}</wp14:pctWidth></wp14:sizeRelH>`)
+    + '</wp:anchor></w:drawing></w:r>';
 }
 
 type Width = number | `${number}%` | null;
@@ -609,6 +612,9 @@ describe('WORD_AUTOFIT_WRAPPING_PICTURE_WIDTH', () => {
       expect(first(anchored(40, wrap), { mode })).toBeCloseTo(40 + inset, 1);
       // Neither the offset nor the text beside it takes part.
       expect(first(anchored(40, wrap, { x: 50 }), { mode })).toBeCloseTo(40 + inset, 1);
+      // Word writes a relative width of 0 for "use the extent".
+      expect(first(anchored(40, wrap, { percentWidth: 0 }), { mode })).toBeCloseTo(40 + inset, 1);
+      expect(first(anchored(40, wrap, { percentWidth: 20 }), { mode })).toBeCloseTo(text, 1);
       expect(first(anchored(40, wrap) + anchored(60, wrap, { x: 50 }), { mode })).toBeCloseTo(60 + inset, 1);
       expect(first(anchored(40, wrap), { mode, tcW: 25 })).toBeCloseTo(40 + inset, 1);
       expect(first(anchored(40, wrap), { mode, tcW: 60 })).toBeCloseTo(60, 1);
