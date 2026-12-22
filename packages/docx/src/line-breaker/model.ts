@@ -1045,6 +1045,9 @@ export interface LineLayoutEnvironment {
    * quarter-turned frame (WORD_RUBY_ALIGN_PLACEMENT: a rightVertical ruby
    * guide stands as a column right of its base there). */
   readonly horizontalLineFlow?: true;
+  /** The paragraph stands in a rotated table cell of a horizontal section,
+   * in no other quarter-turned frame. */
+  readonly rotatedCellFlow?: true;
   /** The paragraph keeps Word's line boxes under a LibreOffice producer
    * (keepsWordLineBoxes). */
   readonly wordLineBoxes?: boolean;
