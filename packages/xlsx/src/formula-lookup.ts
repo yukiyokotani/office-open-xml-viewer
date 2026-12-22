@@ -76,9 +76,10 @@ export function columnIndex(column: Column): ColumnIndex {
       key = ERROR + v.code.toLowerCase();
     } else key = v!;
     if (key === undefined) return;
-    let rows = index.equal.get(key);
-    if (!rows) index.equal.set(key, rows = []);
-    index.largest = Math.max(index.largest, rows.push(r));
+    const rows = index.equal.get(key);
+    // An array that begins empty reserves far more room than for one row.
+    if (!rows) index.equal.set(key, [r]);
+    index.largest = Math.max(index.largest, rows ? rows.push(r) : 1);
   });
   return column.index = index;
 }
