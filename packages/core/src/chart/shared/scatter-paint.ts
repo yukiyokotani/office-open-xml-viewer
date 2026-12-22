@@ -180,7 +180,7 @@ export function drawScatterSeriesLayer(
     for (const eb of s.errBars ?? []) {
       drawSeriesErrorBars(
         ctx, s, chartStyleRoleErrorBar(chart, eb), cats, useIndexX, toX, toY,
-        fallbackColor,
+        fallbackColor, ptToPx,
       );
     }
   }

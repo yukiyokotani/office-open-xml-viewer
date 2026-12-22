@@ -95,6 +95,14 @@ for (const value of [DocxViewer, XlsxViewer, PptxViewer, createLegacyDoc, create
 for (const [value, target] of [[legacyDoc, 'docx'], [legacyXls, 'xlsx'], [legacyPpt, 'pptx'], [odt, 'docx']]) assert.equal(value.target, target);
 for (const [entry, key] of [['chart-ex','chartEx'], ['tiff','tiff']]) assert.equal(typeof (await import('@silurus/ooxml/' + entry))[key].render, 'function');
 {
+  // The stand-alone metafile entry: null for other bytes, and an error (not
+  // null) for a metafile where Node has no canvas.
+  const { metafile } = await import('@silurus/ooxml/metafile');
+  const wmf = new Uint8Array([1, 0, 9, 0, 0, 3, 12, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0]);
+  assert.equal(await metafile.render(new Uint8Array([0x89, 0x50, 0x4e, 0x47])), null);
+  await assert.rejects(metafile.render(wmf), /installOffscreenCanvasShim/);
+}
+{
   // Node resolves the classic chart renderer's lazy chunk next to the entry.
   const dist = new URL('.', import.meta.resolve('@silurus/ooxml/node'));
   const { readdir } = await import('node:fs/promises');

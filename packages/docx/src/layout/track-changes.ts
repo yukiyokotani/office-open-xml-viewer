@@ -17,13 +17,17 @@ import {
   WORD_TRACK_CHANGE_NO_AUTHOR_COLOR,
   wordTrackChangeDecoration,
 } from './paint-compatibility.js';
+import { composeAffine, mapAffinePoint, translationAffine } from './affine.js';
+import { tableCellBlockPlacement } from './table-cell-placement.js';
 import type { RunTypographyAcquisitionInput } from './typography-input.js';
 import type { LayoutBlockRepository } from './layout-source-store.js';
 import type {
   ChangeBarLayout,
   DocumentLayout,
   LineLayout,
+  Matrix2DData,
   ParagraphLayout,
+  PointPt,
   SourceRef,
   TableLayout,
 } from './types.js';
@@ -164,25 +168,72 @@ function lineHasRevisionText(line: LineLayout): boolean {
   );
 }
 
-function sliceRevisionLines(slice: ParagraphLayout | TableLayout): readonly LineLayout[] {
-  if (slice.kind === 'paragraph') return slice.lines.filter(lineHasRevisionText);
-  return slice.rows.flatMap((row) => row.cells.flatMap((cell) =>
-    cell.blocks.flatMap((block) => sliceRevisionLines(block.layout))));
+type VerticalExtent = Readonly<{ yPt: number; heightPt: number }>;
+
+/** The vertical extent on the page of every revision line of a paragraph or
+ * table, whose coordinates `toPage` maps to the page. The lines of a cell are
+ * in the coordinates of its block, which is placed as paint places it
+ * (canvas-table.ts). */
+function revisionLineExtents(
+  node: ParagraphLayout | TableLayout,
+  toPage: Matrix2DData = translationAffine(0, 0),
+): readonly VerticalExtent[] {
+  if (node.kind === 'paragraph') {
+    return node.lines.filter(lineHasRevisionText).map(({ bounds }) => {
+      // (A line of rotated cell text runs down the page.)
+      const from = mapAffinePoint(toPage, bounds).yPt;
+      const to = mapAffinePoint(toPage, {
+        xPt: bounds.xPt + bounds.widthPt, yPt: bounds.yPt + bounds.heightPt,
+      }).yPt;
+      return { yPt: Math.min(from, to), heightPt: Math.abs(to - from) };
+    });
+  }
+  const placed = (child: ParagraphLayout | TableLayout, at: PointPt, space: Matrix2DData) =>
+    revisionLineExtents(child, composeAffine(space, translationAffine(
+      at.xPt - child.flowBounds.xPt, at.yPt - child.flowBounds.yPt,
+    )));
+  const inCells = node.rows.flatMap((row) => row.cells.flatMap((cell) => {
+    if (cell.verticalMerge === 'continue' && cell.visualMergeOwnership !== 'continuation') return [];
+    const rotated = cell.verticalText && composeAffine(toPage, cell.verticalText.transform);
+    return cell.blocks.flatMap((block) => rotated
+      ? placed(block.layout, { xPt: cell.contentBounds.xPt, yPt: block.offsetPt }, rotated)
+      : placed(block.layout, tableCellBlockPlacement(cell, block), toPage));
+  }));
+  // A resolved floating table is placed on the page itself.
+  return [...inCells, ...(node.resolvedFloatingTables ?? []).flatMap((floating) =>
+    placed(floating.child, floating, translationAffine(0, 0)))];
+}
+
+/** One extent for lines that lie side by side, as those of the cells of a row
+ * do; lines that only touch keep their own. */
+function mergeOverlapping(extents: readonly VerticalExtent[]): readonly VerticalExtent[] {
+  const merged: VerticalExtent[] = [];
+  for (const extent of [...extents].sort((left, right) => left.yPt - right.yPt)) {
+    const last = merged[merged.length - 1];
+    const lastEndPt = last ? last.yPt + last.heightPt : -Infinity;
+    if (!last || extent.yPt > lastEndPt - 1e-3) merged.push(extent);
+    else merged[merged.length - 1] = {
+      yPt: last.yPt, heightPt: Math.max(lastEndPt, extent.yPt + extent.heightPt) - last.yPt,
+    };
+  }
+  return merged;
 }
 
 /**
  * Markup-view post-pass (`word-track-change-bar`): attach one margin bar per
- * line that retains revision content, centered in the left page margin. Pure
- * geometry translation over the completed body layers — no measurement, no
- * repagination — mirroring the §17.6.8 line-number composition pass. Pages
+ * line of the body, header or footer that retains revision content, centered
+ * in the left page margin; lines side by side share one. Pure geometry
+ * translation over the completed layers — no measurement, no repagination —
+ * mirroring the §17.6.8 line-number composition pass. Pages
  * without revision lines are returned unchanged, and the default final-view
  * variant never runs this (its layouts carry no `changeBars` at all).
  */
 export function attachTrackChangeBars(layout: DocumentLayout): DocumentLayout {
   let attached = false;
   const pages = layout.pages.map((page) => {
-    const lines = page.layers.body.flatMap((node) => (
-      node.kind === 'paragraph' || node.kind === 'table' ? sliceRevisionLines(node) : []
+    const lines = mergeOverlapping([page.layers.header, page.layers.body, page.layers.footer].flatMap(
+      (nodes) => nodes.flatMap((node) =>
+        node.kind === 'paragraph' || node.kind === 'table' ? revisionLineExtents(node) : []),
     ));
     if (lines.length === 0) return page;
     attached = true;
@@ -190,9 +241,9 @@ export function attachTrackChangeBars(layout: DocumentLayout): DocumentLayout {
     const changeBars: readonly ChangeBarLayout[] = Object.freeze(lines.map((line) => Object.freeze({
       bounds: Object.freeze({
         xPt,
-        yPt: line.bounds.yPt,
+        yPt: line.yPt,
         widthPt: CHANGE_BAR_WIDTH_PT,
-        heightPt: line.bounds.heightPt,
+        heightPt: line.heightPt,
       }),
     })));
     return Object.freeze({ ...page, changeBars });
