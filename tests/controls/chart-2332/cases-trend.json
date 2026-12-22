@@ -1,0 +1,380 @@
+[
+  {
+    "id": "trend-01",
+    "file": "chart-2332-trend.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 1,
+    "parameter": "line, forward 0.4",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-02",
+    "file": "chart-2332-trend.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 4,
+    "parameter": "line, forward 0.5",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-03",
+    "file": "chart-2332-trend.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 7,
+    "parameter": "line, forward 0.6",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-04",
+    "file": "chart-2332-trend.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 10,
+    "parameter": "line, forward 1",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-05",
+    "file": "chart-2332-trend.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 1,
+    "parameter": "line, forward 1.4",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-06",
+    "file": "chart-2332-trend.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 4,
+    "parameter": "line, forward 1.5",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-07",
+    "file": "chart-2332-trend.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 7,
+    "parameter": "line, forward 1.6",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-08",
+    "file": "chart-2332-trend.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 10,
+    "parameter": "line, backward 0.6",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-09",
+    "file": "chart-2332-trend.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 1,
+    "parameter": "line, backward 1",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-10",
+    "file": "chart-2332-trend.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 4,
+    "parameter": "line, backward 1.5",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-11",
+    "file": "chart-2332-trend.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 7,
+    "parameter": "line, backward 2",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-12",
+    "file": "chart-2332-trend.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 10,
+    "parameter": "line, forward 1, backward 2",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-13",
+    "file": "chart-2332-trend.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 1,
+    "parameter": "line midCat, forward 0.5, backward 0",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-14",
+    "file": "chart-2332-trend.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 4,
+    "parameter": "line midCat, forward 1, backward 0",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-15",
+    "file": "chart-2332-trend.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 7,
+    "parameter": "line midCat, forward 1.5, backward 0",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-16",
+    "file": "chart-2332-trend.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 10,
+    "parameter": "line midCat, forward 0, backward 0.5",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-17",
+    "file": "chart-2332-trend.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 1,
+    "parameter": "line midCat, forward 0, backward 1",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-18",
+    "file": "chart-2332-trend.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 4,
+    "parameter": "line midCat, forward 0, backward 1.5",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-19",
+    "file": "chart-2332-trend.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 7,
+    "parameter": "line midCat, forward 1, backward 1",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-20",
+    "file": "chart-2332-trend.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 10,
+    "parameter": "column, forward 2",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-21",
+    "file": "chart-2332-trend.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 1,
+    "parameter": "column, backward 2",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-22",
+    "file": "chart-2332-trend.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 4,
+    "parameter": "column, forward 0.5, backward 0.5",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-23",
+    "file": "chart-2332-trend.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 7,
+    "parameter": "bar, forward 2, backward 1",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-24",
+    "file": "chart-2332-trend.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 10,
+    "parameter": "area midCat, forward 2",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-25",
+    "file": "chart-2332-trend.pptx",
+    "slide": 3,
+    "row": 1,
+    "column": 1,
+    "parameter": "area between, forward 2, backward 1",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-26",
+    "file": "chart-2332-trend.pptx",
+    "slide": 3,
+    "row": 1,
+    "column": 4,
+    "parameter": "area midCat, backward 1.5",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-27",
+    "file": "chart-2332-trend.pptx",
+    "slide": 3,
+    "row": 1,
+    "column": 7,
+    "parameter": "two lines, forward 1 and 3, backward 2 and 0",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-28",
+    "file": "chart-2332-trend.pptx",
+    "slide": 3,
+    "row": 1,
+    "column": 10,
+    "parameter": "column and line, line forward 2",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-29",
+    "file": "chart-2332-trend.pptx",
+    "slide": 3,
+    "row": 2,
+    "column": 1,
+    "parameter": "column and secondary line, line forward 2",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-30",
+    "file": "chart-2332-trend.pptx",
+    "slide": 3,
+    "row": 2,
+    "column": 4,
+    "parameter": "line, last value blank, forward 1",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-31",
+    "file": "chart-2332-trend.pptx",
+    "slide": 3,
+    "row": 2,
+    "column": 7,
+    "parameter": "line, first value blank, backward 1",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-32",
+    "file": "chart-2332-trend.pptx",
+    "slide": 3,
+    "row": 2,
+    "column": 10,
+    "parameter": "line, exponential, forward 2, backward 1",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-33",
+    "file": "chart-2332-trend.pptx",
+    "slide": 3,
+    "row": 3,
+    "column": 1,
+    "parameter": "line, axis reversed, forward 2",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-34",
+    "file": "chart-2332-trend.pptx",
+    "slide": 3,
+    "row": 3,
+    "column": 4,
+    "parameter": "column, category gridlines, forward 2",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-35",
+    "file": "chart-2332-trend.pptx",
+    "slide": 3,
+    "row": 3,
+    "column": 7,
+    "parameter": "line, dates, forward 2",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-36",
+    "file": "chart-2332-trend.pptx",
+    "slide": 3,
+    "row": 3,
+    "column": 10,
+    "parameter": "line, dates, backward 2",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-37",
+    "file": "chart-2332-trend.pptx",
+    "slide": 4,
+    "row": 1,
+    "column": 1,
+    "parameter": "line, dates, forward 1.5",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-38",
+    "file": "chart-2332-trend.pptx",
+    "slide": 4,
+    "row": 1,
+    "column": 4,
+    "parameter": "line, dates with gaps, forward 2, backward 1",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-39",
+    "file": "chart-2332-trend.pptx",
+    "slide": 4,
+    "row": 1,
+    "column": 7,
+    "parameter": "line, dates midCat, forward 2",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-40",
+    "file": "chart-2332-trend.pptx",
+    "slide": 4,
+    "row": 1,
+    "column": 10,
+    "parameter": "line, months, forward 2",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-41",
+    "file": "chart-2332-trend.pptx",
+    "slide": 4,
+    "row": 2,
+    "column": 1,
+    "parameter": "column, dates, forward 2",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend-42",
+    "file": "chart-2332-trend.pptx",
+    "slide": 4,
+    "row": 2,
+    "column": 4,
+    "parameter": "line, dates, maximum authored, forward 2",
+    "question": "Number of category slots, and the ends of the trendline."
+  }
+]
