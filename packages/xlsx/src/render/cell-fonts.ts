@@ -434,7 +434,7 @@ function hasDeclaredFamilyFace(family: string, fontSet: FontFaceSet | null): boo
 
 type DefaultFontFacts = Pick<Worksheet,
   'defaultFontFamily' | 'defaultFontSize' | 'defaultFontBold' | 'defaultFontItalic'
-  | 'defaultFontFamilyClass' | 'defaultFontCharset' | 'defaultFontScheme'
+  | 'defaultFontFamilyClass' | 'defaultFontCharset'
   | 'themeJapaneseMajorFont' | 'themeJapaneseMinorFont'>;
 
 /** The face the workbook's default font (`<fonts>[0]`, §18.8.23) paints a cell
@@ -442,8 +442,10 @@ type DefaultFontFacts = Pick<Worksheet,
  *  ({@link resolvedThemeCellFont}), so the units measured in this font (column
  *  digit width, indent space) and the text of its cells use one face. */
 function defaultCellFont(ws: DefaultFontFacts): ResolvedThemeCellFont & { fontData: XlsxFontData } {
+  // The scheme of the font is an internal wire field, outside the public model.
+  const { __defaultFontScheme: scheme } = ws as { __defaultFontScheme?: CellFont['scheme'] };
   const selected = resolvedThemeCellFont({
-    name: ws.defaultFontFamily ?? null, scheme: ws.defaultFontScheme,
+    name: ws.defaultFontFamily ?? null, scheme,
     bold: ws.defaultFontBold === true, italic: ws.defaultFontItalic === true,
   }, ws);
   return { ...selected, fontData: selected.fontData

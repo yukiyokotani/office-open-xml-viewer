@@ -360,6 +360,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
   xlsx: {
     ...COMMON,
     'NumFmt.__sectionLocales: missing-in-ts': 'internal ODF separator metadata',
+    'Worksheet.__defaultFontScheme: missing-in-ts': 'internal channel',
     // ---- Intentional: parser-private or stripped values ---------------------
     // UnavailableDrawing runs are parser-private (recovered through a sidecar and
     // typed as layout/text.ts UnavailableDrawingAcquisitionRun); Word rendered-page
@@ -389,7 +390,6 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'ShapeInfo.strokeAlignment: ts-narrower-literal ["ctr","in"]': 'OOXML closed vocabulary',
     'ShapeInfo.strokeLineCap: ts-narrower-literal ["butt","round","square"]': 'OOXML closed vocabulary',
     'ShapeInfo.strokeLineJoin: ts-narrower-literal ["bevel","miter","round"]': 'OOXML closed vocabulary',
-    'Worksheet.defaultFontScheme: ts-narrower-literal ["major","minor"]': 'OOXML closed vocabulary',
   },
   pptx: {
     ...COMMON,

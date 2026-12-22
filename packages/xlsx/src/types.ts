@@ -228,9 +228,6 @@ export interface Worksheet {
    *  val>`: MDW is measured with the same fallback the font paints with. */
   defaultFontFamilyClass?: number;
   defaultFontCharset?: number;
-  /** `<fonts>[0]` `<scheme val>` (ECMA-376 §18.8.35). Where scheme-marked cells
-   *  paint in a theme face, MDW is measured in that face too. */
-  defaultFontScheme?: 'major' | 'minor';
   /** Point size of the Normal cell style's font (`builtinId="0"`, else
    *  `<cellStyleXfs>[0]`): the automatic row-height baseline. Falls back to
    *  `defaultFontSize` when absent. */

@@ -150,7 +150,7 @@ describe('units measured in the default font', () => {
       name: 'Units', defaultColWidth: 20, defaultRowHeight: 15,
       colWidths: { 2: 6.5 }, rowHeights: {}, mergeCells: [], freezeRows: 0, freezeCols: 0,
       conditionalFormats: [], images: [], charts: [],
-      defaultFontFamily: 'Absent Face', defaultFontSize: 12, defaultFontFamilyClass: 2, defaultFontScheme: scheme,
+      defaultFontFamily: 'Absent Face', defaultFontSize: 12, defaultFontFamilyClass: 2, __defaultFontScheme: scheme,
       ...theme,
       rows: [{ index: 1, height: null, cells: [
         { row: 1, col: 1, styleIndex: 1, value: { type: 'text', text: 'in' } },
