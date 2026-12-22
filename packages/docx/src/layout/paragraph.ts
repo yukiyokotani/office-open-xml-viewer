@@ -6,7 +6,7 @@ import { hasNativeUnitReceipt, hasNativeVisiblePrefix } from '../line-breaker/na
 import { prepareSourceSpaceCells, type SourceSpaceCells } from './source-space-cells.js';
 import { hasRtlDecimalTabCapability } from '../line-breaker/tabs.js';
 import { rubyBaseOffsetPx, rubyCellOf, rubyGuideOriginsPx, rubyPieceWideningPx, rubyUsesVerticalLine } from '../line-breaker/ruby-cell.js';
-import { LIBREOFFICE_FONT_LINE_BOX, WORD_RUBY_LINE_ASCENT, wordExactLineBaselineOffsetPt, wordInlineObjectExactLineApplies, wordInlineObjectExactLineClips, wordInlineObjectExactLineHangsFromTop, wordInlineObjectExactLineReflectsClipped, wordLineEndJustification } from './line-compatibility.js';
+import { LIBREOFFICE_FONT_LINE_BOX, WORD_AT_LEAST_LINE_LEADING_BEFORE, WORD_RUBY_LINE_ASCENT, wordExactLineBaselineOffsetPt, wordInlineObjectExactLineApplies, wordInlineObjectExactLineClips, wordInlineObjectExactLineHangsFromTop, wordInlineObjectExactLineReflectsClipped, wordLineEndJustification } from './line-compatibility.js';
 import { compatOf, DEFAULT_DOCX_COMPAT_PROFILE, type DocxCompatProfile } from './compat-profile.js';
 import {
   countedSpacingAdvance,
@@ -184,7 +184,7 @@ import {
   wordLayoutInCellOwnsRowContainment,
   wordRotatedCellPictureFrames,
   wordRotatedCellPictureSpace,
-  wordRotatedCellWrappingPictureMove,
+  wordRotatedCellWrappingPicturePlacement,
   wordLayoutInCellReferenceHeightPt,
   wordPreservesLowerLayerSameParagraphComposition,
   wordTextBoxVisibleAnchorExtentPt,
@@ -3128,6 +3128,8 @@ export interface ParagraphAcquisitionOptions {
   /** The cell is a fragment of a row split across pages: an overlay keeps
    * the frames it had before `word-layout-in-cell-reference-box`. */
   readonly anchorCellSplitRow?: boolean;
+  /** The cell is in a row of exact height (WORD_ROTATED_CELL_FLOATING_PICTURE). */
+  readonly anchorCellExactRow?: boolean;
   /** WORD_STORY_VML_PAGE_POSITION: the bottom of the body text area above
    * the page's notes, the bottom of the margin frame of a page-positioned
    * note shape. Present only for a body paragraph hosting one. */
@@ -5262,6 +5264,20 @@ function planMeasuredLines(
     const extraAboveLine = (paragraph as { readonly __lineExtraAbove?: boolean }).__lineExtraAbove === true
       && (context.lineSpacing?.rule === 'exact' || context.lineSpacing?.rule === 'atLeast'
         || (context.lineSpacing?.rule === 'auto' && context.lineSpacing.value < 1));
+    // WORD_AT_LEAST_LINE_LEADING_BEFORE: plannedBaselinePt centres the text in
+    // the whole line; half of the space the minimum adds moves it down. A
+    // line above its minimum got none: its height may be its mark's cells.
+    void WORD_AT_LEAST_LINE_LEADING_BEFORE;
+    const atLeastLeadingShiftPt = context.lineSpacing?.rule === 'atLeast' && !context.hasRuby
+      && measuredLine.advancePt <= context.lineSpacing.value
+      && !verticalPageFrame && !nonHorizontalContainerFlow && textService?.libreOfficeLineBoxes !== true
+      && (raw.wrapAffected !== true || clearOfOtherExclusions(raw))
+      ? Math.max(0, measuredLine.advancePt - Math.max(raw.ascent + raw.descent, raw.intendedSingle, lineBoxHeight(
+        null, raw.ascent, raw.descent, 1,
+        context.lineGrid.active ? { type: 'lines', linePitchPt: context.lineGrid.pitchPt } : undefined,
+        false, raw.intendedSingle, raw.eastAsian, raw.gridCountSingle, undefined, undefined, 0, raw.latinGridCountSingle,
+      ))) / 2
+      : 0;
     const flowBaselinePt = extraAboveLine
       ? context.lineSpacing!.rule === 'exact'
         ? measuredLine.topYPt + context.lineSpacing!.value * 4 / 5
@@ -5274,7 +5290,7 @@ function planMeasuredLines(
       ? measuredLine.topYPt + specified.baselineOffsetPt
       : atLeastRubyLine || atLeastVerticalLine
           ? measuredLine.topYPt + measuredLine.advancePt - (raw.visibleDescent ?? raw.descent)
-          : plannedBaselinePt(measuredLine, context, libreOfficeLines);
+          : plannedBaselinePt(measuredLine, context, libreOfficeLines) + atLeastLeadingShiftPt;
     // WORD_VERTICAL_LINE_CENTRED_BOX: the space an automatic multiple adds
     // after the line and an atLeast minimum adds before it follow the strip
     // order. A tbLrV line is reflected across its band at paint, so its extra
@@ -6560,12 +6576,14 @@ function acquireAnchorOccurrence(
     frames: cellFrames ?? referenceFrames,
     ...(cellFrames ? { sizeFrames: referenceFrames } : {}),
   });
+  let cutByRotatedCell = false;
   if (cellPictureTurn) {
     cellFrames = null;
     if (acquiredResult.status === 'resolved' && acquiredResult.geometry.wrap.kind !== 'none') {
       const frame = acquiredResult.geometry.objectFrame;
-      const move = wordRotatedCellWrappingPictureMove(cellPictureTurn, cellLineLengthPt, frame,
-        compatOf(options.environment).tableMode15Geometry);
+      const { move, cut } = wordRotatedCellWrappingPicturePlacement(cellPictureTurn, cellLineLengthPt, frame,
+        compatOf(options.environment).tableMode15Geometry, options.anchorCellExactRow === true);
+      cutByRotatedCell = cut;
       acquiredResult = resizeResolvedAnchorGeometry(acquiredResult,
         { ...frame, xPt: frame.xPt + move.xPt, yPt: frame.yPt + move.yPt });
     }
@@ -6951,8 +6969,7 @@ function acquireAnchorOccurrence(
         ? { layoutInCell: true as const }
         : {}),
       ...(containsInCell ? { cellContainment: true as const } : {}),
-      ...(cellPictureTurn && (effectiveResult.geometry.wrap.kind === 'none'
-        || !compatOf(options.environment).tableMode15Geometry) ? { escapesRotatedCellClip: true as const } : {}),
+      ...(cellPictureTurn && !cutByRotatedCell ? { escapesRotatedCellClip: true as const } : {}),
       ...(cellTopVerticalAt(effectiveResult) ? {
         cellTopVertical: true as const,
         ...(splitRowTranslationPt ? { splitRowTranslationPt } : {}),
@@ -8431,8 +8448,62 @@ function measurementPlacement(
         observeBand(query.breakLineTopYPt, query.breakLineProbeHeightPt, result === 'sameLine');
         return result;
       },
+      stripEnd: exclusionOracle.stripEnd,
     } : exclusionOracle,
   };
+}
+
+/** WORD_KEEP_LINES_PICTURE_STRIPS: while the lines from `first` on reach past
+ * the end of their strip, they start again after it. A round starts below the
+ * one before it, so the rounds end also where a line has no height or the
+ * exclusions place it whatever its window. */
+function measureInPictureStrips(
+  placement: MeasurementPlacement,
+  spaceBeforeFollowsFloat: boolean,
+  measure: (placement: MeasurementPlacement) => MeasuredParagraph,
+  observeBand?: (topPt: number, heightPt: number, moved: boolean) => void,
+): MeasuredParagraph {
+  const { paragraphXPt, availableWidthPt } = placement;
+  const wrap = placement.wrap!;
+  const startsParagraph = placement.keepsLinesInStrip !== 'afterFirst';
+  const pageExtentPt = (startsParagraph ? placement.keepsLinesInStrip?.pageExtentPt : undefined) ?? Number.POSITIVE_INFINITY;
+  const whole = measure(placement);
+  let measured = whole;
+  let first = 0;
+  let fromPt = Number.NEGATIVE_INFINITY;
+  const requestedSpaceBeforePt = startsParagraph && !placement.suppressSpaceBefore ? measured.requestedSpaceBeforePt : 0;
+  // Under WORD_SPACE_BEFORE_BELOW_FLOAT the measurement itself adds it again.
+  const restartSpacePt = spaceBeforeFollowsFloat ? 0 : requestedSpaceBeforePt;
+  let startPt = placement.startYPt + requestedSpaceBeforePt;
+  let fillsStrip = !startsParagraph;
+  for (let index = startsParagraph ? 0 : 1; index < measured.lines.length; index += 1) {
+    const line = measured.lines[index]!;
+    // The first line leaves its strip where no gap holds its first word.
+    const before = measured.lines[index - 1] ?? { topYPt: startPt, advancePt: line.advancePt };
+    const endPt = wrap.stripEnd!(before.topYPt, before.advancePt, line.topYPt, line.advancePt,
+      paragraphXPt, availableWidthPt);
+    if (endPt === null || (index === 0 && endPt === line.topYPt)) continue;
+    if (fillsStrip) {
+      fillsStrip = false;
+      first = index;
+      // The line asks for its window at the end of the line before, which can
+      // lie above the place where it stands.
+      fromPt = before.topYPt + before.advancePt / 2;
+      startPt = line.topYPt;
+      continue;
+    }
+    const restartPt = endPt + restartSpacePt;
+    if (!(restartPt > startPt)) continue;
+    startPt = restartPt;
+    observeBand?.(restartPt, 0, true);
+    measured = measure({ ...placement, wrap: { ...wrap, lineWindow: (input) => wrap.lineWindow(
+      input.topYPt >= fromPt && input.topYPt < restartPt ? { ...input, topYPt: restartPt } : input) } });
+    index = first;
+  }
+  // Higher than a page with the strips above it, the paragraph cannot stand in
+  // one: it moves to the next page, or breaks here, as without the rule.
+  const last = measured.lines.at(-1);
+  return last !== undefined && last.topYPt + last.advancePt - placement.startYPt > pageExtentPt ? whole : measured;
 }
 
 function canonicalOwnedExclusions(
@@ -8643,7 +8714,9 @@ function paragraphAcquisitionKey(
           plainPlacement.noWrap ?? false,
           wrapIdentity,
           ...(clears ? [clearStopYPt ?? null] : []),
-          ...(plainPlacement.opensPageColumn ? ['opensPageColumn'] : []),
+          ...(plainPlacement.keepsLinesInStrip === undefined ? []
+            : plainPlacement.keepsLinesInStrip === 'afterFirst' ? ['afterFirst']
+              : ['all', plainPlacement.keepsLinesInStrip.pageExtentPt ?? null]),
         ],
     [
       context.lineGrid.active,
@@ -9176,13 +9249,10 @@ export function acquireParagraphResult(
   const numberingFirstLine = numberingPlan
     ? numberingFirstLineWindow(paragraph, acquisitionOptions.context, acquisitionOptions, ownsUnresolvedFloatFrame)
     : undefined;
-  const measureWithExclusions = (
-    exclusions: readonly WrapExclusion[],
-    observeBand?: (topPt: number, heightPt: number, moved: boolean) => void,
-  ) => measureParagraph(
+  const measureInPlacement = (placement: MeasurementPlacement) => measureParagraph(
     paragraph,
     acquisitionOptions.context,
-    measurementPlacement(options, exclusions, observeBand),
+    placement,
     options.measurer,
     {
       ...options.environment,
@@ -9203,6 +9273,16 @@ export function acquireParagraphResult(
     },
     continuation,
   );
+  const measureWithExclusions = (
+    exclusions: readonly WrapExclusion[],
+    observeBand?: (topPt: number, heightPt: number, moved: boolean) => void,
+  ) => {
+    const placement = measurementPlacement(options, exclusions, observeBand);
+    return exclusions.length > 0 && placement.keepsLinesInStrip && !continuation
+      && compatOf(options.environment).squareWrapGap === 'sole'
+      ? measureInPictureStrips(placement, compatOf(options.environment).spaceBeforeFollowsFloatPush, measureInPlacement, observeBand)
+      : measureInPlacement(placement);
+  };
   const lineRelativeOccurrenceIds = new Set(occurrenceIds.size === 0 ? [] : paragraph.runs.flatMap((run) => {
     if (!anchoredPayloadRun(run)) return [];
     const input = run.anchorAcquisitionInput!;
