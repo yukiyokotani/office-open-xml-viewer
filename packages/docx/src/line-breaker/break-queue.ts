@@ -493,5 +493,8 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** The same for the break-opportunity search across spaces
      * (WORD_KINSOKU_TABLES, kinsoku.ts). */
     spacedKinsokuBlockedLength: 0,
+    /** The same for the search for an unprotected boundary
+     * (retractToUnprotectedBoundary, kinsoku.ts). */
+    unprotectedBlockedLength: 0,
   };
 }
