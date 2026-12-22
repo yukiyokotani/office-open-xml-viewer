@@ -350,6 +350,24 @@ describe('assertDocumentLayout', () => {
       .toThrow(/INVALID_REFERENCE/);
   });
 
+  it('freezes every node of an accepted layout, below shallow-frozen nodes and outside its pages too', () => {
+    const layout = documentWith([drawing('node', rect(72, 100, 200, 30))]);
+    const color = { value: '#000000' };
+    const page = layout.pages[0] as unknown as Record<string, unknown>;
+    page.first = Object.freeze({ color });
+    page.second = { color };
+
+    const frozen = assertAndDeepFreezeDocumentLayout(layout);
+
+    const visit = (value: unknown, path: string): void => {
+      if (value === null || typeof value !== 'object') return;
+      expect(Object.isFrozen(value), path).toBe(true);
+      for (const [key, child] of Object.entries(value)) visit(child, `${path}.${key}`);
+    };
+    expect(frozen).toBe(layout);
+    visit(frozen, 'layout');
+  });
+
   it('rejects duplicate or invalid retained DrawingML collision geometry', () => {
     const collision = {
       occurrenceId: 'same',

@@ -38,6 +38,21 @@ describe('plain layout data snapshots', () => {
     });
   });
 
+  it('seals shared, cyclic and stray nodes of a derived graph once, and still rejects bad numbers', () => {
+    const source = deepFreezePlainData({ shared: { xPt: 1 } });
+    const shared = { nested: { xPt: 2 } };
+    const cyclic: Record<string, unknown> = { shared };
+    cyclic.self = cyclic;
+    const list = Object.assign([shared], { extra: { xPt: 3 } });
+    const derived = deepFreezePlainDataWithFrozenAliases({ ...source, cyclic, list }, source);
+
+    for (const node of [derived, cyclic, shared, shared.nested, list, list.extra]) {
+      expect(Object.isFrozen(node)).toBe(true);
+    }
+    expect(() => deepFreezePlainDataWithFrozenAliases({ ...source, list: [{ xPt: Number.NaN }] }, source))
+      .toThrow('must contain finite numbers');
+  });
+
   it('freezes an owned projection in place when its source root is deeply frozen', () => {
     const source = deepFreezePlainData({ shared: { values: [1, 2] }, xPt: 0 });
     const projected = { ...source, xPt: 10, occurrence: { id: 'page-2' } };
