@@ -1,4 +1,4 @@
-import { snapshotPlainData } from './plain-data.js';
+import { hasEngineProvenance, snapshotPlainData } from './plain-data.js';
 import {
   floatingTableAxesFollowHostFlow,
   translateCompleteParagraphLayout,
@@ -367,5 +367,10 @@ export function projectBodyOccurrence<T extends ParagraphLayout | TableLayout>(
   const columnWidthsPt = Object.isFrozen(retained.columnWidthsPt)
     ? retained.columnWidthsPt
     : Object.freeze([...retained.columnWidthsPt]);
+  // The projection is returned as is only over an engine-built source
+  // (hasEngineProvenance); any other source keeps main's fresh outer node.
+  if (snapshot.columnWidthsPt === columnWidthsPt && hasEngineProvenance(retained)) {
+    return snapshot;
+  }
   return Object.freeze({ ...snapshot, columnWidthsPt }) as unknown as T;
 }

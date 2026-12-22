@@ -46,4 +46,16 @@ describe('ProgressiveLayoutObserverNotifier', () => {
     expect(consoleError).toHaveBeenCalledTimes(1);
     consoleError.mockRestore();
   });
+
+  it('reports a thrown value String() cannot convert without throwing itself', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const thrown = Object.create(null) as object;
+    const notifier = new ProgressiveLayoutObserverNotifier();
+    notifier.holdTerminal();
+    notifier.notifyTerminal('onLayoutComplete', () => { throw thrown; });
+    expect(() => notifier.releaseTerminal()).not.toThrow();
+    expect(consoleError).toHaveBeenCalledOnce();
+    expect(consoleError.mock.calls[0]![1]).toBe(thrown);
+    consoleError.mockRestore();
+  });
 });

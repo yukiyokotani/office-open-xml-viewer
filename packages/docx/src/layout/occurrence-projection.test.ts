@@ -7,7 +7,8 @@ import type {
 import type { TableFragmentLayout, TableRowFragmentLayout } from './table-pagination.js';
 import type { AnchorFrameResult } from './anchor-frame.js';
 import { floatingTableAxesFollowHostFlow } from './retained-geometry-translation.js';
-import { deepFreezePlainData, snapshotPlainData } from './plain-data.js';
+import { deepFreezePlainData, isProcessedPlainDataRoot, snapshotPlainData } from './plain-data.js';
+import { documentLayoutValidationEnabled } from './validation-policy.js';
 
 const source = (path: readonly number[]) => ({ story: 'body' as const, storyInstance: 'body', path });
 const rect = (xPt: number, yPt: number, widthPt = 10, heightPt = 10) => ({ xPt, yPt, widthPt, heightPt });
@@ -777,5 +778,36 @@ describe('projectBodyOccurrence', () => {
     expect(projected.textBoxes[0]!.flowDomainId)
       .toBe('body/page-2/occurrence/page%202%2Fheader/textbox/vertical-box');
     expect(projected.textBoxes[0]!.story.blocks[0]!.flowBounds).toEqual(localChild.flowBounds);
+  });
+
+  it('preserves the processed plain-data root brand on projected tables sharing columnWidthsPt', () => {
+    const retained = snapshotPlainData(table('branded-table'), 'test TableLayout') as TableLayout;
+    const projected = projectBodyOccurrence(retained, options);
+    expect(isProcessedPlainDataRoot(projected)).toBe(true);
+    expect(projected.columnWidthsPt).toBe(retained.columnWidthsPt);
+    const retainedPlacement = retained.rows[0]!.cells[0]!.blocks[0]!.layout;
+    const projectedPlacement = projected.rows[0]!.cells[0]!.blocks[0]!.layout;
+    expect(retainedPlacement.kind).toBe('paragraph');
+    expect(projectedPlacement.kind).toBe('paragraph');
+    if (retainedPlacement.kind === 'paragraph' && projectedPlacement.kind === 'paragraph') {
+      const a = retainedPlacement.lines[0]!.placements[0]!;
+      const b = projectedPlacement.lines[0]!.placements[0]!;
+      expect(a.kind === 'text' && b.kind === 'text').toBe(true);
+      if (a.kind === 'text' && b.kind === 'text') {
+        expect(b.paintOps).toBe(a.paintOps);
+        expect(b.fontRoute).toBe(a.fontRoute);
+      }
+    }
+  });
+
+  it('does not expose a processed root brand when projecting a freeze-only table', () => {
+    expect(documentLayoutValidationEnabled()).toBe(false);
+    const freezeOnly = deepFreezePlainData({
+      ...table('freeze-only-table'),
+      bad: () => 1,
+    }) as unknown as TableLayout;
+    const projected = projectBodyOccurrence(freezeOnly, options);
+    expect(isProcessedPlainDataRoot(projected)).toBe(false);
+    expect(() => snapshotPlainData(projected, 'later')).toThrow(TypeError);
   });
 });

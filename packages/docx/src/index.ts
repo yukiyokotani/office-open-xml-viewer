@@ -6,6 +6,8 @@ export {
   type LoadOptions,
   type RenderPageToBitmapOptions,
 } from './document';
+// Cancellation for the engine `load()` factories (not the Viewers).
+export type { LoadSignalOptions } from '@silurus/ooxml-core';
 export { DocxViewer, type DocxViewerOptions } from './viewer';
 // Font sources for `LoadOptions.fonts` (structured-clone-safe descriptors).
 export {

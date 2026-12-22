@@ -4,6 +4,9 @@ import type { DocSettings } from '../types.js';
  * (`word-header-footer-displayed-extent`). */
 export type HeaderFooterDisplayedExtentMode = 'whole-story' | 'mode15' | 'pre-mode15';
 
+/** Dashes that break words (word-dash-line-breaks). */
+export type DashLineBreaks = 'all' | 'en-dash' | 'none';
+
 /**
  * Document-level compatibility profile.
  *
@@ -314,6 +317,13 @@ export interface DocxCompatProfile {
    * @compatRule word-mode15-character-spacing-keeps-punctuation-cells
    */
   readonly characterSpacingKeepsPunctuationCells: boolean;
+  /**
+   * Dashes a line may break after inside a word: every one, U+2013 alone
+   * (compatibility mode 14 with a compressing characterSpacingControl) or none
+   * (an omitted or other mode below 15 with it).
+   * @compatRule word-dash-line-breaks
+   */
+  readonly dashLineBreaks: DashLineBreaks;
 
   // Document and paragraph context.
   /**
@@ -377,7 +387,8 @@ export type DocxCompatSettingsInput = Partial<Pick<DocSettings,
   | 'compatibilityMode' | 'footnoteLayoutLikeWW8' | 'adjustLineHeightInTable' | 'useFeLayout'
   | 'balanceSingleByteDoubleByteWidth' | 'lineWrapLikeWord6' | 'enableOpenTypeFeatures'
   | 'ulTrailSpace' | 'doNotExpandShiftReturn' | 'doNotSuppressIndentation' | 'ww11IndentRules'
-  | 'doNotUseIndentAsNumberingTabStop' | 'noTabHangInd' | 'doNotUseHtmlParagraphAutoSpacing'>>
+  | 'doNotUseIndentAsNumberingTabStop' | 'noTabHangInd' | 'doNotUseHtmlParagraphAutoSpacing'
+  | 'characterSpacingControl'>>
   & {
     readonly __footnoteColumnBands?: boolean;
     readonly __wholeHeaderFooterStories?: boolean;
@@ -400,6 +411,8 @@ export function buildDocxCompatProfile(
   const preMode15 = omitted || mode < 15;
   const measuredMode = mode === 11 || mode === 12 || mode14 || mode15;
   const earlierMeasured = omitted || mode === 11 || mode === 12 || mode14;
+  const compressesPunctuation = settings?.characterSpacingControl === 'compressPunctuation'
+    || settings?.characterSpacingControl === 'compressPunctuationAndJapaneseKana';
   const flag = (value: boolean | undefined) => value === true;
   const enableOpenTypeFeatures = flag(settings?.enableOpenTypeFeatures);
   const lineWrapLikeWord6 = flag(settings?.lineWrapLikeWord6);
@@ -462,6 +475,7 @@ export function buildDocxCompatProfile(
     compressedSpaceLineFitMode: authoredPreMode15,
     firstOwnerClosingPairAdvance: omitted || measuredMode,
     characterSpacingKeepsPunctuationCells: mode15,
+    dashLineBreaks: !preMode15 || !compressesPunctuation ? 'all' : mode14 ? 'en-dash' : 'none',
     gridRightIndentPitchAlignment: preMode15,
     cjkClosingMarkHangProfile: mode15 ? 'mode15' : earlierMeasured ? 'earlier' : 'unmeasured',
     latinLineEndMarksInside: mode15 || mode === 16 ? 'paragraphs' : mode === 14 ? 'cells' : 'none',

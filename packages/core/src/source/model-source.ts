@@ -23,7 +23,7 @@ import { normalizeInternalLimitScale } from '../worker/resource-policy.js';
  * content never selects, extends or rewrites a module URL or its config.
  */
 
-import { throwIfAborted } from '../internal/abort.js';
+import { createAbortError, throwIfAborted, type LoadCancellation } from '../internal/abort.js';
 
 const ABORT_MESSAGE = 'model source load was aborted';
 
@@ -154,12 +154,15 @@ const CONFIG_KEY = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 /**
  * Pick the first configured source that claims `bytes`, or `undefined` when
  * none is configured or none claims them. A source for another target is a
- * configuration error.
+ * configuration error. A `signal` (an engine load's caller signal) aborted by
+ * a claim() ends the selection with an AbortError: no further claim() runs and
+ * nothing is selected for beginLoad().
  */
 export function selectModelSource<T extends ModelSourceTarget>(
   sources: readonly ModelSource[] | undefined,
   target: T,
   bytes: Uint8Array,
+  signal?: AbortSignal,
 ): ModelSource<T> | undefined {
   if (sources === undefined) return undefined;
   if (!Array.isArray(sources)) throw new TypeError('model sources must be an array');
@@ -180,6 +183,7 @@ export function selectModelSource<T extends ModelSourceTarget>(
       throw new TypeError('a model source must implement claim() and beginLoad()');
     }
     const claimed: unknown = candidate.claim(bytes);
+    throwIfAborted(signal, ABORT_MESSAGE);
     if (typeof claimed !== 'boolean') {
       throw new TypeError('model source claim() must return a boolean');
     }
@@ -199,6 +203,7 @@ export function selectNamedModelSource<T extends ModelSourceTarget>(
   named: readonly (ModelSource<T> | undefined)[],
   target: T,
   bytes: Uint8Array,
+  signal?: AbortSignal,
 ): { source: ModelSource<T>; slot: number } | undefined {
   const slots: number[] = [];
   const sources: ModelSource<T>[] = [];
@@ -214,7 +219,7 @@ export function selectNamedModelSource<T extends ModelSourceTarget>(
     throw new RangeError(`model source selection accepts at most ${MAX_MODEL_SOURCES} sources`);
   }
   for (let k = 0; k < sources.length; k++) {
-    const source = selectModelSource([sources[k]], target, bytes);
+    const source = selectModelSource([sources[k]], target, bytes, signal);
     if (source) return { source, slot: slots[k] };
   }
   return undefined;
@@ -241,11 +246,17 @@ export interface AdmittedModelSourceLoad {
 
 /**
  * Start the selected source's load and validate what it returned. The caller
- * must call `release()` exactly when the load settles.
+ * must call `release()` exactly when the load settles. Given the
+ * cancellation of a caller-signal load (#2674), an abort releases the source
+ * at once instead, and an abort inside `beginLoad()` throws here, before the
+ * caller starts a worker.
  */
 export function beginModelSourceLoad(
   source: ModelSource,
   target: ModelSourceTarget,
+  // Structural: a format's declaration build may resolve this module and
+  // internal/abort to different copies, which a private member would split.
+  cancellation?: Pick<LoadCancellation, 'cancelled' | 'add'>,
 ): AdmittedModelSourceLoad {
   const load: unknown = source.beginLoad();
   if (typeof load !== 'object' || load === null) {
@@ -263,6 +274,8 @@ export function beginModelSourceLoad(
     release.call(load);
   };
   try {
+    cancellation?.add(releaseOnce);
+    if (cancellation?.cancelled) throw createAbortError(ABORT_MESSAGE);
     const sourceModule = validateModelSourceModuleDescriptor(record.module, target);
     const transfer = record.transfer === undefined ? [] : record.transfer;
     if (!Array.isArray(transfer)) {

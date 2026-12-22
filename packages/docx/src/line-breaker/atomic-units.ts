@@ -110,12 +110,12 @@ export function measureFitTextUnit(
  * as its own cell. Mid-line lookahead still avoids splitting joined words.
  * Ordinary admission stops at the next legal prefix; whole-leader admission
  * may cross the leader's earlier break but still stops at its next follower
- * opportunity. Only CJK-origin whole-word admission skips all ordinary hyphens.
+ * opportunity.
  * Every visited piece shares the pass work quota with exact split searches.
  * No field/link/run direction grants extra atomic ownership by itself. */
 export function measureJoinedTextUnit(
   s: LayoutTextSeg, following: Iterable<LayoutSeg>, measurement: AtomicTextMeasurement,
-  w = measurement.segAdvance(s), trailingSpaceW = 0, startIndex = 0, atLineStart = false, mode: 'prefix' | 'whole-word' | 'whole-leader' = 'prefix',
+  w = measurement.segAdvance(s), trailingSpaceW = 0, startIndex = 0, atLineStart = false, mode: 'prefix' | 'whole-leader' = 'prefix',
   /** Stop once the unit's ink (inkAdvance) exceeds this, with `next` the
    * last piece's segment, as a prefix unit stops: no line admits the unit,
    * so its rest changes no decision (overlong-window.ts WINDOW_LINES). */
@@ -128,7 +128,6 @@ export function measureJoinedTextUnit(
   pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[];
 }> {
   const { segAdvance, strAdvance } = measurement;
-  const preferWholeWord = mode === 'whole-word';
   const firstEnd = mode === 'prefix' && s.explicitBreaks
     ? textBreakOffsetAt(s.explicitBreaks, 0) : s.text.length;
   measurement.reservePrefixWork(firstEnd);
@@ -152,14 +151,13 @@ export function measureJoinedTextUnit(
     if (index++ < startIndex) continue;
     next = f;
     if (!('text' in f)) break;
-    const wholeWordSeam = preferWholeWord && f.explicitBreakBefore && f.hyperlink?.kind !== 'external';
-    if ((!f.joinPrev && !wholeWordSeam) || atLineStart && f.fitTextRegionStart) break;
+    if (!f.joinPrev || atLineStart && f.fitTextRegionStart) break;
     const fixedCell = rubyCellOf(f) !== undefined || f.tateChuYoko === true;
     // Hard-seam acquisition scans the entire follower to find its first legal
     // grapheme. Charge that scan before allocation, not just its short result.
     if (f.hardJoinPrev) measurement.reservePrefixWork(f.text.length);
     const hardEnd = hardJoinPrefixEnd(f);
-    const explicitEnd = !preferWholeWord && f.explicitBreaks ? textBreakOffsetAt(f.explicitBreaks, 0) : undefined;
+    const explicitEnd = f.explicitBreaks ? textBreakOffsetAt(f.explicitBreaks, 0) : undefined;
     let end = fixedCell ? f.text.length : hardEnd ?? explicitEnd ?? f.text.length;
     if (!fixedCell && hardEnd === undefined && explicitEnd === undefined && hasCJKBreakOpportunity(f.text)) {
       // A CJK follower glues its leading non-starters, then resumes ordinary

@@ -122,15 +122,12 @@ describe('word-latin-line-end-marks-mode15', () => {
     }
   });
 
-  it('keeps the mark inside a left-aligned table cell in either mode', () => {
-    for (const compatibilityMode of [14, 15]) {
-      expect(firstLine(inCell(body('.', 'left')), { compatibilityMode }), String(compatibilityMode)).toBe(PUSHED);
+  it('keeps the mark inside a table cell', () => {
+    // Left alignment in modes 14 and 15; the others by
+    // word-justification-punctuation-hang.
+    for (const compatibilityMode of [12, 14, 15]) for (const alignment of ['left', 'center'] as const) {
+      expect(firstLine(inCell(body('.', alignment)), { compatibilityMode }), `${compatibilityMode} ${alignment}`).toBe(PUSHED);
     }
-    // Unmeasured: another alignment in a cell, and a cell below mode 14.
-    for (const compatibilityMode of [14, 15]) {
-      expect(firstLine(inCell(body('.', 'center')), { compatibilityMode }), String(compatibilityMode)).toBe(KEPT('.'));
-    }
-    expect(firstLine(inCell(body('.', 'left')), { compatibilityMode: 12 })).toBe(KEPT('.'));
   });
 
   it('still fits a mark that ends at the limit', () => {
@@ -163,18 +160,23 @@ describe('word-latin-line-end-marks-mode15', () => {
 
   it('decides by the text the mark ends, across runs', () => {
     const settings = { compatibilityMode: 15 };
-    // Hebrew and East Asian text keep their mark on the line.
-    for (const word of ['\u05d0\u05d1\u05d2\u05d3\u05d4\u05d5\u05d6', '\u65e5'.repeat(7), '\u7b2c123456', 'HHHHHH9']) {
-      const line = firstLine(para(`${LEAD}${word}. tttt tttt`, 'left'), settings);
-      expect(line.endsWith('.'), word).toBe(true);
+    // After other text word-justification-punctuation-hang decides: no hang
+    // in mode 15, one mark below it.
+    for (const [word, kept] of [
+      ['\u05d0\u05d1\u05d2\u05d3\u05d4\u05d5\u05d6', ''], ['HHHHHH9', ''],
+      ['\u65e5'.repeat(7), '\u65e5'.repeat(6)], ['\u7b2c123456', '\u7b2c'],
+    ] as const) {
+      const line = para(`${LEAD}${word}. tttt tttt`, 'left');
+      expect(firstLine(line, settings), word).toBe(`${LEAD}${kept}`.trim());
+      expect(firstLine(line, { compatibilityMode: 14 }).endsWith('.'), word).toBe(true);
     }
     // Measured: a Latin word and its mark in a run that also holds East Asian
     // text leave together, as in a run without it.
     expect(firstLine(para(`${LEAD}HHHHHHH. tttt \u65e5\u672c\u8a9e`, 'left'), settings)).toBe(PUSHED);
-    // A right-to-left run in a left-to-right paragraph is not measured.
+    // A right-to-left run in a left-to-right paragraph.
     const rtl = body('.', 'left') as unknown as DocParagraph;
     const rtlRun = { ...rtl.runs[0]!, rtl: true } as DocParagraph['runs'][number];
-    expect(firstLine({ ...rtl, runs: [rtlRun] } as unknown as BodyElement, settings)).toContain('.');
+    expect(firstLine({ ...rtl, runs: [rtlRun] } as unknown as BodyElement, settings)).toBe(PUSHED);
     // A mark in its own run after a Latin word leaves with the word.
     const split = para(`${LEAD}HHHHHHH`, 'left') as unknown as DocParagraph;
     const mark = { ...split.runs[0]!, text: '. tttt tttt', bold: true } as DocParagraph['runs'][number];

@@ -5,7 +5,8 @@ import {
 } from '@silurus/ooxml-core';
 import { restoreCanvasLanguage, saveCanvasState, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
 import { fillRetainedText, strokeRetainedText } from './canvas-text-fill.js';
-import { paintTextEffects } from './canvas-text-effects.js';
+import { paintTextEffects, towardsWhite } from './canvas-text-effects.js';
+import { paintSpanDraws } from './paint-span-draws.js';
 import type { DrawingLayout, LayoutRect, Matrix2DData, PaintNode, ParagraphLayout, TextBoxLayout } from '../layout/types.js';
 import type { CanvasPaintContext, PaintCanvas2D } from './types.js';
 import { paintDrawingLayout } from './canvas-drawing.js';
@@ -385,68 +386,134 @@ function paintLineContents(
     const previousLang = lang === undefined ? undefined : selectCanvasLanguage(ctx, lang);
     // One pass draws every operation, shifted by (shiftXPt, shiftYPt) and
     // filled or stroked; run effects (§17.3.2.13/.18/.23/.31) draw several.
-    const paintPass = (shiftXPt: number, shiftYPt: number, stroke: boolean): void => {
+    const paintOperation = (
+      op: (typeof placement.paintOps)[number], shiftXPt: number, shiftYPt: number, stroke: boolean,
+    ): void => {
       const drawText = stroke ? strokeRetainedText : fillRetainedText;
-      for (const op of placement.paintOps) {
-        // §17.3.3.29: an unselected optional hyphen must not affect display.
-        // Strip only the paint string, preserving all retained UTF-16 source
-        // ranges for slicing, hit testing and selection. Keep one contextual
-        // draw even for cs runs containing literal U+00AD (Firefox otherwise
-        // gives it native letterSpacing). Selected breaks already contain '-'.
-        const text = op.text.replace(/\u00AD/gu, '');
-        if (text.length === 0) continue;
-        ctx.direction = op.direction;
-        ctx.fontKerning = op.kerning;
-        const originXPt = placement.origin.xPt + op.offset.xPt + shiftXPt;
-        const originYPt = placement.origin.yPt + op.offset.yPt + shiftYPt;
-        const glyphOffsetXPt = op.glyphOffsetPt?.xPt ?? 0;
-        const glyphOffsetYPt = op.glyphOffsetPt?.yPt ?? 0;
-        if (op.glyphOrientation === 'upright') {
-          if (lang === undefined) ctx.save();
-          else saveCanvasState(ctx, lang);
-          ctx.translate(originXPt, originYPt);
-          ctx.rotate(-Math.PI / 2);
-          // The enclosing vertical page transform maps the run's advance axis
-          // onto physical Y. After counter-rotation, w:w therefore scales the
-          // glyph-local Y axis, matching the acquisition-time cell advance.
-          if (op.scaleX !== 1 || op.scaleY !== undefined) {
-            if (op.writingMode === 'vertical-rl') ctx.scale(1, op.scaleX);
-            else ctx.scale(op.scaleX, op.scaleY ?? 1);
-          }
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.letterSpacing = `${op.letterSpacingPt}px`;
-          const draw = (): void => drawText(context, font, text, glyphOffsetXPt, glyphOffsetYPt, lang);
-          if (op.verticalFeature) {
-            withVertFeature(ctx as CanvasRenderingContext2D, draw);
-          }
-          else draw();
-          ctx.restore();
-        } else if (op.glyphOrientation === 'rotate') {
-          if (lang === undefined) ctx.save();
-          else saveCanvasState(ctx, lang);
-          ctx.translate(originXPt, originYPt);
-          if (op.scaleX !== 1) ctx.scale(op.scaleX, 1);
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.letterSpacing = `${op.letterSpacingPt / op.scaleX}px`;
-          drawText(context, font, text, glyphOffsetXPt, glyphOffsetYPt, lang);
-          ctx.restore();
-        } else if (op.scaleX !== 1) {
-          if (lang === undefined) ctx.save();
-          else saveCanvasState(ctx, lang);
-          ctx.translate(originXPt + glyphOffsetXPt, originYPt + glyphOffsetYPt);
-          ctx.scale(op.scaleX, 1);
-          ctx.letterSpacing = `${op.letterSpacingPt / op.scaleX}px`;
-          drawText(context, font, text, 0, 0, lang);
-          ctx.restore();
-        } else {
-          ctx.letterSpacing = `${op.letterSpacingPt}px`;
-          drawText(context, font, text, originXPt + glyphOffsetXPt, originYPt + glyphOffsetYPt, lang);
+      // §17.3.3.29: an unselected optional hyphen must not affect display.
+      // Strip only the paint string, preserving all retained UTF-16 source
+      // ranges for slicing, hit testing and selection. Keep one contextual
+      // draw even for cs runs containing literal U+00AD (Firefox otherwise
+      // gives it native letterSpacing). Selected breaks already contain '-'.
+      const text = op.text.replace(/\u00AD/gu, '');
+      if (text.length === 0) return;
+      ctx.direction = op.direction;
+      ctx.fontKerning = op.kerning;
+      const originXPt = placement.origin.xPt + op.offset.xPt + shiftXPt;
+      const originYPt = placement.origin.yPt + op.offset.yPt + shiftYPt;
+      const glyphOffsetXPt = op.glyphOffsetPt?.xPt ?? 0;
+      const glyphOffsetYPt = op.glyphOffsetPt?.yPt ?? 0;
+      if (op.glyphOrientation === 'upright') {
+        if (lang === undefined) ctx.save();
+        else saveCanvasState(ctx, lang);
+        ctx.translate(originXPt, originYPt);
+        ctx.rotate(-Math.PI / 2);
+        // The enclosing vertical page transform maps the run's advance axis
+        // onto physical Y. After counter-rotation, w:w therefore scales the
+        // glyph-local Y axis, matching the acquisition-time cell advance.
+        if (op.scaleX !== 1 || op.scaleY !== undefined) {
+          if (op.writingMode === 'vertical-rl') ctx.scale(1, op.scaleX);
+          else ctx.scale(op.scaleX, op.scaleY ?? 1);
         }
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.letterSpacing = `${op.letterSpacingPt}px`;
+        const draw = (): void => drawText(context, font, text, glyphOffsetXPt, glyphOffsetYPt, lang);
+        if (op.verticalFeature) {
+          withVertFeature(ctx as CanvasRenderingContext2D, draw);
+        }
+        else draw();
+        ctx.restore();
+      } else if (op.glyphOrientation === 'rotate') {
+        if (lang === undefined) ctx.save();
+        else saveCanvasState(ctx, lang);
+        ctx.translate(originXPt, originYPt);
+        if (op.scaleX !== 1) ctx.scale(op.scaleX, 1);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.letterSpacing = `${op.letterSpacingPt / op.scaleX}px`;
+        drawText(context, font, text, glyphOffsetXPt, glyphOffsetYPt, lang);
+        ctx.restore();
+      } else if (op.scaleX !== 1) {
+        if (lang === undefined) ctx.save();
+        else saveCanvasState(ctx, lang);
+        ctx.translate(originXPt + glyphOffsetXPt, originYPt + glyphOffsetYPt);
+        ctx.scale(op.scaleX, 1);
+        ctx.letterSpacing = `${op.letterSpacingPt / op.scaleX}px`;
+        drawText(context, font, text, 0, 0, lang);
+        ctx.restore();
+      } else {
+        ctx.letterSpacing = `${op.letterSpacingPt}px`;
+        drawText(context, font, text, originXPt + glyphOffsetXPt, originYPt + glyphOffsetYPt, lang);
       }
     };
-    if (placement.textEffects) paintTextEffects(placement.textEffects, color, context, paintPass);
+    const paintPass = (shiftXPt: number, shiftYPt: number, stroke: boolean): void => {
+      for (const op of placement.paintOps) paintOperation(op, shiftXPt, shiftYPt, stroke);
+    };
+    if (placement.paintSpans) {
+      // FORMATTING_SEAM_NO_BREAK: one shaped text in several runs' colours.
+      // An operation within one paint is drawn as it is; one that holds
+      // several is drawn once for each, clipped to that paint's stretches.
+      // (Farther than any ink reaches from its piece.)
+      const openPt = 1e5;
+      // A clip edge inside the text lies on a device pixel boundary where the
+      // text runs along a device axis: an antialiased edge would cover its
+      // pixels in part from both sides and let the background through ink
+      // that crosses it. The edge moves by half a pixel at most. Where an em
+      // is only a few pixels along the line (a page drawn small, text scaled
+      // to a sliver) that is more than a thin letter's ink and could give all
+      // of it to the neighbour's paint: there the edge stays where it is.
+      const minimumEmPixels = 8;
+      let deviceAxis: readonly [number, number] | null | undefined;
+      const onDevicePixel = (xPt: number, scaleX: number): number => {
+        if (deviceAxis === undefined) {
+          const matrix = ctx.getTransform?.();
+          deviceAxis = !matrix ? null
+            : matrix.b === 0 && matrix.c === 0 && matrix.a !== 0 ? [matrix.a, matrix.e]
+              : matrix.a === 0 && matrix.d === 0 && matrix.b !== 0 ? [matrix.b, matrix.f]
+                : null;
+        }
+        return deviceAxis && Math.abs(deviceAxis[0]) * placement.fontSizePt * scaleX >= minimumEmPixels
+          ? (Math.round(deviceAxis[0] * xPt + deviceAxis[1]) - deviceAxis[1]) / deviceAxis[0] : xPt;
+      };
+      const spans = placement.paintSpans;
+      const colors = spans.map((span) => resolvedTextColor(span.color, context));
+      /** By tint, then span: the pass's fill colour. */
+      const tinted = new Map<number, string[]>();
+      // The draws keep the order of the operations in every pass, so glyphs
+      // that overlap lie over each other as those of one run do.
+      const spanPass = (shiftXPt: number, shiftYPt: number, stroke: boolean, tint?: number): void => {
+        let fills = colors;
+        if (tint !== undefined) {
+          fills = tinted.get(tint) ?? colors.map((spanColor) => towardsWhite(context, spanColor, tint));
+          tinted.set(tint, fills);
+        }
+        for (const draw of paintSpanDraws(placement)) {
+          const op = placement.paintOps[draw.op]!;
+          if (stroke) ctx.strokeStyle = colors[draw.span]!;
+          else ctx.fillStyle = fills[draw.span]!;
+          if (!draw.clip) {
+            paintOperation(op, shiftXPt, shiftYPt, stroke);
+            continue;
+          }
+          if (lang === undefined) ctx.save();
+          else saveCanvasState(ctx, lang);
+          ctx.beginPath();
+          for (const { fromPt, toPt } of draw.clip) {
+            const leftPt = fromPt === undefined ? placement.bounds.xPt - openPt
+              : onDevicePixel(placement.bounds.xPt + fromPt + shiftXPt, op.scaleX);
+            const rightPt = toPt === undefined ? placement.bounds.xPt + openPt
+              : onDevicePixel(placement.bounds.xPt + toPt + shiftXPt, op.scaleX);
+            ctx.rect(leftPt, placement.bounds.yPt - openPt, rightPt - leftPt, placement.bounds.heightPt + 2 * openPt);
+          }
+          ctx.clip();
+          paintOperation(op, shiftXPt, shiftYPt, stroke);
+          ctx.restore();
+        }
+      };
+      if (placement.textEffects) paintTextEffects(placement.textEffects, colors[0]!, context, spanPass);
+      else spanPass(0, 0, false);
+    } else if (placement.textEffects) paintTextEffects(placement.textEffects, color, context, paintPass);
     else paintPass(0, 0, false);
     ctx.letterSpacing = previousLetterSpacing;
     ctx.fontKerning = previousKerning;

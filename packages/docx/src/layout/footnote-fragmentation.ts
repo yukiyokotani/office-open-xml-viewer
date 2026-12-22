@@ -1,5 +1,5 @@
 import type { NoteSourceContinuation } from './body-layout-kernel.js';
-import { sliceParagraphLayout } from './paragraph.js';
+import { engineContinuation, sliceParagraphLayout } from './paragraph.js';
 import { projectBodyOccurrence } from './occurrence-projection.js';
 import { isDeepFrozenPlainDataRoot } from './plain-data.js';
 import { placeNoteSeparatorOccurrence } from './reserved-note-separators.js';
@@ -408,11 +408,11 @@ function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor |
     }
     charge?.(block.source, admitted - lineStart);
     for (let i = lineStart; i < admitted; i++) charge?.(block.source, block.lines[i]!.placements.length);
-    const admittedBlock = sliceParagraphLayout(block, {
+    const admittedBlock = sliceParagraphLayout(block, engineContinuation({
       lineStart, lineEnd: admitted,
       continuesFromPrevious: lineStart > 0 || (sourceReflow && resumedSource!.paragraph.boundary !== null),
       continuesOnNext: admitted < block.lines.length,
-    });
+    }));
     retain(place(admittedBlock), block, lineStart);
     usedPt += admittedBlock.advancePt;
     remainingLines -= admitted - lineStart;

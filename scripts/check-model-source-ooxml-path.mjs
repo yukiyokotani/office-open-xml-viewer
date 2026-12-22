@@ -66,6 +66,10 @@ function callName(node) {
   if (node.type === 'Identifier') return node.name;
   if (node.type === 'Import') return 'import';
   if (node.type === 'NewExpression') return `new ${callName(node.callee)}`;
+  // `signal ? fetch(url, { signal }) : fetch(url)` (#2674) awaits one callee.
+  if (node.type === 'ConditionalExpression' && callName(node.consequent) === callName(node.alternate)) {
+    return callName(node.consequent);
+  }
   return node.type;
 }
 
@@ -153,10 +157,22 @@ const BROWSER_LOADS = new Set([
   'packages/pptx/src/presentation.ts',
 ]);
 
+// #2674: a browser engine's public `load` is a synchronous wrapper (core
+// engineLoad) around its private `_acquire`, which holds the former `load`
+// body. Audit `_acquire` on whichever side has one; the await path itself
+// must still match.
+function loadBody(file, name, code) {
+  const ast = parse(code, { sourceType: 'module', plugins: ['typescript', 'jsx'] });
+  if (BROWSER_LOADS.has(file) && name === 'load') {
+    try { return findFunction(ast, '_acquire'); } catch { /* the merge base predates it */ }
+  }
+  return findFunction(ast, name);
+}
+
 export function auditAwaitCase(file, name, previous, current) {
   const pptxFontOwnerRefactor = file === 'packages/pptx/src/presentation.ts' && name === 'load';
-  const baseline = ooxmlAwaits(findFunction(parse(previous, { sourceType: 'module', plugins: ['typescript', 'jsx'] }), name), previous, pptxFontOwnerRefactor);
-  let candidate = ooxmlAwaits(findFunction(parse(current, { sourceType: 'module', plugins: ['typescript', 'jsx'] }), name), current, pptxFontOwnerRefactor);
+  const baseline = ooxmlAwaits(loadBody(file, name, previous), previous, pptxFontOwnerRefactor);
+  let candidate = ooxmlAwaits(loadBody(file, name, current), current, pptxFontOwnerRefactor);
   // DOCX issue #1843 adds one font-preparation barrier (awaiting the native
   // route line measurement started before font loading) between math
   // preparation and the first publication. Accept
