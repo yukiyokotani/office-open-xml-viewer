@@ -242,13 +242,13 @@ path, and without a source a legacy file still rejects with the typed
 `legacy-binary-format` error. Importing a reader fetches nothing: its
 self-contained source module and WASM load in the parser worker (or in Node)
 only when a claimed file is opened, and no OOXML package is generated. The
-readers are narrow and experimental and reject unsupported content rather than
-showing a partial document. They do not execute macros, fields, formulas, actions
-or embedded objects. Claimed content outside the supported subset rejects with
+readers are narrow and experimental. Some content without a model equivalent is
+left out or approximated; other unsupported structures reject the file with
 `OoxmlError.code === 'unsupported-content'` (`details.format` names the source
-format); offer conversion for that code. Resource limits, encryption and parser
-crashes stay distinct from it; some native reader budgets surface as untyped
-errors (see [Experimental legacy Office sources](docs/legacy-office-conversion.md)).
+format); offer conversion for that code. The readers do not execute macros,
+fields, formulas, actions or embedded objects. Resource limits, encryption and
+parser crashes stay distinct from `unsupported-content`; some native reader
+budgets surface as untyped errors (see [Experimental legacy Office sources](docs/legacy-office-conversion.md)).
 The package versions must match exactly; upgrade both together.
 No migration is required without the add-on. See the [legacy Office guide](https://ooxml.silurus.dev/legacy-office/)
 for viewer and Node examples, and [Experimental legacy Office sources](docs/legacy-office-conversion.md)

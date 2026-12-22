@@ -117,8 +117,8 @@ shared-strings table, which the typed BIFF projection does not carry, and the
 PPTX projection consumes a whole presentation including notes and comments,
 which the streaming legacy PPT session does not assemble.
 
-To cancel a load, destroy the document or viewer, or start another load in
-its place. Node sessions keep their `signal` option.
+To cancel a load, pass `signal` to the engine `load()` or the Node session; for
+a viewer, destroy it or start another load.
 
 ## Admission and failure behavior
 

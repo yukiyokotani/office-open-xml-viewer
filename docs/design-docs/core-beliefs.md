@@ -84,10 +84,11 @@ it for removal.
   pages and PANOSE; DrawingML and SpreadsheetML pitch, family and charset).
   A font-dependent Office behavior must be a general rule over that data,
   measured across several fonts, sizes and scripts. The only name-keyed data
-  are the font substitution table and the published code-point tables of
-  symbol-encoded fonts: Symbol, the Wingdings family, Webdings and six MT Extra
-  codes. Those need the name because the same code means a different character
-  in each font and the file identifies the font only by name.
+  are the font substitution table, the catalogue of families and axes that
+  `googleFonts()` requests, and the code-point tables of symbol-encoded fonts:
+  Symbol, the Wingdings family, Webdings and six MT Extra codes. The code-point
+  tables need the name because the same code means a different character in each
+  font and the file identifies the font only by name.
 - Never store per-font values measured from Office output (line pitches,
   advances or positions taken from Word, Excel or PowerPoint renderings or
   PDFs); Office behavior is reproduced as a general rule over font data.
