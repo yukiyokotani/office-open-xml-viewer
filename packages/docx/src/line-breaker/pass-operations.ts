@@ -49,7 +49,9 @@ import {
   type RubyCellGeometry,
   type WrapLayoutCtx,
 } from './model.js';
-import { createLineBreakerState, isInklessLineItem, type GapTransaction, type GapWindow, type SnapBlockState } from './break-queue.js';
+import {
+  createLineBreakerState, isInklessLineItem, type GapTransaction, type GapWindow, type LatinLineGap, type SnapBlockState,
+} from './break-queue.js';
 import {
   commitMixedLineItem,
   createMixedSpaceState,
@@ -243,15 +245,34 @@ export function performSameLatinSpaceFace(
 
 export function performMaterializeLatinSpaceCompression(operationState: PassOperationState): void {
   const { breakerState } = operationState;
-
-  for (let index = 0; index < breakerState.latinAppliedGapCount; index += 1) {
-    const gap = breakerState.latinLineGaps[index];
-    gap.measuredWidth -= breakerState.latinAppliedPerGap;
-    gap.latinSpaceCompressionPx = breakerState.latinAppliedPerGap;
+  const { latinAppliedPx: appliedPx, latinAppliedGapCount: count, latinLineGaps: gaps } = breakerState;
+  if (appliedPx > 0) {
+    let roomPx = 0;
+    for (let index = 0; index < count; index += 1) roomPx += gaps[index]!.roomPx;
+    for (let index = 0; index < count; index += 1) {
+      const { piece, roomPx: ownRoomPx } = gaps[index]!;
+      const compressionPx = appliedPx * (ownRoomPx / roomPx);
+      piece.measuredWidth -= compressionPx;
+      piece.latinSpaceCompressionPx = compressionPx;
+    }
   }
   breakerState.latinAppliedGapCount = 0;
-  breakerState.latinAppliedPerGap = 0;
+  breakerState.latinAppliedPx = 0;
 }
+
+/** The space's own advance over its floor (WORD_LATIN_INTERWORD_XAVG_FLOOR). */
+function latinSpaceOverFloorPx(operationState: PassOperationState, piece: LayoutTextSeg, spacePx: number): number {
+  const { scale, characterGrid } = operationState;
+  return spacePx - (
+    ((calcEffectiveFontPx(piece, scale) * piece.latinSpaceAverageWidthRatio!) / 2) * charScaleFactor(piece)
+    + segmentCharacterGridDeltaPx(piece, characterGrid, scale)
+  );
+}
+
+/** What the gap gives up when `followingPairPx` is the pair of its space and
+ * the piece that follows it. */
+const latinGapRoomPx = (gap: LatinLineGap, followingPairPx: number): number =>
+  Math.max(0, gap.overFloorPx + followingPairPx);
 
 /** WORD_KINSOKU_TABLES library policy: a line of a pass that may stop
  * (`kinsokuTablesStop`) is unsafe under the tables; its caller lays the
@@ -1670,7 +1691,7 @@ export function performFlush(
   breakerState.latinLineFace = undefined;
   breakerState.latinLineHomogeneous = true;
   breakerState.latinLineGaps = [];
-  breakerState.latinUniformGapCapacity = undefined;
+  breakerState.latinLineRoomPx = 0;
   breakerState.lineLabelShiftPx = 0;
   breakerState.isFirst = breakerState.isFirst && listLabelOnly;
   startLine(lineHeadRequirement(nextStart));
@@ -2030,23 +2051,17 @@ export function performAddToLine(
       breakerState.latinLineHomogeneous = false;
     }
     breakerState.latinLineFace ??= s;
+    const followedGap = breakerState.latinLineGaps.at(-1);
+    if (followedGap !== undefined && followedGap.piece === breakerState.currentLine.at(-2)) {
+      followedGap.roomPx = latinGapRoomPx(followedGap, placed.seamPairPx);
+      breakerState.latinLineRoomPx += followedGap.roomPx;
+    }
     if (s.latinNaturalTrailingSpacePx !== undefined) {
-      const capacity = Math.max(
-        0,
-        s.latinNaturalTrailingSpacePx - (
-          ((calcEffectiveFontPx(s, scale) * s.latinSpaceAverageWidthRatio!) / 2) * charScaleFactor(s) +
-          segmentCharacterGridDeltaPx(s, characterGrid, scale)
-        ),
-      );
-      if (
-        breakerState.latinUniformGapCapacity !== undefined &&
-        Math.abs(capacity - breakerState.latinUniformGapCapacity) > 1e-6
-      ) {
-        materializeLatinSpaceCompression();
-        breakerState.latinLineHomogeneous = false;
-      }
-      breakerState.latinUniformGapCapacity ??= capacity;
-      breakerState.latinLineGaps.push(s);
+      breakerState.latinLineGaps.push({
+        piece: s,
+        overFloorPx: latinSpaceOverFloorPx(operationState, s, s.latinNaturalTrailingSpacePx),
+        roomPx: 0,
+      });
     }
   } else if (!(operationState.isJustified && isInklessLineItem(s))) {
     // In a justified line an anchor character or paragraph-mark metric has no
@@ -2525,17 +2540,18 @@ export function performFitHomogeneousLatinSpaces(
     next.fitTextRegionIndex !== undefined ||
     !breakerState.latinLineHomogeneous ||
     !breakerState.latinLineFace ||
-    !sameLatinSpaceFace(next, breakerState.latinLineFace) ||
-    breakerState.latinLineGaps.length === 0
+    !sameLatinSpaceFace(next, breakerState.latinLineFace)
   )
     return false;
-  const totalCapacity =
-    (breakerState.latinUniformGapCapacity ?? 0) * breakerState.latinLineGaps.length;
-  if (totalCapacity <= 0) return false;
-  const restored = breakerState.latinAppliedPerGap * breakerState.latinAppliedGapCount;
+  const lastGap = breakerState.latinLineGaps.at(-1);
+  if (lastGap === undefined) return false;
+  const roomPx = breakerState.latinLineRoomPx + (lastGap.piece === breakerState.currentLine.at(-1)
+    ? latinGapRoomPx(lastGap, next.leadingWordBoundaryPx ?? 0) : 0);
+  if (roomPx <= 0) return false;
+  const restored = breakerState.latinAppliedPx;
   const required = Math.max(0, breakerState.currentWidth + restored + nextFitWidth - availW());
   if (
-    required > totalCapacity ||
+    required > roomPx ||
     !fitsMeasuredWidth(breakerState.currentWidth + restored + nextFitWidth - required, availW())
   ) {
     return false;
@@ -2543,8 +2559,8 @@ export function performFitHomogeneousLatinSpaces(
   // Keep aggregate fit width current. Write each retained gap exactly once
   // when the line is finalized, avoiding quadratic work on long lines.
   breakerState.currentWidth += restored - required;
+  breakerState.latinAppliedPx = required;
   breakerState.latinAppliedGapCount = breakerState.latinLineGaps.length;
-  breakerState.latinAppliedPerGap = required / breakerState.latinAppliedGapCount;
   return true;
 }
 
@@ -3625,7 +3641,7 @@ export function performQueueEmergencyTail(
 
 function kinsokuLine(operationState: PassOperationState): KinsokuLine {
   const {
-    breakerState, materializeLatinSpaceCompression, strAdvance, strNaturalAdvance, addToLine, lineEdgeRules: kinsoku,
+    breakerState, fitHomogeneousLatinSpaces, strAdvance, strNaturalAdvance, addToLine, lineEdgeRules: kinsoku,
   } = operationState;
   // WORD_KINSOKU_TABLES across spaces moves a word only where its whole-line
   // fit describes the line it moves to: no float exclusion can reach the
@@ -3635,7 +3651,7 @@ function kinsokuLine(operationState: PassOperationState): KinsokuLine {
     operationState.widthPolicy === 'bounded' && topLineAllowanceAvailable(operationState.wrapCtx));
   return {
     breakerState, kinsoku, ...(spaced ? { spaced } : {}),
-    materializeLatinSpaceCompression, strAdvance, strNaturalAdvance, addToLine,
+    fitHomogeneousLatinSpaces, strAdvance, strNaturalAdvance, addToLine,
     lineStartAdvance: (leader, line, from, unit, following) =>
       performLineStartAdvance(operationState, leader, line, from, unit, following),
   };

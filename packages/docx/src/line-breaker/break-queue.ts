@@ -13,6 +13,17 @@ import type { LineGapModel } from './line-gaps.js';
 import { SegmentQueue, type SegmentQueueCursor } from './segment-queue.js';
 import type { LineAdmission } from './line-admission.js';
 
+/** One gap of a line under WORD_LATIN_INTERWORD_XAVG_FLOOR. */
+export interface LatinLineGap {
+  /** The word piece whose one trailing U+0020 is the gap. */
+  readonly piece: LayoutTextSeg;
+  /** The space's own advance less its floor. */
+  readonly overFloorPx: number;
+  /** What the space can give up, 0 until the piece that follows it is on the
+   * line (their pair narrows the space, WORD_KERNED_SPACE_PAIRS). */
+  roomPx: number;
+}
+
 let asciiRetractionPattern = /[^ -~]/;
 let lastForbiddenAsciiEnds = '';
 let spacedStartPattern: RegExp | undefined;
@@ -395,7 +406,9 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     justifiedUnitEnd: undefined as LayoutSeg | undefined,
     latinLineFace: undefined as LayoutTextSeg | undefined,
     latinLineHomogeneous: true,
-    latinLineGaps: [] as LayoutTextSeg[],
+    latinLineGaps: [] as LatinLineGap[],
+    /** Sum of the `roomPx` of `latinLineGaps`. */
+    latinLineRoomPx: 0,
     /** WORD_COMPRESSED_SPACE_LINE_FIT state of the current line. */
     mixedSpace: createMixedSpaceState(),
     /** Some segment of the paragraph carries the rule's eligibility; when
@@ -405,9 +418,10 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
      * (LayoutTextSeg.languageRanges); when false a closed line is never
      * examined for language stretches (language-parts.ts). */
     languageRanges: false,
-    latinUniformGapCapacity: undefined as number | undefined,
+    /** Compression `currentWidth` already carries, and the number of leading
+     * gaps that share it once the line is materialized. */
+    latinAppliedPx: 0,
     latinAppliedGapCount: 0,
-    latinAppliedPerGap: 0,
     snapBlock: null as SnapBlockState | null,
     physicalLineIndex: 0,
     positionReferencePt: undefined as number | null | undefined,

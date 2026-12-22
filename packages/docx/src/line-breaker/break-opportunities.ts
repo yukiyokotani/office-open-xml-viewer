@@ -508,7 +508,9 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     // both observed classes and makes the line inhomogeneous.
     s.latinSpaceCompressionEligible === true &&
     /^[^ ]+ $/u.test(s.text)
-      ? trailingSpaceW
+      // The pair of the word's last glyph and the space narrows that glyph,
+      // not the space (WORD_KERNED_SPACE_PAIRS).
+      ? s.textShapeRequest?.kerning === true ? strAdvance(s, ' ', true) : trailingSpaceW
       : undefined;
   s.latinSpaceCompressionPx = undefined;
   // WORD_COMPRESSED_SPACE_LINE_FIT: the trailing U+0020 of a word, or a
@@ -640,7 +642,7 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     ? undefined : segmentPunctuationRange(s, overflowOffset);
   // §17.3.1.21 permits paragraph-edge hanging, not intrusion into a
   // DrawingML exclusion (§20.4.2.17). A narrowed float gap owns its full ink.
-  const admitsTrailingOverflowPunctuation =
+  const trailingMarkMayHang =
     overflowPunct &&
     breakerState.gapTransaction?.endsAtExclusion !== true &&
     trailingOverflowCharacter !== undefined &&
@@ -667,10 +669,13 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
         : queuedFollowingCharacter(context, s),
       context.kinsoku,
       s.verticalRun === true,
-    ) &&
-    // The visible prefix keeps the WORD_KERNED_SPACE_PAIRS seam pair that
-    // placement charges.
-    fitsLineWidth(breakerState.currentWidth + kernedSpacePair + strAdvance(s, trimmed.slice(0, overflowOffset)), availW());
+    );
+  // The visible prefix keeps the WORD_KERNED_SPACE_PAIRS seam pair that
+  // placement charges.
+  const widthBeforeHangingMark = trailingMarkMayHang
+    ? kernedSpacePair + strAdvance(s, trimmed.slice(0, overflowOffset)) : undefined;
+  const admitsTrailingOverflowPunctuation = widthBeforeHangingMark !== undefined
+    && fitsLineWidth(breakerState.currentWidth + widthBeforeHangingMark, availW());
 
   // WORD_COMPRESSED_SPACE_LINE_FIT: once a mixed line's spaces are shrunk, a
   // following unit (such as a closing mark split into its own source run) is
@@ -689,7 +694,7 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
   // that prior compression to a later mixed-face candidate. Its allocation
   // is finalized here, and the new route starts a fresh line.
   if (
-    breakerState.latinAppliedPerGap > 0 &&
+    breakerState.latinAppliedPx > 0 &&
     (!breakerState.latinLineHomogeneous ||
       !breakerState.latinLineFace ||
       !sameLatinSpaceFace(s, breakerState.latinLineFace))
@@ -708,6 +713,7 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     wForFit,
     prospectiveWidth,
     paragraphFinalIdeographicSpaceTail,
+    widthBeforeHangingMark,
     admitsTrailingOverflowPunctuation,
   });
 }
@@ -1393,7 +1399,11 @@ interface TextFitFrame {
    * width `wForFit` is fitted from. */
   readonly prospectiveWidth: number;
   readonly paragraphFinalIdeographicSpaceTail: boolean;
-  readonly admitsTrailingOverflowPunctuation: boolean | undefined;
+  /** Fit width up to a trailing mark that may hang past the line end
+   * (§17.3.1.21); undefined when none may. */
+  readonly widthBeforeHangingMark: number | undefined;
+  /** That width fits the line as it stands. */
+  readonly admitsTrailingOverflowPunctuation: boolean;
 }
 
 /**
@@ -1662,6 +1672,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     asc,
     desc,
     wForFit,
+    widthBeforeHangingMark,
     admitsTrailingOverflowPunctuation,
   } = frame;
   if (placedUnitOf(s)) {
@@ -1675,7 +1686,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     && requeueWiderWindow(context, s)) return;
   if (
     (fitsMeasuredWidth(breakerState.currentWidth + wForFit, availW()) &&
-      breakerState.latinAppliedPerGap === 0) ||
+      breakerState.latinAppliedPx === 0) ||
     fitHomogeneousLatinSpaces(s, wForFit) ||
     fitMixedSpaces(context, s, wForFit) ||
     fitsMeasuredWidth(breakerState.currentWidth + wForFit, availW()) ||
@@ -1685,7 +1696,10 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     s.measuredWidth = w;
     addToLine(s, w, h, asc, desc);
     appendQueuedIdeographicSpaceSegment(s);
-  } else if (admitsTrailingOverflowPunctuation) {
+  } else if (admitsTrailingOverflowPunctuation
+    // WORD_LATIN_INTERWORD_XAVG_FLOOR: spaces that cannot take the whole word
+    // take what is left once its mark hangs.
+    || (widthBeforeHangingMark !== undefined && fitHomogeneousLatinSpaces(s, widthBeforeHangingMark))) {
     s.measuredWidth = w;
     addToLine(s, w, h, asc, desc);
     appendQueuedIdeographicSpaceSegment(s);

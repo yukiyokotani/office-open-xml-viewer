@@ -322,13 +322,13 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
 
   /** Compatibility projection governed by WORD_LATIN_INTERWORD_XAVG_FLOOR.
    * The selected face's OS/2 xAvgCharWidth / 2 is the minimum inter-word
-   * advance. Equal-face gaps share the required deficit uniformly; a natural
-   * space narrower than that minimum retains its natural advance. This is not
-   * an ECMA-376 definition or a replacement for glyph advance.
-   * Mixed faces, authored spacing, and snap-to-character cells are outside
-   * the measured scope and retain their natural widths. The §17.6.5 grid
-   * pitch is additive to the selected-face floor. The Word 6 compatibility
-   * setting excludes the fit projection at segment acquisition. */
+   * advance. Every gap of the equal-face line gives up the same share of its
+   * own room over that minimum; a space the pair with the next word already
+   * narrows to it (WORD_KERNED_SPACE_PAIRS), or naturally narrower, keeps its
+   * advance. This is not an ECMA-376 definition or a replacement for glyph
+   * advance. Mixed faces, authored spacing, and snap-to-character cells are
+   * outside the measured scope and retain their natural widths. The §17.6.5
+   * grid pitch is additive to the selected-face floor. */
   const fitHomogeneousLatinSpaces = (next: LayoutTextSeg, nextFitWidth: number): boolean =>
     performFitHomogeneousLatinSpaces(operationState, next, nextFitWidth);
   const mixedSpaceRequirement = (candidate: MixedSpaceCandidate): number | undefined =>
