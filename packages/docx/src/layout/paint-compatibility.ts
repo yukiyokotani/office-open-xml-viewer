@@ -87,6 +87,18 @@ export const WORD_SHIFTED_UNDERLINE_GEOMETRY = defineCompatibilityRule({
   description: 'ECMA-376 §17.3.2.40 u and §17.3.2.42 vertAlign do not say where the underline of raised or lowered text lies. In the PDF exports of Windows Word 16.0.20625 (single, double and thick, Calibri 14pt and Times New Roman 24pt) the underline of superscript or subscript text alone has the thickness and the distance from its own baseline of the painted size: Calibri 14pt 0.96pt thick, centre 2.04pt below the baseline; painted at 9pt 0.60 and 1.26pt. In an underlined sequence a superscript takes the line of the text on the baseline beside it, at that height and thickness, in its own underline colour; a subscript keeps the line of its painted size below its own baseline, and the line breaks there. Text raised by w:position shares the line in the same way. The library does the same with the low line of the selected face. Library policy where nothing is measured: the text on the baseline must touch the superscript, directly or through other superscripts, and have the same underline style; the one before it wins over the one after it.',
 });
 
+export const WORD_THICK_UNDERLINE_GEOMETRY = defineCompatibilityRule({
+  id: 'word-thick-underline-geometry',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'shifted-text-rule-controls',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.18.99 ST_Underline thick is a single thick line without a given size. In the PDF exports of Windows Word 16.0.20625 its upper edge lies half as far below the baseline as that of the single line, and its thickness is half the single thickness plus that half distance, or plus 1pt where the distance is smaller. Thickness and upper edge: Calibri 14pt 1.44 and 0.84pt (single 0.96 and 1.56pt), painted at 9pt 1.32 and 0.48pt (0.60 and 0.96pt); Times New Roman 24pt 1.92 and 1.32pt (1.20 and 2.64pt), painted at 15.48pt 1.32 and 0.84pt (0.72 and 1.68pt). The library applies this to the low line of the selected face, and keeps the line below the ink of the text as for every underline. The heavy dotted, dashed and wavy styles have no control and keep the single thickness.',
+});
+
 export const WORD_LINE_BACKGROUND_ORDER = defineCompatibilityRule({
   id: 'word-line-background-order',
   evidence: {

@@ -112,9 +112,16 @@ export function retainedTextDecorations(input: Readonly<{
   const decorations: TextDecorationLayout[] = [];
   const rightPt = input.origin.xPt + input.advancePt;
   if (input.underline) {
-    const strokeWidthPt = inkStrokeWidth(input.underline.probe);
-    const nativeCenterPt = input.origin.yPt
-      + (inkTop(input.underline.probe) + inkBottom(input.underline.probe)) / 2;
+    const nativeWidthPt = inkStrokeWidth(input.underline.probe);
+    // Half the distance from the baseline to the upper edge of the low line.
+    const thickTopPt = input.underline.authoredStyle === 'thick'
+      ? Math.max(0, inkTop(input.underline.probe) / 2) : undefined;
+    // `word-thick-underline-geometry`
+    const strokeWidthPt = thickTopPt === undefined
+      ? nativeWidthPt : nativeWidthPt / 2 + Math.max(1, thickTopPt);
+    const nativeCenterPt = input.origin.yPt + (thickTopPt === undefined
+      ? (inkTop(input.underline.probe) + inkBottom(input.underline.probe)) / 2
+      : thickTopPt + strokeWidthPt / 2);
     const clearCenterPt = input.origin.yPt + inkBottom(input.base) + strokeWidthPt / 2;
     const centerPt = Math.max(nativeCenterPt, clearCenterPt);
     const style = underlineStyle(input.underline.authoredStyle);
