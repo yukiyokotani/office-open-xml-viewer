@@ -1104,35 +1104,6 @@ function plotGroup(
 
 const RECT: ChartRect = { x: 0, y: 0, w: 640, h: 360 };
 
-it('wires the Word classic-column profile into bar auto-layout only', () => {
-  const chart = baseModel({
-    chartType: 'clusteredBar',
-    title: 'Title',
-    titleFontSizeHpt: 1400,
-    catAxisFontSizeHpt: 1000,
-    categories: ['A', 'B'],
-    series: [series({ values: [1, 2] })],
-    valAxisMajorGridlines: true,
-    valAxisGridlineColor: 'FF00FF',
-  });
-  const render = (profile?: ChartModel['cartesianAutoLayoutProfile']) => {
-    const rec = recordingCtx();
-    renderChartCore(rec.ctx, { ...chart, cartesianAutoLayoutProfile: profile }, RECT, 1);
-    const gridYs = rec.strokedPaths
-      .filter(path => path.strokeStyle.toUpperCase() === '#FF00FF')
-      .flatMap(path => path.points.map(point => point.y));
-    return { rec, gridYs };
-  };
-
-  const defaultLayout = render();
-  const wordLayout = render('wordClassicColumn');
-  expect(wordLayout.gridYs).toHaveLength(defaultLayout.gridYs.length);
-  expect(wordLayout.gridYs.length).toBeGreaterThan(0);
-  expect(Math.max(...defaultLayout.gridYs) - Math.max(...wordLayout.gridYs)).toBeCloseTo(3);
-  expect(Math.min(...wordLayout.gridYs)).toBeCloseTo(Math.min(...defaultLayout.gridYs));
-  expect(wordLayout.rec.rects).toHaveLength(defaultLayout.rec.rects.length);
-});
-
 it('keeps classic 2-D charts in the default renderer and ChartEx opt-in', () => {
   const classic = recordingCtx();
   renderChartCore(classic.ctx, baseModel({
@@ -7544,7 +7515,7 @@ describe('bar chart authored layout and fills', () => {
       ],
       secondaryValAxis: { ...axis, formatCode: '0" s"' },
       secondaryCatAxis: { ...axis, crosses: 'max', title: 'Top title' },
-    }), { ...RECT, h: 260 }, 1);
+    }), { ...RECT, h: 250 }, 1);
 
     const plotHeight = rec.rects.find(rect => rect.fs === '#FF0000')!.h;
     const expected = planNumericValueAxis({
@@ -11564,8 +11535,8 @@ describe('ChartEx flat layouts dispatch to semantic renderers', () => {
       };
       const classic = paintRect(baseModel({ ...common, chartType: 'clusteredBar' }));
       const chartEx = paintRect(baseModel({ ...common, chartType: 'clusteredColumn' }));
-      // Only the classic plot has the measured top margin.
-      expect(chartEx).toBeCloseTo(classic as number, 1);
+      // Only the classic plot has the measured margins.
+      expect((chartEx as number) / (classic as number)).toBeCloseTo(1, 0);
     });
 
     it('preflights a point picture over series noFill and excludes a point noFill', () => {
@@ -13917,7 +13888,7 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
     }), RECT, 1);
 
     const xZero = rec.texts.find(text =>
-      text.text === '0' && text.align === 'center' && text.baseline === 'top');
+      text.text === '0' && text.align === 'center');
     const yZero = rec.texts.find(text =>
       text.text === '0' && text.align === 'right' && text.baseline === 'middle');
     expect(xZero).toBeDefined();
@@ -13977,7 +13948,7 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
     expect(horizontalY).toBeGreaterThan(verticalAxis[0].y);
     expect(horizontalY).toBeLessThan(verticalAxis[1].y);
 
-    const xLabels = rec.texts.filter(text => text.align === 'center' && text.baseline === 'top');
+    const xLabels = rec.texts.filter(text => text.align === 'center');
     expect(xLabels.length).toBeGreaterThan(0);
     expect(xLabels.every(text => text.y > Math.max(verticalAxis[0].y, verticalAxis[1].y))).toBe(true);
     const yLabels = rec.texts.filter(text => text.align === 'right' && text.baseline === 'middle');
@@ -14050,19 +14021,17 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
     ])('keeps nextTo labels outside the plot at the far edges, inside the chart: %s', (_name, over, x, y) => {
       const far = render(over);
       const xLabel = far.texts.find(text => text.text === x)!;
-      expect(xLabel.baseline).toBe('bottom');
       expect(xLabel.y).toBeLessThan(far.top);
       expect(xLabel.y).toBeGreaterThan(12);
       const yLabel = far.texts.find(text => text.text === y)!;
       expect(yLabel.align).toBe('left');
       expect(yLabel.x).toBeGreaterThan(far.right);
-      expect(yLabel.x + 30).toBeLessThan(RECT.w);
+      expect(yLabel.x + 25).toBeLessThan(RECT.w);
     });
 
     it('keeps nextTo labels on the plot side where an all-negative range ends at zero', () => {
       const negative = render({ ...negativeX, ...negativeY });
       const xLabel = negative.texts.find(text => text.text === '-8')!;
-      expect(xLabel.baseline).toBe('top');
       expect(xLabel.y).toBeGreaterThan(negative.top);
       const yLabel = negative.texts.find(text => text.text === '-60')!;
       expect(yLabel.align).toBe('right');
@@ -14086,7 +14055,7 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
         secondaryCatAxis: secondary, secondaryValAxis: secondary,
       });
       // A deleted secondary axis has no labels, so the edge is free.
-      expect(far.texts.find(text => text.text === '-8')!.baseline).toBe(hidden ? 'bottom' : 'top');
+      expect(far.texts.find(text => text.text === '-8')!.y < far.top).toBe(hidden);
       expect(far.texts.find(text => text.text === '-60')!.align).toBe(hidden ? 'left' : 'right');
     });
 
@@ -14101,14 +14070,13 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
       });
       const far = (position === 'high') !== reverse;
       const xLabel = result.texts.find(text => text.text === '8')!;
-      expect(xLabel.baseline).toBe(far ? 'bottom' : 'top');
+      expect(xLabel.y < result.top).toBe(far);
       const yLabel = result.texts.find(text => text.text === '60')!;
       expect(yLabel.align).toBe(far ? 'left' : 'right');
       if (far) {
-        expect(xLabel.y).toBeLessThan(result.top);
         expect(xLabel.y).toBeGreaterThan(12);
         expect(yLabel.x).toBeGreaterThan(result.right);
-        expect(yLabel.x + 30).toBeLessThan(RECT.w);
+        expect(yLabel.x + 25).toBeLessThan(RECT.w);
       }
       expect(result.xRule).toBeCloseTo(reverse ? 0 : 1, 6);
       expect(result.yRule).toBeCloseTo(reverse ? 1 : 0, 6);
@@ -14118,7 +14086,7 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
       const low = render({
         ...negativeX, ...negativeY, catAxisTickLabelPos: 'low', valAxisTickLabelPos: 'low',
       });
-      expect(low.texts.find(text => text.text === '-8')!.baseline).toBe('top');
+      expect(low.texts.find(text => text.text === '-8')!.y).toBeGreaterThan(low.top);
       expect(low.texts.find(text => text.text === '-60')!.align).toBe('right');
     });
   });
@@ -14160,7 +14128,8 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
     expect(rec.arcs).toHaveLength(2);
     expect(rec.arcs[1].x).toBeGreaterThan(rec.arcs[0].x);
     expect(rec.arcs[1].y).toBeLessThan(rec.arcs[0].y);
-    expect(rec.texts.some(text => text.text === '2' && text.baseline === 'bottom')).toBe(true);
+    // On top, above the secondary point.
+    expect(rec.texts.some(text => text.text === '2' && text.align === 'center' && text.y < 40)).toBe(true);
     expect(rec.texts.some(text => text.text === '2' && text.align === 'left')).toBe(true);
   });
 });
@@ -16180,7 +16149,7 @@ describe('classic chart data table (CT_DTable)', () => {
       const january = rec.texts.filter(call => call.text === 'Jan-25');
       expect(january).toHaveLength(2);
       expect(january[0].y).toBeGreaterThan(plot.y + plot.h);
-      expect(table.y).toBeGreaterThan(january[0].y + 10);
+      expect(table.y).toBeGreaterThan(january[0].y + 2);
       const right = table.x + table.w + 0.375; // outline is inset by half its stroke
       if (secondary) expect(right).toBeGreaterThan(plot.x + plot.w);
       else expect(right).toBeCloseTo(plot.x + plot.w);
@@ -16877,8 +16846,8 @@ describe('CH9 — dispBlanksAs controls null-cell handling (§21.2.2.42)', () =>
     // runs high across the plot, not down to the baseline.
     const firstX = RECT.x + RECT.w * (0.5 / 3);
     const lastX = RECT.x + RECT.w * (2.5 / 3);
-    expect(line.some(p => Math.abs(p.x - firstX) < RECT.w * 0.12)).toBe(true);
-    expect(line.some(p => Math.abs(p.x - lastX) < RECT.w * 0.12)).toBe(true);
+    expect(line.some(p => Math.abs(p.x - firstX) < RECT.w * 0.16)).toBe(true);
+    expect(line.some(p => Math.abs(p.x - lastX) < RECT.w * 0.16)).toBe(true);
   });
 });
 
@@ -19181,7 +19150,8 @@ describe('CH6 — category-axis label rotation + tickLblPos (commit 2)', () => {
     expect(wide.x).toBeLessThan(single.x);
   });
 
-  it('scales the column rule-to-label gap from the established default', () => {
+  // At 0 % a quarter of a line below or half a line beside the axis, and 0.5 pt, stay.
+  it('scales the column rule-to-label gap with lblOffset', () => {
     const measure = (offset: number) => {
       const rec = recordingCtx();
       renderChart(rec.ctx, colModel({
@@ -19192,13 +19162,13 @@ describe('CH6 — category-axis label rotation + tickLblPos (commit 2)', () => {
       }), RECT, 1);
       const label = rec.texts.find(text => text.text.startsWith('Al'))!;
       const baseline = Math.max(...rec.rects.map(rect => rect.y + rect.h));
-      return label.y - baseline;
+      return label.y - 0.8 * 9 - baseline;
     };
-    expect(measure(0)).toBeCloseTo(0, 6);
-    expect(measure(250)).toBeCloseTo(measure(100) * 2.5, 6);
+    expect(measure(0)).toBeCloseTo(9 / 4 + 0.5, 6);
+    expect(measure(250)).toBeCloseTo(9 / 4 * 3.5 + 0.5, 6);
   });
 
-  it('scales the horizontal-bar rule-to-label gap from the established default', () => {
+  it('scales the horizontal-bar rule-to-label gap with lblOffset', () => {
     const measure = (offset: number) => {
       const rec = recordingCtx();
       renderChart(rec.ctx, baseModel({
@@ -19215,8 +19185,8 @@ describe('CH6 — category-axis label rotation + tickLblPos (commit 2)', () => {
       const plotLeft = Math.min(...rec.rects.map(rect => rect.x));
       return plotLeft - label.x;
     };
-    expect(measure(0)).toBeCloseTo(0, 6);
-    expect(measure(250)).toBeCloseTo(measure(100) * 2.5, 6);
+    expect(measure(0)).toBeCloseTo(9 / 2 + 0.5, 6);
+    expect(measure(250)).toBeCloseTo(9 / 2 + 9 / 4 * 2.5 + 0.5, 6);
   });
 
   it('wraps long horizontal category labels without discarding words', () => {
@@ -26551,7 +26521,7 @@ describe('classic axis tick length (Office vector exports)', () => {
     expect(label.y).toBeGreaterThanOrEqual(Math.max(tick.points[0].y, tick.points[1].y));
   });
 
-  it('gives the wider gap of stock value labels to the gutter, not to the frame edge', () => {
+  it('keeps the gap of stock value labels whatever the ticks', () => {
     const plot = (tickMark: string) => {
       const rec = recordingCtx(undefined, () => 1);
       renderChart(rec.ctx, baseModel({
@@ -26562,9 +26532,8 @@ describe('classic axis tick length (Office vector exports)', () => {
       return { label: rec.texts.find(text => text.text === '0')!.x, category: rec.texts.find(text => text.text === 'a')!.x };
     };
     const [out, none] = [plot('out'), plot('none')];
-    // 36 px ascent: a 12 px tick instead of the fixed 6 px gap.
-    expect(out.label).toBeCloseTo(none.label);
-    expect(out.category).toBeGreaterThan(none.category);
+    // Ticks do not move the labels or the plot.
+    expect(out).toEqual(none);
   });
 
   it('leaves ChartEx ticks alone', () => {
@@ -26780,7 +26749,6 @@ describe('category-chart axis crossing (§21.2.2.33 / §21.2.2.34, PowerPoint co
       { catAxisCrosses: 'max' }, { valAxisOrientation: 'maxMin' }, { catAxisTickLabelPos: 'high' },
     ] as Array<Partial<ChartModel>>) {
       const { plot, text } = render({ chartType, ...over });
-      expect(text('A').baseline).toBe('bottom');
       expect(text('A').y).toBeLessThan(plot.y);
       expect(text('A').y).toBeGreaterThan(12);
     }

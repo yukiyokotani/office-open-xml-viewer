@@ -25,11 +25,11 @@ import { CHART_PALETTE, chartColor, chartExSeriesFormatIndex, piePointStyleIndex
 import { bubblePointFill, bubblePointLine } from './bubble-paint.js';
 import { drawMarker } from './markers.js';
 import { paintClassicDataPointRect } from './chartex-style.js';
-import { chartFaceWithFallback, resolveThemeFontRef } from './fonts.js';
+import { chartFaceWithFallback, resolveThemeFontRef, textLineBox } from './fonts.js';
 import { dashPatternForPreset } from './geometry.js';
 import { wrapMeasuredText } from './axis.js';
 import { breakDrawingMlText } from '../../drawingml-text/break.js';
-import { fontLineBoxPx, officeTitleBand } from './title.js';
+import { officeTitleBand } from './title.js';
 import { authoredLineCount, authoredTextLines, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { legendSeriesWithTrendlines } from './trendline.js';
 
@@ -1062,7 +1062,7 @@ function measureOfficeLegend(
   const lineHeights = entryStyles.map((style, index) => {
     setLegendFont(ctx, style, ptToPx);
     let lineH = lineBoxes.get(ctx.font);
-    if (lineH == null) lineBoxes.set(ctx.font, lineH = fontLineBoxPx(ctx, fontSizes[index]));
+    if (lineH == null) lineBoxes.set(ctx.font, lineH = textLineBox(ctx, ctx.font).height * fontSizes[index]);
     return lineH;
   });
   const { slotW, keyW, filledKeys } = officeLegendKey(entries, lineHeights, ptToPx);
