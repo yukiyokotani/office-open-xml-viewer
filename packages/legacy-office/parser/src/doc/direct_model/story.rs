@@ -686,7 +686,7 @@ pub(super) fn project(
                     None => {
                         // A field in hidden text displays nothing.
                         if let Some(run) =
-                            evaluated_field_run(story, formatting, style, table_style, &field)?
+                            evaluated_field_run(story, formatting, style, table_style, cp, &field)?
                         {
                             budget.charge(
                                 std::mem::size_of::<docx_model::FieldRun>()
@@ -1193,22 +1193,6 @@ fn retain_revisions(
     for index in first_run..paragraph.runs.len() {
         let revision = if let DocRun::Text(text) = &paragraph.runs[index] {
             text.revision.clone()
-        } else if let DocRun::Field(field) = &paragraph.runs[index] {
-            // The instruction or the stored result formats a field; its run
-            // has the revision of the one `evaluated_field_run` chose.
-            field
-                .typography_acquisition
-                .as_ref()
-                .and_then(|wire| wire.revision.as_ref())
-                .map(|wire| docx_model::RunRevision {
-                    kind: wire.kind.clone(),
-                    id: wire.id.value.clone(),
-                    author: wire.author.clone(),
-                    date: wire.date.clone(),
-                    typography_id: wire.id.clone(),
-                    paired_move: wire.paired_move,
-                    inserted_by: wire.inserted_by.clone(),
-                })
         } else {
             if character.is_none() {
                 let (_, fc, piece) = story.position(cp).ok_or_else(|| {
@@ -1254,14 +1238,45 @@ fn retain_revisions(
 
 /// Project one Word-evaluated field onto the DOCX parser's `FieldRun`
 /// (`make_field_run`): the same retained character-property subset, the
-/// trimmed instruction and the stored result as fallback text.
+/// trimmed instruction and the stored result as fallback text. Its revision is
+/// that of the field character at `begin`, as the DOCX parser takes the one of
+/// a field character: a result Word updated under tracked changes holds the
+/// deleted and the inserted value in a field that is itself unchanged. The
+/// deleted characters are no part of the stored result, nor of its formatting.
 fn evaluated_field_run(
     story: &Story<'_>,
     formatting: &mut formatting::Formatting<'_>,
     style: usize,
     table_style: Option<formatting::TableFormattingKey>,
+    begin: usize,
     field: &super::fields::Evaluated,
 ) -> Result<Option<docx_model::FieldRun>, String> {
+    let mut revision = |cp: usize| -> Result<Option<docx_model::RunRevision>, String> {
+        let (_, fc, piece) = story
+            .position(cp)
+            .ok_or_else(|| unsupported("Word field outside piece table"))?;
+        formatting.direct_revision(style, table_style, fc, piece.prm, &story.prcs)
+    };
+    let own = revision(begin)?;
+    let mut result = String::new();
+    let mut first_kept = None;
+    for (character, &cp) in field.cached_result.chars().zip(&field.result_cps) {
+        if revision(cp)?.is_none_or(|revision| revision.kind != "deletion") {
+            result.push(character);
+            first_kept.get_or_insert(cp);
+        }
+    }
+    // A result character that gives the format gives way to the first one
+    // that is not deleted, or else to the instruction.
+    let kept = |cp: usize| {
+        if field.result_cps.contains(&cp) {
+            first_kept
+        } else {
+            Some(cp)
+        }
+    };
+    let format_cp = kept(field.format_cp).unwrap_or(begin + 1);
+    let agreeing_result_cp = field.agreeing_result_cp.and_then(kept);
     let checkbox = field
         .form_data_cp
         .map(|data_cp| {
@@ -1277,7 +1292,7 @@ fn evaluated_field_run(
         let (_, fc, piece) = story
             .position(cp)
             .ok_or_else(|| unsupported("Word field outside piece table"))?;
-        let Some(run) = formatting.direct_text_run(
+        let Some(mut run) = formatting.direct_text_run(
             style,
             table_style,
             fc,
@@ -1288,10 +1303,13 @@ fn evaluated_field_run(
         else {
             return Ok(None);
         };
+        if let Some(wire) = run.typography_acquisition.as_mut() {
+            wire.revision = None;
+        }
         Ok(Some(docx_model::FieldRun {
             field_type: field.field_type.to_string(),
             instruction: field.instruction.clone(),
-            fallback_text: field.cached_result.clone(),
+            fallback_text: result.clone(),
             bold: run.bold,
             italic: run.italic,
             underline: run.underline,
@@ -1327,11 +1345,11 @@ fn evaluated_field_run(
             ..docx_model::FieldRun::default()
         }))
     };
-    let stored = field.agreeing_result_cp.map(&mut properties).transpose()?;
+    let stored = agreeing_result_cp.map(&mut properties).transpose()?;
     // Hidden field characters display nothing (Word control: a PAGE field
     // whose code and result are hidden prints nothing). A visible stored
     // result under a hidden instruction formats the value.
-    let Some(mut run) = properties(field.format_cp)?.or_else(|| stored.clone().flatten()) else {
+    let Some(mut run) = properties(format_cp)?.or_else(|| stored.clone().flatten()) else {
         return Ok(None);
     };
     if let Some((checked, size)) = checkbox {
@@ -1365,6 +1383,9 @@ fn evaluated_field_run(
                 (),
             );
         }
+    }
+    if let Some(wire) = run.typography_acquisition.as_mut() {
+        wire.revision = own.as_ref().map(formatting::revision_wire);
     }
     Ok(Some(run))
 }

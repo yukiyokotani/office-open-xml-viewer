@@ -4382,20 +4382,40 @@ mod field_revision_tests {
         assert_eq!(kinds(paragraph), [Some("deletion")]);
     }
 
+    /// Word updates a field under tracked changes inside its result: the old
+    /// value is deleted, the new one inserted and the field itself stays.
     #[test]
-    fn a_field_with_a_hidden_instruction_keeps_the_revision_of_its_result() {
-        let hidden: &[u8] = &[0x3c, 0x08, 1];
+    fn a_field_with_a_revised_result_stays_and_shows_the_new_one() {
+        let bold_deleted = [&[0x35, 0x08, 1], DELETED].concat();
+        for instruction in ["PAGE", "PAGE \\* MERGEFORMAT"] {
+            let source = marked_source(&[
+                (&format!("\u{13}{instruction}\u{14}"), &[]),
+                ("1", &bold_deleted),
+                ("2", INSERTED),
+                ("\u{15}\r", &[]),
+            ]);
+            let result =
+                crate::doc::direct_model(&CompoundFile::open(&source).unwrap(), 1024 * 1024)
+                    .unwrap();
+            let paragraph = paragraphs(&result)[0];
+            let [DocRun::Field(field)] = &paragraph.runs[..] else {
+                panic!("expected one field");
+            };
+            assert_eq!((field.fallback_text.as_str(), field.bold), ("2", false));
+            assert_eq!(
+                field.typography_acquisition.as_ref().unwrap().revision,
+                None
+            );
+            assert!(paragraph.run_revisions.is_empty());
+        }
+        // A field deleted as a whole has the mark on every character.
         let source = marked_source(&[
-            ("\u{13}PAGE\u{14}", hidden),
-            ("1", DELETED),
-            ("\u{15}", hidden),
+            ("\u{13}PAGE \\* MERGEFORMAT\u{14}1\u{15}", DELETED),
             ("\r", &[]),
         ]);
         let result =
             crate::doc::direct_model(&CompoundFile::open(&source).unwrap(), 1024 * 1024).unwrap();
-        let paragraph = paragraphs(&result)[0];
-        assert!(matches!(&paragraph.runs[..], [DocRun::Field(_)]));
-        assert_eq!(kinds(paragraph), [Some("deletion")]);
+        assert_eq!(kinds(paragraphs(&result)[0]), [Some("deletion")]);
     }
 
     /// The inserting author of deleted text is one more owned name per copy.

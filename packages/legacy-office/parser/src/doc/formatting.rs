@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 mod cnf;
 mod direct;
-pub(in crate::doc) use direct::DirectRuleControlFacts;
+pub(in crate::doc) use direct::{revision_wire, DirectRuleControlFacts};
 mod table_style;
 mod tapx;
 pub(in crate::doc) use table_style::TableFormattingKey;

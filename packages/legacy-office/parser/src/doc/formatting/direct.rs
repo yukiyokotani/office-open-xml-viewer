@@ -30,6 +30,20 @@ pub(in crate::doc) struct DirectRuleControlFacts {
     pub(in crate::doc) deletion: bool,
 }
 
+/// A revision in the typography facts of its run.
+pub(in crate::doc) fn revision_wire(
+    revision: &docx_model::RunRevision,
+) -> docx_model::RevisionTypographyWire {
+    docx_model::RevisionTypographyWire {
+        kind: revision.kind.clone(),
+        id: docx_model::TypographyValueWire::default(),
+        author: revision.author.clone(),
+        date: revision.date.clone(),
+        paired_move: false,
+        inserted_by: revision.inserted_by.clone(),
+    }
+}
+
 impl Formatting<'_> {
     pub(in crate::doc) fn direct_rule_control(
         &mut self,
@@ -211,14 +225,7 @@ impl Formatting<'_> {
             return Ok(());
         };
         if let Some(wire) = run.typography_acquisition.as_mut() {
-            wire.revision = Some(docx_model::RevisionTypographyWire {
-                kind: revision.kind.clone(),
-                id: docx_model::TypographyValueWire::default(),
-                author: revision.author.clone(),
-                date: revision.date.clone(),
-                paired_move: false,
-                inserted_by: revision.inserted_by.clone(),
-            });
+            wire.revision = Some(revision_wire(&revision));
         }
         run.revision = Some(revision);
         Ok(())
