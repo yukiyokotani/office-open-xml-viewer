@@ -1117,8 +1117,8 @@ export class DocxScrollViewer implements ZoomableViewer {
 
   /**
    * ECMA-376 §17.13.5 — switch between the final view (`false`, the default:
-   * deletions hidden) and the markup view (`true`: author-coloured revision
-   * decoration + margin change bars) at runtime. Every mounted page
+   * deletions hidden) and the markup view (`true`: revisions in their
+   * author's colour, moves in a fixed one, + margin change bars) at runtime. Every mounted page
    * re-renders against the selected layout variant; find results are
    * invalidated because the visible text differs between the views.
    */
