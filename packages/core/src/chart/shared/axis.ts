@@ -9,8 +9,11 @@ import { elideToWidth } from '../text-elide.js';
 import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import type { ChartExStyle } from './chartex-style.js';
 import { paintChartLabelBox, titleFrameRect } from '../label-box.js';
-import { rawLinkedChartStyleRole } from '../effective-style.js';
+import { chartModelIsChartEx, rawLinkedChartStyleRole } from '../effective-style.js';
 import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.js';
+import { FONT_BOX_PROBE_PX } from '../../fonts/face-box.js';
+import { withProbeTextState } from '../../fonts/route-sentinels.js';
+import { SYNTHETIC_ASCENT_EM } from '../../text/synthetic-em-box.js';
 import { dashPatternForPreset } from './geometry.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
@@ -32,18 +35,14 @@ export function drawAxisTick(
   level: 'major' | 'minor' = 'major',
   ptToPx = 1,
   dash?: string | null,
+  /** See {@link axisTickSideLengthPx}. */
+  labelAscentPx?: number,
 ): void {
   // Axis shape properties style both the rule and its tick marks. An authored
   // `<a:ln><a:noFill/>` therefore suppresses the ticks too, while labels and
   // gridlines remain independently visible.
   if (lineHidden || mode === 'none' || !mode) return;
-  // Office's vector output uses 6pt major ticks and 4pt minor ticks. Tick
-  // length still scales mildly with an unusually thick authored axis rule.
-  const len = axisTickLengthPx(level, lineWidth, ptToPx);
-  // Office's 6pt/4pt observation is the complete cross-tick length, not the
-  // length on each side of the axis. out/in use the full length on one side;
-  // cross splits it evenly around the rule.
-  const sideLen = mode === 'cross' ? len / 2 : len;
+  const sideLen = axisTickSideLengthPx(mode, level, lineWidth, ptToPx, labelAscentPx);
   const prevS = ctx.strokeStyle;
   const prevW = ctx.lineWidth;
   const prevDash = ctx.getLineDash?.() ?? [];
@@ -104,13 +103,56 @@ export function strokeAxisSegment(
 }
 
 
-export function axisTickLengthPx(
+/** Length of an axis tick mark on each side of the axis rule that it occupies.
+ *
+ *  Classic 2-D and surface axes pass `labelAscentPx` ({@link axisLabelAscentPx}).
+ *  Measured in Office vector exports, whatever the line width and chart size:
+ *  - a major tick is 1/3 of the label font's ascent: Noto Sans 7, 8 and 14 pt,
+ *    Calibri 10 pt (Word) and 18 pt (PowerPoint), Aptos Narrow 10 pt, Arial
+ *    Bold 12 pt and Calibri Italic 12 pt (Excel);
+ *  - a minor tick is 3/4 of the major one;
+ *  - `cross` has that length on both sides (the last three faces).
+ *  Inferred: other faces and axis types follow the same rule.
+ *
+ *  ChartEx axes omit it: their exports show 6 pt and 4 pt ticks, which here
+ *  still grow with an unusually thick axis rule, and `cross` halves that total. */
+export function axisTickSideLengthPx(
+  mode: string | null | undefined,
   level: 'major' | 'minor',
   lineWidth: number | undefined,
   ptToPx: number,
+  labelAscentPx?: number,
 ): number {
+  if (labelAscentPx != null) return labelAscentPx / 3 * (level === 'minor' ? 0.75 : 1);
   const baseLen = (level === 'minor' ? 4 : 6) * ptToPx;
-  return lineWidth ? Math.max(baseLen, lineWidth + 2 * ptToPx) : baseLen;
+  const total = lineWidth ? Math.max(baseLen, lineWidth + 2 * ptToPx) : baseLen;
+  return mode === 'cross' ? total / 2 : total;
+}
+
+
+/** Ascent of the face that draws an axis's tick labels, which sets the length
+ *  of the axis's classic ticks. Undefined for ChartEx, whose ticks do not
+ *  follow the font. Call it once per axis; the context state is restored.
+ *
+ *  `fontPx` is the size of {@link axisLabelPx} also where a painter draws
+ *  unsized labels in a fixed pixel range, so that ticks follow the chart scale. */
+export function axisLabelAscentPx(
+  ctx: CanvasRenderingContext2D,
+  chart: ChartModel,
+  axis: 'cat' | 'val' | Pick<SecondaryValueAxis, 'fontFace' | 'fontBold' | 'fontItalic'> | null | undefined,
+  fontPx: number,
+): number | undefined {
+  if (chartModelIsChartEx(chart)) return undefined;
+  const [face, bold, italic] = axis === 'cat'
+    ? [chart.catAxisFontFace, chart.catAxisFontBold, chart.catAxisFontItalic]
+    : axis === 'val'
+      ? [chart.valAxisFontFace, chart.valAxisFontBold, chart.valAxisFontItalic]
+      : [axis?.fontFace, axis?.fontBold, axis?.fontItalic];
+  const ascent = withProbeTextState(ctx, () => {
+    ctx.font = chartFontCss(FONT_BOX_PROBE_PX, chartFontFamily(chart, face, 'minor'), bold ?? false, italic ?? false);
+    return ctx.measureText('0').fontBoundingBoxAscent;
+  });
+  return fontPx * (ascent > 0 ? ascent / FONT_BOX_PROBE_PX : SYNTHETIC_ASCENT_EM);
 }
 
 
@@ -120,10 +162,10 @@ export function axisTickOutwardExtentPx(
   level: 'major' | 'minor',
   lineWidth: number | undefined,
   ptToPx: number,
+  labelAscentPx?: number,
 ): number {
   if (mode !== 'out' && mode !== 'cross') return 0;
-  const length = axisTickLengthPx(level, lineWidth, ptToPx);
-  return mode === 'cross' ? length / 2 : length;
+  return axisTickSideLengthPx(mode, level, lineWidth, ptToPx, labelAscentPx);
 }
 
 
