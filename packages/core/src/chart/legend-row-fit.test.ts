@@ -670,12 +670,15 @@ describe('filled legend keys keep main\'s layout (#2632 review cases)', () => {
 });
 
 describe('distance from a legend to the chart edge', () => {
-  const recordText = (chart: ChartModel, rect: ChartRect) => {
+  /** `alignedExtra` is added to widths measured with a set `textAlign`. */
+  const recordText = (chart: ChartModel, rect: ChartRect, alignedExtra = 0) => {
     const drawn = new Map<string, { x: number; y: number }>();
     const state: Record<string, unknown> = { font: '10px sans-serif', globalAlpha: 1 };
     const ctx = new Proxy(state, {
       get(_t, prop: string) {
-        if (prop === 'measureText') return (t: string) => ({ width: String(t).length * 6 });
+        if (prop === 'measureText') {
+          return (t: string) => ({ width: String(t).length * 6 + (state.textAlign ? alignedExtra : 0) });
+        }
         if (prop === 'fillText') return (t: string, x: number, y: number) => { drawn.set(String(t), { x, y }); };
         if (prop === 'getLineDash') return () => [];
         if (prop === 'createLinearGradient' || prop === 'createRadialGradient') {
@@ -757,6 +760,49 @@ describe('distance from a legend to the chart edge', () => {
     const text = [...drawn].find(([label]) => label.startsWith('A legend'))![1];
     expect(text.x).toBeCloseTo(width - EDGE - cap + contentW(''), 9);
     expect(right).toBeCloseTo(width - cap - 25.6 * PT, 6);
+  });
+
+  it.each(['r', 'tr', 'l'] as const)('gives the names beside mixed keys one %s column', (legendPos) => {
+    const names = ['North', 'Trend'];
+    const model = barModel({ legendPos, legendFontSizeHpt: 1000 }, names);
+    model.series[1].seriesType = 'line';
+    const { drawn, right } = plotOf(model, RECT);
+    const [north, trend] = names.map(name => drawn.get(name)!);
+    expect(north.x).toBe(trend.x);
+    const content = 16 * PT + 4 + 5 * 6; // the line key is the widest
+    if (legendPos === 'l') expect(north.x).toBeCloseTo(10.8 * PT + content - 30, 9);
+    else {
+      expect(north.x + 30).toBeCloseTo(RECT.w - EDGE, 9);
+      expect(right).toBeCloseTo(RECT.w - content - 25.6 * PT, 6);
+    }
+  });
+
+  it('keeps the longest word whole when its width changes with textAlign', () => {
+    const names = ['North', 'Mediterranean'];
+    const drawn = recordText(barModel({ legendPos: 'r' }, names), RECT, 0.0002);
+    for (const name of names) expect(drawn.has(name)).toBe(true);
+  });
+
+  it('gives a stock chart the plot margin beside its legend', () => {
+    const { right } = plotOf(barModel({ chartType: 'stock', legendPos: 'r' }, ['High', 'Low', 'Close']), RECT);
+    const { right: bare } = plotOf(barModel({ chartType: 'stock', showLegend: false }, ['High', 'Low', 'Close']), RECT);
+    const leg = chartLegendReserve(barModel({ legendPos: 'r' }, []), RECT.w, RECT.h, {
+      itemWidths: [10 * PT * 1.6 + 4 + 5 * 6], rowHeight: 0, itemGap: 0,
+      horizontalPadding: 0, verticalPadding: 0, officeSidePtToPx: PT,
+    })!;
+    expect(bare).toBeCloseTo(RECT.w * 0.95, 6);
+    expect(right).toBeCloseTo(RECT.w - leg.reserveW - 11 * PT, 6);
+  });
+
+  it('gives a side legend at most 40 % of a very narrow chart', () => {
+    const reserve = (w: number) => chartLegendReserve(barModel({ legendPos: 'r' }, []), w, 100, {
+      itemWidths: [100], rowHeight: 0, itemGap: 0,
+      horizontalPadding: 0, verticalPadding: 0, officeSidePtToPx: 1,
+    })!;
+    expect(reserve(180).sideContentW).toBeCloseTo(180 / 3 - 3, 9);
+    expect(reserve(100).sideContentW).toBeCloseTo(40 - 14.6, 9);
+    expect(reserve(100).reserveW).toBeCloseTo(40, 9);
+    expect(reserve(30)).toMatchObject({ sideContentW: 0, reserveW: 12 });
   });
 
   it('keeps the plot of a legend that overlays it', () => {

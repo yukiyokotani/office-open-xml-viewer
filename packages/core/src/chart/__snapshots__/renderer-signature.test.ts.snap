@@ -1261,10 +1261,10 @@ fillText "Margin %" 0,0 fs=#555 font=bold 10.5px sans-serif al=center bl=middle
 restore
 set font=10.5px sans-serif
 set fillStyle=#4472C4
-fillRect 583.32,188.3875,7.35,7.35 fs=#4472C4
+fillRect 583.32,188.3875,16.8,7.35 fs=#4472C4
 set fillStyle=#333
 set textAlign=left
-fillText "Rev" 594.67,190.0625 fs=#333 font=10.5px sans-serif al=left bl=middle
+fillText "Rev" 604.12,190.0625 fs=#333 font=10.5px sans-serif al=left bl=middle
 set fillStyle=#ED7D31
 set strokeStyle=#ED7D31
 set lineWidth=1.575

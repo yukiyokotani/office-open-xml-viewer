@@ -50,7 +50,7 @@ export interface ChartLegendReserve {
    * cost the box a row. */
   boxH?: number;
   /** Left/right legends: whether the column holds the widest measured entry
-   * (false when the 30% cap cut it). Paint then knows the widest text fits,
+   * (false when its width cap cut it). Paint then knows the widest text fits,
    * whatever roundoff recovering it from the column width introduces. */
   sideFitsWidest?: boolean;
   /** Classic 2-D left/right legends: the width of the entries within
@@ -105,6 +105,8 @@ export const LEGEND_EDGE_MARGIN_PT = 9.6;
  *  - The keys of a left legend start `leftEdge` from the chart edge.
  *  - Entries are at most a third of the chart less `maxWidthInset` wide (bounds
  *    from the line breaks: 2.9 to 3.6 pt). There is no minimum width.
+ *  - Keys of different kinds (columns and a line) all take the width of the
+ *    widest, so that the names start at one x (one Excel PDF).
  *
  *  Surface charts take the legend's space from here but keep their own right
  *  pad, which holds the series-axis labels. */

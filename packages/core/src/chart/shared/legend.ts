@@ -1050,8 +1050,13 @@ export function measuredLegendReserve(
     swatches[index] + LEGEND_SWATCH_TEXT_GAP + textWidths[index]);
   const pos = chart.legendPos ?? 'r';
   const horizontal = pos === 't' || pos === 'b';
+  const widestKey = Math.max(0, ...swatches);
   const reserve = chartLegendReserve(chart, w, h, {
-    itemWidths,
+    // One key slot for all entries of a classic side legend, see
+    // OFFICE_SIDE_LEGEND_PT.
+    itemWidths: horizontal || chartModelIsChartEx(chart)
+      ? itemWidths
+      : textWidths.map(textWidth => widestKey + LEGEND_SWATCH_TEXT_GAP + textWidth),
     // A top/bottom row is as tall as its tallest entry; an entry with authored
     // breaks stacks its lines at one font-size interval.
     rowHeight: legendRowHeight(entries, fontSizes),
@@ -1201,13 +1206,18 @@ export function drawLegend(
   // key + gap + text + padding; recovering the text width by subtraction can
   // land one ULP short (107.99627685546874 for a 107.99627685546875 label)
   // and elide or wrap the widest label. There the measured text width of the
-  // widest-key entries is known to fit. Manual boxes and capped columns keep
-  // the strict slot.
+  // widest-key entries is known to fit, and that of every entry where all keys
+  // take the widest width. The tolerance covers skia-canvas, whose widths
+  // change by about 0.0002 px with `textAlign`. Manual boxes and capped columns
+  // keep the strict slot.
   const widestKey = Math.max(...swatches, 0);
+  const keySlot = automatic && canReuseMeasure && measured.sideContentW != null ? widestKey : null;
   let maxTextPx = lw - widestKey - gap;
   if (automatic && canReuseMeasure && measured.sideFitsWidest) {
     for (let index = 0; index < entries.length; index++) {
-      if (swatches[index] === widestKey) maxTextPx = Math.max(maxTextPx, measured.textWidths[index]);
+      if (keySlot != null || swatches[index] === widestKey) {
+        maxTextPx = Math.max(maxTextPx, measured.textWidths[index] + LEGEND_MEASUREMENT_EPSILON_PX);
+      }
     }
   }
   // Point/category legends can contain dozens of independent keys; keep their
@@ -1235,7 +1245,7 @@ export function drawLegend(
     ? ly + (lh - visibleHeight) / 2
     : ly;
   for (let i = 0; i < visibleCount; i++) {
-    const sw = swatches[i];
+    const sw = keySlot ?? swatches[i];
     const entryH = entryHeights[i];
     if (lw < sw) {
       ry += entryH;
