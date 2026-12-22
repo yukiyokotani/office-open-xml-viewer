@@ -31,7 +31,9 @@ This file records only XLSX-specific facts.
   cells or to none, in paints, row heights and text search alike:
   `compileRuleFormula` decides once, from the formula and the sheet, by an
   estimate of the work. Never let other rules, earlier paints, the scroll
-  position or elapsed time decide. Scale thresholds are evaluated once, when
+  position or elapsed time decide. `CELL_UNITS` is only a guard against a hang:
+  a rule that needs more than that for one cell, where the data defeat the
+  estimate, is given up from that cell on. Scale thresholds are evaluated once, when
   the rules are compiled. Another sheet's cells are unsupported, because each
   sheet is parsed on its own. Full evaluation is tracked in #1547.
 
