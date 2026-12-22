@@ -89,7 +89,7 @@ import { dataLabelWithinAxisMaximum, customRichDataLabelOptions, drawBoundedData
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar, chartStyleRoleLeaderLine } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue } from '../shared/line-decorations.js';
-import { drawCategoryErrorBars } from '../shared/error-bars.js';
+import { drawCategoryErrorBars, errorBarLineWidthPx } from '../shared/error-bars.js';
 import { usesVisibleSecondaryLineCategories } from '../plot-groups.js';
 import { rejectOversizedCanvasChart } from '../shared/resource.js';
 import { scatterXValue } from '../shared/scatter-geometry.js';
@@ -2615,7 +2615,7 @@ export function renderBarChart(
         for (const errorBars of secondaryOverlayErrors(s) ?? []) {
           drawCategoryErrorBars(
             ctx, s, chartStyleRoleErrorBar(chart, errorBars), Math.min(lineCount, s.values.length), lineX,
-            yOf, plotted, color,
+            yOf, plotted, color, ptToPx,
           );
         }
       }
@@ -2972,9 +2972,7 @@ function drawBarErrorBars(
   const drawMinus = eb.barType === 'minus' || eb.barType === 'both';
   ctx.save();
   ctx.strokeStyle = eb.color ? `#${eb.color}` : fallbackColor;
-  ctx.lineWidth = eb.lineWidthEmu
-    ? Math.max(0.5, eb.lineWidthEmu / EMU_PER_PT * ptToPx)
-    : Math.max(0.5, ptToPx * 0.75);
+  ctx.lineWidth = errorBarLineWidthPx(eb, ptToPx);
   ctx.setLineDash(dashPatternForPreset(eb.dash, ctx.lineWidth));
   const capHalf = Math.max(ctx.lineWidth / 2, 2 * ptToPx);
   for (let ci = 0; ci < n; ci++) {

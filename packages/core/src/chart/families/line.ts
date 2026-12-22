@@ -712,7 +712,7 @@ export function renderLineChart(
     const plottedOf = (ci: number): number => plotted(si, ci);
     for (const eb of s.errBars ?? []) {
       drawCategoryErrorBars(
-        ctx, s, chartStyleRoleErrorBar(chart, eb), n, toX, yOf, plottedOf, color,
+        ctx, s, chartStyleRoleErrorBar(chart, eb), n, toX, yOf, plottedOf, color, ptToPx,
       );
     }
 
