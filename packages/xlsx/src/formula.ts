@@ -298,7 +298,9 @@ type FormulaNode =
   | { t: 'lit'; v: EvalScalar }
   | { t: 'ref'; ref: CellRef }
   | { t: 'range'; a: CellRef; b: CellRef }
-  | { t: 'neg' | 'pos' | 'pct'; e: FormulaNode }
+  | { t: 'neg' | 'pos'; e: FormulaNode }
+  /** `times` percent signs in a row. */
+  | { t: 'pct'; e: FormulaNode; times: number }
   /** A comparison (not chained: a second comparison operator is unsupported). */
   | { t: 'bin'; op: string; l: FormulaNode; r: FormulaNode }
   /** A left-associative `&`, `+`/`-`, `*`/`/` or `^` run, kept flat so
@@ -442,8 +444,11 @@ function parseMul(p: Parser): FormulaNode { return parseChain(p, ['*', '/'], par
 // `^`, and `^` than `*` and `/`, so -2^2 is 4. Equal operators run left to right.
 function parsePow(p: Parser): FormulaNode { return parseChain(p, ['^'], parsePercent); }
 function parsePercent(p: Parser): FormulaNode {
-  let e = parseUnary(p);
-  while (peek(p)?.kind === 'op' && peek(p)!.text === '%') { consume(p); e = { t: 'pct', e }; }
+  const e = parseUnary(p);
+  let times = 0;
+  while (peek(p)?.kind === 'op' && peek(p)!.text === '%') { consume(p); times++; }
+  // Any number has reached 0 after 400 divisions by 100.
+  if (times) return { t: 'pct', e, times: Math.min(times, 400) };
   return e;
 }
 
@@ -596,7 +601,7 @@ function evaluateNode(n: FormulaNode, ctx: SheetCtx): EvalValue {
     case 'range': return readRect(rangeRect(n.a, n.b, ctx), ctx);
     case 'neg': return unary(n.e, ctx, (v) => -v);
     case 'pos': return unary(n.e, ctx, (v) => v);
-    case 'pct': return unary(n.e, ctx, (v) => v / 100);
+    case 'pct': return unary(n.e, ctx, (v) => { for (let i = 0; i < n.times; i++) v /= 100; return v; });
     case 'bin': return binary(n.op, evaluate(n.l, ctx), evaluate(n.r, ctx), ctx);
     case 'chain': {
       let acc = evaluate(n.first, ctx);

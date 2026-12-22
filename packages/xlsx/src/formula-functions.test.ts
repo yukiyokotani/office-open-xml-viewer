@@ -84,6 +84,17 @@ describe('operators', () => {
     ['2^3', 8], ['2^3^2', 64], ['-2^2', 4], ['50%', 0.5], ['2*10%', 0.2], ['10%^2', 0.1 ** 2], ['0^-1', '#DIV/0!'],
     ['(-1)^0.5', '#NUM!'], ['IF(TRUE,,1)', 0], ['SUM(1,)', 'unsupported'], ['A1%', 0.01], ['200%%', 0.02], ['-3%', -0.03],
   ])('%s', (formula, expected) => expect(result(formula, data)).toEqual(expected));
+
+  it('gives the element a percentile falls on exactly', () => {
+    // 0.7 * 90 is 62.99999999999999 in binary arithmetic.
+    const rows = sheet(Array.from({ length: 91 }, (_, i): Raw[] => [i * 1.1 + 0.37]));
+    expect(result('PERCENTILE($A$1:$A$91,0.7)', rows)).toBe(63 * 1.1 + 0.37);
+  });
+
+  it('evaluates a long run of percent signs', () => {
+    expect(result(`A1${'%'.repeat(2000)}`, data)).toBe(0);
+    expect(result(`A1${'%'.repeat(100_000)}`, data)).not.toBe(1);
+  });
 });
 
 describe('element-wise evaluation', () => {

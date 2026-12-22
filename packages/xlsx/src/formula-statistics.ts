@@ -66,8 +66,11 @@ function rank(average: boolean): FormulaFunction {
   }];
 }
 
-/** The value at a 0-based fractional position, by linear interpolation. */
-function interpolate(values: number[], position: number): EvalScalar {
+/** The value at a 0-based fractional position, by linear interpolation. The
+ * position keeps 15 significant digits, as Excel's numbers do: 0.7 of 90
+ * steps is the 63rd element, not a point just beside it. */
+function interpolate(values: number[], at: number): EvalScalar {
+  const position = Number(at.toPrecision(15));
   const i = Math.floor(position);
   if (!(position >= 0 && position <= values.length - 1)) return formulaError('#NUM!');
   return i === position ? values[i]! : values[i]! + (position - i) * (values[i + 1]! - values[i]!);
