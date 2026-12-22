@@ -542,6 +542,10 @@ pub(super) mod tests {
             )
             .is_err());
         }
+        // An uncompressed metafile has exactly the stored bytes.
+        let mut raw = payload(&source, false);
+        raw.push(0);
+        assert!(parse_wmf(&raw, false, &mut 10, usize::MAX).is_err());
         let mut zipped = compressed(&source, false);
         zipped[16..20].copy_from_slice(&((source.len() + 1) as u32).to_le_bytes());
         assert!(parse_wmf(&zipped, false, &mut 10, usize::MAX).is_err());
