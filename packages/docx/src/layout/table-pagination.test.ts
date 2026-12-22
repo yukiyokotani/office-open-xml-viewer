@@ -1435,6 +1435,19 @@ describe('retained table pagination', () => {
     expect(cut.fragment?.rows.map((item) => item.logicalRowIndex)).toEqual([0]);
     expect(cut.nextCursor?.rowIndex).toBe(1);
     expect(cut.nextCursor?.rowFragmentIndex).toBe(0);
+
+    // The drawing of a centred or low cell is measured where it is painted:
+    // the shift of the content counts once. The 100pt cell holds one 20pt
+    // line, so the drawing ends at 40 + 80 or at 80 + 80.
+    const aligned = (vAlign: 'center' | 'bottom', availablePt: number) => take(acquisition([{
+      ...base,
+      heightPt: 100,
+      cells: [{ ...base.cells[0]!, vAlign, blocks: [{ layout: anchored, sourceBlockIndex: 0 }] }],
+    }]), availablePt, startTableFragmentCursor(), { freshPageHeightPt: 300 }).fragment;
+    expect(aligned('center', 121)?.rows).toHaveLength(1);
+    expect(aligned('center', 119)).toBeNull();
+    expect(aligned('bottom', 161)?.rows).toHaveLength(1);
+    expect(aligned('bottom', 159)).toBeNull();
   });
 
   it('keeps a table-cell paragraph widow off the next page', () => {
