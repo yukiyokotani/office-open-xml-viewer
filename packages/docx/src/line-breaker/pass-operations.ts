@@ -1012,6 +1012,7 @@ export function performRejectGap(
   breakerState.lineHasInk = false;
   breakerState.kinsokuBlockedLength = 0;
   breakerState.spacedKinsokuBlockedLength = 0;
+  breakerState.unprotectedBlockedLength = 0;
   breakerState.latinLineGaps = [];
   breakerState.mixedSpace = createMixedSpaceState();
   breakerState.inHand = undefined;
@@ -1661,6 +1662,7 @@ export function performFlush(
   breakerState.lineHasInk = false;
   breakerState.kinsokuBlockedLength = 0;
   breakerState.spacedKinsokuBlockedLength = 0;
+  breakerState.unprotectedBlockedLength = 0;
   breakerState.currentWidth = 0;
   breakerState.justifiedGapModel = undefined;
   breakerState.justifiedCompressionPx = 0;
@@ -3606,17 +3608,22 @@ export function performEmergencyTextSplit(
   return split;
 }
 
+/** The last legal break inside `segment` that fits `available`: a SEA break of
+ * text that holds them (a member hard-joined to the line reaches here; the
+ * offsets leave out protected edges, prepareBreakQueue), otherwise an authored
+ * hyphen or URL break. 0 when none fits. */
 export function performExplicitTextSplit(
   operationState: PassOperationState,
   segment: LayoutTextSeg,
   available: number,
 ): number {
   const { prospectiveSnapAdvance, strNaturalAdvance, scale, characterGrid } = operationState;
-  const window = segment.explicitBreaks;
-  if (!(available > 0) || !window) return 0;
-  const count = window.end - window.start;
+  const { explicitBreaks: window, seaBreaks } = segment;
+  if (!(available > 0) || !(seaBreaks || window)) return 0;
+  const count = seaBreaks ? seaBreaks.length : window!.end - window!.start;
+  const offsetAt = (index: number): number => seaBreaks ? seaBreaks[index]! : textBreakOffsetAt(window!, index);
   const fits = (index: number): boolean => {
-    const offset = textBreakOffsetAt(window, index);
+    const offset = offsetAt(index);
     operationState.reservePrefixWork(offset);
     const natural = strNaturalAdvance(segment, segment.text.slice(0, offset));
     return fitsLineWidth(prospectiveSnapAdvance(segment, natural), available);
@@ -3628,11 +3635,11 @@ export function performExplicitTextSplit(
   // its actual prospective allocation.
   if (!canBisectPrefixFit(segment, characterGrid, scale)) {
     let selected = 0;
-    for (let i = 0; i < count; i++) if (fits(i)) selected = textBreakOffsetAt(window, i);
+    for (let i = 0; i < count; i++) if (fits(i)) selected = offsetAt(i);
     return selected;
   }
   const index = lastFittingMonotoneIndex(count, fits);
-  return index < 0 ? 0 : textBreakOffsetAt(window, index);
+  return index < 0 ? 0 : offsetAt(index);
 }
 
 export function performQueueEmergencyTail(

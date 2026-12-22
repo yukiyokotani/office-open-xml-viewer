@@ -147,6 +147,7 @@ export function retractLineItems(
   admissions.length = start;
   breakerState.kinsokuBlockedLength = Math.min(breakerState.kinsokuBlockedLength, start);
   breakerState.spacedKinsokuBlockedLength = Math.min(breakerState.spacedKinsokuBlockedLength, start);
+  breakerState.unprotectedBlockedLength = Math.min(breakerState.unprotectedBlockedLength, start);
   // Retraction is rare. Keep keyed copying here, so admission can record the
   // fixed state and its metrics in one allocation.
   const values: Record<LineAdmissionKey, unknown> = breakerState;
