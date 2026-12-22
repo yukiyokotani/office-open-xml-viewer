@@ -1,10 +1,35 @@
 // Classic chart geometry helpers.
 import { drawingmlLineDashArray, pptxPresetDashArray } from '../../draw/dash.js';
-import type { ChartModel } from '../../types/chart';
+import type { ChartModel, ChartRect } from '../../types/chart';
 
 
 export function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+
+/** Whether a plotted y lies above or below the plot, beyond rounding. */
+export const leavesPlot = (y: number, plotTop: number, plotHeight: number): boolean =>
+  y < plotTop - 0.01 || y > plotTop + plotHeight + 0.01;
+
+
+/** Paint marks that follow the values, cut at `rect`. Lines, their error bars
+ * and trendlines end at the plot edge, and a line on a bound loses its outer
+ * half; markers of points beyond it are left out whole, and data labels only
+ * stay inside the chart frame. Bubbles are cut like lines, and
+ * so are drop and high-low lines and up/down bars (PowerPoint control exports).
+ * Inferred: stock charts and ChartEx Pareto lines. */
+export function paintWithin(
+  target: CanvasRenderingContext2D,
+  rect: ChartRect,
+  paint: () => void,
+): void {
+  target.save();
+  target.beginPath();
+  target.rect(rect.x, rect.y, rect.w, rect.h);
+  target.clip();
+  paint();
+  target.restore();
 }
 
 

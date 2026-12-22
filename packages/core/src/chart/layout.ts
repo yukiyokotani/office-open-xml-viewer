@@ -45,10 +45,20 @@ export interface ChartLegendReserve {
    * no row although the band was built for one. A capped band counts with
    * {@link legendRowsFitting}. */
   rowCount?: number;
+  /** Bottom legends with a margin below them: the height of the legend box at
+   * the top of `reserveH`. Kept, not subtracted back, so that roundoff cannot
+   * cost the box a row. */
+  boxH?: number;
   /** Left/right legends: whether the column holds the widest measured entry
-   * (false when the 30% cap cut it). Paint then knows the widest text fits,
+   * (false when its width cap cut it). Paint then knows the widest text fits,
    * whatever roundoff recovering it from the column width introduces. */
   sideFitsWidest?: boolean;
+  /** Classic 2-D left/right legends: the width of the entries within
+   * `reserveW` (see {@link OFFICE_SIDE_LEGEND_PT}). */
+  sideContentW?: number;
+  /** Set with `sideContentW`: the plot's distance to `reserveW` beside a right
+   * legend, in place of the family's own right pad. */
+  plotMarginW?: number;
 }
 
 /** Whole legend rows of `rowHeight` that fit in `height` after `padding`, by
@@ -68,6 +78,82 @@ export interface ChartLegendMetrics {
   itemGap: number;
   horizontalPadding: number;
   verticalPadding: number;
+  /** Px per pt when a left/right legend takes the space Office gives it;
+   * absent for ChartEx and the classic 3-D renderer, which are unmeasured. */
+  officeSidePtToPx?: number;
+  /** Free space kept between a bottom legend's box and the chart edge; ignored
+   * on the other sides. */
+  bottomMargin?: number;
+}
+
+/** Distance from the text of an automatic bottom or right legend to the chart
+ *  edge. Windows Office PDFs (Excel, PowerPoint, Word) keep 9.5 to 9.8 pt below
+ *  the line box of a bottom legend with 7 to 10 pt text, the same in every
+ *  chart family measured, 3-D bars included; the text of a right legend with 8
+ *  or 10 pt text ends 9.6 to 10.3 pt from the edge, and Excel for Windows and
+ *  Mac puts a top-right one at the same x. Top, ChartEx and 3-D side legends
+ *  keep the library's padding. */
+export const LEGEND_EDGE_MARGIN_PT = 9.6;
+
+/** Space of an automatic left or right legend, in pt. Measured in Windows Word,
+ *  PowerPoint and Excel PDFs of the same charts, which agree within 0.3 pt:
+ *  widths of 240 to 480 pt, 10 and 14 pt text, pie, column and line charts.
+ *
+ *  - The legend takes its entries and `bandExtra` from the chart. The plot keeps
+ *    the margin it has in a chart without a legend, `plotMargin`, so 16 pt
+ *    remain between it and the keys of a right legend.
+ *  - The keys of a left legend start `leftEdge` from the chart edge.
+ *  - Entries are at most a third of the chart less `maxWidthInset` wide (bounds
+ *    from the line breaks: 2.9 to 3.6 pt). There is no minimum width.
+ *  - All keys are equally wide, so that the names start at one x: as wide as a
+ *    line key when a series draws its line, else as a filled key, also those of
+ *    series with only a marker or with neither (Excel, and PowerPoint controls
+ *    of columns with lines, scatter markers and stock series, which show the
+ *    same in bottom legends).
+ *
+ *  Entries wider than that wrap, without a limit of lines or an ellipsis, and
+ *  the legend is then as wide as its longest line. All entries are as high as
+ *  the one with the most lines: its lines, each the ascent and descent of the
+ *  font, and `rowExtra` (Arial, Noto Sans and Aptos Narrow at 8 to 10 pt). The
+ *  text starts at the top of its row and the key stands at the first line.
+ *  Entries that do not fit the height are left out whole from the end; the rest
+ *  is centred below the title, which takes its line boxes and `titleExtra` (14
+ *  and 24 pt titles). `endMargin` stays free at both ends (bounds from the
+ *  entries left out: 8.3 to 9.3 pt). A top-right legend that shows all entries
+ *  starts `topRightEdge` below the chart edge or the title instead.
+ *
+ *  Surface charts take the legend's space from here but keep their own right
+ *  pad, which holds the series-axis labels. */
+export const OFFICE_SIDE_LEGEND_PT = {
+  bandExtra: 14.6, plotMargin: 11, leftEdge: 10.8, maxWidthInset: 3,
+  rowExtra: 5.9, endMargin: 9, titleExtra: 9.6, topRightEdge: 5.8,
+} as const;
+
+/** Widest entry, in px, of a side legend that follows
+ *  {@link OFFICE_SIDE_LEGEND_PT}. 40 % of the chart is library policy: it only
+ *  cuts charts narrower than any measured, where the fixed margins would leave
+ *  too little for the plot. */
+export function sideLegendMaxContentW(w: number, ptToPx: number): number {
+  return Math.max(0, Math.min(
+    w / 3 - OFFICE_SIDE_LEGEND_PT.maxWidthInset * ptToPx,
+    w * 0.4 - OFFICE_SIDE_LEGEND_PT.bandExtra * ptToPx,
+  ));
+}
+
+/** Library policy: a chart no taller than this keeps its few points for the
+ *  plot, which a title and the margin together would remove. The margin grows
+ *  with the height above it; the smallest chart measured, 108 pt, has it all. */
+export const EDGE_MARGIN_MIN_CHART_PT = 75;
+
+/** Free space below the default box of a bottom legend in a chart `h` px high.
+ *  The box already ends half its vertical padding below the last row, whose
+ *  height stands for the line box of its text. A manual layout starts from the
+ *  same box and leaves the plot where the automatic legend does. */
+export function legendBottomMarginPx(
+  h: number, ptToPx: number, verticalPadding: number,
+): number {
+  const edgePt = Math.min(LEGEND_EDGE_MARGIN_PT, h / ptToPx - EDGE_MARGIN_MIN_CHART_PT);
+  return Math.max(0, edgePt * ptToPx - verticalPadding / 2);
 }
 
 /** Greedily pack source-order legend items into rows that fit `maxWidth`.
@@ -244,10 +330,12 @@ export function chartTitleBand(
  *
  *  ECMA-376 defines no automatic legend geometry (§21.2.2.93 legend,
  *  §21.2.2.88 layout: without `<c:manualLayout>` placement is
- *  application-defined). The 80 px minimum side width and the 30 % caps of the
- *  chart width/height are library policy (from the shared measured-legend
- *  layout, #1243) that keep the majority of the frame for the plot; no Office
- *  measurement is recorded for them. */
+ *  application-defined). The 30 % cap of the chart height is library policy
+ *  (from the shared measured-legend layout, #1243) that keeps the majority of
+ *  the frame for the plot, as are the 80 px minimum and 30 % cap of the side
+ *  width, which apply to ChartEx and 3-D charts only; no Office measurement is
+ *  recorded for them. Classic 2-D side legends follow
+ *  {@link OFFICE_SIDE_LEGEND_PT}. */
 export function chartLegendReserve(
   chart: ChartModel,
   w: number,
@@ -257,6 +345,19 @@ export function chartLegendReserve(
   if (!chart.showLegend) return null;
   const pos = chart.legendPos ?? 'r';
   const side: ChartLegendSide = pos === 'l' ? 'l' : pos === 't' ? 't' : pos === 'b' ? 'b' : 'r';
+  if ((side === 'r' || side === 'l') && metrics.officeSidePtToPx != null) {
+    const scale = metrics.officeSidePtToPx;
+    const sideContentW = Math.min(
+      Math.max(0, ...metrics.itemWidths), sideLegendMaxContentW(w, scale),
+    );
+    return {
+      side,
+      reserveW: Math.min(w * 0.4, sideContentW + OFFICE_SIDE_LEGEND_PT.bandExtra * scale),
+      reserveH: 0,
+      sideContentW,
+      plotMarginW: OFFICE_SIDE_LEGEND_PT.plotMargin * scale,
+    };
+  }
   if (side === 'r' || side === 'l') {
     const minWidth = Math.min(80, w * 0.3);
     // The 30% cap leaves the majority of the frame to the plot, but permits a
@@ -278,15 +379,26 @@ export function chartLegendReserve(
     metrics.itemGap,
   ).length;
   const desiredHeight = rowCount * metrics.rowHeight + metrics.verticalPadding;
-  const reserveH = Math.min(h * 0.3, desiredHeight);
+  const boxH = Math.min(h * 0.3, desiredHeight);
+  // The margin takes only what the rows leave of the 30 % cap.
+  const bottomMargin = side === 'b' ? Math.min(h * 0.3 - boxH, metrics.bottomMargin ?? 0) : 0;
   return {
     side,
     reserveW: 0,
-    reserveH,
-    rowCount: reserveH === desiredHeight
+    reserveH: boxH + bottomMargin,
+    rowCount: boxH === desiredHeight
       ? rowCount
-      : Math.min(rowCount, legendRowsFitting(reserveH, metrics.rowHeight, metrics.verticalPadding)),
+      : Math.min(rowCount, legendRowsFitting(boxH, metrics.rowHeight, metrics.verticalPadding)),
+    ...(bottomMargin > 0 ? { boxH } : {}),
   };
+}
+
+/** The right pad of an automatic plot: the family's own, or beside a right
+ *  legend the margin measured with it. */
+export function plotRightPad(
+  leg: ChartLegendReserve | null, overlay: boolean, familyPad: number,
+): number {
+  return leg?.side === 'r' && !overlay ? leg.plotMarginW ?? familyPad : familyPad;
 }
 
 /** Split a legend reserve into the four per-side bands (three of which are 0).

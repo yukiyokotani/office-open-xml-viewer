@@ -123,10 +123,16 @@ pub(super) fn read(word: &[u8], table: &[u8], ccp_text: usize) -> Result<Vec<Sec
         // 2.5.2). Apply only the LCIDs explicitly listed in 2.6.4, not the
         // document text's language, the host locale or a guessed
         // base language. Explicit distances, including zero, take priority.
-        let default = header_distance_for_install_lid(u16_at(word, 6)?);
+        let default = header_distance_for_install_lid(u16_at(word, 6)?).unwrap_or_else(|| {
+            // Word's PDF output of files in English (United Kingdom), which
+            // 2.6.4 does not list, shows 720 twips, as for the listed English
+            // (United States). Other unlisted languages are not measured and
+            // take the same value.
+            crate::rejection::approximated("Word header distance of an unlisted language", 720)
+        });
         let default_column_spacing = column_spacing_for_install_lid(u16_at(word, 6)?);
         for distance in &mut properties.margins[4..] {
-            *distance = distance.or(default);
+            distance.get_or_insert(default);
         }
         properties.validate()?;
         sections.push(Section {
@@ -156,7 +162,7 @@ fn column_spacing_for_install_lid(lid: u16) -> Option<u16> {
 }
 
 // MS-DOC 2.6.4 sprmSDyaHdrTop / sprmSDyaHdrBottom share this default table.
-// Unlisted/unknown installation languages remain unresolved and warned about.
+// The caller settles the languages it does not list.
 fn header_distance_for_install_lid(lid: u16) -> Option<i32> {
     match lid {
         1025 | 1028 | 1031 | 1032 | 1033 | 1034 | 1036 | 1037 | 1040 | 1041 | 1042 | 1046
@@ -616,7 +622,7 @@ mod tests {
     }
 
     #[test]
-    fn stored_install_language_resolves_only_missing_header_distances() {
+    fn stored_install_language_gives_only_missing_header_distances() {
         // MS-DOC 2.5.2 FibBase.lid and 2.6.4 sprmSDyaHdrTop/Bottom.
         for (lid, default) in [
             (1033u16, 720),
@@ -651,11 +657,11 @@ mod tests {
                     sections[0].properties.margins[4],
                     explicit
                         .map(i32::from)
-                        .or((default != 0).then_some(default))
+                        .or(Some(if default == 0 { 720 } else { default }))
                 );
                 assert_eq!(
                     sections[0].properties.margins[5],
-                    (default != 0).then_some(default)
+                    Some(if default == 0 { 720 } else { default })
                 );
             }
         }
@@ -897,7 +903,8 @@ mod tests {
         let sections = read(&word, &table, 3).unwrap();
         let facts = &sections[0].properties;
         assert_eq!(facts.margins[4], Some(0));
-        assert_eq!(facts.margins[5], None);
+        // Language 0 is in no default list.
+        assert_eq!(facts.margins[5], Some(720));
         assert_eq!(facts.columns, 2);
         assert_eq!(facts.grid, 2);
         assert_eq!(facts.line_pitch, Some(360));

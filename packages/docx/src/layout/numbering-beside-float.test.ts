@@ -366,12 +366,12 @@ describe('numbered first line across float gaps (#2055, word-numbered-first-line
 });
 
 describe('over-wide first word after a float anchor (#2057, word-overlong-head-after-anchor)', () => {
-  it.each([false, true])('preserves the earlier narrowed anchor line before mode 15 (joined=%s)', joined => {
+  it.each([false, true])('breaks the word in the only gap before mode 15 (word-square-wrap-gap, joined=%s)', joined => {
     const text = joined ? ['W'.repeat(60), 'W'.repeat(60)] : 'W'.repeat(120);
     const lines = anchoredParagraphLines(squareShape(47, 100, 404, 10), text, null,
       { compatibilityMode: undefined });
-    expect(lines[0]!.text).toBe('');
-    expect(lines[1]!.text).toBe('W'.repeat(100));
+    // The 10pt float leaves a 100pt gap beside its one line.
+    expect(lines.map(({ topPt, text }) => [topPt, text.length])).toEqual([[0, 20], [10, 100]]);
   });
 
   it('breaks the word from the float bottom without an empty line before it', () => {
@@ -410,7 +410,7 @@ describe('over-wide first word after a float anchor (#2057, word-overlong-head-a
     const thai = '\u0e20\u0e32\u0e29\u0e32';
     const lines = anchoredParagraphLines(squareShape(23, 100, 404, 10), thai, null, { advancePt: 150 });
     expect(lines.map(({ topPt, text }) => ({ topPt, text }))).toEqual([
-      { topPt: 10, text: '' }, { topPt: 20, text: thai.slice(0, 3) },
+      { topPt: 0, text: '' }, { topPt: 10, text: thai.slice(0, 3) },
     ]);
   });
 });

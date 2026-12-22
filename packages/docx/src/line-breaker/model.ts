@@ -161,14 +161,14 @@ export interface RubyGroup {
   /** A rightVertical guide in a horizontal line flow: set as a column right
    * of a narrowed base (WORD_RUBY_ALIGN_PLACEMENT). */
   readonly rightVerticalColumn?: true;
-  /** The Far East single-line class of a face the guide selects for `text`,
-   * from the same admitted face data as a base run's
-   * (`resolvedFarEastLineClass` / `resolvedLineHeightRatio`); undefined
-   * when no data is admitted for the face. */
-  readonly guideFarEastClass?: (
+  /** The single line of a face the guide selects for `text`, from the same
+   * admitted face data as a base run's (`resolvedDesignAscentRatio` and
+   * `resolvedDesignDescentRatio`, a Far East face's 1.3 included, with
+   * `resolvedFarEastLineClass`); undefined when no data is admitted. */
+  readonly guideFaceLine?: (
     font: import('../layout/font-service.js').FontResolution,
     text: string,
-  ) => boolean | undefined;
+  ) => Readonly<{ boxPerEm?: number; farEast: boolean }> | undefined;
   cell?: RubyCellGeometry;
 }
 
@@ -396,6 +396,8 @@ export interface LayoutTextSeg extends LayoutSegSource {
     hpsRaisePt?: number;
     /** Valid authored §17.3.3.1 w:rubyAlign (ST_RubyAlign). */
     align?: string;
+    /** The size of the run that holds a rightVertical w:ruby. */
+    runFontSizePt?: number;
     /** The w:rt runs (§17.3.3.24) in order, whose texts make up `text`,
      * each with its own faces. */
     guideRuns?: readonly RubyGuideRunFace[];
@@ -895,9 +897,8 @@ export interface WrapLayoutCtx {
   /** Trailing grid leading a line's exclusion probe leaves out
    * (WORD_GRID_LINE_CONTENT_FIT_ADMISSION, compatibility mode 15). */
   probeTrailingLeading?: (line: LayoutLine, advancePx: number) => number;
-  /** Preserve the pre-15 allocation of an anchor-only line when a float
-   * narrows or displaces it (WORD_OVERLONG_HEAD_AFTER_ANCHOR scope policy). */
-  preservePre15AnchorLine?: boolean;
+  /** The paragraph's part of LineFloatReference.keepsHead. */
+  keepsHead?: boolean;
   startPageY: number;   // absolute canvas Y where the first line should start
   paraX: number;        // absolute canvas X of the paragraph's INDENTED text left edge
   /** Absolute canvas X of the paragraph's raw COLUMN left edge. Distinct from
@@ -935,6 +936,8 @@ export interface WrapLayoutCtx {
     admitsWindow?: LineWindowAdmission;
     /** Events and stop line that admission test needs (LineSweepHints). */
     sweepHints?: LineSweepHints;
+    /** LineFloatReference.keepsHead of this line. */
+    keepsHead?: boolean;
   }) => {
     topYPt: number;
     xOffsetPt: number;

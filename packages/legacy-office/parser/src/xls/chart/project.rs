@@ -4,9 +4,10 @@
 //! ignores their rgb fields on load (MS-XLS 2.4.3 footnotes <23>/<24>).
 //! Automatic formatting is left unset so the shared renderer applies its
 //! ordinary automatic series colors.
-use super::reader::{Cached, Format, GroupKind, RawChart};
+use super::reader::{Cached, Format, GroupKind, NumberFormat, RawChart};
 use ooxml_common::chart::{
-    ChartModel, ChartPlotGroup, ChartSeries, ChartThreeD, ChartThreeDSeriesAxis,
+    builtin_number_format_code, ChartAxisNumberFormat, ChartDataLabelOverride, ChartModel,
+    ChartPlotGroup, ChartSeries, ChartThreeD, ChartThreeDSeriesAxis,
 };
 use ooxml_common::color::{parse_color_node, ThemeResolver, TintMode};
 
@@ -20,6 +21,11 @@ pub(crate) struct Palette<'a> {
     pub icv: &'a dyn Fn(u16) -> Option<String>,
     /// Theme colors in clrScheme order: dk1, lt1, dk2, lt2, accent1-6, hlink, folHlink.
     pub theme: [Option<String>; 12],
+    /// The workbook's FORMAT record string for an IFmt.
+    pub format_record: &'a dyn Fn(u16) -> Option<String>,
+    /// IFmt of the first cell a BRAI reference (rgce) names, when the
+    /// workbook holds that cell's sheet.
+    pub source_format: &'a dyn Fn(&[u8]) -> Option<u16>,
 }
 
 impl ThemeResolver for Palette<'_> {
@@ -62,6 +68,41 @@ impl Palette<'_> {
                 .get(local)
                 .and_then(|data| (self.decode_font)(data))
         }
+    }
+
+    /// The format code of an IFmt; `None` for an id nothing defines.
+    fn format_code(&self, ifmt: u16) -> Option<String> {
+        (self.format_record)(ifmt)
+            .or_else(|| builtin_number_format_code(ifmt.into()).map(str::to_owned))
+    }
+
+    /// The IFmt a series part is displayed with. A linked part takes the
+    /// format of its first source cell, as Excel does for XLSX charts; the
+    /// stored ifmt stands in when the source is not in this workbook.
+    fn part_format(&self, series: &super::reader::Series, part: usize) -> Option<u16> {
+        let stored = series.number_formats[part]?;
+        if !stored.unlinked {
+            let source = series.references[part].as_deref();
+            if let Some(ifmt) = source.and_then(self.source_format) {
+                return Some(ifmt);
+            }
+        }
+        Some(stored.ifmt)
+    }
+
+    /// Format code of a data label, `None` for the renderer's default. A
+    /// linked label shows its value in the format of the values; a linked
+    /// percentage is a share of the total and has the default 0% instead.
+    fn label_code(
+        &self,
+        format: Option<NumberFormat>,
+        values: Option<&str>,
+        percent: bool,
+    ) -> Option<String> {
+        format
+            .filter(|format| format.unlinked)
+            .and_then(|format| self.format_code(format.ifmt))
+            .or_else(|| values.filter(|_| !percent).map(str::to_owned))
     }
 
     /// Theme accentN for an automatic series or varied point (N = i mod 6 + 1).
@@ -318,6 +359,12 @@ fn data_labels(flags: u16) -> Option<ooxml_common::chart::ChartSeriesDataLabels>
         .then_some(labels)
 }
 
+/// The chart model leaves a General format out, as for XLSX. FORMAT records
+/// of other producers spell the keyword "GENERAL".
+fn drop_general(code: Option<String>) -> Option<String> {
+    code.filter(|code| !code.is_empty() && !code.eq_ignore_ascii_case("General"))
+}
+
 /// Resolves a BRAI worksheet reference (rgce) to its cells in order.
 pub(crate) type References<'a> = dyn Fn(&[u8]) -> Result<Option<Vec<Option<Cached>>>, String> + 'a;
 
@@ -376,6 +423,9 @@ pub(crate) fn project_bounded(
         })
     };
     let mut model = ChartModel {
+        // Labels beyond the axis range are hidden as in files of Office 2007;
+        // no Excel export of an .xls file covers it.
+        show_data_labels_over_max: Some(false),
         chart_type: chart_type(primary.kind),
         title: raw.title.clone(),
         title_present: raw.title.is_some(),
@@ -441,6 +491,7 @@ pub(crate) fn project_bounded(
         model.surface_wireframe = Some(wireframe);
     }
     let mut series_models = Vec::new();
+    let mut axis_formats_resolved = false;
     for (index, series) in raw.series.iter().enumerate() {
         if series.trend_or_error {
             continue;
@@ -501,6 +552,13 @@ pub(crate) fn project_bounded(
                 .checked_mul(std::mem::size_of::<String>())
                 .ok_or("XLS chart allocation overflow")?,
         )?;
+        // A number format does not apply to text: categories that are all text
+        // stay as they are even where they read as numbers ("0012"), whatever
+        // the format of their cells. Generated ordinals are numbers.
+        let numeric_categories = categories.is_empty()
+            || categories
+                .iter()
+                .any(|value| matches!(value, Some(Cached::Number(_))));
         let mut series_categories = Vec::with_capacity(category_count);
         if categories.is_empty() {
             for point in 1..=count {
@@ -535,6 +593,54 @@ pub(crate) fn project_bounded(
             categories: Some(series_categories),
             ..ChartSeries::default()
         };
+        model_series.val_format_code = drop_general(
+            palette
+                .part_format(series, 1)
+                .and_then(|ifmt| palette.format_code(ifmt)),
+        );
+        if numeric_categories {
+            let ifmt = palette.part_format(series, 2);
+            model_series.cat_format_code =
+                drop_general(ifmt.and_then(|ifmt| palette.format_code(ifmt)));
+            model_series.cat_format_builtin_id = ifmt.map(u32::from);
+        }
+        if group.axis_group == 0 && !axis_formats_resolved {
+            axis_formats_resolved = true;
+            let axis_ifmt = |kind| {
+                raw.axes
+                    .iter()
+                    .find(|axis| axis.kind == kind && axis.axis_group == 0)
+                    .map(|axis| axis.ifmt)
+            };
+            let axis_format = |kind, source: &Option<String>| match axis_ifmt(kind) {
+                Some(Some(ifmt)) => {
+                    let code = palette.format_code(ifmt);
+                    let authored = code.clone().map(|authored_code| ChartAxisNumberFormat {
+                        authored_code,
+                        source_linked: Some(false),
+                    });
+                    (drop_general(code), authored)
+                }
+                // No IFmtRecord: linked to the first series of the axis.
+                Some(None) => (source.clone(), None),
+                None => (None, None),
+            };
+            if numeric_categories || matches!(group.kind, GroupKind::Scatter { .. }) {
+                (model.cat_axis_format_code, model.cat_axis_number_format) =
+                    axis_format(0, &model_series.cat_format_code);
+            }
+            // The axis of a percent-stacked group shows shares of the total,
+            // not the values, so it does not take the values' format.
+            let values = model_series.val_format_code.clone().filter(|_| {
+                !matches!(
+                    group.kind,
+                    GroupKind::Bar { percent: true, .. }
+                        | GroupKind::Line { percent: true, .. }
+                        | GroupKind::Area { percent: true, .. }
+                )
+            });
+            (model.val_axis_format_code, model.val_axis_number_format) = axis_format(1, &values);
+        }
         if group.three_d.is_some() && matches!(group.kind, GroupKind::Bar { .. }) {
             model_series.three_d_shape = series
                 .series_format
@@ -590,12 +696,53 @@ pub(crate) fn project_bounded(
             model_series.marker_fill = marker.fill;
             model_series.marker_line = marker.line;
         }
-        if let Some(labels) = series
+        if let Some(mut labels) = series
             .series_format
             .as_ref()
             .and_then(|f| f.data_labels)
             .and_then(data_labels)
         {
+            // A point's own label text wins over the series' text, and that
+            // over the chart group's default text.
+            let sizes = (labels.show_bubble_size && !labels.show_val)
+                .then(|| palette.part_format(series, 3))
+                .map(|ifmt| drop_general(ifmt.and_then(|ifmt| palette.format_code(ifmt))));
+            let values = match &sizes {
+                Some(sizes) => sizes.as_deref(),
+                None => model_series.val_format_code.as_deref(),
+            };
+            let percent = labels.show_percent;
+            let default = usize::from(labels.show_val || percent);
+            let text = raw.label_formats.get(&(key, u16::MAX)).copied();
+            labels.format_code =
+                palette.label_code(text.or(group.label_formats[default]), values, percent);
+            let overrides = raw
+                .label_formats
+                .range((key, 0)..(key, u16::MAX))
+                .filter_map(|(&(_, point), &format)| {
+                    let code = palette.label_code(Some(format), values, percent);
+                    if code == labels.format_code {
+                        return None;
+                    }
+                    // An override replaces the series' code, so the default it
+                    // restores is spelled out. It has one code for the value
+                    // and the percentage, so a label of both keeps the series'.
+                    let code = match (code, percent) {
+                        (Some(code), _) => code,
+                        (None, false) => "General".into(),
+                        (None, true) if labels.show_val => return None,
+                        (None, true) => "0%".into(),
+                    };
+                    Some(ChartDataLabelOverride {
+                        idx: point.into(),
+                        format_code: Some(code),
+                        ..ChartDataLabelOverride::default()
+                    })
+                })
+                .collect::<Vec<_>>();
+            if !overrides.is_empty() {
+                model_series.data_label_overrides = Some(overrides);
+            }
             model_series.series_data_labels = Some(labels);
         }
         if let Some(format) = series.series_format.as_ref() {

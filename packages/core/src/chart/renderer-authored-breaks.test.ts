@@ -176,7 +176,7 @@ describe('authored breaks in category-axis labels', () => {
     const first = label(broken, 'FY2024');
     const second = label(broken, '1Q');
     expect(first.baseline).toBe('middle');
-    expect(first.align).toBe('right');
+    expect(first.align).toBe('center');
     expect(second.y - first.y).toBeCloseTo(LINE, 6);
     expect((first.y + second.y) / 2).toBeCloseTo(label(plain, 'FY2024').y, 6);
   });

@@ -37,6 +37,26 @@ const SHORT = 'aaa bbb ccc ddd'; // 79.75 pt on one line, 16.75 pt at its widest
 const LONG = Array.from({ length: 60 }, () => 'word').join(' '); // 1570.75 pt, 22 pt
 const HALF = Array.from({ length: 30 }, () => 'word').join(' '); // 783.25 pt, 22 pt
 
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+/** A run with a DrawingML picture anchored `x` pt from its column. */
+function anchored(width: number, wrap: string, { x = 0, inCell = 1, percentWidth = null as number | null } = {}): string {
+  const DML = 'http://schemas.openxmlformats.org/drawingml/2006';
+  const extent = `cx="${width * 12700}" cy="381000"`;
+  return `<w:r><w:drawing><wp:anchor xmlns:wp="${DML}/wordprocessingDrawing" distT="0" distB="0" distL="114300" distR="114300" `
+    + `simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="${inCell}" allowOverlap="1"><wp:simplePos x="0" y="0"/>`
+    + `<wp:positionH relativeFrom="column"><wp:posOffset>${x * 12700}</wp:posOffset></wp:positionH>`
+    + '<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>'
+    + `<wp:extent ${extent}/>${wrap}<wp:docPr id="1" name="Picture"/>`
+    + `<a:graphic xmlns:a="${DML}/main"><a:graphicData uri="${DML}/picture"><pic:pic xmlns:pic="${DML}/picture">`
+    + '<pic:nvPicPr><pic:cNvPr id="1" name="Picture"/><pic:cNvPicPr/></pic:nvPicPr>'
+    + `<pic:blipFill><a:blip xmlns:r="${REL}" r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>`
+    + `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext ${extent}/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>`
+    + '</pic:pic></a:graphicData></a:graphic>'
+    + (percentWidth === null ? '' : '<wp14:sizeRelH xmlns:wp14="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing" relativeFrom="margin">'
+      + `<wp14:pctWidth>${percentWidth * 1000}</wp14:pctWidth></wp14:sizeRelH>`)
+    + '</wp:anchor></w:drawing></w:r>';
+}
+
 type Width = number | `${number}%` | null;
 function cell(text: string, width: Width = null, properties = '', inner = ''): string {
   const tcW = width === null ? ''
@@ -65,13 +85,16 @@ function docx(body: string, mode: number | null): Uint8Array {
     ['[Content_Types].xml', xml('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
       + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
       + '<Default Extension="xml" ContentType="application/xml"/>'
+      + '<Default Extension="png" ContentType="image/png"/>'
       + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
       + '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>'
       + '</Types>')],
     ['_rels/.rels', xml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
       + `<Relationship Id="rId1" Type="${REL}/officeDocument" Target="word/document.xml"/></Relationships>`)],
     ['word/_rels/document.xml.rels', xml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-      + `<Relationship Id="rId1" Type="${REL}/settings" Target="settings.xml"/></Relationships>`)],
+      + `<Relationship Id="rId1" Type="${REL}/settings" Target="settings.xml"/>`
+      + `<Relationship Id="rId2" Type="${REL}/image" Target="media/image1.png"/></Relationships>`)],
+    ['word/media/image1.png', new Uint8Array(Buffer.from(PNG, 'base64'))],
     ['word/document.xml', xml(document)],
     ['word/settings.xml', xml(settings)],
   ]));
@@ -171,6 +194,30 @@ describe('AutoFit column widths from content and preferred widths', () => {
     ['180 pt, no widths, long text twice', row(dxa(180), [LONG], [LONG]), [90, 90]],
   ])('shares a table below its maxima between minimum and maximum: %s', (_name, body, expected) => {
     expectWidths(columns(body).outer, expected);
+  });
+
+  it('sizes the column of a rotated cell by the lines across it (WORD_ROTATED_CELL_AUTO_FIT_WIDTH)', () => {
+    // Windows Word controls: text length, indents and noWrap take no part.
+    const btLr = '<w:textDirection w:val="btLr"/>';
+    const first = (rotated: string, mode = 15) => columns(table(AUTO, [25, 200], [rotated + cell('Body', 200)]), mode).outer[0]!;
+    const one = first(cell(TWO, null, btLr));
+    expect(one).toBeGreaterThan(11.4);
+    expect(one).toBeLessThan(12.5);
+    for (const text of [SHORT, LONG, 'W'.repeat(30)]) {
+      expect(first(cell(text, null, btLr))).toBeCloseTo(one, 5);
+      expect(first(cell(text, 5, btLr))).toBeCloseTo(one, 5);
+      expect(first(cell(text, 25, btLr))).toBe(25);
+      expect(first(cell(text, 25, btLr), 14)).toBe(25);
+    }
+    expect(first(cell(LONG, null, `<w:noWrap/>${btLr}`))).toBeCloseTo(one, 5);
+    expect(first(cell('', null, btLr).replace(/<w:r>.*?<\/w:r>/, ''))).toBeLessThan(1.5);
+    const line = first(cell(TWO, null, btLr, paragraph(TWO))) - one;
+    expect(line).toBeCloseTo(one - 1, 5);
+    const spaced = (properties: string) => cell(LONG, null, btLr).replace('<w:p>', `<w:p><w:pPr>${properties}</w:pPr>`);
+    expect(first(spaced('<w:ind w:left="400"/>'))).toBeCloseTo(one, 5);
+    expect(first(spaced('<w:spacing w:before="240" w:after="240"/>'))).toBeCloseTo(one + 24, 5);
+    expect(first(cell(LONG, null, `<w:tcMar><w:left w:w="400" w:type="dxa"/><w:right w:w="400" w:type="dxa"/></w:tcMar>${btLr}`)))
+      .toBeCloseTo(one - 1 + 40, 5);
   });
 
   it('holds a table to the text width the same way', () => {
@@ -544,5 +591,47 @@ describe('AutoFit column widths from content and preferred widths', () => {
     it('keeps fixed tables on their widths', () => {
       expectWidths(columns(table(dxa(150), [72, 108], [cell(TWO, 72) + cell(TWO, 108)], '<w:tblLayout w:type="fixed"/>')).outer, [60, 90]);
     });
+  });
+});
+
+describe('WORD_AUTOFIT_WRAPPING_PICTURE_WIDTH', () => {
+  const SQUARE = '<wp:wrapSquare wrapText="bothSides"/>';
+  const TIGHT = '<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>'
+    + '<wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/></wp:wrapPolygon></wp:wrapTight>';
+  /** Width of the first column: `runs` before `text` in a cell of a two column table. */
+  const first = (runs: string, { text = TWO, mode = 15, tcW = null as Width, direction = '', layout = '' } = {}) => {
+    const holder = cell(text, tcW, direction && `<w:textDirection w:val="${direction}"/>`)
+      .replace('<w:p>', `<w:p>${runs}`);
+    return columns(table(layout ? dxa(180) : AUTO, [72, 108], [holder + cell(TWO)], layout), mode).outer[0]!;
+  };
+
+  it.each([12, 14, 15])('gives an AutoFit column the width of its widest wrapping picture in mode %i', (mode) => {
+    const text = first('', { mode });
+    const inset = text - 2 * 5.25;
+    for (const wrap of [SQUARE, TIGHT, '<wp:wrapTopAndBottom/>']) {
+      expect(first(anchored(40, wrap), { mode })).toBeCloseTo(40 + inset, 1);
+      // Neither the offset nor the text beside it takes part.
+      expect(first(anchored(40, wrap, { x: 50 }), { mode })).toBeCloseTo(40 + inset, 1);
+      // Word writes a relative width of 0 for "use the extent".
+      expect(first(anchored(40, wrap, { percentWidth: 0 }), { mode })).toBeCloseTo(40 + inset, 1);
+      expect(first(anchored(40, wrap, { percentWidth: 20 }), { mode })).toBeCloseTo(text, 1);
+      expect(first(anchored(40, wrap) + anchored(60, wrap, { x: 50 }), { mode })).toBeCloseTo(60 + inset, 1);
+      expect(first(anchored(40, wrap), { mode, tcW: 25 })).toBeCloseTo(40 + inset, 1);
+      expect(first(anchored(40, wrap), { mode, tcW: 60 })).toBeCloseTo(60, 1);
+      expect(first(anchored(40, wrap, { inCell: 0 }), { mode })).toBeCloseTo(text, 1);
+      expect(first(anchored(40, wrap), { mode, tcW: 25, layout: '<w:tblLayout w:type="fixed"/>' }))
+        .toBeCloseTo(first('', { mode, tcW: 25, layout: '<w:tblLayout w:type="fixed"/>' }), 1);
+    }
+    expect(first(anchored(40, '<wp:wrapNone/>'), { mode })).toBeCloseTo(text, 1);
+  });
+
+  it.each([14, 15])('takes the width on the page in a rotated cell in mode %i', (mode) => {
+    for (const direction of ['btLr', 'tbRl']) {
+      const text = first('', { mode, direction });
+      const inset = first(anchored(40, SQUARE), { mode, direction }) - 40;
+      expect(first(anchored(90, SQUARE), { mode, direction })).toBeCloseTo(90 + inset, 1);
+      expect(inset).toBeLessThan(text);
+      expect(first(anchored(90, '<wp:wrapNone/>'), { mode, direction })).toBeCloseTo(text, 1);
+    }
   });
 });

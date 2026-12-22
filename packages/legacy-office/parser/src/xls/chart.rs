@@ -7,7 +7,7 @@ mod checksum;
 mod project;
 mod reader;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use super::drawing_anchors::{self, CellCorner};
 use super::{rich, styles, theme, u16_at, unsupported, CellValue, Record, SheetData};
@@ -123,32 +123,24 @@ impl<'a> Cells<'a> {
         Ok(result)
     }
 
+    /// The XF index of the first cell of a reference `resolve` reads. A cell
+    /// without a record has the default XF 0.
+    fn first_cell_xf(&self, rgce: &[u8]) -> Option<u16> {
+        let (xti, rows, columns, _) = reference_token(rgce)?;
+        let sheet = (*self.sheets_by_xti.get(usize::from(xti))?)?;
+        let styles = &self.sheets[sheet].1.cell_styles;
+        Some(styles.get(&(rows.0, columns.0)).copied().unwrap_or(0))
+    }
+
     fn resolve_optional(&self, rgce: &[u8]) -> Option<Vec<Option<reader::Cached>>> {
         let mut output = Vec::new();
         let mut at = 0usize;
         while at < rgce.len() {
-            let token = rgce[at];
-            let (xti, rows, columns, size) = match token {
-                0x3a | 0x5a | 0x7a => {
-                    let row = u16_at(rgce, at + 3).ok()?;
-                    let column = u16_at(rgce, at + 5).ok()? & 0x3fff;
-                    (u16_at(rgce, at + 1).ok()?, (row, row), (column, column), 7)
-                }
-                0x3b | 0x5b | 0x7b => (
-                    u16_at(rgce, at + 1).ok()?,
-                    (u16_at(rgce, at + 3).ok()?, u16_at(rgce, at + 5).ok()?),
-                    (
-                        u16_at(rgce, at + 7).ok()? & 0x3fff,
-                        u16_at(rgce, at + 9).ok()? & 0x3fff,
-                    ),
-                    11,
-                ),
-                0x10 | 0x15 => {
-                    at += 1;
-                    continue;
-                }
-                _ => return None,
-            };
+            if matches!(rgce[at], 0x10 | 0x15) {
+                at += 1;
+                continue;
+            }
+            let (xti, rows, columns, size) = reference_token(&rgce[at..])?;
             let sheet = (*self.sheets_by_xti.get(usize::from(xti))?)?;
             if rows.0 > rows.1 || columns.0 > columns.1 {
                 return None;
@@ -183,6 +175,27 @@ impl<'a> Cells<'a> {
     }
 }
 
+type Span = (u16, u16);
+
+/// The leading ptgRef3d or ptgArea3d of a chart formula: XTI index, rows,
+/// columns and token size.
+fn reference_token(rgce: &[u8]) -> Option<(u16, Span, Span, usize)> {
+    let word = |at| u16_at(rgce, at).ok();
+    match rgce.first()? {
+        0x3a | 0x5a | 0x7a => {
+            let (row, column) = (word(3)?, word(5)? & 0x3fff);
+            Some((word(1)?, (row, row), (column, column), 7))
+        }
+        0x3b | 0x5b | 0x7b => Some((
+            word(1)?,
+            (word(3)?, word(5)?),
+            (word(7)? & 0x3fff, word(9)? & 0x3fff),
+            11,
+        )),
+        _ => None,
+    }
+}
+
 struct PreparedChart {
     from: CellCorner,
     to: CellCorner,
@@ -208,7 +221,14 @@ fn with_context<R>(
     let color = |icv: u16| styles.chart_color(icv);
     let global_font = |index: u16| styles.global_font(index);
     let decode_font = |data: &[u8]| styles.chart_font(data);
+    let format_record = |ifmt: u16| styles.format_code(ifmt);
+    let source_format = |rgce: &[u8]| {
+        let xf = cells.first_cell_xf(rgce)?;
+        Some(styles.cell_number_format(xf).unwrap_or(0))
+    };
     let palette = Palette {
+        format_record: &format_record,
+        source_format: &source_format,
         global_font: &global_font,
         decode_font: &decode_font,
         global_font_count: styles.font_count(),

@@ -13,6 +13,7 @@ use ooxml_common::blip::{
 use ooxml_common::depth::{parse_guarded, DepthGuard};
 use ooxml_common::drawing::{DrawingGroupSpec, DrawingGroupTransform, DrawingRect};
 use ooxml_common::ns::{attr_ns, is_a_ns, is_xdr_ns, relationships};
+use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::theme::ThemeFormatScheme;
 use ooxml_common::units::EMU_PER_PX_96DPI;
 use std::collections::HashMap;
@@ -2149,6 +2150,7 @@ fn sheet_drawing_paths(archive: &mut crate::XlsxZip, sheet_path: &str) -> Vec<St
 
 #[cfg(test)]
 mod drawing_lifetime_tests {
+    use ooxml_common::retained_package::FormatPackage;
     use std::{cell::Cell, io::Write};
 
     // Track the actual parsed-drawing owners, rather than callback entry/exit:
@@ -2219,7 +2221,7 @@ mod drawing_lifetime_tests {
         // Repeat relationships must remain legal within a distinct-entry ZIP
         // budget. Bound the lifetime, without changing inflation accounting.
         let mut archive =
-            crate::open_workbook_package(data, None, Some(distinct_bytes), None, None).unwrap();
+            crate::XlsxZip::open_package(data, None, Some(distinct_bytes), None, None).unwrap();
         COUNTS.with(|counts| counts.set((0, 0, 0)));
         let actual = crate::parse_sheet_native_in(&mut archive, 0, "Sheet1").unwrap();
         assert_eq!(actual, expected, "empty drawings preserve exact JSON");

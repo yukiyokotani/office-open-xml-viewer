@@ -107,6 +107,13 @@ export interface DocxCompatProfile {
    * table that does not fit a page and excepts no nested table).
    * @compatRule word-nested-table-header-rows-once */
   readonly nestedTableHeaderRows: 'once' | 'repeat';
+  /** Whether the text of a rotated table cell can make its row taller and
+   * its AutoFit column wider. In Word it cannot (compatibility modes 14 and
+   * 15 measured); mode 11, which the DOC reader uses, is unmeasured, and the
+   * producer setting `__plainTableRowPagination` fits the row to the text.
+   * @compatRule word-rotated-cell-auto-row-height
+   * @compatRule word-rotated-cell-auto-fit-width */
+  readonly rotatedTextSizesTable: boolean;
   /** The fields of a header row (§17.4.49) repeated on a later page: Word
    * shows the results of the row's first occurrence in every compatibility
    * mode (`first-occurrence`). A model under the producer setting
@@ -233,6 +240,26 @@ export interface DocxCompatProfile {
    */
   readonly hostFloatBottomMarginDeferral: boolean;
   /**
+   * How a floating table of the body that must not overlap finds a place:
+   * inside the text area, clear of text frames and wrapped drawings too
+   * (`text-area`, compatibility mode 15), only beside the tables it meets
+   * (`beside`, modes 12 and 14), or as two tables of any other story do
+   * (`page`, the unmeasured modes and `withoutFloatMoves`).
+   * @compatRule word-never-table-page-displacement
+   */
+  readonly neverTableSearch: 'text-area' | 'beside' | 'page';
+  /**
+   * Lines that a later text-anchored floating table covers move clear of it.
+   * Every mode; off only in `withoutFloatMoves`.
+   * @compatRule word-text-table-earlier-line-push
+   */
+  readonly textTableMovesEarlierLines: boolean;
+  /**
+   * Compatibility modes 14 and 15.
+   * @compatRule word-space-before-below-float
+   */
+  readonly spaceBeforeFollowsFloatPush: boolean;
+  /**
    * Compatibility mode 15.
    * @compatRule word-inline-picture-auto-leading
    */
@@ -258,11 +285,6 @@ export interface DocxCompatProfile {
    */
   readonly justifiedInterwordCompression: boolean;
   /**
-   * Compatibility mode other than 15 (including omitted).
-   * @compatRule word-overlong-head-after-anchor
-   */
-  readonly preservePre15AnchorLine: boolean;
-  /**
    * Compatibility mode 14.
    * @compatRule word-mode14-tight-anchor-line-rewrap
    * @compatRule word-mode14-tight-anchor-top-touch
@@ -278,6 +300,16 @@ export interface DocxCompatProfile {
    * @compatRule word-through-wrap-line-step-advance
    */
   readonly throughWrapStepsLines: boolean;
+  /** How a line takes the free gaps beside a drawing with square wrapping.
+   * `least`: only a gap of WORD_SQUARE_WRAP_LEAST_GAP_PT or more, and only
+   * where it holds the line's first word or its mark (mode 15). `sole`: the
+   * only such gap of the column holds the line whatever its first word needs
+   * (modes unset, 11, 12 and 14), save in a paragraph with w:keepLines
+   * that is not the first of its page or column.
+   * `fit`: any gap that holds the first word (the producer setting
+   * `__plainTableRowPagination`).
+   * @compatRule word-square-wrap-gap */
+  readonly squareWrapGap: 'fit' | 'least' | 'sole';
   /**
    * Compatibility mode 15, the mode of the measured control, for main-body
    * paragraphs and cells of main-body tables (StoryContext.mainBodyFlow);
@@ -295,8 +327,9 @@ export interface DocxCompatProfile {
    */
   readonly tabDisplacedReadingFrame: boolean;
   /**
-   * Document gate of the Latin interword floor: always, only for runs without
-   * an explicit kerning threshold, or never.
+   * Document gate of the Latin interword floor: always (below mode 15), only
+   * for runs without an explicit kerning threshold (omitted mode), or never
+   * (mode 15 and above).
    * @compatRule word-latin-interword-xavg-floor
    */
   readonly latinInterwordXavgFloor: 'always' | 'without-explicit-kerning' | 'never';
@@ -440,6 +473,7 @@ export function buildDocxCompatProfile(
     overBandCellUnit: settings?.__plainTableRowPagination === true ? 'clip'
       : mode15 ? 'unclipped' : 'clip',
     nestedTableHeaderRows: settings?.__plainTableRowPagination === true ? 'repeat' : 'once',
+    rotatedTextSizesTable: settings?.__plainTableRowPagination === true || mode === 11,
     repeatedHeaderRowFields: settings?.__plainTableRowPagination === true ? 'each-page' : 'first-occurrence',
     continuousSectionKeepsFootnotePage: mode15,
     footnoteLayoutLikeWW8: flag(settings?.footnoteLayoutLikeWW8),
@@ -461,21 +495,24 @@ export function buildDocxCompatProfile(
     inlinePictureAutoLeading: mode15,
     gridEdgeBesideFloatKeepsRelief: mode15,
     hostFloatBottomMarginDeferral: mode15,
+    neverTableSearch: mode15 ? 'text-area' : mode === 12 || mode14 ? 'beside' : 'page',
+    textTableMovesEarlierLines: true,
+    spaceBeforeFollowsFloatPush: mode14 || mode15,
     gridLineWrapBandExcludesTrailingLeading: mode15,
     lineEndJustificationBeforeMode15: !mode15,
     thaiDistributeProportionalSpread: preMode15,
     kashidaLineFitMode15: mode15,
     justifiedInterwordCompression: mode15,
-    preservePre15AnchorLine: !mode15,
     mode14TightAnchor: mode14,
     mode14ColumnLineStartOrigin: mode14,
     throughWrapStepsLines: mode15,
+    squareWrapGap: settings?.__plainTableRowPagination === true ? 'fit' : preMode15 ? 'sole' : 'least',
     paragraphBorderBoxSplitsOnEdgeChange: mode15,
     tabDisplacedReadingFrame: preMode15,
     // OpenType independence is measured in mode 14 only.
     latinInterwordXavgFloor: authoredPreMode15
       ? (mode14 || !enableOpenTypeFeatures ? 'always' : 'never')
-      : (!lineWrapLikeWord6 && !enableOpenTypeFeatures ? 'without-explicit-kerning' : 'never'),
+      : (omitted && !lineWrapLikeWord6 && !enableOpenTypeFeatures ? 'without-explicit-kerning' : 'never'),
     compressedSpaceLineFitMode: authoredPreMode15,
     firstOwnerClosingPairAdvance: omitted || measuredMode,
     characterSpacingKeepsPunctuationCells: mode15,
@@ -498,6 +535,16 @@ export function buildDocxCompatProfile(
     noTabHangInd,
     loneSectionMarkCollapses: omitted || mode === 12 || mode14 || mode15,
   });
+}
+
+const FLOAT_MOVES_OFF = { neverTableSearch: 'page', textTableMovesEarlierLines: false, spaceBeforeFollowsFloatPush: false } as const;
+
+/** The profile without the rules that move already placed content for a float,
+ * or undefined when none is on. A body whose layout does not converge with
+ * them is laid out without them. */
+export function withoutFloatMoves(compat: DocxCompatProfile): DocxCompatProfile | undefined {
+  return (Object.keys(FLOAT_MOVES_OFF) as (keyof typeof FLOAT_MOVES_OFF)[]).some((rule) => compat[rule] !== FLOAT_MOVES_OFF[rule])
+    ? Object.freeze({ ...compat, ...FLOAT_MOVES_OFF }) : undefined;
 }
 
 /** Profile of a document without settings (an omitted compatibilityMode and

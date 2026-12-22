@@ -114,6 +114,42 @@ describe('page-bottom footnote continuation', () => {
     expect(advanceReads).toBeLessThan(total * 25);
   });
 
+  it('shares a placed slice between trials only while its cut, position and occurrence are equal', () => {
+    const slices = (acquired: NoteLayout, capacityPt: number, partition = createFootnotePartitioner()) =>
+      partition(acquired, null, capacityPt)!.fragment.story.blocks[0] as ParagraphLayout;
+    // Pagination acquires each note paragraph as its own sealed root.
+    const draft = note(0);
+    const sealed: NoteLayout = { ...draft, story: { ...draft.story,
+      blocks: [deepFreezePlainData(draft.story.blocks[0] as ParagraphLayout) as ParagraphLayout] } };
+    const partition = createFootnotePartitioner();
+    const first = slices(sealed, 26, partition);
+    expect(first.lines).toHaveLength(2);
+    // Another capacity with the same cut: the trial of a later body line.
+    expect(slices(sealed, 29, partition)).toBe(first);
+    // Another cut, another story position and another note of the same block.
+    expect(slices(sealed, 36, partition)).toEqual(slices(sealed, 36));
+    const moved = { ...sealed, story: { ...sealed.story, flowBounds: { ...sealed.story.flowBounds, yPt: 9 } } };
+    const renamed = { ...sealed, id: 'footnote:7:again' };
+    const elsewhere = { ...sealed, flowDomainId: 'notes:page:1' };
+    for (const changed of [moved, renamed, elsewhere]) {
+      slices(sealed, 26, partition);
+      expect(slices(changed, 26, partition)).toEqual(slices(changed, 26));
+    }
+    // Two continuations that end at the same line but resume at different ones.
+    const resume = (start: number) => partitionFootnote(sealed, null, 6 + start * 10)!.nextCursor!;
+    const continued = (start: number, capacityPt: number, using = createFootnotePartitioner()) =>
+      using(sealed, resume(start), capacityPt)!.fragment.story.blocks[0] as ParagraphLayout;
+    const lineStarts = (slice: ParagraphLayout) => slice.lines.map(line => line.range.start);
+    expect(lineStarts(continued(1, 26, partition))).toEqual([1, 2]);
+    expect(lineStarts(continued(2, 16, partition))).toEqual([2]);
+    expect(continued(2, 16, partition)).toEqual(continued(2, 16));
+    // A caller graph that is not sealed may change between two trials.
+    const mutable = note(0);
+    slices(mutable, 26, partition);
+    (mutable.story.blocks[0] as { styleId?: string }).styleId = 'changed';
+    expect(slices(mutable, 26, partition).styleId).toBe('changed');
+  });
+
   it('retains each source line exactly once across a page boundary', () => {
     const first = partitionFootnote(note(0), null, 27)!;
     expect(first.nextCursor).not.toBeNull();

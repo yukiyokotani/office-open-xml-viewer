@@ -1,15 +1,16 @@
 // Classic chart secondary axis helpers.
 import type { ChartModel, ChartRect, ChartSeries, SecondaryValueAxis } from '../../types/chart';
+import { excelSerialToUtcDate } from '../../excel-date.js';
 import { planDateCategoryAxis } from '../date-axis.js';
 import { isCrossBetween, resolveAxisLine } from '../axis-style.js';
 import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.js';
 import { axisTitleBreakThicknessPx, axisTitleFontPx, categoryTickLabelGapPx, chartTextFontSizePx } from '../layout.js';
 import { rawLinkedChartStyleRole } from '../effective-style.js';
 import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
-import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText } from '../chart-text-lines.js';
+import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
-import { catAxisReversed, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, valueAxisUnitInRendererSpace } from './axis.js';
+import { catAxisReversed, catLabelRotationRad, axisLabelAscentPx, axisLabelPx, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, hasPlaceOnAxis, percentAxisFormatCode, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, valueAxisUnitInRendererSpace } from './axis.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
 
@@ -37,6 +38,7 @@ export function chartDateAxisPlan(
   chart: ChartModel,
   categories: readonly string[],
   reversed = catAxisReversed(chart),
+  minLabelFraction: number | null = null,
 ): ReturnType<typeof planDateCategoryAxis> {
   if (chart.catAxisIsDate !== true) return null;
   return planDateCategoryAxis({
@@ -51,7 +53,46 @@ export function chartDateAxisPlan(
     explicitMax: chart.catAxisMax,
     crossBetween: isCrossBetween(chart),
     reversed,
+    minLabelFraction,
   });
+}
+
+/** Axis share one automatic date label needs: its width when horizontal, its
+ * line height when it is rotated or stacked along a vertical axis. `rotation`
+ * is the angle the family paints. */
+export function dateLabelFraction(
+  ctx: CanvasRenderingContext2D,
+  chart: ChartModel,
+  categories: readonly string[],
+  fontPx: number,
+  axisPx: number,
+  vertical = false,
+  rotation = catLabelRotationRad(chart),
+): number | null {
+  if (chart.catAxisIsDate !== true || !(axisPx > 0)) return null;
+  const lineHeight = axisLabelLineHeightPx(fontPx);
+  if (vertical) return lineHeight / axisPx;
+  const first = Number(categories[0]);
+  if (!Number.isFinite(first)) return null;
+  const previousFont = ctx.font;
+  ctx.font = chartFontCss(
+    fontPx, chartFontFamily(chart, chart.catAxisFontFace, 'minor'),
+    chart.catAxisFontBold ?? false, chart.catAxisFontItalic ?? false,
+  );
+  let width = 0;
+  // Month and weekday names differ in width, so the sample is one two-digit day
+  // of every month: twelve steps of 31 days also visit every weekday.
+  const start = first - excelSerialToUtcDate(first, chart.date1904 === true).getUTCDate() + 20;
+  for (let month = 0; month < 12; month++) {
+    width = Math.max(width, measureAuthoredTextWidth(ctx, formatCategoryLabel(
+      String(start + month * 31), chart.catAxisFormatCode, chart.date1904,
+      chartFormatSections(chart, 'catAxisFormat'), true, chart.regionalFormat,
+    )));
+  }
+  ctx.font = previousFont;
+  const sin = Math.abs(Math.sin(rotation));
+  const room = width + fontPx / 2;
+  return (sin > 0 ? Math.min(room, lineHeight / sin) : room) / axisPx;
 }
 
 
@@ -113,7 +154,7 @@ export function computeSecondaryAxis(
   let dMin = Infinity;
   let dMax = -Infinity;
   const include = (value: number): void => {
-    if (!Number.isFinite(value)) return;
+    if (!Number.isFinite(value) || !hasPlaceOnAxis(value, sec.logBase, percentStacked)) return;
     dMin = Math.min(dMin, value);
     dMax = Math.max(dMax, value);
   };
@@ -210,7 +251,7 @@ export function formatSecondaryValueAxisTick(
 ): string {
   return formatAxisTickWithUnits(
     percentStacked ? value / 100 : value,
-    sec.formatCode ?? (percentStacked ? '0%' : null),
+    percentStacked ? percentAxisFormatCode(sec.formatCode, sec.numberFormat) : sec.formatCode ?? null,
     chart.date1904,
     sec.displayUnits,
     chartFormatSections(sec),
@@ -282,6 +323,7 @@ export function drawSecondaryValueAxis(
   labelMaxW?: number,
 ): void {
   const axX = side === 'left' ? px0 : px0 + pw;
+  const labelAscentPx = axisLabelAscentPx(ctx, chart, sec, axisLabelPx(sec.fontSizeHpt, chartRect.h, ptToPx));
   const { color: secLineColor, width: secLineW } = resolveAxisLine(sec.lineColor, sec.lineWidthEmu, ptToPx);
   if (!sec.lineHidden) {
     strokeAxisSegment(ctx, axX, py0, axX, py0 + ph, secLineColor, secLineW, sec.lineDash);
@@ -294,7 +336,7 @@ export function drawSecondaryValueAxis(
     for (const sval of secScale.majorLines) {
       const gy = toYSecondary(sval);
       // Same tick geometry as the left axis, mirrored to the right edge.
-      drawAxisTick(ctx, sec.majorTickMark, 'val', axX, gy, secLineColor, secLineW, side === 'right', sec.lineHidden, 'major', ptToPx, sec.lineDash);
+      drawAxisTick(ctx, sec.majorTickMark, 'val', axX, gy, secLineColor, secLineW, side === 'right', sec.lineHidden, 'major', ptToPx, sec.lineDash, labelAscentPx);
       if (sec.tickLabelPos !== 'none') {
         fillAuthoredText(
           ctx,
@@ -308,7 +350,7 @@ export function drawSecondaryValueAxis(
     }
     if (sec.minorTickMark && sec.minorTickMark !== 'none') {
       for (const value of secScale.minorTicks) {
-        drawAxisTick(ctx, sec.minorTickMark, 'val', axX, toYSecondary(value), secLineColor, secLineW, side === 'right', sec.lineHidden, 'minor', ptToPx, sec.lineDash);
+        drawAxisTick(ctx, sec.minorTickMark, 'val', axX, toYSecondary(value), secLineColor, secLineW, side === 'right', sec.lineHidden, 'minor', ptToPx, sec.lineDash, labelAscentPx);
       }
     }
   }
@@ -444,6 +486,8 @@ export function drawSecondaryCategoryAxis(
 ): void {
   if (axis.hidden || categories.length === 0) return;
   const { scale, axisY, labelY, labelSide, labelTickClearance, titleAnchorY } = layout;
+  const fontPx = chartTextFontSizePx(axis.fontSizeHpt, ptToPx) ?? 9 * ptToPx;
+  const labelAscentPx = axisLabelAscentPx(ctx, chart, axis, fontPx);
   // Excel control, #2368: nextTo labels are above a top-edge rule and
   // below both an interior rule and a bottom rule.
   const labelsBelow = labelSide !== 'top';
@@ -457,7 +501,7 @@ export function drawSecondaryCategoryAxis(
     for (let index = 0; index < scale.tickCount; index += markSkip) {
       drawAxisTick(
         ctx, axis.majorTickMark, 'cat', axisY, px0 + scale.tick(index) * pw,
-        color, width, layout.ticksAbove, axis.lineHidden, 'major', ptToPx, axis.lineDash,
+        color, width, layout.ticksAbove, axis.lineHidden, 'major', ptToPx, axis.lineDash, labelAscentPx,
       );
     }
   }
@@ -465,11 +509,10 @@ export function drawSecondaryCategoryAxis(
     for (let index = 0; index + 1 < scale.tickCount; index++) {
       drawAxisTick(
         ctx, axis.minorTickMark, 'cat', axisY, px0 + scale.minorTick(index) * pw,
-        color, width, layout.ticksAbove, axis.lineHidden, 'minor', ptToPx, axis.lineDash,
+        color, width, layout.ticksAbove, axis.lineHidden, 'minor', ptToPx, axis.lineDash, labelAscentPx,
       );
     }
   }
-  const fontPx = chartTextFontSizePx(axis.fontSizeHpt, ptToPx) ?? 9 * ptToPx;
   if (axis.tickLabelPos !== 'none') {
     ctx.font = chartFontCss(
       fontPx,

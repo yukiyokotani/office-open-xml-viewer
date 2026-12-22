@@ -32,7 +32,8 @@ export function eastAsianUprightPaintOps(
       cluster.range.start - placement.range.start,
       cluster.range.end - placement.range.start,
     );
-    const template = placement.paintOps.find((operation) =>
+    // The joined pieces place the whole operation, not one cluster of it.
+    const { joinedPieces: _joinedPieces, ...template } = placement.paintOps.find((operation) =>
       operation.range.start <= cluster.range.start && operation.range.end >= cluster.range.end)
       ?? placement.paintOps[0]!;
     // Word's stacked WordArt also uprights emoji presentation clusters.

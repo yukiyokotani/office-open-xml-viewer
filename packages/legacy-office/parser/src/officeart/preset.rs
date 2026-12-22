@@ -34,6 +34,10 @@ pub(crate) fn name(kind: u16) -> Option<&'static str> {
         9 => "hexagon",
         10 => "octagon",
         11 => "plus",
+        // 12 and 93: PowerPoint's PDF of unadjusted shapes. Its and Word's
+        // PDFs of type 19 (arc) draw a quarter ellipse as large as the box,
+        // four times the preset `arc`, which is centred in it.
+        12 => "star5",
         13 => "rightArrow",
         15 => "homePlate",
         16 => "cube",
@@ -88,6 +92,7 @@ pub(crate) fn name(kind: u16) -> Option<&'static str> {
         87 => "leftBrace",
         88 => "rightBrace",
         92 => "star24",
+        93 => "stripedRightArrow",
         94 => "notchedRightArrow",
         96 => "smileyFace",
         97 => "verticalScroll",
@@ -338,6 +343,14 @@ pub(crate) fn adjustments(
     height: i64,
 ) -> Result<Option<[Option<f64>; 8]>, String> {
     if legacy.iter().all(Option::is_none) {
+        // PowerPoint's PDF of an unadjusted type 93 starts the head at three
+        // quarters of the width, where the preset measures its default on
+        // the short side.
+        if kind == 93 && width > 0 && height > 0 {
+            let mut head = [None; 8];
+            head[1] = Some(25_000.0 * width as f64 / width.min(height) as f64);
+            return Ok(Some(head));
+        }
         return Ok(None);
     }
     let unsupported = || {
@@ -729,6 +742,13 @@ mod tests {
     #[test]
     fn unadjusted_shapes_keep_defaults_and_unevidenced_values_fail_closed() {
         assert!(adjustments(43, &[None; 10], 10, 10).unwrap().is_none());
+        // A 2.5 in by 1.5 in striped arrow: a head 0.625 in long.
+        let striped = adjustments(93, &[None; 10], 180, 108).unwrap().unwrap();
+        assert_eq!(striped.map(|v| v.map(f64::round)), {
+            let mut head = [None; 8];
+            head[1] = Some(41667.0);
+            head
+        });
         let mut legacy = [None; 10];
         legacy[0] = Some(-1800);
         assert!(adjustments(42, &legacy, 10, 10).is_err());

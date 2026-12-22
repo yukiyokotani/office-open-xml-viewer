@@ -4,7 +4,7 @@ import type {
   ChartModel,
   ChartSeries,
 } from '../types/chart';
-import { classicPlotDispatch, indexChartPlotGroups, usesVisibleSecondaryLineCategories } from './plot-groups.js';
+import { classicPlotDispatch, indexChartPlotGroups, usesVisibleSecondaryCategories } from './plot-groups.js';
 import { sharedCategoriesNumeric } from './category-spacing.js';
 
 interface VisibilityPlan {
@@ -237,8 +237,8 @@ export function applyPlotVisibleOnly(chart: ChartModel): ChartModel {
   // The chart-level category mask describes the shared list from the
   // first series. A distinct list on the other axis has different source rows.
   const groups = categoryPlan && chart.secondaryCatAxis != null && chart.secondaryCatAxis.hidden !== true
-    && classicPlotDispatch(chart) === 'bar-combo'
-    && chart.plotGroups?.some(group => usesVisibleSecondaryLineCategories(chart, group))
+    && classicPlotDispatch(chart) !== 'unsupported'
+    && chart.plotGroups?.some(group => usesVisibleSecondaryCategories(chart, group))
     ? indexChartPlotGroups(chart) : null;
   const sharedCategoryAxis = groups?.[0]?.categoryAxis;
   const distinctCategoryAxis = groups?.find((group, index) =>
