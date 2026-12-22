@@ -289,7 +289,6 @@ export function renderAreaChart(
       for (let areaIndex = 0; areaIndex < areaSeries.length; areaIndex++) {
         const { series } = areaSeries[areaIndex];
         if (isSecondarySeries(series) || series.values[ci] == null) continue;
-        include(areaBaseValues[areaIndex][ci]);
         include(areaTopValues[areaIndex][ci]);
       }
       for (const { series } of lineSeries) {
