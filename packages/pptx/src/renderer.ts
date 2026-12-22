@@ -1,6 +1,6 @@
 import { clipCanvasHorizontally } from '@silurus/ooxml-core/internal/canvas-clip';
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
-import { quoteCssFontFamily, scopeServedFontFamilies } from '@silurus/ooxml-core/internal/css-font-family';
+import { scopeServedFontFamilies } from '@silurus/ooxml-core/internal/css-font-family';
 import { arabicFallbackGroup, containsArabicFallbackText } from '@silurus/ooxml-core/internal/font-stack';
 import { FONT_TRACKING_SENTINEL, FONT_BASELINE_SENTINEL, FONT_SPACE_SENTINEL } from '@silurus/ooxml-core/internal/font-measurement-sentinels';
 import { preparedPowerPointText } from './font-display-text.js';
