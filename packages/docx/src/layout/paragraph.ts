@@ -6,7 +6,7 @@ import { hasNativeUnitReceipt, hasNativeVisiblePrefix } from '../line-breaker/na
 import { prepareSourceSpaceCells, type SourceSpaceCells } from './source-space-cells.js';
 import { hasRtlDecimalTabCapability } from '../line-breaker/tabs.js';
 import { rubyBaseOffsetPx, rubyCellOf, rubyGuideOriginsPx, rubyPieceWideningPx, rubyUsesVerticalLine } from '../line-breaker/ruby-cell.js';
-import { LIBREOFFICE_FONT_LINE_BOX, WORD_RUBY_LINE_ASCENT, wordExactLineBaselineOffsetPt, wordInlineObjectExactLineApplies, wordInlineObjectExactLineClips, wordInlineObjectExactLineHangsFromTop, wordInlineObjectExactLineReflectsClipped, wordLineEndJustification } from './line-compatibility.js';
+import { LIBREOFFICE_FONT_LINE_BOX, WORD_AT_LEAST_LINE_LEADING_BEFORE, WORD_RUBY_LINE_ASCENT, wordExactLineBaselineOffsetPt, wordInlineObjectExactLineApplies, wordInlineObjectExactLineClips, wordInlineObjectExactLineHangsFromTop, wordInlineObjectExactLineReflectsClipped, wordLineEndJustification } from './line-compatibility.js';
 import { compatOf, DEFAULT_DOCX_COMPAT_PROFILE, type DocxCompatProfile } from './compat-profile.js';
 import {
   countedSpacingAdvance,
@@ -5262,6 +5262,20 @@ function planMeasuredLines(
     const extraAboveLine = (paragraph as { readonly __lineExtraAbove?: boolean }).__lineExtraAbove === true
       && (context.lineSpacing?.rule === 'exact' || context.lineSpacing?.rule === 'atLeast'
         || (context.lineSpacing?.rule === 'auto' && context.lineSpacing.value < 1));
+    // WORD_AT_LEAST_LINE_LEADING_BEFORE: plannedBaselinePt centres the text in
+    // the whole line; half of the space the minimum adds moves it down. A
+    // line above its minimum got none: its height may be its mark's cells.
+    void WORD_AT_LEAST_LINE_LEADING_BEFORE;
+    const atLeastLeadingShiftPt = context.lineSpacing?.rule === 'atLeast' && !context.hasRuby
+      && measuredLine.advancePt <= context.lineSpacing.value
+      && !verticalPageFrame && !nonHorizontalContainerFlow && textService?.libreOfficeLineBoxes !== true
+      && (raw.wrapAffected !== true || clearOfOtherExclusions(raw))
+      ? Math.max(0, measuredLine.advancePt - Math.max(raw.ascent + raw.descent, raw.intendedSingle, lineBoxHeight(
+        null, raw.ascent, raw.descent, 1,
+        context.lineGrid.active ? { type: 'lines', linePitchPt: context.lineGrid.pitchPt } : undefined,
+        false, raw.intendedSingle, raw.eastAsian, raw.gridCountSingle, undefined, undefined, 0, raw.latinGridCountSingle,
+      ))) / 2
+      : 0;
     const flowBaselinePt = extraAboveLine
       ? context.lineSpacing!.rule === 'exact'
         ? measuredLine.topYPt + context.lineSpacing!.value * 4 / 5
@@ -5274,7 +5288,7 @@ function planMeasuredLines(
       ? measuredLine.topYPt + specified.baselineOffsetPt
       : atLeastRubyLine || atLeastVerticalLine
           ? measuredLine.topYPt + measuredLine.advancePt - (raw.visibleDescent ?? raw.descent)
-          : plannedBaselinePt(measuredLine, context, libreOfficeLines);
+          : plannedBaselinePt(measuredLine, context, libreOfficeLines) + atLeastLeadingShiftPt;
     // WORD_VERTICAL_LINE_CENTRED_BOX: the space an automatic multiple adds
     // after the line and an atLeast minimum adds before it follow the strip
     // order. A tbLrV line is reflected across its band at paint, so its extra
