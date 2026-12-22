@@ -136,15 +136,10 @@ compares with the previous renderer, as above; only the baseline differs.
 
 | Tier | When | Runs | Baseline |
 | --- | --- | --- | --- |
-| 1 | Every PR that can change rendering, before it is reported mergeable | `pnpm vrt:corpus` (public corpus, all formats) and `pnpm vrt:private:fast` (PPTX/XLSX structural cover of the private corpus). See the timings below. | head of the base branch |
+| 1 | Every PR that can change rendering, before it is reported mergeable | `pnpm vrt:corpus` (public corpus, all formats) and `pnpm vrt:private:fast` (PPTX/XLSX structural cover of the private corpus) | head of the base branch |
 | 2 | After a batch of PRs is merged on `main` | the full public corpus and the full `vrt:private` for the formats the batch touched, and a performance A/B (load and first-page render time) against the `main` before the batch | `main` before the batch |
 | 3 | Release gate | the full public, demo and private corpora for every format, and the Office verdict ([release](release.md)) | previous release tag |
 
-- Tier 1 timings on an Apple-silicon Mac (2026-11-30), comparison run only:
-  DOCX about 2 min (public corpus, 92 specimens), PPTX about 1 min (public
-  corpus 22 s, fast tier 31 s), XLSX about 1.5 min (public corpus 30 s, fast
-  tier 62 s). The baseline snapshot takes about as long again, and building
-  the baseline worktree (`pnpm install`, `pnpm build:wasm`) about 3 min.
 - The fast private tier renders the first slide or sheet of every file plus
   the slides and sheets a greedy cover of structural XML features adds
   ([`tests/visual/README.md`](../../tests/visual/README.md)). It cannot see
@@ -186,8 +181,8 @@ then fails with a message that names this step. So bootstrap whenever the
 baseline revision's harness differs from the candidate's, and in particular
 when its `tests/visual/private-corpus.mjs` has no `routeSelfVrtInput`.
 
-For the one-time bootstrap, copy only the allowlisted VRT harness files listed in
-`tests/visual/private-corpus.mjs` (with `tests/visual/checked-read.mjs`) into the baseline worktree and set
+For the one-time bootstrap, copy only the VRT harness files that
+`VRT_HARNESS_PATHS` in `tests/visual/private-corpus.mjs` lists into the baseline worktree and set
 `VRT_ALLOW_HARNESS_CHANGES=1` for both the snapshot and the comparison run.
 Renderer and parser changes remain forbidden. A baseline revision older than
 the manifest's `locale` field needs this bootstrap: the copied harness and

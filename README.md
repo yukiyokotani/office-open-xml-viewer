@@ -269,13 +269,13 @@ path, and without a source a legacy file still rejects with the typed
 `legacy-binary-format` error. Importing a reader fetches nothing: its
 self-contained source module and WASM load in the parser worker (or in Node)
 only when a claimed file is opened, and no OOXML package is generated. The
-readers are narrow and experimental and reject unsupported content rather than
-showing a partial document. They do not execute macros, fields, formulas, actions
-or embedded objects. Claimed content outside the supported subset rejects with
+readers are narrow and experimental. Some content without a model equivalent is
+left out or approximated; other unsupported structures reject the file with
 `OoxmlError.code === 'unsupported-content'` (`details.format` names the source
-format); offer conversion for that code. Resource limits, encryption and parser
-crashes stay distinct from it; some native reader budgets surface as untyped
-errors (see [Experimental legacy Office sources](docs/legacy-office-conversion.md)).
+format); offer conversion for that code. The readers do not execute macros,
+fields, formulas, actions or embedded objects. Resource limits, encryption and
+parser crashes stay distinct from `unsupported-content`; some native reader
+budgets surface as untyped errors (see [Experimental legacy Office sources](docs/legacy-office-conversion.md)).
 The package versions must match exactly; upgrade both together.
 No migration is required without the add-on. See the [legacy Office guide](https://ooxml.silurus.dev/legacy-office/)
 for viewer and Node examples, and [Experimental legacy Office sources](docs/legacy-office-conversion.md)
@@ -328,8 +328,7 @@ ChartEx families show the standard unsupported-chart placeholder. Without
 `threeD`, 3-D chart groups
 fall back to their canonical 2-D family. Without `regionMap`, Region Maps show
 the standard unsupported-chart placeholder. Without `tiff`, recognized TIFF
-parts report a render error instead of relying on the browser decoder or being
-silently omitted. The code-size boundary applies to
+images show an unavailable-image placeholder. The code-size boundary applies to
 the default main-mode application graph. The separately loaded render-worker
 asset stays self-contained for broad bundler compatibility and therefore
 contains its built-in optional renderer implementations.
@@ -360,9 +359,10 @@ represent safely.
 
 The bounded TIFF 6.0 codec decodes the first IFD/page of stripped, top-left
 images in the bilevel, 8-bit grayscale, RGB, RGBA and process-CMYK classes,
-uncompressed or LZW-compressed (8-bit classes optionally with the horizontal
-differencing predictor), plus 1-bit CCITT Group 4. Unsupported or malformed
-first-page classes fail with a diagnostic render error. It is not a
+uncompressed, PackBits- or LZW-compressed (8-bit LZW optionally with the
+horizontal differencing predictor), plus 1-bit CCITT Group 4. Unsupported or
+malformed first-page classes fail with `TiffDecodeError` in DOCX and PPTX; XLSX
+shows the unavailable-image placeholder for that picture. It is not a
 general-purpose TIFF library, but as a small
 by-product the same `tiff.render()` method can provide a simple preview of a
 supported standalone TIFF file. Its optional `TiffRenderOptions` argument can
@@ -427,14 +427,15 @@ Notes:
 - The canvas-target methods (`renderSlide(canvas)`, `renderPage(canvas)`,
   `renderViewport(canvas)`) are unavailable in worker mode — use the `*ToBitmap`
   variants instead.
-- The built-in math, ChartEx, 3-D chart, and Region Map renderers work in both
-  modes through the same `math`, `chartEx`, `threeD`, and `regionMap` options.
+- The built-in math, ChartEx, 3-D chart, Region Map and TIFF renderers work in
+  both modes through the same `math`, `chartEx`, `threeD`, `regionMap` and
+  `tiff` options.
   Custom renderer objects are main-realm code and therefore use the feature's
   documented fallback in `mode: 'worker'`.
-- A DOCX document that requires browser-only OpenType vertical-glyph selection
-  automatically uses effective main mode for correct shaping. Read
-  `document.mode` after loading when your integration needs to observe this
-  fallback.
+- A DOCX load falls back to main mode, with a `console.warn`, when the document
+  needs browser-only OpenType vertical-glyph selection or the worker cannot
+  register the font probes that size lines in unavailable fonts. Read
+  `document.mode` after loading to observe this fallback.
 - Trade-off: worker mode keeps the main thread responsive, but each frame is
   transferred back as an `ImageBitmap`, so a single render can be marginally
   slower than `mode: 'main'`. Choose it for non-blocking UI, not raw speed.
@@ -691,10 +692,7 @@ While `layoutComplete` is false, `pageCount` and the callback's `total` argument
 mean pages available so far, not the final total. The page callbacks fire again
 when that count grows, even if the visible page does not change. Await
 `waitUntilLayoutComplete()` before printing, exporting, or snapshotting a final count.
-`DocxViewer` and `DocxScrollViewer` repaint provisional pages, including
-in-document `NUMPAGES` fields, with their authoritative layout after pagination
-converges. Code that calls `DocxDocument.renderPage()` directly owns its canvases
-and must render those pages again after `waitUntilLayoutComplete()`. See the [progressive layout guide](https://ooxml.silurus.dev/docx#progressive-layout)
+See the [progressive layout guide](https://ooxml.silurus.dev/docx#progressive-layout)
 and [DOCX API reference](https://ooxml.silurus.dev/api/docx).
 
 ### Progressive PPTX layout
@@ -983,12 +981,15 @@ file without uploading it.
 | | Font family, size, color | ✅ |
 | | Hyperlinks | ✅ |
 | | Superscript / subscript (`w:vertAlign`) | ✅ |
+| | Highlight, emphasis marks, small caps, character spacing and scaling | ✅ |
+| | Text effects (`w:outline` / `w:shadow` / `w:emboss` / `w:imprint`) | ✅ |
 | | Ruby annotations / furigana (`w:ruby`) | ✅ |
 | **Formatting** | Paragraph alignment (left / center / right / justify / distribute — CJK `both`/`distribute` spread by inter-character pitch, §17.18.44) | ✅ |
 | | Line spacing (auto / atLeast / exact) | ✅ |
 | | Document grid (`w:docGrid`, §17.6.5 — line pitch + East Asian character grid / 字詰め) | ✅ |
 | | Margin collapsing between paragraphs | ✅ |
 | | Indents and tab stops | ✅ |
+| | Line breaks beside floating objects (`w:br w:clear`, §17.3.3.1) | ✅ |
 | | Multi-column section layout (`w:cols`, §17.6.4 — newspaper-flow columns; full-width floats span all columns) | ✅ |
 | | Lists (bullet and numbered, multi-level `%N` markers §17.9.11) | ✅ |
 | | Paragraph styles (Heading 1–9, Normal, custom) | ✅ |
@@ -1003,16 +1004,16 @@ file without uploading it.
 | | Table auto-layout by preferred widths (`w:tblLayout` autofit, §17.4.52; min content width) | ✅ |
 | | Table indent (`w:tblInd`, §17.4.50) | ✅ |
 | | Right-to-left table column order (`w:bidiVisual`, §17.4.1) | ✅ |
-| | Charts (embedded DrawingML `c:chart` — bar / line / area / pie / doughnut / radar / scatter, via the shared core chart renderer; data labels honour `dLblPos`, §21.2.2.48) | ✅ |
-| | ChartEx (waterfall / histogram / Pareto / funnel / box &amp; whisker / treemap / sunburst) | ✅ opt-in |
+| | Charts (embedded DrawingML `c:chart` — bar / line / area / pie / doughnut / pie-of-pie / bar-of-pie / radar / scatter / bubble / stock / surface, via the shared core chart renderer; data labels honour `dLblPos`, §21.2.2.48) | ✅ |
+| | ChartEx (waterfall / histogram / Pareto / funnel / box &amp; whisker / treemap / sunburst), 3-D charts and country-level Region Maps ([optional modules](#optional-rendering-modules)) | ✅ opt-in |
 | | Math equations (OMML `m:oMath` / `m:oMathPara`, rendered via MathJax — opt-in `@silurus/ooxml/math`) | ✅ |
 | | Images (inline and anchored, with text wrap and adaptive display-sized decoding for oversized rasters) | ✅ |
-| | TIFF images (opt-in `@silurus/ooxml/tiff`; bounded bilevel, grayscale, RGB(A) and process-CMYK, uncompressed or LZW, plus CCITT Group 4) | ✅ |
+| | TIFF images (opt-in `@silurus/ooxml/tiff`; bounded bilevel, grayscale, RGB(A) and process-CMYK, uncompressed, PackBits or LZW, plus CCITT Group 4) | ✅ |
 | | SVG images (`asvg:svgBlip` MS-2016 extension — vector drawn from the embedded `.svg`, raster fallback) | ✅ |
 | | Text boxes / drawing shapes (inline and anchored `wps:wsp` / `wps:txbx`, including solid, gradient, and image fills; `a:prstGeom` — 186 preset geometries via the shared engine; connector arrow heads `headEnd` / `tailEnd` (§20.1.8.3) and `prstDash` dash patterns (§20.1.8.48)). Text-box paragraphs run through the **same line-layout engine as body text**, so kinsoku 行頭/行末禁則 (§17.15.1.58–60), UAX#9 bidi (`w:bidi`, §17.3.1.6), justification (§17.18.44) and tab stops (§17.3.1.37) all apply inside a box | ✅ |
 | | WMF **and EMF** metafile images (legacy vector, incl. inside text boxes) — rasterized via a built-in player: window→viewport mapping (MS-EMF map modes, world transform), pens/brushes, poly/rect/ellipse, text-out, path clipping, and embedded DIB blits | ✅ |
 | | Paragraph text frames (`w:framePr`) — inherited positioning and spacing, with surrounding text wrap | ✅ |
-| | Legacy VML content — positioned shapes, text boxes, image previews, and authored text wrapping | ✅ |
+| | Legacy VML content — positioned shapes, text boxes, image previews, horizontal rules (`o:hr`), and authored text wrapping | ✅ |
 | | OLE embedded objects (`w:object` — the baked VML `v:imagedata` preview is drawn; the embedded app is not run) | ✅ |
 | **Advanced** | Footnotes — numbered markers, authored separators and paragraph continuation across pages; column placement follows document compatibility settings (`w:footnoteReference` / `w:footnoteRef`, §17.11) | ✅ |
 | | Endnotes — reference markers + document-end bodies, including paragraph continuation across pages (`w:endnoteReference`, §17.11) | ✅ |
@@ -1020,7 +1021,8 @@ file without uploading it.
 | | Field date/time pictures (`TIME` / `DATE` field `\@` format, §17.16.5.72 / .16) | ✅ |
 | | `w:snapToGrid` opt-out of the document grid (§17.3.1.32) | ✅ |
 | | Track changes (§17.13.5 `w:ins` / `w:del` / `w:moveFrom` / `w:moveTo`) — the default render is the FINAL state (deletions and moved-away text hidden); the opt-in markup view (`showTrackedChanges`) draws insertions underlined and deletions struck through, text and line in the author's colour, and moves (a source and destination paired by their named move ranges) with double lines in one fixed green, plus margin change bars, and body-story revision records are available as data | ✅ |
-| | Comments (§17.13.4) — opt-in margin balloons (`comments: true`): commented ranges tinted, threaded replies via `commentsExtended.xml`, resolved threads hidden, click-to-select stacking; also available as data (`doc.comments`, `doc.commentAnchorRanges()`) | ✅ |
+| | Comments (§17.13.4) — opt-in margin balloons (`DocxScrollViewer` with `comments: true`): commented ranges tinted, threaded replies via `commentsExtended.xml`, resolved threads hidden, click-to-select stacking; also available as data (`doc.comments`, `doc.commentAnchorRanges()`) | ✅ |
+| | Heading outline (`DocxDocument.getOutline()` — body headings with their level and page, main and worker mode) | ✅ |
 | | Markdown export (`DocxDocument.toMarkdown()` — headings, lists, tables, footnotes / comments) | ✅ |
 | | Mail merge fields | ❌ Not planned |
 | **Interaction** | Text selection, including table-cell text (transparent overlay, native copy) | ✅ |
@@ -1038,6 +1040,7 @@ file without uploading it.
 | Category | Feature | Status |
 |----------|---------|--------|
 | **Workbook** | Multiple sheets, sheet names | ✅ |
+| | Hidden sheets (`hiddenSheetMode`: `show` / `skip` / `dim`) | ✅ |
 | | Sheet tab colors (`<sheetPr><tabColor>` — theme / tint / indexed / rgb) | ✅ |
 | **Cells** | Text, number, boolean, error values | ✅ |
 | | Formula results (cached `<v>` only; formulas, including `TODAY()` / `NOW()`, are never recalculated) | ✅ |
@@ -1051,7 +1054,7 @@ file without uploading it.
 | | Pattern fills (`gray125` / `gray0625` / `lightGray` / `mediumGray` / `darkGray` and the 12 `light*` / `dark*` directional hatches) | ✅ |
 | | Borders (thin, medium, thick, hair, double, dashed, dotted, dashDotDot, …) | ✅ |
 | | Diagonal borders (`diagonalUp` / `diagonalDown`, single + double) | ✅ |
-| | Horizontal / vertical alignment | ✅ |
+| | Horizontal / vertical alignment, center across selection, text rotation, stacked text, shrink to fit | ✅ |
 | | Text wrapping | ✅ |
 | | Japanese kinsoku line breaking in wrapped cells (行頭/行末禁則, shared core engine) | ✅ |
 | | Number formats (`0.00`, `%`, `#,##0`, custom date/time) | ✅ |
@@ -1061,21 +1064,21 @@ file without uploading it.
 | | Row / column sizing (custom widths and heights) | ✅ |
 | | Hidden rows / columns | ✅ |
 | | Row / column outline grouping (`outlineLevel` / `collapsed` §18.3.1.73 / .13, `<outlinePr>` — gutter brackets, +/− collapse, numbered level buttons; view-only) | ✅ |
-| **Elements** | Images (`<xdr:twoCellAnchor>`, with adaptive display-sized decoding for oversized rasters) | ✅ |
-| | TIFF images (opt-in `@silurus/ooxml/tiff`; bounded bilevel, grayscale, RGB(A) and process-CMYK, uncompressed or LZW, plus CCITT Group 4) | ✅ |
+| **Elements** | Images (`<xdr:twoCellAnchor>` / `<xdr:oneCellAnchor>`, with adaptive display-sized decoding for oversized rasters) | ✅ |
+| | TIFF images (opt-in `@silurus/ooxml/tiff`; bounded bilevel, grayscale, RGB(A) and process-CMYK, uncompressed, PackBits or LZW, plus CCITT Group 4) | ✅ |
 | | OLE embedded objects (`<oleObjects>` — the legacy VML `v:imagedata` preview keyed by `oleObject@shapeId` is drawn; an image-typed `objectPr` target is preferred when present, and the embedded app is not run) | ✅ |
 | | SVG images (`asvg:svgBlip` MS-2016 extension — vector drawn from the embedded `.svg`, raster fallback) | ✅ |
-| | Drawing shapes / text boxes (`xdr:sp`, `xdr:txBody` — 186 preset geometries via the shared engine, with `avLst` adjust handles) | ✅ |
+| | Drawing shapes / text boxes (`xdr:sp`, `xdr:txBody` — 186 preset geometries via the shared engine, with `avLst` adjust handles; vertical text `bodyPr@vert` — vert / vert270 / eaVert / mongolianVert / wordArtVert / wordArtVertRtl) | ✅ |
 | | Math equations in shapes (OMML `m:oMath` / `m:oMathPara` in `xdr:txBody`, incl. `a14:m` / `mc:AlternateContent`; rendered via MathJax — opt-in `@silurus/ooxml/math`) | ✅ |
-| | Charts (bar, line, area, pie, doughnut, radar, scatter / bubble) | ✅ |
-| | ChartEx (waterfall / histogram / Pareto / funnel / box &amp; whisker / treemap / sunburst) | ✅ opt-in |
+| | Charts (bar, line, area, pie, doughnut, pie-of-pie, bar-of-pie, radar, scatter / bubble, stock, surface) | ✅ |
+| | ChartEx (waterfall / histogram / Pareto / funnel / box &amp; whisker / treemap / sunburst), 3-D charts and country-level Region Maps ([optional modules](#optional-rendering-modules)) | ✅ opt-in |
 | | Chart markers (circle / square / diamond / triangle / x / plus / star / dot / dash, per-point `<c:dPt>` overrides; markers-only scatter series draw a marker legend key) | ✅ |
 | | Chart data labels (`<c:dLbl>` per-point with CELLRANGE / VALUE / SERIESNAME / CATEGORYNAME field references, position `l`/`r`/`t`/`b`/`ctr`/`outEnd`) | ✅ |
 | | Chart error bars (`<c:errBars>` X/Y direction, `cust` / `fixedVal` / `stdErr` / `stdDev` / `percentage`, dashed/styled lines) | ✅ |
 | | Chart manual layout (`<c:title><c:layout>` and `<c:plotArea><c:layout>`) | ✅ |
 | | Sparklines (`x14:sparklineGroup` — line / column / win-loss, with markers and high/low/first/last/negative highlights) | ✅ |
 | **Advanced** | Conditional formatting (`cellIs`, `colorScale`, `dataBar`, `iconSet`, `top10`, `aboveAverage`) | ✅ |
-| | Conditional-formatting formulas (`expression`, text / blanks / errors rules — partial evaluator over cached values; complete evaluation tracked in [#1547](https://github.com/yukiyokotani/office-open-xml-viewer/issues/1547)). A rule the evaluator cannot evaluate neither formats nor stops lower rules | ⚠️ Partial |
+| | Conditional-formatting formulas (`expression`, text / blanks / errors rules — partial evaluator over cached values; complete evaluation tracked in [#1547](https://github.com/yukiyokotani/office-open-xml-viewer/issues/1547)). `timePeriod`, `duplicateValues` and `uniqueValues` rules are not evaluated. A rule that is not evaluated neither formats nor stops lower rules | ⚠️ Partial |
 | | Slicers (static, Office 2010 extension) | ✅ |
 | | Pivot tables (saved worksheet output renders unchanged; read-only metadata is exposed. Refresh, recalculation, filtering, restructuring, and interactivity are unsupported) | ⚠️ Partial |
 | | Cell comments / notes (classic `xl/commentsN.xml` + Office-365 threaded comments — red triangle indicator + author / text via the worksheet model; pointer or keyboard users can open the popup, with a polite screen-reader status) | ✅ |
@@ -1106,22 +1109,23 @@ file without uploading it.
 | | Slide size (custom dimensions) | ✅ |
 | | Slide background (solid, gradient, image) | ✅ |
 | | Slide numbers | ✅ |
+| | Hidden slides (`hiddenSlideMode`: `show` / `skip` / `dim`) | ✅ |
 | | Speaker notes (plain text via `getNotes()`) | ✅ |
 | | Markdown export (`PptxPresentation.toMarkdown()` — title slides → headings, body → nested bullets, notes / comments collated) | ✅ |
 | | Animations / transitions | ❌ Not planned |
 | **Element types** | Shapes (`sp`) | ✅ |
 | | Pictures (`pic`, with adaptive display-sized decoding for oversized rasters) | ✅ |
-| | TIFF images (opt-in `@silurus/ooxml/tiff`; bounded bilevel, grayscale, RGB(A) and process-CMYK, uncompressed or LZW, plus CCITT Group 4) | ✅ |
+| | TIFF images (opt-in `@silurus/ooxml/tiff`; bounded bilevel, grayscale, RGB(A) and process-CMYK, uncompressed, PackBits or LZW, plus CCITT Group 4) | ✅ |
 | | SVG images (`asvg:svgBlip` MS-2016 extension — vector drawn from the embedded `.svg`, PNG fallback) | ✅ |
 | | Groups (`grpSp`) with nested transforms | ✅ |
 | | Connectors (`cxnSp`) | ✅ |
 | | Tables (`tbl` in `graphicFrame`) | ✅ |
 | | Charts (bar, line, area, radar) | ✅ |
-| | Charts (pie, doughnut) | ✅ |
+| | Charts (pie, doughnut, pie-of-pie, bar-of-pie, surface) | ✅ |
 | | Charts (scatter — `scatterStyle` marker / line / smooth variants) | ✅ |
 | | Charts (bubble — `bubbleSize` per-point area scaling) | ✅ |
 | | Charts (ordered classic combo groups — observed bar/line/area, scatter/bubble, and stock/line combinations; unsupported mixes fail closed) | ✅ |
-| | ChartEx (waterfall / histogram / Pareto / funnel / box &amp; whisker / treemap / sunburst) | ✅ opt-in |
+| | ChartEx (waterfall / histogram / Pareto / funnel / box &amp; whisker / treemap / sunburst), 3-D charts and country-level Region Maps ([optional modules](#optional-rendering-modules)) | ✅ opt-in |
 | | Charts (stock — high / low / close candlesticks) | ✅ |
 | | SmartArt (renders the PowerPoint-saved drawing layout `dsp:drawing`, or a staged fallback to a text list when no drawing part is present; no native diagram layout engine) | ✅ |
 | | OLE embedded objects (`p:oleObj` — the baked preview `p:pic` is drawn; the embedded app is not run) | ✅ |
@@ -1133,7 +1137,7 @@ file without uploading it.
 | **Fills** | Solid fill (`solidFill`) | ✅ |
 | | Linear / radial gradient (`gradFill`) | ✅ |
 | | No fill (`noFill`) | ✅ |
-| | Pattern fill (`pattFill`) — 30 preset bitmaps incl. pct5–pct90 / horz / vert / cross / diag / grid / brick / check / trellis | ✅ |
+| | Pattern fill (`pattFill`) — all 54 presets | ✅ |
 | | Image fill on shapes (`blipFill` in `sp`) | ✅ |
 | **Strokes** | Solid line color and width | ✅ |
 | | Dash / dot styles | ✅ |
@@ -1147,7 +1151,7 @@ file without uploading it.
 | | Reflection (`reflection`) | ✅ |
 | | 3D camera / perspective projection (`scene3d` camera + `rot`) on pictures and shapes — projected shape text is drawn but not selectable | ✅ |
 | | 3D contour edge (`sp3d` `contourW` / `contourClr`) — flat approximation | ⚠️ |
-| | Bevel shading (`sp3d` `bevelT` / `bevelB`) — distance-field lip lit by `lightRig`, `matte`/`plastic` materials | ✅ |
+| | Bevel shading (`sp3d` `bevelT` / `bevelB`) — distance-field lip lit by `lightRig`, with the preset materials (`prstMaterial`) | ✅ |
 | | 3D extrusion (`sp3d` `extrusionH` / `extrusionClr`) — swept side-wall approximation (visible only under a tilted camera) | ⚠️ |
 | **Text — characters** | Bold, italic, strikethrough (incl. `dblStrike`) | ✅ |
 | | Underline styles (`sng` / `dbl` / `dotted` / `dash` / `dashLong` / `dotDash` / `dotDotDash` / `wavy` / `wavyDbl` and `*Heavy` variants) | ✅ |
@@ -1171,7 +1175,7 @@ file without uploading it.
 | | Bullet points (character, auto-numbered, and picture `a:buBlip` §21.1.2.4.2) | ✅ |
 | | Tab stops | ✅ |
 | | Indent / margin | ✅ |
-| | Vertical text (`bodyPr@vert` — vert / vert270 / eaVert) | ✅ |
+| | Vertical text (`bodyPr@vert` — vert / vert270 / eaVert / mongolianVert / wordArtVert / wordArtVertRtl) | ✅ |
 | | Right-to-left text — UAX#9 bidi engine, `pPr@rtl`, RTL bullets, `bodyPr@rtlCol` column order, `tblPr@rtl` tables | ✅ |
 | **Text — body** | Text padding (insets) | ✅ |
 | | normAutoFit (shrink to fit) | ✅ |
@@ -1184,7 +1188,7 @@ file without uploading it.
 | | Table background (`a:tblBg`, beneath cell fills; optional `TableElement.background: Fill` in parsed models) | ✅ |
 | | Cell merges (horizontal / vertical) | ✅ |
 | | Cell borders | ✅ |
-| | Cell fills (solid / gradient) | ✅ |
+| | Cell fills (solid / gradient / pattern / image) | ✅ |
 | | Cell diagonal lines (`lnTlToBr` / `lnBlToTr`) | ✅ |
 | | Table theme styles (74 built-in PowerPoint presets) | ✅ |
 | **Theme** | Scheme colors (dk1/lt1/accent1–6) | ✅ |
@@ -1192,7 +1196,7 @@ file without uploading it.
 | | lumMod / lumOff / alpha transforms | ✅ |
 | **Interaction** | Text selection, including table-cell text (transparent overlay, native copy) | ✅ |
 | | Bounded text/element selection context (`getSelectionContext()`, element selection, master/layout/slide provenance, main + worker) | ✅ |
-| | Comments — opt-in slide-side cards (`comments: true`), authored target markers and highlights, replies and resolved state; also available per slide through the presentation model | ✅ |
+| | Comments — opt-in slide-side cards (`PptxScrollViewer` with `comments: true`), authored target markers and highlights, replies and resolved state; also available per slide through the presentation model | ✅ |
 | | In-document find (`findText` / `findNext` / `findPrev` / `clearFind` — matches tagged with slide) | ✅ |
 | | Runtime zoom (`getScale` / `setScale` / `fitWidth` / `fitPage`) | ✅ |
 | | Clickable hyperlinks (`onHyperlinkClick`; internal slide-jump navigation) | ✅ |
@@ -1491,7 +1495,7 @@ from the file, so treat them as untrusted text: put them in the DOM with
 
   `maxJsonBytes` covers the worksheet model and its covered ancillary data. Browser and Node builds measure the UTF-8 length of `JSON.stringify` over the assembled structure. The native Rust path measures its complete `serde_json` UTF-8 output, which is a separately documented boundary.
 
-  For each dimension, the aggregate derived worksheet cache uses the larger of its default and the worksheet limit. The cache defaults are 200,000 rows, 500,000 cells, 64 MiB owned, and 128 MiB JSON. Each renderer coordinate index independently allows `max(250000, maxCells)` entries, charged per unique key. Delimited-text parsing counts every parsed field, including blanks, against `maxCells`; its fixed 64 MiB input limit is separate. The non-retaining Node `worksheetRows` path keeps streaming semantics, so cumulative budgets apply only to models it materializes.
+  For each dimension, the aggregate derived worksheet cache uses the larger of its default and the worksheet limit. The cache defaults are 200,000 rows, 500,000 cells, 64 MiB owned, and 128 MiB JSON. Each renderer coordinate index independently allows `max(250000, maxCells)` entries, charged per unique key. Delimited-text parsing counts every parsed field, including blanks, against `maxCells`; its 64 MiB input limit, scaled by `internalLimitScale`, is separate. The non-retaining Node `worksheetRows` path keeps streaming semantics, so cumulative budgets apply only to models it materializes.
 
   ZIP, input, wire, representation, and copy limits remain independent. Raising these budgets does not promise that a whole 251,000-cell selection can be copied to the clipboard. The budgets are logical counters, not physical memory measurements. Increasing them accepts additional out-of-memory risk; the library does not guarantee that an allocation failure can be caught. With unchanged defaults no migration is needed. The one exception: errors from these adjustable guards now report `configurable: true`, whether the default or an override applied. Hard-ceiling errors remain `configurable: false`.
 

@@ -8,10 +8,14 @@ interface TextCall {
   rotation: number;
   translateX: number;
   translateY: number;
+  fillStyle: string;
 }
 
-function recordingContext(): { ctx: CanvasRenderingContext2D; texts: TextCall[] } {
+function recordingContext(): {
+  ctx: CanvasRenderingContext2D; texts: TextCall[]; frameWidths: number[];
+} {
   const texts: TextCall[] = [];
+  const frameWidths: number[] = [];
   const state: Record<string, unknown> = {
     font: '10px sans-serif',
     fillStyle: '#000',
@@ -37,6 +41,7 @@ function recordingContext(): { ctx: CanvasRenderingContext2D; texts: TextCall[] 
             rotation: Number(state.rotation),
             translateX: Number(state.translateX),
             translateY: Number(state.translateY),
+            fillStyle: String(state.fillStyle),
           });
         case 'save':
           return () => stack.push({
@@ -55,7 +60,11 @@ function recordingContext(): { ctx: CanvasRenderingContext2D; texts: TextCall[] 
           return (angle: number) => { state.rotation = Number(state.rotation) + angle; };
         case 'beginPath': case 'closePath': case 'fill': case 'stroke':
         case 'moveTo': case 'lineTo': case 'arc': case 'rect': case 'clip':
-        case 'fillRect': case 'strokeRect': case 'clearRect': case 'strokeText':
+        case 'strokeRect':
+          return () => {
+            if (state.strokeStyle === '#FF0000') frameWidths.push(Number(state.lineWidth));
+          };
+        case 'fillRect': case 'clearRect': case 'strokeText':
           return () => undefined;
         case 'translate':
           return (x: number, y: number) => {
@@ -77,6 +86,7 @@ function recordingContext(): { ctx: CanvasRenderingContext2D; texts: TextCall[] 
   return {
     ctx: new Proxy(state, handler) as unknown as CanvasRenderingContext2D,
     texts,
+    frameWidths,
   };
 }
 
@@ -215,5 +225,36 @@ describe('axis-title compatibility defaults', () => {
     // 10×56, so edge coordinates (8,26) place its centre at (13,54).
     expect(call.translateX).toBeCloseTo(13);
     expect(call.translateY).toBeCloseTo(54);
+  });
+});
+
+describe('filled title frames', () => {
+  const frame = {
+    fillColors: ['FFF2CC'], fillPaintAuthored: true,
+    lineColors: ['FF0000'], linePaintAuthored: true, lineWidthEmu: 25_400,
+  };
+
+  const chartStyleRoles = { title: {}, axisTitle: {} };
+
+  it('paints each title in its text color over its own fill', () => {
+    const { ctx, texts } = recordingContext();
+    renderChart(ctx, model({
+      chartStyleRoles,
+      title: 'Chart title', titleFontColor: '112233', titleStyle: frame,
+      catAxisTitle: 'Category title', catAxisTitleFontColor: '445566', catAxisTitleStyle: frame,
+      valAxisTitle: 'Value title', valAxisTitleFontColor: '778899', valAxisTitleStyle: frame,
+    }), WIDE, 1);
+    expect(titleCall(texts, 'Chart title').fillStyle).toBe('#112233');
+    expect(titleCall(texts, 'Category title').fillStyle).toBe('#445566');
+    expect(titleCall(texts, 'Value title').fillStyle).toBe('#778899');
+  });
+
+  it.each([null, 2_000])('strokes the axis-title outline in points at font size %s', size => {
+    const { ctx, frameWidths } = recordingContext();
+    renderChart(ctx, model({
+      chartStyleRoles,
+      catAxisTitle: 'Category title', catAxisTitleStyle: frame, catAxisTitleFontSizeHpt: size,
+    }), WIDE, 2);
+    expect(frameWidths).toEqual([4]);
   });
 });
