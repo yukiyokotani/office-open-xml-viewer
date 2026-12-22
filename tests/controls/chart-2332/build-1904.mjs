@@ -112,18 +112,20 @@ word('date1904-word', ['Literal data, no embedded workbook.'], STATES.map(([labe
 word('date1904-word-embedded', ['Left: embedded workbook of the 1900 date system.', 'Right: embedded workbook of the 1904 one.'], STATES.flatMap(([label, state]) => [[label, state, false], [label, state, true]]));
 
 // Office 2007 omits c:date1904 in the charts it writes. Does the version that
-// a file names change the reading of an absent element?
-const app2007 = (application) => (pkg) => ({
+// a file names change the reading of an absent element, or does any extended
+// properties part?
+const named = (application, version) => (pkg) => ({
   ...pkg,
-  'docProps/app.xml': `${XML_DECL}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>${application}</Application><AppVersion>12.0000</AppVersion></Properties>`,
+  'docProps/app.xml': `${XML_DECL}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>${application}</Application>${version ? `<AppVersion>${version}</AppVersion>` : ''}</Properties>`,
   '_rels/.rels': pkg['_rels/.rels'].replace('</Relationships>', '<Relationship Id="rIdApp" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/></Relationships>'),
   '[Content_Types].xml': pkg['[Content_Types].xml'].replace('</Types>', '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>'),
 });
-word('date1904-word-2007', ['docProps/app.xml names Office 2007.'], [STATES[0], STATES[2]].map(([label, state]) => [label, state, false]), app2007('Microsoft Office Word'));
-{
-  const cases = [STATES[0], STATES[2]].map(([label, state], i) => ({ id: `date1904-pptx-2007-0${i + 1}`, label: `c:date1904 ${label}, Office 2007`, xml: dateChart(state) }));
-  const file = 'chart-2332-date1904-pptx-2007.pptx';
-  write(file, app2007('Microsoft Office PowerPoint')(deck('Date system, Office 2007', cases)));
+for (const [key, title, version] of [['2007', 'Office 2007', '12.0000'], ['v16', 'version 16', '16.0000'], ['noversion', 'no version', null]]) {
+  const states = [STATES[0], STATES[2]];
+  word(`date1904-word-${key}`, [`docProps/app.xml names ${title}.`], states.map(([label, state]) => [label, state, false]), named('Microsoft Office Word', version));
+  const cases = states.map(([label, state], i) => ({ id: `date1904-pptx-${key}-0${i + 1}`, label: `c:date1904 ${label}, ${title}`, xml: dateChart(state) }));
+  const file = `chart-2332-date1904-pptx-${key}.pptx`;
+  write(file, named('Microsoft Office PowerPoint', version)(deck(`Date system, ${title}`, cases)));
   cases.forEach(({ id, label }, i) => index.push({ id, file, slide: 1, row: 1, column: 1 + 3 * i, parameter: label, question }));
 }
 

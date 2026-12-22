@@ -286,5 +286,77 @@
   "column": 4,
   "parameter": "c:date1904 val 0, Office 2007",
   "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
+ },
+ {
+  "id": "date1904-word-v16-01",
+  "file": "chart-2332-date1904-word-v16.docx",
+  "page": 1,
+  "row": 1,
+  "column": 1,
+  "parameter": "c:date1904 absent, 1900 embedded workbook",
+  "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
+ },
+ {
+  "id": "date1904-word-v16-02",
+  "file": "chart-2332-date1904-word-v16.docx",
+  "page": 1,
+  "row": 1,
+  "column": 2,
+  "parameter": "c:date1904 val 0, 1900 embedded workbook",
+  "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
+ },
+ {
+  "id": "date1904-pptx-v16-01",
+  "file": "chart-2332-date1904-pptx-v16.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "parameter": "c:date1904 absent, version 16",
+  "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
+ },
+ {
+  "id": "date1904-pptx-v16-02",
+  "file": "chart-2332-date1904-pptx-v16.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "parameter": "c:date1904 val 0, version 16",
+  "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
+ },
+ {
+  "id": "date1904-word-noversion-01",
+  "file": "chart-2332-date1904-word-noversion.docx",
+  "page": 1,
+  "row": 1,
+  "column": 1,
+  "parameter": "c:date1904 absent, 1900 embedded workbook",
+  "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
+ },
+ {
+  "id": "date1904-word-noversion-02",
+  "file": "chart-2332-date1904-word-noversion.docx",
+  "page": 1,
+  "row": 1,
+  "column": 2,
+  "parameter": "c:date1904 val 0, 1900 embedded workbook",
+  "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
+ },
+ {
+  "id": "date1904-pptx-noversion-01",
+  "file": "chart-2332-date1904-pptx-noversion.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "parameter": "c:date1904 absent, no version",
+  "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
+ },
+ {
+  "id": "date1904-pptx-noversion-02",
+  "file": "chart-2332-date1904-pptx-noversion.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "parameter": "c:date1904 val 0, no version",
+  "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
  }
 ]
