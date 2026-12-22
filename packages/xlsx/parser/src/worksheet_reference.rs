@@ -522,7 +522,7 @@ impl WorksheetReferenceSession {
         self.chart_source_styles = reusable.chart_source_styles;
     }
 
-    /// Index another sheet's part under `(max_cells, max_string_bytes)`.
+    /// Index another sheet's part under the budget that is left.
     /// A reusable index stands in for the parse only when the parse would
     /// have succeeded (its peaks fit); otherwise the part is parsed so a
     /// refusal reports the same observation as before. Every index still
@@ -535,9 +535,13 @@ impl WorksheetReferenceSession {
         sheet_name: &str,
         part: Option<&str>,
         shared_strings: &[SharedString],
-        max_cells: usize,
-        max_string_bytes: usize,
     ) -> LookupBuildResult {
+        let max_cells = self
+            .remaining_indexed_cells
+            .min(self.remaining_physical_indexed_cells);
+        let max_string_bytes = self
+            .remaining_indexed_string_bytes
+            .min(self.remaining_physical_indexed_string_bytes);
         if let Some(lookup) = self.reusable_sources.remove(sheet_name) {
             if lookup.peak_units <= max_cells && lookup.peak_string_bytes <= max_string_bytes {
                 return LookupBuildResult::Built(lookup);
@@ -771,31 +775,23 @@ impl WorksheetReferenceSession {
         self.sheets.insert(sheet_name.to_string(), lookup);
     }
 
-    fn take_unreferenced_prebuilt(&mut self) -> Option<(String, WorksheetCellLookup)> {
-        let state = std::mem::replace(&mut self.current_sheet, CurrentSheetLookupEntry::Unseeded);
-        match state {
-            CurrentSheetLookupEntry::PrebuiltUncharged { name, lookup } => {
-                self.remaining_physical_indexed_cells += lookup.resource_units();
-                self.remaining_physical_indexed_string_bytes += lookup.string_bytes;
-                Some((name, lookup))
-            }
-            other => {
-                self.current_sheet = other;
-                None
-            }
-        }
-    }
-
-    fn restore_unreferenced_prebuilt(&mut self, name: String, lookup: WorksheetCellLookup) {
-        self.remaining_physical_indexed_cells = self
-            .remaining_physical_indexed_cells
-            .checked_sub(lookup.resource_units())
-            .expect("restored prebuilt cells were previously refunded");
-        self.remaining_physical_indexed_string_bytes = self
-            .remaining_physical_indexed_string_bytes
-            .checked_sub(lookup.string_bytes)
-            .expect("restored prebuilt strings were previously refunded");
-        self.current_sheet = CurrentSheetLookupEntry::PrebuiltUncharged { name, lookup };
+    /// Release the current sheet's streamed index if no reference used it yet,
+    /// and refund it. It must not outlive the refund: an index built under the
+    /// refunded budget would exceed the physical cap together with it. Its rows
+    /// are gone, so a later reference to the sheet reports `failure`, the
+    /// refusal that made room necessary, instead of reading empty cells.
+    fn evict_unreferenced_prebuilt(&mut self, failure: ReferenceIndexLimit) -> bool {
+        let CurrentSheetLookupEntry::PrebuiltUncharged { name, lookup } = &mut self.current_sheet
+        else {
+            return false;
+        };
+        self.remaining_physical_indexed_cells += lookup.resource_units();
+        self.remaining_physical_indexed_string_bytes += lookup.string_bytes;
+        self.current_sheet = CurrentSheetLookupEntry::Unavailable {
+            name: std::mem::take(name),
+            limit_failure: Some(failure),
+        };
+        true
     }
 }
 
@@ -1132,68 +1128,16 @@ fn resolve_worksheet_reference_projected(
                 .find(|sheet| sheet.name == sheet_name)
                 .and_then(|sheet| resolve_sheet_path(workbook_rels, &sheet.r_id))
                 .map(|path| format!("xl/{path}"));
-            let mut build = session.build_source_index(
-                archive,
-                sheet_name,
-                part.as_deref(),
-                shared_strings,
-                session
-                    .remaining_indexed_cells
-                    .min(session.remaining_physical_indexed_cells),
-                session
-                    .remaining_indexed_string_bytes
-                    .min(session.remaining_physical_indexed_string_bytes),
-            );
-            if matches!(build, LookupBuildResult::LimitExceeded(_)) {
-                if let Some((current_name, prebuilt)) = session.take_unreferenced_prebuilt() {
-                    let retried = session.build_source_index(
+            let mut build =
+                session.build_source_index(archive, sheet_name, part.as_deref(), shared_strings);
+            if let LookupBuildResult::LimitExceeded(failure) = build {
+                if session.evict_unreferenced_prebuilt(failure) {
+                    build = session.build_source_index(
                         archive,
                         sheet_name,
                         part.as_deref(),
                         shared_strings,
-                        session
-                            .remaining_indexed_cells
-                            .min(session.remaining_physical_indexed_cells),
-                        session
-                            .remaining_indexed_string_bytes
-                            .min(session.remaining_physical_indexed_string_bytes),
                     );
-                    if let LookupBuildResult::Built(worksheet) = &retried {
-                        let remaining_cells =
-                            session.remaining_indexed_cells - worksheet.resource_units();
-                        let remaining_bytes =
-                            session.remaining_indexed_string_bytes - worksheet.string_bytes;
-                        let failure = if prebuilt.resource_units() > remaining_cells {
-                            Some((
-                                HardResourceLimitKind::WorksheetReferenceIndexCells,
-                                remaining_cells,
-                                prebuilt.resource_units(),
-                            ))
-                        } else if prebuilt.string_bytes > remaining_bytes {
-                            Some((
-                                HardResourceLimitKind::WorksheetReferenceIndexStringBytes,
-                                remaining_bytes,
-                                prebuilt.string_bytes,
-                            ))
-                        } else {
-                            None
-                        };
-                        // A streamed index can peak above its final size when
-                        // duplicate cells replace/remove earlier values. Retry
-                        // admission alone does not prove both final indexes
-                        // cannot coexist; retain the current sheet when they fit.
-                        if let Some(failure) = failure {
-                            session.current_sheet = CurrentSheetLookupEntry::Unavailable {
-                                name: current_name,
-                                limit_failure: Some(failure),
-                            };
-                        } else {
-                            session.restore_unreferenced_prebuilt(current_name, prebuilt);
-                        }
-                    } else {
-                        session.restore_unreferenced_prebuilt(current_name, prebuilt);
-                    }
-                    build = retried;
                 }
             }
             let worksheet = match build {
@@ -1753,8 +1697,11 @@ mod tests {
         }
     }
 
+    /// The retry runs under the budget the current sheet's index gives back, so
+    /// that index must be gone first. The source here peaks at two units and
+    /// keeps one, so an index held across the retry would still answer.
     #[test]
-    fn successful_retry_restores_current_index_when_source_shrinks_to_fit() {
+    fn retry_releases_the_current_index_before_it_builds_the_source() {
         for strings in [false, true] {
             let cells = if strings {
                 r#"<c r="A1" t="inlineStr"><is><t>x</t></is></c><c r="B1" t="inlineStr"><is><t>y</t></is></c><c r="A1"/>"#
@@ -1766,54 +1713,39 @@ mod tests {
             );
             let (mut archive, rels, sheets) = one_sheet_xml_reference_archive(&xml);
             let mut current = WorksheetCellLookupBuilder::new(1, 1);
-            let value = if strings {
-                ReferencedCellValue::Text("z".into())
+            let (value, kept) = if strings {
+                let text = |text: &str| ReferencedCellValue::Text(text.into());
+                (text("z"), text("y"))
             } else {
-                ReferencedCellValue::Number(1.0)
+                let number = ReferencedCellValue::Number;
+                (number(1.0), number(8.0))
             };
-            current.push_cell(1, 1, value.clone()).unwrap();
-            // Isolate cell and string-byte admission: the source peaks at two
-            // units but retains one after the duplicate A1 removes its value.
+            current.push_cell(1, 1, value).unwrap();
             let mut session = reduced_session(if strings { 3 } else { 2 }, 2);
             session.seed_current_sheet("Dashboard", Some(current.finish()));
-            archive
+            let error = archive
                 .run_operation("index-retry-test", |archive| {
-                    assert_eq!(
+                    let mut resolve = |formula| {
                         resolve_worksheet_reference(
                             archive,
-                            "Source!A1:B1",
+                            formula,
                             None,
                             "Dashboard",
                             &sheets,
                             &rels,
                             &[],
                             &mut session,
-                        ),
-                        Some(vec![
-                            ReferencedCellValue::Empty,
-                            if strings {
-                                ReferencedCellValue::Text("y".into())
-                            } else {
-                                ReferencedCellValue::Number(8.0)
-                            }
-                        ])
-                    );
+                        )
+                    };
                     assert_eq!(
-                        resolve_worksheet_reference(
-                            archive,
-                            "Dashboard!A1",
-                            None,
-                            "Dashboard",
-                            &sheets,
-                            &rels,
-                            &[],
-                            &mut session,
-                        ),
-                        Some(vec![value])
+                        resolve("Source!A1:B1"),
+                        Some(vec![ReferencedCellValue::Empty, kept])
                     );
+                    assert_eq!(resolve("Dashboard!A1"), None);
                     Ok(())
                 })
-                .expect("both final indexes fit without a resource crossing");
+                .expect_err("released cells are refused, never read as empty");
+            assert!(error.starts_with("OOXML_RESOURCE_LIMIT:"), "{error}");
         }
     }
 
@@ -2007,7 +1939,7 @@ mod tests {
         let mut missing = WorksheetReferenceSession::default();
         missing.adopt_reusable_sources(retained);
         assert!(matches!(
-            missing.build_source_index(&mut archive, "Missing", None, &[], 1, 1),
+            missing.build_source_index(&mut archive, "Missing", None, &[]),
             LookupBuildResult::Unavailable
         ));
         assert!(missing.reusable_sources.contains_key("Source"));
@@ -2208,129 +2140,69 @@ mod tests {
     }
 
     #[test]
-    fn failed_cross_cell_retry_restores_prebuilt_current_and_exact_budgets() {
-        let (mut archive, rels, sheets) = one_sheet_reference_archive(&[7.0, 8.0]);
-        let mut current = WorksheetCellLookupBuilder::new(1, 8);
-        current
-            .push_cell(1, 1, ReferencedCellValue::Number(1.0))
-            .unwrap();
-        let mut prior = WorksheetCellLookupBuilder::new(9, 8);
-        for col in 1..=9 {
-            prior
-                .push_cell(1, col, ReferencedCellValue::Number(col.into()))
-                .unwrap();
+    fn failed_retry_is_a_refusal_with_exact_budgets() {
+        for strings in [false, true] {
+            let (mut archive, rels, sheets) = if strings {
+                one_sheet_text_reference_archive("yz")
+            } else {
+                one_sheet_reference_archive(&[7.0, 8.0])
+            };
+            let index = |cells: u32| {
+                let mut builder = WorksheetCellLookupBuilder::new(9, 9);
+                for col in 1..=cells {
+                    let value = if strings {
+                        ReferencedCellValue::Text("x".into())
+                    } else {
+                        ReferencedCellValue::Number(col.into())
+                    };
+                    builder.push_cell(1, col, value).unwrap();
+                }
+                builder.finish()
+            };
+            let mut session = reduced_session(if strings { 20 } else { 10 }, 10);
+            session.seed_current_sheet("Dashboard", Some(index(1)));
+            let prior = index(9);
+            session.consume_new_index(&prior);
+            session.sheets.insert("Prior".into(), Some(prior));
+            let remaining = (
+                session.remaining_indexed_cells,
+                session.remaining_indexed_string_bytes,
+            );
+            let error = archive
+                .run_operation("index-retry-test", |archive| {
+                    for formula in ["Source!A1:B1", "Dashboard!A1"] {
+                        assert!(resolve_worksheet_reference(
+                            archive,
+                            formula,
+                            None,
+                            "Dashboard",
+                            &sheets,
+                            &rels,
+                            &[],
+                            &mut session,
+                        )
+                        .is_none());
+                    }
+                    Ok(())
+                })
+                .unwrap_err();
+            assert!(error.starts_with("OOXML_RESOURCE_LIMIT:"), "{error}");
+            // Only `Prior` is left, charged to both budgets.
+            assert_eq!(
+                remaining,
+                (
+                    session.remaining_indexed_cells,
+                    session.remaining_indexed_string_bytes
+                )
+            );
+            assert_eq!(
+                remaining,
+                (
+                    session.remaining_physical_indexed_cells,
+                    session.remaining_physical_indexed_string_bytes
+                )
+            );
         }
-
-        let mut session = reduced_session(10, 8);
-        session.seed_current_sheet("Dashboard", Some(current.finish()));
-        let prior = prior.finish();
-        session.consume_new_index(&prior);
-        session.sheets.insert("Prior".into(), Some(prior));
-        let before = (
-            session.remaining_indexed_cells,
-            session.remaining_indexed_string_bytes,
-            session.remaining_physical_indexed_cells,
-            session.remaining_physical_indexed_string_bytes,
-        );
-
-        assert!(resolve_worksheet_reference(
-            &mut archive,
-            "Source!A1:B1",
-            None,
-            "Dashboard",
-            &sheets,
-            &rels,
-            &[],
-            &mut session,
-        )
-        .is_none());
-        assert_eq!(
-            (
-                session.remaining_indexed_cells,
-                session.remaining_indexed_string_bytes,
-                session.remaining_physical_indexed_cells,
-                session.remaining_physical_indexed_string_bytes,
-            ),
-            before,
-            "a failed retry must restore both logical and physical accounting exactly"
-        );
-        assert_eq!(
-            resolve_worksheet_reference(
-                &mut archive,
-                "Dashboard!A1",
-                None,
-                "Dashboard",
-                &sheets,
-                &rels,
-                &[],
-                &mut session,
-            ),
-            Some(vec![ReferencedCellValue::Number(1.0)])
-        );
-        assert_eq!(session.remaining_indexed_cells, 0);
-        assert_eq!(session.remaining_physical_indexed_cells, 0);
-    }
-
-    #[test]
-    fn failed_cross_string_retry_restores_prebuilt_current_and_exact_budgets() {
-        let (mut archive, rels, sheets) = one_sheet_text_reference_archive("yz");
-        let mut current = WorksheetCellLookupBuilder::new(1, 1);
-        current
-            .push_cell(1, 1, ReferencedCellValue::Text("x".into()))
-            .unwrap();
-        let mut prior = WorksheetCellLookupBuilder::new(1, 9);
-        prior
-            .push_cell(1, 1, ReferencedCellValue::Text("123456789".into()))
-            .unwrap();
-
-        let mut session = reduced_session(10, 10);
-        session.seed_current_sheet("Dashboard", Some(current.finish()));
-        let prior = prior.finish();
-        session.consume_new_index(&prior);
-        session.sheets.insert("Prior".into(), Some(prior));
-        let before = (
-            session.remaining_indexed_cells,
-            session.remaining_indexed_string_bytes,
-            session.remaining_physical_indexed_cells,
-            session.remaining_physical_indexed_string_bytes,
-        );
-
-        assert!(resolve_worksheet_reference(
-            &mut archive,
-            "Source!A1",
-            None,
-            "Dashboard",
-            &sheets,
-            &rels,
-            &[],
-            &mut session,
-        )
-        .is_none());
-        assert_eq!(
-            (
-                session.remaining_indexed_cells,
-                session.remaining_indexed_string_bytes,
-                session.remaining_physical_indexed_cells,
-                session.remaining_physical_indexed_string_bytes,
-            ),
-            before,
-            "string-byte retry failure must not double-charge or underflow"
-        );
-        assert_eq!(
-            resolve_worksheet_reference(
-                &mut archive,
-                "Dashboard!A1",
-                None,
-                "Dashboard",
-                &sheets,
-                &rels,
-                &[],
-                &mut session,
-            ),
-            Some(vec![ReferencedCellValue::Text("x".into())])
-        );
-        assert_eq!(session.remaining_indexed_string_bytes, 0);
-        assert_eq!(session.remaining_physical_indexed_string_bytes, 0);
     }
 
     #[test]
