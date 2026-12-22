@@ -6,6 +6,7 @@ use ooxml_common::ns::is_x_ns;
 use ooxml_common::resource::{
     observe_clamped_limit, HardResourceLimitKind, MAX_WASM_LIMIT_WITH_PROBE,
 };
+use ooxml_common::retained_package::FormatPackage;
 use std::collections::{BTreeMap, HashMap};
 
 pub(crate) const MAX_REFERENCE_CELLS: usize = 1_000_000;

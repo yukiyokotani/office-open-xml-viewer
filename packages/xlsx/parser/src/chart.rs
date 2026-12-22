@@ -10,6 +10,7 @@ use ooxml_common::depth::parse_guarded;
 use ooxml_common::ns::{is_c_ns, is_r_ns, is_x_ns, is_xdr_ns};
 use ooxml_common::package_session::PackageLimitReporter;
 use ooxml_common::resource::HardResourceLimitKind;
+use ooxml_common::retained_package::FormatPackage;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 const CHARTEX_NS: &str = "http://schemas.microsoft.com/office/drawing/2014/chartex";
@@ -1845,7 +1846,7 @@ mod worksheet_reference_tests {
                     .unwrap();
             assert_eq!(envelope["details"]["violation"]["resource"], resource);
             assert_eq!(envelope["details"]["violation"]["configurable"], false);
-            assert!(archive.session.assert_healthy().is_err());
+            assert!(archive.assert_healthy().is_err());
         }
     }
 

@@ -11,14 +11,14 @@ use ooxml_common::json_measurement::{
     serialize_json_with_policy_limit,
 };
 use ooxml_common::ns::{attr_ns, is_r_ns, is_x_ns, relationships};
-use ooxml_common::package_session::{
-    PackageLimitReporter, PackageOperation, PackageSessionHandle, RetainedPackageOperation,
-};
+use ooxml_common::package_session::PackageLimitReporter;
 #[cfg(test)]
 use ooxml_common::resource::HARD_MAX_XLSX_WORKSHEET_CELL_CONTENT_UTF8_BYTES;
 use ooxml_common::resource::{
-    HardResourceLimitKind, ResourceUsage, HARD_MAX_XLSX_WORKSHEET_JSON_BYTES,
+    HardResourceLimitKind, OoxmlFormat, ResourceUsage, HARD_MAX_XLSX_WORKSHEET_JSON_BYTES,
 };
+use ooxml_common::retained_package::RetainedPackage;
+pub(crate) use ooxml_common::retained_package::{read_zip_bytes, read_zip_string, FormatPackage};
 
 #[cfg(test)]
 mod finite_worksheet_policy_tests;
@@ -73,8 +73,7 @@ use table::*;
 /// parser tests that call a low-level helper directly receive a lazily-created
 /// compatibility operation with the same bounded reader semantics.
 pub(crate) struct XlsxZip {
-    session: PackageSessionHandle,
-    operation: RetainedPackageOperation,
+    package: RetainedPackage,
     /// Per-archive worksheet policy. It starts as the default and is never
     /// module-global.
     worksheet_policy: WorksheetResourcePolicy,
@@ -83,17 +82,40 @@ pub(crate) struct XlsxZip {
     worksheet_policy_locked: bool,
 }
 
+impl FormatPackage for XlsxZip {
+    const FORMAT: OoxmlFormat = OoxmlFormat::Xlsx;
+    #[cfg(test)]
+    const COMPATIBILITY_OPERATION: Option<&'static str> = Some("xlsx-parser-compat");
+    #[cfg(not(test))]
+    const COMPATIBILITY_OPERATION: Option<&'static str> = None;
+
+    fn from_retained(package: RetainedPackage) -> Self {
+        Self {
+            package,
+            worksheet_policy: WorksheetResourcePolicy::default(),
+            worksheet_policy_locked: false,
+        }
+    }
+
+    fn retained(&self) -> &RetainedPackage {
+        &self.package
+    }
+
+    fn retained_mut(&mut self) -> &mut RetainedPackage {
+        &mut self.package
+    }
+
+    fn operation_starting(&mut self) {
+        // The first attempted operation freezes the worksheet policy, even if
+        // the operation itself then fails to start.
+        self.worksheet_policy_locked = true;
+    }
+}
+
 impl XlsxZip {
     #[cfg(test)]
     pub(crate) fn new(source: Cursor<Vec<u8>>) -> Result<Self, String> {
         open_zip(source.into_inner())
-    }
-
-    fn begin_operation(&mut self, name: &str) -> Result<(), String> {
-        // The first attempted operation freezes the worksheet policy, even if
-        // the operation itself then fails to start.
-        self.worksheet_policy_locked = true;
-        self.operation.begin(&self.session, name)
     }
 
     /// Configure the worksheet policy once, after admission and before any
@@ -118,58 +140,9 @@ impl XlsxZip {
         self.worksheet_policy
     }
 
-    fn usage(&self) -> ResourceUsage {
-        self.session.usage()
-    }
-
-    fn operation(&mut self) -> Result<&PackageOperation, String> {
-        #[cfg(test)]
-        let compatibility_name = Some("xlsx-parser-compat");
-        #[cfg(not(test))]
-        let compatibility_name = None;
-        self.operation.operation(&self.session, compatibility_name)
-    }
-
-    /// Return the explicitly-started operation used by persistent production
-    /// cursors. Unlike `operation`, this never creates a compatibility scope.
-    fn active_operation(&self) -> Result<&PackageOperation, String> {
-        self.operation.active()
-    }
-
-    fn finish_operation(&mut self) -> Result<(), String> {
-        self.operation.finish()
-    }
-
-    fn cancel_operation(&mut self) {
-        self.operation.cancel();
-    }
-
-    fn run_operation<T>(
-        &mut self,
-        name: &str,
-        run: impl FnOnce(&mut Self) -> Result<T, String>,
-    ) -> Result<T, String> {
-        self.begin_operation(name)?;
-        let _resource_scope = self.operation()?.resource_scope()?;
-        let result = run(self);
-        self.operation.settle(&self.session, result)
-    }
-
-    fn assert_healthy(&self) -> Result<(), String> {
-        self.session.assert_healthy()
-    }
-
     fn entry_paths(&self) -> Vec<String> {
-        self.session.entry_paths()
+        self.package.session().entry_paths()
     }
-
-    fn index_for_name(&self, path: &str) -> Option<()> {
-        self.session.contains_entry(path).then_some(())
-    }
-}
-
-pub(crate) fn read_zip_string(archive: &mut XlsxZip, path: &str) -> Result<String, String> {
-    archive.operation()?.read_string(path)
 }
 
 pub(crate) fn read_zip_string_head(
@@ -186,14 +159,6 @@ pub(crate) fn read_zip_string_head(
         }
         Err(error) => Err(format!("ZIP entry is not valid UTF-8 ({path}): {error}")),
     }
-}
-
-pub(crate) fn read_zip_bytes(archive: &mut XlsxZip, path: &str) -> Result<Vec<u8>, String> {
-    archive.operation()?.read_bytes(path)
-}
-
-fn settle_xlsx_operation<T>(archive: &mut XlsxZip, result: Result<T, String>) -> Result<T, String> {
-    archive.operation.settle(&archive.session, result)
 }
 
 #[derive(Default)]
@@ -259,82 +224,9 @@ fn row_cell_content_utf8_bytes(
 }
 
 /// Open a ZIP container without admitting it as an OPC package.
-///
-/// Test helper only: public entry points admit input through
-/// [`open_workbook_package`], which also enforces the OPC shape.
 #[cfg(test)]
 pub(crate) fn open_zip(data: Vec<u8>) -> Result<XlsxZip, String> {
-    open_zip_with_limits(data, None, None)
-}
-
-#[cfg(test)]
-fn open_zip_with_limits(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-) -> Result<XlsxZip, String> {
-    open_zip_with_policy(
-        data,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        None,
-        None,
-    )
-}
-
-fn open_zip_with_policy(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-    max_archive_entries: Option<u64>,
-    internal_limit_scale: Option<u32>,
-) -> Result<XlsxZip, String> {
-    PackageSessionHandle::open_with_governor(
-        data,
-        ooxml_common::resource::ResourceGovernor::from_wasm_with_scale(
-            ooxml_common::resource::OoxmlFormat::Xlsx,
-            max_archive_entry_bytes,
-            max_total_inflated_bytes,
-            max_archive_entries,
-            internal_limit_scale,
-        ),
-    )
-    .map(|session| XlsxZip {
-        session,
-        operation: RetainedPackageOperation::new("xlsx"),
-        worksheet_policy: WorksheetResourcePolicy::default(),
-        worksheet_policy_locked: false,
-    })
-    .map_err(ooxml_common::zip::tag_container_error)
-}
-
-/// Admit a public-boundary input as a SpreadsheetML package.
-///
-/// Fails closed with the `ooxml_common::opc` not-OOXML envelope when the bytes
-/// are not a readable ZIP, the ZIP is not an OPC package, or the package lacks
-/// `xl/workbook.xml`; no placeholder workbook is fabricated. Damage inside an
-/// admitted package (a malformed sheet part) still degrades per part inside
-/// [`parse_sheet_with`].
-fn open_workbook_package(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-    max_archive_entries: Option<u64>,
-    internal_limit_scale: Option<u32>,
-) -> Result<XlsxZip, String> {
-    let zip = open_zip_with_policy(
-        data,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        max_archive_entries,
-        internal_limit_scale,
-    )
-    .map_err(ooxml_common::opc::container_open_error)?;
-    ooxml_common::opc::require_ooxml_package(
-        &zip.session,
-        ooxml_common::resource::OoxmlFormat::Xlsx,
-    )?;
-    Ok(zip)
+    XlsxZip::open_container(data, None, None)
 }
 
 /// Test fixtures reach the public admission boundary, so each synthetic ZIP
@@ -1248,7 +1140,7 @@ fn parse_xlsx_inner_with_limits(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
 ) -> Result<ParsedWorkbook, String> {
-    let mut archive = open_workbook_package(
+    let mut archive = XlsxZip::open_package(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
@@ -4378,7 +4270,7 @@ impl XlsxArchive {
         internal_limit_scale: Option<u32>,
     ) -> Result<XlsxArchive, JsValue> {
         console_error_panic_hook::set_once();
-        let archive = open_workbook_package(
+        let archive = XlsxZip::open_package(
             data,
             max_archive_entry_bytes,
             max_total_inflated_bytes,
@@ -4453,7 +4345,7 @@ impl XlsxArchive {
             serialize_json(&workbook).map_err(|error| format!("serialize error: {error}"))
         })();
         let zip = &mut self.archive;
-        let result = settle_xlsx_operation(zip, result);
+        let result = zip.settle_operation(result);
         if result.is_err() && zip.assert_healthy().is_err() {
             self.shared = None;
         }
@@ -4875,8 +4767,7 @@ impl XlsxArchive {
     pub fn sheet_cursor_resource_usage(&self) -> Result<Vec<u8>, JsValue> {
         let usage = self
             .archive
-            .operation
-            .usage()
+            .operation_usage()
             .or(self.last_cursor_usage)
             .ok_or_else(|| JsValue::from_str("worksheet cursor usage is unavailable"))?;
         serialize_json(&usage)
@@ -4895,7 +4786,7 @@ impl XlsxArchive {
             return Err("worksheet terminal product is not awaiting acknowledgement".to_string());
         }
         let zip = &mut self.archive;
-        self.last_cursor_usage = zip.operation.usage();
+        self.last_cursor_usage = zip.operation_usage();
         let result = zip.finish_operation();
         if let Err(resource_error) = zip.assert_healthy() {
             zip.cancel_operation();
@@ -4918,7 +4809,7 @@ impl XlsxArchive {
         }
         self.terminal_awaiting_ack = false;
         self.last_cursor_pull_terminal = false;
-        self.last_cursor_usage = self.archive.operation.usage().or(self.last_cursor_usage);
+        self.last_cursor_usage = self.archive.operation_usage().or(self.last_cursor_usage);
         self.archive.cancel_operation();
     }
 
@@ -4930,7 +4821,7 @@ impl XlsxArchive {
             if let ActiveWorksheetSource::Streaming(cursor) = &mut active.source {
                 cursor.close();
             }
-            self.last_cursor_usage = self.archive.operation.usage().or(self.last_cursor_usage);
+            self.last_cursor_usage = self.archive.operation_usage().or(self.last_cursor_usage);
             self.archive.cancel_operation();
             self.last_cursor_pull_terminal = false;
         }
@@ -5020,7 +4911,7 @@ fn to_markdown_impl_with_limits(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
 ) -> Result<String, String> {
-    let mut archive = open_workbook_package(
+    let mut archive = XlsxZip::open_package(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
@@ -5117,7 +5008,7 @@ fn markdown_limit_error(archive: &mut XlsxZip, observed: u64) -> String {
 /// the WASM `parse_sheet`, then decodes the JSON bytes to a `String` — so the
 /// native and WASM paths can never drift.
 pub fn parse_sheet_native(data: &[u8], sheet_index: u32, name: &str) -> Result<String, String> {
-    let mut archive = open_workbook_package(data.to_vec(), None, None, None, None)?;
+    let mut archive = XlsxZip::open_package(data.to_vec(), None, None, None, None)?;
     parse_sheet_native_in(&mut archive, sheet_index, name)
 }
 
@@ -5129,7 +5020,7 @@ pub fn parse_sheet_native_with_worksheet_limits(
     name: &str,
     policy: WorksheetResourcePolicy,
 ) -> Result<String, String> {
-    let mut archive = open_workbook_package(data.to_vec(), None, None, None, None)?;
+    let mut archive = XlsxZip::open_package(data.to_vec(), None, None, None, None)?;
     archive.configure_worksheet_policy(policy)?;
     parse_sheet_native_in(&mut archive, sheet_index, name)
 }
@@ -5153,7 +5044,7 @@ pub fn parse_sheet_model_native(
     sheet_index: u32,
     name: &str,
 ) -> Result<xlsx_model::Worksheet, String> {
-    let mut archive = open_workbook_package(data.to_vec(), None, None, None, None)?;
+    let mut archive = XlsxZip::open_package(data.to_vec(), None, None, None, None)?;
     parse_sheet_model_native_in(&mut archive, sheet_index, name)
 }
 
@@ -5165,7 +5056,7 @@ pub fn parse_sheet_model_native_with_worksheet_limits(
     name: &str,
     policy: WorksheetResourcePolicy,
 ) -> Result<xlsx_model::Worksheet, String> {
-    let mut archive = open_workbook_package(data.to_vec(), None, None, None, None)?;
+    let mut archive = XlsxZip::open_package(data.to_vec(), None, None, None, None)?;
     archive.configure_worksheet_policy(policy)?;
     parse_sheet_model_native_in(&mut archive, sheet_index, name)
 }
@@ -8159,7 +8050,7 @@ mod package_streaming_integration_tests {
     fn production_worksheet_stream_restores_canonical_actual_overrun_and_poisons_session() {
         const LIMIT: u64 = 1024;
         let mut archive =
-            open_zip_with_limits(forged_worksheet_package(), Some(LIMIT), Some(16 * 1024))
+            XlsxZip::open_container(forged_worksheet_package(), Some(LIMIT), Some(16 * 1024))
                 .expect("forged declarations pass metadata preflight");
 
         let first = archive
@@ -8415,7 +8306,7 @@ mod rb7_partial_degradation_tests {
             };
             assert_rejected(
                 "archive",
-                open_workbook_package(bytes.to_vec(), None, None, None, None)
+                XlsxZip::open_package(bytes.to_vec(), None, None, None, None)
                     .err()
                     .expect("archive rejects"),
             );
@@ -8892,7 +8783,7 @@ mod rb7_partial_degradation_tests {
             let value: serde_json::Value = serde_json::from_slice(&payload).unwrap();
             if value["kind"] == "finished" {
                 assert!(archive.terminal_awaiting_ack);
-                assert!(archive.archive.operation.is_active());
+                assert!(archive.archive.has_active_operation());
                 assert_eq!(value["worksheet"]["rows"], serde_json::json!([]));
                 let usage: serde_json::Value =
                     serde_json::from_slice(&archive.sheet_cursor_resource_usage().unwrap())
@@ -8904,7 +8795,7 @@ mod rb7_partial_degradation_tests {
         archive.acknowledge_sheet_cursor_terminal().unwrap();
         assert!(!archive.terminal_awaiting_ack);
         assert!(archive.active_worksheet.is_none());
-        assert!(!archive.archive.operation.is_active());
+        assert!(!archive.archive.has_active_operation());
         assert!(archive.sheet_cursor_resource_usage().is_ok());
         archive.close_sheet_cursor();
     }
@@ -9198,7 +9089,7 @@ mod rb7_partial_degradation_tests {
         archive.cancel_sheet_cursor();
         assert!(!archive.terminal_awaiting_ack);
         assert!(archive.active_worksheet.is_none());
-        assert!(!archive.archive.operation.is_active());
+        assert!(!archive.archive.has_active_operation());
         assert_eq!(archive.sheet_cursor_resource_usage().unwrap(), usage);
     }
 
@@ -9219,9 +9110,9 @@ mod rb7_partial_degradation_tests {
             .as_str()
             .unwrap()
             .starts_with("xl/worksheets/missing.xml: "));
-        assert!(archive.archive.operation.is_active());
+        assert!(archive.archive.has_active_operation());
         archive.acknowledge_sheet_cursor_terminal().unwrap();
-        assert!(!archive.archive.operation.is_active());
+        assert!(!archive.archive.has_active_operation());
     }
 
     #[test]
@@ -9233,7 +9124,7 @@ mod rb7_partial_degradation_tests {
         assert!(!archive.sheet_cursor_pull_finished());
         assert!(!archive.terminal_awaiting_ack);
         assert!(archive.active_worksheet.is_none());
-        assert!(!archive.archive.operation.is_active());
+        assert!(!archive.archive.has_active_operation());
         assert!(archive.acknowledge_sheet_cursor_terminal_inner().is_err());
         archive.cancel_sheet_cursor();
         archive.close_sheet_cursor();
@@ -9253,7 +9144,7 @@ mod rb7_partial_degradation_tests {
         assert!(!archive.sheet_cursor_pull_finished());
         assert!(!archive.terminal_awaiting_ack);
         assert!(archive.active_worksheet.is_none());
-        assert!(!archive.archive.operation.is_active());
+        assert!(!archive.archive.has_active_operation());
         assert!(archive.acknowledge_sheet_cursor_terminal_inner().is_err());
     }
 
