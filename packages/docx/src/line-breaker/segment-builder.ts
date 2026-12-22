@@ -43,8 +43,8 @@ import {
   wordJapanesePunctuationRetainedExtentPt,
   wordCompressedSpaceLineFitApplies,
   wordSourceRunSpaceContinuesSequence,
-  wordBalancedConsecutiveSpaceCellApplies,
   wordBalancedLinesAndCharsGridDeltaFactor,
+  wordBalancedSpaceCellApplies,
   wordLatinSpaceFloorRatio,
   wordExternalLinkSyntaxBreakOffsets,
   isWordLineBreakDash,
@@ -952,11 +952,8 @@ export function finalizeBuiltSegments(
   }
 
   if (compatOf(environment).balanceSingleByteDoubleByteWidth) {
-    // ECMA-376 §17.15.3.3 normatively requests a 1:2 SBCS/DBCS width balance,
-    // but does not define how a proportional inter-word separator becomes a
-    // fixed-pitch half-width cell. The registered Word observation limits that
-    // projection to two-or-more explicitly authored U+0020 spaces. One normal
-    // separator remains at its natural proportional advance.
+    // WORD_BALANCED_SPACE_CELL: every U+0020 takes half an East Asian cell,
+    // except a single one between two characters set in the Latin font.
     const metricCache = new Map<string, number>();
     const adjustmentFor = (segment: LayoutTextSeg): number | undefined => {
       const service = segment.textLayoutService;
@@ -1017,40 +1014,48 @@ export function finalizeBuiltSegments(
     let naturalSpaceCache: Map<string, number> | undefined;
     let sequence: LayoutTextSeg[] = [];
     let sequenceCount = 0;
-    const flushSequence = () => {
-      if (wordBalancedConsecutiveSpaceCellApplies(sequenceCount)) {
+    // Whether a character set in the Latin font stands before the sequence.
+    let latinBefore = false;
+    const closeSequence = (latinAfter: boolean) => {
+      if (wordBalancedSpaceCellApplies(sequenceCount, latinBefore, latinAfter)) {
         for (const segment of sequence) {
           segment.widthBalanceSpaceSequence = true;
-          const adjustmentPt = adjustmentFor(segment);
-          if (adjustmentPt !== undefined) {
-            segment.widthBalanceSpaceAdjustmentPt = adjustmentPt;
-            if (segment.textShapeRequest?.languageRanges !== undefined) {
-              const parts = widthBalanceSpaceAdjustmentPartsOf(
-                segment, adjustmentPt, naturalSpaceCache ??= new Map());
-              if (parts) segment.widthBalanceSpaceAdjustmentParts = parts;
-            }
+          let adjustmentPt = adjustmentFor(segment);
+          if (adjustmentPt === undefined) continue;
+          // The run spacing is added a second time; like the first one it is
+          // not scaled by w:w, which scales the adjustment.
+          if (segment.balancedRunSpacingPt) adjustmentPt += segment.balancedRunSpacingPt / charScaleFactor(segment);
+          segment.widthBalanceSpaceAdjustmentPt = adjustmentPt;
+          if (segment.textShapeRequest?.languageRanges !== undefined) {
+            const parts = widthBalanceSpaceAdjustmentPartsOf(
+              segment, adjustmentPt, naturalSpaceCache ??= new Map());
+            if (parts) segment.widthBalanceSpaceAdjustmentParts = parts;
           }
         }
       }
       sequence = [];
       sequenceCount = 0;
+      latinBefore = latinAfter;
     };
     for (const candidate of segs) {
+      // The anchor character of a floating picture separates nothing.
+      if ('imagePath' in candidate && candidate.anchor) continue;
       if (!('text' in candidate) || candidate.script === 'complexScript') {
-        flushSequence();
+        closeSequence(false);
         continue;
       }
-      const trailingSpaces = candidate.text.length - candidate.text.replace(/ +$/u, '').length;
-      const spaceOnly = trailingSpaces > 0 && trailingSpaces === candidate.text.length;
-      if (!spaceOnly) flushSequence();
-      if (trailingSpaces > 0) {
+      const visible = candidate.text.replace(/ +$/u, '');
+      if (visible !== '') {
+        const latin = candidate.script === 'ascii' || candidate.script === 'highAnsi';
+        closeSequence(latin && !visible.startsWith('\u00a0'));
+        latinBefore = latin;
+      }
+      if (visible.length < candidate.text.length) {
         sequence.push(candidate);
-        sequenceCount += trailingSpaces;
-      } else {
-        flushSequence();
+        sequenceCount += candidate.text.length - visible.length;
       }
     }
-    flushSequence();
+    closeSequence(false);
   }
 
   // A run's explicit U+0020 advance (set by producers other than DOCX)
