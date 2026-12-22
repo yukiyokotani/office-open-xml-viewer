@@ -13,6 +13,9 @@ import {
 
 export interface WrapOracle {
   readonly hasExclusions?: boolean;
+  /** Every wrapped object is a drawing that states the least gap a line may
+   * start in (WORD_SQUARE_WRAP_GAP): a paragraph mark asks for nothing more. */
+  readonly statesLeastGaps?: boolean;
   lineWindow(input: {
     readonly topYPt: number;
     readonly minimumStartWidthPt: number;
@@ -58,6 +61,8 @@ export function createFloatWrapOracle(
   const prepared = prepareFloatWrap(activeFloats);
   return {
     hasExclusions: activeFloats.length > 0,
+    statesLeastGaps: activeFloats.every((float) => float.mode === 'topAndBottom'
+      || (float.leastBoundedGapPt !== undefined && float.bandStartInclusive !== true)),
     lineWindow: ({
       topYPt,
       minimumStartWidthPt,

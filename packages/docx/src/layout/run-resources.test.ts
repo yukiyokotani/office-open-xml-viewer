@@ -1,3 +1,4 @@
+import { buildDocxCompatProfile } from './compat-profile.js';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
 import { acquireParagraphLayout, layoutParagraph, sliceParagraphLayout } from './paragraph.js';
@@ -206,6 +207,7 @@ function acquireSameParagraph(
     },
     measurer: { context: sameParagraphMeasureContext, fontFamilyClasses: {} },
     environment: {
+      compat: buildDocxCompatProfile({ compatibilityMode: 15 }),
       pageIndex: 0, totalPages: 1, documentHasEastAsianText: false,
       pageWritingMode: overrides?.pageWritingMode ?? (
         overrides?.verticalPageFrame ? 'vertical-rl' : 'horizontal-tb'

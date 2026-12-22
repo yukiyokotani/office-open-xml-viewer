@@ -50,7 +50,6 @@ function previousGates(s: DocxCompatSettingsInput) {
     thaiDistributeProportionalSpread: (mode ?? 0) < 15,
     kashidaLineFitMode15: mode === 15,
     justifiedInterwordCompression: mode === 15,
-    preservePre15AnchorLine: mode !== 15,
     mode14TightAnchor: mode === 14,
     mode14ColumnLineStartOrigin: mode === 14,
     throughWrapStepsLines: mode === 15,
@@ -141,7 +140,7 @@ describe('DocxCompatProfile', () => {
         latinInterwordXavgFloor: _xavg, cjkClosingMarkHangProfile: _hang,
         verticalExactLineAxisMode15: _verticalExactLineAxis,
         latinLineEndMarksInside, dashLineBreaks, overBandCantSplitRow, repeatedHeaderRowAdmission, nestedTableHeaderRows,
-        repeatedHeaderRowFields, overBandExactRow, overBandCellUnit,
+        repeatedHeaderRowFields, overBandExactRow, overBandCellUnit, squareWrapGap,
         ...booleans
       } = profile;
       const mode = settings.compatibilityMode;
@@ -154,6 +153,7 @@ describe('DocxCompatProfile', () => {
       // Measured with mode 15 only (no compatibilityMode: a follow-up).
       expect(overBandCellUnit, JSON.stringify(settings))
         .toBe(mode === 15 ? 'unclipped' : 'clip');
+      expect(squareWrapGap, JSON.stringify(settings)).toBe(mode === undefined || mode < 15 ? 'sole' : 'least');
       expect(nestedTableHeaderRows, JSON.stringify(settings)).toBe('once');
       expect(repeatedHeaderRowFields, JSON.stringify(settings)).toBe('first-occurrence');
       // The producer setting of a model that is not a Word document keeps
@@ -161,8 +161,8 @@ describe('DocxCompatProfile', () => {
       const plain = buildDocxCompatProfile({ ...settings, __plainTableRowPagination: true });
       expect([
         plain.overBandCantSplitRow, plain.repeatedHeaderRowAdmission, plain.nestedTableHeaderRows,
-        plain.repeatedHeaderRowFields, plain.overBandExactRow, plain.overBandCellUnit,
-      ]).toEqual(['clip', 'header-rows', 'repeat', 'each-page', 'plain', 'clip']);
+        plain.repeatedHeaderRowFields, plain.overBandExactRow, plain.overBandCellUnit, plain.squareWrapGap,
+      ]).toEqual(['clip', 'header-rows', 'repeat', 'each-page', 'plain', 'clip', 'fit']);
       expect(latinLineEndMarksInside, JSON.stringify(settings))
         .toBe(mode === 15 || mode === 16 ? 'paragraphs' : mode === 14 ? 'cells' : 'none');
       expect(dashLineBreaks, JSON.stringify(settings)).toBe('all');

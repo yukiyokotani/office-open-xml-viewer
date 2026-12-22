@@ -91,7 +91,7 @@ export const WORD_EMPTY_MARK_FLOAT_SIDE_GAP = defineCompatibilityRule({
     kind: 'regression-test',
     reference: 'packages/docx/src/float-line-start-one-inch.test.ts#keeps an anchor-host metric-only line on the paragraph-mark threshold',
   },
-  description: 'An empty or anchor-only paragraph-mark line may start beside a square-wrapped object when the available side gap can hold the paragraph mark em; Word controls also admit visible text by its next atom, rather than a universal width. Evidence (observed Office behaviour): issue #676 / PR #696 and PR #1035; the issue #1670 controls of word-float-gap-flow (Word 16.113.2 macOS, Windows Word 16.0.20430) cover the empty-mark threshold.',
+  description: 'An empty or anchor-only paragraph-mark line may start beside a frame or floating table (word-square-wrap-gap covers drawings) when the available side gap can hold the paragraph mark em; Word controls also admit visible text by its next atom, rather than a universal width. Evidence (observed Office behaviour): issue #676 / PR #696 and PR #1035; the issue #1670 controls of word-float-gap-flow (Word 16.113.2 macOS, Windows Word 16.0.20430) cover the empty-mark threshold.',
 });
 
 export function wordEmptyMarkMinimumStartWidthPx(
@@ -101,11 +101,27 @@ export function wordEmptyMarkMinimumStartWidthPx(
   return paragraphMarkEmPt * scale;
 }
 
+export const WORD_SQUARE_WRAP_GAP = defineCompatibilityRule({
+  id: 'word-square-wrap-gap',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'issue-2545-square-wrap-gap',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'Which free gap beside a drawing with square wrapping holds a line. (1) In every mode a gap between two drawings, or a drawing and the column\'s edge, holds a line only from 18pt on: at 17.5pt an empty paragraph and a one-letter word go below the picture, at 18pt they stand in the gap, before, after and between pictures, for marks of 8, 11 and 24pt, on and off an 18pt lines grid. The gap is measured in the column, not between the paragraph\'s indents: a 20pt gap still holds the mark of a paragraph indented into it by 5 to 15pt, whatever is left. (2) From mode 15 the gap holds the line only when its first word fits; else the line goes directly below the picture. (3) Before mode 15 (12 and 14 measured; see word-overlong-head-after-anchor for an omitted mode; 11 is taken with them) the only such gap of the column holds the line whatever the word needs, and the word is broken in it: "abcd" takes 2 lines and "abcdefghij" 3 in a 20pt gap. A paragraph that lies outside that gap by its indents sets one character a line at the gap\'s start. With two or more such gaps a word that fits none is not broken: the line moves down by whole line heights until the word fits (80.5pt = 13.43 + 5 lines, past a picture that ends at 73.4pt). The anchor may be in the same, an earlier or a page-anchored paragraph. Windows Word controls, one property each. Not covered: frames and floating tables, tight and through contours and a numbered first line keep the first word\'s or the mark\'s width as the least gap; an inline object wider than the gap goes below in every mode; header text of mode 14, which Word sets over the picture; paragraphs narrower than one word (12pt and less).',
+});
+
+/** WORD_SQUARE_WRAP_GAP: the least width of a gap that holds a line, between
+ * two drawings or a drawing and the column's edge. */
+export const WORD_SQUARE_WRAP_LEAST_GAP_PT = 18;
+
 export const WORD_FLOAT_GAP_FLOW = defineCompatibilityRule({
   id: 'word-float-gap-flow',
   evidence: { kind: 'office-observation', syntheticFixtureId: 'float-gap-continuation',
     application: 'Microsoft Word', version: '16.113.2', platform: 'macOS 27.0' },
-  description: 'Issue #1670 controlled exports in modes 14 and 15 fill successive gaps on one baseline in paragraph reading order, then restart at the leading gap of the next baseline. Two/three-gap square and rectangular tight/through controls, left/right/largest restrictions, 20–100pt gaps, 10/20pt text, alignment, indents, padding, empty marks and Hebrew RTL establish atom-fit admission, including 40pt gaps. An unbroken Latin word too wide for every gap moves below the object. These controls supersede the one-inch inference from issue #676. Geometry remains fail-closed on non-finite input and unavailable polygon contours; emergency splitting is retained in a full paragraph band. Windows Word 16.0 build 16.0.20430 retest is consistent within the tested subset; see the officeObservations entry for this rule in scripts/docx-compatibility-microsoft-evidence.json for values and evidence limits.',
+  description: 'Issue #1670 controlled exports in modes 14 and 15 fill successive gaps on one baseline in paragraph reading order, then restart at the leading gap of the next baseline. Two/three-gap square and rectangular tight/through controls, left/right/largest restrictions, 20–100pt gaps, 10/20pt text, alignment, indents, padding, empty marks and Hebrew RTL establish atom-fit admission, including 40pt gaps. An unbroken Latin word too wide for every gap moves below the object (word-square-wrap-gap: not with a single gap before mode 15). These controls supersede the one-inch inference from issue #676. Geometry remains fail-closed on non-finite input and unavailable polygon contours; emergency splitting is retained in a full paragraph band. Windows Word 16.0 build 16.0.20430 retest is consistent within the tested subset; see the officeObservations entry for this rule in scripts/docx-compatibility-microsoft-evidence.json for values and evidence limits.',
 });
 
 /** ECMA-376 §21.1.2.1.1 names lIns/tIns/rIns/bIns by the edges of the text

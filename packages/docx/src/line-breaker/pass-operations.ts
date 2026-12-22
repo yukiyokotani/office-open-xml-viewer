@@ -285,6 +285,8 @@ export class LineGapRejection extends Error {
     readonly requiredWidth: number,
     /** Complete units precede the forced unit: end the fragment before it. */
     readonly stopBefore?: LineBoundary,
+    /** The forced unit is an object, which no gap can break. */
+    readonly object?: boolean,
   ) {
     super('A narrowed float gap cannot admit the line-head unit');
     this.name = 'LineGapRejection';
@@ -727,7 +729,7 @@ function placeLineWindow(
     const admits = textWindow && clearAdmits
       ? (window: Readonly<{ topY: number; xOffset: number; maxWidth: number }>) =>
         clearAdmits(x, window) && (givenAdmits === undefined || givenAdmits(window))
-      : givenAdmits;
+      : givenAdmits ?? (transaction.objectHead ? () => true : undefined);
     const hints = baselineHints ?? (textWindow ? clearHints : undefined);
     // LibreOffice measures the paragraph's indents from the edge of the
     // area beside a float: the window is solved on the column band and the
@@ -980,7 +982,9 @@ export function performForcedPlacement(
     }
   }
   const lead = committed ? breakerState.currentLine[unitStart] : undefined;
-  throw new LineGapRejection(requiredWidth, lead?.src ? { ...lead.src } : undefined);
+  const unit = breakerState.inHand;
+  throw new LineGapRejection(requiredWidth, lead?.src ? { ...lead.src } : undefined,
+    unit !== undefined && ('imagePath' in unit || 'math' in unit));
 }
 
 /** Lower bound of a queued unit's line-head advance, from placement's measures. */
@@ -1023,6 +1027,7 @@ export function performRejectGap(
     return;
   }
   transaction.stopBefore = null;
+  if (rejection.object) transaction.objectHead = true;
   const rejected = transaction.window;
   const numbering = breakerState.isFirst ? operationState.wrapCtx?.numberingFirstLine : undefined;
   if (numbering && transaction.cursor === null) {

@@ -264,6 +264,7 @@ function model(paragraphs: DocParagraph[] = [
     footnotes: [],
     endnotes: [],
     fontFamilyClasses: {},
+    settings: { compatibilityMode: 15 },
   } as unknown as DocxDocumentModel;
 }
 

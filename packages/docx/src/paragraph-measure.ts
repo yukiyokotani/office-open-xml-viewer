@@ -307,6 +307,9 @@ export function measureParagraph(
     if (spacing?.rule === 'atLeast') return Math.min(advancePt, descentPt);
     return Math.max(0, advancePt - ascentPt);
   };
+  // Beside drawings the gap alone decides (WORD_SQUARE_WRAP_GAP).
+  const markStartWidthPt = placement.wrap?.statesLeastGaps === true
+    ? 0 : wordEmptyMarkMinimumStartWidthPx(getDefaultFontSize(paragraph), 1);
   // `emptyMark`: the paragraph has no content at all. A mark line that only
   // carries wrap-float anchors is not an empty paragraph mark.
   const measureMarkOnly = (emptyMark: boolean): MeasuredParagraph => {
@@ -334,11 +337,8 @@ export function measureParagraph(
     if (placement.wrap) {
       const window = placement.wrap.lineWindow({
         topYPt: markTopPt,
-        minimumStartWidthPt: getDefaultFontSize(paragraph),
-        squareMinimumStartWidthPt: wordEmptyMarkMinimumStartWidthPx(
-          getDefaultFontSize(paragraph),
-          1,
-        ),
+        minimumStartWidthPt: markStartWidthPt,
+        squareMinimumStartWidthPt: markStartWidthPt,
         probeHeightPt: markAdvancePt,
         paragraphXPt,
         maximumWidthPt: paragraphWidthPt,
@@ -707,7 +707,6 @@ export function measureParagraph(
   const wrapContext: WrapLayoutCtx | undefined = placement.wrap
     ? {
         startPageY: cursorPt,
-        preservePre15AnchorLine: compat.preservePre15AnchorLine,
         resolveLineAdvances: (lines) => allocateLines(lines).allocations.map(line => line.advancePt),
         paraX: paragraphXPt,
         // Raw COLUMN band (placement) for the topAndBottom gate; paraX above is
@@ -716,10 +715,7 @@ export function measureParagraph(
         columnXPt: placement.paragraphXPt,
         columnWidthPt: placement.availableWidthPt,
         floats: [],
-        paragraphMarkLineStartWidth: wordEmptyMarkMinimumStartWidthPx(
-          getDefaultFontSize(paragraph),
-          1,
-        ),
+        paragraphMarkLineStartWidth: markStartWidthPt,
         hasExclusions: placement.wrap!.hasExclusions,
         ...(environment.numberingFirstLine && !continuation
           ? { numberingFirstLine: environment.numberingFirstLine } : {}),
