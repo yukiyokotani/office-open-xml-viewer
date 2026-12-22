@@ -90,6 +90,10 @@ if (bitmap) {
           </table>
         </div>
         <p>
+          A DOCX that needs glyph selection or font measurement available only on the main thread
+          is rendered there even in <code>worker</code> mode, with a console warning.
+        </p>
+        <p>
           Both modes need to start a module Worker, so opaque-origin iframes such as
           <code>sandbox="allow-scripts"</code> are not a supported embedding setup. For a regular
           iframe, omit <code>sandbox</code>. To keep sandbox restrictions, serve the viewer
@@ -166,8 +170,8 @@ if (bitmap) {
         <p>
           Legacy .doc, .xls and .ppt reading is a separate, experimental opt-in package,
           <code>@silurus/ooxml-legacy-office</code>. Pass each format's reader as its own option,
-          such as <code>&#123; legacyDoc &#125;</code>; unsupported content rejects instead of producing a partial
-          document. The viewer and add-on versions must match exactly.
+          such as <code>&#123; legacyDoc &#125;</code>. Some unsupported structures reject the file; other details are
+          left out or approximated. The viewer and add-on versions must match exactly.
           <a href="/legacy-office">Install and enable legacy sources →</a>
         </p>
         <h3>Experimental OpenDocument add-on</h3>
