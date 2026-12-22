@@ -7,9 +7,11 @@
 //    ownership markers are emitted by scripts/optional-renderer-markers.mjs.
 //  - legacy Office model sources (`doc`, `xls`, `ppt`): see checkLegacySource.
 //  - default lazy renderers (`classic-chart`): see checkLazyRenderer.
+//  - the stand-alone picture entry (`metafile`): see checkMetafileEntry.
 //
 // Usage: node scripts/check-optional-entries.mjs <chart-ex|three-d|region-map|tiff> [dist]
 //        node scripts/check-optional-entries.mjs classic-chart [dist]
+//        node scripts/check-optional-entries.mjs metafile [dist]
 //        node scripts/check-optional-entries.mjs <doc|xls|ppt> [legacy dist]
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -177,6 +179,37 @@ export async function checkLazyRenderer(name, { distDir = 'dist' } = {}) {
   return `lazy ${renderer.label} bundle boundary verified (${chunks[0]})`;
 }
 
+// Report strings of the EMF and WMF players, which minification keeps. The
+// check fails when a player no longer contains its string, so a reworded
+// report cannot turn it into a check of nothing.
+export const METAFILE_PLAYERS = { emf: 'EMF record stream (', wmf: 'META_SETROP2 (' };
+
+/**
+ * Verify the stand-alone EMF/WMF picture entry of the published dist:
+ *
+ *  - `metafile.mjs` exports a renderer and reaches both players;
+ *  - it reaches no parser (WASM asset or worker) and no other optional or
+ *    lazy renderer, so rendering one picture loads no document code;
+ *  - no default entry reaches the EMF player through static imports: format
+ *    entries load it with the first EMF picture.
+ */
+export async function checkMetafileEntry({ distDir = 'dist' } = {}) {
+  const dist = resolve(distDir);
+  const entry = 'metafile.mjs';
+  const closure = await dependencyClosure(join(dist, entry), ANY_RELATIVE_EDGE);
+  const module = await import(pathToFileURL(join(dist, entry)).href);
+  if (typeof module.metafile?.render !== 'function') throw new Error(`${entry} does not export a usable metafile renderer`);
+  for (const [format, text] of Object.entries(METAFILE_PLAYERS)) {
+    if (!closure.some(({ source }) => source.includes(text))) throw new Error(`${entry} does not reach the ${format.toUpperCase()} player`);
+  }
+  const others = [...Object.values(OPTIONAL_RENDERERS), ...Object.values(LAZY_RENDERERS)].map(({ marker }) => marker);
+  for (const marker of ['.wasm', 'new Worker(', ...others]) assertAbsent(closure, marker, entry);
+  for (const other of DEFAULT_ENTRIES) {
+    assertAbsent(await dependencyClosure(join(dist, other), STATIC_SIBLING_EDGE, STATIC_SIBLING_EDGE_WIDE), METAFILE_PLAYERS.emf, other);
+  }
+  return 'stand-alone metafile bundle boundary verified';
+}
+
 async function filesUnder(directory) {
   const out = [];
   for (const item of await readdir(directory, { withFileTypes: true })) {
@@ -306,9 +339,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.log(await checkOptionalRenderer(name, { distDir }));
   } else if (Object.hasOwn(LAZY_RENDERERS, name)) {
     console.log(await checkLazyRenderer(name, { distDir }));
+  } else if (name === 'metafile') {
+    console.log(await checkMetafileEntry({ distDir }));
   } else if (Object.hasOwn(LEGACY_SOURCES, name)) {
     console.log(await checkLegacySource(name, { distDir }));
   } else {
-    throw new Error(`usage: check-optional-entries.mjs <${[...Object.keys(OPTIONAL_RENDERERS), ...Object.keys(LAZY_RENDERERS), ...Object.keys(LEGACY_SOURCES)].join('|')}> [dist]`);
+    throw new Error(`usage: check-optional-entries.mjs <${[...Object.keys(OPTIONAL_RENDERERS), ...Object.keys(LAZY_RENDERERS), 'metafile', ...Object.keys(LEGACY_SOURCES)].join('|')}> [dist]`);
   }
 }
