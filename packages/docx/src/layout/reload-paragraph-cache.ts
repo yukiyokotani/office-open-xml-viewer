@@ -283,8 +283,9 @@ const openSessions = new Set<ReloadParagraphSession>();
 
 /** A timer that does not keep a Node process alive. */
 function later(callback: () => void, delayMs: number): ReturnType<typeof setTimeout> {
-  const timer: ReturnType<typeof setTimeout> | { unref?: () => void } = setTimeout(callback, delayMs);
-  if (typeof timer === 'object') timer.unref?.();
+  const timer: unknown = setTimeout(callback, delayMs);
+  // A number in a browser.
+  if (typeof timer === 'object' && timer !== null && 'unref' in timer && typeof timer.unref === 'function') timer.unref();
   return timer as ReturnType<typeof setTimeout>;
 }
 
