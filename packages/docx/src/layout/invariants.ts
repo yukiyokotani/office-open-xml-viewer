@@ -73,7 +73,9 @@ function plainDataPath(root: string, parts: readonly (string | number)[]): strin
   return path;
 }
 
-function assertPlainData(value: unknown, path: string, ancestors = new WeakSet<object>(), deferPages = false): void {
+/** With `seal`, each node is also frozen once its whole subgraph passed: the
+ * checks and the freeze then share one visit per node. */
+function assertPlainData(value: unknown, path: string, deferPages = false, seal = false): void {
   // Keep one mutable ancestry path for the walk. Rendering a string at each
   // property used to allocate one full path per node on every finalization.
   const parts: (string | number)[] = [];
@@ -82,12 +84,14 @@ function assertPlainData(value: unknown, path: string, ancestors = new WeakSet<o
   // each shared node several times (about 3.7 visits per unique object on a
   // long document), allocating a key list and one descriptor per property on
   // every visit. Validating a node is a pure function of its subgraph: the
-  // walk never mutates, a node is recorded only after its whole subgraph
-  // passed (so the first violation still throws at its first path), and a
-  // completed node can never be an ancestor. Skipping repeat visits is
-  // therefore exact. The set lives for one call (one page at finalization),
-  // so it never adds document-sized state at the retained-layout peak.
-  const completed = new Set<object>();
+  // walk changes no value, and the first violation ends it. Skipping
+  // repeat visits is therefore exact. The set lives for one call (one page at
+  // finalization), so it never adds document-sized state at the retained-layout
+  // peak.
+  // A node enters the set when its visit starts, so a repeat visit is either
+  // complete or an ancestor (a cycle); only then is the path searched for it.
+  const visited = new Set<object>();
+  const ancestors: object[] = [];
   const walk = (current: unknown, skipPageContents: boolean): void => {
     if (current === null || typeof current === 'string' || typeof current === 'boolean') return;
     if (typeof current === 'number') {
@@ -99,12 +103,16 @@ function assertPlainData(value: unknown, path: string, ancestors = new WeakSet<o
     if (typeof current !== 'object') {
       throw new LayoutInvariantError('INVALID_GEOMETRY', `${plainDataPath(path, parts)} contains ${typeof current}`);
     }
-    if (completed.has(current)) return;
-    if (ancestors.has(current)) {
-      throw new LayoutInvariantError('INVALID_GEOMETRY', `${plainDataPath(path, parts)} contains a cycle`);
+    // A record walked with deferred page contents is never recorded: it has
+    // not validated them.
+    if (skipPageContents || visited.has(current)) {
+      if (ancestors.includes(current)) {
+        throw new LayoutInvariantError('INVALID_GEOMETRY', `${plainDataPath(path, parts)} contains a cycle`);
+      }
+      if (!skipPageContents) return;
     }
-
-    ancestors.add(current);
+    if (!skipPageContents) visited.add(current);
+    ancestors.push(current);
     try {
       if (Array.isArray(current)) {
         let indexCount = 0;
@@ -137,7 +145,7 @@ function assertPlainData(value: unknown, path: string, ancestors = new WeakSet<o
         if (indexCount !== current.length) {
           throw new LayoutInvariantError('INVALID_GEOMETRY', `${plainDataPath(path, parts)} is sparse`);
         }
-        if (!skipPageContents) completed.add(current);
+        if (seal) Object.freeze(current);
         return;
       }
 
@@ -161,10 +169,9 @@ function assertPlainData(value: unknown, path: string, ancestors = new WeakSet<o
           parts.pop();
         }
       }
-      // A record walked with deferred page contents has not validated them.
-      if (!skipPageContents) completed.add(current);
+      if (seal) Object.freeze(current);
     } finally {
-      ancestors.delete(current);
+      ancestors.pop();
     }
   };
   walk(value, deferPages);
@@ -611,11 +618,11 @@ function requireDrawingCommands(commands: DrawingLayout['commands'], path: strin
   });
 }
 
-function* assertDocumentLayoutUncheckedSteps(layout: DocumentLayout): Generator<number, void, void> {
+function* assertDocumentLayoutUncheckedSteps(layout: DocumentLayout, seal: boolean): Generator<number, void, void> {
   // Validate the root and the pages array now, then validate each complete page
   // before yielding. This preserves the plain-data contract while giving the
   // scheduler a safe suspension point in the formerly monolithic final walk.
-  assertPlainData(layout, 'layout', new WeakSet<object>(), true);
+  assertPlainData(layout, 'layout', true);
   layout.diagnostics.forEach((diagnostic, index) => {
     const path = `diagnostics[${index}]`;
     if (!LAYOUT_DIAGNOSTIC_CODES.has(diagnostic.code)) {
@@ -640,7 +647,7 @@ function* assertDocumentLayoutUncheckedSteps(layout: DocumentLayout): Generator<
   });
   const documentRetainedNodeIds = new Set<string>();
   for (const [pageIndex, page] of layout.pages.entries()) {
-    assertPlainData(page, `layout.pages[${pageIndex}]`);
+    assertPlainData(page, `layout.pages[${pageIndex}]`, false, seal);
     if (!Number.isInteger(page.pageIndex) || page.pageIndex !== pageIndex) {
       throw new LayoutInvariantError(
         'INVALID_REFERENCE',
@@ -1153,9 +1160,9 @@ export function assertDocumentLayout(layout: DocumentLayout): void {
   for (const _step of assertDocumentLayoutSteps(layout)) { /* drain */ }
 }
 
-function* assertDocumentLayoutSteps(layout: DocumentLayout): Generator<number, void, void> {
+function* assertDocumentLayoutSteps(layout: DocumentLayout, seal = false): Generator<number, void, void> {
   try {
-    yield* assertDocumentLayoutUncheckedSteps(layout);
+    yield* assertDocumentLayoutUncheckedSteps(layout, seal);
   } catch (error) {
     if (error instanceof LayoutInvariantError) throw error;
     if (error instanceof TypeError || error instanceof RangeError) {
@@ -1275,13 +1282,10 @@ export function* assertAndDeepFreezeDocumentLayoutSteps(
   if (verifiedFrozenDocumentLayouts.has(layout)) {
     return layout as DeepReadonly<DocumentLayout>;
   }
-  yield* assertDocumentLayoutSteps(layout);
-  const seen = new WeakSet<object>();
-  for (const page of layout.pages) {
-    deepFreeze(page, seen);
-    yield FINALIZATION_SUSPENSION;
-  }
-  const frozen = deepFreeze(layout, seen);
+  // Each page is frozen by the walk that validates it; what is left is the
+  // document record around the pages.
+  yield* assertDocumentLayoutSteps(layout, true);
+  const frozen = deepFreeze(layout, new WeakSet<object>(layout.pages));
   frozenDocumentLayouts.add(frozen);
   verifiedFrozenDocumentLayouts.add(frozen);
   return frozen;
