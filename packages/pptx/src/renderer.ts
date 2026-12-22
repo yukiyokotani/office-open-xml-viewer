@@ -22,7 +22,7 @@ import {
 } from '@silurus/ooxml-core/internal/part-failures';
 import type { PptxPartFailure } from './part-failures.js';
 import {
-  normalizeLocalFontMetricFamily, farEastFaceClass, fontFamilyOwningText,
+  normalizeLocalFontMetricFamily, farEastFaceClass, fontFamilyOwningAscii, fontFamilyOwningText,
   type CanvasFontBoxProbeContext, type OwningFamily,
 } from '@silurus/ooxml-core';
 import { containsCjkScript, fallbackFamilyList, fallbackScriptsOf, nonCjkFallbackGroups, type ScriptFallbackGroup } from '@silurus/ooxml-core/internal/script-preload-accumulator';
@@ -273,9 +273,13 @@ export interface RenderContext {
   symbolFaces?: SymbolFaceOracle;
   /** Line-metric answers of this render (lineMetricFor): which family of a
    *  stack paints a text, and the measured box of that face. Both depend on
-   *  the faces of the painting canvas's document at render time, so they are
-   *  kept for one render only. Created by renderSlide, or on first use. */
+   *  the faces of the painting canvas's document at render time. Created by
+   *  renderSlide, or on first use. */
   lineFaces?: RenderLineFaces;
+  /** The painting realm's font faces, as an object that stays the same while
+   *  they do (core symbol-face-cache.ts `faces`): answers that name a family
+   *  are kept under it, across the presentation's renders. */
+  realmFaces?: () => object | undefined;
   /** Canvas fonts built for this render (buildFont), for the font sources and
    *  embedded-font aliases they were built with. Created on first use. */
   fontStrings?: {
@@ -1624,34 +1628,100 @@ function composeFont(
   return `${style}${weight}${sizePx}px ${scopeServedFontFamilies(stack, rc.fontSources?.families)}`;
 }
 
-/** Per-render line-metric caches (RenderContext.lineFaces). */
+/** Line-metric caches of one render, or of one state of a realm's font faces
+ *  ({@link keptLineFaces}). Keyed by document content, and so bounded. */
 interface RenderLineFaces {
-  readonly owners: Map<string, OwningFamily | null>;
+  /** Per Canvas font as painted, the owners of its family list (one entry
+   *  for all sizes of a list). */
+  readonly fonts: Map<string, FontOwners>;
+  readonly lists: Map<string, FontOwners>;
   readonly metrics: PowerPointFaceMetricsCache;
+  /** Entries of `fonts` and of every list's `texts`. */
+  size: number;
+}
+
+/** Which family of one list paints a text. */
+interface FontOwners {
+  /** The list at the face-metrics probe size. */
+  readonly font: string;
+  /** The answer for every printable-ASCII text, once asked. */
+  ascii?: OwningFamily | null | 'mixed';
+  readonly texts: Map<string, OwningFamily | null>;
 }
 
 const OWNING_FACE_LIMIT = 4096;
+const PRINTABLE_ASCII_RE = /^[ -~]+$/u;
+
+/** A presentation's answers by the realm's font faces
+ *  (RenderContext.realmFaces). Only a family named before every generic of
+ *  its list is kept: a generic is another face in another language, which a
+ *  canvas inherits from where it is attached or was made, so answers that
+ *  asked one stay with their render, as does a generic's box. */
+const lineFacesByRealm = new WeakMap<object, RenderLineFaces>();
+
+const createLineFaces = (): RenderLineFaces => ({ fonts: new Map(), lists: new Map(), metrics: new Map(), size: 0 });
 
 function renderLineFaces(rc: RenderContext): RenderLineFaces {
-  rc.lineFaces ??= { owners: new Map(), metrics: new Map() };
-  return rc.lineFaces;
+  return rc.lineFaces ??= createLineFaces();
 }
 
+function keptLineFaces(rc: RenderContext): RenderLineFaces {
+  const faces = rc.realmFaces?.();
+  if (!faces) return renderLineFaces(rc);
+  let kept = lineFacesByRealm.get(faces);
+  if (!kept) lineFacesByRealm.set(faces, kept = createLineFaces());
+  return kept;
+}
+
+function countOwner(caches: RenderLineFaces): void {
+  if (caches.size >= OWNING_FACE_LIMIT) {
+    caches.fonts.clear();
+    caches.lists.clear();
+    caches.size = 0;
+  }
+  caches.size += 1;
+}
+
+function fontOwners(caches: RenderLineFaces, font: string): FontOwners {
+  const cached = caches.fonts.get(font);
+  if (cached) return cached;
+  countOwner(caches);
+  // Ownership does not depend on the size.
+  const probe = atProbeSize(font);
+  let owners = caches.lists.get(probe);
+  if (!owners) caches.lists.set(probe, owners = { font: probe, texts: new Map() });
+  caches.fonts.set(font, owners);
+  return owners;
+}
+
+/** Texts are asked cluster by cluster, so the printable-ASCII ones, most of
+ *  a Latin deck, share one proof per list. */
 function owningFace(
   ctx: CanvasFontBoxProbeContext,
+  render: RenderLineFaces,
+  kept: RenderLineFaces,
   font: string,
   text: string,
-  rc: RenderContext,
 ): OwningFamily | null | undefined {
-  const entries = renderLineFaces(rc).owners;
-  const key = `${font}\0${text}`;
-  const cached = entries.get(key);
-  if (cached !== undefined) return cached;
-  const owner = fontFamilyOwningText(ctx, font, text);
+  const [here, across] = [fontOwners(render, font), fontOwners(kept, font)];
+  const store = (owner: OwningFamily | null | 'mixed') =>
+    owner && owner !== 'mixed' && !owner.pastGeneric ? across : here;
   // An unjudged realm (sentinels not loaded yet) is asked again next time.
+  if (PRINTABLE_ASCII_RE.test(text)) {
+    let owner = across.ascii ?? here.ascii;
+    if (owner === undefined) {
+      owner = fontFamilyOwningAscii(ctx, here.font);
+      if (owner === undefined) return undefined;
+      store(owner).ascii = owner;
+    }
+    if (owner !== 'mixed') return owner;
+  }
+  const cached = across.texts.get(text) ?? here.texts.get(text);
+  if (cached !== undefined) return cached;
+  const owner = fontFamilyOwningText(ctx, here.font, text);
   if (owner !== undefined) {
-    if (entries.size >= OWNING_FACE_LIMIT) entries.clear();
-    entries.set(key, owner);
+    countOwner(store(owner) === here ? render : kept);
+    store(owner).texts.set(text, owner);
   }
   return owner;
 }
@@ -1690,24 +1760,25 @@ function lineMetricFor(
 ): PowerPointFaceMetrics | undefined {
   if (!ctx) return undefined;
   const farEast = farEastFaceClass({ charset: parseFontDataByte(fontData?.charset) });
-  // Ownership does not depend on the size; the box is read at the probe size.
   const font = paintFont ?? buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, text, fontData);
-  const owner = owningFace(ctx, font, text || ' ', rc);
-  const cache = renderLineFaces(rc).metrics;
+  const [render, kept] = [renderLineFaces(rc), keptLineFaces(rc)];
+  const owner = owningFace(ctx, render, kept, font, text || ' ');
   if (owner !== undefined) {
     if (!owner) return undefined;
     // A served or embedded alias identifies the same face. A generic or
     // substitute owns its measured box but has no claim to this charset.
-    const key = fontFamilyKey(normalizeFontFamily(family, rc));
-    const ownerFarEast = farEast && !owner.generic
-      && (fontFamilyKey(owner.family) === key || owner.family === rc.fontSources?.families.get(key));
-    return powerPointFaceMetrics(ctx, atProbeSize(owner.font), ownerFarEast, cache);
+    let ownerFarEast = farEast && !owner.generic;
+    if (ownerFarEast) {
+      const key = fontFamilyKey(normalizeFontFamily(family, rc));
+      ownerFarEast = fontFamilyKey(owner.family) === key || owner.family === rc.fontSources?.families.get(key);
+    }
+    return powerPointFaceMetrics(ctx, owner.font, ownerFarEast, (owner.generic ? render : kept).metrics);
   }
   if (CSS_GENERIC_FAMILIES.has(family)) return undefined;
   const normalized = normalizeFontFamily(family, rc);
   const embedded = rc.embeddedFontAuthoredFamilies?.has(normalized) === true;
   if (!embedded && !familyInstalled(authoredFamilyOf(normalized, rc), rc)) return undefined;
-  return powerPointFaceMetrics(ctx, buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, ''), farEast, cache);
+  return powerPointFaceMetrics(ctx, buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, ''), farEast, render.metrics);
 }
 
 /**
@@ -2157,8 +2228,14 @@ export function paragraphInputRuns(
     // (normalizeFontFamily) only measures and paints, so the record is read
     // under the authored typeface.
     const childAttributes = run.characterChildAttributes;
-    const fontDataFor = (slot: PptxFontSlot, face: string | null | undefined): PptxTextFontData | undefined =>
-      runTextFontData(childAttributes, slot, face ? authoredFamilyOf(face, rc) : face);
+    // Asked for every cluster: one answer per slot and face of the run.
+    const fontData = new Map<string, PptxTextFontData | undefined>();
+    const fontDataFor = (slot: PptxFontSlot, face: string | null | undefined): PptxTextFontData | undefined => {
+      if (!childAttributes?.[slot] || !face) return undefined;
+      const key = `${slot}\0${face}`;
+      if (!fontData.has(key)) fontData.set(key, runTextFontData(childAttributes, slot, authoredFamilyOf(face, rc)));
+      return fontData.get(key);
+    };
     const eaSlot: PptxFontSlot = run.fontFamilyEa ? 'ea' : 'latin';
     const eaRc = emptyEaLang ? { ...rc, cjkFallback: emptyEaLang } : rc;
     const eaFont = buildFont(bold, italic, drawSizePx, familyEa, eaRc, rawText, fontDataFor(eaSlot, familyEa));
@@ -9574,12 +9651,14 @@ async function renderSlideLeased(
 
   const pictureBulletImages = new Map<string, SvgImageSource | null>();
   const shapeFillImages = new Map<string, PreparedShapeFill | null>();
+  const targetContext = canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+  const realmFaces = opts.symbolFaces?.oracleFor(targetContext);
   const rc: RenderContext = {
     cjkFallback: opts.cjkFallback ? pptxSlideCjkFallback(slide, slide.theme ? slide.theme.majorFont : opts.majorFont ?? null, slide.theme ? slide.theme.minorFont : opts.minorFont ?? null, opts.cjkFallback) : undefined,
     themeMajorFont: slide.theme ? slide.theme.majorFont : opts.majorFont ?? null,
     themeMinorFont: slide.theme ? slide.theme.minorFont : opts.minorFont ?? null,
     themeHlinkColor: slide.theme ? slide.theme.hlinkColor : opts.hlinkColor ?? null,
-    lineFaces: { owners: new Map(), metrics: new Map() },
+    lineFaces: createLineFaces(),
     ...(opts.tableRowHeightRule ? { tableRowHeightRule: opts.tableRowHeightRule } : {}),
     ...(opts.tableCellTextColumns ? { tableCellTextColumns: opts.tableCellTextColumns } : {}),
     ...(opts.loneTabAtLeftStop ? { loneTabAtLeftStop: true } : {}),
@@ -9590,12 +9669,9 @@ async function renderSlideLeased(
     // Symbol-font codes are judged in the realm of this render's painting
     // context: by the presentation's oracle, kept while the realm's faces are
     // unchanged, or by one of this render alone (core symbol-face.ts).
-    symbolFaces: opts.symbolFaces
-      ? opts.symbolFaces.oracleFor(canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null)
-      : createSymbolFaceOracle(
-        canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null,
-        opts.createCanvas ? { createCanvas: opts.createCanvas } : {},
-      ),
+    symbolFaces: realmFaces
+      ?? createSymbolFaceOracle(targetContext, opts.createCanvas ? { createCanvas: opts.createCanvas } : {}),
+    ...(realmFaces ? { realmFaces: realmFaces.faces } : {}),
     // The backing store may have been clamped below `canvasSize × dpr`; downstream
     // crisp-offset math must use the SAME effective dpr the ctx was scaled by.
     dpr: effectiveDpr,
