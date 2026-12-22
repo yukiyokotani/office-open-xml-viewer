@@ -233,6 +233,17 @@ export interface DocxCompatProfile {
    */
   readonly hostFloatBottomMarginDeferral: boolean;
   /**
+   * Compatibility mode 15: a tblOverlap="never" table also avoids the text
+   * frames and wrapped drawings placed before it.
+   * @compatRule word-never-table-page-displacement
+   */
+  readonly neverTableAvoidsWrappedObjects: boolean;
+  /**
+   * Compatibility mode 15.
+   * @compatRule word-space-before-below-float
+   */
+  readonly spaceBeforeFollowsFloatPush: boolean;
+  /**
    * Compatibility mode 15.
    * @compatRule word-inline-picture-auto-leading
    */
@@ -457,6 +468,8 @@ export function buildDocxCompatProfile(
     inlinePictureAutoLeading: mode15,
     gridEdgeBesideFloatKeepsRelief: mode15,
     hostFloatBottomMarginDeferral: mode15,
+    neverTableAvoidsWrappedObjects: mode15,
+    spaceBeforeFollowsFloatPush: mode15,
     gridLineWrapBandExcludesTrailingLeading: mode15,
     lineEndJustificationBeforeMode15: !mode15,
     thaiDistributeProportionalSpread: preMode15,

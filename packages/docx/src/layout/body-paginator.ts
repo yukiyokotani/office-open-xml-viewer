@@ -46,6 +46,7 @@ import { acquireNoteColumnPartition as acquireNoteColumnPartitionBase, destinati
   type ContinuationNoticeChoice } from './note-column-acquisition.js';
 import { balancePageNoteArea, flowPageNoteArea, type PageNoteSource, type PageNoteFlow } from './page-note-area.js';
 import { createFloatLineBandPredicate, type FloatRect } from './float-wrap.js';
+import { FLOAT_OVERLAP_EPS } from './floats.js';
 import {
   commitPageFlowTransition,
   createBodyPaginationState,
@@ -1370,6 +1371,22 @@ type PageWrapDestination = Readonly<{
   occurrenceId: string;
   tableSource: SourceRef;
   bounds: Readonly<{ xPt: number; yPt: number; widthPt: number; heightPt: number }>;
+  pageIndex: number;
+  flowDomainId: string;
+}> | Readonly<{
+  /** `word-text-table-earlier-line-push`: a text-anchored table with the box
+   * of its first placement. */
+  kind: 'text-table';
+  occurrenceId: string;
+  tableSource: SourceRef;
+  bounds: LayoutRect;
+  pageIndex: number;
+  flowDomainId: string;
+}> | Readonly<{
+  /** `word-text-table-earlier-line-push`: a text-anchored table that may not
+   * start in this flow domain. Never prescanned. */
+  kind: 'text-table-deferral';
+  occurrenceId: string;
   pageIndex: number;
   flowDomainId: string;
 }> | Readonly<{
@@ -5219,6 +5236,16 @@ function* paginateBodyPassSteps(
           }
         }
       }
+      if (block.kind === 'table' && block.textOwnedFloatingTable === true
+        && resumed?.kind !== 'table' && anchorDestinations) {
+        // `word-text-table-earlier-line-push`: the lines before this table
+        // keep the page they fill, and the table starts the next region.
+        for (let at = acquisitionLocation(state);
+          anchorDestinations.has(textTableDeferralKey(sourceKey(block.source), at.pageIndex, at.flowDomainId));
+          at = acquisitionLocation(state)) {
+          yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex);
+        }
+      }
       // `word-vertical-section-upright-block-table`: a table released on this
       // page starts the next one (settleUprightPinsBeforePageClose).
       if (resumed?.kind !== 'table' && state.flow.pageHasContent && uprightReleasedHere(sourceKey(block.source))) {
@@ -5293,6 +5320,7 @@ function* paginateBodyPassSteps(
                 : {}),
             ...(followsKeepWithNext ? { followsKeepWithNext } : {}),
             lastColumnOfPage: inLastColumn(state),
+            flowRegionStartBlockPt: state.flow.regionStartBlockPt,
             ...(pageHasSeveralColumns(state) ? { multiColumnPage: true as const } : {}),
             ...(state.footnoteReservePt > 0 ? { footnoteReservePage: true as const } : {}),
             ...(cursor ? { cursor } : {}),
@@ -6994,8 +7022,10 @@ function plannedPageStartAnchors(
   flowDomainId: string,
 ): PageStartAnchors {
   return Object.freeze([...plan.values()]
-    .filter((destination): destination is Exclude<PageWrapDestination, { kind: 'frame-deferral' }> => (
-      destination.kind !== 'frame-deferral'
+    .filter((destination): destination is Exclude<PageWrapDestination, {
+      kind: 'frame-deferral' | 'text-table-deferral';
+    }> => (
+      destination.kind !== 'frame-deferral' && destination.kind !== 'text-table-deferral'
       && destination.pageIndex === pageIndex && destination.flowDomainId === flowDomainId
     ))
     .map((destination) => destination.kind === 'drawing'
@@ -7156,6 +7186,113 @@ function hostAnchorCarryPlan(layout: DocumentLayout): Map<string, PageWrapDestin
     }
   }
   return plan;
+}
+
+/** The text-anchored floating tables of `layout`, in document order, whose
+ * first fragment covers lines laid out before it in its flow domain
+ * (`word-text-table-earlier-line-push`). */
+function* textTablesOverEarlierLines(
+  layout: DocumentLayout,
+): Generator<Extract<PageWrapDestination, { kind: 'text-table' }>> {
+  const seen = new Set<string>();
+  for (const page of layout.pages) {
+    const lines: Array<Readonly<{ domain: string; bounds: LayoutRect }>> = [];
+    for (const node of page.layers.body) {
+      if (node.kind === 'paragraph') {
+        if (!node.ordinaryFlow) continue;
+        for (const bounds of node.lines.length > 0 ? node.lines.map((line) => line.bounds) : [node.flowBounds]) {
+          lines.push({ domain: node.flowDomainId, bounds });
+        }
+        continue;
+      }
+      if (node.kind !== 'table' || node.ordinaryFlow !== false || node.sectionFlowOwnership === 'page'
+        || node.cellOwnerHost === true) continue;
+      // A later fragment opens its page, with no lines before it.
+      const key = sourceKey(node.source);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const box = node.flowBounds;
+      if (!lines.some(({ domain, bounds }) => domain === node.flowDomainId
+        && bounds.yPt < box.yPt + box.heightPt - FLOAT_OVERLAP_EPS
+        && bounds.yPt + bounds.heightPt > box.yPt + FLOAT_OVERLAP_EPS
+        && bounds.xPt < box.xPt + box.widthPt && bounds.xPt + bounds.widthPt > box.xPt)) continue;
+      // The upright block tables of a vertical section are kept clear of
+      // their text by their own planning.
+      if (page.sectionRegions.some((region) => region.coordinateSpace.writingMode !== 'horizontal-tb'
+        && region.flowDomainIds.includes(node.flowDomainId))) continue;
+      yield Object.freeze({
+        kind: 'text-table',
+        occurrenceId: bodyRootFloatingTablePlacementKey(node.source, page.pageIndex, 0, 0),
+        tableSource: node.source,
+        bounds: Object.freeze({ ...box }),
+        pageIndex: page.pageIndex,
+        flowDomainId: node.flowDomainId,
+      });
+    }
+  }
+}
+
+function textTableCarryKey(table: SourceRef): string {
+  return `text-table|${sourceKey(table)}`;
+}
+
+function textTableDeferralKey(table: string, pageIndex: number, flowDomainId: string): string {
+  return `text-table-deferral|${table}|${pageIndex}|${flowDomainId}`;
+}
+
+/** The carried tables of `applied` that were placed in the flow domain they
+ * were carried in, and every deferral. */
+function keptTextTables(
+  applied: ReadonlyMap<string, PageWrapDestination> | null,
+  layout: DocumentLayout,
+): Map<string, PageWrapDestination> {
+  const kept = new Map<string, PageWrapDestination>();
+  for (const [key, destination] of applied ?? []) {
+    if (destination.kind === 'text-table-deferral') kept.set(key, destination);
+    if (destination.kind !== 'text-table') continue;
+    const table = sourceKey(destination.tableSource);
+    if (layout.pages[destination.pageIndex]?.layers.body.some((node) => node.kind === 'table'
+      && node.flowDomainId === destination.flowDomainId && sourceKey(node.source) === table)) {
+      kept.set(key, destination);
+    }
+  }
+  return kept;
+}
+
+/**
+ * The next step of `word-text-table-earlier-line-push`, or null when none is
+ * left: `applied` plus the first table that covers earlier lines, reserved at
+ * the start of its page with the box it has, so that those lines are laid out
+ * around it. When the lines moved so far that the flow reached the table only
+ * in a later flow domain, `applied` has lost it: the table is then kept out
+ * of the one it was reserved in, and the lines stay where they were.
+ *
+ * One table at a time, because the text it moves moves every table after it.
+ */
+function textTablePlan(
+  layout: DocumentLayout,
+  applied: ReadonlyMap<string, PageWrapDestination>,
+  tried: Map<string, Extract<PageWrapDestination, { kind: 'text-table' }>>,
+): Map<string, PageWrapDestination> | null {
+  const last = [...tried.values()].at(-1);
+  if (last && !applied.has(textTableCarryKey(last.tableSource))) {
+    const key = textTableDeferralKey(sourceKey(last.tableSource), last.pageIndex, last.flowDomainId);
+    if (!applied.has(key)) {
+      return new Map(applied).set(key, Object.freeze({
+        kind: 'text-table-deferral',
+        occurrenceId: key,
+        pageIndex: last.pageIndex,
+        flowDomainId: last.flowDomainId,
+      }));
+    }
+  }
+  for (const table of textTablesOverEarlierLines(layout)) {
+    const key = textTableCarryKey(table.tableSource);
+    if (tried.has(key)) continue;
+    tried.set(key, table);
+    return new Map(applied).set(key, table);
+  }
+  return null;
 }
 
 /** The wrap geometry the page registry derives from a carried drawing (see
@@ -7596,6 +7733,10 @@ const CLOSED_PAGE_NUMBER = Object.freeze({
   sectionOccurrenceId: '',
 });
 
+/** Every table that covers earlier lines costs one or two more layouts of the
+ * document. Beyond this number the remaining ones keep covering them. */
+const TEXT_TABLE_ROUND_LIMIT = 32;
+
 function* paginateBodyWithAnchorConvergenceSteps(
   input: BodyLayoutInput,
   services: LayoutServices,
@@ -7607,8 +7748,10 @@ function* paginateBodyWithAnchorConvergenceSteps(
   pageScoped = false,
 ): PaginationSteps<BodyPaginationPassResult> {
   let pageOwnedAnchorCount = 0;
+  let hasTextOwnedTable = false;
   for (const entry of input.sequence) {
     if (entry.kind !== 'body-block') continue;
+    if (entry.block.kind === 'table' && entry.block.textOwnedFloatingTable === true) hasTextOwnedTable = true;
     pageOwnedAnchorCount += entry.block.kind === 'paragraph'
       ? entry.block.pageOwnedAnchorOccurrenceIds?.length ?? 0
       : entry.block.pageOwnedFloatingTable === true ? 1 : 0;
@@ -7632,6 +7775,9 @@ function* paginateBodyWithAnchorConvergenceSteps(
       limit(pass),
       firstHostCarryPage(pass.layout),
       firstFrameCarryPage(pass),
+      hasTextOwnedTable
+        ? textTablesOverEarlierLines(pass.layout).next().value?.pageIndex ?? Number.POSITIVE_INFINITY
+        : Number.POSITIVE_INFINITY,
     );
   // Every anchor pass may publish, but only the leading pages
   // `anchorStablePageLimit` proves every later pass of this run reproduces. A
@@ -7894,6 +8040,9 @@ function* paginateBodyWithAnchorConvergenceSteps(
             for (const [key, destination] of keptHostAnchorCarries(appliedPlan, pass.layout)) {
               observed.set(key, destination);
             }
+            for (const [key, destination] of keptTextTables(appliedPlan, pass.layout)) {
+              observed.set(key, destination);
+            }
             for (const [key, destination] of keptFrameCarries(appliedPlan, pass)) {
               observed.set(key, destination);
             }
@@ -8145,11 +8294,32 @@ function* paginateBodyWithAnchorConvergenceSteps(
   // never re-added; the cap is an operational guard against an unbounded run
   // of deferrals, reported like the anchor solver's own pass limit.
   const roundLimit = anchorPassAllowance(carried.frameObservations.length);
+  // `word-text-table-earlier-line-push`, once the frames are settled.
+  const triedTextTables = new Map<string, Extract<PageWrapDestination, { kind: 'text-table' }>>();
+  let textTableRounds = hasTextOwnedTable ? TEXT_TABLE_ROUND_LIMIT : 0;
   for (let round = 0; ; round += 1) {
     const next = frameCarryPlan(carried, applied, everCarried);
     if (next === null) {
-      if (pageScopedFloorProof) pageScopedFloorProofPasses.add(carried);
-      return carried;
+      const nextTables = textTableRounds > 0 ? textTablePlan(carried.layout, applied, triedTextTables) : null;
+      if (nextTables === null) {
+        if (pageScopedFloorProof) pageScopedFloorProofPasses.add(carried);
+        return carried;
+      }
+      textTableRounds -= 1;
+      round -= 1;
+      anchorPassLimit = anchorPassAllowance(nextTables.size);
+      const floors = convergedFloors;
+      try {
+        carried = yield* converge(nextTables, false, pageScopedFloorProof, pageScopedFloorProof ? floors : null);
+        applied = convergedPlan;
+      } catch (error) {
+        if (!(error instanceof ExactConvergenceError)) throw error;
+        // The layout without this step is complete: its table covers lines.
+        convergedPlan = applied;
+        convergedFloors = floors;
+        textTableRounds = 0;
+      }
+      continue;
     }
     if (round >= roundLimit) {
       throw new LayoutInvariantError(

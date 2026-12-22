@@ -440,11 +440,12 @@ describe('vertical outer floating tables retain the canonical logical paint doma
         < retainedExternal.flowBounds.yPt + retainedExternal.flowBounds.heightPt
       && retained.flowBounds.yPt + retained.flowBounds.heightPt
         > retainedExternal.flowBounds.yPt;
-    // §17.4.56 compares the table extents, not §17.4.57 *FromText padding.
-    // These vertical logical boxes overlap only through the parent's text
-    // exclusion, so the following table retains its authored y position.
+    // §17.4.56 compares the table extents, not §17.4.57 *FromText padding:
+    // on the right the following table would end outside the text area, so it
+    // starts where the parent's box ends, inside the parent's text exclusion.
     expect(rawTablesOverlap).toBe(false);
-    expect(retainedExternal.flowBounds.yPt).toBe(30);
+    expect(retainedExternal.flowBounds.yPt)
+      .toBe(retained.flowBounds.yPt + retained.flowBounds.heightPt);
     expect(following.exclusions[2]?.bounds).toEqual({
       xPt: retainedExternal.flowBounds.xPt,
       yPt: retainedExternal.flowBounds.yPt,

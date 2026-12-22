@@ -1939,12 +1939,13 @@ function measureBodyParagraphEntry(
     const absoluteVertical =
       paragraph.framePr.vAnchor === 'page' || paragraph.framePr.vAnchor === 'margin';
     const frameOccurrenceId = box.exclusionId ?? `frame:${request.input.source.path.join(':')}`;
-    const frameEntry: FloatRegistryEntryPt = Object.freeze({
+    const frameEntry: Extract<FloatRegistryEntryPt, { kind: 'frame' }> = Object.freeze({
       kind: 'frame',
       occurrenceId: frameOccurrenceId,
       exclusionId: frameOccurrenceId,
       paragraphId: sessionState.floatRegistry.nextParagraphId,
       exclusionMode: frameWrapExclusionMode(frameGroup.framePr),
+      ...(frameGroup.framePr.wrap === 'none' ? {} : { avoidedByTablesAfter: request.input.source.path[0]! }),
       bounds: Object.freeze({
         xPt: box.x,
         yPt: box.y,
@@ -1998,6 +1999,8 @@ function measureBodyParagraphEntry(
               bounds: frameEntry.bounds,
               exclusionBounds: frameEntry.exclusionBounds,
               exclusionMode: frameWrapExclusionMode(frameGroup.framePr),
+              ...(frameEntry.avoidedByTablesAfter === undefined
+                ? {} : { avoidedByTablesAfter: frameEntry.avoidedByTablesAfter }),
             }),
           }
         : {}),
@@ -3299,6 +3302,8 @@ function prescanBodyPageAnchors(
           exclusionId: anchor.occurrenceId,
           paragraphId: paragraphIdFor(anchor.paragraphSource),
           exclusionMode: carry.exclusionMode,
+          ...(carry.avoidedByTablesAfter === undefined
+            ? {} : { avoidedByTablesAfter: carry.avoidedByTablesAfter }),
           bounds: carry.bounds,
           exclusionBounds: carry.exclusionBounds,
         }),
@@ -3365,12 +3370,7 @@ function prescanBodyPageAnchors(
         throw new Error('Page-positioned table prescan source kind mismatch');
       }
       const positioning = state.acquisitionInputs.tableFormatInput(table).positioning;
-      if (
-        !positioning ||
-        (positioning.vertAnchor !== 'page' && positioning.vertAnchor !== 'margin')
-      ) {
-        throw new Error('Page-positioned table prescan requires a page-owned vertical axis');
-      }
+      if (!positioning) throw new Error('Positioned table prescan lacks positioning');
       const { bounds } = anchor;
       return [
         Object.freeze({

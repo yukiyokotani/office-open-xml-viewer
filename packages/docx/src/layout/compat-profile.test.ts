@@ -45,6 +45,8 @@ function previousGates(s: DocxCompatSettingsInput) {
     inlinePictureAutoLeading: mode === 15,
     gridEdgeBesideFloatKeepsRelief: mode === 15,
     hostFloatBottomMarginDeferral: mode === 15,
+    neverTableAvoidsWrappedObjects: mode === 15,
+    spaceBeforeFollowsFloatPush: mode === 15,
     gridLineWrapBandExcludesTrailingLeading: mode === 15,
     lineEndJustificationBeforeMode15: mode !== 15,
     thaiDistributeProportionalSpread: (mode ?? 0) < 15,

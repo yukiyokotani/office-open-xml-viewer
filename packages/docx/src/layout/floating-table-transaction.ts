@@ -212,6 +212,9 @@ export function resolveFloatingTablePlacementInTransaction(
   placement: FloatingTablePlacementLayout,
   frames: FloatingTableReferenceFramesPt,
   transaction: FloatingTablePlacementTransaction,
+  /** The table's place when the caller already resolved it against the other
+   * floats (the body's table measurement). */
+  settledAt?: Readonly<{ xPt: number; yPt: number }>,
 ): Readonly<{
   placement: ResolvedFloatingTablePlacementLayout;
   transaction: FloatingTablePlacementTransaction;
@@ -237,7 +240,7 @@ export function resolveFloatingTablePlacementInTransaction(
     bounds: initial.bounds,
     exclusionBounds: initial.exclusionBounds,
   };
-  const position = resolveFloatPlacement({
+  const position = settledAt ?? resolveFloatPlacement({
     moving: participant,
     blockers: registry
       .filter((entry) => entry.kind !== 'shape' || entry.wrap !== undefined)
@@ -250,12 +253,8 @@ export function resolveFloatingTablePlacementInTransaction(
     overlapEpsilonPt: FLOAT_OVERLAP_EPS,
     rightBoundarySlackPt: FLOAT_PAGE_RIGHT_SLACK,
     pageVerticalBoundsPt: { topPt: frames.page.yPt, bottomPt: frames.page.yPt + frames.page.heightPt },
-  });
-  const finalPlacement = resolvedPlacement(
-    placement,
-    position.bounds.xPt,
-    position.bounds.yPt,
-  );
+  }).bounds;
+  const finalPlacement = resolvedPlacement(placement, position.xPt, position.yPt);
   const entry = Object.freeze({
     kind: 'table' as const,
     occurrenceId: placement.occurrenceId,
