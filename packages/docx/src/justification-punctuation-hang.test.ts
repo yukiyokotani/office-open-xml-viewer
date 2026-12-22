@@ -88,6 +88,54 @@ const text = (line: LineLayout): string => characters(line).map(({ character }) 
 
 const KANA = 'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよ';
 
+describe('word-justified-hanging-mark-outside-band', () => {
+  // The band ends at x = 380. A hanging mark starts there.
+  const first = (content: string, alignment: string, settings: DocSettings) => {
+    const all = characters(lines(para([textRun(content)], alignment as DocParagraph['alignment']), settings)[0]!);
+    const pitch = (pair: string): number => {
+      const index = all.findIndex(({ character }, at) => character === pair[0] && all[at + 1]?.character === pair[1]);
+      return all[index + 1]!.xPt - all[index]!.xPt;
+    };
+    return { mark: all.at(-1)!, pitch };
+  };
+  const modes = [14, 15];
+  const alignments = ['both', 'distribute'];
+
+  it('fills the band before the mark and keeps the automatic gaps beside digits open', () => {
+    // 35 cells of 10 pt and two gaps of 5 pt fill the band exactly.
+    const filled = KANA.slice(0, 16) + '12' + KANA.slice(16, 33) + '。らりるれろ';
+    // 34 cells, one gap and 5 pt to spare, which the gap takes.
+    const spare = 'A' + KANA.slice(0, 34) + '。らりるれろ';
+    for (const compatibilityMode of modes) for (const alignment of alignments) {
+      const label = `${alignment} ${compatibilityMode}`;
+      const line = first(filled, alignment, { compatibilityMode });
+      expect(line.mark.character, label).toBe('。');
+      expect(line.mark.xPt, label).toBeCloseTo(380, 6);
+      expect(line.pitch('た1'), label).toBeCloseTo(15, 6);
+      expect(line.pitch('2ち'), label).toBeCloseTo(15, 6);
+      const other = first(spare, alignment, { compatibilityMode });
+      expect(other.mark.xPt, label).toBeCloseTo(380, 6);
+      expect(other.pitch('Aあ'), label).toBeCloseTo(20, 6);
+    }
+  });
+
+  it('does not narrow the spaces of the line for the mark or an ideographic space after it', () => {
+    for (const compatibilityMode of modes) for (const alignment of alignments) for (const after of ['', '\u3000']) {
+      const content = KANA.slice(0, 17) + ' ' + KANA.slice(17, 32) + ' ' + KANA.slice(32, 35) + '。' + after + 'らりるれろ';
+      const line = first(content, alignment, { compatibilityMode });
+      const label = `${alignment} ${compatibilityMode} after ${after.codePointAt(0)}`;
+      expect(line.mark.xPt, label).toBeCloseTo(380, 6);
+      expect(line.pitch('ちつ'), label).toBeCloseTo(15, 6);
+    }
+    // 32 letters and seven spaces of 5 pt are 5 pt short of the band.
+    const words = 'abcde fghij klmno pqrst uvw xyz abc def, ghijk lmnop';
+    const line = first(words, 'both', { compatibilityMode: 14 });
+    expect(line.mark.character).toBe(',');
+    expect(line.mark.xPt).toBeCloseTo(380, 6);
+    expect(line.pitch('ef')).toBeCloseTo(15 + 5 / 7, 6);
+  });
+});
+
 describe('word-justification-punctuation-hang', () => {
   const overflowing = (mark: string) => para([textRun(KANA.slice(0, 36) + mark + 'らりるれろ')], 'left');
   const withAlignment = (body: BodyElement, alignment: string): BodyElement =>
