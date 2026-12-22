@@ -340,7 +340,7 @@ fn strip_dollar(token: &str) -> (bool, &str) {
     }
 }
 
-fn write_column(out: &mut String, mut ordinal: u32, uppercase: bool) {
+pub(crate) fn write_column(out: &mut String, mut ordinal: u32, uppercase: bool) {
     let first = if uppercase { b'A' } else { b'a' };
     let mut letters = [0; 3]; // XFD is the last column.
     let mut start = letters.len();
