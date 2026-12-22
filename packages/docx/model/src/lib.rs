@@ -1268,6 +1268,11 @@ pub struct SectionPlacementWire {
     /// only to arrange two editing pages on one sheet (§§17.15.1.11/.13/.64).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page_orient: Option<String>,
+    /// word-section-mark-page-break: the section ends in a paragraph mark that
+    /// would stand alone on its page, because the source has nothing else
+    /// after the page break, or w:pageBreakBefore, that opens the page.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ending_mark_alone: bool,
 }
 
 /// See [`SectionPlacementWire::section_flow`].
@@ -3164,6 +3169,12 @@ pub struct RunFontFacts {
     /// private font facts so the public numbering object gains no key.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vanish: Option<bool>,
+    /// Numbering-level facts only: the author ("" when omitted) of the tracked
+    /// insertion of the numbered paragraph's mark (§17.13.5.18 `w:ins` in the
+    /// mark's rPr). The label belongs to that insertion in the markup view.
+    /// Private for the same reason as `vanish`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inserted_by: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font_family: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3351,6 +3362,15 @@ pub struct RevisionTypographyWire {
     pub id: TypographyValueWire<String>,
     pub author: Option<String>,
     pub date: Option<String>,
+    /// A `w:moveFrom`/`w:moveTo` that is half of a move: a move range of its
+    /// side encloses it and a range of the other side has the same `w:name`
+    /// (§17.13.5.21-.28).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub paired_move: bool,
+    /// For a deletion inside a `w:ins`: the author of that insertion, "" when
+    /// omitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inserted_by: Option<String>,
 }
 
 #[derive(Serialize, Debug, Clone, Default, PartialEq)]
@@ -3888,6 +3908,12 @@ pub struct RunRevision {
     /// diagnostics. The public `id` above carries only a valid lexical value.
     #[serde(skip)]
     pub typography_id: TypographyValueWire<String>,
+    /// `RevisionTypographyWire::paired_move`, on its way to that private wire.
+    #[serde(skip)]
+    pub paired_move: bool,
+    /// `RevisionTypographyWire::inserted_by`, on its way to that private wire.
+    #[serde(skip)]
+    pub inserted_by: Option<String>,
 }
 
 #[derive(Serialize, Debug, Clone)]

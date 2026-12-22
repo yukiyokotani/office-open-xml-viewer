@@ -27,6 +27,7 @@ use crate::break_line_source::BreakLineSource;
 use crate::chart_compatibility::apply_word_classic_chart_space_frame;
 use crate::document_projector::{DocumentBodyPlan, DocumentBodyProjector};
 use crate::drawing_compatibility::apply_word_direct_group_rect;
+use crate::move_ranges::{is_paired_move, with_paired_moves, MoveRanges, PairedMoves};
 use crate::numbering::{
     validate_level_definitions, validate_paragraph_ilvls, word_level_use, LevelDef, NumberingMap,
     WORD_ILVL_ERROR_PREFIX,
@@ -1623,6 +1624,8 @@ struct DocumentBodyPreflight {
     section: SectionProps,
     ref_leading_breaks: HashMap<String, String>,
     ref_budget_exceeded: bool,
+    /// Move containers of the body that are half of a move (`move_ranges`).
+    paired_moves: PairedMoves,
     /// Projected §17.2.1 `w:background` element, when authored.
     background_xml: Option<Vec<u8>>,
 }
@@ -1656,6 +1659,7 @@ fn preflight_document_body(
         // Skip field checks for the common no-field block. A begin and its
         // instrText may occur in different projected blocks.
         let possible_field = xml.contains("fldChar") || xml.contains("instrText");
+        let possible_move = xml.contains("moveFrom") || xml.contains("moveTo");
         if let Some(sect_pr) = body_block_section_properties(root) {
             emitted_section_break_candidates = emitted_section_break_candidates.saturating_add(1);
             section_note_numbering.push(section_note_numbering_wire(sect_pr));
@@ -1681,6 +1685,9 @@ fn preflight_document_body(
             _ => LogicalBodySequenceFact::Transparent,
         });
 
+        if possible_move {
+            projector.move_ranges.observe_story(root);
+        }
         for node in root.descendants().filter(roxmltree::Node::is_element) {
             if possible_field {
                 ref_instructions.observe_node(node);
@@ -1703,6 +1710,7 @@ fn preflight_document_body(
     }
 
     let plan = projector.plan()?;
+    let paired_moves = projector.move_ranges.paired();
     let background_xml = projector.background_xml().map(<[u8]>::to_vec);
     if sequence_facts.len() != plan.cover_break_after.len() {
         return Err("document body projection produced inconsistent block facts".to_string());
@@ -1760,6 +1768,7 @@ fn preflight_document_body(
         section,
         ref_leading_breaks,
         ref_budget_exceeded,
+        paired_moves,
         background_xml,
     })
 }
@@ -2038,6 +2047,7 @@ pub(crate) struct DocxBodyCursor {
     /// Shape types defined by the body blocks pulled so far (the body streams
     /// block by block, while Word defines a shape type once per part).
     vml_shape_types: VmlShapeTypeIndex,
+    paired_moves: PairedMoves,
 }
 
 pub(crate) struct DocumentCursorFailure {
@@ -2200,6 +2210,7 @@ impl DocxBodyCursor {
             terminal_emitted: false,
             degraded_theme,
             vml_shape_types: VmlShapeTypeIndex::default(),
+            paired_moves: preflight.paired_moves,
         })
     }
 
@@ -2305,25 +2316,29 @@ impl DocxBodyCursor {
                 .ok_or_else(|| "document body cursor environment is unavailable".to_string())?;
             let semantic = &mut self.semantic;
             semantic.break_line_source = block.break_line_source;
+            semantic.bare_tail = block.bare_tail;
             let diagnostics = &mut self.diagnostics;
             let table_sequence = self.table_sequences[block.ordinal];
             let emitted_body_len = self.emitted_body_len;
-            let mut body = with_vml_shape_types(&mut self.vml_shape_types, root, || {
-                semantic.parse_block(
-                    root,
-                    is_final_body_sect_pr,
-                    &environment.style_map,
-                    &mut environment.num_map,
-                    &environment.media_map,
-                    &environment.chart_map,
-                    &environment.rel_map,
-                    &environment.theme,
-                    &section_hf,
-                    TablePositioningContext::Normal,
-                    table_sequence,
-                    emitted_body_len,
-                    Some(diagnostics),
-                )
+            let vml_shape_types = &mut self.vml_shape_types;
+            let mut body = with_paired_moves(Rc::clone(&self.paired_moves), || {
+                with_vml_shape_types(vml_shape_types, root, || {
+                    semantic.parse_block(
+                        root,
+                        is_final_body_sect_pr,
+                        &environment.style_map,
+                        &mut environment.num_map,
+                        &environment.media_map,
+                        &environment.chart_map,
+                        &environment.rel_map,
+                        &environment.theme,
+                        &section_hf,
+                        TablePositioningContext::Normal,
+                        table_sequence,
+                        emitted_body_len,
+                        Some(diagnostics),
+                    )
+                })
             });
             self.revisions.extend(collect_revisions(root));
 
@@ -6292,7 +6307,7 @@ fn parse_body_elements_with_diagnostics(
     let body = if vml_shape_types_active() {
         parse()
     } else {
-        with_vml_shape_types(&mut VmlShapeTypeIndex::default(), body_node, parse)
+        with_story_facts(body_node, parse)
     };
     (body, diagnostics)
 }
@@ -6720,6 +6735,11 @@ struct BodyParseCursor {
     /// streamed main body sets it; elsewhere it stays `Unmeasured`, so no
     /// break line and no successor fact is given.
     break_line_source: BreakLineSource,
+    /// word-section-mark-page-break: `ProjectedBodyBlock::bare_tail` of the
+    /// block being parsed, and whether the block before it ended in a page
+    /// break that only its mark follows. False outside the streamed main body.
+    bare_tail: bool,
+    after_bare_break: bool,
 }
 
 impl BodyParseCursor {
@@ -6785,6 +6805,7 @@ impl BodyParseCursor {
         source_body_index: usize,
         diagnostics: Option<&mut Vec<ParseDiagnostic>>,
     ) -> Vec<BodyElement> {
+        let after_bare_break = std::mem::take(&mut self.after_bare_break);
         let mut output = Vec::new();
         let mut child_diagnostics = Vec::new();
         // Blocks are WordprocessingML elements by expanded name: a foreign
@@ -6922,6 +6943,9 @@ impl BodyParseCursor {
                 } else {
                     None
                 };
+                // word-section-mark-page-break; a mark inside a field result
+                // is unmeasured.
+                let bare_tail = self.bare_tail && self.field.top().is_none();
                 let mut push_section_break =
                     |output: &mut Vec<BodyElement>, line: Option<Box<DocParagraph>>| {
                         if let Some(sect_pr) = paragraph_sect_pr {
@@ -6930,8 +6954,22 @@ impl BodyParseCursor {
                                 section_hf,
                                 format!("section:{}", self.section_ordinal),
                             );
-                            if let BodyElement::SectionBreak { break_line, .. } = &mut element {
+                            if let BodyElement::SectionBreak {
+                                break_line,
+                                section_placement,
+                                ..
+                            } = &mut element
+                            {
                                 *break_line = line;
+                                section_placement.ending_mark_alone = bare_tail
+                                    && match output.as_slice() {
+                                        [.., BodyElement::PageBreak { .. }] => true,
+                                        [BodyElement::Paragraph(mark)] => {
+                                            (after_bare_break || mark.page_break_before)
+                                                && mark.frame_pr.is_none()
+                                        }
+                                        _ => false,
+                                    };
                             }
                             output.push(element);
                             self.section_ordinal += 1;
@@ -6946,9 +6984,11 @@ impl BodyParseCursor {
                         // physical transition, so retaining both would create a
                         // spurious blank page. `continuous` and `nextColumn` do
                         // not subsume the authored page break and therefore keep
-                        // both events in source order.
-                        let section_subsumes_page_break =
-                            paragraph_sect_pr.is_some_and(|sect_pr| {
+                        // both events in source order, and so does a break
+                        // whose own mark stands on the new page
+                        // (word-section-mark-page-break).
+                        let section_subsumes_page_break = !lone_break_split_mark
+                            && paragraph_sect_pr.is_some_and(|sect_pr| {
                                 !matches!(
                                     read_section_break_type(sect_pr).as_deref(),
                                     Some("continuous" | "nextColumn")
@@ -7046,6 +7086,8 @@ impl BodyParseCursor {
                         push_section_break(&mut output, None);
                     }
                 }
+                self.after_bare_break =
+                    bare_tail && matches!(output.last(), Some(BodyElement::PageBreak { .. }));
             }
             "tbl" if table_has_rows(child) => {
                 let table = parse_table_with_diagnostics(
@@ -7131,7 +7173,7 @@ fn parse_body_elements_in_story(
     if vml_shape_types_active() {
         parse()
     } else {
-        with_vml_shape_types(&mut VmlShapeTypeIndex::default(), body_node, parse)
+        with_story_facts(body_node, parse)
     }
 }
 
@@ -7345,7 +7387,7 @@ fn drawing_extent(container: roxmltree::Node) -> DrawingExtent {
 /// enclosing drawing's payload (`wpg:wgp`, `wps:wsp`, `c:chart`, `a:blip`, …)
 /// never resolve to a nested drawing's payload. The story element itself is
 /// yielded, so callers can still see that a text box exists.
-fn story_bounded_descendants<'a, 'input: 'a>(
+pub(crate) fn story_bounded_descendants<'a, 'input: 'a>(
     root: roxmltree::Node<'a, 'input>,
 ) -> impl Iterator<Item = roxmltree::Node<'a, 'input>> {
     let mut next = Some(root);
@@ -8006,6 +8048,7 @@ fn section_placement_wire(
             page_borders: None,
             page_geometry: None,
             page_orient: None,
+            ending_mark_alone: false,
         };
     };
     SectionPlacementWire {
@@ -8037,6 +8080,7 @@ fn section_placement_wire(
                 .unwrap_or(true)
         }),
         // No Transitional token selects the counter-clockwise frame.
+        ending_mark_alone: false,
         section_flow: None,
         page_borders_authored: child_w(sect_pr, "pgBorders").map(|_| true),
         page_borders: parse_page_borders(sect_pr),
@@ -8922,6 +8966,7 @@ fn resolve_numbering_marker(
     num_id: u32,
     num_level: u32,
     paragraph_mark_run: &RunFmt,
+    ppr: Option<roxmltree::Node>,
     theme: &ThemeColors,
 ) -> Option<NumberingInfo> {
     let ilvl_byte = u8::try_from(num_level).unwrap_or((num_level % 256) as u8);
@@ -8980,14 +9025,17 @@ fn resolve_numbering_marker(
     } else {
         num_map.resolve_text(num_id, marker_level, counter)
     };
-    let font_facts = if marker_hidden {
-        font_facts.map(|facts| RunFontFacts {
-            vanish: Some(true),
-            ..facts
-        })
-    } else {
-        font_facts
-    };
+    // §17.13.5.18 `w:ins` in the paragraph mark's properties: the paragraph,
+    // and with it its label, is a tracked insertion.
+    let inserted_by = ppr
+        .and_then(|ppr| child_w(ppr, "rPr"))
+        .and_then(|rpr| child_w(rpr, "ins"))
+        .map(|ins| attr_w(ins, "author").unwrap_or_default());
+    let font_facts = font_facts.map(|facts| RunFontFacts {
+        vanish: marker_hidden.then_some(true),
+        inserted_by,
+        ..facts
+    });
     // §17.9.24 + §17.3.2.41: a hidden label draws nothing. With a space or
     // nothing suffix (§17.9.28) there is no stop to resolve, so it is exactly an
     // empty label (no text, no picture); the numbering object, suffix, indents and
@@ -9230,7 +9278,8 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     let numbering = if let (Some(num_id), Some(num_level)) = (base_para.num_id, base_para.num_level)
     {
         if num_id != 0 {
-            resolve_numbering_marker(num_map, num_id, num_level, &mark_run, theme).map(Box::new)
+            resolve_numbering_marker(num_map, num_id, num_level, &mark_run, ppr_node, theme)
+                .map(Box::new)
         } else {
             None
         }
@@ -9829,12 +9878,13 @@ fn parse_para_content(
             "ins" | "del" | "moveFrom" | "moveTo" if is_w_ns(child.tag_name().namespace()) => {
                 // ECMA-376 §17.13.5 — build a RunRevision context covering
                 // every descendant run so the renderer can paint tracked
-                // changes inline. Nested ins/del isn't legal per spec; the
-                // inner block wins if it occurs anyway. Move revisions
-                // (`w:moveFrom` §17.13.5.22 / `w:moveTo` §17.13.5.25) carry
-                // the same id/author/date attributes and wrap runs the same
-                // way; their range markers (`w:move*RangeStart/End`) hold no
-                // content and stay unparsed.
+                // changes inline. The inner block wins when blocks nest; a
+                // deletion inside an insertion also keeps the inserter. Move
+                // revisions (`w:moveFrom` §17.13.5.22 / `w:moveTo`
+                // §17.13.5.25) carry the same id/author/date attributes and
+                // wrap runs the same way; their range markers
+                // (`w:move*RangeStart/End`) hold no content and only decide
+                // whether the block is paired (`move_ranges`).
                 let kind = match child.tag_name().name() {
                     "ins" => "insertion",
                     "del" => "deletion",
@@ -9848,6 +9898,10 @@ fn parse_para_content(
                     id: id_value.clone(),
                     author: attr_w(child, "author"),
                     date: attr_w(child, "date"),
+                    paired_move: kind.starts_with("move") && is_paired_move(id_raw.as_deref()),
+                    inserted_by: revision
+                        .filter(|outer| kind == "deletion" && outer.kind == "insertion")
+                        .map(|outer| outer.author.clone().unwrap_or_default()),
                     typography_id: TypographyValueWire {
                         status: match (&id_raw, id_value.is_some()) {
                             (None, _) => TypographyValueStatusWire::Missing,
@@ -10546,6 +10600,7 @@ fn resolved_run_font_facts(fmt: &RunFmt, theme: &ThemeColors) -> RunFontFacts {
     let font_family_east_asia = theme.resolve_font_ref(fmt.font_family_east_asia.clone());
     RunFontFacts {
         vanish: None,
+        inserted_by: None,
         font_family: theme
             .resolve_font_ref(fmt.font_family_ascii.clone())
             .or_else(|| font_family_east_asia.clone()),
@@ -10762,6 +10817,8 @@ fn run_typography_wire(
             id: revision.typography_id.clone(),
             author: revision.author.clone(),
             date: revision.date.clone(),
+            paired_move: revision.paired_move,
+            inserted_by: revision.inserted_by.clone(),
         }),
     }
 }
@@ -15217,16 +15274,18 @@ fn parse_text_box_content_at_depth(
     depth: DepthGuard,
 ) -> (Vec<TextBoxBlockWire>, Vec<ShapeText>) {
     if let Some(content_depth) = depth.descend() {
-        parse_text_box_content(
-            content,
-            style_map,
-            num_map,
-            media_map,
-            chart_map,
-            rel_map,
-            theme,
-            content_depth,
-        )
+        with_paired_moves(MoveRanges::paired_in(content), || {
+            parse_text_box_content(
+                content,
+                style_map,
+                num_map,
+                media_map,
+                chart_map,
+                rel_map,
+                theme,
+                content_depth,
+            )
+        })
     } else {
         // descend() has latched a typed resource failure. This provisional
         // container is never published by the package/cursor boundary.
@@ -15711,7 +15770,8 @@ fn extract_simple_paragraph_text(
             return None;
         }
         let num_level = direct_ind.num_level.or(style_para.num_level).unwrap_or(0);
-        resolve_numbering_marker(num_map, num_id, num_level, &mark_run, theme).map(Box::new)
+        resolve_numbering_marker(num_map, num_id, num_level, &mark_run, ppr_node, theme)
+            .map(Box::new)
     });
 
     // Drop a paragraph that is neither text nor image; keep image-only ones.
@@ -16329,6 +16389,14 @@ fn with_vml_shape_types<R>(
         .with(|active| active.replace(previous))
         .unwrap_or_default();
     result
+}
+
+/// Run `parse` for one outermost story held as one element, with its VML shape
+/// types and its paired moves installed.
+fn with_story_facts<R>(story: roxmltree::Node, parse: impl FnOnce() -> R) -> R {
+    with_paired_moves(MoveRanges::paired_in(story), || {
+        with_vml_shape_types(&mut VmlShapeTypeIndex::default(), story, parse)
+    })
 }
 
 fn preceding_vml_shape_type(id: &str, shape_start: usize) -> Option<String> {
@@ -24480,7 +24548,10 @@ mod split_page_break_mark_tests {
             ("<w:splitPgBreakAndParaMark w:val=\"0\"/>", "", "", 2),
             ("", "", "", 2),
             ("<w:splitPgBreakAndParaMark/>", "<w:t>after</w:t>", "", 3),
-            ("<w:splitPgBreakAndParaMark/>", "", "<w:sectPr/>", 2),
+            // The section start stands for the break only without a split mark
+            // (word-section-mark-page-break).
+            ("", "", "<w:sectPr/>", 2),
+            ("<w:splitPgBreakAndParaMark/>", "", "<w:sectPr/>", 4),
             // Mode 15 keeps the mark in the model too; the break line flags
             // it for layout, which drops it only where it places the line.
             (
@@ -24554,7 +24625,10 @@ mod split_page_break_mark_tests {
                     "{setting} / {prefix} / {tail}"
                 );
                 if !section.is_empty() {
-                    assert!(matches!(document.body[0], BodyElement::SectionBreak { .. }));
+                    assert!(matches!(
+                        document.body[expected - 2],
+                        BodyElement::SectionBreak { .. }
+                    ));
                     continue;
                 }
                 assert!(matches!(
@@ -38221,6 +38295,22 @@ mod numbering_marker_color_tests {
         assert_eq!(vanish(&mark), None);
     }
 
+    /// §17.13.5.18 — `w:ins` in the paragraph mark's rPr makes the label part of
+    /// that insertion; `w:del` and an untracked mark do not.
+    #[test]
+    fn inserted_paragraph_mark_names_the_label_inserter() {
+        let inserted_by = |mark: &str| {
+            let paragraph = bullet_para("", "", &format!("<w:rPr>{mark}</w:rPr>"), "");
+            let facts = paragraph.numbering.unwrap().font_facts.unwrap();
+            facts.inserted_by
+        };
+        let one = Some("One".to_string());
+        assert_eq!(inserted_by(r#"<w:ins w:id="1" w:author="One"/>"#), one);
+        assert_eq!(inserted_by(r#"<w:ins w:id="1"/>"#), Some(String::new()));
+        assert_eq!(inserted_by(r#"<w:del w:id="1" w:author="One"/>"#), None);
+        assert_eq!(inserted_by(""), None);
+    }
+
     /// §17.9.6 + §17.3.2.41 + §17.9.28 — a hidden label with a space or nothing
     /// suffix is exactly an empty label (no text, no picture); one with a tab
     /// suffix (explicit or the default) keeps its text and picture for the
@@ -40541,6 +40631,34 @@ mod streamed_body_equivalence_tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn mce_projection_keeps_paragraph_ids_of_an_ignorable_w14() {
+        // Word declares w14 Ignorable in the documents it saves. The paragraph
+        // identity survives, while a Choice requiring w14 still takes its
+        // Fallback and the w14:anchorId of a VML shape stays dropped.
+        let w14 = crate::xml_util::W14_NS;
+        let xml = format!(
+            r#"<w:document xmlns:w="{}" xmlns:mc="{}" xmlns:w14="{w14}" xmlns:v="urn:schemas-microsoft-com:vml" mc:Ignorable="w14"><w:body>
+                <w:p w14:paraId="1A2B3C4D"><w:r><w:t>Body</w:t></w:r></w:p>
+                <w:tbl><w:tr><w:tc><w:p w14:paraId="2B3C4D5E"><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+                <w:p><mc:AlternateContent><mc:Choice Requires="w14"><w:r><w:t>Choice</w:t></w:r></mc:Choice><mc:Fallback><w:r><w:t>Fallback</w:t></w:r></mc:Fallback></mc:AlternateContent></w:p>
+                <w:p><w:r><w:pict><v:rect w14:anchorId="3C4D5E6F" style="width:72pt;height:36pt"/></w:pict></w:r></w:p>
+                <w:sectPr/>
+            </w:body></w:document>"#,
+            wordprocessingml::TRANSITIONAL,
+            ooxml_common::bounded_xml::MCE_NS,
+        );
+        let document = parse_with(&build_docx(&xml), parse_streamed);
+        let body = serde_json::to_value(document.body).unwrap();
+        assert_eq!(body[0]["paragraphId"], "1A2B3C4D");
+        assert_eq!(
+            body[1]["rows"][0]["cells"][0]["content"][0]["paragraphId"],
+            "2B3C4D5E"
+        );
+        assert_eq!(body[2]["runs"][0]["text"], "Fallback");
+        assert!(!body[3].to_string().contains("unsupportedTextBoxBlock"));
     }
 
     #[test]

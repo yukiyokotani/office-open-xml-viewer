@@ -382,6 +382,10 @@ export interface DocxCompatProfile {
   readonly doNotUseIndentAsNumberingTabStop: boolean;
   /** @compatSetting ECMA-376 Part 4 §14.8.3.31 */
   readonly noTabHangInd: boolean;
+  /** Whether a section-ending mark that would stand alone on its page has
+   * none: compatibility mode omitted, 12, 14 or 15 (mode 11 is unmeasured).
+   * @compatRule word-section-mark-page-break */
+  readonly loneSectionMarkCollapses: boolean;
 }
 
 /** The `w:settings` facts the profile reads, plus the producer (non-DOCX)
@@ -495,6 +499,7 @@ export function buildDocxCompatProfile(
     ww11IndentRules,
     doNotUseIndentAsNumberingTabStop,
     noTabHangInd,
+    loneSectionMarkCollapses: omitted || mode === 12 || mode14 || mode15,
   });
 }
 

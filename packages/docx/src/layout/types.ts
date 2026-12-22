@@ -1433,10 +1433,15 @@ export interface PageSectionRegion {
   readonly columnIndexes: readonly number[];
   readonly flowDomainIds: readonly string[];
   readonly section: DeepReadonly<SectionLayoutContext>;
+  /** §17.13.6.2 bookmarks of the mark that ends the section before and is not
+   * laid out: they resolve to the start of this region. */
+  readonly openingBookmarks?: readonly string[];
 }
 
 export interface PageBookmarkStart {
   readonly name: string;
+  /** The paragraph that owns the bookmark, or the section region that opens
+   * at it (PageSectionRegion.openingBookmarks). */
   readonly nodeId: LayoutNodeId;
   readonly sectionOccurrenceId: string;
 }
@@ -1569,6 +1574,9 @@ export interface NumberingMarkerShapeInput {
    * index skip it. Space/nothing suffixes never reach layout hidden — the
    * parser emits them as an empty label. */
   readonly hidden?: true;
+  /** The paragraph mark is a tracked insertion (§17.13.5.18) by this author ("" if
+   * none): the markup view shows the label as part of it. */
+  readonly insertedBy?: string;
 }
 
 export interface ParagraphLayoutInput {

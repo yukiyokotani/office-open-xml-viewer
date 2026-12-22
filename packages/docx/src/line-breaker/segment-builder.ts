@@ -6,6 +6,7 @@ import { retainClosingPairAdvances } from './closing-pair-advance.js';
 import { ownSourceCursor } from './source-cursor.js';
 import { acquireNativeSourceUnits, eligibleNativeSourceText } from './native-source-units.js';
 import { revisionIsOmitted } from '../layout/revision-visibility.js';
+import { trackChangeMarkup } from '../layout/track-changes.js';
 import { type TextBreakWindow } from './text-break-window.js';
 import type { BreakRunLayoutFacts, DocxTextRun, FieldRun } from '../types';
 import { acquireTextSequences, type SequenceLanguageRange, type SequenceLanguages } from './text-sequence.js';
@@ -2355,6 +2356,7 @@ function emitResolvedTextSegment(
   // (Read once and cleared: only the first emission of a reshaped unit.)
   const unitContinuesPrevious = emissionState.unitContinuesPrevious === true;
   if (unitContinuesPrevious) emissionState.unitContinuesPrevious = false;
+  const trackChangesMarkup = trackChangeMarkup(base, environment);
   segs.push({
     text,
     script: resolvedScript,
@@ -2443,14 +2445,7 @@ function emitResolvedTextSegment(
       ...(rubyGroup.pieces.length > 0 ? { joinPrev: true as const, hardJoinPrev: true as const } : {}),
     } : {}),
     revision,
-    ...(revision && environment.showTrackedChanges === true
-      ? {
-          trackChangesMarkup: {
-            kind: revision.kind,
-            authorColor: environment.revisionAuthorColor?.(revision.author) ?? '#C00000',
-          },
-        }
-      : {}),
+    ...(trackChangesMarkup ? { trackChangesMarkup } : {}),
     rtl,
     digitsAsAN: digitsAsAN ? true : undefined,
     // §17.3.2.26 declared eastAsia axis — used by text-box line floors and
@@ -2809,6 +2804,12 @@ function appendRunsToSegments(
       const parts = t.text.split('\t');
       const tabListLabel = (t as { listLabel?: LayoutTextSeg['listLabel'] }).listLabel;
       const fullDisplayText = transformedRunText(t.text, t, environment);
+      const runCharacter = (): LayoutTextSeg => {
+        const probe: LayoutSeg[] = [];
+        appendTextPiece({ ...segmentBuildContext, segs: probe }, 'x', t, t.vertAlign, runIndex,
+          ownRunContext('x', t, environment));
+        return probe[0] as LayoutTextSeg;
+      };
       let displayOffset = 0;
       for (let i = 0; i < parts.length; i++) {
         if (parts[i].length > 0) {
@@ -2833,7 +2834,8 @@ function appendRunsToSegments(
             // box, not the synthetic em box.
             ...(environment.layoutServices?.text.libreOfficeLineBoxes === true && environment.lineGridActive !== true
               && environment.verticalCJK !== true && environment.wordLineBoxes !== true
-              ? tabFaceLineBox(t, environment, selectedMetric) : {}),
+              ? tabFaceLineBox(t, environment, selectedMetric)
+              : environment.paragraphHasRuby === true ? {} : { runCharacter }),
             bold: t.bold,
             italic: t.italic,
             sourceRunIndex: runIndex,

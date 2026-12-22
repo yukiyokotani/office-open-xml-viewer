@@ -1062,8 +1062,8 @@ export class DocxViewer implements ZoomableViewer {
 
   /**
    * ECMA-376 §17.13.5 — switch between the final view (`false`, the default:
-   * deletions hidden) and the markup view (`true`: author-coloured revision
-   * decoration + margin change bars) at runtime, re-rendering the current
+   * deletions hidden) and the markup view (`true`: revisions in their
+   * author's colour, moves in a fixed one, + margin change bars) at runtime, re-rendering the current
    * page against the selected layout variant. Find results are invalidated:
    * the visible text differs between the views.
    */

@@ -11,7 +11,7 @@ export interface LayoutOptions {
   /** ECMA-376 §17.13.5 tracked-change view. `false` (the default) lays the
    * document out in its final state: deleted (`w:del`) and moved-away
    * (`w:moveFrom`) runs are hidden. `true` selects the markup view: revision
-   * content stays visible and receives author-coloured decoration. A
+   * content stays visible and receives its revision markup. A
    * geometry-selecting acquisition input — hiding deletions changes line
    * breaking and pagination — so it participates in the variant key. Optional
    * so a bare `{ currentDateMs }` stays a valid literal; absent means the

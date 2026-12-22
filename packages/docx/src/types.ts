@@ -2082,9 +2082,11 @@ export interface RenderPageOptions {
    *  renders the document's FINAL state: deleted (`w:del`) and moved-away
    *  (`w:moveFrom`) content is hidden, insertions and moved-in (`w:moveTo`)
    *  content renders as plain text. `true` renders the MARKUP view:
-   *  insertions/moveTo are underlined and deletions/moveFrom struck through in
-   *  a stable per-author colour, with a vertical change bar in the margin next
-   *  to changed lines. Selects layout geometry (hiding deletions changes line
+   *  insertions are underlined and deletions struck through, their text and
+   *  line in a stable per-author colour; a move is drawn with double lines in
+   *  one fixed colour when named move ranges pair its source and destination,
+   *  and otherwise as a deletion and an insertion. A vertical change bar stands
+   *  in the margin next to changed lines. Selects layout geometry (hiding deletions changes line
    *  breaking), so each value is a separate cached layout variant. */
   showTrackedChanges?: boolean;
   /** Replacement text for the "This document could not be displayed"

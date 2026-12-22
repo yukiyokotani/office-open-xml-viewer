@@ -42,19 +42,49 @@ export const WORD_VML_HORIZONTAL_RULE_SHADING = defineCompatibilityRule({
 export const WORD_TRACK_CHANGE_AUTHOR_PALETTE = defineCompatibilityRule({
   id: 'word-track-change-author-palette',
   evidence: {
-    kind: 'library-policy',
-    reference: 'packages/docx/src/layout/compatibility.test.ts#pins the eight track-change author colors independently of author indexing',
+    kind: 'office-observation',
+    syntheticFixtureId: 'track-change-author-palette-controls',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
   },
-  description: 'Use the established eight-color revision-author palette while keeping the renderer deterministic author-index policy outside this compatibility claim. Library policy, no Office measurement: stable eight-hue author palette (PR #266); ECMA-376 §17.13 defines no revision display.',
+  description: 'ECMA-376 §17.13.5 defines no revision display. Windows Word 16.0.20625 (default track-changes options, PDF export with markup) paints the text and the revision rule of an insertion or deletion in one colour per author: the twelve authors of the control, in order of first appearance, take the twelve colours of WORD_TRACK_CHANGE_AUTHOR_COLORS, and an author who returns keeps the colour. Revisions with an empty w:author were #605E5C in the same control; they came after the twelve authors, so the control does not separate an empty author from a thirteenth one. The library gives every revision without an author #605E5C and counts it as no author. Not measured, library policy: a thirteenth author starts the palette again, the author of a move takes a place in the order although the move is not painted in it, and authors found only outside the main text follow those of the main text: of text boxes, footnotes, endnotes, headers, then footers.',
 });
 
 export const WORD_TRACK_CHANGE_DECORATION = defineCompatibilityRule({
   id: 'word-track-change-decoration',
   evidence: {
-    kind: 'library-policy',
-    reference: 'packages/docx/src/layout/compatibility.test.ts#maps visible track-change kinds to their revision decorations',
+    kind: 'office-observation',
+    syntheticFixtureId: 'track-change-decoration-controls',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
   },
-  description: 'When revision markup is visible, underline inserted text and strike through deleted text in the selected revision-author color; a move is distinguished from a plain edit by a double line (double strikethrough at the source, double underline at the destination). Library policy, no Office measurement: revision decoration styling; ECMA-376 §17.13 defines no display and the Word display settings are not stored in the document.',
+  description: 'ECMA-376 §17.13.5 defines no revision display. Windows Word 16.0.20625 (default track-changes options, PDF export with markup) shows an insertion underlined and a deletion struck through once, text and rule in the author colour. A w:moveFrom or w:moveTo is a move only when a move range of its side (w:moveFromRangeStart/End, w:moveToRangeStart/End) encloses it and a range of the other side has the same w:name: a move is struck through twice at its source and underlined twice at its destination, text and rules #2C6234 whatever its author, its text alike or not. Without range markers, with different names or with one side only, moveFrom is shown exactly as a deletion and moveTo as an insertion, in the author colour. An insertion inside a move destination stays an insertion. The revision colour replaces the authored text colour, automatic included, also over black shading and a highlight (no contrast adjustment), and colours emphasis marks; shading, highlight and w:bdr keep their own paint. An insertion or a move destination shows its own underline in place of an authored one and keeps an authored strike or double strike in the revision colour. A deletion or a move source keeps an authored underline, in its explicit w:color or else the revision colour; a deletion with an authored double strike shows two strokes, and a move source always two. A tab inside an insertion is underlined. Deleted text inside the insertion of another author has text and strike in the deleter colour over an underline in the inserter colour. The number of a paragraph whose mark is a tracked insertion takes the revision colour, underlined from the number through its suffix to the text. Header text behaves like body text. Not measured, library policy: move ranges pair within one story, a text box being a story of its own; other nested revisions take the innermost one; the number of a paragraph whose mark is deleted or moved is plain; a tab leader takes the revision colour; adjacent runs of one kind and author are shaped as one text whatever is shown of them, so where a paired move adjoins an unpaired one in a cursive script the colours meet at the cluster boundary, not at the joined glyph edge. Not reproduced: Word also strikes the number a list item had before the revision.',
+});
+
+export const WORD_STRIKE_GEOMETRY = defineCompatibilityRule({
+  id: 'word-strike-geometry',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'track-change-decoration-controls',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.2.37 strike and §17.3.2.9 dstrike put one or two horizontal lines through the centre of the text and give no geometry. In the PDF exports of Windows Word 16.0.20625 both lines of a double strike have the thickness of the single one and lie one thickness above and one below its centre. Calibri 14pt: 0.96pt thick, centre 3.00pt above the baseline, double 2.04 and 3.96pt. Its superscript, painted at 9pt: 0.60pt thick, centre 1.98pt above the raised baseline, double 1.38 and 2.58pt, so the lines take the size of the raised text. Public specimen docx-037 section E (9pt text of another face): 0.48pt thick, centre 2.64pt, double 2.16 and 3.12pt. Library reading: thickness and centre are those of the hyphen of the selected face at the size a superscript or subscript is painted at (subscript has no control); small capitals keep the size of the run, so that one word is struck at one height.',
+});
+
+export const WORD_LINE_BACKGROUND_ORDER = defineCompatibilityRule({
+  id: 'word-line-background-order',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'track-change-decoration-controls',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.2.15 highlight and §17.3.2.32 shd put a colour behind the run contents and do not order it against the contents of the other runs of the line. Windows Word 16.0.20625 (PDF export, order of the paint operations) fills the shading and highlight of every run of a line first, then paints the text with its emphasis marks, then the underlines, then the strikes; the fills of the next line follow the rules of the line before. In a table each cell is finished (cell shading, text, rules) before the next cell is filled. The library fills all backgrounds of a line before its first glyph, mark, rule or run border, in every direction of the line, and otherwise keeps its order run by run, so a rule or an overhanging glyph of one run is never covered by the background of another one of its line.',
 });
 
 export const WORD_PARAGRAPH_SHADING_BORDER_BOX = defineCompatibilityRule({
@@ -129,24 +159,38 @@ export const WORD_PARAGRAPH_NONE_BORDER_SPACE = defineCompatibilityRule({
   description: 'ECMA-376 §17.18.2 ST_Border gives `none` and `nil` the same meaning (no border), and §17.3.4 CT_Border says nothing about the w:space of either. Windows Word 16.0.20625 controls (#2545: Calibri 11, single lines, compatibility modes 14 and 15) keep the w:space of a paragraph border edge of w:val="none" (with w:sz="0" or no w:sz) and reserve it exactly as for a zero-width visible border: top and bottom w:space 10, 20 and 31 add 10, 20 and 31pt above and below the paragraph, a top-only or bottom-only edge adds only its own side, the top space applies at the top of the first page, inside a table cell, and from a paragraph style, and nothing is painted. Two adjacent paragraphs with identical `none` w:space 10 top and bottom edges form one border group (space above the first and below the second, none between), as identical single borders do; `none` w:space 10 followed by `none` w:space 20 are separate groups. A `none` edge without w:space, a `nil` edge with w:space 10, and a style\'s single w:space 10 border cleared by a direct `none` edge without w:space or by `nil` take no space. The library keeps w:space only on `none` pBdr edges (the parser stores `nil` with space 0) and charges a top or bottom `none` edge its w:space in body and table-cell flow, never painting it. Border-group matching (§17.3.1.24) now lets a top or bottom `none` edge with w:space make a paragraph groupable and compares its w:space with the neighbour\'s; frame (w:framePr) groups share that grouping predicate, but their own flow model (no top reservation, centred-stroke bottom extent) still gives a `none` edge no space. Left, right and between `none` edges are unchanged: they take no space and compare in grouping as absent edges, whatever their w:space (Word moves nothing for a left or right `none` edge; a `none` between edge was not measured). Run w:bdr, table and page borders are unchanged, and shading does not extend over a `none` edge\'s space (not measured).',
 });
 
+/** `word-track-change-author-palette`, in order of first appearance. */
 export const WORD_TRACK_CHANGE_AUTHOR_COLORS = Object.freeze([
-  '#C00000',
-  '#0070C0',
-  '#00B050',
-  '#7030A0',
-  '#E97132',
-  '#196B24',
-  '#9E480E',
-  '#525252',
+  '#D13438',
+  '#0078D4',
+  '#5C2E91',
+  '#498205',
+  '#CC3595',
+  '#7160E8',
+  '#038387',
+  '#6D5700',
+  '#CF0F1F',
+  '#4E6AED',
+  '#B146C2',
+  '#394146',
 ] as const);
+
+/** `word-track-change-author-palette`: a revision without an author. */
+export const WORD_TRACK_CHANGE_NO_AUTHOR_COLOR = '#605E5C';
+
+/** `word-track-change-decoration`: a move, whatever its author. */
+export const WORD_TRACK_CHANGE_MOVE_COLOR = '#2C6234';
 
 export const WORD_TRACK_CHANGE_BAR = defineCompatibilityRule({
   id: 'word-track-change-bar',
   evidence: {
-    kind: 'library-policy',
-    reference: 'packages/docx/src/track-changes-markup-layout.test.ts#emits one margin change bar per line containing revision text in the markup view',
+    kind: 'office-observation',
+    syntheticFixtureId: 'track-change-decoration-controls',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
   },
-  description: 'In the markup view, draw a vertical change bar in the margin beside every line that contains tracked-change content, matching the Word reviewing-pane convention (an app convention; ECMA-376 defines no bar geometry). Library policy, no Office measurement: change-bar placement is an application convention (PR #1358); ECMA-376 §17.13 defines no display.',
+  description: 'ECMA-376 §17.13 defines no display of revisions. Windows Word 16.0.20625 (default track-changes options, PDF export with markup) draws a black vertical bar 0.72pt wide near the middle of the left margin (24.96 to 25.68pt from the page edge, margin 50.04pt) beside every line of the body and of the header that contains revised text, and none beside the paragraph without. The bar of a line in a table row covers that line at its place on the page, once for the two revised cells of the row, and joins the bar of the line above it. The library draws a bar 0.75pt wide at half the margin beside each such line of the body, header and footer, one for lines side by side. Not measured, library policy: footers, several columns (one bar position for all), rotated cell text (the extent of its line down the page), and no bars for footnotes, endnotes and text boxes.',
 });
 
 const NO_TRACK_CHANGE_DECORATION = Object.freeze({
@@ -178,10 +222,9 @@ const MOVE_FROM_TRACK_CHANGE_DECORATION = Object.freeze({
 export function wordTrackChangeDecoration(
   kind: string | null | undefined,
 ): Readonly<{ underline: boolean; strike: boolean; double: boolean }> {
-  // ECMA-376 §17.13.5.22 / §17.13.5.25 — a move renders as a deletion at its
-  // source and an insertion at its destination. The `double` flag follows the
-  // Word convention of distinguishing moves with a double strikethrough /
-  // double underline instead of the plain edit's single line.
+  // `word-track-change-decoration`: `moveFrom` and `moveTo` are the two halves
+  // of a move here; an unpaired container arrives as a deletion or insertion
+  // (track-changes.ts trackChangeMarkup).
   if (kind === 'moveTo') return MOVE_TO_TRACK_CHANGE_DECORATION;
   if (kind === 'moveFrom') return MOVE_FROM_TRACK_CHANGE_DECORATION;
   if (kind === 'insertion') return INSERTION_TRACK_CHANGE_DECORATION;

@@ -11,6 +11,7 @@ import { applyImageDataTransform, type Duotone } from './duotone.js';
 import { applyBlipPixelEffects, assertBlipPixelEffectsBudget, blipPixelEffectsKey,
   isBlipPixelEffects, blipEffectImageFills, blipPixelEffectWork, type BlipPixelEffects } from './blip-effects.js';
 import { OoxmlError } from '../errors/ooxml-error.js';
+import { EMU_PER_INCH, EMU_PER_PT, EMU_PER_PX } from '../units.js';
 export { dropDuotoneBitmapCache } from './pixel-transform-bitmap-by-path.js';
 
 export function duotoneCacheKey(path: string, value?: Duotone | BlipPixelEffects | null): string {
@@ -44,10 +45,10 @@ async function loadEffects(
   }
   const physical = (width?: number, height?: number): BlipPixelEffects => {
     const effects = { ...value,
-      emuPerPixelX: opts.widthPt && width ? opts.widthPt * 12700 / width : value.emuPerPixelX,
-      emuPerPixelY: opts.heightPt && height ? opts.heightPt * 12700 / height : value.emuPerPixelY,
+      emuPerPixelX: opts.widthPt && width ? opts.widthPt * EMU_PER_PT / width : value.emuPerPixelX,
+      emuPerPixelY: opts.heightPt && height ? opts.heightPt * EMU_PER_PT / height : value.emuPerPixelY,
     };
-    if (![effects.emuPerPixelX ?? 9525, effects.emuPerPixelY ?? 9525].every(v => Number.isFinite(v) && v > 0)) {
+    if (![effects.emuPerPixelX ?? EMU_PER_PX, effects.emuPerPixelY ?? EMU_PER_PX].every(v => Number.isFinite(v) && v > 0)) {
       throw new OoxmlError('unsupported-image-effect', 'Unrepresentable physical image effect sampling');
     }
     return effects;
@@ -75,15 +76,15 @@ async function loadEffects(
         const nestedOpts = { ...opts, targetWidthPx: undefined, targetHeightPx: undefined,
           widthPt: 0, heightPt: 0 };
         if (fill.tile) {
-          nested.emuPerPixelX = nested.emuPerPixelY = 914400 / (fill.dpi || 96);
+          nested.emuPerPixelX = nested.emuPerPixelY = EMU_PER_INCH / (fill.dpi || 96);
         } else {
           const crop = fill.srcRect, rect = fill.fillRect;
           const cw = 1 - (crop?.l ?? 0) - (crop?.r ?? 0), ch = 1 - (crop?.t ?? 0) - (crop?.b ?? 0);
           // An empty crop paints no source. Keep finite sampling for its
           // bounded decode; do not divide by a zero/negative visible extent.
-          nestedOpts.widthPt = base.width * (effects.emuPerPixelX ?? 9525) / 12700
+          nestedOpts.widthPt = base.width * (effects.emuPerPixelX ?? EMU_PER_PX) / EMU_PER_PT
             * (1 - (rect?.l ?? 0) - (rect?.r ?? 0)) / (cw > 0 ? cw : 1);
-          nestedOpts.heightPt = base.height * (effects.emuPerPixelY ?? 9525) / 12700
+          nestedOpts.heightPt = base.height * (effects.emuPerPixelY ?? EMU_PER_PX) / EMU_PER_PT
             * (1 - (rect?.t ?? 0) - (rect?.b ?? 0)) / (ch > 0 ? ch : 1);
         }
         // A nested authored duotone belongs to this strict chain too; its

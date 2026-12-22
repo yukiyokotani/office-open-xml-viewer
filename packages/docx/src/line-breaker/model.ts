@@ -415,12 +415,10 @@ export interface LayoutTextSeg extends LayoutSegSource {
   /** Track-changes revision attached to this run (insertion / deletion /
    *  moveFrom / moveTo). */
   revision?: { kind: 'insertion' | 'deletion' | string; author?: string };
-  /** Markup-view revision decoration facts (set only when the layout variant
-   *  has `showTrackedChanges`): the revision kind plus the resolved stable
-   *  author colour. Read by the retained decoration planner to synthesize the
-   *  author-coloured underline (insertion/moveTo) or strikethrough
-   *  (deletion/moveFrom), per the `word-track-change-decoration` rule. */
-  trackChangesMarkup?: Readonly<{ kind: string; authorColor: string }>;
+  /** What the markup view shows of {@link revision}: set only when the layout
+   *  variant has `showTrackedChanges`, and read only by retained paint
+   *  (`word-track-change-decoration`). */
+  trackChangesMarkup?: import('../layout/track-changes.js').TrackChangeMarkup;
   /** ECMA-376 §17.3.2.30 `<w:rtl>` — run carries right-to-left characteristics.
    *  When true the segment's text is treated as a strong-RTL embedding in the
    *  per-line bidi pass (so leading digits / neutrals resolve RTL). */
@@ -619,6 +617,9 @@ export interface LayoutTabSeg extends LayoutSegSource {
   /** With it, the tab's own face's sides (em ratios). */
   lineBoxAscentRatio?: number;
   lineBoxDescentRatio?: number;
+  /** A character of the tab's run as laid out in text, never placed: a line
+   * holding only tabs takes its line box. */
+  runCharacter?: () => LayoutTextSeg;
   measuredWidth: number;
   /** Queue-resolved reading-frame gap. The bidi post-pass must preserve the
    * same gap that ordinary text fitting consumed, including a collapsed
@@ -848,6 +849,9 @@ export interface LayoutLine {
    *  counting without depending on a substituted face's Canvas box
    *  (§17.6.5). */
   gridCountSingle: number;
+  /** px — advance of the paragraph mark's line where the mark, not the
+   * content, sizes this line (WORD_TAB_ONLY_LINE_MARK_HEIGHT). */
+  markAdvance?: number;
   /** Additional horizontal offset (px) from paraX, caused by wrap-around floats. */
   xOffset: number;
   /** Effective available width (px) for this line after float exclusion. */
@@ -945,6 +949,9 @@ export interface WrapLayoutCtx {
   referenceWidthPt?: number;
   /** Reading order of the first line intersecting a centered `largest` object. */
   readingDirection?: 'ltr' | 'rtl';
+  /** Settles the metrics of a pass's lines before anything reads them: the
+   * advances, the exclusion probes and the published lines. */
+  resolveLines?: (lines: LayoutLine[]) => LayoutLine[];
   /** Paragraph-wide allocation (ruby, spacing, grid and inline objects).
    * Supplies both float probes and physical-line cursor advancement. */
   resolveLineAdvances?: (lines: readonly LayoutLine[]) => readonly number[];
@@ -1001,6 +1008,8 @@ export interface LineLayoutEnvironment {
   readonly closingPairRootSource?: true;
   /** Resolved once from root provenance, paragraph direction and axes. */
   readonly closingPairAdvanceAdmitted?: boolean;
+  /** The paragraph's lines share the allocation of its ruby. */
+  readonly paragraphHasRuby?: boolean;
   /** WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS for this
    * paragraph (wordCharacterSpacingKeepsPunctuationCells): characterSpacingControl
    * leaves full-width punctuation at its natural cell. Absent means false. */
@@ -1023,7 +1032,7 @@ export interface LineLayoutEnvironment {
   readonly pageNumberFormat?: NumberFormat;
   readonly currentDateMs?: number;
   /** ECMA-376 §17.13.5 tracked-change view. `true` = markup view: revision
-   * content stays visible for author-coloured decoration. Absent/false =
+   * content stays visible for its revision markup. Absent/false =
    * final view: deleted (`w:del`) and moved-away (`w:moveFrom`) runs produce
    * no segments, so line breaking sees the accepted document state. */
   readonly showTrackedChanges?: boolean;
