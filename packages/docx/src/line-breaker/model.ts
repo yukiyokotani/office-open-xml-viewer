@@ -396,6 +396,8 @@ export interface LayoutTextSeg extends LayoutSegSource {
     hpsRaisePt?: number;
     /** Valid authored §17.3.3.1 w:rubyAlign (ST_RubyAlign). */
     align?: string;
+    /** The size of the run that holds a rightVertical w:ruby. */
+    runFontSizePt?: number;
     /** The w:rt runs (§17.3.3.24) in order, whose texts make up `text`,
      * each with its own faces. */
     guideRuns?: readonly RubyGuideRunFace[];

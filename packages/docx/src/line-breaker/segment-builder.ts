@@ -327,6 +327,7 @@ export function appendTextPiece(
   // Splitting on word boundaries would lose the association, so attach
   // the annotation only to the first emitted segment.
   const baseRuby = r.ruby;
+  const runFontSizePt = baseRuby ? acquiredTypography?.ruby?.runFontSizePt : undefined;
   const rubyAlign = baseRuby ? acquiredValue(acquiredTypography?.ruby?.align, undefined) : undefined;
   // §17.3.3.24: each w:rt run keeps its own properties; the guide is shaped
   // run by run when the runs spell the guide text.
@@ -354,6 +355,7 @@ export function appendTextPiece(
         fontSizePt: baseRuby.fontSizePt,
         ...(baseRuby.hpsRaisePt != null ? { hpsRaisePt: baseRuby.hpsRaisePt } : {}),
         ...(rubyAlign ? { align: rubyAlign } : {}),
+        ...(runFontSizePt === undefined ? {} : { runFontSizePt }),
         ...(guideRuns ? { guideRuns } : {}),
       }
     : undefined;
@@ -2466,9 +2468,10 @@ function emitResolvedTextSegment(
     // every emitted segment carries the same values; the measure and paint
     // passes apply them identically (measure==paint).
     // WORD_RUBY_ALIGN_PLACEMENT: a horizontal line narrows every letter of a
-    // base under a rightVertical guide, the last one included.
+    // base under a rightVertical guide by one amount, taken of the size of
+    // the run that holds the ruby; it replaces the base's own spacing.
     charSpacing: rubyGroup?.rightVerticalColumn === true
-      ? (effectiveCharacterSpacing ?? 0) - WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM * (cs ? csFontSize : base.fontSize)
+      ? -WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM * (rubyGroup.ruby.runFontSizePt ?? base.fontSize)
       : effectiveCharacterSpacing,
     punctuationCompressions,
     eastAsiaLanguage: r.langEastAsia,

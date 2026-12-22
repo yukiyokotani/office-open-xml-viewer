@@ -76,7 +76,7 @@ type GuideRun = Readonly<{
 }>;
 const exactLineSpacing = (value: number) => ({ rule: 'exact', value, explicit: true }) as unknown as DocParagraph['lineSpacing'];
 
-type Ruby = Readonly<{ text: string; fontSizePt: number; hpsRaisePt: number; align?: string; guideRuns?: readonly GuideRun[] }>;
+type Ruby = Readonly<{ text: string; fontSizePt: number; hpsRaisePt: number; align?: string; runFontSizePt?: number; guideRuns?: readonly GuideRun[] }>;
 type Run = Readonly<{ text: string; ruby?: Ruby; position?: number; fontFamily?: string; eastAsianVert?: boolean; fontSize?: number; extra?: Record<string, unknown> }>;
 
 function typographyInput(ruby: Ruby) {
@@ -87,6 +87,7 @@ function typographyInput(ruby: Ruby) {
     ruby: {
       align: value(ruby.align), baseFontSizePt: value(undefined),
       raisePt: value(ruby.hpsRaisePt), language: value(undefined),
+      ...(ruby.runFontSizePt === undefined ? {} : { runFontSizePt: ruby.runFontSizePt }),
       guideRuns: (ruby.guideRuns ?? []).map((run) => ({
         text: run.text, fontFamily: run.fonts.ascii ?? null, fontSizePt: ruby.fontSizePt,
         bold: run.bold ?? false, italic: run.italic ?? false,
@@ -2219,6 +2220,30 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
       // The column starts at the narrowed base's end and its axis is its middle.
       expect(placement.ruby!.paintOps[0]!.origin.xPt - placement.origin.xPt).toBeCloseTo(9 * letters + columnWidth / 2, 6);
     });
+
+  // The run that holds w:ruby gives the em, whatever the base letters' own.
+  it.each([[9, 0.9], [10, 1], [15, 1.5], [5, 0.5]])('narrows by 0.1 em of a %ipt holding run (%f pt)', (runFontSizePt, narrowPt) => {
+    const ruby = { ...rubyOf('rightVertical'), runFontSizePt };
+    const line = layoutParagraph([
+      { text: '漢字', fontSize: 20, ruby }, { text: '漢', fontSize: 12, extra: { rubyBaseContinuation: true } }, { text: '後' },
+    ]).lines[0]!;
+    const base = textPlacements(line).filter((entry) => entry.text !== '後');
+    for (const placement of base) expect(placement.paintOps[0]!.letterSpacingPt).toBeCloseTo(-narrowPt, 6);
+    const following = textPlacements(line).find((entry) => entry.text === '後')!;
+    expect(following.origin.xPt - base[0]!.origin.xPt).toBeCloseTo(52 - 3 * narrowPt + columnWidth, 6);
+  });
+
+  it('replaces the character spacing of the base with the narrowing', () => {
+    const ruby = { ...rubyOf('rightVertical'), runFontSizePt: 9 };
+    const line = layoutParagraph([{ text: '漢字', ruby, extra: { charSpacing: 2 } }, { text: '後' }]).lines[0]!;
+    expect(guideOf(line).paintOps[0]!.letterSpacingPt).toBeCloseTo(-0.9, 6);
+    expect(guideOf(line).advancePt).toBeCloseTo(20 - 2 * 0.9 + columnWidth, 6);
+  });
+
+  it('lays out a base much smaller than its holding run', () => {
+    const ruby = { ...rubyOf('rightVertical'), runFontSizePt: 300 };
+    expect(layoutParagraph([{ text: '前' }, { text: '漢字', ruby }, { text: '後' }]).lines.length).toBeGreaterThan(0);
+  });
 
   it.each([
     ['a snapToChars grid', { text: 'AA', fontSize: 10 }, { docGridType: 'snapToChars', docGridLinePitch: 18, docGridCharSpace: 0 }],

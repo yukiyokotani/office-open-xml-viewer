@@ -958,6 +958,39 @@ mod private_typography_wire_tests {
         assert_eq!(ruby["guideRuns"][0]["rtl"], false);
         assert_eq!(ruby["guideRuns"][0]["cs"], false);
         assert!(ruby["guideRuns"][0]["fontHint"].is_null());
+        assert!(ruby.get("runFontSizePt").is_none());
+    }
+
+    #[test]
+    fn right_vertical_ruby_keeps_the_size_of_the_run_that_holds_it() {
+        let styles = StyleMap::parse(
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="18"/></w:rPr></w:rPrDefault></w:docDefaults>
+              <w:style w:type="character" w:styleId="Mid"><w:rPr><w:sz w:val="26"/></w:rPr></w:style>
+            </w:styles>"#,
+        );
+        for (run_properties, expected) in [
+            ("", 9.0),
+            (r#"<w:rPr><w:rStyle w:val="Mid"/></w:rPr>"#, 13.0),
+            (r#"<w:rPr><w:sz w:val="60"/></w:rPr>"#, 30.0),
+        ] {
+            let paragraph = parse_p(
+                &format!(
+                    r#"<w:r>{run_properties}<w:ruby>
+                      <w:rubyPr><w:rubyAlign w:val="rightVertical"/><w:hps w:val="20"/><w:hpsBaseText w:val="80"/></w:rubyPr>
+                      <w:rt><w:r><w:t>かん</w:t></w:r></w:rt>
+                      <w:rubyBase><w:r><w:rPr><w:sz w:val="40"/></w:rPr><w:t>漢</w:t></w:r></w:rubyBase>
+                    </w:ruby></w:r>"#
+                ),
+                &styles,
+            );
+            let run = first_run_json(&paragraph, "text");
+            assert_eq!(run["fontSize"], 20.0);
+            assert_eq!(
+                run["__typographyAcquisition"]["ruby"]["runFontSizePt"],
+                expected
+            );
+        }
     }
 
     #[test]
@@ -10724,8 +10757,11 @@ fn ruby_typography_wire(
             })
         })
         .collect();
+    let run_font_size_pt = (align_value.as_deref() == Some("rightVertical"))
+        .then(|| base_fmt.font_size.unwrap_or(DEFAULT_FONT_SIZE));
     RubyTypographyWire {
         align: parsed_typography_value(align_raw, align_value),
+        run_font_size_pt,
         base_font_size_pt: half_points("hpsBaseText"),
         raise_pt: half_points("hpsRaise"),
         language: parsed_typography_value(language_raw, language_value),
