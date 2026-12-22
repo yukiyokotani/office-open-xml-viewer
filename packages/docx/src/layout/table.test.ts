@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { layoutDocument } from '../document-layout.js';
 import { createLayoutServices } from '../layout-runtime.js';
+import { documentLayoutValidationEnabled } from './validation-policy.js';
 import type {
   BodyElement,
   CellElement,
@@ -23,7 +24,8 @@ import type {
   TableLayoutInput,
   TableRowLayout,
 } from './types.js';
-import { measureTableCellBlockFlowHeightPt } from './table.js';
+import { layoutTable, measureTableCellBlockFlowHeightPt } from './table.js';
+import { isProcessedPlainDataRoot, snapshotPlainData } from './plain-data.js';
 
 function measuringContext(): CanvasRenderingContext2D {
   let font = '10px serif';
@@ -1293,5 +1295,44 @@ describe('retained table layout', () => {
         color: '#ff0000', from: { xPt: 40, yPt: 28.5 }, to: { xPt: 80, yPt: 28.5 },
       }),
     ]);
+  });
+
+  it('still rejects non-finite shallow-frozen clip bounds from exact-height rows even with validation disabled', () => {
+    expect(documentLayoutValidationEnabled()).toBe(false);
+    const input = tableInput([
+      {
+        id: 'row-0', source: { story: 'body', storyInstance: 'body', path: [0, 0] },
+        heightPt: 12, heightRule: 'exact', cellSpacingPt: 0, exceptionBorders: null,
+        alignment: 'left', indentPt: 0,
+        cells: [cellInput('cell-0', 0, [])],
+      },
+    ], [40]);
+    const services = createLayoutServices(document([]), { measureContext: measuringContext() });
+    const basePlacement = placement();
+    const infinitePlacement = {
+      ...basePlacement,
+      availableBounds: { ...basePlacement.availableBounds, widthPt: Number.POSITIVE_INFINITY },
+    };
+
+    expect(() => layoutTable(input, infinitePlacement, services))
+      .toThrow(/TableLayoutResult\.layout must contain finite numbers/);
+  });
+
+  it('seals TableLayout as a processed root sharing processed input columnWidthsPt', () => {
+    const processedInput = snapshotPlainData(
+      tableInput([
+        {
+          id: 'row-0', source: { story: 'body', storyInstance: 'body', path: [0, 0] },
+          heightPt: null, heightRule: 'auto', cellSpacingPt: 0, exceptionBorders: null,
+          alignment: 'left', indentPt: 0,
+          cells: [cellInput('cell-0', 0, [])],
+        },
+      ], [40]),
+      'TableLayoutInput',
+    ) as TableLayoutInput;
+    const services = createLayoutServices(document([]), { measureContext: measuringContext() });
+    const laidOut = layoutTable(processedInput, placement(), services).layout;
+    expect(isProcessedPlainDataRoot(laidOut)).toBe(true);
+    expect(laidOut.columnWidthsPt).toBe(processedInput.columnWidthsPt);
   });
 });

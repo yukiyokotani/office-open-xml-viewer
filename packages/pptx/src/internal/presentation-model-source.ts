@@ -20,9 +20,11 @@ import type { PptxFontDemandFacts } from '../font-requests.js';
 import { PptxPresentation, type LoadOptions } from '../presentation.js';
 import type { TableRowHeightRule } from '../types.js';
 import { deferred } from '@silurus/ooxml-core/internal/deferred';
+import { throwIfAborted, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
 
 type MutablePresentation = {
   _metrics: OoxmlResourceMetricsSession;
+  _layoutObservers: import('@silurus/ooxml-core/internal/progressive-layout-observers').ProgressiveLayoutObserverNotifier;
   _cjkFallback: CjkLang;
   _regionalFormat: string;
   _math: LoadOptions['math'];
@@ -62,7 +64,16 @@ type MutablePresentation = {
 export async function loadPptxModelSource(
   input: string | ArrayBuffer,
   opts: LoadOptions,
+  // The caller's LoadSignalOptions.signal. Any failure after it aborts is
+  // reported by PptxPresentation.load as its AbortError.
+  signal: AbortSignal | undefined,
+  cancellation: LoadCancellation | undefined,
+  /** Continues an input no source claims on the OOXML acquisition itself,
+   * not load(): the caller's settleLoad stays the one settle point. */
+  unclaimed: (buffer: ArrayBuffer, opts: LoadOptions) => Promise<PptxPresentation>,
 ): Promise<PptxPresentation> {
+  // An abort while this module loaded: nothing more runs (no fetch).
+  throwIfAborted(signal, 'PPTX presentation load was aborted');
   const mode = opts.mode ?? 'main';
   // As PptxPresentation.load: the font-source module loads while the source parses.
   if (mode === 'main' && opts.fonts) void import('../font-source-load.js').catch(() => undefined);
@@ -71,23 +82,25 @@ export async function loadPptxModelSource(
     enabled: true, format: 'pptx', mode, policy: resourceOptions.policy,
     onMetrics: resourceOptions.onResourceMetrics, emitToConsole: resourceOptions.debug,
   });
+  cancellation?.bind(metrics);
   try {
     if (mode === 'worker' && (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined')) {
       throw new Error("mode: 'worker' requires Worker and OffscreenCanvas support");
     }
     let buffer: ArrayBuffer;
     if (typeof input === 'string') {
-      const response = await fetch(input);
+      const response = await (signal ? fetch(input, { signal }) : fetch(input));
       if (!response.ok) throw new Error(`Failed to fetch: ${response.status} ${response.statusText}`);
       buffer = await response.arrayBuffer();
     } else {
       buffer = input;
     }
+    throwIfAborted(signal, 'PPTX presentation load was aborted');
     // Selection happens once: an unclaimed input continues on the OOXML path
     // with every source option cleared, so it is never offered again.
-    const choice = selectNamedModelSource([opts.legacyPpt, opts.odp], 'pptx', new Uint8Array(buffer));
-    if (!choice) return PptxPresentation.load(buffer, { ...opts, legacyPpt: undefined, odp: undefined });
-    const load = beginModelSourceLoad(choice.source, 'pptx');
+    const choice = selectNamedModelSource([opts.legacyPpt, opts.odp], 'pptx', new Uint8Array(buffer), signal);
+    if (!choice) return unclaimed(buffer, { ...opts, legacyPpt: undefined, odp: undefined });
+    const load = beginModelSourceLoad(choice.source, 'pptx', cancellation);
     // Row sizing follows the option that claimed the input: the `odp`
     // option (slot 1) sizes every table fixedUnlessSlack, so a provider whose
     // tables omit rowHeightRule still gets it; a provider filling both
@@ -96,9 +109,12 @@ export async function loadPptxModelSource(
     try {
       metrics.setSourceBytes(buffer.byteLength);
       metrics.checkpoint('container ready');
-      const worker = mode === 'worker'
-        ? (await import('../render-worker-host.js')).createRenderWorker()
-        : new (await import('../worker-source.ts?worker&inline')).default();
+      const createWorker: () => Worker = mode === 'worker'
+        ? (await import('../render-worker-host.js')).createRenderWorker
+        : ((Inline) => () => new Inline())((await import('../worker-source.ts?worker&inline')).default);
+      // An abort while the worker factory loaded (#2674) starts no worker.
+      throwIfAborted(signal, 'PPTX presentation load was aborted');
+      const worker = createWorker();
       const wiredWorker = sourceWorker(worker, load, tableRowHeightRule);
       const renderers = mode === 'worker' ? workerRendererDescriptors(opts) : undefined;
       let presentation: PptxPresentation | undefined;
@@ -108,8 +124,14 @@ export async function loadPptxModelSource(
         const Constructor = PptxPresentation as unknown as new (
           worker: Worker, mode: 'main' | 'worker', wasmUrl?: string | URL,
         ) => PptxPresentation;
-        presentation = new Constructor(wiredWorker, mode, opts.wasmUrl);
+        const loading = new Constructor(wiredWorker, mode, opts.wasmUrl);
+        presentation = loading;
+        // As PptxPresentation.load: an abort destroys the half-built deck.
+        cancellation?.add(() => loading.destroy());
+        throwIfAborted(signal, 'PPTX presentation load was aborted');
         const state = presentation as unknown as MutablePresentation;
+        // As PptxPresentation.load: held until settleLoad's commit (#2674).
+        if (signal) state._layoutObservers.holdTerminal();
         state._metrics = metrics;
         state._cjkFallback = resolveCjkFallback(opts.cjkFallback);
         state._regionalFormat = resolveRegionalFormat(opts.regionalFormat);

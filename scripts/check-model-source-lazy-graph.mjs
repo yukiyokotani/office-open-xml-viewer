@@ -20,9 +20,11 @@ const resolveModule = createTypeScriptResolver();
 // a format's opt-in source option (or a worker source descriptor) is present.
 export const SOURCE_DISPATCH = new Map([
   ['packages/core/src/source/model-source.ts', ['openModelSourceModule']],
-  ['packages/docx/src/document.ts', ['load']],
-  ['packages/xlsx/src/workbook.ts', ['load']],
-  ['packages/pptx/src/presentation.ts', ['load']],
+  // #2674: the browser `load` is a synchronous wrapper (core engineLoad);
+  // its private `_acquire` holds the former body and the opt-in dispatch.
+  ['packages/docx/src/document.ts', ['_acquire']],
+  ['packages/xlsx/src/workbook.ts', ['_acquire']],
+  ['packages/pptx/src/presentation.ts', ['_acquire']],
   ['packages/node/src/docx.ts', ['openDocxDocument', 'materializeDocxDocument']],
   ['packages/node/src/xlsx.ts', ['openXlsxWorkbook']],
   ['packages/node/src/pptx.ts', ['openPptxPresentationImpl']],

@@ -11,9 +11,14 @@ import type {
 export async function prepareMathResources(
   occurrences: readonly MathOccurrence[],
   math: MathRenderer,
+  /** Throws once a caller-signal load was cancelled (#2674): run after the
+   * engine initialised and before each conversion, so no further call
+   * reaches the application's math engine. */
+  checkpoint?: () => void,
 ) {
   if (occurrences.length === 0) return { records: [], drawables: new Map() };
   await math.loadMathJax();
+  checkpoint?.();
   const records: MathLayoutResource[] = [];
   const drawables = new Map<string, CanvasImageSource>();
   const seen = new Set<string>();
@@ -22,6 +27,7 @@ export async function prepareMathResources(
       throw new Error(`Duplicate math occurrence: ${occurrence.resourceKey}`);
     }
     seen.add(occurrence.resourceKey);
+    checkpoint?.();
     try {
       const output = await math.mathMLToSvg(mathToMathML(occurrence.nodes, occurrence.display));
       const image = await rasterizeMathSvg(output, '#000000');

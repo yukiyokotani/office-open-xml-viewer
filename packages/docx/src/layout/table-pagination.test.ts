@@ -20,6 +20,7 @@ import type {
 } from './types.js';
 import { gapParagraph } from '../test-support/gap-paragraph.test-support.js';
 import { layoutParagraph } from './paragraph.js';
+import { isProcessedPlainDataRoot } from './plain-data.js';
 import { validateFloatingTableRegistryDelta } from './floating-table-transaction.js';
 
 const noBorders: TableEdgeInputs = {
@@ -2549,5 +2550,100 @@ describe('word-over-band-cell-unit work', () => {
     const [at32, at128] = [32, 128].map(readsFor) as [number, number];
     expect(at128).toBeLessThan(6 * at32);
     expect(at128).toBeLessThanOrEqual(2 * 128);
+  });
+});
+
+describe('table fragment plain-data sealing', () => {
+  it('brands fragments from processed sources and preserves inner freezes without mutating unsealed sources', () => {
+    const sealedSource = acquisition([row(0, 20)]);
+    const sealedResult = take(sealedSource, 100, startTableFragmentCursor());
+    expect(sealedResult.fragment).not.toBeNull();
+    expect(isProcessedPlainDataRoot(sealedResult.fragment!)).toBe(true);
+    expect(sealedResult.fragment!.columnWidthsPt).toBe(sealedSource.layout.columnWidthsPt);
+
+    // Caller-supplied unsealed source with a mutable columnWidthsPt vector:
+    // materializeFragment must leave caller inputs mutable, withhold the
+    // processed root brand, and keep all fragment row/cell freezes intact.
+    const mutableWidths = [100];
+    const unsealedSource: RetainedTableAcquisition = {
+      ...sealedSource,
+      layout: { ...sealedSource.layout, columnWidthsPt: mutableWidths },
+    };
+    const unsealedResult = take(unsealedSource, 100, startTableFragmentCursor());
+    const unsealed = unsealedResult.fragment!;
+    expect(unsealed).not.toBeNull();
+    expect(isProcessedPlainDataRoot(unsealed)).toBe(false);
+    expect(Object.isFrozen(mutableWidths)).toBe(false);
+    expect(Object.isFrozen(unsealed)).toBe(true);
+    expect(Object.isFrozen(unsealed.rows)).toBe(true);
+    expect(Object.isFrozen(unsealed.rows[0])).toBe(true);
+    expect(Object.isFrozen(unsealed.rows[0]!.cells)).toBe(true);
+    expect(Object.isFrozen(unsealed.rows[0]!.cells[0])).toBe(true);
+    expect(Object.isFrozen(unsealed.rows[0]!.cells[0]!.contentRanges)).toBe(true);
+  });
+
+  it('withholds processed sealing on floating-table fragments so caller registry rectangles are never frozen or trusted', () => {
+    const nested = acquisition([row(0, 10)], 'nested-float', { xPt: 0, yPt: 0 });
+    const source = withNestedFloatingTable(acquisition([row(0, 30)]), nested);
+    const hostCellId = source.input.rows[0]!.cells[0]!.id;
+    const occurrenceId = `page-0:${hostCellId}:0:${nested.layout.id}`;
+    const frames = {
+      page: { xPt: 0, yPt: 0, widthPt: 300, heightPt: 100 },
+      margin: { xPt: 10, yPt: 10, widthPt: 280, heightPt: 80 },
+      column: { xPt: 10, yPt: 10, widthPt: 100, heightPt: 80 },
+    };
+
+    const runWithRegistryBounds = (
+      bounds: { xPt: number; yPt: number; widthPt: number; heightPt: number },
+      exclusionBounds: { xPt: number; yPt: number; widthPt: number; heightPt: number },
+    ) => take(source, 100, startTableFragmentCursor(), {
+      floatingTableFrames: frames,
+      floatingTableRegistry: Object.freeze({
+        coordinateSpace: 'logical-page-points' as const,
+        flowDomainId: 'logical-page:0',
+        entries: Object.freeze([Object.freeze({
+          kind: 'table' as const,
+          overlap: 'never' as const,
+          occurrenceId,
+          paragraphId: 1,
+          bounds,
+          exclusionBounds,
+        })]),
+        nextParagraphId: 2,
+      }),
+      reacquirePageDependentBlock: (request) => request.acquired,
+    });
+
+    // Caller-owned mutable registry rectangles must stay mutable and keep identity.
+    const mutableBounds = { xPt: 10, yPt: 10, widthPt: 100, heightPt: 10 };
+    const mutableExclusion = { ...mutableBounds };
+    const mutableResult = runWithRegistryBounds(mutableBounds, mutableExclusion);
+    expect(mutableResult.fragment).not.toBeNull();
+    expect(isProcessedPlainDataRoot(mutableResult.fragment!)).toBe(false);
+    expect(Object.isFrozen(mutableBounds)).toBe(false);
+    expect(Object.isFrozen(mutableExclusion)).toBe(false);
+    expect(mutableResult.floatingTablePlacements?.[0]?.bounds).toBe(mutableBounds);
+    expect(mutableResult.floatingTablePlacements?.[0]?.exclusionBounds).toBe(mutableExclusion);
+
+    // Shallow-frozen caller registry rectangles holding live getters or nested
+    // mutable metadata must neither be trusted as processed roots nor have
+    // their nested metadata frozen in place.
+    let currentX = 10;
+    const nestedMetadata = { tag: 'caller' };
+    const shallowFrozenBounds = Object.freeze({
+      get xPt() { return currentX; },
+      yPt: 10,
+      widthPt: 100,
+      heightPt: 10,
+      meta: nestedMetadata,
+    });
+    const shallowFrozenExclusion = Object.freeze({ xPt: 10, yPt: 10, widthPt: 100, heightPt: 10 });
+    const shallowResult = runWithRegistryBounds(shallowFrozenBounds, shallowFrozenExclusion);
+    expect(shallowResult.fragment).not.toBeNull();
+    expect(isProcessedPlainDataRoot(shallowResult.fragment!)).toBe(false);
+    expect(Object.isFrozen(nestedMetadata)).toBe(false);
+    expect(shallowResult.floatingTablePlacements?.[0]?.bounds).toBe(shallowFrozenBounds);
+    currentX = Number.POSITIVE_INFINITY;
+    expect(isProcessedPlainDataRoot(shallowResult.fragment!)).toBe(false);
   });
 });

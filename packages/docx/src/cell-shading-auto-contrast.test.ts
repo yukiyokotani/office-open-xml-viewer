@@ -236,7 +236,8 @@ describe('auto text color folds in table-cell shading (§17.3.2.6)', () => {
       { type: 'text', ...textRun('BBB', { colorAuto: true, background: '7F7F7F' }) } as DocParagraph['runs'][number],
     ];
     const glyphs = await renderGlyphs([cell([para], null)]);
-    expect(glyphs.find((x) => x.text.includes('A'))?.style).toBe('#000000');
-    expect(glyphs.find((x) => x.text.includes('B'))?.style).toBe('#FFFFFF');
+    // (FORMATTING_SEAM_NO_BREAK: the two runs are one text, drawn once in
+    // each run's colour over that run's stretch.)
+    expect(glyphs.map((x) => [x.text, x.style])).toEqual([['AAABBB', '#000000'], ['AAABBB', '#FFFFFF']]);
   });
 });

@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { layoutDocument } from '../document-layout.js';
+import { createLayoutServices } from '../layout-runtime.js';
+import { syntheticDocxModel } from '../testing/synthetic-document.js';
+import { documentLayoutValidationEnabled } from './validation-policy.js';
 import type { DocParagraph, DocTable } from '../types.js';
 import { tableColumnLayoutInput } from '../parser-model.js';
-import {
-  acquireRetainedTable,
-} from './table-acquisition.js';
+import { layoutParagraph } from './paragraph.js';
+import { isProcessedPlainDataRoot, sealPlainData } from './plain-data.js';
+import { acquireRetainedTable } from './table-acquisition.js';
 import type {
+  AcquiredParagraphLayoutInput,
   LayoutServices,
   ParagraphLayout,
   TableFormatInput,
@@ -466,5 +471,202 @@ describe('retained table acquisition', () => {
       flowBounds: { xPt: 20, widthPt: 80 },
       contentBounds: { xPt: 22, widthPt: 75 },
     });
+  });
+
+  it('shares processed ParagraphLayouts through table acquisition while keeping external layoutParagraph inputs defensively cloned', () => {
+    expect(documentLayoutValidationEnabled()).toBe(false);
+    const paragraph = {
+      type: 'paragraph',
+      runs: [{ type: 'text', text: 'cell' }],
+    } as unknown as DocParagraph;
+    const table = {
+      rows: [{
+        cells: [{
+          content: [paragraph],
+          colSpan: 1,
+          vMerge: null,
+          borders: noBorders,
+          background: null,
+          vAlign: 'top',
+        }],
+        gridBefore: 0,
+        gridAfter: 0,
+        isHeader: false,
+        cantSplit: false,
+      }],
+      borders: noBorders,
+      cellMarginTop: 0,
+      cellMarginRight: 0,
+      cellMarginBottom: 0,
+      cellMarginLeft: 0,
+      jc: 'left',
+      bidiVisual: false,
+    } as unknown as DocTable;
+    const format: TableFormatInput = {
+      effectiveStyleId: null,
+      ordinaryFlow: true,
+      positioning: null,
+      firstRowException: null,
+      rows: [{
+        height: null,
+        cantSplit: false,
+        repeatedHeader: false,
+        cellSpacingPt: 0,
+        justification: null,
+        exception: null,
+        cells: [{ marginsPt: { top: 0, right: 0, bottom: 0, left: 0 } }],
+      }],
+    };
+    const baseInput = {
+      kind: 'paragraph',
+      id: 'p-0',
+      source: { story: 'body', storyInstance: 'body', path: [0, 0, 0] },
+      flowDomainId: 'table-cell',
+      ordinaryFlow: true,
+      flowBounds: { xPt: 0, yPt: 0, widthPt: 100, heightPt: 8 },
+      inkBounds: { xPt: 0, yPt: 0, widthPt: 100, heightPt: 8 },
+      spacing: { beforePt: 0, afterPt: 0 },
+      contextualSpacing: false,
+      lines: [],
+      borders: [],
+      resources: [],
+      drawings: [],
+      textBoxes: [],
+      events: [],
+      exclusions: [],
+    } satisfies AcquiredParagraphLayoutInput;
+    const processedParagraph = sealPlainData(layoutParagraph(baseInput), 'ParagraphLayout') as ParagraphLayout;
+    expect(isProcessedPlainDataRoot(processedParagraph)).toBe(true);
+
+    const callerWidths = [100];
+    const acquisition = acquireRetainedTable(
+      table,
+      { widthsPt: callerWidths },
+      100,
+      { yPt: 0 },
+      [0],
+      {
+        layoutServices: () => ({}) as LayoutServices,
+        splitsChangedBorderBox: () => false,
+        tableFormat: () => format,
+        resolveColumns: () => ({ widthsPt: [] }),
+        createCellState: (state) => state,
+        acquireParagraph: () => processedParagraph,
+        registerFloatingTable: () => null,
+        advanceState: () => {},
+      },
+    );
+
+    expect(isProcessedPlainDataRoot(acquisition.input)).toBe(true);
+    expect(isProcessedPlainDataRoot(acquisition.layout)).toBe(true);
+    expect(acquisition.input.rows[0]?.cells[0]?.blocks[0]?.layout).toBe(processedParagraph);
+    expect(acquisition.layout.rows[0]?.cells[0]?.blocks[0]?.layout).toBe(processedParagraph);
+    expect(Object.isFrozen(callerWidths)).toBe(false);
+
+    // Exported layoutParagraph stays on the freeze-only path so live getters
+    // and unrelated frozenSource arguments are never trusted as processed roots.
+    let currentBeforePt = 1;
+    const getterParagraph = layoutParagraph({
+      ...baseInput,
+      spacing: {
+        get beforePt() { return currentBeforePt; },
+        afterPt: 0,
+      },
+    });
+    expect(isProcessedPlainDataRoot(getterParagraph)).toBe(false);
+    const getterAcquisition = acquireRetainedTable(
+      table,
+      { widthsPt: [100] },
+      100,
+      { yPt: 0 },
+      [0],
+      {
+        layoutServices: () => ({}) as LayoutServices,
+        splitsChangedBorderBox: () => false,
+        tableFormat: () => format,
+        resolveColumns: () => ({ widthsPt: [] }),
+        createCellState: (state) => state,
+        acquireParagraph: () => getterParagraph,
+        registerFloatingTable: () => null,
+        advanceState: () => {},
+      },
+    );
+    currentBeforePt = Number.POSITIVE_INFINITY;
+    const retainedGetterBlock = getterAcquisition.layout.rows[0]?.cells[0]?.blocks[0]?.layout as ParagraphLayout;
+    expect(retainedGetterBlock.spacing.beforePt).toBe(1);
+
+    const mutableExtra = { flag: 0 };
+    const aliasedExternal = layoutParagraph(
+      {
+        ...baseInput,
+        spacing: Object.freeze({ beforePt: 0, afterPt: 1, extra: mutableExtra }) as unknown as ParagraphLayout['spacing'],
+      },
+      processedParagraph,
+    );
+    expect(isProcessedPlainDataRoot(aliasedExternal)).toBe(false);
+    const aliasedAcquisition = acquireRetainedTable(
+      table,
+      { widthsPt: [100] },
+      100,
+      { yPt: 0 },
+      [0],
+      {
+        layoutServices: () => ({}) as LayoutServices,
+        splitsChangedBorderBox: () => false,
+        tableFormat: () => format,
+        resolveColumns: () => ({ widthsPt: [] }),
+        createCellState: (state) => state,
+        acquireParagraph: () => aliasedExternal,
+        registerFloatingTable: () => null,
+        advanceState: () => {},
+      },
+    );
+    mutableExtra.flag = 99;
+    const clonedSpacing = (aliasedAcquisition.layout.rows[0]?.cells[0]?.blocks[0]?.layout as ParagraphLayout)
+      .spacing as unknown as { extra: { flag: number } };
+    expect(Object.isFrozen(clonedSpacing.extra)).toBe(true);
+    expect(clonedSpacing.extra.flag).toBe(0);
+  });
+
+  it('produces processed table fragments and shares line payloads across repeated-header pages', () => {
+    const doc = syntheticDocxModel('tables', { paragraphs: 4 });
+    const tableIndex = doc.body.findIndex((el) => el.type === 'table');
+    expect(tableIndex).toBeGreaterThanOrEqual(0);
+    const table = doc.body[tableIndex];
+    if (table?.type !== 'table') throw new Error('expected table');
+    table.rows[0]!.isHeader = true;
+    while (table.rows.length < 40) {
+      table.rows.push(structuredClone(table.rows[1]!));
+    }
+    doc.body = [table];
+
+    const ctx = {
+      font: '',
+      letterSpacing: '0px',
+      fontKerning: 'auto',
+      measureText: (text: string) => ({ width: text.length * 5 }) as TextMetrics,
+    } as unknown as CanvasRenderingContext2D;
+    const services = createLayoutServices(doc, { measureContext: ctx });
+    const layout = layoutDocument(doc, services);
+    const tableBlocks = layout.pages.flatMap((p) => p.layers.body.filter((b) => b.kind === 'table'));
+    expect(tableBlocks.length).toBeGreaterThanOrEqual(2);
+    for (const block of tableBlocks) {
+      expect(isProcessedPlainDataRoot(block)).toBe(true);
+    }
+    const p0 = tableBlocks[0]?.rows[0]?.cells[0]?.blocks[0]?.layout;
+    const p1 = tableBlocks[1]?.rows[0]?.cells[0]?.blocks[0]?.layout;
+    expect(p0?.kind).toBe('paragraph');
+    expect(p1?.kind).toBe('paragraph');
+    if (p0?.kind === 'paragraph' && p1?.kind === 'paragraph') {
+      const t0 = p0.lines[0]?.placements[0];
+      const t1 = p1.lines[0]?.placements[0];
+      expect(t0?.kind).toBe('text');
+      expect(t1?.kind).toBe('text');
+      if (t0?.kind === 'text' && t1?.kind === 'text') {
+        expect(t0.typography).toBe(t1.typography);
+        expect(t0.paintOps).toBe(t1.paintOps);
+      }
+    }
+    expect(() => structuredClone(layout)).not.toThrow();
   });
 });

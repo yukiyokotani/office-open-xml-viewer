@@ -5,6 +5,7 @@ import type { LineLayoutEnvironment } from './model.js';
 import { resolveFieldText } from './text-runs.js';
 import type { FieldRun } from '../types.js';
 import type { RunTypographyAcquisitionInput, TypographyValueInput } from '../layout/typography-input.js';
+import { hasCursiveJoining } from '../character-spacing.js';
 
 export interface TextSequenceSource {
   readonly runIndex: number;
@@ -50,8 +51,9 @@ function formattingKey(run: SequenceRun, environment: LineLayoutEnvironment): st
   // Closed projection of resolved layout/paint facts. Never serialize a source
   // run wholesale: parser sidecars also carry sourceText, field instructions,
   // revision ids and lexical spellings that must not partition glyph streams.
-  // Paint differences still delimit sequences; changed-format shaping is not
-  // established by the identical-format invariant.
+  // Paint is not part of it (paintKey, FORMATTING_SEAM_NO_BREAK); any other
+  // difference delimits sequences: changed-format shaping is not established
+  // by the identical-format invariant.
   const record = {
     fontSize: run.fontSize, fontFamily: run.fontFamily,
     fontFamilyHighAnsi: run.fontFamilyHighAnsi, fontFamilyEastAsia: run.fontFamilyEastAsia,
@@ -67,14 +69,9 @@ function formattingKey(run: SequenceRun, environment: LineLayoutEnvironment): st
     kerning: input?.kerningThresholdPt ?? run.kerning,
     snapToGrid: input?.snapToGrid ?? run.snapToGrid,
     allCaps: run.allCaps, smallCaps: run.smallCaps,
-    underline: run.underline, underlineStyle: run.underlineStyle, underlineColor: run.underlineColor,
-    strikethrough: run.strikethrough, doubleStrikethrough: run.doubleStrikethrough,
     effects: run.effects,
-    color: run.color, colorAuto: run.colorAuto, background: run.background,
-    // An auto-fill composite picks automatic text colour differently from an
-    // equal explicit fill (`wordAutoTextColor`), so the two never merge.
-    autoFillShading: input?.autoFillShading === true || undefined,
-    highlight: run.highlight, emphasisMark: run.emphasisMark,
+    // (Colour, shading, highlight, underline and strike are paint: paintKey.)
+    emphasisMark: run.emphasisMark,
     // ECMA-376 §17.3.2.4 groups borders only when every attribute agrees.
     // Public borders omit theme/shadow/frame facts retained by the parser.
     border: run.border ? {
@@ -100,6 +97,125 @@ function formattingKey(run: SequenceRun, environment: LineLayoutEnvironment): st
       ? Object.fromEntries(Object.entries(value).filter(([, v]) => v != null)
         .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
       : value);
+}
+
+/** Identity of the paint of `run`: the only run properties that a formatting
+ * seam may differ in without ending a text sequence
+ * (FORMATTING_SEAM_NO_BREAK). An allow-list, so a property that is not named
+ * here always ends one: colour, shading, highlight, underline, strike, and
+ * the one paint input retained paint reads from the run itself (an auto-fill
+ * composite picks automatic text colour differently from an equal explicit
+ * fill, `wordAutoTextColor`). They change no advance, metric or break, and
+ * no line-breaking code reads them from a segment: the segments of the
+ * sequence carry its first run's, and the retained line gives every run's
+ * text its own paint over the one shaped text (layout/paragraph.ts
+ * paintSpanPlan). An emphasis mark is not paint here: native source units
+ * read it. (A paragraph rule that reads the underline or strike of the
+ * paragraph's runs, as kinsoku-off-edges.ts japaneseOffOrdinarySource does,
+ * reads the runs and is no seam.) */
+export function paintKey(run: Pick<ParagraphTextBearingRun, 'color' | 'colorAuto' | 'background' | 'highlight'
+  | 'underline' | 'underlineStyle' | 'underlineColor' | 'strikethrough' | 'doubleStrikethrough'>
+  & Readonly<{ typographyInput?: RunTypographyAcquisitionInput }>): string {
+  // (No value holds the separator: colours, booleans and style tokens.)
+  return `${run.color ?? null}\n${run.colorAuto ?? false}\n${run.background ?? null}\n${run.highlight ?? null}\n${
+    run.underline}\n${run.underlineStyle ?? null}\n${run.underlineColor ?? null}\n${run.strikethrough}\n${
+    run.doubleStrikethrough ?? false}\n${run.typographyInput?.autoFillShading === true}`;
+}
+
+/** No cursively joining letter lies below U+0600. */
+const MAY_JOIN = /[^\u0000-\u05ff]/u;
+
+/** Whether `text` is of a cursive script: Canvas fills a shaped text whole,
+ * and paint tells the runs of one text apart by where their clusters stand
+ * (TextPlacement.paintSpans). In a cursive script (Unicode Joining_Type:
+ * Arabic, Syriac, N'Ko, Mongolian, Adlam and the others) the glyphs do not
+ * stand where their clusters do: a letter's form and extent depend on its
+ * neighbours, and Canvas applies no tracking between joined letters, so a
+ * condensed word is drawn narrower than its clusters. Neither a clip nor a
+ * part drawn apart gives each letter there its paint. */
+function cursive(text: string): boolean {
+  return MAY_JOIN.test(text) && hasCursiveJoining(text);
+}
+
+/** A code point that may share a grapheme cluster (UAX #29) with one beside
+ * it: Grapheme_Cluster_Break Extend (with Emoji_Modifier), SpacingMark,
+ * ZWJ, Prepend, Regional_Indicator and the Hangul jamo L, V, T, with CR and
+ * LF. Every rule that joins two characters names one of them on a side (an
+ * Extended_Pictographic joins only after ZWJ, a Hangul syllable only with
+ * a jamo after it, an Indic consonant only after a linker, which is
+ * Extend), so two characters of which neither is one are clusters apart
+ * whatever stands around them. ECMAScript has no Grapheme_Cluster_Break
+ * property: \p{M} holds Extend and SpacingMark but for the listed
+ * letters, and Prepend and the jamo are listed. */
+const CLUSTER_SENSITIVE = new RegExp('^[\\r\\n\\p{M}\\p{Grapheme_Extend}\\p{Emoji_Modifier}\\p{Regional_Indicator}\\u200d'
+  // SpacingMark and V letters.
+  + '\\u0e33\\u0eb3\\u{16d63}\\u{16d67}-\\u{16d6a}'
+  // Hangul jamo.
+  + '\\u1100-\\u11ff\\ua960-\\ua97f\\ud7b0-\\ud7ff'
+  // Prepend.
+  + '\\u0600-\\u0605\\u06dd\\u070f\\u0890\\u0891\\u08e2\\u0d4e\\u{110bd}\\u{110cd}\\u{111c2}\\u{111c3}\\u{113d1}\\u{1193f}'
+  + '\\u{11941}\\u{11a3a}\\u{11a84}-\\u{11a89}\\u{11d46}\\u{11f02}]$', 'u');
+
+/** What a paint seam reads of the text on one side of it: the adjacent
+ * runs of one formatting and paint, which are one text whatever paint
+ * seams do. */
+interface PaintUnit {
+  /** {@link cursive} text is in it. */
+  readonly cursive: boolean;
+  /** It begins with a {@link CLUSTER_SENSITIVE} code point: a mark, joiner
+   * or indicator detached from its base is no cluster to tell apart by
+   * position (it has no advance, or pairs with what follows). */
+  readonly detached: boolean;
+  /** It ends with one. */
+  readonly open: boolean;
+}
+
+function paintUnit(texts: readonly string[]): PaintUnit {
+  const first = texts.find((text) => text !== '') ?? '';
+  let last = '';
+  for (const text of texts) if (text !== '') last = text;
+  return {
+    cursive: texts.some(cursive),
+    detached: CLUSTER_SENSITIVE.test(String.fromCodePoint(first.codePointAt(0) ?? 0x61)),
+    open: CLUSTER_SENSITIVE.test([...last.slice(-2)].at(-1) ?? 'a'),
+  };
+}
+
+/** Whether the paints of the seam between two units cannot be drawn apart
+ * in one shaped text: either is of a cursive script, or the seam may lie
+ * inside a grapheme cluster or beside a detached part of one. The rule is
+ * local and conservative: it reads the two units only, in any order, and
+ * asks no cluster segmentation of text that paint seams themselves
+ * delimit. Such a seam stays the segment boundary it was before paint
+ * seams were joined, in every writing mode. */
+function paintsStayApart(left: PaintUnit, right: PaintUnit): boolean {
+  return left.cursive || right.cursive || left.detached || right.detached || left.open;
+}
+
+/** Whether the text of `run` is set tighter than its glyphs' own advances:
+ * paint tells the runs of one text apart by the stretches of their
+ * clusters, which holds only while a cluster's advance is not less than
+ * the advance of its glyph. Two sources take pitch from every character,
+ * and both are properties of the run and its paragraph (the two units of a
+ * paint seam share them: they are in the formatting key or of the
+ * paragraph): negative §17.3.2.35 character spacing, where an advance may
+ * even be floored at nothing, and a §17.6.5 linesAndChars grid whose
+ * character pitch is less than the font size. A paint seam of such text
+ * stays the segment boundary it was before paint seams were joined.
+ *
+ * Not among them, by what they take: a fitText region (never part of a
+ * sequence, visibleTextRun), compressed punctuation and a compressed line
+ * (both take blank advance only: the unused half of a full-width mark,
+ * U+0020), w:w scaling (the glyphs scale with their advances) and pair
+ * kerning (the font's own advance of the pair). */
+function condensed(run: SequenceRun, environment: LineLayoutEnvironment): boolean {
+  return (run.typographyInput?.characterSpacingPt ?? run.charSpacing ?? 0) < 0
+    || (environment.linesAndCharsDeltaPt ?? 0) < 0;
+}
+
+/** {@link paintsStayApart} of two units given by their texts. */
+export function inkJoinsAcross(before: string, after: string): boolean {
+  return paintsStayApart(paintUnit([before]), paintUnit([after]));
 }
 
 /** The languages of one stretch of a sequence's displayed text: the
@@ -280,6 +396,10 @@ function languageRanges(
  * language are one sequence that records which stretch is in which languages
  * ({@link SequenceLanguages}). A sequence whose runs agree records nothing,
  * so text without languages is acquired exactly as if none existed.
+ *
+ * Paint is not one either (FORMATTING_SEAM_NO_BREAK): runs differing only in
+ * {@link paintKey} are one sequence, unless the later run begins with
+ * U+0020 (WORD_SOURCE_RUN_SPACE_SEQUENCE keeps that seam).
  */
 export function acquireTextSequences(
   runs: readonly ParagraphLayoutRun[],
@@ -295,6 +415,12 @@ export function acquireTextSequences(
   // languages differ from the sequence's first: a sequence of one language
   // state (every sequence of a document without languages) records nothing.
   let stretches: LanguageStretch[] | undefined;
+  // FORMATTING_SEAM_NO_BREAK: the paint of the run before.
+  let paint = '';
+  // The unit before a paint seam (PaintUnit), where a seam has read it,
+  // and the run it begins at.
+  let unit: PaintUnit | undefined;
+  let unitStart = 0;
   let texts: string[] = [];
   // The displayed text of a sequence with a language seam, for its ranges:
   // collected from the first seam on (the runs before it are displayed
@@ -332,19 +458,30 @@ export function acquireTextSequences(
     optionalHyphens = [];
     offset = 0;
   };
-  for (const [runIndex, run] of runs.entries()) {
-    // ECMA-376 §17.13.5: deleted/moved-away content has no final-view glyphs or breaks.
-    // It contributes neither formatting nor a shaping seam to visible neighbors;
-    // markup view retains its own revision formatting and source ownership.
+  // What the loop below reads of a run, once: a paint seam also reads the
+  // runs after it (the unit it begins).
+  interface Described {
+    /** ECMA-376 §17.13.5: deleted/moved-away content has no final-view
+     * glyphs or breaks. It contributes neither formatting nor a shaping
+     * seam to visible neighbors; markup view retains its own revision
+     * formatting and source ownership. */
+    readonly omitted: boolean;
+    /** An optional hyphen: inside a sequence, the unselected marker has no
+     * glyph and no shaping seam, even when its conditional glyph uses a
+     * different font or paint style. */
+    readonly hyphen: boolean;
+    readonly visible: SequenceRun | undefined;
+    readonly key: string | undefined;
+    readonly paint: string;
+    readonly display: string;
+    readonly languages: string;
+  }
+  const described: Described[] = [];
+  const describe = (index: number): Described => described[index] ??= (() => {
+    const run = runs[index]!;
     const revisionKind = (run as { revision?: { kind?: string } }).revision?.kind;
-    if (revisionIsOmitted(revisionKind, environment.showTrackedChanges)) continue;
-    if (first && run.type === 'text' && 'optionalHyphen' in run && run.optionalHyphen) {
-      // The unselected marker has no glyph and no shaping seam, even when
-      // its conditional glyph uses a different font or paint style. Preserve
-      // its source/format owner separately from the uninterrupted sequence.
-      optionalHyphens.push(Object.freeze({ offset, runIndex, run }));
-      sources.push(Object.freeze({ runIndex, start: offset, end: offset }));
-      continue;
+    if (revisionIsOmitted(revisionKind, environment.showTrackedChanges)) {
+      return { omitted: true, hyphen: false, visible: undefined, key: undefined, paint: '', display: '', languages: '' };
     }
     const visible = visibleTextRun(run, environment);
     const scopeKey = visible ? environment.layoutServices?.text.sourceScopeKey?.({
@@ -369,15 +506,59 @@ export function acquireTextSequences(
     // in the sequence's language ranges. (A run naming no East Asian language
     // builds the key as before languages.)
     const nextKey = visible ? JSON.stringify(visible.langEastAsia !== undefined && namesSymbolFont(visible) ? [
-      formattingKey(visible, environment), scopeKey === 'mixed' ? runIndex : scopeKey ?? null,
+      formattingKey(visible, environment), scopeKey === 'mixed' ? index : scopeKey ?? null,
       visible.langEastAsia,
     ] : [
-      formattingKey(visible, environment), scopeKey === 'mixed' ? runIndex : scopeKey ?? null,
+      formattingKey(visible, environment), scopeKey === 'mixed' ? index : scopeKey ?? null,
     ]) : undefined;
-    if (!visible || nextKey !== key) finish();
+    const display = visible ? displayText(visible.text, visible) : '';
+    const nextPaint = visible ? paintKey(visible) : '';
+    return { omitted: false, hyphen: run.type === 'text' && 'optionalHyphen' in run && run.optionalHyphen === true,
+      visible, key: nextKey, paint: nextPaint, display, languages };
+  })();
+  // The unit that begins at the visible run `from`: it and the runs after
+  // it of its formatting and paint.
+  const unitAt = (from: number): PaintUnit => {
+    const head = describe(from);
+    const parts: string[] = [];
+    for (let index = from; index < runs.length; index += 1) {
+      const next = describe(index);
+      if (next.omitted || (index > from && next.hyphen)) continue;
+      if (!next.visible || next.key !== head.key || next.paint !== head.paint) break;
+      parts.push(next.display);
+    }
+    return paintUnit(parts);
+  };
+  for (const [runIndex, run] of runs.entries()) {
+    const { omitted, hyphen, visible, key: nextKey, paint: nextPaint, display, languages } = describe(runIndex);
+    if (omitted) continue;
+    if (first && hyphen && run.type === 'text') {
+      // Preserve its source/format owner separately from the uninterrupted
+      // sequence.
+      optionalHyphens.push(Object.freeze({ offset, runIndex, run }));
+      sources.push(Object.freeze({ runIndex, start: offset, end: offset }));
+      continue;
+    }
+    if (!visible || nextKey !== key) {
+      finish();
+      unit = undefined;
+      unitStart = runIndex;
+    } else if (nextPaint !== paint) {
+      // FORMATTING_SEAM_NO_BREAK: a seam where only the paint changes does
+      // not end the sequence, unless the run begins with U+0020 (that seam
+      // is WORD_SOURCE_RUN_SPACE_SEQUENCE's) or the two paints cannot be
+      // drawn apart in one shaped text (condensed, paintsStayApart): there each unit
+      // is shaped and painted as its own text, as before paint seams were
+      // joined.
+      const next = unitAt(runIndex);
+      if (display.charCodeAt(0) === 0x20 || condensed(visible, environment)
+        || paintsStayApart(unit ?? unitAt(unitStart), next)) finish();
+      unit = next;
+      unitStart = runIndex;
+    }
     key = nextKey;
     if (!visible) continue;
-    const display = displayText(visible.text, visible);
+    paint = nextPaint;
     if (!first) {
       start = runIndex;
       first = visible;

@@ -27,7 +27,7 @@ test('an inverted source-option condition requests optional code on an ordinary 
   try {
     assert.doesNotThrow(() => checkSourceDispatchImports([{
       path: 'packages/xlsx/src/workbook.ts',
-      text: "class XlsxWorkbook { static async load(options = {}) { if (options.legacyXls === undefined) return import('./internal/workbook-model-source.js'); } }",
+      text: "class XlsxWorkbook { static async _acquire(options = {}) { if (options.legacyXls === undefined) return import('./internal/workbook-model-source.js'); } }",
     }]));
     writeFileSync(join(temp, 'model-source-probe.mjs'), 'globalThis.sourceEvaluated = true;\n');
     writeFileSync(join(temp, 'entry.mjs'),

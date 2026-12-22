@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
+import { setDocumentLayoutValidation } from '../testing/validation-policy.js';
 import {
   deepFreezePlainData,
   deepFreezePlainDataWithFrozenAliases,
+  hasEngineProvenance,
+  isProcessedPlainDataRoot,
+  sealEngineDerivedPlainData,
   sealPlainData,
   snapshotPlainData,
 } from './plain-data.js';
@@ -220,5 +224,50 @@ describe('plain layout data snapshots', () => {
     define(value);
     expect(() => sealPlainData(value, 'layout payload'))
       .toThrow(/enumerable|string|data property/i);
+  });
+
+  it('seals projections over processed roots and copies a freeze-only accessor graph on every snapshot', () => {
+    // A clone is engine-built; an in-place seal of a graph the engine did
+    // not allocate is processed but has no engine provenance.
+    expect(hasEngineProvenance(sealPlainData({ xPt: 0 }, 'layout payload'))).toBe(false);
+    const processed = snapshotPlainData({ shared: { values: [1, 2] }, xPt: 0 }, 'layout payload');
+    expect(hasEngineProvenance(processed)).toBe(true);
+    const projected = sealEngineDerivedPlainData(
+      { ...processed, xPt: 10, extra: { yPt: 5 } },
+      'layout payload',
+      [processed],
+      true,
+    );
+    expect(isProcessedPlainDataRoot(projected)).toBe(true);
+    expect(hasEngineProvenance(projected)).toBe(true);
+    expect(projected.shared).toBe(processed.shared);
+    expect(Object.isFrozen(projected.extra)).toBe(true);
+
+    const frozenInvalid = deepFreezePlainData({ bad: new Date() });
+    expect(() => sealEngineDerivedPlainData({ ...frozenInvalid, xPt: 1 }, 'layout payload', [frozenInvalid], true))
+      .toThrow(/engine-built/i);
+
+    // An accessor is never vouched for as plain data: it may answer
+    // differently on each read. The seal rejects it with its strict pre-pass.
+    // A freeze-only root holding one (a paragraph acquired through a
+    // caller-supplied service) is never branded: every snapshot copies it
+    // again, so each reads what the accessor answers then.
+    let current = 'first';
+    const accessor = Object.freeze({ get familyList() { return current; } });
+    expect(() => sealPlainData({ shared: accessor, xPt: 0 }, 'layout payload'))
+      .toThrow(/data property/i);
+    setDocumentLayoutValidation(false);
+    try {
+      const root = deepFreezePlainData({ kind: 'paragraph', shared: accessor });
+      expect(isProcessedPlainDataRoot(root)).toBe(false);
+      const first = snapshotPlainData(root, 'a');
+      expect(isProcessedPlainDataRoot(first)).toBe(true);
+      expect(Object.getOwnPropertyDescriptor(first.shared, 'familyList')).toHaveProperty('value', 'first');
+      current = 'second';
+      expect(first.shared.familyList).toBe('first');
+      expect(snapshotPlainData(root, 'b').shared.familyList).toBe('second');
+    } finally {
+      setDocumentLayoutValidation(true);
+    }
   });
 });

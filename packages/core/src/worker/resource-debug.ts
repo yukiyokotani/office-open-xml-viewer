@@ -125,6 +125,12 @@ export class OoxmlResourceMetricsSession {
     return this.finish('error', error);
   }
 
+  /** End without a report: the session of an engine load whose caller's
+   * signal had already rejected it (core internal/abort.ts LoadCancellation). */
+  discard(): void {
+    this.finished = true;
+  }
+
   private finish(
     status: OoxmlResourceMetrics['status'],
     error?: unknown,

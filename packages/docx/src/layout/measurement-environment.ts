@@ -15,6 +15,7 @@ import type { ParagraphLayoutContext, SectionLayoutContext, StoryContext } from 
 import type { BodyMeasurementContext } from './acquisition-context.js';
 import { sectionWritingMode } from './coordinate-space.js';
 import type { LayoutSourceStore } from './layout-source-store.js';
+import { ENGINE_ISSUED_ACQUISITION } from './plain-data.js';
 import type { ParagraphLayoutSource } from './text.js';
 
 function kashidaLevelOf(alignment: string | null | undefined): KashidaLevel | null {
@@ -108,6 +109,7 @@ export function paragraphMeasurementEnvironment(
     resolvedLocalFonts: state.resolvedLocalFonts,
     layoutServices: state.layoutServices,
     verticalGlyphMeasurement: state.verticalGlyphMeasurement,
+    engineIssued: ENGINE_ISSUED_ACQUISITION,
   };
   const verticalFrameLines = state.storyContext?.verticalCell ?? state.storyContext?.verticalFrameLines;
   if (verticalFrameLines) environment.verticalFrameLines = verticalFrameLines;

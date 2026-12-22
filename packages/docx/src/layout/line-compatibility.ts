@@ -30,6 +30,15 @@ export const WORD_GLUE_CHARACTER_NO_BREAK = defineCompatibilityRule({
   description: 'UAX #14 classes U+00A0, U+202F, U+2007 and U+2011 as GL and U+2060 and U+FEFF as WJ: no break on either side, except that LB12a allows one after a space before GL. Word never breaks beside any of the six, and keeps an ordinary space beside one from breaking too. Evidence: Windows Word 16.0.20625 PDF exports (Calibri 11pt, 200pt text width, the token moved across the line end in 13 two-point steps): 10\u00a0kg, 10\u202fkg, abcdef\u00a0ghijkl and abcd + each of the six + efgh move to the next line whole, both inside one run and with the character in a run of its own or at either edge of a differently formatted run; abcd \u00a0efgh and abcd\u00a0 efgh also move whole (no break at their U+0020); a chain of eight seven-letter words joined by U+00A0 or U+2060 wider than the line starts a new line and is then broken at a letter, not at a joiner. Library policy, unmeasured: a glue character beside CJK text keeps the CJK character next to it on its line (the CJK text back to its last break moves down with the glued unit); kinsoku retraction never ends a line beside a glue character; a glued unit wider than its line breaks at its last grapheme boundary that is not beside a glue character (the controls never filled a line exactly at a joiner), and only a unit leading its line with no such boundary that fits breaks beside one rather than overflowing, ending the line after a U+0020 run beside the glue (it hangs) when the text before the run fits.',
 });
 
+export const FORMATTING_SEAM_NO_BREAK = defineCompatibilityRule({
+  id: 'formatting-seam-no-break',
+  evidence: {
+    kind: 'library-policy',
+    reference: 'packages/docx/src/seam-break-parity-differential.test.ts#lays %s out the same however it is cut into runs',
+  },
+  description: 'ECMA-376 §17.3.2 runs carry formatting, and UAX #14 finds line-break opportunities in text: a boundary between two runs is no opportunity of its own. Library policy: adjacent text runs that differ only in paint (the allow-list of text-sequence.ts paintKey) are one text for shaping, measuring, breaking, tabs, justification, reordering and intrinsic sizing, as one run is. The retained piece keeps that geometry and is never shaped in parts: paint draws each of its operations once for every paint it holds, clipped to the stretches of that paint (TextPlacement.paintSpans). A run that begins with U+0020 (WORD_SOURCE_RUN_SPACE_SEQUENCE), a seam where any other property differs, and a seam whose paints cannot be drawn apart in one shaped text (text-sequence.ts condensed, paintsStayApart: text set tighter than its glyphs by negative character spacing or a character grid of negative pitch, text of a cursive script, whose glyphs do not stand where their clusters do, or a mark, joiner, jamo or regional indicator at the seam or at the start of the text on either side of it, which may share a grapheme cluster with its neighbour) stay segment boundaries.',
+});
+
 export const WORD_KINSOKU_TABLES = defineCompatibilityRule({
   id: 'word-kinsoku-tables',
   evidence: {
