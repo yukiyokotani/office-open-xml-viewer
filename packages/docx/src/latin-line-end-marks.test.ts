@@ -153,6 +153,7 @@ describe('word-latin-line-end-marks-mode15', () => {
     expect(wordOverflowPunctuation(true, 'left', true, false, 'paragraphs')).toBe('latin-marks-inside');
     expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', '.', 'H')).toBe(true);
     expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', '.', '\u00e9')).toBe(true);
+    for (const dash of ['-', '\u2013', '\u2014']) expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', ',', dash), dash).toBe(true);
     // Another mark, other text before it, or the plain setting keep the extension.
     expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', ')', 'H')).toBe(false);
     for (const previous of ['\u05d6', '\u65e5', '9', '\u2163', ')', undefined]) {

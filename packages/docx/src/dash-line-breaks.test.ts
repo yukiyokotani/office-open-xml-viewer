@@ -199,8 +199,67 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     for (const dash of ['-', '\u2014']) {
       expect(wrapped(r(han + dash.repeat(6)), { eastAsia: 'ja-JP' }), dash).toBe(`${han}${dash.repeat(4)}|${dash.repeat(2)}`);
     }
-    // The established whole-word preference for a hyphenated word.
+    // A hyphenated word moves whole (library policy: the measurements disagree).
     expect(wrapped(r(`${han}10-20\u6f22`), { eastAsia: 'ja-JP' })).toBe(`${han}|10-20\u6f22`);
+  });
+
+  // Tokens and break orders of Windows Word 16.0.20625, at widths of this
+  // canvas that fit the same pieces.
+  it.each([
+    // A run of dashes in Japanese text splits between any two.
+    ['\u306a\u306a\u306a\u306a\u2014\u2014\u304b\u304b\u304b', 40, '\u306a\u306a\u306a\u306a|\u2014\u2014\u304b\u304b|\u304b'],
+    ['\u306a\u306a\u306a\u306a\u2014\u2014\u304b\u304b\u304b', 50, '\u306a\u306a\u306a\u306a\u2014|\u2014\u304b\u304b\u304b'],
+    ['\u306a\u306a\u306a\u306a\u2014\u2014\u304b\u304b\u304b', 60, '\u306a\u306a\u306a\u306a\u2014\u2014|\u304b\u304b\u304b'],
+    ['\u306a\u306a\u306a\u306a\u2013\u2013\u304b\u304b\u304b', 50, '\u306a\u306a\u306a\u306a\u2013|\u2013\u304b\u304b\u304b'],
+    ['\u306a\u306a\u306a\u306a--\u304b\u304b\u304b', 50, '\u306a\u306a\u306a\u306a-|-\u304b\u304b\u304b'],
+    ['\u306a\u306a\u306a\u306a\u2014\u2014\u2014\u2014\u304b\u304b\u304b', 70, '\u306a\u306a\u306a\u306a\u2014\u2014\u2014|\u2014\u304b\u304b\u304b'],
+    // Brackets keep to their sides.
+    ['\u306a\u306a\u306a\u306a\u2014\u2014\u300d\u304b\u304b', 60, '\u306a\u306a\u306a\u306a\u2014|\u2014\u300d\u304b\u304b'],
+    ['\u306a\u306a\u306a\u306a\u300c\u2014\u2014\u304b\u304b', 50, '\u306a\u306a\u306a\u306a|\u300c\u2014\u2014\u304b\u304b'],
+    ['\u306a\u306a\u306a\u306a\u300c\u2014\u2014\u304b\u304b', 60, '\u306a\u306a\u306a\u306a\u300c\u2014|\u2014\u304b\u304b'],
+    // A word after kana breaks after its en or em dash on the line it starts
+    // on, and moves whole when not even that piece fits.
+    ['\u306a\u306a\u306a\u306a10-20\u304b\u304b', 74, '\u306a\u306a\u306a\u306a|10-20\u304b|\u304b'],
+    ['\u306a\u306a\u306a\u306a10\u201320\u304b\u304b', 75, '\u306a\u306a\u306a\u306a10\u2013|20\u304b\u304b'],
+    ['\u306a\u306a\u306a\u306aab\u2014cd\u304b\u304b', 75, '\u306a\u306a\u306a\u306aab\u2014|cd\u304b\u304b'],
+  ])('breaks %s at %ipt in Japanese text', (text, widthPt, expected) => {
+    for (const parts of partitions(text)) for (const hint of ['', '<w:rFonts w:hint="eastAsia"/>']) {
+      expect(wrapped(runs(parts, hint), { eastAsia: 'ja-JP', widthPt }), `${hint} ${parts.join('|')}`).toBe(expected);
+    }
+  });
+
+  it.each([
+    // Before an opening quotation mark or bracket, never before a closing one.
+    ['aaaa\u2014\u201cbbbb\u201d', 100, 'nnnn aaaa\u2014|\u201cbbbb\u201d'],
+    ['aaaa-\u201cbbbb\u201d', 100, 'nnnn aaaa-|\u201cbbbb\u201d'],
+    ['aaaa\u2014(bbbb)', 100, 'nnnn aaaa\u2014|(bbbb)'],
+    ['word\u2014\u201d', 100, 'nnnn |word\u2014\u201d'],
+    ['word-\u201d', 100, 'nnnn |word-\u201d'],
+    ['word\u2014, then', 100, 'nnnn |word\u2014, |then'],
+    ['aaaa\u2014)bbbb', 100, 'nnnn |aaaa\u2014)bbbb'],
+    // Beside other marks.
+    ['etc.\u2014aaaa', 100, 'nnnn etc.\u2014|aaaa'],
+    ['p.\u2013q.', 80, 'nnnn p.\u2013|q.'],
+    ['[10]-[12]', 100, 'nnnn [10]-|[12]'],
+    ['(-123)', 70, 'nnnn (-|123)'],
+    ['\u201caaaa\u201d\u2014bbbb', 120, 'nnnn \u201caaaa\u201d\u2014|bbbb'],
+    // A unit wider than its line is cut at the character that fits, a closing
+    // mark included.
+    ['word\u2014\u201d', 50, 'nnnn |word\u2014|\u201d'],
+    ['word\u2014\u201d', 40, 'nnnn |word|\u2014\u201d'],
+    ['word-\u201d', 50, 'nnnn |word-|\u201d'],
+    ['word\u2014, then', 50, 'nnnn |word\u2014|, |then'],
+    ['aaaa\u2014)bbbb', 60, 'nnnn |aaaa\u2014)|bbbb'],
+    ['aaaa\u2014)bbbb', 50, 'nnnn |aaaa\u2014|)bbbb'],
+    ['aaaa\u2014)bbbb', 40, 'nnnn |aaaa|\u2014)bb|bb'],
+    ['aaaa\u2014\u201cbbbb\u201d', 50, 'nnnn |aaaa\u2014|\u201cbbbb|\u201d'],
+    ['\u201caaaa\u201d\u2014bbbb', 60, 'nnnn |\u201caaaa\u201d|\u2014bbbb'],
+    ['\u201caaaa\u201d\u2014bbbb', 50, 'nnnn |\u201caaaa|\u201d\u2014|bbbb'],
+  ])('breaks %s at %ipt beside quotation marks and brackets', (token, widthPt, expected) => {
+    for (const table of [false, true]) for (const alternate of [COLOUR, BOLD]) for (const parts of partitions(token)) {
+      expect(wrapped(r('nnnn ') + runs(parts, '', alternate), { widthPt, table }), `${table} ${alternate} ${parts.join('|')}`)
+        .toBe(expected);
+    }
   });
 
   it.each(['\u200d', '\u0301', '\ufe0f', '\u200c'])('starts no line with the cluster extender %j of a seam', (extender) => {
