@@ -88,7 +88,7 @@ import { dataLabelWithinAxisMaximum, customRichDataLabelOptions, drawBoundedData
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar, chartStyleRoleLeaderLine, drawDropLineEnvelopes } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue } from '../shared/line-decorations.js';
-import { drawCategoryErrorBars, errorBarCapHalfPx, errorBarLineWidthPx, percentAxisErrorBars } from '../shared/error-bars.js';
+import { drawCategoryErrorBars, errorBarCapHalfPx, errorBarLineWidthPx, scaledErrorBars } from '../shared/error-bars.js';
 import { mixedGroupPaintRank, usesVisibleSecondaryLineCategories } from '../plot-groups.js';
 import { rejectOversizedCanvasChart } from '../shared/resource.js';
 import { scatterXValue } from '../shared/scatter-geometry.js';
@@ -317,6 +317,7 @@ export function renderBarChart(
   };
   const overlayPlottedValues = new Map<ChartSeries, number[]>();
   const overlayBaseValues = new Map<ChartSeries, number[]>();
+  const overlayPercentFactors = new Map<ChartSeries, number[]>();
   for (const series of [...lineSeries, ...areaSeries]) {
     const count = overlayCountFor(series);
     overlayPlottedValues.set(series, Array.from(
@@ -331,10 +332,13 @@ export function renderBarChart(
     const percentGroup = group.grouping === 'percentStacked';
     const multiplier = percentGroup && axisUsesPercentSpace(group) ? 100 : 1;
     const count = overlayCountFor(members[0]);
+    const factors: number[] = [];
+    if (percentGroup) for (const series of members) overlayPercentFactors.set(series, factors);
     for (let categoryIndex = 0; categoryIndex < count; categoryIndex++) {
       const denominator = percentGroup
         ? members.reduce((sum, series) => sum + Math.abs(series.values[categoryIndex] ?? 0), 0) || 1
         : 1;
+      if (percentGroup) factors[categoryIndex] = multiplier / denominator;
       let running = 0;
       for (const series of members) {
         const raw = series.values[categoryIndex] ?? 0;
@@ -356,15 +360,7 @@ export function renderBarChart(
     series: ChartSeries,
   ): NonNullable<ChartSeries['errBars']> => {
     if (!groupIsPercent(series)) return series.errBars ?? [];
-    return (series.errBars ?? []).map(errorBars => ({
-      ...errorBars,
-      plus: errorBars.plus.map((value, index) => value == null
-        ? value
-        : value * percentFactor(series, index)),
-      minus: errorBars.minus.map((value, index) => value == null
-        ? value
-        : value * percentFactor(series, index)),
-    }));
+    return scaledErrorBars(series.errBars, index => percentFactor(series, index)) ?? [];
   };
 
   // §21.2.2.227 varyColors belongs to each chart-group child. A combo chart
@@ -619,9 +615,10 @@ export function renderBarChart(
   const secondaryPercentAxis = secondaryPlotGroups.length > 0
     ? secondaryPlotGroups.every(group => group.grouping === 'percentStacked')
     : secondaryBarSeries.some(groupIsPercent);
-  const overlayErrors = (series: ChartSeries): ChartSeries['errBars'] =>
-    (isSecondarySeries(series) ? secondaryPercentAxis : mixed && primaryPercentAxis)
-      ? percentAxisErrorBars(series.errBars) : series.errBars;
+  const overlayErrors = (series: ChartSeries): ChartSeries['errBars'] => {
+    const factors = mixed || isSecondarySeries(series) ? overlayPercentFactors.get(series) : undefined;
+    return factors ? scaledErrorBars(series.errBars, index => factors[index] ?? 1) : series.errBars;
+  };
   let dataMax = 0;
   let dataMin = 0;
   for (let ci = 0; ci < n; ci++) {

@@ -278,12 +278,12 @@ describe('area, column and line groups', () => {
       const other = axis ? undefined : 'secondary' as const;
       const { marks } = render(model([
         { kind: 'line', axis, grouping: 'percentStacked', series: [
-          { values: [1, 1, 1], ...errors(0.25) }, { values: [3, 3, 3], ...errors(0.25, 'BB0002') },
+          { values: [1, 1, 1], ...errors(1) }, { values: [3, 3, 3], ...errors(1, 'BB0002') },
         ] },
         { kind: 'area', axis: other, series: [{ values: [1, 2, 3] }] },
         ...columns.map(group => ({ ...group, axis: other })),
       ], { ...auto, secondaryValAxis: { hidden: false, crosses: 'max' } } as unknown as Partial<ChartModel>));
-      // The lines are 75 points apart, an amount of 0.25 is 25 points; the
+      // The lines are 75 points apart, an amount of 1 in a total of 4 is 25 points; the
       // endpoint at 125 stays in the plot.
       const gap = ys(lineOf(marks, 0))[0] - ys(lineOf(marks, 1))[0];
       expect(gap).toBeGreaterThan(50);

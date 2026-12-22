@@ -63,19 +63,25 @@ import { axisCrossingValue, categoryAxisCrossingValue, drawLineGroupDecorations 
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
 import { appendCurve } from '../shared/geometry.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
-import { drawCategoryErrorBars, percentAxisErrorBars } from '../shared/error-bars.js';
+import { drawCategoryErrorBars, scaledErrorBars } from '../shared/error-bars.js';
 import { paintClassicDataPointPath } from '../shared/chartex-style.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Area chart
 // ═══════════════════════════════════════════════════════════════════════════
-/** Scale the error amounts of the series whose value axis is a percent axis. */
-function withPercentAxisErrorBars(chart: ChartModel): ChartModel {
+/** Scale the error amounts of percent-stacked series like their values: to 100
+ * on an axis of percent groups only, else to 1. */
+function withPercentErrorBars(chart: ChartModel): ChartModel {
   const groups = indexChartPlotGroups(chart);
-  return { ...chart, series: chart.series.map((series, index) =>
-    series.errBars?.length && groups.every(group =>
-      group?.valueAxis !== groups[index]?.valueAxis || group?.grouping === 'percentStacked')
-      ? { ...series, errBars: percentAxisErrorBars(series.errBars) } : series) };
+  return { ...chart, series: chart.series.map((series, index) => {
+    const group = groups[index];
+    if (!series.errBars?.length || group?.grouping !== 'percentStacked') return series;
+    const multiplier = groups.every(other =>
+      other?.valueAxis !== group.valueAxis || other?.grouping === 'percentStacked') ? 100 : 1;
+    const members = chart.series.slice(group.seriesStart, group.seriesStart + group.seriesCount);
+    return { ...series, errBars: scaledErrorBars(series.errBars, ci =>
+      multiplier / (members.reduce((sum, member) => sum + Math.abs(member.values[ci] ?? 0), 0) || 1)) };
+  }) };
 }
 
 export function renderAreaChart(
@@ -90,7 +96,7 @@ export function renderAreaChart(
    * painted. */
   mixed = false,
 ): void {
-  if (mixed) chart = withPercentAxisErrorBars(chart);
+  if (mixed) chart = withPercentErrorBars(chart);
   const { x, y, w, h } = r;
   const cats = chartCategories(chart);
   const catsNumeric = chartCategoriesNumeric(chart);
