@@ -1,13 +1,14 @@
 import type { BlipEffect, BlipPixelEffects } from './blip-effects.js';
 import type { EffectBuffer } from './image-effect-frame.js';
 import type { Shadow } from '../types/common.js';
+import { EMU_PER_PX } from '../units.js';
 
 /** Lower compound EG_Effect members to the same bounded primitive pipeline.
  * All distances enter as EMUs. No host renderer or parser is consulted here. */
 export function expandBlipEffect(effect: BlipEffect, input: Pick<EffectBuffer, 'width' | 'height' | 'frame'>,
   value: BlipPixelEffects): readonly BlipEffect[] | undefined {
   const frame = input.frame ?? { x: 0, y: 0, width: input.width, height: input.height };
-  const ex = value.emuPerPixelX ?? 9525, ey = value.emuPerPixelY ?? 9525;
+  const ex = value.emuPerPixelX ?? EMU_PER_PX, ey = value.emuPerPixelY ?? EMU_PER_PX;
   const transform = (sx: number, sy: number, kx: number, ky: number, tx: number, ty: number): BlipEffect =>
     ({ type: 'transform', sx, sy, kx, ky, tx, ty });
   const aligned = (s: Shadow): BlipEffect => {
