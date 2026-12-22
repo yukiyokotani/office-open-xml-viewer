@@ -79,7 +79,7 @@ export interface ChartLegendMetrics {
   horizontalPadding: number;
   verticalPadding: number;
   /** Px per pt when a left/right legend takes the space Office gives it;
-   * absent for ChartEx and 3-D charts, which are unmeasured. */
+   * absent for ChartEx and the classic 3-D renderer, which are unmeasured. */
   officeSidePtToPx?: number;
   /** Free space kept between a bottom legend's box and the chart edge; ignored
    * on the other sides. */
@@ -104,7 +104,10 @@ export const LEGEND_EDGE_MARGIN_PT = 9.6;
  *    remain between it and the keys of a right legend.
  *  - The keys of a left legend start `leftEdge` from the chart edge.
  *  - Entries are at most a third of the chart less `maxWidthInset` wide (bounds
- *    from the line breaks: 2.9 to 3.6 pt). There is no minimum width. */
+ *    from the line breaks: 2.9 to 3.6 pt). There is no minimum width.
+ *
+ *  Surface charts take the legend's space from here but keep their own right
+ *  pad, which holds the series-axis labels. */
 export const OFFICE_SIDE_LEGEND_PT = {
   bandExtra: 14.6, plotMargin: 11, leftEdge: 10.8, maxWidthInset: 3,
 } as const;
