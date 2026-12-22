@@ -532,6 +532,15 @@ describe('logAxisScale (power-of-base bounds + gridline exponents)', () => {
     expect(logAxisScale(20, 3000, 10, 10)).toMatchObject({ min: 10, max: 10000 });
     expect(logAxisScale(20, 3000, 10, null, 5000)).toMatchObject({ min: 1, max: 5000 });
   });
+  it.each([
+    [2, 9, 10, 10, 100], [20, 80, 10, 100, 1000], [2, 9, 2, 100, 128], [2, 9, 10, 15, 100],
+  ])('ends above an authored minimum over all the data: %d to %d in base %d from %d to %d', (dataMin, dataMax, base, min, max) => {
+    expect(logAxisScale(dataMin, dataMax, base, min)).toMatchObject({ min, max });
+  });
+  it('starts below an authored maximum under all the data', () => {
+    expect(logAxisScale(20, 80, 10, null, 1)).toMatchObject({ min: 0.1, max: 1 });
+    expect(logAxisScale(20, 80, 10, null, 0.5)).toMatchObject({ min: 0.1, max: 0.5 });
+  });
   it('explicit min/max override the snapped bounds', () => {
     const s = logAxisScale(3, 700, 10, 1, 100);
     expect(s.min).toBe(1);
