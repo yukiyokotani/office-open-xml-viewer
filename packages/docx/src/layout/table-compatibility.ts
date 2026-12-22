@@ -67,16 +67,28 @@ export function wordGridFrameCarrierSourceOwnsNoFlow(paragraph: Pick<ParagraphAc
     ));
 }
 
-export const WORD_ROTATED_CELL_AUTO_ROW_WRAP = defineCompatibilityRule({
-  id: 'word-rotated-cell-auto-row-wrap',
+export const WORD_ROTATED_CELL_AUTO_ROW_HEIGHT = defineCompatibilityRule({
+  id: 'word-rotated-cell-auto-row-height',
   evidence: {
     kind: 'office-observation',
-    syntheticFixtureId: 'rotated-cell-row-height-direction-rule-matrix',
+    syntheticFixtureId: 'rotated-cell-text-width-row-height-matrix',
     application: 'Microsoft Word',
-    version: '16.113.2',
-    platform: 'macOS 27.0',
+    version: '16.0.20625',
+    platform: 'Windows',
   },
-  description: 'In a fixed-width table, btLr and tbRl cells with 1, 4, or 8 glyphs keep the same automatic row height as a one-line horizontal neighbor by wrapping into additional columns. Two paragraphs and an explicit line break also keep that height when their columns fit. A 20pt top/bottom margin sum adds 20pt, revealing a line-box minimum even when the glyph advance is narrower; a 60pt atLeast minimum and a five-line horizontal neighbor govern their rows; exact remains authored. A horizontal text-direction control keeps its ordinary line. These Word PDF observations cover short text fitting across a 225pt cell in compatibility mode 14; larger content and other compatibility modes are not Office-verified by this matrix.',
+  description: 'The text of a tbRl, btLr or tbRlV cell never makes an auto or atLeast row taller: it wraps, inside words too, along the height that the other cells or the authored minimum give the row, and what the column cannot hold is cut at the cell edge. Evidence: Windows Word 16.0.20625 PDF exports of self-authored three column tables (Calibri 11pt, 0.5pt rules, compatibility modes 14 and 15 alike): beside one 11pt line the row is 14.4pt with one short word, two words, seven words or one long word in the rotated cell, with tcW 25pt, 50pt or automatic, with one, two or three rotated paragraphs, with rotated text of 6pt to 36pt, with autofit and fixed layout, and with empty horizontal cells; beside a 24pt line it is 30.3pt; atLeast 20pt, 40pt and 100pt rows keep their minimum; a rotated cell merged over two rows adds nothing to them. Top and bottom cell margins of 10pt make it 34.4pt. A row in which every cell is rotated is one line high (13.8pt between the rules, for two or seven words, for one cell or three, and with 24pt text in one of them beside 11pt text), so the least first line of the row stands for it. Word for Mac 16.113.2 agrees (fixed width table, mode 14, 1 to 8 glyphs: one line, margins of 20pt add 20pt, a 60pt atLeast minimum and a five line neighbour decide). A 40pt by 30pt picture in the rotated cell, floating (square, top and bottom or no wrapping, layoutInCell on and off, 10pt to 120pt wide) or inline, adds nothing either and is cut at the cell edge: 13.9pt rows, and 20pt and 100pt minima keep theirs.',
+});
+
+export const WORD_ROTATED_CELL_AUTO_FIT_WIDTH = defineCompatibilityRule({
+  id: 'word-rotated-cell-auto-fit-width',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'rotated-cell-auto-fit-column-matrix',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'In an AutoFit table the least and the preferred width of a tbRl, btLr or tbRlV cell is the extent of its unwrapped lines across the column (one line for each paragraph and line break, with paragraph spacing and line spacing) plus its left and right margins; the length of the text and its indents take no part, and a larger tcW holds. Evidence: Windows Word 16.0.20625 PDF exports of self-authored three column tables (Calibri 11pt, modes 14 and 15 alike), rotated column width by content: one 11pt line 15.0pt for one short word, two words, seven words, one long word, noWrap and a 20pt indent, with tcW automatic or 10pt; 24pt text 31.2pt with tcW 25pt; two paragraphs or a line break 28.8pt; three paragraphs 42.6pt; 12pt before and after 39.0pt; line spacing 1.5 22.0pt; left and right cell margins of 20pt 54.1pt; tcW 25pt and 50pt hold one line at 25pt and 50pt; a cell of one empty paragraph 1.3pt, as word-autofit-empty-paragraph-content-width; sizes 6, 8, 9, 10, 12, 14, 16, 20 and 36pt give the rotated line (WORD_VERTICAL_LINE_CENTRED_BOX, 13.8pt at 11pt) plus 1.2pt. Rules of 3pt and 6pt widen the column by 1.5 times their width (18.0 and 22.6pt with a line of 13.8pt), of which the library takes the part its content inset has. Three ideographs of 11pt MS Mincho stand 16.0pt wide, more than the library gives them.',
 });
 
 export const WORD_AUTOFIT_EMPTY_PARAGRAPH_CONTENT_WIDTH = defineCompatibilityRule({

@@ -107,6 +107,13 @@ export interface DocxCompatProfile {
    * table that does not fit a page and excepts no nested table).
    * @compatRule word-nested-table-header-rows-once */
   readonly nestedTableHeaderRows: 'once' | 'repeat';
+  /** Whether the text of a rotated table cell can make its row taller and
+   * its AutoFit column wider. In Word it cannot (compatibility modes 14 and
+   * 15 measured); mode 11, which the DOC reader uses, is unmeasured, and the
+   * producer setting `__plainTableRowPagination` fits the row to the text.
+   * @compatRule word-rotated-cell-auto-row-height
+   * @compatRule word-rotated-cell-auto-fit-width */
+  readonly rotatedTextSizesTable: boolean;
   /** The fields of a header row (§17.4.49) repeated on a later page: Word
    * shows the results of the row's first occurrence in every compatibility
    * mode (`first-occurrence`). A model under the producer setting
@@ -441,6 +448,7 @@ export function buildDocxCompatProfile(
     overBandCellUnit: settings?.__plainTableRowPagination === true ? 'clip'
       : mode15 ? 'unclipped' : 'clip',
     nestedTableHeaderRows: settings?.__plainTableRowPagination === true ? 'repeat' : 'once',
+    rotatedTextSizesTable: settings?.__plainTableRowPagination === true || mode === 11,
     repeatedHeaderRowFields: settings?.__plainTableRowPagination === true ? 'each-page' : 'first-occurrence',
     continuousSectionKeepsFootnotePage: mode15,
     footnoteLayoutLikeWW8: flag(settings?.footnoteLayoutLikeWW8),
