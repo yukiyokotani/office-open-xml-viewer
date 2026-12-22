@@ -381,6 +381,7 @@ export function measureParagraph(
     minimumAscentPt,
     emptyMark,
     environment.verticalCJK === true || environment.verticalFrameLines !== undefined,
+    environment.paragraphMarkShapeInput?.positionPt,
   );
   const measureMarkOnly = (emptyMark: boolean): MeasuredParagraph => {
     let markTopPt = cursorPt;

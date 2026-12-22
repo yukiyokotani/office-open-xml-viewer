@@ -192,6 +192,27 @@ mod private_typography_wire_tests {
     }
 
     #[test]
+    fn the_paragraph_mark_carries_its_resolved_position() {
+        let styles = StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{W_NS}">
+          <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr><w:position w:val="6"/></w:rPr></w:style>
+        </w:styles>"#
+        ));
+        for (mark, position) in [
+            ("", Some(3.0)),
+            (r#"<w:position w:val="-4"/>"#, Some(-2.0)),
+            (r#"<w:position w:val="0"/>"#, None),
+        ] {
+            let p = parse_p(&format!("<w:pPr><w:rPr>{mark}</w:rPr></w:pPr>"), &styles);
+            assert_eq!(
+                p.paragraph_mark_font_facts.unwrap().position,
+                position,
+                "{mark}"
+            );
+        }
+    }
+
+    #[test]
     fn top_line_punct_inherits_through_based_on_and_yields_to_explicit_off() {
         // ECMA-376 §17.3.1.43 through the §17.7.2 style hierarchy.
         let styles = StyleMap::parse(&format!(
@@ -9532,7 +9553,10 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
             .or_else(|| theme.resolve_font_ref(mark_run.font_family_east_asia.clone())),
         default_font_family_east_asia: theme
             .resolve_font_ref(mark_run.font_family_east_asia.clone()),
-        paragraph_mark_font_facts: Some(resolved_run_font_facts(&mark_run, theme)),
+        paragraph_mark_font_facts: Some(RunFontFacts {
+            position: mark_run.position.filter(|&position| position != 0.0),
+            ..resolved_run_font_facts(&mark_run, theme)
+        }),
         // §17.3.1.29 — the mark's resolved color from the SAME `mark_run`
         // chain as `default_font_size` (direct pPr/rPr → pStyle chain →
         // docDefaults; an explicit auto already collapsed to None). Word
@@ -10566,6 +10590,7 @@ fn resolved_run_font_facts(fmt: &RunFmt, theme: &ThemeColors) -> RunFontFacts {
         ),
         lang_bidi_automatic: language_axis_automatic(&fmt.lang_bidi, fmt.lang_bidi_empty),
         kerning: fmt.kerning,
+        position: None,
     }
 }
 

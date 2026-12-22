@@ -4,7 +4,7 @@ import { canvasFontRouteFaces, measureResolvedCanvasFontBoxRatio, SYNTHETIC_ASCE
 import type { NumberingMarkerShapeInput } from '../layout/types.js';
 import type { MeasurementTextContext } from '../layout/measurement-capabilities.js';
 import type { ParagraphLayoutSource, TextLayoutService } from '../layout/text.js';
-import { wordDegenerateLineSpacingIsSingle, wordEastAsianGridLineCells, wordFarEastSingleLinePx, wordUseFeLayoutInheritedGridHeightPx, wordUseFeLayoutParagraphMarkGridAdvancePx, wordInlinePictureAutoLineHeightPx, wordLatinDesignGridSingleHeight, gridCellsExtent, WORD_EMPTY_MARK_ASCII_FACE, WORD_EMPTY_MARK_DESIGN_GRID_CELLS, WORD_GRID_SPECIFIED_LINE_CELLS, wordVerticalSingleLinePx } from '../layout/line-compatibility.js';
+import { wordDegenerateLineSpacingIsSingle, wordEastAsianGridLineCells, wordFarEastSingleLinePx, wordUseFeLayoutInheritedGridHeightPx, wordUseFeLayoutParagraphMarkGridAdvancePx, wordInlinePictureAutoLineHeightPx, wordLatinDesignGridSingleHeight, gridCellsExtent, WORD_EMPTY_MARK_ASCII_FACE, WORD_EMPTY_MARK_DESIGN_GRID_CELLS, WORD_GRID_SPECIFIED_LINE_CELLS, WORD_MARK_POSITION_LINE_HEIGHT, wordVerticalSingleLinePx } from '../layout/line-compatibility.js';
 import { type DocGridCtx, type LayoutLine } from './model.js';
 import { isGridLineRule } from './advance.js';
 import { buildFont, getDefaultFontFamily, getDefaultFontSize } from './font-routes.js';
@@ -347,6 +347,8 @@ export function paragraphMarkLineMetrics(
   // WORD_VERTICAL_LINE_CENTRED_BOX: the mark line of an upright vertical
   // section is centred and one vertical single line high.
   verticalLine = false,
+  // pt — the mark's own w:position (WORD_MARK_POSITION_LINE_HEIGHT).
+  positionPt = 0,
 ): MarkLineMetrics {
   const effectiveMarkShapeInput = markShapeInput;
   // WORD_EMPTY_MARK_ASCII_FACE (`emptyMark` only): §17.3.2.26 selects a font
@@ -506,18 +508,18 @@ export function paragraphMarkLineMetrics(
   const verticalSingle = (horizontalPx: number) => verticalLine
     ? wordVerticalSingleLinePx(horizontalPx, fs * scale, markFarEast, scale) : horizontalPx;
   const horizontalDesignSingle = resourceRatio != null ? resourceRatio * fs * scale : 0;
-  const designIntendedSingle = horizontalDesignSingle > 0 ? verticalSingle(horizontalDesignSingle) : 0;
+  let designIntendedSingle = horizontalDesignSingle > 0 ? verticalSingle(horizontalDesignSingle) : 0;
   // A native Canvas box may set the ordinary automatic-line floor, but it
   // cannot establish the Word Far-East design height used to count grid cells.
   // Keep an untabled mark on the same 1.3em grid fallback as visible text.
-  const intendedSingle = Math.max(designIntendedSingle,
+  let intendedSingle = Math.max(designIntendedSingle,
     nativeMarkRatio == null ? 0 : verticalSingle(nativeMarkRatio * fs * scale));
   if (verticalLine) {
     const half = verticalSingle(asc + desc) / 2;
     asc = half;
     desc = half;
   }
-  const gridCountSingle = eastAsian
+  let gridCountSingle = eastAsian
     ? Math.max(
         // As Latin text: a Latin mark face counts from its own single line,
         // measured if need be.
@@ -527,12 +529,24 @@ export function paragraphMarkLineMetrics(
         minimumAscentPx > 0 ? asc + desc : 0,
       )
     : undefined;
+  // Word line boxes only: another producer's grid lines keep their own boxes.
+  const wordLineBoxes = producesWordLineBoxes(textLayoutService);
+  // WORD_MARK_POSITION_LINE_HEIGHT: the raise moves the box of the mark; what
+  // it adds to the single line counts wherever the single line does.
+  void WORD_MARK_POSITION_LINE_HEIGHT;
+  if (positionPt !== 0 && wordLineBoxes && !verticalLine) {
+    const natural = asc + desc;
+    asc = Math.max(0, asc + positionPt * scale);
+    desc = Math.max(0, desc - positionPt * scale);
+    const addedPx = asc + desc - natural;
+    if (intendedSingle > 0) intendedSingle += addedPx;
+    if (designIntendedSingle > 0) designIntendedSingle += addedPx;
+    if (gridCountSingle !== undefined) gridCountSingle += addedPx;
+  }
   // WORD_EMPTY_MARK_DESIGN_GRID_CELLS: off the East Asian grid path an empty
   // mark counts whole cells from its face's admitted design single line, of
   // either code-page class. A Canvas-only box keeps the one-cell floor.
   void WORD_EMPTY_MARK_DESIGN_GRID_CELLS;
-  // Word line boxes only: another producer's grid lines keep their own boxes.
-  const wordLineBoxes = producesWordLineBoxes(textLayoutService);
   const markGridCountSingle = emptyMark && wordLineBoxes && !eastAsian
     && minimumAscentPx <= 0 ? designIntendedSingle : 0;
   const ordinaryAdvancePx = lineBoxHeight(

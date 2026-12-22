@@ -260,6 +260,10 @@ impl Properties {
             lang_bidi,
             lang_east_asia,
             kerning: self.direct_kerning_threshold_pt()?,
+            position: self
+                .signed_number("position")?
+                .map(|value| value / 2.0)
+                .filter(|&position| position != 0.0),
         })
     }
 

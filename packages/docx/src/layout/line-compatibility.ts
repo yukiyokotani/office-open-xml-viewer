@@ -2066,6 +2066,20 @@ export const WORD_UNIFORM_RUN_POSITION_LEADING = defineCompatibilityRule({
   description: 'When every metric-bearing item on a line has the same non-zero w:position, Word places the allocated line box around the positioned glyphs. A line containing a differently-positioned item retains the full relative displacement; automatic line allocation is handled separately.',
 });
 
+/** ECMA-376 §17.3.2.24 moves text with w:position and does not say whether
+ * the property of a paragraph mark, which draws nothing, counts. */
+export const WORD_MARK_POSITION_LINE_HEIGHT = defineCompatibilityRule({
+  id: 'word-mark-position-line-height',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'mark-position-line-height',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'The mark\'s own w:position moves the box of the line that the mark alone makes, the line of an empty paragraph or the last line of a paragraph that holds only tabs or anchors (WORD_TAB_ONLY_LINE_MARK_HEIGHT, WORD_ANCHOR_LINE_HEIGHT). A raise adds what the descent of the face does not hold, so the line is the single line plus max(0, raise - descent), and that sum stands wherever the single line does: an automatic multiple multiplies it, an at-least height is compared with it, a lines grid counts its cells from it, and a page has to hold it. A lowered mark changes nothing, and neither does any position under exact spacing. This is not the line of raised text, whose multiple leaves the addition out (WORD_UNIFORM_RUN_POSITION_LEADING, lineBoxHeight). The position of an anchor\'s run never counts. Windows Word controls, modes 14 and 15 with equal results, 216 cases each off the grid and on an 18pt lines grid, three equal paragraphs per case: empty, text and tab-only paragraphs of 10 and 16pt Arial, positions 0, 1.5, 3, 6, 12 and -6pt, automatic 1, 1.15 and 2, at least 10 and 30pt, exactly 20pt. A 10pt empty paragraph (11.5pt, descent 2.1pt) takes 11.5, 12.4, 15.4 and 21.4pt for 1.5, 3, 6 and 12pt, 14.3 and 24.7pt at 1.15 and 2 with 3pt, and on the grid two cells with 12pt. 45 page-end cases per mode, 11pt with 0, 3 and 6pt: the paragraph moves on when its whole line does not fit. Anchor-only paragraphs, modes 11, 12, 14 and 15, in the body and in a cell: 16.3pt for a mark raised by 6pt against 12.7pt, whatever the position of the anchor\'s run. Library scope: horizontal lines with Word line boxes; a vertical section and LibreOffice line boxes were not measured and keep their line, and a lowering larger than the ascent was not measured.',
+});
+
 /** Paint-relative baseline position governed by
  * {@link WORD_UNIFORM_RUN_POSITION_LEADING}. */
 export function wordUniformRunPositionPaintPt(
