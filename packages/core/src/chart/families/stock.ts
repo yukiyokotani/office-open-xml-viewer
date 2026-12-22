@@ -43,12 +43,12 @@ import { axisTickOutwardExtentPx, axisLabelAscentPx, drawAxisTick, strokeAxisSeg
 import { drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
-import { dataLabelWithinAxisMaximum, drawSeriesDataLabels } from '../shared/data-labels.js';
+import { dataLabelWithinAxis, drawSeriesDataLabels } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleBarPaint, drawDropLineEnvelopes, chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { drawUpDownBars } from '../shared/line-decorations.js';
 import { drawChartMarker } from '../shared/markers.js';
-import { appendCurve } from '../shared/geometry.js';
+import { appendCurve, leavesPlot, paintWithin } from '../shared/geometry.js';
 import { seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
 import { drawCategoryErrorBars } from '../shared/error-bars.js';
 
@@ -411,6 +411,7 @@ export function renderStockChart(
     );
   }
 
+  const valueRows = { x, y: py0, w, h: ph };
   // CT_StockChart/dropLines uses the same chart-line paint contract as line
   // and area charts. A stock drop line connects the category axis to the
   // envelope of every finite stock value at that category.
@@ -426,7 +427,7 @@ export function renderStockChart(
     if ((dropLineStyle.paintAuthored !== true || dropLineStyle.color != null)
       && (dropLineStyle.color != null || dropLineStyle.widthEmu != null
       || dropLineStyle.dash != null) && applyDecorationLineStyle(ctx, dropLineStyle, ptToPx)) {
-      drawDropLineEnvelopes(
+      paintWithin(ctx, valueRows, () => drawDropLineEnvelopes(
         ctx,
         series,
         n,
@@ -434,7 +435,7 @@ export function renderStockChart(
         stockSeries => toYFor(stockSeries),
         () => py0 + ph,
         (stockSeries, index) => stockSeries.values[index] ?? null,
-      );
+      ));
     }
   }
 
@@ -457,18 +458,20 @@ export function renderStockChart(
     if ((lineStyle.paintAuthored !== true || lineStyle.color != null)
       && (lineStyle.color != null || lineStyle.widthEmu != null || lineStyle.dash != null)
       && applyDecorationLineStyle(ctx, lineStyle, ptToPx)) {
-      for (let ci = 0; ci < n; ci++) {
-        const hi = highS.values[ci];
-        const lo = lowS.values[ci];
-        if (hi == null || lo == null) continue;
-        const cx = toX(ci);
-        const highToY = toYFor(highS);
-        const lowToY = toYFor(lowS);
-        ctx.beginPath();
-        ctx.moveTo(cx, highToY(hi));
-        ctx.lineTo(cx, lowToY(lo));
-        ctx.stroke();
-      }
+      paintWithin(ctx, valueRows, () => {
+        for (let ci = 0; ci < n; ci++) {
+          const hi = highS.values[ci];
+          const lo = lowS.values[ci];
+          if (hi == null || lo == null) continue;
+          const cx = toX(ci);
+          const highToY = toYFor(highS);
+          const lowToY = toYFor(lowS);
+          ctx.beginPath();
+          ctx.moveTo(cx, highToY(hi));
+          ctx.lineTo(cx, lowToY(lo));
+          ctx.stroke();
+        }
+      });
     }
   }
 
@@ -495,6 +498,7 @@ export function renderStockChart(
       if (v == null) continue;
       const cx = toX(ci);
       const cy = toYFor(s)(v);
+      if (leavesPlot(cy, py0, ph)) continue;
       const point = pointOverrides.get(ci);
       if (point?.markerSymbol === 'none' || (point?.markerSymbol == null && s.markerSymbol === 'none')) {
         continue;
@@ -575,21 +579,23 @@ export function renderStockChart(
         { x: px0, y: py0, w: pw, h: ph }, shapeRotationDeg,
       );
       if (visible) {
-        target.beginPath();
-        for (const run of overlayRuns) {
-          target.moveTo(run[0].x, run[0].y);
-          appendCurve(target, run, lineSeries.smooth === true);
-        }
-        target.stroke();
+        paintWithin(target, valueRows, () => {
+          target.beginPath();
+          for (const run of overlayRuns) {
+            target.moveTo(run[0].x, run[0].y);
+            appendCurve(target, run, lineSeries.smooth === true);
+          }
+          target.stroke();
+        });
       }
       target.restore();
     };
     if (varyingLinePaint) {
-      paintClassicVaryingLineSegments(
+      paintWithin(ctx, valueRows, () => paintClassicVaryingLineSegments(
         ctx, chart, lineSeries, overlayRuns, lineSeries.smooth === true, false,
         color, Math.max(1, 2.25 * ptToPx), ptToPx,
         { x: px0, y: py0, w: pw, h: ph }, shapeRotationDeg,
-      );
+      ));
     } else {
       paintChartStyleEffects(
         ctx,
@@ -611,7 +617,7 @@ export function renderStockChart(
         const symbol = effectiveMarkerSymbol(
           lineSeries, point, 'circle', seriesMarkersVisible,
         );
-        if (symbol === 'none') continue;
+        if (symbol === 'none' || leavesPlot(yOf(value), py0, ph)) continue;
         drawChartMarker(
           ctx, chart, lineSeries, point, categoryIndex, toX(categoryIndex), yOf(value), symbol,
           point?.markerSize ?? lineSeries.markerSize ?? 5,
@@ -661,13 +667,13 @@ export function renderStockChart(
     const slotWidth = dateAxisPlan
       ? (dateAxisPlan.categoryBandFractions[0] ?? 0) * pw
       : between ? pw / n : n > 1 ? pw / (n - 1) : pw;
-    drawUpDownBars(
+    paintWithin(ctx, valueRows, () => drawUpDownBars(
       ctx,
       index => upDownStartS.values[index] ?? null,
       index => upDownEndS.values[index] ?? null,
       n, toX, toYFor(upDownStartS), toYFor(upDownEndS),
       slotWidth, style, ptToPx, undefined, shapeRotationDeg,
-    );
+    ));
   }
 
   // Marker/tick glyphs are the foreground annotation of a stock datum. Desktop
@@ -689,7 +695,7 @@ export function renderStockChart(
     const seriesIndex = sourceSeriesIndices.get(stockSeries) ?? 0;
     const color = chartColor(seriesIndex, stockSeries);
     for (const errorBars of stockSeries.errBars ?? []) {
-      drawCategoryErrorBars(
+      paintWithin(ctx, valueRows, () => drawCategoryErrorBars(
         ctx,
         stockSeries,
         chartStyleRoleErrorBar(chart, errorBars),
@@ -699,7 +705,7 @@ export function renderStockChart(
         index => stockSeries.values[index] ?? 0,
         color,
         ptToPx,
-      );
+      ));
     }
   }
 
@@ -729,13 +735,13 @@ export function renderStockChart(
       chart.date1904,
       chartFontFamily(chart, chart.dataLabelFontFace, 'minor'),
       chart.dataLabelPosition ?? 'r',
-      { x: px0, y: py0, w: pw, h: ph },
+      r,
       r,
       face => chartFontFamily(chart, face, 'minor'),
       isSecondarySeries(stockSeries) ? sec?.displayUnits : chart.valAxisDisplayUnits,
       pointIndex => dataLabelLegendKey(seriesIndex, pointIndex),
-      value => dataLabelWithinAxisMaximum(
-        chart, value, isSecondarySeries(stockSeries) ? secScale?.max ?? plan.max : plan.max,
+      value => dataLabelWithinAxis(
+        chart, value, isSecondarySeries(stockSeries) ? secScale ?? plan : plan,
       ),
       shapeRotationDeg,
       undefined,

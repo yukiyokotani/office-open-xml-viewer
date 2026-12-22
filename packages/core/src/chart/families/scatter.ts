@@ -617,7 +617,7 @@ export function renderScatterChart(
     style: string,
     xMap: (value: number) => number,
     yMap: (value: number) => number,
-    maximum: number,
+    range: { min: number; max: number },
     displayUnits?: ChartDisplayUnits | null,
     bubbleSettings?: BubbleGroupSettings,
   ): void => {
@@ -625,7 +625,7 @@ export function renderScatterChart(
     drawScatterSeriesLayer(
       ctx, chart, entries, useIndexX, xMap, yMap, r,
       px0, py0, pw, ph, ptToPx, isBubble, style,
-      { x, y, w, h }, maximum, displayUnits, shapeRotationDeg, bubbleSettings,
+      { x, y, w, h }, range, displayUnits, shapeRotationDeg, bubbleSettings,
     );
   };
   if (chart.plotGroups == null) {
@@ -633,12 +633,12 @@ export function renderScatterChart(
     const style = isBubble ? 'marker' : (chart.scatterStyle ?? 'marker');
     drawNumericEntries(
       primaryEntries, isBubble, style, toX, toY,
-      yAxisPlan.max, chart.valAxisDisplayUnits,
+      yAxisPlan, chart.valAxisDisplayUnits,
     );
     if (secondaryEntries.length > 0 && secondaryXPlan && secondaryYPlan) {
       drawNumericEntries(
         secondaryEntries, isBubble, style, toSecondaryX, toSecondaryY,
-        secondaryYPlan.max, secondaryY?.displayUnits,
+        secondaryYPlan, secondaryY?.displayUnits,
       );
     }
   } else {
@@ -656,7 +656,7 @@ export function renderScatterChart(
         isBubble ? 'marker' : (group.scatterStyle ?? chart.scatterStyle ?? 'marker'),
         usesSecondaryX ? toSecondaryX : toX,
         usesSecondaryY ? toSecondaryY : toY,
-        usesSecondaryY && secondaryYPlan ? secondaryYPlan.max : yAxisPlan.max,
+        usesSecondaryY && secondaryYPlan ? secondaryYPlan : yAxisPlan,
         usesSecondaryY ? secondaryY?.displayUnits : chart.valAxisDisplayUnits,
         isBubble ? {
           bubbleScale: group.bubbleScale ?? chart.bubbleScale,

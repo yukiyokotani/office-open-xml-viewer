@@ -15007,7 +15007,7 @@ describe('showDLblsOverMax (§21.2.2.180)', () => {
       .map(call => call.text);
   };
 
-  it('suppresses values above the effective maximum unless explicitly enabled', () => {
+  it('hides values above the effective maximum only when the element is false', () => {
     const chart = {
       chartType: 'clusteredBar',
       categories: ['inside', 'over'],
@@ -15018,12 +15018,12 @@ describe('showDLblsOverMax (§21.2.2.180)', () => {
       valMax: 10,
       showLegend: false,
     } as ChartModel;
-    expect(renderedLabelTexts(chart)).toEqual(['5']);
-    chart.showDataLabelsOverMax = true;
     expect(renderedLabelTexts(chart)).toEqual(['5', '15']);
+    chart.showDataLabelsOverMax = false;
+    expect(renderedLabelTexts(chart)).toEqual(['5']);
   });
 
-  it('compares each stacked data-point value, not the cumulative endpoint, to the numeric maximum', () => {
+  it('compares the middle of a stacked segment, not its value, to the maximum', () => {
     const stacked = {
       chartType: 'stackedBar',
       categories: ['stack'],
@@ -15034,8 +15034,9 @@ describe('showDLblsOverMax (§21.2.2.180)', () => {
       valMin: 0,
       valMax: 10,
       showLegend: false,
+      showDataLabelsOverMax: false,
     } as ChartModel;
-    expect(renderedLabelTexts(stacked)).toEqual(['8', '8']);
+    expect(renderedLabelTexts(stacked)).toEqual(['8']);
 
     const roundedPercentTotal = {
       chartType: 'stackedBarPct',
@@ -15048,11 +15049,13 @@ describe('showDLblsOverMax (§21.2.2.180)', () => {
       valMin: 0,
       valMax: 1,
       showLegend: false,
+      showDataLabelsOverMax: false,
     } as ChartModel;
     expect(renderedLabelTexts(roundedPercentTotal)).toEqual(['0.365']);
 
-    stacked.series[1].values = [15];
-    expect(renderedLabelTexts(stacked)).toEqual(['8']);
+    stacked.series[0].values = [15];
+    stacked.series[1].values = [-15];
+    expect(renderedLabelTexts(stacked)).toEqual(['15']);
 
     const negative = {
       chartType: 'clusteredBar',
@@ -15063,6 +15066,7 @@ describe('showDLblsOverMax (§21.2.2.180)', () => {
       valMin: -12,
       valMax: -5,
       showLegend: false,
+      showDataLabelsOverMax: false,
     } as ChartModel;
     expect(renderedLabelTexts(negative)).toEqual(['-10']);
   });
@@ -15088,9 +15092,9 @@ describe('showDLblsOverMax (§21.2.2.180)', () => {
       secondaryValAxis: { min: 0, max: 10 },
       showLegend: false,
     } as ChartModel;
-    expect(renderedLabelTexts(chart)).toEqual(['5']);
-    chart.showDataLabelsOverMax = true;
     expect(renderedLabelTexts(chart)).toEqual(['5', '15']);
+    chart.showDataLabelsOverMax = false;
+    expect(renderedLabelTexts(chart)).toEqual(['5']);
   });
 
   it('applies the same resolved maximum to classic 3-D labels', () => {
