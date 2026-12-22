@@ -1,9 +1,8 @@
 // Stand-alone EMF / WMF rendering for callers that hold a metafile's bytes
 // outside a document (the `@silurus/ooxml/metafile` entry). The document
-// image path (`raster-or-metafile.ts`) keeps its own sizing and its lazy EMF
-// load; this module is reached only through the opt-in entry.
+// image path (`raster-or-metafile.ts`) keeps its own sizing; this module is
+// reached only through the opt-in entry.
 
-import { renderEmfToBitmap } from './emf.js';
 import { MAX_RASTER_DIMENSION, MAX_RASTER_PIXELS } from './pixel-budget.js';
 import { isEmf, isWmf, renderWmfToBitmap } from './wmf.js';
 
@@ -205,7 +204,9 @@ export async function renderMetafileToBitmap(
       + 'installOffscreenCanvasShim and installImageBitmapShim from @silurus/ooxml/node first.');
   }
   const { width, height } = metafileTarget(bytes, options);
-  return emf
-    ? (await renderEmfToBitmap(bytes, width, height)).bitmap
-    : renderWmfToBitmap(bytes, width, height);
+  if (!emf) return renderWmfToBitmap(bytes, width, height);
+  // Loaded like the document path loads it: a WMF needs no EMF player, and a
+  // static import here would add namespace code to every format entry.
+  const { renderEmfToBitmap } = await import('./emf.js');
+  return (await renderEmfToBitmap(bytes, width, height)).bitmap;
 }

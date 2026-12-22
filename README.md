@@ -348,55 +348,23 @@ measurements.
 
 ### Stand-alone EMF and WMF pictures
 
-Documents draw their EMF and WMF pictures without any extra import. For a
-metafile that an application holds outside a document, such as a picture or an
-equation preview extracted from a package, `@silurus/ooxml/metafile` provides the
-same renderer on its own. It is not a viewer option; do not pass it to a viewer.
+Documents draw their EMF and WMF pictures without an extra import. As a small
+by-product, `@silurus/ooxml/metafile` renders a stand-alone EMF or WMF file to a
+bitmap. It is not a viewer option.
 
 ```typescript
 import { metafile } from '@silurus/ooxml/metafile';
 
-const bytes = new Uint8Array(await file.arrayBuffer());
 const bitmap = await metafile.render(bytes, { targetWidthPx: 800 });
-if (bitmap) {
-  const canvas = document.getElementById('preview') as HTMLCanvasElement;
-  canvas.width = bitmap.width;
-  canvas.height = bitmap.height;
-  canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
-  bitmap.close();
-}
 ```
 
-- **Size:** with `targetWidthPx` and `targetHeightPx` the bitmap has exactly that
-  size. With one of them it keeps the aspect ratio the file states. With neither
-  it has the size the file states at 96 pixels per inch, up to 2,000 pixels on
-  the longer side. A file that states no size counts as a 400-pixel square.
-  Values that are not positive finite numbers count as not given. A requested
-  size over 32,767 pixels per side or 32 megapixels is reduced in proportion.
-- **Result:** the bitmap has a transparent background unless the picture paints
-  one. `null` means that the bytes are not an EMF or WMF, or that the picture
-  draws nothing.
-- **Errors:** `render()` rejects where there is no canvas to draw on, and with
-  `OoxmlDecodedImageLimitError` for a picture over a replay limit.
-
-Node has no canvas of its own. Install the shims from `@silurus/ooxml/node` with
-a canvas package first; the result is then a canvas of that package:
-
-```typescript
-import { Canvas, loadImage } from 'skia-canvas';
-import { installImageBitmapShim, installOffscreenCanvasShim } from '@silurus/ooxml/node';
-import { metafile } from '@silurus/ooxml/metafile';
-
-const factory = {
-  createCanvas: (width: number, height: number) => new Canvas(width, height),
-  loadImage: (data: ArrayBuffer | Uint8Array) => loadImage(Buffer.from(data as Uint8Array)),
-};
-installOffscreenCanvasShim(factory);
-installImageBitmapShim(factory);
-
-const picture = await metafile.render(bytes, { targetWidthPx: 800 });
-const png = picture && await (picture as unknown as Canvas).toBuffer('png');
-```
+With one of `targetWidthPx` and `targetHeightPx` the bitmap keeps the aspect
+ratio of the size the file states, and without either it has that size at 96
+pixels per inch. Very large sizes are reduced in proportion. The result is `null`
+when the bytes are not an EMF or WMF or the picture draws nothing. `render()`
+rejects where there is no canvas; in Node, call `installOffscreenCanvasShim` and
+`installImageBitmapShim` from `@silurus/ooxml/node` first. The bitmap is then a
+canvas of the package behind the shims.
 
 ### Off-main-thread rendering
 
