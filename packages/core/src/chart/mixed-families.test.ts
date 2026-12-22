@@ -486,7 +486,7 @@ describe('area, column and line groups', () => {
     ['area', [bar(), area()]],
     ['line', [bar(), line()]],
   ] as [string, Group[]][])('puts columns beside %s on the tick marks for midCat', (_, groups) => {
-    const ticks = { catAxisCrossBetween: 'midCat', barGapWidth: 60 } as Partial<ChartModel>;
+    const ticks = { catAxisCrossBetween: 'midCat', catAxisLabelAlignment: 'ctr', barGapWidth: 60 } as Partial<ChartModel>;
     const { marks, texts } = render(model(groups, ticks));
     const at = groups.findIndex(group => group.kind === 'bar');
     const columns = marksOf(marks, at).map(xs);
@@ -524,6 +524,33 @@ describe('area, column and line groups', () => {
   it('leaves columns without area or line in their bands for midCat', () => {
     const own = (extra: Partial<ChartModel>) => marksOf(render(model([bar(), bar('secondary')], extra)).marks, 0);
     expect(own({ catAxisCrossBetween: 'midCat' })).toEqual(own({}));
+  });
+
+  it.each([
+    ['a single category', () => ({ categories: ['a'] }), [
+      { kind: 'bar', series: [{ values: [40] }] }, { kind: 'line', series: [{ values: [60] }] }]],
+    ['a line with its own visible categories', () => ({ secondaryCatAxis: { hidden: false, crosses: 'max' } }), [
+      bar(), line('secondary')]],
+  ] as [string, () => object, Group[]][])('keeps the columns in their bands for midCat with %s', (_, extra, groups) => {
+    const columns = (crossing: string) => marksOf(render(model(groups, {
+      ...extra(), catAxisCrossBetween: crossing,
+    } as Partial<ChartModel>)).marks, 0);
+    expect(columns('between').length).toBeGreaterThan(0);
+    expect(columns('midCat')).toEqual(columns('between'));
+  });
+
+  it.each([
+    ['horizontal bars', { chartType: 'clusteredBarH' }],
+    ['a date axis', { catAxisIsDate: true, categories: ['1', '2', '5'] }],
+  ] as [string, Partial<ChartModel>][])('does not cut %s for midCat', (_, extra) => {
+    const clips = (crossing: string) => {
+      const chart = model([bar(), area()], { ...extra, catAxisCrossBetween: crossing });
+      if (extra.chartType) chart.plotGroups![0].barDirection = 'bar';
+      const { marks, clips: count } = render(chart);
+      expect(marksOf(marks, 0)).toHaveLength(3);
+      return count;
+    };
+    expect(clips('midCat')).toBe(clips('between'));
   });
 
   it('fills an area from the visible secondary category axis at the top', () => {
