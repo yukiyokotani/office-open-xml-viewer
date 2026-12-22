@@ -406,7 +406,7 @@ export function appendTextPiece(
     && effectiveCharacterSpacing === undefined && rubyGroup === undefined
     && fitTextRegionIndex === undefined && r.fitTextVal === undefined
     && acquiredTypography?.fitText === undefined ? true as const : undefined;
-  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH was measured in horizontal lines
+  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH was measured in horizontal lines and in turned cells,
   // outside fitText (a field result's too, which has no region index); a
   // complex-script or mapped-symbol piece declines at emission.
   const balancedRunSpacingPt = compatOf(environment).balanceSingleByteDoubleByteWidth
