@@ -2833,7 +2833,7 @@ export function renderBarChart(
           paintOverlayLine,
         );
       }
-      if (lineScale || mixed) paintOverlayErrorBars(s, color, lineX, lineCount);
+      paintOverlayErrorBars(s, color, lineX, lineCount);
       const seriesMarkersVisible = s.showMarker !== false && s.markerSymbol !== 'none';
       const drawMarkers = seriesMarkersVisible || hasVisiblePointMarkerOverride(s);
       const hasMarkerDetail = seriesHasResolvedMarkerDetail(chart, s, sourceIndex);
