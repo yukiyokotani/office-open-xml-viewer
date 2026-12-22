@@ -649,10 +649,13 @@ export function renderAreaChart(
     const color = chartColor(chartIndex, s);
     const styleIndex = chartExSeriesFormatIndex(s, chartIndex);
     const fillDecision = classicDataPointFillDecision(chart, s, undefined, styleIndex);
-    // An unstacked area fills to its category axis. A blank or zero has no
-    // position on a logarithmic axis and stays there.
+    // An unstacked area and the first of a stack fill to their category axis,
+    // also where it is not at zero; later ones fill to the area below them
+    // (PowerPoint control exports). A blank or zero has no position on a
+    // logarithmic axis and stays at the axis.
     const baseY = categoryAxisYFor(s);
-    const primaryLog = !isSecondarySeries(s) && chart.valAxisLogBase != null && chart.valAxisLogBase >= 2;
+    const firstOfStack = areaGroupMembers.some(group => group.areaIndices[0] === areaIndex);
+    const onLogAxis = ((isSecondarySeries(s) ? sec?.logBase : chart.valAxisLogBase) ?? 0) >= 2;
     // Unstacked secondary series ride their own vertical scale; the stacked
     // branch is never reached with a secondary axis (`sec` is null when
     // stacked), so its `toY` mapping stays the primary one.
@@ -679,13 +682,13 @@ export function renderAreaChart(
         target.moveTo(topPts[0].x, topPts[0].y);
         appendCurve(target, topPts, smooth);
         for (let ci = n - 1; ci >= 0; ci--) {
-          target.lineTo(toX(ci), toY(areaBaseValues[areaIndex][ci]));
+          target.lineTo(toX(ci), firstOfStack ? baseY : toY(areaBaseValues[areaIndex][ci]));
         }
       } else {
         const topPts = [];
         for (let ci = 0; ci < n; ci++) {
           const value = s.values[ci] ?? 0;
-          topPts.push({ x: toX(ci), y: primaryLog && value <= 0 ? baseY : yOf(value) });
+          topPts.push({ x: toX(ci), y: onLogAxis && value <= 0 ? baseY : yOf(value) });
         }
         target.moveTo(toX(0), baseY);
         target.lineTo(topPts[0].x, topPts[0].y);

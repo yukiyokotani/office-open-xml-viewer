@@ -206,8 +206,9 @@ export function axisCrossingValue(
 
 
 /** Value where the category axis crosses the primary value axis. Bars and
- *  unstacked areas also start from it: a PowerPoint control export shows it for
- *  clustered columns; horizontal bars and areas are inferred from that.
+ *  unstacked areas also start from it, and so does the first area of a stack;
+ *  stacked columns keep zero, stacked horizontal bars by inference (PowerPoint
+ *  control exports).
  *  `percentStacked` geometry is in percentage points, `crossesAt` in ratios. */
 export function categoryAxisCrossingValue(
   chart: ChartModel, min: number, max: number, percentStacked: boolean,
@@ -226,8 +227,9 @@ export function categoryAxisCrossingValue(
  *
  *  - The axis is far when `crosses="max"` or a reversed crossed axis puts it
  *    there. An axis that lands there because zero is the end of an all-negative
- *    range keeps its ticks and nextTo labels on the plot side. An authored
- *    `crossesAt` on a forward axis is not settled and keeps the plot side.
+ *    range keeps its ticks and nextTo labels on the plot side (PowerPoint
+ *    control exports). An authored `crossesAt` at the maximum of a forward axis
+ *    is not settled and keeps the plot side.
  *  - `low` / `high` labels sit at the low / high VALUE end of the crossed axis,
  *    so reversing that axis exchanges their edges (PowerPoint control exports
  *    for scatter; inferred for the category labels of the other families).

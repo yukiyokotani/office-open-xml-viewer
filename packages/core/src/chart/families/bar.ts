@@ -942,6 +942,8 @@ export function renderBarChart(
     const categoryTopBandH = categoryLabelsAbove ? catAxisLabelBandH(
       catAxFontPx, chart.catAxisLabelOffsetPercent, chart.cartesianAutoLayoutProfile,
     ) : 0;
+    // Labels beside an axis at the right edge of horizontal bars.
+    const categoryLabelsRight = isH && categorySides.labels && primaryLabelsVisible;
     const topBandH = secondaryTopBandH + categoryTopBandH;
     let padT = basePadT + topBandH;
     const secTickFontPx = Math.max(8, Math.min(11, h / 20));
@@ -1029,8 +1031,8 @@ export function renderBarChart(
       // Fixed gutter fractions: library policy, see ChartPad in layout.ts.
       const pad = {
         t: padT,
-        r: legRightW + w * 0.03 + (primaryAxisRight
-          ? valLabelBandW + valTitleW : secLabelBandW + secTitleBandW),
+        r: legRightW + (categoryLabelsRight ? automaticHorizontalCategoryLabelBandW : w * 0.03)
+          + (primaryAxisRight ? valLabelBandW + valTitleW : secLabelBandW + secTitleBandW),
         b: padB + secondaryBottomBandH + (valueLabelsTop ? 0 : horizontalValueLabelExtraH)
           - (categoryLabelsAbove && !hasDataTable ? categoryTopBandH - h * 0.04 : 0),
         // Column charts: title band + measured label band, tight to the axis.
@@ -1038,7 +1040,7 @@ export function renderBarChart(
         // (`c:catAx/c:delete val="1"` → no category labels, so tighten).
         l: isH
           ? legLeftW + Math.max(
-            (chart.catAxisHidden ? w * 0.03 : automaticHorizontalCategoryLabelBandW) + valTitleW,
+            (chart.catAxisHidden || categoryLabelsRight ? w * 0.03 : automaticHorizontalCategoryLabelBandW) + valTitleW,
             dataTableHeaderW,
           )
           : legLeftW + Math.max(primaryAxisRight
@@ -1062,9 +1064,10 @@ export function renderBarChart(
       const manualOuterInsets = isH
         ? {
             t: 0,
-            r: chart.valAxisHidden ? 0 : measuredValTickFontPx / 2,
+            r: categoryLabelsRight ? horizontalCategoryLabelBandW
+              : chart.valAxisHidden ? 0 : measuredValTickFontPx / 2,
             b: chart.valAxisHidden ? 0 : measuredValTickFontPx + horizontalValueLabelExtraH + catTitleH,
-            l: chart.catAxisHidden ? 0 : horizontalCategoryLabelBandW + valTitleW,
+            l: chart.catAxisHidden ? 0 : (categoryLabelsRight ? 0 : horizontalCategoryLabelBandW) + valTitleW,
           }
         : chartManualOuterAxisInsets({
             valAxisHidden: chart.valAxisHidden,
@@ -1277,7 +1280,7 @@ export function renderBarChart(
       plan, secScale, bands, titleBand, frame, px0, py0, pw, ph,
       catLabelRotation, wrappedColumnCategories, innerAuthoredExtraH, interiorCategoryOverflowH,
       dataTableGap, dataTableWidth, dataTableLayout, secFontPx, secLabelBandW,
-      valLabelMaxW, secLabelMaxW, categorySides, categoryLabelsAbove,
+      valLabelMaxW, secLabelMaxW, categorySides, categoryLabelsAbove, categoryLabelsRight,
     };
   };
 
@@ -1305,7 +1308,7 @@ export function renderBarChart(
     plan, secScale, bands, titleBand, frame, px0, py0, pw, ph,
     catLabelRotation, wrappedColumnCategories, innerAuthoredExtraH, interiorCategoryOverflowH,
     dataTableGap, dataTableWidth, dataTableLayout, secFontPx, secLabelBandW,
-    valLabelMaxW, secLabelMaxW, categorySides, categoryLabelsAbove,
+    valLabelMaxW, secLabelMaxW, categorySides, categoryLabelsAbove, categoryLabelsRight,
   } = layout;
   const {
     secondaryCrossing, secondaryCrossingSide, secondaryAxisSide, secondaryStacked,
@@ -1592,7 +1595,7 @@ export function renderBarChart(
         if (!isH) {
           drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', primaryCatAxisY, px0 + frac * pw, catLineColor, catLineW, categorySides.axis, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);
         } else {
-          drawAxisTick(ctx, chart.catAxisMajorTickMark, 'val', primaryCatAxisX, py0 + frac * ph, catLineColor, catLineW, false, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);
+          drawAxisTick(ctx, chart.catAxisMajorTickMark, 'val', primaryCatAxisX, py0 + frac * ph, catLineColor, catLineW, categorySides.axis, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);
         }
       }
     }
@@ -1607,7 +1610,7 @@ export function renderBarChart(
         if (!isH) {
           drawAxisTick(ctx, chart.catAxisMinorTickMark, 'cat', primaryCatAxisY, px0 + frac * pw, catLineColor, catLineW, categorySides.axis, chart.catAxisLineHidden, 'minor', ptToPx, chart.catAxisLineDash);
         } else {
-          drawAxisTick(ctx, chart.catAxisMinorTickMark, 'val', primaryCatAxisX, py0 + frac * ph, catLineColor, catLineW, false, chart.catAxisLineHidden, 'minor', ptToPx, chart.catAxisLineDash);
+          drawAxisTick(ctx, chart.catAxisMinorTickMark, 'val', primaryCatAxisX, py0 + frac * ph, catLineColor, catLineW, categorySides.axis, chart.catAxisLineHidden, 'minor', ptToPx, chart.catAxisLineDash);
         }
       }
     }
@@ -1808,7 +1811,7 @@ export function renderBarChart(
       // The base may lie away from zero, so a value with no place on the axis
       // (a blank, or zero on a logarithmic axis) must not reach to zero.
       const unplotted = !isStackedGroup && (s.values[ci] == null
-        || (!secondary && chart.valAxisLogBase != null && chart.valAxisLogBase >= 2 && raw <= 0));
+        || (((secondary ? sec?.logBase : chart.valAxisLogBase) ?? 0) >= 2 && raw <= 0));
       const labelAxisMaximum = secondary && secScale ? secScale.max : plan.max;
       const useNegativeStyle = negative
         && (s.invertIfNegative === true || s.automaticNegativeStyle === true);
@@ -2349,7 +2352,9 @@ export function renderBarChart(
     // label sits right-aligned in the left gutter between the val-title/legend
     // band and the plot edge, so cap it at that band width.
     const catSlotMaxPx = catGap - 4;
-    const horizLabelMaxPx = (px0 - 4) - (x + legLeftW + valTitleW);
+    const horizLabelMaxPx = categoryLabelsRight
+      ? (x + w - legRightW) - (px0 + pw + 4)
+      : (px0 - 4) - (x + legLeftW + valTitleW);
     // `<c:catAx><c:txPr><a:bodyPr rot>` rotates the column labels (0 = flat).
     const rotRad = catLabelRotation;
     const labelEntries = dateAxisPlan
@@ -2414,9 +2419,11 @@ export function renderBarChart(
             : 4,
           chart.catAxisLabelOffsetPercent,
         );
-        const boxStart = x + legLeftW + valTitleW;
+        const boxStart = categoryLabelsRight ? px0 + pw + gap : x + legLeftW + valTitleW;
         const boxEnd = px0 - gap;
-        const alignment = chart.catAxisLabelAlignment;
+        // Labels on the right start beside the axis; a PowerPoint control
+        // export shows it with `lblAlgn="ctr"`, no control covers `r`.
+        const alignment = categoryLabelsRight ? 'l' : chart.catAxisLabelAlignment;
         const lx = alignment === 'l'
           ? boxStart
           : alignment === 'ctr' ? (boxStart + boxEnd) / 2 : boxEnd;

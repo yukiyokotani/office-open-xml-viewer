@@ -26318,6 +26318,90 @@ describe('category-chart axis crossing (§21.2.2.33 / §21.2.2.34, PowerPoint co
     expect(both.text('A').y).toBeGreaterThan(both.bottom);
   });
 
+  it('starts the first stacked area at the category axis, the next ones on it', () => {
+    const { rec, plot, cat, bottom } = render({
+      chartType: 'stackedArea', catAxisCrossesAt: 30,
+      series: [series({ values: [20, 30, 50, 40, 30], color: '123456' }), series({ values: [10, 10, 10, 10, 10], color: '654321' })],
+    });
+    const level = (value: number) => bottom - value / 60 * plot.h;
+    const [first, second] = rec.filledPaths.filter(path => path.points.length >= 10)
+      .map(path => path.points.slice(-5).map(point => point.y));
+    expect(cat()[0].y).toBeCloseTo(level(30), 6);
+    first.forEach(y => expect(y).toBeCloseTo(level(30), 6));
+    second.forEach((y, index) => expect(y).toBeCloseTo(level([30, 40, 50, 30, 20][index]), 6));
+  });
+
+  it('keeps stacked columns on zero beside an axis that crosses elsewhere', () => {
+    const { bars, bottom, cat, plot } = render({ chartType: 'stackedBar', catAxisCrossesAt: 30 });
+    expect(cat()[0].y).toBeCloseTo(plot.y + plot.h / 2, 6);
+    for (const bar of bars) expect(bar.y + bar.h).toBeCloseTo(bottom, 6);
+  });
+
+  it('puts horizontal-bar category labels and ticks right of an axis at the right edge', () => {
+    const band = render({ chartType: 'clusteredBarH' });
+    for (const over of [
+      { catAxisCrosses: 'max' }, { valAxisOrientation: 'maxMin' }, { catAxisTickLabelPos: 'high' },
+    ] as Array<Partial<ChartModel>>) {
+      const { rec, plot, right, text } = render({
+        chartType: 'clusteredBarH', categories: ['A', 'Longer', 'C', 'D', 'E'],
+        catAxisLabelAlignment: 'ctr', catAxisMajorTickMark: 'out', ...over,
+      });
+      // Every label starts beside the axis, also with centred `lblAlgn`.
+      for (const name of ['A', 'Longer']) {
+        expect(text(name).align).toBe('left');
+        expect(text(name).x).toBeCloseTo(text('A').x, 6);
+        expect(text(name).x).toBeGreaterThan(right);
+      }
+      expect(right).toBeLessThan(band.right);
+      expect(plot.x).toBeLessThan(RECT.w * 0.05);
+      const atAxis = over.catAxisTickLabelPos ? plot.x : right;
+      const ticks = rec.strokedPaths.filter(path => path.strokeStyle === '#AA0000'
+        && path.points.length === 2 && path.points[0].y === path.points[1].y);
+      expect(ticks.length).toBeGreaterThan(0);
+      for (const tick of ticks) {
+        const outer = tick.points.map(point => point.x - atAxis).sort((a, b) => Math.abs(b) - Math.abs(a))[0];
+        expect(Math.sign(outer)).toBe(over.catAxisTickLabelPos ? -1 : 1);
+      }
+    }
+    const both = render({ chartType: 'clusteredBarH', catAxisCrosses: 'max', valAxisOrientation: 'maxMin' });
+    expect(both.text('A').x).toBeLessThan(both.plot.x);
+  });
+
+  it('keeps the right label band outside an authored outer layout', () => {
+    const { plot, right, text } = render({
+      chartType: 'clusteredBarH', catAxisCrosses: 'max',
+      plotAreaManualLayout: { layoutTarget: 'outer', xMode: 'edge', yMode: 'edge', x: 0.1, y: 0.1, w: 0.8, h: 0.8 },
+    } as Partial<ChartModel>);
+    expect(plot.x).toBeCloseTo(RECT.x + RECT.w * 0.1, 6);
+    expect(text('A').x).toBeGreaterThan(right);
+    expect(text('A').x).toBeLessThan(RECT.x + RECT.w * 0.9);
+  });
+
+  it.each(['clusteredBar', 'area'])('%s: a blank or zero on a secondary logarithmic axis stays at its base', chartType => {
+    const { rec, plot, bottom } = render({
+      chartType,
+      series: [
+        series({ values: [20, 30, 50, 40, 30], color: '654321' }),
+        series({ values: [10, 100, null, 0, 10], color: '123456', useSecondaryAxis: true }),
+      ],
+      secondaryValAxis: {
+        min: 1, max: 100, logBase: 10, title: null, hidden: false, formatCode: null, majorTickMark: 'none', lineHidden: false,
+      },
+      secondaryCatAxis: { hidden: true, crosses: 'max' },
+    } as Partial<ChartModel>);
+    const bars = rec.rects.filter(rect => rect.fs === '#123456').map(rect => [rect.y, rect.y + rect.h]);
+    const fill = rec.filledPaths.filter(path => path.points.length > 4).map(path => path.points.map(point => point.y));
+    const ys = (chartType === 'area' ? fill : bars).flat();
+    expect(ys.length).toBeGreaterThan(4);
+    // The category axis crosses at the top, so the fourth bar has no height.
+    if (chartType === 'clusteredBar') expect(bars[3]?.[1] ?? plot.y).toBeCloseTo(plot.y, 6);
+    for (const y of ys) {
+      expect(Number.isFinite(y)).toBe(true);
+      expect(y).toBeGreaterThanOrEqual(plot.y - 1e-6);
+      expect(y).toBeLessThanOrEqual(bottom + 1e-6);
+    }
+  });
+
   it('keeps the display-unit label beside right-hand value labels', () => {
     const units = { valAxisDisplayUnits: { divisor: 10, builtInUnit: 'thousands', showLabel: true, label: {} } } as unknown as Partial<ChartModel>;
     const last = (over: Partial<ChartModel>) => render({ ...units, ...over }).rec.translations.at(-1)!.x;
