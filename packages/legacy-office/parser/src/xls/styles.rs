@@ -667,6 +667,11 @@ impl<'a> Styles<'a> {
             .find_map(|(id, value)| (value == code).then_some(*id))
     }
 
+    /// The number format id (IFmt) of the cell XF `index`.
+    pub(super) fn cell_number_format(&self, index: u16) -> Option<u16> {
+        u16_at(self.xfs.get(usize::from(index))?, 2).ok()
+    }
+
     /// The FORMAT record string for `id`, if the workbook defines one.
     pub(super) fn format_code(&self, id: u16) -> Option<String> {
         self.formats.get(&id).cloned()
