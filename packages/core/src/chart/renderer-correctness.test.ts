@@ -26189,6 +26189,22 @@ describe('classic axis tick length (Office vector exports)', () => {
     expect(label.y).toBeGreaterThanOrEqual(Math.max(tick.points[0].y, tick.points[1].y));
   });
 
+  it('gives the wider gap of stock value labels to the gutter, not to the frame edge', () => {
+    const plot = (tickMark: string) => {
+      const rec = recordingCtx(undefined, () => 1);
+      renderChart(rec.ctx, baseModel({
+        chartType: 'stock', categories: ['a', 'b'], showLegend: false,
+        series: [[5, 6], [2, 3], [4, 4]].map((values, i) => series({ name: `s${i}`, values })),
+        valMin: 0, valMax: 6, valAxisLineColor: 'AA0000', valAxisMajorTickMark: tickMark, valAxisFontSizeHpt: 3600,
+      }), { ...RECT, w: 800, h: 500 }, 1);
+      return { label: rec.texts.find(text => text.text === '0')!.x, category: rec.texts.find(text => text.text === 'a')!.x };
+    };
+    const [out, none] = [plot('out'), plot('none')];
+    // 36 px ascent: a 12 px tick instead of the fixed 6 px gap.
+    expect(out.label).toBeCloseTo(none.label);
+    expect(out.category).toBeGreaterThan(none.category);
+  });
+
   it('leaves ChartEx ticks alone', () => {
     const over: Partial<ChartModel> = { valAxisMinorTickMark: 'none', catAxisMajorTickMark: 'none' };
     expect(lengths({ ...over, chartType: 'waterfall' }, '#00AA00')).toEqual([6]);

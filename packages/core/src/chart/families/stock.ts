@@ -262,12 +262,17 @@ export function renderStockChart(
       : 0,
   ) / 2;
 
+  // Fixed label gaps, widened where a tick of a large font would reach the text.
+  const labelGapPx = (gap: number, mode: string | false | null | undefined, ascentPx: number | undefined): number =>
+    Math.max(gap, axisTickOutwardExtentPx(mode || null, 'major', undefined, ptToPx, ascentPx));
+  const valLabelGapPx = labelGapPx(6, !chart.valAxisLineHidden && chart.valAxisMajorTickMark, valLabelAscentPx);
+
   // Fixed gutter terms: library policy, see ChartPad in layout.ts.
   const pad = {
     t: padT + valueLabelTopExtraH,
     r: legRightW + w * 0.05 + secLabelBandW + secTitleBandW,
     b: padB,
-    l: legLeftW + Math.max(valAxFontPx * 2.2 + 10 + valTitleW, dataTableHeaderW),
+    l: legLeftW + Math.max(valAxFontPx * 2.2 + 4 + valLabelGapPx + valTitleW, dataTableHeaderW),
   };
 
   drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx);
@@ -347,10 +352,6 @@ export function renderStockChart(
       ? (i0: number) => { const i = catRev ? n - 1 - i0 : i0; return px0 + ((i + 0.5) / n) * pw; }
       : (i0: number) => { const i = catRev ? n - 1 - i0 : i0; return px0 + (n === 1 ? pw / 2 : (i / (n - 1)) * pw); };
 
-  // Fixed label gaps, widened where a tick of a large font would reach the text.
-  const labelGapPx = (gap: number, mode: string | false | null | undefined, ascentPx: number | undefined): number =>
-    Math.max(gap, axisTickOutwardExtentPx(mode || null, 'major', undefined, ptToPx, ascentPx));
-
   // ── Value axis: gridlines + ticks + labels (identical to the line renderer) ──
   if (!chart.valAxisHidden) {
     ctx.font = chartFontCss(
@@ -373,7 +374,7 @@ export function renderStockChart(
         ctx.fillStyle = chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555';
         ctx.textAlign = 'right';
         fillAuthoredText(
-          ctx, formatPrimaryValueAxisTick(chart, v, false), px0 - labelGapPx(6, !chart.valAxisLineHidden && chart.valAxisMajorTickMark, valLabelAscentPx), gy,
+          ctx, formatPrimaryValueAxisTick(chart, v, false), px0 - valLabelGapPx, gy,
           axisLabelLineHeightPx(valAxFontPx),
         );
       }
