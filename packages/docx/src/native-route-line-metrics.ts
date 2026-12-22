@@ -2,6 +2,7 @@ import {
   formatOrdinalNumber,
   loadNativeRouteSentinels,
   measureNativeRouteNormalLines,
+  nativeFamilyDrawsFarEast,
   parseDateTimePictureSwitch,
   parseFieldFormatSwitch,
   releaseFontFaces,
@@ -40,9 +41,25 @@ import type { DocxDocumentModel } from './types.js';
  * Every identified named face is measured alike, whatever its name. A CSS
  * normal line shows no OS/2 code pages, so the Office line class comes from
  * the document's record of the measured family at selection
- * (line-breaker/font-metrics.ts measuredMetricForAuthoredClass). A generic
- * keyword (an unnamed face) cannot be identified and keeps its Canvas box.
+ * (line-breaker/font-metrics.ts measuredMetricForAuthoredClass). An authored
+ * family the document has no record for takes the class of the installed face
+ * itself, by what it draws (WORD_UNRECORDED_FACE_LINE_CLASS); a fallback that
+ * paints in its place does not. A generic keyword (an unnamed face) cannot be
+ * identified and keeps its Canvas box.
  */
+
+/** A native list to measure. `unrecordedFamily`: the document displays text
+ * in this authored family and records no line class for it. */
+export interface DocxNativeRouteRequest extends NativeRouteLineRequest {
+  readonly unrecordedFamily?: string;
+}
+
+/** A measured native line. `farEast`: its request names an unrecorded family,
+ * that family itself paints, and it draws Far East characters. */
+export interface DocxNativeRouteLine extends NativeRouteNormalLine {
+  readonly farEast?: true;
+}
+
 const admitEveryNamedPrimary = (): boolean => true;
 
 const ENUMERATION_HAN_PROBE = '漢';
@@ -191,16 +208,23 @@ export function docxNativeRouteRequests(
   // by an outcome enumeration cannot know (layout-runtime.ts
   // nativeRouteLineRequests): both lists are requested in this one walk.
   variant?: { readonly text: Pick<TextLayoutService, 'resolve'>; readonly applies: (family: string) => boolean },
-): NativeRouteLineRequest[] {
-  const requests = new Map<string, NativeRouteLineRequest>();
+  // Whether the document lacks a line-class record for a family.
+  unrecorded: (family: string) => boolean = () => false,
+): DocxNativeRouteRequest[] {
+  const requests = new Map<string, DocxNativeRouteRequest>();
   const visited = new Set<string>();
+  let displayed = false;
   const request = (name: string, weight: number, style: 'italic' | 'normal',
     eastAsiaLanguage: string | undefined, slot: 'ascii' | 'eastAsia' | 'complexScript', probe: string) => {
     const fonts = { ascii: name, highAnsi: name, eastAsia: name, complexScript: name };
     for (const service of variant?.applies(name) ? [text, variant.text] : [text]) {
       const resolved = service.resolve({ text: probe, eastAsiaLanguage, fonts, slot, weight, style });
       if (resolved.source !== 'native') continue;
-      const entry = { familyList: resolved.route.familyList, weight: resolved.weight, style: resolved.style };
+      // A theme face no text displays has no line to class.
+      const entry = {
+        familyList: resolved.route.familyList, weight: resolved.weight, style: resolved.style,
+        ...(displayed && unrecorded(name) ? { unrecordedFamily: name } : {}),
+      };
       requests.set(nativeRouteMetricKey(entry.familyList, entry.weight, entry.style), entry);
     }
   };
@@ -236,6 +260,8 @@ export function docxNativeRouteRequests(
   };
   visit(doc.majorFont, false, false, undefined);
   visit(doc.minorFont, false, false, undefined);
+  displayed = true;
+  visited.clear();
   // The usages of one formatting (every slot's face, weight and style; never
   // the language, which is no sequence boundary) between two boundaries form
   // the candidate text sequences of layout (line-breaker/text-sequence.ts).
@@ -288,21 +314,33 @@ export function docxNativeRouteRequests(
   return [...requests.values()];
 }
 
+/** The measured line with the class of an unrecorded authored family, judged
+ * here in the document realm so that every layout realm reads one answer. */
+function classedLine(line: NativeRouteNormalLine | null, request: DocxNativeRouteRequest): DocxNativeRouteLine | null {
+  return line && request.unrecordedFamily !== undefined
+    && line.primaryFamily.toLowerCase() === request.unrecordedFamily.toLowerCase()
+    && nativeFamilyDrawsFarEast(line.primaryFamilyText)
+    ? { ...line, farEast: true } : line;
+}
+
 /** Measure in the document realm. Sentinels are loaded for the measurement;
  * a main-thread layout keeps them (returned for its release list) because it
  * also judges glyph ownership and symbol-font codes (core symbol-face.ts) in
  * this realm, so it loads them even when no route is measured. */
 export async function measureDocxNativeRouteLines(
-  requests: readonly NativeRouteLineRequest[],
+  requests: readonly DocxNativeRouteRequest[],
   retainSentinels: boolean,
-): Promise<{ lines: (NativeRouteNormalLine | null)[]; faces: FontFace[] }> {
+): Promise<{ lines: (DocxNativeRouteLine | null)[]; faces: FontFace[] }> {
   const owner = typeof document === 'undefined' ? null : document;
   if ((requests.length === 0 && !retainSentinels) || !owner?.fonts) return { lines: requests.map(() => null), faces: [] };
   const faces = await loadNativeRouteSentinels(owner.fonts);
   if (!faces) return { lines: requests.map(() => null), faces: [] };
-  let lines: (NativeRouteNormalLine | null)[] = requests.map(() => null);
+  let lines: (DocxNativeRouteLine | null)[] = requests.map(() => null);
   try {
-    if (requests.length > 0 && owner.body) lines = measureNativeRouteNormalLines(requests, owner, admitEveryNamedPrimary);
+    if (requests.length > 0 && owner.body) {
+      lines = measureNativeRouteNormalLines(requests, owner, admitEveryNamedPrimary)
+        .map((line, index) => classedLine(line, requests[index]!));
+    }
   } catch { /* Declined: Canvas boxes remain. */ }
   if (retainSentinels) return { lines, faces };
   releaseFontFaces(faces);
@@ -315,10 +353,10 @@ export async function measureDocxNativeRouteLines(
  * baseline and the Canvas descent below it; the authored face's Office class
  * is applied at selection. */
 export function admitDocxNativeRouteLines(
-  lines: readonly (NativeRouteNormalLine | null)[],
+  lines: readonly (DocxNativeRouteLine | null)[],
   fontSet: FontFaceSet | null,
 ): Record<string, NativeRouteLineMetric> {
-  const measured = lines.filter((line): line is NativeRouteNormalLine => line !== null);
+  const measured = lines.filter((line): line is DocxNativeRouteLine => line !== null);
   const verified = verifyNativeRouteNormalLines(measured, fontSet);
   // Keys embed authored family lists; keep every key an own entry.
   const metrics = nullRecord<NativeRouteLineMetric>();
@@ -335,6 +373,7 @@ export function admitDocxNativeRouteLines(
       style: line.style,
       requiresGlyphCoverage: true,
       nativeRoutePrimaryFamily: line.primaryFamilyText,
+      ...(line.farEast ? { drawnFarEast: true as const } : {}),
       lineHeightRatio: ascent + descent,
       designAscentRatio: ascent,
       designDescentRatio: descent,

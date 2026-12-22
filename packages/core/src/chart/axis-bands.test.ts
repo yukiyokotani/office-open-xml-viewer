@@ -225,3 +225,49 @@ describe('automatic value axes of low charts', () => {
     }
   });
 });
+
+describe('automatic minimum of a value axis', () => {
+  const auto = { valMin: null, valMax: null, valAxisMajorUnit: null, categories: ['A', 'B', 'C'] };
+  const ends = (over: Partial<ChartModel>): number[] => {
+    const numbers = draw(model({ ...auto, ...over })).texts
+      .map(({ text }) => Number.parseFloat(text)).filter(value => !Number.isNaN(value));
+    return [Math.min(...numbers), Math.max(...numbers), numbers.length - 1];
+  };
+
+  // Word's axis for the values, with the same number of intervals.
+  const rows: Array<[number[], number[]]> = [
+    [[95, 103, 99], [90, 104, 7]], [[100, 118, 110], [90, 120, 6]], [[100, 120, 110], [90, 125, 7]],
+    [[100, 121, 110], [0, 140, 7]], [[0.95, 0.97, 0.96], [0.94, 0.975, 7]], [[1000, 1010, 1005], [994, 1012, 9]],
+    [[-95, -103, -99], [-104, -90, 7]], [[52, 60, 57], [48, 62, 7]], [[2000, 2350, 2210], [1800, 2400, 6]],
+    [[100, 100, 100], [0, 120, 6]],
+  ];
+  it.each(rows.flatMap(([values, expected]) => (
+    ['clusteredBar', 'line', 'area'].map(chartType => ({ chartType, values, expected }))
+  )))('follows the values in a $chartType chart of $values', ({ chartType, values, expected }) => {
+    expect(ends({ chartType, series: [series(values)] })).toEqual(expected);
+  });
+
+  it('follows the values of horizontal bars and of a line drawn with columns', () => {
+    expect(ends({ chartType: 'clusteredBarH', series: [series([95, 103, 99])] }).slice(0, 2)).toEqual([90, 104]);
+    expect(ends({ series: [series([95, 103, 99]), series([103, 95, 99], { seriesType: 'line' })] })).toEqual([90, 104, 7]);
+  });
+
+  it('follows every sum of a stack', () => {
+    expect(ends({ chartType: 'stackedBar', series: [series([95, 103, 99]), series([5, 5, 5])] })).toEqual([85, 110, 5]);
+    expect(ends({ chartType: 'stackedBar', series: [series([50, 50, 50]), series([50, 50, 50])] })[0]).toBe(0);
+  });
+
+  it('follows the values of a stock chart', () => {
+    const stock = [[119, 115, 118], [100, 104, 105], [110, 111, 109]];
+    expect(ends({ chartType: 'stock', series: stock.map(values => series(values)) })).toEqual([90, 125, 7]);
+  });
+
+  it('does not count a missing value as zero', () => {
+    expect(ends({ series: [series([95, null as unknown as number, 103])] })).toEqual([90, 104, 7]);
+  });
+
+  it('starts at zero in percent stacks and without values', () => {
+    expect(ends({ chartType: 'stackedBarPct', series: [series([95, 103, 99])] }).slice(0, 2)).toEqual([0, 100]);
+    expect(ends({ series: [series([])] })[0]).toBe(0);
+  });
+});
