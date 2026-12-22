@@ -18814,26 +18814,25 @@ describe('radar value-axis planning', () => {
     expect(wrapped[3]).toBeGreaterThan(bottom);
   });
 
-  it('draws the spokes only where the value axis has a line', () => {
-    const spokes = (valAxisLineHidden: boolean) => {
-      const styles: string[] = [];
-      const rec = recordingCtx();
-      const ctx = new Proxy(rec.ctx, {
-        get: (target, key) => {
-          const value = Reflect.get(target, key) as unknown;
-          if (key === 'stroke') return () => { styles.push(String(target.strokeStyle)); };
-          return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-        },
-        set: (target, key, value) => Reflect.set(target, key, value),
-      });
-      renderChart(ctx, baseModel({
+  it('draws the spokes as category gridlines and as an authored value axis with ticks', () => {
+    const lines = (options: Partial<ChartModel>) => {
+      const rec = strokedPolylineCtx();
+      renderChart(rec.ctx, baseModel({
         chartType: 'radar', radarStyle: 'standard', showLegend: false, categories: ['A', 'B', 'C'],
-        series: [series({ name: 'S', values: [1, 2, 3] })], valAxisLineHidden,
+        series: [series({ name: 'S', values: [1, 2, 3] })], valMax: 3, valAxisMajorUnit: 1,
+        valAxisMajorGridlines: false, valAxisMajorTickMark: 'cross', catAxisGridlineColor: '123456',
+        classicChartStyleRoles: { valueAxis: { lineColors: ['ABCDEF'], linePaintAuthored: true } }, ...options,
       }), RECT, 1);
-      return styles.filter(style => style === '#bbb').length;
+      const count = (color: string) => rec.strokes.filter(stroke => stroke.ss === color).length;
+      return [count('#123456'), count('#654321'), count('#ABCDEF')];
     };
-    expect(spokes(false)).toBe(3);
-    expect(spokes(true)).toBe(0);
+    const axis = { valAxisLineColor: '654321', valAxisLinePaintAuthored: true };
+    expect(lines({})).toEqual([0, 0, 0]);
+    expect(lines({ catAxisMajorGridlines: true })).toEqual([3, 0, 0]);
+    // Three spokes with three ticks each.
+    expect(lines(axis)).toEqual([0, 12, 0]);
+    expect(lines({ ...axis, valAxisLineHidden: true })).toEqual([0, 0, 0]);
+    expect(lines({ ...axis, valAxisHidden: true })).toEqual([0, 0, 0]);
   });
 
   // The rings of PDFs of Word for Windows with 10 pt Arial. The fourth size stands

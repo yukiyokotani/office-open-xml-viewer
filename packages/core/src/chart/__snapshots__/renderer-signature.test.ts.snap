@@ -2238,90 +2238,213 @@ lineTo 222.9078,331.8783
 lineTo 169.1128,166.3142
 closePath
 stroke ss=#e0e0e0 lw=0.5 dash=
-set strokeStyle=#bbb
-beginPath
-moveTo 309.95,212.075
-lineTo 309.95,63.99
-stroke ss=#bbb lw=0.5 dash=
-beginPath
-moveTo 309.95,212.075
-lineTo 450.7872,166.3142
-stroke ss=#bbb lw=0.5 dash=
-beginPath
-moveTo 309.95,212.075
-lineTo 396.9922,331.8783
-stroke ss=#bbb lw=0.5 dash=
-beginPath
-moveTo 309.95,212.075
-lineTo 222.9078,331.8783
-stroke ss=#bbb lw=0.5 dash=
-beginPath
-moveTo 309.95,212.075
-lineTo 169.1128,166.3142
-stroke ss=#bbb lw=0.5 dash=
 set textAlign=start
 set font=1000px sans-serif
 set textAlign=center
 set font=11px sans-serif
+set strokeStyle=#aaa
+set lineWidth=1
+setLineDash
+beginPath
+moveTo 309.95,212.075
+lineTo 309.95,63.99
+stroke ss=#aaa lw=1 dash=
+beginPath
+moveTo 309.95,212.075
+lineTo 450.7872,166.3142
+stroke ss=#aaa lw=1 dash=
+beginPath
+moveTo 309.95,212.075
+lineTo 396.9922,331.8783
+stroke ss=#aaa lw=1 dash=
+beginPath
+moveTo 309.95,212.075
+lineTo 222.9078,331.8783
+stroke ss=#aaa lw=1 dash=
+beginPath
+moveTo 309.95,212.075
+lineTo 169.1128,166.3142
+stroke ss=#aaa lw=1 dash=
+setLineDash
+save
+translate 309.95,212.075
+rotate 0
+setLineDash
+beginPath
+moveTo -4.32,-29.617
+lineTo 0,-29.617
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-59.234
+lineTo 0,-59.234
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-88.851
+lineTo 0,-88.851
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-118.468
+lineTo 0,-118.468
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-148.085
+lineTo 0,-148.085
+stroke ss=#aaa lw=1 dash=
+setLineDash
+restore
+save
+translate 309.95,212.075
+rotate 1.2566
+setLineDash
+beginPath
+moveTo -4.32,-29.617
+lineTo 0,-29.617
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-59.234
+lineTo 0,-59.234
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-88.851
+lineTo 0,-88.851
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-118.468
+lineTo 0,-118.468
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-148.085
+lineTo 0,-148.085
+stroke ss=#aaa lw=1 dash=
+setLineDash
+restore
+save
+translate 309.95,212.075
+rotate 2.5133
+setLineDash
+beginPath
+moveTo -4.32,-29.617
+lineTo 0,-29.617
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-59.234
+lineTo 0,-59.234
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-88.851
+lineTo 0,-88.851
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-118.468
+lineTo 0,-118.468
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-148.085
+lineTo 0,-148.085
+stroke ss=#aaa lw=1 dash=
+setLineDash
+restore
+save
+translate 309.95,212.075
+rotate 3.7699
+setLineDash
+beginPath
+moveTo -4.32,-29.617
+lineTo 0,-29.617
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-59.234
+lineTo 0,-59.234
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-88.851
+lineTo 0,-88.851
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-118.468
+lineTo 0,-118.468
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-148.085
+lineTo 0,-148.085
+stroke ss=#aaa lw=1 dash=
+setLineDash
+restore
+save
+translate 309.95,212.075
+rotate 5.0265
+setLineDash
+beginPath
+moveTo -4.32,-29.617
+lineTo 0,-29.617
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-59.234
+lineTo 0,-59.234
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-88.851
+lineTo 0,-88.851
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-118.468
+lineTo 0,-118.468
+stroke ss=#aaa lw=1 dash=
+setLineDash
+setLineDash
+beginPath
+moveTo -4.32,-148.085
+lineTo 0,-148.085
+stroke ss=#aaa lw=1 dash=
+setLineDash
+restore
 set font=16.2px sans-serif
 set fillStyle=#555
 set textAlign=right
 set textBaseline=middle
 fillText "0" 293.75,212.075 fs=#555 font=16.2px sans-serif al=right bl=middle
-set strokeStyle=#aaa
-set lineWidth=1
-setLineDash
-beginPath
-moveTo 305.63,182.458
-lineTo 309.95,182.458
-stroke ss=#aaa lw=1 dash=
-set strokeStyle=#bbb
-set lineWidth=0.5
-setLineDash
 fillText "1" 293.75,182.458 fs=#555 font=16.2px sans-serif al=right bl=middle
-set strokeStyle=#aaa
-set lineWidth=1
-setLineDash
-beginPath
-moveTo 305.63,152.841
-lineTo 309.95,152.841
-stroke ss=#aaa lw=1 dash=
-set strokeStyle=#bbb
-set lineWidth=0.5
-setLineDash
 fillText "2" 293.75,152.841 fs=#555 font=16.2px sans-serif al=right bl=middle
-set strokeStyle=#aaa
-set lineWidth=1
-setLineDash
-beginPath
-moveTo 305.63,123.224
-lineTo 309.95,123.224
-stroke ss=#aaa lw=1 dash=
-set strokeStyle=#bbb
-set lineWidth=0.5
-setLineDash
 fillText "3" 293.75,123.224 fs=#555 font=16.2px sans-serif al=right bl=middle
-set strokeStyle=#aaa
-set lineWidth=1
-setLineDash
-beginPath
-moveTo 305.63,93.607
-lineTo 309.95,93.607
-stroke ss=#aaa lw=1 dash=
-set strokeStyle=#bbb
-set lineWidth=0.5
-setLineDash
 fillText "4" 293.75,93.607 fs=#555 font=16.2px sans-serif al=right bl=middle
-set strokeStyle=#aaa
-set lineWidth=1
-setLineDash
-beginPath
-moveTo 305.63,63.99
-lineTo 309.95,63.99
-stroke ss=#aaa lw=1 dash=
-set strokeStyle=#bbb
-set lineWidth=0.5
-setLineDash
 fillText "5" 293.75,63.99 fs=#555 font=16.2px sans-serif al=right bl=middle
 set font=11px sans-serif
 set fillStyle=#444

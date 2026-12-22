@@ -32,11 +32,11 @@ import { chartColor, indexPointOverrides, applyClassicStyleLine, paintClassicVar
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { drawAxisTick, valGridStroke, valMinorGridStroke, valAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, axisLabelPx, axisLabelAscentPx, axisLabelBox, OFFSET_AXIS_PADDING, catLabelsVisible, wrapMeasuredText } from '../shared/axis.js';
+import { drawAxisTick, valGridStroke, valMinorGridStroke, valAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, axisLabelPx, axisLabelAscentPx, axisLabelBox, OFFSET_AXIS_PADDING, catLabelsVisible, wrapMeasuredText, drawCatMajorGridlines, catGridStroke } from '../shared/axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
 import { drawChartMarker } from '../shared/markers.js';
-import { clamp } from '../shared/geometry.js';
+import { clamp, dashPatternForPreset } from '../shared/geometry.js';
 import { paintClassicDataPointPath } from '../shared/chartex-style.js';
 
 /** The part of the width beside the legend that a line of a category label may
@@ -244,13 +244,23 @@ export function renderRadarChart(
     if (majorGrid.dash.length > 0) ctx.setLineDash(previousDash);
   }
 
-  // The spokes are the line of the value axis: Office draws none where the axis
-  // has `<a:ln><a:noFill/>` (Windows Excel and PowerPoint PDFs).
-  ctx.strokeStyle = '#bbb'; ctx.lineWidth = 0.5;
-  if (!chart.valAxisLineHidden) for (let i = 0; i < n; i++) {
-    const a = spoke(i);
-    ctx.beginPath(); ctx.moveTo(cx2, cy2);
-    ctx.lineTo(cx2 + Math.cos(a) * rd, cy2 + Math.sin(a) * rd); ctx.stroke();
+  // The spokes are the major gridlines of the category axis, and over them the
+  // line of the value axis, which stands with its tick marks on every spoke
+  // (Windows Word and Excel PDFs).
+  const strokeSpokes = ({ color, width }: { color: string; width: number }, dash: number[]): void => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.setLineDash(dash);
+    for (let i = 0; i < n; i++) {
+      const a = spoke(i);
+      ctx.beginPath(); ctx.moveTo(cx2, cy2);
+      ctx.lineTo(cx2 + Math.cos(a) * rd, cy2 + Math.sin(a) * rd); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  };
+  if (drawCatMajorGridlines(chart)) {
+    const grid = catGridStroke(chart, ptToPx);
+    strokeSpokes(grid, grid.dash);
   }
 
   // Radial tick labels on the top (12 o'clock) spoke — Excel places the value
@@ -259,6 +269,25 @@ export function renderRadarChart(
   // <c:valAx><c:delete val="1"/> when the caller hides the axis.
   if (!chart.valAxisHidden) {
     const valLabelAscentPx = axisLabelAscentPx(ctx, chart, 'val', valAxPx);
+    if (!chart.valAxisLineHidden) {
+      const line = resolveAxisLine(chart.valAxisLineColor, chart.valAxisLineWidthEmu, ptToPx);
+      strokeSpokes(line, dashPatternForPreset(chart.valAxisLineDash ?? undefined, line.width));
+      for (let i = 0; i < n; i++) {
+        ctx.save();
+        ctx.translate(cx2, cy2);
+        ctx.rotate((i / n) * Math.PI * 2);
+        for (const [mode, level, values] of [
+          [chart.valAxisMajorTickMark, 'major', radarAxisPlan.majorTicks],
+          [chart.valAxisMinorTickMark, 'minor', needsMinorTicks ? radarAxisPlan.minorTicks : []],
+        ] as const) for (const value of values) {
+          if (radarFrac(value) > 0) drawAxisTick(
+            ctx, mode, 'val', 0, -radarFrac(value) * rd, line.color, line.width, false, false, level, ptToPx,
+            chart.valAxisLineDash, valLabelAscentPx,
+          );
+        }
+        ctx.restore();
+      }
+    }
     ctx.font = chartFontCss(
       valAxPx,
       chartFontFamily(chart, chart.valAxisFontFace, 'minor'),
@@ -271,33 +300,8 @@ export function renderRadarChart(
     for (const v of radarAxisPlan.majorTicks) {
       const rr = radarFrac(v) * rd;
       const y = cy2 - rr;
-      const valAxisLine = resolveAxisLine(chart.valAxisLineColor, chart.valAxisLineWidthEmu, ptToPx);
-      if (rr > 0) drawAxisTick(
-        ctx, chart.valAxisMajorTickMark, 'val', cx2, y,
-        valAxisLine.color, valAxisLine.width, false, chart.valAxisLineHidden, 'major', ptToPx,
-        chart.valAxisLineDash, valLabelAscentPx,
-      );
       if (chart.valAxisTickLabelPos !== 'none') {
         fillAuthoredText(ctx, formatPrimaryValueAxisTick(chart, v, false), cx2 - valLinePt * ptToPx, y, axisLabelLineHeightPx(valAxPx));
-      }
-    }
-    if (needsMinorTicks) {
-      const valAxisLine = resolveAxisLine(chart.valAxisLineColor, chart.valAxisLineWidthEmu, ptToPx);
-      for (const value of radarAxisPlan.minorTicks) {
-        drawAxisTick(
-          ctx,
-          chart.valAxisMinorTickMark,
-          'val',
-          cx2,
-          cy2 - radarFrac(value) * rd,
-          valAxisLine.color,
-          valAxisLine.width,
-          false,
-          chart.valAxisLineHidden,
-          'minor',
-          ptToPx,
-          chart.valAxisLineDash, valLabelAscentPx,
-        );
       }
     }
   }
