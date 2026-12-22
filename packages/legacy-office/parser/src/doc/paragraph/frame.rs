@@ -76,8 +76,7 @@ fn bool8(operand: &[u8]) -> Result<bool, String> {
 
 impl Frame {
     pub(super) fn native_facts(&self, origins: FrameOrigins) -> Option<NativeFrameFacts> {
-        self.applied
-            .then_some(NativeFrameFacts::new(*self, origins))
+        (self.applied && !self.is_reset()).then_some(NativeFrameFacts::new(*self, origins))
     }
     /// Apply one frame SPRM. Returns `Ok(false)` for codes outside this set.
     pub(super) fn apply(&mut self, code: u16, operand: &[u8]) -> Result<bool, String> {
@@ -206,6 +205,21 @@ pub(in crate::doc) struct TableParagraphFrame {
 }
 
 impl Frame {
+    /// Every frame value is the MS-DOC 2.6.2 default, sprmPPc the 0 that
+    /// `direct` takes for its absence: SPRMs that undo the frame of a style.
+    /// Word lays the paragraph out as unframed (observed in its PDF output,
+    /// in table cells whose marks restate every default).
+    fn is_reset(&self) -> bool {
+        *self
+            == Self {
+                applied: self.applied,
+                position_code: self.position_code.filter(|code| code & 0xf0 == 0),
+                drop_cap: self.drop_cap & !7,
+                written: self.written,
+                ..Self::default()
+            }
+    }
+
     /// Each written sprmPDxaAbs / sprmPDyaAbs operand is a positive numeric
     /// position, the class the Word controls measured; none of the special
     /// alignment or inline codes (0 and negative multiples of 4).
@@ -285,11 +299,9 @@ impl Frame {
     ///
     /// Presence: ECMA-376 makes `framePr` presence the frame criterion. The
     /// binary format has no presence bit, so any applied frame SPRM marks the
-    /// paragraph as framed. Resetting SPRMs that would restore every default
-    /// are not interpreted as frame removal; they fail closed through the
-    /// inline gap below instead of guessing Word's criterion.
+    /// paragraph as framed, unless its values are all defaults (`is_reset`).
     pub(in crate::doc) fn direct(&self) -> Result<Option<docx_model::FramePr>, FrameGap> {
-        if !self.applied {
+        if !self.applied || self.is_reset() {
             return Ok(None);
         }
         if self.no_allow_overlap || self.text_flow.is_some() {
@@ -404,6 +416,21 @@ mod tests {
             assert!(frame.apply(*code, operand).unwrap(), "{code:04x}");
         }
         frame
+    }
+
+    /// Direct SPRMs that restate every default undo the frame of a style.
+    #[test]
+    fn a_frame_with_only_default_values_is_no_frame() {
+        let zero = &[0u8, 0][..];
+        let mut value = frame(&[(0x8418, &[9, 1]), (0x8419, &[9, 1]), (0x261b, &[0x90])]);
+        assert!(value.direct().unwrap().is_some());
+        for (code, operand) in [(0x8418, zero), (0x8419, zero), (0x261b, &[0x0f])] {
+            // Each value that still differs keeps the frame.
+            assert!(value.native_facts(Default::default()).is_some());
+            assert!(value.apply(code, operand).unwrap());
+        }
+        assert!(value.direct().unwrap().is_none());
+        assert!(value.native_facts(Default::default()).is_none());
     }
 
     #[test]

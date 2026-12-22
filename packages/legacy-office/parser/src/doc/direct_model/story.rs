@@ -4594,7 +4594,7 @@ mod tests {
     }
 
     #[test]
-    fn native_story_checks_inherited_width_before_against_the_leading_grid() {
+    fn native_story_draws_stored_cells_beside_a_zero_width_before() {
         let project = |second_after: &[u8]| {
             try_project_table(
                 "a\u{7}\u{7}b\u{7}\u{7}\r",
@@ -4616,14 +4616,18 @@ mod tests {
                 },
             )
         };
-        // The default style's zero preferred leading width disagrees with the
-        // second row's 360-twip physical leading grid slot.
-        let error = project(&[]).err().unwrap();
+        // The default style's zero preferred leading width does not move the
+        // second row from its 360-twip physical leading grid slot.
+        let kept = project(&[]).unwrap();
+        // Another direct value than that slot is not established.
+        let error = project(&sprm(0xf617, &[3, 0x69, 0x01])).err().unwrap();
         assert!(error.contains("preferred row part"), "{error}");
         // A direct preference equal to that slot overrides the style value.
         let projected = project(&sprm(0xf617, &[3, 0x68, 0x01])).unwrap();
-        assert_eq!(projected.markers, ["a", "b"]);
-        assert!(!projected.unsupported_table);
+        for table in [&projected, &kept] {
+            assert_eq!(table.markers, ["a", "b"]);
+            assert!(!table.unsupported_table);
+        }
     }
 
     #[test]
@@ -4669,6 +4673,50 @@ mod tests {
         // A frame that disagrees with the table position stays gated.
         assert!(project(framed_cell(0x60, 200)).unsupported_paragraph);
         assert!(project(framed_cell(0x50, 159)).unsupported_paragraph);
+    }
+
+    /// Word's PDF output of a document whose rows and cell paragraphs state
+    /// the same position without anchors: the table takes the position.
+    #[test]
+    fn a_cell_frame_without_anchors_repeats_a_position_without_anchors() {
+        let project = |anchors: &[u8], y: i16| {
+            let position = [
+                sprm(0x940e, &(-4i16).to_le_bytes()),
+                sprm(0x940f, &(-12i16).to_le_bytes()),
+                sprm(0x9410, &187u16.to_le_bytes()),
+                sprm(0x941e, &187u16.to_le_bytes()),
+                anchors.to_vec(),
+            ]
+            .concat();
+            let frame = [
+                cell(),
+                sprm(0x8418, &(-4i16).to_le_bytes()),
+                sprm(0x8419, &y.to_le_bytes()),
+                sprm(0x842f, &187u16.to_le_bytes()),
+                sprm(0x2423, &[2]),
+                // Keeps the fixture PAPX at the odd length the FKP builder needs.
+                cell(),
+            ]
+            .concat();
+            try_project_table(
+                "a\u{7}\u{7}\r",
+                &[
+                    (0, 2, frame),
+                    (2, 3, styled_row(11, &[], &position)),
+                    (3, 4, Vec::new()),
+                ],
+                StyleFixture {
+                    default_table_style: true,
+                    default_table_style_indent: true,
+                    ..StyleFixture::default()
+                },
+            )
+            .unwrap()
+        };
+        assert!(!project(&[], -12).unsupported_paragraph);
+        // Another place, or a table with other anchors, is no repetition.
+        assert!(project(&[], -4).unsupported_paragraph);
+        assert!(project(&sprm(0x360d, &[0x60]), -12).unsupported_paragraph);
     }
 
     #[test]
