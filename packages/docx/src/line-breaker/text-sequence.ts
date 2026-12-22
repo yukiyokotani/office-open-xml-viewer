@@ -1,5 +1,4 @@
 import { revisionIsOmitted } from '../layout/revision-visibility.js';
-import { trackChangeMarkup } from '../layout/track-changes.js';
 import { graphemeClusterOffsets, isSymbolFontFamily } from '@silurus/ooxml-core';
 import { canvasLanguageTag, type ParagraphLayoutRun, type ParagraphTextBearingRun } from '../layout/text.js';
 import type { LineLayoutEnvironment } from './model.js';
@@ -49,7 +48,6 @@ function formattingKey(run: SequenceRun, environment: LineLayoutEnvironment): st
   const input = run.typographyInput;
   const effective = <T>(value: TypographyValueInput<T> | undefined, fallback: T | undefined) =>
     value?.status === 'valid' && value.value !== null ? value.value : fallback;
-  const markup = trackChangeMarkup(run, environment);
   // Closed projection of resolved layout/paint facts. Never serialize a source
   // run wholesale: parser sidecars also carry sourceText, field instructions,
   // revision ids and lexical spellings that must not partition glyph streams.
@@ -85,9 +83,13 @@ function formattingKey(run: SequenceRun, environment: LineLayoutEnvironment): st
       frame: effective(input?.border?.frame, undefined),
     } : undefined,
     hyperlink: run.hyperlink, hyperlinkAnchor: run.hyperlinkAnchor,
-    // The revision kind and what is shown of it, not its identity. Final view
-    // shows none.
-    revision: markup && { ...markup, authoredKind: run.revision?.kind },
+    // The facts the markup view paints a revision by (track-changes.ts
+    // trackChangeMarkup), not its identity, and never the colours it is shown
+    // in: a palette must not move a line break. Final view paints none.
+    revision: environment.showTrackedChanges === true && run.revision ? {
+      kind: run.revision.kind, author: run.revision.author || undefined,
+      pairedMove: input?.revision?.pairedMove, insertedBy: input?.revision?.insertedBy,
+    } : undefined,
     textBoxLineFloor: (run as SequenceRun & { textBoxLineFloor?: boolean }).textBoxLineFloor,
     textBoxVertical: (run as SequenceRun & { textBoxVertical?: boolean }).textBoxVertical,
   };

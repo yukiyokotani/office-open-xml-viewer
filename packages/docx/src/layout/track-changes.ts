@@ -5,11 +5,10 @@
  * (`WORD_TRACK_CHANGE_AUTHOR_PALETTE` / `WORD_TRACK_CHANGE_AUTHOR_COLORS` in
  * paint-compatibility.ts). The author → palette-index policy is deliberately
  * outside that claim, and is defined HERE as first appearance in document run
- * order over the main story: deterministic for one document across rebuilds,
- * variants, and the main/worker split (both walk the same projected body).
- * An author first seen outside the body walk (a header/footer/text-box story)
- * is appended on first lookup — still deterministic within a layout build,
- * because story acquisition order is itself deterministic.
+ * order over the main text, then over the other stories in the order of
+ * `STORIES`. It is read from the whole source before layout, so it depends
+ * neither on the page or story laid out first nor on the thread, and it counts
+ * the author of a move, whose own colour is never shown.
  */
 
 import {
@@ -19,11 +18,13 @@ import {
   wordTrackChangeDecoration,
 } from './paint-compatibility.js';
 import type { RunTypographyAcquisitionInput } from './typography-input.js';
+import type { LayoutBlockRepository } from './layout-source-store.js';
 import type {
   ChangeBarLayout,
   DocumentLayout,
   LineLayout,
   ParagraphLayout,
+  SourceRef,
   TableLayout,
 } from './types.js';
 
@@ -37,9 +38,6 @@ interface RevisionBlockShape {
   readonly type?: string;
   readonly numberingMarkerShapeInput?: Readonly<{ insertedBy?: string }>;
   readonly runs?: readonly RevisionRunShape[];
-  readonly rows?: readonly Readonly<{
-    cells: readonly Readonly<{ content: readonly RevisionBlockShape[] }>[];
-  }>[];
 }
 
 /** Resolve an author (undefined or empty = none) to a stable palette colour.
@@ -129,35 +127,31 @@ export function runRules(
   return { ...(underline ? { underline } : {}), ...(strike ? { strike } : {}) };
 }
 
+const STORIES: readonly SourceRef['story'][] = ['body', 'textbox', 'footnote', 'endnote', 'header', 'footer'];
+
 export function createRevisionAuthorColorResolver(
-  body: readonly RevisionBlockShape[],
+  blocks: Pick<LayoutBlockRepository, 'sources' | 'resolve'>,
 ): RevisionAuthorColorResolver {
-  const indexByAuthor = new Map<string, number>();
-  const record = (author: string) => {
-    if (author && !indexByAuthor.has(author)) indexByAuthor.set(author, indexByAuthor.size);
-  };
-  const walk = (elements: readonly RevisionBlockShape[]) => {
-    for (const element of elements) {
-      if (element.type === 'paragraph' && element.runs) {
-        record(element.numberingMarkerShapeInput?.insertedBy ?? '');
-        for (const run of element.runs) {
-          record(run.typographyInput?.revision?.insertedBy ?? '');
-          if (run.revision?.kind) record(run.revision.author ?? '');
-        }
-      } else if (element.type === 'table' && element.rows) {
-        for (const row of element.rows) {
-          for (const cell of row.cells) walk(cell.content);
-        }
-      }
+  const colors = new Map<string, string>();
+  const record = (author: string | undefined) => {
+    if (author && !colors.has(author)) {
+      colors.set(author, WORD_TRACK_CHANGE_AUTHOR_COLORS[colors.size % WORD_TRACK_CHANGE_AUTHOR_COLORS.length]!);
     }
   };
-  walk(body);
-  return (author) => {
-    if (!author) return WORD_TRACK_CHANGE_NO_AUTHOR_COLOR;
-    record(author);
-    const index = indexByAuthor.get(author)!;
-    return WORD_TRACK_CHANGE_AUTHOR_COLORS[index % WORD_TRACK_CHANGE_AUTHOR_COLORS.length]!;
-  };
+  for (const story of STORIES) {
+    // (A table's cell paragraphs are sources of their own, in order.)
+    for (const source of blocks.sources) {
+      if (source.story !== story) continue;
+      const block = blocks.resolve(source) as RevisionBlockShape;
+      if (block.type !== 'paragraph') continue;
+      record(block.numberingMarkerShapeInput?.insertedBy);
+      for (const run of block.runs ?? []) {
+        record(run.typographyInput?.revision?.insertedBy);
+        if (run.revision?.kind) record(run.revision.author);
+      }
+    }
+  }
+  return (author) => colors.get(author ?? '') ?? WORD_TRACK_CHANGE_NO_AUTHOR_COLOR;
 }
 
 /** ECMA-376 defines no bar geometry; the hairline weight is the fixed

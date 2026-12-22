@@ -27,7 +27,9 @@ function measureContext(): CanvasRenderingContext2D {
     measureText: (text: string) => {
       const [ascent, descent] = INK[text] ?? [8, 0];
       return {
-        width: [...text].length * 6,
+        // U+0628 is half as wide after another, as joined forms are: text
+        // shaped in pieces is wider than whole.
+        width: [...text].length * 6 - (text.match(/\u0628(?=\u0628)/gu)?.length ?? 0) * 3,
         actualBoundingBoxAscent: ascent, actualBoundingBoxDescent: descent,
         fontBoundingBoxAscent: 8, fontBoundingBoxDescent: 2,
       };
@@ -137,6 +139,75 @@ describe('revision colours (word-track-change-author-palette)', () => {
   });
 });
 
+const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+const relationship = (rid: string, type: string, target: string) =>
+  `<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/>`;
+const HEADER_SECTION = '<w:sectPr><w:headerReference w:type="default" r:id="h1"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>';
+const vmlTextBox = (content: string) =>
+  `<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" style="width:200pt;height:60pt"><v:textbox><w:txbxContent>${content}</w:txbxContent></v:textbox></v:shape></w:pict></w:r>`;
+/** Every line of `value`, those of text boxes included, by its text. */
+function linesByText(value: unknown): Map<string, Line> {
+  const found = new Map<string, Line>();
+  const seen = new Set<object>();
+  const visit = (node: unknown): void => {
+    if (!node || typeof node !== 'object' || seen.has(node)) return;
+    seen.add(node);
+    if ('placements' in node && Array.isArray(node.placements)) {
+      const line = node as Line;
+      found.set(line.placements.map((item) => item.kind === 'text' ? item.text : '').join(''), line);
+    }
+    Object.values(node).forEach(visit);
+  };
+  visit(value);
+  return found;
+}
+
+describe('authors outside the main text (word-track-change-author-palette)', () => {
+  it('counts the author of a move that is shown in green', () => {
+    const layout = layoutOf(generateFixtureDocx(paragraph(run('body')), {
+      'word/header1.xml': `<w:hdr ${W}>${paragraph(range('moveFrom', 'h', change('moveFrom', run('away'), 'Alice'))
+        + range('moveTo', 'h', change('moveTo', run('back'), 'Alice'))
+        + change('ins', run('bob'), 'Bob') + change('ins', run('alice'), 'Alice'))}</w:hdr>`,
+    }, relationship('h1', 'header', 'header1.xml'), HEADER_SECTION));
+    const [line] = linesOf(layout.pages[0]!.layers.header);
+    expect(textColors(line!)).toEqual({ away: MOVE, back: MOVE, bob: TWO, alice: ONE });
+  });
+
+  it('takes colours by the order of the stories, not of their layout', () => {
+    const inserted = (text: string) => paragraph(change('ins', run(text), text));
+    const layout = layoutOf(generateFixtureDocx([
+      paragraph(vmlTextBox(inserted('box')) + run('anchor')),
+      paragraph('<w:r><w:footnoteReference w:id="2"/></w:r>' + change('ins', run('body'), 'body')),
+    ].join(''), {
+      'word/header1.xml': `<w:hdr ${W}>${inserted('header')}</w:hdr>`,
+      'word/footnotes.xml': `<w:footnotes ${W}><w:footnote w:id="2">${inserted('note')}</w:footnote></w:footnotes>`,
+    }, relationship('h1', 'header', 'header1.xml') + relationship('f1', 'footnotes', 'footnotes.xml'), HEADER_SECTION));
+    const colors = Object.assign({}, ...[...linesByText(layout.pages).values()].map(textColors));
+    expect(colors).toMatchObject({ body: ONE, box: TWO, note: '#5C2E91', header: '#498205' });
+  });
+});
+
+describe('revisions and layout', () => {
+  const B = '\u0628';
+  const width = (content: string) => linesOf(layoutOf(generateFixtureDocx([
+    ...Array.from({ length: 13 }, (_, index) => paragraph(change('ins', run('added'), `W${index + 1}`))),
+    paragraph(content),
+  ].join(''))).pages.at(-1)!.layers.body).at(-1)!.placements
+    .reduce((sum, item) => sum + (item.kind === 'text' ? item.advancePt : 0), 0);
+  const letter = run(B, '<w:rtl/>');
+
+  it('shapes the text of two authors apart, whatever colours they are shown in', () => {
+    // (One author's text is one text, whatever the ids of its revisions.)
+    expect(width(change('ins', letter, 'W1') + change('ins', letter, 'W1'))).toBe(9);
+    // Two colours, one colour (the palette has twelve), and the fixed one.
+    expect(width(change('ins', letter, 'W1') + change('ins', letter, 'W2'))).toBe(12);
+    expect(width(change('ins', letter, 'W1') + change('ins', letter, 'W13'))).toBe(12);
+    const moved = (half: 'moveFrom' | 'moveTo') => range(half, 'a', change(half, letter, 'W1'), 'W1')
+      + range(half, 'b', change(half, letter, 'W2'), 'W2');
+    expect(width(moved('moveFrom') + run(' / ') + moved('moveTo'))).toBe(12 + 18 + 12);
+  });
+});
+
 describe('moves (word-track-change-decoration)', () => {
   const pair = (from: string | null, to: string | null, author = 'One') => {
     const source = change('moveFrom', run('away'), author);
@@ -187,6 +258,18 @@ describe('moves (word-track-change-decoration)', () => {
     ].join(''));
     expect(strokes(lines[0]!)).toEqual(SS(MOVE));
     expect(strokes(lines[2]!)).toEqual(UU(MOVE));
+  });
+
+  it('pairs the ranges of a text box among themselves only', () => {
+    const lines = linesByText(layoutOf(generateFixtureDocx([
+      paragraph(range('moveFrom', 'm', change('moveFrom', run('away')))),
+      paragraph(range('moveTo', 'm', change('moveTo', run('back')
+        + vmlTextBox(paragraph(change('moveTo', run('boxed'), 'Two')) + paragraph(change('del', run('gone'), 'Two')))))),
+    ].join(''))).pages);
+    expect(strokes(lines.get('back')!, 'back')).toEqual(UU(MOVE));
+    expect(textColors(lines.get('boxed')!)).toEqual({ boxed: TWO });
+    expect(strokes(lines.get('boxed')!)).toEqual(U(TWO));
+    expect(strokes(lines.get('gone')!)).toEqual(S(TWO));
   });
 });
 
@@ -278,26 +361,22 @@ describe('revisions of other content (word-track-change-decoration)', () => {
   });
 
   it('treats a header like the body', () => {
-    const relationship = (rid: string, type: string, target: string) =>
-      `<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/>`;
     const layout = layoutOf(generateFixtureDocx(paragraph(run('body')), {
-      'word/header1.xml': `<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${paragraph(
+      'word/header1.xml': `<w:hdr ${W}>${paragraph(
         change('ins', run('added'))
         + range('moveFrom', 'h', change('moveFrom', run('away')))
         + range('moveTo', 'h', change('moveTo', run('back'))))}</w:hdr>`,
-    }, relationship('h1', 'header', 'header1.xml'),
-    '<w:sectPr><w:headerReference w:type="default" r:id="h1"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>'));
+    }, relationship('h1', 'header', 'header1.xml'), HEADER_SECTION));
     const [line] = linesOf(layout.pages[0]!.layers.header);
     expect(textColors(line!)).toMatchObject({ added: ONE, away: MOVE, back: MOVE });
     expect(strokes(line!, 'back')).toEqual(UU(MOVE));
   });
 
   describe('the number of an inserted paragraph', () => {
-    const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
     const numbered = (mark: string, content: string, view = true) => layoutOf(generateFixtureDocx(
       paragraph(content, `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:rPr>${mark}</w:rPr>`), {
         'word/numbering.xml': `<w:numbering ${W}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
-      }, '<Relationship Id="n1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>'), view)
+      }, relationship('n1', 'numbering', 'numbering.xml')), view)
       .pages.flatMap((page) => linesOf(page.layers.body))[0]!;
     const mark = () => `<w:ins ${attributes('One')}/>`;
 
