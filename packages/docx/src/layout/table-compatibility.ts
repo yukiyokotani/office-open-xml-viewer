@@ -5,7 +5,7 @@ import type { DocxCompatProfile } from './compat-profile.js';
 import { stableFingerprint } from './fingerprint.js';
 import type { ParagraphLayoutSource, ParagraphAcquisitionInput } from './text.js';
 import type { TableLayoutSource } from './table-source-acquisition.js';
-import type { TableColumnLayoutInput, LayoutRect, SourceRef, FloatingTablePositionInput, TableCellLayoutInput, TableBorderInput } from './types.js';
+import type { TableColumnLayoutInput, LayoutRect, SourceRef, FloatingTablePositionInput, TableCellLayoutInput, TableBorderInput, UprightResourceOrientation } from './types.js';
 
 export const WORD_CELL_OWNED_GRID_FRAME = defineCompatibilityRule({
   id: 'word-cell-owned-grid-frame',
@@ -90,6 +90,26 @@ export const WORD_ROTATED_CELL_AUTO_FIT_WIDTH = defineCompatibilityRule({
   },
   description: 'In an AutoFit table the least and the preferred width of a tbRl, btLr or tbRlV cell is the extent of its unwrapped lines across the column (one line for each paragraph and line break, with paragraph spacing and line spacing) plus its left and right margins; the length of the text and its indents take no part, and a larger tcW holds. Evidence: Windows Word 16.0.20625 PDF exports of self-authored three column tables (Calibri 11pt, modes 14 and 15 alike), rotated column width by content: one 11pt line 15.0pt for one short word, two words, seven words, one long word, noWrap and a 20pt indent, with tcW automatic or 10pt; 24pt text 31.2pt with tcW 25pt; two paragraphs or a line break 28.8pt; three paragraphs 42.6pt; 12pt before and after 39.0pt; line spacing 1.5 22.0pt; left and right cell margins of 20pt 54.1pt; tcW 25pt and 50pt hold one line at 25pt and 50pt; a cell of one empty paragraph 1.3pt, as word-autofit-empty-paragraph-content-width; sizes 6, 8, 9, 10, 12, 14, 16, 20 and 36pt give the rotated line (WORD_VERTICAL_LINE_CENTRED_BOX, 13.8pt at 11pt) plus 1.2pt. Rules of 3pt and 6pt widen the column by 1.5 times their width (18.0 and 22.6pt with a line of 13.8pt), of which the library takes the part its content inset has. Three ideographs of 11pt MS Mincho stand 16.0pt wide, more than the library gives them.',
 });
+
+export const WORD_ROTATED_CELL_INLINE_PICTURE_EXTENT = defineCompatibilityRule({
+  id: 'word-rotated-cell-inline-picture-extent',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'rotated-cell-inline-picture-matrix',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'An inline picture in a tbRl or btLr cell stays upright at its §20.4.2.7 wp:extent, as word-vertical-inline-picture-upright-extent has it on a vertical page: its physical height is its advance along the line and its physical width its extent across the line. Evidence: Windows Word 16.0.20625 PDF exports of self-authored tables with a 100pt by 150pt cell (Calibri 11pt, compatibility modes 14 and 15 alike), 21 cells for each direction: 40 by 30pt, 30 by 60pt, 90 by 20pt, 20 by 90pt, 120 by 30pt and 30 by 170pt pictures alone and before text, between two words, after text that wraps, two in one line, centred and at the end, with 10pt before and after, with line spacing 2 and exactly 20pt; the picture was never turned, the next word started one picture height further, and the line grew to the picture width. In a tbRl cell every picture stood in the place the line leaves for it. In a btLr cell Word leaves that place empty and paints the picture as far from the top of the cell as the place is from the bottom, over other text where there is some; the library keeps the picture in its place. Charts take the same extent; inline shapes are unmeasured and keep theirs.',
+});
+
+/** WORD_ROTATED_CELL_INLINE_PICTURE_EXTENT: the turn whose extents an inline
+ * picture of the cell takes in its line. */
+export function wordRotatedCellInlinePictureTurn(
+  mode: 'vert' | 'vert270' | 'eaVert',
+): UprightResourceOrientation {
+  return mode === 'vert270' ? 'upright-physical-counter-clockwise' : 'upright-physical';
+}
 
 export const WORD_AUTOFIT_EMPTY_PARAGRAPH_CONTENT_WIDTH = defineCompatibilityRule({
   id: 'word-autofit-empty-paragraph-content-width',
