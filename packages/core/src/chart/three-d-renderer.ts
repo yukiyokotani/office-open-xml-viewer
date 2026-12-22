@@ -1511,7 +1511,7 @@ function drawThreeDDataLabel(
   const override = resolvedOverride;
   const defaults = series.seriesDataLabels;
   if (dataLabelIsDeleted(defaults, override)) return;
-  if (chart.showDataLabelsOverMax !== true
+  if (chart.showDataLabelsOverMax === false
     && axisMaximum != null
     && Number.isFinite(axisMaximum)
     && plottedValueForAxis > axisMaximum) return;

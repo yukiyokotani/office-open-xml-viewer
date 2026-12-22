@@ -42,7 +42,7 @@ import { axisTickOutwardExtentPx, axisLabelAscentPx, drawAxisTick, strokeAxisSeg
 import { drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
-import { dataLabelWithinAxisMaximum, drawSeriesDataLabels } from '../shared/data-labels.js';
+import { dataLabelWithinAxis, drawSeriesDataLabels } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleBarPaint, drawDropLineEnvelopes, chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { drawUpDownBars } from '../shared/line-decorations.js';
@@ -739,8 +739,8 @@ export function renderStockChart(
       face => chartFontFamily(chart, face, 'minor'),
       isSecondarySeries(stockSeries) ? sec?.displayUnits : chart.valAxisDisplayUnits,
       pointIndex => dataLabelLegendKey(seriesIndex, pointIndex),
-      value => dataLabelWithinAxisMaximum(
-        chart, value, isSecondarySeries(stockSeries) ? secScale?.max ?? plan.max : plan.max,
+      value => dataLabelWithinAxis(
+        chart, value, isSecondarySeries(stockSeries) ? secScale ?? plan : plan,
       ),
       shapeRotationDeg,
       undefined,

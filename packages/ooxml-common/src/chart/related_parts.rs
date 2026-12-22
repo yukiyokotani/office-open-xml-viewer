@@ -124,27 +124,56 @@ pub fn load_chart_user_shapes_xml(
     read_part(&user_shapes_path)
 }
 
-/// Whether a chart without `<c:date1904>` counts its dates from 1900: only in a
-/// file that Office 2007 saved, which omits the element for that system. The
-/// file names its writer in `<AppVersion>` 12 of the extended properties part
-/// (ECMA-376 Part 1 §22.2). PowerPoint and Word control exports: 1900 with
-/// version 12, and 1904 (the parser's reading) with version 16, with a part
-/// that names no version and without the part. Versions 14 and 15 are inferred,
-/// and whether Office also looks at the application name is not measured.
+/// What a chart that omits an element means in a file that Office 2007 saved,
+/// which wrote neither. PowerPoint and Word control exports count its dates
+/// from 1900, and PowerPoint hides its data labels above the axis maximum.
 ///
-/// The part is read only for a chart without the element.
-pub fn omitted_date1904_means_1900(
-    read_part: impl FnOnce(&str) -> Option<String>,
-    chart_doc: &roxmltree::Document<'_>,
-) -> bool {
-    crate::xml_node::child(chart_doc.root_element(), "date1904").is_none()
-        && read_part("docProps/app.xml").is_some_and(|xml| {
-            crate::depth::parse_guarded(&xml).is_ok_and(|doc| {
-                crate::xml_node::child(doc.root_element(), "AppVersion")
-                    .and_then(|version| version.text())
-                    .is_some_and(|text| text.trim().split('.').next() == Some("12"))
-            })
-        })
+/// Other files read an absent `<c:date1904>` as 1904 and an absent
+/// `<c:showDLblsOverMax>` as true, the parser's and the renderer's reading:
+/// measured with version 16, without a version and without the part. The file
+/// names its writer in `<AppVersion>` 12 of the extended properties part
+/// (ECMA-376 Part 1 §22.2). Versions 14 and 15 are inferred, so are the labels
+/// in Word and Excel, and whether Office also looks at the application name is
+/// not measured.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Office2007Omissions {
+    dates_from_1900: bool,
+    hides_labels_over_max: bool,
+}
+
+impl Office2007Omissions {
+    /// Reads the properties part only for a chart that omits an element.
+    pub fn load(
+        read_part: impl FnOnce(&str) -> Option<String>,
+        chart_doc: &roxmltree::Document<'_>,
+    ) -> Self {
+        let root = chart_doc.root_element();
+        let omitted = Self {
+            dates_from_1900: crate::xml_node::child(root, "date1904").is_none(),
+            hides_labels_over_max: crate::xml_node::child(root, "chart")
+                .is_some_and(|chart| crate::xml_node::child(chart, "showDLblsOverMax").is_none()),
+        };
+        if omitted != Self::default() && read_part("docProps/app.xml").is_some_and(is_version_12) {
+            omitted
+        } else {
+            Self::default()
+        }
+    }
+
+    pub fn apply(self, chart: &mut super::ChartModel) {
+        chart.date1904 &= !self.dates_from_1900;
+        if self.hides_labels_over_max {
+            chart.show_data_labels_over_max = Some(false);
+        }
+    }
+}
+
+fn is_version_12(app_xml: String) -> bool {
+    crate::depth::parse_guarded(&app_xml).is_ok_and(|doc| {
+        crate::xml_node::child(doc.root_element(), "AppVersion")
+            .and_then(|version| version.text())
+            .is_some_and(|text| text.trim().split('.').next() == Some("12"))
+    })
 }
 
 #[cfg(test)]
@@ -290,7 +319,7 @@ mod tests {
     }
 
     #[test]
-    fn omitted_date1904_means_1900_only_in_files_of_office_2007() {
+    fn omissions_have_their_own_meaning_only_in_files_of_office_2007() {
         let chart = |inner: &str| {
             format!(
                 r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">{inner}</c:chartSpace>"#
@@ -304,17 +333,38 @@ mod tests {
         let read = |inner: &str, app_xml: Option<String>| {
             let xml = chart(inner);
             let doc = roxmltree::Document::parse(&xml).unwrap();
-            omitted_date1904_means_1900(|part| app_xml.filter(|_| part == "docProps/app.xml"), &doc)
+            let omissions = Office2007Omissions::load(
+                |part| app_xml.filter(|_| part == "docProps/app.xml"),
+                &doc,
+            );
+            (omissions.dates_from_1900, omissions.hides_labels_over_max)
         };
-        assert!(read("", Some(app("12.0000"))));
+        let office_2007 = || Some(app("12.0000"));
+        assert_eq!(read("<c:chart/>", office_2007()), (true, true));
+        assert_eq!(
+            read("<c:date1904/><c:chart/>", office_2007()),
+            (false, true)
+        );
+        let authored = r#"<c:chart><c:showDLblsOverMax val="1"/></c:chart>"#;
+        assert_eq!(read(authored, office_2007()), (true, false));
         for version in ["16.0000", "120.0", "1.2", ""] {
-            assert!(!read("", Some(app(version))), "{version:?}");
+            assert_eq!(
+                read("<c:chart/>", Some(app(version))),
+                (false, false),
+                "{version:?}"
+            );
         }
-        assert!(!read("", None));
-        assert!(!read("", Some("<broken".to_owned())));
-        // An authored element decides alone, and app.xml is not read for it.
-        let xml = chart("<c:date1904/>");
+        assert_eq!(read("<c:chart/>", None), (false, false));
+        assert_eq!(
+            read("<c:chart/>", Some("<broken".to_owned())),
+            (false, false)
+        );
+        // Authored elements decide alone, and app.xml is not read for them.
+        let xml = chart(&format!("<c:date1904/>{authored}"));
         let doc = roxmltree::Document::parse(&xml).unwrap();
-        assert!(!omitted_date1904_means_1900(|_| unreachable!(), &doc));
+        assert_eq!(
+            Office2007Omissions::load(|_| unreachable!(), &doc),
+            Office2007Omissions::default()
+        );
     }
 }

@@ -85,7 +85,7 @@ import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, v
 import { drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline.js';
 import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
-import { dataLabelWithinAxisMaximum, customRichDataLabelOptions, drawBoundedDataLabelText, drawDataLabelText } from '../shared/data-labels.js';
+import { dataLabelWithinAxis, customRichDataLabelOptions, drawBoundedDataLabelText, drawDataLabelText } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar, chartStyleRoleLeaderLine, drawDropLineEnvelopes } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
@@ -1741,8 +1741,8 @@ export function renderBarChart(
         const datePosition = independentSeries.has(s) ? undefined : dateAxisPlan?.positions[ci];
         if (datePosition != null && (datePosition < 0 || datePosition > 1)) continue;
         const raw = s.values[ci];
-        if (raw == null || !dataLabelWithinAxisMaximum(
-          chart, overlayValue(s, ci), secondary && secScale ? secScale.max : plan.max,
+        if (raw == null || !dataLabelWithinAxis(
+          chart, overlayValue(s, ci), secondary && secScale ? secScale : plan,
         )) continue;
         const label = resolveChartExLabel(
           chart, s, ci, pointCategoryText(s, ci), raw,
@@ -1980,7 +1980,6 @@ export function renderBarChart(
       // (a blank, or zero on a logarithmic axis) must not reach to zero.
       const unplotted = !isStackedGroup && (s.values[ci] == null
         || (((secondary ? sec?.logBase : chart.valAxisLogBase) ?? 0) >= 2 && raw <= 0));
-      const labelAxisMaximum = secondary && secScale ? secScale.max : plan.max;
       const useNegativeStyle = negative
         && (s.invertIfNegative === true || s.automaticNegativeStyle === true);
       // A `<c:dPt>` fill is an explicit point override regardless of the
@@ -2219,7 +2218,10 @@ export function renderBarChart(
           isPercentGroup ? sv / 100 : undefined,
           s.useSecondaryAxis && sec ? sec.displayUnits : chart.valAxisDisplayUnits,
         );
-        if (label && dataLabelWithinAxisMaximum(chart, raw, labelAxisMaximum)) {
+        const labelPosition = label?.position ?? chart.dataLabelPosition ?? (isStackedGroup ? 'ctr' : null);
+        const labelSpan = barLabelSpan(y0, y1, py0, py0 + ph);
+        if (label && (chart.showDataLabelsOverMax !== false
+          || barLabelWithinAxis(labelSpan, labelPosition, py0, py0 + ph))) {
           // ECMA-376 §21.2.2.30 / §21.1.2.3.2 — data label font size comes from
           // `<c:dLbls><c:txPr>...<a:defRPr@sz>` (hundredths of a point). When
           // the file specifies one we honor it; otherwise the proportional
@@ -2245,7 +2247,7 @@ export function renderBarChart(
             ctx, label.source,
             bx, by, barH, barW,
             'vertical',
-            label.position ?? chart.dataLabelPosition ?? (isStackedGroup ? 'ctr' : null),
+            labelPosition,
             s.dataLabelColors?.[ci] ?? label.fontColor ?? s.labelColor ?? chart.dataLabelFontColor ?? null,
             lsz,
             { x: px0, y: py0, w: pw, h: ph },
@@ -2267,7 +2269,7 @@ export function renderBarChart(
             ptToPx,
             mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox),
             shapeRotationDeg,
-            raw <= labelAxisMaximum ? [y0, y1] : undefined,
+            labelSpan,
           );
         }
       } else {
@@ -2324,7 +2326,10 @@ export function renderBarChart(
           isPercentGroup ? sv / 100 : undefined,
           s.useSecondaryAxis && sec ? sec.displayUnits : chart.valAxisDisplayUnits,
         );
-        if (label && dataLabelWithinAxisMaximum(chart, raw, labelAxisMaximum)) {
+        const labelPosition = label?.position ?? chart.dataLabelPosition ?? (isStackedGroup ? 'ctr' : null);
+        const labelSpan = barLabelSpan(x0, x1, px0, px0 + pw);
+        if (label && (chart.showDataLabelsOverMax !== false
+          || barLabelWithinAxis(labelSpan, labelPosition, px0, px0 + pw))) {
           const sizeHpt = label.fontSizeHpt ?? chart.dataLabelFontSizeHpt;
           const lsz = chartTextFontSizePx(sizeHpt, ptToPx)
             ?? Math.max(7, Math.min(11, barW * 0.6));
@@ -2339,7 +2344,7 @@ export function renderBarChart(
             ctx, label.source,
             bx, by, barL, barW,
             'horizontal',
-            label.position ?? chart.dataLabelPosition ?? (isStackedGroup ? 'ctr' : null),
+            labelPosition,
             s.dataLabelColors?.[ci] ?? label.fontColor ?? s.labelColor ?? chart.dataLabelFontColor ?? null,
             lsz,
             { x: px0, y: py0, w: pw, h: ph },
@@ -2361,7 +2366,7 @@ export function renderBarChart(
             ptToPx,
             mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox),
             shapeRotationDeg,
-            raw <= labelAxisMaximum ? [x0, x1] : undefined,
+            labelSpan,
           );
         }
       }
@@ -2978,7 +2983,7 @@ export function renderBarChart(
         false,
         chart.scatterStyle ?? 'marker',
         { x, y, w, h },
-        yScale.max,
+        yScale,
         undefined,
         shapeRotationDeg,
       );
@@ -3071,6 +3076,29 @@ export function renderBarChart(
   );
 }
 
+/** The base and end between which a bar places its label: a base outside the
+ * plot moves to the edge where the bar enters, the end stays uncut (PowerPoint
+ * control exports). A bar that does not enter the plot keeps both (inferred). */
+function barLabelSpan(base: number, end: number, low: number, high: number): [number, number] {
+  const enters = Math.max(base, end) > low && Math.min(base, end) < high;
+  return [enters ? clamp(base, low, high) : base, end];
+}
+
+/** `c:showDLblsOverMax` 0 hides the label of a bar that has no part in the plot,
+ * and one whose anchor (base, middle or end) lies beyond it. The value does not
+ * decide: a 95 on an axis to 80 keeps a centred label (PowerPoint and Excel
+ * control exports). */
+function barLabelWithinAxis(
+  [base, end]: readonly [number, number], position: string | null, low: number, high: number,
+): boolean {
+  const slack = 1e-6;
+  if (Math.max(base, end) < low - slack || Math.min(base, end) > high + slack) return false;
+  // A base on the edge with the end beyond it belongs to a bar outside.
+  if (base <= low + slack ? end < low - slack : base >= high - slack && end > high + slack) return false;
+  const anchor = position === 'inBase' ? base : position === 'ctr' ? (base + end) / 2 : end;
+  return anchor >= low - slack && anchor <= high + slack;
+}
+
 /**
  * Draw a bar data label with the ECMA-376 §21.2.2.16 `dLblPos` semantics.
  *
@@ -3100,27 +3128,24 @@ export function drawBarDataLabel(
   ptToPx = 1,
   labelBox?: ChartLabelBox,
   shapeRotationDeg = 0,
-  /** Base and end of the bar along the value axis, where the plot does not cut
-   * them. */
+  /** Base and end of the bar along the value axis ({@link barLabelSpan}). */
   uncut?: readonly [number, number],
 ): void {
-  // A label past the end of its bar is drawn whole at the value, also above the
-  // plot and, for a value below an authored minimum, beyond the axis; the chart
-  // frame holds it (PowerPoint control exports of the left and top edges). A value above the maximum,
-  // which `showDLblsOverMax` admits, keeps to the plot (no control).
-  const past = position !== 'inBase' && position !== 'inEnd' && position !== 'ctr'
-    && uncut?.every(Number.isFinite) ? uncut : undefined;
-  const start = past ? Math.min(...past) : orient === 'vertical' ? by : bx;
-  const length = past ? Math.abs(past[1] - past[0]) : barL;
+  // The label stands where the uncut bar puts it, also beyond the plot, and the
+  // chart frame holds it (PowerPoint control exports of the left, top and bottom
+  // edges; the right edge is inferred).
+  const held = uncut?.every(Number.isFinite) ? uncut : undefined;
+  const start = held ? Math.min(...held) : orient === 'vertical' ? by : bx;
+  const length = held ? Math.abs(held[1] - held[0]) : barL;
   const rect = orient === 'vertical'
     ? { x: bx, y: start, w: barW, h: length }
     : { x: start, y: by, w: length, h: barW };
-  if (past && length > 0.01) negative = orient === 'vertical' ? past[1] > past[0] : past[1] < past[0];
+  if (held && length > 0.01) negative = orient === 'vertical' ? held[1] > held[0] : held[1] < held[0];
   drawBoundedDataLabelText(
     ctx,
     text,
-    { kind: 'bar', rect, orientation: orient, negative, position: position ?? 'outEnd', held: past != null },
-    past ? layoutReferenceRect : bounds,
+    { kind: 'bar', rect, orientation: orient, negative, position: position ?? 'outEnd', held: held != null },
+    held ? layoutReferenceRect : bounds,
     fontSizePx,
     color ? `#${color}` : '#333',
     manualLayout,

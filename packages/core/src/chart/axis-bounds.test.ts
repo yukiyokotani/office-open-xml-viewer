@@ -182,3 +182,52 @@ it('draws the error bars of an area behind columns and fits the axis to them', (
   const ends = marks.filter(({ color }) => color === ERROR).map(({ box }) => box.y0);
   expect((y(0) - Math.min(...ends)) / ((y(0) - y(20)) / 20)).toBeCloseTo(120, 3);
 });
+
+describe('labels beyond the axis range (§21.2.2.180)', () => {
+  const RAW = [40, 95, 50, 17, 60];
+  const labelled = (type: string, values: number[][], position?: string, extra: Partial<ChartModel> = {}): Text[] =>
+    render(chart(type, values.map(list => series({
+      values: list, showMarker: false, seriesDataLabels: { ...labels, ...(position ? { position } : {}) },
+    } as unknown as Partial<ChartSeries>)), { chartType: type, ...extra } as Partial<ChartModel>)).texts;
+  // Ticks of the value axis stand left of x 40.
+  const shown = (texts: Text[], values: number[]): number[] =>
+    values.filter(value => texts.some(({ text, x }) => text === String(value) && x > 40));
+  const hide = { showDataLabelsOverMax: false } as Partial<ChartModel>;
+
+  it.each([
+    ['clusteredBar', 'outEnd', [40, 50, 60]],
+    ['clusteredBar', 'inEnd', [40, 50, 60]],
+    ['clusteredBar', 'ctr', [40, 95, 50, 60]],
+    ['clusteredBar', 'inBase', [40, 95, 50, 60]],
+    ['line', 'r', [40, 50, 60]],
+    ['area', undefined, [40, 50, 60]],
+    ['scatter', 'r', [40, 50, 60]],
+  ])('hides them in %s charts at %s when the element is false', (type, position, expected) => {
+    expect(shown(labelled(type, [RAW], position, hide), RAW)).toEqual(expected);
+    expect(shown(labelled(type, [RAW], position), RAW)).toEqual(RAW);
+  });
+
+  it.each([
+    ['ctr', [25]],
+    ['inEnd', []],
+    ['inBase', [25, 41, 31, 61]],
+  ])('places the %s label of a stacked segment by its uncut end', (position, expected) => {
+    const over = [60, 70, 75, 79, 85], more = [25, 41, 31, 61, 21];
+    const texts = labelled('stackedBar', [over, more], position, { ...hide, valMin: 0 });
+    expect(shown(texts, more)).toEqual(expected);
+  });
+
+  it('centres the label between the edge the bar enters at and its uncut end', () => {
+    const texts = labelled('clusteredBar', [RAW], 'ctr');
+    const [top, bottom] = plot(texts);
+    const at = (value: number): number => bottom + (top - bottom) * (value - 20) / 60;
+    const label = texts.find(({ text }) => text === '95')!;
+    expect(label.y).toBeCloseTo(at((20 + 95) / 2), 3);
+  });
+
+  it('hides a label below the minimum of a negative axis', () => {
+    const values = [-40, -95, -50, -5, -60];
+    const range = { ...hide, valMin: -80, valMax: -20 };
+    expect(shown(labelled('clusteredBar', [values], 'outEnd', range), values)).toEqual([-40, -50, -60]);
+  });
+});

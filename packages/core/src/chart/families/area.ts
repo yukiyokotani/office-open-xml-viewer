@@ -56,7 +56,7 @@ import { catLabelsVisible, drawAxisTick, strokeAxisSegment, strokeValueGridlineH
 import { drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
-import { dataLabelWithinAxisMaximum, drawCategoryDataLabels } from '../shared/data-labels.js';
+import { dataLabelWithinAxis, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { axisCrossingValue, categoryAxisCrossingValue, drawLineGroupDecorations, farAxisSides } from '../shared/line-decorations.js';
@@ -892,9 +892,9 @@ export function renderAreaChart(
         face => chartFontFamily(chart, face, 'minor'),
         isSecondarySeries(s) ? sec?.displayUnits : chart.valAxisDisplayUnits,
         ci => dataLabelLegendKey(chartIndex, ci),
-        value => dataLabelWithinAxisMaximum(
+        value => dataLabelWithinAxis(
           chart, value,
-          isSecondarySeries(s) && secScale ? secScale.max : areaPlan.max,
+          isSecondarySeries(s) && secScale ? secScale : areaPlan,
         ),
         shapeRotationDeg,
         selectedCategoriesNumeric(chart, cats, catsNumeric, s),
@@ -995,9 +995,9 @@ export function renderAreaChart(
       face => chartFontFamily(chart, face, 'minor'),
       isSecondarySeries(s) ? sec?.displayUnits : chart.valAxisDisplayUnits,
       ci => dataLabelLegendKey(chartIndex, ci),
-      value => dataLabelWithinAxisMaximum(
+      value => dataLabelWithinAxis(
         chart, value,
-        isSecondarySeries(s) && secScale ? secScale.max : areaPlan.max,
+        isSecondarySeries(s) && secScale ? secScale : areaPlan,
       ),
       shapeRotationDeg,
       selectedCategoriesNumeric(chart, cats, catsNumeric, s),

@@ -16,7 +16,7 @@ import { drawSeriesErrorBars } from './error-bars.js';
 import { chartStyleRoleErrorBar } from './style-roles.js';
 import { bubblePointFill, bubblePointLine, scatterPointFill } from './bubble-paint.js';
 import { drawChartMarker } from './markers.js';
-import { dataLabelWithinAxisMaximum, drawSeriesDataLabels } from './data-labels.js';
+import { dataLabelWithinAxis, drawSeriesDataLabels } from './data-labels.js';
 import { chartFontFamily } from './fonts.js';
 import { drawSeriesTrendlines } from './trendline.js';
 import { seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
@@ -155,7 +155,7 @@ export function drawScatterSeriesLayer(
   isBubble: boolean,
   style: string,
   layoutReferenceRect: DataLabelRect,
-  valueAxisMaximum: number,
+  valueRange: { min: number; max: number },
   valueDisplayUnits?: ChartDisplayUnits | null,
   shapeRotationDeg = 0,
   bubbleSettings?: BubbleGroupSettings,
@@ -356,7 +356,7 @@ export function drawScatterSeriesLayer(
       face => chartFontFamily(chart, face, 'minor'),
       valueDisplayUnits,
       pointIndex => dataLabelLegendKey(seriesIndex, pointIndex),
-      value => dataLabelWithinAxisMaximum(chart, value, valueAxisMaximum),
+      value => dataLabelWithinAxis(chart, value, valueRange),
       shapeRotationDeg,
       markerGapAt,
       catsNumeric,

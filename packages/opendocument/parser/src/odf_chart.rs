@@ -776,6 +776,8 @@ impl Reader<'_> {
             other => other.to_string(),
         };
         let mut model = ChartModel {
+            // ODF has no such attribute; the labels stay hidden as before.
+            show_data_labels_over_max: Some(false),
             chart_type,
             date1904: self.date1904,
             cat_axis_cross_between: if matches!(primary, "bar") {

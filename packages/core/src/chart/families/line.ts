@@ -50,7 +50,7 @@ import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, v
 import { drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
-import { dataLabelWithinAxisMaximum, drawDataLabelText, drawCategoryDataLabels } from '../shared/data-labels.js';
+import { dataLabelWithinAxis, drawDataLabelText, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
 import { chartStyleRoleErrorBar } from '../shared/style-roles.js';
@@ -804,9 +804,9 @@ export function renderLineChart(
           face => chartFontFamily(chart, face, 'minor'),
           isSecondarySeries(s) ? sec?.displayUnits : chart.valAxisDisplayUnits,
           ci => dataLabelLegendKey(si, ci),
-          value => dataLabelWithinAxisMaximum(
+          value => dataLabelWithinAxis(
             chart, value,
-            isSecondarySeries(s) && secScale ? secScale.max : plan.max,
+            isSecondarySeries(s) && secScale ? secScale : plan,
           ),
           shapeRotationDeg,
           selectedCategoriesNumeric(chart, cats, catsNumeric, s),
