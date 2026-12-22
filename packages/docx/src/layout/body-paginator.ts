@@ -6294,8 +6294,11 @@ function footnoteStack(
   // Content-retention policy mirrors an indivisible body block: an over-tall
   // note starts after retained body content and overflows the bottom, never
   // moves its head above the page. Ordinary fitting bands remain bottom-aligned.
+  // WORD_FOOTNOTE_COVERED_PAGE_BOTTOM: no band to start in below the header.
+  const region = page.sectionRegions.at(-1);
   const contentTopPt = (members: readonly NoteLayout[]): number => Math.max(
-    page.sectionRegions.at(-1)?.blockStartPt ?? Math.abs(page.section.geometry.marginTop),
+    region && region.blockStartPt < region.blockEndPt
+      ? region.blockStartPt : Math.abs(page.section.geometry.marginTop),
     ...page.layers.body.filter(node => node.ordinaryFlow && members.some(note =>
       node.flowBounds.xPt < note.flowBounds.xPt + note.flowBounds.widthPt
       && note.flowBounds.xPt < node.flowBounds.xPt + node.flowBounds.widthPt))

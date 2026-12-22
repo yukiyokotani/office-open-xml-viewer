@@ -37,20 +37,24 @@ const context = {
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 
-function parse(body: string, footnotes: string, settings?: string): DocxDocumentModel {
+function parse(body: string, footnotes: string, settings?: string, header?: string): DocxDocumentModel {
   const settingsPart = settings === undefined ? [] : [
     ['word/settings.xml', `<w:settings xmlns:w="${W}">${settings}</w:settings>`] as const,
   ];
+  const headerPart = header === undefined ? [] : [
+    ['word/header1.xml', `<w:hdr xmlns:w="${W}">${header}</w:hdr>`] as const,
+  ];
   const files = new Map([
     ['[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
-      + ['document.main', 'footnotes', ...(settingsPart.length ? ['settings'] : [])].map(type =>
-        `<Override PartName="/word/${type.split('.')[0]}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${type}+xml"/>`).join('') + '</Types>'],
+      + ['document.main', 'footnotes', ...(settingsPart.length ? ['settings'] : []), ...(header === undefined ? [] : ['header1'])].map(type =>
+        `<Override PartName="/word/${type.split('.')[0]}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${type.replace('header1', 'header')}+xml"/>`).join('') + '</Types>'],
     ['_rels/.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="doc" Type="${R}/officeDocument" Target="word/document.xml"/></Relationships>`],
     ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="notes" Type="${R}/footnotes" Target="footnotes.xml"/>`
-      + (settingsPart.length ? `<Relationship Id="settings" Type="${R}/settings" Target="settings.xml"/>` : '') + '</Relationships>'],
-    ['word/document.xml', `<w:document xmlns:w="${W}"><w:body>${body}</w:body></w:document>`],
+      + (settingsPart.length ? `<Relationship Id="settings" Type="${R}/settings" Target="settings.xml"/>` : '')
+      + (header === undefined ? '' : `<Relationship Id="header" Type="${R}/header" Target="header1.xml"/>`) + '</Relationships>'],
+    ['word/document.xml', `<w:document xmlns:w="${W}" xmlns:r="${R}"><w:body>${body}</w:body></w:document>`],
     ['word/footnotes.xml', `<w:footnotes xmlns:w="${W}">${footnotes}</w:footnotes>`],
-    ...settingsPart,
+    ...settingsPart, ...headerPart,
   ]);
   const archive = new DocxArchive(storeZip(new Map([...files].map(([name, xml]) => [name, new TextEncoder().encode(xml)]))));
   try {
@@ -369,4 +373,23 @@ it('does not reacquire a keep-with-next chain when a note reserve moves the usab
     factory.mockRestore();
   }
   expect(misses.reduce((sum, budget) => sum + budget.misses, 0)).toBe(47);
+});
+
+// docx-147 (Word for Windows): each piece of the note of a covered page stands
+// at the bottom of the body, over the header.
+it('keeps a footnote at the page bottom where the header covers the body band', () => {
+  const bodyEndPt = 841.9 - 80;
+  const geometry = a4Geometry.replace('w:right', 'w:header="0" w:right');
+  const section = (refs: string) => `<w:sectPr>${refs}${geometry}</w:sectPr>`;
+  const layout = render(parse(
+    exactLine(run('A') + ref(1)) + `<w:p><w:pPr>${section('<w:headerReference w:type="default" r:id="header"/>')}</w:pPr>${run('B')}</w:p>`
+      + exactLine(run('C')) + section('<w:titlePg/>'),
+    noteXml(1, exactLine(run('N1')) + exactLine(run('N2'))), undefined, exactLine(run('h'), bodyEndPt),
+  ));
+  expect(layout.pages[0]!.sectionRegions[0]!.blockStartPt).toBeCloseTo(bodyEndPt, 3);
+  const notes = layout.pages.flatMap(notesOnPage);
+  expect(notes.map(note => note.story.blocks.map(text).join('')).join('')).toBe('N1N2');
+  for (const note of notes) {
+    expect(note.flowBounds.yPt + note.flowBounds.heightPt).toBeCloseTo(bodyEndPt, 3);
+  }
 });
