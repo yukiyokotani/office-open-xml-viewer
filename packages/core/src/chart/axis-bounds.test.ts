@@ -1,0 +1,131 @@
+// Points beyond an authored range of the value axis (PowerPoint control exports).
+import { describe, expect, it } from 'vitest';
+import type { ChartModel, ChartSeries } from '../types/chart';
+import { renderChart } from './renderer.js';
+
+interface Box { x0: number; y0: number; x1: number; y1: number }
+interface Mark { op: 'stroke' | 'marker'; color: string; box: Box }
+interface Text { text: string; x: number; y: number }
+
+/** Every stroke and marker as its box after clipping, and every text. */
+function render(chart: ChartModel): { marks: Mark[]; texts: Text[] } {
+  const marks: Mark[] = [];
+  const texts: Text[] = [];
+  const all: Box = { x0: -1e9, y0: -1e9, x1: 1e9, y1: 1e9 };
+  const meet = (a: Box, b: Box): Box => ({
+    x0: Math.max(a.x0, b.x0), y0: Math.max(a.y0, b.y0), x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1),
+  });
+  let points: [number, number][] = [];
+  let arcs = false;
+  let clip = all;
+  const stack: Box[] = [];
+  const state: Record<string, unknown> = {
+    font: '10px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, globalAlpha: 1,
+  };
+  const paint = (style: string) => (): void => {
+    if (points.length === 0) return;
+    const xs = points.map(([x]) => x), ys = points.map(([, y]) => y);
+    marks.push({
+      op: arcs ? 'marker' : 'stroke',
+      color: String(state[style]).toUpperCase().replace('#', ''),
+      box: meet(clip, { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }),
+    });
+  };
+  const add = (x: number, y: number): void => { points.push([x, y]); };
+  const calls: Record<string, (...args: never[]) => unknown> = {
+    measureText: (text: string) => ({ width: text.length * 6 }),
+    save: () => { stack.push(clip); },
+    restore: () => { clip = stack.pop() ?? all; },
+    beginPath: () => { points = []; arcs = false; },
+    arc: (x: number, y: number) => { arcs = true; add(x, y); },
+    moveTo: add,
+    lineTo: add,
+    bezierCurveTo: (_a: number, _b: number, _c: number, _d: number, x: number, y: number) => add(x, y),
+    rect: (x: number, y: number, w: number, h: number) => { add(x, y); add(x + w, y + h); },
+    clip: () => {
+      const [[x0, y0], [x1, y1]] = points;
+      clip = meet(clip, { x0, y0, x1, y1 });
+    },
+    fill: () => { if (arcs) paint('fillStyle')(); },
+    stroke: paint('strokeStyle'),
+    fillText: (text: string, x: number, y: number) => { texts.push({ text, x, y }); },
+    getLineDash: () => [],
+  };
+  const ctx = new Proxy(state, {
+    get: (target, key: string) => key in target ? target[key] : calls[key] ?? (() => undefined),
+    set: (target, key: string, value) => { target[key] = value; return true; },
+  });
+  renderChart(ctx as unknown as CanvasRenderingContext2D, chart, { x: 0, y: 0, w: 400, h: 300 }, 1);
+  return { marks, texts };
+}
+
+const COLOR = 'AA0001', ERROR = 'BB0001', TREND = 'CC0001';
+const VALUES = [40, 95, 50, 17, 60];
+const labels = { showVal: true, showCatName: false, showSerName: false, showPercent: false };
+const errBars = [{
+  dir: 'y', barType: 'both', plus: VALUES.map(() => 25), minus: VALUES.map(() => 25), color: ERROR,
+}];
+const trendLines = [{ trendlineType: 'linear', lineColor: TREND, forward: 2 }];
+const series = (extra: Partial<ChartSeries> = {}): ChartSeries => ({
+  name: 'S', values: VALUES, color: COLOR, showMarker: true, ...extra,
+} as unknown as ChartSeries);
+const chart = (chartType: string, members: ChartSeries[], extra: Partial<ChartModel> = {}): ChartModel => ({
+  chartType, title: null, categories: ['1', '2', '3', '4', '5'], series: members, showDataLabels: false,
+  valMin: 20, valMax: 80, subtotalIndices: [], showLegend: false, ...extra,
+} as unknown as ChartModel);
+const columns = { name: 'C', seriesType: 'bar', values: [40, 50, 60, 50, 40], color: '0000AA' } as unknown as ChartSeries;
+const area = { ...columns, seriesType: 'area' } as ChartSeries;
+const GROUPS = ['bar', 'line'].map((kind, seriesStart) => ({
+  kind, seriesStart, seriesCount: 1, categoryAxis: 'primary', valueAxis: 'primary', seriesAxis: 'none',
+  grouping: kind === 'bar' ? 'clustered' : 'standard', ...(kind === 'bar' ? { barDirection: 'col' } : {}),
+})) as unknown as ChartModel['plotGroups'];
+const FAMILIES: Record<string, (extra?: Partial<ChartSeries>, model?: Partial<ChartModel>) => ChartModel> = {
+  line: (extra, model) => chart('line', [series(extra)], model),
+  'line over columns': (extra, model) =>
+    chart('clusteredBar', [columns, series({ seriesType: 'line', ...extra })], { plotGroups: GROUPS, ...model }),
+  'line over an area': (extra, model) =>
+    chart('area', [area, series({ seriesType: 'line', ...extra })], model),
+  scatter: (extra, model) => chart('scatter', [series(extra)], { scatterStyle: 'lineMarker', ...model }),
+};
+/** Top and bottom of the plot, from the labels of the bounds. */
+const plot = (texts: Text[]): [number, number] =>
+  ['80', '20'].map(tick => texts.find(({ text }) => text === tick)!.y) as [number, number];
+
+describe.each(Object.keys(FAMILIES))('points beyond the axis range: %s', name => {
+  const scene = FAMILIES[name];
+
+  it('cuts the line, its error bars and its trendline at the plot edge', () => {
+    const { marks, texts } = render(scene({ errBars, trendLines } as unknown as Partial<ChartSeries>));
+    const [top, bottom] = plot(texts);
+    for (const color of [COLOR, ERROR, TREND]) {
+      const strokes = marks.filter(mark => mark.op === 'stroke' && mark.color === color);
+      expect(strokes.length, color).toBeGreaterThan(0);
+      for (const { box } of strokes.filter(({ box: { y0, y1 } }) => y0 <= y1)) {
+        expect(box.y0, color).toBeGreaterThanOrEqual(top - 0.01);
+        expect(box.y1, color).toBeLessThanOrEqual(bottom + 0.01);
+      }
+    }
+    // The trendline runs two periods past the last point, not out of the chart.
+    expect(Math.max(...marks.filter(({ color }) => color === TREND).map(({ box }) => box.x1))).toBeLessThan(400);
+  });
+
+  it('draws the markers in the range whole and leaves the others out', () => {
+    const { marks, texts } = render(scene());
+    const [top, bottom] = plot(texts);
+    const markers = marks.filter(({ op, color }) => op === 'marker' && color === COLOR);
+    expect(markers).toHaveLength(3);
+    const atBounds = render(scene({ values: [20, 80, 80, 20, 50] }))
+      .marks.filter(({ op, color }) => op === 'marker' && color === COLOR);
+    expect(atBounds.map(({ box }) => box.y0)).toEqual([bottom, top, top, bottom, (top + bottom) / 2]
+      .map(y => expect.closeTo(y, 3)));
+  });
+
+  it('stands a label beside its point, beyond the plot inside the chart frame', () => {
+    const { texts } = render(scene({ seriesDataLabels: labels } as unknown as Partial<ChartSeries>));
+    const [top, bottom] = plot(texts);
+    const at = (value: number): number => bottom + (20 - value) / 60 * (bottom - top);
+    const label = texts.find(({ text }) => text === '17')!;
+    expect(label.y).toBeGreaterThan(bottom);
+    expect(label.y).toBeCloseTo(at(17), 3);
+  });
+});

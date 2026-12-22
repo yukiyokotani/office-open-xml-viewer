@@ -61,7 +61,7 @@ import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selected
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { axisCrossingValue, categoryAxisCrossingValue, drawLineGroupDecorations, farAxisSides } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
-import { appendCurve, leavesPlot } from '../shared/geometry.js';
+import { appendCurve, leavesPlot, paintWithin } from '../shared/geometry.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
 import { drawCategoryErrorBars, withPercentErrorBars } from '../shared/error-bars.js';
 import { paintClassicDataPointPath } from '../shared/chartex-style.js';
@@ -695,7 +695,8 @@ export function renderAreaChart(
     // Kept for symmetry with the line renderer above rather than dropped.
     const smooth = s.smooth === true;
     const paintAreaSeries = (target: CanvasRenderingContext2D): void => {
-      // An area beyond an authored bound ends at the plot edge (inferred).
+      // An area beyond an authored bound ends at the plot edge (PowerPoint
+      // control export).
       const cut = cats.some((_, ci) => leavesPlot(yOf(plottedAreaValue(areaIndex, ci)), py0, ph));
       if (cut) {
         target.save();
@@ -746,6 +747,7 @@ export function renderAreaChart(
     );
   }
 
+  const valueRows = { x, y: py0, w, h: ph };
   // `CT_AreaChart` includes `dropLines` through `EG_AreaChartShared`
   // (ECMA-376 Part 1, dml-chart.xsd). Office vector output establishes one
   // drop line per category, spanning the extrema of the category-axis crossing
@@ -787,10 +789,12 @@ export function renderAreaChart(
         hasPoint = true;
       }
       if (!hasPoint || Math.abs(maxY - minY) < 0.01) continue;
-      ctx.beginPath();
-      ctx.moveTo(toX(categoryIndex), minY);
-      ctx.lineTo(toX(categoryIndex), maxY);
-      ctx.stroke();
+      paintWithin(ctx, valueRows, () => {
+        ctx.beginPath();
+        ctx.moveTo(toX(categoryIndex), minY);
+        ctx.lineTo(toX(categoryIndex), maxY);
+        ctx.stroke();
+      });
     }
   }
 
@@ -820,9 +824,9 @@ export function renderAreaChart(
       const seriesPercentTotals = percentTotalsByArea[areaIndex];
       // Error bars first (markers overlay their tips).
       for (const eb of s.errBars ?? []) {
-        drawCategoryErrorBars(
+        paintWithin(ctx, valueRows, () => drawCategoryErrorBars(
           ctx, s, chartStyleRoleErrorBar(chart, eb), n, toX, yOf, plottedOf, color, ptToPx,
-        );
+        ));
       }
       if (mixed) drawSeriesTrendlines(
         ctx, s, color, toX, yOf, ptToPx, undefined,
@@ -841,6 +845,7 @@ export function renderAreaChart(
           const symbol = effectiveMarkerSymbol(s, dpt, 'circle', seriesMarkersVisible);
           if (symbol === 'none') continue;
           const px = toX(ci); const py = yOf(plottedOf(ci));
+          if (leavesPlot(py, py0, ph)) continue;
           if (resolvedMarkerDetail || pointHasMarkerDetail(dpt)) {
             const sizePt = dpt?.markerSize ?? s.markerSize ?? 5;
             const fill = markerFillColorFor(s, dpt, ci, color);
@@ -878,7 +883,7 @@ export function renderAreaChart(
         // area-chart default `'ctr'` (centered on the point, ECMA-376 default
         // for the areaChart group).
         chart.dataLabelPosition ?? 'ctr',
-        { x: px0, y: py0, w: pw, h: ph },
+        { x, y, w, h },
         { x, y, w, h },
         percentByArea[areaIndex] && seriesPercentTotals
           ? ci => (s.values[ci] ?? 0) / seriesPercentTotals[ci]
@@ -902,11 +907,11 @@ export function renderAreaChart(
   // and value-axis transforms. They do not alter the area stack. Lines cover
   // areas whatever the file order (PowerPoint control exports).
   const drawLineDecorations = (phase: 'background' | 'foreground'): void => {
-    if (mixed) drawLineGroupDecorations(
+    if (mixed) paintWithin(ctx, valueRows, () => drawLineGroupDecorations(
       ctx, chart, n, toX, yMapFor, categoryAxisYFor,
       (series, index) => series.values[index] == null ? null : lineValue(series, index),
       pw / Math.max(1, between ? n : n - 1), ptToPx, shapeRotationDeg, phase,
-    );
+    ));
   };
   drawLineDecorations('background');
   for (const { series: s, chartIndex } of lineSeries) {
@@ -925,19 +930,21 @@ export function renderAreaChart(
         Math.max(1, 2.25 * ptToPx), ptToPx,
         { x: px0, y: py0, w: pw, h: ph }, shapeRotationDeg,
       )) return;
-      target.beginPath();
-      for (const run of overlayRuns) {
-        target.moveTo(run[0].x, run[0].y);
-        appendCurve(target, run, s.smooth === true);
-      }
-      target.stroke();
+      paintWithin(target, valueRows, () => {
+        target.beginPath();
+        for (const run of overlayRuns) {
+          target.moveTo(run[0].x, run[0].y);
+          appendCurve(target, run, s.smooth === true);
+        }
+        target.stroke();
+      });
     };
     if (varyingLinePaint) {
-      paintClassicVaryingLineSegments(
+      paintWithin(ctx, valueRows, () => paintClassicVaryingLineSegments(
         ctx, chart, s, overlayRuns, s.smooth === true, false, color,
         Math.max(1, 2.25 * ptToPx), ptToPx,
         { x: px0, y: py0, w: pw, h: ph }, shapeRotationDeg,
-      );
+      ));
     } else {
       paintChartStyleEffects(
         ctx,
@@ -952,9 +959,9 @@ export function renderAreaChart(
 
     const plottedOf = (ci: number): number => lineValue(s, ci) ?? 0;
     for (const eb of s.errBars ?? []) {
-      drawCategoryErrorBars(
+      paintWithin(ctx, valueRows, () => drawCategoryErrorBars(
         ctx, s, chartStyleRoleErrorBar(chart, eb), n, toX, yOf, plottedOf, stroke, ptToPx,
-      );
+      ));
     }
     const seriesMarkersVisible = (s.showMarker === true || seriesHasMarkerDetail(s))
       && s.markerSymbol !== 'none';
@@ -965,7 +972,7 @@ export function renderAreaChart(
         if (value == null) continue;
         const dpt = pointOverrides.get(ci);
         const symbol = effectiveMarkerSymbol(s, dpt, 'circle', seriesMarkersVisible);
-        if (symbol === 'none') continue;
+        if (symbol === 'none' || leavesPlot(yOf(plottedOf(ci)), py0, ph)) continue;
         drawChartMarker(
           ctx, chart, s, dpt, ci, toX(ci), yOf(plottedOf(ci)), symbol, dpt?.markerSize ?? s.markerSize ?? 5,
           markerFillColorFor(s, dpt, ci, stroke),
@@ -980,7 +987,7 @@ export function renderAreaChart(
     drawCategoryDataLabels(
       ctx, s, cats, n, toX, yOf, plottedOf, ph, ptToPx, chart.date1904 ?? false, false,
       chartFontFamily(chart, chart.dataLabelFontFace, 'minor'), chart.dataLabelPosition ?? 'r',
-      { x: px0, y: py0, w: pw, h: ph },
+      { x, y, w, h },
       { x, y, w, h },
       linePercentTotals.has(s)
         ? ci => (s.values[ci] ?? 0) / linePercentTotals.get(s)![ci] : undefined,

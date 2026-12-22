@@ -1,6 +1,6 @@
 // Classic chart geometry helpers.
 import { drawingmlLineDashArray, pptxPresetDashArray } from '../../draw/dash.js';
-import type { ChartModel } from '../../types/chart';
+import type { ChartModel, ChartRect } from '../../types/chart';
 
 
 export function clamp(v: number, lo: number, hi: number): number {
@@ -11,6 +11,26 @@ export function clamp(v: number, lo: number, hi: number): number {
 /** Whether a plotted y lies above or below the plot, beyond rounding. */
 export const leavesPlot = (y: number, plotTop: number, plotHeight: number): boolean =>
   y < plotTop - 0.01 || y > plotTop + plotHeight + 0.01;
+
+
+/** Paint marks that follow the values, cut at `rect`. Lines, their error bars
+ * and trendlines end at the plot edge, and a line on a bound loses its outer
+ * half; markers of points beyond it are left out whole, and data labels only
+ * stay inside the chart frame (PowerPoint control exports). Inferred: scatter
+ * lines beyond the horizontal axis, stock charts, error bars of columns, drop
+ * and high-low lines, and up/down bars. */
+export function paintWithin(
+  target: CanvasRenderingContext2D,
+  rect: ChartRect,
+  paint: () => void,
+): void {
+  target.save();
+  target.beginPath();
+  target.rect(rect.x, rect.y, rect.w, rect.h);
+  target.clip();
+  paint();
+  target.restore();
+}
 
 
 /** Append `pts` to the CURRENT path starting from `pts[0]` (which the caller has

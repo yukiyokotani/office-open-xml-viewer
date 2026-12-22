@@ -95,7 +95,7 @@ import { rejectOversizedCanvasChart } from '../shared/resource.js';
 import { scatterXValue } from '../shared/scatter-geometry.js';
 import { drawScatterSeriesLayer, scatterSmoothCurveExtent } from '../shared/scatter-paint.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
-import { clamp, appendCurve, leavesPlot, dashPatternForPreset } from '../shared/geometry.js';
+import { clamp, appendCurve, leavesPlot, paintWithin, dashPatternForPreset } from '../shared/geometry.js';
 
 import { chartExDataPointFill, chartExDataPointPaint, paintClassicDataPointPath, paintClassicDataPointRect, applyChartExSeriesLineStyle, applyResolvedChartExLineStyle, chartExLegendSeries, resolveChartExLineChain, resolveChartExPointFill, resolveChartExPointLine, chartExSolidLineCarrier } from '../shared/chartex-style.js';
 
@@ -1696,17 +1696,18 @@ export function renderBarChart(
       ? barSeries.map(() => new Array<BarSeriesLinePoint | null>(n).fill(null))
       : null;
 
+  const valueRows = { x, y: py0, w, h: ph };
   const overlayYMap = (series: ChartSeries) =>
     sec && isSecondarySeries(series) ? toYSecondarySeries : toYPrimaryLine;
   const paintOverlayErrorBars = (
     series: ChartSeries, color: string, xAt: (index: number) => number, count: number,
   ): void => {
     for (const errorBars of overlayErrors(series) ?? []) {
-      drawCategoryErrorBars(
+      paintWithin(ctx, valueRows, () => drawCategoryErrorBars(
         ctx, series, chartStyleRoleErrorBar(chart, errorBars),
         Math.min(count, series.values.length), xAt,
         overlayYMap(series), index => overlayValue(series, index), color, ptToPx,
-      );
+      ));
     }
   };
   // Area and line labels go above every group, so they are queued here and
@@ -1766,7 +1767,7 @@ export function renderBarChart(
           s.dataLabelColors?.[ci] ?? label.fontColor ?? s.labelColor ?? chart.dataLabelFontColor ?? undefined,
           label.fontBold ?? chart.dataLabelFontBold ?? false,
           chartFontFamily(chart, label.fontFace ?? chart.dataLabelFontFace, 'minor'),
-          markerGapAt(pointOverrides.get(ci)), { x, y: py0, w, h: ph }, label.manualLayout, r,
+          markerGapAt(pointOverrides.get(ci)), r, label.manualLayout, r,
           label.richRuns, ptToPx, face => chartFontFamily(chart, face, 'minor'),
           label.showLegendKey
             ? dataLabelLegendKey(sourceSeriesIndices.get(s) ?? 0, ci) : undefined,
@@ -1893,6 +1894,7 @@ export function renderBarChart(
         if (symbol === 'none') continue;
         const markerX = lineX(ci);
         const markerY = yOf(overlayValue(series, ci));
+        if (leavesPlot(markerY, py0, ph)) continue;
         if (resolvedMarkerDetail || pointHasMarkerDetail(point)) {
           const lineWidthEmu = point?.markerLineWidthEmu ?? series.markerLineWidthEmu;
           drawChartMarker(
@@ -1933,11 +1935,11 @@ export function renderBarChart(
       if (!style || !applyDecorationLineStyle(ctx, style, ptToPx)) continue;
       const members = areaSeries.filter(series => (series.areaGroupIndex ?? 0) === decoration.groupIndex);
       const { lineScale, lineCount, lineX } = overlayGeometry(members[0]);
-      drawDropLineEnvelopes(
+      paintWithin(ctx, valueRows, () => drawDropLineEnvelopes(
         ctx, members, lineCount, lineX, overlayYMap,
         series => lineScale ? secondaryCatAxisY : sec && isSecondarySeries(series) ? secondaryBarBaseY : primaryCatAxisY,
         (series, index) => series.values[index] == null ? null : overlayValue(series, index),
-      );
+      ));
     }
   }
 
@@ -2479,12 +2481,12 @@ export function renderBarChart(
     const plotted = (categoryIndex: number): number =>
       plottedBarValue(seriesIndex, categoryIndex);
     for (const errorBars of effectiveBarErrorBars(series)) {
-      drawBarErrorBars(
+      paintWithin(ctx, { x: px0, y: py0, w: pw, h: ph }, () => drawBarErrorBars(
         ctx, series, chartStyleRoleErrorBar(chart, errorBars), n, seriesIsHorizontal,
         categoryIndex => barCategoryCenter(series, categoryIndex),
         valueAt,
         plotted, color, ptToPx,
-      );
+      ));
     }
     drawSeriesTrendlines(
       ctx, series, color,
@@ -2726,14 +2728,14 @@ export function renderBarChart(
           chart.series.some(series => series.lineGroupIndex === decoration.groupIndex
             && independentSeries.has(series)) === (geometry !== primaryLines));
         if (!decorations?.length) continue;
-        drawLineGroupDecorations(
+        paintWithin(ctx, valueRows, () => drawLineGroupDecorations(
           ctx, { ...chart, lineGroupDecorations: decorations }, lineCount, lineX, overlayYMap,
           series => lineScale ? secondaryCatAxisY
             : mixed && sec && isSecondarySeries(series) ? secondaryBarBaseY : primaryCatAxisY,
           (series, index) => series.values[index] == null ? null : overlayValue(series, index),
           lineScale ? pw / Math.max(1, lineScale.slotCount) : catGap,
           ptToPx, shapeRotationDeg, phase,
-        );
+        ));
       }
     };
     drawDecorations('background');
@@ -2766,11 +2768,11 @@ export function renderBarChart(
         s, lineCount, chart.dispBlanksAs, overlayBlanksArePlotted(s),
       ).map(run => run.map(ci => ({ x: lineX(ci), y: yOf(plotted(ci)), index: ci })));
       if (varyingLinePaint) {
-        paintClassicVaryingLineSegments(
+        paintWithin(ctx, valueRows, () => paintClassicVaryingLineSegments(
           ctx, chart, s, runs, smooth, false, color,
           2, ptToPx, { x: px0, y: py0, w: pw, h: ph }, shapeRotationDeg,
           options.semanticLineNoStyleFallback !== false,
-        );
+        ));
       } else {
         const strokeOverlayRuns = (target: CanvasRenderingContext2D): void => {
           target.beginPath();
@@ -2819,7 +2821,7 @@ export function renderBarChart(
             target.lineWidth = 2;
             target.setLineDash([]);
           }
-          strokeOverlayRuns(target);
+          paintWithin(target, valueRows, () => strokeOverlayRuns(target));
         };
         paintChartStyleEffects(
           ctx,
@@ -2842,6 +2844,7 @@ export function renderBarChart(
           if (v == null) continue;
           const lx = lineX(ci);
           const ly = yOf(plotted(ci));
+          if (leavesPlot(ly, py0, ph)) continue;
           const point = pointOverrides.get(ci);
           const symbol = effectiveMarkerSymbol(s, point, 'circle', seriesMarkersVisible);
           if (symbol === 'none') continue;
