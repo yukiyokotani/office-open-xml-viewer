@@ -340,8 +340,8 @@ pub(super) fn extract_chart_date1904(chart_space_root: Node) -> bool {
 /// `<c:ser><c:smooth val>` (ECMA-376 §21.2.2.194) — line/area series smoothing
 /// flag. `ser_node` is the `<c:ser>` element. Returns `Some(true/false)` when
 /// the element is present (CT_Boolean: `val` implied true when omitted),
-/// `None` when the series has no `<c:smooth>` (straight-polyline default). Shared
-/// so the pptx and xlsx parsers honor the flag identically.
+/// `None` when the series has no `<c:smooth>`; the caller knows what the group
+/// makes of that. Shared so the pptx and xlsx parsers honor the flag identically.
 pub(super) fn extract_series_smooth(ser_node: Node) -> Option<bool> {
     child(ser_node, "smooth").map(|n| match n.attribute("val") {
         None => true, // element present, val implied true

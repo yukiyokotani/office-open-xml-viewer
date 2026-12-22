@@ -15780,6 +15780,20 @@ describe('CH9 — line/area smooth splines (§21.2.2.194)', () => {
     expect(rec.beziers).toBeGreaterThan(0);
   });
 
+  it.each([
+    ['lineMarker', true, true], ['lineMarker', false, false], ['lineMarker', undefined, false],
+    ['smoothMarker', false, false], ['smoothMarker', undefined, true], ['marker', false, false],
+    ['none', true, null],
+  ] as const)('draws a scatter series of a %s group with smooth %s as a curve: %s', (scatterStyle, smooth, curve) => {
+    const rec = markerRecordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'scatter', scatterStyle, categories: ['1', '2', '3', '4'],
+      series: [series({ name: 'S', values: [10, 15, 12, 22], color: '7030A0', showMarker: false, smooth })],
+    }), RECT, 1);
+    expect(rec.beziers > 0).toBe(curve === true);
+    expect(rec.strokeStyles.includes('#7030A0')).toBe(curve !== null);
+  });
+
   it('keeps filtered automatic scatter topology and colors local to its series', () => {
     const model = baseModel({
       chartType: 'scatter',
