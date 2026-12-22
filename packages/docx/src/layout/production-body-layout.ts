@@ -136,6 +136,7 @@ import {
 } from './table-owner-runs.js';
 import { solveExactTranslation, storyAnchorPageFrames, type StoryPageFrames } from './story-page-frames.js';
 import { ExactConvergenceError } from './convergence.js';
+import { withoutFloatMoves } from './compat-profile.js';
 import { LayoutInvariantError } from './diagnostics.js';
 import { measureParagraphIntrinsicWidths, measureTableCellIntrinsicWidths } from './intrinsic-width.js';
 import { measureParagraph } from '../paragraph-measure.js';
@@ -1945,12 +1946,13 @@ function measureBodyParagraphEntry(
     const absoluteVertical =
       paragraph.framePr.vAnchor === 'page' || paragraph.framePr.vAnchor === 'margin';
     const frameOccurrenceId = box.exclusionId ?? `frame:${request.input.source.path.join(':')}`;
-    const frameEntry: FloatRegistryEntryPt = Object.freeze({
+    const frameEntry: Extract<FloatRegistryEntryPt, { kind: 'frame' }> = Object.freeze({
       kind: 'frame',
       occurrenceId: frameOccurrenceId,
       exclusionId: frameOccurrenceId,
       paragraphId: sessionState.floatRegistry.nextParagraphId,
       exclusionMode: frameWrapExclusionMode(frameGroup.framePr),
+      ...(frameGroup.framePr.wrap === 'none' ? {} : { avoidedByTablesAfter: request.input.source.path[0]! }),
       bounds: Object.freeze({
         xPt: box.x,
         yPt: box.y,
@@ -2004,6 +2006,8 @@ function measureBodyParagraphEntry(
               bounds: frameEntry.bounds,
               exclusionBounds: frameEntry.exclusionBounds,
               exclusionMode: frameWrapExclusionMode(frameGroup.framePr),
+              ...(frameEntry.avoidedByTablesAfter === undefined
+                ? {} : { avoidedByTablesAfter: frameEntry.avoidedByTablesAfter }),
             }),
           }
         : {}),
@@ -3305,6 +3309,8 @@ function prescanBodyPageAnchors(
           exclusionId: anchor.occurrenceId,
           paragraphId: paragraphIdFor(anchor.paragraphSource),
           exclusionMode: carry.exclusionMode,
+          ...(carry.avoidedByTablesAfter === undefined
+            ? {} : { avoidedByTablesAfter: carry.avoidedByTablesAfter }),
           bounds: carry.bounds,
           exclusionBounds: carry.exclusionBounds,
         }),
@@ -3371,12 +3377,7 @@ function prescanBodyPageAnchors(
         throw new Error('Page-positioned table prescan source kind mismatch');
       }
       const positioning = state.acquisitionInputs.tableFormatInput(table).positioning;
-      if (
-        !positioning ||
-        (positioning.vertAnchor !== 'page' && positioning.vertAnchor !== 'margin')
-      ) {
-        throw new Error('Page-positioned table prescan requires a page-owned vertical axis');
-      }
+      if (!positioning) throw new Error('Positioned table prescan lacks positioning');
       const { bounds } = anchor;
       return [
         Object.freeze({
@@ -3638,6 +3639,21 @@ function resetBodyPageAcquisition(
     'logical-page-points',
   );
   setBodyAcquisitionLocation(services, state, sessionState, next);
+}
+
+function captureBodyPageAcquisition(context: BodySessionDependencies): () => void {
+  const { state, sessionState } = context;
+  const { floatRegistry, drawingCollisionRegistry } = sessionState;
+  const { floatParaSeq } = state;
+  const floats = [...state.floats];
+  const prescanned = new Set(state.pageAnchorPrescanned);
+  return () => {
+    state.floats = [...floats];
+    state.floatParaSeq = floatParaSeq;
+    state.pageAnchorPrescanned = new Set(prescanned);
+    sessionState.floatRegistry = floatRegistry;
+    sessionState.drawingCollisionRegistry = drawingCollisionRegistry;
+  };
 }
 
 function bodyFlowRegistrySnapshot(
@@ -4290,11 +4306,12 @@ function openConcreteBodyLayoutSession(
   const section = isVerticalTextDirection(physicalSection.textDirection)
     ? verticalLayoutSection(physicalSection, input.section.sectionFlow)
     : physicalSection;
+  const fallbackCompat = input.withoutFloatMoves ? withoutFloatMoves(source.documentLayoutSettings.compat) : undefined;
   const state = buildMeasureState(
     measureContext,
     section,
     documentFontFamilyClasses,
-    source.documentLayoutSettings,
+    fallbackCompat ? { ...source.documentLayoutSettings, compat: fallbackCompat } : source.documentLayoutSettings,
     resolvedLocalFonts,
     services,
     options,
@@ -4491,6 +4508,7 @@ function openConcreteBodyLayoutSession(
     ): ReturnType<NonNullable<BodyLayoutSession['resetPageAcquisition']>> {
       return resetBodyPageAcquisition(sessionDependencies, next);
     },
+    capturePageAcquisition: () => captureBodyPageAcquisition(sessionDependencies),
     moveAcquisitionCursor: (next) =>
       setBodyAcquisitionLocation(services, state, sessionState, next),
     flowRegistrySnapshot(): ReturnType<NonNullable<BodyLayoutSession['flowRegistrySnapshot']>> {
