@@ -25,9 +25,17 @@ exports[`WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint without varying spacing > 
 [
   [
     [
-      "ア．（",
+      "ア．",
       1,
       0,
+      "ltr",
+    ],
+  ],
+  [
+    [
+      "（",
+      1,
+      -5.5,
       "ltr",
     ],
   ],
@@ -54,7 +62,15 @@ exports[`WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint without varying spacing > 
 [
   [
     [
-      "本文。）次",
+      "本文。",
+      1,
+      0,
+      "ltr",
+    ],
+  ],
+  [
+    [
+      "）次",
       1,
       0,
       "ltr",
@@ -117,7 +133,15 @@ exports[`WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint without varying spacing > 
 [
   [
     [
-      "（（本文））",
+      "（",
+      1,
+      0,
+      "ltr",
+    ],
+  ],
+  [
+    [
+      "（本文））",
       1,
       0,
       "ltr",

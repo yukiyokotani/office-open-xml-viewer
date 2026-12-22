@@ -62,6 +62,7 @@ import {
   balancedRunSpacingDoubles,
   balancedRunSpacingFlows,
   retainBalancedRunSpacing,
+  type BalancedRunSpacingDoubles,
 } from './balanced-run-spacing.js';
 import {
   COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION,
@@ -789,6 +790,7 @@ export function finalizeBuiltSegments(
   runs: readonly ParagraphLayoutRun[],
   environment: LineLayoutEnvironment,
   segs: LayoutSeg[],
+  balancedDoubles: BalancedRunSpacingDoubles | undefined,
 ): void {
   // Project acquisition-owned no-break ranges through the display case
   // transform and onto the single-font layout segments produced above.
@@ -1201,7 +1203,7 @@ export function finalizeBuiltSegments(
       grapheme, environment.characterSpacingControl, environment.characterSpacingKeepsPunctuationCells === true),
       environment.punctuationCompressionOnDemand === 'overhang');
   }
-  retainClosingPairAdvances(environment, segs);
+  retainClosingPairAdvances(environment, segs, balancedDoubles);
 }
 
 /** Paragraphs LIBREOFFICE_FONT_LINE_BOX leaves on Word's projection, as
@@ -1385,12 +1387,13 @@ export function buildSegments(
 
   appendRunsToSegments(runs, environment, segs, segmentBuildContext, selectedMetric);
 
-  finalizeBuiltSegments(runs, environment, segs);
-  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH, after every compression pass of
-  // finalizeBuiltSegments (deferPunctuationCompressions last): the automatic
-  // gap reads the same per-cluster judgement.
+  // One WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH judgement for the closed mark
+  // pairs, the spacing pass and the automatic gap.
   const balancedDoubles = compatOf(environment).balanceSingleByteDoubleByteWidth
     && balancedRunSpacingFlows(environment) ? balancedRunSpacingDoubles() : undefined;
+  finalizeBuiltSegments(runs, environment, segs, balancedDoubles);
+  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH, after every compression pass of
+  // finalizeBuiltSegments (deferPunctuationCompressions last).
   if (balancedDoubles) retainBalancedRunSpacing(segs, balancedDoubles);
   assignEastAsianAutoSpace(segs, environment, balancedDoubles);
   if (environment.punctuationCompressionOnDemand !== 'overhang') withdrawMixedSpaceEligibilityOutsideScope(segs);

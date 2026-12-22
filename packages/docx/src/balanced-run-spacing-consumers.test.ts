@@ -27,9 +27,11 @@ function parsed(body: string, options: { balanced?: boolean; settings?: string; 
   const files = new Map<string, string>([
     ['word/document.xml', `<w:document xmlns:w="${W}" xmlns:r="${O}"><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="0" w:footer="0" w:gutter="0"/>${options.sectPr ?? ''}</w:sectPr></w:body></w:document>`],
     ['word/settings.xml', `<w:settings xmlns:w="${W}">${options.settings ?? ''}${compat}</w:settings>`],
-    ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="settings" Type="${O}/settings" Target="settings.xml"/></Relationships>`],
+    // Run defaults, so that text without w:kern is not kerned.
+    ['word/styles.xml', `<w:styles xmlns:w="${W}"><w:docDefaults><w:rPrDefault/></w:docDefaults></w:styles>`],
+    ['word/_rels/document.xml.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="settings" Type="${O}/settings" Target="settings.xml"/><Relationship Id="styles" Type="${O}/styles" Target="styles.xml"/></Relationships>`],
     ['_rels/.rels', `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="doc" Type="${O}/officeDocument" Target="word/document.xml"/></Relationships>`],
-    ['[Content_Types].xml', `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>`],
+    ['[Content_Types].xml', `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`],
   ]);
   const archive = new DocxArchive(storeZip(new Map([...files].map(([name, xml]) => [name, new TextEncoder().encode(xml)]))));
   try { return normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(archive.parse()))).document; }
@@ -116,6 +118,14 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH consumers', () => {
     expect(ops.some((text) => text.startsWith('）') && text.length > 1)).toBe(false);
   });
 
+  it('closes kerned pairs beside Han characters in Chinese text', () => {
+    // The pair measured alone gets other fallback families after its face.
+    const pair = (lang: string, kern: string) => `<w:p>${`<w:r><w:rPr><w:rFonts w:eastAsia="Em Face" w:hint="eastAsia"/>${kern}<w:sz w:val="20"/><w:lang w:eastAsia="${lang}"/></w:rPr><w:t>中国」「中国</w:t></w:r>`}</w:p>`;
+    const width = (body: string) => placements(parsed(body), recording()).reduce((sum, placement) => sum + placement.advancePt, 0);
+    for (const lang of ['zh-CN', 'zh-TW', 'ja-JP']) {
+      expect([width(pair(lang, '')), width(pair(lang, '<w:kern w:val="2"/>'))], lang).toEqual([60, 55]);
+    }
+  });
 
   it('never paints the cluster after a context-dependent unadjusted cluster from its isolated advance', () => {
     // ）｠ advance 15 pt together and 10 + 10 pt apart. ） takes a second
@@ -194,14 +204,14 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH consumers', () => {
 // review repros that once split such a segment.
 describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint without varying spacing', () => {
   const hebrew = (text: string) => `<w:r><w:rPr><w:rtl/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t>${text}</w:t></w:r>`;
-  /** Each `pairs` occurrence advances 5 pt less together than apart; ink
-   * keeps the fixture's selected-glyph edges. */
+  /** Each `pairs` occurrence advances 5 pt less together than apart, whatever
+   * the letter spacing; ink keeps the fixture's selected-glyph edges. */
   const kerned = (pairs: RegExp) => {
     const context = recording();
     const measureText = context.measureText.bind(context);
     context.measureText = (text: string) => {
       const metrics = measureText(text);
-      const width = metrics.width - (text.match(pairs)?.length ?? 0) * metrics.width / Math.max(1, [...text].length) / 2;
+      const width = metrics.width - (text.match(pairs)?.length ?? 0) * 5;
       return { ...metrics, width, actualBoundingBoxRight: Math.min(metrics.actualBoundingBoxRight, width) } as TextMetrics;
     };
     return context;
@@ -265,11 +275,13 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint without varying spacing',
   it('splits varying spacing at bidi levels only where the segment\'s own levels change', () => {
     // ｶ stays single and ア．（ doubles: two spacings. The segment resolves
     // left to right as painted, so the Hebrew run elsewhere on the line
-    // splits nothing more: ア．（ stays one contextual operation.
+    // splits nothing more: ア． stays one operation. The kerned ．（ closes at
+    // the seam, so （ is a placement of its own
+    // (WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE), at the doubled spacing too.
     const doc = parsed(`<w:p>${run('ｶア．（', spaced(1, '<w:kern w:val="2"/>'))}${run('説明）', spaced(1, '<w:color w:val="FF0000"/>'))}${hebrew('שלום')}</w:p>`);
-    const [first] = placements(doc, kerned(/．（/gu));
-    expect(first!.paintOps.map((op) => [op.text, op.letterSpacingPt, op.direction ?? 'ltr']))
-      .toEqual([['ｶ', 1, 'ltr'], ['ア．（', 2, 'ltr']]);
+    const [first, second] = placements(doc, kerned(/．（/gu));
+    expect([first!, second!].map((placement) => placement.paintOps.map((op) => [op.text, op.letterSpacingPt, op.direction ?? 'ltr'])))
+      .toEqual([[['ｶ', 1, 'ltr'], ['ア．', 2, 'ltr']], [['（', 2, 'ltr']]]);
   });
 
   it('splits varying spacing where its levels change in the direction it paints', () => {
@@ -290,7 +302,9 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint without varying spacing',
 
   it.each(cases)('leaves $name unadjusted with the setting off', ({ body, context, mode, settings }) => {
     // Setting off: the rule is absent and the paint is main's. Recorded from
-    // origin/main's paragraph.ts.
+    // origin/main's paragraph.ts, but for the pairs the platform closes by
+    // itself and WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE divides: 。） and （（
+    // without w:kern keep both cells, a kerned ．（ closes at its seam.
     const doc = parsed(body(1), { balanced: false, ...(mode ? { mode } : {}), ...(settings ? { settings } : {}) });
     expect(paint(doc, context())).toMatchSnapshot();
   });
