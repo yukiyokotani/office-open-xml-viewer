@@ -28,7 +28,7 @@ import { axisLineWidthPx, resolveAxisLine, isCrossBetween } from '../axis-style.
 import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 
-import { categoryLabelAnchorFraction, categoryLabelOffsetPx, categoryTickFractions } from '../category-spacing.js';
+import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
 
 import { effectiveDataLabelLabel } from '../data-label-content.js';
 
@@ -46,7 +46,7 @@ import {
   measureChartDataTable, drawChartDataTable,
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, displayUnitDivisor, planValueAxis, axisLabelPx, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
+import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, displayUnitDivisor, planValueAxis, axisLabelPx, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
@@ -869,7 +869,7 @@ export function renderLineChart(
     // indices to author intervals such as every second year.
     const majorTickXs = dateAxisPlan
       ? dateAxisPlan.majorTicks.map(tick => px0 + tick.fraction * pw)
-      : categoryTickFractions(n, between, catRev, chart.catAxisTickMarkSkip)
+      : catTickFractions(chart, n)
         .map(fraction => px0 + fraction * pw);
     for (const tx of majorTickXs) {
       drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', primaryCategoryAxisY, tx, primaryCatTickColor, primaryCatTickWidth, false, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);

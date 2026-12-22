@@ -22,7 +22,7 @@ import {
 import { axisLineWidthPx, resolveAxisLine, isCrossBetween } from '../axis-style.js';
 import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
-import { categoryLabelAnchorFraction, categoryLabelOffsetPx, categoryTickFractions } from '../category-spacing.js';
+import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
 
 import { chartSeriesVariesByPoint } from '../effective-style.js';
 
@@ -38,7 +38,7 @@ import {
   measureChartDataTable, drawChartDataTable,
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { axisTickOutwardExtentPx, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, planValueAxis, axisLabelPx, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
+import { axisTickOutwardExtentPx, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, planValueAxis, axisLabelPx, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
@@ -262,7 +262,7 @@ export function renderStockChart(
 
   // Value labels start beyond their tick marks; 6 px alone is shorter than a
   // tick mark on a scaled page, which then strikes the label.
-  const valLabelGap = Math.max(6, chart.valAxisLineHidden ? 0
+  const valLabelGap = Math.max(6, chart.valAxisHidden || chart.valAxisLineHidden || chart.valAxisTickLabelPos === 'none' ? 0
     : 2 + axisTickOutwardExtentPx(chart.valAxisMajorTickMark, 'major', undefined, ptToPx));
   // Fixed gutter terms: library policy, see ChartPad in layout.ts.
   const pad = {
@@ -770,7 +770,7 @@ export function renderStockChart(
       });
     const tickFractions = dateAxisPlan && dateAxisPlan.majorTicks.length > 0
       ? dateAxisPlan.majorTicks.map(tick => tick.fraction)
-      : categoryTickFractions(n, between, catRev, chart.catAxisTickMarkSkip);
+      : catTickFractions(chart, n);
     for (const fraction of tickFractions) {
       drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', py0 + ph, px0 + fraction * pw, stockCatLine.color, stockCatLine.width, false, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);
     }

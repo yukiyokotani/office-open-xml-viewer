@@ -13654,14 +13654,14 @@ describe('CH9 — error-bar stroke width follows the chart scale (§20.1.2.2.24)
 });
 
 describe('category-axis major tick marks (§21.2.2.32 crossBetween)', () => {
-  const tickXs = (chartType: string, model: Partial<ChartModel>) => {
+  const tickXs = (chartType: string, model: Partial<ChartModel>, scale = 1) => {
     const rec = segRecordingCtx();
     renderChart(rec.ctx, baseModel({
       chartType, categories: ['A', 'B', 'C', 'D'], valAxisMajorGridlines: false,
       catAxisMajorTickMark: 'out', catAxisLineColor: 'AABBCC', catAxisLineHidden: false,
       series: [40, 10, 20].map(value => series({ values: [value, value, value, value] })),
       ...model,
-    }), RECT, 1);
+    }), RECT, scale);
     const labels = rec.texts.filter(text => /^[A-D]$/.test(text.text)).map(text => text.x);
     const ticks = rec.segs.filter(segment => segment.ss === '#AABBCC'
       && segment.x0 === segment.x1 && Math.abs(segment.y1 - segment.y0) < 12).map(segment => segment.x0);
@@ -13693,6 +13693,14 @@ describe('category-axis major tick marks (§21.2.2.32 crossBetween)', () => {
       expect(Math.min(tick.x0, tick.x1)).toBeGreaterThan(labels[0].x);
     }
   });
+
+  it.each([{ valAxisHidden: true }, { valAxisTickLabelPos: 'none' }])(
+    'reserves no stock label gutter for tick marks with %o', hidden => {
+      const labelXs = (valAxisMajorTickMark: string) =>
+        tickXs('stock', { ...hidden, valAxisMajorTickMark }, 4 / 3).labels;
+      expect(labelXs('out')).toEqual(labelXs('none'));
+    },
+  );
 
   it.each(['line', 'stock'])('%s: marks the categories on tick marks', chartType => {
     const { ticks } = tickXs(chartType, { catAxisCrossBetween: 'midCat' });

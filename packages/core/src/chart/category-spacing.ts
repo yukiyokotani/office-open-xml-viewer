@@ -193,20 +193,3 @@ export function chartCategoriesNumeric(chart: ChartModel): boolean | undefined {
   const first = chart.series[0];
   return first?.categories && first.categories.length > 0 ? first.categoriesNumeric : undefined;
 }
-
-/** Axis positions (0 to 1) of the category-axis major tick marks. Between tick
- * marks a category owns a band, so the ticks are its n + 1 boundaries; on tick
- * marks they are the category points. A tick at the centre of a band would run
- * through the category label (PowerPoint control exports, line and stock). */
-export function categoryTickFractions(
-  count: number, between: boolean, reversed: boolean, skip?: number | null,
-): number[] {
-  if (!between && count === 1) return [0.5];
-  const step = Math.max(1, Math.floor(skip ?? 1));
-  const span = between ? count : Math.max(1, count - 1);
-  const fractions: number[] = [];
-  for (let index = 0; index <= (between ? count : count - 1); index += step) {
-    fractions.push(reversed ? 1 - index / span : index / span);
-  }
-  return fractions;
-}

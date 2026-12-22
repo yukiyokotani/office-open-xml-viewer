@@ -302,6 +302,18 @@ export function catGridlineFractions(chart: ChartModel, n: number): number[] {
   return fracs;
 }
 
+/** Major category tick marks: the gridline positions, less those skipped by
+ * `c:tickMarkSkip`, on the side the axis orientation puts them. A tick at the
+ * centre of a band would run through its label (PowerPoint control exports,
+ * line and stock charts). */
+export function catTickFractions(chart: ChartModel, n: number): number[] {
+  const skip = Math.max(1, Math.floor(chart.catAxisTickMarkSkip ?? 1));
+  const reversed = catAxisReversed(chart);
+  return catGridlineFractions(chart, n)
+    .filter((_, index) => index % skip === 0)
+    .map(fraction => reversed ? 1 - fraction : fraction);
+}
+
 
 /** True when the value axis is reversed (`<c:valAx><c:scaling><c:orientation
  *  val="maxMin">`, ECMA-376 §21.2.2.130). Absent/"minMax" ⇒ false (byte-stable). */
