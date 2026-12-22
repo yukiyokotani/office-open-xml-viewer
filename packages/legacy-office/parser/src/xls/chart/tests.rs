@@ -1157,7 +1157,8 @@ fn label_text(point: u16, (unlinked, ifmt): (bool, u16)) -> Vec<(u16, Vec<u8>)> 
 
 #[test]
 fn data_labels_take_the_format_of_their_text() {
-    let source = |_: &[u8]| Some(4);
+    // The values are in column 1; the bubble sizes have no source cells.
+    let source = |rgce: &[u8]| (rgce[7] == 1).then_some(4);
     // (AttachedLabel flags, chart group default, series text, point 1 text)
     // -> series code, point 1 override.
     type Format = Option<(bool, u16)>;
@@ -1165,15 +1166,19 @@ fn data_labels_take_the_format_of_their_text() {
         let mut owned = formatted_chart([None, None]);
         let at = owned.iter().position(|r| r.0 == 0x1007).unwrap();
         owned.insert(at, record(0x100c, u16s(&[flags])));
+        let mut sizes = brai(3, None);
+        (sizes[2], sizes[4]) = (1, 3);
+        let at = owned.iter().position(|r| r.0 == 0x1006).unwrap();
+        owned.insert(at, record(0x1051, sizes));
         if let Some(format) = default {
             // Inside the chart group; id 0 formats other labels than id 1.
             let at = owned.iter().position(|r| r.0 == 0x1017).unwrap() + 1;
             let mut texts = Vec::new();
             for (id, format) in [(0, (true, 1)), (1, format)] {
                 texts.push(record(0x1024, u16s(&[id])));
-                texts.extend(label_text(u16::MAX, format));
+                // Excel links these texts to series 0, point 0.
+                texts.extend(label_text(0, format));
             }
-            texts.retain(|(kind, _)| *kind != 0x1027);
             owned.splice(at..at, texts);
         }
         // Before the End of the Chart block.
@@ -1200,11 +1205,19 @@ fn data_labels_take_the_format_of_their_text() {
     let (value, percent) = (1, 2);
     let (linked, custom) = (Some((false, 0)), Some((true, 164)));
     let general = Some((true, 0));
+    // A label of the bubble size alone has the format of the sizes.
+    assert_eq!(case(0x20, None, linked, None), (code("#,##0"), None));
     // Linked: the values' format, and the renderer's 0% for percentages.
     assert_eq!(case(value, None, None, None), (code("#,##0.00"), None));
     assert_eq!(case(value, None, linked, linked), (code("#,##0.00"), None));
     assert_eq!(case(percent, None, linked, None), (None, None));
+    // A label of a value and a percentage has one code for both.
+    assert_eq!(
+        case(value | percent, None, custom, linked),
+        (code("0.0\"x\""), None)
+    );
     // The series text wins over the group default, the point over both.
+    assert_eq!(case(value, linked, custom, None), (code("0.0\"x\""), None));
     assert_eq!(case(value, custom, None, None), (code("0.0\"x\""), None));
     assert_eq!(case(value, custom, linked, None), (code("#,##0.00"), None));
     assert_eq!(

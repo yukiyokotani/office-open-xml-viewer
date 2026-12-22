@@ -701,7 +701,13 @@ pub(crate) fn project_bounded(
         {
             // A point's own label text wins over the series' text, and that
             // over the chart group's default text.
-            let values = model_series.val_format_code.as_deref();
+            let sizes = (labels.show_bubble_size && !labels.show_val)
+                .then(|| palette.part_format(series, 3))
+                .map(|ifmt| drop_general(ifmt.and_then(|ifmt| palette.format_code(ifmt))));
+            let values = match &sizes {
+                Some(sizes) => sizes.as_deref(),
+                None => model_series.val_format_code.as_deref(),
+            };
             let percent = labels.show_percent;
             let default = usize::from(labels.show_val || percent);
             let text = raw.label_formats.get(&(key, u16::MAX)).copied();
@@ -712,12 +718,21 @@ pub(crate) fn project_bounded(
                 .range((key, 0)..(key, u16::MAX))
                 .filter_map(|(&(_, point), &format)| {
                     let code = palette.label_code(Some(format), values, percent);
-                    (code != labels.format_code).then(|| ChartDataLabelOverride {
+                    if code == labels.format_code {
+                        return None;
+                    }
+                    // An override replaces the series' code, so the default it
+                    // restores is spelled out. It has one code for the value
+                    // and the percentage, so a label of both keeps the series'.
+                    let code = match (code, percent) {
+                        (Some(code), _) => code,
+                        (None, false) => "General".into(),
+                        (None, true) if labels.show_val => return None,
+                        (None, true) => "0%".into(),
+                    };
+                    Some(ChartDataLabelOverride {
                         idx: point.into(),
-                        // An override replaces the series' code, so the
-                        // default it restores is spelled out.
-                        format_code: code
-                            .or_else(|| Some(if percent { "0%" } else { "General" }.into())),
+                        format_code: Some(code),
                         ..ChartDataLabelOverride::default()
                     })
                 })
