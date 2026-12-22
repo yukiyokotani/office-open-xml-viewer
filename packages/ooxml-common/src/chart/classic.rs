@@ -2817,6 +2817,15 @@ pub(super) fn parse_classic_impl(
         {
             continue;
         }
+        // A secondary value axis, or the X axis of points over bars, keeps its
+        // title in its own model. The second X axis of a pure scatter chart
+        // still lends its title, as its own is not painted.
+        if ax.tag_name().name() == "valAx"
+            && Some(ax) != val_ax
+            && (Some(ax) == secondary_val_ax || (!is_scatter_axes && Some(ax) == secondary_cat_ax))
+        {
+            continue;
+        }
         let is_cat = if matches!(ax.tag_name().name(), "catAx" | "dateAx") {
             true
         } else if horizontal_bars {
