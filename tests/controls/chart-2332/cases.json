@@ -3450,6 +3450,116 @@
   "question": "The other end of the axis when all values lie beyond the authored bound."
  },
  {
+  "id": "bounds-01",
+  "file": "chart-2332-bounds.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "line",
+  "question": "What is drawn of the points above 80 and below 20 (lines, markers, labels, error bars)?"
+ },
+ {
+  "id": "bounds-02",
+  "file": "chart-2332-bounds.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "line, markers",
+  "question": "What is drawn of the points above 80 and below 20 (lines, markers, labels, error bars)?"
+ },
+ {
+  "id": "bounds-03",
+  "file": "chart-2332-bounds.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "line, markers, values",
+  "question": "What is drawn of the points above 80 and below 20 (lines, markers, labels, error bars)?"
+ },
+ {
+  "id": "bounds-04",
+  "file": "chart-2332-bounds.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "line, error bars 25",
+  "question": "What is drawn of the points above 80 and below 20 (lines, markers, labels, error bars)?"
+ },
+ {
+  "id": "bounds-05",
+  "file": "chart-2332-bounds.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "smoothed line",
+  "question": "What is drawn of the points above 80 and below 20 (lines, markers, labels, error bars)?"
+ },
+ {
+  "id": "bounds-06",
+  "file": "chart-2332-bounds.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "line at the bounds",
+  "question": "Is half of the line and of the markers cut at the plot edge?"
+ },
+ {
+  "id": "bounds-07",
+  "file": "chart-2332-bounds.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "column, line with markers",
+  "question": "What is drawn of the points above 80 and below 20 (lines, markers, labels, error bars)?"
+ },
+ {
+  "id": "bounds-08",
+  "file": "chart-2332-bounds.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "area; values",
+  "question": "What is drawn of the points above 80 and below 20 (lines, markers, labels, error bars)?"
+ },
+ {
+  "id": "bounds-09",
+  "file": "chart-2332-bounds.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "scatter, markers; value axis 20 to 80",
+  "question": "What is drawn of the points above 80 and below 20 (lines, markers, labels, error bars)?"
+ },
+ {
+  "id": "bounds-10",
+  "file": "chart-2332-bounds.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "line, linear trend",
+  "question": "What is drawn of the points above 80 and below 20 (lines, markers, labels, error bars)?"
+ },
+ {
+  "id": "bounds-11",
+  "file": "chart-2332-bounds.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Automatic value axis scale",
+  "parameter": "column, values; showDLblsOverMax absent",
+  "question": "Is the label of the point above the maximum drawn, and where?"
+ },
+ {
   "id": "logerr-01",
   "file": "chart-2332-logerr.pptx",
   "slide": 1,

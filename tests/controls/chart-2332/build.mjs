@@ -444,6 +444,25 @@ const add = (name, title, box, cases) => decks.push({ name, title, box, cases: c
     c('column, log axis, 20 to 80, maximum 1', group.bar([S('bar', 0, [20, 50, 80, 30, 60], BLUE)], [1, 2]) + catVal({}, { log: 10, max: 1 }), bound),
   ]);
 
+  // ── bounds: series that leave the authored range of the value axis ──
+  const cut = 'What is drawn of the points above 80 and below 20 (lines, markers, labels, error bars)?', range2 = { max: 80, min: 20 };
+  const out = [40, 95, 50, 5, 60], dot = `<c:marker><c:symbol val="circle"/><c:size val="9"/>${sp(solid(RED))}</c:marker>`;
+  const whisker = `<c:errBars><c:errDir val="y"/><c:errBarType val="both"/><c:errValType val="fixedVal"/><c:noEndCap val="0"/><c:val val="25"/>${sp(ln(9525, '000000'))}</c:errBars>`;
+  const O = (o = {}, vals = out) => group.line([S('line', 0, vals, ORANGE, o)], [1, 2]), Q = catVal({}, range2);
+  add('bounds', 'Series beyond the axis bounds', 'Automatic value axis scale', [
+    c('line', O() + Q, cut),
+    c('line, markers', O({ marker: dot }) + Q, cut),
+    c('line, markers, values', O({ marker: dot, dLbls: val }) + Q, cut),
+    c('line, error bars 25', O({ errBars: whisker }, [40, 70, 50, 30, 60]) + Q, cut),
+    c('smoothed line', O({ smooth: 1 }) + Q, cut),
+    c('line at the bounds', O({ marker: dot }, [20, 80, 80, 20, 80]) + Q, 'Is half of the line and of the markers cut at the plot edge?'),
+    c('column, line with markers', group.bar([S('bar', 1, [40, 50, 60, 50, 40], BLUE)], [1, 2]) + O({ marker: dot }) + Q, cut),
+    c('area; values', group.area([S('area', 0, out, GREEN, { dLbls: val })], [1, 2]) + Q, cut),
+    c('scatter, markers; value axis 20 to 80', group.scatter([S('scatter', 0, out, ORANGE, { xs: [1, 2, 3, 4, 5], spPr: sp(ln(25400, ORANGE)) })], [1, 2]) + axis('valAx', 1, 2, 'b', {}) + axis('valAx', 2, 1, 'l', range2), cut),
+    c('line, linear trend', O({ trendline: `<c:trendline>${sp(ln(19050, '000000'))}<c:trendlineType val="linear"/><c:forward val="2"/><c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>` }, [30, 45, 60, 75, 90]) + Q, cut),
+    c('column, values; showDLblsOverMax absent', group.bar([S('bar', 0, out, BLUE, { dLbls: val })], [1, 2]) + Q, 'Is the label of the point above the maximum drawn, and where?'),
+  ]);
+
   // ── logerr: automatic range of a log axis, error bars of percent stacks ──
   const range = 'Automatic minimum and maximum of the log axis; base of the columns or areas.';
   const log = (family, vals, o = {}) => {
