@@ -468,7 +468,7 @@ export function buildDocxCompatProfile(
     throughWrapStepsLines: mode15,
     paragraphBorderBoxSplitsOnEdgeChange: mode15,
     tabDisplacedReadingFrame: preMode15,
-    // OpenType independence is measured in mode 14 and with an omitted mode.
+    // WORD_LATIN_INTERWORD_XAVG_FLOOR states the OpenType exception.
     latinInterwordXavgFloor: omitted || mode14 || (preMode15 && !enableOpenTypeFeatures),
     compressedSpaceLineFitMode: authoredPreMode15,
     firstOwnerClosingPairAdvance: omitted || measuredMode,
