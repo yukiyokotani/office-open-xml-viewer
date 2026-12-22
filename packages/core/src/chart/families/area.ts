@@ -41,7 +41,7 @@ import { chartDataTableCategoryWidth, measureChartDataTable, drawChartDataTable 
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import { catLabelsVisible, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent } from '../shared/axis.js';
 import { drawSeriesTrendlines } from '../shared/trendline.js';
-import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
+import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
@@ -247,6 +247,8 @@ export function renderAreaChart(
       if (curve) secondaryCurveValues.push(...curve);
     }
   }
+  const secTickFontPx = Math.max(8, Math.min(11, h / 20));
+  const secFontPx = chartTextFontSizePx(sec?.fontSizeHpt, ptToPx) ?? secTickFontPx;
   const secScale = computeSecondaryAxis(
     sec,
     chart.series,
@@ -262,9 +264,8 @@ export function renderAreaChart(
         ? null : areaTopValues[areaIndex][pointIndex] ?? null;
     },
     secondaryCurveValues,
+    secondaryLabelLinePt(ctx, chart, sec, secFontPx, ptToPx),
   );
-  const secTickFontPx = Math.max(8, Math.min(11, h / 20));
-  const secFontPx = chartTextFontSizePx(sec?.fontSizeHpt, ptToPx) ?? secTickFontPx;
   const secSpace = secondaryAxisSpace(
     ctx, chart, sec, sec && secScale && !sec.hidden && sec.tickLabelPos !== 'none'
       ? secScale.majorLines.map(value => formatSecondaryValueAxisTick(chart, sec, value, secondaryAxisIsPercent)) : [],
@@ -288,7 +289,6 @@ export function renderAreaChart(
       for (let areaIndex = 0; areaIndex < areaSeries.length; areaIndex++) {
         const { series } = areaSeries[areaIndex];
         if (isSecondarySeries(series) || series.values[ci] == null) continue;
-        include(areaBaseValues[areaIndex][ci]);
         include(areaTopValues[areaIndex][ci]);
       }
       for (const { series } of lineSeries) {
@@ -335,6 +335,7 @@ export function renderAreaChart(
     axisIsPercent,
     'vertical',
     percentExtent,
+    space.valLabelLinePt,
   );
   const {
     px0, pw, valLabelMaxW, secLabelMaxW, secLabelBandW, secondaryW, valueAxis, valueRight, categorySides,
@@ -398,7 +399,7 @@ export function renderAreaChart(
   // Value axis is vertical → length = plot height (axis-length-aware auto major unit). An
   // explicit `<c:valAx><c:majorUnit>` (§21.2.2.103) overrides the auto step.
   const areaPlan = planValueAxis(
-    chart, areaExtent.min, areaExtent.max, ph / ptToPx, axisIsPercent, 'vertical', percentExtent,
+    chart, areaExtent.min, areaExtent.max, ph / ptToPx, axisIsPercent, 'vertical', percentExtent, space.valLabelLinePt,
   );
 
   // crossBetween="between" (Office's default; ECMA-376 §21.2.2.32 leaves the

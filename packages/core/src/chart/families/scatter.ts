@@ -18,7 +18,7 @@ import {
 } from '../shared/axis.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catMinorGridStroke, valAxisReversed, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, axisLabelPx } from '../shared/axis.js';
-import { forEachErrorBarEndpoint, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
+import { forEachErrorBarEndpoint, drawSecondaryValueAxis, secondaryAxisSpace, secondaryLabelLinePt } from '../shared/secondary-axis.js';
 import type { SecondaryAxisScale } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { scatterXValue } from '../shared/scatter-geometry.js';
@@ -181,6 +181,8 @@ export function renderScatterChart(
   // (no axes / labels); "outer" includes axes. For scatter we treat both
   // identically (the inner padding stays the same). The pad is pure arithmetic
   // and is ignored by computeChartFrame when the manual layout applies.
+  const secondaryYFontPx = chartTextFontSizePx(secondaryY?.fontSizeHpt, ptToPx) ?? yAxLabelFontPx;
+  const secondaryYLinePt = secondaryLabelLinePt(ctx, chart, secondaryY, secondaryYFontPx, ptToPx);
   const provisionalSecondaryY = secondaryY
     ? planNumericValueAxis({
         dataMin: secondaryExtent.y.min,
@@ -189,6 +191,7 @@ export function renderScatterChart(
         explicitMax: secondaryY.max,
         axisLenPt: Math.max(1, phEst / ptToPx),
         axisOrientation: 'vertical',
+        labelLinePt: secondaryYLinePt,
         majorUnit: secondaryY.majorUnit,
         minorUnit: secondaryY.minorUnit,
         needMinor: secondaryY.minorGridlines === true
@@ -197,7 +200,6 @@ export function renderScatterChart(
         reversed: secondaryY.orientation === 'maxMin',
       })
     : null;
-  const secondaryYFontPx = chartTextFontSizePx(secondaryY?.fontSizeHpt, ptToPx) ?? yAxLabelFontPx;
   const secondaryYSpace = secondaryAxisSpace(
     ctx, chart, secondaryY, secondaryY && provisionalSecondaryY && !secondaryY.hidden && secondaryY.tickLabelPos !== 'none'
       ? provisionalSecondaryY.majorTicks.map(value => formatAxisTickWithUnits(
@@ -232,6 +234,7 @@ export function renderScatterChart(
     explicitMax,
     axisLenPt: Math.max(1, axisLenPx / ptToPx),
     axisOrientation,
+    labelLinePt: axisOrientation === 'vertical' ? yLabelLineH / ptToPx : undefined,
     majorUnit,
     minorUnit: null,
     needMinor: false,
@@ -363,6 +366,7 @@ export function renderScatterChart(
     explicitMax: chart.valMax,
     axisLenPt: ph / ptToPx,
     axisOrientation: 'vertical',
+    labelLinePt: yLabelLineH / ptToPx,
     majorUnit: chart.valAxisMajorUnit,
     minorUnit: chart.valAxisMinorUnit,
     needMinor: yNeedsMinor,
@@ -415,6 +419,7 @@ export function renderScatterChart(
         explicitMax: secondaryY.max,
         axisLenPt: ph / ptToPx,
         axisOrientation: 'vertical',
+        labelLinePt: secondaryYLinePt,
         majorUnit: secondaryY.majorUnit,
         minorUnit: secondaryY.minorUnit,
         needMinor: secondaryY.minorGridlines === true

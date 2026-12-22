@@ -286,21 +286,26 @@ export function textLogical(s: string): boolean {
  * do not use this conversion; see applyCmp. */
 export function toNum(v: EvalValue): number {
   if (typeof v === 'number' && Number.isFinite(v)) return v;
-  const s = operand(v);
+  const n = numberOf(toScalar(v));
+  if (n instanceof FormulaErrorValue) throw new FormulaFailure('error', n.code);
+  return n;
+}
+
+/** `toNum` of an element. Its error is a value: raising one for each element
+ *  takes far longer. */
+export function numberOf(s: EvalScalar): number | FormulaErrorValue {
   if (typeof s === 'number') {
     // §18.17.2.6 numbers are real numbers. An IEEE Infinity or NaN can only
     // come from an overflowed or undefined intermediate result, which §18.17.3
     // classifies as #NUM!. This also guards cached/range operands and chain
     // accumulators when numeric coercion is required.
-    if (!Number.isFinite(s)) throw new FormulaFailure('error', '#NUM!');
-    return s;
+    return Number.isFinite(s) ? s : formulaError('#NUM!');
   }
   if (typeof s === 'boolean') return s ? 1 : 0;
   if (s == null) return 0;
+  if (s instanceof FormulaErrorValue) return s;
   // §18.17.3 #VALUE!: text is an incompatible operand unless converted.
-  const n = parseNumericText(s);
-  if (n === null) throw new FormulaFailure('error', '#VALUE!');
-  return n;
+  return parseNumericText(s) ?? formulaError('#VALUE!');
 }
 
 /** Library policy, not an Excel rule: §18.17.2.6 leaves text-to-number
