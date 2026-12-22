@@ -34,8 +34,8 @@ use shared_formula::{DefinedColumns, SharedFormulaCell};
 mod worksheet_reference;
 use worksheet_reference::{
     extend_lookup_transactionally, resolve_worksheet_reference, rows_index_growth,
-    ReferenceIndexLimit, ReferencedCellValue, ReusableReferenceSources, WorksheetCellLookup,
-    WorksheetCellLookupBuilder, WorksheetReferenceSession,
+    ReferenceIndexLimit, ReferenceUsage, ReferencedCellValue, ReusableReferenceSources,
+    WorksheetCellLookup, WorksheetCellLookupBuilder, WorksheetReferenceSession,
 };
 #[cfg(test)]
 use worksheet_reference::{extract_reference_cells, MAX_REFERENCE_CELLS};
@@ -823,10 +823,10 @@ fn finalize_projected_sheet(
 /// already finalized. Each is a function of the package, the sheet path, the
 /// theme and the parsed sheet shell only, so the terminal product of the same
 /// cursor reuses them instead of reading and parsing the same drawing,
-/// comment, table, slicer and pivot parts a second time. Charts and
-/// sparklines resolve cell references and are rebuilt with the complete
-/// current-sheet lookup, except that a drawing without any graphic frame
-/// yields no chart for any lookup. Their other-sheet indexes and chart
+/// comment, table, slicer and pivot parts a second time. Charts are reused
+/// while none of them looked at the current sheet, whose cells the preview does
+/// not have. Otherwise they, and always the sparklines, are rebuilt with the
+/// complete current-sheet lookup. Their other-sheet indexes and chart
 /// source-style answers do not depend on the current sheet, so the rebuild
 /// reuses them instead of parsing every source sheet a second time (#2138).
 struct FinalizedSheetParts {
@@ -841,18 +841,19 @@ struct FinalizedSheetParts {
     slicers: Vec<SlicerAnchor>,
     pivot_tables: Vec<PivotTableMetadata>,
     pivot_diagnostics: Vec<PivotDiagnostic>,
-    charts_without_frames: Option<Vec<ChartAnchor>>,
+    /// The charts and what resolving their references consumed.
+    charts: Option<(Vec<ChartAnchor>, ReferenceUsage)>,
     reference_sources: ReusableReferenceSources,
 }
 
 impl FinalizedSheetParts {
-    /// Move the reusable parts out of a finalized worksheet. `saw_chart_frame`
-    /// is the chart loader's report for that same finalization.
+    /// Move the reusable parts out of a finalized worksheet. `chart_usage` is
+    /// that finalization's report on its charts.
     fn take_from(
         worksheet: &mut Worksheet,
         hyperlink_rids: HyperlinkRids,
         sheet_shell_xml: String,
-        saw_chart_frame: bool,
+        chart_usage: Option<ReferenceUsage>,
         reference_sources: ReusableReferenceSources,
     ) -> Self {
         Self {
@@ -867,16 +868,16 @@ impl FinalizedSheetParts {
             slicers: std::mem::take(&mut worksheet.slicers),
             pivot_tables: std::mem::take(&mut worksheet.pivot_tables),
             pivot_diagnostics: std::mem::take(&mut worksheet.pivot_diagnostics),
-            charts_without_frames: (!saw_chart_frame)
-                .then(|| std::mem::take(&mut worksheet.charts)),
+            charts: chart_usage.map(|usage| (std::mem::take(&mut worksheet.charts), usage)),
             reference_sources,
         }
     }
 }
 
 /// Finalize a projected sheet, reusing `reuse` when it was finalized from the
-/// same sheet shell. Also returns whether the chart loader saw a graphic frame
-/// and the reference sources a later finalization of this sheet may reuse.
+/// same sheet shell. Also returns what the charts consumed if they do not depend
+/// on the current sheet's cells, and the reference sources a later finalization
+/// of this sheet may reuse.
 #[allow(clippy::too_many_arguments)]
 fn finalize_projected_sheet_reusing(
     archive: &mut XlsxZip,
@@ -887,7 +888,7 @@ fn finalize_projected_sheet_reusing(
     parsed: (Worksheet, HyperlinkRids, String),
     current_lookup: CurrentSheetLookup,
     reuse: Option<FinalizedSheetParts>,
-) -> Result<(Worksheet, bool, ReusableReferenceSources), String> {
+) -> Result<(Worksheet, Option<ReferenceUsage>, ReusableReferenceSources), String> {
     let wb_doc = parse_guarded(&shared.workbook_xml).map_err(|e| e.to_string())?;
     let rels_doc = parse_guarded(&shared.rels_xml).map_err(|e| e.to_string())?;
     let theme_colors = shared.theme_colors.as_ref();
@@ -898,9 +899,7 @@ fn finalize_projected_sheet_reusing(
 
     // The picture, chart and shape loaders share one read and parse of each
     // drawing part. Reused parts may leave no loader that needs them.
-    let needs_drawings = reuse
-        .as_ref()
-        .is_none_or(|parts| parts.charts_without_frames.is_none());
+    let needs_drawings = reuse.as_ref().is_none_or(|parts| parts.charts.is_none());
     let mut reference_session = WorksheetReferenceSession::default();
     if let Some(parts) = reuse.as_mut() {
         reference_session.adopt_reusable_sources(std::mem::take(&mut parts.reference_sources));
@@ -917,11 +916,11 @@ fn finalize_projected_sheet_reusing(
         }
     };
     let defined_names = parse_defined_names_for_sheet(&wb_doc, sheet_index);
-    let mut saw_chart_frame = false;
-    let reused_charts = reuse
+    let (mut charts, reused_usage) = reuse
         .as_mut()
-        .and_then(|parts| parts.charts_without_frames.take());
-    let mut charts = reused_charts.unwrap_or_default();
+        .and_then(|parts| parts.charts.take())
+        .unwrap_or_default();
+    reference_session.consume_usage(reused_usage);
     if needs_drawings {
         for_each_sheet_drawing(archive, sheet_path, |archive, drawing| {
             let drawings = std::slice::from_ref(drawing);
@@ -929,7 +928,7 @@ fn finalize_projected_sheet_reusing(
                 ws.images
                     .extend(load_sheet_images(archive, drawings, theme_colors));
             }
-            charts.extend(load_sheet_charts_observing_frames(
+            charts.extend(load_drawing_charts(
                 archive,
                 drawings,
                 Some(ChartReferenceContext {
@@ -952,7 +951,6 @@ fn finalize_projected_sheet_reusing(
                     .theme_format_scheme_present
                     .then_some(shared.theme_format_scheme.as_ref()),
                 shared.theme_chart_images.as_ref(),
-                &mut saw_chart_frame,
             ));
             if reuse.is_none() {
                 ws.shape_groups.extend(load_sheet_shape_groups(
@@ -965,6 +963,7 @@ fn finalize_projected_sheet_reusing(
         });
     }
     ws.charts = charts;
+    let chart_usage = reference_session.usage_without_sheet(name);
     if let Some(parts) = reuse {
         ws.images = parts.images;
         ws.shape_groups = parts.shape_groups;
@@ -1017,7 +1016,7 @@ fn finalize_projected_sheet_reusing(
     ws.date1904 = shared.date1904;
 
     let reference_sources = reference_session.take_reusable_sources(name);
-    Ok((ws, saw_chart_frame, reference_sources))
+    Ok((ws, chart_usage, reference_sources))
 }
 
 fn parse_xlsx_inner_with(
@@ -4279,7 +4278,7 @@ fn build_cursor_preview(
             .map(|bytes| (bytes, None));
     }
     let (hyperlink_rids, sheet_shell_xml) = (parsed.1.clone(), parsed.2.clone());
-    let (mut worksheet, saw_chart_frame, reference_sources) = finalize_projected_sheet_reusing(
+    let (mut worksheet, chart_usage, reference_sources) = finalize_projected_sheet_reusing(
         zip,
         shared,
         sheet_index,
@@ -4295,7 +4294,7 @@ fn build_cursor_preview(
         &mut worksheet,
         hyperlink_rids,
         sheet_shell_xml,
-        saw_chart_frame,
+        chart_usage,
         reference_sources,
     );
     Ok((bytes, Some(parts)))
@@ -9319,7 +9318,7 @@ mod rb7_partial_degradation_tests {
         assert_eq!(parts.hyperlinks.len(), 1);
         assert_eq!(parts.comments.len(), 1);
         assert_eq!(
-            parts.charts_without_frames.as_deref().map(<[_]>::len),
+            parts.charts.as_ref().map(|(charts, _)| charts.len()),
             Some(0)
         );
         let preview: serde_json::Value =
@@ -9394,6 +9393,63 @@ mod rb7_partial_degradation_tests {
             series["sourceHidden"],
             serde_json::json!([false, true, false])
         );
+    }
+
+    /// The terminal keeps the preview's charts only while none of them looked
+    /// at the current sheet, whose cells the preview does not have. Kept charts
+    /// still count against the cells a worksheet's references may resolve.
+    #[test]
+    fn wasm_cursor_terminal_keeps_charts_of_other_sheets() {
+        let sheet = |sparkline: &str| {
+            format!(
+                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><sheetData><row r="1"><c r="A1"><v>5</v></c></row></sheetData><drawing r:id="rDrawing"/><extLst><ext uri="spark"><x14:sparklineGroups><x14:sparklineGroup><x14:sparklines><x14:sparkline><xm:f>{sparkline}</xm:f><xm:sqref>C1</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup></x14:sparklineGroups></ext></extLst></worksheet>"#
+            )
+        };
+        let data = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>7</v></c></row></sheetData></worksheet>"#;
+        let chart = |values: &str| {
+            let series: String = values
+                .split(',')
+                .map(|formula| {
+                    format!(
+                        "<c:ser><c:val><c:numRef><c:f>{formula}</c:f></c:numRef></c:val></c:ser>"
+                    )
+                })
+                .collect();
+            format!(
+                r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/>{series}</c:barChart></c:plotArea></c:chart></c:chartSpace>"#
+            )
+        };
+        for (formulas, kept) in [("Data!A1", true), ("Data!A1,Sheet1!A1", false)] {
+            let bytes = build_chart_workbook(&sheet("Sheet1!A1"), &chart(formulas), Some(data));
+            let mut archive = XlsxArchive::new(bytes.clone(), None, None, None).unwrap();
+            archive.open_sheet_cursor(0, "Sheet1").unwrap();
+            let parts = archive.active_worksheet.as_ref().unwrap();
+            let parts = parts.preview_parts.as_ref().unwrap();
+            assert_eq!(parts.charts.is_some(), kept, "{formulas}");
+            let model = assert_cursor_parity(bytes);
+            let series = &model["charts"][0]["chart"]["series"];
+            assert_eq!(series[0]["values"], serde_json::json!([7.0]));
+            if !kept {
+                assert_eq!(series[1]["values"], serde_json::json!([5.0]));
+            }
+        }
+
+        // 600 000 chart cells leave no room for as many sparkline cells.
+        let bytes = build_chart_workbook(
+            &sheet("Sheet1!A1:A600000"),
+            &chart("Data!A1:A600000"),
+            Some(data),
+        );
+        assert!(parse_sheet_native(&bytes, 0, "Sheet1").is_err());
+        let mut archive = XlsxArchive::new(bytes, None, None, None).unwrap();
+        archive.open_sheet_cursor(0, "Sheet1").unwrap();
+        let error = loop {
+            match archive.pull_sheet_cursor_inner(128) {
+                Ok(_) => assert!(!archive.sheet_cursor_pull_finished()),
+                Err(error) => break error,
+            }
+        };
+        assert!(error.starts_with("OOXML_RESOURCE_LIMIT:"), "{error}");
     }
 
     #[test]

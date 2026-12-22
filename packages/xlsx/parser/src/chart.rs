@@ -798,7 +798,7 @@ pub(crate) fn load_sheet_charts_with_theme_images(
 ) -> Vec<ChartAnchor> {
     let mut charts = Vec::new();
     crate::drawing::for_each_sheet_drawing(archive, sheet_path, |archive, drawing| {
-        charts.extend(load_sheet_charts_observing_frames(
+        charts.extend(load_drawing_charts(
             archive,
             std::slice::from_ref(drawing),
             reference_context
@@ -818,17 +818,14 @@ pub(crate) fn load_sheet_charts_with_theme_images(
             theme_fonts,
             theme_format_scheme,
             theme_images,
-            &mut false,
         ));
     });
     charts
 }
 
-/// Load a sheet's drawing chart anchors and report whether any drawing anchor
-/// carried a graphic frame. Without one, the result is empty for every
-/// reference context, so a caller may reuse it for the same sheet part.
+/// Load the chart anchors of a sheet's drawings.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn load_sheet_charts_observing_frames(
+pub(crate) fn load_drawing_charts(
     archive: &mut crate::XlsxZip,
     drawings: &[crate::drawing::ParsedSheetDrawing<'_>],
     mut reference_context: Option<ChartReferenceContext<'_, '_, '_>>,
@@ -836,7 +833,6 @@ pub(crate) fn load_sheet_charts_observing_frames(
     theme_fonts: (Option<&str>, Option<&str>),
     theme_format_scheme: Option<&ooxml_common::theme::ThemeFormatScheme>,
     theme_images: &ooxml_common::chart::ChartImageRelationships,
-    saw_graphic_frame: &mut bool,
 ) -> Vec<ChartAnchor> {
     let mut all_charts: Vec<ChartAnchor> = Vec::new();
 
@@ -969,7 +965,6 @@ pub(crate) fn load_sheet_charts_observing_frames(
             // recurse through groups without ever visiting its Fallback.
             let mut graphic_frames = Vec::new();
             collect_selected_graphic_frames(anchor, &mut graphic_frames);
-            *saw_graphic_frame |= !graphic_frames.is_empty();
             for graphic_frame in graphic_frames {
                 let retention_site = format!("anchor:{chart_anchor_ordinal}");
                 chart_anchor_ordinal = chart_anchor_ordinal.saturating_add(1);

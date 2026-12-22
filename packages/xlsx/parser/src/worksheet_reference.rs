@@ -341,6 +341,15 @@ pub(crate) struct WorksheetReferenceSession {
     reusable_sources: HashMap<String, WorksheetCellLookup>,
 }
 
+/// Dense cells and string bytes that resolved references consumed. They are
+/// part of a worksheet's retained model, so charts moved from one session's
+/// worksheet to another's keep their charge.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ReferenceUsage {
+    cells: usize,
+    string_bytes: usize,
+}
+
 /// What one worksheet cursor's preview session hands to its terminal session:
 /// the other-sheet value indexes and the chart source-style answers. Both
 /// depend only on package parts, never on the current sheet's rows or on the
@@ -638,6 +647,21 @@ impl WorksheetReferenceSession {
             remaining_cells: cells,
             ..Self::default()
         }
+    }
+
+    /// What this session resolved so far, or `None` once a reference looked at
+    /// `sheet_name`.
+    pub(crate) fn usage_without_sheet(&self, sheet_name: &str) -> Option<ReferenceUsage> {
+        let initial = Self::default();
+        (!self.sheets.contains_key(sheet_name)).then(|| ReferenceUsage {
+            cells: initial.remaining_cells - self.remaining_cells,
+            string_bytes: initial.remaining_string_bytes - self.remaining_string_bytes,
+        })
+    }
+
+    /// Charge what an earlier session of the same worksheet resolved.
+    pub(crate) fn consume_usage(&mut self, usage: ReferenceUsage) {
+        self.consume_result(usage.cells, usage.string_bytes);
     }
 
     fn consume_result(&mut self, cell_count: usize, string_bytes: usize) {
