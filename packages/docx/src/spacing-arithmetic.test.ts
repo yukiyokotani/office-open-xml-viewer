@@ -36,13 +36,14 @@ describe('unexcluded text keeps main spacing arithmetic bit for bit', () => {
   it('adds grid and tracking to the scaled natural width in main order', () => {
     for (const text of ['AV To WAVE AVATAR', '甲乙😀', 'سلام']) {
       const n = [...text].length;
+      const pitches = text === 'سلام' ? n - 1 : n; // One for the lam-alef.
       for (const [natural, grid, scale, tracking] of [
         [143.125, 1200 / 4096, 0.66, 0.35],
         [77.33333333333333, -0.1, 1.33, -0.15],
         [175.7744903564453, 0.1, 0.66, 0.35],
       ]) {
         expect(textAdvanceWidth(natural, text, grid, scale, tracking)).toBe(
-          natural * scale + n * grid + n * tracking,
+          natural * scale + n * grid + pitches * tracking,
         );
       }
     }

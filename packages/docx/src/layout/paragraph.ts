@@ -926,7 +926,8 @@ function contextualTextFloors(segment: MeasuredTextPlanSegment, text: string): b
     clusterGeometry: true,
   });
   return (shaped.clusters ?? []).some((cluster) => condensedClusterFloorPx(
-    text.slice(cluster.range.start, cluster.range.end),
+    text,
+    cluster.range,
     cluster.advancePt * scaleX,
     gridPt,
     pitchPt - gridPt,
@@ -966,7 +967,8 @@ function contextualAdvance(segment: MeasuredTextPlanSegment, text: string): numb
   });
   const floorPt = floors
     ? (shaped.clusters ?? []).reduce((sum, cluster) => sum + condensedClusterFloorPx(
-        text.slice(cluster.range.start, cluster.range.end),
+        text,
+        cluster.range,
         cluster.advancePt * scaleX,
         gridPt,
         pitchPt - gridPt,
@@ -4118,7 +4120,7 @@ function textPlanSegment(
   let clusters: TextClusterLayout[] = (shapedClusters ?? []).map((cluster, index): TextClusterLayout => {
     const prefix = segment.text.slice(0, cluster.range.start);
     const text = segment.text.slice(cluster.range.start, cluster.range.end);
-    const counts = countSpacingCharacters(text);
+    const counts = countSpacingCharacters(segment.text, cluster.range.start, cluster.range.end);
     const clusterSpacingPt = countedSpacingAdvance(counts, gridPt, trackingPt, pitchPt);
     const prefixSpacingPt = countedSpacingAdvance(
       { scalars: precedingScalars, pitchBearing: precedingPitchBearing }, gridPt, trackingPt, pitchPt,

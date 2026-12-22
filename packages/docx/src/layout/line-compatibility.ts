@@ -468,6 +468,18 @@ export function wordArabicTextKerned(text: string): boolean {
     && !/[^\p{Script=Arabic}\p{Script=Common}\p{Script=Inherited}]/u.test(text);
 }
 
+export const WORD_CURSIVE_LETTER_TRACKING = defineCompatibilityRule({
+  id: 'word-cursive-letter-tracking',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-1981',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365, December 2026',
+    platform: 'Windows',
+  },
+  description: 'How w:spacing (ECMA-376 §17.3.2.35) applies to joined scripts, which the standard leaves open. Word shapes the run first and then adds the pitch to the advance of every glyph, on its left in right-to-left text, each advance stopping at zero. Joined forms and ligatures stay, and joins are not stretched: expanded letters part by the pitch, condensed ones overlap by it, and at -20 pt all of them end on one pen. The last letter has its pitch too. Evidence: glyph positions in PDFs of 24 pt words in Arial at 0, 1, 3, 6, -0.5, -1, -2, -6 and -20 pt; the same rule in Times New Roman, Arabic Typesetting, Urdu Typesetting, in Syriac and N\'Ko, at w:w 150% (the pitch is not scaled) and in tbRl sections. A ligature glyph takes one pitch: lam-alef, the word Allah in Arial, a three-letter ligature of Arabic Typesetting. An authored tatweel takes one, so expanded tatweels part into dashes. The kashidas of justification (14 pt, the three kashida types, 1, 3 and -0.5 pt) take none: one pitch follows the letter, then the kashidas run on to the next letter. Marks are glyphs as well: expanded, each takes a pitch and moves away from its base; condensed, their zero advance stays zero. Library: a lam-alef counts one pitch in layout and paint; other ligatures count one per letter in layout, which does not see the glyphs of a face, and marks take none, which keeps them on their base.',
+});
+
 export const WORD_NUMBERING_MARKER_FIRST_LINE_UNION = defineCompatibilityRule({
   id: 'word-numbering-marker-first-line-union',
   evidence: {

@@ -77,9 +77,9 @@ describe('#1981 tracked cursive pieces', () => {
     ]);
   });
 
-  it('keeps a mark with its base and lam-alef as one ligature with two pitches', () => {
-    // بِلا: ب with its kasra (one pitch), then the ligature (two).
-    expect(plan('بِلا', 3)).toEqual([[`بِ${Z}`, 16], [`${Z}لا${N}`, 6]]);
+  it('keeps a mark with its base and lam-alef as one ligature with one pitch', () => {
+    // بِلا: ب with its kasra, then the ligature: a pitch each.
+    expect(plan('بِلا', 3)).toEqual([[`بِ${Z}`, 13], [`${Z}لا${N}`, 3]]);
   });
 
   it('breaks no join where the letters do not join', () => {

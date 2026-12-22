@@ -784,7 +784,7 @@ export function condensedUnitAdvancesPx(
     return adjustmentPx
       ? unit.advancePx * charScale
         + countedSpacingAdvance(
-          countSpacingCharacters(unit.text), gridPx, spacingPx, gridPx + spacingPx,
+          countSpacingCharacters(seg.text, start, offset), gridPx, spacingPx, gridPx + spacingPx,
         )
         + adjustmentPx(start, offset)
       : unit.advancePx;

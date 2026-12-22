@@ -762,7 +762,8 @@ describe('character spacing preserves main kerning and joining paint', () => {
     const { fills, advances } = await acquire([
       textRun('سلام', { cs: true, charSpacing }), textRun('|', { bold: true }),
     ]);
-    const advance = 68 + 4 * charSpacing;
+    // WORD_CURSIVE_LETTER_TRACKING: the lam-alef takes one pitch.
+    const advance = 68 + 3 * charSpacing;
     expect(advances).toEqual([['سلام', advance], ['|', 20]]);
     // Windows Word kerns Arabic text without w:kern (WORD_ARABIC_PAIR_KERNING).
     expect(fills).toEqual([
