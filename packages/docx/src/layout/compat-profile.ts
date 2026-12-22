@@ -233,13 +233,13 @@ export interface DocxCompatProfile {
    */
   readonly hostFloatBottomMarginDeferral: boolean;
   /**
-   * Compatibility mode 15: a tblOverlap="never" table also avoids the text
-   * frames and wrapped drawings placed before it.
-   * @compatRule word-never-table-page-displacement
+   * Lines that a later text-anchored floating table covers move clear of it.
+   * Every mode; off only in `withoutFloatMoves`.
+   * @compatRule word-text-table-earlier-line-push
    */
-  readonly neverTableAvoidsWrappedObjects: boolean;
+  readonly textTableMovesEarlierLines: boolean;
   /**
-   * Compatibility mode 15.
+   * Compatibility modes 14 and 15.
    * @compatRule word-space-before-below-float
    */
   readonly spaceBeforeFollowsFloatPush: boolean;
@@ -468,8 +468,8 @@ export function buildDocxCompatProfile(
     inlinePictureAutoLeading: mode15,
     gridEdgeBesideFloatKeepsRelief: mode15,
     hostFloatBottomMarginDeferral: mode15,
-    neverTableAvoidsWrappedObjects: mode15,
-    spaceBeforeFollowsFloatPush: mode15,
+    textTableMovesEarlierLines: true,
+    spaceBeforeFollowsFloatPush: mode14 || mode15,
     gridLineWrapBandExcludesTrailingLeading: mode15,
     lineEndJustificationBeforeMode15: !mode15,
     thaiDistributeProportionalSpread: preMode15,
@@ -506,6 +506,16 @@ export function buildDocxCompatProfile(
     doNotUseIndentAsNumberingTabStop,
     noTabHangInd,
   });
+}
+
+const FLOAT_MOVES_OFF = { textTableMovesEarlierLines: false, spaceBeforeFollowsFloatPush: false } as const;
+
+/** The profile without the rules that move already placed content for a float,
+ * or undefined when none is on. A body whose layout does not converge with
+ * them is laid out without them. */
+export function withoutFloatMoves(compat: DocxCompatProfile): DocxCompatProfile | undefined {
+  return (Object.keys(FLOAT_MOVES_OFF) as (keyof typeof FLOAT_MOVES_OFF)[]).some((flag) => compat[flag])
+    ? Object.freeze({ ...compat, ...FLOAT_MOVES_OFF }) : undefined;
 }
 
 /** Profile of a document without settings (an omitted compatibilityMode and

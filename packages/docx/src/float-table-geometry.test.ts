@@ -408,18 +408,23 @@ describe('floating table float registration (§17.4.57 / §17.4.56)', () => {
     });
   });
 
-  // This registration resolves §17.4.56 between floating tables only. The text
-  // frames and wrapped drawings that a tblOverlap="never" table of the body
-  // also avoids in Word are resolved by the body's table measurement
-  // (`word-never-table-page-displacement`, issue #2454 Windows controls), and
-  // never-table-displacement.test.ts covers them.
-  describe('overlap="never" between floating tables (§17.4.56)', () => {
-    // A table occupying [0,200]×[300,360], anchored in another paragraph.
-    const blocker: FloatRect = {
-      kind: 'table', tableOverlap: 'overlap', mode: 'square',
-      imageKey: '', imageX: 0, imageY: 300, imageW: 200, imageH: 60,
+  // §17.4.56 scope: a floating table with <w:tblOverlap w:val="never"/> must
+  // only avoid OTHER FLOATING TABLES. DrawingML anchors (§20.4.2.3) and text
+  // frames keep their own placement — a never-overlap table does NOT re-seat off
+  // them. These pin that scoping via FloatRect.kind.
+  describe('overlap="never" scopes to other floating tables only (§17.4.56)', () => {
+    // A blocker occupying [0,200]×[300,360], anchored in another paragraph,
+    // parameterized by kind so we can assert table-vs-non-table behavior.
+    const blocker = (kind: FloatRect['kind']): FloatRect => {
+      const core = {
+        mode: 'square' as const,
+        imageKey: '', imageX: 0, imageY: 300, imageW: 200, imageH: 60,
       xLeft: 0, xRight: 200, yTop: 300, yBottom: 360, side: 'bothSides',
       distLeft: 0, distRight: 0, distTop: 0, distBottom: 0, paraId: 0,
+      };
+      return kind === 'table'
+        ? { ...core, kind: 'table', tableOverlap: 'overlap' }
+        : { ...core, kind };
     };
     // A never-overlap floating table seated at page-left x=0, overlapping [0,200].
     const seatNeverTable = (blockers: FloatRect[]): FloatRect => {
@@ -430,9 +435,26 @@ describe('floating table float registration (§17.4.57 / §17.4.56)', () => {
       return st.floats[st.floats.length - 1];
     };
 
+    it('does NOT re-seat off a DrawingML shape/image float (stays at x=0)', () => {
+      const f = seatNeverTable([blocker('shape')]);
+      expect(f.xLeft).toBe(0); // overlap permitted: §17.4.56 ignores non-tables
+    });
+
+    it('does NOT re-seat off a text-frame float (stays at x=0)', () => {
+      const f = seatNeverTable([blocker('frame')]);
+      expect(f.xLeft).toBe(0);
+    });
+
     it('DOES re-seat off another floating-table float', () => {
-      const f = seatNeverTable([blocker]);
+      const f = seatNeverTable([blocker('table')]);
       expect(f.xLeft).toBeGreaterThanOrEqual(200); // avoids the other table
+    });
+
+    it('avoids only the table blocker when a shape and a table both overlap', () => {
+      // shape at [0,200], table at [0,200] (same band, different paragraphs):
+      // the table re-seats past the TABLE's right edge, ignoring the shape.
+      const f = seatNeverTable([blocker('shape'), blocker('table')]);
+      expect(f.xLeft).toBeGreaterThanOrEqual(200);
     });
   });
 });

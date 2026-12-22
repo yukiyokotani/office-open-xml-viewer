@@ -1156,10 +1156,6 @@ export type FloatRegistryEntryPt =
        * Body paragraph frames and cell-owner row hosts always state it;
        * absent projects square. */
       readonly exclusionMode?: 'square' | 'topAndBottom';
-      /** Body source index of a paragraph frame with a w:wrap other than
-       * none, which a tblOverlap="never" table after it in the body avoids
-       * (`word-never-table-page-displacement`). */
-      readonly avoidedByTablesAfter?: number;
     }>;
 
 export type FloatRegistryCoordinateSpace = Exclude<

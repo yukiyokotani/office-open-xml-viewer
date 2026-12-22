@@ -1407,7 +1407,7 @@ function acquiredBodyTable(source: SourceRef, table: TableLayoutSource) {
     source,
     ...(positioning?.vertAnchor === 'page' || positioning?.vertAnchor === 'margin'
       ? { pageOwnedFloatingTable: true }
-      : positioning ? { textOwnedFloatingTable: true } : {}),
+      : {}),
   });
 }
 

@@ -136,6 +136,7 @@ import {
 } from './table-owner-runs.js';
 import { solveExactTranslation, storyAnchorPageFrames, type StoryPageFrames } from './story-page-frames.js';
 import { ExactConvergenceError } from './convergence.js';
+import { withoutFloatMoves } from './compat-profile.js';
 import { LayoutInvariantError } from './diagnostics.js';
 import { measureParagraphIntrinsicWidths, measureTableCellIntrinsicWidths } from './intrinsic-width.js';
 // ── Line-layout engine (segmentation + line-breaking + measurement) ──────────
@@ -1939,13 +1940,12 @@ function measureBodyParagraphEntry(
     const absoluteVertical =
       paragraph.framePr.vAnchor === 'page' || paragraph.framePr.vAnchor === 'margin';
     const frameOccurrenceId = box.exclusionId ?? `frame:${request.input.source.path.join(':')}`;
-    const frameEntry: Extract<FloatRegistryEntryPt, { kind: 'frame' }> = Object.freeze({
+    const frameEntry: FloatRegistryEntryPt = Object.freeze({
       kind: 'frame',
       occurrenceId: frameOccurrenceId,
       exclusionId: frameOccurrenceId,
       paragraphId: sessionState.floatRegistry.nextParagraphId,
       exclusionMode: frameWrapExclusionMode(frameGroup.framePr),
-      ...(frameGroup.framePr.wrap === 'none' ? {} : { avoidedByTablesAfter: request.input.source.path[0]! }),
       bounds: Object.freeze({
         xPt: box.x,
         yPt: box.y,
@@ -1999,8 +1999,6 @@ function measureBodyParagraphEntry(
               bounds: frameEntry.bounds,
               exclusionBounds: frameEntry.exclusionBounds,
               exclusionMode: frameWrapExclusionMode(frameGroup.framePr),
-              ...(frameEntry.avoidedByTablesAfter === undefined
-                ? {} : { avoidedByTablesAfter: frameEntry.avoidedByTablesAfter }),
             }),
           }
         : {}),
@@ -3302,8 +3300,6 @@ function prescanBodyPageAnchors(
           exclusionId: anchor.occurrenceId,
           paragraphId: paragraphIdFor(anchor.paragraphSource),
           exclusionMode: carry.exclusionMode,
-          ...(carry.avoidedByTablesAfter === undefined
-            ? {} : { avoidedByTablesAfter: carry.avoidedByTablesAfter }),
           bounds: carry.bounds,
           exclusionBounds: carry.exclusionBounds,
         }),
@@ -4284,11 +4280,12 @@ function openConcreteBodyLayoutSession(
   const section = isVerticalTextDirection(physicalSection.textDirection)
     ? verticalLayoutSection(physicalSection, input.section.sectionFlow)
     : physicalSection;
+  const fallbackCompat = input.withoutFloatMoves ? withoutFloatMoves(source.documentLayoutSettings.compat) : undefined;
   const state = buildMeasureState(
     measureContext,
     section,
     documentFontFamilyClasses,
-    source.documentLayoutSettings,
+    fallbackCompat ? { ...source.documentLayoutSettings, compat: fallbackCompat } : source.documentLayoutSettings,
     resolvedLocalFonts,
     services,
     options,

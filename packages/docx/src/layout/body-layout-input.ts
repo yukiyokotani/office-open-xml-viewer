@@ -196,8 +196,6 @@ export interface BodyTableSourceInput {
   readonly rowCount?: number;
   /** §17.4.57 page/margin-positioned table whose exclusion can affect earlier text. */
   readonly pageOwnedFloatingTable?: boolean;
-  /** §17.4.57 text-positioned table, whose box can cover earlier text. */
-  readonly textOwnedFloatingTable?: boolean;
 }
 
 export interface BodyAdjacentTableGroupInput {

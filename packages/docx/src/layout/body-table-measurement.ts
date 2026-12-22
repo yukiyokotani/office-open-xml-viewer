@@ -27,11 +27,8 @@ import {
   resolveFloatingTablePlacementInTransaction,
 } from './floating-table-transaction.js';
 import {
-  FLOAT_PAGE_RIGHT_SLACK,
   floatRegistryParticipant,
   resolveBlockFlowAdmission,
-  resolveTableDisplacement,
-  type FloatPlacementParticipant,
 } from './floats.js';
 import { ExactConvergenceError, convergeExactState } from './convergence.js';
 import { LayoutInvariantError } from './diagnostics.js';
@@ -2508,52 +2505,28 @@ function measurePositionedTable(
     : positioning.vertAnchor === 'page' || positioning.vertAnchor === 'margin'
       ? frames.page.heightPt
       : request.freshPageBlockExtentPt;
-  const transactionAt = (settledAt?: Readonly<{ xPt: number; yPt: number }>) =>
-    convergeFloatingParentTransaction(context, request, operations, {
-      table,
-      retained,
-      cursor,
-      positioning,
-      frames,
-      raw,
-      ...(settledAt ? { settledAt } : {}),
-      nestedAcquisitionRegistry,
-      admissionBlockEndPt,
-      freshAdmissionHeightPt,
-    });
-  // A negative tblpY never takes a text-anchored table over the page top
-  // (`word-text-table-earlier-line-push`).
-  const overPageTop = positioning.vertAnchor === 'text' && raw.y < frames.page.yPt;
-  const authored = { xPt: raw.x, yPt: overPageTop ? frames.page.yPt : raw.y };
-  const blockers = ownPrescan ? [] : bodyTableBlockers(context, request, table);
-  let transaction: FloatingParentTransactionPass;
-  if (ownPrescan) {
-    // A table that was reserved at the start of its page keeps that place.
-    transaction = transactionAt(positioning.vertAnchor === 'text'
-      ? { xPt: ownPrescan.bounds.xPt, yPt: ownPrescan.bounds.yPt } : undefined);
-  } else {
-    transaction = transactionAt(blockers.length > 0 || overPageTop ? authored : undefined);
-    if (blockers.length > 0 && transaction.kind === 'candidate') {
-      const destination = displacedBodyTableDestination(
-        request, { retained, cursor, positioning, frames, raw }, authored, transaction.fragment.advancePt, blockers,
-      );
-      if (destination === 'next-region') {
-        return Object.freeze({
-          layout: retained.layout,
-          blockExtentPt: 0,
-          nextCursor: Object.freeze({
-            kind: 'table' as const,
-            cursor,
-            floatingContinuationFrame: request.cursor?.kind === 'table'
-              ? request.cursor.floatingContinuationFrame ?? ('authored' as const) : ('authored' as const),
-          }),
-          requiresFreshFlowRegion: true,
-          ...(positioning.vertAnchor === 'text' ? {} : { requiresFreshPage: true as const }),
-        });
-      }
-      if (destination) transaction = transactionAt(destination);
-    }
-  }
+  // `word-text-table-earlier-line-push`: a text-anchored table that was pinned
+  // over earlier lines keeps that place, and a negative tblpY takes none over
+  // the page top (one beside other floating tables is placed against them).
+  const settledAt = positioning.vertAnchor !== 'text' ? undefined
+    : ownPrescan ? { xPt: ownPrescan.bounds.xPt, yPt: ownPrescan.bounds.yPt }
+    : state.layoutSettings.compat.textTableMovesEarlierLines && raw.y < frames.page.yPt
+      && state.verticalPhys === undefined
+      && sessionState.floatRegistry.entries.every((entry) => entry.kind !== 'table')
+      ? { xPt: raw.x, yPt: frames.page.yPt }
+      : undefined;
+  const transaction = convergeFloatingParentTransaction(context, request, operations, {
+    table,
+    retained,
+    cursor,
+    positioning,
+    frames,
+    raw,
+    ...(settledAt ? { settledAt } : {}),
+    nestedAcquisitionRegistry,
+    admissionBlockEndPt,
+    freshAdmissionHeightPt,
+  });
   if (transaction.kind === 'fresh-flow-region') {
     return Object.freeze({
       layout: retained.layout,
@@ -2648,111 +2621,6 @@ function measurePositionedTable(
           : ('host-flow' as const),
     }),
   });
-}
-
-/** Height of the rows a table still has to place, with the header rows a
- * continuation repeats (§17.4.49). */
-function remainingTableHeightPt(
-  retained: RetainedTableAcquisition,
-  cursor: ReturnType<typeof startTableFragmentCursor>,
-): number {
-  if (cursor.rowIndex === 0) return retained.layout.advancePt;
-  const { rows } = retained.input;
-  let heightPt = 0;
-  retained.layout.rows.forEach((row, index) => {
-    if (index >= cursor.rowIndex) heightPt += row.advancePt;
-  });
-  for (let index = 0; index < cursor.rowIndex && rows[index]?.repeatedHeader === true; index += 1) {
-    heightPt += retained.layout.rows[index]?.advancePt ?? 0;
-  }
-  return heightPt;
-}
-
-/** The floating objects on the page that a floating table of the body must
- * avoid (`word-never-table-page-displacement`). */
-function bodyTableBlockers(
-  context: BodyTableMeasurementContext,
-  request: OrdinaryBodyTableRequest,
-  table: TableLayoutSource,
-): readonly FloatPlacementParticipant[] {
-  const { state, sessionState } = context;
-  const { entries } = sessionState.floatRegistry;
-  if (entries.length === 0) return [];
-  const never = table.overlap === 'never';
-  const avoidsWrapped = never && state.verticalPhys === undefined
-    && state.layoutSettings.compat.neverTableAvoidsWrappedObjects;
-  const sourceIndex = request.input.source.path[0]!;
-  // The page registry also holds objects registered ahead of their place in
-  // the source. A drawing enters the collision registry only when its
-  // paragraph is accepted.
-  const placedDrawings = avoidsWrapped
-    ? new Set(sessionState.drawingCollisionRegistry.entries.map((entry) => entry.occurrenceId)) : null;
-  return entries.filter((entry) => {
-    if (entry.kind === 'table') return never || entry.overlap === 'never';
-    if (!avoidsWrapped) return false;
-    return entry.kind === 'frame'
-      ? (entry.avoidedByTablesAfter ?? sourceIndex) < sourceIndex
-      : entry.wrap !== undefined && placedDrawings!.has(entry.occurrenceId);
-  }).map(floatRegistryParticipant);
-}
-
-/**
- * Where a floating table of the body goes when its place meets `blockers`: a
- * place on this page, the next region, or null when it meets none of them
- * (`word-never-table-page-displacement`).
- *
- * The decision is made once, for all the rows the table still has to place,
- * so that the fragment taken at the resulting place cannot change it.
- */
-function displacedBodyTableDestination(
-  request: OrdinaryBodyTableRequest,
-  frame: Pick<FloatingConvergenceFrame, 'retained' | 'cursor' | 'positioning' | 'frames' | 'raw'>,
-  authored: Readonly<{ xPt: number; yPt: number }>,
-  fragmentHeightPt: number,
-  blockers: readonly FloatPlacementParticipant[],
-): Readonly<{ xPt: number; yPt: number }> | 'next-region' | null {
-  const { retained, cursor, positioning, frames, raw } = frame;
-  const inText = positioning.vertAnchor === 'text';
-  const column = request.location.availableBounds;
-  const textArea = frames.margin;
-  const heightPt = Math.max(fragmentHeightPt, remainingTableHeightPt(retained, cursor));
-  const bottomPt = inText
-    ? column.yPt + column.heightPt - positioning.bottomFromTextPt
-    : textArea.yPt + textArea.heightPt;
-  const displaced = resolveTableDisplacement({
-    moving: {
-      occurrenceId: 'moving-body-table',
-      kind: 'table',
-      tableOverlap: 'never',
-      paragraphId: -1,
-      bounds: { ...authored, widthPt: raw.w, heightPt },
-      exclusionBounds: {
-        xPt: authored.xPt - positioning.leftFromTextPt,
-        yPt: authored.yPt - positioning.topFromTextPt,
-        widthPt: raw.w + positioning.leftFromTextPt + positioning.rightFromTextPt,
-        heightPt: heightPt + positioning.topFromTextPt + positioning.bottomFromTextPt,
-      },
-    },
-    fragmentHeightPt,
-    blockers,
-    area: {
-      rightPt: inText ? column.xPt + column.widthPt : textArea.xPt + textArea.widthPt,
-      slackPt: FLOAT_PAGE_RIGHT_SLACK,
-      topPt: inText ? request.flowRegionStartBlockPt ?? textArea.yPt : textArea.yPt,
-      bottomPt,
-      pageTopPt: frames.page.yPt,
-    },
-    overlapEpsilonPt: FLOAT_OVERLAP_EPS,
-  });
-  // At the start of a page another page has no more room.
-  const canMoveOn = request.pageHasContent === true;
-  switch (displaced.kind) {
-    case 'clear': return null;
-    case 'placed': return { xPt: displaced.xPt, yPt: displaced.yPt };
-    case 'over-area-top': return canMoveOn ? 'next-region' : { xPt: displaced.xPt, yPt: displaced.yPt };
-    case 'none': return canMoveOn
-      && authored.yPt + heightPt > bottomPt + FLOAT_OVERLAP_EPS ? 'next-region' : null;
-  }
 }
 
 type FloatingParentTransactionPass =
