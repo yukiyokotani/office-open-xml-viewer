@@ -63,6 +63,18 @@ export const WORD_TRACK_CHANGE_DECORATION = defineCompatibilityRule({
   description: 'ECMA-376 §17.13.5 defines no revision display. Windows Word 16.0.20625 (default track-changes options, PDF export with markup) shows an insertion underlined and a deletion struck through once, text and rule in the author colour. A w:moveFrom or w:moveTo is a move only when a move range of its side (w:moveFromRangeStart/End, w:moveToRangeStart/End) encloses it and a range of the other side has the same w:name: a move is struck through twice at its source and underlined twice at its destination, text and rules #2C6234 whatever its author, its text alike or not. Without range markers, with different names or with one side only, moveFrom is shown exactly as a deletion and moveTo as an insertion, in the author colour. An insertion inside a move destination stays an insertion. The revision colour replaces the authored text colour, automatic included, also over black shading and a highlight (no contrast adjustment), and colours emphasis marks; shading, highlight and w:bdr keep their own paint. An insertion or a move destination shows its own underline in place of an authored one and keeps an authored strike or double strike in the revision colour. A deletion or a move source keeps an authored underline, in its explicit w:color or else the revision colour; a deletion with an authored double strike shows two strokes, and a move source always two. A tab inside an insertion is underlined. Deleted text inside the insertion of another author has text and strike in the deleter colour over an underline in the inserter colour. The number of a paragraph whose mark is a tracked insertion takes the revision colour, underlined from the number through its suffix to the text. Header text behaves like body text. Not measured, library policy: move ranges pair within one story, a text box being a story of its own; other nested revisions take the innermost one; the number of a paragraph whose mark is deleted or moved is plain; a tab leader takes the revision colour; adjacent runs of one kind and author are shaped as one text whatever is shown of them, so where a paired move adjoins an unpaired one in a cursive script the colours meet at the cluster boundary, not at the joined glyph edge. Not reproduced: Word also strikes the number a list item had before the revision.',
 });
 
+export const WORD_LINE_BACKGROUND_ORDER = defineCompatibilityRule({
+  id: 'word-line-background-order',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'track-change-decoration-controls',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.2.15 highlight and §17.3.2.32 shd put a colour behind the run contents and do not order it against the contents of the other runs of the line. Windows Word 16.0.20625 (PDF export, order of the paint operations) fills the shading and highlight of every run of a line first, then paints the text with its emphasis marks, then the underlines, then the strikes; the fills of the next line follow the rules of the line before. In a table each cell is finished (cell shading, text, rules) before the next cell is filled. The library fills all backgrounds of a line before its first glyph, mark, rule or run border, in every direction of the line, and otherwise keeps its order run by run, so a rule or an overhanging glyph of one run is never covered by the background of another one of its line.',
+});
+
 export const WORD_PARAGRAPH_SHADING_BORDER_BOX = defineCompatibilityRule({
   id: 'word-paragraph-shading-border-box',
   evidence: {
