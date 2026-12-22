@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { formulaEvaluationToBool } from './formula.js';
-import { createFormulaWorkBudget, evaluateFormula } from './formula-fixture.js';
+import { evaluateFormula } from './formula-fixture.js';
 import type { Cell, CellValue } from './types.js';
 
 // Stage 2 of #1547: specified comparison, coercion and criteria semantics,
-// the *IFS functions, IFS, AND/OR, SEARCH wildcards and the render budget.
+// the *IFS functions, IFS, AND/OR, and SEARCH wildcards.
 
 const at = (row: number, col: number, value: CellValue): Cell => ({ row, col, value, styleIndex: 0 });
 const n = (row: number, col: number, number: number) => at(row, col, { type: 'number', number });
@@ -313,7 +313,7 @@ describe('SEARCH wildcards', () => {
     expect(evaluateFormula.withErrorCode('SEARCH("ab*z","ab ab ab")', ctx())).toEqual({ kind: 'error', code: '#VALUE!' });
   });
 
-  it('bounds one wildcard evaluation linearly, whatever the pass budget', () => {
+  it('evaluates a pattern of many parts in linear time', () => {
     const c = ctx([t(1, 1, 'a'.repeat(4000))]);
     const start = performance.now();
     for (let i = 0; i < 100; i++) {
@@ -328,39 +328,13 @@ describe('SEARCH wildcards', () => {
   });
 });
 
-describe('work budget', () => {
-  const cells = Array.from({ length: 4000 }, (_, i) => n(i + 1, 1, i));
-
-  it('leaves a formula unsupported once a budget is spent', () => {
-    const c = { ...ctx(cells), budget: createFormulaWorkBudget(10_000) };
-    const count = (over: number) => evaluateFormula(`COUNTIF($A$1:$A$4000,">"&${over}+B1)>0`, c);
-    expect([count(5), count(6), count(7)]).toEqual([value(true), value(true), unsupported]);
-    expect(evaluateFormula('TRUE', c)).toEqual(unsupported);
-  });
-
-  it('validates an ordered text criterion once, not per cell', () => {
-    const c = { ...ctx(Array.from({ length: 4000 }, (_, i) => t(i + 1, 1, ''))), budget: createFormulaWorkBudget(1 << 23) };
-    const criterion = `<${'A'.repeat(254)}`;
-    const start = performance.now();
-    for (let i = 0; i < 50; i++) {
-      expect(evaluateFormula(`COUNTIF($A$1:$A$4000,"${criterion}")`, c)).toEqual(value(4000));
-    }
-    expect(performance.now() - start).toBeLessThan(2000);
-    expect(evaluateFormula(`COUNTIF($A$1:$A$4000,"${criterion}")`, ctx(Array.from({ length: 4000 }, (_, i) => t(i + 1, 1, ''))))).toEqual(value(4000));
-  });
-
+describe('long texts', () => {
   it('compares a long cached error string by length before folding', () => {
     const code = '#' + 'X'.repeat(32_000);
     expect(evalIn([e(1, 1, code)])('COUNTIF(A1,"#n/a")')).toEqual(value(0));
   });
 
-  it('classifies a cell text for a numeric criterion from a bounded prefix', () => {
-    const c = ctx(Array.from({ length: 1000 }, (_, i) => t(i + 1, 1, 'x' + '1'.repeat(32_000) + i)));
-    const start = performance.now();
-    for (let i = 0; i < 30; i++) {
-      expect(evaluateFormula('COUNTIF($A$1:$A$1000,1+B1)=0', c)).toEqual(value(true));
-    }
-    expect(performance.now() - start).toBeLessThan(500);
+  it('classifies a cell text for a numeric criterion from both ends', () => {
     // A long text that could still be a number is not settled.
     expect(evalIn([t(1, 1, '1'.repeat(32_000) + 'x')])('COUNTIF(A1,1)')).toEqual(value(0));
     expect(evalIn([t(1, 1, '1'.repeat(16_000) + 'x' + '1'.repeat(16_000))])('COUNTIF(A1,1)')).toEqual(unsupported);
@@ -371,10 +345,8 @@ describe('work budget', () => {
     expect(evalIn([t(1, 1, '1'.repeat(64) + 'x')])('COUNTIF(A1,1)')).toEqual(value(0));
   });
 
-  it('never refunds the budget from SEARCH past the end of empty text', () => {
-    const budget = createFormulaWorkBudget(100);
-    expect(evaluateFormula.withErrorCode('SEARCH("*","",10000)', { ...ctx(), budget })).toEqual({ kind: 'error', code: '#VALUE!' });
-    expect(budget.remaining).toBeLessThanOrEqual(100);
+  it('finds nothing past the end of a text', () => {
+    expect(evaluateFormula.withErrorCode('SEARCH("*","",10000)', ctx())).toEqual({ kind: 'error', code: '#VALUE!' });
     expect(evaluateFormula.withErrorCode('SEARCH("*","")', ctx())).toEqual({ kind: 'error', code: '#VALUE!' });
     expect(evaluateFormula.withErrorCode('SEARCH("*","abc",4)', ctx())).toEqual({ kind: 'error', code: '#VALUE!' });
   });
@@ -384,12 +356,25 @@ describe('work budget', () => {
     expect(evaluateFormula('COUNTIF(A1,1)', ctx([t(1, 1, '1'.repeat(1000))]))).toEqual(unsupported);
   });
 
-  it('stops a scan for a part with ? that needs quadratic time', () => {
-    const start = performance.now();
+  it('searches a long text for repeated parts', () => {
     const text = 'b'.repeat(32_000);
-    expect(evaluateFormula(`SEARCH("${'b'.repeat(200)}?c*",A1)`, ctx([t(1, 1, text)]))).toEqual(unsupported);
+    expect(evaluateFormula(`SEARCH("${'b'.repeat(200)}?c*",A1)`, ctx([t(1, 1, text)]))).toEqual({ kind: 'error' });
     expect(evaluateFormula(`ISERROR(SEARCH("${'b*'.repeat(100)}c",A1))`, ctx([t(1, 1, text)]))).toEqual(value(true));
-    expect(performance.now() - start).toBeLessThan(200);
+  });
+
+  it('finds a long part where a short one is found', () => {
+    let seed = 3;
+    const letters = (n: number) => Array.from({ length: n }, () => 'ab'[(seed = (seed * 48271) % 2147483647) % 2]).join('');
+    for (let i = 0; i < 40; i++) {
+      const unit = letters(1 + i % 9);
+      const part = unit.repeat(400).slice(0, 251 + i) + letters(i % 4);
+      const text = letters(i) + unit.repeat(1 + i % 5) + part + letters(5) + part;
+      const start = i % 3 ? 1 : text.indexOf(part) + 2;
+      const cells = [t(1, 1, part), t(2, 1, text), n(3, 1, start)];
+      const at = text.indexOf(part, start - 1) + 1;
+      for (const name of ['FIND', 'SEARCH']) expect(evalIn(cells)(`${name}(A1,A2,A3)`)).toEqual(value(at));
+      expect(evalIn(cells)('ISERROR(FIND(A1&"c",A2))')).toEqual(value(true));
+    }
   });
 
   it('orders mixed-case cell text with the native fold', () => {
@@ -398,12 +383,11 @@ describe('work budget', () => {
     expect(evalIn(cells)('COUNTIF($A$1:$A$4,">AB")')).toEqual(value(0));
   });
 
-  it('charges and limits CONCAT output', () => {
+  it('limits CONCAT output', () => {
     const big = 'x'.repeat(16_384);
     const cells = [t(1, 1, big), t(2, 1, big)];
     expect(evaluateFormula.withErrorCode('_xlfn.CONCAT(A1:A2)', ctx(cells))).toEqual({ kind: 'error', code: '#VALUE!' });
-    const budget = createFormulaWorkBudget(2_000);
-    expect(evaluateFormula('LEN(CONCATENATE(A1,A2))', { ...ctx(cells), budget })).toEqual(unsupported);
+    expect(evaluateFormula('LEN(CONCATENATE(A1,A2))', ctx(cells))).toEqual(value(32_768));
   });
 
   it('collapses consecutive stars', () => {

@@ -12,21 +12,9 @@ export interface EvalCtx {
   cellIndex: ReadonlyMap<string, Cell>;
   /** In-scope names keyed by spelling; see `lookupDefinedName`. */
   definedNames: ReadonlyMap<string, DefinedName>;
-  budget: FormulaWorkBudget;
   /** The sheet's own name: a reference qualified with it is a plain one, and
    *  one qualified with another sheet is unsupported. Absent: not checked. */
   sheetName?: string;
-}
-
-/** The work the evaluation of a formula for one cell may still do, in units of
- * about ten nanoseconds, and its spare units (see `allowance` in formula.ts). It
- * only guards against a hang; whether a formula is evaluated is decided
- * beforehand, from its estimate (see `compileRuleFormula`). */
-export interface FormulaWorkBudget { remaining: number; spare: number }
-
-/** Debits `units` of work; an exhausted budget leaves the formula unsupported. */
-export function spend(ctx: EvalCtx, units: number): void {
-  if ((ctx.budget.remaining -= units) < 0) throw new FormulaFailure('unsupported');
 }
 
 /** An ECMA-376 §18.17 error value (`#DIV/0!`, `#N/A`, …), from an error
@@ -38,19 +26,20 @@ export class FormulaErrorValue {
 }
 
 export type EvalScalar = number | boolean | string | null | FormulaErrorValue;
-/** The cells of one column of the sheet that hold a value, by ascending row.
- *  `chars`: the length of all its texts. */
-export interface Column { rows: number[]; values: EvalScalar[]; chars: number; index?: ColumnIndex }
+/** The cells of one column of the sheet that hold a value, by ascending row. */
+export interface Column { rows: number[]; values: EvalScalar[]; index?: ColumnIndex }
 
 /** The sheet rows of a column, ascending, by what they hold. */
 export interface ColumnIndex {
-  /** By number, or by folded text. */
-  equal: Map<number | string, number[]>;
+  /** By number, folded text (see `textKey`), logical, or error code. */
+  equal: Map<number | string | boolean, number[]>;
+  pieces: Map<string, number>;
+  /** The length of the longest list in `equal`. */
+  largest: number;
   /** Text that may be read as a number, or has no established case fold. An
    *  equality test over such a row decides element by element. */
   numberLike: number[];
   unfoldable: number[];
-  logicals: number[];
   errors: number[];
 }
 
@@ -164,7 +153,7 @@ export const MAX_AREA_CELLS = 1 << 19;
  * scalar argument that receives an area yields an array: a single row or
  * column extends to the other operand's size, and a position outside a
  * larger-than-one operand is #N/A. An element's error stays in that element. */
-export function broadcast(args: EvalValue[], ctx: EvalCtx, f: (values: EvalScalar[]) => EvalScalar): EvalValue {
+export function broadcast(args: EvalValue[], f: (values: EvalScalar[]) => EvalScalar): EvalValue {
   let rows = 1;
   let cols = 1;
   let more = 0;
@@ -178,7 +167,6 @@ export function broadcast(args: EvalValue[], ctx: EvalCtx, f: (values: EvalScala
     cols = Math.max(cols, a.cols);
   }
   if (rows * cols > MAX_AREA_CELLS) throw new FormulaFailure('unsupported');
-  spend(ctx, 4 * rows * cols);
   const out = new Array<EvalScalar>(rows * cols);
   // One argument list serves every element: this loop is the hot path of
   // SUMPRODUCT rules, and `f` never keeps it.
@@ -195,7 +183,6 @@ export function broadcast(args: EvalValue[], ctx: EvalCtx, f: (values: EvalScala
       out[k] = f(values);
     } catch (error) {
       out[k] = errorOf(error);
-      spend(ctx, 8); // a raised error costs about that many plain elements
     }
     if (++c === cols) { c = 0; r++; }
   }
@@ -212,9 +199,8 @@ export function errorOf(error: unknown): FormulaErrorValue {
 /** The elements of a value. The rows a whole-column area leaves out repeat its
  * last one: a value there would have to be counted that often, so only blanks
  * are accepted, or with `zeros` anything that adds nothing to the result. */
-export function flatten(v: EvalValue, ctx: EvalCtx, zeros = false): EvalScalar[] {
+export function flatten(v: EvalValue, zeros = false): EvalScalar[] {
   if (!(v instanceof EvalArray)) return [v];
-  spend(ctx, v.length);
   const { values } = v;
   if (v.more && values.slice(-v.cols).some((x) => (zeros ? x : x !== null))) throw new FormulaFailure('unsupported');
   return values;
@@ -226,11 +212,10 @@ export const CLIPPED_AREA_CELLS = 4096;
 
 /** The elements of a value for a function that ignores blanks: all of them, or
  *  for a larger area of the sheet its cells column by column. */
-export function filled(v: EvalValue, ctx: EvalCtx, zeros = false): EvalScalar[] {
-  if (!(v instanceof EvalArray && v.sheet) || v.length <= CLIPPED_AREA_CELLS) return flatten(v, ctx, zeros);
+export function filled(v: EvalValue, zeros = false): EvalScalar[] {
+  if (!(v instanceof EvalArray && v.sheet) || v.length <= CLIPPED_AREA_CELLS) return flatten(v, zeros);
   const out: EvalScalar[] = [];
   v.eachColumn(({ values }, _, from, to) => { for (let i = from; i < to; i++) out.push(values[i]!); });
-  spend(ctx, out.length);
   return out;
 }
 
@@ -257,9 +242,9 @@ export function operand(v: EvalValue): PlainScalar {
 
 /** The numbers among the arguments' elements. An error anywhere, including
  *  inside a referenced range, propagates. */
-export function numbersOf(args: EvalValue[], ctx: EvalCtx, zeros = false): number[] {
+export function numbersOf(args: EvalValue[], zeros = false): number[] {
   const out: number[] = [];
-  for (const values of args.map(a => filled(a, ctx, zeros))) {
+  for (const values of args.map(a => filled(a, zeros))) {
     for (const v of values) {
       if (typeof v === 'number') out.push(v);
       else if (v instanceof FormulaErrorValue) throw new FormulaFailure('error', v.code);
@@ -403,7 +388,7 @@ function typeRank(v: PlainScalar): number {
  *   is taken from the ascending order ECMA-376 gives for lookup tables
  *   (§18.17.7.204): numbers, text, FALSE, TRUE.
  * Error operands have already propagated (see `operand`). */
-export function applyCmp(op: string, a: PlainScalar, b: PlainScalar, ctx: EvalCtx): boolean {
+export function applyCmp(op: string, a: PlainScalar, b: PlainScalar): boolean {
   if (a === null && b === null) return op === '=' || op === '<=' || op === '>=';
   if (a === null) a = typeof b === 'number' ? 0 : typeof b === 'string' ? '' : false;
   if (b === null) b = typeof a === 'number' ? 0 : typeof a === 'string' ? '' : false;
@@ -414,7 +399,6 @@ export function applyCmp(op: string, a: PlainScalar, b: PlainScalar, ctx: EvalCt
     order = typeRank(a) - typeRank(b);
   } else if (typeof a === 'string') {
     const t = b as string;
-    spend(ctx, (a.length + t.length) >> 3);
     if (op === '=' || op === '<>') return textEquals(a, t) === (op === '=');
     // Empty text precedes any other.
     order = a && t ? textOrder(a, t) : a.length - t.length;
@@ -513,11 +497,30 @@ export function compilePattern(operand: string): WildcardPattern | string {
 
 const SURROGATE = /[\ud800-\udfff]/;
 
+/** `text.indexOf(part, from)`, which takes linear time in JavaScript engines only
+ *  for a short `part`: a longer one is found by its borders (Knuth, Morris and
+ *  Pratt). */
+export function indexOf(text: string, part: string, from: number): number {
+  const n = part.length;
+  if (n <= 250) return text.indexOf(part, from);
+  const borders = new Int32Array(n);
+  // Through the part itself, up to `from`, and then through the text.
+  for (let i = from - n + 1, k = 0; i < text.length; i++) {
+    const c = i < from ? part[i - from + n] : text[i];
+    if (i === from) k = 0;
+    while (k && c !== part[k]) k = borders[k - 1]!;
+    if (c === part[k]) k++;
+    if (i < from) borders[i - from + n] = k;
+    else if (k === n) return i - n + 1;
+  }
+  return -1;
+}
+
 /** Where `part` first occurs in `text` from `from` on and not after `last`, or
- *  -1. A part with `?` can take quadratic time, so its steps are charged. */
-function findPart(part: string, text: string, from: number, last: number, ctx: EvalCtx): number {
+ *  -1. */
+function findPart(part: string, text: string, from: number, last: number): number {
   if (!part.includes(ANY)) {
-    if (last > from) return text.indexOf(part, from);
+    if (last > from) return indexOf(text, part, from);
     return last === from && text.startsWith(part, from) ? from : -1;
   }
   // `?` is one character; whether a character outside the BMP is one or two
@@ -527,7 +530,6 @@ function findPart(part: string, text: string, from: number, last: number, ctx: E
     let i = 0;
     while (i < part.length && (part[i] === ANY || part[i] === text[at + i])) i++;
     if (i === part.length) return at;
-    spend(ctx, (i + 1) / 2);
   }
   return -1;
 }
@@ -536,14 +538,14 @@ function findPart(part: string, text: string, from: number, last: number, ctx: E
  * with `whole`, 0 if it matches all of the text. Each part is taken where it
  * first occurs after the one before: a later occurrence leaves the rest of the
  * pattern fewer characters. */
-export function findPattern(pattern: WildcardPattern, text: string, ctx: EvalCtx, from: number, whole = false): number {
+export function findPattern(pattern: WildcardPattern, text: string, from: number, whole = false): number {
   let start = -1;
   let end = from;
   for (const [i, part] of pattern.entries()) {
     // The first part of a whole match begins the text, and the last ends it.
     const close = whole && i === pattern.length - 1;
     const first = close ? text.length - part.length : end;
-    const at = first < end || (whole && !i && first) ? -1 : findPart(part, text, first, close || (whole && !i) ? first : Infinity, ctx);
+    const at = first < end || (whole && !i && first) ? -1 : findPart(part, text, first, close || (whole && !i) ? first : Infinity);
     if (at < 0) return -1;
     if (!i) start = at;
     end = at + part.length;
@@ -552,10 +554,9 @@ export function findPattern(pattern: WildcardPattern, text: string, ctx: EvalCtx
 }
 
 /** Equality of a text cell with a text operand (`=`, `<>` or no operator). */
-export function textOperandMatch(pattern: WildcardPattern | string, text: string, ctx: EvalCtx): boolean {
-  spend(ctx, text.length >> 3);
+export function textOperandMatch(pattern: WildcardPattern | string, text: string): boolean {
   const folded = foldText(text);
-  return typeof pattern === 'string' ? folded === pattern : findPattern(pattern, folded, ctx, 0, true) === 0;
+  return typeof pattern === 'string' ? folded === pattern : findPattern(pattern, folded, 0, true) === 0;
 }
 
 // ── Text that may be a number ──────────────────────────────────────────────

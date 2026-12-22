@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createFormulaWorkBudget, evaluateFormula } from './formula-fixture.js';
+import { evaluateFormula } from './formula-fixture.js';
 import type { Cell, CellValue, DefinedName } from './types.js';
 
 // #1547: references, operators, element-wise evaluation, lookup, statistical
@@ -62,19 +62,6 @@ describe('references', () => {
     expect(result('A1=A1048576', at(3))).toBe(true);
     expect(result('A1=A1048576', at(2))).toBe(false);
     expect(result('XFD1', { ...data, col: 2 })).toBe(1);
-  });
-
-  it('charges a scan of a stored range, and an indexed count once', () => {
-    const rows = Array.from({ length: 5000 }, (_, i): Raw[] => [i, `t${i}`]);
-    const spent = (formula: string) => {
-      const budget = createFormulaWorkBudget();
-      const before = budget.remaining;
-      evaluateFormula(formula, { ...sheet(rows), budget });
-      return before - budget.remaining;
-    };
-    expect(spent('COUNTIF($A:$A,">"&A1)')).toBeGreaterThan(5000);
-    expect(spent('COUNTIF($A:$A,A1)')).toBeLessThan(100);
-    expect(spent('MATCH(B1,$B:$B,0)')).toBeLessThan(100);
   });
 });
 

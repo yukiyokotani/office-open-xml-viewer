@@ -21,7 +21,7 @@ const mondays = (serial: number, ctx: EvalCtx) => serial + (ctx.date1904 ? 4 : 5
 /** The distinct holidays that fall on a weekday, in ascending order. */
 function holidays(v: EvalValue | undefined, ctx: EvalCtx): number[] {
   const days = new Set<number>();
-  for (const x of v === undefined ? [] : flatten(v, ctx)) {
+  for (const x of v === undefined ? [] : flatten(v)) {
     if (x instanceof FormulaErrorValue) throw new FormulaFailure('error', x.code);
     if (x === null) continue;
     // Text that Excel may read as a date is left to it.

@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { beginCfPass, compileCf, evaluateCf, textRules } from './conditional-format.js';
-import { evaluateFormula, workDone, workKept } from './formula-fixture.js';
-import { FormulaFailure } from './formula-values.js';
+import { evaluateFormula } from './formula-fixture.js';
+import { EvalArray, FormulaFailure } from './formula-values.js';
 import type { CellValue, CfRule, Dxf, Worksheet } from './types.js';
 
 // The cost of conditional-formatting formulas (#1547): a rule is drawn for all
@@ -18,8 +18,9 @@ const DXFS: Dxf[] = ['#111111', '#222222'].map((fgColor) => (
 const BOLD = { font: { bold: true }, fill: null, border: null } as unknown as Dxf;
 
 const COLS = 8;
-/** `rows` rows of `row(r)` under a header, with one rule on them per formula. */
-function sheet(rows: number, row: (r: number) => Raw[], formulas: string[], rule: Partial<CfRule> = {}, dxfs = DXFS) {
+const column = (c: number): string => (c < 26 ? '' : String.fromCharCode(64 + Math.floor(c / 26))) + String.fromCharCode(65 + c % 26);
+/** `rows` rows of `row(r)` under a header, with one rule on them per formula, down to `bottom`. */
+function sheet(rows: number, row: (r: number) => Raw[], formulas: string[], rule: Partial<CfRule> = {}, dxfs = DXFS, bottom = rows) {
   const worksheet: Worksheet = {
     name: 'Sheet1',
     rows: Array.from({ length: rows }, (_, i) => ({
@@ -29,19 +30,24 @@ function sheet(rows: number, row: (r: number) => Raw[], formulas: string[], rule
     colWidths: {}, rowHeights: {}, defaultColWidth: 8.43, defaultRowHeight: 15,
     mergeCells: [], freezeRows: 0, freezeCols: 0, images: [], charts: [],
     conditionalFormats: formulas.map((formula, i) => ({
-      sqref: [{ top: 2, left: 1, bottom: rows, right: COLS }],
+      sqref: [{ top: 2, left: 1, bottom, right: COLS }],
       rules: [{ type: 'expression', formula, dxfId: i, priority: i + 1, stopIfTrue: false, ...rule } as CfRule],
     })),
   };
   return compileCf(worksheet, undefined, dxfs);
 }
 
-/** The work done for one cell of a sheet with one rule. */
-const work = (cf: ReturnType<typeof compileCf>, row: number, col = 1) => {
-  const before = workKept(cf.sheet!);
-  evaluateCf(cf.cellIndex.get(`${row}:${col}`), row, col, cf, DXFS);
-  return workDone(cf.compiled[0]!.formulas![0]!, cf.sheet!) + workKept(cf.sheet!) - before;
-};
+/** Counts the elements of areas and arrays that are read from now on. */
+function countReads(): () => number {
+  let reads = 0;
+  const { at } = EvalArray.prototype;
+  const { get } = Object.getOwnPropertyDescriptor(EvalArray.prototype, 'values')!;
+  vi.spyOn(EvalArray.prototype, 'at').mockImplementation(function (this: EvalArray, i) { reads++; return at.call(this, i); });
+  vi.spyOn(EvalArray.prototype, 'values', 'get').mockImplementation(function (this: EvalArray) { reads += this.length; return get!.call(this); });
+  return () => reads;
+}
+afterEach(() => { vi.restoreAllMocks(); });
+
 /** How many results were computed and kept. */
 const results = (cf: ReturnType<typeof compileCf>) => [...cf.sheet!.store.results.values()].reduce((sum, all) => sum + all.size, 0);
 const refused = (cf: ReturnType<typeof compileCf>) => cf.compiled.map(({ formulas }) => formulas![0]!.node instanceof FormulaFailure);
@@ -57,6 +63,18 @@ function paint(cf: ReturnType<typeof compileCf>, top: number): number[] {
     }
   }
   return counts;
+}
+
+/** The bold cells of `cf`'s first `cols` columns as the row-height sweep finds them. */
+function sweep(cf: ReturnType<typeof compileCf>, rows: number, cols = 1): number {
+  beginCfPass(cf);
+  const dxfs = cf.compiled.map(() => BOLD);
+  const rules = textRules(cf, dxfs);
+  let bold = 0;
+  for (let row = 2; row <= rows; row++) {
+    for (let col = 1; col <= cols; col++) if (evaluateCf(cf.cellIndex.get(`${row}:${col}`), row, col, cf, dxfs, rules).fontBold) bold++;
+  }
+  return bold;
 }
 
 const ROWS = 5000;
@@ -112,15 +130,6 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     expect(paint(cf, 2)).toEqual([50 * COLS, 0]);
   });
 
-  /** The bold rows of `cf` as the row-height sweep finds them. */
-  const sweep = (cf: ReturnType<typeof compileCf>, rows: number) => {
-    beginCfPass(cf);
-    const rules = textRules(cf, [BOLD]);
-    let bold = 0;
-    for (let row = 2; row <= rows; row++) if (evaluateCf(cf.cellIndex.get(`${row}:1`), row, 1, cf, [BOLD], rules).fontBold) bold++;
-    return bold;
-  };
-
   it('formats in a sweep what it formats in a paint', () => {
     const cf = sheet(2000, DESCRIPTIONS, [contains(2000)], {}, [BOLD]);
     expect(sweep(cf, 2000)).toBe(1999);
@@ -136,13 +145,15 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
   });
 
   it.each([
-    ['VLOOKUP($A2,$A:$Z,5,FALSE)>4000', 60], ['COUNTIF($A:$A,$A2)>1', 60], ['COUNTIF(A:A,A2)>1', 60], ['MATCH($A2,$A:$A,0)<9', 60],
-    ['$B2=INDEX($C:$C,MATCH($A2,$A:$A,0))+1', 60], ['COUNTIFS($A:$A,$A2,$B:$B,">0")>1', 60],
-    // One unit for each value there is, and none for the blanks below.
-    ['SUM($B:$B)>0', 20_100],
-  ])('reads %s off an index, without the blank cells', (formula, most) => {
-    const cf = sheet(20_000, (r) => [`ID${r % 19_980}`, r, r, r, r % 5000, r, r, r], [formula]);
-    for (const row of [2, 10_000, 19_990]) expect(work(cf, row)).toBeLessThan(most);
+    'VLOOKUP($A2,$A:$Z,5,FALSE)>4000', 'COUNTIF($A:$A,$A2)>1', 'COUNTIF(A:A,A2)>1', 'COUNTIF($A$2:$A2,$A2)>1', 'MATCH($A2,$A:$A,0)<9',
+    '$B2=INDEX($C:$C,MATCH($A2,$A:$A,0))+1', 'COUNTIFS($A:$A,$A2,$B:$B,">0")>1', 'SUMIF($A:$A,$A2,$B:$B)>1', 'COUNTIF($F$2:$F2,$F2)>1',
+    'COUNTIFS($F$2:$F2,$F2,$A$2:$A2,$A2)>1', 'COUNTIF($G$2:$G2,$G2)>1', 'COUNTIF($H$2:$H2,$H2)>1',
+  ])('reads %s off an index in a sweep, without the blank cells', (formula) => {
+    const cf = sheet(20_000, (r) => [`ID${r % 19_980}`, r, r, r, r % 5000, r % 2 ? 0 : r, r % 2 > 0, r % 2 ? '#N/A' : ''], [formula], {}, [BOLD]);
+    expect(refused(cf)).toEqual([false]);
+    const reads = countReads();
+    for (const row of [2, 10_000, 19_990]) evaluateCf(cf.cellIndex.get(`${row}:1`), row, 1, cf, DXFS);
+    expect(reads()).toBeLessThan(60);
   });
 
   it('admits a count of each whole row', () => {
@@ -151,26 +162,212 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     expect(paint(cf, 900)).toEqual([50 * COLS, 0]);
   });
 
-  // A wildcard in a cell cannot be seen beforehand.
-  const WILD = (r: number): Raw[] => [r === 40 ? '*x*' : 'x', `${'text '.repeat(110)}${r}`, 0, 'Late'];
-  const FEW = 'COUNTIF($B$2:$B$5000,$A2)=0';
+  // One cell with a text as long as Excel admits, among short ones.
+  const NOTES = (r: number): Raw[] => [`status${r % 20}`, 'short', r === 20 ? 'word '.repeat(6553) : 'x', r];
 
-  it('gives up a rule for good at a cell that needs far too much work', () => {
-    for (const formulas of [[FEW], [FEW, '$D2="Late"', `${FEW}+0`]]) {
-      const cf = sheet(5000, WILD, formulas, { stopIfTrue: true });
-      expect(evaluateCf(cf.cellIndex.get('39:1'), 39, 1, cf, DXFS).fill?.fgColor).toBe('#111111');
-      expect(evaluateCf(cf.cellIndex.get('40:1'), 40, 1, cf, DXFS).fill?.fgColor).not.toBe('#111111');
-      for (let i = 0; i < 2; i++) expect(paint(cf, 2)[0]).toBe(0);
-    }
+  it.each([[1, 'a colour', {}, DXFS], [5, 'a colour', {}, DXFS], [1, 'bold', {}, [BOLD]], [5, 'bold', {}, [BOLD]], [1, 'stopIfTrue', { stopIfTrue: true }, DXFS]] as const)(
+    'applies 20 "contains" rules of %d words with %s beside a very long text', (words, _, rule, dxfs) => {
+      const formulas = Array.from({ length: 20 }, (_, i) => (
+        `OR(${Array.from({ length: words }, (_, w) => `ISNUMBER(SEARCH("status${i}${w ? `-${w}` : ''}",A2))`).join()})`));
+      const cf = sheet(2000, NOTES, formulas, rule, Array.from({ length: 20 }, () => dxfs[0]!));
+      expect(refused(cf)).not.toContain(true);
+      const applied = (row: number) => {
+        const effect = evaluateCf(cf.cellIndex.get(`${row}:1`), row, 1, cf, Array.from({ length: 20 }, () => dxfs[0]!));
+        return effect.fill != null || effect.fontBold === true;
+      };
+      for (let draw = 0; draw < 2; draw++) {
+        beginCfPass(cf);
+        for (let row = 2; row <= 2000; row++) if (!applied(row)) expect([draw, row]).toEqual('formatted');
+      }
+    });
+
+  it('does not look at the sheet for a formula of single cells', () => {
+    const cf = sheet(100, NOTES, ['NOT(ISERROR(SEARCH("status1",$A2)))', '$D2>5']);
+    paint(cf, 2);
+    expect(cf.sheet!.store.grid).toBeUndefined();
   });
 
-  it('gives up the same rules whether a result was kept before or not', () => {
-    // The first rule may do more for a cell than the second, which has to
-    // evaluate the whole sheet.
-    for (const order of [[0, 1], [1, 0]]) {
-      const cf = sheet(5000, WILD, [FEW, FEW], {}, [DXFS[0]!, BOLD]);
-      for (const i of order) evaluateCf(cf.cellIndex.get('40:1'), 40, 1, cf, [DXFS[0]!, BOLD], [cf.compiled[i]!]);
-      expect(refused(cf)).toEqual([false, true]);
+  it.each([['viewport', 0, DXFS, 2 ** 27], ['whole sheet', 1, [BOLD], 2 ** 28]] as const)('admits a formula up to the limit of a %s, and all up to twice that', (_, kind, dxfs, limit) => {
+    const rows = 1000;
+    const used = (formulas: string[]) => sheet(rows, orders, formulas, {}, formulas.map(() => dxfs[0]!)).sheet!.store.admitted[kind];
+    const terms = (n: number, i = 0) => `SUMPRODUCT(${Array.from({ length: n }, () => `($D$2:$D$${rows}<=$D2)`).join('*')})>${i}`;
+    const largest = Math.max(...Array.from({ length: 400 }, (_, n) => (kind ? n % 40 : n) + 1).map((n) => used([terms(n)])));
+    expect(largest).toBeLessThanOrEqual(limit);
+    expect(largest).toBeGreaterThan(0.9 * limit);
+    const all = used(Array.from({ length: 100 }, (_, i) => terms(kind ? 5 : 40, i)));
+    expect(all).toBeLessThanOrEqual(2 * limit);
+    expect(all).toBeGreaterThan(1.8 * limit);
+  });
+
+  it('charges a rule on whole columns for the rows that hold data', () => {
+    const formula = `SUMPRODUCT(($A$2:$A$1000<=$A2)*($D$2:$D$1000<=$D2))>0`;
+    const [short, long] = [1000, 1_048_576].map((bottom) => sheet(1000, orders, [formula], {}, [BOLD], bottom).sheet!.store.admitted[1]);
+    expect(short).toBeGreaterThan(0);
+    expect(long).toBe(short);
+  });
+
+  it('never counts work in proportion to the cells of the sheet', () => {
+    const cf = sheet(2000, orders, Array.from({ length: 300 }, (_, i) => `COUNTIF($A2:$D2,"x${i}*")+SUM($A2:$D2)>0`), { stopIfTrue: true });
+    expect(refused(cf)).not.toContain(true);
+    expect(cf.sheet!.store.admitted).toEqual([0, 0]);
+  });
+
+  it.each([
+    ['one pattern', (r: number) => (r === 40 ? 'why?' : `n${r % 19_990}`), 'COUNTIF($A$2:$A$20000,$A2)>1'],
+    ['one pattern in an expanding range', (r: number) => (r === 40 ? 'why?' : `n${r % 19_990}`), 'COUNTIF($A$2:$A2,$A2)>1'],
+    ['one pattern in a computed criterion', (r: number) => (r === 40 ? 'why?' : `n${r % 19_990}`), 'COUNTIF($A$2:$A$20000,TRIM($A2))>1'],
+    ['one pattern repeated in many rows', (r: number) => (r % 3 ? '?' : `n${r % 19_990}`), 'COUNTIF($A$2:$A$20000,$A2)>1'],
+  ])('checks 20,000 rows for duplicates in spite of %s', (_, id, formula) => {
+    const rows = 20_000;
+    const cf = sheet(rows, (r) => [id(r), r], [formula], {}, [BOLD]);
+    expect(refused(cf)).toEqual([false]);
+    const counts = new Map<string, number>();
+    let duplicates = 0;
+    for (let r = 2; r <= rows; r++) counts.set(id(r), (counts.get(id(r)) ?? 0) + 1);
+    counts.forEach((n) => { if (n > 1) duplicates += formula.includes('$A2,') ? n - 1 : n; });
+    // `why?` matches itself only.
+    expect(sweep(cf, rows)).toBe(duplicates);
+  });
+
+  it('leaves out a check of which every other criterion is a pattern, in every cell', () => {
+    const cf = sheet(20_000, (r) => [r % 2 ? `*${r}*` : `n${r}`], ['COUNTIF($A$2:$A$20000,$A2)>0'], {}, [BOLD]);
+    expect(refused(cf)).toEqual([true]);
+    expect(sweep(cf, 50)).toBe(0);
+  });
+
+  it('leaves out a search that takes far more than linear time, in every cell', () => {
+    // Every start of the pattern has to be compared for a long way.
+    const search = (rows: number, needle: string) => sheet(rows, () => ['b'.repeat(30_000), needle], ['ISNUMBER(SEARCH($B2,$A2))'], {}, [BOLD]);
+    const slow = `${'b'.repeat(200)}?c`;
+    expect(refused(search(1000, slow))).toEqual([true]);
+    expect(refused(search(1000, slow.replace('?', 'b')))).toEqual([false]);
+    expect(refused(sheet(1000, () => ['b'.repeat(30_000), 'b'.repeat(200)], ['ISNUMBER(SEARCH($B2&"?c",$A2))'], {}, [BOLD]))).toEqual([true]);
+    // Among short texts it is not that much, whatever else is long.
+    const long = 'b'.repeat(32_000);
+    for (const formula of ['ISNUMBER(SEARCH($B2,$A2))', 'ISNUMBER(SEARCH($A2,$B2))', 'SUMPRODUCT(--ISNUMBER(SEARCH($B2,$A$2:$A$500)))>0']) {
+      const notes = sheet(2000, (r) => [r === 7 ? long : `note ${r}`, r === 9 ? slow : r === 7 ? long : 'no?e'], [formula], {}, [BOLD]);
+      expect([formula, refused(notes)]).toEqual([formula, [false]]);
+    }
+    expect(refused(sheet(20_000, (r) => [r === 7 ? long : `note ${r}`, 'no?e'], ['ISNUMBER(SEARCH($B2,$A2))'], {}, [BOLD]))).toEqual([false]);
+    // The longest of both columns in one row.
+    const one = sheet(300, (r) => (r === 7 ? [long, `${long.slice(16_000)}?c`] : ['x', 'y']), ['ISNUMBER(SEARCH($B2,$A2))'], {}, [BOLD]);
+    expect(one.sheet!.store.admitted[1]).toBeGreaterThan(16_000 * 16_000 / 8);
+  });
+
+  it('charges the texts of a cell for the row they are in', () => {
+    const joined = (cell: string, text: (r: number) => string) => sheet(1000, (r) => [text(r), 'x'], [`SUMPRODUCT(--(${cell}&$B$2:$B$1000="x"))>0`], {}, [BOLD]);
+    expect(refused(joined('$A2', (r) => (r === 9 ? 'k'.repeat(32_000) : 'k')))).toEqual([false]);
+    expect(refused(joined('$A2', () => 'k'.repeat(32_000)))).toEqual([true]);
+    // Two rows above, which is the last row of the sheet for the first cell.
+    const [cost, above] = ['$A2', '$A1048576'].map((cell) => joined(cell, () => 'k'.repeat(300)).sheet!.store.admitted[1]);
+    expect(cost).toBeGreaterThan(1000 * 1000 * 300 / 4);
+    expect(above! / cost!).toBeCloseTo(1, 1);
+  });
+
+  it('searches for a long text in linear time', () => {
+    const text = 'b'.repeat(32_000);
+    const cf = sheet(200, () => [text, `${text.slice(24_000)}c${text.slice(24_000)}`], ['ISERROR(FIND($B2,$A2))', 'ISERROR(SEARCH($B2&"*"&$B2,$A2))'], {}, [BOLD, BOLD]);
+    const start = performance.now();
+    expect(sweep(cf, 200)).toBe(199);
+    // Some 100 ms for each search otherwise.
+    expect(performance.now() - start).toBeLessThan(5000);
+  });
+
+  it('charges a pattern with ? for the length of both texts', () => {
+    const cost = (pattern: string) => sheet(200, () => ['b'.repeat(300)], [`COUNTIF($A$2:$A2,"${pattern}")>0`], {}, [BOLD]).sheet!.store.admitted[1];
+    expect(cost(`*${'b'.repeat(50)}?c*`)).toBeGreaterThan(5 * cost(`*${'b'.repeat(50)}c*`));
+  });
+
+  it('indexes long texts by what tells them apart', () => {
+    const text = (r: number) => 'k'.repeat(20_000) + (r % 200);
+    const cf = sheet(400, (r) => [text(r)], ['SUMPRODUCT(--($A$2:$A$400=$A2))>1'], {}, [BOLD]);
+    // 1 and 200 stand once in rows 2 to 400.
+    expect(sweep(cf, 400)).toBe(398);
+    const { equal } = cf.sheet!.store.grid!.columns.get(1)!.index!;
+    expect(Math.max(...[...equal.keys()].map((key) => String(key).length))).toBeLessThan(20);
+  });
+
+  it('compiles a formula of 130,000 references', () => {
+    const cf = sheet(3, orders, [`SUM($B$1:$B$3)${'+B2'.repeat(130_000)}>0`]);
+    expect(refused(cf)).toEqual([false]);
+  });
+
+  it('charges a scan of an area without an index beside an indexed one', () => {
+    const cf = sheet(20_000, orders, ['COUNTIFS(INDEX($A$2:$D$20000,0,1),"<>"&$A2,$C$2:$C$20000,"Late")>0'], {}, [BOLD]);
+    expect(refused(cf)).toEqual([true]);
+  });
+
+  it('charges a lookup without an exact match for the whole line', () => {
+    const formulas = ['MATCH($A2,$B$2:$B$20000,0)>0', 'MATCH($A2,$B$2:$B$20000)>0', 'MATCH($A2,$B$2:$B$20000,-1)>0', 'VLOOKUP($A2,$B:$C,2)>0'];
+    expect(formulas.map((formula) => refused(sheet(20_000, orders, [formula], {}, [BOLD]))[0])).toEqual([false, true, true, true]);
+  });
+
+  it('admits a count of a computed text in a whole column', () => {
+    const cf = sheet(20_000, (r) => [`n${r % 19_990}`], ['COUNTIF($A:$A,$A2&"")>1'], {}, [BOLD]);
+    expect(refused(cf)).toEqual([false]);
+    // The first ten names occur again.
+    expect(sweep(cf, 20)).toBe(9);
+  });
+
+  it('charges for the texts a function returns', () => {
+    const count = (code: (r: number) => string) => (
+      sheet(20_000, (r) => [`n${r}`, `c${r}`, code(r)], ['COUNTIF($A$2:$A$20000,VLOOKUP($B2,$B$2:$C$20000,2,FALSE))>0'], {}, [BOLD]));
+    expect(refused(count((r) => `n${r}`))).toEqual([false]);
+    // Every row may look up the only pattern.
+    expect(refused(count((r) => (r === 9 ? '*9' : `n${r}`)))).toEqual([true]);
+    const joined = (last: string) => sheet(1000, () => Array.from({ length: 9 }, () => 'k'.repeat(200)),
+      [`SUMPRODUCT(--(LEFT($I$2:$I$1000,1)<CONCAT($A2:$${last}2)))>0`], {}, [BOLD]);
+    expect(refused(joined('B'))).toEqual([false]);
+    expect(refused(joined('H'))).toEqual([true]);
+  });
+
+  it.each([
+    ['SUMPRODUCT(--(INDEX($A$2:$D$20000,0,1)<=$A2))>0', true], ['SUMPRODUCT(--(INDEX($A$2:$D$20000,$D2+1,1)<=$A2))>0', false],
+    ['SUMPRODUCT(ROUND($D$2:$D$5000,$D2),$D$2:$D$5000)>0', true], ['SUM($D$2:$D$5000,$D2)>0', false],
+    [`SUMPRODUCT(--($D$2:$D$2000${'%'.repeat(400)}<=$D2))>0`, true], ['SUMPRODUCT(--($D$2:$D$2000%<=$D2))>0', false],
+    // Only the cells that hold a value.
+    ['SUM($D$2:$Z2)>0', false], ['SUM($A$2:$D2,$A$2:$D2)>0', true],
+  ])('leaves out %s: %s', (formula, expected) => {
+    expect(refused(sheet(formula.includes('20000') ? 20_000 : 5000, orders, [formula], {}, [BOLD]))).toEqual([expected]);
+  });
+
+  it('leaves out a computed 0 as a place in INDEX', () => {
+    const cf = sheet(20, orders, ['SUM(INDEX($B$1:$B$20,$B2-$B2))>0', 'SUM(INDEX($B$1:$B$20,0))>0']);
+    expect(paint(cf, 2)).toEqual([0, 19 * COLS]);
+  });
+
+  // The estimate against the elements an evaluation of all cells reads, on data
+  // that defeats an index or a guess.
+  const DATA: Record<string, (r: number) => Raw> = {
+    different: (r) => `n${r}`, few: (r) => `c${r % 3}`, skewed: (r) => (r % 10 ? 'big' : `u${r}`), zeros: (r) => (r % 2 ? 0 : r), blanks: (r) => (r % 2 ? null : r),
+    'blanks and zeros': (r) => (r % 3 ? null : 0), 'a zero for a blank': (r) => (r === 9 ? null : 0), logicals: (r) => r % 2 > 0, 'spelled logicals': (r) => (r % 2 ? 'TRUE' : r % 4 > 0),
+    'numbers as text': (r) => `0${r}`, 'no case fold': (r) => (r % 2 ? `ß${r}` : `x${r}`), 'empty texts': (r) => (r % 2 ? '' : `a${r}`),
+    patterns: (r) => (r % 5 ? `n${r}` : `*${r}`), 'one pattern': (r) => (r % 3 ? '?' : `n${r}`), orders: (r) => (r % 4 ? `n${r}` : `<n${r}`),
+    all: (r) => [r, `t${r}`, null, true, '', 0, '0'][r % 7]!,
+  };
+  const LAST = 700;
+  it.each(Object.keys(DATA))('reads no more than estimated on %s', (name) => {
+    const value = DATA[name]!;
+    const row = (r: number) => [value(r), value((r * 7) % LAST + 1), `x${r}`];
+    const [a, b] = [`$A$2:$A$${LAST}`, `$B$2:$B$${LAST}`];
+    for (const formula of [
+      `COUNTIF(${a},$A2)>1`, 'COUNTIF($A$2:$A2,$A2)>1', 'COUNTIF($A:$A,$A2)>1', `COUNTIF(${a},$A2&"")>1`, `COUNTIF(${a},$C2)>1`,
+      `COUNTIFS(${a},$A2,${b},$B2)>1`, 'COUNTIFS($A$2:$A2,$A2,$B$2:$B2,$B2)>1', 'COUNTIFS($B$2:$B2,"<>x",$A$2:$A2,$A2)>1', 'COUNTIFS($A:$A,$A2-$A2)>1',
+      `SUMIF(${a},$A2,${b})>1`, 'SUMIF($A$2:$A2,$A2,$B$2:$B2)>1', `SUMIFS(${b},${a},$A2)>1`, `COUNTIF(${a},"*"&$A2)>1`, `COUNTIF(${a},"<"&$A2)>1`,
+      `MATCH($A2,${a},0)>1`, 'MATCH($A2,$B$2:$B2,0)>1', `MATCH($A2,${a})>1`, 'VLOOKUP($A2,$A:$B,2,FALSE)>1', 'VLOOKUP($A2,$A:$B,2)>1', `HLOOKUP($A2,${a},1,FALSE)>1`,
+      `SUMPRODUCT((${a}=$A2)*(${b}<>$B2))>1`, `SUMPRODUCT(--(${a}<=$A2))>1`, `SUMPRODUCT(--ISNUMBER(SEARCH($A2,${b})))>0`, `SUM(IF(${a}=$A2,1,0))>1`,
+      `SUMPRODUCT(1/COUNTIF($A$2:$A2,$A$2:$A2&""))>5`, `$A2>LARGE(${a},2)`, 'SUM($A$2:$B2)>5', 'COUNTBLANK($A$2:$A2)>5', `SUM(INDEX($A$2:$B$${LAST},2)*1)>0`,
+    ]) {
+      const cf = sheet(LAST, row, [formula], {}, [BOLD]);
+      // Hundreds of patterns for each row.
+      if (formula.includes('1/COUNTIF') && refused(cf)[0]) continue;
+      expect([formula, refused(cf)]).toEqual([formula, [false]]);
+      const reads = countReads();
+      for (let r = 2; r <= LAST; r++) evaluateCf(cf.cellIndex.get(`${r}:1`), r, 1, cf, [BOLD]);
+      const read = reads();
+      vi.restoreAllMocks();
+      const estimated = Math.max(cf.sheet!.store.admitted[1], 64 * (cf.cellIndex.size + LAST));
+      if (read > estimated) expect([formula, read]).toEqual([formula, `at most ${estimated}`]);
     }
   });
 
@@ -186,16 +383,37 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     expect(refused(sheet(ROWS, orders, Array.from({ length: 200 }, (_, i) => `$D2>${i}`)))).not.toContain(true);
   });
 
-  it('does the work of a constant part once, however long the inputs of others are', () => {
-    // Every row has a key of 30,000 characters, more than is kept in all.
-    const cf = sheet(700, (r) => ['k'.repeat(30_000) + r, r],
-      ['AND(SUMPRODUCT(LEN($B$1:$B$300)*1)>0,SUMPRODUCT(--(LEFT($A$1:$A$9,3)=LEFT($A2,3)))>=0)']);
-    const constant = [...cf.sheet!.store.results].find(([call]) => call.includes('LEN'))![1];
-    evaluateCf(cf.cellIndex.get('2:1'), 2, 1, cf, DXFS);
-    const [kept] = constant.values();
-    expect(kept).toBeDefined();
-    for (let row = 3; row <= 700; row++) evaluateCf(cf.cellIndex.get(`${row}:1`), row, 1, cf, DXFS);
-    expect([...constant.values()][0]).toBe(kept);
+  it('keeps results by the cell of a long text, not by the text', () => {
+    const cf = sheet(700, (r) => ['k'.repeat(30_000) + r, r], ['SUMPRODUCT(--(LEFT($A$1:$A$90,3)=LEFT($A2,3)))>0']);
+    for (let row = 2; row <= 700; row++) evaluateCf(cf.cellIndex.get(`${row}:1`), row, 1, cf, DXFS);
+    const [keys] = [...cf.sheet!.store.results.values()].map((all) => [...all.keys()]);
+    expect(keys).toHaveLength(699);
+    expect(Math.max(...keys!.map((key) => key.length))).toBeLessThan(40);
+  });
+
+  it('bounds the memory of the kept results', () => {
+    const cf = sheet(1000, (r) => Array.from({ length: 100 }, (_, c) => 'k'.repeat(240) + r + c),
+      [`COUNTIF($A$1:$B$50,LEFT(${Array.from({ length: 100 }, (_, c) => `$${column(c)}2`).join('&')},9))>0`]);
+    sweep(cf, 1000);
+    // A key of 100 texts takes some 1,600 of 2^20 units.
+    expect(results(cf)).toBeGreaterThan(100);
+    expect(results(cf)).toBeLessThan(700);
+  });
+
+  it('finds the first of many equal values without listing them', () => {
+    const cf = sheet(20_000, () => ['same'], ['MATCH($A2,$A$2:$A2,0)=1']);
+    paint(cf, 2);
+    const { push } = Array.prototype;
+    let pushed = 0;
+    let fill;
+    Array.prototype.push = function (...items) { pushed++; return push.apply(this, items); };
+    try {
+      fill = evaluateCf(cf.cellIndex.get('9000:1'), 9000, 1, cf, DXFS).fill;
+    } finally {
+      Array.prototype.push = push;
+    }
+    expect(fill).not.toBeNull();
+    expect(pushed).toBeLessThan(50);
   });
 
   it('does not repeat work for a paint of the same rows', () => {

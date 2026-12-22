@@ -6,7 +6,7 @@ import {
   beginFormulaPass, cellValueToEval, compileRuleFormula, evaluateRule, type FormulaEvaluation, formulaEvaluationToBool, type RuleFormula,
   type SheetCtx, sheetContext,
 } from './formula.js';
-import { applyCmp, EvalArray, type EvalCtx, FormulaErrorValue, FormulaFailure, type PlainScalar } from './formula-values.js';
+import { applyCmp, EvalArray, FormulaErrorValue, FormulaFailure, type PlainScalar } from './formula-values.js';
 import { buildCellCoordinateIndex } from './renderer-coordinate-index.js';
 import { getWorksheetPolicy } from './worksheet-policy-context.js';
 
@@ -314,14 +314,12 @@ const CELL_IS_OPERATORS: ReadonlySet<string> = new Set([
   'beginsWith', 'endsWith',
 ]);
 
-const UNMETERED = { budget: { remaining: Infinity } } as EvalCtx;
-
 /** Compares as the operators of a formula do (see `applyCmp`): a blank cell or
  * operand reads as 0 or empty text, and numbers precede text and text the
  * logicals. The bounds of a range may be in either order. All of this was
  * observed in a PDF export. */
 function cellIsMatch(value: PlainScalar, operator: string, args: PlainScalar[]): boolean {
-  const is = (op: string, i = 0) => applyCmp(op, value, args[i]!, UNMETERED);
+  const is = (op: string, i = 0) => applyCmp(op, value, args[i]!);
   const between = () => (is('>=') && is('<=', 1)) || (is('>=', 1) && is('<='));
   try {
     switch (operator) {

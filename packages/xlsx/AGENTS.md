@@ -31,12 +31,11 @@ This file records only XLSX-specific facts.
   cells or to none, in paints, row heights and text search alike:
   `compileRuleFormula` decides once, by an estimate of the work, in the order
   of the rules' priorities and within a total for the sheet. Never let earlier
-  paints, the scroll position or elapsed time decide. `allowance` is only a
-  guard against a hang: a rule whose data defeat the estimate is given up at the
-  first cell that needs far more, and all cells together stay within a fixed
-  amount of work. Scale thresholds are evaluated once, when
-  the rules are compiled. Another sheet's cells are unsupported, because each
-  sheet is parsed on its own. Full evaluation is tracked in #1547.
+  paints, the scroll position or elapsed time decide. Evaluation itself has no
+  limit, so the estimate (`measure`) has to be an upper bound: when an
+  evaluation path gets a new cost, add it there. Scale thresholds are evaluated
+  once, when the rules are compiled. Another sheet's cells are unsupported,
+  because each sheet is parsed on its own. Full evaluation is tracked in #1547.
 
 ## Directory Layout (main entries)
 
