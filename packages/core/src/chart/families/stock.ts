@@ -14,6 +14,7 @@ import {
 import {
   computeChartFrame,
   catAxisLabelBandH,
+  plotBottomPadPx,
   chartLegendBands,
   plotRightPad,
   chartAxisTitleBands,
@@ -42,7 +43,7 @@ import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForL
 import { axisTickOutwardExtentPx, axisLabelAscentPx, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, planValueAxis, axisLabelPx, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
-import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
+import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, drawSeriesDataLabels } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleBarPaint, drawDropLineEnvelopes, chartStyleRoleErrorBar } from '../shared/style-roles.js';
@@ -118,7 +119,7 @@ export function renderStockChart(
     sec != null && stockSeries.useSecondaryAxis === true;
 
   // ── Shared Cartesian frame (mirrors renderLineChart's band computation) ──
-  const titleBand = measuredCartesianTitleBand(ctx, chart, w, h, ptToPx);
+  const titleBand = officeTitleBand(ctx, chart, w, h, ptToPx);
   const titleFontPx = titleBand.fontPx;
   const titleTopPad = titleBand.topPad;
   const titleH = titleBand.bandH;
@@ -142,12 +143,13 @@ export function renderStockChart(
   const dataTableHeaderW = chartDataTableHeaderWidth(ctx, chart, ptToPx);
 
   const padT = titleH + legTopH + valAxFontPx / 2 + 2;
-  const padB = (hasDataTable
-    ? dataTableBaseH + dataTableGap
-    : catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent))
-    + catTitleH + legBottomH;
 
-  const topMargin = plotTopMarginPx(ctx, chart, h, valAxFontPx, ptToPx);
+  const topMargin = titleH + legTopH + plotTopMarginPx(ctx, chart, h, valAxFontPx, ptToPx);
+  const padB = plotBottomPadPx(
+    h, Math.max(padT, topMargin),
+    hasDataTable ? 0 : catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent),
+    (hasDataTable ? dataTableBaseH + dataTableGap : 0) + catTitleH + legBottomH, ptToPx,
+  );
   const phEst = h - Math.max(padT, topMargin) - padB;
   // A smoothed overlay line's automatic axis covers the curve it draws (see
   // smoothCurveExtent). The overlay is drawn in runs broken at blank values.
@@ -277,7 +279,7 @@ export function renderStockChart(
     l: legLeftW + Math.max(valAxFontPx * 2.2 + 4 + valLabelGapPx + valTitleW, dataTableHeaderW),
   };
 
-  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx);
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx, titleBand.lines);
 
   let stockFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
     titleBand,
@@ -304,7 +306,10 @@ export function renderStockChart(
   }
   const { px0, py0, pw } = stockFrame.plotRect;
   let { ph } = stockFrame.plotRect;
-  if (pw <= 0 || ph <= 0) return;
+  if (pw <= 0 || ph <= 0) {
+    drawLegendForLayout(ctx, chart, leg, x, y, w, h, px0, py0, pw, ph, titleH + 2, ptToPx);
+    return;
+  }
 
   const dataTableWidth = chartDataTableCategoryWidth(chart, pw, secLabelBandW + secTitleBandW);
   const dataTableLayout = hasDataTable

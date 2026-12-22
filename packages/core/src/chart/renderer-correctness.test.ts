@@ -1129,7 +1129,7 @@ it('wires the Word classic-column profile into bar auto-layout only', () => {
   expect(wordLayout.gridYs).toHaveLength(defaultLayout.gridYs.length);
   expect(wordLayout.gridYs.length).toBeGreaterThan(0);
   expect(Math.max(...defaultLayout.gridYs) - Math.max(...wordLayout.gridYs)).toBeCloseTo(3);
-  expect(Math.min(...defaultLayout.gridYs) - Math.min(...wordLayout.gridYs)).toBeCloseTo(1.4);
+  expect(Math.min(...wordLayout.gridYs)).toBeCloseTo(Math.min(...defaultLayout.gridYs));
   expect(wordLayout.rec.rects).toHaveLength(defaultLayout.rec.rects.length);
 });
 
@@ -6584,7 +6584,7 @@ describe('bar chart authored layout and fills', () => {
     expect(rec.strokeRects.filter(rect => rect.ss === '#595959' && rect.lw === 1)).toHaveLength(2);
   });
 
-  it('keeps a filled legend key at the Office-observed 7pt square and preserves its outline', () => {
+  it('sizes a filled legend key by its text as Office does and preserves its outline', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, baseModel({
       chartType: 'clusteredBar',
@@ -6601,15 +6601,16 @@ describe('bar chart authored layout and fills', () => {
       legendFontSizeHpt: 1500,
     }), RECT, 1);
 
+    // 0.45 of the 15 pt line.
     const key = rec.rects.find(rect =>
       rect.fs === '#FF00FF' && Math.abs(rect.w - rect.h) < 0.01 && rect.w < 10
-    );
-    expect(key).toMatchObject({ w: 7, h: 7 });
+    )!;
+    expect(key.w).toBeCloseTo(6.75, 9);
     expect(rec.strokeRects.some(rect =>
       rect.ss === '#000000'
       && rect.lw === 1
-      && Math.abs(rect.w - 6) < 0.01
-      && Math.abs(rect.h - 6) < 0.01
+      && Math.abs(rect.w - 5.75) < 0.01
+      && Math.abs(rect.h - 5.75) < 0.01
     )).toBe(true);
   });
 
@@ -6679,10 +6680,10 @@ describe('bar chart authored layout and fills', () => {
       showLegend: true,
       legendPos: 't',
       legendFontSizeHpt: 1000,
-    }), { x: 0, y: 0, w: 96, h: 200 }, 1);
+    }), { x: 0, y: 0, w: 80, h: 200 }, 1);
 
-    // The fixed 7pt keys leave the pair wider than the actual w - 8 content
-    // rectangle, so both rows must be reserved and painted from the same plan.
+    // The pair is wider than 90 % of the chart, so both rows must be reserved
+    // and painted from the same plan.
     const labels = rec.texts.filter(text => text.text === 'AAAAA' || text.text === 'BBBBB');
     expect(labels.map(label => label.text)).toEqual(['AAAAA', 'BBBBB']);
     expect(labels[1].y).toBeGreaterThan(labels[0].y);
@@ -6729,7 +6730,7 @@ describe('bar chart authored layout and fills', () => {
       showLegend: true,
       legendPos: 't',
       legendFontSizeHpt: 1000,
-    }), { x: 0, y: 0, w: 200, h: 200 }, 1);
+    }), { x: 0, y: 0, w: 190, h: 200 }, 1);
 
     const labels = rec.texts.filter(text => categories.includes(text.text));
     expect(labels.map(label => label.text)).toEqual(categories);
@@ -15911,7 +15912,7 @@ describe('CH9 — line/area smooth splines (§21.2.2.194)', () => {
     }));
   });
 
-  it('keeps axes solid after a dashed combo series and ends its legend key on a full dash', () => {
+  it('keeps axes solid after a dashed combo series and gives its legend key the width of Office', () => {
     const rec = strokedPolylineCtx();
     renderChart(rec.ctx, baseModel({
       chartType: 'clusteredBar',
@@ -15944,7 +15945,7 @@ describe('CH9 — line/area smooth splines (§21.2.2.194)', () => {
     const orangeKeys = rec.strokes.filter(stroke =>
       stroke.ss === '#ED7D31' && stroke.points.length === 2);
     expect(orangeKeys.some(stroke =>
-      Math.abs(stroke.points[1].x - stroke.points[0].x) === 37.5
+      Math.abs(Math.abs(stroke.points[1].x - stroke.points[0].x) - 25.2) < 1e-9
     )).toBe(true);
   });
 
