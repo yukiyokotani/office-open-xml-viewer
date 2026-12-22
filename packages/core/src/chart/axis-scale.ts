@@ -38,26 +38,37 @@ export function niceStep(range: number, targetSteps = 5): number {
 
 /**
  * The first step of the 1/2/5 ladder from `unit` on that leaves a line of tick
- * label text for each interval of a vertical axis and 12 pt, or one interval.
+ * label text for each interval of a vertical axis and 12 pt, or the last one
+ * that still takes away intervals.
+ *
+ * `fixed` bounds stay where they are; others move out to the unit.
  *
  * ECMA-376 leaves an omitted `<c:majorUnit>` (§21.2.2.103) to the application.
  * Measured in PDFs of Word for Windows: 465 of 472 automatic axes, 13 to 398 pt
  * long with labels of 8 to 28 pt in eight fonts, follow this rule, and so do
  * percent-stacked axes and axes with authored bounds. Five of the other seven
  * are low plots above a category axis title, where Word leaves one step more.
- * PowerPoint and Excel choose the same units.
+ * PowerPoint and Excel choose the same units in the 35 charts compared. In three
+ * PowerPoint charts 134 pt high, with values on both sides of zero and category
+ * labels at `low` or `high`, the unit is one step finer.
  */
 function unitWithLabelRoom(
-  unit: number, lo: number, hi: number, axisLenPt: number | undefined, labelLinePt: number,
+  unit: number, lo: number, hi: number, axisLenPt: number | undefined, labelLinePt: number, fixed = false,
 ): number {
   if (axisLenPt == null || !isFinite(axisLenPt)) return unit;
-  for (;;) {
-    const intervals = Math.ceil(hi / unit) - Math.floor(lo / unit);
-    if (!(intervals > 1 && intervals * labelLinePt + 12 > axisLenPt)) return unit;
+  const intervalsOf = (step: number): number => (
+    fixed ? Math.floor((hi - lo) / step + 1e-9) : Math.ceil(hi / step) - Math.floor(lo / step)
+  );
+  let intervals = intervalsOf(unit);
+  while (intervals > 1 && intervals * labelLinePt + 12 > axisLenPt) {
+    // An axis across zero, or one around a round number, keeps two intervals.
     const next = ceilingNiceStep(unit * 1.5);
-    if (!(next > unit) || !isFinite(next)) return unit;
+    const fewer = intervalsOf(next);
+    if (!(fewer < intervals && fewer > 0)) break;
     unit = next;
+    intervals = fewer;
   }
+  return unit;
 }
 
 /**
@@ -376,7 +387,7 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
     } else if (options.axisOrientation === 'vertical' && options.labelLinePt) {
       automaticMajor = unitWithLabelRoom(
         ceilingNiceStep(spanQuotient(explicitMin, explicitMax, 10)),
-        0, explicitMax - explicitMin, options.axisLenPt, options.labelLinePt,
+        explicitMin, explicitMax, options.axisLenPt, options.labelLinePt, true,
       );
     } else if (options.axisOrientation === 'vertical') {
       const axisTarget = options.axisLenPt != null

@@ -231,6 +231,24 @@ describe('planLinearValueAxis (bounded automatic value-axis policy)', () => {
     ))).toEqual([100, 50, 50, 20, 20, 10]);
   });
 
+  it('stays bounded on axes that are too low for their labels', () => {
+    const plan = (dataMin: number, dataMax: number, axisLenPt: number, bounds: object = {}) => planLinearValueAxis({
+      dataMin, dataMax, axisLenPt, labelLinePt: 11.17, axisOrientation: 'vertical', ...bounds,
+    });
+    for (const axisLenPt of [30, 12, 1, 0, -5]) {
+      expect(plan(-5, 10, axisLenPt).majorTicks, `${axisLenPt} pt`).toEqual([-20, 0, 20]);
+      expect(plan(-10, 5, axisLenPt).majorTicks).toEqual([-20, 0, 20]);
+      expect(plan(-3, -1, axisLenPt).majorTicks).toEqual([-5, 0]);
+      expect(plan(95, 103, axisLenPt).majorTicks).toEqual([90, 100, 110]);
+      expect(plan(-5, 10, axisLenPt, { explicitMin: -5, explicitMax: 10 }).majorTicks).toEqual([-5, 5]);
+      expect(plan(1, 3, axisLenPt, { explicitMin: 0, explicitMax: 4 }).majorTicks).toEqual([0, 2, 4]);
+      expect(automaticPercentMajorUnit(-100, 100, 'vertical', axisLenPt, 11.17)).toBe(100);
+      expect(automaticPercentMajorUnit(0, 100, 'vertical', axisLenPt, 11.17)).toBe(100);
+    }
+    expect(plan(-1e300, 1e300, 1).max).toBeLessThanOrEqual(1e301);
+    expect(plan(-Number.MAX_VALUE, Number.MAX_VALUE, 1).majorTicks.length).toBeGreaterThan(0);
+  });
+
   it('keeps an authored major unit authoritative over the automatic ten-interval rule', () => {
     expect(planLinearValueAxis({
       dataMin: 18,
