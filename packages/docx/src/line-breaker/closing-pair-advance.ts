@@ -4,7 +4,7 @@ import { checkedMetadataUtf16Work, checkedPrefixWorkTotal } from './prefix-work-
 import { segmentsHaveRtl } from '../bidi-line.js';
 import type { ParagraphLayoutContext } from '../layout-context.js';
 import { wordKerningApplies } from '../layout/line-compatibility.js';
-import { independentTextShapeRequest, sliceTextShapeRequest, textShapeRequestAtStart, type ParagraphLayoutSource, type TextShapeResult } from '../layout/text.js';
+import { independentTextShapeRequest, sliceTextShapeRequest, textShapeRequestAtStart, type ParagraphLayoutSource, type TextLayoutService, type TextShapeResult } from '../layout/text.js';
 import { fitsLineWidth } from './fit-search.js';
 import { segmentPiece } from './east-asian-autospace.js';
 import { segmentPunctuationRange } from './language-parts.js';
@@ -117,38 +117,51 @@ function divideMarkPairs(environment: LineLayoutEnvironment, segments: LayoutSeg
     const request = segment.textShapeRequest!, service = segment.textLayoutService!, kern = kerned(segment);
     const advance = (start: number, end: number): number =>
       service.shape({ ...sliceTextShapeRequest(request, start, end), measure: true, clusterGeometry: false }).advancePt;
-    const splits: Array<{ at: number; gapPt?: number }> = [];
+    const splits: Array<{ at: number; gapPt?: number; firstPt?: number }> = [];
     for (let at = 1; at < segment.text.length; at++) {
       const first = segment.text[at - 1]!, second = segment.text[at]!;
       if (!TRIMMED.has(first) || !TRIMMED.has(second)) continue;
       const closes = kern && pairCloses(first, markLanguage(segment, at - 1), second, markLanguage(segment, at));
-      if (closes && !closesAtSeam(first, second, segment, survives)) continue;
+      const atSeam = closesAtSeam(first, second, segment, survives);
+      if (closes && (!OPENING.has(second) || segment.punctuationCompressions?.some((mark) => mark.end === at))) continue;
       const cells = advance(at - 1, at) + advance(at, at + 1);
       // Two full-width cells: a proportional face keeps its own pair kerning.
       if (!equal(cells, 2 * segment.fontSize)) continue;
       const nativePt = advance(at - 1, at + 1) - cells;
       if (!equal(nativePt, 0)) {
-        splits.push({ at, gapPt: closes ? nativePt - addedToCellPt(segment, environment) / 2 : 0 });
-      } else if (closes) splits.push({ at });
+        const halfPt = closes ? -(segment.fontSize + addedToCellPt(segment, environment)) / 2 : 0;
+        splits.push(atSeam ? { at, gapPt: halfPt } : { at, gapPt: 0, firstPt: halfPt });
+      } else if (closes && atSeam) splits.push({ at });
     }
     if (splits.length === 0) continue;
     const bounds = [0, ...splits.map((split) => split.at), segment.text.length];
     const pieces = bounds.slice(1).map((end, i) => segmentPiece(segment, bounds[i]!, end));
-    splits.forEach(({ gapPt }, i) => {
+    splits.forEach(({ gapPt, firstPt = 0 }, i) => {
       if (gapPt === undefined) return;
+      const piece = pieces[i]!, end = piece.text.length;
       pieces[i + 1]!.autoSpaceBeforePt = gapPt;
-      if (gapPt < 0) dropPairCapacity(pieces[i]!, pieces[i]!.text.length, pieces[i + 1]);
+      if (firstPt < 0) piece.punctuationCompressions = Object.freeze([...(piece.punctuationCompressions ?? []), { end, adjustmentPt: firstPt }]);
+      if (gapPt + firstPt < 0) dropPairCapacity(piece, end, pieces[i + 1]);
     });
     segments.splice(index, 1, ...pieces);
     index += pieces.length - 1;
   }
 }
 
+/** Whether named families of the span's route draw both marks and the
+ * ideographic cell. Judged cluster by cluster, which needs no Canvas `lang`:
+ * a browser without it (WebKit) closes the same pairs. */
+function namedFaceDrawsPair(service: TextLayoutService, pair: string, span: TextShapeResult['spans'][number]): boolean {
+  return [...pair, '一'].every((text) => service.namedFamilyDrawsCluster?.({
+    text, fontRoute: span.fontRoute, weight: span.font.weight, style: span.font.style,
+  }) === true);
+}
+
 export function retainClosingPairAdvances(environment: LineLayoutEnvironment, segments: LayoutSeg[]): void {
   if (!environment.closingPairAdvanceAdmitted
     || !compatOf(environment).firstOwnerClosingPairAdvance) return;
   const service = environment.layoutServices?.text;
-  if (!service?.acquireContextualAdvances || !service.namedFamiliesDraw) return;
+  if (!service?.acquireContextualAdvances || !service.namedFamilyDrawsCluster) return;
   const survives = compatOf(environment).closedPairSurvivesLineEnd;
   divideMarkPairs(environment, segments, survives);
   const groups: Array<{ segment: LayoutTextSeg; next?: LayoutTextSeg; ranges: Array<{ start: number; end: number }>; pairs: string[] }> = [];
@@ -239,8 +252,7 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
     return group.ranges.some((range, j) => {
       while (spanIndex < plan.shape!.spans.length && plan.shape!.spans[spanIndex]!.end <= range.start) spanIndex++;
       const span = plan.shape!.spans[spanIndex];
-      return pairFaceIdentified(span) && service.namedFamiliesDraw!({ text: group.pairs[j]! + '一',
-        fontRoute: span!.fontRoute, weight: span!.font.weight, style: span!.font.style });
+      return pairFaceIdentified(span) && namedFaceDrawsPair(service, group.pairs[j]!, span!);
     });
   })) return;
   const batch = groups.map((g, i) => ({ request: g.segment.textShapeRequest!, ranges: g.ranges,
@@ -273,8 +285,7 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
       // the span's route (core createNamedFamilyOracle), in the language of
       // the route they are measured and painted through: the comparands
       // below then measure that face, never an unidentified fallback.
-      if (!service.namedFamiliesDraw({ text: pair + '一', fontRoute: span.fontRoute,
-        weight: span.font.weight, style: span.font.style })) continue;
+      if (!namedFaceDrawsPair(service, pair, span)) continue;
       const acquire = (r: typeof request) => service.shape({ ...r, measure: true, clusterGeometry: false });
       const first = sliceTextShapeRequest(request, range.start, range.end);
       // First owner: the cell, pair and follower probes all stand in for the

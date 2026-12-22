@@ -26,10 +26,11 @@ import { buildSegments, segAdvanceWidth } from './line-layout.js';
 import { measureParagraphIntrinsicWidths } from './layout/intrinsic-width.js';
 import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
 import type { ParagraphLayoutContext } from './layout-context.js';
+import type { ParagraphPlacement } from './layout/types.js';
 import type { DocParagraph, DocxDocumentModel, DocTable } from './types.js';
 import { makeRecordingCanvas } from './test-support/recording-canvas.test-support.js';
 
-type Variant = 'fixed' | 'proportional' | 'native-pair' | 'missing-proof' | 'admitting';
+type Variant = 'fixed' | 'proportional' | 'native-pair' | 'native-opening' | 'missing-proof' | 'admitting';
 function service(variant: Variant = 'fixed', measured?: string[], proofs?: string[]) {
   return createTextLayoutService({
     fonts: createFontResolver(['Pair Face', 'Following Face'].map(family => ({
@@ -38,22 +39,35 @@ function service(variant: Variant = 'fixed', measured?: string[], proofs?: strin
     }))),
     measurer: {
       fingerprint: `closing-pair:${variant}`,
-      // The pair face's named families draw all text (the closing-pair
-      // proof); `admitting` also lets run languages reach Canvas.
+      // The pair face's named families draw every cluster (the closing-pair
+      // proof, which a browser without Canvas `lang` also gives); `admitting`
+      // also lets run languages reach Canvas.
       // A face no host has is never drawn by its name.
-      ...(variant === 'missing-proof' ? {} : { namedFamiliesDraw: (r: { fontRoute: { familyList: string } }) => {
+      ...(variant === 'missing-proof' ? {} : { namedFamilyDrawsCluster: (r: { fontRoute: { familyList: string } }) => {
         proofs?.push('draw'); return !r.fontRoute.familyList.includes('Unavailable Face');
       } }),
+      ...(variant === 'admitting' ? { namedFamiliesDraw: () => true } : {}),
       measure(r) {
         measured?.push(r.text);
         let advancePt = [...r.text].reduce((sum, c) => sum + r.fontSizePt
           * (variant === 'proportional' && c === '。' ? 0.6 : 1), 0);
+        if (variant === 'native-opening') advancePt -= (r.text.match(/」「/gu)?.length ?? 0) * r.fontSizePt / 2;
         if (variant === 'native-pair') advancePt -= (r.text.match(/。」/gu)?.length ?? 0) * r.fontSizePt / 2;
         return { advancePt, ascentPt: r.fontSizePt * 0.8, descentPt: r.fontSizePt * 0.2,
           inkBounds: { xMinPt: 0, xMaxPt: advancePt / 2, ascentPt: r.fontSizePt * 0.8, descentPt: r.fontSizePt * 0.2 },
           horizontalInkBoundsAreTight: true };
       },
     },
+  });
+}
+/** Source range of each cluster and its distance to the next one's origin. */
+function cells(lines: readonly { readonly placements: readonly ParagraphPlacement[] }[]): number[][] {
+  return lines.flatMap(({ placements }) => {
+    const clusters = placements.flatMap((piece) => piece.kind !== 'text' ? [] : piece.clusters.map((cluster) =>
+      ({ range: cluster.range, xPt: piece.origin.xPt + cluster.offset.xPt })));
+    const last = placements.at(-1)!;
+    const endPt = last.kind === 'text' ? last.origin.xPt + last.advancePt : 0;
+    return clusters.map(({ range, xPt }, index) => [range.start, range.end, (clusters[index + 1]?.xPt ?? endPt) - xPt]);
   });
 }
 function run(text: string, extra: Record<string, unknown> = {}) {
@@ -175,12 +189,11 @@ describe('first-owner closing-pair allocation', () => {
     const services = createLayoutServicesRuntimeView(createLayoutServices(doc, { measureContext: canvas.getContext('2d') }), { text: service() });
     const published = layoutDocument(doc, services).pages[0].layers.body.find(n => n.kind === 'paragraph');
     if (!published || published.kind !== 'paragraph') throw Error('Missing paragraph');
-    const clusters = published.lines.flatMap(line => line.placements)
-      .filter(piece => piece.kind === 'text').flatMap(piece => piece.clusters);
+    const clusters = cells(published.lines);
     // Each source-owned boundary is independent: losing a closing projection
     // cannot be hidden by accidentally projecting the opening at source22.
     const firstOwners = [1, 4, 7, 10, 13, 16, 19];
-    expect(clusters.map(cluster => [cluster.range.start, cluster.range.end, cluster.advancePt]))
+    expect(clusters)
       .toEqual(Array.from({ length: 24 }, (_, start) => [start, start + 1, firstOwners.includes(start) ? 6 : 12]));
   });
 
@@ -193,10 +206,9 @@ describe('first-owner closing-pair allocation', () => {
     const services = createLayoutServicesRuntimeView(createLayoutServices(doc, { measureContext: canvas.getContext('2d') }), { text: service() });
     const published = layoutDocument(doc, services).pages[0].layers.body.find(n => n.kind === 'paragraph');
     if (!published || published.kind !== 'paragraph') throw Error('Missing paragraph');
-    const clusters = published.lines.flatMap(line => line.placements)
-      .filter(piece => piece.kind === 'text').flatMap(piece => piece.clusters);
+    const clusters = cells(published.lines);
     const firstOwners = [1, 4, 7, 10, 13];
-    expect(clusters.map(cluster => [cluster.range.start, cluster.range.end, cluster.advancePt]))
+    expect(clusters)
       .toEqual(Array.from({ length: 16 }, (_, start) => [start, start + 1, firstOwners.includes(start) ? 6 : 12]));
   });
 
@@ -327,12 +339,51 @@ describe('first-owner closing-pair allocation', () => {
     expect(build([run('甲。」乙', { charSpacing: 1 })])).toEqual([{ text: '甲。」乙', width: 45.5 }]);
   });
 
+  it('keeps the closed half at a line end only below mode 15, and only after a closing mark or stop', () => {
+    // The first line of ああ<pair>ああ in a band of `bandPt`; three cells need 36pt.
+    const firstLine = (pair: string, bandPt: number, compatibilityMode: number | undefined, variant: Variant = 'fixed') => {
+      const base = model({ ...paragraph([run(`ああ${pair}ああ`)]), kinsoku: true } as DocParagraph);
+      const doc = { ...base, settings: { compatibilityMode }, section: { ...base.section, pageWidth: bandPt } } as DocxDocumentModel;
+      const { canvas } = makeRecordingCanvas();
+      const services = createLayoutServicesRuntimeView(createLayoutServices(doc, { measureContext: canvas.getContext('2d') }), { text: service(variant) });
+      const published = layoutDocument(doc, services).pages[0].layers.body.find(n => n.kind === 'paragraph');
+      if (!published || published.kind !== 'paragraph') throw Error('Missing paragraph');
+      expect(published.lines.flatMap(line => line.placements).map(piece => piece.kind === 'text' ? piece.text : '').join('')).toBe(`ああ${pair}ああ`);
+      return cells([published.lines[0]!]).map(([,, width]) => width).join(' ');
+    };
+    for (const pair of ['」「', '、（', '・「']) {
+      expect([firstLine(pair, 36, 15), firstLine(pair, 54, 15), firstLine(pair, 48, 15)], pair)
+        .toEqual(['12 12 12', '12 12 6 12 12', '12 12 12']);
+    }
+    // The first mark closes with a line end after it as well.
+    for (const mode of [14, 12, undefined]) {
+      expect([firstLine('」「', 30, mode), firstLine('、（', 30, mode), firstLine('・「', 36, mode)], `${mode}`)
+        .toEqual(['12 12 6', '12 12 6', '12 12 12']);
+      expect([firstLine('」「', 54, mode), firstLine('・「', 54, mode)], `${mode}`).toEqual(['12 12 6 12 12', '12 12 6 12 12']);
+    }
+    // The platform's own closing gives the same lines.
+    for (const [bandPt, mode] of [[36, 15], [54, 15], [30, 14], [54, 14]] as const) {
+      expect(firstLine('」「', bandPt, mode, 'native-opening'), `${bandPt} ${mode}`).toBe(firstLine('」「', bandPt, mode));
+    }
+  });
+
+  it('keeps the seam of a mark pair in the least and natural width', () => {
+    const text = service();
+    const width = (runs: DocParagraph['runs']) => measureParagraphIntrinsicWidths(paragraph(runs), intrinsicContext, 500,
+      { context: makeRecordingCanvas().canvas.getContext('2d')!, fontFamilyClasses: {} },
+      { pageIndex: 0, totalPages: 1, documentHasEastAsianText: true, pageWritingMode: 'horizontal-tb', compat: compatProfile({ compatibilityMode: 15 }),
+        closingPairAdvanceAdmitted: true, layoutServices: { text } as never }).maxWidthPt;
+    expect(width([run('あ」「あ')])).toBe(42);
+    expect(width([run('あ」'), run('「あ')])).toBe(42);
+    expect(width([run('あ」「あ', { kerning: undefined })])).toBe(48);
+  });
+
   it('closes the measured pairs of each language only', () => {
     const text = service('admitting');
     const closes = (pair: string, first: string, second = first) => buildSegments(
       [run(pair[0]!, { langEastAsia: first, fontHint: 'eastAsia' }), run(pair[1]!, { langEastAsia: second, fontHint: 'eastAsia' })], { pageIndex: 0, totalPages: 1,
         compat: compatProfile({ compatibilityMode: 15 }), closingPairAdvanceAdmitted: true, layoutServices: { text } as never })
-      .some((seg) => 'text' in seg && seg.punctuationCompressions !== undefined);
+      .some((seg) => 'text' in seg && (seg.punctuationCompressions !== undefined || (seg.autoSpaceBeforePt ?? 0) < 0));
     const tight = (pairs: string, first: string, second?: string) => pairs.split(' ').filter((pair) => closes(pair, first, second)).join(' ');
     const all = '。」 、」 」、 」「 ）（ 「「 （「 ・「 」・ ：「 」： ；「 〉《 ”「 ．」 ，「 、・ “「 「“ 」” ”、 ”。 、“ ’」 ”“ 〔『 ］［ ｝｛ 』、 、、 。。 、。 。、 ．． ，， ・（ 」；';
     expect(tight(all, 'ja-JP')).toBe(all);
