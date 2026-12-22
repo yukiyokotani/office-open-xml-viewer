@@ -389,6 +389,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'ShapeInfo.strokeAlignment: ts-narrower-literal ["ctr","in"]': 'OOXML closed vocabulary',
     'ShapeInfo.strokeLineCap: ts-narrower-literal ["butt","round","square"]': 'OOXML closed vocabulary',
     'ShapeInfo.strokeLineJoin: ts-narrower-literal ["bevel","miter","round"]': 'OOXML closed vocabulary',
+    'Worksheet.defaultFontScheme: ts-narrower-literal ["major","minor"]': 'OOXML closed vocabulary',
   },
   pptx: {
     ...COMMON,
