@@ -28,7 +28,9 @@ const drawsByPlacement = new WeakMap<TextPlacement, readonly PaintSpanDraw[]>();
  * where layout retained it, the first is open to the left and the last to
  * the right, so the clips of one operation partition the line and every
  * bit of its ink is drawn exactly once (ink that overhangs a neighbouring
- * cluster takes that cluster's paint). Spans of equal colour and background
+ * cluster, as a slanted or kerned glyph's does, takes that cluster's
+ * paint; text whose clusters are narrower than their glyphs is never one
+ * piece in several paints: text-sequence.ts condensed). Spans of equal colour and background
  * are one paint, drawn in the colour of the first.
  *
  * An operation is drawn at most once per distinct paint and per cluster it

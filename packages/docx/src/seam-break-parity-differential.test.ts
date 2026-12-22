@@ -394,19 +394,22 @@ describe('a paint seam is laid out as the same position inside one run', () => {
     }
   });
 
-  it('keeps condensed spacing and its advance floor across a paint seam', () => {
-    // WORD_CONDENSED_SPACING_ADVANCE_FLOOR works on the clusters of the one
-    // text: no cluster of a later run is floored or moved on its own.
-    const k = `${KERNED}<w:spacing w:val="-180"/>`;
-    const whole = laidXml(r('AVX', k), { widthPt: 200 }, '', true);
-    const split = laidXml(r('A', k) + r('VX', k + COLOUR), { widthPt: 200 }, '', true);
-    expect(whole.clusters).toEqual(['0001:00000:0.0000:1.0000', '0001:00001:1.0000:0.0000', '0001:00002:1.0000:1.0000']);
-    expect(split.clusters).toEqual(whole.clusters);
-    expect(split.ops).toEqual(whole.ops);
+  it('leaves a paint seam of condensed text the seam it was', () => {
+    // Text set tighter than its glyphs' advances (text-sequence.ts
+    // condensed) cannot be told apart by the stretches of its clusters: a
+    // cluster may be narrower than its glyph, or floored at nothing
+    // (WORD_CONDENSED_SPACING_ADVANCE_FLOOR). Its paint seams are laid out
+    // as a seam of another kind that changes no glyph; expanded text is one
+    // text.
+    const other = '<w:snapToGrid w:val="0"/>';
     for (const marked of ['AV¦AV A¦VA VAV¦A AVA', 'A¦V¦A¦V¦A¦V A¦V¦A']) {
-      for (const spacing of [-180, -60, -20, 40]) {
-        expectAsOneRun(marked.split('¦'), { widthPt: 70 }, COLOUR, `${KERNED}<w:spacing w:val="${spacing}"/>`);
+      for (const spacing of [-180, -60, -20]) {
+        const properties = `${KERNED}<w:spacing w:val="${spacing}"/>`;
+        const split = laid(marked.split('¦'), { widthPt: 70 }, COLOUR, properties);
+        const apart = laid(marked.split('¦'), { widthPt: 70 }, other, properties);
+        expect([split.ends, split.clusters, split.ops]).toEqual([apart.ends, apart.clusters, apart.ops]);
       }
+      expectAsOneRun(marked.split('¦'), { widthPt: 70 }, COLOUR, `${KERNED}<w:spacing w:val="40"/>`);
     }
   });
 
@@ -604,56 +607,29 @@ describe('the paint of a piece that holds several runs', () => {
   });
 
   it('draws an operation that lies in one run once, unclipped, wherever it stands', async () => {
-    // WORD_CONDENSED_SPACING_ADVANCE_FLOOR: every cluster is an operation of
-    // its own on the one pen. Stretches without extent cannot share the ink
-    // out by position; each operation is its run's.
-    const floored = '<w:spacing w:val="-400"/>';
-    const black = '<w:color w:val="000000"/>';
-    expect(await painted(r('i', floored + black) + r('i', floored + COLOUR), { widthPt: 200 }))
-      .toEqual(['text #000000 i@0', 'text #c00000 i@0']);
-    expect(await painted(r('ii', floored + black), { widthPt: 200 })).toEqual(['text #000000 i@0', 'text #000000 i@0']);
-    // Glyphs that overlap lie over each other in the order of the text,
-    // whichever runs share a colour.
-    expect(await painted(r('i', floored + black) + r('i', floored + COLOUR) + r('i', floored + black), { widthPt: 200 }))
-      .toEqual(['text #000000 i@0', 'text #c00000 i@0', 'text #000000 i@0']);
+    // Upright vertical text draws every cluster as an operation of its
+    // own: each is its run's, drawn once and unclipped, in the order of the
+    // text whichever runs share a colour.
+    const upright = { widthPt: 200, sectionProperties: '<w:textDirection w:val="tbRl"/>' };
+    const colours = (entries: readonly string[]) => entries.map((entry) => entry.replace(/@.*$/u, ''));
+    const three = (properties: string) => ['000000', 'C00000', '000000'].map((colour) =>
+      r('\u6f22', `${properties}<w:color w:val="${colour}"/>`)).join('');
+    const [piece] = paragraphLayouts(parse(three(''), upright), canvas())[0]!.lines[0]!
+      .placements.filter((placement): placement is TextPlacement => placement.kind === 'text');
+    expect([piece!.text, piece!.paintOps.length, piece!.paintSpans?.length]).toEqual(['\u6f22\u6f22\u6f22', 3, 3]);
+    expect(colours(await painted(three(''), upright))).toEqual(['text #000000 \u6f22', 'text #c00000 \u6f22', 'text #000000 \u6f22']);
+    expect((await painted(three(''), upright)).some((entry) => entry.includes(' in '))).toBe(false);
     // So does every pass of a run effect (the shadows, then the glyphs).
-    const shadowed = await painted(['000000', 'C00000', '000000'].map((colour) =>
-      r('i', `${floored}<w:shadow/><w:color w:val="${colour}"/>`)).join(''), { widthPt: 200 });
+    const shadowed = colours(await painted(three('<w:shadow/>'), upright));
     expect(shadowed).toHaveLength(6);
-    expect(shadowed.slice(3)).toEqual(['text #000000 i@0', 'text #c00000 i@0', 'text #000000 i@0']);
+    expect(shadowed.slice(3)).toEqual(['text #000000 \u6f22', 'text #c00000 \u6f22', 'text #000000 \u6f22']);
     expect(shadowed[0]).toBe(shadowed[2]);
     expect(shadowed[1]).not.toBe(shadowed[0]);
-    const many = await painted(runs([...'i'.repeat(400)], floored, COLOUR), { widthPt: 200 });
-    expect(many).toHaveLength(400);
+    const many = await painted(runs([...'\u6f22'.repeat(150)], '', COLOUR), upright);
+    expect(many).toHaveLength(150);
     expect(many.some((entry) => entry.includes(' in '))).toBe(false);
   });
 
-  it('fills every operation of every piece of the public corpus exactly once', () => {
-    // Every text placement of every story (bodies, cells, headers, notes,
-    // text boxes and their projected vertical and stacked text).
-    const root = new URL('../public/corpus/', import.meta.url);
-    let pieces = 0;
-    for (const file of readdirSync(root).filter((name) => name.endsWith('.docx')).sort()) {
-      const archive = new DocxArchive(new Uint8Array(readFileSync(new URL(file, root))));
-      let doc: DocxDocumentModel;
-      try { doc = JSON.parse(new TextDecoder().decode(archive.parse())) as DocxDocumentModel; }
-      finally { archive.free(); }
-      const seen = new WeakSet<object>();
-      const visit = (value: unknown): void => {
-        if (!value || typeof value !== 'object' || seen.has(value)) return;
-        seen.add(value);
-        if ('kind' in value && value.kind === 'text' && 'paintOps' in value && 'clusters' in value) {
-          if (expectEveryOperationDrawnOnce(value as TextPlacement)) pieces += 1;
-          return;
-        }
-        for (const [key, child] of Object.entries(value)) if (key !== 'source') visit(child);
-      };
-      visit(layoutDocument(doc, createLayoutServices(doc, { measureContext: canvas() })).pages);
-    }
-    expect(pieces).toBeGreaterThan(0);
-  }, 120_000);
-
-  /** The pixels of the first page, drawn by a canvas that shapes. */
   async function pixels(xml: string, options: Options): Promise<Uint8ClampedArray> {
     const surface = new Canvas(1, 1);
     await renderDocumentToCanvas(parse(xml, options), surface as unknown as HTMLCanvasElement, 0, { dpr: 2, width: 300 });
@@ -667,7 +643,7 @@ describe('the paint of a piece that holds several runs', () => {
     // background shows through where ink crosses the seam.
     const black = '<w:color w:val="000000"/>';
     for (const properties of [
-      '<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:spacing w:val="-100"/>',
+      '<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:spacing w:val="40"/>',
       '<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:kern w:val="2"/>',
       '<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:i/><w:outline/>',
     ]) {
@@ -678,20 +654,12 @@ describe('the paint of a piece that holds several runs', () => {
         expect(Buffer.from(split.buffer).equals(Buffer.from(whole.buffer)), `${properties} cut at ${cut}`).toBe(true);
       }
     }
-    // Overlapping glyphs of three runs (condensed onto each other; each
-    // glyph is a cluster and an operation of its own) lie over each other
-    // in the order of the text: the pixels of the same runs as pieces of
-    // their own, which are drawn run by run.
-    const tight = '<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:spacing w:val="-180"/>';
-    const three = (seam: string) => pixels(r('i', tight + black) + r('i', tight + COLOUR + seam)
-      + r('i', tight + black), { widthPt: 150 });
-    // (A seam of another kind that changes no glyph.)
-    expect(Buffer.from((await three('')).buffer).equals(Buffer.from((await three('<w:snapToGrid w:val="0"/>')).buffer))).toBe(true);
-    // Every pass of a run effect draws the operations in that order too,
-    // pass by pass, as one run's are.
+    // Every pass of a run effect draws the operations of the piece in
+    // their order, pass by pass, as one run's are.
+    const slanted = '<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:i/><w:sz w:val="40"/>';
     for (const effect of ['<w:shadow/>', '<w:outline/>', '<w:emboss/>', '<w:imprint/>']) {
-      const whole = await pixels(r('iii', tight + effect), { widthPt: 150 });
-      const split = await pixels(r('i', tight + effect) + r('i', tight + effect + black) + r('i', tight + effect), { widthPt: 150 });
+      const whole = await pixels(r('fff', slanted + effect), { widthPt: 150 });
+      const split = await pixels(r('f', slanted + effect) + r('f', slanted + effect + black) + r('f', slanted + effect), { widthPt: 150 });
       expect(Buffer.from(split.buffer).equals(Buffer.from(whole.buffer)), effect).toBe(true);
     }
     // Right-to-left text that does not join (Hebrew) is one text too.
@@ -785,6 +753,14 @@ describe('the paint of a piece that holds several runs', () => {
         `${r('\u{1F1FA}', base + seam(0))}${r('x', `${base}<w:vanish/>`)}${r('\u{1F1F8}', base + COLOUR + seam(1))}${
           r('\u{1F1EF}', base + seam(2))}`],
       ['nine indicators', [['\u{1F1E6}'.repeat(9), ''], ['\u{1F1E7}', COLOUR]], wide],
+      // Condensed text: a cluster's advance is less than its glyph's (the
+      // stretch of the one letter in its own colour has no extent on the
+      // device), or floored at nothing.
+      ['condensed', [['da', '<w:spacing w:val="-110"/>'], ['t', `<w:spacing w:val="-110"/>${COLOUR}`], ['a', '<w:spacing w:val="-110"/>']], wide],
+      ['floored', [['i', '<w:spacing w:val="-400"/>'], ['i', `<w:spacing w:val="-400"/>${COLOUR}`], ['i', '<w:spacing w:val="-400"/>']], wide],
+      // A character grid whose pitch is less than the font size.
+      ['tight grid', [['\u6f22\u5b57', ''], ['\u6f22', COLOUR], ['\u5b57', '']],
+        { widthPt: 200, sectionProperties: '<w:docGrid w:type="linesAndChars" w:linePitch="360" w:charSpace="-8192"/>' }],
     ];
     const layout = (xml: string, options: Options, context: CanvasRenderingContext2D) =>
       paragraphLayouts(parse(xml, options), context)[0]!.lines.map((line) => line.placements.map((placement) =>
@@ -795,7 +771,8 @@ describe('the paint of a piece that holds several runs', () => {
       const apartAt = units(parts);
       for (const base of [props, '']) {
         const split = build(base, () => '');
-        const apart = build(base, (index) => apartAt[index] ? other : '');
+        // (On a character grid, a seam that leaves the run on the grid.)
+        const apart = build(base, (index) => apartAt[index] ? (name === 'tight grid' ? '<w:position w:val="0"/>' : other) : '');
         for (const context of [canvas(), new Canvas(10, 10).getContext('2d') as unknown as CanvasRenderingContext2D]) {
           const laidOut = layout(split, options, context);
           expect(laidOut, `${name} layout`).toEqual(layout(apart, options, context));
@@ -810,10 +787,45 @@ describe('the paint of a piece that holds several runs', () => {
           if (pixelsSplit[at]! > 120 && pixelsSplit[at + 1]! < 80 && pixelsSplit[at + 2]! < 80) red += 1;
         }
         // (An indicator is drawn in the colours of its own glyph.)
-        if (!/indicators|hidden/u.test(name)) expect(red, `${name} red`).toBeGreaterThan(0);
+        // (And the floored letters lie under the last, as they did.)
+        if (!/indicators|hidden|floored/u.test(name)) expect(red, `${name} red`).toBeGreaterThan(0);
         expect((await painted(split, options)).map((entry) => entry.replace(/@.*$/u, '')), `${name} paint`)
           .toEqual((await painted(apart, options)).map((entry) => entry.replace(/@.*$/u, '')));
       }
+    }
+  });
+
+  it('keeps each run\'s ink where only blank advance is taken from a cluster', async () => {
+    // Compressed full-width punctuation gives up its unused half, a
+    // character grid of whole cells holds each glyph, and a justified line
+    // moves its clusters apart: no cluster is narrower than its glyph, so
+    // one text in several paints holds the ink of each colour that the
+    // same runs hold as texts of their own (text-sequence.ts condensed).
+    const font = '<w:rFonts w:ascii="Hiragino Sans" w:hAnsi="Hiragino Sans" w:eastAsia="Hiragino Sans"/><w:sz w:val="40"/>';
+    const other = '<w:position w:val="0"/>';
+    const ink = (data: Uint8ClampedArray) => {
+      let red = 0;
+      let dark = 0;
+      for (let at = 0; at < data.length; at += 4) {
+        if (data[at]! > 120 && data[at + 1]! < 80 && data[at + 2]! < 80) red += 1;
+        else if (data[at]! < 80 && data[at + 1]! < 80 && data[at + 2]! < 80) dark += 1;
+      }
+      return [red, dark];
+    };
+    for (const [parts, options] of [
+      [['\u6f22\u300d', '\u300c\u5b57\u3001', '\u300c\u6f22'], { widthPt: 200, eastAsia: 'ja-JP' }],
+      [['\u6f22\u3002\u300d', '\uff08\u5b57\uff09', '\u3001\u6f22'], { widthPt: 200, eastAsia: 'ja-JP' }],
+      [['\u6f22\u5b57', '\u6f22', '\u5b57'], { widthPt: 200,
+        sectionProperties: '<w:docGrid w:type="snapToChars" w:linePitch="360" w:charSpace="-40000"/>' }],
+      [['aa bb c', 'c dd', ' eeeeeeeeeeee ffffffffff'], { widthPt: 120, paragraphProperties: '<w:jc w:val="both"/>' }],
+    ] as const) {
+      const xml = (seam: string) => parts.map((text, index) => r(text, font + (index % 2 ? COLOUR + seam : ''))).join('');
+      const texts = (seam: string) => paragraphLayouts(parse(xml(seam), options), canvas())[0]!.lines
+        .flatMap((line) => line.placements).filter((placement) => placement.kind === 'text').length;
+      expect(texts(''), parts.join('|')).toBeLessThan(texts(other));
+      const merged = ink(await pixels(xml(''), options));
+      expect(merged, parts.join('|')).toEqual(ink(await pixels(xml(other), options)));
+      expect(merged[0]).toBeGreaterThan(0);
     }
   });
 

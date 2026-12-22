@@ -192,6 +192,27 @@ function paintsStayApart(left: PaintUnit, right: PaintUnit): boolean {
   return left.cursive || right.cursive || left.detached || right.detached || left.open;
 }
 
+/** Whether the text of `run` is set tighter than its glyphs' own advances:
+ * paint tells the runs of one text apart by the stretches of their
+ * clusters, which holds only while a cluster's advance is not less than
+ * the advance of its glyph. Two sources take pitch from every character,
+ * and both are properties of the run and its paragraph (the two units of a
+ * paint seam share them: they are in the formatting key or of the
+ * paragraph): negative §17.3.2.35 character spacing, where an advance may
+ * even be floored at nothing, and a §17.6.5 linesAndChars grid whose
+ * character pitch is less than the font size. A paint seam of such text
+ * stays the segment boundary it was before paint seams were joined.
+ *
+ * Not among them, by what they take: a fitText region (never part of a
+ * sequence, visibleTextRun), compressed punctuation and a compressed line
+ * (both take blank advance only: the unused half of a full-width mark,
+ * U+0020), w:w scaling (the glyphs scale with their advances) and pair
+ * kerning (the font's own advance of the pair). */
+function condensed(run: SequenceRun, environment: LineLayoutEnvironment): boolean {
+  return (run.typographyInput?.characterSpacingPt ?? run.charSpacing ?? 0) < 0
+    || (environment.linesAndCharsDeltaPt ?? 0) < 0;
+}
+
 /** {@link paintsStayApart} of two units given by their texts. */
 export function inkJoinsAcross(before: string, after: string): boolean {
   return paintsStayApart(paintUnit([before]), paintUnit([after]));
@@ -526,11 +547,12 @@ export function acquireTextSequences(
       // FORMATTING_SEAM_NO_BREAK: a seam where only the paint changes does
       // not end the sequence, unless the run begins with U+0020 (that seam
       // is WORD_SOURCE_RUN_SPACE_SEQUENCE's) or the two paints cannot be
-      // drawn apart in one shaped text (paintsStayApart): there each unit
+      // drawn apart in one shaped text (condensed, paintsStayApart): there each unit
       // is shaped and painted as its own text, as before paint seams were
       // joined.
       const next = unitAt(runIndex);
-      if (display.charCodeAt(0) === 0x20 || paintsStayApart(unit ?? unitAt(unitStart), next)) finish();
+      if (display.charCodeAt(0) === 0x20 || condensed(visible, environment)
+        || paintsStayApart(unit ?? unitAt(unitStart), next)) finish();
       unit = next;
       unitStart = runIndex;
     }
