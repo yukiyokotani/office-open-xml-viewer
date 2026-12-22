@@ -5835,6 +5835,14 @@ function* paginateBodyPassSteps(
             && acquired.layout.clipBounds !== undefined && availableBlockExtentPt > 0) || authoredTrackRetry
             ? requestAt(availableBlockExtentPt, Math.min(availableBlockExtentPt, freshPageExtent(state)))
             : requestAt(availableBlockExtentPt);
+          if (acquired.requiresFreshFlowRegion && !state.flow.pageHasContent && availableBlockExtentPt > 0) {
+            // WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY: the notes go with the
+            // row, so a fresh page leaves it no more than this band. A row
+            // that is cut there keeps its notes; an exact row is not cut.
+            const cut = requestAt(availableBlockExtentPt, Math.min(availableBlockExtentPt, freshPageExtent(state)));
+            if (!cut.requiresFreshFlowRegion && cut.layout.clipBounds === undefined
+              && cut.blockExtentPt <= availableBlockExtentPt + 1e-6) acquired = cut;
+          }
           if (authoredTrackRetry && !acquired.requiresFreshFlowRegion && acquired.layout.clipBounds !== undefined
             && acquired.clipsAuthoredTrack !== true) {
             acquired = Object.freeze({ ...acquired, unpaintedOverflowPt: 0, clipsAuthoredTrack: true as const });

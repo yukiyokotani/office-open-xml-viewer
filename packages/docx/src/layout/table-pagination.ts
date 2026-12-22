@@ -269,6 +269,9 @@ export interface TableFragmentContext {
    * 'continue'`: a selection that cannot advance from a fresh band returns
    * no fragment instead of failing, so the parent row decides. */
   readonly reportsNoProgress?: true;
+  /** Set by nestedTableFragmentContext before compatibility mode 15
+   * (WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY). */
+  readonly nestedBeforeMode15?: true;
   /** Set by takeTableFragmentPass for a second pass where the first could
    * not advance from a fresh band, and inherited by the tables nested in
    * it: a row none of whose cells has anything left to select is then
@@ -757,7 +760,8 @@ function nestedTableFragmentContext(
       ? { overBandCantSplitRow: undefined } : {}),
     // A nested selection that cannot advance tells the row that holds it,
     // which then keeps the clip it had before it was fragmented.
-    ...(inherited.overBandCantSplitRow === 'continue' ? { reportsNoProgress: true as const } : {}),
+    ...(inherited.overBandCantSplitRow === 'continue'
+      ? { reportsNoProgress: true as const } : { nestedBeforeMode15: true as const }),
     availableHeightPt: bounds.heightPt,
     freshPageHeightPt: Math.max(0, freshHeightPt),
     placement: Object.freeze({
@@ -2694,8 +2698,12 @@ function partialRow(
   // A selection is admissible when some cell progresses and, under the
   // compatibility authority that owns the cross-cell cut selection ECMA-376
   // §17.4.6 leaves undefined, no unfinished paragraph cell is left without
-  // progress. This call site deliberately checks only paragraph children;
-  // nested tables retain their own fragmentation path.
+  // progress. Nested tables retain their own fragmentation path, but in mode
+  // 15 one whose first row waits for its minimum height holds the row
+  // (WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY).
+  const holdsRow = (block: ReturnType<typeof nextFlowBlockAt>): boolean => block?.layout.kind === 'paragraph'
+    || (block?.layout.kind === 'table' && context.overBandCantSplitRow === 'continue' && canGainPageSpace
+      && source.nestedById[block.layout.id]?.input.rows[0]?.heightRule === 'atLeast');
   // A row none of whose cells has anything left to select (no cell at all,
   // or only cells a vertical merge leaves empty, §17.4.84) is complete
   // without progress: in a band no fresh page enlarges, its selection is the
@@ -2713,7 +2721,7 @@ function partialRow(
       hasUnfinishedParagraphWithoutProgress: cells.some((cell, index) => (
         !cell.complete
         && !cellMadeProgress(cell, index)
-        && nextFlowBlockAt(row.cells[index]!, cellCursors[index]!)?.layout.kind === 'paragraph'
+        && holdsRow(nextFlowBlockAt(row.cells[index]!, cellCursors[index]!))
       )),
     });
   let selectedCells = selectCells();
@@ -4334,6 +4342,7 @@ function takeTableFragmentPass(
     if (canTakeWhole && wordRelocatesAuthoredHeightRowAtPageBoundary({
       compatibility: context.compatibility,
       heightRule: row.heightRule,
+      nestedBeforeMode15: context.nestedBeforeMode15 === true,
       repeatedHeader: row.repeatedHeader,
       authoredHeightPt: row.heightPt,
       availableHeightPt: availablePt,
@@ -4341,7 +4350,12 @@ function takeTableFragmentPass(
       freshAvailableHeightPt: freshSourceHeightPt,
       epsilonPt: EPSILON_PT,
     })) {
-      if (selected.some((item) => item.ownership === 'source')) break;
+      // Mode 15 takes the table's first header rows along to a page that
+      // holds them and the row.
+      const takesHeaderRows = context.repeatedHeaderRowAdmission === 'next-unit'
+        && context.availableHeightPt - availablePt + wholeHeightPt <= context.freshPageHeightPt + EPSILON_PT;
+      if (selected.some((item) => item.ownership === 'source'
+        && !(takesHeaderRows && item.input.repeatedHeader))) break;
       return passOf({ fragment: null, nextCursor: cursor, requiresFreshPage: true });
     }
 

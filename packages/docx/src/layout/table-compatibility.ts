@@ -687,7 +687,7 @@ export const WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY = defineCompatibilityRule({
     version: '16.113.2',
     platform: 'macOS 27.0',
   },
-  description: 'Word relocates an ordinary splittable exact-height or atLeast row when its authored height exceeds the remaining page band and the row fits a fresh page. An atLeast minimum that fits the band permits content fragmentation; an auto row may fragment. Tested with cantSplit on/off, fitting/overflow bands, and keepLines/widow controls. An atLeast row that its content makes higher than the minimum moves too when the minimum does not fit, and is cut between its lines when it does: Windows Word 16.0.20625, modes 14 and 15 with equal results, 70 cases each, a row of six 12.65pt lines as the first or second row, minimum none, 50, 60, 70 and 90pt, 30 to 72pt left. With 58pt left the row with a 60pt minimum moves whole and the one with 50pt keeps four lines. Repeated headers are outside this observation.',
+  description: 'Word relocates an ordinary splittable exact-height or atLeast row when its authored height exceeds the remaining page band and the row fits a fresh page. An atLeast minimum that fits the band permits content fragmentation; an auto row may fragment. Tested with cantSplit on/off, fitting/overflow bands, and keepLines/widow controls. An atLeast row that its content makes higher than the minimum moves too when the minimum does not fit, and is cut between its lines when it does: Windows Word 16.0.20625, modes 14 and 15 with equal results, 70 cases each, a row of six 12.65pt lines as the first or second row, minimum none, 50, 60, 70 and 90pt, 30 to 72pt left. With 58pt left the row with a 60pt minimum moves whole and the one with 50pt keeps four lines. Windows Word also shows, for a row of six lines with a 60pt minimum and 50 or 62pt left: below a repeated header row, mode 15 takes the header row along and modes 12 and 14 leave it alone on the page; as the row of a table nested in an auto row, mode 15 moves the outer row with it, and modes 12 and 14 cut both. A row that refers to a footnote is cut where its minimum fits the band but not beside the whole note, and the note continues (six documents, mode 15). Library limit: below other content such a row moves to the next page first, where Word cuts it already if the minimum fits beside the start of the note; a row longer than a page is cut at once, where Word moves it too when its minimum does not fit.',
 });
 
 export const WORD_CELL_OWNED_ANCHOR_PAGE_CUT = defineCompatibilityRule({
@@ -1092,6 +1092,8 @@ export function wordOverPageCantSplitRow(input: Readonly<{
 export function wordRelocatesAuthoredHeightRowAtPageBoundary(input: Readonly<{
   compatibility: 'word' | 'standard';
   heightRule: 'auto' | 'atLeast' | 'exact';
+  /** The row is in a nested table and the compatibility mode is below 15. */
+  nestedBeforeMode15: boolean;
   repeatedHeader: boolean;
   authoredHeightPt: number | null;
   availableHeightPt: number;
@@ -1103,6 +1105,8 @@ export function wordRelocatesAuthoredHeightRowAtPageBoundary(input: Readonly<{
     && !input.repeatedHeader
     && (input.heightRule === 'exact' || input.heightRule === 'atLeast')
     && input.authoredHeightPt !== null
+    && (!input.nestedBeforeMode15 || input.heightRule === 'exact'
+      || input.wholeHeightPt <= input.authoredHeightPt + input.epsilonPt)
     && input.authoredHeightPt > input.availableHeightPt + input.epsilonPt
     && input.wholeHeightPt <= input.freshAvailableHeightPt + input.epsilonPt;
 }
