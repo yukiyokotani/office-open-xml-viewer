@@ -2784,6 +2784,23 @@ function partialRow(
     && authoredTrackExceedsBand && complete && cursor.rowFragmentIndex === 0
     && context.oversizedCellPolicy !== 'overflow-first-unit';
   if (overBandTrack && canGainPageSpace) return { selected: null, next: cursor, complete: false };
+  // WORD_OVER_BAND_AT_LEAST_ROW: such an atLeast row takes the band as its
+  // height and ends there, whole and unclipped.
+  if (overBandTrack && row.heightRule === 'atLeast' && context.overBandCellUnit === 'unclipped'
+    && availableHeightPt + EPSILON_PT >= context.availableHeightPt
+    && !recoversBlockedUnits && !boxOverBand
+    && !source.input.rows[cursor.rowIndex + 1]?.cells.some((cell) => cell.verticalMerge === 'continue')
+    && !rowRefersToFootnote(source, row)) {
+    return {
+      selected: {
+        ...selectedWholeRow(
+          { ...row, heightPt: contentBandPt + verticalInsetsPt, cells: selectedCells.map((cell) => cell.input) }, 'source'),
+        wholeSource: false,
+      },
+      next: Object.freeze({ rowIndex: cursor.rowIndex + 1, rowFragmentIndex: 0, cells: Object.freeze([]) }),
+      complete: true,
+    };
+  }
   // A fragment clipped at the band end must place each admitted unit where
   // admission charged it, or a line admitted inside the band would be
   // painted beyond the clip and lost with the cursor already past it. The
