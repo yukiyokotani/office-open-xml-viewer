@@ -291,13 +291,13 @@ pub(super) fn extract_dpt_explosion(dpt_node: Node) -> Option<u32> {
 /// present but the attribute is omitted, so `<c:date1904/>` alone means
 /// date1904=true. `val="0"` / `"false"` disable it.
 ///
-/// An absent element means 1904 as well: Word and PowerPoint read it so in every
-/// PDF export of our controls, in Word whether the chart has no embedded
+/// An absent element means 1904 as well: Word and PowerPoint read it so in the
+/// PDF exports of our controls, in Word whether the chart has no embedded
 /// workbook, a 1900 or a 1904 one. The exports show the labels of date axes;
-/// data labels, value axes and category caches are inferred. The controls name
-/// no application version, and Office 2007 omits the element in its own files,
-/// for which this reading is not measured. The xlsx parser replaces the result
-/// by the date system of the workbook.
+/// data labels, value axes and category caches are inferred. The docx and pptx
+/// parsers correct the result for files of Office 2007
+/// ([`super::omitted_date1904_means_1900`]), the xlsx parser replaces it by the
+/// date system of the workbook.
 pub(super) fn extract_chart_date1904(chart_space_root: Node) -> bool {
     match child(chart_space_root, "date1904") {
         Some(n) => match n.attribute("val") {

@@ -135,7 +135,10 @@ use chartex::*;
 use classic::*;
 pub use labels::*;
 pub use model::*;
-pub use related_parts::{load_chart_related_parts, load_chart_user_shapes_xml, ChartRelatedParts};
+pub use related_parts::{
+    load_chart_related_parts, load_chart_user_shapes_xml, omitted_date1904_means_1900,
+    ChartRelatedParts,
+};
 pub use retained::RetainedBytes;
 use style::*;
 

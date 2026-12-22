@@ -886,7 +886,7 @@ pub struct ChartModel {
     /// `<c:date1904>` (ECMA-376 §21.2.2.38). `true` = the chart's serial dates
     /// resolve against the 1904 date system. Omitted from JSON when false (the
     /// default 1900 system) for wire parity. An absent element means 1904 in
-    /// documents and presentations. An xlsx chart carries the date
+    /// documents and presentations, except those of Office 2007. An xlsx chart carries the date
     /// system of its workbook instead: Excel ignores the element.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub date1904: bool,
