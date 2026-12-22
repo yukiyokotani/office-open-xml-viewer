@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { seaWordBreakOffsets } from '@silurus/ooxml-core';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import { splitTextForLayout } from './line-breaker/text-runs.js';
+import { layoutLines, type LayoutTextSeg } from './line-layout.js';
 import { SegmentQueue } from './line-breaker/segment-queue.js';
 import { buildSegments } from './line-breaker/segment-builder.js';
 import type { LineLayoutEnvironment } from './line-breaker/model.js';
@@ -328,6 +329,25 @@ describe('glue protection work bounds', () => {
       SegmentQueue.prototype[Symbol.iterator] = iterator;
     }
   }, 60_000);
+
+  it('reads a chain with no legal boundary once per member', () => {
+    // Members `a-` of authored noBreakHyphens in runs of their own: no line
+    // may end anywhere in the chain, and every member overflows the line.
+    const read = (n: number) => {
+      let reads = 0;
+      const edge = { get start() { reads += 1; return 1; }, end: 2 };
+      const chain = Array.from({ length: n }, (_, index) => ({
+        text: 'a-', bold: index % 2 === 1, italic: false, underline: false, strikethrough: false,
+        fontSize: 10, color: null, fontFamily: 'T', vertAlign: null, measuredWidth: 0,
+        ...(index > 0 ? { joinPrev: true, hardJoinPrev: true } : {}), noBreakRanges: [edge],
+      }) as unknown as LayoutTextSeg);
+      const result = layoutLines(makeCtx(), chain, 50, 0, 1, [], undefined, {}, 0);
+      expect(result).toHaveLength(1);
+      expect(result[0]!.segments).toHaveLength(n);
+      return reads;
+    };
+    expect(read(1024) / read(256)).toBeLessThan(5);
+  });
 
   it('projects protected offsets onto external link tokens in linear time', () => {
     const run = (text: string) => ({

@@ -211,6 +211,21 @@ function lineAdvanceFrom(line: readonly LayoutSeg[], start: number): number {
   return width;
 }
 
+/** Force a member onto the line of the joined unit it belongs to, `required`
+ * being the unit's width given its advance on the line. Only a narrowed gap
+ * rejects a forced placement (performForcedPlacement), so the unit is read
+ * only there: on a full band a long chain would be read again at every member
+ * it places. */
+function forceJoinedUnit(
+  context: BreakOpportunityIteratorContext,
+  required: (unitAdvance: number) => number,
+): void {
+  if (!context.breakerState.gapTransaction?.narrowed) return;
+  const line = context.breakerState.currentLine;
+  const unitStart = joinedUnitStart(line);
+  context.forcedPlacement(required(lineAdvanceFrom(line, unitStart)), unitStart);
+}
+
 /** Consume one prepared queue in source order, applying all legal break paths.
  * A narrowed float-gap fragment is a transaction: a forced placement inside it
  * rolls the fragment back (`rejectGap`) and processing resumes from the
@@ -1798,8 +1813,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       if (s.hardJoinPrev === true && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true
         && placedUnitOf(s) === undefined && lineClusterContinuation(breakerState.currentLine, s) === 0
         && placedAdvanceExceeds(context, s, s.text) && emergencyTextSplit(s, remaining, false) === 0) {
-        const unitStart = joinedUnitStart(breakerState.currentLine);
-        context.forcedPlacement(lineAdvanceFrom(breakerState.currentLine, unitStart) + context.minimalLegalTextWidth(s), unitStart);
+        forceJoinedUnit(context, (unitAdvance) => unitAdvance + context.minimalLegalTextWidth(s));
         const retraction = context.retractToUnprotectedBoundary();
         if (retraction.kind === 'retracted') {
           flush(undefined, false, retraction.tail.src);
@@ -1864,17 +1878,14 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       const retained = (remaining > 0 || s.hardJoinPrev === true) && split > 0 && split < s.text.length
         ? s.text.slice(0, split) : s.text;
       if (split < s.text.length || placedAdvanceExceeds(context, s, retained)) {
-        const unitStart = joinedUnitStart(breakerState.currentLine);
         // The rejection reports the unit's visible advance: a member adding
         // no visible character leaves the line's whole space suffix out.
-        const minimal = context.minimalLegalTextWidth(s);
-        const suffix = minimal === 0 && !lineEndSpaceCharged(context)
-          ? Math.min(lineTrailingSpaceSuffixWidth(breakerState.currentLine, context),
-            lineAdvanceFrom(breakerState.currentLine, unitStart)) : 0;
-        context.forcedPlacement(
-          lineAdvanceFrom(breakerState.currentLine, unitStart) - suffix + minimal,
-          unitStart,
-        );
+        forceJoinedUnit(context, (unitAdvance) => {
+          const minimal = context.minimalLegalTextWidth(s);
+          const suffix = minimal === 0 && !lineEndSpaceCharged(context)
+            ? Math.min(lineTrailingSpaceSuffixWidth(breakerState.currentLine, context), unitAdvance) : 0;
+          return unitAdvance - suffix + minimal;
+        });
       }
       if (seamBreakable && split < s.text.length) {
         // §17.3.1.16 keeps an opening mark off the line's end before the
