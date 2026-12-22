@@ -110,6 +110,12 @@ describe.skipIf(!skia)('symbol text of metafiles on a Node canvas', () => {
     expect(codes.map(drawn)).toEqual(codes.map((code) => !pixels(font, String.fromCharCode(0xf000 + code)).equals(undrawn)));
   });
 
+  it('finds no code in a face that is not installed', () => {
+    const { context } = recording();
+    const drawn = symbolCodeCoverage(context, 'Ooxml Absent Fixture', '');
+    for (let code = FIRST; code <= LAST; code++) expect(drawn(code)).toBe(false);
+  });
+
   const play = {
     WMF: (face: string, text: string) => {
       const { context, painted } = recording();
