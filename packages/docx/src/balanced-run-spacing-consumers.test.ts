@@ -231,9 +231,9 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint without varying spacing',
       context: () => kerned(/．（/gu),
     },
     {
-      // ） compresses; ）「 kerns, so 「 is context-dependent. Main joins
-      // unadjusted clusters without a neutrality check: 「（後 is one fillText.
-      name: 'compressed punctuation before a kerned bracket',
+      // ）「 kerns, so 「 is context-dependent; the marks of a line that fits
+      // keep their cells, and the line is one fillText.
+      name: 'compressible punctuation before a kerned bracket',
       body: () => `<w:p><w:pPr><w:jc w:val="left"/></w:pPr>${run('本文）「（後', '<w:sz w:val="20"/>')}</w:p>`,
       context: () => kerned(/）「/gu),
       mode: 14,

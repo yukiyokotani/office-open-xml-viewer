@@ -1195,11 +1195,12 @@ export function finalizeBuiltSegments(
 
   retainHorizontalPunctuationInkClearance(segs);
   retainClosingPairAdvances(runs, environment, segs);
-  // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the marks keep their cells;
-  // the settled compressions become the capacities the line breaker draws on.
-  if (environment.punctuationCompressionOnDemand === true) {
+  // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND, WORD_LINE_END_PUNCTUATION_OVERHANG:
+  // the marks keep their cells; the settled compressions become the capacities the line breaker draws on.
+  if (environment.punctuationCompressionOnDemand !== undefined) {
     deferPunctuationCompressions(segs, (grapheme) => characterSpacingControlCompresses(
-      grapheme, environment.characterSpacingControl, environment.characterSpacingKeepsPunctuationCells === true));
+      grapheme, environment.characterSpacingControl, environment.characterSpacingKeepsPunctuationCells === true),
+      environment.punctuationCompressionOnDemand === 'overhang');
   }
 }
 
@@ -1392,7 +1393,7 @@ export function buildSegments(
     && balancedRunSpacingFlows(environment) ? balancedRunSpacingDoubles() : undefined;
   if (balancedDoubles) retainBalancedRunSpacing(segs, balancedDoubles);
   assignEastAsianAutoSpace(segs, environment, balancedDoubles);
-  withdrawMixedSpaceEligibilityOutsideScope(segs);
+  if (environment.punctuationCompressionOnDemand !== 'overhang') withdrawMixedSpaceEligibilityOutsideScope(segs);
 
   const nativeSourceText = environment.nativeUnitMinimumBandPt === undefined
     ? undefined : eligibleNativeSourceText(runs);
@@ -1404,10 +1405,10 @@ const GRAPHEME_EXTEND = /[\p{Grapheme_Extend}\u200D]/u;
 
 /**
  * Scope of WORD_COMPRESSED_SPACE_LINE_FIT (see its registered description):
- * the paragraph keeps the unchanged line breaker when a compressible closing
- * mark is directly followed by U+0020, where the registered rule records a
- * full retained cell that WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL does not
- * reproduce. Read on the paragraph's joined text, with extender-transparent
+ * a paragraph whose marks are compressed unconditionally
+ * (WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL) keeps the unchanged line breaker
+ * when a compressible closing mark is directly followed by U+0020, where the
+ * registered rule records a full retained cell. Read on the paragraph's joined text, with extender-transparent
  * base adjacency as well as scalar adjacency. This only withdraws unsupported
  * paragraphs; it cannot re-admit an excluded one. `texts` lists the segments
  * in order; `undefined` marks a non-text segment, which ends the adjacency.

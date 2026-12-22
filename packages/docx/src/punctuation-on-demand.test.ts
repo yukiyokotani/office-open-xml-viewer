@@ -164,7 +164,7 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND', () => {
 
     it('counts an automatic East Asian/Latin gap as a cell the overflow may close', () => {
       const line = () => [seg('甲'), mark(), seg('1000', { autoSpaceBeforePt: 2.5, measuredWidth: 22.5 })];
-      expect(onDemandLineFacts(line(), 1, undefined)).toEqual({ capacity: 7.5, marks: 1, cells: 4 });
+      expect(onDemandLineFacts(line(), 1, undefined)).toEqual({ capacity: 7.5, marks: 1, cells: 4, gaps: 2.5 });
       // At a line start the gap does not exist.
       expect(onDemandLineFacts([seg('1000', { autoSpaceBeforePt: 2.5 })], 1, undefined).capacity).toBe(0);
       const items = line();
@@ -181,14 +181,28 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND', () => {
       expect(materializeOnDemandCompression(inside, 3, 1, undefined)).toBeCloseTo(3, 9);
       expect(inside[0]!.punctuationCompressions).toEqual([{ end: 1, adjustmentPt: -1.5 }, { end: 2, adjustmentPt: -1.5 }]);
       const acrossSeam = [seg('甲', { measuredWidth: 10 }), dot('・', 1)];
-      expect(onDemandLineFacts(acrossSeam, 1, undefined)).toEqual({ capacity: 5, marks: 1, cells: 2 });
+      expect(onDemandLineFacts(acrossSeam, 1, undefined)).toEqual({ capacity: 5, marks: 1, cells: 2, gaps: 0 });
       materializeOnDemandCompression(acrossSeam, 3, 1, undefined);
       expect(acrossSeam.map((item) => item.punctuationCompressions)).toEqual([
         [{ end: 1, adjustmentPt: -1.5 }], [{ end: 1, adjustmentPt: -1.5 }]]);
       const lineStart = [dot('・', 1), seg('甲', { measuredWidth: 10 })];
-      expect(onDemandLineFacts(lineStart, 1, undefined)).toEqual({ capacity: 2.5, marks: 1, cells: 2 });
+      expect(onDemandLineFacts(lineStart, 1, undefined)).toEqual({ capacity: 2.5, marks: 0.5, cells: 2, gaps: 0 });
       expect(materializeOnDemandCompression(lineStart, 2.5, 1, undefined)).toBeCloseTo(2.5, 9);
       expect(lineStart[0]!.punctuationCompressions).toEqual([{ end: 1, adjustmentPt: -2.5 }]);
+    });
+
+    it('takes from the last mark, the other marks and half of the gaps in turn before mode 15', () => {
+      // WORD_LINE_END_PUNCTUATION_OVERHANG: 甲、1000、 with one gap of 2.5pt.
+      const given = (overflowPx: number) => {
+        const items = [seg('甲'), mark(), seg('1000', { autoSpaceBeforePt: 2.5 }), mark()];
+        const removed = materializeOnDemandCompression(items, overflowPx, 1, undefined, undefined, true);
+        const compressed = (item: LayoutTextSeg) => item.punctuationCompressions?.[0]?.adjustmentPt ?? 0;
+        return [compressed(items[3]!), compressed(items[1]!), items[2]!.autoSpaceLeadingPx, removed];
+      };
+      expect(given(3)).toEqual([-3, 0, undefined, 3]);
+      expect(given(8)).toEqual([-5, -3, undefined, 8]);
+      expect(given(11)).toEqual([-5, -5, 1.5, 11]);
+      expect(given(20)).toEqual([-5, -5, 1.25, 11.25]);
     });
   });
 });

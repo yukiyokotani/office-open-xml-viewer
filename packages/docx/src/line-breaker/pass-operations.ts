@@ -1381,7 +1381,7 @@ export function performFlush(
     const overflow = Math.min(breakerState.punctuationCompressionPx,
       Math.max(0, breakerState.currentWidth - (hanging?.advancePx ?? 0) - operationState.availW()));
     breakerState.currentWidth -= materializeOnDemandCompression(breakerState.currentLine, overflow, scale, operationState.characterGrid,
-      hanging);
+      hanging, breakerState.punctuationOverhangs);
   }
   // The line's content and widths are decided. A segment holding several
   // applied §17.3.2.20 languages (a language seam is never a segment

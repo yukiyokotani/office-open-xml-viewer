@@ -5,6 +5,7 @@ import {
 } from '../float-layout.js';
 import type { LayoutServices } from '../layout/types.js';
 import type { DocxCompatProfile } from '../layout/compat-profile.js';
+import type { WordPunctuationOnDemand } from '../layout/line-compatibility.js';
 import type { VerticalGlyphMeasurementService } from '../layout/measurement-capabilities.js';
 import type { GlyphInkBounds, TextLayoutService, TextShapeRequest, FontScriptSlot } from '../layout/text.js';
 import type { MathLayoutResource } from '../layout/resources.js';
@@ -515,7 +516,12 @@ export interface LayoutTextSeg extends LayoutSegSource {
      * a mark that gives only after it. It counts only where text precedes the
      * mark on the line. */
     leadingShare?: number;
+    /** What the mark counts beside one of half a cell; absent for 1. */
+    weight?: number;
   }>[];
+  /** WORD_LINE_END_PUNCTUATION_OVERHANG admits what the capacities keep, not
+   * WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND. */
+  punctuationOverhangs?: true;
   /** Effective `w:lang/@w:eastAsia` consumed by the isolated
    *  {@link wordIsOverflowPunctuation} compatibility projection. */
   eastAsiaLanguage?: string;
@@ -1019,9 +1025,10 @@ export interface LineLayoutEnvironment {
    * paragraph (wordCharacterSpacingKeepsPunctuationCells): characterSpacingControl
    * leaves full-width punctuation at its natural cell. Absent means false. */
   readonly characterSpacingKeepsPunctuationCells?: boolean;
-  /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND for this paragraph: marks
-   * keep their natural cell and carry compression capacities instead. */
-  readonly punctuationCompressionOnDemand?: boolean;
+  /** The rule for this paragraph's marks, which keep their natural cell and
+   * carry compression capacities instead: WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND
+   * or WORD_LINE_END_PUNCTUATION_OVERHANG. */
+  readonly punctuationCompressionOnDemand?: WordPunctuationOnDemand;
   /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION is in scope for this paragraph
    * (ParagraphLayoutContext.topLinePunct). */
   readonly topLinePunct?: boolean;

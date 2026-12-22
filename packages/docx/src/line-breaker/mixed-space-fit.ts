@@ -16,6 +16,7 @@
  * tests assert it equals a full recomputation. The reduction is materialized
  * once, when the line is finalized, onto each space-bearing segment.
  */
+import { materializeOnDemandCompression, onDemandLineFacts, onDemandUnitFacts } from './punctuation-on-demand.js';
 import { calcEffectiveFontPx, EAST_ASIAN_RE } from '../layout/text.js';
 import {
   wordCompressedAutoSpaceFloorPt,
@@ -429,8 +430,15 @@ export function performMixedSpaceRequirement(
   if (!(capacity > 0)) return undefined;
   const naturalWidth = breakerState.currentWidth;
   const fitWidth = candidate.fitWidth;
-  const required = Math.max(0, naturalWidth + fitWidth - availW());
-  if (required > capacity || !fitsMeasuredWidth(naturalWidth + fitWidth - required, availW())) {
+  // WORD_LINE_END_PUNCTUATION_OVERHANG: the marks give way before the spaces;
+  // without spaces that rule alone decides with the marks.
+  const overflow = Math.max(0, naturalWidth + fitWidth - availW());
+  // No line gives up more than half of its width.
+  const facts = breakerState.punctuationOverhangs && spaceCapacity > 0 && overflow > 0 && overflow <= availW()
+    ? onDemandUnitFacts(breakerState.currentLine, pieces, scale, characterGrid) : undefined;
+  const marksPx = facts === undefined ? 0 : facts.capacity - facts.gaps;
+  const required = Math.max(0, overflow - marksPx);
+  if (required > capacity || !fitsMeasuredWidth(naturalWidth + fitWidth - required - marksPx, availW())) {
     return undefined;
   }
   // An East Asian final core character may overflow by at most half its font
@@ -495,7 +503,15 @@ export function performSettleMixedSpaces(operationState: PassOperationState): vo
       if (gap.segment.text.trim().length > 0) break;
     }
     const count = gaps.reduce((sum, gap) => sum + gap.count, 0);
-    const needed = Math.max(0, breakerState.currentWidth - lineEndSpacePx - availW());
+    let needed = Math.max(0, breakerState.currentWidth - lineEndSpacePx - availW());
+    if (breakerState.punctuationOverhangs) {
+      const facts = onDemandLineFacts(breakerState.currentLine, operationState.scale, characterGrid);
+      const removed = materializeOnDemandCompression(breakerState.currentLine, Math.min(needed, facts.capacity - facts.gaps),
+        operationState.scale, characterGrid, undefined, true);
+      breakerState.currentWidth -= removed;
+      needed -= removed;
+      breakerState.punctuationCompressionPx = 0;
+    }
     const spaceCapacity = line.valid && count > 0 && spacesShrinkOnGrid(characterGrid?.type)
       ? line.perSpaceCapacity * count : 0;
     const autoSpaceGaps = breakerState.mixedSpace.autoSpaceInvalidItems === 0

@@ -176,6 +176,8 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
       && (segment.mixedSpaceAverageWidthRatio !== undefined || segment.autoSpaceCompressible === true),
   ) && !segs.some((segment) => 'text' in segment && segment.text.includes('\u3000'));
 
+  breakerState.punctuationOverhangs = segs.some((segment) => 'text' in segment && segment.punctuationOverhangs === true);
+
   let operationState: PassOperationState;
   const sameLatinSpaceFace = performSameLatinSpaceFace;
 

@@ -45,7 +45,7 @@ import {
   wordExactLineBaselineOffsetPt,
   wholeGridExtent,
   wordCharacterSpacingKeepsPunctuationCells,
-  wordJustifiedPunctuationOnDemandApplies,
+  wordPunctuationOnDemand,
 } from './layout/line-compatibility.js';
 import { LayoutInvariantError } from './layout/diagnostics.js';
 import type { MeasurementTextContext } from './layout/measurement-capabilities.js';
@@ -447,7 +447,7 @@ export function measureParagraph(
     paragraphHasRuby: context.hasRuby,
     characterSpacingKeepsPunctuationCells:
       wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.alignment),
-    punctuationCompressionOnDemand: wordJustifiedPunctuationOnDemandApplies(
+    punctuationCompressionOnDemand: wordPunctuationOnDemand(
       { ...environment, compat: compatOf(environment) },
       paragraph.alignment,
       context.characterGrid.active && context.characterGrid.kind === 'snapToChars',
