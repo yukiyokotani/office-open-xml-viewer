@@ -762,7 +762,7 @@ function placeLineWindow(
         squareMinimumStartWidthPt: requiredWidth, probeHeightPt: height,
         paragraphXPt: x, maximumWidthPt: width,
         columnXPt: wrapCtx.columnXPt, columnWidthPt: wrapCtx.columnWidthPt,
-        ...(transaction.objectHead || clear !== undefined || wrapCtx.tabbed ? { keepsHead: true } : {}),
+        ...(transaction.objectHead || clear !== undefined || wrapCtx.keepsHead ? { keepsHead: true } : {}),
         ...(admits ? { admitsWindow: admits } : {}),
         ...(hints ? { sweepHints: hints } : {}),
       });

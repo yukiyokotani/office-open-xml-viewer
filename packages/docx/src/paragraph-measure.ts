@@ -768,7 +768,8 @@ export function measureParagraph(
   const wrapContext: WrapLayoutCtx | undefined = placement.wrap
     ? {
         startPageY: cursorPt,
-        tabbed: segments.some((segment) => 'isTab' in segment),
+        // WORD_SQUARE_WRAP_GAP (4).
+        keepsHead: paragraph.keepLines === true || segments.some((segment) => 'isTab' in segment),
         resolveLines: resolveTabLineMark,
         resolveLineAdvances: (lines) => allocateLines(lines).allocations.map(line => line.advancePt),
         paraX: paragraphXPt,

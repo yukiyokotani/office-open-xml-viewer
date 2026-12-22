@@ -277,8 +277,9 @@ export interface DocxCompatProfile {
    * `least`: only a gap of WORD_SQUARE_WRAP_LEAST_GAP_PT or more, and only
    * where it holds the line's first word or its mark (mode 15). `sole`: the
    * only such gap of the column holds the line whatever its first word needs
-   * (modes unset, 11, 12 and 14). `fit`: any gap that holds the first word
-   * (the producer setting `__plainTableRowPagination`).
+   * (modes unset, 11, 12 and 14), save in a paragraph with w:keepLines.
+   * `fit`: any gap that holds the first word (the producer setting
+   * `__plainTableRowPagination`).
    * @compatRule word-square-wrap-gap */
   readonly squareWrapGap: 'fit' | 'least' | 'sole';
   /**
