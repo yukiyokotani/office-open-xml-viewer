@@ -1218,8 +1218,7 @@ const CLUSTER_EXTEND_RE = /^[\p{M}\u200C\u200D\uFE00-\uFE0F\u{E0020}-\u{E007F}\u
  *   (§17.3.1.21 overflowPunct, WORD_JUSTIFICATION_PUNCTUATION_HANG: none
  *   where that policy hangs no mark), or
  * - it ends inside a run of Latin letters or digits with no break
- *   opportunity at its end ({@link kinsokuTablesCutWord}), or inside a
- *   grapheme cluster ({@link kinsokuTablesCutCluster}).
+ *   opportunity at its end ({@link kinsokuTablesCutWord}).
  * The check is conservative: a line the established rules would produce as
  * well only costs the paragraph a second layout with those rules
  * (paragraph-measure.ts). Bounded passes under the tables only. */
@@ -1311,42 +1310,6 @@ function kinsokuTablesCutWord(operationState: PassOperationState): boolean {
   const start = lineStartCharacter(breakerState.currentLine);
   return wordLetter(lineEndBase(previous.segments))
     && (wordLetter(start) || (start !== undefined && CLUSTER_EXTEND_RE.test(start)));
-}
-
-/** WORD_KINSOKU_TABLES library policy, with {@link kinsokuTablesCutWord}:
- * the line before the one about to close ends inside a grapheme cluster
- * (UAX #29) that this line goes on with, whatever its base and whatever
- * seam or break opportunity stands there. No line may start with the rest
- * of a cluster, so the paragraph is laid out again instead.
- *
- * Whether a boundary stands before a character depends on that character
- * and on the text before it, back to any certain boundary: one between two
- * characters below U+0300 (none of them extends, joins or prepends; CR LF
- * is never in a segment), or the start of the line's text. */
-function kinsokuTablesCutCluster(operationState: PassOperationState): boolean {
-  const { breakerState, kinsoku } = operationState;
-  if (operationState.widthPolicy !== 'bounded' || kinsoku.spacedLineStartForbidden === undefined) return false;
-  const previous = breakerState.lines.at(-1);
-  if (previous === undefined || previous.endsWithBreak || previous.kinsokuTablesUnsafe) return false;
-  const lead = lineStartCharacter(breakerState.currentLine);
-  if (lead === undefined) return false;
-  const end = previous.segments.at(-1);
-  if (end === undefined || !('text' in end)) return false;
-  if (lead.charCodeAt(0) < 0x300 && end.text.length > 0 && end.text.charCodeAt(end.text.length - 1) < 0x300) return false;
-  let tail = '';
-  for (let index = previous.segments.length - 1; index >= 0; index -= 1) {
-    const item = previous.segments[index]!;
-    if (!('text' in item)) break;
-    tail = item.text + tail;
-    // (The last such pair of the text read so far.)
-    let certain = -1;
-    for (let at = tail.length - 1; at > 0 && certain < 0; at -= 1) {
-      if (tail.charCodeAt(at) < 0x300 && tail.charCodeAt(at - 1) < 0x300) certain = at;
-    }
-    if (certain >= 0) { tail = tail.slice(certain); break; }
-  }
-  if (tail.length === 0) return false;
-  return !graphemeClusterOffsets(tail + lead).includes(tail.length);
 }
 
 /** WORD_KINSOKU_TABLES library policy, the third part of
@@ -1602,8 +1565,7 @@ export function performFlush(
   const listLabelOnly = breakerState.currentLine.length > 0
     && breakerState.currentLine.every(isListLabelItem);
   const unsafe = kinsokuTablesUnsafe(operationState);
-  const cutWord = kinsokuTablesCutWord(operationState) || kinsokuTablesCutCluster(operationState)
-    || kinsokuTablesForbiddenEnd(operationState);
+  const cutWord = kinsokuTablesCutWord(operationState) || kinsokuTablesForbiddenEnd(operationState);
   if ((unsafe || cutWord) && operationState.kinsokuTablesStop === true) throw new KinsokuTablesUnsafeStop();
   if (cutWord) breakerState.lines.at(-1)!.kinsokuTablesUnsafe = true;
   breakerState.lines.push({

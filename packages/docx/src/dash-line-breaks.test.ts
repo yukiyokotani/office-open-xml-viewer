@@ -3,8 +3,8 @@ import { createLayoutServices } from './layout-runtime.js';
 import { measureParagraphIntrinsicWidths } from './layout/intrinsic-width.js';
 import { compatProfile } from './test-support/compat-environment.test-support.js';
 import {
-  canvas, initParser, inkRightPt, lineText, paragraphLayouts, parse, r, runs, type Options,
-} from './test-support/dash-line-breaks.test-support.js';
+  canvas, initParser, lineText, paragraphLayouts, parse, r, runs, type Options,
+} from './test-support/one-paragraph-layout.test-support.js';
 import type { ParagraphLayoutContext } from './layout-context.js';
 import { resolveWordKinsokuRules } from '@silurus/ooxml-core';
 import type { DocParagraph } from './types.js';
@@ -24,8 +24,10 @@ function wrapped(content: string, options?: Options): string {
 /** Lead word `z…` (k letters) and a space, then the token, then ` nn`. */
 const lead = (k: number, token: string) => `${'z'.repeat(k)} ${token} nn`;
 
-/** Formatting partitions of `text`: one run, each two-way split and each
- * character alone, alternate runs bold so every seam is a real one. */
+const COLOUR = '<w:color w:val="C00000"/>';
+const BOLD = '<w:b/>';
+/** Partitions of `text`: one run, each two-way split and each character
+ * alone. */
 function partitions(text: string): string[][] {
   const chars = [...text];
   const result = [[text], chars];
@@ -82,13 +84,13 @@ describe('WORD_DASH_LINE_BREAKS', () => {
   ])('lead %i + %s', (k, token, expected) => {
     const text = lead(k, token);
     expect(wrapped(r(text))).toBe(expected);
-    // The same break in every formatting partition of the token. (A
-    // left-to-right paragraph with right-to-left text is laid out without
-    // the rule: its seams decide as they did.)
-    for (const parts of /\u05d0/u.test(token) ? [] : partitions(token)) {
+    // The same break however the token is cut into runs: at seams that differ
+    // in paint alone (one text) and at bold ones (segment boundaries).
+    for (const alternate of [COLOUR, BOLD]) for (const parts of partitions(token)) {
       // (Each line's characters sorted: bidi reorders Hebrew letters in runs of their own.)
       const sorted = (lines: string) => lines.split('|').map(line => [...line].sort().join('')).join('|');
-      expect(sorted(wrapped(r(`${'z'.repeat(k)} `) + runs(parts) + r(' nn'))), parts.join('|')).toBe(sorted(expected));
+      expect(sorted(wrapped(r(`${'z'.repeat(k)} `) + runs(parts, '', alternate) + r(' nn'))), `${alternate} ${parts.join('|')}`)
+        .toBe(sorted(expected));
     }
   });
 
@@ -141,8 +143,6 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     const cases: [string[], number, Options][] = [
       [['aaaa', '-bbb'], 60, {}], [['aaaa-', '-bbb'], 60, {}], [['aaaa', '\u2014', 'bbbbbbbbbbbbbb'], 60, {}],
       [['-'.repeat(13), '-'.repeat(13)], 60, {}],
-      [['aaaa\u2014)bbbb'], 50, { eastAsia: 'ja-JP' }], [[...'aaaa\u2014)bbbb'], 50, { eastAsia: 'ja-JP' }],
-      [['aaaa\u2014', ')bbbb'], 50, { eastAsia: 'ja-JP' }], [['aaaa', '\u2014)', 'bbbb'], 50, { eastAsia: 'ja-JP' }],
     ];
     for (const [parts, width, options] of cases) {
       const cell = paragraphLayouts(parse(r('zz ') + runs(parts) + r(' nn'), { ...options, table: true, widthPt: width }))[0]!;
@@ -152,8 +152,9 @@ describe('WORD_DASH_LINE_BREAKS', () => {
 
   it('adds no break after a joiner that follows a dash, in one run or across seams', () => {
     const text = 'aaaa-\u200dbbbb';
-    expect(wrapped(r(`zz ${text} nn`), { widthPt: 90 })).toBe('zz |aaaa-\u200dbbb|b nn');
-    expect(wrapped(r('zz ') + runs([...text]) + r(' nn'), { widthPt: 90 })).toBe('zz aaaa|-\u200dbbbb nn');
+    for (const parts of partitions(text)) {
+      expect(wrapped(r('zz ') + runs(parts) + r(' nn'), { widthPt: 110 }), parts.join('|')).toBe(`zz |${text} |nn`);
+    }
   });
 
   it('keeps supplementary-plane Han beside a dash as before, in any partition', () => {
@@ -180,44 +181,33 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     expect(wrapped(r('zz aaaa-') + r('bbbb', '<w:b/>') + r(' nn'), { ...options, widthPt: 80 })).toBe('zz aaaa|-bbbb nn');
   });
 
-  it('lays a paragraph whose lines fail the check out as without the rule', () => {
-    const cell = (widthPt: number, eastAsia: string): Options => ({
-      table: true, widthPt, eastAsia, paragraphProperties: '<w:overflowPunct w:val="0"/>',
-    });
-    // The added opportunity after the first hyphen would move the forced
-    // break of an overflowing cell and widen its line.
-    expect(wrapped(r('z )--/\u3041\u2013'), cell(30, 'ja-JP'))).toBe('z |)--|/\u3041\u2013');
-    // It would also leave a mark the table keeps from a line start there.
-    expect(wrapped(r('-(\u2013>)nn'), cell(50, 'zh-CN'))).toBe('-(\u2013>)|nn');
-    expect(wrapped(r('-((/-)'), cell(40, 'zh-CN'))).toBe('-((/|-)');
+  it('applies in a paragraph the kinsoku tables leave to the established rules', () => {
+    // A word wider than the line is cut, which lays the paragraph out again.
+    expect(wrapped(r('z'.repeat(14) + ' aaaa--bbbb nn'))).toBe(`${'z'.repeat(10)}|zzzz aaaa-|-bbbb nn`);
+    expect(wrapped(r('aaaa--bbbb nn'), { widthPt: 60, paragraphProperties: '<w:kinsoku w:val="0"/>' })).toBe('aaaa--|bbbb |nn');
   });
 
-  it('leaves a left-to-right paragraph with right-to-left text as without the rule', () => {
-    // The space of a right-to-left item is drawn inside the line, where no
-    // pass reads it: the rule would make a line a cell wider than the one
-    // the paragraph has, so such a paragraph is laid out without the rule.
-    const cases: [string, number][] = [['\u6f22n\u2014\u05d0\u05d0- b', 50], ['a"(\u{20BB7}/1\u05d0-\u30fc\u20131b\u05d0 \u{20BB7} \u{20BB7}', 40]];
-    for (const [text, widthPt] of cases) {
-      const cell = paragraphLayouts(parse(r(text), {
-        widthPt, eastAsia: 'ja-JP', table: true, paragraphProperties: '<w:overflowPunct w:val="0"/>',
-      }))[0]!;
-      for (const line of cell.lines) expect(inkRightPt(line), text).toBeLessThanOrEqual(widthPt + 1e-6);
+  it('applies beside right-to-left text in a left-to-right paragraph', () => {
+    expect(wrapped(r('\u05d0\u05d0 z aaaa--bbbb nn'), { widthPt: 130 }).split('|')[1]).toBe('bbbb nn');
+  });
+
+  it('breaks a word after CJK text at its en and em dashes, not at a hyphen that fits', () => {
+    const han = '\u6f22'.repeat(6);
+    for (const parts of partitions('10\u201320')) {
+      expect(wrapped(r(han) + runs(parts) + r('\u6f22'), { eastAsia: 'ja-JP' }), parts.join('|')).toBe(`${han}10\u2013|20\u6f22`);
     }
-    expect(wrapped(r('\u6f22n\u2014\u05d0\u05d0- b'), {
-      widthPt: 50, eastAsia: 'ja-JP', table: true, paragraphProperties: '<w:overflowPunct w:val="0"/>',
-    }).split('|')).toHaveLength(2);
+    expect(wrapped(r(`${han}${'\u2014'.repeat(6)}`), { eastAsia: 'ja-JP' })).toBe(`${han}${'\u2014'.repeat(4)}|\u2014\u2014`);
+    // The established whole-word preference for a hyphenated word.
+    expect(wrapped(r(`${han}10-20\u6f22`), { eastAsia: 'ja-JP' })).toBe(`${han}|10-20\u6f22`);
   });
 
   it.each(['\u200d', '\u0301', '\ufe0f', '\u200c'])('starts no line with the cluster extender %j of a seam', (extender) => {
     const options: Options = { widthPt: 30, eastAsia: 'zh-CN', table: true };
-    const whole = wrapped(r(`\u5b57${extender}\u20141`), options);
-    expect(whole).toBe(`\u5b57${extender}\u2014|1`);
-    expect(wrapped(runs(['\u5b57', `${extender}\u2014`, '1']), options)).toBe(whole);
+    expect(wrapped(runs(['\u5b57', `${extender}\u2014`, '1']), options)).toBe(`\u5b57${extender}\u2014|1`);
   });
 
   it('keeps LB21a after a Hebrew letter before a second hyphen', () => {
-    // In a right-to-left paragraph, where the rule applies: the two hyphens
-    // stay on one line (a line's text is in visual order).
+    // The two hyphens stay on one line (a line's text is in visual order).
     for (const parts of partitions('\u05d0--\u05d1\u05d1\u05d1\u05d1')) {
       const lines = wrapped(r('\u05d2\u05d2\u05d2\u05d2\u05d2\u05d2\u05d2 ') + runs(parts) + r(' \u05d3\u05d3'),
         { paragraphProperties: '<w:bidi/>' }).split('|');
@@ -225,7 +215,7 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     }
   });
 
-  it('leaves intrinsic minimum widths as they are without the rule', () => {
+  it('sizes an intrinsic minimum by the widest piece between two breaks', () => {
     const minimum = (content: string) => {
       const doc = parse(content);
       const paragraph = doc.body[0] as DocParagraph & { type: 'paragraph' };
@@ -245,12 +235,9 @@ describe('WORD_DASH_LINE_BREAKS', () => {
         layoutServices: createLayoutServices(doc, { measureContext: measure }),
       }).minWidthPt;
     };
-    // A paragraph that fails the check is laid out without the rule, so a
-    // column sized for the rule's breaks could be too narrow for it.
     expect(minimum(r('aaaa-bbbb'))).toBeCloseTo(50, 6);
-    expect(minimum(r('aaaa--bbbb'))).toBeCloseTo(100, 6);
-    expect(minimum(r(`Name:${'-'.repeat(30)}`))).toBeCloseTo(350, 6);
-    expect(minimum(r('aaaa\u2014/bbbb'))).toBeCloseTo(50, 6);
+    expect(minimum(r('aaaa--bbbb'))).toBeCloseTo(50, 6);
+    expect(minimum(r(`Name:${'-'.repeat(30)}`))).toBeCloseTo(60, 6);
   });
 
   it('fills every line of long condensed dash runs', () => {

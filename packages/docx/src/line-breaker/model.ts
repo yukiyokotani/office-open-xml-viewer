@@ -1010,12 +1010,6 @@ export interface LineLayoutEnvironment {
   /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION is in scope for this paragraph
    * (ParagraphLayoutContext.topLinePunct). */
   readonly topLinePunct?: boolean;
-  /** WORD_DASH_LINE_BREAKS applies to this pass. Present only where the
-   * pass's lines are checked and the paragraph laid out again without the
-   * rule if one fails (paragraph-measure.ts); the builder sets `added` when
-   * the rule changes a boundary, so absent or unset the segments are those
-   * built without it. */
-  readonly wordDashLineBreaks?: { added: boolean };
   /** Private fixed plain-body capability. Presence is semantic admission, not
    * merely an available width; always reserves the original first indent. */
   readonly nativeUnitMinimumBandPt?: number;

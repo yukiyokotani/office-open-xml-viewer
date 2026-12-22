@@ -1097,7 +1097,8 @@ describe('random text cut into runs', () => {
 
   it('leaves the lines of runs that differ in a metric as they were', () => {
     // Bold changes advances in a real font: its seam stays a segment
-    // boundary. The digest is of these lines before paint seams were joined.
+    // boundary. The digest is of these lines before paint seams were joined,
+    // with the breaks of WORD_DASH_LINE_BREAKS.
     const lines: string[] = [];
     for (const [, alphabet, rtl] of CORPORA) {
       if (alphabet === KERNING) continue;
@@ -1107,6 +1108,6 @@ describe('random text cut into runs', () => {
         lines.push(laid(parts, options, '<w:b/>').ends.join());
       }
     }
-    expect(digest(lines.join('\n'))).toBe('8a6c49d5');
+    expect(digest(lines.join('\n'))).toBe('18845a77');
   }, 600_000);
 });

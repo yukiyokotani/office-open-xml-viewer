@@ -1,6 +1,5 @@
 import { deferPunctuationCompressions } from './punctuation-on-demand.js';
 import { seamLeadForbidden } from './kinsoku.js';
-import { segmentsHaveRtl } from '../bidi-line.js';
 import { compatOf } from '../layout/compat-profile.js';
 import { joinsCursively, rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
@@ -49,6 +48,7 @@ import {
   wordExternalLinkSyntaxBreakOffsets,
   isWordLineBreakDash,
   wordDashBreaksBefore,
+  wordDashJoinsAfter,
   wordInlineDrawingTurnsFootprint,
   wordInlinePictureClipsToLine,
   WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM,
@@ -791,31 +791,13 @@ export function finalizeBuiltSegments(
   projectNoBreakRanges(runs, segs);
   protectGlueCharacters(segs);
 
-  // ECMA-376 §17.3.3.18 permits ordinary U+002D breaks, including numeric
-  // identifiers. This DOCX tailoring overrides LB25 only inside a word:
-  // signed numbers after an opening bracket/start and LB21a's Hebrew-to-other
-  // boundary retain their Unicode protection. LB9 combining bases and grapheme
-  // boundaries use the complete displayed text, irrespective of font/run seams.
-  // This acquires opportunities, without splitting or merging shaped segments.
-  // Atomic cells and external-link syntax have their own owners below.
-  //
-  // WORD_DASH_LINE_BREAKS, where the pass asks for it, adds the opportunities
-  // after U+002D, U+2013 and U+2014 in the same walk and glues a seam before
-  // a dash that follows a letter or digit. The pass's per-language tables
-  // veto an added opportunity, so few passes are thrown away for one. Any
-  // change it makes is reported (`added`): the pass may have to be repeated
-  // without the rule.
-  //
-  // Library scope: a left-to-right paragraph holding right-to-left text is
-  // left without the rule. An item is placed whole, in one direction, so a
-  // right-to-left item draws the spaces that end a line inside it and the
-  // line's ink runs past the band by them: every pass breaks such a line by
-  // its width without those spaces, and the pass's check reads it the same
-  // way, so it would keep a line of the rule that is wider than the one the
-  // paragraph had.
-  // (Decided at the first group that holds a dash.)
-  let dashRule = environment.wordDashLineBreaks;
-  let dashRuleScoped = environment.paragraphRtl === true;
+  // WORD_DASH_LINE_BREAKS: the opportunities after U+002D (ECMA-376
+  // §17.3.3.18), U+2013 and U+2014, and the seams before them that are none.
+  // LB9 combining bases and grapheme boundaries use the complete displayed
+  // text, irrespective of font/run seams. This acquires opportunities, without
+  // splitting or merging shaped segments. Atomic cells and external-link
+  // syntax have their own owners below. The kinsoku rules of the pass veto an
+  // opportunity, except the one of a U+002D between letters or digits.
   const tables = environment.kinsoku?.enabled ? environment.kinsoku : DEFAULT_KINSOKU_RULES;
   let rubyOwnedRuns: Set<number | undefined> | undefined;
   for (const segment of segs) {
@@ -832,11 +814,7 @@ export function finalizeBuiltSegments(
     while (end < segs.length && ordinary(segs[end]!)) {
       const segment = segs[end++] as LayoutTextSeg;
       group.push(segment);
-      hasDash ||= dashRule ? DASH_RE.test(segment.text) : segment.text.includes('-');
-    }
-    if (hasDash && dashRule && !dashRuleScoped) {
-      dashRuleScoped = true;
-      if (segmentsHaveRtl(segs)) dashRule = undefined;
+      hasDash ||= DASH_RE.test(segment.text);
     }
     if (hasDash) {
       const text = group.map(segment => segment.text).join('');
@@ -857,38 +835,26 @@ export function finalizeBuiltSegments(
       }
       const offsets: number[] = [];
       const gluedSeams = new Set<number>();
-      const dashLedSeams = new Set<number>();
       let cursor = 0;
       let base: number | undefined;
-      const wordClass = (codePoint: number | undefined) => {
-        const cls = codePoint === undefined ? undefined : lineBreakClass(codePoint);
-        return cls === 'AL' || cls === 'HL' || cls === 'NU';
-      };
+      const inWord = (cp: number | undefined) => cp !== undefined && /^(?:AL|HL|NU)$/u.test(lineBreakClass(cp));
       for (const scalar of text) {
         const codePoint = scalar.codePointAt(0)!;
         const cls = lineBreakClass(codePoint);
         const offset = cursor + scalar.length;
         while (boundaries[boundaryIndex]! <= cursor) boundaryIndex++;
         const clusterEnd = boundaries[boundaryIndex]!;
-        // Never before a dash that follows a letter or digit (the measured
-        // scope): a font or formatting seam there is no opportunity either.
-        if (dashRule && isWordLineBreakDash(codePoint) && wordClass(base)) dashLedSeams.add(cursor);
-        if ((codePoint === 0x2d || dashRule && isWordLineBreakDash(codePoint)) && clusterEnd < text.length) {
+        const dash = isWordLineBreakDash(codePoint);
+        if (dash && base !== undefined && wordDashJoinsAfter(base)) gluedSeams.add(cursor);
+        if (dash && clusterEnd < text.length) {
           const after = text.codePointAt(clusterEnd)!;
-          const unprotected = text.codePointAt(clusterEnd - 1) !== 0x200d
-            && !protectedOffsets.has(offset) && !protectedOffsets.has(clusterEnd);
-          const established = codePoint === 0x2d && unprotected && wordClass(base) && wordClass(after)
-            && !(lineBreakClass(base!) === 'HL' && lineBreakClass(after) !== 'HL');
-          // A space after the dash is an ordinary break, not the dash rule's.
-          const added = !established && dashRule !== undefined && unprotected
-            && !/\s/u.test(String.fromCodePoint(after)) && wordDashBreaksBefore(base, codePoint, after)
-            && !seamLeadForbidden(after, tables) && !tables.lineEndForbidden.has(codePoint);
-          if (added) dashRule!.added = true;
-          if (established || added) {
+          const vetoed = seamLeadForbidden(after, tables) || tables.lineEndForbidden.has(codePoint);
+          if (wordDashBreaksBefore(base, codePoint, after)
+            && (!vetoed || codePoint === 0x2d && inWord(base) && inWord(after))
+            && text.codePointAt(clusterEnd - 1) !== 0x200d
+            && !protectedOffsets.has(offset) && !protectedOffsets.has(clusterEnd)) {
             offsets.push(clusterEnd);
-          } else if (codePoint === 0x2d) {
-            gluedSeams.add(clusterEnd);
-          }
+          } else if (codePoint === 0x2d) gluedSeams.add(clusterEnd);
         }
         // LB9: CM/ZWJ inherit a preceding base; the grapheme check above still
         // places any dash opportunity after its complete extended grapheme.
@@ -896,15 +862,11 @@ export function finalizeBuiltSegments(
         cursor = offset;
       }
       projectTextBreakOffsets(group, Object.freeze(offsets));
-      // A rendering seam after a U+002D the established classifier rejected
-      // is not an alternate route around it (including Hebrew and signs).
+      // A rendering seam at a rejected boundary is not an alternate route
+      // around the complete-text classifier (including Hebrew and signs).
       let seam = 0;
       for (const segment of group) {
         if (gluedSeams.has(seam)) segment.joinPrev = true;
-        else if (dashLedSeams.has(seam) && !segment.joinPrev) {
-          segment.joinPrev = true;
-          dashRule!.added = true;
-        }
         seam += segment.text.length;
       }
     }
