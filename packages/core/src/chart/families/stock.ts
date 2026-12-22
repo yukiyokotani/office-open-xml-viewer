@@ -747,10 +747,11 @@ export function renderStockChart(
       chart.catAxisFontBold ?? false,
       chart.catAxisFontItalic ?? false,
     );
-    // A date label may use the whole interval up to the next one.
+    // A date label may use the interval up to the next one, less the gap the
+    // date axis plans between labels.
     const dateTicks = dateAxisPlan?.majorTicks ?? [];
     const catSlotMaxPx = dateAxisPlan
-      ? (dateTicks.length > 1 ? Math.abs(dateTicks[1].fraction - dateTicks[0].fraction) : 1) * pw - 4
+      ? (dateTicks.length > 1 ? Math.abs(dateTicks[1].fraction - dateTicks[0].fraction) : 1) * pw - Math.min(4, catAxFontPx / 2)
       : (pw / n) * labelInterval - 4;
     const showLabels = !tableOwnsCategoryLabels && catLabelsVisible(chart);
     const rotRad = catLabelRotationRad(chart);
