@@ -7,7 +7,7 @@ import {
 } from '../layout.js';
 import type { ChartLegendReserve, ChartPad, ChartTitleBand } from '../layout.js';
 import {
-  axisLabelBox, axisLabelPx, catLabelRotationRad, catLabelsVisible, categoryLabelReachPx, formatPrimaryValueAxisTick, frameBetweenLabels,
+  axisLabelBox, axisLabelPx, catLabelRotationRad, catLabelsVisible, categoryLabelDepth, categoryLabelReachPx, formatPrimaryValueAxisTick, frameBetweenLabels,
   moveOuterAxisInsets, plotSideSpacePx, plotVerticalPads, primaryAxisTitleExtents, tickLabelBandPx, tickLabelGapPx,
   tickLabelWidthsPx, valueAxisPlacement, type ValueAxisPlan,
 } from './axis.js';
@@ -21,11 +21,13 @@ import type { SecondaryAxisSpace } from './secondary-axis.js';
  *  height sets the value scales, whose labels set its width, so the caller plans
  *  them for `heightPx` and then asks for the `frame`. The ChartEx Pareto line,
  *  whose layout is unmeasured, keeps the older bands. `unsizedGapsPx` are the
- *  gaps of value and category labels without a size in an authored outer layout. */
+ *  gaps of value and category labels without a size in an authored outer layout.
+ *  `rotates`: category labels follow their authored rotation. */
 export function categoryPlotSpace(
   ctx: CanvasRenderingContext2D, chart: ChartModel, { x, y, w, h }: ChartRect, ptToPx: number,
   titleBand: ChartTitleBand, leg: ChartLegendReserve | null,
   cats: readonly string[], catsNumeric: boolean | undefined, unsizedGapsPx: readonly [number, number],
+  rotates = true,
 ) {
   const { legRightW, legLeftW, legTopH, legBottomH } = chartLegendBands(leg, chart.legendOverlay === true);
   const catFontPx = axisLabelPx(chart.catAxisFontSizeHpt, h, ptToPx);
@@ -48,11 +50,14 @@ export function categoryPlotSpace(
   const showsValueLabels = !chart.valAxisHidden && chart.valAxisTickLabelPos !== 'none';
   const showsCategoryLabels = !chart.catAxisHidden && !tableOwnsCategoryLabels && catLabelsVisible(chart);
 
-  const categoryBandH = showsCategoryLabels && catBox
-    ? tickLabelBandPx(catLabelGapPx, catBox.height * catFontPx, ptToPx) : 0;
+  const topH = titleBand.bandH + legTopH;
+  const turned = showsCategoryLabels && catBox ? categoryLabelDepth(
+    ctx, chart, cats, catsNumeric, catFontPx, catBox.height * catFontPx,
+    h - topH - legBottomH - (axisTitles?.cat ?? 0), rotates,
+  ) : undefined;
+  const categoryBandH = turned ? tickLabelBandPx(catLabelGapPx, turned.depth, ptToPx) : 0;
   const dataTableGap = chartDataTableGap(chart, catFontPx, categoryBandH);
 
-  const topH = titleBand.bandH + legTopH;
   const bottomH = dataTableBaseH + dataTableGap + legBottomH;
   const verticalPads = (labelsAt: number, labelsAbove: boolean): { t: number; b: number } => {
     if (!catBox || !valBox || !axisTitles) {
@@ -76,11 +81,13 @@ export function categoryPlotSpace(
     catTitlePx: titleBands.catFontPx, valTitlePx: titleBands.valFontPx, axisTitles,
     hasDataTable, tableOwnsCategoryLabels, dataTableGap, dataTableBaseH,
     heightPx: h - estimated.t - estimated.b,
+    /** Longest text of a turned category label in an automatic plot. */
+    turnedLabelMaxPx: chart.plotAreaManualLayout ? undefined : turned?.maxWidthPx,
     /** `edges`: the axes and their labels stand at the left and bottom edge of the
-     *  plot whatever the file says. `rotates`: category labels follow their
-     *  authored rotation. `drawnFontPx` is the size of the painted value labels. */
+     *  plot whatever the file says. `drawnFontPx` is the size of the painted
+     *  value labels. */
     frame(plan: ValueAxisPlan, percent: boolean, sec: SecondaryAxisSpace, {
-      edges = false, rotates = true, drawnFontPx = valFontPx,
+      edges = false, drawnFontPx = valFontPx,
     } = {}) {
       const valueAxis = edges ? { axis: 0, labels: 0, labelsFar: false } : valueAxisPlacement(chart, cats.length);
       const valueRight = valueAxis.labels === 1;

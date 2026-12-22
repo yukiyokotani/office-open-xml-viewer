@@ -705,7 +705,7 @@ export function renderStockChart(
       ctx.textAlign = anchor?.textAlign ?? 'center';
       ctx.fillStyle = catLabelColor;
       const label = entry.label;
-      const budget = rotRad === 0 ? catSlotMaxPx : ph * 0.4;
+      const budget = rotRad === 0 ? catSlotMaxPx : space.turnedLabelMaxPx ?? ph * 0.4;
       drawCategoryTickLabel(ctx, label, tx, py0 + ph, catLabelGapPx, false, rotRad, catBox, catAxFontPx, budget);
     }
     if (chart.catAxisMinorTickMark && chart.catAxisMinorTickMark !== 'none' && dateAxisPlan) {

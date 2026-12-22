@@ -311,6 +311,26 @@ export function categoryLabelReachPx(
   );
 }
 
+/** Room for category labels below an axis, `lineH` for a flat line. Word gives
+ *  labels turned by -90° their whole length. `maxWidthPx`, the longest text of
+ *  a turned label, is 0.4 of `heightPx`, the plot and its labels. A positive
+ *  angle, whose labels are drawn over the plot, takes no more than a line. */
+export function categoryLabelDepth(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, categories: readonly string[], numeric: boolean | undefined,
+  fontPx: number, lineH: number, heightPx: number, rotates = true,
+): { depth: number; maxWidthPx: number } {
+  const angle = rotates ? -catLabelRotationRad(chart) : 0;
+  const maxWidthPx = Math.max(0, heightPx * 0.4);
+  if (!(angle > 0)) return { depth: lineH, maxWidthPx };
+  const skip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
+  const labels = categories.flatMap((category, index) => index % skip ? [] : [formatCategoryLabel(
+    category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'),
+    categoryNumericAt(categories, numeric, index), chart.regionalFormat,
+  )]);
+  const length = tickLabelWidthsPx(ctx, chart, 'cat', fontPx, labels).reduce((a, b) => Math.max(a, b), 0);
+  return { depth: Math.sin(angle) * Math.min(length, maxWidthPx) + Math.cos(angle) * lineH, maxWidthPx };
+}
+
 /** The title of one axis. */
 export interface AxisTitleText {
   text: string | null | undefined;

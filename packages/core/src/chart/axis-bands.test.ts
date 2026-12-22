@@ -132,6 +132,30 @@ describe('automatic space of axis labels and titles in classic 2-D charts', () =
     expect(margins[0]).toBeCloseTo(11 + (first.right - first.left) / 2, 6);
   });
 
+  it('keeps the names of horizontal bars beside an authored plot whole up to the edge', () => {
+    const chart = (name: string) => model({
+      chartType: 'clusteredBarH', categories: [name, 'B'],
+      plotAreaManualLayout: { layoutTarget: 'inner', xMode: 'edge', yMode: 'edge', x: 0.2, y: 0.1, w: 0.7, h: 0.7 },
+    });
+    // 72 pt, less the gap of 8.8 pt, hold 11 characters of 5.56 pt.
+    const { texts, margins } = draw(chart('CCCCCCCCCCC'));
+    expect(margins[0]).toBeCloseTo(72, 6);
+    expect(texts.find(entry => entry.text === 'CCCCCCCCCCC')!.left).toBeGreaterThan(0);
+    expect(draw(chart('CCCCCCCCCCCC')).texts.some(entry => /^C+…$/.test(entry.text))).toBe(true);
+  });
+
+  it.each(['clusteredBar', 'line', 'stock'])('%s: gives turned category labels their length', (chartType) => {
+    const at = (degrees: number, name = 'CCCCCC') => draw(model({
+      chartType, categories: [name, 'B'], catAxisLabelRotation: degrees * 60_000,
+    })).margins[3];
+    // Word, -90°: the longest name, its gap from the axis and 6.1 pt.
+    expect(at(-90)).toBeCloseTo(6.1 + 6 * 5.56 + 11.17 / 2 + 0.5, 1);
+    expect(at(-45)).toBeCloseTo(6.1 + (6 * 5.56 + 11.17) * Math.SQRT1_2 + 11.17 / 2 + 0.5, 1);
+    // The plot keeps most of the height beside long names.
+    expect(at(-90, 'C'.repeat(80))).toBeLessThan(216 / 2);
+    expect(at(0)).toBeCloseTo(at(30), 6);
+  });
+
   it('keeps room for labels centred on the ends of an axis', () => {
     const { texts, margins } = draw(model({
       chartType: 'line', catAxisCrossBetween: 'midCat', categories: ['A', 'LONG LAST LABEL'],

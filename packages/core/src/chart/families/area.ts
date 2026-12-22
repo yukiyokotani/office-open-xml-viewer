@@ -213,7 +213,8 @@ export function renderAreaChart(
   const titleTopPad = titleBand.topPad;
   const titleH = titleBand.bandH;
   const leg = measuredLegendReserve(ctx, chart, w, h, ptToPx);
-  const space = categoryPlotSpace(ctx, chart, r, ptToPx, titleBand, leg, cats, catsNumeric, [6, 3]);
+  // Area category labels are always painted horizontally.
+  const space = categoryPlotSpace(ctx, chart, r, ptToPx, titleBand, leg, cats, catsNumeric, [6, 3], false);
   const {
     legRightW, legLeftW, legBottomH, catFontPx: catAxFontPx, valFontPx: valAxFontPx, catBox, valBox, catLabelAscentPx,
     valLabelAscentPx, catTitlePx, valTitlePx, axisTitles, hasDataTable, tableOwnsCategoryLabels, dataTableBaseH,
@@ -339,8 +340,6 @@ export function renderAreaChart(
     px0, pw, valLabelMaxW, secLabelMaxW, secLabelBandW, secondaryW, valueAxis, valueRight, categorySides,
     categoryLabelsAbove, ...areaFrame
   } = space.frame(provisionalScale, axisIsPercent, secSpace, {
-    // Area category labels are always painted horizontally.
-    rotates: false,
     drawnFontPx: chart.valAxisFontSizeHpt != null ? valAxFontPx : Math.max(8, Math.min(11, phEst / 20)),
   });
   let { py0, ph } = areaFrame;

@@ -77,7 +77,7 @@ import { chartColor, indexPointOverrides, pieSliceColor, applyClassicStyleLine, 
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import {
-  axisLabelAscentPx, axisLabelBox, axisTickOutwardExtentPx, axisTitleBandPx, categoryLabelReachPx, drawAxisTitles, drawCategoryTickLabel,
+  axisLabelAscentPx, axisLabelBox, axisTickOutwardExtentPx, axisTitleBandPx, categoryLabelDepth, categoryLabelReachPx, drawAxisTitles, drawCategoryTickLabel,
   frameBetweenLabels, horizontalTickLabelY, moveOuterAxisInsets, plotSideSpacePx, plotVerticalPads, primaryAxisTitleExtents,
   tickLabelBandPx, tickLabelGapPx, tickLabelReachPx, tickLabelWidthsPx, valueAxisPlacement,
 } from '../shared/axis.js';
@@ -546,12 +546,15 @@ export function renderBarChart(
   const classicAxisRight = primaryAxisRight && chart.chartexPrimaryAxisRight !== true;
   const showsValueLabels = !chart.valAxisHidden && chart.valAxisTickLabelPos !== 'none';
   const showsCategoryLabels = !chart.catAxisHidden && catLabelsVisible(chart) && !tableOwnsCategoryLabels;
+  const turnedLabels = !isH && showsCategoryLabels && catLabelBox ? categoryLabelDepth(
+    ctx, chart, cats, catsNumeric, catAxFontPx, catLabelBox.height * catAxFontPx,
+    h - titleBand.bandH - legTopH - legBottomH - (axisTitles?.cat ?? 0),
+  ) : undefined;
   // The labels of the horizontal axis.
   const horizontalLabelBandH = isH
     ? showsValueLabels && valLabelBox
       ? tickLabelBandPx(valLabelGapPx(valAxLabelFontPx), valLabelBox.height * valAxLabelFontPx, ptToPx) : 0
-    : showsCategoryLabels && catLabelBox
-      ? tickLabelBandPx(catLabelGapPx(catAxFontPx), catLabelBox.height * catAxFontPx, ptToPx) + multiLevelCategoryBandH : 0;
+    : turnedLabels ? tickLabelBandPx(catLabelGapPx(catAxFontPx), turnedLabels.depth, ptToPx) + multiLevelCategoryBandH : 0;
   const baseDataTableGap = chartDataTableGap(chart, catAxFontPx, horizontalLabelBandH);
   const verticalPads = (inside: number, labelsAbove: boolean, secondaryTopBandH = 0): { t: number; b: number } => {
     const topH = titleBand.bandH + legTopH;
@@ -2499,11 +2502,11 @@ export function renderBarChart(
     // band and the plot edge, so cap it at that band width.
     const catSlotMaxPx = catGap - 4;
     const horizLabelAxisX = px0 + categoryLabelsInside * pw;
-    const horizLabelEdgePx = tickLabelBandPx(0, 0, ptToPx);
-    // Half of the margin is spare for unsized labels, whose font was estimated.
+    // The margin at the edge of the chart is spare for labels wider than estimated
+    // and beside an authored plot.
     const horizLabelMaxPx = categoryLabelsRight
-      ? x + w - legRightW - horizLabelEdgePx / 2 - gap - (px0 + pw)
-      : horizLabelAxisX - gap - (x + legLeftW + catTitleBandW + horizLabelEdgePx / 2);
+      ? x + w - legRightW - gap - (px0 + pw)
+      : horizLabelAxisX - gap - (x + legLeftW + catTitleBandW);
     // `<c:catAx><c:txPr><a:bodyPr rot>` rotates the column labels (0 = flat).
     const rotRad = catLabelRotation;
     const labelEntries = dateAxisPlan
@@ -2535,7 +2538,8 @@ export function renderBarChart(
         ctx.textAlign = anchor.textAlign;
         // Rotation elides against a longer diagonal budget. Horizontal labels
         // use the measured word-wrap computed from this category slot.
-        const budget = rotRad === 0 ? catSlotMaxPx : ph * 0.4;
+        const budget = rotRad === 0 ? catSlotMaxPx
+          : (chart.plotAreaManualLayout ? undefined : turnedLabels?.maxWidthPx) ?? ph * 0.4;
         if (rotRad === 0) {
           const lines = entry.categoryIndex >= 0
             ? (wrappedColumnCategories[entry.categoryIndex] ?? authoredTextLines(raw))
@@ -2557,7 +2561,7 @@ export function renderBarChart(
         const ly = entry.fraction != null
           ? py0 + entry.fraction * ph
           : py0 + categorySlotIndex(entry.categoryIndex, true) * catGap + catGap / 2;
-        const boxStart = categoryLabelsRight ? px0 + pw + gap : x + legLeftW + catTitleBandW + horizLabelEdgePx;
+        const boxStart = categoryLabelsRight ? px0 + pw + gap : x + legLeftW + catTitleBandW + tickLabelBandPx(0, 0, ptToPx);
         const boxEnd = horizLabelAxisX - gap;
         // Labels on the right start beside the axis; a PowerPoint control
         // export shows it with `lblAlgn="ctr"`, no control covers `r`.
