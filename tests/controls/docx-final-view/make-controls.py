@@ -124,12 +124,12 @@ NUMBERING = (f'{HEAD}<w:numbering {NS}>' + ''.join(f'<w:abstractNum w:abstractNu
              + ''.join(f'<w:num w:numId="{i}"><w:abstractNumId w:val="{i}"/></w:num>' for i in NUMS) + '</w:numbering>')
 
 
-def save(name, body, mode=15, parts=None, final=''):
+def save(name, body, mode=15, parts=None, final='', styles=STYLES):
     parts = dict(parts or {})
     kinds = {'numbering': NUMBERING, **parts}
     settings = f'{HEAD}<w:settings {NS}><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat></w:settings>'
     files = {'document': f'{HEAD}<w:document {NS} xmlns:r="{REL}"><w:body>{body}{sect(extra=final)}</w:body></w:document>',
-             'styles': STYLES, 'settings': settings, **kinds}
+             'styles': styles, 'settings': settings, **kinds}
     ct = {'document': 'document.main', 'header1': 'header', 'footer1': 'footer'}
     types = (f'{HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels"'
              ' ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
@@ -265,6 +265,43 @@ def main():
         case('08 fifty deleted paragraphs', *(gone(f'x {i}') for i in range(50))),
     )), parts={'header1': hdr('hdr', 'Header'), 'footer1': hdr('ftr', 'Footer')},
         final='<w:headerReference w:type="default" r:id="rId_header1"/><w:footerReference w:type="default" r:id="rId_footer1"/>')
+
+    # Which properties a paragraph takes when no following paragraph can own
+    # it: Normal is yellow with an indent, the first cell paragraph is green.
+    yellow = STYLES.replace('<w:name w:val="Normal"/></w:style>', '<w:name w:val="Normal"/><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="FFFF66"/>'
+        '<w:spacing w:before="160" w:after="200"/><w:ind w:left="360"/></w:pPr><w:rPr><w:u w:val="single"/></w:rPr></w:style>'
+        '<w:style w:type="character" w:styleId="C1"><w:name w:val="C1"/><w:rPr><w:color w:val="00A000"/></w:rPr></w:style>').replace(
+        '</w:styles>', ''.join(f'<w:style w:type="table" w:styleId="T{i}"><w:name w:val="T{i}"/><w:tblPr/></w:style>' for i in (1, 2)) + '</w:styles>')
+    green = table(row([cell(p(r('Row 1 a'), C)), cell(p(r('Row 1 b'), C))]))
+    s1, s2 = ('<w:pStyle w:val="S1"/>', '<w:pStyle w:val="S2"/>')
+    fmt = lambda props, text: f'<w:r><w:rPr>{props}</w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>'
+    styled = lambda t, i: t.replace('<w:tblPr>', f'<w:tblPr><w:tblStyle w:val="T{i}"/>', 1)
+    wide = table(plain('Three'), cols=3).replace('</w:tc></w:tr>', '</w:tc>' + cell(p(r('Three c'))) + '</w:tr>')
+    vm = lambda v: f'<w:vMerge{v}/>'
+    frame = '<w:framePr w:w="2400" w:hSpace="120" w:wrap="around" w:vAnchor="text" w:hAnchor="margin" w:xAlign="right" w:y="1"/>'
+    tail = [(1, p('<w:r><w:footnoteRef/></w:r>' + r(' Note text, mark deleted.'), A, 'del')), (2, p('<w:r><w:footnoteRef/></w:r>' + r(' Note text.'), A) + gone('x', B))]
+    side = lambda tag: f'{HEAD}<w:{tag} {NS}>{p(r("Kept."), A)}{p(r("Mark deleted."), B, "del")}</w:{tag}>'
+    save('10-open-cases.docx', ''.join((
+        case('01 before a table: mark deleted, text kept', p(r('Blue. '), A, 'del'), green),
+        case('02 before a table: two marks deleted', p(r('Blue. '), A, 'del'), p(r('Orange.'), B, 'del'), green),
+        case('03 before a table: style S1, mark deleted', p(r('S1 text.'), s1, 'del'), green),
+        case('04 before a table: list item, mark deleted', p(r('Item.'), num(1), 'del'), green, p(r('Later item.'), num(1))),
+        case('05 cell end: S1 and list item, marks deleted', table(row([cell(p(r('Kept.'), C) + p(r('S1 text.'), s1, 'del')), cell(p(r('Item.'), num(2), 'del'))]))),
+        case('06 cell end: nested table, then a deleted paragraph', table(row([cell(p(r('Kept.'), C) + table(row([cell(p(r('Inner'), C))]), cols=1) + gone('x', B)), cell(p(r('b'), C))]))),
+        case('07 S1 joins S2: direct color, character style, bold off', p(r('plain ') + fmt('<w:color w:val="7030A0"/>', 'direct ') + fmt('<w:rStyle w:val="C1"/>', 'charstyle ') + fmt('<w:b w:val="0"/>', 'notbold '), s1, 'del'), p(r('S2 text.'), s2)),
+        case('08 tables of different styles, deleted between', styled(green, 1), gone('x', A), styled(green, 2)),
+        case('09 tables of different grids, deleted between', green, gone('x', A), wide),
+        case('10 tables of different alignment, deleted between', green, gone('x', A), green.replace('<w:tblBorders>', '<w:jc w:val="center"/><w:tblBorders>', 1)),
+        case('11 vertical merge: first row deleted, text in the next', table(row([cell(gone(), vm(' w:val="restart"')), cell(gone())], '', 'del'), row([cell(p(r('Continued a'), C), vm('')), cell(p(r('Row 2 b'), C))]), row([cell(p('', C), vm('')), cell(p(r('Row 3 b'), C))]))),
+        case('12 framed paragraph (blue) joins an unframed one', p(r('Framed. '), frame + A, 'del'), p(r('P2 text.'), B)),
+        case('13 unframed paragraph joins a framed one (orange)', p(r('Unframed. '), A, 'del'), p(r('P2 framed.'), frame + B), p(r('P3 text.'), C)),
+        case('14 notes: last mark deleted; last paragraph deleted', p(r('Text') + fn(1) + r(' and') + fn(2) + r('.'), C)),
+        case('15 section of deleted paragraphs only', p(r('Section 1.'), A, '', sect()), gone('x', B), gone('x', B, sect()), p(r('Section 3.'), C)),
+        case('16 body end: mark deleted, text kept'), p(r('Last text.'), A, 'del'),
+    )), parts={'footnotes': notes('footnote', tail), 'header1': side('hdr'), 'footer1': side('ftr')}, styles=yellow,
+        final='<w:headerReference w:type="default" r:id="rId_header1"/><w:footerReference w:type="default" r:id="rId_footer1"/>')
+    save('11-body-end.docx', case('01 body end: last paragraph wholly deleted') + p(r('Kept.'), A) + gone('x', B), styles=yellow)
+    save('12-body-end-table.docx', case('01 body end: deleted paragraph after a table') + green + gone('x', B), styles=yellow)
 
 
 main()
