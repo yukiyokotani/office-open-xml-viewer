@@ -24164,11 +24164,11 @@ describe('CH15 — chartEx box-and-whisker', () => {
     expect(rec.segs.some(s => s.ss.toLowerCase() === '#ed7d31')).toBe(false);
   });
 
-  it('uses the specified base-color mapping without inventing linear brightness', () => {
+  it('takes each series color from the parser-resolved Chart Colors list', () => {
     const rec = recordingCtx();
     const values = [[1, 2, 3]];
     renderChart(rec.ctx, boxModel({
-      chartexColorStyleMethod: 'acrossLinear',
+      chartexColorStyleMethod: 'withinLinear',
       chartexColorPalette: ['FF0000', '00FF00', '0000FF'],
       chartexBox: {
         categories: ['A'],
@@ -24185,8 +24185,8 @@ describe('CH15 — chartEx box-and-whisker', () => {
       },
     }), RECT, 1);
     const boxFills = rec.rects.map(rect => rect.fs.toUpperCase());
-    // acrossLinear selects by relative index. MS-ODRAWXML does not define the
-    // brightness range/color space, so the authored colors remain unchanged.
+    // The parser has already applied the linear method; the renderer only
+    // indexes the list, so no point falls back to the first color.
     expect(boxFills).toEqual(['#FF0000', '#00FF00', '#0000FF']);
   });
 
