@@ -1,10 +1,10 @@
 import type { DocxTextRun, FieldRun } from '../types';
 import type { NumberFormat } from '@silurus/ooxml-core';
 import { isCjkBreakChar, isComplexScriptCodePoint, formatOrdinalNumber, parseFieldFormatSwitch, formatDateTimePicture, parseDateTimePictureSwitch, lineBreakClass } from '@silurus/ooxml-core';
-import type { ParagraphLayoutRun } from '../layout/text.js';
+import { scriptSlot, type ParagraphLayoutRun } from '../layout/text.js';
 import { RTL_PRIMARY_SUBTAGS } from '../layout/line-compatibility.js';
 import { wordNeutralAttachesToActiveScript } from '../layout/script-compatibility.js';
-import { type LineLayoutEnvironment } from './model.js';
+import type { LayoutTextSeg, LineLayoutEnvironment } from './model.js';
 
 /**
  * Resolve the formatting axis that actually governs a run's glyphs.
@@ -261,6 +261,21 @@ export function resolveFieldText(f: FieldRun, environment: LineLayoutEnvironment
 }
 
 
+
+/** Whether the character of `segment` at `offset` divides like an ideograph
+ * (WORD_AUTOFIT_LATIN_WORD_WITH_MARK): one of the East Asian ranges, or one
+ * that takes the run's East Asian font (§17.3.2.26), which a symbol does only
+ * with w:hint="eastAsia", in Japanese or Chinese text. */
+export function dividesLikeIdeograph(segment: LayoutTextSeg, offset: number): boolean {
+  const codePoint = segment.text.codePointAt(offset) ?? 0;
+  if (codePoint <= 0x7f) return false;
+  // The planes of ideographs (CJK Unified Ideographs Extension B onwards).
+  if (isCjkBreakChar(codePoint) || codePoint >= 0x20000 && codePoint <= 0x3ffff) return true;
+  const request = segment.textShapeRequest;
+  return request !== undefined && /^(?:ja|zh)(?:[-_]|$)/iu.test(request.eastAsiaLanguage ?? '')
+    && scriptSlot(codePoint, request.complexScript ?? false,
+      request.fontHint, request.eastAsiaLanguage, request.eastAsiaFontCharset) === 'eastAsia';
+}
 
 /** Returns true when any code point of `text` permits a line break between
  *  adjacent characters (CJK / ideographic). The canonical ranges live in core's
