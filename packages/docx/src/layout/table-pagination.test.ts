@@ -1448,6 +1448,20 @@ describe('retained table pagination', () => {
     expect(aligned('center', 119)).toBeNull();
     expect(aligned('bottom', 161)?.rows).toHaveLength(1);
     expect(aligned('bottom', 159)).toBeNull();
+
+    // The blocks of a turned cell run along its turned axis, so they say
+    // nothing about the end of the page.
+    const turned = take(acquisition([preceding, {
+      ...base,
+      logicalRowIndex: 1,
+      heightPt: 60,
+      cells: [{
+        ...base.cells[0]!,
+        verticalText: { mode: 'vert' as const, lineLengthPt: 60, requiredLineLengthPt: 60 },
+        blocks: [{ layout: anchored, sourceBlockIndex: 0 }],
+      }],
+    }]), 90, startTableFragmentCursor(), { freshPageHeightPt: 300 }).fragment;
+    expect(turned?.rows).toHaveLength(2);
   });
 
   it('keeps a table-cell paragraph widow off the next page', () => {
