@@ -160,6 +160,126 @@
   "question": "Where do the secondary categories and the line go?"
  },
  {
+  "id": "combo2-01",
+  "file": "chart-2332-combo2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "secondary area first, primary area, column",
+  "question": "In which order are the groups drawn?"
+ },
+ {
+  "id": "combo2-02",
+  "file": "chart-2332-combo2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "secondary line first, primary line, column",
+  "question": "In which order are the groups drawn?"
+ },
+ {
+  "id": "combo2-03",
+  "file": "chart-2332-combo2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "secondary column first, primary column, area",
+  "question": "In which order are the groups drawn?"
+ },
+ {
+  "id": "combo2-04",
+  "file": "chart-2332-combo2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "stacked area, stacked column, stacked line",
+  "question": "Does each group stack by itself?"
+ },
+ {
+  "id": "combo2-05",
+  "file": "chart-2332-combo2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "percent area, column, line secondary",
+  "question": "What does the primary axis show?"
+ },
+ {
+  "id": "combo2-06",
+  "file": "chart-2332-combo2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "area, column, line; crossBetween midCat",
+  "question": "Are the outer columns cut, or is there half a category at the ends?"
+ },
+ {
+  "id": "combo2-07",
+  "file": "chart-2332-combo2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "column between, area midCat secondary",
+  "question": "Does the area reach the plot edges while the columns keep their bands?"
+ },
+ {
+  "id": "combo2-08",
+  "file": "chart-2332-combo2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "reversed categories; area, column, line",
+  "question": "Do all groups reverse? Side of the value axis?"
+ },
+ {
+  "id": "combo2-09",
+  "file": "chart-2332-combo2.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "column, area sec., visible sec. categories",
+  "question": "Where are the secondary categories?"
+ },
+ {
+  "id": "combo2-10",
+  "file": "chart-2332-combo2.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "area 5, column 5, line 3 points",
+  "question": "Do three points sit on the first three of five categories?"
+ },
+ {
+  "id": "combo2-11",
+  "file": "chart-2332-combo2.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "negative values; area, column, line",
+  "question": "Automatic scale and fill base of the area."
+ },
+ {
+  "id": "combo2-12",
+  "file": "chart-2332-combo2.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "date axis; area, column, line",
+  "question": "Widths and positions on a date axis."
+ },
+ {
   "id": "dates-01",
   "file": "chart-2332-dates.pptx",
   "slide": 1,

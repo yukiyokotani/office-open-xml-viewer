@@ -49,6 +49,33 @@ const add = (name, title, box, cases) => decks.push({ name, title, box, cases: c
   ]);
 }
 
+// ── combo2: grouping, axis sides and category mapping of area, column, line ──
+{
+  const G = (kind, grouping, ax, first, rows, colors, extra = {}) => group[kind](rows.map((vals, i) => ser(kind, first + i, { vals, color: colors[i], w: 57150, ...extra })), ax, { grouping });
+  const big = { max: 100, min: 0 };
+  const P = catVal({}, big), S = secondary({}, big);
+  const low = [20, 30, 20, 30, 20], flat = [20, 20, 20, 20, 20], up = [70, 60, 80, 50, 60], zig = [40, 90, 30, 70, 90], line = [60, 40, 60, 40, 60], line2 = [30, 70, 30, 70, 30];
+  const A = (i, ax = [1, 2], vals = up, color = GREEN) => G('area', 'standard', ax, i, [vals], [color]);
+  const B = (i, ax = [1, 2], vals = zig, color = BLUE, extra = {}) => G('bar', 'clustered', ax, i, [vals], [color], extra);
+  const L = (i, ax = [1, 2], vals = line, color = ORANGE, extra = {}) => G('line', 'standard', ax, i, [vals], [color], extra);
+  const c = (label, plot, question) => ({ label, question, xml: chart(plot, { legend: true }) });
+  const order = 'In which order are the groups drawn?';
+  add('combo2', 'Area, column and line combinations', 'Combination charts and secondary axes', [
+    c('secondary area first, primary area, column', A(0, [3, 4], [90, 40, 90, 40, 90], ORANGE) + A(1) + B(2, [1, 2], [20, 30, 20, 30, 20]) + S + P, order),
+    c('secondary line first, primary line, column', L(0, [3, 4], line2, RED) + L(1) + B(2) + S + P, order),
+    c('secondary column first, primary column, area', B(0, [3, 4], [20, 45, 15, 35, 45], ORANGE) + B(1) + A(2) + S + P, order),
+    c('stacked area, stacked column, stacked line', G('area', 'stacked', [1, 2], 0, [low, flat], [GREEN, RED]) + G('bar', 'stacked', [1, 2], 2, [flat, [10, 15, 10, 15, 10]], [BLUE, ORANGE]) + G('line', 'stacked', [1, 2], 4, [line, flat], ['000000', '9467BD']) + P, 'Does each group stack by itself?'),
+    c('percent area, column, line secondary', G('area', 'percentStacked', [1, 2], 0, [low, up], [GREEN, RED]) + G('bar', 'percentStacked', [1, 2], 2, [zig, flat], [BLUE, ORANGE]) + L(4, [3, 4], line, '000000') + catVal({}, {}) + S, 'What does the primary axis show?'),
+    c('area, column, line; crossBetween midCat', A(0) + B(1) + L(2) + catVal({}, { ...big, between: 'midCat' }), 'Are the outer columns cut, or is there half a category at the ends?'),
+    c('column between, area midCat secondary', B(0) + A(1, [3, 4]) + P + secondary({}, { ...big, between: 'midCat' }), 'Does the area reach the plot edges while the columns keep their bands?'),
+    c('reversed categories; area, column, line', A(0) + B(1) + L(2) + catVal({ orient: 'maxMin' }, big), 'Do all groups reverse? Side of the value axis?'),
+    c('column, area sec., visible sec. categories', B(0) + A(1, [3, 4]) + P + axis('valAx', 4, 3, 'r', { crosses: 'max', ...big }) + axis('catAx', 3, 4, 't', { crosses: 'max' }), 'Where are the secondary categories?'),
+    c('area 5, column 5, line 3 points', A(0) + B(1) + L(2, [1, 2], [60, 40, 60], ORANGE, { cats: ['A', 'B', 'C'] }) + P, 'Do three points sit on the first three of five categories?'),
+    c('negative values; area, column, line', A(0, [1, 2], [50, -30, 60, -40, 20]) + B(1, [1, 2], [-40, 60, -20, 50, -60]) + L(2, [1, 2], [20, -50, 30, 10, -20]) + catVal({ lbl: 'low' }, {}), 'Automatic scale and fill base of the area.'),
+    c('date axis; area, column, line', (() => { const dates = [45292, 45293, 45295, 45296, 45299]; const o = { dates }; return G('area', 'standard', [1, 2], 0, [up], [GREEN], o) + G('bar', 'clustered', [1, 2], 1, [zig], [BLUE], o) + G('line', 'standard', [1, 2], 2, [line], [ORANGE], o); })() + axis('dateAx', 1, 2, 'b', { code: 'd', base: 'days', major: 1, majorTime: 'days' }) + axis('valAx', 2, 1, 'l', big), 'Widths and positions on a date axis.'),
+  ]);
+}
+
 // ── dates: automatic units of a date axis ──
 {
   const serial = (y, m, d) => Date.UTC(y, m - 1, d) / 864e5 + 25569;
