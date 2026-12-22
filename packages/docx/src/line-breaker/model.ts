@@ -259,6 +259,10 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * East Asian code point. This covers an East-Asian anchor host and the
    * w:useFELayout + rFonts@hint=eastAsia compatibility path. */
   metricEastAsian?: true;
+  /** With {@link metricEastAsian}: the text is neither East Asian nor set in a
+   * Far East face, so its grid cells are counted from this face's own single
+   * line (WORD_USE_FE_LAYOUT_INHERITED_GRID_MINIMUM). */
+  ownFaceGridCells?: true;
   bold: boolean;
   italic: boolean;
   underline: boolean;

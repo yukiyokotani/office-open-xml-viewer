@@ -2130,7 +2130,7 @@ function addLineMetrics(
         ? 0
         : Math.max(
             segmentIntendedSingleLinePx(ts, intendedEm, segScriptHint),
-            ts.textBoxLineFloor || ts.metricEastAsian === true
+            ts.textBoxLineFloor || (ts.metricEastAsian === true && ts.ownFaceGridCells !== true)
               ? segmentEastAsiaFloorSingleLinePx(ts, intendedEm, segScriptHint)
               : 0,
           );
@@ -2160,7 +2160,10 @@ function addLineMetrics(
     // cannot establish Word's Far-East design height or OS/2 code-page class.
     // For an untabled tuple retain the documented 1.3em grid fallback;
     // parsed resource/reference design metrics still take precedence.
-    if (segScriptHint) segGridCount = eastAsianGridCountSinglePx(designIntended, intendedEm);
+    // Latin text under useFELayout (WORD_USE_FE_LAYOUT_INHERITED_GRID_MINIMUM)
+    // counts from its own face's single line, measured if need be.
+    if (segScriptHint) segGridCount = ts.ownFaceGridCells === true ? intended || asc + desc
+      : eastAsianGridCountSinglePx(designIntended, intendedEm);
   } else if (!('isTab' in s)) {
     // Image/math object: a tall inline object sizes the line's cells too.
     segGridCount = asc + desc;

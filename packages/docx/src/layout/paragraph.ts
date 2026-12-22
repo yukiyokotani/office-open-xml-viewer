@@ -5134,9 +5134,11 @@ function planMeasuredLines(
       && (context.lineSpacing?.rule === 'exact' || context.lineSpacing?.rule === 'atLeast'
         || (context.lineSpacing?.rule === 'auto' && context.lineSpacing.value < 1));
     // WORD_AT_LEAST_LINE_LEADING_BEFORE: plannedBaselinePt centres the text in
-    // the whole line; half of the space the minimum adds moves it down.
+    // the whole line; half of the space the minimum adds moves it down. A
+    // line above its minimum got none: its height may be its mark's cells.
     void WORD_AT_LEAST_LINE_LEADING_BEFORE;
     const atLeastLeadingShiftPt = context.lineSpacing?.rule === 'atLeast' && !context.hasRuby
+      && measuredLine.advancePt <= context.lineSpacing.value
       && !verticalPageFrame && !nonHorizontalContainerFlow && textService?.libreOfficeLineBoxes !== true
       && (raw.wrapAffected !== true || clearOfOtherExclusions(raw))
       ? Math.max(0, measuredLine.advancePt - Math.max(raw.ascent + raw.descent, raw.intendedSingle, lineBoxHeight(

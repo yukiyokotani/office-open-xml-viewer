@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { ResolvedFontMetric } from '@silurus/ooxml-core';
+import { layoutDocument } from './document-layout.js';
+import { createLayoutServices } from './layout-runtime.js';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import type { ParagraphLayout } from './layout/types.js';
-import type { BodyElement, DocParagraph, DocSettings, LineSpacing, SectionProps } from './types';
+import type { BodyElement, DocParagraph, DocSettings, DocxDocumentModel, LineSpacing, SectionProps } from './types';
 
 // The height of a line with authored spacing and the place of its text in it
 // (ECMA-376 §17.3.1.33, §17.18.48, §17.6.5; WORD_GRID_SPECIFIED_LINE_CELLS,
@@ -109,9 +111,47 @@ describe('a line with authored spacing on a line grid', () => {
     }
   });
 
+  it('leaves a negative atLeast value, which was not measured, at one pitch or the natural height', () => {
+    for (const [size, advance] of [[10, 18], [20, 24]] as const) {
+      expect(textLine(size, authored('atLeast', -5), GRID).advancePt).toBeCloseTo(advance, 6);
+    }
+  });
+
   it('centres the text in the cells and in the pitch multiple', () => {
     for (const [spacing, advance] of [[authored('auto', 1.5), 36], [authored('atLeast', 18), 36], [authored('auto', 2.5), 45]] as const) {
       expect(textLine(20, spacing, GRID).baselinePt - TOP).toBeCloseTo((advance - 24) / 2 + 19, 6);
+    }
+  });
+});
+
+// useFELayout counts a Latin line's cells as East Asian text's are. Here the
+// face has no line data: only its measured box (1.2 em) is known.
+describe('a Latin line with authored spacing under useFELayout', () => {
+  /** @param charset the font table's `w:charset` of the drawn face */
+  function advance(text: string, size: number, spacing: LineSpacing, charset?: string): number {
+    const none = { default: null, first: null, even: null };
+    const model = { section: GRID, headers: none, footers: none, footnotes: [], endnotes: [], fontFamilyClasses: {},
+      settings: { compatibilityMode: 15, useFeLayout: true },
+      ...(charset ? { fontFamilyCharsets: { 'Own Face': charset } } : {}),
+      body: [para([run(text, size, { fontFamilyEastAsia: 'Other Face', fontHint: 'eastAsia' })], spacing, size)],
+    } as unknown as DocxDocumentModel;
+    const layout = layoutDocument(model, createLayoutServices(model, { measureContext: measureContext() }), { currentDateMs: 0 });
+    return (layout.pages[0]!.layers.body[0] as ParagraphLayout).lines[0]!.advancePt;
+  }
+  const cases = [[44, authored('auto', 3.5), 63, 72], [14, authored('auto', 1.67), 30.06, 36],
+    [14, authored('atLeast', 18), 18, 36]] as const;
+
+  it('counts the cells of the face\'s own measured line', () => {
+    for (const [size, spacing, expected] of cases) {
+      expect(advance('ab', size, spacing)).toBeCloseTo(expected, 6);
+      expect(advance('ab', size, spacing, '00')).toBeCloseTo(expected, 6);
+    }
+  });
+
+  it('keeps the East Asian single line of East Asian text and of Far East faces', () => {
+    for (const [size, spacing, , expected] of cases) {
+      expect(advance('漢', size, spacing)).toBeCloseTo(expected, 6);
+      expect(advance('ab', size, spacing, '80')).toBeCloseTo(expected, 6);
     }
   });
 });
@@ -171,6 +211,12 @@ describe('the space an atLeast minimum adds', () => {
     const libre = layoutBodyModel([para([run('ab', 10)], minimum, 20)], SECTION, measureContext(), {},
       { __libreOfficeLineBoxes: true } as unknown as DocSettings, { 'own face': FACE });
     expect(offset((libre.pages[0]!.layers.body[0] as ParagraphLayout).lines[0]!)).toBeCloseTo(centred, 6);
+  });
+
+  it('is absent where the paragraph mark makes a line of tabs taller than the minimum', () => {
+    const line = textLine(10, authored('atLeast', 18), GRID, 15, [run('\t', 10)]);
+    expect(line.advancePt).toBeCloseTo(36, 6);
+    expect(line.baselinePt - TOP).toBeCloseTo((36 - 24) / 2 + 19, 6);
   });
 
   it('leaves a ruby paragraph\'s lines without ruby centred in their uniform height', () => {

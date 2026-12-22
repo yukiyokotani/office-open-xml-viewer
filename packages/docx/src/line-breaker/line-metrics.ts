@@ -206,7 +206,9 @@ export function lineBoxHeight(
   if (ls.rule === 'atLeast') {
     // WORD_GRID_SPECIFIED_LINE_CELLS: on a grid the minimum is a floor of the
     // line's whole cells, and a minimum of zero takes the line off the grid.
-    const cells = hasGrid && ls.value !== 0 ? gridSingleCell() : 0;
+    // A negative value was not measured: it keeps one pitch as its floor.
+    const cells = !hasGrid || ls.value === 0 ? 0
+      : ls.value < 0 && !hasRuby && !inheritedOnly ? pitchPx : gridSingleCell();
     return Math.max(natural, cells, ls.value * scale);
   }
   return natural;
@@ -379,6 +381,7 @@ export function paragraphMarkLineMetrics(
   let asc: number;
   let desc: number;
   let nativeMarkRatio: number | null = null;
+  let ownFaceGridCells = false;
   if (textLayoutService) {
     const bold = markWeight >= 600;
     const italic = markStyle === 'italic';
@@ -423,6 +426,7 @@ export function paragraphMarkLineMetrics(
     // ownership does not apply (see metricCoversText).
     const gridActive = (grid?.linePitchPt ?? 0) > 0 && grid?.type != null && grid.type !== 'default';
     const projection = fontLineBoxProjection(textLayoutService, gridActive);
+    ownFaceGridCells = !markUsesEastAsianFace && selectedFont !== undefined && selectedFont.authoredFarEast !== true;
     resolvedLocalFont = selectedFont
       ? projectedResourceMetric(selectResourceMetric(indexedFontMetrics(
           textLayoutService.fontMetrics ?? textLayoutService.localMetrics,
@@ -513,7 +517,11 @@ export function paragraphMarkLineMetrics(
   }
   const gridCountSingle = eastAsian
     ? Math.max(
-        eastAsianGridCountSinglePx(designIntendedSingle, fs * scale),
+        // As Latin text: a Latin mark face counts from its own single line,
+        // measured if need be.
+        ownFaceGridCells && resolvedLocalFont?.farEastCodePage !== true
+          ? designIntendedSingle || intendedSingle || asc + desc
+          : eastAsianGridCountSinglePx(designIntendedSingle, fs * scale),
         minimumAscentPx > 0 ? asc + desc : 0,
       )
     : undefined;
