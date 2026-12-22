@@ -417,6 +417,11 @@ export interface LineFloatReference {
   readonly stepThroughPolygons?: boolean;
   /** WORD_SQUARE_WRAP_GAP before mode 15 (`soleGapWindow`). */
   readonly soleGapHoldsLine?: boolean;
+  /** A positive first-line indent (§17.3.1.12) of the line asked about: the
+   * part of its window that holds no text. */
+  readonly firstLineIndentPt?: number;
+  /** The paragraph has a tab, whose stop would lead out of a window without width. */
+  readonly tabbed?: boolean;
 }
 
 function effectiveWrapSide(
@@ -1058,8 +1063,10 @@ function usableColumnGaps(
 }
 
 /** WORD_SQUARE_WRAP_GAP before mode 15: the window of a line in the column's
- * only usable gap, whatever the line needs. A band outside the gap leaves no
- * width at the gap's start. */
+ * only usable gap, whatever the line needs. A paragraph that starts before or in
+ * the gap but whose far indent leaves it no width there keeps a window without
+ * width at that place. Null where the line's text would start past the gap: the
+ * ordinary search then takes the line below the object. */
 function soleGapWindow(
   gaps: readonly Readonly<{ l: number; r: number }>[] | null,
   topY: number,
@@ -1074,8 +1081,13 @@ function soleGapWindow(
   // A paragraph may reach out of its column.
   const left = l === columnXLeftPt ? paraXLeft : Math.max(l, paraXLeft);
   const right = r === columnXRightPt ? paraXRight : Math.min(r, paraXRight);
-  return right > left ? { topY, xOffset: left - paraXLeft, maxWidth: right - left }
-    : { topY, xOffset: (reference.readingDirection === 'rtl' ? r : l) - paraXLeft, maxWidth: 0 };
+  if (right > left) {
+    return right - left > (reference.firstLineIndentPt ?? 0)
+      ? { topY, xOffset: left - paraXLeft, maxWidth: right - left } : null;
+  }
+  const rtl = reference.readingDirection === 'rtl';
+  if (reference.tabbed || (rtl ? right <= l : left >= r)) return null;
+  return { topY, xOffset: (rtl ? right : left) - paraXLeft, maxWidth: 0 };
 }
 
 function lineWindowAtY(

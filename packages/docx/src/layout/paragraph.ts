@@ -8178,7 +8178,10 @@ function measurementPlacement(
     throw new Error('Conflicting paragraph wrap authorities: placement.wrap and effective exclusions');
   }
   const pageReference = options.anchorFrames?.page;
-  const { squareWrapGap, throughWrapStepsLines } = compatOf(options.environment);
+  const { squareWrapGap: bodyWrapGap, throughWrapStepsLines } = compatOf(options.environment);
+  // WORD_SQUARE_WRAP_GAP: its rule before mode 15 is one of the other stories.
+  const squareWrapGap = bodyWrapGap === 'sole'
+    && (options.source.story === 'header' || options.source.story === 'footer') ? 'fit' : bodyWrapGap;
   const exclusionOracle = createFloatWrapOracle(wrapExclusionFloatRects(exclusions, squareWrapGap), {
           xLeftPt: pageReference?.xPt ?? options.placement.paragraphXPt,
           xRightPt: pageReference

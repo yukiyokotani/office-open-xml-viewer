@@ -1186,6 +1186,22 @@ describe('line-relative wrap frames across containers and objects', () => {
     expect(result.lines[0]!.bounds.yPt).toBeGreaterThanOrEqual(135);
   });
 
+  // WORD_SQUARE_WRAP_GAP (3) is a rule of the other stories.
+  it('does not break a word in the only gap beside a square drawing of a mode 14 header', () => {
+    const document = model();
+    document.settings = { compatibilityMode: 14 };
+    const runs = () => [...anchoredImageRuns({
+      occurrenceId: 'sole-gap', verticalRelativeFrom: 'paragraph', horizontalOffsetPt: 30, widthPt: 500,
+    }), textRun('ABCDEFGH')];
+    document.body = [paragraph(runs())];
+    document.headers.default = { body: [paragraph(runs())] };
+    const { header, body } = layoutDocument(document,
+      createLayoutServices(document, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages[0]!.layers;
+    const lineCount = (nodes: typeof body) => nodes.flatMap((node) => node.kind === 'paragraph' ? node.lines : []).length;
+    expect(lineCount(body)).toBeGreaterThan(1);
+    expect(lineCount(header)).toBe(1);
+  });
+
   it('uses the same retained line frame in a header story', () => {
     const document = model();
     document.settings = { compatibilityMode: 15 };

@@ -33,6 +33,10 @@ export interface WrapOracle {
     readonly admitsWindow?: LineWindowAdmission;
     /** Events and stop line that admission test needs (LineSweepHints). */
     readonly sweepHints?: LineSweepHints;
+    /** LineFloatReference.firstLineIndentPt of this line. */
+    readonly firstLineIndentPt?: number;
+    /** LineFloatReference.tabbed. */
+    readonly tabbed?: boolean;
   }): {
     readonly topYPt: number;
     readonly xOffsetPt: number;
@@ -74,7 +78,14 @@ export function createFloatWrapOracle(
       columnWidthPt,
       admitsWindow,
       sweepHints,
+      firstLineIndentPt,
+      tabbed,
     }) => {
+      const lineReference = reference ?? {
+        xLeftPt: paragraphXPt,
+        xRightPt: paragraphXPt + maximumWidthPt,
+        readingDirection: 'ltr' as const,
+      };
       const window = computePreparedLineFloatWindow(
         topYPt,
         minimumStartWidthPt,
@@ -84,11 +95,7 @@ export function createFloatWrapOracle(
         prepared,
         columnXPt,
         columnXPt + columnWidthPt,
-        reference ?? {
-          xLeftPt: paragraphXPt,
-          xRightPt: paragraphXPt + maximumWidthPt,
-          readingDirection: 'ltr',
-        },
+        firstLineIndentPt || tabbed ? { ...lineReference, firstLineIndentPt, tabbed } : lineReference,
         squareMinimumStartWidthPt ?? minimumStartWidthPt,
         admitsWindow,
         sweepHints,

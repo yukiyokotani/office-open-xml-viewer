@@ -113,4 +113,15 @@ describe('a word wider than the gap', () => {
     expect(afterEmpty([picture(0, 100)], 14, { indentRight: 150 })).toBe(30);
     expect(afterEmpty([picture(0, 100)], 15, { indentRight: 150 })).toBe(BOTTOM + 10);
   });
+
+  it.each(ALL)('goes below the picture where its text starts past the only gap in mode %s', (mode) => {
+    const [gap, first] = [[picture(60, 200)], 'abcdef'];
+    for (const extra of [{ indentLeft: 72 }, { indentLeft: 90, indentFirst: -18 }, { indentFirst: 72 }]) {
+      const [[, x, y]] = lines(`${first} ghijkl`, gap, mode, extra) as [[string, number, number]];
+      expect([x, y], JSON.stringify(extra)).toEqual([72, BOTTOM]);
+    }
+    // The mirror: `indentLeft` is the leading, right side.
+    const mirrored = lines(`${first} ghijkl`, [picture(0, 140)], mode, { indentLeft: 72, bidi: true });
+    expect(mirrored.map(([, , y]) => y)).toEqual([BOTTOM]);
+  });
 });

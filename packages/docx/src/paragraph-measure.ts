@@ -704,6 +704,7 @@ export function measureParagraph(
     return { allocations, uniformRubyAdvancePt };
   };
 
+  const tabbed = placement.wrap !== undefined && segments.some((segment) => 'isTab' in segment);
   const wrapContext: WrapLayoutCtx | undefined = placement.wrap
     ? {
         startPageY: cursorPt,
@@ -719,7 +720,7 @@ export function measureParagraph(
         hasExclusions: placement.wrap!.hasExclusions,
         ...(environment.numberingFirstLine && !continuation
           ? { numberingFirstLine: environment.numberingFirstLine } : {}),
-        lineWindow: (input) => placement.wrap!.lineWindow(input),
+        lineWindow: (input) => placement.wrap!.lineWindow(tabbed ? { ...input, tabbed } : input),
         ...(placement.wrap.clearBreak
           ? { clearBreak: (query: ClearBreakQuery) => placement.wrap!.clearBreak!(query) } : {}),
         // WORD_GRID_LINE_CONTENT_FIT_ADMISSION (mode 15): a snapped automatic
