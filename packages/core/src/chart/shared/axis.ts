@@ -168,7 +168,8 @@ export function axisLabelAscentPx(
  *  `labelFontPx` is null where no value label is centred on the top edge
  *  (inferred: the 11 pt remain). ChartEx is unmeasured and has no floor. A chart
  *  `h` px high keeps its few points for the plot by the same library policy as
- *  the margin below a bottom legend. */
+ *  the margin below a bottom legend. A legend above the plot comes on top of it
+ *  (11.0 to 11.2 pt in 12 such charts). */
 export function plotTopMarginPx(
   ctx: CanvasRenderingContext2D,
   chart: ChartModel,

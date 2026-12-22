@@ -16,6 +16,7 @@ import {
   AXIS_OUTER_TEXT_MARGIN_PT,
   computeChartFrame,
   catAxisLabelBandH,
+  plotBottomPadPx,
   chartLegendBands,
   plotRightPad,
   chartAxisTitleBands,
@@ -50,7 +51,7 @@ import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForL
 import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, displayUnitDivisor, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
-import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
+import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, drawDataLabelText, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
@@ -234,14 +235,11 @@ export function renderLineChart(
   if (chart.valMax != null) dataMax = axisIsPercent ? chart.valMax * 100 : chart.valMax;
   else if (axisIsPercent && dataMax < 0) dataMax = 0;
 
-  // Shared frame bands. Title + category-label bands follow PowerPoint's chart
-  // auto-layout (font-proportional, pinned to the demo slide-5 line-chart PDF);
-  // see cartesianTitleBand / catAxisLabelBandH in layout.ts. The default 0.22
-  // side-legend reserve is unchanged.
-  let titleBand = measuredCartesianTitleBand(ctx, chart, w, h, ptToPx);
-  let titleFontPx = titleBand.fontPx;
-  let titleTopPad = titleBand.topPad;
-  let titleH = titleBand.bandH;
+  // Shared frame bands, see officeTitleBand and catAxisLabelBandH.
+  const titleBand = officeTitleBand(ctx, chart, w, h, ptToPx);
+  const titleFontPx = titleBand.fontPx;
+  const titleTopPad = titleBand.topPad;
+  const titleH = titleBand.bandH;
   const leg = measuredLegendReserve(ctx, chart, w, h, ptToPx);
   const { legRightW, legLeftW, legTopH, legBottomH } = chartLegendBands(
     leg, chart.legendOverlay === true,
@@ -269,11 +267,12 @@ export function renderLineChart(
   // label so the topmost gridline label rides above the plot; the bottom reserves
   // PowerPoint's full category-label band (gap + line-height + margin).
   let padT = titleH + legTopH + valAxFontPx / 2 + 2;
-  let padB = (hasDataTable
-    ? dataTableBaseH + dataTableGap
-    : catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent))
-    + catTitleH + legBottomH;
-  const topMargin = plotTopMarginPx(ctx, chart, h, valAxFontPx, ptToPx);
+  const topMargin = titleH + legTopH + plotTopMarginPx(ctx, chart, h, valAxFontPx, ptToPx);
+  let padB = plotBottomPadPx(
+    h, Math.max(padT, topMargin),
+    hasDataTable ? 0 : catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent),
+    (hasDataTable ? dataTableBaseH + dataTableGap : 0) + catTitleH + legBottomH, ptToPx,
+  );
   const phEst = h - Math.max(padT, topMargin) - padB;
 
   // Secondary value-axis scale (shared helper). Its axis is the vertical right
@@ -345,7 +344,7 @@ export function renderLineChart(
   const categoryTopBandH = categoryLabelsAbove
     ? catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent) : 0;
   padT += categoryTopBandH;
-  if (categoryLabelsAbove && !hasDataTable) padB -= categoryTopBandH - h * 0.04;
+  if (categoryLabelsAbove && !hasDataTable) padB = h * 0.04 + catTitleH + legBottomH;
   let primaryLabelWidth = 0;
   if (
     !chart.valAxisHidden
@@ -466,40 +465,13 @@ export function renderLineChart(
       manualOuterInsets,
     });
   }
-  // The automatic title box follows the inner plot width. Resolve that width
-  // from the same frame that owns the axis/legend gutters, then run one stable
-  // vertical-layout pass if wrapping adds title lines.
-  const plotWidthTitleBand = measuredCartesianTitleBand(
-    ctx,
-    chart,
-    lineFrame.plotRect.pw,
-    h,
-    ptToPx,
-  );
-  if (Math.abs(plotWidthTitleBand.bandH - titleBand.bandH) > 0.01) {
-    titleBand = plotWidthTitleBand;
-    titleFontPx = titleBand.fontPx;
-    titleTopPad = titleBand.topPad;
-    titleH = titleBand.bandH;
-    padT = titleH + legTopH + valAxFontPx / 2 + 2 + valueLabelTopExtraH + categoryTopBandH;
-    pad.t = Math.max(padT, topMargin + valueLabelTopExtraH);
-    lineFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
-      titleBand,
-      legendReserve: leg,
-      pad,
-      honorPlotAreaManualLayout: true,
-      manualOuterInsets,
-    });
-  }
   const { px0, pw } = lineFrame.plotRect;
   let { py0, ph } = lineFrame.plotRect;
-  drawChartTitleForLayout(
-    ctx, chart,
-    chart.titleManualLayout || !chart.titleRichRuns?.length ? x : px0, y,
-    chart.titleManualLayout || !chart.titleRichRuns?.length ? w : pw, h,
-    y + titleTopPad, titleFontPx,
-  );
-  if (pw <= 0 || ph <= 0) return;
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx, titleBand.lines);
+  if (pw <= 0 || ph <= 0) {
+    drawLegendForLayout(ctx, chart, leg, x, y, w, h, px0, py0, pw, ph, titleH + 2, ptToPx);
+    return;
+  }
 
   const dataTableWidth = chartDataTableCategoryWidth(chart, pw, secLabelBandW + secTitleBandW);
   const dataTableLayout = hasDataTable

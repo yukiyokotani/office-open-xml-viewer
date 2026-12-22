@@ -121,7 +121,6 @@ export interface PassOperationState extends LineBreakerPassInput {
   readonly paragraphFirstIndent: number;
   readonly reservePrefixWork: (utf16Units: number) => void;
   readonly breakerState: ReturnType<typeof createLineBreakerState>;
-  readonly sameLatinSpaceFace: (candidate: LayoutTextSeg, reference: LayoutTextSeg) => boolean;
   readonly materializeLatinSpaceCompression: () => void;
   readonly snapPitchPx: number | null;
   readonly lineHeadRequirement: (boundary?: LineBoundary) => number;
@@ -174,7 +173,9 @@ export interface PassOperationState extends LineBreakerPassInput {
     text: string,
     retainTrailingPunctuationCompression?: boolean,
   ) => number;
-  readonly fitHomogeneousLatinSpaces: (next: LayoutTextSeg, nextFitWidth: number) => boolean;
+  /** Narrow the spaces of the line (WORD_LATIN_INTERWORD_XAVG_FLOOR) so that
+   * `nextFitWidth`, which `next` begins, fits it. */
+  readonly fitLatinSpaces: (next: LayoutTextSeg, nextFitWidth: number) => boolean;
   /** WORD_COMPRESSED_SPACE_LINE_FIT (mixed-script lines); see mixed-space-fit.ts. */
   readonly mixedSpaceRequirement: (candidate: MixedSpaceCandidate) => number | undefined;
   readonly markMixedSpacesCompressed: () => void;
@@ -217,31 +218,21 @@ export interface PassOperationState extends LineBreakerPassInput {
   readonly preparedFloatWrap?: PreparedFloatWrap;
 }
 
-export function performSameLatinSpaceFace(
-  candidate: LayoutTextSeg,
-  reference: LayoutTextSeg,
+/** WORD_LATIN_INTERWORD_XAVG_FLOOR admits `piece`: Latin text in the measured
+ * layouts. Every gap has its own floor, so faces and sizes may differ. */
+export function latinSpacePieceEligible(
+  piece: LayoutTextSeg,
+  characterGrid: PassOperationState['characterGrid'],
 ): boolean {
-  return (
-    candidate.latinSpaceCompressionEligible === true &&
-    !candidate.verticalRun &&
-    !reference.verticalRun &&
-    !candidate.tateChuYoko &&
-    !reference.tateChuYoko &&
-    candidate.latinSpaceFloorRatio === reference.latinSpaceFloorRatio &&
-    (candidate.fontRoute?.fingerprint === reference.fontRoute?.fingerprint
-      || ((candidate.fontRoute?.lang !== undefined || reference.fontRoute?.lang !== undefined)
-        && sameRouteFaces(candidate.fontRoute, reference.fontRoute))) &&
-    candidate.fontFamily === reference.fontFamily &&
-    candidate.fontSize === reference.fontSize &&
-    candidate.bold === reference.bold &&
-    candidate.italic === reference.italic &&
-    (candidate.charScale == null || candidate.charScale === 1) &&
-    (reference.charScale == null || reference.charScale === 1) &&
-    candidate.kerning === reference.kerning &&
-    candidate.widthBalanceGridDeltaFactor === reference.widthBalanceGridDeltaFactor &&
-    !candidate.rtl &&
-    candidate.fitTextRegionIndex === undefined
-  );
+  return piece.latinSpaceCompressionEligible === true &&
+    piece.latinSpaceFloorRatio != null &&
+    piece.fontRoute !== undefined &&
+    !piece.rtl &&
+    !piece.verticalRun &&
+    !piece.tateChuYoko &&
+    (piece.charScale == null || piece.charScale === 1) &&
+    piece.fitTextRegionIndex === undefined &&
+    (characterGrid?.type !== 'linesAndChars' || piece.widthBalanceGridDeltaFactor === 0.5);
 }
 
 export function performMaterializeLatinSpaceCompression(operationState: PassOperationState): void {
@@ -1708,8 +1699,7 @@ export function performFlush(
   breakerState.justifiedCompressionPx = 0;
   breakerState.punctuationCompressionPx = 0;
   breakerState.justifiedUnitEnd = undefined;
-  breakerState.latinLineFace = undefined;
-  breakerState.latinLineHomogeneous = true;
+  breakerState.latinLineEligible = true;
   breakerState.latinLineGaps = [];
   breakerState.latinLineRoomPx = 0;
   breakerState.lineLabelShiftPx = 0;
@@ -1979,7 +1969,6 @@ export function performAddToLine(
 ) {
   const {
     breakerState,
-    sameLatinSpaceFace,
     materializeLatinSpaceCompression,
     snapPitchPx,
     effectiveFontPx,
@@ -2062,16 +2051,7 @@ export function performAddToLine(
       ? lineGapModel([gapSegment(operationState, s)], previous, false)
       : lineGapModel(breakerState.currentLine.map(item => gapSegment(operationState, item)), undefined, false);
   }
-  if (
-    'text' in s &&
-    s.latinSpaceCompressionEligible === true && s.latinSpaceFloorRatio != null &&
-    s.fontRoute
-  ) {
-    if (breakerState.latinLineFace && !sameLatinSpaceFace(s, breakerState.latinLineFace)) {
-      materializeLatinSpaceCompression();
-      breakerState.latinLineHomogeneous = false;
-    }
-    breakerState.latinLineFace ??= s;
+  if ('text' in s && latinSpacePieceEligible(s, operationState.characterGrid)) {
     const followedGap = breakerState.latinLineGaps.at(-1);
     if (followedGap !== undefined && followedGap.piece === breakerState.currentLine.at(-2)) {
       followedGap.roomPx = latinGapRoomPx(followedGap, placed.seamPairPx);
@@ -2088,7 +2068,7 @@ export function performAddToLine(
     // In a justified line an anchor character or paragraph-mark metric has no
     // advance or separator, so it neither forms nor interrupts a gap.
     materializeLatinSpaceCompression();
-    breakerState.latinLineHomogeneous = false;
+    breakerState.latinLineEligible = false;
   }
   addLineMetrics(operationState, s, h, asc, desc);
   if (admission) recordLineAdmission(breakerState, admission, penBeforePx);
@@ -2592,31 +2572,21 @@ function measurementProbe(s: LayoutTextSeg, text: string, retainTrailingPunctuat
 }
 
 /** WORD_LATIN_INTERWORD_XAVG_FLOOR governs the spaces of the line `next`
- * joins: one selected face, within the measured layouts. */
+ * joins. */
 export function latinSpacesMayNarrow(
-  { breakerState, sameLatinSpaceFace, characterGrid, baseRtl, isJustified, widthPolicy }: Pick<PassOperationState,
-    'breakerState' | 'sameLatinSpaceFace' | 'characterGrid' | 'baseRtl' | 'isJustified' | 'widthPolicy'>,
+  { breakerState, characterGrid, baseRtl, widthPolicy }: Pick<PassOperationState,
+    'breakerState' | 'characterGrid' | 'baseRtl' | 'widthPolicy'>,
   next: LayoutTextSeg,
 ): boolean {
-  return !isJustified &&
-    !baseRtl &&
+  return !baseRtl &&
     widthPolicy === 'bounded' &&
     characterGrid?.type !== 'snapToChars' &&
-    (characterGrid?.type !== 'linesAndChars' || next.widthBalanceGridDeltaFactor === 0.5) &&
-    next.latinSpaceCompressionEligible === true &&
-    next.latinSpaceFloorRatio != null &&
-    next.fontRoute !== undefined &&
-    !next.rtl &&
-    !next.verticalRun &&
-    !next.tateChuYoko &&
-    next.fitTextRegionIndex === undefined &&
-    breakerState.latinLineHomogeneous &&
+    breakerState.latinLineEligible &&
     breakerState.latinLineGaps.length > 0 &&
-    breakerState.latinLineFace !== undefined &&
-    sameLatinSpaceFace(next, breakerState.latinLineFace);
+    latinSpacePieceEligible(next, characterGrid);
 }
 
-export function performFitHomogeneousLatinSpaces(
+export function performFitLatinSpaces(
   operationState: PassOperationState,
   next: LayoutTextSeg,
   nextFitWidth: number,
@@ -3720,7 +3690,7 @@ export function performQueueEmergencyTail(
 
 function kinsokuLine(operationState: PassOperationState): KinsokuLine {
   const {
-    breakerState, fitHomogeneousLatinSpaces, strAdvance, strNaturalAdvance, addToLine, lineEdgeRules: kinsoku,
+    breakerState, fitLatinSpaces, strAdvance, strNaturalAdvance, addToLine, lineEdgeRules: kinsoku,
   } = operationState;
   // WORD_KINSOKU_TABLES across spaces moves a word only where its whole-line
   // fit describes the line it moves to: no float exclusion can reach the
@@ -3730,7 +3700,7 @@ function kinsokuLine(operationState: PassOperationState): KinsokuLine {
     operationState.widthPolicy === 'bounded' && topLineAllowanceAvailable(operationState.wrapCtx));
   return {
     breakerState, kinsoku, ...(spaced ? { spaced } : {}),
-    fitHomogeneousLatinSpaces, strAdvance, strNaturalAdvance, addToLine,
+    fitLatinSpaces, strAdvance, strNaturalAdvance, addToLine,
     lineStartAdvance: (leader, line, from, unit, following) =>
       performLineStartAdvance(operationState, leader, line, from, unit, following),
   };

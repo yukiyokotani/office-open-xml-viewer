@@ -4,7 +4,7 @@ import { computeLineVisualOrder } from '../bidi-line.js';
 import { tabLineOrderModel } from './tabs.js';
 import type { LayoutSeg } from './model.js';
 import type { BreakOpportunityIteratorContext } from './break-opportunities.js';
-import { seamPairAdvance } from './pass-operations.js';
+import { latinSpacePieceEligible, seamPairAdvance } from './pass-operations.js';
 import type { LayoutTextSeg } from './model.js';
 import { RESET_SLICED_TEXT_MEASUREMENT, slicedTextMetadata } from './advance.js';
 import type { KinsokuRules } from '@silurus/ooxml-core';
@@ -101,9 +101,8 @@ export function placeOptionalHyphenPrefix(
   if (context.fitsMeasuredWidth(width, context.availW())) return false;
   // An unselected owner cannot bypass the existing registered-face space
   // fit. Its conditional glyph is absent from this complete-word request.
-  // Real visible font seams retain that policy's mixed-face exclusion.
-  if (members.every(member => member.optionalHyphen || context.sameLatinSpaceFace(member, first))
-    && context.fitHomogeneousLatinSpaces(first, width - context.breakerState.currentWidth)) return false;
+  if (members.every(member => member.optionalHyphen || latinSpacePieceEligible(member, context.characterGrid))
+    && context.fitLatinSpaces(first, width - context.breakerState.currentWidth)) return false;
   if (!candidate) {
     // Move the complete word to the next band before resorting to the
     // ordinary overlong-word policy. A too-wide conditional glyph must not

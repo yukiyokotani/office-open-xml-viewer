@@ -67,7 +67,7 @@ import {
 } from './text-runs.js';
 import { LINE_FIT_EPSILON_PX, fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
 import { closesLeadingBlank, isTabBoundary, onDemandCandidateCellPx, onDemandCentredEndPx, onDemandLineFacts, onDemandOverhangAdmits, onDemandPrefixFacts, onDemandUnitFacts, settledCompressionPx, trailingLatinWordStart, type OnDemandFacts } from './punctuation-on-demand.js';
-import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, latinSpacesMayNarrow, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, type PassOperationState } from './pass-operations.js';
+import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, latinSpacePieceEligible, latinSpacesMayNarrow, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, type PassOperationState } from './pass-operations.js';
 
 /** The iterator reads only its declared slice of the explicit pass state. */
 export type BreakOpportunityIteratorContext = Pick<
@@ -114,9 +114,8 @@ export type BreakOpportunityIteratorContext = Pick<
   | 'widthPolicy'
   | 'overflowPunct'
   | 'cjkClosingMarkHang'
-  | 'sameLatinSpaceFace'
   | 'fitsMeasuredWidth'
-  | 'fitHomogeneousLatinSpaces'
+  | 'fitLatinSpaces'
   | 'mixedSpaceRequirement'
   | 'markMixedSpacesCompressed'
   | 'appendQueuedIdeographicSpaceSegment'
@@ -324,7 +323,6 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     segAdvance,
     strAdvance,
     overflowPunct,
-    sameLatinSpaceFace,
   } = context;
   const s = seg as LayoutTextSeg;
   decideLineStartCompression(context, s);
@@ -504,10 +502,9 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
       : 0;
   s.latinNaturalTrailingSpacePx =
     trailingSpaceW > 0 &&
-    // One U+0020 after a word. A separator emitted as its own run is outside
-    // both observed classes and makes the line inhomogeneous.
+    // One U+0020 after a word, which may be a run of its own.
     s.latinSpaceCompressionEligible === true &&
-    /^[^ ]+ $/u.test(s.text)
+    (/^[^ ]+ $/u.test(s.text) || (s.text === ' ' && /[^ ]/u.test(lineEndCharacter(breakerState.currentLine) ?? ' ')))
       // The pair of the word's last glyph and the space narrows that glyph,
       // not the space (WORD_KERNED_SPACE_PAIRS).
       ? s.textShapeRequest?.kerning === true ? strAdvance(s, ' ', true) : trailingSpaceW
@@ -693,15 +690,10 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     }
   }
 
-  // A line already admitted using this homogeneous-face rule cannot lend
-  // that prior compression to a later mixed-face candidate. Its allocation
-  // is finalized here, and the new route starts a fresh line.
-  if (
-    breakerState.latinAppliedPx > 0 &&
-    (!breakerState.latinLineHomogeneous ||
-      !breakerState.latinLineFace ||
-      !sameLatinSpaceFace(s, breakerState.latinLineFace))
-  ) {
+  // A line whose Latin spaces are narrowed cannot lend that to a segment the
+  // rule does not cover. Its allocation is final, and the segment starts a
+  // fresh line.
+  if (breakerState.latinAppliedPx > 0 && !latinSpacesMayNarrow(context, s)) {
     if (!endLineBefore(context, s, wForFit, undefined,
       () => ({ pieces: [{ segment: s, text: s.text }], width: prospectiveWidth }))) breakerState.queue.unshift(s);
     return;
@@ -1633,7 +1625,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     addToLine,
     availW,
     fitsMeasuredWidth,
-    fitHomogeneousLatinSpaces,
+    fitLatinSpaces,
     appendQueuedIdeographicSpaceSegment,
     emergencyTextSplit,
     strNaturalAdvance,
@@ -1662,7 +1654,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
   if (
     (fitsMeasuredWidth(breakerState.currentWidth + wForFit, availW()) &&
       breakerState.latinAppliedPx === 0) ||
-    fitHomogeneousLatinSpaces(s, wForFit) ||
+    fitLatinSpaces(s, wForFit) ||
     fitMixedSpaces(context, s, wForFit) ||
     fitsMeasuredWidth(breakerState.currentWidth + wForFit, availW()) ||
     recordOnDemandUnit(context, [{ segment: s, text: s.text }], wForFit)
@@ -1674,7 +1666,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
   } else if (admitsTrailingOverflowPunctuation
     // WORD_LATIN_INTERWORD_XAVG_FLOOR: spaces that cannot take the whole word
     // take what is left once its mark hangs.
-    || (widthBeforeHangingMark !== undefined && fitHomogeneousLatinSpaces(s, widthBeforeHangingMark))) {
+    || (widthBeforeHangingMark !== undefined && fitLatinSpaces(s, widthBeforeHangingMark))) {
     s.measuredWidth = w;
     addToLine(s, w, h, asc, desc);
     appendQueuedIdeographicSpaceSegment(s);
@@ -2393,7 +2385,10 @@ function prepareAtomicTextFit(
       // WORD_COMPRESSED_SPACE_LINE_FIT judges a joined unit as one candidate,
       // so a source-run seam inside it cannot change the decision.
       !(mixedCandidateMayShrink(breakerState, group.pieces.map((piece) => piece.text).join(''), group.pieces[0]?.segment)
-        && context.mixedSpaceRequirement({ pieces: group.pieces, fitWidth: groupFitWidth }) !== undefined)
+        && context.mixedSpaceRequirement({ pieces: group.pieces, fitWidth: groupFitWidth }) !== undefined) &&
+      // So does WORD_LATIN_INTERWORD_XAVG_FLOOR; each piece then fits.
+      !(group.pieces.every(({ segment }) => 'text' in segment && latinSpacePieceEligible(segment, context.characterGrid))
+        && context.fitLatinSpaces(s, groupFitWidth))
     ) {
       // A hard seam (an authored noBreakHyphen, glue) joins the unit, but an
       // overlong unit still breaks at its emergency boundaries, so a
