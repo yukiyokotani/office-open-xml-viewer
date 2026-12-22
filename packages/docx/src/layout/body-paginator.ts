@@ -5431,6 +5431,7 @@ function* paginateBodyPassSteps(
                 : {}),
             ...(followsKeepWithNext ? { followsKeepWithNext } : {}),
             lastColumnOfPage: inLastColumn(state),
+            flowRegionStartBlockPt: state.flow.regionStartBlockPt,
             ...(pageHasSeveralColumns(state) ? { multiColumnPage: true as const } : {}),
             ...(state.footnoteReservePt > 0 ? { footnoteReservePage: true as const } : {}),
             ...(cursor ? { cursor } : {}),

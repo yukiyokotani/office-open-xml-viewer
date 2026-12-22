@@ -233,6 +233,15 @@ export interface DocxCompatProfile {
    */
   readonly hostFloatBottomMarginDeferral: boolean;
   /**
+   * How a floating table of the body that must not overlap finds a place:
+   * inside the text area, clear of text frames and wrapped drawings too
+   * (`text-area`, compatibility mode 15), only beside the tables it meets
+   * (`beside`, modes 12 and 14), or as two tables of any other story do
+   * (`page`, the unmeasured modes and `withoutFloatMoves`).
+   * @compatRule word-never-table-page-displacement
+   */
+  readonly neverTableSearch: 'text-area' | 'beside' | 'page';
+  /**
    * Lines that a later text-anchored floating table covers move clear of it.
    * Every mode; off only in `withoutFloatMoves`.
    * @compatRule word-text-table-earlier-line-push
@@ -468,6 +477,7 @@ export function buildDocxCompatProfile(
     inlinePictureAutoLeading: mode15,
     gridEdgeBesideFloatKeepsRelief: mode15,
     hostFloatBottomMarginDeferral: mode15,
+    neverTableSearch: mode15 ? 'text-area' : mode === 12 || mode14 ? 'beside' : 'page',
     textTableMovesEarlierLines: true,
     spaceBeforeFollowsFloatPush: mode14 || mode15,
     gridLineWrapBandExcludesTrailingLeading: mode15,
@@ -508,13 +518,13 @@ export function buildDocxCompatProfile(
   });
 }
 
-const FLOAT_MOVES_OFF = { textTableMovesEarlierLines: false, spaceBeforeFollowsFloatPush: false } as const;
+const FLOAT_MOVES_OFF = { neverTableSearch: 'page', textTableMovesEarlierLines: false, spaceBeforeFollowsFloatPush: false } as const;
 
 /** The profile without the rules that move already placed content for a float,
  * or undefined when none is on. A body whose layout does not converge with
  * them is laid out without them. */
 export function withoutFloatMoves(compat: DocxCompatProfile): DocxCompatProfile | undefined {
-  return (Object.keys(FLOAT_MOVES_OFF) as (keyof typeof FLOAT_MOVES_OFF)[]).some((flag) => compat[flag])
+  return (Object.keys(FLOAT_MOVES_OFF) as (keyof typeof FLOAT_MOVES_OFF)[]).some((rule) => compat[rule] !== FLOAT_MOVES_OFF[rule])
     ? Object.freeze({ ...compat, ...FLOAT_MOVES_OFF }) : undefined;
 }
 

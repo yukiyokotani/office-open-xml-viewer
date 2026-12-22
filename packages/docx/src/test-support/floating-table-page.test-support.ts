@@ -25,13 +25,13 @@ export const frame = ({ y = 260, h = 20, x = 100, w = 80, wrap = 'around', vAnch
   p('F', `<w:framePr w:w="${tw(w)}" w:h="${tw(h)}" w:hRule="exact" w:vSpace="${tw(vSpace)}" w:wrap="${wrap}" w:vAnchor="${vAnchor}" w:hAnchor="page" w:x="${tw(x)}" w:y="${tw(y)}"/>`);
 
 interface TableOptions {
-  rows?: number; overlap?: 'never' | 'overlap'; w?: number; y?: number; vAnchor?: string; hAnchor?: string; bottomFromText?: number; label?: string;
+  rows?: number; overlap?: 'never' | 'overlap'; w?: number; x?: number; y?: number; vAnchor?: string; hAnchor?: string; bottomFromText?: number; label?: string;
 }
-/** A table of exact 20pt rows, x 0 and y from its anchors. */
+/** A table of exact 20pt rows, x and y from its anchors. */
 export const table = ({
-  rows = 6, overlap = 'never', w = 260, y = 0, vAnchor = 'text', hAnchor = 'margin', bottomFromText = 0, label = 'R',
+  rows = 6, overlap = 'never', w = 260, x = 0, y = 0, vAnchor = 'text', hAnchor = 'margin', bottomFromText = 0, label = 'R',
 }: TableOptions = {}) => `<w:tbl><w:tblPr><w:tblpPr w:leftFromText="0" w:rightFromText="0" w:bottomFromText="${
-  tw(bottomFromText)}" w:vertAnchor="${vAnchor}" w:horzAnchor="${hAnchor}" w:tblpX="0" w:tblpY="${tw(y)}"/><w:tblOverlap w:val="${
+  tw(bottomFromText)}" w:vertAnchor="${vAnchor}" w:horzAnchor="${hAnchor}" w:tblpX="${tw(x)}" w:tblpY="${tw(y)}"/><w:tblOverlap w:val="${
   overlap}"/><w:tblW w:w="${tw(w)}" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="${
   tw(w)}"/></w:tblGrid>${Array.from({ length: rows }, (_, i) =>
   `<w:tr><w:trPr><w:trHeight w:val="400" w:hRule="exact"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="${tw(w)}" w:type="dxa"/></w:tcPr>${
