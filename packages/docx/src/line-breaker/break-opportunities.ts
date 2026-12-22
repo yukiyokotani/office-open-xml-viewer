@@ -2256,7 +2256,9 @@ function spacesFitCompressedLine(
  * content, the leader is cut there; its head is admitted as ordinary text and
  * its tail leads the unit, which moves whole. The opportunity is the last
  * grapheme boundary beside a CJK character (or a SEA break) that is neither
- * protected nor kinsoku-illegal. */
+ * protected nor kinsoku-illegal. A SEA leader is cut at the start of a line
+ * too, where its unit would otherwise take the emergency split inside a
+ * dictionary word; a CJK leader's unit keeps that split. */
 /** The hard seam before `s` is a glue seam (WORD_GLUE_CHARACTER_NO_BREAK):
  * a glue character or a space protected beside one meets it. */
 function glueSeam(line: readonly LayoutSeg[], s: LayoutTextSeg): boolean {
@@ -2272,7 +2274,7 @@ function splitBreakableLeaderOfHardUnit(
   follower: LayoutTextSeg | undefined,
 ): boolean {
   const { breakerState, availW } = context;
-  if (s.joinPrev || follower?.hardJoinPrev !== true || !breakerState.lineHasInk
+  if (s.joinPrev || follower?.hardJoinPrev !== true || !(breakerState.lineHasInk || s.seaBreaks)
     || placedUnitOf(s) !== undefined || s.fitTextRegionIndex !== undefined || s.tateChuYoko === true
     || !(s.seaBreaks?.length || hasCJKBreakOpportunity(s.text))) return false;
   const unit = measureJoinedTextUnit(s, breakerState.queue, context, context.segAdvance(s), 0, 0, false, 'whole-leader',
@@ -2414,12 +2416,15 @@ function prepareAtomicTextFit(
   // Judged only at chunk START: if the previously committed token is a text
   // segment glued to `s` (no trailing space), the whole chunk already passed
   // this judgment when its head was placed, so a mid-chunk segment never
-  // needs it. The chunk spans `s` plus following queue segments while they
+  // needs it. Nor does a segment hard-joined to the space before it (a space
+  // beside a glue character, WORD_GLUE_CHARACTER_NO_BREAK): no line may end
+  // at that seam. The chunk spans `s` plus following queue segments while they
   // stay dictionary-SEA text glued without intervening spaces. Grapheme-fill
   // scripts (Myanmar/Tibetan) are excluded because their per-cluster path
   // fills the remaining width.
   if (
     sDictSea &&
+    s.hardJoinPrev !== true &&
     breakerState.currentLine.length > 0 &&
     (() => {
       const last = breakerState.currentLine[breakerState.currentLine.length - 1];
