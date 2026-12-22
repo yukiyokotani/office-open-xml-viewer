@@ -120,9 +120,12 @@ pub(super) fn validate(
         }
     }
     if style_id == DEFAULT_TABLE_STYLE && !has_default_width_before {
-        return Err(unsupported(
-            "default Word table-style TAPX lacks required zero dxa width-before",
-        ));
+        // The only value 2.9.340 admits here is zero, and a row without the
+        // property has no width before itself either: Word draws the rows of
+        // such a file where they are stored (observed in its PDF output).
+        crate::rejection::ignored_value(
+            "default Word table style without its zero width before the row",
+        );
     }
     Ok(report)
 }
@@ -346,10 +349,8 @@ mod tests {
     }
 
     #[test]
-    fn default_width_before_is_exact_mandatory_and_forbidden_elsewhere() {
-        assert!(validate_all(DEFAULT_TABLE_STYLE, &[])
-            .unwrap_err()
-            .contains("lacks required"));
+    fn default_width_before_is_exact_dispensable_and_forbidden_elsewhere() {
+        assert!(validate_all(DEFAULT_TABLE_STYLE, &[]).is_ok());
         for operand in [[0, 0, 0], [3, 1, 0], [3, 0, 1]] {
             assert!(validate_all(DEFAULT_TABLE_STYLE, &prl(T_WIDTH_BEFORE, &operand)).is_err());
         }
@@ -364,11 +365,7 @@ mod tests {
             .concat(),
         )
         .is_ok());
-        assert!(
-            validate_all(DEFAULT_TABLE_STYLE, &cnf(&prl(T_WIDTH_BEFORE, &[3, 0, 0])))
-                .unwrap_err()
-                .contains("lacks required")
-        );
+        assert!(validate_all(DEFAULT_TABLE_STYLE, &cnf(&prl(T_WIDTH_BEFORE, &[3, 0, 0]))).is_ok());
         assert!(validate_all(7, &prl(T_WIDTH_BEFORE, &[3, 0, 0])).is_err());
     }
 
