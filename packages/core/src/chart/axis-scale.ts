@@ -37,13 +37,37 @@ export function niceStep(range: number, targetSteps = 5): number {
 }
 
 /**
+ * The first step of the 1/2/5 ladder from `unit` on that leaves a line of tick
+ * label text for each interval of a vertical axis and 12 pt, or one interval.
+ *
+ * ECMA-376 leaves an omitted `<c:majorUnit>` (§21.2.2.103) to the application.
+ * Measured in PDFs of Word for Windows: 465 of 472 automatic axes, 13 to 398 pt
+ * long with labels of 8 to 28 pt in seven fonts, follow this rule, and so do
+ * percent-stacked axes and axes with authored bounds. Five of the other seven
+ * are low plots above a category axis title, where Word leaves one step more.
+ * PowerPoint and Excel choose the same units.
+ */
+function unitWithLabelRoom(
+  unit: number, lo: number, hi: number, axisLenPt: number | undefined, labelLinePt: number,
+): number {
+  if (axisLenPt == null || !isFinite(axisLenPt)) return unit;
+  for (;;) {
+    const intervals = Math.ceil(hi / unit) - Math.floor(lo / unit);
+    if (!(intervals > 1 && intervals * labelLinePt + 12 > axisLenPt)) return unit;
+    const next = ceilingNiceStep(unit * 1.5);
+    if (!(next > unit) || !isFinite(next)) return unit;
+    unit = next;
+  }
+}
+
+/**
  * Automatic percent-stacked major unit in percentage-point data space.
  * OOXML does not define the omitted unit.  The 48-case boundary corpus found
  * two stable density classes:
  *
  * - horizontal value axes: five positive intervals, or four signed intervals;
- * - vertical value axes: the same compact density below a 120pt plot axis,
- *   otherwise ten intervals.
+ * - vertical value axes: ten intervals, or as many as {@link unitWithLabelRoom}
+ *   allows. Without the height of the labels the compact density below 120pt.
  *
  * The result stays on the shared 1/2/5 ceiling ladder. Authored majorUnit is
  * resolved by the caller and always wins over this compatibility default.
@@ -53,10 +77,14 @@ export function automaticPercentMajorUnit(
   max: number,
   orientation: 'vertical' | 'horizontal',
   axisLenPt?: number,
+  labelLinePt?: number,
 ): number {
   const lo = Number.isFinite(min) ? min : 0;
   const hi = Number.isFinite(max) ? max : 100;
   const span = hi > lo ? hi - lo : 100;
+  if (labelLinePt && orientation === 'vertical' && hi > lo) {
+    return unitWithLabelRoom(ceilingNiceStep(span / 10), lo, hi, axisLenPt, labelLinePt);
+  }
   const signed = lo < 0 && hi > 0;
   const compact = orientation === 'horizontal'
     || axisLenPt == null
@@ -125,6 +153,8 @@ export interface LinearValueAxisOptions {
   axisLenPt?: number;
   /** Physical direction of the numeric axis. Omitted keeps the legacy policy. */
   axisOrientation?: 'vertical' | 'horizontal';
+  /** Height of one line of tick labels on a vertical axis with labels. */
+  labelLinePt?: number;
   majorUnit?: number | null;
   minorUnit?: number | null;
   /** Minor positions are needed by either minor ticks or minor gridlines. */
@@ -282,10 +312,19 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
     // the 1/2/5 ladder from roughly ten intervals.  Using the plot length here
     // made ordinary vertical charts collapse to only three or four labelled
     // intervals (for example 0..600 by 200 instead of 0..600 by 100).  Physical
-    // size remains relevant only for the separately observed explicit-bounds
-    // rule below; the fully automatic compact policy is intentionally one
+    // size matters for low charts, below, and for the separately observed
+    // explicit-bounds rule; the fully automatic compact policy is otherwise one
     // shared ten-interval rule across chart families.
     autoMajor = ceilingNiceStep(hi / 10 - lo / 10);
+    if (options.labelLinePt && positiveUnit(options.majorUnit) == null) {
+      const from = finiteBound(options.explicitMin) ?? lo;
+      const to = finiteBound(options.explicitMax) ?? hi;
+      if (to > from) {
+        autoMajor = unitWithLabelRoom(
+          ceilingNiceStep(spanQuotient(from, to, 10)), from, to, options.axisLenPt, options.labelLinePt,
+        );
+      }
+    }
     autoMin = Math.floor(lo / autoMajor) * autoMajor;
     autoMax = Math.ceil(hi / autoMajor) * autoMajor;
     // Large offsets can erase sub-ULP padding/rounding. Keep a finite range
@@ -313,7 +352,8 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
   // both bounds are present and majorUnit is omitted. A bounded corpus across
   // column, stacked-column, line, area, scatter-Y, and combo axes found that
   // axes choose from the authored span, not the interior data range. The
-  // vertical fit below matched all 231 measured vertical rows. Horizontal axes
+  // vertical fit below matched all 231 measured vertical rows; it remains for
+  // axes that do not give the height of their labels. Horizontal axes
   // form a second density class: a ceiling-ladder step at roughly one interval
   // per 38pt matched all 66 measured bar/scatter-X rows, including the 1600
   // boundary and the compact-chart controls. Keeping both observations here
@@ -332,6 +372,11 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
         : 8;
       automaticMajor = ceilingNiceStep(
         spanQuotient(explicitMin, explicitMax, axisTarget),
+      );
+    } else if (options.axisOrientation === 'vertical' && options.labelLinePt) {
+      automaticMajor = unitWithLabelRoom(
+        ceilingNiceStep(spanQuotient(explicitMin, explicitMax, 10)),
+        0, explicitMax - explicitMin, options.axisLenPt, options.labelLinePt,
       );
     } else if (options.axisOrientation === 'vertical') {
       const axisTarget = options.axisLenPt != null
