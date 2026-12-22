@@ -28,6 +28,8 @@ export function metafilePaintedTexts(bytes: Uint8Array): string[] {
     };
     const noop = () => {};
     const state: Record<string | symbol, unknown> = {
+      // A browser canvas: its realm has a FontFaceSet (core `realmFontSet`).
+      canvas: { ownerDocument: { fonts: {} } },
       get font() { return font; },
       set font(value: string) { font = value; },
       measureText: (text: string) => {

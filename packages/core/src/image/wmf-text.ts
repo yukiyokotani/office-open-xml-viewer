@@ -41,6 +41,7 @@
 // in the selected code page, and malformed records.
 
 import { createFontDrawsTextProbe } from '../fonts/route-sentinels.js';
+import { createSymbolFaceOracle, realmFontSet } from '../fonts/symbol-face.js';
 import { measureWeightedAverageCharWidth } from '../fonts/measured-face.js';
 import { hasMetafileSymbolEncoding, metafileSymbolCodeToUnicode } from '../fonts/metafile-symbol-encoding.js';
 import { officeFaceWebAlias } from '../fonts/font-stack.js';
@@ -531,8 +532,15 @@ export function symbolCodeCoverage(
   let probe: ((text: string) => boolean) | undefined;
   function createProbe() {
     const family = scopeServedFontFamilies(quoteCssFontFamily(face), families);
-    const draws = createFontDrawsTextProbe(ctx, `${styleWeight}${PROBE_EM}px ${family}`);
-    return (text: string) => draws(text) ?? compareMissingFace(ctx, family, styleWeight, text);
+    const font = `${styleWeight}${PROBE_EM}px ${family}`;
+    const draws = createFontDrawsTextProbe(ctx, font);
+    // A realm without a FontFaceSet (a Node canvas) never has the sentinels,
+    // and an absent family is no evidence there: the metrics of a system
+    // fallback glyph depend on the primary face, so any installed face would
+    // pass. The symbol oracle's plain mode (symbol-face.ts) asks for proof.
+    const oracle = realmFontSet(ctx) ? null : createSymbolFaceOracle(ctx);
+    return (text: string) => draws(text) ?? oracle?.draws(text, font)
+      ?? compareMissingFace(ctx, family, styleWeight, text);
   }
   return (code) => {
     let covered = known.get(code);

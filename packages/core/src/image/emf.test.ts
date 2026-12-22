@@ -991,6 +991,8 @@ describe('playEmf — EXTTEXTOUTW text', () => {
   it.each([true, false])('validates route sentinels once for all 256 codes (available: %s)', (available) => {
     const m = makeRecordingCtx((font) => font.includes('"Custom"'));
     if (available) useSentinels(m, '"Custom"');
+    // A browser realm: it has a FontFaceSet, whether or not sentinels load.
+    Object.assign(m.ctx, { canvas: { ownerDocument: { fonts: {} } } });
     const measure = vi.spyOn(m.ctx, 'measureText');
     const codes = Array.from({ length: 256 }, (_, i) => String.fromCharCode(0xf000 + i)).join('');
     playEmf(symbolTextFile('Custom', 2, codes), m.ctx, 100, 100);
