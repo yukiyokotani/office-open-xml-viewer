@@ -81,6 +81,21 @@ describe('title of a classic 2-D chart', () => {
       }
     });
 
+  it.each(['clusteredBar', 'clusteredBarH', 'line', 'area', 'scatter', 'pie', 'doughnut', 'radar'])(
+    'overlays a %s chart with <c:overlay val="1"/> at its place', (chartType) => {
+      const over = {
+        chartType, categories: ['A', 'B', 'C'], showLegend: true, legendPos: 't',
+      } as Partial<ChartModel>;
+      const others = (texts: TitleCall[]) => texts.filter(call => call.text !== 'Title');
+      const none = draw({ ...over, title: null });
+      const overlay = draw({ ...over, titleOverlay: true });
+      expect(overlay.texts).toEqual([...none.texts, { text: 'Title', x: 240, y: 7.6 + 14 * 0.9 }]);
+      expect(overlay.lines).toEqual(none.lines);
+      const beside = draw({ ...over, titleOverlay: false });
+      expect(beside).toMatchObject({ texts: draw(over).texts, lines: draw(over).lines });
+      expect(others(beside.texts)).not.toEqual(none.texts);
+    });
+
   it('breaks at 80 % of the chart width, one line box apart', () => {
     // 'aaaa bbbb' is 63 px wide: 80 % of 79 px holds it, of 78 px does not.
     const band = (w: number) => officeTitleBand(recorder().ctx, model(runs({ text: 'aaaa bbbb' })), w, 200, 1);
