@@ -148,26 +148,26 @@ export function computeSecondaryAxis(
   }
   if (!Number.isFinite(dMin) || !Number.isFinite(dMax)) {
     dMin = 0;
-    dMax = 1;
+    dMax = percentStacked && sec.logBase == null ? 100 : 1;
   }
   let majorUnit = valueAxisUnitInRendererSpace(sec.majorUnit, percentStacked);
   let explicitMin = valueAxisUnitInRendererSpace(sec.min, percentStacked);
   let explicitMax = valueAxisUnitInRendererSpace(sec.max, percentStacked);
   const isLog = sec.logBase != null && Number.isFinite(sec.logBase) && sec.logBase >= 2;
-  // Only a curve crossing the normalized bound (0 / 100, or a negative stack)
-  // snaps; within it the numeric plan, zero baseline included, is unchanged.
-  const lowBound = Math.min(dMin, 0);
-  const highBound = Math.max(dMax, 0);
-  const snapLow = percentStacked && !isLog && explicitMin == null && extraMin < lowBound;
-  const snapHigh = percentStacked && !isLog && explicitMax == null && extraMax > highBound;
-  if (snapLow || snapHigh) {
-    const lo = snapLow ? extraMin : lowBound;
-    const hi = snapHigh ? extraMax : highBound;
+  // The percent rule of planValueAxis: 0..100 (or down to -100) without numeric
+  // headroom. Any other automatic bound (a curve crossing 100, an error bar, a
+  // mixed-sign stack) snaps outward to the percent unit.
+  if (percentStacked && !isLog) {
+    // Summed shares miss 100 by a few ulps; that must not add a unit.
+    const settle = (value: number): number => Math.round(value * 1e6) / 1e6;
+    const lo = explicitMin ?? settle(Math.min(dMin, extraMin, 0));
+    let hi = explicitMax ?? settle(Math.max(dMax, extraMax, 0));
+    if (explicitMax == null && hi <= lo) hi = 100;
     const unit = majorUnit != null && Number.isFinite(majorUnit) && majorUnit > 0
       ? majorUnit
       : automaticPercentMajorUnit(lo, hi, 'vertical', plotHeightPt);
-    if (snapLow) explicitMin = Math.floor(lo / unit) * unit;
-    if (snapHigh) explicitMax = Math.ceil(hi / unit) * unit;
+    explicitMin ??= lo === -100 ? lo : Math.floor(lo / unit) * unit;
+    explicitMax ??= hi === 100 ? hi : Math.ceil(hi / unit) * unit;
     majorUnit = unit;
   }
   // An explicit `<c:valAx><c:majorUnit>` on the secondary axis (§21.2.2.103)
@@ -198,6 +198,25 @@ export function computeSecondaryAxis(
   };
 }
 
+
+/** Tick text of a secondary value axis, for the painter and for every caller
+ * that measures its gutter. Mirrors `formatPrimaryValueAxisTick`: a
+ * percent-stacked scale runs in percentage points and reads `0%` by default. */
+export function formatSecondaryValueAxisTick(
+  chart: ChartModel,
+  sec: SecondaryValueAxis,
+  value: number,
+  percentStacked = false,
+): string {
+  return formatAxisTickWithUnits(
+    percentStacked ? value / 100 : value,
+    sec.formatCode ?? (percentStacked ? '0%' : null),
+    chart.date1904,
+    sec.displayUnits,
+    chartFormatSections(sec),
+    chart.regionalFormat,
+  );
+}
 
 /** Paint secondary-axis gridlines below chart data. Axis rules, ticks and
  * labels remain in {@link drawSecondaryValueAxis}, which is intentionally
@@ -258,7 +277,6 @@ export function drawSecondaryValueAxis(
   secFontPx: number,
   secLabelBandW: number,
   primaryLabelColor: string,
-  date1904: boolean | undefined,
   percentStacked = false,
   side: 'left' | 'right' = 'right',
   labelMaxW?: number,
@@ -280,14 +298,7 @@ export function drawSecondaryValueAxis(
       if (sec.tickLabelPos !== 'none') {
         fillAuthoredText(
           ctx,
-          formatAxisTickWithUnits(
-            percentStacked ? sval / 100 : sval,
-            sec.formatCode ?? null,
-            date1904,
-            sec.displayUnits,
-            chartFormatSections(sec),
-            chart.regionalFormat,
-          ),
+          formatSecondaryValueAxisTick(chart, sec, sval, percentStacked),
           side === 'left' ? axX - 14 : axX + 14,
           gy,
           axisLabelLineHeightPx(secFontPx),

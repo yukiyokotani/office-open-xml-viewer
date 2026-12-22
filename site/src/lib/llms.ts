@@ -118,7 +118,7 @@ export function llmsTxt(): string {
     '',
     `> ${siteMetadata.description}`,
     '',
-    'Install `@silurus/ooxml` and import a format entry: `@silurus/ooxml/docx`, `@silurus/ooxml/xlsx` or `@silurus/ooxml/pptx`. Each entry exports Canvas viewer classes and a headless document, workbook or presentation model (listed below). Equations, ChartEx, 3-D charts, Region Maps and TIFF are opt-in renderers from their own entries. To read a file\'s text without rendering, load the headless model and call `toMarkdown()`.',
+    'Install `@silurus/ooxml` and import a format entry: `@silurus/ooxml/docx`, `@silurus/ooxml/xlsx` or `@silurus/ooxml/pptx`. Each entry exports Canvas viewer classes and a headless document, workbook or presentation model (listed below). Equations, ChartEx, 3-D charts, Region Maps and TIFF are opt-in renderers from their own entries. To read a file\'s text without rendering, load the headless model and call `toMarkdown()`. In Node.js, `@silurus/ooxml/node` exports `openDocxDocument`, `openXlsxWorkbook` and `openPptxPresentation`.',
     '',
     '## API reference',
     '',

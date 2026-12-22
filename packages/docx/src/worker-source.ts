@@ -4,6 +4,7 @@ import {
   decodeDataUrl,
   WasmParserHost,
 } from '@silurus/ooxml-core';
+import { createAbortError } from '@silurus/ooxml-core/internal/abort';
 import {
   decodeOoxmlResourceUsage,
   PULL_SESSION_PROTOCOL,
@@ -188,7 +189,5 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
 };
 
 function supersededParseError(): Error {
-  const error = new Error('DOCX parse was superseded');
-  error.name = 'AbortError';
-  return error;
+  return createAbortError('DOCX parse was superseded');
 }

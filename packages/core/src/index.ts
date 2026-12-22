@@ -506,6 +506,7 @@ export {
   type OffscreenFactory,
   type OffscreenSurface,
 } from './image/duotone';
+export { hexRgb } from './shape/hex-rgb';
 // Second-layer path-keyed cache that decodes a blip (shared base cache) then
 // applies its `<a:duotone>` recolour once per (path + colours). Shared by the
 // docx and pptx renderers so a duotone picture decodes + recolours once and is

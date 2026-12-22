@@ -94,6 +94,8 @@ How work moves from a branch to `main`, and what may be committed.
   `Co-Authored-By: Claude <model-name> <noreply@anthropic.com>`. When one
   agent directs, delegates to, or reviews for another, include a trailer for
   each agent.
+- Commits, PRs and issues carry no link to an agent session.
+  `.claude/settings.json` turns the automatic link of Claude Code off.
 
 ## Private Samples and Storybook
 
