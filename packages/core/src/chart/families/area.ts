@@ -540,7 +540,7 @@ export function renderAreaChart(
   const yMapFor = (s: ChartSeries): ((v: number) => number) =>
     isSecondarySeries(s) ? toYSecondary : toY;
   const primaryCategoryAxisY = toY(
-    categoryAxisCrossingValue(chart, areaPlan.min, areaPlan.max),
+    categoryAxisCrossingValue(chart, areaPlan.min, areaPlan.max, axisIsPercent),
   );
   const secondaryCategoryAxisY = sec && secScale
     ? toYSecondary(axisCrossingValue(
@@ -620,7 +620,8 @@ export function renderAreaChart(
     const color = chartColor(chartIndex, s);
     const styleIndex = chartExSeriesFormatIndex(s, chartIndex);
     const fillDecision = classicDataPointFillDecision(chart, s, undefined, styleIndex);
-    const baseY = py0 + ph;
+    // An unstacked area fills to its category axis, as bars do.
+    const baseY = categoryAxisYFor(s);
     // Unstacked secondary series ride their own vertical scale; the stacked
     // branch is never reached with a secondary axis (`sec` is null when
     // stacked), so its `toY` mapping stays the primary one.

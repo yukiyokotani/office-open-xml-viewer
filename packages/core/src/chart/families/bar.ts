@@ -835,7 +835,7 @@ export function renderBarChart(
   const visibleSecondaryCat = secondaryCat && !secondaryCat.hidden && secondaryCategories.length > 0
     ? secondaryCat : null;
   const resolveSecondaryBands = (plan: ReturnType<typeof planPrimaryScale>, secScale: ReturnType<typeof planSecondaryScale>) => {
-    const primaryCatCrossValue = categoryAxisCrossingValue(chart, plan.min, plan.max);
+    const primaryCatCrossValue = categoryAxisCrossingValue(chart, plan.min, plan.max, primaryPercentAxis);
     // The category axis crosses the value scale, including for bar baselines.
     const secondaryCrossing = secScale
       ? axisCrossingValue(secondaryCat?.crossesAt, secondaryCat?.crosses, secScale.min, secScale.max)
@@ -1285,7 +1285,7 @@ export function renderBarChart(
   } = bands;
   const titleH = titleBand.bandH;
   const { step } = plan;
-  const primaryCatCrossValue = categoryAxisCrossingValue(chart, plan.min, plan.max);
+  const primaryCatCrossValue = categoryAxisCrossingValue(chart, plan.min, plan.max, primaryPercentAxis);
   if (visibleSecondaryCat) paintChartTitle(titleBand, px0, pw);
   if (pw <= 0 || ph <= 0) return;
 
@@ -1303,8 +1303,6 @@ export function renderBarChart(
   // the value axis (X for horizontal bars, Y for columns).
   const valY = (v: number): number => py0 + ph - plan.frac(v) * ph;
   const valX = (v: number): number => px0 + plan.frac(v) * pw;
-  const zeroY = valY(0); // column zero line
-  const zeroX = valX(0); // horizontal-bar zero line
   const toYPrimaryLine = (value: number): number => valY(value);
   // Secondary line series map through the shared scale's factory (identical to
   // the old inline `py0 + ph - ((v - sMin) / sRange) * ph`; `makeToY` uses the
@@ -1749,7 +1747,8 @@ export function renderBarChart(
       const groupIndex = Math.max(0, group.indexOf(s));
       const { barW, clusterGap, catStart } = clusterGeometry(group, categorySize);
       const valueY = secondary && secScale ? secScale.makeToY(py0, ph) : valY;
-      const groupZeroY = secondary ? secondaryBarBaseY : zeroY;
+      // Clustered bars start where their category axis crosses the value axis.
+      const groupBaseY = secondary ? secondaryBarBaseY : valY(primaryCatCrossValue);
       const raw = s.values[ci] ?? 0;
       // Signed value in axis units (percent keeps its sign — a negative slice of
       // a percentStacked chart reaches below the zero line).
@@ -1757,6 +1756,10 @@ export function renderBarChart(
         ? (raw / stackSum) * percentGroupMultiplier(s)
         : raw;
       const negative = sv < 0;
+      // The base may lie away from zero, so a value with no place on the axis
+      // (a blank, or zero on a logarithmic axis) must not reach to zero.
+      const unplotted = !isStackedGroup && (s.values[ci] == null
+        || (!secondary && chart.valAxisLogBase != null && chart.valAxisLogBase >= 2 && raw <= 0));
       const labelAxisMaximum = secondary && secScale ? secScale.max : plan.max;
       const useNegativeStyle = negative
         && (s.invertIfNegative === true || s.automaticNegativeStyle === true);
@@ -1937,16 +1940,17 @@ export function renderBarChart(
         // value-axis/title gutter.
         if (!chartExColumnDateCategoryIsVisible(chartExDateCategoryVisible, si, ci)
           || bx + barW <= px0 || bx >= px0 + pw) continue;
-        // Column: the bar spans between the zero line and the value. Stacked
+        // Column: the bar spans between its base and the value. Stacked
         // bars start at the running offset for their sign; clustered bars start
-        // at the zero line.
-        const y0 = isStackedGroup ? valueY(negative ? negOffset : posOffset) : groupZeroY;
+        // at the category axis.
+        const y0 = isStackedGroup ? valueY(negative ? negOffset : posOffset) : groupBaseY;
         const y1 = isStackedGroup
           ? valueY((negative ? negOffset : posOffset) + sv)
-          : valueY(sv);
+          : unplotted ? y0 : valueY(sv);
         const by = clamp(Math.min(y0, y1), py0, py0 + ph);
         const barBottom = clamp(Math.max(y0, y1), py0, py0 + ph);
         const barH = Math.max(0, barBottom - by);
+        const hangs = barH > 0 ? y1 > y0 : negative;
         if (barSeriesLinePoints && s.values[ci] != null) {
           barSeriesLinePoints[si][ci] = {
             categoryStart: bx,
@@ -2020,7 +2024,7 @@ export function renderBarChart(
             { x: px0, y: py0, w: pw, h: ph },
             { x, y, w, h },
             authoredLabel?.manualLayout,
-            negative,
+            hangs,
             customRichDataLabelOptions(
               chart,
               authoredLabel,
@@ -2047,11 +2051,12 @@ export function renderBarChart(
         const by = isStackedGroup
           ? categoryStart(ci, true) + catStart
           : categoryStart(ci, true) + catStart + siVisual * clusterGap;
-        const x0 = isStackedGroup ? valX(negative ? negOffset : posOffset) : zeroX;
-        const x1 = isStackedGroup ? valX((negative ? negOffset : posOffset) + sv) : valX(sv);
+        const x0 = isStackedGroup ? valX(negative ? negOffset : posOffset) : valX(primaryCatCrossValue);
+        const x1 = isStackedGroup ? valX((negative ? negOffset : posOffset) + sv) : unplotted ? x0 : valX(sv);
         const bx = clamp(Math.min(x0, x1), px0, px0 + pw);
         const barRight = clamp(Math.max(x0, x1), px0, px0 + pw);
         const barL = Math.max(0, barRight - bx);
+        const pointsLeft = barL > 0 ? x1 < x0 : negative;
         if (barSeriesLinePoints && s.values[ci] != null) {
           barSeriesLinePoints[si][ci] = {
             categoryStart: by,
@@ -2112,7 +2117,7 @@ export function renderBarChart(
             { x: px0, y: py0, w: pw, h: ph },
             { x, y, w, h },
             authoredLabel?.manualLayout,
-            negative,
+            pointsLeft,
             customRichDataLabelOptions(
               chart,
               authoredLabel,

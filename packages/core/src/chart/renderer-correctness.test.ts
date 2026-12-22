@@ -13817,6 +13817,8 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
       ['crossesAt', { catAxisCrossesAt: 15 }, 0.75],
       ['crossesAt outside', { catAxisCrossesAt: 1_000 }, 0],
       ['logarithmic', { valAxisLogBase: 10, valMin: 1, valMax: 1_000 }, 1],
+      ['logarithmic through 1', { valAxisLogBase: 10, valMin: 0.01, valMax: 100 }, 0.5],
+      ['logarithmic below 1', { valAxisLogBase: 10, valMin: 0.001, valMax: 0.1 }, 0],
     ])('x axis, y %s', (_name, over, expected) => {
       expect(render(over).xRule).toBeCloseTo(expected, 6);
     });
@@ -13878,6 +13880,30 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
       // A deleted secondary axis has no labels, so the edge is free.
       expect(far.texts.find(text => text.text === '-8')!.baseline).toBe(hidden ? 'bottom' : 'top');
       expect(far.texts.find(text => text.text === '-60')!.align).toBe(hidden ? 'left' : 'right');
+    });
+
+    // PowerPoint control exports: low/high name the VALUE end of the crossed
+    // axis, so reversing it exchanges the edges; the rule itself stays.
+    it.each([
+      ['low', false], ['high', false], ['low', true], ['high', true],
+    ] as const)('puts %s labels at that value end with room inside the chart, reversed: %s', (position, reverse) => {
+      const result = render({
+        ...(reverse ? reversed : {}),
+        catAxisTickLabelPos: position, valAxisTickLabelPos: position,
+      });
+      const far = (position === 'high') !== reverse;
+      const xLabel = result.texts.find(text => text.text === '8')!;
+      expect(xLabel.baseline).toBe(far ? 'bottom' : 'top');
+      const yLabel = result.texts.find(text => text.text === '60')!;
+      expect(yLabel.align).toBe(far ? 'left' : 'right');
+      if (far) {
+        expect(xLabel.y).toBeLessThan(result.top);
+        expect(xLabel.y).toBeGreaterThan(12);
+        expect(yLabel.x).toBeGreaterThan(result.right);
+        expect(yLabel.x + 30).toBeLessThan(RECT.w);
+      }
+      expect(result.xRule).toBeCloseTo(reverse ? 0 : 1, 6);
+      expect(result.yRule).toBeCloseTo(reverse ? 1 : 0, 6);
     });
 
     it('keeps authored low labels on the near edges', () => {
@@ -26080,5 +26106,77 @@ describe('per-rendered-size preparation failures and sizes', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('category-chart axis crossing (§21.2.2.33 / §21.2.2.34, PowerPoint control exports)', () => {
+  const render = (over: Partial<ChartModel>) => {
+    const rec = recordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'clusteredBar',
+      categories: ['A', 'B', 'C', 'D', 'E'],
+      valMin: 0, valMax: 60, valAxisMajorUnit: 10, plotAreaBg: 'ABCDEF',
+      catAxisLineColor: 'AA0000', valAxisLineColor: '00AA00',
+      catAxisMajorTickMark: 'none', valAxisMajorTickMark: 'none',
+      valAxisMajorGridlines: false,
+      series: [series({ values: [20, 30, 50, 40, 30], color: '123456', showMarker: false })],
+      ...over,
+    }), RECT, 1);
+    const plot = rec.rects.find(rect => rect.fs === '#ABCDEF')!;
+    const rule = (color: string) => rec.strokedPaths.find(path => path.strokeStyle === color)!.points;
+    const text = (value: string) => rec.texts.find(entry => entry.text === value)!;
+    return {
+      rec, text, right: plot.x + plot.w, bottom: plot.y + plot.h,
+      plot: { x: plot.x, y: plot.y, w: plot.w, h: plot.h },
+      bars: rec.rects.filter(rect => rect.fs === '#123456'),
+      cat: () => rule('#AA0000'), val: () => rule('#00AA00'),
+    };
+  };
+
+  it('starts clustered bars at the category axis', () => {
+    const column = render({ catAxisCrosses: 'max' });
+    expect(column.cat()[0].y).toBeCloseTo(column.plot.y, 6);
+    column.bars.forEach((bar, index) => {
+      expect(bar.y).toBeCloseTo(column.plot.y, 6);
+      expect(bar.h / column.plot.h).toBeCloseTo([40, 30, 10, 20, 30][index] / 60, 6);
+    });
+    const horizontal = render({ chartType: 'clusteredBarH', catAxisCrossesAt: 30 });
+    const base = horizontal.plot.x + horizontal.plot.w / 2;
+    expect(horizontal.cat()[0].x).toBeCloseTo(base, 6);
+    expect(horizontal.bars[0].x + horizontal.bars[0].w).toBeCloseTo(base, 6);
+    expect(horizontal.bars[2].x).toBeCloseTo(base, 6);
+  });
+
+  it('starts bars and unstacked areas on a logarithmic axis at 1', () => {
+    const log: Partial<ChartModel> = {
+      valAxisLogBase: 10, valMin: 0.01, valMax: 100, valAxisMajorUnit: null,
+      series: [series({ values: [0.1, 10, null, 0, 1], color: '123456', showMarker: false })],
+    };
+    const column = render(log);
+    const middle = column.plot.y + column.plot.h / 2;
+    expect(column.cat()[0].y).toBeCloseTo(middle, 6);
+    expect(column.bars[0].y).toBeCloseTo(middle, 6);
+    expect(column.bars[0].h).toBeCloseTo(column.plot.h / 4, 6);
+    expect(column.bars[1].y + column.bars[1].h).toBeCloseTo(middle, 6);
+    // A blank and zero have no position on the axis.
+    for (const bar of column.bars.slice(2)) expect(bar.h).toBeCloseTo(0, 6);
+    const area = render({
+      ...log, chartType: 'area',
+      series: [series({ values: [0.1, 10, 10, 10, 10], color: '123456' })],
+    });
+    const fill = area.rec.filledPaths.find(path => path.points.length > 4)!.points;
+    expect(fill[0].y).toBeCloseTo(area.plot.y + area.plot.h / 2, 6);
+    expect(fill.at(-1)!.y).toBeCloseTo(fill[0].y, 6);
+  });
+
+  it('puts an outside-end label past the end that a hanging bar points to', () => {
+    const { bars, text } = render({
+      catAxisCrosses: 'max', valAxisHidden: true,
+      series: [series({
+        values: [20], color: '123456',
+        dataLabelOverrides: [{ idx: 0, text: 'end', position: 'outEnd' }],
+      })],
+    });
+    expect(text('end').y).toBeGreaterThan(bars[0].y + bars[0].h);
   });
 });

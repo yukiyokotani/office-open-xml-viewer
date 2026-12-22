@@ -519,7 +519,7 @@ export function renderLineChart(
   const yMapFor = (s: ChartSeries): ((v: number) => number) =>
     isSecondarySeries(s) ? toYSecondary : toY;
   const primaryCategoryAxisY = toY(
-    categoryAxisCrossingValue(chart, plan.min, plan.max),
+    categoryAxisCrossingValue(chart, plan.min, plan.max, axisIsPercent),
   );
   const secondaryCategoryAxisY = sec && secScale
     ? toYSecondary(axisCrossingValue(
