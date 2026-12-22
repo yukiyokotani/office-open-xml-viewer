@@ -1,5 +1,6 @@
 import { counterRotatedFillTransform } from './fill-frame';
 import type { Fill, GradientFill, PatternFill, Stroke } from '../types/common';
+import { hexRgb } from './hex-rgb';
 import { buildPatternBitmap } from './pattern-bitmaps';
 import { resolveStrokeGeometry, type ResolvedStrokeGeometry } from './stroke-geometry';
 import { createAuxCanvasForContext } from '../canvas/aux-canvas';
@@ -140,9 +141,7 @@ function nativeRadialFill(fill: GradientFill, ctx: CanvasRenderingContext2D, box
  */
 export function hexToRgba(hex: string, alpha = 1): string {
   const h = hex.charCodeAt(0) === 35 /* '#' */ ? hex.slice(1) : hex;
-  const r = parseInt(h.slice(0, 2), 16);
-  const g = parseInt(h.slice(2, 4), 16);
-  const b = parseInt(h.slice(4, 6), 16);
+  const [r, g, b] = hexRgb(h);
   const a = h.length >= 8 ? parseInt(h.slice(6, 8), 16) / 255 : alpha;
   return `rgba(${r},${g},${b},${a})`;
 }
@@ -184,9 +183,7 @@ export function fillCanProduceVisiblePixels(fill: Fill | null | undefined): bool
  */
 export function relativeLuma(hex: string): number {
   const h = hex.charCodeAt(0) === 35 /* '#' */ ? hex.slice(1) : hex;
-  const r = parseInt(h.slice(0, 2), 16);
-  const g = parseInt(h.slice(2, 4), 16);
-  const b = parseInt(h.slice(4, 6), 16);
+  const [r, g, b] = hexRgb(h);
   return 0.299 * r + 0.587 * g + 0.114 * b;
 }
 

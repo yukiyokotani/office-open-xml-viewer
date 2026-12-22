@@ -5,6 +5,7 @@
  * trap so no later call re-enters a broken instance. Companion source modules
  * bundle it; nothing in the ordinary OOXML entries imports it.
  */
+import { createAbortError, throwIfAborted } from '../internal/abort.js';
 import { detachWasmBindgenResource, isWasmTrap, WasmTrapError } from '../worker/wasm-guard.js';
 
 interface RuntimeHandle { invalidate(): void }
@@ -68,6 +69,7 @@ export function createDirectSourceRuntime<
 ): Readonly<{
   open(bytes: Uint8Array, wasmUrl: string, signal?: AbortSignal, options?: O): Promise<OwnedDirectSource<A>>;
 }> {
+  const abortMessage = `${config.label} direct source was aborted`;
   let initialized: Promise<G> | undefined;
   let initializedUrl: string | undefined;
   let initializationPoison: WasmTrapError | undefined;
@@ -122,21 +124,21 @@ export function createDirectSourceRuntime<
       const poisoned = failure();
       if (poisoned) throw poisoned;
       const validatedUrl = validateDirectWasmUrl(wasmUrl, config.label);
-      throwIfAborted(signal, config.label);
+      throwIfAborted(signal, abortMessage);
       let glue: G;
       try {
-        glue = await waitForInitialization(initialize(validatedUrl), signal, config.label);
+        glue = await waitForInitialization(initialize(validatedUrl), signal, abortMessage);
       } catch (error) {
         return failTrap(error);
       }
       domain = trapDomains.get(glue as object);
       if (!domain) throw new Error(`${config.label} source runtime identity is unavailable`);
       if (domain.failure) throw domain.failure;
-      throwIfAborted(signal, config.label);
+      throwIfAborted(signal, abortMessage);
       let archive: A | undefined;
       try {
         archive = runNative(() => config.construct(glue, bytes, options));
-        throwIfAborted(signal, config.label);
+        throwIfAborted(signal, abortMessage);
       } catch (error) {
         if (archive) {
           try { closeAndFree(archive, config.closeNative, runNative); } catch {}
@@ -216,22 +218,15 @@ function closeAndFree<A extends DirectSourceArchive>(archive: A, closeNative: (a
   if (failed) throw primary;
 }
 
-function waitForInitialization<T>(pending: Promise<T>, signal: AbortSignal | undefined, label: string): Promise<T> {
+function waitForInitialization<T>(pending: Promise<T>, signal: AbortSignal | undefined, abortMessage: string): Promise<T> {
   if (!signal) return pending;
-  throwIfAborted(signal, label);
+  throwIfAborted(signal, abortMessage);
   return new Promise<T>((resolve, reject) => {
-    const abort = (): void => { cleanup(); try { throwIfAborted(signal, label); } catch (error) { reject(error); } };
+    const abort = (): void => { cleanup(); reject(createAbortError(abortMessage)); };
     const cleanup = (): void => signal.removeEventListener('abort', abort);
     signal.addEventListener('abort', abort, { once: true });
     pending.then((value) => { cleanup(); resolve(value); }, (error: unknown) => { cleanup(); reject(error); });
   });
-}
-
-function throwIfAborted(signal: AbortSignal | undefined, label: string): void {
-  if (!signal?.aborted) return;
-  const error = new Error(`${label} direct source was aborted`);
-  error.name = 'AbortError';
-  throw error;
 }
 
 /**

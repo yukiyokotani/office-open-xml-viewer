@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resolveDocxCommentThreads } from './comments.js';
 import { buildDocxHighlightLayer } from './find-highlight-layer.js';
 import {
-  clipRunRect, overlayBoxes, overlayRectsExamined, placeRunRect, runAdvanceRects, runGlyphRects, runOverlayRects, runTextVisible,
+  clipRunRect, overlayBoxes, overlayRectsExamined, placeRunRect, runAdvanceRects, runGlyphRects, runOverlayRects,
+  runRectVisible, runTextVisible,
 } from './overlay-geometry.js';
 import { DocxFindController } from './find.js';
 import { textRunSourceIndexForDocument } from './layout/text-index.js';
@@ -18,7 +19,7 @@ import {
   fakeElement, inlinePictureRun, intersect, layerBoxes, pageBoxOf, paintedDocument, PICTURE_PART, withFakeDocument,
   type FakeElement, type PageBox, type PaintedGlyph,
 } from './test-support/painted-glyphs.test-support.js';
-import type { DocxTextRunInfo } from './types.js';
+import type { DocxClipRegion, DocxTextRunInfo } from './types.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -850,5 +851,41 @@ describe('a find match over runs whose glyphs overlap', () => {
     for (const [index, box] of boxes.entries()) {
       expect(boxes.slice(index + 1).some((other) => intersect(box, other) !== null)).toBe(false);
     }
+  });
+});
+
+// Visibility is answered from a rect's corners where it can be, and by the
+// polygon cut elsewhere: the two must not disagree.
+describe('whether a clip leaves any of a rect visible', () => {
+  const turns = [undefined, 'rotate(90deg)', 'rotate(-90deg)', 'matrix(0.8, 0.6, -0.6, 0.8, 0, 0)', 'matrix(-1, 0, 0, 1, 0, 0)'];
+  const clip = (over: Partial<DocxClipRegion> = {}): DocxClipRegion => ({ x: 100, y: 100, width: 60, height: 40, ...over });
+  it.each<[string, DocxClipRegion[]]>([
+    ...turns.map((transform): [string, DocxClipRegion[]] => [`one clip, ${transform ?? 'upright'}`, [clip({ transform })]]),
+    ['nested clips', [clip(), clip({ x: 130, y: 80, width: 60, height: 40 })]],
+    ['nested clips, one turned', [clip(), clip({ x: 150, transform: 'rotate(90deg)' })]],
+    ['a union with a gap', [clip({ rects: [{ x: 0, y: 0, width: 10, height: 40 }, { x: 50, y: 0, width: 10, height: 40 }] })]],
+    ['an empty union', [clip({ rects: [] })]],
+    ['a clip without area', [clip({ width: 0 })]],
+  ])('is what the cut to its clips says: %s', (name, clips) => {
+    const wrong: string[] = [];
+    let visible = 0;
+    let hidden = 0;
+    for (const transform of turns) {
+      for (let x = 35; x <= 205; x += 10) {
+        for (let y = 35; y <= 205; y += 10) {
+          const run: DocxTextRunInfo = {
+            text: 'a', x, y, w: 40, h: 6, fontSize: 6, font: '6px serif', clips, ...(transform ? { transform } : {}),
+          };
+          // Along the run, so that turning the run moves it.
+          const rect = { x: 28, y: 0, width: 12, height: 6 };
+          const cut = clipRunRect(run, rect).length > 0;
+          if (cut) visible += 1; else hidden += 1;
+          if (runRectVisible(run, rect) !== cut) wrong.push(`${transform} at ${x},${y}`);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(hidden).toBeGreaterThan(0);
+    if (name !== 'an empty union' && name !== 'a clip without area') expect(visible).toBeGreaterThan(0);
   });
 });
