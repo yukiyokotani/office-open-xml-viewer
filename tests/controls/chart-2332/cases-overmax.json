@@ -162,6 +162,132 @@
   "question": "Is the label of a point above the maximum of 80 drawn, and where?"
  },
  {
+  "id": "overmax2-01",
+  "file": "chart-2332-overmax2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "parameter": "column, labels ctr",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax2-02",
+  "file": "chart-2332-overmax2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "parameter": "column, labels inEnd",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax2-03",
+  "file": "chart-2332-overmax2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "parameter": "column, labels inBase",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax2-04",
+  "file": "chart-2332-overmax2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "parameter": "horizontal bar, labels outEnd",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax2-05",
+  "file": "chart-2332-overmax2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "parameter": "stack 60+25, 70+40, 75+30, 79+60, 85+20; ctr",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax2-06",
+  "file": "chart-2332-overmax2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "parameter": "the same stack; inEnd",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax2-07",
+  "file": "chart-2332-overmax2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "parameter": "the same stack; inBase",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax2-08",
+  "file": "chart-2332-overmax2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "parameter": "percent stack, maximum 0.5; ctr",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax2-09",
+  "file": "chart-2332-overmax2.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "parameter": "area",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax2-10",
+  "file": "chart-2332-overmax2.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 4,
+  "parameter": "stacked areas",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax2-11",
+  "file": "chart-2332-overmax2.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 7,
+  "parameter": "line, labels b",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax2-12",
+  "file": "chart-2332-overmax2.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 10,
+  "parameter": "column, axis -80 to -20, values -90 to -5",
+  "question": "Is the label of a point above the maximum of 80 drawn, and where?"
+ },
+ {
+  "id": "overmax2-13",
+  "file": "chart-2332-overmax2.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 1,
+  "parameter": "bubbles at 85, 78, 2, -5 of 0 to 80",
+  "question": "Which bubbles are drawn, and are they cut at the plot edge?"
+ },
+ {
+  "id": "overmax2-14",
+  "file": "chart-2332-overmax2.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 4,
+  "parameter": "bubbles at x 0.8, 1, 5, 5.2 of 1 to 5",
+  "question": "Which bubbles are drawn, and are they cut at the plot edge?"
+ },
+ {
   "id": "overmax-xlsx-01",
   "file": "chart-2332-overmax-xlsx.xlsx",
   "page": 1,
