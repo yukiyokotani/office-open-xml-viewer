@@ -184,4 +184,22 @@ describe('renderMetafileToBitmap with a font set', () => {
     expect(whileDrawing).toEqual([SENTINEL_FAMILIES, SENTINEL_FAMILIES]);
     expect(fonts.size).toBe(0);
   });
+
+  it('draws the bytes as they were at the call when the caller reuses its buffer', async () => {
+    let canvases = 0;
+    vi.stubGlobal('document', { fonts: new Set() });
+    vi.stubGlobal('FontFace', class { async load() { return this; } });
+    vi.stubGlobal('createImageBitmap', async () => ({}));
+    vi.stubGlobal('OffscreenCanvas', class {
+      constructor() { canvases += 1; }
+      getContext() { return null; }
+    });
+    for (const file of [placeable([0, 0, 1440, 720], 1440), emf([0, 0, 2540, 1270])]) {
+      canvases = 0;
+      const drawn = renderMetafileToBitmap(file);
+      file.fill(0);
+      await drawn;
+      expect(canvases).toBeGreaterThan(0);
+    }
+  });
 });

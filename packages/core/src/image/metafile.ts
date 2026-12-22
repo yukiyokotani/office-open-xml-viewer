@@ -206,17 +206,19 @@ export async function renderMetafileToBitmap(
       + 'installOffscreenCanvasShim and installImageBitmapShim from @silurus/ooxml/node first.');
   }
   const { width, height } = metafileTarget(bytes, options);
+  // The caller may reuse or transfer its buffer as soon as this call returns.
+  const file = bytes.slice();
   // The players ask through these faces whether an installed symbol font draws
   // a code (`symbolCodeCoverage`), as they do in documents. Without them the
   // question is decided on metrics that a face without the code can pass, and
   // an equation's `=` comes out as a missing-glyph box.
   const sentinels = await loadNativeRouteSentinels(activeFontSet()).catch(() => null);
   try {
-    if (!emf) return await renderWmfToBitmap(bytes, width, height);
+    if (!emf) return await renderWmfToBitmap(file, width, height);
     // Loaded like the document path loads it: a WMF needs no EMF player, and a
     // static import here would add namespace code to every format entry.
     const { renderEmfToBitmap } = await import('./emf.js');
-    return (await renderEmfToBitmap(bytes, width, height)).bitmap;
+    return (await renderEmfToBitmap(file, width, height)).bitmap;
   } finally {
     if (sentinels) releaseFaces(sentinels);
   }
