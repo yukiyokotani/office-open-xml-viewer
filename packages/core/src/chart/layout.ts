@@ -81,9 +81,9 @@ export interface ChartLegendMetrics {
  *  edge. Windows Office PDFs (Excel, PowerPoint, Word) keep 9.5 to 9.8 pt below
  *  the line box of a bottom legend with 7 to 10 pt text, the same in every
  *  chart family measured, 3-D bars included; the text of a right legend with 8
- *  or 10 pt text ends 9.6 to 10.3 pt from the edge. No PDF of a top, left or
- *  top-right legend was available, so those keep the library's padding, as
- *  ChartEx and 3-D side legends do. */
+ *  or 10 pt text ends 9.6 to 10.3 pt from the edge, and Excel for Windows and
+ *  Mac puts a top-right one at the same x. Top, left, ChartEx and 3-D side
+ *  legends keep the library's padding. */
 export const LEGEND_EDGE_MARGIN_PT = 9.6;
 
 /** Library policy: a chart no taller than this keeps its few points for the

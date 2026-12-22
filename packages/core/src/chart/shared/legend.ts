@@ -1317,9 +1317,10 @@ export function drawLegendForLayout(
   );
   const sideContentWidth = Math.max(0, leg.reserveW - sideInset * 2);
   // The column keeps its width, which already matches the room Office gives a
-  // right legend; the entries end at Office's distance from the chart edge as
-  // far as the column allows.
-  const rightContentWidth = chart.legendPos !== 'tr' && !chartModelIsChartEx(chart)
+  // right or top-right legend; the entries end at Office's distance from the
+  // chart edge as far as the column allows. Entries cut at the 30 % cap have no
+  // width of their own to place, so their column stays where it is.
+  const rightContentWidth = leg.sideFitsWidest && !chartModelIsChartEx(chart)
     ? Math.min(sideContentWidth, Math.max(0, ...leg.itemWidths))
     : null;
   const defaultBox = leg.side === 'r'

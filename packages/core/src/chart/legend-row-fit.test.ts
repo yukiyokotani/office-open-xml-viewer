@@ -722,10 +722,30 @@ describe('distance from a legend to the chart edge', () => {
   });
 
   it('ends the text of a right legend 9.6 pt from the edge without moving the plot', () => {
-    const at = (legendPos: 'r' | 'tr') => recordText(barModel({ legendPos }, ['Alpha']), RECT);
+    const at = (legendPos: 'r' | 'tr' | 'l') => recordText(barModel({ legendPos }, ['Alpha']), RECT);
     const right = at('r');
     expect(right.get('Alpha')!.x + 'Alpha'.length * 6).toBeCloseTo(RECT.w - EDGE, 9);
-    expect(right.get('C')!.x).toBe(at('tr').get('C')!.x);
-    expect(at('tr').get('Alpha')!.x).toBeLessThan(right.get('Alpha')!.x);
+    // The plot is as wide as beside a left legend, whose column is the same.
+    const step = (drawn: ReturnType<typeof at>) => drawn.get('C')!.x - drawn.get('A')!.x;
+    expect(step(right)).toBeCloseTo(step(at('l')), 9);
+    // Excel puts a top-right legend at the same x as a right one.
+    expect(at('tr').get('Alpha')).toEqual(right.get('Alpha'));
+  });
+
+  it('leaves a right legend cut at the 30 % cap in its column', () => {
+    const name = 'A legend entry much longer than the column';
+    const long = name.length * 6;
+    const at = (legendPos: 'r' | 'tr', w: number) => {
+      const drawn = recordText(barModel({ legendPos }, [name]), { x: 0, y: 0, w, h: 360 });
+      return [...drawn].find(([text]) => text.startsWith('A legend'))![1].x;
+    };
+    // The column starts 4 px inside the reserved 30 %, the text after its key.
+    const key = at('r', 400) - (400 * 0.7 + 4);
+    expect(key).toBeGreaterThan(0);
+    expect(key).toBeLessThan(30);
+    expect(at('r', 600) - (600 * 0.7 + 4)).toBeCloseTo(key, 9);
+    expect(at('tr', 600)).toBe(at('r', 600));
+    // Uncut in a wider chart: its text ends at the column, 8 px from the edge.
+    expect(at('r', 2000)).toBeCloseTo(2000 - 8 - long, 9);
   });
 });
