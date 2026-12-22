@@ -124,6 +124,23 @@ describe('selected-face Latin inter-word space fit', () => {
     expect(first(7, false)).toEqual([['A ', 6]]);
   });
 
+  it('keeps a mark that ends the paragraph inside beside spaces it may narrow', () => {
+    const first = (texts: string[], width: number, ratio?: number, enabled?: boolean) => layoutLines(context(),
+      texts.map((text) => ({ ...word(text, ratio, enabled), script: 'ascii' as const })), width, 0, 1, [], undefined, {}, 0,
+      DEFAULT_KINSOKU_RULES, undefined, 36, width, false, false, false, undefined, 'bounded', undefined, true)[0]!
+      .segments.map((segment) => (segment as LayoutTextSeg).text);
+    // A 2 + 4, B 2, mark 2: down to 8 the space takes the overflow.
+    expect(first(['A ', 'B,'], 8)).toEqual(['A ', 'B,']);
+    expect(first(['A ', 'B,'], 7)).toEqual(['A ']);
+    expect(first(['A ', 'B, ', 'C'], 7)).toEqual(['A ', 'B, ']);
+    // The same where the space is at its floor.
+    expect(first(['A ', 'B,'], 9, 1)).toEqual(['A ']);
+    expect(first(['A ', 'B, ', 'C'], 9, 1)).toEqual(['A ', 'B, ']);
+    // Without the rule the mark hangs there, and so does it beside no space.
+    expect(first(['A ', 'B,'], 9, 1, false)).toEqual(['A ', 'B,']);
+    expect(first(['BB,'], 5, 1)).toEqual(['BB,']);
+  });
+
   it('does not apply horizontal U+0020 fitting to upright vertical runs', () => {
     const vertical = [
       { ...word('A '), verticalRun: true },

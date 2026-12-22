@@ -2520,42 +2520,39 @@ function measurementProbe(s: LayoutTextSeg, text: string, retainTrailingPunctuat
   };
 }
 
+/** WORD_LATIN_INTERWORD_XAVG_FLOOR governs the spaces of the line `next`
+ * joins: one selected face, within the measured layouts. */
+export function latinSpacesMayNarrow(
+  { breakerState, sameLatinSpaceFace, characterGrid, baseRtl, isJustified, widthPolicy }: Pick<PassOperationState,
+    'breakerState' | 'sameLatinSpaceFace' | 'characterGrid' | 'baseRtl' | 'isJustified' | 'widthPolicy'>,
+  next: LayoutTextSeg,
+): boolean {
+  return !isJustified &&
+    !baseRtl &&
+    widthPolicy === 'bounded' &&
+    characterGrid?.type !== 'snapToChars' &&
+    (characterGrid?.type !== 'linesAndChars' || next.widthBalanceGridDeltaFactor === 0.5) &&
+    next.latinSpaceCompressionEligible === true &&
+    next.latinSpaceFloorRatio != null &&
+    next.fontRoute !== undefined &&
+    !next.rtl &&
+    !next.verticalRun &&
+    !next.tateChuYoko &&
+    next.fitTextRegionIndex === undefined &&
+    breakerState.latinLineHomogeneous &&
+    breakerState.latinLineGaps.length > 0 &&
+    breakerState.latinLineFace !== undefined &&
+    sameLatinSpaceFace(next, breakerState.latinLineFace);
+}
+
 export function performFitHomogeneousLatinSpaces(
   operationState: PassOperationState,
   next: LayoutTextSeg,
   nextFitWidth: number,
 ): boolean {
-  const {
-    breakerState,
-    sameLatinSpaceFace,
-    availW,
-    fitsMeasuredWidth,
-    characterGrid,
-    baseRtl,
-    isJustified,
-    widthPolicy,
-  } = operationState;
-
-  if (
-    isJustified ||
-    baseRtl ||
-    widthPolicy !== 'bounded' ||
-    characterGrid?.type === 'snapToChars' ||
-    (characterGrid?.type === 'linesAndChars' && next.widthBalanceGridDeltaFactor !== 0.5) ||
-    next.latinSpaceCompressionEligible !== true ||
-    next.latinSpaceFloorRatio == null ||
-    !next.fontRoute ||
-    next.rtl ||
-    next.verticalRun ||
-    next.tateChuYoko ||
-    next.fitTextRegionIndex !== undefined ||
-    !breakerState.latinLineHomogeneous ||
-    !breakerState.latinLineFace ||
-    !sameLatinSpaceFace(next, breakerState.latinLineFace)
-  )
-    return false;
-  const lastGap = breakerState.latinLineGaps.at(-1);
-  if (lastGap === undefined) return false;
+  const { breakerState, availW, fitsMeasuredWidth } = operationState;
+  if (!latinSpacesMayNarrow(operationState, next)) return false;
+  const lastGap = breakerState.latinLineGaps.at(-1)!;
   const roomPx = breakerState.latinLineRoomPx + (lastGap.piece === breakerState.currentLine.at(-1)
     ? latinGapRoomPx(lastGap, next.leadingWordBoundaryPx ?? 0) : 0);
   if (roomPx <= 0) return false;
