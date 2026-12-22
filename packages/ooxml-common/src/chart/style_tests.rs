@@ -1877,8 +1877,7 @@ mod tests {
                 "2E4F8B", "375DA1", "3D68B3", "4472C4", "8197D0", "A7B5DB", "C3CCE5",
             ],
         ];
-        // (base colors, expected). A seventh object has no legend row and is
-        // read from its sector.
+        // (base colors, expected).
         let across: [(usize, &[&str]); 9] = [
             (3, &["4472C4", "ED7D31"]),
             (3, &["3B64AD", "D26E2A", "929292"]),

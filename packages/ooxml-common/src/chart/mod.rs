@@ -66,8 +66,8 @@ const MAX_CHART_LABEL_PAINT_COMPONENTS: usize = MAX_CHART_STYLE_PAINT_COMPONENTS
 const MAX_CHART_STYLE_ROLE_SLOTS: usize = 8_192;
 /// Longest list expanded for a linear Chart Colors method. More objects than
 /// this cycle through it, so a large chart keeps its style table within
-/// `MAX_CHART_STYLE_ROLE_SLOTS` (30 roles). The method yields whole-percent
-/// steps, so a longer list has no further colors to tell apart.
+/// `MAX_CHART_STYLE_ROLE_SLOTS` (30 roles). The steps are whole
+/// percents, so 256 of them already repeat.
 const MAX_CHART_LINEAR_COLORS: usize = 256;
 /// Maximum cache width accepted from `<c:ptCount>` / `<cx:lvl ptCount>`.
 /// Chart data originates in worksheet ranges, whose largest single dimension

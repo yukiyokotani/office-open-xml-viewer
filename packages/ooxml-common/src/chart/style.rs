@@ -1996,8 +1996,8 @@ impl ChartColorStyle {
     /// MS-ODRAWXML leaves the brightness of the linear methods open. In
     /// PowerPoint control exports (sunbursts with 2 to 7 branches for
     /// `withinLinear`, 2 to 7 branches over 2 or 3 colors for `acrossLinear`,
-    /// and both reversed forms) step `k` of `m` sits at `p = (k + 1) / (m + 1)`: below
-    /// one half it is a DrawingML shade, above it a tint, each retaining
+    /// and both reversed forms with 6 branches) step `k` of `m` sits at
+    /// `p = (k + 1) / (m + 1)`: below one half it is a DrawingML shade, above it a tint, each retaining
     /// `30 % + 140 % × distance from the nearer end`, and one half is the plain
     /// color. A within method has one step per object. An across method uses
     /// all colors in each step and has `count / colors + 1` steps. A reversed
