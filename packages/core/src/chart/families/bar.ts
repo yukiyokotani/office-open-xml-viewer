@@ -89,7 +89,7 @@ import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selected
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar, chartStyleRoleLeaderLine, drawDropLineEnvelopes } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue } from '../shared/line-decorations.js';
 import { drawCategoryErrorBars, errorBarCapHalfPx, errorBarLineWidthPx, scaledErrorBars } from '../shared/error-bars.js';
-import { mixedGroupPaintRank, usesVisibleSecondaryLineCategories } from '../plot-groups.js';
+import { usesVisibleSecondaryCategories } from '../plot-groups.js';
 import { rejectOversizedCanvasChart } from '../shared/resource.js';
 import { scatterXValue } from '../shared/scatter-geometry.js';
 import { drawScatterSeriesLayer, scatterSmoothCurveExtent } from '../shared/scatter-paint.js';
@@ -123,9 +123,8 @@ export function renderBarChart(
     gapPolicy?: CategoryGapPolicy;
     semanticLineNoStyleFallback?: boolean;
     /** The `mixed-bar` route (plot-groups.ts): a mix of area, column and line
-     * groups that `bar-combo` does not take. Groups paint in
-     * `mixedGroupPaintRank` order, a series without a color takes the palette
-     * slot of its legend key, and the area and line groups also paint their
+     * groups that `bar-combo` does not take. A series without a color takes
+     * the palette slot of its legend key, and the area and line groups also paint their
      * data labels, error bars and drop lines. `bar-combo` charts keep what
      * they have always painted. */
     mixed?: boolean;
@@ -145,16 +144,11 @@ export function renderBarChart(
       if (series) plotGroupBySeries.set(series, group);
     }
   }
-  const independentLineSeries = new Set(isH ? [] : chart.series.filter(series =>
-    usesVisibleSecondaryLineCategories(chart, plotGroupBySeries.get(series))));
+  const independentSeries = new Set(isH ? [] : chart.series.filter(series =>
+    usesVisibleSecondaryCategories(chart, plotGroupBySeries.get(series))));
   const seriesKind = (series: ChartSeries): string | null | undefined =>
-    independentLineSeries.has(series) ? 'line'
-      : mixed ? plotGroupBySeries.get(series)?.kind : series.seriesType;
-  const paintSeries = mixed
-    ? [...chart.series].sort((a, b) => mixedGroupPaintRank(plotGroupBySeries.get(a))
-      - mixedGroupPaintRank(plotGroupBySeries.get(b)))
-    : chart.series;
-  const allBarSeries = paintSeries.filter(series => {
+    independentSeries.has(series) ? plotGroupBySeries.get(series)?.kind : series.seriesType;
+  const allBarSeries = chart.series.filter(series => {
     const kind = seriesKind(series);
     return kind !== 'line' && kind !== 'scatter' && kind !== 'area';
   });
@@ -180,8 +174,8 @@ export function renderBarChart(
   };
   const groupIsPercent = (series: ChartSeries): boolean =>
     groupGrouping(series) === 'percentStacked';
-  const lineSeries = paintSeries.filter(series => seriesKind(series) === 'line');
-  const areaSeries = paintSeries.filter(series => seriesKind(series) === 'area');
+  const lineSeries = chart.series.filter(series => seriesKind(series) === 'line');
+  const areaSeries = chart.series.filter(series => seriesKind(series) === 'area');
   const scatterSeries = chart.series.filter(series => seriesKind(series) === 'scatter');
   const sourceSeriesIndices = new Map(chart.series.map((series, index) => [series, index]));
   /** Palette and format slot: per family in `bar-combo`, per chart in a mix. */
@@ -202,7 +196,7 @@ export function renderBarChart(
   const dataLabelLegendKey = createDataLabelLegendKeyResolver(chart, ptToPx);
 
   const isSecondarySeries = (series: ChartSeries): boolean =>
-    series.useSecondaryAxis === true || independentLineSeries.has(series);
+    series.useSecondaryAxis === true || independentSeries.has(series);
   const sec = !isH && chart.series.some(isSecondarySeries) ? chart.secondaryValAxis ?? null : null;
   const primaryAxisRight = !isH && chart.chartexPrimaryAxisRight === true;
   const secondaryBarSeries = sec
@@ -211,12 +205,12 @@ export function renderBarChart(
   const primaryBarSeries = sec
     ? barSeries.filter(series => series.useSecondaryAxis !== true)
     : barSeries;
-  const secondaryCategorySeries = independentLineSeries.size > 0
-    ? [...independentLineSeries]
+  const secondaryCategorySeries = independentSeries.size > 0
+    ? [...independentSeries]
     : secondaryBarSeries;
   const secondaryCat = secondaryCategorySeries.length > 0 ? chart.secondaryCatAxis : null;
-  const firstLineOwnsSharedCategories = independentLineSeries.has(chart.series[0]) && !chart.series[0].categories?.length;
-  const categoryOwner = firstLineOwnsSharedCategories
+  const firstSeriesOwnsSharedCategories = independentSeries.has(chart.series[0]) && !chart.series[0].categories?.length;
+  const categoryOwner = firstSeriesOwnsSharedCategories
     ? undefined : secondaryCategorySeries.find(series => series.categories?.length);
   const secondaryCategories = categoryOwner?.categories ?? chart.categories;
   const secondaryCategoriesNumeric = categoryOwner
@@ -228,9 +222,9 @@ export function renderBarChart(
 
   // The parser stores the first series' categories on the chart. If the
   // secondary line came first, recover the columns' own primary categories.
-  const primaryCategoryOwner = firstLineOwnsSharedCategories
+  const primaryCategoryOwner = firstSeriesOwnsSharedCategories
     ? [...primaryBarSeries, ...areaSeries, ...lineSeries].find(series =>
-      series.categories?.length && !independentLineSeries.has(series))
+      series.categories?.length && !independentSeries.has(series))
     : undefined;
   const primaryCategories = primaryCategoryOwner?.categories;
   const chartInnerLevel = chart.categoryLevels?.[0];
@@ -260,7 +254,7 @@ export function renderBarChart(
     const own = series.categories?.[index];
     // A derived list (histogram bin labels) also carries the positions of
     // the separators its labels were generated with.
-    if (own == null && primaryCategoryOwner && independentLineSeries.has(series)) {
+    if (own == null && primaryCategoryOwner && independentSeries.has(series)) {
       const numeric = sharedCategoriesNumeric(chart.categoriesNumeric, series);
       return withDerivedHeldBreaks(chart.categories, index, {
         text: localizedCategoryText(chart.categories[index] ?? '', categoryNumericAt(chart.categories, numeric, index), chart.regionalFormat),
@@ -279,13 +273,13 @@ export function renderBarChart(
   };
   const n = cats.length;
   if (n === 0) return;
-  if (independentLineSeries.size > 0 && rejectOversizedCanvasChart(
-    ctx, r, n * (barSeries.length + areaSeries.length + lineSeries.length - independentLineSeries.size)
-      + secondaryCategories.length * independentLineSeries.size
+  if (independentSeries.size > 0 && rejectOversizedCanvasChart(
+    ctx, r, n * (barSeries.length + areaSeries.length + lineSeries.length - independentSeries.size)
+      + secondaryCategories.length * independentSeries.size
       + (primaryCategoryOwner?.categoryOuterLevels?.reduce((slots, level) => slots + Math.max(n, level.length), 0) ?? 0),
   )) return;
   const overlayCountFor = (series: ChartSeries): number =>
-    independentLineSeries.has(series) ? secondaryCategories.length : n;
+    independentSeries.has(series) ? secondaryCategories.length : n;
   const barGroups = new Map<string, ChartSeries[]>();
   for (const barSeriesEntry of barSeries) {
     const key = barGroupKey(barSeriesEntry);
@@ -770,7 +764,7 @@ export function renderBarChart(
         return {
           ...series,
           useSecondaryAxis: true,
-          values: (independentLineSeries.has(series)
+          values: (independentSeries.has(series)
             ? series.values.slice(0, secondaryCategories.length)
             : series.values).map((value, index) => value == null ? value : overlayValue(series, index)),
           errBars: overlayErrors(series),
@@ -1337,7 +1331,7 @@ export function renderBarChart(
   const secondaryCatAxisY = secondaryCrossingSide === 'top' ? py0
     : secondaryCrossingSide === 'bottom' ? py0 + ph : toYSecondary(secondaryCrossing);
   // A bar group sharing the secondary value scale still owns primary categories.
-  const secondaryBarBaseY = independentLineSeries.size > 0 && secScale
+  const secondaryBarBaseY = independentSeries.size > 0 && secScale
     ? toYSecondary(axisCrossingValue(undefined, undefined, secScale.min, secScale.max))
     : secondaryCatAxisY;
 
@@ -1597,7 +1591,18 @@ export function renderBarChart(
   //                = barW * (1 + (N-1) * (1 - overlap/100) + gapWidth/100)
   // Solving for barW gives the formula below. Stacked charts render one bar
   // per category so we treat them as N=1 and overlap=0.
-  const categoryGap = (horizontal: boolean): number => horizontal ? ph / n : pw / n;
+
+  // midCat puts the points on the tick marks. PowerPoint control exports: beside
+  // an area (with or without a line) columns stay centered on the points, one
+  // step is their whole category, and the plot edge cuts the outer ones. A line
+  // alone is inferred. Columns with neither keep their bands (no control),
+  // and a date axis its own plan.
+  const pointsOnTicks = !isH && !dateAxisPlan && n > 1 && !isCrossBetween(chart)
+    && [...areaSeries, ...lineSeries].some(series => !independentSeries.has(series));
+  const categoryGap = (horizontal: boolean): number =>
+    horizontal ? ph / n : pw / (pointsOnTicks ? n - 1 : n);
+  const categoryOrigin = (horizontal: boolean): number => horizontal
+    ? py0 : pointsOnTicks ? px0 - categoryGap(false) / 2 : px0;
   const catGap = categoryGap(isH);
   const catRev = catAxisReversed(chart);
   const categorySlotIndex = (ci: number, horizontal: boolean): number => horizontal
@@ -1610,15 +1615,11 @@ export function renderBarChart(
     ? (horizontal ? py0 : px0)
       + dateAxisPlan.positions[ci]! * (horizontal ? ph : pw)
       - categoryBandSize(ci, horizontal) / 2
-    : (horizontal ? py0 : px0)
+    : categoryOrigin(horizontal)
       + categorySlotIndex(ci, horizontal) * categoryGap(horizontal);
-  // Without columns (area on the primary axes, line on visible secondary ones)
-  // midCat puts the points on the tick marks, as the area painter does.
-  const pointsOnTicks = mixed && n > 1 && barSeries.length === 0 && !isCrossBetween(chart);
   const categoryCenterX = (ci: number): number => dateAxisPlan
     ? px0 + dateAxisPlan.positions[ci]! * pw
-    : pointsOnTicks ? px0 + categorySlotIndex(ci, false) / (n - 1) * pw
-    : px0 + categorySlotIndex(ci, false) * categoryGap(false) + categoryGap(false) / 2;
+    : categoryOrigin(false) + categorySlotIndex(ci, false) * categoryGap(false) + categoryGap(false) / 2;
   const clusterGeometry = (group: readonly ChartSeries[], categorySize: number) => {
     const owner = group[0];
     const isStackedGroup = owner ? groupIsStacked(owner) : stacked;
@@ -1737,6 +1738,22 @@ export function renderBarChart(
     });
   };
 
+  // An overlay series and its decorations share the count, spacing and crossing
+  // of its points: the visible secondary category axis for a group bound to
+  // it, else the primary categories.
+  const lineGeometry = (scale: typeof secondaryCategoriesScale) => ({
+    lineScale: scale,
+    lineCount: scale?.count ?? n,
+    lineX: scale
+      ? (index: number): number => px0 + scale.center(index) * pw
+      : categoryCenterX,
+  });
+  const primaryLines = lineGeometry(null);
+  const secondaryLines = independentSeries.size > 0
+    ? lineGeometry(secondaryCategoriesScale) : primaryLines;
+  const overlayGeometry = (series: ChartSeries | undefined) =>
+    series && independentSeries.has(series) ? secondaryLines : primaryLines;
+
   // A classic combo chart may place an `<c:areaChart>` group behind a
   // `<c:barChart>` group. Area series are not bars: they share the category
   // coordinate system, map through their bound value axis, and fill from the
@@ -1753,7 +1770,10 @@ export function renderBarChart(
     const yOf = sec && series.useSecondaryAxis === true
       ? toYSecondarySeries
       : toYPrimaryLine;
-    const dispBlanks = chart.dispBlanksAs ?? 'zero';
+    const { lineScale, lineCount, lineX } = overlayGeometry(series);
+    // A blank in a stack counts as 0 (PowerPoint control export: gap is ignored).
+    const dispBlanks = /tacked$/.test(plotGroupBySeries.get(series)?.grouping ?? '')
+      ? 'zero' : chart.dispBlanksAs ?? 'zero';
     let run: Array<{ x: number; y: number; baseY: number }> = [];
     const paintRun = (): void => {
       if (run.length === 0) return;
@@ -1786,7 +1806,7 @@ export function renderBarChart(
       if (dateAxisPlan) ctx.restore();
       run = [];
     };
-    for (let ci = 0; ci < n; ci++) {
+    for (let ci = 0; ci < lineCount; ci++) {
       if (series.sourceHidden?.[ci] === true) {
         paintRun();
         continue;
@@ -1797,9 +1817,9 @@ export function renderBarChart(
         if (dispBlanks !== 'zero') continue;
       }
       run.push({
-        x: categoryCenterX(ci),
+        x: lineX(ci),
         y: yOf(overlayValue(series, ci)),
-        baseY: yOf(overlayBase(series, ci)),
+        baseY: lineScale ? secondaryCatAxisY : yOf(overlayBase(series, ci)),
       });
     }
     paintRun();
@@ -1809,14 +1829,14 @@ export function renderBarChart(
       && series.markerSymbol !== 'none';
     if (seriesMarkersVisible || hasVisiblePointMarkerOverride(series)) {
       const markerRadius = Math.max(2, 2.5 * ptToPx);
-      for (let ci = 0; ci < n; ci++) {
+      for (let ci = 0; ci < lineCount; ci++) {
         if (series.sourceHidden?.[ci] === true) continue;
         const value = series.values[ci];
         if (value == null) continue;
         const point = pointOverrides.get(ci);
         const symbol = effectiveMarkerSymbol(series, point, 'circle', seriesMarkersVisible);
         if (symbol === 'none') continue;
-        const markerX = categoryCenterX(ci);
+        const markerX = lineX(ci);
         const markerY = yOf(overlayValue(series, ci));
         if (resolvedMarkerDetail || pointHasMarkerDetail(point)) {
           const lineWidthEmu = point?.markerLineWidthEmu ?? series.markerLineWidthEmu;
@@ -1839,12 +1859,12 @@ export function renderBarChart(
       }
     }
     if (mixed) {
-      paintOverlayErrorBars(series, color, categoryCenterX, n);
+      paintOverlayErrorBars(series, color, lineX, lineCount);
       drawSeriesTrendlines(
-        ctx, series, color, categoryCenterX, yOf, ptToPx, undefined,
+        ctx, series, color, lineX, yOf, ptToPx, undefined,
         { chart, chartRect: r, plotRect: { x: px0, y: py0, w: pw, h: ph }, shapeRotationDeg },
       );
-      deferOverlayLabels(series, pointOverrides, categoryCenterX, n, 'ctr', () => 0);
+      deferOverlayLabels(series, pointOverrides, lineX, lineCount, 'ctr', () => 0);
     }
   }
   if (mixed) {
@@ -1852,10 +1872,11 @@ export function renderBarChart(
       const style = decoration.dropLines
         && chartStyleRoleLine(chart, decoration.dropLines, 'dropLine');
       if (!style || !applyDecorationLineStyle(ctx, style, ptToPx)) continue;
+      const members = areaSeries.filter(series => (series.areaGroupIndex ?? 0) === decoration.groupIndex);
+      const { lineScale, lineCount, lineX } = overlayGeometry(members[0]);
       drawDropLineEnvelopes(
-        ctx, areaSeries.filter(series => (series.areaGroupIndex ?? 0) === decoration.groupIndex),
-        n, categoryCenterX, overlayYMap,
-        series => sec && isSecondarySeries(series) ? secondaryBarBaseY : primaryCatAxisY,
+        ctx, members, lineCount, lineX, overlayYMap,
+        series => lineScale ? secondaryCatAxisY : sec && isSecondarySeries(series) ? secondaryBarBaseY : primaryCatAxisY,
         (series, index) => series.values[index] == null ? null : overlayValue(series, index),
       );
     }
@@ -2099,6 +2120,12 @@ export function renderBarChart(
           valueClipStart: py0,
           valueClipEnd: py0 + ph,
         })) {
+          if (pointsOnTicks) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(px0, py0, pw, ph);
+            ctx.clip();
+          }
           paintChartStyleEffects(
             ctx,
             pointEffect,
@@ -2108,6 +2135,7 @@ export function renderBarChart(
             ptToPx,
             target => paintBarAt(target, bx, by, barW, barH),
           );
+          if (pointsOnTicks) ctx.restore();
         }
         const seriesLabels = s.seriesDataLabels;
         const label = resolveChartExLabel(
@@ -2368,7 +2396,7 @@ export function renderBarChart(
     const slot = horizontal
       ? (catRev ? index : n - 1 - index)
       : (catRev ? n - 1 - index : index);
-    const start = (horizontal ? py0 : px0) + slot * gap + geometry.catStart;
+    const start = categoryOrigin(horizontal) + slot * gap + geometry.catStart;
     const visualIndex = groupIsStacked(series) ? 0 : groupIndex;
     return start + visualIndex * geometry.clusterGap + geometry.barW / 2;
   };
@@ -2618,25 +2646,12 @@ export function renderBarChart(
   }
 
   if (lineSeries.length > 0 && !isH) {
-    // A group's decorations share the count, spacing and crossing of its
-    // points: the visible secondary category axis for a line group bound to
-    // it, else the primary categories.
-    const lineGeometry = (scale: typeof secondaryCategoriesScale) => ({
-      lineScale: scale,
-      lineCount: scale?.count ?? n,
-      lineX: scale
-        ? (index: number): number => px0 + scale.center(index) * pw
-        : categoryCenterX,
-    });
-    const primaryLines = lineGeometry(null);
-    const secondaryLines = independentLineSeries.size > 0
-      ? lineGeometry(secondaryCategoriesScale) : primaryLines;
     const drawDecorations = (phase: 'background' | 'foreground'): void => {
       for (const geometry of new Set([primaryLines, secondaryLines])) {
         const { lineScale, lineCount, lineX } = geometry;
         const decorations = chart.lineGroupDecorations?.filter(decoration =>
           chart.series.some(series => series.lineGroupIndex === decoration.groupIndex
-            && independentLineSeries.has(series)) === (geometry !== primaryLines));
+            && independentSeries.has(series)) === (geometry !== primaryLines));
         if (!decorations?.length) continue;
         drawLineGroupDecorations(
           ctx, { ...chart, lineGroupDecorations: decorations }, lineCount, lineX, overlayYMap,
@@ -2649,7 +2664,7 @@ export function renderBarChart(
       }
     };
     drawDecorations('background');
-    const clipLineToDatePlot = dateAxisPlan != null && independentLineSeries.size === 0;
+    const clipLineToDatePlot = dateAxisPlan != null && independentSeries.size === 0;
     if (clipLineToDatePlot) {
       ctx.save();
       ctx.beginPath();
@@ -2663,8 +2678,7 @@ export function renderBarChart(
       // Series bound to the secondary axis map through its scale; others use
       // the primary (bar) value axis.
       const yOf = overlayYMap(s);
-      const { lineScale, lineCount, lineX } = independentLineSeries.has(s)
-        ? secondaryLines : primaryLines;
+      const { lineScale, lineCount, lineX } = overlayGeometry(s);
       const plotted = (ci: number): number => overlayValue(s, ci);
       const sourceIndex = sourceSeriesIndices.get(s) ?? si;
       const varyingLinePaint = chartSeriesVariesByPoint(chart, sourceIndex);

@@ -7,7 +7,10 @@ import { renderChart } from './renderer.js';
 type Point = [number, number];
 interface Mark { op: 'fill' | 'stroke'; color: string; points: Point[] }
 
-function render(chart: ChartModel): { marks: Mark[]; texts: { text: string; x: number; y: number }[] } {
+function render(chart: ChartModel): {
+  marks: Mark[]; texts: { text: string; x: number; y: number }[]; clips: number;
+} {
+  let clips = 0;
   const marks: Mark[] = [];
   const texts: { text: string; x: number; y: number }[] = [];
   let points: Point[] = [];
@@ -30,6 +33,7 @@ function render(chart: ChartModel): { marks: Mark[]; texts: { text: string; x: n
     fill: paint('fill', 'fillStyle'),
     stroke: paint('stroke', 'strokeStyle'),
     fillText: (text: string, x: number, y: number) => { texts.push({ text, x, y }); },
+    clip: () => { clips++; },
     getLineDash: () => [],
   };
   const ctx = new Proxy(state, {
@@ -37,7 +41,7 @@ function render(chart: ChartModel): { marks: Mark[]; texts: { text: string; x: n
     set: (target, key: string, value) => { target[key] = value; return true; },
   });
   renderChart(ctx as unknown as CanvasRenderingContext2D, chart, { x: 0, y: 0, w: 400, h: 300 }, 1);
-  return { marks, texts };
+  return { marks, texts, clips };
 }
 
 type Kind = 'area' | 'bar' | 'line';
@@ -105,13 +109,16 @@ describe('area, column and line groups', () => {
     expect(paintOrder(render(model([line(), area()])).marks)).toEqual([2, 1]);
   });
 
-  it('paints the secondary group of a family over its primary group', () => {
+  it('paints the groups of a family in file order on both axes', () => {
     expect(paintOrder(render(model([
       bar(), bar('secondary'), line(), line('secondary'),
     ])).marks)).toEqual([1, 2, 3, 4]);
     expect(paintOrder(render(model([
       line('secondary'), line(), bar(),
-    ])).marks)).toEqual([3, 2, 1]);
+    ])).marks)).toEqual([3, 1, 2]);
+    expect(paintOrder(render(model([
+      bar('secondary'), bar(), area(),
+    ])).marks)).toEqual([3, 1, 2]);
   });
 
   it('gives primary and secondary columns the same full width', () => {
@@ -199,25 +206,57 @@ describe('area, column and line groups', () => {
     render(model(groups, { showLegend: true, legendPos: 'b' })).texts
       .filter(({ text }) => /^S\d$/.test(text)).sort((a, b) => a.x - b.x).map(({ text }) => text);
 
-  it('lists the families in paint order only when all three meet a secondary axis', () => {
+  it('lists area, column, line as soon as one group is on a secondary axis', () => {
     expect(legendOrder([bar(), area(), line('secondary')])).toEqual(['S2', 'S1', 'S3']);
     expect(legendOrder([line(), bar(), area()])).toEqual(['S1', 'S2', 'S3']);
     expect(legendOrder([line(), area()])).toEqual(['S1', 'S2']);
-    expect(legendOrder([bar(), line(), line('secondary')])).toEqual(['S1', 'S2', 'S3']);
+    expect(legendOrder([line('secondary'), line(), bar()])).toEqual(['S3', 'S1', 'S2']);
+    expect(legendOrder([bar('secondary'), bar(), area()])).toEqual(['S3', 'S1', 'S2']);
+    // The two-family routes that drew before follow the same rule.
+    expect(legendOrder([bar(), area('secondary')])).toEqual(['S2', 'S1']);
+    expect(legendOrder([line(), bar('secondary')])).toEqual(['S2', 'S1']);
+    expect(legendOrder([line(), area('secondary')])).toEqual(['S2', 'S1']);
+    expect(legendOrder([bar(), area()])).toEqual(['S1', 'S2']);
   });
 
-  it('gives a series without a color the palette color of its legend key', () => {
+  it.each([
+    ['palette', {}],
+    ['chart style', {
+      classicChartStyleRoles: {
+        dataPoint: { fillColors: ['CC0001', 'CC0002', 'CC0003'] },
+        dataPointLine: { lineColors: ['CC0001', 'CC0002', 'CC0003'] },
+      },
+    }],
+  ])('gives a series without a color the %s color of its legend key', (_, style) => {
     const plain = (group: Group): Group => ({
       ...group, series: group.series.map(member => ({ ...member, color: undefined })),
     });
     const { marks } = render(model(
-      [plain(line()), plain(bar()), plain(area())], { showLegend: true, legendPos: 'b' },
+      [plain(line()), plain(bar()), plain(area())],
+      { showLegend: true, legendPos: 'b', ...style } as unknown as Partial<ChartModel>,
     ));
-    // Three series, each color painted in the plot and again as a key.
-    const painted = marks.filter(mark => mark.points.length > 0 && !/^(000000|FFFFFF|E0E0E0)$/.test(mark.color));
+    // The plot paints area, column, line; the legend lists the file order.
+    const painted = marks.filter(mark => mark.points.length > 0 && !/^(000000|FFFFFF|E0E0E0|AAA)$/.test(mark.color));
     const keys = painted.slice(-3).map(mark => mark.color);
     expect(new Set(keys).size).toBe(3);
-    for (const key of keys) expect(painted.slice(0, -3).some(mark => mark.color === key), key).toBe(true);
+    const plot = [...new Set(painted.slice(0, -3).map(mark => mark.color))];
+    expect(plot.filter(color => keys.includes(color))).toEqual(keys.reverse());
+  });
+
+  it('draws the error bars of a column without a color in its series color', () => {
+    const { marks } = render(model([
+      { kind: 'line', series: [{ values: [50, 50, 50] }] }, area(),
+      { kind: 'bar', series: [{ values: [40, 40, 40], ...errors(10), color: undefined }] },
+    ].map(group => ({
+      ...group,
+      series: group.series.map(member => ({
+        ...member,
+        errBars: (member as Partial<ChartSeries>).errBars?.map(bar => ({ ...bar, color: undefined })),
+      })),
+    })) as Group[]));
+    const column = marks.find(mark => mark.op === 'fill' && !COLORS.includes(mark.color)
+      && mark.points.length === 2 && ys(mark)[0] !== ys(mark)[1] && !/^(000000|FFFFFF)$/.test(mark.color))!;
+    expect(strokes(marks, column.color)).toHaveLength(3);
   });
 
   // [name, column groups]: the area painter and the column painter.
@@ -244,11 +283,11 @@ describe('area, column and line groups', () => {
   };
 
   describe.each(painters)('%s', (_, columns) => {
-    it('orders primary before secondary within areas and within lines', () => {
+    it('keeps the file order within areas and within lines', () => {
       const { marks } = render(model([
         line('secondary'), area('secondary'), line(), area(), ...columns,
       ]));
-      expect(paintOrder(marks)).toEqual([4, 2, 3, 1]);
+      expect(paintOrder(marks)).toEqual([2, 4, 1, 3]);
     });
 
     it('labels percent groups whose raw values exceed the axis', () => {
@@ -290,6 +329,24 @@ describe('area, column and line groups', () => {
       const bars = strokes(marks, 'BB0001');
       expect(length(bars[0])).toBeCloseTo(gap / 3, 6);
       inPlot(strokes(marks, 'BB0002'));
+    });
+
+    it.each(['area', 'line'] as const)('draws the minus amounts of a percent %s as shares', kind => {
+      const minus = {
+        errBars: [{
+          dir: 'y', barType: 'minus', plus: [], minus: [1, 1, 1], color: 'BB0001', noEndCap: true,
+        }],
+      } as unknown as Partial<ChartSeries>;
+      const { marks } = render(model([
+        { kind: kind === 'area' ? 'line' : 'area', axis: 'secondary', series: [{ values: [0, 0, 0] }] },
+        { kind, grouping: 'percentStacked', series: [{ values: [2, 2, 2], ...minus }, { values: [2, 2, 2] }] },
+        ...columns.map(group => ({ ...group, axis: 'secondary' as const })),
+      ], auto));
+      // From 50 % down to 25 %: half of the way to the axis.
+      const bars = strokes(marks, 'BB0001');
+      expect(bars).toHaveLength(3);
+      const zero = Math.max(...ys(marksOf(marks, kind === 'line' ? 0 : 1)[0]));
+      expect(length(bars[0])).toBeCloseTo((zero - Math.min(...ys(bars[0]))) / 2, 6);
     });
 
     it('scales the axis to the error bars of a stacked line', () => {
@@ -422,5 +479,117 @@ describe('area, column and line groups', () => {
     };
     expect(paintOrder(render(chart({})).marks)).toContain(1);
     expect(render(chart(errors(2))).texts).toEqual(render(chart({})).texts);
+  });
+
+  it.each([
+    ['area and line', [area(), bar(), line()]],
+    ['area', [bar(), area()]],
+    ['line', [bar(), line()]],
+  ] as [string, Group[]][])('puts columns beside %s on the tick marks for midCat', (_, groups) => {
+    const ticks = { catAxisCrossBetween: 'midCat', barGapWidth: 60 } as Partial<ChartModel>;
+    const { marks, texts } = render(model(groups, ticks));
+    const at = groups.findIndex(group => group.kind === 'bar');
+    const columns = marksOf(marks, at).map(xs);
+    const labels = ['a', 'b', 'c'].map(name => texts.find(({ text }) => text === name)!.x);
+    const step = labels[1] - labels[0];
+    columns.forEach((column, index) => {
+      expect((column[0] + column[1]) / 2).toBeCloseTo(labels[index], 6);
+      // A gap of 60 % leaves the column 1 / 1.6 of the step between points.
+      expect(column[1] - column[0]).toBeCloseTo(step / 1.6, 6);
+    });
+    groups.forEach((group, index) => {
+      if (group.kind !== 'bar') {
+        expect(Math.max(...xs(marksOf(marks, index)[0]))).toBeCloseTo(labels[2], 6);
+      }
+    });
+  });
+
+  it('starts the extended trendline of a column on the tick marks for midCat', () => {
+    const trend = { trendLines: [{ trendlineType: 'linear', forward: 0.5, lineColor: 'BB0001' }] };
+    const { marks, texts } = render(model([
+      area(), { kind: 'bar', series: [{ values: [10, 20, 30], ...trend }] },
+    ] as unknown as Group[], { catAxisCrossBetween: 'midCat' }));
+    const [a, , c] = ['a', 'b', 'c'].map(name => texts.find(({ text }) => text === name)!.x);
+    const line = xs(strokes(marks, 'BB0001')[0]);
+    expect(Math.min(...line)).toBeCloseTo(a, 6);
+    expect(Math.max(...line)).toBeCloseTo(c + (c - a) / 4, 6);
+  });
+
+  it('cuts the outer columns at the plot edges for midCat', () => {
+    const clips = (extra: Partial<ChartModel>): number =>
+      render(model([area(), bar(), line()], extra)).clips;
+    expect(clips({ catAxisCrossBetween: 'midCat' })).toBe(clips({}) + 3);
+  });
+
+  it('leaves columns without area or line in their bands for midCat', () => {
+    const own = (extra: Partial<ChartModel>) => marksOf(render(model([bar(), bar('secondary')], extra)).marks, 0);
+    expect(own({ catAxisCrossBetween: 'midCat' })).toEqual(own({}));
+  });
+
+  it('fills an area from the visible secondary category axis at the top', () => {
+    const { marks, texts } = render(model([bar(), area('secondary')], {
+      secondaryCatAxis: { hidden: false, crosses: 'max' },
+    } as unknown as Partial<ChartModel>));
+    const fill = marksOf(marks, 1)[0];
+    const top = Math.min(...ys(fill));
+    // 70, 60, 80 hang from 100; the columns stand on the primary axis.
+    const columnBase = Math.max(...ys(marksOf(marks, 0)[0]));
+    const unit = (columnBase - top) / 100;
+    expect(Math.max(...ys(fill))).toBeCloseTo(top + 40 * unit, 6);
+    const rows = texts.filter(({ text }) => text === 'a').map(({ y }) => y);
+    expect(rows).toHaveLength(2);
+    expect(Math.min(...rows)).toBeLessThan(top);
+  });
+
+  it('counts a blank cell of a stacked area beside columns as 0', () => {
+    const { marks } = render(model([
+      { kind: 'area', grouping: 'stacked', series: [{ values: [40, null, 35] }, { values: [20, 20, 20] }] }, bar(),
+    ], { dispBlanksAs: 'gap' }));
+    const fills = marksOf(marks, 0).filter(mark => mark.op === 'fill');
+    expect(fills).toHaveLength(1);
+    expect(new Set(xs(fills[0])).size).toBe(3);
+  });
+
+  it('draws the error amounts of a percent line on visible secondary axes over columns as shares', () => {
+    const { marks } = render(model([
+      bar(),
+      { kind: 'line', axis: 'secondary', grouping: 'percentStacked', series: [
+        { values: [1, 1, 1], ...errors(1) }, { values: [3, 3, 3] },
+      ] },
+    ], {
+      secondaryCatAxis: { hidden: false, crosses: 'max' },
+      secondaryValAxis: { hidden: false, crosses: 'max' },
+    } as unknown as Partial<ChartModel>));
+    const gap = ys(lineOf(marks, 1))[0] - ys(lineOf(marks, 2))[0];
+    expect(length(strokes(marks, 'BB0001')[0])).toBeCloseTo(gap / 3, 6);
+  });
+
+  it('gives each overlay the points of its own category axis when both are shown', () => {
+    const two = { values: [60, 40], categories: ['x', 'y'] };
+    const drops = {
+      lineGroupDecorations: [
+        { groupIndex: 0, dropLines: { color: 'BB0002' } }, { groupIndex: 1, dropLines: { color: 'BB0003' } },
+      ],
+      areaGroupDecorations: [{ groupIndex: 0, dropLines: { color: 'BB0004' } }],
+    };
+    const { marks, texts } = render(model([
+      bar(), line(), { kind: 'line', axis: 'secondary', series: [two] },
+      { kind: 'area', axis: 'secondary', series: [two] },
+    ], { secondaryCatAxis: { hidden: false, crosses: 'max' }, ...drops } as unknown as Partial<ChartModel>));
+    const at = (labels: string[]) => labels.map(label => texts.find(({ text }) => text === label)!.x);
+    const close = (actual: number[], expected: number[]) => {
+      expect(actual).toHaveLength(expected.length);
+      actual.forEach((value, index) => expect(value).toBeCloseTo(expected[index], 6));
+    };
+    const dropX = (color: string) => strokes(marks, color).map(mark => mark.points[0][0]);
+    close(xs(lineOf(marks, 1)), at(['a', 'b', 'c']));
+    close(xs(lineOf(marks, 2)), at(['x', 'y']));
+    close(dropX('BB0002'), at(['a', 'b', 'c']));
+    close(dropX('BB0003'), at(['x', 'y']));
+    close(dropX('BB0004'), at(['x', 'y']));
+    const top = Math.min(...marks.filter(mark => mark.color === 'BB0003').flatMap(ys));
+    for (const color of ['BB0003', 'BB0004']) {
+      for (const mark of strokes(marks, color)) expect(Math.min(...ys(mark))).toBeCloseTo(top, 6);
+    }
   });
 });

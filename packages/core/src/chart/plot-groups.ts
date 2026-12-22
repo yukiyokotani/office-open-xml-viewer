@@ -64,11 +64,15 @@ export function markerChartTypeForPlotGroup(
   return group.kind;
 }
 
-export function usesVisibleSecondaryLineCategories(
+/** Whether a group has a category scale of its own. PowerPoint control export:
+ * an area hangs from a secondary category axis that crosses at the maximum.
+ * No control has a stacked area or columns there. */
+export function usesVisibleSecondaryCategories(
   chart: ChartModel,
   group: ChartPlotGroup | undefined,
 ): boolean {
-  return group?.kind === 'line'
+  return (group?.kind === 'line'
+      || (group?.kind === 'area' && (group.grouping ?? 'standard') === 'standard'))
     && group.categoryAxis === 'secondary'
     && group.valueAxis === 'secondary'
     && chart.secondaryCatAxis != null
@@ -80,25 +84,13 @@ export function usesVisibleSecondaryLineCategories(
     && chart.secondaryValAxis != null;
 }
 
-/** Paint position of a group among the groups of its family in an
- * area/column/line mix: the secondary axis group covers the primary one. The
- * PowerPoint control exports show it for columns and lines whose primary group
- * is written first; for areas, and for a secondary group written first, it is
- * the same reading applied further. */
-export function mixedGroupPaintRank(group: ChartPlotGroup | undefined): number {
-  return group?.valueAxis === 'secondary' ? 1 : 0;
-}
-
-/** Legend entries keep the file order, except where area, column and line
- * groups share a plot that has a secondary axis: there they are listed area,
- * column, line. One PowerPoint control export reorders (column, area,
- * secondary line reads area, column, line); line, column, area on one axis
- * pair keeps the file order. Undecided: "any group on a secondary axis",
- * without the three families, explains every export too, because their
- * two-family charts are already written in that order. */
+/** Legend entries keep the file order while all groups share one axis pair.
+ * With a group on a secondary value axis they are listed area, column, line,
+ * in file order within a family (PowerPoint control exports of columns; for
+ * horizontal bars it is inferred). */
 export function legendFollowsFamilyOrder(chart: ChartModel): boolean {
   const groups = (chart.plotGroups ?? []).filter(group => group.seriesCount > 0);
-  return ['area', 'bar', 'line'].every(kind => groups.some(group => group.kind === kind))
+  return groups.every(({ kind }) => kind === 'area' || kind === 'bar' || kind === 'line')
     && groups.some(group => group.valueAxis === 'secondary');
 }
 
@@ -135,9 +127,9 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
   //   series must carry the same count (group order does not matter: the
   //   model's categories come from the first series, whichever axis it uses);
   // - date axes keep their own date scales;
-  // - crossBetween (§21.2.2.32) of each value axis places its categories
-  //   between or on the tick marks;
   // - the horizontal bar painter has no secondary value axis.
+  // crossBetween (§21.2.2.32) of the secondary value axis has no effect: a
+  // midCat area over columns keeps their bands (PowerPoint control export).
   // A group on a deleted secondary category axis that cannot share is left
   // unsupported where sharing opened the route: a line or area group (those
   // routes accepted primary category axes only), and any group whose axis
@@ -163,8 +155,6 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
     && (chart.catAxisOrientation ?? 'minMax') === 'minMax'
     && chart.secondaryCatAxis.dateAxis !== true
     && chart.catAxisIsDate !== true
-    && (chart.secondaryValAxis?.crossBetween ?? 'between')
-      === (chart.catAxisCrossBetween ?? 'between')
     && !horizontalBars
     // A series without categories of its own (`categories` absent, which the
     // parser also emits for the first series) falls back to the chart's
@@ -231,9 +221,8 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
     }
     return 'unsupported';
   }
-  if (groups.length === 2 && kinds.has('bar') && kinds.has('area')) {
-    const overlay = groups.find(group => group.kind === 'line' || group.kind === 'area');
-    if (overlay == null || !onPrimaryCategories(overlay)) return 'unsupported';
+  if (groups.length === 2 && kinds.has('bar') && kinds.has('area')
+    && groups.some(group => group.kind === 'area' && onPrimaryCategories(group))) {
     return 'bar-combo';
   }
   if (groups.length === 2 && groups[0].kind === 'area' && groups[1].kind === 'line'
@@ -250,7 +239,7 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
     );
     const hasIndependentLineCategories = directions.has('col')
       && barGroups.every(onPrimaryCategories)
-      && usesVisibleSecondaryLineCategories(chart, lineGroups[0]);
+      && usesVisibleSecondaryCategories(chart, lineGroups[0]);
     // A single line group can share the column categories or use its own
     // visible secondary category/value pair. Secondary date axes require a
     // calendar scale, and horizontal bars have no independent line geometry.
@@ -263,18 +252,14 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
   // Every other mix of area, column and line groups, in any file order and
   // on either value axis. PowerPoint control exports: areas are painted
   // first, then columns, then lines, whatever the file order and axes; each
-  // group stacks by itself. `mixedGroupPaintRank` orders the groups of one
-  // family. Outside the rule:
+  // group stacks by itself, and the groups of one family are painted in file
+  // order. Outside the rule:
   // - horizontal bars, whose painter has no line or area geometry;
-  // - a column or area group on a visible secondary category axis: only the
-  //   line overlay has its own category scale (no control yet);
-  // - columns with crossBetween="midCat": the column painter puts all three
-  //   families at the centers of whole category bands, while midCat asks for
-  //   points on the tick marks (no control yet for where columns then go).
+  // - a column or stacked area group on a visible secondary category axis
+  //   (`usesVisibleSecondaryCategories`).
   if ([...kinds].every(kind => kind === 'bar' || kind === 'area' || kind === 'line')) {
-    if (horizontalBars || (kinds.has('bar') && chart.catAxisCrossBetween === 'midCat')
-      || !groups.every(group => onPrimaryCategories(group)
-        || usesVisibleSecondaryLineCategories(chart, group))) return 'unsupported';
+    if (horizontalBars || !groups.every(group => onPrimaryCategories(group)
+        || usesVisibleSecondaryCategories(chart, group))) return 'unsupported';
     return kinds.has('bar') || !groups.every(onPrimaryCategories) ? 'mixed-bar' : 'mixed-area';
   }
   if ([...kinds].every(kind => kind === 'scatter' || kind === 'bubble')) {

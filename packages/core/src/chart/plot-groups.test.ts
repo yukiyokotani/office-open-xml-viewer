@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { ChartModel, ChartPlotGroup } from '../types/chart.js';
-import { classicPlotDispatch } from './plot-groups.js';
+import { classicPlotDispatch, legendFollowsFamilyOrder } from './plot-groups.js';
 
 type Kind = 'bar' | 'line' | 'area';
 
@@ -90,18 +90,10 @@ test('a visible or reversed secondary category axis stays outside the shared pai
     .toBe('unsupported');
 });
 
-test('date axes, crossBetween and horizontal bars keep a deleted secondary category axis outside', () => {
+test('date axes and horizontal bars keep a deleted secondary category axis outside', () => {
   expect(classicPlotDispatch(combo(['line', 'line'], { hidden: true, dateAxis: true }))).toBe('unsupported');
   expect(classicPlotDispatch({ ...combo(['line', 'line'], { hidden: true }), catAxisIsDate: true }))
     .toBe('unsupported');
-  for (const kinds of [['line', 'line'], ['bar', 'line']] as Array<[Kind, Kind]>) {
-    const midCat = combo(kinds, { hidden: true });
-    (midCat.secondaryValAxis as { crossBetween?: string }).crossBetween = 'midCat';
-    expect(classicPlotDispatch(midCat)).toBe('unsupported');
-  }
-  const midCat = combo(['line', 'line'], { hidden: true });
-  (midCat.secondaryValAxis as { crossBetween?: string }).crossBetween = 'midCat';
-  expect(classicPlotDispatch({ ...midCat, catAxisCrossBetween: 'midCat' })).toBe('line-groups');
   const horizontal = combo(['bar', 'line'], { hidden: true });
   (horizontal.plotGroups as ChartPlotGroup[])[0].barDirection = 'bar';
   expect(classicPlotDispatch(horizontal)).toBe('unsupported');
@@ -133,10 +125,6 @@ test('bar routes keep a deleted secondary category axis they drew before sharing
     .toBe('bar-combo');
   expect(classicPlotDispatch(combo(['area', 'bar'], { hidden: true, orientation: 'maxMin' })))
     .toBe('bar-combo');
-  // bar + line accepted primary category axes only.
-  const barLineMidCat = combo(['line', 'bar'], { hidden: true });
-  (barLineMidCat.secondaryValAxis as { crossBetween?: string }).crossBetween = 'midCat';
-  expect(classicPlotDispatch(barLineMidCat)).toBe('unsupported');
 });
 
 test('an axis paired beside the primary one draws only when it shares', () => {
@@ -149,9 +137,18 @@ test('an axis paired beside the primary one draws only when it shares', () => {
   expect(classicPlotDispatch({
     ...combo(['bar', 'bar'], { ...beside, orientation: 'maxMin' }), catAxisOrientation: 'maxMin',
   })).toBe('unsupported');
-  const midCat = combo(['area', 'bar'], beside);
-  (midCat.secondaryValAxis as { crossBetween?: string }).crossBetween = 'midCat';
-  expect(classicPlotDispatch(midCat)).toBe('unsupported');
+});
+
+test('crossBetween of the value axis across a deleted secondary category axis is ignored', () => {
+  // PowerPoint control export: a midCat area over columns keeps their bands.
+  for (const [kinds, route] of [
+    [['line', 'line'], 'line-groups'], [['bar', 'line'], 'bar-combo'], [['bar', 'area'], 'bar-combo'],
+  ] as Array<[[Kind, Kind], string]>) {
+    const midCat = combo(kinds, { hidden: true, pairedBesidePrimary: true });
+    (midCat.secondaryValAxis as { crossBetween?: string }).crossBetween = 'midCat';
+    expect(classicPlotDispatch(midCat)).toBe(route);
+    expect(classicPlotDispatch({ ...midCat, catAxisCrossBetween: 'midCat' })).toBe(route);
+  }
 });
 
 test('a series without its own categories carries the chart category count', () => {
@@ -210,14 +207,16 @@ test('area, column and line groups mix in any file order and on both value axes'
   expect(mix([['line', 'primary'], ['area', 'primary']])).toBe('mixed-area');
   expect(mix([['area', 'primary', 'stacked'], ['line', 'primary', 'stacked']])).toBe('mixed-area');
   expect(mix([['area', 'primary'], ['line', 'secondary', 'stacked']])).toBe('mixed-area');
-  // Only a line has its own scale on a visible secondary category axis.
+  // A line or an unstacked area has its own scale on a visible secondary
+  // category axis; columns have not.
   const visible = { secondaryCatAxis: { hidden: false } };
   expect(mix([['area', 'primary'], ['line', 'secondary']], visible)).toBe('mixed-bar');
-  expect(mix([['line', 'primary'], ['area', 'secondary']], visible)).toBe('unsupported');
-  expect(mix([['bar', 'primary'], ['area', 'secondary']], visible)).toBe('unsupported');
-  // Columns take a whole band, so points on tick marks would leave them.
+  expect(mix([['line', 'primary'], ['area', 'secondary']], visible)).toBe('mixed-bar');
+  expect(mix([['bar', 'primary'], ['area', 'secondary']], visible)).toBe('mixed-bar');
+  expect(mix([['bar', 'primary'], ['area', 'secondary', 'stacked']], visible)).toBe('unsupported');
+  expect(mix([['line', 'primary'], ['bar', 'secondary']], visible)).toBe('unsupported');
   const onTicks = { catAxisCrossBetween: 'midCat' };
-  expect(mix([['area', 'primary'], ['bar', 'primary'], ['line', 'primary']], onTicks)).toBe('unsupported');
+  expect(mix([['area', 'primary'], ['bar', 'primary'], ['line', 'primary']], onTicks)).toBe('mixed-bar');
   expect(mix([['line', 'primary'], ['area', 'primary']], onTicks)).toBe('mixed-area');
 });
 
@@ -232,4 +231,9 @@ test('horizontal bars stay outside the area, column and line mix', () => {
       { ...line, kind: 'area', seriesStart: 2 },
     ],
   } as ChartModel)).toBe('unsupported');
+});
+
+test('the family order of the legend leaves other families in file order', () => {
+  expect(legendFollowsFamilyOrder(combo(['line', 'bar'], { hidden: true }))).toBe(true);
+  expect(legendFollowsFamilyOrder(combo(['bar', 'scatter'] as unknown as [Kind, Kind], { hidden: true }))).toBe(false);
 });

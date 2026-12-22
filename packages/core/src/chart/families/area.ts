@@ -32,7 +32,7 @@ import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, meas
 
 import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
 
-import { indexChartPlotGroups, mixedGroupPaintRank } from '../plot-groups.js';
+import { indexChartPlotGroups } from '../plot-groups.js';
 
 import {
   chartDataPointStyleRole,
@@ -125,11 +125,6 @@ export function renderAreaChart(
     seriesAxis: 'none' as const,
     grouping: legacyGrouping,
   }];
-  if (mixed) {
-    lineSeries.sort((a, b) => mixedGroupPaintRank(plotGroupBySeries[a.chartIndex])
-      - mixedGroupPaintRank(plotGroupBySeries[b.chartIndex]));
-    sourceAreaGroups.sort((a, b) => mixedGroupPaintRank(a) - mixedGroupPaintRank(b));
-  }
   const areaIndexAtChartIndex = new Array<number>(chart.series.length).fill(-1);
   for (let areaIndex = 0; areaIndex < areaSeries.length; areaIndex++) {
     areaIndexAtChartIndex[areaSeries[areaIndex].chartIndex] = areaIndex;
