@@ -1,6 +1,6 @@
 // Classic chart legend helpers.
 import type { Fill } from '../../types/common';
-import type { ChartDataPointOverride, ChartExElementStyle, ChartLegendEntryOverride, ChartModel, ChartPlotGroupKind, ChartSeries } from '../../types/chart';
+import type { ChartDataPointOverride, ChartExElementStyle, ChartLegendEntryOverride, ChartModel, ChartPlotGroup, ChartSeries } from '../../types/chart';
 import { chartDataPointStyleRole, chartModelIsChartEx, chartPlotGroupForSeries, chartSeriesSourceIndex, chartSeriesVariesByPoint, chartStyleDashChoice, rawLinkedChartStyleRole } from '../effective-style.js';
 import { legendFollowsFamilyOrder, markerChartTypeForPlotGroup } from '../plot-groups.js';
 import { bubblePointIsThreeD, effectiveMarkerSymbol, markerFillColorFor, markerFillPaintFor, seriesLegendMarkerIsVisible, seriesMarkerFillColor, seriesMarkerFillPaint } from '../marker-style.js';
@@ -25,11 +25,11 @@ import { CHART_PALETTE, chartColor, chartExSeriesFormatIndex, piePointStyleIndex
 import { bubblePointFill, bubblePointLine } from './bubble-paint.js';
 import { drawMarker } from './markers.js';
 import { paintClassicDataPointRect } from './chartex-style.js';
-import { chartFaceWithFallback, resolveThemeFontRef } from './fonts.js';
+import { chartFaceWithFallback, resolveThemeFontRef, textLineBox } from './fonts.js';
 import { dashPatternForPreset } from './geometry.js';
 import { wrapMeasuredText } from './axis.js';
 import { breakDrawingMlText } from '../../drawingml-text/break.js';
-import { fontLineBoxPx, officeTitleBand } from './title.js';
+import { officeTitleBand } from './title.js';
 import { authoredLineCount, authoredTextLines, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { legendSeriesWithTrendlines } from './trendline.js';
 
@@ -543,8 +543,28 @@ export interface LegendEntry {
   directEffectIndex: number;
   fallbackEffectIndex: number;
   textOverride: ChartLegendEntryOverride | null;
-  /** Family of the owning chart group; absent for a trendline entry. */
-  groupKind?: ChartPlotGroupKind;
+  /** The owning chart group; absent for a trendline entry. */
+  group?: ChartPlotGroup;
+}
+
+
+/** Whether Office lists the series of a group last to first, so that they stand
+ *  as in the plot: the series of clustered horizontal bars run upwards, unless
+ *  the categories are reversed; stacked columns, lines and areas do in a legend
+ *  of one column. Word control exports of all legend positions; a single series
+ *  coloured by point keeps its order. */
+function legendReversesGroup(chart: ChartModel, group: ChartPlotGroup | undefined): boolean {
+  if (chart.threeD || chartModelIsChartEx(chart)) return false;
+  const type = chart.chartType;
+  const kind = group?.kind ?? /Bar|line|area/i.exec(type)?.[0].toLowerCase();
+  if (kind !== 'bar' && kind !== 'line' && kind !== 'area') return false;
+  if (group ? chartSeriesVariesByPoint(chart, group.seriesStart) : chartVariesColorsByPoint(chart)) return false;
+  const stacked = group
+    ? group.grouping === 'stacked' || group.grouping === 'percentStacked' : type.startsWith('stacked');
+  if (kind === 'bar' && (group?.barDirection ? group.barDirection === 'bar' : type.includes('BarH'))) {
+    return !stacked && chart.catAxisOrientation !== 'maxMin';
+  }
+  return stacked && chart.legendPos !== 't' && chart.legendPos !== 'b';
 }
 
 
@@ -554,11 +574,22 @@ function legendDisplayOrder(
   chart: ChartModel | undefined,
   entries: LegendEntry[],
 ): LegendEntry[] {
-  if (!chart || !legendFollowsFamilyOrder(chart)) return entries;
-  let kind: ChartPlotGroupKind | undefined;
-  const byFamily: Record<string, LegendEntry[]> = { area: [], bar: [], line: [] };
-  for (const entry of entries) byFamily[kind = entry.groupKind ?? kind ?? 'line']!.push(entry);
-  return [...byFamily.area!, ...byFamily.bar!, ...byFamily.line!];
+  if (!chart) return entries;
+  // Each series with its trendlines, by group.
+  const groups: Array<{ group?: ChartPlotGroup; series: LegendEntry[][] }> = [];
+  for (const entry of entries) {
+    const last = groups.at(-1);
+    if (last && !entry.group && chart.plotGroups?.length) last.series.at(-1)!.push(entry);
+    else if (last && last.group === entry.group) last.series.push([entry]);
+    else groups.push({ group: entry.group, series: [[entry]] });
+  }
+  if (legendFollowsFamilyOrder(chart)) {
+    const family = ({ group }: { group?: ChartPlotGroup }): number =>
+      ['area', 'bar', 'line'].indexOf(group?.kind ?? 'line');
+    groups.sort((a, b) => family(a) - family(b));
+  }
+  return groups.flatMap(({ group, series }) =>
+    (legendReversesGroup(chart, group) ? series.reverse() : series).flat());
 }
 
 
@@ -688,7 +719,7 @@ export function buildLegendEntries(
           ? i : first ? chartExSeriesFormatIndex(first, sourceSeriesIndex) : styleIndex,
         fallbackEffectIndex: styleIndex,
         textOverride: null,
-        groupKind: group?.kind,
+        group,
       };
     });
     return applyLegendEntryOverrides(entries, entryOverrides);
@@ -786,7 +817,7 @@ export function buildLegendEntries(
       directEffectIndex: styleIndex,
       fallbackEffectIndex: styleIndex,
       textOverride: null,
-      groupKind: chart && chartSeriesSourceIndex(chart, s) >= 0 ? group?.kind : undefined,
+      group: chart && chartSeriesSourceIndex(chart, s) >= 0 ? group : undefined,
     };
   });
   return applyLegendEntryOverrides(entries, entryOverrides);
@@ -1062,7 +1093,7 @@ function measureOfficeLegend(
   const lineHeights = entryStyles.map((style, index) => {
     setLegendFont(ctx, style, ptToPx);
     let lineH = lineBoxes.get(ctx.font);
-    if (lineH == null) lineBoxes.set(ctx.font, lineH = fontLineBoxPx(ctx, fontSizes[index]));
+    if (lineH == null) lineBoxes.set(ctx.font, lineH = textLineBox(ctx, ctx.font).height * fontSizes[index]);
     return lineH;
   });
   const { slotW, keyW, filledKeys } = officeLegendKey(entries, lineHeights, ptToPx);

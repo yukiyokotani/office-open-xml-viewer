@@ -548,16 +548,6 @@ const TITLE_BAND_FONT_FRAC = 2.25;
  *  percent of the frame on the larger xlsx demo charts. */
 const CAT_AXIS_LABEL_BAND_FONT_FRAC = 2.75;
 
-// Word's classic 2-D column-chart auto layout is observably distinct from the
-// PowerPoint/Excel default above. ECMA-376 does not prescribe this geometry.
-// A Word-produced sweep of every built-in numeric style (1..48), with automatic
-// layout, selected 3.05 for the category band: all 48 cases moved toward the
-// Office render. Neighbor probes (3.00, 3.15) were worse. The DOCX adapter only
-// opts in single-group, 2-D vertical columns; manual layouts, horizontal bars,
-// 3-D charts, combinations, and other families remain on the shared default
-// because they were counterexamples or untested.
-const WORD_CLASSIC_COLUMN_CAT_AXIS_LABEL_BAND_FONT_FRAC = 3.05;
-
 /** Font-proportional TITLE band of ChartEx, surface and 3-D charts; the classic
  *  2-D families use `officeTitleBand` of shared/title.ts. The total
  *  band height is `titleFontPx × TITLE_BAND_FONT_FRAC` (independent of the chart
@@ -585,14 +575,10 @@ export function cartesianTitleBand(
 export function catAxisLabelBandH(
   catAxFontPx: number,
   labelOffsetPercent?: number | null,
-  profile?: ChartModel['cartesianAutoLayoutProfile'],
 ): number {
   const defaultGap = categoryTickLabelGapPx(catAxFontPx);
   const offsetGap = categoryLabelOffsetPx(defaultGap, labelOffsetPercent);
-  const bandFrac = profile === 'wordClassicColumn'
-    ? WORD_CLASSIC_COLUMN_CAT_AXIS_LABEL_BAND_FONT_FRAC
-    : CAT_AXIS_LABEL_BAND_FONT_FRAC;
-  return catAxFontPx * bandFrac + offsetGap - defaultGap;
+  return catAxFontPx * CAT_AXIS_LABEL_BAND_FONT_FRAC + offsetGap - defaultGap;
 }
 
 /** Bottom pad of a plot over axis labels in `labelBandH` and `otherH` (legend
@@ -681,9 +667,9 @@ export function chartManualOuterAxisInsets(metrics: Readonly<{
  *  outer-gap geometry: §21.2.2.88 `layout` / §21.2.2.104 `manualLayout`
  *  (optional in CT_Layout) only position an element when authored, and
  *  [MS-OI29500] 2.1.1494 refers to the application's "default size and
- *  position" without defining it. The fixed width/height fractions the families add to
- *  their measured bands (for example cartesian right gutters of 3–5 % of the
- *  frame width, a 12 % left value band, hidden-axis 3–4 % gutters, the 3-D
+ *  position" without defining it. The classic 2-D cartesian families follow the
+ *  measured `OFFICE_AXIS_PT` of shared/axis.ts. The fixed width/height fractions the
+ *  others add to their measured bands (for example the 3-D
  *  4/5/19/13 % outer pads, ChartEx 2–3 % gutters and the radial 2 % gap) are
  *  therefore library policy. They date from the initial chart renderers
  *  (#11, #52, #67) and the 3-D / ChartEx renderers (#1238, #1251, #1252); no

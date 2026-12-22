@@ -2405,6 +2405,7 @@ fn finish_document_in_final_section(
         .1
         .font_size
         .unwrap_or(DEFAULT_FONT_SIZE);
+    let default_paragraph_style_id = default_paragraph_style_id(&environment.style_map);
 
     // ECMA-376 §17.8.3.10: font family classification from fontTable.xml.
     // Resolve via relationship (Type ending in "/fontTable"); fall back to
@@ -2613,6 +2614,7 @@ fn finish_document_in_final_section(
         settings: environment.document_settings,
         document_typography_settings: Some(crate::types::DocumentTypographySettingsWire {
             normal_style_font_size_pt,
+            default_paragraph_style_id: Some(default_paragraph_style_id),
         }),
         page_layout_settings: environment.page_layout_settings,
         note_layout_settings: environment.note_layout_settings,
@@ -5886,6 +5888,17 @@ mod font_table_tests {
     }
 }
 
+/// The style of a paragraph that names none: the document's default paragraph
+/// style (w:default="1") rather than the literal "Normal" — international
+/// templates often use locale-specific IDs ("a", "標準", etc.) for it, and
+/// contextualSpacing needs a stable ID to group adjacent paragraphs.
+fn default_paragraph_style_id(style_map: &StyleMap) -> String {
+    style_map
+        .default_para_style_id()
+        .unwrap_or("Normal")
+        .to_string()
+}
+
 #[cfg(test)]
 mod document_typography_settings_tests {
     use super::*;
@@ -5936,6 +5949,10 @@ mod document_typography_settings_tests {
         let typography = document.document_typography_settings.unwrap();
 
         assert_eq!(typography.normal_style_font_size_pt, 9.0);
+        assert_eq!(
+            typography.default_paragraph_style_id.as_deref(),
+            Some("DocumentDefault")
+        );
     }
 }
 
@@ -9500,14 +9517,9 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         // hierarchy and ultimately defaults to true.
         adjust_right_ind: base_para.adjust_right_ind.unwrap_or(true),
         borders: base_para.para_borders.clone(),
-        // Fall back to the document's default paragraph style (w:default="1")
-        // rather than the literal "Normal" — international templates often use
-        // locale-specific IDs ("a", "標準", etc.) for the default style, and
-        // contextualSpacing needs a stable ID to group adjacent paragraphs.
         style_id: explicit_style_id
             .clone()
-            .or_else(|| style_map.default_para_style_id().map(str::to_string))
-            .or_else(|| Some("Normal".to_string())),
+            .or_else(|| Some(default_paragraph_style_id(style_map))),
         // Empty-paragraph metrics come from the paragraph-mark glyph, whose
         // formatting is the direct `pPr/rPr` (§17.3.1.29) layered over the style
         // chain — i.e. `mark_run`, not the content `base_run`.

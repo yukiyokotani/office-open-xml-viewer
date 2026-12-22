@@ -2400,7 +2400,7 @@ function emitResolvedTextSegment(
     fontSource: resolvedSpan?.font.source,
     fontRoute: resolvedSpan?.fontRoute,
     resolvedLineHeightRatio: familyLineMetric?.lineHeightRatio,
-    resolvedLatinGridCellAllocation: resourceFamilyLineMetric?.farEastCodePage === false,
+    resolvedLatinGridCellAllocation: resourceFamilyLineMetric?.farEastCodePage !== undefined,
     ...(resourceFamilyLineMetric?.farEastCodePage === true
       ? { resolvedFarEastLineClass: true as const } : {}),
     ...(environment.verticalFrameLines ? { verticalFrameRun: environment.verticalFrameLines } : {}),
@@ -3014,6 +3014,7 @@ function appendRunsToSegments(
       segs.push({
         text: '',
         metricOnly: true,
+        ...(environment.layoutServices?.text.libreOfficeLineBoxes === true ? {} : { floatingAnchor: true as const }),
         ...(eastAsian ? { metricEastAsian: true as const } : {}),
         bold,
         italic,

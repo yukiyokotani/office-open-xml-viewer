@@ -446,21 +446,29 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
   return before + operationState.strAdvance(segment, characters.slice(0, -1).join(''));
 }
 
-/** Vertical allocation belongs to the physical line; only a failed gap
- * continuation opens a new line. Horizontal queue/fit state resets per gap. */
-function resetPhysicalLineMetrics({ breakerState }: PassOperationState): void {
+/** The extents a floating object's anchor can give a line. */
+function resetLineExtents({ breakerState }: PassOperationState): void {
+  breakerState.lineAnchorMetrics = false;
   breakerState.lineHeight = 0;
   breakerState.lineAscent = 0;
   breakerState.lineDescent = 0;
   breakerState.lineSignedDescent = Number.NEGATIVE_INFINITY;
   breakerState.lineSignedAscent = Number.NEGATIVE_INFINITY;
   breakerState.lineIntendedSingle = 0;
+  breakerState.lineGridCountSingle = 0;
+  breakerState.lineLatinGridCountSingle = 0;
+  breakerState.lineEastAsian = false;
+}
+
+/** Vertical allocation belongs to the physical line; only a failed gap
+ * continuation opens a new line. Horizontal queue/fit state resets per gap. */
+function resetPhysicalLineMetrics(operationState: PassOperationState): void {
+  const { breakerState } = operationState;
+  resetLineExtents(operationState);
   breakerState.lineHasInlinePicture = false;
   breakerState.linePictureMarkSingle = 0;
   breakerState.lineObjectBaselineMinimum = 0;
   breakerState.lineObjectAdvanceMinimum = 0;
-  breakerState.lineGridCountSingle = 0;
-  breakerState.lineLatinGridCountSingle = 0;
   breakerState.lineVisibleAscent = 0;
   breakerState.lineVisibleDescent = 0;
   breakerState.lineVisibleIntendedSingle = 0;
@@ -469,7 +477,6 @@ function resetPhysicalLineMetrics({ breakerState }: PassOperationState): void {
   breakerState.lineMarkerHeight = 0;
   breakerState.lineMarkerAscent = 0;
   breakerState.lineHasRuby = false;
-  breakerState.lineEastAsian = false;
   breakerState.positionReferencePt = undefined;
   breakerState.firstPositioned = undefined;
   breakerState.uniformPositionEligible = true;
@@ -2082,6 +2089,14 @@ function addLineMetrics(
   desc: number,
 ): void {
   const { breakerState, effectiveFontPx, ctx, scale, fontFamilyClasses } = operationState;
+  // WORD_ANCHOR_LINE_HEIGHT: a floating object's anchor adds nothing beside
+  // other content, before or after it.
+  if ('text' in s && s.floatingAnchor === true) {
+    if (breakerState.lineHeight > 0 && !breakerState.lineAnchorMetrics) return;
+    breakerState.lineAnchorMetrics = true;
+  } else if (breakerState.lineAnchorMetrics) {
+    resetLineExtents(operationState);
+  }
   if (h > breakerState.lineHeight) breakerState.lineHeight = h;
   if ('imagePath' in s && s.inlinePicture === true) {
     breakerState.lineHasInlinePicture = true;
@@ -2205,6 +2220,7 @@ function sizeTabOnlyLine(operationState: PassOperationState): Partial<PassOperat
   let fragment: readonly LayoutSeg[] | undefined = currentLine;
   for (let index = lines.length; fragment !== undefined;) {
     for (const s of fragment) {
+      if ('text' in s && s.floatingAnchor === true) continue;
       if (!('isTab' in s) || !s.runCharacter || s.listLabel !== undefined) return undefined;
       tabs.push(s);
     }
