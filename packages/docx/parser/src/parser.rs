@@ -8249,7 +8249,12 @@ fn load_chart_map(
             &related_parts.image_relationships,
             &theme.chart_images,
         );
+        let mut dates_from_1900 = false;
         let user_shapes_xml = parse_guarded(&xml).ok().and_then(|chart_doc| {
+            dates_from_1900 = ooxml_common::chart::omitted_date1904_means_1900(
+                |part| read_zip_string(zip, part).ok(),
+                &chart_doc,
+            );
             ooxml_common::chart::load_chart_user_shapes_xml(
                 |part| read_zip_string(zip, part).ok(),
                 &path,
@@ -8272,6 +8277,7 @@ fn load_chart_map(
             // returned document. Each emitted DocRun clone is charged below.
             None,
         ) {
+            chart.date1904 &= !dates_from_1900;
             if let (Some(user_shapes_xml), Ok(chart_doc)) =
                 (user_shapes_xml.as_deref(), parse_guarded(&xml))
             {
@@ -30081,6 +30087,53 @@ mod anchor_image_relative_from_tests {
             Some(ooxml_common::chart::ChartStyleFill::Image { image_path, .. })
                 if image_path == "word/media/theme-marker.png"
         ));
+    }
+
+    #[test]
+    fn docx_package_of_office_2007_reads_an_omitted_date1904_as_1900() {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+
+        let document_xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><w:body><w:p><w:r><w:drawing><wp:inline><wp:extent cx="4000000" cy="3000000"/><wp:docPr id="1" name="Chart 1"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="rIdChart"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>"#;
+        let document_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart1.xml"/></Relationships>"#;
+        let chart_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>"#;
+        let app_xml = r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><AppVersion>12.0000</AppVersion></Properties>"#;
+        let date1904 = |office_2007: bool| {
+            let mut bytes = Vec::new();
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut bytes));
+            crate::parser::write_test_content_types(&mut writer);
+            let mut parts = vec![
+                ("word/document.xml", document_xml),
+                ("word/_rels/document.xml.rels", document_rels),
+                ("word/charts/chart1.xml", chart_xml),
+            ];
+            if office_2007 {
+                parts.push(("docProps/app.xml", app_xml));
+            }
+            for (path, xml) in parts {
+                writer
+                    .start_file(path, SimpleFileOptions::default())
+                    .unwrap();
+                writer.write_all(xml.as_bytes()).unwrap();
+            }
+            writer.finish().unwrap();
+            let document = parse_from_bytes(&bytes).expect("DOCX package parses");
+            document
+                .body
+                .iter()
+                .find_map(|element| match element {
+                    BodyElement::Paragraph(paragraph) => {
+                        paragraph.runs.iter().find_map(|run| match run {
+                            DocRun::Chart(chart) => Some(chart.chart.date1904),
+                            _ => None,
+                        })
+                    }
+                    _ => None,
+                })
+                .expect("classic chart run")
+        };
+        assert!(date1904(false));
+        assert!(!date1904(true));
     }
 
     #[test]

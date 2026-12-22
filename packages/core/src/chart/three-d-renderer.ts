@@ -38,6 +38,7 @@ import {
   cartesianTitleBand,
   chartLegendBands,
   chartLegendReserve,
+  legendBottomMarginPx,
   chartAxisTitleBands,
   chartTextFontSizePx,
   computeChartFrame,
@@ -1729,6 +1730,7 @@ function titleAndPlot(
     itemGap: 12,
     horizontalPadding: 8,
     verticalPadding: 4,
+    bottomMargin: legendBottomMarginPx(rect.h, ptToPx, 4),
   });
   ctx.restore();
   const legendBands = chartLegendBands(legendReserve, chart.legendOverlay === true);
@@ -1791,7 +1793,7 @@ function titleAndPlot(
         ? { x: rect.x, y: plot.y, w: legendReserve.reserveW, h: plot.h }
         : legendReserve.side === 't'
           ? { x: rect.x + 4, y: rect.y + band.bandH, w: Math.max(1, rect.w - 8), h: legendReserve.reserveH }
-          : { x: rect.x + 4, y: rect.y + rect.h - legendReserve.reserveH, w: Math.max(1, rect.w - 8), h: legendReserve.reserveH };
+          : { x: rect.x + 4, y: rect.y + rect.h - legendReserve.reserveH, w: Math.max(1, rect.w - 8), h: legendReserve.boxH ?? legendReserve.reserveH };
   const manualLegend = defaultLegend && chart.legendManualLayout
     ? resolveManualLayoutRect(chart.legendManualLayout, rect, defaultLegend)
     : null;
