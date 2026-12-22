@@ -13771,16 +13771,32 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
       expect(render(over).yRule).toBeCloseTo(expected, 6);
     });
 
-    it('keeps nextTo labels outside the plot at the far edges, inside the chart', () => {
-      const far = render({ ...negativeX, ...negativeY });
-      const xLabel = far.texts.find(text => text.text === '-8')!;
+    const crossAtMax = { catAxisCrosses: 'max', valAxisCrosses: 'max' };
+    const reversed: Partial<ChartModel> = { catAxisOrientation: 'maxMin', valAxisOrientation: 'maxMin' };
+
+    it.each<[string, Partial<ChartModel>, string, string]>([
+      ['max', { ...negativeX, ...negativeY, ...crossAtMax }, '-8', '-60'],
+      ['reversed axes', reversed, '8', '60'],
+    ])('keeps nextTo labels outside the plot at the far edges, inside the chart: %s', (_name, over, x, y) => {
+      const far = render(over);
+      const xLabel = far.texts.find(text => text.text === x)!;
       expect(xLabel.baseline).toBe('bottom');
       expect(xLabel.y).toBeLessThan(far.top);
       expect(xLabel.y).toBeGreaterThan(12);
-      const yLabel = far.texts.find(text => text.text === '-60')!;
+      const yLabel = far.texts.find(text => text.text === y)!;
       expect(yLabel.align).toBe('left');
       expect(yLabel.x).toBeGreaterThan(far.right);
       expect(yLabel.x + 30).toBeLessThan(RECT.w);
+    });
+
+    it('keeps nextTo labels on the plot side where an all-negative range ends at zero', () => {
+      const negative = render({ ...negativeX, ...negativeY });
+      const xLabel = negative.texts.find(text => text.text === '-8')!;
+      expect(xLabel.baseline).toBe('top');
+      expect(xLabel.y).toBeGreaterThan(negative.top);
+      const yLabel = negative.texts.find(text => text.text === '-60')!;
+      expect(yLabel.align).toBe('right');
+      expect(yLabel.x).toBeLessThan(negative.right);
     });
 
     it.each([true, false])('far-edge labels beside secondary axes, deleted: %s', hidden => {
@@ -13789,7 +13805,7 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
         majorTickMark: 'none', formatCode: '0.0',
       };
       const far = render({
-        ...negativeX, ...negativeY,
+        ...negativeX, ...negativeY, ...crossAtMax,
         series: [
           series({ values: [-20, -50], bubbleSizes: [1, 1], showMarker: false }),
           series({

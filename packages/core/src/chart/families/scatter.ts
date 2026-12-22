@@ -258,17 +258,20 @@ export function renderScatterChart(
     chart.catAxisMax ?? textBubbleOrdinalMax,
     w, 'horizontal', chart.catAxisMajorUnit, chart.catAxisLogBase, catAxisReversed(chart),
   );
-  // `nextTo` labels of an axis that crosses at the far edge (top, or right for
-  // the Y axis) sit outside the plot, where they cannot cover the points; their
-  // band moves with them. Excel does so for a top secondary category axis
-  // (control, #2368); the numeric axes follow it by inference. A visible
-  // secondary axis already owns that edge, so labels then stay on the near side.
+  // `nextTo` labels of an axis at the far edge (top, or right for the Y axis)
+  // sit outside the plot when `crosses="max"` or a reversed opposite axis puts it
+  // there; their band moves with them. An axis that lands there because zero is
+  // the end of an all-negative range keeps its labels on the plot side. Excel
+  // does both on category axes (control for `max`: #2368). An authored
+  // `crossesAt` on a forward axis is not settled and keeps the plot side. A
+  // visible secondary axis already owns that edge, so labels then stay as well.
   const crossesFarEdge = (
     plan: NumericValueAxisPlan,
     crossesAt: number | null | undefined,
     crosses: string | null | undefined,
   ): boolean =>
-    plan.fraction(axisCrossingValue(crossesAt, crosses, plan.min, plan.max)) > 1 - 1e-9;
+    plan.fraction(axisCrossingValue(crossesAt, crosses, plan.min, plan.max)) > 1 - 1e-9
+    && (plan.fraction(plan.min) > 0.5 || (crosses === 'max' && crossesAt == null));
   const xLabelsAbove = !chart.catAxisHidden && (!secondaryX || secondaryX.hidden === true)
     && (chart.catAxisTickLabelPos ?? 'nextTo') === 'nextTo'
     && crossesFarEdge(primaryYProvisional, chart.catAxisCrossesAt, chart.catAxisCrosses);
