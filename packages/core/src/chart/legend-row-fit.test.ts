@@ -583,13 +583,13 @@ describe('filled legend keys keep main\'s layout (#2632 review cases)', () => {
     expect(ys(rec, ['Long series label', 'Short'])).toEqual([78, 86]);
   });
 
-  it('a manual legend without h keeps main\'s box, rows and keys (r2)', () => {
+  it('a manual legend without h starts at its y and keeps its rows and keys (r2)', () => {
     const rec = textRecorder();
     renderChart(rec.ctx, barModel({
       legendPos: 'r', legendFontSizeHpt: 300,
       legendManualLayout: { xMode: 'edge', yMode: 'edge', x: 0.7, y: 0.1, w: 0.25 },
     }, ['Alpha', 'Bravo', 'Charlie']), { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
-    expect(ys(rec, ['Alpha', 'Bravo', 'Charlie'])).toEqual([94.375, 102.375, 110.375]);
+    expect(ys(rec, ['Alpha', 'Bravo', 'Charlie'])).toEqual([26, 34, 42]);
     expect(keysOf(rec.rects)).toHaveLength(3);
   });
 
@@ -751,15 +751,50 @@ describe('distance from a legend to the chart edge', () => {
     expect(left - none.left).toBeCloseTo(contentW(name) + 14.6 * PT, 6);
   });
 
-  it('limits side entries to a third of the chart less 3 pt', () => {
-    const name = 'A legend entry much longer than the column';
-    const width = 480;
-    const cap = width / 3 - 3 * PT;
-    expect(contentW(name)).toBeGreaterThan(cap);
-    const { drawn, right } = plotOf(barModel({ legendPos: 'r' }, [name]), { x: 0, y: 0, w: width, h: 360 });
-    const text = [...drawn].find(([label]) => label.startsWith('A legend'))![1];
-    expect(text.x).toBeCloseTo(width - EDGE - cap + contentW(''), 9);
-    expect(right).toBeCloseTo(width - cap - 25.6 * PT, 6);
+  // A third of 480 px less 3 pt leaves 142.7 px, 23 characters, for the text.
+  it('wraps longer entries and makes the legend as wide as the longest line', () => {
+    const rect = { x: 0, y: 0, w: 480, h: 360 };
+    const { drawn, right } = plotOf(barModel({ legendPos: 'r' }, [
+      'Revenue from services in northern Europe',
+      'Internationalisation-and-localisation-costs',
+      '漢'.repeat(24) + '、字',
+    ]), rect);
+    const lines = [...drawn.keys()].filter(text => text.length > 3);
+    expect(lines).toEqual([
+      'Revenue from services', 'in northern Europe',
+      'Internationalisation-', 'and-localisation-costs',
+      '漢'.repeat(23),
+    ]);
+    expect(drawn.has('漢、字')).toBe(true); // no line starts with a comma
+    const widest = '漢'.repeat(23);
+    expect(drawn.get(widest)!.x + widest.length * 6).toBeCloseTo(rect.w - EDGE, 9);
+    expect(right).toBeCloseTo(rect.w - contentW(widest) - 25.6 * PT, 6);
+  });
+
+  it('keeps every row as high as the one with the most lines, centred on the chart', () => {
+    const names = ['Alpha', 'Revenue from services in northern Europe', 'Omega'];
+    const drawn = recordText(barModel({ legendPos: 'r', legendFontSizeHpt: 1000 }, names), { x: 0, y: 0, w: 480, h: 360 });
+    const line = 10 * PT;
+    const row = 2 * line + 5.9 * PT;
+    const top = 180 - 1.5 * row + 5.9 * PT / 2 + line / 2;
+    expect(drawn.get('Alpha')!.y).toBeCloseTo(top, 9);
+    expect(drawn.get('Revenue from services')!.y).toBeCloseTo(top + row, 9);
+    expect(drawn.get('in northern Europe')!.y).toBeCloseTo(top + row + line, 9);
+    expect(drawn.get('Omega')!.y).toBeCloseTo(top + 2 * row, 9);
+  });
+
+  it('leaves out whole entries from the end, and lines only of a single entry', () => {
+    const words = (n: number, word: string) => Array.from({ length: n }, (_, i) => `${word}${i}`.padEnd(20, '-')).join(' ');
+    const shown = (names: string[], h: number) => {
+      const recorder = textRecorder();
+      renderChart(recorder.ctx, barModel({ legendPos: 'r', legendFontSizeHpt: 1000 }, names), { x: 0, y: 0, w: 480, h }, PT);
+      return recorder.texts.filter(text => text.endsWith('--')).map(text => text.replace(/-+$/, ''));
+    };
+    const names = [words(3, 'a'), words(3, 'b'), words(3, 'c')];
+    const room = 3 * (3 * 10 * PT + 5.9 * PT) + 2 * 9.6 * PT;
+    expect(shown(names, room + 0.1)).toHaveLength(9);
+    expect(shown(names, room - 0.1)).toEqual(['a0', 'a1', 'a2', 'b0', 'b1', 'b2']);
+    expect(shown([words(30, 'a'), 'b'], 200)).toEqual(Array.from({ length: 12 }, (_, i) => `a${i}`));
   });
 
   it.each(['r', 'tr', 'l'] as const)('gives the names beside mixed keys one %s column', (legendPos) => {

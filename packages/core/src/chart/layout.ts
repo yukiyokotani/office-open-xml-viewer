@@ -108,11 +108,32 @@ export const LEGEND_EDGE_MARGIN_PT = 9.6;
  *  - Keys of different kinds (columns and a line) all take the width of the
  *    widest, so that the names start at one x (one Excel PDF).
  *
+ *  Entries wider than that wrap, without a limit of lines or an ellipsis, and
+ *  the legend is then as wide as its longest line. All entries are as high as
+ *  the one with the most lines: its lines, each the ascent and descent of the
+ *  font, and `rowExtra` (Arial, Noto Sans and Aptos Narrow at 8 to 10 pt). The
+ *  text starts at the top of its row and the key stands at the first line.
+ *  Entries that do not fit the height are left out whole from the end; the rest
+ *  is centred below the title. `endMargin` stays free at both ends (bounds from
+ *  the entries left out: 7.7 to 10.1 pt).
+ *
  *  Surface charts take the legend's space from here but keep their own right
  *  pad, which holds the series-axis labels. */
 export const OFFICE_SIDE_LEGEND_PT = {
   bandExtra: 14.6, plotMargin: 11, leftEdge: 10.8, maxWidthInset: 3,
+  rowExtra: 5.9, endMargin: 9.6,
 } as const;
+
+/** Widest entry, in px, of a side legend that follows
+ *  {@link OFFICE_SIDE_LEGEND_PT}. 40 % of the chart is library policy: it only
+ *  cuts charts narrower than any measured, where the fixed margins would leave
+ *  too little for the plot. */
+export function sideLegendMaxContentW(w: number, ptToPx: number): number {
+  return Math.max(0, Math.min(
+    w / 3 - OFFICE_SIDE_LEGEND_PT.maxWidthInset * ptToPx,
+    w * 0.4 - OFFICE_SIDE_LEGEND_PT.bandExtra * ptToPx,
+  ));
+}
 
 /** Library policy: a chart no taller than this keeps its few points for the
  *  plot, which a title and the margin together would remove. The margin grows
@@ -321,18 +342,13 @@ export function chartLegendReserve(
   const side: ChartLegendSide = pos === 'l' ? 'l' : pos === 't' ? 't' : pos === 'b' ? 'b' : 'r';
   if ((side === 'r' || side === 'l') && metrics.officeSidePtToPx != null) {
     const scale = metrics.officeSidePtToPx;
-    const widest = Math.max(0, ...metrics.itemWidths);
-    const extra = OFFICE_SIDE_LEGEND_PT.bandExtra * scale;
-    // 40 % of the chart is library policy: it only cuts charts narrower than
-    // any measured, where the fixed margins would leave too little for the plot.
-    const sideContentW = Math.max(0, Math.min(
-      widest, w / 3 - OFFICE_SIDE_LEGEND_PT.maxWidthInset * scale, w * 0.4 - extra,
-    ));
+    const sideContentW = Math.min(
+      Math.max(0, ...metrics.itemWidths), sideLegendMaxContentW(w, scale),
+    );
     return {
       side,
-      reserveW: Math.min(w * 0.4, sideContentW + extra),
+      reserveW: Math.min(w * 0.4, sideContentW + OFFICE_SIDE_LEGEND_PT.bandExtra * scale),
       reserveH: 0,
-      sideFitsWidest: sideContentW >= widest,
       sideContentW,
       plotMarginW: OFFICE_SIDE_LEGEND_PT.plotMargin * scale,
     };

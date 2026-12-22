@@ -6703,18 +6703,20 @@ describe('bar chart authored layout and fills', () => {
       legendFontSizeHpt: 1000,
     }), rect, 1);
 
-    const labels = rec.texts.filter(text => text.text.startsWith('Category '));
-    expect(labels.length).toBeGreaterThan(0);
-    expect(labels.length).toBeLessThan(categories.length);
+    const drawn = rec.texts.map(text => text.text).join(' ');
+    const shown = categories.filter(category => drawn.includes(category));
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown).toEqual(categories.slice(0, shown.length));
+    const labels = rec.texts.filter(text => text.x > 200);
+    expect(labels.map(label => label.text).join(' ')).toBe(shown.join(' '));
     const ys = labels.map(label => label.y);
-    expect(ys.every((value, index) => index === 0 || value - ys[index - 1] >= 13.9)).toBe(true);
+    expect(ys.every((value, index) => index === 0 || value - ys[index - 1] >= 9.9)).toBe(true);
     expect(labels.every(label =>
       label.x >= rect.x
       && label.x + (label.width ?? 0) <= rect.x + rect.w
       && label.y >= rect.y
       && label.y <= rect.y + rect.h
     )).toBe(true);
-    expect(labels.every(label => label.text.endsWith('…'))).toBe(true);
   });
 
   it('uses chart categories when an empty pie-series category cache would under-measure top rows', () => {
@@ -26741,7 +26743,7 @@ describe('category-chart axis crossing (§21.2.2.33 / §21.2.2.34, PowerPoint co
     const left = small({}).width;
     const { rec, width } = small(over);
     // The labels take at most as much width as the plot, or their left band.
-    expect(width).toBeGreaterThan(Math.min(left * 0.75, 24));
+    expect(width).toBeGreaterThan(Math.min(left * 0.7, 24));
     // The labels are elided to the band they keep.
     expect(rec.texts.some(entry => entry.text === '$5,000,000')).toBe(false);
     expect(rec.texts.some(entry => entry.text.startsWith('$'))).toBe(true);
