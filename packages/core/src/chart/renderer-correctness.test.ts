@@ -13653,6 +13653,31 @@ describe('CH9 — error-bar stroke width follows the chart scale (§20.1.2.2.24)
   );
 });
 
+describe('data table under a reversed category axis (§21.2.2.130)', () => {
+  it.each(['clusteredBar', 'line', 'area', 'stock'])('%s: keeps each value in the column of its category', chartType => {
+    const columns = (catAxisOrientation: string) => {
+      const rec = segRecordingCtx();
+      const values = [[41, 42, 43], [11, 12, 13], [21, 22, 23]];
+      renderChart(rec.ctx, baseModel({
+        chartType, categories: ['A', 'B', 'C'], catAxisOrientation,
+        dataTable: { showHorizontalBorder: true, showVerticalBorder: true, showOutline: true, showKeys: false },
+        series: values.map((row, index) => series({ name: `S${index}`, values: row })),
+      }), RECT, 1);
+      return ['A', 'B', 'C'].map((name, index) => {
+        const x = rec.texts.find(text => text.text === name)!.x;
+        for (const row of values) {
+          expect(rec.texts.some(text => text.text === String(row[index]) && Math.abs(text.x - x) < 0.01)).toBe(true);
+        }
+        return x;
+      });
+    };
+    const forward = columns('minMax');
+    expect(forward[0]).toBeLessThan(forward[2]);
+    const reversed = columns('maxMin');
+    expect(reversed).toEqual([...forward].reverse());
+  });
+});
+
 describe('CH9 — scatter error-bar cap geometry (§21.2.2.20)', () => {
   it('keeps an x-error-bar end cap within an overlaid endpoint marker diameter', () => {
     const rec = markerRecordingCtx();
