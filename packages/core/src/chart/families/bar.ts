@@ -333,16 +333,19 @@ export function renderBarChart(
         ? members.reduce((sum, series) => sum + Math.abs(series.values[categoryIndex] ?? 0), 0) || 1
         : 1;
       if (percentGroup) factors[categoryIndex] = multiplier / denominator;
+      // The raw values are summed and then divided, as is the denominator, so a
+      // full percent stack is exactly 100: summed shares can pass it by an ulp,
+      // which would plan the axis one unit further.
+      const scaled = (sum: number): number => percentGroup ? sum / denominator * multiplier : sum;
       let running = 0;
       for (const series of members) {
         const raw = series.values[categoryIndex] ?? 0;
-        const contribution = percentGroup ? raw / denominator * multiplier : raw;
         const baseValues = overlayBaseValues.get(series);
         const plottedValues = overlayPlottedValues.get(series);
         if (baseValues == null || plottedValues == null) continue;
-        baseValues[categoryIndex] = stackedGroup ? running : 0;
-        running = stackedGroup ? running + contribution : contribution;
-        plottedValues[categoryIndex] = running;
+        baseValues[categoryIndex] = stackedGroup ? scaled(running) : 0;
+        running = stackedGroup ? running + raw : raw;
+        plottedValues[categoryIndex] = scaled(running);
       }
     }
   }
@@ -577,16 +580,13 @@ export function renderBarChart(
         (sum, series) => sum + Math.abs(series.values[categoryIndex] ?? 0), 0,
       ) || 1;
     }
-    const percentMultiplier = percent ? percentFactor(owner, categoryIndex) * denominator : 1;
-    const value = percent ? raw / denominator * percentMultiplier : raw;
     let cumulative = 0;
     const ownerIndex = group.indexOf(owner);
     for (let index = 0; index <= ownerIndex; index++) {
-      const candidateRaw = group[index]?.values[categoryIndex] ?? 0;
-      const candidate = percent ? candidateRaw / denominator * percentMultiplier : candidateRaw;
-      if ((value < 0) === (candidate < 0)) cumulative += candidate;
+      const candidate = group[index]?.values[categoryIndex] ?? 0;
+      if ((raw < 0) === (candidate < 0)) cumulative += candidate;
     }
-    return cumulative;
+    return percent ? cumulative / denominator * percentGroupMultiplier(owner) : cumulative;
   };
 
   // Value-axis extent. Bars extend from the zero line (the category-axis
@@ -632,10 +632,7 @@ export function renderBarChart(
       let posSum = 0;
       let negSum = 0;
       for (const series of members) {
-        const raw = series.values[ci] ?? 0;
-        const value = isPercentGroup
-          ? raw / denominator * percentGroupMultiplier(series)
-          : raw;
+        const value = series.values[ci] ?? 0;
         if (isStackedGroup) {
           if (value >= 0) posSum += value; else negSum += value;
         } else {
@@ -644,8 +641,10 @@ export function renderBarChart(
         }
       }
       if (isStackedGroup) {
-        dataMax = Math.max(dataMax, posSum);
-        dataMin = Math.min(dataMin, negSum);
+        const scaled = (sum: number): number => isPercentGroup
+          ? sum / denominator * percentGroupMultiplier(owner) : sum;
+        dataMax = Math.max(dataMax, scaled(posSum));
+        dataMin = Math.min(dataMin, scaled(negSum));
       }
     }
   }

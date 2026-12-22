@@ -200,8 +200,10 @@ export function renderAreaChart(
     const running = new Array<number>(n).fill(0);
     for (const series of members) {
       if (group.grouping === 'percentStacked') linePercentTotals.set(series, totals);
-      lineTopValues.set(series, totals.map((total, ci) => running[ci]
-        += (series.values[ci] ?? 0) * (total > 0 ? multiplier / total : 1)));
+      lineTopValues.set(series, totals.map((total, ci) => {
+        const sum = running[ci] += series.values[ci] ?? 0;
+        return total > 0 ? sum / total * multiplier : sum;
+      }));
     }
   }
   const lineValue = (series: ChartSeries, ci: number): number | null => {

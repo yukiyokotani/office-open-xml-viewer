@@ -700,3 +700,43 @@ describe('a line over horizontal bars', () => {
     expect(drawn(scene({}, 'secondary'))).toBe(false);
   });
 });
+
+describe('percent stacks', () => {
+  // As rounded shares, 1 + 1 + 9 of 11 and 1 + 4 + 25 of 30 add up to more than 100.
+  const members = [[1, 1, 1], [1, 4, 1], [9, 25, 1]].map(values => ({ values }));
+  const percent = (kind: Kind, axis?: 'secondary', sign = 1): Group => ({
+    kind, axis, grouping: 'percentStacked',
+    series: members.map(({ values }) => ({ values: values.map(value => value * sign) })),
+  });
+  const smooth = (group: Group): Group => ({
+    ...group, series: group.series.map(member => ({ ...member, smooth: true })),
+  });
+  const ticks = (groups: Group[], extra: object = {}): string[] => render(model(groups, {
+    valMin: null, valMax: null, secondaryValAxis: { hidden: false, crosses: 'max' }, ...extra,
+  } as unknown as Partial<ChartModel>)).texts.map(({ text }) => text).filter(text => text.endsWith('%'));
+  const TENS = Array.from({ length: 11 }, (_, index) => `${index * 10}%`);
+
+  it.each([
+    ['columns', [percent('bar')], { chartType: 'stackedBarPct' }],
+    ['lines', [percent('line')], { chartType: 'stackedLinePct' }],
+    ['areas', [percent('area')], { chartType: 'stackedAreaPct' }],
+    ['columns and an area', [percent('area'), percent('bar')], { chartType: 'stackedBarPct' }],
+    ['columns and a line', [percent('bar'), percent('line')], { chartType: 'stackedBarPct' }],
+    ['a line and an area', [percent('line'), percent('area')], {}],
+    ['smoothed lines', [smooth(percent('line'))], { chartType: 'stackedLinePct' }],
+    ['columns and a smoothed line', [percent('bar'), smooth(percent('line'))], { chartType: 'stackedBarPct' }],
+    ['an area and a smoothed line', [smooth(percent('line')), percent('area')], {}],
+  ] as [string, Group[], object][])('of %s end the axis at 100 %% in steps of 10', (_, groups, extra) => {
+    // The parser writes the grouping on the column series too.
+    const grouped = groups.map(group => group.kind === 'bar' ? {
+      ...group, series: group.series.map(member => ({ ...member, barGroupIndex: 0, barGroupGrouping: 'percentStacked' })),
+    } : group) as Group[];
+    expect(ticks(grouped, extra)).toEqual(TENS);
+  });
+
+  it('of negative columns end the axis at -100 %', () => {
+    const chart = [percent('bar', undefined, -1)];
+    chart[0].series = chart[0].series.map(member => ({ ...member, barGroupIndex: 0, barGroupGrouping: 'percentStacked' }));
+    expect(ticks(chart, { chartType: 'stackedBarPct' })).toEqual(TENS.map(text => text === '0%' ? text : `-${text}`).reverse());
+  });
+});

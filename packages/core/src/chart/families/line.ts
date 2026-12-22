@@ -110,6 +110,9 @@ export function renderLineChart(
           (sum, series) => sum + Math.abs(series.values[categoryIndex] ?? 0), 0,
         ) || 1)
       : null;
+    // Raw sums, divided as a whole: a full percent stack is then exactly 100,
+    // while summed shares can pass it by an ulp and move the axis one unit.
+    const running = new Array<number>(n).fill(0);
     for (let offset = 0; offset < members.length; offset++) {
       const seriesIndex = group.seriesStart + offset;
       stackedBySeries[seriesIndex] = stacked;
@@ -122,11 +125,9 @@ export function renderLineChart(
           plottedValues[seriesIndex][categoryIndex] = raw;
           continue;
         }
-        const prior = offset === 0 ? 0 : plottedValues[seriesIndex - 1][categoryIndex];
-        const contribution = pct && totals
-          ? raw / totals[categoryIndex] * percentMultiplier
-          : raw;
-        plottedValues[seriesIndex][categoryIndex] = prior + contribution;
+        const sum = running[categoryIndex] += raw;
+        plottedValues[seriesIndex][categoryIndex] = totals
+          ? sum / totals[categoryIndex] * percentMultiplier : sum;
       }
     }
   }
