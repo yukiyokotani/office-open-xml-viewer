@@ -32,6 +32,7 @@ import { shadowInkBounds } from './vml-shadow.js';
 import { createParagraphAnchorReferenceWorkBudget } from './resource-budgets.js';
 import { addExactRational, exactRationalFromNumber, exactRationalToNumberUp } from './exact-geometry.js';
 import { revisionIsOmitted } from './revision-visibility.js';
+import { trackedCursivePieces } from './cursive-tracking.js';
 import { wordArabicTextKerned, wordEastAsianAutoSpaceJustifiedMaximumPt, wordKerningApplies, wordLineEndSpaceHangs, wordRtlLineEndSpaceHangs, wordSoftLineJustifiesAtSpacesOnly } from './line-compatibility.js';
 import type { LineGapPlan } from '../line-breaker/line-gaps.js';
 import { distributeLineSlack as distributeProportionalSlack, enumerateGaps, graphemeClusterOffsets, isSeaGraphemeExtend, type LineGap } from '@silurus/ooxml-core';
@@ -82,7 +83,7 @@ import {
 } from '../line-layout.js';
 import {
   calcEffectiveFontPx, EAST_ASIAN_RE, independentTextShapeRequest, LIST_LABEL_PICTURE_INSET_PT,
-  replaceTextShapeRequest, sliceTextShapeRequest, sliceSemanticSlotSpans, shapeRunToDocRun,
+  replaceTextShapeRequest, sequenceProbeShapeRequest, sliceTextShapeRequest, sliceSemanticSlotSpans, shapeRunToDocRun,
 } from './text.js';
 import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
 import { numberTrackChangeMarkup, runRules, trackChangeMarkup, type TrackChangeMarkup } from './track-changes.js';
@@ -924,7 +925,8 @@ function contextualTextFloors(segment: MeasuredTextPlanSegment, text: string): b
     clusterGeometry: true,
   });
   return (shaped.clusters ?? []).some((cluster) => condensedClusterFloorPx(
-    text.slice(cluster.range.start, cluster.range.end),
+    text,
+    cluster.range,
     cluster.advancePt * scaleX,
     gridPt,
     pitchPt - gridPt,
@@ -964,7 +966,8 @@ function contextualAdvance(segment: MeasuredTextPlanSegment, text: string): numb
   });
   const floorPt = floors
     ? (shaped.clusters ?? []).reduce((sum, cluster) => sum + condensedClusterFloorPx(
-        text.slice(cluster.range.start, cluster.range.end),
+        text,
+        cluster.range,
         cluster.advancePt * scaleX,
         gridPt,
         pitchPt - gridPt,
@@ -1227,6 +1230,52 @@ function bidiPlacedOffsets(
   return items.map((item, index) => item.drawnAdvancePt !== undefined && item.level % 2 === 1
     ? xs[index]! + item.advancePt - item.drawnAdvancePt
     : xs[index]!);
+}
+
+/** Adds the joined pieces of tracked cursive operations (trackedCursivePieces)
+ * to a segment's placed operations. The operations themselves, and all that
+ * reads them, stay as they are. A run without its own tracking (text spread by
+ * justification or the character grid alone) and w:fitText keep their
+ * contextual paint. `authority` is the segment that holds the shaping request
+ * (SourceSpaceCells). */
+function withJoinedPieces(
+  segment: MeasuredTextPlanSegment,
+  authority: MeasuredTextPlanSegment,
+  operations: readonly TextPaintOp[],
+  clusters: readonly TextClusterLayout[],
+  visibleEnd: number,
+): readonly TextPaintOp[] {
+  const { textLayoutService: service, textShapeRequest: request } = authority;
+  const gridPt = segment.characterGridDeltaPt ?? 0;
+  if (!service || !request || segment.fitText
+    || !segment.basePaintOps.some((operation) => operation.letterSpacingPt !== gridPt)) return operations;
+  const measure = (text: string, letterSpacingPt = 0) => {
+    const probe = {
+      ...sequenceProbeShapeRequest(request, text),
+      fontSizePt: segment.fontSizePt, letterSpacingPt, measure: true, clusterGeometry: false,
+    };
+    const { spans, advancePt, inkBounds } = service.shapeDirected?.({ ...probe, baseDirection: 'rtl' })
+      ?? service.shape(probe);
+    // Only what the placement's own face draws can stand in for its text.
+    return inkBounds && spans.every((span) => span.fontRoute.fingerprint === segment.fontRoute.fingerprint)
+      ? { ...inkBounds, advancePt } : undefined;
+  };
+  const advances = operationVisibleAdvancesPt(operations, clusters, visibleEnd);
+  return operations.map((operation, index) => {
+    const { text, direction, scaleX, letterSpacingPt: pitchPt } = operation;
+    const joinedPieces = pitchPt !== gridPt && hasCursiveJoining(text) ? trackedCursivePieces({
+      text, direction, scaleX, measure,
+      fontSizePt: segment.fontSizePt,
+      // The clusters are those of the text before its kashidas.
+      boxAdvancePt: operation.sourceMapping === 'kashida'
+        ? segment.measuredWidthPt - clusters.reduce((sum, cluster) =>
+            cluster.range.start >= visibleEnd ? sum + cluster.advancePt : sum, 0)
+        : advances[index]!,
+      spacingPt: (part) => textSpacingAdvance(part, gridPt, pitchPt - gridPt, pitchPt),
+      elongated: operation.sourceMapping === 'kashida',
+    }) : undefined;
+    return joinedPieces ? { ...operation, joinedPieces } : operation;
+  });
 }
 
 /** Per-operation visible advance from the retained clusters (both run in
@@ -1953,6 +2002,8 @@ export function planLine(input: PlanLineInput): LineLayout {
   }
   const sourceCells: SourceSpaceCells | undefined = resolved?.view === 'cells'
     ? preparedSourceCells!.materialize() : undefined;
+  /** Source cells carry no shaping request; their parent segment holds it. */
+  const parentSegments = segments;
   if (sourceCells) segments = sourceCells.segments;
   const visual = resolved ? {
     order: resolved.order,
@@ -2436,9 +2487,11 @@ export function planLine(input: PlanLineInput): LineLayout {
         segment.range.start + trailingWhitespaceStart,
         levelUniformSplitPaint === true,
       );
-      const paintOps = direction === 'rtl'
+      const parent = sourceCells
+        ? parentSegments[sourceCells.projection[segmentIndex]!.parentIndex]! : segment;
+      const paintOps = withJoinedPieces(segment, parent.kind === 'text' ? parent : segment, direction === 'rtl'
         ? retainedRtlPaintOperations(placedPaintOps, textGeometry.clusters)
-        : placedPaintOps;
+        : placedPaintOps, textGeometry.clusters, segment.range.start + trailingWhitespaceStart);
       // `word-run-decoration-justified-advance`
       const ownedTrailingSlackPt = geometryStretch?.trailingGap ? geometryStretch.trailingDelta ?? perGapPt : 0;
       const origin = { xPt: xPt + rtlLeadingGapPt, yPt: line.baselinePt };
@@ -4186,7 +4239,7 @@ function textPlanSegment(
   let clusters: TextClusterLayout[] = (shapedClusters ?? []).map((cluster, index): TextClusterLayout => {
     const prefix = segment.text.slice(0, cluster.range.start);
     const text = segment.text.slice(cluster.range.start, cluster.range.end);
-    const counts = countSpacingCharacters(text);
+    const counts = countSpacingCharacters(segment.text, cluster.range.start, cluster.range.end);
     const clusterSpacingPt = countedSpacingAdvance(counts, gridPt, trackingPt, pitchPt);
     const prefixSpacingPt = countedSpacingAdvance(
       { scalars: precedingScalars, pitchBearing: precedingPitchBearing }, gridPt, trackingPt, pitchPt,
@@ -4556,16 +4609,8 @@ function textPlanSegment(
     ?.some((compression) => compression.end < segment.text.length) ?? false;
   // A floored cluster cannot share Canvas letterSpacing with its neighbours:
   // its pen must stop at the floor, so it paints from its own retained origin.
-  // A cursive cluster stays in its contextual operation: splitting it would
-  // break its joined forms, and Canvas applies no tracking inside cursive
-  // scripts, so its paint is untracked whatever the pitch.
-  // Known limitation (accepted scope of #1975): an over-condensed cursive run
-  // is laid out, wrapped, aligned and hit-tested at Word's floored per-
-  // character advances, but its glyphs paint at their natural contextual
-  // advances instead of stacking. This is the same pre-existing gap as every
-  // tracked cursive run (Canvas letterSpacing is ignored for Arabic); painting
-  // stacked joined forms needs per-glyph joined-form placement, tracked as a
-  // follow-up (#1981).
+  // A cursive cluster stays in its contextual operation, whose joined forms
+  // trackedCursivePieces places at the tracked pens (withJoinedPieces).
   const splitFlooredStarts = new Set<number>();
   if (flooredClusterNaturalPt.size > 0) {
     for (const cluster of clusters) {
