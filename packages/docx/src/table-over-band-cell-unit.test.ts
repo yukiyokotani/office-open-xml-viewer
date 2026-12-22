@@ -448,7 +448,8 @@ describe('Windows Word round 3 (#2505)', () => {
   it.each([15 as const, undefined])('places a footnoted over-page line in mode %s', mode => {
     const pages = layout(overPageLineTable, { mode, footnote: true });
     expect(textsOf(pages)).toEqual(['H', mode ? 'T,1' : 'H,T,1', '']);
-    expect(pages.map(page => page.layers.notes.length)).toEqual(mode ? [0, 0, 1] : [0, 1, 0]);
+    // Without a mode as docx-145 (Word for Windows) places it.
+    expect(pages.map(page => page.layers.notes.length)).toEqual([0, 0, 1]);
     expect(extentsOf(pages)[1]).toEqual([100, mode ? 110 : 194, false]);
   });
 
