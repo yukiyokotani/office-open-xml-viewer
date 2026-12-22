@@ -36,9 +36,13 @@ function sheet(rows: number, row: (r: number) => Raw[], formulas: string[], rule
   return compileCf(worksheet, undefined, dxfs);
 }
 
-/** The elements and texts the formulas read in the current pass, about. */
-const work = (cf: ReturnType<typeof compileCf>) => cf.compiled.reduce((sum, { formulas }) => (
-  sum + (formulas?.[0]?.budget.remaining ? 2 ** 29 - formulas[0].budget.remaining : 0)), 0);
+/** The work charged for one cell of a sheet with one rule. */
+const work = (cf: ReturnType<typeof compileCf>, row: number, col = 1) => {
+  evaluateCf(cf.cellIndex.get(`${row}:${col}`), row, col, cf, DXFS);
+  return cf.compiled[0]!.formulas![0]!.most - cf.sheet!.budget.remaining;
+};
+/** How many results were computed and kept. */
+const results = (cf: ReturnType<typeof compileCf>) => [...cf.sheet!.store.results.values()].reduce((sum, all) => sum + all.size, 0);
 const refused = (cf: ReturnType<typeof compileCf>) => cf.compiled.map(({ formulas }) => formulas![0]!.node instanceof FormulaFailure);
 
 /** The formatted cells of each rule in the 50 rows from `top`. */
@@ -130,17 +134,14 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     expect(paint(sheet(rows, orders, [twice]), 2)).toEqual([50 * COLS, 0]);
   });
 
-  it('reads an equality test off an index, and no blank cells', () => {
-    const cells = 20_000 * COLS;
-    const cf = sheet(20_000, (r) => [`ID${r % 19_980}`, r, r, r, r % 5000, r, r, r],
-      ['VLOOKUP($A2,$A:$Z,5,FALSE)>4000', 'COUNTIF($A:$A,$A2)>1', 'COUNTIF(A:A,A2)>1', 'MATCH($A2,$A:$A,0)<9', '$B2=INDEX($C:$C,MATCH($A2,$A:$A,0))+1',
-        'COUNTIFS($A:$A,$A2,$B:$B,">0")>1']);
-    for (const top of [2, 10_000, 2]) {
-      paint(cf, top);
-      expect(work(cf)).toBeLessThan(cells / 4);
-    }
-    // 1 and 19,981 share an ID.
-    expect(paint(cf, 19_951)[1]).toBeGreaterThan(0);
+  it.each([
+    ['VLOOKUP($A2,$A:$Z,5,FALSE)>4000', 60], ['COUNTIF($A:$A,$A2)>1', 60], ['COUNTIF(A:A,A2)>1', 60], ['MATCH($A2,$A:$A,0)<9', 60],
+    ['$B2=INDEX($C:$C,MATCH($A2,$A:$A,0))+1', 60], ['COUNTIFS($A:$A,$A2,$B:$B,">0")>1', 60],
+    // One unit for each value there is, and none for the blanks below.
+    ['SUM($B:$B)>0', 20_100],
+  ])('reads %s off an index, without the blank cells', (formula, most) => {
+    const cf = sheet(20_000, (r) => [`ID${r % 19_980}`, r, r, r, r % 5000, r, r, r], [formula]);
+    for (const row of [2, 10_000, 19_990]) expect(work(cf, row)).toBeLessThan(most);
   });
 
   it('admits a count of each whole row', () => {
@@ -149,28 +150,31 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     expect(paint(cf, 900)).toEqual([50 * COLS, 0]);
   });
 
-  it('gives up a rule for good once it has spent the work of a pass', () => {
+  it('gives up a rule for good at a cell that needs far too much work, whatever was evaluated before', () => {
     // A wildcard in a cell cannot be seen beforehand.
-    const cf = sheet(5000, (r) => [r % 2 ? '*x*' : 'x', `text ${r} x`, 0, 'Late'], ['COUNTIF($B$2:$B$5000,$A2)=4999', '$D2="Late"']);
-    expect(paint(cf, 2)).toEqual([25 * COLS, 25 * COLS]);
-    beginCfPass(cf);
-    const [formula] = cf.compiled[0]!.formulas!;
-    evaluateCf(cf.cellIndex.get('2:1'), 2, 1, cf, DXFS);
-    formula!.budget.remaining = 100;
-    expect(evaluateCf(cf.cellIndex.get('60:1'), 60, 1, cf, DXFS).fill?.fgColor).toBe('#222222');
-    evaluateCf(cf.cellIndex.get('4999:1'), 4999, 1, cf, DXFS);
-    formula!.budget.remaining = -1;
-    evaluateCf(cf.cellIndex.get('4997:1'), 4997, 1, cf, DXFS);
-    expect(refused(cf)).toEqual([true, false]);
-    for (let i = 0; i < 2; i++) expect(paint(cf, 2)).toEqual([0, 50 * COLS]);
+    const cells = (r: number): Raw[] => [r === 40 ? '*x*' : 'x', `${'text '.repeat(110)}${r}`, 0, 'Late'];
+    const formula = 'COUNTIF($B$2:$B$5000,$A2)=0';
+    for (const formulas of [[formula], [formula, '$D2="Late"', `${formula}+0`]]) {
+      const cf = sheet(5000, cells, formulas);
+      expect(evaluateCf(cf.cellIndex.get('39:1'), 39, 1, cf, DXFS).fill?.fgColor).toBe('#111111');
+      expect(evaluateCf(cf.cellIndex.get('40:1'), 40, 1, cf, DXFS).fill?.fgColor).not.toBe('#111111');
+      for (let i = 0; i < 2; i++) expect(paint(cf, 2)[0]).toBe(0);
+    }
+  });
+
+  it('charges the same for a cell whether its result was kept or not', () => {
+    const cf = sheet(ROWS, orders, [`SUMPRODUCT(($C$2:$C$${ROWS}=$C2)*($D$2:$D$${ROWS}>COUNTIF($A:$A,$A2)))>0`]);
+    const first = work(cf, 9);
+    expect(first).toBeGreaterThan(ROWS);
+    expect([work(cf, 9), work(cf, 9, 5)]).toEqual([first, first]);
   });
 
   it('does not repeat work for a paint of the same rows', () => {
     const cf = sheet(ROWS, orders, [`SUMPRODUCT((LEN($A$2:$A$${ROWS})=LEN($A2))*($D$2:$D$${ROWS}>$D2))<0`]);
-    paint(cf, 2);
-    expect(work(cf)).toBeGreaterThan(50 * ROWS);
-    paint(cf, 2);
-    expect(work(cf)).toBeLessThan(10 * 50 * COLS);
+    for (let i = 0; i < 2; i++) {
+      paint(cf, 2);
+      expect(results(cf)).toBe(50);
+    }
   });
 
   it('evaluates a clock function again in each pass', () => {
@@ -192,9 +196,9 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
   it('selects the rows of the same criteria once', () => {
     const cf = sheet(20_000, (r) => [r % 2 ? 'Open' : 'Late', ['North', 'South', 'East'][r % 3]!],
       ['COUNTIFS($A:$A,$A2,$B:$B,$B2)=3333', 'COUNTIFS($A:$A,$A2,$B:$B,$B2)=3334']);
-    // Counted for every row again, these would be 20 million tested cells.
     for (const top of [2, 502, 1002]) paint(cf, top);
-    expect(work(cf)).toBeLessThan(20_000);
+    // One for each pair of values, which the two rules share.
+    expect(results(cf)).toBe(6);
     const total = (state: number, region: number) => Array.from({ length: 20_000 }, (_, i) => i + 1)
       .filter((r) => r % 2 === state && r % 3 === region).length;
     const expected = [0, 0];
@@ -211,7 +215,8 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
   });
 
   it('keeps a duplicate check of 5,000 rows in a sweep', () => {
-    const cf = sheet(ROWS, orders, [`SUMPRODUCT(($A$2:$A$${ROWS}=$A2)*($B$2:$B$${ROWS}=$B2))>1`]);
+    const cf = sheet(ROWS, orders, [`SUMPRODUCT(($A$2:$A$${ROWS}=$A2)*($B$2:$B$${ROWS}=$B2))>1`], {}, [BOLD]);
+    expect(refused(cf)).toEqual([false]);
     expect(textRules(cf, [BOLD])).toHaveLength(1);
   });
 

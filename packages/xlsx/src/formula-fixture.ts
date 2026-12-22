@@ -15,9 +15,9 @@ function evaluateSingle(formula: string, ctx: SingleCtx): FormulaEvaluation {
   beginFormulaPass(sheet);
   const { row, col, anchorRow, anchorCol } = ctx;
   const rule = compileRuleFormula(formula, sheet, [{ top: anchorRow, left: anchorCol, bottom: anchorRow, right: anchorCol }], true);
-  rule.pass = sheet.store.pass;
-  rule.budget = ctx.budget ?? createFormulaWorkBudget();
+  if (ctx.budget) rule.most = ctx.budget.remaining;
   const result = evaluateRule(rule, sheet, row, col);
+  if (ctx.budget) ctx.budget.remaining = sheet.budget.remaining;
   if (result.kind !== 'value' || !(result.value instanceof EvalArray)) return result;
   const { values, cols, more } = result.value;
   return { kind: 'value', value: Object.assign([...values], { cols, more }) as never };

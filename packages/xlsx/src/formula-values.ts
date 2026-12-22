@@ -18,10 +18,10 @@ export interface EvalCtx {
   sheetName?: string;
 }
 
-/** The work a formula may still do in one pass over the sheet: about one unit
- * for each area element or eight text characters read. It only guards against
- * a hang; whether a formula is evaluated is decided beforehand, from its
- * estimate (see `compileRuleFormula` in formula.ts). */
+/** The work the evaluation of a formula for one cell may still do: about one
+ * unit for each area element or eight text characters read. It only guards
+ * against a hang; whether a formula is evaluated is decided beforehand, from
+ * its estimate (see `compileRuleFormula` in formula.ts). */
 export interface FormulaWorkBudget { remaining: number }
 
 /** Debits `units` of work; an exhausted budget leaves the formula unsupported. */
@@ -513,10 +513,8 @@ export function compilePattern(operand: string): WildcardPattern | string {
 const SURROGATE = /[\ud800-\udfff]/;
 
 /** Where `part` first occurs in `text` from `from` on and not after `last`, or
- * -1. Library resource policy (#1547): a part with `?` may take a small
- * multiple of the lengths; one that needs more is unsupported rather than
- * quadratic. */
-function findPart(part: string, text: string, from: number, last: number): number {
+ *  -1. A part with `?` can take quadratic time, so its steps are charged. */
+function findPart(part: string, text: string, from: number, last: number, ctx: EvalCtx): number {
   if (!part.includes(ANY)) {
     if (last > from) return text.indexOf(part, from);
     return last === from && text.startsWith(part, from) ? from : -1;
@@ -524,12 +522,11 @@ function findPart(part: string, text: string, from: number, last: number): numbe
   // `?` is one character; whether a character outside the BMP is one or two
   // (Compatibility Version 2) is not settled here.
   if (SURROGATE.test(text)) throw new FormulaFailure('unsupported');
-  let steps = 16 * (text.length + part.length) + 256;
   for (let at = from; at <= Math.min(last, text.length - part.length); at++) {
     let i = 0;
     while (i < part.length && (part[i] === ANY || part[i] === text[at + i])) i++;
     if (i === part.length) return at;
-    if ((steps -= i + 1) < 0) throw new FormulaFailure('unsupported');
+    spend(ctx, (i + 1) / 8);
   }
   return -1;
 }
@@ -538,14 +535,14 @@ function findPart(part: string, text: string, from: number, last: number): numbe
  * with `whole`, 0 if it matches all of the text. Each part is taken where it
  * first occurs after the one before: a later occurrence leaves the rest of the
  * pattern fewer characters. */
-export function findPattern(pattern: WildcardPattern, text: string, from: number, whole = false): number {
+export function findPattern(pattern: WildcardPattern, text: string, ctx: EvalCtx, from: number, whole = false): number {
   let start = -1;
   let end = from;
   for (const [i, part] of pattern.entries()) {
     // The first part of a whole match begins the text, and the last ends it.
     const close = whole && i === pattern.length - 1;
     const first = close ? text.length - part.length : end;
-    const at = first < end || (whole && !i && first) ? -1 : findPart(part, text, first, close || (whole && !i) ? first : Infinity);
+    const at = first < end || (whole && !i && first) ? -1 : findPart(part, text, first, close || (whole && !i) ? first : Infinity, ctx);
     if (at < 0) return -1;
     if (!i) start = at;
     end = at + part.length;
@@ -557,7 +554,7 @@ export function findPattern(pattern: WildcardPattern, text: string, from: number
 export function textOperandMatch(pattern: WildcardPattern | string, text: string, ctx: EvalCtx): boolean {
   spend(ctx, text.length >> 3);
   const folded = foldText(text);
-  return typeof pattern === 'string' ? folded === pattern : findPattern(pattern, folded, 0, true) === 0;
+  return typeof pattern === 'string' ? folded === pattern : findPattern(pattern, folded, ctx, 0, true) === 0;
 }
 
 // ── Text that may be a number ──────────────────────────────────────────────
