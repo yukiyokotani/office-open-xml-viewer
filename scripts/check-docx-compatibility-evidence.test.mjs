@@ -79,12 +79,13 @@ function run(root, ...args) {
 test('accepts literal rules with live regression evidence', () => {
   const result = run(fixture());
   assert.equal(result.status, 0, result.stderr);
-  // compatibility.ts declares eight rules: the Windows Word controls of #1896
+  // compatibility.ts declares nine rules: the Windows Word controls of #1896
   // and #1902 retired word-float-different-paragraph-displacement and
   // word-page-anchored-table-collision-deferral, #1902 added three
   // office-observation table-pagination rules, #2044 added
-  // word-text-box-physical-insets and #2545 added word-square-wrap-gap.
-  assert.match(result.stdout, /verified \(8 rules\)/);
+  // word-text-box-physical-insets and #2545 added word-square-wrap-gap and
+  // word-keep-lines-picture-strips.
+  assert.match(result.stdout, /verified \(9 rules\)/);
 });
 
 test('rejects a stale regression test title', () => {

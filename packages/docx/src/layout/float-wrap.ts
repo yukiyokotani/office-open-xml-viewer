@@ -418,8 +418,7 @@ export interface LineFloatReference {
   /** WORD_SQUARE_WRAP_GAP before mode 15 (`soleGapWindow`). */
   readonly soleGapHoldsLine?: boolean;
   /** The line starts with an object, follows a clearing break or belongs to a
-   * paragraph with a tab, or one with w:keepLines that does not open its page
-   * or column: `soleGapHoldsLine` does not apply. */
+   * paragraph with a tab: `soleGapHoldsLine` does not apply. */
   readonly keepsHead?: boolean;
 }
 
@@ -1059,6 +1058,35 @@ function usableColumnGaps(
     cursor = Math.max(cursor, r);
   }
   return gaps;
+}
+
+/** WORD_KEEP_LINES_PICTURE_STRIPS: where the lines after the strip of the line
+ * at `topY` start when the line after it, at `nextTopY`, is in another strip;
+ * else null. */
+export function pictureStripEnd(
+  prepared: PreparedFloatWrap,
+  topY: number,
+  heightPt: number,
+  nextTopY: number,
+  nextHeightPt: number,
+  columnXLeftPt: number,
+  columnXRightPt: number,
+  reference: LineFloatReference,
+): number | null {
+  let ends = false;
+  let pictureBottomPt = Number.POSITIVE_INFINITY;
+  for (const { rect } of prepared.floats) {
+    if ((rect.mode === 'square' && rect.leastBoundedGapPt === undefined)
+      || !floatOverlapsColumnX(rect as FloatRect, columnXLeftPt, columnXRightPt)) continue;
+    const beside = topY + heightPt > rect.yTop && topY < rect.yBottom;
+    const besideNext = nextTopY + nextHeightPt > rect.yTop && nextTopY < rect.yBottom;
+    if (beside) pictureBottomPt = Math.min(pictureBottomPt, rect.yBottom);
+    if (beside !== besideNext || (!beside && rect.yTop >= topY && rect.yBottom <= nextTopY)) ends = true;
+  }
+  if (!ends) return null;
+  const gaps = pictureBottomPt < nextTopY ? usableColumnGaps(prepared, topY, heightPt,
+    columnXLeftPt, columnXRightPt, columnXLeftPt, columnXRightPt, reference) : null;
+  return gaps !== null && gaps.length > 1 ? pictureBottomPt : nextTopY;
 }
 
 /** WORD_SQUARE_WRAP_GAP before mode 15: the window of a line in the column's
