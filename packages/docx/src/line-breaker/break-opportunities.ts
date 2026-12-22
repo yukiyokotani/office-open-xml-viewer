@@ -1462,13 +1462,26 @@ function fitMixedSpaces(
 }
 
 /** Whole-word admission at a CJK boundary precedes any ordinary hyphen
- * fallback. Evaluate at the word's origin, before a formatting prefix is placed. */
+ * fallback. Evaluate at the word's origin, before a formatting prefix is placed.
+ * A word with an en or em dash breaks after its dashes (WORD_DASH_LINE_BREAKS). */
 function prefersWholeWordAtScriptBoundary(context: BreakOpportunityIteratorContext, s: LayoutTextSeg): boolean {
   const previous = context.breakerState.currentLine.at(-1);
   const previousChar = previous && 'text' in previous ? [...previous.text].at(-1) : undefined;
   return s.hyperlink?.kind !== 'external' && previousChar !== undefined
-    && hasCJKBreakOpportunity(previousChar) && !hasCJKBreakOpportunity(s.text);
+    && hasCJKBreakOpportunity(previousChar) && !hasCJKBreakOpportunity(s.text)
+    && !wordHoldsLongDash(s, context.breakerState.queue);
 }
+
+function wordHoldsLongDash(s: LayoutTextSeg, following: Iterable<LayoutSeg>): boolean {
+  if (LONG_DASH_RE.test(s.text)) return true;
+  for (const next of following) {
+    if (!('text' in next) || next.joinPrev !== true && next.explicitBreakBefore !== true
+      || next.hyperlink?.kind === 'external') return false;
+    if (LONG_DASH_RE.test(next.text)) return true;
+  }
+  return false;
+}
+const LONG_DASH_RE = /[\u2013\u2014]/u;
 
 /** A pre-flush (an atomic group or a SEA chunk moved to a fresh line) can
  * leave a segment fitted with its WORD_EAST_ASIAN_AUTO_SPACE gap at a line
