@@ -463,6 +463,19 @@ describe.each(['main', 'worker'] as const)(
       viewer.destroy();
     });
 
+    it('reads the page again once layout completes: the comment may have moved onto it', async () => {
+      const { engine, viewer, collect } = await open();
+      engine.commentAnchors = [anchorOf('a')];
+      collect.mockResolvedValueOnce([]);
+      const outcome = outcomeOf(viewer.goToComment('a', { pageIndex: 0 }));
+      await macrotask();
+      expect(outcome()).toBe('pending');
+      complete(engine);
+      await macrotask();
+      expect(outcome()).toBe(true);
+      viewer.destroy();
+    });
+
     it('goes at once to a comment the page already shows', async () => {
       const { engine, viewer } = await open();
       engine.commentAnchors = [anchorOf('a')];

@@ -86,6 +86,12 @@ it.each(['\u0644', '\u0627', '\u0644\u0627', '\u0628\u0644\u0627'])(
     expect(await marked(run, query)).toEqual({ count: 1, intervals: [[108, query.length === 3 ? 170 : 150]] });
   });
 
+it.each(['\u0644', '\u0627', '\u0644\u0627'])(
+  'finds %s in a lam-alef ligature of which only the alef end is shown', async (query) => {
+    const run = clusteredRun(['\u0628', '\u0644', '\u0627'], { rtl: true, widths: [20, 45, 5], clip: [100, 104] });
+    expect(await marked(run, query)).toEqual({ count: 1, intervals: [[100, 104]] });
+  });
+
 it('does not extend a cut letter into one it only joins', async () => {
   const run = clusteredRun(['\u0628', '\u062A'], { rtl: true, clip: [100, 105] });
   expect(await marked(run, '\u062A')).toEqual({ count: 1, intervals: [[100, 105]] });
