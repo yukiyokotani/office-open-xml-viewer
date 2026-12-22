@@ -1000,15 +1000,15 @@ lineTo 40.38,348.77
 stroke ss=#aaa lw=1 dash=
 setLineDash
 set font=10.5px sans-serif
-set fillStyle=#4472C4
-fillRect 603.175,201.365,4.725,4.725 fs=#4472C4
+set fillStyle=#ED7D31
+fillRect 603.175,201.365,4.725,4.725 fs=#ED7D31
 set fillStyle=#333
 set textAlign=left
-fillText "Alpha" 609.8425,203.7275 fs=#333 font=10.5px sans-serif al=left bl=middle
-set fillStyle=#ED7D31
-fillRect 603.175,218.06,4.725,4.725 fs=#ED7D31
+fillText "Beta" 609.8425,203.7275 fs=#333 font=10.5px sans-serif al=left bl=middle
+set fillStyle=#4472C4
+fillRect 603.175,218.06,4.725,4.725 fs=#4472C4
 set fillStyle=#333
-fillText "Beta" 609.8425,220.4225 fs=#333 font=10.5px sans-serif al=left bl=middle
+fillText "Alpha" 609.8425,220.4225 fs=#333 font=10.5px sans-serif al=left bl=middle
 restore"
 `;
 
@@ -3479,15 +3479,15 @@ stroke ss=#aaa lw=1 dash=
 setLineDash
 set font=10.5px sans-serif
 set textBaseline=middle
-set fillStyle=#4472C4
-fillRect 23.025,189.29,4.725,4.725 fs=#4472C4
+set fillStyle=#ED7D31
+fillRect 23.025,189.29,4.725,4.725 fs=#ED7D31
 set fillStyle=#333
 set textAlign=left
-fillText "Alpha" 29.6925,191.6525 fs=#333 font=10.5px sans-serif al=left bl=middle
-set fillStyle=#ED7D31
-fillRect 23.025,205.985,4.725,4.725 fs=#ED7D31
+fillText "Beta" 29.6925,191.6525 fs=#333 font=10.5px sans-serif al=left bl=middle
+set fillStyle=#4472C4
+fillRect 23.025,205.985,4.725,4.725 fs=#4472C4
 set fillStyle=#333
-fillText "Beta" 29.6925,208.3475 fs=#333 font=10.5px sans-serif al=left bl=middle
+fillText "Alpha" 29.6925,208.3475 fs=#333 font=10.5px sans-serif al=left bl=middle
 restore"
 `;
 
