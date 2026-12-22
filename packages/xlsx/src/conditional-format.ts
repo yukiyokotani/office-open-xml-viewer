@@ -338,7 +338,7 @@ function cellIsTextMatch(text: string, operator: string, args: string[]): boolea
   }
 }
 
-function interpolateHex(a: string, b: string, t: number): string {
+export function interpolateHex(a: string, b: string, t: number): string {
   const pa = a.replace('#', '');
   const pb = b.replace('#', '');
   const ar = parseInt(pa.slice(0, 2), 16), ag = parseInt(pa.slice(2, 4), 16), ab = parseInt(pa.slice(4, 6), 16);

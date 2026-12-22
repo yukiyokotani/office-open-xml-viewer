@@ -47,7 +47,7 @@ import { generalCharBudget, hashFillCount, numberCellMetric, numberTextFits, typ
 import { fitGeneralNumber, formatCellValueWithColor, indexStyleNumFmts, type FormattedCell, type StyleNumFmtIndex } from './number-format.js';
 import { symbolPaint, type SymbolPaint } from './symbol-paint.js';
 import { createSymbolFaceOracle, isSymbolFontFamily, type SymbolFaceOracle, type SymbolFaceOracleCache } from '@silurus/ooxml-core';
-import { beginCfPass, type CfContext, type CfResult, compileCf, evaluateCf } from './conditional-format.js';
+import { beginCfPass, type CfContext, type CfResult, compileCf, evaluateCf, interpolateHex } from './conditional-format.js';
 import { computeLineVisualOrder, cellBaseRtl, resolveCellBidi } from './bidi-line.js';
 import { formatA1, parseA1 } from './a1.js';
 import { drawStackedVerticalChar } from './vertical-text.js';
@@ -745,12 +745,11 @@ export function getGridGeometryForWorksheet(ws: Worksheet): GridGeometry {
  *  whole expression is truncated to an integer pixel. Excel stores integer
  *  pixel column widths, so this yields exactly the width Excel renders. */
 /**
- * Fill a data-bar rectangle. Excel 2010+ dataBars default to a horizontal
- * gradient (`x14:dataBar@gradient="1"`): solid color on the left, fading
- * to an ~85%-tinted-to-white version on the right. We render with alpha
- * stops rather than literally mixing toward white so underlying cell
- * background (including zebra-striping or fills) shows through. With
- * `gradient="0"` the bar is drawn as a flat solid color.
+ * Fill a data-bar rectangle. A bar is a horizontal gradient unless
+ * `x14:dataBar@gradient="0"` makes it one flat colour. The gradient runs from
+ * the bar colour itself to that colour at 15 % over white, and hides the fill
+ * of the cell: a Windows Excel PDF of the demo workbook gives 100 % and 15 %
+ * at the ends of bars of five lengths, over white and over tinted rows alike.
  */
 function fillDataBar(
   ctx: CanvasRenderingContext2D,
@@ -761,8 +760,8 @@ function fillDataBar(
   if (w <= 0 || h <= 0) return;
   if (gradient) {
     const grad = ctx.createLinearGradient(x, y, x + w, y);
-    grad.addColorStop(0, hexToRgba(color, 0.85));
-    grad.addColorStop(1, hexToRgba(color, 0.15));
+    grad.addColorStop(0, hexToRgba(color));
+    grad.addColorStop(1, interpolateHex('#FFFFFF', color, 0.15));
     ctx.fillStyle = grad;
   } else {
     ctx.fillStyle = hexToRgba(color);
