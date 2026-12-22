@@ -2252,6 +2252,20 @@ export const WORD_TAB_ONLY_LINE_MARK_HEIGHT = defineCompatibilityRule({
   description: 'A line that holds only tabs takes the box of the character that ends it, and the tabs\' own run properties do not count: the paragraph\'s last line is as high, and has the same baseline, as the line of an empty paragraph with the same mark. A line that a wrap ends has no such character and takes the line of its tabs\' run. Windows Word controls, Calibri tabs and marks of 11 and 20pt in both combinations, one parameter each: compatibility modes 12, 14 and 15 agree in every case, off the grid and on an 18pt lines grid, under automatic single and 1.5, exact 20pt and atLeast 18pt spacing, for w:tab and w:ptab, and for a last line that follows a wrapped line of text or of tabs. 11pt tabs before a 20pt mark: 24.37pt (13.45pt the other way round), 36.61pt at 1.5, 36pt on the grid. 18 tabs of 11pt that wrap before a 20pt mark: 13.45 + 24.37pt. Exact spacing fixes the height for all of them. A manual break is such a character too: 11pt tabs before a 20pt break take the 20pt line. Library limit: the model does not carry a break\'s run properties, so a line of tabs before a manual break takes the line of its tabs\' run, which is right where one run holds both; tabs larger than their break were not measured. A line that a float splits is one line; Word was not measured there. Nor was a line of tabs that a page or column break ends, or whose paragraph mark is hidden: the mark does not end it, and its tabs keep their em boxes. Ruby and tabs in one paragraph were not measured either: every line of such a paragraph keeps the uniform ruby allocation (word-ruby-paragraph-uniform-line-advance). A list number or picture on the line still takes part in it. LibreOffice line boxes keep the tab portion\'s own box (LIBREOFFICE_FONT_LINE_BOX).',
 });
 
+/** ECMA-376 §17.3.3.1 lets a manual break start a new line and does not say
+ * how high the line is that a final break leaves empty. */
+export const WORD_TRAILING_BREAK_LINE_HEIGHT = defineCompatibilityRule({
+  id: 'word-trailing-break-line-height',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'trailing-break-line-height',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'The empty line that a final manual break opens holds only the paragraph mark and is as high as the line of an empty paragraph with that mark; the run of the break does not count. Windows Word controls, modes 11, 12, 14 and 15 with equal results, 59 paragraphs each: Arial text, break and mark of 12 and 24pt in five combinations and a mark of 18pt, a break after text, two breaks after text and a break alone, automatic 1, 1.15 and 2; 12pt text and break before a 24pt mark end in a line of 27.6pt, 24pt ones before a 12pt mark in one of 13.8pt. Times New Roman and Courier New runs or marks and exactly 20pt agree. Library limit: a line that holds only a break is as high as that break in Word, and beside text the break does not count; the model has no other run properties of a break than its size.',
+});
+
 /** ECMA-376 §20.4.2.3 takes a floating object out of the text and does not say
  * what its anchor contributes to the line that holds it. */
 export const WORD_ANCHOR_LINE_HEIGHT = defineCompatibilityRule({
