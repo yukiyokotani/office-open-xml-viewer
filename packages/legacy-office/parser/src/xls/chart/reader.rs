@@ -60,12 +60,14 @@ mod id {
     pub const BRAI: u16 = 0x1051;
     pub const SER_FMT: u16 = 0x105d;
     pub const BOP_POP: u16 = 0x1061;
+    pub const AXC_EXT: u16 = 0x1062;
     pub const SI_INDEX: u16 = 0x1065;
     pub const GEL_FRAME: u16 = 0x1066;
     pub const BLANK: u16 = 0x0201;
     pub const NUMBER: u16 = 0x0203;
     pub const LABEL: u16 = 0x0204;
     pub const BOOL_ERR: u16 = 0x0205;
+    pub const CAT_LAB: u16 = 0x0856;
     pub const SHAPE_PROPS_STREAM: u16 = 0x08a4;
     pub const CONTINUE_FRT12: u16 = 0x087f;
 }
@@ -225,6 +227,11 @@ pub(crate) struct Axis {
     pub ticks: Option<AxisTicks>,
     pub tick_label_skip: Option<u32>,
     pub tick_mark_skip: Option<u32>,
+    /// CatLab.cAutoCatLabelReal: the label interval is automatic, whatever
+    /// CatSerRange.catLabel holds.
+    pub auto_label_skip: bool,
+    /// AxcExt.fDateAxis: a date axis, not a category axis.
+    pub date_axis: bool,
     pub format: Format,
 }
 
@@ -744,26 +751,48 @@ pub(crate) fn read(
                 }
             }
             id::CAT_SER_RANGE => {
-                // SERIESAXIS uses CatSerRange, not ValueRange (MS-XLS
-                // 2.1.7.20.1 / 2.4.39). Keep this addition scoped to the
-                // newly projected series axis; category/date mapping is
-                // outside this 3-D projection change.
-                if let Some(axis) = stack
-                    .last_mut()
-                    .and_then(|b| b.axis.as_mut())
-                    .filter(|a| a.kind == 2)
-                {
-                    if record.data.len() != 8 {
-                        return Err(unsupported("invalid BIFF series CatSerRange size"));
+                // MS-XLS 2.4.39 CatSerRange, of a category or a series axis
+                // (2.1.7.20.1). Only the intervals of a category axis are
+                // read; its catCross, fBetween, fMaxCross and fReverse are not
+                // projected.
+                match stack.last_mut().and_then(|b| b.axis.as_mut()) {
+                    Some(axis) if axis.kind == 2 => {
+                        if record.data.len() != 8 {
+                            return Err(unsupported("invalid BIFF series CatSerRange size"));
+                        }
+                        let label = u16_at(record.data, 2)?;
+                        let mark = u16_at(record.data, 4)?;
+                        if !(1..=31999).contains(&label) || !(1..=31999).contains(&mark) {
+                            return Err(unsupported("invalid BIFF series axis skip interval"));
+                        }
+                        axis.reversed = u16_at(record.data, 6)? & 4 != 0;
+                        axis.tick_label_skip = Some(u32::from(label));
+                        axis.tick_mark_skip = Some(u32::from(mark));
                     }
-                    let label = u16_at(record.data, 2)?;
-                    let mark = u16_at(record.data, 4)?;
-                    if !(1..=31999).contains(&label) || !(1..=31999).contains(&mark) {
-                        return Err(unsupported("invalid BIFF series axis skip interval"));
+                    // An interval outside the record's range is left out, not
+                    // rejected: without it every label is drawn.
+                    Some(axis) if axis.kind == 0 && record.data.len() == 8 => {
+                        let skip = |offset| {
+                            let skip = u16_at(record.data, offset).ok();
+                            skip.filter(|skip| (1..=31999).contains(skip))
+                                .map(u32::from)
+                        };
+                        axis.tick_label_skip = skip(2);
+                        axis.tick_mark_skip = skip(4);
                     }
-                    axis.reversed = u16_at(record.data, 6)? & 4 != 0;
-                    axis.tick_label_skip = Some(u32::from(label));
-                    axis.tick_mark_skip = Some(u32::from(mark));
+                    _ => {}
+                }
+            }
+            id::AXC_EXT => {
+                // MS-XLS 2.4.9: the flags follow eight 2-byte fields.
+                if let Some(axis) = stack.last_mut().and_then(|b| b.axis.as_mut()) {
+                    axis.date_axis = u16_at(record.data, 16).is_ok_and(|flags| flags & 0x10 != 0);
+                }
+            }
+            id::CAT_LAB => {
+                // MS-XLS 2.4.38: FrtHeaderOld, wOffset, at, cAutoCatLabelReal.
+                if let Some(axis) = stack.last_mut().and_then(|b| b.axis.as_mut()) {
+                    axis.auto_label_skip = u16_at(record.data, 8).is_ok_and(|flags| flags & 1 != 0);
                 }
             }
             id::VALUE_RANGE => {

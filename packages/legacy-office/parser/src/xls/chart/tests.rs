@@ -1233,3 +1233,77 @@ fn data_labels_take_the_format_of_their_text() {
         (code("0.00%"), code("0%"))
     );
 }
+
+/// `formatted_chart` whose category axis holds `records`.
+fn category_axis_model(records: &[(u16, Vec<u8>)]) -> ooxml_common::chart::ChartModel {
+    let mut owned = formatted_chart([Some(14), None]);
+    let begin = owned.iter().position(|r| r.0 == 0x101d).unwrap() + 2;
+    owned.splice(begin..begin, records.iter().cloned());
+    project_formats(&owned, &|_| None)
+}
+
+/// AxcExt with catMajor `months` and the given flags.
+fn axc_ext(months: u16, flags: u16) -> (u16, Vec<u8>) {
+    record(0x1062, u16s(&[0, 0, months, 1, 1, 0, 0, 0, flags]))
+}
+
+fn cat_lab(auto: u16) -> (u16, Vec<u8>) {
+    record(0x0856, u16s(&[0x0856, 0, 100, 2, auto, 0]))
+}
+
+#[test]
+fn category_axis_takes_the_intervals_of_its_labels_and_ticks() {
+    let range = |label, mark| record(0x1020, u16s(&[1, label, mark, 1]));
+    let skips = |records: &[(u16, Vec<u8>)]| {
+        let model = category_axis_model(records);
+        assert_eq!(model.cat_axis_is_date, None);
+        (
+            model.cat_axis_tick_label_skip,
+            model.cat_axis_tick_mark_skip,
+        )
+    };
+    assert_eq!(skips(&[]), (None, None));
+    assert_eq!(skips(&[range(2, 3)]), (Some(2), Some(3)));
+    // Automatic everything but fDateAxis: still a category axis.
+    let category = axc_ext(1, 0xef);
+    assert_eq!(
+        skips(&[range(2, 3), category.clone(), cat_lab(0)]),
+        (Some(2), Some(3))
+    );
+    // cAutoCatLabelReal: catLabel is not the author's interval.
+    assert_eq!(skips(&[range(2, 3), category, cat_lab(1)]), (None, Some(3)));
+    // An unusable interval is left out; it does not cost the chart.
+    assert_eq!(skips(&[range(0, 32_000)]), (None, None));
+    assert_eq!(skips(&[record(0x1020, vec![1, 0, 2])]), (None, None));
+}
+
+#[test]
+fn date_axis_keeps_one_label_per_category() {
+    let range = record(0x1020, u16s(&[1, 2, 3, 1]));
+    // The all-automatic date axis Excel writes, then an authored interval.
+    for flags in [0xff, 0x53] {
+        let model = category_axis_model(&[range.clone(), axc_ext(2, flags)]);
+        assert_eq!(model.cat_axis_tick_label_skip, None);
+        assert_eq!(model.cat_axis_tick_mark_skip, None);
+        assert_eq!(model.cat_axis_is_date, None);
+        assert_eq!(model.cat_axis_format_code.as_deref(), Some("m/d/yy"));
+        assert_eq!(model.categories, ["45000", "45001"]);
+    }
+}
+
+#[test]
+fn secondary_category_axis_does_not_set_the_primary_intervals() {
+    let axis = |axis_group, date_axis| super::reader::Axis {
+        axis_group,
+        date_axis,
+        tick_label_skip: Some(2),
+        tick_mark_skip: Some(3),
+        ..Default::default()
+    };
+    let owned = formatted_chart([None, None]);
+    let mut raw = read(&as_records(&owned)).unwrap();
+    raw.axes = vec![axis(0, true), axis(1, false)];
+    let model = project(&raw, &palette(), &|_| None).unwrap();
+    assert_eq!(model.cat_axis_tick_label_skip, None);
+    assert_eq!(model.cat_axis_tick_mark_skip, None);
+}
