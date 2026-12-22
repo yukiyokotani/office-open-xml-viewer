@@ -42,7 +42,7 @@ import {
   tableFragmentPastBandPt,
   wordOverBandExactRow,
   wordOverPageCantSplitRow,
-  wordDefersCellOwnedAnchorPastPageBand,
+  WORD_CELL_OWNED_ANCHOR_PAGE_CUT,
   wordRelocatesAuthoredHeightRowAtPageBoundary,
   wordRelocatesParallelParagraphRowCut,
   wordGridFramePreservesEmptyCarrierReference,
@@ -3206,37 +3206,6 @@ export function pageEndClipBounds(ink: LayoutRect, flow: LayoutRect): LayoutRect
   return { xPt, yPt, widthPt: rightPt - xPt, heightPt: flow.yPt + flow.heightPt - yPt };
 }
 
-function firstCellAnchorPastPageBand(
-  fragment: TableFragmentLayout,
-  pageBottomPt: number,
-): number {
-  for (let rowIndex = 0; rowIndex < fragment.rows.length; rowIndex += 1) {
-    const row = fragment.rows[rowIndex]!;
-    for (const cell of row.cells) {
-      // The block positions of a turned cell run along its turned axis.
-      if (cell.verticalText) continue;
-      for (const block of cell.blocks) {
-        const paragraph = block.layout;
-        if (paragraph.kind !== 'paragraph') continue;
-        for (const drawing of paragraph.drawings) {
-          if (drawing.anchorLayer?.layoutInCell !== true
-            || drawing.anchorLayer.cellContainment === true
-            || drawing.anchorLayer.verticalOwnership !== 'host'
-            || drawing.orientation === 'upright-physical') continue;
-          // An overlay placed from the cell content top is measured from
-          // there, as it is painted (page-layers.ts).
-          const bottomPt = (drawing.anchorLayer.cellTopVertical
-            ? cell.contentBounds.yPt - (cell.blockShiftPt ?? 0) + drawing.flowBounds.yPt
-            : tableCellBlockPlacement(cell, block).yPt + drawing.flowBounds.yPt - paragraph.flowBounds.yPt)
-            + drawing.flowBounds.heightPt;
-          if (bottomPt > pageBottomPt + EPSILON_PT) return rowIndex;
-        }
-      }
-    }
-  }
-  return -1;
-}
-
 /** How a selection pass prepares the row at one fragment position
  * ({@link takeTableFragment}): `final`, the track a previous pass's
  * materialization gave that position (absent before one did), and `seed`,
@@ -4556,38 +4525,12 @@ function takeTableFragmentPass(
     });
   }
   let { fragment, pastBandPt } = materializeFragment(source, selected, context);
-  // §20.4.2.3 identifies the drawing as cell-owned; it does not specify this
-  // page-cut choice. An overlapping drawing need not enlarge row flow height,
-  // so a legal text cut can leave its image outside the body band. The bounded
-  // Word choice and counterexamples are owned by WORD_CELL_OWNED_ANCHOR_PAGE_CUT.
-  const pageBottomPt = context.placement.cursor.yPt + context.availableHeightPt;
+  // A picture of a cell never moves its row.
+  void WORD_CELL_OWNED_ANCHOR_PAGE_CUT;
   // Before the clip of materializeFragment: rows are given back by the
   // extent the fragment needs, not by the extent the clip leaves it.
   const overBand = (): boolean => pastBandPt > EPSILON_PT
     || fragment.advancePt > context.availableHeightPt + EPSILON_PT;
-  while (wordDefersCellOwnedAnchorPastPageBand({
-    compatibility: context.compatibility,
-    availableHeightPt: context.availableHeightPt,
-    freshPageHeightPt: context.freshPageHeightPt,
-    epsilonPt: EPSILON_PT,
-  })) {
-    const conflictIndex = firstCellAnchorPastPageBand(fragment, pageBottomPt);
-    if (conflictIndex < 0) break;
-    const conflict = selected[conflictIndex];
-    const authoredRow = conflict && sourceRowFor(source, conflict.logicalRowIndex);
-    if (conflict?.ownership !== 'source' || conflict.fragmentIndex !== 0
-      || authoredRow?.heightRule !== 'atLeast' || authoredRow.cantSplit) break;
-    if (selected.slice(0, conflictIndex).every((item) => item.ownership !== 'source')) {
-      return passOf({ fragment: null, nextCursor: cursor, requiresFreshPage: true });
-    }
-    selected.splice(conflictIndex);
-    nextCursor = Object.freeze({
-      rowIndex: inputRowIndexOf(source, conflict.logicalRowIndex),
-      rowFragmentIndex: 0,
-      cells: Object.freeze([]),
-    });
-    ({ fragment, pastBandPt } = materializeFragment(source, selected, context));
-  }
   {
     // A producer row that cuts in place (TableRowFormatInput.cutsInPlace),
     // admitted whole only because whole-row selection does not reserve the

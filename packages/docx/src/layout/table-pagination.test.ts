@@ -1367,7 +1367,8 @@ describe('retained table pagination', () => {
     expect(result.nextCursor).toEqual(cursor);
   });
 
-  it('defers a split row when its cell-owned anchor would paint beyond the page', () => {
+  // WORD_CELL_OWNED_ANCHOR_PAGE_CUT
+  it('cuts a row by its text where a picture of its cell ends past the page', () => {
     const first = paragraph('anchored', [20]);
     const anchored = layoutParagraph({
       ...first,
@@ -1395,73 +1396,31 @@ describe('retained table pagination', () => {
         },
       }],
     });
-    const base = row(0, 49, { heightRule: 'atLeast', paragraph: anchored });
-    const source = acquisition([{
-      ...base,
-      cells: [{
-        ...base.cells[0]!,
-        blocks: [anchored, paragraph('trailing-1', [20]), paragraph('trailing-2', [20]),
-          paragraph('trailing-3', [20]), paragraph('trailing-4', [20])]
-          .map((layout, sourceBlockIndex) => ({
-            layout, sourceBlockIndex,
-          })),
-      }],
-    }]);
+    const pictureRow = (index: number) => {
+      const base = row(index, 49, { heightRule: 'atLeast', paragraph: anchored });
+      return { ...base, cells: [{ ...base.cells[0]!,
+        blocks: [anchored, ...[1, 2, 3, 4].map((n) => paragraph(`trailing-${n}`, [20]))]
+          .map((layout, sourceBlockIndex) => ({ layout, sourceBlockIndex })),
+      }] };
+    };
+    const source = acquisition([pictureRow(0)]);
 
-    const constrained = take(source, 60, startTableFragmentCursor(), {
-      freshPageHeightPt: 150,
+    const constrained = take(source, 60, startTableFragmentCursor(), { freshPageHeightPt: 150 });
+    expect(rangesOf(constrained, 0)![0]).toHaveLength(3);
+    expect(constrained.fragment?.rows[0]?.cells[0]?.blocks[0]?.layout).toMatchObject({
+      drawings: [{ flowBounds: { heightPt: 70 } }],
     });
-    expect(constrained.fragment).toBeNull();
-    expect(constrained.requiresFreshPage).toBe(true);
+    expect(constrained.nextCursor?.rowFragmentIndex).toBe(1);
 
-    const stillVisible = take(source, 90, startTableFragmentCursor(), {
-      freshPageHeightPt: 150,
-    });
-    expect(stillVisible.fragment?.rows[0]?.fragmentIndex).toBe(0);
-    expect(stillVisible.nextCursor?.rowFragmentIndex).toBe(1);
+    const withPrecedingRow = acquisition([row(0, 20), pictureRow(1)]);
+    const cut = take(withPrecedingRow, 80, startTableFragmentCursor(), { freshPageHeightPt: 150 });
+    expect(cut.fragment?.rows.map((item) => item.logicalRowIndex)).toEqual([0, 1]);
+    expect(rangesOf(cut, 1)![0]).toHaveLength(3);
 
-    const fresh = take(source, 150, startTableFragmentCursor(), {
-      freshPageHeightPt: 150,
-    });
-    expect(fresh.fragment?.rows).toHaveLength(1);
-    expect(fresh.nextCursor).toBeNull();
-
-    const preceding = row(0, 20);
-    const following = { ...base, logicalRowIndex: 1, cells: source.input.rows[0]!.cells };
-    const withPrecedingRow = acquisition([preceding, following]);
-    const cut = take(withPrecedingRow, 80, startTableFragmentCursor(), {
-      freshPageHeightPt: 150,
-    });
-    expect(cut.fragment?.rows.map((item) => item.logicalRowIndex)).toEqual([0]);
-    expect(cut.nextCursor?.rowIndex).toBe(1);
-    expect(cut.nextCursor?.rowFragmentIndex).toBe(0);
-
-    // The drawing of a centred or low cell is measured where it is painted:
-    // the shift of the content counts once. The 100pt cell holds one 20pt
-    // line, so the drawing ends at 40 + 80 or at 80 + 80.
-    const aligned = (vAlign: 'center' | 'bottom', availablePt: number) => take(acquisition([{
-      ...base,
-      heightPt: 100,
-      cells: [{ ...base.cells[0]!, vAlign, blocks: [{ layout: anchored, sourceBlockIndex: 0 }] }],
-    }]), availablePt, startTableFragmentCursor(), { freshPageHeightPt: 300 }).fragment;
-    expect(aligned('center', 121)?.rows).toHaveLength(1);
-    expect(aligned('center', 119)).toBeNull();
-    expect(aligned('bottom', 161)?.rows).toHaveLength(1);
-    expect(aligned('bottom', 159)).toBeNull();
-
-    // The blocks of a turned cell run along its turned axis, so they say
-    // nothing about the end of the page.
-    const turned = take(acquisition([preceding, {
-      ...base,
-      logicalRowIndex: 1,
-      heightPt: 60,
-      cells: [{
-        ...base.cells[0]!,
-        verticalText: { mode: 'vert' as const, lineLengthPt: 60, requiredLineLengthPt: 60 },
-        blocks: [{ layout: anchored, sourceBlockIndex: 0 }],
-      }],
-    }]), 90, startTableFragmentCursor(), { freshPageHeightPt: 300 }).fragment;
-    expect(turned?.rows).toHaveLength(2);
+    // Only the atLeast minimum moves the row.
+    const minimum = take(withPrecedingRow, 60, startTableFragmentCursor(), { freshPageHeightPt: 150 });
+    expect(minimum.fragment?.rows.map((item) => item.logicalRowIndex)).toEqual([0]);
+    expect(minimum.nextCursor).toMatchObject({ rowIndex: 1, rowFragmentIndex: 0 });
   });
 
   it('keeps a table-cell paragraph widow off the next page', () => {

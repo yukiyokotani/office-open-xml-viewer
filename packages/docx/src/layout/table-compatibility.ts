@@ -687,7 +687,7 @@ export const WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY = defineCompatibilityRule({
     version: '16.113.2',
     platform: 'macOS 27.0',
   },
-  description: 'Word relocates an ordinary splittable exact-height row, or an atLeast row whose authored minimum governs its complete height, when that height exceeds the remaining page band and fits a fresh page. A shorter atLeast minimum permits content fragmentation; an auto row may fragment. Tested with cantSplit on/off, fitting/overflow bands, and keepLines/widow controls. Repeated headers and atLeast rows expanded by content are outside this observation.',
+  description: 'Word relocates an ordinary splittable exact-height or atLeast row when its authored height exceeds the remaining page band and the row fits a fresh page. An atLeast minimum that fits the band permits content fragmentation; an auto row may fragment. Tested with cantSplit on/off, fitting/overflow bands, and keepLines/widow controls. An atLeast row that its content makes higher than the minimum moves too when the minimum does not fit, and is cut between its lines when it does: Windows Word 16.0.20625, modes 14 and 15 with equal results, 70 cases each, a row of six 12.65pt lines as the first or second row, minimum none, 50, 60, 70 and 90pt, 30 to 72pt left. With 58pt left the row with a 60pt minimum moves whole and the one with 50pt keeps four lines. Repeated headers are outside this observation.',
 });
 
 export const WORD_CELL_OWNED_ANCHOR_PAGE_CUT = defineCompatibilityRule({
@@ -696,24 +696,11 @@ export const WORD_CELL_OWNED_ANCHOR_PAGE_CUT = defineCompatibilityRule({
     kind: 'office-observation',
     syntheticFixtureId: 'cell-owned-anchor-page-band-boundary',
     application: 'Microsoft Word',
-    version: '16.113.2',
-    platform: 'macOS 27.0',
+    version: '16.0.20625',
+    platform: 'Windows',
   },
-  description: 'For an atLeast row without cantSplit containing a layoutInCell, allowOverlap wrapNone image, Word permits the image past its row border while the image stays in the page body band. Controlled preceding-spacing cases at 0pt and 40pt kept the row; at 80pt Word moved the complete row to the next page. A separate near-edge control confirmed that trailing empty cell paragraphs may still form an empty row continuation. Other anchor wrap/row-height combinations and over-page images are outside this observation.',
+  description: 'A picture that a table cell owns (layoutInCell, allowOverlap, wrapNone) never moves its row to the next page: the text of the row alone decides whether the row is cut and where, and the picture is painted whole, past the row border, past the end of the page band and past the sheet. Windows Word controls, modes 14 and 15 with equal results, 76 cases, the first or second row of a table, atLeast 42.3pt and auto: a cell with a 70.9pt picture 10.3pt below its top and five empty paragraphs below its anchor (six lines of 14.55pt), with and without contextualSpacing, 40 to 100pt left on the page, and pictures of 110.2 and 141.7pt. Every row is cut between its lines as without the picture. A row moves only where its atLeast minimum does not fit (40pt left); the auto row is cut there too. Word for Mac 16.113.2 differs: its row stayed with 0 and 40pt of space before it and moved with 80pt. The viewer follows Windows. Other wrap modes and cantSplit rows with a picture were not measured.',
 });
-
-/** Compatibility choice governed by {@link WORD_CELL_OWNED_ANCHOR_PAGE_CUT}.
- * Geometry detection remains in the table paginator; this gate only chooses
- * the observed Word page cut when a fresh page offers more room. */
-export function wordDefersCellOwnedAnchorPastPageBand(input: Readonly<{
-  compatibility: 'word' | 'standard';
-  availableHeightPt: number;
-  freshPageHeightPt: number;
-  epsilonPt: number;
-}>): boolean {
-  return input.compatibility === 'word'
-    && input.availableHeightPt + input.epsilonPt < input.freshPageHeightPt;
-}
 
 export const WORD_PARALLEL_PARAGRAPH_ROW_CUT = defineCompatibilityRule({
   id: 'word-parallel-paragraph-row-cut',
@@ -1100,9 +1087,8 @@ export function wordOverPageCantSplitRow(input: Readonly<{
 /** Word observation under {@link WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY}.
  * ECMA-376 §§17.4.6, 17.4.80 define cantSplit and row-height constraints but
  * do not prescribe this page-cut choice. Limit relocation to a first fragment
- * whose complete row fits a fresh page. The atLeast observation covered rows
- * whose content stayed below the authored minimum; content-expanded atLeast
- * rows and over-page rows are outside the tested boundary. */
+ * whose complete row fits a fresh page; over-page rows are outside the tested
+ * boundary. */
 export function wordRelocatesAuthoredHeightRowAtPageBoundary(input: Readonly<{
   compatibility: 'word' | 'standard';
   heightRule: 'auto' | 'atLeast' | 'exact';
@@ -1117,8 +1103,6 @@ export function wordRelocatesAuthoredHeightRowAtPageBoundary(input: Readonly<{
     && !input.repeatedHeader
     && (input.heightRule === 'exact' || input.heightRule === 'atLeast')
     && input.authoredHeightPt !== null
-    && (input.heightRule === 'exact'
-      || input.wholeHeightPt <= input.authoredHeightPt + input.epsilonPt)
     && input.authoredHeightPt > input.availableHeightPt + input.epsilonPt
     && input.wholeHeightPt <= input.freshAvailableHeightPt + input.epsilonPt;
 }
