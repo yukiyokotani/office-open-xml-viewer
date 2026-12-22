@@ -8,6 +8,8 @@ set font=1000px sans-serif
 set font=10px sans-serif
 save
 set font=10.5px sans-serif
+set font=1000px sans-serif
+set font=10.5px sans-serif
 restore
 set font=bold 14.700000000000001px Calibri, sans-serif
 set fillStyle=#333
@@ -246,13 +248,18 @@ fillText "Sep" 456.1913,315.95 fs=#555 font=11px sans-serif al=center bl=top
 fillText "Oct" 499.4138,315.95 fs=#555 font=11px sans-serif al=center bl=top
 fillText "Nov" 542.6363,315.95 fs=#555 font=11px sans-serif al=center bl=top
 fillText "Dec" 585.8588,315.95 fs=#555 font=11px sans-serif al=center bl=top
+save
+set font=14.700000000000001px Calibri, sans-serif
+set font=1000px Calibri, sans-serif
+set font=14.700000000000001px Calibri, sans-serif
+restore
 set font=10.5px sans-serif
 set textBaseline=middle
 set fillStyle=#4472C4
-fillRect 624.27,212.8625,7.35,7.35 fs=#4472C4
+fillRect 624.27,208.715,7.35,7.35 fs=#4472C4
 set fillStyle=#333
 set textAlign=left
-fillText "A" 635.62,216.5375 fs=#333 font=10.5px sans-serif al=left bl=middle
+fillText "A" 635.62,212.39 fs=#333 font=10.5px sans-serif al=left bl=middle
 save
 set font=bold 10.5px sans-serif
 set fillStyle=#555
@@ -543,6 +550,8 @@ set font=1000px sans-serif
 set font=10px sans-serif
 save
 set font=10.5px sans-serif
+set font=1000px sans-serif
+set font=10.5px sans-serif
 restore
 set font=1000px sans-serif
 set font=10.5px sans-serif
@@ -732,17 +741,22 @@ moveTo 582.27,317.27
 lineTo 582.27,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
+save
+set font=14.700000000000001px Calibri, sans-serif
+set font=1000px Calibri, sans-serif
+set font=14.700000000000001px Calibri, sans-serif
+restore
 set font=10.5px sans-serif
 set textBaseline=middle
 set fillStyle=#4472C4
-fillRect 599.07,204.515,7.35,7.35 fs=#4472C4
+fillRect 599.07,200.3675,7.35,7.35 fs=#4472C4
 set fillStyle=#333
 set textAlign=left
-fillText "Alpha" 610.42,208.19 fs=#333 font=10.5px sans-serif al=left bl=middle
+fillText "Alpha" 610.42,204.0425 fs=#333 font=10.5px sans-serif al=left bl=middle
 set fillStyle=#ED7D31
-fillRect 599.07,221.21,7.35,7.35 fs=#ED7D31
+fillRect 599.07,217.0625,7.35,7.35 fs=#ED7D31
 set fillStyle=#333
-fillText "Beta" 610.42,224.885 fs=#333 font=10.5px sans-serif al=left bl=middle
+fillText "Beta" 610.42,220.7375 fs=#333 font=10.5px sans-serif al=left bl=middle
 save
 set font=bold 10.5px sans-serif
 set fillStyle=#555
@@ -765,6 +779,8 @@ set font=10px sans-serif
 set font=1000px sans-serif
 set font=10px sans-serif
 save
+set font=10.5px sans-serif
+set font=1000px sans-serif
 set font=10.5px sans-serif
 restore
 save
@@ -952,16 +968,21 @@ moveTo 26.455,335.45
 lineTo 30.775,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
+save
+set font=14.700000000000001px Calibri, sans-serif
+set font=1000px Calibri, sans-serif
+set font=14.700000000000001px Calibri, sans-serif
+restore
 set font=10.5px sans-serif
 set fillStyle=#4472C4
-fillRect 599.07,204.515,7.35,7.35 fs=#4472C4
+fillRect 599.07,200.3675,7.35,7.35 fs=#4472C4
 set fillStyle=#333
 set textAlign=left
-fillText "Alpha" 610.42,208.19 fs=#333 font=10.5px sans-serif al=left bl=middle
+fillText "Alpha" 610.42,204.0425 fs=#333 font=10.5px sans-serif al=left bl=middle
 set fillStyle=#ED7D31
-fillRect 599.07,221.21,7.35,7.35 fs=#ED7D31
+fillRect 599.07,217.0625,7.35,7.35 fs=#ED7D31
 set fillStyle=#333
-fillText "Beta" 610.42,224.885 fs=#333 font=10.5px sans-serif al=left bl=middle
+fillText "Beta" 610.42,220.7375 fs=#333 font=10.5px sans-serif al=left bl=middle
 restore"
 `;
 
@@ -998,6 +1019,8 @@ set font=10px sans-serif
 set font=1000px sans-serif
 set font=10px sans-serif
 save
+set font=10.5px sans-serif
+set font=1000px sans-serif
 set font=10.5px sans-serif
 restore
 set font=1000px sans-serif
@@ -1279,27 +1302,32 @@ rotate -1.5708
 set textAlign=center
 fillText "Margin %" 0,0 fs=#555 font=bold 10.5px sans-serif al=center bl=middle
 restore
+save
+set font=14.700000000000001px Calibri, sans-serif
+set font=1000px Calibri, sans-serif
+set font=14.700000000000001px Calibri, sans-serif
+restore
 set font=10.5px sans-serif
 set fillStyle=#4472C4
-fillRect 583.32,204.515,16.8,7.35 fs=#4472C4
+fillRect 583.32,200.3675,16.8,7.35 fs=#4472C4
 set fillStyle=#333
 set textAlign=left
-fillText "Rev" 604.12,208.19 fs=#333 font=10.5px sans-serif al=left bl=middle
+fillText "Rev" 604.12,204.0425 fs=#333 font=10.5px sans-serif al=left bl=middle
 set fillStyle=#ED7D31
 set strokeStyle=#ED7D31
 set lineWidth=1.575
 beginPath
-moveTo 583.32,224.885
-lineTo 600.12,224.885
+moveTo 583.32,220.7375
+lineTo 600.12,220.7375
 stroke ss=#ED7D31 lw=1.575 dash=
 set lineWidth=1
 save
 beginPath
-arc 591.72,224.885,3.045,0,6.2832
+arc 591.72,220.7375,3.045,0,6.2832
 fill fs=#ED7D31 ga=1
 restore
 set fillStyle=#333
-fillText "Margin" 604.12,224.885 fs=#333 font=10.5px sans-serif al=left bl=middle
+fillText "Margin" 604.12,220.7375 fs=#333 font=10.5px sans-serif al=left bl=middle
 restore"
 `;
 
@@ -1355,6 +1383,8 @@ restore"
 exports[`renderChart draw-call signature (characterization) > is stable for: line+markers+legend+axisTitles+12cats 1`] = `
 "save
 save
+set font=10.5px sans-serif
+set font=1000px sans-serif
 set font=10.5px sans-serif
 restore
 set font=1000px sans-serif
@@ -1952,39 +1982,44 @@ fillText "Sep" 448.3717,317.95 fs=#555 font=16.2px sans-serif al=center bl=top
 fillText "Oct" 491.1283,317.95 fs=#555 font=16.2px sans-serif al=center bl=top
 fillText "Nov" 533.885,317.95 fs=#555 font=16.2px sans-serif al=center bl=top
 fillText "Dec" 576.6417,317.95 fs=#555 font=16.2px sans-serif al=center bl=top
+save
+set font=14.700000000000001px Calibri, sans-serif
+set font=1000px Calibri, sans-serif
+set font=14.700000000000001px Calibri, sans-serif
+restore
 set font=10.5px sans-serif
 set textBaseline=middle
 set fillStyle=#4472C4
 set strokeStyle=#4472C4
 set lineWidth=1.575
 beginPath
-moveTo 614.82,208.19
-lineTo 631.62,208.19
+moveTo 614.82,204.0425
+lineTo 631.62,204.0425
 stroke ss=#4472C4 lw=1.575 dash=
 set lineWidth=2.3625
 save
 beginPath
-arc 623.22,208.19,3.045,0,6.2832
+arc 623.22,204.0425,3.045,0,6.2832
 fill fs=#4472C4 ga=1
 restore
 set fillStyle=#333
 set textAlign=left
-fillText "A" 635.62,208.19 fs=#333 font=10.5px sans-serif al=left bl=middle
+fillText "A" 635.62,204.0425 fs=#333 font=10.5px sans-serif al=left bl=middle
 set fillStyle=#ED7D31
 set strokeStyle=#ED7D31
 set lineWidth=1.575
 beginPath
-moveTo 614.82,224.885
-lineTo 631.62,224.885
+moveTo 614.82,220.7375
+lineTo 631.62,220.7375
 stroke ss=#ED7D31 lw=1.575 dash=
 set lineWidth=2.3625
 save
 beginPath
-arc 623.22,224.885,3.045,0,6.2832
+arc 623.22,220.7375,3.045,0,6.2832
 fill fs=#ED7D31 ga=1
 restore
 set fillStyle=#333
-fillText "B" 635.62,224.885 fs=#333 font=10.5px sans-serif al=left bl=middle
+fillText "B" 635.62,220.7375 fs=#333 font=10.5px sans-serif al=left bl=middle
 save
 set font=bold 10.5px sans-serif
 set fillStyle=#555
@@ -2013,6 +2048,8 @@ restore"
 exports[`renderChart draw-call signature (characterization) > is stable for: pie+legendR+dataLabels 1`] = `
 "save
 save
+set font=10.5px sans-serif
+set font=1000px sans-serif
 set font=10.5px sans-serif
 restore
 set font=bold 14.700000000000001px Calibri, sans-serif
@@ -2046,26 +2083,33 @@ set fillStyle=#A9D18E
 fill fs=#A9D18E ga=1
 set fillStyle=#fff
 fillText "25%" 256.6041,167.7941 fs=#fff font=bold 13.141800000000002px sans-serif al=center bl=middle
+save
+set font=14.700000000000001px Calibri, sans-serif
+set font=1000px Calibri, sans-serif
+set font=14.700000000000001px Calibri, sans-serif
+restore
 set font=10.5px sans-serif
 set fillStyle=#4472C4
-fillRect 617.97,199.58,7.35,7.35 fs=#4472C4
+fillRect 617.97,192.02,7.35,7.35 fs=#4472C4
 set fillStyle=#333
 set textAlign=left
-fillText "Q1" 629.32,203.255 fs=#333 font=10.5px sans-serif al=left bl=middle
+fillText "Q1" 629.32,195.695 fs=#333 font=10.5px sans-serif al=left bl=middle
 set fillStyle=#ED7D31
-fillRect 617.97,216.275,7.35,7.35 fs=#ED7D31
+fillRect 617.97,208.715,7.35,7.35 fs=#ED7D31
 set fillStyle=#333
-fillText "Q2" 629.32,219.95 fs=#333 font=10.5px sans-serif al=left bl=middle
+fillText "Q2" 629.32,212.39 fs=#333 font=10.5px sans-serif al=left bl=middle
 set fillStyle=#A9D18E
-fillRect 617.97,232.97,7.35,7.35 fs=#A9D18E
+fillRect 617.97,225.41,7.35,7.35 fs=#A9D18E
 set fillStyle=#333
-fillText "Q3" 629.32,236.645 fs=#333 font=10.5px sans-serif al=left bl=middle
+fillText "Q3" 629.32,229.085 fs=#333 font=10.5px sans-serif al=left bl=middle
 restore"
 `;
 
 exports[`renderChart draw-call signature (characterization) > is stable for: radar+filled+legend 1`] = `
 "save
 save
+set font=10.5px sans-serif
+set font=1000px sans-serif
 set font=10.5px sans-serif
 restore
 set font=bold 14.700000000000001px Calibri, sans-serif
@@ -2372,34 +2416,41 @@ set strokeStyle=#ED7D31
 setLineDash
 stroke ss=#ED7D31 lw=2 dash=
 setLineDash
+save
+set font=14.700000000000001px Calibri, sans-serif
+set font=1000px Calibri, sans-serif
+set font=14.700000000000001px Calibri, sans-serif
+restore
 set font=10.5px sans-serif
 set fillStyle=#4472C4
 set strokeStyle=#4472C4
 set lineWidth=1.575
 beginPath
-moveTo 614.82,211.6025
-lineTo 631.62,211.6025
+moveTo 614.82,204.0425
+lineTo 631.62,204.0425
 stroke ss=#4472C4 lw=1.575 dash=
 set lineWidth=2
 set fillStyle=#333
 set textAlign=left
-fillText "X" 635.62,211.6025 fs=#333 font=10.5px sans-serif al=left bl=middle
+fillText "X" 635.62,204.0425 fs=#333 font=10.5px sans-serif al=left bl=middle
 set fillStyle=#ED7D31
 set strokeStyle=#ED7D31
 set lineWidth=1.575
 beginPath
-moveTo 614.82,228.2975
-lineTo 631.62,228.2975
+moveTo 614.82,220.7375
+lineTo 631.62,220.7375
 stroke ss=#ED7D31 lw=1.575 dash=
 set lineWidth=2
 set fillStyle=#333
-fillText "Y" 635.62,228.2975 fs=#333 font=10.5px sans-serif al=left bl=middle
+fillText "Y" 635.62,220.7375 fs=#333 font=10.5px sans-serif al=left bl=middle
 restore"
 `;
 
 exports[`renderChart draw-call signature (characterization) > is stable for: scatter+lineMarker+axisTitles 1`] = `
 "save
 save
+set font=10.5px sans-serif
+set font=1000px sans-serif
 set font=10.5px sans-serif
 restore
 set font=bold 14.700000000000001px Calibri, sans-serif
@@ -2670,26 +2721,31 @@ lineTo 509.825,98.8571
 closePath
 fill fs=#4472C4 ga=1
 restore
+save
+set font=14.700000000000001px Calibri, sans-serif
+set font=1000px Calibri, sans-serif
+set font=14.700000000000001px Calibri, sans-serif
+restore
 set font=10.5px sans-serif
 set textBaseline=middle
 set lineWidth=1.575
 beginPath
-moveTo 608.52,216.5375
-lineTo 625.32,216.5375
+moveTo 608.52,212.39
+lineTo 625.32,212.39
 stroke ss=#4472C4 lw=1.575 dash=
 set lineWidth=1.5
 save
 beginPath
-moveTo 616.92,213.4925
-lineTo 619.965,216.5375
-lineTo 616.92,219.5825
-lineTo 613.875,216.5375
+moveTo 616.92,209.345
+lineTo 619.965,212.39
+lineTo 616.92,215.435
+lineTo 613.875,212.39
 closePath
 fill fs=#4472C4 ga=1
 restore
 set fillStyle=#333
 set textAlign=left
-fillText "S1" 629.32,216.5375 fs=#333 font=10.5px sans-serif al=left bl=middle
+fillText "S1" 629.32,212.39 fs=#333 font=10.5px sans-serif al=left bl=middle
 save
 set font=bold 10.5px sans-serif
 set fillStyle=#555
@@ -3153,6 +3209,8 @@ set font=10px sans-serif
 set font=1000px sans-serif
 set font=10px sans-serif
 save
+set font=10.5px sans-serif
+set font=1000px sans-serif
 set font=10.5px sans-serif
 restore
 set font=1000px sans-serif

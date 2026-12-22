@@ -1102,9 +1102,12 @@ export function measuredLegendReserve(
     const maxTextPx = sideLegendMaxContentW(w, ptToPx) - textX;
     const lines: string[][] = [];
     const lineHeights: number[] = [];
+    const lineBoxes = new Map<string, number>();
     sideWidths = entries.map((entry, index) => {
       setLegendFont(ctx, entryStyles[index], ptToPx);
-      lineHeights.push(fontLineBoxPx(ctx, fontSizes[index]));
+      let lineH = lineBoxes.get(ctx.font);
+      if (lineH == null) lineBoxes.set(ctx.font, lineH = fontLineBoxPx(ctx, fontSizes[index]));
+      lineHeights.push(lineH);
       const fits = textWidths[index] <= maxTextPx;
       lines.push(fits ? authoredTextLines(entry.label) : wrapLegendEntry(ctx, entry.label, maxTextPx));
       return textX + (fits ? textWidths[index]
@@ -1352,7 +1355,11 @@ export function drawLegend(
     labelLines[i].slice(0, fittingLines).forEach((line, lineIndex) =>
       // Preserve the established single-line baseline byte-for-byte. Extra
       // wrapped lines continue at one line interval.
-      ctx.fillText(line, lx + sw + gap, textTop + lineH * (lineIndex + 0.5))
+      ctx.fillText(
+        lineIndex + 1 === fittingLines && fittingLines < labelLines[i].length
+          ? elideToWidth(ctx, `${line}…`, maxTextPx) : line,
+        lx + sw + gap, textTop + lineH * (lineIndex + 0.5),
+      )
     );
     ry += entryH;
   }
@@ -1408,15 +1415,20 @@ export function drawLegendForLayout(
   const contentW = leg.sideContentW;
   let sideY = py0;
   let sideH = ph;
-  if (leg.sideRows) {
-    const { rowH, lines } = leg.sideRows;
+  const ml = chart.legendManualLayout;
+  // Without a size a manual layout only moves the automatic side legend.
+  const rows = ml?.w == null && ml?.h == null ? leg.sideRows : undefined;
+  if (rows) {
+    const { rowH, lines, lineHeights, extra } = rows;
     const { endMargin, titleExtra, topRightEdge } = OFFICE_SIDE_LEGEND_PT;
     // `topBand` also holds a gap; without one there is no title.
     const top = topBand > LEGEND_TITLE_GAP_PX
       ? chartTitleLineBoxesPx(ctx, chart, w, chartTitleFontPx(chart, h, ptToPx)) + titleExtra * ptToPx : 0;
     const room = Math.max(0, h - top - 2 * endMargin * ptToPx);
     const count = Math.max(1, Math.min(lines.length, Math.floor(room / rowH)));
-    sideH = Math.min(room, rowH * count);
+    // An entry higher than the chart keeps the lines that fit.
+    sideH = Math.min(Math.max(0, h - top), rowH <= room ? rowH * count
+      : lineHeights[0] * Math.max(1, Math.floor(room / lineHeights[0])) + extra);
     sideY = y + top + (chart.legendPos === 'tr' && count === lines.length
       ? Math.min(topRightEdge * ptToPx, (h - top - sideH) / 2)
       : (h - top - sideH) / 2);
@@ -1454,13 +1466,11 @@ export function drawLegendForLayout(
   // `<c:legend><c:manualLayout>` (§21.2.2.31) wins over the side-based
   // rectangle. The shared resolver applies all four factor/edge modes relative
   // to this automatic box, including the schema's omitted-mode=factor default.
-  const ml = chart.legendManualLayout;
   const manualBox = ml
     ? resolveManualLayoutRect(ml, { x, y, w, h }, defaultBox)
     : null;
   if (manualBox) {
-    // Without a size the layout only moves the automatic side legend.
-    const moved = leg.sideRows != null && ml?.w == null && ml?.h == null;
+    const moved = rows != null;
     const orient = !moved && manualBox.w >= manualBox.h ? 'horizontal' : 'vertical';
     paintLegendFrame(ctx, chart, manualBox, ptToPx, shapeRotationDeg);
     drawLegend(ctx, legendSeries, manualBox.x, manualBox.y, manualBox.w, manualBox.h, orient, chart.chartType, legStyle, chart.scatterStyle, varyByPoint, chart.categories, ptToPx, fillPaints, shapeRotationDeg, chart.varyColors !== false, chart, leg, moved);

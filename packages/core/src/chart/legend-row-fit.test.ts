@@ -583,13 +583,13 @@ describe('filled legend keys keep main\'s layout (#2632 review cases)', () => {
     expect(ys(rec, ['Long series label', 'Short'])).toEqual([78, 86]);
   });
 
-  it('a manual legend without h starts at its y and keeps its rows and keys (r2)', () => {
+  it('a manual legend without h keeps main\'s box, rows and keys (r2)', () => {
     const rec = textRecorder();
     renderChart(rec.ctx, barModel({
       legendPos: 'r', legendFontSizeHpt: 300,
       legendManualLayout: { xMode: 'edge', yMode: 'edge', x: 0.7, y: 0.1, w: 0.25 },
     }, ['Alpha', 'Bravo', 'Charlie']), { x: 0, y: 0, w: 300, h: 200 }, PT_TO_PX);
-    expect(ys(rec, ['Alpha', 'Bravo', 'Charlie'])).toEqual([26, 34, 42]);
+    expect(ys(rec, ['Alpha', 'Bravo', 'Charlie'])).toEqual([94.375, 102.375, 110.375]);
     expect(keysOf(rec.rects)).toHaveLength(3);
   });
 
@@ -804,10 +804,62 @@ describe('distance from a legend to the chart edge', () => {
       return recorder.texts.filter(text => text.endsWith('--')).map(text => text.replace(/-+$/, ''));
     };
     const names = [words(3, 'a'), words(3, 'b'), words(3, 'c')];
-    const room = 3 * (3 * 10 * PT + 5.9 * PT) + 2 * 8.5 * PT;
+    const room = 3 * (3 * 10 * PT + 5.9 * PT) + 2 * 9 * PT;
     expect(shown(names, room + 0.1)).toHaveLength(9);
     expect(shown(names, room - 0.1)).toEqual(['a0', 'a1', 'a2', 'b0', 'b1', 'b2']);
-    expect(shown([words(30, 'a'), 'b'], 200)).toEqual(Array.from({ length: 12 }, (_, i) => `a${i}`));
+  });
+
+  it('ends the last visible line of an entry higher than the chart with an ellipsis', () => {
+    // 200 px less twice 9 pt hold 13 lines of 10 pt; the entry has 30 lines.
+    const recorder = textRecorder();
+    const name = ['line0 is long', ...Array.from({ length: 29 }, (_, i) => `line${i + 1}`)].join('\n');
+    renderChart(recorder.ctx, barModel({ legendPos: 'r', legendFontSizeHpt: 1000 }, [name, 'b']), { x: 0, y: 0, w: 480, h: 200 }, PT);
+    const lines = recorder.texts.filter(text => text.startsWith('line'));
+    expect(lines).toEqual([...name.split('\n').slice(0, 12), 'line12…']);
+    const middle = (recorder.textYs.get('line0 is long')! + recorder.textYs.get('line12…')!) / 2;
+    expect(middle).toBeCloseTo(100, 9);
+    expect(recorder.texts).not.toContain('b');
+  });
+
+  // Office shows 5 of 8 entries with 3 lines in a 216 pt chart. Chromium rounds
+  // font boxes to whole pixels: 11.25 pt at 4/3 and 11.33 pt at 1.5, not 11.17.
+  it.each([1, 4 / 3, 1.5])('shows the same entries at %f px per pt', (scale) => {
+    const recorder = textRecorder();
+    const ctx = new Proxy(recorder.ctx, {
+      get: (target, prop) => prop !== 'measureText' ? Reflect.get(target, prop) : (text: string) => {
+        const size = Number.parseFloat(/([\d.]+)px/.exec(target.font)![1]);
+        return {
+          width: text.length, fontBoundingBoxAscent: Math.round(0.905 * size),
+          fontBoundingBoxDescent: Math.round(0.212 * size),
+        };
+      },
+      set: (target, prop, value) => Reflect.set(target, prop, value),
+    });
+    const names = Array.from({ length: 8 }, (_, i) => `n${i}\nx\ny`);
+    renderChart(ctx, barModel({ legendPos: 'r', legendFontSizeHpt: 1000 }, names),
+      { x: 0, y: 0, w: 360 * scale, h: 216 * scale }, scale);
+    expect(recorder.texts.filter(text => /^n\d$/.test(text))).toEqual(['n0', 'n1', 'n2', 'n3', 'n4']);
+  });
+
+  it('puts the key at the height of the first line', () => {
+    const recorder = textRecorder();
+    renderChart(recorder.ctx, barModel({ legendPos: 'r', legendFontSizeHpt: 1000 }, ['one\ntwo\nthree']), RECT, PT);
+    const side = FILLED_LEGEND_KEY_PT * PT;
+    const key = recorder.rects.find(rect => rect.w === side && rect.h === side)!;
+    expect(key.y + side / 2).toBeCloseTo(recorder.textYs.get('one')!, 9);
+  });
+
+  it('moves the wrapped legend by a manual layout without a size', () => {
+    const names = ['Alpha', 'Revenue from services in northern Europe'];
+    const rect = { x: 0, y: 0, w: 480, h: 360 };
+    const at = (legendManualLayout: ChartModel['legendManualLayout']) =>
+      recordText(barModel({ legendPos: 'r', legendManualLayout }, names), rect);
+    const automatic = at(null);
+    const moved = at({ xMode: 'factor', yMode: 'factor', x: -0.1, y: 0.05 });
+    for (const line of ['Alpha', 'Revenue from services', 'in northern Europe']) {
+      expect(moved.get(line)!.x).toBeCloseTo(automatic.get(line)!.x - 48, 9);
+      expect(moved.get(line)!.y).toBeCloseTo(automatic.get(line)!.y + 18, 9);
+    }
   });
 
   it.each(['r', 'tr', 'l'] as const)('gives the names beside mixed keys one %s column', (legendPos) => {
