@@ -2,9 +2,9 @@
 // Latin paragraphs in settings WORD_COMPRESSED_SPACE_LINE_FIT excludes. The
 // historical digests retain origin/main (4a387ebcb) except Latin
 // compressPunctuation groups, which follow WORD_LATIN_INTERWORD_XAVG_FLOOR:
-// below compatibility mode 15 independent of kerning, lineWrapLikeWord6 and
-// OpenType features, an omitted mode as mode 14, and in mode 15 at natural
-// widths.
+// below compatibility mode 15 independent of kerning, lineWrapLikeWord6,
+// OpenType features and justification, an omitted mode as mode 14, and in
+// mode 15 at natural widths.
 import { createHash } from 'node:crypto';
 import { layoutStubParagraph, type StubParagraph, type StubRun } from './word-space-fit.test-support.js';
 

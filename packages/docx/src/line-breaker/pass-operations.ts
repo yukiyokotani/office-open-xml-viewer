@@ -2569,12 +2569,11 @@ function measurementProbe(s: LayoutTextSeg, text: string, retainTrailingPunctuat
 /** WORD_LATIN_INTERWORD_XAVG_FLOOR governs the spaces of the line `next`
  * joins. */
 export function latinSpacesMayNarrow(
-  { breakerState, characterGrid, baseRtl, isJustified, widthPolicy }: Pick<PassOperationState,
-    'breakerState' | 'characterGrid' | 'baseRtl' | 'isJustified' | 'widthPolicy'>,
+  { breakerState, characterGrid, baseRtl, widthPolicy }: Pick<PassOperationState,
+    'breakerState' | 'characterGrid' | 'baseRtl' | 'widthPolicy'>,
   next: LayoutTextSeg,
 ): boolean {
-  return !isJustified &&
-    !baseRtl &&
+  return !baseRtl &&
     widthPolicy === 'bounded' &&
     characterGrid?.type !== 'snapToChars' &&
     breakerState.latinLineEligible &&

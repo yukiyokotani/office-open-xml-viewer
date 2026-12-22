@@ -80,6 +80,14 @@ describe('selected-face Latin inter-word space fit', () => {
     expect(texts(7.9)).toEqual([['A '], ['B', 'C']]);
   });
 
+  it('narrows the spaces of a justified line alike', () => {
+    const justified = (width: number) => layoutLines(context(), ['A ', 'B ', 'C ', 'D'].map((text) => word(text)),
+      width, 0, 1, [], undefined, {}, 0, undefined, undefined, 36, 0, false, true);
+    expect(justified(16)[0]!.segments.map((segment) => segment.measuredWidth)).toEqual([4 + 2 / 3, 4 + 2 / 3, 4 + 2 / 3, 2]
+      .map((width) => expect.closeTo(width, 9)));
+    expect(justified(13.9)).toHaveLength(2);
+  });
+
   it('moves an opener with the mixed-face unit that ends a space-fitted line', () => {
     // "A (" is admitted by narrowing its space; a unit of another face then
     // ends the line, and the opener (§17.3.1.16) moves down with it.
