@@ -16,6 +16,7 @@ mod chartex_choice;
 mod document_projector;
 mod drawing_compatibility;
 mod math;
+mod move_ranges;
 mod numbering;
 mod parser;
 mod picture_bullet;

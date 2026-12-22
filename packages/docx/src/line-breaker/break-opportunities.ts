@@ -211,6 +211,21 @@ function lineAdvanceFrom(line: readonly LayoutSeg[], start: number): number {
   return width;
 }
 
+/** Force a member onto the line of the joined unit it belongs to, `required`
+ * being the unit's width given its advance on the line. Only a narrowed gap
+ * rejects a forced placement (performForcedPlacement), so the unit is read
+ * only there: on a full band a long chain would be read again at every member
+ * it places. */
+function forceJoinedUnit(
+  context: BreakOpportunityIteratorContext,
+  required: (unitAdvance: number) => number,
+): void {
+  if (!context.breakerState.gapTransaction?.narrowed) return;
+  const line = context.breakerState.currentLine;
+  const unitStart = joinedUnitStart(line);
+  context.forcedPlacement(required(lineAdvanceFrom(line, unitStart)), unitStart);
+}
+
 /** Consume one prepared queue in source order, applying all legal break paths.
  * A narrowed float-gap fragment is a transaction: a forced placement inside it
  * rolls the fragment back (`rejectGap`) and processing resumes from the
@@ -1798,8 +1813,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       if (s.hardJoinPrev === true && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true
         && placedUnitOf(s) === undefined && lineClusterContinuation(breakerState.currentLine, s) === 0
         && placedAdvanceExceeds(context, s, s.text) && emergencyTextSplit(s, remaining, false) === 0) {
-        const unitStart = joinedUnitStart(breakerState.currentLine);
-        context.forcedPlacement(lineAdvanceFrom(breakerState.currentLine, unitStart) + context.minimalLegalTextWidth(s), unitStart);
+        forceJoinedUnit(context, (unitAdvance) => unitAdvance + context.minimalLegalTextWidth(s));
         const retraction = context.retractToUnprotectedBoundary();
         if (retraction.kind === 'retracted') {
           flush(undefined, false, retraction.tail.src);
@@ -1864,17 +1878,14 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       const retained = (remaining > 0 || s.hardJoinPrev === true) && split > 0 && split < s.text.length
         ? s.text.slice(0, split) : s.text;
       if (split < s.text.length || placedAdvanceExceeds(context, s, retained)) {
-        const unitStart = joinedUnitStart(breakerState.currentLine);
         // The rejection reports the unit's visible advance: a member adding
         // no visible character leaves the line's whole space suffix out.
-        const minimal = context.minimalLegalTextWidth(s);
-        const suffix = minimal === 0 && !lineEndSpaceCharged(context)
-          ? Math.min(lineTrailingSpaceSuffixWidth(breakerState.currentLine, context),
-            lineAdvanceFrom(breakerState.currentLine, unitStart)) : 0;
-        context.forcedPlacement(
-          lineAdvanceFrom(breakerState.currentLine, unitStart) - suffix + minimal,
-          unitStart,
-        );
+        forceJoinedUnit(context, (unitAdvance) => {
+          const minimal = context.minimalLegalTextWidth(s);
+          const suffix = minimal === 0 && !lineEndSpaceCharged(context)
+            ? Math.min(lineTrailingSpaceSuffixWidth(breakerState.currentLine, context), unitAdvance) : 0;
+          return unitAdvance - suffix + minimal;
+        });
       }
       if (seamBreakable && split < s.text.length) {
         // §17.3.1.16 keeps an opening mark off the line's end before the
@@ -2256,7 +2267,9 @@ function spacesFitCompressedLine(
  * content, the leader is cut there; its head is admitted as ordinary text and
  * its tail leads the unit, which moves whole. The opportunity is the last
  * grapheme boundary beside a CJK character (or a SEA break) that is neither
- * protected nor kinsoku-illegal. */
+ * protected nor kinsoku-illegal. A SEA leader is cut at the start of a line
+ * too, where its unit would otherwise take the emergency split inside a
+ * dictionary word; a CJK leader's unit keeps that split. */
 /** The hard seam before `s` is a glue seam (WORD_GLUE_CHARACTER_NO_BREAK):
  * a glue character or a space protected beside one meets it. */
 function glueSeam(line: readonly LayoutSeg[], s: LayoutTextSeg): boolean {
@@ -2272,7 +2285,7 @@ function splitBreakableLeaderOfHardUnit(
   follower: LayoutTextSeg | undefined,
 ): boolean {
   const { breakerState, availW } = context;
-  if (s.joinPrev || follower?.hardJoinPrev !== true || !breakerState.lineHasInk
+  if (s.joinPrev || follower?.hardJoinPrev !== true || !(breakerState.lineHasInk || s.seaBreaks)
     || placedUnitOf(s) !== undefined || s.fitTextRegionIndex !== undefined || s.tateChuYoko === true
     || !(s.seaBreaks?.length || hasCJKBreakOpportunity(s.text))) return false;
   const unit = measureJoinedTextUnit(s, breakerState.queue, context, context.segAdvance(s), 0, 0, false, 'whole-leader',
@@ -2414,12 +2427,15 @@ function prepareAtomicTextFit(
   // Judged only at chunk START: if the previously committed token is a text
   // segment glued to `s` (no trailing space), the whole chunk already passed
   // this judgment when its head was placed, so a mid-chunk segment never
-  // needs it. The chunk spans `s` plus following queue segments while they
+  // needs it. Nor does a segment hard-joined to the space before it (a space
+  // beside a glue character, WORD_GLUE_CHARACTER_NO_BREAK): no line may end
+  // at that seam. The chunk spans `s` plus following queue segments while they
   // stay dictionary-SEA text glued without intervening spaces. Grapheme-fill
   // scripts (Myanmar/Tibetan) are excluded because their per-cluster path
   // fills the remaining width.
   if (
     sDictSea &&
+    s.hardJoinPrev !== true &&
     breakerState.currentLine.length > 0 &&
     (() => {
       const last = breakerState.currentLine[breakerState.currentLine.length - 1];

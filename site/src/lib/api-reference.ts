@@ -191,7 +191,7 @@ const DOCX_SHOW_TRACKED_CHANGES: ApiOption = {
   name: 'showTrackedChanges',
   type: 'boolean',
   def: 'false',
-  desc: 'Select the tracked-change markup layout from the initial load. Insertions use author-coloured underlines, deletions use author-coloured strikethroughs, and changed lines receive margin bars. Because this changes line breaks and pagination, set the initial view here and use setLayoutView() or setShowTrackedChanges() for later changes.',
+  desc: 'Select the tracked-change markup layout from the initial load. Insertions are underlined and deletions struck through, with text and line in the author\'s colour; moves use double lines in one fixed green; changed lines receive margin bars. Because this changes line breaks and pagination, set the initial view here and use setLayoutView() or setShowTrackedChanges() for later changes.',
 };
 const DOCX_CURRENT_DATE: ApiOption = {
   name: 'currentDate',

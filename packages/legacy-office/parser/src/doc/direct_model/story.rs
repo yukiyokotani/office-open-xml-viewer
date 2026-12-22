@@ -1189,6 +1189,8 @@ fn retain_field_revisions(
                     author: wire.author.clone(),
                     date: wire.date.clone(),
                     typography_id: wire.id.clone(),
+                    paired_move: wire.paired_move,
+                    inserted_by: wire.inserted_by.clone(),
                 }),
             _ => None,
         };

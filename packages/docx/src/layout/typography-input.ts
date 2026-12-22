@@ -90,6 +90,11 @@ export interface InternalRunTypographyWire {
     id: TypographyValueInput<string>;
     author: string | null;
     date: string | null;
+    /** A `w:moveFrom`/`w:moveTo` that is half of a move: a range of the same
+     * `w:name` exists on the other side (§17.13.5.21-.28). */
+    pairedMove?: true;
+    /** A deletion inside a `w:ins`: that insertion's author, "" if omitted. */
+    insertedBy?: string;
   }>;
 }
 

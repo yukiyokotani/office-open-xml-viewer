@@ -1569,6 +1569,9 @@ export interface NumberingMarkerShapeInput {
    * index skip it. Space/nothing suffixes never reach layout hidden — the
    * parser emits them as an empty label. */
   readonly hidden?: true;
+  /** The paragraph mark is a tracked insertion (§17.13.5.18) by this author ("" if
+   * none): the markup view shows the label as part of it. */
+  readonly insertedBy?: string;
 }
 
 export interface ParagraphLayoutInput {

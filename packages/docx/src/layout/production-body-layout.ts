@@ -4295,11 +4295,11 @@ function openConcreteBodyLayoutSession(
     input.section.sectionFlow,
   );
   // Markup view only: resolve tracked-change author colours once per
-  // session from the main story's document run order (first-appearance
+  // session from the document run order of the source (first-appearance
   // policy, layout/track-changes.ts). The default final-view variant
   // never builds or carries this.
   if (options.showTrackedChanges === true) {
-    state.revisionAuthorColor = createRevisionAuthorColorResolver(source.blocks.body);
+    state.revisionAuthorColor = createRevisionAuthorColorResolver(source.blocks);
   }
   const sourceFootnotes = source.blocks.footnotes;
   const sourceEndnotes = source.blocks.endnotes;
