@@ -11,6 +11,7 @@ import type { ChartExStyle } from './chartex-style.js';
 import { paintChartLabelBox } from '../label-box.js';
 import { rawLinkedChartStyleRole } from '../effective-style.js';
 import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.js';
+import { chartModelIsChartEx } from '../effective-style.js';
 import { dashPatternForPreset } from './geometry.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
@@ -32,17 +33,16 @@ export function drawAxisTick(
   level: 'major' | 'minor' = 'major',
   ptToPx = 1,
   dash?: string | null,
+  /** See {@link axisTickLengthPx}. */
+  labelFontPx?: number,
 ): void {
   // Axis shape properties style both the rule and its tick marks. An authored
   // `<a:ln><a:noFill/>` therefore suppresses the ticks too, while labels and
   // gridlines remain independently visible.
   if (lineHidden || mode === 'none' || !mode) return;
-  // Office's vector output uses 6pt major ticks and 4pt minor ticks. Tick
-  // length still scales mildly with an unusually thick authored axis rule.
-  const len = axisTickLengthPx(level, lineWidth, ptToPx);
-  // Office's 6pt/4pt observation is the complete cross-tick length, not the
-  // length on each side of the axis. out/in use the full length on one side;
-  // cross splits it evenly around the rule.
+  const len = axisTickLengthPx(level, lineWidth, ptToPx, labelFontPx);
+  // out/in use the full length on one side; cross splits it evenly around the
+  // rule, as measured in ChartEx output. No classic export has a cross tick.
   const sideLen = mode === 'cross' ? len / 2 : len;
   const prevS = ctx.strokeStyle;
   const prevW = ctx.lineWidth;
@@ -104,13 +104,33 @@ export function strokeAxisSegment(
 }
 
 
+/** Complete length of an axis tick mark.
+ *
+ *  Classic 2-D and surface axes pass `labelFontPx`, the size of their tick
+ *  labels (see {@link classicTickFontPx}). In PowerPoint and Excel vector
+ *  exports a major tick is 5/14 of it (7, 8 and 14 pt labels) whatever the
+ *  line width and the chart size. Every export has equal label sizes on both
+ *  axes; that each axis follows its own size is inferred. A minor tick is 3/4
+ *  of the major one (one 7 pt chart). 3-D charts have their own lengths.
+ *
+ *  ChartEx axes omit it: their exports show 6 pt and 4 pt ticks, which here
+ *  still grow with an unusually thick axis rule. */
 export function axisTickLengthPx(
   level: 'major' | 'minor',
   lineWidth: number | undefined,
   ptToPx: number,
+  labelFontPx?: number,
 ): number {
+  if (labelFontPx != null) return labelFontPx * 5 / 14 * (level === 'minor' ? 0.75 : 1);
   const baseLen = (level === 'minor' ? 4 : 6) * ptToPx;
   return lineWidth ? Math.max(baseLen, lineWidth + 2 * ptToPx) : baseLen;
+}
+
+
+/** Label size that sets the tick length in the painters that classic and
+ *  ChartEx charts share. */
+export function classicTickFontPx(chart: ChartModel, labelFontPx: number): number | undefined {
+  return chartModelIsChartEx(chart) ? undefined : labelFontPx;
 }
 
 
@@ -120,9 +140,10 @@ export function axisTickOutwardExtentPx(
   level: 'major' | 'minor',
   lineWidth: number | undefined,
   ptToPx: number,
+  labelFontPx?: number,
 ): number {
   if (mode !== 'out' && mode !== 'cross') return 0;
-  const length = axisTickLengthPx(level, lineWidth, ptToPx);
+  const length = axisTickLengthPx(level, lineWidth, ptToPx, labelFontPx);
   return mode === 'cross' ? length / 2 : length;
 }
 

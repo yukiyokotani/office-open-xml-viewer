@@ -458,7 +458,7 @@ export function renderScatterChart(
     const yAxisLineWidth = axisLineWidthPx(chart.valAxisLineWidthEmu, ptToPx);
     const yMajorTickOutset = chart.valAxisLineHidden
       ? 0
-      : axisTickOutwardExtentPx(chart.valAxisMajorTickMark, 'major', yAxisLineWidth, ptToPx);
+      : axisTickOutwardExtentPx(chart.valAxisMajorTickMark, 'major', yAxisLineWidth, ptToPx, yTickFontPx);
     if (chart.valAxisMinorGridlines) {
       const minorGrid = valMinorGridStroke(chart, ptToPx);
       for (const value of yMinorTicks) {
@@ -493,11 +493,11 @@ export function renderScatterChart(
       // Scatter keeps its own undefined colour default (→ drawAxisTick's '#888'),
       // so only the width formula is shared. `axisLineWidthPx`'s 1 px fallback is
       // equivalent to undefined here (drawAxisTick treats both as a hairline).
-      drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', yAxisX, gy, yAxisLineColor, yAxisLineWidth, yLabelsRight, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash);
+      drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', yAxisX, gy, yAxisLineColor, yAxisLineWidth, yLabelsRight, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash, yTickFontPx);
     }
     if (chart.valAxisMinorTickMark && chart.valAxisMinorTickMark !== 'none') {
       for (const value of yMinorTicks) {
-        drawAxisTick(ctx, chart.valAxisMinorTickMark, 'val', yAxisX, toY(value), yAxisLineColor, yAxisLineWidth, yLabelsRight, chart.valAxisLineHidden, 'minor', ptToPx, chart.valAxisLineDash);
+        drawAxisTick(ctx, chart.valAxisMinorTickMark, 'val', yAxisX, toY(value), yAxisLineColor, yAxisLineWidth, yLabelsRight, chart.valAxisLineHidden, 'minor', ptToPx, chart.valAxisLineDash, yTickFontPx);
       }
     }
   }
@@ -582,7 +582,7 @@ export function renderScatterChart(
     const xAxisLineColor = chart.catAxisLineColor ? `#${chart.catAxisLineColor}` : undefined;
     const tickOutset = chart.catAxisLineHidden
       ? 0
-      : axisTickOutwardExtentPx(chart.catAxisMajorTickMark, 'major', lineWidth, ptToPx);
+      : axisTickOutwardExtentPx(chart.catAxisMajorTickMark, 'major', lineWidth, ptToPx, tickFontPx);
     const labelY = labelPos === 'low'
       ? py0 + ph + tickGap
       : labelPos === 'high' ? py0 - tickGap
@@ -597,11 +597,11 @@ export function renderScatterChart(
           gx, labelY, axisLabelLineHeightPx(tickFontPx),
         );
       }
-      drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', xAxisY, gx, xAxisLineColor, lineWidth, xLabelsAbove, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);
+      drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', xAxisY, gx, xAxisLineColor, lineWidth, xLabelsAbove, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash, tickFontPx);
     }
     if (chart.catAxisMinorTickMark && chart.catAxisMinorTickMark !== 'none') {
       for (const value of xMinorTicks) {
-        drawAxisTick(ctx, chart.catAxisMinorTickMark, 'cat', xAxisY, toX(value), xAxisLineColor, lineWidth, xLabelsAbove, chart.catAxisLineHidden, 'minor', ptToPx, chart.catAxisLineDash);
+        drawAxisTick(ctx, chart.catAxisMinorTickMark, 'cat', xAxisY, toX(value), xAxisLineColor, lineWidth, xLabelsAbove, chart.catAxisLineHidden, 'minor', ptToPx, chart.catAxisLineDash, tickFontPx);
       }
     }
   }
@@ -690,7 +690,7 @@ export function renderScatterChart(
     ctx.textBaseline = 'bottom';
     const tickOutset = secondaryX.lineHidden
       ? 0
-      : axisTickOutwardExtentPx(secondaryX.majorTickMark, 'major', line.width, ptToPx);
+      : axisTickOutwardExtentPx(secondaryX.majorTickMark, 'major', line.width, ptToPx, fontPx);
     for (const value of secondaryXPlan.majorTicks) {
       const sx = toSecondaryX(value);
       if (secondaryX.tickLabelPos !== 'none') {
@@ -704,7 +704,7 @@ export function renderScatterChart(
       }
       drawAxisTick(
         ctx, secondaryX.majorTickMark, 'cat', py0, sx, line.color, line.width,
-        true, secondaryX.lineHidden, 'major', ptToPx, secondaryX.lineDash,
+        true, secondaryX.lineHidden, 'major', ptToPx, secondaryX.lineDash, fontPx,
       );
     }
     if (secondaryX.minorTickMark && secondaryX.minorTickMark !== 'none') {
@@ -712,7 +712,7 @@ export function renderScatterChart(
         drawAxisTick(
           ctx, secondaryX.minorTickMark, 'cat', py0, toSecondaryX(value), line.color,
           line.width, true, secondaryX.lineHidden, 'minor', ptToPx,
-          secondaryX.lineDash,
+          secondaryX.lineDash, fontPx,
         );
       }
     }

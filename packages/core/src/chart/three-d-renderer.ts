@@ -3078,6 +3078,8 @@ function projectedAxisTick(
   ctx.stroke();
 }
 
+/** Fixed lengths, unlike `axisTickLengthPx` of the 2-D classic axes: no Office
+ *  export measures the ticks of a projected axis. */
 function projectedAxisTickLengthPx(level: 'major' | 'minor', ptToPx: number): number {
   return (level === 'minor' ? 4 : 6) * ptToPx;
 }

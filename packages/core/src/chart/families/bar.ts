@@ -72,7 +72,7 @@ import {
 import { chartColor, indexPointOverrides, pieSliceColor, applyClassicStyleLine, paintClassicVaryingLineSegments, chartExSeriesFormatIndex } from '../shared/palette.js';
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
-import { axisTickOutwardExtentPx, drawAxisTitles } from '../shared/axis.js';
+import { axisTickOutwardExtentPx, classicTickFontPx, drawAxisTitles } from '../shared/axis.js';
 import {
   chartDataTableSharesCategoryAxis, chartDataTableGap, chartDataTableCategoryWidth,
   chartHasDataTable, chartDataTableBaseHeight, chartDataTableHeaderWidth,
@@ -857,11 +857,13 @@ export function renderBarChart(
     const labelsOnSecondaryRule = secondaryNextTo || (secondaryLabelSide === secondaryAxisSide
       && (secondaryAxisSide === 'top' || secondaryStacked));
     const secondaryTickWidth = resolveAxisLine(visibleSecondaryCat?.lineColor, visibleSecondaryCat?.lineWidthEmu, ptToPx).width;
+    const primaryTickFontPx = classicTickFontPx(chart, catAxFontPx);
+    const secondaryTickFontPx = classicTickFontPx(chart, secondaryCatFontPx);
     const secondaryTickExtent = (inward: boolean): number => {
       if (!visibleSecondaryCat || visibleSecondaryCat.lineHidden) return 0;
       const extent = (mode: string | null | undefined, level: 'major' | 'minor'): number =>
-        inward ? categoryTickInwardExtentPx(mode, level, secondaryTickWidth, ptToPx)
-          : axisTickOutwardExtentPx(mode, level, secondaryTickWidth, ptToPx);
+        inward ? categoryTickInwardExtentPx(mode, level, secondaryTickWidth, ptToPx, secondaryTickFontPx)
+          : axisTickOutwardExtentPx(mode, level, secondaryTickWidth, ptToPx, secondaryTickFontPx);
       return Math.max(extent(visibleSecondaryCat.majorTickMark, 'major'),
         visibleSecondaryCat.dateAxis ? 0 : extent(visibleSecondaryCat.minorTickMark, 'minor'));
     };
@@ -871,8 +873,8 @@ export function renderBarChart(
     const secondaryTicksAbove = (labelsOnSecondaryRule ? secondaryLabelSide : secondaryAxisSide) === 'top';
     const primaryTopTickExtent = secondaryStacked && secondaryAxisSide === 'top' && drawCatLine
       ? Math.max(
-        categoryTickInwardExtentPx(chart.catAxisMajorTickMark, 'major', catLineW, ptToPx),
-        categoryTickInwardExtentPx(chart.catAxisMinorTickMark, 'minor', catLineW, ptToPx),
+        categoryTickInwardExtentPx(chart.catAxisMajorTickMark, 'major', catLineW, ptToPx, primaryTickFontPx),
+        categoryTickInwardExtentPx(chart.catAxisMinorTickMark, 'minor', catLineW, ptToPx, primaryTickFontPx),
       ) : 0;
     const secondaryRuleOffset = secondaryStacked
       ? primaryTopTickExtent + secondaryTickExtent(true) + (catLineW + secondaryTickWidth) / 2 : 0;
@@ -1510,26 +1512,26 @@ export function renderBarChart(
     if (!chart.valAxisHidden && chart.valAxisMajorTickMark && chart.valAxisMajorTickMark !== 'none') {
       for (const val of plan.majorLines) {
         if (!isH) {
-          drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', primaryAxisRight ? px0 + pw : px0, valY(val), valLineColor, valLineW, primaryAxisRight, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash);
+          drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', primaryAxisRight ? px0 + pw : px0, valY(val), valLineColor, valLineW, primaryAxisRight, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash, valTickFontPx);
         } else {
-          drawAxisTick(ctx, chart.valAxisMajorTickMark, 'cat', py0 + ph, valX(val), valLineColor, valLineW, false, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash);
+          drawAxisTick(ctx, chart.valAxisMajorTickMark, 'cat', py0 + ph, valX(val), valLineColor, valLineW, false, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash, valTickFontPx);
         }
       }
     }
     if (!chart.valAxisHidden && chart.valAxisMinorTickMark && chart.valAxisMinorTickMark !== 'none') {
       for (const value of plan.minorTicks) {
         if (!isH) {
-          drawAxisTick(ctx, chart.valAxisMinorTickMark, 'val', primaryAxisRight ? px0 + pw : px0, valY(value), valLineColor, valLineW, primaryAxisRight, chart.valAxisLineHidden, 'minor', ptToPx, chart.valAxisLineDash);
+          drawAxisTick(ctx, chart.valAxisMinorTickMark, 'val', primaryAxisRight ? px0 + pw : px0, valY(value), valLineColor, valLineW, primaryAxisRight, chart.valAxisLineHidden, 'minor', ptToPx, chart.valAxisLineDash, valTickFontPx);
         } else {
-          drawAxisTick(ctx, chart.valAxisMinorTickMark, 'cat', py0 + ph, valX(value), valLineColor, valLineW, false, chart.valAxisLineHidden, 'minor', ptToPx, chart.valAxisLineDash);
+          drawAxisTick(ctx, chart.valAxisMinorTickMark, 'cat', py0 + ph, valX(value), valLineColor, valLineW, false, chart.valAxisLineHidden, 'minor', ptToPx, chart.valAxisLineDash, valTickFontPx);
         }
       }
     }
     // Category-axis major ticks share the major-grid positions: with
     // crossBetween="between" they mark the N+1 interval boundaries, while
     // labels and minor ticks sit at the N category centres. This distinction
-    // matters when both levels use `cross`: Office's 6pt major boundary marks
-    // remain visibly longer than its 4pt centred minor marks.
+    // matters when both levels use `cross`: Office's major boundary marks
+    // remain visibly longer than its centred minor marks.
     if (!chart.catAxisHidden && chart.catAxisMajorTickMark && chart.catAxisMajorTickMark !== 'none') {
       // Multi-level category brackets already occupy every interval boundary.
       // They absorb the coincident major tick into one continuous stroke below,
@@ -1543,9 +1545,9 @@ export function renderBarChart(
         : ordinalFractions.filter((_, index) => index % catMajorTickSkip === 0);
       for (const frac of tickFractions) {
         if (!isH) {
-          drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', primaryCatAxisY, px0 + frac * pw, catLineColor, catLineW, false, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);
+          drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', primaryCatAxisY, px0 + frac * pw, catLineColor, catLineW, false, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash, catTickFontPx);
         } else {
-          drawAxisTick(ctx, chart.catAxisMajorTickMark, 'val', primaryCatAxisX, py0 + frac * ph, catLineColor, catLineW, false, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);
+          drawAxisTick(ctx, chart.catAxisMajorTickMark, 'val', primaryCatAxisX, py0 + frac * ph, catLineColor, catLineW, false, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash, catTickFontPx);
         }
       }
     }
@@ -1558,9 +1560,9 @@ export function renderBarChart(
         : ordinalFractions;
       for (const frac of tickFractions) {
         if (!isH) {
-          drawAxisTick(ctx, chart.catAxisMinorTickMark, 'cat', primaryCatAxisY, px0 + frac * pw, catLineColor, catLineW, false, chart.catAxisLineHidden, 'minor', ptToPx, chart.catAxisLineDash);
+          drawAxisTick(ctx, chart.catAxisMinorTickMark, 'cat', primaryCatAxisY, px0 + frac * pw, catLineColor, catLineW, false, chart.catAxisLineHidden, 'minor', ptToPx, chart.catAxisLineDash, catTickFontPx);
         } else {
-          drawAxisTick(ctx, chart.catAxisMinorTickMark, 'val', primaryCatAxisX, py0 + frac * ph, catLineColor, catLineW, false, chart.catAxisLineHidden, 'minor', ptToPx, chart.catAxisLineDash);
+          drawAxisTick(ctx, chart.catAxisMinorTickMark, 'val', primaryCatAxisX, py0 + frac * ph, catLineColor, catLineW, false, chart.catAxisLineHidden, 'minor', ptToPx, chart.catAxisLineDash, catTickFontPx);
         }
       }
     }
@@ -1577,6 +1579,11 @@ export function renderBarChart(
   // per category so we treat them as N=1 and overlap=0.
   const categoryGap = (horizontal: boolean): number => horizontal ? ph / n : pw / n;
   const catGap = categoryGap(isH);
+  const drawnCatTickFontPx = chart.catAxisFontSizeHpt != null
+    ? catAxFontPx
+    : Math.max(8, Math.min(11, catGap * 0.5));
+  const catTickFontPx = classicTickFontPx(chart, drawnCatTickFontPx);
+  const valTickFontPx = classicTickFontPx(chart, drawnValTickFontPx);
   const catRev = catAxisReversed(chart);
   const categorySlotIndex = (ci: number, horizontal: boolean): number => horizontal
     ? (catRev ? ci : n - 1 - ci)
@@ -2281,9 +2288,6 @@ export function renderBarChart(
   if ((!tableOwnsCategoryLabels || isH) && !chart.catAxisHidden && catLabelsVisible(chart)) {
     // `<c:catAx><c:txPr>…<a:solidFill>` colors the category tick labels.
     ctx.fillStyle = chart.catAxisFontColor ? `#${chart.catAxisFontColor}` : '#555';
-    const drawnCatTickFontPx = chart.catAxisFontSizeHpt != null
-      ? catAxFontPx
-      : Math.max(8, Math.min(11, catGap * 0.5));
     ctx.font = chartFontCss(
       drawnCatTickFontPx,
       chartFontFamily(chart, chart.catAxisFontFace, 'minor'),
@@ -2389,7 +2393,7 @@ export function renderBarChart(
           || boundaryIndex % catMajorTickSkip !== 0) {
           return categoryLabelAxisY;
         }
-        const tickLength = axisTickLengthPx('major', catLineW, ptToPx);
+        const tickLength = axisTickLengthPx('major', catLineW, ptToPx, catTickFontPx);
         if (chart.catAxisMajorTickMark === 'cross') {
           return categoryLabelAxisY - tickLength / 2;
         }
@@ -3013,9 +3017,10 @@ function categoryTickInwardExtentPx(
   level: 'major' | 'minor',
   lineWidth: number,
   ptToPx: number,
+  labelFontPx: number | undefined,
 ): number {
   return axisTickOutwardExtentPx(mode === 'in' ? 'out' : mode === 'cross' ? 'cross' : null,
-    level, lineWidth, ptToPx);
+    level, lineWidth, ptToPx, labelFontPx);
 }
 
 /** Expand the automatic plot inset only when the authored legend box is

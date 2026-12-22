@@ -197,7 +197,7 @@ export function renderRadarChart(
       drawAxisTick(
         ctx, chart.valAxisMajorTickMark, 'val', cx2, y,
         valAxisLine.color, valAxisLine.width, false, chart.valAxisLineHidden, 'major', ptToPx,
-        chart.valAxisLineDash,
+        chart.valAxisLineDash, valAxPx,
       );
       if (chart.valAxisTickLabelPos !== 'none') {
         fillAuthoredText(ctx, formatPrimaryValueAxisTick(chart, v, false), cx2 - 3, y, axisLabelLineHeightPx(valAxPx));
@@ -218,7 +218,7 @@ export function renderRadarChart(
           chart.valAxisLineHidden,
           'minor',
           ptToPx,
-          chart.valAxisLineDash,
+          chart.valAxisLineDash, valAxPx,
         );
       }
     }

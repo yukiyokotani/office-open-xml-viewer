@@ -19,6 +19,7 @@ import {
   chartLabelPaintWorkCount,
   classicMarkerPaintWorkCount,
   renderChart as renderChartCore,
+  renderBarChart,
 } from './renderer.js';
 import { classicDataMarkPaintWorkCount } from './classic-paint-work.js';
 import {
@@ -50,7 +51,7 @@ import {
   MAX_CANVAS_CHART_POINTS,
   sourceChartStructureCount,
 } from './resource-limits.js';
-import { withEffectiveChartStyleRoles } from './effective-style.js';
+import { chartExDelegateModel, withEffectiveChartStyleRoles } from './effective-style.js';
 import { applyPlotVisibleOnly } from './source-visibility.js';
 
 const testThreeD = { render: renderSimpleThreeDChart };
@@ -13699,6 +13700,8 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
       valMin: 0,
       valMax: 1,
       catAxisMajorUnit: 1,
+      catAxisFontSizeHpt: 1400,
+      valAxisFontSizeHpt: 1400,
       valAxisMajorUnit: 1,
       catAxisMajorTickMark: 'out',
       valAxisMajorTickMark: 'out',
@@ -13719,17 +13722,17 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
       segment.length === 2
       && Math.abs(segment[0].x - (xZero as TextCall).x) < 0.001
       && Math.abs(segment[0].x - segment[1].x) < 0.001
-      && Math.abs(Math.abs(segment[1].y - segment[0].y) - 6) < 0.001);
+      && Math.abs(Math.abs(segment[1].y - segment[0].y) - 5) < 0.001);
     const yTick = rec.segments.find(segment =>
       segment.length === 2
       && Math.abs(segment[0].y - (yZero as TextCall).y) < 0.001
       && Math.abs(segment[0].y - segment[1].y) < 0.001
-      && Math.abs(Math.abs(segment[1].x - segment[0].x) - 6) < 0.001);
+      && Math.abs(Math.abs(segment[1].x - segment[0].x) - 5) < 0.001);
     expect(xTick).toBeDefined();
     expect(yTick).toBeDefined();
 
     // Label anchors are measured from the outside endpoint of the tick, not
-    // from the axis rule. This keeps the 6pt Office major tick out of the
+    // from the axis rule. This keeps the Office major tick out of the
     // adjacent glyphs at the lower-left crossing.
     expect((xZero as TextCall).y).toBeGreaterThan(Math.max(xTick![0].y, xTick![1].y));
     expect((yZero as TextCall).x).toBeLessThan(Math.min(yTick![0].x, yTick![1].x));
@@ -15722,6 +15725,7 @@ describe('CH9 — line/area smooth splines (§21.2.2.194)', () => {
       catAxisMajorTickMark: 'cross',
       catAxisMinorTickMark: 'cross',
       catAxisFontItalic: true,
+      catAxisFontSizeHpt: 1400,
     });
     renderChart(ticks.ctx, model, RECT, 1);
     const categoryTicks = ticks.segs.filter(segment =>
@@ -15731,8 +15735,8 @@ describe('CH9 — line/area smooth splines (§21.2.2.194)', () => {
     expect(categoryTicks).toHaveLength(11);
     const byLength = (length: number) => categoryTicks.filter(segment =>
       Math.abs(Math.abs(segment.y1 - segment.y0) - length) < 0.001);
-    const boundaryTicks = byLength(6).sort((left, right) => left.x0 - right.x0);
-    const centreTicks = byLength(4).sort((left, right) => left.x0 - right.x0);
+    const boundaryTicks = byLength(5).sort((left, right) => left.x0 - right.x0);
+    const centreTicks = byLength(3.75).sort((left, right) => left.x0 - right.x0);
     expect(boundaryTicks).toHaveLength(6);
     expect(centreTicks).toHaveLength(5);
     expect(boundaryTicks[0].x0).toBeLessThan(centreTicks[0].x0);
@@ -22401,6 +22405,7 @@ describe('surface contour charts', () => {
       valMin: 0,
       valMax: 100,
       valAxisHidden: true,
+      catAxisFontSizeHpt: 1400,
       catAxisLineColor: 'AA0000',
       catAxisLineHidden: false,
       catAxisMajorTickMark: 'cross',
@@ -22434,10 +22439,10 @@ describe('surface contour charts', () => {
       && Math.abs(segment.y1 - segment.y0) <= 6.01
     );
     expect(categoryTicks.filter(segment =>
-      Math.abs(Math.abs(segment.y1 - segment.y0) - 6) < 0.01
+      Math.abs(Math.abs(segment.y1 - segment.y0) - 5) < 0.01
     )).toHaveLength(5);
     expect(categoryTicks.filter(segment =>
-      Math.abs(Math.abs(segment.y1 - segment.y0) - 4) < 0.01
+      Math.abs(Math.abs(segment.y1 - segment.y0) - 3.75) < 0.01
     )).toHaveLength(4);
 
     const seriesTicks = rec.segs.filter(segment =>
@@ -22446,10 +22451,10 @@ describe('surface contour charts', () => {
       && Math.abs(segment.x1 - segment.x0) <= 6.01
     );
     expect(seriesTicks.filter(segment =>
-      Math.abs(Math.abs(segment.x1 - segment.x0) - 6) < 0.01
+      Math.abs(Math.abs(segment.x1 - segment.x0) - 5) < 0.01
     )).toHaveLength(5);
     expect(seriesTicks.filter(segment =>
-      Math.abs(Math.abs(segment.x1 - segment.x0) - 4) < 0.01
+      Math.abs(Math.abs(segment.x1 - segment.x0) - 3.75) < 0.01
     )).toHaveLength(4);
   });
 
@@ -26080,5 +26085,69 @@ describe('per-rendered-size preparation failures and sizes', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('classic axis tick length (Office vector exports)', () => {
+  const axis = { min: 0, max: 60, title: null, hidden: false, formatCode: null, lineHidden: false };
+  const marks = (color: string) => ({
+    lineColor: color, majorTickMark: 'out', minorTickMark: 'out', fontSizeHpt: 1400,
+  });
+  /** Distinct lengths of the short strokes in one axis colour. */
+  const lengths = (over: Partial<ChartModel>, color: string, scale = 1): number[] => {
+    const rec = recordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'clusteredBar', categories: ['1', '2', '3'], valMin: 0, valMax: 60, valAxisMajorUnit: 30,
+      valAxisMinorUnit: 10, catAxisMajorUnit: 1, catAxisMinorUnit: 0.5,
+      series: [series({ values: [20, 50, 30], showMarker: false })],
+      catAxisLineColor: 'AA0000', valAxisLineColor: '00AA00',
+      catAxisMajorTickMark: 'out', valAxisMajorTickMark: 'out', valAxisMinorTickMark: 'out',
+      catAxisFontSizeHpt: 700, valAxisFontSizeHpt: 1400,
+      ...(over.chartType === 'surface' ? {
+        threeD: { rotationX: 90, rotationY: 0, perspective: 0, rightAngleAxes: false },
+        series: [1, 2, 3].map(row => series({ name: `Y${row}`, values: [20 * row, 10, 30] })),
+      } : {}),
+      ...over,
+    }), RECT, scale);
+    return [...new Set(rec.strokedPaths
+      .filter(path => path.strokeStyle === color && path.points.length === 2)
+      .map(({ points: [a, b] }) => Number(Math.hypot(a.x - b.x, a.y - b.y).toFixed(3)))
+      .filter(length => length < 40))].sort((a, b) => a - b);
+  };
+
+  it.each(['clusteredBar', 'clusteredBarH', 'line', 'area', 'scatter', 'surface'])(
+    '%s: a major tick is 5/14 em of its own axis label font', chartType => {
+      expect(lengths({ chartType }, '#AA0000')).toContain(2.5);
+      expect(lengths({ chartType }, '#AA0000', 2)).toContain(5);
+      // Not a function of the line width.
+      expect(lengths({ chartType, catAxisLineWidthEmu: 38_100 }, '#AA0000')).toContain(2.5);
+      if (chartType !== 'surface') expect(lengths({ chartType }, '#00AA00')).toEqual([3.75, 5]);
+    });
+
+  it('keeps the total length for a cross tick', () => {
+    expect(lengths({ valAxisMajorTickMark: 'cross', valAxisMinorTickMark: 'none' }, '#00AA00')).toEqual([5]);
+  });
+
+  it('uses the label font of a secondary axis', () => {
+    const second = { values: [1, 2, 3], useSecondaryAxis: true, showMarker: false };
+    for (const chartType of ['line', 'area', 'clusteredBar']) {
+      expect(lengths({
+        chartType, series: [series({ values: [20, 50, 30] }), series({ ...second, seriesType: chartType === 'area' ? 'area' : 'line' })],
+        secondaryValAxis: { ...axis, ...marks('0000AA') },
+      }, '#0000AA')[0]).toBeCloseTo(3.75, 3);
+    }
+  });
+
+  it('leaves ChartEx ticks alone', () => {
+    const over: Partial<ChartModel> = { valAxisMinorTickMark: 'none', catAxisMajorTickMark: 'none' };
+    expect(lengths({ ...over, chartType: 'waterfall' }, '#00AA00')).toEqual([6]);
+    const rec = recordingCtx();
+    renderBarChart(rec.ctx, chartExDelegateModel(baseModel({
+      chartType: 'clusteredBar', categories: ['1'], series: [series({ values: [20] })],
+      valAxisLineColor: '00AA00', valAxisMajorTickMark: 'out', valAxisFontSizeHpt: 1400,
+    }), {}), RECT, 1);
+    const ticks = rec.strokedPaths.filter(path => path.strokeStyle === '#00AA00' && path.points[0].y === path.points[1].y);
+    expect(ticks.length).toBeGreaterThan(0);
+    for (const { points: [a, b] } of ticks) expect(Math.abs(a.x - b.x)).toBeCloseTo(6, 6);
   });
 });

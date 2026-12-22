@@ -1293,6 +1293,7 @@ export function renderSurfaceChart(
     lineWidth: number,
     lineHidden: boolean,
     level: 'major' | 'minor',
+    labelFontPx: number,
     dash?: string | null,
   ): void => {
     if (lineHidden || mode == null || mode === 'none') return;
@@ -1309,7 +1310,7 @@ export function renderSurfaceChart(
       normalX = -normalX;
       normalY = -normalY;
     }
-    const length = axisTickLengthPx(level, lineWidth, ptToPx);
+    const length = axisTickLengthPx(level, lineWidth, ptToPx, labelFontPx);
     const sideLength = mode === 'cross' ? length / 2 : length;
     const outer = mode === 'out' || mode === 'cross' ? sideLength : 0;
     const inner = mode === 'in' || mode === 'cross' ? sideLength : 0;
@@ -1354,6 +1355,7 @@ export function renderSurfaceChart(
       surfaceCatLineWidth,
       categoryAxisSuppressed,
       'major',
+      catFontPx,
       chart.catAxisLineDash,
     );
   }
@@ -1372,6 +1374,7 @@ export function renderSurfaceChart(
         surfaceCatLineWidth,
         categoryAxisSuppressed,
         'minor',
+        catFontPx,
         chart.catAxisLineDash,
       );
     }
@@ -1431,6 +1434,7 @@ export function renderSurfaceChart(
         seriesAxisWidth,
         seriesAxis?.lineHidden === true,
         'major',
+        seriesFontPx,
         seriesAxis?.lineDash,
       );
     }
@@ -1445,6 +1449,7 @@ export function renderSurfaceChart(
           seriesAxisWidth,
           seriesAxis.lineHidden === true,
           'minor',
+          seriesFontPx,
           seriesAxis.lineDash,
         );
       }
