@@ -391,15 +391,24 @@ export function minimalLegalTextPrefix(operationState: PassOperationState, segme
 }
 
 /** §17.3.1.21: whether `mark`, at the offset `at` yields in `s`, may stand
- * past the line end after `previous`. `next` yields the character after it. */
+ * past the end of the current line after `previous`. `next` yields the
+ * character after it. Paragraph-edge hanging is no intrusion into a DrawingML
+ * exclusion (§20.4.2.17): a narrowed float gap owns its full ink. */
 export function markMayHang(
   context: Pick<PassOperationState, 'overflowPunct' | 'breakerState' | 'cjkClosingMarkHang' | 'kinsoku'>, s: LayoutTextSeg, mark: string, at: () => number,
   previous: string | undefined, next: () => string | undefined,
 ): boolean {
-  const { overflowPunct, breakerState } = context;
-  // Paragraph-edge hanging is no intrusion into a DrawingML exclusion
-  // (§20.4.2.17). A narrowed float gap owns its full ink.
-  if (!overflowPunct || breakerState.gapTransaction?.endsAtExclusion === true) return false;
+  return context.breakerState.gapTransaction?.endsAtExclusion !== true && markIsHangable(context, s, mark, at, previous, next);
+}
+
+/** `markMayHang` for a line end that is no exclusion, whatever the current
+ * window ends at. */
+function markIsHangable(
+  context: Pick<PassOperationState, 'overflowPunct' | 'cjkClosingMarkHang' | 'kinsoku'>, s: LayoutTextSeg, mark: string, at: () => number,
+  previous: string | undefined, next: () => string | undefined,
+): boolean {
+  const { overflowPunct } = context;
+  if (!overflowPunct) return false;
   if (wordLatinLineEndMarkStaysInside(overflowPunct, mark, s.rtl === true ? undefined : previous)) return false;
   // The mark's own language range where the segment crosses language ranges;
   // text without ranges reads the segment's own facts, as before languages.
@@ -458,7 +467,7 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
   count -= [...prefix].length - characters.length;
   const last = characters.at(-1);
   if ((count < 2 && !precededByItem) || last === undefined) return head;
-  if (!markMayHang(operationState, segment, last, () => characters.slice(0, -1).join('').length,
+  if (!markIsHangable(operationState, segment, last, () => characters.slice(0, -1).join('').length,
     characters.at(-2) ?? previousText ?? lineEndCharacter(breakerState.currentLine), () => undefined)) return head;
   return before + operationState.strAdvance(segment, characters.slice(0, -1).join(''));
 }

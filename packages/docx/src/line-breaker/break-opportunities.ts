@@ -1328,25 +1328,53 @@ function processTabSegment(
   return;
 }
 
-/** Whether a joined unit (measureJoinedTextUnit), `fitWidth` wide, fits the
- * line once the East Asian mark it ends with hangs. The unit is admitted here; its last
- * piece then takes the same allowance where it is placed. */
+/** Whether `text`, of `segment`, fits the line once the East Asian mark it ends
+ * with hangs. `before` are the pieces of the unit that are not placed yet,
+ * `beforePx` wide, `previous` the character before `text` and `rest` the text
+ * after it. */
+function fitsWithHangingMark(
+  context: BreakOpportunityIteratorContext, segment: LayoutTextSeg, text: string,
+  before: ReturnType<typeof measureJoinedTextUnit>['pieces'], beforePx: number, previous: string | undefined, rest: string,
+): boolean {
+  const mark = lastCharacterOf(text);
+  if (!context.overflowPunct || mark === undefined || !isCjkBreakChar(mark.codePointAt(0)!)) return false;
+  const head = text.slice(0, -mark.length);
+  const widthPx = beforePx + (head ? context.strAdvance(segment, head) : 0);
+  return markMayHang(context, segment, mark, () => head.length, head ? lastCharacterOf(head) : previous,
+    () => rest ? String.fromCodePoint(rest.codePointAt(0)!) : undefined)
+    && (fitsLineWidth(context.breakerState.currentWidth + widthPx, context.availW())
+      || recordOnDemandUnit(context, [...before, ...(head ? [{ segment, text: head }] : [])], widthPx));
+}
+
+/** fitsWithHangingMark for a joined unit (measureJoinedTextUnit), `fitWidth`
+ * wide. The unit is admitted here; its last piece then takes the same
+ * allowance where it is placed. Not in a right-to-left paragraph or Korean
+ * text (WORD_JUSTIFICATION_PUNCTUATION_HANG). */
 function joinedUnitFitsWithHangingMark(
   context: BreakOpportunityIteratorContext, unit: ReturnType<typeof measureJoinedTextUnit>, fitWidth: number,
 ): boolean {
   const last = unit.pieces.at(-1)!;
+  if (!context.overflowPunct || context.baseRtl || unit.pieces.length === 1
+    || /^ko\b/iu.test(last.segment.eastAsiaLanguage ?? '')) return false;
   const text = last.text.replace(/ +$/, '');
-  const mark = lastCharacterOf(text);
-  if (!context.overflowPunct || unit.pieces.length === 1 || mark === undefined) return false;
-  const head = text.slice(0, -mark.length);
   const rest = last.text.length < last.segment.text.length ? last.segment.text.slice(text.length)
     : unit.next !== undefined && 'text' in unit.next ? unit.next.text : '';
-  const widthBeforeMark = fitWidth - context.strAdvance(last.segment, text) + (head ? context.strAdvance(last.segment, head) : 0);
-  return isCjkBreakChar(mark.codePointAt(0)!)
-    && markMayHang(context, last.segment, mark, () => head.length,
-      lastCharacterOf(head || unit.pieces.at(-2)!.text), () => rest ? String.fromCodePoint(rest.codePointAt(0)!) : undefined)
-    && (fitsLineWidth(context.breakerState.currentWidth + widthBeforeMark, context.availW())
-      || recordOnDemandUnit(context, [...unit.pieces.slice(0, -1), ...(head ? [{ ...last, text: head }] : [])], widthBeforeMark));
+  return fitsWithHangingMark(context, last.segment, text, unit.pieces.slice(0, -1),
+    fitWidth - context.strAdvance(last.segment, text), lastCharacterOf(unit.pieces.at(-2)!.text), rest);
+}
+
+/** Place the first legal piece of a hard-joined member when it only fits once
+ * the mark it ends with hangs: no break stands before that mark, and the text
+ * after it goes to the next line. */
+function placeHangingLead(context: BreakOpportunityIteratorContext, { s, h, asc, desc }: TextFitFrame): boolean {
+  const lead = context.minimalLegalText(s);
+  if (lead.length >= s.text.length || !placedAdvanceExceeds(context, s, lead) || !fitsWithHangingMark(context, s, lead, [], 0,
+    lineEndCharacter(context.breakerState.currentLine), s.text.slice(lead.length))) return false;
+  const width = context.strNaturalAdvance(s, lead);
+  context.addToLine({ ...s, ...RESET_SLICED_TEXT_MEASUREMENT, text: lead, measuredWidth: width,
+    ...slicedTextMetadata(s, 0, lead.length) }, width, h, asc, desc);
+  context.queueEmergencyTail(s, lead.length);
+  return true;
 }
 
 /** The first character of the next queued text, or `undefined` when no text
@@ -1741,6 +1769,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       queueEmergencyTail(s, semanticSplit);
       return;
     }
+    if (s.hardJoinPrev === true && placeHangingLead(context, frame)) return;
     if (s.joinPrev) {
       // LB14 and the other UAX glue rules prohibit a line boundary at this
       // source seam. If the complete glued group is wider than the fresh
