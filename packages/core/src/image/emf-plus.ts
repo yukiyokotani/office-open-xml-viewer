@@ -210,9 +210,6 @@ export interface EmfPlusTarget {
   top: number;
   boundsW: number;
   boundsH: number;
-  /** The W×H target already shows content that is not the picture's own
-   *  (`EmfPlaybackOptions.overlay`): nothing may be erased. */
-  overlay?: boolean;
   drew: boolean;
   unsupported: Set<string>;
 }
@@ -406,14 +403,13 @@ export class EmfPlusPlayer {
     }
   }
 
-  /** [MS-EMFPLUS] 2.3.4.1 EmfPlusClear: the output area becomes the ARGB
-   *  colour. Over a caller's content the colour is painted without erasing. */
+  /** [MS-EMFPLUS] 2.3.4.1 EmfPlusClear: the output area becomes the ARGB colour. */
   private clear(argb: number): void {
-    const { ctx, W, H, overlay } = this.target;
+    const { ctx, W, H } = this.target;
     if (this.dry || !ctx) return;
     const alpha = (argb >>> 24) / 255;
     try {
-      if (!overlay) ctx.clearRect(0, 0, W, H);
+      ctx.clearRect(0, 0, W, H);
       if (alpha > 0) {
         ctx.fillStyle = `rgba(${(argb >>> 16) & 255},${(argb >>> 8) & 255},${argb & 255},${alpha})`;
         ctx.fillRect(0, 0, W, H);
@@ -648,9 +644,9 @@ export class EmfPlusPlayer {
       }
       source = { width, height: y1 - y0, data };
     }
-    const { ctx, overlay } = this.target;
+    const { ctx } = this.target;
     if (!ctx) return;
-    if (this.sourceCopy && !overlay) {
+    if (this.sourceCopy) {
       try {
         ctx.clearRect(Math.min(tx0, tx1), Math.min(ty0, ty1), Math.abs(tx1 - tx0), Math.abs(ty1 - ty0));
       } catch {

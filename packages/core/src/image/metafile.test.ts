@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { metafileSize } from './metafile.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { metafileSize, metafileTarget, renderMetafileToBitmap } from './metafile.js';
+import { MAX_RASTER_DIMENSION, MAX_RASTER_PIXELS } from './pixel-budget.js';
 
 const bytes = (...values: [kind: 'u16' | 'i16' | 'u32' | 'i32', value: number][]) => {
   const out = new DataView(new ArrayBuffer(values.reduce((n, [k]) => n + (k.endsWith('16') ? 2 : 4), 0)));
@@ -103,5 +104,58 @@ describe('metafileSize', () => {
     // A record whose size runs past the end stops the scan.
     expect(metafileSize(concat(standardWmfHeader, bytes(['u32', 1000], ['u16', 0x020c])))).toBeNull();
     expect(metafileSize(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBeNull();
+  });
+});
+
+describe('metafileTarget', () => {
+  const wide = emf([0, 0, 2540, 1270]); // 1 in × 0.5 in
+
+  it('takes both requested sides and derives a missing one from the stated proportions', () => {
+    expect(metafileTarget(wide, { targetWidthPx: 300, targetHeightPx: 300 })).toEqual({ width: 300, height: 300 });
+    expect(metafileTarget(wide, { targetWidthPx: 300 })).toEqual({ width: 300, height: 150 });
+    expect(metafileTarget(wide, { targetHeightPx: 300 })).toEqual({ width: 600, height: 300 });
+  });
+
+  it('uses the stated size at 96 pixels per inch without a usable request', () => {
+    expect(metafileTarget(wide)).toEqual({ width: 96, height: 48 });
+    for (const value of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(metafileTarget(wide, { targetWidthPx: value, targetHeightPx: value })).toEqual({ width: 96, height: 48 });
+      expect(metafileTarget(wide, { targetWidthPx: value, targetHeightPx: 24 })).toEqual({ width: 48, height: 24 });
+    }
+  });
+
+  it('draws a picture that states no size as the square documents use', () => {
+    const unsized = concat(standardWmfHeader, eof);
+    expect(metafileTarget(unsized)).toEqual({ width: 400, height: 400 });
+    expect(metafileTarget(unsized, { targetWidthPx: 50 })).toEqual({ width: 50, height: 50 });
+  });
+
+  it('bounds a stated size and a requested size in proportion', () => {
+    expect(metafileTarget(emf([0, 0, 2_000_000_000, 1_000_000_000]))).toEqual({ width: 2000, height: 1000 });
+    expect(metafileTarget(emf([0, 0, 2_000_000_000, 1]))).toEqual({ width: 2000, height: 1 });
+    expect(metafileTarget(wide, { targetWidthPx: 3000 })).toEqual({ width: 3000, height: 1500 });
+    const large = metafileTarget(wide, { targetWidthPx: 1e6 });
+    expect(large.width * large.height).toBeLessThanOrEqual(MAX_RASTER_PIXELS);
+    expect(large.width / large.height).toBeCloseTo(2, 2);
+    const flat = metafileTarget(wide, { targetWidthPx: 1e6, targetHeightPx: 10 });
+    expect(flat.width).toBeLessThanOrEqual(MAX_RASTER_DIMENSION);
+    expect(flat.width).toBeGreaterThan(MAX_RASTER_DIMENSION - 2);
+    expect(flat.height).toBe(1);
+  });
+});
+
+describe('renderMetafileToBitmap without a drawing environment', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('tells a missing canvas from bytes that are not a metafile', async () => {
+    vi.stubGlobal('OffscreenCanvas', undefined);
+    vi.stubGlobal('document', undefined);
+    vi.stubGlobal('createImageBitmap', async () => ({}));
+    await expect(renderMetafileToBitmap(emf([0, 0, 2540, 1270]))).rejects.toThrow('needs a canvas');
+    await expect(renderMetafileToBitmap(new Uint8Array(64))).resolves.toBeNull();
+    // A canvas alone is not enough: the result is an ImageBitmap.
+    vi.stubGlobal('OffscreenCanvas', class {});
+    vi.stubGlobal('createImageBitmap', undefined);
+    await expect(renderMetafileToBitmap(emf([0, 0, 2540, 1270]))).rejects.toThrow('needs a canvas');
   });
 });

@@ -45,21 +45,17 @@ if (bitmap) {
   bitmap.close();
 }`;
 
-const standaloneMetafileExample = `import { metafileSize, playMetafile } from '@silurus/ooxml/metafile';
+const standaloneMetafileExample = `import { metafile } from '@silurus/ooxml/metafile';
 
 const bytes = new Uint8Array(await file.arrayBuffer());
-const { widthPt, heightPt } = metafileSize(bytes) ?? { widthPt: 300, heightPt: 300 };
-// 2 pixels per point, at most 2000 on the longer side: the size comes from the
-// file, which may state any value.
-const scale = Math.min(2, 2000 / Math.max(widthPt, heightPt));
-const width = Math.max(1, Math.round(widthPt * scale));
-const height = Math.max(1, Math.round(heightPt * scale));
-
-const canvas = document.getElementById('preview') as HTMLCanvasElement;
-canvas.width = width;
-canvas.height = height;
-const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
-playMetafile(bytes, ctx, width, height);`;
+const bitmap = await metafile.render(bytes, { targetWidthPx: 800 });
+if (bitmap) {
+  const canvas = document.getElementById('preview') as HTMLCanvasElement;
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
+  bitmap.close();
+}`;
 ---
 
 <Base
@@ -207,13 +203,12 @@ playMetafile(bytes, ctx, width, height);`;
         </div>
         <h3>Standalone EMF and WMF pictures</h3>
         <p>
-          <code>@silurus/ooxml/metafile</code> plays an EMF/EMF+ or WMF picture the application
-          already holds with the same player the viewers use for pictures inside documents.
-          Documents do not need it. <code>metafileSize()</code> reads the size the header states, or
-          returns <code>null</code>. That size comes from the file, so cap the canvas derived from it.
-          <code>playMetafile()</code> paints over the content of any caller-supplied 2D context,
-          including a Node canvas package's, inside the given size, and returns whether anything was
-          painted.
+          Documents draw their EMF and WMF pictures without an extra import, so
+          <code>@silurus/ooxml/metafile</code> is not a viewer option. It renders a metafile that the
+          application holds outside a document. Without a target size the bitmap has the size the
+          file states. The result is <code>null</code> when the bytes are not an EMF or WMF or the
+          picture draws nothing; <code>render()</code> rejects where there is no canvas. Node needs the
+          canvas shims from <code>@silurus/ooxml/node</code> first.
         </p>
         <div class="code-card">
           <Code code={standaloneMetafileExample} lang="ts" themes={codeThemes} defaultColor={false} />

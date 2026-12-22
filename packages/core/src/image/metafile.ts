@@ -1,66 +1,43 @@
-// Stand-alone EMF / WMF playback for callers that hold a metafile's bytes
+// Stand-alone EMF / WMF rendering for callers that hold a metafile's bytes
 // outside a document (the `@silurus/ooxml/metafile` entry). The document
-// image path (`raster-or-metafile.ts`) keeps its own lazy EMF load; this
-// module is reached only through the opt-in entry.
+// image path (`raster-or-metafile.ts`) keeps its own sizing and its lazy EMF
+// load; this module is reached only through the opt-in entry.
 
-import { playEmf } from './emf.js';
-import { isEmf, isWmf, playWmf } from './wmf.js';
+import { renderEmfToBitmap } from './emf.js';
+import { MAX_RASTER_DIMENSION, MAX_RASTER_PIXELS } from './pixel-budget.js';
+import { isEmf, isWmf, renderWmfToBitmap } from './wmf.js';
 
-/**
- * The 2D context members playback uses. A browser's `CanvasRenderingContext2D`
- * and `OffscreenCanvasRenderingContext2D` and the contexts of Node canvas
- * packages (such as `skia-canvas` and `@napi-rs/canvas`), whose declarations
- * are not assignable to the DOM types, all satisfy it.
- */
-export interface MetafileContext2D {
-  fillStyle: unknown;
-  strokeStyle: unknown;
-  lineWidth: number;
-  lineCap: string;
-  lineJoin: string;
-  font: string;
-  textAlign: string;
-  textBaseline: string;
-  direction: string;
-  save(): void;
-  restore(): void;
-  translate(x: number, y: number): void;
-  rotate(angle: number): void;
-  scale(x: number, y: number): void;
-  beginPath(): void;
-  closePath(): void;
-  moveTo(x: number, y: number): void;
-  lineTo(x: number, y: number): void;
-  bezierCurveTo(x1: number, y1: number, x2: number, y2: number, x: number, y: number): void;
-  ellipse(
-    x: number, y: number, radiusX: number, radiusY: number,
-    rotation: number, startAngle: number, endAngle: number, counterclockwise?: boolean,
-  ): void;
-  rect(x: number, y: number, width: number, height: number): void;
-  clip(fillRule?: 'nonzero' | 'evenodd'): void;
-  fill(fillRule?: 'nonzero' | 'evenodd'): void;
-  stroke(): void;
-  setLineDash(segments: number[]): void;
-  fillRect(x: number, y: number, width: number, height: number): void;
-  fillText(text: string, x: number, y: number): void;
-  measureText(text: string): { readonly width: number };
-  drawImage(image: unknown, x: number, y: number, width: number, height: number): void;
+/** Target size for {@link MetafileRenderer.render}. A value that is not a
+ *  positive finite number counts as not given. */
+export interface MetafileRenderOptions {
+  /** Width of the bitmap in pixels. Alone, it keeps the picture's aspect ratio. */
+  targetWidthPx?: number;
+  /** Height of the bitmap in pixels. Alone, it keeps the picture's aspect ratio. */
+  targetHeightPx?: number;
+}
+
+/** Renderer for stand-alone EMF/EMF+ and WMF pictures. */
+export interface MetafileRenderer {
+  /**
+   * Draw one EMF or WMF file into a new bitmap with a transparent background.
+   *
+   * Without a target size the bitmap has the size the file states, at 96
+   * pixels per inch. A size over the raster limits is reduced in proportion,
+   * so read the result's `width` and `height`.
+   *
+   * Resolves to `null` when the bytes are not an EMF or WMF, or when the
+   * picture draws nothing. Rejects where the environment cannot draw: it needs
+   * `createImageBitmap` and a canvas (`OffscreenCanvas` or a DOM), which Node
+   * gets from the shims in `@silurus/ooxml/node`. Rejects with an
+   * `OoxmlDecodedImageLimitError` when the picture is over a replay limit.
+   */
+  render(bytes: Uint8Array, options?: Readonly<MetafileRenderOptions>): Promise<ImageBitmap | null>;
 }
 
 /** A metafile's intended picture size, in points (1/72 inch). */
-export interface MetafileSize {
+interface MetafileSize {
   readonly widthPt: number;
   readonly heightPt: number;
-}
-
-/** Options for {@link playMetafile}. */
-export interface MetafilePlaybackOptions {
-  /** Receives, once per playback, the content the picture was drawn without
-   *  (each entry once), as the document image path reports it. */
-  readonly onUnsupported?: (records: readonly string[]) => void;
-  /** Font family names the metafile's text names, mapped to the family the
-   *  context should paint them with. Unmapped names paint as authored. */
-  readonly fontFamilies?: ReadonlyMap<string, string>;
 }
 
 const EMF_HEADER_BYTES = 88;
@@ -151,8 +128,8 @@ function windowExtentWmfSize(dv: DataView, pos: number): MetafileSize | null {
 }
 
 /**
- * The picture size an EMF or WMF states in its header, in points, or `null`
- * when the bytes are not a metafile or state no usable size.
+ * The picture size an EMF or WMF states, in points, or `null` when it states
+ * no usable size.
  *
  * - EMF: the header's picture frame (`rclFrame`, in .01 mm).
  * - Placeable WMF: the bounding box divided by its logical units per inch.
@@ -162,11 +139,6 @@ function windowExtentWmfSize(dv: DataView, pos: number): MetafileSize | null {
  *   no physical unit, so this is an estimate: it assumes the player's own
  *   device of 96 pixels per inch, and later mapping changes in the file can
  *   make the drawing's proportions differ.
- *
- * Use it to choose the target size of {@link playMetafile}. The value comes
- * from the file as it is and can be very large or very uneven: cap the canvas
- * derived from it. Reads the header and, for a non-placeable WMF, the records
- * up to the first window extent; it never draws.
  */
 export function metafileSize(bytes: Uint8Array): MetafileSize | null {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -180,69 +152,60 @@ export function metafileSize(bytes: Uint8Array): MetafileSize | null {
   return windowExtentWmfSize(dv, WMF_HEADER_BYTES);
 }
 
-/**
- * Play an EMF (including EMF+ dual files) or WMF onto `ctx`, mapping the
- * picture onto the `width`×`height` rectangle at the context's origin.
- * Returns `true` when anything was painted, `false` for bytes that are not a
- * metafile, a non-positive or non-finite size, or a picture that painted
- * nothing; the canvas is then unchanged.
- *
- * The picture is painted over what the canvas shows, as a picture in a
- * document is painted over its page. It paints only inside the rectangle and
- * erases nothing: an EMF+ record that clears the picture to a colour paints
- * that colour, and one that clears it to transparent leaves the canvas as it
- * is.
- *
- * Any 2D context works, so Node needs no canvas shim: pass the context of the
- * canvas package in use. Bitmaps embedded in the metafile are the exception:
- * they are copied through a temporary canvas, which Node gets only after
- * `installOffscreenCanvasShim` from `@silurus/ooxml/node`; without one they
- * are left out.
- *
- * The context's state (transform, clip, styles) is restored on return, also
- * when playback throws. The current path is not part of that state: it is
- * replaced, so finish a path of your own before calling.
- *
- * Playback applies the same bounds as pictures inside documents; an EMF over
- * the path-command budget throws `OoxmlDecodedImageLimitError`, and what it had
- * painted until then stays.
- */
-export function playMetafile(
+const PX_PER_PT = 96 / PT_PER_INCH;
+/** Side of a picture that states no size, as documents draw one whose frame
+ *  is unknown (wmf.ts wmfRasterTarget). */
+const FALLBACK_PT = 300;
+/** Longest side when the size comes from the file alone: the documents'
+ *  metafile raster cap (wmf.ts WMF_RASTER_MAX_PX), so that a header cannot
+ *  ask for an arbitrarily large surface. */
+const MAX_STATED_SIZE_PX = 2000;
+
+const positive = (value: number | undefined) =>
+  value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined;
+
+/** Bitmap size in pixels. A size over the limits keeps its proportions: the
+ *  file's own size is held to the documents' metafile cap, a requested one to
+ *  the limits of any decoded raster (pixel-budget.ts). */
+export function metafileTarget(
   bytes: Uint8Array,
-  ctx: MetafileContext2D,
-  width: number,
-  height: number,
-  options: MetafilePlaybackOptions = {},
-): boolean {
-  if (!(width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height))) {
-    return false;
-  }
-  const { onUnsupported, fontFamilies } = options;
+  options: Readonly<MetafileRenderOptions> = {},
+): { width: number; height: number } {
+  const { widthPt, heightPt } = metafileSize(bytes) ?? { widthPt: FALLBACK_PT, heightPt: FALLBACK_PT };
+  const targetWidth = positive(options.targetWidthPx);
+  const targetHeight = positive(options.targetHeightPx);
+  const width = targetWidth ?? (targetHeight ? (targetHeight * widthPt) / heightPt : widthPt * PX_PER_PT);
+  const height = targetHeight ?? (targetWidth ? (targetWidth * heightPt) / widthPt : heightPt * PX_PER_PT);
+  const maxSide = targetWidth || targetHeight ? MAX_RASTER_DIMENSION : MAX_STATED_SIZE_PX;
+  const scale = Math.min(1, maxSide / width, maxSide / height, Math.sqrt(MAX_RASTER_PIXELS / width / height));
+  const px = (n: number) => Math.max(1, scale < 1 ? Math.floor(n * scale) : Math.round(n));
+  return { width: px(width), height: px(height) };
+}
+
+/**
+ * {@link MetafileRenderer.render}. The picture is drawn on a canvas of its
+ * own, as in documents, so EMF+ records that clear or replace pixels and
+ * drawing outside the picture frame cannot reach other content.
+ *
+ * What the players could not draw is not reported: the library has no API for
+ * omissions (docs/design-docs/core-beliefs.md).
+ */
+export async function renderMetafileToBitmap(
+  bytes: Uint8Array,
+  options?: Readonly<MetafileRenderOptions>,
+): Promise<ImageBitmap | null> {
   const emf = isEmf(bytes);
-  if (!emf && !isWmf(bytes)) return false;
-  // The players are typed for the DOM contexts; MetafileContext2D lists what
-  // they use of them. Two uses are optional: `fontKerning` is set only where
-  // it exists, and `clearRect` is not reached in overlay playback.
-  const target = ctx as unknown as CanvasRenderingContext2D;
-  ctx.save();
-  try {
-    // A document picture is a raster of exactly this size; the clip gives a
-    // caller's canvas the same boundary.
-    ctx.beginPath();
-    ctx.rect(0, 0, width, height);
-    ctx.clip();
-    // The document image path rasterizes metafiles with round joins and caps
-    // (renderEmfToBitmap / renderWmfToBitmap); match it.
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    return emf
-      ? playEmf(bytes, target, width, height, {
-          overlay: true,
-          ...(onUnsupported ? { onUnsupported } : {}),
-          ...(fontFamilies ? { fontFamilies } : {}),
-        })
-      : playWmf(bytes, target, width, height, onUnsupported, fontFamilies);
-  } finally {
-    ctx.restore();
+  if (!emf && !isWmf(bytes)) return null;
+  // Without a canvas the players return null, like a picture that draws
+  // nothing. A missing platform feature is the caller's setup, not a property
+  // of the file, so it is an error here, as in the TIFF codec.
+  if ((typeof OffscreenCanvas === 'undefined' && typeof document === 'undefined')
+    || typeof createImageBitmap !== 'function') {
+    throw new Error('Rendering EMF/WMF needs a canvas and createImageBitmap. In Node, call '
+      + 'installOffscreenCanvasShim and installImageBitmapShim from @silurus/ooxml/node first.');
   }
+  const { width, height } = metafileTarget(bytes, options);
+  return emf
+    ? (await renderEmfToBitmap(bytes, width, height)).bitmap
+    : renderWmfToBitmap(bytes, width, height);
 }

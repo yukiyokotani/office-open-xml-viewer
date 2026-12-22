@@ -130,8 +130,8 @@ assert.deepEqual(
 const metafileExports = moduleExports(path.join(typesDir, 'metafile.d.ts'));
 assert.deepEqual(
   [...metafileExports.keys()].sort(),
-  ['MetafileContext2D', 'MetafilePlaybackOptions', 'MetafileSize', 'isEmf', 'isWmf', 'metafileSize', 'playMetafile'],
-  'The ./metafile declaration entry must expose the stand-alone EMF/WMF playback surface.',
+  ['MetafileRenderOptions', 'MetafileRenderer', 'metafile'],
+  'The ./metafile declaration entry must expose only the stand-alone renderer and its types.',
 );
 
 for (const [entry, constant, factory, options] of [

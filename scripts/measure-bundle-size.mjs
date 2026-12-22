@@ -91,7 +91,7 @@ for (const [name, entry] of [
   ['Region Map', 'region-map.mjs'],
   ['Math adapter', 'math.mjs'],
   ['TIFF image codec', 'tiff.mjs'],
-  ['EMF/WMF playback', 'metafile.mjs'],
+  ['EMF/WMF pictures', 'metafile.mjs'],
 ]) {
   row('Optional modules', name, size(without(staticGraph(join(dist, entry)), formatShipped)), 1);
 }

@@ -348,46 +348,55 @@ measurements.
 
 ### Stand-alone EMF and WMF pictures
 
-The EMF/EMF+ and WMF player that draws metafile pictures inside documents is
-also available on its own, for a metafile the application already holds (for
-example a picture extracted from a package, or an equation preview).
-`@silurus/ooxml/metafile` is a separate entry and is not needed for documents:
-the viewers keep loading the player themselves.
+Documents draw their EMF and WMF pictures without any extra import. For a
+metafile that an application holds outside a document, such as a picture or an
+equation preview extracted from a package, `@silurus/ooxml/metafile` provides the
+same renderer on its own. It is not a viewer option; do not pass it to a viewer.
 
 ```typescript
-import { metafileSize, playMetafile } from '@silurus/ooxml/metafile';
+import { metafile } from '@silurus/ooxml/metafile';
 
 const bytes = new Uint8Array(await file.arrayBuffer());
-const { widthPt, heightPt } = metafileSize(bytes) ?? { widthPt: 300, heightPt: 300 };
-// 2 pixels per point, at most 2000 on the longer side: the size comes from the
-// file, which may state any value.
-const scale = Math.min(2, 2000 / Math.max(widthPt, heightPt));
-const width = Math.max(1, Math.round(widthPt * scale));
-const height = Math.max(1, Math.round(heightPt * scale));
-
-const canvas = document.getElementById('preview') as HTMLCanvasElement;
-canvas.width = width;
-canvas.height = height;
-const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
-const drew = playMetafile(bytes, ctx, width, height, {
-  onUnsupported: (records) => console.warn('Not drawn:', records),
-});
+const bitmap = await metafile.render(bytes, { targetWidthPx: 800 });
+if (bitmap) {
+  const canvas = document.getElementById('preview') as HTMLCanvasElement;
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
+  bitmap.close();
+}
 ```
 
-`metafileSize()` reads the size the header states: an EMF's picture frame, a
-placeable WMF's bounding box and units per inch, or, for any other WMF, its
-window extent at 96 units per inch (an estimate, since such a file names no
-physical unit). It returns `null` when the file states none.
+- **Size:** with `targetWidthPx` and `targetHeightPx` the bitmap has exactly that
+  size. With one of them it keeps the aspect ratio the file states. With neither
+  it has the size the file states at 96 pixels per inch, up to 2,000 pixels on
+  the longer side. A file that states no size counts as a 400-pixel square.
+  Values that are not positive finite numbers count as not given. A requested
+  size over 32,767 pixels per side or 32 megapixels is reduced in proportion.
+- **Result:** the bitmap has a transparent background unless the picture paints
+  one. `null` means that the bytes are not an EMF or WMF, or that the picture
+  draws nothing.
+- **Errors:** `render()` rejects where there is no canvas to draw on, and with
+  `OoxmlDecodedImageLimitError` for a picture over a replay limit.
 
-`playMetafile()` paints the picture over what the canvas shows, inside the
-`width`×`height` rectangle at the context's origin, and returns whether anything
-was painted. It erases nothing: fill the canvas first if the result needs an
-opaque background. The context's state is restored afterwards, except its
-current path, which is replaced. Any 2D context works, so Node needs no shim:
-pass the context of a canvas package such as `skia-canvas`. Bitmaps embedded in
-a metafile are copied through a temporary canvas, which Node gets from
-`installOffscreenCanvasShim` in `@silurus/ooxml/node`; without it they are left
-out. `isEmf()` and `isWmf()` recognize the two formats.
+Node has no canvas of its own. Install the shims from `@silurus/ooxml/node` with
+a canvas package first; the result is then a canvas of that package:
+
+```typescript
+import { Canvas, loadImage } from 'skia-canvas';
+import { installImageBitmapShim, installOffscreenCanvasShim } from '@silurus/ooxml/node';
+import { metafile } from '@silurus/ooxml/metafile';
+
+const factory = {
+  createCanvas: (width: number, height: number) => new Canvas(width, height),
+  loadImage: (data: ArrayBuffer | Uint8Array) => loadImage(Buffer.from(data as Uint8Array)),
+};
+installOffscreenCanvasShim(factory);
+installImageBitmapShim(factory);
+
+const picture = await metafile.render(bytes, { targetWidthPx: 800 });
+const png = picture && await (picture as unknown as Canvas).toBuffer('png');
+```
 
 ### Off-main-thread rendering
 
