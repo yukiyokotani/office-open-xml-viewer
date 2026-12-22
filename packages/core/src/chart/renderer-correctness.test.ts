@@ -17656,16 +17656,18 @@ describe('CH6 — axis scale model', () => {
   });
 
   it('valAxisOrientation="maxMin" reverses the value axis (bar heights flip)', () => {
+    // No category axis: its labels follow it to the top edge of the reversed
+    // chart, which would give the two plots different rectangles.
     const normal = recordingCtx();
     renderChart(normal.ctx, baseModel({
       chartType: 'clusteredBar',
-      categories: ['A', 'B'],
+      categories: ['A', 'B'], catAxisHidden: true,
       series: [series({ name: 'S', values: [10, 30] })],
     }), RECT, 1);
     const reversed = recordingCtx();
     renderChart(reversed.ctx, baseModel({
       chartType: 'clusteredBar',
-      categories: ['A', 'B'],
+      categories: ['A', 'B'], catAxisHidden: true,
       series: [series({ name: 'S', values: [10, 30] })],
       valAxisOrientation: 'maxMin',
     }), RECT, 1);
@@ -26178,5 +26180,95 @@ describe('category-chart axis crossing (§21.2.2.33 / §21.2.2.34, PowerPoint co
       })],
     });
     expect(text('end').y).toBeGreaterThan(bars[0].y + bars[0].h);
+  });
+
+  // [reversed categories, crosses max] -> value axis at the opposite edge.
+  const sides = [[false, false, false], [true, false, true], [false, true, true], [true, true, false]] as const;
+  const crossing = (reversed: boolean, max: boolean): Partial<ChartModel> => ({
+    ...(reversed ? { catAxisOrientation: 'maxMin' as const } : {}), ...(max ? { valAxisCrosses: 'max' as const } : {}),
+    valAxisTitle: 'Values',
+  });
+
+  it.each(['clusteredBar', 'line', 'area'].flatMap(type => sides.map(side => [type, ...side] as const)))(
+    '%s: value axis follows the category axis (reversed %s, max %s, right %s)', (chartType, reversed, max, right) => {
+      const { plot, text, val, ...rest } = render({ chartType, ...crossing(reversed, max) });
+      expect(val()[0].x).toBeCloseTo(right ? rest.right : plot.x, 6);
+      const label = text('60');
+      expect(label.align).toBe(right ? 'left' : 'right');
+      if (right) {
+        expect(label.x).toBeGreaterThan(rest.right);
+        expect(rest.right).toBeLessThan(RECT.w - 40);
+        expect(plot.x).toBeLessThan(RECT.w * 0.08);
+      } else expect(label.x).toBeLessThan(plot.x);
+      const title = rest.rec.translations.find(at => Math.abs(at.y - (plot.y + plot.h / 2)) < 1)!;
+      expect(right ? title.x > label.x : title.x < label.x).toBe(true);
+    });
+
+  it.each(sides)('horizontal bar: value axis follows (reversed %s, max %s, top %s)', (reversed, max, top) => {
+    const { rec, plot, bottom, text, val } = render({ chartType: 'clusteredBarH', title: 'Heading', ...crossing(reversed, max) });
+    expect(val()[0].y).toBeCloseTo(top ? plot.y : bottom, 6);
+    const titleY = rec.translations.find(at => Math.abs(at.x - (plot.x + plot.w / 2)) < 1)!.y;
+    const order = [text('Heading').y, titleY, text('60').y, plot.y];
+    if (top) expect(order).toEqual([...order].sort((a, b) => a - b));
+    else {
+      expect(text('60').y).toBeGreaterThan(bottom);
+      expect(titleY).toBeGreaterThan(text('60').y);
+    }
+  });
+
+  it('keeps low and high value labels at the first and last category', () => {
+    const at = (chartType: string, over: Partial<ChartModel>) => {
+      const { plot, text, val } = render({ chartType, catAxisOrientation: 'maxMin', ...over });
+      expect(val()[0].x).toBeCloseTo(plot.x + plot.w, 6);
+      return text('60').align;
+    };
+    for (const type of ['clusteredBar', 'line', 'area']) {
+      expect(at(type, { valAxisTickLabelPos: 'low' })).toBe('left');
+      expect(at(type, { valAxisTickLabelPos: 'high' })).toBe('right');
+      expect(render({ chartType: type, valAxisTickLabelPos: 'none' }).text('60')).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ['line', {}, 0.4], ['clusteredBar', {}, 0.4], ['area', {}, 0.4],
+    ['line', { catAxisCrossBetween: 'midCat' }, 0.5],
+    ['line', { catAxisOrientation: 'maxMin' }, 0.6],
+  ] as Array<[string, Partial<ChartModel>, number]>)('%s: value axis crosses at the third category %j', (chartType, over, fraction) => {
+    const { plot, val, text } = render({ chartType, valAxisCrossesAt: 3, ...over });
+    expect((val()[0].x - plot.x) / plot.w).toBeCloseTo(fraction, 6);
+    expect(text('60').x).toBeLessThan(val()[0].x);
+    expect(text('60').x).toBeGreaterThan(plot.x);
+  });
+
+  it('leaves the opposite edge to a visible secondary value axis', () => {
+    const { plot, val } = render({
+      catAxisOrientation: 'maxMin',
+      series: [series({ values: [20, 30, 50, 40, 30] }), series({ values: [1, 2, 3, 4, 5], seriesType: 'line', useSecondaryAxis: true })],
+      secondaryValAxis: {
+        min: 0, max: 5, title: null, hidden: false, formatCode: null, majorTickMark: 'none', lineHidden: false,
+      },
+    });
+    expect(val()[0].x).toBeCloseTo(plot.x, 6);
+  });
+
+  it.each(['clusteredBar', 'line', 'area'])('%s: category labels at the top edge get room above the plot', chartType => {
+    for (const over of [
+      { catAxisCrosses: 'max' }, { valAxisOrientation: 'maxMin' }, { catAxisTickLabelPos: 'high' },
+    ] as Array<Partial<ChartModel>>) {
+      const { plot, text } = render({ chartType, ...over });
+      expect(text('A').baseline).toBe('bottom');
+      expect(text('A').y).toBeLessThan(plot.y);
+      expect(text('A').y).toBeGreaterThan(12);
+    }
+    const both = render({ chartType, catAxisCrosses: 'max', valAxisOrientation: 'maxMin' });
+    expect(both.cat()[0].y).toBeCloseTo(both.bottom, 6);
+    expect(both.text('A').y).toBeGreaterThan(both.bottom);
+  });
+
+  it('keeps the display-unit label beside right-hand value labels', () => {
+    const units = { valAxisDisplayUnits: { divisor: 10, builtInUnit: 'thousands', showLabel: true, label: {} } } as unknown as Partial<ChartModel>;
+    const last = (over: Partial<ChartModel>) => render({ ...units, ...over }).rec.translations.at(-1)!.x;
+    expect(last({})).toBeLessThan(RECT.w / 2);
+    expect(last({ catAxisOrientation: 'maxMin' })).toBeGreaterThan(RECT.w / 2);
   });
 });

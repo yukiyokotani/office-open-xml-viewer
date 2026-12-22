@@ -213,7 +213,8 @@ export function categoryAxisCrossingValue(
 ): number {
   return axisCrossingValue(
     valueAxisUnitInRendererSpace(chart.catAxisCrossesAt, percentStacked),
-    chart.catAxisCrosses, min, max, chart.valAxisLogBase,
+    // No control covers a logarithmic percentStacked axis; it keeps its minimum.
+    chart.catAxisCrosses, min, max, percentStacked ? null : chart.valAxisLogBase,
   );
 }
 

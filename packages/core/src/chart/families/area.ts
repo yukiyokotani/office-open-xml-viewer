@@ -45,7 +45,7 @@ import { paintPlotAreaFrame } from '../plot-area-frame.js';
 import { chartColor, indexPointOverrides, applyClassicStyleLine, paintClassicVaryingLineSegments, chartExSeriesFormatIndex } from '../shared/palette.js';
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
-import { drawAxisTitles, fitValueLabelWidths } from '../shared/axis.js';
+import { drawAxisTitles, fitValueLabelWidths, moveOuterAxisInsets, valueAxisPlacement } from '../shared/axis.js';
 import {
   chartDataTableSharesCategoryAxis, chartDataTableGap, chartDataTableCategoryWidth,
   chartHasDataTable, chartDataTableBaseHeight, chartDataTableHeaderWidth,
@@ -59,7 +59,7 @@ import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/t
 import { dataLabelWithinAxisMaximum, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar } from '../shared/style-roles.js';
-import { axisCrossingValue, categoryAxisCrossingValue } from '../shared/line-decorations.js';
+import { axisCrossingValue, categoryAxisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
 import { appendCurve } from '../shared/geometry.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
@@ -219,8 +219,8 @@ export function renderAreaChart(
   // secondary-axis scale + right-gutter measurement (same ordering as bar/line).
   // Top: title band + half a value-axis label above the top gridline. Bottom:
   // PowerPoint's category-label band (gap + line-height + margin).
-  const padT = titleH + legTopH + valAxFontPx / 2 + 2;
-  const padB = (hasDataTable
+  let padT = titleH + legTopH + valAxFontPx / 2 + 2;
+  let padB = (hasDataTable
     ? dataTableBaseH + dataTableGap
     : catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent))
     + catTitleH + legBottomH;
@@ -369,11 +369,23 @@ export function renderAreaChart(
   const manualValTickFontPx = chart.valAxisFontSizeHpt != null
     ? valAxFontPx
     : Math.max(8, Math.min(11, phEst / 20));
+  const valueAxis = valueAxisPlacement(chart, n);
+  const valueRight = valueAxis.labels === 1;
+  const categorySides = farAxisSides(
+    provisionalScale, provisionalScale.frac,
+    chart.catAxisCrossesAt, chart.catAxisCrosses, chart.catAxisTickLabelPos,
+  );
+  const categoryLabelsAbove = categorySides.labels && !chart.catAxisHidden && !tableOwnsCategoryLabels;
+  if (categoryLabelsAbove) {
+    const bandH = catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent);
+    padT += bandH;
+    if (!hasDataTable) padB -= bandH - h * 0.04;
+  }
   let primaryLabelWidth = 0;
   if (
     !chart.valAxisHidden
-    && chart.plotAreaManualLayout != null
-    && chart.plotAreaManualLayout.layoutTarget !== 'inner'
+    && (valueRight || (chart.plotAreaManualLayout != null
+      && chart.plotAreaManualLayout.layoutTarget !== 'inner'))
   ) {
     const prevFont = ctx.font;
     ctx.font = chartFontCss(
@@ -428,6 +440,7 @@ export function renderAreaChart(
     secondaryBandW: secLabelBandW + secTitleBandW,
     valLabelExtraTopPx: valueLabelTopExtraH,
   });
+  moveOuterAxisInsets(manualOuterInsets, valueRight, categoryLabelsAbove, catTitleH);
 
   // Fixed gutter fractions: library policy, see ChartPad in layout.ts.
   const pad = {
@@ -436,6 +449,10 @@ export function renderAreaChart(
     b: padB,
     l: legLeftW + Math.max(w * 0.12 + valTitleW, dataTableHeaderW),
   };
+  if (valueRight) {
+    pad.l = legLeftW + Math.max(w * 0.05, dataTableHeaderW);
+    pad.r = legRightW + Math.max(w * 0.12, primaryLabelWidth + w * 0.05) + valTitleW;
+  }
 
   drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx);
 
@@ -465,8 +482,8 @@ export function renderAreaChart(
       manualOuterInsets,
     });
   }
-  const { px0, py0, pw } = areaFrame.plotRect;
-  let { ph } = areaFrame.plotRect;
+  const { px0, pw } = areaFrame.plotRect;
+  let { py0, ph } = areaFrame.plotRect;
   if (pw <= 0 || ph <= 0) return;
 
   const dataTableWidth = chartDataTableCategoryWidth(chart, pw, secLabelBandW + secTitleBandW);
@@ -488,9 +505,8 @@ export function renderAreaChart(
   // Authored breaks in a category label stack extra lines below the first;
   // an automatic/outer layout lifts the plot bottom by them (an authored inner
   // rectangle already leaves its own label band). Exactly 0 without breaks.
-  // Labels at the high (top) edge hang into the plot from its top, so they
-  // need no bottom band.
-  if (!tableOwnsCategoryLabels && !chart.catAxisHidden && chart.catAxisTickLabelPos !== 'high') {
+  // Labels above the plot lower its top instead.
+  if (!tableOwnsCategoryLabels && !chart.catAxisHidden) {
     const labelFontPx = chart.catAxisFontSizeHpt != null
       ? catAxFontPx
       : Math.max(8, Math.min(11, pw / n * 0.8));
@@ -500,8 +516,11 @@ export function renderAreaChart(
       categoryLabelTexts(),
       axisLabelLineHeightPx(labelFontPx),
     );
-    if (hasDataTable) dataTableGap += categoryLabelExtraH;
-    if (!manualInner && categoryLabelExtraH > 0) ph = Math.max(1, ph - categoryLabelExtraH);
+    if (hasDataTable && !categoryLabelsAbove) dataTableGap += categoryLabelExtraH;
+    if (!manualInner && categoryLabelExtraH > 0) {
+      ph = Math.max(1, ph - categoryLabelExtraH);
+      if (categoryLabelsAbove) py0 += categoryLabelExtraH;
+    }
   }
 
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
@@ -920,6 +939,8 @@ export function renderAreaChart(
   // Value-axis tick marks + labels. The gridlines themselves were already laid
   // down UNDER the series (above the fill loop); here we only add the tick marks
   // and the value labels, which belong ON TOP of the plot.
+  const valueAxisX = px0 + valueAxis.axis * pw;
+  const valueAxisRight = valueAxis.axis === 1;
   if (!chart.valAxisHidden) {
     const drawnValTickFontPx = chart.valAxisFontSizeHpt != null
       ? valAxFontPx
@@ -933,20 +954,22 @@ export function renderAreaChart(
     ctx.textBaseline = 'middle';
     for (const v of areaPlan.majorLines) {
       const gy = toY(v);
-      drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', px0, gy, valLineColor, valLineW, false, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash);
+      drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', valueAxisX, gy, valLineColor, valLineW, valueAxisRight, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash);
+      if (chart.valAxisTickLabelPos === 'none') continue;
       ctx.fillStyle = chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555';
-      ctx.textAlign = 'right';
+      ctx.textAlign = valueRight ? 'left' : 'right';
       const gap = chart.valAxisFontSizeHpt != null
         ? valueTickLabelGapPx(drawnValTickFontPx)
         : 6;
       fillAuthoredText(
-        ctx, formatPrimaryValueAxisTick(chart, v, axisIsPercent), px0 - gap, gy,
+        ctx, formatPrimaryValueAxisTick(chart, v, axisIsPercent),
+        px0 + valueAxis.labels * pw + (valueRight ? gap : -gap), gy,
         axisLabelLineHeightPx(drawnValTickFontPx),
       );
     }
     if (chart.valAxisMinorTickMark && chart.valAxisMinorTickMark !== 'none') {
       for (const value of areaPlan.minorTicks) {
-        drawAxisTick(ctx, chart.valAxisMinorTickMark, 'val', px0, toY(value), valLineColor, valLineW, false, chart.valAxisLineHidden, 'minor', ptToPx, chart.valAxisLineDash);
+        drawAxisTick(ctx, chart.valAxisMinorTickMark, 'val', valueAxisX, toY(value), valLineColor, valLineW, valueAxisRight, chart.valAxisLineHidden, 'minor', ptToPx, chart.valAxisLineDash);
       }
     }
   }
@@ -962,7 +985,7 @@ export function renderAreaChart(
   }
   if (!chart.valAxisHidden && !chart.valAxisLineHidden && chart.valAxisLineColor != null) {
     strokeAxisSegment(
-      ctx, px0, py0, px0, py0 + ph,
+      ctx, valueAxisX, py0, valueAxisX, py0 + ph,
       valLineColor, valLineW, chart.valAxisLineDash,
     );
   }
@@ -975,16 +998,16 @@ export function renderAreaChart(
         drawAxisTick(
           ctx, chart.catAxisMajorTickMark, 'cat', primaryCategoryAxisY,
           px0 + tick.fraction * pw, catLineColor, catLineW,
-          false, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash,
+          categorySides.axis, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash,
         );
       }
     } else if (between) {
       for (let ci = 0; ci <= n; ci += tickSkip) {
-        drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', primaryCategoryAxisY, px0 + (ci / n) * pw, catLineColor, catLineW, false, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);
+        drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', primaryCategoryAxisY, px0 + (ci / n) * pw, catLineColor, catLineW, categorySides.axis, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);
       }
     } else {
       for (let ci = 0; ci < n; ci += tickSkip) {
-        drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', primaryCategoryAxisY, toX(ci), catLineColor, catLineW, false, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);
+        drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', primaryCategoryAxisY, toX(ci), catLineColor, catLineW, categorySides.axis, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);
       }
     }
   }
@@ -998,7 +1021,7 @@ export function renderAreaChart(
       drawAxisTick(
         ctx, chart.catAxisMinorTickMark, 'cat', primaryCategoryAxisY,
         px0 + tick.fraction * pw, catLineColor, catLineW,
-        false, chart.catAxisLineHidden, 'minor', ptToPx, chart.catAxisLineDash,
+        categorySides.axis, chart.catAxisLineHidden, 'minor', ptToPx, chart.catAxisLineDash,
       );
     }
   }
@@ -1008,7 +1031,7 @@ export function renderAreaChart(
       ? catAxFontPx
       : Math.max(8, Math.min(11, pw / n * 0.8));
     ctx.fillStyle = chart.catAxisFontColor ? `#${chart.catAxisFontColor}` : '#555';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.textAlign = 'center'; ctx.textBaseline = categoryLabelsAbove ? 'bottom' : 'top';
     ctx.font = chartFontCss(
       drawnCatTickFontPx,
       chartFontFamily(chart, chart.catAxisFontFace, 'minor'),
@@ -1058,12 +1081,10 @@ export function renderAreaChart(
         chart.catAxisLabelOffsetPercent,
       );
       ctx.textAlign = anchor?.textAlign ?? 'center';
-      const labelPosition = chart.catAxisTickLabelPos ?? 'nextTo';
-      const labelAxisY = labelPosition === 'nextTo'
-        ? primaryCategoryAxisY
-        : labelPosition === 'high' ? py0 : py0 + ph;
+      const labelAxisY = categoryLabelsAbove ? py0
+        : (chart.catAxisTickLabelPos ?? 'nextTo') === 'nextTo' ? primaryCategoryAxisY : py0 + ph;
       fillAuthoredText(
-        ctx, label, anchor ? px0 + anchor.fraction * pw : entry.x, labelAxisY + gap,
+        ctx, label, anchor ? px0 + anchor.fraction * pw : entry.x, labelAxisY + (categoryLabelsAbove ? -gap : gap),
         axisLabelLineHeightPx(drawnCatTickFontPx),
       );
     }
@@ -1087,5 +1108,5 @@ export function renderAreaChart(
   }
 
   drawLegendForLayout(ctx, chart, leg, x, y, w, h, px0, py0, pw, ph, titleH + 2, ptToPx);
-  drawAxisTitles(ctx, chart, x, y, w, h, px0, py0, pw, ph, legLeftW, legBottomH, catTitlePx, valTitlePx);
+  drawAxisTitles(ctx, chart, x, y, w, h, px0, py0, pw, ph, legLeftW, legBottomH, catTitlePx, valTitlePx, false, valueRight ? x + w - legRightW : undefined);
 }
