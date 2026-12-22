@@ -84,6 +84,7 @@ import {
   slicedTextMetadata,
   snapToCharsAllocatedWidthPx,
   snapToCharsClass,
+  widthBalanceSpaceAdjustmentForTextPt,
 } from './advance.js';
 import {
   buildFont,
@@ -2708,6 +2709,9 @@ function gapSegment(state: Pick<PassOperationState, 'strAdvance' | 'scale' | 'ch
     const start = segment.text.indexOf(' ');
     const singleSpace = start >= 0 && segment.text.indexOf(' ', start + 1) < 0;
     const spaceClusters = segment.shapedSpaceClusters ?? segment.shapedClusters;
+    // Contextual advances are natural: a half-cell space adds its adjustment.
+    const balancedSpacePx = (utf16: number): number => widthBalanceSpaceAdjustmentForTextPt(
+      segment, ' ', state.characterGrid, utf16) * state.scale * charScaleFactor(segment);
     if (spaceClusters && !rubyCellOf(segment)) {
       // One contextual space has no index-dependent width: use the existing
       // scalar representation without allocating three temporary Maps. The
@@ -2716,7 +2720,7 @@ function gapSegment(state: Pick<PassOperationState, 'strAdvance' | 'scale' | 'ch
       if (singleSpace && spaceClusters.length === 1 && spaceClusters[0].range.start === start) {
         const advance = spaceClusters[0].advancePt;
         if (advance === undefined) throw new Error('A text space lacks authoritative cluster geometry');
-        scalarSpacePx = contextualSpaceWidthPx(state, segment, advance);
+        scalarSpacePx = contextualSpaceWidthPx(state, segment, advance) + balancedSpacePx(start);
       } else {
         // Preserve arbitrary ordering and last-duplicate-wins. General input
         // remains O(text + clusters), including unequal contextual spaces.
@@ -2727,7 +2731,7 @@ function gapSegment(state: Pick<PassOperationState, 'strAdvance' | 'scale' | 'ch
           if (character === ' ') {
             const advance = advances.get(utf16);
             if (advance === undefined) throw new Error('A text space lacks authoritative cluster geometry');
-            const width = contextualSpaceWidthPx(state, segment, advance);
+            const width = contextualSpaceWidthPx(state, segment, advance) + balancedSpacePx(utf16);
             if (singleSpace) scalarSpacePx = width;
             else (spaceWidths ??= new Map<number, number>()).set(cpOffset, width);
           }
@@ -2758,6 +2762,7 @@ function gapSegment(state: Pick<PassOperationState, 'strAdvance' | 'scale' | 'ch
       ...(spaceWidths ? { spaceWidths } : {}),
       ...(ideographicSpaceWidths ? { ideographicSpaceWidths } : {}),
       ...(leadingGapPx > 0 ? { leadingGapPx } : {}),
+      ...(segment.widthBalanceSpaceSequence ? { balancedSpacePx: balancedSpacePx(Math.max(0, start)) } : {}),
       ...(segmentsHaveRtl([segment]) ? { rtl: true } : {}),
     };
   }

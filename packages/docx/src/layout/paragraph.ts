@@ -2180,15 +2180,19 @@ export function planLine(input: PlanLineInput): LineLayout {
       // justified only after its last tab (WORD_LINE_END_JUSTIFICATION).
       // A compressed line keeps the opportunities its accepted fit used.
       const afterTab = line.justifiedCompressionPt > 0 ? 0 : afterLastTab;
-      const gaps = afterTab > 0 ? model.gaps.filter((gap) => gap.segIndex >= afterTab) : model.gaps;
+      const gapSlackPt = compressionSlackPt - autoSpaceTakenPt;
+      let gaps = afterTab > 0 ? model.gaps.filter((gap) => gap.segIndex >= afterTab) : model.gaps;
+      if (gapSlackPt > 0 && gaps.some((gap) => gap.stretchPx !== undefined)) {
+        gaps = gaps.map((gap) => gap.stretchPx === undefined ? gap : { ...gap, naturalPx: gap.stretchPx });
+      }
       const expansionGaps = afterTab > 0
         ? model.expansionGaps.filter((gap) => gap.segIndex >= afterTab)
         : model.expansionGaps;
       const distribution = keepGraphemeSafeCuts(distributeProportionalSlack(
-        [], compressionSlackPt - autoSpaceTakenPt, {
+        [], gapSlackPt, {
           gapModel: {
             gaps,
-            state: afterTab > 0
+            state: gaps !== model.gaps
               ? { ...model.scan, naturalGapSum: gaps.reduce((sum, gap) => sum + gap.naturalPx, 0) }
               // The fit's sum, without gaps before a hanging U+3000 tail.
               : { ...model.scan, naturalGapSum: model.S },
