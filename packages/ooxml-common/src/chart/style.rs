@@ -289,15 +289,19 @@ pub(super) fn extract_dpt_explosion(dpt_node: Node) -> Option<u32> {
 /// `<c:date1904>` (ECMA-376 §21.2.2.38) as a direct child of `<c:chartSpace>`.
 /// The element is a `CT_Boolean`: `val` defaults to `true` when the element is
 /// present but the attribute is omitted, so `<c:date1904/>` alone means
-/// date1904=true. `val="0"` / `"false"` disable it. Absent element ⇒ false (the
-/// default 1900 date system, §18.17.4.1).
+/// date1904=true. `val="0"` / `"false"` disable it.
+///
+/// An absent element means 1904 as well: Word and PowerPoint read it so in every
+/// PDF export of our controls, in Word whether the chart has no embedded
+/// workbook, a 1900 or a 1904 one. Office itself always writes the element. The
+/// xlsx parser replaces the result by the date system of the workbook.
 pub(super) fn extract_chart_date1904(chart_space_root: Node) -> bool {
     match child(chart_space_root, "date1904") {
         Some(n) => match n.attribute("val") {
             None => true, // element present, val implied true
             Some(v) => v == "1" || v.eq_ignore_ascii_case("true"),
         },
-        None => false,
+        None => true,
     }
 }
 
