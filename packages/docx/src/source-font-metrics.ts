@@ -10,7 +10,7 @@ import {
   type LoadedFontSources,
 } from '@silurus/ooxml-core/internal/font-sources';
 import { wordOpenTypeAutoLineRatios } from './layout/line-compatibility.js';
-import { NO_SERVED_FACE_LINES, WML_TUPLES, tupleKey, type PreparedServedFaceLines, type ServedFaceLine } from './served-face-lines.js';
+import { NO_SERVED_FACE_LINES, WML_TUPLES, faceMatchesTuple, tupleKey, type PreparedServedFaceLines, type ServedFaceLine } from './served-face-lines.js';
 
 /** Resource identity of the faces a font source serves under one family. The
  * resolver gives the served route this identity, and only metrics built here
@@ -144,12 +144,14 @@ export function sourceFontLineMetrics(
     if (servedFamilies.has(key)) continue;
     const family = ownership.ownershipFamily;
     const identity = appFontResourceIdentity(family);
-    const face = fontSet && typeof fontSet[Symbol.iterator] === 'function'
-      ? [...fontSet].find((candidate) => fontFamilyKey(displayFamily(candidate.family)) === key) : undefined;
-    const declared = parseUnicodeRange(face?.unicodeRange) ?? [[0, 0x10ffff] as const];
+    const faces = fontSet && typeof fontSet[Symbol.iterator] === 'function'
+      ? [...fontSet].filter((face) => face.status === 'loaded' && fontFamilyKey(displayFamily(face.family)) === key) : [];
     for (const { weight, style } of WML_TUPLES) {
       const measured = measuredMetric(ownership.lines[tupleKey(weight, style)], ownership);
       if (!measured) continue;
+      // Every loaded `unicode-range` subset of the tuple draws with this line.
+      const declared = normalizedRanges(faces.filter((face) => faceMatchesTuple(face, weight, style))
+        .flatMap((face) => parseUnicodeRange(face.unicodeRange) ?? [[0, 0x10ffff] as const]));
       metrics[`${identity}\u0000${weight}\u0000${style}`] = Object.freeze({
         family, weight, style, sourceIdentity: identity, synthesized: false, ...measured, unicodeRanges: frozenRanges(declared),
       });

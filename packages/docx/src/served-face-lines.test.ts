@@ -7,7 +7,7 @@ vi.mock('@silurus/ooxml-core', async (original) => ({
   loadNativeRouteSentinels: async () => [],
 }));
 
-const { prepareServedFaceLines, servedFaceLineRequests, SERVED_FACE_PROBE_TIMEOUT_MS } = await import('./served-face-lines.js');
+const { appRegisteredFaces, prepareServedFaceLines, servedFaceLineRequests, SERVED_FACE_PROBE_TIMEOUT_MS } = await import('./served-face-lines.js');
 const { releaseFontFaces } = await import('@silurus/ooxml-core');
 
 const G = globalThis as { FontFace?: unknown };
@@ -228,5 +228,35 @@ describe('served-face probe measurements', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('application-registered families', () => {
+  const face = (unicodeRange: string, over: Partial<FontFace> = {}) =>
+    ({ family: '"App JP"', weight: '400', style: 'normal', status: 'loaded', unicodeRange, ...over }) as FontFace;
+  const set = (...faces: FontFace[]) => new Set(faces) as unknown as FontFaceSet;
+  const tuples = (...faces: FontFace[]) => appRegisteredFaces(set(...faces), ['App JP'])
+    .map(({ face: chosen, weight, style }) => [chosen.unicodeRange, weight, style]);
+  const latin = () => face('U+0-FF');
+  const kana = () => face('U+3040-30FF');
+
+  it('are measured through the subset that holds U+0020, in any registration order', () => {
+    expect(tuples(latin(), kana())).toEqual([['U+0-FF', 400, 'normal']]);
+    expect(tuples(kana(), latin())).toEqual([['U+0-FF', 400, 'normal']]);
+  });
+
+  it('are measured once per exact weight and style', () => {
+    expect(tuples(kana(), face('U+0-7F', { weight: 'bold' }), latin(), face('U+0-7E', { style: 'italic' }))).toEqual([
+      ['U+0-FF', 400, 'normal'], ['U+0-7F', 700, 'normal'], ['U+0-7E', 400, 'italic'],
+    ]);
+    expect(tuples(face('U+0-FF', { weight: '100 900' }))).toEqual([['U+0-FF', 400, 'normal'], ['U+0-FF', 700, 'normal']]);
+  });
+
+  it('keep the Canvas box where the subset with U+0020 is absent or not loaded', () => {
+    expect(tuples(kana())).toEqual([]);
+    expect(tuples(kana(), face('U+0-FF', { status: 'unloaded' }))).toEqual([]);
+    expect(tuples(latin(), face('U+0-FF', { status: 'loading' }))).toEqual([]);
+    // Another weight's subset does not stand in for it.
+    expect(tuples(latin(), face('U+3040-30FF', { weight: '700' }))).toEqual([['U+0-FF', 400, 'normal']]);
   });
 });

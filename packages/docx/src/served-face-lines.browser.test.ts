@@ -125,6 +125,42 @@ describe('served face line metrics in the browser', () => {
     for (const pitch of await pitches(docx('Ooxml App Gap'), 'none', 'Ooxml App Gap')) expect(pitch).toBeCloseTo(1.3, 2);
   }, 60_000);
 
+  it('sizes an application family split into unicode-range subsets from the subset with U+0020', async (test) => {
+    if (!browser) test.skip();
+    const measured = await page.evaluate(async ({ bytes, em }) => {
+      const api = (window as unknown as { servedFaceTest: Api }).servedFaceTest;
+      const data = await (await fetch(`${location.origin}/fixture-fonts/ooxml-fixture-gap.ttf`)).arrayBuffer();
+      const family = 'Ooxml Split Gap';
+      const space = () => new FontFace(family, data, { unicodeRange: 'U+20-5A' });
+      const letters = () => new FontFace(family, data, { unicodeRange: 'U+61-7A' });
+      const bold = () => new FontFace(family, `url(${location.origin}/fixture-fonts/ooxml-fixture-gap.ttf?bold)`, { weight: '700' });
+      const pitch = async (faces: FontFace[], loaded = faces) => {
+        for (const face of faces) document.fonts.add(face);
+        await Promise.all(loaded.map((face) => face.load()));
+        try {
+          const doc = await api.DocxDocument.load(new Uint8Array(bytes).buffer, { mode: 'main' });
+          try {
+            const ys = [...new Set((await doc.collectPageRuns(0)).map((run) => run.y))].sort((a, b) => a - b);
+            return (ys[1]! - ys[0]!) / em;
+          } finally { doc.destroy(); }
+        } finally { for (const face of faces) document.fonts.delete(face); }
+      };
+      const regular = [space(), letters()];
+      const lazy = bold();
+      return {
+        spaceFirst: await pitch([space(), letters()]),
+        spaceLast: await pitch([letters(), space()]),
+        withLazyBold: await pitch([...regular, lazy], regular),
+        lazyStatus: lazy.status,
+      };
+    }, { bytes: docx('Ooxml Split Gap'), em: EM_PX });
+    expect(measured.spaceFirst).toBeCloseTo(1.3, 2);
+    expect(measured.spaceLast).toBeCloseTo(1.3, 2);
+    expect(measured.withLazyBold).toBeCloseTo(1.3, 2);
+    // Measuring never starts the download of a face the page has not loaded.
+    expect(measured.lazyStatus).toBe('unloaded');
+  }, 60_000);
+
   it('sizes a variable face at the instance the run selects', async (test) => {
     if (!browser) test.skip();
     // The Latin projection reads hhea, which MVAR does not vary: every
