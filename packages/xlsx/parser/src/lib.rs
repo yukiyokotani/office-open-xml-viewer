@@ -7090,6 +7090,26 @@ mod chartsheet_tests {
         }
     }
 
+    #[test]
+    fn charts_of_office_2007_hide_labels_above_the_maximum_by_default() {
+        let read = |bytes: &[u8]| {
+            let json = parse_sheet_native(bytes, 0, "Map").expect("chart sheet");
+            let sheet: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let chart = &sheet["charts"][0]["chart"];
+            assert!(chart.is_object(), "{json}");
+            chart["showDataLabelsOverMax"].as_bool()
+        };
+        let mut bytes = chartsheet_bytes_with("", "");
+        assert_eq!(read(&bytes), None);
+        let mut zip = zip::ZipWriter::new_append(Cursor::new(&mut bytes)).unwrap();
+        zip.start_file("docProps/app.xml", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(br#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><AppVersion>12.0000</AppVersion></Properties>"#)
+            .unwrap();
+        zip.finish().unwrap();
+        assert_eq!(read(&bytes), Some(false));
+    }
+
     fn chartsheet_archive() -> XlsxZip {
         XlsxZip::new(Cursor::new(chartsheet_bytes())).expect("chartsheet zip opens")
     }

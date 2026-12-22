@@ -223,6 +223,7 @@ function visitTableAnchoredDrawings(
           ...cellFrames,
           Object.freeze({ kind: 'transform' as const, transform: cell.verticalText.transform }),
         ]);
+        const firstCandidate = candidates.length;
         for (const block of cell.blocks) {
           visitPlacedTableChild(
             block.layout,
@@ -232,6 +233,14 @@ function visitTableAnchoredDrawings(
             layoutTranslationPt,
             candidates,
           );
+        }
+        for (let index = firstCandidate; index < candidates.length; index += 1) {
+          const candidate = candidates[index]!;
+          if (!candidate.drawing.anchorLayer?.escapesRotatedCellClip) continue;
+          candidates[index] = Object.freeze({
+            ...candidate,
+            frames: Object.freeze([...tableFrames, ...candidate.frames.slice(cellFrames.length)]),
+          });
         }
         continue;
       }

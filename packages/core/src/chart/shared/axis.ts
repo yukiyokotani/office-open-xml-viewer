@@ -3,7 +3,7 @@ import type { ChartAxisNumberFormat, ChartDisplayUnits, ChartLabelBox, ChartManu
 import { isCrossBetween, resolveGridline } from '../axis-style.js';
 import { chartFormatSections, type ChartFormatSections, formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
 import type { ChartLabelText } from '../chart-number-format.js';
-import { axisTitleBreakThicknessPx, axisTitleFontPx, axisTitleMargin, axisTitleRotationRad, chartTextFontSizePx, resolveManualLayoutRect, titleExtraLinesPx } from '../layout.js';
+import { EDGE_MARGIN_MIN_CHART_PT, axisTitleBreakThicknessPx, axisTitleFontPx, axisTitleMargin, axisTitleRotationRad, chartTextFontSizePx, resolveManualLayoutRect, titleExtraLinesPx } from '../layout.js';
 import type { ChartAxisTitleSide, ChartPad } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
 import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
@@ -13,7 +13,7 @@ import { chartModelIsChartEx, rawLinkedChartStyleRole } from '../effective-style
 import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.js';
 import { FONT_BOX_PROBE_PX } from '../../fonts/face-box.js';
 import { withProbeTextState } from '../../fonts/route-sentinels.js';
-import { SYNTHETIC_ASCENT_EM } from '../../text/synthetic-em-box.js';
+import { SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM } from '../../text/synthetic-em-box.js';
 import { clamp, dashPatternForPreset } from './geometry.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
@@ -153,6 +153,44 @@ export function axisLabelAscentPx(
     return ctx.measureText('0').fontBoundingBoxAscent;
   });
   return fontPx * (ascent > 0 ? ascent / FONT_BOX_PROBE_PX : SYNTHETIC_ASCENT_EM);
+}
+
+
+/** Least distance from the chart edge to the top of an automatic plot: 11 pt,
+ *  or 5 pt above the line box of a vertical value axis's top label where that
+ *  is more. Labels above a point near the maximum stand in this space.
+ *
+ *  Measured in Windows PowerPoint PDFs of line, column, bar, area and scatter
+ *  charts without a title or a legend at the top, with and without a secondary
+ *  axis and data labels: 11.0 pt with 7 and 8 pt labels, 11.8 pt with 10 pt and
+ *  14.5 pt with 14 pt Noto Sans, whose line is 1.36 em. Word agrees at 8 pt.
+ *
+ *  `labelFontPx` is null where no value label is centred on the top edge
+ *  (inferred: the 11 pt remain). ChartEx is unmeasured and has no floor. A chart
+ *  `h` px high keeps its few points for the plot by the same library policy as
+ *  the margin below a bottom legend. */
+export function plotTopMarginPx(
+  ctx: CanvasRenderingContext2D,
+  chart: ChartModel,
+  h: number,
+  labelFontPx: number | null,
+  ptToPx: number,
+): number {
+  const most = h - EDGE_MARGIN_MIN_CHART_PT * ptToPx;
+  if (most <= 0 || chartModelIsChartEx(chart)) return 0;
+  if (labelFontPx == null || chart.valAxisHidden || chart.valAxisTickLabelPos === 'none') {
+    return Math.min(most, 11 * ptToPx);
+  }
+  const lineEm = withProbeTextState(ctx, () => {
+    ctx.font = chartFontCss(
+      FONT_BOX_PROBE_PX, chartFontFamily(chart, chart.valAxisFontFace, 'minor'),
+      chart.valAxisFontBold ?? false, chart.valAxisFontItalic ?? false,
+    );
+    const box = ctx.measureText('0');
+    return (box.fontBoundingBoxAscent + box.fontBoundingBoxDescent) / FONT_BOX_PROBE_PX;
+  });
+  const lineH = labelFontPx * (lineEm > 0 ? lineEm : SYNTHETIC_ASCENT_EM + SYNTHETIC_DESCENT_EM);
+  return Math.min(most, Math.max(11 * ptToPx, 5 * ptToPx + lineH / 2));
 }
 
 
