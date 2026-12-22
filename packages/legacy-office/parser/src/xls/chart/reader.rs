@@ -219,7 +219,8 @@ pub(crate) struct Axis {
     /// FontX.iFont of the axis labels (AXS rule).
     pub font: Option<u16>,
     /// IFmtRecord.ifmt of the axis labels (AXS rule). Excel leaves the record
-    /// out of an axis whose number format is linked to the source.
+    /// out of an axis whose number format is linked to the source: seen in
+    /// files it wrote with default line chart axes, of dates and of numbers.
     pub ifmt: Option<u16>,
     pub ticks: Option<AxisTicks>,
     pub tick_label_skip: Option<u32>,
@@ -985,19 +986,18 @@ fn finish_block(
             {
                 chart.legend_font = block.font;
             }
-            if let Some(number_format) = block.number_format {
-                if let Some(target) = block.link_target {
-                    chart.label_formats.insert(target, number_format);
+            // A DefaultText's Text formats its chart group's labels, by id 0 or
+            // 1 there (CRT rule). Excel gives it an ObjectLink to series 0,
+            // point 0, which names no label of its own.
+            if let Some(id) = block.default_text {
+                let group = stack.last_mut().and_then(|parent| parent.group.as_mut());
+                if let Some(slot) =
+                    group.and_then(|group| group.label_formats.get_mut(usize::from(id)))
+                {
+                    *slot = block.number_format;
                 }
-                // DefaultText is 0 or 1 inside a chart group (CRT rule).
-                if let (Some(id), Some(group)) = (
-                    block.default_text,
-                    stack.last_mut().and_then(|parent| parent.group.as_mut()),
-                ) {
-                    if let Some(slot) = group.label_formats.get_mut(usize::from(id)) {
-                        *slot = Some(number_format);
-                    }
-                }
+            } else if let (Some(target), Some(format)) = (block.link_target, block.number_format) {
+                chart.label_formats.insert(target, format);
             }
             if block.text_link == Some(1) {
                 chart.title_font = block.font;
