@@ -147,7 +147,7 @@ export function renderStockChart(
     : catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent))
     + catTitleH + legBottomH;
 
-  const topMargin = plotTopMarginPx(ctx, chart, h, valAxFontPx, ptToPx);
+  const topMargin = legTopH + plotTopMarginPx(ctx, chart, h, valAxFontPx, ptToPx);
   const phEst = h - Math.max(padT, topMargin) - padB;
   // A smoothed overlay line's automatic axis covers the curve it draws (see
   // smoothCurveExtent). The overlay is drawn in runs broken at blank values.

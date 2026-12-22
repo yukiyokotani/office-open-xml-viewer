@@ -109,10 +109,11 @@ function resolveChartTitleLines(
  *  box to whole pixels: up to 5 % of a 10 pt line, which would leave out
  *  legend entries at some scales only. */
 export function fontLineBoxPx(ctx: CanvasRenderingContext2D, fontPx: number): number {
-  const { font } = ctx;
-  ctx.font = font.replace(/[\d.]+px/, '1000px');
+  // Not by writing the old value back: skia-canvas reads `font` without italic.
+  ctx.save();
+  ctx.font = ctx.font.replace(/[\d.]+px/, '1000px');
   const box = ctx.measureText('0');
-  ctx.font = font;
+  ctx.restore();
   const height = (box.fontBoundingBoxAscent + box.fontBoundingBoxDescent) / 1000;
   return fontPx * (height > 0 ? height : SYNTHETIC_ASCENT_EM + SYNTHETIC_DESCENT_EM);
 }

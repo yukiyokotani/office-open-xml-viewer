@@ -324,7 +324,7 @@ export function renderScatterChart(
     t: Math.max(
       titleBand.bandH + legTopH + yAxLabelFontPx / 2 + 2 + secondaryXLabelHeight + valueLabelTopExtraH
         + (xLabelsAbove ? catAxisLabelBandH(xAxLabelFontPx) : 0),
-      plotTopMarginPx(ctx, chart, h, yAxLabelFontPx, ptToPx) + valueLabelTopExtraH,
+      legTopH + plotTopMarginPx(ctx, chart, h, yAxLabelFontPx, ptToPx) + valueLabelTopExtraH,
     ),
     r: legRightW + (yLabelsRight ? w * 0.12 : plotRightPad(leg, chart.legendOverlay === true, w * 0.05)) + secondaryYLabelWidth,
     b: (chart.catAxisHidden || xLabelsAbove ? h * 0.04 : catAxisLabelBandH(xAxLabelFontPx) + primaryXLabelBottomExtraH) + catTitleH + legBottomH,

@@ -80,7 +80,7 @@ import {
   chartHasDataTable, chartDataTableBaseHeight, chartDataTableHeaderWidth,
   measureChartDataTable, drawChartDataTable,
 } from '../shared/data-table.js';
-import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout, LEGEND_HORIZONTAL_INSET, LEGEND_HORIZONTAL_PADDING } from '../shared/legend.js';
+import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import type { DataLabelLegendKey, MeasuredLegendLayout } from '../shared/legend.js';
 import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, fitValueLabelWidths, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline.js';
@@ -544,7 +544,7 @@ export function renderBarChart(
       chart.cartesianAutoLayoutProfile,
     ))
       + multiLevelCategoryBandH + dataTableBaseH + baseDataTableGap + catTitleH + legBottomH;
-  const topMargin = plotTopMarginPx(ctx, chart, h, isH ? null : valAxLabelFontPx, ptToPx);
+  const topMargin = legTopH + plotTopMarginPx(ctx, chart, h, isH ? null : valAxLabelFontPx, ptToPx);
   const basePlotHeight = h - Math.max(basePadT, topMargin) - padB;
   let horizontalCategoryLabelBandW = 0;
   if (isH && !chart.catAxisHidden && catLabelsVisible(chart)) {
@@ -1065,11 +1065,11 @@ export function renderBarChart(
           dataTableHeaderW),
       };
       pad.t = manualHorizontalLegendPlotInset(
-        chart, leg, 't', x, y, w, h, titleBand.bandH, pad.t, secondaryTopBandH > 0,
+        chart, leg, 't', x, y, w, h, pad.t, secondaryTopBandH > 0,
       );
       if (secondaryBottomBandH > 0) {
         pad.b = manualHorizontalLegendPlotInset(
-          chart, leg, 'b', x, y, w, h, titleBand.bandH, pad.b, true,
+          chart, leg, 'b', x, y, w, h, pad.b, true,
         );
       }
 
@@ -1170,7 +1170,7 @@ export function renderBarChart(
         + topBandH + valueLabelTopExtraH
         + (valueLabelsTop ? valueTopBandH + horizontalValueLabelExtraH : 0);
       pad.t = manualHorizontalLegendPlotInset(
-        chart, leg, 't', x, y, w, h, titleBand.bandH,
+        chart, leg, 't', x, y, w, h,
         Math.max(padT, topMargin + valueLabelTopExtraH), secondaryTopBandH > 0,
       );
       frame = computeChartFrame(chart, x, y, w, h, ptToPx, {
@@ -3264,23 +3264,18 @@ function manualHorizontalLegendPlotInset(
   y: number,
   w: number,
   h: number,
-  titleBandH: number,
   automaticInset: number,
   /** Only with a secondary category band on this side: without one, a top
    *  legend keeps the long-standing rule that the plot clears the moved box
    *  wherever it was dragged. */
   gateByHalf: boolean,
 ): number {
-  if (!legend
+  if (!legend?.office
     || legend.side !== side
     || chart.legendOverlay === true
     || chart.legendManualLayout == null) return automaticInset;
-  const defaultBox = {
-    x: x + LEGEND_HORIZONTAL_INSET,
-    y: side === 't' ? y + titleBandH + 2 : y + h - legend.reserveH,
-    w: Math.max(0, w - LEGEND_HORIZONTAL_PADDING),
-    h: legend.boxH ?? legend.reserveH,
-  };
+  const { box } = legend.office;
+  const defaultBox = { ...box, x: x + box.x, y: y + box.y };
   const manualBox = resolveManualLayoutRect(
     chart.legendManualLayout,
     { x, y, w, h },

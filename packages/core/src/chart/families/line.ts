@@ -273,7 +273,7 @@ export function renderLineChart(
     ? dataTableBaseH + dataTableGap
     : catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent))
     + catTitleH + legBottomH;
-  const topMargin = plotTopMarginPx(ctx, chart, h, valAxFontPx, ptToPx);
+  const topMargin = legTopH + plotTopMarginPx(ctx, chart, h, valAxFontPx, ptToPx);
   const phEst = h - Math.max(padT, topMargin) - padB;
 
   // Secondary value-axis scale (shared helper). Its axis is the vertical right
