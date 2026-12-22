@@ -1069,8 +1069,8 @@ describe('labels at the edge of their shape', () => {
       for (const group of made.plotGroups!) (group as { barDirection?: string }).barDirection = barDirection;
       return { ...made, chartType: barDirection === 'col' ? 'clusteredBar' : 'clusteredBarH' } as ChartModel;
     };
-    const at = (value: number, text = String(value)) =>
-      render(chart(value)).texts.find(entry => entry.text === text)![barDirection === 'col' ? 'y' : 'x'];
+    const at = (value: number, text = String(value), scene = chart(value)) =>
+      render(scene).texts.find(entry => entry.text === text)![barDirection === 'col' ? 'y' : 'x'];
     const outward = barDirection === 'col' ? 1 : -1;
     expect(clipOf(chart(-3), '-3')).toEqual(whole);
     expect(at(-3) * outward).toBeGreaterThan(at(-3, '0') * outward - 1);
@@ -1079,5 +1079,9 @@ describe('labels at the edge of their shape', () => {
     expect(at(-90)).toBeGreaterThanOrEqual(0);
     expect(at(-90)).toBeLessThanOrEqual(300);
     expect(at(-90)).toBe(at(-95));
+    // A manual layout moves it from there.
+    const moved = chart(-90);
+    moved.series[0].dataLabelOverrides = [{ idx: 1, text: '', showVal: true, manualLayout: { x: 0.2, y: -0.3 } }] as unknown as ChartSeries['dataLabelOverrides'];
+    expect(render(moved).texts.some(({ text }) => text === '-90')).toBe(true);
   });
 });
