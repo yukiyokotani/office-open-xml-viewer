@@ -190,11 +190,13 @@ pub(super) fn build(
         }
 
         let (section_headers, section_footers) = header_resolver.project_section(
-            section_index,
-            ending
-                .as_ref()
-                .map_or(section.title_page, |ending| ending.title_page),
-            section.even_and_odd_headers,
+            headers::Section {
+                index: section_index,
+                title_page: ending
+                    .as_ref()
+                    .map_or(section.title_page, |ending| ending.title_page),
+                even_and_odd: section.even_and_odd_headers,
+            },
             &mut facts.formatting,
             &mut facts.pictures,
             &mut facts.floating,
@@ -3085,6 +3087,25 @@ mod tests {
             [[[true, true, false]; 2], [[true, true, true]; 2]]
         );
         assert_eq!(header_text(document.headers.first.as_ref().unwrap()), "HF");
+    }
+
+    #[test]
+    fn unsupported_content_refuses_only_where_a_page_shows_it() {
+        let sections = [(5, 2, 12_240, 15_840, 1, 720)];
+        let load = |slot: usize| {
+            let mut slots = [None; 6];
+            slots[slot] = Some("\u{13} MACROBUTTON x Click \u{15}\r");
+            let bytes = source_with_typography("Body\r", &sections, None, None, None, Some(&slots));
+            super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
+        };
+        // Even and first-page slots of a document that has neither page kind.
+        for slot in [0, 2, 4, 5] {
+            assert!(load(slot).is_ok(), "slot {slot}");
+        }
+        for slot in [1, 3] {
+            let error = load(slot).err().unwrap();
+            assert!(error.contains("MACROBUTTON"), "slot {slot}: {error}");
+        }
     }
 
     #[test]

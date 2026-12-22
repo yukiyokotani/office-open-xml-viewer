@@ -16,6 +16,13 @@ pub(super) struct Resolver<'a, 'h> {
     inherited: [Option<&'h headers::Entry>; 6],
 }
 
+/// The section to project and which page kinds it has besides the default.
+pub(super) struct Section {
+    pub(super) index: usize,
+    pub(super) title_page: bool,
+    pub(super) even_and_odd: bool,
+}
+
 impl<'a, 'h> Resolver<'a, 'h> {
     pub(super) fn new(source: Option<&'h headers::Headers<'a>>) -> Result<Self, String> {
         // Validate the aggregate header document once. Every projected story
@@ -45,9 +52,7 @@ impl<'a, 'h> Resolver<'a, 'h> {
     /// projected under the document's single output budget.
     pub(super) fn project_section(
         &mut self,
-        section: usize,
-        title_page: bool,
-        even_and_odd: bool,
+        section: Section,
         formatting: &mut formatting::Formatting<'a>,
         pictures: &mut pictures::Store<'a>,
         drawings: &mut floating::Store<'a>,
@@ -56,23 +61,24 @@ impl<'a, 'h> Resolver<'a, 'h> {
     ) -> Result<(HeadersFooters, HeadersFooters), String> {
         if let Some(source) = self.source {
             for (slot, inherited) in self.inherited.iter_mut().enumerate() {
-                if let Some(entry) = source.entry(section * 6 + slot) {
+                if let Some(entry) = source.entry(section.index * 6 + slot) {
                     *inherited = Some(entry);
                 }
             }
         }
 
-        // A story no page shows is not projected, so its content cannot
-        // refuse the document: the first-page slots need sprmSFTitlePage and
-        // the even slots fFacingPages (ECMA-376 17.10.6 and 17.10.1). Word
-        // displays such a file without its story.
+        // A story no page shows is not projected, so what the model cannot
+        // hold in it does not refuse the document: the first-page slots need
+        // sprmSFTitlePage and the even slots fFacingPages (ECMA-376 17.10.6
+        // and 17.10.1). Word's PDF of a file with unsupported table rows in
+        // such a first-page header shows the document without that story.
         let drawn = [
-            even_and_odd,
+            section.even_and_odd,
             true,
-            even_and_odd,
+            section.even_and_odd,
             true,
-            title_page,
-            title_page,
+            section.title_page,
+            section.title_page,
         ];
         let mut projected = Vec::with_capacity(6);
         for (entry, drawn) in self.inherited.into_iter().zip(drawn) {
