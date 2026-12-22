@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
   automaticPercentMajorUnit,
-  automaticRadarMajorUnit,
   niceStep,
   valueAxisScale,
   axisFraction,
@@ -107,22 +106,6 @@ describe('automaticPercentMajorUnit', () => {
     expect(automaticPercentMajorUnit(Number.NaN, Number.POSITIVE_INFINITY, 'vertical'))
       .toBe(20);
     expect(automaticPercentMajorUnit(5, 5, 'vertical', 200)).toBe(10);
-  });
-});
-
-describe('automaticRadarMajorUnit', () => {
-  it('matches the observed small, ordinary and large explicit-range rings', () => {
-    expect(automaticRadarMajorUnit(0, 5, 44.999)).toBe(2);
-    expect(automaticRadarMajorUnit(0, 5, 45)).toBe(1);
-    expect(automaticRadarMajorUnit(0, 5, 90)).toBe(0.5);
-    expect(automaticRadarMajorUnit(1, 3, 44.999)).toBe(0.5);
-    expect(automaticRadarMajorUnit(1, 3, 90)).toBe(0.2);
-  });
-
-  it('uses 10/5/5 for the observed 0..30 automatic-range family', () => {
-    expect(automaticRadarMajorUnit(0, 30, 44.999)).toBe(10);
-    expect(automaticRadarMajorUnit(0, 30, 45)).toBe(5);
-    expect(automaticRadarMajorUnit(0, 30, 90)).toBe(5);
   });
 });
 

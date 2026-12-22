@@ -18752,7 +18752,7 @@ describe('radar value-axis planning', () => {
     ['an inner plot that is the ring', 480, 288, { layoutTarget: 'inner', x: 0.27, y: 0.15, w: 0.42, h: 0.7 }],
     ['an inner plot at the left side', 480, 288, { layoutTarget: 'inner', x: 0, y: 0.15, w: 0.42, h: 0.7 }],
     ['an inner plot at the right side', 480, 288, { layoutTarget: 'inner', x: 0.58, y: 0.15, w: 0.42, h: 0.7 }],
-    ['a small outer plot', 480, 288, { layoutTarget: 'outer', x: 0.27, y: 0.15, w: 0.42, h: 0.7 }],
+    ['a small outer plot', 480, 288, { layoutTarget: 'outer', x: 0.1, y: 0.15, w: 0.8, h: 0.7 }],
     ['a small automatic plot', 240, 240, null],
   ])('keeps words whole and inside the chart beside %s', (_name, w, h, layout) => {
     const categories = ['Quality', 'Problem solving', 'Planning', 'Team', 'Tech skills', 'Leading'];
@@ -18780,7 +18780,8 @@ describe('radar value-axis planning', () => {
         chartType: 'radar', radarStyle: 'standard', showLegend: false, valAxisHidden: true,
         categories: ['a', name, 'c', name], series: [series({ name: 'S', values: [1, 2, 3, 4] })],
         catAxisLabelAlignment: 'ctr', catAxisFontSizeHpt: 900,
-      }), { x: 0, y: 0, w: 320, h: 240 }, 4 / 3);
+        plotAreaManualLayout: { layoutTarget: 'outer', xMode: 'edge', yMode: 'edge', x: 0.25, y: 0.25, w: 0.5, h: 0.5 },
+      }), { x: 0, y: 0, w: 300, h: 240 }, 4 / 3);
       return rec.texts.filter(text => name.split(' ').includes(text.text));
     };
     const [oneRight, oneLeft] = label('b');
@@ -18801,6 +18802,7 @@ describe('radar value-axis planning', () => {
         chartType: 'radar', radarStyle: 'standard', showLegend: false, valAxisHidden: true,
         categories: [name, 'b', name, 'd'], series: [series({ name: 'S', values: [1, 2, 3, 4] })],
         catAxisLabelAlignment: 'ctr', catAxisFontSizeHpt: 900,
+        plotAreaManualLayout: { layoutTarget: 'inner', xMode: 'edge', yMode: 'edge', x: 0.25, y: 0.25, w: 0.5, h: 0.5 },
       }), RECT, 1);
       return rec.texts.filter(text => text.text !== 'b' && text.text !== 'd').map(text => text.y);
     };
@@ -18832,6 +18834,69 @@ describe('radar value-axis planning', () => {
     };
     expect(spokes(false)).toBe(3);
     expect(spokes(true)).toBe(0);
+  });
+
+  // The rings of PDFs of Word for Windows with 10 pt Arial. The fourth size stands
+  // for 250 pt there, as a line of this context is 10 pt high, not 11.2.
+  it.each([
+    [120, 216, {}, [0, 1, 2, 3]],
+    [200, 216, {}, [0, 0.5, 1, 1.5, 2, 2.5, 3]],
+    [360, 108, {}, [0, 1, 2, 3]],
+    [360, 225, { values: [5, 2, 1] }, [0, 1, 2, 3, 4, 5]],
+    [360, 216, { values: [95, 103, 99] }, [90, 92, 94, 96, 98, 100, 102, 104]],
+    [360, 216, { values: [-1, -5, -3] }, [-5, -4, -3, -2, -1, 0]],
+    [360, 216, { values: [0, 0, 0] }, [0, 0.2, 0.4, 0.6, 0.8, 1]],
+    [360, 216, { valMax: 100, values: [40, 20, 10] }, [0, 20, 40, 60, 80, 100]],
+    [360, 216, { valMin: 1 }, [1, 1.5, 2, 2.5, 3]],
+  ])('labels the rings of a %i x %i pt chart with %o as Word does', (w, h, options, rings) => {
+    const { values = [3, 2, 1], ...axis } = options as { values?: number[]; valMin?: number; valMax?: number };
+    const rec = recordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'radar', radarStyle: 'standard', showLegend: false, categories: ['A', 'B', 'C'],
+      series: [series({ name: 'S', values })], catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000,
+      ...axis,
+    }), { x: 0, y: 0, w, h }, 1);
+    expect(rec.texts.filter(text => !/[A-Z]/.test(text.text)).map(text => +text.text)).toEqual(rings);
+  });
+
+  it('gives the automatic ring the room that its widest and its highest label leave', () => {
+    const radius = (w: number, categories: string[]) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard', showLegend: false, categories,
+        series: [series({ name: 'S', values: [3, 2, 1, 2] })], catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000,
+      }), { x: 0, y: 0, w, h: 216 }, 1);
+      const y = (value: string) => rec.texts.find(text => text.text === value)!.y;
+      return y('0') - y('3');
+    };
+    const measure = (text: string) => {
+      const { ctx } = recordingCtx();
+      ctx.font = '10px sans-serif';
+      return ctx.measureText(text).width;
+    };
+    const wide = radius(300, ['A', 'B', 'C', 'D']);
+    expect(wide).toBeCloseTo(radius(360, ['A', 'B', 'C', 'D']), 6);
+    // The lines of 10 pt text stand 12 pt apart.
+    for (const at of [0, 1]) {
+      const names = ['A', 'B', 'C', 'D'];
+      names[at] = 'A\nB';
+      expect(wide - radius(300, names)).toBeCloseTo(12, 6);
+    }
+    const narrow = radius(140, ['A', 'B', 'C', 'D']);
+    expect(narrow).toBeLessThan(wide);
+    expect(narrow - radius(140, ['AAA', 'B', 'C', 'D'])).toBeCloseTo(measure('AAA') - measure('A'), 6);
+  });
+
+  it('draws values above the maximum beyond the ring and cuts them at its square', () => {
+    const rec = strokedPolylineCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'radar', radarStyle: 'standard', showLegend: false, categories: ['A', 'B', 'C', 'D'],
+      series: [series({ values: [12, 8, 8, 8], lineColor: '123456' })],
+      valMin: 0, valMax: 8, valAxisMajorUnit: 8, valAxisMajorGridlines: false,
+    }), RECT, 1);
+    const points = rec.strokes.find(stroke => stroke.ss === '#123456')!.points;
+    const centerY = points[1].y;
+    expect(centerY - points[0].y).toBeCloseTo(1.5 * (points[2].y - centerY), 6);
   });
 
   it('honors the authored inner plot-area layout', () => {
