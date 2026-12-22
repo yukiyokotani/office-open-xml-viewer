@@ -1420,6 +1420,39 @@ describe('ordered classic plot groups', () => {
       const normalized = renderSecondary([0.6, 1], 'standard');
       expect(percent.arcs).toHaveLength(2);
       expect(percent.arcs.map(arc => arc.y)).toEqual(normalized.arcs.map(arc => arc.y));
+      // The axis labels read the same normalized scale, 0 % to 100 %, and their
+      // gutter is measured from the same text.
+      const labels = (rec: Recorded) => rec.texts.map(text => [text.text, text.x]);
+      expect(labels(percent)).toEqual(labels(normalized));
+      expect(percent.texts.map(text => text.text)).toContain('100%');
+    },
+  );
+
+  it.each(['line', 'area', 'bar'] as const)(
+    'gives an automatic secondary percent-stacked %s axis 0%% to 100%% without a format',
+    kind => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: kind === 'bar' ? 'clusteredBar' : kind,
+        categories: ['A', 'B'],
+        valAxisHidden: true,
+        secondaryValAxis: {
+          min: null, max: null, title: null, hidden: false, lineHidden: false,
+          majorTickMark: 'none', formatCode: null,
+        },
+        series: [
+          series({ values: [7, 9], seriesType: kind }),
+          series({ values: [60, 1], seriesType: kind, useSecondaryAxis: true }),
+          series({ values: [40, 2], seriesType: kind, useSecondaryAxis: true }),
+        ],
+        plotGroups: [
+          plotGroup(kind, 0, 1, { grouping: kind === 'bar' ? 'clustered' : 'standard' }),
+          plotGroup(kind, 1, 2, { grouping: 'percentStacked', valueAxis: 'secondary' }),
+        ],
+      }), RECT, 1);
+      const labels = rec.texts.map(text => text.text).filter(text => /^\d+%?$/.test(text));
+      expect(labels[0]).toBe('0%');
+      expect(labels[labels.length - 1]).toBe('100%');
     },
   );
 
