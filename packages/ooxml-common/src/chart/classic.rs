@@ -2773,8 +2773,9 @@ pub(super) fn parse_classic_impl(
     // `<c:catAx>`/`<c:valAx>` so the scatter case — two `<c:valAx>`, no
     // `<c:catAx>` — resolves correctly: a `<c:valAx>` whose `<c:axPos val>` is
     // `b`/`t` is the horizontal (X) axis → cat-axis title; `l`/`r` is the
-    // vertical (Y) axis → val-axis title. First title wins among the axes that
-    // feed each primary title.
+    // vertical (Y) axis → val-axis title. The value axis of horizontal bars is
+    // a `<c:valAx>` at `b`/`t` too, beside a `<c:catAx>`. First title wins
+    // among the axes that feed each primary title.
     let mut cat_axis_title: Option<String> = None;
     let mut cat_axis_title_size: Option<i32> = None;
     let mut cat_axis_title_bold: Option<bool> = None;
@@ -2818,6 +2819,8 @@ pub(super) fn parse_classic_impl(
         }
         let is_cat = if matches!(ax.tag_name().name(), "catAx" | "dateAx") {
             true
+        } else if horizontal_bars {
+            false
         } else {
             // valAx: disambiguate by axPos (b/t → X/cat, l/r → Y/val).
             let ax_pos = ax
