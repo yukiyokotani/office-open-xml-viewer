@@ -99,6 +99,8 @@ const add = (name, title, box, cases) => decks.push({ name, title, box, cases: c
   const neg = [-8, -5, -2], pos = [2, 5, 8];
   const F = { min: 0, max: 10 }, G = { min: 0, max: 60 };
   const line = (label, vals, cat = {}, val = {}, question = 'Where is the category axis and where are its labels?') => ({ label, question, xml: chart(group.line([ser('line', 0, { vals })], [1, 2]) + catVal(cat, val)) });
+  const bar = (label, vals, cat = {}, val = {}, question = 'Where is the category axis and where are its labels?', dir = 'col') => ({ label, question, xml: chart(group.bar([ser('bar', 0, { vals })], [1, 2], { dir })
+    + (dir === 'bar' ? axis('catAx', 1, 2, 'l', cat) + axis('valAx', 2, 1, 'b', val) : catVal(cat, val))) });
   add('crossing', 'Axis crossing', 'Axis crossing', [
     c('scatter, mixed signs, autoZero', xy(mixX, mixY)),
     c('scatter, all y negative, autoZero', xy(pos, neg)),
@@ -129,6 +131,17 @@ const add = (name, title, box, cases) => decks.push({ name, title, box, cases: c
     line('line, value axis at category 3, midCat', [20, 30, 50, 40, 30], {}, { at: 3, between: 'midCat' }),
     line('line, value axis at category 3, reversed', [20, 30, 50, 40, 30], { orient: 'maxMin' }, { at: 3 }),
     line('line, crossBetween omitted', [20, 30, 50, 40, 30], {}, { between: null }, 'Which crossBetween does Office assume for a line chart?'),
+    line('line, all negative, autoZero', [-20, -30, -50, -40, -30]),
+    bar('column, all negative, autoZero', [-20, -30, -50, -40, -30]),
+    bar('column, category axis crosses max', [20, 30, 50, 40, 30], { crosses: 'max' }),
+    bar('column, categories reversed', [20, 30, 50, 40, 30], { orient: 'maxMin' }, {}, 'On which side are the value axis and its labels?'),
+    bar('column, value axis crosses max', [20, 30, 50, 40, 30], {}, { crosses: 'max' }, 'On which side are the value axis and its labels?'),
+    bar('column, value axis crosses at category 3', [20, 30, 50, 40, 30], {}, { at: 3 }, 'Where is the value axis and where are its labels?'),
+    bar('bar, categories reversed', [20, 30, 50, 40, 30], { orient: 'maxMin' }, {}, 'Is the value axis at the top?', 'bar'),
+    bar('bar, categories reversed, value axis crosses max', [20, 30, 50, 40, 30], { orient: 'maxMin' }, { crosses: 'max' }, 'Is the value axis at the bottom?', 'bar'),
+    c('scatter, all y negative, x tick labels low', xy(pos, neg), { lbl: 'low' }),
+    c('scatter, y reversed, x tick labels low', xy(pos, [20, 30, 50]), { ...F, lbl: 'low' }, { ...G, orient: 'maxMin' }),
+    c('scatter, y reversed, x tick labels high', xy(pos, [20, 30, 50]), { ...F, lbl: 'high' }, { ...G, orient: 'maxMin' }),
   ]);
 }
 

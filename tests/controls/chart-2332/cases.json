@@ -980,6 +980,116 @@
   "question": "Where is the category axis and where are its labels?"
  },
  {
+  "id": "crossing-30",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 3,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Axis crossing",
+  "parameter": "line, all negative, autoZero",
+  "question": "Where is the category axis and where are its labels?"
+ },
+ {
+  "id": "crossing-31",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 3,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Axis crossing",
+  "parameter": "column, all negative, autoZero",
+  "question": "Where is the category axis and where are its labels?"
+ },
+ {
+  "id": "crossing-32",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 3,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Axis crossing",
+  "parameter": "column, category axis crosses max",
+  "question": "Where is the category axis and where are its labels?"
+ },
+ {
+  "id": "crossing-33",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 3,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Axis crossing",
+  "parameter": "column, categories reversed",
+  "question": "On which side are the value axis and its labels?"
+ },
+ {
+  "id": "crossing-34",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 1,
+  "checkbox": "Axis crossing",
+  "parameter": "column, value axis crosses max",
+  "question": "On which side are the value axis and its labels?"
+ },
+ {
+  "id": "crossing-35",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 4,
+  "checkbox": "Axis crossing",
+  "parameter": "column, value axis crosses at category 3",
+  "question": "Where is the value axis and where are its labels?"
+ },
+ {
+  "id": "crossing-36",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 7,
+  "checkbox": "Axis crossing",
+  "parameter": "bar, categories reversed",
+  "question": "Is the value axis at the top?"
+ },
+ {
+  "id": "crossing-37",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 10,
+  "checkbox": "Axis crossing",
+  "parameter": "bar, categories reversed, value axis crosses max",
+  "question": "Is the value axis at the bottom?"
+ },
+ {
+  "id": "crossing-38",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 4,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, all y negative, x tick labels low",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-39",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 4,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, y reversed, x tick labels low",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
+  "id": "crossing-40",
+  "file": "chart-2332-crossing.pptx",
+  "slide": 4,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Axis crossing",
+  "parameter": "scatter, y reversed, x tick labels high",
+  "question": "Where are both axis rules and their labels?"
+ },
+ {
   "id": "decor-01",
   "file": "chart-2332-decor.pptx",
   "slide": 1,
