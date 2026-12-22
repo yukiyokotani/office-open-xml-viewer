@@ -92,23 +92,8 @@ describe('a word wider than the gap', () => {
       .toEqual([['ab ', 0, 20], ['abcdefgh', 0, 30], ['ij', 0, 40]]);
   });
 
-  it.each(EARLIER)('is broken in the first paragraph of the page also with keepLines in mode %s', (mode) => {
+  it.each(EARLIER)('is broken with keepLines too where its lines fit beside the picture in mode %s', (mode) => {
     expect(lines(word, [picture(40, 200)], mode, { keepLines: true })).toEqual([['abcdefgh', 0, 20], ['ij', 0, 30]]);
-  });
-
-  it.each(ALL)('stays whole below the picture in a later paragraph with keepLines in mode %s', (mode) => {
-    const kept = { keepLines: true };
-    // A line of 10pt above.
-    const lines = (value: string, pictures: Run[], mode: Mode, extra: object) =>
-      paragraphs([para([]), para([...pictures, text(value)], extra)], mode)[1]!.lines.map((line) => {
-        const texts = line.placements.filter((item) => item.kind === 'text');
-        return [texts.map((item) => item.text).join(''), Math.round(texts[0]!.bounds.xPt - 20), Math.round(line.bounds.yPt)];
-      });
-    expect(lines(word, [picture(40, 200)], mode, kept)).toEqual([[word, 0, BOTTOM]]);
-    expect(lines(word, [picture(0, 160)], mode, kept)).toEqual([[word, 0, BOTTOM]]);
-    expect(lines(`ab ${word}`, [picture(40, 200)], mode, kept)).toEqual([['ab ', 0, 30], [word, 0, BOTTOM]]);
-    expect(lines('ab cd', [picture(20, 200)], mode, kept)).toEqual([['ab ', 0, 30], ['cd', 0, 40]]);
-    expect(lines('abcdef', [picture(60, 200)], mode, { ...kept, indentLeft: 72 })).toEqual([['abcdef', 72, BOTTOM]]);
   });
 
   it.each(EARLIER)('steps down by lines beside two gaps in mode %s', (mode) => {
@@ -157,5 +142,59 @@ describe('a word wider than the gap', () => {
       expect(lines('abcdef', [picture(60, 200)], 15, extra), JSON.stringify(extra)).toEqual([['abcdef', 72, BOTTOM]]);
     }
     expect(lines('abcdef', [picture(0, 140)], 15, { indentLeft: 72, bidi: true }).map(([, , y]) => y)).toEqual([BOTTOM]);
+  });
+});
+
+describe('word-keep-lines-picture-strips', () => {
+  const kept = { keepLines: true };
+  /** The lines, as [text, x, top], of a paragraph after one line of 10pt. */
+  const later = (value: string, pictures: Run[], mode: Mode, extra: object = kept) =>
+    paragraphs([para(pictures), para([text(value)], extra)], mode)[1]!.lines.map((line) => {
+      const texts = line.placements.filter((item) => item.kind === 'text');
+      return [texts.map((item) => item.text).join('').trim(), Math.round(texts[0]!.bounds.xPt - 20), Math.round(line.bounds.yPt)];
+    });
+  const tops = (found: ReturnType<typeof later>) => found.map(([, , y]) => y);
+  const six = 'ab cd ef gh ij kl'; // six lines in a 20pt gap; five, from 30 on, stand beside the picture
+
+  it.each(EARLIER)('starts a paragraph that does not fit beside the picture below it in mode %s', (mode) => {
+    const gap = [picture(20, 200)];
+    expect(tops(later('ab cd ef gh ij', gap, mode))).toEqual([30, 40, 50, 60, 70]);
+    expect(later(six, gap, mode)).toEqual([[six, 0, 80]]);
+    // Its space before again.
+    expect(later(six, gap, mode, { ...kept, spaceBefore: 10 })).toEqual([[six, 0, 90]]);
+    // A word broken in the gap.
+    expect(later('abcdefghij', [picture(40, 200)], mode)).toEqual([['abcdefgh', 0, 30], ['ij', 0, 40]]);
+    expect(later('abcdefghijklmnopqrstuvwxyz', gap, mode)).toEqual([['abcdefghijklmnopqrstuvwxyz', 0, 80]]);
+  });
+
+  it('starts at the bottom edge of a picture between two gaps', () => {
+    const long = 'ab cd ef gh ij kl mn op qr st uv wx';
+    expect(later(long, [picture(20, 180)], 14)).toEqual([[long, 0, BOTTOM]]);
+  });
+
+  const line = 'abcde '.repeat(6).trim(); // 175pt
+
+  it('stands whole above the picture or beside it', () => {
+    const lower = [picture(100, 200, { anchorYPt: 40 })];
+    expect(later(line, lower, 14)).toEqual([[line, 0, 30]]);
+    expect(tops(later(`${line} abcdefgh`, lower, 14))).toEqual([40, 50, 60]);
+    const band = [picture(0, 200, { anchorYPt: 40, wrapMode: 'topAndBottom' })];
+    expect(later(line, band, 14)).toEqual([[line, 0, 30]]);
+    expect(later(`${line} abcdefgh`, band, 14)).toEqual([[line, 0, 95], ['abcdefgh', 0, 105]]);
+  });
+
+  it('fills the first strip with the first paragraph of a page and keeps the rest in one', () => {
+    // The second strip holds the lines at 30, 40 and 50.
+    const first = (value: string) => lines(value, [picture(60, 200, { anchorYPt: 30, heightPt: 25 })], 14, kept)
+      .map(([part, , y]) => [String(part).trim(), y]);
+    expect(first(`${line} abcde abcde`)).toEqual([[line, 20], ['abcde abcde', 30]]);
+    expect(first(`${line} ${line}`)).toEqual([[line, 20], ['abcde abcde', 30], ['abcde abcde', 40], ['abcde abcde', 50]]);
+    expect(first(`${line} ${line} abcde`)).toEqual([[line, 20], [line, 60], ['abcde', 70]]);
+  });
+
+  it('is no rule from mode 15 on or without keepLines', () => {
+    const gap = [picture(20, 200)];
+    expect(tops(later(six, gap, 15))).toEqual([30, 40, 50, 60, 70, 80]);
+    expect(tops(later(six, gap, 14, {}))).toEqual([30, 40, 50, 60, 70, 80]);
   });
 });

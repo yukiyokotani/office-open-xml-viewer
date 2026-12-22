@@ -8394,8 +8394,46 @@ function measurementPlacement(
         observeBand(query.breakLineTopYPt, query.breakLineProbeHeightPt, result === 'sameLine');
         return result;
       },
+      stripEnd: exclusionOracle.stripEnd,
     } : exclusionOracle,
   };
+}
+
+/** WORD_KEEP_LINES_PICTURE_STRIPS: while the lines from `first` on reach past
+ * the end of their strip, they start again after it. Each round starts below
+ * another edge of a picture, so the rounds end. */
+function measureInPictureStrips(
+  placement: MeasurementPlacement,
+  measure: (placement: MeasurementPlacement) => MeasuredParagraph,
+  observeBand?: (topPt: number, heightPt: number, moved: boolean) => void,
+): MeasuredParagraph {
+  const { paragraphXPt, availableWidthPt } = placement;
+  const wrap = placement.wrap!;
+  const startsParagraph = placement.keepsLinesInStrip === 'all';
+  let measured = measure(placement);
+  let first = 0;
+  let fromPt = Number.NEGATIVE_INFINITY;
+  let fillsStrip = !startsParagraph;
+  for (let index = 1; index < measured.lines.length; index += 1) {
+    const before = measured.lines[index - 1]!;
+    const line = measured.lines[index]!;
+    const endPt = wrap.stripEnd!(before.topYPt, before.advancePt, line.topYPt, line.advancePt,
+      paragraphXPt, availableWidthPt);
+    if (endPt === null) continue;
+    if (fillsStrip) {
+      fillsStrip = false;
+      first = index;
+      fromPt = line.topYPt;
+      continue;
+    }
+    const restartPt = endPt + (startsParagraph && !placement.suppressSpaceBefore
+      ? measured.requestedSpaceBeforePt : 0);
+    observeBand?.(restartPt, 0, true);
+    measured = measure({ ...placement, wrap: { ...wrap, lineWindow: (input) => wrap.lineWindow(
+      input.topYPt >= fromPt && input.topYPt < restartPt ? { ...input, topYPt: restartPt } : input) } });
+    index = first;
+  }
+  return measured;
 }
 
 function canonicalOwnedExclusions(
@@ -8606,7 +8644,7 @@ function paragraphAcquisitionKey(
           plainPlacement.noWrap ?? false,
           wrapIdentity,
           ...(clears ? [clearStopYPt ?? null] : []),
-          ...(plainPlacement.opensPageColumn ? ['opensPageColumn'] : []),
+          ...(plainPlacement.keepsLinesInStrip ? [plainPlacement.keepsLinesInStrip] : []),
         ],
     [
       context.lineGrid.active,
@@ -9139,13 +9177,10 @@ export function acquireParagraphResult(
   const numberingFirstLine = numberingPlan
     ? numberingFirstLineWindow(paragraph, acquisitionOptions.context, acquisitionOptions, ownsUnresolvedFloatFrame)
     : undefined;
-  const measureWithExclusions = (
-    exclusions: readonly WrapExclusion[],
-    observeBand?: (topPt: number, heightPt: number, moved: boolean) => void,
-  ) => measureParagraph(
+  const measureInPlacement = (placement: MeasurementPlacement) => measureParagraph(
     paragraph,
     acquisitionOptions.context,
-    measurementPlacement(options, exclusions, observeBand),
+    placement,
     options.measurer,
     {
       ...options.environment,
@@ -9166,6 +9201,16 @@ export function acquireParagraphResult(
     },
     continuation,
   );
+  const measureWithExclusions = (
+    exclusions: readonly WrapExclusion[],
+    observeBand?: (topPt: number, heightPt: number, moved: boolean) => void,
+  ) => {
+    const placement = measurementPlacement(options, exclusions, observeBand);
+    return exclusions.length > 0 && placement.keepsLinesInStrip && !continuation
+      && compatOf(options.environment).squareWrapGap === 'sole'
+      ? measureInPictureStrips(placement, measureInPlacement, observeBand)
+      : measureInPlacement(placement);
+  };
   const lineRelativeOccurrenceIds = new Set(occurrenceIds.size === 0 ? [] : paragraph.runs.flatMap((run) => {
     if (!anchoredPayloadRun(run)) return [];
     const input = run.anchorAcquisitionInput!;
