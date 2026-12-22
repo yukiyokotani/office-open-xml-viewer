@@ -97,12 +97,27 @@ export interface ServedFaceLine {
   readonly ownershipFamily: string;
   readonly lines: Readonly<Record<string, LocalFontNormalLine | null>>;
   /** Application families: the scalars each tuple's subsets declare. */
-  readonly ranges?: Readonly<Record<string, readonly (readonly [number, number])[]>>;
+  readonly ranges?: Readonly<Record<string, readonly Range[]>>;
 }
+
+type Range = readonly [number, number];
+
+export function normalizedRanges(ranges: readonly Range[]): [number, number][] {
+  const merged: [number, number][] = [];
+  for (const [lo, hi] of [...ranges].sort((a, b) => a[0] - b[0])) {
+    const last = merged[merged.length - 1];
+    if (last && lo <= last[1] + 1) last[1] = Math.max(last[1], hi);
+    else merged.push([lo, hi]);
+  }
+  return merged;
+}
+
+export const frozenRanges = (ranges: readonly Range[]) =>
+  Object.freeze(normalizedRanges(ranges).map((range) => Object.freeze(range as Range)));
 
 const declaredRanges = (unicodeRange: string) => parseUnicodeRange(unicodeRange) ?? [[0, 0x10ffff] as [number, number]];
 
-const rangesHoldSpace = (ranges: readonly (readonly [number, number])[]) => ranges.some(([lo, hi]) => lo <= 0x20 && 0x20 <= hi);
+const rangesHoldSpace = (ranges: readonly Range[]) => ranges.some(([lo, hi]) => lo <= 0x20 && 0x20 <= hi);
 
 const holdsSpace = (unicodeRange: string) => rangesHoldSpace(declaredRanges(unicodeRange));
 
@@ -347,17 +362,22 @@ export async function prepareServedFaceLines(
   // FontFaces the application registered for an authored family (`css`
   // inventory) cannot be registered alone (their sources are not readable):
   // they are measured under their own family (appRegisteredFaces).
-  const appLines = appFaces.length ? measureLines(appFaces, owner!) : [];
-  appFaces.forEach(({ face, weight, style, ranges }, position) => {
+  // A line once measured belongs to the face file and stays with the tuple's
+  // record; a page that cannot measure (a hidden body) leaves none there.
+  const unmeasured = appFaces.filter(({ record }) => !record.line);
+  if (unmeasured.length > 0) {
+    measureLines(unmeasured, owner!).forEach((line, position) => { if (line) unmeasured[position]!.record.line = line; });
+  }
+  for (const { face, weight, style, record } of appFaces) {
     const family = unquoted(face.family);
     const known = familyLines.get(fontFamilyKey(family));
     const tuple = tupleKey(weight, style);
     familyLines.set(fontFamilyKey(family), {
       ownershipFamily: family,
-      lines: { ...known?.lines, [tuple]: appLines[position] ?? null },
-      ranges: { ...known?.ranges, [tuple]: ranges },
+      lines: { ...known?.lines, [tuple]: record.line ?? null },
+      ranges: { ...known?.ranges, [tuple]: record.ranges },
     });
-  });
+  }
   if (faceLines.size === 0 && familyLines.size === 0) {
     releaseFaces(faces);
     return { ...NO_SERVED_FACE_LINES, faces: [] };
@@ -373,9 +393,41 @@ export interface AppFaceTuple {
   readonly face: FontFace;
   readonly weight: number;
   readonly style: string;
+  readonly record: AppTupleRecord;
+}
+
+/** What the documents of a page share about one tuple of a family. */
+interface AppTupleRecord {
+  /** All its FontFaces and their declared ranges: a page that changes the
+   * family gets a new record. */
+  readonly faces: readonly FontFace[];
+  readonly declared: string;
+  /** Those that hold U+0020. */
+  readonly space: readonly FontFace[];
   /** The scalars all its subsets declare, loaded or not: the route sentinels
    * judge which of them the family draws. */
-  readonly ranges: readonly (readonly [number, number])[];
+  readonly ranges: readonly Range[];
+  line?: LocalFontNormalLine;
+}
+
+const appTupleRecords = new WeakMap<FontFace, Map<string, AppTupleRecord>>();
+
+function appTupleRecord(faces: readonly FontFace[], tuple: string): AppTupleRecord {
+  const values = faces.map((face) => face.unicodeRange);
+  const declared = values.join(';');
+  let records = appTupleRecords.get(faces[0]!);
+  if (!records) appTupleRecords.set(faces[0]!, records = new Map());
+  const known = records.get(tuple);
+  if (known?.declared === declared && known.faces.length === faces.length
+    && known.faces.every((face, index) => face === faces[index])) return known;
+  const ranges = values.map(declaredRanges);
+  const record: AppTupleRecord = {
+    faces, declared,
+    space: faces.filter((_, index) => rangesHoldSpace(ranges[index]!)),
+    ranges: frozenRanges(ranges.flat()),
+  };
+  records.set(tuple, record);
+  return record;
 }
 
 /**
@@ -401,24 +453,25 @@ export function appRegisteredFaces(
 ): AppFaceTuple[] {
   if (!fontSet || typeof fontSet[Symbol.iterator] !== 'function') return [];
   const wanted = new Set(families.map(fontFamilyKey));
-  const tuples = new Map<string, { weight: number; style: string; space: FontFace[]; ranges: (readonly [number, number])[] }>();
+  const tuples = new Map<string, { weight: number; style: string; faces: FontFace[] }>();
   for (const face of fontSet) {
     const key = fontFamilyKey(unquoted(face.family));
     if (!wanted.has(key)) continue;
-    const ranges = declaredRanges(face.unicodeRange);
     const faceStyle = face.style.trim().toLowerCase();
     const faceWeight = face.weight;
     for (const { weight, style } of WML_TUPLES) {
       if (faceStyle !== style || !fontFaceWeightCovers(faceWeight, weight)) continue;
       const id = `${key}\u0000${tupleKey(weight, style)}`;
-      let tuple = tuples.get(id);
-      if (!tuple) tuples.set(id, tuple = { weight, style, space: [], ranges: [] });
-      tuple.ranges.push(...ranges);
-      if (rangesHoldSpace(ranges)) tuple.space.push(face);
+      const tuple = tuples.get(id);
+      if (tuple) tuple.faces.push(face);
+      else tuples.set(id, { weight, style, faces: [face] });
     }
   }
-  return [...tuples.values()].flatMap(({ space, ...tuple }) =>
-    space.length > 0 && space.every((face) => face.status === 'loaded') ? [{ face: space[0]!, ...tuple }] : []);
+  return [...tuples.values()].flatMap(({ weight, style, faces }) => {
+    const record = appTupleRecord(faces, tupleKey(weight, style));
+    const [face] = record.space;
+    return face && record.space.every(({ status }) => status === 'loaded') ? [{ face, weight, style, record }] : [];
+  });
 }
 
 /** A CSS font-weight descriptor (`normal`, `bold`, a number or a range)

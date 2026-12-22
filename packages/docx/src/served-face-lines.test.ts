@@ -252,6 +252,17 @@ describe('application-registered families', () => {
     expect(tuples(face('U+0-FF', { weight: '100 900' }))).toEqual([['U+0-FF', 400, 'normal'], ['U+0-FF', 700, 'normal']]);
   });
 
+  it('are read only where the document names them, and once per page', () => {
+    const other = { family: 'Unused', get unicodeRange(): string { throw new Error('read'); } } as FontFace;
+    const faces = [latin(), kana()];
+    const [first] = appRegisteredFaces(set(other, ...faces), ['App JP']);
+    const [second] = appRegisteredFaces(set(other, ...faces), ['App JP']);
+    expect(second!.record).toBe(first!.record);
+    // A subset the page adds later belongs to the family.
+    const [third] = appRegisteredFaces(set(...faces, face('U+4E00-9FFF')), ['App JP']);
+    expect(third!.record.ranges).toEqual([[0, 0xff], [0x3040, 0x30ff], [0x4e00, 0x9fff]]);
+  });
+
   it('keep the Canvas box where the subset with U+0020 is absent or not loaded', () => {
     expect(tuples(kana())).toEqual([]);
     expect(tuples(kana(), face('U+0-FF', { status: 'unloaded' }))).toEqual([]);

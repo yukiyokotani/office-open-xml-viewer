@@ -149,12 +149,25 @@ describe('served face line metrics in the browser', () => {
       };
       const regular = [space(), letters()];
       const lazy = bold();
+      // Lines measured (one <br> each) for the same faces in two documents.
+      const measuredLines: number[] = [];
+      const createElement = document.createElement;
+      for (let document_ = 0; document_ < 2; document_++) {
+        let lines = 0;
+        document.createElement = function (this: Document, tag: string) {
+          if (tag === 'br') lines++;
+          return createElement.call(this, tag);
+        } as typeof createElement;
+        try { await pitch(regular); } finally { document.createElement = createElement; }
+        measuredLines.push(lines);
+      }
       return {
         spaceFirst: await pitch([space(), letters()]),
         spaceLast: await pitch([letters(), space()]),
         flat: await pitch([new FontFace(family, flat, { unicodeRange: 'U+20-7A' })]),
         withLazyBold: await pitch([...regular, lazy], regular),
         lazyStatus: lazy.status,
+        measuredLines,
       };
     }, { bytes: docx('Ooxml Split Gap'), em: EM_PX });
     expect(measured.spaceFirst).toBeCloseTo(1.3, 2);
@@ -163,6 +176,8 @@ describe('served face line metrics in the browser', () => {
     // font takes part in its measurement.
     expect(measured.flat).toBeCloseTo(1, 2);
     expect(measured.withLazyBold).toBeCloseTo(1.3, 2);
+    expect(measured.measuredLines[0]).toBeGreaterThan(0);
+    expect(measured.measuredLines[1]).toBe(0);
     // Measuring never starts the download of a face the page has not loaded.
     expect(measured.lazyStatus).toBe('unloaded');
   }, 60_000);
