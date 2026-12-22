@@ -5,7 +5,8 @@
 //! following paragraph". §17.13.5.12 (`w:trPr/w:del`): the row is deleted.
 //! Word's view without markup shows the document that way, so the final view
 //! is a document of its own: other blocks, other list numbers, other sections.
-//! A deleted run needs none of this; layout omits it by its revision kind.
+//! A deleted run needs none of this; layout omits it by its revision kind. A
+//! deleted page or column break does, because the parser splits its paragraph.
 //!
 //! The rule is applied once, to the XML of each story, before any property is
 //! resolved. The ordinary parser then gives the joined paragraph its style
@@ -31,6 +32,11 @@
 //!   header; wholly deleted paragraphs leave nothing.
 //! - A table without a remaining row is absent, and what stood on both sides
 //!   of it becomes adjacent.
+//!
+//! What the final view drops still marks a place: deletions, bookmarks and
+//! comment ranges of a dropped row or paragraph move to the paragraph that
+//! follows (at the end of a story, the one before), so that a revision, a
+//! comment or a reference to it can be located. They show nothing there.
 //!
 //! Library policy where Word gives no usable answer: a story never becomes
 //! empty, and neither does the last section; kept text at the end of a note
@@ -144,10 +150,35 @@ fn row_is_deleted(row: Node) -> bool {
     child_w(row, "trPr").is_some_and(|properties| child_w(properties, "del").is_some())
 }
 
+/// A page or column break, which splits its paragraph into blocks.
+fn splits_blocks(node: Node) -> bool {
+    named(node, "br") && matches!(attr_w(node, "type").as_deref(), Some("page" | "column"))
+}
+
+fn is_deleted_content(node: Node) -> bool {
+    named(node, "del") || named(node, "moveFrom")
+}
+
 fn has_structural_deletion(root: Node) -> bool {
     root.descendants().any(|node| {
-        (named(node, "p") && mark_is_deleted(node)) || (named(node, "tr") && row_is_deleted(node))
+        (named(node, "p") && mark_is_deleted(node))
+            || (named(node, "tr") && row_is_deleted(node))
+            || (is_deleted_content(node) && node.descendants().any(splits_blocks))
     })
+}
+
+/// Whether a paragraph child of a dropped row only marks a place.
+fn marks_a_place(node: Node) -> bool {
+    is_deleted_content(node)
+        || [
+            "bookmarkStart",
+            "bookmarkEnd",
+            "commentRangeStart",
+            "commentRangeEnd",
+        ]
+        .iter()
+        .any(|name| named(node, name))
+        || (named(node, "r") && child_w(node, "commentReference").is_some())
 }
 
 /// Whether the final view shows anything of a paragraph child. Fields count by
@@ -222,6 +253,8 @@ struct Story {
     has_block: bool,
     /// Whether the last block written ended a section.
     after_section: bool,
+    /// The end tag of the last block written, where that is a paragraph.
+    paragraph_end: Option<String>,
     /// The first written paragraph's `w:pPr` (of a first table: its first
     /// cell's), read when this story is a cell before which kept text stands.
     first_properties: Option<String>,
@@ -234,6 +267,7 @@ impl Story {
             pending: Pending::default(),
             has_block: false,
             after_section: false,
+            paragraph_end: None,
             first_properties: None,
         }
     }
@@ -246,7 +280,8 @@ impl Story {
         }
     }
 
-    /// Write what is left when no further block follows.
+    /// Write what is left when no further block follows. `out` ends with the
+    /// last block written.
     fn finish(&mut self, out: &mut String) {
         let pending = std::mem::take(&mut self.pending);
         let empty = !self.has_block || self.after_section;
@@ -255,6 +290,11 @@ impl Story {
             _ => pending.shown || (empty && pending.paragraph),
         };
         if !needs {
+            if let Some(end) = self.paragraph_end.as_deref() {
+                if out.ends_with(end) {
+                    out.insert_str(out.len() - end.len(), &pending.content);
+                }
+            }
             return;
         }
         let properties = match self.end {
@@ -387,6 +427,10 @@ impl Source<'_> {
             out.push_str(self.raw(node));
             return;
         }
+        if is_deleted_content(node) && node.descendants().any(splits_blocks) {
+            self.without_breaks(node, out);
+            return;
+        }
         let end = match node.tag_name().name() {
             _ if !is_w_ns(node.tag_name().namespace()) => None,
             "txbxContent" => Some(StoryEnd::Ordinary),
@@ -396,6 +440,17 @@ impl Source<'_> {
         match end {
             Some(end) => self.story(node, &mut Story::new(end), out),
             None => self.rewrite(node, out, |child, out| self.nested(child, out)),
+        }
+    }
+
+    fn without_breaks(&self, node: Node, out: &mut String) {
+        if splits_blocks(node) {
+            return;
+        }
+        if node.has_children() {
+            self.rewrite(node, out, |child, out| self.without_breaks(child, out));
+        } else {
+            out.push_str(self.raw(node));
         }
     }
 
@@ -448,6 +503,7 @@ impl Source<'_> {
             out.push_str(&close);
         }
         story.wrote_paragraph(|| self.properties(properties));
+        story.paragraph_end = Some(self.tags(node).1).filter(|end| out.ends_with(end.as_str()));
         story.after_section =
             properties.is_some_and(|properties| child_w(properties, "sectPr").is_some());
     }
@@ -463,12 +519,14 @@ impl Source<'_> {
     fn table(&self, node: Node, story: &mut Story, out: &mut String) {
         let mut table = String::new();
         let mut first_cell = None;
+        let mut dropped = String::new();
         if may_delete_structure(self.raw(node)) {
             let mut rows = 0usize;
             self.rewrite(node, &mut table, |child, out| {
-                self.row_level(child, &mut rows, &mut first_cell, out)
+                self.row_level(child, &mut rows, &mut first_cell, &mut dropped, out)
             });
             if rows == 0 && !children_w_flat(node, "tr").is_empty() {
+                story.pending.content.push_str(&dropped);
                 return;
             }
         } else {
@@ -487,8 +545,10 @@ impl Source<'_> {
             story.wrote_paragraph(|| properties);
         }
         story.pending.paragraph = false;
+        story.pending.content.push_str(&dropped);
         out.push_str(&table);
         story.wrote_paragraph(|| first_cell.unwrap_or_default());
+        story.paragraph_end = None;
     }
 
     /// A child of a table, or of a wrapper around rows.
@@ -497,10 +557,20 @@ impl Source<'_> {
         node: Node,
         rows: &mut usize,
         first_cell: &mut Option<String>,
+        dropped: &mut String,
         out: &mut String,
     ) {
         if named(node, "tr") {
-            if !row_is_deleted(node) {
+            if row_is_deleted(node) {
+                let places = node
+                    .descendants()
+                    .filter(|child| child.parent().is_some_and(|parent| named(parent, "p")));
+                for place in places.filter(|child| marks_a_place(*child)) {
+                    let mut content = String::new();
+                    self.nested(place, &mut content);
+                    push_self_contained(dropped, place, &content);
+                }
+            } else {
                 *rows += 1;
                 self.rewrite(node, out, |child, out| {
                     self.cell_level(child, first_cell, out)
@@ -511,7 +581,7 @@ impl Source<'_> {
             .any(|name| named(node, name))
         {
             self.rewrite(node, out, |child, out| {
-                self.row_level(child, rows, first_cell, out)
+                self.row_level(child, rows, first_cell, dropped, out)
             });
         } else {
             self.nested(node, out);
@@ -596,7 +666,8 @@ struct ResolvedBlocks {
     written_after: Vec<usize>,
     written: usize,
     source_finished: bool,
-    dropped_sections: Vec<String>,
+    /// Each with the number of blocks written before it.
+    dropped_sections: Vec<(usize, String)>,
 }
 
 impl<R: BufRead> BodyBlocks<R> {
@@ -624,11 +695,9 @@ impl<R: BufRead> BodyBlocks<R> {
             return self.projector.next_block();
         };
         loop {
-            if let Some(block) = resolved.ready.pop_front() {
-                return Ok(Some(block));
-            }
-            if resolved.source_finished {
-                return Ok(None);
+            // The last block waits: the end of the body may add to it.
+            if resolved.source_finished || resolved.ready.len() > 1 {
+                return Ok(resolved.ready.pop_front());
             }
             match self.projector.next_block()? {
                 Some(block) => resolved.accept(block)?,
@@ -640,14 +709,23 @@ impl<R: BufRead> BodyBlocks<R> {
         }
     }
 
-    /// The `w:sectPr` of every paragraph joined since the last call. Its break
-    /// is gone, but a later section without its own header or footer still
-    /// inherits the ones it names (§17.10.1), as in the markup view.
+    /// The `w:sectPr` of every paragraph joined before the block just returned
+    /// and not taken yet. Its break is gone, but a later section without its
+    /// own header or footer still inherits the ones it names (§17.10.1), as in
+    /// the markup view.
     pub(crate) fn take_dropped_sections(&mut self) -> Vec<String> {
-        self.resolved
-            .as_mut()
-            .map(|resolved| std::mem::take(&mut resolved.dropped_sections))
-            .unwrap_or_default()
+        let Some(resolved) = self.resolved.as_mut() else {
+            return Vec::new();
+        };
+        let returned = resolved.written - resolved.ready.len();
+        let passed = resolved
+            .dropped_sections
+            .partition_point(|(before, _)| *before < returned);
+        resolved
+            .dropped_sections
+            .drain(..passed)
+            .map(|(_, section)| section)
+            .collect()
     }
 
     pub(crate) fn plan(&self) -> Result<DocumentBodyPlan, String> {
@@ -676,6 +754,9 @@ impl ResolvedBlocks {
             if block.local_name != "sectPr" {
                 self.story.has_block = true;
                 self.story.after_section = block.local_name == "p" && xml.contains("sectPr");
+                self.story.paragraph_end = (block.local_name == "p")
+                    .then(|| xml.rfind("</").map(|end| xml[end..].to_string()))
+                    .flatten();
             }
             self.push(block);
             self.written_after.push(self.written);
@@ -696,7 +777,7 @@ impl ResolvedBlocks {
             {
                 let mut out = String::new();
                 push_self_contained(&mut out, section, &xml[section.range()]);
-                self.dropped_sections.push(out);
+                self.dropped_sections.push((self.written, out));
             }
         }
         let mut out = String::new();
@@ -714,7 +795,24 @@ impl ResolvedBlocks {
 
     fn finish(&mut self, source_offset: usize) -> Result<(), String> {
         let mut out = String::new();
+        let mut last = self.ready.pop_back();
+        if let Some(block) = &last {
+            out = String::from_utf8(block.xml.clone())
+                .map_err(|error| format!("projected block is not UTF-8: {error}"))?;
+        }
+        let written = out.len();
         self.story.finish(&mut out);
+        if let Some(block) = last.as_mut() {
+            // Either the paragraph grew or a new one follows it.
+            if !out.as_bytes().starts_with(&block.xml) {
+                block.xml = std::mem::take(&mut out).into_bytes();
+                block.break_line_source = BreakLineSource::Unmeasured;
+                block.bare_tail = false;
+            } else {
+                out.drain(..written);
+            }
+        }
+        self.ready.extend(last);
         self.push_xml(&out, source_offset)
     }
 
@@ -744,5 +842,398 @@ impl ResolvedBlocks {
         block.ordinal = self.written;
         self.written += 1;
         self.ready.push_back(block);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::parser::{open_zip, DocxViewsCursor, StreamedDocumentUnit};
+    use serde_json::Value;
+
+    const DEL: &str = r#"<w:rPr><w:del w:id="1" w:author="A"/></w:rPr>"#;
+    const STYLES: &str = r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:pPr><w:ind w:left="200"/></w:pPr></w:style><w:style w:type="paragraph" w:styleId="S"><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="400"/></w:pPr></w:style></w:styles>"#;
+    const NUMBERING: &str = r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#;
+    const LIST: &str = r#"<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>"#;
+
+    fn run(text: &str) -> String {
+        format!("<w:r><w:t>{text}</w:t></w:r>")
+    }
+
+    fn deleted(text: &str) -> String {
+        format!(r#"<w:del w:id="2" w:author="A"><w:r><w:delText>{text}</w:delText></w:r></w:del>"#)
+    }
+
+    /// A paragraph with a left indent, which tells whose properties it has.
+    fn p(indent: u32, properties: &str, content: &str) -> String {
+        format!(
+            r#"<w:p><w:pPr>{properties_before}<w:ind w:left="{indent}"/>{properties_after}</w:pPr>{content}</w:p>"#,
+            properties_before = if properties == DEL { "" } else { properties },
+            properties_after = if properties == DEL { DEL } else { "" },
+        )
+    }
+
+    /// A wholly deleted paragraph.
+    fn gone(text: &str) -> String {
+        p(9000, DEL, &deleted(text))
+    }
+
+    fn row(properties: &str, content: &str) -> String {
+        format!("<w:tr>{properties}<w:tc>{content}</w:tc></w:tr>")
+    }
+
+    fn table(rows: &str) -> String {
+        format!(r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="100"/></w:tblGrid>{rows}</w:tbl>"#)
+    }
+
+    const DELETED_ROW: &str = r#"<w:trPr><w:del w:id="3" w:author="A"/></w:trPr>"#;
+
+    struct Views {
+        markup: Value,
+        finished: Option<Value>,
+        markdown: String,
+    }
+
+    fn package(body: &str, parts: &[(&str, &str, &str)]) -> Vec<u8> {
+        use std::io::Write;
+        let mut bytes = Vec::new();
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+        crate::parser::write_test_content_types(&mut writer);
+        let mut relationships = String::new();
+        let mut put = |name: &str, content: &str| {
+            writer
+                .start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(content.as_bytes()).unwrap();
+        };
+        let all = [
+            ("styles", "styles", STYLES),
+            ("numbering", "numbering", NUMBERING),
+        ];
+        for (kind, name, content) in all.iter().chain(parts) {
+            relationships.push_str(&format!(r#"<Relationship Id="r_{name}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{name}.xml"/>"#));
+            put(&format!("word/{name}.xml"), content);
+        }
+        put(
+            "word/document.xml",
+            &format!(
+                r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>{body}</w:body></w:document>"#
+            ),
+        );
+        put(
+            "word/_rels/document.xml.rels",
+            &format!(
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{relationships}</Relationships>"#
+            ),
+        );
+        writer.finish().unwrap();
+        bytes
+    }
+
+    fn views_with(body: &str, parts: &[(&str, &str, &str)], admits: bool) -> Views {
+        let bytes = package(body, parts);
+        let mut zip = open_zip(bytes.clone()).unwrap();
+        let mut cursor = DocxViewsCursor::start(&mut zip)
+            .map_err(|_| "start")
+            .unwrap();
+        let (mut markup, mut finished) = (Vec::new(), Vec::new());
+        let mut finished_document = None;
+        let markup = loop {
+            match cursor.next_unit(&mut zip, admits).unwrap() {
+                StreamedDocumentUnit::Body { body } => markup.extend(body),
+                StreamedDocumentUnit::FinalViewBody { body } => finished.extend(body),
+                StreamedDocumentUnit::FinalViewComplete { mut document } => {
+                    document.body = std::mem::take(&mut finished);
+                    finished_document = Some(serde_json::to_value(document).unwrap());
+                }
+                StreamedDocumentUnit::Complete { mut document } => {
+                    document.body = markup;
+                    break serde_json::to_value(document).unwrap();
+                }
+            }
+        };
+        let markdown = crate::render_markdown_from_zip(&mut open_zip(bytes).unwrap()).unwrap();
+        Views {
+            markup,
+            finished: finished_document,
+            markdown,
+        }
+    }
+
+    fn views(body: &str) -> Views {
+        views_with(body, &[], true)
+    }
+
+    /// `indent:number text` of each paragraph, `[rows]` of each table. Runs of
+    /// a deletion, which layout omits, are left out.
+    fn outline(blocks: &Value) -> Vec<String> {
+        blocks
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|block| match block["type"].as_str().unwrap() {
+                "paragraph" => {
+                    let text: String = block["runs"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|run| run["revision"]["kind"] != "deletion")
+                        .filter_map(|run| run["text"].as_str())
+                        .collect();
+                    let number = block["numbering"]["text"].as_str().unwrap_or_default();
+                    format!("{}:{number} {text}", block["indentLeft"])
+                }
+                "table" => {
+                    let rows: Vec<String> = block["rows"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .flat_map(|row| row["cells"].as_array().unwrap())
+                        .map(|cell| outline(&cell["content"]).join(","))
+                        .collect();
+                    format!("[{}]", rows.join("|"))
+                }
+                kind => kind.to_string(),
+            })
+            .collect()
+    }
+
+    fn final_outline(body: &str) -> Vec<String> {
+        outline(&views(body).finished.expect("a final view")["body"])
+    }
+
+    #[test]
+    fn a_document_without_structural_deletion_has_one_model() {
+        // A deleted run and a mark that stays need no second model.
+        let body = p(100, "", &(run("a") + &deleted("b"))) + &p(200, "", &run("c"));
+        assert!(views(&body).finished.is_none());
+    }
+
+    #[test]
+    fn a_deleted_mark_joins_the_next_paragraph_and_takes_its_properties() {
+        let body = p(100, DEL, &run("a")) + &p(200, DEL, &run("b")) + &p(300, "", &run("c"));
+        let views = views(&body);
+        assert_eq!(outline(&views.finished.unwrap()["body"]), ["15.0: abc"]);
+        assert_eq!(
+            outline(&views.markup["body"]),
+            ["5.0: a", "10.0: b", "15.0: c"]
+        );
+        assert_eq!(views.markdown.trim(), "abc");
+    }
+
+    #[test]
+    fn a_moved_away_mark_joins_and_a_kept_mark_keeps_its_empty_paragraph() {
+        let moved = r#"<w:p><w:pPr><w:rPr><w:moveFrom w:id="1" w:author="A"/></w:rPr></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#;
+        let body = moved.to_string() + &p(100, "", &run("b")) + &p(200, "", &deleted("c"));
+        assert_eq!(final_outline(&body), ["5.0: ab", "10.0: "]);
+    }
+
+    #[test]
+    fn deleted_list_items_do_not_count_in_the_final_view_only() {
+        let item =
+            |mark: &str, content: &str| format!("<w:p><w:pPr>{LIST}{mark}</w:pPr>{content}</w:p>");
+        let body: String = (0..60)
+            .map(|_| item(DEL, &deleted("x")))
+            .collect::<String>()
+            + &item("", &run("kept"));
+        let views = views(&body);
+        let blocks = views.finished.unwrap()["body"].clone();
+        assert_eq!(blocks.as_array().unwrap().len(), 1);
+        assert_eq!(blocks[0]["numbering"]["text"], "1.");
+        assert_eq!(views.markup["body"][60]["numbering"]["text"], "61.");
+        assert_eq!(views.markup["revisions"].as_array().unwrap().len(), 120);
+    }
+
+    #[test]
+    fn a_section_break_on_a_deleted_mark_disappears() {
+        let section = r#"<w:sectPr><w:pgSz w:w="4000" w:h="4000"/></w:sectPr>"#;
+        let body = format!(
+            r#"<w:p><w:pPr>{DEL}{section}</w:pPr>{}</w:p>{}<w:sectPr><w:pgSz w:w="6000" w:h="6000"/></w:sectPr>"#,
+            run("a"),
+            p(100, "", &run("b"))
+        );
+        let views = views(&body);
+        assert_eq!(outline(&views.finished.unwrap()["body"]), ["5.0: ab"]);
+        assert_eq!(outline(&views.markup["body"]).len(), 3);
+    }
+
+    #[test]
+    fn kept_text_before_a_table_takes_the_first_cell_paragraph_without_its_number() {
+        let first = format!(
+            r#"<w:p><w:pPr>{LIST}<w:spacing w:before="40" w:after="60"/><w:ind w:left="300"/></w:pPr>{}</w:p>"#,
+            run("cell")
+        );
+        let body = p(100, DEL, &run("a")) + &table(&row("", &first)) + &p(200, "", &run("b"));
+        let blocks = views(&body).finished.unwrap()["body"].clone();
+        assert_eq!(outline(&blocks), ["15.0: a", "[15.0:1. cell]", "10.0: b"]);
+        assert_eq!(blocks[0]["spaceBefore"], 2.0);
+        assert_eq!(blocks[0]["spaceAfter"], 0.0);
+        let body = gone("a") + &table(&row("", &first)) + &p(200, "", &run("b"));
+        assert_eq!(final_outline(&body), ["[15.0:1. cell]", "10.0: b"]);
+    }
+
+    #[test]
+    fn a_cell_keeps_a_paragraph_without_the_default_style_properties() {
+        let body = table(
+            &(row("", &(p(100, "", &run("a")) + &gone("b"))) + &row("", &p(100, DEL, &run("c")))),
+        ) + &p(200, "", "");
+        assert_eq!(final_outline(&body), ["[5.0: a,0.0: |0.0: c]", "10.0: "]);
+    }
+
+    #[test]
+    fn the_body_end_keeps_text_in_the_default_style_and_drops_deleted_paragraphs() {
+        assert_eq!(
+            final_outline(&(p(100, "", &run("a")) + &gone("b"))),
+            ["5.0: a"]
+        );
+        assert_eq!(
+            final_outline(&(p(100, "", &run("a")) + &p(300, DEL, &run("b")))),
+            ["5.0: a", "10.0: b"]
+        );
+        // Library policy: the story does not become empty.
+        assert_eq!(final_outline(&gone("a")), ["10.0: "]);
+    }
+
+    #[test]
+    fn a_deleted_page_break_does_not_split_its_paragraph() {
+        let deleted_break =
+            r#"<w:del w:id="2" w:author="A"><w:r><w:br w:type="page"/></w:r></w:del>"#;
+        let body = p(100, "", &(run("a") + deleted_break + &run("b")));
+        let views = views(&body);
+        assert_eq!(outline(&views.finished.unwrap()["body"]), ["5.0: ab"]);
+        assert_eq!(
+            outline(&views.markup["body"]),
+            ["5.0: a", "pageBreak", "5.0: b"]
+        );
+    }
+
+    #[test]
+    fn deletions_of_dropped_rows_and_last_paragraphs_keep_a_place() {
+        let deletions = |block: &Value| {
+            block["runs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|run| run["revision"]["kind"] == "deletion")
+                .map(|run| run["text"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        let body = table(&row(
+            DELETED_ROW,
+            &p(100, DEL, &(deleted("x") + &run("live"))),
+        )) + &p(200, "", &run("a"))
+            + &gone("y")
+            + "<w:sectPr/>";
+        let blocks = views(&body).finished.unwrap()["body"].clone();
+        assert_eq!(outline(&blocks), ["10.0: a"]);
+        assert_eq!(deletions(&blocks[0]), ["x", "y"]);
+    }
+
+    #[test]
+    fn deleted_rows_and_a_table_without_rows_disappear() {
+        let kept = row("", &p(100, "", &run("a")));
+        let lost = row(DELETED_ROW, &p(100, "", &run("b")));
+        let end = p(200, "", "");
+        let views = views(&(table(&(kept.clone() + &lost)) + &end));
+        assert_eq!(
+            outline(&views.finished.unwrap()["body"]),
+            ["[5.0: a]", "10.0: "]
+        );
+        assert_eq!(
+            outline(&views.markup["body"]),
+            ["[5.0: a|5.0: b]", "10.0: "]
+        );
+        let body = p(100, DEL, &run("x")) + &table(&lost) + &p(200, "", &run("y"));
+        assert_eq!(final_outline(&body), ["10.0: xy"]);
+    }
+
+    #[test]
+    fn headers_and_notes_are_resolved_too() {
+        const NS: &str =
+            r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+        let header = format!(
+            "<w:hdr {NS}>{}{}</w:hdr>",
+            gone("x"),
+            p(100, DEL, &run("h"))
+        );
+        let notes = format!(
+            r#"<w:footnotes {NS}><w:footnote w:id="1">{}{}</w:footnote></w:footnotes>"#,
+            p(100, DEL, &run("n")),
+            gone("x")
+        );
+        let body = format!(
+            r#"{}<w:sectPr><w:headerReference w:type="default" r:id="r_header1"/></w:sectPr>"#,
+            p(100, "", r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#)
+        );
+        let views = views_with(
+            &body,
+            &[
+                ("header", "header1", &header),
+                ("footnotes", "footnotes", &notes),
+            ],
+            true,
+        );
+        let finished = views.finished.unwrap();
+        let header = &finished["headers"]["default"]["body"];
+        assert_eq!(outline(header), ["10.0: h"]);
+        assert_eq!(header[0]["spaceAfter"], 0.0);
+        assert_eq!(
+            finished["footnotes"][0]["content"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            views.markup["footnotes"][0]["content"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_dropped_section_gives_its_header_to_later_sections_only() {
+        const NS: &str =
+            r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+        let header = format!("<w:hdr {NS}>{}</w:hdr>", p(100, "", &run("h")));
+        let section = |references: &str| format!("<w:sectPr>{references}</w:sectPr>");
+        let ends = |mark: &str, references: &str| {
+            format!("<w:p><w:pPr>{mark}{}</w:pPr></w:p>", section(references))
+        };
+        let body = ends("", "")
+            + &ends(
+                DEL,
+                r#"<w:headerReference w:type="default" r:id="r_header1"/>"#,
+            )
+            + &ends("", "")
+            + &section("");
+        let finished = views_with(&body, &[("header", "header1", &header)], true)
+            .finished
+            .unwrap();
+        let headers: Vec<bool> = finished["body"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|block| block["type"] == "sectionBreak")
+            .map(|block| block["headers"]["default"].is_object())
+            .collect();
+        assert_eq!(headers, [false, true]);
+    }
+
+    #[test]
+    fn a_document_too_large_for_two_models_keeps_one() {
+        let views = views_with(&(gone("a") + &p(100, "", &run("b"))), &[], false);
+        assert!(views.finished.is_none());
+        assert_eq!(outline(&views.markup["body"]).len(), 2);
+    }
+
+    #[test]
+    fn joined_content_keeps_the_namespaces_of_its_own_block() {
+        let body = format!(
+            r#"<w:p xmlns:q="urn:q"><w:pPr>{DEL}</w:pPr><w:r q:a="1"><w:t>a</w:t></w:r></w:p>{}"#,
+            p(100, "", &run("b"))
+        );
+        assert_eq!(final_outline(&body), ["5.0: ab"]);
     }
 }
