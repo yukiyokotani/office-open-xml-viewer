@@ -2465,8 +2465,8 @@ function emitResolvedTextSegment(
     // §17.3.2.24 position / §17.3.2.19 kern). Uniform across the run, so
     // every emitted segment carries the same values; the measure and paint
     // passes apply them identically (measure==paint).
-    // WORD_RUBY_ALIGN_PLACEMENT: a horizontal line narrows the letters of a
-    // base under a rightVertical guide; the cell gives the last one back.
+    // WORD_RUBY_ALIGN_PLACEMENT: a horizontal line narrows every letter of a
+    // base under a rightVertical guide, the last one included.
     charSpacing: rubyGroup?.rightVerticalColumn === true
       ? (effectiveCharacterSpacing ?? 0) - WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM * (cs ? csFontSize : base.fontSize)
       : effectiveCharacterSpacing,

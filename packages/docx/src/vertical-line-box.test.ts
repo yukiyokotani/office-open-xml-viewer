@@ -2194,12 +2194,12 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
   const rubyOf = (align: string, guide = 'かんA') => ({ text: guide, fontSizePt: 5, hpsRaisePt: 18, align });
   const guideOf = (line: LineLayout) => textPlacements(line).find((entry) => entry.ruby)!;
 
-  it('narrows every base letter but the last and advances past the column', () => {
+  it('narrows every base letter and advances past the column', () => {
     const line = layoutParagraph([{ text: '漢字', ruby: rubyOf('rightVertical') }, { text: '後' }]).lines[0]!;
     const placement = guideOf(line);
-    // Two 10pt letters at 0.1 em (1pt) less than their pitch; the last gives it back.
+    // Two 10pt letters at 0.1 em (1pt) less than their pitch.
     expect(placement.paintOps[0]!.letterSpacingPt).toBeCloseTo(-1, 6);
-    expect(placement.advancePt).toBeCloseTo(20 - 2 * 1 + 1 + columnWidth, 6);
+    expect(placement.advancePt).toBeCloseTo(20 - 2 * 1 + columnWidth, 6);
     const following = textPlacements(line).find((entry) => entry.text === '後')!;
     expect(following.origin.xPt - placement.origin.xPt).toBeCloseTo(placement.advancePt, 6);
   });
@@ -2208,8 +2208,17 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
     const line = layoutParagraph([{ text: '漢字', fontSize, ruby: rubyOf('rightVertical') }, { text: '後' }]).lines[0]!;
     const placement = guideOf(line);
     expect(placement.paintOps[0]!.letterSpacingPt).toBeCloseTo(-narrowPt, 6);
-    expect(placement.advancePt).toBeCloseTo(2 * fontSize - narrowPt + columnWidth, 6);
+    expect(placement.advancePt).toBeCloseTo(2 * fontSize - 2 * narrowPt + columnWidth, 6);
   });
+
+  it.each([['漢', 1], ['漢字', 2], ['漢字漢', 3], ['漢字漢字', 4]])(
+    'narrows the last letter too: the cell of %s is %i narrowed letters and the column', (text, letters) => {
+      const line = layoutParagraph([{ text, ruby: rubyOf('rightVertical') }, { text: '後' }]).lines[0]!;
+      const placement = guideOf(line);
+      expect(placement.advancePt).toBeCloseTo(9 * letters + columnWidth, 6);
+      // The column starts at the narrowed base's end and its axis is its middle.
+      expect(placement.ruby!.paintOps[0]!.origin.xPt - placement.origin.xPt).toBeCloseTo(9 * letters + columnWidth / 2, 6);
+    });
 
   it.each([
     ['a snapToChars grid', { text: 'AA', fontSize: 10 }, { docGridType: 'snapToChars', docGridLinePitch: 18, docGridCharSpace: 0 }],
@@ -2273,7 +2282,7 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
       ['か', 'upright', true], ['ん', 'upright', true], ['A', 'sideways', true],
     ]);
     // One guide size apart down a column whose axis lies at the middle of its width.
-    const axisPt = placement.origin.xPt + 20 - 2 * 1 + 1 + columnWidth / 2;
+    const axisPt = placement.origin.xPt + 20 - 2 * 1 + columnWidth / 2;
     for (const op of ops) expect(op.origin.xPt).toBeCloseTo(axisPt, 6);
     expect(ops[1]!.origin.yPt - ops[0]!.origin.yPt).toBeCloseTo(5, 6);
     // The 15pt column is centred on the 10pt base's box (0.8/0.2 em): its
@@ -2310,7 +2319,7 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
     expect(bottom).toBeLessThanOrEqual(line.bounds.yPt + line.advancePt + 1e-6);
   });
 
-  it('adds no restored pitch where fitText replaces the narrowing', () => {
+  it('stands beside the fitted width where fitText replaces the narrowing', () => {
     const line = layoutParagraph([{
       text: '漢字', ruby: rubyOf('rightVertical'), extra: { fitTextVal: 600, fitTextId: 1 },
     }]).lines[0]!;
@@ -2344,8 +2353,8 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
         return node.columnWidthsPt[0]!;
       };
       if (textDirection === undefined) {
-        // The column is 10pt of base plus the 5pt guide's line; the 50pt guide stands beside it.
-        expect(widthOf('rightVertical')).toBeCloseTo(10 + columnWidth, 6);
+        // The column is 9pt of narrowed base plus the 5pt guide's line; the 50pt guide stands beside it.
+        expect(widthOf('rightVertical')).toBeCloseTo(9 + columnWidth, 6);
       } else {
         // A rotated cell keeps the guide above its base: the intrinsic width does not change.
         expect(widthOf('rightVertical')).toBeCloseTo(widthOf('center'), 6);
