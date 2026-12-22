@@ -600,9 +600,31 @@ describe('margin change bars (word-track-change-bar)', () => {
     expectBarsAtTheirLines(layout, ['one', 'two']);
   });
 
+  it('do not lie beside lines that the content clip of a cell hides', () => {
+    // The cell is 100pt wide and its row as high as its text, so only the
+    // clip of the cell's content hides the paragraph that starts past it.
+    const beyond = paragraph(change('ins', run('beyond')), '<w:ind w:left="2400" w:right="-3000"/>');
+    const layout = layoutOf(generateFixtureDocx(table(row([ins('one') + beyond + ins('two')])) + paragraph(''), {}, '', SECTION));
+    expect(linesByText(layout.pages[0]!.layers).has('beyond')).toBe(true);
+    expectBarsAtTheirLines(layout, ['one', 'two']);
+  });
+
   it.each([[1000, 25], [1440, 36], [2880, 108]])('start at most 36pt before the text (margin %i twips)', (margin, xPt) => {
     const layout = layoutOf(generateFixtureDocx(ins('body'), {}, '', SECTION.replace('w:left="1440"', `w:left="${margin}"`)));
     expect(layout.pages[0]!.changeBars!.map(({ bounds }) => bounds.xPt)).toEqual([xPt]);
+  });
+
+  it('lie beside the lines of an upright table of a vertical section', () => {
+    const layout = layoutOf(generateFixtureDocx(
+      paragraph(run('before')) + table(row([paragraph(run('kept'))]) + row([ins('cell')])) + paragraph(run('last')), {}, '',
+      '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>'
+        + '<w:pgMar w:top="1800" w:right="1000" w:bottom="1440" w:left="1000"/><w:textDirection w:val="tbRl"/></w:sectPr>'));
+    expect(layout.pages[0]!.layers.roots.map(({ layer, coordinateSpace }) => `${layer} ${coordinateSpace}`))
+      .toContain('body upright-physical');
+    expectBarsAtTheirLines(layout, ['cell']);
+    // Half the left margin of the page (50pt), which is not where the lines
+    // of the section start.
+    expect(layout.pages[0]!.changeBars!.map(({ bounds }) => [bounds.xPt, bounds.widthPt])).toEqual([[25, 0.75]]);
   });
 
   it('lie above the lines of a vertical section and not beside its header', () => {
@@ -622,6 +644,7 @@ describe('margin change bars (word-track-change-bar)', () => {
     });
     const bars = page.changeBars!.map(({ bounds }) => bounds);
     expect(bars).toHaveLength(3);
+    expect(linesByText(page.layers.header).has('head')).toBe(true);
     for (const [index, bar] of [...bars].sort((left, right) => right.xPt - left.xPt).entries()) {
       for (const key of ['xPt', 'yPt', 'widthPt', 'heightPt'] as const) expect(bar[key]).toBeCloseTo(expected[index]![key], 6);
     }
