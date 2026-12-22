@@ -76,8 +76,8 @@ export function formulaEvaluationToBool(result: FormulaEvaluation): boolean {
  *  whatever ranges the rules name, so the sheet's cell limit bounds it. */
 interface Grid { columns: Map<number, Column>; lastRow: number; lastCol: number }
 
-/** Results with the work each took, which a reuse is charged as well: the work
- *  counted for a cell is then the same whatever was evaluated before. */
+/** Results with the work each took: a rule that may not do as much does not use
+ *  the result either, whatever was evaluated before. */
 type Results = Map<string, { result: EvalScalar | FormulaFailure; units: number }>;
 
 /** What the evaluator keeps for the rules of one sheet. The cached values,
@@ -90,6 +90,10 @@ interface SheetStore {
    *  computed again. */
   results: Map<string, Results>;
   held: number;
+  /** The compiled formulas, and the estimates of those admitted for a viewport
+   *  and for the whole sheet. */
+  formulas: number;
+  admitted: [number, number];
   /** The clock of the current pass over the sheet, as serial numbers. */
   TODAY: number;
   NOW: number;
@@ -104,8 +108,8 @@ export type SheetCtx = EvalCtx & { store: SheetStore };
 
 export function sheetContext(sheet: Pick<EvalCtx, 'cellIndex' | 'definedNames' | 'date1904' | 'sheetName'>): SheetCtx {
   const ctx: SheetCtx = {
-    ...sheet, row: 1, col: 1, anchorRow: 1, anchorCol: 1, budget: { remaining: 0 },
-    store: { results: new Map(), held: 0, TODAY: 0, NOW: 0 },
+    ...sheet, row: 1, col: 1, anchorRow: 1, anchorCol: 1, budget: { remaining: 0, spare: 0 },
+    store: { results: new Map(), held: 0, formulas: 0, admitted: [0, 0], TODAY: 0, NOW: 0 },
   };
   beginFormulaPass(ctx);
   return ctx;
@@ -146,27 +150,29 @@ export interface RuleFormula {
   node: FormulaNode | FormulaFailure;
   anchorRow: number;
   anchorCol: number;
-  /** The most work an evaluation for one cell may take. */
-  most: number;
+  /** The estimate of its work for each of `times` cells, apart from the kept
+   *  results. */
+  units: number;
+  times: number;
+  /** What all its cells together may need beyond the estimates, for each of its
+   *  parts and shared with the other formulas of the sheet. */
+  spare: number;
 }
 
 /** The work, in units of about ten nanoseconds, a formula may be estimated to
- * need for a viewport of `PAINT_ROWS` by `PAINT_COLS` cells, or half of what it
- * may need for all cells of a rule that also takes part in the passes over the
- * whole sheet, which run once. That is 5,000 rows each compared with 5,000
- * others in two columns. A formula that reads no more than `FREE_AREA_CELLS`
- * cells at a time, and needs no more than `CELL_UNITS` for one cell, is
- * evaluated for any number of cells. */
-const MAX_FORMULA_UNITS = 2 ** 27;
-const FREE_AREA_CELLS = 4096;
+ * need for a viewport of `PAINT_ROWS` by `PAINT_COLS` cells, and for all cells
+ * of a rule that also takes part in the passes over the whole sheet, which run
+ * once. The second is 5,000 rows each compared with 5,000 others in two
+ * columns. All formulas of a sheet may need twice as much together: they
+ * are admitted in the order of the rules' priorities, and one that does not fit
+ * is left out.
+ *
+ * Data can defeat an estimate, as a wildcard in a cell does. A formula that
+ * needs far more than estimated for one cell (see `allowance`) is not evaluated
+ * again. This counts work, never time, so it depends on the sheet alone. */
+const FORMULA_UNITS = [2 ** 27, 2 ** 28] as const;
 const PAINT_ROWS = 64;
 const PAINT_COLS = 32;
-
-/** Also a last guard against a hang, where the data needs far more work than
- * the estimate, as for a wildcard in a cell: a formula that needs more than
- * this, and four times its estimate, for one cell is not evaluated again. It
- * counts work, never time, so it depends on the rule and the sheet alone. */
-const CELL_UNITS = 2 ** 18;
 
 /** Parses a rule's formula and decides whether it is evaluated. Its relative
  * references are anchored at the top row and left column of all ranges
@@ -175,7 +181,7 @@ const CELL_UNITS = 2 ** 18;
  * ones. */
 export function compileRuleFormula(formula: string, sheet: SheetCtx, sqref: WorksheetCellRange[], everywhere: boolean): RuleFormula {
   const rule: RuleFormula = {
-    node: new FormulaFailure('invalid'), anchorRow: Infinity, anchorCol: Infinity, most: 0,
+    node: new FormulaFailure('invalid'), anchorRow: Infinity, anchorCol: Infinity, units: 0, times: 1, spare: 0,
   };
   let bottom = 0;
   let right = 0;
@@ -192,21 +198,28 @@ export function compileRuleFormula(formula: string, sheet: SheetCtx, sqref: Work
     const { anchorRow: row, anchorCol: col } = rule;
     const at = { ...sheet, anchorRow: row, anchorCol: col };
     const estimate: Estimate = {
-      corners: [{ ...at, row, col }, { ...at, row: bottom, col: right }], largest: 1, units: 0, once: 0,
-      times(inputs) {
+      corners: [{ ...at, row, col }, { ...at, row: bottom, col: right }], units: 0, calls: 0,
+      times(byRow, byCol) {
         const { lastRow, lastCol } = gridOf(sheet);
         const count = (from: number, to: number, last: number, painted: number) => (
           Math.max(1, Math.min(to, last, everywhere ? Infinity : from + painted - 1) - from + 1));
-        return (inputs.some((input) => dependsOn(input.n, 'row')) ? count(row, bottom, lastRow, PAINT_ROWS) : 1)
-          * (inputs.some((input) => dependsOn(input.n, 'col')) ? count(col, right, lastCol, PAINT_COLS) : 1);
+        return (byRow ? count(row, bottom, lastRow, PAINT_ROWS) : 1)
+          * (byCol ? count(col, right, lastCol, PAINT_COLS) : 1);
       },
     };
-    const { units, inputs } = measure(node, estimate);
-    const once = estimate.once + units;
-    rule.most = Math.max(CELL_UNITS, 4 * once);
+    const { units } = measure(node, estimate);
+    const { store, cellIndex } = sheet;
+    const kind = everywhere ? 1 : 0;
+    const budget = FORMULA_UNITS[kind];
     // A cheap formula does not need the size of the sheet.
-    rule.node = estimate.units + (units && units * estimate.times(inputs)) <= MAX_FORMULA_UNITS * (everywhere ? 2 : 1)
-      || (estimate.largest <= FREE_AREA_CELLS && once <= CELL_UNITS) ? node : new FormulaFailure('unsupported');
+    const all = estimate.units + (units && units * estimate.times(true, true));
+    rule.units = units;
+    rule.times = PAINT_ROWS * PAINT_COLS + (everywhere ? cellIndex.size : 0);
+    rule.spare = 2 * budget / (estimate.calls + 1);
+    store.formulas++;
+    if (all > budget || store.admitted[kind] + all > 2 * budget) throw new FormulaFailure('unsupported');
+    store.admitted[kind] += all;
+    rule.node = node;
   } catch (error) {
     if (!(error instanceof FormulaFailure)) throw error;
     rule.node = error;
@@ -214,12 +227,19 @@ export function compileRuleFormula(formula: string, sheet: SheetCtx, sqref: Work
   return rule;
 }
 
+/** The work one computation may take: twice its estimate and its part of the
+ *  spare units, so that all of them together stay within a fixed amount, and
+ *  a little that any formula may need. */
+export const allowance = ({ units, times }: { units: number; times: number }, { spare }: FormulaWorkBudget): number => (
+  2 * units + spare / times + 256);
+
 /** The value of a rule's formula at a cell. */
 export function evaluateRule(rule: RuleFormula, sheet: SheetCtx, row: number, col: number): FormulaEvaluation {
   const { node } = rule;
   const { budget } = sheet;
   if (node instanceof FormulaFailure) return node;
-  budget.remaining = rule.most;
+  budget.spare = rule.spare / sheet.store.formulas;
+  budget.remaining = allowance(rule, budget);
   sheet.row = row;
   sheet.col = col;
   sheet.anchorRow = rule.anchorRow;
@@ -406,7 +426,7 @@ function wholeRange(from: string, to: string | undefined): FormulaNode {
 // value produced anywhere inside their argument (see `callFunc`).
 type FormulaNode = {
   /** The result is kept by the values of these; see `measure`. */
-  kept?: { inputs: Input[]; results: Results };
+  kept?: { inputs: Input[]; results: Results; units: number; times: number };
 } & (
   | { t: 'lit'; v: EvalScalar }
   | { t: 'ref'; ref: CellRef }
@@ -506,15 +526,13 @@ function inputValue({ n, named, place }: Input, ctx: SheetCtx): unknown {
 interface Estimate {
   /** The rule's first and last cell. */
   corners: readonly [SheetCtx, SheetCtx];
-  /** The most elements a step reads or compares. */
-  largest: number;
   /** The units of the kept results, each computed once for the cells it is the
    *  same for. */
   units: number;
-  /** The same for one cell. */
-  once: number;
-  /** For how many of the cells `inputs` may differ. */
-  times(inputs: Input[]): number;
+  /** How many kept results it has. */
+  calls: number;
+  /** The number of its cells, or of its rows or columns that hold them. */
+  times(byRow: boolean, byCol: boolean): number;
 }
 
 /** The estimate of a node: the largest size of its value, the length of the
@@ -582,7 +600,6 @@ function measure(n: FormulaNode, estimate: Estimate, named = false, place = fals
     const parts = operandsOf(n).map((e) => measure(e, estimate, named));
     const all = together(parts);
     const elements = all.rows * all.cols;
-    estimate.largest = Math.max(estimate.largest, elements);
     // An equality with an area of the sheet is read off its index.
     const indexed = t === 'bin' && /^(=|<>)$/u.test(n.op) && [n.l, n.r].some((e) => unnamed(e).t === 'range')
       && parts.some((part) => part.rows * part.cols === 1);
@@ -613,7 +630,6 @@ function measure(n: FormulaNode, estimate: Estimate, named = false, place = fals
   if (elements > 1) all.units += scan(elements, 8, own.chars);
   const read = parts.reduce((sum, a, i) => sum + (isArea(i) ? a.rows * a.cols : 0), 0);
   if (read > 1) {
-    estimate.largest = Math.max(estimate.largest, elements * read);
     const selects = /IFS?$/u.test(name);
     // An equality test is read off the index, unless an operator or a wildcard
     // is written in the criterion.
@@ -628,14 +644,16 @@ function measure(n: FormulaNode, estimate: Estimate, named = false, place = fals
   all.rows = own.rows;
   all.cols = own.cols;
   if (!/^(LEFT|RIGHT|MID|UPPER|LOWER|TRIM|IF|IFERROR|IFNA|IFS|CHOOSE|CONCATENATE)$/u.test(name)) all.chars = 0;
-  if (all.units > 64 && all.rows * all.cols === 1) {
+  if ((all.units > 64 || read > 64) && all.rows * all.cols === 1) {
     const { results } = estimate.corners[0].store;
     const call = JSON.stringify(n, (key, value) => (key === 'kept' ? undefined : value));
     let same = results.get(call);
     if (!same) results.set(call, same = new Map());
-    n.kept = { inputs: all.inputs, results: same };
-    estimate.once += all.units;
-    estimate.units += all.units * estimate.times(all.inputs);
+    const by = (axis: 'row' | 'col') => all.inputs.some((input) => dependsOn(input.n, axis));
+    const times = estimate.times(by('row'), by('col'));
+    n.kept = { inputs: all.inputs, results: same, units: all.units, times };
+    estimate.calls++;
+    estimate.units += all.units * times;
     all.units = 0;
   }
   return all;
@@ -840,14 +858,17 @@ function evaluate(n: FormulaNode, ctx: SheetCtx): EvalValue {
   }
 }
 
-/** The result of a node for the current values of its inputs. */
-function keptResult(n: FormulaNode, { inputs, results }: NonNullable<FormulaNode['kept']>, ctx: SheetCtx): EvalValue {
+/** The result of a node for the current values of its inputs. Its work counts
+ * against an allowance of its own, since it is done once for several cells. */
+function keptResult(n: FormulaNode, kept: NonNullable<FormulaNode['kept']>, ctx: SheetCtx): EvalValue {
+  const { inputs, results } = kept;
   const { store, budget } = ctx;
+  const { remaining } = budget;
+  const allowed = allowance(kept, budget);
   const key = JSON.stringify(inputs.map((input) => inputValue(input, ctx)));
   let known = results.get(key);
-  if (known) spend(ctx, known.units);
-  else {
-    const before = budget.remaining;
+  if (!known) {
+    budget.remaining = allowed;
     let result: EvalValue | FormulaFailure;
     try {
       result = evaluateNode(n, ctx);
@@ -855,14 +876,25 @@ function keptResult(n: FormulaNode, { inputs, results }: NonNullable<FormulaNode
       if (!(error instanceof FormulaFailure) || budget.remaining < 0) throw error;
       result = error.kind === 'error' ? errorOf(error) : error;
     }
-    if (result instanceof EvalArray) return result;
-    known = { result, units: before - budget.remaining };
+    const units = allowed - budget.remaining;
+    budget.remaining = remaining;
+    if (result instanceof EvalArray) {
+      // Not kept, so every cell does this work.
+      spend(ctx, units);
+      return result;
+    }
+    known = { result, units };
     const held = 1 + (key.length >> 4);
     if ((store.held += held) > MAX_HELD_UNITS) {
-      for (const all of store.results.values()) all.clear();
+      // A result that is the same for all cells is the only one of its call.
+      for (const all of store.results.values()) if (all.size > 1) all.clear();
       store.held = held;
     }
     results.set(key, known);
+  }
+  if (known.units > allowed) {
+    budget.remaining = -1;
+    throw new FormulaFailure('unsupported');
   }
   if (known.result instanceof FormulaFailure) throw known.result;
   return known.result;
@@ -1252,7 +1284,7 @@ function callBuiltin(name: string, args: EvalValue[], ctx: SheetCtx): EvalValue 
     case 'EXACT':      return toStr(args[0]) === toStr(args[1]);
     // A text not found is #VALUE! (so ISNUMBER(SEARCH(...)) stays FALSE).
     // §18.17.7.119: a FIND position below 1 is #VALUE!, not position 1.
-    case 'FIND':       { const needle = toStr(args[0]); const hay = toStr(args[1]); const start = toNum(args[2] ?? 1); if (start < 1) return formulaError('#VALUE!'); const idx = hay.indexOf(needle, start - 1); return idx < 0 ? formulaError('#VALUE!') : idx + 1; }
+    case 'FIND':       { const needle = toStr(args[0]); const hay = toStr(args[1]); spendFind(needle, hay, ctx); const start = toNum(args[2] ?? 1); if (start < 1) return formulaError('#VALUE!'); const idx = hay.indexOf(needle, start - 1); return idx < 0 ? formulaError('#VALUE!') : idx + 1; }
     case 'SEARCH': {
       const needle = toStr(args[0]); const text = toStr(args[1]);
       const start = toNum(args[2] ?? 1);
@@ -1378,11 +1410,15 @@ function logicalArguments(argNodes: FormulaNode[], ctx: SheetCtx): boolean[] {
   return out;
 }
 
+/** `indexOf` takes linear time only up to some 250 characters of `needle`. */
+const spendFind = (needle: string, text: string, ctx: EvalCtx) => (
+  spend(ctx, (needle.length + text.length + Math.max(0, needle.length - 250) * text.length / 2) / 8));
+
 /** SEARCH (§18.17.7.285): case-insensitive, with `?`, `*` and `~` as in
  * criteria (see compilePattern), returning the first position at or after
  * `start` where `needle` matches. */
 function search(needle: string, text: string, start: number, ctx: EvalCtx): EvalScalar {
-  spend(ctx, (needle.length + text.length) >> 3);
+  spendFind(needle, text, ctx);
   const hay = foldText(text);
   const pattern = compilePattern(needle);
   const from = Math.max(0, Math.trunc(start - 1));

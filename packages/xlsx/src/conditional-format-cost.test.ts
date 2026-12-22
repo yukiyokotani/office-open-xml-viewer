@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { beginCfPass, compileCf, evaluateCf, textRules } from './conditional-format.js';
-import { evaluateFormula } from './formula-fixture.js';
+import { evaluateFormula, workDone, workKept } from './formula-fixture.js';
 import { FormulaFailure } from './formula-values.js';
 import type { CellValue, CfRule, Dxf, Worksheet } from './types.js';
 
@@ -36,10 +36,11 @@ function sheet(rows: number, row: (r: number) => Raw[], formulas: string[], rule
   return compileCf(worksheet, undefined, dxfs);
 }
 
-/** The work charged for one cell of a sheet with one rule. */
+/** The work done for one cell of a sheet with one rule. */
 const work = (cf: ReturnType<typeof compileCf>, row: number, col = 1) => {
+  const before = workKept(cf.sheet!);
   evaluateCf(cf.cellIndex.get(`${row}:${col}`), row, col, cf, DXFS);
-  return cf.compiled[0]!.formulas![0]!.most - cf.sheet!.budget.remaining;
+  return workDone(cf.compiled[0]!.formulas![0]!, cf.sheet!) + workKept(cf.sheet!) - before;
 };
 /** How many results were computed and kept. */
 const results = (cf: ReturnType<typeof compileCf>) => [...cf.sheet!.store.results.values()].reduce((sum, all) => sum + all.size, 0);
@@ -150,23 +151,51 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     expect(paint(cf, 900)).toEqual([50 * COLS, 0]);
   });
 
-  it('gives up a rule for good at a cell that needs far too much work, whatever was evaluated before', () => {
-    // A wildcard in a cell cannot be seen beforehand.
-    const cells = (r: number): Raw[] => [r === 40 ? '*x*' : 'x', `${'text '.repeat(110)}${r}`, 0, 'Late'];
-    const formula = 'COUNTIF($B$2:$B$5000,$A2)=0';
-    for (const formulas of [[formula], [formula, '$D2="Late"', `${formula}+0`]]) {
-      const cf = sheet(5000, cells, formulas);
+  // A wildcard in a cell cannot be seen beforehand.
+  const WILD = (r: number): Raw[] => [r === 40 ? '*x*' : 'x', `${'text '.repeat(110)}${r}`, 0, 'Late'];
+  const FEW = 'COUNTIF($B$2:$B$5000,$A2)=0';
+
+  it('gives up a rule for good at a cell that needs far too much work', () => {
+    for (const formulas of [[FEW], [FEW, '$D2="Late"', `${FEW}+0`]]) {
+      const cf = sheet(5000, WILD, formulas, { stopIfTrue: true });
       expect(evaluateCf(cf.cellIndex.get('39:1'), 39, 1, cf, DXFS).fill?.fgColor).toBe('#111111');
       expect(evaluateCf(cf.cellIndex.get('40:1'), 40, 1, cf, DXFS).fill?.fgColor).not.toBe('#111111');
       for (let i = 0; i < 2; i++) expect(paint(cf, 2)[0]).toBe(0);
     }
   });
 
-  it('charges the same for a cell whether its result was kept or not', () => {
-    const cf = sheet(ROWS, orders, [`SUMPRODUCT(($C$2:$C$${ROWS}=$C2)*($D$2:$D$${ROWS}>COUNTIF($A:$A,$A2)))>0`]);
-    const first = work(cf, 9);
-    expect(first).toBeGreaterThan(ROWS);
-    expect([work(cf, 9), work(cf, 9, 5)]).toEqual([first, first]);
+  it('gives up the same rules whether a result was kept before or not', () => {
+    // The first rule may do more for a cell than the second, which has to
+    // evaluate the whole sheet.
+    for (const order of [[0, 1], [1, 0]]) {
+      const cf = sheet(5000, WILD, [FEW, FEW], {}, [DXFS[0]!, BOLD]);
+      for (const i of order) evaluateCf(cf.cellIndex.get('40:1'), 40, 1, cf, [DXFS[0]!, BOLD], [cf.compiled[i]!]);
+      expect(refused(cf)).toEqual([false, true]);
+    }
+  });
+
+  it('admits rules in the order of their priorities until the sheet has its share', () => {
+    const cf = sheet(ROWS, orders, Array.from({ length: 200 }, (_, i) => `SUMPRODUCT(($A$2:$A$${ROWS}<=$A2)*($D$2:$D$${ROWS}<=$D2))>${i}`));
+    const out = refused(cf);
+    const first = out.indexOf(true);
+    expect(first).toBeGreaterThan(20);
+    expect(out.slice(first)).not.toContain(false);
+    // A paint does not change that.
+    paint(cf, 2);
+    expect(refused(cf)).toEqual(out);
+    expect(refused(sheet(ROWS, orders, Array.from({ length: 200 }, (_, i) => `$D2>${i}`)))).not.toContain(true);
+  });
+
+  it('does the work of a constant part once, however long the inputs of others are', () => {
+    // Every row has a key of 30,000 characters, more than is kept in all.
+    const cf = sheet(700, (r) => ['k'.repeat(30_000) + r, r],
+      ['AND(SUMPRODUCT(LEN($B$1:$B$300)*1)>0,SUMPRODUCT(--(LEFT($A$1:$A$9,3)=LEFT($A2,3)))>=0)']);
+    const constant = [...cf.sheet!.store.results].find(([call]) => call.includes('LEN'))![1];
+    evaluateCf(cf.cellIndex.get('2:1'), 2, 1, cf, DXFS);
+    const [kept] = constant.values();
+    expect(kept).toBeDefined();
+    for (let row = 3; row <= 700; row++) evaluateCf(cf.cellIndex.get(`${row}:1`), row, 1, cf, DXFS);
+    expect([...constant.values()][0]).toBe(kept);
   });
 
   it('does not repeat work for a paint of the same rows', () => {

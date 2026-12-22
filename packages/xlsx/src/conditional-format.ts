@@ -210,7 +210,7 @@ export function compileCf(
   const sheet = context.sheet = sheetContext({
     cellIndex, definedNames, date1904: worksheet.date1904, sheetName: worksheet.name,
   });
-  for (const [block, cf] of blocks.entries()) {
+  const rules = blocks.flatMap((cf, block) => {
     // New provenance-only blocks must not trigger cached-cell scans. Only
     // existing statistical/scale rules need range samples; reuse their work.
     const needsSamples = cf.rules.some(rule => rule.type !== 'expression' && rule.type !== 'cellIs' && rule.type !== 'other' && !(rule.type === 'dataBar' && rule.extThresholdFormula));
@@ -224,80 +224,78 @@ export function compileCf(
       // A blank cell is 0 (observed in a PDF export).
       return value === null ? 0 : typeof value === 'number' && Number.isFinite(value) ? value : undefined;
     });
-    for (const rule of cf.rules) {
-      const entry: CompiledCfRule = { rule, sqref: cf.sqref };
-      // Whether `textRules` may name the rule, whatever the other rules are.
-      const everywhere = rule.stopIfTrue || !!cf.firstMatch || changesText(rule, dxfs);
-      const compile = (formula: string) => compileRuleFormula(formula, sheet, cf.sqref, everywhere);
-      const condition = rule.type === 'expression' ? rule.formula : 'activeFormula' in rule ? rule.activeFormula : undefined;
-      if (condition != null) entry.formulas = [compile(condition)];
-      if (cf.firstMatch && rule.type !== 'colorScale' && rule.type !== 'dataBar' && rule.type !== 'iconSet') {
-        entry.firstMatchBlock = block;
-      }
-      if (rule.type === 'colorScale') {
-        entry.scaleStops = admitThresholds(entry, rule.stops.map(threshold));
-      } else if (rule.type === 'dataBar') {
-        if (rule.extThresholdFormula) {
-          // This marker represents a refused x14 threshold, including a
-          // formula whose body is deliberately not retained. Do not treat
-          // that omitted body as a malformed standard formula or evaluate it.
-          entry.thresholdUnsupported = true;
-        } else {
-          const bounds = admitThresholds(entry, [
-            threshold(rule.min),
-            threshold(rule.max),
-          ]);
-          if (bounds) {
-            entry.barMin = bounds[0];
-            entry.barMax = bounds[1];
-          }
-        }
-      } else if (rule.type === 'top10') {
-        const sorted = [...samples].sort((a, b) => a - b);
-        const n = sorted.length;
-        if (n > 0) {
-          const rank = Math.min(rule.rank, n);
-          if (rule.percent) {
-            const p = rule.top ? (1 - rank / 100) : (rank / 100);
-            const idx = Math.max(0, Math.min(n - 1, Math.round(p * (n - 1))));
-            entry.top10Threshold = sorted[idx];
-          } else {
-            entry.top10Threshold = rule.top ? sorted[Math.max(0, n - rank)] : sorted[Math.min(n - 1, rank - 1)];
-          }
-          entry.top10IsTop = rule.top;
-        }
-      } else if (rule.type === 'aboveAverage') {
-        if (samples.length > 0) {
-          const mean = samples.reduce((a, b) => a + b, 0) / samples.length;
-          entry.avgValue = mean;
-          entry.avgIsAbove = rule.aboveAverage;
-          if (rule.stdDev && rule.stdDev > 0) {
-            // ECMA-376 §18.3.1.10: Excel uses the population standard
-            // deviation (divide by N, not N-1) for stdDev bands.
-            const variance =
-              samples.reduce((a, b) => a + (b - mean) * (b - mean), 0) / samples.length;
-            entry.avgStdDev = Math.sqrt(variance);
-          }
-        }
-      } else if (rule.type === 'iconSet') {
-        entry.iconThresholds = admitThresholds(entry, rule.cfvos.map(threshold));
-      } else if (rule.type === 'cellIs') {
-        entry.cellIsOperands = rule.formulas.map((f) => cellIsOperand(f, compile));
-        entry.formulas = entry.cellIsOperands.flatMap((operand) => ('formula' in operand ? [operand.formula] : []));
-      }
-      compiled.push(entry);
-    }
-  }
+    return cf.rules.map((rule) => ({ rule, cf, block, samples, threshold }));
+  });
   // Excel evaluates CF rules in ascending priority (lowest number = highest
   // priority first). For each property (fill/fontColor/border/…) the first
   // matching rule wins, and `stopIfTrue` on a matching rule skips all later
   // rules for that cell (evaluateCf). Match that here by
-  // iterating asc and only setting properties that are still unset.
-  compiled.sort((a, b) => {
-    const pa = (a.rule as { priority: number }).priority ?? 0;
-    const pb = (b.rule as { priority: number }).priority ?? 0;
-    return pa - pb;
-  });
+  // iterating asc and only setting properties that are still unset. The
+  // formulas are compiled in this order too, which decides what they may cost.
+  rules.sort((a, b) => (a.rule.priority ?? 0) - (b.rule.priority ?? 0));
+  for (const { rule, cf, block, samples, threshold } of rules) {
+    const entry: CompiledCfRule = { rule, sqref: cf.sqref };
+    // Whether `textRules` may name the rule, whatever the other rules are.
+    const everywhere = rule.stopIfTrue || !!cf.firstMatch || changesText(rule, dxfs);
+    const compile = (formula: string) => compileRuleFormula(formula, sheet, cf.sqref, everywhere);
+    const condition = rule.type === 'expression' ? rule.formula : 'activeFormula' in rule ? rule.activeFormula : undefined;
+    if (condition != null) entry.formulas = [compile(condition)];
+    if (cf.firstMatch && rule.type !== 'colorScale' && rule.type !== 'dataBar' && rule.type !== 'iconSet') {
+      entry.firstMatchBlock = block;
+    }
+    if (rule.type === 'colorScale') {
+      entry.scaleStops = admitThresholds(entry, rule.stops.map(threshold));
+    } else if (rule.type === 'dataBar') {
+      if (rule.extThresholdFormula) {
+        // This marker represents a refused x14 threshold, including a
+        // formula whose body is deliberately not retained. Do not treat
+        // that omitted body as a malformed standard formula or evaluate it.
+        entry.thresholdUnsupported = true;
+      } else {
+        const bounds = admitThresholds(entry, [
+          threshold(rule.min),
+          threshold(rule.max),
+        ]);
+        if (bounds) {
+          entry.barMin = bounds[0];
+          entry.barMax = bounds[1];
+        }
+      }
+    } else if (rule.type === 'top10') {
+      const sorted = [...samples].sort((a, b) => a - b);
+      const n = sorted.length;
+      if (n > 0) {
+        const rank = Math.min(rule.rank, n);
+        if (rule.percent) {
+          const p = rule.top ? (1 - rank / 100) : (rank / 100);
+          const idx = Math.max(0, Math.min(n - 1, Math.round(p * (n - 1))));
+          entry.top10Threshold = sorted[idx];
+        } else {
+          entry.top10Threshold = rule.top ? sorted[Math.max(0, n - rank)] : sorted[Math.min(n - 1, rank - 1)];
+        }
+        entry.top10IsTop = rule.top;
+      }
+    } else if (rule.type === 'aboveAverage') {
+      if (samples.length > 0) {
+        const mean = samples.reduce((a, b) => a + b, 0) / samples.length;
+        entry.avgValue = mean;
+        entry.avgIsAbove = rule.aboveAverage;
+        if (rule.stdDev && rule.stdDev > 0) {
+          // ECMA-376 §18.3.1.10: Excel uses the population standard
+          // deviation (divide by N, not N-1) for stdDev bands.
+          const variance =
+            samples.reduce((a, b) => a + (b - mean) * (b - mean), 0) / samples.length;
+          entry.avgStdDev = Math.sqrt(variance);
+        }
+      }
+    } else if (rule.type === 'iconSet') {
+      entry.iconThresholds = admitThresholds(entry, rule.cfvos.map(threshold));
+    } else if (rule.type === 'cellIs') {
+      entry.cellIsOperands = rule.formulas.map((f) => cellIsOperand(f, compile));
+      entry.formulas = entry.cellIsOperands.flatMap((operand) => ('formula' in operand ? [operand.formula] : []));
+    }
+    compiled.push(entry);
+  }
   return context;
 }
 

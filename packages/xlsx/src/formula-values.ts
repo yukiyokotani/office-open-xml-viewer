@@ -18,11 +18,11 @@ export interface EvalCtx {
   sheetName?: string;
 }
 
-/** The work the evaluation of a formula for one cell may still do: about one
- * unit for each area element or eight text characters read. It only guards
- * against a hang; whether a formula is evaluated is decided beforehand, from
- * its estimate (see `compileRuleFormula` in formula.ts). */
-export interface FormulaWorkBudget { remaining: number }
+/** The work the evaluation of a formula for one cell may still do, in units of
+ * about ten nanoseconds, and its spare units (see `allowance` in formula.ts). It
+ * only guards against a hang; whether a formula is evaluated is decided
+ * beforehand, from its estimate (see `compileRuleFormula`). */
+export interface FormulaWorkBudget { remaining: number; spare: number }
 
 /** Debits `units` of work; an exhausted budget leaves the formula unsupported. */
 export function spend(ctx: EvalCtx, units: number): void {
@@ -178,7 +178,7 @@ export function broadcast(args: EvalValue[], ctx: EvalCtx, f: (values: EvalScala
     cols = Math.max(cols, a.cols);
   }
   if (rows * cols > MAX_AREA_CELLS) throw new FormulaFailure('unsupported');
-  spend(ctx, rows * cols);
+  spend(ctx, 4 * rows * cols);
   const out = new Array<EvalScalar>(rows * cols);
   // One argument list serves every element: this loop is the hot path of
   // SUMPRODUCT rules, and `f` never keeps it.
@@ -369,7 +369,8 @@ export function toStr(v: EvalValue): string {
  * unsupported. */
 function numberToText(n: number): string {
   if (!Number.isFinite(n)) throw new FormulaFailure('error', '#NUM!');
-  const rounded = Number(n.toPrecision(15));
+  // A whole number of up to 15 digits is spelled the same without rounding.
+  const rounded = Number.isInteger(n) && Math.abs(n) < 1e15 ? n : Number(n.toPrecision(15));
   const text = String(rounded);
   if (Math.abs(rounded) >= 1e15 || text.includes('e')) throw new FormulaFailure('unsupported');
   return text;
@@ -526,7 +527,7 @@ function findPart(part: string, text: string, from: number, last: number, ctx: E
     let i = 0;
     while (i < part.length && (part[i] === ANY || part[i] === text[at + i])) i++;
     if (i === part.length) return at;
-    spend(ctx, (i + 1) / 8);
+    spend(ctx, (i + 1) / 2);
   }
   return -1;
 }

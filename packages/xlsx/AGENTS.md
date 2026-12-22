@@ -29,11 +29,12 @@ This file records only XLSX-specific facts.
   evaluator refer to the current time. A formula it cannot evaluate completely
   is unsupported and its rule does nothing. A rule applies to all its matching
   cells or to none, in paints, row heights and text search alike:
-  `compileRuleFormula` decides once, from the formula and the sheet, by an
-  estimate of the work. Never let other rules, earlier paints, the scroll
-  position or elapsed time decide. `CELL_UNITS` is only a guard against a hang:
-  a rule that needs more than that for one cell, where the data defeat the
-  estimate, is given up from that cell on. Scale thresholds are evaluated once, when
+  `compileRuleFormula` decides once, by an estimate of the work, in the order
+  of the rules' priorities and within a total for the sheet. Never let earlier
+  paints, the scroll position or elapsed time decide. `allowance` is only a
+  guard against a hang: a rule whose data defeat the estimate is given up at the
+  first cell that needs far more, and all cells together stay within a fixed
+  amount of work. Scale thresholds are evaluated once, when
   the rules are compiled. Another sheet's cells are unsupported, because each
   sheet is parsed on its own. Full evaluation is tracked in #1547.
 
