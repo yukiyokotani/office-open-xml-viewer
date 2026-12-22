@@ -161,6 +161,15 @@ describe('reuse of paragraph measurements by the next document', () => {
     expect(moved.layout.lines[0]!.bounds.yPt).toBeGreaterThan(same.layout.lines[0]!.bounds.yPt);
   });
 
+  it('reuses a paragraph with a tab, whose measured tab can lay out a character', () => {
+    const tabbed = () => paragraphOf([run('Several words that\tare broken over a few lines of text')]);
+    acquire(load(), tabbed());
+    const next = load();
+    const result = acquire(next, tabbed(), { placement: { startYPt: 200 } });
+    expect(measuredWords(next)).toBe(false);
+    expect(JSON.stringify(result.layout)).toBe(uncached(tabbed(), { placement: { startYPt: 200 } }));
+  });
+
   it('reuses a paragraph on a line grid only at the same place', () => {
     acquire(load(), paragraphOf(), { context: lineGrid });
     const next = load();

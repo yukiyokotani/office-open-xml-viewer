@@ -630,11 +630,17 @@ export class ReloadParagraphSession {
 type MeasuredSegment = MeasuredParagraph['lines'][number]['layout']['segments'][number];
 
 /** The same lines with another text service. A measured segment carries the
- * service that shaped it, which holds its document's canvas and fonts; it is
- * the one capability kept lines may have had ({@link plainBytes}). */
+ * service that shaped it, which holds its document's canvas and fonts, and a
+ * tab the function that lays out a character of its run, which only the line
+ * breaker calls. They are the capabilities kept lines may have had
+ * ({@link plainBytes}). */
 function withTextService(measured: MeasuredParagraph, service: TextLayoutService | undefined): MeasuredParagraph {
-  const bind = (segment: MeasuredSegment): MeasuredSegment => 'text' in segment && segment.textShapeRequest
-    ? Object.freeze({ ...segment, textLayoutService: service }) : segment;
+  const bind = (segment: MeasuredSegment): MeasuredSegment => {
+    if ('text' in segment && segment.textShapeRequest) return Object.freeze({ ...segment, textLayoutService: service });
+    if (!('isTab' in segment) || !segment.runCharacter) return segment;
+    const { runCharacter: _runCharacter, ...tab } = segment;
+    return Object.freeze(tab);
+  };
   return Object.freeze({
     ...measured,
     lines: Object.freeze(measured.lines.map((line) => Object.freeze({
