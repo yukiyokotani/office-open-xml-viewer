@@ -1,0 +1,362 @@
+[
+ {
+  "id": "xls-cf-order",
+  "file": "xls-01-cf-without-cfex.xls",
+  "where": "A1:E1",
+  "question": "Without CFEx records nothing states a priority. Which rule wins where two CondFmt blocks overlap (B1:D1)?",
+  "candidates": [
+   {
+    "rule": "earlier record first",
+    "predicts": "A1 B1 red, C1 green, D1 E1 blue"
+   },
+   {
+    "rule": "later block first",
+    "predicts": "A1 red, B1:E1 blue"
+   },
+   {
+    "rule": "later record first",
+    "predicts": "A1 green, B1:D1 blue, E1 yellow"
+   }
+  ]
+ },
+ {
+  "id": "xls-cf-duplicate-id",
+  "file": "xls-02-cf-duplicate-id.xls",
+  "where": "A1:E1",
+  "question": "Both CondFmt records have the nID 0. Are both used?",
+  "candidates": [
+   {
+    "rule": "both used",
+    "predicts": "the colors of xls-01"
+   },
+   {
+    "rule": "second dropped",
+    "predicts": "A1 B1 red, C1 green, D1 E1 no fill"
+   },
+   {
+    "rule": "first dropped",
+    "predicts": "A1 no fill, B1:E1 blue"
+   }
+  ]
+ },
+ {
+  "id": "xls-row-height-8000",
+  "file": "xls-03-row-height.xls",
+  "where": "row 1 (row 3 is 36 pt)",
+  "question": "miyRw 0x8000 exceeds 8192. How high is the row?",
+  "candidates": [
+   {
+    "rule": "default height",
+    "predicts": "the height of an empty row 4"
+   },
+   {
+    "rule": "limit",
+    "predicts": "409.5 pt"
+   },
+   {
+    "rule": "low 15 bits",
+    "predicts": "0, the row is not visible"
+   },
+   {
+    "rule": "as written",
+    "predicts": "1638.4 pt"
+   }
+  ]
+ },
+ {
+  "id": "xls-row-height-13065",
+  "file": "xls-03-row-height.xls",
+  "where": "row 2",
+  "question": "miyRw 13065 exceeds 8192. How high is the row?",
+  "candidates": [
+   {
+    "rule": "default height",
+    "predicts": "the height of an empty row 4"
+   },
+   {
+    "rule": "limit",
+    "predicts": "409.5 pt"
+   },
+   {
+    "rule": "as written",
+    "predicts": "653.25 pt"
+   }
+  ]
+ },
+ {
+  "id": "xls-palette-7",
+  "file": "xls-04-palette-7.xls",
+  "where": "A1:A3",
+  "question": "The Palette record holds 7 of 56 colors; its third is 123456, which is the fill of A3. A1 and A2 use entries past the seventh.",
+  "candidates": [
+   {
+    "rule": "given entries replace defaults",
+    "predicts": "A3 123456; A1 and A2 the default colors C0C0C0 and CC99FF"
+   },
+   {
+    "rule": "record ignored",
+    "predicts": "A3 FF0000; A1 C0C0C0, A2 CC99FF"
+   },
+   {
+    "rule": "file refused",
+    "predicts": "Excel reports a damaged file"
+   }
+  ]
+ },
+ {
+  "id": "xls-palette-57",
+  "file": "xls-05-palette-57.xls",
+  "where": "A1:A3",
+  "question": "ccv is 57 and the record holds 56 colors.",
+  "candidates": [
+   {
+    "rule": "given entries used",
+    "predicts": "A1 A1B2C3, A2 C3A1B2, A3 123456"
+   },
+   {
+    "rule": "record ignored",
+    "predicts": "A1 C0C0C0, A2 CC99FF, A3 FF0000"
+   },
+   {
+    "rule": "file refused",
+    "predicts": "Excel reports a damaged file"
+   }
+  ]
+ },
+ {
+  "id": "xls-text-anchor",
+  "file": "xls-06-text-anchor.xls",
+  "where": "the three text boxes",
+  "question": "The TxO records say top, middle, bottom (as the texts read); the OfficeArt anchorText properties say bottom, top, middle. Which decides?",
+  "candidates": [
+   {
+    "rule": "TxO",
+    "predicts": "texts at top, middle, bottom"
+   },
+   {
+    "rule": "anchorText",
+    "predicts": "texts at bottom, top, middle"
+   }
+  ]
+ },
+ {
+  "id": "xls-zero-extent",
+  "file": "xls-07-zero-extent.xls",
+  "where": "three shapes at 0.5, 2.5 and 4.5 in",
+  "question": "Anchors with no width, no height and neither. What is drawn?",
+  "candidates": [
+   {
+    "rule": "outline only",
+    "predicts": "a vertical line, a horizontal line, a dot or nothing"
+   },
+   {
+    "rule": "nothing",
+    "predicts": "nothing for any of them"
+   },
+   {
+    "rule": "minimum size",
+    "predicts": "small boxes"
+   }
+  ]
+ },
+ {
+  "id": "doc-size-0",
+  "file": "doc-01-character-size.doc",
+  "where": "SIZEONE",
+  "question": "sprmCHps 0 is below its minimum 2. What size is the text?",
+  "candidates": [
+   {
+    "rule": "value ignored",
+    "predicts": "the 12 pt of \"before\""
+   },
+   {
+    "rule": "clamped",
+    "predicts": "1 pt"
+   },
+   {
+    "rule": "not drawn",
+    "predicts": "no text and no advance"
+   }
+  ]
+ },
+ {
+  "id": "doc-size-3277",
+  "file": "doc-01-character-size.doc",
+  "where": "SIZETWO",
+  "question": "sprmCHps 3277 exceeds its maximum 3276. What size is the text?",
+  "candidates": [
+   {
+    "rule": "value ignored",
+    "predicts": "the 12 pt of \"before\""
+   },
+   {
+    "rule": "clamped",
+    "predicts": "1638 pt"
+   },
+   {
+    "rule": "as written",
+    "predicts": "1638.5 pt"
+   }
+  ]
+ },
+ {
+  "id": "doc-border-ff",
+  "file": "doc-02-border-type.doc",
+  "where": "BORDERTWO (BORDERONE has a normal box)",
+  "question": "All four borders have brcType 0xFF, a width of 1 pt and a color.",
+  "candidates": [
+   {
+    "rule": "no border",
+    "predicts": "no box"
+   },
+   {
+    "rule": "single",
+    "predicts": "a box as around BORDERONE, color 654321 or 214365"
+   }
+  ]
+ },
+ {
+  "id": "doc-wrap-distance",
+  "file": "doc-03-wrap-distance.doc",
+  "where": "text left of the rectangle, against doc-04",
+  "question": "dxWrapDistLeft is -90560 EMU (-7.13 pt).",
+  "candidates": [
+   {
+    "rule": "zero",
+    "predicts": "text up to the edge of the shape"
+   },
+   {
+    "rule": "as written",
+    "predicts": "text up to 7.13 pt inside the shape"
+   },
+   {
+    "rule": "default",
+    "predicts": "the 9 pt gap (0.125 in) of doc-04"
+   }
+  ]
+ },
+ {
+  "id": "doc-arc",
+  "file": "doc-05-arc-geometry.doc",
+  "where": "the arc, against doc-04 without the property",
+  "question": "geoBottom is 10800 for the preset arc (type 19), half of its default 21600. Does it change a preset shape?",
+  "candidates": [
+   {
+    "rule": "ignored",
+    "predicts": "the arc of doc-04"
+   },
+   {
+    "rule": "path scaled",
+    "predicts": "an arc twice as high in the same frame"
+   }
+  ]
+ },
+ {
+  "id": "doc-callout-gap",
+  "file": "doc-07-callout-gap.doc",
+  "where": "the leader line, against doc-06 without the property",
+  "question": "Callout type 42 with a callout gap (0x0341) of 457200 EMU. Does the property move the leader?",
+  "candidates": [
+   {
+    "rule": "ignored",
+    "predicts": "the leader of doc-06"
+   },
+   {
+    "rule": "used",
+    "predicts": "the leader ends 0.5 in from the text"
+   }
+  ]
+ },
+ {
+  "id": "ppt-type-12",
+  "file": "ppt-01-shape-types.ppt",
+  "where": "shape 1 (row by row)",
+  "question": "What does PowerPoint draw for shape type 12 (star) without adjust values?",
+  "candidates": [
+   {
+    "rule": "preset",
+    "predicts": "star5 with its default adjust values"
+   },
+   {
+    "rule": "nothing",
+    "predicts": "no shape"
+   },
+   {
+    "rule": "rectangle",
+    "predicts": "a filled rectangle"
+   }
+  ]
+ },
+ {
+  "id": "ppt-type-19",
+  "file": "ppt-01-shape-types.ppt",
+  "where": "shape 2 (row by row)",
+  "question": "What does PowerPoint draw for shape type 19 (arc) without adjust values?",
+  "candidates": [
+   {
+    "rule": "preset",
+    "predicts": "quarter arc from the top to the right, filled to the center or not"
+   },
+   {
+    "rule": "nothing",
+    "predicts": "no shape"
+   },
+   {
+    "rule": "rectangle",
+    "predicts": "a filled rectangle"
+   }
+  ]
+ },
+ {
+  "id": "ppt-type-93",
+  "file": "ppt-01-shape-types.ppt",
+  "where": "shape 3 (row by row)",
+  "question": "What does PowerPoint draw for shape type 93 (striped right arrow) without adjust values?",
+  "candidates": [
+   {
+    "rule": "preset",
+    "predicts": "stripedRightArrow with its default adjust values"
+   },
+   {
+    "rule": "nothing",
+    "predicts": "no shape"
+   },
+   {
+    "rule": "rectangle",
+    "predicts": "a filled rectangle"
+   }
+  ]
+ },
+ {
+  "id": "ppt-type-100",
+  "file": "ppt-01-shape-types.ppt",
+  "where": "shape 4 (row by row)",
+  "question": "What does PowerPoint draw for shape type 100 (notched circular arrow, \"SHOULD NOT be used\") without adjust values?",
+  "candidates": [
+   {
+    "rule": "nothing",
+    "predicts": "no shape"
+   },
+   {
+    "rule": "rectangle",
+    "predicts": "a filled rectangle"
+   }
+  ]
+ },
+ {
+  "id": "ppt-type-136",
+  "file": "ppt-01-shape-types.ppt",
+  "where": "shape 5 (row by row)",
+  "question": "What does PowerPoint draw for shape type 136 (plain-text WordArt without text) without adjust values?",
+  "candidates": [
+   {
+    "rule": "nothing",
+    "predicts": "no shape"
+   },
+   {
+    "rule": "rectangle",
+    "predicts": "a filled rectangle"
+   }
+  ]
+ }
+]
