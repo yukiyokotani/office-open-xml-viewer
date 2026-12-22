@@ -174,6 +174,26 @@ describe('automatic value axes cover a drawn smoothed curve', () => {
     expect(plan([78.5, 100])).toEqual(plan([]));
   });
 
+  it('keeps a secondary percentStacked axis on 0-100 and its unit grid', () => {
+    const scale = (values: number[]) => {
+      const result = computeSecondaryAxis(
+        { hidden: false } as NonNullable<ChartModel['secondaryValAxis']>,
+        [series({ values, useSecondaryAxis: true })], 300, 'y', true,
+      )!;
+      return { ...result, range: [result.min, result.max] };
+    };
+    expect(scale([20, 100]).range).toEqual([0, 100]);
+    expect(scale([-100, 100]).range).toEqual([-100, 100]);
+    expect(scale([-100, -40]).range).toEqual([-100, 0]);
+    expect(scale([0, 0]).range).toEqual([0, 100]);
+    expect(scale([]).range).toEqual([0, 100]);
+    expect(scale([20, 100.00000000000001]).majorLines).toEqual(scale([20, 100]).majorLines);
+    const mixed = scale([-100 / 3, 200 / 3]);
+    expect(mixed.majorLines.some(value => Math.abs(value) < 1e-9)).toBe(true);
+    expect(mixed.min).toBeLessThanOrEqual(-100 / 3);
+    expect(mixed.max).toBeGreaterThanOrEqual(200 / 3);
+  });
+
   it('stacked line', () => {
     const labels = paintedLabels(chart({
       chartType: 'stackedLine',

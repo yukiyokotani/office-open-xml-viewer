@@ -641,6 +641,10 @@ fn group_hidden(defaults: &Table, source: &ShapeSource) -> Result<bool, String> 
         match id {
             // Rotation belongs to the group frame (see `Placement`).
             0x0004 | 0x0040..=0x007f | 0x03bf => {}
+            // lidRegroup (MS-ODRAW 2.3.4.13) identifies the shape to an
+            // editor that groups it again. posh, posrelh, posv and posrelv
+            // (2.3.4.19-2.3.4.22) are used by Word only (<21>-<24>).
+            0x0388 | 0x038f..=0x0392 => {}
             // Shape defaults that only matter to the group's members.
             0x0080..=0x00bf | 0x0180..=0x01ff => {}
             _ => {
@@ -1271,9 +1275,10 @@ pub(super) fn txo_text(records: &[Record<'_>], offset: usize) -> Result<String, 
         return Err(unsupported("truncated BIFF TxO record"));
     }
     let (units, mut next) = txo_characters(records, index, characters)?;
-    // The formatting runs are not projected, but they are part of the TxO:
-    // FormatRun (2.5.132) entries from character 0 in ascending order, then
-    // TxOLastRun (2.5.271) at cchText; none for an empty text.
+    // The formatting runs are part of the TxO: FormatRun (2.5.132) entries,
+    // then TxOLastRun (2.5.271) at cchText; none for an empty text. The
+    // callers take the text alone, so the characters at which the runs before
+    // the last one start are not read.
     let invalid = || unsupported("invalid BIFF TxO formatting runs");
     if characters == 0 {
         return if run_bytes == 0 {
@@ -1295,21 +1300,7 @@ pub(super) fn txo_text(records: &[Record<'_>], offset: usize) -> Result<String, 
         runs.extend_from_slice(record.data);
         next += 1;
     }
-    if runs.len() != run_bytes {
-        return Err(invalid());
-    }
-    let positions: Vec<usize> = runs
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .map(|run| usize::from(u16::from_le_bytes([run[0], run[1]])))
-        .collect();
-    let (last, starts) = positions.split_last().expect("at least two runs");
-    if *last != characters
-        || starts.first() != Some(&0)
-        || starts.windows(2).any(|pair| pair[0] >= pair[1])
-        || starts.last().is_some_and(|start| *start >= characters)
-    {
+    if runs.len() != run_bytes || usize::from(u16_at(&runs, run_bytes - 8)?) != characters {
         return Err(invalid());
     }
     Ok(String::from_utf16_lossy(&units))

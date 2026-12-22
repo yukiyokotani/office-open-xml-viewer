@@ -355,15 +355,24 @@ struct Table<'a> {
     complex: BTreeMap<u16, &'a [u8]>,
 }
 
+/// MS-ODRAW 2.3.5.3 pctHorizPos and 2.3.5.4 pctVertPos: 0xFFFFD8EF, the
+/// default, states that the position "is not a relative percentage offset and
+/// is not specified by this field", so the anchor places the shape.
+pub(super) fn no_relative_position(value: u32) -> bool {
+    value == 0xffff_d8ef
+}
+
 impl<'a> Table<'a> {
     fn add(&mut self, property: Property<'a>) -> Result<(), String> {
         let id = property.opid & 0x3fff;
         if let Some(data) = property.complex {
             // Name, description and the alternate metro XML blob identify or
             // duplicate the shape; they never change its binary rendering.
-            // Word sets fBid on these complex strings as well.
+            // Word sets fBid on these complex strings as well. fillBlipName
+            // (2.3.7.9) is the comment, file name or URL of the fill's BLIP,
+            // whose data `fillBlip` holds.
             return match id {
-                0x380 | 0x381 | 0x3a9 => Ok(()),
+                0x187 | 0x380 | 0x381 | 0x3a9 => Ok(()),
                 // gtextUNICODE, gtextRTF, gtextFont and gtextCSSFont strings.
                 0xc0
                 | 0xc1
@@ -518,6 +527,10 @@ impl<'a> Table<'a> {
                 // accent bar.
                 0x344 | 0x345 if kind == 42 => {}
                 0x37f if kind == 42 && value & 0x30 == 0 => {}
+                // A set that only states the defaults 2.3.3.7 lists (every
+                // member 0 but fCalloutTextBorder) says what an absent set
+                // says.
+                0x37f if (value ^ 0x10) & (value >> 16) & 0x7f == 0 => {}
                 0x147..=0x150 if !freeform => {
                     legacy_adjust[usize::from(id - 0x147)] = Some(value as i32);
                 }
@@ -553,7 +566,14 @@ impl<'a> Table<'a> {
                 0x33f => {}
                 0x384..=0x387 | 0x388 | 0x38f..=0x392 | 0x3aa | 0x3bf => {}
                 0x53f => {}
-                0x7c2 | 0x7c3 if value == 0 => {}
+                // Left, Top, Right and Bottom Line Style Boolean Properties
+                // (2.3.9.38-2.3.12.38): f<side>Line (bit 3) states "whether to
+                // display the other line properties in this line style" and
+                // f<side>NoLineDrawDash (bit 0) whether a line that does not
+                // exist is drawn dashed. Both default to 0, so a set that
+                // turns on neither leaves the shape its one line style.
+                0x57f | 0x5bf | 0x5ff | 0x63f if value & (value >> 16) & 0x9 == 0 => {}
+                0x7c2 | 0x7c3 if value == 0 || no_relative_position(value) => {}
                 // pctHorizPos/pctVertPos (2.3.5.3-2.3.5.4) have no Word
                 // evidence in the corpus yet.
                 0x7c2 | 0x7c3 => {
@@ -1236,6 +1256,52 @@ mod tests {
     fn read(kind: u16, flags: u32, bytes: &[u8], extent: [i64; 2]) -> Result<Facts, String> {
         let (shape, _) = crate::officeart::record_with_end(bytes, 0, &mut 1000, "test").unwrap();
         Facts::read(kind, flags, false, shape, extent, &mut 1000)
+    }
+
+    #[test]
+    fn properties_that_state_no_effect_leave_the_shape_as_without_them() {
+        let paint = [(0x1bf, 0x100010), (0x1ff, 0x80008)];
+        let with =
+            |extra: &[(u16, u32)]| read(1, 0xa00, &container(&paint, extra, &[]), [9000, 3000]);
+        let drawn = |facts: Facts| {
+            let line = facts.line.expect("line");
+            (
+                facts.preset,
+                facts.fill,
+                line.color,
+                line.width_emu,
+                line.dash,
+            )
+        };
+        let plain = drawn(with(&[]).unwrap());
+        for (id, value) in [
+            // pctHorizPos/pctVertPos: not a relative position.
+            (0x7c2u16, 0xffff_d8efu32),
+            (0x7c3, 0xffff_d8ef),
+            // f<side>Line off or not used, with other members stated.
+            (0x57f, 0x0008_0000),
+            (0x5bf, 0x000e_0006),
+            (0x5ff, 0x004e_0006),
+            (0x63f, 0x0000_0009),
+            // Callout members stated as their defaults.
+            (0x37f, 0x000f_0000),
+            (0x37f, 0x0010_0010),
+        ] {
+            let facts = with(&[(id, value)]).unwrap();
+            assert_eq!(drawn(facts), plain, "{id:#x}={value:#x}");
+        }
+        for (id, value) in [
+            (0x7c2u16, 500u32),
+            (0x7c3, 0xffff_ffff),
+            // A side with its own line, or a dashed absent one.
+            (0x57f, 0x0008_0008),
+            (0x63f, 0x0001_0001),
+            // fCalloutTextBorder off; fCalloutDropAuto on.
+            (0x37f, 0x0010_0000),
+            (0x37f, 0x0002_0002),
+        ] {
+            assert!(with(&[(id, value)]).is_err(), "{id:#x}={value:#x}");
+        }
     }
 
     #[test]

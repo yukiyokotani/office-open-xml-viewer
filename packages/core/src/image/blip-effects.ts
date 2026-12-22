@@ -57,6 +57,7 @@ import { rgbToHsl, hslToRgb, interpolateColorChannel } from '../shape/color-spac
 import { OoxmlError } from '../errors/ooxml-error.js';
 import type { Duotone } from './duotone';
 import { duotoneImageData, hex6ToRgb } from './duotone';
+import { EMU_PER_PX } from '../units.js';
 import {
   MAX_IMAGE_EFFECT_PASSES,
   MAX_RASTER_PIXELS,
@@ -360,8 +361,8 @@ function effectPlan(value: BlipPixelEffects, pixels: number, geometry?: EffectGr
         if (effect.type !== 'shadow') { width = p.width; height = p.height; frame = p.frame; current = p.pixels; }
       } else if (effect.type === 'blur' && effect.radius !== 0 && current > 0) {
         const inputPixels = current;
-        const p = blurPlan(width, height, effect.radius / (value.emuPerPixelX ?? 9525),
-          effect.radius / (value.emuPerPixelY ?? 9525), effect.grow);
+        const p = blurPlan(width, height, effect.radius / (value.emuPerPixelX ?? EMU_PER_PX),
+          effect.radius / (value.emuPerPixelY ?? EMU_PER_PX), effect.grow);
         const f = frame ?? { x: 0, y: 0, width, height };
         frame = { ...f, x: f.x + (effect.grow ? p.rx : 0), y: f.y + (effect.grow ? p.ry : 0) };
         width = p.width; height = p.height; current = width * height;
@@ -440,7 +441,7 @@ function effectPlan(value: BlipPixelEffects, pixels: number, geometry?: EffectGr
   return result;
 }
 function effectContainers(effects: readonly BlipEffect[], value: BlipPixelEffects): Map<string, BlipEffectContainer> {
-  for (const n of [value.emuPerPixelX ?? 9525, value.emuPerPixelY ?? 9525]) {
+  for (const n of [value.emuPerPixelX ?? EMU_PER_PX, value.emuPerPixelY ?? EMU_PER_PX]) {
     if (!Number.isFinite(n) || n <= 0) throw new OoxmlError('unsupported-image-effect', 'Invalid effect sampling');
   }
   if (!Number.isFinite(value.hostRotation ?? 0) ||
@@ -597,7 +598,7 @@ function evaluateBlipPixels(buf: EffectBuffer, value: BlipPixelEffects, runtime:
         // pixels, in physical axes (§20.1.8.50). Pull page-fixed directions
         // back through the host just like the reflection's affine transform.
         const [vx, vy] = effectDirection(r.fadeDir ?? 90, r.rotWithShape === false, value);
-        const wx = faded.width * (value.emuPerPixelX ?? 9525), hy = faded.height * (value.emuPerPixelY ?? 9525);
+        const wx = faded.width * (value.emuPerPixelX ?? EMU_PER_PX), hy = faded.height * (value.emuPerPixelY ?? EMU_PER_PX);
         const min = Math.min(0, vx * wx) + Math.min(0, vy * hy), extent = Math.abs(vx * wx) + Math.abs(vy * hy);
         for (let y = 0; y < faded.height; y++) for (let x = 0; x < faded.width; x++) {
           const position = ((x + .5) / faded.width * wx * vx + (y + .5) / faded.height * hy * vy - min) / extent;
@@ -632,8 +633,8 @@ function evaluateBlipPixels(buf: EffectBuffer, value: BlipPixelEffects, runtime:
       {
         // Native ImageData exposes data/width/height as prototype accessors,
         // so an object spread would drop them; copy the fields explicitly.
-        const filled = effectFillPixels(effect.fill, buf, value.emuPerPixelX ?? 9525,
-          value.emuPerPixelY ?? 9525, runtime, brushCounterRotation(value));
+        const filled = effectFillPixels(effect.fill, buf, value.emuPerPixelX ?? EMU_PER_PX,
+          value.emuPerPixelY ?? EMU_PER_PX, runtime, brushCounterRotation(value));
         buf = { data: filled.data, width: filled.width, height: filled.height, frame: buf.frame };
         d = buf.data; break;
       }
@@ -669,8 +670,8 @@ function evaluateBlipPixels(buf: EffectBuffer, value: BlipPixelEffects, runtime:
       }
       case 'fillOverlay': {
         currentContext.charge(fillWork(effect.fill, buf, value, runtime));
-        const overlay = effectFillPixels(effect.fill, buf, value.emuPerPixelX ?? 9525,
-          value.emuPerPixelY ?? 9525, runtime, brushCounterRotation(value));
+        const overlay = effectFillPixels(effect.fill, buf, value.emuPerPixelX ?? EMU_PER_PX,
+          value.emuPerPixelY ?? EMU_PER_PX, runtime, brushCounterRotation(value));
         for (let i = 0; i < d.length; i += 4) {
           blendRgba(d, i, overlay.data, i, d, i, effect.blend);
         }
@@ -678,9 +679,9 @@ function evaluateBlipPixels(buf: EffectBuffer, value: BlipPixelEffects, runtime:
       }
       case 'blur':
         if (effect.radius !== 0) currentContext.charge(blurPlan(buf.width, buf.height,
-          effect.radius / (value.emuPerPixelX ?? 9525), effect.radius / (value.emuPerPixelY ?? 9525), effect.grow).work);
-        buf = blurPixels(buf, effect.radius / (value.emuPerPixelX ?? 9525),
-          effect.radius / (value.emuPerPixelY ?? 9525), effect.grow);
+          effect.radius / (value.emuPerPixelX ?? EMU_PER_PX), effect.radius / (value.emuPerPixelY ?? EMU_PER_PX), effect.grow).work);
+        buf = blurPixels(buf, effect.radius / (value.emuPerPixelX ?? EMU_PER_PX),
+          effect.radius / (value.emuPerPixelY ?? EMU_PER_PX), effect.grow);
         d = buf.data;
         break;
       case 'grayscale':
@@ -818,7 +819,7 @@ function brushCounterRotation(value: BlipPixelEffects): number {
 
 function fillWork(fill: BlipEffectFill, grid: EffectGrid, value: BlipPixelEffects, runtime?: BlipEffectRuntime): number {
   const pixels = grid.width * grid.height;
-  let work = pixels > 0 ? effectFillWork(fill, grid, value.emuPerPixelX ?? 9525, value.emuPerPixelY ?? 9525, runtime,
+  let work = pixels > 0 ? effectFillWork(fill, grid, value.emuPerPixelX ?? EMU_PER_PX, value.emuPerPixelY ?? EMU_PER_PX, runtime,
     brushCounterRotation(value))
     + fillPaintWorkspaceBytes(fill) : 0;
   if (fill.fillType === 'gradient') work += 2 * fill.stops.length * (1 + Math.max(1, Math.ceil(Math.log2(fill.stops.length))));
@@ -826,7 +827,7 @@ function fillWork(fill: BlipEffectFill, grid: EffectGrid, value: BlipPixelEffect
 }
 
 function blipAffine(effect: Extract<BlipEffect, { type: 'transform' }>, value: BlipPixelEffects): Affine {
-  const ex = value.emuPerPixelX ?? 9525, ey = value.emuPerPixelY ?? 9525;
+  const ex = value.emuPerPixelX ?? EMU_PER_PX, ey = value.emuPerPixelY ?? EMU_PER_PX;
   return [effect.sx, Math.tan(effect.ky * Math.PI / 180) * ex / ey,
     Math.tan(effect.kx * Math.PI / 180) * ey / ex, effect.sy, effect.tx / ex, effect.ty / ey];
 }
