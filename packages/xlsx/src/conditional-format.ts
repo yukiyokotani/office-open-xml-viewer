@@ -66,7 +66,7 @@ export function beginCfPass(cfCtx: CfContext): void {
 }
 
 /** Library resource policy, not an Excel limit (#1547): the units (see
- * `FormulaWorkBudget`, about ten nanoseconds each) one rule, and all rules, may
+ * `FormulaWorkBudget`, some ten nanoseconds each) one rule, and all rules, may
  * need to paint a viewport, or to visit every cell once. A rule above it takes
  * no part in any paint, or in any sweep. 2^26 is a two-column comparison over
  * 100,000 rows for each painted row, or over 5,000 rows for each painted cell.

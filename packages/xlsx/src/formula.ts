@@ -85,9 +85,9 @@ function toEvaluation(step: () => EvalValue): FormulaEvaluation {
 }
 
 /** Results kept for reuse, by formula node and by the row and column they
- *  depend on. `held` counts them in units of `MAX_HELD_UNITS`. */
+ *  depend on, or by the criteria of an *IFS function. `held` counts them in units of `MAX_HELD_UNITS`. */
 interface Memo {
-  results: Map<FormulaNode, Map<number, EvalValue | FormulaFailure>>;
+  results: Map<object, Map<number | string, EvalValue | FormulaFailure>>;
   ranges: Map<string, EvalArray>;
   held: number;
 }
@@ -112,9 +112,9 @@ interface SheetStore {
 const sheetStores = new WeakMap<ReadonlyMap<string, Cell>, SheetStore>();
 
 /** Library resource policy: a kept result counts 4 units, a kept area 4 for
- * each cell, which covers its index and sorted copy (at most about 60 bytes a
- * cell). At 2^21 units, two sheets of the default 250,000-cell limit or 30 MB,
- * the memo is emptied and fills again with what is still in use. */
+ * each cell, which covers its index and sorted copy (about 100 bytes a cell).
+ * At 2^21 units, two sheets of the default 250,000-cell limit or 50 MB, the
+ * memo is emptied and fills again with what is still in use. */
 const MAX_HELD_UNITS = 1 << 21;
 
 function hold(memo: Memo, entries: number): void {
@@ -124,6 +124,13 @@ function hold(memo: Memo, entries: number): void {
     memo.held = 0;
   }
   memo.held += 4 * entries;
+}
+
+function remember(memo: Memo, owner: object, key: number | string, result: EvalValue | FormulaFailure, cells = 1): void {
+  hold(memo, cells);
+  let results = memo.results.get(owner);
+  if (!results) memo.results.set(owner, results = new Map());
+  results.set(key, result);
 }
 
 export type SheetCtx = EvalCtx & { budget: FormulaWorkBudget; store: SheetStore };
@@ -563,22 +570,22 @@ const SORTING = /^(LARGE|SMALL|MEDIAN|RANK|PERCENTILE|QUARTILE)/u;
 const SEARCHING = /^(MATCH|.?LOOKUP)$/u;
 const SELECTING = /IFS?$/u;
 
-/** The units a function spends for each cell of its areas. An equality test,
- * a lookup or a rank in rows that stay the same for the rule is read off an
- * index or a sorted copy, built once. */
-function unitsPerCell({ name, args }: FormulaNode & { t: 'call' }): number {
-  const indexed = 1 / 64;
+/** The units a function spends on `cells` cells of its areas. An equality
+ * test, a lookup or a rank in rows that stay the same for the rule is read off
+ * an index or a sorted copy, built once. */
+function areaUnits({ name, args }: FormulaNode & { t: 'call' }, cells: number): number {
+  const indexed = Math.min(cells, 64 + cells / 4096);
   if (SELECTING.test(name)) {
     // An operator or wildcard written in the criterion makes it a scan.
     const written = args.map((a) => JSON.stringify(a.t === 'range' ? a.t : a));
     if (args.some((a, i) => named(a).t !== 'range' && a.t !== 'lit' && !/"v":"[^"]*[<>*?]/u.test(written[i]!))) return indexed;
     // A wildcard reads the characters of each text.
-    return written.some((a) => /"v":"[^"]*[*?]/u.test(a)) ? 8 : 2;
+    return written.some((a) => /"v":"[^"]*[*?]/u.test(a)) ? 8 * cells : 2 * cells;
   }
   const area = args.find((a) => traits(a) & HEAVY);
   const plain = area && named(area);
   const kept = plain?.t === 'range' && plain.a.rowAbs && plain.b.rowAbs;
-  return SORTING.test(name) ? (kept ? indexed : 6) : SEARCHING.test(name) && plain?.t === 'range' ? indexed : 1;
+  return SORTING.test(name) ? (kept ? indexed : 6 * cells) : SEARCHING.test(name) && plain?.t === 'range' ? indexed : cells;
 }
 
 /** Adds the units of a node to its rule, marks the nodes whose results are
@@ -637,7 +644,7 @@ function measure(n: FormulaNode, outer: number, m: Measured): Extent {
       const isArea = (i: number) => ((areas >> i) & 1) === 1;
       const own = widest(extents.filter((_, i) => !isArea(i)));
       const cells = extents.reduce((sum, e, i) => sum + (isArea(i) ? e[0] * e[1] : 0), 0);
-      add(own[0] * own[1] * (1 + cells * unitsPerCell(n)));
+      add(own[0] * own[1] * (1 + areaUnits(n, cells)));
       return n.name === 'IFS' ? widest(extents) : own;
     }
     default: return [1, 1];
@@ -854,10 +861,7 @@ function sharedResult(n: FormulaNode, ctx: SheetCtx): EvalValue {
     // An array for each row is only an intermediate result.
     const cells = Array.isArray(result) ? result.length : 1;
     if (cells === 1 || !(k & 3)) {
-      hold(memo, cells);
-      let results = memo.results.get(n);
-      if (!results) memo.results.set(n, results = new Map());
-      results.set(cell, result);
+      remember(memo, n, cell, result, cells);
     }
   }
   if (result instanceof FormulaFailure) throw result;
@@ -1694,8 +1698,9 @@ function selected(source: EvalValue, pred: Criterion, ctx: EvalCtx): number[] {
   const { key } = pred;
   const some = key !== undefined && Array.isArray(source) ? candidates(source, key, 'if') : undefined;
   if (some) {
-    spend(ctx, some.length);
-    return some.filter((i) => pred((source as EvalArray)[i]!));
+    // Each of them is certain; see `candidateRows`.
+    spend(ctx, some.length >> 3);
+    return some;
   }
   const out: number[] = [];
   flatten(source, ctx, true).forEach((v, i) => { if (pred(v)) out.push(i); });
@@ -1706,9 +1711,10 @@ function selected(source: EvalValue, pred: Criterion, ctx: EvalCtx): number[] {
  *  out counted as its last one. */
 function countWhere(source: EvalValue, pred: Criterion, ctx: EvalCtx): number {
   const positions = selected(source, pred, ctx);
-  if (!Array.isArray(source) || !source.more) return positions.length;
-  const last = source.length - source.cols;
-  return positions.reduce((n, i) => n + (i < last ? 1 : 1 + source.more), 0);
+  let n = positions.length;
+  if (!Array.isArray(source) || !source.more) return n;
+  for (let i = n - 1; i >= 0 && positions[i]! >= source.length - source.cols; i--) n += source.more;
+  return n;
 }
 
 function countIf(source: EvalValue, criteria: EvalValue, ctx: EvalCtx): number {
@@ -1784,7 +1790,8 @@ function ifsFunction(name: string, argNodes: FormulaNode[], ctx: SheetCtx): Eval
   const shapeError = name === 'MAXIFS' || name === 'MINIFS'
     ? () => formulaError('#VALUE!')
     : () => { throw new FormulaFailure('unsupported'); };
-  const criteria: { values: EvalArray; match: Criterion }[] = [];
+  const criteria: IfsCriterion[] = [];
+  const selection: unknown[] = [];
   let more = 0;
   const read = (rect: CellRect): EvalArray => {
     const area = readRect(rect, ctx);
@@ -1798,15 +1805,33 @@ function ifsFunction(name: string, argNodes: FormulaNode[], ctx: SheetCtx): Eval
     const rect = ifsRect(argNodes[i]!, ctx);
     if (!shape) shape = rect;
     else if (!sameShape(rect, shape)) return shapeError();
-    const match = ifsCriterion(compileCriterion(evaluate(argNodes[i + 1]!, ctx), true, ctx));
+    const criterion = evaluate(argNodes[i + 1]!, ctx);
+    const match = ifsCriterion(compileCriterion(criterion, true, ctx));
     criteria.push({ values: read(rect), match });
+    selection.push(rect, criterion);
   }
   let target: EvalScalar[] | null = null;
   if (first === 1) {
     const rect = ifsRect(argNodes[0]!, ctx);
     if (!sameShape(rect, shape!)) return shapeError();
     target = read(rect);
+    selection.push(rect);
   }
+  // Rows with the same criteria, such as a status and a region, have the same
+  // result, and the fewer different ones there are, the more rows each selects.
+  const memo = ctx.store.lasting;
+  const key = JSON.stringify(selection);
+  const known = memo.results.get(argNodes)?.get(key);
+  if (known !== undefined) return known as EvalScalar;
+  const result = selectIfs(name, criteria, target, more, ctx);
+  remember(memo, argNodes, key, result);
+  return result;
+}
+
+interface IfsCriterion { values: EvalArray; match: Criterion }
+
+/** The result of an *IFS function over the elements its criteria select. */
+function selectIfs(name: string, criteria: IfsCriterion[], target: EvalScalar[] | null, more: number, ctx: EvalCtx): EvalScalar {
   const length = criteria[0]!.values.length;
   let count = 0;
   let sum = 0;
@@ -1826,7 +1851,7 @@ function ifsFunction(name: string, argNodes: FormulaNode[], ctx: SheetCtx): Eval
     const i = found ? found[j]! : j;
     if (!criteria.every((c) => c.match(c.values[i]!))) continue;
     // The last row also stands for the blank ones a whole column leaves out.
-    if (!target) { count += i < length - (shape!.c2 - shape!.c1 + 1) ? 1 : 1 + more; continue; }
+    if (!target) { count += i < length - criteria[0]!.values.cols ? 1 : 1 + more; continue; }
     const t = target[i]!;
     if (typeof t === 'number') {
       count++;

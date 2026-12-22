@@ -52,6 +52,8 @@ const ROWS = 5000;
 // Column B repeats A's pair every 1,000 rows from row 3,001 on; C is "Late" in every row.
 const orders = (r: number): Raw[] => [r > 3000 ? `n${r % 1000}` : `u${r}`, r > 3000 ? `m${r % 1000}` : r, 'Late', (r * 7919) % 5003];
 
+const COSTLY = `SUMPRODUCT(${'ABCDEFGH'.split('').map((c) => `(${c}$2:${c}$${ROWS}<=${c}2)`).join('*')})>0`;
+
 describe('conditional-formatting cost', () => {
   it.each([
     `SUMPRODUCT(($A$2:$A$${ROWS}=$A2)*($B$2:$B$${ROWS}=$B2))>99`,
@@ -62,7 +64,7 @@ describe('conditional-formatting cost', () => {
     `COUNTIF($A$2:$D$${ROWS},A2)>9999`,
     'COUNTIF($A$2:$A2,$A2)>99',
     // More than any viewport may cost: the rule itself is left out.
-    `SUMPRODUCT((A$2:A$${ROWS}<A2)*(B$2:B$${ROWS}<B2)*(C$2:C$${ROWS}<C2)*(D$2:D$${ROWS}<D2))>99999`,
+    COSTLY,
   ])('draws a simple rule in every row beside %s', (formula) => {
     const cf = sheet(ROWS, orders, [formula, '$C2="Late"']);
     for (const top of [2, 1500, 3700, ROWS - 49]) expect([top, paint(cf, top)]).toEqual([top, [0, 50 * COLS]]);
@@ -77,13 +79,11 @@ describe('conditional-formatting cost', () => {
   });
 
   it('leaves out a rule above the limit in every cell and keeps cheaper ones of any priority', () => {
-    const each = (c: string) => `(${c}$2:${c}$${ROWS}<=${c}2)`;
-    const costly = `SUMPRODUCT(${'ABCDEFGH'.split('').map(each).join('*')})>0`;
-    const cf = sheet(ROWS, orders, [costly, '$C2="Late"']);
+    const cf = sheet(ROWS, orders, [COSTLY, '$C2="Late"']);
     expect(cf.compiled.map((entry) => entry.refused)).toEqual(['paint', undefined]);
     for (const top of [2, ROWS - 49]) expect(paint(cf, top)).toEqual([0, 50 * COLS]);
     // The same test over a few rows is admitted.
-    expect(paint(sheet(60, orders, [costly.replaceAll(String(ROWS), '60')]), 2)[0]).toBeGreaterThan(0);
+    expect(paint(sheet(60, orders, [COSTLY.replaceAll(String(ROWS), '60')]), 2)[0]).toBeGreaterThan(0);
   });
 
   it('admits the cheapest rules first when all together exceed the limit of a sheet', () => {
@@ -123,6 +123,20 @@ describe('conditional-formatting cost', () => {
     } finally {
       globalThis.Date = RealDate;
     }
+  });
+
+  it('selects the rows of the same criteria once', () => {
+    const cf = sheet(20_000, (r) => [r % 2 ? 'Open' : 'Late', ['North', 'South', 'East'][r % 3]!],
+      ['COUNTIFS($A:$A,$A2,$B:$B,$B2)=3333', 'COUNTIFS($A:$A,$A2,$B:$B,$B2)=3334']);
+    // Counted for every row again, these would be 20 million tested cells.
+    const start = performance.now();
+    for (let top = 2; top <= 3002; top += 50) paint(cf, top);
+    expect(performance.now() - start).toBeLessThan(1000);
+    const total = (state: number, region: number) => Array.from({ length: 20_000 }, (_, i) => i + 1)
+      .filter((r) => r % 2 === state && r % 3 === region).length;
+    const expected = [0, 0];
+    for (let r = 2; r < 52; r++) expected[total(r % 2, r % 3) - 3333]! += COLS;
+    expect(paint(cf, 2)).toEqual(expected);
   });
 
   it('evaluates in a sweep only the rules that can change a text or its size', () => {
