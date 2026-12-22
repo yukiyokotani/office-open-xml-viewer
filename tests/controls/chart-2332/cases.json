@@ -3120,6 +3120,46 @@
   "question": "Colour of every point: brightness endpoints and spacing of the linear method."
  },
  {
+  "id": "colors3-01",
+  "file": "chart-2332-colors3.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "waterfall: 3 points, 1 total",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors3-02",
+  "file": "chart-2332-colors3.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "waterfall: 8 points, 1 total",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors3-03",
+  "file": "chart-2332-colors3.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "waterfall: 8 points, 3 totals",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
+  "id": "colors3-04",
+  "file": "chart-2332-colors3.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Linear Chart Colors methods",
+  "parameter": "waterfall: 5 points, no total",
+  "question": "Colour of every point: brightness endpoints and spacing of the linear method."
+ },
+ {
   "id": "combo-10",
   "file": "chart-2332-alone-combo-10.pptx",
   "slide": 1,

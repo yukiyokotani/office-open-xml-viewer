@@ -149,7 +149,7 @@
   "page": 1,
   "row": 1,
   "column": 1,
-  "parameter": "c:date1904 absent, 1900 embedded workbook",
+  "parameter": "c:date1904 absent, literal data, no workbook",
   "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
  },
  {
@@ -158,7 +158,7 @@
   "page": 1,
   "row": 1,
   "column": 2,
-  "parameter": "c:date1904 absent, 1904 embedded workbook",
+  "parameter": "c:date1904 val omitted, literal data, no workbook",
   "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
  },
  {
@@ -167,7 +167,7 @@
   "page": 1,
   "row": 2,
   "column": 1,
-  "parameter": "c:date1904 val omitted, 1900 embedded workbook",
+  "parameter": "c:date1904 val 0, literal data, no workbook",
   "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
  },
  {
@@ -176,12 +176,48 @@
   "page": 1,
   "row": 2,
   "column": 2,
+  "parameter": "c:date1904 val 1, literal data, no workbook",
+  "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
+ },
+ {
+  "id": "date1904-word-embedded-01",
+  "file": "chart-2332-date1904-word-embedded.docx",
+  "page": 1,
+  "row": 1,
+  "column": 1,
+  "parameter": "c:date1904 absent, 1900 embedded workbook",
+  "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
+ },
+ {
+  "id": "date1904-word-embedded-02",
+  "file": "chart-2332-date1904-word-embedded.docx",
+  "page": 1,
+  "row": 1,
+  "column": 2,
+  "parameter": "c:date1904 absent, 1904 embedded workbook",
+  "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
+ },
+ {
+  "id": "date1904-word-embedded-03",
+  "file": "chart-2332-date1904-word-embedded.docx",
+  "page": 1,
+  "row": 2,
+  "column": 1,
+  "parameter": "c:date1904 val omitted, 1900 embedded workbook",
+  "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
+ },
+ {
+  "id": "date1904-word-embedded-04",
+  "file": "chart-2332-date1904-word-embedded.docx",
+  "page": 1,
+  "row": 2,
+  "column": 2,
   "parameter": "c:date1904 val omitted, 1904 embedded workbook",
   "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
  },
  {
-  "id": "date1904-word-05",
-  "file": "chart-2332-date1904-word.docx",
+  "id": "date1904-word-embedded-05",
+  "file": "chart-2332-date1904-word-embedded.docx",
   "page": 1,
   "row": 3,
   "column": 1,
@@ -189,8 +225,8 @@
   "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
  },
  {
-  "id": "date1904-word-06",
-  "file": "chart-2332-date1904-word.docx",
+  "id": "date1904-word-embedded-06",
+  "file": "chart-2332-date1904-word-embedded.docx",
   "page": 1,
   "row": 3,
   "column": 2,
@@ -198,8 +234,8 @@
   "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
  },
  {
-  "id": "date1904-word-07",
-  "file": "chart-2332-date1904-word.docx",
+  "id": "date1904-word-embedded-07",
+  "file": "chart-2332-date1904-word-embedded.docx",
   "page": 1,
   "row": 4,
   "column": 1,
@@ -207,8 +243,8 @@
   "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
  },
  {
-  "id": "date1904-word-08",
-  "file": "chart-2332-date1904-word.docx",
+  "id": "date1904-word-embedded-08",
+  "file": "chart-2332-date1904-word-embedded.docx",
   "page": 1,
   "row": 4,
   "column": 2,

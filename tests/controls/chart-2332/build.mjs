@@ -363,6 +363,15 @@ const add = (name, title, box, cases) => decks.push({ name, title, box, cases: c
     c('funnel: 5 points, accent 1', 'withinLinear', [1], 5, funnel),
     c('box and whisker: 4 series, accent 1', 'withinLinear', [1], 4, box),
   ]);
+
+  // ── colors3: how many colours a waterfall takes ──
+  const falls = (vals, totals) => (names, id) => ({ data: [[0, rows(names, vals)]], ax: value, plot: series('waterfall', id, 0, 'S', `<cx:layoutPr><cx:subtotals>${totals.map((i) => `<cx:idx val="${i}"/>`).join('')}</cx:subtotals></cx:layoutPr>`) });
+  add('colors3', 'Colours of a waterfall', 'Linear Chart Colors methods', [
+    c('waterfall: 3 points, 1 total', 'withinLinear', [1], 3, falls([40, -20, 20], [2])),
+    c('waterfall: 8 points, 1 total', 'withinLinear', [1], 8, falls([40, 30, -20, -10, 20, -10, 10, 60], [7])),
+    c('waterfall: 8 points, 3 totals', 'withinLinear', [1], 8, falls([40, 30, 70, -10, 20, 80, -10, 70], [2, 5, 7])),
+    c('waterfall: 5 points, no total', 'withinLinear', [1], 5, falls([40, 30, -20, -10, 20], [])),
+  ]);
 }
 
 // A combination Office may refuse would take its whole deck down, so each

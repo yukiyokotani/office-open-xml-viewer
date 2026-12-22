@@ -73,37 +73,43 @@ for (const is1904 of [false, true]) {
   write(file, setSystem(s.build(), is1904));
 }
 
-{
-  const name = 'date1904-word', file = `chart-2332-${name}.docx`;
+/** One Word document; charts: [label, state, embedded workbook of the 1904 system or null], two per row. */
+function word(name, verify, charts) {
+  const file = `chart-2332-${name}.docx`;
   const parts = {}, overrides = {}, rels = [], blocks = [], cx = DOCX.emu(DOCX.span(1, 2)), cy = DOCX.emu(9 * DOCX.LINE);
-  for (const is1904 of [false, true]) {
-    const book = sheet({ id: 'Sheet1', title: 'Data', verify: '', cols: [['A', XLSX.MODULE], ['B', XLSX.MODULE], ['C', XLSX.MODULE]] });
-    SERIALS.forEach((serial, i) => book.set(`B${7 + i}`, serial, { numFmt: 14 }).set(`C${7 + i}`, VALUES[i]));
-    parts[`word/embeddings/book${system(is1904)}.xlsx`] = zipStored(setSystem(book.build(), is1904));
-  }
-  STATES.forEach(([label, state], row) => {
-    const labels = [], runs = [];
-    [false, true].forEach((is1904, col) => {
-      const n = row * 2 + col + 1, id = `${name}-${String(n).padStart(2, '0')}`;
-      const parameter = `c:date1904 ${label}, ${system(is1904)} embedded workbook`;
-      parts[`word/charts/chart${n}.xml`] = dateChart(state, ['Sheet1!$B$7:$B$9', 'Sheet1!$C$7:$C$9'], '<c:externalData r:id="rId1"><c:autoUpdate val="0"/></c:externalData>');
-      parts[`word/charts/_rels/chart${n}.xml.rels`] = relationships([['rId1', 'package', `../embeddings/book${system(is1904)}.xlsx`]]);
+  const text = (t) => `<w:r><w:rPr><w:sz w:val="${DOCX.TYPE.caption.sz}"/></w:rPr><w:t xml:space="preserve">${t}</w:t></w:r>`;
+  for (let i = 0; i < charts.length; i += 2) {
+    const labels = [], runs = [], row = i / 2;
+    charts.slice(i, i + 2).forEach(([label, state, is1904], col) => {
+      const n = i + col + 1, id = `${name}-${String(n).padStart(2, '0')}`, embedded = is1904 != null;
+      parts[`word/charts/chart${n}.xml`] = dateChart(state, embedded && ['Sheet1!$B$7:$B$9', 'Sheet1!$C$7:$C$9'], embedded ? '<c:externalData r:id="rId1"><c:autoUpdate val="0"/></c:externalData>' : '');
+      if (embedded) {
+        // Every chart has a workbook of its own, as Word writes them.
+        const book = sheet({ id: 'Sheet1', title: 'Data', verify: 'Chart data', cols: [['A', XLSX.MODULE], ['B', XLSX.MODULE], ['C', XLSX.MODULE]] });
+        SERIALS.forEach((serial, k) => book.set(`B${7 + k}`, serial, { numFmt: 14 }).set(`C${7 + k}`, VALUES[k]));
+        parts[`word/embeddings/Microsoft_Excel_Worksheet${n}.xlsx`] = zipStored(setSystem(book.build(), is1904));
+        parts[`word/charts/_rels/chart${n}.xml.rels`] = relationships([['rId1', 'package', `../embeddings/Microsoft_Excel_Worksheet${n}.xlsx`]]);
+      }
       overrides[`word/charts/chart${n}.xml`] = CHART_CT;
       rels.push([`rId${n + 10}`, 'chart', `charts/chart${n}.xml`]);
-      labels.push(`${id} ${label}, ${system(is1904)}`);
+      labels.push(`${id} ${label}${embedded ? `, ${system(is1904)}` : ''}`);
       runs.push(`<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="${n}" name="${id}"/>`
         + '<wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">'
         + `<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId${n + 10}"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`);
-      index.push({ id, file, page: 1, row: row + 1, column: col + 1, parameter, question });
+      index.push({ id, file, page: 1, row: row + 1, column: col + 1, parameter: `c:date1904 ${label}, ${embedded ? `${system(is1904)} embedded workbook` : 'literal data, no workbook'}`, question });
     });
-    const at = 11 + row * 11, tabs = [['left', DOCX.colStart(3)]];
-    const text = (t) => `<w:r><w:rPr><w:sz w:val="${DOCX.TYPE.caption.sz}"/></w:rPr><w:t xml:space="preserve">${t}</w:t></w:r>`;
-    blocks.push({ kind: 'p', at, tabs, runs: [text(labels[0]), '<w:r><w:tab/></w:r>', text(labels[1])], height: 1 },
-      { kind: 'p', lineAuto: true, height: 9, tabs, runs: [runs[0], '<w:r><w:tab/></w:r>', runs[1]] });
-  });
-  write(file, docxPackage([...header({ id: name, title: 'Date system', verify: ['Left: embedded workbook of the 1900 date system.', 'Right: embedded workbook of the 1904 one.', `Every chart starts at serial ${SERIALS[0]}: 2024-01-01`, 'or 2028-01-02.'] }), ...blocks], {
-    ns: [R_NS, WP_NS, A_NS], parts, rels, overrides, defaults: { xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' },
+    const tabs = [['left', DOCX.colStart(3)]], tab = '<w:r><w:tab/></w:r>';
+    blocks.push({ kind: 'p', at: 11 + row * 11, tabs, runs: [text(labels[0]), tab, text(labels[1])], height: 1 },
+      { kind: 'p', lineAuto: true, height: 9, tabs, runs: [runs[0], tab, runs[1]] });
+  }
+  write(file, docxPackage([...header({ id: name, title: 'Date system', verify: [...verify, `Every chart starts at serial ${SERIALS[0]}: 2024-01-01`, 'or 2028-01-02.'] }), ...blocks], {
+    ns: [R_NS, WP_NS, A_NS], parts, rels, overrides,
+    defaults: charts.some(([, , w]) => w != null) ? { xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } : {},
   }));
 }
+// The literal file is apart: Word could not export the one with workbooks once.
+word('date1904-word', ['Literal data, no embedded workbook.'], STATES.map(([label, state]) => [label, state, null]));
+word('date1904-word-embedded', ['Left: embedded workbook of the 1900 date system.', 'Right: embedded workbook of the 1904 one.'], STATES.flatMap(([label, state]) => [[label, state, false], [label, state, true]]));
+
 writeFileSync(new URL('cases-1904.json', import.meta.url), `${JSON.stringify(index, null, 1)}\n`);
 console.log(`${index.length} charts`);
