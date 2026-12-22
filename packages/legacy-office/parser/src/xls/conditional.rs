@@ -23,9 +23,10 @@
 //! shows it, and a data bar runs from the left over the whole cell width.
 //!
 //! What this module does not project yet rejects the workbook: CF rules
-//! without a CFEx (no stated priority), inactive rules, filter CF12 rules,
-//! stop-if-true on rule types the model cannot mark, activity formulas and
-//! strict icon thresholds.
+//! without a CFEx where their order or stop-if-true is open (see
+//! `classic_rules`), inactive rules, filter CF12 rules, stop-if-true on rule
+//! types the model cannot mark, activity formulas and strict icon
+//! thresholds.
 
 mod dxf;
 pub(super) mod formula;
@@ -89,6 +90,8 @@ struct ClassicRule<'a> {
     rgce1: &'a [u8],
     rgce2: &'a [u8],
     dxf: xlsx_model::Dxf,
+    /// The "ninch" bits of its DXFN (2.5.95): properties it leaves unchanged.
+    unchanged: u32,
 }
 
 /// Project every conditional format of one worksheet; differential formats
@@ -99,14 +102,18 @@ pub(super) fn project(
     dxfs: &mut Vec<xlsx_model::Dxf>,
 ) -> Result<Vec<xlsx_model::ConditionalFormat>, String> {
     let mut output: Vec<xlsx_model::ConditionalFormat> = Vec::new();
-    let mut classics: BTreeMap<u16, Classic<'_>> = BTreeMap::new();
-    // Rules still expected by the latest CondFmt (by nID) or CondFmt12.
-    let mut classic_left: Option<(u16, usize)> = None;
+    let mut classics: Vec<Classic<'_>> = Vec::new();
+    // The CondFmt of each nID; none for an nID two of them have. Excel
+    // applies both (its PDF of two CondFmt records with nID 0), but a CFEx
+    // cannot name either.
+    let mut named: BTreeMap<u16, Option<usize>> = BTreeMap::new();
+    // Rules still expected by the latest CondFmt or CondFmt12.
+    let mut classic_left = 0usize;
     let mut cf12_left: Option<(usize, (u16, u16), usize)> = None;
     // A CFEx with fIsCF12 waiting for its CF12: (format, anchor).
     let mut extension: Option<(usize, (u16, u16))> = None;
-    let incomplete = |classic: &Option<(u16, usize)>, cf12: &Option<(usize, (u16, u16), usize)>| {
-        classic.is_some_and(|(_, left)| left != 0) || cf12.is_some_and(|(_, _, left)| left != 0)
+    let incomplete = |classic: &usize, cf12: &Option<(usize, (u16, u16), usize)>| {
+        *classic != 0 || cf12.is_some_and(|(_, _, left)| left != 0)
     };
     for (kind, data) in &records.records {
         if extension.is_some() && *kind != 0x087a {
@@ -125,38 +132,29 @@ pub(super) fn project(
                 let index = output.len();
                 output.push(format);
                 if *kind == 0x01b0 {
-                    if classics
-                        .insert(
-                            id,
-                            Classic {
-                                format: index,
-                                anchor,
-                                rules: Vec::with_capacity(ccf),
-                            },
-                        )
-                        .is_some()
-                    {
-                        return Err(unsupported("duplicate XLS CondFmt identifier"));
-                    }
-                    classic_left = Some((id, ccf));
+                    named
+                        .entry(id)
+                        .and_modify(|classic| *classic = None)
+                        .or_insert(Some(classics.len()));
+                    classics.push(Classic {
+                        format: index,
+                        anchor,
+                        rules: Vec::with_capacity(ccf),
+                    });
+                    classic_left = ccf;
                     cf12_left = None;
                 } else {
                     cf12_left = Some((index, anchor, ccf));
-                    classic_left = None;
+                    classic_left = 0;
                 }
             }
             0x01b1 => {
-                let (id, left) = classic_left
-                    .as_mut()
-                    .filter(|(_, left)| *left != 0)
+                let classic = classics
+                    .last_mut()
+                    .filter(|_| classic_left != 0)
                     .ok_or_else(|| unsupported("XLS CF outside its CondFmt"))?;
-                let rule = cf(data, context)?;
-                classics
-                    .get_mut(id)
-                    .expect("registered CondFmt")
-                    .rules
-                    .push(Some(rule));
-                *left -= 1;
+                classic.rules.push(Some(cf(data, context)?));
+                classic_left -= 1;
             }
             0x087a => {
                 let (format, anchor) = if let Some(target) = extension.take() {
@@ -181,9 +179,11 @@ pub(super) fn project(
                 }
                 let is_cf12 = u32_at(data, 12)?;
                 let id = u16_at(data, 16)?;
-                let classic = classics
-                    .get_mut(&id)
-                    .ok_or_else(|| unsupported("XLS CFEx names no CondFmt"))?;
+                let classic = named
+                    .get(&id)
+                    .ok_or_else(|| unsupported("XLS CFEx names no CondFmt"))?
+                    .and_then(|index| classics.get_mut(index))
+                    .ok_or_else(|| unsupported("duplicate XLS CondFmt identifier"))?;
                 match is_cf12 {
                     0 => {
                         let rule = cfex(data, classic, context, dxfs)?;
@@ -207,18 +207,137 @@ pub(super) fn project(
     if incomplete(&classic_left, &cf12_left) {
         return Err(unsupported("XLS conditional format lacks its rules"));
     }
-    // MS-XLS gives a CF rule's priority only through its CFEx; Excel 2007
-    // and later write one for every CF (all CF rules in the private corpus
-    // have one). Without it the evaluation order is not stated.
     if classics
-        .values()
+        .iter()
         .any(|classic| classic.rules.iter().any(Option::is_some))
     {
-        return Err(unsupported(
-            "XLS CF rule without a CFEx priority is not projected",
-        ));
+        classic_rules(classics, context, &mut output, dxfs)?;
     }
     Ok(output)
+}
+
+/// Range pairs compared to find the CF rules without a CFEx that share cells.
+const MAX_RANGE_PAIRS: usize = 1 << 24;
+
+/// CF rules of a worksheet without CFEx records, as Excel 2003 and other
+/// writers store them. MS-XLS gives a priority only through a CFEx (2.5.27).
+/// Excel applies an earlier record before a later one, in one CondFmt and
+/// across overlapping ones: its PDF of two blocks of two rules each shows the
+/// first true rule in record order.
+///
+/// Neither the specification nor that control says whether a true rule
+/// stops the later ones. That is open only where a later rule of the same
+/// cells changes a property an earlier one leaves unchanged; such a sheet is
+/// rejected, and so is one that has rules with a stated priority as well.
+fn classic_rules(
+    classics: Vec<Classic<'_>>,
+    context: &Context<'_>,
+    output: &mut [xlsx_model::ConditionalFormat],
+    dxfs: &mut Vec<xlsx_model::Dxf>,
+) -> Result<(), String> {
+    const OPEN: &str = "XLS CF rule without a CFEx priority is not projected";
+    if output.iter().any(|format| !format.rules.is_empty()) {
+        return Err(unsupported(OPEN));
+    }
+    let mut pairs = MAX_RANGE_PAIRS;
+    for (index, later) in classics.iter().enumerate() {
+        for (rule_index, rule) in later.rules.iter().flatten().enumerate() {
+            for earlier in &classics[..=index] {
+                let same = std::ptr::eq(earlier, later);
+                let rules = if same {
+                    &earlier.rules[..rule_index]
+                } else {
+                    &earlier.rules[..]
+                };
+                pairs = pairs
+                    .checked_sub(1)
+                    .ok_or_else(|| crate::rejection::resource("too many XLS CF ranges"))?;
+                if rules.iter().flatten().all(|first| first.covers(rule)) {
+                    continue;
+                }
+                if same || overlap(&output[earlier.format], &output[later.format], &mut pairs)? {
+                    return Err(unsupported(OPEN));
+                }
+            }
+        }
+    }
+    let mut priority = 0;
+    for classic in classics {
+        for rule in classic.rules.into_iter().flatten() {
+            priority += 1;
+            let dxf_id = push_dxf(dxfs, rule.dxf)?;
+            // icfTemplate names the plain rules after ct: cell value 0,
+            // formula 1 (2.4.43 CF12).
+            let template = u16::from(rule.ct == 2);
+            output[classic.format].rules.push(condition(
+                rule.ct,
+                rule.cp,
+                rule.rgce1,
+                rule.rgce2,
+                template,
+                &[],
+                classic.anchor,
+                priority,
+                false,
+                dxf_id,
+                context,
+            )?);
+        }
+    }
+    Ok(())
+}
+
+/// Whether two formats have a cell in common.
+fn overlap(
+    a: &xlsx_model::ConditionalFormat,
+    b: &xlsx_model::ConditionalFormat,
+    pairs: &mut usize,
+) -> Result<bool, String> {
+    *pairs = a
+        .sqref
+        .len()
+        .checked_mul(b.sqref.len())
+        .and_then(|count| pairs.checked_sub(count))
+        .ok_or_else(|| crate::rejection::resource("too many XLS CF ranges"))?;
+    Ok(a.sqref.iter().any(|a| {
+        b.sqref.iter().any(|b| {
+            a.top <= b.bottom && b.top <= a.bottom && a.left <= b.right && b.left <= a.right
+        })
+    }))
+}
+
+impl ClassicRule<'_> {
+    /// Whether this rule changes every property `later` changes, so that a
+    /// cell both apply to looks the same with and without `later`.
+    fn covers(&self, later: &Self) -> bool {
+        if self.unchanged & !later.unchanged != 0 {
+            return false;
+        }
+        let Some(font) = &later.dxf.font else {
+            return true;
+        };
+        let Some(own) = &self.dxf.font else {
+            return false;
+        };
+        let (a, b) = (
+            self.dxf.font_toggles.unwrap_or_default(),
+            later.dxf.font_toggles.unwrap_or_default(),
+        );
+        let color = |font: &xlsx_model::Font, toggles: xlsx_model::DxfFontToggles| {
+            font.color.is_some() || toggles.automatic_color.is_some()
+        };
+        [
+            (a.bold.is_some(), b.bold.is_some()),
+            (a.italic.is_some(), b.italic.is_some()),
+            (a.underline.is_some(), b.underline.is_some()),
+            (a.strike.is_some(), b.strike.is_some()),
+            (color(own, a), color(font, b)),
+            (own.name.is_some(), font.name.is_some()),
+            (own.size > 0.0, font.size > 0.0),
+        ]
+        .iter()
+        .all(|(own, later)| *own || !later)
+    }
 }
 
 /// Top-left cell (zero-based row, column) of a Ref8U bound.
@@ -328,6 +447,9 @@ fn cf<'a>(data: &'a [u8], context: &Context<'_>) -> Result<ClassicRule<'a>, Stri
         rgce1,
         rgce2,
         dxf,
+        // The property bits up to the font identifier; alignment and
+        // protection blocks are not part of the model's format.
+        unchanged: u32_at(data, 6)? & 0x003f_ffff,
     })
 }
 
@@ -1247,6 +1369,95 @@ mod tests {
         ])?;
         assert_eq!(formats.len(), 1);
         Ok(formats.remove(0).rules.remove(0))
+    }
+
+    /// A CondFmt over the columns `left..=right` of row 1.
+    fn columns(rules: u16, id: u16, left: u16, right: u16) -> (u16, Vec<u8>) {
+        let mut data: Vec<u8> = [rules, id << 1]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        let area: Vec<u8> = [0, 0, left, right]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        data.extend(&area);
+        data.extend([1, 0]);
+        data.extend(&area);
+        (0x01b0, data)
+    }
+
+    /// A formula rule whose DXFN changes only the properties of `changed`,
+    /// a bit of the top (0x1000) or bottom (0x2000) line.
+    fn plain(changed: u32) -> (u16, Vec<u8>) {
+        let mut data = vec![2, 0, 2, 0, 0, 0];
+        data.extend((0x003f_ffffu32 & !changed).to_le_bytes());
+        data.extend([0, 0, 0x1d, 1]);
+        (0x01b1, data)
+    }
+
+    #[test]
+    fn rules_without_a_stated_priority_apply_in_record_order() {
+        // LibreOffice gives every CondFmt the nID 0.
+        let formats = project_records(&[
+            columns(2, 0, 0, 3),
+            plain(0),
+            plain(0),
+            columns(1, 0, 1, 4),
+            plain(0),
+        ])
+        .unwrap();
+        let priorities: Vec<Vec<i32>> = formats
+            .iter()
+            .map(|format| {
+                format
+                    .rules
+                    .iter()
+                    .map(|rule| match rule {
+                        xlsx_model::CfRule::Expression { priority, .. } => *priority,
+                        other => panic!("{other:?}"),
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(priorities, [vec![1, 2], vec![3]]);
+    }
+
+    #[test]
+    fn rules_whose_stop_if_true_would_show_need_a_cfex() {
+        const TOP: u32 = 0x1000;
+        const BOTTOM: u32 = 0x2000;
+        let two = |first, second, left| {
+            project_records(&[
+                columns(1, 1, 0, 3),
+                plain(first),
+                columns(1, 2, left, 9),
+                plain(second),
+            ])
+        };
+        assert!(two(TOP | BOTTOM, TOP, 3).is_ok());
+        assert!(two(TOP, BOTTOM, 4).is_ok());
+        assert!(two(TOP, BOTTOM, 3).is_err());
+        assert!(project_records(&[columns(2, 1, 0, 0), plain(TOP), plain(BOTTOM)]).is_err());
+        // A CFEx cannot name one of two CondFmt records with its nID, and
+        // stated priorities do not order the rules without one.
+        let extension = (0x087b, cf_ex(1, 0, 1, 0, &[]));
+        assert!(project_records(&[
+            columns(1, 1, 0, 0),
+            plain(0),
+            columns(1, 1, 4, 4),
+            plain(0),
+            extension.clone(),
+        ])
+        .is_err());
+        assert!(project_records(&[
+            columns(1, 1, 0, 0),
+            plain(0),
+            columns(1, 2, 4, 4),
+            plain(0),
+            extension,
+        ])
+        .is_err());
     }
 
     use crate::rejection::{take_best_effort, BestEffort};

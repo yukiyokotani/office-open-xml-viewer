@@ -416,11 +416,33 @@ impl Shapes {
                 };
                 let cx = (to.0.round() as i64 + to.2) - (from.0.round() as i64 + from.2);
                 let cy = (to.1.round() as i64 + to.3) - (from.1.round() as i64 + from.3);
-                if cx <= 0 || cy <= 0 {
+                // Excel draws a shape without a width or a height as the
+                // line its outline collapses to, and nothing for one without
+                // both (its PDF of three rectangles). That says nothing of
+                // the text, children or rotated bounds of such a shape.
+                let flat = cx == 0 || cy == 0;
+                let plain = match &shape.leaves[..] {
+                    [leaf] => {
+                        let rect = leaf.placement.resolve(cx as f64, cy as f64);
+                        leaf.info.text.is_none()
+                            && leaf.placement.groups.is_empty()
+                            && leaf
+                                .preset
+                                .is_none_or(|(_, adjust)| adjust.iter().all(Option::is_none))
+                            && (rect.width, rect.height) == (cx as f64, cy as f64)
+                    }
+                    _ => false,
+                };
+                if cx < 0 || cy < 0 || (flat && !plain) {
                     omitted = true;
                     continue;
                 }
-                let (width, height) = (cx as f64, cy as f64);
+                if cx == 0 && cy == 0 {
+                    crate::rejection::skipped("XLS shape without an extent");
+                    continue;
+                }
+                // A flat side has no fractions to divide: its leaf fills it.
+                let (width, height) = (cx.max(1) as f64, cy.max(1) as f64);
                 let shapes = shape
                     .leaves
                     .into_iter()
@@ -439,8 +461,8 @@ impl Shapes {
                         }
                         info.x = rect.x / width;
                         info.y = rect.y / height;
-                        info.w = rect.width / width;
-                        info.h = rect.height / height;
+                        info.w = if cx == 0 { 1.0 } else { rect.width / width };
+                        info.h = if cy == 0 { 1.0 } else { rect.height / height };
                         info.rot = rect.rotation_degrees;
                         info.flip_h = rect.flip_h;
                         info.flip_v = rect.flip_v;
@@ -664,7 +686,6 @@ impl Leaf {
         let mut paint = Paint::default();
         let mut margins = DEFAULT_MARGINS;
         let mut wrap = "square";
-        let mut anchor_text = None;
         let mut direction = Direction::LeftToRight;
         let mut rotation = 0i32;
         let mut inscribed = false;
@@ -693,9 +714,11 @@ impl Leaf {
                         _ => return Err(unsupported("invalid XLS text wrapping mode")),
                     }
                 }
-                // anchorText (2.3.21.8, used by Excel <52>): top, middle or
-                // bottom; it must agree with the TxO alignment below.
-                0x0087 if value <= 2 => anchor_text = Some(value),
+                // anchorText (2.3.21.8): Excel places the text by the TxO
+                // alignment, also where the two disagree (its PDF of three
+                // text boxes with top, middle and bottom in the TxO and
+                // bottom, top and middle here).
+                0x0087 => {}
                 // hspNext (2.3.21.11) names a linked text box; zero is none.
                 0x008a if value == 0 => {}
                 // unused134, unused140 and unused141 (2.3.21.7/13/14) MUST
@@ -854,7 +877,6 @@ impl Leaf {
                 styles,
                 offset,
                 TextLayout {
-                    anchor_text,
                     stated_vert: alternative_vert(source, alternative_work),
                     margins,
                     wrap,
@@ -1372,7 +1394,6 @@ fn alternative_vert(source: &ShapeSource, work: &mut usize) -> Option<&'static s
 }
 
 struct TextLayout<'a> {
-    anchor_text: Option<u32>,
     /// The direction the alternative DrawingML states, which Excel draws
     /// where it agrees with the TxO rot (`text`).
     stated_vert: Option<&'static str>,
@@ -1392,7 +1413,6 @@ fn text(
     budget: &mut usize,
 ) -> Result<Option<xlsx_model::ShapeText>, String> {
     let TextLayout {
-        anchor_text,
         stated_vert,
         margins,
         wrap,
@@ -1510,18 +1530,8 @@ fn text(
                 4 => "just",
                 _ => "dist",
             };
-            if matches!(vertical, 1..=3)
-                && anchor_text.is_some_and(|value| value != u32::from(vertical) - 1)
-            {
-                return Err(unsupported(
-                    "XLS text anchor disagrees with its TxO alignment",
-                ));
-            }
             (anchor, align)
         }
-        // anchorText (MS-ODRAW 2.3.21.8) is not compared for rotated text:
-        // Excel's controls of these directions write none, and Excel places
-        // the text by the TxO alignment.
         // First line at the left, lines read downward.
         "wordArtVert" => (progression(1, 3), along(1, 3)),
         // First line at the left, lines read upward.

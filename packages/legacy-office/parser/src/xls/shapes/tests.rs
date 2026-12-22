@@ -434,7 +434,6 @@ fn shape_facts_without_a_projection_still_reject() {
     reject(&[(0x0085, 5)], 1, 0xa00, "invalid XLS text wrapping");
     // Rotated fonts.
     reject(&[(0x0089, 1)], 1, 0xa00, "property 0x0089");
-    reject(&[(0x0087, 0)], 1, 0xa00, "disagrees");
     reject(&[(0x033f, 0x0001_0001)], 1, 0xa00, "background");
     reject(&[(0x033f, 0x0020_0020)], 1, 0xa00, "OLE icon");
     reject(&[(0x033f, 0x0080_0000)], 1, 0xa00, "flip overrides");
@@ -1152,6 +1151,77 @@ fn placement_follows_the_office_rotation_and_flip_rules() {
     // of the sample keeps that freeform's child anchor unswapped.
     let diagonal = placement(Vec::new(), None, -45 * 65_536, (false, false)).resolve(200.0, 100.0);
     assert!(close(diagonal.width, 200.0) && close(diagonal.rotation_degrees, -45.0));
+}
+
+#[test]
+fn a_shape_without_a_width_or_height_is_the_line_of_its_outline() {
+    let resolved = |to: (u16, u16), edit: fn(&mut PreparedLeaf)| {
+        let mut sheet = SheetData::default();
+        for (kind, data) in [(0x0225, [0, 0, 44, 1].as_slice()), (0x0099, &[0, 10])] {
+            sheet
+                .geometry
+                .read(&Record {
+                    kind,
+                    offset: 0,
+                    data,
+                })
+                .unwrap();
+        }
+        let owned = workbook(0x0212, &compressed("a"), 1, &[(0, 0)]);
+        let mut shape = source(&owned, 1, &[]);
+        shape.text = None;
+        let mut leaf = PreparedLeaf {
+            info: project(&owned, &Table::default(), &shape, 0xa00)
+                .unwrap()
+                .unwrap(),
+            placement: placement(Vec::new(), None, 0, (false, false)),
+            preset: Some((1, [None; 10])),
+            blip: None,
+        };
+        edit(&mut leaf);
+        let corner = |(column, row)| CellCorner {
+            column,
+            row,
+            dx: 0,
+            dy: 0,
+        };
+        let shapes = Shapes {
+            sheets: BTreeMap::from([(
+                0,
+                vec![Prepared {
+                    from: corner((1, 1)),
+                    to: corner(to),
+                    behavior: 2,
+                    leaves: vec![leaf],
+                }],
+            )]),
+            images: Default::default(),
+        };
+        let mut warnings = Vec::new();
+        let anchors = shapes.resolve(&[("S".into(), sheet)], 7.0, &mut warnings);
+        let boxes: Vec<_> = anchors
+            .values()
+            .flatten()
+            .map(|a| {
+                let leaf = &a.shapes[0];
+                (
+                    a.native_ext_cx > 0,
+                    a.native_ext_cy > 0,
+                    [leaf.x, leaf.y, leaf.w, leaf.h],
+                )
+            })
+            .collect();
+        (boxes, warnings.is_empty())
+    };
+    let whole = [0.0, 0.0, 1.0, 1.0];
+    let line = |x, y| (vec![(x, y, whole)], true);
+    assert_eq!(resolved((1, 3), |_| ()), line(false, true));
+    assert_eq!(resolved((3, 1), |_| ()), line(true, false));
+    assert_eq!(resolved((1, 1), |_| ()), (vec![], true));
+    // What Excel draws for these is not known.
+    assert!(!resolved((0, 3), |_| ()).1);
+    assert!(!resolved((1, 3), |leaf| leaf.placement.rotation = 90 * 65_536).1);
+    assert!(!resolved((1, 3), |leaf| leaf.preset = Some((13, [Some(1); 10]))).1);
 }
 
 #[test]
