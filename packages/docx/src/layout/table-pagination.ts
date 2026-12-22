@@ -36,6 +36,7 @@ import {
   tableRowBoundaryFootprintsPt,
   type TablePrefixTracks,
 } from './table.js';
+import { tableCellBlockPlacement } from './table-cell-placement.js';
 import { footnoteIdsInRetainedSlice, refersToFootnote } from './note-reference-ownership.js';
 import {
   tableFragmentPastBandPt,
@@ -3224,7 +3225,7 @@ function firstCellAnchorPastPageBand(
           // there, as it is painted (page-layers.ts).
           const bottomPt = (drawing.anchorLayer.cellTopVertical
             ? cell.contentBounds.yPt - (cell.blockShiftPt ?? 0) + drawing.flowBounds.yPt
-            : cell.contentBounds.yPt + block.offsetPt + drawing.flowBounds.yPt - paragraph.flowBounds.yPt)
+            : tableCellBlockPlacement(cell, block).yPt + drawing.flowBounds.yPt - paragraph.flowBounds.yPt)
             + drawing.flowBounds.heightPt;
           if (bottomPt > pageBottomPt + EPSILON_PT) return rowIndex;
         }
