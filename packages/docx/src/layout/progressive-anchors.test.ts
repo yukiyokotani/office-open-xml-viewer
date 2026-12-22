@@ -340,6 +340,25 @@ describe('progressive layout with page-owned anchors', () => {
     expect(previews.at(-1)!.layout.pages.length).toBeGreaterThan(5);
   }, 300_000);
 
+  it('publishes no page that a repeated layout of its end leaves unproven', async () => {
+    // A floating table over the line before it (`word-text-table-earlier-line-push`)
+    // repeats the end of page 1, after the page read the destinations it was
+    // laid out with. The page table further on moves the lines above it only
+    // in the second pass, so the first must not publish the page.
+    const textTable = pageFloatingTable(468, -36, 2, 24, 0) as unknown as { tblpPr: Record<string, unknown> };
+    textTable.tblpPr.vertAnchor = 'text';
+    const model = documentModel(120, [
+      [8, textTable as unknown as BodyElement],
+      [12, pageFloatingTable(468, 120, 2, 24, 0)],
+    ]);
+    const blocking = blockingLayout(model);
+    expect(blocking.passes).toBe(2);
+    const { previews, final } = await progressiveRun(model);
+    expect(layoutFingerprint(final)).toBe(layoutFingerprint(blocking.layout));
+    expect(previews.length).toBeGreaterThan(0);
+    expectPublishedPagesFinal(previews, final);
+  }, 300_000);
+
   it('keeps host turns frequent while the second pass waits on the first', async () => {
     // The ordinary table makes one second-pass entry wait for pages the first
     // pass has not closed; the many one-line paragraphs after it are what the

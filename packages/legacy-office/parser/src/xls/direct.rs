@@ -399,6 +399,12 @@ impl DirectSession {
                 self.poisoned = true;
                 return Err(error);
             }
+            // Every chart, on a worksheet or a chart sheet, reads its dates in
+            // the date system of the workbook (Date1904). This is inferred
+            // from XLSX, where Excel's charts follow the workbook.
+            for anchor in &mut worksheet.charts {
+                anchor.chart.date1904 = self.date1904;
+            }
             let rows = std::mem::take(&mut worksheet.rows);
             self.active_projection = Some((
                 index,
@@ -1004,12 +1010,18 @@ pub(super) mod tests {
     /// Globals with a worksheet tab `S` and a second tab `C` of BoundSheet8
     /// type `dt`, whose substream is `second`.
     fn two_tab_workbook(dt: u8, second: Vec<u8>) -> Vec<u8> {
+        two_tab_workbook_with(&[], dt, second)
+    }
+
+    /// `two_tab_workbook` with these further globals records.
+    fn two_tab_workbook_with(globals: &[u8], dt: u8, second: Vec<u8>) -> Vec<u8> {
         let mut stream = record(BOF, &[0, 6, 5, 0]);
         let first = stream.len() + 4;
         stream.extend(record(BOUNDSHEET8, &[0, 0, 0, 0, 0, 0, 1, 0, b'S']));
         let other = stream.len() + 4;
         stream.extend(record(BOUNDSHEET8, &[0, 0, 0, 0, 0, dt, 1, 0, b'C']));
         stream.extend(record(0x003d, &[0; 18]));
+        stream.extend(globals);
         stream.extend(record(EOF, &[]));
         let sheet = stream.len() as u32;
         stream[first..first + 4].copy_from_slice(&sheet.to_le_bytes());
@@ -1041,6 +1053,90 @@ pub(super) mod tests {
             let cfb = CompoundFile::open(&bytes).unwrap();
             let error = DirectSession::new(&cfb).err().expect("rejected");
             assert!(error.contains(expected), "{expected}: {error}");
+        }
+    }
+
+    /// The Date1904 record is a workbook setting: it reaches a worksheet's
+    /// chart, a chart sheet's own chart and the chart object over it.
+    #[test]
+    fn charts_take_the_date_system_of_the_workbook() {
+        for (globals, expected) in [
+            (Vec::new(), false),
+            (record(0x0022, &[0, 0]), false),
+            (record(0x0022, &[1, 0]), true),
+        ] {
+            for (dt, second, charts) in [
+                (0, chart::tests::worksheet_chart_stream(), 1),
+                (2, chart::tests::chart_sheet_stream(), 2),
+            ] {
+                let bytes = two_tab_workbook_with(&globals, dt, second);
+                let cfb = CompoundFile::open(&bytes).unwrap();
+                let mut session = DirectSession::new(&cfb).unwrap();
+                if session.requires_measurement_decision() {
+                    session.configure_host_layout(Some(7.0), false).unwrap();
+                }
+                session.bootstrap().unwrap();
+                let projected = session.projected_sheet(1, "C").unwrap();
+                let systems: Vec<_> = projected
+                    .worksheet
+                    .charts
+                    .iter()
+                    .map(|anchor| anchor.chart.date1904)
+                    .collect();
+                assert_eq!(
+                    systems,
+                    vec![expected; charts],
+                    "{globals:?}, sheet type {dt}"
+                );
+            }
+        }
+    }
+
+    /// Date categories linked to worksheet cells take the cells' number
+    /// format, and both date systems name the same days: 2023-03-15 and the
+    /// day after are 45000 and 45001 in the 1900 system, 1462 less in 1904.
+    #[test]
+    fn date_categories_take_the_format_of_their_cells_in_both_date_systems() {
+        for (flag, date1904, first) in [(0u8, false, 45_000.0), (1, true, 43_538.0)] {
+            let mut font = vec![0u8; 16];
+            font[0..2].copy_from_slice(&200u16.to_le_bytes());
+            font[6..8].copy_from_slice(&400u16.to_le_bytes());
+            font[14] = 5;
+            font.extend(b"Arial");
+            let mut globals = record(0x0022, &[flag, 0]);
+            globals.extend(record(0x0031, &font));
+            let code = b"yyyy\\-mm\\-dd";
+            let mut format = vec![164, 0, code.len() as u8, 0, 0];
+            format.extend(code);
+            globals.extend(record(0x041e, &format));
+            for ifmt in [0u8, 164, 10] {
+                let mut xf = [0u8; 20];
+                xf[2] = ifmt;
+                globals.extend(record(0x00e0, &xf));
+            }
+            globals.extend(record(0x01ae, &[2, 0, 1, 4]));
+            globals.extend(record(0x0017, &[1, 0, 0, 0, 1, 0, 1, 0]));
+            let second = chart::tests::worksheet_date_chart_stream([first, first + 1.0]);
+            let bytes = two_tab_workbook_with(&globals, 0, second);
+            let cfb = CompoundFile::open(&bytes).unwrap();
+            let mut session = DirectSession::new(&cfb).unwrap();
+            if session.requires_measurement_decision() {
+                session.configure_host_layout(Some(7.0), false).unwrap();
+            }
+            session.bootstrap().unwrap();
+            let projected = session.projected_sheet(1, "C").unwrap();
+            let chart = &projected.worksheet.charts[0].chart;
+            assert_eq!(
+                chart.categories,
+                [first.to_string(), (first + 1.0).to_string()]
+            );
+            assert_eq!(chart.date1904, date1904);
+            assert_eq!(chart.series[0].values, [Some(0.25), Some(0.25)]);
+            let date = Some("yyyy\\-mm\\-dd");
+            assert_eq!(chart.cat_axis_format_code.as_deref(), date);
+            assert_eq!(chart.series[0].cat_format_code.as_deref(), date);
+            assert_eq!(chart.val_axis_format_code.as_deref(), Some("0.00%"));
+            assert_eq!(chart.series[0].val_format_code.as_deref(), Some("0.00%"));
         }
     }
 

@@ -317,6 +317,8 @@ export class LineGapRejection extends Error {
     readonly requiredWidth: number,
     /** Complete units precede the forced unit: end the fragment before it. */
     readonly stopBefore?: LineBoundary,
+    /** The forced unit is an object, which no gap can break. */
+    readonly object?: boolean,
   ) {
     super('A narrowed float gap cannot admit the line-head unit');
     this.name = 'LineGapRejection';
@@ -792,6 +794,7 @@ function placeLineWindow(
         squareMinimumStartWidthPt: requiredWidth, probeHeightPt: height,
         paragraphXPt: x, maximumWidthPt: width,
         columnXPt: wrapCtx.columnXPt, columnWidthPt: wrapCtx.columnWidthPt,
+        ...(transaction.objectHead || clear !== undefined || wrapCtx.keepsHead ? { keepsHead: true } : {}),
         ...(admits ? { admitsWindow: admits } : {}),
         ...(hints ? { sweepHints: hints } : {}),
       });
@@ -1012,7 +1015,9 @@ export function performForcedPlacement(
     }
   }
   const lead = committed ? breakerState.currentLine[unitStart] : undefined;
-  throw new LineGapRejection(requiredWidth, lead?.src ? { ...lead.src } : undefined);
+  const unit = breakerState.inHand;
+  throw new LineGapRejection(requiredWidth, lead?.src ? { ...lead.src } : undefined,
+    unit !== undefined && ('imagePath' in unit || 'math' in unit));
 }
 
 /** Lower bound of a queued unit's line-head advance, from placement's measures. */
@@ -1055,6 +1060,7 @@ export function performRejectGap(
     return;
   }
   transaction.stopBefore = null;
+  if (rejection.object) transaction.objectHead = true;
   const rejected = transaction.window;
   const numbering = breakerState.isFirst ? operationState.wrapCtx?.numberingFirstLine : undefined;
   if (numbering && transaction.cursor === null) {
@@ -1404,6 +1410,7 @@ export function performFlush(
   }
   materializeLatinSpaceCompression();
   performSettleMixedSpaces(operationState);
+  const emBoxMetrics = sizeTabOnlyLine(operationState);
   // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the admitted overflow, never
   // more than the closed line's own without a mark hanging past its end (a
   // retraction may have shortened it), moves into the marks inside it.
@@ -1705,6 +1712,7 @@ export function performFlush(
   breakerState.latinLineRoomPx = 0;
   breakerState.lineLabelShiftPx = 0;
   breakerState.isFirst = breakerState.isFirst && listLabelOnly;
+  if (emBoxMetrics) Object.assign(breakerState, emBoxMetrics);
   startLine(lineHeadRequirement(nextStart));
 }
 
@@ -2080,6 +2088,19 @@ export function performAddToLine(
     materializeLatinSpaceCompression();
     breakerState.latinLineHomogeneous = false;
   }
+  addLineMetrics(operationState, s, h, asc, desc);
+  if (admission) recordLineAdmission(breakerState, admission, penBeforePx);
+}
+
+/** Union one item's vertical contribution into the open line. */
+function addLineMetrics(
+  operationState: PassOperationState,
+  s: LayoutTextSeg | LayoutImageSeg | LayoutMathSeg | LayoutTabSeg,
+  h: number,
+  asc: number,
+  desc: number,
+): void {
+  const { breakerState, effectiveFontPx, ctx, scale, fontFamilyClasses } = operationState;
   if (h > breakerState.lineHeight) breakerState.lineHeight = h;
   if ('imagePath' in s && s.inlinePicture === true) {
     breakerState.lineHasInlinePicture = true;
@@ -2178,7 +2199,52 @@ export function performAddToLine(
   }
   if (segGridCount > breakerState.lineGridCountSingle)
     breakerState.lineGridCountSingle = segGridCount;
-  if (admission) recordLineAdmission(breakerState, admission, penBeforePx);
+}
+
+/** A tab sizes a line with other content by its em box only (the content's
+ * face decides the line). A line of tabs alone has no other content: replace
+ * the em boxes with the box of a character of each run (§17.3.1.33), which
+ * WORD_TAB_ONLY_LINE_MARK_HEIGHT gives a wrapped line and, for want of the
+ * break's own properties, a line before a manual break. measureParagraph
+ * gives the paragraph's last line its mark's box instead. A list label's
+ * separator tab adds no metrics to its line, and an item without run fonts
+ * (w:ptab, a tab before a page or column break) or with a producer's own box (LIBREOFFICE_FONT_LINE_BOX) keeps
+ * the box it has.
+ *
+ * The line is the physical one: every fragment a float splits it into counts.
+ * A later fragment may still bring other content, so the em boxes the line
+ * accumulated are returned for `performFlush` to restore after publishing. */
+function sizeTabOnlyLine(operationState: PassOperationState): Partial<PassOperationState['breakerState']> | undefined {
+  const { breakerState } = operationState;
+  const { currentLine, lines, physicalLineIndex } = breakerState;
+  const tabs: LayoutTabSeg[] = [];
+  let fragment: readonly LayoutSeg[] | undefined = currentLine;
+  for (let index = lines.length; fragment !== undefined;) {
+    for (const s of fragment) {
+      if (!('isTab' in s) || !s.runCharacter || s.listLabel !== undefined) return undefined;
+      tabs.push(s);
+    }
+    index -= 1;
+    fragment = lines[index]?.physicalLineIndex === physicalLineIndex ? lines[index]!.segments : undefined;
+  }
+  if (tabs.length === 0) return undefined;
+  const { lineHeight, lineAscent, lineDescent, lineSignedAscent, lineSignedDescent, lineIntendedSingle,
+    lineGridCountSingle, lineLatinGridCountSingle, lineVisibleAscent, lineVisibleDescent, lineVisibleIntendedSingle,
+    lineEastAsian } = breakerState;
+  breakerState.lineHeight = breakerState.lineAscent = breakerState.lineDescent = 0;
+  breakerState.lineSignedAscent = breakerState.lineSignedDescent = Number.NEGATIVE_INFINITY;
+  breakerState.lineVisibleAscent = breakerState.lineVisibleDescent = 0;
+  let previousRun: number | undefined;
+  for (const tab of tabs) {
+    if (tab.sourceRunIndex !== undefined && tab.sourceRunIndex === previousRun) continue;
+    previousRun = tab.sourceRunIndex;
+    const character = tab.runCharacter!();
+    const box = performTextSegmentBox(operationState, character);
+    addLineMetrics(operationState, character, box.height, box.ascent, box.descent);
+  }
+  return { lineHeight, lineAscent, lineDescent, lineSignedAscent, lineSignedDescent, lineIntendedSingle,
+    lineGridCountSingle, lineLatinGridCountSingle, lineVisibleAscent, lineVisibleDescent, lineVisibleIntendedSingle,
+    lineEastAsian };
 }
 
 /** Admit a metric-only picture-bullet marker that takes no width or segment

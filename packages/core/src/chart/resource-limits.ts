@@ -402,16 +402,17 @@ export function chartEffectConsumerUpperBound(chart: ChartModel): number {
     }
     if (classicPainted && family === 'ofPie') {
       const secondary = planOfPieSecondaryIndices(chart.ofPie, series.values);
-      const aggregateSource = secondary == null ? undefined : [...secondary].find(pointIndex => {
+      if (secondary != null && [...secondary].some(pointIndex => {
         const value = series.values[pointIndex];
         return value != null && Number.isFinite(value) && Math.abs(value) > 0;
-      });
-      if (aggregateSource != null) {
-        const point = points.get(aggregateSource);
+      })) {
+        // The aggregate slice is painted as the point after the last one.
+        const aggregate = series.values.length;
+        const point = points.get(aggregate);
         add(
           chartStyleEffectOwner(point?.chartexStyle, series.chartexStyle),
           chartDataPointStyleRole(chart, 'dataPoint', seriesIndex),
-          varies ? aggregateSource : styleIndex,
+          varies ? aggregate : styleIndex,
         );
       }
     }

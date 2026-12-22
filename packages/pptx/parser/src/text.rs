@@ -12,6 +12,7 @@ use crate::types::*;
 use crate::{attr, attr_f64, attr_i64, attr_r, child, children_vec, resolve_path, PptxZip};
 use ooxml_common::blip::mime_from_ext;
 use ooxml_common::math::parse_omath_nodes;
+use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::text::{parse_lnspc, SpaceLine};
 use ooxml_common::units::{coordinate32_to_emu, text_point_to_pt};
 use std::collections::{BTreeMap, HashMap};

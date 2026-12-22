@@ -820,9 +820,7 @@ function processImageSegment(context: BreakOpportunityIteratorContext, seg: Layo
  * measurement path preserves ordinary TOC/field allocation, while callers leave
  * oversized cells in the queue for normal legal-break and emergency fitting. */
 function commitAlignedTabCell(context: BreakOpportunityIteratorContext): void {
-  const {
-    breakerState, scale, addToLine, measureText, verticalInkExtra, characterGrid, measurement,
-  } = context;
+  const { breakerState, scale, addToLine } = context;
   while (breakerState.queue.length > 0) {
     const q = breakerState.queue.peek()!;
     if ('isTab' in q || 'lineBreak' in q) break;
@@ -837,22 +835,11 @@ function commitAlignedTabCell(context: BreakOpportunityIteratorContext): void {
     } else if ('math' in q) {
       addToLine(q, q.measuredWidth || 0, q.fontSize, q.mathAscent || 0, q.mathDescent || 0);
     } else {
-      const m = measureText(q);
-      // #1014 — fold the vo=Tr ink deficit into the committed advance too.
-      // The same-line WORD_EAST_ASIAN_AUTO_SPACE gap is part of the cell.
-      const w = segAdvanceWidth(
-        q,
-        m.width + verticalInkExtra(q, q.text),
-        characterGrid,
-        scale,
-        measurement.condensedAdvanceUnits(q, q.text, 0, characterGrid, context.reservePrefixWork),
-      ) + leadingAutoSpacePx(context, q);
-      q.measuredWidth = w;
-      const asc =
-        m.fontBoundingBoxAscent ?? m.actualBoundingBoxAscent ?? q.fontSize * scale * SYNTHETIC_ASCENT_EM;
-      const desc =
-        m.fontBoundingBoxDescent ?? m.actualBoundingBoxDescent ?? q.fontSize * scale * SYNTHETIC_DESCENT_EM;
-      addToLine(q, w, q.fontSize, asc, desc);
+      // The advance and line box every other placement of text commits: its
+      // face's own sides, never the Canvas sides Chromium rounds to pixels.
+      const box = context.textSegmentBox(q);
+      q.measuredWidth = box.width;
+      addToLine(q, box.width, box.height, box.ascent, box.descent);
     }
   }
 }
@@ -1515,19 +1502,6 @@ function settleLineStartKernedSpacePair(
   return { ...frame, w: frame.w - pair, wForFit: frame.wForFit - pair };
 }
 
-/** For a unit wider than the full band, the narrowed/vertically displaced
- * observation is mode-15 only. The separately measured full-band case applies in every mode. Compare the
- * physical query origin so an ordinary later line is not mistaken for a
- * line a float pushed down. */
-function overlongAnchorLineInScope(context: BreakOpportunityIteratorContext, unitWidth: number): boolean {
-  if (!context.wrapCtx?.preservePre15AnchorLine
-    || context.fitsMeasuredWidth(unitWidth, context.maxWidth)) return true;
-  const { breakerState } = context;
-  return breakerState.lineXOffset === 0 && breakerState.lineMaxWidth === context.maxWidth
-    && (breakerState.gapTransaction === null
-      || breakerState.currentLineTopY === breakerState.gapTransaction.requestTopY);
-}
-
 /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND for a whole candidate unit
  * (one segment, or a joined group of pieces): the overflow its admission
  * leaves for the line's marks, 0 when it fits, undefined when refused or
@@ -1717,7 +1691,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
   } else if (breakerState.currentLine.length === 0
     || (s.listLabel === undefined && breakerState.currentWidth < availW()
       && breakerState.currentLine.every(isListLabelItem))
-    || breakerState.currentLine.every(isInklessLineItem) && overlongAnchorLineInScope(context, wForFit)) {
+    || breakerState.currentLine.every(isInklessLineItem)) {
     // `word-overlong-token-emergency-break`: for a single non-CJK token wider
     // than a full line, fit the widest character prefix (at least one
     // character), draw it, and re-queue the remainder. Segments are already
@@ -2190,7 +2164,7 @@ function placeRubyCell(context: BreakOpportunityIteratorContext, frame: TextFitF
   const startsLine = breakerState.currentLine.length === 0
     || (s.listLabel === undefined && breakerState.currentWidth < availW()
       && breakerState.currentLine.every(isListLabelItem))
-    || (breakerState.currentLine.every(isInklessLineItem) && overlongAnchorLineInScope(context, unitWidth));
+    || breakerState.currentLine.every(isInklessLineItem);
   if (startsLine) {
     context.forcedPlacement(unitWidth);
     admit();
@@ -2415,7 +2389,6 @@ function prepareAtomicTextFit(
     // rule is measured for Latin words only: a unit holding SEA dictionary
     // text keeps ending such a line first.
     const anchorOnlyLine = breakerState.currentLine.every(isInklessLineItem)
-      && overlongAnchorLineInScope(context, groupFitWidth)
       && group.pieces.every((piece) => piece.segment.seaBreaks === undefined);
     if (
       !anchorOnlyLine &&

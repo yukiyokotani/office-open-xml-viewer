@@ -793,6 +793,8 @@ interface InternalSectionPlacementWire {
   }> | null;
   /** §17.6.13 pgSz/@orient; present whenever the sectPr authors pgSz. */
   readonly pageOrient?: string | null;
+  /** The section ends in a mark that would stand alone on its page. */
+  readonly endingMarkAlone?: boolean;
 }
 
 type InternalSectionBreak = Extract<BodyElement, { type: 'sectionBreak' }> & {
@@ -1358,6 +1360,7 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
       return [anchorOccurrenceKey(source, acquisition.occurrenceId)];
     }),
   )]);
+  const inkless = !paragraphHasUnavailableDrawing(paragraph) && isInklessParagraph(paragraph);
   return Object.freeze({
     kind: 'paragraph' as const,
     source,
@@ -1374,7 +1377,8 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
     spaceAfterPt: joinsNext ? 0 : paragraph.spaceAfter ?? 0,
     contextualSpacing: paragraph.contextualSpacing === true,
     styleId: paragraph.styleId ?? null,
-    inkless: !paragraphHasUnavailableDrawing(paragraph) && isInklessParagraph(paragraph),
+    inkless,
+    ...(inkless && paragraph.bookmarks?.length ? { bookmarks: paragraph.bookmarks } : {}),
     onlyTextualContent: !paragraphHasUnavailableDrawing(paragraph)
       && paragraph.runs.every((run) => run.type === 'text'
         || (run.type === 'break' && run.breakType === 'line')),
@@ -1410,7 +1414,7 @@ function acquiredBodyTable(source: SourceRef, table: TableLayoutSource) {
     source,
     ...(positioning?.vertAnchor === 'page' || positioning?.vertAnchor === 'margin'
       ? { pageOwnedFloatingTable: true }
-      : {}),
+      : positioning ? { textAnchoredFloatingTable: true } : {}),
   });
 }
 
@@ -1674,6 +1678,8 @@ function bodyLayoutSequenceInput(
         kind: 'begin-section' as const,
         source,
         section: sectionAtMarker(entryBodyIndex),
+        ...((element as InternalSectionBreak).__sectionPlacement?.endingMarkAlone
+          ? { endingMarkAlone: true as const } : {}),
         ...breakLineEntryFields(breakLine, source),
       });
     }

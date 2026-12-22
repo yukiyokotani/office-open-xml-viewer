@@ -7,8 +7,7 @@ import { p, r } from '../lib/wml.mjs';
 // page band: 60 lines on pages of 60, above rows of 2, 4 and 1 lines. The
 // specification does not say where a row goes when the repeated header row
 // leaves it no room. The settings part states no compatibility mode.
-// Expected in Word, from controls on a smaller page (#2505) and not yet
-// verified for this file (its Office reference PDFs are pending): the
+// Word (the PDF, and controls on a smaller page, #2505): the
 // header row fills page 2; every later page repeats it and holds one row
 // below it, whole and unclipped, past the bottom margin; the sentence after
 // the table is on a page of its own after row 3.

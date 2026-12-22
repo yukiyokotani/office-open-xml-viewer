@@ -17,6 +17,7 @@ import {
 } from '@silurus/ooxml-docx/internal/session';
 import { resolveCjkFallback } from '@silurus/ooxml-core';
 import { parseResourceLimitError, parseTypedParserError } from '@silurus/ooxml-core/worker';
+import { throwIfAborted } from '@silurus/ooxml-core/internal/abort';
 import { usingOwnedSession } from '@silurus/ooxml-core/internal/owned-session';
 import type { DocxDocumentModel } from '@silurus/ooxml-docx';
 import type { OoxmlNodeSessionOptions } from './session-options.ts';
@@ -25,6 +26,7 @@ import { resolveNodeSessionInput } from './model-source.ts';
 import {
   admitDocxPictureSession,
   DocxDocumentSessionImpl,
+  prepareNodeMath,
   type DocxDocumentSession,
   type DocxPageRenderOptions,
   type DocxPictureSession,
@@ -54,13 +56,12 @@ export async function openDocxSource(
     buffer, options, wasmModule, materializeDocumentPullLayoutSession,
   );
   try {
-    if (options.signal?.aborted) {
-      const error = new Error('DOCX document session was aborted');
-      error.name = 'AbortError';
-      throw error;
-    }
+    throwIfAborted(options.signal, 'DOCX document session was aborted');
+    const equations = options.math
+      && await prepareNodeMath(acquired.result.mathOccurrences, options.math, options.factory, options.signal);
     const measurementCanvas = options.factory.createCanvas(1, 1);
     const services = createLayoutServices(acquired.result, {
+      ...equations,
       internalLimitScale: acquired.internalLimitScale,
       cjkFallback,
       measureContext: measurementCanvas.getContext('2d') as CanvasRenderingContext2D,

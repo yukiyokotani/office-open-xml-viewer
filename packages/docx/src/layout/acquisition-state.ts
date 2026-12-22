@@ -8,6 +8,7 @@ import type { ParagraphLayoutSource } from './text.js';
 import type { BodyAcquisitionState, RetainedTableRecord } from './acquisition-context.js';
 import type { AnchorReferenceFramesInput } from './anchor-frame.js';
 import type { TableCellVerticalMode } from './types.js';
+import { wordRotatedCellInlinePictureTurn } from './table-compatibility.js';
 import { applyNumberingBodyOffset } from './numbering-marker.js';
 
 export const BODY_STORY_CONTEXT: StoryContext = Object.freeze({
@@ -159,11 +160,11 @@ export function resolveStateParagraphLayoutContext(
   );
 }
 
-export function withTableCellStory(
-  state: BodyAcquisitionState,
+export function withTableCellStory<State extends Pick<BodyAcquisitionState, 'storyContext'>>(
+  state: State,
   cellFlowsHorizontally: boolean,
   verticalMode?: TableCellVerticalMode,
-): BodyAcquisitionState {
+): State {
   const storyContext = enterTableCellStoryContext(
     state.storyContext ?? BODY_STORY_CONTEXT,
     cellFlowsHorizontally,
@@ -173,7 +174,11 @@ export function withTableCellStory(
     ...state,
     // WORD_VERTICAL_LINE_CENTRED_BOX: use the same §17.4.72 frame on acquisition and replay.
     storyContext: verticalMode
-      ? { ...storyContext, verticalCell: verticalMode === 'eaVert' ? 'upright' : 'rotated' }
+      ? {
+          ...storyContext,
+          verticalCell: verticalMode === 'eaVert' ? 'upright' : 'rotated',
+          verticalCellPictureTurn: wordRotatedCellInlinePictureTurn(verticalMode),
+        }
       : storyContext,
   };
 }

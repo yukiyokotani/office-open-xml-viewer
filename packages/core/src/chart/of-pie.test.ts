@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ChartModel, ChartOfPie } from '../types/chart.js';
 import { planOfPieSecondaryIndices } from './of-pie.js';
+import { collectChartMarkerImageFills } from './image-fill.js';
+import { renderChart } from './renderer.js';
 import { MAX_CANVAS_CHART_POINTS, sourceChartStructureCount } from './resource-limits.js';
 
 const options = (over: Partial<ChartOfPie>): ChartOfPie => ({
@@ -107,5 +109,142 @@ describe('pie-of-pie split planning', () => {
     } as unknown as ChartModel;
     const count = sourceChartStructureCount(chart);
     expect(count).toBe(MAX_CANVAS_CHART_POINTS + 1);
+  });
+});
+
+interface Slice { cx: number; cy: number; r: number; start: number; end: number; fill: string }
+interface Segment { x1: number; y1: number; x2: number; y2: number }
+interface Box { x: number; y: number; w: number; h: number; fill: string }
+
+function record(chart: ChartModel, rect = { x: 0, y: 0, w: 480, h: 300 }) {
+  const slices: Slice[] = [];
+  const segments: Segment[] = [];
+  const boxes: Box[] = [];
+  const order: string[] = [];
+  let from = { x: 0, y: 0 };
+  let pending: Omit<Slice, 'fill'> | null = null;
+  const state: Record<string, unknown> = {
+    fillStyle: '#000000', strokeStyle: '#000000', lineWidth: 1, font: '10px sans-serif',
+  };
+  const methods: Record<string, (...args: number[]) => unknown> = {
+    beginPath: () => { pending = null; },
+    moveTo: (x, y) => { from = { x, y }; },
+    lineTo: (x, y) => {
+      segments.push({ x1: from.x, y1: from.y, x2: x, y2: y });
+      order.push('connector');
+    },
+    arc: (cx, cy, r, start, end) => { pending = { cx, cy, r, start, end }; },
+    fill: () => {
+      if (pending) slices.push({ ...pending, fill: String(state.fillStyle) });
+      order.push('slice');
+    },
+    fillRect: (x, y, w, h) => { boxes.push({ x, y, w, h, fill: String(state.fillStyle) }); },
+    measureText: () => ({ width: 10 }),
+    getLineDash: () => [],
+  };
+  const ctx = new Proxy(state, {
+    get: (target, key: string) => key in target ? target[key] : methods[key] ?? (() => undefined),
+    set: (target, key: string, value) => { target[key] = value; return true; },
+  }) as unknown as CanvasRenderingContext2D;
+  renderChart(ctx, chart, rect, 1);
+  return { slices, segments, boxes, order };
+}
+
+const ofPieChart = (over: Partial<ChartOfPie>, model: Partial<ChartModel> = {}): ChartModel => ({
+  chartType: 'ofPie',
+  categories: ['A', 'B', 'C', 'D', 'E'],
+  // The two secondary points hold 20 % of the total.
+  series: [{ name: 'S', color: null, values: [40, 25, 15, 12, 8] }],
+  ofPie: options(over),
+  showLegend: false,
+  ...model,
+} as unknown as ChartModel);
+
+describe('pie-of-pie geometry (PowerPoint control exports)', () => {
+  it('centres the aggregate slice at 3 o\'clock and starts both pies at its lower edge', () => {
+    const { slices } = record(ofPieChart({}));
+    expect(slices).toHaveLength(6);
+    const aggregate = slices[3]!;
+    expect(slices[0]!.start).toBeCloseTo(Math.PI * 0.2);
+    expect((aggregate.start + aggregate.end) / 2).toBeCloseTo(Math.PI * 2);
+    expect(slices[4]!.start).toBeCloseTo(slices[0]!.start);
+  });
+
+  it.each([0, 100, 500])('spaces and centres the two pies for a gap of %i-percent', gap => {
+    const { slices } = record(ofPieChart({ gapWidthPercent: gap }));
+    const main = slices[0]!;
+    const detail = slices[4]!;
+    expect(detail.r).toBeCloseTo(main.r * 0.75);
+    expect(detail.cx - detail.r - (main.cx + main.r)).toBeCloseTo(main.r * gap / 100);
+    expect(main.cx - main.r).toBeCloseTo(480 - (detail.cx + detail.r));
+  });
+
+  it.each([5, 75, 200])('joins the slice corners to a %i-percent second pie by its tangents', size => {
+    const { slices, segments, order } = record(ofPieChart({ secondPieSizePercent: size }));
+    const main = slices[0]!;
+    const detail = slices[4]!;
+    expect(segments).toHaveLength(2);
+    for (const [segment, side] of [[segments[0]!, -1], [segments[1]!, 1]] as const) {
+      expect(segment.x1).toBeCloseTo(main.cx + main.r * Math.cos(Math.PI * 0.2));
+      expect(segment.y1).toBeCloseTo(main.cy + side * main.r * Math.sin(Math.PI * 0.2));
+      const rx = segment.x2 - detail.cx;
+      const ry = segment.y2 - detail.cy;
+      expect(Math.hypot(rx, ry)).toBeCloseTo(detail.r);
+      expect(Math.sign(ry)).toBe(side);
+      expect(rx * (segment.x2 - segment.x1) + ry * (segment.y2 - segment.y1)).toBeCloseTo(0);
+    }
+    // Beneath the slices, so no connector can cross a pie.
+    expect(order.lastIndexOf('connector')).toBeLessThan(order.indexOf('slice'));
+  });
+
+  it.each([5, 75, 200])('places a %i-percent bar after half the gap and joins its near corners', size => {
+    const { slices, segments, boxes } = record(ofPieChart({
+      type: 'bar', secondPieSizePercent: size,
+    }));
+    const main = slices[0]!;
+    expect(boxes).toHaveLength(2);
+    const { x, y, w } = boxes[0]!;
+    const bottom = boxes[1]!.y + boxes[1]!.h;
+    expect(x - (main.cx + main.r)).toBeCloseTo(main.r / 2);
+    expect(w).toBeCloseTo(main.r * size / 100);
+    expect(bottom - y).toBeCloseTo(2 * main.r * size / 100);
+    expect(main.cx - main.r).toBeCloseTo(480 - (x + w));
+    expect(segments.map(segment => [segment.x2, segment.y2])).toEqual([
+      [x, y], [x, expect.closeTo(bottom)],
+    ]);
+  });
+
+  it('keeps a second plot larger than the first inside a wide, low frame', () => {
+    const { boxes } = record(
+      ofPieChart({ type: 'bar', secondPieSizePercent: 200 }), { x: 0, y: 0, w: 900, h: 200 },
+    );
+    expect(boxes[0]!.y).toBeGreaterThan(0);
+    expect(boxes[1]!.y + boxes[1]!.h).toBeLessThan(200);
+  });
+
+  it('paints the aggregate slice as the point after the last source point', () => {
+    const automatic = record(ofPieChart({})).slices;
+    expect(new Set(automatic.map(slice => slice.fill)).size).toBe(6);
+    const picture = {
+      fillType: 'image' as const, imagePath: 'other.png', mimeType: 'image/png', stretch: true,
+    };
+    const withPoint = (point: object): ChartModel => ofPieChart({}, {
+      series: [{
+        // The parser names the series family "pie"; the chart type stays ofPie.
+        name: 'S', color: null, values: [40, 25, 15, 12, 8], seriesType: 'pie',
+        dataPointOverrides: [{ idx: 5, ...point }],
+      }],
+    } as Partial<ChartModel>);
+    const authored = record(withPoint({ color: '123456' })).slices;
+    expect(authored.map(slice => slice.fill === '#123456'))
+      .toEqual([false, false, false, true, false, false]);
+    expect(collectChartMarkerImageFills(withPoint({ chartexStyle: { fillPaints: [picture] } })))
+      .toEqual([picture]);
+  });
+
+  it('starts connectors on the near half when every point is moved', () => {
+    const { slices, segments } = record(ofPieChart({ splitPos: 5 }));
+    const main = slices[0]!;
+    for (const segment of segments) expect(segment.x1).toBeGreaterThanOrEqual(main.cx);
   });
 });

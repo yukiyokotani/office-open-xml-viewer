@@ -22,10 +22,12 @@
 //! model draws the rule: a data bar or icon set that hides the cell value
 //! shows it, and a data bar runs from the left over the whole cell width.
 //!
+//! An inactive rule (fActive 0) is left out: MS-XLS 2.5.27 ignores it.
+//!
 //! What this module does not project yet rejects the workbook: CF rules
-//! without a CFEx (no stated priority), inactive rules, filter CF12 rules,
-//! stop-if-true on rule types the model cannot mark, activity formulas and
-//! strict icon thresholds.
+//! without a CFEx beside rules with a stated priority (see `classic_rules`),
+//! stop-if-true on rule types the model cannot mark and strict icon
+//! thresholds.
 
 mod dxf;
 pub(super) mod formula;
@@ -99,14 +101,18 @@ pub(super) fn project(
     dxfs: &mut Vec<xlsx_model::Dxf>,
 ) -> Result<Vec<xlsx_model::ConditionalFormat>, String> {
     let mut output: Vec<xlsx_model::ConditionalFormat> = Vec::new();
-    let mut classics: BTreeMap<u16, Classic<'_>> = BTreeMap::new();
-    // Rules still expected by the latest CondFmt (by nID) or CondFmt12.
-    let mut classic_left: Option<(u16, usize)> = None;
+    let mut classics: Vec<Classic<'_>> = Vec::new();
+    // The CondFmt of each nID; none for an nID two of them have. Excel
+    // applies both (its PDF of two CondFmt records with nID 0), but a CFEx
+    // cannot name either.
+    let mut named: BTreeMap<u16, Option<usize>> = BTreeMap::new();
+    // Rules still expected by the latest CondFmt or CondFmt12.
+    let mut classic_left = 0usize;
     let mut cf12_left: Option<(usize, (u16, u16), usize)> = None;
     // A CFEx with fIsCF12 waiting for its CF12: (format, anchor).
     let mut extension: Option<(usize, (u16, u16))> = None;
-    let incomplete = |classic: &Option<(u16, usize)>, cf12: &Option<(usize, (u16, u16), usize)>| {
-        classic.is_some_and(|(_, left)| left != 0) || cf12.is_some_and(|(_, _, left)| left != 0)
+    let incomplete = |classic: &usize, cf12: &Option<(usize, (u16, u16), usize)>| {
+        *classic != 0 || cf12.is_some_and(|(_, _, left)| left != 0)
     };
     for (kind, data) in &records.records {
         if extension.is_some() && *kind != 0x087a {
@@ -125,38 +131,29 @@ pub(super) fn project(
                 let index = output.len();
                 output.push(format);
                 if *kind == 0x01b0 {
-                    if classics
-                        .insert(
-                            id,
-                            Classic {
-                                format: index,
-                                anchor,
-                                rules: Vec::with_capacity(ccf),
-                            },
-                        )
-                        .is_some()
-                    {
-                        return Err(unsupported("duplicate XLS CondFmt identifier"));
-                    }
-                    classic_left = Some((id, ccf));
+                    named
+                        .entry(id)
+                        .and_modify(|classic| *classic = None)
+                        .or_insert(Some(classics.len()));
+                    classics.push(Classic {
+                        format: index,
+                        anchor,
+                        rules: Vec::with_capacity(ccf),
+                    });
+                    classic_left = ccf;
                     cf12_left = None;
                 } else {
                     cf12_left = Some((index, anchor, ccf));
-                    classic_left = None;
+                    classic_left = 0;
                 }
             }
             0x01b1 => {
-                let (id, left) = classic_left
-                    .as_mut()
-                    .filter(|(_, left)| *left != 0)
+                let classic = classics
+                    .last_mut()
+                    .filter(|_| classic_left != 0)
                     .ok_or_else(|| unsupported("XLS CF outside its CondFmt"))?;
-                let rule = cf(data, context)?;
-                classics
-                    .get_mut(id)
-                    .expect("registered CondFmt")
-                    .rules
-                    .push(Some(rule));
-                *left -= 1;
+                classic.rules.push(Some(cf(data, context)?));
+                classic_left -= 1;
             }
             0x087a => {
                 let (format, anchor) = if let Some(target) = extension.take() {
@@ -181,13 +178,16 @@ pub(super) fn project(
                 }
                 let is_cf12 = u32_at(data, 12)?;
                 let id = u16_at(data, 16)?;
-                let classic = classics
-                    .get_mut(&id)
-                    .ok_or_else(|| unsupported("XLS CFEx names no CondFmt"))?;
+                let classic = named
+                    .get(&id)
+                    .ok_or_else(|| unsupported("XLS CFEx names no CondFmt"))?
+                    .and_then(|index| classics.get_mut(index))
+                    .ok_or_else(|| unsupported("duplicate XLS CondFmt identifier"))?;
                 match is_cf12 {
                     0 => {
-                        let rule = cfex(data, classic, context, dxfs)?;
-                        output[classic.format].rules.push(rule);
+                        if let Some(rule) = cfex(data, classic, context, dxfs)? {
+                            output[classic.format].rules.push(rule);
+                        }
                     }
                     1 => {
                         if data.len() != 18 {
@@ -207,18 +207,58 @@ pub(super) fn project(
     if incomplete(&classic_left, &cf12_left) {
         return Err(unsupported("XLS conditional format lacks its rules"));
     }
-    // MS-XLS gives a CF rule's priority only through its CFEx; Excel 2007
-    // and later write one for every CF (all CF rules in the private corpus
-    // have one). Without it the evaluation order is not stated.
     if classics
-        .values()
+        .iter()
         .any(|classic| classic.rules.iter().any(Option::is_some))
     {
+        classic_rules(classics, context, &mut output, dxfs)?;
+    }
+    Ok(output)
+}
+
+/// CF rules of a worksheet without CFEx records, as Excel 2003 and other
+/// writers store them. MS-XLS gives a priority and stop-if-true only through
+/// a CFEx (2.5.27). Excel applies the first true rule in record order alone,
+/// in one CondFmt and across overlapping ones: its PDF of a rule for red text
+/// before one for a yellow fill shows the red text without the fill.
+///
+/// Nothing orders these rules among those of the sheet that state a priority;
+/// a sheet with both is rejected.
+fn classic_rules(
+    classics: Vec<Classic<'_>>,
+    context: &Context<'_>,
+    output: &mut [xlsx_model::ConditionalFormat],
+    dxfs: &mut Vec<xlsx_model::Dxf>,
+) -> Result<(), String> {
+    if output.iter().any(|format| !format.rules.is_empty()) {
         return Err(unsupported(
             "XLS CF rule without a CFEx priority is not projected",
         ));
     }
-    Ok(output)
+    let mut priority = 0;
+    for classic in classics {
+        for rule in classic.rules.into_iter().flatten() {
+            priority += 1;
+            let dxf_id = push_dxf(dxfs, rule.dxf)?;
+            // icfTemplate names the plain rules after ct: cell value 0,
+            // formula 1 (2.4.43 CF12).
+            let template = u16::from(rule.ct == 2);
+            output[classic.format].rules.push(condition(
+                rule.ct,
+                rule.cp,
+                rule.rgce1,
+                rule.rgce2,
+                template,
+                &[],
+                classic.anchor,
+                priority,
+                true,
+                dxf_id,
+                context,
+            )?);
+        }
+    }
+    Ok(())
 }
 
 /// Top-left cell (zero-based row, column) of a Ref8U bound.
@@ -401,18 +441,7 @@ fn condition(
         (2, 5) => {
             let flags = *parameters.first().ok_or_else(truncated)?;
             let rank = u16_at(parameters, 1)?;
-            let percent = flags & 0x02 != 0;
-            if flags & !0x03 != 0 || rank == 0 || rank > if percent { 100 } else { 1000 } {
-                return Err(unsupported("invalid XLS top/bottom filter"));
-            }
-            Ok(xlsx_model::CfRule::Top10 {
-                top: flags & 0x01 != 0,
-                percent,
-                rank: rank.into(),
-                dxf_id,
-                priority,
-                stop_if_true,
-            })
+            top_bottom(flags, rank, dxf_id, priority, stop_if_true)
         }
         // Above or below average (0x19, 0x1A), or equal to it as well (0x1D,
         // 0x1E), with CFExAveragesTemplateParams (2.5.23): ECMA-376
@@ -467,6 +496,28 @@ fn condition(
     }
 }
 
+/// A top or bottom N rule: ECMA-376 top10. `flags` holds fTop and fPercent.
+fn top_bottom(
+    flags: u8,
+    rank: u16,
+    dxf_id: Option<u32>,
+    priority: i32,
+    stop_if_true: bool,
+) -> Result<xlsx_model::CfRule, String> {
+    let percent = flags & 0x02 != 0;
+    if flags & !0x03 != 0 || rank == 0 || rank > if percent { 100 } else { 1000 } {
+        return Err(unsupported("invalid XLS top/bottom filter"));
+    }
+    Ok(xlsx_model::CfRule::Top10 {
+        top: flags & 0x01 != 0,
+        percent,
+        rank: rank.into(),
+        dxf_id,
+        priority,
+        stop_if_true,
+    })
+}
+
 /// A formula condition (ct 2): ECMA-376 expression.
 fn expression(
     cp: u8,
@@ -498,13 +549,14 @@ fn push_dxf(dxfs: &mut Vec<xlsx_model::Dxf>, dxf: xlsx_model::Dxf) -> Result<u32
     u32::try_from(dxfs.len() - 1).map_err(|_| truncated())
 }
 
-/// MS-XLS 2.5.27 CFExNonCF12 at offset 18 of a CFEx record.
+/// MS-XLS 2.5.27 CFExNonCF12 at offset 18 of a CFEx record; `None` for an
+/// inactive rule.
 fn cfex(
     data: &[u8],
     classic: &mut Classic<'_>,
     context: &Context<'_>,
     dxfs: &mut Vec<xlsx_model::Dxf>,
-) -> Result<xlsx_model::CfRule, String> {
+) -> Result<Option<xlsx_model::CfRule>, String> {
     let icf = usize::from(u16_at(data, 18)?);
     let cp = *data.get(20).ok_or_else(truncated)?;
     let template = u16::from(*data.get(21).ok_or_else(truncated)?);
@@ -529,15 +581,16 @@ fn cfex(
     if offset + 17 != data.len() {
         return Err(unsupported("unexpected XLS CFEx tail"));
     }
-    // fActive = 0 disables the rule; SpreadsheetML has no inactive rule.
-    if flags & 0x01 == 0 {
-        return Err(unsupported("inactive XLS conditional formatting rule"));
-    }
     let rule = classic
         .rules
         .get_mut(icf)
         .and_then(Option::take)
         .ok_or_else(|| unsupported("XLS CFEx names no pending CF rule"))?;
+    // fActive: "If set to zero, the rule will be ignored."
+    if flags & 0x01 == 0 {
+        crate::rejection::skipped("inactive XLS conditional formatting rule");
+        return Ok(None);
+    }
     // cp: the CFEx value takes precedence when the two differ (MS-XLS
     // 2.5.27 note 154); it MUST be zero for formula rules.
     let cp = if rule.ct == 1 { cp } else { rule.cp.max(cp) };
@@ -555,6 +608,7 @@ fn cfex(
         dxf_id,
         context,
     )
+    .map(Some)
 }
 
 /// MS-XLS 2.4.43 CF12.
@@ -583,8 +637,8 @@ fn cf12(
     offset += cce1;
     let rgce2 = slice(data, offset, cce2)?;
     offset += cce2;
-    let active = usize::from(u16_at(data, offset)?);
-    offset += 2 + active;
+    let active = slice(data, offset + 2, usize::from(u16_at(data, offset)?))?;
+    offset += 2 + active.len();
     let flags = byte(offset)?;
     let priority = i32::from(u16_at(data, offset + 1)?);
     let template = u16_at(data, offset + 3)?;
@@ -593,7 +647,9 @@ fn cf12(
     }
     let parameters = slice(data, offset + 6, 16)?;
     let body = data.get(offset + 22..).ok_or_else(truncated)?;
-    if active != 0 {
+    // fmlaActive is "an activity condition for the color scale, data bar and
+    // icon set formatting rule types"; no other type gives it a meaning.
+    if !active.is_empty() && !matches!(ct, 3 | 4 | 6) {
         return Err(unsupported("XLS CF12 activity formula is not supported"));
     }
     if matches!(ct, 1 | 2) {
@@ -616,16 +672,29 @@ fn cf12(
             context,
         );
     }
+    if ct == 5 {
+        // CFFilter (2.5.30): cbFilter (the bytes after itself), a reserved
+        // byte, fTop and fPercent, iParam.
+        if body.len() != 6 || u16_at(body, 0)? != 4 {
+            return Err(crate::rejection::corrupt("invalid XLS CF12 filter size"));
+        }
+        let dxf_id = push_dxf(dxfs, dxf.unwrap_or_default())?;
+        return top_bottom(
+            body[3] & 0x03,
+            u16_at(body, 4)?,
+            Some(dxf_id),
+            priority,
+            flags & 0x02 != 0,
+        );
+    }
     if !matches!(ct, 3 | 4 | 6) {
-        return Err(unsupported("XLS CF12 filter rules are not projected yet"));
+        return Err(unsupported("invalid XLS conditional formatting rule type"));
     }
     // CF12 2.4.43: color scales, data bars and icon sets carry no dxf and no
     // comparison formulas, and fStopIfTrue "MUST be zero when ct is equal to
     // 0x03, 0x04 or 0x06", so their model stop_if_true is always false. (A
     // set flag is invalid binary storage and is rejected rather than honoured
-    // as SpreadsheetML would.) A non-empty fmlaActive was rejected above; it is
-    // not projected onto the model's active_formula yet, so every projected
-    // visual rule is unconditionally active (active_formula None).
+    // as SpreadsheetML would.)
     if dxf.is_some() || !rgce1.is_empty() || !rgce2.is_empty() || flags & 0x02 != 0 {
         return Err(unsupported("invalid XLS CF12 visual rule"));
     }
@@ -639,13 +708,24 @@ fn cf12(
             "XLS CF12 template disagrees with its rule type",
         ));
     }
-    let (rule, end) = match ct {
+    let (mut rule, end) = match ct {
         3 => gradient(body, priority, anchor, context)?,
         4 => databar(body, priority, anchor, context)?,
         _ => multistate(body, priority, anchor, context)?,
     };
     if end != body.len() {
         return Err(unsupported("unexpected XLS CF12 tail"));
+    }
+    // "the conditional formatting is applied if fmlaActive evaluates to
+    // TRUE": the rule's own `formula` in SpreadsheetML.
+    if !active.is_empty() {
+        let formula = formula::decompile(active, anchor, context.externs)?;
+        if let xlsx_model::CfRule::ColorScale { active_formula, .. }
+        | xlsx_model::CfRule::DataBar { active_formula, .. }
+        | xlsx_model::CfRule::IconSet { active_formula, .. } = &mut rule
+        {
+            *active_formula = Some(formula);
+        }
     }
     Ok(rule)
 }
@@ -1249,6 +1329,84 @@ mod tests {
         Ok(formats.remove(0).rules.remove(0))
     }
 
+    /// A CondFmt over the columns `left..=right` of row 1.
+    fn columns(rules: u16, id: u16, left: u16, right: u16) -> (u16, Vec<u8>) {
+        let mut data: Vec<u8> = [rules, id << 1]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        let area: Vec<u8> = [0, 0, left, right]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        data.extend(&area);
+        data.extend([1, 0]);
+        data.extend(&area);
+        (0x01b0, data)
+    }
+
+    /// A formula rule whose DXFN changes nothing.
+    fn plain() -> (u16, Vec<u8>) {
+        let mut data = vec![2, 0, 2, 0, 0, 0];
+        data.extend(0x003f_ffffu32.to_le_bytes());
+        data.extend([0, 0, 0x1d, 1]);
+        (0x01b1, data)
+    }
+
+    #[test]
+    fn rules_without_a_stated_priority_apply_in_record_order() {
+        // LibreOffice gives every CondFmt the nID 0.
+        let formats = project_records(&[
+            columns(2, 0, 0, 3),
+            plain(),
+            plain(),
+            columns(1, 0, 1, 4),
+            plain(),
+        ])
+        .unwrap();
+        let priorities: Vec<Vec<(i32, bool)>> = formats
+            .iter()
+            .map(|format| {
+                format
+                    .rules
+                    .iter()
+                    .map(|rule| match rule {
+                        xlsx_model::CfRule::Expression {
+                            priority,
+                            stop_if_true,
+                            ..
+                        } => (*priority, *stop_if_true),
+                        other => panic!("{other:?}"),
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(priorities, [vec![(1, true), (2, true)], vec![(3, true)]]);
+    }
+
+    #[test]
+    fn a_cfex_and_a_rule_without_one_need_a_common_order() {
+        // A CFEx cannot name one of two CondFmt records with its nID, and
+        // stated priorities do not order the rules without one.
+        let extension = (0x087b, cf_ex(1, 0, 1, 0, &[]));
+        assert!(project_records(&[
+            columns(1, 1, 0, 0),
+            plain(),
+            columns(1, 1, 4, 4),
+            plain(),
+            extension.clone(),
+        ])
+        .is_err());
+        assert!(project_records(&[
+            columns(1, 1, 0, 0),
+            plain(),
+            columns(1, 2, 4, 4),
+            plain(),
+            extension,
+        ])
+        .is_err());
+    }
+
     use crate::rejection::{take_best_effort, BestEffort};
     const TEMPLATE: &str = "unsupported XLS conditional formatting rule template";
 
@@ -1592,18 +1750,94 @@ mod tests {
             .contains("invalid XLS differential gradient fill"));
     }
 
+    /// MS-XLS 2.4.43 ct 5 with a CFFilter (2.5.30), whose reserved bits "MUST
+    /// be ignored".
+    #[test]
+    fn cf12_filters_are_top_and_bottom_rules() {
+        for (filter, expected) in [
+            ([4, 0, 0, 0x01, 2, 0], (true, false, 2)),
+            ([4, 0, 0xff, 0xfe, 10, 0], (false, true, 10)),
+        ] {
+            let formats = project_records(&[
+                (0x0879, cond_fmt12(1)),
+                (0x087a, cf12(5, 5, 0x02, &[], &filter)),
+            ])
+            .unwrap();
+            let xlsx_model::CfRule::Top10 {
+                top,
+                percent,
+                rank,
+                dxf_id,
+                priority,
+                stop_if_true,
+            } = formats[0].rules[0]
+            else {
+                panic!("top/bottom rule");
+            };
+            assert_eq!((top, percent, rank), expected);
+            assert_eq!((dxf_id, priority, stop_if_true), (Some(0), 7, true));
+        }
+    }
+
+    /// MS-XLS 2.4.43 fmlaActive: the rule applies where the formula is true.
+    #[test]
+    fn activity_formulas_are_kept_on_visual_rules() {
+        // PtgInt 5.
+        let active = [0x1e, 5, 0];
+        let formats = project_records(&[
+            (0x0879, cond_fmt12(1)),
+            (0x087a, cf12(6, 4, 0, &active, &icon_set(0, 1))),
+        ])
+        .unwrap();
+        let xlsx_model::CfRule::IconSet { active_formula, .. } = &formats[0].rules[0] else {
+            panic!("icon set");
+        };
+        assert_eq!(active_formula.as_deref(), Some("5"));
+    }
+
+    /// MS-XLS 2.5.27 fActive 0: the rule is ignored, but it is still the CFEx
+    /// of its CF, and the other rules of the format stay.
+    #[test]
+    fn inactive_rules_are_left_out() {
+        let rule = |icf: u16, priority: u16, active: u8| {
+            let mut data = cf_ex(1, 0, 1, 0, &[]);
+            data[18..20].copy_from_slice(&icf.to_le_bytes());
+            data[22..24].copy_from_slice(&priority.to_le_bytes());
+            data[24] = active;
+            data
+        };
+        let formula = [0x1d, 1];
+        let formats = project_records(&[
+            (0x01b0, cond_fmt(1, 2)),
+            (0x01b1, cf(2, 0, &formula)),
+            (0x01b1, cf(2, 0, &formula)),
+            (0x087b, rule(0, 3, 0)),
+            (0x087b, rule(1, 4, 1)),
+        ])
+        .unwrap();
+        assert!(matches!(
+            formats[0].rules[..],
+            [xlsx_model::CfRule::Expression { priority: 4, .. }]
+        ));
+    }
+
     #[test]
     fn unprojected_rules_are_rejected() {
         let valid = cf12(6, 4, 0, &[], &icon_set(0, 1));
         for records in [
-            // Strict thresholds, activity formula, template mismatch.
+            // Strict thresholds, an activity formula on a rule type without
+            // one, a filter longer than cbFilter, template mismatch.
             vec![
                 (0x0879, cond_fmt12(1)),
                 (0x087a, cf12(6, 4, 0, &[], &icon_set(0, 0))),
             ],
             vec![
                 (0x0879, cond_fmt12(1)),
-                (0x087a, cf12(6, 4, 0, &[0x1d, 1], &icon_set(0, 1))),
+                (0x087a, cf12(5, 5, 0, &[0x1d, 1], &[4, 0, 0, 1, 2, 0])),
+            ],
+            vec![
+                (0x0879, cond_fmt12(1)),
+                (0x087a, cf12(5, 5, 0, &[], &[5, 0, 0, 1, 2, 0, 0])),
             ],
             vec![
                 (0x0879, cond_fmt12(1)),

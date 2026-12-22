@@ -199,7 +199,7 @@ export {
 } from './fonts/vert-feature-aliases';
 export { farEastClassFromCharset, farEastClassFromCodePages, farEastFaceClass } from './fonts/far-east-class';
 export { measureWeightedAverageCharWidth, weightedAverageCharWidth } from './fonts/measured-face';
-export { fontDrawsText, fontFamilyOwningText, type OwningFamily } from './fonts/route-sentinels';
+export { fontDrawsText, fontFamilyOwningAscii, fontFamilyOwningText, type OwningFamily } from './fonts/route-sentinels';
 export { canvasFontFaceBox, fontBoxAmbiguous } from './fonts/face-box';
 export { canvasFontRouteFaces, canvasFontRouteWithLanguage, canvasFontString, createCanvasFontRoute, type CanvasFontRoute } from './fonts/canvas-route';
 // Size-proportional Canvas advances: a shorthand the host grid-fits at its own
@@ -506,6 +506,7 @@ export {
   type OffscreenFactory,
   type OffscreenSurface,
 } from './image/duotone';
+export { hexRgb } from './shape/hex-rgb';
 // Second-layer path-keyed cache that decodes a blip (shared base cache) then
 // applies its `<a:duotone>` recolour once per (path + colours). Shared by the
 // docx and pptx renderers so a duotone picture decodes + recolours once and is

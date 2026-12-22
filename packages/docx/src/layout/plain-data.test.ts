@@ -38,6 +38,21 @@ describe('plain layout data snapshots', () => {
     });
   });
 
+  it('seals shared, cyclic and stray nodes of a derived graph once, and still rejects bad numbers', () => {
+    const source = deepFreezePlainData({ shared: { xPt: 1 } });
+    const shared = { nested: { xPt: 2 } };
+    const cyclic: Record<string, unknown> = { shared };
+    cyclic.self = cyclic;
+    const list = Object.assign([shared], { extra: { xPt: 3 } });
+    const derived = deepFreezePlainDataWithFrozenAliases({ ...source, cyclic, list }, source);
+
+    for (const node of [derived, cyclic, shared, shared.nested, list, list.extra]) {
+      expect(Object.isFrozen(node)).toBe(true);
+    }
+    expect(() => deepFreezePlainDataWithFrozenAliases({ ...source, list: [{ xPt: Number.NaN }] }, source))
+      .toThrow('must contain finite numbers');
+  });
+
   it('freezes an owned projection in place when its source root is deeply frozen', () => {
     const source = deepFreezePlainData({ shared: { values: [1, 2] }, xPt: 0 });
     const projected = { ...source, xPt: 10, occurrence: { id: 'page-2' } };
@@ -192,6 +207,19 @@ describe('plain layout data snapshots', () => {
     expect(sealed.first).toBe(sealed.second);
     expect(Object.isFrozen(sealed.first)).toBe(true);
     expect(structuredClone(sealed)).toEqual({ first: { value: 1 }, second: { value: 1 } });
+  });
+
+  it('gives a derived graph engine provenance only if every root it shares has it', () => {
+    const source = snapshotPlainData({ rows: [{ xPt: 1 }] }, 'layout payload');
+    // Sealed in place: processed, but a caller may have supplied its nodes.
+    const unattested = sealPlainData({ xPt: 2 }, 'layout payload');
+    const derive = (block: object) => sealEngineDerivedPlainData(
+      { source, page: { block } }, 'layout payload', [source], true);
+
+    expect(hasEngineProvenance(source)).toBe(true);
+    expect(hasEngineProvenance(unattested)).toBe(false);
+    expect(hasEngineProvenance(derive(source.rows))).toBe(true);
+    expect(hasEngineProvenance(derive(unattested))).toBe(false);
   });
 
   it('preserves an own enumerable __proto__ data property like structuredClone', () => {

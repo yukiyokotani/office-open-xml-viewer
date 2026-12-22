@@ -7,11 +7,10 @@ import { p, r } from '../lib/wml.mjs';
 // w:hRule="atLeast", §17.4.80) of 70 lines on pages of 60, and without
 // w:cantSplit. The merged cell holds one line, so the second row has no
 // content of its own: nothing in it can be cut between lines (#2609).
-// Expected, not yet verified in Word (the Office reference PDFs are
-// pending): the layout completes and no row is lost. This library places
-// each row as one fragment clipped at the bottom margin, as it places the
-// same rows with w:cantSplit, so the rows take pages 2 and 3 and row 3 and
-// the last sentence follow on page 4.
+// Word (the PDF): the rows take pages 2 and 3, and row 3 and the last
+// sentence follow on page 4. The second row ends at the bottom margin with
+// its rule there; the side rules of the first, whose merge goes on, run past
+// the page. This library clips the first row at the bottom margin instead.
 const { LINE, LINES, LIVE_W } = DOCX;
 const ROW_LINES = LINES + 10;
 

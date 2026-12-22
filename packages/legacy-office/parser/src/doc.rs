@@ -21,6 +21,7 @@ mod floating;
 mod formatting;
 mod header_fields;
 mod headers;
+mod html_blocks;
 mod notes;
 mod number_format;
 mod numbering;

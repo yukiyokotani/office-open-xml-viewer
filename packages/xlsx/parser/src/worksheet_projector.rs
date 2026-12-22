@@ -6,9 +6,9 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
+use std::io::Read;
 #[cfg(test)]
-use std::io::Cursor;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, Cursor};
 use std::rc::Rc;
 
 use ooxml_common::bounded_xml::{
@@ -23,6 +23,7 @@ use quick_xml::events::Event;
 use quick_xml::NsReader;
 
 use crate::shared_formula::{SharedFormulaCell, SharedFormulaLimit, SharedFormulas};
+use crate::worksheet_plain_rows::{PlainRowReader, RowWindow};
 use crate::{
     attr_bool, parse_row_cells, resolve_implicit_ordinal, xlsx_understands_ns, Row, SharedString,
     SpreadsheetOrdinal,
@@ -500,6 +501,7 @@ fn flush_streamed_rows(
         rows.push(ProjectedWorksheetRow {
             row,
             projected_bytes: source.projected_arena_bytes(),
+            explicit_cells: false,
             shared_formulas,
         });
     }
@@ -1001,6 +1003,9 @@ pub(super) struct ProjectedWorksheetRow {
     /// Standalone XML projection bytes (including its namespace wrapper)
     /// plus the bytes of any expanded shared formulas in the row.
     pub(super) projected_bytes: usize,
+    /// The row was plain and every `<c>` in it states its `r`, so the parsed
+    /// cells are exactly the `<c r s>` elements of the source XML.
+    pub(super) explicit_cells: bool,
     shared_formulas: Vec<SharedFormulaCell>,
 }
 
@@ -1017,11 +1022,11 @@ enum WorksheetProjectorState {
 /// entry readers and the historical `&str` compatibility adapter.
 pub(super) struct WorksheetRowProjector<R, S, T>
 where
-    R: BufRead,
+    R: Read,
     S: AsRef<[SharedString]>,
     T: AsRef<[String]>,
 {
-    reader: Option<BoundedXmlReader<R>>,
+    reader: Option<BoundedXmlReader<RowWindow<R>>>,
     frames: Vec<StreamedElementFrame>,
     processed_root_count: usize,
     sheet_data_count: usize,
@@ -1031,6 +1036,10 @@ where
     row_batch: StreamedRowBatch,
     ready_rows: VecDeque<ProjectedWorksheetRow>,
     shared_formulas: Option<SharedFormulas>,
+    /// Whether rows are projected for a reference index, which reads only
+    /// their cached cells. `plain_rows` then serves the rows it can.
+    cached_cells_only: bool,
+    plain_rows: Option<PlainRowReader>,
     finished_tail: Option<StreamedWorksheetRows>,
     shared_strings: Option<S>,
     theme_colors: Option<T>,
@@ -1048,7 +1057,7 @@ where
 
 impl<R, S, T> WorksheetRowProjector<R, S, T>
 where
-    R: BufRead,
+    R: Read,
     S: AsRef<[SharedString]>,
     T: AsRef<[String]>,
 {
@@ -1100,7 +1109,7 @@ where
         part: Option<String>,
         limit_reporter: Option<PackageLimitReporter>,
     ) -> Self {
-        let reader = BoundedXmlReader::new(source, event_limit, "worksheet");
+        let reader = BoundedXmlReader::new(RowWindow::new(source), event_limit, "worksheet");
         Self {
             reader: Some(reader),
             frames: Vec::new(),
@@ -1113,6 +1122,8 @@ where
             ready_rows: VecDeque::new(),
             // The test-only stream_sheet_data uses this default with no defined names and sheet index 0.
             shared_formulas: Some(SharedFormulas::default()),
+            cached_cells_only: false,
+            plain_rows: None,
             finished_tail: None,
             shared_strings: Some(shared_strings),
             theme_colors: Some(theme_colors),
@@ -1347,6 +1358,21 @@ where
             self.append_to_projection(&Event::Start(start))?;
             if role == Some(StreamedHostRole::SheetData) {
                 self.sheet_data_depth = Some(depth);
+                if self.cached_cells_only {
+                    // Half the row limit leaves room for the namespace wrapper
+                    // the projector charges to a row.
+                    let max_row_bytes = HardResourceLimitKind::XmlEventBytes
+                        .limit_usize(STREAMED_XML_EVENT_BYTES)
+                        .min(self.row_projection_limit / 2);
+                    let bindings = namespace_context.effective_bindings();
+                    // The projector reads every row below these bindings, so
+                    // bindings it cannot declare reject the worksheet there.
+                    let mut scope = String::new();
+                    append_wrapped_row(&mut scope, "", &bindings)?;
+                    if parse_guarded(&scope).is_ok() {
+                        self.plain_rows = PlainRowReader::new(bindings, max_row_bytes);
+                    }
+                }
             }
         }
         self.frames.push(StreamedElementFrame {
@@ -1611,6 +1637,31 @@ where
         Ok(())
     }
 
+    /// The next row in document order, unless the projector has to read it.
+    fn next_plain_row(&mut self) -> Result<Option<ProjectedWorksheetRow>, WorksheetProjectorError> {
+        // Rows the projector batched precede the next one.
+        self.row_batch.dispatch(&[], &[], &mut self.ready_rows)?;
+        if let Some(row) = self.ready_rows.pop_front() {
+            return Ok(Some(row));
+        }
+        let (Some(reader), Some(plain_rows)) = (self.reader.as_mut(), self.plain_rows.as_mut())
+        else {
+            return Ok(None);
+        };
+        let row = plain_rows
+            .next_row(reader.source_mut(), &mut self.row_batch.previous_index)
+            .map_err(|error| error.to_string())?;
+        if plain_rows.gives_up() {
+            self.plain_rows = None;
+        }
+        Ok(row.map(|(row, explicit_cells)| ProjectedWorksheetRow {
+            row,
+            projected_bytes: 0,
+            explicit_cells,
+            shared_formulas: Vec::new(),
+        }))
+    }
+
     fn next_item_inner(&mut self) -> Result<WorksheetProjectorItem, WorksheetProjectorError> {
         if let Some(row) = self.ready_rows.pop_front() {
             return Ok(WorksheetProjectorItem::Row(row));
@@ -1634,8 +1685,20 @@ where
             ));
         }
 
+        // The XML reader stops exactly behind a tag, but it may have read into
+        // the markup that ends character data.
+        let mut behind_tag = true;
         loop {
+            if behind_tag
+                && self.plain_rows.is_some()
+                && self.sheet_data_depth == Some(self.frames.len())
+            {
+                if let Some(row) = self.next_plain_row()? {
+                    return Ok(WorksheetProjectorItem::Row(row));
+                }
+            }
             let (namespace, event) = self.read_event()?;
+            behind_tag = matches!(event, Event::Start(_) | Event::Empty(_) | Event::End(_));
             match event {
                 Event::Start(start) => self.process_start(namespace, start)?,
                 Event::Empty(empty) => self.process_empty(namespace, empty)?,
@@ -1740,41 +1803,7 @@ where
     }
 }
 
-impl<S, T> WorksheetRowProjector<BufReader<PackageEntryStream>, S, T>
-where
-    S: AsRef<[SharedString]>,
-    T: AsRef<[String]>,
-{
-    /// Construct the production projector from one operation-bound package
-    /// entry. The reporter is derived before the stream moves into the reader,
-    /// so parser limits and inflation can never be charged to different
-    /// operations.
-    pub(super) fn from_package_entry(
-        entry: PackageEntryStream,
-        shared_strings: S,
-        theme_colors: T,
-    ) -> Result<Self, String> {
-        let part = entry.part_name().to_string();
-        let reporter = entry.limit_reporter()?;
-        let mut projector = Self::with_limits_and_reporter(
-            BufReader::new(entry),
-            shared_strings,
-            theme_colors,
-            HardResourceLimitKind::XmlEventBytes.limit_usize(STREAMED_XML_EVENT_BYTES),
-            HardResourceLimitKind::WorksheetRowProjectionBytes
-                .limit_usize(STREAMED_ROW_PROJECTION_BYTES),
-            HardResourceLimitKind::WorksheetShellProjectionBytes
-                .limit_usize(STREAMED_WORKSHEET_SHELL_BYTES),
-            Some(part),
-            Some(reporter),
-        );
-        // Worksheet reference indexing only consumes cached values.
-        projector.shared_formulas = None;
-        Ok(projector)
-    }
-}
-
-impl<S, T> WorksheetRowProjector<BufReader<Box<dyn Read>>, S, T>
+impl<S, T> WorksheetRowProjector<Box<dyn Read>, S, T>
 where
     S: AsRef<[SharedString]>,
     T: AsRef<[String]>,
@@ -1788,7 +1817,7 @@ where
         shared_formulas: Option<SharedFormulas>,
     ) -> Self {
         let mut projector = Self::with_limits_and_reporter(
-            BufReader::new(source),
+            source,
             shared_strings,
             theme_colors,
             HardResourceLimitKind::XmlEventBytes.limit_usize(STREAMED_XML_EVENT_BYTES),
@@ -1801,6 +1830,28 @@ where
         );
         projector.shared_formulas = shared_formulas;
         projector
+    }
+}
+
+impl WorksheetRowProjector<Box<dyn Read>, Rc<[SharedString]>, Rc<[String]>> {
+    /// Project the cached cells of one operation-bound package entry: every
+    /// row's `index` and `hidden`, and every cell's reference, value and
+    /// `style_index`. Rows may omit everything else. The reporter is derived
+    /// before the stream moves into the reader, so parser limits and inflation
+    /// can never be charged to different operations.
+    pub(super) fn cached_cells(entry: PackageEntryStream) -> Result<Self, String> {
+        let part = entry.part_name().to_string();
+        let reporter = entry.limit_reporter()?;
+        let mut projector = Self::from_owned_reader(
+            Box::new(entry),
+            part,
+            reporter,
+            Rc::from([]),
+            Rc::from([]),
+            None,
+        );
+        projector.cached_cells_only = true;
+        Ok(projector)
     }
 }
 
@@ -2231,6 +2282,111 @@ mod worksheet_streaming_tests {
         assert!(message.contains("xml-context"));
     }
 
+    /// What a reference index reads of a worksheet, or `None` when the
+    /// projector rejects it.
+    #[allow(clippy::type_complexity)]
+    fn cached_cells(
+        xml: &[u8],
+        cached_cells_only: bool,
+    ) -> Option<(Vec<(u32, bool, Vec<crate::Cell>)>, String)> {
+        let mut projector = WorksheetRowProjector::with_limits(
+            xml,
+            &[] as &[SharedString],
+            &[] as &[String],
+            STREAMED_XML_EVENT_BYTES,
+            STREAMED_ROW_PROJECTION_BYTES,
+            STREAMED_WORKSHEET_SHELL_BYTES,
+            None,
+        );
+        projector.shared_formulas = None;
+        projector.cached_cells_only = cached_cells_only;
+        let mut rows = Vec::new();
+        loop {
+            match projector.next_item().ok()? {
+                WorksheetProjectorItem::Row(row) => {
+                    let mut cells = row.row.cells;
+                    for cell in &mut cells {
+                        cell.formula = None;
+                        cell.show_phonetic = false;
+                        if let CellValue::Text {
+                            runs,
+                            phonetic_runs,
+                            phonetic_pr,
+                            ..
+                        } = &mut cell.value
+                        {
+                            *runs = None;
+                            phonetic_runs.clear();
+                            *phonetic_pr = None;
+                        }
+                    }
+                    rows.push((row.row.index, row.row.hidden, cells));
+                }
+                WorksheetProjectorItem::Finished(tail) => return Some((rows, tail.shell_xml)),
+            }
+        }
+    }
+
+    fn assert_plain_rows_match_projector(xml: &[u8]) {
+        assert_eq!(
+            format!("{:?}", cached_cells(xml, true)),
+            format!("{:?}", cached_cells(xml, false)),
+            "{}",
+            String::from_utf8_lossy(xml)
+        );
+    }
+
+    const PLAIN_ROWS: &str = concat!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:d="urn:d" mc:Ignorable="d"><sheetData>"#,
+        r#"<row r="2" spans="1:3" hidden="1" d:dyDescent="0.25"><c r="A2" s="3" t="s"><v>1</v></c><c s="4"/>"#,
+        "\n",
+        r#"<c r="F2" t="str"><f t="shared" si="0">A1&amp;"&lt;"</f><v>a&gt;b</v></c><c t="e"><v>#N/A</v></c><c t="b"><v>1</v></c></row>"#,
+        r#"<row><c r="B3"><v>-1.5E3</v></c><c><v/></c><c t="str"><v></v></c><c t="inlineStr"><is><t xml:space="preserve"> é
+</t></is></c></row><row r="9"/>"#,
+        r#"</sheetData><cols/></worksheet>"#
+    );
+
+    #[test]
+    fn plain_rows_read_the_cached_cells_the_projector_reads() {
+        let (rows, _) = cached_cells(PLAIN_ROWS.as_bytes(), true).expect("plain rows parse");
+        assert_eq!(rows.len(), 3);
+        assert_eq!((rows[0].0, rows[0].1, rows[0].2.len()), (2, true, 5));
+        assert_plain_rows_match_projector(PLAIN_ROWS.as_bytes());
+        // Rows only the projector reads, between and around plain ones.
+        for unplain in [
+            r#"<row r="4"><c r="A4" t="inlineStr"><is><r><t>x</t></r><r><t>y</t></r></is></c></row>"#,
+            r#"<row r="4"><c r="A4"><v>1<!-- c -->2</v></c><!-- c --></row>"#,
+            r#"<row r="4"><c r="A4" t="str"><v><![CDATA[<x>]]></v></c></row>"#,
+            r#"<row r="4"><c r="A4" t="str"><v>&#x41;&#10;</v><extLst><ext/></extLst></c></row>"#,
+            r#"<row r='4'><c r='A4'><v>5</v></c></row>"#,
+            r#"<mc:AlternateContent><mc:Choice Requires="d"><row><c><v>1</v></c></row></mc:Choice><mc:Fallback><row><c><v>2</v></c></row></mc:Fallback></mc:AlternateContent>"#,
+            r#"<row r="4"><mc:AlternateContent><mc:Choice Requires="d"><c><v>1</v></c></mc:Choice><mc:Fallback><c><v>2</v></c></mc:Fallback></mc:AlternateContent></row>"#,
+            r#"<m:row xmlns:m="http://purl.oclc.org/ooxml/spreadsheetml/main"><m:c><m:v>3</m:v></m:c></m:row>"#,
+            r#"<row xmlns="urn:foreign"><c><v>1</v></c></row>"#,
+            r#"<row r="4"><c><v>1</v><v>2</v></c><c r="XFE1"/></row>"#,
+        ] {
+            for count in [1, 12] {
+                let rows = format!("{}<row>", unplain.repeat(count));
+                assert_plain_rows_match_projector(PLAIN_ROWS.replace("<row>", &rows).as_bytes());
+            }
+        }
+        let undeclarable = PLAIN_ROWS.replace("xmlns:d=", "xmlns:<d=");
+        assert_plain_rows_match_projector(undeclarable.as_bytes());
+        // Every single-byte edit of the rows is accepted with the same cells
+        // or rejected, exactly as by the projector.
+        let rows = PLAIN_ROWS.find("<row").unwrap()..PLAIN_ROWS.find("<cols").unwrap();
+        for at in rows {
+            let mut edited = PLAIN_ROWS.as_bytes().to_vec();
+            edited.remove(at);
+            assert_plain_rows_match_projector(&edited);
+            for byte in *b"<&\" 1" {
+                edited = PLAIN_ROWS.as_bytes().to_vec();
+                edited[at] = byte;
+                assert_plain_rows_match_projector(&edited);
+            }
+        }
+    }
+
     #[test]
     fn package_backed_projector_limit_poisons_sibling_operation() {
         const PART: &str = "xl/worksheets/sheet1.xml";
@@ -2263,12 +2419,8 @@ mod worksheet_streaming_tests {
             .begin_operation("inspect")
             .expect("sibling operation starts");
         let entry = operation.open_entry(PART).expect("worksheet stream opens");
-        let mut projector = WorksheetRowProjector::from_package_entry(
-            entry,
-            &[] as &[SharedString],
-            &[] as &[String],
-        )
-        .expect("package projector starts");
+        let mut projector =
+            WorksheetRowProjector::cached_cells(entry).expect("package projector starts");
 
         let error = projector
             .next_item()

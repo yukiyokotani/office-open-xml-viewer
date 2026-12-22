@@ -127,13 +127,15 @@ impl AcquiredSeparator<'_> {
     }
 
     /// The shared native separator consumer has metric participants, not
-    /// authored text, numbering/frame cascades, or tracked-insertion payloads.
+    /// authored text, numbering/frame cascades, or tracked-revision payloads.
     /// sprmCSymbol (MS-DOC 2.6.1/2.9.47) can populate an otherwise empty run;
     /// check the acquired payload before admitting the new short/short class.
     /// Structure and passive-special visibility are checked by standard_rule.
     pub(super) fn metric_only(&self) -> bool {
         let character = |facts: &formatting::DirectRuleControlFacts| {
-            !facts.insertion && facts.run.as_ref().is_none_or(|run| run.text.is_empty())
+            !facts.insertion
+                && !facts.deletion
+                && facts.run.as_ref().is_none_or(|run| run.text.is_empty())
         };
         self.rule
             .as_ref()
@@ -161,7 +163,7 @@ impl AcquiredSeparator<'_> {
     /// paragraph's own height and spacing. The shared wire represents it as
     /// a rule-free paragraph story; admission additionally requires the
     /// metric-only facts the consumer represents (no numbering, frame,
-    /// tracked insertion or symbol text on the mark).
+    /// tracked revision or symbol text on the mark).
     pub(super) fn paragraph_only(&self) -> bool {
         self.source.guard_cp.is_some()
             && self.source.content == "\r"
@@ -187,12 +189,16 @@ impl AcquiredSeparator<'_> {
                     && rule.character.picture.passive_special()
                     && rule.character.run.is_some()
                     && !rule.character.insertion
+                    && !rule.character.deletion
             })
             && self.paragraph.as_ref().is_some_and(|paragraph| {
                 paragraph.source.cp + 1 == self.source.content_cp.end
                     && !paragraph.numbered
                     && !paragraph.framed
-                    && paragraph.mark.as_ref().is_some_and(|mark| !mark.insertion)
+                    && paragraph
+                        .mark
+                        .as_ref()
+                        .is_some_and(|mark| !mark.insertion && !mark.deletion)
             })
     }
 }
