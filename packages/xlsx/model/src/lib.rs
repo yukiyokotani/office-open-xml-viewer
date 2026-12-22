@@ -267,7 +267,10 @@ pub struct Worksheet {
     /// `<fonts>[0]` `<scheme val>` (§18.8.35). Where scheme-marked cells paint
     /// in a theme face, MDW is measured in that face too. Internal wire field,
     /// not part of the public TypeScript model.
-    #[serde(rename = "__defaultFontScheme", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        rename = "__defaultFontScheme",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub default_font_scheme: Option<String>,
     /// Point size of the Normal cell style's font (`builtinId="0"`, else
     /// `<cellStyleXfs>[0]`): the automatic row-height baseline. A cell font
