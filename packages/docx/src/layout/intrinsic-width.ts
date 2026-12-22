@@ -8,7 +8,7 @@ import { LineMeasurementAdapter, kernedSpaceSeamIdentity } from '../line-breaker
 import { condensedSpacingMayFloor, slicedTextMetadata } from '../line-breaker/advance.js';
 import { optionalHyphenBreakAllowed } from '../line-breaker/optional-hyphens.js';
 import { tabAlignmentRole, wordTabGlueUnit } from '../line-breaker/tabs.js';
-import { graphemeClusterOffsets } from '@silurus/ooxml-core';
+import { graphemeClusterOffsets, isCjkBreakChar } from '@silurus/ooxml-core';
 import type { DocTableCell } from '../types.js';
 import { establishedParagraphContext, type ParagraphLayoutContext } from '../layout-context.js';
 import {
@@ -731,13 +731,15 @@ function visitTextAtomWidths(
     append(segment);
     while (segmentIndex + 1 < segments.length) {
       const following = segments[segmentIndex + 1];
-      if (!('text' in following) || following.joinPrev !== true || rubyCellOf(following)) break;
+      if (!('text' in following) || rubyCellOf(following) || (following.joinPrev !== true
+        && !context.kinsoku.lineEndForbidden.has(joinedText.charCodeAt(joinedText.length - 1)))) break;
       append(following);
       segmentIndex += 1;
     }
 
     const explicitBreaks = pieces.flatMap(piece => [...textBreakOffsets(piece.segment.explicitBreaks)]
       .map(offset => piece.start + offset));
+    const wordBreaks = new Set(explicitBreaks);
     const firstVisible = joinedText.search(/\S/u);
     const optionalBreaks = new Map(pieces.flatMap((piece, index) => {
       const markers = piece.segment.optionalHyphen
@@ -793,10 +795,14 @@ function visitTextAtomWidths(
       const atoms: Array<{ text: string; start: number; end: number }> = [];
       let atom = clusters[0];
       for (let index = 1; index < clusters.length; index += 1) {
-        const previous = [...atom.text].at(-1)?.codePointAt(0);
+        const previous = [...clusters[index - 1].text].at(-1)?.codePointAt(0);
         const next = clusters[index].text.codePointAt(0);
+        // WORD_AUTOFIT_LATIN_WORD_WITH_MARK: a word that marks are bound to
+        // divides only where it does without them.
         const breakAllowed = previous !== undefined
           && next !== undefined
+          && (isCjkBreakChar(previous) || isCjkBreakChar(next)
+            || wordBreaks.has(atom.end) || optionalBreaks.has(atom.end))
           && !context.kinsoku.lineEndForbidden.has(previous)
           && !context.kinsoku.lineStartForbidden.has(next);
         if (breakAllowed) {
@@ -819,6 +825,7 @@ function visitTextAtomWidths(
           unbreakable.end,
           measurer,
           characterGrid,
+          optionalBreaks.get(unbreakable.end),
         ))) return;
       }
     }
