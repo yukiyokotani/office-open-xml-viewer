@@ -72,7 +72,31 @@ export const WORD_STRIKE_GEOMETRY = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.3.2.37 strike and §17.3.2.9 dstrike put one or two horizontal lines through the centre of the text and give no geometry. In the PDF exports of Windows Word 16.0.20625 both lines of a double strike have the thickness of the single one and lie one thickness above and one below its centre. Calibri 14pt: 0.96pt thick, centre 3.00pt above the baseline, double 2.04 and 3.96pt. Its superscript, painted at 9pt: 0.60pt thick, centre 1.98pt above the raised baseline, double 1.38 and 2.58pt, so the lines take the size of the raised text. Public specimen docx-037 section E (9pt text of another face): 0.48pt thick, centre 2.64pt, double 2.16 and 3.12pt. Library reading: thickness and centre are those of the hyphen of the selected face at the size a superscript or subscript is painted at (subscript has no control); small capitals keep the size of the run, so that one word is struck at one height.',
+  description: 'ECMA-376 §17.3.2.37 strike and §17.3.2.9 dstrike put one or two horizontal lines through the centre of the text and give no geometry. In the PDF exports of Windows Word 16.0.20625 both lines of a double strike have the thickness of the single one and lie one thickness above and one below its centre. Calibri 14pt: 0.96pt thick, centre 3.00pt above the baseline, double 2.04 and 3.96pt. Its superscript, painted at 9pt: 0.60pt thick, centre 1.98pt above the raised baseline, double 1.38 and 2.58pt, so the lines take the size of the raised text. Public specimen docx-037 section E (9pt text of another face): 0.48pt thick, centre 2.64pt, double 2.16 and 3.12pt. Calibri 12 and 24pt and Times New Roman 12 and 24pt, alone and inside a struck sequence of any colour: superscript and subscript have the same lines, those of their painted size (Calibri 12pt, painted at 8.04pt: 0.48pt thick, centre 1.80pt), and each part of the sequence keeps its own. Library reading: thickness and centre are those of the hyphen of the selected face at the size a superscript or subscript is painted at (Word follows the strikeout metrics of the font, which Canvas does not give: Times New Roman 24pt is 1.20pt thick with its centre at 5.64pt, its hyphen 1.77 and 5.39pt); small capitals keep the size of the run, so that one word is struck at one height.',
+});
+
+export const WORD_SHIFTED_UNDERLINE_GEOMETRY = defineCompatibilityRule({
+  id: 'word-shifted-underline-geometry',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'shifted-text-rule-controls',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.2.40 u and §17.3.2.42 vertAlign do not say where the underline of raised or lowered text lies. In the PDF exports of Windows Word 16.0.20625 (single, double and thick, Calibri 14pt and Times New Roman 24pt) the underline of superscript or subscript text alone has the thickness and the distance from its own baseline of the painted size: Calibri 14pt 0.96pt thick, centre 2.04pt below the baseline; painted at 9pt 0.60 and 1.26pt. In an underlined sequence a superscript takes the line of the text on the baseline beside it, at that height and thickness, in its own underline colour; a subscript keeps the line of its painted size below its own baseline, and the line breaks there. Text raised by w:position, underlined in the same colour, shares the line in the same way; in another colour it is not measured and keeps the line of its own height. The library does the same with the low line of the selected face. Library policy where nothing is measured: the text on the baseline must touch the superscript, directly or through other superscripts, and have the same underline style; the one before it wins over the one after it. A superscript that touches only a subscript shares one line with it at the lower height.',
+});
+
+export const WORD_THICK_UNDERLINE_GEOMETRY = defineCompatibilityRule({
+  id: 'word-thick-underline-geometry',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'shifted-text-rule-controls',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.18.99 ST_Underline thick is a single thick line without a given size. In the PDF exports of Windows Word 16.0.20625 its upper edge lies half as far below the baseline as that of the single line, and its thickness is half the single thickness plus that half distance, or plus 1pt where the distance is smaller. Thickness and upper edge: Calibri 14pt 1.44 and 0.84pt (single 0.96 and 1.56pt), painted at 9pt 1.32 and 0.48pt (0.60 and 0.96pt); Times New Roman 24pt 1.92 and 1.32pt (1.20 and 2.64pt), painted at 15.48pt 1.32 and 0.84pt (0.72 and 1.68pt). The library applies this to the low line of the selected face, and keeps the line below the ink of the text as for every underline. The heavy dotted, dashed and wavy styles have no control and keep the single thickness.',
 });
 
 export const WORD_LINE_BACKGROUND_ORDER = defineCompatibilityRule({
@@ -190,7 +214,7 @@ export const WORD_TRACK_CHANGE_BAR = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.13 defines no display of revisions. Windows Word 16.0.20625 (default track-changes options, PDF export with markup) draws a black vertical bar 0.72pt wide near the middle of the left margin (24.96 to 25.68pt from the page edge, margin 50.04pt) beside every line of the body and of the header that contains revised text, and none beside the paragraph without. The bar of a line in a table row covers that line at its place on the page, once for the two revised cells of the row, and joins the bar of the line above it. The library draws a bar 0.75pt wide at half the margin beside each such line of the body, header and footer, one for lines side by side. Not measured, library policy: footers, several columns (one bar position for all), rotated cell text (the extent of its line down the page), and no bars for footnotes, endnotes and text boxes.',
+  description: 'ECMA-376 §17.13 defines no display of revisions. Windows Word 16.0.20625 (default track-changes options, PDF export with markup) draws a black bar 0.72pt wide in the margin where the lines of the page start, beside every line that contains revised text and none beside the others: lines of the body, headers, footers, footnotes, endnotes and table rows, and of text boxes on the line or floating anywhere on the page, always in the margin of the page. The bar of a table line covers that line at its place on the page, once for the two revised cells of the row, and joins the bar of the line above it. It starts at half the margin and at most 36pt before the text: 24.96pt from the page edge in a margin of 50.04pt, 36.00 in 72pt, 54.00 in 90pt (in a vertical section too), 108.02 in 144pt. In a tbRl section the bars of the body and of its footnotes are horizontal, in the top margin above their lines. Its horizontal header and footer and its tables, which are laid out upright, have no bar beside their lines; for the header line and for the table line Word draws one short stray piece in the top margin, which matches neither the line nor its cell or row, and which the library omits. The library draws a bar 0.75pt wide at the same place. Not measured, library policy: several columns (one bar position for all), rotated text of a cell or text box (the extent of its line on the page), and lines that are clipped away (no bar; a line cut in part has its whole bar).',
 });
 
 const NO_TRACK_CHANGE_DECORATION = Object.freeze({

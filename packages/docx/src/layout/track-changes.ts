@@ -17,8 +17,9 @@ import {
   WORD_TRACK_CHANGE_NO_AUTHOR_COLOR,
   wordTrackChangeDecoration,
 } from './paint-compatibility.js';
-import { composeAffine, mapAffinePoint, translationAffine } from './affine.js';
-import { tableCellBlockPlacement } from './table-cell-placement.js';
+import { inverseMapAxisAlignedRect } from './affine.js';
+import { transformRect } from './coordinate-space.js';
+import { lineGeometryForPage, type LineGeometry } from './text-index.js';
 import type { RunTypographyAcquisitionInput } from './typography-input.js';
 import type { LayoutBlockRepository } from './layout-source-store.js';
 import type {
@@ -26,10 +27,7 @@ import type {
   DocumentLayout,
   LineLayout,
   Matrix2DData,
-  ParagraphLayout,
-  PointPt,
   SourceRef,
-  TableLayout,
 } from './types.js';
 
 interface RevisionRunShape {
@@ -161,6 +159,9 @@ export function createRevisionAuthorColorResolver(
 /** ECMA-376 defines no bar geometry; the hairline weight is the fixed
  * convention claimed by the `word-track-change-bar` compatibility rule. */
 const CHANGE_BAR_WIDTH_PT = 0.75;
+/** From the edge of the text to the bar's outer edge, in a margin that is
+ * twice as wide or wider. */
+const CHANGE_BAR_DISTANCE_PT = 36;
 
 function lineHasRevisionText(line: LineLayout): boolean {
   return line.placements.some(
@@ -168,46 +169,24 @@ function lineHasRevisionText(line: LineLayout): boolean {
   );
 }
 
-type VerticalExtent = Readonly<{ yPt: number; heightPt: number }>;
+/** An extent across the lines of the text, in the coordinates of a page root. */
+type LineExtent = Readonly<{ yPt: number; heightPt: number }>;
 
-/** The vertical extent on the page of every revision line of a paragraph or
- * table, whose coordinates `toPage` maps to the page. The lines of a cell are
- * in the coordinates of its block, which is placed as paint places it
- * (canvas-table.ts). */
-function revisionLineExtents(
-  node: ParagraphLayout | TableLayout,
-  toPage: Matrix2DData = translationAffine(0, 0),
-): readonly VerticalExtent[] {
-  if (node.kind === 'paragraph') {
-    return node.lines.filter(lineHasRevisionText).map(({ bounds }) => {
-      // (A line of rotated cell text runs down the page.)
-      const from = mapAffinePoint(toPage, bounds).yPt;
-      const to = mapAffinePoint(toPage, {
-        xPt: bounds.xPt + bounds.widthPt, yPt: bounds.yPt + bounds.heightPt,
-      }).yPt;
-      return { yPt: Math.min(from, to), heightPt: Math.abs(to - from) };
-    });
-  }
-  const placed = (child: ParagraphLayout | TableLayout, at: PointPt, space: Matrix2DData) =>
-    revisionLineExtents(child, composeAffine(space, translationAffine(
-      at.xPt - child.flowBounds.xPt, at.yPt - child.flowBounds.yPt,
-    )));
-  const inCells = node.rows.flatMap((row) => row.cells.flatMap((cell) => {
-    if (cell.verticalMerge === 'continue' && cell.visualMergeOwnership !== 'continuation') return [];
-    const rotated = cell.verticalText && composeAffine(toPage, cell.verticalText.transform);
-    return cell.blocks.flatMap((block) => rotated
-      ? placed(block.layout, { xPt: cell.contentBounds.xPt, yPt: block.offsetPt }, rotated)
-      : placed(block.layout, tableCellBlockPlacement(cell, block), toPage));
-  }));
-  // A resolved floating table is placed on the page itself.
-  return [...inCells, ...(node.resolvedFloatingTables ?? []).flatMap((floating) =>
-    placed(floating.child, floating, translationAffine(0, 0)))];
+/** Whether the clips `line` is painted under leave nothing of it. */
+function isClippedAway({ line, pointToPage, clips }: LineGeometry): boolean {
+  if (clips.length === 0) return false;
+  const bounds = transformRect(pointToPage, line.bounds);
+  return clips.some((clip) => {
+    const visible = transformRect(clip.pointToPage, clip.bounds);
+    return bounds.xPt >= visible.xPt + visible.widthPt || visible.xPt >= bounds.xPt + bounds.widthPt
+      || bounds.yPt >= visible.yPt + visible.heightPt || visible.yPt >= bounds.yPt + bounds.heightPt;
+  });
 }
 
 /** One extent for lines that lie side by side, as those of the cells of a row
  * do; lines that only touch keep their own. */
-function mergeOverlapping(extents: readonly VerticalExtent[]): readonly VerticalExtent[] {
-  const merged: VerticalExtent[] = [];
+function mergeOverlapping(extents: readonly LineExtent[]): readonly LineExtent[] {
+  const merged: LineExtent[] = [];
   for (const extent of [...extents].sort((left, right) => left.yPt - right.yPt)) {
     const last = merged[merged.length - 1];
     const lastEndPt = last ? last.yPt + last.heightPt : -Infinity;
@@ -221,31 +200,42 @@ function mergeOverlapping(extents: readonly VerticalExtent[]): readonly Vertical
 
 /**
  * Markup-view post-pass (`word-track-change-bar`): attach one margin bar per
- * line of the body, header or footer that retains revision content, centered
- * in the left page margin; lines side by side share one. Pure geometry
- * translation over the completed layers — no measurement, no repagination —
- * mirroring the §17.6.8 line-number composition pass. Pages
- * without revision lines are returned unchanged, and the default final-view
- * variant never runs this (its layouts carry no `changeBars` at all).
+ * painted line that retains revision content, in the margin where the lines of
+ * the page start; lines side by side share one. A vertical page has its bars
+ * where its section transform puts them, and none for its upright header,
+ * footer and tables. Pure geometry translation over the completed layers — no
+ * measurement, no repagination — mirroring the §17.6.8 line-number
+ * composition pass. Pages without revision lines are returned unchanged, and
+ * the default final-view variant never runs this (its layouts carry no
+ * `changeBars` at all).
  */
 export function attachTrackChangeBars(layout: DocumentLayout): DocumentLayout {
   let attached = false;
-  const pages = layout.pages.map((page) => {
-    const lines = mergeOverlapping([page.layers.header, page.layers.body, page.layers.footer].flatMap(
-      (nodes) => nodes.flatMap((node) =>
-        node.kind === 'paragraph' || node.kind === 'table' ? revisionLineExtents(node) : []),
-    ));
-    if (lines.length === 0) return page;
+  const pages = layout.pages.map((page, pageIndex) => {
+    const upright = new Set(page.layers.roots
+      .filter((root) => root.coordinateSpace === 'upright-physical').map(({ node }) => node.id));
+    // The transforms of the roots with revised lines (the sections of a page
+    // may differ in theirs), by value.
+    const spaces = new Map<string, { toPage: Matrix2DData; extents: LineExtent[] }>();
+    for (const geometry of lineGeometryForPage(layout, pageIndex)) {
+      const { line, pointToPage, rootNodeId, rootPointToPage: toPage } = geometry;
+      if (!lineHasRevisionText(line) || upright.has(rootNodeId) || isClippedAway(geometry)) continue;
+      const extent = inverseMapAxisAlignedRect(toPage, transformRect(pointToPage, line.bounds));
+      if (!extent) continue;
+      const key = [toPage.a, toPage.b, toPage.c, toPage.d, toPage.e, toPage.f].join();
+      const space = spaces.get(key) ?? { toPage, extents: [] };
+      spaces.set(key, space);
+      space.extents.push(extent);
+    }
+    if (spaces.size === 0) return page;
     attached = true;
-    const xPt = Math.max(0, page.section.geometry.marginLeft / 2 - CHANGE_BAR_WIDTH_PT / 2);
-    const changeBars: readonly ChangeBarLayout[] = Object.freeze(lines.map((line) => Object.freeze({
-      bounds: Object.freeze({
-        xPt,
-        yPt: line.yPt,
-        widthPt: CHANGE_BAR_WIDTH_PT,
-        heightPt: line.heightPt,
-      }),
-    })));
+    const { marginLeft } = page.section.geometry;
+    const xPt = Math.max(0, marginLeft - Math.min(CHANGE_BAR_DISTANCE_PT, marginLeft / 2));
+    const changeBars: readonly ChangeBarLayout[] = Object.freeze([...spaces.values()].flatMap(
+      ({ toPage, extents }) => mergeOverlapping(extents).map(({ yPt, heightPt }) => Object.freeze({
+        bounds: Object.freeze(transformRect(toPage, { xPt, yPt, widthPt: CHANGE_BAR_WIDTH_PT, heightPt })),
+      })),
+    ));
     return Object.freeze({ ...page, changeBars });
   });
   return attached ? Object.freeze({ ...layout, pages: Object.freeze(pages) }) : layout;

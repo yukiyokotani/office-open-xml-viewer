@@ -50,6 +50,77 @@ test('fractional unchanged-text paint and advances equal main bit for bit', asyn
   expect(streams).toEqual(mainSpacingStreams);
 });
 
+// #1981: what trackedCursivePieces plans must draw the joined forms, marks and
+// ligatures the engine draws in the shaped run. At zero tracking the pieces
+// reassemble that run, so the run itself is the expectation, whatever face the
+// host has. An engine that spaces joined letters plans only letters past the
+// floor; `letters` withholds that ability from the plan so that they are drawn
+// here too. Marks and brackets go through the engine as it is.
+test('tracked cursive pieces reassemble the shaped run', async ({ page }) => {
+  await page.goto('/tests/visual/conformance-fixture.html');
+  const results = await page.evaluate(async () => {
+    const { trackedCursivePieces } = await import('/src/layout/cursive-tracking.ts');
+    const size = 48;
+    const width = 700;
+    const surfaces: Record<string, () => HTMLCanvasElement | OffscreenCanvas> = {
+      dom: () => Object.assign(document.createElement('canvas'), { width, height: 200 }),
+      offscreen: () => new OffscreenCanvas(width, 200),
+    };
+    const texts = [
+      ...['محمد', 'سلام', 'كتابة', 'الله', 'الإلآ'].map((text) => ({ text, letters: true })),
+      ...['بِسْمِ', 'اللَّهِ', 'مُحَمَّدٌ', '(محمد)'].map((text) => ({ text, letters: false })),
+    ];
+    return Object.entries(surfaces).flatMap(([surface, create]) => texts.map(({ text, letters }) => {
+      const open = () => {
+        const ctx = create().getContext('2d') as CanvasRenderingContext2D;
+        // Named faces first: a face reached by fallback may decline (WebKit).
+        ctx.font = `${size}px "DejaVu Sans", FreeSerif, "Geeza Pro", sans-serif`;
+        ctx.direction = 'rtl';
+        ctx.textAlign = 'left';
+        return ctx;
+      };
+      const measuring = open();
+      const measure = (part: string, letterSpacingPt = 0) => {
+        measuring.letterSpacing = `${letters ? 0 : letterSpacingPt}px`;
+        const metrics = measuring.measureText(part);
+        return {
+          advancePt: metrics.width,
+          xMinPt: -metrics.actualBoundingBoxLeft,
+          xMaxPt: metrics.actualBoundingBoxRight,
+          ascentPt: metrics.actualBoundingBoxAscent,
+          descentPt: metrics.actualBoundingBoxDescent,
+        };
+      };
+      const pieces = trackedCursivePieces({
+        text, direction: 'rtl', scaleX: 1, fontSizePt: size, elongated: false,
+        boxAdvancePt: measure(text).advancePt, spacingPt: () => 0, measure,
+      });
+      const alpha = (draw: (ctx: CanvasRenderingContext2D) => void) => {
+        const ctx = open();
+        draw(ctx);
+        return ctx.getImageData(0, 0, width, 200).data.filter((_, index) => index % 4 === 3);
+      };
+      const run = alpha((ctx) => ctx.fillText(text, 100, 110));
+      const joined = alpha((ctx) => pieces?.forEach((piece) => ctx.fillText(piece.text, 100 + piece.offsetPt, 110)));
+      let ink = 0;
+      let difference = 0;
+      run.forEach((value, index) => {
+        ink += value;
+        difference += Math.abs(value - joined[index]!);
+      });
+      return { surface, text, pieces: pieces?.length ?? 0, ink, share: difference / ink };
+    }));
+  });
+  for (const result of results) {
+    expect(result.ink).toBeGreaterThan(0);
+    if (result.pieces > 0) expect(result.share, JSON.stringify(result)).toBeLessThan(0.02);
+  }
+  expect(results.find((result) => result.text === 'محمد')!.pieces).toBe(4);
+  const planned = (surface: string) =>
+    results.filter((result) => result.surface === surface).map((result) => result.pieces);
+  expect(planned('offscreen')).toEqual(planned('dom'));
+});
+
 for (let index = 0; index < CONFORMANCE_CASES.length; index += 1) {
   const testCase = CONFORMANCE_CASES[index]!;
   test(testCase.id, async ({ page }) => {
@@ -158,7 +229,10 @@ test('unselected literal soft hyphens preserve contextual cs paint in every brow
 // The recording-canvas test pins the exact main font/coordinates. Here a native
 // whole-run Canvas draw is the bitmap expectation, so real kerning and Arabic
 // joining are exercised without OS-specific stored screenshots. This contract
-// also passes on origin/main 4bcb91c487e38393aadb3f3b70a732adf2c7b708.
+// also passes on origin/main 4bcb91c487e38393aadb3f3b70a732adf2c7b708. Where the
+// engine does not space joined letters, tracked Arabic is drawn as joined
+// pieces (#1981, trackedCursivePieces): their letters, order and extent are
+// checked instead.
 test('kerning and Arabic joining preserve whole-run paint with character spacing', async ({ page }) => {
   test.setTimeout(60_000);
   await page.goto('/tests/visual/conformance-fixture.html');
@@ -167,11 +241,17 @@ test('kerning and Arabic joining preserve whole-run paint with character spacing
     const { renderDocumentToCanvas } = await import('/src/renderer.ts');
     const cases = [
       ...['AV', 'To'].flatMap(text => [undefined, 21, 20].flatMap(kerning =>
-        [0, 2].map(charSpacing => ({ text, kerning, charSpacing, cs: false })))),
-      ...[0, 2].map(charSpacing => ({ text: 'سلام', kerning: undefined, charSpacing, cs: true })),
+        [0, 2].map(charSpacing => ({ text, kerning, charSpacing, cs: false, pitches: 2 })))),
+      // One pitch for a letter or a lam-alef ligature, none for a mark.
+      ...[0, 2].map(charSpacing => ({ text: 'سلام', kerning: undefined, charSpacing, cs: true, pitches: 3 })),
+      ...[0, 2, -0.5].map(charSpacing => ({ text: 'مُحَمَّدٌ', kerning: undefined, charSpacing, cs: true, pitches: 4 })),
     ];
+    const letter = document.createElement('canvas').getContext('2d') as CanvasRenderingContext2D;
+    const unspaced = letter.measureText('م').width;
+    letter.letterSpacing = '1px';
+    const spacesJoins = letter.measureText('م').width > unspaced + 0.5;
     const results = [];
-    for (const { text, kerning, charSpacing, cs } of cases) {
+    for (const { text, kerning, charSpacing, cs, pitches } of cases) {
       const run = { type: 'text', text, kerning, charSpacing, cs,
         fontFamily: 'Arial', fontFamilyCs: 'Arial', fontSize: 20,
         bold: false, italic: false, underline: false, strikethrough: false,
@@ -197,7 +277,8 @@ test('kerning and Arabic joining preserve whole-run paint with character spacing
         fillText(value, x, y);
       };
       await renderDocumentToCanvas(model, canvas, 0, { width: 300, dpr: 1 });
-      if (fills.length !== 2) throw new Error(`Expected two contextual draws for ${text}`);
+      const pieces = cs && charSpacing !== 0 && !spacesJoins;
+      if (!pieces && fills.length !== 2) throw new Error(`Expected two contextual draws for ${text}`);
 
       const reference = document.createElement('canvas');
       reference.width = canvas.width;
@@ -214,20 +295,33 @@ test('kerning and Arabic joining preserve whole-run paint with character spacing
       expected.fontKerning = kerning === 20 || cs ? 'normal' : 'none';
       // Measure the whole string with zero tracking, then add authored pitch.
       // Measuring individual glyphs would lose the pair/joining advance.
-      const advance = expected.measureText(text).width + [...text].length * charSpacing;
+      const advance = expected.measureText(text).width + pitches * charSpacing;
       expected.letterSpacing = `${charSpacing}px`;
       expected.fillText(text, 0, fills[0].y);
-      expected.font = fills[1].font;
+      expected.font = fills.at(-1)!.font;
       expected.fontKerning = 'none';
       expected.letterSpacing = '0px';
       expected.fillText('|', advance, fills[0].y);
-      results.push({ text, kerning, charSpacing, cs, fills, advance,
+      results.push({ text, kerning, charSpacing, cs, pieces, fills, advance,
         bitmapMatches: canvas.toDataURL() === reference.toDataURL() });
     }
     return results;
   });
-  expect(results).toHaveLength(14);
+  expect(results).toHaveLength(17);
   for (const result of results) {
+    if (result.pieces) {
+      const letters = result.fills.slice(0, -1);
+      expect(letters.map((fill) => fill.text.replace(/\u200D/gu, '')).join('')).toBe(result.text);
+      expect(letters.every((fill) => fill.letterSpacing === '0px')).toBe(true);
+      // Right to left, inside the advance the layout gave the run (the last
+      // letter reaches past it by a negative pitch).
+      expect(letters.every((fill, index) => fill.x >= Math.min(0, result.charSpacing) - 0.001
+        && fill.x < (letters[index - 1]?.x ?? result.advance))).toBe(true);
+      expect(result.fills.at(-1)).toMatchObject({ text: '|', x: expect.closeTo(result.advance, 3) });
+      expect(result.fills.every((fill) => fill.y === result.fills[0].y && fill.fontKerning === (
+        fill.text === '|' ? 'none' : 'normal'))).toBe(true);
+      continue;
+    }
     expect(result.fills.map(({ text, x, y, letterSpacing, fontKerning }) =>
       // Chrome can serialize zero tracking as "" after context save/restore.
       // Unit tests pin the exact assigned strings; compare native zero by value.

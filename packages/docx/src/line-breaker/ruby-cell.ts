@@ -5,7 +5,6 @@ import type { VerticalGlyphMeasurementService } from '../layout/measurement-capa
 import { rubyGuideShapeRequest } from '../layout/text.js';
 import {
   WORD_RUBY_ALIGN_PLACEMENT,
-  WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM,
   wordArabicTextKerned,
   wordRubyBaseOffset,
   wordRubyGuideSpacing,
@@ -43,6 +42,8 @@ export function joinsCursively(text: string): boolean {
 
 /** One face a shaped guide selects, for the guide's head extent. */
 export interface RubyGuideFaceBox {
+  /** The face's horizontal single line per em: its admitted design box, else
+   * its measured font box. */
   readonly boxPerEm: number;
   readonly text: string;
   readonly farEast: boolean | undefined;
@@ -513,20 +514,18 @@ export function rubyCellGeometry(s: LayoutTextSeg, inputs: RubyCellInputs): Ruby
   const basePx = pieces.reduce((sum, piece) => sum + inputs.baseAdvancePx(piece), 0);
   // The guide's own faces bound its extent, each by its own box and class.
   const guideFaces = shapes && shapes.length > 0 && sizePx > 0
-    ? shapes.flatMap(({ shape }) => shape.spans.map((span): RubyGuideFaceBox => ({
-      boxPerEm: (span.ascentPt + span.descentPt) / sizePx,
-      text: span.text,
-      farEast: group.guideFarEastClass?.(span.font, span.text),
-    })))
+    ? shapes.flatMap(({ shape }) => shape.spans.map((span): RubyGuideFaceBox => {
+      const line = group.guideFaceLine?.(span.font, span.text);
+      return {
+        boxPerEm: line?.boxPerEm ?? (span.ascentPt + span.descentPt) / sizePx,
+        text: span.text,
+        farEast: line?.farEast,
+      };
+    }))
     : undefined;
-  // A column stands beside the base: it does not widen it, and the base's
-  // last letter gives back its narrowing (segment-builder).
+  // A column stands beside the base, from the end of its last narrowed
+  // letter (segment-builder): it does not widen it.
   const columnAcrossPx = columnGuide ? inputs.columnAcrossPx(guideFaces) : 0;
-  // Only where the narrowing acted (fitText and a snapToChars cell replace
-  // the character spacing it is applied through).
-  const columnRestorePx = columnGuide && inputs.snapPitchPx === undefined
-    && pieces.every((piece) => piece.fitTextRegionIndex === undefined)
-    ? WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM * pieces[edgePieces(group).trailing]!.fontSize * inputs.scale : 0;
   // Only an authored alignment widens the base to a longer guide.
   const widenedPx = columnGuide ? basePx : ruby.align ? Math.max(basePx, guidePx) : basePx;
   // Only the distributed alignments space a longer base's guide letter by
@@ -536,7 +535,7 @@ export function rubyCellGeometry(s: LayoutTextSeg, inputs: RubyCellInputs): Ruby
   const units = cells ? verticalUnits(cells, spaced) : horizontal ?? [];
   const pitch = inputs.snapPitchPx;
   const advancePx = columnGuide
-    ? basePx + columnRestorePx + columnAcrossPx
+    ? basePx + columnAcrossPx
     : pitch && pitch > 0 && widenedPx > basePx
       ? Math.ceil(widenedPx / pitch - 1e-9) * pitch
       : widenedPx;
@@ -562,7 +561,7 @@ export function rubyCellGeometry(s: LayoutTextSeg, inputs: RubyCellInputs): Ruby
     raisePx: columnGuide ? 0 : inputs.reservePx - (inputs.verticalLine && ruby.align === 'rightVertical' ? sizePx / 2 : 0),
     headPx: columnGuide ? 0 : inputs.headPx(guideFaces),
     vertical: cells !== undefined,
-    ...(columnGuide ? { column: { axisPx: basePx + columnRestorePx + columnAcrossPx / 2, lengthPx: guidePx } } : {}),
+    ...(columnGuide ? { column: { axisPx: basePx + columnAcrossPx / 2, lengthPx: guidePx } } : {}),
   };
   group.cell = cell;
   return cell;
