@@ -117,14 +117,14 @@ export function lineBoxHeight(
   // height (`gridCountSinglePx`), per
   // `word-east-asian-grid-line-allocation`; the substituted Canvas glyph box is
   // not used because it can overstate the source resource's design height.
-  // Known non-FE Latin design profiles use WORD_LATIN_DESIGN_GRID_CELLS;
-  // unclassified/FE profiles retain their natural height above a one-cell floor. ECMA-376 Part 1 defines only the natural ≤ pitch case
+  // Latin text of a face with a known class uses WORD_LATIN_DESIGN_GRID_CELLS;
+  // other faces retain their natural height above a one-cell floor. ECMA-376 Part 1 defines only the natural ≤ pitch case
   // (§17.6.5 / §17.3.1.32), so `word-east-asian-grid-line-allocation` gates
   // whole-cell allocation on the line's script.
   const gridSingleCell = (): number => {
     if (!eastAsian) {
       // WORD_LATIN_DESIGN_GRID_CELLS admits design metrics only; unknown
-      // Canvas boxes and Far-East reference faces keep the existing floor.
+      // Canvas boxes keep the existing floor.
       return wordLatinDesignGridSingleHeight(natural, pitchPx, latinGridCountSinglePx);
     }
     // `word-east-asian-grid-line-allocation`: count cells from the source face's

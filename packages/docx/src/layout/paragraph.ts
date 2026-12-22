@@ -230,6 +230,7 @@ export {
   prepareBodyFrameMetadata,
 } from './frame.js';
 export type { BodyFrameGroup } from './frame.js';
+import { reloadParagraphSessionOf } from './reload-paragraph-cache.js';
 import type { ParagraphAcquisitionInput, ParagraphImageRun, ParagraphLayoutSource, ParagraphShapeRun } from './text.js';
 import type { VerticalGlyphMeasurementService } from './measurement-capabilities.js';
 import { uprightDrawingMovePt, type UprightBlockPageIndex } from './upright-block-index.js';
@@ -8182,8 +8183,17 @@ class ParagraphAnchorReflowNonConvergenceError extends LayoutInvariantError {
   }
 }
 
-interface AcquiredParagraphResult {
-  readonly measured: MeasuredParagraph;
+/** What callers may read of the measurement beside the layout. The measured
+ * segments are optional: they hold the document's text service, so a
+ * result another document made comes without them (reload-paragraph-cache.ts). */
+export type ParagraphMeasurementOutcome = Omit<MeasuredParagraph, 'lines'> & Readonly<{
+  lines: readonly (Omit<MeasuredParagraph['lines'][number], 'layout'> & Readonly<{
+    layout: Omit<LayoutLine, 'segments'> & Partial<Pick<LayoutLine, 'segments'>>;
+  }>)[];
+}>;
+
+export interface AcquiredParagraphResult {
+  readonly measured: ParagraphMeasurementOutcome;
   readonly layout: ParagraphLayout;
   readonly layoutWithCarriedNoteMarginBottom?: (marginBottomPt: number) => ParagraphLayout;
 }
@@ -9213,6 +9223,17 @@ export function acquireParagraphResult(
     : cache!.get(paragraph, cacheKey) as AcquiredParagraphResult | undefined;
   if (cached) return cached;
   cache?.noteMiss();
+  // Only a miss of the document's own cache asks the realm's, and it is
+  // charged as a measurement: the work limits see the same document whether or
+  // not another one measured the paragraph before.
+  const reload = cache && !continuation
+    ? reloadParagraphSessionOf(options.environment.layoutServices?.text) : undefined;
+  const dependsOnPosition = reload !== undefined && lineBreakingDependsOnPosition(paragraph, options);
+  const reused = reload?.find(paragraph, options, dependsOnPosition);
+  if (reused?.placed) {
+    cache!.set(paragraph, cacheKey!, reused.placed);
+    return reused.placed;
+  }
   // Defer the second serialization until the exact placement misses. The
   // first eligible miss must still retain a template: pagination may next
   // acquire that paragraph at a different Y during convergence.
@@ -9220,9 +9241,13 @@ export function acquireParagraphResult(
     && cache
     ? paragraphAcquisitionKey(cache, paragraph, options, continuation, true)
     : undefined;
-  const lineTemplate = reusableLineKey === undefined
+  let lineTemplate = reusableLineKey === undefined
     ? undefined
     : cache!.getLineBreaking(paragraph, reusableLineKey) as MeasuredParagraph | undefined;
+  if (!lineTemplate && reusableLineKey !== undefined && reused?.lines) {
+    lineTemplate = reused.lines;
+    cache!.setLineBreaking(paragraph, reusableLineKey, lineTemplate);
+  }
   const externallyOwnedOccurrenceIds = externalExclusionOccurrenceIds(options.exclusions);
   const occurrenceIds = new Set(paragraph.runs.flatMap((run) =>
     anchoredPayloadRun(run) ? [run.anchorAcquisitionInput!.occurrenceId] : []));
@@ -9506,6 +9531,8 @@ export function acquireParagraphResult(
     if (reusableLineKey !== undefined && !lineTemplate && !immutableMeasured.markOnly) {
       cache!.setLineBreaking(paragraph, reusableLineKey, immutableMeasured);
     }
+    reload?.record(paragraph, options, dependsOnPosition, reused?.handle,
+      lineTemplate || immutableMeasured.markOnly || dependsOnPosition ? undefined : immutableMeasured, acquired);
     return acquired;
   } catch (error) {
     if (error instanceof ExactConvergenceError) {
