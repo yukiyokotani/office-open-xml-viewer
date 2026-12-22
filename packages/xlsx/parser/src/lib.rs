@@ -2481,8 +2481,8 @@ fn parse_projected_worksheet(
                         }
                         "expression" | "containsBlanks" | "notContainsBlanks" | "containsText"
                         | "notContainsText" | "beginsWith" | "endsWith" | "containsErrors"
-                        | "notContainsErrors" => {
-                            // For `containsBlanks`/`notContainsBlanks`/`containsText` etc.,
+                        | "notContainsErrors" | "timePeriod" => {
+                            // For `containsBlanks`/`containsText`/`timePeriod` etc.,
                             // Excel serializes an equivalent boolean formula (e.g.
                             // `LEN(TRIM(C8))>0`) as the rule's `<formula>` child
                             // (ECMA-376 §18.3.1.10). Evaluate as an expression rule.
@@ -6170,7 +6170,7 @@ mod conditional_format_tests {
             "aboveAverage",
             "duplicateValues",
             "uniqueValues",
-            "timePeriod",
+            "expression",
             "colorScale",
             "dataBar",
             "iconSet",
@@ -6345,11 +6345,13 @@ mod conditional_format_tests {
             assert!(rule.get("min").is_none());
         }
         let standard = parse_cf_rules(
-            r#"<conditionalFormatting sqref="A1"><cfRule type="timePeriod" priority="1"><formula>TODAY()</formula></cfRule><cfRule type="timePeriod" priority="2"/></conditionalFormatting>"#,
+            r#"<conditionalFormatting sqref="A1"><cfRule type="timePeriod" priority="1"><formula>FLOOR(A1,1)=TODAY()</formula></cfRule><cfRule type="futureRule" priority="2"><formula>TRUE</formula></cfRule></conditionalFormatting>"#,
         );
         let rules = serde_json::to_value(standard).unwrap();
-        assert_eq!(rules[0]["unsupportedFormulaPhases"], 1);
-        assert!(rules[1].get("unsupportedFormulaPhases").is_none());
+        // Excel writes the date comparison of a timePeriod rule as its formula.
+        assert_eq!(rules[0]["type"], "expression");
+        assert_eq!(rules[0]["formula"], "FLOOR(A1,1)=TODAY()");
+        assert_eq!(rules[1]["unsupportedFormulaPhases"], 1);
     }
 
     #[test]

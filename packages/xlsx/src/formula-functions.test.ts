@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createFormulaWorkBudget, evaluateFormula } from './formula.js';
 import type { Cell, CellValue, DefinedName } from './types.js';
 
@@ -202,4 +202,32 @@ describe('calendar functions', () => {
       }
     }
   });
+});
+
+it("evaluates the formulas Excel writes for its date-occurring presets", () => {
+  vi.useFakeTimers();
+  // Wednesday 2024-05-15.
+  vi.setSystemTime(new Date(2024, 4, 15, 12));
+  const presets: Record<string, string> = {
+    yesterday: 'FLOOR(A1,1)=TODAY()-1',
+    today: 'FLOOR(A1,1)=TODAY()',
+    tomorrow: 'FLOOR(A1,1)=TODAY()+1',
+    last7Days: 'AND(TODAY()-FLOOR(A1,1)<=6,FLOOR(A1,1)<=TODAY())',
+    lastWeek: 'AND(TODAY()-ROUNDDOWN(A1,0)>=(WEEKDAY(TODAY())),TODAY()-ROUNDDOWN(A1,0)<(WEEKDAY(TODAY())+7))',
+    thisWeek: 'AND(TODAY()-ROUNDDOWN(A1,0)<=WEEKDAY(TODAY())-1,ROUNDDOWN(A1,0)-TODAY()<=7-WEEKDAY(TODAY()))',
+    nextWeek: 'AND(ROUNDDOWN(A1,0)-TODAY()>(7-WEEKDAY(TODAY())),ROUNDDOWN(A1,0)-TODAY()<(15-WEEKDAY(TODAY())))',
+    lastMonth: 'AND(MONTH(A1)=MONTH(EDATE(TODAY(),0-1)),YEAR(A1)=YEAR(EDATE(TODAY(),0-1)))',
+    thisMonth: 'AND(MONTH(A1)=MONTH(TODAY()),YEAR(A1)=YEAR(TODAY()))',
+    nextMonth: 'AND(MONTH(A1)=MONTH(EDATE(TODAY(),0+1)),YEAR(A1)=YEAR(EDATE(TODAY(),0+1)))',
+  };
+  const today = 45427;
+  const matching = (offset: number) => Object.keys(presets)
+    .filter((name) => result(presets[name]!, sheet([[today + offset + 0.25]])) === true);
+  expect(matching(0)).toEqual(['today', 'last7Days', 'thisWeek', 'thisMonth']);
+  expect(matching(-1)).toEqual(['yesterday', 'last7Days', 'thisWeek', 'thisMonth']);
+  expect(matching(-4)).toEqual(['last7Days', 'lastWeek', 'thisMonth']);
+  expect(matching(4)).toEqual(['nextWeek', 'thisMonth']);
+  expect(matching(-30)).toEqual(['lastMonth']);
+  expect(matching(20)).toEqual(['nextMonth']);
+  vi.useRealTimers();
 });

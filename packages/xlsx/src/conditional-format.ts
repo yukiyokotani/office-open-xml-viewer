@@ -579,7 +579,7 @@ export function evaluateCf(
         result.dataBar = { color: rule.color, ratio, gradient: rule.gradient };
       }
     }
-    // `other` kinds (timePeriod, duplicateValues, uniqueValues, …) are not
+    // `other` kinds (duplicateValues, uniqueValues, …) are not
     // evaluated yet: an unevaluated rule never matches, so it neither
     // formats the cell nor stops the rules after it.
     //
