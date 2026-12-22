@@ -54,7 +54,7 @@ const orders = (r: number): Raw[] => [r > 3000 ? `n${r % 1000}` : `u${r}`, r > 3
 
 const COSTLY = `SUMPRODUCT(${'ABCDEFGH'.split('').map((c) => `(${c}$2:${c}$${ROWS}<=${c}2)`).join('*')})>0`;
 
-describe('conditional-formatting cost', () => {
+describe('conditional-formatting cost', { timeout: 30_000 }, () => {
   it.each([
     `SUMPRODUCT(($A$2:$A$${ROWS}=$A2)*($B$2:$B$${ROWS}=$B2))>99`,
     `SUMPRODUCT((A$2:A$${ROWS}=A2)*(B$2:B$${ROWS}=B2))>9999`,

@@ -51,14 +51,14 @@ function sumProduct(args: EvalValue[], ctx: EvalCtx): EvalScalar {
   return sum;
 }
 
-/** LARGE and SMALL (§18.17.7.189/295). Which element a fractional position
- *  selects is not documented. */
+/** LARGE and SMALL (§18.17.7.189/295). A fractional position selects the next
+ *  smaller element (observed in a PDF export; not documented). */
 function kth(largest: boolean): FormulaFunction {
   return [2, 2, 1, (args, ctx) => {
     const values = ordered(args[0]!, ctx);
     const k = toNum(args[1]!);
-    if (!Number.isInteger(k)) throw new FormulaFailure('unsupported');
-    return values[largest ? values.length - k : k - 1] ?? formulaError('#NUM!');
+    if (k < 1) return formulaError('#NUM!');
+    return values[largest ? values.length - Math.ceil(k) : Math.floor(k) - 1] ?? formulaError('#NUM!');
   }];
 }
 
@@ -87,12 +87,11 @@ function interpolate(values: Float64Array, at: number): EvalScalar {
 }
 
 /** PERCENTILE and QUARTILE (§18.17.7.248/264) and their `.EXC` forms, which
- * place the k-th percentile at k(n + 1) instead of k(n - 1) + 1. The result
- * for an empty data set is documented inconsistently. */
+ * place the k-th percentile at k(n + 1) instead of k(n - 1) + 1. An empty data
+ * set is #NUM! (observed in a PDF export). */
 function quantile(quartile: boolean, exclusive = false): FormulaFunction {
   return [2, 2, 1, (args, ctx) => {
     const values = ordered(args[0]!, ctx);
-    if (!values.length) throw new FormulaFailure('unsupported');
     const k = toNum(args[1]!);
     const p = quartile ? Math.trunc(k) / 4 : k;
     return interpolate(values, exclusive ? p * (values.length + 1) - 1 : p * (values.length - 1));

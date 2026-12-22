@@ -109,7 +109,7 @@ describe('CF1547 existing scalar error and count results', () => {
     expect(ev('ISERR(EXP(1000))')).toBe(true);
     expect(ev('ISNA(EXP(1000))')).toBe(false);
     expect(evaluateFormula('POWER(0,0)', ctx())).toEqual({ kind: 'error' });
-    expect(ev('COUNTIF(POWER(0,0),"#DIV/0!")=1')).toBe(true);
+    expect(ev('COUNTIF(POWER(0,0),"#NUM!")=1')).toBe(true);
     expect(ev('COUNTIF(POWER(0,-1),"#DIV/0!")=1')).toBe(true);
     expect(ev('COUNTIF(EXP(1000),"#NUM!")=1')).toBe(true);
     expect(evaluateFormula('POWER(0,2)', ctx())).toEqual({ kind: 'value', value: 0 });

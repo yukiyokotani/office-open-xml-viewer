@@ -31,7 +31,7 @@ const MAX_WORKSHEET_COL = 16_384;
 // evaluated against cached cell values.
 // Formula strings embed relative references that shift based on
 // the evaluation cell's offset from an anchor cell:
-//   - CF formulas use the top-left of the rule's `sqref` as anchor
+//   - CF formulas use the top-left of all of the rule's ranges as anchor
 //   - Workbook-level defined names are anchored at A1 (row 1, col 1)
 // Column letters outside the defined-name anchor case are also shifted by
 // the (col - anchorCol) delta; rows similarly. `$` markers pin the coord.
@@ -181,14 +181,24 @@ export interface RuleFormula {
 const PAINT_ROWS = 64;
 const PAINT_COLS = 32;
 
-/** Parses a rule's formula, whose relative references are anchored at the
- *  top-left of its first range, and measures its work over `sqref`. */
+/** Parses a rule's formula and measures its work over `sqref`. Its relative
+ * references are anchored at the top row and left column of all ranges
+ * together, whichever comes first (observed in a PDF export for rows). */
 export function compileRuleFormula(formula: string, ctx: SheetCtx, sqref: WorksheetCellRange[]): RuleFormula {
   const first = sqref[0];
   const rule: RuleFormula = {
-    node: new FormulaFailure('invalid'), anchorRow: first?.top ?? 1, anchorCol: first?.left ?? 1, once: 0, paint: 0, sweep: 0,
+    node: new FormulaFailure('invalid'), anchorRow: 1, anchorCol: 1, once: 0, paint: 0, sweep: 0,
   };
   if (!first) return rule;
+  const all = { ...first };
+  for (const r of sqref) {
+    all.top = Math.min(all.top, r.top);
+    all.left = Math.min(all.left, r.left);
+    all.bottom = Math.max(all.bottom, r.bottom);
+    all.right = Math.max(all.right, r.right);
+  }
+  rule.anchorRow = all.top;
+  rule.anchorCol = all.left;
   try {
     rule.node = parseFormula(formula, ctx.definedNames, ctx.depth,
       { depth: 0, remainingNameSourceUnits: MAX_EXPANDED_NAME_SOURCE_UNITS }, ctx.sheetName);
@@ -196,13 +206,6 @@ export function compileRuleFormula(formula: string, ctx: SheetCtx, sqref: Worksh
     if (!(error instanceof FormulaFailure)) throw error;
     rule.node = error;
     return rule;
-  }
-  const all = { ...first };
-  for (const r of sqref) {
-    all.top = Math.min(all.top, r.top);
-    all.left = Math.min(all.left, r.left);
-    all.bottom = Math.max(all.bottom, r.bottom);
-    all.right = Math.max(all.right, r.right);
   }
   const rows = Math.max(1, Math.min(all.bottom, lastRow(ctx)) - all.top + 1);
   const cols = all.right - all.left + 1;
@@ -750,10 +753,10 @@ function binary(op: string, l: EvalValue, r: EvalValue, ctx: EvalCtx): EvalValue
 }
 
 function power(base: number, exponent: number): EvalScalar {
-  // §18.17.7.255: zero to a nonpositive power is #DIV/0!; negative
-  // bases with fractional exponents and unrepresentable results are #NUM!.
-  // The section explicitly includes exponent zero in the #DIV/0! domain.
-  if (base === 0 && exponent <= 0) return formulaError('#DIV/0!');
+  // §18.17.7.255: zero to a negative power is #DIV/0!; negative bases with
+  // fractional exponents and unrepresentable results are #NUM!. The section
+  // also gives #DIV/0! for 0^0, but Excel gives #NUM! (observed in a PDF export).
+  if (base === 0 && exponent <= 0) return formulaError(exponent ? '#DIV/0!' : '#NUM!');
   return numericResult(Math.pow(base, exponent));
 }
 
@@ -826,8 +829,6 @@ function parsePrimary(p: Parser): FormulaNode {
       if (args.includes(EMPTY_ARGUMENT) && FUNCTIONS[name]![2] === -1 && name !== 'INDEX') {
         throw new FormulaFailure('unsupported');
       }
-      // An empty branch of IF is the number 0.
-      if (name === 'IF') args.forEach((a, i) => { if (a === EMPTY_ARGUMENT) args[i] = { t: 'lit', v: 0 }; });
       return { t: 'call', name, args };
     }
     // Library admission is whole-expression, independently of IF's lazy
@@ -1121,7 +1122,7 @@ function resizedTargetValues(rangeNode: FormulaNode, targetNode: FormulaNode, ct
   return readRect({ r1: target.r1, c1: target.c1, r2, c2, keep: range.keep && target.keep }, ctx);
 }
 
-function cellValueToEval(cell: Cell | undefined): EvalScalar {
+export function cellValueToEval(cell: Cell | undefined): EvalScalar {
   // An empty / missing cell is *not* the same as 0. CF expressions like
   // `=$C5=0` or `NOT(ISBLANK($C5))` will match a missing cell if we return
   // 0 here, which is exactly the bug that turned C5-C8 beige on sample-10.

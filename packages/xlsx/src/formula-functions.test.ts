@@ -81,8 +81,8 @@ describe('references', () => {
 describe('operators', () => {
   const data = sheet([[1]]);
   it.each([
-    ['2^3', 8], ['2^3^2', 64], ['-2^2', 4], ['50%', 0.5], ['2*10%', 0.2], ['10%^2', 0.1 ** 2], ['0^-1', '#DIV/0!'],
-    ['(-1)^0.5', '#NUM!'], ['IF(TRUE,,1)', 0], ['SUM(1,)', 'unsupported'], ['A1%', 0.01], ['200%%', 0.02], ['-3%', -0.03],
+    ['2^3', 8], ['2^3^2', 64], ['-2^2', 4], ['50%', 0.5], ['2*10%', 0.2], ['10%^2', 0.1 ** 2], ['0^-1', '#DIV/0!'], ['0^0', '#NUM!'],
+    ['(-1)^0.5', '#NUM!'], ['IF(TRUE,,1)', null], ['IF(TRUE,,1)=0', true], ['IF(TRUE,,1)=""', true], ['SUM(1,)', 'unsupported'], ['A1%', 0.01], ['200%%', 0.02], ['-3%', -0.03],
   ])('%s', (formula, expected) => expect(result(formula, data)).toEqual(expected));
 
   it('gives the element a percentile falls on exactly', () => {
@@ -164,14 +164,14 @@ describe('statistical functions', () => {
     ['SUMPRODUCT(--ISNUMBER(SEARCH($B$2,"ax")))', 1], ['SUMPRODUCT(($A:$A=3.5)*1)', 2], ['SUMPRODUCT($A:$A,$B:$B)', 15], ['SUMPRODUCT(($A$1:$A$5>2)*1,$A$1:$A$5)', 14],
     ['SUMPRODUCT(($A:$A="")*1)', 'unsupported'], ['SUMPRODUCT($A$1:$A$5>2)', 0],
     ['LARGE($A$1:$A$5,1)', 7], ['LARGE($A$1:$A$5,3)', 3.5], ['SMALL($A$1:$A$5,2)', 2], ['LARGE($A$1:$A$5,6)', '#NUM!'], ['SMALL($A$1:$A$5,0)', '#NUM!'],
-    ['LARGE($A$1:$A$5,1.5)', 'unsupported'], ['LARGE($B$1:$B$5,2)', 1], ['SMALL($C$1:$C$5,1)', '#N/A'], ['SMALL($A:$A,1)', 1], ['SUM(LARGE($A$1:$A$5,ROW($A$1:$A$2)))', 10.5],
+    ['LARGE($A$1:$A$5,1.5)', 3.5], ['LARGE($A$1:$A$5,4.2)', 1], ['LARGE($A$1:$A$5,0.5)', '#NUM!'], ['SMALL($A$1:$A$5,1.5)', 1], ['LARGE($B$1:$B$5,2)', 1], ['SMALL($C$1:$C$5,1)', '#N/A'], ['SMALL($A:$A,1)', 1], ['SUM(LARGE($A$1:$A$5,ROW($A$1:$A$2)))', 10.5],
     ['RANK(A2,$A$1:$A$5,1)', 3], ['RANK(A1,$A$1:$A$5,1)', 5], ['RANK(A2,$A$1:$A$5)', 2], ['RANK(9,$A$1:$A$5)', '#N/A'],
     ['_xlfn.RANK.EQ(1,$A$1:$A$5)', 5], ['_xlfn.RANK.AVG(A2,$A$1:$A$5)', 2.5], ['RANK(A4,$A:$A,0)', 5],
     ['MEDIAN(10,20)', 15], ['MEDIAN(-3.5,1.4,6.9,-4.5)', expect.closeTo(-1.05)], ['MEDIAN($A$1:$A$5)', 3.5], ['MEDIAN($B$1:$B$5)', 2.5], ['MEDIAN($B$2)', '#NUM!'], ['MEDIAN("4",TRUE)', 2.5],
     ['PERCENTILE($A$1:$A$5,0.25)', 2], ['PERCENTILE($A$1:$A$5,0.9)', expect.closeTo(5.6)], ['PERCENTILE($A$1:$A$5,1.1)', '#NUM!'], ['_xlfn.PERCENTILE.INC($A$1:$A$5,1)', 7],
     ['_xlfn.PERCENTILE.EXC($A$1:$A$5,0.25)', 1.5], ['_xlfn.PERCENTILE.EXC($A$1:$A$5,0.1)', '#NUM!'],
     ['QUARTILE($A$1:$A$5,1)', 2], ['QUARTILE($A$1:$A$5,1.9)', 2], ['QUARTILE($A$1:$A$5,4)', 7], ['QUARTILE($A$1:$A$5,5)', '#NUM!'], ['_xlfn.QUARTILE.EXC($A$1:$A$5,3)', 5.25],
-    ['_xlfn.QUARTILE.EXC($A$1:$A$5,0)', '#NUM!'], ['PERCENTILE($B$2:$B$3,0.5)', 'unsupported'],
+    ['_xlfn.QUARTILE.EXC($A$1:$A$5,0)', '#NUM!'], ['PERCENTILE($B$2:$B$3,0.5)', '#NUM!'], ['QUARTILE($B$2:$B$3,1)', '#NUM!'],
     ['VAR($B$1:$B$5)', 4.5], ['VARP($B$1:$B$5)', 2.25], ['_xlfn.STDEV.P($B$1:$B$5)', 1.5], ['STDEV($B$1)', '#DIV/0!'], ['STDEVP($B$1)', 0], ['STDEV(2,4,4,4,5,5,7,9)^2', expect.closeTo(32 / 7)],
     ['STDEV.S(1,2)', expect.closeTo(Math.SQRT1_2)],
   ])('%s', (formula, expected) => expect(result(formula, data)).toEqual(expected));
