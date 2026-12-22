@@ -17875,7 +17875,7 @@ describe('#738 — explicit majorUnit honored on every value axis (§21.2.2.103)
       series: [series({ name: 'S', values: [20, 60, 80, 100] })],
       valAxisMajorUnit: 70,
     });
-    // Radar skips the center 0-label, so labels are the ring values.
+    // The labels are the axis minimum and the ring values.
     expect(new Set(coarse).size).toBeLessThan(new Set(auto).size);
     expect(coarse).toContain(70);
   });
@@ -18320,6 +18320,47 @@ describe('authored minor tick marks are painted between major ticks', () => {
 });
 
 describe('radar value-axis planning', () => {
+  it('labels the axis minimum and keeps `ctr` category labels outside their vertices', () => {
+    const radar = (over: Partial<ChartModel>) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard',
+        categories: ['top', 'right', 'bottom', 'left'],
+        series: [series({ name: 'S', values: [10, 20, 30, 40] })],
+        catAxisLabelAlignment: 'ctr', ...over,
+      }), RECT, 1);
+      return rec;
+    };
+    const rec = radar({});
+    const align = (name: string) => rec.texts.find(text => text.text === name)?.align;
+    expect([align('top'), align('right'), align('bottom'), align('left')])
+      .toEqual(['center', 'left', 'center', 'right']);
+    expect(rec.texts.some(text => text.text === '0')).toBe(true);
+    expect(radar({ catAxisLabelAlignment: null }).texts).toEqual(rec.texts);
+  });
+
+  it('draws the spokes only where the value axis has a line', () => {
+    const spokes = (valAxisLineHidden: boolean) => {
+      const styles: string[] = [];
+      const rec = recordingCtx();
+      const ctx = new Proxy(rec.ctx, {
+        get: (target, key) => {
+          const value = Reflect.get(target, key) as unknown;
+          if (key === 'stroke') return () => { styles.push(String(target.strokeStyle)); };
+          return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+        },
+        set: (target, key, value) => Reflect.set(target, key, value),
+      });
+      renderChart(ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard', showLegend: false, categories: ['A', 'B', 'C'],
+        series: [series({ name: 'S', values: [1, 2, 3] })], valAxisLineHidden,
+      }), RECT, 1);
+      return styles.filter(style => style === '#bbb').length;
+    };
+    expect(spokes(false)).toBe(3);
+    expect(spokes(true)).toBe(0);
+  });
+
   it('honors the authored inner plot-area layout', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, baseModel({
@@ -18408,7 +18449,8 @@ describe('radar value-axis planning', () => {
       valAxisMinorGridlines: true, valAxisMinorGridlineColor: '123456',
       valAxisMinorTickMark: 'none',
     }), RECT, 1);
-    expect(rec.texts.some(item => item.text === '50')).toBe(false);
+    // The minimum is labelled at the center; it has no ring.
+    expect(rec.texts.some(item => item.text === '50')).toBe(true);
     expect(rec.texts.some(item => item.text === '75')).toBe(true);
     expect(rec.segs.filter(segment => segment.ss === '#123456').length).toBeGreaterThan(0);
   });
