@@ -231,7 +231,9 @@ fn feature(name: &str) -> xlsx_model::PivotPartialReason {
     }
 }
 
-/// Project the PivotTable views of one worksheet.
+/// Project the PivotTable views of one worksheet. The model has no OLAP
+/// hierarchies, so an OLAP view (one with SXViewEx data) is left out and its
+/// range shows the cells the sheet stores.
 pub(super) fn project(
     records: &tables::Records,
     styles: &tables::Styles,
@@ -239,6 +241,12 @@ pub(super) fn project(
 ) -> Result<Vec<xlsx_model::PivotTableMetadata>, String> {
     views(records)?
         .into_iter()
+        .filter(|view| {
+            if view.olap {
+                crate::rejection::skipped("XLS OLAP PivotTables are not projected");
+            }
+            !view.olap
+        })
         .map(|view| table(view, styles, context))
         .collect()
 }
@@ -248,9 +256,6 @@ fn table(
     styles: &tables::Styles,
     context: &tables::Context<'_>,
 ) -> Result<xlsx_model::PivotTableMetadata, String> {
-    if view.olap {
-        return Err(unsupported("XLS OLAP PivotTables are not projected"));
-    }
     let data = &view.view;
     if data.len() < 44 {
         return Err(truncated());
@@ -901,11 +906,11 @@ mod tests {
     }
 
     #[test]
-    fn olap_and_unresolvable_styles_fail_closed() {
+    fn olap_views_are_left_out_and_unresolvable_styles_fail_closed() {
         let base = || (0x00b0, sx_view([0, 0, 0, 0, 0, 0], 0));
-        assert!(project_view(&[base(), (0x080c, vec![0; 16])])
-            .unwrap_err()
-            .contains("OLAP"));
+        // The OLAP view goes; the ordinary view after it stays.
+        let views = project_view(&[base(), (0x080c, vec![0; 16]), base()]).unwrap();
+        assert_eq!(views.len(), 1);
         assert!(
             project_view(&[base(), (0x0864, style_client(0x0036, "Pv16"))])
                 .unwrap_err()

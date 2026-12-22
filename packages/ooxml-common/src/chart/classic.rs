@@ -403,7 +403,19 @@ pub(super) fn parse_classic_impl(
                 chart_cache_points_limit(),
             ),
             second_pie_size_percent: percent("secondPieSize", 75.0).clamp(5.0, 200.0),
-            gap_width_percent: percent("gapWidth", 150.0).max(0.0),
+            // The schema default of 150 applies to an element without `@val`.
+            // An omitted element is application-defined: PowerPoint lays it
+            // out exactly like an authored 100. Word and Excel follow by
+            // extension; neither is measured.
+            gap_width_percent: percent(
+                "gapWidth",
+                if child(node, "gapWidth").is_some() {
+                    150.0
+                } else {
+                    100.0
+                },
+            )
+            .max(0.0),
             series_lines: child(node, "serLines").is_some(),
             series_line_style: child(node, "serLines")
                 .map(|line| parse_chart_decoration_line_style(line, color_resolver)),
@@ -3226,7 +3238,9 @@ pub(super) fn parse_classic_impl(
                 .max()
                 .unwrap_or(0)
                 .max(1);
-            Some(point_count)
+            // The aggregate slice of an of-pie chart is formatted as the point
+            // after the last source point, so it belongs to the point domain.
+            Some(point_count + usize::from(group.kind == "ofPie"))
         })
         .collect::<Vec<_>>();
     // Store the most common bounded point domain once in the singular field.
@@ -3258,6 +3272,7 @@ pub(super) fn parse_classic_impl(
             chart_text_font_size_hpt,
             &source_series_formatting_indices,
             &point_indices,
+            (chart_type == "ofPie").then_some(point_count - 1),
         )
         .unwrap_or_default()
     };

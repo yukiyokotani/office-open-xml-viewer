@@ -1115,6 +1115,8 @@ fn drawing_group_hidden_and_property_checks() {
     assert!(group_hidden(&defaults, &group(&[(0x03bf, 0x0002_0002)])).unwrap());
     // Rotation belongs to the group frame and is composed with the members.
     assert!(!group_hidden(&defaults, &group(&[(0x0004, 1)])).unwrap());
+    // An editor's identifier, and a position only Word reads.
+    assert!(!group_hidden(&defaults, &group(&[(0x0388, 1), (0x0391, 2)])).unwrap());
     assert!(group_hidden(&defaults, &group(&[(0x0200, 1)])).is_err());
 }
 

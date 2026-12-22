@@ -52,10 +52,9 @@ use crate::officeart::{
 /// This record is handled separately from the generic record walker because
 /// PowerPoint for Mac writes an empty-user-name atom with `recLen = 0x1c` but
 /// can omit the final four zero bytes when the CFB stream is stored in the mini
-/// stream. All normative fields through `relVersion` are still present. It
-/// also accepts the Apache POI layout described below. Keep both compatibility
-/// allowances exact and bounded; other truncated records remain errors. See
-/// [MS-PPT] 2.3.2.
+/// stream. All normative fields through `relVersion` are still present. Keep
+/// this compatibility allowance exact and bounded; other truncated records
+/// remain errors. See [MS-PPT] 2.3.2.
 fn parse_current_user_atom(bytes: &[u8], budget: &mut usize) -> Result<usize, String> {
     if *budget == 0 {
         return Err(crate::rejection::resource("too many PowerPoint records"));
@@ -119,23 +118,10 @@ fn parse_current_user_atom(bytes: &[u8], budget: &mut usize) -> Result<usize, St
     if !standard_length && !mac_empty_name_length {
         return Err(unsupported("invalid PowerPoint CurrentUserAtom length"));
     }
-    // MS-PPT 2.3.2 puts the optional unicodeUserName (2 * lenUserName bytes)
-    // inside recLen. Apache POI's HSLF CurrentUserAtom.writeOut declares
-    // recLen = 24 + lenUserName yet still writes that complete Unicode field
-    // after relVersion. Accept only that exact field after an ANSI-only recLen:
-    // a shorter tail must remain all-zero padding, and nonzero bytes after
-    // the complete field remain errors. The name itself is never used, so
-    // its contents are not validated or compared with the ANSI name.
-    let consumed = if declared_len == required_len && payload.len() >= with_unicode_len {
-        with_unicode_len
-    } else {
-        declared_len.min(payload.len())
-    };
-    if payload[consumed..].iter().any(|byte| *byte != 0) {
-        return Err(unsupported(
-            "unexpected data after PowerPoint CurrentUserAtom",
-        ));
-    }
+    // MS-PPT 2.1.1/2.3.2: this is the only record in the stream, and recLen
+    // ends it, so the bytes after it belong to no structure. Writers leave a
+    // unicodeUserName there, whole or cut short, after an ANSI-only recLen;
+    // the names are never used.
 
     usize::try_from(u32_at(payload, 8)?)
         .map_err(|_| unsupported("PowerPoint current edit offset is too large"))
@@ -527,7 +513,7 @@ mod tests {
     }
 
     #[test]
-    fn current_user_name_layouts_accept_standard_and_poi_forms_only() {
+    fn current_user_atom_ends_at_its_declared_length() {
         let ann = utf16le("Ann");
         let (ansi_only, full) = (24 + 3, 24 + 3 * 3);
         let named = named_user_payload(b"Ann", &ann);
@@ -579,21 +565,21 @@ mod tests {
                 "truncated POI Unicode",
                 ansi_only,
                 named_user_payload(b"Ann", &ann[..5]),
-                false,
+                true,
             ),
             (
                 "nonzero after POI Unicode",
                 ansi_only,
                 with(&named, &[0, 1]),
-                false,
+                true,
             ),
             (
                 "nonzero after standard Unicode",
                 full,
                 with(&named, &[1]),
-                false,
+                true,
             ),
-            ("nonzero after empty name", 24, with(&empty, &[1, 0]), false),
+            ("nonzero after empty name", 24, with(&empty, &[1, 0]), true),
             (
                 "Mac empty name, nonzero tail",
                 28,

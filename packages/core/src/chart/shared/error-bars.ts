@@ -15,6 +15,14 @@ export function errorBarLineWidthPx(
 }
 
 
+/** Half the length of an error-bar end cap. PowerPoint draws every cap 6 px at
+ * 96 dpi long, for line widths from 0.25 pt to 10 pt, in line, area, column and
+ * scatter charts and in both directions (control exports for issue #2332). */
+export function errorBarCapHalfPx(ptToPx: number): number {
+  return 2.25 * ptToPx;
+}
+
+
 /** Draw error bars for one series + one direction. Each segment is a line
  *  from the data point to the offset point, plus an optional perpendicular
  *  end-cap (skipped when `eb.noEndCap`). */
@@ -37,11 +45,7 @@ export function drawSeriesErrorBars(
   const drawPlus = eb.barType === 'plus' || eb.barType === 'both';
   const drawMinus = eb.barType === 'minus' || eb.barType === 'both';
   const isX = eb.dir === 'x';
-  // Office's error-bar cap spans one stroke width. Keeping the cap square with
-  // the authored error-bar stroke also lets a same-size endpoint marker cover
-  // it, as Excel does; the former 3× stroke-width cap protruded above/below
-  // overlaid markers.
-  const capHalf = ctx.lineWidth / 2;
+  const capHalf = errorBarCapHalfPx(ptToPx);
   for (let i = 0; i < s.values.length; i++) {
     const yv = s.values[i]; if (yv == null) continue;
     const xv = scatterXValue(cats, i, useIndexX);
@@ -115,7 +119,7 @@ export function drawCategoryErrorBars(
   ctx.strokeStyle = eb.color ? `#${eb.color}` : fallbackColor;
   ctx.lineWidth = errorBarLineWidthPx(eb, ptToPx);
   ctx.setLineDash(dashPatternForPreset(eb.dash, ctx.lineWidth));
-  const capHalf = ctx.lineWidth / 2;
+  const capHalf = errorBarCapHalfPx(ptToPx);
   for (let ci = 0; ci < n; ci++) {
     if (s.values[ci] == null) continue;
     const pv = plotted(ci);

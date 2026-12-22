@@ -1,15 +1,16 @@
 // Classic chart secondary axis helpers.
 import type { ChartModel, ChartRect, ChartSeries, SecondaryValueAxis } from '../../types/chart';
+import { excelSerialToUtcDate } from '../../excel-date.js';
 import { planDateCategoryAxis } from '../date-axis.js';
 import { isCrossBetween, resolveAxisLine } from '../axis-style.js';
 import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.js';
 import { axisTitleBreakThicknessPx, axisTitleFontPx, categoryTickLabelGapPx, chartTextFontSizePx } from '../layout.js';
 import { rawLinkedChartStyleRole } from '../effective-style.js';
 import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
-import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText } from '../chart-text-lines.js';
+import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
-import { catAxisReversed, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, valueAxisUnitInRendererSpace } from './axis.js';
+import { catAxisReversed, catLabelRotationRad, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, valueAxisUnitInRendererSpace } from './axis.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
 
@@ -37,6 +38,7 @@ export function chartDateAxisPlan(
   chart: ChartModel,
   categories: readonly string[],
   reversed = catAxisReversed(chart),
+  minLabelFraction: number | null = null,
 ): ReturnType<typeof planDateCategoryAxis> {
   if (chart.catAxisIsDate !== true) return null;
   return planDateCategoryAxis({
@@ -51,7 +53,46 @@ export function chartDateAxisPlan(
     explicitMax: chart.catAxisMax,
     crossBetween: isCrossBetween(chart),
     reversed,
+    minLabelFraction,
   });
+}
+
+/** Axis share one automatic date label needs: its width when horizontal, its
+ * line height when it is rotated or stacked along a vertical axis. `rotation`
+ * is the angle the family paints. */
+export function dateLabelFraction(
+  ctx: CanvasRenderingContext2D,
+  chart: ChartModel,
+  categories: readonly string[],
+  fontPx: number,
+  axisPx: number,
+  vertical = false,
+  rotation = catLabelRotationRad(chart),
+): number | null {
+  if (chart.catAxisIsDate !== true || !(axisPx > 0)) return null;
+  const lineHeight = axisLabelLineHeightPx(fontPx);
+  if (vertical) return lineHeight / axisPx;
+  const first = Number(categories[0]);
+  if (!Number.isFinite(first)) return null;
+  const previousFont = ctx.font;
+  ctx.font = chartFontCss(
+    fontPx, chartFontFamily(chart, chart.catAxisFontFace, 'minor'),
+    chart.catAxisFontBold ?? false, chart.catAxisFontItalic ?? false,
+  );
+  let width = 0;
+  // Month and weekday names differ in width, so the sample is one two-digit day
+  // of every month: twelve steps of 31 days also visit every weekday.
+  const start = first - excelSerialToUtcDate(first, chart.date1904 === true).getUTCDate() + 20;
+  for (let month = 0; month < 12; month++) {
+    width = Math.max(width, measureAuthoredTextWidth(ctx, formatCategoryLabel(
+      String(start + month * 31), chart.catAxisFormatCode, chart.date1904,
+      chartFormatSections(chart, 'catAxisFormat'), true, chart.regionalFormat,
+    )));
+  }
+  ctx.font = previousFont;
+  const sin = Math.abs(Math.sin(rotation));
+  const room = width + fontPx / 2;
+  return (sin > 0 ? Math.min(room, lineHeight / sin) : room) / axisPx;
 }
 
 
