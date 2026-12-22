@@ -5,6 +5,7 @@ import type { ChartDisplayUnits, ChartModel, ChartRect, ChartSeries } from '../.
 import {
   computeChartFrame,
   catAxisLabelBandH,
+  plotBottomPadPx,
   chartLegendBands,
   plotRightPad,
   chartAxisTitleBands,
@@ -327,9 +328,14 @@ export function renderScatterChart(
       legTopH + plotTopMarginPx(ctx, chart, h, yAxLabelFontPx, ptToPx) + valueLabelTopExtraH,
     ),
     r: legRightW + (yLabelsRight ? w * 0.12 : plotRightPad(leg, chart.legendOverlay === true, w * 0.05)) + secondaryYLabelWidth,
-    b: (chart.catAxisHidden || xLabelsAbove ? h * 0.04 : catAxisLabelBandH(xAxLabelFontPx) + primaryXLabelBottomExtraH) + catTitleH + legBottomH,
+    b: 0,
     l: (chart.valAxisHidden || yLabelsRight ? w * 0.04 : w * 0.12) + valTitleW + legLeftW,
   };
+  const xLabelBandH = chart.catAxisHidden || xLabelsAbove ? 0 : catAxisLabelBandH(xAxLabelFontPx);
+  pad.b = plotBottomPadPx(
+    h, pad.t, xLabelBandH,
+    (xLabelBandH > 0 ? primaryXLabelBottomExtraH : h * 0.04) + catTitleH + legBottomH, ptToPx,
+  );
   const frameParams = { titleBand, legendReserve: leg, pad, honorPlotAreaManualLayout: true };
   let scatterFrame = computeChartFrame(chart, x, y, w, h, ptToPx, frameParams);
   // Overflow fallback (see `fitValueLabelWidths`): only when the measured
@@ -346,7 +352,10 @@ export function renderScatterChart(
     scatterFrame = computeChartFrame(chart, x, y, w, h, ptToPx, frameParams);
   }
   const { px0, py0, pw, ph } = scatterFrame.plotRect;
-  if (pw <= 0 || ph <= 0) return;
+  if (pw <= 0 || ph <= 0) {
+    drawLegendForLayout(ctx, chart, leg, x, y, w, h, px0, py0, pw, ph, titleBand.bandH + 2, ptToPx);
+    return;
+  }
 
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
 

@@ -23,6 +23,7 @@ import {
   AXIS_OUTER_TEXT_MARGIN_PT,
   computeChartFrame,
   catAxisLabelBandH,
+  plotBottomPadPx,
   chartLegendBands,
   plotRightPad,
   chartAxisTitleBands,
@@ -535,16 +536,18 @@ export function renderBarChart(
   const valueTopBandH = valueLabelsTop
     ? catAxisLabelBandH(valAxLabelFontPx) + valueTickOutset + catTitleH : 0;
   const basePadT = initialTitleBand.bandH + legTopH + valAxLabelFontPx / 2 + 2 + valueTopBandH;
-  const padB = isH
-    ? (valueLabelsTop ? h * 0.04 : chart.valAxisHidden ? h * 0.02 : catAxisLabelBandH(valAxLabelFontPx))
-      + dataTableBaseH + (valueLabelsTop ? 0 : catTitleH) + legBottomH
-    : (hasDataTable ? 0 : catAxisLabelBandH(
+  const labelBandH = isH
+    ? (valueLabelsTop || chart.valAxisHidden ? 0 : catAxisLabelBandH(valAxLabelFontPx))
+    : hasDataTable ? 0 : catAxisLabelBandH(
       catAxFontPx,
       chart.catAxisLabelOffsetPercent,
       chart.cartesianAutoLayoutProfile,
-    ))
-      + multiLevelCategoryBandH + dataTableBaseH + baseDataTableGap + catTitleH + legBottomH;
+    );
   const topMargin = legTopH + plotTopMarginPx(ctx, chart, h, isH ? null : valAxLabelFontPx, ptToPx);
+  const padB = plotBottomPadPx(h, Math.max(basePadT, topMargin), labelBandH, (isH
+    ? (valueLabelsTop ? h * 0.04 : chart.valAxisHidden ? h * 0.02 : 0)
+      + dataTableBaseH + (valueLabelsTop ? 0 : catTitleH)
+    : multiLevelCategoryBandH + dataTableBaseH + baseDataTableGap + catTitleH) + legBottomH, ptToPx);
   const basePlotHeight = h - Math.max(basePadT, topMargin) - padB;
   let horizontalCategoryLabelBandW = 0;
   if (isH && !chart.catAxisHidden && catLabelsVisible(chart)) {
@@ -1338,7 +1341,32 @@ export function renderBarChart(
   const { step } = plan;
   const primaryCatCrossValue = categoryAxisCrossingValue(chart, plan.min, plan.max, primaryPercentAxis);
   if (visibleSecondaryCat) paintChartTitle(titleBand, px0, pw);
-  if (pw <= 0 || ph <= 0) return;
+  const paintLegend = (): void => {
+    const legendPaints = varyingBarSeries && chart.series.length === 1
+      ? varyingBarSeries.values.map((_, pointIndex) => classicDataPointFillDecision(
+        chart,
+        varyingBarSeries,
+        pointOverrides[varyingBarSeriesIndex].get(pointIndex),
+        pointIndex,
+        pointIndex,
+      ))
+      : isChartExColumn
+        ? barSeries.flatMap((series, index) => [
+          chartExDataPointPaint(
+            chart, barStyleIndices[index], barSeries.length, series.chartexStyle, series.color,
+          ),
+          ...trendlineLegendSeries([series]).map(() => undefined),
+        ])
+        : [];
+    drawLegendForLayout(
+      ctx, legendChart, leg, x, y, w, h, px0, py0, pw, ph,
+      titleH + 2, ptToPx, legendPaints,
+    );
+  };
+  if (pw <= 0 || ph <= 0) {
+    paintLegend();
+    return;
+  }
 
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
 
@@ -3051,26 +3079,7 @@ export function renderBarChart(
     );
   }
 
-  const legendPaints = varyingBarSeries && chart.series.length === 1
-    ? varyingBarSeries.values.map((_, pointIndex) => classicDataPointFillDecision(
-      chart,
-      varyingBarSeries,
-      pointOverrides[varyingBarSeriesIndex].get(pointIndex),
-      pointIndex,
-      pointIndex,
-    ))
-    : isChartExColumn
-      ? barSeries.flatMap((series, index) => [
-        chartExDataPointPaint(
-          chart, barStyleIndices[index], barSeries.length, series.chartexStyle, series.color,
-        ),
-        ...trendlineLegendSeries([series]).map(() => undefined),
-      ])
-      : [];
-  drawLegendForLayout(
-    ctx, legendChart, leg, x, y, w, h, px0, py0, pw, ph,
-    titleH + 2, ptToPx, legendPaints,
-  );
+  paintLegend();
   drawAxisTitles(
     ctx, chart, x, y, w, h, px0, py0, pw, ph,
     legLeftW, secondaryBottomBandH > 0 ? y + h - primaryBottomBandEnd : legBottomH,

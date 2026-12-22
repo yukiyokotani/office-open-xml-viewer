@@ -18,6 +18,7 @@ import {
   AXIS_OUTER_TEXT_MARGIN_PT,
   computeChartFrame,
   catAxisLabelBandH,
+  plotBottomPadPx,
   chartLegendBands,
   plotRightPad,
   chartAxisTitleBands,
@@ -253,11 +254,12 @@ export function renderAreaChart(
   // Top: title band + half a value-axis label above the top gridline. Bottom:
   // PowerPoint's category-label band (gap + line-height + margin).
   let padT = titleH + legTopH + valAxFontPx / 2 + 2;
-  let padB = (hasDataTable
-    ? dataTableBaseH + dataTableGap
-    : catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent))
-    + catTitleH + legBottomH;
   const topMargin = legTopH + plotTopMarginPx(ctx, chart, h, valAxFontPx, ptToPx);
+  let padB = plotBottomPadPx(
+    h, Math.max(padT, topMargin),
+    hasDataTable ? 0 : catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent),
+    (hasDataTable ? dataTableBaseH + dataTableGap : 0) + catTitleH + legBottomH, ptToPx,
+  );
   const phEst = h - Math.max(padT, topMargin) - padB;
 
   // A smoothed line group's automatic axis covers the curve it draws (see
@@ -400,7 +402,7 @@ export function renderAreaChart(
   if (categoryLabelsAbove) {
     const bandH = catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent);
     padT += bandH;
-    if (!hasDataTable) padB -= bandH - h * 0.04;
+    if (!hasDataTable) padB = h * 0.04 + catTitleH + legBottomH;
   }
   let primaryLabelWidth = 0;
   if (
@@ -515,7 +517,10 @@ export function renderAreaChart(
   }
   const { px0, pw } = areaFrame.plotRect;
   let { py0, ph } = areaFrame.plotRect;
-  if (pw <= 0 || ph <= 0) return;
+  if (pw <= 0 || ph <= 0) {
+    drawLegendForLayout(ctx, chart, leg, x, y, w, h, px0, py0, pw, ph, titleH + 2, ptToPx);
+    return;
+  }
 
   const dataTableWidth = chartDataTableCategoryWidth(chart, pw, secLabelBandW + secTitleBandW);
   const dataTableLayout = hasDataTable

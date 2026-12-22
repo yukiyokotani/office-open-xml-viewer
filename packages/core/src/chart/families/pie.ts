@@ -143,7 +143,12 @@ export function renderOfPieChart(
     r.y + frame.title.topPad, frame.title.fontPx,
   );
   const { px0, py0, pw, ph } = frame.plotRect;
-  if (!(pw > 0) || !(ph > 0)) return;
+  if (!(pw > 0) || !(ph > 0)) {
+    drawLegendForLayout(
+      ctx, legendChart, legend, r.x, r.y, r.w, r.h, px0, py0, pw, ph, frame.title.bandH + 2, ptToPx,
+    );
+    return;
+  }
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
   const options = chart.ofPie;
   const sizeRatio = Math.max(0.05, Math.min(2, (options?.secondPieSizePercent ?? 75) / 100));
@@ -333,7 +338,10 @@ export function renderPieChart(
   const { px0: plotLeft, py0: plotTop, pw, ph } = frame.plotRect;
   // A title band grown by authored lines can exhaust a small frame; paint no
   // plot into a non-positive rectangle, as the cartesian families do.
-  if (!(pw > 0) || !(ph > 0)) return;
+  if (!(pw > 0) || !(ph > 0)) {
+    drawLegendForLayout(ctx, legendChart, pieLeg, x, y, w, h, plotLeft, plotTop, pw, ph, titleH + 2, ptToPx);
+    return;
+  }
   paintPlotAreaFrame(
     ctx, chart, plotLeft, plotTop, pw, ph, ptToPx, shapeRotationDeg,
   );

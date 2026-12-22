@@ -148,21 +148,50 @@ describe('side legends', () => {
     expect(room(240, slotW, true)).toBeGreaterThan(66.7);
     expect(room(360, 24, false)).toBeGreaterThan(94.44);
     expect(room(360, 24, false)).toBeLessThan(96.67);
-    // Very narrow charts: 40 % of the chart less the margins.
-    expect(room(30, 10, true)).toBe(-10);
   });
 });
 
-describe('charts smaller than any measured', () => {
-  it('leaves 35 pt or 70 % of the height to the title and the plot', () => {
+describe('legends of low charts', () => {
+  it('shows a row whose last line starts in the upper half', () => {
+    // Chart height, title, lines of each entry in one column, rows shown.
+    for (const [h, titleH, lines, rows] of [
+      [90, 0, [1, 1, 1, 1], 3], [108, 0, [1, 1, 1, 1], 3], [120, 0, [1, 1, 1, 1], 4],
+      [90, 0, [2, 2, 1, 1], 2], [108, 0, [2, 2, 1, 1], 2], [120, 0, [2, 2, 1, 1], 3],
+      [144, 0, [2, 2, 1, 1], 3], [180, 0, [2, 2, 1, 1], 4],
+      [100, 25.1, [2, 2], 1], [120, 25.1, [2, 2], 2],
+    ] as Array<[number, number, number[], number]>) {
+      const legend = layout(lines.map(() => 150), {
+        w: 200, h, titleH,
+        breakLines: index => ({ lines: Array(lines[index]).fill('x'), width: 150 }),
+      });
+      expect(tops(legend), `${h} pt, title ${titleH} pt`).toHaveLength(rows);
+    }
+  });
+
+  it('keeps its height at the cost of the plot', () => {
+    // Four entries in one column: 73 pt in charts of 90 to 180 pt.
+    for (const h of [90, 108, 120, 180]) near(layout(times(4, 200), { w: 300, h }).reserveH, 72.8);
+    // One of two entries of two lines leaves no space for the other.
+    near(layout(times(2, 200), { w: 200, h: 100, titleH: 25.1 }).reserveH, 34.1);
+  });
+
+  it('shows large text in rows of one entry', () => {
+    // Alpha, Beta and Gamma in 36 and 48 pt text.
+    const large = (size: number) => layout([2.557, 2.056, 3.556].map(em => em * size), {
+      lineHeights: times(3, 1.117 * size), slotW: 1.117 * size * OFFICE_LEGEND_SLOT_EM,
+    });
+    expect(tops(large(36))).toHaveLength(3);
+    expect(Math.abs(large(36).reserveH - 142)).toBeLessThan(1);
+    expect(tops(large(48))).toHaveLength(2);
+  });
+
+  it('stays below the title and shows a line wherever one fits', () => {
     for (const side of ['t', 'b'] as const) {
-      for (const h of [20, 40, 60, 80]) {
-        const legend = layout(times(30, ITEM), { side, h, w: 120 });
-        expect(legend.reserveH).toBeLessThanOrEqual(Math.max(0.3 * h, h - 35) + 1e-9);
-        for (const cell of legend.cells) {
-          expect(cell.y - cell.lineH / 2).toBeGreaterThanOrEqual(0);
-          expect(cell.y + cell.lineH / 2).toBeLessThanOrEqual(h);
-        }
+      for (const h of [10, 20, 40, 60, 80]) {
+        const legend = layout(times(30, ITEM), { side, h, w: 120, titleH: 5 });
+        expect(legend.reserveH).toBeLessThanOrEqual(h - 5);
+        expect(legend.cells.length > 0).toBe(h > 20);
+        for (const cell of legend.cells) expect(cell.y - cell.lineH / 2).toBeGreaterThanOrEqual(5);
       }
     }
   });

@@ -815,11 +815,60 @@ describe('distance from a legend to the chart edge', () => {
     expect(right).toBeCloseTo(RECT.w - (24 * PT + 30) - 23 * PT, 6);
   });
 
-  it('keeps the plot of a 112 x 69 pt chart with a title and a legend of two rows', () => {
-    const drawn = recordText(barModel({
+  it('keeps title and legend of a low chart, and the plot while it has some height', () => {
+    const texts = (h: number) => [...recordText(barModel({
       title: 'Title', titleFontSizeHpt: 1400, legendPos: 'b', legendFontSizeHpt: 300,
-    }, ['Long series label', 'Short']), { x: 0, y: 0, w: 150, h: 92 });
-    expect([...drawn.keys()]).toEqual(expect.arrayContaining(['A', 'B', 'C', 'Long series label']));
+    }, ['Long series label', 'Short']), { x: 0, y: 0, w: 150, h }).keys()];
+    expect(texts(92)).toEqual(['Title', 'Long series label', 'Short']);
+    expect(texts(110)).toEqual(expect.arrayContaining(['Title', 'A', 'B', 'C', 'Long series label', 'Short']));
+  });
+
+  it('shares the height left in a low chart between plot and axis labels', () => {
+    // 108 pt high, four entries in one column: Office leaves 5.1 pt to the plot.
+    const heights = [90, 108, 120, 144].map((h) => {
+      const recorder = textRecorder({});
+      const lines: number[] = [];
+      const ctx = new Proxy(recorder.ctx, {
+        get: (target, prop) => prop === 'moveTo'
+          ? (_x: number, y: number) => { if (String(target.strokeStyle).toUpperCase() === '#FF00FF') lines.push(y); }
+          : Reflect.get(target, prop),
+        set: (target, prop, value) => Reflect.set(target, prop, value),
+      });
+      renderChart(ctx, barModel({
+        legendPos: 'b', legendFontSizeHpt: 1000, catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000,
+        valAxisMajorGridlines: true, valAxisGridlineColor: 'FF00FF', valMin: 0, valMax: 5,
+      }, Array.from({ length: 4 }, (_, i) => `Entry number ${i} of the legend`)), { x: 0, y: 0, w: 300, h }, 1);
+      return lines.length ? Math.max(...lines) - Math.min(...lines) : 0;
+    });
+    expect(heights[0]).toBe(0);
+    expect(heights[1]).toBeGreaterThan(4);
+    expect(heights[1]).toBeLessThan(9);
+    expect(heights[2]).toBeGreaterThan(heights[1]);
+    expect(heights[3]).toBeGreaterThan(30);
+  });
+
+  // Legends once took the whole height of low charts, which stayed blank.
+  it.each([
+    'clusteredBar', 'clusteredBarH', 'stackedBar', 'line', 'area', 'scatter', 'bubble', 'stock', 'pie', 'doughnut', 'radar',
+  ])('never leaves a small %s chart blank', (chartType) => {
+    let seed = 7;
+    const random = (max: number) => (seed = seed * 48271 % 2147483647) % max;
+    for (let round = 0; round < 150; round++) {
+      const legendPos = (['b', 't', 'r', 'l', 'tr'] as const)[round % 5];
+      const names = Array.from({ length: 2 + random(8) }, (_, i) => `N${i} ${'revenue '.repeat(random(7))}`.trim());
+      const model = barModel({
+        chartType, legendPos, title: round % 3 ? 'Title' : null, titleFontSizeHpt: 1400,
+        legendFontSizeHpt: 700 + 100 * random(11), catAxisTitle: round % 4 ? null : 'Axis',
+      }, names);
+      if (chartType === 'pie' || chartType === 'doughnut') {
+        Object.assign(model, { categories: names, series: [{ name: 'S', values: names.map((_, i) => i + 1), categories: names }] });
+      }
+      const rect = { x: 0, y: 0, w: 110 + random(300), h: 80 + random(180) };
+      const drawn = [...recordText(model, rect).keys()];
+      const what = `${rect.w} x ${rect.h} ${legendPos} ${names.length}`;
+      if (model.title) expect(drawn, what).toContain('Title');
+      expect(drawn.some(text => text.startsWith('N')), what).toBe(true);
+    }
   });
 
   it('keeps an outline-only key with an outline wider than the key drawable', () => {

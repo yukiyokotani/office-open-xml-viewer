@@ -16,6 +16,7 @@ import {
   AXIS_OUTER_TEXT_MARGIN_PT,
   computeChartFrame,
   catAxisLabelBandH,
+  plotBottomPadPx,
   chartLegendBands,
   plotRightPad,
   chartAxisTitleBands,
@@ -269,11 +270,12 @@ export function renderLineChart(
   // label so the topmost gridline label rides above the plot; the bottom reserves
   // PowerPoint's full category-label band (gap + line-height + margin).
   let padT = titleH + legTopH + valAxFontPx / 2 + 2;
-  let padB = (hasDataTable
-    ? dataTableBaseH + dataTableGap
-    : catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent))
-    + catTitleH + legBottomH;
   const topMargin = legTopH + plotTopMarginPx(ctx, chart, h, valAxFontPx, ptToPx);
+  let padB = plotBottomPadPx(
+    h, Math.max(padT, topMargin),
+    hasDataTable ? 0 : catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent),
+    (hasDataTable ? dataTableBaseH + dataTableGap : 0) + catTitleH + legBottomH, ptToPx,
+  );
   const phEst = h - Math.max(padT, topMargin) - padB;
 
   // Secondary value-axis scale (shared helper). Its axis is the vertical right
@@ -345,7 +347,7 @@ export function renderLineChart(
   const categoryTopBandH = categoryLabelsAbove
     ? catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent) : 0;
   padT += categoryTopBandH;
-  if (categoryLabelsAbove && !hasDataTable) padB -= categoryTopBandH - h * 0.04;
+  if (categoryLabelsAbove && !hasDataTable) padB = h * 0.04 + catTitleH + legBottomH;
   let primaryLabelWidth = 0;
   if (
     !chart.valAxisHidden
@@ -499,7 +501,10 @@ export function renderLineChart(
     chart.titleManualLayout || !chart.titleRichRuns?.length ? w : pw, h,
     y + titleTopPad, titleFontPx,
   );
-  if (pw <= 0 || ph <= 0) return;
+  if (pw <= 0 || ph <= 0) {
+    drawLegendForLayout(ctx, chart, leg, x, y, w, h, px0, py0, pw, ph, titleH + 2, ptToPx);
+    return;
+  }
 
   const dataTableWidth = chartDataTableCategoryWidth(chart, pw, secLabelBandW + secTitleBandW);
   const dataTableLayout = hasDataTable

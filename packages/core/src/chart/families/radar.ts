@@ -76,7 +76,10 @@ export function renderRadarChart(
   const { px0: plotLeft, py0: plotTop, pw, ph } = frame.plotRect;
   // A title band grown by authored lines can exhaust a small frame; paint no
   // plot into a non-positive rectangle, as the cartesian families do.
-  if (!(pw > 0) || !(ph > 0)) return;
+  if (!(pw > 0) || !(ph > 0)) {
+    drawLegendForLayout(ctx, chart, leg, x, y, w, h, plotLeft, plotTop, pw, ph, frame.title.bandH + 2, ptToPx);
+    return;
+  }
   paintPlotAreaFrame(
     ctx, chart, plotLeft, plotTop, pw, ph, ptToPx, shapeRotationDeg,
   );

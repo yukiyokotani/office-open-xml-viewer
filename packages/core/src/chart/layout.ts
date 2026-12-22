@@ -600,6 +600,19 @@ export function catAxisLabelBandH(
   return catAxFontPx * bandFrac + offsetGap - defaultGap;
 }
 
+/** Bottom pad of a plot over axis labels in `labelBandH` and `otherH` (legend
+ *  and axis title). Office keeps the title, the legend and the axis titles at
+ *  their size. Where little height is left between them, the label band and the
+ *  plot share it: the plot gets half of what exceeds 14 pt (within 0.2 pt in the
+ *  low charts of office-legend.ts with 10 pt axis labels, 3 pt too little with
+ *  20 pt labels). */
+export function plotBottomPadPx(
+  h: number, padT: number, labelBandH: number, otherH: number, ptToPx: number,
+): number {
+  const room = Math.max(0, h - padT - otherH);
+  return otherH + Math.min(labelBandH, room, (room + 14 * ptToPx) / 2);
+}
+
 /** Office's default distance from an axis rule to one line of tick-label text,
  * expressed relative to the resolved label font. These are paint metrics, not
  * chart-size percentages, so the authored point size remains stable at zoom. */
