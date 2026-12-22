@@ -56,6 +56,7 @@ import {
   commitMixedLineItem,
   createMixedSpaceState,
   performSettleMixedSpaces,
+  textBeforeWordOverflows,
   type MixedSpaceCandidate,
 } from './mixed-space-fit.js';
 import { applyBidiTabPostPass } from './tabs.js';
@@ -2589,7 +2590,7 @@ export function performFitLatinSpaces(
   next: LayoutTextSeg,
   nextFitWidth: number,
 ): boolean {
-  const { breakerState, availW, fitsMeasuredWidth } = operationState;
+  const { breakerState, availW, fitsMeasuredWidth, strNaturalAdvance } = operationState;
   if (!latinSpacesMayNarrow(operationState, next)) return false;
   const lastGap = breakerState.latinLineGaps.at(-1)!;
   const roomPx = breakerState.latinLineRoomPx + (lastGap.piece === breakerState.currentLine.at(-1)
@@ -2599,7 +2600,9 @@ export function performFitLatinSpaces(
   const required = Math.max(0, breakerState.currentWidth + restored + nextFitWidth - availW());
   if (
     required > roomPx ||
-    !fitsMeasuredWidth(breakerState.currentWidth + restored + nextFitWidth - required, availW())
+    !fitsMeasuredWidth(breakerState.currentWidth + restored + nextFitWidth - required, availW()) ||
+    (required > 0 && textBeforeWordOverflows(
+      breakerState.currentLine, breakerState.currentWidth + restored, availW(), strNaturalAdvance))
   ) {
     return false;
   }

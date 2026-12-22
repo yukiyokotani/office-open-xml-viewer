@@ -52,6 +52,19 @@ describe('selected-face Latin inter-word space fit', () => {
     expect(lay([word('A ', 1), word('B', 1)], 6)).toHaveLength(2);
   });
 
+  it('gives way only for the word that crosses the line end', () => {
+    // 2 px letters and 4 px spaces that give 2: `A B C D` is 20 px, ` E` 6 px,
+    // and the four spaces have 8 px.
+    const texts = (width: number, last: LayoutTextSeg[] = [word('E')]) =>
+      lay([word('A '), word('B '), word('C '), word('D '), ...last], width)
+        .map((line) => line.segments.map((segment) => 'text' in segment ? segment.text : '').join(''));
+    expect(texts(20)).toEqual(['A B C D E']);
+    expect(texts(19.9)).toEqual(['A B C D ', 'E']);
+    // A word in two runs is one word.
+    expect(texts(20, [word('E'), { ...word('F'), joinPrev: true }])).toEqual(['A B C D EF']);
+    expect(texts(19.9, [word('E'), { ...word('F'), joinPrev: true }])).toEqual(['A B C D ', 'EF']);
+  });
+
   it('gives each space of a mixed-face line its own floor', () => {
     // Floors 2 and 3 leave the two 4 px spaces 2 and 1.
     const line = (width: number, second: Partial<LayoutTextSeg> = {}) => lay([word('A '),

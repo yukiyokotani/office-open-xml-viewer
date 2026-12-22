@@ -16,6 +16,7 @@
  * tests assert it equals a full recomputation. The reduction is materialized
  * once, when the line is finalized, onto each space-bearing segment.
  */
+import { fitsLineWidth } from './fit-search.js';
 import { materializeOnDemandCompression, onDemandLineFacts, onDemandUnitFacts } from './punctuation-on-demand.js';
 import { calcEffectiveFontPx, EAST_ASIAN_RE } from '../layout/text.js';
 import {
@@ -256,6 +257,29 @@ export function mixedLineMayShrink(breakerState: BreakerState): boolean {
     || (state.autoSpaceCapacity > 0 && state.autoSpaceInvalidItems === 0));
 }
 
+/** WORD_LATIN_INTERWORD_XAVG_FLOOR and WORD_COMPRESSED_SPACE_LINE_FIT: a line
+ * gives way for the word that crosses its end, not for the words before it.
+ * Whether what stands before the last space of `line`, `naturalWidth` wide,
+ * exceeds the band without giving way. */
+export function textBeforeWordOverflows(
+  line: readonly LayoutSeg[],
+  naturalWidth: number,
+  band: number,
+  advance: (segment: LayoutTextSeg, text: string) => number,
+): boolean {
+  let end = naturalWidth;
+  for (let index = line.length - 1; index >= 0 && end > band; index -= 1) {
+    const item = line[index]!;
+    if (!('text' in item)) return false;
+    const spaces = trailingSpaceCount(item.text);
+    // Measured within the item: a space alone can take another face.
+    if (spaces > 0) return !fitsLineWidth(
+      end - advance(item, item.text) + advance(item, item.text.slice(0, -spaces)), band);
+    end -= item.measuredWidth;
+  }
+  return false;
+}
+
 /** Scope gate for a candidate holding `text`: the line can shrink — through
  * its committed gaps, or through the automatic East Asian gap that the
  * candidate `segment` brings after the line's text — and the candidate or the
@@ -460,6 +484,8 @@ export function performMixedSpaceRequirement(
     lastCharacter !== undefined && EAST_ASIAN_RE.test(lastCharacter),
     calcEffectiveFontPx(limitSegment, scale),
   );
+  if (limit === undefined && overflow > 0
+    && textBeforeWordOverflows(breakerState.currentLine, naturalWidth, availW(), strNaturalAdvance)) return undefined;
   if (limit !== undefined) {
     let coreEnd = naturalWidth - (last >= 0 ? 0 : tail.tailPx);
     for (let index = 0; index <= last; index += 1) {

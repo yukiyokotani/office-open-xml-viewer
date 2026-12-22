@@ -263,6 +263,19 @@ describe('WORD_COMPRESSED_SPACE_LINE_FIT properties', () => {
     expect(engaged).toBeGreaterThan(300);
   }, 120_000);
 
+  it('gives way only for the Latin word that crosses the line end, with marks as without', () => {
+    const face = FONTS['BIZ UDGothic|700']!;
+    const lines = (text: string, bandPt: number) => layoutStubParagraph({
+      runs: [{ ...BIZ, text }], environment: MODE_14, bandPt, justification: 'left',
+    }).map((line) => line.map((segment) => segment.text).join('').trimEnd());
+    // The spaces (and marks) have room for both short words.
+    for (const head of ['甲甲 A A A A A A A A', '甲、甲、甲 A A A A A A A A']) {
+      const text = `${head} B`, natural = advancePt(face, head, 8.5);
+      expect(lines(text, natural), head).toEqual([text]);
+      expect(lines(text, natural - 0.1), head).toEqual([head, 'B']);
+    }
+  });
+
   it('keeps the measured Latin-terminal control seam-invariant', () => {
     // Review round 2: `ABCD` split as `A` / `BCD` at the 106.25pt band.
     const variant = mixed.find((item) => item.variant === 'cap-latin-word')!;
@@ -336,8 +349,8 @@ describe('WORD_COMPRESSED_SPACE_LINE_FIT properties', () => {
 describe('WORD_COMPRESSED_SPACE_LINE_FIT work', () => {
   it('reads the committed line a bounded number of times per commit', () => {
     // Review round 3 stress shape: `甲 ` + n × `AB ` + `AB` on one line whose
-    // band is the natural advance minus 85% of the quarter-em space capacity,
-    // so every late candidate is admitted by shrinking.
+    // band is less than the last word short of the natural advance, so that
+    // word is admitted by shrinking.
     setMixedSpaceSummaryAssertions(false);
     try {
       const run = { ascii: 'BIZ UDGothic', eastAsia: 'BIZ UDGothic', sizePt: 8.5, bold: true } as const;
@@ -347,10 +360,9 @@ describe('WORD_COMPRESSED_SPACE_LINE_FIT work', () => {
         const environment = { compatibilityMode: 14, characterSpacingControl: 'compressPunctuation' };
         const natural = layoutStubParagraph({ runs, environment, bandPt: 1e7, justification: 'left' })[0]!
           .reduce((sum, segment) => sum + segment.width, 0);
-        const capacity = (count + 1) * (4.25 - 8.5 / 4);
         mixedSpaceSummaryWork(true);
         const lines = layoutStubParagraph({
-          runs, environment, bandPt: natural - 0.85 * capacity, justification: 'left',
+          runs, environment, bandPt: natural - 8.5, justification: 'left',
         });
         expect(lines).toHaveLength(1);
         return mixedSpaceSummaryWork(true);
