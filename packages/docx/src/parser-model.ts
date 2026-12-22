@@ -111,6 +111,7 @@ import { isInklessParagraph, isSwallowedHiddenParagraph } from './layout/paragra
 import { cellParagraphOwnsNoFlow } from './layout/table-cell-blocks.js';
 import { collectBodyFrameGroups } from './layout/frame.js';
 import {
+  WORD_CONTEXTUAL_SPACING_CELL_EDGES,
   WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT,
   wordHiddenParagraphRetainedBreaks,
   type WordHiddenParagraphRunFact,
@@ -452,6 +453,7 @@ export interface InternalDocxDocumentModel extends DocxDocumentModel {
   }>;
   readonly __documentTypographySettings?: Readonly<{
     normalStyleFontSizePt?: number;
+    defaultParagraphStyleId?: string;
   }>;
   /** ECMA-376 §17.2.1 background, present only while §17.15.1.26
    * displayBackgroundShape is on; see layout/page-background.ts. */
@@ -2703,6 +2705,54 @@ function cellFlowAutoSpacingNeighbourhoods(
     : automaticSpacingNeighbourhood(participants, position, CELL_AUTO_SPACING_EDGES)));
 }
 
+type SpacingSide = 'spaceBefore' | 'spaceAfter';
+
+/**
+ * Records the spaces that contextualSpacing takes away at the cell edges of a
+ * story (WORD_CONTEXTUAL_SPACING_CELL_EDGES), in one pass over its paragraphs
+ * in document order. Two paragraphs are neighbours across the start of a table
+ * and across the edge between two cells of a row, at any table depth. The end
+ * of a row stands between the last cell and what follows, like a paragraph in
+ * the default style. Neighbours in the same container keep both spaces here:
+ * their gap is folded where they are stacked (paragraphGapPt).
+ */
+function collectContextualCellEdges(
+  blocks: readonly Readonly<{ type: string }>[],
+  defaultStyleId: string | undefined,
+  dropped: Map<DocParagraph, Set<SpacingSide>>,
+): void {
+  void WORD_CONTEXTUAL_SPACING_CELL_EDGES;
+  type Neighbour = Pick<DocParagraph, 'styleId' | 'contextualSpacing'>;
+  const rowEnd: Neighbour = { styleId: defaultStyleId };
+  const meet = (above: Neighbour, below: Neighbour): void => {
+    if (!above.styleId || above.styleId !== below.styleId) return;
+    if (above.contextualSpacing === true) dropSpace(above as DocParagraph, 'spaceAfter');
+    if (below.contextualSpacing === true) dropSpace(below as DocParagraph, 'spaceBefore');
+  };
+  const dropSpace = (paragraph: DocParagraph, side: SpacingSide): void => {
+    dropped.set(paragraph, (dropped.get(paragraph) ?? new Set()).add(side));
+  };
+  let previous: Neighbour | undefined;
+  const visit = (elements: readonly Readonly<{ type: string }>[]): void => {
+    elements.forEach((element, index) => {
+      if (element.type === 'paragraph') {
+        const paragraph = element as DocParagraph & Readonly<{ type: string }>;
+        if (previous && (index === 0 || previous === rowEnd)) meet(previous, paragraph);
+        previous = paragraph;
+      } else if (element.type === 'table') {
+        for (const row of (element as unknown as DocTable).rows) {
+          for (const cell of row.cells) visit(cell.content);
+          if (previous) meet(previous, rowEnd);
+          previous = rowEnd;
+        }
+      } else {
+        previous = undefined;
+      }
+    });
+  };
+  visit(blocks);
+}
+
 /** word-note-vml-host-paragraph: append the parser's host paragraph of the
  * notes' absolutely positioned VML shapes to the end of the main story, once
  * (the settings no longer carry it afterwards). */
@@ -2837,6 +2887,11 @@ function normalizeInternalDocumentModelWithOwnership(
 ): NormalizedDocumentInput {
   doc = withNoteShapeHostParagraph(doc);
   const occurrences: MathOccurrence[] = [];
+  const producer = producerDocumentSettings(doc);
+  const wordCellEdges = producer.__plainFontLineBoxes !== true && producer.__libreOfficeLineBoxes !== true;
+  const defaultStyleId = (doc as InternalDocxDocumentModel)
+    .__documentTypographySettings?.defaultParagraphStyleId;
+  const contextualCellEdges = new Map<DocParagraph, Set<SpacingSide>>();
   const normalizeElement = (
     element: BodyElement,
     story: SourceRef['story'],
@@ -2944,6 +2999,7 @@ function normalizeInternalDocumentModelWithOwnership(
         };
         const textBoxStoryInstance = `${shapeSource.story}:${shapeSource.storyInstance}:${shapeSource.path.join('.')}`;
         let contentChanged = false;
+        if (wordCellEdges) collectContextualCellEdges(content, defaultStyleId, contextualCellEdges);
         const textBoxContent = (consumeOwned ? content : new Array<InternalTextBoxBlock>(content.length));
         content.forEach((block, blockIndex): void => {
           if (block.type === 'unsupportedTextBoxBlock') {
@@ -2972,9 +3028,16 @@ function normalizeInternalDocumentModelWithOwnership(
           runs.push({ ...shape, textBoxContent } as DocRun);
         }
       }
-      const spacing = resolveAutomaticParagraphMarginsPt(
+      const margins = resolveAutomaticParagraphMarginsPt(
         element, doc.settings?.doNotUseHtmlParagraphAutoSpacing === true, autoSpacing,
       );
+      const droppedSides = contextualCellEdges.get(element);
+      const spacing = droppedSides
+        ? {
+            spaceBefore: droppedSides.has('spaceBefore') ? 0 : margins.spaceBefore,
+            spaceAfter: droppedSides.has('spaceAfter') ? 0 : margins.spaceAfter,
+          }
+        : margins;
       const spacingChanged = spacing.spaceBefore !== element.spaceBefore
         || spacing.spaceAfter !== element.spaceAfter;
       const measuredText = internalParagraph.__measuredText === true;
@@ -3087,6 +3150,7 @@ function normalizeInternalDocumentModelWithOwnership(
     prefix: number[] = [],
     flow: AutomaticSpacingFlow = 'story',
   ): BodyElement[] => {
+    if (wordCellEdges && flow !== 'cell') collectContextualCellEdges(body, defaultStyleId, contextualCellEdges);
     const flowNeighbourhoods = flow === 'body' ? bodyFlowAutoSpacingNeighbourhoods(body)
       : flow === 'cell' ? cellFlowAutoSpacingNeighbourhoods(body) : undefined;
     const edges = flow === 'header' ? STORY_START_AUTO_SPACING_EDGES : NO_AUTO_SPACING_EDGES;
