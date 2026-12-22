@@ -41,9 +41,13 @@ export interface RenderContext {
   symbolFaces?: SymbolFaceOracle;
   /** Line-metric answers of this render (lineMetricFor): which family of a
    *  stack paints a text, and the measured box of that face. Both depend on
-   *  the faces of the painting canvas's document at render time, so they are
-   *  kept for one render only. Created by renderSlide, or on first use. */
+   *  the faces of the painting canvas's document at render time. Created by
+   *  renderSlide, or on first use. */
   lineFaces?: RenderLineFaces;
+  /** The painting realm's font faces, as an object that stays the same while
+   *  they do (core symbol-face-cache.ts `faces`): answers that name a family
+   *  are kept under it, across the presentation's renders. */
+  realmFaces?: () => object | undefined;
   /** Canvas fonts built for this render (buildFont), for the font sources and
    *  embedded-font aliases they were built with. Created on first use. */
   fontStrings?: {
@@ -180,10 +184,25 @@ export interface PptxLoadedFontSources {
   readonly families: ReadonlyMap<string, string>;
 }
 
-/** Per-render line-metric caches (RenderContext.lineFaces). */
+/** Line-metric caches of one render, or of one state of a realm's font faces
+ *  (font-stack.ts keptLineFaces). Keyed by document content, and so bounded. */
 export interface RenderLineFaces {
-  readonly owners: Map<string, OwningFamily | null>;
+  /** Per Canvas font as painted, the owners of its family list (one entry
+   *  for all sizes of a list). */
+  readonly fonts: Map<string, FontOwners>;
+  readonly lists: Map<string, FontOwners>;
   readonly metrics: PowerPointFaceMetricsCache;
+  /** Entries of `fonts` and of every list's `texts`. */
+  size: number;
+}
+
+/** Which family of one list paints a text. */
+export interface FontOwners {
+  /** The list at the face-metrics probe size. */
+  readonly font: string;
+  /** The answer for every printable-ASCII text, once asked. */
+  ascii?: OwningFamily | null | 'mixed';
+  readonly texts: Map<string, OwningFamily | null>;
 }
 
 export interface PreparedShapeFill {
