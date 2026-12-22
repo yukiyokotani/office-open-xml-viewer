@@ -46,6 +46,8 @@ impl<'a, 'h> Resolver<'a, 'h> {
     pub(super) fn project_section(
         &mut self,
         section: usize,
+        title_page: bool,
+        even_and_odd: bool,
         formatting: &mut formatting::Formatting<'a>,
         pictures: &mut pictures::Store<'a>,
         drawings: &mut floating::Store<'a>,
@@ -60,10 +62,23 @@ impl<'a, 'h> Resolver<'a, 'h> {
             }
         }
 
+        // A story no page shows is not projected, so its content cannot
+        // refuse the document: the first-page slots need sprmSFTitlePage and
+        // the even slots fFacingPages (ECMA-376 17.10.6 and 17.10.1). Word
+        // displays such a file without its story.
+        let drawn = [
+            even_and_odd,
+            true,
+            even_and_odd,
+            true,
+            title_page,
+            title_page,
+        ];
         let mut projected = Vec::with_capacity(6);
-        for entry in self.inherited {
+        for (entry, drawn) in self.inherited.into_iter().zip(drawn) {
             projected.push(
                 entry
+                    .filter(|_| drawn)
                     .map(|entry| {
                         self.project_entry(
                             entry,
