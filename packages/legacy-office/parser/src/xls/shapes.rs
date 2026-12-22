@@ -617,8 +617,9 @@ fn group_hidden(defaults: &Table, source: &ShapeSource) -> Result<bool, String> 
             // Rotation belongs to the group frame (see `Placement`).
             0x0004 | 0x0040..=0x007f | 0x03bf => {}
             // lidRegroup (MS-ODRAW 2.3.4.13) identifies the shape to an
-            // editor that groups it again.
-            0x0388 => {}
+            // editor that groups it again. posh, posrelh, posv and posrelv
+            // (2.3.4.19-2.3.4.22) are used by Word only (<21>-<24>).
+            0x0388 | 0x038f..=0x0392 => {}
             // Shape defaults that only matter to the group's members.
             0x0080..=0x00bf | 0x0180..=0x01ff => {}
             _ => {
