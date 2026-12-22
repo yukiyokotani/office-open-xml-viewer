@@ -80,7 +80,7 @@ import {
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout, LEGEND_HORIZONTAL_INSET, LEGEND_HORIZONTAL_PADDING } from '../shared/legend.js';
 import type { DataLabelLegendKey, MeasuredLegendLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent, valAxisReversed, axisLabelPx, fitValueLabelWidths, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
+import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, fitValueLabelWidths, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline.js';
 import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
@@ -89,7 +89,7 @@ import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selected
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar, chartStyleRoleLeaderLine, drawDropLineEnvelopes } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
 import { drawCategoryErrorBars, errorBarCapHalfPx, errorBarLineWidthPx, scaledErrorBars } from '../shared/error-bars.js';
-import { usesVisibleSecondaryCategories } from '../plot-groups.js';
+import { drawsLinesOverHorizontalBars, usesVisibleSecondaryCategories } from '../plot-groups.js';
 import { rejectOversizedCanvasChart } from '../shared/resource.js';
 import { scatterXValue } from '../shared/scatter-geometry.js';
 import { drawScatterSeriesLayer, scatterSmoothCurveExtent } from '../shared/scatter-paint.js';
@@ -197,7 +197,9 @@ export function renderBarChart(
 
   const isSecondarySeries = (series: ChartSeries): boolean =>
     series.useSecondaryAxis === true || independentSeries.has(series);
-  const sec = !isH && chart.series.some(isSecondarySeries) ? chart.secondaryValAxis ?? null : null;
+  const linesOverBars = isH && !chartModelIsChartEx(chart) && drawsLinesOverHorizontalBars(chart);
+  const sec = (!isH || linesOverBars) && chart.series.some(isSecondarySeries)
+    ? chart.secondaryValAxis ?? null : null;
   const secondaryBarSeries = sec
     ? barSeries.filter(series => series.useSecondaryAxis === true)
     : [];
@@ -1025,15 +1027,13 @@ export function renderBarChart(
         plan.majorLines.map(value => formatPrimaryValueAxisTick(chart, value, primaryPercentAxis)),
         axisLabelLineHeightPx(measuredValTickFontPx),
       );
-    const secondaryValueLabelExtraH = sec && !sec.hidden && sec.tickLabelPos !== 'none' && !isH
+    const secondaryValueLabelExtraH = sec && !sec.hidden && sec.tickLabelPos !== 'none'
       ? authoredExtraLinesHeight(
         (secScale?.majorLines ?? []).map(value => formatSecondaryValueAxisTick(chart, sec, value, secondaryPercentAxis)),
         axisLabelLineHeightPx(secFontPx),
       )
       : 0;
-    const valueLabelTopExtraH = isH
-      ? 0
-      : Math.max(primaryValueLabelExtraH, secondaryValueLabelExtraH) / 2;
+    const valueLabelTopExtraH = Math.max(isH ? 0 : primaryValueLabelExtraH, secondaryValueLabelExtraH) / 2;
     const horizontalValueLabelExtraH = isH ? primaryValueLabelExtraH : 0;
     padT += valueLabelTopExtraH + (valueLabelsTop ? horizontalValueLabelExtraH : 0);
 
@@ -1075,7 +1075,7 @@ export function renderBarChart(
         ? {
             t: 0,
             r: categoryLabelsRight ? horizontalCategoryLabelBandW
-              : chart.valAxisHidden ? 0 : measuredValTickFontPx / 2,
+              : Math.max(chart.valAxisHidden ? 0 : measuredValTickFontPx / 2, secLabelBandW + secTitleBandW),
             b: chart.valAxisHidden ? 0 : measuredValTickFontPx + horizontalValueLabelExtraH + catTitleH,
             l: chart.catAxisHidden ? 0 : (categoryLabelsRight ? 0 : horizontalCategoryLabelBandW) + valTitleW,
           }
@@ -1637,13 +1637,11 @@ export function renderBarChart(
   // Solving for barW gives the formula below. Stacked charts render one bar
   // per category so we treat them as N=1 and overlap=0.
 
-  // midCat puts the points on the tick marks. PowerPoint control exports: beside
-  // an area (with or without a line) columns stay centered on the points, one
-  // step is their whole category, and the plot edge cuts the outer ones. A line
-  // alone is inferred. Columns with neither keep their bands (no control),
-  // and a date axis its own plan.
-  const pointsOnTicks = !isH && !dateAxisPlan && n > 1 && !isCrossBetween(chart)
-    && [...areaSeries, ...lineSeries].some(series => !independentSeries.has(series));
+  // midCat puts the points on the tick marks. PowerPoint control exports: alone
+  // and beside an area or a line, columns stay centered on the points, one step
+  // is their whole category, and the plot edge cuts the outer ones. A date axis
+  // keeps its own plan, and no control covers horizontal bars.
+  const pointsOnTicks = !isH && !dateAxisPlan && n > 1 && !isCrossBetween(chart);
   const categoryGap = (horizontal: boolean): number =>
     horizontal ? ph / n : pw / (pointsOnTicks ? n - 1 : n);
   const categoryOrigin = (horizontal: boolean): number => horizontal
@@ -1719,6 +1717,7 @@ export function renderBarChart(
     count: number,
     defaultPosition: string,
     markerGapAt: (point: ChartDataPointOverride | undefined) => number,
+    labelYAt?: (index: number) => number,
   ): void => {
     if (!chart.showDataLabels && !s.seriesDataLabels && !s.dataLabelOverrides?.length) return;
     deferredOverlayLabels.push(() => {
@@ -1754,7 +1753,7 @@ export function renderBarChart(
         );
         if (!label) continue;
         const pointX = xAt(ci);
-        const pointY = yOf(overlayValue(s, ci));
+        const pointY = labelYAt?.(ci) ?? yOf(overlayValue(s, ci));
         drawDataLabelText(
           ctx, pointX, pointY, label.source,
           // The chart-wide position is that of the first labelled group, often
@@ -1918,7 +1917,11 @@ export function renderBarChart(
         ctx, series, color, lineX, yOf, ptToPx, undefined,
         { chart, chartRect: r, plotRect: { x: px0, y: py0, w: pw, h: ph }, shapeRotationDeg },
       );
-      deferOverlayLabels(series, pointOverrides, lineX, lineCount, 'ctr', () => 0);
+      // Beside a line, at half the height of the area (PowerPoint control
+      // export). A stacked area, which no control shows, keeps its top edge.
+      deferOverlayLabels(series, pointOverrides, lineX, lineCount, 'ctr', () => 0,
+        lineSeries.length > 0 && !/tacked$/.test(plotGroupBySeries.get(series)?.grouping ?? '')
+          ? index => (axisY + yOf(overlayValue(series, index))) / 2 : undefined);
     }
   }
   if (mixed) {
@@ -2708,22 +2711,9 @@ export function renderBarChart(
     }
   }
 
-  // PowerPoint control export: a line over horizontal bars keeps upright axes
-  // of its own, categories across the plot width and values up its height, on
-  // the value scale of the bars; only the axes of the bars are drawn. That the
-  // line extends the automatic scale is inferred. No control yet for reversed
-  // or secondary axes, midCat, dates, areas, labels and decorations.
-  const linesOverBars = isH && !isChartExColumn && !dateAxisPlan && isCrossBetween(chart)
-    && !catRev && !valAxisReversed(chart)
-    && chart.series.every(series => {
-      const group = plotGroupBySeries.get(series);
-      // Plot groups admit no third family and no mixed bar directions here.
-      // OpenDocument charts have none, and no control shows their geometry.
-      return series.useSecondaryAxis !== true
-        && group?.valueAxis === 'primary' && group.categoryAxis === 'primary';
-    });
-  if (lineSeries.length > 0 && (!isH || linesOverBars)) {
+  if (lineSeries.length > 0 && (!isH || (linesOverBars && !dateAxisPlan))) {
     const drawDecorations = (phase: 'background' | 'foreground'): void => {
+      // No control shows them over horizontal bars.
       if (isH) return;
       for (const geometry of new Set([primaryLines, secondaryLines])) {
         const { lineScale, lineCount, lineX } = geometry;
@@ -2880,7 +2870,7 @@ export function renderBarChart(
           shapeRotationDeg,
         },
       );
-      if (!isChartExColumn && !isH) {
+      if (!isChartExColumn) {
         deferOverlayLabels(s, pointOverrides, lineX, lineCount, 'r', (point): number => {
           const symbol = effectiveMarkerSymbol(s, point, 'circle', seriesMarkersVisible);
           return !drawMarkers || symbol === 'none' ? 0
@@ -3108,7 +3098,9 @@ export function drawBarDataLabel(
     ctx,
     text,
     { kind: 'bar', rect, orientation: orient, negative, position: position ?? 'outEnd' },
-    bounds,
+    // A label past the end of its column is drawn whole, also above the plot
+    // (PowerPoint control export; beside a horizontal bar inferred).
+    position === 'inBase' || position === 'inEnd' || position === 'ctr' ? bounds : layoutReferenceRect,
     fontSizePx,
     color ? `#${color}` : '#333',
     manualLayout,

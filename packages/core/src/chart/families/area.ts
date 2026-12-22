@@ -862,8 +862,13 @@ export function renderAreaChart(
       // above), so every category index is a "plotted" point here regardless
       // of dispBlanksAs — pass true unconditionally (byte-stable: unchanged
       // from before this parameter existed).
+      // Beside a line, a label sits at half the height of the area (PowerPoint
+      // control export). No control shows a lone or a stacked area, which keep
+      // it on the top edge.
+      const labelY = lineSeries.length > 0 && !stackedByArea[areaIndex]
+        ? (value: number): number => (yOf(value) + categoryAxisYFor(s)) / 2 : yOf;
       drawCategoryDataLabels(
-        ctx, s, cats, n, toX, yOf, plottedOf, ph, ptToPx, chart.date1904 ?? false, true,
+        ctx, s, cats, n, toX, labelY, plottedOf, ph, ptToPx, chart.date1904 ?? false, true,
         chartFontFamily(chart, chart.dataLabelFontFace, 'minor'),
         // §21.2.2.48 `<c:dLblPos>` precedence: chart-level position, else the
         // area-chart default `'ctr'` (centered on the point, ECMA-376 default

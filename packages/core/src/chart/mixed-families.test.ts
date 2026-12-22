@@ -527,19 +527,22 @@ describe('area, column and line groups', () => {
     expect(clips({ catAxisCrossBetween: 'midCat' })).toBe(clips({}) + 3);
   });
 
-  it('leaves columns without area or line in their bands for midCat', () => {
-    const own = (extra: Partial<ChartModel>) => marksOf(render(model([bar(), bar('secondary')], extra)).marks, 0);
-    expect(own({ catAxisCrossBetween: 'midCat' })).toEqual(own({}));
+  it.each([
+    ['alone', [bar()], {}],
+    ['on both axes', [bar(), bar('secondary')], {}],
+    ['below a line with its own visible categories', [bar(), line('secondary')], { secondaryCatAxis: { hidden: false, crosses: 'max' } }],
+  ] as [string, Group[], object][])('centers columns %s on the tick marks for midCat', (_, groups, extra) => {
+    const { marks, texts, clips } = render(model(groups, { ...extra, catAxisCrossBetween: 'midCat' }));
+    const labels = ['a', 'b', 'c'].map(name => texts.find(({ text }) => text === name)!.x);
+    marksOf(marks, 0).forEach((column, index) =>
+      expect((Math.min(...xs(column)) + Math.max(...xs(column))) / 2).toBeCloseTo(labels[index], 6));
+    expect(clips).toBeGreaterThanOrEqual(3);
   });
 
-  it.each([
-    ['a single category', () => ({ categories: ['a'] }), [
-      { kind: 'bar', series: [{ values: [40] }] }, { kind: 'line', series: [{ values: [60] }] }]],
-    ['a line with its own visible categories', () => ({ secondaryCatAxis: { hidden: false, crosses: 'max' } }), [
-      bar(), line('secondary')]],
-  ] as [string, () => object, Group[]][])('keeps the columns in their bands for midCat with %s', (_, extra, groups) => {
+  it('keeps the columns in their bands for midCat with a single category', () => {
+    const groups: Group[] = [{ kind: 'bar', series: [{ values: [40] }] }, { kind: 'line', series: [{ values: [60] }] }];
     const columns = (crossing: string) => marksOf(render(model(groups, {
-      ...extra(), catAxisCrossBetween: crossing,
+      categories: ['a'], catAxisCrossBetween: crossing,
     } as Partial<ChartModel>)).marks, 0);
     expect(columns('between').length).toBeGreaterThan(0);
     expect(columns('midCat')).toEqual(columns('between'));
@@ -741,12 +744,50 @@ describe('a line over horizontal bars', () => {
     expect(texts.map(({ text }) => text)).toContain('200');
   });
 
+  it('runs from right to left with reversed categories', () => {
+    const line = (extra: object) => {
+      const chart = scene(extra);
+      chart.series[1] = { ...chart.series[1], values: [20, 40, 80] };
+      return marksOf(render(chart).marks, 1).find(({ op }) => op === 'stroke')!;
+    };
+    const [forward, reversed] = [line({}), line({ catAxisOrientation: 'maxMin' })];
+    // Its values keep growing upward.
+    for (const mark of [forward, reversed]) {
+      expect(ys(mark)).toEqual([...ys(mark)].sort((a, b) => b - a));
+    }
+    expect(xs(forward)).toEqual([...xs(forward)].sort((a, b) => a - b));
+    expect(xs(reversed)).toEqual([...xs(reversed)].sort((a, b) => b - a));
+  });
+
+  it('on secondary axes follows a value axis at the right', () => {
+    const { marks, texts } = render(scene({
+      valMax: 100, secondaryValAxis: { hidden: false, min: 0, max: 600, crosses: 'max' },
+    }, 'secondary'));
+    const line = marksOf(marks, 1).find(({ op }) => op === 'stroke')!;
+    const [low, high] = ['0', '600'].map(value => texts.filter(({ text }) => text === value).at(-1)!);
+    const right = texts.find(({ text }) => text === '100')!.x;
+    // The axis is upright, beside the end of the bars' own axis.
+    expect(low.x).toBeCloseTo(high.x, 6);
+    expect(high.x).toBeGreaterThan(right);
+    expect(high.x).toBeLessThan(400);
+    expect(ys(line)[0]).toBeCloseTo(low.y + (high.y - low.y) * 60 / 600, 0);
+    expect(xs(line).at(-1)).toBeLessThan(right);
+  });
+
+  it('keeps its value axis inside an authored outer plot rectangle', () => {
+    const { texts } = render(scene({
+      valMax: 100, secondaryValAxis: { hidden: false, min: 0, max: 600, crosses: 'max' },
+      plotAreaManualLayout: { layoutTarget: 'outer', xMode: 'edge', yMode: 'edge', x: 0, y: 0, w: 1, h: 0.9 },
+    }, 'secondary'));
+    // The label starts at x and is 18 px wide; the rectangle ends at 400.
+    expect(texts.find(({ text }) => text === '600')!.x + 18).toBeLessThanOrEqual(400);
+  });
+
   it('is left out where no control shows it', () => {
     expect(drawn(scene())).toBe(true);
     for (const extra of [
-      { catAxisOrientation: 'maxMin' }, { valAxisOrientation: 'maxMin' }, { catAxisCrossBetween: 'midCat' },
+      { valAxisOrientation: 'maxMin' }, { catAxisCrossBetween: 'midCat' },
     ]) expect(drawn(scene(extra)), JSON.stringify(extra)).toBe(false);
-    expect(drawn(scene({}, 'secondary'))).toBe(false);
     const dates = { categories: ['45000', '45001', '45002'], catAxisIsDate: true };
     expect(drawn(scene(dates))).toBe(false);
     // Columns over horizontal bars: two bar groups, the first one horizontal.
@@ -764,13 +805,18 @@ describe('a line over horizontal bars', () => {
     expect(drawn(three)).toBe(false);
   });
 
-  it('paints no labels and no drop lines of the line', () => {
+  it('labels its points to the right, but paints no drop lines', () => {
     const chart = scene({ lineGroupDecorations: [{ groupIndex: 0, dropLines: { color: 'BB0002' } }] });
     chart.series[1] = {
       ...chart.series[1], values: [61, 41, 62], seriesDataLabels: { showVal: true },
     } as unknown as ChartSeries;
     const { marks, texts } = render(chart);
-    expect(texts.map(({ text }) => text)).not.toContain('61');
+    const line = marksOf(marks, 1).find(({ op }) => op === 'stroke')!;
+    ['61', '41', '62'].forEach((value, index) => {
+      const label = texts.find(({ text }) => text === value)!;
+      expect(label.x).toBeGreaterThan(xs(line)[index]);
+      expect(label.y).toBeCloseTo(ys(line)[index], 6);
+    });
     expect(marks.some(({ color }) => color === 'BB0002')).toBe(false);
   });
 });
@@ -963,5 +1009,48 @@ describe('error bars of lone percent stacks', () => {
       series: scene.series.map(series => ({ ...series, seriesType: 'bar', barGroupIndex: 0, barGroupGrouping: 'percentStacked' })),
     } as unknown as ChartModel;
     expect(new Set(drawn(columns, 120).ticks)).toEqual(new Set(['-50%', '0%', '50%', '100%', '150%', '200%']));
+  });
+});
+
+describe('labels at the edge of their shape', () => {
+  const labelled = { seriesDataLabels: { showVal: true } } as unknown as Partial<ChartSeries>;
+  const area = (grouping?: string): Group => ({ kind: 'area', grouping, series: [{ values: [71, 61, 83], ...labelled }] });
+  const line: Group = { kind: 'line', series: [{ values: [60, 40, 60] }] };
+  const bar: Group = { kind: 'bar', series: [{ values: [10, 20, 10] }] };
+  const place = (groups: Group[], extra: object = {}) => {
+    const { texts } = render(model(groups, extra));
+    const at = (text: string) => texts.find(entry => entry.text === text)!.y;
+    return { at, level: (value: number) => at('0') + (at('100') - at('0')) * value / 100 };
+  };
+
+  it.each([
+    ['an area and a line', [area(), line]], ['a line and an area', [line, area()]],
+    ['an area, columns and a line', [area(), bar, line]],
+  ] as [string, Group[]][])('put the value of an area at half its height in %s', (_, groups) => {
+    const { at, level } = place(groups);
+    for (const value of [71, 61, 83]) expect(at(String(value))).toBeCloseTo(level(value / 2), 0);
+  });
+
+  it('stay on the top edge of a lone or stacked area', () => {
+    for (const groups of [[area()], [area('stacked'), line], [bar, area('stacked'), line], [area(), bar, { ...bar, axis: 'secondary' }]] as Group[][]) {
+      const { at, level } = place(groups);
+      expect(at('61')).toBeCloseTo(level(61), 0);
+    }
+  });
+
+  it('are not cut above the plot over a tall column', () => {
+    // The clip rectangle of the label reaches to the top of the chart.
+    const cuts: Point[][] = [];
+    const chart = model([{ kind: 'bar', series: [{ values: [40, 99, 30], ...labelled }] }]);
+    render(chart, (ctx, ...rest) => {
+      let rect: Point[] = [];
+      renderChart(new Proxy(ctx, {
+        get: (target, key) => key === 'rect' ? (x: number, y: number, w: number, h: number) => { rect = [[x, y], [x + w, y + h]]; }
+          : key === 'fillText' ? (text: string) => { if (text === '99') cuts.push(rect); }
+            : Reflect.get(target, key),
+        set: (target, key, value) => Reflect.set(target, key, value),
+      }), ...rest);
+    });
+    expect(cuts).toEqual([[[0, 0], [400, 300]]]);
   });
 });

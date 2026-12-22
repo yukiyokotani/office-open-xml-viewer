@@ -587,7 +587,7 @@ fillRect 103.0929,229.6917,46.1238,83.2583 fs=#4472C4
 set font=bold 11px sans-serif
 save
 beginPath
-rect 68.5,63.175,484.3,249.775
+rect 12,20,640,360
 clip
 set fillStyle=#333
 set textAlign=center
@@ -598,7 +598,7 @@ set fillStyle=#ED7D31
 fillRect 149.2167,246.3433,46.1238,66.6067 fs=#ED7D31
 save
 beginPath
-rect 68.5,63.175,484.3,249.775
+rect 12,20,640,360
 clip
 set fillStyle=#333
 fillText "8" 172.2786,240.8433 fs=#333 font=bold 11px sans-serif al=center bl=bottom
@@ -607,7 +607,7 @@ set fillStyle=#4472C4
 fillRect 264.5262,113.13,46.1238,199.82 fs=#4472C4
 save
 beginPath
-rect 68.5,63.175,484.3,249.775
+rect 12,20,640,360
 clip
 set fillStyle=#333
 fillText "24" 287.5881,107.63 fs=#333 font=bold 11px sans-serif al=center bl=bottom
@@ -616,7 +616,7 @@ set fillStyle=#ED7D31
 fillRect 310.65,188.0625,46.1238,124.8875 fs=#ED7D31
 save
 beginPath
-rect 68.5,63.175,484.3,249.775
+rect 12,20,640,360
 clip
 set fillStyle=#333
 fillText "15" 333.7119,182.5625 fs=#333 font=bold 11px sans-serif al=center bl=bottom
@@ -625,7 +625,7 @@ set fillStyle=#4472C4
 fillRect 425.9595,171.4108,46.1238,141.5392 fs=#4472C4
 save
 beginPath
-rect 68.5,63.175,484.3,249.775
+rect 12,20,640,360
 clip
 set fillStyle=#333
 fillText "17" 449.0214,165.9108 fs=#333 font=bold 11px sans-serif al=center bl=bottom
@@ -634,7 +634,7 @@ set fillStyle=#ED7D31
 fillRect 472.0833,129.7817,46.1238,183.1683 fs=#ED7D31
 save
 beginPath
-rect 68.5,63.175,484.3,249.775
+rect 12,20,640,360
 clip
 set fillStyle=#333
 fillText "22" 495.1452,124.2817 fs=#333 font=bold 11px sans-serif al=center bl=bottom
@@ -808,7 +808,7 @@ fillRect 30.775,264.1399,174.0083,25.931 fs=#4472C4
 set font=bold 11px sans-serif
 save
 beginPath
-rect 30.775,63.175,522.025,272.275
+rect 12,20,640,360
 clip
 set fillStyle=#333
 set textAlign=left
@@ -818,7 +818,7 @@ set fillStyle=#ED7D31
 fillRect 30.775,290.0708,139.2067,25.931 fs=#ED7D31
 save
 beginPath
-rect 30.775,63.175,522.025,272.275
+rect 12,20,640,360
 clip
 set fillStyle=#333
 fillText "8" 175.4817,303.0363 fs=#333 font=bold 11px sans-serif al=left bl=middle
@@ -827,7 +827,7 @@ set fillStyle=#4472C4
 fillRect 30.775,173.3815,417.62,25.931 fs=#4472C4
 save
 beginPath
-rect 30.775,63.175,522.025,272.275
+rect 12,20,640,360
 clip
 set fillStyle=#333
 fillText "24" 453.895,186.347 fs=#333 font=bold 11px sans-serif al=left bl=middle
@@ -836,7 +836,7 @@ set fillStyle=#ED7D31
 fillRect 30.775,199.3125,261.0125,25.931 fs=#ED7D31
 save
 beginPath
-rect 30.775,63.175,522.025,272.275
+rect 12,20,640,360
 clip
 set fillStyle=#333
 fillText "15" 297.2875,212.278 fs=#333 font=bold 11px sans-serif al=left bl=middle
@@ -845,7 +845,7 @@ set fillStyle=#4472C4
 fillRect 30.775,82.6232,295.8142,25.931 fs=#4472C4
 save
 beginPath
-rect 30.775,63.175,522.025,272.275
+rect 12,20,640,360
 clip
 set fillStyle=#333
 fillText "17" 332.0892,95.5887 fs=#333 font=bold 11px sans-serif al=left bl=middle
@@ -854,7 +854,7 @@ set fillStyle=#ED7D31
 fillRect 30.775,108.5542,382.8183,25.931 fs=#ED7D31
 save
 beginPath
-rect 30.775,63.175,522.025,272.275
+rect 12,20,640,360
 clip
 set fillStyle=#333
 fillText "22" 419.0933,121.5196 fs=#333 font=bold 11px sans-serif al=left bl=middle
