@@ -13734,6 +13734,7 @@ describe('category-axis major tick marks (§21.2.2.32 crossBetween)', () => {
     expect(ticks).toHaveLength(4);
     expect(tickXs(chartType, { catAxisCrossBetween: 'midCat', catAxisOrientation: 'maxMin' }).ticks
       .reverse()).toEqual(ticks.map(tick => expect.closeTo(tick)));
+  });
 });
 
 describe('data table under a reversed category axis (§21.2.2.130)', () => {
