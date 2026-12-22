@@ -459,11 +459,13 @@ function paintLineContents(
       // A clip edge inside the text lies on a device pixel boundary where the
       // text runs along a device axis: an antialiased edge would cover its
       // pixels in part from both sides and let the background through ink
-      // that crosses it. Where that would leave a stretch of the operation
-      // without a pixel (small text, a page drawn small), all of its edges
-      // stay where they are, so the stretch still tints the pixel it is in.
+      // that crosses it. The edge moves by half a pixel at most. Where an em
+      // is only a few pixels along the line (a page drawn small, text scaled
+      // to a sliver) that is more than a thin letter's ink and could give all
+      // of it to the neighbour's paint: there the edge stays where it is.
+      const minimumEmPixels = 8;
       let deviceAxis: readonly [number, number] | null | undefined;
-      const onDevicePixel = (xPt: number): number => {
+      const onDevicePixel = (xPt: number, scaleX: number): number => {
         if (deviceAxis === undefined) {
           const matrix = ctx.getTransform?.();
           deviceAxis = !matrix ? null
@@ -471,7 +473,8 @@ function paintLineContents(
               : matrix.a === 0 && matrix.d === 0 && matrix.b !== 0 ? [matrix.b, matrix.f]
                 : null;
         }
-        return deviceAxis ? (Math.round(deviceAxis[0] * xPt + deviceAxis[1]) - deviceAxis[1]) / deviceAxis[0] : xPt;
+        return deviceAxis && Math.abs(deviceAxis[0]) * placement.fontSizePt * scaleX >= minimumEmPixels
+          ? (Math.round(deviceAxis[0] * xPt + deviceAxis[1]) - deviceAxis[1]) / deviceAxis[0] : xPt;
       };
       const spans = placement.paintSpans;
       const colors = spans.map((span) => resolvedTextColor(span.color, context));
@@ -485,12 +488,7 @@ function paintLineContents(
           fills = tinted.get(tint) ?? colors.map((spanColor) => towardsWhite(context, spanColor, tint));
           tinted.set(tint, fills);
         }
-        const draws = paintSpanDraws(placement);
-        const edgePt = (pt: number): number => placement.bounds.xPt + pt + shiftXPt;
-        let cutOp = -1;
-        let onPixels = true;
-        for (let at = 0; at < draws.length; at += 1) {
-          const draw = draws[at]!;
+        for (const draw of paintSpanDraws(placement)) {
           const op = placement.paintOps[draw.op]!;
           if (stroke) ctx.strokeStyle = colors[draw.span]!;
           else ctx.fillStyle = fills[draw.span]!;
@@ -498,23 +496,14 @@ function paintLineContents(
             paintOperation(op, shiftXPt, shiftYPt, stroke);
             continue;
           }
-          if (draw.op !== cutOp) {
-            // One answer for every draw of the operation: they share edges.
-            cutOp = draw.op;
-            onPixels = true;
-            for (let next = at; onPixels && draws[next]?.op === cutOp; next += 1) {
-              onPixels = draws[next]!.clip!.every(({ fromPt, toPt }) => fromPt === undefined || toPt === undefined
-                || onDevicePixel(edgePt(fromPt)) !== onDevicePixel(edgePt(toPt)));
-            }
-          }
           if (lang === undefined) ctx.save();
           else saveCanvasState(ctx, lang);
           ctx.beginPath();
           for (const { fromPt, toPt } of draw.clip) {
             const leftPt = fromPt === undefined ? placement.bounds.xPt - openPt
-              : onPixels ? onDevicePixel(edgePt(fromPt)) : edgePt(fromPt);
+              : onDevicePixel(placement.bounds.xPt + fromPt + shiftXPt, op.scaleX);
             const rightPt = toPt === undefined ? placement.bounds.xPt + openPt
-              : onPixels ? onDevicePixel(edgePt(toPt)) : edgePt(toPt);
+              : onDevicePixel(placement.bounds.xPt + toPt + shiftXPt, op.scaleX);
             ctx.rect(leftPt, placement.bounds.yPt - openPt, rightPt - leftPt, placement.bounds.heightPt + 2 * openPt);
           }
           ctx.clip();
