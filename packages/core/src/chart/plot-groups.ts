@@ -221,6 +221,11 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
     || group.valueAxis === 'unresolved' || group.seriesAxis === 'unresolved')) {
     return 'unsupported';
   }
+  // The bar painter has one value scale for horizontal bars. A group on a
+  // secondary value axis would be read off the primary one, or be left out if
+  // it is a line.
+  if (horizontalBars && groups.some(group => group.valueAxis === 'secondary')
+    && !drawsLinesOverHorizontalBars(chart)) return 'unsupported';
   if (kinds.size === 1) {
     const kind = groups[0].kind;
     if (kind === 'line' || kind === 'area') {

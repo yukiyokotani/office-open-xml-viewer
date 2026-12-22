@@ -473,18 +473,14 @@ describe('area, column and line groups', () => {
     expect(texts.filter(({ text }) => text === String(STACK.at(-1)))).toHaveLength(3);
   });
 
-  it('leaves horizontal bars with a secondary percent area as they were', () => {
-    const chart = (extra: Partial<ChartSeries>): ChartModel => {
-      const horizontal = model([
-        { kind: 'bar', series: [{ values: [40, 90, 30] }] },
-        { kind: 'area', axis: 'secondary', grouping: 'percentStacked', series: [{ values: [1, 2, 3], ...extra }] },
-      ], { ...auto, chartType: 'clusteredBarH' });
-      horizontal.plotGroups![0].barDirection = 'bar';
-      horizontal.plotGroups![1].categoryAxis = 'primary';
-      return horizontal;
-    };
-    expect(paintOrder(render(chart({})).marks)).toContain(1);
-    expect(render(chart(errors(2))).texts).toEqual(render(chart({})).texts);
+  it('draws no area of a secondary axis over horizontal bars', () => {
+    const chart = model([
+      { kind: 'bar', series: [{ values: [40, 90, 30] }] },
+      { kind: 'area', axis: 'secondary', grouping: 'percentStacked', series: [{ values: [1, 2, 3] }] },
+    ], { ...auto, chartType: 'clusteredBarH' });
+    chart.plotGroups![0].barDirection = 'bar';
+    chart.plotGroups![1].categoryAxis = 'primary';
+    expect(render(chart).texts.map(({ text }) => text)).toEqual(['Unsupported chart']);
   });
 
   it.each([
