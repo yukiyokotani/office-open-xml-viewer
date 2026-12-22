@@ -2724,11 +2724,12 @@ export function renderBarChart(
   // or secondary axes, midCat, dates, areas, labels and decorations.
   const linesOverBars = isH && !isChartExColumn && !dateAxisPlan && isCrossBetween(chart)
     && !catRev && !valAxisReversed(chart)
-    && areaSeries.length === 0 && scatterSeries.length === 0 && barSeries.every(groupIsHorizontal)
     && chart.series.every(series => {
       const group = plotGroupBySeries.get(series);
+      // Plot groups admit no third family and no mixed bar directions here.
+      // OpenDocument charts have none, and no control shows their geometry.
       return series.useSecondaryAxis !== true
-        && (group?.valueAxis ?? 'primary') === 'primary' && (group?.categoryAxis ?? 'primary') === 'primary';
+        && group?.valueAxis === 'primary' && group.categoryAxis === 'primary';
     });
   if (lineSeries.length > 0 && (!isH || linesOverBars)) {
     const drawDecorations = (phase: 'background' | 'foreground'): void => {

@@ -1581,7 +1581,8 @@ impl Reader<'_> {
                 model.stock_up_down_bars = Some(true);
             }
         }
-        model.show_data_labels = series_models.iter().any(|s| s.series_data_labels.is_some());
+        // `show_data_labels` stays false: it is the fallback of every series
+        // without labels, and ODF states labels per series.
         model.series = series_models;
         Ok(())
     }
@@ -1813,6 +1814,9 @@ mod tests {
         let labels = model.series[0].series_data_labels.as_ref().unwrap();
         assert!(labels.show_val);
         assert_eq!(labels.position.as_deref(), Some("outEnd"));
+        // The line has no labels of its own and must not inherit those of the bars.
+        assert!(model.series[1].series_data_labels.is_none());
+        assert!(!model.show_data_labels);
         assert!(model.plot_groups.is_none());
     }
 

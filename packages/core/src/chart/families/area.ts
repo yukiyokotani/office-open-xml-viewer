@@ -174,16 +174,16 @@ export function renderAreaChart(
     for (let categoryIndex = 0; categoryIndex < n; categoryIndex++) {
       let positive = 0;
       let negative = 0;
+      // Raw sums, divided as a whole, so a full percent stack is exactly 100.
+      const scaled = (sum: number): number =>
+        pct && totals ? sum / totals[categoryIndex] * multiplier : sum;
       for (const areaIndex of areaIndices) {
         const raw = areaSeries[areaIndex].series.values[categoryIndex] ?? 0;
-        const contribution = pct && totals ? raw / totals[categoryIndex] * multiplier : raw;
-        const base = contribution >= 0 ? positive : negative;
-        areaBaseValues[areaIndex][categoryIndex] = stacked ? base : 0;
-        areaTopValues[areaIndex][categoryIndex] = stacked ? base + contribution : contribution;
-        if (stacked) {
-          if (contribution >= 0) positive += contribution;
-          else negative += contribution;
-        }
+        const base = !stacked ? 0 : raw >= 0 ? positive : negative;
+        areaBaseValues[areaIndex][categoryIndex] = scaled(base);
+        areaTopValues[areaIndex][categoryIndex] = scaled(base + raw);
+        if (raw >= 0) positive += raw;
+        else negative += raw;
       }
     }
   }

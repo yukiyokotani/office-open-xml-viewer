@@ -753,7 +753,15 @@ describe('a line over horizontal bars', () => {
     const both = scene();
     both.series = [...both.series, { ...both.series[0], color: COLORS[2] }]
       .map((series, index) => ({ ...series, barGroupIndex: index, barGroupDirection: index === 2 ? 'col' : 'bar' }));
-    expect(drawn({ ...both, plotGroups: undefined })).toBe(false);
+    expect(drawn({ ...both, plotGroups: [...both.plotGroups!, {
+      ...both.plotGroups![0], seriesStart: 2, barDirection: 'col',
+    }] })).toBe(false);
+    // Charts without plot groups (OpenDocument), and a third family.
+    expect(drawn({ ...scene(), plotGroups: undefined })).toBe(false);
+    const three = model((['bar', 'line', 'area'] as Kind[]).map(kind =>
+      ({ kind, series: [{ values: [40, 90, 30] }] })), { chartType: 'clusteredBarH' });
+    three.plotGroups![0].barDirection = 'bar';
+    expect(drawn(three)).toBe(false);
   });
 
   it('paints no labels and no drop lines of the line', () => {
@@ -805,6 +813,13 @@ describe('percent stacks', () => {
     const group = percent('bar');
     group.series = group.series.map(member => ({ ...member, errBars, barGroupIndex: 0, barGroupGrouping: 'percentStacked' })) as unknown as Group['series'];
     expect(ticks([group], { chartType: 'stackedBarPct' })).toEqual(TENS);
+  });
+
+  it('of an area with error bars beside a line end the axis at 100 %', () => {
+    // Zero-length bars reach the top of the stack, so they must not pass it.
+    const areas = percent('area');
+    Object.assign(areas.series[2], { errBars: [{ dir: 'y', barType: 'plus', plus: [0, 0, 0], minus: [] }] });
+    expect(ticks([areas, percent('line')], { chartType: 'area' })).toEqual(TENS);
   });
 
   it('of negative columns end the axis at -100 %', () => {
