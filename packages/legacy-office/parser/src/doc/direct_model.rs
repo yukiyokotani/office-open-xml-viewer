@@ -2389,7 +2389,7 @@ mod tests {
             (None, Some(44), 10.0),
             (Some(2), Some(44), 1.0),
             (Some(22), Some(48), 11.0),
-            (Some(3276), Some(20), 1638.0),
+            (Some(3277), Some(20), 1638.0),
         ] {
             let bytes =
                 source_with_typography("Body\r", &sections, None, normal_hps, body_hps, None);
@@ -2413,13 +2413,6 @@ mod tests {
             };
             assert_eq!(run.font_size, f64::from(body_hps.unwrap()) / 2.0);
         }
-
-        let malformed =
-            source_with_typography("Body\r", &sections, None, Some(3277), Some(44), None);
-        assert!(
-            super::super::direct_model(&CompoundFile::open(&malformed).unwrap(), 1024 * 1024,)
-                .is_err()
-        );
 
         let valid = source_with_typography("Body\r", &sections, None, Some(22), Some(44), None);
         let cyclic = make_normal_style_self_referential(&valid);

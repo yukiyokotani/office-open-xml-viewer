@@ -26,7 +26,7 @@ use crate::officeart::{
     stroke::LineEnd,
     Record,
 };
-use docx_model::PathCmd;
+use docx_model::{PathCmd, PathPaint};
 use std::collections::BTreeMap;
 
 pub(in crate::doc) struct Facts {
@@ -36,6 +36,11 @@ pub(in crate::doc) struct Facts {
     /// Freeform outline normalized to the shape box (ECMA-376 20.1.9.8
     /// custGeom), one entry per OfficeArt path.
     pub subpaths: Vec<Vec<PathCmd>>,
+    /// Paint of each of the `subpaths`; empty when all take fill and line.
+    pub path_paint: Vec<PathPaint>,
+    /// How far the outline leaves the shape box, as fractions of its width
+    /// and height: left, top, right, bottom. See [`overhang`].
+    pub overhang: [f64; 4],
     /// DrawingML guide values of the preset (adj1.., 100000 = 1).
     pub adjustments: Vec<Option<f64>>,
     /// Solid fill color, `RRGGBB` or `RRGGBBAA`.
@@ -180,7 +185,8 @@ fn is_line(kind: u16) -> bool {
 /// - curvedConnector3: adj1 = a0 / 21600 (-470 -> -2174, 10800 -> 50%);
 /// - accentBorderCallout2: adj2..adj6 = a4..a0 / 21600 in reverse order,
 ///   ten shapes of varied extents; adj1 (the sixth value) was never authored
-///   and keeps the preset default.
+///   and keeps the preset default;
+/// - callout2: the same order with all six values, in Word's PDF of one.
 ///
 /// Every other type follows the rules read from PowerPoint's conversions
 /// of the same OfficeArt shapes (`officeart::preset::adjustments`). An
@@ -191,6 +197,7 @@ fn adjustments(kind: u16, legacy: &[Option<i32>; 10], extent: [i64; 2]) -> Vec<O
     let authored = legacy.iter().any(Option::is_some);
     let sources: &[Option<usize>] = match kind {
         38 if authored => &[Some(0)],
+        42 if authored => &[Some(5), Some(4), Some(3), Some(2), Some(1), Some(0)],
         51 if authored => &[None, Some(4), Some(3), Some(2), Some(1), Some(0)],
         _ => {
             return match crate::officeart::preset::adjustments(kind, legacy, extent[0], extent[1]) {
@@ -221,6 +228,58 @@ fn adjustments(kind: u16, legacy: &[Option<i32>; 10], extent: [i64; 2]) -> Vec<O
                 .map(|value| f64::from(value) / 21_600.0 * 100_000.0)
         })
         .collect()
+}
+
+/// The outline of an unadjusted msosptArc (19), as Word and PowerPoint draw
+/// it: a quarter of an ellipse from the top left to the bottom right of the
+/// box, with the line on the curve and the fill up to the bottom left. The
+/// preset `arc` has its ellipse in the box, so its quarter is half as large.
+fn arc() -> (Vec<Vec<PathCmd>>, Vec<PathPaint>) {
+    let curve = [
+        PathCmd::MoveTo { x: 0.0, y: 0.0 },
+        PathCmd::ArcTo {
+            wr: 1.0,
+            hr: 1.0,
+            st_ang: 270.0,
+            sw_ang: 90.0,
+        },
+    ];
+    let mut sector = curve.to_vec();
+    sector.extend([PathCmd::LineTo { x: 0.0, y: 1.0 }, PathCmd::Close]);
+    let paint = |fill: Option<&str>, stroke| PathPaint {
+        fill_rule: None,
+        fill: fill.map(Into::into),
+        stroke,
+    };
+    (
+        vec![sector, curve.to_vec()],
+        vec![paint(None, false), paint(Some("none"), true)],
+    )
+}
+
+/// The guides of an unadjusted `callout2` (ECMA-376 presetShapeDefinitions).
+const CALLOUT2: [f64; 6] = [
+    18_750.0, -8_333.0, 18_750.0, -16_667.0, 112_500.0, -46_667.0,
+];
+
+/// The part of a line callout's leader outside its box. Word keeps text away
+/// from the leader too: in its PDFs of type 42 with a leader to the left and
+/// one to the right, the wrap distance starts at the tip. Other callouts
+/// have not been compared.
+fn overhang(kind: u16, adjustments: &[Option<f64>]) -> [f64; 4] {
+    let mut result = [0.0f64; 4];
+    if kind != 42 {
+        return result;
+    }
+    for (index, default) in CALLOUT2.iter().enumerate() {
+        let authored = adjustments.get(index).copied().flatten();
+        let at = authored.unwrap_or(*default) / 100_000.0;
+        // The guides are y1, x1, y2, x2, y3, x3.
+        let axis = 1 - index % 2;
+        result[axis] = result[axis].max(-at);
+        result[axis + 2] = result[axis + 2].max(at - 1.0);
+    }
+    result
 }
 
 impl Facts {
@@ -454,6 +513,11 @@ impl<'a> Table<'a> {
                 // The callout gap (2.3.3.2) does not move the leader: Word's
                 // PDFs of a type 42 callout with and without it are the same.
                 0x341 if kind == 42 => {}
+                // Neither do its stated drop and length (2.3.3.5, 2.3.3.6),
+                // nor its Booleans when they ask for no text border and no
+                // accent bar.
+                0x344 | 0x345 if kind == 42 => {}
+                0x37f if kind == 42 && value & 0x30 == 0 => {}
                 0x147..=0x150 if !freeform => {
                     legacy_adjust[usize::from(id - 0x147)] = Some(value as i32);
                 }
@@ -740,10 +804,10 @@ impl<'a> Table<'a> {
             Some((color, alpha)) => {
                 let (join, miter) = paint.details.join();
                 let mut ends = [paint.details.line_end(0), paint.details.line_end(1)];
-                if kind == 51 {
+                if matches!(kind, 42 | 51) {
                     // The callout adjustment projection above reverses the
                     // OfficeArt leader's vertex order: tip -> box becomes
-                    // box -> tip in ECMA-376 accentBorderCallout2. Start/end
+                    // box -> tip in ECMA-376 (accentBorder)callout2. Start/end
                     // decorations (MS-ODRAW 2.3.8.20-21) must follow that
                     // reversal, including their width/length. Word's paired
                     // DOC/DOCX saves confirm start triangle -> tailEnd over
@@ -969,17 +1033,25 @@ impl<'a> Table<'a> {
                 ]
             };
         }
+        let mut subpath_paint = Vec::new();
+        let plain_arc = kind == 19 && legacy_adjust.iter().all(Option::is_none);
+        if plain_arc {
+            (subpaths, subpath_paint) = arc();
+        }
+        let adjustments = if text_effect || plain_arc {
+            Vec::new()
+        } else {
+            adjustments(kind, &legacy_adjust, extent)
+        };
         Ok(Facts {
-            preset: (!freeform && !text_effect).then(|| preset(kind)),
+            preset: (!freeform && !text_effect && !plain_arc).then(|| preset(kind)),
+            path_paint: subpath_paint,
+            overhang: overhang(kind, &adjustments),
             fill_tile,
             geometry_text,
             shadow,
             subpaths,
-            adjustments: if text_effect {
-                Vec::new()
-            } else {
-                adjustments(kind, &legacy_adjust, extent)
-            },
+            adjustments,
             fill_picture,
             gradient,
             rotation,
@@ -1963,6 +2035,34 @@ mod tests {
             )
         };
         assert!(gap(42).is_ok() && gap(41).is_err());
+        // An arc is filled to its corner and has its line on the curve only.
+        let facts = read(19, 0xa00, &container(&[], &[], &[]), [9000, 3000]).unwrap();
+        assert_eq!((facts.preset, facts.subpaths.len()), (None, 2));
+        assert!(!facts.path_paint[0].stroke && facts.path_paint[0].fill.is_none());
+        assert!(facts.path_paint[1].stroke && facts.path_paint[1].fill.is_some());
+        assert!(best_effort().is_empty());
+        let table = crate::officeart::preset_defaults::defaults("callout2").unwrap();
+        assert!(table.iter().map(|v| f64::from(*v)).eq(CALLOUT2));
+        // A type 42 leader runs from the box (last pair) to its tip (first).
+        let leader = [0x9cbd, 0x6b63, 0x7bed, 0x2da4, 0x5b1d, 0x2da4];
+        let mut properties: Vec<_> = (0x147..).zip(leader).collect();
+        properties.extend([(0x344, 0x1f50e), (0x345, 0xffff), (0x37f, 0x007f_004e)]);
+        let facts = read(42, 0xa00, &container(&properties, &[], &[]), [9000, 3000]).unwrap();
+        let points: Vec<_> = facts
+            .adjustments
+            .iter()
+            .map(|v| v.unwrap().round())
+            .collect();
+        assert_eq!(
+            points,
+            [54093.0, 107986.0, 54093.0, 146875.0, 127273.0, 185764.0]
+        );
+        assert_eq!(
+            facts.overhang.map(|v| (v * 1000.0).round()),
+            [0.0, 0.0, 858.0, 273.0]
+        );
+        properties.last_mut().unwrap().1 |= 0x20;
+        assert!(read(42, 0xa00, &container(&properties, &[], &[]), [9, 9]).is_err());
         // The head of a striped arrow is measured without an adjust value.
         let striped = read(93, 0xa00, &container(&[], &[], &[]), [18000, 10800]).unwrap();
         assert_eq!(striped.preset, Some("stripedRightArrow"));

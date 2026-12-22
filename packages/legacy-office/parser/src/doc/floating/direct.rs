@@ -814,6 +814,21 @@ fn direct_shape(
     remaining_bytes: &mut usize,
 ) -> Result<DirectFloatingShape, String> {
     let mut acquisition = acquisition(facts, occurrence_id.into(), placed);
+    // An outline outside the box widens the box the text wraps around, as
+    // the effect extent of a DrawingML anchor does (ECMA-376 20.4.2.6).
+    if shape.overhang != [0.0; 4] && placed.group.is_none() && placed.rotation == 0.0 {
+        let [mut left, mut top, mut right, mut bottom] = shape.overhang;
+        if placed.flip[0] {
+            (left, right) = (right, left);
+        }
+        if placed.flip[1] {
+            (top, bottom) = (bottom, top);
+        }
+        let [_, _, width, height] = placed.frame;
+        acquisition.parent_effect_extent = valid_edges(
+            [left * width, top * height, right * width, bottom * height].map(|emu| emu as u32),
+        );
+    }
     let member = placed.group.map_or(0, |(index, _)| index as u32);
     let [relative_width, relative_height] = shape.relative_size;
     let axis = |size: Option<(f64, &'static str)>| {
@@ -862,7 +877,7 @@ fn direct_shape(
         z_order: facts.z_order.saturating_add(member),
         preset_geometry: shape.preset.map(str::to_owned),
         subpaths: shape.subpaths.clone(),
-        subpath_paint: Vec::new(),
+        subpath_paint: shape.path_paint.clone(),
         adj_values: shape.adjustments.clone(),
         fill,
         stroke: line.map(|line| line.color.clone()),
@@ -923,6 +938,10 @@ fn direct_shape(
         total.add(
             std::mem::size_of::<Vec<PathCmd>>() + path.capacity() * std::mem::size_of::<PathCmd>(),
         )?;
+    }
+    for paint in &run.subpath_paint {
+        total
+            .add(std::mem::size_of_val(paint) + paint.fill.as_ref().map_or(0, String::capacity))?;
     }
     let ends = |end: &Option<LineEnd>| {
         end.as_ref().map_or(0, |end| {

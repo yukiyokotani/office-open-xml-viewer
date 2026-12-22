@@ -615,9 +615,9 @@ impl Formatting<'_> {
             let mut chpx = Sprms::new(sets.chpx);
             while let Some((code, operand)) = chpx.next(&mut self.budget)? {
                 match code {
-                    // sprmCHps MUST be at least 2. What Word does below it is
-                    // known only outside table styles.
-                    0x4a43 if u16_at(operand, 0)? < 2 => {
+                    // sprmCHps MUST be 2..=3276. What Word does outside this
+                    // range is known only outside table styles.
+                    0x4a43 if !(2..=3276).contains(&u16_at(operand, 0)?) => {
                         return Err(crate::rejection::corrupt("invalid Word character size"));
                     }
                     0x2a42 | 0x4a43 | 0x4a4f | 0x4a51 | 0x6870 => {
