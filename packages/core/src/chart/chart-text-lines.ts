@@ -128,3 +128,30 @@ function fillAuthoredLines(
     if (drawn) ctx.fillText(drawn, x, startY + index * lineHeightPx);
   });
 }
+
+/** Draws the lines of a label that stands beside its anchor: the block ends at
+ *  `x` (`right`), starts there (`left`) or is centred on it, and is centred on
+ *  `y`. Its lines are centred in the block, as Word draws the wrapped category
+ *  labels of radar and horizontal bar charts. One line is a plain `fillText`. */
+export function fillSideLabelLines(
+  ctx: CanvasRenderingContext2D,
+  lines: readonly string[],
+  x: number,
+  y: number,
+  side: 'left' | 'right' | 'center',
+  lineHeightPx: number,
+): void {
+  ctx.textBaseline = 'middle';
+  let centerX = x;
+  if (lines.length === 1 || side === 'center') {
+    ctx.textAlign = side;
+  } else {
+    const half = Math.max(...lines.map(line => ctx.measureText(line).width)) / 2;
+    ctx.textAlign = 'center';
+    centerX += side === 'left' ? half : -half;
+  }
+  const startY = y - (lines.length - 1) * lineHeightPx / 2;
+  lines.forEach((line, index) => {
+    if (line) ctx.fillText(line, centerX, startY + index * lineHeightPx);
+  });
+}
