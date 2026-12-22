@@ -1,0 +1,4 @@
+// Static-graph size of public entries for several builds: gz.mjs ENTRY[,ENTRY] DIST_PARENT...
+import { readFileSync, existsSync } from 'node:fs'; import { gzipSync } from 'node:zlib'; import { resolve, dirname } from 'node:path';
+const [es, ...ds] = process.argv.slice(2), E = /(?:\bfrom\s*|\bimport\s*)(["'])(\.{1,2}\/[^"']+)\1/g;
+for (const d of ds) console.log(d, es.split(',').map((e) => { const s = new Set(), q = [resolve(d, 'dist', `${e}.mjs`)]; while (q.length) { const f = q.pop(); if (s.has(f)) continue; s.add(f); for (const m of readFileSync(f, 'utf8').matchAll(E)) { const t = resolve(dirname(f), m[2]); if (/\.m?js$/.test(t) && existsSync(t)) q.push(t); } } let r = 0, g = 0; for (const f of s) { const b = readFileSync(f); r += b.length; g += gzipSync(b, { level: 9 }).length; } return `${e} raw ${(r / 1024).toFixed(1)} gz ${(g / 1024).toFixed(1)}`; }).join(' | '));
