@@ -162,10 +162,17 @@ function resolveCfvoValue(cfv: CfValue | CfStop, samples: number[]): CfvoResolut
     }
     case 'percentile': {
       if (!samples.length) return 0;
+      // Interpolated between ranks as PERCENTILE (§18.17.7.248) defines it:
+      // in the demo workbook's three-colour scales Windows Excel puts the
+      // middle colour between the fifth and sixth of ten values. A rank that
+      // is whole but for rounding error is that value itself, which an icon
+      // set compares with `>=`.
       const sorted = [...samples].sort((a, b) => a - b);
-      const p = (n ?? 50) / 100;
-      const idx = Math.max(0, Math.min(sorted.length - 1, Math.round(p * (sorted.length - 1))));
-      return sorted[idx];
+      const rank = Math.max(0, Math.min(1, (n ?? 50) / 100)) * (sorted.length - 1);
+      const whole = Math.round(rank);
+      if (Math.abs(rank - whole) < 1e-9) return sorted[whole];
+      const below = Math.floor(rank);
+      return sorted[below] + (sorted[below + 1] - sorted[below]) * (rank - below);
     }
     // `num`, `formula` (a literal) and kinds not modelled here: the literal,
     // or the existing 0 default for an absent value.
