@@ -20163,7 +20163,7 @@ describe('classic line-chart group decorations', () => {
     expect(bars.rects.filter(rect => rect.fs === '#EEEEEE')).toHaveLength(3);
   });
 
-  it('limits empty up/down-bar automatic paint to the observed classic Style 2 boundary', () => {
+  it('paints empty up/down bars from the chart-style role, style 2 included', () => {
     const render = (legacyChartStyle: number | null): Recorded => {
       const rec = recordingCtx();
       const model = decoratedLine();
@@ -20185,8 +20185,8 @@ describe('classic line-chart group decorations', () => {
       return rec;
     };
     const styleTwo = render(2);
-    expect(styleTwo.rects.filter(rect => rect.fs === '#FFFFFF')).toHaveLength(3);
-    expect(styleTwo.rects.filter(rect => rect.fs === '#000000')).toHaveLength(2);
+    expect(styleTwo.rects.filter(rect => rect.fs === '#FF00FF')).toHaveLength(3);
+    expect(styleTwo.rects.filter(rect => rect.fs === '#FFFF00')).toHaveLength(2);
 
     const unresolvedStyle = render(null);
     expect(unresolvedStyle.rects.filter(rect =>
