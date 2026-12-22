@@ -250,5 +250,41 @@
   "column": 2,
   "parameter": "c:date1904 val 1, 1904 embedded workbook",
   "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
+ },
+ {
+  "id": "date1904-word-2007-01",
+  "file": "chart-2332-date1904-word-2007.docx",
+  "page": 1,
+  "row": 1,
+  "column": 1,
+  "parameter": "c:date1904 absent, 1900 embedded workbook",
+  "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
+ },
+ {
+  "id": "date1904-word-2007-02",
+  "file": "chart-2332-date1904-word-2007.docx",
+  "page": 1,
+  "row": 1,
+  "column": 2,
+  "parameter": "c:date1904 val 0, 1900 embedded workbook",
+  "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
+ },
+ {
+  "id": "date1904-pptx-2007-01",
+  "file": "chart-2332-date1904-pptx-2007.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "parameter": "c:date1904 absent, Office 2007",
+  "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
+ },
+ {
+  "id": "date1904-pptx-2007-02",
+  "file": "chart-2332-date1904-pptx-2007.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "parameter": "c:date1904 val 0, Office 2007",
+  "question": "Which date system do the axis labels use: 2024-01-01 (1900) or 2028-01-02 (1904)?"
  }
 ]

@@ -12,7 +12,7 @@ import { checkPackage } from '../../corpus/lib/package-check.mjs';
 import { R, sheet } from '../../corpus/lib/xlsx.mjs';
 import { XML_DECL } from '../../corpus/lib/xml.mjs';
 import { zipStored } from '../../corpus/lib/zip.mjs';
-import { CHART_CT, axis, chart, group, num, ser } from './lib.mjs';
+import { CHART_CT, axis, chart, deck, group, num, ser } from './lib.mjs';
 
 const SERIALS = [45292, 45293, 45294], VALUES = [20, 60, 40], CODE = 'yyyy\\-mm\\-dd';
 const STATES = [['absent', ''], ['val omitted', '<c:date1904/>'], ['val 0', '<c:date1904 val="0"/>'], ['val 1', '<c:date1904 val="1"/>']];
@@ -74,7 +74,7 @@ for (const is1904 of [false, true]) {
 }
 
 /** One Word document; charts: [label, state, embedded workbook of the 1904 system or null], two per row. */
-function word(name, verify, charts) {
+function word(name, verify, charts, finish = (pkg) => pkg) {
   const file = `chart-2332-${name}.docx`;
   const parts = {}, overrides = {}, rels = [], blocks = [], cx = DOCX.emu(DOCX.span(1, 2)), cy = DOCX.emu(9 * DOCX.LINE);
   const text = (t) => `<w:r><w:rPr><w:sz w:val="${DOCX.TYPE.caption.sz}"/></w:rPr><w:t xml:space="preserve">${t}</w:t></w:r>`;
@@ -102,14 +102,30 @@ function word(name, verify, charts) {
     blocks.push({ kind: 'p', at: 11 + row * 11, tabs, runs: [text(labels[0]), tab, text(labels[1])], height: 1 },
       { kind: 'p', lineAuto: true, height: 9, tabs, runs: [runs[0], tab, runs[1]] });
   }
-  write(file, docxPackage([...header({ id: name, title: 'Date system', verify: [...verify, `Every chart starts at serial ${SERIALS[0]}: 2024-01-01`, 'or 2028-01-02.'] }), ...blocks], {
+  write(file, finish(docxPackage([...header({ id: name, title: 'Date system', verify: [...verify, `Every chart starts at serial ${SERIALS[0]}: 2024-01-01`, 'or 2028-01-02.'] }), ...blocks], {
     ns: [R_NS, WP_NS, A_NS], parts, rels, overrides,
     defaults: charts.some(([, , w]) => w != null) ? { xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } : {},
-  }));
+  })));
 }
 // The literal file is apart: Word could not export the one with workbooks once.
 word('date1904-word', ['Literal data, no embedded workbook.'], STATES.map(([label, state]) => [label, state, null]));
 word('date1904-word-embedded', ['Left: embedded workbook of the 1900 date system.', 'Right: embedded workbook of the 1904 one.'], STATES.flatMap(([label, state]) => [[label, state, false], [label, state, true]]));
+
+// Office 2007 omits c:date1904 in the charts it writes. Does the version that
+// a file names change the reading of an absent element?
+const app2007 = (application) => (pkg) => ({
+  ...pkg,
+  'docProps/app.xml': `${XML_DECL}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>${application}</Application><AppVersion>12.0000</AppVersion></Properties>`,
+  '_rels/.rels': pkg['_rels/.rels'].replace('</Relationships>', '<Relationship Id="rIdApp" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/></Relationships>'),
+  '[Content_Types].xml': pkg['[Content_Types].xml'].replace('</Types>', '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>'),
+});
+word('date1904-word-2007', ['docProps/app.xml names Office 2007.'], [STATES[0], STATES[2]].map(([label, state]) => [label, state, false]), app2007('Microsoft Office Word'));
+{
+  const cases = [STATES[0], STATES[2]].map(([label, state], i) => ({ id: `date1904-pptx-2007-0${i + 1}`, label: `c:date1904 ${label}, Office 2007`, xml: dateChart(state) }));
+  const file = 'chart-2332-date1904-pptx-2007.pptx';
+  write(file, app2007('Microsoft Office PowerPoint')(deck('Date system, Office 2007', cases)));
+  cases.forEach(({ id, label }, i) => index.push({ id, file, slide: 1, row: 1, column: 1 + 3 * i, parameter: label, question }));
+}
 
 writeFileSync(new URL('cases-1904.json', import.meta.url), `${JSON.stringify(index, null, 1)}\n`);
 console.log(`${index.length} charts`);
