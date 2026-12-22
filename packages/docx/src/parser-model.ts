@@ -211,6 +211,9 @@ interface InternalNoBreakHyphenWire {
 export interface InternalRunFontFacts extends InternalRunSlotMetadata {
   /** Numbering-level facts: the level rPr is `w:vanish` (§17.9.6 + §17.3.2.41). */
   vanish?: boolean;
+  /** Numbering-level facts: the author ("" if omitted) of the tracked insertion
+   * of the paragraph mark (§17.13.5.18). */
+  insertedBy?: string;
   fontFamily?: string | null;
   fontSize?: number;
   bold?: boolean;
@@ -2137,6 +2140,7 @@ export function numberingMarkerShapeInput(
     kerning: wordKerningApplies(fontSizePt, facts?.kerning, 'size-comparison'),
     // §17.9.6 + §17.3.2.41: the label is hidden, its suffix is not.
     ...(facts?.vanish === true ? { hidden: true as const } : {}),
+    ...(facts?.insertedBy === undefined ? {} : { insertedBy: facts.insertedBy }),
   };
   // (Inline field reads: properties naming no language beyond w:eastAsia call nothing.)
   if (facts && (facts.lang !== undefined || facts.langBidi !== undefined

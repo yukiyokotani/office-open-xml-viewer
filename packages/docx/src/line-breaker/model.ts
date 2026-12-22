@@ -415,12 +415,10 @@ export interface LayoutTextSeg extends LayoutSegSource {
   /** Track-changes revision attached to this run (insertion / deletion /
    *  moveFrom / moveTo). */
   revision?: { kind: 'insertion' | 'deletion' | string; author?: string };
-  /** Markup-view revision decoration facts (set only when the layout variant
-   *  has `showTrackedChanges`): the revision kind plus the resolved stable
-   *  author colour. Read by the retained decoration planner to synthesize the
-   *  author-coloured underline (insertion/moveTo) or strikethrough
-   *  (deletion/moveFrom), per the `word-track-change-decoration` rule. */
-  trackChangesMarkup?: Readonly<{ kind: string; authorColor: string }>;
+  /** What the markup view shows of {@link revision}: set only when the layout
+   *  variant has `showTrackedChanges`, and read only by retained paint
+   *  (`word-track-change-decoration`). */
+  trackChangesMarkup?: import('../layout/track-changes.js').TrackChangeMarkup;
   /** ECMA-376 §17.3.2.30 `<w:rtl>` — run carries right-to-left characteristics.
    *  When true the segment's text is treated as a strong-RTL embedding in the
    *  per-line bidi pass (so leading digits / neutrals resolve RTL). */
@@ -1022,7 +1020,7 @@ export interface LineLayoutEnvironment {
   readonly pageNumberFormat?: NumberFormat;
   readonly currentDateMs?: number;
   /** ECMA-376 §17.13.5 tracked-change view. `true` = markup view: revision
-   * content stays visible for author-coloured decoration. Absent/false =
+   * content stays visible for its revision markup. Absent/false =
    * final view: deleted (`w:del`) and moved-away (`w:moveFrom`) runs produce
    * no segments, so line breaking sees the accepted document state. */
   readonly showTrackedChanges?: boolean;

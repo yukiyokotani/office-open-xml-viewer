@@ -85,7 +85,8 @@ import {
   replaceTextShapeRequest, sliceTextShapeRequest, sliceSemanticSlotSpans, shapeRunToDocRun,
 } from './text.js';
 import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
-import { wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordTrackChangeDecoration, wordUnwrappedTextBoxMaximumBandPt, libraryUnwrappedVerticalTextBoxMaximumBandPt } from './paint-compatibility.js';
+import { numberTrackChangeMarkup, runRules, trackChangeMarkup, type TrackChangeMarkup } from './track-changes.js';
+import { wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordUnwrappedTextBoxMaximumBandPt, libraryUnwrappedVerticalTextBoxMaximumBandPt } from './paint-compatibility.js';
 import type { BreakRunLayoutFacts, DocRun, ShapeRun } from '../types.js';
 import {
   computeLineVisualOrder,
@@ -358,9 +359,6 @@ interface RetainedTextGeometryPlan {
     double: boolean;
     probe: RetainedInkMetric;
     doubleProbe?: RetainedInkMetric;
-    /** Stroke colour override (markup-view revision strikes are painted in
-     *  the stable author colour, not the run text colour). */
-    color?: string;
   }>;
   readonly emphasis?: Readonly<{
     authored: string;
@@ -2864,6 +2862,16 @@ function overSideUnderlines(
   ));
 }
 
+/** `word-vertical-underline-over-side`: upright vertical lines whose paint
+ * frame (section frame x line frame) turns the logical top to the physical
+ * right. */
+function underlinesOverSide(
+  environment: Pick<ParagraphMeasurementEnvironment, 'verticalCJK' | 'verticalPageFrame' | 'pageWritingMode'>,
+): boolean {
+  return environment.verticalCJK === true
+    && logicalBlockStartIsPhysicalRight(environment.pageWritingMode, linesBlockReflected(environment));
+}
+
 /** Whether a paragraph's lines carry the block-reflected line frame
  * (`word-section-tblrv-line-strip`): those laid out in a vertical-lr page
  * frame. */
@@ -3177,11 +3185,15 @@ function retainedBaselineOffsetPt(segment: LayoutTextSeg): number {
 
 /** The paint of `run` as its segments carry it (segment-builder.ts
  * pushSegmentPiece assigns the same values): what text-sequence.ts paintKey
- * compares. */
-function runPaint(run: import('./text.js').ParagraphTextBearingRun): Pick<LayoutTextSeg,
+ * compares, and the markup of its revision. */
+function runPaint(
+  run: import('./text.js').ParagraphTextBearingRun,
+  view: Parameters<typeof trackChangeMarkup>[1],
+): Pick<LayoutTextSeg,
   'color' | 'colorAuto' | 'background' | 'highlight' | 'underline' | 'underlineStyle' | 'underlineColor'
-  | 'strikethrough' | 'doubleStrikethrough'> {
+  | 'strikethrough' | 'doubleStrikethrough' | 'trackChangesMarkup'> {
   return {
+    trackChangesMarkup: trackChangeMarkup(run, view),
     color: run.color, colorAuto: run.colorAuto ?? false, background: run.background ?? null,
     highlight: run.highlight ?? null, underline: run.underline, underlineStyle: run.underlineStyle,
     underlineColor: run.underlineColor, strikethrough: run.strikethrough,
@@ -3199,10 +3211,15 @@ function paintStretches(
   segment: LayoutTextSeg,
   paragraph: ParagraphLayoutSource,
   owners: TextPlacement['sourceRuns'],
+  view: Parameters<typeof trackChangeMarkup>[1],
 ): Readonly<{ start: number; end: number; runIndex: number;
   run: import('./text.js').ParagraphTextBearingRun }>[] | undefined {
   if (!owners) return undefined;
   const own = sourceRunIndex(segment);
+  const keyOf = (run: import('./text.js').ParagraphTextBearingRun): string => {
+    const markup = trackChangeMarkup(run, view);
+    return markup ? `${paintKey(run)}\n${JSON.stringify(markup)}` : paintKey(run);
+  };
   const stretches: { start: number; end: number; runIndex: number; key: string | undefined;
     run: import('./text.js').ParagraphTextBearingRun }[] = [];
   for (const owner of owners) {
@@ -3215,8 +3232,8 @@ function paintStretches(
       continue;
     }
     // (Keys are built from the second owner on: most segments have one.)
-    last.key ??= paintKey(last.run);
-    const key = paintKey(run);
+    last.key ??= keyOf(last.run);
+    const key = keyOf(run);
     if (key === last.key) last.end = owner.range.end;
     else stretches.push({ ...owner.range, runIndex: owner.sourceRunIndex, key, run });
   }
@@ -3224,11 +3241,13 @@ function paintStretches(
 }
 
 /** Automatic text contrasts with the colour actually visible behind it: a
- * highlight (§17.3.2.15) paints over the run shading (§17.3.2.32). */
+ * highlight (§17.3.2.15) paints over the run shading (§17.3.2.32). A shown
+ * revision replaces both (`word-track-change-decoration`). */
 function retainedTextColor(
-  segment: Pick<LayoutTextSeg, 'color' | 'colorAuto' | 'highlight' | 'background'>,
+  segment: Pick<LayoutTextSeg, 'color' | 'colorAuto' | 'highlight' | 'background' | 'trackChangesMarkup'>,
   typography: RunTypographyAcquisitionInput | undefined,
 ): TextPlacement['color'] {
+  if (segment.trackChangesMarkup) return { kind: 'explicit', color: segment.trackChangesMarkup.color };
   const autoBackground = segment.highlight
     ? retainedHighlightColor(segment.highlight)
     : segment.background ? `#${segment.background}` : undefined;
@@ -3651,6 +3670,7 @@ function numberingMarkerPlacements(
   availableWidthPt: number,
   line: LineLayout,
   movedLeadingEdgePx?: number,
+  markup?: TrackChangeMarkup,
 ): readonly TextPlacement[] {
   if (!plan.shape || plan.markerText === '') return [];
   // A hidden label (level rPr w:vanish) keeps its placement and geometry for
@@ -3673,7 +3693,9 @@ function numberingMarkerPlacements(
     markerWidthPt: plan.markerWidthPt,
   });
   const rangeBase = -plan.markerText.length;
-  const color: TextPlacement['color'] = paragraph.numbering?.color
+  const color: TextPlacement['color'] = markup
+    ? { kind: 'explicit', color: markup.color }
+    : paragraph.numbering?.color
     ? { kind: 'explicit', color: `#${paragraph.numbering.color}` }
     : paragraph.numbering?.colorAuto
       ? { kind: 'auto' }
@@ -3722,6 +3744,62 @@ function numberingMarkerPlacements(
       direction: context.baseRtl ? 'rtl' : 'ltr', decorations: [],
     } satisfies TextPlacement;
   });
+}
+
+/** `word-track-change-decoration`: `line` with the number of an inserted
+ * paragraph (`markers`, already in the revision colour) before its text, and
+ * the insertion's underline from the number through its suffix. Where the
+ * insertion's own underline starts at the text, that rule is extended, so one
+ * rule runs under both whatever the face of the number. */
+function lineWithInsertedNumber(
+  line: LineLayout,
+  markers: readonly TextPlacement[],
+  markup: TrackChangeMarkup,
+  plan: RetainedNumberingPlan,
+  paragraph: ParagraphAcquisitionInput,
+  options: Pick<ParagraphAcquisitionOptions, 'environment'>,
+  baseRtl: boolean,
+  overSide: boolean,
+): LineLayout {
+  const placements: LineLayout['placements'] = [...markers, ...line.placements];
+  const first = markers[0]!;
+  if (first.hidden) return { ...line, placements };
+  const leftPt = first.bounds.xPt;
+  const rightPt = leftPt + plan.markerWidthPt;
+  const empty = line.bounds.widthPt <= 0;
+  const suffixPt = plan.bodyOffsetPt - paragraph.indentFirst - plan.markerShiftPt - plan.markerWidthPt;
+  const textEdgePt = baseRtl
+    ? empty ? leftPt - suffixPt : line.bounds.xPt + line.bounds.widthPt
+    : empty ? rightPt + suffixPt : line.bounds.xPt;
+  const extended = placements.findIndex((placement) => (placement.kind === 'text' || placement.kind === 'tab')
+    && placement.decorations?.some(continues));
+  function continues(rule: TextDecorationLayout): boolean {
+    return rule.kind === 'underline' && rule.style === 'solid' && rule.color === markup.color
+      && sameCoordinateWithinFloatingPrecision(baseRtl ? rule.to.xPt : rule.from.xPt, textEdgePt);
+  }
+  if (extended >= 0) {
+    return { ...line, placements: placements.map((placement, index) => index !== extended
+      || (placement.kind !== 'text' && placement.kind !== 'tab') ? placement : {
+        ...placement,
+        decorations: placement.decorations!.map((rule) => !continues(rule) ? rule : baseRtl
+          ? { ...rule, to: { ...rule.to, xPt: rightPt } }
+          : { ...rule, from: { ...rule.from, xPt: leftPt } }),
+      }) };
+  }
+  const input = paragraph.numberingMarkerShapeInput;
+  const probe = input && shapeNumberingMarkerText(input, '_', 1, options.environment.layoutServices?.text)?.shape.spans[0];
+  if (!probe || !plan.shape) return { ...line, placements };
+  const fromPt = baseRtl ? Math.min(textEdgePt, leftPt) : leftPt;
+  const rules = retainedTextDecorations({
+    origin: { xPt: fromPt, yPt: line.baselinePt },
+    advancePt: (baseRtl ? rightPt : Math.max(textEdgePt, rightPt)) - fromPt,
+    base: plan.shape,
+    color: markup.color,
+    underline: { color: markup.color, probe },
+  });
+  const decorations = overSide
+    ? overSideUnderlines(rules, line.baselinePt + (plan.shape.descentPt - plan.shape.ascentPt) / 2)! : rules;
+  return { ...line, placements: [{ ...first, decorations }, ...placements.slice(1)] };
 }
 
 function retainedHexColor(value: string | null | undefined): string | undefined {
@@ -3847,16 +3925,9 @@ function retainedGeometryPlan(
    * paint span's own, as a run's own); absent, the whole text's. */
   ink?: Readonly<{ start: number; end: number }>,
 ): RetainedTextGeometryPlan | undefined {
-  // ECMA-376 §17.13.5 markup view (`word-track-change-decoration`): an
-  // insertion segment gains an author-coloured underline, a deletion segment
-  // an author-coloured strikethrough; moveTo/moveFrom use the double variant
-  // of the same line. Authored run decoration wins over the synthesized
-  // revision decoration on its axis.
-  const markup = segment.trackChangesMarkup;
-  const markupDecoration = wordTrackChangeDecoration(markup?.kind);
   if (!(segment.highlight || segment.underline || segment.strikethrough
-    || segment.doubleStrikethrough || segment.emphasisMark
-    || markupDecoration.underline || markupDecoration.strike)) return undefined;
+    || segment.doubleStrikethrough || segment.emphasisMark || segment.trackChangesMarkup)) return undefined;
+  const rules = runRules(segment, segment.trackChangesMarkup, retainedColorString(color));
   const service = segment.textLayoutService;
   const request = segment.textShapeRequest;
   if (!service || !request) {
@@ -3886,26 +3957,11 @@ function retainedGeometryPlan(
       ? completeInkBounds(service.shape({ ...sliceTextShapeRequest(request, ink.start, ink.end), measure: true }))
       : segment.selectedFaceInkBounds,
   };
-  const textColor = retainedColorString(color);
-  const underline = segment.underline ? {
-    ...(segment.underlineStyle ? { authoredStyle: segment.underlineStyle } : {}),
-    color: segment.underlineColor && segment.underlineColor !== 'auto'
-      ? `#${segment.underlineColor}` : textColor,
-    probe: glyphProbe('_'),
-  } : markup && markupDecoration.underline ? {
-    ...(markupDecoration.double ? { authoredStyle: 'double' } : {}),
-    color: markup.authorColor,
-    probe: glyphProbe('_'),
-  } : undefined;
-  const strike = segment.strikethrough || segment.doubleStrikethrough ? {
-    double: segment.doubleStrikethrough === true,
+  const underline = rules.underline ? { ...rules.underline, probe: glyphProbe('_') } : undefined;
+  const strike = rules.strike ? {
+    ...rules.strike,
     probe: glyphProbe('-'),
-    ...(segment.doubleStrikethrough ? { doubleProbe: glyphProbe('=') } : {}),
-  } : markup && markupDecoration.strike ? {
-    double: markupDecoration.double,
-    probe: glyphProbe('-'),
-    ...(markupDecoration.double ? { doubleProbe: glyphProbe('=') } : {}),
-    color: markup.authorColor,
+    ...(rules.strike.double ? { doubleProbe: glyphProbe('=') } : {}),
   } : undefined;
   const emphasis = segment.emphasisMark ? (() => {
     const glyph = emphasisGlyph(segment.emphasisMark);
@@ -3969,6 +4025,8 @@ function textPlanSegment(
    * right-to-left text on it, segmentsHaveRtl). Read only for a balanced
    * segment whose spacing varies. */
   lineMayReorder = false,
+  /** Whether and how the markup view shows revisions. */
+  view: Parameters<typeof trackChangeMarkup>[1] = {},
 ): MeasuredTextPlanSegment | MeasuredAnchorHostPlanSegment {
   if (segment.metricOnly) {
     const sourceMetrics = selectedFaceSourceMetrics(segment);
@@ -3985,14 +4043,14 @@ function textPlanSegment(
   }
   // FORMATTING_SEAM_NO_BREAK: `painted` is the segment in the paint of the
   // run that owns the start of its text. Geometry is read from `segment`.
-  const stretches = paintStretches(segment, paragraph, sourceRuns);
-  const painted: LayoutTextSeg = stretches ? { ...segment, ...runPaint(stretches[0]!.run) } : segment;
+  const stretches = paintStretches(segment, paragraph, sourceRuns, view);
+  const painted: LayoutTextSeg = stretches ? { ...segment, ...runPaint(stretches[0]!.run, view) } : segment;
   const horizontalProjection = textPlacement(painted, paragraph, sourceOffset, 0, 0, 0, 0, rubyPieces,
     stretches?.[0]!.runIndex);
   if (horizontalProjection.kind !== 'text') throw new Error('Visible text segment projected as anchor host');
   const paintPlan = stretches && stretches.length > 1 ? stretches.map((stretch): PaintSpanPlan => {
     // (The emphasis mark is the segment's, planned once below.)
-    const span: LayoutTextSeg = { ...segment, ...runPaint(stretch.run), emphasisMark: undefined };
+    const span: LayoutTextSeg = { ...segment, ...runPaint(stretch.run, view), emphasisMark: undefined };
     const color = retainedTextColor(span, retainedTypographyInput(stretch.run));
     const geometry = retainedGeometryPlan(span, sourceOffset, color,
       { start: stretch.start - sourceOffset, end: stretch.end - sourceOffset });
@@ -4906,7 +4964,8 @@ function planMeasuredLines(
   numberingPlan?: RetainedNumberingPlan,
   textService?: import('./text.js').TextLayoutService,
   verticalGlyphMeasurement?: VerticalGlyphMeasurementService,
-  flow: Pick<ParagraphMeasurementEnvironment, 'verticalPageFrame' | 'verticalCJK' | 'nonHorizontalContainerFlow'> = {},
+  flow: Pick<ParagraphMeasurementEnvironment, 'verticalPageFrame' | 'verticalCJK' | 'nonHorizontalContainerFlow'
+    | 'showTrackedChanges' | 'revisionAuthorColor'> = {},
   compat: DocxCompatProfile = DEFAULT_DOCX_COMPAT_PROFILE,
   paragraphMarkShapeInput?: NumberingMarkerShapeInput,
   /** Owner section's counter-turn for upright inline graphics. */
@@ -5182,15 +5241,11 @@ function planMeasuredLines(
             ...(span.inkBounds ? { inkBounds: span.inkBounds } : {}),
           };
         };
-        if (textSource?.underline) {
-          const textColor = textSource.color ? `#${textSource.color}` : '#000000';
-          underline = {
-            base: selectedMetric('M'),
-            probe: selectedMetric('_'),
-            color: richRun?.underlineColor && richRun.underlineColor !== 'auto'
-              ? `#${richRun.underlineColor}` : textColor,
-            ...(richRun?.underlineStyle ? { authoredStyle: richRun.underlineStyle } : {}),
-          };
+        const markup = trackChangeMarkup(textSource, flow);
+        const rules = runRules(richRun ?? {}, markup,
+          markup?.color ?? (textSource?.color ? `#${textSource.color}` : '#000000'));
+        if (rules.underline) {
+          underline = { base: selectedMetric('M'), probe: selectedMetric('_'), ...rules.underline };
         }
         if (leader !== 'none') {
           if (!textService) {
@@ -5211,7 +5266,7 @@ function planMeasuredLines(
             fontSizePt: tab.fontSize,
             fontWeight: span.font.weight,
             fontStyle: span.font.style,
-            color: textSource?.color
+            color: markup ? { kind: 'explicit', color: markup.color } : textSource?.color
               ? { kind: 'explicit', color: `#${textSource.color}` }
               : richRun?.colorAuto ? { kind: 'auto' } : { kind: 'default' },
           };
@@ -5364,6 +5419,7 @@ function planMeasuredLines(
           rubyPieces,
           textSegment.balancedRunSpacingAdjusted === true
             && (lineMayReorder ??= context.baseRtl || segmentsHaveRtl(raw.segments)),
+          flow,
         ));
       }
       sourceOffset = Math.max(sourceOffset, segmentOffset + occurrenceLength);
@@ -9562,14 +9618,7 @@ function projectAcquiredParagraphLines(
       options.environment.pageWritingMode,
     ),
     options.environment.verticalPageFrame === true && options.environment.pageWritingMode === 'vertical-lr',
-    // `word-vertical-underline-over-side`: upright vertical lines whose paint
-    // frame (section frame x line frame) turns the logical top to the
-    // physical right.
-    options.environment.verticalCJK === true
-      && logicalBlockStartIsPhysicalRight(
-        options.environment.pageWritingMode,
-        linesBlockReflected(options.environment),
-      ),
+    underlinesOverSide(options.environment),
     options.uprightTableWrapExclusions,
     wordAutoMultipleOverhangScope(paragraph, options),
   );
@@ -9678,12 +9727,16 @@ function projectAcquiredParagraph(
     ? undefined : measured.lines[0]?.layout.numberingFirstLine?.leadingEdgePx
       ?? measured.markNumberingLeadingEdgePt;
   if (numberingPlan && lines[0]) {
+    const markup = numberTrackChangeMarkup(paragraph.numberingMarkerShapeInput, options.environment);
     const markerPlacements = numberingMarkerPlacements(
       numberingPlan, paragraph, options.context, paragraphXPt, availableWidthPt, lines[0],
-      firstLineMovedMarkerEdgePx,
+      firstLineMovedMarkerEdgePx, markup,
     );
     if (markerPlacements.length > 0) {
-      lines = [{ ...lines[0], placements: [...markerPlacements, ...lines[0].placements] }, ...lines.slice(1)];
+      lines = [markup
+        ? lineWithInsertedNumber(lines[0], markerPlacements, markup, numberingPlan, paragraph, options,
+            options.context.baseRtl, underlinesOverSide(options.environment))
+        : { ...lines[0], placements: [...markerPlacements, ...lines[0].placements] }, ...lines.slice(1)];
     }
   }
   // Inline drawings are line content: a line's drawing placements name the

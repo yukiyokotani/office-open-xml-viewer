@@ -83,12 +83,13 @@ function formattingKey(run: SequenceRun, environment: LineLayoutEnvironment): st
       frame: effective(input?.border?.frame, undefined),
     } : undefined,
     hyperlink: run.hyperlink, hyperlinkAnchor: run.hyperlinkAnchor,
-    // Markup colors/decorations depend on kind and effective author color, not
-    // revision identity. Final view does not paint revision markup.
-    revision: environment.showTrackedChanges === true && run.revision ? {
-      kind: run.revision.kind,
-      color: environment.revisionAuthorColor?.(run.revision.author) ?? '#C00000',
-    } : undefined,
+    // The kind and author of a revision, not its identity. What the markup
+    // view shows of it (track-changes.ts trackChangeMarkup: its colours,
+    // whether it is half of a move, the insertion around a deletion) is paint
+    // the retained line gives each run (layout/paragraph.ts paintStretches)
+    // and never moves a line break. Final view shows none.
+    revision: environment.showTrackedChanges === true && run.revision
+      ? { kind: run.revision.kind, author: run.revision.author || undefined } : undefined,
     textBoxLineFloor: (run as SequenceRun & { textBoxLineFloor?: boolean }).textBoxLineFloor,
     textBoxVertical: (run as SequenceRun & { textBoxVertical?: boolean }).textBoxVertical,
   };
