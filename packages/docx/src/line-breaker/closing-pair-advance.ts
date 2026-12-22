@@ -269,11 +269,11 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
       routeWork = next;
     }
     // Four short A/C/P/B shape metadata keys, two of a second mark that gives
-    // the half across a seam, and one named-family drawing
-    // proof. Charge the whole route/tuple descriptor for each, even on cache
+    // the half across a seam, two of the mark before, and one named-family
+    // drawing proof. Charge the whole route/tuple descriptor for each, even on cache
     // hits.
-    const proofWork = checkedPrefixWorkTotal(6 * (shortWork + originalWork),
-      7 * routeWork + 5 * 6 + 5); // five short source units + escaped key text
+    const proofWork = checkedPrefixWorkTotal(8 * (shortWork + originalWork),
+      9 * routeWork + 5 * 6 + 8); // eight short source units + escaped key text
     const total = proofWork === undefined ? undefined : checkedPrefixWorkTotal(plan.additionalWorkUtf16,
       proofWork * group.ranges.length);
     if (total === undefined) return;
@@ -357,8 +357,15 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
       // Marks of two segments are shaped apart.
       const seam = range.end === segment.text.length;
       const nativePt = seam ? a.advancePt : p.advancePt - b.advancePt, clusterPt = receipt.clusters[j]!.advancePt;
-      if (!equal(nativePt, a.advancePt) && !equal(nativePt, c.advancePt / 2)
-        || !equal(clusterPt, a.advancePt) && !equal(clusterPt, nativePt)) continue;
+      if (!equal(nativePt, a.advancePt) && !equal(nativePt, c.advancePt / 2)) continue;
+      if (!equal(clusterPt, a.advancePt) && !equal(clusterPt, nativePt)) {
+        // What the platform took between the mark before and this one: the
+        // prefix widths charge it to this mark.
+        const before = range.start > 0 && TRIMMED.has(segment.text[range.start - 1]!)
+          ? acquire(sliceTextShapeRequest(request, range.start - 1, range.end)).advancePt
+            - acquire(sliceTextShapeRequest(request, range.start - 1, range.start)).advancePt - a.advancePt : 0;
+        if (!equal(clusterPt, a.advancePt + before) && !equal(clusterPt, nativePt + before)) continue;
+      }
       // Half of the cell with the spacing and the grid delta it carries.
       const firstPt = c.advancePt + addedToCellPt(segment, range.start, environment, doubles);
       const atSeam = seam && closesAtSeam(pair[0]!, pair[1]!, segment, survives);

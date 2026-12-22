@@ -339,6 +339,10 @@ describe('first-owner closing-pair allocation', () => {
     expect(build([run('甲。」乙')])).toEqual([{ text: '甲。」乙', width: 42 }]);
     // Half of a 13 pt cell, not the 6 pt the platform gives.
     expect(build([run('甲。」乙', { charSpacing: 1 })])).toEqual([{ text: '甲。', width: 19.5 }, { text: '」乙', width: 26 }]);
+    // The mark after a pair the platform closed still pairs with a mark of another face.
+    const seams = buildSegments([run('甲。」'), run('「乙', { fontFamily: 'Following Face', fontFamilyEastAsia: 'Following Face' })],
+      { pageIndex: 0, totalPages: 1, compat: compatProfile({ compatibilityMode: 15 }), closingPairAdvanceAdmitted: true, layoutServices: { text } as never });
+    expect(seams.map((seg) => 'text' in seg ? [seg.text, seg.autoSpaceBeforePt] : [])).toEqual([['甲。」', undefined], ['「乙', -6]]);
   });
 
   it('keeps the closed half at a line end only below mode 15, and only after a closing mark or stop', () => {
