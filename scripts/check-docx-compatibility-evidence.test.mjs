@@ -85,7 +85,7 @@ test('accepts literal rules with live regression evidence', () => {
   // office-observation table-pagination rules, #2044 added
   // word-text-box-physical-insets, #2545 added word-square-wrap-gap and
   // #2454 added word-text-table-earlier-line-push.
-  assert.match(result.stdout, /verified \(8 rules\)/);
+  assert.match(result.stdout, /verified \(9 rules\)/);
 });
 
 test('rejects a stale regression test title', () => {
@@ -398,7 +398,7 @@ test('accepts quoted literal keys and extra static metadata', () => {
   `);
   const result = run(root);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /verified \(9 rules\)/);
+  assert.match(result.stdout, /verified \(10 rules\)/);
 });
 
 test('rejects a rule that no production source cites', () => {
