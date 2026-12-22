@@ -93,3 +93,30 @@ describe('a number under a format with a text section alone', () => {
     expect(paint(number(12345), {}, { formatCode: '0;-0;0;@' }).right).toBeCloseTo(CELL_PX - PAD, 6);
   });
 });
+
+describe('the indent of a cell (§18.8.1: three spaces of the normal font a level)', () => {
+  it.each([1, 2, 3])('moves a left-aligned value %i levels in from the left', (indent) => {
+    expect(paint(text('ab'), { indent, alignH: 'left' }).left).toBeCloseTo(PAD + indent * 12, 6);
+    expect(paint(text('ab'), { indent }).left).toBeCloseTo(PAD + indent * 12, 6);
+  });
+
+  it.each([1, 2, 3])('moves a right-aligned value, and a General number, %i levels in from the right', (indent) => {
+    const right = CELL_PX - PAD - indent * 12;
+    expect(paint(text('ab'), { indent, alignH: 'right' }).right).toBeCloseTo(right, 6);
+    expect(paint(number(12), { indent, alignH: 'right' }).right).toBeCloseTo(right, 6);
+    expect(paint(number(12), { indent }).right).toBeCloseTo(right, 6);
+  });
+
+  it('is measured in the normal font, not the cell font, and scales with the zoom', () => {
+    expect(paint(text('ab'), { indent: 1, alignH: 'left' }, { size: 22 }).left).toBeCloseTo(PAD + 12, 6);
+    expect(paint(text('ab'), { indent: 1, alignH: 'left' }, { cellScale: 2 }).left).toBeCloseTo(PAD + 24, 6);
+  });
+
+  it('takes its width from the text area of a number on either side', () => {
+    // Five digits show from 40 px, and from 52 with one level.
+    for (const alignH of ['left', 'right', null]) {
+      expect(paint(number(12345), { indent: 1, alignH }, { formatCode: '0', px: 52 }).text).toBe('12345');
+      expect(paint(number(12345), { indent: 1, alignH }, { formatCode: '0', px: 51 }).text).toMatch(/^#+$/);
+    }
+  });
+});
