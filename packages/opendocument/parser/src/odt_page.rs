@@ -1207,6 +1207,7 @@ impl<'a> Reader<'a> {
             // Only two-page imposition (a DOCX settings feature this importer
             // never emits) reads the sheet orientation.
             page_orient: None,
+            ending_mark_content: false,
         };
         Ok((section, headers, footers, stories.title_page, placement))
     }

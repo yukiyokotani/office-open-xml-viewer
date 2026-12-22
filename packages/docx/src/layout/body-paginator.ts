@@ -493,6 +493,7 @@ function pageRegion(
   blockStartPt = interval.blockStartPt,
   columnIndexes: readonly number[] = sectionContextForPage(owner, pageIndex)
     .columns.map((_, index) => index),
+  sectionStart = false,
 ): PageSectionRegionInput {
   const context = sectionContextForPage(owner, pageIndex);
   return Object.freeze({
@@ -513,6 +514,7 @@ function pageRegion(
         inlineExtentPt: column.wPt,
       });
     })),
+    ...(sectionStart && owner.openingBookmarks ? { openingBookmarks: owner.openingBookmarks } : {}),
   });
 }
 
@@ -548,6 +550,7 @@ function openDraft(
   owner: BodySectionLayoutInput,
   pageIndex: number,
   interval: ReservedBodyInterval,
+  sectionStart = false,
 ): CanonicalPageDraft {
   const context = sectionContextForPage(owner, pageIndex);
   return createCanonicalPageDraft({
@@ -555,7 +558,7 @@ function openDraft(
     physicalPage: physicalPage(context, interval),
     sectionOccurrenceId: owner.sectionOccurrenceId,
     section: context,
-    region: pageRegion(owner, pageIndex, interval),
+    region: pageRegion(owner, pageIndex, interval, undefined, undefined, sectionStart),
   });
 }
 
@@ -694,7 +697,7 @@ function transitionFactory(
         pageContentStartBlockPt: interval.blockStartPt,
         pageContentEndBlockPt: interval.blockEndPt,
       });
-      return { page: openDraft(nextOwner, event.pageIndex, interval), flow };
+      return { page: openDraft(nextOwner, event.pageIndex, interval, event.reason === 'section-break'), flow };
     },
     openParityBlankPage(event) {
       const blankOwner = owner(event.sectionOccurrenceId);
@@ -758,6 +761,7 @@ function transitionFactory(
             pageInterval,
             flow.regionStartBlockPt,
             event.columnSubset,
+            true,
           ),
         ),
       });

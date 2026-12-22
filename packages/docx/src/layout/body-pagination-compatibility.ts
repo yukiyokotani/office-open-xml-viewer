@@ -130,7 +130,7 @@ export const WORD_SECTION_MARK_PAGE_BREAK = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.3.3.1 and §17.3.1.23 start a page for what follows a page break and §17.18.77 starts another for a nextPage section; neither says whether a section-ending paragraph (§17.6.17) that holds nothing but its mark occupies a page between them. Word gives it none: where a page break is followed only by that mark, the section starts on the page the break would have opened. The break may end the paragraph before, stand alone in it, end the section-ending paragraph itself or be its pageBreakBefore. Evidence: Windows Word PDF exports of 120 synthetic cases (#2545), 20 shapes in compatibility modes 12, 14 and 15, each with and without splitPgBreakAndParaMark. No page for the mark: the four break positions, space before, a bottom border or a bookmark on the mark, and a next section that starts with a table, starts evenPage (no parity page is added either: the section takes the page the break would have opened when that page is even) or is continuous. The page stays when anything stands on it: text after the break, text or one space in the section-ending paragraph, an empty paragraph or a table before it; two breaks leave one empty page, not two; an empty last paragraph of the document keeps its page. With splitPgBreakAndParaMark (Part 4 §14.8.3.38) in modes 12 and 14 the mark of the break paragraph stands on the new page and keeps it, also where the break paragraph ends the section itself; pageBreakBefore still opens none. Mode 15 gives the same pages with and without that setting. Library scope: the mark takes no line and paints nothing, by the same inkless test as word-continuous-section-mark-spacing; oddPage starts follow evenPage, and an omitted compatibilityMode follows modes 12 and 14 (unmeasured). A nextColumn start keeps the page (unmeasured). The line of a break paragraph that a full page does not hold still moves to the next page first, by word-page-break-line-occupancy, and the section starts after that page (the combination is unmeasured).',
+  description: 'ECMA-376 §17.3.3.1 and §17.3.1.23 start a page for what follows a page break and §17.18.77 starts another for a nextPage section; neither says whether a section-ending paragraph (§17.6.17) that holds nothing but its mark occupies a page between them. Word gives it none: where a page break is followed only by that mark, the section starts on the page the break would have opened. The break may end the paragraph before, stand alone in it, end the section-ending paragraph itself or be its pageBreakBefore. Evidence: Windows Word PDF exports of 120 synthetic cases (#2545), 20 shapes in compatibility modes 12, 14 and 15, each with and without splitPgBreakAndParaMark. No page for the mark: the four break positions, space before, a bottom border or a bookmark on the mark, and a next section that starts with a table, starts evenPage (no parity page is added either: the section takes the page the break would have opened when that page is even) or is continuous. The page stays when anything stands on it: text after the break, text or one space in the section-ending paragraph, an empty paragraph or a table before it; two breaks leave one empty page, not two; an empty last paragraph of the document keeps its page. With splitPgBreakAndParaMark (Part 4 §14.8.3.38) in modes 12 and 14 the mark of the break paragraph stands on the new page and keeps it, also where the break paragraph ends the section itself; pageBreakBefore still opens none. Mode 15 gives the same pages with and without that setting. Library scope: the mark takes no line and paints nothing, by the same inkless test as word-continuous-section-mark-spacing; oddPage starts follow evenPage, and an omitted compatibilityMode follows modes 12 and 14 (unmeasured). Bookmarks of the mark resolve to the place where the next section starts, and a mark that carries note shapes keeps its page for them (unmeasured). 52 further cases (modes 14 and 15) settle what follows the break in its own paragraph: a space, tab or no-break space is text on the new page, keeps the page and puts what follows one line lower; a line break, an empty run, a bookmark, a layout-cache hint or hidden text leaves nothing there. In the section-ending paragraph itself hidden text keeps the page. Any other run whose content the model leaves out keeps it too (a comment reference, a field code: unmeasured). Word also drops white space that has no xml:space="preserve" here; the parser keeps such text everywhere, so it counts as a space. A nextColumn start keeps the page (unmeasured), as do mode 11, which is also the mode of the DOC reader (unmeasured), and OpenDocument text, whose fo:break-before (ODF 1.3 §20.175) and master-page change (§19.501) are two authored transitions. The line of a break paragraph that a full page does not hold still moves to the next page first, by word-page-break-line-occupancy, and the section starts after that page (the combination is unmeasured).',
 });
 
 export const WORD_CONTEXTUAL_SPACING_PER_SIDE = defineCompatibilityRule({
@@ -676,21 +676,30 @@ function startsSectionOnNewPage(entry: SectionStartSequence[number] | undefined)
       || entry.section.startType === 'oddPage');
 }
 
+/** {@link WORD_SECTION_MARK_PAGE_BREAK}: whether the entry at `index` is only
+ * the mark that ends a section before a start on a new page. A mark that
+ * carries note shapes is laid out for them. */
+function isBareSectionMark(sequence: SectionStartSequence, index: number): boolean {
+  const entry = sequence[index];
+  const next = sequence[index + 1];
+  return entry?.kind === 'body-block' && entry.block.kind === 'paragraph'
+    && entry.block.inkless === true && entry.block.carriedAnchorRuns !== true
+    && startsSectionOnNewPage(next)
+    && next?.kind === 'begin-section' && next.endingMarkContent !== true;
+}
+
 /** {@link WORD_SECTION_MARK_PAGE_BREAK}: whether the section start after the
  * authored page break at `index` stands for the break: the break directly
  * precedes that start, or only an inkless section-ending mark lies between. */
 export function wordSectionStartReplacesPageBreak(
   sequence: SectionStartSequence,
   index: number,
-  splitPageBreakMark: boolean,
+  sectionMarkPage: DocxCompatProfile['sectionMarkPage'],
 ): boolean {
   const entry = sequence[index];
-  if (splitPageBreakMark || entry?.kind !== 'authored-break' || entry.break !== 'page'
+  if (sectionMarkPage !== 'collapses' || entry?.kind !== 'authored-break' || entry.break !== 'page'
     || entry.origin !== 'authored' || entry.parity !== undefined) return false;
-  const next = sequence[index + 1];
-  return startsSectionOnNewPage(next)
-    || (next?.kind === 'body-block' && next.block.kind === 'paragraph' && next.block.inkless === true
-      && startsSectionOnNewPage(sequence[index + 2]));
+  return startsSectionOnNewPage(sequence[index + 1]) || isBareSectionMark(sequence, index + 1);
 }
 
 /** Compatibility projection governed by {@link WORD_CONTINUOUS_SECTION_MARK_SPACING}
@@ -698,7 +707,7 @@ export function wordSectionStartReplacesPageBreak(
 export function wordSectionMarkRole(
   sequence: SectionStartSequence,
   index: number,
-  splitPageBreakMark: boolean,
+  sectionMarkPage: DocxCompatProfile['sectionMarkPage'],
 ): BodyParagraphSourceInput['sectionMarkRole'] {
   const entry = sequence[index];
   if (entry?.kind !== 'body-block' || entry.block.kind !== 'paragraph') return undefined;
@@ -708,9 +717,9 @@ export function wordSectionMarkRole(
     && next?.kind === 'begin-section'
     && next.section.startType === 'continuous';
   if (suppressBefore) return 'collapse-mark';
-  if (entry.block.inkless === true && startsSectionOnNewPage(next)
+  if (sectionMarkPage !== 'stays' && isBareSectionMark(sequence, index)
     && (entry.block.pageBreakBefore
-      || wordSectionStartReplacesPageBreak(sequence, index - 1, splitPageBreakMark))) return 'collapse-mark';
+      || wordSectionStartReplacesPageBreak(sequence, index - 1, sectionMarkPage))) return 'collapse-mark';
   return entry.block.inkless === true
     && next?.kind === 'body-block'
     && next.block.kind === 'paragraph'

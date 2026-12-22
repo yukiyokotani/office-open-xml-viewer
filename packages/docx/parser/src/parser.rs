@@ -6903,6 +6903,12 @@ impl BodyParseCursor {
                 } else {
                     None
                 };
+                let ending_mark_content = paragraph_sect_pr.is_some()
+                    && result
+                        .runs
+                        .iter()
+                        .all(|run| matches!(run, DocRun::Text(text) if text.text.is_empty()))
+                    && has_run_content(child);
                 let mut push_section_break =
                     |output: &mut Vec<BodyElement>, line: Option<Box<DocParagraph>>| {
                         if let Some(sect_pr) = paragraph_sect_pr {
@@ -6911,8 +6917,14 @@ impl BodyParseCursor {
                                 section_hf,
                                 format!("section:{}", self.section_ordinal),
                             );
-                            if let BodyElement::SectionBreak { break_line, .. } = &mut element {
+                            if let BodyElement::SectionBreak {
+                                break_line,
+                                section_placement,
+                                ..
+                            } = &mut element
+                            {
                                 *break_line = line;
+                                section_placement.ending_mark_content = ending_mark_content;
                             }
                             output.push(element);
                             self.section_ordinal += 1;
@@ -7969,6 +7981,7 @@ fn section_placement_wire(
             gutter_pt: None,
             rtl_gutter: None,
             section_flow: None,
+            ending_mark_content: false,
             page_borders_authored: None,
             page_borders: None,
             page_geometry: None,
@@ -8005,6 +8018,7 @@ fn section_placement_wire(
         }),
         // No Transitional token selects the counter-clockwise frame.
         section_flow: None,
+        ending_mark_content: false,
         page_borders_authored: child_w(sect_pr, "pgBorders").map(|_| true),
         page_borders: parse_page_borders(sect_pr),
         page_geometry: section_page_geometry_wire(sect_pr).map(Box::new),
@@ -8024,6 +8038,23 @@ fn section_placement_wire(
 /// (§17.18.79), normalized: an absent/unknown `<w:type>` ⇒ "nextPage" (the spec
 /// default). `nextColumn` remains distinct because §17.18.77 starts the incoming
 /// section in the following physical column on the current page.
+/// Whether a run of the paragraph has any content, laid out or not: a
+/// paragraph without is only its mark. Layout-cache hints are none.
+fn has_run_content(paragraph: roxmltree::Node) -> bool {
+    paragraph
+        .descendants()
+        .filter(|node| {
+            node.tag_name().name() == "r"
+                && node.tag_name().namespace() == paragraph.tag_name().namespace()
+        })
+        .flat_map(|run| run.children().filter(roxmltree::Node::is_element))
+        .any(|content| match content.tag_name().name() {
+            "rPr" | "lastRenderedPageBreak" => false,
+            "t" => content.text().is_some_and(|text| !text.is_empty()),
+            _ => true,
+        })
+}
+
 fn section_break_element(
     sect_pr: roxmltree::Node,
     section_hf: &HashMap<roxmltree::NodeId, ResolvedSectionHf>,
@@ -20497,6 +20528,36 @@ mod tests {
                         ..
                     })
                 );
+                // White space on a page that a break opens is kept now, also
+                // with nothing visible after it (word-section-mark-page-break).
+                let chunk_texts = para
+                    .runs
+                    .split(|run| {
+                        matches!(
+                            run,
+                            DocRun::Break {
+                                break_type: BreakType::Page | BreakType::Column,
+                                ..
+                            }
+                        )
+                    })
+                    .map(|runs| {
+                        runs.iter()
+                            .filter_map(|run| match run {
+                                DocRun::Text(text) => Some(text.text.as_str()),
+                                _ => None,
+                            })
+                            .collect::<String>()
+                    })
+                    .collect::<Vec<_>>();
+                if chunk_texts[1..]
+                    .iter()
+                    .rev()
+                    .take_while(|text| text.trim().is_empty())
+                    .any(|text| !text.is_empty())
+                {
+                    continue;
+                }
                 let old = old_split_para_on_page_breaks(para.clone());
                 let followed: Vec<bool> = (0..old.len())
                     .map(|index| {

@@ -1268,6 +1268,11 @@ pub struct SectionPlacementWire {
     /// only to arrange two editing pages on one sheet (§§17.15.1.11/.13/.64).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page_orient: Option<String>,
+    /// word-section-mark-page-break: the paragraph that ends this section has
+    /// no run in the model, but its source has one with content (hidden text,
+    /// a field code), so it is more than its mark.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ending_mark_content: bool,
 }
 
 /// See [`SectionPlacementWire::section_flow`].

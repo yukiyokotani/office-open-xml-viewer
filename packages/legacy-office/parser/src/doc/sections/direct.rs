@@ -149,6 +149,7 @@ impl Section {
             section_flow: (self.properties.text_flow == Some(TextFlow::BtoT))
                 .then_some(SectionFlow::BottomToTop),
             page_borders_authored: None,
+            ending_mark_content: false,
             page_borders: None,
             page_geometry: Some(Box::new(SectionPageGeometryWire {
                 page_width: Some(geom.page_width),

@@ -379,10 +379,14 @@ export interface DocxCompatProfile {
   readonly doNotUseIndentAsNumberingTabStop: boolean;
   /** @compatSetting ECMA-376 Part 4 §14.8.3.31 */
   readonly noTabHangInd: boolean;
-  /** Whether a paragraph ending in a page break keeps its mark as a line of
-   * its own after the break; mode 15 ignores the setting.
+  /** Whether a section-ending mark alone after a page transition has a page
+   * of its own: it has none (`collapses`), or only the mark that
+   * splitPgBreakAndParaMark (ignored in mode 15) puts after a page break has
+   * one (`split-mark`). In mode 11 (unmeasured, the DOC reader's mode too) and
+   * for the OpenDocument reader (`__wholeHeaderFooterStories`) it always has
+   * one (`stays`).
    * @compatRule word-section-mark-page-break */
-  readonly splitPageBreakMark: boolean;
+  readonly sectionMarkPage: 'collapses' | 'split-mark' | 'stays';
 }
 
 /** The `w:settings` facts the profile reads, plus the producer (non-DOCX)
@@ -496,7 +500,9 @@ export function buildDocxCompatProfile(
     ww11IndentRules,
     doNotUseIndentAsNumberingTabStop,
     noTabHangInd,
-    splitPageBreakMark: !mode15 && flag(settings?.splitPgBreakAndParaMark),
+    sectionMarkPage: settings?.__wholeHeaderFooterStories === true
+      || !(omitted || mode === 12 || mode14 || mode15) ? 'stays'
+      : !mode15 && settings?.splitPgBreakAndParaMark === true ? 'split-mark' : 'collapses',
   });
 }
 

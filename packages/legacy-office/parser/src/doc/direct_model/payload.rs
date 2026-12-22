@@ -669,6 +669,7 @@ mod tests {
             page_borders: None,
             page_geometry: None,
             page_orient: None,
+            ending_mark_content: false,
         }));
         assert_eq!(
             section(&section_value).unwrap(),

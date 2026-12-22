@@ -931,6 +931,15 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     }
   });
 
+  it('keeps the page of a section-ending mark that carries note shapes', () => {
+    // Markup view: the deleted note shape rides the mark, the last paragraph.
+    const pages = geometryAndBookmarks(
+      `<w:p><w:r><w:t>A</w:t></w:r>${NOTE_REF}<w:r><w:br w:type="page"/></w:r></w:p><w:p><w:pPr>${sectPr()}</w:pPr></w:p>`,
+      { mode: 15, markup: true, footnotes: DELETED_RECT_NOTE },
+    );
+    expect(pages.filter((page) => page.endsWith('~1'))).toHaveLength(1);
+  });
+
   it('keeps the earlier path before a page-anchored frame', () => {
     same(`${lines('L', 10)}${BREAK}${FRAME('F')}${para('TEXT')}`, { mode: 15 });
   });

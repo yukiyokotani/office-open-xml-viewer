@@ -17,6 +17,8 @@ export interface OdtFixtureOptions {
   readonly styles?: string;
   readonly automaticStyles?: string;
   readonly masterContent?: string;
+  /** Further master pages after `Standard`. */
+  readonly masterStyles?: string;
   readonly manifestExtra?: string;
   readonly mediaType?: string;
   /** Further package files after the required ones. */
@@ -30,7 +32,7 @@ export function buildOdtFixture(options: OdtFixtureOptions): Uint8Array<ArrayBuf
     + '<office:styles><style:default-style style:family="paragraph"><style:text-properties style:font-name="Liberation Serif" fo:font-size="12pt" style:font-name-asian="Liberation Serif" style:font-size-asian="12pt" style:font-name-complex="Liberation Serif" style:font-size-complex="12pt" style:letter-kerning="true"/></style:default-style>'
     + `<style:style style:name="Standard" style:family="paragraph"/>${options.styles ?? ''}</office:styles>`
     + '<office:automatic-styles><style:page-layout style:name="pm1"><style:page-layout-properties fo:page-width="21cm" fo:page-height="29.7cm" fo:margin-top="2cm" fo:margin-bottom="2cm" fo:margin-left="2cm" fo:margin-right="2cm"/></style:page-layout></office:automatic-styles>'
-    + `<office:master-styles><style:master-page style:name="Standard" style:page-layout-name="pm1">${options.masterContent ?? ''}</style:master-page></office:master-styles></office:document-styles>`;
+    + `<office:master-styles><style:master-page style:name="Standard" style:page-layout-name="pm1">${options.masterContent ?? ''}</style:master-page>${options.masterStyles ?? ''}</office:master-styles></office:document-styles>`;
   const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NS} office:version="1.3">${fonts}`
     + `<office:automatic-styles>${options.automaticStyles ?? ''}</office:automatic-styles>`
     + `<office:body><office:text>${options.body}</office:text></office:body></office:document-content>`;
