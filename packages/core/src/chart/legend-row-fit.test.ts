@@ -783,6 +783,19 @@ describe('distance from a legend to the chart edge', () => {
     expect(drawn.get('Omega')!.y).toBeCloseTo(top + 2 * row, 9);
   });
 
+  // Without font boxes a title line is one font size high, and 9.6 pt follow it.
+  it.each([[null, 0], [1400, 23.6], [2400, 33.6]] as const)(
+    'centres a right legend below a title of %s and starts a top-right one there', (size, titlePt) => {
+      const at = (legendPos: 'r' | 'tr', n: number) => recordText(barModel({
+        legendPos, legendFontSizeHpt: 1000, title: size ? 'Title' : null, titleFontSizeHpt: size,
+      }, Array.from({ length: n }, (_, i) => `n${i}`)), { x: 0, y: 0, w: 480, h: 360 });
+      const row = 15.9 * PT;
+      const title = titlePt * PT;
+      expect(at('r', 3).get('n0')!.y).toBeCloseTo(title + (360 - title) / 2 - row, 9);
+      expect(at('tr', 3).get('n0')!.y).toBeCloseTo(title + 5.8 * PT + row / 2, 9);
+      expect(at('tr', 40).get('n0')!.y).toBeCloseTo(at('r', 40).get('n0')!.y, 9);
+    });
+
   it('leaves out whole entries from the end, and lines only of a single entry', () => {
     const words = (n: number, word: string) => Array.from({ length: n }, (_, i) => `${word}${i}`.padEnd(20, '-')).join(' ');
     const shown = (names: string[], h: number) => {
@@ -791,7 +804,7 @@ describe('distance from a legend to the chart edge', () => {
       return recorder.texts.filter(text => text.endsWith('--')).map(text => text.replace(/-+$/, ''));
     };
     const names = [words(3, 'a'), words(3, 'b'), words(3, 'c')];
-    const room = 3 * (3 * 10 * PT + 5.9 * PT) + 2 * 9.6 * PT;
+    const room = 3 * (3 * 10 * PT + 5.9 * PT) + 2 * 8.5 * PT;
     expect(shown(names, room + 0.1)).toHaveLength(9);
     expect(shown(names, room - 0.1)).toEqual(['a0', 'a1', 'a2', 'b0', 'b1', 'b2']);
     expect(shown([words(30, 'a'), 'b'], 200)).toEqual(Array.from({ length: 12 }, (_, i) => `a${i}`));

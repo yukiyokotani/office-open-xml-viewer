@@ -7,6 +7,7 @@ import { rawLinkedChartStyleRole } from '../effective-style.js';
 import { paintChartLabelBox, titleFrameRect } from '../label-box.js';
 import { chartFallbackFontStack, chartFaceWithFallback, chartFontCss, resolveThemeFontRef } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
+import { SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM } from '../../text/synthetic-em-box.js';
 
 
 export interface ResolvedTitlePiece {
@@ -100,6 +101,30 @@ function resolveChartTitleLines(
     }
   }
   return lines;
+}
+
+
+/** Height of the line box (ascent and descent) of the current `ctx.font`. */
+export function fontLineBoxPx(ctx: CanvasRenderingContext2D, fontPx: number): number {
+  const box = ctx.measureText('0');
+  const height = box.fontBoundingBoxAscent + box.fontBoundingBoxDescent;
+  return height > 0 ? height : fontPx * (SYNTHETIC_ASCENT_EM + SYNTHETIC_DESCENT_EM);
+}
+
+
+/** Height of the title's line boxes in the metrics of its fonts. */
+export function chartTitleLineBoxesPx(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, w: number, fontPx: number,
+): number {
+  ctx.save();
+  // A plain title is painted unwrapped, see drawChartTitle.
+  const lines = resolveChartTitleLines(ctx, chart, chart.titleRichRuns?.length ? Math.max(1, w) : Infinity, fontPx);
+  const height = lines.reduce((sum, line) => sum + Math.max(0, ...line.pieces.map(piece => {
+    ctx.font = piece.font;
+    return fontLineBoxPx(ctx, line.height);
+  })), 0);
+  ctx.restore();
+  return height;
 }
 
 

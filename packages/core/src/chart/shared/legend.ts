@@ -14,7 +14,7 @@ import { drawingmlLineDashArray } from '../../draw/dash.js';
 import { chartVariesColorsByPoint, legendEntryGlobalIndex, legendEntryRanges, legendIsCategoryDriven } from '../legend-entry-plan.js';
 import { classicDataPointFillDecision, classicDataPointLineStyle } from '../classic-data-point-style.js';
 import {
-  chartLegendReserve, chartTextFontSizePx, LEGEND_EDGE_MARGIN_PT, legendBottomMarginPx, OFFICE_SIDE_LEGEND_PT, sideLegendMaxContentW, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
+  chartLegendReserve, chartTextFontSizePx, chartTitleFontPx, LEGEND_EDGE_MARGIN_PT, legendBottomMarginPx, OFFICE_SIDE_LEGEND_PT, sideLegendMaxContentW, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
 } from '../layout.js';
 import type { ChartLegendReserve } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
@@ -27,7 +27,7 @@ import { chartFaceWithFallback, resolveThemeFontRef } from './fonts.js';
 import { dashPatternForPreset } from './geometry.js';
 import { wrapMeasuredText } from './axis.js';
 import { breakDrawingMlText } from '../../drawingml-text/break.js';
-import { SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM } from '../../text/synthetic-em-box.js';
+import { chartTitleLineBoxesPx, fontLineBoxPx } from './title.js';
 import { authoredLineCount, authoredTextLines, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { legendSeriesWithTrendlines } from './trendline.js';
 
@@ -881,7 +881,8 @@ const LEGEND_ITEM_GAP = 12;
 
 export const LEGEND_ROW_EXTRA_PX = 4;
 
-/** What every caller of {@link drawLegendForLayout} adds to the title band. */
+/** What every caller of {@link drawLegendForLayout} adds to the title band,
+ *  also to that of a chart without a title, which is 0. */
 const LEGEND_TITLE_GAP_PX = 2;
 
 export const LEGEND_HORIZONTAL_INSET = 4;
@@ -1103,10 +1104,7 @@ export function measuredLegendReserve(
     const lineHeights: number[] = [];
     sideWidths = entries.map((entry, index) => {
       setLegendFont(ctx, entryStyles[index], ptToPx);
-      const box = ctx.measureText('0');
-      const lineH = box.fontBoundingBoxAscent + box.fontBoundingBoxDescent;
-      lineHeights.push(lineH > 0
-        ? lineH : fontSizes[index] * (SYNTHETIC_ASCENT_EM + SYNTHETIC_DESCENT_EM));
+      lineHeights.push(fontLineBoxPx(ctx, fontSizes[index]));
       const fits = textWidths[index] <= maxTextPx;
       lines.push(fits ? authoredTextLines(entry.label) : wrapLegendEntry(ctx, entry.label, maxTextPx));
       return textX + (fits ? textWidths[index]
@@ -1412,10 +1410,16 @@ export function drawLegendForLayout(
   let sideH = ph;
   if (leg.sideRows) {
     const { rowH, lines } = leg.sideRows;
-    const top = topBand - LEGEND_TITLE_GAP_PX;
-    const room = Math.max(0, h - top - 2 * OFFICE_SIDE_LEGEND_PT.endMargin * ptToPx);
-    sideH = Math.min(room, rowH * Math.max(1, Math.min(lines.length, Math.floor(room / rowH))));
-    sideY = y + top + (h - top - sideH) / 2;
+    const { endMargin, titleExtra, topRightEdge } = OFFICE_SIDE_LEGEND_PT;
+    // `topBand` also holds a gap; without one there is no title.
+    const top = topBand > LEGEND_TITLE_GAP_PX
+      ? chartTitleLineBoxesPx(ctx, chart, w, chartTitleFontPx(chart, h, ptToPx)) + titleExtra * ptToPx : 0;
+    const room = Math.max(0, h - top - 2 * endMargin * ptToPx);
+    const count = Math.max(1, Math.min(lines.length, Math.floor(room / rowH)));
+    sideH = Math.min(room, rowH * count);
+    sideY = y + top + (chart.legendPos === 'tr' && count === lines.length
+      ? Math.min(topRightEdge * ptToPx, (h - top - sideH) / 2)
+      : (h - top - sideH) / 2);
   }
   const defaultBox = leg.side === 'r'
     ? {

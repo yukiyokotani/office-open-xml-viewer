@@ -117,14 +117,16 @@ export const LEGEND_EDGE_MARGIN_PT = 9.6;
  *  font, and `rowExtra` (Arial, Noto Sans and Aptos Narrow at 8 to 10 pt). The
  *  text starts at the top of its row and the key stands at the first line.
  *  Entries that do not fit the height are left out whole from the end; the rest
- *  is centred below the title. `endMargin` stays free at both ends (bounds from
- *  the entries left out: 7.7 to 10.1 pt).
+ *  is centred below the title, which takes its line boxes and `titleExtra` (14
+ *  and 24 pt titles). `endMargin` stays free at both ends (bounds from the
+ *  entries left out: 7.7 to 9.9 pt). A top-right legend that shows all entries
+ *  starts `topRightEdge` below the chart edge or the title instead.
  *
  *  Surface charts take the legend's space from here but keep their own right
  *  pad, which holds the series-axis labels. */
 export const OFFICE_SIDE_LEGEND_PT = {
   bandExtra: 14.6, plotMargin: 11, leftEdge: 10.8, maxWidthInset: 3,
-  rowExtra: 5.9, endMargin: 9.6,
+  rowExtra: 5.9, endMargin: 8.5, titleExtra: 9.6, topRightEdge: 5.8,
 } as const;
 
 /** Widest entry, in px, of a side legend that follows
