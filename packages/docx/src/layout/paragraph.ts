@@ -37,7 +37,7 @@ import { wordArabicTextKerned, wordEastAsianAutoSpaceJustifiedMaximumPt, wordKer
 import type { LineGapPlan } from '../line-breaker/line-gaps.js';
 import { distributeLineSlack as distributeProportionalSlack, enumerateGaps, graphemeClusterOffsets, isSeaGraphemeExtend, type LineGap } from '@silurus/ooxml-core';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './specified-line-spacing.js';
-import { wordTextBoxVerticalMode } from './compatibility.js';
+import { WORD_SQUARE_WRAP_LEAST_GAP_PT, wordTextBoxVerticalMode } from './compatibility.js';
 import { wordCellContentClipEscapesInlinePicture, wordExactRowDrawingKeepsBlockIntervalOnly } from './table-compatibility.js';
 import {
   autoContrastColor,
@@ -8166,7 +8166,10 @@ interface AcquiredParagraphResult {
 }
 
 /** Project retained wrap exclusions onto the float-wrap geometry authority. */
-function wrapExclusionFloatRects(exclusions: readonly WrapExclusion[]): FloatRect[] {
+function wrapExclusionFloatRects(
+  exclusions: readonly WrapExclusion[],
+  squareWrapGap: DocxCompatProfile['squareWrapGap'] = 'fit',
+): FloatRect[] {
   return exclusions.map((exclusion, index) => ({
     kind: 'shape' as const,
     mode: exclusion.wrap === 'topAndBottom' ? 'topAndBottom' as const : 'square' as const,
@@ -8189,7 +8192,10 @@ function wrapExclusionFloatRects(exclusions: readonly WrapExclusion[]): FloatRec
     ...(exclusion.topEdgeInclusiveFromYPt === undefined
       ? {} : { topEdgeInclusiveFromYPt: exclusion.topEdgeInclusiveFromYPt }),
     ...(exclusion.bandStartInclusive === true ? { bandStartInclusive: true as const } : {}),
-    ...(exclusion.leastBoundedGapPt === undefined ? {} : { leastBoundedGapPt: exclusion.leastBoundedGapPt }),
+    ...(exclusion.leastBoundedGapPt !== undefined ? { leastBoundedGapPt: exclusion.leastBoundedGapPt }
+      // A drawing (a frame or a table has no anchor occurrence).
+      : squareWrapGap !== 'fit' && exclusion.wrap === 'square' && exclusion.anchorOccurrenceId !== undefined
+        ? { leastBoundedGapPt: WORD_SQUARE_WRAP_LEAST_GAP_PT } : {}),
   }));
 }
 
@@ -8389,18 +8395,24 @@ function measurementPlacement(
     throw new Error('Conflicting paragraph wrap authorities: placement.wrap and effective exclusions');
   }
   const pageReference = options.anchorFrames?.page;
-  const exclusionOracle = createFloatWrapOracle(wrapExclusionFloatRects(exclusions), {
+  const { squareWrapGap: bodyWrapGap, throughWrapStepsLines } = compatOf(options.environment);
+  // WORD_SQUARE_WRAP_GAP: its rule before mode 15 is one of the other stories.
+  const squareWrapGap = bodyWrapGap === 'sole'
+    && (options.source.story === 'header' || options.source.story === 'footer') ? 'fit' : bodyWrapGap;
+  const exclusionOracle = createFloatWrapOracle(wrapExclusionFloatRects(exclusions, squareWrapGap), {
           xLeftPt: pageReference?.xPt ?? options.placement.paragraphXPt,
           xRightPt: pageReference
             ? pageReference.xPt + pageReference.widthPt
             : options.placement.paragraphXPt + options.placement.availableWidthPt,
           readingDirection: options.context.baseRtl ? 'rtl' : 'ltr',
-          stepThroughPolygons: compatOf(options.environment).throughWrapStepsLines,
+          stepThroughPolygons: throughWrapStepsLines,
+          soleGapHoldsLine: squareWrapGap === 'sole',
         });
   return {
     ...options.placement,
     wrap: observeBand ? {
       hasExclusions: exclusionOracle.hasExclusions,
+      statesLeastGaps: exclusionOracle.statesLeastGaps,
       lineWindow(input) {
         const result = exclusionOracle.lineWindow(input);
         observeBand(Math.max(input.topYPt, result.topYPt), input.probeHeightPt,
@@ -8631,6 +8643,7 @@ function paragraphAcquisitionKey(
           plainPlacement.noWrap ?? false,
           wrapIdentity,
           ...(clears ? [clearStopYPt ?? null] : []),
+          ...(plainPlacement.opensPageColumn ? ['opensPageColumn'] : []),
         ],
     [
       context.lineGrid.active,

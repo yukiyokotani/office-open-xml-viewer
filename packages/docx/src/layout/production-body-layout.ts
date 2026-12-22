@@ -705,6 +705,7 @@ function acquireBodyParagraphAtLocation(
         // computes it (block end less the footnote reserve).
         clearStopYPt: location.availableBounds.yPt + location.availableBounds.heightPt,
         suppressSpaceBefore: topBorder.suppressSpaceBefore,
+        ...(location.opensPageColumn && paragraph.keepLines ? { opensPageColumn: true } : {}),
       },
       measurer: { context: state.ctx, fontFamilyClasses: state.fontFamilyClasses },
       environment,

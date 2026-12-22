@@ -114,6 +114,9 @@ export interface ParagraphPlacement {
    *  break, the only one it can change. */
   readonly clearStopYPt?: number;
   readonly suppressSpaceBefore: boolean;
+  /** Set only with w:keepLines: the paragraph is the first of its page or
+   * column, so it cannot move down as a whole (WORD_SQUARE_WRAP_GAP (4)). */
+  readonly opensPageColumn?: boolean;
   readonly wrap?: WrapOracle;
   /** DrawingML wrap=none: keep the real alignment band, allow inline overflow. */
   readonly noWrap?: boolean;
@@ -341,6 +344,9 @@ export function measureParagraph(
     if (spacing?.rule === 'atLeast') return Math.min(advancePt, descentPt);
     return Math.max(0, advancePt - ascentPt);
   };
+  // Beside drawings the gap alone decides (WORD_SQUARE_WRAP_GAP).
+  const markStartWidthPt = placement.wrap?.statesLeastGaps === true
+    ? 0 : wordEmptyMarkMinimumStartWidthPx(getDefaultFontSize(paragraph), 1);
   // `emptyMark`: the paragraph has no content at all. A mark line that only
   // carries wrap-float anchors is not an empty paragraph mark.
   const markLineMetrics = (emptyMark: boolean, minimumAscentPt: number) => paragraphMarkLineMetrics(
@@ -369,11 +375,8 @@ export function measureParagraph(
     if (placement.wrap) {
       const window = placement.wrap.lineWindow({
         topYPt: markTopPt,
-        minimumStartWidthPt: getDefaultFontSize(paragraph),
-        squareMinimumStartWidthPt: wordEmptyMarkMinimumStartWidthPx(
-          getDefaultFontSize(paragraph),
-          1,
-        ),
+        minimumStartWidthPt: markStartWidthPt,
+        squareMinimumStartWidthPt: markStartWidthPt,
         probeHeightPt: markAdvancePt,
         paragraphXPt,
         maximumWidthPt: paragraphWidthPt,
@@ -788,7 +791,8 @@ export function measureParagraph(
   const wrapContext: WrapLayoutCtx | undefined = placement.wrap
     ? {
         startPageY: cursorPt,
-        preservePre15AnchorLine: compat.preservePre15AnchorLine,
+        // WORD_SQUARE_WRAP_GAP (4).
+        keepsHead: (paragraph.keepLines === true && !placement.opensPageColumn) || segments.some((segment) => 'isTab' in segment),
         resolveLines: resolveMarkLine,
         resolveLineAdvances: (lines) => allocateLines(lines).allocations.map(line => line.advancePt),
         paraX: paragraphXPt,
@@ -798,10 +802,7 @@ export function measureParagraph(
         columnXPt: placement.paragraphXPt,
         columnWidthPt: placement.availableWidthPt,
         floats: [],
-        paragraphMarkLineStartWidth: wordEmptyMarkMinimumStartWidthPx(
-          getDefaultFontSize(paragraph),
-          1,
-        ),
+        paragraphMarkLineStartWidth: markStartWidthPt,
         hasExclusions: placement.wrap!.hasExclusions,
         ...(environment.numberingFirstLine && !continuation
           ? { numberingFirstLine: environment.numberingFirstLine } : {}),

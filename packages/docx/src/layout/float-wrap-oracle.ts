@@ -13,6 +13,9 @@ import {
 
 export interface WrapOracle {
   readonly hasExclusions?: boolean;
+  /** Every wrapped object is a drawing that states the least gap a line may
+   * start in (WORD_SQUARE_WRAP_GAP): a paragraph mark asks for nothing more. */
+  readonly statesLeastGaps?: boolean;
   lineWindow(input: {
     readonly topYPt: number;
     readonly minimumStartWidthPt: number;
@@ -30,6 +33,8 @@ export interface WrapOracle {
     readonly admitsWindow?: LineWindowAdmission;
     /** Events and stop line that admission test needs (LineSweepHints). */
     readonly sweepHints?: LineSweepHints;
+    /** LineFloatReference.keepsHead of this line. */
+    readonly keepsHead?: boolean;
   }): {
     readonly topYPt: number;
     readonly xOffsetPt: number;
@@ -58,6 +63,8 @@ export function createFloatWrapOracle(
   const prepared = prepareFloatWrap(activeFloats);
   return {
     hasExclusions: activeFloats.length > 0,
+    statesLeastGaps: activeFloats.every((float) => float.mode === 'topAndBottom'
+      || (float.leastBoundedGapPt !== undefined && float.bandStartInclusive !== true)),
     lineWindow: ({
       topYPt,
       minimumStartWidthPt,
@@ -69,7 +76,13 @@ export function createFloatWrapOracle(
       columnWidthPt,
       admitsWindow,
       sweepHints,
+      keepsHead,
     }) => {
+      const lineReference = reference ?? {
+        xLeftPt: paragraphXPt,
+        xRightPt: paragraphXPt + maximumWidthPt,
+        readingDirection: 'ltr' as const,
+      };
       const window = computePreparedLineFloatWindow(
         topYPt,
         minimumStartWidthPt,
@@ -79,11 +92,7 @@ export function createFloatWrapOracle(
         prepared,
         columnXPt,
         columnXPt + columnWidthPt,
-        reference ?? {
-          xLeftPt: paragraphXPt,
-          xRightPt: paragraphXPt + maximumWidthPt,
-          readingDirection: 'ltr',
-        },
+        keepsHead ? { ...lineReference, keepsHead } : lineReference,
         squareMinimumStartWidthPt ?? minimumStartWidthPt,
         admitsWindow,
         sweepHints,
