@@ -551,23 +551,26 @@ function strokeLineTo(s: PlayState, x: number, y: number): void {
 
   const { ctx } = s;
   ctx.save();
-  ctx.beginPath();
-  ctx.moveTo(mapX(s, fromX), mapY(s, fromY));
-  ctx.lineTo(mapX(s, x), mapY(s, y));
-  ctx.strokeStyle = s.curPen.stroke;
-  // A zero-width cosmetic pen is one device pixel. Positive logical widths use
-  // the window mapping directly; unlike the legacy polygon path, this does not
-  // empirically clamp positive subpixel widths to one pixel.
-  ctx.lineWidth = s.curPen.lineWidth === 0
-    ? 1
-    : Math.abs(s.curPen.lineWidth * (s.vpW / s.extX));
-  // This bounded path supports the normative PS_SOLID default combination:
-  // cosmetic pen, round end caps, and round joins (MS-WMF 2.1.1.23).
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.setLineDash([]);
-  ctx.stroke();
-  ctx.restore();
+  try {
+    ctx.beginPath();
+    ctx.moveTo(mapX(s, fromX), mapY(s, fromY));
+    ctx.lineTo(mapX(s, x), mapY(s, y));
+    ctx.strokeStyle = s.curPen.stroke;
+    // A zero-width cosmetic pen is one device pixel. Positive logical widths use
+    // the window mapping directly; unlike the legacy polygon path, this does not
+    // empirically clamp positive subpixel widths to one pixel.
+    ctx.lineWidth = s.curPen.lineWidth === 0
+      ? 1
+      : Math.abs(s.curPen.lineWidth * (s.vpW / s.extX));
+    // This bounded path supports the normative PS_SOLID default combination:
+    // cosmetic pen, round end caps, and round joins (MS-WMF 2.1.1.23).
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.setLineDash([]);
+    ctx.stroke();
+  } finally {
+    ctx.restore(); // the context may be a caller's (metafile.ts playMetafile)
+  }
   s.drew = true;
 }
 

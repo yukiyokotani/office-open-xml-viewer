@@ -875,10 +875,13 @@ export function drawWmfText(
         ctx.fillText(text, gx, gy);
       } else {
         ctx.save();
-        ctx.translate(gx, gy);
-        ctx.scale(hScale, 1);
-        ctx.fillText(text, 0, 0);
-        ctx.restore();
+        try {
+          ctx.translate(gx, gy);
+          ctx.scale(hScale, 1);
+          ctx.fillText(text, 0, 0);
+        } finally {
+          ctx.restore();
+        }
       }
     }
     if (font.underline || font.strikeout) {

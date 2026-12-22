@@ -414,6 +414,7 @@ interface PlayState {
   curX: number; // current position (logical)
   curY: number;
   stack: SavedDc[]; // SAVEDC/RESTOREDC graphics-state stack
+  overlay: boolean; // see EmfPlaybackOptions.overlay
   drew: boolean;
   // The device context's path ([MS-EMF] 2.3.10), kept apart from the Canvas
   // current path that ordinary drawing records use (see EmfPath).
@@ -2258,6 +2259,17 @@ export interface EmfPlaybackOptions {
    *  (core `LoadedFontSources.families`): text paints with the faces the
    *  document's font sources loaded, as the document's own text does. */
   readonly fontFamilies?: ReadonlyMap<string, string>;
+  /** Play over content the context already shows (metafile.ts playMetafile).
+   *
+   *  By default playback owns the W×H target, a blank raster that the caller
+   *  composites as a whole: EMF+ Clear and source-copy images ([MS-EMFPLUS]
+   *  2.3.4.1, 2.1.1.5) replace its pixels, transparent ones included. On a
+   *  caller's own canvas that would erase what lies behind the picture, so an
+   *  overlay only ever paints, source-over. The result is the same as
+   *  compositing the raster, except when such a record writes transparent
+   *  pixels over an earlier drawing of the same picture, which then stays;
+   *  removing it would need a temporary surface. */
+  readonly overlay?: boolean;
 }
 
 export function playEmf(
@@ -2315,6 +2327,7 @@ export function playEmf(
     curX: 0,
     curY: 0,
     stack: [],
+    overlay: options.overlay === true,
     drew: false,
     path: new EmfPath(),
     inPath: false,
@@ -2356,15 +2369,21 @@ export function playEmf(
     // emf-plus.ts), so the failure stays in the report either way: a strict
     // caller rejects the picture, a compatibility caller keeps the GDI drawing
     // with its report. An EMF+-only file keeps what drew and reports it.
+    // An overlay cannot take the partial drawing back: the GDI rendering is
+    // painted over it, and it counts as drawn.
     if (plus.drawFailed && scan.dual) {
       const lost = [...s.unsupported];
-      try {
-        ctx.clearRect(0, 0, W, H);
-      } catch {
-        /* a ctx without clearRect (some mocks) */
+      const partial = options.overlay === true && s.drew;
+      if (!options.overlay) {
+        try {
+          ctx.clearRect(0, 0, W, H);
+        } catch {
+          /* a ctx without clearRect (some mocks) */
+        }
       }
       s = newState();
       replayRecords(s, null, false, dv, bytes);
+      if (partial) s.drew = true;
       for (const failure of lost) s.unsupported.add(failure);
     }
   }

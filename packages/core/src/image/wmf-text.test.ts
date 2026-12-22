@@ -367,6 +367,20 @@ describe('WMF text: Font object and DC state records', () => {
     expect(scale?.args[1]).toBe(1);
   });
 
+  it('unwinds the scaled text state when the context cannot draw the text', () => {
+    // The failure is reported and playback goes on, so a save left open here
+    // would keep the text scale for every later record and for the caller.
+    const mock = context();
+    const saves = () => mock.ops.filter((op) => op.op === 'save').length;
+    const restores = () => mock.ops.filter((op) => op.op === 'restore').length;
+    Object.assign(mock.ctx, { fillText: () => { throw new Error('no text support'); } });
+    const report = vi.fn();
+    playWmf(picture(font({ face: 'Times New Roman', height: -2048, width: 2048 }), extText(0, 50, ascii('A'))), mock.ctx, 100, 100, report);
+    expect(report).toHaveBeenCalledWith(['META_EXTTEXTOUT (text output failed)']);
+    expect(mock.ops.some((op) => op.op === 'scale')).toBe(true);
+    expect(restores()).toBe(saves());
+  });
+
   it('draws Underline and StrikeOut with the library geometry for every face', () => {
     // post/OS/2 decoration tables are not observable from Canvas: a 0.05 em
     // rule one rule-width below the baseline, and a strike centred 0.32 em up.

@@ -76,6 +76,28 @@ describe('metafileSize', () => {
     expect(metafileSize(concat(standardWmfHeader, setMapMode(6), setWindowExt(1440, 1440), eof))).toBeNull();
   });
 
+  it('restores the map mode with the saved device context', () => {
+    // The fixed-unit mode set inside SAVEDC/RESTOREDC no longer applies.
+    const save = wmfRecord(0x001e);
+    const restore = (level: number) => wmfRecord(0x0127, level);
+    expect(metafileSize(concat(standardWmfHeader, save, setMapMode(6), restore(-1), setWindowExt(192, 96), eof)))
+      .toEqual({ widthPt: 144, heightPt: 72 });
+    // Level 1 is the first save; the second one is dropped with it.
+    expect(metafileSize(concat(standardWmfHeader, save, setMapMode(6), save, restore(1), setWindowExt(192, 96), eof)))
+      .toEqual({ widthPt: 144, heightPt: 72 });
+    // An invalid level changes nothing.
+    expect(metafileSize(concat(standardWmfHeader, setMapMode(6), restore(-1), setWindowExt(192, 96), eof))).toBeNull();
+  });
+
+  it('returns null for an EMF whose header record is short or truncated', () => {
+    const whole = emf([0, 0, 2540, 1270]);
+    expect(metafileSize(whole)).toEqual({ widthPt: 72, heightPt: 36 });
+    expect(metafileSize(whole.slice(0, 44))).toBeNull();
+    const short = whole.slice();
+    short[4] = 44; // a declared size that ends before the reference device
+    expect(metafileSize(short)).toBeNull();
+  });
+
   it('returns null when a WMF states no extent or the bytes are no metafile', () => {
     expect(metafileSize(concat(standardWmfHeader, eof))).toBeNull();
     // A record whose size runs past the end stops the scan.

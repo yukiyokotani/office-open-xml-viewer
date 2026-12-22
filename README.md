@@ -358,10 +358,12 @@ the viewers keep loading the player themselves.
 import { metafileSize, playMetafile } from '@silurus/ooxml/metafile';
 
 const bytes = new Uint8Array(await file.arrayBuffer());
-const size = metafileSize(bytes); // { widthPt, heightPt } | null
-const scale = 2; // device pixels per point
-const width = Math.round((size?.widthPt ?? 300) * scale);
-const height = Math.round((size?.heightPt ?? 300) * scale);
+const { widthPt, heightPt } = metafileSize(bytes) ?? { widthPt: 300, heightPt: 300 };
+// 2 pixels per point, at most 2000 on the longer side: the size comes from the
+// file, which may state any value.
+const scale = Math.min(2, 2000 / Math.max(widthPt, heightPt));
+const width = Math.max(1, Math.round(widthPt * scale));
+const height = Math.max(1, Math.round(heightPt * scale));
 
 const canvas = document.getElementById('preview') as HTMLCanvasElement;
 canvas.width = width;
@@ -374,12 +376,15 @@ const drew = playMetafile(bytes, ctx, width, height, {
 
 `metafileSize()` reads the size the header states: an EMF's picture frame, a
 placeable WMF's bounding box and units per inch, or, for any other WMF, its
-window extent at 96 units per inch (such a file names no physical unit, so
-only its aspect ratio is certain). It returns `null` when the file states none.
-`playMetafile()` maps the picture onto `width`×`height` at the context's origin,
-restores the context's state, and returns whether anything drew. Any 2D
-context works, so Node needs no shim: pass the context of a canvas package such
-as `skia-canvas`. Bitmaps embedded in a metafile are copied through a temporary
+window extent at 96 units per inch (an estimate, since such a file names no
+physical unit). It returns `null` when the file states none.
+
+`playMetafile()` paints the picture over what the canvas shows, inside the
+`width`×`height` rectangle at the context's origin, and returns whether anything
+was painted. It erases nothing: fill the canvas first if the result needs an
+opaque background. The context's state is restored afterwards, except its
+current path, which is replaced. Any 2D context works, so Node needs no shim:
+pass the context of a canvas package such as `skia-canvas`. Bitmaps embedded in a metafile are copied through a temporary
 canvas, which Node gets from `installOffscreenCanvasShim` in
 `@silurus/ooxml/node`; without it they are left out. `isEmf()` and `isWmf()`
 recognize the two formats.

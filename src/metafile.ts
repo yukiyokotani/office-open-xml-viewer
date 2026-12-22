@@ -6,6 +6,7 @@ export { isEmf, isWmf } from '../packages/core/src/image/wmf.js';
 export {
   metafileSize,
   playMetafile,
+  type MetafileContext2D,
   type MetafilePlaybackOptions,
   type MetafileSize,
 } from '../packages/core/src/image/metafile.js';
