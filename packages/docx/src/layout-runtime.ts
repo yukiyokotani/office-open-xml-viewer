@@ -44,6 +44,7 @@ import {
   verticalRunInkExtraPx,
   verticalVertGlyphReachable,
 } from './vertical-text.js';
+import { attachReloadParagraphSession, type ReloadParagraphSession } from './layout/reload-paragraph-cache.js';
 import {
   attachBodyLayoutKernel,
   attachLayoutSourceStore,
@@ -164,6 +165,9 @@ export function createLayoutServices(
      * (vert-feature-alias-load.ts). It is bound to the measuring canvas, and
      * retained paint binds it to each page's paint surface. */
     readonly vertAliases?: import('@silurus/ooxml-core').VertAliasSession;
+    /** The document takes part in the realm's reuse of paragraph measurements
+     * (layout/reload-paragraph-cache.ts); whoever sets it releases it. */
+    readonly reuseParagraphsAcrossLoads?: boolean;
   } = {},
 ): LayoutServices {
   const source = isLayoutSourceStore(input) ? input : layoutSourceStore(input);
@@ -219,11 +223,14 @@ export function createLayoutServices(
     ? null
     : createTextAdvancePlanner(canvasContext, { probeClusters: TEXT_ADVANCE_PROBE_CLUSTERS });
   // A planner probe measures the context in its current language.
+  let reloadParagraphs: ReloadParagraphSession | undefined;
   const advancePlanner = planner === null || !deferLang ? planner : Object.freeze({
     planned: (font: string) => planner.planned(font),
     plan: (font: string) => {
       if (planner.planned(font) === undefined) applyLang();
-      return planner.plan(font);
+      const plan = planner.plan(font);
+      if (plan) reloadParagraphs?.noteReferenceFont(font);
+      return plan;
     },
   });
   const measured = canvasContext === null || advancePlanner === null
@@ -359,6 +366,19 @@ export function createLayoutServices(
       ?? activeFontSet(),
     verticalGlyphMeasurement,
   });
+  const fontSet = activeFontSet();
+  // A served font has a private family name per document, which is part of
+  // the kept text: no other document could use it.
+  if (options.reuseParagraphsAcrossLoads && deferLang && context && advancePlanner && fontSet
+    && !options.vertAliases && !options.sourceFonts?.loaded.families.size) {
+    reloadParagraphs = attachReloadParagraphSession({
+      text: services.text,
+      measureContext: context,
+      fonts: fontSet,
+      serviceFacts: [services.verticalGlyphFingerprint, services.allowFootnoteContinuation, options.internalLimitScale],
+      usesReferenceEm: (font) => advancePlanner.plan(font) !== null,
+    });
+  }
   // Body layout and text measurement share one immutable resource snapshot,
   // including caller-supplied or decoded embedded font metrics.
   const fontMetrics = services.text.fontMetrics ?? inputFontMetrics;

@@ -1,0 +1,628 @@
+/**
+ * Reuse of paragraph measurements by the next document of the same realm
+ * (#2529). Shaping text and breaking lines is most of a load, and a reload of
+ * an edited document measures the same paragraphs again. A paragraph acquired
+ * by one document is kept here, by content, for the next one.
+ *
+ * **The key is complete by construction.** A kept result is found by the exact
+ * text of everything its acquisition may read, never by a digest:
+ *
+ * - the paragraph itself (its resolved formatting, numbering and runs);
+ * - every property of the acquisition options, of the layout context and of
+ *   the measurement environment. They are walked, not listed: a property added
+ *   later enters the key without a change here. The few that are left out are
+ *   named in the tables below, each with the reason it cannot matter;
+ * - the text services, by their fingerprint: the font routes, measured line
+ *   metrics, installed families and substitutions. An embedded font is part of
+ *   it by the SHA-256 of its bytes, which is its family name
+ *   (embedded-fonts.ts).
+ *
+ * A value the walk cannot write down (a function, a class instance) makes the
+ * paragraph ineligible, as does anything {@link eligible} declines.
+ *
+ * **What the realm adds** (above all `@font-face` rules and script-registered
+ * faces of the page) is identified by {@link realmState}. It is read when the
+ * services are made and once in every turn the cache is used, because it can
+ * only change between two turns. When it changed, the session neither reads
+ * nor writes any more: the document's own text service may already mix both
+ * states.
+ *
+ * **What is kept** is plain data only: the broken lines, and the complete result
+ * of a paragraph whose lines depend on its position or, while there is room, of
+ * any. Nothing of a document stays reachable from it.
+ *
+ * **When.** The document's own load does none of this work. It notes what it
+ * measured ({@link ReloadParagraphSession.record}); keys are written and results
+ * kept when the realm is idle after it, or when the next document starts. A
+ * lookup writes a paragraph's key only when that content is kept.
+ *
+ * **Lifetime.** Entries live while a document that uses the cache lives, and
+ * {@link RETENTION_MS} longer. Documents of one realm share the cache. It holds
+ * at most {@link MAX_RETAINED_BYTES} (estimated); see {@link makeRoom}. A
+ * worker realm has its own, which ends with the worker.
+ */
+import { getBidiEngineLifecycleToken } from '@silurus/ooxml-core/internal/bidi-line';
+import type { ParagraphLayoutContext } from '../layout-context.js';
+import type { TextLayoutService } from './text.js';
+import type { MeasuredParagraph } from '../paragraph-measure.js';
+import type { ParagraphAcquisitionInput } from './text.js';
+import type { AcquiredParagraphResult, ParagraphAcquisitionOptions } from './paragraph.js';
+import { isEngineOwnedServiceComponent } from './plain-data.js';
+
+/** Estimated bytes kept in one realm. */
+export const MAX_RETAINED_BYTES = 32 * 1024 * 1024;
+/** Complete results are kept beside the lines they repeat only while this much
+ * room is used: lines alone save most of the work in half the memory. */
+const SPARE_BYTES = MAX_RETAINED_BYTES / 2;
+/** How long entries outlive the last document that used the cache: the time an
+ * idle worker waits for the next document (core recycling-pool.ts). */
+export const RETENTION_MS = 30_000;
+/** Part of it that long shared facts (service fingerprints, metric tables),
+ * kept once and named by a number, may take. */
+const MAX_FACT_BYTES = MAX_RETAINED_BYTES / 4;
+/** Variants kept per paragraph content: equal paragraphs of one document, or
+ * one paragraph under two contexts. */
+const MAX_VARIANTS = 8;
+
+interface Variant {
+  bytes: number;
+  value: unknown;
+}
+
+interface ParagraphRecord {
+  /** Session that last used it. */
+  session: number;
+  bytes: number;
+  readonly variants: Map<string, Variant>;
+}
+
+const records = new Map<string, ParagraphRecord>();
+const facts = new Map<string, number>();
+/** Shorthands measured at the reference em, by service fact (see
+ * {@link ReloadParagraphSession.noteReferenceFont}), known before a result
+ * that depends on them is kept. */
+const referenceFonts = new Map<number, Set<string>>();
+let retainedBytes = 0;
+let factBytes = 0;
+let factSerial = 0;
+let sessionSerial = 0;
+const holders = new Set<object>();
+let expiry: ReturnType<typeof setTimeout> | undefined;
+
+function clear(): void {
+  records.clear();
+  facts.clear();
+  retainedBytes = 0;
+  factBytes = 0;
+}
+
+function release(holder: object): void {
+  if (!holders.delete(holder) || holders.size > 0) return;
+  clearTimeout(expiry);
+  expiry = later(() => {
+    clear();
+    referenceFonts.clear();
+  }, RETENTION_MS);
+}
+
+/** Ends the hold of a document that was dropped without `destroy()`. */
+const abandoned = new FinalizationRegistry<object>(release);
+
+/** Numbers are never used twice, so one made before a {@link clear} cannot
+ * stand for another fact after it. */
+function factNumber(value: string): number {
+  let number = facts.get(value);
+  if (number === undefined) {
+    const bytes = value.length;
+    if (factBytes + bytes > MAX_FACT_BYTES) clear();
+    number = ++factSerial;
+    facts.set(value, number);
+    factBytes += bytes;
+    retainedBytes += bytes;
+  }
+  return number;
+}
+
+function drop(content: string, record: ParagraphRecord): void {
+  records.delete(content);
+  retainedBytes -= record.bytes;
+}
+
+/** Drops the paragraphs unused for longest. A paragraph this session used is
+ * never dropped for another of the same session: a document larger than the
+ * cache keeps its first part instead of evicting it all in turn. */
+function makeRoom(bytes: number, session: number): boolean {
+  while (retainedBytes + bytes > MAX_RETAINED_BYTES) {
+    const oldest = records.entries().next();
+    if (oldest.done || oldest.value[1].session >= session) return false;
+    drop(oldest.value[0], oldest.value[1]);
+  }
+  return true;
+}
+
+/** A value the walk cannot write down or keep. */
+class UnkeyableValue extends Error {}
+
+const MAX_PLAIN_DEPTH = 32;
+const plainPrototypes: readonly unknown[] = [Object.prototype, null];
+
+/** The exact text of plain data, sets and maps. */
+function spell(value: unknown): string {
+  switch (typeof value) {
+    case 'string': return JSON.stringify(value);
+    case 'number': return Object.is(value, -0) ? '-0' : String(value);
+    case 'boolean': case 'undefined': return String(value);
+    case 'object': break;
+    default: throw new UnkeyableValue();
+  }
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return `[${value.map(spell).join()}]`;
+  if (value instanceof Set) return `S${spell([...value])}`;
+  if (value instanceof Map) return `M${spell([...value])}`;
+  if (!plainPrototypes.includes(Object.getPrototypeOf(value))) throw new UnkeyableValue();
+  let text = '{';
+  for (const key of Object.keys(value)) {
+    const item = (value as Record<string, unknown>)[key];
+    if (item !== undefined) text += `${JSON.stringify(key)}:${spell(item)},`;
+  }
+  return `${text}}`;
+}
+
+/** Estimated heap bytes of plain data; throws on anything else, which could
+ * keep the document that made it alive. What two parents share counts twice,
+ * and a cycle is no plain data. */
+function plainBytes(value: unknown, depth = 0): number {
+  switch (typeof value) {
+    case 'string': return value.length;
+    case 'number': return 8;
+    case 'boolean': case 'undefined': return 0;
+    case 'object': break;
+    default: throw new UnkeyableValue();
+  }
+  if (value === null) return 0;
+  if (depth > MAX_PLAIN_DEPTH) throw new UnkeyableValue();
+  let bytes = 24;
+  if (Array.isArray(value)) {
+    for (const item of value) bytes += 8 + plainBytes(item, depth + 1);
+    return bytes;
+  }
+  if (!plainPrototypes.includes(Object.getPrototypeOf(value))) throw new UnkeyableValue();
+  for (const key in value) bytes += 8 + plainBytes((value as Record<string, unknown>)[key], depth + 1);
+  return bytes;
+}
+
+let objectSerial = 0;
+const objectNumbers = new WeakMap<object, number>();
+
+function objectNumber(value: object): number {
+  let number = objectNumbers.get(value);
+  if (number === undefined) objectNumbers.set(value, number = ++objectSerial);
+  return number;
+}
+
+/** What the realm, not the document, contributes to a measurement: the
+ * ambient language and raster scale of its canvases, the bidi provider, and
+ * which faces the page itself registered, and whether each is loaded. The
+ * library's own private families are left out: a route names them, and their
+ * names stand for their bytes (embedded fonts, sentinels) or for one document
+ * (served fonts, whose documents get no session). */
+function realmState(fonts: FontFaceSet): string {
+  const language = typeof document === 'undefined' ? undefined : document.documentElement?.lang;
+  let state = spell([language, globalThis.devicePixelRatio, objectNumber(getBidiEngineLifecycleToken())]);
+  fonts.forEach((face) => {
+    if (/^["']?(?:__ooxml_|ooxml-)/.test(face.family)) return;
+    state += `${spell([objectNumber(face), face.status, face.family, face.weight, face.style, face.stretch,
+      face.unicodeRange, face.featureSettings, face.variationSettings,
+      face.ascentOverride, face.descentOverride, face.lineGapOverride])};`;
+  });
+  return state;
+}
+
+/** Quiet time after the last measurement before results are kept, and the
+ * longest stretch of that work in one task. */
+const SETTLE_MS = 250;
+const SLICE_MS = 4;
+/** Placements noted per paragraph, as in the document's own cache. */
+const MAX_NOTED_PLACEMENTS = 2;
+
+/** One measured paragraph, not yet kept. */
+interface Note {
+  readonly paragraph: ParagraphAcquisitionInput;
+  readonly options: ParagraphAcquisitionOptions;
+  readonly dependsOnPosition: boolean;
+  readonly handle: ReloadParagraphHandle | undefined;
+  readonly lines?: MeasuredParagraph;
+  readonly placed?: AcquiredParagraphResult;
+}
+
+const openSessions = new Set<ReloadParagraphSession>();
+
+/** A timer that does not keep a Node process alive. */
+function later(callback: () => void, delayMs: number): ReturnType<typeof setTimeout> {
+  const timer: ReturnType<typeof setTimeout> | { unref?: () => void } = setTimeout(callback, delayMs);
+  if (typeof timer === 'object') timer.unref?.();
+  return timer as ReturnType<typeof setTimeout>;
+}
+
+interface ReloadParagraphHandle {
+  /** The complete result at this exact placement. */
+  readonly placed: string;
+  /** The broken lines, wherever the paragraph starts; absent where breaking
+   * depends on the position. */
+  readonly lines: string | undefined;
+  readonly content: string;
+}
+
+export interface ReloadParagraphSessionOptions {
+  readonly text: TextLayoutService;
+  readonly measureContext: object;
+  readonly fonts: FontFaceSet;
+  /** Every service-level input that is not in the text fingerprint. */
+  readonly serviceFacts: unknown;
+  /** Decides again, in this document, whether a shorthand is measured at the
+   * reference em. */
+  readonly usesReferenceEm: (font: string) => boolean;
+}
+
+export class ReloadParagraphSession {
+  private readonly serial = ++sessionSerial;
+  private readonly realm: string;
+  private readonly services: number;
+  private readonly factNumbers = new WeakMap<object, number>();
+  private readonly contents = new WeakMap<object, string>();
+  private usable = true;
+  private checked = false;
+  private readonly holder = {};
+  private readonly notedLines: Note[] = [];
+  private readonly notedPlacements = new Map<ParagraphAcquisitionInput, Note[]>();
+  private settling: ReturnType<typeof setTimeout> | undefined;
+  private noteCount = 0;
+  private readonly fonts = new Set<string>();
+  private adoptedFonts = 0;
+
+  constructor(private readonly options: ReloadParagraphSessionOptions) {
+    for (const session of openSessions) session.keepNoted(Infinity);
+    this.realm = realmState(options.fonts);
+    clearTimeout(expiry);
+    holders.add(this.holder);
+    abandoned.register(this, this.holder);
+    this.services = factNumber(spell([options.text.fingerprint, options.serviceFacts, this.realm]));
+  }
+
+  /** A shorthand this document measures at the reference em. */
+  noteReferenceFont(font: string): void {
+    this.fonts.add(font);
+  }
+
+  /** Retained paint asks the document's own planner whether a shorthand was
+   * measured at the reference em (core reference-advances.ts). A reused
+   * paragraph measures nothing, so the decision is made here for every
+   * shorthand that kept results of these services may depend on. Only those
+   * that do use the reference em are noted: an undecided one paints at its own
+   * size. False when this document decides otherwise. */
+  private adoptReferenceFonts(): boolean {
+    const fonts = referenceFonts.get(this.services);
+    if (!fonts || fonts.size === this.adoptedFonts) return true;
+    this.adoptedFonts = fonts.size;
+    for (const font of fonts) if (!this.options.usesReferenceEm(font)) return this.usable = false;
+    return true;
+  }
+
+  /** The document is destroyed; {@link RETENTION_MS} starts with the last. */
+  release(): void {
+    release(this.holder);
+  }
+
+  /** What another document measured for the same paragraph: the complete
+   * result, or its lines. */
+  find(
+    paragraph: ParagraphAcquisitionInput,
+    options: ParagraphAcquisitionOptions,
+    dependsOnPosition: boolean,
+  ): Readonly<{ handle: ReloadParagraphHandle; placed?: AcquiredParagraphResult; lines?: MeasuredParagraph }> | undefined {
+    if (records.size === 0 || !this.current() || !eligible(paragraph, options)
+      || !records.has(this.content(paragraph)) || !this.adoptReferenceFonts()) return undefined;
+    const handle = this.handle(paragraph, options, dependsOnPosition);
+    if (!handle) return undefined;
+    const placed = this.get(handle, handle.placed) as AcquiredParagraphResult | undefined;
+    if (placed) return { handle, placed };
+    const lines = handle.lines && this.get(handle, handle.lines) as MeasuredParagraph | undefined;
+    return lines ? { handle, lines: withTextService(lines, this.options.text) } : { handle };
+  }
+
+  /** Notes a measurement this document made. `lines` only where they were
+   * broken here and do not depend on the position. */
+  record(
+    paragraph: ParagraphAcquisitionInput,
+    options: ParagraphAcquisitionOptions,
+    dependsOnPosition: boolean,
+    known: ReloadParagraphHandle | undefined,
+    lines: MeasuredParagraph | undefined,
+    placed: AcquiredParagraphResult,
+  ): void {
+    if (!this.current() || !eligible(paragraph, options)) return;
+    // Page and note facts may belong to tables the document still fills.
+    const handle = known ?? (paragraph.runs.some((run) => run.type === 'field'
+      || (run.type === 'text' && run.noteRef !== undefined))
+      ? this.handle(paragraph, options, dependsOnPosition) : undefined);
+    const shared = { paragraph, options, dependsOnPosition, handle };
+    if (lines) this.notedLines.push({ ...shared, lines });
+    let placements = this.notedPlacements.get(paragraph);
+    if (!placements) this.notedPlacements.set(paragraph, placements = []);
+    placements.push({ ...shared, placed });
+    if (placements.length > MAX_NOTED_PLACEMENTS) placements.shift();
+    this.noteCount++;
+    openSessions.add(this);
+    this.settling ??= this.settleAfter(SETTLE_MS);
+  }
+
+  /** Keeps the notes in short tasks once nothing was measured for a while. */
+  private settleAfter(delayMs: number): ReturnType<typeof setTimeout> {
+    const count = this.noteCount;
+    return later(() => {
+      const quiet = count === this.noteCount;
+      const done = quiet && this.keepNoted(performance.now() + SLICE_MS);
+      this.settling = done ? undefined : this.settleAfter(quiet ? 0 : SETTLE_MS);
+    }, delayMs);
+  }
+
+  /** Keeps what was noted, lines first: they are worth the most. Returns
+   * whether nothing is left at `deadline`. */
+  private keepNoted(deadline: number): boolean {
+    const usable = this.current();
+    if (usable && this.fonts.size > 0) {
+      let fonts = referenceFonts.get(this.services);
+      if (!fonts) referenceFonts.set(this.services, fonts = new Set());
+      for (const font of this.fonts) fonts.add(font);
+    }
+    const keep = (note: Note): void => {
+      const handle = usable ? note.handle ?? this.handle(note.paragraph, note.options, note.dependsOnPosition) : undefined;
+      if (!handle) return;
+      if (note.lines && handle.lines) this.set(handle, handle.lines, withTextService(note.lines, undefined));
+      if (note.placed && !(handle.lines && retainedBytes > SPARE_BYTES)) this.set(handle, handle.placed, withoutSegments(note.placed));
+    };
+    while (this.notedLines.length > 0) {
+      if (performance.now() > deadline) return false;
+      keep(this.notedLines.shift()!);
+    }
+    for (const [paragraph, notes] of this.notedPlacements) {
+      if (performance.now() > deadline) return false;
+      this.notedPlacements.delete(paragraph);
+      notes.forEach(keep);
+    }
+    openSessions.delete(this);
+    return true;
+  }
+
+  /** Undefined where the paragraph's key cannot be proven complete. */
+  private handle(
+    paragraph: ParagraphAcquisitionInput,
+    options: ParagraphAcquisitionOptions,
+    dependsOnPosition: boolean,
+  ): ReloadParagraphHandle | undefined {
+    if (options.environment.layoutServices?.text !== this.options.text
+      || options.measurer.context !== this.options.measureContext) return undefined;
+    try {
+      const shared = `${this.services}${this.environmentKey(paragraph, options)}${this.contextKey(options.context)}`;
+      let placed = 'P', lines = 'L';
+      const item = (key: string, value: unknown) => {
+        const text = `${key}:${spell(value)},`;
+        placed += text;
+        if (!PLACEMENT_ONLY.has(key)) lines += text;
+      };
+      for (const [key, value] of Object.entries(options)) {
+        if (value === undefined || KEYED_APART.has(key) || DRAWING_CAPABILITIES.has(key)) continue;
+        if (key === 'placement') for (const [name, part] of Object.entries(options.placement)) item(name, part);
+        else if (key === 'source') {
+          item('source', options.source);
+          // The path only names the paragraph; its depth tells a nested one.
+          lines += `${spell([options.source.story, options.source.storyInstance, options.source.path.length])},`;
+        } else {
+          item(key, value);
+          // Being in a table cell admits rules; the cell's box only places.
+          if (key === 'anchorCellBounds') lines += 'cell,';
+        }
+      }
+      return {
+        placed: placed + shared,
+        lines: dependsOnPosition ? undefined : lines + shared,
+        content: this.content(paragraph),
+      };
+    } catch (error) {
+      if (error instanceof UnkeyableValue) return undefined;
+      throw error;
+    }
+  }
+
+  private get(handle: ReloadParagraphHandle, key: string): unknown {
+    const record = records.get(handle.content);
+    const variant = record?.variants.get(key);
+    if (variant) this.touch(handle.content, record!);
+    return variant?.value;
+  }
+
+  private touch(content: string, record: ParagraphRecord): void {
+    record.session = this.serial;
+    records.delete(content);
+    records.set(content, record);
+  }
+
+  private set(handle: ReloadParagraphHandle, key: string, value: object): void {
+    let record = records.get(handle.content);
+    if (record?.variants.has(key)) return;
+    let bytes = key.length + (record ? 0 : handle.content.length);
+    try {
+      bytes += plainBytes(value);
+    } catch (error) {
+      if (error instanceof UnkeyableValue) return;
+      throw error;
+    }
+    if (record) this.touch(handle.content, record);
+    if (!makeRoom(bytes, this.serial)) return;
+    if (!record) records.set(handle.content, record = { session: this.serial, bytes: 0, variants: new Map() });
+    record.variants.set(key, { bytes, value });
+    record.bytes += bytes;
+    retainedBytes += bytes;
+    if (record.variants.size > MAX_VARIANTS) {
+      const keys = [...record.variants.keys()];
+      const dropped = keys.find((kept) => kept.startsWith('P')) ?? keys[0]!;
+      const { bytes: freed } = record.variants.get(dropped)!;
+      record.variants.delete(dropped);
+      record.bytes -= freed;
+      retainedBytes -= freed;
+    }
+  }
+
+  private current(): boolean {
+    if (this.usable && !this.checked) {
+      this.usable = realmState(this.options.fonts) === this.realm;
+      // The microtask runs before the event loop takes another task, and
+      // nothing but another task (or later microtask) can change the faces.
+      this.checked = true;
+      queueMicrotask(() => { this.checked = false; });
+    }
+    return this.usable;
+  }
+
+  /** Paragraphs come from the document's sealed source (layout-source-store.ts),
+   * so the text of one object never changes. */
+  private content(paragraph: ParagraphAcquisitionInput): string {
+    let text = this.contents.get(paragraph);
+    if (text === undefined) {
+      text = JSON.stringify(paragraph);
+      if (Object.isFrozen(paragraph)) this.contents.set(paragraph, text);
+    }
+    return text;
+  }
+
+  private fact(value: object): number {
+    let number = this.factNumbers.get(value);
+    if (number === undefined) this.factNumbers.set(value, number = factNumber(spell(value)));
+    return number;
+  }
+
+  private contextKey(context: ParagraphLayoutContext): string {
+    let text = '{';
+    for (const [key, value] of Object.entries(context)) {
+      if (value !== undefined) text += `${key}:${SHARED_FACTS.has(key) ? this.fact(value) : spell(value)},`;
+    }
+    return `${text}}`;
+  }
+
+  private environmentKey(paragraph: ParagraphAcquisitionInput, options: ParagraphAcquisitionOptions): string {
+    // As in the document's own key (paragraphAcquisitionKey): page fields
+    // reach the measurement of an eligible paragraph only through a field
+    // run, and the note numbers only through a note reference mark.
+    const fields = paragraph.runs.some((run) => run.type === 'field');
+    const notes = paragraph.runs.some((run) => run.type === 'text' && run.noteRef !== undefined);
+    let text = `${this.fact(options.measurer.fontFamilyClasses)}{`;
+    for (const [key, value] of Object.entries(options.environment)) {
+      if (value === undefined) continue;
+      if (PAGE_FACTS.has(key) && !fields) continue;
+      if (NOTE_FACTS.has(key) && !notes) continue;
+      // Covered by the text fingerprint and the service facts.
+      if (key === 'layoutServices' || key === 'verticalGlyphMeasurement') continue;
+      text += `${key}:${key === 'engineIssued' ? 'true'
+        : SHARED_FACTS.has(key) ? this.fact(value as object) : spell(value)},`;
+    }
+    return `${text}}`;
+  }
+}
+
+type MeasuredSegment = MeasuredParagraph['lines'][number]['layout']['segments'][number];
+
+/** The same lines with another text service. A measured segment carries the
+ * service that shaped it, which holds its document's canvas and fonts; it is
+ * the one capability kept lines may have had ({@link plainBytes}). */
+function withTextService(measured: MeasuredParagraph, service: TextLayoutService | undefined): MeasuredParagraph {
+  const bind = (segment: MeasuredSegment): MeasuredSegment => 'text' in segment && segment.textShapeRequest
+    ? Object.freeze({ ...segment, textLayoutService: service }) : segment;
+  return Object.freeze({
+    ...measured,
+    lines: Object.freeze(measured.lines.map((line) => Object.freeze({
+      ...line,
+      layout: Object.freeze({
+        ...line.layout,
+        // Runtime-immutable behind the mutable type, as in the document's own cache.
+        segments: Object.freeze(line.layout.segments.map(bind)) as MeasuredSegment[],
+      }),
+    }))),
+  });
+}
+
+/** Callers read no measured segment of a complete result. */
+function withoutSegments(result: AcquiredParagraphResult): AcquiredParagraphResult {
+  return Object.freeze({
+    ...result,
+    measured: Object.freeze({
+      ...result.measured,
+      lines: Object.freeze(result.measured.lines.map((line) => {
+        const { segments: _segments, ...layout } = line.layout;
+        return Object.freeze({ ...line, layout: Object.freeze(layout) });
+      })),
+    }),
+  });
+}
+
+const PAGE_FACTS = new Set(['pageIndex', 'totalPages', 'displayPageNumber', 'pageNumberFormat', 'currentDateMs']);
+const NOTE_FACTS = new Set(['noteNumbers', 'noteNumbering', 'noteReferenceNumber']);
+/** Large values the paragraphs of a document share, kept as numbers. */
+const SHARED_FACTS = new Set(['noteNumbers', 'noteNumbering', 'compat', 'resolvedLocalFonts',
+  'kinsoku', 'lineEdgeRules', 'documentKinsoku', 'established']);
+/** Read apart from the walk over the options. */
+const KEYED_APART = new Set(['environment', 'context', 'measurer']);
+/** Live objects and functions handed over for the paragraph's own drawings and
+ * text boxes; an eligible paragraph has none, and no result repeats them. */
+const DRAWING_CAPABILITIES = new Set(['uprightTables', 'anchorReflowMoves', 'acquireCompleteStory']);
+/** Options that place or decorate lines already broken: those the document's
+ * own line key leaves out too (see lineBreakingDependsOnPosition). The complete
+ * result may repeat them, so its key has them all. */
+const PLACEMENT_ONLY = new Set(['id', 'source', 'flowDomainId', 'startYPt', 'maximumYPt', 'suppressSpaceBefore',
+  'containerShading', 'paragraphBorderEdges', 'trailingExtentPt', 'sourceRangeStart',
+  'anchorFrames', 'storyAnchorFrames', 'storyAnchorMarginBottomPt', 'anchorCellBounds', 'anchorCellContentHeightPt',
+  'anchorCellSplitRow', 'anchorCollisions', 'carriedNoteMarginBottomPt', 'hostFlowPageTranslationPt',
+  'hostPageFrames', 'anchorLineExemptions', 'frozenAnchorFrames', 'pinnedAnchorFrames',
+  'paragraphAnchorReferenceDeltaPt', 'deferredAnchorOccurrenceIds', 'hostAnchorLiftsPt']);
+
+const TEXT_RUNS = new Set(['text', 'field', 'break', 'ptab']);
+
+/**
+ * Whether everything the acquisition reads is in the key. Declined:
+ * - runs other than text, fields, breaks and tabs, and picture bullets: images,
+ *   math, drawings and text boxes read document-wide resources, and a drawing
+ *   acts on its page. Such a paragraph costs a measurement, never a neighbour's
+ *   result;
+ * - text beside a float, whose wrap oracle is a live object of the page;
+ * - the tracked-changes view, whose author colours depend on the order of
+ *   first appearance in the document;
+ * - vertical text, whose glyph choice may live in the document's own font
+ *   aliases.
+ */
+function eligible(paragraph: ParagraphAcquisitionInput, options: ParagraphAcquisitionOptions): boolean {
+  const environment = options.environment;
+  return options.placement.wrap === undefined && options.exclusions.length === 0
+    && !options.uprightTableWrapExclusions
+    && environment.showTrackedChanges !== true && !environment.verticalCJK && !environment.verticalFrameLines
+    && !paragraph.carriedAnchorRuns?.length
+    && paragraph.numbering?.picBulletImagePath == null
+    && paragraph.runs.every((run) => TEXT_RUNS.has(run.type));
+}
+
+const sessions = new WeakMap<TextLayoutService, ReloadParagraphSession>();
+
+/** Opens the realm's cache to the documents whose services own `options.text`. */
+export function attachReloadParagraphSession(options: ReloadParagraphSessionOptions): ReloadParagraphSession | undefined {
+  if (!isEngineOwnedServiceComponent(options.text)) return undefined;
+  const session = new ReloadParagraphSession(options);
+  sessions.set(options.text, session);
+  return session;
+}
+
+export function reloadParagraphSessionOf(text: TextLayoutService | undefined): ReloadParagraphSession | undefined {
+  return text && sessions.get(text);
+}
+
+/** What the realm keeps, for tests. */
+export function reloadParagraphCacheUsage(): Readonly<{ paragraphs: number; bytes: number }> {
+  return { paragraphs: records.size, bytes: retainedBytes };
+}
