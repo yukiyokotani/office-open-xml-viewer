@@ -127,6 +127,29 @@ describe('WORD_COMPRESSED_SPACE_LINE_FIT controls', () => {
     }).map((line) => line.map((segment) => segment.text).join(''));
     expect(narrow([text.slice(0, -1), text.slice(-1)])).toEqual(narrow([text]));
   });
+
+  it('shrinks the spaces for a closing mark before letting it hang', () => {
+    const spaces = (chunks: readonly string[], bandPt: number, justification: 'left' | 'both') => {
+      const [line] = layoutStubParagraph({
+        runs: chunks.map((text) => ({ ...BIZ, text })), environment: MODE_14, bandPt, justification,
+        overflowPunct: true,
+      });
+      expect(line!.map((segment) => segment.text).join('').trimEnd().endsWith('。')).toBe(true);
+      return line!.filter((segment) => segment.text.endsWith(' '))
+        .map((segment) => segment.width - advancePt(FONTS['BIZ UDGothic|700']!, segment.text.trimEnd(), 8.5));
+    };
+    for (const justification of ['left', 'both'] as const) {
+      // Nine ideographs, three spaces and the half-wide mark: 3.5 pt over the
+      // band, of the 6.375 pt the spaces can give up; the same across a seam.
+      for (const chunks of [['甲甲甲 甲甲 甲甲 甲甲。乙乙乙'], ['甲甲甲 甲甲 甲甲 甲甲', '。乙乙乙']]) {
+        const fitted = spaces(chunks, 90, justification);
+        expect(fitted).toHaveLength(3);
+        for (const space of fitted) expect(space).toBeCloseTo(4.25 - 3.5 / 3, 6);
+      }
+      // One space can give up 2.125 of the 4 pt: the mark hangs.
+      expect(spaces(['甲甲甲甲甲 甲甲甲甲。乙乙乙'], 81, justification)).toEqual([4.25]);
+    }
+  });
 });
 
 // Deterministic PRNG (mulberry32) so property cases are reproducible.

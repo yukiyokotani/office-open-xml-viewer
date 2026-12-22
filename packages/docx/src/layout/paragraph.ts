@@ -490,6 +490,8 @@ export type MeasuredLinePlanSegment =
 
 export interface MeasuredLinePlanInput {
   readonly justifiedCompressionPt?: number;
+  /** Advance of the mark that hangs past the band (LayoutLine.hangingMarkPx). */
+  readonly hangingMarkPt?: number;
   readonly gapPlan?: LineGapPlan;
   readonly range: import('./types.js').TextRange;
   readonly topPt: number;
@@ -2139,11 +2141,14 @@ export function planLine(input: PlanLineInput): LineLayout {
   let perGapPt = 0;
   let distributedWidthPt = 0;
   const distSegments = distributionSegments(segments, bidi, input.wordWrap !== false);
+  // WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND: the text before the mark fills
+  // the band. Right-to-left lines are unmeasured.
+  const hangingMarkPt = bidi ? 0 : line.hangingMarkPt ?? 0;
   // WORD_LINE_END_JUSTIFICATION: a word-justified line without any opportunity
   // is centred instead (mode-15 distribute).
   let centreUnjustified = false;
   if (justification === 'character' && !(line.justifiedCompressionPt! > 0)) {
-    const justifySlackPt = lineSlackPt + hangingLineEndSpacePt;
+    const justifySlackPt = lineSlackPt + hangingLineEndSpacePt + hangingMarkPt;
     // Cuts fall on retained cluster starts and seams on UAX #29 boundaries;
     // formatting seams that only forbid a line break still open a gap.
     const distribution = distributeCharacterSlack(
@@ -2169,19 +2174,18 @@ export function planLine(input: PlanLineInput): LineLayout {
     if (applyJustify || line.justifiedCompressionPt > 0) {
       // Opportunities and measured advances belong to the breaker. No text or
       // width reconstruction may change its accepted line in retained planning.
-      const autoSpace = applyJustify ? justifiedAutoSpaceExpansion(segments, lineSlackPt, afterLastTab) : undefined;
-      const autoSpaceTakenPt = autoSpace?.takenPt ?? 0;
       // A compressed line shrinks by its accepted overflow only; content
-      // forced onto it afterwards overflows the band.
-      const compressionSlackPt = line.justifiedCompressionPt > 0
-        && lineSlackPt < -line.justifiedCompressionPt - 1e-6
-        ? -line.justifiedCompressionPt
-        : lineSlackPt;
+      // forced onto it afterwards, a hanging mark included, overflows the band.
+      const justifySlackPt = line.justifiedCompressionPt > 0
+        ? Math.max(lineSlackPt, -line.justifiedCompressionPt)
+        : lineSlackPt + hangingMarkPt;
+      const autoSpace = applyJustify ? justifiedAutoSpaceExpansion(segments, justifySlackPt, afterLastTab) : undefined;
+      const autoSpaceTakenPt = autoSpace?.takenPt ?? 0;
       // A line ended by a manual break, or a final distribute line, is
       // justified only after its last tab (WORD_LINE_END_JUSTIFICATION).
       // A compressed line keeps the opportunities its accepted fit used.
       const afterTab = line.justifiedCompressionPt > 0 ? 0 : afterLastTab;
-      const gapSlackPt = compressionSlackPt - autoSpaceTakenPt;
+      const gapSlackPt = justifySlackPt - autoSpaceTakenPt;
       let gaps = afterTab > 0 ? model.gaps.filter((gap) => gap.segIndex >= afterTab) : model.gaps;
       if (gapSlackPt > 0 && gaps.some((gap) => gap.stretchPx !== undefined)) {
         gaps = gaps.map((gap) => gap.stretchPx === undefined ? gap : { ...gap, naturalPx: gap.stretchPx });
@@ -2208,7 +2212,7 @@ export function planLine(input: PlanLineInput): LineLayout {
             // drops the same part, looking through zero-advance anchor hosts.
             // A fitted (opaque) U+3000 stays inside the visible width.
             slack: effectiveAvailableWidthPt - physicalStartOffsetPt - retainedNaturalWidthPt
-              + Math.min(hangingLineEndSpacePt, model.lineEndSeparatorPx) - autoSpaceTakenPt,
+              + Math.min(hangingLineEndSpacePt, model.lineEndSeparatorPx) + hangingMarkPt - autoSpaceTakenPt,
           },
         },
       ), segments);
@@ -2227,7 +2231,7 @@ export function planLine(input: PlanLineInput): LineLayout {
       }
     }
   } else if (applyJustify) {
-    const justifySlackPt = lineSlackPt + hangingLineEndSpacePt + rtlJustifySlackBonusPt;
+    const justifySlackPt = lineSlackPt + hangingLineEndSpacePt + rtlJustifySlackBonusPt + hangingMarkPt;
     const autoSpace = justifiedAutoSpaceExpansion(segments, justifySlackPt, afterLastTab);
     const autoSpaceTakenPt = autoSpace?.takenPt ?? 0;
     const residualSlackPt = justifySlackPt - autoSpaceTakenPt;
@@ -5616,6 +5620,8 @@ function planMeasuredLines(
         availableWidthPt: raw.availWidth,
         ...(raw.marginExtension ? { marginExtensionPt: raw.marginExtension } : {}),
         justifiedCompressionPt: raw.justifiedCompressionPx,
+        ...(raw.hangingMarkPx !== undefined && context.clipsHangingMark !== true
+          ? { hangingMarkPt: raw.hangingMarkPx } : {}),
         gapPlan: raw.gapPlan,
         endsWithBreak: raw.endsWithBreak ?? false,
         segments,
@@ -7093,9 +7099,8 @@ function textBoxParagraphContext(
   const hasEastAsianText = paragraph.runs.some((run) =>
     run.type === 'text' && EAST_ASIAN_RE.test(run.text));
   // Whether the paragraph ends at a page or column break is its own fact,
-  // never the host's (WORD_LINE_END_JUSTIFICATION). A text-box paragraph is
-  // outside the measured class of WORD_JUSTIFICATION_PUNCTUATION_HANG, so it
-  // never takes the host's closing-mark policy either.
+  // never the host's (WORD_LINE_END_JUSTIFICATION). It never takes the host's
+  // closing-mark policy (WORD_JUSTIFICATION_PUNCTUATION_HANG) either.
   // This compatibility shape is a separate paragraph; its host OFF toggle
   // and observed line-edge exception do not describe its own source. The
   // same transformation derives its established rules (mapKinsokuRuleFields).
@@ -7112,6 +7117,7 @@ function textBoxParagraphContext(
     // measured for the host's class, not for a text box: keep only on or off.
     ...(host.overflowPunct === undefined ? {} : { overflowPunct: host.overflowPunct !== false }),
     ...(paragraph.endsAtHardBreak === true ? { endsAtHardBreak: true as const } : {}),
+    clipsHangingMark: true,
     // This compatibility model can include flattened WML text; its direction
     // provenance is not authoritative. Complete WML stories bypass this path.
     runDirectionUnauthored: true,
