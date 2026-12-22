@@ -308,10 +308,13 @@ pub(in crate::doc) enum FrameGap {
 
 /// A frame left of the text (`Frame::is_left_of_text`) that would pass the
 /// left page edge stands at it, and the text keeps clear of it there.
+/// `text_start` is the distance from that edge to the text; without one the
+/// section is outside the class of the Word control. Returns false when it
+/// holds such a frame.
 pub(in crate::doc) fn keep_left_frames_on_page(
     section: &mut [docx_model::BodyElement],
-    page_margin_left: f64,
-) {
+    text_start: Option<f64>,
+) -> bool {
     for element in section {
         let docx_model::BodyElement::Paragraph(paragraph) = element else {
             continue;
@@ -319,10 +322,14 @@ pub(in crate::doc) fn keep_left_frames_on_page(
         if let Some(frame) = paragraph.frame_pr.as_deref_mut() {
             // No other projected frame without a drop cap lacks a Y.
             if frame.drop_cap == "none" && frame.y.is_none() && frame.y_align.is_none() {
-                frame.x = frame.x.map(|x| x.max(-page_margin_left));
+                let Some(text_start) = text_start else {
+                    return false;
+                };
+                frame.x = frame.x.map(|x| x.max(-text_start));
             }
         }
     }
+    true
 }
 
 impl Frame {
@@ -671,7 +678,7 @@ mod tests {
             let mut paragraph = crate::doc::paragraph::Properties::default().direct_paragraph();
             paragraph.frame_pr = value.direct().unwrap().map(Box::new);
             let mut section = vec![docx_model::BodyElement::Paragraph(Box::new(paragraph))];
-            keep_left_frames_on_page(&mut section, margin);
+            assert!(keep_left_frames_on_page(&mut section, Some(margin)));
             let docx_model::BodyElement::Paragraph(paragraph) = section.remove(0) else {
                 unreachable!()
             };
@@ -687,7 +694,11 @@ mod tests {
         // It would start 48 pt left of the page.
         assert_eq!(placed(left(3600, 240), 144.0), Some(-144.0));
         assert_eq!(placed(left(3600, 240), 288.0), Some(-192.0));
-        // Unmeasured: an automatic width.
+        // Unmeasured: a section without a text start, and an automatic width.
+        let mut paragraph = crate::doc::paragraph::Properties::default().direct_paragraph();
+        paragraph.frame_pr = left(1200, 0).direct().unwrap().map(Box::new);
+        let mut section = vec![docx_model::BodyElement::Paragraph(Box::new(paragraph))];
+        assert!(!keep_left_frames_on_page(&mut section, None));
         assert_eq!(
             left(0, 240).direct().unwrap_err(),
             FrameGap::InlineVerticalPosition
