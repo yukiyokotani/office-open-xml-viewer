@@ -237,6 +237,12 @@ describe('ECMA-376 §17.15.3.3 single-byte/double-byte width balance', () => {
     expect(spaces([textRun('A '), lineBreak, textRun(' B C')])).toBe('==-');
   });
 
+  it('gives the space beside a note reference mark half a cell', () => {
+    const mark = { ...textRun('1'), noteRef: { kind: 'footnote', id: '1' } };
+    expect(spaces([textRun('A'), mark, textRun(' B C')])).toBe('=-');
+    expect(spaces([textRun('A '), mark, textRun('B C')])).toBe('=-');
+  });
+
   it('looks through the anchor character of a floating picture', () => {
     const anchor = { type: 'image', imagePath: 'p.png', mimeType: 'image/png', widthPt: 10, heightPt: 10,
       anchor: true, anchorXPt: 0, anchorYPt: 0, wrapMode: 'none' };

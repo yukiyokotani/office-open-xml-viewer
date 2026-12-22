@@ -1044,7 +1044,7 @@ export function finalizeBuiltSegments(
       }
       const visible = candidate.text.replace(/ +$/u, '');
       if (visible !== '') {
-        const latin = candidate.script === 'ascii' || candidate.script === 'highAnsi';
+        const latin = !candidate.noteMark && (candidate.script === 'ascii' || candidate.script === 'highAnsi');
         closeSequence(latin && !visible.startsWith('\u00a0'));
         latinBefore = latin;
       }
