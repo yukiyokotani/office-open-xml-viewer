@@ -904,6 +904,17 @@ export function hasPlaceOnAxis(
 }
 
 
+/**
+ * Where an automatic value axis starts when it does not start at zero: half of
+ * the range of the values below the smallest one, rounded down to the major
+ * unit. It starts at zero when the largest value is more than 1.2 times the
+ * smallest. ECMA-376 leaves an omitted `<c:min>` (§21.2.2.107) to the
+ * application. Word does this for column, horizontal bar, line, area, stacked
+ * and stock charts (57 PDFs); Excel and PowerPoint do the same in the charts
+ * compared. A scatter chart goes 5 % below.
+ */
+export const OFFSET_AXIS_PADDING = 0.5;
+
 /** Build a {@link ValueAxisPlan} for the primary value axis. `dataMin`/`dataMax`
  *  are the raw data extents already massaged by the caller (0-anchoring, pct
  *  normalization, explicit valMin/valMax). `axisLenPt` drives the auto major
@@ -917,6 +928,7 @@ export function planValueAxis(
   percentStacked = false,
   axisOrientation: 'vertical' | 'horizontal' = 'vertical',
   percentExtent: readonly [number, number] = [0, 0],
+  labelLinePt?: number,
 ): ValueAxisPlan {
   const reversed = valAxisReversed(chart);
   const logBase = chart.valAxisLogBase;
@@ -944,7 +956,7 @@ export function planValueAxis(
   const majorUnit = percentStacked
     && !isLog
     && !(authoredMajorUnit != null && isFinite(authoredMajorUnit) && authoredMajorUnit > 0)
-      ? automaticPercentMajorUnit(percentMin, percentMax, axisOrientation, axisLenPt)
+      ? automaticPercentMajorUnit(percentMin, percentMax, axisOrientation, axisLenPt, labelLinePt)
       : authoredMajorUnit;
   const snapUnit = majorUnit != null && isFinite(majorUnit) && majorUnit > 0 && !isLog
     ? majorUnit : null;
@@ -971,6 +983,8 @@ export function planValueAxis(
     explicitMax,
     axisLenPt,
     axisOrientation,
+    labelLinePt,
+    offsetPadding: chartModelIsChartEx(chart) || /^surface/.test(chart.chartType) ? undefined : OFFSET_AXIS_PADDING,
     majorUnit,
     minorUnit: mu,
     needMinor: chart.valAxisMinorGridlines === true || needsMinorTicks,

@@ -57,7 +57,9 @@ export function renderRadarChart(
   const { x, y, w, h } = r;
   const cats = chartCategories(chart);
   const catsNumeric = chartCategoriesNumeric(chart);
-  const n = cats.length; if (n < 3) return;
+  // Two categories stand on one line, the second below the centre (PDF export
+  // from Word).
+  const n = cats.length; if (n === 0) return;
 
   // Shared frame (radial form).
   const leg = measuredLegendReserve(ctx, chart, w, h, ptToPx);
