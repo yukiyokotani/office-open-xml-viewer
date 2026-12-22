@@ -18630,10 +18630,10 @@ describe('CH6 — category-axis label rotation + tickLblPos (commit 2)', () => {
     const center = label('ctr');
     const right = label('r');
     expect(left.align).toBe('left');
-    expect(center.align).toBe('center');
     expect(right.align).toBe('right');
-    expect(left.x).toBeLessThan(center.x);
-    expect(center.x).toBeLessThan(right.x);
+    expect(left.x).toBeLessThan(right.x);
+    // Office ends the labels of a `ctr` axis at the axis line.
+    expect(center).toEqual(right);
   });
 
   it('scales the column rule-to-label gap from the established default', () => {
