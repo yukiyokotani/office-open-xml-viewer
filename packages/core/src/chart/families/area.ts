@@ -52,9 +52,9 @@ import {
   measureChartDataTable, drawChartDataTable,
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { catLabelsVisible, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, planValueAxis, axisLabelPx } from '../shared/axis.js';
+import { catLabelsVisible, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, axisLabelPx } from '../shared/axis.js';
 import { drawSeriesTrendlines } from '../shared/trendline.js';
-import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
+import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
 import { dataLabelWithinAxisMaximum, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
@@ -170,10 +170,8 @@ export function renderAreaChart(
     && primaryAxisGroups.every(group => group.grouping === 'percentStacked');
 
   // Combo area charts may bind some series to a SECONDARY value axis on the
-  // right (ECMA-376 §21.2.2.*). As with line, this applies only to plain
-  // (unstacked) area — a stacked/percentStacked secondary combo is not an Office
-  // construct. `sec` is null (single-axis, byte-identical to pre-CH7) unless the
-  // axis is declared AND a series opts in; secondary series are then excluded
+  // right (ECMA-376 §21.2.2.*); each group stacks on its own axis. `sec` is null
+  // unless the axis is declared AND a series opts in; secondary series are then excluded
   // from the primary extent and mapped through the secondary scale.
   const areaIndexBySeries = new Map(areaSeries.map((entry, index) => [entry.series, index]));
   const seriesChartIndex = new Map(chart.series.map((series, index) => [series, index]));
@@ -277,7 +275,7 @@ export function renderAreaChart(
     ctx.font = `${secFontPx}px ${chartFontFamily(chart, sec.fontFace, 'minor')}`;
     let wmax = 0;
     for (const value of secScale.majorLines) {
-      wmax = Math.max(wmax, measureAuthoredTextWidth(ctx, formatAxisTickWithUnits(value, sec.formatCode ?? null, chart.date1904, sec.displayUnits, chartFormatSections(sec), chart.regionalFormat)));
+      wmax = Math.max(wmax, measureAuthoredTextWidth(ctx, formatSecondaryValueAxisTick(chart, sec, value, secondaryAxisIsPercent)));
     }
     secLabelTextW = wmax;
     ctx.font = prevFont;
@@ -404,7 +402,7 @@ export function renderAreaChart(
       ),
     sec && secScale && !sec.hidden && sec.tickLabelPos !== 'none'
       ? authoredExtraLinesHeight(
-        secScale.majorLines.map(value => formatAxisTickWithUnits(value, sec.formatCode ?? null, chart.date1904, sec.displayUnits, chartFormatSections(sec), chart.regionalFormat)),
+        secScale.majorLines.map(value => formatSecondaryValueAxisTick(chart, sec, value, secondaryAxisIsPercent)),
         axisLabelLineHeightPx(secFontPx),
       )
       : 0,
@@ -757,7 +755,7 @@ export function renderAreaChart(
       // Error bars first (markers overlay their tips).
       for (const eb of s.errBars ?? []) {
         drawCategoryErrorBars(
-          ctx, s, chartStyleRoleErrorBar(chart, eb), n, toX, yOf, plottedOf, color,
+          ctx, s, chartStyleRoleErrorBar(chart, eb), n, toX, yOf, plottedOf, color, ptToPx,
         );
       }
       // Markers only when the series opts in (`<c:marker>` symbol/size/… — area
@@ -867,7 +865,7 @@ export function renderAreaChart(
     const plottedOf = (ci: number): number => s.values[ci] ?? 0;
     for (const eb of s.errBars ?? []) {
       drawCategoryErrorBars(
-        ctx, s, chartStyleRoleErrorBar(chart, eb), n, toX, yOf, plottedOf, stroke,
+        ctx, s, chartStyleRoleErrorBar(chart, eb), n, toX, yOf, plottedOf, stroke, ptToPx,
       );
     }
     const seriesMarkersVisible = (s.showMarker === true || seriesHasMarkerDetail(s))
@@ -1076,8 +1074,8 @@ export function renderAreaChart(
     const primaryLabelColor = chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555';
     drawSecondaryValueAxis(
       ctx, chart, sec, secScale, toYSecondary, r, px0, py0, pw, ph, ptToPx,
-      secFontPx, secLabelBandW, primaryLabelColor, chart.date1904,
-      undefined, undefined, secLabelMaxW,
+      secFontPx, secLabelBandW, primaryLabelColor,
+      secondaryAxisIsPercent, undefined, secLabelMaxW,
     );
   }
 

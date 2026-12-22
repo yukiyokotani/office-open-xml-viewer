@@ -80,8 +80,8 @@ macros or forms, and never fetches external resources (linked files outside
 the package are not drawn).
 
 This differs from the experimental legacy DOC/XLS/PPT readers
-(`@silurus/ooxml-legacy-office`), which currently reject the whole document
-with `unsupported-content` when they meet a structure they cannot map
+(`@silurus/ooxml-legacy-office`), which still reject the whole document with
+`unsupported-content` for some structures they cannot map
 ([legacy-office-conversion.md](./legacy-office-conversion.md),
 [issue #2263](https://github.com/yukiyokotani/office-open-xml-viewer/issues/2263)).
 
@@ -303,7 +303,7 @@ OpenDocument spreadsheets open with the ordinary XLSX viewers and loaders:
 
 | Input | Entry | Reader / factory | Option | Loaders and viewers |
 | --- | --- | --- | --- | --- |
-| ODS, OTS | `@silurus/ooxml-opendocument/ods` | `ods` / `createOds()` | `ods` | `XlsxViewer`, `XlsxWorkbook.load`, `openXlsxWorkbook`, `materializeXlsxWorkbook` |
+| ODS, OTS | `@silurus/ooxml-opendocument/ods` | `ods` / `createOds()` | `ods` | `XlsxViewer`, `XlsxSheetViewer`, `XlsxWorkbook.load`, `openXlsxWorkbook`, `materializeXlsxWorkbook` |
 
 ```typescript
 import { XlsxViewer } from '@silurus/ooxml/xlsx';
