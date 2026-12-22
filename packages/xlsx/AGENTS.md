@@ -20,10 +20,16 @@ This file records only XLSX-specific facts.
   treated as a cell with no (empty) value regardless of the function, and its
   number format is applied to that value (some number formats still produce
   text).
-- Conditional-formatting formulas (`expression`, etc.) are evaluated by a
-  partial evaluator (`src/formula.ts`) that takes cached values as input.
-  `TODAY()` / `NOW()` inside this evaluator refer to the current time. Full
-  evaluation is tracked in #1547.
+- Conditional-formatting formulas (`expression`, the operands of `cellIs`,
+  scale thresholds and activity conditions) are evaluated by a partial
+  evaluator that takes the sheet's cached values as input: `src/formula.ts`
+  (grammar, operators, most functions), `src/formula-values.ts` (coercion,
+  arrays, work budget), and `src/formula-lookup.ts`, `formula-statistics.ts`
+  and `formula-dates.ts` (function families). `TODAY()` / `NOW()` inside this
+  evaluator refer to the current time. A formula it cannot evaluate completely
+  is unsupported and its rule does nothing. Another sheet's cells are
+  unsupported, because each sheet is parsed on its own. Full evaluation is
+  tracked in #1547.
 
 ## Directory Layout (main entries)
 
