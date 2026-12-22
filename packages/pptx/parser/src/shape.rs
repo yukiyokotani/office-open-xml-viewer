@@ -183,10 +183,11 @@ mod chartex_sidecar_package_tests {
             (
                 chart["date1904"] == true,
                 chart["showDataLabelsOverMax"].as_bool(),
+                chart["series"][0]["smooth"].as_bool(),
             )
         };
-        assert_eq!(read(false), (true, None));
-        assert_eq!(read(true), (false, Some(false)));
+        assert_eq!(read(false), (true, None, Some(true)));
+        assert_eq!(read(true), (false, Some(false), Some(false)));
     }
 
     #[test]
