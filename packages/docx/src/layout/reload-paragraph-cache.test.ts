@@ -50,6 +50,7 @@ const loaded: Loaded[] = [];
 
 function load(input: {
   faces?: Face[];
+  ambient?: unknown[];
   serviceFacts?: unknown;
   usesReferenceEm?: (font: string) => boolean;
   charWidth?: number;
@@ -70,6 +71,7 @@ function load(input: {
     text: services.text,
     measureContext,
     fonts: fontSet(input.faces ?? []),
+    ambient: () => input.ambient ?? [],
     serviceFacts: input.serviceFacts,
     usesReferenceEm: input.usesReferenceEm ?? (() => false),
   })!;
@@ -274,6 +276,7 @@ describe('reuse of paragraph measurements by the next document', () => {
     expect(reuses({ faces: [{ ...face }] })).toBe(false);
     expect(reuses({ faces: [] })).toBe(false);
     expect(reuses({ faces: [face], serviceFacts: ['other'] })).toBe(false);
+    expect(reuses({ faces: [face], ambient: ['ja'] })).toBe(false);
     // The library's private faces are named by the route that uses them.
     expect(reuses({ faces: [face, { family: '__ooxml_docx_embedded_0_0', status: 'loaded' }] })).toBe(true);
   });
@@ -306,6 +309,42 @@ describe('reuse of paragraph measurements by the next document', () => {
     face.ascentOverride = '50%';
     vi.advanceTimersByTime(SETTLED_MS);
     expect(reloadParagraphCacheUsage().paragraphs).toBe(0);
+  });
+
+  it('reuses nothing once a descriptor of a page face was rewritten during the load', async () => {
+    const face = { family: 'Host', status: 'loaded', unicodeRange: 'U+0-10FFFF' } as Face & { unicodeRange: string };
+    const paragraphs = [paragraphOf(), paragraphOf([run('More words')]), paragraphOf([run('Last words')])] as const;
+    const first = load({ faces: [face] });
+    for (const paragraph of paragraphs) acquire(first, paragraph);
+    const next = load({ faces: [face] });
+    acquire(next, paragraphs[0]);
+    await Promise.resolve();
+    acquire(next, paragraphs[1]);
+    expect(measuredWords(next)).toBe(false);
+    await Promise.resolve();
+    face.unicodeRange = 'U+41';
+    acquire(next, paragraphs[2]);
+    expect(measuredWords(next)).toBe(true);
+  });
+
+  it('keeps nothing while another document is being laid out, and leaves no timer behind', () => {
+    const now = vi.spyOn(performance, 'now');
+    let clock = 0;
+    now.mockImplementation(() => clock += 3);
+    const first = load();
+    for (let index = 0; index < 100; index++) acquire(first, paragraphOf([run(`words ${index}`)]));
+    first.session.noteReferenceFont('10px Test Sans');
+    const next = load();
+    const { paragraphs } = reloadParagraphCacheUsage();
+    for (let turn = 0; turn < 20; turn++) {
+      acquire(next, paragraphOf([run(`other ${turn}`)]));
+      vi.advanceTimersByTime(100);
+    }
+    expect(reloadParagraphCacheUsage().paragraphs).toBe(paragraphs);
+    first.session.discardNoted();
+    next.session.discardNoted();
+    expect(vi.getTimerCount()).toBe(0);
+    now.mockRestore();
   });
 
   it('decides the reference em again for every shorthand a result depends on', () => {
@@ -381,7 +420,7 @@ describe('reuse of paragraph measurements by the next document', () => {
     const base = load();
     const paragraph = paragraphAcquisitionInput(paragraphOf(), source);
     const open = (facts: unknown) => own.attachReloadParagraphSession({
-      text: base.services.text, measureContext: base.measureContext, fonts: fontSet([]),
+      text: base.services.text, measureContext: base.measureContext, fonts: fontSet([]), ambient: () => [],
       serviceFacts: facts, usesReferenceEm: () => true,
     })!;
     const optionsWith = (classes: object) => ({

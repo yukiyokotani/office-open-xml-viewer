@@ -222,8 +222,8 @@ export function createLayoutServices(
   const planner = canvasContext === null
     ? null
     : createTextAdvancePlanner(canvasContext, { probeClusters: TEXT_ADVANCE_PROBE_CLUSTERS });
-  // A planner probe measures the context in its current language.
   let reloadParagraphs: ReloadParagraphSession | undefined;
+  // A planner probe measures the context in its current language.
   const advancePlanner = planner === null || !deferLang ? planner : Object.freeze({
     planned: (font: string) => planner.planned(font),
     plan: (font: string) => {
@@ -375,6 +375,8 @@ export function createLayoutServices(
       text: services.text,
       measureContext: context,
       fonts: fontSet,
+      ambient: () => [typeof document === 'undefined' ? undefined : document.documentElement?.lang,
+        globalThis.devicePixelRatio],
       serviceFacts: [services.verticalGlyphFingerprint, services.allowFootnoteContinuation, options.internalLimitScale],
       usesReferenceEm: (font) => advancePlanner.plan(font) !== null,
     });

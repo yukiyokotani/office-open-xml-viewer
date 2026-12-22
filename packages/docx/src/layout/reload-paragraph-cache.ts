@@ -206,11 +206,12 @@ function objectNumber(value: object): number {
  * ambient language and raster scale of its canvases, the bidi provider, and
  * the faces the page itself registered. */
 class RealmState {
-  private readonly ambient = ambientState();
+  private readonly ambient: readonly unknown[];
   private readonly faces: FontFace[] = [];
   private readonly statuses: FontFaceLoadStatus[] = [];
 
-  constructor(private readonly fonts: FontFaceSet) {
+  constructor(private readonly fonts: FontFaceSet, private readonly readAmbient: () => readonly unknown[]) {
+    this.ambient = this.ambientNow();
     fonts.forEach((face) => {
       if (isPrivateFace(face)) return;
       this.faces.push(face);
@@ -231,24 +232,23 @@ class RealmState {
       same = isPrivateFace(face);
     });
     if (!same || index !== this.faces.length) return false;
-    const ambient = ambientState();
+    const ambient = this.ambientNow();
     return this.ambient.every((fact, at) => Object.is(fact, ambient[at]));
   }
 
+  private ambientNow(): readonly unknown[] {
+    return [...this.readAmbient(), objectNumber(getBidiEngineLifecycleToken())];
+  }
+
   /** The exact text of the state. Reading every descriptor of a thousand
-   * faces takes some milliseconds, so a document does it when it opens and
-   * again before it keeps something: results measured while a script rewrote
+   * faces takes some milliseconds, so a document does it when it opens, and
+   * again before it reuses or keeps something: results measured while a script rewrote
    * a descriptor must not be kept under either state. */
   text(): string {
     return spell([this.ambient, this.faces.map((face) => [objectNumber(face), face.status, face.family,
       face.weight, face.style, face.stretch, face.unicodeRange, (face as { sizeAdjust?: string }).sizeAdjust, face.featureSettings, face.variationSettings,
       face.ascentOverride, face.descentOverride, face.lineGapOverride])]);
   }
-}
-
-function ambientState(): readonly unknown[] {
-  return [typeof document === 'undefined' ? undefined : document.documentElement?.lang,
-    globalThis.devicePixelRatio, objectNumber(getBidiEngineLifecycleToken())];
 }
 
 /** The library's own private families are no part of the realm's state: a
@@ -301,6 +301,8 @@ export interface ReloadParagraphSessionOptions {
   readonly text: TextLayoutService;
   readonly measureContext: object;
   readonly fonts: FontFaceSet;
+  /** Facts of the display and the page that a canvas measures with. */
+  readonly ambient: () => readonly unknown[];
   /** Every service-level input that is not in the text fingerprint. */
   readonly serviceFacts: unknown;
   /** Decides again, in this document, whether a shorthand is measured at the
@@ -308,14 +310,21 @@ export interface ReloadParagraphSessionOptions {
   readonly usesReferenceEm: (font: string) => boolean;
 }
 
+/** Lookups and notes of every document of the realm: while one of them is
+ * being laid out, no other keeps its results. */
+let activity = 0;
+
 export class ReloadParagraphSession {
   private readonly serial = ++sessionSerial;
   private readonly realm: RealmState;
   private readonly realmText: string;
   /** Nothing was measured since the state of the realm was compared in full. */
   private realmCompared = false;
+  /** The same, for lookups: good for one turn. */
+  private readableNow = false;
   private servicesFact: number | undefined;
-  /** The cache has no room left for this document. */
+  /** The cache once had no room left for this document. It adds nothing more:
+   * what is in use fills the cache, and trying on would evict in turn. */
   private full = false;
   private readonly factNumbers = new WeakMap<object, number>();
   private readonly contents = new WeakMap<object, string>();
@@ -326,14 +335,13 @@ export class ReloadParagraphSession {
   private readonly notedLines: Note[] = [];
   private readonly notedPlacements = new Map<ParagraphAcquisitionInput, Note[]>();
   private settling: ReturnType<typeof setTimeout> | undefined;
-  private noteCount = 0;
   private readonly fonts = new Set<string>();
   private adoptedFonts = 0;
 
   constructor(private readonly options: ReloadParagraphSessionOptions) {
     const deadline = performance.now() + HANDOVER_MS;
     for (const session of openSessions) session.keepNoted(deadline);
-    this.realm = new RealmState(options.fonts);
+    this.realm = new RealmState(options.fonts, options.ambient);
     this.realmText = this.realm.text();
     clearTimeout(expiry);
     holders.add(this.holder);
@@ -371,6 +379,8 @@ export class ReloadParagraphSession {
   }
 
   discardNoted(): void {
+    clearTimeout(this.settling);
+    this.settling = undefined;
     this.notedLines.length = 0;
     this.notedPlacements.clear();
     openSessions.delete(this);
@@ -383,8 +393,9 @@ export class ReloadParagraphSession {
     options: ParagraphAcquisitionOptions,
     dependsOnPosition: boolean,
   ): Readonly<{ handle: ReloadParagraphHandle; placed?: AcquiredParagraphResult; lines?: MeasuredParagraph }> | undefined {
+    activity++;
     if (records.size === 0 || !this.current() || !eligible(paragraph, options)
-      || !records.has(this.content(paragraph)) || !this.adoptReferenceFonts()) return undefined;
+      || !records.has(this.content(paragraph)) || !this.readable() || !this.adoptReferenceFonts()) return undefined;
     const handle = this.handle(paragraph, options, dependsOnPosition);
     if (!handle) return undefined;
     const placed = this.get(handle, handle.placed) as AcquiredParagraphResult | undefined;
@@ -414,17 +425,18 @@ export class ReloadParagraphSession {
     if (!placements) this.notedPlacements.set(paragraph, placements = []);
     placements.push({ ...shared, placed });
     if (placements.length > MAX_NOTED_PLACEMENTS) placements.shift();
-    this.noteCount++;
+    activity++;
     this.realmCompared = false;
     openSessions.add(this);
     this.settling ??= this.settleAfter(SETTLE_MS);
   }
 
-  /** Keeps the notes in short tasks once nothing was measured for a while. */
+  /** Keeps the notes in short tasks once no document measured anything
+   * for a while. */
   private settleAfter(delayMs: number): ReturnType<typeof setTimeout> {
-    const count = this.noteCount;
+    const count = activity;
     return later(() => {
-      const quiet = count === this.noteCount;
+      const quiet = count === activity;
       const done = quiet && this.keepNoted(performance.now() + SLICE_MS);
       this.settling = done ? undefined : this.settleAfter(quiet ? 0 : SETTLE_MS);
     }, delayMs);
@@ -433,7 +445,7 @@ export class ReloadParagraphSession {
   /** Keeps what was noted, lines first: they are worth the most. Returns
    * whether nothing is left at `deadline`. */
   private keepNoted(deadline: number): boolean {
-    const usable = this.current() && this.sameRealm();
+    const usable = this.current() && (this.realmCompared ||= this.sameRealm());
     if (usable && this.fonts.size > 0) {
       let fonts = referenceFonts.get(this.services());
       if (!fonts) referenceFonts.set(this.services(), fonts = new Set());
@@ -546,9 +558,13 @@ export class ReloadParagraphSession {
     }
   }
 
+  /** A first load finds no paragraph and never pays for this comparison. */
+  private readable(): boolean {
+    return this.readableNow ||= this.sameRealm();
+  }
+
   private sameRealm(): boolean {
-    this.usable = this.realmCompared ||= this.realm.text() === this.realmText;
-    return this.usable;
+    return this.usable = this.realm.text() === this.realmText;
   }
 
   private current(): boolean {
@@ -557,7 +573,7 @@ export class ReloadParagraphSession {
       // The microtask runs before the event loop takes another task, and
       // nothing but another task (or later microtask) can change the faces.
       this.checked = true;
-      queueMicrotask(() => { this.checked = false; });
+      queueMicrotask(() => { this.checked = this.readableNow = false; });
     }
     return this.usable;
   }
