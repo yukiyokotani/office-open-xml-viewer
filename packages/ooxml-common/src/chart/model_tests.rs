@@ -278,6 +278,7 @@ mod tests {
             cat_axis_number_format: None,
             cat_axis_min: None,
             cat_axis_max: None,
+            title_overlay: None,
             title_manual_layout: None,
             plot_area_manual_layout: None,
             cartesian_auto_layout_profile: None,

@@ -811,7 +811,7 @@ describe('distance from a legend to the chart edge', () => {
   it('gives a stock chart the plot margin beside its legend', () => {
     const { right } = plotOf(barModel({ chartType: 'stock', legendPos: 'r' }, ['High', 'Low', 'Close']), RECT);
     const { right: bare } = plotOf(barModel({ chartType: 'stock', showLegend: false }, ['High', 'Low', 'Close']), RECT);
-    expect(bare).toBeCloseTo(RECT.w * 0.95, 6);
+    expect(bare).toBeCloseTo(RECT.w - 11 * PT, 6);
     expect(right).toBeCloseTo(RECT.w - (24 * PT + 30) - 23 * PT, 6);
   });
 
@@ -820,7 +820,7 @@ describe('distance from a legend to the chart edge', () => {
       title: 'Title', titleFontSizeHpt: 1400, legendPos: 'b', legendFontSizeHpt: 300,
     }, ['Long series label', 'Short']), { x: 0, y: 0, w: 150, h }).keys()];
     expect(texts(80)).toEqual(['Title', 'Long series label', 'Short']);
-    expect(texts(92)).toEqual(expect.arrayContaining(['Title', 'A', 'B', 'C', 'Long series label', 'Short']));
+    expect(texts(100)).toEqual(expect.arrayContaining(['Title', 'A', 'B', 'C', 'Long series label', 'Short']));
   });
 
   it('shares the height left in a low chart between plot and axis labels', () => {

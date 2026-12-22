@@ -758,6 +758,10 @@ pub struct ChartModel {
     pub cat_axis_min: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_axis_max: Option<f64>,
+    /// `<c:title><c:overlay>` (§21.2.2.132) of the chart title, read like
+    /// `legend_overlay`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_overlay: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_manual_layout: Option<ChartManualLayout>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
