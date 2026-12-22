@@ -24,14 +24,16 @@ This file records only XLSX-specific facts.
   scale thresholds and activity conditions) are evaluated by a partial
   evaluator that takes the sheet's cached values as input: `src/formula.ts`
   (grammar, operators, most functions), `src/formula-values.ts` (coercion,
-  arrays, work budget), and `src/formula-lookup.ts`, `formula-statistics.ts`
-  and `formula-dates.ts` (function families). `TODAY()` / `NOW()` inside this
+  areas), and `src/formula-lookup.ts`, `formula-statistics.ts` and
+  `formula-dates.ts` (function families). `TODAY()` / `NOW()` inside this
   evaluator refer to the current time. A formula it cannot evaluate completely
-  is unsupported and its rule does nothing. A rule is drawn for all its
-  matching cells or for none: `admitRules` in `src/conditional-format.ts`
-  decides once from the most work it can need. Another sheet's cells are
-  unsupported, because each sheet is parsed on its own. Full evaluation is
-  tracked in #1547.
+  is unsupported and its rule does nothing. A rule applies to all its matching
+  cells or to none, in paints, row heights and text search alike:
+  `compileRuleFormula` decides once, from the formula and the sheet, by an
+  estimate of the work. Never let other rules, earlier paints, the scroll
+  position or elapsed time decide. Scale thresholds are evaluated once, when
+  the rules are compiled. Another sheet's cells are unsupported, because each
+  sheet is parsed on its own. Full evaluation is tracked in #1547.
 
 ## Directory Layout (main entries)
 

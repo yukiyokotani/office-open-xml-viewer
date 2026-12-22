@@ -1625,11 +1625,12 @@ export class XlsxWorkbook {
     const parsed = this.parsedWorkbook;
     if (!parsed) return () => ({ text: '' });
     const styles = parsed.styles;
-    const cf = ws.conditionalFormats?.length ? compileCf(ws) : null;
+    const dxfs = styles.dxfs ?? [];
+    const cf = ws.conditionalFormats?.length ? compileCf(ws, undefined, dxfs) : null;
     if (cf) beginCfPass(cf);
-    const rules = cf ? textRules(cf, styles.dxfs ?? []) : [];
+    const rules = cf ? textRules(cf, dxfs) : [];
     return (cell) => {
-      const numFmt = cf ? evaluateCf(cell, cell.row, cell.col, cf, styles.dxfs ?? [], rules).numFmt : null;
+      const numFmt = cf ? evaluateCf(cell, cell.row, cell.col, cf, dxfs, rules).numFmt : null;
       return cellDisplayTexts(cell, styles, numFmt, ws.date1904, this.regionalFormat);
     };
   }

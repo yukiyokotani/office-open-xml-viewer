@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createFormulaWorkBudget, evaluateFormula } from './formula.js';
+import { createFormulaWorkBudget, evaluateFormula } from './formula-fixture.js';
 import type { Cell, CellValue, DefinedName } from './types.js';
 
 // #1547: references, operators, element-wise evaluation, lookup, statistical

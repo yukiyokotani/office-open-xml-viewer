@@ -12,36 +12,22 @@ export interface EvalCtx {
   cellIndex: ReadonlyMap<string, Cell>;
   /** In-scope names keyed by spelling; see `lookupDefinedName`. */
   definedNames: ReadonlyMap<string, DefinedName>;
-  /** Recursion guard for nested defined-name resolution. */
-  depth: number;
-  /** Work budget shared by every evaluation of one render pass; see
-   *  `FormulaWorkBudget`. Absent: each call gets its own budget. */
-  budget?: FormulaWorkBudget;
+  budget: FormulaWorkBudget;
   /** The sheet's own name: a reference qualified with it is a plain one, and
    *  one qualified with another sheet is unsupported. Absent: not checked. */
   sheetName?: string;
 }
 
-/** The work one evaluation may still spend: about one unit per formula node,
- * area element, eight text characters compared or wildcard step. An
- * evaluation that runs out is `unsupported`. How a render pass grants it is
- * described at `evaluateRule` in formula.ts. */
+/** The work a formula may still do in one pass over the sheet: about one unit
+ * for each area element or eight text characters read. It only guards against
+ * a hang; whether a formula is evaluated is decided beforehand, from its
+ * estimate (see `compileRuleFormula` in formula.ts). */
 export interface FormulaWorkBudget { remaining: number }
-export const FORMULA_WORK_UNITS = 1 << 27;
-
-export function createFormulaWorkBudget(units = FORMULA_WORK_UNITS): FormulaWorkBudget {
-  return { remaining: units };
-}
 
 /** Debits `units` of work; an exhausted budget leaves the formula unsupported. */
 export function spend(ctx: EvalCtx, units: number): void {
-  const budget = ctx.budget!;
-  budget.remaining -= units;
-  if (budget.remaining < 0) throw new FormulaFailure('unsupported');
+  if ((ctx.budget.remaining -= units) < 0) throw new FormulaFailure('unsupported');
 }
-
-/** For work done once for a kept area. */
-export const UNMETERED = { budget: { remaining: Infinity } } as EvalCtx;
 
 /** An ECMA-376 §18.17 error value (`#DIV/0!`, `#N/A`, …), from an error
  *  literal, a cell's cached error or a function/operator domain failure. It
@@ -52,7 +38,11 @@ export class FormulaErrorValue {
 }
 
 export type EvalScalar = number | boolean | string | null | FormulaErrorValue;
-/** The rows of one column of an area, ascending, by what they hold. */
+/** The cells of one column of the sheet that hold a value, by ascending row.
+ *  `chars`: the length of all its texts. */
+export interface Column { rows: number[]; values: EvalScalar[]; chars: number; index?: ColumnIndex }
+
+/** The sheet rows of a column, ascending, by what they hold. */
 export interface ColumnIndex {
   /** By number, or by folded text. */
   equal: Map<number | string, number[]>;
@@ -64,19 +54,65 @@ export interface ColumnIndex {
   errors: number[];
 }
 
-/** A rectangle of values in row-major order, `cols` wide. `more` counts the
- * rows a whole-column reference leaves out: every one of them is blank and is
- * represented by the last row kept, so an element-wise result represents them
- * the same way. */
-export interface EvalArray extends Array<EvalScalar> {
-  cols: number;
-  more: number;
-  /** The kept area of the sheet these rows are part of, and the first one's
-   *  position in it. */
-  source?: { area: EvalArray; row: number };
-  /** On a kept area: the index of each column, and its numbers in order. */
-  columns?: Map<number, ColumnIndex>;
-  sorted?: Float64Array;
+/** How many values of an ascending list are below `x`. */
+export function below(values: number[], x: number): number {
+  // Rows usually follow each other without a gap.
+  const guess = x - values[0]!;
+  if (values[guess] === x) return guess;
+  let lo = 0;
+  let hi = values.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (values[mid]! < x) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+}
+
+/** A rectangle of values: computed `elements` in row-major order, or an area
+ * of the sheet, which refers to the sheet's columns and is written out only
+ * for an element-wise use. `more` counts the rows a whole-column reference
+ * leaves out: every one of them is blank and is represented by the last row
+ * kept, so an element-wise result represents them the same way. */
+export class EvalArray {
+  constructor(
+    readonly rows: number, readonly cols: number, readonly more: number, private elements?: EvalScalar[],
+    /** The columns of the sheet, and the area's first row and column. */
+    readonly sheet?: { columns: ReadonlyMap<number, Column>; top: number; left: number },
+  ) {}
+
+  get length(): number { return this.rows * this.cols; }
+
+  /** Calls `f` for each column that has values, with the range of its entries
+   *  that lie in the area. */
+  eachColumn(f: (column: Column, c: number, from: number, to: number) => void): void {
+    const { columns, top, left } = this.sheet!;
+    const visit = (column: Column | undefined, c: number) => {
+      if (column) f(column, c, below(column.rows, top), below(column.rows, top + this.rows));
+    };
+    if (this.cols < columns.size) for (let c = 0; c < this.cols; c++) visit(columns.get(left + c), c);
+    else for (const [col, column] of columns) if (col >= left && col < left + this.cols) visit(column, col - left);
+  }
+
+  /** Every element, row by row. */
+  get values(): EvalScalar[] {
+    if (this.elements) return this.elements;
+    if (this.length > MAX_AREA_CELLS) throw new FormulaFailure('unsupported');
+    const out = this.elements = new Array<EvalScalar>(this.length).fill(null);
+    this.eachColumn(({ rows, values }, c, from, to) => {
+      for (let i = from; i < to; i++) out[(rows[i]! - this.sheet!.top) * this.cols + c] = values[i]!;
+    });
+    return out;
+  }
+
+  at(i: number): EvalScalar {
+    if (this.elements) return this.elements[i]!;
+    const { columns, top, left } = this.sheet!;
+    const column = columns.get(left + i % this.cols);
+    if (!column) return null;
+    const row = top + Math.floor(i / this.cols);
+    const k = below(column.rows, row);
+    return column.rows[k] === row ? column.values[k]! : null;
+  }
 }
 export type EvalValue = EvalScalar | EvalArray;
 export type PlainScalar = Exclude<EvalScalar, FormulaErrorValue>;
@@ -92,7 +128,7 @@ type FailureKind = 'unsupported' | 'invalid' | 'error';
  */
 export type FormulaEvaluation =
   | { kind: 'value'; value: EvalValue }
-  | { kind: FailureKind };
+  | { kind: FailureKind; code?: string };
 
 /** What an evaluation step throws; `evaluateFormula` catches every one. Not an
  *  Error, whose stack capture would dominate an element-wise evaluation. */
@@ -109,16 +145,16 @@ export type FormulaFunction = readonly [
 ];
 
 export function evalArray(values: EvalScalar[], cols: number, more = 0): EvalArray {
-  return Object.assign(values, { cols, more });
+  return new EvalArray(values.length / cols, cols, more, values);
 }
 
 /** Whether `v` has more than one element: a 1x1 area behaves as its cell. */
 export function isMulti(v: EvalValue): v is EvalArray {
-  return Array.isArray(v) && v.length > 1;
+  return v instanceof EvalArray && v.length > 1;
 }
 
-/** Library resource policy, not an Excel limit: the elements an area or an
- * element-wise result may have. A larger one is unsupported rather than
+/** Library resource policy, not an Excel limit: the elements an
+ * element-wise operand or result may have. A larger one is unsupported rather than
  * truncated, because a partial range silently changes COUNTIF/SUM/...
  * results. */
 export const MAX_AREA_CELLS = 1 << 19;
@@ -134,12 +170,11 @@ export function broadcast(args: EvalValue[], ctx: EvalCtx, f: (values: EvalScala
   let more = 0;
   for (const a of args) {
     if (!isMulti(a)) continue;
-    const height = a.length / a.cols;
-    if (height > 1) {
+    if (a.rows > 1) {
       if (rows > 1 && more !== a.more) throw new FormulaFailure('unsupported');
       more = a.more;
     }
-    rows = Math.max(rows, height);
+    rows = Math.max(rows, a.rows);
     cols = Math.max(cols, a.cols);
   }
   if (rows * cols > MAX_AREA_CELLS) throw new FormulaFailure('unsupported');
@@ -148,12 +183,13 @@ export function broadcast(args: EvalValue[], ctx: EvalCtx, f: (values: EvalScala
   // One argument list serves every element: this loop is the hot path of
   // SUMPRODUCT rules, and `f` never keeps it.
   const values = args.map(toScalar);
-  const areas = args.flatMap((a, i) => (isMulti(a) ? [{ a, i, row: a.length === a.cols ? 0 : a.cols, col: a.cols === 1 ? 0 : 1 }] : []));
-  const aligned = areas.every(({ a }) => a.length === out.length && a.cols === cols);
+  const areas = args.flatMap((a, i) => (isMulti(a)
+    ? [{ a: a.values, width: a.cols, i, row: a.rows === 1 ? 0 : a.cols, col: a.cols === 1 ? 0 : 1 }] : []));
+  const aligned = areas.every(({ a, width }) => a.length === out.length && width === cols);
   for (let k = 0, r = 0, c = 0; k < out.length; k++) {
-    for (const { a, i, row, col } of areas) {
+    for (const { a, width, i, row, col } of areas) {
       const at = aligned ? k : r * row + c * col;
-      values[i] = aligned || (at < a.length && c * col < a.cols) ? a[at]! : formulaError('#N/A');
+      values[i] = aligned || (at < a.length && c * col < width) ? a[at]! : formulaError('#N/A');
     }
     try {
       out[k] = f(values);
@@ -166,44 +202,49 @@ export function broadcast(args: EvalValue[], ctx: EvalCtx, f: (values: EvalScala
   return out.length === 1 ? out[0]! : evalArray(out, cols, more);
 }
 
-/** Runs an evaluation step, turning a raised Excel error into its value;
- *  library admission and programming failures remain exceptions. */
-export function errorValue<T>(step: () => T): T | FormulaErrorValue {
-  try {
-    return step();
-  } catch (error) {
-    return errorOf(error);
-  }
-}
-
-function errorOf(error: unknown): FormulaErrorValue {
+/** The value of an Excel error that a step raised; library admission and
+ *  programming failures remain exceptions. */
+export function errorOf(error: unknown): FormulaErrorValue {
   if (error instanceof FormulaFailure && error.kind === 'error') return formulaError(error.code ?? '#VALUE!');
   throw error;
 }
 
-/** The elements of a value, charged as a scan of it unless `units` says
- * otherwise. The rows a whole-column area leaves out repeat its
+/** The elements of a value. The rows a whole-column area leaves out repeat its
  * last one: a value there would have to be counted that often, so only blanks
  * are accepted, or with `zeros` anything that adds nothing to the result. */
-export function flatten(v: EvalValue, ctx: EvalCtx, zeros = false, units?: number): EvalScalar[] {
-  if (!Array.isArray(v)) return [v];
-  spend(ctx, units ?? v.length);
-  if (v.more && v.slice(-v.cols).some((x) => (zeros ? x : x !== null))) throw new FormulaFailure('unsupported');
-  return v;
+export function flatten(v: EvalValue, ctx: EvalCtx, zeros = false): EvalScalar[] {
+  if (!(v instanceof EvalArray)) return [v];
+  spend(ctx, v.length);
+  const { values } = v;
+  if (v.more && values.slice(-v.cols).some((x) => (zeros ? x : x !== null))) throw new FormulaFailure('unsupported');
+  return values;
+}
+
+/** An area above this size is not read past the row below the last value of
+ *  the sheet. */
+export const CLIPPED_AREA_CELLS = 4096;
+
+/** The elements of a value for a function that ignores blanks: all of them, or
+ *  for a larger area of the sheet its cells column by column. */
+export function filled(v: EvalValue, ctx: EvalCtx, zeros = false): EvalScalar[] {
+  if (!(v instanceof EvalArray && v.sheet) || v.length <= CLIPPED_AREA_CELLS) return flatten(v, ctx, zeros);
+  const out: EvalScalar[] = [];
+  v.eachColumn(({ values }, _, from, to) => { for (let i = from; i < to; i++) out.push(values[i]!); });
+  spend(ctx, out.length);
+  return out;
 }
 
 /** The value of a scalar position. An array there takes its first element, as
  *  Excel does with the array result of a conditional-formatting formula. */
 export function toScalar(v: EvalValue): EvalScalar {
-  return Array.isArray(v) ? v[0]! : v;
+  return v instanceof EvalArray ? v.at(0) : v;
 }
 
 /** A scalar argument that has no array form here. An area with one cell
  * retains its blank or error; a larger area is unsupported. */
 export function singleCellValue(v: EvalValue): EvalScalar {
-  if (!Array.isArray(v)) return v;
-  if (v.length !== 1) throw new FormulaFailure('unsupported');
-  return v[0];
+  if (isMulti(v)) throw new FormulaFailure('unsupported');
+  return toScalar(v);
 }
 
 /** Scalar value of an operand, propagating an error value (the operators
@@ -218,7 +259,7 @@ export function operand(v: EvalValue): PlainScalar {
  *  inside a referenced range, propagates. */
 export function numbersOf(args: EvalValue[], ctx: EvalCtx, zeros = false): number[] {
   const out: number[] = [];
-  for (const values of args.map(a => flatten(a, ctx, zeros))) {
+  for (const values of args.map(a => filled(a, ctx, zeros))) {
     for (const v of values) {
       if (typeof v === 'number') out.push(v);
       else if (v instanceof FormulaErrorValue) throw new FormulaFailure('error', v.code);
@@ -446,101 +487,77 @@ export function orderKey(s: string): string {
   return s.toLowerCase();
 }
 
-/** A wildcard operand compiled once per criterion: `kinds` holds 0 for a
- * literal code unit (in `units`, case-folded), 1 for `?` and 2 for `*`. A
- * literal operand (no unescaped wildcard) is returned as its folded text.
- * A tilde before any other character, or at the end, is not documented and
- * is unsupported. */
-interface WildcardPattern { units: string; kinds: Uint8Array; single: boolean }
+/** A wildcard operand compiled once per criterion: the case-folded texts
+ * between its `*`, in which `ANY` stands for a `?`. A literal operand (no
+ * unescaped wildcard) is returned as its folded text. A tilde before any other
+ * character, or at the end, is not documented and is unsupported. */
+type WildcardPattern = string[];
 
-const WILDCARD_SYNTAX = /[*?~]/u;
+// Not characters of an XML text.
+const ANY = '\uffff';
+const STAR = '\ufffe';
 
 export function compilePattern(operand: string): WildcardPattern | string {
-  const folded = foldText(operand);
-  // A literal operand needs no wildcard state.
-  if (!WILDCARD_SYNTAX.test(folded)) return folded;
-  let units = '';
-  const kinds = new Uint8Array(folded.length);
-  let k = 0;
   let wild = false;
-  let single = false;
-  for (let i = 0; i < folded.length; i++) {
-    const c = folded[i]!;
-    if (c === '~') {
-      const next = folded[i + 1];
-      if (next !== '*' && next !== '?' && next !== '~') throw new FormulaFailure('unsupported');
-      units += next; kinds[k++] = 0; i++;
-    } else if (c === '*' && k > 0 && kinds[k - 1] === 2) {
-      // Consecutive stars match what one star does.
-    } else if (c === '*' || c === '?') {
-      units += ' '; kinds[k++] = c === '*' ? 2 : 1; wild = true;
-      if (c === '?') single = true;
-    } else {
-      units += c; kinds[k++] = 0;
+  const folded = foldText(operand).replace(/~[^]?|[*?]/gu, (syntax) => {
+    if (syntax[0] === '~') {
+      if (!/^~[*?~]$/u.test(syntax)) throw new FormulaFailure('unsupported');
+      return syntax[1]!;
     }
-  }
-  return wild ? { units, kinds: kinds.subarray(0, k), single } : units;
+    wild = true;
+    return syntax === '*' ? STAR : ANY;
+  });
+  return wild ? folded.split(STAR) : folded;
 }
 
 const SURROGATE = /[\ud800-\udfff]/;
 
-/** `?` is one character; whether a character outside the BMP is one or two
- * (Compatibility Version 2) is not settled here. Checked once per text. */
-export function checkSingleWildcard(pattern: WildcardPattern, text: string): void {
-  if (pattern.single && SURROGATE.test(text)) throw new FormulaFailure('unsupported');
-}
-
-/** Whether `pattern` matches `text` (already folded) from `from` to the end,
- * or, with `prefix`, any text starting at `from` (SEARCH). Greedy matching
- * with backtracking to the last `*`; every step is debited from the budget. */
-export function wildcardMatch(pattern: WildcardPattern, text: string, from: number, prefix: boolean, ctx: EvalCtx): boolean {
-  const { units, kinds } = pattern;
-  const n = kinds.length;
-  const limit = wildcardStepLimit(text.length - from, n, ctx);
-  let steps = limit;
-  let p = 0;
-  let t = from;
-  let star = -1;
-  let mark = 0;
-  while (true) {
-    if (prefix && p === n) break;
-    if (t === text.length) break;
-    if (--steps < 0) {
-      spend(ctx, limit);
-      throw new FormulaFailure('unsupported');
-    }
-    const k = p < n ? kinds[p] : -1;
-    if (k === 1 || (k === 0 && units[p] === text[t])) { p++; t++; }
-    else if (k === 2) { star = p++; mark = t; }
-    else if (star >= 0) { p = star + 1; t = ++mark; }
-    else { p = -1; break; }
+/** Where `part` first occurs in `text` from `from` on and not after `last`, or
+ * -1. Library resource policy (#1547): a part with `?` may take a small
+ * multiple of the lengths; one that needs more is unsupported rather than
+ * quadratic. */
+function findPart(part: string, text: string, from: number, last: number): number {
+  if (!part.includes(ANY)) {
+    if (last > from) return text.indexOf(part, from);
+    return last === from && text.startsWith(part, from) ? from : -1;
   }
-  spend(ctx, limit - steps + 1);
-  if (p < 0) return false;
-  if (prefix && p === n) return true;
-  while (p < n && kinds[p] === 2) p++;
-  return p === n;
+  // `?` is one character; whether a character outside the BMP is one or two
+  // (Compatibility Version 2) is not settled here.
+  if (SURROGATE.test(text)) throw new FormulaFailure('unsupported');
+  let steps = 16 * (text.length + part.length) + 256;
+  for (let at = from; at <= Math.min(last, text.length - part.length); at++) {
+    let i = 0;
+    while (i < part.length && (part[i] === ANY || part[i] === text[at + i])) i++;
+    if (i === part.length) return at;
+    if ((steps -= i + 1) < 0) throw new FormulaFailure('unsupported');
+  }
+  return -1;
 }
 
-/** Library resource policy (#1547): one wildcard match may take a small
- * multiple of its text and pattern length. Main compared criteria and SEARCH
- * needles literally, in linear time; a pattern whose backtracking needs more
- * (`a*a*a*…b` over long text) is unsupported rather than quadratic, so every
- * evaluation, including whole-sheet sweeps, costs the same order as before. */
-/** The steps one wildcard scan or match may take: linear in its input, and
- * never more than the pass budget has left, so the loop stops before it
- * could overrun the budget it is then charged to. */
-export function wildcardStepLimit(textLength: number, patternLength: number, ctx: EvalCtx): number {
-  return Math.max(0, Math.min(16 * (textLength + patternLength) + 256, ctx.budget!.remaining));
+/** Where `pattern` first matches in a folded `text` from `from` on, or -1;
+ * with `whole`, 0 if it matches all of the text. Each part is taken where it
+ * first occurs after the one before: a later occurrence leaves the rest of the
+ * pattern fewer characters. */
+export function findPattern(pattern: WildcardPattern, text: string, from: number, whole = false): number {
+  let start = -1;
+  let end = from;
+  for (const [i, part] of pattern.entries()) {
+    // The first part of a whole match begins the text, and the last ends it.
+    const close = whole && i === pattern.length - 1;
+    const first = close ? text.length - part.length : end;
+    const at = first < end || (whole && !i && first) ? -1 : findPart(part, text, first, close || (whole && !i) ? first : Infinity);
+    if (at < 0) return -1;
+    if (!i) start = at;
+    end = at + part.length;
+  }
+  return start;
 }
 
 /** Equality of a text cell with a text operand (`=`, `<>` or no operator). */
 export function textOperandMatch(pattern: WildcardPattern | string, text: string, ctx: EvalCtx): boolean {
-  spend(ctx, text.length);
+  spend(ctx, text.length >> 3);
   const folded = foldText(text);
-  if (typeof pattern === 'string') return folded === pattern;
-  checkSingleWildcard(pattern, folded);
-  return wildcardMatch(pattern, folded, 0, false, ctx);
+  return typeof pattern === 'string' ? folded === pattern : findPattern(pattern, folded, 0, true) === 0;
 }
 
 // ── Text that may be a number ──────────────────────────────────────────────
@@ -556,18 +573,14 @@ export function isNumberLikeText(s: string): boolean {
 }
 
 // Library resource bound, not an Excel rule: a cell text is classified from
-// at most this many characters at each end, and charged that scan. A longer
+// at most this many characters at each end. A longer
 // text whose ends could both belong to a number is unsupported: whether Excel
 // reads such text as a number is not documented.
 const NUMBER_LIKE_SCAN = 32;
 
 /** Whether a cell text may be read as a number (see isNumberLikeText). */
-export function cellTextIsNumberLike(s: string, ctx: EvalCtx): boolean {
-  if (s.length <= 2 * NUMBER_LIKE_SCAN) {
-    spend(ctx, s.length);
-    return isNumberLikeText(s);
-  }
-  spend(ctx, 2 * NUMBER_LIKE_SCAN);
+export function cellTextIsNumberLike(s: string): boolean {
+  if (s.length <= 2 * NUMBER_LIKE_SCAN) return isNumberLikeText(s);
   if (!NUMBER_LIKE_CHARS.test(s.slice(0, NUMBER_LIKE_SCAN))) return false;
   if (!NUMBER_LIKE_CHARS.test(s.slice(-NUMBER_LIKE_SCAN))) return false;
   throw new FormulaFailure('unsupported');

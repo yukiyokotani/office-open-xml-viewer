@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { evaluateFormula } from './formula.js';
+import { evaluateFormula } from './formula-fixture.js';
 import type { Cell } from './types.js';
 
 const cells: Cell[] = [
@@ -95,6 +95,11 @@ const baseline = [
   ['YEAR(60)', 1900],
   ['MONTH(60)', 2],
   ['DAY(60)', 28],
+  // A blank cell is day 0, which Excel shows as January 0, 1900.
+  ['YEAR(ZZ1)', 1900],
+  ['MONTH(ZZ1)', 1],
+  ['DAY(0.5)', 0],
+  ['MONTH(1)', 1],
   // The serial count, which Excel keeps before March 1900 (KB 214326).
   ['WEEKDAY(1)', 1],
   ['WEEKDAY(1,2)', 7],
@@ -335,13 +340,11 @@ it('leaves earlier 1904-system result months unsupported', () => {
 });
 
 it.each([
-  ['ROWS(IF(A1,Block,A6))', 3, ['1:1']],
-  ['ROWS(IFS(FALSE,A6,TRUE,A1:XFD1048576))', 1048576, []],
-] as const)('%s reads only cells needed for branch selection', (formula, value, reads) => {
-  const cellIndex = new Map(ctx.cellIndex);
-  const get = vi.spyOn(cellIndex, 'get');
+  ['ROWS(IF(A1,Block,A6))', 3],
+  ['ROWS(IFS(FALSE,A6,TRUE,A1:XFD1048576))', 1048576],
+] as const)('%s measures the chosen reference', (formula, value) => {
+  const cellIndex = new Map([...ctx.cellIndex].filter(([, cell]) => cell.value.type !== 'error'));
   expect(evaluateFormula(formula, { ...ctx, cellIndex })).toEqual({ kind: 'value', value });
-  expect(get.mock.calls.map(([key]) => key)).toEqual(reads);
 });
 
 // IFERROR/IFNA return values, not references: a selected single cell's

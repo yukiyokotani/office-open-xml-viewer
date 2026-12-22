@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { beginCfPass, compileCf, evaluateCf, textRules } from './conditional-format.js';
-import { createFormulaWorkBudget, evaluateFormula } from './formula.js';
+import { evaluateFormula } from './formula-fixture.js';
+import { FormulaFailure } from './formula-values.js';
 import type { CellValue, CfRule, Dxf, Worksheet } from './types.js';
 
 // The cost of conditional-formatting formulas (#1547): a rule is drawn for all
-// its matching cells or for none, wherever the sheet is scrolled to and
-// whatever other rules cost, and work is not repeated for each cell and paint.
+// its matching cells or for none, whatever other rules cost and wherever and
+// however often the sheet was painted, and work is not repeated for each cell.
 
 type Raw = number | string | boolean | null;
 const cellValue = (v: Raw): CellValue => (v === null ? { type: 'empty' }
@@ -18,7 +19,7 @@ const BOLD = { font: { bold: true }, fill: null, border: null } as unknown as Dx
 
 const COLS = 8;
 /** `rows` rows of `row(r)` under a header, with one rule on them per formula. */
-function sheet(rows: number, row: (r: number) => Raw[], formulas: string[], rule: Partial<CfRule> = {}) {
+function sheet(rows: number, row: (r: number) => Raw[], formulas: string[], rule: Partial<CfRule> = {}, dxfs = DXFS) {
   const worksheet: Worksheet = {
     name: 'Sheet1',
     rows: Array.from({ length: rows }, (_, i) => ({
@@ -32,8 +33,13 @@ function sheet(rows: number, row: (r: number) => Raw[], formulas: string[], rule
       rules: [{ type: 'expression', formula, dxfId: i, priority: i + 1, stopIfTrue: false, ...rule } as CfRule],
     })),
   };
-  return compileCf(worksheet);
+  return compileCf(worksheet, undefined, dxfs);
 }
+
+/** The elements and texts the formulas read in the current pass, about. */
+const work = (cf: ReturnType<typeof compileCf>) => cf.compiled.reduce((sum, { formulas }) => (
+  sum + (formulas?.[0]?.budget.remaining ? 2 ** 29 - formulas[0].budget.remaining : 0)), 0);
+const refused = (cf: ReturnType<typeof compileCf>) => cf.compiled.map(({ formulas }) => formulas![0]!.node instanceof FormulaFailure);
 
 /** The formatted cells of each rule in the 50 rows from `top`. */
 function paint(cf: ReturnType<typeof compileCf>, top: number): number[] {
@@ -52,7 +58,7 @@ const ROWS = 5000;
 // Column B repeats A's pair every 1,000 rows from row 3,001 on; C is "Late" in every row.
 const orders = (r: number): Raw[] => [r > 3000 ? `n${r % 1000}` : `u${r}`, r > 3000 ? `m${r % 1000}` : r, 'Late', (r * 7919) % 5003];
 
-const COSTLY = `SUMPRODUCT(${'ABCDEFGH'.split('').map((c) => `(${c}$2:${c}$${ROWS}<=${c}2)`).join('*')})>0`;
+const COSTLY = `SUMPRODUCT(${'ABCDEFGHABCDEFGH'.split('').map((c) => `(${c}$2:${c}$${ROWS}<=${c}2)`).join('*')})>0`;
 
 describe('conditional-formatting cost', { timeout: 30_000 }, () => {
   it.each([
@@ -80,33 +86,91 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
 
   it('leaves out a rule above the limit in every cell and keeps cheaper ones of any priority', () => {
     const cf = sheet(ROWS, orders, [COSTLY, '$C2="Late"']);
-    expect(cf.compiled.map((entry) => entry.refused)).toEqual(['paint', undefined]);
+    expect(refused(cf)).toEqual([true, false]);
     for (const top of [2, ROWS - 49]) expect(paint(cf, top)).toEqual([0, 50 * COLS]);
     // The same test over a few rows is admitted.
     expect(paint(sheet(60, orders, [COSTLY.replaceAll(String(ROWS), '60')]), 2)[0]).toBeGreaterThan(0);
   });
 
-  it('admits the cheapest rules first when all together exceed the limit of a sheet', () => {
-    const rule = (i: number) => `SUMPRODUCT((A$2:A$${ROWS}<A2)*(B$2:B$${ROWS}<B${2 + i}))<0`;
-    const cf = sheet(ROWS, orders, [...Array.from({ length: 24 }, (_, i) => rule(i)), '$C2="Late"', 'COUNTIF($A:$A,$A2)>1']);
-    const refused = cf.compiled.map((entry) => entry.refused === 'paint');
-    expect(refused.slice(-2)).toEqual([false, false]);
-    expect(refused.filter(Boolean).length).toBeGreaterThan(0);
-    expect(refused.filter(Boolean).length).toBeLessThan(24);
+  // An item list of which every name occurs in some description.
+  const DESCRIPTIONS = (r: number): Raw[] => [`item${r}`, `${'pump valve motor filter gasket '.repeat(2)}item${r}`, r];
+  const contains = (rows: number) => `COUNTIF($B$2:$B$${rows},"*"&$A2&"*")>0`;
+
+  it.each([[1000, 60], [3000, 12]])('formats the same cells in every paint of %d rows with %d rules', (rows, count) => {
+    const cf = sheet(rows, DESCRIPTIONS, [contains(rows), ...Array.from({ length: count - 1 }, (_, i) => `$C2=-${i + 1}`)]);
+    for (const top of [2, 2, rows - 49, 2]) expect([top, paint(cf, top)]).toEqual([top, [50 * COLS, 0]]);
+  });
+
+  it('decides about a rule without regard to other expensive ones', () => {
+    const cf = sheet(1000, DESCRIPTIONS, Array.from({ length: 40 }, (_, i) => `COUNTIF($B$2:$B$1000,"*"&$A2&"*")>${40 - i}-40`));
+    expect(refused(cf)).not.toContain(true);
+    expect(paint(cf, 2)).toEqual([50 * COLS, 0]);
+  });
+
+  /** The bold rows of `cf` as the row-height sweep finds them. */
+  const sweep = (cf: ReturnType<typeof compileCf>, rows: number) => {
+    beginCfPass(cf);
+    const rules = textRules(cf, [BOLD]);
+    let bold = 0;
+    for (let row = 2; row <= rows; row++) if (evaluateCf(cf.cellIndex.get(`${row}:1`), row, 1, cf, [BOLD], rules).fontBold) bold++;
+    return bold;
+  };
+
+  it('formats in a sweep what it formats in a paint', () => {
+    const cf = sheet(2000, DESCRIPTIONS, [contains(2000)], {}, [BOLD]);
+    expect(sweep(cf, 2000)).toBe(1999);
+    // Too expensive for every row: neither, while a colour is painted.
+    const rows = 20_000;
+    const twice = `SUMPRODUCT(($A$2:$A$${rows}<=$A2)*($B$2:$B$${rows}<=$B2))>0`;
+    const heavy = sheet(rows, orders, [twice], {}, [BOLD]);
+    expect(refused(heavy)).toEqual([true]);
+    expect(sweep(heavy, 50)).toBe(0);
+    beginCfPass(heavy);
+    expect(evaluateCf(heavy.cellIndex.get('2:1'), 2, 1, heavy, [BOLD]).fontBold).toBeUndefined();
+    expect(paint(sheet(rows, orders, [twice]), 2)).toEqual([50 * COLS, 0]);
+  });
+
+  it('reads an equality test off an index, and no blank cells', () => {
+    const cells = 20_000 * COLS;
+    const cf = sheet(20_000, (r) => [`ID${r % 19_980}`, r, r, r, r % 5000, r, r, r],
+      ['VLOOKUP($A2,$A:$Z,5,FALSE)>4000', 'COUNTIF($A:$A,$A2)>1', 'COUNTIF(A:A,A2)>1', 'MATCH($A2,$A:$A,0)<9', '$B2=INDEX($C:$C,MATCH($A2,$A:$A,0))+1',
+        'COUNTIFS($A:$A,$A2,$B:$B,">0")>1']);
+    for (const top of [2, 10_000, 2]) {
+      paint(cf, top);
+      expect(work(cf)).toBeLessThan(cells / 4);
+    }
+    // 1 and 19,981 share an ID.
+    expect(paint(cf, 19_951)[1]).toBeGreaterThan(0);
+  });
+
+  it('admits a count of each whole row', () => {
+    const cf = sheet(1000, orders, ['COUNTA(2:2)>3', 'COUNTA(2:2)>4'], {}, [BOLD]);
+    expect(refused(cf)).toEqual([false, false]);
+    expect(paint(cf, 900)).toEqual([50 * COLS, 0]);
+  });
+
+  it('gives up a rule for good once it has spent the work of a pass', () => {
+    // A wildcard in a cell cannot be seen beforehand.
+    const cf = sheet(5000, (r) => [r % 2 ? '*x*' : 'x', `text ${r} x`, 0, 'Late'], ['COUNTIF($B$2:$B$5000,$A2)=4999', '$D2="Late"']);
+    expect(paint(cf, 2)).toEqual([25 * COLS, 25 * COLS]);
+    beginCfPass(cf);
+    const [formula] = cf.compiled[0]!.formulas!;
+    evaluateCf(cf.cellIndex.get('2:1'), 2, 1, cf, DXFS);
+    formula!.budget.remaining = 100;
+    expect(evaluateCf(cf.cellIndex.get('60:1'), 60, 1, cf, DXFS).fill?.fgColor).toBe('#222222');
+    evaluateCf(cf.cellIndex.get('4999:1'), 4999, 1, cf, DXFS);
+    formula!.budget.remaining = -1;
+    evaluateCf(cf.cellIndex.get('4997:1'), 4997, 1, cf, DXFS);
+    expect(refused(cf)).toEqual([true, false]);
+    for (let i = 0; i < 2; i++) expect(paint(cf, 2)).toEqual([0, 50 * COLS]);
   });
 
   it('does not repeat work for a paint of the same rows', () => {
     const cf = sheet(ROWS, orders, [`SUMPRODUCT((LEN($A$2:$A$${ROWS})=LEN($A2))*($D$2:$D$${ROWS}>$D2))<0`]);
-    const { get } = Map.prototype;
-    let reads = 0;
-    const index = cf.cellIndex as Map<string, unknown>;
-    index.get = (key) => { reads++; return get.call(index, key); };
     paint(cf, 2);
-    const first = reads;
+    expect(work(cf)).toBeGreaterThan(50 * ROWS);
     paint(cf, 2);
-    // The second paint reads only the painted cells themselves.
-    expect(first).toBeGreaterThan(2 * ROWS);
-    expect(reads - first).toBe(50 * COLS);
+    expect(work(cf)).toBeLessThan(10 * 50 * COLS);
   });
 
   it('evaluates a clock function again in each pass', () => {
@@ -129,9 +193,8 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     const cf = sheet(20_000, (r) => [r % 2 ? 'Open' : 'Late', ['North', 'South', 'East'][r % 3]!],
       ['COUNTIFS($A:$A,$A2,$B:$B,$B2)=3333', 'COUNTIFS($A:$A,$A2,$B:$B,$B2)=3334']);
     // Counted for every row again, these would be 20 million tested cells.
-    const start = performance.now();
-    for (let top = 2; top <= 3002; top += 50) paint(cf, top);
-    expect(performance.now() - start).toBeLessThan(1000);
+    for (const top of [2, 502, 1002]) paint(cf, top);
+    expect(work(cf)).toBeLessThan(20_000);
     const total = (state: number, region: number) => Array.from({ length: 20_000 }, (_, i) => i + 1)
       .filter((r) => r % 2 === state && r % 3 === region).length;
     const expected = [0, 0];
@@ -152,16 +215,9 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     expect(textRules(cf, [BOLD])).toHaveLength(1);
   });
 
-  it('leaves a rule that is too expensive for every row out of a sweep, not of a paint', () => {
-    const rows = 20_000;
-    const cf = sheet(rows, orders, [`SUMPRODUCT(($A$2:$A$${rows}=$A2)*($B$2:$B$${rows}=$B2))>1`]);
-    expect(cf.compiled[0]!.refused).toBe('sweep');
-    expect(textRules(cf, [BOLD])).toEqual([]);
-    expect(paint(cf, 3500)[0]).toBe(50 * COLS);
-  });
 });
 
-describe('indexes and sorted copies of an area', () => {
+describe('the index of a column', () => {
   const ids = ['Straße', 'b', 'B', '7', 7, null, true, 'a', 7, 'strasse', 1, 'b', ...Array.from({ length: 90 }, (_, i) => i + 100)];
   const cells = new Map(ids.flatMap((v, i) => (v === null ? [] : [[`${i + 1}:1`, { row: i + 1, col: 1, styleIndex: 0, value: cellValue(v) }] as const])));
   const at = (formula: string, row = 1) => evaluateFormula.withErrorCode(formula,
@@ -185,11 +241,53 @@ describe('indexes and sorted copies of an area', () => {
     }
   });
 
-  it('charges SUMPRODUCT for each element it multiplies', () => {
-    const budget = createFormulaWorkBudget();
-    const before = budget.remaining;
-    const context = { row: 1, col: 1, anchorRow: 1, anchorCol: 1, depth: 0, cellIndex: cells, definedNames: new Map(), budget };
-    evaluateFormula('SUMPRODUCT($A$1:$A$1000,$B$1:$B$1000)', context);
-    expect(before - budget.remaining).toBeGreaterThan(2000);
+  // The index against a cell-by-cell test, on columns of mixed content.
+  it('selects what a scan selects', () => {
+    let seed = 7;
+    const pick = <T>(list: readonly T[]): T => list[(seed = (seed * 48271) % 2147483647) % list.length]!;
+    const pool: Raw[] = [0, 1, 2, 2.5, -1, 'ann', 'Bob', 'BOB', 'bob ', 'éa', 'ÉA', '', true, false, null, null, 'a*', 'x?'];
+    const same = (a: Raw, b: Raw) => (typeof a === 'string' && typeof b === 'string' ? a.toUpperCase() === b.toUpperCase() : a === b);
+    for (let round = 0; round < 60; round++) {
+      const column = Array.from({ length: 40 }, () => pick(pool));
+      const error = round % 3 ? -1 : 11;
+      const sheetCells = new Map(column.flatMap((v, i) => (v === null && i !== error ? [] : [[`${i + 1}:1`, {
+        row: i + 1, col: 1, styleIndex: 0, value: i === error ? { type: 'error', error: '#N/A' } as const : cellValue(v),
+      }] as const])));
+      const [from, to] = [1 + round % 9, 40 - round % 7];
+      const held = column.map((v, i) => (i === error ? undefined : v)).slice(from - 1, to);
+      for (const key of [0, 1, 2, 2.5, 'ann', 'boB', 'Éa', 'none'] as const) {
+        const run = (formula: string) => {
+          const result = evaluateFormula.withErrorCode(formula,
+            { row: 1, col: 1, anchorRow: 1, anchorCol: 1, cellIndex: sheetCells, definedNames: new Map() });
+          return result.kind === 'value' ? result.value : result.code;
+        };
+        const text = typeof key === 'string' ? `"${key}"` : String(key);
+        const area = `A$${from}:A$${to}`;
+        const matches = held.flatMap((v, i) => (v !== undefined && same(v, key) ? [i] : []));
+        expect([key, run(`COUNTIF(${area},${text})`)]).toEqual([key, matches.length]);
+        expect([key, run(`MATCH(${text},${area},0)`)]).toEqual([key, matches.length ? matches[0]! + 1 : '#N/A']);
+        expect([key, run(`VLOOKUP(${text},A$${from}:B$${to},2,FALSE)`)]).toEqual([key, matches.length ? null : '#N/A']);
+        // A blank equals 0 here, and an error stays one.
+        expect([key, run(`COUNT(1/(${area}=${text}))`)]).toEqual([key, matches.length + (key === 0 ? held.filter((v) => v === null).length : 0)]);
+        expect([key, run(`COUNT(1/(${text}<>${area}))`)]).toEqual([key,
+          held.filter((v) => v !== undefined && !same(v, key) && !(key === 0 && v === null)).length]);
+      }
+    }
+  });
+
+  it('counts numbers written as text, and leaves a blank criterion undecided', () => {
+    const list: Raw[] = [1, '2', true, null, 'b', 1, null, 0];
+    const mixed = new Map(list.flatMap((v, i) => (v === null ? [] : [[`${i + 1}:1`, { row: i + 1, col: 1, styleIndex: 0, value: cellValue(v) }] as const])));
+    const run = (formula: string) => {
+      const result = evaluateFormula(formula, { row: 1, col: 1, anchorRow: 1, anchorCol: 1, cellIndex: mixed, definedNames: new Map() });
+      return result.kind === 'value' ? result.value : result.kind;
+    };
+    expect(run('COUNTIF(A3:A8,"1")')).toBe(1);
+    expect(run('COUNTIF(A5:A8,1)')).toBe(1);
+    expect(run('COUNTIF(A5:A8,B1)')).toBe('unsupported');
+    expect(run('COUNTIF(A5:A8,"")')).toBe(1);
+    expect(run('COUNTIF(A3:A8,TRUE)')).toBe(1);
+    // Excel's answer for a text that reads as the number is not established.
+    expect(run('COUNTIF(A1:A8,1)')).toBe('unsupported');
   });
 });

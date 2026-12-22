@@ -3707,7 +3707,7 @@ export function getSheetRenderCache(worksheet: Worksheet, styles?: Styles): Shee
     coordinateIndexLimit,
     cellMap,
     nonEmptyColsByRow,
-    cfContext: compileCf(worksheet, cellMap),
+    cfContext: compileCf(worksheet, cellMap, styles?.dxfs),
     mergeAnchorSet,
     mergeSkipSet,
     autoFilterCells,

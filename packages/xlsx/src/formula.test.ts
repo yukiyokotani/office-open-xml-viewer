@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { evaluateFormula, formulaEvaluationToBool } from './formula.js';
+import { formulaEvaluationToBool } from './formula.js';
+import { evaluateFormula } from './formula-fixture.js';
 import type { Cell } from './types.js';
 
 /** The conditional-formatting match: evaluate, then convert the evaluation. */
@@ -498,11 +499,11 @@ describe('CF formula error values and lazy evaluation', () => {
     expect(ev('MOD(ROW()-ROW($A$2),2)=1', c)).toBe(true);
   });
 
-  it('rejects a range larger than the evaluation cap instead of truncating it', () => {
+  it('reads the cells of a large range, and rejects one an operator would have to write out', () => {
     const c = ctx({ cells: [numCell(300_000, 1, 1)] });
     expect(evaluateFormula('COUNTIF(A1:A300000,1)', c)).toEqual({ kind: 'value', value: 1 });
-    expect(evaluateFormula('COUNTIF($A$1:$B$300000,1)', c)).toEqual({ kind: 'unsupported' });
-    expect(evaluateFormula('COUNTIF(A1:B300000,1)', c)).toEqual({ kind: 'unsupported' });
+    expect(evaluateFormula('SUMPRODUCT(($A$1:$B$300000>0)*1)', c)).toEqual({ kind: 'unsupported' });
+    expect(evaluateFormula('COUNTIF(A1:B300000,1)', c)).toEqual({ kind: 'value', value: 1 });
   });
 });
 
