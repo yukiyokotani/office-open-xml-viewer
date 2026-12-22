@@ -35,7 +35,7 @@ import { chartDataTableCategoryWidth, measureChartDataTable, drawChartDataTable 
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, displayUnitDivisor, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, catLabelsVisible, catLabelRotationRad } from '../shared/axis.js';
 import { drawSeriesTrendlines } from '../shared/trendline.js';
-import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
+import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, drawDataLabelText, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
@@ -236,6 +236,8 @@ export function renderLineChart(
 
   // Secondary value-axis scale (shared helper). Its axis is the vertical right
   // edge, so its length is the plot height. Null when there is no secondary axis.
+  const secTickFontPx = Math.max(8, Math.min(11, h / 20));
+  const secFontPx = chartTextFontSizePx(sec?.fontSizeHpt, ptToPx) ?? secTickFontPx;
   const secScale = computeSecondaryAxis(
     sec,
     chart.series,
@@ -249,13 +251,12 @@ export function renderLineChart(
       && series.values[pointIndex] == null
       ? null : plotted(seriesIndex, pointIndex),
     secondaryCurveValues,
+    secondaryLabelLinePt(ctx, chart, sec, secFontPx, ptToPx),
   );
   // Right-edge gutter for the secondary tick labels + rotated title. Measured
   // with the SAME font/format the axis is drawn with so the reserve matches the
   // painted labels (mirrors the bar renderer). Zero when there is no secondary
   // axis, so `pad.r` is unchanged on the common single-axis path.
-  const secTickFontPx = Math.max(8, Math.min(11, h / 20));
-  const secFontPx = chartTextFontSizePx(sec?.fontSizeHpt, ptToPx) ?? secTickFontPx;
   const secSpace = secondaryAxisSpace(
     ctx, chart, sec, sec && secScale && !sec.hidden && sec.tickLabelPos !== 'none'
       ? secScale.majorLines.map(value => formatSecondaryValueAxisTick(chart, sec, value, secondaryAxisIsPercent)) : [],
@@ -263,7 +264,7 @@ export function renderLineChart(
   );
 
   const provisionalPlan = planValueAxis(
-    chart, dataMin, dataMax, phEst / ptToPx, axisIsPercent, 'vertical', percentExtent,
+    chart, dataMin, dataMax, phEst / ptToPx, axisIsPercent, 'vertical', percentExtent, space.valLabelLinePt,
   );
   const {
     px0, pw, valLabelMaxW, secLabelMaxW, secLabelBandW, secondaryW, valueAxis, valueRight, categorySides,
@@ -325,7 +326,7 @@ export function renderLineChart(
   // folds in the CH6 major unit / logBase / orientation; with none set it is
   // byte-identical to the old `valueAxisScale` + linear `toY`.
   const plan = planValueAxis(
-    chart, dataMin, dataMax, ph / ptToPx, axisIsPercent, 'vertical', percentExtent,
+    chart, dataMin, dataMax, ph / ptToPx, axisIsPercent, 'vertical', percentExtent, space.valLabelLinePt,
   );
   if (plan.max - plan.min === 0) return;
 

@@ -123,6 +123,15 @@ export function forEachErrorBarEndpoint(
 }
 
 
+/** Line height in pt of the tick labels of a secondary axis that shows them. */
+export function secondaryLabelLinePt(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, sec: SecondaryValueAxis | null | undefined,
+  fontPx: number, ptToPx: number,
+): number | undefined {
+  const box = sec && !sec.hidden && sec.tickLabelPos !== 'none' ? axisLabelBox(ctx, chart, sec) : undefined;
+  return box && box.height * fontPx / ptToPx;
+}
+
 /** Compute the INDEPENDENT scale of a secondary value axis from the series that
  *  opt into it (`useSecondaryAxis === true`). Shared by every axis family that
  *  supports a secondary axis (bar-combo line series, and plain line / area
@@ -134,7 +143,8 @@ export function forEachErrorBarEndpoint(
  *  `plotHeightPt` is the estimated plot height in points (the axis is the
  *  vertical right edge, so its length drives the auto major unit). `getValues`
  *  yields each opted-in series' raw values. `extraValues` are further plotted
- *  extents on this axis (a smoothed curve's overshoot).
+ *  extents on this axis (a smoothed curve's overshoot). `labelLinePt` is the
+ *  {@link secondaryLabelLinePt} of the axis.
  *
  *  Empty secondary data keeps the neutral 0..1 fallback. */
 export function computeSecondaryAxis(
@@ -149,6 +159,7 @@ export function computeSecondaryAxis(
   valueAt: (series: ChartSeries, pointIndex: number, seriesIndex: number) => number | null =
     () => null,
   extraValues: Iterable<number> = [],
+  labelLinePt?: number,
 ): SecondaryAxisScale | null {
   if (!sec) return null;
   let dMin = Infinity;
@@ -206,7 +217,7 @@ export function computeSecondaryAxis(
     if (explicitMax == null && hi <= lo) hi = 100;
     const unit = majorUnit != null && Number.isFinite(majorUnit) && majorUnit > 0
       ? majorUnit
-      : automaticPercentMajorUnit(lo, hi, 'vertical', plotHeightPt);
+      : automaticPercentMajorUnit(lo, hi, 'vertical', plotHeightPt, labelLinePt);
     explicitMin ??= lo === -100 ? lo : Math.floor(lo / unit) * unit;
     explicitMax ??= hi === 100 ? hi : Math.ceil(hi / unit) * unit;
     majorUnit = unit;
@@ -220,6 +231,7 @@ export function computeSecondaryAxis(
     explicitMax,
     axisLenPt: plotHeightPt,
     axisOrientation: 'vertical',
+    labelLinePt,
     majorUnit,
     minorUnit: valueAxisUnitInRendererSpace(sec.minorUnit, percentStacked),
     needMinor: sec.minorGridlines === true

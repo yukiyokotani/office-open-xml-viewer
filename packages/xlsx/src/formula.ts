@@ -8,7 +8,7 @@ import {
   applyCmp, asciiFold, broadcast, cellTextIsNumberLike, CLIPPED_AREA_CELLS, type Column, compilePattern, EvalArray, errorOf, evalArray, type EvalCtx,
   type EvalScalar, type EvalValue, extendedNumber, filled, findPattern, flatten, foldText, formulaError, FormulaErrorValue,
   type FormulaEvaluation, FormulaFailure, type FormulaFunction, isLogicalSpelling, isMulti, isNumberLikeText,
-  MAX_AREA_CELLS, numbersOf, operand, orderKey, parseNumericText, singleCellValue, textEquals, textOperandMatch, toBool, toNum,
+  MAX_AREA_CELLS, numberOf, numbersOf, operand, orderKey, parseNumericText, singleCellValue, textEquals, textOperandMatch, toBool, toNum,
   toScalar, toStr,
 } from './formula-values.js';
 export type { FormulaEvaluation } from './formula-values.js';
@@ -883,11 +883,14 @@ function binary(op: string, l: EvalValue, r: EvalValue): EvalValue {
     if (result) return result;
   }
   if (!isMulti(l) && !isMulti(r)) return applyBinary(op, toScalar(l), toScalar(r));
-  // An error is passed on, not raised again, which takes far longer. The one of
-  // a text that is not a number comes before that of the right operand.
+  // An error is passed on, not raised again, which takes far longer.
   const arithmetic = /[-+*/^]/u.test(op);
-  return broadcast([l, r], ([a, b]) => (a instanceof FormulaErrorValue ? a
-    : b instanceof FormulaErrorValue && !(arithmetic && typeof a === 'string') ? b : applyBinary(op, a!, b!)));
+  return broadcast([l, r], ([a, b]) => {
+    let x = a!;
+    let y = b!;
+    if (arithmetic && (typeof x === 'string' || typeof y === 'string')) { x = numberOf(x); y = numberOf(y); }
+    return x instanceof FormulaErrorValue ? x : y instanceof FormulaErrorValue ? y : applyBinary(op, x, y);
+  });
 }
 
 function power(base: number, exponent: number): EvalScalar {
@@ -1038,7 +1041,10 @@ function evaluateNode(n: FormulaNode, ctx: SheetCtx): EvalValue {
 }
 
 function unary(e: FormulaNode, ctx: SheetCtx, f: (v: number) => number): EvalValue {
-  return broadcast([evaluate(e, ctx)], (v) => f(toNum(v[0]!)));
+  return broadcast([evaluate(e, ctx)], (v) => {
+    const n = numberOf(v[0]!);
+    return n instanceof FormulaErrorValue ? n : f(n);
+  });
 }
 
 // Argument counts of the supported functions, from their signatures in
@@ -1239,7 +1245,7 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: SheetCtx): EvalVal
       if (!isMulti(test)) return toBool(test) ? arg(1) : argNodes.length > 2 ? arg(2) : false;
       // An element that selects an empty cell is 0, as in MIN(IF(…)).
       return broadcast([test, arg(1), argNodes.length > 2 ? arg(2) : false],
-        ([t, a, b]) => (toBool(t!) ? a : b) ?? 0);
+        ([t, a, b]) => (t instanceof FormulaErrorValue ? t : toBool(t!) ? a : b) ?? 0);
     }
     case 'CHOOSE': {
       const index = arg(0);
@@ -1304,8 +1310,19 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: SheetCtx): EvalVal
     ? run(values, ctx, (i) => values[i] instanceof EvalArray || referenceRect(argNodes[i]!, ctx) !== null)
     : callBuiltin(name, values, ctx));
   if (!args.some((a, i) => isMulti(a) && !isArea(i))) return call(args);
-  return broadcast(args.map((a, i) => (isArea(i) ? null : a)),
-    (values) => toScalar(call(values.map((v, i) => (isArea(i) ? args[i]! : v)))));
+  // How many arguments the function converts to numbers before anything else.
+  const numbers = /^(ROUND.*|INT|TRUNC|CEILING|FLOOR|MOD|POWER|SQRT|ABS|SIGN|EXP|LN|LOG10|VALUE|DATE|YEAR|MONTH|DAY)$/u.test(name) ? 3 : Number(name === 'WEEKDAY');
+  const raises = !run && !name.startsWith('IS');
+  return broadcast(args.map((a, i) => (isArea(i) ? null : a)), (values) => {
+    // As in `binary`, an error is passed on where the function would raise it:
+    // for one of these numbers, and for the first argument of the others.
+    for (let i = 0; raises && i < values.length && i < (numbers || 1); i++) {
+      const v = numbers ? numberOf(values[i]!) : values[i]!;
+      if (v instanceof FormulaErrorValue) return v;
+      values[i] = v;
+    }
+    return toScalar(call(values.map((v, i) => (isArea(i) ? args[i]! : v))));
+  });
 }
 
 /** Functions of already evaluated arguments. An area reaches only the

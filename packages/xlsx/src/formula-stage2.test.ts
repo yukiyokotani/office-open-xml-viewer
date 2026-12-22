@@ -373,6 +373,17 @@ describe('long texts', () => {
     expect(codes('&')).toEqual(['#N/A', '#REF!', '#REF!', '#REF!']);
   });
 
+  it.each(['INT(X)', 'VALUE(X)', 'MONTH(X)', 'WEEKDAY(X,Y)', 'ROUND(X,Y)', 'MOD(X,Y)', 'DATE(2024,X,Y)', 'LEFT(X,Y)', 'FIND("x",X,Y)', 'IF(X=1,1,7)', 'ISERR(X)', '-X', 'X^Y'])(
+    'gives the elements of %s the results and errors of single cells', (formula) => {
+      const kinds = [n(1, 1, -3), n(1, 1, 45_000), t(1, 1, 'x'), t(1, 1, '3'), t(1, 1, ''), b(1, 1, true), at(1, 1, { type: 'empty' }), e(1, 1, '#N/A'), e(1, 1, '#REF!')];
+      const cells = kinds.flatMap((x, i) => kinds.map((y, j) => [i * kinds.length + j + 1, x, y] as const)).flatMap(([row, x, y]) => [{ ...x, row }, { ...y, row, col: 2 }]);
+      const of = (x: string, y: string) => codeIn(cells)(formula.replace('X', x).replace('Y', y));
+      for (let r = 1; r <= kinds.length ** 2; r++) {
+        const single = of(`A${r}`, `B${r}`);
+        expect([r, codeIn(cells)(`INDEX(${formula.replace('X', `A${r}:A${r + 1}`).replace('Y', `B${r}`)},1)`)]).toEqual([r, single]);
+      }
+    });
+
   it('orders mixed-case cell text with the native fold', () => {
     const cells = Array.from({ length: 4 }, (_, i) => t(i + 1, 1, i % 2 ? 'Ab' : 'aB'));
     expect(evalIn(cells)('COUNTIF($A$1:$A$4,"<z")')).toEqual(value(4));
