@@ -33,6 +33,7 @@ import {
 import { ExactConvergenceError, convergeExactState } from './convergence.js';
 import { LayoutInvariantError } from './diagnostics.js';
 import type {
+  AcquiredTableBlock,
   BodyAcquisitionLocation,
   BodyLayoutSession,
   BodyTableContinuationCursor,
@@ -2049,6 +2050,13 @@ function takeInFlowTableFragment(
   return Object.freeze({ kind: 'fragment' as const, result, fragment: result.fragment! });
 }
 
+function deferredCellFootnote(
+  result: ReturnType<typeof takeTableFragment>,
+): Pick<AcquiredTableBlock, 'deferCellFootnote'> {
+  if (result.cellUnitPastBand) return { deferCellFootnote: 'note-page' };
+  return result.defersFootnote ? { deferCellFootnote: 'next-page' } : {};
+}
+
 function inFlowFragmentCharge(
   result: ReturnType<typeof takeTableFragment>,
   fragment: NonNullable<ReturnType<typeof takeTableFragment>['fragment']>,
@@ -2056,7 +2064,7 @@ function inFlowFragmentCharge(
   return {
     blockExtentPt: fragment.advancePt,
     ...(result.placedWholePastBand || result.endsPageWithoutHeaderRows ? { endsPhysicalPage: true as const } : {}),
-    ...(result.cellUnitPastBand || result.defersFootnote ? { deferCellFootnote: true as const } : {}),
+    ...deferredCellFootnote(result),
     ...(result.clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
     ...(fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: fragment.unpaintedOverflowPt }
@@ -2351,7 +2359,7 @@ function measureAdjacentGroupAt(
     ...(result.placedWholePastBand || (result.endsPageWithoutHeaderRows && nextGroupCursor === null)
       ? { endsPhysicalPage: true as const } : {}),
     // Clipped for an authored track as one table is (inFlowFragmentCharge).
-    ...(result.cellUnitPastBand || result.defersFootnote ? { deferCellFootnote: true as const } : {}),
+    ...deferredCellFootnote(result),
     ...(result.clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
     ...(result.fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: result.fragment.unpaintedOverflowPt }

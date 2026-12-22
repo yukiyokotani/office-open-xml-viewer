@@ -5404,16 +5404,21 @@ function* paginateBodyPassSteps(
           block.relocationBlockExtentPt ?? block.blockExtentPt;
         // #2505, Windows Word mode 15: the over-page line occupies
         // the band alone. Its reference stays here, its note starts on
-        // the following page through the normal continuation queue.
+        // the following page through the normal continuation queue, with no
+        // body content there (`note-page`). Before mode 15 the line below
+        // repeated header rows defers its note as well, but the body goes on
+        // on that page above it (`next-page`): the note stays queued.
         // Apply the same queue policy to a covered page with no separate
         // note controller. The row already charges zero. Subtracting
         // a note reserve still offers zero, so retrying repeats the same
         // fragment. Commit it once and drain its notes without body content.
         // Even if every later page is covered, overflow recovery consumes
         // at least one indivisible note unit per note-only page.
-        const noteAlone = notes.ids.length > 0 && (acquired.deferCellFootnote === true
+        const noteAlone = notes.ids.length > 0 && (acquired.deferCellFootnote === 'note-page'
           || (emptyBodyInterval && !noteController && acquired.uprightBlockEndPt === undefined && flowChargePt(acquired) === 0));
-        if (noteAlone) notes = deferredFootnotes(notes.ids);
+        if (noteAlone || (notes.ids.length > 0 && acquired.deferCellFootnote === 'next-page')) {
+          notes = deferredFootnotes(notes.ids);
+        }
         // WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT is unmeasured beside
         // footnotes, whose area starts at the band end: a row painted past
         // the band would lie over them. A fragment that admits notes is

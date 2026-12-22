@@ -429,10 +429,12 @@ describe('authored modes and page breaks', () => {
   });
 });
 
-const overPageLineTable = table(
+const overPageLineThen = (rest = '') => table(
   row(para('H'), HEADER + '<w:trHeight w:val="1680" w:hRule="exact"/>')
-  + row(para('T', true).replace('<w:p>', '<w:p><w:pPr><w:spacing w:line="2200" w:lineRule="exact"/></w:pPr>')),
+  + row(para('T', true).replace('<w:p>', '<w:p><w:pPr><w:spacing w:line="2200" w:lineRule="exact"/></w:pPr>'))
+  + rest,
 );
+const overPageLineTable = overPageLineThen();
 
 describe.each([15 as const, undefined])('two-column footnotes in mode %s', mode => {
   it('keeps both notes with their references when keepLines exceeds a fresh column', () => {
@@ -451,6 +453,26 @@ describe('Windows Word round 3 (#2505)', () => {
     // Without a mode as docx-145 (Word for Windows) places it.
     expect(pages.map(page => page.layers.notes.length)).toEqual([0, 0, 1]);
     expect(extentsOf(pages)[1]).toEqual([100, mode ? 110 : 194, false]);
+  });
+
+  // The Word control (mode 15 and none) has a row and a paragraph after the
+  // line. Mode 15 gives the note a page of its own; without a mode the body
+  // goes on above the note, and the header row is not repeated there.
+  it.each([
+    [15 as const, ['H', 'T,1', '', 'H,R3', 'AFTER'], ['', '', 'NOTE', '', '']],
+    [undefined, ['H', 'H,T,1', 'R3,AFTER'], ['', '', 'NOTE']],
+  ] as const)('goes on after a footnoted over-page line in mode %s', (mode, body, notes) => {
+    const pages = layout(overPageLineThen(row(para('R3'))) + para('AFTER'), { mode, footnote: true });
+    expect(textsOf(pages)).toEqual(body);
+    expect(textsOf(pages, 'notes').map((text) => text.replace(/^1,/, ''))).toEqual(notes);
+  });
+
+  // The note that waits keeps the ordinary footnote queue: a note of two
+  // pages prints once and in order, and the next row follows it.
+  it('continues a long note of a footnoted over-page line before the next row', () => {
+    const pages = layout(overPageLineThen(row(para('R3'))) + para('AFTER'), { footnote: [lines('N', 15)] });
+    expect(textsOf(pages, 'notes').join(',').match(/N\d\d/g)).toEqual(Array.from({ length: 15 }, (_, i) => `N${String(i + 1).padStart(2, '0')}`));
+    expect(textsOf(pages).filter((text) => text.includes('R3'))).toEqual(['R3,AFTER']);
   });
 
   describe.each([11, 12, 13, 14, 15])('a %i-line default header', height => {

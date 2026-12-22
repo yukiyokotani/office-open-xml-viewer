@@ -443,8 +443,8 @@ export interface TableFragmentResult {
    * painted unclipped past its band (WORD_OVER_BAND_CELL_UNIT). */
   readonly cellUnitPastBand?: true;
   /** The fragment ends with a footnoted row placed whole past the band below
-   * repeated header rows: its notes start on the next page
-   * (WORD_REPEATED_HEADER_ROW_ADMISSION, round 3). */
+   * repeated header rows: its notes start on the next page, where the body
+   * goes on above them (WORD_REPEATED_HEADER_ROW_ADMISSION, round 3). */
   readonly defersFootnote?: true;
   readonly nextCursor: TableFragmentCursor | null;
   readonly requiresFreshPage: boolean;

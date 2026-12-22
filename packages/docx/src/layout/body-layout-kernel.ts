@@ -211,7 +211,11 @@ export interface AcquiredTableBlock {
   /** The fragment is a whole row placed past a story-narrowed band: the
    * physical page ends with it (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). */
   readonly endsPhysicalPage?: true;
-  readonly deferCellFootnote?: true;
+  /** The notes of the fragment start on the following page: on a page of
+   * their own (`note-page`, WORD_OVER_BAND_CELL_UNIT), or at the foot of the
+   * page the body goes on with (`next-page`,
+   * WORD_REPEATED_HEADER_ROW_ADMISSION before mode 15). */
+  readonly deferCellFootnote?: 'note-page' | 'next-page';
   /** Clipped at the band end because a row's authored exact or atLeast track
    * exceeds every band (table-pagination.ts TableFragmentResult). */
   readonly clipsAuthoredTrack?: true;

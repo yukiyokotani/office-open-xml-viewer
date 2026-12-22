@@ -1248,9 +1248,9 @@ describe('headers and footers taller than the body area before compatibility mod
       const pages = ordinaryPages([header, { ...row(''), cells: [footnoted(110)] }, row('r3')], settings);
       expect(bodyTops(pages)).toEqual(settings
         ? [[['hd', 20]], [['r1', 20]], [], [['hd', 20], ['r3', 104]], [['p', 20]]]
-        : [[['hd', 20]], [['hd', 20], ['r1', 104]], [], [['r3', 20], ['p', 30]]]);
+        : [[['hd', 20]], [['hd', 20], ['r1', 104]], [['r3', 20], ['p', 30]]]);
       expect(bodyTables(pages).flat().every(node => !node.clipBounds)).toBe(true);
-      expect(pages.map((page) => page.layers.notes.length)).toEqual(settings ? [0, 0, 1, 0, 0] : [0, 0, 1, 0]);
+      expect(pages.map((page) => page.layers.notes.length)).toEqual(settings ? [0, 0, 1, 0, 0] : [0, 0, 1]);
     }
   });
 
