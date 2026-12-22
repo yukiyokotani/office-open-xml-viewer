@@ -1148,8 +1148,9 @@ pub struct ChartModel {
     /// the renderer then falls back to its own `CHART_PALETTE`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chartex_accents: Option<Vec<String>>,
-    /// Total color set from the linked Chart Colors part: contained colors
-    /// repeated for every authored variation (MS-ODRAWXML §2.8.3.2).
+    /// Colors of the automatically colored objects, from the linked Chart
+    /// Colors part. A linear `meth` is already applied, so an object takes the
+    /// entry at its index modulo the length under every method.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chartex_color_palette: Option<Vec<Option<String>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

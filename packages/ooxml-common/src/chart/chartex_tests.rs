@@ -1406,9 +1406,11 @@ mod tests {
             model.chartex_color_style_method.as_deref(),
             Some("acrossLinear")
         );
+        // One series is one automatically colored object; the whole color set
+        // stays reachable for fixed indexes below.
         assert_eq!(
-            model.chartex_color_palette.as_deref(),
-            Some(&[Some("4472C4".to_string()), None, Some("ED7D31".to_string()),][..]),
+            model.chartex_color_palette,
+            Some(vec![Some("4472C4".to_string())]),
         );
         let point = model.chartex_data_point_style.expect("point role");
         assert_eq!(point.fill_color_index, Some(2));
@@ -1455,22 +1457,16 @@ mod tests {
                 .chartex_data_point_style
                 .expect("wrapped point role")
                 .fill_colors,
-            Some(fixed_fills.clone()),
+            Some(vec![fixed_fills[0].clone(); 3]),
         );
 
         let line = model.chartex_data_point_line_style.expect("line role");
         assert_eq!(line.line_color_index, Some(0));
-        assert_eq!(line.line_colors, Some(vec![Some("4472C4".to_string()); 3]));
+        assert_eq!(line.line_colors, Some(vec![Some("4472C4".to_string())]));
 
         let marker = model.chartex_data_point_marker_style.expect("marker role");
-        assert_eq!(
-            marker.fill_colors,
-            Some(vec![Some("AA5500".to_string()); 3])
-        );
-        assert_eq!(
-            marker.line_colors,
-            Some(vec![Some("ED7D31".to_string()); 3])
-        );
+        assert_eq!(marker.fill_colors, Some(vec![Some("AA5500".to_string())]));
+        assert_eq!(marker.line_colors, Some(vec![Some("ED7D31".to_string())]));
 
         let unresolved_style = style.replace(
             "mods=\"ignoreCSTransforms\"><cs:styleClr val=\"2\"",
@@ -1493,6 +1489,76 @@ mod tests {
                 .line_colors,
             None,
         );
+    }
+
+    #[test]
+    fn linear_chart_colors_follow_the_object_count_of_each_chartex_family() {
+        let row = |names: &[&str]| {
+            names
+                .iter()
+                .enumerate()
+                .map(|(index, name)| format!(r#"<cx:pt idx="{index}">{name}</cx:pt>"#))
+                .collect::<String>()
+        };
+        let sizes = (0..4)
+            .map(|index| format!(r#"<cx:pt idx="{index}">1</cx:pt>"#))
+            .collect::<String>();
+        let model = |layout: &str, levels: &[&[&str]], series_count: usize| {
+            let levels = levels
+                .iter()
+                .map(|names| format!(r#"<cx:lvl ptCount="4">{}</cx:lvl>"#, row(names)))
+                .collect::<String>();
+            let series =
+                format!(r#"<cx:series layoutId="{layout}"><cx:dataId val="0"/></cx:series>"#)
+                    .repeat(series_count);
+            let xml = format!(
+                r#"<cx:chartSpace xmlns:cx="{CX_NS}" xmlns:a="{A_NS}"><cx:chartData><cx:data id="0"><cx:strDim type="cat">{levels}</cx:strDim><cx:numDim type="size"><cx:lvl ptCount="4">{sizes}</cx:lvl></cx:numDim></cx:data></cx:chartData><cx:chart><cx:plotArea><cx:plotAreaRegion>{series}</cx:plotAreaRegion></cx:plotArea></cx:chart></cx:chartSpace>"#
+            );
+            let style = format!(
+                r#"<cs:chartStyle xmlns:cs="{CS_NS}" xmlns:a="{A_NS}"><cs:dataPoint><cs:fillRef idx="1"><cs:styleClr val="auto"/></cs:fillRef><cs:spPr><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></cs:spPr></cs:dataPoint></cs:chartStyle>"#
+            );
+            let colors = format!(
+                r#"<cs:colorStyle xmlns:cs="{CS_NS}" xmlns:a="{A_NS}" meth="withinLinear"><a:schemeClr val="accent1"/></cs:colorStyle>"#
+            );
+            let document = chart_space_of(&xml);
+            parse_chartex_part(
+                document.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    style_xml: Some(&style),
+                    color_style_xml: Some(&colors),
+                    ..Default::default()
+                },
+            )
+            .expect("ChartEx parses")
+        };
+        let leaves: &[&str] = &["a", "b", "c", "d"];
+        let branches: &[&str] = &["X", "Y", "X", "Y"];
+        for (layout, levels, series_count, expected) in [
+            ("sunburst", &[leaves, branches][..], 1, 2),
+            ("treemap", &[leaves, branches][..], 1, 2),
+            // A treemap keeps repeated one-level rows apart; a sunburst
+            // merges them.
+            ("sunburst", &[branches][..], 1, 2),
+            ("treemap", &[branches][..], 1, 4),
+            ("waterfall", &[leaves][..], 1, 3),
+            ("funnel", &[leaves][..], 1, 1),
+            ("clusteredColumn", &[leaves][..], 3, 3),
+        ] {
+            let model = model(layout, levels, series_count);
+            let palette = model.chartex_color_palette.expect("colors");
+            assert_eq!(palette.len(), expected, "{layout}");
+            let distinct = palette.iter().collect::<std::collections::HashSet<_>>();
+            assert_eq!(distinct.len(), expected, "{layout}");
+            // The linked data-point role and the style-less path agree.
+            assert_eq!(
+                model
+                    .chartex_data_point_style
+                    .and_then(|style| style.fill_colors),
+                Some(palette),
+                "{layout}"
+            );
+        }
     }
 
     #[test]

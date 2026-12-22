@@ -33,10 +33,10 @@ pub(super) fn parse_classic_impl(
     let color_style = color_style_xml.and_then(|xml| parse_chart_color_style(xml, color_resolver));
     let unresolved_color_style_palette =
         (color_style_xml.is_some() && color_style.is_none()).then(|| vec![None]);
-    let chart_style_color_method = color_style.as_ref().map(|(method, _)| method.clone());
+    let chart_style_color_method = color_style.as_ref().map(|style| style.method.clone());
     let chart_style_color_palette = color_style
         .as_ref()
-        .map(|(_, palette)| palette.clone())
+        .map(|style| style.colors.clone())
         .or_else(|| unresolved_color_style_palette.clone());
     let theme_style_palette = style_doc.as_ref().and_then(|_| {
         let colors = (0..6)
@@ -44,8 +44,12 @@ pub(super) fn parse_classic_impl(
             .collect::<Vec<_>>();
         colors.iter().any(Option::is_some).then_some(colors)
     });
-    let style_palette = chart_style_color_palette
-        .as_deref()
+    // The linked roles that classic charts consume are single objects, not
+    // data points, so a linear method leaves its colors plain here.
+    let style_palette = color_style
+        .as_ref()
+        .map(ChartColorStyle::fixed_colors)
+        .or(unresolved_color_style_palette.as_deref())
         .or(theme_style_palette.as_deref());
     let mut chart_style_roles = if style_xml.is_some() && style_doc.is_none() {
         Some(unreadable_chart_style_role_table())
@@ -55,7 +59,7 @@ pub(super) fn parse_classic_impl(
                 document.root_element(),
                 color_resolver,
                 style_palette,
-                chart_style_color_method.as_deref(),
+                style_palette,
                 image_resolver,
             )
             .or_else(|| {
