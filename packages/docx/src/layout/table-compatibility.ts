@@ -5,7 +5,7 @@ import type { DocxCompatProfile } from './compat-profile.js';
 import { stableFingerprint } from './fingerprint.js';
 import type { ParagraphLayoutSource, ParagraphAcquisitionInput } from './text.js';
 import type { TableLayoutSource } from './table-source-acquisition.js';
-import type { TableColumnLayoutInput, LayoutRect, SourceRef, FloatingTablePositionInput, TableCellLayoutInput, TableBorderInput } from './types.js';
+import type { TableColumnLayoutInput, LayoutRect, SourceRef, FloatingTablePositionInput, TableCellLayoutInput, TableBorderInput, UprightResourceOrientation } from './types.js';
 
 export const WORD_CELL_OWNED_GRID_FRAME = defineCompatibilityRule({
   id: 'word-cell-owned-grid-frame',
@@ -91,6 +91,26 @@ export const WORD_ROTATED_CELL_AUTO_FIT_WIDTH = defineCompatibilityRule({
   description: 'In an AutoFit table the least and the preferred width of a tbRl, btLr or tbRlV cell is the extent of its unwrapped lines across the column (one line for each paragraph and line break, with paragraph spacing and line spacing) plus its left and right margins; the length of the text and its indents take no part, and a larger tcW holds. Evidence: Windows Word 16.0.20625 PDF exports of self-authored three column tables (Calibri 11pt, modes 14 and 15 alike), rotated column width by content: one 11pt line 15.0pt for one short word, two words, seven words, one long word, noWrap and a 20pt indent, with tcW automatic or 10pt; 24pt text 31.2pt with tcW 25pt; two paragraphs or a line break 28.8pt; three paragraphs 42.6pt; 12pt before and after 39.0pt; line spacing 1.5 22.0pt; left and right cell margins of 20pt 54.1pt; tcW 25pt and 50pt hold one line at 25pt and 50pt; a cell of one empty paragraph 1.3pt, as word-autofit-empty-paragraph-content-width; sizes 6, 8, 9, 10, 12, 14, 16, 20 and 36pt give the rotated line (WORD_VERTICAL_LINE_CENTRED_BOX, 13.8pt at 11pt) plus 1.2pt. Rules of 3pt and 6pt widen the column by 1.5 times their width (18.0 and 22.6pt with a line of 13.8pt), of which the library takes the part its content inset has. Three ideographs of 11pt MS Mincho stand 16.0pt wide, more than the library gives them.',
 });
 
+export const WORD_ROTATED_CELL_INLINE_PICTURE_EXTENT = defineCompatibilityRule({
+  id: 'word-rotated-cell-inline-picture-extent',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'rotated-cell-inline-picture-matrix',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'An inline picture in a tbRl or btLr cell stays upright at its §20.4.2.7 wp:extent, as word-vertical-inline-picture-upright-extent has it on a vertical page: its physical height is its advance along the line and its physical width its extent across the line. Evidence: Windows Word 16.0.20625 PDF exports of self-authored tables with a 100pt by 150pt cell (Calibri 11pt, compatibility modes 14 and 15 alike), 21 cells for each direction: 40 by 30pt, 30 by 60pt, 90 by 20pt, 20 by 90pt, 120 by 30pt and 30 by 170pt pictures alone and before text, between two words, after text that wraps, two in one line, centred and at the end, with 10pt before and after, with line spacing 2 and exactly 20pt; the picture was never turned, the next word started one picture height further, and the line grew to the picture width. In a tbRl cell every picture stood in the place the line leaves for it. In a btLr cell Word leaves that place empty and paints the picture as far from the top of the cell as the place is from the bottom, over other text where there is some; the library keeps the picture in its place. Charts take the same extent; inline shapes are unmeasured and keep theirs.',
+});
+
+/** WORD_ROTATED_CELL_INLINE_PICTURE_EXTENT: the turn whose extents an inline
+ * picture of the cell takes in its line. */
+export function wordRotatedCellInlinePictureTurn(
+  mode: 'vert' | 'vert270' | 'eaVert',
+): UprightResourceOrientation {
+  return mode === 'vert270' ? 'upright-physical-counter-clockwise' : 'upright-physical';
+}
+
 export const WORD_AUTOFIT_EMPTY_PARAGRAPH_CONTENT_WIDTH = defineCompatibilityRule({
   id: 'word-autofit-empty-paragraph-content-width',
   evidence: {
@@ -162,6 +182,32 @@ export function wordAutofitEmptyParagraphHasNoIntrinsicContent(
   paragraph: Pick<ParagraphLayoutSource, 'runs' | 'numbering'>,
 ): boolean {
   return paragraph.runs.length === 0 && paragraph.numbering == null;
+}
+
+export const WORD_AUTOFIT_WRAPPING_PICTURE_WIDTH = defineCompatibilityRule({
+  id: 'word-autofit-wrapping-picture-width',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'autofit-floating-picture-column-matrix',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'In an AutoFit table the least and the preferred content width of a cell is at least the wp:extent width of its widest DrawingML picture that wraps text (square, tight, or top and bottom) with layoutInCell on; nothing is added for the text beside it. Evidence: Windows Word 16.0.20625 PDF exports of self-authored three column tables (Calibri 11pt, 0.5pt rules), 78 cells each for horizontal text in compatibility modes 12, 14 and 15 and for btLr text in modes 14 and 15, all with the same widths: a 40pt picture makes the column 40.1pt alone, before one word of 23.4pt, and with that word in an earlier or later paragraph; 10, 80, 120 and 300pt pictures make it as wide; two pictures of 40 and 60pt, one below or beside the other, make it 60.0pt; longer text decides when it is wider; left and right margins of 5pt and 20pt are added; offsets of -30pt to 100pt from the column, margin or page, left, centre and right alignment, distances of 9pt and vertical offsets change nothing; a tcW of 60pt holds and one of 25pt does not; a fixed layout keeps 25pt. A picture without wrapping, or with layoutInCell off, leaves the column to the text. The width is the one on the page in a rotated cell too (word-rotated-cell-inline-picture-extent). A wp14:sizeRelH of 0, which Word writes on most pictures, means the extent. Through wrapping, other wp14 relative sizes, VML pictures, grouped pictures, shapes and charts are unmeasured and add nothing.',
+});
+
+/** WORD_AUTOFIT_WRAPPING_PICTURE_WIDTH: width of the widest such picture of
+ * a cell paragraph, 0 without one. */
+export function wordAutofitWrappingPictureWidthPt(paragraph: Pick<ParagraphLayoutSource, 'runs'>): number {
+  let widthPt = 0;
+  for (const run of paragraph.runs) {
+    const anchor = run.type === 'image' && 'anchorAcquisitionInput' in run ? run.anchorAcquisitionInput : undefined;
+    if (!anchor || anchor.vml === true || anchor.group !== null || (anchor.relativeSize.horizontal?.fraction ?? 0) !== 0
+      || anchor.behavior.layoutInCell !== true
+      || !(anchor.wrap.kind === 'square' || anchor.wrap.kind === 'tight' || anchor.wrap.kind === 'topAndBottom')) continue;
+    widthPt = Math.max(widthPt, anchor.extent.widthPt ?? 0);
+  }
+  return widthPt;
 }
 
 export const WORD_EXACT_ROW_HEIGHT_BOTTOM_PADDING = defineCompatibilityRule({

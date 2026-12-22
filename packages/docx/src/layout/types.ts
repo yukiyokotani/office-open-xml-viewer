@@ -265,6 +265,9 @@ export interface DrawingLayout extends LayoutNodeBase {
      * only the block interval of the cell clip
      * (wordExactRowDrawingKeepsBlockIntervalOnly). */
     exactRowBlockClip?: true;
+    /** WORD_ROTATED_CELL_FLOATING_PICTURE: painted without the clip of its
+     * rotated cell. */
+    escapesRotatedCellClip?: true;
     /** A DOCX text-box story's VML shape placed from the page origin
      * (WORD_STORY_VML_PAGE_POSITION): its text box paints and indexes it in
      * the box's host frame, outside the box's transform and clip. */

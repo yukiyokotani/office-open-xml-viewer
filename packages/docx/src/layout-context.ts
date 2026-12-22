@@ -23,7 +23,7 @@ import {
   establishedDocumentKinsoku,
 } from './layout/line-compatibility.js';
 import type { NumberingMarkerGeometry } from './layout/numbering-marker.js';
-import type { SectionFlow } from './layout/types.js';
+import type { SectionFlow, UprightResourceOrientation } from './layout/types.js';
 import type {
   BodyElement,
   ColumnGeom,
@@ -114,6 +114,8 @@ export interface StoryContext {
    * turns it (WORD_VERTICAL_LINE_CENTRED_BOX frame lines): tbRlV keeps East
    * Asian glyphs upright, tbRl and btLr turn every glyph. */
   readonly verticalCell?: 'rotated' | 'upright';
+  /** wordRotatedCellInlinePictureTurn of such a cell. */
+  readonly verticalCellPictureTurn?: UprightResourceOrientation;
   /** A text-box story whose outermost host is a header or footer
    * (`word-header-footer-off-line-grid`). */
   readonly headerFooterHosted?: true;
