@@ -99,12 +99,13 @@ it('checks visible merged right border whose style comes from unloaded bottom co
 });
 
 it('checks CF in the frozen row', () => {
+  // A500 is not loaded yet and compares as 0, so 5 > A500 holds only until it is.
   const partial = worksheet(false);
   partial.freezeRows = 1;
   partial.rows = Array.from({length: 128}, (_, i) => ({index: i + 1, height: null, cells: []}));
   partial.rows[0].cells = [{row: 1, col: 1, value: {type: 'number', number: 5}, styleIndex: 0}];
   partial.conditionalFormats = [{sqref: [{top:1, left:1, bottom:1, right:1}], rules:[{type:'cellIs', operator:'greaterThan', formulas:['A500'], dxfId:0, priority:1}]}];
-  const full = {...partial, rows: [...partial.rows, {index:500, height:null, cells:[{row:500, col:1, value:{type:'number', number:3}, styleIndex:0}]}]} as Worksheet;
+  const full = {...partial, rows: [...partial.rows, {index:500, height:null, cells:[{row:500, col:1, value:{type:'number', number:7}, styleIndex:0}]}]} as Worksheet;
   const styles = {...STYLES, dxfs: [{font:null, border:null, fill:{patternType:'solid', fgColor:'#FF0000', bgColor:'#FF0000'}}]} as Styles;
   const viewport = {row: 2, col: 1, rows: 29, cols: 12};
   expect(viewportPreviewBlocker(partial, { ...viewport, row: 1, rows: 30 }, 128)).toBe('conditional-format-range');

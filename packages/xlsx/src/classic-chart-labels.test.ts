@@ -38,7 +38,7 @@ function classicChart(
     <c:ser><c:idx val="0"/><c:order val="0"/>
       <c:spPr>${seriesStyle}</c:spPr>
       ${column ? '' : '<c:marker><c:symbol val="none"/></c:marker>'}${trendline}
-      <c:cat>${numLit(categories)}</c:cat><c:val>${numLit(values)}</c:val>
+      <c:cat>${numLit(categories)}</c:cat><c:val>${numLit(values)}</c:val>${column ? '' : '<c:smooth val="0"/>'}
     </c:ser>${column ? '<c:gapWidth val="0"/>' : ''}<c:axId val="1"/><c:axId val="2"/></c:${chartType}>
     <c:${categoryAxis}><c:axId val="1"/><c:scaling/><c:axPos val="b"/>
       <c:numFmt formatCode="General" sourceLinked="0"/><c:majorTickMark val="none"/><c:tickLblPos val="nextTo"/>

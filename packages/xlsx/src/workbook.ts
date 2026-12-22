@@ -67,7 +67,7 @@ import { selectSheetVisibility } from './sheet-visibility.js';
 import { renderWorksheetViewport, xlsxRenderCommitGuardOf } from './render-orchestrator.js';
 import { xlsxWorksheetShapeLineFamilies } from './font-requests.js';
 import { cellDisplayTexts, formatCellValue } from './number-format.js';
-import { beginCfPass, compileCf, evaluateCf } from './conditional-format.js';
+import { beginCfPass, compileCf, evaluateCf, textRules } from './conditional-format.js';
 import {
   addWorksheetUsage,
   addWorksheetCacheUsage,
@@ -1626,14 +1626,12 @@ export class XlsxWorkbook {
     const parsed = this.parsedWorkbook;
     if (!parsed) return () => ({ text: '' });
     const styles = parsed.styles;
-    const cf = ws.conditionalFormats?.length ? compileCf(ws) : null;
+    const dxfs = styles.dxfs ?? [];
+    const cf = ws.conditionalFormats?.length ? compileCf(ws, undefined, dxfs) : null;
+    if (cf) beginCfPass(cf);
+    const rules = cf ? textRules(cf, dxfs) : [];
     return (cell) => {
-      // Find visits the whole sheet rather than one painted viewport, so each
-      // cell gets a fresh pass budget instead of sharing one across the sheet
-      // (a shared budget would drop CF number formats past an arbitrary row).
-      // Per-evaluation work stays bounded as before (see wildcardStepLimit).
-      if (cf) beginCfPass(cf);
-      const numFmt = cf ? evaluateCf(cell, cell.row, cell.col, cf, styles.dxfs ?? []).numFmt : null;
+      const numFmt = cf ? evaluateCf(cell, cell.row, cell.col, cf, dxfs, rules).numFmt : null;
       return cellDisplayTexts(cell, styles, numFmt, ws.date1904, this.regionalFormat);
     };
   }

@@ -23,6 +23,36 @@ mod tests {
     }
 
     #[test]
+    fn title_overlay_is_kept_and_defaults_to_true_only_when_present() {
+        for (overlay, expected) in [
+            ("", None),
+            ("<c:overlay/>", Some(true)),
+            (r#"<c:overlay val="1"/>"#, Some(true)),
+            (r#"<c:overlay val="0"/>"#, Some(false)),
+        ] {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
+                    xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart>
+                  <c:title><c:tx><c:rich><a:p><a:r><a:t>Title</a:t></a:r></a:p></c:rich></c:tx>{overlay}</c:title>
+                  <c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:val><c:numLit>
+                    <c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt>
+                  </c:numLit></c:val></c:ser></c:barChart></c:plotArea>
+                  <c:legend><c:overlay val="1"/></c:legend>
+                </c:chart></c:chartSpace>"#
+            );
+            let model = parse_chart_part(
+                chart_space_of(&xml).root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("chart model");
+            assert_eq!(model.title_overlay, expected, "{overlay}");
+        }
+    }
+
+    #[test]
     fn legend_overlay_and_entry_overrides_preserve_index_delete_and_text_properties() {
         let xml = r#"<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
                 xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">

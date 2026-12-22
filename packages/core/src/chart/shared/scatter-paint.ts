@@ -24,18 +24,19 @@ import { sharedCategoriesNumeric } from '../category-spacing.js';
 
 
 /** Whether {@link drawScatterSeriesLayer} draws a series' connecting line as
- * a smoothed curve under the group's `scatterStyle`. */
+ * a smoothed curve. The series' own `smooth` counts, as in Office: Word and
+ * Excel draw a curve in a `lineMarker` group too when it says so or is left
+ * out. A model without it follows the group's `scatterStyle`. */
 export function scatterSeriesDrawsSmoothLine(
   series: ChartSeries,
   style: string,
   isBubble: boolean,
 ): boolean {
-  const groupDrawsSmooth = style === 'smooth'
-    || style === 'smoothMarker'
-    || style === 'smoothNoMarker';
-  const automaticPointStyle = style === 'marker'
-    && hasFilteredScatterAutomaticPointStyle(series);
-  return (!automaticPointStyle && style === 'marker' && !isBubble) || groupDrawsSmooth;
+  if (style === 'none') return false;
+  if (style === 'marker' && (isBubble || hasFilteredScatterAutomaticPointStyle(series))) return false;
+  return series.smooth ?? (
+    style === 'marker' || style === 'smooth' || style === 'smoothMarker' || style === 'smoothNoMarker'
+  );
 }
 
 /** X and Y extents of the smoothed curve a scatter series draws (see
@@ -161,7 +162,7 @@ export function drawScatterSeriesLayer(
   bubbleSettings?: BubbleGroupSettings,
 ): void {
   const plotRect = { x: px0, y: py0, w: pw, h: ph };
-  const groupDrawsLines = style === 'line' || style === 'lineMarker' || style === 'lineNoMarker';
+  const groupDrawsLines = style !== 'none' && !(style === 'marker' && isBubble);
   const hideMarkersByStyle = markersSuppressedByChartStyle(
     'scatter', chart.chartType, style, chart.radarStyle,
   );
@@ -191,7 +192,7 @@ export function drawScatterSeriesLayer(
       && hasFilteredScatterAutomaticPointStyle(s);
     const drawLines = automaticPointStyle || groupDrawsLines;
     const drawSmooth = scatterSeriesDrawsSmoothLine(s, style, isBubble);
-    if (drawLines || drawSmooth) {
+    if (drawLines) {
       const pts: IndexedLinePoint[] = [];
       for (let ci = 0; ci < s.values.length; ci++) {
         const yv = s.values[ci];

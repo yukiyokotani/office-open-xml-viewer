@@ -6,12 +6,12 @@ import { categorySlotFraction, categorySlots, trendlineSlots } from '../category
 import { isCrossBetween, resolveAxisLine } from '../axis-style.js';
 import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.js';
 import { axisTitleBreakThicknessPx, axisTitleFontPx, categoryTickLabelGapPx, chartTextFontSizePx } from '../layout.js';
-import { rawLinkedChartStyleRole } from '../effective-style.js';
+import { chartModelIsChartEx, rawLinkedChartStyleRole } from '../effective-style.js';
 import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
-import { catAxisReversed, catLabelRotationRad, axisLabelAscentPx, axisLabelPx, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, hasPlaceOnAxis, percentAxisFormatCode, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, valueAxisUnitInRendererSpace } from './axis.js';
+import { OFFSET_AXIS_PADDING, catAxisReversed, catLabelRotationRad, axisLabelAscentPx, axisLabelBox, axisLabelPx, axisTitleBandPx, axisTitleCentreFromPlotPx, axisTitleExtentPx, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, hasPlaceOnAxis, percentAxisFormatCode, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, tickLabelBandPx, tickLabelGapPx, tickLabelWidthsPx, valueAxisUnitInRendererSpace } from './axis.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
 
@@ -127,6 +127,15 @@ export function forEachErrorBarEndpoint(
 }
 
 
+/** Line height in pt of the tick labels of a secondary axis that shows them. */
+export function secondaryLabelLinePt(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, sec: SecondaryValueAxis | null | undefined,
+  fontPx: number, ptToPx: number,
+): number | undefined {
+  const box = sec && !sec.hidden && sec.tickLabelPos !== 'none' ? axisLabelBox(ctx, chart, sec) : undefined;
+  return box && box.height * fontPx / ptToPx;
+}
+
 /** Compute the INDEPENDENT scale of a secondary value axis from the series that
  *  opt into it (`useSecondaryAxis === true`). Shared by every axis family that
  *  supports a secondary axis (bar-combo line series, and plain line / area
@@ -138,7 +147,8 @@ export function forEachErrorBarEndpoint(
  *  `plotHeightPt` is the estimated plot height in points (the axis is the
  *  vertical right edge, so its length drives the auto major unit). `getValues`
  *  yields each opted-in series' raw values. `extraValues` are further plotted
- *  extents on this axis (a smoothed curve's overshoot).
+ *  extents on this axis (a smoothed curve's overshoot). `labelLinePt` is the
+ *  {@link secondaryLabelLinePt} of the axis.
  *
  *  Empty secondary data keeps the neutral 0..1 fallback. */
 export function computeSecondaryAxis(
@@ -153,6 +163,7 @@ export function computeSecondaryAxis(
   valueAt: (series: ChartSeries, pointIndex: number, seriesIndex: number) => number | null =
     () => null,
   extraValues: Iterable<number> = [],
+  labelLinePt?: number,
 ): SecondaryAxisScale | null {
   if (!sec) return null;
   let dMin = Infinity;
@@ -210,7 +221,7 @@ export function computeSecondaryAxis(
     if (explicitMax == null && hi <= lo) hi = 100;
     const unit = majorUnit != null && Number.isFinite(majorUnit) && majorUnit > 0
       ? majorUnit
-      : automaticPercentMajorUnit(lo, hi, 'vertical', plotHeightPt);
+      : automaticPercentMajorUnit(lo, hi, 'vertical', plotHeightPt, labelLinePt);
     explicitMin ??= lo === -100 ? lo : Math.floor(lo / unit) * unit;
     explicitMax ??= hi === 100 ? hi : Math.ceil(hi / unit) * unit;
     majorUnit = unit;
@@ -224,6 +235,8 @@ export function computeSecondaryAxis(
     explicitMax,
     axisLenPt: plotHeightPt,
     axisOrientation: 'vertical',
+    labelLinePt,
+    offsetPadding: OFFSET_AXIS_PADDING,
     majorUnit,
     minorUnit: valueAxisUnitInRendererSpace(sec.minorUnit, percentStacked),
     needMinor: sec.minorGridlines === true
@@ -304,7 +317,7 @@ export function drawSecondaryValueGridlines(
  *  - `secScale`   the resolved scale (from {@link computeSecondaryAxis}),
  *  - `toYSecondary` the value→pixel map (`secScale.makeToY(py0, ph)`),
  *  - `secFontPx` / `secLabelBandW` the tick-label font size + reserved gutter
- *    width (measured up front so the title clears the labels),
+ *    width (from {@link secondaryAxisSpace}, so the title clears the labels),
  *  - `primaryLabelColor` the fallback tick-label color when the axis specifies
  *    none (the primary value-axis label color). ChartEx may put this axis on
  *    the left when its series comes first.
@@ -327,7 +340,8 @@ export function drawSecondaryValueAxis(
   labelMaxW?: number,
 ): void {
   const axX = side === 'left' ? px0 : px0 + pw;
-  const labelAscentPx = axisLabelAscentPx(ctx, chart, sec, axisLabelPx(sec.fontSizeHpt, chartRect.h, ptToPx));
+  const labelBox = axisLabelBox(ctx, chart, sec);
+  const labelAscentPx = labelBox && labelBox.ascent * axisLabelPx(sec.fontSizeHpt, chartRect.h, ptToPx);
   const { color: secLineColor, width: secLineW } = resolveAxisLine(sec.lineColor, sec.lineWidthEmu, ptToPx);
   if (!sec.lineHidden) {
     strokeAxisSegment(ctx, axX, py0, axX, py0 + ph, secLineColor, secLineW, sec.lineDash);
@@ -337,6 +351,7 @@ export function drawSecondaryValueAxis(
     ctx.fillStyle = sec.fontColor ? `#${sec.fontColor}` : primaryLabelColor;
     ctx.textAlign = side === 'left' ? 'right' : 'left';
     ctx.textBaseline = 'middle';
+    const labelGap = tickLabelGapPx(labelBox, secFontPx, 'beside', ptToPx, CHARTEX_LABEL_GAP_PX);
     for (const sval of secScale.majorLines) {
       const gy = toYSecondary(sval);
       // Same tick geometry as the left axis, mirrored to the right edge.
@@ -345,7 +360,7 @@ export function drawSecondaryValueAxis(
         fillAuthoredText(
           ctx,
           formatSecondaryValueAxisTick(chart, sec, sval, percentStacked),
-          side === 'left' ? axX - 14 : axX + 14,
+          side === 'left' ? axX - labelGap : axX + labelGap,
           gy,
           axisLabelLineHeightPx(secFontPx),
           labelMaxW,
@@ -367,6 +382,9 @@ export function drawSecondaryValueAxis(
 }
 
 
+/** Gap of the secondary tick labels of ChartEx charts, unmeasured. */
+const CHARTEX_LABEL_GAP_PX = 14;
+
 /** Draw a secondary value-axis title. Both the duplicated combo-bar path and
  *  the shared line/area path use this helper, so the fixed 10pt
  *  fallback and +90° reading direction cannot drift. */
@@ -385,16 +403,17 @@ function drawSecondaryAxisTitle(
   const color = sec.titleFontColor
     ? `#${sec.titleFontColor}`
     : (sec.fontColor ? `#${sec.fontColor}` : '#555');
-  // A multi-line block's centre moves outward by half its extra thickness
-  // (reserved by `secondaryAxisTitleBandW`).
-  const extra = axisTitleBreakThicknessPx(
-    sec.title, fontSizePx, side, sec.titleRotation, sec.titleVerticalMode,
-  ) / 2;
+  const centre = chartModelIsChartEx(chart)
+    // A multi-line block's centre moves outward by half its extra thickness
+    // (reserved by `secondaryAxisSpace`).
+    ? secLabelBandW + fontSizePx * 0.6 + axisTitleBreakThicknessPx(
+      sec.title, fontSizePx, side, sec.titleRotation, sec.titleVerticalMode,
+    ) / 2
+    : axisTitleCentreFromPlotPx(secLabelBandW, secondaryAxisTitleExtentPx(ctx, chart, sec, chartRect.w, ptToPx), ptToPx);
   drawAxisTitle(
     ctx,
     sec.title,
-    side === 'left' ? px0 - secLabelBandW - fontSizePx * 0.6 - extra
-      : px0 + pw + secLabelBandW + fontSizePx * 0.6 + extra,
+    side === 'left' ? px0 - centre : px0 + pw + centre,
     py0 + ph / 2,
     side,
     fontSizePx,
@@ -433,14 +452,14 @@ export function secondaryCategoryScale(
   const slots = categorySlots(chart, count, between);
   const reversed = axis.orientation === 'maxMin';
   const center = (index: number): number => categorySlotFraction(slots, index, between, reversed);
-  // Ticks count from the start of the axis, half a slot before the first centre
-  // under `between`.
-  const tick = (index: number): number => center(index - slots.before - (between ? 0.5 : 0));
+  // Ticks start where the first category does, half a slot before its centre
+  // under `between` (see `catGridlineFractions`).
+  const tick = (index: number): number => center(index - (between ? 0.5 : 0));
   return {
     count,
     labelCount: slots.count,
     slotCount: between ? slots.count : Math.max(1, slots.count - 1),
-    tickCount: count === 0 ? 0 : between ? slots.count + 1 : slots.count,
+    tickCount: count === 0 ? 0 : slots.count - slots.before + (between ? 1 : 0),
     center,
     tick,
     // Match the primary category axis: minor ticks divide major intervals.
@@ -598,11 +617,44 @@ export function secondaryCategoryLabelExtraH(
 }
 
 
-/** Gutter width of a secondary value-axis title: one line plus the shared
- *  gap, and the extra thickness of authored title lines (0 without breaks). */
-export function secondaryAxisTitleBandW(sec: SecondaryValueAxis, ptToPx: number): number {
-  const fontPx = axisTitleFontPx(sec.titleFontSizeHpt, ptToPx);
-  return fontPx + 8 + axisTitleBreakThicknessPx(
-    sec.title, fontPx, 'right', sec.titleRotation, sec.titleVerticalMode,
-  );
+function secondaryAxisTitleExtentPx(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, sec: SecondaryValueAxis, chartW: number, ptToPx: number,
+): number {
+  return axisTitleExtentPx(ctx, chart, {
+    text: sec.title, sizeHpt: sec.titleFontSizeHpt, face: sec.titleFontFace, bold: sec.titleFontBold,
+    italic: sec.titleFontItalic, rotation: sec.titleRotation, verticalMode: sec.titleVerticalMode,
+  }, 'right', chartW, ptToPx);
+}
+
+/** Space of a secondary value axis beside an automatic plot. */
+export interface SecondaryAxisSpace {
+  /** Width of the widest label and what it needs besides, 0 without labels. */
+  textW: number;
+  gapW: number;
+  /** Extent of the title of a classic chart, and the complete width it takes. */
+  title: number;
+  titleW: number;
+  /** Height that authored breaks add to the label with the most lines. */
+  extraLinesH: number;
+}
+
+/** Measured with the font of the axis; `labels` is empty where it shows none. */
+export function secondaryAxisSpace(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, sec: SecondaryValueAxis | null | undefined,
+  labels: readonly string[], fontPx: number, chartW: number, ptToPx: number,
+): SecondaryAxisSpace {
+  if (!sec) return { textW: 0, gapW: 0, title: 0, titleW: 0, extraLinesH: 0 };
+  const box = axisLabelBox(ctx, chart, sec);
+  const gap = tickLabelGapPx(box, fontPx, 'beside', ptToPx, CHARTEX_LABEL_GAP_PX);
+  const titlePx = axisTitleFontPx(sec.titleFontSizeHpt, ptToPx);
+  const title = box ? secondaryAxisTitleExtentPx(ctx, chart, sec, chartW, ptToPx) : 0;
+  return {
+    textW: Math.max(0, ...tickLabelWidthsPx(ctx, chart, sec, fontPx, labels)),
+    gapW: labels.length === 0 ? 0 : box ? tickLabelBandPx(gap, 0, ptToPx) : gap + 4,
+    extraLinesH: authoredExtraLinesHeight(labels, axisLabelLineHeightPx(fontPx)),
+    title,
+    titleW: !sec.title ? 0 : box ? axisTitleBandPx(title, ptToPx) : titlePx + 8 + axisTitleBreakThicknessPx(
+      sec.title, titlePx, 'right', sec.titleRotation, sec.titleVerticalMode,
+    ),
+  };
 }

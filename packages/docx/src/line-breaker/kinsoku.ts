@@ -68,7 +68,9 @@ export interface KinsokuLine {
   readonly kinsoku: KinsokuRules;
   /** Present when the pass enforces kinsoku across spaces (spacedKinsokuEdges). */
   readonly spaced?: SpacedKinsokuEdges;
-  readonly materializeLatinSpaceCompression: () => void;
+  /** Shrinks the line's Latin spaces by what `next`, `nextFitWidth` wide,
+   * needs to fit (performFitLatinSpaces). */
+  readonly fitLatinSpaces: (next: LayoutTextSeg, nextFitWidth: number) => boolean;
   readonly strAdvance: (
     segment: LayoutTextSeg,
     text: string,
@@ -831,7 +833,6 @@ function retractLineFrom(context: KinsokuLine, point: LinePoint): CrossRunKinsok
   const line = breakerState.currentLine;
   const cut = line[point.index] as LayoutTextSeg;
   if (protectedBoundary(line, point)) return { kind: 'blocked' };
-  context.materializeLatinSpaceCompression();
   const admission = breakerState.admissions[point.index]!;
   const taken = retractLineItems(breakerState, point.index) as LayoutTextSeg[];
   const moved = taken.map((item, index) => requeued(context, item, index === 0 ? point.offset : 0, index === 0));
@@ -844,6 +845,7 @@ function retractLineFrom(context: KinsokuLine, point: LinePoint): CrossRunKinsok
     const headNaturalW = context.strNaturalAdvance(cut, headText);
     const seamPair = Math.max(cut.leadingWordBoundaryPx ?? 0, -headNaturalW);
     const headW = headNaturalW + seamPair;
+    context.fitLatinSpaces(cut, headW);
     context.addToLine({
       ...cut,
       ...RESET_SLICED_TEXT_MEASUREMENT,
@@ -852,7 +854,6 @@ function retractLineFrom(context: KinsokuLine, point: LinePoint): CrossRunKinsok
       ...(seamPair === 0 ? {} : { leadingWordBoundaryPx: seamPair }),
       ...slicedTextMetadata(cut, 0, point.offset),
     }, headW, admission.h, admission.asc, admission.desc);
-    breakerState.latinLineHomogeneous = false;
   }
   return { kind: 'retracted', tail: moved[0]!, followers: moved.slice(1) };
 }

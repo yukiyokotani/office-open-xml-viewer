@@ -51,6 +51,8 @@ pub(in crate::doc) struct Evaluated {
     pub(in crate::doc) instruction: String,
     /// Stored result text, the DOCX `FieldRun.fallback_text`.
     pub(in crate::doc) cached_result: String,
+    /// The character position of each character of `cached_result`.
+    pub(in crate::doc) result_cps: Vec<usize>,
     /// Character whose properties format the evaluated result.
     pub(in crate::doc) format_cp: usize,
     /// First stored result character when its formatting must agree with
@@ -131,6 +133,10 @@ pub(in crate::doc) struct Linked {
 /// Validated field structure of one aggregate story (main, header, footnote
 /// or endnote document), with CPs relative to that document.
 pub(in crate::doc) struct StoryFields {
+    /// Fields this reader cannot display, by begin CP, with the reason. Only a
+    /// slice that shows one is refused (`apply`): a header story no page
+    /// shows is not projected.
+    refused: Vec<(usize, String)>,
     evaluated: Vec<(usize, usize, Evaluated)>,
     /// Piecewise-constant link context: each entry applies from its CP up to
     /// the next entry.
@@ -182,6 +188,8 @@ struct Open {
     result: String,
     result_overflow: bool,
     result_cp: Option<usize>,
+    /// The position of each character of `result`.
+    result_cps: Vec<usize>,
     result_controls: bool,
 }
 
@@ -198,6 +206,7 @@ impl StoryFields {
         let mut stack: Vec<Open> = Vec::new();
         let mut evaluated: Vec<(usize, usize, Evaluated)> = Vec::new();
         let mut private: Vec<(usize, usize)> = Vec::new();
+        let mut refused: Vec<(usize, String)> = Vec::new();
         let mut links = Vec::new();
         let mut listed = 0usize;
         let mut cp = 0usize;
@@ -272,7 +281,11 @@ impl StoryFields {
                     if first != last {
                         return Err(unsupported("Word field crosses a story boundary"));
                     }
-                    match classify(&field, flags)? {
+                    let display = classify(&field, flags).unwrap_or_else(|reason| {
+                        refused.push((field.begin, reason));
+                        Display::Result
+                    });
+                    match display {
                         Display::Result => {}
                         Display::Evaluated(entry) => {
                             // The token replaces everything the field holds,
@@ -329,8 +342,10 @@ impl StoryFields {
         // remaining ranges are disjoint.
         evaluated.sort_unstable_by_key(|(begin, ..)| *begin);
         private.sort_unstable();
+        refused.sort_unstable_by_key(|(begin, _)| *begin);
         Ok(Self {
             evaluated,
+            refused,
             links,
             private,
         })
@@ -361,6 +376,12 @@ impl StoryFields {
         let Some(limit) = paragraphs.last().map(|paragraph| paragraph.end_cp) else {
             return Ok(());
         };
+        let refused = self.refused.partition_point(|(begin, _)| *begin < base_cp);
+        if let Some((begin, reason)) = self.refused.get(refused) {
+            if *begin <= limit {
+                return Err(reason.clone());
+            }
+        }
         let first = self
             .evaluated
             .partition_point(|(begin, ..)| *begin < base_cp);
@@ -441,6 +462,7 @@ impl Open {
                 self.result_controls = true;
             } else if self.result.len() < MAX_FIELD_TEXT {
                 self.result.push(character);
+                self.result_cps.push(cp);
             } else {
                 self.result_overflow = true;
             }
@@ -702,6 +724,7 @@ fn classify(field: &Open, flags: Option<u8>) -> Result<Display, String> {
         field_type,
         instruction,
         cached_result: field.result.clone(),
+        result_cps: field.result_cps.clone(),
         format_cp,
         agreeing_result_cp,
         form_data_cp: None,
@@ -728,6 +751,7 @@ fn equation(field: &Open) -> Display {
         },
         instruction: field.instruction.trim().to_string(),
         cached_result: String::new(),
+        result_cps: Vec::new(),
         format_cp,
         agreeing_result_cp: None,
         form_data_cp: None,
@@ -787,6 +811,7 @@ fn symbol(field: &Open) -> Display {
         field_type: "symbol",
         instruction: field.instruction.trim().to_string(),
         cached_result: String::new(),
+        result_cps: Vec::new(),
         // 17.16.5.63: the field's own character formatting applies.
         format_cp: field.keyword_cp.unwrap_or(field.begin + 1),
         agreeing_result_cp: None,
@@ -835,6 +860,7 @@ fn checkbox(field: &Open, flags: u8) -> Result<Evaluated, String> {
         field_type: "checkbox",
         instruction: field.instruction.trim().to_string(),
         cached_result: String::new(),
+        result_cps: Vec::new(),
         // The DOCX parser formats legacy check boxes like the begin run.
         format_cp: field.begin,
         agreeing_result_cp: None,
@@ -1063,6 +1089,7 @@ mod tests {
             field_type: "page",
             instruction: instruction.trim().into(),
             cached_result: result.into(),
+            result_cps: Vec::new(),
             format_cp: 2,
             agreeing_result_cp: None,
             form_data_cp: None,
@@ -1076,6 +1103,7 @@ mod tests {
         let table = with_types(text, &[0x21], &[0x80]);
         let actual = tokens(text, &table).unwrap();
         let mut expected = page("PAGE \\* roman", "iv");
+        expected.result_cps = vec![16, 17];
         expected.agreeing_result_cp = Some(16);
         assert_eq!(
             actual,
@@ -1487,6 +1515,7 @@ mod tests {
             field_type: "checkbox",
             instruction: "FORMCHECKBOX".into(),
             cached_result: String::new(),
+            result_cps: Vec::new(),
             format_cp: 1,
             agreeing_result_cp: None,
             form_data_cp: Some(16),

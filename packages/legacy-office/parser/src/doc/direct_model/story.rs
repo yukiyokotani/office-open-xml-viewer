@@ -274,6 +274,7 @@ pub(super) fn project(
                 token => (token, None),
             };
             let link = link.as_ref();
+            let first_run = paragraph.runs.len();
             match token {
                 Token::Text(text) => {
                     super::super::visit_text_runs(
@@ -685,7 +686,7 @@ pub(super) fn project(
                     None => {
                         // A field in hidden text displays nothing.
                         if let Some(run) =
-                            evaluated_field_run(story, formatting, style, table_style, &field)?
+                            evaluated_field_run(story, formatting, style, table_style, cp, &field)?
                         {
                             budget.charge(
                                 std::mem::size_of::<docx_model::FieldRun>()
@@ -697,11 +698,20 @@ pub(super) fn project(
                     }
                 },
             }
+            retain_revisions(
+                &mut paragraph,
+                first_run,
+                story,
+                formatting,
+                style,
+                table_style,
+                cp,
+                budget,
+            )?;
         }
 
         let mut blocks = Blocks::default();
         if table_depth != 0 {
-            retain_field_revisions(&mut paragraph, budget)?;
             budget.push(&mut blocks.0, Block::Paragraph(Box::new(paragraph)))?;
         } else {
             match paragraph.runs.as_slice() {
@@ -725,7 +735,7 @@ pub(super) fn project(
                         // transition that subsumes the page break stays intact.
                         if split_pg_break_and_para_mark {
                             paragraph.runs.clear();
-                            retain_field_revisions(&mut paragraph, budget)?;
+                            paragraph.run_revisions.clear();
                             budget.normalized_paragraph(&paragraph)?;
                             budget.push(&mut blocks.0, Block::Paragraph(Box::new(paragraph)))?;
                         }
@@ -736,8 +746,7 @@ pub(super) fn project(
                 // (WORD_COLUMN_BREAK_MARK_NEXT_COLUMN) and pageBreakBefore.
                 _ => visit_para_on_page_breaks(paragraph, split_pg_break_and_para_mark, |piece| {
                     let element = match piece {
-                        ParaPiece::Para(mut paragraph) => {
-                            retain_field_revisions(&mut paragraph, budget)?;
+                        ParaPiece::Para(paragraph) => {
                             budget.normalized_paragraph(&paragraph)?;
                             Block::Paragraph(Box::new(paragraph))
                         }
@@ -1163,56 +1172,122 @@ fn push_ruby(
     Ok(())
 }
 
-/// MS-DOC §2.6.1 revision properties on a field result remain revisions of
-/// its displayed characters. FieldRun has no direct revision member in the
-/// parser wire, so use the existing aligned DOCX provenance sidecar consumed
-/// by normalization. Build it after hard-break splitting to keep run indices
-/// local to each retained paragraph; ordinary DOCX acquisition is unchanged.
-fn retain_field_revisions(
+/// Record the revision (MS-DOC 2.6.1 sprmCFRMarkIns/sprmCFRMarkDel) of the
+/// runs one character or text token at `cp` produced, from `first_run` on. As
+/// in the DOCX parser, every inline occurrence carries it, so a deleted
+/// picture, field, break or drawing leaves the final view like deleted text:
+/// `run_revisions` is aligned with the paragraph's runs, and stays empty in a
+/// paragraph without revisions.
+#[allow(clippy::too_many_arguments)]
+fn retain_revisions(
     paragraph: &mut docx_model::DocParagraph,
+    first_run: usize,
+    story: &Story<'_>,
+    formatting: &mut formatting::Formatting<'_>,
+    style: usize,
+    table_style: Option<formatting::TableFormattingKey>,
+    cp: usize,
     budget: &mut ModelBudget,
 ) -> Result<(), String> {
-    if !paragraph.runs.iter().any(|run| {
-        matches!(run, DocRun::Field(field)
-        if field.typography_acquisition.as_ref().is_some_and(|wire| wire.revision.is_some()))
-    }) {
-        return Ok(());
-    }
-    for run in &paragraph.runs {
-        let revision = match run {
-            DocRun::Field(field) => field
-                .typography_acquisition
-                .as_ref()
-                .and_then(|wire| wire.revision.as_ref())
-                .map(|wire| docx_model::RunRevision {
-                    kind: wire.kind.clone(),
-                    id: wire.id.value.clone(),
-                    author: wire.author.clone(),
-                    date: wire.date.clone(),
-                    typography_id: wire.id.clone(),
-                    paired_move: wire.paired_move,
-                    inserted_by: wire.inserted_by.clone(),
-                }),
-            _ => None,
+    // The runs of one token that are not text share its character.
+    let mut character = None;
+    for index in first_run..paragraph.runs.len() {
+        let revision = if let DocRun::Text(text) = &paragraph.runs[index] {
+            text.revision.clone()
+        } else {
+            if character.is_none() {
+                let (_, fc, piece) = story.position(cp).ok_or_else(|| {
+                    crate::rejection::corrupt("Word character outside piece table")
+                })?;
+                character = Some(formatting.direct_revision(
+                    style,
+                    table_style,
+                    fc,
+                    piece.prm,
+                    &story.prcs,
+                )?);
+            }
+            character.clone().flatten()
         };
-        if let Some(revision) = &revision {
-            budget.charge(super::payload::run_revision(revision)?)?;
+        let Some(revision) = revision else {
+            if !paragraph.run_revisions.is_empty() {
+                budget.push(&mut paragraph.run_revisions, None)?;
+            }
+            continue;
+        };
+        if revision.kind == "deletion"
+            && matches!(
+                &paragraph.runs[index],
+                DocRun::Break {
+                    break_type: BreakType::Page | BreakType::Column,
+                    ..
+                }
+            )
+        {
+            // The shared splitter turns the break into a body-level break
+            // before any view is chosen, for a DOCX as well.
+            crate::rejection::approximated("Word deleted page or column break kept", ());
         }
-        budget.push(&mut paragraph.run_revisions, revision)?;
+        while paragraph.run_revisions.len() < index {
+            budget.push(&mut paragraph.run_revisions, None)?;
+        }
+        budget.charge(super::payload::run_revision(&revision)?)?;
+        budget.push(&mut paragraph.run_revisions, Some(revision))?;
     }
     Ok(())
 }
 
 /// Project one Word-evaluated field onto the DOCX parser's `FieldRun`
 /// (`make_field_run`): the same retained character-property subset, the
-/// trimmed instruction and the stored result as fallback text.
+/// trimmed instruction and the stored result as fallback text. Its revision is
+/// that of the field character at `begin`, as the DOCX parser takes the one of
+/// a field character: a result Word updated under tracked changes holds the
+/// deleted and the inserted value in a field that is itself unchanged. The
+/// deleted characters are no part of the stored result, nor of its formatting.
 fn evaluated_field_run(
     story: &Story<'_>,
     formatting: &mut formatting::Formatting<'_>,
     style: usize,
     table_style: Option<formatting::TableFormattingKey>,
+    begin: usize,
     field: &super::fields::Evaluated,
 ) -> Result<Option<docx_model::FieldRun>, String> {
+    let mut revision = |cp: usize| -> Result<Option<docx_model::RunRevision>, String> {
+        let (_, fc, piece) = story
+            .position(cp)
+            .ok_or_else(|| unsupported("Word field outside piece table"))?;
+        formatting.direct_revision(style, table_style, fc, piece.prm, &story.prcs)
+    };
+    let own = revision(begin)?;
+    let is_deletion = |revision: &Option<docx_model::RunRevision>| {
+        revision
+            .as_ref()
+            .is_some_and(|revision| revision.kind == "deletion")
+    };
+    // The characters of a field deleted as a whole are its deleted text.
+    let whole = is_deletion(&own);
+    let mut result = String::new();
+    let mut first_kept = None;
+    for (character, &cp) in field.cached_result.chars().zip(&field.result_cps) {
+        if whole || !is_deletion(&revision(cp)?) {
+            result.push(character);
+            first_kept.get_or_insert(cp);
+        }
+    }
+    // A deleted character that gives the format gives way to the first result
+    // character that is not deleted, or else to the instruction.
+    let mut kept = |cp: usize| -> Result<Option<usize>, String> {
+        Ok(if whole || !is_deletion(&revision(cp)?) {
+            Some(cp)
+        } else {
+            first_kept
+        })
+    };
+    let format_cp = kept(field.format_cp)?.unwrap_or(begin + 1);
+    let agreeing_result_cp = match field.agreeing_result_cp {
+        Some(cp) => kept(cp)?,
+        None => None,
+    };
     let checkbox = field
         .form_data_cp
         .map(|data_cp| {
@@ -1228,7 +1303,7 @@ fn evaluated_field_run(
         let (_, fc, piece) = story
             .position(cp)
             .ok_or_else(|| unsupported("Word field outside piece table"))?;
-        let Some(run) = formatting.direct_text_run(
+        let Some(mut run) = formatting.direct_text_run(
             style,
             table_style,
             fc,
@@ -1239,10 +1314,13 @@ fn evaluated_field_run(
         else {
             return Ok(None);
         };
+        if let Some(wire) = run.typography_acquisition.as_mut() {
+            wire.revision = None;
+        }
         Ok(Some(docx_model::FieldRun {
             field_type: field.field_type.to_string(),
             instruction: field.instruction.clone(),
-            fallback_text: field.cached_result.clone(),
+            fallback_text: result.clone(),
             bold: run.bold,
             italic: run.italic,
             underline: run.underline,
@@ -1278,11 +1356,11 @@ fn evaluated_field_run(
             ..docx_model::FieldRun::default()
         }))
     };
-    let stored = field.agreeing_result_cp.map(&mut properties).transpose()?;
+    let stored = agreeing_result_cp.map(&mut properties).transpose()?;
     // Hidden field characters display nothing (Word control: a PAGE field
     // whose code and result are hidden prints nothing). A visible stored
     // result under a hidden instruction formats the value.
-    let Some(mut run) = properties(field.format_cp)?.or_else(|| stored.clone().flatten()) else {
+    let Some(mut run) = properties(format_cp)?.or_else(|| stored.clone().flatten()) else {
         return Ok(None);
     };
     if let Some((checked, size)) = checkbox {
@@ -1316,6 +1394,9 @@ fn evaluated_field_run(
                 (),
             );
         }
+    }
+    if let Some(wire) = run.typography_acquisition.as_mut() {
+        wire.revision = own.as_ref().map(formatting::revision_wire);
     }
     Ok(Some(run))
 }
@@ -2143,10 +2224,10 @@ mod tests {
         row
     }
 
-    fn row_cells_with_tc80(style: u16) -> Vec<u8> {
+    fn row_cells_with_tc80(style: u16, edge: [u8; 4]) -> Vec<u8> {
         let mut definition = vec![26, 0, 1, 0, 0, 0xe8, 3, 0, 0, 0, 0];
         for _ in 0..4 {
-            definition.extend([16, 1, 2, 0]); // blue Brc80, 2 pt
+            definition.extend(edge);
         }
         let mut row = [
             sprm(0x2416, &[1]),
@@ -3490,7 +3571,7 @@ mod tests {
             "a\u{7}\u{7}\r",
             &[
                 (0, 2, cell()),
-                (2, 3, row_cells_with_tc80(1)),
+                (2, 3, row_cells_with_tc80(1, [16, 1, 2, 0])),
                 (3, 4, Vec::new()),
             ],
             StyleFixture {
@@ -3503,6 +3584,27 @@ mod tests {
             [std::array::from_fn(|_| Some(("0000ff".into(), 2.0)))]
         );
         assert!(projected.unsupported_table);
+    }
+
+    #[test]
+    fn zero_tc80_edges_take_the_borders_of_the_table_style() {
+        let projected = project_table(
+            "a\u{7}\u{7}\r",
+            &[
+                (0, 2, cell()),
+                (2, 3, row_cells_with_tc80(1, [0; 4])),
+                (3, 4, Vec::new()),
+            ],
+            StyleFixture {
+                table_borders: true,
+                ..StyleFixture::default()
+            },
+        );
+        assert_eq!(
+            projected.borders,
+            [std::array::from_fn(|_| Some(("ff0000".into(), 1.0)))]
+        );
+        assert!(!projected.unsupported_table);
     }
 
     #[test]
@@ -4595,7 +4697,7 @@ mod tests {
     }
 
     #[test]
-    fn native_story_checks_inherited_width_before_against_the_leading_grid() {
+    fn native_story_draws_stored_cells_beside_a_zero_width_before() {
         let project = |second_after: &[u8]| {
             try_project_table(
                 "a\u{7}\u{7}b\u{7}\u{7}\r",
@@ -4617,14 +4719,18 @@ mod tests {
                 },
             )
         };
-        // The default style's zero preferred leading width disagrees with the
-        // second row's 360-twip physical leading grid slot.
-        let error = project(&[]).err().unwrap();
+        // The default style's zero preferred leading width does not move the
+        // second row from its 360-twip physical leading grid slot.
+        let kept = project(&[]).unwrap();
+        // Another direct value than that slot is not established.
+        let error = project(&sprm(0xf617, &[3, 0x69, 0x01])).err().unwrap();
         assert!(error.contains("preferred row part"), "{error}");
         // A direct preference equal to that slot overrides the style value.
         let projected = project(&sprm(0xf617, &[3, 0x68, 0x01])).unwrap();
-        assert_eq!(projected.markers, ["a", "b"]);
-        assert!(!projected.unsupported_table);
+        for table in [&projected, &kept] {
+            assert_eq!(table.markers, ["a", "b"]);
+            assert!(!table.unsupported_table);
+        }
     }
 
     #[test]
@@ -4670,6 +4776,50 @@ mod tests {
         // A frame that disagrees with the table position stays gated.
         assert!(project(framed_cell(0x60, 200)).unsupported_paragraph);
         assert!(project(framed_cell(0x50, 159)).unsupported_paragraph);
+    }
+
+    /// Word's PDF output of a document whose rows and cell paragraphs state
+    /// the same position without anchors: the table takes the position.
+    #[test]
+    fn a_cell_frame_without_anchors_repeats_a_position_without_anchors() {
+        let project = |anchors: &[u8], y: i16| {
+            let position = [
+                sprm(0x940e, &(-4i16).to_le_bytes()),
+                sprm(0x940f, &(-12i16).to_le_bytes()),
+                sprm(0x9410, &187u16.to_le_bytes()),
+                sprm(0x941e, &187u16.to_le_bytes()),
+                anchors.to_vec(),
+            ]
+            .concat();
+            let frame = [
+                cell(),
+                sprm(0x8418, &(-4i16).to_le_bytes()),
+                sprm(0x8419, &y.to_le_bytes()),
+                sprm(0x842f, &187u16.to_le_bytes()),
+                sprm(0x2423, &[2]),
+                // Keeps the fixture PAPX at the odd length the FKP builder needs.
+                cell(),
+            ]
+            .concat();
+            try_project_table(
+                "a\u{7}\u{7}\r",
+                &[
+                    (0, 2, frame),
+                    (2, 3, styled_row(11, &[], &position)),
+                    (3, 4, Vec::new()),
+                ],
+                StyleFixture {
+                    default_table_style: true,
+                    default_table_style_indent: true,
+                    ..StyleFixture::default()
+                },
+            )
+            .unwrap()
+        };
+        assert!(!project(&[], -12).unsupported_paragraph);
+        // Another place, or a table with other anchors, is no repetition.
+        assert!(project(&[], -4).unsupported_paragraph);
+        assert!(project(&sprm(0x360d, &[0x60]), -12).unsupported_paragraph);
     }
 
     #[test]

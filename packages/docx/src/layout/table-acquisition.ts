@@ -14,6 +14,8 @@ import { collapsedRowSideRuleWidthsPt, widestSideRulesAlongMergePt, layoutTable,
 import { tableCellHorizontalSpacingInsets } from './table-columns.js';
 import { unmeasuredTableMemberDecision, type LogicalTableDecision, type TableMemberDecision } from './table-layout-decision.js';
 import { snapshotPlainData } from './plain-data.js';
+import { paragraphInSplitRow } from './paragraph.js';
+import { sourceKey } from './source-key.js';
 import {
   leadingCellOwnerCarrier,
   tableRowsElectCarriers,
@@ -67,7 +69,8 @@ export interface RetainedTableAcquisitionDependencies<State> {
     verticalMode: TableCellVerticalMode | undefined,
     /** layoutInCellAnchorCellHeightPt: the content height of the cell box
      * its layoutInCell anchors align in; null where the cell has none. */
-    anchorCellMinimumHeightPt?: number | null): State;
+    anchorCellMinimumHeightPt?: number | null,
+    exactRow?: boolean): State;
   acquireParagraph(
     state: State,
     paragraph: ParagraphLayoutSource,
@@ -447,12 +450,14 @@ interface RotatedCellAcquisition {
 
 type TableCellLayoutInput = TableLayoutInput['rows'][number]['cells'][number];
 
-/** Each retained table's rotated cell acquisitions by cell id, so a
+/** Each retained table's rotated cell acquisitions by cell source, so a
  * page-local fragment or owner segment of the table can acquire their lines
  * again at its own length (layoutTableFragment). Keyed by the acquisition's
  * retained input; a projection with its own input (an owner segment) shares
- * them through shareRotatedCellReacquisition. Cell ids survive the
- * per-occurrence cell copies pagination makes. Same-realm only: the closures
+ * them through shareRotatedCellReacquisition. The source survives the
+ * per-occurrence cell copies pagination makes and the parts of a row broken
+ * across pages, whose cells have ids of their own
+ * (WORD_ROTATED_CELL_BROKEN_ROW). Same-realm only: the closures
  * re-enter this acquisition's paragraph services. */
 const rotatedCellReacquisitions = new WeakMap<TableLayoutInput, ReadonlyMap<string, RotatedCellAcquisition>>();
 
@@ -465,7 +470,7 @@ export function shareRotatedCellReacquisition(
   const sources = (Array.isArray(from) ? from : [from]) as readonly TableLayoutInput[];
   const shared = new Map<string, RotatedCellAcquisition>();
   for (const source of sources) {
-    rotatedCellReacquisitions.get(source)?.forEach((rotated, cellId) => shared.set(cellId, rotated));
+    rotatedCellReacquisitions.get(source)?.forEach((rotated, key) => shared.set(key, rotated));
   }
   if (shared.size > 0) rotatedCellReacquisitions.set(to, shared);
 }
@@ -495,7 +500,8 @@ function relayoutRotatedCellLines(
     const rotated = rotatedOf(cell);
     const laidOut = layout.rows[rowIndex]?.cells[cellIndex];
     const current = cell.verticalText;
-    if (!rotated || !laidOut || !current) return;
+    // A later part of a broken row holds none of the text.
+    if (!rotated || !laidOut || !current || cell.blocks.length === 0) return;
     ruleInsets ??= tableRowRuleInsetsPt(input);
     const reachesTableBottom =
       laidOut.flowBounds.yPt + laidOut.flowBounds.heightPt >= tableBottomPt - ROTATED_LINE_LENGTH_EPSILON_PT;
@@ -510,8 +516,10 @@ function relayoutRotatedCellLines(
       finalLengthPt > current.lineLengthPt + ROTATED_LINE_LENGTH_EPSILON_PT
       || (mayShorten && finalLengthPt < current.lineLengthPt - ROTATED_LINE_LENGTH_EPSILON_PT)
     ) {
+      const blocks = rotated.reacquire(finalLengthPt, fieldPageOf?.(rowIndex));
       replacements.set(`${rowIndex}:${cellIndex}`, {
-        blocks: rotated.reacquire(finalLengthPt, fieldPageOf?.(rowIndex)),
+        blocks: cell.splitRowFragment ? blocks.map((block) => (block.layout.kind === 'paragraph'
+          ? { ...block, layout: paragraphInSplitRow(block.layout) } : block)) : blocks,
         verticalText: { ...current, lineLengthPt: finalLengthPt },
       });
     }
@@ -553,7 +561,7 @@ export function layoutTableFragment(
     laidOut,
     placement,
     services,
-    (cell) => rotated.get(cell.id),
+    (cell) => rotated.get(sourceKey(cell.source)),
     'TableFragment.input',
     fieldPageOf,
   ).laidOut;
@@ -845,7 +853,8 @@ export function acquireRetainedTable<State>(
                 - (formatMargins.left + formatMargins.right) - cellBorderInsetsPt,
             ),
             createCellState: (state, width, sourceCell) =>
-              dependencies.createCellState(state, width, sourceCell, verticalMode, anchorCellContentHeightPt),
+              dependencies.createCellState(state, width, sourceCell, verticalMode, anchorCellContentHeightPt,
+                rowFormat?.height?.rule === 'exact'),
             acquireParagraph: (
               cellState,
               paragraph,
@@ -1081,7 +1090,7 @@ export function acquireRetainedTable<State>(
   );
   if (rotatedCells.length > 0) {
     rotatedCellReacquisitions.set(finalInput, new Map(rotatedCells.map((rotated) => [
-      input.rows[rotated.rowIndex]!.cells[rotated.cellIndex]!.id,
+      sourceKey(input.rows[rotated.rowIndex]!.cells[rotated.cellIndex]!.source),
       rotated,
     ])));
   }

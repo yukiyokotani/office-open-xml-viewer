@@ -171,7 +171,10 @@ export function planDateCategoryAxis(
   const authoredMaxCoordinate = authoredMax != null && Number.isFinite(authoredMax)
     ? coordinate(authoredMax)
     : null;
-  const { unitsBefore = 0, unitsAfter = 0 } = options;
+  // A broken period ends within the dates that Office knows (years 1900 to 9999).
+  const wholeUnits = (units = 0): number => Math.min(units, Math.floor(2_958_465 / UNIT_DAYS[baseUnit]));
+  const unitsBefore = wholeUnits(options.unitsBefore);
+  const unitsAfter = wholeUnits(options.unitsAfter);
   const crossBetween = options.crossBetween !== false;
   // A date axis groups values into base-unit buckets. With `crossBetween`, the
   // authored scaling bounds and calendar ticks address bucket boundaries while

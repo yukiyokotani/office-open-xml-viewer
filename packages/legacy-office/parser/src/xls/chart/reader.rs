@@ -41,6 +41,7 @@ mod id {
     pub const VALUE_RANGE: u16 = 0x101f;
     pub const CAT_SER_RANGE: u16 = 0x1020;
     pub const AXIS_LINE: u16 = 0x1021;
+    pub const IFMT_RECORD: u16 = 0x104e;
     pub const TEXT: u16 = 0x1025;
     pub const OBJECT_LINK: u16 = 0x1027;
     pub const FRAME: u16 = 0x1032;
@@ -59,12 +60,14 @@ mod id {
     pub const BRAI: u16 = 0x1051;
     pub const SER_FMT: u16 = 0x105d;
     pub const BOP_POP: u16 = 0x1061;
+    pub const AXC_EXT: u16 = 0x1062;
     pub const SI_INDEX: u16 = 0x1065;
     pub const GEL_FRAME: u16 = 0x1066;
     pub const BLANK: u16 = 0x0201;
     pub const NUMBER: u16 = 0x0203;
     pub const LABEL: u16 = 0x0204;
     pub const BOOL_ERR: u16 = 0x0205;
+    pub const CAT_LAB: u16 = 0x0856;
     pub const SHAPE_PROPS_STREAM: u16 = 0x08a4;
     pub const CONTINUE_FRT12: u16 = 0x087f;
 }
@@ -113,6 +116,9 @@ pub(crate) struct Group {
     pub legend: Option<Legend>,
     /// Group-level default series format (SS in the CRT rule).
     pub default_format: Option<Format>,
+    /// Number formats of the group's default data label texts, by DefaultText
+    /// id: 0 for labels without a value or percentage, 1 for labels with one.
+    pub label_formats: [Option<NumberFormat>; 2],
 }
 
 /// MS-XLS 2.4.46 Chart3d. Keep automatic-height provenance rather than
@@ -177,6 +183,15 @@ pub(crate) struct Format {
     pub data_labels: Option<u16>,
 }
 
+/// BRAI (MS-XLS 2.4.29) fUnlinkedIfmt and ifmt. A linked part takes the
+/// number format of its source cells; its ifmt is not a reliable copy of it
+/// (Excel leaves ids there that no FORMAT record defines).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct NumberFormat {
+    pub unlinked: bool,
+    pub ifmt: u16,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Series {
     pub name: Option<String>,
@@ -187,6 +202,8 @@ pub(crate) struct Series {
     /// BRAI (2.4.29) worksheet references by id (0 name, 1 values,
     /// 2 categories, 3 bubble sizes): the ChartParsedFormula rgce bytes.
     pub references: [Option<Vec<u8>>; 4],
+    /// Number formats of the same parts.
+    pub number_formats: [Option<NumberFormat>; 4],
 }
 
 #[derive(Debug, Clone, Default)]
@@ -203,9 +220,18 @@ pub(crate) struct Axis {
     pub major_gridlines: bool,
     /// FontX.iFont of the axis labels (AXS rule).
     pub font: Option<u16>,
+    /// IFmtRecord.ifmt of the axis labels (AXS rule). Excel leaves the record
+    /// out of an axis whose number format is linked to the source: seen in
+    /// files it wrote with default line chart axes, of dates and of numbers.
+    pub ifmt: Option<u16>,
     pub ticks: Option<AxisTicks>,
     pub tick_label_skip: Option<u32>,
     pub tick_mark_skip: Option<u32>,
+    /// CatLab.cAutoCatLabelReal: the label interval is automatic, whatever
+    /// CatSerRange.catLabel holds.
+    pub auto_label_skip: bool,
+    /// AxcExt.fDateAxis: a date axis, not a category axis.
+    pub date_axis: bool,
     pub format: Format,
 }
 
@@ -254,6 +280,9 @@ pub(crate) struct RawChart {
     pub axes: Vec<Axis>,
     pub title: Option<String>,
     pub axis_titles: BTreeMap<u16, String>,
+    /// Number formats of the data label texts by (series, point), point
+    /// 0xffff for the whole series (ObjectLink wLinkObj 4).
+    pub label_formats: BTreeMap<(u16, u16), NumberFormat>,
     pub chart_format: Option<Format>,
     pub plot_format: Option<Format>,
     pub plot_visible_only: bool,
@@ -288,12 +317,16 @@ struct Block {
     records: Vec<(u16, Vec<u8>)>,
     data_format: Option<(u16, u16)>,
     text_link: Option<u16>,
+    /// ObjectLink wLinkVar1 and wLinkVar2.
+    link_target: Option<(u16, u16)>,
+    number_format: Option<NumberFormat>,
     text: Option<String>,
     group: Option<Group>,
     axis: Option<Axis>,
     legend: Option<Legend>,
     font: Option<u16>,
-    default_text: bool,
+    /// DefaultText.id when the record precedes this Text.
+    default_text: Option<u16>,
 }
 
 impl Block {
@@ -304,12 +337,14 @@ impl Block {
             records: Vec::new(),
             data_format: None,
             text_link: None,
+            link_target: None,
+            number_format: None,
             text: None,
             group: None,
             axis: None,
             legend: None,
             font: None,
-            default_text: false,
+            default_text: None,
         }
     }
 }
@@ -391,7 +426,7 @@ pub(crate) fn read(
     let mut axis_parent = 0usize;
     let mut axis_parent_seen = false;
     let mut cache_index: Option<u16> = None;
-    let mut default_text = false;
+    let mut default_text = None;
     let mut text_bytes = 0usize;
     let mut index = 1usize;
     while index < records.len() {
@@ -479,7 +514,7 @@ pub(crate) fn read(
                 pending = Some(Owner::DataFormat);
             }
             id::TEXT => pending = Some(Owner::Text),
-            id::DEFAULT_TEXT => default_text = true,
+            id::DEFAULT_TEXT => default_text = Some(u16_at(record.data, 0)?),
             id::FONT => {
                 // MS-XLS 2.4.123 FontX indexes chart-local FONT records in
                 // authored order. Charge actual retained bytes to the shared
@@ -544,6 +579,7 @@ pub(crate) fn read(
                         three_d: None,
                         legend: None,
                         default_format: None,
+                        label_formats: [None; 2],
                     });
                 }
                 pending = Some(Owner::ChartFormat);
@@ -610,6 +646,10 @@ pub(crate) fn read(
                 let link = u16_at(record.data, 0)?;
                 if let Some(block) = stack.last_mut() {
                     block.text_link = Some(link);
+                    if link == 4 {
+                        block.link_target =
+                            Some((u16_at(record.data, 2)?, u16_at(record.data, 4)?));
+                    }
                 }
             }
             id::SER_TO_CRT => {
@@ -621,6 +661,21 @@ pub(crate) fn read(
             id::BRAI => {
                 let part = usize::from(*record.data.first().unwrap_or(&0xff));
                 let kind = *record.data.get(1).unwrap_or(&0);
+                if let (Some(block), Some(&[flags, _, low, high])) =
+                    (stack.last_mut(), record.data.get(2..6))
+                {
+                    let number_format = Some(NumberFormat {
+                        unlinked: flags & 1 != 0,
+                        ifmt: u16::from_le_bytes([low, high]),
+                    });
+                    match block.owner {
+                        Owner::Series(series) if part < 4 => {
+                            chart.series[series].number_formats[part] = number_format;
+                        }
+                        Owner::Text => block.number_format = number_format,
+                        _ => {}
+                    }
+                }
                 if let (Some(Owner::Series(series)), true) =
                     (stack.last().map(|b| b.owner), part < 4 && kind == 2)
                 {
@@ -696,26 +751,48 @@ pub(crate) fn read(
                 }
             }
             id::CAT_SER_RANGE => {
-                // SERIESAXIS uses CatSerRange, not ValueRange (MS-XLS
-                // 2.1.7.20.1 / 2.4.39). Keep this addition scoped to the
-                // newly projected series axis; category/date mapping is
-                // outside this 3-D projection change.
-                if let Some(axis) = stack
-                    .last_mut()
-                    .and_then(|b| b.axis.as_mut())
-                    .filter(|a| a.kind == 2)
-                {
-                    if record.data.len() != 8 {
-                        return Err(unsupported("invalid BIFF series CatSerRange size"));
+                // MS-XLS 2.4.39 CatSerRange, of a category or a series axis
+                // (2.1.7.20.1). Only the intervals of a category axis are
+                // read; its catCross, fBetween, fMaxCross and fReverse are not
+                // projected.
+                match stack.last_mut().and_then(|b| b.axis.as_mut()) {
+                    Some(axis) if axis.kind == 2 => {
+                        if record.data.len() != 8 {
+                            return Err(unsupported("invalid BIFF series CatSerRange size"));
+                        }
+                        let label = u16_at(record.data, 2)?;
+                        let mark = u16_at(record.data, 4)?;
+                        if !(1..=31999).contains(&label) || !(1..=31999).contains(&mark) {
+                            return Err(unsupported("invalid BIFF series axis skip interval"));
+                        }
+                        axis.reversed = u16_at(record.data, 6)? & 4 != 0;
+                        axis.tick_label_skip = Some(u32::from(label));
+                        axis.tick_mark_skip = Some(u32::from(mark));
                     }
-                    let label = u16_at(record.data, 2)?;
-                    let mark = u16_at(record.data, 4)?;
-                    if !(1..=31999).contains(&label) || !(1..=31999).contains(&mark) {
-                        return Err(unsupported("invalid BIFF series axis skip interval"));
+                    // An interval outside the record's range is left out, not
+                    // rejected: without it every label is drawn.
+                    Some(axis) if axis.kind == 0 && record.data.len() == 8 => {
+                        let skip = |offset| {
+                            let skip = u16_at(record.data, offset).ok();
+                            skip.filter(|skip| (1..=31999).contains(skip))
+                                .map(u32::from)
+                        };
+                        axis.tick_label_skip = skip(2);
+                        axis.tick_mark_skip = skip(4);
                     }
-                    axis.reversed = u16_at(record.data, 6)? & 4 != 0;
-                    axis.tick_label_skip = Some(u32::from(label));
-                    axis.tick_mark_skip = Some(u32::from(mark));
+                    _ => {}
+                }
+            }
+            id::AXC_EXT => {
+                // MS-XLS 2.4.9: the flags follow eight 2-byte fields.
+                if let Some(axis) = stack.last_mut().and_then(|b| b.axis.as_mut()) {
+                    axis.date_axis = u16_at(record.data, 16).is_ok_and(|flags| flags & 0x10 != 0);
+                }
+            }
+            id::CAT_LAB => {
+                // MS-XLS 2.4.38: FrtHeaderOld, wOffset, at, cAutoCatLabelReal.
+                if let Some(axis) = stack.last_mut().and_then(|b| b.axis.as_mut()) {
+                    axis.auto_label_skip = u16_at(record.data, 8).is_ok_and(|flags| flags & 1 != 0);
                 }
             }
             id::VALUE_RANGE => {
@@ -746,6 +823,12 @@ pub(crate) fn read(
                     axis.minor = minor;
                     axis.log = flags & 0x20 != 0;
                     axis.reversed = flags & 0x40 != 0;
+                }
+            }
+            id::IFMT_RECORD => {
+                let ifmt = u16_at(record.data, 0)?;
+                if let Some(axis) = stack.last_mut().and_then(|b| b.axis.as_mut()) {
+                    axis.ifmt = Some(ifmt);
                 }
             }
             id::TICK => {
@@ -923,7 +1006,7 @@ fn finish_block(
             }
         }
         Owner::Text => {
-            if block.default_text && chart.default_font.is_none() {
+            if block.default_text.is_some() && chart.default_font.is_none() {
                 chart.default_font = block.font;
             }
             if stack
@@ -931,6 +1014,19 @@ fn finish_block(
                 .is_some_and(|parent| parent.owner == Owner::Legend)
             {
                 chart.legend_font = block.font;
+            }
+            // A DefaultText's Text formats its chart group's labels, by id 0 or
+            // 1 there (CRT rule). Excel gives it an ObjectLink to series 0,
+            // point 0, which names no label of its own.
+            if let Some(id) = block.default_text {
+                let group = stack.last_mut().and_then(|parent| parent.group.as_mut());
+                if let Some(slot) =
+                    group.and_then(|group| group.label_formats.get_mut(usize::from(id)))
+                {
+                    *slot = block.number_format;
+                }
+            } else if let (Some(target), Some(format)) = (block.link_target, block.number_format) {
+                chart.label_formats.insert(target, format);
             }
             if block.text_link == Some(1) {
                 chart.title_font = block.font;

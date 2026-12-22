@@ -64,10 +64,10 @@ it('does not inflate a Latin-only non-grid line from an unused inherited eastAsi
     .toBeCloseTo(latinOnly.line.intendedSingle, 8);
 });
 
-it('reserves the inherited East Asian axis for an active line grid only', () => {
+it('counts an active line grid\'s cells from the Latin face, not the inherited East Asian axis', () => {
   const latin = measuredLine('A', 'Arial Unicode MS', false);
   const gridded = measuredLine('A', 'Arial Unicode MS', true);
-  expect(gridded.line.intendedSingle).toBeGreaterThan(latin.line.intendedSingle);
+  expect(gridded.line.intendedSingle).toBeCloseTo(latin.line.intendedSingle, 8);
   expect(gridded.line.eastAsian).toBe(true);
   expect(gridded.advance).toBe(18);
 });

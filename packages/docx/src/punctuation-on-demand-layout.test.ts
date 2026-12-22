@@ -64,14 +64,14 @@ function picture(offsetPt: number, widthPt: number): string {
     + '</wp:anchor></w:drawing></w:r>';
 }
 
-/** One justified paragraph of `runs`; `bandPt` narrows it with a right indent. */
-function paragraph(runs: string, { bandPt, pPr = '' }: { bandPt?: number; pPr?: string } = {}) {
+/** One paragraph of `runs`, justified unless `jc` says otherwise; `bandPt` narrows it with a right indent. */
+function paragraph(runs: string, { bandPt, pPr = '', jc = 'both' }: { bandPt?: number; pPr?: string; jc?: string } = {}) {
   const indent = bandPt === undefined ? '' : `<w:ind w:right="${(468 - bandPt) * 20}"/>`;
-  return `<w:p><w:pPr>${pPr}${indent}<w:jc w:val="both"/></w:pPr>${runs}</w:p>`;
+  return `<w:p><w:pPr>${pPr}${indent}<w:jc w:val="${jc}"/></w:pPr>${runs}</w:p>`;
 }
 
-const mode15 = '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>';
-const settings = (control = 'compressPunctuation') => `<w:characterSpacingControl w:val="${control}"/>${mode15}`;
+const settings = (control = 'compressPunctuation', mode = 15) => `<w:characterSpacingControl w:val="${control}"/>`
+  + `<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/></w:compat>`;
 
 function layout(body: string, sectPr = '', settings?: string) {
   const document = `<w:document xmlns:w="${W}" xmlns:r="${R}" xmlns:m="${M}" xmlns:wp="${WP}" xmlns:a="${A}" xmlns:pic="${PIC}">`
@@ -107,6 +107,11 @@ function layout(body: string, sectPr = '', settings?: string) {
 
 /** Marks whose ink ends a quarter em into their cell when they end a text. */
 let inkEndsEarly = /[、）]$/u;
+/** With this set, ` .,i` have a quarter of an em and a lone opening bracket
+ * or ・：； the blank of a Japanese face before its ink. */
+let narrowLatin = false;
+const blankBeforeInk = (text: string) => !narrowLatin ? 0
+  : /^[（「『【［｛〔〈《“‘]$/u.test(text) ? 0.5 : /^[・：；]$/u.test(text) ? 0.375 : 0;
 
 /** Ideographs and marks a full em, ASCII half an em; the ink of a trailing 、
  * or ） (and of the marks of {@link inkEndsEarly}) ends a quarter em into
@@ -121,10 +126,10 @@ function measureContext(): CanvasRenderingContext2D {
     measureText: (text: string) => {
       const px = parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
       const width = [...text.replace(/[\u200b-\u200d\u2060\ufeff]/g, '')]
-        .reduce((sum, character) => sum + (character.charCodeAt(0) < 0x80 ? 0.5 : 1) * px, 0);
+        .reduce((sum, character) => sum + (character.charCodeAt(0) < 0x80 ? (narrowLatin && ' .,i'.includes(character) ? 0.25 : 0.5) : 1) * px, 0);
       return {
         width,
-        actualBoundingBoxLeft: 0,
+        actualBoundingBoxLeft: -blankBeforeInk(text) * px,
         actualBoundingBoxRight: inkEndsEarly.test(text) ? width - 0.75 * px : width,
         fontBoundingBoxAscent: px * 0.8,
         fontBoundingBoxDescent: px * 0.2,
@@ -141,7 +146,7 @@ beforeAll(async () => {
 
 /** Advance (pt) of the first text placement holding 、 on the first page,
  * in body paragraphs or table cells. */
-function markAdvance(body: string, control?: string): number | undefined {
+function markAdvance(body: string, control?: string, mode?: number): number | undefined {
   const find = (value: unknown): number | undefined => {
     if (Array.isArray(value)) {
       for (const item of value) {
@@ -161,7 +166,7 @@ function markAdvance(body: string, control?: string): number | undefined {
     }
     return undefined;
   };
-  return find(layout(body, '', settings(control))[0]!.layers);
+  return find(layout(body, '', settings(control, mode))[0]!.layers);
 }
 
 const cell = (text: string, tcPr = '', width = 4000) => `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${tcPr}</w:tcPr>${paragraph(run(text))}</w:tc>`;
@@ -172,11 +177,12 @@ const run10 = (text: string, extra = '') =>
   + `<w:t xml:space="preserve">${text}</w:t></w:r>`;
 
 describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and layout', () => {
-  it('keeps the previous compression outside compressPunctuation', () => {
-    // A 140pt line in a 200pt band: under compressPunctuation the mark keeps
-    // its cell; compressPunctuationAndJapaneseKana still trims its blank.
-    expect(markAdvance(paragraph(run('甲甲甲、甲甲甲'), { bandPt: 200 }))).toBe(140);
-    expect(markAdvance(paragraph(run('甲甲甲、甲甲甲'), { bandPt: 200 }), 'compressPunctuationAndJapaneseKana')).toBe(130);
+  it('keeps the cells of a line that fits', () => {
+    for (const control of ['compressPunctuation', 'compressPunctuationAndJapaneseKana']) {
+      for (const mode of [12, 14, 15]) {
+        expect(markAdvance(paragraph(run('甲甲甲、かな甲'), { bandPt: 200 }), control, mode), `${control} ${mode}`).toBe(140);
+      }
+    }
   });
 
   it('sizes an autofit cell with the same gate', () => {
@@ -186,14 +192,17 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
       if (node?.kind !== 'table') throw new Error('no table');
       return node.columnWidthsPt[0]!;
     };
-    expect(columns('compressPunctuation') - columns('compressPunctuationAndJapaneseKana')).toBeCloseTo(10, 6);
+    expect(columns('compressPunctuation')).toBeCloseTo(columns('doNotCompress'), 6);
   });
 
-  it('leaves rotated table cells to the previous compression', () => {
-    for (const direction of ['tbRl', 'btLr']) {
+  it('compresses the marks of a rotated table cell only on demand', () => {
+    for (const direction of ['tbRl', 'btLr', 'tbRlV']) {
       const tcPr = `<w:textDirection w:val="${direction}"/>`;
-      expect(markAdvance(table(cell('甲甲甲、甲甲甲', tcPr)))).toBe(130);
-      expect(markAdvance(table(cell('甲甲甲、甲甲甲', tcPr, 0), '<w:tblW w:w="0" w:type="auto"/>'))).toBe(130);
+      expect(markAdvance(table(cell('甲甲甲、甲甲甲', tcPr)))).toBe(140);
+      expect(markAdvance(table(cell('甲甲甲、甲甲甲', tcPr, 0), '<w:tblW w:w="0" w:type="auto"/>'))).toBe(140);
+      // A row 5pt shorter than the seven cells keeps them on one line.
+      const low = table(cell('甲甲甲、甲甲甲', tcPr)).replace('<w:trHeight w:val="4000"/>', '<w:trHeight w:val="2700" w:hRule="exact"/>');
+      expect(markAdvance(low)).toBeCloseTo(135, 6);
     }
   });
 
@@ -314,6 +323,42 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
     }
   });
 
+  it('gives every pair of a narrow character and a mark a finite, non-negative width', () => {
+    // Justified paragraphs of 24 cells with the pair at four places, split at
+    // every seam or in one run, in bands that ask each mark for its room.
+    const advances = (value: unknown): number[] => {
+      if (Array.isArray(value)) return value.flatMap(advances);
+      if (!value || typeof value !== 'object') return [];
+      const record = value as Record<string, unknown>;
+      return [...(record.kind === 'text' ? [record.advancePt as number] : []), ...Object.values(record).flatMap(advances)];
+    };
+    let seed = 1;
+    const random = (count: number) => (seed = seed * 48271 % 2147483647) % count;
+    narrowLatin = true;
+    inkEndsEarly = /[、。，．）」』】］｝〕〉》”’]$/u;
+    try {
+      for (const mode of [14, 15]) {
+        let body = '';
+        for (const narrow of [' ', '.', ',', 'i', '1', '. ']) {
+          for (const mark of '（「『【［｛〔〈《“‘）」』】］｝〕〉》”’、。，．・：；') {
+            const pieces = Array.from({ length: 24 }, () => '甲');
+            for (let count = 0; count < 4; count += 1) pieces.splice(1 + random(pieces.length - 1), 0, ...(random(2) ? [narrow, mark] : [mark, narrow]));
+            const extra = random(3) === 0 ? '<w:spacing w:val="-10"/>' : '';
+            const runs = random(2) ? pieces.map((piece) => run10(piece, extra)).join('') : run10(pieces.join(''), extra);
+            body += paragraph(runs, { bandPt: 200 + random(80) / 2 });
+          }
+        }
+        const pages = layout(body, '', settings().replace('w:val="15"', `w:val="${mode}"`));
+        const found = advances(pages.map((page) => page.layers));
+        expect(found.length).toBeGreaterThan(300);
+        expect(found.filter((advancePt) => !(advancePt >= 0 && Number.isFinite(advancePt)))).toEqual([]);
+      }
+    } finally {
+      narrowLatin = false;
+      inkEndsEarly = /[、）]$/u;
+    }
+  }, 30_000);
+
   it('sets up prefix facts only where a mark can compress', () => {
     // One 、 opens a paragraph of 2000 ideographs, 20 to a line: the lines
     // after the first hold no mark, so their unit and split checks skip the
@@ -324,5 +369,62 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
     if (node?.kind !== 'paragraph') throw new Error('no paragraph');
     expect(node.lines.length).toBeGreaterThan(10);
     expect(prefixSetups.count).toBeLessThanOrEqual(4);
+  });
+});
+
+describe('WORD_LINE_END_PUNCTUATION_OVERHANG', () => {
+  /** The text of the first line of `cells` and 丁, `overflow` short of the
+   * natural 10pt cells of `cells` (5pt for ASCII), and that line's advance. */
+  const first = (cells: string, overflow: number, { mode = 14, jc = 'both', control = 'compressPunctuation', gapPt = 0 } = {}) => {
+    const natural = [...cells].reduce((sum, cell) => sum + (cell < '\x80' ? 5 : 10), gapPt);
+    const body = paragraph(run10(`${cells}丁丁丁丁丁`), {
+      bandPt: natural - overflow, jc, pPr: gapPt > 0 ? '' : '<w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/>',
+    });
+    const node = layout(body, '', settings(control, mode))[0]!.layers.body.find((item) => item.kind === 'paragraph');
+    if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+    return node.lines[0]!.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join('');
+  };
+  /** The line up to its last unit, with `marks` 、 inside. */
+  const line = (marks: number) => `甲甲${'、甲'.repeat(marks)}${'甲'.repeat(16 - 2 * marks)}`;
+
+  it.each([
+    // The cell over the line end passes it by half of the cell before it.
+    ['丙', 1, 5], ['丙', 4, 5], ['1丙', 4, 2.5],
+    // What is bound to it follows, as far as the marks give way.
+    ['1234', 1, 5], ['1234', 2, 10], ['1234', 4, 15], ['12345678', 7, 35],
+    // A closing mark hangs besides.
+    ['丙）', 1, 15], ['丙）', 4, 15],
+  ])('keeps %s behind %i marks up to %f pt', (unit, marks, limit) => {
+    const text = line(marks) + unit;
+    expect(first(text, limit)).toBe(text);
+    expect(first(text, limit + 0.5)).not.toContain(unit);
+  });
+
+  it('is the same in every alignment and mode before 15, and not in 15', () => {
+    const text = `${line(4)}丙`;
+    for (const jc of ['left', 'center', 'right', 'both', 'distribute']) {
+      expect(first(text, 5, { jc }), jc).toBe(text);
+      expect(first(text, 5.5, { jc }), jc).not.toBe(text);
+    }
+    for (const mode of [11, 12]) expect(first(text, 5.5, { mode })).not.toBe(text);
+    expect(first(text, 5.5, { mode: 15 })).toBe(text);
+    expect(first(text, 1, { control: 'doNotCompress' })).not.toBe(text);
+  });
+
+  it('keeps no more of a word behind an automatic gap', () => {
+    // The gap before 1234 is a quarter of the em; the first digit must stand
+    // inside the line whatever the marks and the gap could give.
+    const text = `${line(4)}1234`;
+    expect(first(text, 14, { gapPt: 2.5 })).toContain('1234');
+    expect(first(text, 15.5, { gapPt: 2.5 })).not.toContain('1');
+  });
+
+  it('takes a sixteenth of the em from a kana under its setting', () => {
+    const text = `${'かな'.repeat(4)}甲甲甲甲丙`;
+    const control = 'compressPunctuationAndJapaneseKana';
+    expect(first(text, 5, { control })).toBe(text);
+    expect(first(`かな${text.slice(8)}`, 1.25, { control })).toBe(`かな${text.slice(8)}`);
+    expect(first(`かな${text.slice(8)}`, 1.5, { control })).not.toContain('丙');
+    expect(first(text, 1)).not.toBe(text);
   });
 });

@@ -210,6 +210,35 @@ per-render argument. (Excel stores "Insert > Equation" as OMML inside the shared
 DrawingML `<xdr:txBody>` grammar, so `XlsxViewer` renders equations embedded in
 shapes / text boxes the same way.)
 
+The DOCX and PPTX sessions of `@silurus/ooxml/node` take the same option. The engine
+draws through `Path2D`, which Node does not have: make the class of your canvas package
+global once, before you open a document: a DOCX session converts its equations while it
+opens. `skia-canvas` and `@napi-rs/canvas` both export it, and neither installs it. Your
+deployment must include the file of the engine, `mathjax-stix2.js`: if it cannot be loaded,
+a DOCX with equations does not open with this option.
+
+```javascript
+import { Canvas, loadImage, Path2D } from 'skia-canvas';
+import { math } from '@silurus/ooxml/math';
+import { openDocxDocument } from '@silurus/ooxml/node';
+
+Object.assign(globalThis, { Path2D });
+const factory = {
+  createCanvas: (width, height) => new Canvas(width, height),
+  loadImage: (bytes) => loadImage(Buffer.from(bytes)),
+};
+const session = await openDocxDocument(bytes, { factory, math });
+const canvas = await session.renderPage(0, { width: 800 });
+await session.close();
+```
+
+Without `math`, equations are not drawn and the engine is not loaded, as in the browser.
+With `math` but without a global `Path2D`, nothing fails: the place of an equation stays
+blank on a DOCX page, and a PPTX slide shows the authored preview of the equation or a
+placeholder. `renderSlideNode`
+also takes `math`. The XLSX session reads rows and pictures and draws nothing, so it has
+no such option.
+
 ### Experimental legacy DOC, XLS, and PPT sources
 
 Legacy binary Office files can be read directly into the ordinary document,
@@ -1051,7 +1080,7 @@ file without uploading it.
 | | Chart manual layout (`<c:title><c:layout>` and `<c:plotArea><c:layout>`) | ✅ |
 | | Sparklines (`x14:sparklineGroup` — line / column / win-loss, with markers and high/low/first/last/negative highlights) | ✅ |
 | **Advanced** | Conditional formatting (`cellIs`, `colorScale`, `dataBar`, `iconSet`, `top10`, `aboveAverage`) | ✅ |
-| | Conditional-formatting formulas (`expression`, text / blanks / errors rules — partial evaluator over cached values; complete evaluation tracked in [#1547](https://github.com/yukiyokotani/office-open-xml-viewer/issues/1547)). `timePeriod`, `duplicateValues` and `uniqueValues` rules are not evaluated. A rule that is not evaluated neither formats nor stops lower rules | ⚠️ Partial |
+| | Conditional-formatting formulas (`expression`, text / blanks / errors / date-occurring rules, and formula operands of `cellIs` and of scale thresholds), evaluated over the sheet's cached values: operators, whole columns, defined names, element-wise arrays, and logical, lookup, criteria, statistical, date and common text functions. Not evaluated: other sheets' cells, duplicate / unique-value rules, rules stored only in the Office 2010 extension, `INDIRECT` / `OFFSET`, `TEXT`, `SUBTOTAL`, `LET` / `LAMBDA`, array constants, and other functions tracked in [#1547](https://github.com/yukiyokotani/office-open-xml-viewer/issues/1547); element-wise operations and pattern searches on more than 524,288 cells down to the last row that has a value; and rules whose formula needs more work than the library allows, such as an element-wise comparison with 100,000 rows made separately for each of 500 visible cells, or for which the rules of higher priority on the sheet leave no room, as after some 120 different wildcard searches over 1,000 rows. A rule applies to the whole sheet or not at all: one that is not evaluated neither formats any cell nor stops lower rules. | ⚠️ Partial |
 | | Slicers (static, Office 2010 extension) | ✅ |
 | | Pivot tables (saved worksheet output renders unchanged; read-only metadata is exposed. Refresh, recalculation, filtering, restructuring, and interactivity are unsupported) | ⚠️ Partial |
 | | Cell comments / notes (classic `xl/commentsN.xml` + Office-365 threaded comments — red triangle indicator + author / text via the worksheet model; pointer or keyboard users can open the popup, with a polite screen-reader status) | ✅ |

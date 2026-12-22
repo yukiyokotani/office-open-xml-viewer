@@ -119,7 +119,7 @@ export type WireRenderPageOptions = Omit<RenderPageOptions, 'onTextRun' | 'error
 export type RenderWorkerRequest =
   | { type: 'init'; wasmUrl: string }
   | { type: 'servedFaceLinesMeasured'; forId: number; measurements: import('./served-face-lines.js').ServedFaceLineMeasurement[] }
-  | { type: 'nativeRouteLinesMeasured'; forId: number; lines: (import('@silurus/ooxml-core').NativeRouteNormalLine | null)[] }
+  | { type: 'nativeRouteLinesMeasured'; forId: number; lines: (import('./native-route-line-metrics.js').DocxNativeRouteLine | null)[] }
   // `currentDateMs` / `showTrackedChanges` select the layout VARIANT the worker
   // paginates and reports metadata for. They are acquisition inputs, not paint
   // flags: hiding deletions changes line breaking, and DATE/TIME field text
@@ -189,7 +189,7 @@ export type RenderWorkerWireRequest =
 
 export type RenderWorkerResponse =
   | { type: 'measureServedFaceLines'; forId: number; requests: import('./served-face-lines.js').ServedFaceLineRequest[] }
-  | { type: 'measureNativeRouteLines'; forId: number; requests: import('@silurus/ooxml-core').NativeRouteLineRequest[] }
+  | { type: 'measureNativeRouteLines'; forId: number; requests: import('./native-route-line-metrics.js').DocxNativeRouteRequest[] }
   | Exclude<WorkerResponse, { type: 'documentSessionOpened' }>
   | PullSessionResponse<ArrayBuffer, number>
   | {

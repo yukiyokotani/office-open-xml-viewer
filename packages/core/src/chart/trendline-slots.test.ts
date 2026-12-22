@@ -2,7 +2,7 @@
 // chart-2332-trend and chart-2332-trend2).
 import { describe, expect, it } from 'vitest';
 import type { ChartModel, ChartSeries } from '../types/chart';
-import { trendlineSlots } from './category-slots.js';
+import { categorySlots, trendlineSlots } from './category-slots.js';
 import { planDateCategoryAxis } from './date-axis.js';
 import { renderChart } from './renderer.js';
 import { valueAxisPlacement } from './shared/axis.js';
@@ -110,7 +110,8 @@ describe('the category axis with trendline periods', () => {
     const [[start, end]] = longer.trends;
     expect(start.x).toBeCloseTo(longer.at('A').x - slot, 6);
     expect(end.x).toBeCloseTo(longer.at('E').x + 2 * slot, 6);
-    expect(longer.ticks).toHaveLength(9);
+    expect(longer.ticks).toHaveLength(8);
+    expect(longer.ticks[0]).toBeCloseTo(longer.at('A').x - slot / 2, 6);
     expect(longer.texts.filter(text => NAMES.includes(text))).toEqual(NAMES);
   });
 

@@ -11,11 +11,11 @@ type BreakerState = ReturnType<typeof createLineBreakerState>;
 const LINE_ADMISSION_KEYS = [
   'justifiedUnitEnd',
   'justifiedGapModel',
-  'latinLineFace',
-  'latinLineHomogeneous',
-  'latinUniformGapCapacity',
+  'latinLineEligible',
+  'latinLineRoomPx',
   'lineLabelShiftPx',
   'lineHasInk',
+  'lineAnchorMetrics',
   'lineHeight',
   'lineAscent',
   'lineDescent',
@@ -50,6 +50,9 @@ export interface LineAdmission extends Readonly<Pick<BreakerState, LineAdmission
   readonly blockLeadingPadPx: number | undefined;
   readonly blockTrailingPadPx: number | undefined;
   readonly latinLineGapCount: number;
+  /** The Latin space compression this item was admitted with. */
+  readonly latinAppliedPx: number;
+  readonly latinAppliedGapCount: number;
   /** The pen advance the admission added to the line. */
   advancePx: number;
   /** The item's own measured width as admitted (a later space compression
@@ -72,11 +75,11 @@ export function captureLineAdmission(
     // dynamic reads and writes of copying the rollback fields in a loop.
     justifiedUnitEnd: breakerState.justifiedUnitEnd,
     justifiedGapModel: breakerState.justifiedGapModel,
-    latinLineFace: breakerState.latinLineFace,
-    latinLineHomogeneous: breakerState.latinLineHomogeneous,
-    latinUniformGapCapacity: breakerState.latinUniformGapCapacity,
+    latinLineEligible: breakerState.latinLineEligible,
+    latinLineRoomPx: breakerState.latinLineRoomPx,
     lineLabelShiftPx: breakerState.lineLabelShiftPx,
     lineHasInk: breakerState.lineHasInk,
+    lineAnchorMetrics: breakerState.lineAnchorMetrics,
     lineHeight: breakerState.lineHeight,
     lineAscent: breakerState.lineAscent,
     lineDescent: breakerState.lineDescent,
@@ -99,6 +102,8 @@ export function captureLineAdmission(
     blockLeadingPadPx: block?.first.snapGridLeadingPadPx,
     blockTrailingPadPx: block?.last.snapGridTrailingPadPx,
     latinLineGapCount: breakerState.latinLineGaps.length,
+    latinAppliedPx: breakerState.latinAppliedPx,
+    latinAppliedGapCount: breakerState.latinAppliedGapCount,
     advancePx: 0,
     measuredPx: 0,
     h,
@@ -125,8 +130,8 @@ export function recordLineAdmission(
 /** Take the line's items from `start` on back. The line returns to its
  * state before item `start` was admitted: its pen, its extents, its open
  * snapToChars block (the block's edge members take their pads back) and its
- * Latin gaps. The caller has materialized any Latin space compression, which
- * stays applied to the items that remain. Returns the items taken. */
+ * Latin gaps, whose spaces keep the compression the last remaining item was
+ * admitted with. Returns the items taken. */
 export function retractLineItems(
   breakerState: BreakerState,
   start: number,
@@ -144,6 +149,14 @@ export function retractLineItems(
     popMixedLineItem(breakerState);
   }
   const before = admissions[start]!;
+  // Compression already written into the pieces (none is then pending) stays.
+  if (breakerState.latinAppliedPx > 0) {
+    const kept = admissions[start - 1];
+    const keptPx = kept?.latinAppliedPx ?? 0;
+    breakerState.currentWidth += breakerState.latinAppliedPx - keptPx;
+    breakerState.latinAppliedPx = keptPx;
+    breakerState.latinAppliedGapCount = kept?.latinAppliedGapCount ?? 0;
+  }
   admissions.length = start;
   breakerState.kinsokuBlockedLength = Math.min(breakerState.kinsokuBlockedLength, start);
   breakerState.spacedKinsokuBlockedLength = Math.min(breakerState.spacedKinsokuBlockedLength, start);
@@ -163,7 +176,5 @@ export function retractLineItems(
   }
   breakerState.snapBlock = block;
   breakerState.latinLineGaps.length = before.latinLineGapCount;
-  // Materialized compression is no longer a uniform per-gap state.
-  breakerState.latinLineHomogeneous = false;
   return taken;
 }

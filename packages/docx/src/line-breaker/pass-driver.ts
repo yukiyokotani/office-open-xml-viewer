@@ -42,7 +42,6 @@ import {
   minimalLegalTextPrefix,
   performRejectGap,
   performCaptureGapSnapshot,
-  performSameLatinSpaceFace,
   performMaterializeLatinSpaceCompression,
   performStartLine,
   performAvailW,
@@ -57,7 +56,7 @@ import {
   performStrNaturalAdvance,
   performEastAsianSnapCellCount,
   performStrAdvance,
-  performFitHomogeneousLatinSpaces,
+  performFitLatinSpaces,
   performTextSegmentBox,
   performAppendQueuedIdeographicSpaceSegment,
   performTabFollowWidth,
@@ -176,8 +175,9 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
       && (segment.mixedSpaceAverageWidthRatio !== undefined || segment.autoSpaceCompressible === true),
   ) && !segs.some((segment) => 'text' in segment && segment.text.includes('\u3000'));
 
+  breakerState.punctuationOverhangs = segs.some((segment) => 'text' in segment && segment.punctuationOverhangs === true);
+
   let operationState: PassOperationState;
-  const sameLatinSpaceFace = performSameLatinSpaceFace;
 
   const materializeLatinSpaceCompression = (): void =>
     performMaterializeLatinSpaceCompression(operationState);
@@ -322,15 +322,15 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
 
   /** Compatibility projection governed by WORD_LATIN_INTERWORD_XAVG_FLOOR.
    * The selected face's OS/2 xAvgCharWidth / 2 is the minimum inter-word
-   * advance. Equal-face gaps share the required deficit uniformly; a natural
-   * space narrower than that minimum retains its natural advance. This is not
-   * an ECMA-376 definition or a replacement for glyph advance.
-   * Mixed faces, authored spacing, and snap-to-character cells are outside
-   * the measured scope and retain their natural widths. The §17.6.5 grid
-   * pitch is additive to the selected-face floor. The Word 6 compatibility
-   * setting excludes the fit projection at segment acquisition. */
-  const fitHomogeneousLatinSpaces = (next: LayoutTextSeg, nextFitWidth: number): boolean =>
-    performFitHomogeneousLatinSpaces(operationState, next, nextFitWidth);
+   * advance. The gaps of a Latin line with the most room over their own
+   * minimum give way first, until all have the same room left; a space the
+   * pair with the next word already narrows to it (WORD_KERNED_SPACE_PAIRS),
+   * or naturally narrower, keeps its advance. This is not an ECMA-376
+   * definition or a replacement for glyph advance. Authored spacing and
+   * snap-to-character cells are outside the measured scope and retain their
+   * natural widths. The §17.6.5 grid pitch is additive to the floor. */
+  const fitLatinSpaces = (next: LayoutTextSeg, nextFitWidth: number): boolean =>
+    performFitLatinSpaces(operationState, next, nextFitWidth);
   const mixedSpaceRequirement = (candidate: MixedSpaceCandidate): number | undefined =>
     performMixedSpaceRequirement(operationState, candidate);
   const markMixedSpacesCompressed = (): void => performMarkMixedSpacesCompressed(operationState);
@@ -445,7 +445,6 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     probeLeadings: passContext.probeLeadings ?? null,
     preparedFloatWrap,
     breakerState,
-    sameLatinSpaceFace,
     materializeLatinSpaceCompression,
     snapPitchPx,
     lineHeadRequirement,
@@ -474,7 +473,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     strNaturalAdvance,
     eastAsianSnapCellCount,
     strAdvance,
-    fitHomogeneousLatinSpaces,
+    fitLatinSpaces,
     mixedSpaceRequirement,
     markMixedSpacesCompressed,
     textSegmentBox,

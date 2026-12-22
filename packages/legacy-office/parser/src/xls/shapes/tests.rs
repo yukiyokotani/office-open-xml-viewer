@@ -327,6 +327,15 @@ fn explicit_margins_apply_only_without_automatic_margins() {
         .text
         .unwrap();
     assert_eq!([text.l_ins, text.t_ins], [91_440, 45_720]);
+    // The automatic margins of the drawing defaults do not replace margins
+    // the shape states.
+    let shape = source(&owned, 202, &[explicit[0], explicit[1], (0x00bf, 0)]);
+    let text = project(&owned, &excel_defaults(), &shape, 0xa00)
+        .unwrap()
+        .unwrap()
+        .text
+        .unwrap();
+    assert_eq!([text.l_ins, text.t_ins], [0, 12_700]);
 }
 
 #[test]
@@ -434,7 +443,6 @@ fn shape_facts_without_a_projection_still_reject() {
     reject(&[(0x0085, 5)], 1, 0xa00, "invalid XLS text wrapping");
     // Rotated fonts.
     reject(&[(0x0089, 1)], 1, 0xa00, "property 0x0089");
-    reject(&[(0x0087, 0)], 1, 0xa00, "disagrees");
     reject(&[(0x033f, 0x0001_0001)], 1, 0xa00, "background");
     reject(&[(0x033f, 0x0020_0020)], 1, 0xa00, "OLE icon");
     reject(&[(0x033f, 0x0080_0000)], 1, 0xa00, "flip overrides");
@@ -562,7 +570,7 @@ fn shape_types_are_the_presets_office_converts_them_to() {
     ] {
         let shape = projected(kind, &[], 0xa00);
         assert_eq!(name(&shape), expected);
-        assert!(shape.preset.is_none());
+        assert_eq!(shape.preset, Some((kind, [None; 10])));
     }
     // A line and a connector carry fConnector.
     assert_eq!(name(&projected(20, &[], 0xb00)), "line");
@@ -585,6 +593,11 @@ fn shape_types_are_the_presets_office_converts_them_to() {
         [None, Some(40_000.0)]
     );
     assert!(take_best_effort().is_empty());
+    // The head of a striped arrow is measured without an adjust value.
+    assert_eq!(
+        preset_adjustments(93, &[None; 10], 2_000_000.0, 1_000_000.0),
+        [None, Some(50_000.0)]
+    );
     // Adjust values without an established conversion keep the preset's
     // default proportions.
     let mut unknown = [None; 10];
@@ -1154,6 +1167,78 @@ fn placement_follows_the_office_rotation_and_flip_rules() {
     // of the sample keeps that freeform's child anchor unswapped.
     let diagonal = placement(Vec::new(), None, -45 * 65_536, (false, false)).resolve(200.0, 100.0);
     assert!(close(diagonal.width, 200.0) && close(diagonal.rotation_degrees, -45.0));
+}
+
+#[test]
+fn a_shape_without_a_width_or_height_is_the_line_of_its_outline() {
+    let resolved = |to: (u16, u16), edit: fn(&mut PreparedLeaf)| {
+        let mut sheet = SheetData::default();
+        for (kind, data) in [(0x0225, [0, 0, 44, 1].as_slice()), (0x0099, &[0, 10])] {
+            sheet
+                .geometry
+                .read(&Record {
+                    kind,
+                    offset: 0,
+                    data,
+                })
+                .unwrap();
+        }
+        let owned = workbook(0x0212, &compressed("a"), 1, &[(0, 0)]);
+        let shape = source(&owned, 1, &[]);
+        let mut leaf = PreparedLeaf {
+            info: project(&owned, &Table::default(), &shape, 0xa00)
+                .unwrap()
+                .unwrap(),
+            placement: placement(Vec::new(), None, 0, (false, false)),
+            preset: Some((1, [None; 10])),
+            blip: None,
+        };
+        edit(&mut leaf);
+        let corner = |(column, row)| CellCorner {
+            column,
+            row,
+            dx: 0,
+            dy: 0,
+        };
+        let shapes = Shapes {
+            sheets: BTreeMap::from([(
+                0,
+                vec![Prepared {
+                    from: corner((1, 1)),
+                    to: corner(to),
+                    behavior: 2,
+                    leaves: vec![leaf],
+                }],
+            )]),
+            images: Default::default(),
+        };
+        let mut warnings = Vec::new();
+        let anchors = shapes.resolve(&[("S".into(), sheet)], 7.0, &mut warnings);
+        let boxes: Vec<_> = anchors
+            .values()
+            .flatten()
+            .map(|a| {
+                let leaf = &a.shapes[0];
+                assert!(leaf.text.is_none());
+                (
+                    a.native_ext_cx > 0,
+                    a.native_ext_cy > 0,
+                    [leaf.x, leaf.y, leaf.w, leaf.h],
+                )
+            })
+            .collect();
+        (boxes, warnings.is_empty())
+    };
+    let whole = [0.0, 0.0, 1.0, 1.0];
+    let line = |x, y| (vec![(x, y, whole)], true);
+    assert!(resolved((1, 3), |leaf| assert!(leaf.info.text.is_some())).1);
+    assert_eq!(resolved((1, 3), |_| ()), line(false, true));
+    assert_eq!(resolved((3, 1), |_| ()), line(true, false));
+    assert_eq!(resolved((1, 1), |_| ()), (vec![], true));
+    // What Excel draws for these is not known.
+    assert!(!resolved((0, 3), |_| ()).1);
+    assert!(!resolved((1, 3), |leaf| leaf.placement.rotation = 90 * 65_536).1);
+    assert!(!resolved((1, 3), |leaf| leaf.preset = Some((13, [Some(1); 10]))).1);
 }
 
 #[test]

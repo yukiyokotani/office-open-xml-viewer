@@ -3,7 +3,7 @@ import { categorySlots } from '../category-slots.js';
 import type { CategorySlots } from '../category-slots.js';
 import type { ChartModel, ChartSeries } from '../../types/chart';
 import { chartDataTableFamilyIsPainted } from '../marker-style.js';
-import { catAxisLabelBandH, chartTextFontSizePx } from '../layout.js';
+import { chartTextFontSizePx } from '../layout.js';
 import { chartFormatSections, formatCategoryLabelText, formatChartValWithCode, formatLocalizedExcelBuiltinDate } from '../chart-number-format.js';
 import { categoryNumericAt, withDerivedHeldBreaks } from '../derived-category-labels.js';
 import { legendEntryGlobalIndex, legendEntryRanges } from '../legend-entry-plan.js';
@@ -53,7 +53,7 @@ export function chartDataTableSharesCategoryAxis(chart: ChartModel): boolean {
     || chart.chartType === 'stackedBarHPct';
 }
 
-export function chartDataTableGap(chart: ChartModel, categoryFontPx: number): number {
+export function chartDataTableGap(chart: ChartModel, categoryFontPx: number, labelBandPx: number): number {
   if (!chartHasDataTable(chart) || chartDataTableSharesCategoryAxis(chart)) return 0;
   // Excel also separates the table when date tick labels are hidden. Library
   // spacing policy uses one font-height there; visible labels use our normal axis
@@ -61,8 +61,7 @@ export function chartDataTableGap(chart: ChartModel, categoryFontPx: number): nu
   return chart.catAxisHidden || chart.catAxisTickLabelPos === 'none'
     || chart.catAxisTickLabelPos === 'high'
     ? categoryFontPx
-    : catAxisLabelBandH(categoryFontPx, chart.catAxisLabelOffsetPercent,
-      chart.cartesianAutoLayoutProfile);
+    : labelBandPx;
 }
 
 export function chartDataTableCategoryWidth(
@@ -191,10 +190,6 @@ export function measureChartDataTable(
 }
 
 
-/** Draw `CT_DTable` as a measured chart foreground band. Category columns use
- * the resolved table span; the leading key/name column occupies
- * the already-reserved value-axis gutter. Border switches are honored
- * independently, as authored by the four CT_Boolean children. */
 /** The table has a column for every slot of the axis above it. PowerPoint's
  * export leaves those of the trendline periods without a category, and shifts
  * the values beside a backward period by its slots, which is not followed. */
@@ -203,6 +198,10 @@ export function chartDataTableSlots(chart: ChartModel): CategorySlots {
   return chart.chartType.includes('BarH') ? { before: 0, count } : categorySlots(chart, count);
 }
 
+/** Draw `CT_DTable` as a measured chart foreground band. Category columns use
+ * the resolved table span; the leading key/name column occupies
+ * the already-reserved value-axis gutter. Border switches are honored
+ * independently, as authored by the four CT_Boolean children. */
 export function drawChartDataTable(
   ctx: CanvasRenderingContext2D,
   chart: ChartModel,

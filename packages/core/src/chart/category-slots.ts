@@ -32,6 +32,8 @@ export function trendlineSlots(
     if (!series.trendLines?.length) return;
     const group = chart.plotGroups?.find(({ seriesStart, seriesCount }) =>
       index >= seriesStart && index < seriesStart + seriesCount);
+    // The periods of points with numeric x values are no categories.
+    if (group?.kind === 'scatter' || group?.kind === 'bubble' || series.seriesType === 'scatter') return;
     if (usesVisibleSecondaryCategories(chart, group) !== (secondaryBetween != null)) return;
     for (const trendline of series.trendLines) {
       if (trendline.trendlineType === 'movingAvg') continue;
@@ -39,11 +41,9 @@ export function trendlineSlots(
       forward = Math.max(forward, trendline.forward || 0);
     }
   });
-  // Every slot can hold a tick, so the shared tick ceiling bounds a broken period.
-  const whole = (slots: number): number => Math.min(MAX_AXIS_TICKS, Math.max(0, slots));
   return {
-    before: whole(Math.floor(backward)),
-    after: whole(secondaryBetween ?? isCrossBetween(chart) ? Math.ceil(forward - 0.5) : Math.floor(forward)),
+    before: Math.max(0, Math.floor(backward)),
+    after: Math.max(0, secondaryBetween ?? isCrossBetween(chart) ? Math.ceil(forward - 0.5) : Math.floor(forward)),
   };
 }
 
@@ -52,7 +52,10 @@ export function categorySlots(
   categoryCount: number,
   secondaryBetween?: boolean,
 ): CategorySlots {
-  const { before, after } = trendlineSlots(chart, secondaryBetween);
+  // Every slot can hold a tick, so the shared tick ceiling bounds a broken period.
+  const slots = trendlineSlots(chart, secondaryBetween);
+  const before = Math.min(MAX_AXIS_TICKS, slots.before);
+  const after = Math.min(MAX_AXIS_TICKS, slots.after);
   return { before, count: before + categoryCount + after };
 }
 

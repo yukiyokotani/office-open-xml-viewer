@@ -46,7 +46,10 @@ export type FloatAvoidance =
 /** ECMA-376 §17.4.56: a floating table avoids another floating table only
  * when either one sets tblOverlap="never" (resolved in
  * `resolveFloatPlacement`); an overlap-permitted table keeps its position
- * beside floats of other paragraphs (Windows Word 16.0.20430, #1896). */
+ * beside floats of other paragraphs (Windows Word 16.0.20430, #1896). A
+ * tblOverlap="never" table of the body also avoids text frames and wrapped
+ * drawings (`word-never-table-page-displacement`), which only the body's
+ * table measurement resolves. */
 export function floatingTableAvoidance(): FloatAvoidance {
   return Object.freeze({ kind: 'none' });
 }
@@ -237,6 +240,90 @@ function resolveObjectPosition(
     overlapEpsilon: input.overlapEpsilonPt ?? 0,
     rightBoundary: rightBoundaryPt,
     rightBoundarySlack: input.rightBoundarySlackPt ?? 0,
+  });
+}
+
+/** What a floating table of the body that must avoid `blockers` does, by
+ * `word-never-table-page-displacement`:
+ *  - `clear`: it stays at its authored place;
+ *  - `placed`: it moves to a place inside the area;
+ *  - `next-page`: the place directly above starts over the area's top or meets
+ *    another object, so the table moves on; where a page holds nothing before
+ *    it, it takes the place given instead;
+ *  - `none`: no place at all;
+ *  - `unmeasured`: `resolveFloatPlacement` decides. */
+export type TableDisplacement =
+  | Readonly<{ kind: 'clear' | 'none' | 'unmeasured' }>
+  | Readonly<{ kind: 'placed' | 'next-page'; xPt: number; yPt: number }>;
+
+export interface ResolveTableDisplacementInput {
+  readonly moving: Extract<FloatPlacementParticipant, { kind: 'table' }>;
+  /** Height of the fragment the table has where it stands, when the rest of
+   * it continues on another page. */
+  readonly fragmentHeightPt: number;
+  /** The objects this table must avoid. */
+  readonly blockers: readonly FloatPlacementParticipant[];
+  /** `beside`: compatibility modes 12 and 14, where the table only moves
+   * right, and not when a table it meets sets tblOverlap="never" too. */
+  readonly search: 'text-area' | 'beside';
+  /** Where the table may be moved to: inside `rightPt` (with `slackPt`),
+   * `topPt` and `bottomPt`, or above `topPt` down to `pageTopPt`. */
+  readonly area: Readonly<{
+    rightPt: number;
+    slackPt: number;
+    topPt: number;
+    bottomPt: number;
+    pageTopPt: number;
+  }>;
+  readonly overlapEpsilonPt: number;
+}
+
+/** `word-never-table-page-displacement`: right of the objects the table meets
+ * and, where that leaves the area, down below them and right again; else
+ * directly above them.
+ *
+ * Only the fragment on this page counts beside the authored place. A lower or
+ * higher place needs room for the whole table. */
+export function resolveTableDisplacement(input: ResolveTableDisplacementInput): TableDisplacement {
+  const { moving, area, overlapEpsilonPt: epsilon } = input;
+  const blockers = input.blockers.map((blocker) => (
+    // Two tables keep only their boxes apart; a table and a frame or drawing
+    // keep their distances from text.
+    blocker.kind === 'table' ? axisRect(blocker.bounds) : compatibilityBlockerInObjectSpace(moving, blocker)
+  ));
+  const authored = axisRect(moving.bounds);
+  const height = moving.bounds.heightPt;
+  const fragment = { ...authored, bottom: authored.top + input.fragmentHeightPt };
+  const met = input.blockers.filter((_, index) => axisAlignedRectsOverlap(fragment, blockers[index]!, epsilon));
+  if (met.length === 0) return Object.freeze({ kind: 'clear' });
+  const rightThenDown = (rect: AxisAlignedRect) => resolveAxisAlignedOverlap(rect, blockers, {
+    overlapEpsilon: epsilon,
+    rightBoundary: area.rightPt,
+    rightBoundarySlack: area.slackPt,
+  });
+  let place = rightThenDown(fragment);
+  const beside = place.top === authored.top;
+  if (input.search === 'beside') {
+    if (met.some((blocker) => blocker.kind === 'table' && blocker.tableOverlap === 'never')) {
+      return Object.freeze({ kind: 'unmeasured' });
+    }
+    return Object.freeze(beside ? { kind: 'placed', xPt: place.left, yPt: place.top } : { kind: 'clear' });
+  }
+  if (!beside) place = rightThenDown(authored);
+  if (beside || place.top + height <= area.bottomPt + epsilon) {
+    return Object.freeze({ kind: 'placed', xPt: place.left, yPt: place.top });
+  }
+  const meets = (rect: AxisAlignedRect) =>
+    blockers.filter((blocker) => axisAlignedRectsOverlap(rect, blocker, epsilon));
+  const bottom = Math.min(...meets(authored).map((blocker) => blocker.top));
+  const above = { ...authored, top: bottom - height, bottom };
+  if (above.top < area.pageTopPt - epsilon) return Object.freeze({ kind: 'none' });
+  const free = meets(above).length === 0;
+  const higher = free ? above.top : resolveAbove(above, blockers, epsilon) ?? authored.top;
+  return Object.freeze({
+    kind: free && above.top >= area.topPt - epsilon ? 'placed' : 'next-page',
+    xPt: authored.left,
+    yPt: higher < area.pageTopPt - epsilon ? authored.top : higher,
   });
 }
 

@@ -822,7 +822,9 @@ mod tests {
         assert!(check(&[(0x4, 0), (0x3bf, 0x220000), (0x390, 1), (0x7c4, 0)]).is_ok());
         assert_eq!(check(&[(0x4, 0x5a_0000)]), Ok(90.0));
         assert_eq!(check(&[(0x4, 0xffd3_0000)]), Ok(-45.0));
-        for property in [(0x181, 0), (0x145, 0), (0x7c1, 5)] {
+        // pctHorizPos/pctVertPos: the value of no relative position.
+        assert!(check(&[(0x7c2, 0xffff_d8ef), (0x7c3, 0xffff_d8ef)]).is_ok());
+        for property in [(0x181, 0), (0x145, 0), (0x7c1, 5), (0x7c2, 5)] {
             assert!(check(&[property]).is_err(), "{property:x?}");
         }
         // fPseudoInline with its fUsefPseudoInline marks an anchored group

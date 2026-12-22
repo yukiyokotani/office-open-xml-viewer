@@ -184,7 +184,7 @@ it('draws the error bars of an area behind columns and fits the axis to them', (
 });
 
 describe('labels beyond the axis range (§21.2.2.180)', () => {
-  const RAW = [40, 95, 50, 17, 60];
+  const RAW = [40, 95, 50, 16, 60];
   const labelled = (type: string, values: number[][], position?: string, extra: Partial<ChartModel> = {}): Text[] =>
     render(chart(type, values.map(list => series({
       values: list, showMarker: false, seriesDataLabels: { ...labels, ...(position ? { position } : {}) },
@@ -233,6 +233,18 @@ describe('labels beyond the axis range (§21.2.2.180)', () => {
     expect(shown(texts, [10])).toEqual([]);
   });
 
+  it.each(['ctr', 'inEnd'])('keeps the %s labels of halved outer columns in the plot', position => {
+    const { texts, marks } = render(chart('clusteredBar', [series({
+      values: [41, 52, 63], errBars, seriesDataLabels: { ...labels, position },
+    } as unknown as Partial<ChartSeries>)], {
+      categories: ['1', '2', '3'], valMin: 0, catAxisCrossBetween: 'midCat',
+    } as unknown as Partial<ChartModel>));
+    const { clip } = marks.find(({ color }) => color === ERROR)!;
+    const at = (text: string): number => texts.find(label => label.text === text)!.x;
+    // The label is 12 px wide and would stand on the edge.
+    expect([at('41'), at('63')]).toEqual([clip.x0 + 6, clip.x1 - 6]);
+  });
+
   it('compares the labels of a stock chart with the axis of their series', () => {
     const values = [[62, 63, 64], [66, 67, 68], [51, 52, 53], [57, 58, 59]];
     const members = values.map((list, index) => series({
@@ -246,8 +258,35 @@ describe('labels beyond the axis range (§21.2.2.180)', () => {
 
   it('applies the rule along horizontal bars', () => {
     const range = { valMin: 0 };
-    expect(shown(labelled('clusteredBarH', [RAW], 'outEnd', { ...hide, ...range }), RAW)).toEqual([40, 50, 17, 60]);
+    expect(shown(labelled('clusteredBarH', [RAW], 'outEnd', { ...hide, ...range }), RAW)).toEqual([40, 50, 16, 60]);
     expect(shown(labelled('clusteredBarH', [RAW], 'outEnd', range), RAW)).toEqual(RAW);
+  });
+
+  it.each(['line', 'scatter', 'stock'])('stands beside its marker at the plot edges of %s charts', type => {
+    const values = [80, 20, 80, 20];
+    const members = [series({
+      values, markerSymbol: 'circle', markerSize: 5, seriesDataLabels: { ...labels, fontSizeHpt: 700 },
+      dataLabelOverrides: ['t', 'b', 'r', 'l'].map((position, idx) => ({ idx, text: position, position })),
+    } as unknown as Partial<ChartSeries>)];
+    const { marks, texts } = render(chart(type, members, {
+      categories: ['1', '2', '3', '4'], ...(type === 'stock' ? {} : { catAxisCrossBetween: 'midCat' }),
+    } as unknown as Partial<ChartModel>));
+    const dots = marks.filter(({ op }) => op === 'marker').map(({ box }) => ({ x: box.x0, y: box.y0 }));
+    const label = (index: number): Text => texts.find(({ text }) => text === 'tbrl'[index])!;
+    // A text is anchored at the edge that faces its marker, 2.5 px in radius.
+    expect(dots[0].y - label(0).y).toBeGreaterThan(2.5);
+    expect(label(1).y - dots[1].y).toBeGreaterThan(2.5);
+    expect(label(2).x - dots[2].x).toBeGreaterThan(2.5);
+    expect(dots[3].x - label(3).x).toBeGreaterThan(2.5);
+  });
+
+  it.each([false, true])('keeps the measured space above the plot (secondary axis: %s)', useSecondaryAxis => {
+    const members = [series(), series({ values: [1, 2, 3, 4, 8], useSecondaryAxis } as unknown as Partial<ChartSeries>)];
+    const top = (size: number): number => plot(render(chart('line', members, {
+      valAxisFontSizeHpt: size, ...(useSecondaryAxis ? { secondaryValAxis: { min: 0, max: 8 } } : {}),
+    } as unknown as Partial<ChartModel>)).texts)[0];
+    // 11 pt, or half a label line and 5 pt.
+    expect([top(700), top(1000), top(1400)]).toEqual([11, 11, 12]);
   });
 
   it('hides a label below the minimum of a negative axis', () => {
