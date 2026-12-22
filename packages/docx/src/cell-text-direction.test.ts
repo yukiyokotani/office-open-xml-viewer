@@ -148,7 +148,7 @@ function row(cells: DocTableCell[], rowHeight: number | null = null, rule = 'aut
   return { cells, rowHeight, rowHeightRule: rule, isHeader: false } as DocTableRow;
 }
 
-function modelOf(table: DocTable, before: BodyElement[] = []): DocxDocumentModel {
+function modelOf(table: DocTable, before: BodyElement[] = [], settings?: object): DocxDocumentModel {
   return {
     section: {
       pageWidth: 400, pageHeight: 400,
@@ -159,11 +159,12 @@ function modelOf(table: DocTable, before: BodyElement[] = []): DocxDocumentModel
     headers: { default: null, first: null, even: null },
     footers: { default: null, first: null, even: null },
     fontFamilyClasses: { [TEST_FONT]: 'roman' },
+    ...(settings ? { settings } : {}),
   } as unknown as DocxDocumentModel;
 }
 
-function firstRowHeight(table: DocTable): number {
-  const retained = layoutDocument(modelOf(table)).pages[0]?.layers.body
+function firstRowHeight(table: DocTable, settings?: object): number {
+  const retained = layoutDocument(modelOf(table, [], settings)).pages[0]?.layers.body
     .find((node) => node.kind === 'table');
   if (!retained || retained.kind !== 'table') throw new Error('Table was not laid out');
   return retained.rows[0]!.heightPt;
@@ -204,75 +205,97 @@ describe('ECMA-376 §17.4.72 cell text direction', () => {
     expect(neighbour!.matrix.b).toBeCloseTo(0);
   });
 
-  it('auto rotated rows wrap into columns instead of growing with text length', () => {
-    for (const direction of ['tbRl', 'btLr']) {
-      const height = (text: string) => firstRowHeight({
-        ...tableOf([row([cell(text, { textDirection: direction }), cell('N')])]),
-        colWidths: [220, 140],
+  it('never lets rotated text make its row taller (WORD_ROTATED_CELL_AUTO_ROW_HEIGHT)', () => {
+    // Controls: tcW 25/50pt, one to seven words, 6 to 36pt text, one to three paragraphs.
+    const line = firstRowHeight(tableOf([row([cell('A'), cell('N')])]));
+    const sized = (text: string, fontSize: number) => ({
+      ...paraOf(text), runs: [{ type: 'text', ...textRun(text), fontSize }], defaultFontSize: fontSize,
+    }) as unknown as CellElement;
+    for (const textDirection of ['tbRl', 'btLr', 'tbRlV']) {
+      const beside = (content: CellElement[], neighbor = cell('N')) => firstRowHeight({
+        ...tableOf([row([cell('', { textDirection, content }), neighbor])]), colWidths: [25, 140],
       });
-      expect(height('ABCDEFGH')).toBeCloseTo(height('A'), 1);
+      for (const content of [
+        [paraOf('A')], [paraOf('A'.repeat(60))], [paraOf('AB CD EF GH IJ')], [paraOf('AB', 'distribute')],
+        [paraOf('A'), paraOf('B'), paraOf('C')], [sized('A', 36)],
+      ]) expect(beside(content)).toBeCloseTo(line, 1);
+      expect(beside([paraOf('A'.repeat(60))], cell('', { content: [sized('N', 24)] })))
+        .toBeCloseTo(firstRowHeight(tableOf([row([cell('A'), cell('', { content: [sized('N', 24)] })])])), 1);
+      expect(beside([paraOf('A'.repeat(60))], cell('', { content: [paraOf('')] }))).toBeCloseTo(line, 1);
     }
   });
 
-  it('grows a rotated row once its wrapped columns no longer fit the cell width', () => {
-    const height = (text: string) => firstRowHeight({
-      ...tableOf([row([cell(text, { textDirection: 'tbRl' }), cell('N')])]),
-      colWidths: [220, 140],
-    });
-    expect(height('A'.repeat(30))).toBeGreaterThan(height('A'.repeat(8)));
+  it('keeps a row of rotated cells one line high', () => {
+    const line = firstRowHeight(tableOf([row([cell('A'), cell('N')])]));
+    const rotated = (text: string) => cell(text, { textDirection: 'btLr' });
+    const height = firstRowHeight(tableOf([row([rotated('A'.repeat(30)), rotated('N')])]));
+    // The line box of rotated text is taller than the horizontal one (Word: 13.8 against 13.4pt).
+    expect(height).toBeGreaterThanOrEqual(line);
+    expect(height).toBeLessThan(line * 1.1);
   });
 
-  it('sizes a rotated distributed row by its natural line length, not the trial length', () => {
-    // §17.18.44 distribute stretches every line across the trial length, so
-    // a narrow cell whose stacked lines never fit its width must not grow the
-    // row to the maximum trial length.
-    const height = (alignment: string) => firstRowHeight({
-      ...tableOf([row([
-        cell('ABCD', {
-          textDirection: 'tbRl',
-          widthPt: 15,
-          content: [paraOf('甲乙・丙丁', alignment), paraOf('戊己庚', alignment)],
-        }),
-        cell('N'),
-      ])]),
-      colWidths: [15, 140],
+  describe('outside the Word rule (DocxCompatProfile.rotatedTextSizesTable)', () => {
+    const ODF = { __plainTableRowPagination: true };
+    it('grows a rotated row once its wrapped columns no longer fit the cell width', () => {
+      const height = (text: string) => firstRowHeight({
+        ...tableOf([row([cell(text, { textDirection: 'tbRl' }), cell('N')])]),
+        colWidths: [220, 140],
+      }, ODF);
+      expect(height('A'.repeat(30))).toBeGreaterThan(height('A'.repeat(8)));
     });
-    expect(height('left')).toBeLessThan(60);
-    expect(height('distribute')).toBeCloseTo(height('left'), 1);
-  });
 
-  it('keeps automatic East Asian spacing in a rotated distributed line length', () => {
-    // WORD_EAST_ASIAN_AUTO_SPACE inserts a quarter em at each ideograph/Latin
-    // seam. Only the §17.18.44 distribute expansion leaves the natural length,
-    // so the single stacked column of this 15pt-wide tbRl cell still fits.
-    const rotated = (alignment: string) => {
-      const retained = layoutDocument(modelOf({
+    it('sizes a rotated distributed row by its natural line length, not the trial length', () => {
+      // §17.18.44 distribute stretches every line across the trial length, so
+      // a narrow cell whose stacked lines never fit its width must not grow the
+      // row to the maximum trial length.
+      const height = (alignment: string) => firstRowHeight({
         ...tableOf([row([
-          cell('', { textDirection: 'tbRl', widthPt: 15, content: [paraOf('漢A漢A漢A漢A', alignment)] }),
+          cell('ABCD', {
+            textDirection: 'tbRl',
+            widthPt: 15,
+            content: [paraOf('甲乙・丙丁', alignment), paraOf('戊己庚', alignment)],
+          }),
           cell('N'),
         ])]),
         colWidths: [15, 140],
-      })).pages[0]?.layers.body.find((node) => node.kind === 'table');
-      if (!retained || retained.kind !== 'table') throw new Error('Table was not laid out');
-      const rotatedCell = retained.rows[0]!.cells[0]!;
-      const lines = rotatedCell.blocks.flatMap((block) => block.layout.kind === 'paragraph'
-        ? block.layout.lines : []);
-      return {
-        heightPt: retained.rows[0]!.heightPt,
-        columns: lines.length,
-        // Stacked columns run across the physical cell width (no margins).
-        stackedPt: lines.reduce((sum, line) => sum + line.advancePt, 0),
+      }, ODF);
+      expect(height('left')).toBeLessThan(60);
+      expect(height('distribute')).toBeCloseTo(height('left'), 1);
+    });
+
+    it('keeps automatic East Asian spacing in a rotated distributed line length', () => {
+      // WORD_EAST_ASIAN_AUTO_SPACE inserts a quarter em at each ideograph/Latin
+      // seam. Only the §17.18.44 distribute expansion leaves the natural length,
+      // so the single stacked column of this 15pt-wide tbRl cell still fits.
+      const rotated = (alignment: string) => {
+        const retained = layoutDocument(modelOf({
+          ...tableOf([row([
+            cell('', { textDirection: 'tbRl', widthPt: 15, content: [paraOf('漢A漢A漢A漢A', alignment)] }),
+            cell('N'),
+          ])]),
+          colWidths: [15, 140],
+        }, [], ODF)).pages[0]?.layers.body.find((node) => node.kind === 'table');
+        if (!retained || retained.kind !== 'table') throw new Error('Table was not laid out');
+        const rotatedCell = retained.rows[0]!.cells[0]!;
+        const lines = rotatedCell.blocks.flatMap((block) => block.layout.kind === 'paragraph'
+          ? block.layout.lines : []);
+        return {
+          heightPt: retained.rows[0]!.heightPt,
+          columns: lines.length,
+          // Stacked columns run across the physical cell width (no margins).
+          stackedPt: lines.reduce((sum, line) => sum + line.advancePt, 0),
+        };
       };
-    };
-    const left = rotated('left');
-    const distributed = rotated('distribute');
-    // Eight 10pt clusters plus seven 2.5pt seams.
-    expect(left.heightPt).toBeGreaterThanOrEqual(97.5 - 0.01);
-    expect(distributed.heightPt).toBeCloseTo(left.heightPt, 1);
-    for (const { columns, stackedPt } of [left, distributed]) {
-      expect(columns).toBe(1);
-      expect(stackedPt).toBeLessThanOrEqual(15);
-    }
+      const left = rotated('left');
+      const distributed = rotated('distribute');
+      // Eight 10pt clusters plus seven 2.5pt seams.
+      expect(left.heightPt).toBeGreaterThanOrEqual(97.5 - 0.01);
+      expect(distributed.heightPt).toBeCloseTo(left.heightPt, 1);
+      for (const { columns, stackedPt } of [left, distributed]) {
+        expect(columns).toBe(1);
+        expect(stackedPt).toBeLessThanOrEqual(15);
+      }
+    });
   });
 
   it('rotated auto and atLeast rows honor margins, authored floors, and a taller neighbor', () => {
