@@ -676,10 +676,12 @@ export function renderBarChart(
     const factors = overlayPercentFactors.get(series);
     return factors ? scaledErrorBars(series.errBars, index => factors[index] ?? 1) : series.errBars;
   };
-  let dataMax = 0;
-  // Columns reach to zero; on a logarithmic axis, whose automatic range always
-  // contains 1, to the smallest positive value.
-  let dataMin = hasPlaceOnAxis(0, chart.valAxisLogBase, primaryPercentAxis) ? 0 : 1;
+  // The automatic range of a logarithmic axis always contains 1, that of a
+  // percent axis 0. Any other axis follows the values (OFFSET_AXIS_PADDING).
+  const logarithmic = !hasPlaceOnAxis(0, chart.valAxisLogBase, primaryPercentAxis);
+  const reachesZero = logarithmic || primaryPercentAxis || isChartExColumn;
+  let dataMax = reachesZero ? 0 : -Infinity;
+  let dataMin = logarithmic ? 1 : reachesZero ? 0 : Infinity;
   const includeInRange = (value: number): void => {
     dataMax = Math.max(dataMax, value);
     if (hasPlaceOnAxis(value, chart.valAxisLogBase, primaryPercentAxis)) dataMin = Math.min(dataMin, value);
@@ -707,16 +709,11 @@ export function renderBarChart(
       let posSum = 0;
       let negSum = 0;
       for (const series of members) {
-        const value = series.values[ci] ?? 0;
-        if (isStackedGroup) {
-          if (value >= 0) posSum += value; else negSum += value;
-        } else includeInRange(value);
-      }
-      if (isStackedGroup) {
-        const scaled = (sum: number): number => isPercentGroup
-          ? sum / denominator * percentGroupMultiplier(owner) : sum;
-        includeInRange(scaled(posSum));
-        includeInRange(scaled(negSum));
+        const value = series.values[ci];
+        if (value == null) continue;
+        if (!isStackedGroup) { includeInRange(value); continue; }
+        const sum = value >= 0 ? (posSum += value) : (negSum += value);
+        includeInRange(isPercentGroup ? sum / denominator * percentGroupMultiplier(owner) : sum);
       }
     }
   }
@@ -794,6 +791,7 @@ export function renderBarChart(
       dataMin = Math.min(dataMin, -100);
     }
   }
+  if (dataMin > dataMax) dataMin = dataMax = 0;
   if (chart.valMax != null) {
     dataMax = primaryPercentAxis ? chart.valMax * 100 : chart.valMax;
   }
@@ -867,7 +865,7 @@ export function renderBarChart(
     plotHeight / ptToPx,
     'y',
     secondaryPercentAxis,
-    secondaryBarSeries.length > 0,
+    false,
     undefined,
     undefined,
     secondaryCurveValues,
