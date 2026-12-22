@@ -1,6 +1,7 @@
+import { bound } from './formula-lookup.js';
 import {
-  type EvalCtx, type EvalScalar, type EvalValue, flatten, formulaError, FormulaErrorValue, FormulaFailure,
-  type FormulaFunction, numbersOf, toNum,
+  type EvalCtx, type EvalScalar, type EvalValue, formulaError, FormulaErrorValue, FormulaFailure,
+  type FormulaFunction, numbersOf, spend, toNum, UNMETERED,
 } from './formula-values.js';
 
 // SUMPRODUCT, rank and statistical functions of the conditional-formatting
@@ -13,7 +14,18 @@ function dataOf(args: EvalValue[], ctx: EvalCtx, isReference: (i: number) => boo
   return args.flatMap((a, i) => (isReference(i) ? numbersOf([a], ctx) : [toNum(a)]));
 }
 
-const ascending = (values: number[]) => values.sort((a, b) => a - b);
+function ascending(values: number[], ctx: EvalCtx): Float64Array {
+  spend(ctx, values.length * 4);
+  return Float64Array.from(values).sort();
+}
+
+/** The numbers of an area in ascending order, sorted once for an area the
+ *  sheet store keeps. */
+function ordered(v: EvalValue, ctx: EvalCtx): Float64Array {
+  const kept = Array.isArray(v) && v.source?.area === v ? v : undefined;
+  if (!kept) return ascending(numbersOf([v], ctx), ctx);
+  return kept.sorted ??= ascending(numbersOf([v], UNMETERED), UNMETERED);
+}
 
 /** SUMPRODUCT (§18.17.7.309): every element that is not a number counts as 0,
  *  and arrays of different dimensions are #VALUE! ([MS-OI29500] 2.1.1006). */
@@ -21,9 +33,10 @@ function sumProduct(args: EvalValue[], ctx: EvalCtx): EvalScalar {
   const shape = (v: EvalValue) => (Array.isArray(v) ? [v.length, v.cols, v.more] : [1, 1, 0]);
   const [length, cols, more] = shape(args[0]!) as [number, number, number];
   if (args.some((a) => shape(a).join() !== shape(args[0]!).join())) return formulaError('#VALUE!');
-  // `more` rows repeat the last one, whose product has to be 0; the elements
-  // themselves need not be.
-  const values = args.map((a) => flatten(Array.isArray(a) ? Object.assign([...a], { cols, more: 0 }) : a, ctx));
+  // The rows `more` counts repeat the last one, whose product has to be 0;
+  // the elements themselves need not be.
+  const values = args.map((a) => (Array.isArray(a) ? a : [a]));
+  spend(ctx, length * args.length);
   let sum = 0;
   for (let i = 0; i < length; i++) {
     let product = 1;
@@ -42,7 +55,7 @@ function sumProduct(args: EvalValue[], ctx: EvalCtx): EvalScalar {
  *  selects is not documented. */
 function kth(largest: boolean): FormulaFunction {
   return [2, 2, 1, (args, ctx) => {
-    const values = ascending(numbersOf([args[0]!], ctx));
+    const values = ordered(args[0]!, ctx);
     const k = toNum(args[1]!);
     if (!Number.isInteger(k)) throw new FormulaFailure('unsupported');
     return values[largest ? values.length - k : k - 1] ?? formulaError('#NUM!');
@@ -54,14 +67,11 @@ function kth(largest: boolean): FormulaFunction {
 function rank(average: boolean): FormulaFunction {
   return [2, 3, 2, (args, ctx) => {
     const x = toNum(args[0]!);
-    const values = numbersOf([args[1]!], ctx);
-    const up = args.length > 2 && toNum(args[2]!) !== 0;
-    let before = 0;
-    let equal = 0;
-    for (const v of values) {
-      if (v === x) equal++;
-      else if (v < x === up) before++;
-    }
+    const values = ordered(args[1]!, ctx);
+    const from = bound(values, x);
+    const to = bound(values, x, true);
+    const equal = to - from;
+    const before = args.length > 2 && toNum(args[2]!) !== 0 ? from : values.length - to;
     return equal === 0 ? formulaError('#N/A') : before + 1 + (average ? (equal - 1) / 2 : 0);
   }];
 }
@@ -69,7 +79,7 @@ function rank(average: boolean): FormulaFunction {
 /** The value at a 0-based fractional position, by linear interpolation. The
  * position keeps 15 significant digits, as Excel's numbers do: 0.7 of 90
  * steps is the 63rd element, not a point just beside it. */
-function interpolate(values: number[], at: number): EvalScalar {
+function interpolate(values: Float64Array, at: number): EvalScalar {
   const position = Number(at.toPrecision(15));
   const i = Math.floor(position);
   if (!(position >= 0 && position <= values.length - 1)) return formulaError('#NUM!');
@@ -81,7 +91,7 @@ function interpolate(values: number[], at: number): EvalScalar {
  * for an empty data set is documented inconsistently. */
 function quantile(quartile: boolean, exclusive = false): FormulaFunction {
   return [2, 2, 1, (args, ctx) => {
-    const values = ascending(numbersOf([args[0]!], ctx));
+    const values = ordered(args[0]!, ctx);
     if (!values.length) throw new FormulaFailure('unsupported');
     const k = toNum(args[1]!);
     const p = quartile ? Math.trunc(k) / 4 : k;
@@ -115,7 +125,7 @@ export const STATISTICAL_FUNCTIONS: Readonly<Record<string, FormulaFunction>> = 
   SMALL: kth(false),
   RANK, 'RANK.EQ': RANK, 'RANK.AVG': rank(true),
   MEDIAN: [1, 255, -1, (args, ctx, isReference) => {
-    const values = ascending(dataOf(args, ctx, isReference));
+    const values = ascending(dataOf(args, ctx, isReference), ctx);
     return interpolate(values, (values.length - 1) / 2);
   }],
   PERCENTILE, 'PERCENTILE.INC': PERCENTILE, 'PERCENTILE.EXC': quantile(false, true),

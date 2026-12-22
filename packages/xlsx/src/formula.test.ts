@@ -498,10 +498,11 @@ describe('CF formula error values and lazy evaluation', () => {
     expect(ev('MOD(ROW()-ROW($A$2),2)=1', c)).toBe(true);
   });
 
-  it('rejects a per-cell range larger than the evaluation cap instead of truncating it', () => {
-    const c = ctx({ cells: [numCell(4500, 1, 1)] });
-    expect(evaluateFormula('COUNTIF($A$1:$A$5000,1)', c)).toEqual({ kind: 'value', value: 1 });
-    expect(evaluateFormula('COUNTIF(A1:A5000,1)', c)).toEqual({ kind: 'unsupported' });
+  it('rejects a range larger than the evaluation cap instead of truncating it', () => {
+    const c = ctx({ cells: [numCell(300_000, 1, 1)] });
+    expect(evaluateFormula('COUNTIF(A1:A300000,1)', c)).toEqual({ kind: 'value', value: 1 });
+    expect(evaluateFormula('COUNTIF($A$1:$B$300000,1)', c)).toEqual({ kind: 'unsupported' });
+    expect(evaluateFormula('COUNTIF(A1:B300000,1)', c)).toEqual({ kind: 'unsupported' });
   });
 });
 

@@ -1,7 +1,7 @@
 import {
-  cellTextIsNumberLike, compilePattern, type EvalArray, evalArray, type EvalCtx, type EvalScalar, type EvalValue,
+  applyCmp, cellTextIsNumberLike, type ColumnIndex, compilePattern, type EvalArray, evalArray, type EvalCtx, type EvalScalar, type EvalValue,
   foldText, formulaError, FormulaErrorValue, FormulaFailure, type FormulaFunction, operand, type PlainScalar, singleCellValue, spend,
-  textOperandMatch, textOrder, toBool, toNum, type ValueIndex,
+  textOperandMatch, textOrder, toBool, toNum, UNMETERED,
 } from './formula-values.js';
 
 // Lookup functions of the conditional-formatting formula evaluator
@@ -29,39 +29,108 @@ function areaOf(v: EvalValue): EvalArray {
   return evalArray([v], 1);
 }
 
-/** An index of an area's numbers and texts by value, for the exact lookups
- * and equality criteria a rule repeats for every cell it formats. Only an
- * area the sheet store keeps has one, built once. */
-export function valueIndex(area: EvalArray, start = 0, step = 1, n = area.length): ValueIndex | undefined {
-  if (!area.indexes) return undefined;
-  const key = `${start}:${step}`;
-  let index = area.indexes.get(key);
-  if (!index) {
-    index = { entries: new Map(), numberLike: false, unfoldable: false };
-    const unmetered = { budget: { remaining: Infinity } } as EvalCtx;
-    const settled = (step: () => void): boolean => {
-      try { step(); return true; } catch (error) {
-        if (error instanceof FormulaFailure) return false;
-        throw error;
-      }
-    };
-    for (let i = 0; i < n; i++) {
-      const v = area[start + i * step]!;
-      let entry: number | string | undefined;
-      if (typeof v === 'number') entry = v;
-      else if (typeof v === 'string') {
-        // No key is longer than 255, and folding keeps a text's length.
-        if (v.length < 256 && !settled(() => { entry = foldText(v); })) index.unfoldable = true;
-        if (!settled(() => { if (cellTextIsNumberLike(v, unmetered)) index!.numberLike = true; })) index.numberLike = true;
-      }
-      if (entry === undefined) continue;
-      const known = index.entries.get(entry);
-      if (known) known.count++;
-      else index.entries.set(entry, { first: i, count: 1 });
-    }
-    area.indexes.set(key, index);
+/** Runs a step, or reports that it is unsupported. */
+function settled(step: () => void): boolean {
+  try { step(); return true; } catch (error) {
+    if (error instanceof FormulaFailure) return false;
+    throw error;
+  }
+}
+
+/** The index of one column of a kept area, for the equality tests a rule
+ *  repeats for every row it formats. */
+function columnIndex(area: EvalArray, c: number): ColumnIndex {
+  const columns = area.columns ??= new Map();
+  let index = columns.get(c);
+  if (index) return index;
+  index = { equal: new Map(), numberLike: [], unfoldable: [], logicals: [], errors: [] };
+  columns.set(c, index);
+  for (let i = c, r = 0; i < area.length; i += area.cols, r++) {
+    const v = area[i]!;
+    let key: number | string | undefined;
+    if (typeof v === 'number') key = v;
+    else if (typeof v === 'string') {
+      // No key is longer than 255, and folding keeps a text's length.
+      if (v.length < 256 && !settled(() => { key = foldText(v); })) index.unfoldable.push(r);
+      let numberLike = true;
+      if (!settled(() => { numberLike = cellTextIsNumberLike(v, UNMETERED); }) || numberLike) index.numberLike.push(r);
+    } else if (typeof v === 'boolean') index.logicals.push(r);
+    else if (v instanceof FormulaErrorValue) index.errors.push(r);
+    if (key === undefined) continue;
+    const rows = index.equal.get(key);
+    if (rows) rows.push(r);
+    else index.equal.set(key, [r]);
   }
   return index;
+}
+
+/** The part of an ascending row list of the indexed area that `area` covers,
+ *  as positions in `area`. */
+function rowsWithin(rows: number[] | undefined, area: EvalArray): number[] {
+  if (!rows) return [];
+  const { row } = area.source!;
+  const from = bound(rows, row);
+  const part = rows.slice(from, bound(rows, row + area.length / area.cols));
+  return row ? part.map((r) => r - row) : part;
+}
+
+/** How many values of an ascending list are below `x`, or with `through` not
+ *  above it. */
+export function bound(values: ArrayLike<number>, x: number, through = false): number {
+  let lo = 0;
+  let hi = values.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (values[mid]! < x || (through && values[mid] === x)) lo = mid + 1; else hi = mid;
+  }
+  return lo;
+}
+
+/** The rows of column `c` that may equal `key`, a number or a folded text, or
+ * undefined outside a kept area. The caller tests each of them, because some
+ * texts need a decision of their own: for a criterion, one that may be a number
+ * does, and for one of an *IFS function a logical too. These follow the equal
+ * rows. A single-range criterion gives no result at all once such a text is in
+ * the range. */
+function candidateRows(area: EvalArray, c: number, key: number | string, criterion?: 'if' | 'ifs'): number[] | undefined {
+  if (!area.source) return undefined;
+  const index = columnIndex(area.source.area, c);
+  const rows = rowsWithin(index.equal.get(key), area);
+  const open = rowsWithin(typeof key === 'string' ? index.unfoldable : criterion ? index.numberLike : undefined, area);
+  if (open.length && criterion === 'if') throw new FormulaFailure('unsupported');
+  return rows.concat(open, criterion === 'ifs' && key === 1 ? rowsWithin(index.logicals, area) : []);
+}
+
+/** The positions of the elements of an area that may equal `key`; see
+ *  `candidateRows`. */
+export function candidates(area: EvalArray, key: number | string, criterion?: 'if' | 'ifs'): number[] | undefined {
+  if (area.cols === 1) return candidateRows(area, 0, key, criterion);
+  const out: number[] = [];
+  for (let c = 0; c < area.cols; c++) {
+    const rows = candidateRows(area, c, key, criterion);
+    if (!rows) return undefined;
+    for (const r of rows) out.push(r * area.cols + c);
+  }
+  return out.sort((a, b) => a - b);
+}
+
+/** `=` or `<>` between an area of the sheet and one value, or undefined where
+ * all elements have to be compared one by one: a blank equals 0, FALSE and
+ * empty text. */
+export function areaEquality(area: EvalArray, value: EvalScalar, equal: boolean, ctx: EvalCtx): EvalArray | undefined {
+  let key = value;
+  if (!area.source || !key || typeof key === 'boolean' || key instanceof FormulaErrorValue) return undefined;
+  if (typeof key === 'string') {
+    const text = key;
+    if (text.length > 255 || !settled(() => { key = foldText(text); })) return undefined;
+  }
+  spend(ctx, area.length >> 3);
+  const out = new Array<EvalScalar>(area.length).fill(!equal);
+  for (const i of candidates(area, key as number | string)!) out[i] = applyCmp('=', area[i] as PlainScalar, value as PlainScalar, ctx) === equal;
+  for (let c = 0; c < area.cols; c++) {
+    for (const r of rowsWithin(columnIndex(area.source.area, c).errors, area)) out[r * area.cols + c] = area[r * area.cols + c]!;
+  }
+  return evalArray(out, area.cols, area.more);
 }
 
 /** The position of the first element equal to `value`: same type, text
@@ -70,14 +139,15 @@ function exactPosition(value: PlainScalar, v: Vector, ctx: EvalCtx): number {
   // Microsoft MATCH/VLOOKUP: a lookup text over 255 characters is #VALUE!.
   if (typeof value === 'string' && value.length > 255) throw new FormulaFailure('error', '#VALUE!');
   const pattern = typeof value === 'string' ? compilePattern(value) : null;
+  let rows: number[] | undefined;
   if (typeof value === 'number' || typeof pattern === 'string') {
-    const index = v.step === v.area.cols ? valueIndex(v.area, v.start, v.step, v.n) : undefined;
-    if (index && (typeof value === 'number' || !index.unfoldable)) {
-      return index.entries.get(typeof value === 'number' ? value : pattern as string)?.first ?? -1;
-    }
+    const vertical = v.step === v.area.cols && v.n === v.area.length / v.area.cols;
+    if (vertical) rows = candidateRows(v.area, v.start, typeof value === 'number' ? value : pattern as string)?.sort((a, b) => a - b);
   }
-  spend(ctx, v.n);
-  for (let i = 0; i < v.n; i++) {
+  const n = rows ? rows.length : v.n;
+  spend(ctx, n);
+  for (let j = 0; j < n; j++) {
+    const i = rows ? rows[j]! : j;
     const x = at(v, i);
     if (typeof x !== typeof value) continue;
     if (pattern === null ? x === value

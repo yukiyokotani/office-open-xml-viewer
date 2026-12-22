@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { beginCfPass, compileCf, evaluateCf } from './conditional-format.js';
 import { createFormulaWorkBudget, evaluateFormula, formulaEvaluationToBool } from './formula.js';
-import type { Cell, CellValue, Dxf, Worksheet } from './types.js';
+import type { Cell, CellValue } from './types.js';
 
 // Stage 2 of #1547: specified comparison, coercion and criteria semantics,
 // the *IFS functions, IFS, AND/OR, SEARCH wildcards and the render budget.
@@ -328,15 +327,13 @@ describe('SEARCH wildcards', () => {
   });
 });
 
-describe('render-wide work budget', () => {
+describe('work budget', () => {
   const cells = Array.from({ length: 4000 }, (_, i) => n(i + 1, 1, i));
 
-  it('leaves a formula unsupported once the shared budget is spent', () => {
-    const budget = createFormulaWorkBudget(10_000);
-    const c = { ...ctx(cells), budget };
-    expect(evaluateFormula('COUNTIF($A$1:$A$4000,">"&5+B1)>0', c)).toEqual(value(true));
-    expect(evaluateFormula('COUNTIF($A$1:$A$4000,">"&5+B1)>0', c)).toEqual(value(true));
-    expect(evaluateFormula('COUNTIF($A$1:$A$4000,">"&5+B1)>0', c)).toEqual(unsupported);
+  it('leaves a formula unsupported once a budget is spent', () => {
+    const c = { ...ctx(cells), budget: createFormulaWorkBudget(10_000) };
+    const count = (over: number) => evaluateFormula(`COUNTIF($A$1:$A$4000,">"&${over}+B1)>0`, c);
+    expect([count(5), count(6), count(7)]).toEqual([value(true), value(true), unsupported]);
     expect(evaluateFormula('TRUE', c)).toEqual(unsupported);
   });
 
@@ -398,15 +395,16 @@ describe('render-wide work budget', () => {
     expect(spent(`ISERROR(SEARCH("${suffix}",A1))`, bs) - spent(`ISERROR(SEARCH("b*z${'b'.repeat(4)}c",A1))`, bs)).toBeGreaterThan(4 * bs.length);
   });
 
-  it('charges a numeric criterion the same on every evaluation', () => {
+  it('charges a result it reuses only for its formula', () => {
     const c = ctx(Array.from({ length: 128 }, (_, i) => t(i + 1, 1, 'x'.repeat(510) + i + 'y')));
+    const formula = 'COUNTIF($A$1:$A$128,">"&1+B1)=0';
     const spent = () => {
       const budget = createFormulaWorkBudget(1 << 24);
-      expect(evaluateFormula('COUNTIF($A$1:$A$128,1+B1)=0', { ...c, budget })).toEqual(value(true));
+      expect(evaluateFormula(formula, { ...c, budget })).toEqual(value(true));
       return (1 << 24) - budget.remaining;
     };
-    const first = spent();
-    expect(spent()).toBe(first);
+    expect(spent()).toBeGreaterThan(128 * 64);
+    expect(spent()).toBe(formula.length + 1);
     expect(evaluateFormula('COUNTIF(A1,1)', ctx([t(1, 1, '1'.repeat(63) + '2')]))).toEqual(unsupported);
     expect(evaluateFormula('COUNTIF(A1,1)', ctx([t(1, 1, '1'.repeat(1000))]))).toEqual(unsupported);
   });
@@ -447,29 +445,5 @@ describe('render-wide work budget', () => {
     const c = { ...ctx([t(1, 1, long)]), budget: createFormulaWorkBudget(20_000) };
     for (let i = 0; i < 3; i++) evaluateFormula(`ISERROR(SEARCH("${'a*'.repeat(30)}b",A1))`, c);
     expect(evaluateFormula(`ISERROR(SEARCH("${'a*'.repeat(30)}b",A1))`, c)).toEqual(unsupported);
-  });
-
-  it('gives each render pass a fresh budget', () => {
-    const dxf: Dxf = { font: null, fill: { patternType: 'solid', fgColor: '#FF0000', bgColor: '#FF0000' }, border: null };
-    const ws: Worksheet = {
-      name: 'Sheet1', rows: cells.map(c => ({ index: c.row, height: null, cells: [c] })),
-      colWidths: {}, rowHeights: {}, defaultColWidth: 8.43, defaultRowHeight: 15,
-      mergeCells: [], freezeRows: 0, freezeCols: 0, images: [], charts: [],
-      conditionalFormats: [{
-        sqref: [{ top: 1, left: 2, bottom: 4000, right: 2 }],
-        rules: [{ type: 'expression', formula: 'COUNTIF($A$1:$A$4000,">-1"&C1)=4000', dxfId: 0, priority: 1, stopIfTrue: false }],
-      }],
-    };
-    const cf = compileCf(ws);
-    const paint = (row: number) => evaluateCf(undefined, row, 2, cf, [dxf]).fill?.fgColor;
-    beginCfPass(cf);
-    expect(paint(1)).toBe('#FF0000');
-    // A pass that has spent its budget leaves the rule unapplied...
-    cf.formulaBudget.remaining = 5_000;
-    expect(paint(2)).toBe('#FF0000');
-    expect(paint(3)).toBeUndefined();
-    // ...and the next pass evaluates it again.
-    beginCfPass(cf);
-    expect(paint(3)).toBe('#FF0000');
   });
 });

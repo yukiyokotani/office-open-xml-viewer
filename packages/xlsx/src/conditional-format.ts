@@ -1,10 +1,10 @@
 import type { Worksheet, Cell, WorksheetCellRange, CfStop, CfValue, Dxf, CfRule, CellFill, Border, DefinedName } from './types.js';
 import { formatSectionLocales } from '@silurus/ooxml-core';
-import { dxfFontToggle } from './dxf-font.js';
+import { DXF_FONT_TOGGLES, dxfFontToggle } from './dxf-font.js';
 import { decodeCfLiteral } from './cf-operand.js';
 import {
-  createFormulaWorkBudget, evaluateFormula, FORMULA_PASS_WORK_UNITS, formulaEvaluationToBool,
-  type FormulaEvaluation, type FormulaWorkBudget,
+  beginFormulaPass, compileRuleFormula, createFormulaWorkBudget, evaluateRule, FORMULA_WORK_UNITS,
+  type FormulaEvaluation, formulaEvaluationToBool, type FormulaWorkBudget, type RuleFormula, type SheetCtx, sheetContext,
 } from './formula.js';
 import { buildCellCoordinateIndex } from './renderer-coordinate-index.js';
 import { getWorksheetPolicy } from './worksheet-policy-context.js';
@@ -35,6 +35,15 @@ export interface CompiledCfRule {
   /** Threshold admission (#1547): a cfvo the library cannot resolve without
    *  guessing. Such a scale rule is skipped (no paint, no stop). */
   thresholdUnsupported?: boolean;
+  /** The formulas evaluated for each cell: the condition of an `expression`
+   *  or scale rule, or the formula operands of `cellIs`. */
+  formulas?: RuleFormula[];
+  /** Neither a paint nor a sweep evaluates the rule, or only no sweep; see
+   *  `admitRules`. */
+  refused?: 'paint' | 'sweep';
+  /** What the rule's evaluations in the current pass may spend beyond their own
+   *  allowance; see `evaluateRule`. */
+  extra: FormulaWorkBudget;
 }
 
 export interface CfContext {
@@ -42,16 +51,58 @@ export interface CfContext {
   worksheet: Worksheet;
   cellIndex: ReadonlyMap<string, Cell>;
   definedNames: Map<string, DefinedName>;
-  /** CF formula work of the current render pass (#1547); see beginCfPass. */
-  formulaBudget: FormulaWorkBudget;
+  sheet: SheetCtx;
+  /** See `textRules`. */
+  textRules?: { dxfs: Dxf[]; entries: CompiledCfRule[] };
 }
 
-/** Starts a render pass: every pass that evaluates CF for a set of cells (a
- * viewport paint, a row-height or number-format sweep) gets the full formula
- * work budget, so the same cells in the same order always render alike, and
- * an adversarial workbook costs at most one budget per pass. */
+/** Starts a render pass or a sweep over the sheet: a viewport paint, the
+ *  automatic row heights or a text search. */
 export function beginCfPass(cfCtx: CfContext): void {
-  cfCtx.formulaBudget.remaining = FORMULA_PASS_WORK_UNITS;
+  // Each rule has its own share, so none can use up another's.
+  const share = FORMULA_WORK_UNITS / cfCtx.compiled.length;
+  for (const entry of cfCtx.compiled) entry.extra.remaining = share;
+  beginFormulaPass(cfCtx.sheet);
+}
+
+/** Library resource policy, not an Excel limit (#1547): the units (see
+ * `FormulaWorkBudget`, about ten nanoseconds each) one rule, and all rules, may
+ * need to paint a viewport, or to visit every cell once. A rule above it takes
+ * no part in any paint, or in any sweep. 2^26 is a two-column comparison over
+ * 100,000 rows for each painted row, or over 5,000 rows for each painted cell.
+ * The rules that need least are admitted first, so an expensive one never
+ * takes the place of a simple one. */
+const MAX_RULE_UNITS = 2 ** 26;
+const MAX_SHEET_UNITS = 2 ** 28;
+
+function admitRules(entries: CompiledCfRule[]): void {
+  for (const pass of ['sweep', 'paint'] as const) {
+    const units = ({ formulas = [] }: CompiledCfRule) => formulas.reduce((sum, f) => sum + f[pass], 0);
+    let left = MAX_SHEET_UNITS;
+    for (const entry of entries.filter(units).sort((a, b) => units(a) - units(b))) {
+      const need = units(entry);
+      if (need > Math.min(MAX_RULE_UNITS, left)) entry.refused = pass;
+      else left -= need;
+    }
+  }
+}
+
+/** The rules that can change a cell's text or its measured size: those that
+ * set a number format or a font toggle, and before the last of them the ones
+ * that stop lower rules. A sweep over the whole sheet evaluates no others. */
+export function textRules(cfCtx: CfContext, dxfs: Dxf[]): CompiledCfRule[] {
+  if (cfCtx.textRules?.dxfs === dxfs) return cfCtx.textRules.entries;
+  const entries: CompiledCfRule[] = [];
+  for (const entry of [...cfCtx.compiled].reverse()) {
+    if (entry.refused) continue;
+    const { rule } = entry;
+    const dxf = 'dxfId' in rule && rule.dxfId != null ? dxfs[rule.dxfId] : undefined;
+    if ((dxf && (dxf.numFmt || DXF_FONT_TOGGLES.some((key) => dxfFontToggle(dxf, key) !== undefined)))
+      || (entries.length && (rule.stopIfTrue || entry.firstMatchBlock !== undefined))) entries.push(entry);
+  }
+  entries.reverse();
+  cfCtx.textRules = { dxfs, entries };
+  return entries;
 }
 
 export interface CfResult {
@@ -109,25 +160,6 @@ function collectNumericValuesInRanges(worksheet: Worksheet, ranges: WorksheetCel
     }
   }
   return out;
-}
-
-/** Evaluates a rule's formula for the cell at `row`/`col`. Relative
- *  references are anchored at the top-left of the rule's first range. */
-function evaluateRuleFormula(
-  formula: string, sqref: WorksheetCellRange[], row: number, col: number, cfCtx: CfContext,
-): FormulaEvaluation {
-  const anchor = sqref[0];
-  if (!anchor) return { kind: 'invalid' };
-  return evaluateFormula(formula, {
-    row, col,
-    anchorRow: anchor.top, anchorCol: anchor.left,
-    cellIndex: cfCtx.cellIndex,
-    date1904: cfCtx.worksheet.date1904,
-    definedNames: cfCtx.definedNames,
-    sheetName: cfCtx.worksheet.name,
-    depth: 0,
-    budget: cfCtx.formulaBudget,
-  });
 }
 
 /** The single value of a formula result; undefined for a failure or an array. */
@@ -203,7 +235,11 @@ export function compileCf(
   for (const dn of worksheet.definedNames ?? []) {
     definedNames.set(dn.name, dn);
   }
-  const context: CfContext = { compiled, worksheet, cellIndex, definedNames, formulaBudget: createFormulaWorkBudget() };
+  const sheet = sheetContext({
+    row: 1, col: 1, anchorRow: 1, anchorCol: 1, depth: 0,
+    cellIndex, definedNames, date1904: worksheet.date1904, sheetName: worksheet.name,
+  });
+  const context: CfContext = { compiled, worksheet, cellIndex, definedNames, sheet };
   const blocks = worksheet.conditionalFormats ?? [];
   for (const [block, cf] of blocks.entries()) {
     // New provenance-only blocks must not trigger cached-cell scans. Only
@@ -213,11 +249,17 @@ export function compileCf(
     const threshold = (cfv: CfValue | CfStop) => resolveCfvoValue(cfv, samples, (formula) => {
       // Excel admits no relative reference in a threshold, so the anchor
       // cell stands for every cell of the rule.
-      const value = resultValue(evaluateRuleFormula(formula, cf.sqref, cf.sqref[0]?.top, cf.sqref[0]?.left, context));
+      const { top, left } = cf.sqref[0] ?? { top: 1, left: 1 };
+      const compiledFormula = compileRuleFormula(formula, sheet, [{ top, left, bottom: top, right: left }]);
+      if (compiledFormula.paint > MAX_RULE_UNITS) return undefined;
+      const value = resultValue(evaluateRule(compiledFormula, sheet, top, left, createFormulaWorkBudget()));
       return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
     });
     for (const rule of cf.rules) {
-      const entry: CompiledCfRule = { rule, sqref: cf.sqref };
+      const entry: CompiledCfRule = { rule, sqref: cf.sqref, extra: createFormulaWorkBudget() };
+      const compile = (formula: string) => compileRuleFormula(formula, sheet, cf.sqref);
+      const condition = rule.type === 'expression' ? rule.formula : 'activeFormula' in rule ? rule.activeFormula : undefined;
+      if (condition != null) entry.formulas = [compile(condition)];
       if (cf.firstMatch && rule.type !== 'colorScale' && rule.type !== 'dataBar' && rule.type !== 'iconSet') {
         entry.firstMatchBlock = block;
       }
@@ -269,11 +311,13 @@ export function compileCf(
       } else if (rule.type === 'iconSet') {
         entry.iconThresholds = admitThresholds(entry, rule.cfvos.map(threshold));
       } else if (rule.type === 'cellIs') {
-        entry.cellIsOperands = rule.formulas.map(cellIsOperand);
+        entry.cellIsOperands = rule.formulas.map((f) => cellIsOperand(f, compile));
+        entry.formulas = entry.cellIsOperands.flatMap((operand) => ('formula' in operand ? [operand.formula] : []));
       }
       compiled.push(entry);
     }
   }
+  admitRules(compiled);
   // Excel evaluates CF rules in ascending priority (lowest number = highest
   // priority first). For each property (fill/fontColor/border/…) the first
   // matching rule wins, and `stopIfTrue` on a matching rule skips all later
@@ -319,11 +363,11 @@ function cellIsMatch(num: number, operator: string, args: number[]): boolean {
 /** One `cellIs` operand ([MS-XLSX] 2.6.27: a formula, number or cell
  *  reference). A literal is decoded once per rule, a formula evaluated per
  *  cell. */
-type CellIsOperand = { literal: number | string } | { formula: string };
+type CellIsOperand = { literal: number | string } | { formula: RuleFormula };
 
-function cellIsOperand(f: string): CellIsOperand {
+function cellIsOperand(f: string, compile: (formula: string) => RuleFormula): CellIsOperand {
   const literal = decodeCfLiteral(f);
-  return literal !== undefined ? { literal } : { formula: f };
+  return literal !== undefined ? { literal } : { formula: compile(f) };
 }
 
 function cellIsTextMatch(text: string, operator: string, args: string[]): boolean {
@@ -451,29 +495,31 @@ function applyDxfToResult(result: CfResult, dxf: Dxf | null | undefined): void {
  */
 function admitScaleRule(
   entry: CompiledCfRule,
-  formula: string | undefined,
   row: number,
   col: number,
   cfCtx: CfContext,
 ): boolean {
   if (entry.thresholdUnsupported) return false;
-  return formula == null || formulaEvaluationToBool(evaluateRuleFormula(formula, entry.sqref, row, col, cfCtx));
+  const formula = entry.formulas?.[0];
+  return !formula || formulaEvaluationToBool(evaluateRule(formula, cfCtx.sheet, row, col, entry.extra));
 }
 
-/** Evaluate every rule covering one cell in priority order. */
+/** Evaluate every rule covering one cell in priority order; a sweep that only
+ *  needs the text and its font passes `textRules`. */
 export function evaluateCf(
   cell: Cell | undefined,
   row: number,
   col: number,
   cfCtx: CfContext,
   dxfs: Dxf[],
+  entries = cfCtx.compiled,
 ): CfResult {
   const result: CfResult = {};
-  if (!cfCtx.compiled.length) return result;
+  if (!entries.length) return result;
   /** First-match blocks whose format for this cell is decided. */
   let decided: Set<number> | undefined;
-  for (const entry of cfCtx.compiled) {
-    if (!rangeContains(entry.sqref, row, col)) continue;
+  for (const entry of entries) {
+    if (entry.refused === 'paint' || !rangeContains(entry.sqref, row, col)) continue;
     if (entry.firstMatchBlock !== undefined && decided?.has(entry.firstMatchBlock)) continue;
     const rule = entry.rule;
     const numVal = cellNumericValue(cell);
@@ -489,7 +535,7 @@ export function evaluateCf(
     if (rule.type === 'expression') {
       // A valid FALSE / 0 and an Excel error value are normal no-matches; an
       // unsupported or invalid formula is also no match and no stop.
-      const evaluation = evaluateRuleFormula(rule.formula, entry.sqref, row, col, cfCtx);
+      const evaluation = evaluateRule(entry.formulas![0]!, cfCtx.sheet, row, col, entry.extra);
       matched = formulaEvaluationToBool(evaluation);
       if (matched) applyDxfToResult(result, rule.dxfId != null ? dxfs[rule.dxfId] : null);
     } else if (rule.type === 'cellIs') {
@@ -506,7 +552,7 @@ export function evaluateCf(
         // differs from the cell's (blank and logical included), is no match.
         const operands = cellIsOperands.map(operand => ('literal' in operand
           ? operand.literal
-          : resultValue(evaluateRuleFormula(operand.formula, entry.sqref, row, col, cfCtx))));
+          : resultValue(evaluateRule(operand.formula, cfCtx.sheet, row, col, entry.extra))));
         const textVal = cellTextValue(cell);
         if (numVal != null && operands.every(a => typeof a === 'number')) {
           matched = cellIsMatch(numVal, rule.operator, operands as number[]);
@@ -536,7 +582,7 @@ export function evaluateCf(
       // while its activity condition holds and its thresholds are admitted
       // (admitScaleRule).
       if (numVal == null || (!entry.thresholdUnsupported && !entry.iconThresholds?.length)) continue;
-      if (!admitScaleRule(entry, rule.activeFormula, row, col, cfCtx)) continue;
+      if (!admitScaleRule(entry, row, col, cfCtx)) continue;
       const thresholds = entry.iconThresholds;
       if (!thresholds?.length) continue;
       matched = true;
@@ -557,7 +603,7 @@ export function evaluateCf(
       }
     } else if (rule.type === 'colorScale') {
       if (numVal == null || (!entry.thresholdUnsupported && !entry.scaleStops)) continue;
-      if (!admitScaleRule(entry, rule.activeFormula, row, col, cfCtx)) continue;
+      if (!admitScaleRule(entry, row, col, cfCtx)) continue;
       const scaleStops = entry.scaleStops;
       if (!scaleStops) continue;
       matched = true;
@@ -568,7 +614,7 @@ export function evaluateCf(
     } else if (rule.type === 'dataBar') {
       if (numVal == null
         || (!entry.thresholdUnsupported && (entry.barMin == null || entry.barMax == null))) continue;
-      if (!admitScaleRule(entry, rule.activeFormula, row, col, cfCtx)) continue;
+      if (!admitScaleRule(entry, row, col, cfCtx)) continue;
       const barMin = entry.barMin;
       const barMax = entry.barMax;
       if (barMin == null || barMax == null) continue;

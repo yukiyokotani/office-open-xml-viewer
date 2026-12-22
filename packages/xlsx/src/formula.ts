@@ -1,19 +1,19 @@
 import { excelSerialToUtcDate, isExcelDisplayDateSerial, utcDateToExcelSerial } from '@silurus/ooxml-core';
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
-import type { Cell, DefinedName } from './types.js';
+import type { Cell, DefinedName, WorksheetCellRange } from './types.js';
 import { DATE_FUNCTIONS } from './formula-dates.js';
-import { indexPart, LOOKUP_FUNCTIONS, valueIndex } from './formula-lookup.js';
+import { areaEquality, candidates, indexPart, LOOKUP_FUNCTIONS } from './formula-lookup.js';
 import { STATISTICAL_FUNCTIONS } from './formula-statistics.js';
 import {
   applyCmp, asciiFold, broadcast, cellTextIsNumberLike, checkSingleWildcard, compilePattern,
   createFormulaWorkBudget, errorValue, evalArray, type EvalArray, type EvalCtx, type EvalScalar, type EvalValue,
   extendedNumber, flatten, foldText, formulaError, FormulaErrorValue,
   type FormulaEvaluation, FormulaFailure, type FormulaFunction, type FormulaWorkBudget, isLogicalSpelling,
-  isMulti, isNumberLikeText, MAX_RANGE_CELLS, numbersOf, operand, orderKey, parseNumericText, singleCellValue, spend,
+  isMulti, isNumberLikeText, MAX_AREA_CELLS, numbersOf, operand, orderKey, parseNumericText, singleCellValue, spend,
   textEquals, textOperandMatch, toBool, toNum, toScalar, toStr, wildcardMatch, wildcardStepLimit,
 } from './formula-values.js';
 export {
-  createFormulaWorkBudget, FORMULA_PASS_WORK_UNITS, type FormulaEvaluation, type FormulaWorkBudget,
+  createFormulaWorkBudget, FORMULA_WORK_UNITS, type FormulaEvaluation, type FormulaWorkBudget,
 } from './formula-values.js';
 // OOXML's fixed address grammar bounds belong to lexical reference parsing,
 // independently of renderer geometry and its shared layout runtime.
@@ -69,8 +69,12 @@ export function formulaEvaluationToBool(result: FormulaEvaluation): boolean {
 }
 
 export function evaluateFormula(formula: string, ctx: EvalCtx): FormulaEvaluation {
+  return toEvaluation(() => evalFormula(formula, singleContext(ctx)));
+}
+
+function toEvaluation(step: () => EvalValue): FormulaEvaluation {
   try {
-    const value = evalFormula(formula, sheetContext(ctx));
+    const value = step();
     if (value instanceof FormulaErrorValue) return { kind: 'error' };
     return { kind: 'value', value };
   } catch (error) {
@@ -80,41 +84,150 @@ export function evaluateFormula(formula: string, ctx: EvalCtx): FormulaEvaluatio
   }
 }
 
-/** What the evaluator keeps for one sheet, so that a formula is parsed once
- * and an absolute range is read once, not once per formatted cell. Cached
- * values never change after a worksheet is loaded. A pass is charged the same
- * whether or not an entry exists already; filling the store is bounded for
- * the whole sheet instead, by the cells it keeps and by its own budget. */
+/** Results kept for reuse, by formula node and by the row and column they
+ *  depend on. `held` counts them in units of `MAX_HELD_UNITS`. */
+interface Memo {
+  results: Map<FormulaNode, Map<number, EvalValue | FormulaFailure>>;
+  ranges: Map<string, EvalArray>;
+  held: number;
+}
+const newMemo = (): Memo => ({ results: new Map(), ranges: new Map(), held: 0 });
+
+/** What the evaluator keeps for one sheet, so that nothing is read, sorted,
+ * indexed or computed again for a cell or a paint it does not depend on.
+ * - Validity: the cached values, names and date system of a loaded sheet
+ *   never change. The store belongs to one cell index, which the renderer
+ *   replaces together with the rules when it rebuilds a sheet's caches, and is
+ *   replaced here if the names or the date system differ. Results that use
+ *   TODAY or NOW live in `passing`, which every render pass empties.
+ * - Memory: see `MAX_HELD_UNITS`. The entries go with the cell index. */
 interface SheetStore {
   names: ReadonlyMap<string, DefinedName>;
   date1904?: boolean;
-  formulas: Map<string, FormulaNode | FormulaFailure>;
-  ranges: Map<string, EvalArray>;
-  heldCells: number;
+  formulas: Map<string, RuleFormula>;
+  lasting: Memo;
+  passing: Memo;
   lastRow?: number;
-  budget: FormulaWorkBudget;
 }
 const sheetStores = new WeakMap<ReadonlyMap<string, Cell>, SheetStore>();
 
-type SheetCtx = EvalCtx & { budget: FormulaWorkBudget; store: SheetStore };
+/** Library resource policy: a kept result counts 4 units, a kept area 4 for
+ * each cell, which covers its index and sorted copy (at most about 60 bytes a
+ * cell). At 2^21 units, two sheets of the default 250,000-cell limit or 30 MB,
+ * the memo is emptied and fills again with what is still in use. */
+const MAX_HELD_UNITS = 1 << 21;
 
-function sheetContext(ctx: EvalCtx): SheetCtx {
+function hold(memo: Memo, entries: number): void {
+  if (memo.held + 4 * entries > MAX_HELD_UNITS) {
+    memo.results.clear();
+    memo.ranges.clear();
+    memo.held = 0;
+  }
+  memo.held += 4 * entries;
+}
+
+export type SheetCtx = EvalCtx & { budget: FormulaWorkBudget; store: SheetStore };
+
+export function sheetContext(ctx: EvalCtx): SheetCtx {
   let store = sheetStores.get(ctx.cellIndex);
   if (store?.names !== ctx.definedNames || store.date1904 !== ctx.date1904) {
     store = {
-      names: ctx.definedNames, date1904: ctx.date1904, formulas: new Map(), ranges: new Map(), heldCells: 0,
-      budget: createFormulaWorkBudget(),
+      names: ctx.definedNames, date1904: ctx.date1904, formulas: new Map(), lasting: newMemo(), passing: newMemo(),
     };
     sheetStores.set(ctx.cellIndex, store);
   }
   return { ...ctx, budget: ctx.budget ?? createFormulaWorkBudget(), store: store! };
 }
 
+/** Starts a render pass or a sheet sweep: TODAY and NOW may have moved. */
+export function beginFormulaPass(ctx: SheetCtx): void {
+  if (ctx.store.passing.held) ctx.store.passing = newMemo();
+}
+
+/** The context of an evaluation outside a render pass. */
+function singleContext(ctx: EvalCtx): SheetCtx {
+  const sheet = sheetContext(ctx);
+  beginFormulaPass(sheet);
+  return sheet;
+}
+
+// ── Rules ──────────────────────────────────────────────────────────────────
+//
+// Library resource policy, not an Excel limit (#1547). A rule is drawn for
+// every cell it matches or for none: whether it is evaluated is decided once,
+// from the most work any of its cells can need (`measure`), so the answer does
+// not depend on the scroll position or on earlier paints (see `admitRules` in
+// conditional-format.ts).
+
+/** A formula of a rule. `once` bounds the units one cell needs, `paint` those
+ *  of a viewport of `PAINT_ROWS` by `PAINT_COLS` cells painted first, and
+ *  `sweep` those of every cell of the rule that is in the sheet's rows. */
+export interface RuleFormula {
+  node: FormulaNode | FormulaFailure;
+  anchorRow: number;
+  anchorCol: number;
+  once: number;
+  paint: number;
+  sweep: number;
+}
+
+const PAINT_ROWS = 64;
+const PAINT_COLS = 32;
+
+/** Parses a rule's formula, whose relative references are anchored at the
+ *  top-left of its first range, and measures its work over `sqref`. */
+export function compileRuleFormula(formula: string, ctx: SheetCtx, sqref: WorksheetCellRange[]): RuleFormula {
+  const first = sqref[0];
+  const rule: RuleFormula = {
+    node: new FormulaFailure('invalid'), anchorRow: first?.top ?? 1, anchorCol: first?.left ?? 1, once: 0, paint: 0, sweep: 0,
+  };
+  if (!first) return rule;
+  try {
+    rule.node = parseFormula(formula, ctx.definedNames, ctx.depth,
+      { depth: 0, remainingNameSourceUnits: MAX_EXPANDED_NAME_SOURCE_UNITS }, ctx.sheetName);
+  } catch (error) {
+    if (!(error instanceof FormulaFailure)) throw error;
+    rule.node = error;
+    return rule;
+  }
+  const all = { ...first };
+  for (const r of sqref) {
+    all.top = Math.min(all.top, r.top);
+    all.left = Math.min(all.left, r.left);
+    all.bottom = Math.max(all.bottom, r.bottom);
+    all.right = Math.max(all.right, r.right);
+  }
+  const rows = Math.max(1, Math.min(all.bottom, lastRow(ctx)) - all.top + 1);
+  const cols = all.right - all.left + 1;
+  measure(rule.node, -1, {
+    corners: [{ ...ctx, row: all.top, col: all.left }, { ...ctx, row: all.bottom, col: all.right }],
+    anchorRow: rule.anchorRow, anchorCol: rule.anchorCol, rule,
+    painted: distinct(Math.min(PAINT_ROWS, rows), Math.min(PAINT_COLS, cols)), swept: distinct(rows, cols),
+  });
+  return rule;
+}
+
+/** The value of a rule's formula at a cell. The units `measure` allows, and
+ * those of reading the longest cell text, are the evaluation's own; what the
+ * data needs beyond them (long texts in a searched column) is taken from the
+ * rule's `extra` for the pass, which bounds the time over hostile data. */
+export function evaluateRule(
+  rule: RuleFormula, sheet: SheetCtx, row: number, col: number, extra: FormulaWorkBudget,
+): FormulaEvaluation {
+  const { node, anchorRow, anchorCol } = rule;
+  if (node instanceof FormulaFailure) return { kind: node.kind };
+  const own = 2 * rule.once + 65536;
+  const budget = { remaining: own + extra.remaining };
+  const result = toEvaluation(() => evaluate(node, { ...sheet, row, col, anchorRow, anchorCol, budget }));
+  extra.remaining = Math.max(0, Math.min(extra.remaining, budget.remaining));
+  return result;
+}
+
 // Inspect an Excel error code directly without changing the CF matcher's result
 // contract or doing any additional work on its evaluation path.
 evaluateFormula.withErrorCode = (formula: string, ctx: EvalCtx) => {
   try {
-    const value = evalFormula(formula, sheetContext(ctx));
+    const value = evalFormula(formula, singleContext(ctx));
     return value instanceof FormulaErrorValue
       ? { kind: 'error', code: value.code } as const
       : { kind: 'value', value } as const;
@@ -294,7 +407,12 @@ function wholeRange(from: string, to: string | undefined): FormulaNode {
 // The whole expression is parsed into a tree before anything is evaluated, so
 // IF evaluates only the selected branch and IFERROR/IS* observe an error
 // value produced anywhere inside their argument (see `callFunc`).
-type FormulaNode =
+type FormulaNode = {
+  /** What the value depends on; see `traits`. */
+  k?: number;
+  /** The result is kept for the cells it is the same for; see `measure`. */
+  shared?: boolean;
+} & (
   | { t: 'lit'; v: EvalScalar }
   | { t: 'ref'; ref: CellRef }
   | { t: 'range'; a: CellRef; b: CellRef }
@@ -306,11 +424,10 @@ type FormulaNode =
   /** A left-associative `&`, `+`/`-`, `*`/`/` or `^` run, kept flat so
    *  evaluation loops over it instead of recursing once per operator. */
   | { t: 'chain'; first: FormulaNode; rest: { op: string; r: FormulaNode }[] }
-  /** `fixed`: the result does not depend on the formatted cell, so it is
-   *  computed once per sheet and kept in `result`. */
-  | { t: 'call'; name: string; args: FormulaNode[]; fixed: boolean; result?: EvalValue | FormulaFailure }
+  | { t: 'call'; name: string; args: FormulaNode[] }
   /** A workbook defined name; its body anchors relative references at A1. */
-  | { t: 'name'; body: FormulaNode };
+  | { t: 'name'; body: FormulaNode }
+);
 
 interface Parser {
   toks: Tok[];
@@ -350,22 +467,17 @@ function lookupDefinedName(names: ReadonlyMap<string, DefinedName>, spelling: st
 }
 
 function evalFormula(formula: string, ctx: SheetCtx): EvalValue {
-  // The source length is charged on every evaluation, parsed or not; an
-  // exhausted pass parses nothing.
+  // An exhausted budget parses nothing.
   spend(ctx, formula.length + 1);
-  let node = ctx.store.formulas.get(formula);
-  if (!node) {
-    try {
-      node = parseFormula(formula, ctx.definedNames, ctx.depth,
-        { depth: 0, remainingNameSourceUnits: MAX_EXPANDED_NAME_SOURCE_UNITS }, ctx.sheetName);
-    } catch (error) {
-      if (!(error instanceof FormulaFailure)) throw error;
-      node = error;
-    }
-    ctx.store.formulas.set(formula, node);
+  const { row, col, anchorRow, anchorCol, store } = ctx;
+  const key = `${row}:${col}:${anchorRow}:${anchorCol}:${formula}`;
+  let rule = store.formulas.get(key);
+  if (!rule) {
+    rule = compileRuleFormula(formula, ctx, [{ top: anchorRow, left: anchorCol, bottom: row, right: col }]);
+    store.formulas.set(key, rule);
   }
-  if (node instanceof FormulaFailure) throw node;
-  return evaluate(node, ctx);
+  if (rule.node instanceof FormulaFailure) throw rule.node;
+  return evaluate(rule.node, ctx);
 }
 
 function parseFormula(
@@ -388,17 +500,147 @@ function parseFormula(
 /** Functions whose value changes without their arguments changing. */
 const VOLATILE_FUNCTIONS = new Set(['TODAY', 'NOW']);
 
-/** Whether `n` has the same value for every formatted cell. */
-function isFixed(n: FormulaNode): boolean {
+const ROW_DEPENDENT = 1;
+const COL_DEPENDENT = 2;
+const VOLATILE = 4;
+/** An area is read somewhere below the node, so its result is worth keeping. */
+const HEAVY = 8;
+
+/** Which of the formatted cell's row, its column and the clock the value of
+ *  a node depends on, and whether it is heavy. */
+function traits(n: FormulaNode): number {
+  const all = (nodes: FormulaNode[]) => nodes.reduce((k, e) => k | traits(e), 0);
+  const corner = (r: CellRef) => (r.rowAbs ? 0 : ROW_DEPENDENT) | (r.colAbs ? 0 : COL_DEPENDENT);
+  const of = (): number => {
+    switch (n.t) {
+      case 'lit': return 0;
+      case 'ref': return corner(n.ref);
+      case 'range': return corner(n.a) | corner(n.b) | HEAVY;
+      case 'neg': case 'pos': case 'pct': return traits(n.e);
+      case 'bin': return all([n.l, n.r]);
+      case 'chain': return traits(n.first) | all(n.rest.map((part) => part.r));
+      case 'name': return traits(n.body);
+      case 'call': return all(n.args) | (VOLATILE_FUNCTIONS.has(n.name) ? VOLATILE : 0)
+        | (n.args.length ? 0 : n.name === 'ROW' ? ROW_DEPENDENT : n.name === 'COLUMN' ? COL_DEPENDENT : 0);
+    }
+  };
+  return n.k ??= of();
+}
+
+type Extent = readonly [rows: number, cols: number];
+
+interface Measured {
+  /** The rule's first and last cell. */
+  corners: readonly [SheetCtx, SheetCtx];
+  anchorRow: number;
+  anchorCol: number;
+  rule: RuleFormula;
+  painted: Distinct;
+  swept: Distinct;
+}
+
+/** How many of `rows` by `cols` cells have a value of their own, by what the
+ *  value depends on: nothing, the row, the column or both. */
+type Distinct = readonly [number, number, number, number];
+const distinct = (rows: number, cols: number): Distinct => [1, rows, cols, rows * cols];
+
+/** The largest extent a range has for any cell of the rule. */
+function rangeExtent(n: FormulaNode & { t: 'range' }, { corners, anchorRow, anchorCol }: Measured): Extent {
+  let rows = 1;
+  let cols = 1;
+  for (const corner of corners) {
+    const { r1, c1, r2, c2 } = rangeRect(n.a, n.b, { ...corner, anchorRow, anchorCol });
+    cols = Math.max(cols, c2 - c1 + 1);
+    rows = Math.max(rows, (r2 - r1 + 1) * cols > CLIPPED_AREA_CELLS ? Math.min(r2, Math.max(r1, lastRow(corner) + 1)) - r1 + 1 : r2 - r1 + 1);
+  }
+  return [rows, cols];
+}
+
+/** The expression a defined name stands for. */
+const named = (n: FormulaNode) => (n.t === 'name' ? n.body : n);
+
+const SORTING = /^(LARGE|SMALL|MEDIAN|RANK|PERCENTILE|QUARTILE)/u;
+const SEARCHING = /^(MATCH|.?LOOKUP)$/u;
+const SELECTING = /IFS?$/u;
+
+/** The units a function spends for each cell of its areas. An equality test,
+ * a lookup or a rank in rows that stay the same for the rule is read off an
+ * index or a sorted copy, built once. */
+function unitsPerCell({ name, args }: FormulaNode & { t: 'call' }): number {
+  const indexed = 1 / 64;
+  if (SELECTING.test(name)) {
+    // An operator or wildcard written in the criterion makes it a scan.
+    const written = args.map((a) => JSON.stringify(a.t === 'range' ? a.t : a));
+    if (args.some((a, i) => named(a).t !== 'range' && a.t !== 'lit' && !/"v":"[^"]*[<>*?]/u.test(written[i]!))) return indexed;
+    // A wildcard reads the characters of each text.
+    return written.some((a) => /"v":"[^"]*[*?]/u.test(a)) ? 8 : 2;
+  }
+  const area = args.find((a) => traits(a) & HEAVY);
+  const plain = area && named(area);
+  const kept = plain?.t === 'range' && plain.a.rowAbs && plain.b.rowAbs;
+  return SORTING.test(name) ? (kept ? indexed : 6) : SEARCHING.test(name) && plain?.t === 'range' ? indexed : 1;
+}
+
+/** Adds the units of a node to its rule, marks the nodes whose results are
+ * kept, and returns the largest extent of its value. `outer`: what the
+ * closest kept node around it depends on. A node is kept if it depends on
+ * less than that: a call, whose result is one value for each row or column,
+ * or any node that is the same for the whole rule. */
+function measure(n: FormulaNode, outer: number, m: Measured): Extent {
+  const k = traits(n);
+  if (!(k & HEAVY)) return [1, 1];
+  const depends = k & ~HEAVY;
+  n.shared = n.t !== 'range' && n.t !== 'name' && depends !== outer && (outer < 0 || n.t === 'call' || !(k & 3));
+  if (n.shared) outer = depends;
+  const repeat = (units: number, dependence: number) => {
+    m.rule.paint += units * m.painted[(dependence & 3) as 0];
+    m.rule.sweep += units * m.swept[(dependence & 3) as 0];
+  };
+  const add = (units: number) => {
+    m.rule.once += units;
+    repeat(units, outer);
+  };
+  const widest = (extents: Extent[]): Extent => [Math.max(1, ...extents.map((e) => e[0])), Math.max(1, ...extents.map((e) => e[1]))];
   switch (n.t) {
-    case 'lit': return true;
-    case 'ref': return n.ref.colAbs && n.ref.rowAbs;
-    case 'range': return n.a.colAbs && n.a.rowAbs && n.b.colAbs && n.b.rowAbs;
-    case 'neg': case 'pos': case 'pct': return isFixed(n.e);
-    case 'bin': return isFixed(n.l) && isFixed(n.r);
-    case 'chain': return isFixed(n.first) && n.rest.every(part => isFixed(part.r));
-    case 'call': return n.fixed;
-    case 'name': return isFixed(n.body);
+    case 'range': {
+      const e = rangeExtent(n, m);
+      const cells = e[0] * e[1];
+      if (cells > MAX_AREA_CELLS) add(Infinity);
+      const kept = n.a.rowAbs && n.b.rowAbs;
+      // Reading, indexing or sorting kept columns is done once for the sheet.
+      const read = kept ? cells : cells > 64 ? (lastRow(m.corners[0]) + 1) * e[1] : 0;
+      repeat(16 * read, k & COL_DEPENDENT);
+      if (!kept) add(cells > 64 ? cells / 8 : cells);
+      return e;
+    }
+    case 'name': return measure(n.body, outer, { ...m, anchorRow: 1, anchorCol: 1 });
+    case 'neg': case 'pos': case 'pct': case 'bin': case 'chain': {
+      const parts = n.t === 'bin' ? [n.l, n.r] : n.t === 'chain' ? [n.first, ...n.rest.map((part) => part.r)] : [n.e];
+      const e = widest(parts.map((part) => measure(part, outer, m)));
+      add(e[0] * e[1] * parts.length);
+      return e;
+    }
+    case 'call': {
+      const areas = ownValue(FUNCTIONS, n.name)![2] ?? 0;
+      // These take the place of an area, not its cells.
+      const placed = /^(ROWS?|COLUMNS?|INDEX)$/u.test(n.name);
+      const extents = n.args.map((a, i) => (!i && placed && a.t === 'range' ? rangeExtent(a, m) : measure(a, outer, m)));
+      if (placed) {
+        const [rows, cols] = extents[0] ?? [1, 1];
+        const whole = (a?: FormulaNode) => !a || (a.t === 'lit' && !a.v);
+        const [, r, c] = n.args;
+        const e: Extent = n.name === 'ROW' ? [rows, 1] : n.name === 'COLUMN' ? [1, cols] : n.name !== 'INDEX' ? [1, 1]
+          : [whole(r) ? rows : 1, whole(c) && !(n.args.length === 2 && rows === 1) ? cols : 1];
+        add(e[0] * e[1]);
+        return e;
+      }
+      const isArea = (i: number) => ((areas >> i) & 1) === 1;
+      const own = widest(extents.filter((_, i) => !isArea(i)));
+      const cells = extents.reduce((sum, e, i) => sum + (isArea(i) ? e[0] * e[1] : 0), 0);
+      add(own[0] * own[1] * (1 + cells * unitsPerCell(n)));
+      return n.name === 'IFS' ? widest(extents) : own;
+    }
+    default: return [1, 1];
   }
 }
 
@@ -480,12 +722,19 @@ function applyBinary(op: string, a: EvalScalar, b: EvalScalar, ctx: EvalCtx): Ev
       return d === 0 ? formulaError('#DIV/0!') : numericResult(n / d);
     }
     case '^': return power(toNum(a), toNum(b));
-    default:  return applyCmp(op, operand(a), operand(b), ctx);
+    default:
+      if (typeof a === 'number' && typeof b === 'number') return compareNumbers(op, a, b);
+      return applyCmp(op, operand(a), operand(b), ctx);
   }
 }
 
 /** An operator on two values, element by element when either is an array. */
 function binary(op: string, l: EvalValue, r: EvalValue, ctx: EvalCtx): EvalValue {
+  if (isMulti(l) !== isMulti(r) && (op === '=' || op === '<>')) {
+    const [area, value] = (isMulti(l) ? [l, r] : [r, l]) as [EvalArray, EvalValue];
+    const result = areaEquality(area, toScalar(value), op === '=', ctx);
+    if (result) return result;
+  }
   return isMulti(l) || isMulti(r)
     ? broadcast([l, r], ctx, (v) => applyBinary(op, v[0]!, v[1]!, ctx))
     : applyBinary(op, toScalar(l), toScalar(r), ctx);
@@ -570,9 +819,7 @@ function parsePrimary(p: Parser): FormulaNode {
       }
       // An empty branch of IF is the number 0.
       if (name === 'IF') args.forEach((a, i) => { if (a === EMPTY_ARGUMENT) args[i] = { t: 'lit', v: 0 }; });
-      const fixed = args.every(isFixed) && !VOLATILE_FUNCTIONS.has(name)
-        && !(args.length === 0 && (name === 'ROW' || name === 'COLUMN'));
-      return { t: 'call', name, args, fixed };
+      return { t: 'call', name, args };
     }
     // Library admission is whole-expression, independently of IF's lazy
     // value evaluation: an unsupported name/body cannot be hidden in the
@@ -587,6 +834,37 @@ function parsePrimary(p: Parser): FormulaNode {
 }
 
 function evaluate(n: FormulaNode, ctx: SheetCtx): EvalValue {
+  return n.shared ? sharedResult(n, ctx) : evaluateAfresh(n, ctx);
+}
+
+/** The result of a shared node, computed for the first cell that needs it. */
+function sharedResult(n: FormulaNode, ctx: SheetCtx): EvalValue {
+  const k = traits(n);
+  const memo = k & VOLATILE ? ctx.store.passing : ctx.store.lasting;
+  const cell = (k & ROW_DEPENDENT ? ctx.row : 0) * (MAX_WORKSHEET_COL + 1) + (k & COL_DEPENDENT ? ctx.col : 0);
+  let result = memo.results.get(n)?.get(cell);
+  if (result === undefined) {
+    try {
+      result = evaluateAfresh(n, ctx);
+    } catch (error) {
+      // Work that ran out may be granted another time.
+      if (!(error instanceof FormulaFailure) || ctx.budget.remaining <= 0) throw error;
+      result = error;
+    }
+    // An array for each row is only an intermediate result.
+    const cells = Array.isArray(result) ? result.length : 1;
+    if (cells === 1 || !(k & 3)) {
+      hold(memo, cells);
+      let results = memo.results.get(n);
+      if (!results) memo.results.set(n, results = new Map());
+      results.set(cell, result);
+    }
+  }
+  if (result instanceof FormulaFailure) throw result;
+  return result;
+}
+
+function evaluateAfresh(n: FormulaNode, ctx: SheetCtx): EvalValue {
   // Excel errors are values at every expression boundary, including a
   // compound operator expression. ISNUMBER/COUNT must inspect them just
   // as they inspect a cached error cell. Only operand coercion raises them.
@@ -608,7 +886,7 @@ function evaluateNode(n: FormulaNode, ctx: SheetCtx): EvalValue {
       for (const { op, r } of n.rest) acc = binary(op, acc, evaluate(r, ctx), ctx);
       return acc;
     }
-    case 'call': return n.fixed ? fixedResult(n, ctx) : callFunc(n.name, n.args, ctx);
+    case 'call': return callFunc(n.name, n.args, ctx);
     // Workbook-level defined names anchor at A1 for relative-ref shifts.
     case 'name': return evaluate(n.body, { ...ctx, anchorRow: 1, anchorCol: 1 });
   }
@@ -616,21 +894,6 @@ function evaluateNode(n: FormulaNode, ctx: SheetCtx): EvalValue {
 
 function unary(e: FormulaNode, ctx: SheetCtx, f: (v: number) => number): EvalValue {
   return broadcast([evaluate(e, ctx)], ctx, (v) => f(toNum(v[0]!)));
-}
-
-/** The value of a call whose arguments are all absolute, e.g. the
- *  AVERAGE($B$2:$B$900) every cell of a rule compares with. */
-function fixedResult(n: FormulaNode & { t: 'call' }, ctx: SheetCtx): EvalValue {
-  if (n.result === undefined) {
-    try {
-      n.result = errorValue(() => callFunc(n.name, n.args, { ...ctx, budget: ctx.store.budget }));
-    } catch (error) {
-      if (!(error instanceof FormulaFailure)) throw error;
-      n.result = error;
-    }
-  }
-  if (n.result instanceof FormulaFailure) throw n.result;
-  return n.result;
 }
 
 // Argument counts of the supported functions, from their signatures in
@@ -716,12 +979,8 @@ function resolveRef(ref: CellRef, ctx: EvalCtx): EvalScalar {
   return cellValueToEval(ctx.cellIndex.get(`${row}:${col}`));
 }
 
-// Library resource policy: a range with absolute rows denotes the same few
-// areas for every formatted cell, so it is read once and kept, and may then
-// be larger than MAX_RANGE_CELLS. A full store is emptied, at a charge that
-// bounds how often one pass can do it.
-const MAX_HELD_RANGE_CELLS = 1 << 20;
-const MAX_KEPT_RANGE_CELLS = 1 << 17;
+// An area above this size is not read past the row below the sheet's last cell.
+const CLIPPED_AREA_CELLS = 4096;
 
 /** `keep`: the rows are absolute, so the area may be kept for the sheet. */
 interface CellRect { r1: number; c1: number; r2: number; c2: number; keep?: boolean }
@@ -748,18 +1007,27 @@ function lastRow(ctx: SheetCtx): number {
 }
 
 /** Cached values of `rect`. A large area stops one row below the last cell of
- *  the sheet; see `EvalArray.more`. A kept area is charged where it is scanned
- *  (`flatten`), any other one here. */
+ * the sheet; see `EvalArray.more`. An area with absolute rows is the same for
+ * many cells, so it is kept; one that moves or grows with the row is cut out of
+ * the kept columns it lies in. */
 function readRect({ r1, c1, r2, c2, keep }: CellRect, ctx: SheetCtx): EvalArray {
   const cols = c2 - c1 + 1;
   let end = r2;
-  if ((r2 - r1 + 1) * cols > MAX_RANGE_CELLS) end = Math.min(r2, Math.max(r1, lastRow(ctx) + 1));
-  const { store } = ctx;
-  const key = `${r1}:${c1}:${r2}:${c2}`;
+  if ((r2 - r1 + 1) * cols > CLIPPED_AREA_CELLS) end = Math.min(r2, Math.max(r1, lastRow(ctx) + 1));
   const cells = (end - r1 + 1) * cols;
-  if (cells > (keep ? MAX_KEPT_RANGE_CELLS : MAX_RANGE_CELLS)) throw new FormulaFailure('unsupported');
-  const kept = store.ranges.get(key);
+  if (cells > MAX_AREA_CELLS) throw new FormulaFailure('unsupported');
+  const memo = ctx.store.lasting;
+  const key = `${r1}:${c1}:${r2}:${c2}`;
+  const kept = keep && memo.ranges.get(key);
   if (kept) return kept;
+  const depth = lastRow(ctx) + 1;
+  if (!keep && cells > 64 && end <= depth && depth * cols <= MAX_AREA_CELLS) {
+    const area = readRect({ r1: 1, c1, r2: depth, c2, keep: true }, ctx);
+    spend(ctx, cells >> 3);
+    const part = evalArray(area.slice((r1 - 1) * cols, end * cols), cols, r2 - end);
+    part.source = { area, row: r1 - 1 };
+    return part;
+  }
   if (!keep) spend(ctx, cells);
   const out: EvalScalar[] = [];
   for (let r = r1; r <= end; r++) {
@@ -769,14 +1037,9 @@ function readRect({ r1, c1, r2, c2, keep }: CellRect, ctx: SheetCtx): EvalArray 
   }
   const values = evalArray(out, cols, r2 - end);
   if (keep) {
-    values.indexes = new Map();
-    if (store.heldCells + cells > MAX_HELD_RANGE_CELLS) {
-      spend(ctx, MAX_HELD_RANGE_CELLS);
-      store.ranges.clear();
-      store.heldCells = 0;
-    }
-    store.heldCells += cells;
-    store.ranges.set(key, values);
+    values.source = { area: values, row: 0 };
+    hold(memo, cells);
+    memo.ranges.set(key, values);
   }
   return values;
 }
@@ -918,12 +1181,12 @@ function callFunc(name: string, argNodes: FormulaNode[], ctx: SheetCtx): EvalVal
       const [from, to] = name === 'ROW' ? [rect.r1, rect.r2] : [rect.c1, rect.c2];
       const n = to - from + 1;
       if (n === 1) return from;
-      if (n > MAX_RANGE_CELLS) throw new FormulaFailure('unsupported');
+      if (n > MAX_AREA_CELLS) throw new FormulaFailure('unsupported');
       spend(ctx, n);
       return evalArray(Array.from({ length: n }, (_, i) => from + i), name === 'ROW' ? 1 : n);
     }
     case 'INDEX': {
-      const rect = referenceRect({ t: 'call', name, args: argNodes, fixed: false }, ctx);
+      const rect = referenceRect({ t: 'call', name, args: argNodes }, ctx);
       if (!rect) break;
       const values = readRect(rect, ctx);
       return values.length === 1 ? values[0]! : values;
@@ -1026,8 +1289,8 @@ function callBuiltin(name: string, args: EvalValue[], ctx: SheetCtx): EvalValue 
     case 'AVERAGEIF': {
       const [source, , target] = args;
       if (Array.isArray(source) && Array.isArray(target) && source.more !== target.more) throw new FormulaFailure('unsupported');
-      return (name === 'SUMIF' ? sumIf : averageIf)(flatten(source!, ctx, true), args[1]!,
-        target === undefined ? null : flatten(target, ctx, true), ctx);
+      return (name === 'SUMIF' ? sumIf : averageIf)(source!, args[1]!,
+        target === undefined ? null : flatten(target, ctx, true, 0), ctx);
     }
     // ── Text ────────────────────────────────────────────────────────────────
     case 'LEN':        return toStr(args[0]).length;
@@ -1410,13 +1673,14 @@ function compileCriterion(criteria: EvalValue, emptyAsZero: boolean, ctx: EvalCt
  * blanks and logicals. Where the two readings give different results the
  * match is unsupported; where they agree it stands. */
 function ifsCriterion(criterion: Criterion): Criterion {
-  return (v) => {
+  return Object.assign((v: EvalScalar) => {
     const result = criterion(v);
     if (v === null || typeof v === 'boolean') {
       if (criterion(v === true ? 1 : 0) !== result) throw new FormulaFailure('unsupported');
     }
     return result;
-  };
+    // For 0 the blanks of the range decide too.
+  }, { key: criterion.key === 0 ? undefined : criterion.key });
 }
 
 /** ECMA-376 §18.17.7.20: AVERAGEIF ignores logical and empty cells of its
@@ -1425,37 +1689,39 @@ function averageIfCriterion(criterion: Criterion): Criterion {
   return (v) => v !== null && typeof v !== 'boolean' && criterion(v);
 }
 
+/** The positions of the elements that satisfy `pred`. */
+function selected(source: EvalValue, pred: Criterion, ctx: EvalCtx): number[] {
+  const { key } = pred;
+  const some = key !== undefined && Array.isArray(source) ? candidates(source, key, 'if') : undefined;
+  if (some) {
+    spend(ctx, some.length);
+    return some.filter((i) => pred((source as EvalArray)[i]!));
+  }
+  const out: number[] = [];
+  flatten(source, ctx, true).forEach((v, i) => { if (pred(v)) out.push(i); });
+  return out;
+}
+
 /** How many elements satisfy `pred`, with the rows a whole-column area leaves
  *  out counted as its last one. */
 function countWhere(source: EvalValue, pred: Criterion, ctx: EvalCtx): number {
-  const values = flatten(source, ctx, true);
-  const [cols, more] = Array.isArray(source) ? [source.cols, source.more] : [1, 0];
-  let n = 0;
-  values.forEach((v, i) => { if (pred(v)) n += i >= values.length - cols ? 1 + more : 1; });
-  return n;
+  const positions = selected(source, pred, ctx);
+  if (!Array.isArray(source) || !source.more) return positions.length;
+  const last = source.length - source.cols;
+  return positions.reduce((n, i) => n + (i < last ? 1 : 1 + source.more), 0);
 }
 
 function countIf(source: EvalValue, criteria: EvalValue, ctx: EvalCtx): number {
-  const pred = compileCriterion(criteria, false, ctx);
-  const { key } = pred;
-  if (key !== undefined && Array.isArray(source)) {
-    const index = valueIndex(source);
-    if (index && !(typeof key === 'number' ? index.numberLike : index.unfoldable)) {
-      return index.entries.get(key)?.count ?? 0;
-    }
-  }
-  return countWhere(source, pred, ctx);
+  return countWhere(source, compileCriterion(criteria, false, ctx), ctx);
 }
 
-function sumIf(source: EvalScalar[], criteria: EvalValue, sumRange: EvalScalar[] | null, ctx: EvalCtx): number {
+function sumIf(source: EvalValue, criteria: EvalValue, sumRange: EvalScalar[] | null, ctx: EvalCtx): number {
   const pred = compileCriterion(criteria, false, ctx);
-  const target = sumRange ?? source;
+  const target = sumRange ?? flatten(source, ctx, true, 0);
   let sum = 0;
-  for (let i = 0; i < source.length; i++) {
-    if (pred(source[i])) {
-      const t = target[i];
-      if (typeof t === 'number') sum += t;
-    }
+  for (const i of selected(source, pred, ctx)) {
+    const t = target[i];
+    if (typeof t === 'number') sum += t;
   }
   return sum;
 }
@@ -1471,19 +1737,18 @@ function sumIf(source: EvalScalar[], criteria: EvalValue, sumRange: EvalScalar[]
 // logical or error target used to add nothing to the numerator but count in
 // the denominator; Microsoft documents #DIV/0! for text-only cells and
 // ignored logicals, which contradicts that, so such a target is unsupported.
-function averageIf(source: EvalScalar[], criteria: EvalValue, averageRange: EvalScalar[] | null, ctx: EvalCtx): EvalScalar {
-  const pred = averageIfCriterion(compileCriterion(criteria, true, ctx));
-  const target = averageRange ?? source;
+function averageIf(source: EvalValue, criteria: EvalValue, averageRange: EvalScalar[] | null, ctx: EvalCtx): EvalScalar {
+  const criterion = compileCriterion(criteria, true, ctx);
+  const pred = Object.assign(averageIfCriterion(criterion), { key: criterion.key });
+  const target = averageRange ?? flatten(source, ctx, true, 0);
   let sum = 0;
   let count = 0;
-  for (let i = 0; i < source.length; i++) {
-    if (pred(source[i])) {
-      const t = target[i];
-      if (t === null) continue;
-      if (typeof t === 'number') sum += t;
-      else if (t !== undefined) throw new FormulaFailure('unsupported');
-      count++;
-    }
+  for (const i of selected(source, pred, ctx)) {
+    const t = target[i];
+    if (t === null) continue;
+    if (typeof t === 'number') sum += t;
+    else if (t !== undefined) throw new FormulaFailure('unsupported');
+    count++;
   }
   return count === 0 ? formulaError('#DIV/0!') : sum / count;
 }
@@ -1519,13 +1784,13 @@ function ifsFunction(name: string, argNodes: FormulaNode[], ctx: SheetCtx): Eval
   const shapeError = name === 'MAXIFS' || name === 'MINIFS'
     ? () => formulaError('#VALUE!')
     : () => { throw new FormulaFailure('unsupported'); };
-  const criteria: { values: EvalScalar[]; match: Criterion }[] = [];
+  const criteria: { values: EvalArray; match: Criterion }[] = [];
   let more = 0;
-  const read = (rect: CellRect): EvalScalar[] => {
+  const read = (rect: CellRect): EvalArray => {
     const area = readRect(rect, ctx);
     if (criteria.length && area.more !== more) throw new FormulaFailure('unsupported');
     more = area.more;
-    return flatten(area, ctx, true);
+    return area;
   };
   let shape: CellRect | null = null;
   const sameShape = (a: CellRect, b: CellRect) => a.r2 - a.r1 === b.r2 - b.r1 && a.c2 - a.c1 === b.c2 - b.c1;
@@ -1547,12 +1812,19 @@ function ifsFunction(name: string, argNodes: FormulaNode[], ctx: SheetCtx): Eval
   let sum = 0;
   let extreme: number | null = null;
   let blank = false;
-  for (let i = 0; i < length; i++) {
-    let all = true;
-    for (const c of criteria) {
-      if (!c.match(c.values[i]!)) { all = false; break; }
-    }
-    if (!all) continue;
+  // An element one criterion rejects is not selected, whatever the others
+  // are, so the elements an index offers for one of them are enough.
+  let found: number[] | undefined;
+  for (const { values, match } of criteria) {
+    const some = match.key === undefined ? undefined : candidates(values, match.key, 'ifs');
+    if (some && some.length <= (found?.length ?? Infinity)) found = some;
+  }
+  const n = found?.length ?? length;
+  spend(ctx, n >> 3);
+  for (let j = 0; j < n; j++) {
+    spend(ctx, criteria.length);
+    const i = found ? found[j]! : j;
+    if (!criteria.every((c) => c.match(c.values[i]!))) continue;
     // The last row also stands for the blank ones a whole column leaves out.
     if (!target) { count += i < length - (shape!.c2 - shape!.c1 + 1) ? 1 : 1 + more; continue; }
     const t = target[i]!;
