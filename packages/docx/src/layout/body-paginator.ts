@@ -61,6 +61,8 @@ import { assertAndDeepFreezeDocumentLayoutSteps } from './invariants.js';
 import { atMostWithinLayoutPrecision } from './layout-precision.js';
 import {
   bodyLayoutKernelOf,
+  layoutSourceStoreOf,
+  layoutViewServices,
   createFieldAcquisitionServicesView,
   createParagraphAcquisitionCacheServicesView,
 } from './runtime-state.js';
@@ -8538,6 +8540,13 @@ export function* paginateBodySteps(
   options: LayoutOptions,
   observer?: BodyPaginationObserver,
 ): PaginationSteps<DocumentLayout> {
+  // The one place where a layout variant takes its view's blocks: a final view
+  // with a source of its own (final-view-source.ts) is laid out from it.
+  const viewServices = layoutViewServices(services, options.showTrackedChanges);
+  if (viewServices !== services) {
+    services = viewServices;
+    input = layoutSourceStoreOf(services)!.bodyLayoutInput;
+  }
   // Every convergence pass and its field-acquisition service views share this
   // private memo, while a later variant/document pagination starts fresh.
   services = createParagraphAcquisitionCacheServicesView(services);

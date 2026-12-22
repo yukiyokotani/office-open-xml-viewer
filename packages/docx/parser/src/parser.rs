@@ -28,6 +28,7 @@ use crate::break_line_source::BreakLineSource;
 use crate::chart_compatibility::apply_word_classic_chart_space_frame;
 use crate::document_projector::{DocumentBodyPlan, DocumentBodyProjector};
 use crate::drawing_compatibility::apply_word_direct_group_rect;
+use crate::final_view::{BodyBlocks, RevisionView};
 use crate::move_ranges::{is_paired_move, with_paired_moves, MoveRanges, PairedMoves};
 use crate::numbering::{
     validate_level_definitions, validate_paragraph_ilvls, word_level_use, LevelDef, NumberingMap,
@@ -127,17 +128,20 @@ impl FormatPackage for Zip {
     }
 }
 
-fn open_document_body_projector(
+fn open_document_body_blocks(
     zip: &mut Zip,
-    rids: Rc<HashSet<String>>,
-) -> Result<DocumentBodyProjector<BufReader<PackageEntryStream>>, String> {
+    environment: &DocumentParseEnvironment,
+) -> Result<BodyBlocks<BufReader<PackageEntryStream>>, String> {
     let operation = zip.operation()?;
     let reporter = operation.limit_reporter()?;
     let stream = operation.open_entry(DOCUMENT_PART)?;
-    Ok(DocumentBodyProjector::new(
-        BufReader::new(stream),
-        Some(reporter),
-        rids,
+    Ok(BodyBlocks::new(
+        DocumentBodyProjector::new(
+            BufReader::new(stream),
+            Some(reporter),
+            Rc::clone(&environment.renderable_chartex_rids),
+        ),
+        &environment.revision_view,
     ))
 }
 
@@ -1290,6 +1294,8 @@ struct DocumentParseEnvironment {
     /// The acquired §17.2.1 background, set by the document-part pass.
     page_background: Option<PageBackgroundWire>,
     word_ilvl_error: Option<String>,
+    /// The view of tracked changes this parse builds (`final_view`).
+    revision_view: Rc<RevisionView>,
 }
 
 /// ECMA-376 §17.11.3/.9: document-wide lists select special endnote/footnote
@@ -1526,6 +1532,7 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
         color_scheme_mapping,
         page_background: None,
         word_ilvl_error,
+        revision_view: Rc::new(RevisionView::markup()),
     }
 }
 
@@ -1563,8 +1570,7 @@ fn preflight_document_body(
     zip: &mut Zip,
     environment: &DocumentParseEnvironment,
 ) -> Result<DocumentBodyPreflight, String> {
-    let mut projector =
-        open_document_body_projector(zip, Rc::clone(&environment.renderable_chartex_rids))?;
+    let mut blocks = open_document_body_blocks(zip, environment)?;
     let mut sequence_facts = Vec::new();
     let mut sections = Vec::new();
     let mut section_note_numbering = Vec::new();
@@ -1574,13 +1580,23 @@ fn preflight_document_body(
     let mut emitted_section_break_candidates = 0usize;
     let mut ref_instructions = RefInstructionCollector::default();
 
-    while let Some(block) = projector.next_block()? {
+    while let Some(block) = blocks.next_block()? {
+        for section in blocks.take_dropped_sections() {
+            if let Ok(document) = parse_guarded(&section) {
+                merge_section_refs(
+                    document.root_element(),
+                    &environment.rel_map,
+                    &mut running_refs,
+                );
+            }
+        }
         let xml = std::str::from_utf8(&block.xml)
             .map_err(|error| format!("{DOCUMENT_PART}: projected block is not UTF-8: {error}"))?;
         let document = parse_guarded(xml)
             .map_err(|error| format!("{DOCUMENT_PART}: projected block: {error}"))?;
         let root = document.root_element();
         validate_paragraph_ilvls(root)?;
+        environment.revision_view.observe_block(xml, root);
         // Skip field checks for the common no-field block. A begin and its
         // instrText may occur in different projected blocks.
         let possible_field = xml.contains("fldChar") || xml.contains("instrText");
@@ -1611,7 +1627,7 @@ fn preflight_document_body(
         });
 
         if possible_move {
-            projector.move_ranges.observe_story(root);
+            blocks.projector.move_ranges.observe_story(root);
         }
         for node in root.descendants().filter(roxmltree::Node::is_element) {
             if possible_field {
@@ -1634,9 +1650,9 @@ fn preflight_document_body(
         });
     }
 
-    let plan = projector.plan()?;
-    let paired_moves = projector.move_ranges.paired();
-    let background_xml = projector.background_xml().map(<[u8]>::to_vec);
+    let plan = blocks.plan()?;
+    let paired_moves = blocks.projector.move_ranges.paired();
+    let background_xml = blocks.projector.background_xml().map(<[u8]>::to_vec);
     if sequence_facts.len() != plan.cover_break_after.len() {
         return Err("document body projection produced inconsistent block facts".to_string());
     }
@@ -1660,11 +1676,10 @@ fn preflight_document_body(
     let mut ref_leading_breaks = HashMap::new();
     let mut ref_budget_exceeded = ref_instructions.budget_exceeded;
     if !ref_instructions.targets.is_empty() {
-        drop(projector);
-        let mut projector =
-            open_document_body_projector(zip, Rc::clone(&environment.renderable_chartex_rids))?;
+        drop(blocks);
+        let mut blocks = open_document_body_blocks(zip, environment)?;
         let mut collector = LeadingBreakCollector::new(&ref_instructions.targets);
-        while let Some(block) = projector.next_block()? {
+        while let Some(block) = blocks.next_block()? {
             if block.local_name != "p" {
                 collector.observe_other_block();
                 continue;
@@ -1676,7 +1691,7 @@ fn preflight_document_body(
                 .map_err(|error| format!("{DOCUMENT_PART}: projected block: {error}"))?;
             collector.observe(document.root_element());
         }
-        if projector.plan()? != plan {
+        if blocks.plan()? != plan {
             return Err("document body changed between bounded passes".to_string());
         }
         ref_budget_exceeded |= collector.budget_exceeded;
@@ -1724,6 +1739,23 @@ impl DocumentParseEnvironment {
 }
 
 pub fn parse(zip: &mut Zip) -> Result<Document, String> {
+    parse_markup_view(zip).map(|(document, _)| document)
+}
+
+/// The document as shown without tracked changes, for a text projection.
+pub(crate) fn parse_final_view(zip: &mut Zip) -> Result<Document, String> {
+    let (markup, needs_final_view) = parse_markup_view(zip)?;
+    if !needs_final_view {
+        return Ok(markup);
+    }
+    let failed = |failure: DocumentCursorFailure| failure.error;
+    let mut cursor =
+        DocxBodyCursor::start_final_view(zip, PairedMoves::default()).map_err(failed)?;
+    drain_cursor(zip, &mut cursor).map_err(failed)
+}
+
+/// The markup view, and whether the final view is a model of its own.
+fn parse_markup_view(zip: &mut Zip) -> Result<(Document, bool), String> {
     let mut environment = load_document_parse_environment(zip);
     if let Some(error) = environment.word_ilvl_error.take() {
         return Err(error);
@@ -1747,16 +1779,28 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
     // is byte-for-byte unchanged (`parse_error` stays `None`).
     let doc_xml = match read_zip_string(zip, "word/document.xml") {
         Ok(xml) => xml,
-        Err(e) => return Ok(degraded_document(theme, format!("word/document.xml: {e}"))),
+        Err(e) => {
+            return Ok((
+                degraded_document(theme, format!("word/document.xml: {e}")),
+                false,
+            ))
+        }
     };
     // Bound lexical nesting before the recursive DOM parser. A crossing latches
     // a resource failure even for malformed XML; only in-budget content errors
     // follow the established degradation path.
     let xml_doc = match parse_guarded(&doc_xml) {
         Ok(doc) => doc,
-        Err(e) => return Ok(degraded_document(theme, format!("word/document.xml: {e}"))),
+        Err(e) => {
+            return Ok((
+                degraded_document(theme, format!("word/document.xml: {e}")),
+                false,
+            ))
+        }
     };
     validate_paragraph_ilvls(xml_doc.root_element())?;
+    let revision_view = Rc::clone(&environment.revision_view);
+    revision_view.observe_block(&doc_xml, xml_doc.root_element());
     // ECMA-376 Part 3 §9.1 requires a MustUnderstand mismatch to be signaled
     // but does not mandate the mechanism. Library policy, not an Office
     // observation: a mismatch on the processed MCE path means the part cannot
@@ -1773,9 +1817,9 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
         xml_doc.root_element(),
         &chart_map.renderable_chartex_rids,
     ) {
-        return Ok(degraded_document(
-            theme,
-            format!("word/document.xml: {error}"),
+        return Ok((
+            degraded_document(theme, format!("word/document.xml: {error}")),
+            false,
         ));
     }
 
@@ -1786,9 +1830,9 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
     {
         Some(n) => n,
         None => {
-            return Ok(degraded_document(
-                theme,
-                "word/document.xml: no <w:body> element".to_string(),
+            return Ok((
+                degraded_document(theme, "word/document.xml: no <w:body> element".to_string()),
+                false,
             ))
         }
     };
@@ -1828,6 +1872,7 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
             let headers = load_header_footer_set(
                 zip,
                 relationships,
+                &environment.revision_view,
                 &refs.headers,
                 "hdr",
                 style_map,
@@ -1838,6 +1883,7 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
             let footers = load_header_footer_set(
                 zip,
                 relationships,
+                &environment.revision_view,
                 &refs.footers,
                 "ftr",
                 style_map,
@@ -1932,7 +1978,7 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
             .collect(),
     );
 
-    finish_document(
+    let document = finish_document(
         zip,
         environment,
         section,
@@ -1941,7 +1987,8 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
         body_footers,
         revisions,
         diagnostics,
-    )
+    )?;
+    Ok((document, revision_view.needs_final_view()))
 }
 
 pub(crate) use docx_model::StreamedDocumentUnit;
@@ -1959,7 +2006,8 @@ pub(crate) struct DocxBodyCursor {
     resolved_sections: Vec<Option<ResolvedSectionHf>>,
     body_headers: HeadersFooters,
     body_footers: HeadersFooters,
-    projector: DocumentBodyProjector<BufReader<PackageEntryStream>>,
+    blocks: BodyBlocks<BufReader<PackageEntryStream>>,
+    revision_view: Rc<RevisionView>,
     semantic: BodyParseCursor,
     diagnostics: Vec<ParseDiagnostic>,
     revisions: Vec<crate::types::DocxRevision>,
@@ -2004,7 +2052,37 @@ impl DocumentCursorFailure {
 
 impl DocxBodyCursor {
     pub(crate) fn start(zip: &mut Zip) -> Result<Self, DocumentCursorFailure> {
+        Self::start_view(zip, None)
+    }
+
+    /// Whether the finished markup parse met a deletion that makes the final
+    /// view a model of its own.
+    pub(crate) fn needs_final_view(&self) -> bool {
+        self.revision_view.needs_final_view()
+    }
+
+    /// A second pass over the package that builds the final view (see
+    /// `final_view`), with the paired moves of the first.
+    pub(crate) fn start_final_view(
+        zip: &mut Zip,
+        paired_moves: PairedMoves,
+    ) -> Result<Self, DocumentCursorFailure> {
+        Self::start_view(zip, Some(paired_moves))
+    }
+
+    /// `final_view_moves`: `None` builds the markup view. The final view takes
+    /// the paired moves of the markup pass, because joined paragraphs come
+    /// after the range markers that stand between the source blocks.
+    fn start_view(
+        zip: &mut Zip,
+        final_view_moves: Option<PairedMoves>,
+    ) -> Result<Self, DocumentCursorFailure> {
         let mut environment = load_document_parse_environment(zip);
+        if final_view_moves.is_some() {
+            environment.revision_view = Rc::new(RevisionView::Final);
+            environment.style_map.add_final_view_cell_end_style();
+        }
+        let revision_view = Rc::clone(&environment.revision_view);
         if let Some(error) = environment.word_ilvl_error.take() {
             return Err(DocumentCursorFailure {
                 error,
@@ -2034,6 +2112,7 @@ impl DocxBodyCursor {
                 let headers = load_header_footer_set(
                     zip,
                     &environment.relationships,
+                    &environment.revision_view,
                     &fact.refs.headers,
                     "hdr",
                     &environment.style_map,
@@ -2044,6 +2123,7 @@ impl DocxBodyCursor {
                 let footers = load_header_footer_set(
                     zip,
                     &environment.relationships,
+                    &environment.revision_view,
                     &fact.refs.footers,
                     "ftr",
                     &environment.style_map,
@@ -2083,13 +2163,12 @@ impl DocxBodyCursor {
             );
         }
 
-        let projector =
-            open_document_body_projector(zip, Rc::clone(&environment.renderable_chartex_rids))
-                .map_err(|error| DocumentCursorFailure {
-                    error,
-                    theme: Box::new(degraded_theme.clone()),
-                })?
-                .with_break_line_classification();
+        let blocks = open_document_body_blocks(zip, &environment)
+            .map_err(|error| DocumentCursorFailure {
+                error,
+                theme: Box::new(degraded_theme.clone()),
+            })?
+            .with_break_line_classification();
         let split_pg_break_and_para_mark = environment
             .document_settings
             .as_ref()
@@ -2105,7 +2184,8 @@ impl DocxBodyCursor {
             resolved_sections,
             body_headers,
             body_footers,
-            projector,
+            blocks,
+            revision_view,
             semantic: BodyParseCursor {
                 flow: StoryFlow::MainBody {
                     split_pg_break_and_para_mark,
@@ -2135,7 +2215,7 @@ impl DocxBodyCursor {
             terminal_emitted: false,
             degraded_theme,
             vml_shape_types: VmlShapeTypeIndex::default(),
-            paired_moves: preflight.paired_moves,
+            paired_moves: final_view_moves.unwrap_or(preflight.paired_moves),
         })
     }
 
@@ -2178,8 +2258,8 @@ impl DocxBodyCursor {
                 });
             }
 
-            let Some(block) = self.projector.next_block()? else {
-                if self.projector.plan()? != self.plan {
+            let Some(block) = self.blocks.next_block()? else {
+                if self.blocks.plan()? != self.plan {
                     return Err("document body changed between bounded passes".to_string());
                 }
                 if self.section_cursor != self.resolved_sections.len() {
@@ -2311,6 +2391,70 @@ impl DocxBodyCursor {
     }
 }
 
+/// Both views of one document as one stream of units: the markup view's body,
+/// then, only when a tracked deletion removes a paragraph mark or a row
+/// (`final_view`), the final view's body and document, and last the markup
+/// view's document.
+pub(crate) struct DocxViewsCursor {
+    markup: DocxBodyCursor,
+    markup_document: Option<Box<Document>>,
+    final_view: Option<DocxBodyCursor>,
+}
+
+impl DocxViewsCursor {
+    pub(crate) fn start(zip: &mut Zip) -> Result<Self, DocumentCursorFailure> {
+        Ok(Self {
+            markup: DocxBodyCursor::start(zip)?,
+            markup_document: None,
+            final_view: None,
+        })
+    }
+
+    /// `admits_final_view`: whether a second model as large as the one sent so
+    /// far fits the retained model's hard ceiling. Library policy: a document
+    /// too large for two models still opens, and its final view keeps the
+    /// deleted marks and rows.
+    pub(crate) fn next_unit(
+        &mut self,
+        zip: &mut Zip,
+        admits_final_view: bool,
+    ) -> Result<StreamedDocumentUnit, String> {
+        if self.markup_document.is_none() {
+            let unit = self.markup.next_unit(zip)?;
+            let StreamedDocumentUnit::Complete { document } = unit else {
+                return Ok(unit);
+            };
+            if !admits_final_view || !self.markup.needs_final_view() {
+                return Ok(StreamedDocumentUnit::Complete { document });
+            }
+            self.markup_document = Some(document);
+            self.final_view = Some(
+                DocxBodyCursor::start_final_view(zip, Rc::clone(&self.markup.paired_moves))
+                    .map_err(|failure| failure.error)?,
+            );
+        }
+        if let Some(cursor) = self.final_view.as_mut() {
+            return Ok(match cursor.next_unit(zip)? {
+                StreamedDocumentUnit::Complete { mut document } => {
+                    self.final_view = None;
+                    // Revisions and diagnostics describe the source; the
+                    // markup view's document reports them.
+                    document.revisions = Vec::new();
+                    document.diagnostics = Vec::new();
+                    StreamedDocumentUnit::FinalViewComplete { document }
+                }
+                StreamedDocumentUnit::Body { body } => StreamedDocumentUnit::FinalViewBody { body },
+                unit => unit,
+            });
+        }
+        let document = self
+            .markup_document
+            .take()
+            .ok_or_else(|| "document body cursor is complete".to_string())?;
+        Ok(StreamedDocumentUnit::Complete { document })
+    }
+}
+
 /// Compatibility materializer over the canonical bounded cursor. It is allowed
 /// to retain the complete public body, but it no longer has a separate parser or
 /// whole-part XML path.
@@ -2321,6 +2465,13 @@ pub(crate) fn parse_streamed(zip: &mut Zip) -> Result<Document, String> {
 
 fn parse_streamed_with_diagnostic(zip: &mut Zip) -> Result<Document, DocumentCursorFailure> {
     let mut cursor = DocxBodyCursor::start(zip)?;
+    drain_cursor(zip, &mut cursor)
+}
+
+fn drain_cursor(
+    zip: &mut Zip,
+    cursor: &mut DocxBodyCursor,
+) -> Result<Document, DocumentCursorFailure> {
     let mut body = Vec::new();
     loop {
         let unit = cursor
@@ -2331,6 +2482,10 @@ fn parse_streamed_with_diagnostic(zip: &mut Zip) -> Result<Document, DocumentCur
             StreamedDocumentUnit::Complete { mut document } => {
                 document.body = body;
                 return Ok(*document);
+            }
+            StreamedDocumentUnit::FinalViewBody { .. }
+            | StreamedDocumentUnit::FinalViewComplete { .. } => {
+                unreachable!("one view's cursor yields that view's own units")
             }
         }
     }
@@ -2476,6 +2631,7 @@ fn finish_document_in_final_section(
                 zip,
                 &path,
                 "footnote",
+                &environment.revision_view,
                 &environment.style_map,
                 &mut environment.num_map,
                 &environment.theme,
@@ -2493,6 +2649,7 @@ fn finish_document_in_final_section(
                 zip,
                 &path,
                 "endnote",
+                &environment.revision_view,
                 &environment.style_map,
                 &mut environment.num_map,
                 &environment.theme,
@@ -2900,6 +3057,7 @@ fn parse_notes(
     zip: &mut Zip,
     path: &str,
     element_name: &str,
+    revision_view: &RevisionView,
     style_map: &StyleMap,
     num_map: &mut NumberingMap,
     theme: &ThemeColors,
@@ -2909,6 +3067,7 @@ fn parse_notes(
     let Ok(xml) = read_zip_string(zip, path) else {
         return Default::default();
     };
+    let xml = revision_view.story_part(xml);
 
     // Per-part rels for media (e.g. an image inside a footnote). The part lives
     // at e.g. word/footnotes.xml, so its rels are word/_rels/footnotes.xml.rels
@@ -8257,6 +8416,7 @@ fn load_chart_map(
 fn load_header_footer_set(
     zip: &mut Zip,
     relationships: &BTreeMap<String, RelTarget>,
+    revision_view: &RevisionView,
     type_to_rid: &HashMap<String, String>,
     root_tag: &str,
     style_map: &StyleMap,
@@ -8276,7 +8436,7 @@ fn load_header_footer_set(
             continue;
         };
         let xml = match read_zip_string(zip, &path) {
-            Ok(s) => s,
+            Ok(s) => revision_view.story_part(s),
             Err(_) => continue,
         };
 

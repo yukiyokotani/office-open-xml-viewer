@@ -250,8 +250,22 @@ pub struct PageObjectStory {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum StreamedDocumentUnit {
-    Body { body: Vec<BodyElement> },
-    Complete { document: Box<Document> },
+    Body {
+        body: Vec<BodyElement>,
+    },
+    /// Body blocks of the final view, sent only when a tracked deletion
+    /// removes a paragraph mark or a table row: the view without markup is
+    /// then a document of its own (`final_view` in the DOCX parser).
+    FinalViewBody {
+        body: Vec<BodyElement>,
+    },
+    /// The final view's document, after its body blocks.
+    FinalViewComplete {
+        document: Box<Document>,
+    },
+    Complete {
+        document: Box<Document>,
+    },
 }
 
 #[cfg(test)]

@@ -1,3 +1,4 @@
+import { finalViewMathResources, finalViewSourceOf } from './layout/final-view-source.js';
 import { restoreCanvasLanguage, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
 import { cjkLangFromCharset, type CjkLang, type NativeRouteLineRequest } from '@silurus/ooxml-core';
 import {
@@ -46,6 +47,7 @@ import {
 } from './vertical-text.js';
 import {
   attachBodyLayoutKernel,
+  attachFinalViewServices,
   attachLayoutSourceStore,
   attachLayoutLimitScale,
   attachTextAdvancePlanner,
@@ -343,37 +345,50 @@ export function createLayoutServices(
     ...options.fontMetrics,
   });
   const cjkFallback = layoutCjkFallback(source, options.cjkFallback);
-  const services = createProductionLayoutServices(source, {
-    ...options,
-    cjkFallback,
-    localMetrics,
-    fontMetrics: inputFontMetrics,
-    measureContext: context,
-    ...(advancePlanner ? { textAdvancePlanner: advancePlanner } : {}),
-    symbolProbeOwner: canvasContext,
-    ...(options.namedFamilyOracle ? { namedFamilyOracle: options.namedFamilyOracle } : {}),
-    ...(options.createCanvas ? { symbolProbeCanvas: options.createCanvas } : {}),
-    // A caller canvas may belong to a popup/iframe. CSS face admission must
-    // inspect the FontFaceSet that also shapes this context's glyphs.
-    fontSet: (isHTMLCanvas(canvasElement) ? canvasElement.ownerDocument?.fonts : undefined)
-      ?? activeFontSet(),
-    verticalGlyphMeasurement,
-  });
-  // Body layout and text measurement share one immutable resource snapshot,
-  // including caller-supplied or decoded embedded font metrics.
-  const fontMetrics = services.text.fontMetrics ?? inputFontMetrics;
-  attachLayoutSourceStore(services, source);
-  attachLayoutLimitScale(services, options.internalLimitScale ?? 1);
-  if (advancePlanner !== null) attachTextAdvancePlanner(services, advancePlanner);
-  if (options.vertAliases) attachVertAliasSession(services, options.vertAliases);
-  attachBodyLayoutKernel(
-    services,
-    createConcreteBodyLayoutKernel(
-      source,
-      context,
-      fontMetrics,
+  const createViewServices = (
+    viewSource: LayoutSourceStore,
+    math?: ReturnType<typeof finalViewMathResources>,
+  ): LayoutServices => {
+    const services = createProductionLayoutServices(viewSource, {
+      ...options,
+      ...math,
       cjkFallback,
-    ),
-  );
+      localMetrics,
+      fontMetrics: inputFontMetrics,
+      measureContext: context,
+      ...(advancePlanner ? { textAdvancePlanner: advancePlanner } : {}),
+      symbolProbeOwner: canvasContext,
+      ...(options.namedFamilyOracle ? { namedFamilyOracle: options.namedFamilyOracle } : {}),
+      ...(options.createCanvas ? { symbolProbeCanvas: options.createCanvas } : {}),
+      // A caller canvas may belong to a popup/iframe. CSS face admission must
+      // inspect the FontFaceSet that also shapes this context's glyphs.
+      fontSet: (isHTMLCanvas(canvasElement) ? canvasElement.ownerDocument?.fonts : undefined)
+        ?? activeFontSet(),
+      verticalGlyphMeasurement,
+    });
+    // Body layout and text measurement share one immutable resource snapshot,
+    // including caller-supplied or decoded embedded font metrics.
+    const fontMetrics = services.text.fontMetrics ?? inputFontMetrics;
+    attachLayoutSourceStore(services, viewSource);
+    attachLayoutLimitScale(services, options.internalLimitScale ?? 1);
+    if (advancePlanner !== null) attachTextAdvancePlanner(services, advancePlanner);
+    if (options.vertAliases) attachVertAliasSession(services, options.vertAliases);
+    attachBodyLayoutKernel(
+      services,
+      createConcreteBodyLayoutKernel(
+        viewSource,
+        context,
+        fontMetrics,
+        cjkFallback,
+      ),
+    );
+    return services;
+  };
+  const services = createViewServices(source);
+  const finalView = finalViewSourceOf(source);
+  if (finalView) {
+    attachFinalViewServices(services, createViewServices(finalView, options.mathResources
+      && finalViewMathResources(source, finalView, options.mathResources, options.mathDrawables)));
+  }
   return services;
 }

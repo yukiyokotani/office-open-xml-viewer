@@ -54,6 +54,10 @@ export function readDocxDocumentCursorUsage(
   return bytes ? decodeOoxmlResourceUsage(bytes) : undefined;
 }
 
+type Unit =
+  | { kind: 'body' | 'finalViewBody'; body: BodyElement[] }
+  | { kind: 'complete' | 'finalViewComplete'; document: DocxDocumentModel };
+
 /**
  * Destructive, bounded cursor over an already-materialized compatibility model.
  * This is used only when render-worker capability detection requires the model
@@ -61,17 +65,28 @@ export function readDocxDocumentCursorUsage(
  * former whole-document JSON spike while preserving the same public model.
  */
 export class MaterializedDocumentCursorArchive implements DocxDocumentCursorArchive {
-  private body: Array<BodyElement | undefined>;
-  private document: DocxDocumentModel | null;
+  private units: Array<Unit | undefined>;
   private prepared: { sequence: number; bytes: Uint8Array; done: boolean } | null = null;
   private index = 0;
   private identity: PullSessionIdentity<number> | null = null;
   private completed = false;
 
-  constructor(document: DocxDocumentModel) {
-    this.body = document.body;
-    document.body = [];
-    this.document = document;
+  /** `finalView`: the model of the final view, where it has one. Its units
+   * precede the terminal document, as in the parser's cursor. */
+  constructor(document: DocxDocumentModel, finalView?: DocxDocumentModel) {
+    const take = (model: DocxDocumentModel): BodyElement[] => {
+      const { body } = model;
+      model.body = [];
+      return body;
+    };
+    this.units = [
+      ...take(document).map((element) => ({ kind: 'body' as const, body: [element] })),
+      ...(finalView ? [
+        ...take(finalView).map((element) => ({ kind: 'finalViewBody' as const, body: [element] })),
+        { kind: 'finalViewComplete' as const, document: finalView },
+      ] : []),
+      { kind: 'complete' as const, document },
+    ];
   }
 
   open_document_cursor(operationId: number, generation: number): void {
@@ -89,14 +104,12 @@ export class MaterializedDocumentCursorArchive implements DocxDocumentCursorArch
     if (this.completed) throw new Error('materialized DOCX cursor is complete');
     if (sequence !== this.index) throw new Error('materialized DOCX cursor sequence mismatch');
     if (!this.prepared) {
-      const element = this.body[this.index];
-      const unit = element === undefined
-        ? { kind: 'complete', document: this.requireDocument() }
-        : { kind: 'body', body: [element] };
+      const unit = this.units[this.index];
+      if (!unit) throw new Error('materialized DOCX terminal document is unavailable');
       this.prepared = {
         sequence,
         bytes: new TextEncoder().encode(JSON.stringify(unit)),
-        done: element === undefined,
+        done: unit.kind === 'complete',
       };
     }
     if (this.prepared.bytes.byteLength > byteCredit) {
@@ -128,18 +141,16 @@ export class MaterializedDocumentCursorArchive implements DocxDocumentCursorArch
     this.prepared = null;
     if (done) {
       this.completed = true;
-      this.body = [];
-      this.document = null;
+      this.units = [];
       return;
     }
-    this.body[this.index] = undefined;
+    this.units[this.index] = undefined;
     this.index += 1;
   }
 
   cancel_document_cursor(): void {
     this.prepared = null;
-    this.body = [];
-    this.document = null;
+    this.units = [];
     this.completed = true;
   }
 
@@ -153,11 +164,6 @@ export class MaterializedDocumentCursorArchive implements DocxDocumentCursorArch
       || this.identity.operationId !== operationId
       || this.identity.generation !== generation
     ) throw new Error('materialized DOCX cursor identity mismatch');
-  }
-
-  private requireDocument(): DocxDocumentModel {
-    if (!this.document) throw new Error('materialized DOCX terminal document is unavailable');
-    return this.document;
   }
 }
 

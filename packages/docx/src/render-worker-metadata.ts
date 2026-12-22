@@ -3,6 +3,7 @@ import { collectLayoutSourceCommentRangesIfPresent, type CommentAnchorPlacement 
 import { isProvisionalLayout } from './review-projection.js';
 import { textRunsForPage } from './text-run-projection.js';
 import { normalizeLayoutOptions } from './layout/options.js';
+import { layoutViewSource } from './layout/final-view-source.js';
 import { layoutSourceStoreOf } from './layout/runtime-state.js';
 import {
   reviewProjectionIndexForDocument,
@@ -20,10 +21,15 @@ export type RenderWorkerReviewIndexInput = Pick<DocumentMeta, 'comments' | 'revi
  * runtime view switching both delegate here. */
 export function projectRenderWorkerLayoutMeta(
   layout: DeepReadonly<DocumentLayout>,
-  source: LayoutSourceStore,
+  documentSource: LayoutSourceStore,
   review: RenderWorkerReviewIndexInput,
-  options: Readonly<{ provisional?: boolean }> = {},
+  options: Readonly<{
+    provisional?: boolean;
+    /** The view `layout` was built for: its anchors are positions in it. */
+    showTrackedChanges?: boolean;
+  }> = {},
 ): DocumentLayoutMeta {
+  const source = layoutViewSource(documentSource, options.showTrackedChanges);
   const hasComments = review.comments.length > 0;
   const hasRevisions = review.revisions.length > 0;
   const reviewIndex = hasComments || hasRevisions
@@ -93,7 +99,7 @@ export function renderWorkerLayoutMeta(
     doc.defaultCurrentDateMs,
     showTrackedChanges,
   ));
-  return projectRenderWorkerLayoutMeta(layout, source, review);
+  return projectRenderWorkerLayoutMeta(layout, source, review, { showTrackedChanges });
 }
 
 const COMMENT_ANCHORS_BY_LAYOUT = new WeakMap<object, Pick<
@@ -119,7 +125,9 @@ export function renderWorkerCommentAnchors(
   ));
   let anchors = COMMENT_ANCHORS_BY_LAYOUT.get(layout);
   if (!anchors) {
-    const meta = projectRenderWorkerLayoutMeta(layout, source, { comments: review.comments, revisions: [] });
+    const meta = projectRenderWorkerLayoutMeta(
+      layout, source, { comments: review.comments, revisions: [] }, { showTrackedChanges },
+    );
     anchors = {
       commentAnchorRanges: meta.commentAnchorRanges,
       commentAnchorPlacements: meta.commentAnchorPlacements,

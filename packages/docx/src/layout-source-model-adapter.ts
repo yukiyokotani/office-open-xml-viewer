@@ -1,3 +1,4 @@
+import { attachFinalViewSource } from './layout/final-view-source.js';
 import type { DocParagraph, DocRun, DocxDocumentModel, HeadersFooters } from './types.js';
 import { docxRenderedFontFamilies } from './document-content.js';
 import { docxScriptCjkLanguage } from './font-plan.js';
@@ -479,12 +480,16 @@ export function layoutSourceModelAdapterFromOwnedModel(
    * already walked one of them for its own admission (the render worker):
    * the graphs carry the same parser facts, so they are not walked again. */
   capabilities?: DocumentRenderCapabilities,
+  /** The final view's own graph, consumed as `ownedLayoutInput` is. */
+  ownedFinalView?: DocxDocumentModel,
 ): LayoutSourceModelAdapter {
   const cached = adapters.get(publicInput);
   if (cached) return cached;
   const normalizedPublic = normalizeOwnedInternalDocumentModel(compatibleDocumentModel(publicInput));
   const normalizedPrivate = normalizeOwnedInternalDocumentModel(compatibleDocumentModel(ownedLayoutInput));
-  return buildLayoutSourceModelAdapter(normalizedPublic, normalizedPrivate, true, publicInput, capabilities);
+  const adapter = buildLayoutSourceModelAdapter(normalizedPublic, normalizedPrivate, true, publicInput, capabilities);
+  if (ownedFinalView) attachFinalViewSource(adapter.source, layoutSourceStoreFromOwnedModel(ownedFinalView));
+  return adapter;
 }
 
 /** Consume one exclusively-owned parser graph directly into the immutable
@@ -492,16 +497,19 @@ export function layoutSourceModelAdapterFromOwnedModel(
  * adapter it never constructs or retains a second public document graph. */
 export function layoutSourceStoreFromOwnedModel(
   ownedLayoutInput: DocxDocumentModel,
+  ownedFinalView?: DocxDocumentModel,
 ): LayoutSourceStore {
   const normalized = normalizeOwnedInternalDocumentModel(
     compatibleDocumentModel(ownedLayoutInput),
   );
-  return buildLayoutSourceModelAdapter(
+  const { source } = buildLayoutSourceModelAdapter(
     normalized,
     normalized,
     true,
     ownedLayoutInput,
-  ).source;
+  );
+  if (ownedFinalView) attachFinalViewSource(source, layoutSourceStoreFromOwnedModel(ownedFinalView));
+  return source;
 }
 
 function buildLayoutSourceModelAdapter(

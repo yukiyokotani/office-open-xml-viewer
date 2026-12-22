@@ -16,6 +16,7 @@ mod chart_compatibility;
 mod chartex_choice;
 mod document_projector;
 mod drawing_compatibility;
+mod final_view;
 mod math;
 mod move_ranges;
 mod numbering;
@@ -54,7 +55,7 @@ fn docx_markdown_limit() -> u64 {
 }
 
 fn render_markdown_from_zip(zip: &mut parser::Zip) -> Result<String, String> {
-    let doc = parser::parse(zip)?;
+    let doc = parser::parse_final_view(zip)?;
     let limit = HardResourceLimitKind::DocxMarkdownBytes.limit(docx_markdown_limit());
     let output = docx_model::markdown::render_document_with_limit(&doc, limit);
     zip.operation()?.limit_reporter()?.observe_hard_limit(
@@ -154,7 +155,7 @@ struct DocumentCursorState {
     generation: u32,
     next_sequence: u32,
     accepted_json_bytes: u64,
-    cursor: Option<parser::DocxBodyCursor>,
+    cursor: Option<parser::DocxViewsCursor>,
     degraded_terminal: Option<types::Document>,
 }
 
@@ -173,11 +174,13 @@ fn serialize_document_unit(
     reporter: Option<&PackageLimitReporter>,
 ) -> Result<Vec<u8>, String> {
     let (kind, limit) = match unit {
-        parser::StreamedDocumentUnit::Body { .. } => (
+        parser::StreamedDocumentUnit::Body { .. }
+        | parser::StreamedDocumentUnit::FinalViewBody { .. } => (
             HardResourceLimitKind::DocxBodyChunkJsonBytes,
             HARD_MAX_DOCX_BODY_CHUNK_JSON_BYTES,
         ),
-        parser::StreamedDocumentUnit::Complete { .. } => (
+        parser::StreamedDocumentUnit::Complete { .. }
+        | parser::StreamedDocumentUnit::FinalViewComplete { .. } => (
             HardResourceLimitKind::DocxBootstrapJsonBytes,
             HARD_MAX_DOCX_BOOTSTRAP_JSON_BYTES,
         ),
@@ -301,7 +304,7 @@ impl DocxArchive {
         let zip = &mut self.archive;
         zip.begin_operation("document-cursor")?;
         let _resource_scope = zip.operation()?.resource_scope()?;
-        let result = parser::DocxBodyCursor::start(zip);
+        let result = parser::DocxViewsCursor::start(zip);
         if let Err(error) = zip.assert_healthy() {
             zip.cancel_operation();
             return Err(error);
@@ -404,7 +407,9 @@ impl DocxArchive {
                 .expect("document cursor checked above");
             let unit =
                 if let Some(cursor) = state.cursor.as_mut() {
-                    cursor.next_unit(&mut self.archive)?
+                    let admits_final_view =
+                        state.accepted_json_bytes <= docx_retained_model_json_limit() / 2;
+                    cursor.next_unit(&mut self.archive, admits_final_view)?
                 } else {
                     parser::StreamedDocumentUnit::Complete {
                         document: Box::new(state.degraded_terminal.take().ok_or_else(|| {

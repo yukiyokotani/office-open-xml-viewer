@@ -412,7 +412,9 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
           // such as unavailable-drawing geometry. Stream the untouched parser
           // model to the main-thread normalization boundary one body block at a
           // time, without exposing those facts through `DocxDocument.document`.
-          const fallbackArchive = new MaterializedDocumentCursorArchive(pulledModels.document);
+          const fallbackArchive = new MaterializedDocumentCursorArchive(
+            pulledModels.document, pulledModels.finalViewDocument,
+          );
           fallbackPull = new DocumentPullWorker(() => fallbackArchive);
           documentGeneration += 1;
           const fallbackIdentity = {
@@ -442,6 +444,7 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
             pulledModels.document,
             pulledModels.ownedLayoutDocument,
             capabilities,
+            pulledModels.finalViewDocument,
           );
           nativeRouteRequests = nativeRouteLineRequests(adapted.source, adapted.document, {
             fontSubstitutes: declaredFontSubstitutions(fontSources), cjkFallback: req.cjkFallback,
@@ -651,7 +654,9 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
           comments: model.comments ?? [],
           footnotes: model.footnotes ?? [],
           endnotes: model.endnotes ?? [],
-          ...projectRenderWorkerLayoutMeta(layout, source, reviewIndexInput),
+          ...projectRenderWorkerLayoutMeta(
+            layout, source, reviewIndexInput, { showTrackedChanges: layoutOptions.showTrackedChanges },
+          ),
           ...(source.fatalParse === null
             ? {}
             : { partFailure: { message: clampPartFailureMessage(source.fatalParse.message) } }),
