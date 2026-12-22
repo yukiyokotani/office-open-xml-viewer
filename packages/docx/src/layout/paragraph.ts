@@ -1686,7 +1686,8 @@ function paintSpanStretches(
  * `shifted`: the raised and lowered placements with an underline, by index.
  * `merged`: the rules were joined before and the adjacent ones have become one
  * since (coalesceAdjacentDecorations); a joined rule follows the height that
- * the one beside it took then. */
+ * the one beside it took then. A rule that goes on past its superscript is the
+ * line of the text after it and stays. */
 function joinRaisedUnderlines(
   placements: ParagraphPlacement[],
   shifted: ReadonlyMap<number, 'super' | 'sub'>,
@@ -1702,8 +1703,16 @@ function joinRaisedUnderlines(
       if (decoration.kind !== 'underline') continue;
       // (Strokes of one rule start together.)
       const rule = own.find(({ strokes }) => strokes[0]!.from.xPt === decoration.from.xPt);
-      if (rule) rule.strokes.push(decoration);
-      else own.push({ index, joins: shifted.get(index) === 'super', carries: !shifted.has(index), strokes: [decoration] });
+      if (rule) {
+        rule.strokes.push(decoration);
+        continue;
+      }
+      const endPt = merged && placement.kind === 'text'
+        ? placement.bounds.xPt + placement.advancePt + (placement.ownedTrailingSlackPt ?? 0) : Infinity;
+      const goesOn = decoration.to.xPt > endPt && !sameCoordinateWithinFloatingPrecision(decoration.to.xPt, endPt);
+      own.push({
+        index, joins: shifted.get(index) === 'super' && !goesOn, carries: !shifted.has(index) || goesOn, strokes: [decoration],
+      });
     }
     rules.push(...own);
   });
