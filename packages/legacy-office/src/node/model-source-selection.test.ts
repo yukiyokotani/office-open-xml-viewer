@@ -58,15 +58,16 @@ describe('Node openers and legacy model sources', () => {
       .rejects.toMatchObject({ code: 'unsupported-content', details: { format: 'ppt', reason: 'source-subset' } });
   });
 
-  // MS-DOC 2.6.1 sprmCFRMarkDel (0x0800, operand 1) is deleted-revision
-  // character formatting that the direct reader does not support: its atomic
-  // gate rejects the whole model. A break control is a character with its own
-  // piece formatting, so formatting confined to that one control must reach the
-  // same gate as text, a tab or a line break, not be emitted as a plain break.
-  const deletedRevision = concat(little16(0x0800), new Uint8Array([1]));
+  // MS-DOC 2.6.1 sprmCShd80 (0x4866) with a hatch pattern, blue on
+  // red, is valid character shading that the direct reader does not support:
+  // its atomic gate rejects the whole model. A break control is a character
+  // with its own piece formatting, so formatting confined to that one control
+  // must reach the same gate as text, a tab or a line break, not be emitted as
+  // a plain break.
+  const hatchedShading = concat(little16(0x4866), little16(2 | 6 << 5 | 14 << 10));
   const confinedToControl = (text: string) => buildDocFixture({ text, formattingRuns: [
     { end: 1, properties: new Uint8Array() },
-    { end: 2, properties: deletedRevision },
+    { end: 2, properties: hatchedShading },
     { end: 4, properties: new Uint8Array() },
   ] });
   const bodyTypes = (document: { body: unknown[] }) => (document.body as { type: string }[]).map(element => element.type);

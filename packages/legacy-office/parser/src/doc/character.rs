@@ -81,14 +81,25 @@ pub struct Properties {
     field_vanish: Option<bool>,
     /// MS-DOC 2.6.1 insertion revision mark: sprmCFRMarkIns, sprmCIbstRMark
     /// and sprmCDttmRMark. All three survive sprmCPlain and sprmCIstd.
-    insertion: InsertionMark,
+    insertion: RevisionMark,
+    /// The deletion revision mark, equally preserved: sprmCFRMarkDel,
+    /// sprmCIbstRMarkDel and sprmCDttmRMarkDel.
+    deletion: RevisionMark,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct InsertionMark {
-    inserted: Option<bool>,
+struct RevisionMark {
+    marked: Option<bool>,
     author: Option<u16>,
     date: Option<u32>,
+}
+
+impl RevisionMark {
+    fn overlay(&mut self, patch: &Self) {
+        self.marked = patch.marked.or(self.marked);
+        self.author = patch.author.or(self.author);
+        self.date = patch.date.or(self.date);
+    }
 }
 
 /// Character properties projected only through dedicated direct DOCX model
@@ -216,7 +227,8 @@ impl Default for Properties {
             direct_only: DirectOnly::default(),
             symbol: None,
             field_vanish: None,
-            insertion: InsertionMark::default(),
+            insertion: RevisionMark::default(),
+            deletion: RevisionMark::default(),
         }
     }
 }
@@ -240,7 +252,8 @@ impl Properties {
             direct_only: DirectOnly::default(),
             symbol: None,
             field_vanish: None,
-            insertion: InsertionMark::default(),
+            insertion: RevisionMark::default(),
+            deletion: RevisionMark::default(),
         }
     }
 
@@ -286,15 +299,8 @@ impl Properties {
             }
         }
         self.direct_only.overlay(&patch.direct_only);
-        if patch.insertion.inserted.is_some() {
-            self.insertion.inserted = patch.insertion.inserted;
-        }
-        if patch.insertion.author.is_some() {
-            self.insertion.author = patch.insertion.author;
-        }
-        if patch.insertion.date.is_some() {
-            self.insertion.date = patch.insertion.date;
-        }
+        self.insertion.overlay(&patch.insertion);
+        self.deletion.overlay(&patch.deletion);
         if patch.field_vanish.is_some() {
             self.field_vanish = patch.field_vanish;
         }
@@ -314,7 +320,7 @@ impl Properties {
         let font_hint_present = self.font_hint_present;
         let symbol = self.symbol;
         let field_vanish = self.field_vanish;
-        let insertion = self.insertion;
+        let (insertion, deletion) = (self.insertion, self.deletion);
         if !preserve_object {
             picture.object = paragraph.picture.object;
         }
@@ -331,6 +337,7 @@ impl Properties {
         self.symbol = symbol;
         self.field_vanish = field_vanish;
         self.insertion = insertion;
+        self.deletion = deletion;
         for (key, value) in preserved {
             if let Some(value) = value {
                 self.values.insert(key, value);
@@ -505,45 +512,65 @@ impl Properties {
                 // MS-DOC 2.6.1 identifies these as revision-session IDs for
                 // character formatting, inserted text, and deleted text. They
                 // do not themselves establish a revision mark. Viewer policy:
-                // validate and omit this nonvisual provenance; the actual
-                // CFRMarkIns/CFRMarkDel revision properties remain unsupported.
+                // validate and omit this nonvisual provenance.
                 if operand.len() != 4 {
                     return Err(unsupported("invalid Word character revision session ID"));
                 }
                 let _ = u32_at(operand, 0)?;
                 return Ok(true);
             }
-            0x0801 => {
-                // MS-DOC 2.6.1 sprmCFRMarkIns (ToggleOperand): text inserted
-                // while revision marking was on. Deletions (sprmCFRMarkDel)
-                // remain unsupported.
+            0x0800 | 0x0801 => {
+                // MS-DOC 2.6.1 sprmCFRMarkDel and sprmCFRMarkIns
+                // (ToggleOperand): text deleted or inserted while revision
+                // marking was on. Text can be both.
                 if operand.len() != 1 {
-                    return Err(unsupported("invalid Word character toggle"));
+                    return Err(crate::rejection::corrupt("invalid Word character toggle"));
                 }
-                let base = style.insertion.inserted.unwrap_or(false);
-                self.insertion.inserted = Some(match operand[0] {
+                let (mark, base) = if code == 0x0800 {
+                    (&mut self.deletion, style.deletion)
+                } else {
+                    (&mut self.insertion, style.insertion)
+                };
+                let base = base.marked.unwrap_or(false);
+                mark.marked = Some(match operand[0] {
                     0 => false,
                     1 => true,
                     0x80 => base,
                     0x81 => !base,
-                    _ => return Err(unsupported("invalid Word character toggle")),
+                    _ => return Err(crate::rejection::corrupt("invalid Word character toggle")),
                 });
                 return Ok(true);
             }
-            0x4804 => {
-                // sprmCIbstRMark: a non-negative index into SttbfRMark.
-                if operand.len() != 2 || (u16_at(operand, 0)? as i16) < 0 {
-                    return Err(unsupported("invalid Word revision author index"));
+            0x4804 | 0x4863 => {
+                // sprmCIbstRMark / sprmCIbstRMarkDel: a non-negative index
+                // into SttbfRMark. A negative one names no author.
+                if operand.len() != 2 {
+                    return Err(crate::rejection::corrupt(
+                        "invalid Word revision author index",
+                    ));
                 }
-                self.insertion.author = Some(u16_at(operand, 0)?);
+                let index = u16_at(operand, 0)?;
+                if index > i16::MAX as u16 {
+                    crate::rejection::ignored_value("invalid Word revision author index");
+                } else if code == 0x4863 {
+                    self.deletion.author = Some(index);
+                } else {
+                    self.insertion.author = Some(index);
+                }
                 return Ok(true);
             }
-            0x6805 => {
-                // sprmCDttmRMark: DTTM of the insertion (MS-DOC 2.9.65).
+            0x6805 | 0x6864 => {
+                // sprmCDttmRMark / sprmCDttmRMarkDel: DTTM of the insertion
+                // or deletion (MS-DOC 2.9.65).
                 if operand.len() != 4 {
-                    return Err(unsupported("invalid Word revision date"));
+                    return Err(crate::rejection::corrupt("invalid Word revision date"));
                 }
-                self.insertion.date = Some(u32_at(operand, 0)?);
+                let date = Some(u32_at(operand, 0)?);
+                if code == 0x6864 {
+                    self.deletion.date = date;
+                } else {
+                    self.insertion.date = date;
+                }
                 return Ok(true);
             }
             0x4807 | 0x4867 => {
@@ -998,7 +1025,8 @@ fn colorref(operand: &[u8]) -> Result<String, String> {
 /// accidentally enter the character interpreter; unsupported entries warn.
 pub fn prm0(prm: u16) -> Option<[u8; 3]> {
     let code: u16 = match (prm >> 1) & 127 {
-        // MS-DOC 2.9.215 Prm0: sprmCFRMarkIns and the text effects.
+        // MS-DOC 2.9.215 Prm0: the revision marks and the text effects.
+        0x41 => 0x0800,
         0x42 => 0x0801,
         0x4e => 0x0858,
         0x4f => 0x2859,
@@ -1200,14 +1228,13 @@ mod tests {
     }
 
     #[test]
-    fn prm0_reaches_insertion_and_text_effect_sprms() {
+    fn prm0_reaches_revision_and_text_effect_sprms() {
         // MS-DOC 2.9.215: isprm in bits 1-7, val in bits 8-15.
         assert_eq!(prm0((0x42 << 1) | (1 << 8)), Some([0x01, 0x08, 1]));
         assert_eq!(prm0((0x4e << 1) | (1 << 8)), Some([0x58, 0x08, 1]));
         assert_eq!(prm0((0x4f << 1) | (2 << 8)), Some([0x59, 0x28, 2]));
         assert_eq!(prm0((0x74 << 1) | (1 << 8)), Some([0x54, 0x08, 1]));
-        // sprmCFRMarkDel stays outside the character subset.
-        assert_eq!(prm0((0x41 << 1) | (1 << 8)), None);
+        assert_eq!(prm0((0x41 << 1) | (1 << 8)), Some([0x00, 0x08, 1]));
         assert_eq!(
             crate::doc::paragraph::prm0((0x7e << 1) | (1 << 8)),
             Some([0x43, 0x24, 1])
@@ -1215,31 +1242,52 @@ mod tests {
     }
 
     #[test]
-    fn insertion_marks_are_style_relative_and_survive_resets() {
+    fn revision_marks_are_style_relative_and_survive_resets() {
         let base = Properties::default();
-        let mut value = base.clone();
-        assert!(value.apply(0x0801, &[0x81], &base).unwrap());
-        assert!(value.apply(0x4804, &1u16.to_le_bytes(), &base).unwrap());
-        assert!(value
-            .apply(0x6805, &0x86a1_2d2eu32.to_le_bytes(), &base)
-            .unwrap());
-        assert_eq!(value.direct_insertion(), Some((Some(1), Some(0x86a1_2d2e))));
-        // Both CPlain and CIstd preserve the revision-mark properties.
-        for preserve_object in [false, true] {
-            let mut reset = value.clone();
-            reset.reset_to(&base, preserve_object);
-            assert_eq!(reset.direct_insertion(), Some((Some(1), Some(0x86a1_2d2e))));
+        type Read = fn(&Properties) -> Option<(Option<u16>, Option<u32>)>;
+        let kinds: [([u16; 3], Read, Read); 2] = [
+            (
+                [0x0801, 0x4804, 0x6805],
+                Properties::direct_insertion,
+                Properties::direct_deletion,
+            ),
+            (
+                [0x0800, 0x4863, 0x6864],
+                Properties::direct_deletion,
+                Properties::direct_insertion,
+            ),
+        ];
+        for ([toggle, author, date], read, other) in kinds {
+            let mut value = base.clone();
+            assert!(value.apply(toggle, &[0x81], &base).unwrap());
+            assert!(value.apply(author, &1u16.to_le_bytes(), &base).unwrap());
+            assert!(value
+                .apply(date, &0x86a1_2d2eu32.to_le_bytes(), &base)
+                .unwrap());
+            let expected = Some((Some(1), Some(0x86a1_2d2e)));
+            assert_eq!(read(&value), expected);
+            assert_eq!(other(&value), None);
+            // Both CPlain and CIstd preserve the revision-mark properties.
+            for preserve_object in [false, true] {
+                let mut reset = value.clone();
+                reset.reset_to(&base, preserve_object);
+                assert_eq!(read(&reset), expected);
+            }
+            // A style's own mark is inverted by 0x81 and kept by 0x80.
+            let marked = value.clone();
+            value.apply(toggle, &[0x81], &marked).unwrap();
+            assert_eq!(read(&value), None);
+            value.apply(toggle, &[0x80], &marked).unwrap();
+            assert_eq!(read(&value), expected);
+            // A negative author index names nobody; malformed operands fail.
+            assert!(value
+                .apply(author, &0x8000u16.to_le_bytes(), &base)
+                .unwrap());
+            assert_eq!(read(&value), expected);
+            assert!(base.clone().apply(toggle, &[2], &base).is_err());
+            assert!(base.clone().apply(author, &[0], &base).is_err());
+            assert!(base.clone().apply(date, &[0; 3], &base).is_err());
         }
-        value.apply(0x0801, &[0], &base).unwrap();
-        assert_eq!(value.direct_insertion(), None);
-        // Deletions stay unsupported; malformed operands fail.
-        assert!(!base.clone().apply(0x0800, &[1], &base).unwrap());
-        assert!(base
-            .clone()
-            .apply(0x4804, &0x8000u16.to_le_bytes(), &base)
-            .is_err());
-        assert!(base.clone().apply(0x0801, &[2], &base).is_err());
-        assert!(base.clone().apply(0x6805, &[0; 3], &base).is_err());
     }
 
     #[test]
@@ -1304,7 +1352,8 @@ mod tests {
         adjacent.reset_to(&base, false);
         assert_eq!(run_json(&adjacent), run_json(&base));
         // A session ID associated with deletion cannot manufacture a deletion.
-        assert!(!adjacent.apply(0x0800, &[1], &base).unwrap());
+        adjacent.apply(0x6817, &[1, 0, 0, 0], &base).unwrap();
+        assert_eq!(adjacent.direct_deletion(), None);
 
         let truncated = [0x16, 0x68, 0x12, 0x34, 0x56];
         assert!(Sprms::new(&truncated).next(&mut Budget::default()).is_err());

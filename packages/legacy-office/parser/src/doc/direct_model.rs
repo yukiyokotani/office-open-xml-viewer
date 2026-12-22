@@ -286,6 +286,9 @@ pub(super) fn build(
         .map(|settings| settings.revision_markup)
         .unwrap_or_default();
     revision_markup.has_marks = document_has_revision_marks(&document, &mut budget)?;
+    if revision_markup.has_marks {
+        document.revisions = body_revisions(&document.body, &mut budget)?;
+    }
     if !facts.pictures.has_selected_direct_resources()
         && !facts.floating.has_selected_direct_resources()
     {
@@ -499,6 +502,103 @@ fn visit_retained_paragraphs<'a>(
         }
     }
     Ok(false)
+}
+
+/// The document's revision list (`Document::revisions`), which the DOCX parser
+/// builds from the `w:ins` and `w:del` wrappers of the body in document order.
+/// MS-DOC marks characters instead: adjacent runs of a paragraph with the same
+/// revision form one entry. Its text is, as in a DOCX, that of the runs
+/// themselves: neither tabs nor note marks. Two differences remain: the DOCX
+/// list also has an entry without text per revised paragraph mark and row,
+/// and one more for the insertion around a deletion.
+fn body_revisions(
+    body: &[BodyElement],
+    budget: &mut ModelBudget,
+) -> Result<Vec<docx_model::DocxRevision>, String> {
+    let mut revisions: Vec<docx_model::DocxRevision> = Vec::new();
+    // Children are pushed in reverse, so the walk visits document order.
+    let mut pending = Vec::new();
+    for block in body.iter().rev() {
+        budget.push(&mut pending, RetainedBlock::Body(block))?;
+    }
+    while let Some(block) = pending.pop() {
+        match block {
+            RetainedBlock::Body(BodyElement::Paragraph(value))
+            | RetainedBlock::Cell(CellElement::Paragraph(value)) => {
+                let mut open: Option<&docx_model::RunRevision> = None;
+                for (run, revision) in value.runs.iter().zip(&value.run_revisions) {
+                    let Some(revision) = revision else {
+                        open = None;
+                        continue;
+                    };
+                    let same = open.is_some_and(|open| {
+                        (&open.kind, &open.author, &open.date, &open.inserted_by)
+                            == (
+                                &revision.kind,
+                                &revision.author,
+                                &revision.date,
+                                &revision.inserted_by,
+                            )
+                    });
+                    if !same {
+                        let entry = docx_model::DocxRevision {
+                            kind: revision.kind.clone(),
+                            id: None,
+                            author: revision.author.clone(),
+                            date: revision.date.clone(),
+                            text: String::new(),
+                        };
+                        budget.charge(
+                            entry.kind.capacity()
+                                + entry.author.as_ref().map_or(0, String::capacity)
+                                + entry.date.as_ref().map_or(0, String::capacity),
+                        )?;
+                        budget.push(&mut revisions, entry)?;
+                        open = Some(revision);
+                    }
+                    let text = match run {
+                        DocRun::Text(run) if run.note_ref.is_none() && run.text != "\t" => {
+                            &run.text
+                        }
+                        DocRun::Field(field) => &field.fallback_text,
+                        _ => continue,
+                    };
+                    let entry = revisions.last_mut().expect("an open entry");
+                    let capacity = entry.text.capacity();
+                    entry.text.push_str(text);
+                    budget.charge(entry.text.capacity() - capacity)?;
+                }
+                for run in value.runs.iter().rev() {
+                    if let DocRun::Shape(shape) = run {
+                        for block in shape.text_box_content.iter().rev() {
+                            if let docx_model::TextBoxBlockWire::Body(block) = block {
+                                budget.push(&mut pending, RetainedBlock::Body(block))?;
+                            }
+                        }
+                    }
+                }
+            }
+            RetainedBlock::Body(BodyElement::Table(value))
+            | RetainedBlock::Cell(CellElement::Table(value)) => {
+                for cell in value
+                    .rows
+                    .iter()
+                    .rev()
+                    .flat_map(|row| row.cells.iter().rev())
+                {
+                    for block in cell.content.iter().rev() {
+                        budget.push(&mut pending, RetainedBlock::Cell(block))?;
+                    }
+                }
+            }
+            RetainedBlock::Body(
+                BodyElement::SectionBreak { .. }
+                | BodyElement::PageBreak { .. }
+                | BodyElement::ColumnBreak { .. },
+            ) => {}
+        }
+    }
+    Ok(revisions)
 }
 
 /// Collect direct-DOC picture references after table merge projection discards
@@ -4124,53 +4224,257 @@ mod revision_mark_tests {
 mod field_revision_tests {
     use super::*;
     use crate::cfb::{test_support::build_scoped_cfb, CompoundFile};
+
+    /// A one-section DOC whose text is `segments`, each with its own CHPX,
+    /// and whose SttbfRMark names Unknown, Reviewer and Editor.
+    fn marked_source(segments: &[(&str, &[u8])]) -> Vec<u8> {
+        let text: String = segments.iter().map(|(text, _)| *text).collect();
+        let total_cp = text.encode_utf16().count();
+        let source = super::tests::source_with_typography(
+            &text,
+            &[(total_cp, 2, 12240, 15840, 1, 720)],
+            None,
+            None,
+            None,
+            None,
+        );
+        let cfb = CompoundFile::open(&source).unwrap();
+        let mut word = cfb.stream("WordDocument").unwrap();
+        let mut table = cfb.stream("0Table").unwrap();
+        let bte = u32::from_le_bytes(word[0xfa..0xfe].try_into().unwrap()) as usize;
+        let page_number = u32::from_le_bytes(table[bte + 8..bte + 12].try_into().unwrap()) as usize;
+        let page = &mut word[page_number * 512..(page_number + 1) * 512];
+        page.fill(0);
+        let mut fc = 0x400u32;
+        let mut end = 510;
+        page[..4].copy_from_slice(&fc.to_le_bytes());
+        for (index, (text, chpx)) in segments.iter().enumerate() {
+            fc += text.encode_utf16().count() as u32 * 2;
+            page[index * 4 + 4..index * 4 + 8].copy_from_slice(&fc.to_le_bytes());
+            if !chpx.is_empty() {
+                end = (end - chpx.len() - 1) & !1;
+                page[end] = chpx.len() as u8;
+                page[end + 1..][..chpx.len()].copy_from_slice(chpx);
+                page[(segments.len() + 1) * 4 + index] = (end / 2) as u8;
+            }
+        }
+        page[511] = segments.len() as u8;
+        let mut authors = vec![0xff, 0xff, 3, 0, 0, 0];
+        for author in ["Unknown", "Reviewer", "Editor"] {
+            authors.extend((author.len() as u16).to_le_bytes());
+            for unit in author.encode_utf16() {
+                authors.extend(unit.to_le_bytes());
+            }
+        }
+        word[0x232..0x236].copy_from_slice(&(table.len() as u32).to_le_bytes());
+        word[0x236..0x23a].copy_from_slice(&(authors.len() as u32).to_le_bytes());
+        table.extend(authors);
+        build_scoped_cfb(&[("WordDocument", word), ("0Table", table)])
+    }
+
+    /// sprmCFRMarkIns with author 1; sprmCFRMarkDel with author 2, and dated.
+    const INSERTED: &[u8] = &[0x01, 0x08, 1, 0x04, 0x48, 1, 0];
+    const DELETED: &[u8] = &[
+        0x00, 0x08, 1, 0x63, 0x48, 2, 0, 0x64, 0x68, 0x2e, 0x2d, 0xa1, 0x86,
+    ];
+
+    fn paragraphs(result: &DirectDocResult) -> Vec<&docx_model::DocParagraph> {
+        result
+            .document
+            .body
+            .iter()
+            .filter_map(|block| match block {
+                BodyElement::Paragraph(paragraph) => Some(paragraph.as_ref()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn kinds(paragraph: &docx_model::DocParagraph) -> Vec<Option<&str>> {
+        paragraph
+            .run_revisions
+            .iter()
+            .map(|revision| revision.as_ref().map(|revision| revision.kind.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn deletions_reach_every_run_with_their_author_and_date() {
+        let both = [INSERTED, DELETED].concat();
+        let source = marked_source(&[
+            ("kept", &[]),
+            ("gone", DELETED),
+            ("\u{b}", DELETED),
+            ("\u{c}", &[]),
+            ("after", &[]),
+            ("both", &both),
+            ("tail\r", &[]),
+            ("whole\r", DELETED),
+            ("last\r", &[]),
+        ]);
+        crate::rejection::take_best_effort();
+        let result =
+            crate::doc::direct_model(&CompoundFile::open(&source).unwrap(), 1024 * 1024).unwrap();
+        let paragraphs = paragraphs(&result);
+        // The sidecar follows its runs through the hard page break; the
+        // paragraph of a deleted mark stays, as in a DOCX.
+        assert_eq!(
+            paragraphs.iter().map(|p| kinds(p)).collect::<Vec<_>>(),
+            [
+                vec![None, Some("deletion"), Some("deletion")],
+                vec![None, Some("deletion"), None],
+                vec![Some("deletion")],
+                vec![],
+            ]
+        );
+        assert!(crate::rejection::take_best_effort()
+            .iter()
+            .any(|(_, site)| *site == "Word paragraph mark revision"));
+        let DocRun::Text(gone) = &paragraphs[0].runs[1] else {
+            panic!("deleted text");
+        };
+        let revision = gone.revision.as_ref().unwrap();
+        assert_eq!(revision.author.as_deref(), Some("Editor"));
+        assert_eq!(revision.date.as_deref(), Some("2006-01-05T20:46:00Z"));
+        assert_eq!(revision.inserted_by, None);
+        // Text inserted and then deleted names both authors.
+        let DocRun::Text(both) = &paragraphs[1].runs[1] else {
+            panic!("inserted and deleted text");
+        };
+        let wire = both.typography_acquisition.as_ref().unwrap();
+        let wire = wire.revision.as_ref().unwrap();
+        assert_eq!(
+            (
+                wire.kind.as_str(),
+                wire.author.as_deref(),
+                wire.inserted_by.as_deref()
+            ),
+            ("deletion", Some("Editor"), Some("Reviewer"))
+        );
+        assert!(result.revision_markup.has_marks);
+        assert_eq!(
+            result
+                .document
+                .revisions
+                .iter()
+                .map(|entry| (entry.kind.as_str(), entry.text.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("deletion", "gone"),
+                ("deletion", "both"),
+                ("deletion", "whole")
+            ]
+        );
+    }
+
+    #[test]
+    fn deleted_link_text_keeps_its_deletion() {
+        let source = marked_source(&[
+            ("\u{13}HYPERLINK \"https://example.com/\"\u{14}", &[]),
+            ("link", DELETED),
+            ("\u{15}\r", &[]),
+        ]);
+        let result =
+            crate::doc::direct_model(&CompoundFile::open(&source).unwrap(), 1024 * 1024).unwrap();
+        let paragraph = paragraphs(&result)[0];
+        assert!(matches!(&paragraph.runs[0], DocRun::Text(run)
+            if run.is_link && run.text == "link" && run.revision.is_some()));
+        assert_eq!(kinds(paragraph), [Some("deletion")]);
+    }
+
+    /// Word updates a field under tracked changes inside its result: the old
+    /// value is deleted, the new one inserted and the field itself stays.
+    #[test]
+    fn a_field_with_a_revised_result_stays_and_shows_the_new_one() {
+        let bold_deleted = [&[0x35, 0x08, 1], DELETED].concat();
+        for instruction in ["PAGE", "PAGE \\* MERGEFORMAT"] {
+            let source = marked_source(&[
+                (&format!("\u{13}{instruction}\u{14}"), &[]),
+                ("1", &bold_deleted),
+                ("2", INSERTED),
+                ("\u{15}\r", &[]),
+            ]);
+            let result =
+                crate::doc::direct_model(&CompoundFile::open(&source).unwrap(), 1024 * 1024)
+                    .unwrap();
+            let paragraph = paragraphs(&result)[0];
+            let [DocRun::Field(field)] = &paragraph.runs[..] else {
+                panic!("expected one field");
+            };
+            assert_eq!((field.fallback_text.as_str(), field.bold), ("2", false));
+            assert_eq!(
+                field.typography_acquisition.as_ref().unwrap().revision,
+                None
+            );
+            assert!(paragraph.run_revisions.is_empty());
+        }
+        // A field deleted as a whole has the mark on every character.
+        let source = marked_source(&[
+            ("\u{13}PAGE \\* MERGEFORMAT\u{14}1\u{15}", DELETED),
+            ("\r", &[]),
+        ]);
+        let result =
+            crate::doc::direct_model(&CompoundFile::open(&source).unwrap(), 1024 * 1024).unwrap();
+        assert_eq!(kinds(paragraphs(&result)[0]), [Some("deletion")]);
+        let [deleted] = &result.document.revisions[..] else {
+            panic!("expected one revision");
+        };
+        assert_eq!(
+            (deleted.kind.as_str(), deleted.text.as_str()),
+            ("deletion", "1")
+        );
+        // Hidden code: the deleted result still formats and shows the field.
+        let hidden = [&[0x3c, 0x08, 1], DELETED].concat();
+        let source = marked_source(&[
+            ("\u{13}PAGE\u{14}", &hidden),
+            ("1", DELETED),
+            ("\u{15}", &hidden),
+            ("\r", &[]),
+        ]);
+        let result =
+            crate::doc::direct_model(&CompoundFile::open(&source).unwrap(), 1024 * 1024).unwrap();
+        assert_eq!(kinds(paragraphs(&result)[0]), [Some("deletion")]);
+    }
+
+    /// The inserting author of deleted text is one more owned name per copy.
+    #[test]
+    fn the_model_budget_counts_both_authors_of_a_run() {
+        let accepts = |chpx: &[u8], budget| {
+            let source = marked_source(&[("x", chpx), ("\r", &[])]);
+            crate::doc::direct_model(&CompoundFile::open(&source).unwrap(), budget).is_ok()
+        };
+        let smallest = |chpx: &[u8]| {
+            let (mut low, mut high) = (0, 1 << 20);
+            while low + 1 < high {
+                let middle = (low + high) / 2;
+                if accepts(chpx, middle) {
+                    high = middle;
+                } else {
+                    low = middle;
+                }
+            }
+            high
+        };
+        // At least the run, its typography and the paragraph's sidecar.
+        let growth = smallest(&[INSERTED, DELETED].concat()) - smallest(DELETED);
+        assert!(growth >= 3 * "Reviewer".len(), "{growth}");
+    }
+
     #[test]
     fn inserted_page_field_retains_renderer_visible_revision() {
         // Cover sidecar alignment before and after hard-break normalization.
         for prefix in ["", "x", "x\u{c}"] {
             let text = format!("{prefix}\u{13}PAGE\u{14}1\u{15}\r");
-            let prefix_cp = prefix.len() as u32;
-            let total_cp = text.len() as u32;
-            let source = super::tests::source_with_typography(
-                &text,
-                &[(total_cp as usize, 2, 12240, 15840, 1, 720)],
-                None,
-                None,
-                None,
-                None,
-            );
-            let cfb = CompoundFile::open(&source).unwrap();
-            let mut word = cfb.stream("WordDocument").unwrap();
-            let mut table = cfb.stream("0Table").unwrap();
-            let bte = u32::from_le_bytes(word[0xfa..0xfe].try_into().unwrap()) as usize;
-            let page_number =
-                u32::from_le_bytes(table[bte + 8..bte + 12].try_into().unwrap()) as usize;
-            let page = &mut word[page_number * 512..(page_number + 1) * 512];
-            page.fill(0);
-            let boundaries = if prefix_cp == 0 {
-                vec![0, 8, total_cp]
+            let bold_insertion = [&[0x55, 0x08, 1], INSERTED].concat();
+            let source = if prefix.is_empty() {
+                marked_source(&[(&text[..8], &bold_insertion), (&text[8..], &[])])
             } else {
-                vec![0, prefix_cp, prefix_cp + 8, total_cp]
+                marked_source(&[
+                    (prefix, &[]),
+                    (&text[prefix.len()..prefix.len() + 8], &bold_insertion),
+                    (&text[prefix.len() + 8..], &[]),
+                ])
             };
-            for (i, cp) in boundaries.iter().copied().enumerate() {
-                page[i * 4..i * 4 + 4].copy_from_slice(&(0x400 + cp * 2).to_le_bytes());
-            }
-            let chpx = [0x55, 0x08, 1, 0x01, 0x08, 1, 0x04, 0x48, 1, 0];
-            page[boundaries.len() * 4 + usize::from(prefix_cp != 0)] = 32;
-            page[64] = chpx.len() as u8;
-            page[65..65 + chpx.len()].copy_from_slice(&chpx);
-            page[511] = (boundaries.len() - 1) as u8;
-            let mut authors = vec![0xff, 0xff, 2, 0, 0, 0];
-            for author in ["Unknown", "Reviewer"] {
-                authors.extend((author.len() as u16).to_le_bytes());
-                for u in author.encode_utf16() {
-                    authors.extend(u.to_le_bytes());
-                }
-            }
-            word[0x232..0x236].copy_from_slice(&(table.len() as u32).to_le_bytes());
-            word[0x236..0x23a].copy_from_slice(&(authors.len() as u32).to_le_bytes());
-            table.extend(authors);
-            let source = build_scoped_cfb(&[("WordDocument", word), ("0Table", table)]);
             let result =
                 crate::doc::direct_model(&CompoundFile::open(&source).unwrap(), 1024 * 1024)
                     .unwrap();

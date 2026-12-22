@@ -291,8 +291,13 @@ impl Properties {
     /// `Some((author index, raw DTTM))` when the text is an insertion
     /// revision (MS-DOC 2.6.1 sprmCFRMarkIns).
     pub(in crate::doc) fn direct_insertion(&self) -> Option<(Option<u16>, Option<u32>)> {
-        (self.insertion.inserted == Some(true))
+        (self.insertion.marked == Some(true))
             .then_some((self.insertion.author, self.insertion.date))
+    }
+
+    /// [`Self::direct_insertion`] for a deletion revision (sprmCFRMarkDel).
+    pub(in crate::doc) fn direct_deletion(&self) -> Option<(Option<u16>, Option<u32>)> {
+        (self.deletion.marked == Some(true)).then_some((self.deletion.author, self.deletion.date))
     }
 
     pub(in crate::doc) fn direct_vanish(&self) -> bool {
