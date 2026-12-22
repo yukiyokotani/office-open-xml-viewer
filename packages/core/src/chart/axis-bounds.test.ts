@@ -225,6 +225,31 @@ describe('labels beyond the axis range (§21.2.2.180)', () => {
     expect(label.y).toBeCloseTo(at((20 + 95) / 2), 3);
   });
 
+  it('centres the label of a stacked segment that starts below the minimum in its part above it', () => {
+    const texts = labelled('stackedBar', [[10, 10, 10, 10, 10], [31, 31, 31, 31, 31]], 'ctr', hide);
+    const [top, bottom] = plot(texts);
+    const label = texts.find(({ text }) => text === '31')!;
+    expect(label.y).toBeCloseTo(bottom + (top - bottom) * ((20 + 41) / 2 - 20) / 60, 3);
+    expect(shown(texts, [10])).toEqual([]);
+  });
+
+  it('compares the labels of a stock chart with the axis of their series', () => {
+    const values = [[62, 63, 64], [66, 67, 68], [51, 52, 53], [57, 58, 59]];
+    const members = values.map((list, index) => series({
+      values: list, ...(index === 3 ? { useSecondaryAxis: true, seriesDataLabels: labels } : {}),
+    } as unknown as Partial<ChartSeries>));
+    const texts = render(chart('stock', members, {
+      ...hide, categories: ['1', '2', '3'], secondaryValAxis: { min: 0, max: 58 },
+    } as unknown as Partial<ChartModel>)).texts;
+    expect(shown(texts, values[3])).toEqual([57, 58]);
+  });
+
+  it('applies the rule along horizontal bars', () => {
+    const range = { valMin: 0 };
+    expect(shown(labelled('clusteredBarH', [RAW], 'outEnd', { ...hide, ...range }), RAW)).toEqual([40, 50, 17, 60]);
+    expect(shown(labelled('clusteredBarH', [RAW], 'outEnd', range), RAW)).toEqual(RAW);
+  });
+
   it('hides a label below the minimum of a negative axis', () => {
     const values = [-40, -95, -50, -5, -60];
     const range = { ...hide, valMin: -80, valMax: -20 };

@@ -896,8 +896,8 @@ pub struct ChartModel {
     /// when the file sets it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disp_blanks_as: Option<String>,
-    /// `<c:chart><c:showDLblsOverMax>` (ECMA-376 §21.2.2.180). Only an
-    /// explicit false suppresses labels above the effective axis maximum.
+    /// `<c:chart><c:showDLblsOverMax>` (ECMA-376 §21.2.2.180). An
+    /// explicit false hides labels beyond the axis range, on either side.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_data_labels_over_max: Option<bool>,
     // ── Axis scale model (CH6) ──────────────────────────────────────────────

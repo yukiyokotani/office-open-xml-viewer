@@ -776,7 +776,8 @@ impl Reader<'_> {
             other => other.to_string(),
         };
         let mut model = ChartModel {
-            // ODF has no such attribute; the labels stay hidden as before.
+            // ODF has no such attribute. Labels beyond the axis range are
+            // hidden as with an explicit 0 in OOXML; no control covers it.
             show_data_labels_over_max: Some(false),
             chart_type,
             date1904: self.date1904,

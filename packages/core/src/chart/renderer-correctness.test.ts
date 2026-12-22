@@ -15107,9 +15107,9 @@ describe('showDLblsOverMax (§21.2.2.180)', () => {
       showLegend: false,
       threeD: { rotationX: 15, rotationY: 20, depthPercent: 100, perspective: 30 },
     } as ChartModel;
-    expect(renderedLabelTexts(chart)).toEqual(['5', '15']);
-    chart.showDataLabelsOverMax = false;
     expect(renderedLabelTexts(chart)).toEqual(['5']);
+    chart.showDataLabelsOverMax = true;
+    expect(renderedLabelTexts(chart)).toEqual(['5', '15']);
   });
 });
 

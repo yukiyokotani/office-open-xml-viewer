@@ -6,6 +6,15 @@ import { fitDataLabelLines, resolveDataLabelPlacement } from './data-label-layou
 const bounds = { x: 0, y: 0, w: 200, h: 100 };
 
 describe('resolveDataLabelPlacement', () => {
+  it('moves an inside label into the bounds with its room when they cut the bar', () => {
+    const got = resolveDataLabelPlacement(
+      { kind: 'bar', rect: { x: 40, y: -30, w: 40, h: 40 }, orientation: 'vertical', negative: false, position: 'inBase', held: true },
+      bounds, { w: 20, h: 12 }, 10,
+    );
+    expect(got?.rect).toEqual({ x: 50, y: 0, w: 20, h: 12 });
+    expect(got?.clip).toEqual({ x: 40, y: 0, w: 40, h: 40 });
+  });
+
   it.each([
     [false, 'inBase', 85], [false, 'inEnd', 15], [false, 'outEnd', 5],
     [true, 'inBase', 15], [true, 'inEnd', 85], [true, 'outEnd', 95],

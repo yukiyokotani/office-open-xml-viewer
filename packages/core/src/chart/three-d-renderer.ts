@@ -1511,7 +1511,9 @@ function drawThreeDDataLabel(
   const override = resolvedOverride;
   const defaults = series.seriesDataLabels;
   if (dataLabelIsDeleted(defaults, override)) return;
-  if (chart.showDataLabelsOverMax === false
+  // No control covers 3-D charts, so they keep hiding these labels unless the
+  // file shows them, also where 2-D charts show them by default.
+  if (chart.showDataLabelsOverMax !== true
     && axisMaximum != null
     && Number.isFinite(axisMaximum)
     && plottedValueForAxis > axisMaximum) return;

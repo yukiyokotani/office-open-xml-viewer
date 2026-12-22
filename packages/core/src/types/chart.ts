@@ -1381,8 +1381,9 @@ export interface ChartModel {
   dispBlanksAs?: string | null;
   /**
    * `<c:chart><c:showDLblsOverMax>` (ECMA-376 §21.2.2.180). False
-   * hides the labels that stand above the value-axis maximum. Absent means
-   * true, except in files of Office 2007, for which the parsers state false.
+   * hides the labels that stand beyond the range of the value axis, on either
+   * side. Absent means true, except in files of Office 2007, for which the
+   * parsers state false, and in 3-D charts.
    */
   showDataLabelsOverMax?: boolean | null;
   // ── Axis scale model (CH6) ───────────────────────────────────────────────

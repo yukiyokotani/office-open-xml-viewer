@@ -3140,6 +3140,15 @@ export function drawBarDataLabel(
   const rect = orient === 'vertical'
     ? { x: bx, y: start, w: barW, h: length }
     : { x: start, y: by, w: length, h: barW };
+  if (held && (position === 'inBase' || position === 'inEnd' || position === 'ctr')) {
+    // Across the bar an inside label keeps to the drawn part, which the plot edge
+    // halves for the outer columns on tick marks (inferred).
+    const [across, size, low, extent] = orient === 'vertical'
+      ? ['x', 'w', bounds.x, bounds.w] as const : ['y', 'h', bounds.y, bounds.h] as const;
+    const from = clamp(rect[across], low, low + extent);
+    rect[size] = clamp(rect[across] + rect[size], low, low + extent) - from;
+    rect[across] = from;
+  }
   if (held && length > 0.01) negative = orient === 'vertical' ? held[1] > held[0] : held[1] < held[0];
   drawBoundedDataLabelText(
     ctx,
