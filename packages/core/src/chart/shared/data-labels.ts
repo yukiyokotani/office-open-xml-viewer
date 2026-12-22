@@ -766,7 +766,7 @@ export function chartLabelPaintWorkCount(
       const value = series.values[index];
       if (threeDLabels) {
         if (value == null || !Number.isFinite(value)) continue;
-        if (chart.showDataLabelsOverMax === false) {
+        if (chart.showDataLabelsOverMax !== true) {
           const maximum = series.useSecondaryAxis
             ? chart.secondaryValAxis?.max : chart.valMax;
           if (maximum != null && Number.isFinite(maximum) && value > maximum) continue;

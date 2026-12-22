@@ -129,12 +129,13 @@ pub fn load_chart_user_shapes_xml(
 /// from 1900, and PowerPoint hides its data labels above the axis maximum.
 ///
 /// Other files read an absent `<c:date1904>` as 1904 and an absent
-/// `<c:showDLblsOverMax>` as true, the parser's and the renderer's reading:
-/// measured with version 16, without a version and without the part. The file
-/// names its writer in `<AppVersion>` 12 of the extended properties part
-/// (ECMA-376 Part 1 §22.2). Versions 14 and 15 are inferred, so are the labels
-/// in Word and Excel, and whether Office also looks at the application name is
-/// not measured.
+/// `<c:showDLblsOverMax>` as true, the parser's and the renderer's reading. The
+/// file names its writer in `<AppVersion>` 12 of the extended properties part
+/// (ECMA-376 Part 1 §22.2). The dates are measured with version 16, without a
+/// version and without the part, the labels only without the part. Versions 14
+/// and 15 are inferred, so are 16 and none for the labels, and the labels of
+/// files of Office 2007 in Word and Excel. Whether Office also looks at the
+/// application name is not measured.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Office2007Omissions {
     dates_from_1900: bool,
