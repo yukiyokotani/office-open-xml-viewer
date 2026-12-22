@@ -10,7 +10,8 @@
 //! Ranges cross paragraphs and tables and their markers also stand between
 //! body blocks, so the fact is collected once per story, before its runs are
 //! parsed, and looked up by the container's own `w:id` (§17.13.5 requires it
-//! to be unique). Moves between stories are not paired.
+//! to be unique). Moves between stories are not paired: a text box is a story of
+//! its own, not part of its host's.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -19,6 +20,7 @@ use std::rc::Rc;
 use ooxml_common::ns::is_w_ns;
 use roxmltree::Node;
 
+use crate::parser::story_bounded_descendants;
 use crate::xml_util::attr_w;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,10 +98,14 @@ impl MoveRanges {
         }
     }
 
-    pub(crate) fn observe_node(&mut self, node: Node) {
-        let local_name = node.tag_name().name();
-        if Self::reads(local_name) && is_w_ns(node.tag_name().namespace()) {
-            self.observe(local_name, attr_w(node, "id"), attr_w(node, "name"));
+    /// Record the elements of `root`, all or a block of a story, without those
+    /// of the text boxes in it.
+    pub(crate) fn observe_story(&mut self, root: Node) {
+        for node in story_bounded_descendants(root).filter(Node::is_element) {
+            let local_name = node.tag_name().name();
+            if Self::reads(local_name) && is_w_ns(node.tag_name().namespace()) {
+                self.observe(local_name, attr_w(node, "id"), attr_w(node, "name"));
+            }
         }
     }
 
@@ -128,9 +134,7 @@ impl MoveRanges {
     /// The paired containers of a story held as one element.
     pub(crate) fn paired_in(root: Node) -> PairedMoves {
         let mut ranges = Self::default();
-        for node in root.descendants().filter(Node::is_element) {
-            ranges.observe_node(node);
-        }
+        ranges.observe_story(root);
         ranges.paired()
     }
 }
@@ -335,6 +339,96 @@ mod tests {
             &whole.headers.default.unwrap().body,
             &[("a", true), ("b", true)],
         );
+    }
+
+    #[test]
+    fn a_text_box_pairs_its_own_ranges_only_and_leaves_its_host_its_own() {
+        let p = |content: &str| format!("<w:p>{content}</w:p>");
+        let vml = |content: &str| {
+            format!(
+                r#"<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml" style="width:90pt;height:40pt"><v:textbox><w:txbxContent>{content}</w:txbxContent></v:textbox></v:shape></w:pict></w:r>"#
+            )
+        };
+        let drawing = |content: &str| {
+            format!(
+                r#"<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="914400" cy="457200"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm><a:prstGeom prst="rect"/></wps:spPr><wps:txbx><w:txbxContent>{content}</w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#
+            )
+        };
+        // Text of every run in document order, with its paired-move fact.
+        fn collect(value: &serde_json::Value, out: &mut Vec<(String, bool)>) {
+            match value {
+                serde_json::Value::Array(items) => {
+                    items.iter().for_each(|item| collect(item, out));
+                }
+                serde_json::Value::Object(fields) => {
+                    if fields.get("type").is_some_and(|kind| kind == "text") {
+                        let text = fields["text"].as_str().unwrap().to_string();
+                        out.push((text, value.to_string().contains(r#""pairedMove":true"#)));
+                    }
+                    for (name, field) in fields {
+                        if name != "textBlocks" {
+                            collect(field, out);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let boxes: [&dyn Fn(&str) -> String; 2] = [&vml, &drawing];
+        for (outer, inner) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            // Ranges of the host around a box, of the box around a box inside
+            // it, and a source and a target of one name in different stories.
+            // The boxes reuse the ids of the host.
+            let nested = p(&(container("moveTo", 4, "nested")
+                + &range("moveTo", 3, "outer", &container("moveTo", 6, "far"))));
+            let outer_box =
+                p(&range(
+                    "moveFrom",
+                    1,
+                    "outer",
+                    &(container("moveFrom", 2, "alone") + &boxes[inner](&nested)),
+                )) + &p(
+                    &(range("moveFrom", 5, "own", &container("moveFrom", 8, "from"))
+                        + &range("moveTo", 7, "own", &container("moveTo", 9, "to"))
+                        + &container("moveTo", 4, "boxed")),
+                );
+            let story = p(&range(
+                "moveFrom",
+                1,
+                "m",
+                &container("moveFrom", 2, "source"),
+            )) + &p(&(range(
+                "moveTo",
+                3,
+                "m",
+                &format!(
+                    r#"<w:moveTo w:id="4" w:author="A">{}<w:r><w:t>target</w:t></w:r></w:moveTo>"#,
+                    boxes[outer](&outer_box)
+                ),
+            ) + &container("moveTo", 8, "after")));
+            let expected = [
+                ("source", true),
+                ("alone", false),
+                ("nested", false),
+                ("far", false),
+                ("from", true),
+                ("to", true),
+                ("boxed", false),
+                ("target", true),
+                ("after", false),
+            ];
+            let in_body = parse(&story, "<w:p/>");
+            let in_header = parse("<w:p/>", &story);
+            for body in [&in_body.body, &in_header.headers.default.unwrap().body] {
+                let mut found = Vec::new();
+                collect(&serde_json::to_value(body).unwrap(), &mut found);
+                let found: Vec<_> = found
+                    .iter()
+                    .map(|(text, paired)| (text.as_str(), *paired))
+                    .collect();
+                assert_eq!(found, expected, "outer {outer}, inner {inner}");
+            }
+        }
     }
 
     #[test]

@@ -1685,12 +1685,12 @@ fn preflight_document_body(
             _ => LogicalBodySequenceFact::Transparent,
         });
 
+        if possible_move {
+            projector.move_ranges.observe_story(root);
+        }
         for node in root.descendants().filter(roxmltree::Node::is_element) {
             if possible_field {
                 ref_instructions.observe_node(node);
-            }
-            if possible_move {
-                projector.move_ranges.observe_node(node);
             }
             if is_w_ns(node.tag_name().namespace()) && node.tag_name().name() == "sectPr" {
                 merge_section_refs(node, &environment.rel_map, &mut running_refs);
@@ -7359,7 +7359,7 @@ fn drawing_extent(container: roxmltree::Node) -> DrawingExtent {
 /// enclosing drawing's payload (`wpg:wgp`, `wps:wsp`, `c:chart`, `a:blip`, …)
 /// never resolve to a nested drawing's payload. The story element itself is
 /// yielded, so callers can still see that a text box exists.
-fn story_bounded_descendants<'a, 'input: 'a>(
+pub(crate) fn story_bounded_descendants<'a, 'input: 'a>(
     root: roxmltree::Node<'a, 'input>,
 ) -> impl Iterator<Item = roxmltree::Node<'a, 'input>> {
     let mut next = Some(root);
@@ -15244,16 +15244,18 @@ fn parse_text_box_content_at_depth(
     depth: DepthGuard,
 ) -> (Vec<TextBoxBlockWire>, Vec<ShapeText>) {
     if let Some(content_depth) = depth.descend() {
-        parse_text_box_content(
-            content,
-            style_map,
-            num_map,
-            media_map,
-            chart_map,
-            rel_map,
-            theme,
-            content_depth,
-        )
+        with_paired_moves(MoveRanges::paired_in(content), || {
+            parse_text_box_content(
+                content,
+                style_map,
+                num_map,
+                media_map,
+                chart_map,
+                rel_map,
+                theme,
+                content_depth,
+            )
+        })
     } else {
         // descend() has latched a typed resource failure. This provisional
         // container is never published by the package/cursor boundary.
