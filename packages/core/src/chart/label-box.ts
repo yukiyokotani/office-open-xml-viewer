@@ -113,6 +113,16 @@ export function mergeChartLabelBoxes(
   };
 }
 
+/** Frame of a chart or axis title around its text lines, which count one font
+ * size each. PowerPoint keeps 3 pt beside and 1.5 pt above and below the line
+ * boxes at 9 pt and 18 pt text, and ignores the insets of `a:bodyPr` there
+ * (control exports for issue #2332). A line box is taken as 1.2 em high. */
+export function titleFrameRect(text: ChartRect, fontPx: number, ptToPx: number): ChartRect {
+  const padX = 3 * ptToPx;
+  const padY = 1.5 * ptToPx + fontPx * 0.1;
+  return { x: text.x - padX, y: text.y - padY, w: text.w + 2 * padX, h: text.h + 2 * padY };
+}
+
 /** Paint a data/trendline label shape from one effective DrawingML recipe. */
 export function paintChartLabelBox(
   ctx: CanvasRenderingContext2D,

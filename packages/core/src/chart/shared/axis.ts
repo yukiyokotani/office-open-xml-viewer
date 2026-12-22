@@ -8,7 +8,7 @@ import type { ChartAxisTitleSide } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
 import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import type { ChartExStyle } from './chartex-style.js';
-import { paintChartLabelBox } from '../label-box.js';
+import { paintChartLabelBox, titleFrameRect } from '../label-box.js';
 import { rawLinkedChartStyleRole } from '../effective-style.js';
 import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.js';
 import { dashPatternForPreset } from './geometry.js';
@@ -905,12 +905,12 @@ export function drawAxisTitle(
   ctx.translate(resolvedAnchorX, resolvedAnchorY);
   if (rotation !== 0) ctx.rotate(rotation);
   const textWidth = measureAuthoredTextWidth(ctx, label);
-  paintChartLabelBox(ctx, box, {
+  paintChartLabelBox(ctx, box, titleFrameRect({
     x: -textWidth / 2,
     y: -textHeight / 2,
     w: textWidth,
     h: textHeight,
-  }, ptToPx);
+  }, fontSizePx, ptToPx), ptToPx);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   fillAuthoredText(ctx, label, 0, 0, fontSizePx);
   ctx.restore();
