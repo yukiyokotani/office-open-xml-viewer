@@ -1006,7 +1006,7 @@ export const WORD_LATIN_LINE_END_MARKS_MODE15 = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'Where word-overflow-punctuation-latin-parent-run lets a Latin `.` or `,` extend past the text limit (ECMA-376 §17.3.1.21), Word for Windows does so only below compatibility mode 15. One-parameter controls (40 paragraphs per mark whose right indent grows by 0.25 pt, the mark starting 3 pt inside the limit): with compatibility mode 15 or 16 the marked word leaves the line as soon as the mark crosses the limit, for left, center and right alignment, for overflowPunct on, off or absent, for Calibri at 9, 11 and 14 pt, Arial and Times New Roman, and with an East Asian language or theme language on the run, and with East Asian text later in the same run (each mark after a Latin letter; after other text WORD_JUSTIFICATION_PUNCTUATION_HANG decides); with mode 11, 12, 14 or no mode it stays for one further mark advance, and with overflowPunct off it does not. Inside a table cell the word leaves at the limit in mode 14 and in mode 15 (left alignment measured; mode 16, which matched mode 15 in every paragraph control, is taken with it). Other cell alignments and cells below mode 14 follow WORD_JUSTIFICATION_PUNCTUATION_HANG; modes outside 11 to 16, footers, endnotes and text boxes are not measured and keep the extension. Justified paragraphs are outside this rule: mode 14 hangs the mark, and mode 15 keeps the word by compressing spaces well past one mark advance, which the mark extension currently stands in for.',
+  description: 'Where word-overflow-punctuation-latin-parent-run lets a Latin `.` or `,` extend past the text limit (ECMA-376 §17.3.1.21), Word for Windows does so only below compatibility mode 15. One-parameter controls (40 paragraphs per mark whose right indent grows by 0.25 pt, the mark starting 3 pt inside the limit): with compatibility mode 15 or 16 the marked word leaves the line as soon as the mark crosses the limit, for left, center and right alignment, for overflowPunct on, off or absent, for Calibri at 9, 11 and 14 pt, Arial and Times New Roman, and with an East Asian language or theme language on the run, and with East Asian text later in the same run (each mark after a Latin letter); a comma after a digit (`1.414,` at 9pt in Times New Roman, left-aligned, indent steps of 1pt, modes 15 and 16) leaves in the same way, and after other text WORD_JUSTIFICATION_PUNCTUATION_HANG decides; with mode 11, 12, 14 or no mode it stays for one further mark advance, and with overflowPunct off it does not. Inside a table cell the word leaves at the limit in mode 14 and in mode 15 (left alignment and a mark after a Latin letter measured; mode 16, which matched mode 15 in every paragraph control, and a mark after a digit, which matched one after a letter in every paragraph control, are taken with them). Other cell alignments and cells below mode 14 follow WORD_JUSTIFICATION_PUNCTUATION_HANG; modes outside 11 to 16, footers, endnotes and text boxes are not measured and keep the extension. Justified paragraphs are outside this rule: mode 14 hangs the mark, and mode 15 keeps the word by compressing spaces well past one mark advance, which the mark extension currently stands in for.',
 });
 
 export const WORD_TOP_LINE_PUNCTUATION_COMPRESSION = defineCompatibilityRule({
@@ -1653,16 +1653,16 @@ export function wordOverflowPunctuation(
   return inside ? 'latin-marks-inside' : true;
 }
 
-const LATIN_LETTER = /^(?=\p{L})\p{Script=Latin}$/u;
+const LATIN_LETTER_OR_DIGIT = /^(?:[0-9]|(?=\p{L})\p{Script=Latin})$/u;
 
 /** Whether `character` is refused the extension by
  * {@link WORD_LATIN_LINE_END_MARKS_MODE15}: a `.` or `,` that ends Latin
- * text. The text the mark ends decides, by the character before it (taken
- * across runs), not the font slot or the language of the mark's run: a
- * Hebrew word or East Asian text may set its `.` from the same slot, and the
- * controls keep the mark inside for Latin text tagged with an East Asian
- * language. A mark after anything but a Latin letter (a digit included), and
- * a mark of a right-to-left run (§17.3.2.30, passed as no previous character),
+ * text or a number. The text the mark ends decides, by the character before
+ * it (taken across runs), not the font slot or the language of the mark's
+ * run: a Hebrew word or East Asian text may set its `.` from the same slot,
+ * and the controls keep the mark inside for Latin text tagged with an East
+ * Asian language. A mark after anything but a Latin letter or an ASCII digit, and a
+ * mark of a right-to-left run (§17.3.2.30, passed as no previous character),
  * is left to {@link WORD_JUSTIFICATION_PUNCTUATION_HANG}. */
 export function wordLatinLineEndMarkStaysInside(
   overflowPunct: OverflowPunctuation,
@@ -1671,7 +1671,7 @@ export function wordLatinLineEndMarkStaysInside(
 ): boolean {
   return overflowPunct === 'latin-marks-inside'
     && LATIN_WORD_OVERFLOW_PUNCTUATION.has(character)
-    && previousCharacter !== undefined && LATIN_LETTER.test(previousCharacter);
+    && previousCharacter !== undefined && LATIN_LETTER_OR_DIGIT.test(previousCharacter);
 }
 
 /** The last character of `text`, as string iteration delimits it. */
