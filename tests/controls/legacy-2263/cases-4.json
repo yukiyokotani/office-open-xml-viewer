@@ -1,0 +1,14 @@
+[
+ {
+  "id": "docx-body-beside-header-table",
+  "file": "beside-header-15.docx, beside-header-14.docx, beside-footer-15.docx, beside-footer-14.docx",
+  "where": "one case per section, c1 to c22, numbered in make-controls-4.py, function beside; every text and row names its case",
+  "question": "Where does a body flow table go when a positioned table of the header or footer has room, too little room or none beside it, does tblOverlap act between body and story, do tblInd and jc shift a positioned table, and how do text, footnotes and two columns keep clear?"
+ },
+ {
+  "id": "docx-body-without-room-for-header-table",
+  "file": "beside-header-covered-15.docx, beside-header-covered-14.docx, beside-footer-covered-15.docx, beside-footer-covered-14.docx",
+  "where": "one case per section, n1 to n6, function covered; kept apart because Word may need many pages",
+  "question": "What does Word do with a body table or text that finds no room on any page, since every page repeats the story table?"
+ }
+]

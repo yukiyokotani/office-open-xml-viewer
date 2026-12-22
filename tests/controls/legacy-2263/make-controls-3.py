@@ -26,8 +26,9 @@ def p(text, props=""):
             f"{text}</w:t></w:r></w:p>")
 
 
-def table(name, place=None, width=2400, rows=1, height=400):
-    """A one-column table; `place` holds the attributes of w:tblpPr."""
+def table(name, place=None, width=2400, rows=1, height=400, overlap="", shift=""):
+    """A one-column table; `place` holds the attributes of w:tblpPr, `overlap`
+    and `shift` the w:tblOverlap element and the w:jc or w:tblInd element."""
     position = f"<w:tblpPr {place}/>" if place else ""
     edges = "".join(f'<w:{side} w:val="single" w:sz="8" w:space="0" w:color="C00000"/>'
                     for side in ("top", "left", "bottom", "right", "insideH", "insideV"))
@@ -35,7 +36,7 @@ def table(name, place=None, width=2400, rows=1, height=400):
         f'<w:tr><w:trPr><w:trHeight w:val="{height}" w:hRule="exact"/></w:trPr><w:tc><w:tcPr>'
         f'<w:tcW w:w="{width}" w:type="dxa"/></w:tcPr>{p(f"{name} r{row + 1}")}</w:tc></w:tr>'
         for row in range(rows))
-    return (f'<w:tbl><w:tblPr>{position}<w:tblW w:w="{width}" w:type="dxa"/>'
+    return (f'<w:tbl><w:tblPr>{position}{overlap}<w:tblW w:w="{width}" w:type="dxa"/>{shift}'
             f'<w:tblBorders>{edges}</w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr>'
             f'<w:tblGrid><w:gridCol w:w="{width}"/></w:tblGrid>{cells}</w:tbl>')
 
@@ -50,8 +51,9 @@ def place(h, v, x=None, y=None, xs=None, ys=None, dist=(180, 0, 180, 0)):
     return " ".join(out)
 
 
-def package(name, pages, kind, mode):
-    """One section per page. A page is (blocks, margins); `kind` is header or footer."""
+def package(name, pages, kind, mode, notes=()):
+    """One section per page. A page is (blocks, margins); `kind` is header or
+    footer, `notes` the texts of footnotes 1, 2, ..."""
     part = {"header": "hdr", "footer": "ftr"}[kind]
     body, files, rels, types = [], {}, [], []
     for index, (blocks, margins) in enumerate(pages, 1):
@@ -59,13 +61,13 @@ def package(name, pages, kind, mode):
             files[f"word/{kind}{index}.xml"] = f"{HEAD}<w:{part} {NS}>{blocks}</w:{part}>"
             rels.append(f'<Relationship Id="rId{index + 10}" Type="{R}/{kind}" Target="{kind}{index}.xml"/>')
             types.append(f'<Override PartName="/word/{kind}{index}.xml" ContentType="{TYPE}{kind}+xml"/>')
-        margins = {"top": 2160, "bottom": 2160, "left": 1800, "right": 1440, "body": None, **(margins or {})}
+        margins = {"top": 2160, "bottom": 2160, "left": 1800, "right": 1440, "body": None, "columns": "", **(margins or {})}
         reference = (f'<w:{kind}Reference w:type="default" r:id="rId{index + 10}"/>'
                      if blocks is not None else "")
         section = (f'<w:sectPr>{reference}<w:pgSz w:w="11906" w:h="16838"/>'
                    f'<w:pgMar w:top="{margins["top"]}" w:right="{margins["right"]}" '
                    f'w:bottom="{margins["bottom"]}" w:left="{margins["left"]}" '
-                   'w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>')
+                   f'w:header="720" w:footer="720" w:gutter="0"/>{margins["columns"]}</w:sectPr>')
         content = margins["body"]
         if content is None:
             count = 1 if kind == "header" else 7
@@ -83,6 +85,15 @@ def package(name, pages, kind, mode):
         '<w:name w:val="Normal"/></w:style></w:styles>')
     rels += [f'<Relationship Id="rId1" Type="{R}/settings" Target="settings.xml"/>',
              f'<Relationship Id="rId2" Type="{R}/styles" Target="styles.xml"/>']
+    if notes:
+        marks = "".join(f'<w:footnote w:type="{kind_}" w:id="{id_}"><w:p><w:r><w:{kind_}/></w:r></w:p></w:footnote>'
+                        for id_, kind_ in ((-1, "separator"), (0, "continuationSeparator")))
+        texts = "".join(f'<w:footnote w:id="{id_}"><w:p><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr>'
+                        f'<w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> {text}</w:t></w:r></w:p></w:footnote>'
+                        for id_, text in enumerate(notes, 1))
+        files["word/footnotes.xml"] = f"{HEAD}<w:footnotes {NS}>{marks}{texts}</w:footnotes>"
+        rels.append(f'<Relationship Id="rId3" Type="{R}/footnotes" Target="footnotes.xml"/>')
+        types.append(f'<Override PartName="/word/footnotes.xml" ContentType="{TYPE}footnotes+xml"/>')
     package_ns = "http://schemas.openxmlformats.org/package/2006/"
     files["word/_rels/document.xml.rels"] = (
         f'{HEAD}<Relationships xmlns="{package_ns}relationships">{"".join(rels)}</Relationships>')
