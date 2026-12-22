@@ -69,6 +69,7 @@ import type {
 } from './worker-protocol';
 import { layoutSourceModelAdapterFromOwnedModel } from './layout-source-model-adapter.js';
 import { layoutSourceStoreOf, textAdvanceLookupOf } from './layout/runtime-state.js';
+import { reloadParagraphSessionOf } from './layout/reload-paragraph-cache.js';
 import { errorPageLayoutReady } from './layout/document-layout-variants.js';
 import {
   retainRenderWorkerDocumentLayout,
@@ -230,6 +231,7 @@ async function dropDocument(generation: number): Promise<void> {
   sourceOwner?.closeModelSource();
   sourceOwner = undefined;
   host.run(() => host.disposeArchive());
+  reloadParagraphSessionOf(doc?.layoutServices.text)?.release();
   doc = null;
   reviewIndexInput = null;
   releaseRetainedFonts();
@@ -547,7 +549,9 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
           const errorPage = errorPageLayoutReady(source);
           if (errorPage) await errorPage;
           if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
-          const layoutServices = createLayoutServices(source, { ...serviceOptions, servedFaceLines, nativeRouteMetrics });
+          const layoutServices = createLayoutServices(source, {
+            ...serviceOptions, servedFaceLines, nativeRouteMetrics, reuseParagraphsAcrossLoads: true,
+          });
           const requestedDoc = retainRenderWorkerDocumentLayout(
             source,
             layoutServices,
