@@ -396,6 +396,15 @@ export interface TextClusterLayout {
   readonly glyphOffsetPt?: number;
 }
 
+/** One joined form of a tracked cursive operation (trackedCursivePieces). */
+export interface JoinedTextPiece {
+  /** Source letters between the join controls that select their forms. */
+  readonly text: string;
+  /** From the operation's origin along the line, physically left to right. */
+  readonly offsetPt: number;
+  readonly direction: TextDirection;
+}
+
 export interface TextPaintOp {
   readonly text: string;
   readonly range: TextRange;
@@ -420,6 +429,9 @@ export interface TextPaintOp {
    * whose advance took the zero floor; its glyph's natural advance. RTL paint
    * anchors the glyph's trailing (left) edge on the pen with it. */
   readonly naturalAdvancePt?: number;
+  /** Paint alone: drawn without Canvas tracking in place of `text`, which
+   * with its range, offset and spacing still describes the operation. */
+  readonly joinedPieces?: readonly JoinedTextPiece[];
   /** Selected-face ink relative to this operation's alphabetic baseline.
    * Pagination may consume it, but paint must never reconstruct it. */
   readonly inkBounds?: GlyphInkBounds;
