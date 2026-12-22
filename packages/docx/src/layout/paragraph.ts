@@ -1683,10 +1683,14 @@ function paintSpanStretches(
 /** `word-shifted-underline-geometry`: the underline of a superscript that
  * touches the underline of text on the baseline, in the same style, lies at
  * the place and has the thickness of that one, and keeps its colour.
- * `shifted`: the raised and lowered placements with an underline, by index. */
+ * `shifted`: the raised and lowered placements with an underline, by index.
+ * `merged`: the rules were joined before and the adjacent ones have become one
+ * since (coalesceAdjacentDecorations); a joined rule follows the height that
+ * the one beside it took then. */
 function joinRaisedUnderlines(
   placements: ParagraphPlacement[],
   shifted: ReadonlyMap<number, 'super' | 'sub'>,
+  merged?: Readonly<{ overSide: boolean }>,
 ): void {
   if (![...shifted.values()].includes('super')) return;
   type Rule = { index: number; joins: boolean; carries: boolean; strokes: TextDecorationLayout[] };
@@ -1707,11 +1711,14 @@ function joinRaisedUnderlines(
     if (!rule.joins || rule.carries || !beside?.carries || besideSeamPt === undefined
       || beside.strokes.length !== rule.strokes.length
       || beside.strokes[0]!.authoredStyle !== rule.strokes[0]!.authoredStyle
+      || (merged && beside.strokes[0]!.widthPt !== rule.strokes[0]!.widthPt)
       || !sameCoordinateWithinFloatingPrecision(seamPt, besideSeamPt)) return;
     const joined = rule.strokes.map((stroke, at): TextDecorationLayout => {
-      const { from, to, widthPt, dashPatternPt, path } = beside.strokes[at]!;
-      const start = { xPt: stroke.from.xPt, yPt: from.yPt };
-      const end = { xPt: stroke.to.xPt, yPt: to.yPt };
+      const { from, widthPt, dashPatternPt, path } = beside.strokes[at]!;
+      const yPt = !merged ? from.yPt
+        : merged.overSide ? Math.min(from.yPt, stroke.from.yPt) : Math.max(from.yPt, stroke.from.yPt);
+      const start = { xPt: stroke.from.xPt, yPt };
+      const end = { xPt: stroke.to.xPt, yPt };
       return {
         ...stroke, from: start, to: end, widthPt,
         ...(dashPatternPt ? { dashPatternPt } : {}),
@@ -2765,7 +2772,9 @@ export function planLine(input: PlanLineInput): LineLayout {
     placements[start] = { ...first, runBorderFragments: fragments };
     start = end;
   }
-  coalesceAdjacentDecorations(placements, input.underlineOverSide === true);
+  const overSide = input.underlineOverSide === true;
+  coalesceAdjacentDecorations(placements, overSide);
+  joinRaisedUnderlines(placements, shiftedUnderlines, { overSide });
   // The slack distribution (with its widening of automatic East Asian gaps)
   // and kashida elongation; natural advances, seams and tab advances excluded.
   const justificationExpansionPt = distributedWidthPt + kashidaAppliedPt;

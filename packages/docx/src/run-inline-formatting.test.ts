@@ -91,6 +91,8 @@ function makeRecordingCanvas(): {
       const ink = s === '-' ? { actualBoundingBoxAscent: p * 0.3, actualBoundingBoxDescent: p * -0.2 }
         // The low line that places an underline: 0.1 em thick, 0.3 em below.
         : s === '_' ? { actualBoundingBoxAscent: p * -0.25, actualBoundingBoxDescent: p * 0.35 }
+        // A descender 0.5 em deep.
+        : s.includes('Q') ? { actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.5 }
         : s === '=' ? { actualBoundingBoxAscent: p * 0.5, actualBoundingBoxDescent: 0 }
           : { actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.2 };
       return {
@@ -467,6 +469,36 @@ describe('underline of raised and lowered text (word-shifted-underline-geometry)
     const lines = await underlinesOf([{ underlineStyle: 'double' }, superscript]);
     expect(lines).toHaveLength(3);
     expect(lines[2]!.thickness).toBeCloseTo(1.3, 1);
+  });
+
+  it('follows the line beside it to the height that clears a descender', async () => {
+    const blue = { underlineColor: '0000ff' };
+    const lines = await underlinesOf([{ ...blue, text: 'QQ' }, { ...blue, bold: true }, { ...superscript, underlineColor: 'ff0000' }]);
+    expect(lines.map(({ style }) => style)).toEqual(['#0000ff', '#ff0000']);
+    for (const { thickness, depth } of lines) {
+      expect(thickness).toBeCloseTo(2, 1);
+      expect(depth).toBeCloseTo(11, 1);
+    }
+  });
+
+  it('shares the line of the text on the baseline, not that of a subscript', async () => {
+    const lines = await underlinesOf([{}, superscript, subscript, {}]);
+    expect(lines.map(({ thickness }) => Math.round(thickness * 10))).toEqual([20, 13, 20]);
+    // The first line runs under the superscript, up to the subscript.
+    const [first, second] = lines;
+    expect(second!.from).toBeCloseTo(first!.to, 6);
+    expect(first!.to - first!.from).toBeGreaterThan(40 + 13);
+    expect(first!.depth).toBeCloseTo(6, 1);
+  });
+
+  it('draws one line under a superscript and a subscript without text on the baseline beside them', async () => {
+    const events = await render([subscript, superscript].map((extra) =>
+      textRun('AB', { fontSize: 20, underline: true, ...extra })), {}, 400, {}, 16);
+    const texts = events.flatMap((event) => event.kind === 'fillText' ? [event.y] : []);
+    const lines = events.flatMap((event) => event.kind === 'strokeLine' ? [event] : []);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.lineWidth).toBeCloseTo(1.3, 1);
+    expect(lines[0]!.y1 - Math.max(...texts)).toBeCloseTo(3.9, 1);
   });
 
   it('breaks the line at a subscript', async () => {
