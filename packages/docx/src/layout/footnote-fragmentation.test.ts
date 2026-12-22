@@ -135,6 +135,14 @@ describe('page-bottom footnote continuation', () => {
       slices(sealed, 26, partition);
       expect(slices(changed, 26, partition)).toEqual(slices(changed, 26));
     }
+    // Two continuations that end at the same line but resume at different ones.
+    const resume = (start: number) => partitionFootnote(sealed, null, 6 + start * 10)!.nextCursor!;
+    const continued = (start: number, capacityPt: number, using = createFootnotePartitioner()) =>
+      using(sealed, resume(start), capacityPt)!.fragment.story.blocks[0] as ParagraphLayout;
+    const lineStarts = (slice: ParagraphLayout) => slice.lines.map(line => line.range.start);
+    expect(lineStarts(continued(1, 26, partition))).toEqual([1, 2]);
+    expect(lineStarts(continued(2, 16, partition))).toEqual([2]);
+    expect(continued(2, 16, partition)).toEqual(continued(2, 16));
     // A caller graph that is not sealed may change between two trials.
     const mutable = note(0);
     slices(mutable, 26, partition);
