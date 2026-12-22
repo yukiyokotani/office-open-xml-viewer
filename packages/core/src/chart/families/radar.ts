@@ -30,7 +30,7 @@ import { chartColor, indexPointOverrides, applyClassicStyleLine, paintClassicVar
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { drawAxisTick, valGridStroke, valMinorGridStroke, valAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, axisLabelPx, catLabelsVisible } from '../shared/axis.js';
+import { drawAxisTick, valGridStroke, valMinorGridStroke, valAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, axisLabelPx, axisLabelAscentPx, catLabelsVisible } from '../shared/axis.js';
 import { drawChartTitleForLayout } from '../shared/title.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
 import { drawChartMarker } from '../shared/markers.js';
@@ -181,6 +181,7 @@ export function renderRadarChart(
   // overlapping the origin point.
   if (!chart.valAxisHidden) {
     const valAxPx = axisLabelPx(chart.valAxisFontSizeHpt, h, ptToPx);
+    const valLabelAscentPx = axisLabelAscentPx(ctx, chart, 'val', valAxPx);
     ctx.font = chartFontCss(
       valAxPx,
       chartFontFamily(chart, chart.valAxisFontFace, 'minor'),
@@ -197,7 +198,7 @@ export function renderRadarChart(
       drawAxisTick(
         ctx, chart.valAxisMajorTickMark, 'val', cx2, y,
         valAxisLine.color, valAxisLine.width, false, chart.valAxisLineHidden, 'major', ptToPx,
-        chart.valAxisLineDash, valAxPx,
+        chart.valAxisLineDash, valLabelAscentPx,
       );
       if (chart.valAxisTickLabelPos !== 'none') {
         fillAuthoredText(ctx, formatPrimaryValueAxisTick(chart, v, false), cx2 - 3, y, axisLabelLineHeightPx(valAxPx));
@@ -218,7 +219,7 @@ export function renderRadarChart(
           chart.valAxisLineHidden,
           'minor',
           ptToPx,
-          chart.valAxisLineDash, valAxPx,
+          chart.valAxisLineDash, valLabelAscentPx,
         );
       }
     }

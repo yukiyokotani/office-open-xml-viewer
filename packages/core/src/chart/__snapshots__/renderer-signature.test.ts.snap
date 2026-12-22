@@ -2,6 +2,10 @@
 
 exports[`renderChart draw-call signature (characterization) > is stable for: area+legend 1`] = `
 "save
+set font=1000px sans-serif
+set font=10px sans-serif
+set font=1000px sans-serif
+set font=10px sans-serif
 save
 set font=10.5px sans-serif
 restore
@@ -69,7 +73,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,312.95
+moveTo 84.48,312.95
 lineTo 88.8,312.95
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#4472C4
@@ -82,7 +86,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,271.3208
+moveTo 84.48,271.3208
 lineTo 88.8,271.3208
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#4472C4
@@ -93,7 +97,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,229.6917
+moveTo 84.48,229.6917
 lineTo 88.8,229.6917
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#4472C4
@@ -104,7 +108,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,188.0625
+moveTo 84.48,188.0625
 lineTo 88.8,188.0625
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#4472C4
@@ -115,7 +119,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,146.4333
+moveTo 84.48,146.4333
 lineTo 88.8,146.4333
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#4472C4
@@ -126,7 +130,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,104.8042
+moveTo 84.48,104.8042
 lineTo 88.8,104.8042
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#4472C4
@@ -137,7 +141,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,63.175
+moveTo 84.48,63.175
 lineTo 88.8,63.175
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#4472C4
@@ -152,79 +156,79 @@ lineTo 540,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 beginPath
-moveTo 88.8,316.8786
+moveTo 88.8,317.27
 lineTo 88.8,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 126.4,316.8786
+moveTo 126.4,317.27
 lineTo 126.4,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 164,316.8786
+moveTo 164,317.27
 lineTo 164,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 201.6,316.8786
+moveTo 201.6,317.27
 lineTo 201.6,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 239.2,316.8786
+moveTo 239.2,317.27
 lineTo 239.2,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 276.8,316.8786
+moveTo 276.8,317.27
 lineTo 276.8,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 314.4,316.8786
+moveTo 314.4,317.27
 lineTo 314.4,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 352,316.8786
+moveTo 352,317.27
 lineTo 352,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 389.6,316.8786
+moveTo 389.6,317.27
 lineTo 389.6,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 427.2,316.8786
+moveTo 427.2,317.27
 lineTo 427.2,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 464.8,316.8786
+moveTo 464.8,317.27
 lineTo 464.8,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 502.4,316.8786
+moveTo 502.4,317.27
 lineTo 502.4,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 540,316.8786
+moveTo 540,317.27
 lineTo 540,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
@@ -261,6 +265,8 @@ restore"
 
 exports[`renderChart draw-call signature (characterization) > is stable for: bubble 1`] = `
 "save
+set font=1000px sans-serif
+set font=10px sans-serif
 set font=11px sans-serif
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
@@ -271,12 +277,12 @@ stroke ss=#e0e0e0 lw=0.5 dash=
 set fillStyle=#555
 set textAlign=right
 set textBaseline=middle
-fillText "0" 80.8714,335.45 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "0" 80.48,335.45 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,335.45
+moveTo 84.48,335.45
 lineTo 88.8,335.45
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -286,12 +292,12 @@ beginPath
 moveTo 88.8,301.5222
 lineTo 620,301.5222
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "0.5" 80.8714,301.5222 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "0.5" 80.48,301.5222 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,301.5222
+moveTo 84.48,301.5222
 lineTo 88.8,301.5222
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -301,12 +307,12 @@ beginPath
 moveTo 88.8,267.5944
 lineTo 620,267.5944
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "1" 80.8714,267.5944 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "1" 80.48,267.5944 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,267.5944
+moveTo 84.48,267.5944
 lineTo 88.8,267.5944
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -316,12 +322,12 @@ beginPath
 moveTo 88.8,233.6667
 lineTo 620,233.6667
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "1.5" 80.8714,233.6667 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "1.5" 80.48,233.6667 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,233.6667
+moveTo 84.48,233.6667
 lineTo 88.8,233.6667
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -331,12 +337,12 @@ beginPath
 moveTo 88.8,199.7389
 lineTo 620,199.7389
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "2" 80.8714,199.7389 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "2" 80.48,199.7389 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,199.7389
+moveTo 84.48,199.7389
 lineTo 88.8,199.7389
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -346,12 +352,12 @@ beginPath
 moveTo 88.8,165.8111
 lineTo 620,165.8111
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "2.5" 80.8714,165.8111 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "2.5" 80.48,165.8111 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,165.8111
+moveTo 84.48,165.8111
 lineTo 88.8,165.8111
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -361,12 +367,12 @@ beginPath
 moveTo 88.8,131.8833
 lineTo 620,131.8833
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "3" 80.8714,131.8833 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "3" 80.48,131.8833 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,131.8833
+moveTo 84.48,131.8833
 lineTo 88.8,131.8833
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -376,12 +382,12 @@ beginPath
 moveTo 88.8,97.9556
 lineTo 620,97.9556
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "3.5" 80.8714,97.9556 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "3.5" 80.48,97.9556 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,97.9556
+moveTo 84.48,97.9556
 lineTo 88.8,97.9556
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -391,12 +397,12 @@ beginPath
 moveTo 88.8,64.0278
 lineTo 620,64.0278
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "4" 80.8714,64.0278 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "4" 80.48,64.0278 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,64.0278
+moveTo 84.48,64.0278
 lineTo 88.8,64.0278
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -406,12 +412,12 @@ beginPath
 moveTo 88.8,30.1
 lineTo 620,30.1
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "4.5" 80.8714,30.1 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "4.5" 80.48,30.1 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,30.1
+moveTo 84.48,30.1
 lineTo 88.8,30.1
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -431,61 +437,67 @@ moveTo 88.8,30.1
 lineTo 88.8,335.45
 stroke ss=#888 lw=1 dash=
 restore
+set textBaseline=alphabetic
+set textAlign=start
+set font=1000px sans-serif
+set textAlign=right
+set textBaseline=middle
+set font=11px sans-serif
 set textAlign=center
 set textBaseline=top
-fillText "0" 88.8,343.3786 fs=#555 font=11px sans-serif al=center bl=top
+fillText "0" 88.8,343.77 fs=#555 font=11px sans-serif al=center bl=top
 setLineDash
 beginPath
-moveTo 88.8,339.3786
+moveTo 88.8,339.77
 lineTo 88.8,335.45
 stroke ss=#888 lw=1 dash=
 setLineDash
-fillText "0.5" 164.6857,343.3786 fs=#555 font=11px sans-serif al=center bl=top
+fillText "0.5" 164.6857,343.77 fs=#555 font=11px sans-serif al=center bl=top
 setLineDash
 beginPath
-moveTo 164.6857,339.3786
+moveTo 164.6857,339.77
 lineTo 164.6857,335.45
 stroke ss=#888 lw=1 dash=
 setLineDash
-fillText "1" 240.5714,343.3786 fs=#555 font=11px sans-serif al=center bl=top
+fillText "1" 240.5714,343.77 fs=#555 font=11px sans-serif al=center bl=top
 setLineDash
 beginPath
-moveTo 240.5714,339.3786
+moveTo 240.5714,339.77
 lineTo 240.5714,335.45
 stroke ss=#888 lw=1 dash=
 setLineDash
-fillText "1.5" 316.4571,343.3786 fs=#555 font=11px sans-serif al=center bl=top
+fillText "1.5" 316.4571,343.77 fs=#555 font=11px sans-serif al=center bl=top
 setLineDash
 beginPath
-moveTo 316.4571,339.3786
+moveTo 316.4571,339.77
 lineTo 316.4571,335.45
 stroke ss=#888 lw=1 dash=
 setLineDash
-fillText "2" 392.3429,343.3786 fs=#555 font=11px sans-serif al=center bl=top
+fillText "2" 392.3429,343.77 fs=#555 font=11px sans-serif al=center bl=top
 setLineDash
 beginPath
-moveTo 392.3429,339.3786
+moveTo 392.3429,339.77
 lineTo 392.3429,335.45
 stroke ss=#888 lw=1 dash=
 setLineDash
-fillText "2.5" 468.2286,343.3786 fs=#555 font=11px sans-serif al=center bl=top
+fillText "2.5" 468.2286,343.77 fs=#555 font=11px sans-serif al=center bl=top
 setLineDash
 beginPath
-moveTo 468.2286,339.3786
+moveTo 468.2286,339.77
 lineTo 468.2286,335.45
 stroke ss=#888 lw=1 dash=
 setLineDash
-fillText "3" 544.1143,343.3786 fs=#555 font=11px sans-serif al=center bl=top
+fillText "3" 544.1143,343.77 fs=#555 font=11px sans-serif al=center bl=top
 setLineDash
 beginPath
-moveTo 544.1143,339.3786
+moveTo 544.1143,339.77
 lineTo 544.1143,335.45
 stroke ss=#888 lw=1 dash=
 setLineDash
-fillText "3.5" 620,343.3786 fs=#555 font=11px sans-serif al=center bl=top
+fillText "3.5" 620,343.77 fs=#555 font=11px sans-serif al=center bl=top
 setLineDash
 beginPath
-moveTo 620,339.3786
+moveTo 620,339.77
 lineTo 620,335.45
 stroke ss=#888 lw=1 dash=
 setLineDash
@@ -510,9 +522,15 @@ restore"
 
 exports[`renderChart draw-call signature (characterization) > is stable for: clusteredBar+title+legendR+dataLabels+axisTitles 1`] = `
 "save
+set font=1000px sans-serif
+set font=10px sans-serif
+set font=1000px sans-serif
+set font=10px sans-serif
 save
 set font=10.5px sans-serif
 restore
+set font=1000px sans-serif
+set font=10.5px sans-serif
 set font=11px sans-serif
 set font=10.5px sans-serif
 set font=bold 14.700000000000001px Calibri, sans-serif
@@ -635,67 +653,67 @@ lineTo 552.8,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 beginPath
-moveTo 64.5714,312.95
+moveTo 64.18,312.95
 lineTo 68.5,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 64.5714,271.3208
+moveTo 64.18,271.3208
 lineTo 68.5,271.3208
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 64.5714,229.6917
+moveTo 64.18,229.6917
 lineTo 68.5,229.6917
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 64.5714,188.0625
+moveTo 64.18,188.0625
 lineTo 68.5,188.0625
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 64.5714,146.4333
+moveTo 64.18,146.4333
 lineTo 68.5,146.4333
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 64.5714,104.8042
+moveTo 64.18,104.8042
 lineTo 68.5,104.8042
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 64.5714,63.175
+moveTo 64.18,63.175
 lineTo 68.5,63.175
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 68.5,316.8786
+moveTo 68.5,317.27
 lineTo 68.5,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 229.9333,316.8786
+moveTo 229.9333,317.27
 lineTo 229.9333,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 391.3667,316.8786
+moveTo 391.3667,317.27
 lineTo 391.3667,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 552.8,316.8786
+moveTo 552.8,317.27
 lineTo 552.8,312.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
@@ -727,12 +745,18 @@ restore"
 
 exports[`renderChart draw-call signature (characterization) > is stable for: clusteredBarH+dataLabels 1`] = `
 "save
+set font=1000px sans-serif
+set font=10px sans-serif
+set font=1000px sans-serif
+set font=10px sans-serif
 save
 set font=10.5px sans-serif
 restore
 save
 set font=11px sans-serif
 restore
+set font=1000px sans-serif
+set font=11px sans-serif
 set font=bold 14.700000000000001px Calibri, sans-serif
 set fillStyle=#333
 set textAlign=center
@@ -849,67 +873,67 @@ lineTo 30.775,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 beginPath
-moveTo 30.775,339.3786
+moveTo 30.775,339.77
 lineTo 30.775,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 117.7792,339.3786
+moveTo 117.7792,339.77
 lineTo 117.7792,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 204.7833,339.3786
+moveTo 204.7833,339.77
 lineTo 204.7833,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 291.7875,339.3786
+moveTo 291.7875,339.77
 lineTo 291.7875,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 378.7917,339.3786
+moveTo 378.7917,339.77
 lineTo 378.7917,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 465.7958,339.3786
+moveTo 465.7958,339.77
 lineTo 465.7958,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 552.8,339.3786
+moveTo 552.8,339.77
 lineTo 552.8,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 26.8464,63.175
+moveTo 26.455,63.175
 lineTo 30.775,63.175
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 26.8464,153.9333
+moveTo 26.455,153.9333
 lineTo 30.775,153.9333
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 26.8464,244.6917
+moveTo 26.455,244.6917
 lineTo 30.775,244.6917
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 26.8464,335.45
+moveTo 26.455,335.45
 lineTo 30.775,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
@@ -928,6 +952,12 @@ restore"
 
 exports[`renderChart draw-call signature (characterization) > is stable for: clusteredBarH+valAxisHidden(manual-ish) 1`] = `
 "save
+set font=1000px sans-serif
+set font=10px sans-serif
+set font=1000px sans-serif
+set font=10px sans-serif
+set font=1000px sans-serif
+set font=10px sans-serif
 set textBaseline=middle
 set font=11px sans-serif
 set fillStyle=#555
@@ -948,9 +978,15 @@ restore"
 
 exports[`renderChart draw-call signature (characterization) > is stable for: combo bar+line secondary 1`] = `
 "save
+set font=1000px sans-serif
+set font=10px sans-serif
+set font=1000px sans-serif
+set font=10px sans-serif
 save
 set font=10.5px sans-serif
 restore
+set font=1000px sans-serif
+set font=10.5px sans-serif
 set font=11px sans-serif
 set font=10.5px sans-serif
 set font=bold 14.700000000000001px Calibri, sans-serif
@@ -1050,82 +1086,88 @@ lineTo 503.1,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 beginPath
-moveTo 43.8714,335.45
+moveTo 43.48,335.45
 lineTo 47.8,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 43.8714,301.4156
+moveTo 43.48,301.4156
 lineTo 47.8,301.4156
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 43.8714,267.3813
+moveTo 43.48,267.3813
 lineTo 47.8,267.3813
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 43.8714,233.3469
+moveTo 43.48,233.3469
 lineTo 47.8,233.3469
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 43.8714,199.3125
+moveTo 43.48,199.3125
 lineTo 47.8,199.3125
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 43.8714,165.2781
+moveTo 43.48,165.2781
 lineTo 47.8,165.2781
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 43.8714,131.2438
+moveTo 43.48,131.2438
 lineTo 47.8,131.2438
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 43.8714,97.2094
+moveTo 43.48,97.2094
 lineTo 47.8,97.2094
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 43.8714,63.175
+moveTo 43.48,63.175
 lineTo 47.8,63.175
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 47.8,339.3786
+moveTo 47.8,339.77
 lineTo 47.8,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 199.5667,339.3786
+moveTo 199.5667,339.77
 lineTo 199.5667,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 351.3333,339.3786
+moveTo 351.3333,339.77
 lineTo 351.3333,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 503.1,339.3786
+moveTo 503.1,339.77
 lineTo 503.1,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
+set textBaseline=alphabetic
+set textAlign=start
+set font=1000px sans-serif
+set textAlign=center
+set textBaseline=top
+set font=11px sans-serif
 beginPath
 moveTo 503.1,63.175
 lineTo 503.1,335.45
@@ -1135,77 +1177,77 @@ set textAlign=left
 set textBaseline=middle
 setLineDash
 beginPath
-moveTo 507.0286,335.45
+moveTo 507.42,335.45
 lineTo 503.1,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 fillText "0" 517.1,335.45 fs=#555 font=11px sans-serif al=left bl=middle
 setLineDash
 beginPath
-moveTo 507.0286,308.2225
+moveTo 507.42,308.2225
 lineTo 503.1,308.2225
 stroke ss=#aaa lw=1 dash=
 setLineDash
 fillText "2" 517.1,308.2225 fs=#555 font=11px sans-serif al=left bl=middle
 setLineDash
 beginPath
-moveTo 507.0286,280.995
+moveTo 507.42,280.995
 lineTo 503.1,280.995
 stroke ss=#aaa lw=1 dash=
 setLineDash
 fillText "4" 517.1,280.995 fs=#555 font=11px sans-serif al=left bl=middle
 setLineDash
 beginPath
-moveTo 507.0286,253.7675
+moveTo 507.42,253.7675
 lineTo 503.1,253.7675
 stroke ss=#aaa lw=1 dash=
 setLineDash
 fillText "6" 517.1,253.7675 fs=#555 font=11px sans-serif al=left bl=middle
 setLineDash
 beginPath
-moveTo 507.0286,226.54
+moveTo 507.42,226.54
 lineTo 503.1,226.54
 stroke ss=#aaa lw=1 dash=
 setLineDash
 fillText "8" 517.1,226.54 fs=#555 font=11px sans-serif al=left bl=middle
 setLineDash
 beginPath
-moveTo 507.0286,199.3125
+moveTo 507.42,199.3125
 lineTo 503.1,199.3125
 stroke ss=#aaa lw=1 dash=
 setLineDash
 fillText "10" 517.1,199.3125 fs=#555 font=11px sans-serif al=left bl=middle
 setLineDash
 beginPath
-moveTo 507.0286,172.085
+moveTo 507.42,172.085
 lineTo 503.1,172.085
 stroke ss=#aaa lw=1 dash=
 setLineDash
 fillText "12" 517.1,172.085 fs=#555 font=11px sans-serif al=left bl=middle
 setLineDash
 beginPath
-moveTo 507.0286,144.8575
+moveTo 507.42,144.8575
 lineTo 503.1,144.8575
 stroke ss=#aaa lw=1 dash=
 setLineDash
 fillText "14" 517.1,144.8575 fs=#555 font=11px sans-serif al=left bl=middle
 setLineDash
 beginPath
-moveTo 507.0286,117.63
+moveTo 507.42,117.63
 lineTo 503.1,117.63
 stroke ss=#aaa lw=1 dash=
 setLineDash
 fillText "16" 517.1,117.63 fs=#555 font=11px sans-serif al=left bl=middle
 setLineDash
 beginPath
-moveTo 507.0286,90.4025
+moveTo 507.42,90.4025
 lineTo 503.1,90.4025
 stroke ss=#aaa lw=1 dash=
 setLineDash
 fillText "18" 517.1,90.4025 fs=#555 font=11px sans-serif al=left bl=middle
 setLineDash
 beginPath
-moveTo 507.0286,63.175
+moveTo 507.42,63.175
 lineTo 503.1,63.175
 stroke ss=#aaa lw=1 dash=
 setLineDash
@@ -1295,6 +1337,10 @@ exports[`renderChart draw-call signature (characterization) > is stable for: lin
 save
 set font=10.5px sans-serif
 restore
+set font=1000px sans-serif
+set font=10.5px sans-serif
+set font=1000px sans-serif
+set font=10.5px sans-serif
 set font=bold 14.700000000000001px Calibri, sans-serif
 set fillStyle=#333
 set textAlign=center
@@ -1310,7 +1356,7 @@ stroke ss=#aaa lw=1 dash=
 set strokeStyle=#888
 setLineDash
 beginPath
-moveTo 79.1543,312.95
+moveTo 80.62,312.95
 lineTo 84.94,312.95
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#aaa
@@ -1328,7 +1374,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 79.1543,271.3208
+moveTo 80.62,271.3208
 lineTo 84.94,271.3208
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -1343,7 +1389,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 79.1543,229.6917
+moveTo 80.62,229.6917
 lineTo 84.94,229.6917
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -1358,7 +1404,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 79.1543,188.0625
+moveTo 80.62,188.0625
 lineTo 84.94,188.0625
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -1373,7 +1419,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 79.1543,146.4333
+moveTo 80.62,146.4333
 lineTo 84.94,146.4333
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -1388,7 +1434,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 79.1543,104.8042
+moveTo 80.62,104.8042
 lineTo 84.94,104.8042
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -1403,7 +1449,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 79.1543,63.175
+moveTo 80.62,63.175
 lineTo 84.94,63.175
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -1728,7 +1774,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 103.9008,318.7357
+moveTo 103.9008,317.27
 lineTo 103.9008,312.95
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#ED7D31
@@ -1738,7 +1784,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 141.8225,318.7357
+moveTo 141.8225,317.27
 lineTo 141.8225,312.95
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#ED7D31
@@ -1748,7 +1794,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 179.7442,318.7357
+moveTo 179.7442,317.27
 lineTo 179.7442,312.95
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#ED7D31
@@ -1758,7 +1804,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 217.6658,318.7357
+moveTo 217.6658,317.27
 lineTo 217.6658,312.95
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#ED7D31
@@ -1768,7 +1814,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 255.5875,318.7357
+moveTo 255.5875,317.27
 lineTo 255.5875,312.95
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#ED7D31
@@ -1778,7 +1824,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 293.5092,318.7357
+moveTo 293.5092,317.27
 lineTo 293.5092,312.95
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#ED7D31
@@ -1788,7 +1834,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 331.4308,318.7357
+moveTo 331.4308,317.27
 lineTo 331.4308,312.95
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#ED7D31
@@ -1798,7 +1844,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 369.3525,318.7357
+moveTo 369.3525,317.27
 lineTo 369.3525,312.95
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#ED7D31
@@ -1808,7 +1854,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 407.2742,318.7357
+moveTo 407.2742,317.27
 lineTo 407.2742,312.95
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#ED7D31
@@ -1818,7 +1864,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 445.1958,318.7357
+moveTo 445.1958,317.27
 lineTo 445.1958,312.95
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#ED7D31
@@ -1828,7 +1874,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 483.1175,318.7357
+moveTo 483.1175,317.27
 lineTo 483.1175,312.95
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#ED7D31
@@ -1838,7 +1884,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 521.0392,318.7357
+moveTo 521.0392,317.27
 lineTo 521.0392,312.95
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#ED7D31
@@ -2096,6 +2142,12 @@ beginPath
 moveTo 292,223.55
 lineTo 178.9175,186.8073
 stroke ss=#bbb lw=0.5 dash=
+set textBaseline=alphabetic
+set textAlign=start
+set font=1000px sans-serif
+set textAlign=center
+set textBaseline=top
+set font=bold 14.700000000000001px Calibri, sans-serif
 set font=16.2px sans-serif
 set fillStyle=#555
 set textAlign=right
@@ -2104,7 +2156,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 286.2143,213.6415
+moveTo 287.68,213.6415
 lineTo 292,213.6415
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#bbb
@@ -2115,7 +2167,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 286.2143,203.733
+moveTo 287.68,203.733
 lineTo 292,203.733
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#bbb
@@ -2126,7 +2178,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 286.2143,193.8245
+moveTo 287.68,193.8245
 lineTo 292,193.8245
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#bbb
@@ -2137,7 +2189,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 286.2143,183.916
+moveTo 287.68,183.916
 lineTo 292,183.916
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#bbb
@@ -2148,7 +2200,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 286.2143,174.0075
+moveTo 287.68,174.0075
 lineTo 292,174.0075
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#bbb
@@ -2159,7 +2211,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 286.2143,164.099
+moveTo 287.68,164.099
 lineTo 292,164.099
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#bbb
@@ -2170,7 +2222,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 286.2143,154.1905
+moveTo 287.68,154.1905
 lineTo 292,154.1905
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#bbb
@@ -2181,7 +2233,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 286.2143,144.282
+moveTo 287.68,144.282
 lineTo 292,144.282
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#bbb
@@ -2192,7 +2244,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 286.2143,134.3735
+moveTo 287.68,134.3735
 lineTo 292,134.3735
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#bbb
@@ -2203,7 +2255,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 286.2143,124.465
+moveTo 287.68,124.465
 lineTo 292,124.465
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#bbb
@@ -2214,7 +2266,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 286.2143,114.5565
+moveTo 287.68,114.5565
 lineTo 292,114.5565
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#bbb
@@ -2225,7 +2277,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 286.2143,104.648
+moveTo 287.68,104.648
 lineTo 292,104.648
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#bbb
@@ -2304,6 +2356,12 @@ set fillStyle=#333
 set textAlign=center
 set textBaseline=top
 fillText "XY" 332,29.114 fs=#333 font=bold 14.700000000000001px Calibri, sans-serif al=center bl=top
+set textBaseline=alphabetic
+set textAlign=start
+set font=1000px sans-serif
+set textAlign=center
+set textBaseline=top
+set font=bold 14.700000000000001px Calibri, sans-serif
 set font=11px sans-serif
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
@@ -2314,12 +2372,12 @@ stroke ss=#e0e0e0 lw=0.5 dash=
 set fillStyle=#555
 set textAlign=right
 set textBaseline=middle
-fillText "0" 108.1714,312.95 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "0" 107.78,312.95 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 112.1714,312.95
+moveTo 111.78,312.95
 lineTo 116.1,312.95
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -2329,12 +2387,12 @@ beginPath
 moveTo 116.1,277.2679
 lineTo 540,277.2679
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "1" 108.1714,277.2679 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "1" 107.78,277.2679 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 112.1714,277.2679
+moveTo 111.78,277.2679
 lineTo 116.1,277.2679
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -2344,12 +2402,12 @@ beginPath
 moveTo 116.1,241.5857
 lineTo 540,241.5857
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "2" 108.1714,241.5857 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "2" 107.78,241.5857 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 112.1714,241.5857
+moveTo 111.78,241.5857
 lineTo 116.1,241.5857
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -2359,12 +2417,12 @@ beginPath
 moveTo 116.1,205.9036
 lineTo 540,205.9036
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "3" 108.1714,205.9036 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "3" 107.78,205.9036 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 112.1714,205.9036
+moveTo 111.78,205.9036
 lineTo 116.1,205.9036
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -2374,12 +2432,12 @@ beginPath
 moveTo 116.1,170.2214
 lineTo 540,170.2214
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "4" 108.1714,170.2214 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "4" 107.78,170.2214 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 112.1714,170.2214
+moveTo 111.78,170.2214
 lineTo 116.1,170.2214
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -2389,12 +2447,12 @@ beginPath
 moveTo 116.1,134.5393
 lineTo 540,134.5393
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "5" 108.1714,134.5393 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "5" 107.78,134.5393 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 112.1714,134.5393
+moveTo 111.78,134.5393
 lineTo 116.1,134.5393
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -2404,12 +2462,12 @@ beginPath
 moveTo 116.1,98.8571
 lineTo 540,98.8571
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "6" 108.1714,98.8571 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "6" 107.78,98.8571 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 112.1714,98.8571
+moveTo 111.78,98.8571
 lineTo 116.1,98.8571
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -2419,12 +2477,12 @@ beginPath
 moveTo 116.1,63.175
 lineTo 540,63.175
 stroke ss=#e0e0e0 lw=0.5 dash=
-fillText "7" 108.1714,63.175 fs=#555 font=11px sans-serif al=right bl=middle
+fillText "7" 107.78,63.175 fs=#555 font=11px sans-serif al=right bl=middle
 set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 112.1714,63.175
+moveTo 111.78,63.175
 lineTo 116.1,63.175
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -2444,54 +2502,60 @@ moveTo 116.1,63.175
 lineTo 116.1,312.95
 stroke ss=#888 lw=1 dash=
 restore
+set textBaseline=alphabetic
+set textAlign=start
+set font=1000px sans-serif
+set textAlign=right
+set textBaseline=middle
+set font=11px sans-serif
 set textAlign=center
 set textBaseline=top
-fillText "0" 116.1,320.8786 fs=#555 font=11px sans-serif al=center bl=top
+fillText "0" 116.1,321.27 fs=#555 font=11px sans-serif al=center bl=top
 setLineDash
 beginPath
-moveTo 116.1,316.8786
+moveTo 116.1,317.27
 lineTo 116.1,312.95
 stroke ss=#888 lw=1 dash=
 setLineDash
-fillText "1" 186.75,320.8786 fs=#555 font=11px sans-serif al=center bl=top
+fillText "1" 186.75,321.27 fs=#555 font=11px sans-serif al=center bl=top
 setLineDash
 beginPath
-moveTo 186.75,316.8786
+moveTo 186.75,317.27
 lineTo 186.75,312.95
 stroke ss=#888 lw=1 dash=
 setLineDash
-fillText "2" 257.4,320.8786 fs=#555 font=11px sans-serif al=center bl=top
+fillText "2" 257.4,321.27 fs=#555 font=11px sans-serif al=center bl=top
 setLineDash
 beginPath
-moveTo 257.4,316.8786
+moveTo 257.4,317.27
 lineTo 257.4,312.95
 stroke ss=#888 lw=1 dash=
 setLineDash
-fillText "3" 328.05,320.8786 fs=#555 font=11px sans-serif al=center bl=top
+fillText "3" 328.05,321.27 fs=#555 font=11px sans-serif al=center bl=top
 setLineDash
 beginPath
-moveTo 328.05,316.8786
+moveTo 328.05,317.27
 lineTo 328.05,312.95
 stroke ss=#888 lw=1 dash=
 setLineDash
-fillText "4" 398.7,320.8786 fs=#555 font=11px sans-serif al=center bl=top
+fillText "4" 398.7,321.27 fs=#555 font=11px sans-serif al=center bl=top
 setLineDash
 beginPath
-moveTo 398.7,316.8786
+moveTo 398.7,317.27
 lineTo 398.7,312.95
 stroke ss=#888 lw=1 dash=
 setLineDash
-fillText "5" 469.35,320.8786 fs=#555 font=11px sans-serif al=center bl=top
+fillText "5" 469.35,321.27 fs=#555 font=11px sans-serif al=center bl=top
 setLineDash
 beginPath
-moveTo 469.35,316.8786
+moveTo 469.35,317.27
 lineTo 469.35,312.95
 stroke ss=#888 lw=1 dash=
 setLineDash
-fillText "6" 540,320.8786 fs=#555 font=11px sans-serif al=center bl=top
+fillText "6" 540,321.27 fs=#555 font=11px sans-serif al=center bl=top
 setLineDash
 beginPath
-moveTo 540,316.8786
+moveTo 540,317.27
 lineTo 540,312.95
 stroke ss=#888 lw=1 dash=
 setLineDash
@@ -2589,6 +2653,10 @@ restore"
 
 exports[`renderChart draw-call signature (characterization) > is stable for: stackedArea 1`] = `
 "save
+set font=1000px sans-serif
+set font=10px sans-serif
+set font=1000px sans-serif
+set font=10px sans-serif
 save
 set font=10.5px sans-serif
 restore
@@ -2668,7 +2736,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,335.45
+moveTo 84.48,335.45
 lineTo 88.8,335.45
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#ED7D31
@@ -2681,7 +2749,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,303.5778
+moveTo 84.48,303.5778
 lineTo 88.8,303.5778
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#ED7D31
@@ -2692,7 +2760,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,271.7056
+moveTo 84.48,271.7056
 lineTo 88.8,271.7056
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#ED7D31
@@ -2703,7 +2771,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,239.8333
+moveTo 84.48,239.8333
 lineTo 88.8,239.8333
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#ED7D31
@@ -2714,7 +2782,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,207.9611
+moveTo 84.48,207.9611
 lineTo 88.8,207.9611
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#ED7D31
@@ -2725,7 +2793,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,176.0889
+moveTo 84.48,176.0889
 lineTo 88.8,176.0889
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#ED7D31
@@ -2736,7 +2804,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,144.2167
+moveTo 84.48,144.2167
 lineTo 88.8,144.2167
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#ED7D31
@@ -2747,7 +2815,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,112.3444
+moveTo 84.48,112.3444
 lineTo 88.8,112.3444
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#ED7D31
@@ -2758,7 +2826,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,80.4722
+moveTo 84.48,80.4722
 lineTo 88.8,80.4722
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#ED7D31
@@ -2769,7 +2837,7 @@ set strokeStyle=#aaa
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 84.8714,48.6
+moveTo 84.48,48.6
 lineTo 88.8,48.6
 stroke ss=#aaa lw=1 dash=
 set strokeStyle=#ED7D31
@@ -2784,25 +2852,25 @@ lineTo 620,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 beginPath
-moveTo 88.8,339.3786
+moveTo 88.8,339.77
 lineTo 88.8,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 265.8667,339.3786
+moveTo 265.8667,339.77
 lineTo 265.8667,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 442.9333,339.3786
+moveTo 442.9333,339.77
 lineTo 442.9333,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 620,339.3786
+moveTo 620,339.77
 lineTo 620,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
@@ -2827,9 +2895,15 @@ restore"
 
 exports[`renderChart draw-call signature (characterization) > is stable for: stackedBar+legendBottom 1`] = `
 "save
+set font=1000px sans-serif
+set font=10px sans-serif
+set font=1000px sans-serif
+set font=10px sans-serif
 save
 set font=10.5px sans-serif
 restore
+set font=1000px sans-serif
+set font=10.5px sans-serif
 set font=11px sans-serif
 set font=10.5px sans-serif
 set font=bold 14.700000000000001px Calibri, sans-serif
@@ -2922,85 +2996,85 @@ lineTo 632.8,316.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 beginPath
-moveTo 37.2714,316.95
+moveTo 36.88,316.95
 lineTo 41.2,316.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 37.2714,288.7528
+moveTo 36.88,288.7528
 lineTo 41.2,288.7528
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 37.2714,260.5556
+moveTo 36.88,260.5556
 lineTo 41.2,260.5556
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 37.2714,232.3583
+moveTo 36.88,232.3583
 lineTo 41.2,232.3583
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 37.2714,204.1611
+moveTo 36.88,204.1611
 lineTo 41.2,204.1611
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 37.2714,175.9639
+moveTo 36.88,175.9639
 lineTo 41.2,175.9639
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 37.2714,147.7667
+moveTo 36.88,147.7667
 lineTo 41.2,147.7667
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 37.2714,119.5694
+moveTo 36.88,119.5694
 lineTo 41.2,119.5694
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 37.2714,91.3722
+moveTo 36.88,91.3722
 lineTo 41.2,91.3722
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 37.2714,63.175
+moveTo 36.88,63.175
 lineTo 41.2,63.175
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 41.2,320.8786
+moveTo 41.2,321.27
 lineTo 41.2,316.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 238.4,320.8786
+moveTo 238.4,321.27
 lineTo 238.4,316.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 435.6,320.8786
+moveTo 435.6,321.27
 lineTo 435.6,316.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 632.8,320.8786
+moveTo 632.8,321.27
 lineTo 632.8,316.95
 stroke ss=#aaa lw=1 dash=
 setLineDash
@@ -3020,9 +3094,15 @@ restore"
 
 exports[`renderChart draw-call signature (characterization) > is stable for: stackedBarPct+legendLeft 1`] = `
 "save
+set font=1000px sans-serif
+set font=10px sans-serif
+set font=1000px sans-serif
+set font=10px sans-serif
 save
 set font=10.5px sans-serif
 restore
+set font=1000px sans-serif
+set font=10.5px sans-serif
 set font=11px sans-serif
 set font=10.5px sans-serif
 save
@@ -3115,91 +3195,91 @@ lineTo 632.8,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 beginPath
-moveTo 130.4714,335.45
+moveTo 130.08,335.45
 lineTo 134.4,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 130.4714,304.915
+moveTo 130.08,304.915
 lineTo 134.4,304.915
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 130.4714,274.38
+moveTo 130.08,274.38
 lineTo 134.4,274.38
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 130.4714,243.845
+moveTo 130.08,243.845
 lineTo 134.4,243.845
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 130.4714,213.31
+moveTo 130.08,213.31
 lineTo 134.4,213.31
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 130.4714,182.775
+moveTo 130.08,182.775
 lineTo 134.4,182.775
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 130.4714,152.24
+moveTo 130.08,152.24
 lineTo 134.4,152.24
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 130.4714,121.705
+moveTo 130.08,121.705
 lineTo 134.4,121.705
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 130.4714,91.17
+moveTo 130.08,91.17
 lineTo 134.4,91.17
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 130.4714,60.635
+moveTo 130.08,60.635
 lineTo 134.4,60.635
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 130.4714,30.1
+moveTo 130.08,30.1
 lineTo 134.4,30.1
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 134.4,339.3786
+moveTo 134.4,339.77
 lineTo 134.4,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 300.5333,339.3786
+moveTo 300.5333,339.77
 lineTo 300.5333,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 466.6667,339.3786
+moveTo 466.6667,339.77
 lineTo 466.6667,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
 setLineDash
 beginPath
-moveTo 632.8,339.3786
+moveTo 632.8,339.77
 lineTo 632.8,335.45
 stroke ss=#aaa lw=1 dash=
 setLineDash
@@ -3219,6 +3299,10 @@ restore"
 
 exports[`renderChart draw-call signature (characterization) > is stable for: stackedLine+midCat 1`] = `
 "save
+set font=1000px sans-serif
+set font=10px sans-serif
+set font=1000px sans-serif
+set font=10px sans-serif
 set font=16.2px sans-serif
 set textBaseline=middle
 set strokeStyle=#aaa
@@ -3229,7 +3313,7 @@ stroke ss=#aaa lw=1 dash=
 set strokeStyle=#888
 setLineDash
 beginPath
-moveTo 51.8543,335.45
+moveTo 53.32,335.45
 lineTo 57.64,335.45
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#aaa
@@ -3247,7 +3331,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 51.8543,301.5222
+moveTo 53.32,301.5222
 lineTo 57.64,301.5222
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -3262,7 +3346,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 51.8543,267.5944
+moveTo 53.32,267.5944
 lineTo 57.64,267.5944
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -3277,7 +3361,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 51.8543,233.6667
+moveTo 53.32,233.6667
 lineTo 57.64,233.6667
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -3292,7 +3376,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 51.8543,199.7389
+moveTo 53.32,199.7389
 lineTo 57.64,199.7389
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -3307,7 +3391,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 51.8543,165.8111
+moveTo 53.32,165.8111
 lineTo 57.64,165.8111
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -3322,7 +3406,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 51.8543,131.8833
+moveTo 53.32,131.8833
 lineTo 57.64,131.8833
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -3337,7 +3421,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 51.8543,97.9556
+moveTo 53.32,97.9556
 lineTo 57.64,97.9556
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -3352,7 +3436,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 51.8543,64.0278
+moveTo 53.32,64.0278
 lineTo 57.64,64.0278
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -3367,7 +3451,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 51.8543,30.1
+moveTo 53.32,30.1
 lineTo 57.64,30.1
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#e0e0e0
@@ -3426,7 +3510,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 57.64,341.2357
+moveTo 57.64,339.77
 lineTo 57.64,335.45
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#ED7D31
@@ -3436,7 +3520,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 338.82,341.2357
+moveTo 338.82,339.77
 lineTo 338.82,335.45
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#ED7D31
@@ -3446,7 +3530,7 @@ set strokeStyle=#888
 set lineWidth=1
 setLineDash
 beginPath
-moveTo 620,341.2357
+moveTo 620,339.77
 lineTo 620,335.45
 stroke ss=#888 lw=1 dash=
 set strokeStyle=#ED7D31

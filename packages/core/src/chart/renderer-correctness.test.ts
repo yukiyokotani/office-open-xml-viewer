@@ -848,7 +848,11 @@ function isSurfaceMaterialColor(fillStyle: string, baseHex: string): boolean {
 
 /** Minimal recording 2D context: captures fillRect + fillText, tracks the
  *  handful of state props the renderer reads, and models text width. */
-function recordingCtx(measureOverride?: (text: string, fontPx: number) => number | null): Recorded {
+function recordingCtx(
+  measureOverride?: (text: string, fontPx: number) => number | null,
+  /** Font box ascent in em per CSS font; no font box when omitted. */
+  ascentEm?: (font: string) => number,
+): Recorded {
   const rects: RectCall[] = [];
   const strokeRects: StrokeRectCall[] = [];
   const texts: TextCall[] = [];
@@ -898,7 +902,10 @@ function recordingCtx(measureOverride?: (text: string, fontPx: number) => number
       if (prop in state && typeof state[prop] !== 'function') return state[prop];
       switch (prop) {
         case 'measureText':
-          return (t: string) => ({ width: textWidth(t) });
+          return (t: string) => ({
+            width: textWidth(t),
+            ...(ascentEm && { fontBoundingBoxAscent: ascentEm(String(state.font)) * fontPx(String(state.font)) }),
+          });
         case 'fillRect':
           return (x: number, y: number, w: number, h: number) => {
             paintEvents.push({ kind: 'rect', fillStyle: String(state.fillStyle) });
@@ -13700,8 +13707,8 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
       valMin: 0,
       valMax: 1,
       catAxisMajorUnit: 1,
-      catAxisFontSizeHpt: 1400,
-      valAxisFontSizeHpt: 1400,
+      catAxisFontSizeHpt: 1500,
+      valAxisFontSizeHpt: 1500,
       valAxisMajorUnit: 1,
       catAxisMajorTickMark: 'out',
       valAxisMajorTickMark: 'out',
@@ -13722,12 +13729,12 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
       segment.length === 2
       && Math.abs(segment[0].x - (xZero as TextCall).x) < 0.001
       && Math.abs(segment[0].x - segment[1].x) < 0.001
-      && Math.abs(Math.abs(segment[1].y - segment[0].y) - 5) < 0.001);
+      && Math.abs(Math.abs(segment[1].y - segment[0].y) - 4) < 0.001);
     const yTick = rec.segments.find(segment =>
       segment.length === 2
       && Math.abs(segment[0].y - (yZero as TextCall).y) < 0.001
       && Math.abs(segment[0].y - segment[1].y) < 0.001
-      && Math.abs(Math.abs(segment[1].x - segment[0].x) - 5) < 0.001);
+      && Math.abs(Math.abs(segment[1].x - segment[0].x) - 4) < 0.001);
     expect(xTick).toBeDefined();
     expect(yTick).toBeDefined();
 
@@ -15725,18 +15732,18 @@ describe('CH9 — line/area smooth splines (§21.2.2.194)', () => {
       catAxisMajorTickMark: 'cross',
       catAxisMinorTickMark: 'cross',
       catAxisFontItalic: true,
-      catAxisFontSizeHpt: 1400,
+      catAxisFontSizeHpt: 1500,
     });
     renderChart(ticks.ctx, model, RECT, 1);
     const categoryTicks = ticks.segs.filter(segment =>
       segment.ss === '#123456'
       && Math.abs(segment.x1 - segment.x0) < 0.001
-      && Math.abs(segment.y1 - segment.y0) <= 8);
+      && Math.abs(segment.y1 - segment.y0) <= 8.01);
     expect(categoryTicks).toHaveLength(11);
     const byLength = (length: number) => categoryTicks.filter(segment =>
       Math.abs(Math.abs(segment.y1 - segment.y0) - length) < 0.001);
-    const boundaryTicks = byLength(5).sort((left, right) => left.x0 - right.x0);
-    const centreTicks = byLength(3.75).sort((left, right) => left.x0 - right.x0);
+    const boundaryTicks = byLength(8).sort((left, right) => left.x0 - right.x0);
+    const centreTicks = byLength(6).sort((left, right) => left.x0 - right.x0);
     expect(boundaryTicks).toHaveLength(6);
     expect(centreTicks).toHaveLength(5);
     expect(boundaryTicks[0].x0).toBeLessThan(centreTicks[0].x0);
@@ -22405,7 +22412,7 @@ describe('surface contour charts', () => {
       valMin: 0,
       valMax: 100,
       valAxisHidden: true,
-      catAxisFontSizeHpt: 1400,
+      catAxisFontSizeHpt: 1500,
       catAxisLineColor: 'AA0000',
       catAxisLineHidden: false,
       catAxisMajorTickMark: 'cross',
@@ -22436,25 +22443,25 @@ describe('surface contour charts', () => {
     const categoryTicks = rec.segs.filter(segment =>
       segment.ss === '#AA0000'
       && Math.abs(segment.x1 - segment.x0) < 0.01
-      && Math.abs(segment.y1 - segment.y0) <= 6.01
+      && Math.abs(segment.y1 - segment.y0) <= 8.01
     );
     expect(categoryTicks.filter(segment =>
-      Math.abs(Math.abs(segment.y1 - segment.y0) - 5) < 0.01
+      Math.abs(Math.abs(segment.y1 - segment.y0) - 8) < 0.01
     )).toHaveLength(5);
     expect(categoryTicks.filter(segment =>
-      Math.abs(Math.abs(segment.y1 - segment.y0) - 3.75) < 0.01
+      Math.abs(Math.abs(segment.y1 - segment.y0) - 6) < 0.01
     )).toHaveLength(4);
 
     const seriesTicks = rec.segs.filter(segment =>
       segment.ss === '#0000AA'
       && Math.abs(segment.y1 - segment.y0) < 0.01
-      && Math.abs(segment.x1 - segment.x0) <= 6.01
+      && Math.abs(segment.x1 - segment.x0) <= 8.01
     );
     expect(seriesTicks.filter(segment =>
-      Math.abs(Math.abs(segment.x1 - segment.x0) - 5) < 0.01
+      Math.abs(Math.abs(segment.x1 - segment.x0) - 8) < 0.01
     )).toHaveLength(5);
     expect(seriesTicks.filter(segment =>
-      Math.abs(Math.abs(segment.x1 - segment.x0) - 3.75) < 0.01
+      Math.abs(Math.abs(segment.x1 - segment.x0) - 6) < 0.01
     )).toHaveLength(4);
   });
 
@@ -26090,58 +26097,103 @@ describe('per-rendered-size preparation failures and sizes', () => {
 
 describe('classic axis tick length (Office vector exports)', () => {
   const axis = { min: 0, max: 60, title: null, hidden: false, formatCode: null, lineHidden: false };
-  const marks = (color: string) => ({
-    lineColor: color, majorTickMark: 'out', minorTickMark: 'out', fontSizeHpt: 1400,
-  });
+  // Two faces of one size, told apart by their ascent only.
+  const ascentEm = (font: string): number =>
+    (font.includes('"Tall"') ? 1.2 : 0.75) + (font.includes('bold ') ? 0.06 : 0) + (font.includes('italic ') ? 0.03 : 0);
   /** Distinct lengths of the short strokes in one axis colour. */
-  const lengths = (over: Partial<ChartModel>, color: string, scale = 1): number[] => {
-    const rec = recordingCtx();
+  const lengths = (over: Partial<ChartModel>, color: string, scale = 1, rect = RECT, ascent = ascentEm): number[] => {
+    const rec = recordingCtx(undefined, ascent);
     renderChart(rec.ctx, baseModel({
       chartType: 'clusteredBar', categories: ['1', '2', '3'], valMin: 0, valMax: 60, valAxisMajorUnit: 30,
       valAxisMinorUnit: 10, catAxisMajorUnit: 1, catAxisMinorUnit: 0.5,
       series: [series({ values: [20, 50, 30], showMarker: false })],
       catAxisLineColor: 'AA0000', valAxisLineColor: '00AA00',
       catAxisMajorTickMark: 'out', valAxisMajorTickMark: 'out', valAxisMinorTickMark: 'out',
-      catAxisFontSizeHpt: 700, valAxisFontSizeHpt: 1400,
+      catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000, catAxisFontFace: 'Tall', valAxisFontFace: 'Low',
       ...(over.chartType === 'surface' ? {
         threeD: { rotationX: 90, rotationY: 0, perspective: 0, rightAngleAxes: false },
         series: [1, 2, 3].map(row => series({ name: `Y${row}`, values: [20 * row, 10, 30] })),
       } : {}),
       ...over,
-    }), RECT, scale);
+    }), rect, scale);
     return [...new Set(rec.strokedPaths
       .filter(path => path.strokeStyle === color && path.points.length === 2)
       .map(({ points: [a, b] }) => Number(Math.hypot(a.x - b.x, a.y - b.y).toFixed(3)))
       .filter(length => length < 40))].sort((a, b) => a - b);
   };
+  const types = ['clusteredBar', 'clusteredBarH', 'line', 'area', 'scatter', 'surface'];
 
-  it.each(['clusteredBar', 'clusteredBarH', 'line', 'area', 'scatter', 'surface'])(
-    '%s: a major tick is 5/14 em of its own axis label font', chartType => {
-      expect(lengths({ chartType }, '#AA0000')).toContain(2.5);
-      expect(lengths({ chartType }, '#AA0000', 2)).toContain(5);
-      // Not a function of the line width.
-      expect(lengths({ chartType, catAxisLineWidthEmu: 38_100 }, '#AA0000')).toContain(2.5);
-      if (chartType !== 'surface') expect(lengths({ chartType }, '#00AA00')).toEqual([3.75, 5]);
-    });
-
-  it('keeps the total length for a cross tick', () => {
-    expect(lengths({ valAxisMajorTickMark: 'cross', valAxisMinorTickMark: 'none' }, '#00AA00')).toEqual([5]);
+  it.each(types)('%s: a major tick is 1/3 of the ascent of its own label face', chartType => {
+    expect(lengths({ chartType }, '#AA0000')).toContain(4);
+    expect(lengths({ chartType }, '#AA0000', 2)).toContain(8);
+    // Not a function of the line width.
+    expect(lengths({ chartType, catAxisLineWidthEmu: 38_100 }, '#AA0000')).toContain(4);
+    if (chartType !== 'surface') {
+      expect(lengths({ chartType }, '#00AA00')).toEqual([1.875, 2.5]);
+      expect(lengths({ chartType, valAxisFontBold: true, valAxisFontItalic: true }, '#00AA00')).toEqual([2.1, 2.8]);
+    }
   });
 
-  it('uses the label font of a secondary axis', () => {
+  it.each(types)('%s: a cross tick has the full length on both sides', chartType => {
+    expect(lengths({ chartType, catAxisMajorTickMark: 'cross' }, '#AA0000')).toContain(8);
+    if (chartType !== 'surface') {
+      expect(lengths({
+        chartType, valAxisMajorTickMark: 'cross', valAxisMinorTickMark: 'cross',
+      }, '#00AA00')).toEqual([3.75, 5]);
+    }
+  });
+
+  it.each(types)('%s: ticks of an axis without a font size follow the chart scale', chartType => {
+    const unsized: Partial<ChartModel> = {
+      chartType, catAxisFontSizeHpt: null, valAxisFontSizeHpt: null, valAxisMinorTickMark: 'none',
+    };
+    const doubled = { ...RECT, w: RECT.w * 2, h: RECT.h * 2 };
+    for (const color of chartType === 'surface' ? ['#AA0000'] : ['#AA0000', '#00AA00']) {
+      expect(lengths(unsized, color, 2, doubled)[0]).toBeCloseTo(2 * lengths(unsized, color)[0], 2);
+    }
+  });
+
+  it('assumes a generic ascent when the canvas reports no font box', () => {
+    expect(lengths({ valAxisMinorTickMark: 'none' }, '#00AA00', 1, RECT, () => NaN)).toEqual([2.667]);
+  });
+
+  it('uses the label face of a secondary axis', () => {
     const second = { values: [1, 2, 3], useSecondaryAxis: true, showMarker: false };
+    const marks = {
+      lineColor: '0000AA', majorTickMark: 'out', minorTickMark: 'out', fontSizeHpt: 1200, fontFace: 'Tall',
+    };
     for (const chartType of ['line', 'area', 'clusteredBar']) {
       expect(lengths({
         chartType, series: [series({ values: [20, 50, 30] }), series({ ...second, seriesType: chartType === 'area' ? 'area' : 'line' })],
-        secondaryValAxis: { ...axis, ...marks('0000AA') },
-      }, '#0000AA')[0]).toBeCloseTo(3.75, 3);
+        secondaryValAxis: { ...axis, ...marks },
+      }, '#0000AA')[0]).toBeCloseTo(3.6, 3);
     }
+    // The secondary X axis of a scatter chart is painted by the scatter family.
+    expect(lengths({
+      chartType: 'scatter',
+      series: [series({ values: [20, 50, 30] }), series({ ...second, seriesType: 'scatter' })],
+      secondaryValAxis: { ...axis, majorTickMark: 'out' },
+      secondaryCatAxis: { ...axis, ...marks, max: 3, majorUnit: 1, minorUnit: 0.5 },
+    }, '#0000AA')).toEqual([3.6, 4.8]);
+  });
+
+  it('keeps stock labels clear of the ticks of a large font', () => {
+    const rec = recordingCtx(undefined, () => 1);
+    renderChart(rec.ctx, baseModel({
+      chartType: 'stock', categories: ['a', 'b'], showLegend: false,
+      series: [[5, 6], [2, 3], [4, 4]].map((values, i) => series({ name: `s${i}`, values })),
+      valMin: 0, valMax: 6, catAxisLineColor: 'AA0000', catAxisMajorTickMark: 'out', catAxisFontSizeHpt: 3600,
+    }), { ...RECT, w: 800, h: 500 }, 1);
+    const tick = rec.strokedPaths.find(({ strokeStyle, points: [a, b] }) => strokeStyle === '#AA0000' && a.x === b?.x)!;
+    const label = rec.texts.find(text => text.text === 'a')!;
+    expect(label.y).toBeGreaterThanOrEqual(Math.max(tick.points[0].y, tick.points[1].y));
   });
 
   it('leaves ChartEx ticks alone', () => {
     const over: Partial<ChartModel> = { valAxisMinorTickMark: 'none', catAxisMajorTickMark: 'none' };
     expect(lengths({ ...over, chartType: 'waterfall' }, '#00AA00')).toEqual([6]);
-    const rec = recordingCtx();
+    expect(lengths({ ...over, chartType: 'waterfall', valAxisMajorTickMark: 'cross' }, '#00AA00')).toEqual([6]);
+    const rec = recordingCtx(undefined, ascentEm);
     renderBarChart(rec.ctx, chartExDelegateModel(baseModel({
       chartType: 'clusteredBar', categories: ['1'], series: [series({ values: [20] })],
       valAxisLineColor: '00AA00', valAxisMajorTickMark: 'out', valAxisFontSizeHpt: 1400,
