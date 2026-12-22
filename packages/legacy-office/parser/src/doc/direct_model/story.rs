@@ -2224,10 +2224,10 @@ mod tests {
         row
     }
 
-    fn row_cells_with_tc80(style: u16) -> Vec<u8> {
+    fn row_cells_with_tc80(style: u16, edge: [u8; 4]) -> Vec<u8> {
         let mut definition = vec![26, 0, 1, 0, 0, 0xe8, 3, 0, 0, 0, 0];
         for _ in 0..4 {
-            definition.extend([16, 1, 2, 0]); // blue Brc80, 2 pt
+            definition.extend(edge);
         }
         let mut row = [
             sprm(0x2416, &[1]),
@@ -3571,7 +3571,7 @@ mod tests {
             "a\u{7}\u{7}\r",
             &[
                 (0, 2, cell()),
-                (2, 3, row_cells_with_tc80(1)),
+                (2, 3, row_cells_with_tc80(1, [16, 1, 2, 0])),
                 (3, 4, Vec::new()),
             ],
             StyleFixture {
@@ -3584,6 +3584,27 @@ mod tests {
             [std::array::from_fn(|_| Some(("0000ff".into(), 2.0)))]
         );
         assert!(projected.unsupported_table);
+    }
+
+    #[test]
+    fn zero_tc80_edges_take_the_borders_of_the_table_style() {
+        let projected = project_table(
+            "a\u{7}\u{7}\r",
+            &[
+                (0, 2, cell()),
+                (2, 3, row_cells_with_tc80(1, [0; 4])),
+                (3, 4, Vec::new()),
+            ],
+            StyleFixture {
+                table_borders: true,
+                ..StyleFixture::default()
+            },
+        );
+        assert_eq!(
+            projected.borders,
+            [std::array::from_fn(|_| Some(("ff0000".into(), 1.0)))]
+        );
+        assert!(!projected.unsupported_table);
     }
 
     #[test]
