@@ -693,6 +693,7 @@ impl_retained_struct!(ChartModel {
     cat_axis_number_format,
     cat_axis_min,
     cat_axis_max,
+    title_overlay,
     title_manual_layout,
     plot_area_manual_layout,
     cartesian_auto_layout_profile,

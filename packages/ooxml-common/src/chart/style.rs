@@ -325,7 +325,7 @@ pub(super) fn extract_dpt_explosion(dpt_node: Node) -> Option<u32> {
 /// workbook, a 1900 or a 1904 one. The exports show the labels of date axes;
 /// data labels, value axes and category caches are inferred. The docx and pptx
 /// parsers correct the result for files of Office 2007
-/// ([`super::omitted_date1904_means_1900`]), the xlsx parser replaces it by the
+/// ([`super::Office2007Omissions`]), the xlsx parser replaces it by the
 /// date system of the workbook.
 pub(super) fn extract_chart_date1904(chart_space_root: Node) -> bool {
     match child(chart_space_root, "date1904") {
@@ -340,8 +340,8 @@ pub(super) fn extract_chart_date1904(chart_space_root: Node) -> bool {
 /// `<c:ser><c:smooth val>` (ECMA-376 §21.2.2.194) — line/area series smoothing
 /// flag. `ser_node` is the `<c:ser>` element. Returns `Some(true/false)` when
 /// the element is present (CT_Boolean: `val` implied true when omitted),
-/// `None` when the series has no `<c:smooth>` (straight-polyline default). Shared
-/// so the pptx and xlsx parsers honor the flag identically.
+/// `None` when the series has no `<c:smooth>`; the caller knows what the group
+/// makes of that. Shared so the pptx and xlsx parsers honor the flag identically.
 pub(super) fn extract_series_smooth(ser_node: Node) -> Option<bool> {
     child(ser_node, "smooth").map(|n| match n.attribute("val") {
         None => true, // element present, val implied true
@@ -567,8 +567,8 @@ pub(super) fn extract_disp_blanks_as(root: Node) -> Option<String> {
 
 /// `<c:chart><c:showDLblsOverMax>` (ECMA-376 §21.2.2.180). The element is a
 /// `CT_Boolean`, so a bare element implies true. Absence remains `None` to
-/// preserve the authored chart-level state; its effective schema behavior is
-/// false in the renderer.
+/// preserve the authored chart-level state. The renderer then shows the labels,
+/// as PowerPoint and Excel do; [`super::Office2007Omissions`] is the exception.
 pub(super) fn extract_show_data_labels_over_max(root: Node) -> Option<bool> {
     root.descendants()
         .find(|node| node.is_element() && node.tag_name().name() == "chart")

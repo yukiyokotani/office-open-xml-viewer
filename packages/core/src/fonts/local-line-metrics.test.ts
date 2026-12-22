@@ -10,10 +10,10 @@ function environment(height = 2355, clampPx = Infinity, heights: Record<string, 
   let appended = 0;
   const px = (font: string) => Math.min(Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? 0), clampPx);
   const familyOf = (css: string) => /px ("[^"]*")/.exec(css)?.[1] ?? '';
-  const probes: { style: { cssText: string }; textContent: string; readonly offsetHeight: number }[] = [];
+  const probes: { style: { cssText: string }; append(): void; readonly offsetHeight: number }[] = [];
   const newProbe = () => {
     const probe = {
-      style: { cssText: '' }, textContent: '',
+      style: { cssText: '' }, append() {},
       get offsetHeight() {
         reads++;
         return Math.round((heights[familyOf(probe.style.cssText).slice(1, -1)] ?? height) * px(probe.style.cssText) / 2048);
@@ -34,7 +34,7 @@ function environment(height = 2355, clampPx = Infinity, heights: Record<string, 
   const document = {
     fonts,
     body: { append() { appended++; } },
-    createElement: (tag: string) => tag === 'div' ? host : newProbe(),
+    createElement: (tag: string) => tag === 'div' ? host : tag === 'br' ? {} : newProbe(),
     defaultView: {
       getComputedStyle: (element: { style: { cssText: string } }) => ({
         fontFamily: computed.family ?? familyOf(element.style.cssText),
@@ -72,6 +72,18 @@ describe('loaded-face normal line measurement', () => {
     // An equal alias in another registration must not reuse this resource's gap.
     const other = environment(2268);
     expect(measureFace({ ...face } as FontFace, other)?.lineGapRatio).toBe(0);
+  });
+
+  it('measures the family of a face whose name comes back quoted', () => {
+    const heights = { 'Noto Sans JP': 2966 };
+    const face = { family: 'Noto Sans JP', weight: '400', style: 'normal', status: 'loaded' } as FontFace;
+    const bare = measureFace(face, environment(2355, Infinity, heights));
+    expect(bare?.lineGapRatio).toBe((2966 - 1825 - 443) / 2048);
+    for (const family of ['"Noto Sans JP"', "'Noto Sans JP'"]) {
+      const env = environment(2355, Infinity, heights);
+      expect(measureFace({ ...face, family } as FontFace, env)).toEqual(bare);
+      expect(env.probe.style.cssText).toContain('px "Noto Sans JP"');
+    }
   });
 
   it('normalizes by a linearly measured em when the engine clamps large sizes', () => {

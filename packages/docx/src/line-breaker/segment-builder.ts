@@ -42,10 +42,10 @@ import {
   wordDocumentCharacterCompressionApplies,
   wordJapanesePunctuationRetainedExtentPt,
   wordCompressedSpaceLineFitApplies,
-  wordLatinInterwordXavgFloorApplies,
   wordSourceRunSpaceContinuesSequence,
   wordBalancedConsecutiveSpaceCellApplies,
   wordBalancedLinesAndCharsGridDeltaFactor,
+  wordLatinSpaceFloorRatio,
   wordExternalLinkSyntaxBreakOffsets,
   isWordLineBreakDash,
   wordDashBreaksBefore,
@@ -62,6 +62,7 @@ import {
   balancedRunSpacingDoubles,
   balancedRunSpacingFlows,
   retainBalancedRunSpacing,
+  type BalancedRunSpacingDoubles,
 } from './balanced-run-spacing.js';
 import {
   COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION,
@@ -406,7 +407,7 @@ export function appendTextPiece(
     && effectiveCharacterSpacing === undefined && rubyGroup === undefined
     && fitTextRegionIndex === undefined && r.fitTextVal === undefined
     && acquiredTypography?.fitText === undefined ? true as const : undefined;
-  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH was measured in horizontal lines
+  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH was measured in horizontal lines and in turned cells,
   // outside fitText (a field result's too, which has no region index); a
   // complex-script or mapped-symbol piece declines at emission.
   const balancedRunSpacingPt = compatOf(environment).balanceSingleByteDoubleByteWidth
@@ -789,6 +790,7 @@ export function finalizeBuiltSegments(
   runs: readonly ParagraphLayoutRun[],
   environment: LineLayoutEnvironment,
   segs: LayoutSeg[],
+  balancedDoubles: BalancedRunSpacingDoubles | undefined,
 ): void {
   // Project acquisition-owned no-break ranges through the display case
   // transform and onto the single-font layout segments produced above.
@@ -1194,13 +1196,14 @@ export function finalizeBuiltSegments(
   }
 
   retainHorizontalPunctuationInkClearance(segs);
-  retainClosingPairAdvances(runs, environment, segs);
-  // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the marks keep their cells;
-  // the settled compressions become the capacities the line breaker draws on.
-  if (environment.punctuationCompressionOnDemand === true) {
+  // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND, WORD_LINE_END_PUNCTUATION_OVERHANG:
+  // the marks keep their cells; the settled compressions become the capacities the line breaker draws on.
+  if (environment.punctuationCompressionOnDemand !== undefined) {
     deferPunctuationCompressions(segs, (grapheme) => characterSpacingControlCompresses(
-      grapheme, environment.characterSpacingControl, environment.characterSpacingKeepsPunctuationCells === true));
+      grapheme, environment.characterSpacingControl, environment.characterSpacingKeepsPunctuationCells === true),
+      environment.punctuationCompressionOnDemand === 'overhang');
   }
+  retainClosingPairAdvances(environment, segs, balancedDoubles);
 }
 
 /** Paragraphs LIBREOFFICE_FONT_LINE_BOX leaves on Word's projection, as
@@ -1384,15 +1387,16 @@ export function buildSegments(
 
   appendRunsToSegments(runs, environment, segs, segmentBuildContext, selectedMetric);
 
-  finalizeBuiltSegments(runs, environment, segs);
-  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH, after every compression pass of
-  // finalizeBuiltSegments (deferPunctuationCompressions last): the automatic
-  // gap reads the same per-cluster judgement.
+  // One WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH judgement for the closed mark
+  // pairs, the spacing pass and the automatic gap.
   const balancedDoubles = compatOf(environment).balanceSingleByteDoubleByteWidth
     && balancedRunSpacingFlows(environment) ? balancedRunSpacingDoubles() : undefined;
+  finalizeBuiltSegments(runs, environment, segs, balancedDoubles);
+  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH, after every compression pass of
+  // finalizeBuiltSegments (deferPunctuationCompressions last).
   if (balancedDoubles) retainBalancedRunSpacing(segs, balancedDoubles);
   assignEastAsianAutoSpace(segs, environment, balancedDoubles);
-  withdrawMixedSpaceEligibilityOutsideScope(segs);
+  if (environment.punctuationCompressionOnDemand !== 'overhang') withdrawMixedSpaceEligibilityOutsideScope(segs);
 
   const nativeSourceText = environment.nativeUnitMinimumBandPt === undefined
     ? undefined : eligibleNativeSourceText(runs);
@@ -1404,10 +1408,10 @@ const GRAPHEME_EXTEND = /[\p{Grapheme_Extend}\u200D]/u;
 
 /**
  * Scope of WORD_COMPRESSED_SPACE_LINE_FIT (see its registered description):
- * the paragraph keeps the unchanged line breaker when a compressible closing
- * mark is directly followed by U+0020, where the registered rule records a
- * full retained cell that WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL does not
- * reproduce. Read on the paragraph's joined text, with extender-transparent
+ * a paragraph whose marks are compressed unconditionally
+ * (WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL) keeps the unchanged line breaker
+ * when a compressible closing mark is directly followed by U+0020, where the
+ * registered rule records a full retained cell. Read on the paragraph's joined text, with extender-transparent
  * base adjacency as well as scalar adjacency. This only withdraws unsupported
  * paragraphs; it cannot re-admit an excluded one. `texts` lists the segments
  * in order; `undefined` marks a non-text segment, which ends the adjacency.
@@ -2315,12 +2319,12 @@ function emitResolvedTextSegment(
     authoritativeSpan?.script ??
     (cs ? 'complexScript' : EAST_ASIAN_RE.test(text) ? 'eastAsia' : 'ascii');
   // WORD_LATIN_INTERWORD_XAVG_FLOOR: the document gate (compatibility mode,
-  // lineWrapLikeWord6, OpenType features, kerning threshold) lives with the
-  // rule; the four Times New Roman linesAndChars 100pt fits recorded there
-  // remain unexplained and do not justify a broader allowance or lower floor.
+  // OpenType features) is resolved in the profile. Four measured Times New
+  // Roman linesAndChars 100pt fits remain unexplained and do not justify a
+  // broader allowance or lower floor.
   const latinSpaceCompressionEligible =
     environment.characterSpacingControl === 'compressPunctuation' &&
-    wordLatinInterwordXavgFloorApplies(compatOf(environment), effectiveKerningThreshold != null) &&
+    compatOf(environment).latinInterwordXavgFloor &&
     // The xAvg floor was measured for horizontal Latin words; upright
     // vertical runs and tate-chu-yoko use distinct advance allocation.
     environment.verticalCJK !== true &&
@@ -2375,6 +2379,10 @@ function emitResolvedTextSegment(
         }
       : {}),
     ...(useFeEastAsianMetric ? { metricEastAsian: true as const } : {}),
+    ...(useFeEastAsianMetric && resolvedScript !== 'eastAsia' && !EAST_ASIAN_RE.test(text)
+      && resolvedSpan !== undefined && resolvedSpan.font.authoredFarEast !== true
+      && resourceFamilyLineMetric?.farEastCodePage !== true
+      ? { ownFaceGridCells: true as const } : {}),
     bold,
     italic,
     underline: base.underline,
@@ -2391,7 +2399,7 @@ function emitResolvedTextSegment(
     fontSource: resolvedSpan?.font.source,
     fontRoute: resolvedSpan?.fontRoute,
     resolvedLineHeightRatio: familyLineMetric?.lineHeightRatio,
-    resolvedLatinGridCellAllocation: resourceFamilyLineMetric?.farEastCodePage === false,
+    resolvedLatinGridCellAllocation: resourceFamilyLineMetric?.farEastCodePage !== undefined,
     ...(resourceFamilyLineMetric?.farEastCodePage === true
       ? { resolvedFarEastLineClass: true as const } : {}),
     ...(environment.verticalFrameLines ? { verticalFrameRun: environment.verticalFrameLines } : {}),
@@ -2404,7 +2412,12 @@ function emitResolvedTextSegment(
       : {}),
     resolvedEastAsianLineHeightRatio: familyLineMetric?.eastAsianLineHeightRatio,
     ...(latinSpaceAverageWidthRatio != null && latinSpaceAverageWidthRatio > 0
-      ? { latinSpaceAverageWidthRatio, latinSpaceCompressionEligible: true as const }
+      ? {
+          latinSpaceFloorRatio: wordLatinSpaceFloorRatio(
+            latinSpaceAverageWidthRatio, compatOf(environment).balanceSingleByteDoubleByteWidth,
+          ),
+          latinSpaceCompressionEligible: true as const,
+        }
       : {}),
     ...(mixedSpaceAverageWidthRatio != null && mixedSpaceAverageWidthRatio > 0
       ? { mixedSpaceAverageWidthRatio }
@@ -3000,6 +3013,7 @@ function appendRunsToSegments(
       segs.push({
         text: '',
         metricOnly: true,
+        ...(environment.layoutServices?.text.libreOfficeLineBoxes === true ? {} : { floatingAnchor: true as const }),
         ...(eastAsian ? { metricEastAsian: true as const } : {}),
         bold,
         italic,

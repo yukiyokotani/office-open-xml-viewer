@@ -1,7 +1,10 @@
 // Classic chart fonts helpers.
 import type { ChartModel } from '../../types/chart';
 import { LATIN_GENERIC_FACES } from '../../fonts/scripts.js';
+import { FONT_BOX_PROBE_PX } from '../../fonts/face-box.js';
+import { withProbeTextState } from '../../fonts/route-sentinels.js';
 import { fontFamilyKey } from '../../fonts/substitutions.js';
+import { SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM } from '../../text/synthetic-em-box.js';
 
 
 // ─── Font-face resolution (CH10) ─────────────────────────────────────────────
@@ -95,4 +98,23 @@ export function chartFontCss(
   italic = false,
 ): string {
   return `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fontSizePx}px ${fontFamily}`;
+}
+
+
+/** Font box per em: the ascent, and ascent and descent together. */
+export interface TextLineBox { ascent: number; height: number }
+
+/** Font box of the CSS font `font` at any size. It is measured at a large one,
+ *  because Chromium rounds a font box to whole pixels: up to 5 % of a 10 pt line,
+ *  which would leave out legend entries at some scales only. The context state is
+ *  restored. */
+export function textLineBox(ctx: CanvasRenderingContext2D, font: string): TextLineBox {
+  const box = withProbeTextState(ctx, () => {
+    ctx.font = font.replace(/[\d.]+px/, `${FONT_BOX_PROBE_PX}px`);
+    return ctx.measureText('0');
+  });
+  const ascent = box.fontBoundingBoxAscent / FONT_BOX_PROBE_PX;
+  return ascent > 0
+    ? { ascent, height: ascent + (box.fontBoundingBoxDescent || 0) / FONT_BOX_PROBE_PX }
+    : { ascent: SYNTHETIC_ASCENT_EM, height: SYNTHETIC_ASCENT_EM + SYNTHETIC_DESCENT_EM };
 }

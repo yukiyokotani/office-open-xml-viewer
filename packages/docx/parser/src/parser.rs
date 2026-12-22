@@ -2405,6 +2405,7 @@ fn finish_document_in_final_section(
         .1
         .font_size
         .unwrap_or(DEFAULT_FONT_SIZE);
+    let default_paragraph_style_id = default_paragraph_style_id(&environment.style_map);
 
     // ECMA-376 §17.8.3.10: font family classification from fontTable.xml.
     // Resolve via relationship (Type ending in "/fontTable"); fall back to
@@ -2613,6 +2614,7 @@ fn finish_document_in_final_section(
         settings: environment.document_settings,
         document_typography_settings: Some(crate::types::DocumentTypographySettingsWire {
             normal_style_font_size_pt,
+            default_paragraph_style_id: Some(default_paragraph_style_id),
         }),
         page_layout_settings: environment.page_layout_settings,
         note_layout_settings: environment.note_layout_settings,
@@ -5886,6 +5888,17 @@ mod font_table_tests {
     }
 }
 
+/// The style of a paragraph that names none: the document's default paragraph
+/// style (w:default="1") rather than the literal "Normal" — international
+/// templates often use locale-specific IDs ("a", "標準", etc.) for it, and
+/// contextualSpacing needs a stable ID to group adjacent paragraphs.
+fn default_paragraph_style_id(style_map: &StyleMap) -> String {
+    style_map
+        .default_para_style_id()
+        .unwrap_or("Normal")
+        .to_string()
+}
+
 #[cfg(test)]
 mod document_typography_settings_tests {
     use super::*;
@@ -5936,6 +5949,10 @@ mod document_typography_settings_tests {
         let typography = document.document_typography_settings.unwrap();
 
         assert_eq!(typography.normal_style_font_size_pt, 9.0);
+        assert_eq!(
+            typography.default_paragraph_style_id.as_deref(),
+            Some("DocumentDefault")
+        );
     }
 }
 
@@ -8200,9 +8217,9 @@ fn load_chart_map(
             &related_parts.image_relationships,
             &theme.chart_images,
         );
-        let mut dates_from_1900 = false;
+        let mut omissions = ooxml_common::chart::Office2007Omissions::default();
         let user_shapes_xml = parse_guarded(&xml).ok().and_then(|chart_doc| {
-            dates_from_1900 = ooxml_common::chart::omitted_date1904_means_1900(
+            omissions = ooxml_common::chart::Office2007Omissions::load(
                 |part| read_zip_string(zip, part).ok(),
                 &chart_doc,
             );
@@ -8228,7 +8245,7 @@ fn load_chart_map(
             // returned document. Each emitted DocRun clone is charged below.
             None,
         ) {
-            chart.date1904 &= !dates_from_1900;
+            omissions.apply(&mut chart);
             if let (Some(user_shapes_xml), Ok(chart_doc)) =
                 (user_shapes_xml.as_deref(), parse_guarded(&xml))
             {
@@ -9500,14 +9517,9 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         // hierarchy and ultimately defaults to true.
         adjust_right_ind: base_para.adjust_right_ind.unwrap_or(true),
         borders: base_para.para_borders.clone(),
-        // Fall back to the document's default paragraph style (w:default="1")
-        // rather than the literal "Normal" — international templates often use
-        // locale-specific IDs ("a", "標準", etc.) for the default style, and
-        // contextualSpacing needs a stable ID to group adjacent paragraphs.
         style_id: explicit_style_id
             .clone()
-            .or_else(|| style_map.default_para_style_id().map(str::to_string))
-            .or_else(|| Some("Normal".to_string())),
+            .or_else(|| Some(default_paragraph_style_id(style_map))),
         // Empty-paragraph metrics come from the paragraph-mark glyph, whose
         // formatting is the direct `pPr/rPr` (§17.3.1.29) layered over the style
         // chain — i.e. `mark_run`, not the content `base_run`.
@@ -30044,7 +30056,7 @@ mod anchor_image_relative_from_tests {
     }
 
     #[test]
-    fn docx_package_of_office_2007_reads_an_omitted_date1904_as_1900() {
+    fn docx_package_of_office_2007_reads_omitted_elements_its_own_way() {
         use std::io::Write;
         use zip::write::SimpleFileOptions;
 
@@ -30052,7 +30064,7 @@ mod anchor_image_relative_from_tests {
         let document_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart1.xml"/></Relationships>"#;
         let chart_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>"#;
         let app_xml = r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><AppVersion>12.0000</AppVersion></Properties>"#;
-        let date1904 = |office_2007: bool| {
+        let read = |office_2007: bool| {
             let mut bytes = Vec::new();
             let mut writer = zip::ZipWriter::new(Cursor::new(&mut bytes));
             crate::parser::write_test_content_types(&mut writer);
@@ -30078,7 +30090,11 @@ mod anchor_image_relative_from_tests {
                 .find_map(|element| match element {
                     BodyElement::Paragraph(paragraph) => {
                         paragraph.runs.iter().find_map(|run| match run {
-                            DocRun::Chart(chart) => Some(chart.chart.date1904),
+                            DocRun::Chart(chart) => Some((
+                                chart.chart.date1904,
+                                chart.chart.show_data_labels_over_max,
+                                chart.chart.series[0].smooth,
+                            )),
                             _ => None,
                         })
                     }
@@ -30086,8 +30102,8 @@ mod anchor_image_relative_from_tests {
                 })
                 .expect("classic chart run")
         };
-        assert!(date1904(false));
-        assert!(!date1904(true));
+        assert_eq!(read(false), (true, None, Some(true)));
+        assert_eq!(read(true), (false, Some(false), Some(false)));
     }
 
     #[test]

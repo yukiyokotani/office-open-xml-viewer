@@ -36,6 +36,7 @@ import {
   tableRowBoundaryFootprintsPt,
   type TablePrefixTracks,
 } from './table.js';
+import { tableCellBlockPlacement } from './table-cell-placement.js';
 import { footnoteIdsInRetainedSlice, refersToFootnote } from './note-reference-ownership.js';
 import {
   tableFragmentPastBandPt,
@@ -197,6 +198,8 @@ export interface PageDependentTableBlockRequest {
   readonly fieldPageIndex?: number;
   readonly acquired: ParagraphLayout | TableLayout;
   readonly verticalCellMode?: TableCellVerticalMode;
+  /** That cell is in a row of exact height. */
+  readonly verticalCellExactRow?: true;
   /** The cell's TableCellLayoutInput.anchorCellContentHeightPt. */
   readonly anchorCellContentHeightPt?: number | null;
   /** The cell's TableCellLayoutInput.splitRowFragment. */
@@ -975,6 +978,7 @@ function rowForOccurrence(
               ...repeatedHeaderFieldPage(ownership, context, row),
               acquired: block.layout,
               ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
+              ...(cell.verticalText && row.heightRule === 'exact' ? { verticalCellExactRow: true as const } : {}),
               ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
               ...(cell.splitRowFragment ? { splitRowFragment: true as const } : {}),
             }),
@@ -1551,6 +1555,7 @@ function rowPagePlacement(
               ...repeatedHeaderFieldPage(ownership, context, row),
               acquired: block.layout,
               ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
+              ...(cell.verticalText && row.heightRule === 'exact' ? { verticalCellExactRow: true as const } : {}),
               ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
               // The logical row is re-acquired for the fragment that lays it
               // out, so the overlay and its story take one placement.
@@ -1975,6 +1980,7 @@ function finalFrameRow(
             ...repeatedHeaderFieldPage(ownership, context, row),
             acquired: block.layout,
             ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
+              ...(cell.verticalText && row.heightRule === 'exact' ? { verticalCellExactRow: true as const } : {}),
               ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
               ...(cell.splitRowFragment ? { splitRowFragment: true as const } : {}),
             floatingTableExclusions: Object.freeze(exclusions),
@@ -2243,7 +2249,8 @@ function selectCell(
   if (cell.verticalText) {
     // ECMA-376 §17.4.72: rotated lines run along the row, so the block axis
     // is the cell width and cannot be sliced across a page break. The first
-    // fragment owns the whole rotated content.
+    // fragment owns the whole rotated content, acquired again at that
+    // fragment's length (WORD_ROTATED_CELL_BROKEN_ROW).
     const atStart = cursor.blockIndex === 0 && cursor.paragraphLineStart === 0;
     return {
       input: { ...cell, blocks: atStart ? cell.blocks : [] },
@@ -3206,6 +3213,8 @@ function firstCellAnchorPastPageBand(
   for (let rowIndex = 0; rowIndex < fragment.rows.length; rowIndex += 1) {
     const row = fragment.rows[rowIndex]!;
     for (const cell of row.cells) {
+      // The block positions of a turned cell run along its turned axis.
+      if (cell.verticalText) continue;
       for (const block of cell.blocks) {
         const paragraph = block.layout;
         if (paragraph.kind !== 'paragraph') continue;
@@ -3218,7 +3227,7 @@ function firstCellAnchorPastPageBand(
           // there, as it is painted (page-layers.ts).
           const bottomPt = (drawing.anchorLayer.cellTopVertical
             ? cell.contentBounds.yPt - (cell.blockShiftPt ?? 0) + drawing.flowBounds.yPt
-            : cell.contentBounds.yPt + block.offsetPt + drawing.flowBounds.yPt - paragraph.flowBounds.yPt)
+            : tableCellBlockPlacement(cell, block).yPt + drawing.flowBounds.yPt - paragraph.flowBounds.yPt)
             + drawing.flowBounds.heightPt;
           if (bottomPt > pageBottomPt + EPSILON_PT) return rowIndex;
         }

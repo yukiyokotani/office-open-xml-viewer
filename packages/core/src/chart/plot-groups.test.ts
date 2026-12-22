@@ -112,6 +112,30 @@ test('a line on deleted secondary categories shares the plot of horizontal bars'
   ]) expect(classicPlotDispatch(chart)).toBe('unsupported');
 });
 
+test('horizontal bars keep no group on a secondary value axis', () => {
+  // They have one value scale: bars of the second axis would be read off the
+  // first, a line would be missing. openpyxl writes the shared category axis.
+  const horizontal = (kinds: [Kind, Kind], groupAxis: object, axis: object = {}): ChartModel => {
+    const model = combo(kinds, { hidden: true });
+    const groups = (model.plotGroups as ChartPlotGroup[]).map(group => ({
+      ...group, ...(group.kind === 'bar' ? { barDirection: 'bar' } : {}),
+    }) as ChartPlotGroup);
+    groups[1] = { ...groups[1], ...groupAxis };
+    return {
+      ...model, chartType: 'clusteredBarH', plotGroups: groups,
+      secondaryValAxis: { ...model.secondaryValAxis, crosses: 'max', ...axis },
+    } as ChartModel;
+  };
+  const shared = { categoryAxis: 'primary', valueAxis: 'secondary' };
+  for (const chart of [
+    horizontal(['bar', 'bar'], shared), horizontal(['bar', 'bar'], shared, { hidden: true }),
+    horizontal(['bar', 'bar'], { categoryAxis: 'secondary', valueAxis: 'secondary' }),
+    horizontal(['bar', 'line'], shared), horizontal(['bar', 'area'], shared),
+  ]) expect(classicPlotDispatch(chart)).toBe('unsupported');
+  expect(classicPlotDispatch(horizontal(['bar', 'bar'], { categoryAxis: 'primary', valueAxis: 'primary' })))
+    .toBe('bar-combo');
+});
+
 test('bar routes keep a deleted secondary category axis they drew before sharing', () => {
   // A bar-only scene and the bar group of a bar + area pair reached their
   // routes whatever their category axis; a placeholder there would lose a
@@ -126,11 +150,9 @@ test('bar routes keep a deleted secondary category axis they drew before sharing
   (midCat.secondaryValAxis as { crossBetween?: string }).crossBetween = 'midCat';
   const areaMidCat = combo(['area', 'bar'], { hidden: true });
   (areaMidCat.secondaryValAxis as { crossBetween?: string }).crossBetween = 'midCat';
-  const horizontal = combo(['bar', 'bar'], { hidden: true });
-  for (const group of horizontal.plotGroups as ChartPlotGroup[]) group.barDirection = 'bar';
   const longer = combo(['bar', 'bar'], { hidden: true });
   longer.series[1] = { ...longer.series[1], categories: ['a', 'b', 'c', 'd'], values: [1, 2, 3, 4] };
-  for (const model of [...variants, midCat, areaMidCat, horizontal, longer]) {
+  for (const model of [...variants, midCat, areaMidCat, longer]) {
     expect(classicPlotDispatch(model)).toBe('bar-combo');
   }
   // Resolved by position, a reversed deleted axis kept the bar route too.

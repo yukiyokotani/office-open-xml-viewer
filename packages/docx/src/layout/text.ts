@@ -1389,7 +1389,8 @@ function chineseRangesKey(ranges: readonly TextShapeLanguageRange[]): string | f
   return key || false;
 }
 
-function scriptSlot(
+/** The §17.3.2.26 font slot of one scalar of a run. */
+export function scriptSlot(
   codePoint: number,
   forceComplex: boolean,
   hint: TextShapeRequest['fontHint'],

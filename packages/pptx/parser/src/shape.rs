@@ -144,7 +144,7 @@ mod chartex_sidecar_package_tests {
     }
 
     #[test]
-    fn pptx_package_of_office_2007_reads_an_omitted_date1904_as_1900() {
+    fn pptx_package_of_office_2007_reads_omitted_elements_its_own_way() {
         let content_types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>"#;
         let root_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdOffice" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>"#;
         let presentation_xml = r#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rIdSlide"/></p:sldIdLst><p:sldSz cx="9144000" cy="6858000"/></p:presentation>"#;
@@ -153,7 +153,7 @@ mod chartex_sidecar_package_tests {
         let slide_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/></Relationships>"#;
         let chart_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>"#;
         let app_xml = r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><AppVersion>12.0000</AppVersion></Properties>"#;
-        let date1904 = |office_2007: bool| {
+        let read = |office_2007: bool| {
             let mut bytes = Vec::new();
             let mut writer = zip::ZipWriter::new(Cursor::new(&mut bytes));
             let mut parts = vec![
@@ -180,10 +180,14 @@ mod chartex_sidecar_package_tests {
                 serde_json::from_str(&json).expect("presentation JSON");
             let chart = &presentation["slides"][0]["elements"][0]["chart"];
             assert!(chart.is_object());
-            chart["date1904"] == true
+            (
+                chart["date1904"] == true,
+                chart["showDataLabelsOverMax"].as_bool(),
+                chart["series"][0]["smooth"].as_bool(),
+            )
         };
-        assert!(date1904(false));
-        assert!(!date1904(true));
+        assert_eq!(read(false), (true, None, Some(true)));
+        assert_eq!(read(true), (false, Some(false), Some(false)));
     }
 
     #[test]
@@ -3568,11 +3572,11 @@ fn parse_graphic_frame(
                                 )
                             })
                     } else {
-                        let mut dates_from_1900 = false;
+                        let mut omissions = ooxml_common::chart::Office2007Omissions::default();
                         let user_shapes_xml = crate::parse_preflighted_pptx_xml(&chart_xml)
                             .ok()
                             .and_then(|chart_doc| {
-                                dates_from_1900 = ooxml_common::chart::omitted_date1904_means_1900(
+                                omissions = ooxml_common::chart::Office2007Omissions::load(
                                     |part| read_zip_str(zip, part).ok(),
                                     &chart_doc,
                                 );
@@ -3592,7 +3596,7 @@ fn parse_graphic_frame(
                             &image_resolver,
                         )
                         .map(|mut element| {
-                            element.chart.date1904 &= !dates_from_1900;
+                            omissions.apply(&mut element.chart);
                             element
                         })
                     };

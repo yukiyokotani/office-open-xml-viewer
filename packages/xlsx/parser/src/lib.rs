@@ -2382,21 +2382,26 @@ fn parse_projected_worksheet(
                         }
                         "expression" | "containsBlanks" | "notContainsBlanks" | "containsText"
                         | "notContainsText" | "beginsWith" | "endsWith" | "containsErrors"
-                        | "notContainsErrors" => {
-                            // For `containsBlanks`/`notContainsBlanks`/`containsText` etc.,
+                        | "notContainsErrors" | "timePeriod" => {
+                            // For `containsBlanks`/`containsText`/`timePeriod` etc.,
                             // Excel serializes an equivalent boolean formula (e.g.
                             // `LEN(TRIM(C8))>0`) as the rule's `<formula>` child
                             // (ECMA-376 §18.3.1.10). Evaluate as an expression rule.
-                            let formula = cf
-                                .children()
-                                .find(|n| {
-                                    n.is_element()
-                                        && is_x_ns(n.tag_name().namespace())
-                                        && n.tag_name().name() == "formula"
-                                })
-                                .and_then(|n| n.text())
-                                .unwrap_or("")
-                                .to_string();
+                            let period = cf
+                                .attribute("timePeriod")
+                                .filter(|_| kind == "timePeriod")
+                                .and_then(|period| time_period_formula(period, &sqref));
+                            let formula = period.unwrap_or_else(|| {
+                                cf.children()
+                                    .find(|n| {
+                                        n.is_element()
+                                            && is_x_ns(n.tag_name().namespace())
+                                            && n.tag_name().name() == "formula"
+                                    })
+                                    .and_then(|n| n.text())
+                                    .unwrap_or("")
+                                    .to_string()
+                            });
                             rules.push(CfRule::Expression {
                                 formula,
                                 dxf_id,
@@ -3456,6 +3461,31 @@ fn cell_range_from_corners(a: &str, b: &str) -> CellRange {
         left: col_a.min(col_b),
         right: col_a.max(col_b),
     }
+}
+
+/// The formula Excel writes for a date-occurring rule (§18.18.82
+/// ST_TimePeriod) on the ranges `sqref`, or None for an unknown period. Excel
+/// goes by the `timePeriod` attribute and ignores the rule's own formula where
+/// the two disagree (observed in a PDF export). Relative references are
+/// anchored at the top-left of all ranges together.
+fn time_period_formula(period: &str, sqref: &[CellRange]) -> Option<String> {
+    let template = match period {
+        "today" => "FLOOR(#,1)=TODAY()",
+        "yesterday" => "FLOOR(#,1)=TODAY()-1",
+        "tomorrow" => "FLOOR(#,1)=TODAY()+1",
+        "last7Days" => "AND(TODAY()-FLOOR(#,1)<=6,FLOOR(#,1)<=TODAY())",
+        "lastWeek" => "AND(TODAY()-ROUNDDOWN(#,0)>=(WEEKDAY(TODAY())),TODAY()-ROUNDDOWN(#,0)<(WEEKDAY(TODAY())+7))",
+        "thisWeek" => "AND(TODAY()-ROUNDDOWN(#,0)<=WEEKDAY(TODAY())-1,ROUNDDOWN(#,0)-TODAY()<=7-WEEKDAY(TODAY()))",
+        "nextWeek" => "AND(ROUNDDOWN(#,0)-TODAY()>(7-WEEKDAY(TODAY())),ROUNDDOWN(#,0)-TODAY()<(15-WEEKDAY(TODAY())))",
+        "lastMonth" => "AND(MONTH(#)=MONTH(EDATE(TODAY(),0-1)),YEAR(#)=YEAR(EDATE(TODAY(),0-1)))",
+        "thisMonth" => "AND(MONTH(#)=MONTH(TODAY()),YEAR(#)=YEAR(TODAY()))",
+        "nextMonth" => "AND(MONTH(#)=MONTH(EDATE(TODAY(),0+1)),YEAR(#)=YEAR(EDATE(TODAY(),0+1)))",
+        _ => return None,
+    };
+    let mut cell = String::new();
+    shared_formula::write_column(&mut cell, sqref.iter().map(|r| r.left).min()?, true);
+    cell.push_str(&sqref.iter().map(|r| r.top).min()?.to_string());
+    Some(template.replace('#', &cell))
 }
 
 fn parse_sqref(s: &str) -> Vec<CellRange> {
@@ -6012,7 +6042,7 @@ mod conditional_format_tests {
             "aboveAverage",
             "duplicateValues",
             "uniqueValues",
-            "timePeriod",
+            "expression",
             "colorScale",
             "dataBar",
             "iconSet",
@@ -6187,11 +6217,25 @@ mod conditional_format_tests {
             assert!(rule.get("min").is_none());
         }
         let standard = parse_cf_rules(
-            r#"<conditionalFormatting sqref="A1"><cfRule type="timePeriod" priority="1"><formula>TODAY()</formula></cfRule><cfRule type="timePeriod" priority="2"/></conditionalFormatting>"#,
+            r#"<conditionalFormatting sqref="A1"><cfRule type="timePeriod" priority="1"><formula>FLOOR(A1,1)=TODAY()</formula></cfRule><cfRule type="futureRule" priority="2"><formula>TRUE</formula></cfRule></conditionalFormatting>"#,
         );
         let rules = serde_json::to_value(standard).unwrap();
-        assert_eq!(rules[0]["unsupportedFormulaPhases"], 1);
-        assert!(rules[1].get("unsupportedFormulaPhases").is_none());
+        // Excel writes the date comparison of a timePeriod rule as its formula.
+        assert_eq!(rules[0]["type"], "expression");
+        assert_eq!(rules[0]["formula"], "FLOOR(A1,1)=TODAY()");
+        assert_eq!(rules[1]["unsupportedFormulaPhases"], 1);
+        // Excel goes by the attribute, whatever the formula says.
+        let period = |attributes: &str| {
+            let rules = parse_cf_rules(&format!(
+                r#"<conditionalFormatting sqref="AB6:AB8 C3:D5"><cfRule type="timePeriod" priority="1" {attributes}><formula>TRUE</formula></cfRule></conditionalFormatting>"#
+            ));
+            serde_json::to_value(rules).unwrap()[0]["formula"].clone()
+        };
+        assert_eq!(
+            period(r#"timePeriod="thisMonth""#),
+            "AND(MONTH(C3)=MONTH(TODAY()),YEAR(C3)=YEAR(TODAY()))"
+        );
+        assert_eq!(period(r#"timePeriod="someday""#), "TRUE");
     }
 
     #[test]
@@ -7046,6 +7090,26 @@ mod chartsheet_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn charts_of_office_2007_hide_labels_above_the_maximum_by_default() {
+        let read = |bytes: &[u8]| {
+            let json = parse_sheet_native(bytes, 0, "Map").expect("chart sheet");
+            let sheet: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let chart = &sheet["charts"][0]["chart"];
+            assert!(chart.is_object(), "{json}");
+            chart["showDataLabelsOverMax"].as_bool()
+        };
+        let mut bytes = chartsheet_bytes_with("", "");
+        assert_eq!(read(&bytes), None);
+        let mut zip = zip::ZipWriter::new_append(Cursor::new(&mut bytes)).unwrap();
+        zip.start_file("docProps/app.xml", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(br#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><AppVersion>12.0000</AppVersion></Properties>"#)
+            .unwrap();
+        zip.finish().unwrap();
+        assert_eq!(read(&bytes), Some(false));
     }
 
     fn chartsheet_archive() -> XlsxZip {

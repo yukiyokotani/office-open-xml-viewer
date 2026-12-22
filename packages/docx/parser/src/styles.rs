@@ -288,7 +288,8 @@ pub struct RunFmt {
     /// value is not kerned. Stored in POINTS (source is ST_HpsMeasure =
     /// half-points). Positive presence enables kerning (subject to the threshold);
     /// `None` = inherit, and "never set in the hierarchy" ⇒ no kerning at all
-    /// (Word's default is OFF, unlike Canvas's default `fontKerning='auto'`).
+    /// (Word's default is OFF, unlike Canvas's default `fontKerning='auto'`)
+    /// where the document has a `w:rPrDefault` ([`undeclared_run_defaults`]).
     /// `Some(0.0)` preserves an explicit override: DOCX layout applies the
     /// WORD_KERN_THRESHOLD_AUTHORITY zero-disables compatibility extension.
     pub kerning: Option<f64>,
@@ -986,6 +987,20 @@ fn max_style_inheritance_depth(styles: &HashMap<&str, Option<&str>>, limit: usiz
     deepest
 }
 
+/// The run defaults of a document without a `w:rPrDefault` element (§17.7.5.5),
+/// where the specification leaves them to the application: Word kerns its text
+/// at every size. Word for Windows 16.0.20625 (Japanese), 12 controls with five
+/// mark pairs at 1 to 36 pt and Latin pairs in Times New Roman, Calibri and
+/// Arial: no styles part, no styles, a Normal style alone and `w:docDefaults`
+/// without `w:rPrDefault` all kern in modes 14, 15 and without a mode, unless
+/// the run says `w:kern` 0; with an empty `w:rPrDefault` nothing is kerned.
+fn undeclared_run_defaults() -> RunFmt {
+    RunFmt {
+        kerning: Some(1.0),
+        ..RunFmt::default()
+    }
+}
+
 impl StyleMap {
     /// Style ID of the paragraph style marked `w:default="1"` in styles.xml.
     /// International templates may use non-English IDs (e.g. "a", "標準").
@@ -1032,13 +1047,13 @@ impl StyleMap {
         let root = doc.root_element();
         let mut styles: HashMap<String, StyleDef> = HashMap::new();
         let mut defaults_para = ParaFmt::default();
-        let mut defaults_run = RunFmt::default();
+        let mut defaults_run = undeclared_run_defaults();
         let mut doc_default_frame = false;
 
         // Parse docDefaults
         if let Some(dd) = child_w(root, "docDefaults") {
-            if let Some(rpr_def) = child_w(dd, "rPrDefault").and_then(|n| child_w(n, "rPr")) {
-                defaults_run = parse_run_fmt(rpr_def);
+            if let Some(rpr_def) = child_w(dd, "rPrDefault") {
+                defaults_run = child_w(rpr_def, "rPr").map_or_else(RunFmt::default, parse_run_fmt);
             }
             if let Some(ppr_def) = child_w(dd, "pPrDefault").and_then(|n| child_w(n, "pPr")) {
                 defaults_para = parse_para_fmt(ppr_def);
@@ -1220,7 +1235,7 @@ impl StyleMap {
             normal_para_style_id: None,
             table_styles: HashMap::new(),
             defaults_para: ParaFmt::default(),
-            defaults_run: RunFmt::default(),
+            defaults_run: undeclared_run_defaults(),
             default_para_style_id: None,
             default_table_style_id: None,
             doc_default_frame: false,
@@ -3612,6 +3627,29 @@ fn parse_tbl_style_def(style_node: roxmltree::Node, based_on: Option<String>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_document_without_run_defaults_kerns_its_text() {
+        let kerning = |styles: &str| {
+            let xml = format!(
+                r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{styles}</w:styles>"#
+            );
+            StyleMap::parse(&xml).resolve_para(None, None).1.kerning
+        };
+        for styles in [
+            "",
+            "<w:docDefaults/>",
+            "<w:docDefaults><w:pPrDefault/></w:docDefaults>",
+        ] {
+            assert_eq!(kerning(styles), Some(1.0), "{styles:?}");
+        }
+        let missing = StyleMap::empty().resolve_para(None, None).1;
+        assert_eq!(missing.kerning, Some(1.0));
+        for defaults in ["<w:rPrDefault/>", "<w:rPrDefault><w:rPr/></w:rPrDefault>"] {
+            let styles = format!("<w:docDefaults>{defaults}</w:docDefaults>");
+            assert_eq!(kerning(&styles), None, "{defaults}");
+        }
+    }
 
     #[test]
     fn public_margin_child_inherits_whole_table_border_carrier() {

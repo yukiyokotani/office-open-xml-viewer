@@ -81,6 +81,7 @@ pub(super) fn build(
     });
     let document_typography_settings = Some(DocumentTypographySettingsWire {
         normal_style_font_size_pt: facts.formatting.direct_normal_style_font_size_pt()?,
+        default_paragraph_style_id: None,
     });
 
     let mut budget = ModelBudget::new(max_bytes);
@@ -190,7 +191,13 @@ pub(super) fn build(
         }
 
         let (section_headers, section_footers) = header_resolver.project_section(
-            section_index,
+            headers::Section {
+                index: section_index,
+                title_page: ending
+                    .as_ref()
+                    .map_or(section.title_page, |ending| ending.title_page),
+                even_and_odd: section.even_and_odd_headers,
+            },
             &mut facts.formatting,
             &mut facts.pictures,
             &mut facts.floating,
@@ -3022,16 +3029,29 @@ mod tests {
             serde_json::to_value(actual).unwrap(),
             serde_json::to_value(expected).unwrap()
         );
-        let blank =
-            super::super::direct_model(&CompoundFile::open(&blank_header).unwrap(), 1024 * 1024)
-                .unwrap()
-                .document;
+        let blank = document_with_page_kinds(&blank_header, &[]);
         let authored = blank.headers.even.as_ref().expect("authored even header");
         assert_eq!(authored.body.len(), 1);
         let BodyElement::Paragraph(paragraph) = &authored.body[0] else {
             panic!("authored blank header remains an empty paragraph")
         };
         assert!(paragraph.runs.is_empty());
+    }
+
+    /// The model of `bytes` with fFacingPages set and sprmSFTitlePage set for
+    /// `title_sections`.
+    fn document_with_page_kinds(bytes: &[u8], title_sections: &[usize]) -> Document {
+        let mut dop = default_note_dop();
+        dop[0] |= 1;
+        super::super::with_acquired_doc(&CompoundFile::open(bytes).unwrap(), |mut facts| {
+            facts.document_settings = super::super::settings::from_dop(&dop)?;
+            for &section in title_sections {
+                facts.sections[section].show_first_page_stories();
+            }
+            super::build(facts, 1024 * 1024)
+        })
+        .unwrap()
+        .document
     }
 
     fn header_text(value: &docx_model::HeaderFooter) -> String {
@@ -3083,10 +3103,7 @@ mod tests {
         ];
         let bytes =
             source_with_typography("A\u{c}B\u{c}C\r", &sections, None, None, None, Some(&slots));
-        let document =
-            super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
-                .unwrap()
-                .document;
+        let document = document_with_page_kinds(&bytes, &[0, 1, 2]);
         let breaks: Vec<_> = document
             .body
             .iter()
@@ -3119,6 +3136,71 @@ mod tests {
             "FD"
         );
         assert_eq!(header_text(document.footers.first.as_ref().unwrap()), "FF");
+    }
+
+    #[test]
+    fn stories_no_page_shows_are_not_projected() {
+        let sections = [
+            (2, 0, 12_240, 15_840, 1, 720),
+            (4, 2, 12_240, 15_840, 1, 720),
+        ];
+        let mut slots = [None; 12];
+        slots[..6].copy_from_slice(&[
+            Some("HE\r"),
+            Some("HD\r"),
+            Some("FE\r"),
+            Some("FD\r"),
+            Some("HF\r"),
+            Some("FF\r"),
+        ]);
+        let bytes = source_with_typography("A\u{c}B\r", &sections, None, None, None, Some(&slots));
+        let shown = |stories: &docx_model::HeadersFooters| {
+            [&stories.even, &stories.default, &stories.first].map(Option::is_some)
+        };
+        let outline = |document: &Document| {
+            let ending = document
+                .body
+                .iter()
+                .find_map(|element| match element {
+                    BodyElement::SectionBreak {
+                        headers, footers, ..
+                    } => Some([shown(headers), shown(footers)]),
+                    _ => None,
+                })
+                .unwrap();
+            [ending, [shown(&document.headers), shown(&document.footers)]]
+        };
+        let plain = super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
+            .unwrap()
+            .document;
+        assert_eq!(outline(&plain), [[[false, true, false]; 2]; 2]);
+        // Only the second section has a title page. It inherits the story the
+        // first section defines but never shows.
+        let document = document_with_page_kinds(&bytes, &[1]);
+        assert_eq!(
+            outline(&document),
+            [[[true, true, false]; 2], [[true, true, true]; 2]]
+        );
+        assert_eq!(header_text(document.headers.first.as_ref().unwrap()), "HF");
+    }
+
+    #[test]
+    fn unsupported_content_refuses_only_where_a_page_shows_it() {
+        let sections = [(5, 2, 12_240, 15_840, 1, 720)];
+        let load = |slot: usize| {
+            let mut slots = [None; 6];
+            slots[slot] = Some("\u{13} MACROBUTTON x Click \u{15}\r");
+            let bytes = source_with_typography("Body\r", &sections, None, None, None, Some(&slots));
+            super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
+        };
+        // Even and first-page slots of a document that has neither page kind.
+        for slot in [0, 2, 4, 5] {
+            assert!(load(slot).is_ok(), "slot {slot}");
+        }
+        for slot in [1, 3] {
+            let error = load(slot).err().unwrap();
+            assert!(error.contains("MACROBUTTON"), "slot {slot}: {error}");
+        }
     }
 
     #[test]

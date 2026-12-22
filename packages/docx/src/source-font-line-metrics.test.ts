@@ -158,19 +158,19 @@ describe('served font line metrics', () => {
   });
 
   it('keeps its served metrics whatever another open document serves under the same family name', () => {
-    // Another document's source serves "Ooxml Fixture Gap" with other faces.
-    // Its registration (under that document's private family, or the real
-    // name as before) neither joins this document's matched set nor declines
+    // Another registration of the same name has its own measured line: it
+    // neither joins this document's matched set nor declines
     // its served metrics.
     const served = { family: 'Ooxml Fixture Gap', weight: '400', style: 'normal', resourceMetrics: TABLES };
     const doc = model('Ooxml Fixture Gap');
     const options = sourceFontLayoutOptions(doc, [served], {
       sources: [fontFiles({ faces: [{ family: 'Ooxml Fixture Gap', url: 'https://app.example/gap.ttf' }] })],
     });
-    const other = [{ family: 'Ooxml Fixture Gap', status: 'loaded', weight: '400', style: 'normal', unicodeRange: 'U+0-10FFFF' }];
-    const alone = sourceFontLineMetrics(options.sourceFonts, null);
+    const other: PreparedServedFaceLines = { faceLines: new Map(), familyLines: new Map([[fontFamilyKey('Ooxml Fixture Gap'),
+      { ownershipFamily: 'Ooxml Fixture Gap', lines: { '400:normal': { ascentRatio: 2, descentRatio: 1, lineGapRatio: 0 } } }]]) };
+    const alone = sourceFontLineMetrics(options.sourceFonts);
     expect(Object.keys(alone).length).toBeGreaterThan(0);
-    expect(sourceFontLineMetrics(options.sourceFonts, other as unknown as FontFaceSet)).toEqual(alone);
+    expect(sourceFontLineMetrics(options.sourceFonts, other)).toEqual(alone);
   });
 
   it('keeps the Canvas box for a served face whose tables are unavailable', () => {
@@ -218,7 +218,7 @@ describe('served font line metrics', () => {
     const farEast = { ...VARIABLE, farEastCodePage: true };
     const loaded = sourceFontLayoutOptions(model('V'), [{ family: 'V', weight: '100 900', style: 'normal', resourceMetrics: farEast }],
       { sources: [fontFiles({ faces: [{ family: 'V', url: 'https://app.example/v.ttf' }] })] }).sourceFonts;
-    const metrics = Object.values(sourceFontLineMetrics(loaded, null));
+    const metrics = Object.values(sourceFontLineMetrics(loaded));
     const at = (winAscent: number) => wordOpenTypeAutoLineRatios({ ...TABLES, winAscent, winDescent: 200, farEastCodePage: true })!.lineHeightRatio;
     const bold = metrics.find((metric) => metric.weight === 700 && metric.style === 'normal')!;
     const regular = metrics.find((metric) => metric.weight === 400 && metric.style === 'normal')!;
@@ -231,7 +231,7 @@ describe('served font line metrics', () => {
     const loaded = sourceFontLayoutOptions(model('Ooxml Fixture Gap'), [{ family: 'Ooxml Fixture Gap', weight: '400', style: 'normal', resourceMetrics: TABLES }],
       { sources: [fontFiles({ faces: [{ family: 'Ooxml Fixture Gap', url: 'https://app.example/gap.ttf' }] })] }).sourceFonts;
     // Grid allocation (segment-builder.ts) reads an explicit false.
-    expect(Object.values(sourceFontLineMetrics(loaded, null)).every((metric) => metric.farEastCodePage === false)).toBe(true);
+    expect(Object.values(sourceFontLineMetrics(loaded)).every((metric) => metric.farEastCodePage === false)).toBe(true);
     const doc = model('Ooxml Fixture Gap');
     const services = createLayoutServices(doc, {
       measureContext: canvasBoxContext(),
@@ -245,7 +245,7 @@ describe('served font line metrics', () => {
   it('clamps a variable instance to the weight descriptor (a 400-only face paints bold synthesized)', () => {
     const loaded = sourceFontLayoutOptions(model('V'), [{ family: 'V', weight: '400', style: 'normal', resourceMetrics: VARIABLE }],
       { sources: [fontFiles({ faces: [{ family: 'V', url: 'https://app.example/v.ttf' }] })] }).sourceFonts;
-    const metrics = Object.values(sourceFontLineMetrics(loaded, null));
+    const metrics = Object.values(sourceFontLineMetrics(loaded));
     expect(metrics.find((metric) => metric.weight === 700 && metric.style === 'normal')!.lineHeightRatio).toBeCloseTo(1.3, 9);
   });
 
@@ -257,7 +257,7 @@ describe('served font line metrics', () => {
       faceLines: new Map([[0, { ownershipFamily: '__probe', lines: { '400:normal': line, '700:normal': line, '400:italic': null, '700:italic': line } }]]),
       familyLines: new Map(),
     };
-    const metrics = Object.values(sourceFontLineMetrics(loaded, null, prepared));
+    const metrics = Object.values(sourceFontLineMetrics(loaded, prepared));
     const regular = metrics.find((metric) => metric.weight === 400 && metric.style === 'normal')!;
     expect(regular).toMatchObject({
       family: 'Measured Face', requiresGlyphCoverage: true, nativeRoutePrimaryFamily: '"__probe"',
@@ -284,7 +284,7 @@ describe('served font line metrics', () => {
       faceLines: new Map([[0, { ownershipFamily: '__probe', lines: { '400:normal': { ascentRatio: 0.8, descentRatio: 0.2, lineGapRatio: 0.3 } } }]]),
       familyLines: new Map(),
     };
-    const [metric] = Object.values(sourceFontLineMetrics(loaded, null, prepared));
+    const [metric] = Object.values(sourceFontLineMetrics(loaded, prepared));
     expect(metric).toMatchObject({ family: 'Yu Gothic', nativeRoutePrimaryFamily: '"__probe"' });
     expect(metric?.farEastCodePage).toBeUndefined();
     expect(metric?.lineHeightRatio).toBeCloseTo(1.3, 9);
@@ -303,7 +303,7 @@ describe('served font line metrics', () => {
       faceLines: served ? new Map([[0, ownership]]) : new Map(),
       familyLines: served ? new Map() : new Map([[fontFamilyKey(family), ownership]]),
     };
-    const [metric] = Object.values(sourceFontLineMetrics(served ? sourceFonts : undefined, null, prepared));
+    const [metric] = Object.values(sourceFontLineMetrics(served ? sourceFonts : undefined, prepared));
     expect(metric?.lineHeightRatio).toBeCloseTo(1.448, 9);
     expect(metric?.farEastCodePage).toBeUndefined();
 

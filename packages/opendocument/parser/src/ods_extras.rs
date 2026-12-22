@@ -374,7 +374,8 @@ pub(crate) fn content_validations(
             // to the first cell of its ranges.
             let mut validation = validation.clone();
             if let (Some(condition), Some(first)) = (condition, ranges.first()) {
-                read_validation_condition(condition, &mut validation, base_shift(base, first));
+                let at = (first.top, first.left);
+                read_validation_condition(condition, &mut validation, base_shift(base, at));
             }
             sheet.worksheet.data_validations.push(DataValidation {
                 sqref,
@@ -497,14 +498,21 @@ fn read_validation_condition(condition: &str, validation: &mut DataValidation, s
     }
 }
 
+/// The (row, column) a model rule's relative references are anchored at: the
+/// top row and left column of all its ranges.
+fn rule_anchor(sqref: &[CellRange]) -> (u32, u32) {
+    let top = sqref.iter().map(|r| r.top).min().unwrap_or(1);
+    let left = sqref.iter().map(|r| r.left).min().unwrap_or(1);
+    (top, left)
+}
+
 /// The move from a base cell (§19.587 `base-cell-address`) to the anchor
-/// a SpreadsheetML conditional formula is relative to (the top-left cell
-/// of its first range).
-fn base_shift(base: Option<&str>, anchor: &CellRange) -> (i64, i64) {
+/// a SpreadsheetML conditional formula is relative to; see `rule_anchor`.
+fn base_shift(base: Option<&str>, anchor: (u32, u32)) -> (i64, i64) {
     match base.and_then(parse_range) {
         Some((_, (row, col), _)) => (
-            i64::from(anchor.top) - i64::from(row),
-            i64::from(anchor.left) - i64::from(col),
+            i64::from(anchor.0) - i64::from(row),
+            i64::from(anchor.1) - i64::from(col),
         ),
         None => (0, 0),
     }
@@ -550,12 +558,12 @@ pub(crate) fn conditional_formats(
                 if sqref.is_empty() {
                     continue;
                 }
-                let anchor = format!("{}{}", super::column_letters(sqref[0].left), sqref[0].top);
+                let at = rule_anchor(&sqref);
+                let anchor = format!("{}{}", super::column_letters(at.1), at.0);
                 let mut rules = Vec::new();
                 for rule in format.children().filter(|n| n.is_element()) {
                     budget::tick(1)?;
-                    let shift =
-                        base_shift(rule.attribute((NS_CALCEXT, "base-cell-address")), &sqref[0]);
+                    let shift = base_shift(rule.attribute((NS_CALCEXT, "base-cell-address")), at);
                     if let Some(rule) = cf_rule(ctx, rule, priority, &anchor, shift)? {
                         rules.push(rule);
                         priority += 1;
@@ -591,7 +599,7 @@ pub(crate) fn conditional_formats(
 /// The §16.3 `style:map` conditions of the cell styles used on one sheet,
 /// over the ranges whose cells use each style, in style order. The applied
 /// style is the differential format; formulas are restated from the map's
-/// base cell to the first range.
+/// base cell to the anchor of the ranges.
 fn style_map_formats(
     ctx: &mut Context,
     refs: Vec<(CellStyle, CellRange)>,
@@ -614,13 +622,14 @@ fn style_map_formats(
         let Some(found) = style.style(&ctx.store) else {
             continue;
         };
-        let anchor = format!("{}{}", super::column_letters(sqref[0].left), sqref[0].top);
+        let at = rule_anchor(&sqref);
+        let anchor = format!("{}{}", super::column_letters(at.1), at.0);
         let mut rules = Vec::new();
         // Each sheet restates the style's conditions from its own anchor:
         // one step per condition.
         for map in &found.maps {
             budget::tick(1)?;
-            let shift = base_shift(map.base_cell_address.as_deref(), &sqref[0]);
+            let shift = base_shift(map.base_cell_address.as_deref(), at);
             let dxf =
                 ctx.xfs
                     .dxf_for(&ctx.store, &mut ctx.data, &ctx.faces, &map.apply_style_name)?;

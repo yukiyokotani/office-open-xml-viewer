@@ -398,6 +398,36 @@ export function nativeRouteClusterOwned(
   return sameGeometry(measured[0]!, measured[1]!) && ascent! + descent! < SENTINEL_A_INK_PX;
 }
 
+/** One character of each script whose code pages make up Office's Far East
+ * class (far-east-class.ts): kana, Han and Hangul. */
+const FAR_EAST_CLASS_PROBES = ['\u3042', '\u6f22', '\uac00'] as const;
+
+/** Judged families of this realm. An installed face does not change while the
+ * page lives, and a family a page font registers is never judged (callers
+ * pass only families {@link measureNativeRouteNormalLines} identified). */
+const farEastFamilies = new Map<string, boolean>();
+
+/** Whether an installed family draws kana, Han or Hangul itself, never through
+ * font fallback. No web API shows OS/2 ulCodePageRange1, so this stands in
+ * for its Far East bits. `familyText` is a first available family as
+ * {@link measureNativeRouteNormalLines} reports it, and the sentinels must
+ * still be loaded: with them gone, every family would seem to draw the probes.
+ * At most three measurements per font string and family, once per realm. */
+export function nativeFamilyDrawsFarEast(familyText: string): boolean {
+  const known = farEastFamilies.get(familyText);
+  if (known !== undefined) return known;
+  const fonts = nativeRouteOwnershipFonts(familyText, 400, 'normal');
+  let owned = false;
+  for (const probe of FAR_EAST_CLASS_PROBES) {
+    const drawn = nativeRouteClusterOwned(fonts, probe);
+    // A realm that cannot measure has no answer to keep.
+    if (drawn === undefined) return false;
+    if ((owned = drawn)) break;
+  }
+  farEastFamilies.set(familyText, owned);
+  return owned;
+}
+
 /** UTF-16 units of the longest grapheme cluster a language-admission cache
  * keeps (an oracle's control results and its results): a longer cluster is
  * proved on every request and never retained. */

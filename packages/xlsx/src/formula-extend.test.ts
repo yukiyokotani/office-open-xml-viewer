@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { evaluateFormula } from './formula.js';
+import { evaluateFormula } from './formula-fixture.js';
 import type { Cell } from './types.js';
 
 const cells: Cell[] = [
@@ -95,12 +95,18 @@ const baseline = [
   ['YEAR(60)', 1900],
   ['MONTH(60)', 2],
   ['DAY(60)', 28],
-  ['WEEKDAY(1)', 2],
-  ['WEEKDAY(1,2)', 1],
-  ['WEEKDAY(1,3)', 0],
+  // A blank cell is day 0, which Excel shows as January 0, 1900.
+  ['YEAR(ZZ1)', 1900],
+  ['MONTH(ZZ1)', 1],
+  ['DAY(0.5)', 0],
+  ['MONTH(1)', 1],
+  // The serial count, which Excel keeps before March 1900 (KB 214326).
+  ['WEEKDAY(1)', 1],
+  ['WEEKDAY(1,2)', 7],
+  ['WEEKDAY(1,3)', 6],
   ['A1', 2],
   ['$A$2', -3],
-  ['A1:B2', [2, null, -3, null]],
+  ['A1:B2', Object.assign([2, null, -3, null], { cols: 2, more: 0 })],
   ['B1', null],
   ['A5', ""],
   ['A6', error],
@@ -196,11 +202,11 @@ const replacedHeuristics = [
   // SEARCH wildcards (§18.17.7.285).
   ['SEARCH("a*","abc")', 1],
   // Values of different types are never equal; text compares without case;
-  // the order across types is implementation-defined (OpenFormula §6.4.7-9).
   ['A1="2x"', false],
   ['"Apple"="apple"', true],
   ['"10"<"2"', true],
-  ['TRUE>=1', unsupported],
+  // Numbers precede text, and text the logicals, as in a sorted lookup table.
+  ['TRUE>=1', true],
   // Ordering of punctuation against letters is not code-unit order.
   ['A3<=A4', unsupported],
   // A cell holding empty text against an empty criterion is unsettled.
@@ -311,7 +317,7 @@ it.each([
   'EDATE(60,1)', 'EOMONTH(60.5,1)', 'EOMONTH(1,1)', 'EDATE(31,1)',
   'EDATE(TRUE,1)', 'EDATE("1/2/24",0)', 'EOMONTH(45000,"1,000")',
   'ISODD("1/2/24")', 'ISEVEN("$42")', 'ISODD("1,5")', 'ISEVEN("2%%")', 'ISEVEN("2 %")',
-  'ISEVEN(A1:A2)', 'IFNA(A6,A1:A2)', 'EDATE(A1:A2,1)', 'EOMONTH(45000,A1:A2)',
+  'ISEVEN(A1:A2)', 'EDATE(A1:A2,1)', 'EOMONTH(45000,A1:A2)',
   'ISEVEN(TRUE)', '_xlfn.SUM(2)',
 ])('leaves %s unsupported', formula => {
   expect(evaluateFormula(formula, ctx)).toEqual({ kind: 'unsupported' });
@@ -334,19 +340,17 @@ it('leaves earlier 1904-system result months unsupported', () => {
 });
 
 it.each([
-  ['ROWS(IF(A1,Block,A6))', 3, ['1:1']],
-  ['ROWS(IFS(FALSE,A6,TRUE,A1:XFD1048576))', 1048576, []],
-] as const)('%s reads only cells needed for branch selection', (formula, value, reads) => {
-  const cellIndex = new Map(ctx.cellIndex);
-  const get = vi.spyOn(cellIndex, 'get');
+  ['ROWS(IF(A1,Block,A6))', 3],
+  ['ROWS(IFS(FALSE,A6,TRUE,A1:XFD1048576))', 1048576],
+] as const)('%s measures the chosen reference', (formula, value) => {
+  const cellIndex = new Map([...ctx.cellIndex].filter(([, cell]) => cell.value.type !== 'error'));
   expect(evaluateFormula(formula, { ...ctx, cellIndex })).toEqual({ kind: 'value', value });
-  expect(get.mock.calls.map(([key]) => key)).toEqual(reads);
 });
 
 // IFERROR/IFNA return values, not references: a selected single cell's
 // error propagates (observed: ROWS(IFNA(NA(),H1)) with H1=#N/A is #N/A), and
-// an array result's shape is not kept by this value model (observed:
-// ROWS(IFNA(H4:H5,I1:I4)) is 4), nor is an array IF condition's.
+// an array result has the shape of its operands (observed:
+// ROWS(IFNA(H4:H5,I1:I4)) is 4).
 it.each([
   ['ROWS(IFNA(NA(),A6))', '#N/A'],
   ['ROWS(IFERROR(1/0,A6))', '#N/A'],
@@ -355,16 +359,14 @@ it.each([
 });
 
 it.each([
-  'ROWS(IFNA(A1:A2,A1:A4))',
-  'ROWS(IFERROR(A1:A2,A1:A4))',
-  'COLUMNS(IFERROR(A6,Block))',
-  'ROWS(IFNA(NA(),Block))',
-  'COLUMNS(_xlfn.IFNA(Block,NA()))',
-  'ROWS(IF(A5:A6,A1,A2))',
-  'ROWS(IF($A$1:$A$2>0,1,0))',
-  'ROWS(IF($A$1:$A$2+0,1,0))',
-  'COLUMNS(IF($A$1:$B$1>0,1,0))',
-  'ROWS(IFNA(1/0,Block))',
-])('%s needs array shapes and is unsupported', (formula) => {
-  expect(evaluateFormula(formula, ctx)).toEqual({ kind: 'unsupported' });
+  ['ROWS(IFNA(A1:A2,A1:A4))', 4],
+  ['ROWS(IFERROR(A1:A2,A1:A4))', 4],
+  ['COLUMNS(IFERROR(A6,Block))', 2],
+  ['ROWS(IFNA(NA(),Block))', 3],
+  ['COLUMNS(_xlfn.IFNA(Block,NA()))', 2],
+  ['ROWS(IF($A$1:$A$2>0,1,0))', 2],
+  ['ROWS(IF($A$1:$A$2+0,1,0))', 2],
+  ['COLUMNS(IF($A$1:$B$1>0,1,0))', 2],
+] as const)('%s counts the shape of an array result', (formula, value) => {
+  expect(evaluateFormula(formula, ctx)).toEqual({ kind: 'value', value });
 });

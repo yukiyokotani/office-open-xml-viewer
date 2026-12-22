@@ -1649,7 +1649,7 @@ pub struct ConditionalFormat {
 /// `colorScale` / `dataBar` / `iconSet` (Excel honours a set flag on those in
 /// SpreadsheetML even though its rule editor does not offer it; the renderer
 /// records the evidence beside its evaluation) and the not-yet-evaluated
-/// `Other` kinds such as `timePeriod`, `duplicateValues` and `uniqueValues`.
+/// `Other` kinds such as `duplicateValues` and `uniqueValues`.
 ///
 /// A rule stops evaluation only where it is established to match. For
 /// `colorScale` / `dataBar` / `iconSet` an optional formula is an activity

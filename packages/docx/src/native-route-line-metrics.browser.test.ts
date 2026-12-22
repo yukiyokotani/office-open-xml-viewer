@@ -14,6 +14,27 @@ type Api = typeof import('./native-route-line-metrics') & typeof import('./layou
 // Chromium on macOS reproduces; other hosts skip the numeric checks.
 const ABSENT = 'Ooxml Absent Sans 1843';
 
+const run = (text: string, family = ABSENT, bold = false) => `<w:r><w:rPr><w:rFonts w:ascii="${family}" w:hAnsi="${family}" w:eastAsia="${family}"/>${bold ? '<w:b/>' : ''}<w:sz w:val="22"/></w:rPr><w:t>${text}</w:t></w:r>`;
+const paragraph = (body: string) => `<w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>${body}</w:p>`;
+
+/** A one-section document; `farEastFamily` is recorded in its font table with
+ * the Japanese code page. */
+function documentParts(body: string, farEastFamily?: string): Map<string, Uint8Array> {
+  const encoder = new TextEncoder();
+  const part = (name: string, type: string) => `<Override PartName="/word/${name}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.${type}+xml"/>`;
+  const relationship = (id: string, type: string, target: string) => `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/></Relationships>`;
+  const w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+  return new Map(Object.entries({
+    '[Content_Types].xml': `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${part('document', 'document.main')}${farEastFamily ? part('fontTable', 'fontTable') : ''}</Types>`,
+    '_rels/.rels': relationship('rId1', 'officeDocument', 'word/document.xml'),
+    'word/document.xml': `<w:document ${w}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`,
+    ...(farEastFamily ? {
+      'word/_rels/document.xml.rels': relationship('rId1', 'fontTable', 'fontTable.xml'),
+      'word/fontTable.xml': `<w:fonts ${w}><w:font w:name="${farEastFamily}"><w:sig w:usb0="00000000" w:usb1="00000000" w:usb2="00000000" w:usb3="00000000" w:csb0="00020000" w:csb1="00000000"/></w:font></w:fonts>`,
+    } : {}),
+  }).map(([name, xml]) => [name, encoder.encode(xml)]));
+}
+
 describe.skipIf(!existsSync(chromium.executablePath()))('DOCX native route line geometry', () => {
   let server: ViteDevServer;
   let browser: Browser;
@@ -100,19 +121,12 @@ describe.skipIf(!existsSync(chromium.executablePath()))('DOCX native route line 
   });
 
   it('paginates identically in main and worker mode with the measured line', async (test) => {
-    const encoder = new TextEncoder();
-    const parts = new Map<string, Uint8Array>();
-    parts.set('[Content_Types].xml', encoder.encode('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'));
-    parts.set('_rels/.rels', encoder.encode('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'));
-    const run = (text: string, bold = false) => `<w:r><w:rPr><w:rFonts w:ascii="${ABSENT}" w:hAnsi="${ABSENT}" w:eastAsia="${ABSENT}"/>${bold ? '<w:b/>' : ''}<w:sz w:val="22"/></w:rPr><w:t>${text}</w:t></w:r>`;
-    const paragraph = (body: string) => `<w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>${body}</w:p>`;
     const body = [
       paragraph(run('Absent face pagination')).repeat(120),
-      paragraph(run('Bold absent face', true)).repeat(20),
+      paragraph(run('Bold absent face', ABSENT, true)).repeat(20),
       paragraph(run('漢字')).repeat(20),
     ].join('');
-    parts.set('word/document.xml', encoder.encode(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`));
-    const bytes = Array.from(storeZip(parts));
+    const bytes = Array.from(storeZip(documentParts(body)));
     const result = await page.evaluate(async ({ bytes, absent }) => {
       const api = (window as unknown as { nativeRouteTest: Api }).nativeRouteTest;
       const values = [];
@@ -187,4 +201,100 @@ describe.skipIf(!existsSync(chromium.executablePath()))('DOCX native route line 
       }
     }, 60_000);
   }
+
+  // The class of an unrecorded family, in every engine. Which families a host
+  // has decides what each check can show: an absent one is judged everywhere.
+  for (const engine of [chromium, firefox, webkit]) {
+    it(`classes an unrecorded family by its installed face in ${engine.name()}`, async (test) => {
+      if (!existsSync(engine.executablePath())) test.skip();
+      const other = await engine.launch();
+      try {
+        const enginePage = await other.newPage();
+        await enginePage.route('**/native-route.html', route => route.fulfill({
+          contentType: 'text/html', body: '<!doctype html><body></body>',
+        }));
+        await enginePage.goto('http://127.0.0.1:6685/native-route.html');
+        await enginePage.addScriptTag({ type: 'module', content: `
+          import * as native from '/src/native-route-line-metrics.ts';
+          window.native = native;
+        ` });
+        await enginePage.waitForFunction(() => 'native' in window, undefined, { timeout: 30_000 });
+        const result = await enginePage.evaluate(async (absent) => {
+          const { measureDocxNativeRouteLines } = (window as unknown as { native: Api }).native;
+          const farEast = ['Hiragino Mincho ProN', 'MS Mincho', 'Noto Sans CJK JP'];
+          const latin = ['Arial', 'Liberation Sans'];
+          let probes = 0;
+          for (const type of [CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D]) {
+            const measureText = type.prototype.measureText;
+            type.prototype.measureText = function (text: string) {
+              if (/[\u3042\u6f22\uac00]/u.test(text)) probes += 1;
+              return measureText.call(this, text);
+            };
+          }
+          // The absent family falls back to each of the others in turn.
+          const requests = [...farEast, ...latin].flatMap(family => [
+            { familyList: `"${family}", sans-serif`, weight: 400, style: 'normal' as const, family },
+            { familyList: `"${absent}", "${family}", sans-serif`, weight: 700, style: 'normal' as const, family: absent },
+          ]);
+          const measure = async (unrecorded: boolean) => {
+            // Released after every measurement, as a worker's document does.
+            const { lines } = await measureDocxNativeRouteLines(requests.map(({ family, ...request }) =>
+              ({ ...request, ...(unrecorded ? { unrecordedFamily: family } : {}) })), false);
+            const counted = probes;
+            probes = 0;
+            return { probes: counted, lines: lines.map(line => line && { family: line.primaryFamily, farEast: line.farEast }) };
+          };
+          return { farEast, latin, recorded: await measure(false), first: await measure(true), again: await measure(true) };
+        }, ABSENT);
+        // A document that records every class measures no probe.
+        expect(result.recorded.probes).toBe(0);
+        expect(result.recorded.lines.every(line => line?.farEast === undefined)).toBe(true);
+        [...result.farEast, ...result.latin].forEach((family, index) => {
+          const [own, fallback] = result.first.lines.slice(index * 2, index * 2 + 2);
+          // A family the host lacks, or finds under another name, is no evidence.
+          if (own?.family === family) {
+            expect(own.farEast, family).toBe(result.farEast.includes(family) ? true : undefined);
+          }
+          // A missing family never takes the class of the face that paints.
+          if (fallback) expect(fallback.farEast, `fallback ${family}`).toBeUndefined();
+        });
+        // Judged once per realm: three probes in two fonts, for the control
+        // and for each of five families.
+        expect(result.first.probes).toBeLessThanOrEqual(3 * 2 * (1 + 5));
+        expect(result.again).toEqual({ ...result.first, probes: 0 });
+        if (!result.first.lines.some(line => line?.farEast)) test.skip();
+      } finally {
+        await other.close();
+      }
+    }, 60_000);
+  }
+
+  it('lays out an unrecorded installed family alike in main and worker mode', async (test) => {
+    const family = await page.evaluate(async () => {
+      const api = (window as unknown as { nativeRouteTest: Api }).nativeRouteTest;
+      const names = ['Hiragino Mincho ProN', 'MS Mincho', 'Noto Sans CJK JP'];
+      const { lines } = await api.measureDocxNativeRouteLines(names.map(name =>
+        ({ familyList: `"${name}"`, weight: 400, style: 'normal' as const, unrecordedFamily: name })), false);
+      return lines.find(line => line?.farEast)?.primaryFamily;
+    });
+    if (!family) test.skip();
+    const bytes = Array.from(storeZip(documentParts([
+      paragraph(run('\u3042\u6f22', family!)), paragraph(run('Hxg', family!)), paragraph(run('Hxg', family!)),
+    ].join(''))));
+    const recorded = Array.from(storeZip(documentParts([
+      paragraph(run('\u3042\u6f22', family!)), paragraph(run('Hxg', family!)), paragraph(run('Hxg', family!)),
+    ].join(''), family!)));
+    const values = await page.evaluate(async (documents) => {
+      const api = (window as unknown as { nativeRouteTest: Api }).nativeRouteTest;
+      const results = [];
+      for (const { bytes, mode } of documents) {
+        const doc = await api.DocxDocument.load(new Uint8Array(bytes).buffer, { mode });
+        try { results.push(await doc.collectPageRuns(0)); } finally { doc.destroy(); }
+      }
+      return results;
+    }, [{ bytes, mode: 'main' as const }, { bytes, mode: 'worker' as const }, { bytes: recorded, mode: 'main' as const }]);
+    expect(values[1]).toEqual(values[0]);
+    // The lines a Far East record of the same face gives.
+    expect(values[0]).toEqual(values[2]);
+  }, 60_000);
 });

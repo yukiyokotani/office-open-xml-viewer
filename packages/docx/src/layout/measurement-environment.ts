@@ -80,10 +80,9 @@ export function storyHoldsHorizontalLines(story: StoryContext | undefined): bool
 export function paragraphMeasurementEnvironment(
   state: BodyMeasurementContext,
   // Intrinsic cell measurement retains its parent's page environment. Only
-  // the closing-pair source provenance and the horizontal line flow come from
-  // the actual entered story; every other policy below continues to use the
-  // original state.
-  closingPairSourceStory: StoryContext | undefined = state.storyContext,
+  // the line flow comes from the actual entered story; every other policy
+  // below continues to use the original state.
+  lineFlowStory: StoryContext | undefined = state.storyContext,
 ): ParagraphMeasurementEnvironment {
   // Optional flags are assigned after the literal rather than spread into it:
   // this runs once per measured paragraph, and conditional spreads cost an
@@ -116,12 +115,12 @@ export function paragraphMeasurementEnvironment(
   if (state.storyContext?.verticalCellPictureTurn) environment.verticalCellPictureTurn = state.storyContext.verticalCellPictureTurn;
   // The flow of the story actually entered: an intrinsic cell measurement
   // enters a rotated cell its parent's environment does not show.
-  if (environment.pageWritingMode === 'horizontal-tb' && !environment.verticalCJK && !state.verticalCJK
-    && storyHoldsHorizontalLines(closingPairSourceStory)) {
-    environment.horizontalLineFlow = true;
-  }
-  if (closingPairSourceStory?.story === 'body' && closingPairSourceStory.containers.length === 0) {
-    environment.closingPairRootSource = true;
+  if (environment.pageWritingMode === 'horizontal-tb' && !environment.verticalCJK && !state.verticalCJK) {
+    if (storyHoldsHorizontalLines(lineFlowStory)) environment.horizontalLineFlow = true;
+    else if (lineFlowStory?.verticalCell && !lineFlowStory.verticalFrameLines
+      && !lineFlowStory.quarterTurned && !lineFlowStory.withinRotatedFrame) {
+      environment.rotatedCellFlow = true;
+    }
   }
   if (state.storyContext?.quarterTurned
     || state.storyContext?.containers.some((container) => container.nonHorizontalFlow)) {

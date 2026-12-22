@@ -245,9 +245,9 @@ export interface ChartSeries {
   /**
    * `<c:ser><c:smooth val>` (ECMA-376 §21.2.2.194) — line/area series flag
    * requesting a smoothed (spline) curve through the points instead of straight
-   * segments. Only consulted for the line and area families (scatter carries its
-   * smoothing in `ChartModel.scatterStyle`). null/undefined/false = straight
-   * polyline (the default; byte-stable for series that never set it).
+   * segments. false = straight. null/undefined = straight, or for a scatter
+   * series what `ChartModel.scatterStyle` says. The OOXML parser sets true for a
+   * line or scatter series without the element, as Office draws it.
    */
   smooth?: boolean | null;
   /**
@@ -1270,6 +1270,9 @@ export interface ChartModel {
    */
   catAxisMin?: number | null;
   catAxisMax?: number | null;
+  /** `<c:title><c:overlay>` of the chart title (ECMA-376 §21.2.2.132): the title
+   *  is painted over the plot and takes no room of the automatic layout. */
+  titleOverlay?: boolean | null;
   /**
    * `<c:title><c:layout><c:manualLayout>` (ECMA-376 §21.2.2.27) absolute
    * placement for the chart title.
@@ -1291,7 +1294,7 @@ export interface ChartModel {
   /**
    * `<c:scatterChart><c:scatterStyle val>` (ECMA-376 §21.2.2.42). Drives
    * whether scatter charts connect points with lines and whether those
-   * lines are smoothed. Values: "marker" (markers only — Excel default
+   * lines are smoothed in a series that has no `smooth` of its own. Values: "marker" (markers only — Excel default
    * "Scatter"), "line" / "lineMarker" (straight segments), "smooth" /
    * "smoothMarker" (cubic Bézier through points), "lineNoMarker",
    * "smoothNoMarker". null = renderer default ("marker"). Only consulted
@@ -1380,9 +1383,10 @@ export interface ChartModel {
    */
   dispBlanksAs?: string | null;
   /**
-   * `<c:chart><c:showDLblsOverMax>` (ECMA-376 §21.2.2.180). When true,
-   * labels whose plotted value exceeds the effective value-axis maximum remain
-   * visible. A missing element or explicit false suppresses those labels.
+   * `<c:chart><c:showDLblsOverMax>` (ECMA-376 §21.2.2.180). False
+   * hides the labels that stand beyond the range of the value axis, on either
+   * side. Absent means true, except in files of Office 2007, for which the
+   * parsers state false, and in 3-D charts.
    */
   showDataLabelsOverMax?: boolean | null;
   // ── Axis scale model (CH6) ───────────────────────────────────────────────
