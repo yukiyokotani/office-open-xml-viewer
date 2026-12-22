@@ -147,6 +147,11 @@ describe('conditional-formatting cost', () => {
     expect(textRules(sheet(20, orders, formulas, { stopIfTrue: true }), dxfs).map((entry) => entry.rule.priority)).toEqual([1, 2]);
   });
 
+  it('keeps a duplicate check of 5,000 rows in a sweep', () => {
+    const cf = sheet(ROWS, orders, [`SUMPRODUCT(($A$2:$A$${ROWS}=$A2)*($B$2:$B$${ROWS}=$B2))>1`]);
+    expect(textRules(cf, [BOLD])).toHaveLength(1);
+  });
+
   it('leaves a rule that is too expensive for every row out of a sweep, not of a paint', () => {
     const rows = 20_000;
     const cf = sheet(rows, orders, [`SUMPRODUCT(($A$2:$A$${rows}=$A2)*($B$2:$B$${rows}=$B2))>1`]);

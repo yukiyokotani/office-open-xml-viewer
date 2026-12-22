@@ -51,7 +51,8 @@ export interface CfContext {
   worksheet: Worksheet;
   cellIndex: ReadonlyMap<string, Cell>;
   definedNames: Map<string, DefinedName>;
-  sheet: SheetCtx;
+  /** Absent on a sheet without rules. */
+  sheet?: SheetCtx;
   /** See `textRules`. */
   textRules?: { dxfs: Dxf[]; entries: CompiledCfRule[] };
 }
@@ -59,6 +60,7 @@ export interface CfContext {
 /** Starts a render pass or a sweep over the sheet: a viewport paint, the
  *  automatic row heights or a text search. */
 export function beginCfPass(cfCtx: CfContext): void {
+  if (!cfCtx.sheet) return;
   // Each rule has its own share, so none can use up another's.
   const share = FORMULA_WORK_UNITS / cfCtx.compiled.length;
   for (const entry of cfCtx.compiled) entry.extra.remaining = share;
@@ -68,11 +70,14 @@ export function beginCfPass(cfCtx: CfContext): void {
 /** Library resource policy, not an Excel limit (#1547): the units (see
  * `FormulaWorkBudget`, some ten nanoseconds each) one rule, and all rules, may
  * need to paint a viewport, or to visit every cell once. A rule above it takes
- * no part in any paint, or in any sweep. 2^26 is a two-column comparison over
- * 100,000 rows for each painted row, or over 5,000 rows for each painted cell.
+ * no part in any paint, or in any sweep. 2^26 is a two-column equality over
+ * 200,000 rows for each painted row, or over 8,000 rows for each painted cell.
+ * A sweep, which runs once for a loaded sheet or a search, may cost twice that:
+ * the same comparison for each of 5,000 rows.
  * The rules that need least are admitted first, so an expensive one never
  * takes the place of a simple one. */
 const MAX_RULE_UNITS = 2 ** 26;
+const MAX_SWEEP_UNITS = 2 ** 27;
 const MAX_SHEET_UNITS = 2 ** 28;
 
 function admitRules(entries: CompiledCfRule[]): void {
@@ -81,7 +86,7 @@ function admitRules(entries: CompiledCfRule[]): void {
     let left = MAX_SHEET_UNITS;
     for (const entry of entries.filter(units).sort((a, b) => units(a) - units(b))) {
       const need = units(entry);
-      if (need > Math.min(MAX_RULE_UNITS, left)) entry.refused = pass;
+      if (need > Math.min(pass === 'sweep' ? MAX_SWEEP_UNITS : MAX_RULE_UNITS, left)) entry.refused = pass;
       else left -= need;
     }
   }
@@ -235,12 +240,13 @@ export function compileCf(
   for (const dn of worksheet.definedNames ?? []) {
     definedNames.set(dn.name, dn);
   }
-  const sheet = sheetContext({
+  const context: CfContext = { compiled, worksheet, cellIndex, definedNames };
+  const blocks = worksheet.conditionalFormats ?? [];
+  if (!blocks.length) return context;
+  const sheet = context.sheet = sheetContext({
     row: 1, col: 1, anchorRow: 1, anchorCol: 1, depth: 0,
     cellIndex, definedNames, date1904: worksheet.date1904, sheetName: worksheet.name,
   });
-  const context: CfContext = { compiled, worksheet, cellIndex, definedNames, sheet };
-  const blocks = worksheet.conditionalFormats ?? [];
   for (const [block, cf] of blocks.entries()) {
     // New provenance-only blocks must not trigger cached-cell scans. Only
     // existing statistical/scale rules need range samples; reuse their work.
@@ -501,7 +507,7 @@ function admitScaleRule(
 ): boolean {
   if (entry.thresholdUnsupported) return false;
   const formula = entry.formulas?.[0];
-  return !formula || formulaEvaluationToBool(evaluateRule(formula, cfCtx.sheet, row, col, entry.extra));
+  return !formula || formulaEvaluationToBool(evaluateRule(formula, cfCtx.sheet!, row, col, entry.extra));
 }
 
 /** Evaluate every rule covering one cell in priority order; a sweep that only
@@ -535,7 +541,7 @@ export function evaluateCf(
     if (rule.type === 'expression') {
       // A valid FALSE / 0 and an Excel error value are normal no-matches; an
       // unsupported or invalid formula is also no match and no stop.
-      const evaluation = evaluateRule(entry.formulas![0]!, cfCtx.sheet, row, col, entry.extra);
+      const evaluation = evaluateRule(entry.formulas![0]!, cfCtx.sheet!, row, col, entry.extra);
       matched = formulaEvaluationToBool(evaluation);
       if (matched) applyDxfToResult(result, rule.dxfId != null ? dxfs[rule.dxfId] : null);
     } else if (rule.type === 'cellIs') {
@@ -552,7 +558,7 @@ export function evaluateCf(
         // differs from the cell's (blank and logical included), is no match.
         const operands = cellIsOperands.map(operand => ('literal' in operand
           ? operand.literal
-          : resultValue(evaluateRule(operand.formula, cfCtx.sheet, row, col, entry.extra))));
+          : resultValue(evaluateRule(operand.formula, cfCtx.sheet!, row, col, entry.extra))));
         const textVal = cellTextValue(cell);
         if (numVal != null && operands.every(a => typeof a === 'number')) {
           matched = cellIsMatch(numVal, rule.operator, operands as number[]);

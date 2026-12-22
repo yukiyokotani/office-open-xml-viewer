@@ -624,7 +624,9 @@ function measure(n: FormulaNode, outer: number, m: Measured): Extent {
     case 'neg': case 'pos': case 'pct': case 'bin': case 'chain': {
       const parts = n.t === 'bin' ? [n.l, n.r] : n.t === 'chain' ? [n.first, ...n.rest.map((part) => part.r)] : [n.e];
       const e = widest(parts.map((part) => measure(part, outer, m)));
-      add(e[0] * e[1] * parts.length);
+      // An equality with an area of the sheet is read off its index.
+      const indexed = n.t === 'bin' && (n.op === '=' || n.op === '<>') && parts.filter((part) => named(part).t === 'range').length === 1;
+      add(e[0] * e[1] * (indexed ? 1 / 4 : parts.length));
       return e;
     }
     case 'call': {
