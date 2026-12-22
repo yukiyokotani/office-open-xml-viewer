@@ -113,8 +113,8 @@ describe('cellIs ingress', () => {
   const run = (rule: CfRule, extra: Cell[] = []) =>
     evaluate(sheet([num(1, 3, 5), ...extra], [{ sqref: [C1], rules: [rule, lowerRed] }]), 1, 3);
 
-  it('an operand outside the literal/reference grammar neither formats nor stops', () => {
-    const result = run(cellIs('greaterThan', ['A1+1']), [num(1, 1, 1)]);
+  it('an operand that cannot be evaluated neither formats nor stops', () => {
+    const result = run(cellIs('greaterThan', ['UNKNOWN(A1)+1']), [num(1, 1, 1)]);
     expect(result.fill?.fgColor).toBe('#FF0000');
     expect(result.fontColor).toBeUndefined();
   });
@@ -150,7 +150,7 @@ describe('scale-rule activity ingress', () => {
     evaluate(sheet([num(1, 1, 1), num(2, 1, 5), num(3, 1, 9), ...extra], [{ sqref: [A1_A3], rules: [rule, lowerRed] }]), 2, 1);
 
   it('an unsupported activity formula neither paints nor stops', () => {
-    for (const formula of ['SUM(A1:A2)', 'SUMPRODUCT(A1:A3)']) {
+    for (const formula of ['UNKNOWN(A1:A2)', 'LAMBDA(1)']) {
       const result = run(bar(formula));
       expect(result.dataBar, formula).toBeUndefined();
       expect(result.fill?.fgColor, formula).toBe('#FF0000');
@@ -194,8 +194,17 @@ describe('cfvo threshold ingress', () => {
     cfvos: [{ kind: 'percent', value: '0' }, middle, { kind: 'percent', value: '67' }],
   });
 
-  it('formula thresholds (including the numeric-prefix 1+1) are skipped in all three types', () => {
-    for (const value of ['$A$1', '1+1', 'MAX(A1:A3)']) {
+  it('formula thresholds are evaluated in all three types', () => {
+    // The formatted cell is 5, over 1..9.
+    expect(run(scale({ kind: 'formula', value: '$A$2' })).fill?.fgColor).toBe('#000000');
+    expect(run(bar({ kind: 'num', value: '$A$1+0' })).dataBar?.ratio).toBe(0.5);
+    expect(run(bar({ kind: 'num', value: '1+1' })).dataBar?.ratio).toBeCloseTo(3 / 7);
+    expect(run(icons({ kind: 'formula', value: 'MAX($A$1:$A$3)-4' })).iconSet?.index).toBe(1);
+    expect(run(icons({ kind: 'formula', value: 'MAX($A$1:$A$3)' })).iconSet?.index).toBe(0);
+  });
+
+  it('a threshold formula without a numeric result is skipped in all three types', () => {
+    for (const value of ['$C$1', '"x"', '1/0', 'UNKNOWN(1)', '$A$1:$A$3']) {
       const formula: CfValue = { kind: 'formula', value };
       expect(run(scale(formula)).fill?.fgColor, value).toBe('#FF0000'); // no guessed scale; lower rule paints
       const dataBar = run(bar(formula));
@@ -205,8 +214,6 @@ describe('cfvo threshold ingress', () => {
       expect(iconSet.iconSet, value).toBeUndefined();
       expect(iconSet.fill?.fgColor, value).toBe('#FF0000');
     }
-    // A num threshold written as a formula is not read as its numeric prefix.
-    expect(run(bar({ kind: 'num', value: '1+1' })).dataBar).toBeUndefined();
   });
 
   it('a formula threshold without text is skipped', () => {
@@ -230,7 +237,7 @@ describe('cfvo threshold ingress', () => {
   });
 
   it('an inactive rule with an unresolvable threshold neither paints nor stops', () => {
-    const rule: CfRule = { ...(bar({ kind: 'formula', value: '$A$1' }) as Extract<CfRule, { type: 'dataBar' }>), activeFormula: '0' };
+    const rule: CfRule = { ...(bar({ kind: 'formula', value: '$C$1' }) as Extract<CfRule, { type: 'dataBar' }>), activeFormula: '0' };
     const result = run(rule);
     expect(result.dataBar).toBeUndefined();
     expect(result.fill?.fgColor).toBe('#FF0000');

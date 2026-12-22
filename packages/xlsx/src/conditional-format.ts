@@ -1,10 +1,10 @@
 import type { Worksheet, Cell, WorksheetCellRange, CfStop, CfValue, Dxf, CfRule, CellFill, Border, DefinedName } from './types.js';
 import { formatSectionLocales } from '@silurus/ooxml-core';
 import { dxfFontToggle } from './dxf-font.js';
-import { decodeCfLiteral, decodeCfOperandResult, type CfOperandValue } from './cf-operand.js';
+import { decodeCfLiteral } from './cf-operand.js';
 import {
   createFormulaWorkBudget, evaluateFormula, FORMULA_PASS_WORK_UNITS, formulaEvaluationToBool,
-  type FormulaWorkBudget,
+  type FormulaEvaluation, type FormulaWorkBudget,
 } from './formula.js';
 import { buildCellCoordinateIndex } from './renderer-coordinate-index.js';
 import { getWorksheetPolicy } from './worksheet-policy-context.js';
@@ -36,7 +36,6 @@ export interface CompiledCfRule {
    *  guessing. Such a scale rule is skipped (no paint, no stop). */
   thresholdUnsupported?: boolean;
   thresholdInvalid?: boolean;
-
 }
 
 export interface CfContext {
@@ -120,26 +119,50 @@ type CfvoFailure = 'unsupported' | 'invalid';
  *  guessed threshold. */
 type CfvoResolution = number | CfvoFailure;
 
+/** Evaluates a rule's formula for the cell at `row`/`col`. Relative
+ *  references are anchored at the top-left of the rule's first range. */
+function evaluateRuleFormula(
+  formula: string, sqref: WorksheetCellRange[], row: number, col: number, cfCtx: CfContext,
+): FormulaEvaluation {
+  const anchor = sqref[0];
+  if (!anchor) return { kind: 'invalid' };
+  return evaluateFormula(formula, {
+    row, col,
+    anchorRow: anchor.top, anchorCol: anchor.left,
+    cellIndex: cfCtx.cellIndex,
+    date1904: cfCtx.worksheet.date1904,
+    definedNames: cfCtx.definedNames,
+    sheetName: cfCtx.worksheet.name,
+    depth: 0,
+    budget: cfCtx.formulaBudget,
+  });
+}
+
+/** The single value of a formula result; undefined for a failure or an array. */
+function resultValue(result: FormulaEvaluation): unknown {
+  return result.kind === 'value' && !Array.isArray(result.value) ? result.value : undefined;
+}
+
+/** The number a threshold's formula text yields, or undefined. */
+type EvaluateThreshold = (formula: string) => number | undefined;
+
 /**
- * The numeric parameter of a non-min/max cfvo (ECMA-376 §18.3.1.11 `val`, or
- * the x14 `xm:f` text). Library policy (#1547), not an Office rule: `val` is
- * formula text and thresholds are not formula-evaluated, so only a plain
- * numeric literal is an established value. Any other present text (a
- * reference, `1+1`, a function, `50%`) is `unsupported`; a `formula` cfvo
- * without text is `invalid`. An absent value of another kind keeps the
- * library's existing default. The former `parseFloat` read `1+1` as 1 and a
- * reference as 0, i.e. it invented a threshold.
+ * The numeric parameter of a non-min/max cfvo (ECMA-376 §18.3.1.11 `val`,
+ * which [MS-OI29500] restricts to a conditional-formatting formula, or the
+ * x14 `xm:f` text). A formula without a numeric result is `unsupported` and a
+ * `formula` cfvo without text is `invalid`, so no threshold is invented. An
+ * absent value of another kind keeps the library's existing default.
  */
-function cfvoParameter(cfv: CfValue | CfStop): number | undefined | CfvoFailure {
+function cfvoParameter(cfv: CfValue | CfStop, evaluate: EvaluateThreshold): number | undefined | CfvoFailure {
   const text = cfv.value;
   if (text == null || text.trim() === '') {
     return cfv.kind === 'formula' ? 'invalid' : undefined;
   }
   const literal = decodeCfLiteral(text);
-  return typeof literal === 'number' ? literal : 'unsupported';
+  return typeof literal === 'number' ? literal : evaluate(text) ?? 'unsupported';
 }
 
-function resolveCfvoValue(cfv: CfValue | CfStop, samples: number[]): CfvoResolution {
+function resolveCfvoValue(cfv: CfValue | CfStop, samples: number[], evaluate: EvaluateThreshold): CfvoResolution {
   // A full-column CF range can exceed the JS argument stack. Scan in place;
   // this keeps the same extrema without spreading the whole range.
   let minv = samples.length ? Infinity : 0;
@@ -153,7 +176,7 @@ function resolveCfvoValue(cfv: CfValue | CfStop, samples: number[]): CfvoResolut
   // Unsupported x14 autoMin/autoMax need a zero clamp, not the standard
   // extrema; unknown types must not acquire the former default numeric 0.
   if (!['num', 'formula', 'percent', 'percentile'].includes(cfv.kind)) return 'unsupported';
-  const n = cfvoParameter(cfv);
+  const n = cfvoParameter(cfv, evaluate);
   if (typeof n === 'string') return n;
   switch (cfv.kind) {
     case 'percent': {
@@ -167,8 +190,7 @@ function resolveCfvoValue(cfv: CfValue | CfStop, samples: number[]): CfvoResolut
       const idx = Math.max(0, Math.min(sorted.length - 1, Math.round(p * (sorted.length - 1))));
       return sorted[idx];
     }
-    // `num`, `formula` (a literal) and kinds not modelled here: the literal,
-    // or the existing 0 default for an absent value.
+    // `num` and `formula`: the value, or the existing 0 default if absent.
     default: return n ?? 0;
   }
 }
@@ -197,19 +219,26 @@ export function compileCf(
   for (const dn of worksheet.definedNames ?? []) {
     definedNames.set(dn.name, dn);
   }
+  const context: CfContext = { compiled, worksheet, cellIndex, definedNames, formulaBudget: createFormulaWorkBudget() };
   const blocks = worksheet.conditionalFormats ?? [];
   for (const [block, cf] of blocks.entries()) {
     // New provenance-only blocks must not trigger cached-cell scans. Only
     // existing statistical/scale rules need range samples; reuse their work.
     const needsSamples = cf.rules.some(rule => rule.type !== 'expression' && rule.type !== 'cellIs' && rule.type !== 'other' && !(rule.type === 'dataBar' && rule.extThresholdFormula));
     const samples = needsSamples ? collectNumericValuesInRanges(worksheet, cf.sqref) : [];
+    const threshold = (cfv: CfValue | CfStop) => resolveCfvoValue(cfv, samples, (formula) => {
+      // Excel admits no relative reference in a threshold, so the anchor
+      // cell stands for every cell of the rule.
+      const value = resultValue(evaluateRuleFormula(formula, cf.sqref, cf.sqref[0]?.top, cf.sqref[0]?.left, context));
+      return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+    });
     for (const rule of cf.rules) {
       const entry: CompiledCfRule = { rule, sqref: cf.sqref };
       if (cf.firstMatch && rule.type !== 'colorScale' && rule.type !== 'dataBar' && rule.type !== 'iconSet') {
         entry.firstMatchBlock = block;
       }
       if (rule.type === 'colorScale') {
-        entry.scaleStops = admitThresholds(entry, rule.stops.map(s => resolveCfvoValue(s, samples)));
+        entry.scaleStops = admitThresholds(entry, rule.stops.map(threshold));
       } else if (rule.type === 'dataBar') {
         if (rule.extThresholdFormula) {
           // This marker represents a refused x14 threshold, including a
@@ -218,8 +247,8 @@ export function compileCf(
           entry.thresholdUnsupported = true;
         } else {
           const bounds = admitThresholds(entry, [
-            resolveCfvoValue(rule.min, samples),
-            resolveCfvoValue(rule.max, samples),
+            threshold(rule.min),
+            threshold(rule.max),
           ]);
           if (bounds) {
             entry.barMin = bounds[0];
@@ -254,7 +283,7 @@ export function compileCf(
           }
         }
       } else if (rule.type === 'iconSet') {
-        entry.iconThresholds = admitThresholds(entry, rule.cfvos.map(cfv => resolveCfvoValue(cfv, samples)));
+        entry.iconThresholds = admitThresholds(entry, rule.cfvos.map(threshold));
       } else if (rule.type === 'cellIs') {
         entry.cellIsOperands = rule.formulas.map(cellIsOperand);
       }
@@ -271,7 +300,7 @@ export function compileCf(
     const pb = (b.rule as { priority: number }).priority ?? 0;
     return pa - pb;
   });
-  return { compiled, worksheet, cellIndex, definedNames, formulaBudget: createFormulaWorkBudget() };
+  return context;
 }
 
 function createCellIndex(worksheet: Worksheet): Map<string, Cell> {
@@ -304,10 +333,9 @@ function cellIsMatch(num: number, operator: string, args: number[]): boolean {
 }
 
 /** One `cellIs` operand ([MS-XLSX] 2.6.27: a formula, number or cell
- *  reference). A literal is decoded once per rule; anything else is looked
- *  up per cell by `decodeCfOperand` (a single-cell reference to a cached
- *  value) and is otherwise not decodable. `0+10` is never read as 0. */
-type CellIsOperand = { literal: CfOperandValue } | { formula: string };
+ *  reference). A literal is decoded once per rule, a formula evaluated per
+ *  cell. */
+type CellIsOperand = { literal: number | string } | { formula: string };
 
 function cellIsOperand(f: string): CellIsOperand {
   const literal = decodeCfLiteral(f);
@@ -423,6 +451,10 @@ function applyDxfToResult(result: CfResult, dxf: Dxf | null | undefined): void {
   }
 }
 
+function hasThresholdFailure(entry: CompiledCfRule): boolean {
+  return entry.thresholdUnsupported === true || entry.thresholdInvalid === true;
+}
+
 /**
  * The activity condition of a colorScale / dataBar / iconSet rule: its
  * optional formula ([MS-XLSX] 2.6.27 CT_CfRule: "When the formula returns
@@ -430,44 +462,13 @@ function applyDxfToResult(result: CfResult, dxf: Dxf | null | undefined): void {
  * nonzero value, or is not present, conditional formatting is displayed").
  * Excel reads the SpreadsheetML `<formula>` of these types the same way (see
  * `CfRule`). Relative references anchor at the top-left of the rule's range,
- * as for `expression`. Formulas are not evaluated: only a literal or a
- * single-cell reference to a cached value is decoded
- * (`decodeCfOperandResult`).
+ * as for `expression`.
  *
- * Library policy (#1547): a condition outside that decoder (or a linked x14
- * activity formula) is `unsupported`; a cached Excel error is inactive. Numeric-result policy: only a
- * number is established as zero / nonzero; a logical, text or blank result is
- * not converted and stays inactive (the existing matching, not a claim of
- * Excel's conversion). An inactive or unsupported rule neither formats the
- * cell nor stops lower rules.
+ * A condition that cannot be evaluated, or whose result is an error, a blank
+ * or text, is inactive: the rule neither formats the cell nor stops lower
+ * rules.
+ * A rule whose thresholds were refused is left out in the same way.
  */
-function scaleRuleActivity(
-  formula: string | undefined,
-  entry: CompiledCfRule,
-  row: number,
-  col: number,
-  cfCtx: CfContext,
-): 'active' | 'inactive' | 'unsupported' {
-  if (formula == null) return 'active';
-  const anchor = entry.sqref[0];
-  if (!anchor) return 'inactive';
-  const decoded = decodeCfOperandResult(formula, {
-    row, col,
-    anchorRow: anchor.top, anchorCol: anchor.left,
-    cellIndex: cfCtx.cellIndex,
-  });
-  if (decoded.kind === 'unsupported') return 'unsupported';
-  if (decoded.kind === 'error') return 'inactive';
-  return typeof decoded.value === 'number' && decoded.value !== 0 ? 'active' : 'inactive';
-}
-
-function hasThresholdFailure(entry: CompiledCfRule): boolean {
-  return entry.thresholdUnsupported === true || entry.thresholdInvalid === true;
-}
-
-/** Whether a scale rule that reached a numeric cell formats it: its activity
- *  holds and its thresholds were admitted. A refused rule neither paints nor
- *  stops. */
 function admitScaleRule(
   entry: CompiledCfRule,
   formula: string | undefined,
@@ -475,9 +476,8 @@ function admitScaleRule(
   col: number,
   cfCtx: CfContext,
 ): boolean {
-  const activity = scaleRuleActivity(formula, entry, row, col, cfCtx);
-  if (activity === 'unsupported' || activity === 'inactive') return false;
-  return !hasThresholdFailure(entry);
+  if (hasThresholdFailure(entry)) return false;
+  return formula == null || formulaEvaluationToBool(evaluateRuleFormula(formula, entry.sqref, row, col, cfCtx));
 }
 
 /** Evaluate every rule covering one cell in priority order. */
@@ -507,24 +507,12 @@ export function evaluateCf(
     // erase formatting beneath a stopping rule that sets only a colour.
     let matched = false;
     if (rule.type === 'expression') {
-      const anchor = entry.sqref[0];
-      if (!anchor) continue;
       // A valid FALSE / 0 and an Excel error value are normal no-matches; an
       // unsupported or invalid formula is also no match and no stop.
-      const evaluation = evaluateFormula(rule.formula, {
-        row, col,
-        anchorRow: anchor.top, anchorCol: anchor.left,
-        cellIndex: cfCtx.cellIndex,
-        date1904: cfCtx.worksheet.date1904,
-        definedNames: cfCtx.definedNames,
-        depth: 0,
-        budget: cfCtx.formulaBudget,
-      });
+      const evaluation = evaluateRuleFormula(rule.formula, entry.sqref, row, col, cfCtx);
       matched = formulaEvaluationToBool(evaluation);
       if (matched) applyDxfToResult(result, rule.dxfId != null ? dxfs[rule.dxfId] : null);
     } else if (rule.type === 'cellIs') {
-      const anchor = entry.sqref[0];
-      if (!anchor) continue;
       const cellIsOperands = entry.cellIsOperands ?? [];
       // §18.3.1.10: between/notBetween take two formulas, every other
       // operator one; the operator is ST_ConditionalFormattingOperator
@@ -534,35 +522,13 @@ export function evaluateCf(
       if (!CELL_IS_OPERATORS.has(rule.operator) || cellIsOperands.length < arity) {
         // no match
       } else {
-        // Compare only with decoded operands. A cached Excel error, or an
-        // operand whose type differs from the cell's (blank and logical
-        // included), is a normal no-match. An operand outside the decoder's
-        // literal / single-cell-reference grammar, or a relative reference
-        // shifted past the admitted grid edge, is a library
-        // limitation: no match, no stop.
-        const operands: CfOperandValue[] = [];
-        let decoded = true;
-        for (const operand of cellIsOperands) {
-          if ('literal' in operand) {
-            operands.push(operand.literal);
-            continue;
-          }
-          const value = decodeCfOperandResult(operand.formula, {
-            row, col,
-            anchorRow: anchor.top, anchorCol: anchor.left,
-            cellIndex: cfCtx.cellIndex,
-          });
-          if (value.kind === 'value') {
-            operands.push(value.value);
-            continue;
-          }
-          decoded = false;
-          break;
-        }
+        // An operand that is an error or cannot be evaluated, or whose type
+        // differs from the cell's (blank and logical included), is no match.
+        const operands = cellIsOperands.map(operand => ('literal' in operand
+          ? operand.literal
+          : resultValue(evaluateRuleFormula(operand.formula, entry.sqref, row, col, cfCtx))));
         const textVal = cellTextValue(cell);
-        if (!decoded) {
-          // no match
-        } else if (numVal != null && operands.every(a => typeof a === 'number')) {
+        if (numVal != null && operands.every(a => typeof a === 'number')) {
           matched = cellIsMatch(numVal, rule.operator, operands as number[]);
         } else if (textVal != null && operands.every(a => typeof a === 'string')) {
           matched = cellIsTextMatch(textVal, rule.operator, operands as string[]);
