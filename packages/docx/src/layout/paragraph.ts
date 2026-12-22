@@ -5615,7 +5615,8 @@ function planMeasuredLines(
         availableWidthPt: raw.availWidth,
         ...(raw.marginExtension ? { marginExtensionPt: raw.marginExtension } : {}),
         justifiedCompressionPt: raw.justifiedCompressionPx,
-        ...(raw.hangingMarkPx !== undefined ? { hangingMarkPt: raw.hangingMarkPx } : {}),
+        ...(raw.hangingMarkPx !== undefined && context.clipsHangingMark !== true
+          ? { hangingMarkPt: raw.hangingMarkPx } : {}),
         gapPlan: raw.gapPlan,
         endsWithBreak: raw.endsWithBreak ?? false,
         segments,
@@ -7093,9 +7094,8 @@ function textBoxParagraphContext(
   const hasEastAsianText = paragraph.runs.some((run) =>
     run.type === 'text' && EAST_ASIAN_RE.test(run.text));
   // Whether the paragraph ends at a page or column break is its own fact,
-  // never the host's (WORD_LINE_END_JUSTIFICATION). A text-box paragraph is
-  // outside the measured class of WORD_JUSTIFICATION_PUNCTUATION_HANG, so it
-  // never takes the host's closing-mark policy either.
+  // never the host's (WORD_LINE_END_JUSTIFICATION). It never takes the host's
+  // closing-mark policy (WORD_JUSTIFICATION_PUNCTUATION_HANG) either.
   // This compatibility shape is a separate paragraph; its host OFF toggle
   // and observed line-edge exception do not describe its own source. The
   // same transformation derives its established rules (mapKinsokuRuleFields).
@@ -7112,6 +7112,7 @@ function textBoxParagraphContext(
     // measured for the host's class, not for a text box: keep only on or off.
     ...(host.overflowPunct === undefined ? {} : { overflowPunct: host.overflowPunct !== false }),
     ...(paragraph.endsAtHardBreak === true ? { endsAtHardBreak: true as const } : {}),
+    clipsHangingMark: true,
     // This compatibility model can include flattened WML text; its direction
     // provenance is not authoritative. Complete WML stories bypass this path.
     runDirectionUnauthored: true,

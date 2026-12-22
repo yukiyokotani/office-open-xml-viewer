@@ -65,8 +65,8 @@ function para(runs: DocParagraph['runs'], alignment: DocParagraph['alignment']):
   return { type: 'paragraph', ...p } as BodyElement;
 }
 
-function lines(body: BodyElement, settings?: DocSettings): LineLayout[] {
-  const node = layoutBodyModel([body], section, makeCtx(), {}, settings).pages[0]!.layers.body[0]!;
+function lines(body: BodyElement, settings?: DocSettings, sectionProps = section): LineLayout[] {
+  const node = layoutBodyModel([body], sectionProps, makeCtx(), {}, settings).pages[0]!.layers.body[0]!;
   if (node.kind !== 'paragraph') throw new Error('expected a paragraph');
   return [...node.lines];
 }
@@ -90,8 +90,9 @@ const KANA = 'あいうえおかきくけこさしすせそたちつてとなに
 
 describe('word-justified-hanging-mark-outside-band', () => {
   // The band ends at x = 380. A hanging mark starts there.
-  const first = (content: string, alignment: string, settings: DocSettings) => {
-    const all = characters(lines(para([textRun(content)], alignment as DocParagraph['alignment']), settings)[0]!);
+  const first = (content: string, alignment: string, settings: DocSettings, sectionProps = section) => {
+    const all = characters(lines(
+      para([textRun(content)], alignment as DocParagraph['alignment']), settings, sectionProps)[0]!);
     const pitch = (pair: string): number => {
       const index = all.findIndex(({ character }, at) => character === pair[0] && all[at + 1]?.character === pair[1]);
       return all[index + 1]!.xPt - all[index]!.xPt;
@@ -127,12 +128,41 @@ describe('word-justified-hanging-mark-outside-band', () => {
       expect(line.mark.xPt, label).toBeCloseTo(380, 6);
       expect(line.pitch('ちつ'), label).toBeCloseTo(15, 6);
     }
-    // 32 letters and seven spaces of 5 pt are 5 pt short of the band.
+    // Below mode 15, 32 letters and seven spaces of 5 pt are 5 pt short of the band.
     const words = 'abcde fghij klmno pqrst uvw xyz abc def, ghijk lmnop';
     const line = first(words, 'both', { compatibilityMode: 14 });
     expect(line.mark.character).toBe(',');
     expect(line.mark.xPt).toBeCloseTo(380, 6);
     expect(line.pitch('ef')).toBeCloseTo(15 + 5 / 7, 6);
+  });
+
+  it('keeps the mark inside in mode 15 where a quarter of the spaces takes the whole overflow', () => {
+    const spaced = (cells: number, spaces: number, after = 'らりるれろ') => [...KANA.slice(0, cells)]
+      .map((character, index) => index > 0 && index <= spaces ? ' ' + character : character).join('') + '。' + after;
+    for (const alignment of alignments) {
+      // 32 cells, seven spaces and the mark overflow the band by 5 of at most 8.75pt.
+      const kept = first(spaced(32, 7), alignment, { compatibilityMode: 15 });
+      expect(kept.mark.character, alignment).toBe('。');
+      expect(kept.mark.xPt, alignment).toBeCloseTo(370, 6);
+      expect(kept.pitch('あい'), alignment).toBeCloseTo(15 - 5 / 7, 6);
+      expect(kept.pitch('こさ'), alignment).toBeCloseTo(10, 6);
+      // A final line shrinks too.
+      expect(first(spaced(32, 7, ''), alignment, { compatibilityMode: 15 }).mark.xPt, alignment).toBeCloseTo(370, 6);
+      // An automatic gap of the same width gives up as much as a space.
+      const mixed = first('A' + spaced(31, 6), alignment, { compatibilityMode: 15 });
+      expect(mixed.mark.xPt, alignment).toBeCloseTo(370, 6);
+      expect(mixed.pitch('Aあ'), alignment).toBeCloseTo(15 - 5 / 7, 6);
+      // On a character grid the spaces alone shrink.
+      const onGrid = first('A' + spaced(31, 6), alignment, { compatibilityMode: 15 },
+        { ...section, docGridType: 'linesAndChars', docGridLinePitch: 24, docGridCharSpace: 0 });
+      expect(onGrid.mark.xPt, alignment).toBeCloseTo(370, 6);
+      expect(onGrid.pitch('Aあ'), alignment).toBeCloseTo(15, 6);
+      // 34 cells, three spaces and the mark: 5 of at most 3.75pt.
+      const hung = first(spaced(34, 3), alignment, { compatibilityMode: 15 });
+      expect(hung.mark.xPt, alignment).toBeCloseTo(380, 6);
+      // Mode 14 hangs both.
+      expect(first(spaced(32, 7), alignment, { compatibilityMode: 14 }).mark.xPt, alignment).toBeCloseTo(380, 6);
+    }
   });
 });
 
@@ -503,27 +533,51 @@ describe('word-justification-punctuation-hang', () => {
     expect(text(hung!)).toBe('a'.repeat(10) + '.');
   });
 
-  it('keeps the previous hang in complete text-box stories, horizontal or vertical', () => {
-    const boxedKana = (textVert: string | null): number => {
-      const shape = {
-        type: 'shape', zOrder: 0, subpaths: [], presetGeometry: 'rect', fill: null, stroke: null,
-        textBlocks: [], textAnchor: 't', textInsetL: 0, textInsetT: 0, textInsetR: 0, textInsetB: 0,
-        textVert, widthPt: 100, heightPt: 100,
-        textBoxContent: [para([textRun(PAIR)], 'both')],
-      };
-      const normalized = normalizeInternalDocumentModel({
-        section, body: [para([shape as unknown as DocParagraph['runs'][number]], 'both')],
-        headers: { default: null, first: null, even: null },
-        footers: { default: null, first: null, even: null }, fontFamilyClasses: {},
-      } as unknown as DocxDocumentModel);
-      const layout = layoutDocument(normalized.document,
-        createLayoutServices(normalized.document, { measureContext: makeCtx() }), { currentDateMs: 0 });
-      const host = layout.pages[0]!.layers.body.find((node) => node.kind === 'paragraph');
-      if (host?.kind !== 'paragraph') throw new Error('expected the host paragraph');
-      const block = host.textBoxes[0]?.story.blocks[0];
-      if (block?.kind !== 'paragraph') throw new Error('expected a text-box paragraph');
-      return kanaCount(block.lines[0]!);
+  /** The first line of a paragraph in a 100 pt text box of a complete story. */
+  function boxedLine(textVert: string | null, content: string): LineLayout {
+    const shape = {
+      type: 'shape', zOrder: 0, subpaths: [], presetGeometry: 'rect', fill: null, stroke: null,
+      textBlocks: [], textAnchor: 't', textInsetL: 0, textInsetT: 0, textInsetR: 0, textInsetB: 0,
+      textVert, widthPt: 100, heightPt: 100,
+      textBoxContent: [para([textRun(content)], 'both')],
     };
-    for (const textVert of [null, 'vert', 'vert270', 'eaVert']) expect(boxedKana(textVert), String(textVert)).toBe(10);
+    const normalized = normalizeInternalDocumentModel({
+      section, body: [para([shape as unknown as DocParagraph['runs'][number]], 'both')],
+      headers: { default: null, first: null, even: null },
+      footers: { default: null, first: null, even: null }, fontFamilyClasses: {},
+    } as unknown as DocxDocumentModel);
+    const layout = layoutDocument(normalized.document,
+      createLayoutServices(normalized.document, { measureContext: makeCtx() }), { currentDateMs: 0 });
+    const host = layout.pages[0]!.layers.body.find((node) => node.kind === 'paragraph');
+    if (host?.kind !== 'paragraph') throw new Error('expected the host paragraph');
+    const block = host.textBoxes[0]?.story.blocks[0];
+    if (block?.kind !== 'paragraph') throw new Error('expected a text-box paragraph');
+    return block.lines[0]!;
+  }
+
+  it('narrows the line for a mark a cell or text box edge would clip', () => {
+    // Eight kana, three spaces and the mark are 5 pt wider than the 100 pt band.
+    const spaced = 'あ い う えおかきく。らりる';
+    const marks = (line: LineLayout) => characters(line).at(-1)!;
+    // The unmeasured classes that still hang one: an authored-vertical cell ...
+    const cell = tableOf([cellOf([cellPara([textRun(spaced)])], 'tbLrV')]);
+    const [found] = paragraphsWithKana(
+      layoutBodyModel([cell], section, makeCtx(), {}, { compatibilityMode: 15 }).pages[0]);
+    expect(marks(found!.lines[0]!).character).toBe('。');
+    expect(marks(found!.lines[0]!).xPt).toBeCloseTo(found!.flowBounds.xPt + 90, 6);
+    // ... a turned text box ...
+    const turned = characters(boxedLine('vert', spaced));
+    expect(turned.at(-1)!.character).toBe('。');
+    expect(turned.at(-1)!.xPt - turned[0]!.xPt).toBeCloseTo(90, 6);
+    // ... and a compatibility text box.
+    const [boxed] = textBoxLines(undefined, 'both', spaced);
+    expect(marks(boxed!).character).toBe('。');
+    expect(marks(boxed!).xPt).toBeCloseTo(90, 6);
+  });
+
+  it('hangs no mark in an unturned text box and keeps the previous hang in turned ones', () => {
+    const boxedKana = (textVert: string | null): number => kanaCount(boxedLine(textVert, PAIR));
+    expect(boxedKana(null)).toBe(9);
+    for (const textVert of ['vert', 'vert270', 'eaVert']) expect(boxedKana(textVert), textVert).toBe(10);
   });
 });
