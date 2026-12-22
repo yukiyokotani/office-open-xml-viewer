@@ -327,6 +327,7 @@ export function appendTextPiece(
   // Splitting on word boundaries would lose the association, so attach
   // the annotation only to the first emitted segment.
   const baseRuby = r.ruby;
+  const runFontSizePt = baseRuby ? acquiredTypography?.ruby?.runFontSizePt : undefined;
   const rubyAlign = baseRuby ? acquiredValue(acquiredTypography?.ruby?.align, undefined) : undefined;
   // §17.3.3.24: each w:rt run keeps its own properties; the guide is shaped
   // run by run when the runs spell the guide text.
@@ -354,6 +355,7 @@ export function appendTextPiece(
         fontSizePt: baseRuby.fontSizePt,
         ...(baseRuby.hpsRaisePt != null ? { hpsRaisePt: baseRuby.hpsRaisePt } : {}),
         ...(rubyAlign ? { align: rubyAlign } : {}),
+        ...(runFontSizePt === undefined ? {} : { runFontSizePt }),
         ...(guideRuns ? { guideRuns } : {}),
       }
     : undefined;
@@ -379,7 +381,7 @@ export function appendTextPiece(
         && environment.characterGridActive !== true && environment.paragraphRtl !== true
         && rubyBaseAdmitsColumn(state.runs, sourceRunIndex)
         ? { rightVerticalColumn: true as const } : {}),
-      guideFarEastClass: (font, guideText) => faceFarEastClass(environment, selectedMetric, font, guideText),
+      guideFaceLine: (font, guideText) => guideFaceLine(environment, selectedMetric, font, guideText),
     }
     : previousSegment && 'text' in previousSegment
       ? rubyCellOf(previousSegment) : undefined;
@@ -2465,10 +2467,11 @@ function emitResolvedTextSegment(
     // §17.3.2.24 position / §17.3.2.19 kern). Uniform across the run, so
     // every emitted segment carries the same values; the measure and paint
     // passes apply them identically (measure==paint).
-    // WORD_RUBY_ALIGN_PLACEMENT: a horizontal line narrows the letters of a
-    // base under a rightVertical guide; the cell gives the last one back.
+    // WORD_RUBY_ALIGN_PLACEMENT: a horizontal line narrows every letter of a
+    // base under a rightVertical guide by one amount, taken of the size of
+    // the run that holds the ruby; it replaces the base's own spacing.
     charSpacing: rubyGroup?.rightVerticalColumn === true
-      ? (effectiveCharacterSpacing ?? 0) - WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM * (cs ? csFontSize : base.fontSize)
+      ? -WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM * (rubyGroup.ruby.runFontSizePt ?? base.fontSize)
       : effectiveCharacterSpacing,
     punctuationCompressions,
     eastAsiaLanguage: r.langEastAsia,
@@ -2514,22 +2517,24 @@ function emitResolvedTextSegment(
   emissionState.gluePending = false;
 }
 
-/** The Far East single-line class of the face `font` selected for `text`, as
- * a run in that face resolves it (`resolvedFarEastLineClass`, and
- * `resolvedLineHeightRatio` for a face of the other class); undefined when
- * no line data is admitted for the face. */
-function faceFarEastClass(
+/** The single line of the face `font` selected for a guide's `text`, as a base
+ * run in that face resolves it; undefined when no line data is admitted for
+ * the face. */
+function guideFaceLine(
   environment: LineLayoutEnvironment,
   selectedMetric: SegmentBuildContext['selectedMetric'],
   font: FontResolution,
   text: string,
-): boolean | undefined {
-  const { resourceMetric, lineMetric } = selectedFontLineMetric(selectedMetric(font, text),
-    environment.lineSpacing?.rule !== 'exact',
+): Readonly<{ boxPerEm?: number; farEast: boolean }> | undefined {
+  // The line's own spacing rule does not size the guide's line.
+  const { resourceMetric, lineMetric } = selectedFontLineMetric(selectedMetric(font, text), true,
     fontLineBoxProjection(environment.layoutServices?.text, environment.lineGridActive === true,
       environment.verticalCJK === true || environment.wordLineBoxes === true));
-  if (resourceMetric?.farEastCodePage === true) return true;
-  return lineMetric?.lineHeightRatio != null ? false : undefined;
+  const farEast = resourceMetric?.farEastCodePage === true;
+  if (!farEast && lineMetric?.lineHeightRatio == null) return undefined;
+  return lineMetric?.designAscentRatio != null && lineMetric.designDescentRatio != null
+    ? { boxPerEm: lineMetric.designAscentRatio + lineMetric.designDescentRatio, farEast }
+    : { farEast };
 }
 
 /** ECMA-376 §20.4.2.6: an inline object's line box is its extent widened by

@@ -76,7 +76,7 @@ type GuideRun = Readonly<{
 }>;
 const exactLineSpacing = (value: number) => ({ rule: 'exact', value, explicit: true }) as unknown as DocParagraph['lineSpacing'];
 
-type Ruby = Readonly<{ text: string; fontSizePt: number; hpsRaisePt: number; align?: string; guideRuns?: readonly GuideRun[] }>;
+type Ruby = Readonly<{ text: string; fontSizePt: number; hpsRaisePt: number; align?: string; runFontSizePt?: number; guideRuns?: readonly GuideRun[] }>;
 type Run = Readonly<{ text: string; ruby?: Ruby; position?: number; fontFamily?: string; eastAsianVert?: boolean; fontSize?: number; extra?: Record<string, unknown> }>;
 
 function typographyInput(ruby: Ruby) {
@@ -87,6 +87,7 @@ function typographyInput(ruby: Ruby) {
     ruby: {
       align: value(ruby.align), baseFontSizePt: value(undefined),
       raisePt: value(ruby.hpsRaisePt), language: value(undefined),
+      ...(ruby.runFontSizePt === undefined ? {} : { runFontSizePt: ruby.runFontSizePt }),
       guideRuns: (ruby.guideRuns ?? []).map((run) => ({
         text: run.text, fontFamily: run.fonts.ascii ?? null, fontSizePt: ruby.fontSizePt,
         bold: run.bold ?? false, italic: run.italic ?? false,
@@ -2194,12 +2195,12 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
   const rubyOf = (align: string, guide = 'かんA') => ({ text: guide, fontSizePt: 5, hpsRaisePt: 18, align });
   const guideOf = (line: LineLayout) => textPlacements(line).find((entry) => entry.ruby)!;
 
-  it('narrows every base letter but the last and advances past the column', () => {
+  it('narrows every base letter and advances past the column', () => {
     const line = layoutParagraph([{ text: '漢字', ruby: rubyOf('rightVertical') }, { text: '後' }]).lines[0]!;
     const placement = guideOf(line);
-    // Two 10pt letters at 0.1 em (1pt) less than their pitch; the last gives it back.
+    // Two 10pt letters at 0.1 em (1pt) less than their pitch.
     expect(placement.paintOps[0]!.letterSpacingPt).toBeCloseTo(-1, 6);
-    expect(placement.advancePt).toBeCloseTo(20 - 2 * 1 + 1 + columnWidth, 6);
+    expect(placement.advancePt).toBeCloseTo(20 - 2 * 1 + columnWidth, 6);
     const following = textPlacements(line).find((entry) => entry.text === '後')!;
     expect(following.origin.xPt - placement.origin.xPt).toBeCloseTo(placement.advancePt, 6);
   });
@@ -2208,7 +2209,64 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
     const line = layoutParagraph([{ text: '漢字', fontSize, ruby: rubyOf('rightVertical') }, { text: '後' }]).lines[0]!;
     const placement = guideOf(line);
     expect(placement.paintOps[0]!.letterSpacingPt).toBeCloseTo(-narrowPt, 6);
-    expect(placement.advancePt).toBeCloseTo(2 * fontSize - narrowPt + columnWidth, 6);
+    expect(placement.advancePt).toBeCloseTo(2 * fontSize - 2 * narrowPt + columnWidth, 6);
+  });
+
+  it.each([['漢', 1], ['漢字', 2], ['漢字漢', 3], ['漢字漢字', 4]])(
+    'narrows the last letter too: the cell of %s is %i narrowed letters and the column', (text, letters) => {
+      const line = layoutParagraph([{ text, ruby: rubyOf('rightVertical') }, { text: '後' }]).lines[0]!;
+      const placement = guideOf(line);
+      expect(placement.advancePt).toBeCloseTo(9 * letters + columnWidth, 6);
+      // The column starts at the narrowed base's end and its axis is its middle.
+      expect(placement.ruby!.paintOps[0]!.origin.xPt - placement.origin.xPt).toBeCloseTo(9 * letters + columnWidth / 2, 6);
+    });
+
+  it.each([
+    ['a Far East', true, 1.3], ['another', false, 1],
+  ])('makes the column as wide as the vertical single line of %s guide face', (_name, farEast, factor) => {
+    // The stub measures a 1 em font box; the face's tables make its Office
+    // single line 1.3 times that in the Far East class.
+    const localMetrics = { face: tableFaceMetric('Face',
+      { unitsPerEm: 1000, hhea: [800, -200, 0], win: [800, 200], farEast }, 'local:face') };
+    const guide = { ...rubyOf('rightVertical', 'かん'),
+      guideRuns: [{ text: 'かん', fonts: { ascii: 'Face', highAnsi: 'Face', eastAsia: 'Face' } }] };
+    for (const lineSpacing of [null, exactLineSpacing(40)]) {
+      const document = {
+        section: { pageWidth: 600, pageHeight: 800, marginTop: 60, marginRight: 90, marginBottom: 80, marginLeft: 40,
+          headerDistance: 36, footerDistance: 36, titlePage: false, evenAndOddHeaders: false } as SectionProps,
+        body: [paragraphOf([{ text: '漢字', ruby: guide }, { text: '後' }], lineSpacing)],
+        headers: { default: null, first: null, even: null }, footers: { default: null, first: null, even: null },
+        fontFamilyClasses: {},
+      } as unknown as DocxDocumentModel;
+      const line = (layoutDocument(document, createLayoutServices(document, { measureContext: makeCtx(), localMetrics }),
+        { currentDateMs: 0 }).pages[0]!.layers.body
+        .find((entry): entry is ParagraphLayout => entry.kind === 'paragraph')!).lines[0]!;
+      expect(guideOf(line).advancePt).toBeCloseTo(20 - 2 + twips((5 + 5 / 30) * factor), 6);
+    }
+  });
+
+  // The run that holds w:ruby gives the em, whatever the base letters' own.
+  it.each([[9, 0.9], [10, 1], [15, 1.5], [5, 0.5]])('narrows by 0.1 em of a %ipt holding run (%f pt)', (runFontSizePt, narrowPt) => {
+    const ruby = { ...rubyOf('rightVertical'), runFontSizePt };
+    const line = layoutParagraph([
+      { text: '漢字', fontSize: 20, ruby }, { text: '漢', fontSize: 12, extra: { rubyBaseContinuation: true } }, { text: '後' },
+    ]).lines[0]!;
+    const base = textPlacements(line).filter((entry) => entry.text !== '後');
+    for (const placement of base) expect(placement.paintOps[0]!.letterSpacingPt).toBeCloseTo(-narrowPt, 6);
+    const following = textPlacements(line).find((entry) => entry.text === '後')!;
+    expect(following.origin.xPt - base[0]!.origin.xPt).toBeCloseTo(52 - 3 * narrowPt + columnWidth, 6);
+  });
+
+  it('replaces the character spacing of the base with the narrowing', () => {
+    const ruby = { ...rubyOf('rightVertical'), runFontSizePt: 9 };
+    const line = layoutParagraph([{ text: '漢字', ruby, extra: { charSpacing: 2 } }, { text: '後' }]).lines[0]!;
+    expect(guideOf(line).paintOps[0]!.letterSpacingPt).toBeCloseTo(-0.9, 6);
+    expect(guideOf(line).advancePt).toBeCloseTo(20 - 2 * 0.9 + columnWidth, 6);
+  });
+
+  it('lays out a base much smaller than its holding run', () => {
+    const ruby = { ...rubyOf('rightVertical'), runFontSizePt: 300 };
+    expect(layoutParagraph([{ text: '前' }, { text: '漢字', ruby }, { text: '後' }]).lines.length).toBeGreaterThan(0);
   });
 
   it.each([
@@ -2273,7 +2331,7 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
       ['か', 'upright', true], ['ん', 'upright', true], ['A', 'sideways', true],
     ]);
     // One guide size apart down a column whose axis lies at the middle of its width.
-    const axisPt = placement.origin.xPt + 20 - 2 * 1 + 1 + columnWidth / 2;
+    const axisPt = placement.origin.xPt + 20 - 2 * 1 + columnWidth / 2;
     for (const op of ops) expect(op.origin.xPt).toBeCloseTo(axisPt, 6);
     expect(ops[1]!.origin.yPt - ops[0]!.origin.yPt).toBeCloseTo(5, 6);
     // The 15pt column is centred on the 10pt base's box (0.8/0.2 em): its
@@ -2310,7 +2368,7 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
     expect(bottom).toBeLessThanOrEqual(line.bounds.yPt + line.advancePt + 1e-6);
   });
 
-  it('adds no restored pitch where fitText replaces the narrowing', () => {
+  it('stands beside the fitted width where fitText replaces the narrowing', () => {
     const line = layoutParagraph([{
       text: '漢字', ruby: rubyOf('rightVertical'), extra: { fitTextVal: 600, fitTextId: 1 },
     }]).lines[0]!;
@@ -2344,8 +2402,8 @@ describe('rightVertical ruby column in a horizontal line (WORD_RUBY_ALIGN_PLACEM
         return node.columnWidthsPt[0]!;
       };
       if (textDirection === undefined) {
-        // The column is 10pt of base plus the 5pt guide's line; the 50pt guide stands beside it.
-        expect(widthOf('rightVertical')).toBeCloseTo(10 + columnWidth, 6);
+        // The column is 9pt of narrowed base plus the 5pt guide's line; the 50pt guide stands beside it.
+        expect(widthOf('rightVertical')).toBeCloseTo(9 + columnWidth, 6);
       } else {
         // A rotated cell keeps the guide above its base: the intrinsic width does not change.
         expect(widthOf('rightVertical')).toBeCloseTo(widthOf('center'), 6);
