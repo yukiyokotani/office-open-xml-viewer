@@ -752,16 +752,31 @@ describe('layout compatibility inventory', () => {
     expect(wordTrackChangeDecoration('insertion')).toEqual({
       underline: true,
       strike: false,
+      double: false,
     });
     expect(wordTrackChangeDecoration('deletion')).toEqual({
       underline: false,
       strike: true,
+      double: false,
+    });
+    expect(wordTrackChangeDecoration('moveTo')).toEqual({
+      underline: true,
+      strike: false,
+      double: true,
+    });
+    expect(wordTrackChangeDecoration('moveFrom')).toEqual({
+      underline: false,
+      strike: true,
+      double: true,
     });
     expect(wordTrackChangeDecoration(null)).toEqual({
       underline: false,
       strike: false,
+      double: false,
     });
     expect(Object.isFrozen(wordTrackChangeDecoration('insertion'))).toBe(true);
+    expect(Object.isFrozen(wordTrackChangeDecoration('moveTo'))).toBe(true);
+    expect(Object.isFrozen(wordTrackChangeDecoration('moveFrom'))).toBe(true);
   });
 
   it('keeps neutral characters attached to the active script slice', () => {
