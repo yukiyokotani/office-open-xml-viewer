@@ -35,7 +35,11 @@ function recordingContext(): {
       if (prop in state && typeof state[prop] !== 'function') return state[prop];
       switch (prop) {
         case 'measureText':
-          return (text: string) => ({ width: String(text).length * 7 });
+          // Line box of 1.2 em, as of common fonts.
+          return (text: string) => {
+            const px = Number.parseFloat(/([\d.]+)px/.exec(String(state.font))![1]);
+            return { width: String(text).length * 7, fontBoundingBoxAscent: 0.95 * px, fontBoundingBoxDescent: 0.25 * px };
+          };
         case 'fillText':
           return (text: string) => texts.push({
             text,
@@ -272,7 +276,7 @@ describe('filled title frames', () => {
   });
 
   // PowerPoint control exports (chart-2332-titles): 3 pt beside the text, 1.5 pt
-  // above and below a line box of at least 1.2 em.
+  // above and below the line box of the font.
   it.each([1, 2])('keeps the frame clear of the text at %i px per point', ptToPx => {
     const { ctx, texts, frameRects } = recordingContext();
     renderChart(ctx, model({
