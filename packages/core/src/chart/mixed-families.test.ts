@@ -593,3 +593,66 @@ describe('area, column and line groups', () => {
     }
   });
 });
+
+describe('a line over columns', () => {
+  const bar = (): Group => ({ kind: 'bar', series: [{ values: [40, 90, 30] }] });
+  const labelled = (values: (number | null)[], labels: object = {}, more: object = {}) =>
+    ({ values, seriesDataLabels: { showVal: true, ...labels }, ...more }) as unknown as Group['series'][number];
+
+  it.each([undefined, 'secondary'] as const)('labels its points to the right of the marker (%s)', axis => {
+    const { marks, texts } = render(model([
+      { kind: 'bar', series: [{ values: [40, 90, 30] }] },
+      { kind: 'line', axis, series: [labelled([61, 41, 62], {}, { showMarker: true, markerSymbol: 'circle' })] },
+    ]));
+    const markers = marksOf(marks, 1).filter(mark => mark.op === 'fill').map(mark => mark.points[0]);
+    ['61', '41', '62'].forEach((value, index) => {
+      const label = texts.find(({ text }) => text === value)!;
+      expect(label.x).toBeGreaterThan(markers[index][0] + 3);
+      expect(label.y).toBeCloseTo(markers[index][1], 0);
+    });
+  });
+
+  it('labels the shares of a percent line and the values of a stacked line', () => {
+    const lines = (grouping: string, labels: object) => render(model([
+      bar(), { kind: 'line', grouping, series: [labelled([11, 11, 11], labels), labelled([33, 33, 33], labels)] },
+    ])).texts.map(({ text }) => text);
+    const percent = lines('percentStacked', { showVal: false, showPercent: true });
+    expect(percent.filter(text => text === '25%')).toHaveLength(3);
+    expect(percent.filter(text => text === '75%')).toHaveLength(3);
+    expect(lines('stacked', {}).filter(text => text === '11' || text === '33')).toHaveLength(6);
+  });
+
+  it('leaves out hidden and blank points', () => {
+    const { texts } = render(model([
+      bar(), { kind: 'line', series: [labelled([61, 63, null], {}, { sourceHidden: [false, true, false] })] },
+    ]));
+    expect(texts.filter(({ text }) => /^6[13]$/.test(text)).map(({ text }) => text)).toEqual(['61']);
+  });
+
+  it('leaves out points before the minimum of a date axis', () => {
+    const { texts } = render(model([
+      bar(), { kind: 'line', series: [labelled([61, 62, 63])] },
+    ], {
+      categories: ['45000', '45005', '45010'], catAxisIsDate: true, catAxisMin: 45004,
+    } as unknown as Partial<ChartModel>));
+    expect(texts.filter(({ text }) => /^6[123]$/.test(text)).map(({ text }) => text)).toEqual(['62', '63']);
+  });
+
+  it('does not take the label position of the column group', () => {
+    const at = (extra: Partial<ChartModel>) => render(model([
+      bar(), { kind: 'line', series: [labelled([61, 41, 62])] },
+    ], extra)).texts.find(({ text }) => text === '61');
+    expect(at({ dataLabelPosition: 'ctr' } as Partial<ChartModel>)).toEqual(at({}));
+  });
+
+  it('keeps the column labels as they are when only the columns have labels', () => {
+    const off = { showVal: false };
+    const { texts } = render(model([
+      { kind: 'bar', series: [labelled([43, 87, 33])] }, { kind: 'line', series: [labelled([61, 41, 62], off)] },
+    ], { showDataLabels: true }));
+    const alone = render(model([
+      { kind: 'bar', series: [labelled([43, 87, 33])] }, { kind: 'line', series: [{ values: [61, 41, 62] }] },
+    ])).texts;
+    expect(texts).toEqual(alone);
+  });
+});

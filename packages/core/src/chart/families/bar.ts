@@ -124,9 +124,9 @@ export function renderBarChart(
     semanticLineNoStyleFallback?: boolean;
     /** The `mixed-bar` route (plot-groups.ts): a mix of area, column and line
      * groups that `bar-combo` does not take. A series without a color takes
-     * the palette slot of its legend key, and the area and line groups also paint their
-     * data labels, error bars and drop lines. `bar-combo` charts keep what
-     * they have always painted. */
+     * the palette slot of its legend key, the area and line groups also paint
+     * their error bars and drop lines, and the areas their data labels.
+     * `bar-combo` charts keep what they have always painted. */
     mixed?: boolean;
   } = {},
   shapeRotationDeg = 0,
@@ -1688,6 +1688,9 @@ export function renderBarChart(
       const percentMultiplier = group && axisUsesPercentSpace(group) ? 100 : 1;
       for (let ci = 0; ci < count; ci++) {
         if (s.sourceHidden?.[ci] === true) continue;
+        // The date axis can crop points of the shared categories.
+        const datePosition = independentSeries.has(s) ? undefined : dateAxisPlan?.positions[ci];
+        if (datePosition != null && (datePosition < 0 || datePosition > 1)) continue;
         const raw = s.values[ci];
         if (raw == null || !dataLabelWithinAxisMaximum(
           chart, overlayValue(s, ci), secondary && secScale ? secScale.max : plan.max,
@@ -1709,7 +1712,9 @@ export function renderBarChart(
         const pointY = yOf(overlayValue(s, ci));
         drawDataLabelText(
           ctx, pointX, pointY, label.source,
-          label.position ?? chart.dataLabelPosition ?? defaultPosition,
+          // The chart-wide position is that of the first labelled group, often
+          // the columns. A series with labels carries the one of its own group.
+          label.position ?? (seriesLabels ? null : chart.dataLabelPosition) ?? defaultPosition,
           chartTextFontSizePx(label.fontSizeHpt ?? chart.dataLabelFontSizeHpt, ptToPx)
             ?? Math.max(9, Math.min(11, ph / 25)),
           s.dataLabelColors?.[ci] ?? label.fontColor ?? s.labelColor ?? chart.dataLabelFontColor ?? undefined,
@@ -2802,7 +2807,7 @@ export function renderBarChart(
           shapeRotationDeg,
         },
       );
-      if (lineScale || mixed) {
+      if (!isChartExColumn) {
         deferOverlayLabels(s, pointOverrides, lineX, lineCount, 'r', (point): number => {
           const symbol = effectiveMarkerSymbol(s, point, 'circle', seriesMarkersVisible);
           return !drawMarkers || symbol === 'none' ? 0
