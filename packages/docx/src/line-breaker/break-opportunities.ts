@@ -796,9 +796,7 @@ function processImageSegment(context: BreakOpportunityIteratorContext, seg: Layo
  * measurement path preserves ordinary TOC/field allocation, while callers leave
  * oversized cells in the queue for normal legal-break and emergency fitting. */
 function commitAlignedTabCell(context: BreakOpportunityIteratorContext): void {
-  const {
-    breakerState, scale, addToLine, measureText, verticalInkExtra, characterGrid, measurement,
-  } = context;
+  const { breakerState, scale, addToLine } = context;
   while (breakerState.queue.length > 0) {
     const q = breakerState.queue.peek()!;
     if ('isTab' in q || 'lineBreak' in q) break;
@@ -813,22 +811,11 @@ function commitAlignedTabCell(context: BreakOpportunityIteratorContext): void {
     } else if ('math' in q) {
       addToLine(q, q.measuredWidth || 0, q.fontSize, q.mathAscent || 0, q.mathDescent || 0);
     } else {
-      const m = measureText(q);
-      // #1014 — fold the vo=Tr ink deficit into the committed advance too.
-      // The same-line WORD_EAST_ASIAN_AUTO_SPACE gap is part of the cell.
-      const w = segAdvanceWidth(
-        q,
-        m.width + verticalInkExtra(q, q.text),
-        characterGrid,
-        scale,
-        measurement.condensedAdvanceUnits(q, q.text, 0, characterGrid, context.reservePrefixWork),
-      ) + leadingAutoSpacePx(context, q);
-      q.measuredWidth = w;
-      const asc =
-        m.fontBoundingBoxAscent ?? m.actualBoundingBoxAscent ?? q.fontSize * scale * SYNTHETIC_ASCENT_EM;
-      const desc =
-        m.fontBoundingBoxDescent ?? m.actualBoundingBoxDescent ?? q.fontSize * scale * SYNTHETIC_DESCENT_EM;
-      addToLine(q, w, q.fontSize, asc, desc);
+      // The advance and line box every other placement of text commits: its
+      // face's own sides, never the Canvas sides Chromium rounds to pixels.
+      const box = context.textSegmentBox(q);
+      q.measuredWidth = box.width;
+      addToLine(q, box.width, box.height, box.ascent, box.descent);
     }
   }
 }

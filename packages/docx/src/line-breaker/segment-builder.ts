@@ -2809,6 +2809,12 @@ function appendRunsToSegments(
       const parts = t.text.split('\t');
       const tabListLabel = (t as { listLabel?: LayoutTextSeg['listLabel'] }).listLabel;
       const fullDisplayText = transformedRunText(t.text, t, environment);
+      const runCharacter = (): LayoutTextSeg => {
+        const probe: LayoutSeg[] = [];
+        appendTextPiece({ ...segmentBuildContext, segs: probe }, 'x', t, t.vertAlign, runIndex,
+          ownRunContext('x', t, environment));
+        return probe[0] as LayoutTextSeg;
+      };
       let displayOffset = 0;
       for (let i = 0; i < parts.length; i++) {
         if (parts[i].length > 0) {
@@ -2833,7 +2839,7 @@ function appendRunsToSegments(
             // box, not the synthetic em box.
             ...(environment.layoutServices?.text.libreOfficeLineBoxes === true && environment.lineGridActive !== true
               && environment.verticalCJK !== true && environment.wordLineBoxes !== true
-              ? tabFaceLineBox(t, environment, selectedMetric) : {}),
+              ? tabFaceLineBox(t, environment, selectedMetric) : { runCharacter }),
             bold: t.bold,
             italic: t.italic,
             sourceRunIndex: runIndex,

@@ -36,6 +36,7 @@ import { compatOf } from './layout/compat-profile.js';
 import {
   WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION,
   WORD_PICTURE_BULLET_LINE_PARTICIPATION,
+  WORD_TAB_ONLY_LINE_MARK_HEIGHT,
   wordJustifiedInterwordCompressionApplies,
   wordJustifiedLineFit,
   wordUnmarkedArabicKashidaChargesSourceSpace,
@@ -309,25 +310,26 @@ export function measureParagraph(
   };
   // `emptyMark`: the paragraph has no content at all. A mark line that only
   // carries wrap-float anchors is not an empty paragraph mark.
+  const markLineMetrics = (emptyMark: boolean, minimumAscentPt: number) => paragraphMarkLineMetrics(
+    paragraph,
+    1,
+    grid,
+    context.hasRuby,
+    markUsesEastAsianGrid,
+    measurer.context,
+    fontFamilyClasses,
+    context.lineSpacing,
+    environment.resolvedLocalFonts,
+    environment.layoutServices?.text,
+    environment.paragraphMarkShapeInput,
+    compat.useFeLayout,
+    minimumAscentPt,
+    emptyMark,
+    environment.verticalCJK === true || environment.verticalFrameLines !== undefined,
+  );
   const measureMarkOnly = (emptyMark: boolean): MeasuredParagraph => {
     let markTopPt = cursorPt;
-    const markMetrics = paragraphMarkLineMetrics(
-      paragraph,
-      1,
-      grid,
-      context.hasRuby,
-      markUsesEastAsianGrid,
-      measurer.context,
-      fontFamilyClasses,
-      context.lineSpacing,
-      environment.resolvedLocalFonts,
-      environment.layoutServices?.text,
-      environment.paragraphMarkShapeInput,
-      compat.useFeLayout,
-      firstLinePictureMarkerHeightPt ?? textMarkerAscentPt ?? 0,
-      emptyMark,
-      environment.verticalCJK === true || environment.verticalFrameLines !== undefined,
-    );
+    const markMetrics = markLineMetrics(emptyMark, firstLinePictureMarkerHeightPt ?? textMarkerAscentPt ?? 0);
     const markAdvancePt = joinsNext && !emptyMark ? 0 : markMetrics.advancePx;
     let markWrapBounds: MeasuredParagraph['markWrapBounds'];
     let markNumberingLeadingEdgePt: number | undefined;
@@ -545,7 +547,30 @@ export function measureParagraph(
   // reserve cannot determine either a probe band or the next physical origin.
   const specifiedParagraph = specifiedTextParagraphIsHomogeneous(paragraph,
     context.lineGrid.active || !compat.specifiedTextLineBoxMode15);
-  const allocateLines = (lines: readonly LayoutLine[]) => {
+  /** WORD_TAB_ONLY_LINE_MARK_HEIGHT: the paragraph's last line, holding only
+   * tabs, is as high as an empty paragraph's mark line. */
+  const tabLineMark = (lines: readonly LayoutLine[]) => {
+    const line = lines.at(-1);
+    if (!line || line.segments.length === 0 || line.endsWithBreak === true
+      || line.consumedEnd?.segIndex !== segments.length
+      || !line.segments.every((segment) => 'isTab' in segment && segment.listLabel === undefined)
+      || (environment.layoutServices?.text.libreOfficeLineBoxes === true && !keepsWordLineBoxes(paragraph.runs))) {
+      return undefined;
+    }
+    void WORD_TAB_ONLY_LINE_MARK_HEIGHT;
+    const mark = markLineMetrics(true, lines.length === 1 ? firstLinePictureMarkerHeightPt ?? 0 : 0);
+    return {
+      advancePt: mark.advancePx,
+      line: {
+        ...line,
+        ascent: mark.ascentPx, descent: mark.descentPx, intendedSingle: mark.intendedSinglePx,
+        visibleAscent: mark.ascentPx, visibleDescent: mark.descentPx, visibleIntendedSingle: mark.intendedSinglePx,
+      } satisfies LayoutLine,
+    };
+  };
+  const allocateLines = (measured: readonly LayoutLine[]) => {
+    const mark = tabLineMark(measured);
+    const lines = mark ? [...measured.slice(0, -1), mark.line] : measured;
     // `word-ruby-paragraph-uniform-line-advance`
     let uniformRubyAdvancePt = context.hasRuby
       ? snapParagraphLineToGrid(
@@ -659,7 +684,8 @@ export function measureParagraph(
         : undefined;
       // Automatic multiples add the text's own leading to the raised box; an
       // atLeast line takes the larger of its minimum and that box (below).
-      let advancePt = specified ? specified.advancePt
+      let advancePt = line === mark?.line ? mark.advancePt
+        : specified ? specified.advancePt
         : markerRaisesBox && context.lineSpacing?.rule !== 'atLeast'
         ? markerNaturalPt + textSinglePt * ((context.lineSpacing?.value ?? 1) - 1)
         : context.hasRuby

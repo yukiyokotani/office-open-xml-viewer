@@ -2211,6 +2211,20 @@ export const WORD_EMPTY_MARK_DESIGN_GRID_CELLS = defineCompatibilityRule({
   description: 'On a lines docGrid an empty paragraph mark with single automatic spacing takes the smallest whole number of cells that holds the single line of its ascii face (WORD_EMPTY_MARK_ASCII_FACE): ceil(single line / pitch) pitches, at least one. Windows Word controls, two empty marks per case, compatibility mode 15: Noto Sans JP marks, whose OS/2 Far East code-page class gives a 1.3 x usWin single line of 1.882 em, take two cells at 10, 11, 12 and 18pt on an 18pt pitch and at 12 and 13pt on a 20pt pitch. The same marks off the grid are exactly one single line high (11, 12 and 13pt Noto Sans JP: 20.7, 22.55 and 24.47pt). Word for Mac exports of the same files agree. Windows Word 16.0.20625 yugrid1 controls (empty marks of 8-24pt between Times New Roman 8pt markers, 18pt pitch, useFELayout off) agree at every size: Yu Mincho (1.673 em, 1.3 x usWin) takes one cell up to 10.5pt, two from 11pt and three from 22pt in mode 15 and in mode 14; MS Mincho (1.3 em) takes one cell up to 12pt and two from 14pt; Calibri (1.221 em) one up to 14pt and two from 16pt. Library scope: the face must supply an admitted design single line (a parsed resource or a reference profile); a Canvas-measured box cannot establish the design height and keeps the established one-cell floor, as for visible text (WORD_LATIN_DESIGN_GRID_CELLS). Marks on the East Asian grid path (word-east-asian-grid-line-allocation), picture-bullet marks and another producer\'s grid boxes (LibreOffice line boxes) keep their own counting. A mark whose paragraph holds only an anchored drawing is outside this rule: Word gave such a 12pt Noto Sans JP mark two 18pt cells like its empty neighbour, but the library lays that paragraph out as an anchor-host line sized by the drawing run (9pt there), and whether Word sizes it by the mark alone or by the larger of mark and run is not measured.',
 });
 
+/** ECMA-376 §17.3.1.33 sizes a line from its contents but does not say what a
+ * tab, which draws no glyph, contributes beside the paragraph mark. */
+export const WORD_TAB_ONLY_LINE_MARK_HEIGHT = defineCompatibilityRule({
+  id: 'word-tab-only-line-mark-height',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'tab-only-line-mark',
+    application: 'Microsoft Word',
+    version: '16.0',
+    platform: 'Windows',
+  },
+  description: 'The last line of a paragraph, when it holds only tabs, is as high as the line of an empty paragraph with the same paragraph mark: the mark\'s face and size decide it and the tabs\' own run properties do not. Windows Word exports, mode 15, automatic spacing off the grid: 12pt Arial tabs before a 20pt Arial mark take the 20pt line (26.45pt at 1.15); 14pt Arial tabs before an 11pt Calibri mark put the baseline 10.47pt below the line top, the 11pt Calibri ascent (13.13pt would be Arial 14pt), twice; 12pt and 14pt Arial tabs before a 14pt Arial mark take the 14pt line; tabs and a mark of the same properties agree with both readings in the other documents measured. A line of tabs that ends at a manual break does not hold the mark and takes the line of its own run: 12pt Times New Roman at 1.25 is 17.28pt (17.25 computed). A mark of other properties beside such a line, and a line of tabs that wraps, were not observed; they take the run\'s line too. LibreOffice line boxes keep the tab portion\'s own box (LIBREOFFICE_FONT_LINE_BOX).',
+});
+
 /** Observed outer-run leading selection is bounded to mode-15 box-only body
  * paragraphs. The caller additionally admits only horizontal off-grid root
  * body flow; other stories, mixed text and legacy modes keep their old route. */

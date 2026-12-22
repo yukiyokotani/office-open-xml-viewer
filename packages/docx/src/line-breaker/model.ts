@@ -619,6 +619,9 @@ export interface LayoutTabSeg extends LayoutSegSource {
   /** With it, the tab's own face's sides (em ratios). */
   lineBoxAscentRatio?: number;
   lineBoxDescentRatio?: number;
+  /** A character of the tab's run as laid out in text, never placed: a line
+   * holding only tabs takes its line box. */
+  runCharacter?: () => LayoutTextSeg;
   measuredWidth: number;
   /** Queue-resolved reading-frame gap. The bidi post-pass must preserve the
    * same gap that ordinary text fitting consumed, including a collapsed

@@ -1,0 +1,102 @@
+import { describe, expect, it } from 'vitest';
+import type { ResolvedFontMetric } from '@silurus/ooxml-core';
+import { layoutBodyModel } from './test-support/document-layout.test-support.js';
+import type { LineLayout, ParagraphLayout } from './layout/types.js';
+import type { BodyElement, DocParagraph, DocxTextRun, SectionProps } from './types';
+
+// A line takes the box of its text's face wherever a tab puts that text, and a
+// line of tabs alone the box of the paragraph mark, or, before a manual break,
+// of a character of their run (§17.3.1.33).
+
+// 12 pt: 0.95 + 0.25 em = 14.4 pt, where Canvas rounds the box to 12 + 3 px.
+const FACE: ResolvedFontMetric = {
+  family: 'Own Face', requestedFamily: 'Own Face', sourceIdentity: 'test-resource:own-face',
+  farEastCodePage: false, lineHeightRatio: 1.2, designAscentRatio: 0.95, designDescentRatio: 0.25,
+};
+
+/** Canvas sides in whole pixels, as Chromium reports them. */
+function roundingContext(): CanvasRenderingContext2D {
+  let font = '10px serif';
+  const px = (): number => Number.parseFloat(/([\d.]+)px/.exec(font)?.[1] ?? '10');
+  return {
+    get font() { return font; },
+    set font(value: string) { font = value; },
+    letterSpacing: '0px',
+    measureText: (text: string) => ({
+      width: [...text].length * px() * 0.5,
+      fontBoundingBoxAscent: Math.ceil(px() * 0.95), fontBoundingBoxDescent: Math.round(px() * 0.25),
+      actualBoundingBoxAscent: Math.ceil(px() * 0.95), actualBoundingBoxDescent: Math.round(px() * 0.25),
+    } as TextMetrics),
+  } as unknown as CanvasRenderingContext2D;
+}
+
+const SECTION = {
+  pageWidth: 300, pageHeight: 400, marginTop: 20, marginRight: 20, marginBottom: 20, marginLeft: 20,
+  headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false,
+} as SectionProps;
+
+type Run = DocParagraph['runs'][number];
+const run = (text: string, extra: Partial<DocxTextRun> = {}): Run => ({
+  type: 'text', text, bold: false, italic: false, underline: false, strikethrough: false,
+  fontSize: 12, color: null, fontFamily: 'Own Face', isLink: false, background: null,
+  vertAlign: null, hyperlink: null, ...extra,
+} as Run);
+const para = (runs: Run[], extra: object = {}): BodyElement => ({
+  type: 'paragraph', alignment: 'left', indentLeft: 0, indentRight: 0, indentFirst: 0,
+  spaceBefore: 0, spaceAfter: 0, lineSpacing: null, numbering: null, tabStops: [],
+  runs, defaultFontSize: 12, defaultFontFamily: 'Own Face', widowControl: false,
+  paragraphMarkFontFacts: { fontFamily: 'Own Face', fontSize: 12 }, ...extra,
+} as unknown as BodyElement);
+
+function paragraphs(...body: BodyElement[]): readonly ParagraphLayout[] {
+  const layout = layoutBodyModel(body, SECTION, roundingContext(), {}, undefined, { 'own face': FACE });
+  return layout.pages[0]!.layers.body as unknown as readonly ParagraphLayout[];
+}
+const lines = (paragraph: BodyElement): readonly LineLayout[] => paragraphs(paragraph)[0]!.lines;
+const box = (line: LineLayout | undefined) => ({ advancePt: line!.advancePt, baselinePt: line!.baselinePt });
+
+describe('text placed at a tab stop', () => {
+  it.each(['left', 'right', 'center', 'decimal'])('keeps its face\'s line box at a %s stop', (alignment) => {
+    const [line] = lines(para([run('ab\tcd')], { tabStops: [{ pos: 200, alignment, leader: 'none' }] }));
+    expect(line!.advancePt).toBeCloseTo(14.4, 6);
+    expect(line!.baselinePt).toBeCloseTo(20 + 11.4, 6);
+  });
+
+  it('keeps its face\'s line box at a right positional tab', () => {
+    const ptab = { type: 'ptab', alignment: 'right', relativeTo: 'margin', leader: 'none', fontSize: 12 } as Run;
+    expect(lines(para([run('ab'), ptab, run('cd')]))[0]!.advancePt).toBeCloseTo(14.4, 6);
+  });
+});
+
+describe('a line of tabs alone', () => {
+  const lineBreak = { type: 'break', breakType: 'line' } as Run;
+
+  // WORD_TAB_ONLY_LINE_MARK_HEIGHT
+  it.each([
+    ['the mark\'s own properties', {}],
+    ['a larger size', { fontSize: 24 }],
+    ['a smaller size', { fontSize: 6 }],
+    ['another face', { fontFamily: 'Host Face' }],
+  ])('has the mark\'s line at the paragraph end with tabs of %s', (_name, extra) => {
+    for (const lineSpacing of [null, { rule: 'auto', value: 1.5, explicit: true }]) {
+      const after = (first: Run[]) => paragraphs(para(first, { lineSpacing }), para([run('ab')]))[1]!.lines[0]!.baselinePt;
+      expect(after([run('\t\t', extra)])).toBeCloseTo(after([]), 6);
+      expect(lines(para([run('\t\t', extra)], { lineSpacing }))[0]!.advancePt)
+        .toBeCloseTo(14.4 * (lineSpacing?.value ?? 1), 6);
+    }
+  });
+
+  it.each([
+    ['a face with parsed metrics', {}],
+    ['a face installed on the host', { fontFamily: 'Host Face' }],
+  ])('has the box of a text line in %s before a manual break', (_name, extra) => {
+    expect(box(lines(para([run('\t\t', extra), lineBreak, run('ab')]))[0]))
+      .toEqual(box(lines(para([run('ab', extra), lineBreak, run('ab')]))[0]));
+  });
+
+  it('takes the tallest of its runs before a manual break, and only its own line', () => {
+    const [tabs, text] = lines(para([run('\t'), run('\t', { fontSize: 24 }), lineBreak, run('ab')]));
+    expect(tabs!.advancePt).toBeCloseTo(28.8, 6);
+    expect(text!.advancePt).toBeCloseTo(14.4, 6);
+  });
+});

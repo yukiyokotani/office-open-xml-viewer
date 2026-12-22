@@ -1371,6 +1371,7 @@ export function performFlush(
   }
   materializeLatinSpaceCompression();
   performSettleMixedSpaces(operationState);
+  sizeTabOnlyLine(operationState);
   // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the admitted overflow, never
   // more than the closed line's own without a mark hanging past its end (a
   // retraction may have shortened it), moves into the marks inside it.
@@ -2052,6 +2053,19 @@ export function performAddToLine(
     materializeLatinSpaceCompression();
     breakerState.latinLineHomogeneous = false;
   }
+  addLineMetrics(operationState, s, h, asc, desc);
+  if (admission) recordLineAdmission(breakerState, admission, penBeforePx);
+}
+
+/** Union one item's vertical contribution into the open line. */
+function addLineMetrics(
+  operationState: PassOperationState,
+  s: LayoutTextSeg | LayoutImageSeg | LayoutMathSeg | LayoutTabSeg,
+  h: number,
+  asc: number,
+  desc: number,
+): void {
+  const { breakerState, effectiveFontPx, ctx, scale, fontFamilyClasses } = operationState;
   if (h > breakerState.lineHeight) breakerState.lineHeight = h;
   if ('imagePath' in s && s.inlinePicture === true) {
     breakerState.lineHasInlinePicture = true;
@@ -2150,7 +2164,35 @@ export function performAddToLine(
   }
   if (segGridCount > breakerState.lineGridCountSingle)
     breakerState.lineGridCountSingle = segGridCount;
-  if (admission) recordLineAdmission(breakerState, admission, penBeforePx);
+}
+
+/** A tab sizes a line with other content by its em box only (the content's
+ * face decides the line). A line of tabs alone has no other content: replace
+ * the em boxes with the box of a character of each run (§17.3.1.33). The
+ * paragraph's last line then takes its mark's box instead, in
+ * measureParagraph (WORD_TAB_ONLY_LINE_MARK_HEIGHT). A list label's separator
+ * tab adds no metrics to its line, and an item without run fonts
+ * (w:ptab) or with a producer's own box (LIBREOFFICE_FONT_LINE_BOX) keeps
+ * the box it has. */
+function sizeTabOnlyLine(operationState: PassOperationState): void {
+  const { breakerState } = operationState;
+  const { currentLine } = breakerState;
+  if (currentLine.length === 0
+    || !currentLine.every((s) => 'isTab' in s && s.runCharacter && s.listLabel === undefined)) return;
+  // Earlier fragments of a physical line split by a float share its metrics.
+  if (breakerState.lines.at(-1)?.physicalLineIndex !== breakerState.physicalLineIndex) {
+    breakerState.lineHeight = breakerState.lineAscent = breakerState.lineDescent = 0;
+    breakerState.lineSignedAscent = breakerState.lineSignedDescent = Number.NEGATIVE_INFINITY;
+    breakerState.lineVisibleAscent = breakerState.lineVisibleDescent = 0;
+  }
+  let previousRun: number | undefined;
+  for (const tab of currentLine as LayoutTabSeg[]) {
+    if (tab.sourceRunIndex !== undefined && tab.sourceRunIndex === previousRun) continue;
+    previousRun = tab.sourceRunIndex;
+    const character = tab.runCharacter!();
+    const box = performTextSegmentBox(operationState, character);
+    addLineMetrics(operationState, character, box.height, box.ascent, box.descent);
+  }
 }
 
 /** Admit a metric-only picture-bullet marker that takes no width or segment
