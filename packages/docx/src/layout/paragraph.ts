@@ -8456,6 +8456,7 @@ function measurementPlacement(
  * exclusions place it whatever its window. */
 function measureInPictureStrips(
   placement: MeasurementPlacement,
+  spaceBeforeFollowsFloat: boolean,
   measure: (placement: MeasurementPlacement) => MeasuredParagraph,
   observeBand?: (topPt: number, heightPt: number, moved: boolean) => void,
 ): MeasuredParagraph {
@@ -8467,8 +8468,10 @@ function measureInPictureStrips(
   let measured = whole;
   let first = 0;
   let fromPt = Number.NEGATIVE_INFINITY;
-  const spaceBeforePt = startsParagraph && !placement.suppressSpaceBefore ? measured.requestedSpaceBeforePt : 0;
-  let startPt = placement.startYPt + spaceBeforePt;
+  const requestedSpaceBeforePt = startsParagraph && !placement.suppressSpaceBefore ? measured.requestedSpaceBeforePt : 0;
+  // Under WORD_SPACE_BEFORE_BELOW_FLOAT the measurement itself adds it again.
+  const restartSpacePt = spaceBeforeFollowsFloat ? 0 : requestedSpaceBeforePt;
+  let startPt = placement.startYPt + requestedSpaceBeforePt;
   let fillsStrip = !startsParagraph;
   for (let index = startsParagraph ? 0 : 1; index < measured.lines.length; index += 1) {
     const line = measured.lines[index]!;
@@ -8486,7 +8489,7 @@ function measureInPictureStrips(
       startPt = line.topYPt;
       continue;
     }
-    const restartPt = endPt + spaceBeforePt;
+    const restartPt = endPt + restartSpacePt;
     if (!(restartPt > startPt)) continue;
     startPt = restartPt;
     observeBand?.(restartPt, 0, true);
@@ -9274,7 +9277,7 @@ export function acquireParagraphResult(
     const placement = measurementPlacement(options, exclusions, observeBand);
     return exclusions.length > 0 && placement.keepsLinesInStrip && !continuation
       && compatOf(options.environment).squareWrapGap === 'sole'
-      ? measureInPictureStrips(placement, measureInPlacement, observeBand)
+      ? measureInPictureStrips(placement, compatOf(options.environment).spaceBeforeFollowsFloatPush, measureInPlacement, observeBand)
       : measureInPlacement(placement);
   };
   const lineRelativeOccurrenceIds = new Set(occurrenceIds.size === 0 ? [] : paragraph.runs.flatMap((run) => {
