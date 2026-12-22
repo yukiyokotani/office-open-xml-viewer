@@ -5626,7 +5626,7 @@ function planMeasuredLines(
     const ownHeightPt = context.lineGrid.active ? lineBoxHeight(
       context.lineSpacing, raw.ascent, raw.descent, 1, undefined, context.hasRuby,
       raw.intendedSingle, raw.eastAsian, raw.gridCountSingle, undefined,
-      raw.uniformPositionAuto, raw.inlinePictureTextSingle, raw.latinGridCountSingle,
+      raw.positionAuto, raw.inlinePictureTextSingle, raw.latinGridCountSingle,
     ) : measuredLine.advancePt;
     // LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT: an unsnapped proportional
     // line of a LibreOffice producer needs only its natural line at a page
@@ -5643,7 +5643,7 @@ function planMeasuredLines(
     // plannedBaselinePt) may hang. Only lines whose advance is the single
     // line times the multiple (§17.3.1.33): an inline picture's or a
     // uniformly positioned line's allocation is unmeasured here.
-    const wordSingleLinePt = wordAutoMultipleOverhang && !raw.uniformPositionAuto
+    const wordSingleLinePt = wordAutoMultipleOverhang && !raw.sharedPosition
       && !((raw.inlinePictureTextSingle ?? 0) > 0)
       ? lineBoxHeight(null, raw.ascent, raw.descent, 1, undefined, false, raw.intendedSingle)
       : undefined;

@@ -626,6 +626,8 @@ export interface LayoutTextSeg extends LayoutSegSource {
 export interface LayoutTabSeg extends LayoutSegSource {
   isTab: true;
   fontSize: number;  // pt — for line-height purposes
+  /** pt — w:position of the tab's run, which moves its box. */
+  position?: number;
   /** LIBREOFFICE_FONT_LINE_BOX: the tab takes its own face's sides below
    * instead of the synthetic em box. */
   textOwnedLineBox?: true;
@@ -856,8 +858,12 @@ export interface LayoutLine {
   inlinePictureTextSingle?: number;
   /** Admitted Latin design height; native fallback boxes do not establish grid cells. */
   latinGridCountSingle?: number;
-  /** Registered compatibility allocation for a uniform positioned, visible run. */
-  uniformPositionAuto?: Readonly<{ normalSinglePx: number; positionPx: number; designDescentPx: number }>;
+  /** What the w:position of the line's items adds to its single line: an
+   * automatic multiple applies to the single line alone
+   * (WORD_POSITIONED_RUN_LINE_BOX). */
+  positionAuto?: Readonly<{ normalSinglePx: number; extraPx: number }>;
+  /** Every item of the line has the same non-zero w:position. */
+  sharedPosition?: true;
   /** px — DESIGN grid-count height: the max over segments of each run's
    *  format-policy single-line height (a resolved resource's design height,
    *  or the generic East Asian fallback). Feeds docGrid cell
@@ -973,7 +979,7 @@ export interface WrapLayoutCtx {
   /** Per-line box-height resolver for isolated line-layout callers. Paragraph
    * measurement supplies resolveLineAdvances so origins and probes include its
    * paragraph-wide allocation rather than only this fragment's metrics. */
-  lineBoxH: (ascentPx: number, descentPx: number, hasRuby?: boolean, intendedSinglePx?: number, eastAsian?: boolean, gridCountSinglePx?: number, uniformPositionAuto?: LayoutLine['uniformPositionAuto'], inlinePictureTextSingle?: number, latinGridCountSingle?: number) => number;
+  lineBoxH: (ascentPx: number, descentPx: number, hasRuby?: boolean, intendedSinglePx?: number, eastAsian?: boolean, gridCountSinglePx?: number, positionAuto?: LayoutLine['positionAuto'], inlinePictureTextSingle?: number, latinGridCountSingle?: number) => number;
   /** The usable block end of the region (ParagraphPlacement.clearStopYPt):
    *  a clearing break's line search stops there and a line it places there
    *  ends the region (breakerState.regionExhausted). */

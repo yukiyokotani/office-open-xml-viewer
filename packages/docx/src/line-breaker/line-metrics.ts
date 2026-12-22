@@ -91,7 +91,7 @@ export function lineBoxHeight(
   // px — unresolved East Asian run em used only by direct/synthetic callers that
   // cannot provide the producer-computed per-line gridCountSinglePx.
   untabledEastAsianEmPx?: number,
-  uniformPositionAuto?: LayoutLine['uniformPositionAuto'],
+  positionAuto?: LayoutLine['positionAuto'],
   inlinePictureTextSinglePx = 0,
   latinGridCountSinglePx = 0,
 ): number {
@@ -188,17 +188,14 @@ export function lineBoxHeight(
         natural, inlinePictureTextSinglePx, ls.value,
       );
     }
-    if (uniformPositionAuto) {
+    if (positionAuto) {
       // ECMA-376 §17.3.2.24 defines the signed run baseline position, and
       // §17.3.1.33 defines the auto multiplier, but neither defines their
-      // joint line allocation. Word for Mac 16.112.4 controls (Arial, Calibri,
-      // Times New Roman; 8/10/16 pt; -6..+12 pt; 1.0..2.0 auto multiples)
-      // show that a uniformly lowered visible line keeps its normal pitch,
-      // while a raise consumes hhea descent before adding to that pitch. The
-      // residual displacement is NOT multiplied. Mixed-position lines and
-      // exact/atLeast spacing are counterexamples and retain their own paths.
-      return uniformPositionAuto.normalSinglePx * ls.value
-        + Math.max(0, uniformPositionAuto.positionPx - uniformPositionAuto.designDescentPx);
+      // joint line allocation. The displacement is NOT multiplied
+      // (WORD_POSITIONED_RUN_LINE_BOX). A numbering marker taller than the line
+      // counts in the single line.
+      const single = Math.max(positionAuto.normalSinglePx, natural - positionAuto.extraPx);
+      return single * ls.value + positionAuto.extraPx;
     }
     return natural * ls.value;
   }
@@ -635,10 +632,11 @@ export function paragraphMarkLineHeight(
   markShapeInput?: NumberingMarkerShapeInput,
   useFeLayout = false,
   emptyMark = false,
+  positionPt = 0,
 ): number {
   return paragraphMarkLineMetrics(
     para, scale, grid, paraHasRuby, eastAsian, ctx, fontFamilyClasses, effectiveLineSpacing,
-    resolvedLocalFonts, textLayoutService, markShapeInput, useFeLayout, 0, emptyMark,
+    resolvedLocalFonts, textLayoutService, markShapeInput, useFeLayout, 0, emptyMark, false, positionPt,
   ).advancePx;
 }
 

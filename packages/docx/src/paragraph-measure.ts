@@ -712,7 +712,7 @@ export function measureParagraph(
           || (windowsMarkerUnion && context.lineSpacing.rule === 'atLeast')
           || (context.lineSpacing.rule === 'auto' && context.lineSpacing.value >= 1))
         && !context.hasRuby
-        && !originalLine.uniformPositionAuto && !originalLine.inlinePictureTextSingle
+        && !originalLine.sharedPosition && !originalLine.inlinePictureTextSingle
         ? environment.firstLineNumberingMarkerBox : undefined;
       const markerAscent = markerBox?.ascentPt;
       const markerDescent = markerBox?.descentPt;
@@ -779,7 +779,7 @@ export function measureParagraph(
             line.eastAsian ?? false,
             pictureMarkerGridCountPt ?? line.gridCountSingle,
             undefined,
-            line.uniformPositionAuto,
+            line.positionAuto,
             line.inlinePictureTextSingle,
             line.latinGridCountSingle,
           );
@@ -835,7 +835,7 @@ export function measureParagraph(
           ? { probeTrailingLeading: (line: LayoutLine, advancePx: number) =>
             Math.max(0, (advancePx - Math.max(line.ascent + line.descent, line.intendedSingle ?? 0)) / 2) }
           : {}),
-        lineBoxH: (ascent, descent, _hasRuby, intendedSingle, eastAsian, gridCountSingle, uniformPositionAuto, inlinePictureTextSingle, latinGridCountSingle) => lineBoxHeight(
+        lineBoxH: (ascent, descent, _hasRuby, intendedSingle, eastAsian, gridCountSingle, positionAuto, inlinePictureTextSingle, latinGridCountSingle) => lineBoxHeight(
           context.lineSpacing,
           ascent,
           descent,
@@ -848,7 +848,7 @@ export function measureParagraph(
           context.hasRuby ? context.hasEastAsianText : (eastAsian ?? false),
           gridCountSingle,
           undefined,
-          uniformPositionAuto,
+          positionAuto,
           inlinePictureTextSingle,
           latinGridCountSingle,
         ),

@@ -2054,16 +2054,16 @@ export const WORD_RUN_VERTICAL_ALIGN_BASELINE_SHIFT = defineCompatibilityRule({
   description: 'Retain the established run-level baseline displacement for vertically aligned text: superscript rises by 0.35 of its authored font size and subscript falls by 0.15, while the separately authored w:position remains additive. Library policy, no Office measurement: super/subscript shift of 0.35/0.15 em with the 0.65 size (PR #8); ECMA-376 §17.3.2.42 gives no amount, and the font rule (OS/2 ySuperscriptYOffset / ySubscriptYOffset) is not in the reference metrics table.',
 });
 
-export const WORD_UNIFORM_RUN_POSITION_LEADING = defineCompatibilityRule({
-  id: 'word-uniform-run-position-leading',
+export const WORD_POSITIONED_RUN_LINE_BOX = defineCompatibilityRule({
+  id: 'word-positioned-run-line-box',
   evidence: {
     kind: 'office-observation',
-    syntheticFixtureId: 'uniform-run-position-leading',
+    syntheticFixtureId: 'positioned-run-line-box',
     application: 'Microsoft Word',
-    version: '16.111.1',
-    platform: 'macOS 26.5.2',
+    version: '16.0.20625',
+    platform: 'Windows',
   },
-  description: 'When every metric-bearing item on a line has the same non-zero w:position, Word places the allocated line box around the positioned glyphs. A line containing a differently-positioned item retains the full relative displacement; automatic line allocation is handled separately.',
+  description: 'ECMA-376 §17.3.2.24 raises or lowers a run by w:position and §17.3.1.33 sizes the line; neither says how the two meet. Word moves the whole box of the run and makes the line from the largest ascent and descent of the moved boxes above and below the baseline, which cannot go below zero. Text that is raised as a whole line therefore stands as if it were not raised, and the line grows below it by max(0, raise - descent); a line lowered as a whole stays as it is. What the positions add to the box the same runs make unmoved is not multiplied by an automatic multiple. An at-least height is compared with the sum and stands above it, a lines grid counts its cells from the sum and centres it. An exact line does not grow, so its text moves by the whole position. Windows Word controls, modes 14 and 15 with equal results, positions 0, 1.5, 3, 6, 12 and -6pt, automatic 1, 1.15 and 2, at least 10 and 30pt, exactly 20pt, three lines per case, off the grid and on an 18pt lines grid: 10 and 16pt Arial, 72 cases per document; Segoe UI Symbol before Arial, Arial before Times New Roman, 10 before 16pt, text before superscript, and an unmoved 10pt run before a moved one of 10 or 16pt, 216 cases per document. 10pt Arial lines take 11.5, 12.4, 15.4 and 21.4pt for a raise of 1.5, 3, 6 and 12pt and 17.1pt at 1.15 with 6pt; beside unmoved text a raise of 3pt takes 14.5pt, and 16.3 and 26pt at 1.15 and 2. Word for Mac 16.112.4 gave the same heights under automatic multiples for Arial, Calibri and Times New Roman of 8, 10 and 16pt. Library scope: horizontal lines; vertical sections have their own rule (word-vertical-line-centred-box), and lines with ruby follow this one unmeasured.',
 });
 
 /** ECMA-376 §17.3.2.24 moves text with w:position and does not say whether
@@ -2077,19 +2077,8 @@ export const WORD_MARK_POSITION_LINE_HEIGHT = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'The mark\'s own w:position moves the box of the line that the mark alone makes, the line of an empty paragraph or the last line of a paragraph that holds only tabs or anchors (WORD_TAB_ONLY_LINE_MARK_HEIGHT, WORD_ANCHOR_LINE_HEIGHT). A raise adds what the descent of the face does not hold, so the line is the single line plus max(0, raise - descent), and that sum stands wherever the single line does: an automatic multiple multiplies it, an at-least height is compared with it, a lines grid counts its cells from it, and a page has to hold it. A lowered mark changes nothing, and neither does any position under exact spacing. This is not the line of raised text, whose multiple leaves the addition out (WORD_UNIFORM_RUN_POSITION_LEADING, lineBoxHeight). The position of an anchor\'s run never counts. Windows Word controls, modes 14 and 15 with equal results, 216 cases each off the grid and on an 18pt lines grid, three equal paragraphs per case: empty, text and tab-only paragraphs of 10 and 16pt Arial, positions 0, 1.5, 3, 6, 12 and -6pt, automatic 1, 1.15 and 2, at least 10 and 30pt, exactly 20pt. A 10pt empty paragraph (11.5pt, descent 2.1pt) takes 11.5, 12.4, 15.4 and 21.4pt for 1.5, 3, 6 and 12pt, 14.3 and 24.7pt at 1.15 and 2 with 3pt, and on the grid two cells with 12pt. 45 page-end cases per mode, 11pt with 0, 3 and 6pt: the paragraph moves on when its whole line does not fit. Anchor-only paragraphs, modes 11, 12, 14 and 15, in the body and in a cell: 16.3pt for a mark raised by 6pt against 12.7pt, whatever the position of the anchor\'s run. Library scope: horizontal lines with Word line boxes; a vertical section and LibreOffice line boxes were not measured and keep their line, and a lowering larger than the ascent was not measured.',
+  description: 'The mark\'s own w:position moves the box of the line that the mark alone makes, the line of an empty paragraph or the last line of a paragraph that holds only tabs or anchors (WORD_TAB_ONLY_LINE_MARK_HEIGHT, WORD_ANCHOR_LINE_HEIGHT). A raise adds what the descent of the face does not hold, so the line is the single line plus max(0, raise - descent), and that sum stands wherever the single line does: an automatic multiple multiplies it, an at-least height is compared with it, a lines grid counts its cells from it, and a page has to hold it. A lowered mark changes nothing, and neither does any position under exact spacing. This is not the line of raised text, whose multiple leaves the addition out (word-positioned-run-line-box). The position of an anchor\'s run never counts. Windows Word controls, modes 14 and 15 with equal results, 216 cases each off the grid and on an 18pt lines grid, three equal paragraphs per case: empty, text and tab-only paragraphs of 10 and 16pt Arial, positions 0, 1.5, 3, 6, 12 and -6pt, automatic 1, 1.15 and 2, at least 10 and 30pt, exactly 20pt. A 10pt empty paragraph (11.5pt, descent 2.1pt) takes 11.5, 12.4, 15.4 and 21.4pt for 1.5, 3, 6 and 12pt, 14.3 and 24.7pt at 1.15 and 2 with 3pt, and on the grid two cells with 12pt. 45 page-end cases per mode, 11pt with 0, 3 and 6pt: the paragraph moves on when its whole line does not fit. Anchor-only paragraphs, modes 11, 12, 14 and 15, in the body and in a cell: 16.3pt for a mark raised by 6pt against 12.7pt, whatever the position of the anchor\'s run. Library scope: horizontal lines with Word line boxes; a vertical section and LibreOffice line boxes were not measured and keep their line, and a lowering larger than the ascent was not measured.',
 });
-
-/** Paint-relative baseline position governed by
- * {@link WORD_UNIFORM_RUN_POSITION_LEADING}. */
-export function wordUniformRunPositionPaintPt(
-  authoredPositionPt: number,
-  commonLinePositionPt: number,
-): number {
-  return commonLinePositionPt === 0
-    ? authoredPositionPt
-    : authoredPositionPt - commonLinePositionPt / 2;
-}
 
 /** Compatibility projection governed by
  * {@link WORD_RUN_VERTICAL_ALIGN_BASELINE_SHIFT}. */

@@ -5091,37 +5091,23 @@ function frameAnchorLineHeightPx(
   frameEl: LayoutParagraphBlock,
   state: BodyMeasurementContext,
 ): number {
-  const p = frameAnchorParagraph(elements, frameEl);
-  if (p) {
-    return paragraphMarkLineHeight(
-      p,
-      1,
-      paraGrid(p, state),
-      resolveBodyParagraphLayoutContext(state, p).hasRuby,
-      state.docEastAsian,
-      state.ctx,
-      state.fontFamilyClasses,
-      p.lineSpacing,
-      state.resolvedLocalFonts,
-      state.layoutServices?.text,
-      state.acquisitionInputs.paragraphMarkShapeInput(p),
-      state.layoutSettings.compat.useFeLayout,
-    );
-  }
-  const fp = frameEl;
+  const p = frameAnchorParagraph(elements, frameEl) ?? frameEl;
+  const mark = state.acquisitionInputs.paragraphMarkShapeInput(p);
   return paragraphMarkLineHeight(
-    fp,
+    p,
     1,
-    paraGrid(fp, state),
-    resolveBodyParagraphLayoutContext(state, fp).hasRuby,
+    paraGrid(p, state),
+    resolveBodyParagraphLayoutContext(state, p).hasRuby,
     state.docEastAsian,
     state.ctx,
     state.fontFamilyClasses,
-    fp.lineSpacing,
+    p.lineSpacing,
     state.resolvedLocalFonts,
     state.layoutServices?.text,
-    state.acquisitionInputs.paragraphMarkShapeInput(fp),
+    mark,
     state.layoutSettings.compat.useFeLayout,
+    false,
+    mark?.positionPt,
   );
 }
 

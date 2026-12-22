@@ -63,7 +63,7 @@ import {
   WORD_TAB_STOP_PAGE_EDGE_CLAMP,
   WORD_TABLE_CELL_IGNORES_GRID_RIGHT_INDENT_ADJUSTMENT,
   WORD_THAI_DISTRIBUTE_CLUSTER_POLICY,
-  WORD_UNIFORM_RUN_POSITION_LEADING,
+  WORD_POSITIONED_RUN_LINE_BOX,
   wordBalancedConsecutiveSpaceCellApplies,
   wordBalancedLinesAndCharsGridDeltaFactor,
   wordBalancedSpaceCellAdjustmentApplies,
@@ -80,7 +80,6 @@ import {
   wordSnapToCharsEastAsianCellCount,
   wordSourceRunSpaceContinuesSequence,
   wordContainerAllowsGridRightIndentAdjustment,
-  wordUniformRunPositionPaintPt,
 } from './line-compatibility.js';
 import {
   WORD_AUTO_TEXT_CONTRAST_EFFECTIVE_BACKGROUND,
@@ -364,7 +363,7 @@ describe('layout compatibility inventory', () => {
       WORD_TAB_STOP_PAGE_EDGE_CLAMP,
       WORD_DICTIONARY_SEA_ATOMIC_CHUNK,
       WORD_OVERLONG_TOKEN_EMERGENCY_BREAK,
-      WORD_UNIFORM_RUN_POSITION_LEADING,
+      WORD_POSITIONED_RUN_LINE_BOX,
       WORD_NEUTRAL_SCRIPT_ATTACHMENT,
       WORD_RTL_RUN_AMBIGUOUS_CLASS_OVERRIDE,
       WORD_RTL_COMPLEX_SCRIPT_EUROPEAN_DIGITS_AN,
@@ -404,14 +403,6 @@ describe('layout compatibility inventory', () => {
     expect(new Set(rules.map((rule) => rule.id)).size).toBe(rules.length);
     expect(rules.every(Object.isFrozen)).toBe(true);
     expect(rules.every((rule) => Object.isFrozen(rule.evidence))).toBe(true);
-  });
-
-  it('isolates uniform w:position leading without changing mixed-run displacement', () => {
-    expect(wordUniformRunPositionPaintPt(6, 6)).toBe(3);
-    expect(wordUniformRunPositionPaintPt(-6, -6)).toBe(-3);
-    expect(wordUniformRunPositionPaintPt(6, 0)).toBe(6);
-    expect(WORD_UNIFORM_RUN_POSITION_LEADING.description)
-      .not.toMatch(/sample|private|\.docx|\.pdf/i);
   });
 
   it('records the anonymized Word observation for lower-layer anchor composition', () => {

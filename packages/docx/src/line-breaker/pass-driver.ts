@@ -11,7 +11,7 @@ import type {
   MeasurementTextContext,
   VerticalGlyphMeasurementService,
 } from '../layout/measurement-capabilities.js';
-import { wordUniformRunPositionPaintPt, type CjkClosingMarkHang, type OverflowPunctuation } from '../layout/line-compatibility.js';
+import { type CjkClosingMarkHang, type OverflowPunctuation } from '../layout/line-compatibility.js';
 import { calcEffectiveFontPx } from '../layout/text.js';
 import {
   type DocGridCtx,
@@ -537,10 +537,9 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
       for (const segment of line.segments) {
         // A vertical line positioned uniformly stays on its axis
         // (WORD_VERTICAL_LINE_CENTRED_BOX); its runs paint relative to it.
-        if ('text' in segment) segment.lineRelativePosition = segment.verticalRun || segment.tateChuYoko
-          || segment.verticalFrameRun === 'upright'
-          ? (segment.position ?? 0) - (positionReference ?? 0)
-          : wordUniformRunPositionPaintPt(segment.position ?? 0, positionReference ?? 0);
+        if ('text' in segment) segment.lineRelativePosition = (segment.position ?? 0)
+          - (segment.verticalRun || segment.tateChuYoko || segment.verticalFrameRun === 'upright'
+            ? positionReference ?? 0 : 0);
       }
     }
     start = end;
