@@ -8431,8 +8431,59 @@ function measurementPlacement(
         observeBand(query.breakLineTopYPt, query.breakLineProbeHeightPt, result === 'sameLine');
         return result;
       },
+      stripEnd: exclusionOracle.stripEnd,
     } : exclusionOracle,
   };
+}
+
+/** WORD_KEEP_LINES_PICTURE_STRIPS: while the lines from `first` on reach past
+ * the end of their strip, they start again after it. A round starts below the
+ * one before it, so the rounds end also where a line has no height or the
+ * exclusions place it whatever its window. */
+function measureInPictureStrips(
+  placement: MeasurementPlacement,
+  measure: (placement: MeasurementPlacement) => MeasuredParagraph,
+  observeBand?: (topPt: number, heightPt: number, moved: boolean) => void,
+): MeasuredParagraph {
+  const { paragraphXPt, availableWidthPt } = placement;
+  const wrap = placement.wrap!;
+  const startsParagraph = placement.keepsLinesInStrip !== 'afterFirst';
+  const pageExtentPt = (startsParagraph ? placement.keepsLinesInStrip?.pageExtentPt : undefined) ?? Number.POSITIVE_INFINITY;
+  const whole = measure(placement);
+  let measured = whole;
+  let first = 0;
+  let fromPt = Number.NEGATIVE_INFINITY;
+  const spaceBeforePt = startsParagraph && !placement.suppressSpaceBefore ? measured.requestedSpaceBeforePt : 0;
+  let startPt = placement.startYPt + spaceBeforePt;
+  let fillsStrip = !startsParagraph;
+  for (let index = startsParagraph ? 0 : 1; index < measured.lines.length; index += 1) {
+    const line = measured.lines[index]!;
+    // The first line leaves its strip where no gap holds its first word.
+    const before = measured.lines[index - 1] ?? { topYPt: startPt, advancePt: line.advancePt };
+    const endPt = wrap.stripEnd!(before.topYPt, before.advancePt, line.topYPt, line.advancePt,
+      paragraphXPt, availableWidthPt);
+    if (endPt === null || (index === 0 && endPt === line.topYPt)) continue;
+    if (fillsStrip) {
+      fillsStrip = false;
+      first = index;
+      // The line asks for its window at the end of the line before, which can
+      // lie above the place where it stands.
+      fromPt = before.topYPt + before.advancePt / 2;
+      startPt = line.topYPt;
+      continue;
+    }
+    const restartPt = endPt + spaceBeforePt;
+    if (!(restartPt > startPt)) continue;
+    startPt = restartPt;
+    observeBand?.(restartPt, 0, true);
+    measured = measure({ ...placement, wrap: { ...wrap, lineWindow: (input) => wrap.lineWindow(
+      input.topYPt >= fromPt && input.topYPt < restartPt ? { ...input, topYPt: restartPt } : input) } });
+    index = first;
+  }
+  // Higher than a page with the strips above it, the paragraph cannot stand in
+  // one: it moves to the next page, or breaks here, as without the rule.
+  const last = measured.lines.at(-1);
+  return last !== undefined && last.topYPt + last.advancePt - placement.startYPt > pageExtentPt ? whole : measured;
 }
 
 function canonicalOwnedExclusions(
@@ -8643,7 +8694,9 @@ function paragraphAcquisitionKey(
           plainPlacement.noWrap ?? false,
           wrapIdentity,
           ...(clears ? [clearStopYPt ?? null] : []),
-          ...(plainPlacement.opensPageColumn ? ['opensPageColumn'] : []),
+          ...(plainPlacement.keepsLinesInStrip === undefined ? []
+            : plainPlacement.keepsLinesInStrip === 'afterFirst' ? ['afterFirst']
+              : ['all', plainPlacement.keepsLinesInStrip.pageExtentPt ?? null]),
         ],
     [
       context.lineGrid.active,
@@ -9176,13 +9229,10 @@ export function acquireParagraphResult(
   const numberingFirstLine = numberingPlan
     ? numberingFirstLineWindow(paragraph, acquisitionOptions.context, acquisitionOptions, ownsUnresolvedFloatFrame)
     : undefined;
-  const measureWithExclusions = (
-    exclusions: readonly WrapExclusion[],
-    observeBand?: (topPt: number, heightPt: number, moved: boolean) => void,
-  ) => measureParagraph(
+  const measureInPlacement = (placement: MeasurementPlacement) => measureParagraph(
     paragraph,
     acquisitionOptions.context,
-    measurementPlacement(options, exclusions, observeBand),
+    placement,
     options.measurer,
     {
       ...options.environment,
@@ -9203,6 +9253,16 @@ export function acquireParagraphResult(
     },
     continuation,
   );
+  const measureWithExclusions = (
+    exclusions: readonly WrapExclusion[],
+    observeBand?: (topPt: number, heightPt: number, moved: boolean) => void,
+  ) => {
+    const placement = measurementPlacement(options, exclusions, observeBand);
+    return exclusions.length > 0 && placement.keepsLinesInStrip && !continuation
+      && compatOf(options.environment).squareWrapGap === 'sole'
+      ? measureInPictureStrips(placement, measureInPlacement, observeBand)
+      : measureInPlacement(placement);
+  };
   const lineRelativeOccurrenceIds = new Set(occurrenceIds.size === 0 ? [] : paragraph.runs.flatMap((run) => {
     if (!anchoredPayloadRun(run)) return [];
     const input = run.anchorAcquisitionInput!;
