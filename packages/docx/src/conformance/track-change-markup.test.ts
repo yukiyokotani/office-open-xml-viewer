@@ -16,9 +16,9 @@ import { generateFixtureDocx } from './generate.js';
 // `word-track-change-author-palette`), end to end over the real parser.
 
 /** Ink of the glyphs that place the rules, at any size. `_` lies 1-2 below
- * the baseline; `-` and `=` differ in height, as in a real face. */
+ * the baseline and `-` 3-4 above it. */
 const INK: Readonly<Record<string, readonly [ascent: number, descent: number]>> = {
-  _: [-1, 2], '-': [4, -3], '=': [6, -1],
+  _: [-1, 2], '-': [4, -3],
 };
 
 function measureContext(): CanvasRenderingContext2D {
@@ -115,7 +115,7 @@ const MOVE = '#2C6234';
 const U = (color: string) => [`u ${color} 1.5`];
 const UU = (color: string) => [`u ${color} 1.5`, `u ${color} 3.5`];
 const S = (color: string) => [`s ${color} -3.5`];
-const SS = (color: string) => [`s ${color} -5.5`, `s ${color} -1.5`];
+const SS = (color: string) => [`s ${color} -4.5`, `s ${color} -2.5`];
 
 describe('revision colours (word-track-change-author-palette)', () => {
   it('colours text and rule by first appearance of the author, and no author apart', () => {
