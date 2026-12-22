@@ -98,17 +98,20 @@ export function legendFollowsFamilyOrder(chart: ChartModel): boolean {
 /** Whether the lines over horizontal bars can be painted. PowerPoint control
  * exports: a line keeps upright axes of its own, categories across the plot
  * width and values up its height. On the primary axes its values use the scale
- * of the bars, whose axes alone are drawn, and reversed categories run from
- * right to left. On secondary axes with deleted categories its value axis
+ * of the bars, whose axes alone are drawn: reversed categories run from right
+ * to left, reversed values downward, and midCat takes the first and last point
+ * to the edges of the plot (PDFs of Word and PowerPoint). Dates are inferred from
+ * the categories. On secondary axes with deleted categories its value axis
  * stands at the right (`crosses="max"`). No control covers another place of
- * that axis, a reversed value axis, midCat, dates or a third family. */
+ * that axis, reversed values or midCat beside it, or a third family. */
 export function drawsLinesOverHorizontalBars(chart: ChartModel): boolean {
   const axis = chart.secondaryValAxis;
   const groups = chart.plotGroups?.filter(group => group.seriesCount > 0) ?? [];
-  return groups.length > 0 && isCrossBetween(chart) && chart.valAxisOrientation !== 'maxMin'
+  return groups.length > 0
     && groups.every(({ kind, categoryAxis, valueAxis }) =>
       (kind === 'bar' || kind === 'line') && categoryAxis === valueAxis
       && (valueAxis === 'primary' || (kind === 'line' && valueAxis === 'secondary'
+        && isCrossBetween(chart) && chart.valAxisOrientation !== 'maxMin' && chart.catAxisIsDate !== true
         && axis?.crosses === 'max' && axis.orientation !== 'maxMin' && axis.crossBetween !== 'midCat')));
 }
 

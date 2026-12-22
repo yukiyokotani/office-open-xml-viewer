@@ -555,14 +555,14 @@ describe('area, column and line groups', () => {
     expect(clips('midCat')).toBe(clips('between'));
   });
 
-  it('leaves an area over horizontal bars where it was for midCat', () => {
-    const areas = (crossing: string) => {
-      const chart = model([bar(), area()], { chartType: 'clusteredBarH', catAxisCrossBetween: crossing } as Partial<ChartModel>);
-      chart.plotGroups![0].barDirection = 'bar';
-      return marksOf(render(chart).marks, 1);
-    };
-    expect(areas('between').length).toBeGreaterThan(0);
-    expect(areas('midCat')).toEqual(areas('between'));
+  it('takes an area over horizontal bars to the edges of the plot for midCat, like a line', () => {
+    const chart = model([bar(), area()], { chartType: 'clusteredBarH', catAxisCrossBetween: 'midCat' } as Partial<ChartModel>);
+    chart.plotGroups![0].barDirection = 'bar';
+    const { marks, texts } = render(chart);
+    const fill = marksOf(marks, 1)[0];
+    const [left, right] = ['0', '100'].map(value => texts.find(({ text }) => text === value)!.x);
+    expect(Math.min(...xs(fill))).toBeCloseTo(left, 6);
+    expect(Math.max(...xs(fill))).toBeCloseTo(right, 6);
   });
 
   it('fills an area from the visible secondary category axis at the top', () => {
@@ -779,13 +779,43 @@ describe('a line over horizontal bars', () => {
     expect(texts.find(({ text }) => text === '600')!.x + 18).toBeLessThanOrEqual(400);
   });
 
+  const line = (extra: object) => {
+    const { marks } = render(scene(extra));
+    const mark = marksOf(marks, 1).find(({ op }) => op === 'stroke')!;
+    return { xs: xs(mark), ys: ys(mark) };
+  };
+
+  it('follows a reversed value axis downward', () => {
+    const [up, down] = [line({}), line({ valAxisOrientation: 'maxMin' })];
+    expect(up.ys[0]).toBeLessThan(up.ys[1]);
+    up.ys.forEach((value, index) =>
+      expect(down.ys[index] - down.ys[0]).toBeCloseTo(up.ys[0] - value, 6));
+    expect(down.xs).toEqual([...down.xs].sort((a, b) => a - b));
+  });
+
+  it('starts and ends at the edges of the plot for midCat, with half of the outer bars', () => {
+    const { marks, texts } = render(scene({ catAxisCrossBetween: 'midCat' }));
+    const mark = marksOf(marks, 1).find(({ op }) => op === 'stroke')!;
+    const [left, right] = ['0', '100'].map(value => texts.find(({ text }) => text === value)!.x);
+    [left, (left + right) / 2, right].forEach((x, index) => expect(xs(mark)[index]).toBeCloseTo(x, 6));
+    // The centers of the outer bars are the ends of the axis: 20 units are a fifth of it.
+    const centers = marksOf(marks, 0).map(bar => (ys(bar)[0] + ys(bar)[1]) / 2);
+    const height = (ys(mark)[1] - ys(mark)[0]) * 5;
+    [0, 1 / 2, 1].forEach((share, index) => expect(centers[0] - centers[index]).toBeCloseTo(share * height, 6));
+  });
+
+  it('places its points by their dates', () => {
+    const dates = (extra: object = {}) => line({
+      categories: ['45000', '45001', '45004'], catAxisIsDate: true, ...extra,
+    }).xs;
+    const [first, second, last] = dates();
+    expect((last - second) / (second - first)).toBeCloseTo(3, 6);
+    const reversed = dates({ catAxisOrientation: 'maxMin' });
+    expect(reversed[0]).toBeGreaterThan(reversed[2]);
+  });
+
   it('is left out where no control shows it', () => {
     expect(drawn(scene())).toBe(true);
-    for (const extra of [
-      { valAxisOrientation: 'maxMin' }, { catAxisCrossBetween: 'midCat' },
-    ]) expect(drawn(scene(extra)), JSON.stringify(extra)).toBe(false);
-    const dates = { categories: ['45000', '45001', '45002'], catAxisIsDate: true };
-    expect(drawn(scene(dates))).toBe(false);
     // Columns over horizontal bars: two bar groups, the first one horizontal.
     const both = scene();
     both.series = [...both.series, { ...both.series[0], color: COLORS[2] }]
