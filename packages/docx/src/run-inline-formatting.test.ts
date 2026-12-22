@@ -481,6 +481,14 @@ describe('underline of raised and lowered text (word-shifted-underline-geometry)
     }
   });
 
+  it('keeps a line that a superscript starts at the height of its own text', async () => {
+    const blue = { underlineColor: '0000ff' };
+    const lines = await underlinesOf([{ ...blue, ...superscript }, blue, { text: 'QQ', underlineColor: 'ff0000' }]);
+    expect(lines.map(({ style }) => style)).toEqual(['#0000ff', '#ff0000']);
+    expect(lines[0]!.depth).toBeCloseTo(6, 1);
+    expect(lines[1]!.depth).toBeCloseTo(11, 1);
+  });
+
   it('shares the line of the text on the baseline, not that of a subscript', async () => {
     const lines = await underlinesOf([{}, superscript, subscript, {}]);
     expect(lines.map(({ thickness }) => Math.round(thickness * 10))).toEqual([20, 13, 20]);

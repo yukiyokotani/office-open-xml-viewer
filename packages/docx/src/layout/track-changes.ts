@@ -18,7 +18,6 @@ import {
   wordTrackChangeDecoration,
 } from './paint-compatibility.js';
 import { inverseMapAxisAlignedRect } from './affine.js';
-import { physicalSectionGeometry } from './context.js';
 import { transformRect } from './coordinate-space.js';
 import { lineGeometryForPage, type LineGeometry } from './text-index.js';
 import type { RunTypographyAcquisitionInput } from './typography-input.js';
@@ -203,8 +202,8 @@ function mergeOverlapping(extents: readonly LineExtent[]): readonly LineExtent[]
  * Markup-view post-pass (`word-track-change-bar`): attach one margin bar per
  * painted line that retains revision content, in the margin where the lines of
  * the page start; lines side by side share one. A vertical page has its bars
- * where its section transform puts them, those of its upright tables in the
- * left margin, and none for its upright header and footer. Pure geometry translation over the completed layers — no
+ * where its section transform puts them, and none for its upright header,
+ * footer and tables. Pure geometry translation over the completed layers — no
  * measurement, no repagination — mirroring the §17.6.8 line-number
  * composition pass. Pages without revision lines are returned unchanged, and
  * the default final-view variant never runs this (its layouts carry no
@@ -213,36 +212,30 @@ function mergeOverlapping(extents: readonly LineExtent[]): readonly LineExtent[]
 export function attachTrackChangeBars(layout: DocumentLayout): DocumentLayout {
   let attached = false;
   const pages = layout.pages.map((page, pageIndex) => {
-    // The upright roots of a vertical page, by layer.
-    const upright = new Map(page.layers.roots.flatMap(({ node, layer, coordinateSpace }) =>
-      coordinateSpace === 'upright-physical' ? [[node.id, layer] as const] : []));
-    // The coordinate spaces of the roots with revised lines (the sections of a
-    // page may differ in their transform), by value.
-    const spaces = new Map<string, { toPage: Matrix2DData; upright: boolean; extents: LineExtent[] }>();
+    const upright = new Set(page.layers.roots
+      .filter((root) => root.coordinateSpace === 'upright-physical').map(({ node }) => node.id));
+    // The transforms of the roots with revised lines (the sections of a page
+    // may differ in theirs), by value.
+    const spaces = new Map<string, { toPage: Matrix2DData; extents: LineExtent[] }>();
     for (const geometry of lineGeometryForPage(layout, pageIndex)) {
       const { line, pointToPage, rootNodeId, rootPointToPage: toPage } = geometry;
-      const uprightLayer = upright.get(rootNodeId);
-      if (uprightLayer === 'header' || uprightLayer === 'footer'
-        || !lineHasRevisionText(line) || isClippedAway(geometry)) continue;
+      if (!lineHasRevisionText(line) || upright.has(rootNodeId) || isClippedAway(geometry)) continue;
       const extent = inverseMapAxisAlignedRect(toPage, transformRect(pointToPage, line.bounds));
       if (!extent) continue;
-      const key = [uprightLayer !== undefined, toPage.a, toPage.b, toPage.c, toPage.d, toPage.e, toPage.f].join();
-      const space = spaces.get(key) ?? { toPage, upright: uprightLayer !== undefined, extents: [] };
+      const key = [toPage.a, toPage.b, toPage.c, toPage.d, toPage.e, toPage.f].join();
+      const space = spaces.get(key) ?? { toPage, extents: [] };
       spaces.set(key, space);
       space.extents.push(extent);
     }
     if (spaces.size === 0) return page;
     attached = true;
-    const { geometry } = page.section;
-    const changeBars: readonly ChangeBarLayout[] = Object.freeze([...spaces.values()].flatMap((space) => {
-      const { marginLeft } = space.upright
-        ? physicalSectionGeometry(geometry, page.sectionRegions[0]?.coordinateSpace.writingMode ?? 'horizontal-tb')
-        : geometry;
-      const xPt = Math.max(0, marginLeft - Math.min(CHANGE_BAR_DISTANCE_PT, marginLeft / 2));
-      return mergeOverlapping(space.extents).map(({ yPt, heightPt }) => Object.freeze({
-        bounds: Object.freeze(transformRect(space.toPage, { xPt, yPt, widthPt: CHANGE_BAR_WIDTH_PT, heightPt })),
-      }));
-    }));
+    const { marginLeft } = page.section.geometry;
+    const xPt = Math.max(0, marginLeft - Math.min(CHANGE_BAR_DISTANCE_PT, marginLeft / 2));
+    const changeBars: readonly ChangeBarLayout[] = Object.freeze([...spaces.values()].flatMap(
+      ({ toPage, extents }) => mergeOverlapping(extents).map(({ yPt, heightPt }) => Object.freeze({
+        bounds: Object.freeze(transformRect(toPage, { xPt, yPt, widthPt: CHANGE_BAR_WIDTH_PT, heightPt })),
+      })),
+    ));
     return Object.freeze({ ...page, changeBars });
   });
   return attached ? Object.freeze({ ...layout, pages: Object.freeze(pages) }) : layout;

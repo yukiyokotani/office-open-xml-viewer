@@ -614,17 +614,14 @@ describe('margin change bars (word-track-change-bar)', () => {
     expect(layout.pages[0]!.changeBars!.map(({ bounds }) => bounds.xPt)).toEqual([xPt]);
   });
 
-  it('lie beside the lines of an upright table of a vertical section', () => {
-    const layout = layoutOf(generateFixtureDocx(
-      paragraph(run('before')) + table(row([paragraph(run('kept'))]) + row([ins('cell')])) + paragraph(run('last')), {}, '',
+  it('do not lie beside the lines of an upright table of a vertical section', () => {
+    const layout = layoutOf(generateFixtureDocx(ins('body') + table(row([ins('cell')])) + paragraph(run('last')), {}, '',
       '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>'
         + '<w:pgMar w:top="1800" w:right="1000" w:bottom="1440" w:left="1000"/><w:textDirection w:val="tbRl"/></w:sectPr>'));
-    expect(layout.pages[0]!.layers.roots.map(({ layer, coordinateSpace }) => `${layer} ${coordinateSpace}`))
-      .toContain('body upright-physical');
-    expectBarsAtTheirLines(layout, ['cell']);
-    // Half the left margin of the page (50pt), which is not where the lines
-    // of the section start.
-    expect(layout.pages[0]!.changeBars!.map(({ bounds }) => [bounds.xPt, bounds.widthPt])).toEqual([[25, 0.75]]);
+    const page = layout.pages[0]!;
+    expect(page.layers.roots.find(({ node }) => node.kind === 'table')?.coordinateSpace).toBe('upright-physical');
+    const { yPt, heightPt } = linesByText(page.layers).get('body')!.bounds;
+    expect(page.changeBars!.map(({ bounds }) => [bounds.xPt, bounds.yPt])).toEqual([[612 - yPt - heightPt, 54]]);
   });
 
   it('lie above the lines of a vertical section and not beside its header', () => {
