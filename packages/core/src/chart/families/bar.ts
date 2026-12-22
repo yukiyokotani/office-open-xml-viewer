@@ -3243,7 +3243,7 @@ function manualHorizontalLegendPlotInset(
     x: x + LEGEND_HORIZONTAL_INSET,
     y: side === 't' ? y + titleBandH + 2 : y + h - legend.reserveH,
     w: Math.max(0, w - LEGEND_HORIZONTAL_PADDING),
-    h: legend.reserveH,
+    h: legend.boxH ?? legend.reserveH,
   };
   const manualBox = resolveManualLayoutRect(
     chart.legendManualLayout,
