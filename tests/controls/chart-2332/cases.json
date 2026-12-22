@@ -3370,6 +3370,86 @@
   "question": "Are the outer columns cut?"
  },
  {
+  "id": "labels2-01",
+  "file": "chart-2332-labels2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "area alone; values",
+  "question": "Which labels are drawn, and where?"
+ },
+ {
+  "id": "labels2-02",
+  "file": "chart-2332-labels2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "stacked areas; both show values",
+  "question": "Which labels are drawn, and where?"
+ },
+ {
+  "id": "labels2-03",
+  "file": "chart-2332-labels2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "area, column; the area shows values",
+  "question": "Which labels are drawn, and where?"
+ },
+ {
+  "id": "labels2-04",
+  "file": "chart-2332-labels2.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "stacked areas, line; the areas show values",
+  "question": "Which labels are drawn, and where?"
+ },
+ {
+  "id": "labels2-05",
+  "file": "chart-2332-labels2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "column from -20 to 50, minimum 0",
+  "question": "Is the label of B (below the minimum) drawn, and where?"
+ },
+ {
+  "id": "labels2-06",
+  "file": "chart-2332-labels2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "horizontal bar from -20 to 50, minimum 0",
+  "question": "Is the label of B (below the minimum) drawn, and where?"
+ },
+ {
+  "id": "labels2-07",
+  "file": "chart-2332-labels2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "line, log axis, 2 to 9, minimum 10",
+  "question": "The other end of the axis when all values lie beyond the authored bound."
+ },
+ {
+  "id": "labels2-08",
+  "file": "chart-2332-labels2.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "checkbox": "Combination charts and secondary axes",
+  "parameter": "column, log axis, 20 to 80, maximum 1",
+  "question": "The other end of the axis when all values lie beyond the authored bound."
+ },
+ {
   "id": "logerr-01",
   "file": "chart-2332-logerr.pptx",
   "slide": 1,

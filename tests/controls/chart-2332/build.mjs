@@ -429,6 +429,21 @@ const add = (name, title, box, cases) => decks.push({ name, title, box, cases: c
     c('column, line; midCat', B() + L() + catVal({}, { ...big, between: 'midCat' }), 'Are the outer columns cut?'),
   ]);
 
+  // ── labels2: labels of areas without a line, labels beyond the axis range, authored bounds of a log axis ──
+  const A = (o = {}, g = {}, vals = up) => group.area([S('area', 0, vals, GREEN, o)], [1, 2], g);
+  const beyond = 'Is the label of B (below the minimum) drawn, and where?', bound = 'The other end of the axis when all values lie beyond the authored bound.';
+  const low = [40, -20, 30, -5, 50], from0 = { min: 0, max: 60 };
+  add('labels2', 'Labels of areas and labels beyond the axis', 'Combination charts and secondary axes', [
+    c('area alone; values', A({ dLbls: val }) + P, where),
+    c('stacked areas; both show values', group.area([S('area', 0, [40, 30, 40, 20, 30], GREEN, { dLbls: val }), S('area', 1, [30, 40, 20, 40, 30], BLUE, { dLbls: val })], [1, 2], { grouping: 'stacked' }) + P, where),
+    c('area, column; the area shows values', A({ dLbls: val }) + group.bar([S('bar', 1, [30, 20, 30, 20, 30], BLUE)], [1, 2]) + P, where),
+    c('stacked areas, line; the areas show values', group.area([S('area', 0, [40, 30, 40, 20, 30], GREEN, { dLbls: val }), S('area', 1, [30, 40, 20, 40, 30], BLUE, { dLbls: val })], [1, 2], { grouping: 'stacked' }) + group.line([S('line', 2, line, ORANGE)], [1, 2]) + P, where),
+    c('column from -20 to 50, minimum 0', group.bar([S('bar', 0, low, BLUE, { dLbls: val })], [1, 2]) + catVal({}, from0), beyond),
+    c('horizontal bar from -20 to 50, minimum 0', group.bar([S('bar', 0, low, BLUE, { dLbls: val })], [1, 2], H) + flat({}, from0), beyond),
+    c('line, log axis, 2 to 9, minimum 10', group.line([S('line', 0, [2, 5, 9, 3, 8], BLUE)], [1, 2]) + catVal({}, { log: 10, min: 10 }), bound),
+    c('column, log axis, 20 to 80, maximum 1', group.bar([S('bar', 0, [20, 50, 80, 30, 60], BLUE)], [1, 2]) + catVal({}, { log: 10, max: 1 }), bound),
+  ]);
+
   // ── logerr: automatic range of a log axis, error bars of percent stacks ──
   const range = 'Automatic minimum and maximum of the log axis; base of the columns or areas.';
   const log = (family, vals, o = {}) => {
