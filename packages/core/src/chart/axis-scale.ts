@@ -443,7 +443,7 @@ export function axisFraction(
  *  exports with line, column, area and scatter charts and with base 2 and 10.
  *  Explicit `<c:scaling><c:min / max>` override the snapped bounds; the other
  *  end then keeps the automatic rule, at least up to the next power beyond the
- *  explicit one (inferred). A non-positive `dataMin` (log undefined at
+ *  explicit one (control exports). A non-positive `dataMin` (log undefined at
  *  <= 0) floors to the base's lowest decade at or below the smallest positive
  *  datum, defaulting to `base^0 = 1` when there is none. */
 export function logAxisScale(

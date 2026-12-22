@@ -1379,14 +1379,13 @@ fn parse_chartex_impl(
                 })
                 .count()
         }
-        // One PowerPoint export (5 points, 1 total) gives increase, decrease
-        // and total the first three of four steps. Whether four holds for
-        // other point counts is not measured.
+        // Increase, decrease and total take the first three of four steps in
+        // PowerPoint exports with 3, 5 and 8 points and no, one or three totals.
         "waterfall" => 4,
         "funnel" => 1,
-        // One color per series, selected by its format index. Measured on a
-        // box-and-whisker chart with four series and no `formatIdx`; other
-        // layouts, a Pareto line and gaps in `formatIdx` are inferred.
+        // One color per series, selected by its format index. Measured on
+        // box-and-whisker charts, also with the format indexes 0, 3 and 5, on
+        // three column series and on a Pareto, whose line counts as a series.
         _ => all_series_nodes
             .iter()
             .map(|node| (series_format_index(*node) as usize).saturating_add(1))

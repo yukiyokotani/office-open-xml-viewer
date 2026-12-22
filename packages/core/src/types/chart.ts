@@ -1339,6 +1339,8 @@ export interface ChartModel {
    * category labels and value-axis tick labels. Omitted/false ⇒ 1900 system.
    * Note: per §21.2.2.38 the element's `val` defaults to true when present but
    * the attribute is omitted, so `<c:date1904/>` alone means date1904=true.
+   * Word and PowerPoint read an absent element as 1904 too (measured on date
+   * axes only), except in files of Office 2007.
    * An xlsx chart carries the date system of its workbook instead: Excel
    * ignores the element.
    */

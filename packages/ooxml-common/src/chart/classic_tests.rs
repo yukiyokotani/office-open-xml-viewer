@@ -315,9 +315,9 @@ mod tests {
             format!(r#"<c:chartSpace xmlns:c="{ns}"><c:date1904 val="false"/></c:chartSpace>"#);
         assert!(!extract_chart_date1904(root_of(&false_word).root_element()));
 
-        // Absent element ⇒ false (default 1900 system).
+        // Word and PowerPoint controls: an absent element means 1904.
         let absent = format!(r#"<c:chartSpace xmlns:c="{ns}"/>"#);
-        assert!(!extract_chart_date1904(root_of(&absent).root_element()));
+        assert!(extract_chart_date1904(root_of(&absent).root_element()));
     }
 
     #[test]
