@@ -254,7 +254,7 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
   // first, then columns, then lines, whatever the file order and axes; each
   // group stacks by itself, and the groups of one family are painted in file
   // order. Outside the rule:
-  // - horizontal bars, whose painter has no line or area geometry;
+  // - horizontal bars, which draw only the one primary line of `bar-combo`;
   // - a column or stacked area group on a visible secondary category axis
   //   (`usesVisibleSecondaryCategories`).
   if ([...kinds].every(kind => kind === 'bar' || kind === 'area' || kind === 'line')) {

@@ -80,7 +80,7 @@ import {
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout, LEGEND_HORIZONTAL_INSET, LEGEND_HORIZONTAL_PADDING } from '../shared/legend.js';
 import type { DataLabelLegendKey, MeasuredLegendLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, axisTickLengthPx, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, axisLabelPx, fitValueLabelWidths, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
+import { drawAxisTick, strokeAxisSegment, axisTickLengthPx, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, valAxisReversed, axisLabelPx, fitValueLabelWidths, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline.js';
 import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
@@ -2650,8 +2650,22 @@ export function renderBarChart(
     }
   }
 
-  if (lineSeries.length > 0 && !isH) {
+  // PowerPoint control export: a line over horizontal bars keeps upright axes
+  // of its own, categories across the plot width and values up its height, on
+  // the value scale of the bars; only the axes of the bars are drawn. That the
+  // line extends the automatic scale is inferred. No control yet for reversed
+  // or secondary axes, midCat, dates, areas, labels and decorations.
+  const linesOverBars = isH && !isChartExColumn && !dateAxisPlan && isCrossBetween(chart)
+    && !catRev && !valAxisReversed(chart)
+    && areaSeries.length === 0 && scatterSeries.length === 0 && barSeries.every(groupIsHorizontal)
+    && chart.series.every(series => {
+      const group = plotGroupBySeries.get(series);
+      return series.useSecondaryAxis !== true
+        && (group?.valueAxis ?? 'primary') === 'primary' && (group?.categoryAxis ?? 'primary') === 'primary';
+    });
+  if (lineSeries.length > 0 && (!isH || linesOverBars)) {
     const drawDecorations = (phase: 'background' | 'foreground'): void => {
+      if (isH) return;
       for (const geometry of new Set([primaryLines, secondaryLines])) {
         const { lineScale, lineCount, lineX } = geometry;
         const decorations = chart.lineGroupDecorations?.filter(decoration =>
@@ -2807,7 +2821,7 @@ export function renderBarChart(
           shapeRotationDeg,
         },
       );
-      if (!isChartExColumn) {
+      if (!isChartExColumn && !isH) {
         deferOverlayLabels(s, pointOverrides, lineX, lineCount, 'r', (point): number => {
           const symbol = effectiveMarkerSymbol(s, point, 'circle', seriesMarkersVisible);
           return !drawMarkers || symbol === 'none' ? 0

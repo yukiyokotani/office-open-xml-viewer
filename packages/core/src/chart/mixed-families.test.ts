@@ -656,3 +656,47 @@ describe('a line over columns', () => {
     expect(texts).toEqual(alone);
   });
 });
+
+describe('a line over horizontal bars', () => {
+  const scene = (extra: object = {}, axis?: 'secondary'): ChartModel => {
+    const chart = model([
+      { kind: 'bar', series: [{ values: [40, 90, 30] }] }, { kind: 'line', axis, series: [{ values: [60, 40, 60] }] },
+    ], { chartType: 'clusteredBarH', ...extra });
+    return {
+      ...chart, plotGroups: chart.plotGroups!.map(group =>
+        group.kind === 'bar' ? { ...group, barDirection: 'bar' as const } : group),
+    };
+  };
+  const drawn = (chart: ChartModel): boolean => marksOf(render(chart).marks, 1).some(({ op }) => op === 'stroke');
+
+  it('runs across the plot width at heights of the shared value scale', () => {
+    const { marks, texts } = render(scene());
+    const line = marksOf(marks, 1).find(({ op }) => op === 'stroke')!;
+    const [left, right] = ['0', '100'].map(value => texts.find(({ text }) => text === value)!.x);
+    // Three bands across the width of the bars' own axis from 0 to 100.
+    [1 / 6, 1 / 2, 5 / 6].forEach((fraction, index) =>
+      expect(xs(line)[index]).toBeCloseTo(left + (right - left) * fraction, 6));
+    // Each bar band is a third of the plot height; 20 units are a fifth of it.
+    const bars = marksOf(marks, 0).map(mark => (ys(mark)[0] + ys(mark)[1]) / 2);
+    const height = Math.abs(bars[0] - bars[2]) * 3 / 2;
+    expect(ys(line)[1] - ys(line)[0]).toBeCloseTo(height / 5, 6);
+    // 50 is the middle of the plot, the center of the second band.
+    expect((ys(line)[0] + ys(line)[1]) / 2).toBeCloseTo(bars[1], 6);
+  });
+
+  it('shares the automatic scale with the bars', () => {
+    const { texts } = render(scene({
+      valMin: null, valMax: null,
+      series: scene().series.map((series, index) => index ? { ...series, values: [60, 180, 60] } : series),
+    }));
+    expect(texts.map(({ text }) => text)).toContain('200');
+  });
+
+  it('is left out where no control shows it', () => {
+    expect(drawn(scene())).toBe(true);
+    for (const extra of [
+      { catAxisOrientation: 'maxMin' }, { valAxisOrientation: 'maxMin' }, { catAxisCrossBetween: 'midCat' },
+    ]) expect(drawn(scene(extra)), JSON.stringify(extra)).toBe(false);
+    expect(drawn(scene({}, 'secondary'))).toBe(false);
+  });
+});
