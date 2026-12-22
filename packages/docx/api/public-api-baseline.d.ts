@@ -1411,7 +1411,7 @@ export type DocxDiagnosticCode = 'FLOW_OVERLAP' | 'BOTTOM_MARGIN_INVASION' | 'FL
 export class DocxDocument {
     get diagnostics(): readonly DocxDiagnostic[];
     get partFailures(): readonly DocxPartFailure[];
-    static load(source: string | ArrayBuffer, opts?: LoadOptions): Promise<DocxDocument>;
+    static load(source: string | ArrayBuffer, opts?: LoadOptions & LoadSignalOptions): Promise<DocxDocument>;
     destroy(): void;
     getImage(imagePath: string, mimeType: string): Promise<Blob>;
     getFontBytes(partPath: string): Promise<Uint8Array>;
@@ -1445,6 +1445,7 @@ export class DocxDocument {
     collectPageElements(pageIndex: number, opts?: DocxElementContextOptions): Promise<DocxElementContext[]>;
     getElementContextAt(pageIndex: number, point: DocxPagePoint, opts?: DocxElementContextOptions): Promise<DocxElementContext | null>;
     private __privatePresence;
+    private static __staticPrivatePresence;
     private constructor();
 }
 export interface DocxDocumentModel {
@@ -2060,6 +2061,9 @@ interface LoadOptions__emitterCollision1 {
     regionMap?: ChartRegionMapRenderer;
     chartEx?: ChartExRenderer;
     tiff?: TiffRenderer;
+}
+export interface LoadSignalOptions {
+    readonly signal?: AbortSignal;
 }
 export interface MatchRunSlice {
     runIndex: number;

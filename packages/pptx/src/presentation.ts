@@ -35,6 +35,7 @@ import {
   toArrayBuffer,
   OoxmlResourceLimitError,
   type LoadOptions as CoreLoadOptions,
+  type LoadSignalOptions,
   type ModelSource,
   type ProgressiveLayoutPartial,
   type ProgressiveLayoutProgress,
@@ -66,6 +67,7 @@ import {
 } from '@silurus/ooxml-core/worker';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import { ProgressiveLayoutLifecycle } from '@silurus/ooxml-core/internal/progressive-layout-lifecycle';
+import { engineLoad, throwIfAborted, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
 import { ProgressiveLayoutObserverNotifier } from '@silurus/ooxml-core/internal/progressive-layout-observers';
 import { pptxSlideFaceFamilies, type PptxFontDemandFacts } from './font-requests';
 import {
@@ -179,6 +181,9 @@ export type LoadOptions = CoreLoadOptions & {
    * directly and does not call this observer. Observer failures are isolated. */
   onLayoutComplete?: (error?: unknown) => void;
 };
+
+/** The message of the AbortError a caller's `signal` rejects `load()` with. */
+const PPTX_LOAD_ABORTED = 'PPTX presentation load was aborted';
 
 interface ProgressiveLoad {
   readonly onProgress?: LoadOptions['onLayoutProgress'];
@@ -482,17 +487,35 @@ export class PptxPresentation {
   }
 
   /** Parse a PPTX from URL or ArrayBuffer. */
-  static async load(
+  static load(
     source: string | ArrayBuffer,
-    opts: LoadOptions = {},
+    options: LoadOptions & LoadSignalOptions = {},
+  ): Promise<PptxPresentation> {
+    // Core engineLoad: without a signal this is the acquisition itself.
+    return engineLoad(
+      options,
+      PPTX_LOAD_ABORTED,
+      (opts, signal, cancellation) => PptxPresentation._acquire(source, opts, signal, cancellation),
+      (pres) => pres._layoutObservers.releaseTerminal(),
+    );
+  }
+
+  private static async _acquire(
+    source: string | ArrayBuffer,
+    rest: LoadOptions,
+    signal: AbortSignal | undefined,
+    cancellation?: LoadCancellation,
   ): Promise<PptxPresentation> {
     // Before anything else reads the options: the removed `useGoogleFonts` is
     // dropped (warned once per realm) and `fonts` is validated. Nothing below
     // reads `useGoogleFonts`.
-    opts = { ...normalizeFontOptions(opts), regionalFormat: resolveRegionalFormat(opts.regionalFormat) };
+    const opts: LoadOptions = { ...normalizeFontOptions(rest), regionalFormat: resolveRegionalFormat(rest.regionalFormat) };
     if (__OOXML_MODEL_SOURCES__ && (opts.legacyPpt !== undefined || opts.odp !== undefined)) {
       const { loadPptxModelSource } = await import('./internal/presentation-model-source.js');
-      return loadPptxModelSource(source, opts);
+      return loadPptxModelSource(
+        source, opts, signal, cancellation,
+        (buffer, unclaimed) => PptxPresentation._acquire(buffer, unclaimed, signal, cancellation),
+      );
     }
     const cjkFallback = resolveCjkFallback(opts.cjkFallback);
     const resourceOptions = normalizeLoadResourceOptions(opts);
@@ -508,24 +531,27 @@ export class PptxPresentation {
       onMetrics: resourceOptions.onResourceMetrics,
       emitToConsole: resourceOptions.debug,
     });
+    cancellation?.bind(metrics);
     try {
     if (mode === 'worker' && (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined')) {
       throw new Error("mode: 'worker' requires Worker and OffscreenCanvas support");
     }
     let buffer: ArrayBuffer;
     if (typeof source === 'string') {
-      const res = await fetch(source);
+      const res = await (signal ? fetch(source, { signal }) : fetch(source));
       if (!res.ok) throw new Error(`Failed to fetch: ${res.status} ${res.statusText}`);
       buffer = await res.arrayBuffer();
     } else {
       buffer = source;
     }
+    throwIfAborted(signal, PPTX_LOAD_ABORTED);
     // Resolve the container on the main thread — before spinning up the worker.
     // A normal ZIP passes through unchanged; an Agile-encrypted CFB is decrypted
     // when `opts.password` is supplied ([MS-OFFCRYPTO]); a password-protected
     // file without a password, or a legacy-binary / unknown CFB, becomes a typed
     // OoxmlError (whose `instanceof` would not survive the worker boundary).
     buffer = toArrayBuffer(await resolveOoxmlContainer(buffer, opts.password));
+    throwIfAborted(signal, PPTX_LOAD_ABORTED);
     metrics.setSourceBytes(buffer.byteLength);
     metrics.checkpoint('container ready');
     // The render worker is reachable only through this dynamic import, so
@@ -547,7 +573,15 @@ export class PptxPresentation {
     const worker = await workerPool.acquire();
     let pres: PptxPresentation | undefined;
     try {
-      pres = new PptxPresentation(worker, mode, wasmUrl, resourceOptions.policy.internalLimitScale);
+      const loading = new PptxPresentation(worker, mode, wasmUrl, resourceOptions.policy.internalLimitScale);
+      pres = loading;
+      // With a signal, onLayoutComplete waits for settleLoad's commit (#2674).
+      if (signal) loading._layoutObservers.holdTerminal();
+      // An abort tears the half-built presentation down at once: its pending
+      // worker requests reject, and destroy() settles a progressive load's
+      // first publication, so the awaits below end.
+      cancellation?.add(() => loading.destroy());
+      throwIfAborted(signal, PPTX_LOAD_ABORTED);
       pres._metrics = metrics;
       if (opts.math && mode === 'worker' && !rendererDescriptors?.math) {
         console.warn(
@@ -1085,7 +1119,7 @@ export class PptxPresentation {
       exact: true,
       complete: true,
     });
-    this._layoutObservers.notify('onLayoutComplete', progressive.onComplete);
+    this._layoutObservers.notifyTerminal('onLayoutComplete', progressive.onComplete);
   }
 
   private _failProgressiveLayout(error: unknown, progressive: ProgressiveLoad): void {
@@ -1109,7 +1143,7 @@ export class PptxPresentation {
       complete: false,
       error: layoutError,
     });
-    this._layoutObservers.notify('onLayoutComplete', progressive.onComplete, layoutError);
+    this._layoutObservers.notifyTerminal('onLayoutComplete', progressive.onComplete, layoutError);
   }
 
   private _wakeLayoutWaiters(): void {
@@ -2011,6 +2045,18 @@ export class PptxPresentation {
     this._availableSlideCount = 0;
     this._layoutLifecycle.succeed();
     this._layoutCompletion = null;
+    // A progressive load destroyed before load() resolved (its signal aborted,
+    // or the load failed) would otherwise await its first publication forever:
+    // every later publication or failure path returns early once destroyed.
+    // Rejecting a publication that already resolved is a no-op. The catch
+    // only marks the rejection observed for a load that stopped before
+    // awaiting it; an awaiting load() still receives it.
+    const progressive = this._progressive;
+    if (progressive && !progressive.settled) {
+      progressive.settled = true;
+      void progressive.firstPublication.promise.catch(() => undefined);
+      progressive.firstPublication.reject(new Error('PPTX presentation was destroyed before load() settled'));
+    }
     this._progressive = null;
     this._parseRequestId = null;
     this._wakeLayoutWaiters();

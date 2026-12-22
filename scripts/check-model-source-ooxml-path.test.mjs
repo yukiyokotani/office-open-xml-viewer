@@ -96,3 +96,14 @@ test('browser loads admit one worker-pool barrier after the worker host import',
   assert.throws(() => auditAwaitCase(file, 'load', previous, twice), /OOXML awaits changed/);
   assert.throws(() => auditAwaitCase('packages/node/src/xlsx.ts', 'load', previous, changed), /OOXML awaits changed/);
 });
+
+test('a browser load audits its _acquire body and a signal-conditional fetch as one callee', () => {
+  const file = 'packages/xlsx/src/workbook.ts';
+  const previous = 'class W { static async load() { await fetch(u); await parse(); } }';
+  const wrapped = 'class W { static load() { return engineLoad(o, m, () => W._acquire()); } static async _acquire() { await (signal ? fetch(u, { signal }) : fetch(u)); await parse(); } }';
+  assert.equal(auditAwaitCase(file, 'load', previous, wrapped), 2);
+  const mixed = 'class W { static load() { return engineLoad(o, m, () => W._acquire()); } static async _acquire() { await (signal ? fetch(u) : other(u)); await parse(); } }';
+  assert.throws(() => auditAwaitCase(file, 'load', previous, mixed), /OOXML awaits changed/);
+  const added = 'class W { static load() { return engineLoad(o, m, () => W._acquire()); } static async _acquire() { await fetch(u); await helper(); await parse(); } }';
+  assert.throws(() => auditAwaitCase(file, 'load', previous, added), /OOXML awaits changed/);
+});
