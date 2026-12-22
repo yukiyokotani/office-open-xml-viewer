@@ -4,7 +4,6 @@ import type { ChartDataLabelOverride, ChartLabelBox, ChartModel, ChartRect, Char
 import type { DataLabelRect } from '../data-label-layout.js';
 import type { RichDataLabelOptions } from '../rich-data-label.js';
 import type { DataLabelTextStyle } from '../data-label-style.js';
-import { EMU_PER_PT } from '../../units.js';
 
 import { classicDataPointFillDecision } from '../classic-data-point-style.js';
 
