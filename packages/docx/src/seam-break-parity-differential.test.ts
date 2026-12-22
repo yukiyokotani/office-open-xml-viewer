@@ -630,9 +630,9 @@ describe('the paint of a piece that holds several runs', () => {
     expect(many.some((entry) => entry.includes(' in '))).toBe(false);
   });
 
-  async function pixels(xml: string, options: Options): Promise<Uint8ClampedArray> {
+  async function pixels(xml: string, options: Options, width = 300): Promise<Uint8ClampedArray> {
     const surface = new Canvas(1, 1);
-    await renderDocumentToCanvas(parse(xml, options), surface as unknown as HTMLCanvasElement, 0, { dpr: 2, width: 300 });
+    await renderDocumentToCanvas(parse(xml, options), surface as unknown as HTMLCanvasElement, 0, { dpr: 2, width });
     return surface.getContext('2d').getImageData(0, 0, surface.width, surface.height).data as unknown as Uint8ClampedArray;
   }
 
@@ -826,6 +826,29 @@ describe('the paint of a piece that holds several runs', () => {
       const merged = ink(await pixels(xml(''), options));
       expect(merged, parts.join('|')).toEqual(ink(await pixels(xml(other), options)));
       expect(merged[0]).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps the colour of a stretch narrower than a device pixel', async () => {
+    // On device pixel boundaries such a stretch would have no extent: text
+    // scaled to a sliver, and ordinary text on a page drawn small.
+    const font = '<w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="40"/>';
+    const other = '<w:position w:val="0"/>';
+    const tint = (data: Uint8ClampedArray) => {
+      let sum = 0;
+      for (let at = 0; at < data.length; at += 4) sum += Math.max(0, data[at]! - data[at + 1]!);
+      return sum;
+    };
+    for (const [name, base, parts, width] of [
+      ['scaled', `${font}<w:w w:val="5"/>`, ['W', 'j', 'a'], 300],
+      ...['', 'n', 'nn', 'W', 'Wn', 'mmm'].map((lead) => ['thumbnail', font, [`${lead}a`, 'l', 'a'], 15] as const),
+    ] as const) {
+      const xml = (seam: string) => parts.map((text, index) => r(text, base + (index === 1 ? COLOUR + seam : ''))).join('');
+      const apart = tint(await pixels(xml(other), { widthPt: 200 }, width));
+      const merged = tint(await pixels(xml(''), { widthPt: 200 }, width));
+      expect(apart, `${name} ${parts[0]}`).toBeGreaterThan(0);
+      expect(merged / apart, `${name} ${parts[0]}`).toBeGreaterThan(0.5);
+      expect(merged / apart, `${name} ${parts[0]}`).toBeLessThan(2);
     }
   });
 

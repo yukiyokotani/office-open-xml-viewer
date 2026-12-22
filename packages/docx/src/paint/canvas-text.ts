@@ -459,7 +459,9 @@ function paintLineContents(
       // A clip edge inside the text lies on a device pixel boundary where the
       // text runs along a device axis: an antialiased edge would cover its
       // pixels in part from both sides and let the background through ink
-      // that crosses it.
+      // that crosses it. Where that would leave a stretch of the operation
+      // without a pixel (small text, a page drawn small), all of its edges
+      // stay where they are, so the stretch still tints the pixel it is in.
       let deviceAxis: readonly [number, number] | null | undefined;
       const onDevicePixel = (xPt: number): number => {
         if (deviceAxis === undefined) {
@@ -483,7 +485,12 @@ function paintLineContents(
           fills = tinted.get(tint) ?? colors.map((spanColor) => towardsWhite(context, spanColor, tint));
           tinted.set(tint, fills);
         }
-        for (const draw of paintSpanDraws(placement)) {
+        const draws = paintSpanDraws(placement);
+        const edgePt = (pt: number): number => placement.bounds.xPt + pt + shiftXPt;
+        let cutOp = -1;
+        let onPixels = true;
+        for (let at = 0; at < draws.length; at += 1) {
+          const draw = draws[at]!;
           const op = placement.paintOps[draw.op]!;
           if (stroke) ctx.strokeStyle = colors[draw.span]!;
           else ctx.fillStyle = fills[draw.span]!;
@@ -491,14 +498,23 @@ function paintLineContents(
             paintOperation(op, shiftXPt, shiftYPt, stroke);
             continue;
           }
+          if (draw.op !== cutOp) {
+            // One answer for every draw of the operation: they share edges.
+            cutOp = draw.op;
+            onPixels = true;
+            for (let next = at; onPixels && draws[next]?.op === cutOp; next += 1) {
+              onPixels = draws[next]!.clip!.every(({ fromPt, toPt }) => fromPt === undefined || toPt === undefined
+                || onDevicePixel(edgePt(fromPt)) !== onDevicePixel(edgePt(toPt)));
+            }
+          }
           if (lang === undefined) ctx.save();
           else saveCanvasState(ctx, lang);
           ctx.beginPath();
           for (const { fromPt, toPt } of draw.clip) {
             const leftPt = fromPt === undefined ? placement.bounds.xPt - openPt
-              : onDevicePixel(placement.bounds.xPt + fromPt + shiftXPt);
+              : onPixels ? onDevicePixel(edgePt(fromPt)) : edgePt(fromPt);
             const rightPt = toPt === undefined ? placement.bounds.xPt + openPt
-              : onDevicePixel(placement.bounds.xPt + toPt + shiftXPt);
+              : onPixels ? onDevicePixel(edgePt(toPt)) : edgePt(toPt);
             ctx.rect(leftPt, placement.bounds.yPt - openPt, rightPt - leftPt, placement.bounds.heightPt + 2 * openPt);
           }
           ctx.clip();
