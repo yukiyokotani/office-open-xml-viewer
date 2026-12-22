@@ -1038,19 +1038,35 @@ describe('labels at the edge of their shape', () => {
     }
   });
 
-  it('are not cut above the plot over a tall column', () => {
-    // The clip rectangle of the label reaches to the top of the chart.
+  /** The clip rectangle of the label `wanted`. */
+  const clipOf = (chart: ChartModel, wanted: string): Point[][] => {
     const cuts: Point[][] = [];
-    const chart = model([{ kind: 'bar', series: [{ values: [40, 99, 30], ...labelled }] }]);
     render(chart, (ctx, ...rest) => {
       let rect: Point[] = [];
       renderChart(new Proxy(ctx, {
         get: (target, key) => key === 'rect' ? (x: number, y: number, w: number, h: number) => { rect = [[x, y], [x + w, y + h]]; }
-          : key === 'fillText' ? (text: string) => { if (text === '99') cuts.push(rect); }
+          : key === 'fillText' ? (text: string) => { if (text === wanted) cuts.push(rect); }
             : Reflect.get(target, key),
         set: (target, key, value) => Reflect.set(target, key, value),
       }), ...rest);
     });
-    expect(cuts).toEqual([[[0, 0], [400, 300]]]);
+    return cuts;
+  };
+  const whole: Point[][] = [[[0, 0], [400, 300]]];
+
+  it('are not cut above the plot over a tall column', () => {
+    expect(clipOf(model([{ kind: 'bar', series: [{ values: [40, 99, 30], ...labelled }] }]), '99')).toEqual(whole);
+  });
+
+  it.each(['col', 'bar'])('stay inside the plot for a %s that ends below an authored minimum', barDirection => {
+    const chart = (valMin: number | null) => {
+      const made = model([{ kind: 'bar', series: [{ values: [40, -23, 30], ...labelled }] }], { valMin });
+      for (const group of made.plotGroups!) (group as { barDirection?: string }).barDirection = barDirection;
+      return { ...made, barDir: barDirection } as ChartModel;
+    };
+    expect(clipOf(chart(null), '-23')).toEqual(whole);
+    const [cut] = clipOf(chart(0), '-23');
+    expect(cut).toBeDefined();
+    expect([cut]).not.toEqual(whole);
   });
 });

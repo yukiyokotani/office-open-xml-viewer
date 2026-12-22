@@ -1639,8 +1639,9 @@ export function renderBarChart(
 
   // midCat puts the points on the tick marks. PowerPoint control exports: alone
   // and beside an area or a line, columns stay centered on the points, one step
-  // is their whole category, and the plot edge cuts the outer ones. A date axis
-  // keeps its own plan, and no control covers horizontal bars.
+  // is their whole category, and the plot edge cuts the outer ones. Columns on
+  // the secondary axis are inferred. A date axis keeps its own plan, and no
+  // control covers horizontal bars.
   const pointsOnTicks = !isH && !dateAxisPlan && n > 1 && !isCrossBetween(chart);
   const categoryGap = (horizontal: boolean): number =>
     horizontal ? ph / n : pw / (pointsOnTicks ? n - 1 : n);
@@ -2261,6 +2262,7 @@ export function renderBarChart(
             ptToPx,
             mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox),
             shapeRotationDeg,
+            y1 >= py0 - 0.5 && y1 <= py0 + ph + 0.5,
           );
         }
       } else {
@@ -2354,6 +2356,7 @@ export function renderBarChart(
             ptToPx,
             mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox),
             shapeRotationDeg,
+            x1 >= px0 - 0.5 && x1 <= px0 + pw + 0.5,
           );
         }
       }
@@ -3090,17 +3093,21 @@ export function drawBarDataLabel(
   ptToPx = 1,
   labelBox?: ChartLabelBox,
   shapeRotationDeg = 0,
+  endsInPlot = true,
 ): void {
   const rect = orient === 'vertical'
     ? { x: bx, y: by, w: barW, h: barL }
     : { x: bx, y: by, w: barL, h: barW };
+  // A label past the end of its column is drawn whole, also above the plot
+  // (PowerPoint control export; beside a horizontal bar inferred). A bar that
+  // ends beyond the axis range, which no control shows, keeps the plot clip:
+  // its label would stand on the labels of the axis.
+  const pastEnd = endsInPlot && position !== 'inBase' && position !== 'inEnd' && position !== 'ctr';
   drawBoundedDataLabelText(
     ctx,
     text,
     { kind: 'bar', rect, orientation: orient, negative, position: position ?? 'outEnd' },
-    // A label past the end of its column is drawn whole, also above the plot
-    // (PowerPoint control export; beside a horizontal bar inferred).
-    position === 'inBase' || position === 'inEnd' || position === 'ctr' ? bounds : layoutReferenceRect,
+    pastEnd ? layoutReferenceRect : bounds,
     fontSizePx,
     color ? `#${color}` : '#333',
     manualLayout,
