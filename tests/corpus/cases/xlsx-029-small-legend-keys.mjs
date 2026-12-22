@@ -26,8 +26,10 @@ const txPr = (sz) => `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="
 const pts = (list) => `<c:ptCount val="${list.length}"/>${list.map((v, i) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`).join('')}`;
 const cat = `<c:cat><c:strRef><c:f>${ref('B')}</c:f><c:strCache>${pts(Array.from({ length: N }, (_, i) => String(i)))}</c:strCache></c:strRef></c:cat>`;
 const FILLS = [ink, `<a:solidFill><a:srgbClr val="${COLOR.accent}"/></a:solidFill>`, '<a:noFill/>'];
+// The names are literal: Excel reads a referenced name from its cell again,
+// and the column heads are shorter than the names that fill a legend row.
 const ser = ([col, name, rows], i) => `<c:ser><c:idx val="${i}"/><c:order val="${i}"/>`
-  + `<c:tx><c:strRef><c:f>'${SHEET}'!$${col}$${FIRST_ROW}</c:f><c:strCache>${pts([esc(name)])}</c:strCache></c:strRef></c:tx>`
+  + `<c:tx><c:v>${esc(name)}</c:v></c:tx>`
   + `<c:spPr>${FILLS[i]}<a:ln w="6350">${ink}</a:ln></c:spPr><c:invertIfNegative val="0"/>${cat}`
   + `<c:val><c:numRef><c:f>${ref(col)}</c:f><c:numCache><c:formatCode>General</c:formatCode>${pts(rows.slice(0, N).map(([, w]) => w))}</c:numCache></c:numRef></c:val></c:ser>`;
 const RULE = `<c:spPr><a:ln w="6350">${ink}</a:ln></c:spPr>`;

@@ -369,7 +369,7 @@ describe('canonical body layout input', () => {
 
     const roles = createBodyLayoutInput(document).sequence.flatMap((entry) =>
       entry.kind === 'body-block' && entry.block.kind === 'paragraph'
-        ? [entry.block.continuousSectionRole]
+        ? [entry.block.sectionMarkRole]
         : []);
     expect(roles).toEqual([
       undefined, 'collapse-mark', undefined,
@@ -394,7 +394,7 @@ describe('canonical body layout input', () => {
 
     const roles = createBodyLayoutInput(document).sequence.flatMap((entry) =>
       entry.kind === 'body-block' && entry.block.kind === 'paragraph'
-        ? [entry.block.continuousSectionRole]
+        ? [entry.block.sectionMarkRole]
         : []);
     expect(roles).toEqual([
       undefined, 'drop-previous-after', 'collapse-mark', undefined,

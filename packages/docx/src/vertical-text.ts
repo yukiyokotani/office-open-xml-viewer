@@ -2,6 +2,8 @@ import { graphemeClusterOffsets } from '@silurus/ooxml-core';
 import {
   bidiLevelChanges,
   CONDENSED_CONTEXT_GRAPHEMES,
+  countedSpacingAdvance,
+  countSpacingCharacters,
   hasCursiveJoining,
   textSpacingAdvance,
 } from './character-spacing.js';
@@ -391,8 +393,10 @@ export function planVerticalRunWithCapability(
     cellPt: number;
     floored: boolean;
   }> => {
-    const spacedPt = scaledNaturalPt
-      + textSpacingAdvance(unit, characterGridDeltaPt, charSpacingPt, letterSpacingPt);
+    const spacedPt = scaledNaturalPt + countedSpacingAdvance(
+      countSpacingCharacters(text, start, start + unit.length),
+      characterGridDeltaPt, charSpacingPt, letterSpacingPt,
+    );
     if (!mayFloor) return { advancePt: spacedPt, cellPt: spacedPt, floored: false };
     const rawPt = spacedPt + characterAdjustmentPt!(start, start + unit.length);
     if (rawPt < 0) return { advancePt: 0, cellPt: 0, floored: true };
