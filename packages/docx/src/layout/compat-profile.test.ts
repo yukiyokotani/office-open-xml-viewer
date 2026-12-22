@@ -19,10 +19,7 @@ const INDENT_FLAGS = ['doNotSuppressIndentation', 'ww11IndentRules',
 function previousGates(s: DocxCompatSettingsInput) {
   const mode = s.compatibilityMode;
   return {
-    // Measured: every omitted-mode and mode-14 setting; other modes below 15
-    // without OpenType features.
-    latinInterwordXavgFloor: mode === undefined || mode === 14
-      || (mode < 15 && s.enableOpenTypeFeatures !== true),
+    latinInterwordXavgFloor: mode === undefined || mode < 15,
     pageWideFootnoteArea: mode === 15,
     pageWideEndnoteArea: mode === 15,
     perColumnFootnoteBands: s.__footnoteColumnBands === true || (mode !== undefined && mode < 15),

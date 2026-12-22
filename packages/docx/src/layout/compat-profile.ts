@@ -328,7 +328,7 @@ export interface DocxCompatProfile {
   readonly tabDisplacedReadingFrame: boolean;
   /**
    * Document gate of the Latin interword floor: compatibility mode omitted or
-   * below 15 (modes other than 14 with OpenType features excepted).
+   * below 15.
    * @compatRule word-latin-interword-xavg-floor
    */
   readonly latinInterwordXavgFloor: boolean;
@@ -508,8 +508,7 @@ export function buildDocxCompatProfile(
     squareWrapGap: settings?.__plainTableRowPagination === true ? 'fit' : preMode15 ? 'sole' : 'least',
     paragraphBorderBoxSplitsOnEdgeChange: mode15,
     tabDisplacedReadingFrame: preMode15,
-    // WORD_LATIN_INTERWORD_XAVG_FLOOR states the OpenType exception.
-    latinInterwordXavgFloor: omitted || mode14 || (preMode15 && !enableOpenTypeFeatures),
+    latinInterwordXavgFloor: preMode15,
     compressedSpaceLineFitMode: authoredPreMode15,
     firstOwnerClosingPairAdvance: omitted || measuredMode,
     characterSpacingKeepsPunctuationCells: mode15,
