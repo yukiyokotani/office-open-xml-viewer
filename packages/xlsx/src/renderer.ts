@@ -14,7 +14,7 @@ import {
   drawingMlSpacedLineBox, drawingMlParagraphSpacing, drawingMlBlockTop, drawingMlLineX, paintDrawingMlLine,
   type DrawingMlInputRun,
 } from '@silurus/ooxml-core/internal/drawingml-text';
-import { containsCjkScript, fallbackFamilyList, fallbackScriptsOf, nonCjkFallbackGroups, type ScriptFallbackGroup } from '@silurus/ooxml-core/internal/script-preload-accumulator';
+import { containsCjkScript, fallbackFamilyList, fallbackScriptsOf, LATIN_GENERIC_FACES, nonCjkFallbackGroups, type ScriptFallbackGroup } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import { activeFontSet, graphemeClusterOffsets, isHTMLCanvas, substituteEntryCoversText, type FontSubstituteScript } from '@silurus/ooxml-core';
 import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
 import { chartFontSubstitutions, withChartFontSubstitutions } from '@silurus/ooxml-core/internal/chart-font-sources';
@@ -228,7 +228,7 @@ export function imagePixelTransform(image: {
 // fontStackFor() / cssTailFor().
 // Viewer labels and standalone Unicode symbols keep their own sans stack.
 // They do not use the workbook's column metrics.
-const NON_CJK_SANS_TAIL = `"${NON_CJK_SANS_FALLBACKS[0]}", sans-serif, ${
+const NON_CJK_SANS_TAIL = `"${NON_CJK_SANS_FALLBACKS[0]}", "${LATIN_GENERIC_FACES.sans}", sans-serif, ${
   NON_CJK_SANS_FALLBACKS.slice(1).map((n) => `"${n}"`).join(', ')}`;
 const DEFAULT_FONT_FAMILY = NON_CJK_SANS_TAIL;
 /** Shape-text families proven present in a canvas's realm
@@ -504,7 +504,8 @@ export function cssTailFor(
   const classGroups = generic === 'mono' && !cjk ? [] : nonCjkFallbackGroups(serif ? 'serif' : 'sans');
   const arabic: ScriptFallbackGroup[] = coverage.arabic ? [arabicFallbackGroup(serif)] : [];
   const keyword = generic === 'mono' && !cjk ? 'monospace' : serif ? 'serif' : 'sans-serif';
-  // Use the host generic for the recorded class after the authored face
+  // Use the host generic for the recorded class (for a non-CJK face, its
+  // Latin face first: core LATIN_GENERIC_FACES) after the authored face
   // and any loaded substitute. A script fallback installed for coverage
   // can have wider digits, changing both the default font’s maximum digit width and
   // which values fit in fixed columns. Promote only scripts in this cell.
@@ -519,6 +520,7 @@ export function cssTailFor(
   const once = (names: readonly string[]) => names.filter((name) => !seen.has(name) && !!seen.add(name));
   return fallbackFamilyList({
     lead: once(families),
+    ...(cjk || authored === LATIN_GENERIC_FACES[generic ?? 'sans'] ? {} : { latin: generic ?? 'sans' }),
     generic: keyword,
     after: rest.map((group) => ({ script: group.script, families: once(group.families) })),
   }, coverage.scripts);
@@ -1110,7 +1112,9 @@ export function resolvedThemeCellFont(
   // Regular weight for a bold cell and strokes it (Windows Excel 16.0.20430
   // PDF controls: 2 Tr, em / 35); which weights a face has is not knowable
   // from the document, so that rule is not reproduced.
-  return { family: themeFace, weight: fallback.weight };
+  // The theme lists the face for the script Jpan, so it is an East Asian face
+  // (charset 0x80) whatever the cell font's own records say.
+  return { family: themeFace, weight: fallback.weight, fontData: { charset: 0x80 } };
 }
 
 function themeFaceForCellFont(

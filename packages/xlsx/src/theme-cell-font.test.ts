@@ -51,10 +51,10 @@ describe('Japanese Excel theme cell fonts independent of viewer OS', () => {
     const windows = paintedFonts('Win32');
     const mac = paintedFonts('MacIntel');
     expect(mac).toEqual(windows);
-    expect(mac.get('cell0')).toMatch(/^700 15px "メイリオ", sans-serif, "Noto Sans", /);
-    expect(mac.get('cell1')).toMatch(/^italic 15px "游ゴシック Light", sans-serif, "Noto Sans", /);
+    expect(mac.get('cell0')).toMatch(/^700 15px "メイリオ", "Noto Sans JP", .*, sans-serif, "Noto Sans", /);
+    expect(mac.get('cell1')).toMatch(/^italic 15px "游ゴシック Light", "Noto Sans JP", .*, sans-serif, "Noto Sans", /);
     expect(mac.get('cell2')).toMatch(/^15px "游ゴシック", /);
-    expect(mac.get('cell3')).toMatch(/^15px "メイリオ", sans-serif, "Noto Sans", /);
+    expect(mac.get('cell3')).toMatch(/^15px "メイリオ", "Noto Sans JP", .*, sans-serif, "Noto Sans", /);
   });
 
   it('keeps authored families on English Mac and Windows', () => {
@@ -62,8 +62,8 @@ describe('Japanese Excel theme cell fonts independent of viewer OS', () => {
     expect(paintedFonts('MacIntel', 'en-US')).toEqual(windows);
     expect(windows.get('cell0')).toMatch(/^700 15px "Calibri", /);
     expect(windows.get('cell1')).toMatch(/^italic 15px "Arial", /);
-    // A font naming no face takes the generic chain, not a library-chosen face.
-    expect(windows.get('cell3')).toMatch(/^15px sans-serif, "Noto Sans", /);
+    // A font naming no face takes the chain of the sans class.
+    expect(windows.get('cell3')).toMatch(/^15px "Arial", sans-serif, "Noto Sans", /);
   });
 
   it('keeps authored families when the theme has no Jpan entry', () => {
@@ -87,12 +87,12 @@ describe('theme cell font face metadata', () => {
 
   it('resolves different authored names through the same minor face and requested style', () => {
     vi.stubGlobal('navigator', { language: 'ja-JP' });
-    expect(resolvedThemeCellFont(font, theme)).toEqual({ family: '游ゴシック', weight: 700 });
+    expect(resolvedThemeCellFont(font, theme)).toEqual({ family: '游ゴシック', weight: 700, fontData: { charset: 0x80 } });
     expect(resolvedThemeCellFont({ ...font, name: 'Arial', bold: false }, theme))
-      .toEqual({ family: '游ゴシック', weight: 400 });
-    expect(resolvedThemeCellFont({ ...font, italic: true }, theme)).toEqual({ family: '游ゴシック', weight: 700 });
+      .toEqual({ family: '游ゴシック', weight: 400, fontData: { charset: 0x80 } });
+    expect(resolvedThemeCellFont({ ...font, italic: true }, theme)).toEqual({ family: '游ゴシック', weight: 700, fontData: { charset: 0x80 } });
     expect(resolvedThemeCellFont({ ...font, bold: false, italic: true }, theme))
-      .toEqual({ family: '游ゴシック', weight: 400 });
+      .toEqual({ family: '游ゴシック', weight: 400, fontData: { charset: 0x80 } });
   });
 
   it.each([
@@ -105,7 +105,7 @@ describe('theme cell font face metadata', () => {
     const worksheet = { themeJapaneseMajorFont: face, themeJapaneseMinorFont: face };
     for (const isBold of [false, true]) {
       expect(resolvedThemeCellFont({ ...font, scheme, bold: isBold }, worksheet))
-        .toEqual({ family: face, weight: isBold ? 700 : 400 });
+        .toEqual({ family: face, weight: isBold ? 700 : 400, fontData: { charset: 0x80 } });
     }
   });
 
@@ -113,7 +113,7 @@ describe('theme cell font face metadata', () => {
     vi.stubGlobal('navigator', { language: 'ja' });
     expect(resolvedThemeCellFont({ ...font, name: 'Another authored face' }, {
       themeJapaneseMinorFont: 'Custom theme face',
-    })).toEqual({ family: 'Custom theme face', weight: 700 });
+    })).toEqual({ family: 'Custom theme face', weight: 700, fontData: { charset: 0x80 } });
     expect(resolvedThemeCellFont({ ...font, scheme: undefined }, theme))
       .toEqual({ family: 'Calibri', weight: 700 });
   });

@@ -14,15 +14,14 @@ describe('normalizeFontFamily — modern family respects w:pitch (§17.8.3.14)',
     expect(chain).toContain(', sans-serif');
   });
 
-  it('maps a fixed-pitch face to the monospace generic, naming no platform face', () => {
+  it('maps a fixed-pitch face to the monospace generic, its Latin face first', () => {
     const chain = normalizeFontFamilyUncached(
       'MonoFace',
       { MonoFace: 'modern' },
       { MonoFace: 'fixed' },
     );
 
-    expect(chain).toMatch(/^"MonoFace", monospace(,|$)/u);
-    expect(chain).not.toContain('Courier');
+    expect(chain).toMatch(/^"MonoFace", "Courier New", monospace(,|$)/u);
   });
 
   it('uses fixed pitch when its fontTable spelling differs from the run and class', () => {
@@ -31,7 +30,7 @@ describe('normalizeFontFamily — modern family respects w:pitch (§17.8.3.14)',
       { FixedFace: 'modern' },
       { FIXEDFACE: 'fixed' },
     );
-    expect(chain).toMatch(/^"fixedface", monospace(,|$)/u);
+    expect(chain).toMatch(/^"fixedface", "Courier New", monospace(,|$)/u);
   });
 
   it('keeps the charset CJK chain ahead of monospace for fixed East Asian faces', () => {
@@ -50,7 +49,7 @@ describe('normalizeFontFamily — modern family respects w:pitch (§17.8.3.14)',
   });
 
   it('reads an omitted pitch as default, so modern stays monospace (§17.18.30)', () => {
-    expect(normalizeFontFamilyUncached('Face A', { 'Face A': 'modern' })).toMatch(/^"Face A", monospace(,|$)/u);
+    expect(normalizeFontFamilyUncached('Face A', { 'Face A': 'modern' })).toMatch(/^"Face A", "Courier New", monospace(,|$)/u);
     // Only an explicit variable pitch overrides the modern family.
     expect(normalizeFontFamilyUncached('Face A', { 'Face A': 'modern' }, { 'Face A': 'variable' }))
       .not.toContain('monospace');
@@ -62,7 +61,7 @@ describe('normalizeFontFamily — modern family respects w:pitch (§17.8.3.14)',
     expect(serif).toMatch(/, serif(,|$)/);
     const mono = normalizeFontFamilyUncached('Face M', {}, {}, undefined, {},
       { 'Face M': '02070309020205020404' });
-    expect(mono).toMatch(/^"Face M", monospace(,|$)/u);
+    expect(mono).toMatch(/^"Face M", "Courier New", monospace(,|$)/u);
   });
 });
 
@@ -110,7 +109,7 @@ describe('normalizeFontFamily — Arabic charset faces (§17.8.3.2 0xB2)', () =>
 describe('normalizeFontFamily — one rule for every face', () => {
   it('gives every unclassified face the same tail: Latin Notos before the CJK chain', () => {
     const tail = normalizeFontFamily('Face C').slice('"Face C"'.length);
-    for (const face of ['Arial', 'Meiryo', 'Yu Gothic', 'Segoe UI', 'IPAexGothic', 'MS Mincho', 'SimSun']) {
+    for (const face of ['Verdana', 'Meiryo', 'Yu Gothic', 'Segoe UI', 'IPAexGothic', 'MS Mincho', 'SimSun']) {
       expect(normalizeFontFamily(face), face).toBe(`"${face}"${tail}`);
     }
     const chain = normalizeFontFamily('Face C');
@@ -120,7 +119,11 @@ describe('normalizeFontFamily — one rule for every face', () => {
     expect(chain).toContain('"Noto Sans Thai"');
     expect(chain).toContain('"Noto Sans Devanagari"');
     expect(chain).toContain(', sans-serif');
-    for (const platform of ['Arial"', 'Helvetica', 'Liberation', 'Hiragino', '"Meiryo', 'Yu Mincho', 'Times New Roman', 'Courier']) {
+    // One Latin face stands for the generic, the same for every authored face;
+    // a font that is that face is not named twice.
+    expect(chain).toContain('"Noto Sans", "Arial", sans-serif');
+    expect(normalizeFontFamily('Arial')).toBe(`"Arial"${tail.replace('"Arial", ', '')}`);
+    for (const platform of ['Helvetica', 'Liberation', 'Hiragino', '"Meiryo', 'Yu Mincho', 'Times New Roman', 'Courier']) {
       expect(chain).not.toContain(platform);
     }
   });
@@ -139,7 +142,7 @@ describe('normalizeFontFamily — one rule for every face', () => {
   // Noto) placed before the generic became that family, so Cambria/Century
   // rows were drawn and line-spaced by Noto Sans Arabic. Script fallbacks must
   // follow the generic unless the face is of that script.
-  it('never puts another script\'s fallback before the generic', () => {
+  it('puts only the class\'s Latin faces, never another script\'s fallback, before the generic', () => {
     const leading = (chain: string) => {
       const parts = chain.split(', ');
       const at = parts.findIndex(part => /^(sans-serif|serif|monospace)$/.test(part));
@@ -147,10 +150,10 @@ describe('normalizeFontFamily — one rule for every face', () => {
       return parts.slice(1, at).map(part => part.replace(/^"|"$/g, ''));
     };
     const cases: [string, Record<string, string>, Record<string, string>, Record<string, string>, string[]][] = [
-      ['swiss', { F: 'swiss' }, {}, {}, ['Noto Sans']],
-      ['roman', { F: 'roman' }, {}, {}, ['Noto Serif']],
-      ['unclassified', {}, {}, {}, ['Noto Sans']],
-      ['fixed', { F: 'modern' }, { F: 'fixed' }, {}, []],
+      ['swiss', { F: 'swiss' }, {}, {}, ['Noto Sans', 'Arial']],
+      ['roman', { F: 'roman' }, {}, {}, ['Noto Serif', 'Times New Roman']],
+      ['unclassified', {}, {}, {}, ['Noto Sans', 'Arial']],
+      ['fixed', { F: 'modern' }, { F: 'fixed' }, {}, ['Courier New']],
       ['JIS roman', { F: 'roman' }, {}, { F: '80' }, ['Noto Serif JP', 'Noto Serif SC', 'Noto Serif TC', 'Noto Serif KR']],
       ['Hangul swiss', { F: 'swiss' }, {}, { F: '81' }, ['Noto Sans KR', 'Noto Sans JP', 'Noto Sans SC', 'Noto Sans TC']],
       ['JIS fixed', { F: 'modern' }, { F: 'fixed' }, { F: '80' }, ['Noto Sans JP', 'Noto Sans SC', 'Noto Sans TC', 'Noto Sans KR']],
@@ -163,7 +166,7 @@ describe('normalizeFontFamily — one rule for every face', () => {
     }
     // An Arabic face is of the Arabic script: its Arabic Notos lead.
     const arabic = normalizeFontFamilyUncached('F', { F: 'roman' }, {}, undefined, { F: 'B2' });
-    expect(leading(arabic)).toEqual(['Noto Naskh Arabic', 'Noto Sans Arabic', 'Noto Serif']);
+    expect(leading(arabic)).toEqual(['Noto Naskh Arabic', 'Noto Sans Arabic', 'Noto Serif', 'Times New Roman']);
   });
 });
 

@@ -111,6 +111,7 @@ import {
   MAX_CANVAS_AREA,
   cjkFallbackChain,
   cjkLangFromCharset,
+  type FontGenericClass,
   cssGenericFamily,
   genericClassFromFontData,
   isArabicCharset,
@@ -1266,6 +1267,12 @@ const CSS_GENERIC_FAMILIES = new Set([
   'serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui',
 ]);
 
+/** The generic class of each CSS keyword that has one (core
+ * LATIN_GENERIC_FACES); `cursive`, `fantasy` and `system-ui` have none. */
+const GENERIC_CLASS: Readonly<Record<string, FontGenericClass | undefined>> = Object.freeze({
+  'serif': 'serif', 'sans-serif': 'sans', 'monospace': 'mono',
+});
+
 export { runTextFontData, type PptxTextFontData } from './run-font-data.js';
 
 /** CSS generic for a face from its recorded data (core font-class.ts). */
@@ -1319,6 +1326,7 @@ export function cssFontStack(
   text = '',
   substitutions?: LoadedFontSubstitutions,
   fontData?: PptxTextFontData,
+  eastAsianText = false,
 ): string {
   const generic = genericFallback(fontData);
   const arabicText = containsArabicFallbackText(text);
@@ -1345,6 +1353,7 @@ export function cssFontStack(
   // Latin run while a script run still reaches the library face first.
   let lead: readonly string[];
   let after: ScriptFallbackGroup[];
+  const latinClass = authoredCjk ? undefined : GENERIC_CLASS[generic];
   if (arabicText && isArabicCharset(parseFontDataByte(fontData?.charset))) {
     lead = arabic[0]!.families;
     after = fallback ? [{ script: 'cjk', families: cjkFallbackChain(fallback, 'sans') }] : [];
@@ -1356,8 +1365,9 @@ export function cssFontStack(
     after = authoredCjk ? [latin!, ...otherScripts, ...arabic] : [...otherScripts, cjkGroup, ...arabic];
   }
   return fallbackFamilyList(
-    { lead: [normalized, ...(sub ? [sub] : []), ...lead], generic, after },
+    { lead: [normalized, ...(sub ? [sub] : []), ...lead], latin: latinClass, generic, after },
     fallbackScriptsOf(text),
+    eastAsianText,
   );
 }
 
@@ -1533,6 +1543,7 @@ export function buildFont(
   rc: RenderContext,
   text = '',
   fontData?: PptxTextFontData,
+  eastAsianText = false,
 ): string {
   // The entries hold for one set of font sources and embedded-font aliases:
   // a context that carries other ones (replaced, or a spread copy) starts
@@ -1551,20 +1562,20 @@ export function buildFont(
   }
   const normalized = normalizeFontFamily(family, rc);
   // A generic family's font is cheaper to compose than to look up.
-  if (CSS_GENERIC_FAMILIES.has(normalized)) return composeFont(bold, italic, sizePx, family, rc, text, fontData);
+  if (CSS_GENERIC_FAMILIES.has(normalized)) return composeFont(bold, italic, sizePx, family, rc, text, fontData, eastAsianText);
   const substitute = rc.fontSources?.substitutions.get(fontFamilyKey(authoredFamilyOf(normalized, rc)));
   // JSON keeps null apart from '' and every string whole; the size is keyed
   // as the font prints it (JSON would turn every non-finite size into null).
   const key = JSON.stringify([
     rc.cjkFallback ?? null, rc.themeMajorFont ?? null, rc.themeMinorFont ?? null,
-    bold, italic, String(sizePx), family,
+    bold, italic, String(sizePx), family, eastAsianText,
     fontData?.charset ?? null, fontData?.pitchFamily ?? null, fontData?.panose ?? null,
     containsCjkScript(text), containsArabicFallbackText(text), fallbackScriptsOf(text),
     substitute && substituteEntryCoversText(substitute, text, 'any') ? substitute.family : null,
   ]);
   const cached = store.fonts.get(key);
   if (cached !== undefined) return cached;
-  const font = composeFont(bold, italic, sizePx, family, rc, text, fontData);
+  const font = composeFont(bold, italic, sizePx, family, rc, text, fontData, eastAsianText);
   if (store.fonts.size >= FONT_STRING_LIMIT) store.fonts.clear();
   store.fonts.set(key, font);
   return font;
@@ -1578,6 +1589,7 @@ function composeFont(
   rc: RenderContext,
   text: string,
   fontData?: PptxTextFontData,
+  eastAsianText = false,
 ): string {
   const style  = italic ? 'italic ' : '';
   const normalized = normalizeFontFamily(family, rc);
@@ -1590,13 +1602,14 @@ function composeFont(
   if (CSS_GENERIC_FAMILIES.has(normalized)) {
     // A generic family (an authored one, or the DrawingML hard default when
     // every font slot is empty, text.rs HARD_DEFAULT_LATIN_FACE) paints its
-    // Latin text with the host's generic face, and takes the library fallback
+    // Latin text with the host's generic face (its Latin face first, core
+    // LATIN_GENERIC_FACES), and takes the library fallback
     // groups of its class after it: each script's group (and the CJK chain)
     // moves ahead of the generic only for text of its script, so none of them
     // becomes the first available face that draws the Latin text and sizes
     // the line box. Text with a CJK chain keeps the class's Latin face ahead
     // of the generic instead, so a host's CJK generic never draws its Latin.
-    // Library fallback families only; no named platform face. A monospace
+    // A monospace
     // generic has no non-CJK library groups.
     const variant = normalized === 'serif' ? 'serif' : 'sans';
     const [latin, ...otherScripts] = normalized === 'monospace' ? [] : nonCjkFallbackGroups(variant);
@@ -1608,14 +1621,15 @@ function composeFont(
       ...(cjk.length ? [{ script: 'cjk' as const, families: cjk }] : []),
       ...(latin && containsArabicFallbackText(text) ? [arabicFallbackGroup(variant === 'serif')] : []),
     ];
-    const list = after.length || latinLeads
-      ? fallbackFamilyList({ lead: latinLeads ? latin.families : [], generic: normalized, after }, fallbackScriptsOf(text))
-      : normalized;
+    const list = fallbackFamilyList(
+      { lead: latinLeads ? latin.families : [], latin: GENERIC_CLASS[normalized], generic: normalized, after },
+      fallbackScriptsOf(text), eastAsianText,
+    );
     return `${style}${weight}${sizePx}px ${scopeServedFontFamilies(list, rc.fontSources?.families)}`;
   }
   const stack = cssFontStack(
     normalized, authoredFamily, fallback, text,
-    rc.fontSources?.substitutions, fontData,
+    rc.fontSources?.substitutions, fontData, eastAsianText,
   );
   // Served faces are registered under this presentation's private families
   // (core source-session.ts): every family of the stack a source served is
@@ -2161,7 +2175,7 @@ export function paragraphInputRuns(
       runTextFontData(childAttributes, slot, face ? authoredFamilyOf(face, rc) : face);
     const eaSlot: PptxFontSlot = run.fontFamilyEa ? 'ea' : 'latin';
     const eaRc = emptyEaLang ? { ...rc, cjkFallback: emptyEaLang } : rc;
-    const eaFont = buildFont(bold, italic, drawSizePx, familyEa, eaRc, rawText, fontDataFor(eaSlot, familyEa));
+    const eaFont = buildFont(bold, italic, drawSizePx, familyEa, eaRc, rawText, fontDataFor(eaSlot, familyEa), true);
     // Font stacks whose visual substitute is script-scoped must be resolved
     // from the grapheme cluster they paint, not the whole source run. A mixed
     // Arabic/Latin DrawingML run is still one authored run, but Noto Arabic is
@@ -2178,7 +2192,7 @@ export function paragraphInputRuns(
         + `\0${containsArabicFallbackText(text) ? 1 : 0}`;
       const cached = stackFonts.get(key);
       if (cached !== undefined) return cached;
-      const built = buildFont(bold, italic, drawSizePx, face, rc, text, fontDataFor(slot, face));
+      const built = buildFont(bold, italic, drawSizePx, face, rc, text, fontDataFor(slot, face), slot === 'ea');
       stackFonts.set(key, built);
       return built;
     };

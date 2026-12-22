@@ -85,7 +85,9 @@ it for removal.
   A font-dependent Office behavior must be a general rule over that data,
   measured across several fonts, sizes and scripts. The only name-keyed data
   are the Symbol and Wingdings code-point tables and the font substitution
-  table.
+  table. A CSS generic keyword can be an East Asian face, so stacks of Latin
+  text name one Latin face per generic class ahead of it, the same for every
+  authored font (`LATIN_GENERIC_FACES`).
 - Never store per-font values measured from Office output (line pitches,
   advances or positions taken from Word, Excel or PowerPoint renderings or
   PDFs); Office behavior is reproduced as a general rule over font data.
