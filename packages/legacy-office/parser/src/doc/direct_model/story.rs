@@ -274,6 +274,11 @@ pub(super) fn project(
                 token => (token, None),
             };
             let link = link.as_ref();
+            let first_run = paragraph.runs.len();
+            let revision_cp = match &token {
+                Token::EvaluatedField(field) => field.format_cp,
+                _ => cp,
+            };
             match token {
                 Token::Text(text) => {
                     super::super::visit_text_runs(
@@ -697,11 +702,20 @@ pub(super) fn project(
                     }
                 },
             }
+            retain_revisions(
+                &mut paragraph,
+                first_run,
+                story,
+                formatting,
+                style,
+                table_style,
+                revision_cp,
+                budget,
+            )?;
         }
 
         let mut blocks = Blocks::default();
         if table_depth != 0 {
-            retain_field_revisions(&mut paragraph, budget)?;
             budget.push(&mut blocks.0, Block::Paragraph(Box::new(paragraph)))?;
         } else {
             match paragraph.runs.as_slice() {
@@ -725,7 +739,7 @@ pub(super) fn project(
                         // transition that subsumes the page break stays intact.
                         if split_pg_break_and_para_mark {
                             paragraph.runs.clear();
-                            retain_field_revisions(&mut paragraph, budget)?;
+                            paragraph.run_revisions.clear();
                             budget.normalized_paragraph(&paragraph)?;
                             budget.push(&mut blocks.0, Block::Paragraph(Box::new(paragraph)))?;
                         }
@@ -736,8 +750,7 @@ pub(super) fn project(
                 // (WORD_COLUMN_BREAK_MARK_NEXT_COLUMN) and pageBreakBefore.
                 _ => visit_para_on_page_breaks(paragraph, split_pg_break_and_para_mark, |piece| {
                     let element = match piece {
-                        ParaPiece::Para(mut paragraph) => {
-                            retain_field_revisions(&mut paragraph, budget)?;
+                        ParaPiece::Para(paragraph) => {
                             budget.normalized_paragraph(&paragraph)?;
                             Block::Paragraph(Box::new(paragraph))
                         }
@@ -1162,42 +1175,67 @@ fn push_ruby(
     Ok(())
 }
 
-/// MS-DOC §2.6.1 revision properties on a field result remain revisions of
-/// its displayed characters. FieldRun has no direct revision member in the
-/// parser wire, so use the existing aligned DOCX provenance sidecar consumed
-/// by normalization. Build it after hard-break splitting to keep run indices
-/// local to each retained paragraph; ordinary DOCX acquisition is unchanged.
-fn retain_field_revisions(
+/// Record the revision (MS-DOC 2.6.1 sprmCFRMarkIns/sprmCFRMarkDel) of the
+/// runs one character or text token at `cp` produced, from `first_run` on. As
+/// in the DOCX parser, every inline occurrence carries it, so a deleted
+/// picture, field, break or drawing leaves the final view like deleted text:
+/// `run_revisions` is aligned with the paragraph's runs, and stays empty in a
+/// paragraph without revisions.
+#[allow(clippy::too_many_arguments)]
+fn retain_revisions(
     paragraph: &mut docx_model::DocParagraph,
+    first_run: usize,
+    story: &Story<'_>,
+    formatting: &mut formatting::Formatting<'_>,
+    style: usize,
+    table_style: Option<formatting::TableFormattingKey>,
+    cp: usize,
     budget: &mut ModelBudget,
 ) -> Result<(), String> {
-    if !paragraph.runs.iter().any(|run| {
-        matches!(run, DocRun::Field(field)
-        if field.typography_acquisition.as_ref().is_some_and(|wire| wire.revision.is_some()))
-    }) {
-        return Ok(());
-    }
-    for run in &paragraph.runs {
-        let revision = match run {
-            DocRun::Field(field) => field
-                .typography_acquisition
-                .as_ref()
-                .and_then(|wire| wire.revision.as_ref())
-                .map(|wire| docx_model::RunRevision {
-                    kind: wire.kind.clone(),
-                    id: wire.id.value.clone(),
-                    author: wire.author.clone(),
-                    date: wire.date.clone(),
-                    typography_id: wire.id.clone(),
-                    paired_move: wire.paired_move,
-                    inserted_by: wire.inserted_by.clone(),
-                }),
-            _ => None,
+    // The runs of one token that are not text share its character.
+    let mut character = None;
+    for index in first_run..paragraph.runs.len() {
+        let revision = if let DocRun::Text(text) = &paragraph.runs[index] {
+            text.revision.clone()
+        } else {
+            if character.is_none() {
+                let (_, fc, piece) = story
+                    .position(cp)
+                    .ok_or_else(|| unsupported("Word character outside piece table"))?;
+                character = Some(formatting.direct_revision(
+                    style,
+                    table_style,
+                    fc,
+                    piece.prm,
+                    &story.prcs,
+                )?);
+            }
+            character.clone().flatten()
         };
-        if let Some(revision) = &revision {
-            budget.charge(super::payload::run_revision(revision)?)?;
+        let Some(revision) = revision else {
+            if !paragraph.run_revisions.is_empty() {
+                budget.push(&mut paragraph.run_revisions, None)?;
+            }
+            continue;
+        };
+        if revision.kind == "deletion"
+            && matches!(
+                &paragraph.runs[index],
+                DocRun::Break {
+                    break_type: BreakType::Page | BreakType::Column,
+                    ..
+                }
+            )
+        {
+            // The shared splitter turns the break into a body-level break
+            // before any view is chosen, for a DOCX as well.
+            crate::rejection::approximated("Word deleted page or column break kept", ());
         }
-        budget.push(&mut paragraph.run_revisions, revision)?;
+        while paragraph.run_revisions.len() < index {
+            budget.push(&mut paragraph.run_revisions, None)?;
+        }
+        budget.charge(super::payload::run_revision(&revision)?)?;
+        budget.push(&mut paragraph.run_revisions, Some(revision))?;
     }
     Ok(())
 }

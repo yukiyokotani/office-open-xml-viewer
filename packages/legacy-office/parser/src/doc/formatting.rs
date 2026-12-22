@@ -4010,6 +4010,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn only_an_inserted_mark_marks_its_list_label() {
+        let mut formatting = empty();
+        formatting.numbering = level_bidi_formatting(1);
+        // SttbfRMark naming one author, "A".
+        formatting.revision_authors = Some(&[0xff, 0xff, 1, 0, 0, 0, 1, 0, b'A', 0]);
+        for (toggle, expected) in [(0x01, Some("A")), (0x00, None)] {
+            let piece = [list_piece(1), vec![toggle, 0x08, 1]].concat();
+            let direct = formatting
+                .direct_paragraph(0, None, 0, 1, &[&piece])
+                .unwrap();
+            let (reference, marker) = direct.numbering.expect("resolved numbering");
+            let mut store = numbering::direct::Store::default();
+            let numbering = formatting
+                .direct_numbering(&mut store, reference, &marker, &direct.paragraph)
+                .unwrap();
+            assert_eq!(
+                numbering.font_facts.unwrap().inserted_by.as_deref(),
+                expected
+            );
+        }
+    }
+
     /// sprmPNumRM with fNumRM set, xst "<placeholder>." and pnbr[0] `number`.
     fn numbering_revision(number: u32) -> Vec<u8> {
         let mut operand = vec![0u8; 129];
@@ -4344,11 +4367,14 @@ mod tests {
         assert_eq!(revision.id, None);
         let wire = run.typography_acquisition.unwrap().revision.unwrap();
         assert_eq!(wire.author.as_deref(), Some("Reviewer"));
-        // An author index outside the table or a missing table fails.
+        // An author index outside the table is the default index 0; a missing
+        // table fails.
         let outside = [0x01, 0x08, 1, 0x04, 0x48, 5, 0];
-        assert!(f
+        let run = f
             .direct_text_run(0, None, 0, 1, &[&outside], "x".into())
-            .is_err());
+            .unwrap()
+            .unwrap();
+        assert_eq!(run.revision.unwrap().author.as_deref(), Some("Unknown"));
         f.revision_authors = None;
         assert!(f
             .direct_text_run(0, None, 0, 1, &[&piece], "x".into())
