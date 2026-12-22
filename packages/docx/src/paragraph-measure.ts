@@ -201,6 +201,23 @@ function snapParagraphLineToGrid(heightPt: number, grid: DocGridCtx): number {
   return wholeGridExtent(heightPt, pitchPt);
 }
 
+/** Whether the paragraph's own visible mark ends its last line. The parser
+ * splits a body paragraph at a page or column break, and each piece keeps the
+ * mark's properties; elsewhere the break stays among the runs, without a line
+ * of its own. A hidden mark (§17.3.2.41) ends no line either. */
+function paragraphMarkEndsLastLine(
+  paragraph: ParagraphLayoutSource & { readonly markVanish?: boolean },
+  context: ParagraphLayoutContext,
+): boolean {
+  if (context.endsAtHardBreak === true || paragraph.markVanish === true) return false;
+  for (let index = paragraph.runs.length - 1; index >= 0; index -= 1) {
+    const run = paragraph.runs[index]!;
+    if (run.type === 'break') return run.breakType === 'line';
+    if (run.type !== 'ptab' && !(run.type === 'text' && /^\t*$/u.test(run.text))) return true;
+  }
+  return true;
+}
+
 export function measureParagraph(
   paragraph: ParagraphLayoutSource,
   context: ParagraphLayoutContext,
@@ -449,6 +466,16 @@ export function measureParagraph(
     kinsoku: context.kinsoku,
   });
   if (segments.length === 0) return measureMarkOnly(true);
+  // WORD_TAB_ONLY_LINE_MARK_HEIGHT was not measured on a line that a page or
+  // column break ends: its tabs keep their em boxes.
+  const markEndsLastLine = !context.hasRuby && paragraphMarkEndsLastLine(paragraph, context);
+  if (!markEndsLastLine) {
+    for (let index = segments.length - 1; index >= 0; index -= 1) {
+      const segment = segments[index]!;
+      if (!('isTab' in segment)) break;
+      delete segment.runCharacter;
+    }
+  }
   if (segments.some((segment) => horizontalRuleOf(paragraph, segment) !== undefined)) {
     expandHorizontalRuleLines(segments, paragraph, {
       continuation: continuation !== undefined,
@@ -553,10 +580,11 @@ export function measureParagraph(
    * paragraph's mark line. Resolved on the lines of each breaker pass, so that
    * float probes, allocation and placement read the same line. A ruby
    * paragraph keeps its uniform allocation
-   * (word-ruby-paragraph-uniform-line-advance). */
+   * (word-ruby-paragraph-uniform-line-advance), and a line that the mark does
+   * not end its tabs' boxes. */
   const resolveTabLineMark = (lines: LayoutLine[]): LayoutLine[] => {
     const last = lines.at(-1);
-    if (!last || context.hasRuby || last.endsWithBreak === true
+    if (!last || !markEndsLastLine || last.endsWithBreak === true
       || last.consumedEnd?.segIndex !== segments.length) return lines;
     let start = lines.length - 1;
     while (start > 0 && last.physicalLineIndex !== undefined

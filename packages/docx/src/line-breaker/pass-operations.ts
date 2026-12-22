@@ -2176,7 +2176,7 @@ function addLineMetrics(
  * break's own properties, a line before a manual break. measureParagraph
  * gives the paragraph's last line its mark's box instead. A list label's
  * separator tab adds no metrics to its line, and an item without run fonts
- * (w:ptab) or with a producer's own box (LIBREOFFICE_FONT_LINE_BOX) keeps
+ * (w:ptab, a tab before a page or column break) or with a producer's own box (LIBREOFFICE_FONT_LINE_BOX) keeps
  * the box it has.
  *
  * The line is the physical one: every fragment a float splits it into counts.
