@@ -1,0 +1,20 @@
+[
+ {
+  "id": "docx-positioned-table-in-header",
+  "file": "pos-header-anchors-15.docx, pos-header-anchors-14.docx, pos-footer-anchors-15.docx, pos-footer-anchors-14.docx",
+  "where": "nine pages: horizontal anchor page, margin, text; in each the vertical anchor page, margin, text; 150 pt and 20 pt",
+  "question": "Where is a table with w:tblpPr that stands directly in a header or footer, which paragraph is the text anchor, and do the story and the body text keep clear of it?"
+ },
+ {
+  "id": "docx-positioned-table-in-header-flow",
+  "file": "pos-header-flow-15.docx, pos-header-flow-14.docx, pos-footer-flow-15.docx, pos-footer-flow-14.docx",
+  "where": "one case per section, numbered in make-controls-3.py, function flow",
+  "question": "Does the table make the header or footer taller, does it move the paragraphs after it, and what happens with two tables, alignments, zero offsets and a table across the body?"
+ },
+ {
+  "id": "doc-frame-left-of-page",
+  "file": "doc-13-frame-left-of-page.doc, frame-left-of-page-15.docx",
+  "where": "page 1 has a left margin of 144 pt, page 2 of 288 pt; five frames each, widths 60, 100 and 180 pt, distances 0, 12 and 30 pt",
+  "question": "Horizontal anchor page with position left, vertical position inline: is the frame at the page edge, or does its right edge stand at the text minus the distance?"
+ }
+]
