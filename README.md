@@ -384,10 +384,10 @@ physical unit). It returns `null` when the file states none.
 was painted. It erases nothing: fill the canvas first if the result needs an
 opaque background. The context's state is restored afterwards, except its
 current path, which is replaced. Any 2D context works, so Node needs no shim:
-pass the context of a canvas package such as `skia-canvas`. Bitmaps embedded in a metafile are copied through a temporary
-canvas, which Node gets from `installOffscreenCanvasShim` in
-`@silurus/ooxml/node`; without it they are left out. `isEmf()` and `isWmf()`
-recognize the two formats.
+pass the context of a canvas package such as `skia-canvas`. Bitmaps embedded in
+a metafile are copied through a temporary canvas, which Node gets from
+`installOffscreenCanvasShim` in `@silurus/ooxml/node`; without it they are left
+out. `isEmf()` and `isWmf()` recognize the two formats.
 
 ### Off-main-thread rendering
 
