@@ -1,0 +1,272 @@
+[
+  {
+    "id": "trend2-01",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 1,
+    "parameter": "line, backward 3",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend2-02",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 4,
+    "parameter": "line midCat, backward 2",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend2-03",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 7,
+    "parameter": "line, backward 2, crosses min",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend2-04",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 10,
+    "parameter": "line, backward 2, forward 1, crosses max",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend2-05",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 1,
+    "parameter": "line, backward 1, crossesAt 1",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend2-06",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 4,
+    "parameter": "line, backward 2, crossesAt 3",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend2-07",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 7,
+    "parameter": "line midCat, backward 1, crossesAt 1",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend2-08",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 10,
+    "parameter": "line, backward 2, labels low",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend2-09",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 1,
+    "parameter": "line, backward 2, axis reversed",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend2-10",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 4,
+    "parameter": "bar, backward 2",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend2-11",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 7,
+    "parameter": "line, value axis deleted, backward 2",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend2-12",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 10,
+    "parameter": "line, dates, backward 2, crossesAt day 3",
+    "question": "Position of the value axis and its labels."
+  },
+  {
+    "id": "trend2-13",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 1,
+    "parameter": "line, equation",
+    "question": "Equation and course of the trendline."
+  },
+  {
+    "id": "trend2-14",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 4,
+    "parameter": "column, equation",
+    "question": "Equation and course of the trendline."
+  },
+  {
+    "id": "trend2-15",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 7,
+    "parameter": "line, logarithmic, equation, backward 0.5",
+    "question": "Equation and course of the trendline."
+  },
+  {
+    "id": "trend2-16",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 10,
+    "parameter": "line, power, equation, forward 1",
+    "question": "Equation and course of the trendline."
+  },
+  {
+    "id": "trend2-17",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 1,
+    "parameter": "line, dates, equation",
+    "question": "Equation and course of the trendline."
+  },
+  {
+    "id": "trend2-18",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 4,
+    "parameter": "line, months, equation",
+    "question": "Equation and course of the trendline."
+  },
+  {
+    "id": "trend2-19",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 7,
+    "parameter": "line, dates, exponential, equation, forward 1",
+    "question": "Equation and course of the trendline."
+  },
+  {
+    "id": "trend2-20",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 10,
+    "parameter": "line, dates, moving average",
+    "question": "Equation and course of the trendline."
+  },
+  {
+    "id": "trend2-21",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 1,
+    "parameter": "line, moving average with forward 2",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend2-22",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 4,
+    "parameter": "line, tick marks every 2nd, backward 1, forward 1",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend2-23",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 7,
+    "parameter": "line, labels every 2nd, backward 1",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend2-24",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 10,
+    "parameter": "column with data table, forward 1, backward 1",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend2-25",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 3,
+    "row": 1,
+    "column": 1,
+    "parameter": "line, blanks as zero, last blank, forward 1",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend2-26",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 3,
+    "row": 1,
+    "column": 4,
+    "parameter": "column, secondary line forward 2, both category axes shown",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend2-27",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 3,
+    "row": 1,
+    "column": 7,
+    "parameter": "column forward 1, secondary line forward 2",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend2-28",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 3,
+    "row": 1,
+    "column": 10,
+    "parameter": "stacked columns, trendline of the line, forward 1",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend2-29",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 3,
+    "row": 2,
+    "column": 1,
+    "parameter": "stock with trendline of the close, forward 2",
+    "question": "Number of category slots, and the ends of the trendline."
+  },
+  {
+    "id": "trend2-30",
+    "file": "chart-2332-trend2.pptx",
+    "slide": 3,
+    "row": 2,
+    "column": 4,
+    "parameter": "line, 30 categories, forward 0.5",
+    "question": "Number of category slots, and the ends of the trendline."
+  }
+]
