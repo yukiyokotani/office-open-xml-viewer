@@ -9,8 +9,8 @@ const textPr = (sz) => `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz
   + `<a:latin typeface="${FONT.latin}"/></a:defRPr></a:pPr><a:endParaRPr lang="${LANG.latin}"/></a:p></c:txPr>`;
 const RULE = `<c:spPr><a:ln w="6350"><a:solidFill><a:srgbClr val="${COLOR.ink}"/></a:solidFill></a:ln></c:spPr>`;
 const axis = (tag, id, cross, pos, extra, TEXT) => `<c:${tag}><c:axId val="${id}"/><c:scaling><c:orientation val="minMax"/>${extra.scaling ?? ''}</c:scaling>`
-  + `<c:delete val="0"/><c:axPos val="${pos}"/>${extra.numFmt ?? ''}<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>`
-  + `${extra.line ? RULE : '<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>'}${TEXT}<c:crossAx val="${cross}"/><c:crosses val="autoZero"/>${extra.tail ?? ''}</c:${tag}>`;
+  + `<c:delete val="${extra.deleted ? 1 : 0}"/><c:axPos val="${pos}"/>${extra.numFmt ?? ''}<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>`
+  + `${extra.line ? RULE : '<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>'}${TEXT}<c:crossAx val="${cross}"/><c:crosses val="${extra.crosses ?? 'autoZero'}"/>${extra.tail ?? ''}</c:${tag}>`;
 
 /** cats, vals: arrays; refs?: { name, cat, val } sheet formulas, in which case
  * the data are written as references with caches instead of literals.
@@ -88,4 +88,39 @@ export function pieChart({ seriesName, cats, vals, fills, labelSz = PPTX.TYPE.ca
     + '<c:showLegendKey val="0"/><c:showVal val="0"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="1"/><c:showBubbleSize val="0"/><c:showLeaderLines val="0"/></c:dLbls>'
     + `${lit(cats, vals)}</c:ser><c:firstSliceAng val="0"/></c:pieChart>`;
   return space(plot, legend('r', TEXT));
+}
+
+/** Area, column and line groups in one plot area, written in the given order.
+ * groups: [{ kind: 'area'|'bar'|'line', grouping?, secondary?, series: [{ name,
+ * vals, paint }] }], paint being the spPr content; primary, secondary?:
+ * { max, majorUnit }. The secondary category axis is deleted and the secondary
+ * value axis is at the right, as Office writes them. */
+export function mixedChart({ cats, groups, primary, secondary, labelSz = PPTX.TYPE.caption.sz }) {
+  const TEXT = textPr(labelSz);
+  let index = 0;
+  const plot = groups.map(({ kind, grouping, secondary: onSecondary, series }) => {
+    const sers = series.map(({ name, vals, paint }) => {
+      const id = index++;
+      return `<c:ser><c:idx val="${id}"/><c:order val="${id}"/><c:tx><c:v>${name}</c:v></c:tx><c:spPr>${paint}</c:spPr>`
+        + `${{ bar: '<c:invertIfNegative val="0"/>', line: '<c:marker><c:symbol val="none"/></c:marker>', area: '' }[kind]}`
+        + `${lit(cats, vals)}${kind === 'line' ? '<c:smooth val="0"/>' : ''}</c:ser>`;
+    }).join('');
+    return `<c:${kind}Chart>${kind === 'bar' ? '<c:barDir val="col"/>' : ''}`
+      + `<c:grouping val="${grouping ?? (kind === 'bar' ? 'clustered' : 'standard')}"/><c:varyColors val="0"/>${sers}`
+      + `${{ bar: '<c:gapWidth val="100"/>', line: '<c:marker val="1"/>', area: '' }[kind]}`
+      + `<c:axId val="${onSecondary ? 3 : 1}"/><c:axId val="${onSecondary ? 4 : 2}"/></c:${kind}Chart>`;
+  }).join('');
+  const catTail = '<c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/>';
+  const valExtra = ({ max, majorUnit }) => ({
+    scaling: `<c:max val="${max}"/><c:min val="0"/>`,
+    numFmt: '<c:numFmt formatCode="General" sourceLinked="0"/>',
+    tail: `<c:crossBetween val="between"/><c:majorUnit val="${majorUnit}"/>`,
+  });
+  return space(plot
+    + axis('catAx', 1, 2, 'b', { line: true, tail: catTail }, TEXT)
+    + axis('valAx', 2, 1, 'l', valExtra(primary), TEXT)
+    + (secondary
+      ? axis('valAx', 4, 3, 'r', { ...valExtra(secondary), crosses: 'max' }, TEXT)
+        + axis('catAx', 3, 4, 'b', { deleted: true, line: true, tail: catTail }, TEXT)
+      : ''), legend('b', TEXT));
 }

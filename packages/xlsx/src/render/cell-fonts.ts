@@ -20,7 +20,7 @@ import {
   type ScriptFallbackGroup,
 } from '@silurus/ooxml-core/internal/script-preload-accumulator';
 import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
-import type { Worksheet, CellFont, XlsxLoadedFontSources } from '../types.js';
+import type { Worksheet, CellFont, CellXf, XlsxLoadedFontSources } from '../types.js';
 import { GridGeometry } from '../internal/grid-geometry.js';
 import { MDW_FALLBACK } from '../internal/grid-metrics.js';
 
@@ -53,6 +53,8 @@ type NormalFontBinding = {
   family: string | null;
   hasDeclaredFace: boolean;
   canvasMdw?: number;
+  /** {@link normalFontSpaceWidth}, measured at the first indented cell. */
+  spaceWidth?: number;
 };
 const normalFontBindingByWorksheet = new WeakMap<Worksheet, NormalFontBinding>();
 type LoadedSubstitutions = XlsxLoadedFontSources['substitutions'];
@@ -381,6 +383,23 @@ export function computeMdw(
   servedFamilies?: ReadonlyMap<string, string>,
   fontData?: XlsxFontData,
 ): number {
+  return Math.round(maxFontAdvance('0123456789', family, sizePt, substitutions, weight, style,
+    ownerCtx, regularAlias, servedFamilies, fontData) ?? 0) || MDW_FALLBACK;
+}
+
+/** The widest advance of `chars` in the workbook's default font, in CSS px at
+ *  its exact size; undefined without a measuring context. */
+function maxFontAdvance(
+  chars: string,
+  family: string, sizePt: number,
+  substitutions: LoadedSubstitutions | undefined,
+  weight: 400 | 700,
+  style: 'normal' | 'italic',
+  ownerCtx: CanvasRenderingContext2D | undefined,
+  regularAlias: string | undefined,
+  servedFamilies: ReadonlyMap<string, string> | undefined,
+  fontData: XlsxFontData | undefined,
+): number | undefined {
   const sizePx = sizePt * PT_TO_PX;
   // A viewer-owned context resolves CSS faces in its own Document (which may
   // be a popup). Direct calls without an owner use an off-DOM canvas.
@@ -388,7 +407,7 @@ export function computeMdw(
     ? new OffscreenCanvas(1, 1)
     : (typeof document !== 'undefined' ? document.createElement('canvas') : null);
   const ctx = ownerCtx ?? canvas?.getContext('2d');
-  if (!ctx) return MDW_FALLBACK;
+  if (!ctx) return undefined;
   // Quote the family so multi-word names like "Meiryo UI" parse as one face.
   const stylePrefix = weight !== 400 || style !== 'normal' ? `${style} ${weight} ` : '';
   if (ownerCtx) ctx.save();
@@ -396,20 +415,13 @@ export function computeMdw(
     ctx.font = `${stylePrefix}${sizePx}px ${scopeServedFontFamilies(
       fontStackFor(family, undefined, '', substitutions, regularAlias, fontData),
       servedFamilies)}`;
-    let mdw = 0;
-    for (const d of '0123456789') {
-      const w = ctx.measureText(d).width;
-      if (w > mdw) mdw = w;
-    }
-    return quantizeMdw(mdw);
+    let widest = 0;
+    for (const char of chars) widest = Math.max(widest, ctx.measureText(char).width);
+    return widest;
   } finally {
     // The caller may continue measuring or painting with this same context.
     if (ownerCtx) ctx.restore();
   }
-}
-
-function quantizeMdw(widthPx: number): number {
-  return Math.round(widthPx) || MDW_FALLBACK;
 }
 
 function hasDeclaredFamilyFace(family: string, fontSet: FontFaceSet | null): boolean {
@@ -444,6 +456,38 @@ export function getMdwForWorksheet(ws: Pick<Worksheet,
     fontSourcesByWorksheet.get(ws as Worksheet)?.families,
     defaultFontData(ws),
   );
+}
+
+/** The advance of a space in the workbook's normal font, in whole CSS px at
+ *  100 %, rounded as the column grid rounds the digit width of that font. */
+function normalFontSpaceWidth(ctx: CanvasRenderingContext2D, ws: Worksheet): number {
+  const binding = normalFontBindingByWorksheet.get(ws);
+  if (binding?.spaceWidth !== undefined) return binding.spaceWidth;
+  const sources = fontSourcesByWorksheet.get(ws);
+  const width = Math.round(maxFontAdvance(' ', ws.defaultFontFamily ?? '', ws.defaultFontSize ?? DEFAULT_FONT_SIZE,
+    sources?.substitutions, ws.defaultFontBold ? 700 : 400, ws.defaultFontItalic ? 'italic' : 'normal', ctx,
+    regularAliasOf(sources, ws.defaultFontFamily), sources?.families, defaultFontData(ws)) ?? 0);
+  if (binding) binding.spaceWidth = width;
+  return width;
+}
+
+/**
+ * The indent of a cell in canvas px. ECMA-376 §18.8.1 `alignment@indent`: one
+ * level is three spaces "of the normal style font", whose width "is defined by
+ * the font". Windows Excel under Calibri 11 paints a left- or right-aligned
+ * value three space advances further in per level, and takes the same width
+ * from the text area of a number (control workbook of issue #2592).
+ */
+export function cellIndentPx(ctx: CanvasRenderingContext2D, ws: Worksheet, xf: CellXf, cs: number): number {
+  return xf.indent ? xf.indent * 3 * normalFontSpaceWidth(ctx, ws) * cs : 0;
+}
+
+/** The side an indent is taken from: the edge the text is aligned to. A
+ *  General number is right-aligned, so its indent is on the right (Excel, the
+ *  same control workbook). Any other General value keeps it on the left. */
+export function indentSides(xf: CellXf, alignH: string, indentPx: number): { left: number; right: number } {
+  if (alignH === 'right') return { left: 0, right: indentPx };
+  return { left: alignH === 'left' || !xf.alignH ? indentPx : 0, right: 0 };
 }
 
 /** `<fonts>[0]`'s own font data: MDW measures the fallback cells paint with. */

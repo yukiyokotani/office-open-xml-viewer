@@ -762,11 +762,14 @@ describe('character spacing preserves main kerning and joining paint', () => {
     const { fills, advances } = await acquire([
       textRun('سلام', { cs: true, charSpacing }), textRun('|', { bold: true }),
     ]);
-    const advance = 68 + 4 * charSpacing;
+    // WORD_CURSIVE_LETTER_TRACKING: the lam-alef takes one pitch. This canvas
+    // does not space joined letters, and they do not add up to its narrower
+    // word, so the word is drawn whole and untracked at its reading start.
+    const advance = 68 + 3 * charSpacing;
     expect(advances).toEqual([['سلام', advance], ['|', 20]]);
     // Windows Word kerns Arabic text without w:kern (WORD_ARABIC_PAIR_KERNING).
     expect(fills).toEqual([
-      call('سلام', 0, charSpacing, 'normal'), call('|', advance, 0, 'none', 'bold '),
+      call('سلام', 3 * charSpacing, 0, 'normal'), call('|', advance, 0, 'none', 'bold '),
     ]);
   });
 
@@ -787,7 +790,8 @@ describe('character spacing preserves main kerning and joining paint', () => {
       call('a\u030Ab', 40, 0),
       call('cooperate', 80, 0, 'none', 'bold '),
       call('To', 260, 2, 'normal', 'italic '),
-      call('سلام', 300, 2, 'normal'),
+      // Whole and untracked at the right edge (WORD_CURSIVE_LETTER_TRACKING).
+      call('سلام', 306, 0, 'normal'),
     ]);
   });
 });

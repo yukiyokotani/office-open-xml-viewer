@@ -96,6 +96,10 @@ const groupedFamilyRenderers: Record<string, ClassicFamilyRenderer> = {
   'bar-combo': barFamily,
   'line-groups': renderLineChart,
   'area-groups': renderAreaChart,
+  'mixed-bar': (ctx, chart, rect, ptToPx, rotation) =>
+    renderBarChart(ctx, chart, rect, ptToPx, { mixed: true }, rotation),
+  'mixed-area': (ctx, chart, rect, ptToPx, rotation) =>
+    renderAreaChart(ctx, chart, rect, ptToPx, rotation, true),
   'scatter-bubble': renderScatterChart,
   'stock-line': renderStockChart,
 };
@@ -124,6 +128,23 @@ const classicFamilyRenderers: Record<string, ClassicFamilyRenderer> = {
   surface: renderSurfaceChart,
   surface3D: renderSurfaceChart,
 };
+
+/** Office's default chart outline (`w="9525"`). */
+const DEFAULT_CHART_OUTLINE_WIDTH_PT = 0.75;
+
+/** How far the chart-area outline reaches beyond the chart frame.
+ *
+ * Office strokes the frame itself, so half of the line lies outside it, and
+ * its automatic layout does not react to the width: the title, plot and legend
+ * keep their distances to the frame (Excel PDF exports with 3 pt and 10 pt
+ * outlines, solid, dashed and compound; PowerPoint and Word exports with
+ * 0.25 pt ones). The default 0.75 pt of the line is kept inside, so that an
+ * ordinary thin outline stays whole at a canvas edge and on the pixel grid. */
+function chartAreaOutlineOutset(chart: ChartModel, ptToPx: number): number {
+  if (chart.chartBorderHidden === true) return 0;
+  const widthPt = (chart.chartBorderWidthEmu ?? 0) / EMU_PER_PT;
+  return Math.max(0, widthPt - DEFAULT_CHART_OUTLINE_WIDTH_PT) / 2 * ptToPx;
+}
 
 /** Stroke the explicit chart border, drawn only when DrawingML declares a
  * paintable line. */
@@ -154,10 +175,11 @@ function strokeChartAreaOutline(
     ? 'round' : chart.chartBorderCap === 'sq' ? 'square' : 'butt';
   ctx.lineJoin = chart.chartBorderJoin === 'round' || chart.chartBorderJoin === 'bevel'
     ? chart.chartBorderJoin : 'miter';
-  // Inset by half the line width so the full stroke stays inside the rect.
+  const outset = chartAreaOutlineOutset(chart, ptToPx);
   strokeChartFrameRect(
-    ctx, x, y, w, h, totalLineWidth, chart.chartBorderCompound,
-    chart.roundedCorners === true ? CHART_SPACE_CORNER_RADIUS_PT * ptToPx : 0,
+    ctx, x - outset, y - outset, w + outset * 2, h + outset * 2,
+    totalLineWidth, chart.chartBorderCompound,
+    chart.roundedCorners === true ? CHART_SPACE_CORNER_RADIUS_PT * ptToPx + outset : 0,
   );
   ctx.restore();
 }
@@ -244,12 +266,13 @@ function renderChartImpl(
       strokeOutlineLast = () =>
         strokeChartAreaOutline(ctx, outlined, rect, ptToPx, shapeRotationDeg);
     }
+    const outset = hasEffects ? chartAreaOutlineOutset(chart, ptToPx) : 0;
     paintChartStyleEffects(
       ctx,
       chart.chartAreaStyle,
       chart.chartStyleRoles?.chartArea,
       0,
-      rect,
+      { x: x - outset, y: y - outset, w: w + outset * 2, h: h + outset * 2 },
       ptToPx,
       target => {
         if (chart.chartFillHidden === true) {

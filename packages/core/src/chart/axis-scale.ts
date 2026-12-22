@@ -438,8 +438,12 @@ export function axisFraction(
 
 /** Logarithmic value-axis bounds + gridline decades. Snaps `dataMin` down and
  *  `dataMax` up to whole powers of `base` (Excel's log-axis behavior) and lists
- *  every power-of-base gridline in `[min, max]`. Explicit `<c:scaling><c:min /
- *  max>` override the snapped bounds. A non-positive `dataMin` (log undefined at
+ *  every power-of-base gridline in `[min, max]`. An automatic range always
+ *  contains 1 (base^0), above and below the data alike: PowerPoint control
+ *  exports with line, column, area and scatter charts and with base 2 and 10.
+ *  Explicit `<c:scaling><c:min / max>` override the snapped bounds; the other
+ *  end then keeps the automatic rule, at least up to the next power beyond the
+ *  explicit one (control exports). A non-positive `dataMin` (log undefined at
  *  <= 0) floors to the base's lowest decade at or below the smallest positive
  *  datum, defaulting to `base^0 = 1` when there is none. */
 export function logAxisScale(
@@ -452,15 +456,17 @@ export function logAxisScale(
   // Floor the min to a decade; clamp a non-positive min up to the smallest
   // decade that is still <= the positive max.
   const rawMin = dataMin > 0 ? dataMin : posMax;
-  const minExp = Math.floor(logB(rawMin));
-  const maxExp = Math.ceil(logB(posMax));
+  let minExp = Math.min(0, Math.floor(logB(rawMin)));
+  let maxExp = Math.max(0, minExp + 1, Math.ceil(logB(posMax)));
+  if (explicitMin != null && explicitMin > 0) maxExp = Math.max(maxExp, Math.floor(logB(explicitMin) + 1e-9) + 1);
+  if (explicitMax != null && explicitMax > 0) minExp = Math.min(minExp, Math.ceil(logB(explicitMax) - 1e-9) - 1);
   const finitePow = (exponent: number): number => {
     const value = Math.pow(b, exponent);
     if (value === 0) return Number.MIN_VALUE;
     return isFinite(value) ? value : Number.MAX_VALUE;
   };
   const min = explicitMin != null ? explicitMin : finitePow(minExp);
-  const max = explicitMax != null ? explicitMax : finitePow(Math.max(maxExp, minExp + 1));
+  const max = explicitMax != null ? explicitMax : finitePow(maxExp);
   const lines: number[] = [];
   const startExp = Math.ceil(logB(min) - 1e-9);
   const endExp = Math.floor(logB(max) + 1e-9);

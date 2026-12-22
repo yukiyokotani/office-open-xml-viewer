@@ -8,6 +8,7 @@ use ooxml_common::resource::{
     HARD_MAX_DOCX_BOOTSTRAP_JSON_BYTES, HARD_MAX_DOCX_MARKDOWN_BYTES,
     HARD_MAX_DOCX_RETAINED_MODEL_JSON_BYTES,
 };
+use ooxml_common::retained_package::{read_zip_bytes, FormatPackage};
 use wasm_bindgen::prelude::*;
 
 mod break_line_source;
@@ -70,7 +71,7 @@ fn render_markdown_from_bytes_with_limits(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
 ) -> Result<String, String> {
-    let mut zip = parser::open_document_package(
+    let mut zip = parser::Zip::open_package(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
@@ -128,7 +129,7 @@ pub fn extract_image(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
 ) -> Result<Vec<u8>, JsValue> {
-    extract_entry_with_limits(
+    parser::Zip::extract_entry(
         data,
         path,
         max_archive_entry_bytes,
@@ -243,7 +244,7 @@ impl DocxArchive {
         internal_limit_scale: Option<u32>,
     ) -> Result<DocxArchive, JsValue> {
         console_error_panic_hook::set_once();
-        let archive = parser::open_document_package(
+        let archive = parser::Zip::open_package(
             data,
             max_archive_entry_bytes,
             max_total_inflated_bytes,
@@ -557,7 +558,7 @@ impl DocxArchive {
     /// through the already-open archive instead of re-opening it.
     pub fn extract_image(&mut self, path: &str) -> Result<Vec<u8>, JsValue> {
         self.archive
-            .run_operation("extract-image", |zip| parser::read_zip_bytes(zip, path))
+            .run_operation("extract-image", |zip| read_zip_bytes(zip, path))
             .map_err(|e| JsValue::from_str(&e))
     }
 
@@ -576,7 +577,7 @@ impl DocxArchive {
             // crossing latches and fails the session instead of reading as an
             // empty table; malformed XML alone serves no picture.
             let types = self.archive.run_operation("content-types", |zip| {
-                let bytes = parser::read_zip_bytes(zip, ooxml_common::opc::CONTENT_TYPES_ITEM)?;
+                let bytes = read_zip_bytes(zip, ooxml_common::opc::CONTENT_TYPES_ITEM)?;
                 Ok(ooxml_common::content_types::ImagePartTypes::new(
                     ooxml_common::content_types::PackageContentTypes::parse(
                         &String::from_utf8_lossy(&bytes),
@@ -639,21 +640,6 @@ fn docx_parser_js_error(error: String) -> JsValue {
 
 fn docx_markdown_js_error(error: String) -> JsValue {
     JsValue::from_str(&error)
-}
-
-fn extract_entry_with_limits(
-    data: &[u8],
-    path: &str,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-    operation: &str,
-) -> Result<Vec<u8>, String> {
-    let mut zip = parser::open_zip_with_limits(
-        data.to_vec(),
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-    )?;
-    zip.run_operation(operation, |zip| parser::read_zip_bytes(zip, path))
 }
 
 #[cfg(test)]
@@ -1076,7 +1062,7 @@ mod tests {
     fn document_resource_overrun_is_typed_and_poisons_the_stateful_session() {
         const LIMIT: u64 = 2048;
         let mut zip =
-            parser::open_zip_with_limits(forged_document_package(), Some(LIMIT), Some(64 * 1024))
+            parser::Zip::open_container(forged_document_package(), Some(LIMIT), Some(64 * 1024))
                 .expect("forged declaration passes package preflight");
         let first = zip
             .run_operation("parse", parser::parse)
@@ -1196,7 +1182,7 @@ mod tests {
             .expect("media existence check must not inflate the image");
         assert!(doc.parse_error.is_none());
 
-        let error = extract_entry_with_limits(
+        let error = parser::Zip::extract_entry(
             &data,
             "word/media/large.png",
             None,
@@ -1347,7 +1333,7 @@ mod tests {
             };
             assert_rejected(
                 "archive",
-                parser::open_document_package(bytes.to_vec(), None, None, None, None)
+                parser::Zip::open_package(bytes.to_vec(), None, None, None, None)
                     .err()
                     .expect("archive rejects"),
             );

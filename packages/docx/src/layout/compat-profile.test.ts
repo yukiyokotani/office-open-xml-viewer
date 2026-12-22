@@ -79,7 +79,7 @@ function previousGates(s: DocxCompatSettingsInput) {
 
 function previousXavgFloor(s: DocxCompatSettingsInput, hasExplicitKerningThreshold: boolean): boolean {
   const mode = s.compatibilityMode;
-  if (mode !== undefined && mode < 15) return mode === 14 || s.enableOpenTypeFeatures !== true;
+  if (mode !== undefined) return mode < 15 && (mode === 14 || s.enableOpenTypeFeatures !== true);
   return s.lineWrapLikeWord6 !== true && s.enableOpenTypeFeatures !== true && !hasExplicitKerningThreshold;
 }
 
@@ -142,7 +142,7 @@ describe('DocxCompatProfile', () => {
         latinInterwordXavgFloor: _xavg, cjkClosingMarkHangProfile: _hang,
         verticalExactLineAxisMode15: _verticalExactLineAxis,
         latinLineEndMarksInside, dashLineBreaks, overBandCantSplitRow, repeatedHeaderRowAdmission, nestedTableHeaderRows,
-        repeatedHeaderRowFields, overBandExactRow, overBandCellUnit,
+        repeatedHeaderRowFields, overBandExactRow, overBandCellUnit, rotatedTextSizesTable,
         ...booleans
       } = profile;
       const mode = settings.compatibilityMode;
@@ -156,6 +156,8 @@ describe('DocxCompatProfile', () => {
       expect(overBandCellUnit, JSON.stringify(settings))
         .toBe(mode === 15 ? 'unclipped' : 'clip');
       expect(nestedTableHeaderRows, JSON.stringify(settings)).toBe('once');
+      // Measured in modes 14 and 15; mode 11 is the DOC reader's.
+      expect(rotatedTextSizesTable, JSON.stringify(settings)).toBe(mode === 11);
       expect(repeatedHeaderRowFields, JSON.stringify(settings)).toBe('first-occurrence');
       // The producer setting of a model that is not a Word document keeps
       // the table row rules off in every mode.
@@ -163,7 +165,8 @@ describe('DocxCompatProfile', () => {
       expect([
         plain.overBandCantSplitRow, plain.repeatedHeaderRowAdmission, plain.nestedTableHeaderRows,
         plain.repeatedHeaderRowFields, plain.overBandExactRow, plain.overBandCellUnit,
-      ]).toEqual(['clip', 'header-rows', 'repeat', 'each-page', 'plain', 'clip']);
+        plain.rotatedTextSizesTable,
+      ]).toEqual(['clip', 'header-rows', 'repeat', 'each-page', 'plain', 'clip', true]);
       expect(latinLineEndMarksInside, JSON.stringify(settings))
         .toBe(mode === 15 || mode === 16 ? 'paragraphs' : mode === 14 ? 'cells' : 'none');
       expect(dashLineBreaks, JSON.stringify(settings)).toBe('all');

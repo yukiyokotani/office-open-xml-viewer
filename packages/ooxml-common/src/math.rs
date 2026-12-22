@@ -13,6 +13,7 @@ use roxmltree::Node;
 use serde::{Deserialize, Serialize};
 
 use crate::depth::DepthGuard;
+use crate::xml_node::child as mchild;
 
 // `Deserialize` is derived for symmetry with the pptx/xlsx parser type trees
 // (every node there derives both); the math AST is only ever serialized in
@@ -178,13 +179,6 @@ pub enum MathNode {
 /// serde skip helper: a `false` bool is the default and omitted from JSON.
 fn is_false(b: &bool) -> bool {
     !*b
-}
-
-/// Local-name child lookup (OMML elements live in the math namespace; this parser
-/// matches on local names, mirroring how the rest of the docx parser works).
-fn mchild<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
-    node.children()
-        .find(|n| n.is_element() && n.tag_name().name() == name)
 }
 
 fn mval(node: Node, child: &str) -> Option<String> {

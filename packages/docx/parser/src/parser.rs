@@ -6,13 +6,14 @@ use ooxml_common::depth::{parse_guarded, DepthGuard};
 use ooxml_common::drawing::{parse_xsd_bool, DrawingGroupSpec, DrawingGroupTransform, DrawingRect};
 use ooxml_common::fill::{parse_fill_rect, parse_tile};
 use ooxml_common::ns::{attr_ns, is_w_ns, is_wp_ns, math, relationships, wordprocessingml};
-use ooxml_common::package_session::{
-    PackageEntryStream, PackageOperation, PackageSessionHandle, RetainedPackageOperation,
-};
+use ooxml_common::package_session::PackageEntryStream;
 use ooxml_common::rels::{
     parse_rels as parse_opc_rels, relationship_part_path, resolve_part_name, RelTarget, TargetMode,
 };
-use ooxml_common::resource::ResourceUsage;
+use ooxml_common::resource::OoxmlFormat;
+use ooxml_common::retained_package::{
+    read_zip_bytes, read_zip_string, FormatPackage, RetainedPackage,
+};
 // Production parses go through `ooxml_common::depth::parse_guarded` (depth-guarded
 // before retaining a DOM). The `XmlDoc` alias survives only for
 // the in-module unit tests, which parse trusted, hand-written fixtures directly.
@@ -96,8 +97,7 @@ const DEFAULT_FONT_SIZE: f64 = 10.0; // pt fallback
 /// call owns one explicit operation. Focused parser tests lazily receive a
 /// compatibility operation while using the same bounded decoder path.
 pub(crate) struct Zip {
-    session: PackageSessionHandle,
-    operation: RetainedPackageOperation,
+    package: RetainedPackage,
 }
 
 impl Zip {
@@ -105,60 +105,26 @@ impl Zip {
     pub(crate) fn new(source: std::io::Cursor<Vec<u8>>) -> Result<Self, String> {
         open_zip(source.into_inner())
     }
-
-    pub(crate) fn begin_operation(&mut self, name: &str) -> Result<(), String> {
-        self.operation.begin(&self.session, name)
-    }
-
-    pub(crate) fn operation(&mut self) -> Result<&PackageOperation, String> {
-        #[cfg(test)]
-        let compatibility_name = Some("docx-parser-compat");
-        #[cfg(not(test))]
-        let compatibility_name = None;
-        self.operation.operation(&self.session, compatibility_name)
-    }
-
-    pub(crate) fn operation_usage(&self) -> Option<ResourceUsage> {
-        self.operation.usage()
-    }
-
-    pub(crate) fn usage(&self) -> ResourceUsage {
-        self.session.usage()
-    }
-
-    pub(crate) fn finish_operation(&mut self) -> Result<(), String> {
-        self.operation.finish()
-    }
-
-    pub(crate) fn cancel_operation(&mut self) {
-        self.operation.cancel();
-    }
-
-    pub(crate) fn run_operation<T>(
-        &mut self,
-        name: &str,
-        run: impl FnOnce(&mut Self) -> Result<T, String>,
-    ) -> Result<T, String> {
-        self.begin_operation(name)?;
-        let _resource_scope = self.operation()?.resource_scope()?;
-        let result = run(self);
-        self.operation.settle(&self.session, result)
-    }
-
-    pub(crate) fn assert_healthy(&self) -> Result<(), String> {
-        self.session.assert_healthy()
-    }
-
-    /// Stored ZIP item name of the part equivalent to `path` (ECMA-376 Part 2
-    /// §6.2.2.3: ASCII case folding and percent-encoded unreserved
-    /// characters). Consults only the central directory; nothing is inflated.
-    fn entry_name(&self, path: &str) -> Option<String> {
-        self.session.entry_name(path)
-    }
 }
 
-fn read_zip_string(zip: &mut Zip, path: &str) -> Result<String, String> {
-    zip.operation()?.read_string(path)
+impl FormatPackage for Zip {
+    const FORMAT: OoxmlFormat = OoxmlFormat::Docx;
+    #[cfg(test)]
+    const COMPATIBILITY_OPERATION: Option<&'static str> = Some("docx-parser-compat");
+    #[cfg(not(test))]
+    const COMPATIBILITY_OPERATION: Option<&'static str> = None;
+
+    fn from_retained(package: RetainedPackage) -> Self {
+        Self { package }
+    }
+
+    fn retained(&self) -> &RetainedPackage {
+        &self.package
+    }
+
+    fn retained_mut(&mut self) -> &mut RetainedPackage {
+        &mut self.package
+    }
 }
 
 fn open_document_body_projector(
@@ -173,10 +139,6 @@ fn open_document_body_projector(
         Some(reporter),
         rids,
     ))
-}
-
-pub(crate) fn read_zip_bytes(zip: &mut Zip, path: &str) -> Result<Vec<u8>, String> {
-    zip.operation()?.read_bytes(path)
 }
 
 /// Section-level header/footer references collected from sectPr.
@@ -958,6 +920,39 @@ mod private_typography_wire_tests {
         assert_eq!(ruby["guideRuns"][0]["rtl"], false);
         assert_eq!(ruby["guideRuns"][0]["cs"], false);
         assert!(ruby["guideRuns"][0]["fontHint"].is_null());
+        assert!(ruby.get("runFontSizePt").is_none());
+    }
+
+    #[test]
+    fn right_vertical_ruby_keeps_the_size_of_the_run_that_holds_it() {
+        let styles = StyleMap::parse(
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="18"/></w:rPr></w:rPrDefault></w:docDefaults>
+              <w:style w:type="character" w:styleId="Mid"><w:rPr><w:sz w:val="26"/></w:rPr></w:style>
+            </w:styles>"#,
+        );
+        for (run_properties, expected) in [
+            ("", 9.0),
+            (r#"<w:rPr><w:rStyle w:val="Mid"/></w:rPr>"#, 13.0),
+            (r#"<w:rPr><w:sz w:val="60"/></w:rPr>"#, 30.0),
+        ] {
+            let paragraph = parse_p(
+                &format!(
+                    r#"<w:r>{run_properties}<w:ruby>
+                      <w:rubyPr><w:rubyAlign w:val="rightVertical"/><w:hps w:val="20"/><w:hpsBaseText w:val="80"/></w:rubyPr>
+                      <w:rt><w:r><w:t>かん</w:t></w:r></w:rt>
+                      <w:rubyBase><w:r><w:rPr><w:sz w:val="40"/></w:rPr><w:t>漢</w:t></w:r></w:rubyBase>
+                    </w:ruby></w:r>"#
+                ),
+                &styles,
+            );
+            let run = first_run_json(&paragraph, "text");
+            assert_eq!(run["fontSize"], 20.0);
+            assert_eq!(
+                run["__typographyAcquisition"]["ruby"]["runFontSizePt"],
+                expected
+            );
+        }
     }
 
     #[test]
@@ -1152,50 +1147,10 @@ fn resolve_section_refs(
     out
 }
 
-/// Open a docx ZIP container, tagging a failure with the container part name.
-/// Internal and test helper only: public entry points admit input through
-/// [`open_document_package`], which also enforces the OPC shape.
+/// Open a docx ZIP container without OPC admission.
 #[cfg(test)]
 pub(crate) fn open_zip(data: Vec<u8>) -> Result<Zip, String> {
-    open_zip_with_limits(data, None, None)
-}
-
-pub(crate) fn open_zip_with_limits(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-) -> Result<Zip, String> {
-    open_zip_with_policy(
-        data,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        None,
-        None,
-    )
-}
-
-pub(crate) fn open_zip_with_policy(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-    max_archive_entries: Option<u64>,
-    internal_limit_scale: Option<u32>,
-) -> Result<Zip, String> {
-    PackageSessionHandle::open_with_governor(
-        data,
-        ooxml_common::resource::ResourceGovernor::from_wasm_with_scale(
-            ooxml_common::resource::OoxmlFormat::Docx,
-            max_archive_entry_bytes,
-            max_total_inflated_bytes,
-            max_archive_entries,
-            internal_limit_scale,
-        ),
-    )
-    .map(|session| Zip {
-        session,
-        operation: RetainedPackageOperation::new("docx"),
-    })
-    .map_err(ooxml_common::zip::tag_container_error)
+    Zip::open_container(data, None, None)
 }
 
 /// Test fixtures build packages through the public admission boundary, so each
@@ -1218,36 +1173,6 @@ pub(crate) fn write_test_content_types<W: std::io::Write + std::io::Seek>(
         .expect("test fixture writes to an in-memory ZIP");
 }
 
-/// Admit a public-boundary input as a WordprocessingML package.
-///
-/// Fails closed with the `ooxml_common::opc` not-OOXML envelope when the bytes
-/// are not a readable ZIP, the ZIP is not an OPC package, or the package lacks
-/// `word/document.xml`. None of these is a damaged document that Word would
-/// partially display, so no placeholder [`Document`] (which would carry a 0x0
-/// section) is produced. Damage inside an admitted package — for example a
-/// malformed `word/document.xml` — still degrades per part inside [`parse`].
-pub(crate) fn open_document_package(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-    max_archive_entries: Option<u64>,
-    internal_limit_scale: Option<u32>,
-) -> Result<Zip, String> {
-    let zip = open_zip_with_policy(
-        data,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        max_archive_entries,
-        internal_limit_scale,
-    )
-    .map_err(ooxml_common::opc::container_open_error)?;
-    ooxml_common::opc::require_ooxml_package(
-        &zip.session,
-        ooxml_common::resource::OoxmlFormat::Docx,
-    )?;
-    Ok(zip)
-}
-
 /// Parse a docx from raw archive bytes. Thin wrapper that opens a fresh
 /// [`Zip`] (owning a copy of `data`) and delegates to [`parse`]. Kept so the
 /// free `parse_docx` WASM entry point and the native `parse_docx_native` path
@@ -1255,7 +1180,7 @@ pub(crate) fn open_document_package(
 /// [`parse`] directly on its retained archive to avoid re-opening it per call.
 ///
 /// Input that is not a WordprocessingML package is rejected by
-/// [`open_document_package`].
+/// [`FormatPackage::open_package`].
 #[cfg(any(test, not(target_arch = "wasm32")))]
 pub fn parse_from_bytes(data: &[u8]) -> Result<Document, String> {
     parse_from_bytes_with_limits(data, None, None, "parse")
@@ -1268,7 +1193,7 @@ pub(crate) fn parse_from_bytes_with_limits(
     max_total_inflated_bytes: Option<u64>,
     operation: &str,
 ) -> Result<Document, String> {
-    let mut zip = open_document_package(
+    let mut zip = Zip::open_package(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
@@ -1284,7 +1209,7 @@ pub(crate) fn parse_from_bytes_streamed_with_limits(
     max_total_inflated_bytes: Option<u64>,
     operation: &str,
 ) -> Result<Document, String> {
-    let mut zip = open_document_package(
+    let mut zip = Zip::open_package(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
@@ -2810,11 +2735,7 @@ fn canonical_long_hex_number(value: &str) -> Option<String> {
 }
 
 fn parse_w12_on_off(value: &str) -> Option<bool> {
-    match collapse_xml_schema_whitespace(value).as_str() {
-        "1" | "true" | "on" => Some(true),
-        "0" | "false" | "off" => Some(false),
-        _ => None,
-    }
+    parse_on_off(&collapse_xml_schema_whitespace(value))
 }
 
 /// Parse word/commentsExtended.xml into a `paraId → info` map. Attribute
@@ -8279,7 +8200,12 @@ fn load_chart_map(
             &related_parts.image_relationships,
             &theme.chart_images,
         );
+        let mut dates_from_1900 = false;
         let user_shapes_xml = parse_guarded(&xml).ok().and_then(|chart_doc| {
+            dates_from_1900 = ooxml_common::chart::omitted_date1904_means_1900(
+                |part| read_zip_string(zip, part).ok(),
+                &chart_doc,
+            );
             ooxml_common::chart::load_chart_user_shapes_xml(
                 |part| read_zip_string(zip, part).ok(),
                 &path,
@@ -8302,6 +8228,7 @@ fn load_chart_map(
             // returned document. Each emitted DocRun clone is charged below.
             None,
         ) {
+            chart.date1904 &= !dates_from_1900;
             if let (Some(user_shapes_xml), Ok(chart_doc)) =
                 (user_shapes_xml.as_deref(), parse_guarded(&xml))
             {
@@ -10754,8 +10681,11 @@ fn ruby_typography_wire(
             })
         })
         .collect();
+    let run_font_size_pt = (align_value.as_deref() == Some("rightVertical"))
+        .then(|| base_fmt.font_size.unwrap_or(DEFAULT_FONT_SIZE));
     RubyTypographyWire {
         align: parsed_typography_value(align_raw, align_value),
+        run_font_size_pt,
         base_font_size_pt: half_points("hpsBaseText"),
         raise_pt: half_points("hpsRaise"),
         language: parsed_typography_value(language_raw, language_value),
@@ -16890,13 +16820,7 @@ fn vml_shape_type_preset(spt: u16) -> Option<&'static str> {
     }
 }
 
-fn vml_direct_child<'a, 'input>(
-    node: roxmltree::Node<'a, 'input>,
-    local_name: &str,
-) -> Option<roxmltree::Node<'a, 'input>> {
-    node.children()
-        .find(|child| child.is_element() && child.tag_name().name() == local_name)
-}
+use ooxml_common::xml_node::child as vml_direct_child;
 
 fn vml_decoration_attr<'a>(
     shape: roxmltree::Node<'a, '_>,
@@ -30117,6 +30041,53 @@ mod anchor_image_relative_from_tests {
             Some(ooxml_common::chart::ChartStyleFill::Image { image_path, .. })
                 if image_path == "word/media/theme-marker.png"
         ));
+    }
+
+    #[test]
+    fn docx_package_of_office_2007_reads_an_omitted_date1904_as_1900() {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+
+        let document_xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><w:body><w:p><w:r><w:drawing><wp:inline><wp:extent cx="4000000" cy="3000000"/><wp:docPr id="1" name="Chart 1"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="rIdChart"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>"#;
+        let document_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart1.xml"/></Relationships>"#;
+        let chart_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>"#;
+        let app_xml = r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><AppVersion>12.0000</AppVersion></Properties>"#;
+        let date1904 = |office_2007: bool| {
+            let mut bytes = Vec::new();
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut bytes));
+            crate::parser::write_test_content_types(&mut writer);
+            let mut parts = vec![
+                ("word/document.xml", document_xml),
+                ("word/_rels/document.xml.rels", document_rels),
+                ("word/charts/chart1.xml", chart_xml),
+            ];
+            if office_2007 {
+                parts.push(("docProps/app.xml", app_xml));
+            }
+            for (path, xml) in parts {
+                writer
+                    .start_file(path, SimpleFileOptions::default())
+                    .unwrap();
+                writer.write_all(xml.as_bytes()).unwrap();
+            }
+            writer.finish().unwrap();
+            let document = parse_from_bytes(&bytes).expect("DOCX package parses");
+            document
+                .body
+                .iter()
+                .find_map(|element| match element {
+                    BodyElement::Paragraph(paragraph) => {
+                        paragraph.runs.iter().find_map(|run| match run {
+                            DocRun::Chart(chart) => Some(chart.chart.date1904),
+                            _ => None,
+                        })
+                    }
+                    _ => None,
+                })
+                .expect("classic chart run")
+        };
+        assert!(date1904(false));
+        assert!(!date1904(true));
     }
 
     #[test]

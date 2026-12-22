@@ -331,11 +331,12 @@ function scaledPieces(
   if (!measureForFont || run.eastAsianVert || !boxes) return pieces;
   const measure = runOverlayMeasure(run as DocxTextRunInfo, measureForFont);
   const pitch = run.letterSpacingPx ?? 0;
-  const natural = (text: string) => measure(text) + countSpacingCharacters(text).pitchBearing * pitch;
+  const natural = (start: number, end: number) =>
+    measure(run.text.slice(start, end)) + countSpacingCharacters(run.text, start, end).pitchBearing * pitch;
   return pieces.flatMap((piece): RunPiece[] => {
     if (piece.width === undefined || piece.first === undefined || piece.last === undefined) return [piece];
     if (!(piece.width > 0)) return [piece];
-    const whole = natural(run.text.slice(piece.start, piece.end));
+    const whole = natural(piece.start, piece.end);
     if (whole > 0 && Math.abs(piece.width / whole - 1) <= 1e-3) return [{ ...piece, scale: 1 }];
     // Per-cluster scales, grouped while they stay uniform. A cluster whose
     // tracked advance is not positive (condensed past its glyph: CSS would
@@ -345,7 +346,7 @@ function scaledPieces(
     for (let index = piece.first; index <= piece.last; index++) {
       const box = boxes[index]!;
       const text = run.text.slice(box.start, box.end);
-      const tracked = natural(text);
+      const tracked = natural(box.start, box.end);
       const untracked = !(tracked > 0 && box.width > 0);
       const own = untracked ? measure(text) : tracked;
       const scale = box.width > 0 && own > 0 ? box.width / own : DEGENERATE_SCALE;
