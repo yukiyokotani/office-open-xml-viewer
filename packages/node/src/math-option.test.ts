@@ -1,4 +1,4 @@
-import type { MathRenderer } from '@silurus/ooxml-core';
+import type { MathRenderer, ModelSource } from '@silurus/ooxml-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openDocxDocument } from './docx.ts';
 import { openPptxPresentation } from './pptx.ts';
@@ -58,16 +58,16 @@ describe.skipIf(!skia)('Node math option', () => {
     for (let i = 0; i < data.length; i += 4) if (data[i + 3]! > 0 && data[i]! <= lightest) ink += 1;
     return ink;
   };
-  const docxInk = async (bytes: Uint8Array, math?: MathRenderer) => {
-    const session = await openDocxDocument(bytes, { factory, math, currentDate: 0 });
+  const docxInk = async (bytes: Uint8Array, math?: MathRenderer, legacyDoc?: ModelSource<'docx'>) => {
+    const session = await openDocxDocument(bytes, { factory, math, legacyDoc, currentDate: 0 });
     try {
       return { ink: inkOf(await session.renderPage(0, { width: 200, dpr: 1 })), pages: session.pageCount };
     } finally {
       await session.close();
     }
   };
-  const pptxInk = async (math?: MathRenderer, lightest?: number) => {
-    const session = await openPptxPresentation(pptx, { math });
+  const pptxInk = async (math?: MathRenderer, lightest?: number, legacyPpt?: ModelSource<'pptx'>) => {
+    const session = await openPptxPresentation(pptx, { math, legacyPpt });
     try {
       const canvas = new Canvas(200, 200);
       for await (const slide of session) {
@@ -124,6 +124,27 @@ describe.skipIf(!skia)('Node math option', () => {
     expect((await docxInk(inlineAndDisplay, boxEngine())).ink).toBe(0);
     // The slide shows the same (light grey) placeholder as in a browser.
     expect(await pptxInk(boxEngine(), 250)).toBeGreaterThan(0);
+  });
+
+  it.each(['docx', 'pptx'] as const)('draws the equations of a %s model source', async (target) => {
+    vi.stubGlobal('Path2D', Path2D);
+    const source = <T extends 'docx' | 'pptx'>(name: T): ModelSource<T> => ({
+      target: name,
+      claim: () => true,
+      beginLoad: () => ({
+        module: {
+          protocol: 'ooxml-model-source-module/v2',
+          target: name,
+          moduleUrl: new URL(`./test-fixtures/${name}-model-source.mjs`, import.meta.url).href,
+          config: {},
+        },
+        transfer: [new ArrayBuffer(24)],
+        release: () => {},
+      }),
+    });
+    expect(target === 'docx'
+      ? (await docxInk(inlineAndDisplay, boxEngine(), source('docx'))).ink
+      : await pptxInk(boxEngine(), 127, source('pptx'))).toBeGreaterThan(0);
   });
 
   it('stops before the conversion when the caller aborts', async () => {
