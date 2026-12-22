@@ -121,6 +121,18 @@ export const WORD_CONTINUOUS_SECTION_MARK_SPACING = defineCompatibilityRule({
   description: 'ECMA-376 §17.6.22 defines the continuous section start and §17.3.1.33 paragraph spacing; neither gives the empty paragraph that carries the section properties any height. Word gives an inkless paragraph mark (no text, no object) that is immediately followed by a continuous section start no line at all: neither its line nor its space before or after is laid out, and across it the previous paragraph keeps its space after (and full bottom-border reservation) while the first paragraph of the new section keeps its space before, added rather than folded (the section start resets paragraph-gap folding). Evidence: Windows Word 16.0.20625 PDF exports of 21 synthetic controls (#2405) varying, one at a time, the mark space before (0, 22, 50pt), space after (0, 10pt), an exact 30pt line and a 24pt mark size, a one- to two-, one- to one- and two- to one-column change, compatibility modes 14 and 15, the previous paragraph space after (0, 20pt), an empty previous paragraph, a bottom-bordered previous paragraph and the follower space before (0, 12, 30pt): every inkless mark took no space, and the follower sat at previous after + follower before below the previous line. Six further controls put a list number, top and bottom borders, yellow shading, pageBreakBefore or keepNext on the spaced mark: Word paints none of them (no number, border or shading) and starts no page, and the follower sits exactly as for the plain mark, so the collapse needs only the inkless test. A mark with text kept its line and spacing like an ordinary paragraph; a nextPage start moved the follower to the next page top either way. Not measured: frames, a mark at a page or column bottom, and document grids other than linePitch 360 without a grid type. The drop-previous-after role (an empty paragraph before a zero-before empty mark drops the space after above it) is the earlier corpus observation of PR #595, where Word and LibreOffice agree, and is not covered by these controls.',
 });
 
+export const WORD_SECTION_MARK_PAGE_BREAK = defineCompatibilityRule({
+  id: 'word-section-mark-page-break',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'issue-2545-section-mark-page-break',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.3.1 and §17.3.1.23 start a page for what follows a page break and §17.18.77 starts another for a nextPage section; neither says whether a section-ending paragraph (§17.6.17) that holds nothing but its mark occupies a page between them. Word gives it none: where a page break is followed only by that mark, the section starts on the page the break would have opened. The break may end the paragraph before, stand alone in it, end the section-ending paragraph itself or be its pageBreakBefore. Evidence: Windows Word PDF exports of 120 synthetic cases (#2545), 20 shapes in compatibility modes 12, 14 and 15, each with and without splitPgBreakAndParaMark. No page for the mark: the four break positions, space before, a bottom border or a bookmark on the mark, and a next section that starts with a table, starts evenPage (no parity page is added either: the section takes the page the break would have opened when that page is even) or is continuous. The page stays when anything stands on it: text after the break, text or one space in the section-ending paragraph, an empty paragraph or a table before it; two breaks leave one empty page, not two; an empty last paragraph of the document keeps its page. With splitPgBreakAndParaMark (Part 4 §14.8.3.38) in modes 12 and 14 the mark of the break paragraph stands on the new page and keeps it, also where the break paragraph ends the section itself (as the specification says, so in every mode but 15); pageBreakBefore still opens none. Mode 15 gives the same pages with and without that setting; this library does not ignore it there, so in mode 15 the split mark keeps its page too (a known difference). Library scope: the mark takes no line and paints nothing, by the same inkless test as word-continuous-section-mark-spacing; oddPage starts follow evenPage, and an omitted compatibilityMode follows modes 12 and 14 (unmeasured). Bookmarks of the mark resolve to the place where the next section starts, and a mark that carries note shapes keeps its page for them (unmeasured). 52 further cases (modes 14 and 15) settle what follows the break in its own paragraph: a space, tab or no-break space is text on the new page, keeps the page and puts what follows one line lower; a line break, an empty run, a bookmark, a layout-cache hint or hidden text leaves nothing there. In the section-ending paragraph itself hidden text keeps the page. The library decides from the source, before anything is left out of the model: the mark is alone where nothing follows the page break but paragraph and run properties, bookmarks, proofing marks, permission ranges and layout-cache hints; everything else, known or not and shown or not, keeps the page (comment references, field codes, content controls, revisions and smart tags: unmeasured). So a line break or hidden text after the break keeps a page that Word does not give, and so does white space without xml:space="preserve", which Word drops here. The line that white space after the break takes above the next paragraph is not laid out. A nextColumn start keeps the page (unmeasured), as does mode 11 (unmeasured); the DOC and OpenDocument readers do not state the fact (in OpenDocument fo:break-before, ODF 1.3 §20.175, and a master-page change, §19.501, are two authored transitions). The line of a break paragraph that a full page does not hold still moves to the next page first, by word-page-break-line-occupancy, and the section starts after that page (the combination is unmeasured).',
+});
+
 export const WORD_CONTEXTUAL_SPACING_PER_SIDE = defineCompatibilityRule({
   id: 'word-contextual-spacing-per-side',
   evidence: {
@@ -281,7 +293,7 @@ const GRID_PLAIN_TEXT_KEYS = new Set([
 const GRID_PLAIN_GLYPH_KEYS = new Set([
   'text', 'range', 'offset', 'letterSpacingPt', 'scaleX', 'scaleY', 'direction',
   'kerning', 'writingMode', 'glyphOrientation', 'verticalFeature', 'glyphOffsetPt',
-  'sourceMapping', 'inkBounds', 'blockAxisInkBounds', 'naturalAdvancePt',
+  'sourceMapping', 'inkBounds', 'blockAxisInkBounds', 'naturalAdvancePt', 'joinedPieces',
 ]);
 const GRID_PLAIN_TYPOGRAPHY_KEYS = new Set([
   'caps', 'smallCaps', 'strike', 'doubleStrike', 'verticalAlign', 'positionPt', 'emphasis',
@@ -656,11 +668,39 @@ export function wordEmptyKeepNextBridgesSuccessor(input: Readonly<{
   return input.keepNext && input.inkless && input.undecoratedMark;
 }
 
-/** Compatibility projection governed by {@link WORD_CONTINUOUS_SECTION_MARK_SPACING}. */
-export function wordContinuousSectionRole(
-  sequence: readonly BodyLayoutSequenceEntryFor<Readonly<{ startType: string }>>[],
+type SectionStartSequence = readonly BodyLayoutSequenceEntryFor<Readonly<{ startType: string }>>[];
+
+/** {@link WORD_SECTION_MARK_PAGE_BREAK}: whether the section start at `index`
+ * takes the page on which the mark before it would stand alone. A mark that
+ * carries note shapes is laid out for them. */
+function takesPageOfLoneMark(sequence: SectionStartSequence, index: number): boolean {
+  const start = sequence[index];
+  if (start?.kind !== 'begin-section' || start.endingMarkAlone !== true
+    || start.section.startType === 'continuous' || start.section.startType === 'nextColumn') return false;
+  const mark = sequence[index - 1];
+  return mark?.kind !== 'body-block'
+    || (mark.block.kind === 'paragraph' && mark.block.inkless === true && mark.block.carriedAnchorRuns !== true);
+}
+
+/** {@link WORD_SECTION_MARK_PAGE_BREAK}: whether the section start after the
+ * page break at `index` stands for it: directly, or past the lone mark. A
+ * mark with pageBreakBefore is alone on the page that property opens. */
+export function wordSectionStartReplacesPageBreak(sequence: SectionStartSequence, index: number): boolean {
+  const entry = sequence[index];
+  if (entry?.kind !== 'authored-break' || entry.break !== 'page') return false;
+  const next = sequence[index + 1];
+  return next?.kind === 'body-block'
+    ? next.block.kind === 'paragraph' && !next.block.pageBreakBefore && takesPageOfLoneMark(sequence, index + 2)
+    : takesPageOfLoneMark(sequence, index + 1);
+}
+
+/** Compatibility projection governed by {@link WORD_CONTINUOUS_SECTION_MARK_SPACING}
+ * and, for the mark of a page a break would open, {@link WORD_SECTION_MARK_PAGE_BREAK}. */
+export function wordSectionMarkRole(
+  sequence: SectionStartSequence,
   index: number,
-): BodyParagraphSourceInput['continuousSectionRole'] {
+  markCollapses: boolean,
+): BodyParagraphSourceInput['sectionMarkRole'] {
   const entry = sequence[index];
   if (entry?.kind !== 'body-block' || entry.block.kind !== 'paragraph') return undefined;
   const next = sequence[index + 1];
@@ -669,6 +709,7 @@ export function wordContinuousSectionRole(
     && next?.kind === 'begin-section'
     && next.section.startType === 'continuous';
   if (suppressBefore) return 'collapse-mark';
+  if (markCollapses && takesPageOfLoneMark(sequence, index + 1)) return 'collapse-mark';
   return entry.block.inkless === true
     && next?.kind === 'body-block'
     && next.block.kind === 'paragraph'

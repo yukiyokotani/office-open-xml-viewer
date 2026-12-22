@@ -1,5 +1,6 @@
 import { createAuxCanvas } from '../canvas/aux-canvas.js';
 import { interpolateColorChannel } from '../shape/color-space.js';
+import { hexRgb } from '../shape/hex-rgb.js';
 import { setImageEffectFrame, type EffectBuffer } from './image-effect-frame.js';
 // Shared DrawingML duotone image effect (ECMA-376 §20.1.8.23 CT_DuotoneEffect)
 // for the docx, pptx and xlsx renderers. Spec text (§20.1.8.23):
@@ -48,11 +49,7 @@ export interface RgbaBuffer {
  *  effect rather than corrupting pixels. */
 export function hex6ToRgb(hex: string): [number, number, number] | null {
   if (!/^[0-9a-fA-F]{6}$/.test(hex)) return null;
-  return [
-    parseInt(hex.slice(0, 2), 16),
-    parseInt(hex.slice(2, 4), 16),
-    parseInt(hex.slice(4, 6), 16),
-  ];
+  return hexRgb(hex);
 }
 
 /** Rec. 601 relative luminance (0–1) of an sRGB byte triple. Rec. 601 is the

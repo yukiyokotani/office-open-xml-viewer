@@ -14,6 +14,7 @@
 
 import { createAuxCanvas } from '../canvas/aux-canvas.js';
 import { ownValue } from '../internal/own-key.js';
+import { hexRgb } from './hex-rgb.js';
 
 const PATTERN_BITMAPS: Record<string, string> = {
   pct5: '#......./......../......../......../....#.../......../......../........',
@@ -109,18 +110,15 @@ export function buildPatternBitmap(
 }
 
 function hexToCss(hex: string): string {
-  const r = parseInt(hex.slice(0, 2), 16);
-  const g = parseInt(hex.slice(2, 4), 16);
-  const b = parseInt(hex.slice(4, 6), 16);
+  const [r, g, b] = hexRgb(hex);
   const a = hex.length >= 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1;
   return `rgba(${r},${g},${b},${a})`;
 }
 
 function blendHalfCss(fg: string, bg: string): string {
-  const channel = (hex: string, offset: number): number => parseInt(hex.slice(offset, offset + 2), 16);
-  const r = Math.round((channel(fg, 0) + channel(bg, 0)) / 2);
-  const g = Math.round((channel(fg, 2) + channel(bg, 2)) / 2);
-  const b = Math.round((channel(fg, 4) + channel(bg, 4)) / 2);
-  const alpha = (hex: string): number => hex.length >= 8 ? channel(hex, 6) / 255 : 1;
+  const front = hexRgb(fg);
+  const back = hexRgb(bg);
+  const [r, g, b] = front.map((value, i) => Math.round((value + back[i]) / 2));
+  const alpha = (hex: string): number => hex.length >= 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1;
   return `rgba(${r},${g},${b},${(alpha(fg) + alpha(bg)) / 2})`;
 }

@@ -14,9 +14,9 @@ class PlainDataContractError extends TypeError {}
  * would keep millions of WeakSet entries alive in large layouts. */
 const processedPlainData = new WeakSet<object>();
 
-/** Roots already deeply frozen by deepFreezePlainData. Descendants are tracked
- * only by the traversal-local `seen` set; this brand never relaxes validation,
- * because freezing alone does not prove a graph is plain data. */
+/** Roots already deeply frozen by deepFreezePlainData. Descendants are never
+ * branded; this brand never relaxes validation, because freezing alone does
+ * not prove a graph is plain data. */
 const frozenPlainData = new WeakSet<object>();
 
 /** Processed roots with verified engine provenance: the engine allocated
@@ -152,9 +152,8 @@ function assertPlainData(
 
 export function deepFreezePlainData<T>(
   value: T,
-  seen = new WeakSet<object>(),
 ): DeepReadonly<T> {
-  const frozen = freezePlainDataGraph(value, seen, [], false, false, false);
+  const frozen = freezePlainDataGraph(value, new Set<object>(), [], false, false);
   if (value !== null && typeof value === 'object' && Object.isFrozen(value)) frozenPlainData.add(value);
   return frozen;
 }
@@ -166,12 +165,11 @@ export function deepFreezePlainData<T>(
 export function deepFreezePlainDataWithFrozenAliases<T>(
   value: T,
   source: object,
-  seen = new WeakSet<object>(),
 ): DeepReadonly<T> {
   if (!frozenPlainData.has(source) && !processedPlainData.has(source)) {
-    return deepFreezePlainData(value, seen);
+    return deepFreezePlainData(value);
   }
-  const frozen = freezePlainDataGraph(value, seen, [], true, false, false);
+  const frozen = freezeUnfrozenNodes(value, false);
   if (value !== null && typeof value === 'object' && Object.isFrozen(value)) frozenPlainData.add(value);
   return frozen;
 }
@@ -184,34 +182,77 @@ function isWalkedArrayIndex(key: string, length: number): boolean {
   return Number.isInteger(index) && index >= 0 && index < length && String(index) === key;
 }
 
+/** The scalar checks both freeze walks share. Non-finite geometry is fatal
+ * state; the check rides the walks that always run so it cannot be disabled
+ * with the development-only pre-pass. */
+function assertPlainScalar(value: unknown, verifyPlain: boolean): void {
+  if (
+    verifyPlain
+    && (typeof value === 'function' || typeof value === 'symbol' || typeof value === 'bigint')
+  ) {
+    throw new PlainDataContractError('must be structured-clone-safe plain data');
+  }
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    throw new PlainDataContractError('must contain finite numbers');
+  }
+}
+
+/** freezePlainDataGraph for a derived graph whose frozen nodes are all aliases
+ * into sealed sources. Such a node is never entered, so freezing each fresh
+ * node before its children makes "frozen" the visited mark: aliases, repeat
+ * visits and cycles all stop there without a set of the visited nodes. A
+ * throw leaves the graph partly frozen; every caller discards it then. */
+function freezeUnfrozenNodes<T>(value: T, verifyPlain: boolean): DeepReadonly<T> {
+  if (value === null || typeof value !== 'object') {
+    assertPlainScalar(value, verifyPlain);
+    return value as DeepReadonly<T>;
+  }
+  if (Object.isFrozen(value)) {
+    // A processed root is frozen, so its provenance is recorded here.
+    if (processedPlainData.has(value) && !engineBuiltPlainData.has(value)) sharedUnattestedRoot = true;
+    return value as DeepReadonly<T>;
+  }
+  if (verifyPlain && !Array.isArray(value)) {
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) {
+      throw new PlainDataContractError('must be structured-clone-safe plain data');
+    }
+  }
+  Object.freeze(value);
+  // Children as in freezePlainDataGraph, stray array properties included.
+  const record = value as Record<string, unknown>;
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) freezeUnfrozenNodes(value[index], verifyPlain);
+    for (const key in value) {
+      if (!isWalkedArrayIndex(key, value.length) && Object.prototype.hasOwnProperty.call(value, key)) {
+        freezeUnfrozenNodes(record[key], verifyPlain);
+      }
+    }
+  } else {
+    for (const key in value) {
+      if (Object.prototype.hasOwnProperty.call(value, key)) {
+        freezeUnfrozenNodes(record[key], verifyPlain);
+      }
+    }
+  }
+  return value as DeepReadonly<T>;
+}
+
 function freezePlainDataGraph<T>(
   value: T,
-  seen: WeakSet<object>,
+  seen: Set<object>,
   frozenAncestors: object[],
-  skipFrozenAliases: boolean,
   verifyPlain: boolean,
   trustFrozenRoots: boolean,
 ): DeepReadonly<T> {
   if (value === null || typeof value !== 'object' || seen.has(value)) {
-    if (
-      verifyPlain
-      && (typeof value === 'function' || typeof value === 'symbol' || typeof value === 'bigint')
-    ) {
-      throw new PlainDataContractError('must be structured-clone-safe plain data');
-    }
-    // Non-finite geometry is fatal state; the check rides the walk that always
-    // runs so it cannot be disabled with the development-only pre-pass.
-    if (typeof value === 'number' && !Number.isFinite(value)) {
-      throw new PlainDataContractError('must contain finite numbers');
-    }
+    assertPlainScalar(value, verifyPlain);
     return value as DeepReadonly<T>;
   }
   if (processedPlainData.has(value)) {
     if (!engineBuiltPlainData.has(value)) sharedUnattestedRoot = true;
     return value as DeepReadonly<T>;
   }
-  // A frozen node of a derived graph is an alias into its sources.
-  if (skipFrozenAliases && Object.isFrozen(value)) return value as DeepReadonly<T>;
   if (frozenPlainData.has(value)) {
     // A freeze-only root is engine-built only inside an engine-issued
     // acquisition (trustFrozenRoots); otherwise it may be a caller's.
@@ -240,7 +281,7 @@ function freezePlainDataGraph<T>(
   // array-per-node is pure garbage on a hot path.
   if (Array.isArray(value)) {
     for (let index = 0; index < value.length; index += 1) {
-      freezePlainDataGraph(value[index], seen, frozenAncestors, skipFrozenAliases, verifyPlain, trustFrozenRoots);
+      freezePlainDataGraph(value[index], seen, frozenAncestors, verifyPlain, trustFrozenRoots);
     }
     // Plain-data arrays carry index properties only; walking any stray extra
     // property too (rather than assuming the contract) means its subgraph can
@@ -251,7 +292,6 @@ function freezePlainDataGraph<T>(
           (value as unknown as Record<string, unknown>)[key],
           seen,
           frozenAncestors,
-          skipFrozenAliases,
           verifyPlain,
           trustFrozenRoots,
         );
@@ -264,7 +304,6 @@ function freezePlainDataGraph<T>(
           (value as Record<string, unknown>)[key],
           seen,
           frozenAncestors,
-          skipFrozenAliases,
           verifyPlain,
           trustFrozenRoots,
         );
@@ -431,9 +470,9 @@ function sealPlainDataGraph<T>(
   if (documentLayoutValidationEnabled()) validatePlainData(value, label);
   try {
     sharedUnattestedRoot = false;
-    const sealed = freezePlainDataGraph(
-      value, new WeakSet<object>(), [], skipFrozenAliases, true, trustFrozenRoots,
-    );
+    const sealed = skipFrozenAliases
+      ? freezeUnfrozenNodes(value, true)
+      : freezePlainDataGraph(value, new Set<object>(), [], true, trustFrozenRoots);
     if (value !== null && typeof value === 'object' && Object.isFrozen(value)) {
       processedPlainData.add(value);
       if (engineBuilt && !sharedUnattestedRoot) engineBuiltPlainData.add(value);

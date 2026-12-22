@@ -29,6 +29,8 @@ import {
 import { renderSimpleThreeDChart } from './three-d-renderer.js';
 import { formatChartValWithCode } from './chart-number-format.js';
 import { planNumericValueAxis } from './axis-scale.js';
+import { axisLabelLineHeightPx } from './chart-text-lines.js';
+import { dateLabelFraction } from './shared/secondary-axis.js';
 import {
   BOX_WHISKER_SLOT_GUTTER_FRACTION,
   boxWhiskerObservationDots,
@@ -1420,6 +1422,39 @@ describe('ordered classic plot groups', () => {
       const normalized = renderSecondary([0.6, 1], 'standard');
       expect(percent.arcs).toHaveLength(2);
       expect(percent.arcs.map(arc => arc.y)).toEqual(normalized.arcs.map(arc => arc.y));
+      // The axis labels read the same normalized scale, 0 % to 100 %, and their
+      // gutter is measured from the same text.
+      const labels = (rec: Recorded) => rec.texts.map(text => [text.text, text.x]);
+      expect(labels(percent)).toEqual(labels(normalized));
+      expect(percent.texts.map(text => text.text)).toContain('100%');
+    },
+  );
+
+  it.each(['line', 'area', 'bar'] as const)(
+    'gives an automatic secondary percent-stacked %s axis 0%% to 100%% without a format',
+    kind => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: kind === 'bar' ? 'clusteredBar' : kind,
+        categories: ['A', 'B'],
+        valAxisHidden: true,
+        secondaryValAxis: {
+          min: null, max: null, title: null, hidden: false, lineHidden: false,
+          majorTickMark: 'none', formatCode: null,
+        },
+        series: [
+          series({ values: [7, 9], seriesType: kind }),
+          series({ values: [60, 1], seriesType: kind, useSecondaryAxis: true }),
+          series({ values: [40, 2], seriesType: kind, useSecondaryAxis: true }),
+        ],
+        plotGroups: [
+          plotGroup(kind, 0, 1, { grouping: kind === 'bar' ? 'clustered' : 'standard' }),
+          plotGroup(kind, 1, 2, { grouping: 'percentStacked', valueAxis: 'secondary' }),
+        ],
+      }), RECT, 1);
+      const labels = rec.texts.map(text => text.text).filter(text => /^\d+%?$/.test(text));
+      expect(labels[0]).toBe('0%');
+      expect(labels[labels.length - 1]).toBe('100%');
     },
   );
 
@@ -9244,7 +9279,86 @@ describe('CH5 — category axis numFmt applies to category tick labels (§21.2.2
     expect(range[0].x + range[0].w).toBeCloseTo(range[1].x);
   });
 
-  it('keeps fractional calendar-unit labels fail-closed while sharing series positions', () => {
+  describe('automatic date labels', () => {
+    const FONT = 14;
+    const months = (count: number, extra: Partial<ChartModel>) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        // From May 2023: measured in the first and last month alone, September
+        // would overlap.
+        categories: Array.from({ length: count }, (_, month) =>
+          String(Date.UTC(2023, 4 + month, 1) / 86_400_000 + 25_569)),
+        catAxisIsDate: true,
+        catAxisFormatCode: 'mmmm yyyy',
+        catAxisFontSizeHpt: FONT * 100,
+        series: [30, 10, 20].map(value => series({ values: Array(count).fill(value) })),
+        ...extra,
+      }), RECT, 1);
+      const labels = rec.texts.filter(text => / 202\d$/.test(text.text));
+      return { rec, labels, width: (text: string) => rec.ctx.measureText(text).width };
+    };
+
+    it.each([
+      ['line', 0], ['stock', 0], ['clusteredBar', 0],
+      // The area painter keeps labels horizontal, so they need their width at
+      // every authored rotation.
+      ['area', 0], ['area', -45], ['area', -90],
+    ] as const)('stay complete and apart on a %s chart at %i degrees', (chartType, rotation) => {
+      const { labels, width } = months(13, { chartType, catAxisLabelRotation: rotation * 60_000 });
+      expect(labels.length).toBeGreaterThan(1);
+      const need = Math.max(...labels.map(label => width(label.text)));
+      for (let index = 1; index < labels.length; index++) {
+        expect(labels[index].x - labels[index - 1].x).toBeGreaterThanOrEqual(need);
+      }
+    });
+
+    it('take a line height, not their width, when rotated or stacked', () => {
+      const horizontal = months(13, { chartType: 'line' }).labels.length;
+      expect(months(13, { chartType: 'line', catAxisLabelRotation: -5_400_000 }).labels.length)
+        .toBeGreaterThan(horizontal);
+      const { labels } = months(13, { chartType: 'clusteredBarH' });
+      const rows = labels.map(label => label.y).sort((a, b) => a - b);
+      expect(rows.length).toBeGreaterThan(horizontal);
+      for (let index = 1; index < rows.length; index++) {
+        expect(rows[index] - rows[index - 1]).toBeGreaterThanOrEqual(FONT);
+      }
+    });
+
+    it('plan their width, half a font size of gap and the painted rotation', () => {
+      const { rec, width } = months(1, { chartType: 'line' });
+      const chart = baseModel({
+        catAxisIsDate: true, catAxisFormatCode: 'yyyy', catAxisLabelRotation: -5_400_000,
+      });
+      const share = (vertical: boolean, rotation?: number) =>
+        dateLabelFraction(rec.ctx, chart, ['45292'], FONT, 1000, vertical, rotation)! * 1000;
+      rec.ctx.font = `${FONT}px sans-serif`;
+      expect(share(false, 0)).toBeCloseTo(width('2024') + FONT / 2);
+      expect(share(false)).toBeCloseTo(axisLabelLineHeightPx(FONT));
+      expect(share(true)).toBeCloseTo(axisLabelLineHeightPx(FONT));
+    });
+
+    it.each(['line', 'stock', 'area', 'clusteredBar'] as const)(
+      'centre in the base unit while the %s tick marks its start', chartType => {
+        const { segs, texts, ctx } = segRecordingCtx();
+        renderChart(ctx, baseModel({
+          chartType, catAxisIsDate: true, catAxisFormatCode: 'm/yyyy', catAxisMajorTickMark: 'out',
+          categories: ['45047', '45078', '45108', '45139'],
+          series: [30, 10, 20].map(value => series({ values: Array(4).fill(value) })),
+        }), RECT, 1);
+        const xs = texts.filter(text => /^\d\/2023$/.test(text.text)).map(text => text.x);
+        expect(xs).toHaveLength(4);
+        const half = (xs[1] - xs[0]) / 2;
+        for (const x of xs) {
+          expect(segs.some(seg => Math.abs(seg.x1 - seg.x0) < 0.01
+            && Math.abs(seg.y1 - seg.y0) < 12 && Math.abs(seg.x0 - (x - half)) < 0.6)).toBe(true);
+          expect(segs.some(seg => Math.abs(seg.x1 - seg.x0) < 0.01
+            && Math.abs(seg.y1 - seg.y0) < 12 && Math.abs(seg.x0 - x) < 0.6)).toBe(false);
+        }
+      },
+    );
+  });
+
+  it('labels a fractional calendar unit automatically while sharing series positions', () => {
     const rec = strokedPolylineCtx();
     renderChart(rec.ctx, baseModel({
       chartType: 'line',
@@ -9270,7 +9384,8 @@ describe('CH5 — category axis numFmt applies to category tick labels (§21.2.2
     }), RECT, 1);
 
     const labels = rec.texts.map(text => text.text);
-    expect(labels.some(label => label.includes('/2024'))).toBe(false);
+    expect(labels.filter(label => label.includes('/2024')))
+      .toEqual(['1/1/2024', '2/1/2024', '3/1/2024', '4/1/2024']);
     const primary = rec.strokes.find(stroke => stroke.ss === '#4472C4' && stroke.points.length === 3);
     const secondary = rec.strokes.find(stroke => stroke.ss === '#ED7D31' && stroke.points.length === 3);
     expect(primary).toBeDefined();
@@ -13593,6 +13708,142 @@ describe('CH9 — line/area draw per-series error bars (§21.2.2.20)', () => {
   });
 });
 
+describe('CH9 — error-bar stroke width follows the chart scale (§20.1.2.2.24)', () => {
+  it.each(['line', 'area', 'stock', 'scatter', 'clusteredColumn'])(
+    '%s: authored and default widths are points, not canvas pixels',
+    chartType => {
+      const width = (lineWidthEmu: number | undefined, ptToPx: number): number => {
+        const rec = segRecordingCtx();
+        renderChart(rec.ctx, baseModel({
+          chartType, categories: ['1', '2'], valAxisMajorGridlines: false,
+          series: [series({
+            values: [10, 20],
+            errBars: [{
+              dir: 'y', barType: 'plus', plus: [2, 2], minus: [null, null],
+              noEndCap: true, color: 'AABBCC', lineWidthEmu,
+            }],
+          })],
+        }), RECT, ptToPx);
+        const bars = rec.segs.filter(segment => segment.ss === '#AABBCC');
+        expect(bars).toHaveLength(2);
+        return bars[0].lw;
+      };
+      expect(width(28_575, 1)).toBeCloseTo(2.25, 9);
+      expect(width(28_575, 2)).toBeCloseTo(4.5, 9);
+      expect(width(undefined, 2)).toBeCloseTo(1.5, 9);
+    },
+  );
+});
+
+describe('CH9 — error-bar cap length (§21.2.2.20)', () => {
+  // PowerPoint control exports (chart-2332-errbars): 4.5 pt at every line width.
+  it.each([
+    ['line', 'y'], ['area', 'y'], ['stock', 'y'], ['clusteredColumn', 'y'],
+    ['clusteredBarH', 'x'], ['scatter', 'y'], ['scatter', 'x'],
+  ])('%s: %s caps keep one length whatever the line width', (chartType, dir) => {
+    for (const lineWidthEmu of [undefined, 3_175, 127_000]) {
+      const rec = segRecordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType, categories: ['1', '2'], valAxisMajorGridlines: false,
+        series: [series({
+          values: [10, 20],
+          errBars: [{
+            dir, barType: 'plus', plus: [2, 2], minus: [null, null],
+            noEndCap: false, color: 'AABBCC', lineWidthEmu,
+          }],
+        })],
+      }), RECT, 2);
+      const lengths = rec.segs.filter(segment => segment.ss === '#AABBCC')
+        .filter(segment => dir === 'y' ? segment.y0 === segment.y1 : segment.x0 === segment.x1)
+        .map(segment => Math.hypot(segment.x1 - segment.x0, segment.y1 - segment.y0));
+      expect(lengths).toHaveLength(2);
+      for (const length of lengths) expect(length).toBeCloseTo(9, 9);
+    }
+  });
+});
+
+describe('category-axis major tick marks (§21.2.2.32 crossBetween)', () => {
+  const tickXs = (chartType: string, model: Partial<ChartModel>, scale = 1) => {
+    const rec = segRecordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType, categories: ['A', 'B', 'C', 'D'], valAxisMajorGridlines: false,
+      catAxisMajorTickMark: 'out', catAxisLineColor: 'AABBCC', catAxisLineHidden: false,
+      series: [40, 10, 20].map(value => series({ values: [value, value, value, value] })),
+      ...model,
+    }), RECT, scale);
+    const labels = rec.texts.filter(text => /^[A-D]$/.test(text.text)).map(text => text.x);
+    const ticks = rec.segs.filter(segment => segment.ss === '#AABBCC'
+      && segment.x0 === segment.x1 && Math.abs(segment.y1 - segment.y0) < 12).map(segment => segment.x0);
+    return { labels, ticks };
+  };
+
+  // PowerPoint control exports: a tick at the centre would cross the label.
+  it.each(['line', 'stock', 'area'])('%s: marks the band boundaries between tick marks', chartType => {
+    const { labels, ticks } = tickXs(chartType, { catAxisCrossBetween: 'between' });
+    expect(ticks).toHaveLength(5);
+    labels.forEach((label, index) =>
+      expect(label).toBeCloseTo((ticks[index] + ticks[index + 1]) / 2));
+    expect(tickXs(chartType, { catAxisCrossBetween: 'between', catAxisTickMarkSkip: 2 }).ticks)
+      .toEqual([ticks[0], ticks[2], ticks[4]]);
+  });
+
+  it('keeps stock value labels clear of their tick marks on a scaled page', () => {
+    const rec = segRecordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'stock', categories: ['A', 'B'], valAxisMajorGridlines: false,
+      valAxisMajorTickMark: 'out', valAxisLineHidden: false,
+      series: [40, 10, 20].map(value => series({ values: [value, value] })),
+    }), RECT, 4 / 3);
+    const labels = rec.texts.filter(text => /^\d+$/.test(text.text));
+    const ticks = rec.segs.filter(segment => segment.y0 === segment.y1
+      && Math.abs(segment.x1 - segment.x0) < 12 && segment.x0 < labels[0].x + 20);
+    expect(ticks.length).toBeGreaterThanOrEqual(labels.length);
+    for (const tick of ticks.slice(0, labels.length)) {
+      expect(Math.min(tick.x0, tick.x1)).toBeGreaterThan(labels[0].x);
+    }
+  });
+
+  it.each([{ valAxisHidden: true }, { valAxisTickLabelPos: 'none' }])(
+    'reserves no stock label gutter for tick marks with %o', hidden => {
+      const labelXs = (valAxisMajorTickMark: string) =>
+        tickXs('stock', { ...hidden, valAxisMajorTickMark }, 4 / 3).labels;
+      expect(labelXs('out')).toEqual(labelXs('none'));
+    },
+  );
+
+  it.each(['line', 'stock'])('%s: marks the categories on tick marks', chartType => {
+    const { ticks } = tickXs(chartType, { catAxisCrossBetween: 'midCat' });
+    expect(ticks).toHaveLength(4);
+    expect(tickXs(chartType, { catAxisCrossBetween: 'midCat', catAxisOrientation: 'maxMin' }).ticks
+      .reverse()).toEqual(ticks.map(tick => expect.closeTo(tick)));
+  });
+});
+
+describe('data table under a reversed category axis (§21.2.2.130)', () => {
+  it.each(['clusteredBar', 'line', 'area', 'stock'])('%s: keeps each value in the column of its category', chartType => {
+    const columns = (catAxisOrientation: string) => {
+      const rec = segRecordingCtx();
+      const values = [[41, 42, 43], [11, 12, 13], [21, 22, 23]];
+      renderChart(rec.ctx, baseModel({
+        chartType, categories: ['A', 'B', 'C'], catAxisOrientation,
+        dataTable: { showHorizontalBorder: true, showVerticalBorder: true, showOutline: true, showKeys: false },
+        series: values.map((row, index) => series({ name: `S${index}`, values: row })),
+      }), RECT, 1);
+      return ['A', 'B', 'C'].map((name, index) => {
+        const x = rec.texts.find(text => text.text === name)!.x;
+        for (const row of values) {
+          expect(rec.texts.some(text => text.text === String(row[index]) && Math.abs(text.x - x) < 0.01)).toBe(true);
+        }
+        return x;
+      });
+    };
+    const forward = columns('minMax');
+    expect(forward[0]).toBeLessThan(forward[2]);
+    const reversed = columns('maxMin');
+    expect(reversed).toEqual([...forward].reverse());
+  });
+});
+
 describe('CH9 — scatter error-bar cap geometry (§21.2.2.20)', () => {
   it('keeps an x-error-bar end cap within an overlaid endpoint marker diameter', () => {
     const rec = markerRecordingCtx();
@@ -13715,6 +13966,118 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
     const yLabels = rec.texts.filter(text => text.align === 'right' && text.baseline === 'middle');
     expect(yLabels.length).toBeGreaterThan(0);
     expect(yLabels.every(text => text.x < Math.min(horizontalAxis[0].x, horizontalAxis[1].x))).toBe(true);
+  });
+
+  describe.each(['scatter', 'bubble'])('%s crossing values (§21.2.2.33 / §21.2.2.34)', chartType => {
+    const render = (over: Partial<ChartModel>) => {
+      const rec = segRecordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType,
+        categories: ['2', '8'],
+        series: [series({ values: [20, 50], bubbleSizes: [1, 1], showMarker: false })],
+        catAxisMin: 0, catAxisMax: 10, valMin: 0, valMax: 60,
+        catAxisLineColor: 'AA0000', valAxisLineColor: '00AA00',
+        catAxisMajorTickMark: 'none', valAxisMajorTickMark: 'none',
+        catAxisMajorGridlines: false, valAxisMajorGridlines: false,
+        ...over,
+      }), RECT, 1);
+      const xRule = rec.segs.find(segment => segment.ss === '#AA0000')!;
+      const yRule = rec.segs.find(segment => segment.ss === '#00AA00')!;
+      const top = Math.min(yRule.y0, yRule.y1);
+      const left = Math.min(xRule.x0, xRule.x1);
+      return {
+        texts: rec.texts,
+        // Fractions from the top-left corner of the plot.
+        xRule: (xRule.y0 - top) / Math.abs(yRule.y1 - yRule.y0),
+        yRule: (yRule.x0 - left) / Math.abs(xRule.x1 - xRule.x0),
+        top, right: Math.max(xRule.x0, xRule.x1),
+      };
+    };
+    const negativeY = { valMin: -60, valMax: 0 };
+    const negativeX = { catAxisMin: -10, catAxisMax: 0, categories: ['-8', '-2'] };
+
+    it.each<[string, Partial<ChartModel>, number]>([
+      ['positive range', {}, 1],
+      ['negative range', negativeY, 0],
+      ['range above zero', { valMin: 10 }, 1],
+      ['range below zero', { valMin: -60, valMax: -10 }, 0],
+      ['reversed', { valAxisOrientation: 'maxMin' }, 0],
+      ['reversed min', { valAxisOrientation: 'maxMin', catAxisCrosses: 'min' }, 0],
+      ['reversed max', { valAxisOrientation: 'maxMin', catAxisCrosses: 'max' }, 1],
+      ['max', { catAxisCrosses: 'max' }, 0],
+      ['crossesAt', { catAxisCrossesAt: 15 }, 0.75],
+      ['crossesAt outside', { catAxisCrossesAt: 1_000 }, 0],
+      ['logarithmic', { valAxisLogBase: 10, valMin: 1, valMax: 1_000 }, 1],
+    ])('x axis, y %s', (_name, over, expected) => {
+      expect(render(over).xRule).toBeCloseTo(expected, 6);
+    });
+
+    it.each<[string, Partial<ChartModel>, number]>([
+      ['positive range', {}, 0],
+      ['negative range', negativeX, 1],
+      ['reversed', { catAxisOrientation: 'maxMin' }, 1],
+      ['reversed max', { catAxisOrientation: 'maxMin', valAxisCrosses: 'max' }, 0],
+      ['max', { valAxisCrosses: 'max' }, 1],
+    ])('y axis, x %s', (_name, over, expected) => {
+      expect(render(over).yRule).toBeCloseTo(expected, 6);
+    });
+
+    const crossAtMax = { catAxisCrosses: 'max', valAxisCrosses: 'max' };
+    const reversed: Partial<ChartModel> = { catAxisOrientation: 'maxMin', valAxisOrientation: 'maxMin' };
+
+    it.each<[string, Partial<ChartModel>, string, string]>([
+      ['max', { ...negativeX, ...negativeY, ...crossAtMax }, '-8', '-60'],
+      ['reversed axes', reversed, '8', '60'],
+    ])('keeps nextTo labels outside the plot at the far edges, inside the chart: %s', (_name, over, x, y) => {
+      const far = render(over);
+      const xLabel = far.texts.find(text => text.text === x)!;
+      expect(xLabel.baseline).toBe('bottom');
+      expect(xLabel.y).toBeLessThan(far.top);
+      expect(xLabel.y).toBeGreaterThan(12);
+      const yLabel = far.texts.find(text => text.text === y)!;
+      expect(yLabel.align).toBe('left');
+      expect(yLabel.x).toBeGreaterThan(far.right);
+      expect(yLabel.x + 30).toBeLessThan(RECT.w);
+    });
+
+    it('keeps nextTo labels on the plot side where an all-negative range ends at zero', () => {
+      const negative = render({ ...negativeX, ...negativeY });
+      const xLabel = negative.texts.find(text => text.text === '-8')!;
+      expect(xLabel.baseline).toBe('top');
+      expect(xLabel.y).toBeGreaterThan(negative.top);
+      const yLabel = negative.texts.find(text => text.text === '-60')!;
+      expect(yLabel.align).toBe('right');
+      expect(yLabel.x).toBeLessThan(negative.right);
+    });
+
+    it.each([true, false])('far-edge labels beside secondary axes, deleted: %s', hidden => {
+      const secondary = {
+        min: 0, max: 10, title: null, hidden, lineHidden: hidden,
+        majorTickMark: 'none', formatCode: '0.0',
+      };
+      const far = render({
+        ...negativeX, ...negativeY, ...crossAtMax,
+        series: [
+          series({ values: [-20, -50], bubbleSizes: [1, 1], showMarker: false }),
+          series({
+            values: [1, 2], categories: ['1', '2'], bubbleSizes: [1, 1],
+            showMarker: false, useSecondaryAxis: true,
+          }),
+        ],
+        secondaryCatAxis: secondary, secondaryValAxis: secondary,
+      });
+      // A deleted secondary axis has no labels, so the edge is free.
+      expect(far.texts.find(text => text.text === '-8')!.baseline).toBe(hidden ? 'bottom' : 'top');
+      expect(far.texts.find(text => text.text === '-60')!.align).toBe(hidden ? 'left' : 'right');
+    });
+
+    it('keeps authored low labels on the near edges', () => {
+      const low = render({
+        ...negativeX, ...negativeY, catAxisTickLabelPos: 'low', valAxisTickLabelPos: 'low',
+      });
+      expect(low.texts.find(text => text.text === '-8')!.baseline).toBe('top');
+      expect(low.texts.find(text => text.text === '-60')!.align).toBe('right');
+    });
   });
 
   it('maps a second scatter group through independent top-X and right-Y axes', () => {
@@ -19964,7 +20327,7 @@ describe('classic line-chart group decorations', () => {
     expect(bars.rects.filter(rect => rect.fs === '#EEEEEE')).toHaveLength(3);
   });
 
-  it('limits empty up/down-bar automatic paint to the observed classic Style 2 boundary', () => {
+  it('paints empty up/down bars from the chart-style role, style 2 included', () => {
     const render = (legacyChartStyle: number | null): Recorded => {
       const rec = recordingCtx();
       const model = decoratedLine();
@@ -19986,8 +20349,8 @@ describe('classic line-chart group decorations', () => {
       return rec;
     };
     const styleTwo = render(2);
-    expect(styleTwo.rects.filter(rect => rect.fs === '#FFFFFF')).toHaveLength(3);
-    expect(styleTwo.rects.filter(rect => rect.fs === '#000000')).toHaveLength(2);
+    expect(styleTwo.rects.filter(rect => rect.fs === '#FF00FF')).toHaveLength(3);
+    expect(styleTwo.rects.filter(rect => rect.fs === '#FFFF00')).toHaveLength(2);
 
     const unresolvedStyle = render(null);
     expect(unresolvedStyle.rects.filter(rect =>

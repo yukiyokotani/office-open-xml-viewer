@@ -25,6 +25,7 @@ import {
   beginFloatingTablePlacementTransaction,
   floatingTableRegistryDelta,
   resolveFloatingTablePlacementInTransaction,
+  type FloatingTableStart,
 } from './floating-table-transaction.js';
 import {
   FLOAT_PAGE_RIGHT_SLACK,
@@ -2508,7 +2509,7 @@ function measurePositionedTable(
     : positioning.vertAnchor === 'page' || positioning.vertAnchor === 'margin'
       ? frames.page.heightPt
       : request.freshPageBlockExtentPt;
-  const transactionAt = (settledAt?: Readonly<{ xPt: number; yPt: number }>) =>
+  const transactionAt = (start?: FloatingTableStart) =>
     convergeFloatingParentTransaction(context, request, operations, {
       table,
       retained,
@@ -2516,7 +2517,7 @@ function measurePositionedTable(
       positioning,
       frames,
       raw,
-      ...(settledAt ? { settledAt } : {}),
+      ...(start ? { start } : {}),
       nestedAcquisitionRegistry,
       admissionBlockEndPt,
       freshAdmissionHeightPt,
@@ -2526,20 +2527,19 @@ function measurePositionedTable(
   const movedRightPt = request.cursor?.kind === 'table' ? request.cursor.floatingMovedRightPt ?? 0 : 0;
   // `word-text-table-earlier-line-push`: a text-anchored table that was pinned
   // over earlier lines keeps that place, and a negative tblpY takes none over
-  // the page top (one that `resolveFloatPlacement` places beside other
-  // floating tables is placed against them).
+  // the page top.
   const overPageTop = positioning.vertAnchor === 'text' && raw.y < frames.page.yPt
     && state.verticalPhys === undefined && state.layoutSettings.compat.textTableMovesEarlierLines;
   const authored = { xPt: raw.x + movedRightPt, yPt: overPageTop ? frames.page.yPt : raw.y };
+  /** The place that `resolveFloatPlacement` starts from. */
+  const unsettled = overPageTop ? { xPt: raw.x, yPt: authored.yPt, settled: false } : undefined;
   const blockers = ownPrescan ? [] : bodyTableBlockers(context, request, table, positioning);
   let transaction: FloatingParentTransactionPass;
   if (ownPrescan) {
     transaction = transactionAt(positioning.vertAnchor === 'text'
-      ? { xPt: ownPrescan.bounds.xPt, yPt: ownPrescan.bounds.yPt } : undefined);
+      ? { xPt: ownPrescan.bounds.xPt, yPt: ownPrescan.bounds.yPt, settled: true } : undefined);
   } else {
-    const settles = blockers.length > 0 || movedRightPt > 0
-      || (overPageTop && sessionState.floatRegistry.entries.every((entry) => entry.kind !== 'table'));
-    transaction = transactionAt(settles ? authored : undefined);
+    transaction = transactionAt(blockers.length > 0 || movedRightPt > 0 ? { ...authored, settled: true } : unsettled);
     if (blockers.length > 0 && transaction.kind === 'candidate') {
       const destination = displacedBodyTableDestination(
         context, request, { retained, cursor, positioning, frames, raw }, authored, transaction.fragment.advancePt, blockers,
@@ -2558,7 +2558,7 @@ function measurePositionedTable(
           ...(positioning.vertAnchor === 'text' ? {} : { requiresFreshPage: true as const }),
         });
       }
-      if (destination) transaction = transactionAt(destination === 'unmeasured' ? undefined : destination);
+      if (destination) transaction = transactionAt(destination === 'unmeasured' ? unsettled : { ...destination, settled: true });
     }
   }
   if (transaction.kind === 'fresh-flow-region') {
@@ -2792,8 +2792,7 @@ interface FloatingConvergenceFrame {
   readonly positioning: PositionedTableFrame['authoredPositioning'];
   readonly frames: Parameters<typeof resolveFloatingTableBoxPt>[1];
   readonly raw: ReturnType<typeof resolveFloatingTableBoxPt>;
-  /** The table's place, when the caller decided it. */
-  readonly settledAt?: Readonly<{ xPt: number; yPt: number }>;
+  readonly start?: FloatingTableStart;
   readonly nestedAcquisitionRegistry: FloatRegistrySnapshotPt;
   readonly admissionBlockEndPt: number;
   readonly freshAdmissionHeightPt: number;
@@ -2813,7 +2812,7 @@ function convergeFloatingParentTransaction(
     positioning,
     frames,
     raw,
-    settledAt,
+    start,
     nestedAcquisitionRegistry,
     admissionBlockEndPt,
     freshAdmissionHeightPt,
@@ -2830,7 +2829,7 @@ function convergeFloatingParentTransaction(
         ) {
           return previous;
         }
-        const parentFrame = previous?.resolved.placement ?? settledAt ?? {
+        const parentFrame = previous?.resolved.placement ?? start ?? {
           xPt: raw.x,
           yPt: raw.y,
         };
@@ -2920,7 +2919,7 @@ function convergeFloatingParentTransaction(
             sessionState.floatRegistry.coordinateSpace,
             sessionState.floatRegistry.flowDomainId,
           ),
-          settledAt,
+          start,
         );
         const fingerprint = JSON.stringify({
           parentFrame: {

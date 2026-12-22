@@ -173,6 +173,8 @@ impl Formatting<'_> {
                     id: docx_model::TypographyValueWire::default(),
                     author: revision.author.clone(),
                     date: revision.date.clone(),
+                    paired_move: false,
+                    inserted_by: None,
                 });
             }
             run.revision = Some(revision);
@@ -226,6 +228,8 @@ impl Formatting<'_> {
             author: Some(author),
             date: date.map(dttm).transpose()?.flatten(),
             typography_id: docx_model::TypographyValueWire::default(),
+            paired_move: false,
+            inserted_by: None,
         })
     }
 

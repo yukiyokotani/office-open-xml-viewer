@@ -7,6 +7,7 @@
 use crate::parse_preflighted_pptx_xml;
 use crate::{attr, child, parse_rels, read_zip_str, resolve_path, PptxZip};
 use ooxml_common::rels::relationship_part_path;
+use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::theme::ThemeFormatScheme;
 use serde::ser::Serializer;
 use std::collections::HashMap;

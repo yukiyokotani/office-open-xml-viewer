@@ -4,7 +4,6 @@ import type { ChartDataLabelOverride, ChartLabelBox, ChartModel, ChartRect, Char
 import type { DataLabelRect } from '../data-label-layout.js';
 import type { RichDataLabelOptions } from '../rich-data-label.js';
 import type { DataLabelTextStyle } from '../data-label-style.js';
-import { EMU_PER_PT } from '../../units.js';
 
 import { classicDataPointFillDecision } from '../classic-data-point-style.js';
 
@@ -81,15 +80,15 @@ import {
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout, LEGEND_HORIZONTAL_INSET, LEGEND_HORIZONTAL_PADDING } from '../shared/legend.js';
 import type { DataLabelLegendKey, MeasuredLegendLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, axisTickLengthPx, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, planValueAxis, axisLabelPx, fitValueLabelWidths, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
+import { drawAxisTick, strokeAxisSegment, axisTickLengthPx, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, axisLabelPx, fitValueLabelWidths, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline.js';
-import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
+import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
 import { dataLabelWithinAxisMaximum, customRichDataLabelOptions, drawBoundedDataLabelText, drawDataLabelText } from '../shared/data-labels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar, chartStyleRoleLeaderLine } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue } from '../shared/line-decorations.js';
-import { drawCategoryErrorBars } from '../shared/error-bars.js';
+import { drawCategoryErrorBars, errorBarCapHalfPx, errorBarLineWidthPx } from '../shared/error-bars.js';
 import { usesVisibleSecondaryLineCategories } from '../plot-groups.js';
 import { rejectOversizedCanvasChart } from '../shared/resource.js';
 import { scatterXValue } from '../shared/scatter-geometry.js';
@@ -897,11 +896,15 @@ export function renderBarChart(
   // Horizontal bar categories run from bottom to top by default in the
   // existing category-slot contract; preserve that orientation while using
   // the same calendar coordinate plan as every other date-axis family.
-  const dateAxisPlan = chartDateAxisPlan(
+  const planDates = (axisPx = 0) => chartDateAxisPlan(
     chart,
     cats,
     isH ? !catAxisReversed(chart) : catAxisReversed(chart),
+    dateLabelFraction(ctx, chart, cats, catAxFontPx, axisPx, isH),
   );
+  // Category positions do not depend on the plot size; an automatic interval
+  // does, so each layout pass plans its ticks again.
+  let dateAxisPlan = planDates();
   const chartExDateCategoryVisible = usesChartExColumnSharedPlan
     ? planChartExColumnDateCategoryVisibility(chart, barSeries, dateAxisPlan)
     : null;
@@ -960,14 +963,7 @@ export function renderBarChart(
       ctx.font = `${secFontPx}px ${chartFontFamily(chart, sec.fontFace, 'minor')}`;
       let wmax = 0;
       for (const value of secScale?.majorLines ?? []) {
-        wmax = Math.max(wmax, measureAuthoredTextWidth(ctx, formatAxisTickWithUnits(
-          secondaryPercentAxis ? value / 100 : value,
-          sec.formatCode ?? null,
-          chart.date1904,
-          sec.displayUnits,
-          chartFormatSections(sec),
-          chart.regionalFormat,
-        )));
+        wmax = Math.max(wmax, measureAuthoredTextWidth(ctx, formatSecondaryValueAxisTick(chart, sec, value, secondaryPercentAxis)));
       }
       secLabelTextW = wmax;
     }
@@ -1002,14 +998,7 @@ export function renderBarChart(
       );
     const secondaryValueLabelExtraH = sec && !sec.hidden && sec.tickLabelPos !== 'none' && !isH
       ? authoredExtraLinesHeight(
-        (secScale?.majorLines ?? []).map(value => formatAxisTickWithUnits(
-          secondaryPercentAxis ? value / 100 : value,
-          sec.formatCode ?? null,
-          chart.date1904,
-          sec.displayUnits,
-          chartFormatSections(sec),
-          chart.regionalFormat,
-        )),
+        (secScale?.majorLines ?? []).map(value => formatSecondaryValueAxisTick(chart, sec, value, secondaryPercentAxis)),
         axisLabelLineHeightPx(secFontPx),
       )
       : 0;
@@ -1161,6 +1150,7 @@ export function renderBarChart(
     // An authored inner plot rectangle already leaves its own label band; for an
     // automatic/outer layout, move the plot bottom up by the additional wrapped
     // lines so they remain inside the chart frame.
+    if (dateAxisPlan) dateAxisPlan = planDates(isH ? ph : pw);
     const catLabelRotation = catLabelRotationRad(chart);
     const wrappedColumnCategories: string[][] = [];
     // Height the inner category labels need beyond one line (measured wraps
@@ -2316,7 +2306,7 @@ export function renderBarChart(
     const labelEntries = dateAxisPlan
       ? dateAxisPlan.majorTicks.map(tick => ({
         raw: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat),
-        fraction: tick.fraction,
+        fraction: tick.labelFraction,
         categoryIndex: -1,
       }))
       : cats.map((category, categoryIndex) => ({
@@ -2615,7 +2605,7 @@ export function renderBarChart(
         for (const errorBars of secondaryOverlayErrors(s) ?? []) {
           drawCategoryErrorBars(
             ctx, s, chartStyleRoleErrorBar(chart, errorBars), Math.min(lineCount, s.values.length), lineX,
-            yOf, plotted, color,
+            yOf, plotted, color, ptToPx,
           );
         }
       }
@@ -2858,7 +2848,7 @@ export function renderBarChart(
   if (sec && secScale) {
     drawSecondaryValueAxis(
       ctx, chart, sec, secScale, toYSecondary, r, px0, py0, pw, ph, ptToPx,
-      secFontPx, secLabelBandW, valLabelColor, chart.date1904, secondaryPercentAxis,
+      secFontPx, secLabelBandW, valLabelColor, secondaryPercentAxis,
       primaryAxisRight ? 'left' : 'right', secLabelMaxW,
     );
   }
@@ -2972,11 +2962,9 @@ function drawBarErrorBars(
   const drawMinus = eb.barType === 'minus' || eb.barType === 'both';
   ctx.save();
   ctx.strokeStyle = eb.color ? `#${eb.color}` : fallbackColor;
-  ctx.lineWidth = eb.lineWidthEmu
-    ? Math.max(0.5, eb.lineWidthEmu / EMU_PER_PT * ptToPx)
-    : Math.max(0.5, ptToPx * 0.75);
+  ctx.lineWidth = errorBarLineWidthPx(eb, ptToPx);
   ctx.setLineDash(dashPatternForPreset(eb.dash, ctx.lineWidth));
-  const capHalf = Math.max(ctx.lineWidth / 2, 2 * ptToPx);
+  const capHalf = errorBarCapHalfPx(ptToPx);
   for (let ci = 0; ci < n; ci++) {
     if (s.values[ci] == null) continue;
     const pv = plotted(ci);

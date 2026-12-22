@@ -282,10 +282,9 @@ describe('WORD_JUSTIFIED_INTERWORD_COMPRESSION', () => {
   });
 
   it('never compresses a left-aligned line', async () => {
-    // Without compressPunctuation, so the separate left-line xAvg floor
-    // (WORD_LATIN_INTERWORD_XAVG_FLOOR, from the face's measured average
-    // width when its tables are unreadable) cannot fit the word either.
-    const [first] = await renderLines(paragraph(CONTROL, 'left'), 236.05, { compatibilityMode: 15 });
+    // Mode 15 with compressPunctuation: Word moves `valley` 0.26pt over, and
+    // WORD_LATIN_INTERWORD_XAVG_FLOOR belongs to the modes below 15.
+    const [first] = await renderLines(paragraph(CONTROL, 'left'), 236.05);
     expect(words(first).at(-1)).toBe('the');
   });
 

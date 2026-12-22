@@ -4031,6 +4031,8 @@ mod revision_mark_tests {
                     author: None,
                     date: None,
                     typography_id: Default::default(),
+                    paired_move: false,
+                    inserted_by: None,
                 }),
                 ..TextRun::default()
             }))],

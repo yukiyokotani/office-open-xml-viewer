@@ -1144,6 +1144,7 @@ fn push_ruby(
         hps_raise_pt: Some(raise_pt),
         typography: Some(docx_model::RubyTypographyWire {
             align: valid(form.align.to_string()),
+            run_font_size_pt: None,
             base_font_size_pt: valid_pt(base_size),
             raise_pt: valid_pt(raise_pt),
             language: TypographyValueWire::default(),
@@ -1189,6 +1190,8 @@ fn retain_field_revisions(
                     author: wire.author.clone(),
                     date: wire.date.clone(),
                     typography_id: wire.id.clone(),
+                    paired_move: wire.paired_move,
+                    inserted_by: wire.inserted_by.clone(),
                 }),
             _ => None,
         };

@@ -31,6 +31,7 @@ use ooxml_common::line::{
     parse_line_properties, LineDash, LineEnd, LineJoin, LinePaint, LineProperties,
 };
 use ooxml_common::ns::{is_diagram_uri, is_pml_ole_uri};
+use ooxml_common::retained_package::FormatPackage;
 use ooxml_common::units::EMU_PER_PX_96DPI;
 use std::collections::HashMap;
 

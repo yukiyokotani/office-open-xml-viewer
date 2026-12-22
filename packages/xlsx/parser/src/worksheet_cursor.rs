@@ -15,6 +15,7 @@ use std::rc::Rc;
 use ooxml_common::bounded_xml::BoundedXmlReader;
 use ooxml_common::bounded_xml::MCE_NS;
 use ooxml_common::ns::is_x_ns;
+use ooxml_common::retained_package::FormatPackage;
 #[cfg(test)]
 use quick_xml::events::{BytesStart, Event};
 
@@ -33,8 +34,7 @@ use crate::{
 pub(super) const WORKSHEET_CURSOR_PULL_ROWS: usize = 128;
 pub(super) const WORKSHEET_CURSOR_TARGET_PROJECTED_BYTES: usize = 1024 * 1024;
 
-type ProductionProjector =
-    WorksheetRowProjector<std::io::BufReader<Box<dyn Read>>, Rc<[SharedString]>, Rc<[String]>>;
+type ProductionProjector = WorksheetRowProjector<Box<dyn Read>, Rc<[SharedString]>, Rc<[String]>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WorksheetCursorState {
@@ -921,7 +921,7 @@ mod tests {
     fn preview_and_cursor_charge_both_inflations_without_double_counting_distinct_bytes() {
         let xml = worksheet(70_000, "</sheetData></worksheet>");
         let bytes = xml.len() as u64;
-        let mut archive = crate::open_zip_with_limits(package(&xml), Some(bytes), Some(bytes))
+        let mut archive = XlsxZip::open_container(package(&xml), Some(bytes), Some(bytes))
             .expect("one inflated entry fits both configured limits");
         archive.begin_operation("parse-sheet").unwrap();
         let preview = archive
@@ -932,8 +932,7 @@ mod tests {
         assert_eq!(archive.usage().distinct_inflated_bytes, bytes);
         assert_eq!(
             archive
-                .operation
-                .active()
+                .active_operation()
                 .unwrap()
                 .usage()
                 .unwrap()
@@ -952,8 +951,7 @@ mod tests {
         assert_eq!(archive.usage().distinct_inflated_bytes, bytes);
         assert_eq!(
             archive
-                .operation
-                .active()
+                .active_operation()
                 .unwrap()
                 .usage()
                 .unwrap()
@@ -985,8 +983,7 @@ mod tests {
                     batches.push(rows);
                     inflated_snapshots.push(
                         archive
-                            .operation
-                            .active()
+                            .active_operation()
                             .unwrap()
                             .usage()
                             .unwrap()
@@ -1013,7 +1010,7 @@ mod tests {
             "the same operation continues inflating after earlier row pulls"
         );
         assert!(tail.shell_xml.contains("<sheetData></sheetData>"));
-        assert!(archive.operation.active().unwrap().usage().is_some());
+        assert!(archive.active_operation().unwrap().usage().is_some());
         archive.finish_operation().expect("same operation finishes");
     }
 
@@ -1162,6 +1159,6 @@ mod tests {
             Err(error) => error,
         };
         assert_eq!(error, "xlsx package operation is not active");
-        assert!(!archive.operation.is_active());
+        assert!(!archive.has_active_operation());
     }
 }

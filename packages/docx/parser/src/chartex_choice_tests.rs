@@ -1,6 +1,7 @@
 //! Synthetic package tests exercise both production parsing paths.
 use crate::document_projector::STREAMED_XML_EVENT_BYTES;
 use crate::parser;
+use ooxml_common::retained_package::FormatPackage;
 use std::io::{Cursor, Write};
 
 const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex" xmlns:cx1="http://schemas.microsoft.com/office/drawing/2015/9/8/chartex" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:u="urn:unsupported" xmlns:v="urn:schemas-microsoft-com:vml""#;
@@ -103,7 +104,7 @@ fn compatibility_package(run: &str, root_attrs: &str) -> Vec<u8> {
     ])
 }
 fn outcome(data: &[u8], streaming: bool) -> serde_json::Value {
-    let mut zip = parser::open_document_package(data.to_vec(), None, None, None, None).unwrap();
+    let mut zip = parser::Zip::open_package(data.to_vec(), None, None, None, None).unwrap();
     let result = zip.run_operation(
         "matrix",
         if streaming {

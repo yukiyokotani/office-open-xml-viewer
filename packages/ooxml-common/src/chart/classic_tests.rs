@@ -2361,6 +2361,84 @@ mod tests {
         assert!(!of_pie.split_type_authored);
         assert!(!of_pie.split_pos_authored);
         assert_eq!(of_pie.second_pie_size_percent, 75.0);
+        // PowerPoint lays an omitted c:gapWidth out as 100, unlike the schema
+        // default of a present element without c:gapWidth/@val.
+        assert_eq!(of_pie.gap_width_percent, 100.0);
+        // Two source points plus the aggregate slice.
+        let points = m
+            .classic_varying_point_chart_style_roles
+            .expect("point-domain roles")["dataPoint"]
+            .fill_formatting_indices
+            .clone();
+        assert_eq!(points, Some(vec![0, 1, 2]));
+    }
+
+    #[test]
+    fn parse_chart_part_ofpie_varies_accents_once_the_aggregate_repeats_one() {
+        let data_point = |kind: &str, count: usize| {
+            let points = (0..count)
+                .map(|index| format!(r#"<c:pt idx="{index}"><c:v>1</c:v></c:pt>"#))
+                .collect::<String>();
+            let group = format!(
+                r#"<c:{kind}><c:varyColors val="1"/><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numLit><c:ptCount val="{count}"/>{points}</c:numLit></c:val></c:ser></c:{kind}>"#
+            );
+            let xml = chart_space_with_group(&group);
+            let document = chart_space_of(&xml);
+            parse_chart_part(
+                document.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("chart parses")
+            .classic_varying_point_chart_style_roles
+            .expect("point-domain roles")["dataPoint"]
+                .clone()
+        };
+        let color = |style: &ChartExElementStyle, index: usize| {
+            style.fill_colors.as_ref().expect("fill colors")[index].clone()
+        };
+
+        // Measured in PowerPoint for accent 1 = 4472C4: the first slice is
+        // shaded and the aggregate is tinted.
+        let six = data_point("ofPieChart", 6);
+        assert_eq!(color(&six, 0).as_deref(), Some("3B64AD"));
+        assert_eq!(color(&six, 1).as_deref(), Some("D26E2A"));
+        assert_eq!(color(&six, 6).as_deref(), Some("8FA2D4"));
+        assert_eq!(six.fill_semantic_fallback_indices, None);
+        // Fewer points leave every slice, the aggregate too, on a plain accent.
+        assert_eq!(
+            color(&data_point("ofPieChart", 1), 0).as_deref(),
+            Some("4472C4")
+        );
+        assert_eq!(
+            color(&data_point("ofPieChart", 1), 1).as_deref(),
+            Some("ED7D31")
+        );
+        // Ordinary pies keep the semantic fallback.
+        assert_eq!(
+            data_point("pieChart", 7).fill_semantic_fallback_indices,
+            Some(vec![6])
+        );
+    }
+
+    #[test]
+    fn parse_chart_part_ofpie_gap_width_without_val_keeps_the_schema_default() {
+        let group = format!(
+            r#"<c:ofPieChart><c:ofPieType val="pie"/>{CH13_SER}<c:gapWidth/></c:ofPieChart>"#
+        );
+        let xml = chart_space_with_group(&group);
+        let document = chart_space_of(&xml);
+        let model = parse_chart_part(
+            document.root_element(),
+            &ChartParseContext {
+                color_resolver: Some(&FixtureResolver),
+                ..Default::default()
+            },
+        )
+        .expect("ofPie parses");
+        assert_eq!(model.of_pie.expect("ofPie").gap_width_percent, 150.0);
     }
 
     #[test]

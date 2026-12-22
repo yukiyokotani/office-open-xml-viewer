@@ -8,10 +8,16 @@ interface TextCall {
   rotation: number;
   translateX: number;
   translateY: number;
+  fillStyle: string;
 }
 
-function recordingContext(): { ctx: CanvasRenderingContext2D; texts: TextCall[] } {
+function recordingContext(): {
+  ctx: CanvasRenderingContext2D; texts: TextCall[]; frameWidths: number[];
+  frameRects: number[][];
+} {
   const texts: TextCall[] = [];
+  const frameWidths: number[] = [];
+  const frameRects: number[][] = [];
   const state: Record<string, unknown> = {
     font: '10px sans-serif',
     fillStyle: '#000',
@@ -37,6 +43,7 @@ function recordingContext(): { ctx: CanvasRenderingContext2D; texts: TextCall[] 
             rotation: Number(state.rotation),
             translateX: Number(state.translateX),
             translateY: Number(state.translateY),
+            fillStyle: String(state.fillStyle),
           });
         case 'save':
           return () => stack.push({
@@ -55,7 +62,12 @@ function recordingContext(): { ctx: CanvasRenderingContext2D; texts: TextCall[] 
           return (angle: number) => { state.rotation = Number(state.rotation) + angle; };
         case 'beginPath': case 'closePath': case 'fill': case 'stroke':
         case 'moveTo': case 'lineTo': case 'arc': case 'rect': case 'clip':
-        case 'fillRect': case 'strokeRect': case 'clearRect': case 'strokeText':
+        case 'strokeRect':
+          return (...rect: number[]) => {
+            if (state.strokeStyle === '#FF0000') frameRects.push(rect);
+            if (state.strokeStyle === '#FF0000') frameWidths.push(Number(state.lineWidth));
+          };
+        case 'fillRect': case 'clearRect': case 'strokeText':
           return () => undefined;
         case 'translate':
           return (x: number, y: number) => {
@@ -77,6 +89,8 @@ function recordingContext(): { ctx: CanvasRenderingContext2D; texts: TextCall[] 
   return {
     ctx: new Proxy(state, handler) as unknown as CanvasRenderingContext2D,
     texts,
+    frameWidths,
+    frameRects,
   };
 }
 
@@ -215,5 +229,65 @@ describe('axis-title compatibility defaults', () => {
     // 10×56, so edge coordinates (8,26) place its centre at (13,54).
     expect(call.translateX).toBeCloseTo(13);
     expect(call.translateY).toBeCloseTo(54);
+  });
+});
+
+describe('filled title frames', () => {
+  const frame = {
+    fillColors: ['FFF2CC'], fillPaintAuthored: true,
+    lineColors: ['FF0000'], linePaintAuthored: true, lineWidthEmu: 25_400,
+  };
+
+  const chartStyleRoles = { title: {}, axisTitle: {} };
+
+  it('paints each title in its text color over its own fill', () => {
+    const { ctx, texts } = recordingContext();
+    renderChart(ctx, model({
+      chartStyleRoles,
+      title: 'Chart title', titleFontColor: '112233', titleStyle: frame,
+      catAxisTitle: 'Category title', catAxisTitleFontColor: '445566', catAxisTitleStyle: frame,
+      valAxisTitle: 'Value title', valAxisTitleFontColor: '778899', valAxisTitleStyle: frame,
+    }), WIDE, 1);
+    expect(titleCall(texts, 'Chart title').fillStyle).toBe('#112233');
+    expect(titleCall(texts, 'Category title').fillStyle).toBe('#445566');
+    expect(titleCall(texts, 'Value title').fillStyle).toBe('#778899');
+  });
+
+  it.each([null, 2_000])('strokes the axis-title outline in points at font size %s', size => {
+    const { ctx, frameWidths } = recordingContext();
+    renderChart(ctx, model({
+      chartStyleRoles,
+      catAxisTitle: 'Category title', catAxisTitleStyle: frame, catAxisTitleFontSizeHpt: size,
+    }), WIDE, 2);
+    expect(frameWidths).toEqual([4]);
+  });
+
+  it('sizes the frame of a mixed title by its tallest run', () => {
+    const { ctx, frameRects } = recordingContext();
+    renderChart(ctx, model({
+      chartStyleRoles, title: 'Big small', titleStyle: frame, titleFontSizeHpt: 1000,
+      titleRichRuns: [{ text: 'Big', fontSizeHpt: 4000 }, { text: ' small' }],
+    }), WIDE, 1);
+    expect(frameRects[0]![3]).toBeCloseTo(40 * 1.2 + 3);
+  });
+
+  // PowerPoint control exports (chart-2332-titles): 3 pt beside the text, 1.5 pt
+  // above and below a line box of at least 1.2 em.
+  it.each([1, 2])('keeps the frame clear of the text at %i px per point', ptToPx => {
+    const { ctx, texts, frameRects } = recordingContext();
+    renderChart(ctx, model({
+      chartStyleRoles,
+      title: 'Chart title', titleStyle: frame, titleFontSizeHpt: 1000,
+      catAxisTitle: 'Category title', catAxisTitleStyle: frame, catAxisTitleFontSizeHpt: 1000,
+    }), WIDE, ptToPx);
+    expect(frameRects).toHaveLength(2);
+    for (const title of ['Chart title', 'Category title']) {
+      const call = texts.find(text => text.text === title)!;
+      ctx.font = call.font;
+      const width = ctx.measureText(title).width;
+      const rect = frameRects.find(([, , w]) => Math.abs(w - width - 6 * ptToPx) < 0.001);
+      expect(rect).toBeDefined();
+      expect(rect![3]).toBeCloseTo((12 + 3) * ptToPx);
+    }
   });
 });

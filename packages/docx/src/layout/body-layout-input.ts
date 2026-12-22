@@ -24,7 +24,8 @@ import {
 import type { DeepReadonly, LayoutDiagnostic, SourceRef } from './types.js';
 import type { LayoutParagraphBlock } from './layout-source-store.js';
 import {
-  wordContinuousSectionRole,
+  wordSectionMarkRole,
+  wordSectionStartReplacesPageBreak,
   wordHiddenParagraphPageBreakEntries,
 } from './body-pagination-compatibility.js';
 
@@ -182,9 +183,12 @@ export interface BodyParagraphSourceInput {
    * ranges) and no numbering,
    * borders or shading. */
   readonly markOnly?: true;
-  /** Mutually exclusive Word/LibreOffice section-mark spacing interop role
-   * (WORD_CONTINUOUS_SECTION_MARK_SPACING). */
-  readonly continuousSectionRole?:
+  /** Bookmarks (§17.13.6.2) of an inkless paragraph. A mark that is not laid
+   * out (sectionMarkRole 'collapse-mark') leaves them to the next section. */
+  readonly bookmarks?: readonly string[];
+  /** Mutually exclusive Word/LibreOffice section-mark interop role
+   * (WORD_CONTINUOUS_SECTION_MARK_SPACING, WORD_SECTION_MARK_PAGE_BREAK). */
+  readonly sectionMarkRole?:
     | 'collapse-mark'
     | 'drop-previous-after';
   readonly pageOwnedAnchorOccurrenceIds?: readonly string[];
@@ -226,6 +230,9 @@ export interface BodySectionLayoutInput {
   readonly pageBordersAuthored: boolean;
   readonly pageBorders: DeepReadonly<PageBorders> | null;
   readonly pageLayout: DeepReadonly<SectionPageLayoutPolicy>;
+  /** Bookmarks of the collapsed mark that ends the section before: they
+   * resolve to the place where this section starts. */
+  readonly openingBookmarks?: readonly string[];
 }
 
 export type BodyLayoutSequenceEntryFor<TSection> =
@@ -253,6 +260,9 @@ export type BodyLayoutSequenceEntryFor<TSection> =
       breakLineSplitMark?: true;
       /** The splitter discarded preserved spaces before this break. */
       breakLineSpaces?: true;
+      /** WORD_SECTION_MARK_PAGE_BREAK: the following section start opens the
+       * page this break asks for. */
+      sectionStartReplacesBreak?: true;
     }>
   | Readonly<{
       kind: 'begin-section';
@@ -266,6 +276,9 @@ export type BodyLayoutSequenceEntryFor<TSection> =
       /** The authored families the break line is measured with (parser-model
        * breakLineFamilies). */
       breakLineFamilies?: readonly string[];
+      /** The section before ends in a paragraph mark that would stand alone
+       * on the page a page break or its pageBreakBefore opens. */
+      endingMarkAlone?: true;
     }>
   | Readonly<{
       kind: 'consume-source';
@@ -533,6 +546,7 @@ export function projectBodyLayoutInput(acquired: BodyLayoutAcquisitionInput): Bo
       section.pageLayout,
     )),
   );
+  const markCollapses = acquired.compat.loneSectionMarkCollapses;
   const hiddenPageBreaks = wordHiddenParagraphPageBreakEntries(acquired.sequence);
   // The spacing role depends only on the authored section start type, already
   // present in the acquisition sequence. Resolve section owners and roles in
@@ -541,6 +555,13 @@ export function projectBodyLayoutInput(acquired: BodyLayoutAcquisitionInput): Bo
     if (entry.kind === 'begin-section') {
       const section = sections.get(entry.section.sectionOccurrenceId);
       if (!section) throw new Error(`Missing body section owner: ${entry.section.sectionOccurrenceId}`);
+      const mark = acquired.sequence[index - 1];
+      if (mark?.kind === 'body-block' && mark.block.kind === 'paragraph' && mark.block.bookmarks
+        && wordSectionMarkRole(acquired.sequence, index - 1, markCollapses) === 'collapse-mark') {
+        return Object.freeze({
+          ...entry, section: Object.freeze({ ...section, openingBookmarks: mark.block.bookmarks }),
+        });
+      }
       return Object.freeze({ ...entry, section });
     }
     if (entry.kind === 'consume-source') {
@@ -548,14 +569,20 @@ export function projectBodyLayoutInput(acquired: BodyLayoutAcquisitionInput): Bo
         ? Object.freeze({ kind: 'authored-break' as const, source: entry.source, break: 'pageBreakBefore' as const })
         : entry;
     }
-    if (entry.kind !== 'body-block' || entry.block.kind !== 'paragraph') return entry;
-    const continuousSectionRole = wordContinuousSectionRole(acquired.sequence, index);
-    if (continuousSectionRole === undefined) return entry;
+    if (entry.kind === 'authored-break') {
+      return markCollapses && wordSectionStartReplacesPageBreak(acquired.sequence, index)
+        ? Object.freeze({ ...entry, sectionStartReplacesBreak: true as const })
+        : entry;
+    }
+    // Every role belongs to an inkless mark.
+    if (entry.kind !== 'body-block' || entry.block.kind !== 'paragraph' || !entry.block.inkless) return entry;
+    const sectionMarkRole = wordSectionMarkRole(acquired.sequence, index, markCollapses);
+    if (sectionMarkRole === undefined) return entry;
     return Object.freeze({
       ...entry,
       block: Object.freeze({
         ...entry.block,
-        continuousSectionRole,
+        sectionMarkRole,
       }),
     });
   });

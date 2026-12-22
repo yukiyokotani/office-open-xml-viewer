@@ -58,6 +58,8 @@ export interface InternalRunTypographyWire {
   readonly ruby?: Readonly<{
     align: TypographyValueInput<string>;
     baseFontSizePt: TypographyValueInput<number>;
+    /** The resolved size of the run that holds a rightVertical w:ruby. */
+    runFontSizePt?: number;
     raisePt: TypographyValueInput<number>;
     language: TypographyValueInput<string>;
     guideRuns: readonly Readonly<{
@@ -90,6 +92,11 @@ export interface InternalRunTypographyWire {
     id: TypographyValueInput<string>;
     author: string | null;
     date: string | null;
+    /** A `w:moveFrom`/`w:moveTo` that is half of a move: a range of the same
+     * `w:name` exists on the other side (§17.13.5.21-.28). */
+    pairedMove?: true;
+    /** A deletion inside a `w:ins`: that insertion's author, "" if omitted. */
+    insertedBy?: string;
   }>;
 }
 
