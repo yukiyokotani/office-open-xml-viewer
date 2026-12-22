@@ -615,6 +615,11 @@ impl Formatting<'_> {
             let mut chpx = Sprms::new(sets.chpx);
             while let Some((code, operand)) = chpx.next(&mut self.budget)? {
                 match code {
+                    // Text below the minimum size has Word evidence only
+                    // outside table styles.
+                    0x4a43 if u16_at(operand, 0)? < 2 => {
+                        return Err(unsupported("invalid Word character size"));
+                    }
                     0x2a42 | 0x4a43 | 0x4a4f | 0x4a51 | 0x6870 => {
                         let baseline = profile.unconditional.clone();
                         profile.unconditional.apply(code, operand, &baseline)?;

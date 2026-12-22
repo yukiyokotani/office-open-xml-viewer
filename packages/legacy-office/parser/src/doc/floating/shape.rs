@@ -453,6 +453,9 @@ impl<'a> Table<'a> {
                 // Word's DOCX reproduces those callouts from the adjust values
                 // alone (0x80008 on five shapes, 0x40004 on one).
                 0x37f if kind == 51 && value & !0x000c_000c == 0 => {}
+                // The callout gap (2.3.3.2) does not move the leader: Word's
+                // PDFs of a type 42 callout with and without it are the same.
+                0x341 if kind == 42 => {}
                 0x147..=0x150 if !freeform => {
                     legacy_adjust[usize::from(id - 0x147)] = Some(value as i32);
                 }
@@ -1953,6 +1956,15 @@ mod tests {
     fn shape_types_use_the_shared_presets_and_adjust_rules() {
         best_effort();
         // msosptWedgeRectCallout (61) with both adjust values.
+        let gap = |kind| {
+            read(
+                kind,
+                0xa00,
+                &container(&[(0x341, 457_200)], &[], &[]),
+                [9, 9],
+            )
+        };
+        assert!(gap(42).is_ok() && gap(41).is_err());
         let callout = container(&[(0x147, 0x189c), (0x148, 0x5eec)], &[], &[]);
         let facts = read(61, 0xa00, &callout, [9000, 3000]).unwrap();
         assert_eq!(facts.preset, Some("wedgeRectCallout"));

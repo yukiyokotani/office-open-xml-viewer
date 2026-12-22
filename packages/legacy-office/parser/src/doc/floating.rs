@@ -987,9 +987,17 @@ impl Placement {
             let value = u32_at(p, 2)?;
             match key {
                 0x384..=0x387 => {
-                    if value > i32::MAX as u32 {
-                        return Err(unsupported("negative Word picture wrap distance"));
-                    }
+                    // Signed distances (2.3.4.9-2.3.4.12); DrawingML's distT
+                    // to distR are not. Above and below the shape the nearest
+                    // of them, zero, is also the property's default. At the
+                    // sides the two differ, and what Word does is not known.
+                    let value = match (key, value > i32::MAX as u32) {
+                        (_, false) => value,
+                        (0x385 | 0x387, true) => {
+                            crate::rejection::approximated("negative Word picture wrap distance", 0)
+                        }
+                        _ => return Err(unsupported("negative Word picture wrap distance")),
+                    };
                     self.distances[usize::from(key - 0x384)] = value;
                 }
                 0x38f => self.horizontal = value,
@@ -2007,6 +2015,12 @@ mod tests {
                 (0x387, 50_800),
             ],
         );
+        for (key, opens) in [(0x384, false), (0x385, true), (0x386, false), (0x387, true)] {
+            let (word, table) = drawing_with_options(0xac0, 0, &[(key, u32::MAX)]);
+            let read = Store::read(&word, &table, 20)
+                .and_then(|mut store| store.direct_picture(12, &mut usize::MAX.clone()));
+            assert_eq!(read.is_ok(), opens, "{key:#x}");
+        }
         let mut store = Store::read(&word, &table, 20).unwrap();
         let mut budget = usize::MAX;
         let first = store.direct_picture(12, &mut budget).unwrap().unwrap();

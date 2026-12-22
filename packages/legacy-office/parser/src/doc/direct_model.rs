@@ -2414,7 +2414,8 @@ mod tests {
             assert_eq!(run.font_size, f64::from(body_hps.unwrap()) / 2.0);
         }
 
-        let malformed = source_with_typography("Body\r", &sections, None, Some(1), Some(44), None);
+        let malformed =
+            source_with_typography("Body\r", &sections, None, Some(3277), Some(44), None);
         assert!(
             super::super::direct_model(&CompoundFile::open(&malformed).unwrap(), 1024 * 1024,)
                 .is_err()

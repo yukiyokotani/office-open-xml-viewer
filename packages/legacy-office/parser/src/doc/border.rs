@@ -64,6 +64,17 @@ impl Border {
         if side == 0 || side == 1 || side == 4 {
             value[flags] &= !0x40;
         }
+        // BrcType 0xFF (2.9.22): Word prints a paragraph box of this type as
+        // single lines of the stored width and color. It also moved the top
+        // and left line 7 pt outwards; one control does not show what that
+        // distance depends on, so the stored space is kept.
+        let kind = size - 3;
+        if value[kind] == 0xff {
+            value[kind] = crate::rejection::approximated(
+                "unsupported Word border type 0xFF ignore semantics",
+                1,
+            );
+        }
         Self::read(&value[..size], old)
     }
 
@@ -135,9 +146,10 @@ impl Border {
             // MS-DOC 2.9.22 lists 0xFF without a drawing. Direct modern
             // sprmTSetBrc cell assignments are normalized to the single
             // border Word prints before they reach this decoder
-            // (PreparedBorder::read_cell_assignment). Other carriers
-            // (paragraph, row-array, TC80, old and table-style borders) have
-            // no Word evidence yet and stay unsupported. The exact Nil
+            // (PreparedBorder::read_cell_assignment), and so are paragraph
+            // borders (Border::paragraph). Other carriers (row-array, TC80,
+            // old cell and table-style borders) have no Word evidence yet
+            // and stay unsupported. The exact Nil
             // sentinel was handled before interpreting these fields.
             0xff => {
                 return Err(unsupported(
@@ -412,6 +424,15 @@ mod tests {
             raw(&Border::paragraph(&[0, 1, 2, 3, 255, 255, 255, 255], false, 3).unwrap()),
             nil()
         );
+        // Type 0xFF is drawn as a single line on a paragraph only.
+        for (old, bytes) in [
+            (false, &[0x65, 0x43, 0x21, 0, 8, 0xff, 4, 0][..]),
+            (true, &[8, 0xff, 1, 4]),
+        ] {
+            let ignored = Border::paragraph(bytes, old, 0).unwrap().direct_spec();
+            assert_eq!((ignored.style.as_str(), ignored.width), ("single", 1.0));
+            assert!(Border::read(bytes, old).is_err());
+        }
         for kind in [0x1a, 0x1b] {
             assert!(Border::paragraph(&[8, kind, 0, 0], true, 0).is_err());
             assert!(Border::paragraph(&[0, 0, 0, 0, 8, kind, 0, 0], false, 0).is_ok());

@@ -838,9 +838,14 @@ impl Properties {
                 return Ok(true);
             }
             0x4a43 | 0x4a61 => {
-                let size = u16_at(operand, 0)?;
-                if size > 3276 || (code == 0x4a43 && size < 2) {
+                let mut size = u16_at(operand, 0)?;
+                if size > 3276 {
                     return Err(unsupported("invalid Word character size"));
+                }
+                // sprmCHps MUST be at least 2. Word prints text of size 0 at
+                // half a point, which is what size 1 states.
+                if code == 0x4a43 {
+                    size = size.max(1);
                 }
                 (if code == 0x4a43 { "sz" } else { "szCs" }, size.to_string())
             }
