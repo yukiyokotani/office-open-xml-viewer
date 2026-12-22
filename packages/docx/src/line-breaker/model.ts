@@ -834,6 +834,10 @@ export interface LayoutLine {
    * natural advances stay intact; layout applies this slack once to paint. */
   justifiedCompressionPx?: number;
   gapPlan?: import('./line-gaps.js').LineGapPlan;
+  /** Justified line whose final mark hangs past the band (§17.3.1.21): the
+   * advance of that mark (px), which justification leaves outside the band
+   * (WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND). */
+  hangingMarkPx?: number;
   /** Pass-local physical identity: gap fragments share it even if vertical
    * rounding makes distinct physical lines have equal numeric tops. */
   physicalLineIndex?: number;

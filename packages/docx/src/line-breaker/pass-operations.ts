@@ -1253,12 +1253,28 @@ const CLUSTER_EXTEND_RE = /^[\p{M}\u200C\u200D\uFE00-\uFE0F\u{E0020}-\u{E007F}\u
  * well only costs the paragraph a second layout with those rules
  * (paragraph-measure.ts). Bounded passes under the tables only. */
 function kinsokuTablesUnsafe(operationState: PassOperationState): boolean {
-  const { breakerState, kinsoku, strAdvance } = operationState;
-  if (operationState.widthPolicy !== 'bounded' || kinsoku.spacedLineStartForbidden === undefined) return false;
+  if (operationState.widthPolicy !== 'bounded' || operationState.kinsoku.spacedLineStartForbidden === undefined) return false;
+  const end = overflowingLineEnd(operationState, / +$/u);
+  // Only a mark the paragraph lets hang past the band counts, in a paragraph
+  // with overflowPunct on: a forbidden leader kept on the line past it is a
+  // placement the established rules decide (and keep, where their table
+  // names it too).
+  return end !== undefined && !fitsLineWidth(end.overflowPx, end.hangingMarkPx);
+}
+
+/** The end of the line about to close when its ink, without the trailing
+ * spaces `spaces` matches, runs past the width its admissions used (the band,
+ * with any accepted interword compression): by how much, and the advance of
+ * its final mark where the paragraph's policy lets that mark hang (0
+ * otherwise). undefined for a line that fits. */
+function overflowingLineEnd(
+  operationState: PassOperationState, spaces: RegExp,
+): Readonly<{ overflowPx: number; hangingMarkPx: number }> | undefined {
+  const { breakerState, strAdvance } = operationState;
   const allowance = operationState.availW() + breakerState.justifiedCompressionPx;
   // The closed width bounds the ink: a line that fits with its trailing
   // spaces needs no measuring.
-  if (fitsLineWidth(breakerState.currentWidth, allowance)) return false;
+  if (fitsLineWidth(breakerState.currentWidth, allowance)) return undefined;
   const line = breakerState.currentLine;
   let ink = breakerState.currentWidth;
   let lastInk: LayoutTextSeg | undefined;
@@ -1266,30 +1282,26 @@ function kinsokuTablesUnsafe(operationState: PassOperationState): boolean {
   for (let index = line.length - 1; index >= 0; index -= 1) {
     const item = line[index]!;
     if (!('text' in item)) break;
-    const trimmed = item.text.replace(/ +$/, '');
+    const trimmed = item.text.replace(spaces, '');
     if (trimmed.length < item.text.length) {
       ink -= strAdvance(item, item.text) - (trimmed.length > 0 ? strAdvance(item, trimmed) : 0);
     }
     if (trimmed.length > 0) { lastInk = item; lastInkText = trimmed; break; }
   }
-  if (fitsLineWidth(ink, allowance)) return false;
-  const lastCp = lastInkText.length > 0 ? lastInkText.codePointAt(lastInkText.length - (
-    lastInkText.length > 1 && /[\uDC00-\uDFFF]$/.test(lastInkText) ? 2 : 1)) : undefined;
-  // Only a mark the paragraph lets hang past the band counts, in a paragraph
-  // with overflowPunct on: a forbidden leader kept on the line past it is a
-  // placement the established rules decide (and keep, where their table
-  // names it too).
-  if (!operationState.overflowPunct || lastInk === undefined || lastCp === undefined) return true;
-  const mark = String.fromCodePoint(lastCp);
+  if (fitsLineWidth(ink, allowance)) return undefined;
+  const end = { overflowPx: ink - allowance, hangingMarkPx: 0 };
+  // A paragraph whose hanging policy hangs no mark grants none.
+  if (!operationState.overflowPunct || lastInk === undefined || operationState.cjkClosingMarkHang === 'none') return end;
+  const mark = String.fromCodePoint(lastInkText.codePointAt(lastInkText.length - (
+    lastInkText.length > 1 && /[\uDC00-\uDFFF]$/.test(lastInkText) ? 2 : 1))!);
   if (!wordIsOverflowPunctuation(mark,
     lastInk.eastAsiaLanguage, lastInk.overflowPunctuationEastAsianRun === true,
     lastInk.script === 'ascii' || lastInk.script === 'highAnsi', lastInk.script === 'complexScript',
-    lastInk.overflowPunctuationBidiLanguage)) return true;
-  // A paragraph whose hanging policy hangs no mark grants none.
-  if (operationState.cjkClosingMarkHang === 'none') return true;
+    lastInk.overflowPunctuationBidiLanguage)) return end;
   // Prefix advances only: the mark's share of its segment's advance.
   const head = lastInkText.slice(0, lastInkText.length - mark.length);
-  return !fitsLineWidth(ink, allowance + strAdvance(lastInk, lastInkText) - (head.length > 0 ? strAdvance(lastInk, head) : 0));
+  end.hangingMarkPx = strAdvance(lastInk, lastInkText) - (head.length > 0 ? strAdvance(lastInk, head) : 0);
+  return end;
 }
 
 /** The base character of the grapheme cluster a line ends with, read back
@@ -1596,6 +1608,7 @@ export function performFlush(
   const listLabelOnly = breakerState.currentLine.length > 0
     && breakerState.currentLine.every(isListLabelItem);
   const unsafe = kinsokuTablesUnsafe(operationState);
+  const lineEnd = operationState.isJustified ? overflowingLineEnd(operationState, /[ \u3000]+$/u) : undefined;
   const cutWord = kinsokuTablesCutWord(operationState) || kinsokuTablesForbiddenEnd(operationState);
   if ((unsafe || cutWord) && operationState.kinsokuTablesStop === true) throw new KinsokuTablesUnsafeStop();
   if (cutWord) breakerState.lines.at(-1)!.kinsokuTablesUnsafe = true;
@@ -1633,6 +1646,8 @@ export function performFlush(
             expansionGaps: withoutLatinIdeographicSpaceGaps(breakerState.currentLine),
           },
         } : {}),
+    ...(lineEnd && lineEnd.hangingMarkPx > 0 && fitsLineWidth(lineEnd.overflowPx, lineEnd.hangingMarkPx)
+      ? { hangingMarkPx: lineEnd.hangingMarkPx } : {}),
     segments: breakerState.currentLine,
     height: h,
     ascent: asc,
