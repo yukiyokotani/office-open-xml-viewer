@@ -542,7 +542,7 @@ fn materialize_component(
         document.root_element(),
         resolver,
         Some(&colors),
-        Some("cycle"),
+        Some(&colors),
         image_resolver,
         ChartImageSource::Theme,
     )

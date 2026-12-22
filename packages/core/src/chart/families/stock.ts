@@ -38,7 +38,7 @@ import {
   measureChartDataTable, drawChartDataTable,
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { axisTickOutwardExtentPx, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, planValueAxis, axisLabelPx, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
+import { axisTickOutwardExtentPx, axisLabelAscentPx, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, planValueAxis, axisLabelPx, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
@@ -127,6 +127,8 @@ export function renderStockChart(
   );
   const catAxFontPx = axisLabelPx(chart.catAxisFontSizeHpt, h, ptToPx);
   const valAxFontPx = axisLabelPx(chart.valAxisFontSizeHpt, h, ptToPx);
+  const catLabelAscentPx = axisLabelAscentPx(ctx, chart, 'cat', catAxFontPx);
+  const valLabelAscentPx = axisLabelAscentPx(ctx, chart, 'val', valAxFontPx);
   const axBands = chartAxisTitleBands(chart, w, h, ptToPx);
   const catTitlePx = axBands.catFontPx;
   const valTitlePx = axBands.valFontPx;
@@ -260,16 +262,17 @@ export function renderStockChart(
       : 0,
   ) / 2;
 
-  // Value labels start beyond their tick marks; 6 px alone is shorter than a
-  // tick mark on a scaled page, which then strikes the label.
-  const valLabelGap = Math.max(6, chart.valAxisHidden || chart.valAxisLineHidden || chart.valAxisTickLabelPos === 'none' ? 0
-    : 2 + axisTickOutwardExtentPx(chart.valAxisMajorTickMark, 'major', undefined, ptToPx));
+  // Fixed label gaps, widened where a tick of a large font would reach the text.
+  const labelGapPx = (gap: number, mode: string | false | null | undefined, ascentPx: number | undefined): number =>
+    Math.max(gap, axisTickOutwardExtentPx(mode || null, 'major', undefined, ptToPx, ascentPx));
+  const valLabelGapPx = labelGapPx(6, !chart.valAxisLineHidden && chart.valAxisMajorTickMark, valLabelAscentPx);
+
   // Fixed gutter terms: library policy, see ChartPad in layout.ts.
   const pad = {
     t: padT + valueLabelTopExtraH,
     r: legRightW + w * 0.05 + secLabelBandW + secTitleBandW,
     b: padB,
-    l: legLeftW + Math.max(valAxFontPx * 2.2 + 4 + valLabelGap + valTitleW, dataTableHeaderW),
+    l: legLeftW + Math.max(valAxFontPx * 2.2 + 4 + valLabelGapPx + valTitleW, dataTableHeaderW),
   };
 
   drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx);
@@ -368,12 +371,12 @@ export function renderStockChart(
     for (const v of plan.majorLines) {
       const gy = toY(v);
       if (drawMajorGrid) strokeValueGridlineH(ctx, px0, pw, gy, v === 0, grid);
-      drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', px0, gy, undefined, undefined, false, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash);
+      drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', px0, gy, undefined, undefined, false, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash, valLabelAscentPx);
       if (drawLabels) {
         ctx.fillStyle = chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555';
         ctx.textAlign = 'right';
         fillAuthoredText(
-          ctx, formatPrimaryValueAxisTick(chart, v, false), px0 - valLabelGap, gy,
+          ctx, formatPrimaryValueAxisTick(chart, v, false), px0 - valLabelGapPx, gy,
           axisLabelLineHeightPx(valAxFontPx),
         );
       }
@@ -382,7 +385,7 @@ export function renderStockChart(
       drawAxisTick(
         ctx, chart.valAxisMinorTickMark, 'val', px0, toY(v),
         undefined, undefined, false, chart.valAxisLineHidden, 'minor', ptToPx,
-        chart.valAxisLineDash,
+        chart.valAxisLineDash, valLabelAscentPx,
       );
     }
   }
@@ -777,7 +780,7 @@ export function renderStockChart(
       ? dateAxisPlan.majorTicks.map(tick => tick.fraction)
       : catTickFractions(chart, n);
     for (const fraction of tickFractions) {
-      drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', py0 + ph, px0 + fraction * pw, stockCatLine.color, stockCatLine.width, false, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);
+      drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', py0 + ph, px0 + fraction * pw, stockCatLine.color, stockCatLine.width, false, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash, catLabelAscentPx);
     }
     for (const entry of labelEntries) {
       const anchor = entry.categoryIndex < 0
@@ -799,7 +802,10 @@ export function renderStockChart(
         ctx,
         label,
         tx,
-        py0 + ph + categoryLabelOffsetPx(5, chart.catAxisLabelOffsetPercent),
+        py0 + ph + labelGapPx(
+          categoryLabelOffsetPx(5, chart.catAxisLabelOffsetPercent),
+          !chart.catAxisLineHidden && chart.catAxisMajorTickMark, catLabelAscentPx,
+        ),
         rotRad,
         axisLabelLineHeightPx(catAxFontPx),
         budget,
@@ -810,7 +816,7 @@ export function renderStockChart(
         drawAxisTick(
           ctx, chart.catAxisMinorTickMark, 'cat', py0 + ph,
           px0 + tick.fraction * pw, undefined, undefined,
-          false, chart.catAxisLineHidden, 'minor', ptToPx, chart.catAxisLineDash,
+          false, chart.catAxisLineHidden, 'minor', ptToPx, chart.catAxisLineDash, catLabelAscentPx,
         );
       }
     }
