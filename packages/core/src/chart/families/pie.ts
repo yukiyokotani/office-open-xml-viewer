@@ -97,8 +97,7 @@ interface OfPiePoint {
 
 /** ECMA-376 §21.2.2.126 pie-of-pie / bar-of-pie. Source point identity stays
  * attached to every detail item; only the primary plot receives one aggregate
- * slice. Automatic geometry is deliberately compact and parameterized solely
- * by the authored gap and second-plot size. */
+ * slice. */
 export function renderOfPieChart(
   ctx: CanvasRenderingContext2D,
   chart: ChartModel,
@@ -148,145 +147,142 @@ export function renderOfPieChart(
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
   const options = chart.ofPie;
   const sizeRatio = Math.max(0.05, Math.min(2, (options?.secondPieSizePercent ?? 75) / 100));
-  const gapUnits = Math.max(0, options?.gapWidthPercent ?? 150) / 100;
-  // The split, secondPieSize and gapWidth follow §21.2.2.126 ofPieChart; the
-  // 44 % height / 90 % width fit is library policy (radial geometry is
-  // application-defined; connector and gap geometry are under audit, C-OFPIE-001).
-  const mainRadius = Math.min(ph * 0.44, (pw * 0.9) / (2 + 2 * sizeRatio + gapUnits));
+  const isBar = options?.type === 'bar';
+  // The split, secondPieSize and gapWidth follow §21.2.2.126 ofPieChart. The
+  // rest was read from PowerPoint control exports: gapWidth is a percentage of
+  // the primary radius, halved for bar-of-pie; the bar is one secondary radius
+  // wide and starts right after the gap; the whole group is centred. The 44 %
+  // height / 90 % width fit is library policy.
+  const gapUnits = Math.max(0, options?.gapWidthPercent ?? 100) / (isBar ? 200 : 100);
+  const detailUnits = isBar ? sizeRatio : 2 * sizeRatio;
+  const groupUnits = 2 + gapUnits + detailUnits;
+  const mainRadius = Math.min(ph * 0.44 / Math.max(1, sizeRatio), pw * 0.9 / groupUnits);
   const detailRadius = mainRadius * sizeRatio;
   if (!(mainRadius > 0) || !(detailRadius > 0)) return;
-  const usedW = 2 * mainRadius + gapUnits * mainRadius + 2 * detailRadius;
-  const left = px0 + (pw - usedW) / 2;
-  const mainCx = left + mainRadius;
-  const detailCx = left + 2 * mainRadius + gapUnits * mainRadius + detailRadius;
+  const mainCx = px0 + (pw - groupUnits * mainRadius) / 2 + mainRadius;
+  const detailLeft = mainCx + (1 + gapUnits) * mainRadius;
   const cy = py0 + ph / 2;
-  const secondaryTotal = secondary.reduce((sum, point) => sum + point.value, 0);
+  const sumOf = (points: OfPiePoint[]): number =>
+    points.reduce((sum, point) => sum + point.value, 0);
+  const secondaryTotal = sumOf(secondary);
   const pointOverrides = indexPointOverrides(source.dataPointOverrides);
-  const mainPoints: OfPiePoint[] = [
-    ...primary,
-    { sourceIndex: secondary[0].sourceIndex, value: secondaryTotal },
-  ];
-
-  const drawPie = (
-    points: OfPiePoint[], cx: number, radius: number,
-  ): { aggregateStart: number; aggregateEnd: number } => {
-    const total = points.reduce((sum, point) => sum + point.value, 0);
-    let angle = -Math.PI / 2;
-    let aggregateStart = angle;
-    let aggregateEnd = angle;
-    for (let index = 0; index < points.length; index++) {
-      const point = points[index];
-      const sweep = total > 0 ? point.value / total * Math.PI * 2 : 0;
-      const pointOverride = pointOverrides.get(point.sourceIndex);
-      const styleIndex = piePointStyleIndex(chart, source, 0, point.sourceIndex);
-      const fallbackColor = pieSliceColor(
-        point.sourceIndex, source, chart.varyColors !== false, 0,
-      );
-      const fillDecision = classicDataPointFillDecision(
-        chart, source, pointOverride, styleIndex, point.sourceIndex,
-      );
-      const sliceStart = angle;
-      const sliceEnd = angle + sweep;
-      paintChartStyleEffects(
-        ctx,
-        chartStyleEffectOwner(pointOverride?.chartexStyle, source.chartexStyle),
-        chartDataPointStyleRole(chart, 'dataPoint', 0),
-        styleIndex,
-        { x: cx - radius, y: cy - radius, w: radius * 2, h: radius * 2 },
-        ptToPx,
-        target => {
-          target.beginPath();
-          target.moveTo(cx, cy);
-          target.arc(cx, cy, radius, sliceStart, sliceEnd);
-          target.closePath();
-          paintClassicDataPointPath(target, fillDecision, {
-            x: cx - radius, y: cy - radius, w: radius * 2, h: radius * 2,
-          }, fallbackColor, ptToPx, shapeRotationDeg);
-          paintClassicPiePointOutline(
-            target, chart, source, pointOverride, styleIndex,
-            '#FFFFFF', ptToPx,
-            { x: cx - radius, y: cy - radius, w: radius * 2, h: radius * 2 },
-            shapeRotationDeg,
-          );
-        },
-      );
-      if (index === points.length - 1) {
-        aggregateStart = angle;
-        aggregateEnd = angle + sweep;
-      }
-      angle += sweep;
-    }
-    return { aggregateStart, aggregateEnd };
-  };
-
-  const aggregateAngles = drawPie(mainPoints, mainCx, mainRadius);
-  let connectorTop = cy - detailRadius;
-  let connectorBottom = cy + detailRadius;
-  if ((options?.type ?? 'pie') === 'bar') {
-    let top = cy - detailRadius;
-    const barW = detailRadius;
-    for (const point of secondary) {
-      const height = secondaryTotal > 0 ? 2 * detailRadius * point.value / secondaryTotal : 0;
-      const bx = detailCx - barW / 2;
-      const pointOverride = pointOverrides.get(point.sourceIndex);
-      const styleIndex = piePointStyleIndex(chart, source, 0, point.sourceIndex);
-      const fallbackColor = pieSliceColor(
-        point.sourceIndex, source, chart.varyColors !== false, 0,
-      );
-      const fillDecision = classicDataPointFillDecision(
-        chart, source, pointOverride, styleIndex, point.sourceIndex,
-      );
-      paintChartStyleEffects(
-        ctx,
-        chartStyleEffectOwner(pointOverride?.chartexStyle, source.chartexStyle),
-        chartDataPointStyleRole(chart, 'dataPoint', 0),
-        styleIndex,
-        { x: bx, y: top, w: barW, h: height },
-        ptToPx,
-        target => {
-          paintClassicDataPointRect(
-            target, fillDecision, { x: bx, y: top, w: barW, h: height },
-            fallbackColor, ptToPx, shapeRotationDeg,
-          );
-          target.beginPath();
-          target.rect(bx, top, barW, height);
-          paintClassicPiePointOutline(
-            target, chart, source, pointOverride, styleIndex,
-            '#FFFFFF', ptToPx, { x: bx, y: top, w: barW, h: height },
-            shapeRotationDeg,
-          );
-        },
-      );
-      top += height;
-    }
-    connectorTop = cy - detailRadius;
-    connectorBottom = cy + detailRadius;
-  } else {
-    drawPie(secondary, detailCx, detailRadius);
-  }
+  // The aggregate ("Other") slice is a point of its own, one past the last
+  // source point: borrowing a secondary point's paint would make the legend
+  // name the wrong category.
+  const aggregateIndex = source.values.length;
+  // It is centred at 3 o'clock, facing the second plot. Both pies run
+  // clockwise from its lower edge.
+  const startAngle = Math.PI * secondaryTotal / (sumOf(primary) + secondaryTotal);
 
   if (options?.seriesLines ?? true) {
+    ctx.save();
     const resolvedSeriesLine = chartStyleRoleLine(
       chart,
       options?.seriesLineStyle ?? {},
       'seriesLine',
     );
-    const paintsSeriesLine = applyDecorationLineStyle(ctx, {
+    if (applyDecorationLineStyle(ctx, {
       ...resolvedSeriesLine,
       color: resolvedSeriesLine.color ?? '808080',
-    }, ptToPx);
-    const fromTop = {
-      x: mainCx + Math.cos(aggregateAngles.aggregateStart) * mainRadius,
-      y: cy + Math.sin(aggregateAngles.aggregateStart) * mainRadius,
-    };
-    const fromBottom = {
-      x: mainCx + Math.cos(aggregateAngles.aggregateEnd) * mainRadius,
-      y: cy + Math.sin(aggregateAngles.aggregateEnd) * mainRadius,
-    };
-    if (paintsSeriesLine) {
-      ctx.beginPath(); ctx.moveTo(fromTop.x, fromTop.y); ctx.lineTo(detailCx - detailRadius, connectorTop); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(fromBottom.x, fromBottom.y); ctx.lineTo(detailCx - detailRadius, connectorBottom); ctx.stroke();
+    }, ptToPx)) {
+      // Each connector runs from an outer corner of the aggregate slice to the
+      // bar's near corner, or along the tangent to the second pie. Office
+      // paints connectors beneath the slices. No control covers an aggregate
+      // over half the pie: its connectors start at the top and bottom of the
+      // pie, so none shows on the far side.
+      const fromAngle = Math.min(startAngle, Math.PI / 2);
+      const fromX = mainCx + Math.cos(fromAngle) * mainRadius;
+      const fromDy = Math.sin(fromAngle) * mainRadius;
+      let toX = detailLeft;
+      let toDy = detailRadius;
+      if (!isBar) {
+        const dx = detailLeft + detailRadius - fromX;
+        const distance = Math.hypot(dx, fromDy);
+        const reach = Math.sqrt(Math.max(0, distance ** 2 - detailRadius ** 2));
+        const angle = Math.asin(Math.min(1, detailRadius / distance))
+          - Math.atan2(fromDy, dx);
+        toX = fromX + Math.cos(angle) * reach;
+        toDy = fromDy + Math.sin(angle) * reach;
+      }
+      for (const side of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(fromX, cy + side * fromDy);
+        ctx.lineTo(toX, cy + side * toDy);
+        ctx.stroke();
+      }
     }
+    ctx.restore();
+  }
+
+  const paintPoint = (
+    sourceIndex: number,
+    bounds: ChartRect,
+    slice?: { start: number; end: number },
+  ): void => {
+    const pointOverride = pointOverrides.get(sourceIndex);
+    const styleIndex = piePointStyleIndex(chart, source, 0, sourceIndex);
+    const fallbackColor = pieSliceColor(sourceIndex, source, chart.varyColors !== false, 0);
+    const fillDecision = classicDataPointFillDecision(
+      chart, source, pointOverride, styleIndex, sourceIndex,
+    );
+    paintChartStyleEffects(
+      ctx,
+      chartStyleEffectOwner(pointOverride?.chartexStyle, source.chartexStyle),
+      chartDataPointStyleRole(chart, 'dataPoint', 0),
+      styleIndex,
+      bounds,
+      ptToPx,
+      target => {
+        if (slice) {
+          const radius = bounds.w / 2;
+          const cx = bounds.x + radius;
+          target.beginPath();
+          target.moveTo(cx, cy);
+          target.arc(cx, cy, radius, slice.start, slice.end);
+          target.closePath();
+          paintClassicDataPointPath(
+            target, fillDecision, bounds, fallbackColor, ptToPx, shapeRotationDeg,
+          );
+        } else {
+          paintClassicDataPointRect(
+            target, fillDecision, bounds, fallbackColor, ptToPx, shapeRotationDeg,
+          );
+          target.beginPath();
+          target.rect(bounds.x, bounds.y, bounds.w, bounds.h);
+        }
+        paintClassicPiePointOutline(
+          target, chart, source, pointOverride, styleIndex,
+          '#FFFFFF', ptToPx, bounds, shapeRotationDeg,
+        );
+      },
+    );
+  };
+  const drawPie = (points: OfPiePoint[], cx: number, radius: number): void => {
+    const total = sumOf(points);
+    let angle = startAngle;
+    for (const point of points) {
+      const end = angle + point.value / total * Math.PI * 2;
+      paintPoint(
+        point.sourceIndex,
+        { x: cx - radius, y: cy - radius, w: radius * 2, h: radius * 2 },
+        { start: angle, end },
+      );
+      angle = end;
+    }
+  };
+
+  drawPie(
+    [...primary, { sourceIndex: aggregateIndex, value: secondaryTotal }], mainCx, mainRadius,
+  );
+  if (isBar) {
+    let top = cy - detailRadius;
+    for (const point of secondary) {
+      const h = 2 * detailRadius * point.value / secondaryTotal;
+      paintPoint(point.sourceIndex, { x: detailLeft, y: top, w: detailRadius, h });
+      top += h;
+    }
+  } else {
+    drawPie(secondary, detailLeft + detailRadius, detailRadius);
   }
   if (legend) {
     drawLegendForLayout(

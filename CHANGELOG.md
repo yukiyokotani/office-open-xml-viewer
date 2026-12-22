@@ -7,6 +7,12 @@ the corresponding minor release.
 
 ## Unreleased
 
+### Added
+
+- **Equations in Node:** `openDocxDocument`, `openPptxPresentation` and
+  `renderSlideNode` take the optional `math` engine of `@silurus/ooxml/math`.
+  It needs a global `Path2D` from the canvas package.
+
 ### Changed
 
 - **Font metrics come only from the drawn face and the document:** the

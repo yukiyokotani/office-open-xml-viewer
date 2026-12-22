@@ -267,8 +267,8 @@ describe('the marks of a "#" fill', () => {
   it('keeps the count, the origin and the spacing of the marks where the canvas cuts the cell', () => {
     const cell = { value: number(123456789), formatCode: '0', size: 8, px: 31 };
     const whole = paint(cell);
-    // The first mark starts 3 px into the cell.
-    const cellX = whole.x[0] - 3;
+    // The marks take 27 of the cell's 31 px, centred.
+    const cellX = whole.x[0] - 2;
     // Whatever the device pixel ratio of the backing store.
     for (const dpr of [0.5, 0.8, 1, 1.25, 2]) {
       // A canvas that ends inside the trailing inset of the cell cuts no mark.
@@ -280,7 +280,7 @@ describe('the marks of a "#" fill', () => {
       }
       // One that ends inside the fourth mark (5.4 px each) leaves out the
       // fifth and moves nothing.
-      const fourth = paint({ ...cell, canvasWidth: cellX + 3 + 20, dpr });
+      const fourth = paint({ ...cell, canvasWidth: cellX + 2 + 20, dpr });
       expect(fourth.texts, `at ${dpr}`).toEqual(['####']);
       expect(fourth.scaleX).toEqual(whole.scaleX);
       expect(fourth.x).toEqual(whole.x);

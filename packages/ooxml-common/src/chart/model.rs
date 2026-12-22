@@ -885,7 +885,9 @@ pub struct ChartModel {
     pub theme_minor_font_latin: Option<String>,
     /// `<c:date1904>` (ECMA-376 §21.2.2.38). `true` = the chart's serial dates
     /// resolve against the 1904 date system. Omitted from JSON when false (the
-    /// default 1900 system) for wire parity.
+    /// default 1900 system) for wire parity. An absent element means 1904 in
+    /// documents and presentations, except those of Office 2007. An xlsx chart carries the date
+    /// system of its workbook instead: Excel ignores the element.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub date1904: bool,
     /// `<c:chart><c:dispBlanksAs val>` (ECMA-376 §21.2.2.42) — how blank cells
@@ -1148,8 +1150,9 @@ pub struct ChartModel {
     /// the renderer then falls back to its own `CHART_PALETTE`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chartex_accents: Option<Vec<String>>,
-    /// Total color set from the linked Chart Colors part: contained colors
-    /// repeated for every authored variation (MS-ODRAWXML §2.8.3.2).
+    /// Colors of the automatically colored objects, from the linked Chart
+    /// Colors part. A linear `meth` is already applied, so an object takes the
+    /// entry at its index modulo the length under every method.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chartex_color_palette: Option<Vec<Option<String>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1955,7 +1958,7 @@ pub struct ChartDataPointOverride {
 }
 
 /// Mirror of TS `ChartDataLabelOverride`.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ChartDataLabelOverride {

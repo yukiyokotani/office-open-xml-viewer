@@ -242,7 +242,8 @@ describe('canonical Canvas paint resource handlers', () => {
 
     expect(operations).toEqual(expect.arrayContaining([
       { name: 'fillRect', args: [10, 20, 120, 80] },
-      { name: 'strokeRect', args: [10.5, 20.5, 119, 79] },
+      // A 1 pt outline: 0.75 pt of it inside the frame, the rest outside.
+      { name: 'strokeRect', args: [10.375, 20.375, 119.25, 79.25] },
       { name: 'fillText', args: ['(no data)', 70, 60] },
     ]));
   });

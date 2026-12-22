@@ -45,6 +45,10 @@ export interface ChartLegendReserve {
    * no row although the band was built for one. A capped band counts with
    * {@link legendRowsFitting}. */
   rowCount?: number;
+  /** Bottom legends with a margin below them: the height of the legend box at
+   * the top of `reserveH`. Kept, not subtracted back, so that roundoff cannot
+   * cost the box a row. */
+  boxH?: number;
   /** Left/right legends: whether the column holds the widest measured entry
    * (false when the 30% cap cut it). Paint then knows the widest text fits,
    * whatever roundoff recovering it from the column width introduces. */
@@ -68,6 +72,34 @@ export interface ChartLegendMetrics {
   itemGap: number;
   horizontalPadding: number;
   verticalPadding: number;
+  /** Free space kept between a bottom legend's box and the chart edge; ignored
+   * on the other sides. */
+  bottomMargin?: number;
+}
+
+/** Distance from the text of an automatic bottom or right legend to the chart
+ *  edge. Windows Office PDFs (Excel, PowerPoint, Word) keep 9.5 to 9.8 pt below
+ *  the line box of a bottom legend with 7 to 10 pt text, the same in every
+ *  chart family measured, 3-D bars included; the text of a right legend with 8
+ *  or 10 pt text ends 9.6 to 10.3 pt from the edge. No PDF of a top, left or
+ *  top-right legend was available, so those keep the library's padding, as
+ *  ChartEx and 3-D side legends do. */
+export const LEGEND_EDGE_MARGIN_PT = 9.6;
+
+/** Library policy: a chart no taller than this keeps its few points for the
+ *  plot, which a title and the margin together would remove. The margin grows
+ *  with the height above it; the smallest chart measured, 108 pt, has it all. */
+const LEGEND_BOTTOM_MARGIN_MIN_CHART_PT = 75;
+
+/** Free space below the default box of a bottom legend in a chart `h` px high.
+ *  The box already ends half its vertical padding below the last row, whose
+ *  height stands for the line box of its text. A manual layout starts from the
+ *  same box and leaves the plot where the automatic legend does. */
+export function legendBottomMarginPx(
+  h: number, ptToPx: number, verticalPadding: number,
+): number {
+  const edgePt = Math.min(LEGEND_EDGE_MARGIN_PT, h / ptToPx - LEGEND_BOTTOM_MARGIN_MIN_CHART_PT);
+  return Math.max(0, edgePt * ptToPx - verticalPadding / 2);
 }
 
 /** Greedily pack source-order legend items into rows that fit `maxWidth`.
@@ -278,14 +310,17 @@ export function chartLegendReserve(
     metrics.itemGap,
   ).length;
   const desiredHeight = rowCount * metrics.rowHeight + metrics.verticalPadding;
-  const reserveH = Math.min(h * 0.3, desiredHeight);
+  const boxH = Math.min(h * 0.3, desiredHeight);
+  // The margin takes only what the rows leave of the 30 % cap.
+  const bottomMargin = side === 'b' ? Math.min(h * 0.3 - boxH, metrics.bottomMargin ?? 0) : 0;
   return {
     side,
     reserveW: 0,
-    reserveH,
-    rowCount: reserveH === desiredHeight
+    reserveH: boxH + bottomMargin,
+    rowCount: boxH === desiredHeight
       ? rowCount
-      : Math.min(rowCount, legendRowsFitting(reserveH, metrics.rowHeight, metrics.verticalPadding)),
+      : Math.min(rowCount, legendRowsFitting(boxH, metrics.rowHeight, metrics.verticalPadding)),
+    ...(bottomMargin > 0 ? { boxH } : {}),
   };
 }
 

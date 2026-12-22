@@ -81,11 +81,10 @@ export function categoryLabelAnchorFraction(
   reversed: boolean,
   alignment: CategoryLabelAlignment,
 ): CategoryLabelAnchor {
-  // Omission preserves the chart family's established tick anchor. In
-  // particular, a mid-category axis labels the endpoint tick itself; treating
-  // omission as an authored `ctr` would instead move the end labels halfway
-  // into their neighbouring intervals.
-  if (alignment == null) {
+  // Centered labels, authored or by omission, stand on the category point. On a
+  // mid-category axis that is the tick, also for the end labels: PowerPoint
+  // control exports (lblAlgn="ctr") center them on the plot edges.
+  if (alignment !== 'l' && alignment !== 'r') {
     return {
       fraction: categoryPositionFraction(index, count, between, reversed),
       textAlign: 'center',
@@ -111,8 +110,7 @@ export function categoryLabelAnchorFraction(
     start = reversedStart;
   }
   if (alignment === 'l') return { fraction: start, textAlign: 'left' };
-  if (alignment === 'r') return { fraction: end, textAlign: 'right' };
-  return { fraction: (start + end) / 2, textAlign: 'center' };
+  return { fraction: end, textAlign: 'right' };
 }
 
 /**

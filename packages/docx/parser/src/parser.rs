@@ -6,13 +6,14 @@ use ooxml_common::depth::{parse_guarded, DepthGuard};
 use ooxml_common::drawing::{parse_xsd_bool, DrawingGroupSpec, DrawingGroupTransform, DrawingRect};
 use ooxml_common::fill::{parse_fill_rect, parse_tile};
 use ooxml_common::ns::{attr_ns, is_w_ns, is_wp_ns, math, relationships, wordprocessingml};
-use ooxml_common::package_session::{
-    PackageEntryStream, PackageOperation, PackageSessionHandle, RetainedPackageOperation,
-};
+use ooxml_common::package_session::PackageEntryStream;
 use ooxml_common::rels::{
     parse_rels as parse_opc_rels, relationship_part_path, resolve_part_name, RelTarget, TargetMode,
 };
-use ooxml_common::resource::ResourceUsage;
+use ooxml_common::resource::OoxmlFormat;
+use ooxml_common::retained_package::{
+    read_zip_bytes, read_zip_string, FormatPackage, RetainedPackage,
+};
 // Production parses go through `ooxml_common::depth::parse_guarded` (depth-guarded
 // before retaining a DOM). The `XmlDoc` alias survives only for
 // the in-module unit tests, which parse trusted, hand-written fixtures directly.
@@ -27,6 +28,7 @@ use crate::break_line_source::BreakLineSource;
 use crate::chart_compatibility::apply_word_classic_chart_space_frame;
 use crate::document_projector::{DocumentBodyPlan, DocumentBodyProjector};
 use crate::drawing_compatibility::apply_word_direct_group_rect;
+use crate::move_ranges::{is_paired_move, with_paired_moves, MoveRanges, PairedMoves};
 use crate::numbering::{
     validate_level_definitions, validate_paragraph_ilvls, word_level_use, LevelDef, NumberingMap,
     WORD_ILVL_ERROR_PREFIX,
@@ -95,8 +97,7 @@ const DEFAULT_FONT_SIZE: f64 = 10.0; // pt fallback
 /// call owns one explicit operation. Focused parser tests lazily receive a
 /// compatibility operation while using the same bounded decoder path.
 pub(crate) struct Zip {
-    session: PackageSessionHandle,
-    operation: RetainedPackageOperation,
+    package: RetainedPackage,
 }
 
 impl Zip {
@@ -104,60 +105,26 @@ impl Zip {
     pub(crate) fn new(source: std::io::Cursor<Vec<u8>>) -> Result<Self, String> {
         open_zip(source.into_inner())
     }
-
-    pub(crate) fn begin_operation(&mut self, name: &str) -> Result<(), String> {
-        self.operation.begin(&self.session, name)
-    }
-
-    pub(crate) fn operation(&mut self) -> Result<&PackageOperation, String> {
-        #[cfg(test)]
-        let compatibility_name = Some("docx-parser-compat");
-        #[cfg(not(test))]
-        let compatibility_name = None;
-        self.operation.operation(&self.session, compatibility_name)
-    }
-
-    pub(crate) fn operation_usage(&self) -> Option<ResourceUsage> {
-        self.operation.usage()
-    }
-
-    pub(crate) fn usage(&self) -> ResourceUsage {
-        self.session.usage()
-    }
-
-    pub(crate) fn finish_operation(&mut self) -> Result<(), String> {
-        self.operation.finish()
-    }
-
-    pub(crate) fn cancel_operation(&mut self) {
-        self.operation.cancel();
-    }
-
-    pub(crate) fn run_operation<T>(
-        &mut self,
-        name: &str,
-        run: impl FnOnce(&mut Self) -> Result<T, String>,
-    ) -> Result<T, String> {
-        self.begin_operation(name)?;
-        let _resource_scope = self.operation()?.resource_scope()?;
-        let result = run(self);
-        self.operation.settle(&self.session, result)
-    }
-
-    pub(crate) fn assert_healthy(&self) -> Result<(), String> {
-        self.session.assert_healthy()
-    }
-
-    /// Stored ZIP item name of the part equivalent to `path` (ECMA-376 Part 2
-    /// §6.2.2.3: ASCII case folding and percent-encoded unreserved
-    /// characters). Consults only the central directory; nothing is inflated.
-    fn entry_name(&self, path: &str) -> Option<String> {
-        self.session.entry_name(path)
-    }
 }
 
-fn read_zip_string(zip: &mut Zip, path: &str) -> Result<String, String> {
-    zip.operation()?.read_string(path)
+impl FormatPackage for Zip {
+    const FORMAT: OoxmlFormat = OoxmlFormat::Docx;
+    #[cfg(test)]
+    const COMPATIBILITY_OPERATION: Option<&'static str> = Some("docx-parser-compat");
+    #[cfg(not(test))]
+    const COMPATIBILITY_OPERATION: Option<&'static str> = None;
+
+    fn from_retained(package: RetainedPackage) -> Self {
+        Self { package }
+    }
+
+    fn retained(&self) -> &RetainedPackage {
+        &self.package
+    }
+
+    fn retained_mut(&mut self) -> &mut RetainedPackage {
+        &mut self.package
+    }
 }
 
 fn open_document_body_projector(
@@ -172,10 +139,6 @@ fn open_document_body_projector(
         Some(reporter),
         rids,
     ))
-}
-
-pub(crate) fn read_zip_bytes(zip: &mut Zip, path: &str) -> Result<Vec<u8>, String> {
-    zip.operation()?.read_bytes(path)
 }
 
 /// Section-level header/footer references collected from sectPr.
@@ -957,6 +920,39 @@ mod private_typography_wire_tests {
         assert_eq!(ruby["guideRuns"][0]["rtl"], false);
         assert_eq!(ruby["guideRuns"][0]["cs"], false);
         assert!(ruby["guideRuns"][0]["fontHint"].is_null());
+        assert!(ruby.get("runFontSizePt").is_none());
+    }
+
+    #[test]
+    fn right_vertical_ruby_keeps_the_size_of_the_run_that_holds_it() {
+        let styles = StyleMap::parse(
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="18"/></w:rPr></w:rPrDefault></w:docDefaults>
+              <w:style w:type="character" w:styleId="Mid"><w:rPr><w:sz w:val="26"/></w:rPr></w:style>
+            </w:styles>"#,
+        );
+        for (run_properties, expected) in [
+            ("", 9.0),
+            (r#"<w:rPr><w:rStyle w:val="Mid"/></w:rPr>"#, 13.0),
+            (r#"<w:rPr><w:sz w:val="60"/></w:rPr>"#, 30.0),
+        ] {
+            let paragraph = parse_p(
+                &format!(
+                    r#"<w:r>{run_properties}<w:ruby>
+                      <w:rubyPr><w:rubyAlign w:val="rightVertical"/><w:hps w:val="20"/><w:hpsBaseText w:val="80"/></w:rubyPr>
+                      <w:rt><w:r><w:t>かん</w:t></w:r></w:rt>
+                      <w:rubyBase><w:r><w:rPr><w:sz w:val="40"/></w:rPr><w:t>漢</w:t></w:r></w:rubyBase>
+                    </w:ruby></w:r>"#
+                ),
+                &styles,
+            );
+            let run = first_run_json(&paragraph, "text");
+            assert_eq!(run["fontSize"], 20.0);
+            assert_eq!(
+                run["__typographyAcquisition"]["ruby"]["runFontSizePt"],
+                expected
+            );
+        }
     }
 
     #[test]
@@ -1151,50 +1147,10 @@ fn resolve_section_refs(
     out
 }
 
-/// Open a docx ZIP container, tagging a failure with the container part name.
-/// Internal and test helper only: public entry points admit input through
-/// [`open_document_package`], which also enforces the OPC shape.
+/// Open a docx ZIP container without OPC admission.
 #[cfg(test)]
 pub(crate) fn open_zip(data: Vec<u8>) -> Result<Zip, String> {
-    open_zip_with_limits(data, None, None)
-}
-
-pub(crate) fn open_zip_with_limits(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-) -> Result<Zip, String> {
-    open_zip_with_policy(
-        data,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        None,
-        None,
-    )
-}
-
-pub(crate) fn open_zip_with_policy(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-    max_archive_entries: Option<u64>,
-    internal_limit_scale: Option<u32>,
-) -> Result<Zip, String> {
-    PackageSessionHandle::open_with_governor(
-        data,
-        ooxml_common::resource::ResourceGovernor::from_wasm_with_scale(
-            ooxml_common::resource::OoxmlFormat::Docx,
-            max_archive_entry_bytes,
-            max_total_inflated_bytes,
-            max_archive_entries,
-            internal_limit_scale,
-        ),
-    )
-    .map(|session| Zip {
-        session,
-        operation: RetainedPackageOperation::new("docx"),
-    })
-    .map_err(ooxml_common::zip::tag_container_error)
+    Zip::open_container(data, None, None)
 }
 
 /// Test fixtures build packages through the public admission boundary, so each
@@ -1217,36 +1173,6 @@ pub(crate) fn write_test_content_types<W: std::io::Write + std::io::Seek>(
         .expect("test fixture writes to an in-memory ZIP");
 }
 
-/// Admit a public-boundary input as a WordprocessingML package.
-///
-/// Fails closed with the `ooxml_common::opc` not-OOXML envelope when the bytes
-/// are not a readable ZIP, the ZIP is not an OPC package, or the package lacks
-/// `word/document.xml`. None of these is a damaged document that Word would
-/// partially display, so no placeholder [`Document`] (which would carry a 0x0
-/// section) is produced. Damage inside an admitted package — for example a
-/// malformed `word/document.xml` — still degrades per part inside [`parse`].
-pub(crate) fn open_document_package(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-    max_archive_entries: Option<u64>,
-    internal_limit_scale: Option<u32>,
-) -> Result<Zip, String> {
-    let zip = open_zip_with_policy(
-        data,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        max_archive_entries,
-        internal_limit_scale,
-    )
-    .map_err(ooxml_common::opc::container_open_error)?;
-    ooxml_common::opc::require_ooxml_package(
-        &zip.session,
-        ooxml_common::resource::OoxmlFormat::Docx,
-    )?;
-    Ok(zip)
-}
-
 /// Parse a docx from raw archive bytes. Thin wrapper that opens a fresh
 /// [`Zip`] (owning a copy of `data`) and delegates to [`parse`]. Kept so the
 /// free `parse_docx` WASM entry point and the native `parse_docx_native` path
@@ -1254,7 +1180,7 @@ pub(crate) fn open_document_package(
 /// [`parse`] directly on its retained archive to avoid re-opening it per call.
 ///
 /// Input that is not a WordprocessingML package is rejected by
-/// [`open_document_package`].
+/// [`FormatPackage::open_package`].
 #[cfg(any(test, not(target_arch = "wasm32")))]
 pub fn parse_from_bytes(data: &[u8]) -> Result<Document, String> {
     parse_from_bytes_with_limits(data, None, None, "parse")
@@ -1267,7 +1193,7 @@ pub(crate) fn parse_from_bytes_with_limits(
     max_total_inflated_bytes: Option<u64>,
     operation: &str,
 ) -> Result<Document, String> {
-    let mut zip = open_document_package(
+    let mut zip = Zip::open_package(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
@@ -1283,7 +1209,7 @@ pub(crate) fn parse_from_bytes_streamed_with_limits(
     max_total_inflated_bytes: Option<u64>,
     operation: &str,
 ) -> Result<Document, String> {
-    let mut zip = open_document_package(
+    let mut zip = Zip::open_package(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
@@ -1623,6 +1549,8 @@ struct DocumentBodyPreflight {
     section: SectionProps,
     ref_leading_breaks: HashMap<String, String>,
     ref_budget_exceeded: bool,
+    /// Move containers of the body that are half of a move (`move_ranges`).
+    paired_moves: PairedMoves,
     /// Projected §17.2.1 `w:background` element, when authored.
     background_xml: Option<Vec<u8>>,
 }
@@ -1656,6 +1584,7 @@ fn preflight_document_body(
         // Skip field checks for the common no-field block. A begin and its
         // instrText may occur in different projected blocks.
         let possible_field = xml.contains("fldChar") || xml.contains("instrText");
+        let possible_move = xml.contains("moveFrom") || xml.contains("moveTo");
         if let Some(sect_pr) = body_block_section_properties(root) {
             emitted_section_break_candidates = emitted_section_break_candidates.saturating_add(1);
             section_note_numbering.push(section_note_numbering_wire(sect_pr));
@@ -1681,6 +1610,9 @@ fn preflight_document_body(
             _ => LogicalBodySequenceFact::Transparent,
         });
 
+        if possible_move {
+            projector.move_ranges.observe_story(root);
+        }
         for node in root.descendants().filter(roxmltree::Node::is_element) {
             if possible_field {
                 ref_instructions.observe_node(node);
@@ -1703,6 +1635,7 @@ fn preflight_document_body(
     }
 
     let plan = projector.plan()?;
+    let paired_moves = projector.move_ranges.paired();
     let background_xml = projector.background_xml().map(<[u8]>::to_vec);
     if sequence_facts.len() != plan.cover_break_after.len() {
         return Err("document body projection produced inconsistent block facts".to_string());
@@ -1760,6 +1693,7 @@ fn preflight_document_body(
         section,
         ref_leading_breaks,
         ref_budget_exceeded,
+        paired_moves,
         background_xml,
     })
 }
@@ -2038,6 +1972,7 @@ pub(crate) struct DocxBodyCursor {
     /// Shape types defined by the body blocks pulled so far (the body streams
     /// block by block, while Word defines a shape type once per part).
     vml_shape_types: VmlShapeTypeIndex,
+    paired_moves: PairedMoves,
 }
 
 pub(crate) struct DocumentCursorFailure {
@@ -2200,6 +2135,7 @@ impl DocxBodyCursor {
             terminal_emitted: false,
             degraded_theme,
             vml_shape_types: VmlShapeTypeIndex::default(),
+            paired_moves: preflight.paired_moves,
         })
     }
 
@@ -2305,25 +2241,29 @@ impl DocxBodyCursor {
                 .ok_or_else(|| "document body cursor environment is unavailable".to_string())?;
             let semantic = &mut self.semantic;
             semantic.break_line_source = block.break_line_source;
+            semantic.bare_tail = block.bare_tail;
             let diagnostics = &mut self.diagnostics;
             let table_sequence = self.table_sequences[block.ordinal];
             let emitted_body_len = self.emitted_body_len;
-            let mut body = with_vml_shape_types(&mut self.vml_shape_types, root, || {
-                semantic.parse_block(
-                    root,
-                    is_final_body_sect_pr,
-                    &environment.style_map,
-                    &mut environment.num_map,
-                    &environment.media_map,
-                    &environment.chart_map,
-                    &environment.rel_map,
-                    &environment.theme,
-                    &section_hf,
-                    TablePositioningContext::Normal,
-                    table_sequence,
-                    emitted_body_len,
-                    Some(diagnostics),
-                )
+            let vml_shape_types = &mut self.vml_shape_types;
+            let mut body = with_paired_moves(Rc::clone(&self.paired_moves), || {
+                with_vml_shape_types(vml_shape_types, root, || {
+                    semantic.parse_block(
+                        root,
+                        is_final_body_sect_pr,
+                        &environment.style_map,
+                        &mut environment.num_map,
+                        &environment.media_map,
+                        &environment.chart_map,
+                        &environment.rel_map,
+                        &environment.theme,
+                        &section_hf,
+                        TablePositioningContext::Normal,
+                        table_sequence,
+                        emitted_body_len,
+                        Some(diagnostics),
+                    )
+                })
             });
             self.revisions.extend(collect_revisions(root));
 
@@ -2795,11 +2735,7 @@ fn canonical_long_hex_number(value: &str) -> Option<String> {
 }
 
 fn parse_w12_on_off(value: &str) -> Option<bool> {
-    match collapse_xml_schema_whitespace(value).as_str() {
-        "1" | "true" | "on" => Some(true),
-        "0" | "false" | "off" => Some(false),
-        _ => None,
-    }
+    parse_on_off(&collapse_xml_schema_whitespace(value))
 }
 
 /// Parse word/commentsExtended.xml into a `paraId → info` map. Attribute
@@ -6292,7 +6228,7 @@ fn parse_body_elements_with_diagnostics(
     let body = if vml_shape_types_active() {
         parse()
     } else {
-        with_vml_shape_types(&mut VmlShapeTypeIndex::default(), body_node, parse)
+        with_story_facts(body_node, parse)
     };
     (body, diagnostics)
 }
@@ -6720,6 +6656,11 @@ struct BodyParseCursor {
     /// streamed main body sets it; elsewhere it stays `Unmeasured`, so no
     /// break line and no successor fact is given.
     break_line_source: BreakLineSource,
+    /// word-section-mark-page-break: `ProjectedBodyBlock::bare_tail` of the
+    /// block being parsed, and whether the block before it ended in a page
+    /// break that only its mark follows. False outside the streamed main body.
+    bare_tail: bool,
+    after_bare_break: bool,
 }
 
 impl BodyParseCursor {
@@ -6785,6 +6726,7 @@ impl BodyParseCursor {
         source_body_index: usize,
         diagnostics: Option<&mut Vec<ParseDiagnostic>>,
     ) -> Vec<BodyElement> {
+        let after_bare_break = std::mem::take(&mut self.after_bare_break);
         let mut output = Vec::new();
         let mut child_diagnostics = Vec::new();
         // Blocks are WordprocessingML elements by expanded name: a foreign
@@ -6922,6 +6864,9 @@ impl BodyParseCursor {
                 } else {
                     None
                 };
+                // word-section-mark-page-break; a mark inside a field result
+                // is unmeasured.
+                let bare_tail = self.bare_tail && self.field.top().is_none();
                 let mut push_section_break =
                     |output: &mut Vec<BodyElement>, line: Option<Box<DocParagraph>>| {
                         if let Some(sect_pr) = paragraph_sect_pr {
@@ -6930,8 +6875,22 @@ impl BodyParseCursor {
                                 section_hf,
                                 format!("section:{}", self.section_ordinal),
                             );
-                            if let BodyElement::SectionBreak { break_line, .. } = &mut element {
+                            if let BodyElement::SectionBreak {
+                                break_line,
+                                section_placement,
+                                ..
+                            } = &mut element
+                            {
                                 *break_line = line;
+                                section_placement.ending_mark_alone = bare_tail
+                                    && match output.as_slice() {
+                                        [.., BodyElement::PageBreak { .. }] => true,
+                                        [BodyElement::Paragraph(mark)] => {
+                                            (after_bare_break || mark.page_break_before)
+                                                && mark.frame_pr.is_none()
+                                        }
+                                        _ => false,
+                                    };
                             }
                             output.push(element);
                             self.section_ordinal += 1;
@@ -6946,9 +6905,11 @@ impl BodyParseCursor {
                         // physical transition, so retaining both would create a
                         // spurious blank page. `continuous` and `nextColumn` do
                         // not subsume the authored page break and therefore keep
-                        // both events in source order.
-                        let section_subsumes_page_break =
-                            paragraph_sect_pr.is_some_and(|sect_pr| {
+                        // both events in source order, and so does a break
+                        // whose own mark stands on the new page
+                        // (word-section-mark-page-break).
+                        let section_subsumes_page_break = !lone_break_split_mark
+                            && paragraph_sect_pr.is_some_and(|sect_pr| {
                                 !matches!(
                                     read_section_break_type(sect_pr).as_deref(),
                                     Some("continuous" | "nextColumn")
@@ -7046,6 +7007,8 @@ impl BodyParseCursor {
                         push_section_break(&mut output, None);
                     }
                 }
+                self.after_bare_break =
+                    bare_tail && matches!(output.last(), Some(BodyElement::PageBreak { .. }));
             }
             "tbl" if table_has_rows(child) => {
                 let table = parse_table_with_diagnostics(
@@ -7131,7 +7094,7 @@ fn parse_body_elements_in_story(
     if vml_shape_types_active() {
         parse()
     } else {
-        with_vml_shape_types(&mut VmlShapeTypeIndex::default(), body_node, parse)
+        with_story_facts(body_node, parse)
     }
 }
 
@@ -7345,7 +7308,7 @@ fn drawing_extent(container: roxmltree::Node) -> DrawingExtent {
 /// enclosing drawing's payload (`wpg:wgp`, `wps:wsp`, `c:chart`, `a:blip`, …)
 /// never resolve to a nested drawing's payload. The story element itself is
 /// yielded, so callers can still see that a text box exists.
-fn story_bounded_descendants<'a, 'input: 'a>(
+pub(crate) fn story_bounded_descendants<'a, 'input: 'a>(
     root: roxmltree::Node<'a, 'input>,
 ) -> impl Iterator<Item = roxmltree::Node<'a, 'input>> {
     let mut next = Some(root);
@@ -8006,6 +7969,7 @@ fn section_placement_wire(
             page_borders: None,
             page_geometry: None,
             page_orient: None,
+            ending_mark_alone: false,
         };
     };
     SectionPlacementWire {
@@ -8037,6 +8001,7 @@ fn section_placement_wire(
                 .unwrap_or(true)
         }),
         // No Transitional token selects the counter-clockwise frame.
+        ending_mark_alone: false,
         section_flow: None,
         page_borders_authored: child_w(sect_pr, "pgBorders").map(|_| true),
         page_borders: parse_page_borders(sect_pr),
@@ -8235,7 +8200,12 @@ fn load_chart_map(
             &related_parts.image_relationships,
             &theme.chart_images,
         );
+        let mut dates_from_1900 = false;
         let user_shapes_xml = parse_guarded(&xml).ok().and_then(|chart_doc| {
+            dates_from_1900 = ooxml_common::chart::omitted_date1904_means_1900(
+                |part| read_zip_string(zip, part).ok(),
+                &chart_doc,
+            );
             ooxml_common::chart::load_chart_user_shapes_xml(
                 |part| read_zip_string(zip, part).ok(),
                 &path,
@@ -8258,6 +8228,7 @@ fn load_chart_map(
             // returned document. Each emitted DocRun clone is charged below.
             None,
         ) {
+            chart.date1904 &= !dates_from_1900;
             if let (Some(user_shapes_xml), Ok(chart_doc)) =
                 (user_shapes_xml.as_deref(), parse_guarded(&xml))
             {
@@ -8922,6 +8893,7 @@ fn resolve_numbering_marker(
     num_id: u32,
     num_level: u32,
     paragraph_mark_run: &RunFmt,
+    ppr: Option<roxmltree::Node>,
     theme: &ThemeColors,
 ) -> Option<NumberingInfo> {
     let ilvl_byte = u8::try_from(num_level).unwrap_or((num_level % 256) as u8);
@@ -8980,14 +8952,17 @@ fn resolve_numbering_marker(
     } else {
         num_map.resolve_text(num_id, marker_level, counter)
     };
-    let font_facts = if marker_hidden {
-        font_facts.map(|facts| RunFontFacts {
-            vanish: Some(true),
-            ..facts
-        })
-    } else {
-        font_facts
-    };
+    // §17.13.5.18 `w:ins` in the paragraph mark's properties: the paragraph,
+    // and with it its label, is a tracked insertion.
+    let inserted_by = ppr
+        .and_then(|ppr| child_w(ppr, "rPr"))
+        .and_then(|rpr| child_w(rpr, "ins"))
+        .map(|ins| attr_w(ins, "author").unwrap_or_default());
+    let font_facts = font_facts.map(|facts| RunFontFacts {
+        vanish: marker_hidden.then_some(true),
+        inserted_by,
+        ..facts
+    });
     // §17.9.24 + §17.3.2.41: a hidden label draws nothing. With a space or
     // nothing suffix (§17.9.28) there is no stop to resolve, so it is exactly an
     // empty label (no text, no picture); the numbering object, suffix, indents and
@@ -9230,7 +9205,8 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
     let numbering = if let (Some(num_id), Some(num_level)) = (base_para.num_id, base_para.num_level)
     {
         if num_id != 0 {
-            resolve_numbering_marker(num_map, num_id, num_level, &mark_run, theme).map(Box::new)
+            resolve_numbering_marker(num_map, num_id, num_level, &mark_run, ppr_node, theme)
+                .map(Box::new)
         } else {
             None
         }
@@ -9829,12 +9805,13 @@ fn parse_para_content(
             "ins" | "del" | "moveFrom" | "moveTo" if is_w_ns(child.tag_name().namespace()) => {
                 // ECMA-376 §17.13.5 — build a RunRevision context covering
                 // every descendant run so the renderer can paint tracked
-                // changes inline. Nested ins/del isn't legal per spec; the
-                // inner block wins if it occurs anyway. Move revisions
-                // (`w:moveFrom` §17.13.5.22 / `w:moveTo` §17.13.5.25) carry
-                // the same id/author/date attributes and wrap runs the same
-                // way; their range markers (`w:move*RangeStart/End`) hold no
-                // content and stay unparsed.
+                // changes inline. The inner block wins when blocks nest; a
+                // deletion inside an insertion also keeps the inserter. Move
+                // revisions (`w:moveFrom` §17.13.5.22 / `w:moveTo`
+                // §17.13.5.25) carry the same id/author/date attributes and
+                // wrap runs the same way; their range markers
+                // (`w:move*RangeStart/End`) hold no content and only decide
+                // whether the block is paired (`move_ranges`).
                 let kind = match child.tag_name().name() {
                     "ins" => "insertion",
                     "del" => "deletion",
@@ -9848,6 +9825,10 @@ fn parse_para_content(
                     id: id_value.clone(),
                     author: attr_w(child, "author"),
                     date: attr_w(child, "date"),
+                    paired_move: kind.starts_with("move") && is_paired_move(id_raw.as_deref()),
+                    inserted_by: revision
+                        .filter(|outer| kind == "deletion" && outer.kind == "insertion")
+                        .map(|outer| outer.author.clone().unwrap_or_default()),
                     typography_id: TypographyValueWire {
                         status: match (&id_raw, id_value.is_some()) {
                             (None, _) => TypographyValueStatusWire::Missing,
@@ -10546,6 +10527,7 @@ fn resolved_run_font_facts(fmt: &RunFmt, theme: &ThemeColors) -> RunFontFacts {
     let font_family_east_asia = theme.resolve_font_ref(fmt.font_family_east_asia.clone());
     RunFontFacts {
         vanish: None,
+        inserted_by: None,
         font_family: theme
             .resolve_font_ref(fmt.font_family_ascii.clone())
             .or_else(|| font_family_east_asia.clone()),
@@ -10699,8 +10681,11 @@ fn ruby_typography_wire(
             })
         })
         .collect();
+    let run_font_size_pt = (align_value.as_deref() == Some("rightVertical"))
+        .then(|| base_fmt.font_size.unwrap_or(DEFAULT_FONT_SIZE));
     RubyTypographyWire {
         align: parsed_typography_value(align_raw, align_value),
+        run_font_size_pt,
         base_font_size_pt: half_points("hpsBaseText"),
         raise_pt: half_points("hpsRaise"),
         language: parsed_typography_value(language_raw, language_value),
@@ -10762,6 +10747,8 @@ fn run_typography_wire(
             id: revision.typography_id.clone(),
             author: revision.author.clone(),
             date: revision.date.clone(),
+            paired_move: revision.paired_move,
+            inserted_by: revision.inserted_by.clone(),
         }),
     }
 }
@@ -15217,16 +15204,18 @@ fn parse_text_box_content_at_depth(
     depth: DepthGuard,
 ) -> (Vec<TextBoxBlockWire>, Vec<ShapeText>) {
     if let Some(content_depth) = depth.descend() {
-        parse_text_box_content(
-            content,
-            style_map,
-            num_map,
-            media_map,
-            chart_map,
-            rel_map,
-            theme,
-            content_depth,
-        )
+        with_paired_moves(MoveRanges::paired_in(content), || {
+            parse_text_box_content(
+                content,
+                style_map,
+                num_map,
+                media_map,
+                chart_map,
+                rel_map,
+                theme,
+                content_depth,
+            )
+        })
     } else {
         // descend() has latched a typed resource failure. This provisional
         // container is never published by the package/cursor boundary.
@@ -15711,7 +15700,8 @@ fn extract_simple_paragraph_text(
             return None;
         }
         let num_level = direct_ind.num_level.or(style_para.num_level).unwrap_or(0);
-        resolve_numbering_marker(num_map, num_id, num_level, &mark_run, theme).map(Box::new)
+        resolve_numbering_marker(num_map, num_id, num_level, &mark_run, ppr_node, theme)
+            .map(Box::new)
     });
 
     // Drop a paragraph that is neither text nor image; keep image-only ones.
@@ -16331,6 +16321,14 @@ fn with_vml_shape_types<R>(
     result
 }
 
+/// Run `parse` for one outermost story held as one element, with its VML shape
+/// types and its paired moves installed.
+fn with_story_facts<R>(story: roxmltree::Node, parse: impl FnOnce() -> R) -> R {
+    with_paired_moves(MoveRanges::paired_in(story), || {
+        with_vml_shape_types(&mut VmlShapeTypeIndex::default(), story, parse)
+    })
+}
+
 fn preceding_vml_shape_type(id: &str, shape_start: usize) -> Option<String> {
     ACTIVE_VML_SHAPE_TYPES.with(|active| {
         active
@@ -16822,13 +16820,7 @@ fn vml_shape_type_preset(spt: u16) -> Option<&'static str> {
     }
 }
 
-fn vml_direct_child<'a, 'input>(
-    node: roxmltree::Node<'a, 'input>,
-    local_name: &str,
-) -> Option<roxmltree::Node<'a, 'input>> {
-    node.children()
-        .find(|child| child.is_element() && child.tag_name().name() == local_name)
-}
+use ooxml_common::xml_node::child as vml_direct_child;
 
 fn vml_decoration_attr<'a>(
     shape: roxmltree::Node<'a, '_>,
@@ -24480,7 +24472,10 @@ mod split_page_break_mark_tests {
             ("<w:splitPgBreakAndParaMark w:val=\"0\"/>", "", "", 2),
             ("", "", "", 2),
             ("<w:splitPgBreakAndParaMark/>", "<w:t>after</w:t>", "", 3),
-            ("<w:splitPgBreakAndParaMark/>", "", "<w:sectPr/>", 2),
+            // The section start stands for the break only without a split mark
+            // (word-section-mark-page-break).
+            ("", "", "<w:sectPr/>", 2),
+            ("<w:splitPgBreakAndParaMark/>", "", "<w:sectPr/>", 4),
             // Mode 15 keeps the mark in the model too; the break line flags
             // it for layout, which drops it only where it places the line.
             (
@@ -24554,7 +24549,10 @@ mod split_page_break_mark_tests {
                     "{setting} / {prefix} / {tail}"
                 );
                 if !section.is_empty() {
-                    assert!(matches!(document.body[0], BodyElement::SectionBreak { .. }));
+                    assert!(matches!(
+                        document.body[expected - 2],
+                        BodyElement::SectionBreak { .. }
+                    ));
                     continue;
                 }
                 assert!(matches!(
@@ -30043,6 +30041,53 @@ mod anchor_image_relative_from_tests {
             Some(ooxml_common::chart::ChartStyleFill::Image { image_path, .. })
                 if image_path == "word/media/theme-marker.png"
         ));
+    }
+
+    #[test]
+    fn docx_package_of_office_2007_reads_an_omitted_date1904_as_1900() {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+
+        let document_xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><w:body><w:p><w:r><w:drawing><wp:inline><wp:extent cx="4000000" cy="3000000"/><wp:docPr id="1" name="Chart 1"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="rIdChart"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>"#;
+        let document_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart1.xml"/></Relationships>"#;
+        let chart_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>"#;
+        let app_xml = r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><AppVersion>12.0000</AppVersion></Properties>"#;
+        let date1904 = |office_2007: bool| {
+            let mut bytes = Vec::new();
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut bytes));
+            crate::parser::write_test_content_types(&mut writer);
+            let mut parts = vec![
+                ("word/document.xml", document_xml),
+                ("word/_rels/document.xml.rels", document_rels),
+                ("word/charts/chart1.xml", chart_xml),
+            ];
+            if office_2007 {
+                parts.push(("docProps/app.xml", app_xml));
+            }
+            for (path, xml) in parts {
+                writer
+                    .start_file(path, SimpleFileOptions::default())
+                    .unwrap();
+                writer.write_all(xml.as_bytes()).unwrap();
+            }
+            writer.finish().unwrap();
+            let document = parse_from_bytes(&bytes).expect("DOCX package parses");
+            document
+                .body
+                .iter()
+                .find_map(|element| match element {
+                    BodyElement::Paragraph(paragraph) => {
+                        paragraph.runs.iter().find_map(|run| match run {
+                            DocRun::Chart(chart) => Some(chart.chart.date1904),
+                            _ => None,
+                        })
+                    }
+                    _ => None,
+                })
+                .expect("classic chart run")
+        };
+        assert!(date1904(false));
+        assert!(!date1904(true));
     }
 
     #[test]
@@ -38221,6 +38266,22 @@ mod numbering_marker_color_tests {
         assert_eq!(vanish(&mark), None);
     }
 
+    /// §17.13.5.18 — `w:ins` in the paragraph mark's rPr makes the label part of
+    /// that insertion; `w:del` and an untracked mark do not.
+    #[test]
+    fn inserted_paragraph_mark_names_the_label_inserter() {
+        let inserted_by = |mark: &str| {
+            let paragraph = bullet_para("", "", &format!("<w:rPr>{mark}</w:rPr>"), "");
+            let facts = paragraph.numbering.unwrap().font_facts.unwrap();
+            facts.inserted_by
+        };
+        let one = Some("One".to_string());
+        assert_eq!(inserted_by(r#"<w:ins w:id="1" w:author="One"/>"#), one);
+        assert_eq!(inserted_by(r#"<w:ins w:id="1"/>"#), Some(String::new()));
+        assert_eq!(inserted_by(r#"<w:del w:id="1" w:author="One"/>"#), None);
+        assert_eq!(inserted_by(""), None);
+    }
+
     /// §17.9.6 + §17.3.2.41 + §17.9.28 — a hidden label with a space or nothing
     /// suffix is exactly an empty label (no text, no picture); one with a tab
     /// suffix (explicit or the default) keeps its text and picture for the
@@ -40541,6 +40602,34 @@ mod streamed_body_equivalence_tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn mce_projection_keeps_paragraph_ids_of_an_ignorable_w14() {
+        // Word declares w14 Ignorable in the documents it saves. The paragraph
+        // identity survives, while a Choice requiring w14 still takes its
+        // Fallback and the w14:anchorId of a VML shape stays dropped.
+        let w14 = crate::xml_util::W14_NS;
+        let xml = format!(
+            r#"<w:document xmlns:w="{}" xmlns:mc="{}" xmlns:w14="{w14}" xmlns:v="urn:schemas-microsoft-com:vml" mc:Ignorable="w14"><w:body>
+                <w:p w14:paraId="1A2B3C4D"><w:r><w:t>Body</w:t></w:r></w:p>
+                <w:tbl><w:tr><w:tc><w:p w14:paraId="2B3C4D5E"><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+                <w:p><mc:AlternateContent><mc:Choice Requires="w14"><w:r><w:t>Choice</w:t></w:r></mc:Choice><mc:Fallback><w:r><w:t>Fallback</w:t></w:r></mc:Fallback></mc:AlternateContent></w:p>
+                <w:p><w:r><w:pict><v:rect w14:anchorId="3C4D5E6F" style="width:72pt;height:36pt"/></w:pict></w:r></w:p>
+                <w:sectPr/>
+            </w:body></w:document>"#,
+            wordprocessingml::TRANSITIONAL,
+            ooxml_common::bounded_xml::MCE_NS,
+        );
+        let document = parse_with(&build_docx(&xml), parse_streamed);
+        let body = serde_json::to_value(document.body).unwrap();
+        assert_eq!(body[0]["paragraphId"], "1A2B3C4D");
+        assert_eq!(
+            body[1]["rows"][0]["cells"][0]["content"][0]["paragraphId"],
+            "2B3C4D5E"
+        );
+        assert_eq!(body[2]["runs"][0]["text"], "Fallback");
+        assert!(!body[3].to_string().contains("unsupportedTextBoxBlock"));
     }
 
     #[test]

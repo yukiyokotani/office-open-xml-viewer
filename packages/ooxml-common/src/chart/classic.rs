@@ -33,10 +33,10 @@ pub(super) fn parse_classic_impl(
     let color_style = color_style_xml.and_then(|xml| parse_chart_color_style(xml, color_resolver));
     let unresolved_color_style_palette =
         (color_style_xml.is_some() && color_style.is_none()).then(|| vec![None]);
-    let chart_style_color_method = color_style.as_ref().map(|(method, _)| method.clone());
+    let chart_style_color_method = color_style.as_ref().map(|style| style.method.clone());
     let chart_style_color_palette = color_style
         .as_ref()
-        .map(|(_, palette)| palette.clone())
+        .map(|style| style.colors.clone())
         .or_else(|| unresolved_color_style_palette.clone());
     let theme_style_palette = style_doc.as_ref().and_then(|_| {
         let colors = (0..6)
@@ -44,8 +44,12 @@ pub(super) fn parse_classic_impl(
             .collect::<Vec<_>>();
         colors.iter().any(Option::is_some).then_some(colors)
     });
-    let style_palette = chart_style_color_palette
-        .as_deref()
+    // The linked roles that classic charts consume are single objects, not
+    // data points, so a linear method leaves its colors plain here.
+    let style_palette = color_style
+        .as_ref()
+        .map(ChartColorStyle::fixed_colors)
+        .or(unresolved_color_style_palette.as_deref())
         .or(theme_style_palette.as_deref());
     let mut chart_style_roles = if style_xml.is_some() && style_doc.is_none() {
         Some(unreadable_chart_style_role_table())
@@ -55,7 +59,7 @@ pub(super) fn parse_classic_impl(
                 document.root_element(),
                 color_resolver,
                 style_palette,
-                chart_style_color_method.as_deref(),
+                style_palette,
                 image_resolver,
             )
             .or_else(|| {
@@ -403,7 +407,19 @@ pub(super) fn parse_classic_impl(
                 chart_cache_points_limit(),
             ),
             second_pie_size_percent: percent("secondPieSize", 75.0).clamp(5.0, 200.0),
-            gap_width_percent: percent("gapWidth", 150.0).max(0.0),
+            // The schema default of 150 applies to an element without `@val`.
+            // An omitted element is application-defined: PowerPoint lays it
+            // out exactly like an authored 100. Word and Excel follow by
+            // extension; neither is measured.
+            gap_width_percent: percent(
+                "gapWidth",
+                if child(node, "gapWidth").is_some() {
+                    150.0
+                } else {
+                    100.0
+                },
+            )
+            .max(0.0),
             series_lines: child(node, "serLines").is_some(),
             series_line_style: child(node, "serLines")
                 .map(|line| parse_chart_decoration_line_style(line, color_resolver)),
@@ -3226,7 +3242,9 @@ pub(super) fn parse_classic_impl(
                 .max()
                 .unwrap_or(0)
                 .max(1);
-            Some(point_count)
+            // The aggregate slice of an of-pie chart is formatted as the point
+            // after the last source point, so it belongs to the point domain.
+            Some(point_count + usize::from(group.kind == "ofPie"))
         })
         .collect::<Vec<_>>();
     // Store the most common bounded point domain once in the singular field.
@@ -3258,6 +3276,7 @@ pub(super) fn parse_classic_impl(
             chart_text_font_size_hpt,
             &source_series_formatting_indices,
             &point_indices,
+            (chart_type == "ofPie").then_some(point_count - 1),
         )
         .unwrap_or_default()
     };

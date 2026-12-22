@@ -89,6 +89,8 @@ import {
   WORD_RUN_DECORATION_JUSTIFIED_ADVANCE,
   WORD_SNAP_TO_CHARS_TERMINAL_UNDERLINE,
   WORD_TRACK_CHANGE_AUTHOR_COLORS,
+  WORD_TRACK_CHANGE_MOVE_COLOR,
+  WORD_TRACK_CHANGE_NO_AUTHOR_COLOR,
   WORD_TRACK_CHANGE_AUTHOR_PALETTE,
   WORD_TRACK_CHANGE_BAR,
   WORD_TRACK_CHANGE_DECORATION,
@@ -740,11 +742,13 @@ describe('layout compatibility inventory', () => {
     expect(wordOpenTypeAutoLineRatios({ ...metrics, winDescent: -1 })).toBeNull();
   });
 
-  it('pins the eight track-change author colors independently of author indexing', () => {
+  it('pins the track-change colors independently of author indexing', () => {
     expect(WORD_TRACK_CHANGE_AUTHOR_COLORS).toEqual([
-      '#C00000', '#0070C0', '#00B050', '#7030A0',
-      '#E97132', '#196B24', '#9E480E', '#525252',
+      '#D13438', '#0078D4', '#5C2E91', '#498205', '#CC3595', '#7160E8',
+      '#038387', '#6D5700', '#CF0F1F', '#4E6AED', '#B146C2', '#394146',
     ]);
+    expect(WORD_TRACK_CHANGE_NO_AUTHOR_COLOR).toBe('#605E5C');
+    expect(WORD_TRACK_CHANGE_MOVE_COLOR).toBe('#2C6234');
     expect(Object.isFrozen(WORD_TRACK_CHANGE_AUTHOR_COLORS)).toBe(true);
   });
 

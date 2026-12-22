@@ -27,6 +27,21 @@ pub(in crate::doc) struct DirectRuleControlFacts {
     pub(in crate::doc) picture: crate::doc::character::Picture,
     pub(in crate::doc) run: Option<TextRun>,
     pub(in crate::doc) insertion: bool,
+    pub(in crate::doc) deletion: bool,
+}
+
+/// A revision in the typography facts of its run.
+pub(in crate::doc) fn revision_wire(
+    revision: &docx_model::RunRevision,
+) -> docx_model::RevisionTypographyWire {
+    docx_model::RevisionTypographyWire {
+        kind: revision.kind.clone(),
+        id: docx_model::TypographyValueWire::default(),
+        author: revision.author.clone(),
+        date: revision.date.clone(),
+        paired_move: false,
+        inserted_by: revision.inserted_by.clone(),
+    }
 }
 
 impl Formatting<'_> {
@@ -42,6 +57,7 @@ impl Formatting<'_> {
             picture: properties.picture,
             run: properties.direct_text_run(String::new(), &self.fonts)?,
             insertion: properties.direct_insertion().is_some(),
+            deletion: properties.direct_deletion().is_some(),
         })
     }
 
@@ -52,7 +68,17 @@ impl Formatting<'_> {
         marker: &Properties,
         paragraph: &DocParagraph,
     ) -> Result<NumberingInfo, String> {
-        store.activate(&self.numbering, reference, marker, paragraph, &self.fonts)
+        let mut numbering =
+            store.activate(&self.numbering, reference, marker, paragraph, &self.fonts)?;
+        // The label of an inserted paragraph is part of the insertion, as the
+        // DOCX parser reads `w:ins` in the mark's properties (ECMA-376
+        // 17.13.5.16). It gives the label of a deleted mark no revision.
+        if let (Some(facts), Some((author, _))) =
+            (&mut numbering.font_facts, marker.direct_insertion())
+        {
+            facts.inserted_by = Some(self.revision_author(author)?.unwrap_or_default());
+        }
+        Ok(numbering)
     }
 
     pub(in crate::doc) fn direct_anchor_host_metrics(
@@ -122,10 +148,13 @@ impl Formatting<'_> {
             Err(gap) => Some(gap),
         };
         let native_frame = resolved.properties.native_frame();
-        if mark.direct_insertion().is_some() {
-            // An inserted paragraph mark (ECMA-376 17.13.5.16 in the mark's
-            // w:rPr) has no DOCX-model run to carry the revision; the DOCX
-            // reader shows the paragraph as it stands, and so does this one.
+        if mark.direct_insertion().is_some() || mark.direct_deletion().is_some() {
+            // An inserted or deleted paragraph mark (ECMA-376 17.13.5.16 and
+            // .15 in the mark's w:rPr) has no DOCX-model run to carry the
+            // revision. The DOCX reader keeps the paragraph, and the row of a
+            // deleted row mark, as it stands in both views: a deleted mark
+            // does not join its paragraph with the next one. So does this
+            // reader.
             crate::rejection::approximated("Word paragraph mark revision", ());
         }
         paragraph.mark_vanish = mark.direct_vanish();
@@ -165,18 +194,7 @@ impl Formatting<'_> {
         let Some(mut run) = properties.direct_text_run(text, &self.fonts)? else {
             return Ok(None);
         };
-        if let Some((author, date)) = properties.direct_insertion() {
-            let revision = self.direct_insertion_revision(author, date)?;
-            if let Some(wire) = run.typography_acquisition.as_mut() {
-                wire.revision = Some(docx_model::RevisionTypographyWire {
-                    kind: revision.kind.clone(),
-                    id: docx_model::TypographyValueWire::default(),
-                    author: revision.author.clone(),
-                    date: revision.date.clone(),
-                });
-            }
-            run.revision = Some(revision);
-        }
+        self.attach_revision(&properties, &mut run)?;
         Ok(Some(run))
     }
 
@@ -202,31 +220,75 @@ impl Formatting<'_> {
         Ok(Some((run, languages.default)))
     }
 
-    /// MS-DOC 2.6.1 sprmCFRMarkIns with sprmCIbstRMark (index into
-    /// SttbfRMark, 2.9.290) and sprmCDttmRMark (DTTM, 2.9.65) as the ECMA-376
-    /// 17.13.5.18 `w:ins` provenance the DOCX model carries. MS-DOC has no
-    /// revision identifier, so `id` stays absent.
-    fn direct_insertion_revision(
+    fn attach_revision(&self, properties: &Properties, run: &mut TextRun) -> Result<(), String> {
+        let Some(revision) = self.revision_of(properties)? else {
+            return Ok(());
+        };
+        if let Some(wire) = run.typography_acquisition.as_mut() {
+            wire.revision = Some(revision_wire(&revision));
+        }
+        run.revision = Some(revision);
+        Ok(())
+    }
+
+    /// The revision of one character. Every inline character can carry one,
+    /// not only text (a picture, a break, a drawing anchor).
+    pub(in crate::doc) fn direct_revision(
+        &mut self,
+        paragraph_style: usize,
+        table_style: Option<TableFormattingKey>,
+        fc: usize,
+        prm: u16,
+        prcs: &[&[u8]],
+    ) -> Result<Option<docx_model::RunRevision>, String> {
+        let properties =
+            self.run_properties_with_table(paragraph_style, table_style, fc, prm, prcs)?;
+        self.revision_of(&properties)
+    }
+
+    /// MS-DOC 2.6.1 sprmCFRMarkIns/sprmCFRMarkDel with their author index and
+    /// DTTM (2.9.65) as the ECMA-376 17.13.5.18 `w:ins` / 17.13.5.14 `w:del`
+    /// provenance the DOCX model carries. Text with both marks is the DOCX
+    /// `w:del` inside a `w:ins`: a deletion that names the inserting author.
+    /// MS-DOC has no revision identifier, so `id` stays absent, and no move
+    /// marks: Word stores a move as a deletion and an insertion.
+    fn revision_of(
         &self,
-        author: Option<u16>,
-        date: Option<u32>,
-    ) -> Result<docx_model::RunRevision, String> {
-        let authors = revision_authors(self.revision_authors.ok_or_else(|| {
-            super::super::unsupported("Word revision author table outside table stream")
-        })?)?;
-        // "By default, this index is zero, which is the index of the
-        // 'unknown' author."
-        let index = usize::from(author.unwrap_or(0));
-        let author = authors.get(index).cloned().ok_or_else(|| {
-            super::super::unsupported("Word revision author index outside SttbfRMark")
-        })?;
-        Ok(docx_model::RunRevision {
-            kind: "insertion".into(),
+        properties: &Properties,
+    ) -> Result<Option<docx_model::RunRevision>, String> {
+        let insertion = properties.direct_insertion();
+        let (kind, (author, date), inserted_by) = match (properties.direct_deletion(), insertion) {
+            (Some(deletion), Some((author, _))) => (
+                "deletion",
+                deletion,
+                Some(self.revision_author(author)?.unwrap_or_default()),
+            ),
+            (Some(deletion), None) => ("deletion", deletion, None),
+            (None, Some(insertion)) => ("insertion", insertion, None),
+            (None, None) => return Ok(None),
+        };
+        Ok(Some(docx_model::RunRevision {
+            kind: kind.into(),
             id: None,
-            author: Some(author),
-            date: date.map(dttm).transpose()?.flatten(),
+            author: self.revision_author(author)?,
+            date: date.and_then(dttm),
             typography_id: docx_model::TypographyValueWire::default(),
-        })
+            paired_move: false,
+            inserted_by,
+        }))
+    }
+
+    /// The SttbfRMark (2.9.290) name of a revision. "By default, this index
+    /// is zero, which is the index of the 'Unknown' author": an index outside
+    /// the table takes that default too. An empty table names nobody.
+    fn revision_author(&self, index: Option<u16>) -> Result<Option<String>, String> {
+        let authors = self.revision_authors.names()?;
+        let mut index = usize::from(index.unwrap_or(0));
+        if index >= authors.len() {
+            index =
+                crate::rejection::spec_default("Word revision author index outside SttbfRMark", 0);
+        }
+        Ok(authors.get(index).cloned())
     }
 
     /// MS-DOC 2.6.1 sprmCLbcCRJ on a U+000B line break (see
@@ -248,9 +310,8 @@ impl Formatting<'_> {
     /// 1.3.1 treats these controls as characters, so they carry character
     /// formatting resolved through the 2.6.1 cascade like any other character.
     /// Only acquisition is performed: the existing atomic gate (unsupported
-    /// character properties, such as the library's unsupported deletion-mark
-    /// policy) applies even when that formatting is confined to the break. No
-    /// visibility or revision display behavior is inferred for the break.
+    /// character properties) applies even when that formatting is confined to
+    /// the break. No visibility behavior is inferred for the break.
     pub(in crate::doc) fn direct_break_control(
         &mut self,
         paragraph_style: usize,
@@ -297,9 +358,14 @@ impl<'a> Formatting<'a> {
         prm: u16,
         prcs: &[&[u8]],
     ) -> Result<Option<TextRun>, String> {
-        self.run_properties_with_table(paragraph_style, table_style, fc, prm, prcs)?
-            .shown()
-            .direct_text_run(String::new(), &self.fonts)
+        let properties = self
+            .run_properties_with_table(paragraph_style, table_style, fc, prm, prcs)?
+            .shown();
+        let mut run = properties.direct_text_run(String::new(), &self.fonts)?;
+        if let Some(run) = &mut run {
+            self.attach_revision(&properties, run)?;
+        }
+        Ok(run)
     }
 
     pub(in crate::doc) fn direct_link_text_run(
@@ -317,7 +383,11 @@ impl<'a> Formatting<'a> {
             let base = self.paragraph_base_with_table(paragraph_style, table_style)?;
             properties.take_link_display_from(&base);
         }
-        properties.direct_text_run(String::new(), &self.fonts)
+        let mut run = properties.direct_text_run(String::new(), &self.fonts)?;
+        if let Some(run) = &mut run {
+            self.attach_revision(&properties, run)?;
+        }
+        Ok(run)
     }
 
     /// MS-DOC 2.6.1 sprmCFSpec + sprmCFData + sprmCPicLocation and 2.9.158
@@ -356,6 +426,35 @@ impl<'a> Formatting<'a> {
     }
 }
 
+/// The SttbfRMark bytes, `None` outside the table stream, and their names
+/// once a revision has needed them.
+pub(super) struct RevisionAuthors<'a> {
+    bytes: Option<&'a [u8]>,
+    names: std::cell::OnceCell<Vec<String>>,
+}
+
+impl<'a> From<Option<&'a [u8]>> for RevisionAuthors<'a> {
+    fn from(bytes: Option<&'a [u8]>) -> Self {
+        Self {
+            bytes,
+            names: std::cell::OnceCell::new(),
+        }
+    }
+}
+
+impl RevisionAuthors<'_> {
+    fn names(&self) -> Result<&[String], String> {
+        if let Some(names) = self.names.get() {
+            return Ok(names);
+        }
+        let bytes = self.bytes.ok_or_else(|| {
+            crate::rejection::corrupt("Word revision author table outside table stream")
+        })?;
+        let names = revision_authors(bytes)?;
+        Ok(self.names.get_or_init(|| names))
+    }
+}
+
 /// MS-DOC 2.9.290 SttbfRMark: an extended (UTF-16) STTB without extra data.
 fn revision_authors(bytes: &[u8]) -> Result<Vec<String>, String> {
     use super::super::{u16_at, unsupported};
@@ -388,23 +487,25 @@ fn revision_authors(bytes: &[u8]) -> Result<Vec<String>, String> {
     Ok(authors)
 }
 
-/// MS-DOC 2.9.65 DTTM as an ECMA-376 `w:date` xsd:dateTime. All-zero means
-/// no recorded date.
-fn dttm(value: u32) -> Result<Option<String>, String> {
-    if value == 0 {
-        return Ok(None);
-    }
+/// MS-DOC 2.9.65 DTTM as an ECMA-376 `w:date` xsd:dateTime. A DTTM whose day
+/// or month is zero "MUST be ignored"; any other field outside its range
+/// leaves the revision without a date as well.
+fn dttm(value: u32) -> Option<String> {
     let minute = value & 0x3f;
     let hour = (value >> 6) & 0x1f;
     let day = (value >> 11) & 0x1f;
     let month = (value >> 16) & 0x0f;
     let year = 1900 + ((value >> 20) & 0x1ff);
-    if minute > 59 || hour > 23 || !(1..=31).contains(&day) || !(1..=12).contains(&month) {
-        return Err(super::super::unsupported("invalid Word revision date"));
+    if day == 0 || month == 0 {
+        return None;
     }
-    Ok(Some(format!(
+    if minute > 59 || hour > 23 || month > 12 {
+        crate::rejection::ignored_value("invalid Word revision date");
+        return None;
+    }
+    Some(format!(
         "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:00Z"
-    )))
+    ))
 }
 
 #[cfg(test)]
@@ -425,11 +526,10 @@ mod revision_tests {
         assert!(revision_authors(&[0, 0, 0, 0, 0, 0]).is_err());
         assert!(revision_authors(&[]).unwrap().is_empty());
         // 0x86A12D2E: 2006-01-05 20:46 (Thursday).
-        assert_eq!(
-            dttm(0x86a1_2d2e).unwrap().as_deref(),
-            Some("2006-01-05T20:46:00Z")
-        );
-        assert_eq!(dttm(0).unwrap(), None);
-        assert!(dttm(0x0000_003c).is_err());
+        assert_eq!(dttm(0x86a1_2d2e).as_deref(), Some("2006-01-05T20:46:00Z"));
+        assert_eq!(dttm(0), None);
+        // Hour 24, and month 13.
+        assert_eq!(dttm(0x86a1_2e00), None);
+        assert_eq!(dttm(0x86ad_2d2e), None);
     }
 }

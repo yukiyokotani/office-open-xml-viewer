@@ -307,18 +307,33 @@ export function createFontDrawsTextProbe(
     if (!text) return true;
     available ??= sentinelsWork(context);
     if (!available) return undefined;
-    return withProbeTextState(context, () => {
-      try {
-        if (sameDrawn(drawnGeometry(context, `${prefix}${a}`, text), drawnGeometry(context, `${prefix}${b}`, text)) !== false) {
-          return undefined;
-        }
-        return sameDrawn(drawnGeometry(context, `${prefix}${split[2]}, ${a}`, text),
-          drawnGeometry(context, `${prefix}${split[2]}, ${b}`, text));
-      } catch {
-        return undefined;
-      }
-    });
+    const share = drawnShare(context, `${prefix}${a}`, `${prefix}${b}`,
+      `${prefix}${split[2]}, ${a}`, `${prefix}${split[2]}, ${b}`, text);
+    return share === undefined ? undefined : share === 'all';
   };
+}
+
+/** How much of `text` the list before the sentinels draws, given the fonts
+ * of each sentinel alone and of the list before each. Undefined: not judged.
+ * `none`: with either sentinel the text measures as that sentinel alone. A
+ * character the list drew would add one advance to both measurements, and
+ * the two sentinels' advances differ, so it cannot match both. */
+function drawnShare(
+  context: CanvasFontBoxProbeContext, a: string, b: string, listA: string, listB: string, text: string,
+): 'all' | 'some' | 'none' | undefined {
+  return withProbeTextState(context, () => {
+    try {
+      const [aloneA, aloneB] = [drawnGeometry(context, a, text), drawnGeometry(context, b, text)];
+      if (sameDrawn(aloneA, aloneB) !== false) return undefined;
+      const [drawnA, drawnB] = [drawnGeometry(context, listA, text), drawnGeometry(context, listB, text)];
+      const same = sameDrawn(drawnA, drawnB);
+      if (same === undefined) return undefined;
+      if (same) return 'all';
+      return sameDrawn(drawnA, aloneA) && sameDrawn(drawnB, aloneB) ? 'none' : 'some';
+    } catch {
+      return undefined;
+    }
+  });
 }
 
 /** The face of a family list that draws a text, as one family. */
@@ -329,6 +344,45 @@ export interface OwningFamily {
   readonly family: string;
   /** Whether that entry is a CSS generic family. */
   readonly generic: boolean;
+  /** Whether that entry is a generic or follows one in the list: the answer
+   * then depends on which face the generic is, which the canvas's language
+   * decides too. */
+  readonly pastGeneric: boolean;
+}
+
+/** `entry` of a parsed list as the owner; `prefix` is the font before it. */
+function owningEntry(entries: NonNullable<ReturnType<typeof parseFamilyList>>, index: number, prefix: string): OwningFamily {
+  const { text, name, generic } = entries[index]!;
+  return { font: `${prefix}${text}`, family: name, generic, pastGeneric: entries.slice(0, index + 1).some((entry) => entry.generic) };
+}
+
+/** Every printable ASCII character, U+0020..U+007E. */
+const PRINTABLE_ASCII = String.fromCharCode(...Array.from({ length: 95 }, (_, index) => 0x20 + index));
+
+/**
+ * {@link fontFamilyOwningText} for every nonempty printable-ASCII text at
+ * once: the first family of `font`'s list that draws all of those characters,
+ * when each family before it draws none of them. 'mixed' when an earlier
+ * family draws only some: ownership then depends on the text. Null when no
+ * family draws any of them; undefined when the realm cannot judge.
+ */
+export function fontFamilyOwningAscii(
+  context: CanvasFontBoxProbeContext,
+  font: string,
+): OwningFamily | null | 'mixed' | undefined {
+  const split = /^((.*?)\d*\.?\d+px\s+)(.+)$/su.exec(font);
+  const entries = split && parseFamilyList(split[3]!);
+  if (!split || !entries || entries.length === 0 || !sentinelsWork(context)) return undefined;
+  const prefix = `${split[2]}${DRAWN_PROBE_PX}px `;
+  const [a, b] = SENTINEL_FAMILIES.map(quoteCssFontFamily) as [string, string];
+  for (const [index, entry] of entries.entries()) {
+    const share = drawnShare(context, `${prefix}${a}`, `${prefix}${b}`,
+      `${prefix}${entry.text}, ${a}`, `${prefix}${entry.text}, ${b}`, PRINTABLE_ASCII);
+    if (share === undefined) return undefined;
+    if (share === 'some') return 'mixed';
+    if (share === 'all') return owningEntry(entries, index, split[1]!);
+  }
+  return null;
 }
 
 /**
@@ -349,11 +403,10 @@ export function fontFamilyOwningText(
   if (!split) return undefined;
   const entries = parseFamilyList(split[2]!);
   if (!entries || entries.length === 0) return undefined;
-  for (const entry of entries) {
-    const single = `${split[1]}${entry.text}`;
-    const draws = fontDrawsText(context, single, text);
+  for (const [index, entry] of entries.entries()) {
+    const draws = fontDrawsText(context, `${split[1]}${entry.text}`, text);
     if (draws === undefined) return undefined;
-    if (draws) return { font: single, family: entry.name, generic: entry.generic };
+    if (draws) return owningEntry(entries, index, split[1]!);
   }
   return null;
 }

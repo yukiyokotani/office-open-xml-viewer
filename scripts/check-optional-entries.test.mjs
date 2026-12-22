@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { checkLazyRenderer, checkLegacySource, checkOptionalRenderer, LAZY_RENDERERS, OPTIONAL_RENDERERS } from './check-optional-entries.mjs';
+import { checkLazyRenderer, checkLegacySource, checkMetafileEntry, checkOptionalRenderer, LAZY_RENDERERS, METAFILE_PLAYERS, OPTIONAL_RENDERERS } from './check-optional-entries.mjs';
 
 function fixture(t, files) {
   const root = mkdtempSync(join(tmpdir(), 'ooxml-optional-entries-'));
@@ -116,6 +116,21 @@ test('chart-ex: the hierarchy module must stay owned by the optional renderer so
     }));
     await assert.rejects(checkRenderer('chart-ex', regained), /default renderer unexpectedly owns/);
   }
+});
+
+test('metafile: the entry reaches the players and nothing of a document', async (t) => {
+  const files = {
+    ...defaultEntries,
+    'dist/docx.mjs': "import './shared.js';\nexport const load = () => import('./emf.js');\n",
+    'dist/metafile.mjs': "import './emf.js';\nimport './wmf.js';\nexport const metafile = { render() {} };\n",
+    'dist/emf.js': `export const emf = '${METAFILE_PLAYERS.emf}';\n`,
+    'dist/wmf.js': `export const wmf = '${METAFILE_PLAYERS.wmf}';\n`,
+  };
+  const check = (overrides = {}) => checkMetafileEntry({ distDir: join(fixture(t, { ...files, ...overrides }), 'dist') });
+  assert.match(await check(), /bundle boundary verified$/);
+  await assert.rejects(check({ 'dist/wmf.js': "export const parser = 'docx_parser_bg.wasm';\n// META_SETROP2 (\n" }), /unexpectedly reaches \.wasm via wmf\.js/);
+  await assert.rejects(check({ 'dist/emf.js': 'export const emf = 1;\n' }), /does not reach the EMF player/);
+  await assert.rejects(check({ 'dist/xlsx.mjs': "import './emf.js';\n" }), /xlsx\.mjs unexpectedly reaches/);
 });
 
 const LEGACY = {

@@ -496,6 +496,7 @@ jobs:
           pnpm check:optional-three-d
           pnpm check:optional-region-map
           pnpm check:optional-tiff
+          pnpm check:metafile-entry
           pnpm check:lazy-classic-chart
           pnpm check:font-source-tree-shaking
           pnpm check:optional-legacy-doc
@@ -599,7 +600,16 @@ jobs:
 
       - name: Install WebKit + Firefox OS dependencies
         timeout-minutes: 15
-        run: pnpm exec playwright install-deps webkit firefox
+        # The packages take about 30 s, but on some runners the Azure mirror serves
+        # them at a few kB/s. Give it 3 minutes, then use the next mirror of the
+        # runner's list. Root owns the whole process group, so that apt stops too.
+        run: |
+          deps=(sudo env "PATH=$PATH" timeout --kill-after=15 180 node_modules/.bin/playwright install-deps webkit firefox)
+          "${deps[@]}" && exit 0
+          echo "::warning::The OS dependencies did not install within 3 minutes; trying the next mirror."
+          sudo sed -i '/azure/d' /etc/apt/apt-mirrors.txt
+          sudo dpkg --configure -a
+          sudo env "PATH=$PATH" node_modules/.bin/playwright install-deps webkit firefox
 
       - name: Install Playwright WebKit + Firefox
         timeout-minutes: 15

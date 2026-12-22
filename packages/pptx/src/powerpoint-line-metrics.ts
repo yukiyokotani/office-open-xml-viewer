@@ -63,9 +63,10 @@ export interface PowerPointFaceMetrics {
 export const FACE_METRICS_PROBE_PX = 1000;
 
 /**
- * Measured metrics keyed by Canvas font and class, kept by the caller for one
- * render (the slide's RenderContext): the faces a font string resolves to
- * belong to the painting canvas's document and can change between renders.
+ * Measured metrics keyed by Canvas font and class, kept by the caller while
+ * the font faces of the painting canvas's realm are unchanged (renderer.ts
+ * RenderContext.realmFaces), or for one render when it cannot follow them
+ * or the font is a generic.
  * Font strings come from document content, so the cache is a bounded LRU: at
  * most SHARE_CACHE_LIMIT entries, the least recently used evicted first.
  */
@@ -80,7 +81,7 @@ export type PowerPointFaceMetricsCache = Map<string, PowerPointFaceMetrics | nul
  * keeps the ordinary line model). `farEast` is the Far East class of the
  * painting face from the document's record of it (core far-east-class.ts); it
  * selects the #1604 Far East leading of the compatLnSpc="0" box only.
- * `cache` is the render's own cache.
+ * `cache` is the caller's, for one state of the realm's faces.
  */
 export function powerPointFaceMetrics(
   context: CanvasFontBoxProbeContext,

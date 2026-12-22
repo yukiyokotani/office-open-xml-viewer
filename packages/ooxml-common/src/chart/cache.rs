@@ -1992,7 +1992,7 @@ pub(super) fn parse_error_bars(
             plus,
             minus,
             no_end_cap,
-            color: direct_line.color,
+            color: direct_line.flat_color(),
             line_width_emu: direct_line.width_emu,
             dash: direct_line.dash,
             hidden: direct_line.hidden,

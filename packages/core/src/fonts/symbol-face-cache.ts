@@ -1,8 +1,8 @@
 /**
  * One document's symbol oracle (symbol-face.ts) across its renders. Kept in
- * its own module: only PPTX keeps an oracle across renders (a DOCX text
- * service already lives as long as its fonts), so the other formats neither
- * bundle nor run it.
+ * its own module: only PPTX and XLSX keep an oracle across renders (a DOCX
+ * text service already lives as long as its fonts), so DOCX neither bundles
+ * nor runs it.
  */
 import {
   createSymbolFaceOracle,
@@ -13,11 +13,27 @@ import {
   type SymbolProbeContext,
 } from './symbol-face.js';
 
+/** A render's {@link SymbolFaceOracle} from a {@link SymbolFaceOracleCache}. */
+export interface RealmSymbolFaceOracle extends SymbolFaceOracle {
+  /** An object that stands for the font faces of the painting context's
+   * realm: the same one for every render of the document while they are
+   * unchanged, another one after. Other answers that depend only on a Canvas
+   * font string and those faces can be kept (weakly) under it. Like the
+   * verdicts, look it up in each synchronous step. Undefined when the
+   * realm's faces cannot be followed, or the document is gone.
+   *
+   * A rewritten `unicodeRange` of a registered face is not noticed here,
+   * unlike by the verdicts: the engine serializes the whole range at each
+   * read, which for a page's CJK family of hundreds of subsets takes
+   * milliseconds, and every render asks. */
+  faces(): object | undefined;
+}
+
 /** One document's {@link SymbolFaceOracle} across its renders in a realm. */
 export interface SymbolFaceOracleCache {
   /** The oracle for a render painting with `context`: the kept one while the
    * realm's font faces are unchanged since it was made. */
-  oracleFor(context: SymbolProbeContext | null | undefined): SymbolFaceOracle;
+  oracleFor(context: SymbolProbeContext | null | undefined): RealmSymbolFaceOracle;
   /** Drop the kept oracle and the realm's face snapshot (the document is
    * gone). An oracle handed out before still answers, judging afresh in its
    * own context, so a painting context that outlives the document retains
@@ -46,14 +62,16 @@ export function createSymbolFaceOracleCache(factory?: SymbolProbeCanvasFactory):
   let disposed = false;
   // What font matching and shaping read of a face (CSS Fonts 4 §4.5, §5):
   // its status and descriptors, which a page may rewrite on a registered face.
-  const state = (face: FontFace) => [face.status, face.family, face.style, face.weight, face.stretch,
-    face.unicodeRange, face.featureSettings, (face as { variationSettings?: string }).variationSettings].join('\u0000');
-  const unchanged = (set: FontFaceSet | null): boolean => {
+  // `descriptors` reads the beginning of the whole state.
+  const descriptors = (face: FontFace) => `${[face.status, face.family, face.style, face.weight, face.stretch,
+    face.featureSettings, (face as { variationSettings?: string }).variationSettings].join('\u0000')}\u0000`;
+  const state = (face: FontFace) => `${descriptors(face)}${face.unicodeRange}\u0000`;
+  const unchanged = (set: FontFaceSet | null, read: (face: FontFace) => string): boolean => {
     if (set !== fontSet) return false;
     if (!set) return true;
     let index = 0;
     for (const face of set as unknown as Iterable<FontFace>) {
-      if (faces[index] !== face || states[index] !== state(face)) return false;
+      if (faces[index] !== face || !states[index]!.startsWith(read(face))) return false;
       index++;
     }
     return index === faces.length;
@@ -73,11 +91,11 @@ export function createSymbolFaceOracleCache(factory?: SymbolProbeCanvasFactory):
   /** The kept oracle when the realm's faces are those it was made with, a
    * new one otherwise; undefined when the realm cannot be keyed or has no
    * scratch canvas. */
-  const current = (context: SymbolProbeContext): SymbolFaceOracle | undefined => {
+  const current = (context: SymbolProbeContext, read = state): SymbolFaceOracle | undefined => {
     if (disposed) return undefined;
     try {
       const set = realmFontSet(context);
-      if (oracle && unchanged(set)) return oracle;
+      if (oracle && unchanged(set, read)) return oracle;
       const probe = scratchCanvas(context, factory, 1)?.getContext('2d') as SymbolProbeContext | null | undefined;
       oracle = undefined;
       if (!probe) return undefined;
@@ -91,13 +109,14 @@ export function createSymbolFaceOracleCache(factory?: SymbolProbeCanvasFactory):
   };
   return {
     oracleFor(context) {
-      if (!context) return createSymbolFaceOracle(context, options);
+      if (!context) return Object.freeze({ ...createSymbolFaceOracle(context, options), faces: () => undefined });
       // A render awaits (images, fonts) between its layout and paint steps,
       // and the faces may change meanwhile: the oracle is looked up again in
       // each synchronous step that consults it (once per step, as faces
       // change only between tasks), never kept across an await.
       let step: SymbolFaceOracle | undefined;
       let own: SymbolFaceOracle | undefined;
+      let facesStep: { readonly faces: object | undefined } | undefined;
       const now = (): SymbolFaceOracle => {
         if (!step) {
           step = current(context) ?? (own ??= createSymbolFaceOracle(context, options));
@@ -109,6 +128,13 @@ export function createSymbolFaceOracleCache(factory?: SymbolProbeCanvasFactory):
         draws: (code: string, font: string) => now().draws(code, font),
         monochrome: (text: string, font: string) => now().monochrome(text, font),
         segments: (...args: Parameters<SymbolFaceOracle['segments']>) => now().segments(...args),
+        faces: () => {
+          if (!facesStep) {
+            facesStep = { faces: current(context, descriptors) };
+            queueMicrotask(() => { facesStep = undefined; });
+          }
+          return facesStep.faces;
+        },
       });
     },
     dispose() {
