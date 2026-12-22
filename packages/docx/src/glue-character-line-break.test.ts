@@ -201,6 +201,19 @@ describe('overlong glued units', () => {
     }
   });
 
+  it('keeps charged spaces of an emergency break inside the band', () => {
+    // wordWrap off on a right-to-left line charges a line-end space
+    // (lineEndSpaceCharged): spaces that do not fit begin the next line.
+    for (const band of [1, 2, 3, 4, 5, 7]) {
+      for (const cs of [false, true]) {
+        const result = lines(['b    c    de'], 40 + band * 10, section.pageHeight, { cs },
+          { wordWrap: false, bidi: true, alignment: 'right' });
+        expect(Math.max(...result.map((line) => line.length))).toBeLessThanOrEqual(band);
+        expect([...result.join('')].sort().join('')).toBe('        bcde');
+      }
+    }
+  });
+
   it('leaves no opening bracket at the end of an emergency break', () => {
     const result = lines(['漢字（文', '\u00a0英語表記'], 80);
     expect(result.join('')).toBe('漢字（文\u00a0英語表記');
