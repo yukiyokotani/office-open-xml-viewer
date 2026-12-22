@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ResolvedFontMetric } from '@silurus/ooxml-core';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import type { ParagraphLayout } from './layout/types.js';
-import type { BodyElement, DocParagraph, LineSpacing, SectionProps } from './types';
+import type { BodyElement, DocParagraph, DocSettings, LineSpacing, SectionProps } from './types';
 
 // The height of a line with authored spacing and the place of its text in it
 // (ECMA-376 §17.3.1.33, §17.18.48, §17.6.5; WORD_GRID_SPECIFIED_LINE_CELLS,
@@ -81,6 +81,27 @@ describe('a line with authored spacing on a line grid', () => {
     }
   });
 
+  it('keeps the natural height of what stands taller than the East Asian text\'s cells', () => {
+    const tall = { height: 28 * 1.2, runs: [run('漢', 10), run('ab', 28)] };
+    const object = { height: 54, runs: [run('漢', 10), { type: 'image', imagePath: 'word/media/a.png',
+      mimeType: 'image/png', widthPt: 40, heightPt: 54, anchor: false } as unknown as Run] };
+    for (const { height, runs } of [tall, object]) {
+      for (const spacing of [authored('auto', 1.15), authored('atLeast', 18), authored('atLeast', -5)]) {
+        expect(textLine(10, spacing, GRID, 15, runs).advancePt).toBeGreaterThanOrEqual(height);
+      }
+    }
+    expect(textLine(10, authored('auto', 1.15), GRID, 15, tall.runs).advancePt).toBeCloseTo(tall.height, 6);
+    // The space a larger minimum adds lies above that height, not above the cells.
+    const line = textLine(10, authored('atLeast', 40), GRID, 15, tall.runs);
+    expect(line.advancePt).toBeCloseTo(40, 6);
+    expect(line.baselinePt - TOP).toBeCloseTo(40 - 28 * DESCENT, 6);
+  });
+
+  it('keeps the uniform line of a ruby paragraph on the grid under a minimum of zero', () => {
+    const ruby = run('ab', 10, { ruby: { text: 'cd', fontSizePt: 5 } });
+    expect(textLine(10, authored('atLeast', 0), GRID, 15, [ruby]).advancePt).toBeCloseTo(36, 6);
+  });
+
   it('leaves the grid under an atLeast minimum of zero', () => {
     for (const size of [10, 20]) {
       expect(textLine(size, authored('atLeast', 0), GRID).advancePt).toBeCloseTo(size * 1.2, 6);
@@ -119,6 +140,37 @@ describe('the space an atLeast minimum adds', () => {
     const line = textLine(20, authored('atLeast', 18), SECTION);
     expect(line.advancePt).toBeCloseTo(24, 6);
     expect(line.baselinePt - TOP).toBeCloseTo(19, 6);
+  });
+
+  // Unmeasured or measured otherwise: each keeps the text centred in the line.
+  it('leaves turned, float-conditioned and LibreOffice lines centred', () => {
+    const minimum = authored('atLeast', 18);
+    const offset = (line: ParagraphLayout['lines'][number]) => line.baselinePt - line.bounds.yPt;
+    const centred = (18 - 12) / 2 + 9.5;
+    // An upright section off the grid has its own rule (WORD_VERTICAL_LINE_CENTRED_BOX).
+    expect(offset(textLine(10, authored('atLeast', 25), { ...GRID, textDirection: 'tbRl' } as SectionProps))).toBeCloseTo(12.5, 6);
+
+    const turned = { type: 'table', colWidths: [100], borders: {}, cellMarginTop: 0, cellMarginBottom: 0,
+      cellMarginLeft: 0, cellMarginRight: 0, jc: 'left', rows: [{ isHeader: false, rowHeight: 60, rowHeightRule: 'exact',
+        cells: [{ content: [para([run('ab', 10)], minimum, 20)], colSpan: 1, vMerge: null, borders: {},
+          background: null, vAlign: 'top', widthPt: 100, textDirection: 'btLr' }] }] } as unknown as BodyElement;
+    const found: ParagraphLayout[] = [];
+    const seek = (value: unknown): void => {
+      if (value === null || typeof value !== 'object') return;
+      if ((value as { kind?: string }).kind === 'paragraph') { found.push(value as ParagraphLayout); return; }
+      Object.values(value).forEach(seek);
+    };
+    seek(layoutBodyModel([turned], SECTION, measureContext(), {}, { compatibilityMode: 15 }, { 'own face': FACE }).pages[0]!.layers.body);
+    expect(offset(found[0]!.lines[0]!)).toBeCloseTo(centred, 6);
+
+    const float = { type: 'image', imagePath: 'word/media/a.png', mimeType: 'image/png', widthPt: 80, heightPt: 60,
+      anchor: true, anchorXPt: 80, anchorYPt: 0, anchorXRelativeFrom: 'margin', anchorYRelativeFrom: 'margin',
+      anchorYFromPara: false, wrapMode: 'square', wrapSide: 'bothSides' } as unknown as Run;
+    expect(offset(textLine(10, minimum, SECTION, 15, [run('ab', 10), float]))).toBeCloseTo(centred, 6);
+
+    const libre = layoutBodyModel([para([run('ab', 10)], minimum, 20)], SECTION, measureContext(), {},
+      { __libreOfficeLineBoxes: true } as unknown as DocSettings, { 'own face': FACE });
+    expect(offset((libre.pages[0]!.layers.body[0] as ParagraphLayout).lines[0]!)).toBeCloseTo(centred, 6);
   });
 
   it('leaves a ruby paragraph\'s lines without ruby centred in their uniform height', () => {

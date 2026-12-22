@@ -176,8 +176,10 @@ export function lineBoxHeight(
       }
       void WORD_GRID_SPECIFIED_LINE_CELLS;
       // WORD_GRID_SPECIFIED_LINE_CELLS: the multiple applies to the pitch and
-      // never cuts the line below its whole cells.
-      return Math.max(gridSingleCell(), pitchPx * ls.value);
+      // never cuts the line below its whole cells. Those count East Asian
+      // text only, so taller Latin text, raised text or an inline object
+      // beside it keeps its natural height.
+      return ls.value === 1 ? gridSingleCell() : Math.max(natural, gridSingleCell(), pitchPx * ls.value);
     }
     if (inlinePictureTextSinglePx > 0 && ls.value >= 1) {
       // The object owns its baseline-union extent; the authored auto leading
@@ -204,10 +206,8 @@ export function lineBoxHeight(
   if (ls.rule === 'atLeast') {
     // WORD_GRID_SPECIFIED_LINE_CELLS: on a grid the minimum is a floor of the
     // line's whole cells, and a minimum of zero takes the line off the grid.
-    // Ruby lines at zero and negative values keep their established boxes.
-    const box = !hasGrid || (ls.value === 0 && !hasRuby) ? natural
-      : ls.value < 0 && !hasRuby ? Math.max(natural, pitchPx) : gridSingleCell();
-    return Math.max(box, ls.value * scale);
+    const cells = hasGrid && ls.value !== 0 ? gridSingleCell() : 0;
+    return Math.max(natural, cells, ls.value * scale);
   }
   return natural;
 }

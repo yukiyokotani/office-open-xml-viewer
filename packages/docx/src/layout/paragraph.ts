@@ -5137,14 +5137,13 @@ function planMeasuredLines(
     // the whole line; half of the space the minimum adds moves it down.
     void WORD_AT_LEAST_LINE_LEADING_BEFORE;
     const atLeastLeadingShiftPt = context.lineSpacing?.rule === 'atLeast' && !context.hasRuby
-      && measuredLine.advancePt <= context.lineSpacing.value
       && !verticalPageFrame && !nonHorizontalContainerFlow && textService?.libreOfficeLineBoxes !== true
       && (raw.wrapAffected !== true || clearOfOtherExclusions(raw))
-      ? Math.max(0, measuredLine.advancePt - lineBoxHeight(
+      ? Math.max(0, measuredLine.advancePt - Math.max(raw.ascent + raw.descent, raw.intendedSingle, lineBoxHeight(
         null, raw.ascent, raw.descent, 1,
         context.lineGrid.active ? { type: 'lines', linePitchPt: context.lineGrid.pitchPt } : undefined,
         false, raw.intendedSingle, raw.eastAsian, raw.gridCountSingle, undefined, undefined, 0, raw.latinGridCountSingle,
-      )) / 2
+      ))) / 2
       : 0;
     const flowBaselinePt = extraAboveLine
       ? context.lineSpacing!.rule === 'exact'
