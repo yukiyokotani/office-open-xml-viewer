@@ -197,6 +197,8 @@ export interface PageDependentTableBlockRequest {
   readonly fieldPageIndex?: number;
   readonly acquired: ParagraphLayout | TableLayout;
   readonly verticalCellMode?: TableCellVerticalMode;
+  /** That cell is in a row of exact height. */
+  readonly verticalCellExactRow?: true;
   /** The cell's TableCellLayoutInput.anchorCellContentHeightPt. */
   readonly anchorCellContentHeightPt?: number | null;
   /** The cell's TableCellLayoutInput.splitRowFragment. */
@@ -969,6 +971,7 @@ function rowForOccurrence(
               ...repeatedHeaderFieldPage(ownership, context, row),
               acquired: block.layout,
               ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
+              ...(cell.verticalText && row.heightRule === 'exact' ? { verticalCellExactRow: true as const } : {}),
               ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
               ...(cell.splitRowFragment ? { splitRowFragment: true as const } : {}),
             }),
@@ -1545,6 +1548,7 @@ function rowPagePlacement(
               ...repeatedHeaderFieldPage(ownership, context, row),
               acquired: block.layout,
               ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
+              ...(cell.verticalText && row.heightRule === 'exact' ? { verticalCellExactRow: true as const } : {}),
               ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
               // The logical row is re-acquired for the fragment that lays it
               // out, so the overlay and its story take one placement.
@@ -1969,6 +1973,7 @@ function finalFrameRow(
             ...repeatedHeaderFieldPage(ownership, context, row),
             acquired: block.layout,
             ...(cell.verticalText ? { verticalCellMode: cell.verticalText.mode } : {}),
+              ...(cell.verticalText && row.heightRule === 'exact' ? { verticalCellExactRow: true as const } : {}),
               ...(cell.anchorCellContentHeightPt !== undefined ? { anchorCellContentHeightPt: cell.anchorCellContentHeightPt } : {}),
               ...(cell.splitRowFragment ? { splitRowFragment: true as const } : {}),
             floatingTableExclusions: Object.freeze(exclusions),

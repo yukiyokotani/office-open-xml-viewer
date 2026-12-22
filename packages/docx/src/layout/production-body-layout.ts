@@ -340,7 +340,7 @@ function buildMeasureState(
       tableFormat: bodyAcquisitionInputProjections.tableFormatInput,
       tableDecision: singleTableDecision,
       resolveColumns: resolveColumnWidths,
-      createCellState: (state, contentWidthPt, cell, verticalMode, anchorCellMinimumHeightPt = 0 as number | null) => ({
+      createCellState: (state, contentWidthPt, cell, verticalMode, anchorCellMinimumHeightPt = 0 as number | null, exactRow = false) => ({
         ...withTableCellStory(tableCellOwnerState(state), tableCellFlowsHorizontally(cell), verticalMode),
         storyColumnFrame: state.storyColumnFrame ?? { xPt: state.contentX, widthPt: state.contentW },
         contentX: 0,
@@ -352,6 +352,7 @@ function buildMeasureState(
         pageAnchorPrescanned: new Set<ParagraphLayoutSource>(),
         anchorCellMinimumHeightPt,
         anchorCellSplitRow: false,
+        anchorCellExactRow: exactRow,
       }),
       acquireParagraph: (
         cellState,
@@ -419,6 +420,7 @@ function buildMeasureState(
             anchorCellContentHeightPt: cellState.anchorCellMinimumHeightPt === undefined
               ? 0 : cellState.anchorCellMinimumHeightPt,
             ...(cellState.anchorCellSplitRow ? { anchorCellSplitRow: true } : {}),
+            ...(cellState.anchorCellExactRow ? { anchorCellExactRow: true } : {}),
             containerShading: cellState.containerShading,
             ...(paragraphBorderEdges ? { paragraphBorderEdges } : {}),
             // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: space after adds to the border.
@@ -4132,6 +4134,7 @@ function reacquireBodyTableBlock(
     ),
     anchorCellMinimumHeightPt: request.anchorCellContentHeightPt === undefined ? 0 : request.anchorCellContentHeightPt,
     anchorCellSplitRow: request.splitRowFragment === true,
+    anchorCellExactRow: request.verticalCellExactRow === true,
     contentX: 0,
     contentW: request.acquired.flowBounds.widthPt,
     y: request.acquired.flowBounds.yPt,

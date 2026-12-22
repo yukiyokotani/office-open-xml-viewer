@@ -310,7 +310,7 @@ export const WORD_ROTATED_CELL_FLOATING_PICTURE = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'A floating DrawingML picture with layoutInCell on in a tbRl or btLr cell stays upright, and its §20.4.3 offsets keep their directions on the page (x to the right, y down). They start at the corner where the text of the anchor paragraph starts: in a btLr cell the left edge of its first line and the bottom of the cell, in a tbRl cell the right edge of its first line and the top of the cell. Column, character, margin and page references share that horizontal origin, and left, centre and right put the picture right of, across and left of it; margin and page references put the vertical origin at the top of the cell, for every alignment too, and a line reference in a btLr cell starts one picture height above the bottom. A picture that wraps text does not pass the edge where the lines start (left for btLr, right for tbRl), nor the top of a tbRl cell; in compatibility mode 15 it does not pass the bottom either and is cut at the cell edges, and before mode 15 it is not cut in a row that grows with its content. A picture without wrapping moves freely and is never cut. Text wraps around the picture where it stands. Evidence: Windows Word 16.0.20625 PDF exports of self-authored tables with a 100pt by 150pt cell (Calibri 11pt), 87 cells for each direction in modes 14 and 15: 40 by 30pt and 30 by 60pt pictures; no, square, tight and top and bottom wrapping; offsets of -100pt to 200pt; every named reference and alignment; one line before the anchor paragraph (the picture moves by that line of 13.8pt); vAlign center (the picture moves with the text); centred and indented anchor paragraphs (no effect). A tbRlV cell is treated as a tbRl cell without a control. Not followed: in a row of exact height Word keeps a wrapping picture in the cell and cuts it before mode 15 too, and which part it shows there is not measured; in a tbRl cell a character reference starts further left, by the picture width in mode 14 and by one line more in mode 15, and Word shows no picture with a margin or page reference for the horizontal offset. Before mode 15 a picture below a btLr cell does not count for vAlign in Word, and in a tbRl cell a picture held at the right edge also pushes the text of the paragraph before it; neither is followed. layoutInCell off, VML pictures, groups, shapes and charts are outside this rule.',
+  description: 'A floating DrawingML picture with layoutInCell on in a tbRl or btLr cell stays upright, and its §20.4.3 offsets keep their directions on the page (x to the right, y down). They start at the corner where the text of the anchor paragraph starts: in a btLr cell the left edge of its first line and the bottom of the cell, in a tbRl cell the right edge of its first line and the top of the cell. Column, character, margin and page references share that horizontal origin, and left, centre and right put the picture right of, across and left of it; margin and page references put the vertical origin at the top of the cell, for every alignment too, and a line reference in a btLr cell starts one picture height above the bottom. A picture that wraps text does not pass the edge where the lines start (left for btLr, right for tbRl), nor the top of a tbRl cell. In a row of exact height, and in compatibility mode 15 in every row, it passes neither the top nor the bottom of the cell; a picture higher than the cell shows its upper part there, but in a btLr cell of mode 15 its lower part. In mode 15 it is cut at the cell edges; before mode 15 only a picture higher than its row of exact height is. A picture without wrapping moves freely and is never cut. Text wraps around the picture where it stands. Evidence: Windows Word 16.0.20625 PDF exports of self-authored tables with a 100pt by 150pt cell (Calibri 11pt), 87 cells for each direction in modes 14 and 15: 40 by 30pt and 30 by 60pt pictures; no, square, tight and top and bottom wrapping; offsets of -100pt to 200pt; every named reference and alignment; one line before the anchor paragraph (the picture moves by that line of 13.8pt); vAlign center (the picture moves with the text); centred and indented anchor paragraphs (no effect); and 150 cells in each of the modes 12, 14 and 15 with a picture whose colours are its coordinates, so that the painted part shows: rows of exactly 20 and 50pt and of at least 20 and 50pt, columns of 25 and 100pt, both picture sizes, offsets of -40 to 100pt, btLr, tbRl and tbRlV cells (which stand like tbRl cells). Not followed: in a tbRl cell a character reference starts further left, by the picture width in mode 14 and by one line more in mode 15, and Word shows no picture with a margin or page reference for the horizontal offset. Before mode 15 a picture below a btLr cell does not count for vAlign in Word, and in a tbRl cell a picture held at the right edge also pushes the text of the paragraph before it; neither is followed. layoutInCell off, VML pictures, groups, shapes and charts are outside this rule.',
 });
 
 /** WORD_ROTATED_CELL_FLOATING_PICTURE in a frame with the page's axes, whose
@@ -347,17 +347,23 @@ export function wordRotatedCellPictureFrames(
   };
 }
 
-/** How far a wrapping picture at `rect` moves back into the cell. */
-export function wordRotatedCellWrappingPictureMove(
+/** How far a wrapping picture at `rect` moves back into the cell, and whether
+ * the cell cuts it. */
+export function wordRotatedCellWrappingPicturePlacement(
   turn: UprightResourceOrientation,
   lineLengthPt: number,
   rect: LayoutRect,
   mode15: boolean,
-): PointPt {
+  exactRow: boolean,
+): Readonly<{ move: PointPt; cut: boolean }> {
   const btLr = turn === 'upright-physical-counter-clockwise';
   const xPt = btLr ? Math.max(0, rect.xPt) : Math.min(-rect.widthPt, rect.xPt);
-  const aboveBottom = mode15 ? Math.min(rect.yPt, lineLengthPt - rect.heightPt) : rect.yPt;
-  return { xPt: xPt - rect.xPt, yPt: (btLr ? aboveBottom : Math.max(0, aboveBottom)) - rect.yPt };
+  const lowestPt = lineLengthPt - rect.heightPt;
+  let { yPt } = rect;
+  if (btLr && mode15) yPt = Math.min(Math.max(0, yPt), lowestPt);
+  else if (mode15 || exactRow) yPt = Math.max(0, Math.min(yPt, lowestPt));
+  else if (!btLr) yPt = Math.max(0, yPt);
+  return { move: { xPt: xPt - rect.xPt, yPt: yPt - rect.yPt }, cut: mode15 || (exactRow && lowestPt < 0) };
 }
 
 /** Compatibility projection governed by {@link WORD_LAYOUT_IN_CELL_REFERENCE_BOX}:
