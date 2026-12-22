@@ -666,7 +666,8 @@ function sealLayoutSourceStoreWithBody(
         japaneseOffSources ??= new WeakMap();
         const retained = japaneseOffSources.get(paragraph);
         if (retained !== undefined) return retained;
-        const admitted = japaneseOffOrdinarySource(paragraph);
+        const admitted = japaneseOffOrdinarySource(paragraph,
+          documentFacts.compat.cjkClosingMarkHangProfile === 'mode15');
         japaneseOffSources.set(paragraph, admitted);
         return admitted;
       },
