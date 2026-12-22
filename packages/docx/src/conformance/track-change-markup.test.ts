@@ -569,4 +569,61 @@ describe('margin change bars (word-track-change-bar)', () => {
     SECTION.replace('<w:sectPr>', '<w:sectPr><w:headerReference w:type="default" r:id="h1"/><w:footerReference w:type="default" r:id="f1"/>')));
     expectBarsAtTheirLines(layout, ['body', 'head', 'cell', 'foot']);
   });
+
+  const NOTES = {
+    'word/footnotes.xml': `<w:footnotes ${W}><w:footnote w:id="2">${paragraph(run('kept'))}${ins('foot')}</w:footnote></w:footnotes>`,
+    'word/endnotes.xml': `<w:endnotes ${W}><w:endnote w:id="2">${paragraph(run('kept'))}${ins('end')}</w:endnote></w:endnotes>`,
+  };
+  const NOTE_RELATIONSHIPS = relationship('n1', 'footnotes', 'footnotes.xml') + relationship('n2', 'endnotes', 'endnotes.xml');
+  const REFERENCES = '<w:r><w:footnoteReference w:id="2"/></w:r><w:r><w:endnoteReference w:id="2"/></w:r>';
+
+  it('lie beside the lines of footnotes and endnotes', () => {
+    const layout = layoutOf(generateFixtureDocx(paragraph(run('body') + REFERENCES), NOTES, NOTE_RELATIONSHIPS, SECTION));
+    expectBarsAtTheirLines(layout, ['foot', 'end']);
+  });
+
+  it.each([
+    ['on the line', vmlTextBox],
+    ['floating', (content: string) => vmlTextBox(content)
+      .replace('style="', 'style="position:absolute;margin-left:200pt;margin-top:300pt;mso-position-vertical-relative:page;')],
+  ])('lie in the page margin beside the lines of a text box %s', (_name, box) => {
+    const content = ins('one') + paragraph(run('kept')) + ins('two');
+    const layout = layoutOf(generateFixtureDocx(paragraph(run('host') + box(content)), {}, '', SECTION));
+    expectBarsAtTheirLines(layout, ['one', 'two']);
+    expect(layout.pages[0]!.changeBars!.map(({ bounds }) => bounds.xPt)).toEqual([36, 36]);
+  });
+
+  it('do not lie beside lines that are clipped away', () => {
+    const height = '<w:trPr><w:trHeight w:val="300" w:hRule="exact"/></w:trPr>';
+    const layout = layoutOf(generateFixtureDocx(
+      table(row([ins('one') + ins('two') + ins('three') + ins('four')]).replace('<w:tr>', `<w:tr>${height}`)) + paragraph(''), {}, '', SECTION));
+    expectBarsAtTheirLines(layout, ['one', 'two']);
+  });
+
+  it.each([[1000, 25], [1440, 36], [2880, 108]])('start at most 36pt before the text (margin %i twips)', (margin, xPt) => {
+    const layout = layoutOf(generateFixtureDocx(ins('body'), {}, '', SECTION.replace('w:left="1440"', `w:left="${margin}"`)));
+    expect(layout.pages[0]!.changeBars!.map(({ bounds }) => bounds.xPt)).toEqual([xPt]);
+  });
+
+  it('lie above the lines of a vertical section and not beside its header', () => {
+    const layout = layoutOf(generateFixtureDocx(
+      paragraph(run('kept')) + ins('body') + paragraph(run('last') + REFERENCES), {
+        ...NOTES, 'word/header1.xml': `<w:hdr ${W}>${ins('head')}</w:hdr>`,
+      }, relationship('h1', 'header', 'header1.xml') + NOTE_RELATIONSHIPS,
+      '<w:sectPr><w:headerReference w:type="default" r:id="h1"/><w:pgSz w:w="12240" w:h="15840"/>'
+        + '<w:pgMar w:top="1800" w:right="1000" w:bottom="1440" w:left="1400"/><w:textDirection w:val="tbRl"/></w:sectPr>'));
+    const page = layout.pages[0]!;
+    const lines = linesByText(page.layers);
+    // The first line is the rightmost one: a line lies as far from the right
+    // edge of the page as from the start of its flow.
+    const expected = ['body', 'end', 'foot'].map((text) => {
+      const { yPt, heightPt } = lines.get(text)!.bounds;
+      return { xPt: 612 - yPt - heightPt, yPt: 54, widthPt: heightPt, heightPt: 0.75 };
+    });
+    const bars = page.changeBars!.map(({ bounds }) => bounds);
+    expect(bars).toHaveLength(3);
+    for (const [index, bar] of [...bars].sort((left, right) => right.xPt - left.xPt).entries()) {
+      for (const key of ['xPt', 'yPt', 'widthPt', 'heightPt'] as const) expect(bar[key]).toBeCloseTo(expected[index]![key], 6);
+    }
+  });
 });

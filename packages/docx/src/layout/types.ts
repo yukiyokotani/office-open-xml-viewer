@@ -908,8 +908,8 @@ export interface LineNumberPaintOperation {
 }
 
 /** Markup-view tracked-change margin bar (`word-track-change-bar`): a
- * vertical rule centered in the left page margin beside a line that contains
- * revision content. Attached only to markup-variant layouts; paint reads
+ * rule in the page margin beside a line that contains revision content, in
+ * physical page points. Attached only to markup-variant layouts; paint reads
  * bounds only. */
 export interface ChangeBarLayout {
   readonly bounds: LayoutRect;

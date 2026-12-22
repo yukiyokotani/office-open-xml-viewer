@@ -252,9 +252,9 @@ describe('markup-view margin change bars (word-track-change-bar)', () => {
     expect(bars).toHaveLength(revisionLines.length);
     expect(revisionLines.length).toBeGreaterThan(0);
     for (const [index, bar] of bars.entries()) {
-      // Centered in the 20pt left margin at the fixed 0.75pt convention width.
+      // From half the 20pt left margin on, at the fixed 0.75pt convention width.
       expect(bar.bounds.widthPt).toBeCloseTo(0.75, 6);
-      expect(bar.bounds.xPt).toBeCloseTo(20 / 2 - 0.75 / 2, 6);
+      expect(bar.bounds.xPt).toBeCloseTo(20 / 2, 6);
       // Every bar spans its own revision line, including a wrapped tail.
       expect(bar.bounds.yPt).toBeCloseTo(revisionLines[index]!.bounds.yPt, 6);
       expect(bar.bounds.heightPt).toBeCloseTo(revisionLines[index]!.bounds.heightPt, 6);
