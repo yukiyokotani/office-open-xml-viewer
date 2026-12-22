@@ -477,7 +477,9 @@ export function renderAreaChart(
     ph = Math.max(1, ph - (dataTableLayout.totalHeight - dataTableBaseH));
   }
   const dateAxisPlan = chartDateAxisPlan(
-    chart, cats, undefined, dateLabelFraction(ctx, chart, cats, catAxFontPx, pw),
+    chart, cats, undefined,
+    // Area category labels are always painted horizontally.
+    dateLabelFraction(ctx, chart, cats, catAxFontPx, pw, false, 0),
   );
   const categoryLabelSkip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
   // Category labels as painted below (authored tickLblSkip interval, date-axis

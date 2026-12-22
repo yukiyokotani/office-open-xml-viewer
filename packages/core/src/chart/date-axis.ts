@@ -193,8 +193,11 @@ export function planDateCategoryAxis(
     ? authoredMax
     : serialMax;
   // Compared in base units, so data from mid-January still opens the January
-  // bucket of a month-based axis.
-  const firstCoordinate = coordinate(baseUnit === 'days' ? Math.ceil(tickMinSerial) : tickMinSerial);
+  // bucket of a month-based axis, and data at 08:00 the bucket of its day.
+  // Only an authored minimum excludes the day it cuts.
+  const firstCoordinate = authoredMinCoordinate != null && baseUnit === 'days'
+    ? coordinate(Math.ceil(tickMinSerial))
+    : coordinate(tickMinSerial);
   const lastCoordinate = coordinate(tickMaxSerial);
   const planTicks = (
     unit: ChartDateTimeUnit,

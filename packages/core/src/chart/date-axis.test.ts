@@ -35,6 +35,13 @@ describe('classic chart date-axis planning', () => {
     expect(automatic(day(count), share, { baseTimeUnit: 'days' }).slice(0, 2)).toEqual(first);
   });
 
+  it('labels the first day when its data carries a time', () => {
+    const at8 = (count: number) => day(count).map(serial => String(Number(serial) + 1 / 3));
+    expect(automatic(at8(10), 0.15, { baseTimeUnit: 'days' }))
+      .toEqual(['2027-01-02', '2027-01-04', '2027-01-06', '2027-01-08', '2027-01-10']);
+    expect(automatic(at8(28), 0.3, { baseTimeUnit: 'days' })[0]).toBe('2027-01-02');
+  });
+
   it('derives the base unit and steps months and years by whole counts', () => {
     const starts = (count: number, step: number) => Array.from({ length: count }, (_, index) =>
       String(Date.UTC(2024, index * step, 1) / 86_400_000 + 25_569));

@@ -58,7 +58,8 @@ export function chartDateAxisPlan(
 }
 
 /** Axis share one automatic date label needs: its width when horizontal, its
- * line height when it is rotated or stacked along a vertical axis. */
+ * line height when it is rotated or stacked along a vertical axis. `rotation`
+ * is the angle the family paints. */
 export function dateLabelFraction(
   ctx: CanvasRenderingContext2D,
   chart: ChartModel,
@@ -66,6 +67,7 @@ export function dateLabelFraction(
   fontPx: number,
   axisPx: number,
   vertical = false,
+  rotation = catLabelRotationRad(chart),
 ): number | null {
   if (chart.catAxisIsDate !== true || !(axisPx > 0)) return null;
   const lineHeight = axisLabelLineHeightPx(fontPx);
@@ -88,7 +90,7 @@ export function dateLabelFraction(
     )));
   }
   ctx.font = previousFont;
-  const sin = Math.abs(Math.sin(catLabelRotationRad(chart)));
+  const sin = Math.abs(Math.sin(rotation));
   const room = width + fontPx / 2;
   return (sin > 0 ? Math.min(room, lineHeight / sin) : room) / axisPx;
 }

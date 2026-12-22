@@ -29,6 +29,8 @@ import {
 import { renderSimpleThreeDChart } from './three-d-renderer.js';
 import { formatChartValWithCode } from './chart-number-format.js';
 import { planNumericValueAxis } from './axis-scale.js';
+import { axisLabelLineHeightPx } from './chart-text-lines.js';
+import { dateLabelFraction } from './shared/secondary-axis.js';
 import {
   BOX_WHISKER_SLOT_GUTTER_FRACTION,
   boxWhiskerObservationDots,
@@ -9277,24 +9279,83 @@ describe('CH5 — category axis numFmt applies to category tick labels (§21.2.2
     expect(range[0].x + range[0].w).toBeCloseTo(range[1].x);
   });
 
-  it.each(['line', 'stock'] as const)('keeps automatic %s date labels complete and apart', chartType => {
-    // Measured in the first and last month alone, September would overlap.
-    const rec = recordingCtx();
-    renderChart(rec.ctx, baseModel({
-      chartType,
-      categories: Array.from({ length: 13 }, (_, month) =>
-        String(Date.UTC(2023, 4 + month, 1) / 86_400_000 + 25_569)),
-      catAxisIsDate: true,
-      catAxisFormatCode: 'mmmm yyyy',
-      series: [30, 10, 20].map(value => series({ values: Array(13).fill(value) })),
-    }), RECT, 1);
-    const labels = rec.texts.filter(text => / 202[34]$/.test(text.text));
-    expect(labels.length).toBeGreaterThan(2);
-    const width = (text: string) => rec.ctx.measureText(text).width;
-    for (let index = 1; index < labels.length; index++) {
-      const [left, right] = [labels[index - 1], labels[index]];
-      expect(right.x - left.x).toBeGreaterThan((width(left.text) + width(right.text)) / 2);
-    }
+  describe('automatic date labels', () => {
+    const FONT = 14;
+    const months = (count: number, extra: Partial<ChartModel>) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        // From May 2023: measured in the first and last month alone, September
+        // would overlap.
+        categories: Array.from({ length: count }, (_, month) =>
+          String(Date.UTC(2023, 4 + month, 1) / 86_400_000 + 25_569)),
+        catAxisIsDate: true,
+        catAxisFormatCode: 'mmmm yyyy',
+        catAxisFontSizeHpt: FONT * 100,
+        series: [30, 10, 20].map(value => series({ values: Array(count).fill(value) })),
+        ...extra,
+      }), RECT, 1);
+      const labels = rec.texts.filter(text => / 202\d$/.test(text.text));
+      return { rec, labels, width: (text: string) => rec.ctx.measureText(text).width };
+    };
+
+    it.each([
+      ['line', 0], ['stock', 0], ['clusteredBar', 0],
+      // The area painter keeps labels horizontal, so they need their width at
+      // every authored rotation.
+      ['area', 0], ['area', -45], ['area', -90],
+    ] as const)('stay complete and apart on a %s chart at %i degrees', (chartType, rotation) => {
+      const { labels, width } = months(13, { chartType, catAxisLabelRotation: rotation * 60_000 });
+      expect(labels.length).toBeGreaterThan(1);
+      const need = Math.max(...labels.map(label => width(label.text)));
+      for (let index = 1; index < labels.length; index++) {
+        expect(labels[index].x - labels[index - 1].x).toBeGreaterThanOrEqual(need);
+      }
+    });
+
+    it('take a line height, not their width, when rotated or stacked', () => {
+      const horizontal = months(13, { chartType: 'line' }).labels.length;
+      expect(months(13, { chartType: 'line', catAxisLabelRotation: -5_400_000 }).labels.length)
+        .toBeGreaterThan(horizontal);
+      const { labels } = months(13, { chartType: 'clusteredBarH' });
+      const rows = labels.map(label => label.y).sort((a, b) => a - b);
+      expect(rows.length).toBeGreaterThan(horizontal);
+      for (let index = 1; index < rows.length; index++) {
+        expect(rows[index] - rows[index - 1]).toBeGreaterThanOrEqual(FONT);
+      }
+    });
+
+    it('plan their width, half a font size of gap and the painted rotation', () => {
+      const { rec, width } = months(1, { chartType: 'line' });
+      const chart = baseModel({
+        catAxisIsDate: true, catAxisFormatCode: 'yyyy', catAxisLabelRotation: -5_400_000,
+      });
+      const share = (vertical: boolean, rotation?: number) =>
+        dateLabelFraction(rec.ctx, chart, ['45292'], FONT, 1000, vertical, rotation)! * 1000;
+      rec.ctx.font = `${FONT}px sans-serif`;
+      expect(share(false, 0)).toBeCloseTo(width('2024') + FONT / 2);
+      expect(share(false)).toBeCloseTo(axisLabelLineHeightPx(FONT));
+      expect(share(true)).toBeCloseTo(axisLabelLineHeightPx(FONT));
+    });
+
+    it.each(['line', 'stock', 'area', 'clusteredBar'] as const)(
+      'centre in the base unit while the %s tick marks its start', chartType => {
+        const { segs, texts, ctx } = segRecordingCtx();
+        renderChart(ctx, baseModel({
+          chartType, catAxisIsDate: true, catAxisFormatCode: 'm/yyyy', catAxisMajorTickMark: 'out',
+          categories: ['45047', '45078', '45108', '45139'],
+          series: [30, 10, 20].map(value => series({ values: Array(4).fill(value) })),
+        }), RECT, 1);
+        const xs = texts.filter(text => /^\d\/2023$/.test(text.text)).map(text => text.x);
+        expect(xs).toHaveLength(4);
+        const half = (xs[1] - xs[0]) / 2;
+        for (const x of xs) {
+          expect(segs.some(seg => Math.abs(seg.x1 - seg.x0) < 0.01
+            && Math.abs(seg.y1 - seg.y0) < 12 && Math.abs(seg.x0 - (x - half)) < 0.6)).toBe(true);
+          expect(segs.some(seg => Math.abs(seg.x1 - seg.x0) < 0.01
+            && Math.abs(seg.y1 - seg.y0) < 12 && Math.abs(seg.x0 - x) < 0.6)).toBe(false);
+        }
+      },
+    );
   });
 
   it('labels a fractional calendar unit automatically while sharing series positions', () => {
