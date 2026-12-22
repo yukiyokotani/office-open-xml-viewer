@@ -646,7 +646,7 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     (breakerState.currentLine.length > 0 || overflowOffset > 0) &&
     // WORD_LATIN_INTERWORD_XAVG_FLOOR: not at the paragraph end beside spaces
     // the rule may narrow.
-    !(breakerState.queue.length === 0 && trimmed.length === s.text.length && latinSpacesMayNarrow(context, s)) &&
+    !(breakerState.queue.length === 0 && latinSpacesMayNarrow(context, s)) &&
     !wordLatinLineEndMarkStaysInside(overflowPunct, trailingOverflowCharacter,
       s.rtl === true ? undefined
         : overflowOffset > 0 ? lastCharacterOf(trimmed.slice(0, overflowOffset)) : lineEndCharacter(breakerState.currentLine)) &&
