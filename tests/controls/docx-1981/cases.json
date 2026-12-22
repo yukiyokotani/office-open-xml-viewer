@@ -1,0 +1,524 @@
+{
+  "issue": 1981,
+  "texts": {
+    "joined": "محمد",
+    "lam-alef": "سلام",
+    "marks": "بِسْمِ",
+    "allah": "الله",
+    "right-joining": "ادبر",
+    "tatweel": "مـــن",
+    "digits": "نجم 123",
+    "syriac": "ܫܠܡܐ",
+    "nko": "ߒߞߏ"
+  },
+  "files": [
+    {
+      "file": "01-joined-sweep.docx",
+      "question": "Expanded and condensed joined letters: gap, stretched join or overlap at each pitch? Is the floor per letter?",
+      "cases": [
+        {
+          "case": 1,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": 0
+        },
+        {
+          "case": 2,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": 20
+        },
+        {
+          "case": 3,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": 60
+        },
+        {
+          "case": 4,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": 120
+        },
+        {
+          "case": 5,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": -10
+        },
+        {
+          "case": 6,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": -20
+        },
+        {
+          "case": 7,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": -40
+        },
+        {
+          "case": 8,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": -120
+        },
+        {
+          "case": 9,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": -400
+        }
+      ]
+    },
+    {
+      "file": "02-lam-alef-sweep.docx",
+      "question": "Does the lam-alef ligature survive tracking, and does it take one pitch or two?",
+      "cases": [
+        {
+          "case": 1,
+          "text": "lam-alef",
+          "font": "Arial",
+          "spacingTwips": 0
+        },
+        {
+          "case": 2,
+          "text": "lam-alef",
+          "font": "Arial",
+          "spacingTwips": 20
+        },
+        {
+          "case": 3,
+          "text": "lam-alef",
+          "font": "Arial",
+          "spacingTwips": 60
+        },
+        {
+          "case": 4,
+          "text": "lam-alef",
+          "font": "Arial",
+          "spacingTwips": 120
+        },
+        {
+          "case": 5,
+          "text": "lam-alef",
+          "font": "Arial",
+          "spacingTwips": -10
+        },
+        {
+          "case": 6,
+          "text": "lam-alef",
+          "font": "Arial",
+          "spacingTwips": -20
+        },
+        {
+          "case": 7,
+          "text": "lam-alef",
+          "font": "Arial",
+          "spacingTwips": -40
+        },
+        {
+          "case": 8,
+          "text": "lam-alef",
+          "font": "Arial",
+          "spacingTwips": -120
+        },
+        {
+          "case": 9,
+          "text": "lam-alef",
+          "font": "Arial",
+          "spacingTwips": -400
+        }
+      ]
+    },
+    {
+      "file": "03-marks-sweep.docx",
+      "question": "Do combining marks stay on their base, and do they add a pitch?",
+      "cases": [
+        {
+          "case": 1,
+          "text": "marks",
+          "font": "Arial",
+          "spacingTwips": 0
+        },
+        {
+          "case": 2,
+          "text": "marks",
+          "font": "Arial",
+          "spacingTwips": 20
+        },
+        {
+          "case": 3,
+          "text": "marks",
+          "font": "Arial",
+          "spacingTwips": 60
+        },
+        {
+          "case": 4,
+          "text": "marks",
+          "font": "Arial",
+          "spacingTwips": 120
+        },
+        {
+          "case": 5,
+          "text": "marks",
+          "font": "Arial",
+          "spacingTwips": -10
+        },
+        {
+          "case": 6,
+          "text": "marks",
+          "font": "Arial",
+          "spacingTwips": -20
+        },
+        {
+          "case": 7,
+          "text": "marks",
+          "font": "Arial",
+          "spacingTwips": -40
+        },
+        {
+          "case": 8,
+          "text": "marks",
+          "font": "Arial",
+          "spacingTwips": -120
+        },
+        {
+          "case": 9,
+          "text": "marks",
+          "font": "Arial",
+          "spacingTwips": -400
+        }
+      ]
+    },
+    {
+      "file": "04-words.docx",
+      "question": "Whole-word ligature, letters that do not join forward, authored tatweel, digits.",
+      "cases": [
+        {
+          "case": 1,
+          "text": "allah",
+          "font": "Arial",
+          "spacingTwips": 0
+        },
+        {
+          "case": 2,
+          "text": "allah",
+          "font": "Arial",
+          "spacingTwips": 60
+        },
+        {
+          "case": 3,
+          "text": "allah",
+          "font": "Arial",
+          "spacingTwips": -20
+        },
+        {
+          "case": 4,
+          "text": "allah",
+          "font": "Arial",
+          "spacingTwips": -400
+        },
+        {
+          "case": 5,
+          "text": "right-joining",
+          "font": "Arial",
+          "spacingTwips": 0
+        },
+        {
+          "case": 6,
+          "text": "right-joining",
+          "font": "Arial",
+          "spacingTwips": 60
+        },
+        {
+          "case": 7,
+          "text": "right-joining",
+          "font": "Arial",
+          "spacingTwips": -20
+        },
+        {
+          "case": 8,
+          "text": "right-joining",
+          "font": "Arial",
+          "spacingTwips": -400
+        },
+        {
+          "case": 9,
+          "text": "tatweel",
+          "font": "Arial",
+          "spacingTwips": 0
+        },
+        {
+          "case": 10,
+          "text": "tatweel",
+          "font": "Arial",
+          "spacingTwips": 60
+        },
+        {
+          "case": 11,
+          "text": "tatweel",
+          "font": "Arial",
+          "spacingTwips": -20
+        },
+        {
+          "case": 12,
+          "text": "tatweel",
+          "font": "Arial",
+          "spacingTwips": -400
+        },
+        {
+          "case": 13,
+          "text": "digits",
+          "font": "Arial",
+          "spacingTwips": 0
+        },
+        {
+          "case": 14,
+          "text": "digits",
+          "font": "Arial",
+          "spacingTwips": 60
+        },
+        {
+          "case": 15,
+          "text": "digits",
+          "font": "Arial",
+          "spacingTwips": -20
+        },
+        {
+          "case": 16,
+          "text": "digits",
+          "font": "Arial",
+          "spacingTwips": -400
+        }
+      ]
+    },
+    {
+      "file": "05-contextual-faces.docx",
+      "question": "Faces that shape across letters: per-letter tracking, per word, or none?",
+      "cases": [
+        {
+          "case": 1,
+          "text": "joined",
+          "font": "Times New Roman",
+          "spacingTwips": 0
+        },
+        {
+          "case": 2,
+          "text": "joined",
+          "font": "Times New Roman",
+          "spacingTwips": 60
+        },
+        {
+          "case": 3,
+          "text": "joined",
+          "font": "Times New Roman",
+          "spacingTwips": -20
+        },
+        {
+          "case": 4,
+          "text": "joined",
+          "font": "Times New Roman",
+          "spacingTwips": -400
+        },
+        {
+          "case": 5,
+          "text": "joined",
+          "font": "Arabic Typesetting",
+          "spacingTwips": 0
+        },
+        {
+          "case": 6,
+          "text": "joined",
+          "font": "Arabic Typesetting",
+          "spacingTwips": 60
+        },
+        {
+          "case": 7,
+          "text": "joined",
+          "font": "Arabic Typesetting",
+          "spacingTwips": -20
+        },
+        {
+          "case": 8,
+          "text": "joined",
+          "font": "Arabic Typesetting",
+          "spacingTwips": -400
+        },
+        {
+          "case": 9,
+          "text": "joined",
+          "font": "Urdu Typesetting",
+          "spacingTwips": 0
+        },
+        {
+          "case": 10,
+          "text": "joined",
+          "font": "Urdu Typesetting",
+          "spacingTwips": 60
+        },
+        {
+          "case": 11,
+          "text": "joined",
+          "font": "Urdu Typesetting",
+          "spacingTwips": -20
+        },
+        {
+          "case": 12,
+          "text": "joined",
+          "font": "Urdu Typesetting",
+          "spacingTwips": -400
+        }
+      ]
+    },
+    {
+      "file": "06-other-scripts.docx",
+      "question": "Is Syriac and N'Ko text tracked as Arabic is?",
+      "cases": [
+        {
+          "case": 1,
+          "text": "syriac",
+          "font": "Estrangelo Edessa",
+          "spacingTwips": 0
+        },
+        {
+          "case": 2,
+          "text": "syriac",
+          "font": "Estrangelo Edessa",
+          "spacingTwips": 60
+        },
+        {
+          "case": 3,
+          "text": "syriac",
+          "font": "Estrangelo Edessa",
+          "spacingTwips": -20
+        },
+        {
+          "case": 4,
+          "text": "syriac",
+          "font": "Estrangelo Edessa",
+          "spacingTwips": -400
+        },
+        {
+          "case": 5,
+          "text": "nko",
+          "font": "Ebrima",
+          "spacingTwips": 0
+        },
+        {
+          "case": 6,
+          "text": "nko",
+          "font": "Ebrima",
+          "spacingTwips": 60
+        },
+        {
+          "case": 7,
+          "text": "nko",
+          "font": "Ebrima",
+          "spacingTwips": -20
+        },
+        {
+          "case": 8,
+          "text": "nko",
+          "font": "Ebrima",
+          "spacingTwips": -400
+        }
+      ]
+    },
+    {
+      "file": "07-scaled.docx",
+      "question": "w:w 150% with tracking: is the pitch scaled?",
+      "cases": [
+        {
+          "case": 1,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": 0,
+          "also": "w:w 150"
+        },
+        {
+          "case": 2,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": 60,
+          "also": "w:w 150"
+        },
+        {
+          "case": 3,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": -20,
+          "also": "w:w 150"
+        },
+        {
+          "case": 4,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": -400,
+          "also": "w:w 150"
+        }
+      ]
+    },
+    {
+      "file": "08-vertical.docx",
+      "question": "The same joined sweep in tbRl (sideways) text.",
+      "cases": [
+        {
+          "case": 1,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": 0
+        },
+        {
+          "case": 2,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": 20
+        },
+        {
+          "case": 3,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": 60
+        },
+        {
+          "case": 4,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": 120
+        },
+        {
+          "case": 5,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": -10
+        },
+        {
+          "case": 6,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": -20
+        },
+        {
+          "case": 7,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": -40
+        },
+        {
+          "case": 8,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": -120
+        },
+        {
+          "case": 9,
+          "text": "joined",
+          "font": "Arial",
+          "spacingTwips": -400
+        }
+      ]
+    }
+  ]
+}
