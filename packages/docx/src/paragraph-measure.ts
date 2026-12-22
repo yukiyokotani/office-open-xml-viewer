@@ -49,6 +49,8 @@ import {
   wordJustifiedPunctuationOnDemandApplies,
 } from './layout/line-compatibility.js';
 import { LayoutInvariantError } from './layout/diagnostics.js';
+import { FLOAT_OVERLAP_EPS } from './layout/floats.js';
+import { WORD_SPACE_BEFORE_BELOW_FLOAT } from './layout/anchor-compatibility.js';
 import type { MeasurementTextContext } from './layout/measurement-capabilities.js';
 
 export type { LineLayoutEnvironment } from './line-layout.js';
@@ -316,6 +318,19 @@ export function measureParagraph(
     });
   }
 
+  // WORD_SPACE_BEFORE_BELOW_FLOAT: a first line that floats moved down takes
+  // the paragraph with it, so the paragraph is measured again from where that
+  // line came to be. Every restart lies below the float that caused it, so
+  // the restarts end with the floats below the paragraph.
+  void WORD_SPACE_BEFORE_BELOW_FLOAT;
+  const spaceBeforeFollowsFloat = compat.spaceBeforeFollowsFloatPush && placement.wrap !== undefined
+    && !continuation && !placement.suppressSpaceBefore && requestedSpaceBeforePt > 0;
+  const naturalFirstLineTopPt = placement.startYPt + requestedSpaceBeforePt;
+  const restartedAt = (startYPt: number): MeasuredParagraph => ({
+    ...measureParagraph(paragraph, context, { ...placement, startYPt }, measurer, environment, continuation),
+    placement: recordedPlacement,
+  });
+
   // Windows Word 16.0 #1884 controls (Arial 10pt / Times New Roman 12pt
   // marks; 6-20pt Symbol bullets and Arial numbers; exact 12/18/30, atLeast
   // 18/30/60, auto 1/1.5/2): an empty item's text marker joins its mark line
@@ -387,6 +402,7 @@ export function measureParagraph(
         ...((paragraph as { readonly __indentsFromFloats?: boolean }).__indentsFromFloats === true
           ? { indentsFromFloats: true } : {}),
       });
+      if (spaceBeforeFollowsFloat && window.topYPt > naturalFirstLineTopPt + FLOAT_OVERLAP_EPS) return restartedAt(window.topYPt);
       markTopPt = window.topYPt;
       const numbering = environment.numberingFirstLine;
       if (numbering && !continuation) {
@@ -949,6 +965,11 @@ export function measureParagraph(
   // too (word-ruby-paragraph-uniform-line-advance spans the text lines).
   if (trailingMark) {
     allocations[allocations.length - 1] = { layout: finalLine, advancePt: trailingMark.advancePx };
+  }
+  const firstLineTopPt = allocations[0]!.layout.wrapAllocation?.topYPt;
+  if (spaceBeforeFollowsFloat && firstLineTopPt !== undefined
+    && firstLineTopPt > naturalFirstLineTopPt + FLOAT_OVERLAP_EPS) {
+    return restartedAt(firstLineTopPt);
   }
   const measuredLines: MeasuredLine[] = [];
   let physicalLineIndex: number | undefined;

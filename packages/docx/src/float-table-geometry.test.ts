@@ -411,7 +411,9 @@ describe('floating table float registration (§17.4.57 / §17.4.56)', () => {
   // §17.4.56 scope: a floating table with <w:tblOverlap w:val="never"/> must
   // only avoid OTHER FLOATING TABLES. DrawingML anchors (§20.4.2.3) and text
   // frames keep their own placement — a never-overlap table does NOT re-seat off
-  // them. These pin that scoping via FloatRect.kind.
+  // them in this registration. These pin that scoping via FloatRect.kind. (A
+  // body table avoids frames and drawings in its own measurement, as Word does:
+  // `word-never-table-page-displacement`, never-table-displacement.test.ts.)
   describe('overlap="never" scopes to other floating tables only (§17.4.56)', () => {
     // A blocker occupying [0,200]×[300,360], anchored in another paragraph,
     // parameterized by kind so we can assert table-vs-non-table behavior.

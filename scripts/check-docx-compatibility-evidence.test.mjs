@@ -83,7 +83,8 @@ test('accepts literal rules with live regression evidence', () => {
   // and #1902 retired word-float-different-paragraph-displacement and
   // word-page-anchored-table-collision-deferral, #1902 added three
   // office-observation table-pagination rules, #2044 added
-  // word-text-box-physical-insets and #2545 added word-square-wrap-gap.
+  // word-text-box-physical-insets, #2545 added word-square-wrap-gap and
+  // #2454 added word-text-table-earlier-line-push.
   assert.match(result.stdout, /verified \(8 rules\)/);
 });
 

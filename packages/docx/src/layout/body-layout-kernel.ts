@@ -60,6 +60,8 @@ export interface BodyLayoutSessionInput {
   readonly source: SourceRef;
   readonly section: DeepReadonly<SectionLayoutContext>;
   readonly initialLocation: BodyAcquisitionLocation;
+  /** Lays the body out with `withoutFloatMoves` (compat-profile). */
+  readonly withoutFloatMoves?: boolean;
 }
 
 export interface BodyParagraphAcquisitionInput {
@@ -102,6 +104,8 @@ export type BodyTableContinuationCursor =
       kind: 'table';
       cursor: TableFragmentCursor;
       floatingContinuationFrame?: 'fresh-text' | 'authored';
+      /** How far a floating table that must not overlap was moved right. */
+      floatingMovedRightPt?: number;
       ownerSegmentEntry?: OwnerSegmentEntry;
     }>
   | Readonly<{
@@ -143,6 +147,8 @@ export interface BodyTableAcquisitionInput {
   readonly followsKeepWithNext?: boolean;
   /** Whether no further column of the page follows the current one. */
   readonly lastColumnOfPage?: boolean;
+  /** Where the section region of the current column starts on this page. */
+  readonly flowRegionStartBlockPt?: number;
   /** `word-vertical-section-upright-block-table`: the text exclusions of the
    * wrapped drawings that the paragraph fragment before the table anchors,
    * in section-logical page points, when the table is planned with that
@@ -204,6 +210,8 @@ export type FrameCarryObservation = Readonly<{
   bounds: Readonly<{ xPt: number; yPt: number; widthPt: number; heightPt: number }>;
   exclusionBounds: Readonly<{ xPt: number; yPt: number; widthPt: number; heightPt: number }>;
   exclusionMode: 'square' | 'topAndBottom';
+  /** As on the registry entry (FloatRegistryEntryPt). */
+  avoidedByTablesAfter?: number;
 }>;
 
 export interface AcquiredTableBlock {
@@ -520,6 +528,9 @@ export interface BodyLayoutSession {
   measureLineNumberGlyph(text: string): LineNumberGlyphMetrics;
   resetPageAcquisition(location: BodyAcquisitionLocation): void;
   moveAcquisitionCursor(location: BodyAcquisitionLocation): void;
+  /** What takes the page's float registries back to their present content
+   * (`word-text-table-earlier-line-push`). */
+  capturePageAcquisition?(): () => void;
   flowRegistrySnapshot(): BodyFlowRegistrySnapshotPt;
   commitFlowRegistryDelta(delta: BodyFlowRegistryDeltaPt): void;
   /**
