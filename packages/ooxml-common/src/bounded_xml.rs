@@ -138,6 +138,12 @@ impl<R: BufRead> BoundedXmlReader<R> {
         &self.reader
     }
 
+    /// The source between two events. A caller that reads complete sibling
+    /// elements from it itself leaves the reader at the next one.
+    pub fn source_mut(&mut self) -> &mut R {
+        &mut self.reader.get_mut().inner
+    }
+
     pub fn max_event_bytes(&self) -> usize {
         self.reader.get_ref().max_event_bytes()
     }

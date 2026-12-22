@@ -96,33 +96,10 @@ fn breaks(data: &[u8], horizontal: bool) -> Result<(), String> {
     if count > if horizontal { 1026 } else { 255 } || data.len() != 2 + count * 6 {
         return Err(unsupported("invalid BIFF page break count or length"));
     }
-    let mut previous = None;
-    for entry in data[2..].as_chunks::<6>().0 {
-        let (id, start, mut end) = (u16_at(entry, 0)?, u16_at(entry, 2)?, u16_at(entry, 4)?);
-        // Some writers store a break across the whole sheet as (index, 0, 0),
-        // against MS-XLS 2.5.160/2.5.276 (end > start). Breaks are not
-        // retained, so the zero end is ignored as spanning the sheet while
-        // ordering, overlaps and record bounds are still checked.
-        let zero_span = start == 0 && end == 0;
-        if zero_span {
-            end = if horizontal { 16383 } else { u16::MAX };
-        }
-        if start >= end
-            || (horizontal && end > 16383)
-            || (!horizontal && id > 255)
-            || previous.is_some_and(|(prev_id, prev_end)| {
-                id < prev_id || (id == prev_id && start <= prev_end)
-            })
-        {
-            return Err(unsupported(
-                "invalid, unsorted or overlapping BIFF page break",
-            ));
-        }
-        if zero_span {
-            crate::rejection::ignored_value("invalid, unsorted or overlapping BIFF page break");
-        }
-        previous = Some((id, end));
-    }
+    // Breaks are not part of the model, so an entry outside the ranges and
+    // order of HorzBrk and VertBrk (MS-XLS 2.5.160, 2.5.276) changes nothing
+    // that is drawn. Some writers store a break across the whole sheet as
+    // (index, 0, 0).
     Ok(())
 }
 
@@ -172,39 +149,19 @@ mod tests {
         assert!(read(&mut value, 0xa1, &setup(4)[..33]).is_err());
     }
     #[test]
-    fn admits_full_span_and_zero_span_breaks_and_rejects_overlaps() {
-        use crate::rejection::{take_best_effort, BestEffort};
-
-        take_best_effort();
+    fn break_positions_are_not_read_but_their_framing_is() {
         let mut value = PrintSettings::default();
-        read(&mut value, 0x1a, &[1, 0, 2, 0, 0, 0, 255, 255]).unwrap();
-        assert!(take_best_effort().is_empty());
-        // Zero-span breaks (index, 0, 0) are ignored as full-sheet breaks when sorted.
-        read(
-            &mut value,
-            0x1b,
-            &[2, 0, 5, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0],
-        )
-        .unwrap();
-        read(&mut value, 0x1a, &[1, 0, 2, 0, 0, 0, 0, 0]).unwrap();
-        let note = (
-            BestEffort::IgnoredValue,
-            "invalid, unsorted or overlapping BIFF page break",
-        );
-        assert_eq!(take_best_effort(), [note, note, note]);
-        // Duplicate, unsorted, same-index mixed, non-zero empty, or out-of-range vertical breaks still reject.
+        // Sorted; a zero span; unsorted, overlapping and past the last row.
         for (kind, data) in [
-            (0x1b, &[2u8, 0, 5, 0, 0, 0, 2, 0, 5, 0, 2, 0, 3, 0][..]),
-            (0x1b, &[2, 0, 5, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0][..]),
-            (0x1b, &[2, 0, 5, 0, 0, 0, 0, 0, 5, 0, 1, 0, 10, 0][..]),
-            (0x1b, &[2, 0, 10, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0][..]),
-            (0x1b, &[1, 0, 5, 0, 1, 0, 1, 0][..]),
-            (0x1a, &[2, 0, 2, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0][..]),
-            (0x1a, &[1, 0, 0, 1, 0, 0, 0, 0][..]),
+            (0x1a, &[1u8, 0, 2, 0, 0, 0, 255, 255][..]),
+            (0x1a, &[1, 0, 2, 0, 0, 0, 0, 0]),
+            (0x1a, &[1, 0, 255, 255, 0, 0, 72, 0]),
+            (0x1b, &[2, 0, 10, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0]),
         ] {
-            assert!(read(&mut value, kind, data).is_err());
+            read(&mut value, kind, data).unwrap();
         }
-        take_best_effort();
+        // A count that disagrees with the record length.
+        assert!(read(&mut value, 0x1b, &[2, 0, 5, 0, 0, 0, 2, 0]).is_err());
         assert!(read(&mut value, 0x1a, &[0, 1]).is_err());
     }
     #[test]

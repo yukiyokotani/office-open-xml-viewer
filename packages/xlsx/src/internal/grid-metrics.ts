@@ -10,7 +10,15 @@ export const MDW_FALLBACK = 8;
  *  (`number-cell-width.ts`). */
 export const COLUMN_PADDING_PX = 5;
 
-/** Convert an OOXML column width (maximum-digit-width units) to CSS pixels. */
+/** Convert a stored column-width value (ECMA-376 §18.3.1.13 `<col width>`, in
+ *  "number of characters" = max digit widths) to CSS pixels.
+ *
+ *  This is the spec's file→pixel formula verbatim:
+ *    `Truncate(((256 * width + Truncate(128 / MDW)) / 256) * MDW)`
+ *  Note both truncations: the `Truncate(128 / MDW)` constant is computed and
+ *  truncated *before* it is folded into the numerator (§18.3.1.13), then the
+ *  whole expression is truncated to an integer pixel. Excel stores integer
+ *  pixel column widths, so this yields exactly the width Excel renders. */
 export function colWidthToPx(width: number, mdw: number = MDW_FALLBACK): number {
   return Math.trunc(((256 * width + Math.trunc(128 / mdw)) / 256) * mdw);
 }
