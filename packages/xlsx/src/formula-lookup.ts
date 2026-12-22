@@ -42,33 +42,16 @@ export type Key = number | string | boolean;
 /** Marks the key of an error value. Not a character of an XML text. */
 const ERROR = '\ufffe';
 
-const HASHED_LENGTH = 8192;
-
-/** The key of a text in `equal`. JavaScript engines tell long strings of one
- *  length apart only by comparing them, so a long text is the numbers of its
- *  pieces. */
-function textKey(text: string, { pieces }: ColumnIndex): string {
-  const folded = foldText(text);
-  if (text.length <= HASHED_LENGTH) return folded;
-  let key = '\uffff';
-  for (let i = 0; i < text.length; i += HASHED_LENGTH) {
-    const piece = folded.slice(i, i + HASHED_LENGTH);
-    if (!pieces.has(piece)) pieces.set(piece, pieces.size);
-    key += `${pieces.get(piece)} `;
-  }
-  return key;
-}
-
 /** The index of a column, for the equality tests a rule repeats for every row it
  *  formats. It serves every range that lies in the column. */
 export function columnIndex(column: Column): ColumnIndex {
   if (column.index) return column.index;
-  const index: ColumnIndex = { equal: new Map(), pieces: new Map(), largest: 0, numberLike: [], unfoldable: [], errors: [] };
+  const index: ColumnIndex = { equal: new Map(), largest: 0, numberLike: [], unfoldable: [], errors: [] };
   column.values.forEach((v, i) => {
     const r = column.rows[i]!;
     let key: Key | undefined;
     if (typeof v === 'string') {
-      if (!settled(() => { key = textKey(v, index); })) index.unfoldable.push(r);
+      if (!settled(() => { key = foldText(v); })) index.unfoldable.push(r);
       let numberLike = true;
       if (!settled(() => { numberLike = cellTextIsNumberLike(v); }) || numberLike) index.numberLike.push(r);
     } else if (v instanceof FormulaErrorValue) {
@@ -146,7 +129,7 @@ export function areaEquality(area: EvalArray, value: EvalScalar, equal: boolean)
     });
   }
   for (const i of positions(area, (index) => (value === null ? [0, '', false]
-    : [typeof value === 'string' ? textKey(value, index) : value]).map((key) => index.equal.get(key)))) out[i] = equal;
+    : [typeof value === 'string' ? foldText(value) : value]).map((key) => index.equal.get(key)))) out[i] = equal;
   if (value === null || typeof value === 'string') {
     for (const i of positions(area, (index) => [index.unfoldable])) out[i] = applyCmp(equal ? '=' : '<>', area.at(i) as string, value);
   }

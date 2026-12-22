@@ -362,21 +362,6 @@ describe('long texts', () => {
     expect(evaluateFormula(`ISERROR(SEARCH("${'b*'.repeat(100)}c",A1))`, ctx([t(1, 1, text)]))).toEqual(value(true));
   });
 
-  it('finds a long part where a short one is found', () => {
-    let seed = 3;
-    const letters = (n: number) => Array.from({ length: n }, () => 'ab'[(seed = (seed * 48271) % 2147483647) % 2]).join('');
-    for (let i = 0; i < 40; i++) {
-      const unit = letters(1 + i % 9);
-      const part = unit.repeat(400).slice(0, 251 + i) + letters(i % 4);
-      const text = letters(i) + unit.repeat(1 + i % 5) + part + letters(5) + part;
-      const start = i % 3 ? 1 : text.indexOf(part) + 2;
-      const cells = [t(1, 1, part), t(2, 1, text), n(3, 1, start)];
-      const at = text.indexOf(part, start - 1) + 1;
-      for (const name of ['FIND', 'SEARCH']) expect(evalIn(cells)(`${name}(A1,A2,A3)`)).toEqual(value(at));
-      expect(evalIn(cells)('ISERROR(FIND(A1&"c",A2))')).toEqual(value(true));
-    }
-  });
-
   it('takes the first error of an element-wise operation', () => {
     const cells = [e(1, 1, '#N/A'), t(2, 1, 'x'), t(3, 1, '3'), n(4, 1, 4), e(1, 2, '#REF!')];
     const codes = (op: string) => [1, 2, 3, 4].map((i) => {

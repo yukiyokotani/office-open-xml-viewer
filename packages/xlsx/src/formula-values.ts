@@ -31,9 +31,8 @@ export interface Column { rows: number[]; values: EvalScalar[]; index?: ColumnIn
 
 /** The sheet rows of a column, ascending, by what they hold. */
 export interface ColumnIndex {
-  /** By number, folded text (see `textKey`), logical, or error code. */
+  /** By number, folded text, logical, or error code. */
   equal: Map<number | string | boolean, number[]>;
-  pieces: Map<string, number>;
   /** The length of the longest list in `equal`. */
   largest: number;
   /** Text that may be read as a number, or has no established case fold. An
@@ -497,30 +496,11 @@ export function compilePattern(operand: string): WildcardPattern | string {
 
 const SURROGATE = /[\ud800-\udfff]/;
 
-/** `text.indexOf(part, from)`, which takes linear time in JavaScript engines only
- *  for a short `part`: a longer one is found by its borders (Knuth, Morris and
- *  Pratt). */
-export function indexOf(text: string, part: string, from: number): number {
-  const n = part.length;
-  if (n <= 250) return text.indexOf(part, from);
-  const borders = new Int32Array(n);
-  // Through the part itself, up to `from`, and then through the text.
-  for (let i = from - n + 1, k = 0; i < text.length; i++) {
-    const c = i < from ? part[i - from + n] : text[i];
-    if (i === from) k = 0;
-    while (k && c !== part[k]) k = borders[k - 1]!;
-    if (c === part[k]) k++;
-    if (i < from) borders[i - from + n] = k;
-    else if (k === n) return i - n + 1;
-  }
-  return -1;
-}
-
 /** Where `part` first occurs in `text` from `from` on and not after `last`, or
  *  -1. */
 function findPart(part: string, text: string, from: number, last: number): number {
   if (!part.includes(ANY)) {
-    if (last > from) return indexOf(text, part, from);
+    if (last > from) return text.indexOf(part, from);
     return last === from && text.startsWith(part, from) ? from : -1;
   }
   // `?` is one character; whether a character outside the BMP is one or two

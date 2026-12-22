@@ -233,10 +233,11 @@ export function compileCf(
   // iterating asc and only setting properties that are still unset. The
   // formulas are compiled in this order too, which decides what they may cost.
   rules.sort((a, b) => (a.rule.priority ?? 0) - (b.rule.priority ?? 0));
-  for (const { rule, cf, block, samples, threshold } of rules) {
+  const last = rules.map(({ rule }) => changesText(rule, dxfs)).lastIndexOf(true);
+  for (const [i, { rule, cf, block, samples, threshold }] of rules.entries()) {
     const entry: CompiledCfRule = { rule, sqref: cf.sqref };
-    // Whether `textRules` may name the rule, whatever the other rules are.
-    const everywhere = rule.stopIfTrue || !!cf.firstMatch || changesText(rule, dxfs);
+    // Whether `textRules` names the rule.
+    const everywhere = i <= last && (rule.stopIfTrue || !!cf.firstMatch || changesText(rule, dxfs));
     const compile = (formula: string) => compileRuleFormula(formula, sheet, cf.sqref, everywhere);
     const condition = rule.type === 'expression' ? rule.formula : 'activeFormula' in rule ? rule.activeFormula : undefined;
     if (condition != null) entry.formulas = [compile(condition)];

@@ -6,7 +6,7 @@ import { areaEquality, candidates, columnIndex, countBlanks, countCandidates, in
 import { STATISTICAL_FUNCTIONS } from './formula-statistics.js';
 import {
   applyCmp, asciiFold, broadcast, cellTextIsNumberLike, CLIPPED_AREA_CELLS, type Column, compilePattern, EvalArray, errorOf, evalArray, type EvalCtx,
-  type EvalScalar, type EvalValue, extendedNumber, filled, findPattern, flatten, foldText, formulaError, FormulaErrorValue, indexOf,
+  type EvalScalar, type EvalValue, extendedNumber, filled, findPattern, flatten, foldText, formulaError, FormulaErrorValue,
   type FormulaEvaluation, FormulaFailure, type FormulaFunction, isLogicalSpelling, isMulti, isNumberLikeText,
   MAX_AREA_CELLS, numbersOf, operand, orderKey, parseNumericText, singleCellValue, textEquals, textOperandMatch, toBool, toNum,
   toScalar, toStr,
@@ -191,7 +191,7 @@ export function compileRuleFormula(formula: string, sheet: SheetCtx, sqref: Work
  *  its own length account for: with an area, or with a search that takes more
  *  than linear time. */
 const exceedsItsCells = (n: FormulaNode): boolean => (
-  n.t === 'range' || (n.t === 'call' && n.name === 'SEARCH' && !(n.args[0]!.t === 'lit' && !literal(n.args[0]!.v).wild))
+  n.t === 'range' || (n.t === 'call' && /^(SEARCH|FIND)$/u.test(n.name) && !(n.args[0]!.t === 'lit' && !slowest(literal(n.args[0]!.v))))
     || operandsOf(n).some(exceedsItsCells));
 
 /** Leaves a formula unsupported that needs too much work for its rule's cells. */
@@ -517,9 +517,9 @@ interface Estimate {
 }
 
 /** The texts a value may be: the mean length of an element, the longest one,
- *  the part of them with a character that is special in a criterion, and the
- *  longest with a `?`, which is compared at every position of a text. */
-interface Texts { chars: number; longest: number; special: number; wild: number }
+ *  the part of them with a character that is special in a criterion, the
+ *  longest with a `?`, and how many are too long to be hashed. */
+interface Texts { chars: number; longest: number; special: number; wild: number; long: number }
 
 /** The most work a node can take for the data of the sheet: the largest size of
  * its value, its texts, the units computing it takes apart from kept results,
@@ -532,9 +532,17 @@ interface Cost extends Texts {
 
 const literal = (v: EvalScalar): Texts => {
   const text = typeof v === 'string' ? v : '';
-  return { chars: text.length, longest: text.length, special: Number(/[*?<>]/u.test(text)), wild: text.includes('?') ? text.length : 0 };
+  const { length } = text;
+  return { chars: length, longest: length, special: Number(/[*?<>]/u.test(text)), wild: text.includes('?') ? length : 0, long: Number(length > 16_383) };
 };
 const NO_TEXT = literal(null);
+
+/** The longest search text that may be compared at every position of another:
+ *  one with a `?`, or too long for `indexOf` to take linear time. */
+const slowest = ({ longest, wild }: Texts) => (longest > 250 ? longest : wild);
+/** The units of an index of these texts: V8 tells strings of one length above
+ *  its hashing limit apart only by comparing them with each other. */
+const hashing = ({ long, longest }: Texts) => long * long * longest / 128;
 
 /** Whether the index of a column cannot answer a criterion: a pattern or an
  *  order, and if the area has blanks also what a blank may match (`usableKey`). */
@@ -561,16 +569,19 @@ function factsOf(rect: CellRect, ctx: SheetCtx, ...criteria: [] | [blanks: boole
   const different = new Set<EvalScalar>();
   const add = (v: EvalScalar) => {
     if (blanks === undefined) {
-      const { chars, longest, special, wild } = literal(v);
+      const { chars, longest, special, wild, long } = literal(v);
       all.chars += chars;
       all.longest = Math.max(all.longest, longest);
       all.special += special;
+      all.long += long;
       all.wild = Math.max(all.wild, wild);
       return;
     }
     const reads = Number(readsAll(v, blanks, several!));
     all.read += reads;
-    if (different.size < different.add(v).size) all.kinds += reads;
+    if (literal(v).long) all.values++;
+    else if (different.size === different.add(v).size) return;
+    all.kinds += reads;
   };
   partOf(rect, ctx).eachColumn(({ values }, _, from, to) => {
     all.filled += to - from;
@@ -580,7 +591,7 @@ function factsOf(rect: CellRect, ctx: SheetCtx, ...criteria: [] | [blanks: boole
   const { read } = all;
   add(null);
   if (all.read > read) all.read = read + cells - all.filled;
-  all.values = different.size;
+  all.values += different.size;
   return all;
 }
 
@@ -600,7 +611,7 @@ function operandsOf(n: FormulaNode): FormulaNode[] {
 
 /** What the parts of an expression cost together, and the largest of them. */
 function together(parts: Cost[]): Cost {
-  const all: Cost = { rows: 1, cols: 1, chars: 0, longest: 0, special: 0, wild: 0, units: 0, inputs: [] };
+  const all: Cost = { rows: 1, cols: 1, chars: 0, longest: 0, special: 0, wild: 0, long: 0, units: 0, inputs: [] };
   for (const part of parts) {
     all.rows = Math.max(all.rows, part.rows);
     all.cols = Math.max(all.cols, part.cols);
@@ -608,6 +619,7 @@ function together(parts: Cost[]): Cost {
     all.longest += part.longest;
     all.special = Math.min(1, all.special + part.special);
     all.wild ||= part.wild;
+    all.long += part.long;
     all.units += part.units;
     for (const input of part.inputs) all.inputs.push(input);
   }
@@ -636,10 +648,10 @@ function measureReference(n: FormulaNode, estimate: Estimate, named: boolean, co
   };
   const rows = estimate.times(dependsOn(n, 'row'), false);
   const cols = estimate.times(false, dependsOn(n, 'col'));
-  const { chars, longest, special, wild } = factsOf(rect, sheet);
+  const { chars, longest, special, wild, long } = factsOf(rect, sheet);
   // While the range moves by as many rows as it has, it leaves a cell behind.
   const share = Math.min(rows, cost.rows) * Math.min(cols, cost.cols) / (rows * cols * sizeOf(cost));
-  return { ...cost, chars: Math.min(chars * share, longest), longest, special: Math.min(1, special * share), wild, swept: { rect, times: rows * cols } };
+  return { ...cost, chars: Math.min(chars * share, longest), longest, special: Math.min(1, special * share), wild, long, swept: { rect, times: rows * cols } };
 }
 
 /** The units of a function that selects cells by criteria or looks one up, for
@@ -716,6 +728,7 @@ function measure(n: FormulaNode, estimate: Estimate, named = false, place = fals
     const indexed = t === 'bin' && /^(=|<>)$/u.test(n.op) && [n.l, n.r].some((e, i) => (
       unnamed(e).t === 'range' && sizeOf(parts[i]!) === elements && sizeOf(parts[1 - i]!) === 1));
     if (elements > 1) {
+      if (indexed) estimate.units += hashing(all);
       all.units += indexed ? scan(elements, 1 / 4, NO_TEXT) : scan(elements, 3 * parts.length + (t === 'pct' ? n.times / 4 : 0), all);
     }
     return t === 'chain' && n.rest[0]!.op === '&' ? all : { ...all, ...NO_TEXT };
@@ -743,12 +756,13 @@ function measure(n: FormulaNode, estimate: Estimate, named = false, place = fals
   const by = (axis: 'row' | 'col') => all.inputs.some((input) => dependsOn(input.n, axis));
   const times = estimate.times(by('row'), by('col'));
   const elements = sizeOf(own);
-  if (elements > 1) all.units += scan(elements, 8, own);
-  if (name === 'SEARCH' && parts[0]!.wild) {
+  // ROUND spells its number out.
+  if (elements > 1) all.units += scan(elements, name === 'ROUND' ? 100 : 8, own);
+  if (/^(SEARCH|FIND)$/u.test(name) && slowest(parts[0]!)) {
     const [part, text] = parts as [Cost, Cost];
     // Two texts that change together may both be the longest in one cell.
     const paired = (part.inputs.length && text.inputs.length) || Math.min(sizeOf(part), sizeOf(text)) > 1;
-    all.units += elements * Math.min(part.wild * text.chars, part.chars * (paired ? text.longest : text.chars)) / 8;
+    all.units += elements * Math.min(slowest(part) * text.chars, part.chars * (paired ? text.longest : text.chars)) / 8;
   }
   const read = parts.reduce((sum, a, i) => sum + (isArea(i) ? sizeOf(a) : 0), 0);
   if (read > 1) {
@@ -756,6 +770,7 @@ function measure(n: FormulaNode, estimate: Estimate, named = false, place = fals
     if (/IFS?$|^(MATCH|.?LOOKUP)$/u.test(name)) {
       const criteria = args.flatMap((_, i) => (/IFS?$/u.test(name) ? isArea(i) : i) ? [] : [i]);
       const moves = (axis: 'row' | 'col') => areas.inputs.some((input) => dependsOn(input.n, axis));
+      estimate.units += hashing(all);
       const places = elements === 1 && criteria.every((c) => /^(lit|ref)$/u.test(unnamed(args[c]!).t)) ? estimate.times(moves('row'), moves('col')) : Infinity;
       all.units += selection(n, parts, criteria, elements * times, places, sheet) / times;
     } else {
@@ -1391,7 +1406,7 @@ function callBuiltin(name: string, args: EvalValue[], ctx: SheetCtx): EvalValue 
     case 'EXACT':      return toStr(args[0]) === toStr(args[1]);
     // A text not found is #VALUE! (so ISNUMBER(SEARCH(...)) stays FALSE).
     // §18.17.7.119: a FIND position below 1 is #VALUE!, not position 1.
-    case 'FIND':       { const needle = toStr(args[0]); const hay = toStr(args[1]); const start = toNum(args[2] ?? 1); if (start < 1) return formulaError('#VALUE!'); const idx = indexOf(hay, needle, Math.trunc(start - 1)); return idx < 0 ? formulaError('#VALUE!') : idx + 1; }
+    case 'FIND':       { const needle = toStr(args[0]); const hay = toStr(args[1]); const start = toNum(args[2] ?? 1); if (start < 1) return formulaError('#VALUE!'); const idx = hay.indexOf(needle, start - 1); return idx < 0 ? formulaError('#VALUE!') : idx + 1; }
     case 'SEARCH': {
       const needle = toStr(args[0]); const text = toStr(args[1]);
       const start = toNum(args[2] ?? 1);
@@ -1524,7 +1539,7 @@ function search(needle: string, text: string, start: number): EvalScalar {
   const pattern = compilePattern(needle);
   const from = Math.max(0, Math.trunc(start - 1));
   if (typeof pattern === 'string') {
-    const idx = indexOf(hay, pattern, from);
+    const idx = hay.indexOf(pattern, from);
     return idx < 0 ? formulaError('#VALUE!') : idx + 1;
   }
   // A start greater than the text length is #VALUE! (Microsoft's SEARCH

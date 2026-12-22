@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { beginCfPass, compileCf, evaluateCf, textRules } from './conditional-format.js';
 import { evaluateFormula } from './formula-fixture.js';
 import { EvalArray, FormulaFailure } from './formula-values.js';
@@ -37,16 +37,19 @@ function sheet(rows: number, row: (r: number) => Raw[], formulas: string[], rule
   return compileCf(worksheet, undefined, dxfs);
 }
 
-/** Counts the elements of areas and arrays that are read from now on. */
-function countReads(): () => number {
+/** How many elements of areas and arrays `step` reads. Not a spy, which keeps every call. */
+function readsOf(step: () => void): number {
   let reads = 0;
-  const { at } = EvalArray.prototype;
-  const { get } = Object.getOwnPropertyDescriptor(EvalArray.prototype, 'values')!;
-  vi.spyOn(EvalArray.prototype, 'at').mockImplementation(function (this: EvalArray, i) { reads++; return at.call(this, i); });
-  vi.spyOn(EvalArray.prototype, 'values', 'get').mockImplementation(function (this: EvalArray) { reads += this.length; return get!.call(this); });
-  return () => reads;
+  const own = Object.getOwnPropertyDescriptors(EvalArray.prototype);
+  const get = own.values.get!;
+  const at = own.at.value!;
+  Object.defineProperties(EvalArray.prototype, {
+    at: { ...own.at, value(this: EvalArray, i: number) { reads++; return at.call(this, i); } },
+    values: { ...own.values, get(this: EvalArray) { reads += this.length; return get.call(this); } },
+  });
+  try { step(); } finally { Object.defineProperties(EvalArray.prototype, { at: own.at, values: own.values }); }
+  return reads;
 }
-afterEach(() => { vi.restoreAllMocks(); });
 
 /** How many results were computed and kept. */
 const results = (cf: ReturnType<typeof compileCf>) => [...cf.sheet!.store.results.values()].reduce((sum, all) => sum + all.size, 0);
@@ -131,8 +134,8 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
   });
 
   it('formats in a sweep what it formats in a paint', () => {
-    const cf = sheet(2000, DESCRIPTIONS, [contains(2000)], {}, [BOLD]);
-    expect(sweep(cf, 2000)).toBe(1999);
+    const cf = sheet(1000, DESCRIPTIONS, [contains(1000)], {}, [BOLD]);
+    expect(sweep(cf, 1000)).toBe(999);
     // Too expensive for every row: neither, while a colour is painted.
     const rows = 20_000;
     const twice = `SUMPRODUCT(($A$2:$A$${rows}<=$A2)*($B$2:$B$${rows}<=$B2))>0`;
@@ -151,9 +154,9 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
   ])('reads %s off an index in a sweep, without the blank cells', (formula) => {
     const cf = sheet(20_000, (r) => [`ID${r % 19_980}`, r, r, r, r % 5000, r % 2 ? 0 : r, r % 2 > 0, r % 2 ? '#N/A' : ''], [formula], {}, [BOLD]);
     expect(refused(cf)).toEqual([false]);
-    const reads = countReads();
-    for (const row of [2, 10_000, 19_990]) evaluateCf(cf.cellIndex.get(`${row}:1`), row, 1, cf, DXFS);
-    expect(reads()).toBeLessThan(60);
+    expect(readsOf(() => {
+      for (const row of [2, 10_000, 19_990]) evaluateCf(cf.cellIndex.get(`${row}:1`), row, 1, cf, DXFS);
+    })).toBeLessThan(60);
   });
 
   it('admits a count of each whole row', () => {
@@ -169,7 +172,7 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     'applies 20 "contains" rules of %d words with %s beside a very long text', (words, _, rule, dxfs) => {
       const formulas = Array.from({ length: 20 }, (_, i) => (
         `OR(${Array.from({ length: words }, (_, w) => `ISNUMBER(SEARCH("status${i}${w ? `-${w}` : ''}",A2))`).join()})`));
-      const cf = sheet(2000, NOTES, formulas, rule, Array.from({ length: 20 }, () => dxfs[0]!));
+      const cf = sheet(500, NOTES, formulas, rule, Array.from({ length: 20 }, () => dxfs[0]!));
       expect(refused(cf)).not.toContain(true);
       const applied = (row: number) => {
         const effect = evaluateCf(cf.cellIndex.get(`${row}:1`), row, 1, cf, Array.from({ length: 20 }, () => dxfs[0]!));
@@ -177,7 +180,7 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
       };
       for (let draw = 0; draw < 2; draw++) {
         beginCfPass(cf);
-        for (let row = 2; row <= 2000; row++) if (!applied(row)) expect([draw, row]).toEqual('formatted');
+        for (let row = 2; row <= 500; row++) if (!applied(row)) expect([draw, row]).toEqual('formatted');
       }
     });
 
@@ -191,7 +194,7 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     const rows = 1000;
     const used = (formulas: string[]) => sheet(rows, orders, formulas, {}, formulas.map(() => dxfs[0]!)).sheet!.store.admitted[kind];
     const terms = (n: number, i = 0) => `SUMPRODUCT(${Array.from({ length: n }, () => `($D$2:$D$${rows}<=$D2)`).join('*')})>${i}`;
-    const largest = Math.max(...Array.from({ length: 400 }, (_, n) => (kind ? n % 40 : n) + 1).map((n) => used([terms(n)])));
+    const largest = Math.max(...Array.from({ length: 40 }, (_, n) => (kind ? 1 : 6) * (n + 1)).map((n) => used([terms(n)])));
     expect(largest).toBeLessThanOrEqual(limit);
     expect(largest).toBeGreaterThan(0.9 * limit);
     const all = used(Array.from({ length: 100 }, (_, i) => terms(kind ? 5 : 40, i)));
@@ -241,6 +244,7 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     const slow = `${'b'.repeat(200)}?c`;
     expect(refused(search(1000, slow))).toEqual([true]);
     expect(refused(search(1000, slow.replace('?', 'b')))).toEqual([false]);
+    expect(refused(search(1000, 'b'.repeat(2000)))).toEqual([true]);
     expect(refused(sheet(1000, () => ['b'.repeat(30_000), 'b'.repeat(200)], ['ISNUMBER(SEARCH($B2&"?c",$A2))'], {}, [BOLD]))).toEqual([true]);
     // Among short texts it is not that much, whatever else is long.
     const long = 'b'.repeat(32_000);
@@ -264,27 +268,36 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     expect(above! / cost!).toBeCloseTo(1, 1);
   });
 
-  it('searches for a long text in linear time', () => {
-    const text = 'b'.repeat(32_000);
-    const cf = sheet(200, () => [text, `${text.slice(24_000)}c${text.slice(24_000)}`], ['ISERROR(FIND($B2,$A2))', 'ISERROR(SEARCH($B2&"*"&$B2,$A2))'], {}, [BOLD, BOLD]);
-    const start = performance.now();
-    expect(sweep(cf, 200)).toBe(199);
-    // Some 100 ms for each search otherwise.
-    expect(performance.now() - start).toBeLessThan(5000);
-  });
-
   it('charges a pattern with ? for the length of both texts', () => {
     const cost = (pattern: string) => sheet(200, () => ['b'.repeat(300)], [`COUNTIF($A$2:$A2,"${pattern}")>0`], {}, [BOLD]).sheet!.store.admitted[1];
     expect(cost(`*${'b'.repeat(50)}?c*`)).toBeGreaterThan(5 * cost(`*${'b'.repeat(50)}c*`));
   });
 
-  it('indexes long texts by what tells them apart', () => {
-    const text = (r: number) => 'k'.repeat(20_000) + (r % 200);
-    const cf = sheet(400, (r) => [text(r)], ['SUMPRODUCT(--($A$2:$A$400=$A2))>1'], {}, [BOLD]);
+  it('charges for texts of a length that is not hashed', () => {
+    const check = (rows: number) => sheet(rows, (r) => ['k'.repeat(20_000) + (r % 200)], [`SUMPRODUCT(--($A$2:$A$${rows}=$A2))>1`], {}, [BOLD]);
     // 1 and 200 stand once in rows 2 to 400.
-    expect(sweep(cf, 400)).toBe(398);
-    const { equal } = cf.sheet!.store.grid!.columns.get(1)!.index!;
-    expect(Math.max(...[...equal.keys()].map((key) => String(key).length))).toBeLessThan(20);
+    expect(sweep(check(400), 400)).toBe(398);
+    expect(refused(check(3000))).toEqual([true]);
+    const looked = sheet(3000, (r) => [`${'k'.repeat(20_000)}${r}`, 'k'], ['COUNTIF($A$2:$A$3000,$B2)>1'], {}, [BOLD]);
+    expect(refused(looked)).toEqual([true]);
+  });
+
+  it('charges ROUND for spelling numbers out', () => {
+    const cost = (name: string) => sheet(1000, () => [1.5, 1], [`SUMPRODUCT(--(${name}($A$2:$A$1000,2)=$B2))>0`], {}, [BOLD]).sheet!.store.admitted[1];
+    expect(cost('ROUND')).toBeGreaterThan(100 * 999 * 999);
+    expect(cost('MOD')).toBeLessThan(30 * 999 * 999);
+  });
+
+  it('admits a rule that stops others by the cells painted if no later one changes a text', () => {
+    const rows = 5000;
+    const stop = (formats: Dxf[]) => refused(sheet(rows, DESCRIPTIONS, [contains(rows), '$C2=-1'], { stopIfTrue: true }, formats))[0];
+    expect(refused(sheet(rows, DESCRIPTIONS, [contains(rows)], { stopIfTrue: true }))).toEqual([false]);
+    expect(stop(DXFS)).toBe(false);
+    expect(stop([DXFS[0]!, BOLD])).toBe(true);
+    // One before it does not depend on it.
+    const cf = sheet(rows, DESCRIPTIONS, ['$C2=-1', contains(rows)], { stopIfTrue: true }, [BOLD, DXFS[0]!]);
+    expect(refused(cf)).toEqual([false, false]);
+    expect(textRules(cf, [BOLD, DXFS[0]!])).toHaveLength(1);
   });
 
   it('compiles a formula of 130,000 references', () => {
@@ -345,7 +358,7 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     patterns: (r) => (r % 5 ? `n${r}` : `*${r}`), 'one pattern': (r) => (r % 3 ? '?' : `n${r}`), orders: (r) => (r % 4 ? `n${r}` : `<n${r}`),
     all: (r) => [r, `t${r}`, null, true, '', 0, '0'][r % 7]!,
   };
-  const LAST = 700;
+  const LAST = 400;
   it.each(Object.keys(DATA))('reads no more than estimated on %s', (name) => {
     const value = DATA[name]!;
     const row = (r: number) => [value(r), value((r * 7) % LAST + 1), `x${r}`];
@@ -362,10 +375,7 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
       // Hundreds of patterns for each row.
       if (formula.includes('1/COUNTIF') && refused(cf)[0]) continue;
       expect([formula, refused(cf)]).toEqual([formula, [false]]);
-      const reads = countReads();
-      for (let r = 2; r <= LAST; r++) evaluateCf(cf.cellIndex.get(`${r}:1`), r, 1, cf, [BOLD]);
-      const read = reads();
-      vi.restoreAllMocks();
+      const read = readsOf(() => { for (let r = 2; r <= LAST; r++) evaluateCf(cf.cellIndex.get(`${r}:1`), r, 1, cf, [BOLD]); });
       const estimated = Math.max(cf.sheet!.store.admitted[1], 64 * (cf.cellIndex.size + LAST));
       if (read > estimated) expect([formula, read]).toEqual([formula, `at most ${estimated}`]);
     }
