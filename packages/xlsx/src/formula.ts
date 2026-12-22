@@ -482,7 +482,7 @@ function applyBinary(op: string, a: EvalScalar, b: EvalScalar, ctx: EvalCtx): Ev
 /** An operator on two values, element by element when either is an array. */
 function binary(op: string, l: EvalValue, r: EvalValue, ctx: EvalCtx): EvalValue {
   return isMulti(l) || isMulti(r)
-    ? broadcast([l, r], ctx, ([a, b]) => applyBinary(op, a!, b!, ctx))
+    ? broadcast([l, r], ctx, (v) => applyBinary(op, v[0]!, v[1]!, ctx))
     : applyBinary(op, toScalar(l), toScalar(r), ctx);
 }
 
@@ -563,6 +563,8 @@ function parsePrimary(p: Parser): FormulaNode {
       if (args.includes(EMPTY_ARGUMENT) && FUNCTIONS[name]![2] === -1 && name !== 'INDEX') {
         throw new FormulaFailure('unsupported');
       }
+      // An empty branch of IF is the number 0.
+      if (name === 'IF') args.forEach((a, i) => { if (a === EMPTY_ARGUMENT) args[i] = { t: 'lit', v: 0 }; });
       const fixed = args.every(isFixed) && !VOLATILE_FUNCTIONS.has(name)
         && !(args.length === 0 && (name === 'ROW' || name === 'COLUMN'));
       return { t: 'call', name, args, fixed };
@@ -608,7 +610,7 @@ function evaluateNode(n: FormulaNode, ctx: SheetCtx): EvalValue {
 }
 
 function unary(e: FormulaNode, ctx: SheetCtx, f: (v: number) => number): EvalValue {
-  return broadcast([evaluate(e, ctx)], ctx, ([v]) => f(toNum(v!)));
+  return broadcast([evaluate(e, ctx)], ctx, (v) => f(toNum(v[0]!)));
 }
 
 /** The value of a call whose arguments are all absolute, e.g. the

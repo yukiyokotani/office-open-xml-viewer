@@ -31,7 +31,7 @@ export interface EvalCtx {
  * evaluation in progress and every later one in the pass is `unsupported`,
  * so those rules neither format nor stop lower rules. The renderer resets the
  * budget at the start of each pass (`beginCfPass`), so a given viewport
- * always renders the same way. 2^26 units take on the order of a second:
+ * always renders the same way. 2^26 units take a few seconds at most:
  * far beyond an ordinary viewport (2,000 cells each counting a 4,096-cell
  * range spend 2^23), so the budget only stops pathological input. Whole-sheet
  * sweeps (row auto-fit, Find) start a pass per cell instead; the work the
@@ -97,10 +97,10 @@ export type FormulaEvaluation =
   | { kind: 'value'; value: EvalValue }
   | { kind: FailureKind };
 
-export class FormulaFailure extends Error {
-  constructor(readonly kind: FailureKind, readonly code?: string) {
-    super(`CF formula ${kind}`);
-  }
+/** What an evaluation step throws; `evaluateFormula` catches every one. Not an
+ *  Error, whose stack capture would dominate an element-wise evaluation. */
+export class FormulaFailure {
+  constructor(readonly kind: FailureKind, readonly code?: string) {}
 }
 
 /** A function: its argument counts, a bit mask of the arguments that take an
@@ -148,14 +148,22 @@ export function broadcast(args: EvalValue[], ctx: EvalCtx, f: (values: EvalScala
   if (rows * cols > MAX_RANGE_CELLS) throw new FormulaFailure('unsupported');
   spend(ctx, rows * cols);
   const out: EvalScalar[] = [];
+  // One argument list serves every element: this loop is the hot path of
+  // SUMPRODUCT rules, and `f` never keeps it.
+  const values = args.map(toScalar);
+  const areas = args.flatMap((a, i) => (isMulti(a) ? [{ a, i, row: a.length === a.cols ? 0 : a.cols, col: a.cols === 1 ? 0 : 1 }] : []));
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      out.push(errorValue(() => f(args.map((a) => {
-        if (!Array.isArray(a)) return a;
-        const row = a.length === a.cols ? 0 : r;
-        const col = a.cols === 1 ? 0 : c;
-        return row * a.cols < a.length && col < a.cols ? a[row * a.cols + col]! : formulaError('#N/A');
-      }))));
+      for (const { a, i, row, col } of areas) {
+        const at = r * row + c * col;
+        values[i] = at < a.length && c * col < a.cols ? a[at]! : formulaError('#N/A');
+      }
+      try {
+        out.push(f(values));
+      } catch (error) {
+        out.push(errorOf(error));
+        spend(ctx, 8); // a raised error costs about that many plain elements
+      }
     }
   }
   return out.length === 1 ? out[0]! : evalArray(out, cols, more);
@@ -167,9 +175,13 @@ export function errorValue<T>(step: () => T): T | FormulaErrorValue {
   try {
     return step();
   } catch (error) {
-    if (error instanceof FormulaFailure && error.kind === 'error') return formulaError(error.code ?? '#VALUE!');
-    throw error;
+    return errorOf(error);
   }
+}
+
+function errorOf(error: unknown): FormulaErrorValue {
+  if (error instanceof FormulaFailure && error.kind === 'error') return formulaError(error.code ?? '#VALUE!');
+  throw error;
 }
 
 /** The elements of a value, charged to the budget when the value is an area
