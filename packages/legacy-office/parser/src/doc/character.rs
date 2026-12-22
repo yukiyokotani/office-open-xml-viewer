@@ -865,8 +865,12 @@ impl Properties {
                 return Ok(true);
             }
             0x4a43 | 0x4a61 => {
-                let size = u16_at(operand, 0)?;
-                if size > 3276 || (code == 0x4a43 && size < 2) {
+                let mut size = u16_at(operand, 0)?;
+                // sprmCHps MUST be 2..=3276. Word prints sizes 0 and 1 at half
+                // a point, and 3277 and 6000 at 1638 points.
+                if code == 0x4a43 {
+                    size = size.clamp(1, 3276);
+                } else if size > 3276 {
                     return Err(unsupported("invalid Word character size"));
                 }
                 (if code == 0x4a43 { "sz" } else { "szCs" }, size.to_string())
