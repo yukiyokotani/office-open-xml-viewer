@@ -10,7 +10,7 @@ import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
-import { catAxisReversed, catLabelRotationRad, axisLabelAscentPx, axisLabelBox, axisLabelPx, axisTitleBandPx, axisTitleCentreFromPlotPx, axisTitleExtentPx, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, hasPlaceOnAxis, percentAxisFormatCode, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, tickLabelBandPx, tickLabelGapPx, tickLabelWidthsPx, valueAxisUnitInRendererSpace } from './axis.js';
+import { OFFSET_AXIS_PADDING, catAxisReversed, catLabelRotationRad, axisLabelAscentPx, axisLabelBox, axisLabelPx, axisTitleBandPx, axisTitleCentreFromPlotPx, axisTitleExtentPx, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, hasPlaceOnAxis, percentAxisFormatCode, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, tickLabelBandPx, tickLabelGapPx, tickLabelWidthsPx, valueAxisUnitInRendererSpace } from './axis.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
 
@@ -232,6 +232,7 @@ export function computeSecondaryAxis(
     axisLenPt: plotHeightPt,
     axisOrientation: 'vertical',
     labelLinePt,
+    offsetPadding: OFFSET_AXIS_PADDING,
     majorUnit,
     minorUnit: valueAxisUnitInRendererSpace(sec.minorUnit, percentStacked),
     needMinor: sec.minorGridlines === true

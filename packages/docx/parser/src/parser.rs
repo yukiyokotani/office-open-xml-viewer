@@ -30090,9 +30090,11 @@ mod anchor_image_relative_from_tests {
                 .find_map(|element| match element {
                     BodyElement::Paragraph(paragraph) => {
                         paragraph.runs.iter().find_map(|run| match run {
-                            DocRun::Chart(chart) => {
-                                Some((chart.chart.date1904, chart.chart.show_data_labels_over_max))
-                            }
+                            DocRun::Chart(chart) => Some((
+                                chart.chart.date1904,
+                                chart.chart.show_data_labels_over_max,
+                                chart.chart.series[0].smooth,
+                            )),
                             _ => None,
                         })
                     }
@@ -30100,8 +30102,8 @@ mod anchor_image_relative_from_tests {
                 })
                 .expect("classic chart run")
         };
-        assert_eq!(read(false), (true, None));
-        assert_eq!(read(true), (false, Some(false)));
+        assert_eq!(read(false), (true, None, Some(true)));
+        assert_eq!(read(true), (false, Some(false), Some(false)));
     }
 
     #[test]

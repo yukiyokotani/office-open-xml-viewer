@@ -11,7 +11,8 @@ import {
   canvasFontString,
   createSymbolFaceOracle,
   createNamedFamilyOracle,
-  farEastFaceClass,
+  farEastClassFromCharset,
+  farEastClassFromCodePages,
   weightedAverageCharWidth,
 } from '@silurus/ooxml-core';
 import type { ResolvedFontMetric } from '@silurus/ooxml-core';
@@ -139,22 +140,28 @@ function docxScriptScopedFamilies(
  * integer-rounded advances of a hinting backend stay below 0.1% of the em. */
 const AVERAGE_WIDTH_PROBE_PT = 1000;
 
-/** Normalized authored families whose document data (§17.8.3.20 `w:sig@csb0`
- * code pages, else §17.8.3.2 `w:charset`) classes the authored face as Far
- * East (core far-east-class.ts). Native routes look up the record of
- * the measured family (font-service.ts). */
-export function documentFarEastFamilies(source: LayoutSourceStore): string[] {
+/** Office line class by normalized authored family, for the families whose
+ * document data (§17.8.3.20 `w:sig@csb0` code pages, else §17.8.3.2
+ * `w:charset`) records one (core far-east-class.ts). A family with neither is
+ * absent, and its installed face decides (WORD_UNRECORDED_FACE_LINE_CLASS). */
+export function documentFamilyLineClasses(source: LayoutSourceStore): Map<string, boolean> {
   const codePages = source.fonts.familyCodePages ?? {};
   const charsets = source.fontFamilyCharsets;
-  const names = new Set([...Object.keys(codePages), ...Object.keys(charsets)]);
-  return [...names].filter((name) => {
+  const classes = new Map<string, boolean>();
+  for (const name of new Set([...Object.keys(codePages), ...Object.keys(charsets)])) {
     const charsetHex = ownValue(charsets, name);
-    const charset = charsetHex === undefined ? undefined : Number.parseInt(charsetHex, 16);
-    return farEastFaceClass({
-      codePages: ownValue(codePages, name),
-      charset: Number.isFinite(charset) ? charset : undefined,
-    });
-  }).map((name) => name.trim().toLowerCase()).sort();
+    const farEast = farEastClassFromCodePages(ownValue(codePages, name))
+      ?? farEastClassFromCharset(charsetHex === undefined ? undefined : Number.parseInt(charsetHex, 16));
+    const key = name.trim().toLowerCase();
+    if (farEast !== undefined) classes.set(key, farEast || classes.get(key) === true);
+  }
+  return classes;
+}
+
+/** Normalized authored families the document records as Far East. Native
+ * routes look up the record of the measured family (font-service.ts). */
+export function documentFarEastFamilies(source: LayoutSourceStore): string[] {
+  return [...documentFamilyLineClasses(source)].filter(([, farEast]) => farEast).map(([name]) => name).sort();
 }
 
 /** Every family layout can route for this document (authored, classified,

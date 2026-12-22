@@ -9,7 +9,7 @@ import { LineMeasurementAdapter, kernedSpaceSeamIdentity } from '../line-breaker
 import { condensedSpacingMayFloor, slicedTextMetadata } from '../line-breaker/advance.js';
 import { optionalHyphenBreakAllowed } from '../line-breaker/optional-hyphens.js';
 import { tabAlignmentRole, wordTabGlueUnit } from '../line-breaker/tabs.js';
-import { graphemeClusterOffsets, isCjkBreakChar } from '@silurus/ooxml-core';
+import { graphemeClusterOffsets } from '@silurus/ooxml-core';
 import type { DocTableCell } from '../types.js';
 import { establishedParagraphContext, type ParagraphLayoutContext } from '../layout-context.js';
 import {
@@ -32,7 +32,7 @@ import type {
 } from '../paragraph-measure.js';
 import { paragraphCharacterGrid } from '../paragraph-measure.js';
 import { calcEffectiveFontPx, canvasLanguageTag, languageRangeIndex, languageSlotGroup, sliceTextShapeRequest, type CanvasLanguagePin, type TextShapeRequest } from './text.js';
-import { wordCharacterSpacingKeepsPunctuationCells, wordJustifiedPunctuationOnDemandApplies, wordSnapToCharsEastAsianCellCount } from './line-compatibility.js';
+import { wordCharacterSpacingKeepsPunctuationCells, wordPunctuationOnDemand, wordSnapToCharsEastAsianCellCount } from './line-compatibility.js';
 import { compatOf } from './compat-profile.js';
 import type { ParagraphLayoutSource, ParagraphShapeRun, TextFontSlots } from './text.js';
 import { projectEffectiveCellPreferredWidth, type TableLayoutSource } from './table-source-acquisition.js';
@@ -877,10 +877,10 @@ export function measureParagraphIntrinsicWidths(
 
   const builtSegments = buildSegments(paragraph.runs, {
     ...environment,
-    closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context, environment),
+    closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context),
     characterSpacingKeepsPunctuationCells:
       wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.alignment),
-    punctuationCompressionOnDemand: wordJustifiedPunctuationOnDemandApplies(
+    punctuationCompressionOnDemand: wordPunctuationOnDemand(
       { ...environment, compat: compatOf(environment) },
       paragraph.alignment,
       context.characterGrid.active && context.characterGrid.kind === 'snapToChars',

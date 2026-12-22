@@ -3,44 +3,53 @@ import { rubyCellOf } from './ruby-cell.js';
 import { checkedMetadataUtf16Work, checkedPrefixWorkTotal } from './prefix-work-budget.js';
 import { segmentsHaveRtl } from '../bidi-line.js';
 import type { ParagraphLayoutContext } from '../layout-context.js';
-import { independentTextShapeRequest, sliceTextShapeRequest, textShapeRequestAtStart, type ParagraphLayoutSource, type ParagraphTextBearingRun, type TextShapeResult, type TextLayoutService } from '../layout/text.js';
-import type { ParagraphMeasurementEnvironment } from '../paragraph-measure.js';
+import { wordKerningApplies } from '../layout/line-compatibility.js';
+import { independentTextShapeRequest, sliceTextShapeRequest, textShapeRequestAtStart, type ParagraphLayoutSource, type TextLayoutService, type TextShapeResult } from '../layout/text.js';
 import { fitsLineWidth } from './fit-search.js';
+import type { BalancedRunSpacingDoubles } from './balanced-run-spacing.js';
+import { segmentPiece } from './east-asian-autospace.js';
 import { segmentPunctuationRange } from './language-parts.js';
 import type { LayoutSeg, LayoutTextSeg, LineLayoutEnvironment } from './model.js';
 
-/** word-first-owner-closing-pair-advance (WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE):
- * the first scalar's complete request owns the selected cell and unchanged
- * native/contextual advance. Following typography supplies adjacency only.
- * A pair no named face of its route draws, prior reductions and unsupported
- * source boundaries preserve their old geometry. Evidence and the explicit absent-EA
- * Japanese library default are registered in layout/line-compatibility.ts;
- * document CSC eligibility is independent. */
-// Pair classes of WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE: JIS X 4051 closing
-// brackets (cl-02), full stops (cl-06) and commas (cl-07) before another of
-// them or an opening bracket (cl-01), limited to the registered members.
-const CLOSING_CLASS = new Set([...'。、．，」』）】〉》〕｝']);
-const PAIR_FOLLOWER_CLASS = new Set([...'」』）】〉》〕｝、。「『（【〈《〔｛']);
-const isClosingPair = (pair: string): boolean => pair.length === 2
-  && CLOSING_CLASS.has(pair[0]!) && PAIR_FOLLOWER_CLASS.has(pair[1]!);
+/** WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE: two adjoining full-width marks
+ * whose runs are both kerned close by half the cell of one of them
+ * (firstHalves). The first
+ * scalar's complete request owns the selected cell and the unchanged
+ * native/contextual advance. A pair no named face of its route draws and
+ * prior reductions keep their geometry. */
+const OPENING = new Set([...'「『（【［｛〔〈《“‘']);
+const CLOSING = new Set([...'」』）】］｝〕〉》”’']);
+const STOPS = new Set([...'、。，．']);
+const MIDDLE = new Set([...'・：；']);
 
-/** Dedicated root-story provenance, resolved identically for intrinsic and
- * bounded acquisition. Compatibility shape contexts do not retain WML authority. */
-export function closingPairScopeApplies(paragraph: ParagraphLayoutSource, context: ParagraphLayoutContext,
-  environment: ParagraphMeasurementEnvironment): boolean {
-  // The registered left/both allocation excludes Kashida and Thai. A final
-  // Thai carry does not establish the soft-line tracking needed after an
-  // internal reduction; retain the whole paragraph's existing geometry until
-  // that spacing authority is established. Other alignments remain unclaimed.
-  // Read the parser-resolved value (both -> justify); unknown or missing
-  // values do not establish eligibility.
-  return (paragraph.alignment === 'left' || paragraph.alignment === 'justify')
-    && environment.closingPairRootSource === true && context.hasEastAsianText && !paragraph.framePr
-    && !context.runDirectionUnauthored && !context.baseRtl && !context.hasRuby
-    // The registered grids: lines, and lines-and-chars without a charSpace delta.
-    && (!context.characterGrid.active
-      || (context.characterGrid.kind === 'linesAndChars' && context.characterGrid.deltaPt === 0))
-    && environment.pageWritingMode === 'horizontal-tb' && !environment.verticalPageFrame;
+/** The East Asian language of a mark, as far as the pairs depend on it: null
+ * (no w:eastAsia) takes the Japanese library default. Brackets pair in every
+ * language but Korean; stops and middle marks only in Japanese and Chinese,
+ * and in traditional Chinese, whose stops stand in the middle of the cell,
+ * not before a closing mark or stop. */
+function pairLanguage(language: string | null | undefined): 'japanese' | 'traditional' | 'korean' | 'other' {
+  const tag = language?.toLowerCase() ?? 'ja';
+  if (/^ko\b/u.test(tag)) return 'korean';
+  if (/^zh-(?:.*-)?(?:tw|hk|mo|hant)\b/u.test(tag)) return 'traditional';
+  return /^(?:ja|zh)\b/u.test(tag) ? 'japanese' : 'other';
+}
+
+/** Whether two adjoining marks close up, each in the language of its run. */
+function pairCloses(first: string, firstLanguage: string | null | undefined,
+  second: string, secondLanguage: string | null | undefined): boolean {
+  const before = pairLanguage(firstLanguage), after = pairLanguage(secondLanguage);
+  if (before === 'korean' || after === 'korean') return false;
+  const closing = CLOSING.has(first), stop = STOPS.has(first);
+  if (!closing && !OPENING.has(first) && !(before === 'japanese' || before === 'traditional' && OPENING.has(second))) return false;
+  if (OPENING.has(second)) return closing || stop || OPENING.has(first) || MIDDLE.has(first);
+  return (closing || stop) && (CLOSING.has(second)
+    || after !== 'other' && (STOPS.has(second) || MIDDLE.has(second)));
+}
+
+/** The low, medium and high Kashida alignments keep every cell; right-to-left
+ * paragraphs are not measured. */
+export function closingPairScopeApplies(paragraph: ParagraphLayoutSource, context: ParagraphLayoutContext): boolean {
+  return !/Kashida$/u.test(paragraph.alignment ?? '') && !context.baseRtl;
 }
 
 /** A span whose face can be identified by name: any resolved family but a
@@ -49,83 +58,176 @@ function pairFaceIdentified(span: TextShapeResult['spans'][number] | undefined):
   return span !== undefined && span.font.source !== 'generic';
 }
 
-function ordinary(segment: LayoutSeg | undefined, runs: readonly ParagraphLayoutSource['runs'][number][]): segment is LayoutTextSeg {
-  if (!segment || !('text' in segment) || !segment.text || !segment.textShapeRequest || !segment.textLayoutService
-    || segment.metricOnly || segment.verticalRun || rubyCellOf(segment) || segment.tateChuYoko
-    || segment.optionalHyphen || segment.optionalHyphenGlyph || segment.optionalHyphenWord
-    || segment.optionalHyphenBreaks?.length || segment.noBreakRanges?.length
+/** The marks a platform may close by itself (CSS Text 4 text-spacing-trim). */
+const TRIMMED = new Set([...OPENING, ...CLOSING, ...STOPS, ...MIDDLE, ...'〖〗〘〙\u3000']);
+
+/** A segment whose marks can pair: ordinary text. */
+function ordinary(segment: LayoutSeg | undefined): segment is LayoutTextSeg {
+  return !(!segment || !('text' in segment) || !segment.text || !segment.textShapeRequest || !segment.textLayoutService
+    || segment.metricOnly || rubyCellOf(segment) || segment.tateChuYoko
+    || segment.optionalHyphen || segment.optionalHyphenGlyph
     || segment.fitTextRegionIndex !== undefined || segment.fitTextPerGapPx !== undefined
-    || segment.charSpacing || (segment.charScale !== undefined && segment.charScale !== 1)
-    || segment.vertAlign || segment.position) return false;
-  const run = segment.sourceRunIndex === undefined ? undefined : runs[segment.sourceRunIndex];
-  return run?.type === 'text' && !run.rtl && !run.cs && !run.allCaps && !run.smallCaps;
+    || (segment.charScale !== undefined && segment.charScale !== 1)
+    || segment.vertAlign || segment.position);
 }
+
+/** w:kern applies to the segment's run (§17.3.2.19). */
+const kerned = (segment: LayoutTextSeg): boolean =>
+  segment.textShapeRequest!.kerning ?? wordKerningApplies(segment.fontSize, segment.kerning);
+
 const equal = (a: number, b: number) => Number.isFinite(a) && Number.isFinite(b)
   && fitsLineWidth(a, b) && fitsLineWidth(b, a);
 
-export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['runs'][number][],
-  environment: LineLayoutEnvironment, segments: LayoutSeg[]): void {
-  if (!environment.closingPairAdvanceAdmitted
-    || !compatOf(environment).firstOwnerClosingPairAdvance) return;
-  // WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS: under a
-  // compressing characterSpacingControl Word kept the first mark of every
-  // pair at its full cell in those mode-15 controls, and the pair controls of
-  // this rule author no characterSpacingControl. Elsewhere a mark the setting
-  // already reduced is refused below, as before.
-  if (environment.characterSpacingKeepsPunctuationCells
-    && (environment.characterSpacingControl === 'compressPunctuation'
-      || environment.characterSpacingControl === 'compressPunctuationAndJapaneseKana')) return;
-  const service = environment.layoutServices?.text;
-  if (!service?.acquireContextualAdvances || !service.namedFamiliesDraw) return;
-  // A complete ordinary source class, including constituents hidden by an
-  // identical-format text sequence. Fields/protected/discretionary units and
-  // controls are not established pair boundaries, even if they emit no glyph.
-  if (runs.some(run => {
-    if (run.type !== 'text') return true;
-    const source: ParagraphTextBearingRun = run;
-    return source.ruby || source.rubyBaseContinuation || source.optionalHyphen || source.noteRef || source.fitTextVal != null
-      || source.noBreakRanges?.length || source.noBreakBefore || source.noBreakAfter
-      || source.eastAsianVert || source.allCaps || source.smallCaps || /[\p{Cc}\p{Cf}]/u.test(run.text);
-  })) return;
-  const groups: Array<{ segment: LayoutTextSeg; ranges: Array<{ start: number; end: number }>; pairs: string[] }> = [];
+/** The w:eastAsia language of the mark at `offset`. */
+const markLanguage = (segment: LayoutTextSeg, offset: number): string | null | undefined =>
+  segment.languageRanges === undefined ? segment.textShapeRequest!.eastAsiaLanguage
+    : segmentPunctuationRange(segment, offset)?.langEastAsia;
+
+function dropCapacity(segment: LayoutTextSeg, end: number): void {
+  const capacities = segment.punctuationCompressionCapacities?.filter((entry) => entry.end !== end);
+  segment.punctuationCompressionCapacities = capacities?.length ? Object.freeze(capacities) : undefined;
+}
+
+/** Whether the closed half belongs to the seam between the marks, so that a
+ * line end between them undoes it: before an opening mark, unless the first
+ * is a closing mark or stop below mode 15, which keeps half its cell there.
+ * Upright vertical runs keep it with the first mark in every case. */
+const closesAtSeam = (first: string, second: string, segment: LayoutTextSeg, survives: boolean): boolean =>
+  OPENING.has(second) && !(survives && firstHalves(first)) && !segment.verticalRun;
+
+/** Run spacing, twice where `doubles` says so
+ * (WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH), and grid delta of the cell of the
+ * mark at `offset` (pt). */
+const addedToCellPt = (segment: LayoutTextSeg, offset: number, environment: LineLayoutEnvironment,
+  doubles: BalancedRunSpacingDoubles | undefined): number =>
+  (segment.charSpacing ?? 0) + (doubles?.(segment, offset, offset + 1) ? segment.balancedRunSpacingPt ?? 0 : 0)
+  + (segment.snapToCharacterGrid === false ? 0 : environment.linesAndCharsDeltaPt ?? 0);
+
+/** The second mark of a pair closed at its seam (closesAtSeam) carries the
+ * half. Where that is half of the first mark's cell, the second mark can stand
+ * alone in a smaller size and give room on demand as well, more than its own
+ * segment is wide: on a closed line the half then moves to the segment of the
+ * first mark, which has the room. */
+export function settleClosedPairs(line: readonly LayoutSeg[], scale: number): void {
+  for (let index = 1; index < line.length; index++) {
+    const first = line[index - 1]!, second = line[index]!;
+    if (!('text' in first) || !('text' in second) || !((second.autoSpaceLeadingPx ?? 0) < 0)
+      || !((second.measuredWidth ?? 0) < 0) || !firstHalves(first.text.at(-1) ?? '')) continue;
+    const gapPx = second.autoSpaceLeadingPx!, end = first.text.length;
+    const compressions = first.punctuationCompressions ?? [];
+    const settled = compressions.at(-1)?.end === end ? compressions.at(-1)! : undefined;
+    first.punctuationCompressions = Object.freeze([...(settled ? compressions.slice(0, -1) : compressions),
+      Object.freeze({ end, adjustmentPt: (settled?.adjustmentPt ?? 0) + gapPx / scale })]);
+    first.measuredWidth = Math.max(0, (first.measuredWidth ?? 0) + gapPx);
+    second.autoSpaceLeadingPx = 0;
+    second.measuredWidth = (second.measuredWidth ?? 0) - gapPx;
+  }
+}
+
+/** Whether a pair gives half the cell of its first mark, the blank after a
+ * closing mark or stop, or else of its second mark, the blank before that. */
+const firstHalves = (first: string): boolean => CLOSING.has(first) || STOPS.has(first);
+
+/** The mark whose half a pair gives lends none of it on demand. */
+function dropPairCapacity(segment: LayoutTextSeg, end: number, next: LayoutTextSeg | undefined): void {
+  const first = segment.text[end - 1]!;
+  if (firstHalves(first)) dropCapacity(segment, end);
+  else if (end < segment.text.length) dropCapacity(segment, end + 1);
+  else dropCapacity(next!, 1);
+}
+
+/** Divide segments between two marks where the text service cannot set the
+ * pair as one string: where the closed half belongs to the seam
+ * (closesAtSeam), and where Canvas closes a pair by itself, as it does for
+ * faces with the halt or chws features, kerned or not, though the rule keeps
+ * the pair apart or gives another half. */
+function divideMarkPairs(environment: LineLayoutEnvironment, segments: LayoutSeg[], survives: boolean,
+  doubles: BalancedRunSpacingDoubles | undefined): void {
   for (let index = 0; index < segments.length; index++) {
     const segment = segments[index];
-    if (!ordinary(segment, runs) || segment.textLayoutService !== service) continue;
-    const ranged = segment.languageRanges !== undefined;
-    if (!ranged) {
-      const language = segment.textShapeRequest!.eastAsiaLanguage?.toLowerCase();
-      if (language != null && language !== 'ja-jp') continue;
+    if (!ordinary(segment) || segment.verticalRun) continue;
+    const request = segment.textShapeRequest!, service = segment.textLayoutService!, kern = kerned(segment);
+    const advance = (start: number, end: number): number =>
+      service.shape({ ...sliceTextShapeRequest(request, start, end), measure: true, clusterGeometry: false }).advancePt;
+    const splits: Array<{ at: number; gapPt?: number; firstPt?: number }> = [];
+    for (let at = 1; at < segment.text.length; at++) {
+      const first = segment.text[at - 1]!, second = segment.text[at]!;
+      if (!TRIMMED.has(first) || !TRIMMED.has(second)) continue;
+      const closes = kern && pairCloses(first, markLanguage(segment, at - 1), second, markLanguage(segment, at));
+      const atSeam = closesAtSeam(first, second, segment, survives);
+      if (closes && segment.punctuationCompressions?.some((mark) => mark.end === at)) continue;
+      // Only spacing or a grid delta, half of which goes with the cell, parts
+      // such a pair from what Canvas closes.
+      if (closes && !OPENING.has(second) && equal(addedToCellPt(segment, at - 1, environment, doubles), 0)) continue;
+      const cells = advance(at - 1, at) + advance(at, at + 1);
+      // Two full-width cells: a proportional face keeps its own pair kerning.
+      if (!equal(cells, 2 * segment.fontSize)) continue;
+      const nativePt = advance(at - 1, at + 1) - cells;
+      if (!equal(nativePt, 0)) {
+        const halfPt = closes ? -(segment.fontSize + addedToCellPt(segment, at - 1, environment, doubles)) / 2 : 0;
+        splits.push(atSeam ? { at, gapPt: halfPt } : { at, gapPt: 0, firstPt: halfPt });
+      } else if (closes && atSeam) splits.push({ at });
     }
+    if (splits.length === 0) continue;
+    const bounds = [0, ...splits.map((split) => split.at), segment.text.length];
+    const pieces = bounds.slice(1).map((end, i) => segmentPiece(segment, bounds[i]!, end));
+    splits.forEach(({ gapPt, firstPt = 0 }, i) => {
+      if (gapPt === undefined) return;
+      const piece = pieces[i]!, end = piece.text.length;
+      pieces[i + 1]!.autoSpaceBeforePt = gapPt;
+      if (firstPt < 0) piece.punctuationCompressions = Object.freeze([...(piece.punctuationCompressions ?? []), { end, adjustmentPt: firstPt }]);
+      if (gapPt + firstPt < 0) dropPairCapacity(piece, end, pieces[i + 1]);
+    });
+    segments.splice(index, 1, ...pieces);
+    index += pieces.length - 1;
+  }
+}
+
+/** Whether named families of the span's route draw both marks and the
+ * ideographic cell. Judged cluster by cluster, which needs no Canvas `lang`:
+ * a browser without it (WebKit) closes the same pairs. */
+function namedFaceDrawsPair(service: TextLayoutService, pair: string, span: TextShapeResult['spans'][number]): boolean {
+  return [...pair, '一'].every((text) => service.namedFamilyDrawsCluster?.({
+    text, fontRoute: span.fontRoute, weight: span.font.weight, style: span.font.style,
+  }) === true);
+}
+
+export function retainClosingPairAdvances(environment: LineLayoutEnvironment, segments: LayoutSeg[],
+  doubles?: BalancedRunSpacingDoubles): void {
+  if (!environment.closingPairAdvanceAdmitted
+    || !compatOf(environment).firstOwnerClosingPairAdvance) return;
+  const service = environment.layoutServices?.text;
+  if (!service?.acquireContextualAdvances || !service.namedFamilyDrawsCluster) return;
+  const survives = compatOf(environment).closedPairSurvivesLineEnd;
+  divideMarkPairs(environment, segments, survives, doubles);
+  const groups: Array<{ segment: LayoutTextSeg; next?: LayoutTextSeg; ranges: Array<{ start: number; end: number }>; pairs: string[] }> = [];
+  for (let index = 0; index < segments.length; index++) {
+    const segment = segments[index];
+    if (!ordinary(segment) || !kerned(segment) || segment.textLayoutService !== service) continue;
     const ranges: Array<{ start: number; end: number }> = [], pairs: string[] = [];
     let compressionIndex = 0;
+    let following: LayoutTextSeg | undefined;
     for (let start = 0; start < segment.text.length; start++) {
       const first = segment.text[start]!;
+      if (!OPENING.has(first) && !CLOSING.has(first) && !STOPS.has(first) && !MIDDLE.has(first)) continue;
       let second = segment.text[start + 1];
+      let secondLanguage = second === undefined ? undefined : markLanguage(segment, start + 1);
       if (second === undefined) {
         const next = segments[index + 1];
-        if (ordinary(next, runs) && next.textLayoutService === service) {
-          const context = segment.textShapeRequest!.substituteContext;
-          const nextContext = next.textShapeRequest!.substituteContext;
-          const contiguous = context && nextContext && (
-            context.text === nextContext.text && context.offset + segment.text.length === nextContext.offset
-            || next.sourceRunIndex === segment.sourceRunIndex! + 1
-              && context.offset + segment.text.length === context.text.length && nextContext.offset === 0);
-          if (contiguous) second = next.text[0];
+        if (ordinary(next) && kerned(next) && next.textLayoutService === service && next.autoSpaceBeforePt === undefined) {
+          following = next;
+          second = next.text[0];
+          secondLanguage = markLanguage(next, 0);
         }
       }
       const pair = first + (second ?? '');
       while (compressionIndex < (segment.punctuationCompressions?.length ?? 0)
         && segment.punctuationCompressions![compressionIndex]!.end < start + 1) compressionIndex++;
-      if (!isClosingPair(pair) || segment.punctuationCompressions?.[compressionIndex]?.end === start + 1) continue;
-      // The first mark owns the adjustment: its own range's w:eastAsia is
-      // the eligibility input, whatever language the follower carries.
-      if (ranged) {
-        const language = segmentPunctuationRange(segment, start)?.langEastAsia?.toLowerCase();
-        if (language != null && language !== 'ja-jp') continue;
-      }
+      if (second === undefined || !pairCloses(first, markLanguage(segment, start), second, secondLanguage)
+        || segment.punctuationCompressions?.[compressionIndex]?.end === start + 1) continue;
       ranges.push({ start, end: start + 1 }); pairs.push(pair);
     }
-    if (ranges.length) groups.push({ segment, ranges, pairs });
+    if (ranges.length) groups.push({ segment, next: following, ranges, pairs });
   }
   if (!groups.length || segmentsHaveRtl(segments)) return;
   // One atomic optional batch preflights ALL prefix/key work before native or
@@ -166,11 +268,12 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
       if (next === undefined) return;
       routeWork = next;
     }
-    // Four short A/C/P/B shape metadata keys and one named-family drawing
+    // Four short A/C/P/B shape metadata keys, two of a second mark that gives
+    // the half across a seam, and one named-family drawing
     // proof. Charge the whole route/tuple descriptor for each, even on cache
     // hits.
-    const proofWork = checkedPrefixWorkTotal(4 * (shortWork + originalWork),
-      5 * routeWork + 5 * 6 + 5); // five short source units + escaped key text
+    const proofWork = checkedPrefixWorkTotal(6 * (shortWork + originalWork),
+      7 * routeWork + 5 * 6 + 5); // five short source units + escaped key text
     const total = proofWork === undefined ? undefined : checkedPrefixWorkTotal(plan.additionalWorkUtf16,
       proofWork * group.ranges.length);
     if (total === undefined) return;
@@ -186,8 +289,7 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
     return group.ranges.some((range, j) => {
       while (spanIndex < plan.shape!.spans.length && plan.shape!.spans[spanIndex]!.end <= range.start) spanIndex++;
       const span = plan.shape!.spans[spanIndex];
-      return pairFaceIdentified(span) && service.namedFamiliesDraw!({ text: group.pairs[j]! + '一',
-        fontRoute: span!.fontRoute, weight: span!.font.weight, style: span!.font.style });
+      return pairFaceIdentified(span) && namedFaceDrawsPair(service, group.pairs[j]!, span!);
     });
   })) return;
   const batch = groups.map((g, i) => ({ request: g.segment.textShapeRequest!, ranges: g.ranges,
@@ -207,7 +309,7 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
     })
     || r.clusters.some((c, j) => !Number.isFinite(c.offsetPt) || !Number.isFinite(c.advancePt) || c.range.start !== groups[i]!.ranges[j]!.start || c.range.end !== groups[i]!.ranges[j]!.end))) return;
   for (let i = 0; i < groups.length; i++) {
-    const { segment, ranges, pairs } = groups[i]!, receipt = receipts[i]!;
+    const { segment, next, ranges, pairs } = groups[i]!, receipt = receipts[i]!;
     const request = segment.textShapeRequest!;
     const adjustments: Array<{ end: number; adjustmentPt: number }> = [];
     let spanIndex = 0;
@@ -220,8 +322,7 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
       // the span's route (core createNamedFamilyOracle), in the language of
       // the route they are measured and painted through: the comparands
       // below then measure that face, never an unidentified fallback.
-      if (!service.namedFamiliesDraw({ text: pair + '一', fontRoute: span.fontRoute,
-        weight: span.font.weight, style: span.font.style })) continue;
+      if (!namedFaceDrawsPair(service, pair, span)) continue;
       const acquire = (r: typeof request) => service.shape({ ...r, measure: true, clusterGeometry: false });
       const first = sliceTextShapeRequest(request, range.start, range.end);
       // First owner: the cell, pair and follower probes all stand in for the
@@ -239,16 +340,41 @@ export function retainClosingPairAdvances(runs: readonly ParagraphLayoutSource['
           : sliceTextShapeRequest(request, range.start, range.end + 1)
         : independentTextShapeRequest(owner, pair));
       const b = acquire(independentTextShapeRequest(owner, pair[1]!));
-      // Every comparand must be shaped through the span's route, whose
-      // identity includes its language.
-      const same = (shape: TextShapeResult) => shape.spans.length === 1
-        && shape.spans[0]!.fontRoute.fingerprint === span.fontRoute.fingerprint
+      // Every mark must be shaped in the span's face and language, the
+      // ideograph in its face. A route's identity says more than that: text
+      // of other characters can get other fallback families after the face
+      // that draws it.
+      const sameFace = (shape: TextShapeResult) => shape.spans.length === 1
+        && shape.spans[0]!.font.resolvedFamily === span.font.resolvedFamily
         && shape.spans[0]!.font.resourceIdentity === span.font.resourceIdentity
         && shape.spans[0]!.font.weight === span.font.weight && shape.spans[0]!.font.style === span.font.style;
-      if (![a, c, p, b].every(same) || !(a.advancePt > 0 && c.advancePt > 0 && b.advancePt > 0)
-        || !equal(a.advancePt, c.advancePt) || !equal(p.advancePt - b.advancePt, a.advancePt)
-        || !equal(receipt.clusters[j]!.advancePt, a.advancePt)) continue;
-      adjustments.push({ end: range.end, adjustmentPt: c.advancePt / 2 - a.advancePt });
+      const same = (shape: TextShapeResult) => sameFace(shape)
+        && shape.spans[0]!.fontRoute.lang === span.fontRoute.lang;
+      if (![a, p, b].every(same) || !sameFace(c) || !(a.advancePt > 0 && c.advancePt > 0 && b.advancePt > 0)
+        || !equal(a.advancePt, c.advancePt)) continue;
+      // The platform leaves the pair alone or has already closed it by half a
+      // cell, before or after the seam between the two glyphs.
+      // Marks of two segments are shaped apart.
+      const seam = range.end === segment.text.length;
+      const nativePt = seam ? a.advancePt : p.advancePt - b.advancePt, clusterPt = receipt.clusters[j]!.advancePt;
+      if (!equal(nativePt, a.advancePt) && !equal(nativePt, c.advancePt / 2)
+        || !equal(clusterPt, a.advancePt) && !equal(clusterPt, nativePt)) continue;
+      // Half of the cell with the spacing and the grid delta it carries.
+      const firstPt = c.advancePt + addedToCellPt(segment, range.start, environment, doubles);
+      const atSeam = seam && closesAtSeam(pair[0]!, pair[1]!, segment, survives);
+      let halfPt = firstPt / 2;
+      if (seam && !firstHalves(pair[0]!)) {
+        const second = sliceTextShapeRequest(next!.textShapeRequest!, 0, 1);
+        const cellPt = acquire({ ...independentTextShapeRequest(second, '一'), fontHint: 'eastAsia' }).advancePt;
+        if (!equal(acquire(second).advancePt, cellPt)) continue;
+        halfPt = (cellPt + addedToCellPt(next!, 0, environment, doubles)) / 2;
+        // (An upright vertical run keeps the half with the first mark.)
+        if (!atSeam) halfPt = Math.min(halfPt, firstPt);
+      }
+      const adjustmentPt = c.advancePt - nativePt - halfPt;
+      if (atSeam) next!.autoSpaceBeforePt = adjustmentPt;
+      else if (!equal(adjustmentPt, 0)) adjustments.push({ end: range.end, adjustmentPt });
+      dropPairCapacity(segment, range.end, next);
     }
     if (adjustments.length) segment.punctuationCompressions = Object.freeze([
       ...(segment.punctuationCompressions ?? []), ...adjustments,

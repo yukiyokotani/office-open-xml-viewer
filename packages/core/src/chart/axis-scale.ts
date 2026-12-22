@@ -58,7 +58,9 @@ function unitWithLabelRoom(
 ): number {
   if (axisLenPt == null || !isFinite(axisLenPt)) return unit;
   const intervalsOf = (step: number): number => (
-    fixed ? Math.ceil(spanQuotient(lo, hi, step) - 1e-9) : Math.ceil(hi / step) - Math.floor(lo / step)
+    fixed
+      ? Math.ceil(spanQuotient(lo, hi, step) - 1e-9)
+      : Math.ceil(hi / step - 1e-9) - Math.floor(lo / step + 1e-9)
   );
   let intervals = intervalsOf(unit);
   while (intervals > 1 && intervals * labelLinePt + 12 > axisLenPt) {
@@ -167,6 +169,9 @@ export interface LinearValueAxisOptions {
   axisOrientation?: 'vertical' | 'horizontal';
   /** Height of one line of tick labels on a vertical axis with labels. */
   labelLinePt?: number;
+  /** Share of the range of the values that an axis which does not reach zero
+   *  goes beyond them toward zero. By default both ends take 5 %. */
+  offsetPadding?: number;
   majorUnit?: number | null;
   minorUnit?: number | null;
   /** Minor positions are needed by either minor ticks or minor gridlines. */
@@ -310,6 +315,13 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
       : paddedMax * 0.05 - paddedMin * 0.05;
     let lo = anchorPositiveAtZero ? 0 : dataMin - padding;
     let hi = anchorNegativeAtZero ? 0 : dataMax + padding;
+    if (options.offsetPadding != null && isFinite(span) && lo !== 0 && hi !== 0 && dataMin * dataMax > 0) {
+      // The other end takes its 5 % of the range that this makes.
+      const toZero = span * options.offsetPadding;
+      const outer = (span + toZero) * 0.05;
+      lo = dataMin - (dataMin > 0 ? toZero : outer);
+      hi = dataMax + (dataMin > 0 ? outer : toZero);
+    }
     // Observed Office rule (not in ECMA-376 §21.2.2.107/108/160): the strict
     // 1.2 zero-pin boundary, the 1/2/5 ladder and the 5 % padding come from
     // an Office corpus of 6,354 fully automatic finite linear value axes
@@ -337,8 +349,10 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
         );
       }
     }
-    autoMin = Math.floor(lo / autoMajor) * autoMajor;
-    autoMax = Math.ceil(hi / autoMajor) * autoMajor;
+    // The tolerance keeps an end that is a multiple of the unit but for the
+    // rounding of the padding: 0.95 - 0.5 * 0.02 is 0.94, not 0.935.
+    autoMin = Math.floor(lo / autoMajor + 1e-9) * autoMajor;
+    autoMax = Math.ceil(hi / autoMajor - 1e-9) * autoMajor + 0; // no negative zero
     // Large offsets can erase sub-ULP padding/rounding. Keep a finite range
     // containing the data without inventing special offset heuristics.
     if (!isFinite(autoMin) || !isFinite(autoMax) || !(autoMax > autoMin)) {
