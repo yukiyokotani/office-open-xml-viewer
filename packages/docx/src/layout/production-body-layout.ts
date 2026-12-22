@@ -136,6 +136,7 @@ import {
 } from './table-owner-runs.js';
 import { solveExactTranslation, storyAnchorPageFrames, type StoryPageFrames } from './story-page-frames.js';
 import { ExactConvergenceError } from './convergence.js';
+import { withoutFloatMoves } from './compat-profile.js';
 import { LayoutInvariantError } from './diagnostics.js';
 import { measureParagraphIntrinsicWidths, measureTableCellIntrinsicWidths } from './intrinsic-width.js';
 // ── Line-layout engine (segmentation + line-breaking + measurement) ──────────
@@ -3365,12 +3366,7 @@ function prescanBodyPageAnchors(
         throw new Error('Page-positioned table prescan source kind mismatch');
       }
       const positioning = state.acquisitionInputs.tableFormatInput(table).positioning;
-      if (
-        !positioning ||
-        (positioning.vertAnchor !== 'page' && positioning.vertAnchor !== 'margin')
-      ) {
-        throw new Error('Page-positioned table prescan requires a page-owned vertical axis');
-      }
+      if (!positioning) throw new Error('Positioned table prescan lacks positioning');
       const { bounds } = anchor;
       return [
         Object.freeze({
@@ -4284,11 +4280,12 @@ function openConcreteBodyLayoutSession(
   const section = isVerticalTextDirection(physicalSection.textDirection)
     ? verticalLayoutSection(physicalSection, input.section.sectionFlow)
     : physicalSection;
+  const fallbackCompat = input.withoutFloatMoves ? withoutFloatMoves(source.documentLayoutSettings.compat) : undefined;
   const state = buildMeasureState(
     measureContext,
     section,
     documentFontFamilyClasses,
-    source.documentLayoutSettings,
+    fallbackCompat ? { ...source.documentLayoutSettings, compat: fallbackCompat } : source.documentLayoutSettings,
     resolvedLocalFonts,
     services,
     options,

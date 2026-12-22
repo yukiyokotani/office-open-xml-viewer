@@ -518,6 +518,18 @@ export const WORD_LATER_ANCHOR_EARLIER_LINE_WRAP = defineCompatibilityRule({
   description: 'A paragraph-relative wrapping drawing also wraps the lines of earlier paragraphs on its page that it overlaps (modes 14 and 15, tight and square). The drawing keeps the position resolved when its anchor paragraph was first laid out; the earlier lines move, not the drawing.',
 });
 
+export const WORD_SPACE_BEFORE_BELOW_FLOAT = defineCompatibilityRule({
+  id: 'word-space-before-below-float',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'issue-2454-never-table-frame',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.33 gives a paragraph its space before and §17.4.57, §17.3.1.11 and §20.4.2.20 move its text past a float, without saying whether the space is taken above or below the float. Word (compatibility modes 14 and 15) moves the paragraph as a whole: when its first line cannot stay beside or above a float, the space before is taken again below the float. Evidence: issue #2454 Windows controls whose caption (12pt before) stands 12pt below the full-width floating table (modes 14 and 15), notBeside frame or table above a frame that moved it, while an anchor paragraph without space before stands directly at the edge; the public specimen docx-027 (a wrapTopAndBottom group at the top of its own paragraph, 12pt before, Word for Windows and for Mac); and a document with 3pt before below two floating tables. A float that ends inside the space before, without reaching the first line, and the compatibility modes before 14 are unmeasured and keep their placement.',
+});
+
 export const WORD_MODE14_TIGHT_ANCHOR_TOP_TOUCH = defineCompatibilityRule({
   id: 'word-mode14-tight-anchor-top-touch',
   evidence: {

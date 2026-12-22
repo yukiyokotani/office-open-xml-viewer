@@ -73,6 +73,18 @@ export const WORD_NEVER_TABLE_PAGE_DISPLACEMENT = defineCompatibilityRule({
   description: 'A floating table that must avoid another (§17.4.56 tblOverlap="never" on either) moves right, then down; when that leaves the page it sits directly above the tables it meets, and when that leaves the page too it keeps its authored position. Evidence: issue #1902 Windows controls with a full-width never table at y=98pt over a 72pt table at y=149pt (moved below), over a table reaching y=779pt (72pt table set above it; 120pt table set above the top margin and moved by word-page-anchored-table-text-area-move; 160pt table kept at y=98pt).',
 });
 
+export const WORD_TEXT_TABLE_EARLIER_LINE_PUSH = defineCompatibilityRule({
+  id: 'word-text-table-earlier-line-push',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'issue-2454-never-table-frame',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.4.57 positions a floating table from its anchor paragraph and keeps text out of it, without saying what happens to text laid out before it that its box covers. Word moves those earlier lines below the table (a line that only touches the box stays), and the table keeps the place found before they moved. When they no longer leave the anchor paragraph in that column, they stay where they were and the table starts the next column or page, at its authored offset from its anchor but never over the top of the page. A narrower table leaves the lines beside it. Evidence: issue #2454 Windows controls in compatibility modes 12, 14 and 15 alike: a table with a negative tblpY over earlier paragraphs or inside one, with and without tblOverlap="never"; two such tables on one page, the second placed from where the first left the text; one in the first and one in the second column of a page (mode 15); a table of 72pt whose moved lines pass the bottom margin (moved to the next page; its 60pt negative offset ends at the page top there); and a table that would stand above a frame at the end of the first column, over eleven lines that then have no room there (moved to the second column). Unmeasured, and kept as before: vertical sections and continuation fragments.',
+});
+
 export const WORD_PAGE_TABLE_LATER_YIELDS = defineCompatibilityRule({
   id: 'word-page-table-later-yields',
   evidence: {

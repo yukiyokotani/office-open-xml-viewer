@@ -57,6 +57,8 @@ export interface BodyLayoutSessionInput {
   readonly source: SourceRef;
   readonly section: DeepReadonly<SectionLayoutContext>;
   readonly initialLocation: BodyAcquisitionLocation;
+  /** Lays the body out with `withoutFloatMoves` (compat-profile). */
+  readonly withoutFloatMoves?: boolean;
 }
 
 export interface BodyParagraphAcquisitionInput {
