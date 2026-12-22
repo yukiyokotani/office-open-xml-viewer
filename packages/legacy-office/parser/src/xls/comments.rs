@@ -176,8 +176,10 @@ mod tests {
         txo[10] = 5;
         txo[12] = 16;
         let text = [&[0u8][..], b"hello"].concat();
-        // One run from character 0, then the last run at cchText.
+        // One run, then the last run at cchText. The first run starts past
+        // the text, which changes no character of the comment.
         let mut runs = [0u8; 16];
+        runs[0] = 10;
         runs[8] = 5;
         let records = [
             Record {
