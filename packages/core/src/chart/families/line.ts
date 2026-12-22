@@ -431,15 +431,25 @@ export function renderLineChart(
     honorPlotAreaManualLayout: true,
     manualOuterInsets,
   });
-  // Overflow fallback (see `fitValueLabelWidths`): only when the measured
-  // secondary tick labels leave no plot. The band enters the right pad and an
-  // outer-layout inset linearly, so without label text the plot would be
-  // `pw + secLabelTextW` wide.
-  if (lineFrame.plotRect.pw <= 0 && secLabelTextW > 0) {
-    const [fittedSecLabelW] = fitValueLabelWidths([secLabelTextW], lineFrame.plotRect.pw + secLabelTextW);
-    const narrowedW = secLabelTextW - fittedSecLabelW;
-    secLabelMaxW = fittedSecLabelW;
-    secLabelBandW -= narrowedW;
+  // Overflow fallback (see `fitValueLabelWidths`): when the measured secondary
+  // tick labels leave no plot, or primary labels at the right take more width
+  // than the plot. The band enters the right pad and an outer-layout inset
+  // linearly, so without label text the plot would be `pw + rightLabelW` wide.
+  // Primary labels keep at least the band they have at the left.
+  let valLabelMaxW: number | undefined;
+  const rightLabelW = valueRight ? primaryLabelWidth : secLabelTextW;
+  const minLabelW = valueRight ? valAxFontPx * 2.2 : 0;
+  if (rightLabelW > minLabelW && (valueRight
+    ? rightLabelW > lineFrame.plotRect.pw && chart.plotAreaManualLayout?.layoutTarget !== 'inner'
+    : lineFrame.plotRect.pw <= 0)) {
+    const [fittedW] = fitValueLabelWidths([rightLabelW], lineFrame.plotRect.pw + rightLabelW);
+    const labelMaxW = Math.max(minLabelW, fittedW);
+    const narrowedW = rightLabelW - labelMaxW;
+    if (valueRight) valLabelMaxW = labelMaxW;
+    else {
+      secLabelMaxW = labelMaxW;
+      secLabelBandW -= narrowedW;
+    }
     pad.r -= narrowedW;
     if (manualOuterInsets.r > 0) manualOuterInsets.r -= narrowedW;
     lineFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
@@ -596,14 +606,14 @@ export function renderLineChart(
       drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', valueAxisX, gy, primaryValTickColor, primaryValTickWidth, valueAxisRight, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash);
       if (drawLabels) {
         ctx.fillStyle = chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555';
-        ctx.textAlign = valueRight ? 'left' : 'right';
+        ctx.textAlign = valueAxis.labelsFar ? 'left' : 'right';
         const gap = chart.valAxisFontSizeHpt != null
           ? valueTickLabelGapPx(valAxFontPx)
           : 6;
         fillAuthoredText(
           ctx, formatPrimaryValueAxisTick(chart, v, axisIsPercent),
-          px0 + valueAxis.labels * pw + (valueRight ? gap : -gap), gy,
-          axisLabelLineHeightPx(valAxFontPx),
+          px0 + valueAxis.labels * pw + (valueAxis.labelsFar ? gap : -gap), gy,
+          axisLabelLineHeightPx(valAxFontPx), valLabelMaxW,
         );
       }
     }

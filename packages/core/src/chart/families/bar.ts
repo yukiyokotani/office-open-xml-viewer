@@ -261,7 +261,7 @@ export function renderBarChart(
   };
   const n = cats.length;
   const valueAxis = !isH && chart.chartexPrimaryAxisRight === true
-    ? { axis: 1, labels: 1 } : valueAxisPlacement(chart, n);
+    ? { axis: 1, labels: 1, labelsFar: true } : valueAxisPlacement(chart, n);
   const primaryAxisRight = !isH && valueAxis.labels === 1;
   if (n === 0) return;
   if (independentLineSeries.size > 0 && rejectOversizedCanvasChart(
@@ -1399,7 +1399,7 @@ export function renderBarChart(
         const gy = valY(val);
         if (drawMajorGrid) strokeValueGridlineH(ctx, px0, pw, gy, isZero, grid);
         if (drawLabels) {
-          const align = primaryAxisRight ? 'left' : 'right';
+          const align = valueAxis.labelsFar ? 'left' : 'right';
           const gap = options.gapPolicy === 'chartex'
             ? chartExValueTickLabelOffsetPx(ptToPx)
             : chart.valAxisFontSizeHpt != null
@@ -1408,7 +1408,7 @@ export function renderBarChart(
           paintValueLabel(() => {
             ctx.textAlign = align;
             fillAuthoredText(
-              ctx, label, px0 + valueAxis.labels * pw + (primaryAxisRight ? gap : -gap), gy,
+              ctx, label, px0 + valueAxis.labels * pw + (valueAxis.labelsFar ? gap : -gap), gy,
               axisLabelLineHeightPx(drawnValTickFontPx), valLabelMaxW,
             );
           });
@@ -1433,9 +1433,10 @@ export function renderBarChart(
           paintValueLabel(() => {
             ctx.textAlign = 'center';
             // Extra authored lines grow away from the plot on either side.
-            const labelY = valueLabelsTop
-              ? py0 - gap - (valueAxis.axis === 1 ? valueTickOutset : 0) - authoredExtraLinesHeight([label], lineH)
-              : py0 + ph - valueAxis.labels * ph + gap;
+            const edgeY = py0 + ph - valueAxis.labels * ph;
+            const labelY = valueAxis.labelsFar
+              ? edgeY - gap - (valueAxis.axis === 1 ? valueTickOutset : 0) - authoredExtraLinesHeight([label], lineH)
+              : edgeY + gap;
             fillAuthoredTextDownward(ctx, label, gx, labelY, lineH);
           });
         }

@@ -26169,6 +26169,13 @@ describe('category-chart axis crossing (§21.2.2.33 / §21.2.2.34, PowerPoint co
     const fill = area.rec.filledPaths.find(path => path.points.length > 4)!.points;
     expect(fill[0].y).toBeCloseTo(area.plot.y + area.plot.h / 2, 6);
     expect(fill.at(-1)!.y).toBeCloseTo(fill[0].y, 6);
+    // A blank and zero have no position on the axis; they stay at its base.
+    const gaps = render({ ...log, chartType: 'area' });
+    const outline = gaps.rec.filledPaths.find(path => path.points.length > 4)!.points;
+    for (const point of outline) {
+      expect(point.y).toBeGreaterThanOrEqual(gaps.plot.y);
+      expect(point.y).toBeLessThanOrEqual(gaps.bottom);
+    }
   });
 
   it('puts an outside-end label past the end that a hanging bar points to', () => {
@@ -26233,11 +26240,57 @@ describe('category-chart axis crossing (§21.2.2.33 / §21.2.2.34, PowerPoint co
     ['line', {}, 0.4], ['clusteredBar', {}, 0.4], ['area', {}, 0.4],
     ['line', { catAxisCrossBetween: 'midCat' }, 0.5],
     ['line', { catAxisOrientation: 'maxMin' }, 0.6],
+    ['area', { catAxisOrientation: 'maxMin' }, 0.6],
+    ['clusteredBar', { catAxisOrientation: 'maxMin' }, 0.6],
   ] as Array<[string, Partial<ChartModel>, number]>)('%s: value axis crosses at the third category %j', (chartType, over, fraction) => {
-    const { plot, val, text } = render({ chartType, valAxisCrossesAt: 3, ...over });
-    expect((val()[0].x - plot.x) / plot.w).toBeCloseTo(fraction, 6);
-    expect(text('60').x).toBeLessThan(val()[0].x);
+    const { rec, plot, right, text } = render({
+      chartType, valAxisCrossesAt: 3, valAxisMajorTickMark: 'out', ...over,
+    });
+    const axisX = rec.strokedPaths.find(path => path.strokeStyle === '#00AA00'
+      && path.points[0].x === path.points[1].x)!.points[0].x;
+    expect((axisX - plot.x) / plot.w).toBeCloseTo(fraction, 6);
+    // Reversed categories put the labels right of the rule; ticks stay left.
+    const reversed = over.catAxisOrientation === 'maxMin';
+    expect(text('60').align).toBe(reversed ? 'left' : 'right');
+    expect(text('60').x > axisX).toBe(reversed);
     expect(text('60').x).toBeGreaterThan(plot.x);
+    expect(text('60').x).toBeLessThan(right);
+    const ticks = rec.strokedPaths.filter(path => path.strokeStyle === '#00AA00'
+      && path.points.length === 2 && path.points[0].y === path.points[1].y);
+    expect(ticks.length).toBeGreaterThan(0);
+    for (const tick of ticks) {
+      expect(Math.min(...tick.points.map(point => point.x))).toBeLessThan(axisX - 1);
+      expect(Math.max(...tick.points.map(point => point.x))).toBeLessThanOrEqual(axisX + 1e-6);
+    }
+  });
+
+  it.each(['line', 'area'].flatMap(type => [
+    [type, { catAxisOrientation: 'maxMin' }], [type, { valAxisTickLabelPos: 'high' }],
+  ] as Array<[string, Partial<ChartModel>]>))('%s: right-hand labels leave a small chart its plot %j', (chartType, over) => {
+    const small = (extra: Partial<ChartModel>) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType, categories: ['A', 'B', 'C'], plotAreaBg: 'ABCDEF',
+        series: [series({ values: [1e6, 3e6, 5e6], showMarker: false })],
+        valAxisTitle: 'Value', valAxisFormatCode: '"$"#,##0', valAxisFontSizeHpt: 1000,
+        showLegend: true, legendPos: 'r', ...extra,
+      }), { x: 0, y: 0, w: 120, h: 84 }, 1);
+      return { rec, width: rec.rects.find(rect => rect.fs === '#ABCDEF')?.w ?? 0 };
+    };
+    const left = small({}).width;
+    const { rec, width } = small(over);
+    // The labels take at most as much width as the plot, or their left band.
+    expect(width).toBeGreaterThan(Math.min(left * 0.75, 24));
+    // The labels are elided to the band they keep.
+    expect(rec.texts.some(entry => entry.text === '$5,000,000')).toBe(false);
+    expect(rec.texts.some(entry => entry.text.startsWith('$'))).toBe(true);
+  });
+
+  it('keeps complete right-hand labels when the plot has room', () => {
+    for (const chartType of ['line', 'area']) {
+      expect(render({ chartType, catAxisOrientation: 'maxMin', valAxisFormatCode: '"$"0,000,000' })
+        .text('$0,000,060')).toBeDefined();
+    }
   });
 
   it('leaves the opposite edge to a visible secondary value axis', () => {

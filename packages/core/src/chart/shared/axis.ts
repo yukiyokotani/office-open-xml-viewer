@@ -325,7 +325,12 @@ export function catAxisReversed(chart: ChartModel): boolean {
  *  control exports): it crosses before the first category, after the last for
  *  `crosses="max"`, or at the one-based category `crossesAt`: on the boundary
  *  before it, or on its point with `crossBetween="midCat"`. Reversed categories
- *  mirror that position. `low` / `high` labels stay at the first / last category.
+ *  mirror that position. Labels of an axis inside the plot are on its left, or
+ *  on its right with reversed categories (`labelsFar`), while its ticks stay
+ *  left; above a horizontal axis is inferred (no control).
+ *
+ *  `low` / `high` labels stay at the first / last category: inferred from the
+ *  scatter controls, no category chart covers them.
  *
  *  A visible secondary value axis owns the opposite edge, so the primary one
  *  then keeps the default edge. So does `crossesAt` on a date axis, which holds
@@ -333,8 +338,10 @@ export function catAxisReversed(chart: ChartModel): boolean {
 export function valueAxisPlacement(
   chart: ChartModel,
   categoryCount: number,
-): { axis: number; labels: number } {
-  if (chart.valAxisHidden || chart.secondaryValAxis?.hidden === false) return { axis: 0, labels: 0 };
+): { axis: number; labels: number; labelsFar: boolean } {
+  if (chart.valAxisHidden || chart.secondaryValAxis?.hidden === false) {
+    return { axis: 0, labels: 0, labelsFar: false };
+  }
   const at = chart.valAxisCrossesAt;
   const crossing = at != null && Number.isFinite(at)
     ? chart.catAxisIsDate === true ? 0
@@ -344,7 +351,7 @@ export function valueAxisPlacement(
   const axis = reversed ? 1 - crossing : crossing;
   const labels = chart.valAxisTickLabelPos === 'low' ? (reversed ? 1 : 0)
     : chart.valAxisTickLabelPos === 'high' ? (reversed ? 0 : 1) : axis;
-  return { axis, labels };
+  return { axis, labels, labelsFar: labels === 1 || (labels > 0 && reversed) };
 }
 
 

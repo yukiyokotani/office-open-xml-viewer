@@ -384,7 +384,7 @@ export function renderAreaChart(
   let primaryLabelWidth = 0;
   if (
     !chart.valAxisHidden
-    && (valueRight || (chart.plotAreaManualLayout != null
+    && ((valueRight && chart.valAxisTickLabelPos !== 'none') || (chart.plotAreaManualLayout != null
       && chart.plotAreaManualLayout.layoutTarget !== 'inner'))
   ) {
     const prevFont = ctx.font;
@@ -463,15 +463,25 @@ export function renderAreaChart(
     honorPlotAreaManualLayout: true,
     manualOuterInsets,
   });
-  // Overflow fallback (see `fitValueLabelWidths`): only when the measured
-  // secondary tick labels leave no plot. The band enters the right pad and an
-  // outer-layout inset linearly, so without label text the plot would be
-  // `pw + secLabelTextW` wide.
-  if (areaFrame.plotRect.pw <= 0 && secLabelTextW > 0) {
-    const [fittedSecLabelW] = fitValueLabelWidths([secLabelTextW], areaFrame.plotRect.pw + secLabelTextW);
-    const narrowedW = secLabelTextW - fittedSecLabelW;
-    secLabelMaxW = fittedSecLabelW;
-    secLabelBandW -= narrowedW;
+  // Overflow fallback (see `fitValueLabelWidths`): when the measured secondary
+  // tick labels leave no plot, or primary labels at the right take more width
+  // than the plot. The band enters the right pad and an outer-layout inset
+  // linearly, so without label text the plot would be `pw + rightLabelW` wide.
+  // Primary labels keep at least the band they have at the left.
+  let valLabelMaxW: number | undefined;
+  const rightLabelW = valueRight ? primaryLabelWidth : secLabelTextW;
+  const minLabelW = valueRight ? w * 0.07 : 0;
+  if (rightLabelW > minLabelW && (valueRight
+    ? rightLabelW > areaFrame.plotRect.pw && chart.plotAreaManualLayout?.layoutTarget !== 'inner'
+    : areaFrame.plotRect.pw <= 0)) {
+    const [fittedW] = fitValueLabelWidths([rightLabelW], areaFrame.plotRect.pw + rightLabelW);
+    const labelMaxW = Math.max(minLabelW, fittedW);
+    const narrowedW = rightLabelW - labelMaxW;
+    if (valueRight) valLabelMaxW = labelMaxW;
+    else {
+      secLabelMaxW = labelMaxW;
+      secLabelBandW -= narrowedW;
+    }
     pad.r -= narrowedW;
     if (manualOuterInsets.r > 0) manualOuterInsets.r -= narrowedW;
     areaFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
@@ -639,8 +649,10 @@ export function renderAreaChart(
     const color = chartColor(chartIndex, s);
     const styleIndex = chartExSeriesFormatIndex(s, chartIndex);
     const fillDecision = classicDataPointFillDecision(chart, s, undefined, styleIndex);
-    // An unstacked area fills to its category axis, as bars do.
+    // An unstacked area fills to its category axis. A blank or zero has no
+    // position on a logarithmic axis and stays there.
     const baseY = categoryAxisYFor(s);
+    const primaryLog = !isSecondarySeries(s) && chart.valAxisLogBase != null && chart.valAxisLogBase >= 2;
     // Unstacked secondary series ride their own vertical scale; the stacked
     // branch is never reached with a secondary axis (`sec` is null when
     // stacked), so its `toY` mapping stays the primary one.
@@ -672,7 +684,8 @@ export function renderAreaChart(
       } else {
         const topPts = [];
         for (let ci = 0; ci < n; ci++) {
-          topPts.push({ x: toX(ci), y: yOf(s.values[ci] ?? 0) });
+          const value = s.values[ci] ?? 0;
+          topPts.push({ x: toX(ci), y: primaryLog && value <= 0 ? baseY : yOf(value) });
         }
         target.moveTo(toX(0), baseY);
         target.lineTo(topPts[0].x, topPts[0].y);
@@ -957,14 +970,14 @@ export function renderAreaChart(
       drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', valueAxisX, gy, valLineColor, valLineW, valueAxisRight, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash);
       if (chart.valAxisTickLabelPos === 'none') continue;
       ctx.fillStyle = chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555';
-      ctx.textAlign = valueRight ? 'left' : 'right';
+      ctx.textAlign = valueAxis.labelsFar ? 'left' : 'right';
       const gap = chart.valAxisFontSizeHpt != null
         ? valueTickLabelGapPx(drawnValTickFontPx)
         : 6;
       fillAuthoredText(
         ctx, formatPrimaryValueAxisTick(chart, v, axisIsPercent),
-        px0 + valueAxis.labels * pw + (valueRight ? gap : -gap), gy,
-        axisLabelLineHeightPx(drawnValTickFontPx),
+        px0 + valueAxis.labels * pw + (valueAxis.labelsFar ? gap : -gap), gy,
+        axisLabelLineHeightPx(drawnValTickFontPx), valLabelMaxW,
       );
     }
     if (chart.valAxisMinorTickMark && chart.valAxisMinorTickMark !== 'none') {
