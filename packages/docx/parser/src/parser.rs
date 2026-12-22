@@ -8200,9 +8200,9 @@ fn load_chart_map(
             &related_parts.image_relationships,
             &theme.chart_images,
         );
-        let mut dates_from_1900 = false;
+        let mut omissions = ooxml_common::chart::Office2007Omissions::default();
         let user_shapes_xml = parse_guarded(&xml).ok().and_then(|chart_doc| {
-            dates_from_1900 = ooxml_common::chart::omitted_date1904_means_1900(
+            omissions = ooxml_common::chart::Office2007Omissions::load(
                 |part| read_zip_string(zip, part).ok(),
                 &chart_doc,
             );
@@ -8228,7 +8228,7 @@ fn load_chart_map(
             // returned document. Each emitted DocRun clone is charged below.
             None,
         ) {
-            chart.date1904 &= !dates_from_1900;
+            omissions.apply(&mut chart);
             if let (Some(user_shapes_xml), Ok(chart_doc)) =
                 (user_shapes_xml.as_deref(), parse_guarded(&xml))
             {
@@ -30044,7 +30044,7 @@ mod anchor_image_relative_from_tests {
     }
 
     #[test]
-    fn docx_package_of_office_2007_reads_an_omitted_date1904_as_1900() {
+    fn docx_package_of_office_2007_reads_omitted_elements_its_own_way() {
         use std::io::Write;
         use zip::write::SimpleFileOptions;
 
@@ -30052,7 +30052,7 @@ mod anchor_image_relative_from_tests {
         let document_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart1.xml"/></Relationships>"#;
         let chart_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>"#;
         let app_xml = r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><AppVersion>12.0000</AppVersion></Properties>"#;
-        let date1904 = |office_2007: bool| {
+        let read = |office_2007: bool| {
             let mut bytes = Vec::new();
             let mut writer = zip::ZipWriter::new(Cursor::new(&mut bytes));
             crate::parser::write_test_content_types(&mut writer);
@@ -30078,7 +30078,9 @@ mod anchor_image_relative_from_tests {
                 .find_map(|element| match element {
                     BodyElement::Paragraph(paragraph) => {
                         paragraph.runs.iter().find_map(|run| match run {
-                            DocRun::Chart(chart) => Some(chart.chart.date1904),
+                            DocRun::Chart(chart) => {
+                                Some((chart.chart.date1904, chart.chart.show_data_labels_over_max))
+                            }
                             _ => None,
                         })
                     }
@@ -30086,8 +30088,8 @@ mod anchor_image_relative_from_tests {
                 })
                 .expect("classic chart run")
         };
-        assert!(date1904(false));
-        assert!(!date1904(true));
+        assert_eq!(read(false), (true, None));
+        assert_eq!(read(true), (false, Some(false)));
     }
 
     #[test]

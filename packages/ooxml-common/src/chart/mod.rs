@@ -136,8 +136,7 @@ use classic::*;
 pub use labels::*;
 pub use model::*;
 pub use related_parts::{
-    load_chart_related_parts, load_chart_user_shapes_xml, omitted_date1904_means_1900,
-    ChartRelatedParts,
+    load_chart_related_parts, load_chart_user_shapes_xml, ChartRelatedParts, Office2007Omissions,
 };
 pub use retained::RetainedBytes;
 use style::*;
