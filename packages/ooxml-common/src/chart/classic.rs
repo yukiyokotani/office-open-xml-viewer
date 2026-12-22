@@ -2822,8 +2822,7 @@ pub(super) fn parse_classic_impl(
         // still lends its title, as its own is not painted.
         if ax.tag_name().name() == "valAx"
             && Some(ax) != val_ax
-            && (Some(ax) == secondary_val_ax
-                || (!is_scatter_axes && Some(ax) == secondary_cat_ax))
+            && (Some(ax) == secondary_val_ax || (!is_scatter_axes && Some(ax) == secondary_cat_ax))
         {
             continue;
         }
