@@ -409,8 +409,8 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** WORD_LINE_END_PUNCTUATION_OVERHANG governs the paragraph's marks. */
     punctuationOverhangs: false,
     justifiedUnitEnd: undefined as LayoutSeg | undefined,
-    latinLineFace: undefined as LayoutTextSeg | undefined,
-    latinLineHomogeneous: true,
+    /** Every item so far is Latin text whose spaces may narrow. */
+    latinLineEligible: true,
     latinLineGaps: [] as LatinLineGap[],
     /** Sum of the `roomPx` of `latinLineGaps`. */
     latinLineRoomPx: 0,

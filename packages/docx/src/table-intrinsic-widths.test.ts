@@ -942,6 +942,40 @@ describe('table intrinsic content widths', () => {
     expect(widths()).toEqual({ minWidthPt: 10, maxWidthPt: 20 });
   });
 
+  it('keeps a Latin word whole with the East Asian marks bound to it', () => {
+    const ctx = measuringContext();
+    const services = createLayoutServices(model([]), { measureContext: ctx });
+    const optionalHyphen = { ...textRun(''), optionalHyphen: true } as never;
+    let hint: 'eastAsia' | undefined;
+    const least = (...texts: string[]) => measureParagraphIntrinsicWidths(
+      paragraph(texts.map((text) => text === '\u00ad' ? optionalHyphen : { ...textRun(text), fontHint: hint } as never)),
+      intrinsicContext(),
+      500,
+      { context: ctx, fontFamilyClasses: {} },
+      {
+        pageIndex: 0,
+        totalPages: 1,
+        pageWritingMode: 'horizontal-tb',
+        documentHasEastAsianText: true,
+        layoutServices: services,
+      },
+    ).minWidthPt / 5;
+
+    // In characters, each 5pt wide here.
+    expect([least('甲乙1234、丙'), least('Overview。丙'), least('甲（12）丙'), least('￥1000、丙')]).toEqual([5, 9, 4, 6]);
+    expect([least('甲乙12', '、丙'), least('甲乙1', '2、丙'), least('AB、CD')]).toEqual([3, 3, 3]);
+    // A hyphen, and East Asian text beside the word, divide it as without a mark.
+    expect([least('甲乙12-34、丙'), least('甲乙1234丙')]).toEqual([3, 4]);
+    // Symbols are letters of a word, unless w:hint gives them the East Asian font.
+    expect([least('○○○○、丙'), least('AB○○'), least('αβγ')]).toEqual([5, 4, 3]);
+    hint = 'eastAsia';
+    expect([least('○○○○、丙'), least('AB○○'), least('αβγ'), least('甲乙1234、丙'), least('①②③④')]).toEqual([2, 2, 1, 5, 1]);
+    hint = undefined;
+    expect([least('\u{20bb7}\u{20bb7}\u{20bb7}'), least('AB\u{20bb7}')]).toEqual([1, 2]);
+    // The part before an optional hyphen shows the hyphen.
+    expect([least('甲乙Overall', '\u00ad', 'view'), least('甲乙Overall', '\u00ad', 'view、丙')]).toEqual([8, 8]);
+  });
+
   it('does not acquire content widths for fixed-layout columns', () => {
     const measured: string[] = [];
     const ctx = measuringContext((text) => {

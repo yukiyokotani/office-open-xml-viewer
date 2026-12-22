@@ -8,13 +8,12 @@ import { LineMeasurementAdapter, kernedSpaceSeamIdentity } from '../line-breaker
 import { condensedSpacingMayFloor, slicedTextMetadata } from '../line-breaker/advance.js';
 import { optionalHyphenBreakAllowed } from '../line-breaker/optional-hyphens.js';
 import { tabAlignmentRole, wordTabGlueUnit } from '../line-breaker/tabs.js';
-import { graphemeClusterOffsets } from '@silurus/ooxml-core';
+import { graphemeClusterOffsets, isCjkBreakChar } from '@silurus/ooxml-core';
 import type { DocTableCell } from '../types.js';
 import { establishedParagraphContext, type ParagraphLayoutContext } from '../layout-context.js';
 import {
   buildFont,
   buildSegments,
-  hasCJKBreakOpportunity,
   layoutLines,
   segAdvanceWidth,
   snapToCharsAllocatedWidthPx,
@@ -31,7 +30,7 @@ import type {
   TextMeasurer,
 } from '../paragraph-measure.js';
 import { paragraphCharacterGrid } from '../paragraph-measure.js';
-import { calcEffectiveFontPx, canvasLanguageTag, languageRangeIndex, languageSlotGroup, sliceTextShapeRequest, type CanvasLanguagePin, type TextShapeRequest } from './text.js';
+import { calcEffectiveFontPx, canvasLanguageTag, languageRangeIndex, languageSlotGroup, sliceTextShapeRequest, type CanvasLanguagePin, type TextShapeRequest, scriptSlot } from './text.js';
 import { wordCharacterSpacingKeepsPunctuationCells, wordPunctuationOnDemand, wordSnapToCharsEastAsianCellCount } from './line-compatibility.js';
 import { compatOf } from './compat-profile.js';
 import type { ParagraphLayoutSource, ParagraphShapeRun, TextFontSlots } from './text.js';
@@ -706,6 +705,18 @@ function tabGlueWidthsPt(
   return widths.length === merged.filter((segment) => 'isTab' in segment).length ? widths : [];
 }
 
+/** Whether the character of `segment` at `offset` divides like an ideograph
+ * (WORD_AUTOFIT_LATIN_WORD_WITH_MARK): one of the East Asian ranges, or one
+ * that takes the run's East Asian font (§17.3.2.26), which a symbol does only
+ * with w:hint="eastAsia". */
+function dividesLikeIdeograph(segment: LayoutTextSeg, offset: number): boolean {
+  const codePoint = segment.text.codePointAt(offset) ?? 0;
+  if (codePoint <= 0x7f) return false;
+  const request = segment.textShapeRequest;
+  return isCjkBreakChar(codePoint) || (request !== undefined && scriptSlot(codePoint, request.complexScript ?? false,
+    request.fontHint, request.eastAsiaLanguage, request.eastAsiaFontCharset) === 'eastAsia');
+}
+
 /** Visit every unbreakable text atom's width in source order until `visit`
  * returns true. */
 function visitTextAtomWidths(
@@ -731,13 +742,23 @@ function visitTextAtomWidths(
     append(segment);
     while (segmentIndex + 1 < segments.length) {
       const following = segments[segmentIndex + 1];
-      if (!('text' in following) || following.joinPrev !== true || rubyCellOf(following)) break;
+      if (!('text' in following) || rubyCellOf(following) || (following.joinPrev !== true
+        && !context.kinsoku.lineEndForbidden.has(joinedText.charCodeAt(joinedText.length - 1)))) break;
       append(following);
       segmentIndex += 1;
     }
 
     const explicitBreaks = pieces.flatMap(piece => [...textBreakOffsets(piece.segment.explicitBreaks)]
       .map(offset => piece.start + offset));
+    const wordBreaks = new Set(explicitBreaks);
+    const ideographs = new Set<number>();
+    for (const { segment: piece, start } of pieces) {
+      for (let offset = 0; offset < piece.text.length; offset += 1) {
+        if (dividesLikeIdeograph(piece, offset)) ideographs.add(start + offset);
+      }
+    }
+    const ideographOffsets = [...ideographs];
+    let ideographIndex = 0;
     const firstVisible = joinedText.search(/\S/u);
     const optionalBreaks = new Map(pieces.flatMap((piece, index) => {
       const markers = piece.segment.optionalHyphen
@@ -760,7 +781,8 @@ function visitTextAtomWidths(
       const trimmedEnd = tokenStart + trimmed.length;
       tokenStart += token.length;
       if (!trimmed) continue;
-      if (!hasCJKBreakOpportunity(trimmed)) {
+      while (ideographIndex < ideographOffsets.length && ideographOffsets[ideographIndex]! < trimmedStart) ideographIndex += 1;
+      if (!((ideographOffsets[ideographIndex] ?? Infinity) < trimmedEnd)) {
         const ends: number[] = [];
         while (breakIndex < explicitBreaks.length && explicitBreaks[breakIndex] <= trimmedStart)
           breakIndex += 1;
@@ -793,10 +815,14 @@ function visitTextAtomWidths(
       const atoms: Array<{ text: string; start: number; end: number }> = [];
       let atom = clusters[0];
       for (let index = 1; index < clusters.length; index += 1) {
-        const previous = [...atom.text].at(-1)?.codePointAt(0);
+        const previous = [...clusters[index - 1].text].at(-1)?.codePointAt(0);
         const next = clusters[index].text.codePointAt(0);
+        // WORD_AUTOFIT_LATIN_WORD_WITH_MARK: a word that marks are bound to
+        // divides only where it does without them.
         const breakAllowed = previous !== undefined
           && next !== undefined
+          && (ideographs.has(clusters[index - 1].start) || ideographs.has(clusters[index].start)
+            || wordBreaks.has(atom.end) || optionalBreaks.has(atom.end))
           && !context.kinsoku.lineEndForbidden.has(previous)
           && !context.kinsoku.lineStartForbidden.has(next);
         if (breakAllowed) {
@@ -819,6 +845,7 @@ function visitTextAtomWidths(
           unbreakable.end,
           measurer,
           characterGrid,
+          optionalBreaks.get(unbreakable.end),
         ))) return;
       }
     }
