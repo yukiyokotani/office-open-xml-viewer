@@ -91,13 +91,14 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND', () => {
       expect(width(lines[0]!)).toBeCloseTo(645.5, 3);
     });
 
-    describe('marks with blank before their ink', () => {
+    describe('marks only this rule compresses', () => {
       // The fixture face has no such glyph: 一-em cells with the ink of a
       // centred dot and of an opening bracket.
       const face = FONTS['BIZ UDGothic|700']!;
       const em = face.unitsPerEm;
-      Object.assign(face.advances, { '・': em, '（': em, '一': em });
-      Object.assign(face.ink, { '・': [em * 0.4, em * 0.6], '（': [em * 0.6, em * 0.9], '一': [em * 0.05, em * 0.95] });
+      Object.assign(face.advances, { '・': em, '（': em, '〉': em, '〗': em, '一': em });
+      Object.assign(face.ink, { '・': [em * 0.4, em * 0.6], '（': [em * 0.6, em * 0.9],
+        '〉': [em * 0.1, em * 0.4], '〗': [em * 0.1, em * 0.4], '一': [em * 0.05, em * 0.95] });
       const cells = (marks: Readonly<Record<number, string>>) =>
         Array.from({ length: 20 }, (_, index) => marks[index] ?? '甲').join('') + '甲'.repeat(6);
       const first = (marks: Readonly<Record<number, string>>, overflowPt: number, mode = 15, justification: 'both' | 'left' = 'both') =>
@@ -106,10 +107,14 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND', () => {
           environment: { compatibilityMode: mode, characterSpacingControl: 'compressPunctuation' },
         })[0]!.map((segment) => segment.text).join('').length;
 
-      it.each(['・', '（'])('gives half a cell of one %s inside the line', (mark) => {
+      it.each(['・', '（', '〉'])('gives half a cell of one %s inside the line', (mark) => {
         expect(first({ 9: mark }, 5)).toBe(20);
         expect(first({ 9: mark }, 5.05)).toBe(19);
         expect(first({ 9: mark }, 1, 15, 'left')).toBe(19);
+      });
+
+      it('gives nothing of a 〗', () => {
+        expect(first({ 9: '〗' }, 0.5)).toBe(19);
       });
 
       it('gives half as much of a ・ that starts the line, and nothing of a （', () => {

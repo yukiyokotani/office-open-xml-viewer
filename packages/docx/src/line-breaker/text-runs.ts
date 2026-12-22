@@ -291,13 +291,16 @@ export const COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION = new Set([
   '、', '。', '，', '．', '」', '』', '】', '）', '］', '｝',
 ]);
 
-/** Full-width marks that give way before their ink too, only on a line that
- * needs it (WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND): the share of the
- * half cell each may give that lies before the ink. JLReq cl-05 has a quarter
- * of a cell on both sides, an opening bracket its half before the ink. */
+/** Full-width marks outside COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION that
+ * give way only on a line that needs it
+ * (WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND): the share of the half cell
+ * each may give that lies before the ink. JLReq cl-05 has a quarter of a cell
+ * on both sides, an opening bracket (cl-01) its half before the ink, a closing
+ * one (cl-02) after it. */
 export const ON_DEMAND_LEADING_BLANK_SHARE: ReadonlyMap<string, number> = new Map([
   ['・', 0.5], ['：', 0.5], ['；', 0.5],
-  ['（', 1], ['「', 1], ['『', 1], ['【', 1], ['［', 1], ['｛', 1],
+  ...[...'（「『【［｛〔〈《“‘'].map((mark) => [mark, 1] as const),
+  ...[...'〕〉》”’'].map((mark) => [mark, 0] as const),
 ]);
 
 
