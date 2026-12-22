@@ -5276,6 +5276,8 @@ function* paginateBodyPassSteps(
         && previousEntry.block.keepNext === true;
       let complete = false;
       let unwrappedLocation: BodyAcquisitionLocation | undefined;
+      // The page whose header and footer tables the fragment is laid over.
+      let overlaidStoryTablesPage: number | undefined;
       // The page and fragment whose notes keep the page-end clip (below).
       let notesKeepClipAt: string | undefined;
       // The last accepted fragment is a whole row placed past a
@@ -5319,6 +5321,8 @@ function* paginateBodyPassSteps(
               : atStoryNarrowedPageStart
                 ? { storyNarrowedPageStart: storyNarrowedBodyInterval() ? 'whole-row' as const : 'clipped' as const }
                 : {}),
+            ...(overlaidStoryTablesPage === state.flow.pageIndex
+              ? { overlaidExclusionIds: openedStoryTables.get(state.flow.pageIndex)?.map(({ id }) => id) ?? [] } : {}),
             ...(followsKeepWithNext ? { followsKeepWithNext } : {}),
             lastColumnOfPage: inLastColumn(state),
             ...(pageHasSeveralColumns(state) ? { multiColumnPage: true as const } : {}),
@@ -5634,6 +5638,20 @@ function* paginateBodyPassSteps(
               chargePt: flowChargePt(acquired) + notes.reservePt,
             });
           }
+        }
+        if (acquired.requiresFreshFlowRegion && !state.flow.pageHasContent
+          && overlaidStoryTablesPage !== state.flow.pageIndex && openedStoryTables.has(state.flow.pageIndex)
+          && state.flow.cursorBlockPt > initialLocation.cursorPt.yPt) {
+          // Only exclusions moved the table down on this empty page. Header
+          // and footer tables come back on the next one, which then offers no
+          // more room: lay the fragment over them here.
+          overlaidStoryTablesPage = state.flow.pageIndex;
+          state = Object.freeze({
+            ...state,
+            flow: Object.freeze({ ...state.flow, cursorBlockPt: initialLocation.cursorPt.yPt }),
+          });
+          session.moveAcquisitionCursor(acquisitionLocation(state));
+          continue;
         }
         if (acquired.requiresFreshFlowRegion) {
           assertAdmission(lastFootnoteAdmission.ids, lastFootnoteAdmission.reservePt, lastFootnoteAdmission.chargePt);

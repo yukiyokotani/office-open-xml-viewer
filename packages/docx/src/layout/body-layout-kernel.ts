@@ -124,6 +124,9 @@ export interface BodyTableAcquisitionInput {
   /** The current page's reserved body interval has zero extent: a header or
    * footer covers the body area (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP). */
   readonly emptyBodyInterval?: true;
+  /** Occurrence ids of exclusions this fragment is laid over: the page's
+   * header and footer tables, where no page offers it room beside them. */
+  readonly overlaidExclusionIds?: readonly string[];
   /** The fragment starts a page, in its first column, whose reserved body
    * interval is positive but narrower than the margins give, because a
    * header or footer story extends past its margin

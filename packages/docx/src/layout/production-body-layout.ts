@@ -64,7 +64,10 @@ import {
   floatingTableRegistryDelta,
   validateFloatingTableRegistryDelta,
 } from './floating-table-transaction.js';
-import { FLOAT_OVERLAP_EPS, floatRectParticipant, resolveBlockFlowAdmission } from './floats.js';
+import {
+  FLOAT_OVERLAP_EPS, FLOAT_PAGE_RIGHT_SLACK, floatRectParticipant, floatRegistryParticipant,
+  floatingTableAvoidance, resolveBlockFlowAdmission, resolveFloatPlacement,
+} from './floats.js';
 import type { LayoutOptions } from './options.js';
 import { createStoryLayoutCache, type StoryLayoutCache } from './story-layout-cache.js';
 import {
@@ -1816,10 +1819,14 @@ function layoutBodyStory(
     const acquisition = storyTableAcquisitions.get(input.id);
     if (acquisition && hasPagePlacedTableContent(acquisition)) {
       // The content of its cells depends on where the table is.
-      layout = layoutAt(box.x, box.y);
+      layout = layoutAt(box.x - (layout.flowBounds.xPt - text.xPt), box.y);
       box = { ...box, h: layout.advancePt };
     } else {
-      layout = translateTableLayout(layout, { xPt: box.x - text.xPt, yPt: box.y - cursorYPt });
+      // tblInd and jc (§17.4.50, §17.4.28) moved the flow layout; §17.4.57
+      // places the box itself.
+      layout = translateTableLayout(layout, {
+        xPt: box.x - layout.flowBounds.xPt, yPt: box.y - layout.flowBounds.yPt,
+      });
     }
     const registered = pushFloatRect(tableFloatState, {
       x: box.x, y: box.y, w: box.w, h: box.h,
@@ -3530,13 +3537,29 @@ function prescanBodyPageAnchors(
       ) {
         throw new Error('Page-positioned table prescan requires a page-owned vertical axis');
       }
-      const { bounds } = anchor;
+      const overlap = table.overlap === 'never' ? ('never' as const) : ('overlap' as const);
+      const paragraphId = paragraphIdFor(anchor.tableSource);
+      // The first pass places the table before the page's header and footer
+      // tables are measured, so tblOverlap (§17.4.56) is applied to them here.
+      const { bounds } = resolveFloatPlacement({
+        moving: {
+          occurrenceId: anchor.occurrenceId, kind: 'table', tableOverlap: overlap, paragraphId,
+          bounds: anchor.bounds, exclusionBounds: anchor.bounds,
+        },
+        blockers: sessionState.floatRegistry.entries
+          .filter((entry) => pageStoryTableEntries.has(entry)).map(floatRegistryParticipant),
+        avoidance: floatingTableAvoidance(),
+        rightBoundaryPt: geometry.pageWidth,
+        overlapEpsilonPt: FLOAT_OVERLAP_EPS,
+        rightBoundarySlackPt: FLOAT_PAGE_RIGHT_SLACK,
+        pageVerticalBoundsPt: { topPt: 0, bottomPt: geometry.pageHeight },
+      });
       return [
         Object.freeze({
           kind: 'table' as const,
           occurrenceId: anchor.occurrenceId,
-          overlap: table.overlap === 'never' ? ('never' as const) : ('overlap' as const),
-          paragraphId: paragraphIdFor(anchor.tableSource),
+          overlap,
+          paragraphId,
           bounds,
           exclusionBounds: Object.freeze({
             xPt: bounds.xPt - positioning.leftFromTextPt,
@@ -3793,6 +3816,9 @@ function resetBodyPageAcquisition(
   setBodyAcquisitionLocation(services, state, sessionState, next);
 }
 
+/** The registry entries of header and footer tables. */
+const pageStoryTableEntries = new WeakSet<FloatRegistryEntryPt>();
+
 /** WORD_HEADER_FOOTER_POSITIONED_TABLE: the body keeps clear of the page's
  * header and footer tables as it does of its own positioned tables. */
 function registerBodyPageStoryTables(
@@ -3805,6 +3831,7 @@ function registerBodyPageStoryTables(
     kind: 'table', occurrenceId: id, exclusionId: id, paragraphId: firstParagraphId + index,
     bounds, exclusionBounds, overlap,
   }));
+  for (const entry of entries) pageStoryTableEntries.add(entry);
   const { coordinateSpace, flowDomainId, entries: baseEntries } = sessionState.floatRegistry;
   commitBodyFlowRegistryDelta(context, {
     floats: {

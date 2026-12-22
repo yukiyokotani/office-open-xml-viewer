@@ -61,7 +61,7 @@ function paragraph(text: string): BodyElement {
 }
 
 /** A 100pt wide table of 10pt rows. */
-function table(rows: number, position: Partial<TblpPr>): BodyElement {
+function table(rows: number, position: Partial<TblpPr> | null, properties: object = {}): BodyElement {
   const none = { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null };
   return {
     type: 'table', colWidths: [100],
@@ -74,10 +74,11 @@ function table(rows: number, position: Partial<TblpPr>): BodyElement {
     })),
     borders: none, cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0,
     jc: 'left', layout: 'fixed',
-    tblpPr: {
+    tblpPr: position && {
       leftFromText: 0, rightFromText: 0, topFromText: 0, bottomFromText: 0,
       horzAnchor: 'page', horzSpecified: true, vertAnchor: 'page', tblpX: 40, tblpY: 0, ...position,
     },
+    ...properties,
   } as unknown as BodyElement;
 }
 
@@ -155,5 +156,33 @@ describe('positioned tables directly in a header or footer (§17.4.57)', () => {
     // The table ends at 60 and its distance at 65: the lines at 40, 50 and 60.
     expect(lines(result[0]!.body).slice(0, 4).map(([, x]) => x)).toEqual([140, 140, 140, 40]);
     expect(lines(result[1]!.body).map(([, x]) => x)).toEqual([140, 140]);
+  });
+
+  it.each([{ tblInd: 20 }, { tblInd: 20, bidiVisual: true }, { jc: 'center' }])(
+    'ignore the indent and alignment of a flow table (%o)', (properties) => {
+      const header = [table(4, { tblpX: 200, tblpY: 40 }, properties), paragraph('')];
+      const [page] = pages({ header, body: [table(1, { tblpX: 200, tblpY: 200 }, properties)] }, 15);
+      expect(boxes(page!.header)).toEqual([[200, 40]]);
+      expect(boxes(page!.body)).toEqual([[200, 200]]);
+    });
+
+  it('push a body table down, and lie over it where no page has room', () => {
+    const body = () => [paragraph('b'), table(3, null)];
+    const [beside] = pages({ header: [table(8, { tblpY: 20 }), paragraph('')], body: body() }, 15);
+    expect(boxes(beside!.body)).toEqual([[40, 100]]);
+    const covered = pages({ header: [table(28, { tblpY: 10 }), paragraph('')], body: body() }, 15);
+    expect(covered.map((page) => boxes(page.body))).toEqual([[], [[40, 40]]]);
+    // 60pt stay free below the table: too little for a row of exactly 80pt.
+    const tall = table(1, null);
+    (tall as unknown as { rows: { rowHeight: number; rowHeightRule: string }[] }).rows[0]!.rowHeight = 80;
+    (tall as unknown as { rows: { rowHeight: number; rowHeightRule: string }[] }).rows[0]!.rowHeightRule = 'exact';
+    const narrow = pages({ header: [table(15, { tblpY: 50 }), paragraph('')], body: [paragraph('b'), tall] }, 15);
+    expect(narrow.map((page) => boxes(page.body))).toEqual([[], [[40, 40]]]);
+  });
+
+  it('keep a body table that must not overlap off them', () => {
+    const own = table(2, { tblpX: 60, tblpY: 60 }, { overlap: 'never' });
+    const [page] = pages({ header: [table(4, { tblpY: 50 }), paragraph('')], body: [own, paragraph('b')] }, 15);
+    expect(boxes(page!.body)).toEqual([[140, 60]]);
   });
 });

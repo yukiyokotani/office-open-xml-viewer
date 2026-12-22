@@ -2008,7 +2008,9 @@ function takeInFlowTableFragment(
     flowBandEndPt: request.location.availableBounds.xPt + request.location.availableBounds.widthPt,
     blockStartPt: request.location.cursorPt.yPt,
     blockExtentPt: remainingTableExtentPt,
-    blockers: sessionState.floatRegistry.entries.map(floatRegistryParticipant),
+    blockers: sessionState.floatRegistry.entries
+      .filter((entry) => !request.overlaidExclusionIds?.includes(entry.occurrenceId))
+      .map(floatRegistryParticipant),
     overlapEpsilonPt: FLOAT_OVERLAP_EPS,
   }).blockStartPt;
   if (retryAtBlockStartPt > request.location.cursorPt.yPt) {
