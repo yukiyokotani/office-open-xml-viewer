@@ -94,9 +94,9 @@ section before upgrading.
 
 - **Font fallbacks and metrics:** the fallback for a missing font is chosen
   from the family, pitch, character set and PANOSE data that the document
-  gives for it. The built-in table of metrics for certain families is removed: line heights,
-  widths and decorations come from the face that is drawn and from the
-  document. The table of substitute fonts, such as Carlito for Calibri, is
+  gives for it. The built-in table of metrics for certain families is
+  removed: line heights, widths and decorations come from the face that is
+  drawn and from the document. The table of substitute fonts, such as Carlito for Calibri, is
   unchanged. Pages set in a font that is neither installed nor served can
   paginate differently (#2496, #2502, #2512, #2590).
 - **Word fonts by alternate name:** an unavailable font is looked up by its
