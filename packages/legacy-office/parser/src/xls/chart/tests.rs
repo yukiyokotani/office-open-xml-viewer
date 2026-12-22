@@ -832,12 +832,21 @@ fn chart_sheet_records(objects: usize) -> Vec<(u16, Vec<u8>)> {
     area.extend((400u32 << 16).to_le_bytes());
     area.extend((200u32 << 16).to_le_bytes());
     own[1].1 = area;
+    let mut anchor = vec![0u8, 0];
+    for value in [1000i32, 2000, 3000, 4000] {
+        anchor.extend(value.to_le_bytes());
+    }
     let mut records = vec![own.remove(0)];
+    records.extend(chart_objects(objects, &anchor));
+    records.extend(own);
+    records
+}
+
+/// `objects` chart objects (Obj ot 5 and their chart substreams) of one
+/// sheet, each with the client anchor data `anchor`.
+fn chart_objects(objects: usize, anchor: &[u8]) -> Vec<(u16, Vec<u8>)> {
+    let mut records = Vec::new();
     for object in 0..objects {
-        let mut anchor = vec![0u8, 0];
-        for value in [1000i32, 2000, 3000, 4000] {
-            anchor.extend(value.to_le_bytes());
-        }
         let mut shape = art(
             0xf00a,
             0x0c92,
@@ -847,7 +856,7 @@ fn chart_sheet_records(objects: usize) -> Vec<(u16, Vec<u8>)> {
             ]
             .concat(),
         );
-        shape.extend(art(0xf010, 0, &anchor));
+        shape.extend(art(0xf010, 0, anchor));
         shape.extend(art(0xf011, 0, &[]));
         let shape = art(0xf004, 0x000f, &shape);
         let drawing = if object == 0 {
@@ -879,8 +888,36 @@ fn chart_sheet_records(objects: usize) -> Vec<(u16, Vec<u8>)> {
         records.push(record(0x005d, object_record));
         records.extend(bar_chart(true, None));
     }
-    records.extend(own);
     records
+}
+
+fn stream(records: &[(u16, Vec<u8>)]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for (kind, data) in records {
+        bytes.extend(kind.to_le_bytes());
+        bytes.extend((data.len() as u16).to_le_bytes());
+        bytes.extend(data);
+    }
+    bytes
+}
+
+/// The substream of a chart sheet with one chart object over its own chart.
+pub(in crate::xls) fn chart_sheet_stream() -> Vec<u8> {
+    stream(&chart_sheet_records(1))
+}
+
+/// The substream of a worksheet with one chart object over B2:C3.
+pub(in crate::xls) fn worksheet_chart_stream() -> Vec<u8> {
+    let mut records = vec![
+        record(0x0809, u16s(&[0x0600, 0x0010, 0, 0])),
+        record(0x0225, u16s(&[0, 300])),
+        record(0x0055, u16s(&[8])),
+    ];
+    // MS-XLS 2.5.193 OfficeArtClientAnchorSheet.
+    records.extend(chart_objects(1, &u16s(&[0, 1, 0, 1, 0, 3, 0, 3, 0])));
+    records.push(record(0x023e, [u16s(&[0x00b6]), vec![0; 16]].concat()));
+    records.push(record(0x000a, vec![]));
+    stream(&records)
 }
 
 /// The chart sheet of `chart_sheet_records(objects)`: its chart area and

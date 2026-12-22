@@ -124,18 +124,13 @@ export function drawLineGroupDecorations(
     if (phase === 'foreground' && decoration.upDownBars && members.length >= 2) {
       const first = members[0];
       const last = members[members.length - 1];
-      // Empty upBars/downBars paint is application-defined. The retained
-      // Office observation is limited to classic Style 2; it is a family
-      // default above the numeric role, while direct and linked paint remain
-      // authoritative.
-      const automaticPaint = chart.legacyChartStyle === 2 ? {
-        lineColor: '000000', lineWidthEmu: 9525,
-        upFillColor: 'FFFFFF', downFillColor: '000000',
-      } : undefined;
+      // Empty upBars/downBars take the numeric chart-style role in every
+      // style, 2 included: PowerPoint paints explicit style 2 in the greys of
+      // an omitted style (control export for issue #2332).
       const upDownBars = {
         ...decoration.upDownBars,
-        up: chartStyleRoleBarPaint(chart, decoration.upDownBars.up, 'upBar', automaticPaint),
-        down: chartStyleRoleBarPaint(chart, decoration.upDownBars.down, 'downBar', automaticPaint),
+        up: chartStyleRoleBarPaint(chart, decoration.upDownBars.up, 'upBar'),
+        down: chartStyleRoleBarPaint(chart, decoration.upDownBars.down, 'downBar'),
       };
       drawUpDownBars(
         ctx, index => valueFor(first, index), index => valueFor(last, index), pointCount, toX,

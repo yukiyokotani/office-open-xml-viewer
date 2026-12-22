@@ -58,6 +58,8 @@ export interface InternalRunTypographyWire {
   readonly ruby?: Readonly<{
     align: TypographyValueInput<string>;
     baseFontSizePt: TypographyValueInput<number>;
+    /** The resolved size of the run that holds a rightVertical w:ruby. */
+    runFontSizePt?: number;
     raisePt: TypographyValueInput<number>;
     language: TypographyValueInput<string>;
     guideRuns: readonly Readonly<{

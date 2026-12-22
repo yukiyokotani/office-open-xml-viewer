@@ -159,11 +159,11 @@ export function resolveStateParagraphLayoutContext(
   );
 }
 
-export function withTableCellStory(
-  state: BodyAcquisitionState,
+export function withTableCellStory<State extends Pick<BodyAcquisitionState, 'storyContext'>>(
+  state: State,
   cellFlowsHorizontally: boolean,
   verticalMode?: TableCellVerticalMode,
-): BodyAcquisitionState {
+): State {
   const storyContext = enterTableCellStoryContext(
     state.storyContext ?? BODY_STORY_CONTEXT,
     cellFlowsHorizontally,

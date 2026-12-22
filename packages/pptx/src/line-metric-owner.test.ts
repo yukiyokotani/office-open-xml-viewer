@@ -17,10 +17,11 @@ interface FakeFace { family: string; style: string; weight: string; unicodeRange
 
 function realm(
   installedLatin: string, served: string, libraryFaces = true, latinBox: [number, number] = [0.8, 0.2],
-  faces: FakeFace[] = [],
+  faces: FakeFace[] = [], lacks: readonly string[] = [],
 ) {
   const covers = (family: string, ch: string) => {
     if (SENTINEL_NAMES.includes(family)) return true;
+    if (lacks.includes(family)) return false;
     if (family === installedLatin) return ch.codePointAt(0)! < 0x80;
     if (family === served) return true;
     // Generic faces, and library faces when the host has them, draw every
@@ -146,6 +147,67 @@ describe('PowerPoint line metric of the painting face', () => {
     const second = metricOf(realm('Latin Face', '__served', true, [0.75, 0.25]), paragraph('Ab', 'Latin Face'), render(), 'A');
     expect(first?.glyph).toEqual({ ascent: 0.8, descent: 0.2 });
     expect(second?.glyph).toEqual({ ascent: 0.75, descent: 0.25 });
+  });
+
+  /** `ctx` with its measurements counted. */
+  const counting = (ctx: CanvasRenderingContext2D) => {
+    const count = { calls: 0 };
+    const measure = ctx.measureText.bind(ctx);
+    ctx.measureText = (text: string) => { count.calls += 1; return measure(text); };
+    return count;
+  };
+  const renderContext = (extra: Partial<RenderContext> = {}): RenderContext => ({
+    themeMajorFont: null, themeMinorFont: null, dpr: 1, officeInstalledFamilies: ['latin face'], ...extra,
+  });
+
+  it('proves the face of Latin text once per font, not once per character', () => {
+    const measurements = (text: string) => {
+      const ctx = realm('Latin Face', '__served');
+      const count = counting(ctx);
+      metricOf(ctx, paragraph(text, 'Latin Face'), renderContext(), text[0]!);
+      return count.calls;
+    };
+    // Each further character costs its own advance at most.
+    const few = measurements('ab');
+    expect(measurements('abcdefghijklmnopqrstuvwxyz') - few).toBeLessThanOrEqual(24);
+  });
+
+  it('proves a named face once for all renders while the realm\'s faces are unchanged', () => {
+    const measurements = (family: string, ...renders: Partial<RenderContext>[]) => {
+      const ctx = realm('Latin Face', '__served', false);
+      const count = counting(ctx);
+      return renders.map((extra) => {
+        const before = count.calls;
+        expect(metricOf(ctx, paragraph('Ab', family), renderContext(extra), 'A')).toBeDefined();
+        return count.calls - before;
+      });
+    };
+    const [faces, changed] = [{}, {}];
+    const kept = { realmFaces: () => faces };
+    const [first, second, third] = measurements('Latin Face', kept, kept, { realmFaces: () => changed });
+    expect(second).toBeLessThan(first! / 3);
+    // Another state of the faces: asked afresh.
+    expect(third).toBe(first);
+    // Faces that cannot be followed: every render asks.
+    expect(measurements('Latin Face', {}, { realmFaces: () => undefined })).toEqual([first, first]);
+    // A generic family is another face in another canvas language, which one
+    // canvas inherits and another does not: every render asks.
+    const [once, again] = measurements('Absent Face', kept, kept);
+    expect(again).toBe(once);
+  });
+
+  it('asks again for a face named after a generic, which another canvas may draw with', () => {
+    // The CJK library faces follow the generic for a mark of no script. This
+    // canvas's generic lacks it; that of a canvas in another language has it.
+    const faces = {};
+    const glyph = (lacks: string[], extra: Partial<RenderContext>) =>
+      metricOf(realm('Latin Face', '__served', true, [0.8, 0.2], [], ['Noto Sans', ...lacks]),
+        paragraph('※', 'Latin Face'), renderContext(extra), '※')?.glyph;
+    const kept = { realmFaces: () => faces };
+    const [lacking, drawing] = [glyph(['sans-serif'], {}), glyph([], {})];
+    expect(lacking).not.toEqual(drawing);
+    expect(glyph(['sans-serif'], kept)).toEqual(lacking);
+    expect(glyph([], kept)).toEqual(drawing);
   });
 
   it('keeps the ordinary line model when the painting family is registered as several faces', () => {

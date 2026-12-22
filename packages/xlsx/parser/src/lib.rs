@@ -11,14 +11,14 @@ use ooxml_common::json_measurement::{
     serialize_json_with_policy_limit,
 };
 use ooxml_common::ns::{attr_ns, is_r_ns, is_x_ns, relationships};
-use ooxml_common::package_session::{
-    PackageLimitReporter, PackageOperation, PackageSessionHandle, RetainedPackageOperation,
-};
+use ooxml_common::package_session::PackageLimitReporter;
 #[cfg(test)]
 use ooxml_common::resource::HARD_MAX_XLSX_WORKSHEET_CELL_CONTENT_UTF8_BYTES;
 use ooxml_common::resource::{
-    HardResourceLimitKind, ResourceUsage, HARD_MAX_XLSX_WORKSHEET_JSON_BYTES,
+    HardResourceLimitKind, OoxmlFormat, ResourceUsage, HARD_MAX_XLSX_WORKSHEET_JSON_BYTES,
 };
+use ooxml_common::retained_package::RetainedPackage;
+pub(crate) use ooxml_common::retained_package::{read_zip_bytes, read_zip_string, FormatPackage};
 
 #[cfg(test)]
 mod finite_worksheet_policy_tests;
@@ -34,12 +34,13 @@ use shared_formula::{DefinedColumns, SharedFormulaCell};
 mod worksheet_reference;
 use worksheet_reference::{
     extend_lookup_transactionally, resolve_worksheet_reference, rows_index_growth,
-    ReferenceIndexLimit, ReferencedCellValue, ReusableReferenceSources, WorksheetCellLookup,
-    WorksheetCellLookupBuilder, WorksheetReferenceSession,
+    ReferenceIndexLimit, ReferenceUsage, ReferencedCellValue, ReusableReferenceSources,
+    WorksheetCellLookup, WorksheetCellLookupBuilder, WorksheetReferenceSession,
 };
 #[cfg(test)]
 use worksheet_reference::{extract_reference_cells, MAX_REFERENCE_CELLS};
 
+mod worksheet_plain_rows;
 mod worksheet_projector;
 #[cfg(test)]
 use worksheet_projector::stream_worksheet_rows;
@@ -73,8 +74,7 @@ use table::*;
 /// parser tests that call a low-level helper directly receive a lazily-created
 /// compatibility operation with the same bounded reader semantics.
 pub(crate) struct XlsxZip {
-    session: PackageSessionHandle,
-    operation: RetainedPackageOperation,
+    package: RetainedPackage,
     /// Per-archive worksheet policy. It starts as the default and is never
     /// module-global.
     worksheet_policy: WorksheetResourcePolicy,
@@ -83,17 +83,40 @@ pub(crate) struct XlsxZip {
     worksheet_policy_locked: bool,
 }
 
+impl FormatPackage for XlsxZip {
+    const FORMAT: OoxmlFormat = OoxmlFormat::Xlsx;
+    #[cfg(test)]
+    const COMPATIBILITY_OPERATION: Option<&'static str> = Some("xlsx-parser-compat");
+    #[cfg(not(test))]
+    const COMPATIBILITY_OPERATION: Option<&'static str> = None;
+
+    fn from_retained(package: RetainedPackage) -> Self {
+        Self {
+            package,
+            worksheet_policy: WorksheetResourcePolicy::default(),
+            worksheet_policy_locked: false,
+        }
+    }
+
+    fn retained(&self) -> &RetainedPackage {
+        &self.package
+    }
+
+    fn retained_mut(&mut self) -> &mut RetainedPackage {
+        &mut self.package
+    }
+
+    fn operation_starting(&mut self) {
+        // The first attempted operation freezes the worksheet policy, even if
+        // the operation itself then fails to start.
+        self.worksheet_policy_locked = true;
+    }
+}
+
 impl XlsxZip {
     #[cfg(test)]
     pub(crate) fn new(source: Cursor<Vec<u8>>) -> Result<Self, String> {
         open_zip(source.into_inner())
-    }
-
-    fn begin_operation(&mut self, name: &str) -> Result<(), String> {
-        // The first attempted operation freezes the worksheet policy, even if
-        // the operation itself then fails to start.
-        self.worksheet_policy_locked = true;
-        self.operation.begin(&self.session, name)
     }
 
     /// Configure the worksheet policy once, after admission and before any
@@ -118,58 +141,9 @@ impl XlsxZip {
         self.worksheet_policy
     }
 
-    fn usage(&self) -> ResourceUsage {
-        self.session.usage()
-    }
-
-    fn operation(&mut self) -> Result<&PackageOperation, String> {
-        #[cfg(test)]
-        let compatibility_name = Some("xlsx-parser-compat");
-        #[cfg(not(test))]
-        let compatibility_name = None;
-        self.operation.operation(&self.session, compatibility_name)
-    }
-
-    /// Return the explicitly-started operation used by persistent production
-    /// cursors. Unlike `operation`, this never creates a compatibility scope.
-    fn active_operation(&self) -> Result<&PackageOperation, String> {
-        self.operation.active()
-    }
-
-    fn finish_operation(&mut self) -> Result<(), String> {
-        self.operation.finish()
-    }
-
-    fn cancel_operation(&mut self) {
-        self.operation.cancel();
-    }
-
-    fn run_operation<T>(
-        &mut self,
-        name: &str,
-        run: impl FnOnce(&mut Self) -> Result<T, String>,
-    ) -> Result<T, String> {
-        self.begin_operation(name)?;
-        let _resource_scope = self.operation()?.resource_scope()?;
-        let result = run(self);
-        self.operation.settle(&self.session, result)
-    }
-
-    fn assert_healthy(&self) -> Result<(), String> {
-        self.session.assert_healthy()
-    }
-
     fn entry_paths(&self) -> Vec<String> {
-        self.session.entry_paths()
+        self.package.session().entry_paths()
     }
-
-    fn index_for_name(&self, path: &str) -> Option<()> {
-        self.session.contains_entry(path).then_some(())
-    }
-}
-
-pub(crate) fn read_zip_string(archive: &mut XlsxZip, path: &str) -> Result<String, String> {
-    archive.operation()?.read_string(path)
 }
 
 pub(crate) fn read_zip_string_head(
@@ -186,14 +160,6 @@ pub(crate) fn read_zip_string_head(
         }
         Err(error) => Err(format!("ZIP entry is not valid UTF-8 ({path}): {error}")),
     }
-}
-
-pub(crate) fn read_zip_bytes(archive: &mut XlsxZip, path: &str) -> Result<Vec<u8>, String> {
-    archive.operation()?.read_bytes(path)
-}
-
-fn settle_xlsx_operation<T>(archive: &mut XlsxZip, result: Result<T, String>) -> Result<T, String> {
-    archive.operation.settle(&archive.session, result)
 }
 
 #[derive(Default)]
@@ -259,82 +225,9 @@ fn row_cell_content_utf8_bytes(
 }
 
 /// Open a ZIP container without admitting it as an OPC package.
-///
-/// Test helper only: public entry points admit input through
-/// [`open_workbook_package`], which also enforces the OPC shape.
 #[cfg(test)]
 pub(crate) fn open_zip(data: Vec<u8>) -> Result<XlsxZip, String> {
-    open_zip_with_limits(data, None, None)
-}
-
-#[cfg(test)]
-fn open_zip_with_limits(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-) -> Result<XlsxZip, String> {
-    open_zip_with_policy(
-        data,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        None,
-        None,
-    )
-}
-
-fn open_zip_with_policy(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-    max_archive_entries: Option<u64>,
-    internal_limit_scale: Option<u32>,
-) -> Result<XlsxZip, String> {
-    PackageSessionHandle::open_with_governor(
-        data,
-        ooxml_common::resource::ResourceGovernor::from_wasm_with_scale(
-            ooxml_common::resource::OoxmlFormat::Xlsx,
-            max_archive_entry_bytes,
-            max_total_inflated_bytes,
-            max_archive_entries,
-            internal_limit_scale,
-        ),
-    )
-    .map(|session| XlsxZip {
-        session,
-        operation: RetainedPackageOperation::new("xlsx"),
-        worksheet_policy: WorksheetResourcePolicy::default(),
-        worksheet_policy_locked: false,
-    })
-    .map_err(ooxml_common::zip::tag_container_error)
-}
-
-/// Admit a public-boundary input as a SpreadsheetML package.
-///
-/// Fails closed with the `ooxml_common::opc` not-OOXML envelope when the bytes
-/// are not a readable ZIP, the ZIP is not an OPC package, or the package lacks
-/// `xl/workbook.xml`; no placeholder workbook is fabricated. Damage inside an
-/// admitted package (a malformed sheet part) still degrades per part inside
-/// [`parse_sheet_with`].
-fn open_workbook_package(
-    data: Vec<u8>,
-    max_archive_entry_bytes: Option<u64>,
-    max_total_inflated_bytes: Option<u64>,
-    max_archive_entries: Option<u64>,
-    internal_limit_scale: Option<u32>,
-) -> Result<XlsxZip, String> {
-    let zip = open_zip_with_policy(
-        data,
-        max_archive_entry_bytes,
-        max_total_inflated_bytes,
-        max_archive_entries,
-        internal_limit_scale,
-    )
-    .map_err(ooxml_common::opc::container_open_error)?;
-    ooxml_common::opc::require_ooxml_package(
-        &zip.session,
-        ooxml_common::resource::OoxmlFormat::Xlsx,
-    )?;
-    Ok(zip)
+    XlsxZip::open_container(data, None, None)
 }
 
 /// Test fixtures reach the public admission boundary, so each synthetic ZIP
@@ -822,10 +715,10 @@ fn finalize_projected_sheet(
 /// already finalized. Each is a function of the package, the sheet path, the
 /// theme and the parsed sheet shell only, so the terminal product of the same
 /// cursor reuses them instead of reading and parsing the same drawing,
-/// comment, table, slicer and pivot parts a second time. Charts and
-/// sparklines resolve cell references and are rebuilt with the complete
-/// current-sheet lookup, except that a drawing without any graphic frame
-/// yields no chart for any lookup. Their other-sheet indexes and chart
+/// comment, table, slicer and pivot parts a second time. Charts are reused
+/// while none of them looked at the current sheet, whose cells the preview does
+/// not have. Otherwise they, and always the sparklines, are rebuilt with the
+/// complete current-sheet lookup. Their other-sheet indexes and chart
 /// source-style answers do not depend on the current sheet, so the rebuild
 /// reuses them instead of parsing every source sheet a second time (#2138).
 struct FinalizedSheetParts {
@@ -840,18 +733,19 @@ struct FinalizedSheetParts {
     slicers: Vec<SlicerAnchor>,
     pivot_tables: Vec<PivotTableMetadata>,
     pivot_diagnostics: Vec<PivotDiagnostic>,
-    charts_without_frames: Option<Vec<ChartAnchor>>,
+    /// The charts and what resolving their references consumed.
+    charts: Option<(Vec<ChartAnchor>, ReferenceUsage)>,
     reference_sources: ReusableReferenceSources,
 }
 
 impl FinalizedSheetParts {
-    /// Move the reusable parts out of a finalized worksheet. `saw_chart_frame`
-    /// is the chart loader's report for that same finalization.
+    /// Move the reusable parts out of a finalized worksheet. `chart_usage` is
+    /// that finalization's report on its charts.
     fn take_from(
         worksheet: &mut Worksheet,
         hyperlink_rids: HyperlinkRids,
         sheet_shell_xml: String,
-        saw_chart_frame: bool,
+        chart_usage: Option<ReferenceUsage>,
         reference_sources: ReusableReferenceSources,
     ) -> Self {
         Self {
@@ -866,16 +760,16 @@ impl FinalizedSheetParts {
             slicers: std::mem::take(&mut worksheet.slicers),
             pivot_tables: std::mem::take(&mut worksheet.pivot_tables),
             pivot_diagnostics: std::mem::take(&mut worksheet.pivot_diagnostics),
-            charts_without_frames: (!saw_chart_frame)
-                .then(|| std::mem::take(&mut worksheet.charts)),
+            charts: chart_usage.map(|usage| (std::mem::take(&mut worksheet.charts), usage)),
             reference_sources,
         }
     }
 }
 
 /// Finalize a projected sheet, reusing `reuse` when it was finalized from the
-/// same sheet shell. Also returns whether the chart loader saw a graphic frame
-/// and the reference sources a later finalization of this sheet may reuse.
+/// same sheet shell. Also returns what the charts consumed if they do not depend
+/// on the current sheet's cells, and the reference sources a later finalization
+/// of this sheet may reuse.
 #[allow(clippy::too_many_arguments)]
 fn finalize_projected_sheet_reusing(
     archive: &mut XlsxZip,
@@ -886,7 +780,7 @@ fn finalize_projected_sheet_reusing(
     parsed: (Worksheet, HyperlinkRids, String),
     current_lookup: CurrentSheetLookup,
     reuse: Option<FinalizedSheetParts>,
-) -> Result<(Worksheet, bool, ReusableReferenceSources), String> {
+) -> Result<(Worksheet, Option<ReferenceUsage>, ReusableReferenceSources), String> {
     let wb_doc = parse_guarded(&shared.workbook_xml).map_err(|e| e.to_string())?;
     let rels_doc = parse_guarded(&shared.rels_xml).map_err(|e| e.to_string())?;
     let theme_colors = shared.theme_colors.as_ref();
@@ -897,9 +791,7 @@ fn finalize_projected_sheet_reusing(
 
     // The picture, chart and shape loaders share one read and parse of each
     // drawing part. Reused parts may leave no loader that needs them.
-    let needs_drawings = reuse
-        .as_ref()
-        .is_none_or(|parts| parts.charts_without_frames.is_none());
+    let needs_drawings = reuse.as_ref().is_none_or(|parts| parts.charts.is_none());
     let mut reference_session = WorksheetReferenceSession::default();
     if let Some(parts) = reuse.as_mut() {
         reference_session.adopt_reusable_sources(std::mem::take(&mut parts.reference_sources));
@@ -916,11 +808,11 @@ fn finalize_projected_sheet_reusing(
         }
     };
     let defined_names = parse_defined_names_for_sheet(&wb_doc, sheet_index);
-    let mut saw_chart_frame = false;
-    let reused_charts = reuse
+    let (mut charts, reused_usage) = reuse
         .as_mut()
-        .and_then(|parts| parts.charts_without_frames.take());
-    let mut charts = reused_charts.unwrap_or_default();
+        .and_then(|parts| parts.charts.take())
+        .unwrap_or_default();
+    reference_session.consume_usage(reused_usage);
     if needs_drawings {
         for_each_sheet_drawing(archive, sheet_path, |archive, drawing| {
             let drawings = std::slice::from_ref(drawing);
@@ -928,7 +820,7 @@ fn finalize_projected_sheet_reusing(
                 ws.images
                     .extend(load_sheet_images(archive, drawings, theme_colors));
             }
-            charts.extend(load_sheet_charts_observing_frames(
+            charts.extend(load_drawing_charts(
                 archive,
                 drawings,
                 Some(ChartReferenceContext {
@@ -951,7 +843,6 @@ fn finalize_projected_sheet_reusing(
                     .theme_format_scheme_present
                     .then_some(shared.theme_format_scheme.as_ref()),
                 shared.theme_chart_images.as_ref(),
-                &mut saw_chart_frame,
             ));
             if reuse.is_none() {
                 ws.shape_groups.extend(load_sheet_shape_groups(
@@ -964,6 +855,7 @@ fn finalize_projected_sheet_reusing(
         });
     }
     ws.charts = charts;
+    let chart_usage = reference_session.usage_without_sheet(name);
     if let Some(parts) = reuse {
         ws.images = parts.images;
         ws.shape_groups = parts.shape_groups;
@@ -1016,7 +908,7 @@ fn finalize_projected_sheet_reusing(
     ws.date1904 = shared.date1904;
 
     let reference_sources = reference_session.take_reusable_sources(name);
-    Ok((ws, saw_chart_frame, reference_sources))
+    Ok((ws, chart_usage, reference_sources))
 }
 
 fn parse_xlsx_inner_with(
@@ -1248,7 +1140,7 @@ fn parse_xlsx_inner_with_limits(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
 ) -> Result<ParsedWorkbook, String> {
-    let mut archive = open_workbook_package(
+    let mut archive = XlsxZip::open_package(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
@@ -3529,65 +3421,6 @@ pub(crate) fn resolve_zip_path(source_part: &str, target: &str) -> String {
     ooxml_common::rels::resolve_part_name(source_part, target).unwrap_or_default()
 }
 
-pub(crate) fn resolve_fill_color(
-    fill_node: &roxmltree::Node,
-    theme_colors: &[String],
-) -> Option<String> {
-    // Accept either a `<a:solidFill>` directly or a `<c:spPr>` whose first
-    // fill-ish child is `<a:solidFill>`. Looking at *direct* children (not
-    // descendants) is intentional — chart series often carry label/axis text
-    // colors under `c:dLbls`/`c:txPr` which must NOT be misread as fill.
-    let solid = if fill_node.tag_name().name() == "solidFill" {
-        Some(*fill_node)
-    } else {
-        fill_node
-            .children()
-            .find(|n| n.is_element() && n.tag_name().name() == "solidFill")
-    }?;
-    for n in solid.children().filter(|n| n.is_element()) {
-        let tag = n.tag_name().name();
-        if tag == "srgbClr" {
-            if let Some(v) = n.attribute("val") {
-                return Some(v.to_lowercase());
-            }
-        }
-        if tag == "schemeClr" {
-            if let Some(v) = n.attribute("val") {
-                // ooxml_common::color::SCHEME_DEFAULT_SLOTS is the canonical
-                // logical→slot-NAME table (§19.3.1.6). xlsx instead maps the
-                // logical/slot name straight to a numeric INDEX into the theme
-                // color Vec (raw clrScheme order: dk1=0, lt1=1, dk2=2, lt2=3,
-                // accent1..6=4..9, hlink=10, folHlink=11). Routing through the
-                // shared name→name table would add an indirection without
-                // changing the result, so this stays local. (Note: the cell
-                // @theme path below applies the §22.1.2.7 dk1↔lt1 / dk2↔lt2
-                // index swap; this drawing path indexes the array directly.)
-                let idx = match v {
-                    "dk1" | "tx1" => Some(0),
-                    "lt1" | "bg1" => Some(1),
-                    "dk2" | "tx2" => Some(2),
-                    "lt2" | "bg2" => Some(3),
-                    "accent1" => Some(4),
-                    "accent2" => Some(5),
-                    "accent3" => Some(6),
-                    "accent4" => Some(7),
-                    "accent5" => Some(8),
-                    "accent6" => Some(9),
-                    "hlink" => Some(10),
-                    "folHlink" => Some(11),
-                    _ => None,
-                };
-                if let Some(i) = idx {
-                    if let Some(c) = theme_colors.get(i) {
-                        return Some(c.trim_start_matches('#').to_lowercase());
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
 /// Build a [`CellRange`] from two corner cells, normalizing so `top <= bottom`
 /// and `left <= right` regardless of which corner was written first/second in
 /// the source reference.
@@ -3882,7 +3715,6 @@ fn parse_row_cells(
             .filter(|s| !s.is_empty());
 
         let v_node = c_node.children().find(|n| n.tag_name().name() == "v");
-        let v_text = v_node.and_then(|n| n.text()).unwrap_or("").to_string();
 
         // ECMA-376 §§18.3.1.4/.96: CT_Cell permits an absent <v>, while
         // a present string cache can contain empty ST_Xstring text. Preserve
@@ -3902,44 +3734,8 @@ fn parse_row_cells(
                 }
                 None => CellValue::Empty,
             }
-        } else if v_text.is_empty() && !(cell_type == "str" && v_node.is_some()) {
-            CellValue::Empty
         } else {
-            match cell_type {
-                "s" => {
-                    // Ship only the shared-string index; the consumer resolves
-                    // it against the workbook `sharedStrings` table (once per
-                    // workbook, not cloned per cell). Emit `Shared`
-                    // unconditionally — an out-of-range index resolves to empty
-                    // text consumer-side, matching the historical fallback.
-                    let idx: usize = v_text.parse().unwrap_or(0);
-                    CellValue::Shared { si: idx }
-                }
-                "str" => CellValue::Text {
-                    text: v_text,
-                    runs: None,
-                    phonetic_runs: Vec::new(),
-                    phonetic_pr: None,
-                    explicit_breaks: false,
-                },
-                "b" => CellValue::Bool {
-                    bool: v_text == "1" || v_text == "true",
-                },
-                "e" => CellValue::Error { error: v_text },
-                _ => {
-                    if let Ok(n) = v_text.parse::<f64>() {
-                        CellValue::Number { number: n }
-                    } else {
-                        CellValue::Text {
-                            text: v_text,
-                            runs: None,
-                            phonetic_runs: Vec::new(),
-                            phonetic_pr: None,
-                            explicit_breaks: false,
-                        }
-                    }
-                }
-            }
+            cached_cell_value(cell_type, v_node.map(|n| n.text().unwrap_or("")))
         };
 
         // Furigana display resolves as `cell/@ph ?? row/@ph ?? false`:
@@ -3960,6 +3756,43 @@ fn parse_row_cells(
         });
     }
     Ok(cells)
+}
+
+/// The cached value of a cell that is not an inline string. `value` is the
+/// `<v>` text, `None` without a `<v>`.
+fn cached_cell_value(cell_type: &str, value: Option<&str>) -> CellValue {
+    let text = value.unwrap_or("");
+    let plain_text = || CellValue::Text {
+        text: text.to_string(),
+        runs: None,
+        phonetic_runs: Vec::new(),
+        phonetic_pr: None,
+        explicit_breaks: false,
+    };
+    if text.is_empty() && !(cell_type == "str" && value.is_some()) {
+        return CellValue::Empty;
+    }
+    match cell_type {
+        // Ship only the shared-string index; the consumer resolves
+        // it against the workbook `sharedStrings` table (once per
+        // workbook, not cloned per cell). Emit `Shared`
+        // unconditionally — an out-of-range index resolves to empty
+        // text consumer-side, matching the historical fallback.
+        "s" => CellValue::Shared {
+            si: text.parse().unwrap_or(0),
+        },
+        "str" => plain_text(),
+        "b" => CellValue::Bool {
+            bool: text == "1" || text == "true",
+        },
+        "e" => CellValue::Error {
+            error: text.to_string(),
+        },
+        _ => match text.parse::<f64>() {
+            Ok(number) => CellValue::Number { number },
+            Err(_) => plain_text(),
+        },
+    }
 }
 
 /// Parse an `ST_Boolean` (ECMA-376 §22.9.2.7, xsd:boolean) attribute value.
@@ -4278,7 +4111,7 @@ fn build_cursor_preview(
             .map(|bytes| (bytes, None));
     }
     let (hyperlink_rids, sheet_shell_xml) = (parsed.1.clone(), parsed.2.clone());
-    let (mut worksheet, saw_chart_frame, reference_sources) = finalize_projected_sheet_reusing(
+    let (mut worksheet, chart_usage, reference_sources) = finalize_projected_sheet_reusing(
         zip,
         shared,
         sheet_index,
@@ -4294,7 +4127,7 @@ fn build_cursor_preview(
         &mut worksheet,
         hyperlink_rids,
         sheet_shell_xml,
-        saw_chart_frame,
+        chart_usage,
         reference_sources,
     );
     Ok((bytes, Some(parts)))
@@ -4378,7 +4211,7 @@ impl XlsxArchive {
         internal_limit_scale: Option<u32>,
     ) -> Result<XlsxArchive, JsValue> {
         console_error_panic_hook::set_once();
-        let archive = open_workbook_package(
+        let archive = XlsxZip::open_package(
             data,
             max_archive_entry_bytes,
             max_total_inflated_bytes,
@@ -4453,7 +4286,7 @@ impl XlsxArchive {
             serialize_json(&workbook).map_err(|error| format!("serialize error: {error}"))
         })();
         let zip = &mut self.archive;
-        let result = settle_xlsx_operation(zip, result);
+        let result = zip.settle_operation(result);
         if result.is_err() && zip.assert_healthy().is_err() {
             self.shared = None;
         }
@@ -4875,8 +4708,7 @@ impl XlsxArchive {
     pub fn sheet_cursor_resource_usage(&self) -> Result<Vec<u8>, JsValue> {
         let usage = self
             .archive
-            .operation
-            .usage()
+            .operation_usage()
             .or(self.last_cursor_usage)
             .ok_or_else(|| JsValue::from_str("worksheet cursor usage is unavailable"))?;
         serialize_json(&usage)
@@ -4895,7 +4727,7 @@ impl XlsxArchive {
             return Err("worksheet terminal product is not awaiting acknowledgement".to_string());
         }
         let zip = &mut self.archive;
-        self.last_cursor_usage = zip.operation.usage();
+        self.last_cursor_usage = zip.operation_usage();
         let result = zip.finish_operation();
         if let Err(resource_error) = zip.assert_healthy() {
             zip.cancel_operation();
@@ -4918,7 +4750,7 @@ impl XlsxArchive {
         }
         self.terminal_awaiting_ack = false;
         self.last_cursor_pull_terminal = false;
-        self.last_cursor_usage = self.archive.operation.usage().or(self.last_cursor_usage);
+        self.last_cursor_usage = self.archive.operation_usage().or(self.last_cursor_usage);
         self.archive.cancel_operation();
     }
 
@@ -4930,7 +4762,7 @@ impl XlsxArchive {
             if let ActiveWorksheetSource::Streaming(cursor) = &mut active.source {
                 cursor.close();
             }
-            self.last_cursor_usage = self.archive.operation.usage().or(self.last_cursor_usage);
+            self.last_cursor_usage = self.archive.operation_usage().or(self.last_cursor_usage);
             self.archive.cancel_operation();
             self.last_cursor_pull_terminal = false;
         }
@@ -5020,7 +4852,7 @@ fn to_markdown_impl_with_limits(
     max_archive_entry_bytes: Option<u64>,
     max_total_inflated_bytes: Option<u64>,
 ) -> Result<String, String> {
-    let mut archive = open_workbook_package(
+    let mut archive = XlsxZip::open_package(
         data.to_vec(),
         max_archive_entry_bytes,
         max_total_inflated_bytes,
@@ -5117,7 +4949,7 @@ fn markdown_limit_error(archive: &mut XlsxZip, observed: u64) -> String {
 /// the WASM `parse_sheet`, then decodes the JSON bytes to a `String` — so the
 /// native and WASM paths can never drift.
 pub fn parse_sheet_native(data: &[u8], sheet_index: u32, name: &str) -> Result<String, String> {
-    let mut archive = open_workbook_package(data.to_vec(), None, None, None, None)?;
+    let mut archive = XlsxZip::open_package(data.to_vec(), None, None, None, None)?;
     parse_sheet_native_in(&mut archive, sheet_index, name)
 }
 
@@ -5129,7 +4961,7 @@ pub fn parse_sheet_native_with_worksheet_limits(
     name: &str,
     policy: WorksheetResourcePolicy,
 ) -> Result<String, String> {
-    let mut archive = open_workbook_package(data.to_vec(), None, None, None, None)?;
+    let mut archive = XlsxZip::open_package(data.to_vec(), None, None, None, None)?;
     archive.configure_worksheet_policy(policy)?;
     parse_sheet_native_in(&mut archive, sheet_index, name)
 }
@@ -5153,7 +4985,7 @@ pub fn parse_sheet_model_native(
     sheet_index: u32,
     name: &str,
 ) -> Result<xlsx_model::Worksheet, String> {
-    let mut archive = open_workbook_package(data.to_vec(), None, None, None, None)?;
+    let mut archive = XlsxZip::open_package(data.to_vec(), None, None, None, None)?;
     parse_sheet_model_native_in(&mut archive, sheet_index, name)
 }
 
@@ -5165,7 +4997,7 @@ pub fn parse_sheet_model_native_with_worksheet_limits(
     name: &str,
     policy: WorksheetResourcePolicy,
 ) -> Result<xlsx_model::Worksheet, String> {
-    let mut archive = open_workbook_package(data.to_vec(), None, None, None, None)?;
+    let mut archive = XlsxZip::open_package(data.to_vec(), None, None, None, None)?;
     archive.configure_worksheet_policy(policy)?;
     parse_sheet_model_native_in(&mut archive, sheet_index, name)
 }
@@ -8159,7 +7991,7 @@ mod package_streaming_integration_tests {
     fn production_worksheet_stream_restores_canonical_actual_overrun_and_poisons_session() {
         const LIMIT: u64 = 1024;
         let mut archive =
-            open_zip_with_limits(forged_worksheet_package(), Some(LIMIT), Some(16 * 1024))
+            XlsxZip::open_container(forged_worksheet_package(), Some(LIMIT), Some(16 * 1024))
                 .expect("forged declarations pass metadata preflight");
 
         let first = archive
@@ -8415,7 +8247,7 @@ mod rb7_partial_degradation_tests {
             };
             assert_rejected(
                 "archive",
-                open_workbook_package(bytes.to_vec(), None, None, None, None)
+                XlsxZip::open_package(bytes.to_vec(), None, None, None, None)
                     .err()
                     .expect("archive rejects"),
             );
@@ -8892,7 +8724,7 @@ mod rb7_partial_degradation_tests {
             let value: serde_json::Value = serde_json::from_slice(&payload).unwrap();
             if value["kind"] == "finished" {
                 assert!(archive.terminal_awaiting_ack);
-                assert!(archive.archive.operation.is_active());
+                assert!(archive.archive.has_active_operation());
                 assert_eq!(value["worksheet"]["rows"], serde_json::json!([]));
                 let usage: serde_json::Value =
                     serde_json::from_slice(&archive.sheet_cursor_resource_usage().unwrap())
@@ -8904,7 +8736,7 @@ mod rb7_partial_degradation_tests {
         archive.acknowledge_sheet_cursor_terminal().unwrap();
         assert!(!archive.terminal_awaiting_ack);
         assert!(archive.active_worksheet.is_none());
-        assert!(!archive.archive.operation.is_active());
+        assert!(!archive.archive.has_active_operation());
         assert!(archive.sheet_cursor_resource_usage().is_ok());
         archive.close_sheet_cursor();
     }
@@ -9198,7 +9030,7 @@ mod rb7_partial_degradation_tests {
         archive.cancel_sheet_cursor();
         assert!(!archive.terminal_awaiting_ack);
         assert!(archive.active_worksheet.is_none());
-        assert!(!archive.archive.operation.is_active());
+        assert!(!archive.archive.has_active_operation());
         assert_eq!(archive.sheet_cursor_resource_usage().unwrap(), usage);
     }
 
@@ -9219,9 +9051,9 @@ mod rb7_partial_degradation_tests {
             .as_str()
             .unwrap()
             .starts_with("xl/worksheets/missing.xml: "));
-        assert!(archive.archive.operation.is_active());
+        assert!(archive.archive.has_active_operation());
         archive.acknowledge_sheet_cursor_terminal().unwrap();
-        assert!(!archive.archive.operation.is_active());
+        assert!(!archive.archive.has_active_operation());
     }
 
     #[test]
@@ -9233,7 +9065,7 @@ mod rb7_partial_degradation_tests {
         assert!(!archive.sheet_cursor_pull_finished());
         assert!(!archive.terminal_awaiting_ack);
         assert!(archive.active_worksheet.is_none());
-        assert!(!archive.archive.operation.is_active());
+        assert!(!archive.archive.has_active_operation());
         assert!(archive.acknowledge_sheet_cursor_terminal_inner().is_err());
         archive.cancel_sheet_cursor();
         archive.close_sheet_cursor();
@@ -9253,7 +9085,7 @@ mod rb7_partial_degradation_tests {
         assert!(!archive.sheet_cursor_pull_finished());
         assert!(!archive.terminal_awaiting_ack);
         assert!(archive.active_worksheet.is_none());
-        assert!(!archive.archive.operation.is_active());
+        assert!(!archive.archive.has_active_operation());
         assert!(archive.acknowledge_sheet_cursor_terminal_inner().is_err());
     }
 
@@ -9318,7 +9150,7 @@ mod rb7_partial_degradation_tests {
         assert_eq!(parts.hyperlinks.len(), 1);
         assert_eq!(parts.comments.len(), 1);
         assert_eq!(
-            parts.charts_without_frames.as_deref().map(<[_]>::len),
+            parts.charts.as_ref().map(|(charts, _)| charts.len()),
             Some(0)
         );
         let preview: serde_json::Value =
@@ -9393,6 +9225,63 @@ mod rb7_partial_degradation_tests {
             series["sourceHidden"],
             serde_json::json!([false, true, false])
         );
+    }
+
+    /// The terminal keeps the preview's charts only while none of them looked
+    /// at the current sheet, whose cells the preview does not have. Kept charts
+    /// still count against the cells a worksheet's references may resolve.
+    #[test]
+    fn wasm_cursor_terminal_keeps_charts_of_other_sheets() {
+        let sheet = |sparkline: &str| {
+            format!(
+                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><sheetData><row r="1"><c r="A1"><v>5</v></c></row></sheetData><drawing r:id="rDrawing"/><extLst><ext uri="spark"><x14:sparklineGroups><x14:sparklineGroup><x14:sparklines><x14:sparkline><xm:f>{sparkline}</xm:f><xm:sqref>C1</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup></x14:sparklineGroups></ext></extLst></worksheet>"#
+            )
+        };
+        let data = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>7</v></c></row></sheetData></worksheet>"#;
+        let chart = |values: &str| {
+            let series: String = values
+                .split(',')
+                .map(|formula| {
+                    format!(
+                        "<c:ser><c:val><c:numRef><c:f>{formula}</c:f></c:numRef></c:val></c:ser>"
+                    )
+                })
+                .collect();
+            format!(
+                r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/>{series}</c:barChart></c:plotArea></c:chart></c:chartSpace>"#
+            )
+        };
+        for (formulas, kept) in [("Data!A1", true), ("Data!A1,Sheet1!A1", false)] {
+            let bytes = build_chart_workbook(&sheet("Sheet1!A1"), &chart(formulas), Some(data));
+            let mut archive = XlsxArchive::new(bytes.clone(), None, None, None).unwrap();
+            archive.open_sheet_cursor(0, "Sheet1").unwrap();
+            let parts = archive.active_worksheet.as_ref().unwrap();
+            let parts = parts.preview_parts.as_ref().unwrap();
+            assert_eq!(parts.charts.is_some(), kept, "{formulas}");
+            let model = assert_cursor_parity(bytes);
+            let series = &model["charts"][0]["chart"]["series"];
+            assert_eq!(series[0]["values"], serde_json::json!([7.0]));
+            if !kept {
+                assert_eq!(series[1]["values"], serde_json::json!([5.0]));
+            }
+        }
+
+        // 600 000 chart cells leave no room for as many sparkline cells.
+        let bytes = build_chart_workbook(
+            &sheet("Sheet1!A1:A600000"),
+            &chart("Data!A1:A600000"),
+            Some(data),
+        );
+        assert!(parse_sheet_native(&bytes, 0, "Sheet1").is_err());
+        let mut archive = XlsxArchive::new(bytes, None, None, None).unwrap();
+        archive.open_sheet_cursor(0, "Sheet1").unwrap();
+        let error = loop {
+            match archive.pull_sheet_cursor_inner(128) {
+                Ok(_) => assert!(!archive.sheet_cursor_pull_finished()),
+                Err(error) => break error,
+            }
+        };
+        assert!(error.starts_with("OOXML_RESOURCE_LIMIT:"), "{error}");
     }
 
     #[test]
