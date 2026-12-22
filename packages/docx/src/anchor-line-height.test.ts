@@ -141,4 +141,12 @@ describe('the anchor of a floating object', () => {
     const anchor = [host({ fontSize: 24 }), image('none')];
     expect(heightPt([text(`${words} `), ...anchor, text(words)])).toBeCloseTo(heightPt([text(`${words} ${words}`)]), 6);
   });
+
+  it('adds nothing to a line that gives characters back to the next one', () => {
+    // No break beside U+00A0: the word before it is taken off the line, and
+    // the head that stays is put back behind the anchor.
+    const runs = [text('a'.repeat(42)), text('\u00a0', { color: 'FF0000' }), text('bbbb')];
+    expect(heightPt([host({ fontSize: 24 }), image('none'), ...runs])).toBeCloseTo(heightPt(runs), 6);
+    expect(heightPt(runs)).toBeCloseTo(28.8, 6);
+  });
 });
