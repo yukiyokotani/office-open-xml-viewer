@@ -139,7 +139,7 @@ describe('a Latin line with authored spacing under useFELayout', () => {
     return (layout.pages[0]!.layers.body[0] as ParagraphLayout).lines[0]!.advancePt;
   }
   const cases = [[44, authored('auto', 3.5), 63, 72], [14, authored('auto', 1.67), 30.06, 36],
-    [14, authored('atLeast', 18), 18, 36]] as const;
+    [14, authored('atLeast', 18), 18, 36], [20, authored('atLeast', 0), 24, 26]] as const;
 
   it('counts the cells of the face\'s own measured line', () => {
     for (const [size, spacing, expected] of cases) {

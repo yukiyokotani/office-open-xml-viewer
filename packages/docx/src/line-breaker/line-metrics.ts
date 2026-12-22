@@ -205,9 +205,11 @@ export function lineBoxHeight(
   if (ls.rule === 'exact') return ls.value * scale;
   if (ls.rule === 'atLeast') {
     // WORD_GRID_SPECIFIED_LINE_CELLS: on a grid the minimum is a floor of the
-    // line's whole cells, and a minimum of zero takes the line off the grid.
+    // line's whole cells, and a minimum of zero takes the line off the grid:
+    // it keeps the single line whose cells are counted otherwise.
     // A negative value was not measured: it keeps one pitch as its floor.
-    const cells = !hasGrid || ls.value === 0 ? 0
+    const cells = !hasGrid ? 0
+      : ls.value === 0 ? (eastAsian ? gridCountSinglePx ?? 0 : 0)
       : ls.value < 0 && !hasRuby && !inheritedOnly ? pitchPx : gridSingleCell();
     return Math.max(natural, cells, ls.value * scale);
   }
