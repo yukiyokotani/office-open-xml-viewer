@@ -153,6 +153,28 @@ describe('word-justification-punctuation-hang', () => {
     }
   });
 
+  it('hangs a mark after a number or Latin word as after an ideograph', () => {
+    const line = (parts: string[], mode = 14, alignment = 'left') => text(lines(
+      { ...withAlignment(para(parts.map((part) => textRun(part)), 'left'), alignment), autoSpaceDE: false, autoSpaceDN: false } as BodyElement,
+      { compatibilityMode: mode })[0]!);
+    const first = (body: string, mode?: number, alignment?: string) => line([body], mode, alignment);
+    const seam = (...parts: string[]) => line(parts);
+    const kana = (count: number) => KANA.slice(0, count);
+    for (const alignment of ['left', 'both', 'center']) {
+      expect(first(kana(34) + '12、丙丁', 14, alignment), alignment).toBe(kana(34) + '12、');
+      expect(first(kana(35) + '12、丙丁', 14, alignment), alignment).toBe(kana(35));
+    }
+    expect(first(kana(28) + 'Overview」丙丁')).toBe(kana(28) + 'Overview」');
+    expect(first(kana(31) + '12-34、丙丁')).toBe(kana(31) + '12-34、');
+    expect(seam(kana(28) + 'Over', 'view', '、丙丁')).toBe(kana(28) + 'Overview、');
+    // One mark hangs: the one before it is part of what has to fit.
+    expect(first(kana(33) + '12」、丙丁')).toBe(kana(33) + '12」、');
+    expect(first(kana(34) + '12」、丙丁')).toBe(kana(34));
+    // Mode 15 hangs none, and neither does an ordinary line-start-forbidden mark.
+    expect(first(kana(34) + '12、丙丁', 15)).toBe(kana(34));
+    expect(first(kana(34) + '12々丙丁')).toBe(kana(34));
+  });
+
   it('pushes nonjustified closing marks only in the measured mode-15 kinsoku-on class', () => {
     // Ordinary left, previously unmeasured right, and Strict start exercise
     // distinct admission names without repeating their mode cross-product.
