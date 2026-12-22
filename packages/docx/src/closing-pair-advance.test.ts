@@ -30,7 +30,7 @@ import type { ParagraphPlacement } from './layout/types.js';
 import type { DocParagraph, DocxDocumentModel, DocTable } from './types.js';
 import { makeRecordingCanvas } from './test-support/recording-canvas.test-support.js';
 
-type Variant = 'fixed' | 'proportional' | 'native-pair' | 'native-opening' | 'missing-proof' | 'admitting';
+type Variant = 'fixed' | 'proportional' | 'native-pair' | 'native-opening' | 'missing-proof' | 'admitting' | 'opening-ink';
 function service(variant: Variant = 'fixed', measured?: string[], proofs?: string[]) {
   return createTextLayoutService({
     fonts: createFontResolver(['Pair Face', 'Following Face'].map(family => ({
@@ -54,7 +54,9 @@ function service(variant: Variant = 'fixed', measured?: string[], proofs?: strin
         if (variant === 'native-opening') advancePt -= (r.text.match(/」「/gu)?.length ?? 0) * r.fontSizePt / 2;
         if (variant === 'native-pair') advancePt -= (r.text.match(/。」/gu)?.length ?? 0) * r.fontSizePt / 2;
         return { advancePt, ascentPt: r.fontSizePt * 0.8, descentPt: r.fontSizePt * 0.2,
-          inkBounds: { xMinPt: 0, xMaxPt: advancePt / 2, ascentPt: r.fontSizePt * 0.8, descentPt: r.fontSizePt * 0.2 },
+          // (opening-ink: an opening mark measured alone fills the second half of its cell.)
+          inkBounds: { ...(variant === 'opening-ink' && /^[「（]$/u.test(r.text)
+            ? { xMinPt: advancePt / 2, xMaxPt: advancePt } : { xMinPt: 0, xMaxPt: advancePt / 2 }), ascentPt: r.fontSizePt * 0.8, descentPt: r.fontSizePt * 0.2 },
           horizontalInkBoundsAreTight: true };
       },
     },
@@ -367,6 +369,60 @@ describe('first-owner closing-pair allocation', () => {
     }
   });
 
+  it('takes the half from the cell whose blank lies between the marks', () => {
+    // 18 pt and 9 pt marks on either side of a run boundary: half of the first
+    // cell after a closing mark or stop, of the second after an opening or
+    // middle mark; the run spacing of that mark counts.
+    const widths = (pair: string, first: number, second: number, compatibilityMode: number, spacing: readonly [number, number] = [0, 0]) => {
+      const base = model(paragraph([run(`あ${pair[0]}`, { fontSize: first, charSpacing: spacing[0] }),
+        run(`${pair[1]}あ`, { fontSize: second, charSpacing: spacing[1] })]));
+      const doc = { ...base, settings: { compatibilityMode } } as DocxDocumentModel;
+      const services = createLayoutServicesRuntimeView(createLayoutServices(doc,
+        { measureContext: makeRecordingCanvas().canvas.getContext('2d') }), { text: service() });
+      const published = layoutDocument(doc, services).pages[0].layers.body.find(node => node.kind === 'paragraph');
+      if (!published || published.kind !== 'paragraph') throw Error('Missing paragraph');
+      return cells(published.lines)[1]![2];
+    };
+    for (const mode of [15, 14]) {
+      for (const pair of ['」「', '、「', '。」', '」・']) {
+        expect([widths(pair, 18, 9, mode), widths(pair, 9, 18, mode)], `${pair} ${mode}`).toEqual([9, 4.5]);
+        expect([widths(pair, 12, 12, mode, [1, 0]), widths(pair, 12, 12, mode, [0, 1])], `${pair} ${mode}`).toEqual([6.5, 6]);
+      }
+      for (const pair of ['（（', '・「', '：（']) {
+        expect([widths(pair, 18, 9, mode), widths(pair, 9, 18, mode)], `${pair} ${mode}`).toEqual([13.5, 0]);
+        expect([widths(pair, 12, 12, mode, [1, 0]), widths(pair, 12, 12, mode, [0, 1])], `${pair} ${mode}`).toEqual([7, 5.5]);
+      }
+    }
+  });
+
+  it('closes a pair of unequal sizes and compresses the line at any width', () => {
+    // The second mark alone in its segment, between text of another size.
+    for (const [first, second] of [[10.5, 9], [24, 9], [9, 24]] as const) {
+      for (const pair of ['、「', '（「']) {
+        for (const compatibilityMode of [15, 14]) {
+          const plain = { kerning: undefined, fontSize: first };
+          const texts = [`甲乙丙、丁${pair[0]}`, pair[1]!, '戊」己', '庚、辛壬癸。子丑'];
+          const p = { ...paragraph([run(texts[0]!, { fontSize: first }), run(texts[1]!, { fontSize: second }),
+            run(texts[2]!, { ...plain, fontSize: second }), run(texts[3]!, plain)]), alignment: 'justify', kinsoku: true } as DocParagraph;
+          for (let bandPt = 2 * Math.max(first, second); bandPt < 9 * first + 4 * second; bandPt += 2.25) {
+            const base = model(p);
+            const doc = { ...base, settings: { compatibilityMode, characterSpacingControl: 'compressPunctuation' },
+              section: { ...base.section, pageWidth: bandPt } } as DocxDocumentModel;
+            const services = createLayoutServicesRuntimeView(createLayoutServices(doc,
+              { measureContext: makeRecordingCanvas().canvas.getContext('2d') }), { text: service('opening-ink') });
+            const at = `${pair} ${first} ${second} mode ${compatibilityMode} ${bandPt}pt`;
+            const lines = layoutDocument(doc, services).pages.flatMap((page) => page.layers.body)
+              .flatMap((node) => node.kind === 'paragraph' ? node.lines : []);
+            expect(lines.flatMap((line) => line.placements).map((piece) => piece.kind === 'text' ? piece.text : '').join(''), at)
+              .toBe(texts.join(''));
+            // A mark moves back by the blank before its ink at most.
+            for (const line of lines) for (const [,, width] of cells([line])) expect(width, at).toBeGreaterThan(-second / 2);
+          }
+        }
+      }
+    }
+  });
+
   it('paints a spaced pair closed also where the platform closes it by itself', async () => {
     // 12pt cells with 1pt of spacing: the second mark starts one and a half cells in.
     for (const variant of ['fixed', 'native-pair'] as const) {
@@ -403,6 +459,7 @@ describe('first-owner closing-pair allocation', () => {
     expect(tight(base, 'zh-CN')).toBe(base);
     expect(tight(base, 'zh-TW')).toBe('」、 」「 ）（');
     expect(tight(base, 'zh-HK')).toBe('」、 」「 ）（');
+    for (const lang of ['zh-CN', 'zh-TW', 'zh-HK']) expect(tight('、「 ，「 ：「 （（', lang), lang).toBe('、「 ，「 ：「 （（');
     expect(tight(base, 'en-US')).toBe('」「 ）（');
     expect(tight(base, 'fr-FR')).toBe('」「 ）（');
     expect(tight(base, 'ko-KR')).toBe('');

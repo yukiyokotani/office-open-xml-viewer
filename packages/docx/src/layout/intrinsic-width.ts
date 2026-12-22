@@ -30,7 +30,7 @@ import type {
   TextMeasurer,
 } from '../paragraph-measure.js';
 import { paragraphCharacterGrid } from '../paragraph-measure.js';
-import { calcEffectiveFontPx, canvasLanguageTag, languageRangeIndex, languageSlotGroup, sliceTextShapeRequest, type CanvasLanguagePin, type TextShapeRequest, scriptSlot } from './text.js';
+import { calcEffectiveFontPx, canvasLanguageTag, languageRangeIndex, languageSlotGroup, scriptSlot, sliceTextShapeRequest, type CanvasLanguagePin, type TextShapeRequest } from './text.js';
 import { wordCharacterSpacingKeepsPunctuationCells, wordPunctuationOnDemand, wordSnapToCharsEastAsianCellCount } from './line-compatibility.js';
 import { compatOf } from './compat-profile.js';
 import type { ParagraphLayoutSource, ParagraphShapeRun, TextFontSlots } from './text.js';
