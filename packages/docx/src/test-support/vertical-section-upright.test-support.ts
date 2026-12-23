@@ -111,6 +111,11 @@ export type Stories = Readonly<{
   footnotesBeneathText?: boolean;
   /** The document's compatibility mode (w:compatSetting compatibilityMode). */
   compatibilityMode?: number;
+  /** The height of the test face's line, in em (1 when absent). The controls'
+   * face has about 1.3: a grid strip needs its centred text inside the page
+   * (WORD_GRID_LINE_CONTENT_FIT_ADMISSION), so with it a column holds 25
+   * strips, as in Word, and with 1 it holds 26. */
+  lineEm?: number;
   /** Supplies a one-line footnote continuation notice (ECMA-376 §17.18.33)
    * through the model's reserved footnote stories. */
   continuationNotice?: boolean;
@@ -222,7 +227,7 @@ function docx(
   ]));
 }
 
-function measureContext(): CanvasRenderingContext2D {
+function measureContext(lineEm = 1): CanvasRenderingContext2D {
   let font = '10px serif';
   return {
     get font() { return font; },
@@ -233,7 +238,7 @@ function measureContext(): CanvasRenderingContext2D {
       const px = parseFloat(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? '10');
       return {
         width: [...text].length * px,
-        fontBoundingBoxAscent: px * 0.8,
+        fontBoundingBoxAscent: px * (lineEm - 0.2),
         fontBoundingBoxDescent: px * 0.2,
         actualBoundingBoxAscent: px * 0.8,
         actualBoundingBoxDescent: px * 0.2,
@@ -352,7 +357,7 @@ export function layOutPages(
   const layout = layoutDocument(
     model,
     createLayoutServices(model, {
-      measureContext: measureContext(),
+      measureContext: measureContext(stories?.lineEm),
       ...(stories?.continueFootnotes ? { allowFootnoteContinuation: true } : {}),
     }),
     { currentDateMs: 0 },
