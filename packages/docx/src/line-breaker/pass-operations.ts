@@ -3029,8 +3029,9 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
   let overflow = refusedOverflow ?? 0;
   let factor: number | undefined;
   const next = breaker.queue.at(members.length - 1);
-  const shares = refusedOverflow === undefined
-    ? justifiedShares(state, members, next && 'text' in next ? leadingAutoSpacePx(state, next) : 0) : undefined;
+  const gapAfterPx = next && 'text' in next && isCjkBreakChar(next.text.codePointAt(0) ?? 0)
+    ? leadingAutoSpacePx(state, next) : 0;
+  const shares = refusedOverflow === undefined ? justifiedShares(state, members, gapAfterPx) : undefined;
   if (shares !== undefined) {
     overflow = shares.overflowPx;
     factor = shares.admitted ? 0 : undefined;

@@ -69,7 +69,7 @@ function visibleCells(items: readonly LayoutSeg[]): Cell[] {
 /** Judge the line with `unit` after it (text segments, each at its measured
  * width): undefined where another rule decides. `shrinkPx` is what the line can
  * give for its overflow. `gapAfterPx` is the automatic gap between the unit
- * and what follows it. */
+ * and the East Asian text after it. */
 export function justifiedShares(state: State, unit: readonly LayoutSeg[], gapAfterPx = 0): {
   readonly overflowPx: number; readonly shrinkPx: number; readonly admitted: boolean; readonly model: LineGapModel;
 } | undefined {

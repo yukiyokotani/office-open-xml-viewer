@@ -192,12 +192,14 @@ describe('WORD_EAST_ASIAN_AUTO_SPACE', () => {
     expect(ea.paintOps[0]!.offset.xPt).toBeCloseTo(ea.clusters[0]!.offset.xPt, 9);
   });
 
-  it('leaves justified lines without an automatic gap on their established fit', () => {
+  it('lets the space alone keep a character on a justified line without automatic gaps', () => {
     const lines = retainStubParagraph({
       runs: [run('甲甲 乙乙乙乙')], environment: { ...MODE_15, autoSpaceDE: false, autoSpaceDN: false },
       bandPt: 29, justification: 'both',
     }).lines;
-    expect(lines).toHaveLength(3);
+    // The third ideograph overflows by less than a quarter of the space
+    // (WORD_MODE15_JUSTIFIED_SHARES).
+    expect(lines).toHaveLength(2);
   });
 
   it('keeps a compressed justified line consistent when a kinsoku leader is forced onto it', () => {
