@@ -100,6 +100,14 @@ export interface DocxCompatProfile {
    * (and any later mode). Earlier modes cut them below it, and use them.
    * @compatRule word-keep-next-row */
   readonly keptRowsLeaveHeading: boolean;
+  /** Where a page may end within a paragraph kept with the next
+   * (§17.3.1.15): where the paragraph itself does not fit (`overflow`), and
+   * in compatibility mode 15 (and any later mode) also before the last lines
+   * of one that fits above a next paragraph that does not (`last-lines`). A
+   * model under the producer setting `__plainTableRowPagination` moves the
+   * paragraph whole (`none`).
+   * @compatRule word-keep-next-split */
+  readonly keepNextSplit: 'last-lines' | 'overflow' | 'none';
   /** A row of exact height (§17.4.80) that the band it is offered does not
    * hold is one unit, never cut between its lines: compatibility mode 15
    * (and any later mode) places it whole at a band start and paints it
@@ -527,6 +535,7 @@ export function buildDocxCompatProfile(
     repeatedHeaderRowAdmission: settings?.__plainTableRowPagination === true ? 'header-rows'
       : omitted ? 'whole-row' : preMode15 ? 'header-rows' : 'next-unit',
     keptRowsLeaveHeading: mode15 && settings?.__plainTableRowPagination !== true,
+    keepNextSplit: settings?.__plainTableRowPagination === true ? 'none' : mode15 ? 'last-lines' : 'overflow',
     overBandExactRow: settings?.__plainTableRowPagination === true ? 'plain'
       : preMode15 ? 'band-clip' : 'unclipped',
     overBandCellUnit: settings?.__plainTableRowPagination === true ? 'clip'

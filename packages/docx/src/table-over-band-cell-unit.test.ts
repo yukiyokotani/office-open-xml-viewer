@@ -546,7 +546,6 @@ describe('paragraph continuation after a covered first page (#2505)', () => {
   // leaves just enough room for the keepNext paragraph alone.
   it.each([
     ['<w:keepNext/>', 8, ['MORE']],
-    ['<w:keepNext/>', 1, ['MORE', 'A', 'B', 'C', 'D', 'E', 'F', 'G']],
     ['<w:keepLines/>', 1, ['MORE', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']],
     ['<w:widowControl/>', 8, ['MORE', 'A', 'B']],
   ] as const)('honours %s above a deferred %i-line note', (property, count, rest) => {
@@ -556,10 +555,14 @@ describe('paragraph continuation after a covered first page (#2505)', () => {
   });
 
   // The default header restores a 100pt body band. The note and separator
-  // leave room for eight 10pt lines of the same paragraph.
+  // leave room for eight 10pt lines of the same paragraph. Where all lines of
+  // a keepNext paragraph fit there but AFTER does not, its last two lines go
+  // to AFTER's page (`word-keep-next-split`, mode 15; a Windows Word
+  // 16.0.20625 control of this shape with 1 to 10 remaining lines agrees).
   it.each([
     ['', ['MORE'], ['MORE,AFTER']],
     ['<w:keepNext/>', ['MORE'], ['MORE,AFTER']],
+    ['<w:keepNext/>', ['MORE', 'A', 'B', 'C', 'D', 'E', 'F', 'G'], ['MORE,A,B,C,D,E', 'F,G,AFTER']],
     ['', ['MORE', 'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'], ['MORE,A,B,C,D,E,F,G', 'H,I,AFTER']],
   ] as const)('uses the space above the deferred note with %s for %j', (property, rest, expected) => {
     const pages = resume(rest, property, 1);

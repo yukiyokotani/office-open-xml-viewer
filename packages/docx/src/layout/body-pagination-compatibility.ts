@@ -163,6 +163,19 @@ export const WORD_EMPTY_KEEP_NEXT_BRIDGE = defineCompatibilityRule({
   description: 'Word print pagination treats an undecorated empty keep-with-next paragraph as a bridge: the following paragraph is admitted completely with the first indivisible content of its successor. Library policy, no Office measurement: keeps an undecorated empty keepNext mark from stranding (PR #1080, corpus acceptance gate only).',
 });
 
+/** Consumed by the keep set of body-paginator.ts (DocxCompatProfile.keepNextSplit). */
+export const WORD_KEEP_NEXT_SPLIT = defineCompatibilityRule({
+  id: 'word-keep-next-split',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'issue-2545-keep-next-split',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.15 asks that a paragraph with w:keepNext is at least partly on the page of the next paragraph, so a page may end within it. Word does that in 20 cases per mode (12, 14, 15) and 19 more in modes 14 and 15, of 1 to 32 lines on a page of 32: a kept paragraph that does not fit is cut where any paragraph is, by its own widow control, and the paragraphs kept before it stay above it. One that fits, with a next paragraph that does not, moves whole in modes 12 and 14; in mode 15 only its last line moves, or the last lines its widow control asks for (5 lines: 3 and 2). In a run of kept paragraphs mode 15 cuts the last one above the end of the page that can be cut, and everything after the cut moves (a kept line between it and the next paragraph, or a kept paragraph of 3 lines, which widow control does not cut). A next paragraph that moves on because a float it anchors crosses the page end counts as one that does not fit (mode 15, square and top-and-bottom floats of 60 and 200 pt, 18 cases), and the same cuts hold at automatic 1.15 and 2.0 spacing, on and off an 18 pt line grid. The same holds above an empty paragraph, a table, a paragraph kept whole and at the end of a column. The lines that come to the next column of the same page are judged there again as a paragraph of their own: mode 15 cuts them once more, or moves them on where they are too few to cut, even past an empty column to the next page, and modes 12 and 14 move them whole (two and three columns of 4 and 6 lines below other text, 4 to 10 kept lines, with and without floats of 60 pt: 166 of 168 cases in mode 15; 116 of 168 in mode 14, where most of the others have a top-and-bottom float, or balanced columns, on the page after the cut; mode 12 is taken as mode 14). With w:keepLines, or too few lines to cut, the run moves whole as before. Not applied: in mode 15 to a kept paragraph that starts its page and fills it, or before text that no page holds with it (Word cuts the former too), where nothing moved before either; above rows that start the next page rather than the next column (word-keep-next-row); in vertical text, not measured.',
+});
+
 export const WORD_AUTOMATIC_KEEP_NEXT_START_SPACING = defineCompatibilityRule({
   id: 'word-automatic-keep-next-start-spacing',
   evidence: {
