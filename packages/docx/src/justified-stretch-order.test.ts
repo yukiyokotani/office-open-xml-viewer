@@ -95,9 +95,9 @@ describe('WORD_JUSTIFIED_STRETCH_ORDER', () => {
     expect(added([label, run('AB CD')], 13, { justification: 'distribute' })).toEqual(near([0, 0, 0, 2, 2, 7, 2]));
   });
 
-  it('opens the boundary between two runs where the line may not break, and one at U+3000', () => {
+  it('opens the boundary between two runs where the line may not break, and both sides of U+3000', () => {
     expect(added([run('一'), run('、丙')], 6)).toEqual(near([3, 3]));
-    expect(added([run('AB\u3000CD')], 6)).toEqual(near([0, 0, 6, 0]));
+    expect(added([run('AB\u3000CD AB')], SPACE / 2 + 6)).toEqual(near([0, 2, 2, 0, 0, SPACE / 2 + 2, 0]));
   });
 
   it('widens the spaces only in a document in Korean', () => {

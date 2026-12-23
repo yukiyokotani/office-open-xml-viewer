@@ -136,10 +136,11 @@ export interface DistributeOptions {
    *  this way; non-SEA boundaries keep the ordinary space/CJK rules. Verified
    *  against the Word-exported adjudication fixture (issue #959). */
   seaClusterGaps?: boolean;
-  /** Characters that open a gap of their own before a run of inter-word
-   *  spaces (committed with the run, so a line-end run opens none). Omitted,
-   *  the run is the only opportunity there. */
-  isGapBeforeSpace?: (cp: number) => boolean;
+  /** Whether a gap of its own opens between the character `cp` and the run
+   *  of inter-word spaces that starts with `space` (committed with the run,
+   *  so a line-end run opens none). Omitted, the run is the only opportunity
+   *  there. */
+  isGapBeforeSpace?: (cp: number, space: number) => boolean;
 }
 
 /** Distribute slack over the enumerated opportunities. Existing callers use

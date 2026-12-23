@@ -117,12 +117,11 @@ export function distributeLineSlack(
     lastDrawnSi,
     minPerGap,
     seaClusterGaps,
-    atomicSpaceGaps: true,
     // Proportional allocation by the advance of the cluster before each gap,
     // with the SEA cluster before a space opening its own gap.
     ...(clusterAdvanceWeights
       ? { isGapBeforeSpace: isSeaScriptCodePoint, gapWidth: (si: number, off: number) => clusterAdvanceWeights(si, off) }
-      : seaClusterGaps ? {} : { isGapBeforeSpace: isGapChar }),
+      : seaClusterGaps ? {} : { atomicSpaceGaps: true, isGapBeforeSpace: (cp: number, space: number) => isGapChar(cp) || isGapChar(space) }),
     // Compression (includeCJK=false) opens spaces only; never narrow an inter-CJK
     // boundary, which would overlap ideographs.
     isGapChar,
