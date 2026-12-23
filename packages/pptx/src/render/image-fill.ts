@@ -34,19 +34,6 @@ export type PlannedRasterOptions = {
 /** Authored effect diagnostics are terminal even at image decode/fallback
  * boundaries. Containing them as a missing image would silently accept only
  * part of a CT_Blip chain. Resource and codec failures keep their own policy. */
-/** A fill that carries a CT_Blip chain is strict across its whole
- * preparation: a native failure before the shared effect loader (for example
- * tile-source inspection) is normalized to the same typed effect diagnostic
- * instead of being contained as a missing fill. */
-export function strictEffectPreparation<T>(
-  blip: { readonly blipEffects?: readonly unknown[] | null },
-  pending: Promise<T>,
-): Promise<T> {
-  return blip.blipEffects?.length
-    ? pending.catch((error: unknown) => { throw imageEffectError(error); })
-    : pending;
-}
-
 export function isUnsupportedBlipEffectError(error: unknown): boolean {
   return error instanceof OoxmlError && error.code === 'unsupported-image-effect';
 }

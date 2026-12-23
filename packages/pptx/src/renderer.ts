@@ -100,7 +100,7 @@ import {
   type PptxLoadedFontSources, type PreparedShapeFill, applyFrameTransform,
 } from './render/context.js';
 import {
-  rasterTargetOptions, type PlannedRasterOptions, strictEffectPreparation,
+  rasterTargetOptions, type PlannedRasterOptions,
   isUnsupportedBlipEffectError, type BlipHostOrientation, pixelTransform, tiledEffectExtent,
   imagePlanKey, plannedRasterOptions, paintTiledBackground, shapeFillKey,
   shapeImageFillModeIsPaintable,
@@ -530,7 +530,7 @@ async function prepareBackground(
         ? plannedRasterOptions(imagePlan, imagePlanKey(fill.imagePath, pixelTransform(fill)))
         : undefined;
       sourceInspection = fill.tile
-        ? await strictEffectPreparation(fill, inspectCachedRasterSource(fill.imagePath, fill.mimeType, fetchImage))
+        ? await inspectCachedRasterSource(fill.imagePath, fill.mimeType, fetchImage)
         : undefined;
       bitmap = await getCachedDuotoneBitmapByPath(
         fill.imagePath,
@@ -2176,7 +2176,7 @@ async function renderSlideLeased(
         const target = vector ? rawTarget : planned;
         try {
           const intrinsicSize = preserveNaturalSize
-            ? (await strictEffectPreparation(fill, inspectCachedRasterSource(fill.imagePath, fill.mimeType, fetchImage)))
+            ? (await inspectCachedRasterSource(fill.imagePath, fill.mimeType, fetchImage))
                 .dimensions ?? undefined
             : undefined;
           // A pixel transform (ordered chain or lone duotone) on an SVG-only

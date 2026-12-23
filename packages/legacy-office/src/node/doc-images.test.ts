@@ -50,6 +50,28 @@ it.skipIf(!skia).each([0, 16384])('renders an inline PNG with fixed-point left c
   } finally { await session.close(); }
 });
 
+it.skipIf(!skia)('keeps the page around an inline picture that cannot be decoded', async () => {
+  const { Canvas } = skia as NonNullable<typeof skia>;
+  const png = async (visible: boolean) => {
+    const source = new Canvas(8, 8);
+    const context = source.getContext('2d');
+    if (visible) context.fillRect(0, 0, 8, 8);
+    return new Uint8Array(await source.toBuffer('png'));
+  };
+  const render = async (picture: Uint8Array) => {
+    const bytes = buildDocFixture({ text: '\u0001', data: inlinePicture(picture, 0), characterProperties: concat(little16(0x0855), new Uint8Array([1]), little16(0x6a03), little32(0)) });
+    const session = await openDocxDocument(bytes, { factory: skiaFactory(), currentDate: 0, legacyDoc: testDocSource() });
+    try {
+      const canvas = await session.renderPage(0, { dpr: 1 }) as unknown as Pixels;
+      return Buffer.from(canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data);
+    } finally { await session.close(); }
+  };
+  const visible = await png(true);
+  const empty = await render(await png(false));
+  expect((await render(visible)).equals(empty)).toBe(false);
+  expect((await render(visible.slice(0, 40))).equals(empty)).toBe(true);
+});
+
 it.skipIf(!skia)('returns the picture bytes for a synthetic legacy-doc image path through the session', async () => {
   const { Canvas } = skia as NonNullable<typeof skia>;
   const source = new Canvas(4, 2);

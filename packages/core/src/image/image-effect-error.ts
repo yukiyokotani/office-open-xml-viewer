@@ -4,9 +4,12 @@ import { isTiffDecodeError } from './tiff-contract.js';
 import { isOptionalImageCodecUnavailableError } from './optional-image-fallback.js';
 import { isOoxmlIncompleteMetafileError } from './raster-or-metafile.js';
 
-/** Strict image chains must reach every host/worker fallback as a terminal
- * diagnostic. Preserve existing resource/codec identities; native decode,
- * dependency, Canvas and bitmap failures must never become a skipped picture. */
+/** A strict image chain that cannot be applied to its decoded picture must
+ * reach every host/worker fallback as a terminal diagnostic. Preserve existing
+ * resource/codec identities; dependency, Canvas and bitmap failures must never
+ * become a skipped picture. A failure to acquire the picture's own source is
+ * not a failure of the chain and is not passed here: it keeps its error, so a
+ * broken picture is skipped with or without effects. */
 export function imageEffectError(error: unknown): unknown {
   if (error instanceof OoxmlError || error instanceof OoxmlResourceLimitError
     || isOoxmlDecodedImageLimitError(error) || isTiffDecodeError(error)
