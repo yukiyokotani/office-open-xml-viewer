@@ -8,7 +8,7 @@ import { PROBE_EM, SENTINELS, SENTINEL_UPM } from './route-sentinels.js';
 // A structural Canvas double for the route sentinels: the named family
 // "Covering" draws every cluster except those containing 'ж'; anything it does
 // not draw falls through to the sentinel the font string ends with.
-function fakeOwner(options: { lang?: boolean; sentinels?: boolean } = {}) {
+function fakeOwner(options: { lang?: boolean; sentinels?: boolean; blank?: boolean } = {}) {
   const calls: string[] = [];
   const scale = PROBE_EM / SENTINEL_UPM;
   const sentinelMetrics = (index: number) => {
@@ -34,6 +34,16 @@ function fakeOwner(options: { lang?: boolean; sentinels?: boolean } = {}) {
         if (sentinel < 0 || options.sentinels === false) {
           return { width: 0, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 0, actualBoundingBoxAscent: 0,
             actualBoundingBoxDescent: 0, fontBoundingBoxAscent: 0, fontBoundingBoxDescent: 0 } as TextMetrics;
+        }
+        // An engine that paints U+3000 without a glyph: one em and no ink
+        // under every font, with the box of the first available family.
+        if (options.blank && text === '\u3000') {
+          return { width: PROBE_EM, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 0, actualBoundingBoxAscent: 0,
+            actualBoundingBoxDescent: 0,
+            ...(font.includes('Covering') ? { fontBoundingBoxAscent: 800, fontBoundingBoxDescent: 200 } : {
+              fontBoundingBoxAscent: sentinelMetrics(sentinel).fontBoundingBoxAscent,
+              fontBoundingBoxDescent: sentinelMetrics(sentinel).fontBoundingBoxDescent,
+            }) } as TextMetrics;
         }
         const covered = font.includes('Covering') && !text.includes('ж');
         return covered
@@ -220,6 +230,32 @@ describe('named-family oracle (Canvas lang admission)', () => {
     expect(probes(list(23), 'г')).toBe(0);
     expect(probes(list(0), 'г')).toBe(2);
   });
+
+  it.each([false, true])('gives an ideographic space to the first available family (painted without a glyph: %s)', (blank) => {
+    const { factory, owner, calls } = fakeOwner({ blank });
+    vi.stubGlobal('OffscreenCanvas', class { getContext() { return factory().getContext('2d'); } });
+    try {
+      const metric = {
+        family: 'Covering', requiresGlyphCoverage: true, nativeRoutePrimaryFamily: '"Covering"',
+      } as ResolvedFontMetric;
+      const route = { familyList: '"Covering", serif' } as CanvasFontRoute;
+      expect(localFontMetricCoversText(metric, 'г\u3000д', route)).toBe(true);
+      expect(localFontMetricCoversText(metric, '\u3000', route)).toBe(true);
+      expect(localFontMetricCoversText(metric, 'ж\u3000', route)).toBe(false);
+      const oracle = createNamedFamilyOracle(owner, factory);
+      expect(oracle.draws('"Covering"', 400, 'normal', 'г\u3000д')).toBe(true);
+      expect(oracle.draws('"Covering"', 400, 'normal', 'ж\u3000')).toBe(false);
+      // A list of absent families owns nothing.
+      expect(oracle.drawsCluster('"Absent"', 400, 'normal', '\u3000')).toBe(false);
+      // The proof costs a blank no more measurements than any other cluster.
+      const before = calls.length;
+      expect(oracle.drawsCluster('"Covering", "Other"', 400, 'normal', '\u3000')).toBe(true);
+      expect(calls.length - before).toBe(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('rejects every variation selector for a language, not for the native line metric', () => {
     // Identical Canvas metrics serve both paths: "Covering" draws U+1820
     // U+180B. The native route line metric (every document, tagged or not)
