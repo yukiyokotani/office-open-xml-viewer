@@ -410,7 +410,14 @@ fn document_has_revision_marks(
     budget: &mut ModelBudget,
 ) -> Result<bool, String> {
     visit_retained_paragraphs(document, budget, |paragraph, _| {
-        Ok(paragraph.run_revisions.iter().any(Option::is_some)
+        // The label of an inserted paragraph is drawn as inserted, also where
+        // the paragraph has no other mark.
+        let label = paragraph
+            .numbering
+            .as_ref()
+            .and_then(|numbering| numbering.font_facts.as_ref());
+        Ok(label.is_some_and(|facts| facts.inserted_by.is_some())
+            || paragraph.run_revisions.iter().any(Option::is_some)
             || paragraph.runs.iter().any(|run| match run {
                 DocRun::Text(text) => text.revision.is_some(),
                 DocRun::Field(field) => field
@@ -4441,6 +4448,21 @@ mod field_revision_tests {
                 ("deletion", "whole")
             ]
         );
+    }
+
+    /// The label of a paragraph whose mark alone is inserted is a mark of the
+    /// document, which selects the view of a document that prints them.
+    #[test]
+    fn an_inserted_list_label_is_a_revision_mark() {
+        for (mark, expected) in [(&[][..], false), (INSERTED, true)] {
+            let source =
+                super::tests::with_numbering(&marked_source(&[("item", &[]), ("\r", mark)]));
+            let result =
+                crate::doc::direct_model(&CompoundFile::open(&source).unwrap(), 1024 * 1024)
+                    .unwrap();
+            assert!(paragraphs(&result)[0].numbering.is_some());
+            assert_eq!(result.revision_markup.has_marks, expected);
+        }
     }
 
     /// The formatting of a stored result is resolved per run, not per
