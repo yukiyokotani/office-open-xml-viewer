@@ -616,6 +616,7 @@ export interface TrendlinePoints { xs: number[]; ys: number[] }
 export interface LinearTrendlineStats {
   slope: number;
   intercept: number;
+  /** NaN for values that are all alike: Office shows #N/A. */
   rSquared: number;
 }
 
@@ -640,7 +641,10 @@ export function linearTrendlineStats(
     slope = denom === 0 ? 0 : (n * sxy - sx * sy) / denom;
     intercept = (sy - slope * sx) / n;
   }
-  const mean = sy / n;
+  // Office measures a forced intercept against that intercept, not the mean
+  // (control chart-2332-trendlabels for 0; other intercepts are inferred).
+  const mean = forcedIntercept != null && isFinite(forcedIntercept) ? forcedIntercept : sy / n;
+  const alike = ys.every(y => y === ys[0]);
   let residual = 0;
   let total = 0;
   for (let i = 0; i < n; i++) {
@@ -649,7 +653,7 @@ export function linearTrendlineStats(
     const centered = ys[i] - mean;
     total += centered * centered;
   }
-  const rSquared = total === 0 ? (residual === 0 ? 1 : 0) : 1 - residual / total;
+  const rSquared = alike ? Number.NaN : 1 - residual / total;
   return { slope, intercept, rSquared };
 }
 
@@ -657,8 +661,8 @@ export function linearTrendlineStats(
  * the coefficients [b, a], or a polynomial with one coefficient per power. */
 export interface TrendlineCurve {
   coefficients: number[];
-  /** NaN for values that are all alike (PowerPoint shows #N/A, measured on a
-   * straight line). */
+  /** NaN for values that are all alike, as for a line, and for a curve that comes
+   * out flat. */
   rSquared: number;
   evaluate: (x: number) => number;
   minX: number;
@@ -670,7 +674,9 @@ export interface TrendlineCurve {
  * fitted in logarithms. A forced `intercept` applies to exponentials and
  * polynomials. An exponential has no fit beside a value of zero (all from the
  * PowerPoint control chart-2332-trend3; inferred for powers and negative
- * values). Points without a logarithm of x are omitted. */
+ * values). Points without a logarithm of x are omitted. Polynomials of order 2
+ * to 6 use a scaled Vandermonde matrix, centred without a forced intercept,
+ * solved by modified Gram-Schmidt rather than unstable normal equations. */
 export function fitTrendlineCurve(
   xs: readonly number[], ys: readonly number[], type: string, order?: number | null, intercept?: number | null,
 ): TrendlineCurve | null {
@@ -708,7 +714,7 @@ export function fitTrendlineCurve(
     const stats = linearTrendlineStats(
       transformed.map(point => type === 'exp' ? point.x : Math.log(point.x)),
       transformed.map(point => type === 'log' ? point.y : Math.log(point.y)),
-      type === 'exp' && forced != null && forced > 0 ? Math.log(forced) : null,
+      type === 'exp' && forced != null ? Math.log(forced) : null,
     );
     if (!stats || ![stats.slope, stats.intercept].every(Number.isFinite)) return null;
     const { slope } = stats;
@@ -749,10 +755,13 @@ export function fitTrendlineCurve(
     const projectedY = Array(columnCount).fill(0);
     for (let column = 0; column < columnCount; column++) {
       const vector = columns[column].slice();
-      for (let prior = 0; prior < column; prior++) {
+      // The second pass removes what rounding left: the columns of a forced
+      // intercept are not centred and nearly parallel for years or dates.
+      for (let pass = 0; pass < column * 2; pass++) {
+        const prior = pass % column;
         let projection = 0;
         for (let row = 0; row < rowCount; row++) projection += orthonormal[prior][row] * vector[row];
-        upper[prior][column] = projection;
+        upper[prior][column] += projection;
         for (let row = 0; row < rowCount; row++) vector[row] -= projection * orthonormal[prior][row];
       }
       let magnitudeSquared = 0;
@@ -800,14 +809,11 @@ export function fitTrendlineCurve(
  *  caller). Implements every ECMA-376 `ST_TrendlineType` (§21.2.3.50):
  *   - `linear` — ordinary least-squares `y = m·x + b` (honors a forced
  *     `intercept`), sampled at the first and last x (a straight line).
- *   - `exp`, `log`, and `power` — least squares in their standard transformed
- *     domains, sampled as a bounded 65-point curve.
- *   - `poly` — order 2..6 least squares over a centred/scaled Vandermonde
- *     matrix, solved by modified Gram-Schmidt rather than unstable normal
- *     equations, then sampled as a bounded 65-point curve.
+ *   - `exp`, `log`, `power` and `poly` — see {@link fitTrendlineCurve}, sampled
+ *     as a bounded 65-point curve.
  *   - `movingAvg` — the trailing average of the previous `period` points
  *     (default 2), producing a point from index `period-1` onward.
- * Invalid transformed-domain points are omitted. Any non-finite fit or sample
+ * Any non-finite fit or sample
  * fails closed instead of sending invalid geometry to Canvas. */
 export function fitTrendline(
   xs: number[], ys: number[], type: string,

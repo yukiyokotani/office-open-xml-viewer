@@ -261,7 +261,7 @@ describe('the category axis with trendline periods', () => {
     const equation = (dispBlanksAs: string): string | undefined => render(chart('line', [
       series({ dispEq: true }, { values: [30, 45, 60, 25, null] }),
     ], { dispBlanksAs })).texts.find(text => text.startsWith('y ='));
-    expect(equation('gap')).toBe('y = 0x + 40');
+    expect(equation('gap')).toBe('y = 40');
     expect(equation('zero')).toBe('y = -8x + 56');
   });
 
@@ -313,7 +313,7 @@ describe('trendlines on a date axis', () => {
 
   it('fits against the dates, with serials in the equation', () => {
     const { texts } = render(dated('line', { dispEq: true, labelFormatCode: '0.000' }));
-    expect(texts.find(text => text.startsWith('y ='))).toBe('y = 2.231x − 100364.812');
+    expect(texts.find(text => text.startsWith('y ='))).toBe('y = 2.231x - 100364.812');
   });
 
   it('spans dates in any order, and draws no singular polynomial', () => {
@@ -352,7 +352,7 @@ describe('trendlines on a date axis', () => {
     const { texts } = render(dated('line', { dispEq: true, labelFormatCode: '0.000' }, {
       categories: ['44928', '44959', '44987', '45018', '45048'], catAxisBaseTimeUnit: 'months',
     }));
-    expect(texts.find(text => text.startsWith('y ='))).toBe('y = 0.200x − 8934.295');
+    expect(texts.find(text => text.startsWith('y ='))).toBe('y = 0.200x - 8934.295');
   });
 
   it('steps by months for a base unit of months', () => {

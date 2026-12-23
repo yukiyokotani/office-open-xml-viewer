@@ -1,8 +1,9 @@
-// Labels of nonlinear trendlines as in the PowerPoint control exports
-// chart-2332-trend2 and chart-2332-trend3.
+// Labels of trendlines as in the Office control exports chart-2332-trend2,
+// chart-2332-trend3 (PowerPoint) and chart-2332-trendlabels (Excel, Word and
+// PowerPoint).
 import { describe, expect, it } from 'vitest';
 import type { ChartModel, ChartSeries, ChartTrendline } from '../types/chart';
-import { fitTrendline } from './axis-scale.js';
+import { fitTrendline, fitTrendlineCurve, linearTrendlineStats } from './axis-scale.js';
 import { renderChart } from './renderer.js';
 
 const A = [30, 45, 60, 25, 70], DOWN = [70, 42, 30, 26, 20];
@@ -18,7 +19,8 @@ function draw(trendlineType: string, extra: Partial<ChartTrendline> = {}, values
     beginPath: () => { points = []; },
     moveTo: (x: number, y: number) => { points.push([x, y]); }, lineTo: (x: number, y: number) => { points.push([x, y]); },
     stroke: () => { if (state.strokeStyle === '#CC0001') end = points.at(-1); },
-    fillText: (text: string, x: number, y: number) => { texts.push({ text, x, y, size: size() }); },
+    fillText: (text: string, x: number, y: number) => { const width = text.length * size() / 2;
+      texts.push({ text, x: x - (state.textAlign === 'center' ? width / 2 : state.textAlign === 'right' ? width : 0), y, size: size() }); },
   };
   renderChart(new Proxy(state, {
     get: (target, key: string) => target[key] ?? calls[key] ?? (() => undefined),
@@ -27,7 +29,9 @@ function draw(trendlineType: string, extra: Partial<ChartTrendline> = {}, values
     chartType: 'line', title: null, categories: ['A', 'B', 'C', 'D', 'E'], showDataLabels: false, showLegend: false,
     catAxisHidden: true, valAxisHidden: true, valMin: 0, valMax: 80, subtotalIndices: [],
     series: [{ name: 'S', values, color: '0000AA', trendLines: [{ trendlineType, lineColor: 'CC0001', dispEq: true, labelFontSizeHpt: 900, ...extra }] } as unknown as ChartSeries],
-    ...chart,
+    ...chart, ...('first' in chart ? {
+      chartType: 'scatter', series: [{ name: 'S', values, categories: values.map((_, index) => String(Number(chart.first) + index)), trendLines: [{ trendlineType, lineColor: 'CC0001', dispEq: true, labelFontSizeHpt: 900, ...extra }] }],
+    } : {}),
   } as unknown as ChartModel, { x: 0, y: 0, w: 480, h: 320 }, 1);
   return { texts, end };
 }
@@ -39,7 +43,7 @@ const label = (...args: Parameters<typeof draw>): string => {
 };
 const r2 = { dispRSqr: true, labelFormatCode: '0.000' };
 
-describe('the label of a nonlinear trendline', () => {
+describe('the label of a trendline', () => {
   it.each([
     ['poly', { order: 2 }, A, 'y = 0.7143x{2} + 1.7143x + 33'],
     ['poly', { order: 3, ...r2 }, A, 'y = 6.667x{3} - 59.286x{2} + 159.048x - 79.000|R² = 0.685'],
@@ -53,13 +57,29 @@ describe('the label of a nonlinear trendline', () => {
     ['power', {}, A, 'y = 32.408x{0.2877}'],
     ['power', r2, DOWN, 'y = 70.446x{-0.759}|R² = 0.998'],
     ['power', { labelFormatCode: '0' }, A, 'y = 32x{0}'],
-    // The General format, on lines there.
+    ['linear', {}, [1, 2, 3, 4, 5], 'y = x'],
+    ['linear', {}, [8, 7, 6, 5, 4], 'y = -x + 9'],
+    ['linear', { dispRSqr: true }, [5, 5, 5, 5, 5], 'y = 5|R² = #N/A'],
+    ['linear', { intercept: 0, dispRSqr: true }, A, 'y = 13.636x|R² = 0.8487'],
+    ['linear', { labelFormatCode: '#,##0.0' }, A.map(value => value * 98765), 'y = 592,590.0x + 2,765,420.0'],
+    ['linear', {}, A.map(value => value * 98765.4321), 'y = 592593x + 3E+06'],
+    ['linear', {}, A.map(value => value / 9876543), 'y = 6E-07x + 3E-06'],
+    // Rounding of the fit does not reach the format: the slope is 0.0000999….
+    ['linear', {}, [1, 2, 3, 4, 5].map(value => value * 0.0001 + 7), 'y = 0.0001x + 7'],
+    ['linear', r2, DOWN, 'y = -11.600x + 72.400|R² = 0.856'],
+    ['linear', { labelFormatCode: '0.000' }, [30, 45, 60, 25], 'y = 40.000'],
+    // Inferred: the General format of lines.
     ['log', {}, A.map(value => value * 98765.4321), 'y = 1E+06ln(x) + 3E+06'],
     ['poly', { order: 2 }, A.map(value => value / 9876543), 'y = 7E-08x{2} + 2E-07x + 3E-06'],
     // Inferred from lines: factors of one and zero terms.
     ['poly', { order: 2 }, [1, 4, 9, 16, 25], 'y = x{2}'],
     ['poly', { order: 2 }, [8, 5, 0, -7, -16], 'y = -x{2} + 9'],
     ['log', r2, [5, 5, 5, 5, 5], 'y = 5.000|R² = #N/A'],
+    ['log', {}, [0.0001, 0.0001, 0.0001, 0.0001, 0.0001], 'y = 0.0001'],
+    ['log', {}, Array(5).fill(999_999), 'y = 999999'],
+    ['log', {}, Array(5).fill(1_000_000), 'y = 1E+06'],
+    ['log', {}, Array(5).fill(0.00009), 'y = 9E-05'],
+    ['exp', { intercept: 0 }, A, 'y = 30.627e{0.1107x}'],
   ] as [string, Partial<ChartTrendline>, number[], string][])('%s %o', (type, extra, values, expected) => {
     expect(label(type, extra, values)).toBe(expected);
   });
@@ -77,6 +97,28 @@ describe('the label of a nonlinear trendline', () => {
     })).toBe('y = 15.0ln(x) + 31.7');
   });
 
+  it('shows authored runs as they are and regional separators', () => {
+    expect(label('exp', { labelRichRuns: [{ text: 'My ' }, { text: 'fit' }] })).toBe('My fit');
+    expect(label('exp', {}, A, { regionalFormat: 'de-DE' })).toBe('y = 30,627e{0,1107x}');
+    expect(label('log', { labelFormatCode: '0.000' }, A, { regionalFormat: 'de-DE' })).toBe('y = 14,981ln(x) + 31,656');
+  });
+
+  it('keeps every power beside large x values', () => {
+    const at = (first: number, order: number): string => label('poly', { order }, [30, 45, 60, 25, 70, 55, 40, 65], {
+      first,
+    });
+    for (const first of [2017, 45_000, 10_000]) {
+      for (const order of [2, 3, 4, 5, 6]) expect(at(first, order)).toContain(`x{${order}}`);
+    }
+  });
+
+  it('counts the x of a date axis in serials', () => {
+    // PowerPoint shows 0.000 for the factor of case trend2-19.
+    expect(label('exp', { labelFormatCode: '0.000' }, A, {
+      catAxisIsDate: true, categories: ['45000', '45001', '45003', '45006', '45007'],
+    })).toBe('y = 0.000e{0.036x}');
+  });
+
   it('ends 9 pt before the end of the line and is centred on it', () => {
     const { texts, end } = draw('log', r2);
     const right = ({ text, x }: Text): number => x + text.length * 4.5;
@@ -87,10 +129,36 @@ describe('the label of a nonlinear trendline', () => {
     expect(rSquared.y).toBeCloseTo(end![1], 6);
   });
 
+  it('keeps its text there inside authored insets', () => {
+    const insets = { labelTextBodyAuthored: true, labelTextRInsEmu: 63_500, labelTextTInsEmu: 63_500 };
+    const rising = [1, 2, 3, 4, 5], top = { valMin: 0, valMax: 5 };
+    const plain = draw('linear', {}, rising, top).texts[0], inset = draw('linear', insets, rising, top).texts[0];
+    expect(inset.x).toBeCloseTo(plain.x, 6);
+    expect(inset.y).toBeCloseTo(plain.y, 6);
+  });
+
   it('has neither line nor label beside a zero for an exponential', () => {
     const { texts, end } = draw('exp', {}, [30, 45, 0, 25, 70]);
     expect([texts, end]).toEqual([[], undefined]);
   });
+});
+
+it('has no R² for values that are all alike, whatever their rounding', () => {
+  for (const type of ['log', 'exp', 'poly']) {
+    for (const value of [0.1, 0.7, 1.1, 2.3]) {
+      expect(fitTrendlineCurve([1, 2, 3, 4, 5, 6, 7], Array(7).fill(value), type)!.rSquared).toBeNaN();
+      expect(linearTrendlineStats([1, 2, 3, 4, 5, 6, 7], Array(7).fill(value), 5)!.rSquared).toBeNaN();
+    }
+  }
+});
+
+it('fits a forced intercept exactly far from zero', () => {
+  const xs = [2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024];
+  const curve = fitTrendlineCurve(xs, xs.map(x => 7 + 3 * x - 0.002 * x ** 2 + 1e-6 * x ** 3), 'poly', 3, 7)!;
+  [7, 3, -0.002, 1e-6].forEach((value, power) => expect(curve.coefficients[power] / value).toBeCloseTo(1, 6));
+  expect(curve.rSquared).toBeCloseTo(1, 9);
+  // A point at the intercept itself does not count towards the order.
+  expect(fitTrendlineCurve([0, 1, 2], [9, 3, 5], 'poly', 6, 7)!.coefficients).toHaveLength(3);
 });
 
 it('draws the curve through a forced intercept', () => {

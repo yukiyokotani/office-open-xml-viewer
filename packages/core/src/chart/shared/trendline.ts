@@ -26,53 +26,25 @@ export interface TrendlineLabelContext {
 }
 
 
-function compactTrendlineNumber(value: number, formatCode: string | null | undefined, regionalFormat?: string): ChartLabelSource {
-  if (formatCode && formatCode.trim().toLowerCase() !== 'general') {
-    return formatChartValLabel(value, formatCode, undefined, undefined, regionalFormat);
-  }
-  return formatChartVal(Number(value.toPrecision(6)), regionalFormat);
-}
+/** From the text of an automatic label to the end of its line, and to the top of
+ * the plot: the same in the Excel, Word and PowerPoint controls
+ * chart-2332-trendlabels, whose text has 7 and 12 pt. */
+const LABEL_MARGIN_PT = { x: 9, y: 7.5 };
 
-
-function generatedTrendlineLabel(
-  tl: ChartTrendline,
-  stats: ReturnType<typeof linearTrendlineStats>,
-  sourceFormatCode?: string | null,
-  regionalFormat?: string,
-): ChartLabelText[] {
-  if (tl.labelText) return tl.labelText.split(/\r?\n/).map(line => joinLabelText([line]));
-  if (!stats) return [];
-  const formatCode = tl.labelFormatSourceLinked === true
-    ? sourceFormatCode
-    : tl.labelFormatCode;
-  // The formatted numbers keep the positions of their generated group
-  // separators, so the bounded wrapper does not break inside one.
-  const lines: ChartLabelText[] = [];
-  if (tl.dispEq) {
-    const sign = stats.intercept < 0 ? '−' : '+';
-    lines.push(joinLabelText([
-      'y = ', compactTrendlineNumber(stats.slope, formatCode, regionalFormat), `x ${sign} `,
-      compactTrendlineNumber(Math.abs(stats.intercept), formatCode, regionalFormat),
-    ]));
-  }
-  if (tl.dispRSqr) lines.push(joinLabelText(['R² = ', compactTrendlineNumber(stats.rSquared, formatCode, regionalFormat)]));
-  return lines;
-}
-
-
-/** From the end of the line to the end of its text: 9 pt in every PowerPoint
- * control, all with 7 pt text (chart-2332-trend2 and -trend3). */
-const CURVE_LABEL_GAP_PT = 9;
+/** What a label says about a fitted line: a line is a polynomial of order 1. */
+type TrendlineFit = Pick<TrendlineCurve, 'coefficients' | 'rSquared' | 'minX' | 'maxX'>;
 
 /** A coefficient in Office's General format of a trendline label: up to five
  * digits, a leading 0 included, and one digit with an exponent outside 0.0001 to
  * 999999 (PowerPoint control chart-2332-trend3 has 0.1107, 592593, 3E+06 and
  * 6E-07; the exact limits are inferred). */
-function curveNumber(value: number, formatCode: string | null | undefined, regionalFormat?: string): string {
-  if (Number.isNaN(value)) return '#N/A';
+function trendlineNumber(raw: number, formatCode: string | null | undefined, regionalFormat?: string): ChartLabelSource {
+  if (Number.isNaN(raw)) return '#N/A';
   if (formatCode && formatCode.trim().toLowerCase() !== 'general') {
-    return joinLabelText([compactTrendlineNumber(value, formatCode, regionalFormat)]).text;
+    return formatChartValLabel(raw, formatCode, undefined, undefined, regionalFormat);
   }
+  // The rounding of the fit must not decide between two formats.
+  const value = Number(raw.toPrecision(10));
   const size = Math.abs(value);
   if (size > 0 && (size < 1e-4 || size >= 999_999.5)) {
     const [digit, exponent] = value.toExponential(0).split('e');
@@ -82,64 +54,67 @@ function curveNumber(value: number, formatCode: string | null | undefined, regio
   return formatChartVal(Number(value.toFixed(Math.max(0, 5 - whole))), regionalFormat);
 }
 
-/** Text runs of a nonlinear equation and its R², worded like PowerPoint's
- * (control chart-2332-trend3): exponents are raised at two thirds of the size, a
- * factor of one and an added zero are left out (shown there by lines only). */
-function curveLabelRuns(
-  tl: ChartTrendline, { coefficients, rSquared }: TrendlineCurve, fontSizeHpt: number,
+/** The lines of a generated label, worded like Office's (PowerPoint control
+ * chart-2332-trend3): factors of one and added zeros are left out. The parts of
+ * `raised` are exponents. */
+function trendlineLabelLines(
+  tl: ChartTrendline, { coefficients, rSquared, minX, maxX }: TrendlineFit,
   formatCode: string | null | undefined, regionalFormat?: string,
-): ChartTextRun[] {
-  const number = (value: number): string => curveNumber(value, formatCode, regionalFormat);
-  const runs: ChartTextRun[] = [];
-  // Top-aligned, the smaller text stands as high as Office's.
-  const raise = (text: string): void => { runs.push({ text, fontSizeHpt: fontSizeHpt * 2 / 3 }); };
-  const isOne = (value: number): boolean => Math.abs(value - 1) < 1e-12;
-  const factor = (value: number, name: string): string =>
-    `${value < 0 ? '-' : ''}${isOne(Math.abs(value)) ? '' : number(Math.abs(value))}${name}`;
+): Array<Array<{ text: ChartLabelText; raised?: boolean }>> {
+  const number = (value: number): ChartLabelSource => trendlineNumber(value, formatCode, regionalFormat);
+  const factor = (value: number, name: string): ChartLabelText => joinLabelText([
+    value < 0 ? '-' : '', Math.abs(Math.abs(value) - 1) < 1e-12 ? '' : number(Math.abs(value)), name,
+  ]);
+  const lines: ReturnType<typeof trendlineLabelLines> = [];
   if (tl.dispEq) {
-    runs.push({ text: 'y = ' });
     const [constant, rate] = coefficients;
+    const line: typeof lines[number] = [{ text: joinLabelText(['y = ']) }];
+    lines.push(line);
     if (tl.trendlineType === 'exp') {
-      runs.push({ text: factor(constant, 'e') });
-      raise(factor(rate, 'x'));
+      line.push({ text: factor(constant, 'e') }, { text: factor(rate, 'x'), raised: true });
     } else if (tl.trendlineType === 'power') {
-      runs.push({ text: factor(constant, 'x') });
-      raise(number(rate));
+      line.push({ text: factor(constant, 'x') }, { text: joinLabelText([number(rate)]), raised: true });
     } else {
       const log = tl.trendlineType === 'log';
-      const largest = Math.max(...coefficients.map(Math.abs));
-      let started = false;
+      // A term is zero where it adds nothing but rounding to the points: beside
+      // years or dates, a small factor of a high power is not.
+      const reach = log ? 1 : Math.max(Math.abs(minX), Math.abs(maxX));
+      const sizes = coefficients.map((value, power) => Math.abs(value) * reach ** power);
+      const largest = Math.max(...sizes);
       for (let power = coefficients.length - 1; power >= 0; power--) {
         const value = coefficients[power];
-        if (Math.abs(value) <= largest * 1e-12 && !(power === 0 && !started)) continue;
+        const started = line.length > 1;
+        if (sizes[power] <= largest * 1e-12 && (power > 0 || started)) continue;
         const term = started ? Math.abs(value) : value;
-        const joint = started ? (value < 0 ? ' - ' : ' + ') : '';
-        runs.push({ text: joint + (power === 0 ? number(term) : factor(term, log ? 'ln(x)' : 'x')) });
-        if (power > 1) raise(String(power));
-        started = true;
+        line.push({ text: joinLabelText([
+          started ? value < 0 ? ' - ' : ' + ' : '',
+          power === 0 ? number(term) : factor(term, log ? 'ln(x)' : 'x'),
+        ]) });
+        if (power > 1) line.push({ text: joinLabelText([String(power)]), raised: true });
       }
     }
   }
-  if (tl.dispRSqr) runs.push({ text: `${tl.dispEq ? '\n' : ''}R² = ${number(rSquared)}` });
-  return runs;
+  if (tl.dispRSqr) lines.push([{ text: joinLabelText(['R² = ', number(rSquared)]) }]);
+  return lines;
 }
 
 
 function drawTrendlineLabel(
   ctx: CanvasRenderingContext2D,
   tl: ChartTrendline,
-  stats: ReturnType<typeof linearTrendlineStats>,
+  fit: TrendlineFit | null,
   ptToPx: number,
   labelContext?: TrendlineLabelContext,
   sourceFormatCode?: string | null,
-  curve?: TrendlineCurve | null,
 ): void {
   if (!labelContext) return;
-  const labelLines = generatedTrendlineLabel(tl, stats, sourceFormatCode, labelContext.chart.regionalFormat);
-  // Authored text wins over a generated equation.
-  const generatesCurve = curve != null && !tl.labelText && !tl.labelRichRuns?.length
-    && (tl.dispEq === true || tl.dispRSqr === true);
-  if (labelLines.length === 0 && !generatesCurve) return;
+  const generated = !tl.labelText && fit ? trendlineLabelLines(
+    tl, fit, tl.labelFormatSourceLinked === true ? sourceFormatCode : tl.labelFormatCode,
+    labelContext.chart.regionalFormat,
+  ) : [];
+  const labelLines = tl.labelText ? tl.labelText.split(/\r?\n/).map(line => joinLabelText([line]))
+    : generated.map(line => joinLabelText(line.map(part => part.text)));
+  if (labelLines.length === 0) return;
   const lines = labelLines.map(line => line.text);
   const { chart, chartRect, plotRect } = labelContext;
   const fontPx = chartTextFontSizePx(tl.labelFontSizeHpt, ptToPx)
@@ -151,10 +126,15 @@ function drawTrendlineLabel(
   ctx.font = chartFontCss(fontPx, face, bold, italic);
   const lineHeight = fontPx * 1.2;
   const color = tl.labelFontColor ?? chart.dataLabelFontColor;
-  const runs = generatesCurve ? curveLabelRuns(
-    tl, curve, fontPx / ptToPx * 100,
-    tl.labelFormatSourceLinked === true ? sourceFormatCode : tl.labelFormatCode, chart.regionalFormat,
-  ) : tl.labelRichRuns;
+  // Raised text has two thirds of the size and, top-aligned, stands as high as
+  // Office's (PowerPoint control chart-2332-trend3).
+  const runs = tl.labelRichRuns?.length ? tl.labelRichRuns
+    : generated.some(line => line.some(part => part.raised)) ? generated.flatMap((line, index): ChartTextRun[] => [
+      ...(index > 0 ? [{ text: '\n' }] : []),
+      ...line.map(part => ({
+        text: part.text.text, ...(part.raised ? { fontSizeHpt: fontPx / ptToPx * 200 / 3 } : {}),
+      })),
+    ]) : null;
   const rich = runs?.length
       ? resolveRichDataLabelBlock(ctx, {
         runs,
@@ -204,16 +184,11 @@ function drawTrendlineLabel(
     fontPx,
     tl.labelManualLayout,
     labelContext.automaticAnchor,
-    generatesCurve ? CURVE_LABEL_GAP_PT * ptToPx - insets.right : undefined,
+    { right: LABEL_MARGIN_PT.x * ptToPx - insets.right, y: LABEL_MARGIN_PT.y * ptToPx - insets.top },
   );
   if (!placement) return;
 
   ctx.save();
-  if (placement.automatic && !generatesCurve) {
-    ctx.beginPath();
-    ctx.rect(plotRect.x, plotRect.y, plotRect.w, plotRect.h);
-    ctx.clip();
-  }
   const centerX = placement.x + placement.w / 2;
   const centerY = placement.y + placement.h / 2;
   const hasTextBody = tl.labelTextBodyAuthored === true
@@ -247,7 +222,7 @@ function drawTrendlineLabel(
     ptToPx,
     labelContext.shapeRotationDeg ?? 0,
   );
-  const alignment = tl.labelTextAlign ?? (generatesCurve ? 'ctr' : undefined);
+  const alignment = tl.labelTextAlign ?? (generated.length > 0 ? 'ctr' : undefined);
   ctx.textAlign = alignment === 'r' ? 'right' : alignment === 'ctr' ? 'center' : 'left';
   ctx.textBaseline = 'top';
   ctx.fillStyle = color ? `#${color}` : '#595959';
@@ -353,6 +328,17 @@ export function categoryTrendlineAxis(
   } : { range: [1, count], toX: x => toX(x - 1) };
 }
 
+function labelFit(tl: ChartTrendline, xs: readonly number[], ys: readonly number[]): TrendlineFit | null {
+  let fit: TrendlineFit | null;
+  if (tl.trendlineType === 'linear') {
+    const stats = linearTrendlineStats(xs, ys, tl.intercept);
+    fit = stats && {
+      coefficients: [stats.intercept, stats.slope], rSquared: stats.rSquared, minX: Math.min(...xs), maxX: Math.max(...xs),
+    };
+  } else fit = fitTrendlineCurve(xs, ys, tl.trendlineType, tl.order, tl.intercept);
+  return fit?.coefficients.every(Number.isFinite) ? fit : null;
+}
+
 /** Draw a series' `<c:trendline>` regression lines (ECMA-376 §21.2.2.211).
  *  Each trendline is fitted over the series' non-null `(categoryIndex, value)`
  *  points via {@link fitTrendline} and stroked through the chart's
@@ -401,16 +387,6 @@ export function drawSeriesTrendlines(
     });
     if (fit.xs.length < 2) continue;
     if (![...fit.xs, ...fit.ys].every(Number.isFinite)) continue;
-    const candidateStats = tl.trendlineType === 'linear'
-      ? linearTrendlineStats(equationXs, ys, tl.intercept)
-      : null;
-    const stats = candidateStats && [
-      candidateStats.slope,
-      candidateStats.intercept,
-      candidateStats.rSquared,
-    ].every(Number.isFinite)
-      ? candidateStats
-      : null;
     // For a linear fit, forward/backward extend the two endpoints along the
     // fitted slope (in category-index units).
     let fxs = fit.xs; let fys = fit.ys;
@@ -441,12 +417,10 @@ export function drawSeriesTrendlines(
       };
       if (labelContext) paintWithin(ctx, labelContext.plotRect, stroke); else stroke();
     }
-    drawTrendlineLabel(ctx, tl, stats, ptToPx, labelContext ? {
+    drawTrendlineLabel(ctx, tl, tl.dispEq || tl.dispRSqr ? labelFit(tl, equationXs, ys) : null, ptToPx, labelContext ? {
       ...labelContext,
       automaticAnchor: mapped.at(-1),
-    } : undefined, s.valFormatCode, tl.trendlineType === 'linear' || tl.trendlineType === 'movingAvg'
-      || (!tl.dispEq && !tl.dispRSqr) ? null
-      : fitTrendlineCurve(equationXs, ys, tl.trendlineType, tl.order, tl.intercept));
+    } : undefined, s.valFormatCode);
   }
   ctx.setLineDash(prevDash);
 }
