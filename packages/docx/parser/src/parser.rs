@@ -2431,7 +2431,7 @@ impl DocxViewsCursor {
             {
                 return Ok(unit);
             }
-            let bytes = json_bytes(&unit)?;
+            let bytes = json_bytes(&unit).unwrap_or(u64::MAX);
             if let StreamedDocumentUnit::Complete { document } = unit {
                 self.markup_document = Some((document, bytes));
             }
@@ -2440,28 +2440,25 @@ impl DocxViewsCursor {
         }
         if let Some(cursor) = self.final_view.as_mut() {
             let reserved = self.markup_document.as_ref().map_or(0, |(_, bytes)| *bytes);
-            let (unit, ceiling) = match cursor.next_unit(zip) {
-                Ok(StreamedDocumentUnit::Body { body }) => (
-                    Some(StreamedDocumentUnit::FinalViewBody { body }),
-                    ooxml_common::resource::HARD_MAX_DOCX_BODY_CHUNK_JSON_BYTES,
-                ),
+            let unit = match cursor.next_unit(zip) {
+                Ok(StreamedDocumentUnit::Body { body }) => {
+                    Some(StreamedDocumentUnit::FinalViewBody { body })
+                }
                 Ok(StreamedDocumentUnit::Complete { mut document }) => {
                     self.final_view = None;
                     // Revisions and diagnostics describe the source; the
                     // markup view's document reports them.
                     document.revisions = Vec::new();
                     document.diagnostics = Vec::new();
-                    (
-                        Some(StreamedDocumentUnit::FinalViewComplete { document }),
-                        ooxml_common::resource::HARD_MAX_DOCX_BOOTSTRAP_JSON_BYTES,
-                    )
+                    Some(StreamedDocumentUnit::FinalViewComplete { document })
                 }
-                _ => (None, 0),
+                _ => None,
             };
-            if let Some(unit) = unit {
-                if json_bytes(&unit)? <= ceiling.min(room.saturating_sub(reserved)) {
-                    return Ok(unit);
-                }
+            let left = room.saturating_sub(reserved);
+            if let Some(unit) =
+                unit.filter(|unit| json_bytes(unit).is_some_and(|bytes| bytes <= left))
+            {
+                return Ok(unit);
             }
             self.final_view = None;
         }
@@ -2474,21 +2471,12 @@ impl DocxViewsCursor {
     }
 }
 
-/// The bytes of the unit's JSON, without keeping them.
-fn json_bytes(unit: &StreamedDocumentUnit) -> Result<u64, String> {
-    struct Count(u64);
-    impl std::io::Write for Count {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0 += bytes.len() as u64;
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut count = Count(0);
-    serde_json::to_writer(&mut count, unit).map_err(|error| error.to_string())?;
-    Ok(count.0)
+/// The size of the unit's JSON, where the unit is below its own ceiling. It is
+/// written once more for this, by the serializer that sends it: a writer that
+/// only counts would add another copy of the model's serializer to the WASM.
+fn json_bytes(unit: &StreamedDocumentUnit) -> Option<u64> {
+    let bytes = crate::serialize_document_unit(unit, None).ok()?;
+    Some(bytes.len() as u64)
 }
 
 /// Compatibility materializer over the canonical bounded cursor. It is allowed

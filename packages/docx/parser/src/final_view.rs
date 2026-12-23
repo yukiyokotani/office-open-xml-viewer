@@ -33,10 +33,10 @@
 //! - A table without a remaining row is absent, and what stood on both sides
 //!   of it becomes adjacent.
 //!
-//! Two measured details are left out, each seen in one export only: Word adds
-//! up the space on both sides of a table that disappeared instead of taking
-//! the larger one, and the paragraph kept after a nested table at the end of a
-//! cell has its own properties.
+//! Two measured details are left out. Word adds up the space on both sides of
+//! a table that disappeared; layout takes the larger. After a nested table the
+//! paragraph that ends a cell has the properties of a paragraph near it; the
+//! one export that shows it does not tell which.
 //!
 //! What the final view drops still marks a place: deletions, bookmarks and
 //! comment ranges of a dropped row or paragraph move to the paragraph that
