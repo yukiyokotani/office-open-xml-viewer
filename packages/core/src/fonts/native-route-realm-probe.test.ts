@@ -96,3 +96,36 @@ describe('the realm native line-metric proof (the path of every document)', () =
     expect(realm.owned(['10px Route', '10px Route'], 'b')).toBe(true);
   });
 });
+
+describe('the Far East class of an installed family', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** A realm with families that draw only the listed characters; every other
+   * character falls to the sentinel of the font string. */
+  async function judge(drawn: Readonly<Record<string, string>>) {
+    vi.stubGlobal('OffscreenCanvas', class {
+      getContext() {
+        const context = {
+          font: '10px serif',
+          measureText(text: string) {
+            const family = Object.keys(drawn).find((name) => context.font.includes(name));
+            const sentinel = SENTINELS.find((candidate) => context.font.includes(candidate.family));
+            return sentinel && !(family && drawn[family]!.includes(text))
+              ? { width: sentinel.advance * scale, actualBoundingBoxLeft: 0, actualBoundingBoxRight: sentinel.advance * scale,
+                actualBoundingBoxAscent: sentinel.inkUp * scale, actualBoundingBoxDescent: sentinel.inkDown * scale }
+              : { width: 5, actualBoundingBoxLeft: 0, actualBoundingBoxRight: 5, actualBoundingBoxAscent: 1, actualBoundingBoxDescent: 0 };
+          },
+        };
+        return context;
+      }
+    });
+    vi.resetModules();
+    const { nativeFamilyDrawsFarEast } = await import('./native-route-line-metrics.js');
+    return Object.keys(drawn).map((family) => nativeFamilyDrawsFarEast(`"${family}"`));
+  }
+
+  it('is shown by kana, Han or Hangul alone', async () => {
+    expect(await judge({ 'Kana Face': '\u3042', 'Han Face': '\u6f22', 'Hangul Face': '\uac00', 'Latin Face': 'a' }))
+      .toEqual([true, true, true, false]);
+  });
+});

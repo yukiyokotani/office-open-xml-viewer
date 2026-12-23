@@ -473,6 +473,8 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
 function resetLineExtents({ breakerState }: PassOperationState): void {
   breakerState.lineAnchorMetrics = false;
   breakerState.lineTabMetrics = false;
+  breakerState.lineIdeographicSpacePx = 0;
+  breakerState.lineTextPx = 0;
   breakerState.lineHeight = 0;
   breakerState.lineAscent = 0;
   breakerState.lineDescent = 0;
@@ -484,6 +486,13 @@ function resetLineExtents({ breakerState }: PassOperationState): void {
   breakerState.lineGridCountSingle = 0;
   breakerState.lineLatinGridCountSingle = 0;
   breakerState.lineEastAsian = false;
+}
+
+/** Forgets the boxes of the line's items so far. */
+function discardLineBoxes(operationState: PassOperationState): void {
+  const { breakerState } = operationState;
+  resetLineExtents(operationState);
+  breakerState.lineVisibleAscent = breakerState.lineVisibleDescent = breakerState.lineVisibleIntendedSingle = 0;
 }
 
 /** Vertical allocation belongs to the physical line; only a failed gap
@@ -2125,6 +2134,7 @@ function positionMovesLineBox(s: LayoutTextSeg): boolean {
   return s.positionExtendsLineBox !== false
     && (rubyCellOf(s) === undefined || rubyUsesVerticalLine(s));
 }
+const IDEOGRAPHIC_SPACES_RE = /^\u3000+$/u;
 
 /** Union one item's vertical contribution into the open line. */
 function addLineMetrics(
@@ -2153,8 +2163,28 @@ function addLineMetrics(
         breakerState.lineTabMetrics = breakerState.lineHeight === 0;
       }
     } else if (breakerState.lineTabMetrics) {
-      resetLineExtents(operationState);
-      breakerState.lineVisibleAscent = breakerState.lineVisibleDescent = breakerState.lineVisibleIntendedSingle = 0;
+      discardLineBoxes(operationState);
+    }
+  }
+  // WORD_IDEOGRAPHIC_SPACE_LINE_HEIGHT: beside other text of its size or
+  // larger, before or after it, an ideographic space adds nothing.
+  if ('isTab' in s) {
+    // A tab makes the line alone or not at all (above).
+  } else if (!('text' in s) || rubyCellOf(s)) {
+    breakerState.lineIdeographicSpacePx = 0;
+  } else if (s.text !== '' && s.textLayoutService?.libreOfficeLineBoxes !== true) {
+    const sizePx = effectiveFontPx(s);
+    if (IDEOGRAPHIC_SPACES_RE.test(s.text)) {
+      if (sizePx <= breakerState.lineTextPx) return;
+      if (breakerState.lineHeight === 0 || breakerState.lineIdeographicSpacePx > 0) {
+        breakerState.lineIdeographicSpacePx = Math.max(breakerState.lineIdeographicSpacePx, sizePx);
+      }
+    } else {
+      if (breakerState.lineIdeographicSpacePx > 0 && breakerState.lineIdeographicSpacePx <= sizePx) {
+        discardLineBoxes(operationState);
+      }
+      breakerState.lineIdeographicSpacePx = 0;
+      breakerState.lineTextPx = Math.max(breakerState.lineTextPx, sizePx);
     }
   }
   if (h > breakerState.lineHeight) breakerState.lineHeight = h;
