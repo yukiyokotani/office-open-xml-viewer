@@ -28,7 +28,7 @@ const caption = (text) => ({ kind: 'p', style: 'caption', bold: true, lines: [te
 const p = (text, extra = {}) => ({ kind: 'p', ind: IND, text, ...extra });
 
 export default {
-  id: 'docx-155',
+  id: 'docx-157',
   slug: 'paragraph-box-gaps',
   format: 'docx',
   title: 'Space between paragraphs of one box',
@@ -40,7 +40,7 @@ export default {
   ],
   parts: () => docxPackage([
     ...header({
-      id: 'docx-155',
+      id: 'docx-157',
       title: 'Gaps inside a box',
       verify: [
         'Verify: in A, C and D no white band crosses the box; the',
