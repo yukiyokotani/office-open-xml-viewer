@@ -11,7 +11,7 @@ import { textBreakForbidden } from './kinsoku.js';
 import { lineGapModel, type LineGapModel } from './line-gaps.js';
 import type { LayoutSeg, LayoutTextSeg } from './model.js';
 import { gapSegment, justifiedCompressionApplies, markMayHang, type PassOperationState } from './pass-operations.js';
-import { isTabBoundary, onDemandUnitFacts } from './punctuation-on-demand.js';
+import { continuesFixedUnit, isTabBoundary, onDemandUnitFacts } from './punctuation-on-demand.js';
 
 type State = Pick<PassOperationState, 'breakerState' | 'strAdvance' | 'availW' | 'scale' | 'characterGrid'
   | 'kinsoku' | 'overflowPunct' | 'cjkClosingMarkHang' | 'justifiedCompression' | 'justifiedSharesApply' | 'baseRtl' | 'widthPolicy'
@@ -127,8 +127,8 @@ export function justifiedShares(state: State, unit: readonly LayoutSeg[], gapAft
   for (let at = 0; at < end; at += 1) {
     const cell = cells[at]!;
     if (cell.text === ' ') continue;
-    if (eastAsian(cell.text) && eastAsian(previous?.text)) {
-      const segment = items[cell.item] as LayoutTextSeg;
+    const segment = items[cell.item] as LayoutTextSeg;
+    if (eastAsian(cell.text) && eastAsian(previous?.text) && !continuesFixedUnit(segment, cell.start)) {
       neighbourEmPx += (segment.fontSize * charScaleFactor(segment) + (segment.charSpacing ?? 0)) * scale;
     }
     previous = cell;
