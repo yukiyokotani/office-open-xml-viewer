@@ -329,18 +329,18 @@ describe('WORD_RTL_LINE_END_SPACE_HANGS', () => {
     const hebrew = Array.from({ length: 20 }, () => '\u05d0\u05d1\u05d2\u05d3').join(' ');
     for (const settings of MODES) {
       // Seven words justified across the band, the space hanging outside.
-      const [justified] = lines(para([textRun(hebrew)], 'both', rtl), settings);
+      const [justified] = lines(para([textRun(hebrew, { rtl: true })], 'both', rtl), settings);
       expect(start(justified!)).toBeCloseTo(35);
       expect(end(justified!)).toBeCloseTo(380);
       // A 340 pt single word with its space (350 pt) fits the 345 pt band and
       // stays at the start edge.
       const word = '\u05d0'.repeat(34);
-      const [single] = lines(para([textRun(`${word} ${word}`)], 'both', rtl), settings);
+      const [single] = lines(para([textRun(`${word} ${word}`, { rtl: true })], 'both', rtl), settings);
       expect(characters(single!)).toHaveLength(34);
       expect(end(single!)).toBeCloseTo(380);
       expect(start(single!)).toBeCloseTo(40);
       // highKashida: the line-end space hangs as well.
-      const [kashida] = lines(para([textRun(hebrew)], 'highKashida', rtl), settings);
+      const [kashida] = lines(para([textRun(hebrew, { rtl: true })], 'highKashida', rtl), settings);
       expect(end(kashida!)).toBeCloseTo(380);
       expect(start(kashida!)).toBeCloseTo(35);
       // Latin text keeps its line-end space at the right of its run, where it
@@ -685,6 +685,58 @@ describe('the space before a soft line end', () => {
       const placed = characters(first!);
       const last = placed.findIndex(({ character }) => character !== 'a') - 1;
       expect(placed[last + 1]!.xPt - placed[last]!.xPt - 10, `mode ${settings?.compatibilityMode}`).toBeCloseTo(20);
+    }
+  });
+
+  /** The left edge of the visible text; the band runs from 20 to 380. */
+  const left = (line: LineLayout): number => Math.min(...characters(line).map(({ xPt }) => xPt));
+  const right = (line: LineLayout): number => Math.max(...characters(line).map(({ xPt }) => xPt)) + 10;
+
+  it('hangs whole on an unjustified right-to-left line where it leaves the text', () => {
+    for (const settings of MODES) {
+      for (const [text, rtl] of [[WORDS, false], [WORDS, true], [hebrew, true]] as const) {
+        const at = (alignment: 'left' | 'center' | 'right') =>
+          lines(para([textRun(text, { rtl })], alignment, { bidi: true }), settings)[0]!;
+        const label = `${text.slice(0, 4)} rtl ${rtl} mode ${settings?.compatibilityMode}`;
+        expect(left(at('right')), label).toBeCloseTo(20);
+        expect(left(at('center')) + right(at('center')), label).toBeCloseTo(400);
+        expect(right(at('left')), label).toBeCloseTo(380);
+      }
+    }
+  });
+
+  it('is part of a right-to-left line where its unmarked run follows right-to-left text', () => {
+    const apart = hebrew.split(' ').flatMap((word) => [textRun(word, { rtl: true }), textRun(' ')]);
+    for (const settings of MODES) {
+      const mode15 = settings?.compatibilityMode === 15;
+      for (const alignment of ['right', 'both'] as const) {
+        const label = `${alignment} mode ${settings?.compatibilityMode}`;
+        expect(left(lines(para(apart, alignment, { bidi: true }), settings)[0]!), label).toBeCloseTo(30);
+        // Before mode 15 the space of one unmarked run stays with its text.
+        expect(left(lines(para([textRun(hebrew)], alignment, { bidi: true }), settings)[0]!), label)
+          .toBeCloseTo(mode15 ? 20 : 30);
+      }
+    }
+  });
+
+  it('stays between the texts of a justified right-to-left line', () => {
+    const source = [textRun(`${hebrew.slice(0, 24)} `, { rtl: true }), textRun(WORDS)];
+    for (const settings of MODES) {
+      const [first] = lines(para(source, 'both', { bidi: true }), settings);
+      const latin = characters(first!).filter(({ character }) => character === 'a');
+      const seamPt = Math.min(...characters(first!).filter(({ character }) => character !== 'a').map(({ xPt }) => xPt))
+        - Math.max(...latin.map(({ xPt }) => xPt)) - 10;
+      expect([left(first!), right(first!)], `mode ${settings?.compatibilityMode}`)
+        .toEqual([expect.closeTo(20), expect.closeTo(380)]);
+      expect(seamPt).toBeGreaterThan(19.99);
+    }
+  });
+
+  it('is part of a left-to-right line where a w:rtl run of its own follows Latin text', () => {
+    const source = [textRun(WORDS.slice(0, 29)), textRun(' ', { rtl: true }), textRun(hebrew.replaceAll(' ', ''), { rtl: true })];
+    for (const settings of MODES) {
+      const [first] = lines(para(source, 'right'), settings);
+      expect(right(first!), `mode ${settings?.compatibilityMode}`).toBeCloseTo(370);
     }
   });
 });

@@ -874,6 +874,17 @@ interface RtlInteriorSpace {
 const isLineEndSpaces = (segment: MeasuredLinePlanSegment | undefined): boolean =>
   segment?.kind === 'text' && /^ +$/u.test(segment.text);
 
+/** Whether the spaces that end a soft-wrapped line are part of it rather than
+ * hang: spaces of a run against the paragraph's direction that follow a run of
+ * the other direction or, before mode 15, the right-to-left text of their own
+ * run on a right-to-left line (lineLevelParts). */
+function endSpacesStayInLine(segments: readonly MeasuredLinePlanSegment[], baseRtl: boolean, beforeMode15: boolean): boolean {
+  const runRtl = (segment: MeasuredLinePlanSegment | undefined) => segment?.kind === 'text' && segment.rtl === true;
+  const last = segments.at(-1);
+  if (runRtl(last) === baseRtl) return false;
+  return isLineEndSpaces(last) ? runRtl(segments.at(-2)) === baseRtl : baseRtl && beforeMode15;
+}
+
 /** WORD_RTL_LINE_END_SPACE_HANGS: where a right-to-left line's line-end
  * U+0020 spaces are drawn. Spaces at the line's right extreme (spaces-only
  * segments drawn rightmost, then the right end of a left-to-right segment)
@@ -2080,8 +2091,14 @@ export function planLine(input: PlanLineInput): LineLayout {
     throw new TypeError('Selected native source bundle lost projectable SPACE geometry');
   }
   const orderModel = paragraphLineOrderModel(input);
+  // lineLevelParts divides no native unit. Before mode 15 the spaces that end
+  // right-to-left text stay with it all the same.
+  const nativeEndSpacesLeave = chargedNativeUnits && !(input.lineEndJustificationBeforeMode15 === true
+    && lastSegment?.kind === 'text' && lastSegment.nativeBaseDirection === 'rtl');
   const resolved = preparedSourceCells
-    ? computeLineSourceCellOrder(descriptors, preparedSourceCells.projection, input.baseRtl, orderModel) : undefined;
+    ? computeLineSourceCellOrder(descriptors, preparedSourceCells.projection, input.baseRtl, orderModel,
+      softWrapped && !isLineEndSpaces(lastSegment) && !nativeEndSpacesLeave)
+    : undefined;
   if (hasChargedNativeSpace && resolved?.view !== 'cells') {
     throw new TypeError('Selected native source bundle lost its authored host projection');
   }
@@ -2113,7 +2130,9 @@ export function planLine(input: PlanLineInput): LineLayout {
   // between other segments cannot hang and stay in the line.
   // Those of a soft-wrapped left-to-right line that holds right-to-left text
   // hang at its right alone; none stands at its left (lineLevelParts).
-  const mixedLineEnd = bidi && softWrapped && wordLineEndSpaceHangs(input.baseRtl, input.wordWrap !== false);
+  const endSpacesStay = softWrapped && !input.runDirectionUnauthored
+    && endSpacesStayInLine(parentSegments, input.baseRtl, input.lineEndJustificationBeforeMode15 === true && !nativeEndSpacesLeave);
+  const mixedLineEnd = bidi && softWrapped && !endSpacesStay && wordLineEndSpaceHangs(input.baseRtl, input.wordWrap !== false);
   const rtlLineEnd = rtlVisibleEdge || mixedLineEnd
     ? resolveRtlLineEndSpaces(segments, visual)
     : { rightPt: 0, leftPt: 0, interior: [] as RtlInteriorSpace[] };
@@ -2126,10 +2145,13 @@ export function planLine(input: PlanLineInput): LineLayout {
   const rtlInteriorAbsorbPt = applyJustify
     ? Math.min(rtlInteriorPt, Math.max(0, -(lineSlackPt + rtlHangingSpacePt))) : 0;
   // A lowKashida line keeps its line-end space inside the band while it fits
-  // there, as an unjustified line does: Word spreads lowKashida lines only in
+  // there, as a last line does: Word spreads lowKashida lines only in
   // part, and spreading the hanging space too moves them farther from it
   // (blk-0898-bidi-fit lowKashida rows). Only an overflow hangs.
-  const rtlHangsWhole = applyJustify && (mixedLineEnd || input.alignment !== 'lowKashida');
+  // So does a line whose spaces belong to it; other soft line ends hang theirs
+  // whole under every alignment.
+  const rtlHangsWhole = mixedLineEnd ? applyJustify
+    : input.alignment !== 'lowKashida' && (softWrapped ? !endSpacesStay : applyJustify);
   const rtlHangCreditPt = rtlHangsWhole
     ? rtlHangingSpacePt : Math.min(rtlHangingSpacePt, Math.max(0, -lineSlackPt));
   const rtlJustifySlackBonusPt = rtlHangCreditPt + rtlInteriorAbsorbPt;
@@ -2348,19 +2370,22 @@ export function planLine(input: PlanLineInput): LineLayout {
   }
 
   // WORD_RTL_LINE_END_SPACE_HANGS admitted this line by its visible width.
-  // A justified line (lowKashida excepted, see rtlHangsWhole) hangs its
-  // line-end spaces outside the band in full; an unjustified or lowKashida
-  // one keeps them inside while they fit and hangs only the
-  // overflow, right side first. Overflow left after hanging is absorbed into
+  // Where rtlHangsWhole, the line-end spaces hang outside the band in full;
+  // elsewhere they stay inside while they fit and only the overflow hangs,
+  // right side first. Overflow left after hanging is absorbed into
   // the spaces drawn between segments: the next segment on each one's drawn
   // side moves over it, so the visible text stays inside the band.
   let rtlRightHangPt = 0;
+  // What an unjustified line hangs past its edges beyond any overflow.
+  let looseLeftPt = 0;
+  let looseRightPt = 0;
   if (rtlVisibleEdge || mixedLineEnd) {
     const overflowPt = distributedWidthPt - lineSlackPt;
     rtlRightHangPt = rtlHangsWhole ? rtlLineEnd.rightPt : Math.min(Math.max(0, overflowPt), rtlLineEnd.rightPt);
     const leftHangPt = rtlHangsWhole
       ? rtlLineEnd.leftPt
       : Math.min(Math.max(0, overflowPt - rtlRightHangPt), rtlLineEnd.leftPt);
+    if (rtlVisibleEdge && rtlHangsWhole && !applyJustify) [looseLeftPt, looseRightPt] = [leftHangPt, rtlRightHangPt];
     let residualPt = overflowPt - rtlRightHangPt - leftHangPt;
     for (const { owner, widthPt } of rtlLineEnd.interior) {
       if (!(residualPt > 1e-9)) break;
@@ -2412,9 +2437,9 @@ export function planLine(input: PlanLineInput): LineLayout {
   const drawnWidthPt = naturalWidthPt + distributedWidthPt;
   const alignmentSlackPt = lineSlackPt - distributedWidthPt + trailingSeparatorPt;
   const naturalAlignmentOffsetPt = edge === 'right'
-    ? alignmentSlackPt
+    ? alignmentSlackPt + looseRightPt
     : edge === 'center' || centreUnjustified
-      ? alignmentSlackPt / 2
+      ? (alignmentSlackPt + looseRightPt - looseLeftPt) / 2
       // A right-to-left justified line that distributes nothing (a single word,
       // or a label alone before a tab moved by WORD_TAB_GLUED_TO_FOLLOWING_TEXT,
       // soft-wrapped or not) stays at its start edge (blk-0898-tabs-move R rows).
@@ -2422,7 +2447,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         // Right-hanging line-end spaces pass the start edge; the visible text
         // keeps it (blk-0898-kfit6 final lines keep their space inside).
         ? alignmentSlackPt + rtlRightHangPt
-        : 0;
+        : -looseLeftPt;
   const lineStartPt = lineLeftPt + physicalStartOffsetPt;
   const alignmentOffsetPt = input.decimalAutoTabPt === undefined
     ? naturalAlignmentOffsetPt
