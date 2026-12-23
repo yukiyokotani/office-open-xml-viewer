@@ -2082,7 +2082,8 @@ function* paintBarChart(
   // (inferred from the area controls, no control covers a combo). Paint them before columns so the
   // later bar group remains visible, matching Excel's foreground columns for
   // this mixed-family layout.
-  for (let si = 0; si < areaSeries.length; si++) {
+  for (let at = 0; at < areaSeries.length; at++) {
+    const si = chart.firstAreaInFront ? areaSeries.length - 1 - at : at;
     const series = areaSeries[si];
     const pointOverrides = indexPointOverrides(series.dataPointOverrides);
     const chartIndex = sourceSeriesIndices.get(series) ?? si;

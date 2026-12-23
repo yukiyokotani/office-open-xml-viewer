@@ -806,6 +806,10 @@ pub struct ChartModel {
     /// angle. Only OpenDocument has this direction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counter_clockwise: Option<bool>,
+    /// Of the areas that are not stacked, the first series is painted last. Only
+    /// OpenDocument charts have this order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_area_in_front: Option<bool>,
     // ── Chart text font faces (CH10) ────────────────────────────────────────
     /// `<c:catAx><c:txPr>…<a:latin typeface>` tick-label font.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -3565,6 +3565,7 @@ pub(super) fn parse_classic_impl(
         hole_size,
         first_slice_angle,
         counter_clockwise: None,
+        first_area_in_front: None,
         cat_axis_font_face,
         val_axis_font_face,
         cat_axis_title_font_face: cat_axis_title_face,
