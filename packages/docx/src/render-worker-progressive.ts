@@ -76,12 +76,11 @@ function publicationOf(
   layout: DocumentLayout | DeepReadonly<DocumentLayout>,
   exact: boolean,
   source: LayoutSourceStore,
-  showTrackedChanges: boolean | undefined,
   review: RenderWorkerReviewIndexInput,
   unchangedPages: number,
 ): RenderWorkerLayoutPublication {
   return {
-    ...projectRenderWorkerLayoutMeta(layout, source, review, { provisional: true, showTrackedChanges }),
+    ...projectRenderWorkerLayoutMeta(layout, source, review, { provisional: true }),
     exact,
     unchangedPages,
   };
@@ -137,8 +136,7 @@ export async function paginateRenderWorkerDocumentProgressively(
         }
         publishedLayout = retainedPreview;
         markProvisionalLayout(retainedPreview);
-        publisher.publish(publicationOf(
-          preview.layout, preview.exact, source, layoutOptions.showTrackedChanges, review, unchangedPages));
+        publisher.publish(publicationOf(preview.layout, preview.exact, source, review, unchangedPages));
       },
     },
   );

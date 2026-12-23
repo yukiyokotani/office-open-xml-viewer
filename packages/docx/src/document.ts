@@ -2049,7 +2049,7 @@ export class DocxDocument {
       : undefined;
     this._commentAnchorRanges ??= collectLayoutSourceCommentRangesIfPresent(
       comments,
-      layoutViewSource(this._source, active?.showTrackedChanges),
+      layoutViewSource(layout, this._source),
       this._reviewProjectionIndex.renderedRunIndex,
       {
         ...projectionOptions,
@@ -2100,7 +2100,7 @@ export class DocxDocument {
     if (!ranges) {
       const index = reviewProjectionIndexForDocument(layout);
       ranges = collectLayoutSourceCommentRangesIfPresent(
-        comments, layoutViewSource(this._source, requested.showTrackedChanges), index.renderedRunIndex, {
+        comments, layoutViewSource(layout, this._source), index.renderedRunIndex, {
         ...(isProvisionalLayout(layout) ? { completedSourceKeys: index.completedSourceKeys } : {}),
         cardOwners: {
           sourcePages: index.sourcePages,
@@ -2143,7 +2143,7 @@ export class DocxDocument {
       : undefined;
     this._revisionAnchorRanges ??= collectLayoutSourceRevisionRangesIfPresent(
       revisions,
-      layoutViewSource(this._source, active?.showTrackedChanges),
+      layoutViewSource(layout, this._source),
       this._reviewProjectionIndex.renderedRunIndex,
       // A deletion's stand-in is text, as in the worker's projection.
       { ...projectionOptions, textRunIndex: this._reviewProjectionIndex.textRunIndex },

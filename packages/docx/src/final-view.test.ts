@@ -16,9 +16,11 @@ import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.
 import { docxRenderedTextUsages } from './document-content.js';
 import { finalViewSourceOf } from './layout/final-view-source.js';
 import type { LayoutSourceStore } from './layout/layout-source-store.js';
+import { normalizeLayoutOptions } from './layout/options.js';
 import { documentOutlineForView } from './outline.js';
 import { prepareMathRuns } from './renderer.js';
 import { renderWorkerLayoutMeta } from './render-worker-metadata.js';
+import { paginateRenderWorkerDocumentProgressively } from './render-worker-progressive.js';
 import { retainRenderWorkerDocumentLayout } from './render-worker-layout.js';
 import { textRunsForSelectedPage } from './text-run-projection.js';
 import init, { DocxArchive } from './wasm/docx_parser.js';
@@ -163,6 +165,22 @@ describe('final view of deleted paragraph marks and rows', () => {
     };
     expect(paths(false)).toEqual([['0'], new Set(['0'])]);
     expect(paths(true)).toEqual([['1'], new Set(['0', '2'])]);
+  });
+
+  it('resolves the anchors of a page published before the end against its view', async () => {
+    const { source, document } = await load(p(deleted('first'), MARK)
+      + p('<w:commentRangeStart w:id="7"/>' + run('commented')
+        + '<w:commentRangeEnd w:id="7"/><w:r><w:commentReference w:id="7"/></w:r>')
+      + Array.from({ length: 200 }, (_, index) => p(run(`line ${index}`))).join(''));
+    const services = createLayoutServices(source, { measureContext: measureContext() });
+    const retained = retainRenderWorkerDocumentLayout(source, services, 0);
+    const published: string[] = [];
+    await paginateRenderWorkerDocumentProgressively(retained, source, {
+      progress: () => {},
+      publish: ({ commentAnchorRanges }) => { published.push(JSON.stringify(commentAnchorRanges)); },
+    }, normalizeLayoutOptions(0, 0, false), undefined, { comments: document.comments!, revisions: [] });
+    expect(published.length).toBeGreaterThan(0);
+    for (const ranges of published) expect(ranges).toContain('"path":[0');
   });
 
   it('prepares the face that a joined run takes from the next paragraph', async () => {

@@ -1,3 +1,4 @@
+import { markFinalViewLayout } from './final-view-source.js';
 import { scaleInternalLimit } from '@silurus/ooxml-core/worker';
 import { layoutLimitScaleOf } from './runtime-state.js';
 import {
@@ -8810,9 +8811,10 @@ export function* paginateBodySteps(
   // The one place where a layout variant takes its view's blocks: a final view
   // with a source of its own (final-view-source.ts) is laid out from it.
   const viewServices = layoutViewServices(services, options.showTrackedChanges);
-  if (viewServices !== services) {
+  const finalView = viewServices === services ? undefined : layoutSourceStoreOf(viewServices)!;
+  if (finalView) {
     services = viewServices;
-    input = layoutSourceStoreOf(services)!.bodyLayoutInput;
+    input = finalView.bodyLayoutInput;
   }
   const maxPages = bodyLayoutPageLimit(layoutLimitScaleOf(services));
   let policy = new NoteOverflowPolicy();
@@ -8852,6 +8854,7 @@ export function* paginateBodySteps(
                 ...composed,
                 pages: Object.freeze(composed.pages.slice(0, count)),
               }) as DocumentLayout;
+              if (finalView) markFinalViewLayout(publishable, finalView);
               observer.onPages(publishable, processedEntries);
               publishedPages = count;
             } catch {
@@ -8945,7 +8948,9 @@ export function* paginateBodySteps(
     });
     seed = null;
     const converged = (yield* convergence).result;
-    return composeBodyPaginationResult(converged, input, owners, options, true);
+    const layout = composeBodyPaginationResult(converged, input, owners, options, true);
+    if (finalView) markFinalViewLayout(layout, finalView);
+    return layout;
   };
   // Moving placed lines for a float feeds the placement of the floats that
   // follow them, so a body can cycle that has a layout without those rules.

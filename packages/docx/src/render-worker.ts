@@ -657,9 +657,7 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
           comments: model.comments ?? [],
           footnotes: model.footnotes ?? [],
           endnotes: model.endnotes ?? [],
-          ...projectRenderWorkerLayoutMeta(
-            layout, source, reviewIndexInput, { showTrackedChanges: layoutOptions.showTrackedChanges },
-          ),
+          ...projectRenderWorkerLayoutMeta(layout, source, reviewIndexInput),
           ...(source.fatalParse === null
             ? {}
             : { partFailure: { message: clampPartFailureMessage(source.fatalParse.message) } }),

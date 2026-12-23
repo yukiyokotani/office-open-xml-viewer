@@ -181,7 +181,7 @@ export function createLayoutServices(
     readonly reuseParagraphsAcrossLoads?: boolean;
   } = {},
 ): LayoutServices {
-  const source = isLayoutSourceStore(input) ? input : layoutSourceStore(input);
+  const markupSource = isLayoutSourceStore(input) ? input : layoutSourceStore(input);
   // Main-thread layout must use an element-backed canvas when one is available:
   // OpenType `vert` of faces the library did not register (installed, generic,
   // fallback) is selected only through the canvas element's CSS feature state,
@@ -360,13 +360,13 @@ export function createLayoutServices(
     ...localMetrics,
     ...options.fontMetrics,
   });
-  const cjkFallback = layoutCjkFallback(source, options.cjkFallback);
-  const finalView = finalViewSourceOf(source);
+  const cjkFallback = layoutCjkFallback(markupSource, options.cjkFallback);
+  const finalView = finalViewSourceOf(markupSource);
   const createViewServices = (
-    viewSource: LayoutSourceStore,
+    source: LayoutSourceStore,
     math?: ReturnType<typeof finalViewMathResources>,
   ): LayoutServices => {
-    const services = createProductionLayoutServices(viewSource, {
+    const services = createProductionLayoutServices(source, {
       ...options,
       ...math,
       cjkFallback,
@@ -403,14 +403,14 @@ export function createLayoutServices(
     // Body layout and text measurement share one immutable resource snapshot,
     // including caller-supplied or decoded embedded font metrics.
     const fontMetrics = services.text.fontMetrics ?? inputFontMetrics;
-    attachLayoutSourceStore(services, viewSource);
+    attachLayoutSourceStore(services, source);
     attachLayoutLimitScale(services, options.internalLimitScale ?? 1);
     if (advancePlanner !== null) attachTextAdvancePlanner(services, advancePlanner);
     if (options.vertAliases) attachVertAliasSession(services, options.vertAliases);
     attachBodyLayoutKernel(
       services,
       createConcreteBodyLayoutKernel(
-        viewSource,
+        source,
         context,
         fontMetrics,
         cjkFallback,
@@ -418,10 +418,10 @@ export function createLayoutServices(
     );
     return services;
   };
-  const services = createViewServices(source);
+  const services = createViewServices(markupSource);
   if (finalView) {
     attachFinalViewServices(services, createViewServices(finalView, options.mathResources
-      && finalViewMathResources(source, finalView, options.mathResources, options.mathDrawables)));
+      && finalViewMathResources(markupSource, finalView, options.mathResources, options.mathDrawables)));
   }
   return services;
 }

@@ -23,13 +23,9 @@ export function projectRenderWorkerLayoutMeta(
   layout: DeepReadonly<DocumentLayout>,
   documentSource: LayoutSourceStore,
   review: RenderWorkerReviewIndexInput,
-  options: Readonly<{
-    provisional?: boolean;
-    /** The view `layout` was built for: its anchors are positions in it. */
-    showTrackedChanges?: boolean;
-  }> = {},
+  options: Readonly<{ provisional?: boolean }> = {},
 ): DocumentLayoutMeta {
-  const source = layoutViewSource(documentSource, options.showTrackedChanges);
+  const source = layoutViewSource(layout, documentSource);
   const hasComments = review.comments.length > 0;
   const hasRevisions = review.revisions.length > 0;
   const reviewIndex = hasComments || hasRevisions
@@ -99,7 +95,7 @@ export function renderWorkerLayoutMeta(
     doc.defaultCurrentDateMs,
     showTrackedChanges,
   ));
-  return projectRenderWorkerLayoutMeta(layout, source, review, { showTrackedChanges });
+  return projectRenderWorkerLayoutMeta(layout, source, review);
 }
 
 const COMMENT_ANCHORS_BY_LAYOUT = new WeakMap<object, Pick<
@@ -125,9 +121,7 @@ export function renderWorkerCommentAnchors(
   ));
   let anchors = COMMENT_ANCHORS_BY_LAYOUT.get(layout);
   if (!anchors) {
-    const meta = projectRenderWorkerLayoutMeta(
-      layout, source, { comments: review.comments, revisions: [] }, { showTrackedChanges },
-    );
+    const meta = projectRenderWorkerLayoutMeta(layout, source, { comments: review.comments, revisions: [] });
     anchors = {
       commentAnchorRanges: meta.commentAnchorRanges,
       commentAnchorPlacements: meta.commentAnchorPlacements,

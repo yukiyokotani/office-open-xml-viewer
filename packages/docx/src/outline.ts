@@ -140,5 +140,6 @@ export function documentOutlineForView(
   const source = layoutSourceStoreOf(services);
   const store = layoutVariantStoreOf(services);
   if (!source || !store) throw new Error('Document layout services are not initialized');
-  return documentOutline(layoutViewSource(source, input.showTrackedChanges), store.layoutFor(layoutOptionsForRender(input)));
+  const layout = store.layoutFor(layoutOptionsForRender(input));
+  return documentOutline(layoutViewSource(layout, source), layout);
 }
