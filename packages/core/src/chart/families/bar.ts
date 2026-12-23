@@ -2725,7 +2725,7 @@ export function renderBarChart(
       // Series bound to the secondary axis map through its scale; others use
       // the primary (bar) value axis.
       const yOf = overlayYMap(s);
-      const { lineScale, lineCount, lineX } = overlayGeometry(s);
+      const { lineCount, lineX } = overlayGeometry(s);
       const plotted = (ci: number): number => overlayValue(s, ci);
       const sourceIndex = sourceSeriesIndices.get(s) ?? si;
       const varyingLinePaint = chartSeriesVariesByPoint(chart, sourceIndex);
