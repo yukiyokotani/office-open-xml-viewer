@@ -8,6 +8,7 @@ import {
   defaultDpr,
   isHTMLCanvas,
   isOptionalImageCodecUnavailableError,
+  isTerminalImageAcquisitionError,
   PT_TO_PX,
   chartImageFillKey,
   chartImageFillNeedsRenderedSize,
@@ -35,7 +36,6 @@ import type {
 } from '../layout/types.js';
 import {
   decodeRaster,
-  isTerminalImageAcquisitionError,
   preloadPaintImages,
   imageKey,
   drawingMLTileCellKey,

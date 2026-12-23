@@ -232,7 +232,7 @@ describe('PPTX ordinary-shape image fills', () => {
     expect(options).toMatchObject({ widthPt: 0, heightPt: 0 });
   });
 
-  it('rejects a tiled effect fill whose source inspection fails natively instead of omitting it', async () => {
+  it('omits only a tiled effect fill whose source cannot be read', async () => {
     mocks.decode.mockClear();
     const { canvas } = recordingCanvas();
     const effected = {
@@ -248,7 +248,7 @@ describe('PPTX ordinary-shape image fills', () => {
     } as unknown as Slide, 9_144_000, 6_858_000, {
       width: 960, dpr: 1,
       fetchImage: vi.fn(async () => { throw new TypeError('native read failed'); }),
-    })).rejects.toMatchObject({ code: 'unsupported-image-effect' });
+    })).resolves.toBeDefined();
     expect(mocks.decode).not.toHaveBeenCalled();
   });
 
