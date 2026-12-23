@@ -253,11 +253,83 @@ pub(crate) struct Axis {
     pub auto_label_skip: bool,
     /// AxcExt.fDateAxis: a date axis, not a category axis.
     pub date_axis: bool,
+    pub dates: DateUnits,
     /// AxcExt.fAutoDate: Excel chooses between the two by the data.
     pub auto_date: bool,
     /// XmlTkNoMultiLvlLbl: only the innermost level of the categories is shown.
     pub no_multi_level: bool,
     pub format: Format,
+}
+
+/// What an AxcExt record states for a date axis, `None` for automatic.
+///
+/// The bounds have flags for that, but Excel leaves fAutoMajor, fAutoMinor and
+/// fAutoBase at 0 for automatic units too and stores the value of the moment of
+/// saving. It tells them by a token in the CrtMlFrt of the axis: a control of
+/// the same interval, once automatic and once fixed, differs in nothing else.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct DateUnits {
+    /// Dates in units of `base`, automatic or not.
+    pub min: Option<u16>,
+    pub max: Option<u16>,
+    /// Count and DateUnit (2.5.66).
+    pub major: Option<(u16, u16)>,
+    pub minor: Option<(u16, u16)>,
+    pub base: Option<u16>,
+    /// AxcExt.duBase, whether automatic or not.
+    pub stored_base: u16,
+}
+
+impl DateUnits {
+    /// AxcExt (2.4.9).
+    fn read(data: &[u8]) -> Option<Self> {
+        let at = |field: usize| u16_at(data, field * 2).ok();
+        let flags = at(8)?;
+        let fixed = |flag: u16| flags & flag == 0;
+        Some(Self {
+            min: at(0).filter(|_| fixed(1)),
+            max: at(1).filter(|_| fixed(2)),
+            major: at(2).zip(at(3)).filter(|_| fixed(4)),
+            minor: at(4).zip(at(5)).filter(|_| fixed(8)),
+            base: at(6).filter(|_| fixed(0x20)),
+            stored_base: at(6)?,
+        })
+    }
+}
+
+/// The tags of the tokens in the chain of an axis (CrtMlFrt, 2.4.70, with
+/// xmltkParent 0x0004), and the first byte of each value.
+fn axis_tokens(data: &[u8]) -> Vec<(u16, u8)> {
+    let mut tokens = Vec::new();
+    // FrtHeader, cb, recordVersion and unused, xmltkParent.
+    if data.get(18..20) != Some(&[4, 0][..]) {
+        return tokens;
+    }
+    let mut at = 20usize;
+    while let (Some(&[kind, _, low, high]), Some(value)) = (
+        data.get(at..).and_then(|rest| rest.first_chunk::<4>()),
+        data.get(at.saturating_add(4)..),
+    ) {
+        // XmlTkHeader.drType: Boolean, double, DWORD, string or token.
+        let length = match kind {
+            2 | 6 => 2,
+            3 => 12,
+            4 => 4,
+            5 => match value.first_chunk::<4>() {
+                Some(count) => (u32::from_le_bytes(*count) as usize)
+                    .saturating_mul(2)
+                    .saturating_add(4),
+                None => break,
+            },
+            _ => break,
+        };
+        let Some(&first) = value.get(..length).and_then(|value| value.first()) else {
+            break;
+        };
+        tokens.push((u16::from_le_bytes([low, high]), first));
+        at = at.saturating_add(4).saturating_add(length);
+    }
+    tokens
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -827,6 +899,7 @@ pub(crate) fn read(
                     let flags = u16_at(record.data, 16).unwrap_or(0);
                     axis.date_axis = flags & 0x10 != 0;
                     axis.auto_date = flags & 0x80 != 0;
+                    axis.dates = DateUnits::read(record.data).unwrap_or_default();
                 }
             }
             id::CAT_LAB => {
@@ -836,12 +909,20 @@ pub(crate) fn read(
                 }
             }
             id::CRT_ML_FRT => {
-                // MS-XLS 2.5.322, alone in the chain of a category axis: FrtHeader,
-                // cb, xmltkParent 0x0004, then the token with a Boolean.
+                // It follows the AxcExt of its axis.
                 if let Some(axis) = stack.last_mut().and_then(|b| b.axis.as_mut()) {
-                    let token = record.data.get(18..25);
-                    axis.no_multi_level |=
-                        token.is_some_and(|t| matches!(t, [4, 0, 2, _, 0x2e, 0, on] if *on != 0));
+                    for (tag, value) in axis_tokens(record.data) {
+                        match tag {
+                            // XmlTkNoMultiLvlLbl, a Boolean.
+                            0x2e => axis.no_multi_level = value != 0,
+                            // XmlTkMajorUnitFrt, XmlTkMinorUnitFrt and
+                            // XmlTkBaseTimeUnitFrt: see `DateUnits`.
+                            0x53 => axis.dates.major = None,
+                            0x54 => axis.dates.minor = None,
+                            0x5f => axis.dates.base = None,
+                            _ => {}
+                        }
+                    }
                 }
             }
             id::VALUE_RANGE => {

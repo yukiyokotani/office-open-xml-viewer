@@ -308,6 +308,9 @@ fn with_context<R>(
         points.map(|point| point.map(format)).collect()
     };
     let palette = Palette {
+        date1904: records
+            .iter()
+            .any(|r| r.kind == 0x0022 && r.data.starts_with(&[1, 0])),
         format_record: &format_record,
         source_format: &source_format,
         point_formats: &point_formats,
