@@ -163,6 +163,37 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
         .toEqual([...above ? [[0, 0]] : [], [8, 220], [4, 220]]);
     });
 
+    describe('on a page in two columns', () => {
+      const columns = { count: 2, spacePt: 10, equalWidth: true, cols: [] };
+      /** `count` rows of `size` lines, each with notes of `noteLines` lines at the lines `refs`. */
+      const rowsWithNotes = (count: number, size: number, refs: readonly number[], noteLines: number, minimumPt?: number) => {
+        const ids = (index: number) => refs.map((_, at) => `n${index * refs.length + at + 1}`);
+        return {
+          rows: Array.from({ length: count }, (_, index) => row([paras('l', size).map((entry, line) => ({
+            ...entry, runs: [...entry.runs, ...refs.flatMap((ref, at) => (ref === line ? [referring(ids(index)[at]!)] : []))],
+          }))], minimumPt)),
+          notes: Array.from({ length: count }, (_, index) => ids(index)).flat()
+            .map((id) => ({ id, text: '', content: paras('n', noteLines) })),
+        };
+      };
+
+      it('keeps every reference and its note where the balanced notes leave the rows other room', () => {
+        const { rows, notes } = rowsWithNotes(2, 3, [0, 1], 3);
+        expect(shape([...paras('p', 16), table(...rows)], notes, { columns })).toEqual([[4, 220], [2, 220]]);
+      });
+
+      it('places the rows whose notes fit, and the next rows with theirs on the next page', () => {
+        const { rows, notes } = rowsWithNotes(6, 6, [0, 1, 2], 3);
+        expect(shape([table(...rows)], notes, { columns })).toEqual([[13, 220], [14, 220], [9, 220]]);
+      });
+
+      it.each([0, 5])('goes on after each line whose notes fill the page (%d lines above)', (above) => {
+        const { rows, notes } = rowsWithNotes(2, 4, [0, 1, 2, 3], 20, 80);
+        expect(shape([...paras('p', above), table(...rows)], notes, { columns }))
+          .toEqual([...above ? [[0, 0]] : [], [2, 220], [2, 220], [2, 220], [2, 220], [0, 220]]);
+      });
+    });
+
     it('leaves the note of a row before it whole', () => {
       const first = para('q', [noteRef]);
       const result = layout([...paras('p', 8), table(row([[first]]), row([paras('l', 9)], 60)), para('z')], 15,
