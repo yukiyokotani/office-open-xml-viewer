@@ -24,8 +24,10 @@ export type DataLabelAnchor =
       x: number; y: number; radius: number; angle: number; sweep: number; explosion: number;
       /** Anything but the two ends is the automatic place. */
       position: string;
-      /** The labels placed outside so far; the automatic place avoids them. */
+      /** The text of the labels at the automatic place so far, which the next avoids. */
       placed: DataLabelRect[];
+      /** The chart without its title and legend, which the automatic place keeps free. */
+      room: DataLabelRect;
       office: true;
     }
   | {
@@ -104,62 +106,85 @@ const OFFICE_LABEL_MARKER_RADIUS_PT = 2.5;
  * Not an Office rule: Office moves these labels off the ray in a way not yet known. */
 const LARGE_SLICE_LABEL_RADIUS = 0.88;
 
-/** The centre of the box of a pie label, from PDFs of Office for Windows. The ends
- * are fitted to 134 labels of Word, each within 1.4 pt; 627 of PowerPoint at the
- * inner end are within 0.4 pt. The automatic place on slices up to 180 degrees is
- * fitted to labels of PowerPoint, with the constants from two thirds of its charts. */
+/** How a label at the automatic place looks for a free one: in steps of 3 degrees
+ * along the rim and of a quarter of its height away from it (inferred). */
+const LABEL_TURN = Math.PI / 60;
+const LABEL_TURNS = 20;
+const LABEL_STEPS = 10;
+
+/** The centre of the box of a pie label, from PDFs of Office for Windows, or null
+ * if there is no free place. The ends are fitted to 134 labels of Word, each within
+ * 1.4 pt; 627 of PowerPoint at the inner end are within 0.4 pt. The automatic place
+ * on slices up to 180 degrees is fitted to labels of PowerPoint. On 40 other charts
+ * of Office 112 of 180 such labels are within 5 pt and 144 within 10 pt: some labels
+ * there leave the ray through the middle of the slice, in a way not yet known. */
 function officeSliceLabelCentre(
-  { x: cx, y: cy, radius, angle, sweep, explosion, position, placed }: Extract<DataLabelAnchor, { kind: 'slice' }>,
-  bounds: DataLabelRect,
+  { x: cx, y: cy, radius, angle, sweep, explosion, position, placed, room }: Extract<DataLabelAnchor, { kind: 'slice' }>,
   w: number,
   h: number,
   ptToPx: number,
-): { x: number; y: number } {
+): { x: number; y: number } | null {
   const [dx, dy] = [Math.cos(angle), Math.sin(angle)];
   const [ax, ay] = [Math.abs(dx), Math.abs(dy)];
   const at = (r: number): { x: number; y: number } => ({
     x: cx + (r + explosion) * dx, y: cy + (r + explosion) * dy,
   });
+  // Beside the pie the label touches a circle with the middle of a side, above and
+  // below it with a corner or its middle.
+  const beside = (circle: number, turn = 0): { x: number; y: number } => {
+    const [ux, uy] = [Math.cos(angle + turn), Math.sin(angle + turn)];
+    const [bx, by] = [Math.abs(ux), Math.abs(uy)];
+    return {
+      x: cx + explosion * dx + circle * ux + Math.sign(ux) * Math.min(1, 3 * bx / by) * w / 2,
+      y: cy + explosion * dy + circle * uy + Math.sign(uy) * Math.min(1, by / bx) * h / 2,
+    };
+  };
   // The ray through the middle of the slice leaves the label just inside the rim.
   if (position === 'inEnd') return at(0.963 * radius - Math.min(w / ax, h / ay) / 2);
-  if (position === 'outEnd') {
-    // Beside the pie the label touches a circle 4 % larger with the middle of a
-    // side, above and below it with a corner or its middle.
-    const rim = at(1.042 * radius);
-    return {
-      x: rim.x + Math.sign(dx) * Math.min(1, 3 * ax / ay) * w / 2,
-      y: rim.y + Math.sign(dy) * Math.min(1, ay / ax) * h / 2,
-    };
-  }
-  if (sweep > Math.PI + 1e-6) return at(LARGE_SLICE_LABEL_RADIUS * radius);
-  // Inside, the far corner of the box is on the rim, if the text fits the slice.
-  const across = (ax * w + ay * h) / 2;
-  const corner = (rim: number): number => Math.sqrt(across ** 2 - (w * w + h * h) / 4 + rim * rim);
-  const inner = corner(0.99 * radius) - across;
+  if (position === 'outEnd') return beside(1.042 * radius);
   const [tw, th] = [w / 2 - 3 * ptToPx, h / 2 - 1.5 * ptToPx];
+  const place = (c: { x: number; y: number }): { x: number; y: number } => {
+    placed.push({ x: c.x - tw, y: c.y - th, w: 2 * tw, h: 2 * th });
+    return c;
+  };
+  if (sweep > Math.PI + 1e-6) return place(at(LARGE_SLICE_LABEL_RADIUS * radius));
+  const free = (c: { x: number; y: number }): boolean => !placed.some((box) =>
+    Math.abs(c.x - box.x - box.w / 2) < tw + box.w / 2 && Math.abs(c.y - box.y - box.h / 2) < th + box.h / 2);
+  // Inside, the far corner of the box is on the rim, if the text fits the slice. A
+  // box that is wider than the pie has no such place (NaN).
+  const across = (ax * w + ay * h) / 2;
+  const inner = Math.sqrt(across ** 2 - (w * w + h * h) / 4 + (0.99 * radius) ** 2) - across;
   const fits = inner > 0 && [[tw, th], [tw, -th], [-tw, th], [-tw, -th]].every(([px, py]) =>
       (inner + px * dx + py * dy) * Math.sin(sweep / 2)
         >= Math.abs(py * dx - px * dy) * Math.cos(sweep / 2));
-  if (fits) return at(inner);
-  // Outside, the box touches the rim with a side or its near corner.
-  let r = across + corner(radius);
-  if (r * ax < w / 2) r = (radius + h / 2) / ay;
-  else if (r * ay < h / 2) r = (radius + w / 2) / ax;
-  const hits = (c: { x: number; y: number }): boolean => placed.some((box) =>
-    Math.abs(c.x - box.x - box.w / 2) < tw + box.w / 2 && Math.abs(c.y - box.y - box.h / 2) < th + box.h / 2);
-  let place = at(r);
-  // A label in the way of a former one moves out along its ray.
-  for (let step = 0; step < 20 && hits(place); step++) place = at(r += h / 8);
-  // The edge of the chart moves it along the rim of the pie.
-  const y = clamp(place.y, bounds.y + h / 2, Math.max(bounds.y + h / 2, bounds.y + bounds.h - h / 2));
-  if (y !== place.y) {
-    const near = Math.max(0, Math.abs(y - cy) - h / 2);
-    if (near < radius) {
-      place = { x: cx + Math.sign(dx) * Math.max((r + explosion) * ax, w / 2 + Math.sqrt(radius ** 2 - near ** 2)), y };
+  if (fits && free(at(inner))) return place(at(inner));
+  // Outside, the edge of the room moves the label along the rim of the pie.
+  const outside = (turn: number, out: number): { x: number; y: number } => {
+    let { x, y } = beside(1.01 * radius + out, turn);
+    const held = clamp(y, room.y + h / 2, Math.max(room.y + h / 2, room.y + room.h - h / 2));
+    if (held !== y) {
+      y = held;
+      const near = Math.max(0, Math.abs(y - cy) - h / 2);
+      if (near < radius) {
+        x = cx + Math.sign(Math.cos(angle + turn))
+          * Math.max(Math.abs(x - cx), w / 2 + Math.sqrt(radius ** 2 - near ** 2));
+      }
+    }
+    return { x: clamp(x, room.x + w / 2, Math.max(room.x + w / 2, room.x + room.w - w / 2)), y };
+  };
+  const wanted = outside(0, 0);
+  if (free(wanted)) return place(wanted);
+  // A label in the way of a former one goes to the nearest free place.
+  let best: { x: number; y: number } | null = null;
+  let shortest = Infinity;
+  for (let turn = -LABEL_TURNS; turn <= LABEL_TURNS; turn++) {
+    for (let step = 0; step <= LABEL_STEPS; step++) {
+      const c = outside(turn * LABEL_TURN, step * h / 4);
+      const way = Math.hypot(c.x - wanted.x, c.y - wanted.y);
+      if (way < shortest && free(c)) [best, shortest] = [c, way];
     }
   }
-  placed.push({ x: place.x - tw, y: place.y - th, w: 2 * tw, h: 2 * th });
-  return place;
+  return best && place(best);
 }
 
 /** The box of a label as Office places it in 2-D charts, whatever its text size
@@ -190,7 +215,9 @@ function placeOfficeLabel(
       default: x += gap + boxWidth / 2;
     }
   } else if (anchor.kind === 'slice') {
-    ({ x, y } = officeSliceLabelCentre(anchor, bounds, boxWidth, h, ptToPx));
+    const centre = officeSliceLabelCentre(anchor, boxWidth, h, ptToPx);
+    if (!centre) return null;
+    ({ x, y } = centre);
   } else {
     const { rect, position } = anchor;
     const vertical = anchor.orientation === 'vertical';
