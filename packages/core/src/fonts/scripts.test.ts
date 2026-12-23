@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   fallbackScriptsOf,
   fallbackFamilyList,
+  LATIN_GENERIC_FACES,
   isComplexScriptCodePoint,
   cjkFallbackChain,
   cjkPaintFaceNames,
@@ -317,5 +318,29 @@ describe('fallbackFamilyList — order a stack by the text it paints', () => {
       { script: 'arabic' as const, families: ['Any Face'] },
     ] };
     expect(fallbackFamilyList(named, ['arabic'])).toBe('"Noto Sans Arabic", "Any Face", sans-serif, "Noto Sans Arabic"');
+  });
+
+  it('names one Latin face per class ahead of the generic, whatever the authored face', () => {
+    for (const [latinClass, face] of Object.entries(LATIN_GENERIC_FACES)) {
+      for (const lead of ['Face', 'Any Other Face']) {
+        expect(fallbackFamilyList({ lead: [lead], latin: latinClass as keyof typeof LATIN_GENERIC_FACES, generic: 'g', after: [] }))
+          .toBe(`"${lead}", "${face}", g`);
+      }
+      // An authored face that is this face is named once.
+      expect(fallbackFamilyList({ lead: [face], latin: latinClass as keyof typeof LATIN_GENERIC_FACES, generic: 'g', after: [] }))
+        .toBe(`"${face}", g`);
+    }
+  });
+
+  it('keeps the Latin face behind promoted scripts and ahead of the CJK chain', () => {
+    const face = LATIN_GENERIC_FACES.serif;
+    const latinStack = { ...stack, latin: 'serif' as const };
+    // Mixed Latin and CJK text: the CJK faces have Latin glyphs of their own.
+    expect(fallbackFamilyList(latinStack, ['cjk'])).toMatch(`"Noto Serif", "${face}", "Noto Serif JP", "Noto Serif KR", serif`);
+    expect(fallbackFamilyList(latinStack, ['arabic'])).toMatch(`"Noto Sans Arabic", "${face}", serif`);
+    // Text of an East Asian font slot, and a face recorded as East Asian (no
+    // `latin`), name no Latin face.
+    expect(fallbackFamilyList(latinStack, ['cjk'], true)).toBe(fallbackFamilyList(stack, ['cjk']));
+    expect(fallbackFamilyList(latinStack, [], true)).toBe(latin);
   });
 });

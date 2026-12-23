@@ -148,12 +148,40 @@ export interface ScriptFallbackGroup {
   readonly families: readonly string[];
 }
 
+/**
+ * The Latin face named ahead of each CSS generic keyword.
+ *
+ * A generic keyword is not a Latin face. A browser resolves it by the language
+ * of the canvas, or without one by the language of the browser itself: under
+ * Japanese, `sans-serif` is Hiragino Kaku Gothic in Chrome and Firefox on a Mac,
+ * and its Latin glyphs are about 15 % wider than those of the Latin
+ * `sans-serif`. A canvas in the page and a detached or offscreen one can also
+ * resolve it differently (a page with a `lang`, Safari included), so lines
+ * would break by one face and be drawn in another. Canvas `lang` selects the
+ * Latin generic, but Safari does not have it.
+ *
+ * So text that is not East Asian names a Latin face first. It is one face per
+ * class, the same for every authored font: this is the value of the generic for
+ * Latin text, not a substitute for a particular family. Browsers resolve these
+ * names on every platform (Linux and Android map them to the face installed
+ * for the class), and a host without them still reaches the generic.
+ */
+export const LATIN_GENERIC_FACES: Readonly<Record<FontGenericClass, string>> = {
+  sans: 'Arial',
+  serif: 'Times New Roman',
+  mono: 'Courier New',
+};
+
 /** A font stack before it is joined for the text it paints: `lead`, the
  * families that may draw the face's own text (authored face, its loaded
- * substitute, the class's own fallback); the generic keyword; and the script
- * fallback groups after it. */
+ * substitute, the class's own fallback); `latin`, the class whose
+ * {@link LATIN_GENERIC_FACES} face stands for the generic in Latin text (absent
+ * for a face the document records as East Asian, whose Latin glyphs keep the
+ * generic of its script); the generic keyword; and the script fallback groups
+ * after it. */
 export interface FallbackFamilyStack {
   readonly lead: readonly string[];
+  readonly latin?: FontGenericClass;
   readonly generic: string;
   readonly after: readonly ScriptFallbackGroup[];
 }
@@ -218,14 +246,30 @@ export function fallbackScriptsOf(text: string): FallbackScript[] {
  * keeping their order; every other group stays after it. Membership comes
  * from the groups' own tags ({@link ScriptFallbackGroup}), never from a
  * family name.
+ *
+ * The stack's Latin face ({@link LATIN_GENERIC_FACES}) comes after the promoted
+ * groups of the other scripts, whose glyphs it can hold itself, and before the
+ * promoted CJK chain: a CJK face has Latin glyphs and would draw the Latin part
+ * of a mixed text, while the Latin face has no CJK glyphs to take. Text that is
+ * East Asian by its own font slot (`eastAsianText`) names no Latin face, so its
+ * quotation marks and dashes stay in the East Asian face.
  */
 export function fallbackFamilyList(
   stack: FallbackFamilyStack,
   scripts: readonly FallbackScript[] = [],
+  eastAsianText = false,
 ): string {
   const wanted = new Set(scripts);
   const moves = (group: ScriptFallbackGroup) => group.script !== null && wanted.has(group.script);
-  const before = [...stack.lead, ...stack.after.filter(moves).flatMap((group) => group.families)];
+  const promoted = stack.after.filter(moves);
+  const latin = stack.latin && !eastAsianText ? LATIN_GENERIC_FACES[stack.latin] : undefined;
+  const familiesOf = (groups: readonly ScriptFallbackGroup[]) => groups.flatMap((group) => group.families);
+  const before = [
+    ...stack.lead,
+    ...familiesOf(promoted.filter((group) => group.script !== 'cjk')),
+    ...(latin && !stack.lead.includes(latin) ? [latin] : []),
+    ...familiesOf(promoted.filter((group) => group.script === 'cjk')),
+  ];
   const rest = stack.after.filter((group) => !moves(group)).flatMap((group) => group.families);
   return [...before.map(quoteCssFontFamily), stack.generic, ...rest.map(quoteCssFontFamily)].join(', ');
 }

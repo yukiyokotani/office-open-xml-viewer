@@ -292,13 +292,14 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH in laid-out paragraphs', () => 
   });
 
   it('lays out consecutive spaces beside an ideograph whatever was laid out before', () => {
-    // WORD_BALANCED_CONSECUTIVE_SPACE_CELL probes the ideographic cell: the
+    // WORD_BALANCED_SPACE_CELL probes the ideographic cell: the
     // paragraph is laid out alike first or after other Han text.
     const target = spaced('永  A  B');
     const alone = paragraphs(target, true)[0];
     const after = paragraphs(`${spaced('一二三')}${target}`, true)[1];
     expect(after).toEqual(alone);
-    // The spaces themselves take one spacing each, as without the rule.
+    // Their letter spacing is the run's, as without the rule; the second one
+    // of the half cells is part of their advance.
     const unbalanced = paragraphs(target, false)[0]!;
     expect(alone!.filter(([text]) => /^ +$/u.test(text)).map(([, , letterSpacing]) => letterSpacing))
       .toEqual(unbalanced.filter(([text]) => /^ +$/u.test(text)).map(([, , letterSpacing]) => letterSpacing));
@@ -330,8 +331,8 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH in laid-out paragraphs', () => 
     expect(paragraphs(`${spaced('一二三', lang)}${target}`, true, context())[1]).toEqual(alone);
     // The two spaces painted on their own (before B) advance half the cell
     // of the face that draws the run's ideographs (20 pt) plus the run
-    // spacing each: 2 × (10 + 1).
-    expect(alone.filter(([text]) => /^ +$/u.test(text)).map(([, advancePt]) => advancePt)).toEqual([22]);
+    // spacing twice each: 2 × (10 + 2).
+    expect(alone.filter(([text]) => /^ +$/u.test(text)).map(([, advancePt]) => advancePt)).toEqual([24]);
   });
 
   it('keeps single spacing in a field result fitted by w:fitText', () => {

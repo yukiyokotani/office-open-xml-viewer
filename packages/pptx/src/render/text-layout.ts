@@ -423,8 +423,11 @@ export function paragraphInputRuns(
       return fontData.get(key);
     };
     const eaSlot: PptxFontSlot = run.fontFamilyEa ? 'ea' : 'latin';
+    // One face for both slots keeps one stack, so mixed text stays one segment.
+    const ownEaFace = eaSlot === 'ea' && familyEa !== family;
     const eaRc = emptyEaLang ? { ...rc, cjkFallback: emptyEaLang } : rc;
-    const eaFont = buildFont(bold, italic, drawSizePx, familyEa, eaRc, rawText, fontDataFor(eaSlot, familyEa));
+    const eaFont = buildFont(bold, italic, drawSizePx, familyEa, eaRc, rawText, fontDataFor(eaSlot, familyEa),
+      ownEaFace);
     // Font stacks whose visual substitute is script-scoped must be resolved
     // from the grapheme cluster they paint, not the whole source run. A mixed
     // Arabic/Latin DrawingML run is still one authored run, but Noto Arabic is
@@ -441,7 +444,7 @@ export function paragraphInputRuns(
         + `\0${containsArabicFallbackText(text) ? 1 : 0}`;
       const cached = stackFonts.get(key);
       if (cached !== undefined) return cached;
-      const built = buildFont(bold, italic, drawSizePx, face, rc, text, fontDataFor(slot, face));
+      const built = buildFont(bold, italic, drawSizePx, face, rc, text, fontDataFor(slot, face), slot === 'ea' && ownEaFace);
       stackFonts.set(key, built);
       return built;
     };
