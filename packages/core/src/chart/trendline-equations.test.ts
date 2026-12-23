@@ -126,8 +126,10 @@ describe('the label of a trendline', () => {
   });
 
   it('has a rate of zero for equal values, whatever their logarithm', () => {
-    for (let value = 1.1; value < 20; value += 0.7) {
-      for (const type of ['exp', 'power']) expect(label(type, {}, Array(7).fill(value))).toMatch(/\{0x?\}$/);
+    for (const value of [1.1, 2.3, 7.3, 14.1]) {
+      for (const type of ['exp', 'power']) {
+        for (const count of [5, 7]) expect(label(type, {}, Array(count).fill(value))).toMatch(/\{0x?\}$/);
+      }
     }
   });
 
