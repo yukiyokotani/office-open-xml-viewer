@@ -2906,6 +2906,7 @@ function appendRunsToSegments(
             // WORD_TAB_DISPLACED_READING_FRAME
             ...(compatOf(environment).tabDisplacedReadingFrame
               ? { displacedFloatTabFrame: true } : {}),
+            ...(environment.layoutServices?.text.libreOfficeLineBoxes === true ? { libreOffice: true as const } : {}),
           });
         }
       }
