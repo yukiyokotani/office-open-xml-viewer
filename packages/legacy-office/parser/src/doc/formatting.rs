@@ -123,10 +123,12 @@ pub struct Formatting<'a> {
     pub unsupported_piece_properties: bool,
     pub missing_tables: bool,
     pub unsupported_table_properties: bool,
-    /// The document is shown without its tracked changes unless the caller
-    /// asks for them (MS-DOC 2.7.2 DopBase fRMPrint is 0), so a deleted page
-    /// or column break and a deleted section end are left out.
+    /// The model is the view without markup, in which deleted paragraph marks,
+    /// rows, breaks and section ends are resolved
+    /// (`direct_model::final_view`), instead of the document as written.
     pub(in crate::doc) final_view: bool,
+    /// Whether the projection met such a deletion.
+    pub(in crate::doc) structural_deletion: bool,
     /// No HTML block has margins or borders of its own (see `html_blocks`).
     plain_html_blocks: bool,
     /// MS-DOC 2.5.6 fcSttbfRMark/lcbSttbfRMark: raw SttbfRMark (revision
@@ -134,6 +136,14 @@ pub struct Formatting<'a> {
     /// records an out-of-range table so documents without revision marks are
     /// unaffected, while a revision mark that needs it still fails.
     revision_authors: direct::RevisionAuthors<'a>,
+}
+
+/// What a paragraph takes from its list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum List {
+    None,
+    Properties,
+    Marker,
 }
 
 pub(in crate::doc) struct ResolvedParagraph {
@@ -183,6 +193,7 @@ impl<'a> Formatting<'a> {
             missing_tables,
             unsupported_table_properties: false,
             final_view: false,
+            structural_deletion: false,
             plain_html_blocks: super::html_blocks::are_plain(word, table),
             // FibRgFcLcb97 entry 51 (0x9A + 51 * 8).
             revision_authors: fkp::table_part(word, table, 0x232).ok().into(),
@@ -251,7 +262,20 @@ impl<'a> Formatting<'a> {
         prm: u16,
         prcs: &[&[u8]],
     ) -> Result<ResolvedParagraph, String> {
-        self.resolve_paragraph_cascade(style, table_style, fc, prm, prcs, true)
+        self.resolve_paragraph_cascade(style, table_style, fc, prm, prcs, List::Marker)
+    }
+
+    /// Whether a paragraph outside tables starts a page.
+    pub(in crate::doc) fn page_break_before(
+        &mut self,
+        style: usize,
+        fc: usize,
+        prm: u16,
+        prcs: &[&[u8]],
+    ) -> Result<bool, String> {
+        let resolved =
+            self.resolve_paragraph_cascade(style, None, fc, prm, prcs, List::Properties)?;
+        Ok(resolved.properties.direct_paragraph().page_break_before)
     }
 
     /// [MS-DOC] 2.4.3 table-grammar input: the effective frame operands of a
@@ -270,7 +294,8 @@ impl<'a> Formatting<'a> {
         prm: u16,
         prcs: &[&[u8]],
     ) -> Result<super::table_structure::FrameKey, String> {
-        let resolved = self.resolve_paragraph_cascade(style, None, fc, prm, prcs, false)?;
+        let resolved =
+            self.resolve_paragraph_cascade(style, None, fc, prm, prcs, List::Properties)?;
         Ok(paragraph::NativeFrameFacts::table_row_key(
             resolved.properties.native_frame().as_ref(),
         ))
@@ -283,7 +308,7 @@ impl<'a> Formatting<'a> {
         fc: usize,
         prm: u16,
         prcs: &[&[u8]],
-        acquire_marker: bool,
+        list: List,
     ) -> Result<ResolvedParagraph, String> {
         let key = (style, table_style);
         let cached = if let Some(cached) = self.paragraph_layout_cache.get(&key) {
@@ -359,15 +384,18 @@ impl<'a> Formatting<'a> {
         // MS-DOC 2.4.6.3 part 1 step 3: when PlfLfo has no LFO for the iLfo,
         // "the file is invalid and the algorithm ends", so the paragraph takes
         // no list formatting.
-        let reference = numbering::Reference::new(props.ilfo, props.ilvl)?.filter(|reference| {
-            let listed = self.numbering.has_override(reference.index);
-            if !listed {
-                crate::rejection::ignored_value(
-                    "Word paragraph references a missing list override",
-                );
-            }
-            listed
-        });
+        let reference = numbering::Reference::new(props.ilfo, props.ilvl)?;
+        let reference = reference
+            .filter(|_| list != List::None)
+            .filter(|reference| {
+                let listed = self.numbering.has_override(reference.index);
+                if !listed {
+                    crate::rejection::ignored_value(
+                        "Word paragraph references a missing list override",
+                    );
+                }
+                listed
+            });
         if let Some(reference) = reference {
             let selected = self.numbering.resolve(reference)?;
             let level = *selected.level;
@@ -447,7 +475,7 @@ impl<'a> Formatting<'a> {
                 self.unsupported_paragraph_properties = true;
                 props.clear_alignment();
             }
-            if !acquire_marker {
+            if list != List::Marker {
                 return Ok(ResolvedParagraph {
                     properties: props,
                     numbering: None,
@@ -1339,6 +1367,7 @@ mod tests {
             missing_tables: true,
             unsupported_table_properties: false,
             final_view: false,
+            structural_deletion: false,
             plain_html_blocks: false,
             revision_authors: Some(&[][..]).into(),
         }
@@ -4492,7 +4521,7 @@ mod tests {
         assert!(!f.unsupported_character_properties);
         assert!(crate::rejection::take_best_effort()
             .iter()
-            .any(|(_, site)| *site == "Word paragraph mark revision"));
+            .any(|(_, site)| *site == "Word paragraph mark insertion"));
     }
 
     #[test]
