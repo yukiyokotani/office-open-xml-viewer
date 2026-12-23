@@ -78,12 +78,14 @@ function interpolate(values: Float64Array, at: number): EvalScalar {
 
 /** PERCENTILE and QUARTILE (§18.17.7.248/264) and their `.EXC` forms, which
  * place the k-th percentile at k(n + 1) instead of k(n - 1) + 1. An empty data
- * set is #NUM! (observed in a PDF export). */
+ * set, and a probability outside 0 to 1 whatever the size of the set, is #NUM!
+ * (§18.17.7.248; observed in a PDF export). */
 function quantile(quartile: boolean, exclusive = false): FormulaFunction {
   return [2, 2, 1, (args) => {
     const values = ascending(numbersOf([args[0]!]));
     const k = toNum(args[1]!);
     const p = quartile ? Math.trunc(k) / 4 : k;
+    if (p < 0 || p > 1) return formulaError('#NUM!');
     return interpolate(values, exclusive ? p * (values.length + 1) - 1 : p * (values.length - 1));
   }];
 }

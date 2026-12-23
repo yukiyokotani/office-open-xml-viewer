@@ -158,7 +158,7 @@ describe('statistical functions', () => {
     ['PERCENTILE($A$1:$A$5,0.25)', 2], ['PERCENTILE($A$1:$A$5,0.9)', expect.closeTo(5.6)], ['PERCENTILE($A$1:$A$5,1.1)', '#NUM!'], ['_xlfn.PERCENTILE.INC($A$1:$A$5,1)', 7],
     ['_xlfn.PERCENTILE.EXC($A$1:$A$5,0.25)', 1.5], ['_xlfn.PERCENTILE.EXC($A$1:$A$5,0.1)', '#NUM!'],
     ['QUARTILE($A$1:$A$5,1)', 2], ['QUARTILE($A$1:$A$5,1.9)', 2], ['QUARTILE($A$1:$A$5,4)', 7], ['QUARTILE($A$1:$A$5,5)', '#NUM!'], ['_xlfn.QUARTILE.EXC($A$1:$A$5,3)', 5.25],
-    ['_xlfn.QUARTILE.EXC($A$1:$A$5,0)', '#NUM!'], ['PERCENTILE($B$2:$B$3,0.5)', '#NUM!'], ['QUARTILE($B$2:$B$3,1)', '#NUM!'],
+    ['_xlfn.QUARTILE.EXC($A$1:$A$5,0)', '#NUM!'], ['PERCENTILE($B$2:$B$3,0.5)', '#NUM!'], ['PERCENTILE($A$1:$A$1,2)', '#NUM!'], ['PERCENTILE($A$1:$A$1,-0.1)', '#NUM!'], ['PERCENTILE($A$1:$A$1,1)', 7], ['QUARTILE($A$1:$A$1,5)', '#NUM!'], ['QUARTILE($B$2:$B$3,1)', '#NUM!'],
     ['VAR($B$1:$B$5)', 4.5], ['VARP($B$1:$B$5)', 2.25], ['_xlfn.STDEV.P($B$1:$B$5)', 1.5], ['STDEV($B$1)', '#DIV/0!'], ['STDEVP($B$1)', 0], ['STDEV(2,4,4,4,5,5,7,9)^2', expect.closeTo(32 / 7)],
     ['STDEV.S(1,2)', expect.closeTo(Math.SQRT1_2)],
   ])('%s', (formula, expected) => expect(result(formula, data)).toEqual(expected));
