@@ -1350,8 +1350,14 @@ fn scatter_x_axis_takes_its_direction_and_the_side_of_the_y_axis() {
             let mut owned = bar_chart(true, None);
             let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
             owned[at] = record(0x101b, u16s(&[100, 1, bubbles]));
-            let axis = owned.iter().position(|r| r.0 == 0x101d).unwrap() + 2;
-            owned.insert(axis, record(0x101f, range));
+            let at = owned.iter().position(|r| r.0 == 0x1014).unwrap();
+            let x_axis = [
+                record(0x101d, vec![0; 18]),
+                record(0x1033, vec![]),
+                record(0x101f, range),
+                record(0x1034, vec![]),
+            ];
+            owned.splice(at..at, x_axis);
             let model =
                 project(&read(&as_records(&owned)).unwrap(), &palette(), &|_| None).unwrap();
             assert_eq!(
