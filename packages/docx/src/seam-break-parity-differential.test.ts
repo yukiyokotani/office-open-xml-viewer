@@ -1104,20 +1104,23 @@ describe('random text cut into runs', () => {
     // hanging mark (WORD_JUSTIFICATION_PUNCTUATION_HANG), no closing mark
     // past the line under the established rules (§17.3.1.16), AutoFit
     // columns wide enough for a word with its marks and breaks beside an
-    // ideograph beyond U+FFFF (WORD_AUTOFIT_LATIN_WORD_WITH_MARK), a
+    // ideograph beyond U+FFFF (WORD_AUTOFIT_LATIN_WORD_WITH_MARK), and a
     // U+3000 that hangs at the end of a line although another run holds it
-    // (WORD_IDEOGRAPHIC_SPACE_LINE_END; two of the lines), the words of
-    // Korean runs and of Hangul (WORD_KOREAN_WORD_BREAKS), and the Korean
-    // table between characters (WORD_KINSOKU_TABLES).
+    // (WORD_IDEOGRAPHIC_SPACE_LINE_END; two of the lines). The texts in
+    // Korean or with Hangul have a digest of their own, with the breaks of
+    // WORD_KOREAN_WORD_BREAKS and of the Korean table of WORD_KINSOKU_TABLES.
     const lines: string[] = [];
+    const korean: string[] = [];
     for (const [, alphabet, rtl] of CORPORA) {
       if (alphabet === KERNING) continue;
       const next = random(2545);
       for (let index = 0; index < 150; index += 1) {
         const { parts, options } = generate(next, alphabet, rtl);
-        lines.push(laid(parts, options, '<w:b/>').ends.join());
+        const target = options.eastAsia === 'ko-KR' || /\p{Script=Hangul}/u.test(parts.join('')) ? korean : lines;
+        target.push(laid(parts, options, '<w:b/>').ends.join());
       }
     }
-    expect(digest(lines.join('\n'))).toBe('93cde2ee');
+    expect(digest(lines.join('\n'))).toBe('f9537c87');
+    expect(digest(korean.join('\n'))).toBe('48efcb53');
   }, 600_000);
 });
