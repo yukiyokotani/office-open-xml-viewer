@@ -111,6 +111,8 @@ pub struct Formatting<'a> {
     pub(in crate::doc) east_asian_default_font: bool,
     defaults: Properties,
     styles: Vec<Option<Style<'a>>>,
+    /// `settings::Properties::space_of_same_style_in_tables`.
+    pub(in crate::doc) space_of_same_style_in_tables: bool,
     paragraph_cache: BTreeMap<(usize, Option<TableFormattingKey>), Properties>,
     paragraph_marker_styles: BTreeMap<usize, Properties>,
     paragraph_layout_cache:
@@ -185,6 +187,7 @@ impl<'a> Formatting<'a> {
             east_asian_default_font,
             defaults,
             styles,
+            space_of_same_style_in_tables: false,
             paragraph_cache: BTreeMap::new(),
             paragraph_marker_styles: BTreeMap::new(),
             paragraph_layout_cache: BTreeMap::new(),
@@ -1370,6 +1373,7 @@ mod tests {
             east_asian_default_font: false,
             defaults: Properties::default(),
             styles: vec![],
+            space_of_same_style_in_tables: false,
             paragraph_cache: BTreeMap::new(),
             paragraph_marker_styles: BTreeMap::new(),
             paragraph_layout_cache: BTreeMap::new(),
