@@ -1447,7 +1447,7 @@ fn leveled_chart(
     cache: bool,
     (rows, columns): ((u16, u16), (u16, u16)),
     values: ((u16, u16), (u16, u16)),
-    cell: &dyn Fn(u16, u16) -> Option<Cached>,
+    cell: fn(u16, u16) -> Option<Cached>,
     single_level: Option<u8>,
 ) -> ooxml_common::chart::ChartModel {
     let area = |rows: (u16, u16), columns: (u16, u16)| {
@@ -1470,7 +1470,7 @@ fn leveled_chart(
         let axis = owned.iter().position(|r| r.0 == 0x101d).unwrap() + 2;
         owned.insert(axis, record(0x089e, data));
     }
-    let references = |rgce: &[u8]| {
+    let references = move |rgce: &[u8]| {
         let (_, rows, columns, _) = super::reference_token(rgce)?;
         let cells = (rows.0..=rows.1).flat_map(|r| (columns.0..=columns.1).map(move |c| (r, c)));
         Some(cells.map(|(r, c)| cell(r, c)).collect())
@@ -1497,9 +1497,9 @@ fn a_category_range_of_several_columns_or_rows_gives_levels() {
     let inner = ["Male", "Female", "Male", "Female"].map(String::from);
     let outer = ["Smoker", "", "Non-smoker", ""].map(String::from);
     let columns = (((0, 3), (0, 1)), ((0, 3), (2, 2)));
-    let in_columns = leveled_chart(false, columns.0, columns.1, &leveled_cell, Some(0));
+    let in_columns = leveled_chart(false, columns.0, columns.1, leveled_cell, Some(0));
     let turned = |row, column| leveled_cell(column, row);
-    let in_rows = leveled_chart(false, ((0, 1), (0, 3)), ((2, 2), (0, 3)), &turned, None);
+    let in_rows = leveled_chart(false, ((0, 1), (0, 3)), ((2, 2), (0, 3)), turned, None);
     for model in [in_columns, in_rows] {
         assert_eq!(model.categories, inner);
         assert_eq!(
@@ -1513,14 +1513,14 @@ fn a_category_range_of_several_columns_or_rows_gives_levels() {
         assert_eq!(model.series[0].values, [25.0, 24.0, 23.0, 22.0].map(Some));
         assert_eq!(model.cat_axis_no_multi_level_labels, None);
     }
-    let single = leveled_chart(false, columns.0, columns.1, &leveled_cell, Some(1));
+    let single = leveled_chart(false, columns.0, columns.1, leveled_cell, Some(1));
     assert_eq!(single.cat_axis_no_multi_level_labels, Some(true));
 }
 
 #[test]
 fn levels_come_from_the_cells_and_not_from_the_joined_texts_of_the_cache() {
     let area = ((0, 1), (0, 1));
-    let model = leveled_chart(true, area, ((0, 1), (2, 2)), &leveled_cell, None);
+    let model = leveled_chart(true, area, ((0, 1), (2, 2)), leveled_cell, None);
     assert_eq!(model.categories, ["Male", "Female"]);
     assert_eq!(model.category_levels.unwrap()[1], ["Smoker", ""]);
 }
