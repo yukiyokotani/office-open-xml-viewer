@@ -185,6 +185,25 @@ describe('PowerPoint text-box line metrics (#1610)', () => {
     expect(Math.abs(single[0] - same[0])).toBeGreaterThan(0.5);
   });
 
+  it('measures a family served in unicode-range parts for the texts of the part with the space', () => {
+    const part = { family: 'Served Face', style: 'normal', weight: '400', stretch: 'normal', status: 'loaded' };
+    const faces = [{ ...part, unicodeRange: 'U+400-45F' }, { ...part, unicodeRange: 'U+0-FF, U+2000-206F' }];
+    let measured = 0;
+    const probe = {
+      font: '',
+      canvas: { ownerDocument: { fonts: { forEach: (fn: (face: typeof part) => void) => faces.forEach(fn) } } },
+      measureText: () => { measured += 1; return { fontBoundingBoxAscent: 780, fontBoundingBoxDescent: 220 } as TextMetrics; },
+    };
+    const cache = new Map();
+    const share = (text?: string) => powerPointFaceMetrics(probe, '1000px "Served Face"', false, cache, text)?.share;
+    expect(share('A')).toBeCloseTo(0.78, 12);
+    expect(share()).toBeCloseTo(0.78, 12);
+    expect(share('\u0416')).toBeUndefined();
+    expect(share('…')).toBeCloseTo(0.78, 12);
+    // One measurement serves every text of the font.
+    expect(measured).toBe(1);
+  });
+
   it('bounds the metric cache while many distinct fonts are measured', () => {
     const cache = new Map();
     const probe = { font: '', measureText: () => ({}) as TextMetrics };
