@@ -9386,12 +9386,9 @@ describe('CH5 — category axis numFmt applies to category tick labels (§21.2.2
     };
 
     it.each([
-      ['line', 0], ['stock', 0], ['clusteredBar', 0],
-      // The area painter keeps labels horizontal, so they need their width at
-      // every authored rotation.
-      ['area', 0], ['area', -45], ['area', -90],
-    ] as const)('stay complete and apart on a %s chart at %i degrees', (chartType, rotation) => {
-      const { labels, width } = months(13, { chartType, catAxisLabelRotation: rotation * 60_000 });
+      'line', 'stock', 'clusteredBar', 'area',
+    ] as const)('stay complete and apart on a %s chart', chartType => {
+      const { labels, width } = months(13, { chartType });
       expect(labels.length).toBeGreaterThan(1);
       const need = Math.max(...labels.map(label => width(label.text)));
       for (let index = 1; index < labels.length; index++) {
@@ -9401,8 +9398,10 @@ describe('CH5 — category axis numFmt applies to category tick labels (§21.2.2
 
     it('take a line height, not their width, when rotated or stacked', () => {
       const horizontal = months(13, { chartType: 'line' }).labels.length;
-      expect(months(13, { chartType: 'line', catAxisLabelRotation: -5_400_000 }).labels.length)
-        .toBeGreaterThan(horizontal);
+      for (const chartType of ['line', 'area'] as const) {
+        expect(months(13, { chartType, catAxisLabelRotation: -5_400_000 }).labels.length)
+          .toBeGreaterThan(horizontal);
+      }
       const { labels } = months(13, { chartType: 'clusteredBarH' });
       const rows = labels.map(label => label.y).sort((a, b) => a - b);
       expect(rows.length).toBeGreaterThan(horizontal);

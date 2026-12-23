@@ -1,3 +1,4 @@
+import { noteNumberingSource } from './final-view-source.js';
 import { wordParagraphFrameGeometry } from './anchor-compatibility.js';
 import { layoutLimitScaleOf } from './runtime-state.js';
 import { noteOverflowAllowed, noteOverflowPolicyOf, NoteOverflowRecoveryRequired,
@@ -4346,13 +4347,14 @@ function openConcreteBodyLayoutSession(
     footnote: noteSettings?.footnoteNumbering ?? { format: wordNoteNumberFormat('footnote', undefined), start: 1 },
     endnote: noteSettings?.endnoteNumbering ?? { format: wordNoteNumberFormat('endnote', undefined), start: 1 },
   };
-  const sectionNumbering = noteSettings?.sectionNoteNumbering;
+  const { blocks: numberedBlocks, bodyLayoutInput: { noteLayoutSettings: numberedSettings } } = noteNumberingSource(source);
+  const sectionNumbering = numberedSettings?.sectionNoteNumbering;
   // §17.11.19 eachPage uses the reference-page map chosen by pagination
   // convergence, shared by the body marks and the acquired note stories.
   const footnoteNumbering = fieldAcquisitionContextOf(services).footnoteNumbering;
   const numbered = (kind: 'footnote' | 'endnote', notes: typeof sourceFootnotes) => buildSectionedNoteNumbers(
     notes,
-    source.blocks.body,
+    numberedBlocks.body,
     kind,
     // A section without its own sectPr entry (an omitted final body sectPr)
     // takes the defaults, never the previous section's numbering.

@@ -82,6 +82,7 @@ const layoutServicesRuntimeOwners = new WeakMap<object, LayoutServicesRuntimeOwn
 const layoutLimitScales = new WeakMap<LayoutServicesRuntimeOwner, number>();
 const bodyLayoutKernels = new WeakMap<LayoutServicesRuntimeOwner, BodyLayoutKernel>();
 const layoutSourceStores = new WeakMap<LayoutServicesRuntimeOwner, LayoutSourceStore>();
+const finalViewServices = new WeakMap<LayoutServicesRuntimeOwner, LayoutServices>();
 const verticalGlyphMeasurementServices = new WeakMap<
   LayoutServicesRuntimeOwner,
   VerticalGlyphMeasurementService
@@ -334,6 +335,25 @@ export function attachLayoutSourceStore(
 export function layoutSourceStoreOf(services: LayoutServices): LayoutSourceStore | undefined {
   const owner = layoutServicesRuntimeOwner(services, false);
   return owner ? layoutSourceStores.get(owner) : undefined;
+}
+
+/** Services over the final view's own source (final-view-source.ts), made with
+ * the document's services from the same fonts and measuring context. */
+export function attachFinalViewServices(services: LayoutServices, finalView: LayoutServices): void {
+  const owner = layoutServicesRuntimeOwner(services, true)!;
+  if (finalViewServices.has(owner)) throw new Error('Final view services are already attached');
+  finalViewServices.set(owner, finalView);
+}
+
+/** The services that lay out and paint one view of the document `services`
+ * belong to. */
+export function layoutViewServices(
+  services: LayoutServices,
+  showTrackedChanges: boolean | undefined,
+): LayoutServices {
+  if (showTrackedChanges === true) return services;
+  const owner = layoutServicesRuntimeOwner(services, false);
+  return (owner && finalViewServices.get(owner)) ?? services;
 }
 
 /** Attach the synchronous vertical-glyph metric authority to the same private

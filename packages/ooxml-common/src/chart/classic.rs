@@ -769,10 +769,14 @@ pub(super) fn parse_classic_impl(
         None
     };
 
+    let bar_pairs = horizontal_bar_axis_pairs(root, &real_cat_ax_nodes, &val_ax_nodes);
+
     // Primary value axis. Normally the first value axis that isn't on the right.
     // For scatter it's the VERTICAL (l/r) axis — never the horizontal one, which
     // is the category axis above. Secondary (combo charts) = a right-edge valAx.
-    let val_ax = if is_scatter_axes {
+    let val_ax = if let Some(pairs) = &bar_pairs {
+        Some(pairs.primary.1)
+    } else if is_scatter_axes {
         val_ax_nodes
             .iter()
             .find(|n| matches!(ax_pos(n).as_deref(), Some("l") | Some("r")))
@@ -849,7 +853,7 @@ pub(super) fn parse_classic_impl(
     // crosses="max" (PowerPoint control chart-2332-trend3). Two same-side date
     // axes stay ambiguous.
     let paired_category_axes = (|| {
-        if is_scatter_axes || !combo_scatter_axis_ids.is_empty() {
+        if is_scatter_axes || !combo_scatter_axis_ids.is_empty() || bar_pairs.is_some() {
             return None;
         }
         let positional = positional_real_cat_ax?;
@@ -928,6 +932,7 @@ pub(super) fn parse_classic_impl(
     })();
     let real_cat_ax = paired_category_axes
         .map(|(primary, _)| primary)
+        .or(bar_pairs.as_ref().map(|pairs| pairs.primary.0))
         .or(positional_real_cat_ax);
     let cat_ax = real_cat_ax.or(scatter_x_val_ax);
     let secondary_real_cat_ax = paired_category_axes
@@ -958,6 +963,7 @@ pub(super) fn parse_classic_impl(
             .and_then(|ids| ids.get(1))
             .or_else(|| combo_scatter_axis_ids.get(1)),
     )
+    .or(bar_pairs.as_ref().map(|pairs| pairs.secondary.1))
     .or_else(|| {
         if !is_scatter_axes && val_ax_nodes.len() >= 2 {
             val_ax_nodes
@@ -1097,6 +1103,10 @@ pub(super) fn parse_classic_impl(
         .filter(|ids| ids.len() > 1)
         .flatten()
         .collect();
+    if bar_pairs.is_some() {
+        // The groups name their pairs; the sides of the axes do not matter.
+        ambiguous_axis_ids.clear();
+    }
     let mut axis_id_counts = BTreeMap::<String, usize>::new();
     for axis in &plot_axis_nodes {
         if let Some(id) = ax_id_of(axis) {
@@ -2812,9 +2822,9 @@ pub(super) fn parse_classic_impl(
         .filter(|n| n.is_element() && matches!(n.tag_name().name(), "catAx" | "dateAx" | "valAx"))
     {
         // Excel control, #2368: a visible secondary catAx owns its title
-        // even when the primary catAx has no title. Horizontal bars paint
-        // only primary axes, so keep their first-title fallback.
-        if !horizontal_bars
+        // even when the primary catAx has no title. Horizontal bars with one
+        // axis pair keep their first-title fallback.
+        if (!horizontal_bars || bar_pairs.is_some())
             && ax.tag_name().name() == "catAx"
             && Some(ax) == secondary_cat_ax
             && Some(ax) != cat_ax
@@ -3642,6 +3652,69 @@ pub(super) fn parse_classic_impl(
         chartex_marker_size_pt: None,
         chartex_marker_symbol: None,
         chartex_connector_lines: None,
+    })
+}
+
+/// The category and value axis of each of the two axis pairs of a chart.
+struct AxisPairs<'a, 'input> {
+    primary: (roxmltree::Node<'a, 'input>, roxmltree::Node<'a, 'input>),
+    secondary: (roxmltree::Node<'a, 'input>, roxmltree::Node<'a, 'input>),
+}
+
+/// The axis pairs of a chart whose groups are all horizontal bars and use two
+/// value axes. Each group names its pair in `c:axId`. Word, PowerPoint and Excel
+/// control exports: the pair whose value axis comes first in the file is the
+/// primary one, whatever the order of the groups and `c:axPos`; two groups can
+/// share one category axis.
+fn horizontal_bar_axis_pairs<'a, 'input>(
+    root: roxmltree::Node<'a, 'input>,
+    category_axes: &[roxmltree::Node<'a, 'input>],
+    value_axes: &[roxmltree::Node<'a, 'input>],
+) -> Option<AxisPairs<'a, 'input>> {
+    let [first, second] = value_axes else {
+        return None;
+    };
+    let id = |node: &roxmltree::Node| {
+        child(*node, "axId")
+            .and_then(|n| attr(&n, "val"))
+            .and_then(|value| parse_chart_axis_id_value(&value))
+    };
+    let mut paired = [None, None];
+    for group in root
+        .descendants()
+        .filter(|n| n.tag_name().name().ends_with("Chart") && child(*n, "ser").is_some())
+        .take(MAX_CHART_PLOT_GROUPS + 1)
+    {
+        if group.tag_name().name() != "barChart"
+            || child(group, "barDir")
+                .and_then(|n| attr(&n, "val"))
+                .as_deref()
+                != Some("bar")
+        {
+            return None;
+        }
+        let ids: Vec<String> = group
+            .children()
+            .filter(|n| n.is_element() && n.tag_name().name() == "axId")
+            .filter_map(|n| attr(&n, "val"))
+            .filter_map(|value| parse_chart_axis_id_value(&value))
+            .take(MAX_CHART_GROUP_AXIS_IDS + 1)
+            .collect();
+        let named = |axis: &&roxmltree::Node| id(axis).is_some_and(|id| ids.contains(&id));
+        let category = *category_axes.iter().find(named)?;
+        let slot = match (named(&first), named(&second)) {
+            (true, false) => 0,
+            (false, true) => 1,
+            _ => return None,
+        };
+        if paired[slot].is_some_and(|known| known != category) {
+            return None;
+        }
+        paired[slot] = Some(category);
+    }
+    Some(AxisPairs {
+        primary: (paired[0]?, *first),
+        secondary: (paired[1]?, *second),
     })
 }
 

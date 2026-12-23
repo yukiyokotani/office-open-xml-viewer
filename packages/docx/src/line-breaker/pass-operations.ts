@@ -1,5 +1,5 @@
 import { shapeNativeSourceRequest } from './native-unit-contract.js';
-import { materializeOnDemandCompression, onDemandHangingMark } from './punctuation-on-demand.js';
+import { materializeOnDemandCompression, onDemandLineEnd, onDemandLineFacts } from './punctuation-on-demand.js';
 import { settleClosedPairs } from './closing-pair-advance.js';
 import { isTopLineInkless, topLineAllowance, topLineAllowanceAvailable } from './top-line-punctuation.js';
 import { holdsUnreadText, inkAdvance, wholeOverlongRest, WINDOW_LINES } from './overlong-window.js';
@@ -58,8 +58,11 @@ import {
   commitMixedLineItem,
   createMixedSpaceState,
   performSettleMixedSpaces,
+  lineEndMarkMayHang,
   textBeforeWordOverflows,
   type MixedSpaceCandidate,
+  trailingSpaceCount,
+  roomEverySpaceKeeps,
 } from './mixed-space-fit.js';
 import { applyBidiTabPostPass } from './tabs.js';
 import { segmentsHaveRtl } from '../bidi-line.js';
@@ -242,22 +245,10 @@ export function performMaterializeLatinSpaceCompression(operationState: PassOper
   const { breakerState } = operationState;
   const { latinAppliedPx: appliedPx, latinAppliedGapCount: count, latinLineGaps: gaps } = breakerState;
   if (appliedPx > 0) {
-    // The room every gap keeps. Leaving out the gaps that hold less only
-    // raises it, so the first value that raises it no further is final.
-    let keptPx = -Infinity;
-    for (;;) {
-      let sumPx = -appliedPx;
-      let giving = 0;
-      for (let index = 0; index < count; index += 1) {
-        const { roomPx } = gaps[index]!;
-        if (roomPx > keptPx) { sumPx += roomPx; giving += 1; }
-      }
-      if (!(sumPx / giving > keptPx)) break;
-      keptPx = sumPx / giving;
-    }
+    const keptPx = roomEverySpaceKeeps(gaps, count, appliedPx);
     for (let index = 0; index < count; index += 1) {
-      const { piece, roomPx } = gaps[index]!;
-      const compressionPx = Math.max(0, roomPx - keptPx);
+      const { piece, roomPx, spaces } = gaps[index]!;
+      const compressionPx = Math.max(0, roomPx - keptPx * spaces);
       piece.measuredWidth -= compressionPx;
       piece.latinSpaceCompressionPx = compressionPx;
     }
@@ -266,17 +257,22 @@ export function performMaterializeLatinSpaceCompression(operationState: PassOper
   breakerState.latinAppliedPx = 0;
 }
 
-/** The space's own advance over its floor (WORD_LATIN_INTERWORD_XAVG_FLOOR). */
-function latinSpaceOverFloorPx(operationState: PassOperationState, piece: LayoutTextSeg, spacePx: number): number {
+/** What the advance of `spaces` U+0020 holds over their floors
+ * (WORD_LATIN_INTERWORD_XAVG_FLOOR); widened ones give nothing
+ * (WORD_BALANCED_SPACE_CELL), whatever pair follows them. */
+function latinSpaceOverFloorPx(
+  operationState: PassOperationState, piece: LayoutTextSeg, spacePx: number, spaces: number,
+): number {
+  if (piece.widthBalanceSpaceSequence) return -Infinity;
   const { scale, characterGrid } = operationState;
-  return spacePx - (
+  return spacePx - spaces * (
     calcEffectiveFontPx(piece, scale) * piece.latinSpaceFloorRatio! * charScaleFactor(piece)
     + segmentCharacterGridDeltaPx(piece, characterGrid, scale)
   );
 }
 
-/** What the gap gives up when `followingPairPx` is the pair of its space and
- * the piece that follows it. */
+/** What the gap gives up when `followingPairPx` is the pair of its last space
+ * and the piece that follows it. */
 const latinGapRoomPx = (gap: LatinLineGap, followingPairPx: number): number =>
   Math.max(0, gap.overFloorPx + followingPairPx);
 
@@ -477,6 +473,8 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
 function resetLineExtents({ breakerState }: PassOperationState): void {
   breakerState.lineAnchorMetrics = false;
   breakerState.lineTabMetrics = false;
+  breakerState.lineIdeographicSpacePx = 0;
+  breakerState.lineTextPx = 0;
   breakerState.lineHeight = 0;
   breakerState.lineAscent = 0;
   breakerState.lineDescent = 0;
@@ -488,6 +486,13 @@ function resetLineExtents({ breakerState }: PassOperationState): void {
   breakerState.lineGridCountSingle = 0;
   breakerState.lineLatinGridCountSingle = 0;
   breakerState.lineEastAsian = false;
+}
+
+/** Forgets the boxes of the line's items so far. */
+function discardLineBoxes(operationState: PassOperationState): void {
+  const { breakerState } = operationState;
+  resetLineExtents(operationState);
+  breakerState.lineVisibleAscent = breakerState.lineVisibleDescent = breakerState.lineVisibleIntendedSingle = 0;
 }
 
 /** Vertical allocation belongs to the physical line; only a failed gap
@@ -1388,6 +1393,27 @@ function kinsokuTablesCutWord(operationState: PassOperationState): boolean {
     && (wordLetter(start) || (start !== undefined && CLUSTER_EXTEND_RE.test(start)));
 }
 
+/** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND, WORD_LINE_END_PUNCTUATION_OVERHANG:
+ * move the overflow of a closed line into its marks. A compressible mark at
+ * its end hangs whole only where all of them together cannot take it; without
+ * such a mark the line gives what was admitted, a retraction may have left
+ * less. */
+function settleLineMarks(operationState: PassOperationState): void {
+  const { breakerState, scale, characterGrid } = operationState;
+  const { currentLine, punctuationCompressionPx: admittedPx, punctuationOverhangs } = breakerState;
+  const mayHang = lineEndMarkMayHang(operationState);
+  if (!(breakerState.currentWidth > operationState.availW()) || !(admittedPx > 0 || mayHang)) return;
+  const { spacePx, mark } = onDemandLineEnd(currentLine, operationState.strAdvance);
+  const overflow = breakerState.currentWidth - spacePx - operationState.availW();
+  const hangable = mayHang && mark?.compressible === true;
+  if (!(overflow > 0) || !(admittedPx > 0 || hangable)) return;
+  const facts = onDemandLineFacts(currentLine, scale, characterGrid);
+  const hanging = hangable && overflow > facts.capacity - (punctuationOverhangs ? facts.gaps / 2 : 0) + 1e-6 ? mark : undefined;
+  const takenPx = hanging ? overflow + spacePx - hanging.advancePx : hangable ? overflow : Math.min(admittedPx, overflow);
+  breakerState.currentWidth -= materializeOnDemandCompression(currentLine, takenPx, scale, characterGrid,
+    hanging, punctuationOverhangs, 0, !mayHang).removedPx;
+}
+
 /** WORD_KINSOKU_TABLES library policy, the third part of
  * {@link kinsokuTablesUnsafe}: the line before the one about to close ends
  * at a boundary the tables forbid, read off the two lines as they closed by
@@ -1446,17 +1472,13 @@ export function performFlush(
     operationState.forcedPlacement(followingUnit);
   }
   materializeLatinSpaceCompression();
-  performSettleMixedSpaces(operationState);
+  if (!performSettleMixedSpaces(operationState)) settleLineMarks(operationState);
   const emBoxMetrics = sizeTabOnlyLine(operationState);
-  // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the admitted overflow, never
-  // more than the closed line's own without a mark hanging past its end (a
-  // retraction may have shortened it), moves into the marks inside it.
-  if (breakerState.punctuationCompressionPx > 0) {
-    const hanging = onDemandHangingMark(breakerState.currentLine, breakerState.currentWidth, operationState.availW(), strAdvance);
-    const overflow = Math.min(breakerState.punctuationCompressionPx,
-      Math.max(0, breakerState.currentWidth - (hanging?.advancePx ?? 0) - operationState.availW()));
-    breakerState.currentWidth -= materializeOnDemandCompression(breakerState.currentLine, overflow, scale, operationState.characterGrid,
-      hanging, breakerState.punctuationOverhangs);
+  // WORD_TRAILING_BREAK_LINE_HEIGHT: a line that holds only its break.
+  if (breakerState.breakCharacter && breakerState.currentLine.length === 0 && breakerState.lineHeight === 0) {
+    const character = breakerState.breakCharacter();
+    const box = performTextSegmentBox(operationState, character);
+    addLineMetrics(operationState, character, box.height, box.ascent, box.descent);
   }
   settleClosedPairs(breakerState.currentLine, scale);
   // The line's content and widths are decided. A segment holding several
@@ -2088,9 +2110,11 @@ export function performAddToLine(
       breakerState.latinLineRoomPx += followedGap.roomPx;
     }
     if (s.latinNaturalTrailingSpacePx !== undefined) {
+      const spaces = trailingSpaceCount(s.text);
       breakerState.latinLineGaps.push({
         piece: s,
-        overFloorPx: latinSpaceOverFloorPx(operationState, s, s.latinNaturalTrailingSpacePx),
+        spaces,
+        overFloorPx: latinSpaceOverFloorPx(operationState, s, s.latinNaturalTrailingSpacePx, spaces),
         roomPx: 0,
       });
     }
@@ -2110,6 +2134,7 @@ function positionMovesLineBox(s: LayoutTextSeg): boolean {
   return s.positionExtendsLineBox !== false
     && (rubyCellOf(s) === undefined || rubyUsesVerticalLine(s));
 }
+const IDEOGRAPHIC_SPACES_RE = /^\u3000+$/u;
 
 /** Union one item's vertical contribution into the open line. */
 function addLineMetrics(
@@ -2138,8 +2163,28 @@ function addLineMetrics(
         breakerState.lineTabMetrics = breakerState.lineHeight === 0;
       }
     } else if (breakerState.lineTabMetrics) {
-      resetLineExtents(operationState);
-      breakerState.lineVisibleAscent = breakerState.lineVisibleDescent = breakerState.lineVisibleIntendedSingle = 0;
+      discardLineBoxes(operationState);
+    }
+  }
+  // WORD_IDEOGRAPHIC_SPACE_LINE_HEIGHT: beside other text of its size or
+  // larger, before or after it, an ideographic space adds nothing.
+  if ('isTab' in s) {
+    // A tab makes the line alone or not at all (above).
+  } else if (!('text' in s) || rubyCellOf(s)) {
+    breakerState.lineIdeographicSpacePx = 0;
+  } else if (s.text !== '' && s.textLayoutService?.libreOfficeLineBoxes !== true) {
+    const sizePx = effectiveFontPx(s);
+    if (IDEOGRAPHIC_SPACES_RE.test(s.text)) {
+      if (sizePx <= breakerState.lineTextPx) return;
+      if (breakerState.lineHeight === 0 || breakerState.lineIdeographicSpacePx > 0) {
+        breakerState.lineIdeographicSpacePx = Math.max(breakerState.lineIdeographicSpacePx, sizePx);
+      }
+    } else {
+      if (breakerState.lineIdeographicSpacePx > 0 && breakerState.lineIdeographicSpacePx <= sizePx) {
+        discardLineBoxes(operationState);
+      }
+      breakerState.lineIdeographicSpacePx = 0;
+      breakerState.lineTextPx = Math.max(breakerState.lineTextPx, sizePx);
     }
   }
   if (h > breakerState.lineHeight) breakerState.lineHeight = h;
@@ -2657,6 +2702,8 @@ export function performFitLatinSpaces(
   const { breakerState, availW, fitsMeasuredWidth, strNaturalAdvance } = operationState;
   if (!latinSpacesMayNarrow(operationState, next)) return false;
   const lastGap = breakerState.latinLineGaps.at(-1)!;
+  // More spaces of the gap that ends the line hang with it.
+  if (lastGap.piece === breakerState.currentLine.at(-1) && trailingSpaceCount(next.text) === next.text.length) return true;
   const roomPx = breakerState.latinLineRoomPx + (lastGap.piece === breakerState.currentLine.at(-1)
     ? latinGapRoomPx(lastGap, next.leadingWordBoundaryPx ?? 0) : 0);
   if (roomPx <= 0) return false;

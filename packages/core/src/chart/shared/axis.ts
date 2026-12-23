@@ -3,7 +3,7 @@ import type { ChartAxisNumberFormat, ChartDisplayUnits, ChartLabelBox, ChartManu
 import { isCrossBetween, resolveGridline } from '../axis-style.js';
 import { categorySlotFraction, categorySlots, trendlineSlots, type CategorySlots } from '../category-slots.js';
 import { planDateCategoryAxis } from '../date-axis.js';
-import { categoryLabelOffsetPx } from '../category-spacing.js';
+import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
 import { chartFormatSections, type ChartFormatSections, formatCategoryLabel, formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
 import type { ChartLabelText } from '../chart-number-format.js';
 import { axisTitleBreakThicknessPx, axisTitleFontPx, axisTitleMargin, axisTitleRotationRad, chartTextFontSizePx, plotBottomPadPx, resolveManualLayoutRect, titleExtraLinesPx } from '../layout.js';
@@ -188,9 +188,13 @@ export function axisLabelAscentPx(
  *    length.
  *  - An axis title takes `title` and its lines, which stand `titleEdge` from the
  *    edge. */
-const OFFICE_AXIS_PT = {
+export const OFFICE_AXIS_PT = {
   edge: 6.1, rule: 0.5, margin: 11, labelRise: 5, title: 9, titleEdge: 12.3, titleMargin: 5,
 } as const;
+
+/** Points between the labels of one axis and the rule of a second axis outside
+ *  them (Word control exports of horizontal bars on two axis pairs). */
+export const AXIS_PAIR_PITCH_PT = 1;
 
 /** Distance from the axis rule to the font box of its tick labels. ChartEx
  *  charts, without a `box`, keep `chartExGapPx`. */
@@ -245,14 +249,34 @@ export interface PlotSideAxis {
   table?: boolean;
 }
 
+export interface TurnedLabelHang { at: number; left: number; right: number }
+
+/** Space that turned labels need at the left (0) or right (1) of a plot, which
+ *  shares `length` px with it: their places move as the plot shrinks. */
+export function turnedLabelSpacePx(
+  hangs: readonly TurnedLabelHang[], side: 0 | 1, length: number, edgePx: number,
+): number {
+  let space = 0;
+  for (const hang of hangs) {
+    const inside = side === 0 ? hang.at : 1 - hang.at;
+    if (inside < 1) space = Math.max(space, ((side === 0 ? hang.left : hang.right) + edgePx - inside * length) / (1 - inside));
+  }
+  // Library policy: the plot keeps more than a third.
+  return Math.min(length * 0.4, space);
+}
+
 /** Space that axes take on two opposite sides of an automatic plot, out of `size`
  *  px. `reach` is how far labels of the other axis reach over each side, `lineH`
- *  the line height of labels centred on both. */
+ *  the line height of labels centred on both. Turned labels of the other axis,
+ *  `hangs`, may use the margin up to its outer edge (control chart-2332-turned);
+ *  `hangSize` is the size without legends. */
 export function plotSideSpacePx(
   size: number, ptToPx: number, sides: readonly [PlotSideAxis, PlotSideAxis],
-  { reach = [0, 0], lineH = 0 }: { reach?: readonly [number, number]; lineH?: number } = {},
+  { reach = [0, 0], lineH = 0, hangs = [], hangSize = size }: {
+    reach?: readonly [number, number]; lineH?: number; hangs?: readonly TurnedLabelHang[]; hangSize?: number;
+  } = {},
 ): { labels: number; title: number }[] {
-  return sides.map(({ band = 0, inside = 0, title = 0, table = false }, index) => {
+  const spaces = sides.map(({ band = 0, inside = 0, title = 0, table = false }, index) => {
     const beside = title > 0 || table;
     // Library policy: a chart under 44 pt, unmeasured, keeps half for its plot.
     const margin = reach[index] + Math.min(size / 4, Math.max(
@@ -266,6 +290,13 @@ export function plotSideSpacePx(
       title: title > 0 ? axisTitleBandPx(title, ptToPx) : 0,
     };
   });
+  for (const index of hangs.length > 0 ? [0, 1] as const : []) {
+    const space = spaces[index], other = spaces[1 - index];
+    space.labels = Math.max(space.labels, turnedLabelSpacePx(
+      hangs, index, hangSize - other.labels - other.title, OFFICE_AXIS_PT.edge * ptToPx,
+    ) - space.title);
+  }
+  return spaces;
 }
 
 /** Top and bottom pad of such a plot, below `topH` of title and legend and above
@@ -314,24 +345,82 @@ export function categoryLabelReachPx(
   );
 }
 
-/** Room for category labels below an axis, `lineH` for a flat line. Word gives
- *  labels turned by -90° their whole length. `maxWidthPx`, the longest text of
- *  a turned label, is 0.4 of `heightPx`, the plot and its labels. A positive
- *  angle, whose labels are drawn over the plot, takes no more than a line. */
-export function categoryLabelDepth(
-  ctx: CanvasRenderingContext2D, chart: ChartModel, categories: readonly string[], numeric: boolean | undefined,
-  fontPx: number, lineH: number, heightPx: number, rotates = true,
-): { depth: number; maxWidthPx: number } {
-  const angle = rotates ? -catLabelRotationRad(chart) : 0;
-  const maxWidthPx = Math.max(0, heightPx * 0.4);
-  if (!(angle > 0)) return { depth: lineH, maxWidthPx };
+type TurnedDateTicks = readonly { serial: number; labelFraction: number }[];
+
+function dateTickText(chart: ChartModel, serial: number): string {
+  return formatCategoryLabel(
+    String(serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), true, chart.regionalFormat,
+  );
+}
+
+function turnedCategoryLabels(
+  chart: ChartModel, categories: readonly string[], numeric: boolean | undefined,
+): string[] {
   const skip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
-  const labels = categories.flatMap((category, index) => index % skip ? [] : [formatCategoryLabel(
+  return categories.flatMap((category, index) => index % skip ? [] : [formatCategoryLabel(
     category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'),
     categoryNumericAt(categories, numeric, index), chart.regionalFormat,
   )]);
+}
+
+/** How far turned labels reach to the left and right of their places on a
+ *  horizontal axis (0 to 1); see {@link drawRotatedCatLabel}. */
+export function turnedLabelHangs(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, categories: readonly string[], numeric: boolean | undefined,
+  fontPx: number,
+  { above, maxWidthPx, datePlans }: { above: boolean; maxWidthPx: number; datePlans: readonly TurnedDateTicks[] },
+): TurnedLabelHang[] {
+  const angle = catLabelRotationRad(chart);
+  if (angle === 0) return [];
+  // Dates have about one length, so the outer ones decide.
+  const dates = datePlans.length > 0
+    ? datePlans.flatMap(ticks => ticks.filter((_, index) => index === 0 || index === ticks.length - 1)) : null;
+  const skip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
+  const texts = dates ? dates.map(tick => dateTickText(chart, tick.serial)) : turnedCategoryLabels(chart, categories, numeric);
+  const slots = categorySlots(chart, categories.length);
+  const toRight = turnedLabelStartsAtTick(angle, above);
+  return tickLabelWidthsPx(ctx, chart, 'cat', fontPx, texts).map((width, index) => {
+    const along = Math.cos(angle) * Math.min(width, maxWidthPx);
+    const across = Math.abs(Math.sin(angle)) * axisLabelLineHeightPx(fontPx) * authoredTextLines(texts[index]).length / 2;
+    return {
+      at: dates ? dates[index].labelFraction : categoryLabelAnchorFraction(
+        slots.before + index * skip, slots.count, isCrossBetween(chart), catAxisReversed(chart), chart.catAxisLabelAlignment,
+      ).fraction,
+      left: across + (toRight ? 0 : along), right: across + (toRight ? along : 0),
+    };
+  });
+}
+
+/** Room for category labels beside a horizontal axis, `lineH` for a flat line.
+ *  Word gives labels turned by -90° their whole length, PowerPoint does the same
+ *  for either sign (control chart-2332-turned). `heightPx` is the plot and its
+ *  labels, `w` the chart width. `extraPx` is the room beyond a flat line:
+ *  PowerPoint keeps the value steps of the plot without it (same control, except
+ *  below an axis title, where it has finer steps yet). `datePlans` are the ticks
+ *  of a date axis: an automatic interval follows from the length of the axis, not
+ *  known yet, so they cover the usual ones. */
+export function categoryLabelDepth(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, categories: readonly string[], numeric: boolean | undefined,
+  fontPx: number, lineH: number, heightPx: number, w: number,
+  planDates: (axisPx: number) => { majorTicks: TurnedDateTicks } | null,
+): { depth: number; maxWidthPx: number; extraPx: number; datePlans: TurnedDateTicks[] } {
+  const angle = Math.abs(catLabelRotationRad(chart));
+  if (!(angle > 0)) return { depth: lineH, maxWidthPx: Infinity, extraPx: 0, datePlans: [] };
+  // PowerPoint shortens a label whose middle line takes more than about 0.4 of
+  // the height. That gives its texts at 45 degrees with 7 pt; with 14 pt it cuts
+  // up to two letters more. Unmeasured library policy: 0.3 of the width at flat
+  // angles.
+  const maxWidthPx = Math.max(0, Math.min(
+    (heightPx * 0.4 - Math.cos(angle) * lineH / 2) / Math.sin(angle), w * 0.3 / Math.cos(angle),
+  ));
+  const datePlans = chart.catAxisIsDate === true
+    ? [0.6, 0.7, 0.8, 0.9, 0.95].map(share => planDates(share * w)?.majorTicks ?? []).filter(ticks => ticks.length > 0) : [];
+  const labels = datePlans.length > 0
+    ? [...new Set(datePlans.flatMap(ticks => ticks.map(tick => tick.serial)))].map(serial => dateTickText(chart, serial))
+    : turnedCategoryLabels(chart, categories, numeric);
   const length = tickLabelWidthsPx(ctx, chart, 'cat', fontPx, labels).reduce((a, b) => Math.max(a, b), 0);
-  return { depth: Math.sin(angle) * Math.min(length, maxWidthPx) + Math.cos(angle) * lineH, maxWidthPx };
+  const depth = Math.sin(angle) * Math.min(length, maxWidthPx) + Math.cos(angle) * lineH;
+  return { depth, maxWidthPx, extraPx: Math.max(0, depth - lineH), datePlans };
 }
 
 /** The title of one axis. */
@@ -745,6 +834,13 @@ export function valueAxisPlacement(
 }
 
 
+/** Widen the insets of an outer layout `w` px wide for turned labels. */
+export function fitTurnedLabelInsets(inset: ChartPad, hangs: readonly TurnedLabelHang[], w: number): void {
+  inset.l = Math.max(inset.l, turnedLabelSpacePx(hangs, 0, w - inset.r, 0));
+  inset.r = Math.max(inset.r, turnedLabelSpacePx(hangs, 1, w - inset.l, 0));
+}
+
+
 /** Move the measured outer-layout insets with the bands of axes whose labels
  *  sit at the opposite edge. The category title keeps the bottom edge. */
 export function moveOuterAxisInsets(
@@ -1060,7 +1156,8 @@ export function planValueAxis(
     axisLenPt,
     axisOrientation,
     labelLinePt,
-    offsetPadding: chartModelIsChartEx(chart) || /^surface/.test(chart.chartType) ? undefined : OFFSET_AXIS_PADDING,
+    ...(chartModelIsChartEx(chart) || /^surface/.test(chart.chartType)
+      ? { independentEnds: true } : { offsetPadding: OFFSET_AXIS_PADDING }),
     majorUnit,
     minorUnit: mu,
     needMinor: chart.valAxisMinorGridlines === true || needsMinorTicks,
@@ -1317,11 +1414,24 @@ function authoredCatLabelRotation({ catAxisLabelRotation: rot }: ChartModel): bo
 }
 
 
+/** Whether a turned label has its start at the tick mark, not its end. Labels
+ *  hang away from the plot, so a clockwise label below the axis starts at its
+ *  tick mark and one above the axis ends there; the other direction is the
+ *  mirror image (PowerPoint control chart-2332-turned). */
+export function turnedLabelStartsAtTick(rotRad: number, above: boolean): boolean {
+  return rotRad > 0 !== above;
+}
+
+/** From the nearest corner of a turned label to the middle of its text at the tick
+ *  mark, measured away from the axis. */
+export function turnedLabelRisePx(text: string, rotRad: number, fontPx: number): number {
+  return Math.cos(rotRad) * axisLabelLineHeightPx(fontPx) * authoredTextLines(text).length / 2;
+}
+
 /** Draw a category label at `(x, y)` with optional rotation. `rotRad === 0`
  *  keeps the exact non-rotated draw the callers used before (byte-stable):
  *  `ctx.fillText(text, x, y)` with the caller's current align/baseline. When
- *  rotated, the label pivots around `(x, y)` and is right-aligned+middle so the
- *  text trails up-left from the tick, matching PowerPoint's angled axis labels. */
+ *  rotated, the label pivots around `(x, y)`, see {@link turnedLabelStartsAtTick}. */
 export function drawRotatedCatLabel(
   ctx: CanvasRenderingContext2D, text: string, x: number, y: number, rotRad: number,
   // Authored line breaks start new lines this far apart. Unrotated lines grow
@@ -1330,6 +1440,7 @@ export function drawRotatedCatLabel(
   lineHeightPx: number,
   // Optional per-line elision budget.
   maxWidthPx?: number,
+  above = false,
 ): void {
   if (rotRad === 0) {
     fillAuthoredText(ctx, text, x, y, lineHeightPx, maxWidthPx);
@@ -1338,7 +1449,7 @@ export function drawRotatedCatLabel(
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(rotRad);
-  ctx.textAlign = 'right';
+  ctx.textAlign = turnedLabelStartsAtTick(rotRad, above) ? 'left' : 'right';
   ctx.textBaseline = 'middle';
   fillAuthoredText(ctx, text, 0, 0, lineHeightPx, maxWidthPx);
   ctx.restore();
@@ -1346,14 +1457,14 @@ export function drawRotatedCatLabel(
 
 /** Draw a tick label below (or above) a horizontal axis at `ruleY`. With a `box`
  *  its font box stands `gapPx` from the rule. Authored lines grow away from the
- *  axis. A rotated label hangs from its pivot below the axis. */
+ *  axis. The nearest corner of a rotated label stands at this distance. */
 export function drawCategoryTickLabel(
   ctx: CanvasRenderingContext2D, text: string, x: number, ruleY: number, gapPx: number, above: boolean,
   rotRad: number, box: TextLineBox | undefined, fontPx: number, maxWidthPx?: number,
 ): void {
   const lineH = axisLabelLineHeightPx(fontPx);
   if (rotRad !== 0) {
-    drawRotatedCatLabel(ctx, text, x, ruleY + gapPx, rotRad, lineH, maxWidthPx);
+    drawRotatedCatLabel(ctx, text, x, ruleY + (above ? -1 : 1) * (gapPx + turnedLabelRisePx(text, rotRad, fontPx)), rotRad, lineH, maxWidthPx, above);
     return;
   }
   const y = horizontalTickLabelY(ctx, box, fontPx, ruleY, gapPx, above);
@@ -1477,6 +1588,8 @@ export function drawAxisTitles(
   oppositeValueTitleEdge?: number,
   // Classic 2-D charts; the titles then stand as Office places them.
   extents?: AxisTitleExtents,
+  // The same limit for the category title of horizontal bars at the right.
+  oppositeCategoryTitleEdge?: number,
 ): void {
   const drawPrimaryTitle = (
     text: string,
@@ -1567,6 +1680,7 @@ export function drawAxisTitles(
       chart.catAxisTitleStyle,
       chart.catAxisTitleFontSizeHpt,
       extents?.cat,
+      oppositeCategoryTitleEdge,
     );
   }
 }

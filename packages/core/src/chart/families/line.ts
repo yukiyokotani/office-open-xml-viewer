@@ -302,8 +302,7 @@ export function renderLineChart(
   // an automatic/outer layout lifts the plot bottom by them, as the column
   // family does for its wrapped labels. An authored inner rectangle already
   // leaves its own label band. Exactly 0 without breaks.
-  // Labels above the plot lower its top instead. Rotated labels at the top
-  // edge hang into the plot and need no band.
+  // Labels above the plot lower its top instead.
   const categoryLabelsNextTo = (chart.catAxisTickLabelPos ?? 'nextTo') === 'nextTo';
   if (!chart.catAxisHidden && !tableOwnsCategoryLabels && catLabelsVisible(chart)
     && (categoryLabelsAbove || categoryLabelsNextTo || !categorySides.labels)) {
@@ -328,7 +327,7 @@ export function renderLineChart(
   // folds in the CH6 major unit / logBase / orientation; with none set it is
   // byte-identical to the old `valueAxisScale` + linear `toY`.
   const plan = planValueAxis(
-    chart, dataMin, dataMax, ph / ptToPx, axisIsPercent, 'vertical', percentExtent, space.valLabelLinePt,
+    chart, dataMin, dataMax, (ph + space.turnedExtraPx) / ptToPx, axisIsPercent, 'vertical', percentExtent, space.valLabelLinePt,
   );
   if (plan.max - plan.min === 0) return;
 
@@ -741,6 +740,7 @@ export function renderLineChart(
         : categorySides.labels ? py0 : py0 + ph;
       drawCategoryTickLabel(
         ctx, label, tx, labelAxisY, catLabelGapPx, categoryLabelsAbove, rotRad, catBox, catAxFontPx,
+        rotRad === 0 ? undefined : space.turnedLabelMaxPx,
       );
     }
   }

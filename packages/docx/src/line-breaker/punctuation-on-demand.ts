@@ -19,6 +19,7 @@ import {
   autoSpaceLeadingAdvancePx, contextualHorizontalGraphemeAdvances, segmentCharacterGridDeltaPx, tightHorizontalGraphemeInk,
 } from './advance.js';
 import type { DocGridCtx, LayoutImageSeg, LayoutMathSeg, LayoutSeg, LayoutTabSeg, LayoutTextSeg } from './model.js';
+import { wordLineOverflowShares } from '../layout/line-compatibility.js';
 import { ON_DEMAND_LEADING_BLANK_SHARE, isFullWidthJapaneseKana } from './text-runs.js';
 
 type LineItem = LayoutTextSeg | LayoutImageSeg | LayoutMathSeg | LayoutTabSeg;
@@ -263,12 +264,15 @@ export function onDemandCentredEndPx(
 export function onDemandOverhangAdmits(
   pieces: readonly LineItem[],
   advance: (seg: LayoutTextSeg, text: string) => number,
+  scale: number,
   overflow: number,
   forbidden: (before: string, lead: number) => boolean,
   measuredTexts?: readonly (string | undefined)[],
 ): boolean {
   let end = overflow;
   let cell: { text: string; px: number } | undefined;
+  // The automatic gap `cell` starts with; it counts with the cell before it.
+  let gapPx = 0;
   let continuesWord = false;
   for (let index = pieces.length - 1; index >= 0; index -= 1) {
     const piece = pieces[index]!;
@@ -280,15 +284,19 @@ export function onDemandOverhangAdmits(
       const startPx = starts[at]! > 0 ? advance(piece, text.slice(0, starts[at])) : 0;
       const before = { text: text.slice(starts[at], starts[at + 1]), px: width - startPx };
       width = startPx;
+      const ownGapPx = at === 0 && index > 0 ? autoSpaceLeadingAdvancePx(piece, scale) : 0;
       if (cell !== undefined) {
         const word = isLatinWordUnit(before.text.charCodeAt(0)) && isLatinWordUnit(cell.text.charCodeAt(0));
         const bound = word || forbidden(before.text, cell.text.codePointAt(0)!);
-        if (end - cell.px <= 1e-6) return bound || (!continuesWord && end <= before.px / 2 + 1e-6);
+        if (end - cell.px <= 1e-6) {
+          return bound || (!continuesWord && end <= (before.px - ownGapPx + gapPx) / 2 + 1e-6);
+        }
         if (!bound) return false;
         end -= cell.px;
         continuesWord = word;
       }
       cell = before;
+      gapPx = ownGapPx;
     }
   }
   return false;
@@ -433,35 +441,32 @@ export type OnDemandVisibleEnd = Readonly<{ segment: LayoutTextSeg; end: number 
 /** Whitespace that hangs at a line end (U+0020, U+3000). */
 const HANGING_LINE_END_SPACE = /[ \u3000]+$/u;
 
-/** The mark that ends a closed line and hangs past it, however the line was
- * built (a whole segment, a joined unit, a split head or a later run after
- * an admitted one), behind any hanging line-end whitespace: the line without
- * the mark and that whitespace still overflows `availablePx`, so the mark
- * starts at or after the admitted end. A mark inside an admitted line ends
- * its visible part only as its candidate cell, whose advance exceeds the
- * overflow. `advancePx` is the width of the mark and the whitespace. */
-export function onDemandHangingMark(
+/** The end of a closed line, however it was built (a whole segment, a joined
+ * unit, a split head or a later run after an admitted one): the width of its
+ * hanging whitespace and the punctuation mark before that, if any, with the
+ * width of both and whether the mark may be compressed. */
+export function onDemandLineEnd(
   line: readonly LineItem[],
-  lineWidthPx: number,
-  availablePx: number,
   advance: (seg: LayoutTextSeg, text: string) => number,
-): (OnDemandVisibleEnd & Readonly<{ advancePx: number }>) | undefined {
+): Readonly<{ spacePx: number; mark?: OnDemandVisibleEnd & Readonly<{ advancePx: number; compressible: boolean }> }> {
   let spacePx = 0;
   for (let index = line.length - 1; index >= 0; index -= 1) {
     const item = line[index]!;
-    if (!('text' in item)) return undefined;
+    if (!('text' in item)) break;
     const visible = item.text.replace(HANGING_LINE_END_SPACE, '');
     if (visible.length === 0) {
       spacePx += advance(item, item.text);
       continue;
     }
-    spacePx += advance(item, item.text) - advance(item, visible);
-    if (!item.punctuationCompressionCapacities?.some((entry) => entry.end === visible.length)) return undefined;
-    const start = graphemeClusterOffsets(visible).at(-1) ?? 0;
-    const advancePx = spacePx + advance(item, visible) - advance(item, visible.slice(0, start));
-    return lineWidthPx - advancePx > availablePx + 1e-6 ? { segment: item, end: start, advancePx } : undefined;
+    const visiblePx = advance(item, visible);
+    spacePx += advance(item, item.text) - visiblePx;
+    const end = graphemeClusterOffsets(visible).at(-1) ?? 0;
+    const compressible = item.punctuationCompressionCapacities?.some((entry) => entry.end === visible.length) === true;
+    if (!compressible && !/^\p{P}/u.test(visible.slice(end))) break;
+    const advancePx = spacePx + visiblePx - advance(item, visible.slice(0, end));
+    return { spacePx, mark: { segment: item, end, advancePx, compressible } };
   }
-  return undefined;
+  return { spacePx };
 }
 
 /** Move `overflowPx` of an admitted line into the punctuation compressions of
@@ -471,8 +476,11 @@ export function onDemandHangingMark(
  * width of that text (a （ after a full stop starts before the stop), and an automatic
  * East Asian/Latin gap its own width. A mark past `visibleEnd`, and anything
  * after its segment (hanging whitespace), hangs and, as at admission, takes
- * none; nothing before the line's last tab takes any. With `overhangs`
- * WORD_LINE_END_PUNCTUATION_OVERHANG shares it out. Returns the width removed (px). */
+ * none; nothing before the line's last tab takes any. wordLineOverflowShares
+ * shares it out among the closing mark that ends the line, the line's U+0020
+ * of the room `spacesPx`, which the caller narrows, the other marks and, with
+ * `overhangs`, half of the gaps; without it a gap gives like a mark. Returns
+ * the width removed here and what the spaces are to give (px). */
 export function materializeOnDemandCompression(
   line: readonly LineItem[],
   overflowPx: number,
@@ -480,16 +488,16 @@ export function materializeOnDemandCompression(
   grid: DocGridCtx | undefined,
   visibleEnd?: OnDemandVisibleEnd,
   overhangs = false,
-): number {
-  if (!(overflowPx > 0)) return 0;
+  spacesPx = 0,
+  /** The line's last mark may not hang. */
+  endMarkFirst = false,
+): Readonly<{ removedPx: number; spacesPx: number }> {
+  if (!(overflowPx > 0)) return { removedPx: 0, spacesPx: 0 };
   // The shares the visible line holds: a gap (`end` undefined) or a mark
   // (`end` 0: the blank before the first mark of the segment).
-  // WORD_LINE_END_PUNCTUATION_OVERHANG takes from the closing mark that ends the
-  // line, then from the other marks, then half of the gaps; the other rule
-  // from all alike.
-  const shares: Array<{ item: LayoutTextSeg; end?: number; px: number; turn: number }> = [];
+  const shares: Array<{ item: LayoutTextSeg; end?: number; px: number; part: 'endMark' | 'marks' | 'gaps' }> = [];
   const add = (item: LayoutTextSeg, end: number, px: number, endsLine = false): void => {
-    if (px > 0) shares.push({ item, end, px, turn: overhangs && !endsLine ? 1 : 0 });
+    if (px > 0) shares.push({ item, end, px, part: endsLine ? 'endMark' : 'marks' });
   };
   let previousText: LayoutTextSeg | undefined;
   for (const item of line) {
@@ -501,7 +509,7 @@ export function materializeOnDemandCompression(
     }
     if (item.text.length === 0) continue;
     const gap = autoSpaceGapPx(item, scale, previousText !== undefined);
-    if (gap > 0) shares.push({ item, px: gap, turn: overhangs ? 2 : 0 });
+    if (gap > 0) shares.push({ item, px: gap, part: overhangs ? 'gaps' : 'marks' });
     for (const entry of item.punctuationCompressionCapacities ?? []) {
       if (item === visibleEnd?.segment && entry.end > visibleEnd.end) continue;
       const px = capacityPx(item, entry, scale, grid, true);
@@ -513,19 +521,14 @@ export function materializeOnDemandCompression(
     if (item === visibleEnd?.segment) break;
     previousText = item;
   }
-  const factors = [0, 0, 0];
-  let restPx = overflowPx;
-  for (const turn of factors.keys()) {
-    const px = shares.reduce((sum, share) => sum + (share.turn === turn ? share.px : 0), 0);
-    if (!(px > 0)) continue;
-    factors[turn] = Math.min(turn === 2 ? 1 / 2 : 1, restPx / px);
-    restPx -= px * factors[turn]!;
-  }
+  const room = { endMark: 0, spaces: spacesPx, marks: 0, gaps: 0 };
+  for (const { part, px } of shares) room[part] += part === 'gaps' ? px / 2 : px;
+  const given = wordLineOverflowShares(overflowPx, room, endMarkFirst);
   const added = new Map<LayoutTextSeg, Array<{ end: number; adjustmentPt: number }>>();
   let removed = 0;
   for (const entry of shares) {
     const { item, end } = entry;
-    const share = entry.px * factors[entry.turn]!;
+    const share = given[entry.part] * (entry.part === 'gaps' ? entry.px / 2 : entry.px) / room[entry.part];
     if (!(share > 0)) continue;
     if (end === undefined) {
       item.autoSpaceLeadingPx = autoSpaceLeadingAdvancePx(item, scale) - share;
@@ -555,5 +558,5 @@ export function materializeOnDemandCompression(
     seg.measuredWidth = (seg.measuredWidth ?? 0) - px;
     removed += px;
   }
-  return removed;
+  return { removedPx: removed, spacesPx: given.spaces };
 }
