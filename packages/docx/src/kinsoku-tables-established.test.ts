@@ -188,10 +188,17 @@ describe('WORD_KINSOKU_TABLES fallback to the established rules', () => {
     // justified line starts at the end of the line (10 of the paragraphs,
     // WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND), that the cells of a mode
     // 15 snapToChars grid fill the column (97 of the paragraphs,
-    // WORD_SNAP_TO_CHARS_CELLS_FILL_WIDTH), and that a justified line widens
-    // its spaces first (231 of the paragraphs, with the same lines in other
-    // places, WORD_JUSTIFIED_STRETCH_ORDER). A change to the established
-    // rules changes it.
-    expect(digest(lines.join('\n\n'))).toBe('af07410e');
+    // WORD_SNAP_TO_CHARS_CELLS_FILL_WIDTH), that a justified line widens its
+    // spaces first (231 of the paragraphs, with the same lines in other
+    // places, WORD_JUSTIFIED_STRETCH_ORDER), that a Latin full stop does
+    // not hang without an East Asian default font (13 of the paragraphs,
+    // WORD_LATIN_LINE_END_ROOM), that an automatic gap takes a quarter of the
+    // pitch of the character before it (67 of the paragraphs, with the same
+    // lines, WORD_EAST_ASIAN_AUTO_SPACE), and that a justified line of mode 15
+    // with East Asian text ends where its marks, gaps and spaces allow
+    // together (12 of the paragraphs end a line elsewhere,
+    // WORD_MODE15_JUSTIFIED_SHARES). A change to the established rules
+    // changes it.
+    expect(digest(lines.join('\n\n'))).toBe('6135d09d');
   }, 120_000);
 });

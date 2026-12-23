@@ -544,7 +544,7 @@ describe('area, column and line groups', () => {
     expect(columns('midCat')).toEqual(columns('between'));
   });
 
-  it('does not cut columns on a date axis for midCat', () => {
+  it('cuts the outer columns on a date axis for midCat', () => {
     const clips = (crossing: string) => {
       const { marks, clips: count } = render(model([bar(), area()], {
         catAxisIsDate: true, categories: ['1', '2', '5'], catAxisCrossBetween: crossing,
@@ -552,7 +552,7 @@ describe('area, column and line groups', () => {
       expect(marksOf(marks, 0)).toHaveLength(3);
       return count;
     };
-    expect(clips('midCat')).toBe(clips('between'));
+    expect(clips('midCat')).toBe(clips('between') + 3);
   });
 
   it('takes an area over horizontal bars to the edges of the plot for midCat, like a line', () => {

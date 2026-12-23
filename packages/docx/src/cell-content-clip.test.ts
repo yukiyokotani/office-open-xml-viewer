@@ -78,13 +78,15 @@ function docx(
   ]));
 }
 
-function layoutDocx(bytes: Uint8Array, context = measureContext(5)) {
+function layoutDocx(bytes: Uint8Array, context = measureContext(5), settings?: object) {
   const archive = new DocxArchive(bytes);
   let parsed;
   try {
     parsed = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(archive.parse())));
   } finally { archive.free(); }
-  const model = parsed.document;
+  const model = settings
+    ? { ...parsed.document, settings: { ...parsed.document.settings, ...settings } as typeof parsed.document.settings }
+    : parsed.document;
   return layoutDocument(model, createLayoutServices(model, { measureContext: context }), { currentDateMs: 0 });
 }
 
@@ -921,5 +923,83 @@ describe('layoutInCell DrawingML groups in an exact row', () => {
     expect(drawings.filter((drawing) => drawing.anchorLayer).map((drawing) => drawing.anchorLayer))
       .toEqual([expect.objectContaining({ storyPagePosition: true })]);
     expect(drawings.some((drawing) => drawing.anchorLayer?.layoutInCell)).toBe(false);
+  });
+});
+
+describe('the side edges of a paragraph box', () => {
+  type Sides = Readonly<{ sizes?: Partial<Record<'top' | 'left' | 'bottom' | 'right', number>>; space?: number; style?: string }>;
+  const boxed = ({ sizes = {}, space = 4, style = 'single' }: Sides, frame = '', runs = '<w:r><w:t>Ab</w:t></w:r>') =>
+    `<w:p><w:pPr>${frame}<w:pBdr>${(['top', 'left', 'bottom', 'right'] as const).flatMap((side) => sizes[side]
+      ? [`<w:${side} w:val="${style}" w:sz="${sizes[side]}" w:space="${space}" w:color="FF0000"/>`] : []).join('')}</w:pBdr>`
+    + `<w:shd w:val="clear" w:color="auto" w:fill="FFFF66"/></w:pPr>${runs}</w:p>`;
+  const four = (size: number) => ({ top: size, left: size, bottom: size, right: size });
+  const LIBREOFFICE = { __libreOfficeLineBoxes: true };
+  const describeBox = (node: ParagraphLayout) => {
+    const at = (edge: string) => node.borders.find((border) => border.edge === edge);
+    return {
+      fill: [node.inkBounds.xPt, node.inkBounds.xPt + node.inkBounds.widthPt].map((x) => +x.toFixed(3)),
+      left: at('left')?.from.xPt, right: at('right')?.from.xPt,
+      top: at('top') && [at('top')!.from.xPt, at('top')!.to.xPt],
+    };
+  };
+  const bodyParagraph = (body: string, settings?: object): ParagraphLayout => {
+    const layers = layoutDocx(docx('', body), undefined, settings).pages[0]!.layers;
+    return layers.body.find((node): node is ParagraphLayout => node.kind === 'paragraph' && node.shading !== undefined)!;
+  };
+
+  it('starts the fill at the unbordered edge when only the left side has a border', () => {
+    // The text area is 72 to 540.
+    expect(describeBox(bodyParagraph(boxed({ sizes: { top: 8, left: 8 } }))))
+      .toEqual({ fill: [70.5, 541.5], left: 66, right: undefined, top: [65.5, 541.5] });
+    expect(describeBox(bodyParagraph(boxed({ sizes: { right: 8 } }))))
+      .toEqual({ fill: [70.5, 545.5], left: undefined, right: 546, top: undefined });
+  });
+
+  it('keeps the LibreOffice edges for a producer that lays lines out as LibreOffice does', () => {
+    // The fill ends at the text area and w:space, and a single side stroke is
+    // centred on that edge; the whole of a double one lies outside it.
+    expect(describeBox(bodyParagraph(boxed({}), LIBREOFFICE)).fill).toEqual([72, 540]);
+    expect(describeBox(bodyParagraph(boxed({ sizes: four(8) }), LIBREOFFICE)))
+      .toEqual({ fill: [68, 544], left: 68, right: 544, top: [68, 544] });
+    expect(describeBox(bodyParagraph(boxed({ sizes: { left: 8 } }), LIBREOFFICE)).fill).toEqual([68, 540]);
+    expect(describeBox(bodyParagraph(boxed({ sizes: four(8), style: 'double' }), LIBREOFFICE)))
+      .toEqual({ fill: [68, 544], left: 66.5, right: 545.5, top: [65, 547] });
+  });
+
+  const frame = (hSpace = '') => '<w:framePr w:w="3000" w:wrap="around" w:vAnchor="text" w:hAnchor="margin" w:y="1"'
+    + `${hSpace}/>`;
+  it('fills an unbordered frame to its own width', () => {
+    expect(describeBox(bodyParagraph(`${boxed({}, frame())}<w:p/>`)).fill).toEqual([72, 222]);
+    expect(describeBox(bodyParagraph(`${boxed({ sizes: four(8) }, frame())}<w:p/>`)).fill).toEqual([66.5, 227.5]);
+  });
+
+  it('fills past both ends of the gap that a line beside a float occupies', () => {
+    const float = `<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="${9 * EMU}" distR="${9 * EMU}" simplePos="0" `
+      + 'relativeHeight="2" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>'
+      + '<wp:positionH relativeFrom="margin"><wp:align>left</wp:align></wp:positionH>'
+      + '<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>'
+      + `<wp:extent cx="${100 * EMU}" cy="${10 * EMU}"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="9" name="f"/>`
+      + '<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp>'
+      + `<wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${100 * EMU}" cy="${10 * EMU}"/></a:xfrm>`
+      + '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic>'
+      + `</wp:anchor></w:drawing></w:r><w:r><w:t>${'word '.repeat(60)}</w:t></w:r>`;
+    const gap = (settings?: object) => {
+      const { wrapBounds } = bodyParagraph(boxed({}, '', float), settings).lines[0]!;
+      return [wrapBounds!.xPt, wrapBounds!.xPt + wrapBounds!.widthPt];
+    };
+    expect(gap()).toEqual([179.5, 541.5]);
+    expect(gap(LIBREOFFICE)).toEqual([181, 540]);
+  });
+
+  it('keeps the LibreOffice edges in a cell too', () => {
+    const inCell = (settings?: object) => {
+      const cell = layoutDocx(docx(boxed({ sizes: four(8), space: 1 })), undefined, settings).pages[0]!.layers.body
+        .find((node): node is TableLayout => node.kind === 'table')!.rows[0]!.cells[0]!;
+      const { left, right } = describeBox(cell.blocks[0]!.layout as ParagraphLayout);
+      return [left, right];
+    };
+    // The text of the cell is 0 to 205.2.
+    expect(inCell()).toEqual([expect.closeTo(-3, 6), expect.closeTo(208.2, 6)]);
+    expect(inCell(LIBREOFFICE)).toEqual([expect.closeTo(-1, 6), expect.closeTo(206.2, 6)]);
   });
 });

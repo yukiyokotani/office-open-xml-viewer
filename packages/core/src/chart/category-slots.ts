@@ -2,6 +2,7 @@ import type { ChartModel } from '../types/chart.js';
 import { MAX_AXIS_TICKS } from './axis-scale.js';
 import { isCrossBetween } from './axis-style.js';
 import { usesVisibleSecondaryCategories } from './plot-groups.js';
+import { scatterXValue } from './shared/scatter-geometry.js';
 
 /** The slots of a category axis: `before` empty ones, the categories, and those
  * that the forward periods of the trendlines add. */
@@ -47,6 +48,30 @@ export function trendlineSlots(
   };
 }
 
+/** Whether the points of a scatter group beside columns stand along the categories:
+ * x = 1 is the first one. That is so when its x axis is deleted and states no
+ * bounds (Word, PowerPoint and Excel control exports). Dates are unmeasured. */
+export function scatterUsesCategoryAxis(chart: ChartModel, horizontalBars: boolean): boolean {
+  const axis = chart.secondaryCatAxis;
+  return !horizontalBars && axis?.hidden === true && axis.min == null && axis.max == null
+    && chart.catAxisIsDate !== true;
+}
+
+/** Categories that such a scatter group needs for its largest x value. */
+function scatterSlots(chart: ChartModel): number {
+  const bars = chart.plotGroups?.find(({ kind }) => kind === 'bar');
+  if (!bars || !scatterUsesCategoryAxis(chart, bars.barDirection === 'bar')) return 0;
+  let last = 0;
+  for (const series of chart.series) {
+    if (series.seriesType !== 'scatter') continue;
+    const xs = series.categories ?? chart.categories;
+    series.values.forEach((value, index) => {
+      if (value != null) last = Math.max(last, scatterXValue(xs, index, false) ?? 0);
+    });
+  }
+  return isCrossBetween(chart) ? Math.ceil(last - 0.5) : Math.ceil(last);
+}
+
 export function categorySlots(
   chart: ChartModel,
   categoryCount: number,
@@ -55,7 +80,7 @@ export function categorySlots(
   // Every slot can hold a tick, so the shared tick ceiling bounds a broken period.
   const slots = trendlineSlots(chart, secondaryBetween);
   const before = Math.min(MAX_AXIS_TICKS, slots.before);
-  const after = Math.min(MAX_AXIS_TICKS, slots.after);
+  const after = Math.min(MAX_AXIS_TICKS, Math.max(slots.after, scatterSlots(chart) - categoryCount));
   return { before, count: before + categoryCount + after };
 }
 

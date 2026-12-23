@@ -130,7 +130,7 @@ describe('word-justified-hanging-mark-outside-band', () => {
     }
     // Below mode 15, 32 letters and seven spaces of 5 pt are 5 pt short of the band.
     const words = 'abcde fghij klmno pqrst uvw xyz abc def, ghijk lmnop';
-    const line = first(words, 'both', { compatibilityMode: 14 });
+    const line = first(words, 'both', { compatibilityMode: 14, __eastAsianDefaultFont: true } as DocSettings);
     expect(line.mark.character).toBe(',');
     expect(line.mark.xPt).toBeCloseTo(380, 6);
     expect(line.pitch('ef')).toBeCloseTo(15 + 5 / 7, 6);
@@ -148,10 +148,11 @@ describe('word-justified-hanging-mark-outside-band', () => {
       expect(kept.pitch('こさ'), alignment).toBeCloseTo(10, 6);
       // A final line shrinks too.
       expect(first(spaced(32, 7, ''), alignment, { compatibilityMode: 15 }).mark.xPt, alignment).toBeCloseTo(370, 6);
-      // An automatic gap of the same width gives up as much as a space.
+      // An automatic gap gives nothing while a quarter of the spaces is enough.
       const mixed = first('A' + spaced(31, 6), alignment, { compatibilityMode: 15 });
       expect(mixed.mark.xPt, alignment).toBeCloseTo(370, 6);
-      expect(mixed.pitch('Aあ'), alignment).toBeCloseTo(15 - 5 / 7, 6);
+      expect(mixed.pitch('Aあ'), alignment).toBeCloseTo(15, 6);
+      expect(mixed.pitch('あい'), alignment).toBeCloseTo(15 - 5 / 6, 6);
       // On a character grid the spaces alone shrink.
       const onGrid = first('A' + spaced(31, 6), alignment, { compatibilityMode: 15 },
         { ...section, docGridType: 'linesAndChars', docGridLinePitch: 24, docGridCharSpace: 0 });

@@ -525,7 +525,7 @@ export {
   type BlipPixelEffects,
 } from './image/blip-effects';
 export type { BlendMode } from './image/blip-fill';
-export { imageEffectError } from './image/image-effect-error';
+export { imageEffectError, isTerminalImageAcquisitionError } from './image/image-effect-error';
 export { srcRectHasVisibleArea, stretchedSourceFrame } from './image/crop';
 export { imageEffectFrame, imageEffectOutsetPeriods } from './image/image-effect-frame';
 export {

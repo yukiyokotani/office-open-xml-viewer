@@ -650,6 +650,34 @@ describe('retained table layout', () => {
     expect(layout.rows.map((rowLayout) => rowLayout.advancePt)).toEqual([0, 8, 22]);
   });
 
+  // WORD_MERGED_CELL_PAGE_CUT
+  it('lets a merged cell stand on the rules between its rows', async () => {
+    const inside = { widthPt: 3, color: '#000000', authoredStyle: 'single' };
+    const rows = [0, 1, 2, 3].map((index) => ({
+      id: `row-${index}`, source: { story: 'body', storyInstance: 'body', path: [0, index] },
+      logicalRowIndex: index, heightPt: 20, heightRule: 'atLeast',
+      cells: [
+        cellInput(`cell-${index}`, 0, index === 0 ? [retainedParagraph('merged', [0, 0, 0], 100)] : [], {
+          verticalMerge: index === 0 ? 'restart' : index < 3 ? 'continue' : 'none',
+        }),
+        cellInput(`side-${index}`, 1, []),
+      ],
+    }));
+    // The rule between two rows stands beside the merged cell only.
+    const input = tableInput(rows, [40, 40], { ...noBorderInputs, insideH: inside });
+    const services = createLayoutServices(document([]), { measureContext: measuringContext() });
+    const { layoutTable, tablePrefixTracks } = await import('./table.js');
+
+    const { layout } = layoutTable(input, placement(), services);
+
+    // 20 + (3 + 20) + (3 + 54) hold the 100pt; the rule below them is row 3's.
+    expect(layout.rows.map((rowLayout) => rowLayout.advancePt)).toEqual([20, 23, 57, 23]);
+    const prefix = tablePrefixTracks(input);
+    const last = prefix.row(input.rows.slice(0, 2), input.rows[2]!, placement())!;
+    expect([last.flowBounds.yPt - 20, last.advancePt]).toEqual([43, 57]);
+    expect(prefix.row(input.rows.slice(0, 3), input.rows[3]!, placement())!.flowBounds.yPt - 20).toBe(100);
+  });
+
   it('clips an overflowing merged owner when every row in its span is exact', async () => {
     const input = tableInput([
       {

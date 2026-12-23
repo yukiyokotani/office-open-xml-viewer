@@ -7,10 +7,10 @@ import { planDateCategoryAxis } from '../date-axis.js';
 import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
 import { chartFormatSections, type ChartFormatSections, formatCategoryLabel, formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
 import type { ChartLabelText } from '../chart-number-format.js';
-import { axisTitleBreakThicknessPx, axisTitleFontPx, axisTitleMargin, axisTitleRotationRad, chartTextFontSizePx, plotBottomPadPx, resolveManualLayoutRect, titleExtraLinesPx } from '../layout.js';
+import { axisTitleBreakThicknessPx, axisTitleFontPx, axisTitleMargin, axisTitleRotationRad, chartTextFontSizePx, plotBottomPadPx, resolveManualLayoutRect } from '../layout.js';
 import type { ChartAxisTitleSide, ChartFrame, ChartPad } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
-import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, fillAuthoredTextDownward, measureAuthoredTextWidth } from '../chart-text-lines.js';
+import { authoredExtraLinesHeight, authoredLineCount, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, fillAuthoredTextDownward, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import type { ChartExStyle } from './chartex-style.js';
 import { paintChartLabelBox, titleFrameRect } from '../label-box.js';
 import { chartModelIsChartEx, rawLinkedChartStyleRole } from '../effective-style.js';
@@ -187,9 +187,11 @@ export function axisLabelAscentPx(
  *    is more. A label that reaches over the end of a horizontal axis adds that
  *    length.
  *  - An axis title takes `title` and its lines, which stand `titleEdge` from the
- *    edge. */
+ *    edge.
+ *  - Names beside horizontal bars wrap `nameEdge` before the edge of the chart
+ *    (35 Excel controls with fixed plots). */
 export const OFFICE_AXIS_PT = {
-  edge: 6.1, rule: 0.5, margin: 11, labelRise: 5, title: 9, titleEdge: 12.3, titleMargin: 5,
+  edge: 6.1, rule: 0.5, margin: 11, labelRise: 5, title: 9, titleEdge: 12.3, titleMargin: 5, nameEdge: 1.1,
 } as const;
 
 /** Points between the labels of one axis and the rule of a second axis outside
@@ -451,38 +453,103 @@ export interface AxisTitleText {
   verticalMode: ChartModel['catAxisTitleVerticalMode'];
 }
 
-/** Longest run of a title that does not follow its axis (library policy: a third
- *  of the chart), infinite along the axis. */
-function axisTitleRunPx(across: number, size: number): number {
-  return across > 1e-6 ? size / 3 / across : Infinity;
-}
+/** Longest line of an axis title and largest height of its lines, as shares of the
+ *  chart along the axis and across it, whatever the direction of the text and the
+ *  size of the plot, which the title may pass. Longer text wraps, and more lines
+ *  end with an ellipsis. (66 Excel controls of 8 and 12 pt, both axis groups, fixed
+ *  and automatic plots: 0.757 of the chart fits along the axis and 0.776 does not,
+ *  0.174 across it and three lines of 0.179 do not. A turn between 0 and 90 degrees is inferred.) */
+const AXIS_TITLE_ALONG = 0.77;
+const AXIS_TITLE_ACROSS = 0.175;
+/** What the box of a title adds to each end of its text (the same controls). */
+const AXIS_TITLE_INSET_PT = 3;
 
-/** Longest run of an automatic title below or above a horizontal axis. */
-export function horizontalTitleRunPx(
-  rotation: number | null | undefined, verticalMode: ChartModel['catAxisTitleVerticalMode'], size: number,
-): number {
-  return axisTitleRunPx(axisTitleTurn('horizontal', rotation, verticalMode)[1], size);
-}
-
-/** Extent of an automatic axis title across its axis, 0 without a title. `size`
- *  is that of the chart in this direction. */
-export function axisTitleExtentPx(
+function wrapAxisTitle(
   ctx: CanvasRenderingContext2D, chart: ChartModel, title: AxisTitleText, side: ChartAxisTitleSide,
-  size: number, ptToPx: number,
+  w: number, h: number, ptToPx: number,
+): string | null {
+  if (!title.text) return title.text ?? null;
+  const [along, across] = axisTitleTurn(side, title.rotation, title.verticalMode);
+  const maxAlong = (side === 'horizontal' ? w : h) * AXIS_TITLE_ALONG;
+  const maxAcross = (side === 'horizontal' ? h : w) * AXIS_TITLE_ACROSS;
+  // A direction the text does not take sets no limit.
+  const within = (size: number, share: number): number => share > 1e-6 ? size / share : Infinity;
+  const fontPx = axisTitleFontPx(title.sizeHpt, ptToPx);
+  const css = axisTitleCss(chart, title, fontPx);
+  const maxWidth = Math.max(fontPx, Math.min(within(maxAlong, along), within(maxAcross, across)));
+  const maxHeight = Math.min(within(maxAcross, along), within(maxAlong, across));
+  ctx.save();
+  ctx.font = css;
+  const text = measureAuthoredTextWidth(ctx, title.text) <= maxWidth ? title.text : cutLabelLines(
+    ctx, wrapMeasuredText(ctx, title.text, maxWidth),
+    Math.max(1, Math.floor(maxHeight / axisTitleLinePx(ctx, css, fontPx))), maxWidth,
+  ).join('\n');
+  ctx.restore();
+  return text;
+}
+
+/** The chart with authored line breaks where Office wraps its axis titles, so that
+ *  every later step finds their lines. Classic 2-D charts. */
+export function withWrappedAxisTitles(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, w: number, h: number, ptToPx: number,
+): ChartModel {
+  const [catSide, valSide, secondValSide]: ChartAxisTitleSide[] = /BarH/.test(chart.chartType)
+    ? ['left', 'horizontal', 'horizontal'] : ['horizontal', 'left', 'right'];
+  const { secondaryCatAxis, secondaryValAxis } = chart;
+  const wrap = (title: AxisTitleText, side: ChartAxisTitleSide) => wrapAxisTitle(ctx, chart, title, side, w, h, ptToPx);
+  const catAxisTitle = wrap(primaryAxisTitleText(chart, 'cat'), catSide);
+  const valAxisTitle = wrap(primaryAxisTitleText(chart, 'val'), valSide);
+  const secondCat = secondaryCatAxis && wrap(secondaryAxisTitleText(secondaryCatAxis), catSide);
+  const secondVal = secondaryValAxis && wrap(secondaryAxisTitleText(secondaryValAxis), secondValSide);
+  if (catAxisTitle === (chart.catAxisTitle ?? null) && valAxisTitle === (chart.valAxisTitle ?? null)
+    && (secondCat ?? null) === (secondaryCatAxis?.title ?? null)
+    && (secondVal ?? null) === (secondaryValAxis?.title ?? null)) return chart;
+  return {
+    ...chart, catAxisTitle, valAxisTitle,
+    ...(secondaryCatAxis ? { secondaryCatAxis: { ...secondaryCatAxis, title: secondCat ?? null } } : {}),
+    ...(secondaryValAxis ? { secondaryValAxis: { ...secondaryValAxis, title: secondVal ?? null } } : {}),
+  };
+}
+
+export function secondaryAxisTitleText(axis: SecondaryValueAxis): AxisTitleText {
+  return {
+    text: axis.title, sizeHpt: axis.titleFontSizeHpt, face: axis.titleFontFace, bold: axis.titleFontBold,
+    italic: axis.titleFontItalic, rotation: axis.titleRotation, verticalMode: axis.titleVerticalMode,
+  };
+}
+
+function primaryAxisTitleText(chart: ChartModel, axis: 'cat' | 'val'): AxisTitleText {
+  return {
+    text: chart[`${axis}AxisTitle`], sizeHpt: chart[`${axis}AxisTitleFontSizeHpt`],
+    face: chart[`${axis}AxisTitleFontFace`], bold: chart[`${axis}AxisTitleFontBold`],
+    italic: chart[`${axis}AxisTitleFontItalic`], rotation: chart[`${axis}AxisTitleRotation`],
+    verticalMode: chart[`${axis}AxisTitleVerticalMode`],
+  };
+}
+
+function axisTitleCss(chart: ChartModel, title: AxisTitleText, fontPx: number): string {
+  return chartFontCss(
+    fontPx, chartFontFamily(chart, title.face, 'major'), title.bold ?? true, title.italic ?? false,
+  );
+}
+
+function axisTitleLinePx(ctx: CanvasRenderingContext2D, css: string, fontPx: number): number {
+  return textLineBox(ctx, css).height * fontPx;
+}
+
+/** Extent of an automatic axis title across its axis, 0 without a title. */
+export function axisTitleExtentPx(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, title: AxisTitleText, side: ChartAxisTitleSide, ptToPx: number,
 ): number {
   if (!title.text) return 0;
   const fontPx = axisTitleFontPx(title.sizeHpt, ptToPx);
-  const css = (px: number): string => chartFontCss(
-    px, chartFontFamily(chart, title.face, 'major'), title.bold ?? true, title.italic ?? false,
-  );
+  const css = axisTitleCss(chart, title, fontPx);
   const [along, across] = axisTitleTurn(side, title.rotation, title.verticalMode);
-  let extent = along
-    * (textLineBox(ctx, css(1)).height * fontPx + titleExtraLinesPx(title.text, fontPx));
-  const longest = axisTitleRunPx(across, size);
-  if (longest < Infinity) {
+  let extent = along * authoredLineCount(title.text) * axisTitleLinePx(ctx, css, fontPx);
+  if (across > 1e-6) {
     const previous = ctx.font;
-    ctx.font = css(fontPx);
-    extent += across * Math.min(longest, measureAuthoredTextWidth(ctx, title.text));
+    ctx.font = css;
+    extent += across * measureAuthoredTextWidth(ctx, title.text);
     ctx.font = previous;
   }
   return extent;
@@ -498,20 +565,26 @@ function axisTitleTurn(
 }
 
 /** Extents of the primary axis titles, see {@link axisTitleExtentPx}. */
-export interface AxisTitleExtents { cat: number; val: number }
+export interface AxisTitleExtents {
+  cat: number;
+  val: number;
+  /** Height the lines after the first of a category title take from the plot, but
+   *  not from the scale of the value axis (13 Excel controls; Word too leaves more
+   *  steps than fit above such a title). */
+  catExtraH: number;
+}
 export function primaryAxisTitleExtents(
-  ctx: CanvasRenderingContext2D, chart: ChartModel, w: number, h: number, ptToPx: number, horizontalValueAxis = false,
+  ctx: CanvasRenderingContext2D, chart: ChartModel, ptToPx: number, horizontalValueAxis = false,
 ): AxisTitleExtents {
-  const extent = (axis: 'cat' | 'val'): number => {
-    const below = (axis === 'val') === horizontalValueAxis;
-    return axisTitleExtentPx(ctx, chart, {
-      text: chart[`${axis}AxisTitle`], sizeHpt: chart[`${axis}AxisTitleFontSizeHpt`],
-      face: chart[`${axis}AxisTitleFontFace`], bold: chart[`${axis}AxisTitleFontBold`],
-      italic: chart[`${axis}AxisTitleFontItalic`], rotation: chart[`${axis}AxisTitleRotation`],
-      verticalMode: chart[`${axis}AxisTitleVerticalMode`],
-    }, below ? 'horizontal' : 'left', below ? h : w, ptToPx);
+  const extent = (axis: 'cat' | 'val'): number => axisTitleExtentPx(
+    ctx, chart, primaryAxisTitleText(chart, axis), (axis === 'val') === horizontalValueAxis ? 'horizontal' : 'left', ptToPx,
+  );
+  const cat = extent('cat');
+  return {
+    cat, val: extent('val'),
+    catExtraH: horizontalValueAxis || !chart.catAxisTitle || authoredLineCount(chart.catAxisTitle) < 2 ? 0
+      : cat - axisTitleExtentPx(ctx, chart, { ...primaryAxisTitleText(chart, 'cat'), text: authoredTextLines(chart.catAxisTitle)[0] }, 'horizontal', ptToPx),
   };
-  return { cat: extent('cat'), val: extent('val') };
 }
 
 /** Space of a title of that extent. */
@@ -785,6 +858,7 @@ export function chartDateAxisPlan(
     crossBetween: isCrossBetween(chart),
     reversed,
     minLabelFraction,
+    tickLabelSkip: chart.catAxisTickLabelSkip == null ? null : Math.max(1, Math.floor(chart.catAxisTickLabelSkip)),
     // Horizontal bars keep every label, also in PowerPoint.
     thinLabels: !authoredCatLabelRotation(chart) && !chart.chartType.endsWith('H'),
   });
@@ -1274,6 +1348,26 @@ export function wrapMeasuredText(
   return paragraphs.flatMap(paragraph => wrapMeasuredLine(ctx, paragraph, maxWidth, singleTokenOverhangPx));
 }
 
+/** Lines of a label in at most `maxWidth`. One that fits keeps its text as it is. */
+export function wrapFittedLabel(
+  ctx: CanvasRenderingContext2D, label: string | ChartLabelText, maxWidth: number,
+): string[] {
+  const text = typeof label === 'string' ? label : label.text;
+  return measureAuthoredTextWidth(ctx, text) <= maxWidth
+    ? authoredTextLines(text) : wrapMeasuredText(ctx, label, maxWidth);
+}
+
+/** The first `count` lines. Office ends the last line that has room with an
+ *  ellipsis, after a whole word where the line has one. */
+export function cutLabelLines(
+  ctx: CanvasRenderingContext2D, lines: string[], count: number, maxWidth: number,
+): string[] {
+  if (lines.length <= count) return lines;
+  let last = lines[count - 1].trimEnd();
+  while (/\s/.test(last) && ctx.measureText(`${last}\u2026`).width > maxWidth) last = last.replace(/\s+\S*$/, '');
+  return [...lines.slice(0, count - 1), elideToWidth(ctx, `${last}\u2026`, maxWidth)];
+}
+
 // A grouped number must not wrap inside itself. Some locales group with a
 // space (fr-FR U+202F, others U+00A0), which the whitespace split would break
 // at and rewrite as U+0020. Only separators the number formatter generated
@@ -1363,17 +1457,21 @@ function wrapMeasuredWords(
       line = token;
       return;
     }
-    // Find each largest fitting code-point prefix by binary search. Measuring
-    // every growing prefix makes a single long unbroken label quadratic.
+    // Find each largest fitting code-point prefix by binary search, in twice the
+    // length of the line before. Measuring every growing prefix, or searching the
+    // whole rest for each line, makes a single long unbroken label quadratic.
     const chars = Array.from(token);
+    const fits = (from: number, to: number): boolean => ctx.measureText(chars.slice(from, to).join('')).width <= maxWidth;
     let start = 0;
+    let reach = 32;
     while (start < chars.length) {
+      while (start + reach < chars.length && fits(start, start + reach)) reach *= 2;
       let low = start + 1;
-      let high = chars.length;
+      let high = Math.min(chars.length, start + reach);
       let end = start + 1; // Always make progress, even if one glyph is wider.
       while (low <= high) {
         const mid = Math.floor((low + high) / 2);
-        if (ctx.measureText(chars.slice(start, mid).join('')).width <= maxWidth) {
+        if (fits(start, mid)) {
           end = mid;
           low = mid + 1;
         } else {
@@ -1381,6 +1479,7 @@ function wrapMeasuredWords(
         }
       }
       const chunk = chars.slice(start, end).join('');
+      reach = Math.max(2, 2 * (end - start));
       start = end;
       if (start < chars.length) lines.push(chunk);
       else line = chunk;
@@ -1506,10 +1605,9 @@ export function drawAxisTitle(
   bold: boolean,
   italic: boolean,
   color: string,
-  // Available run length along the axis (plot width for the bottom cat title,
-  // plot height for the rotated val title). Titles longer than the axis are
-  // elided with an ellipsis rather than hard-cut at a fixed char count.
-  maxPx: number,
+  // Length of the plot along the axis (width for the bottom cat title, height
+  // for the rotated val title), centred on the anchor.
+  plotPx: number,
   // Resolved CSS font-family (element face ?? theme heading ?? sans-serif).
   fontFamily = 'sans-serif',
   authoredRotation?: number | null,
@@ -1518,23 +1616,20 @@ export function drawAxisTitle(
   chartRect?: ChartRect,
   box?: ChartLabelBox | null,
   ptToPx = 1,
+  // Classic 2-D charts: `text` went through `withWrappedAxisTitles`. Titles of
+  // ChartEx charts are elided at the ends of the plot instead.
+  wrapped = false,
 ): void {
   ctx.save();
   ctx.font = chartFontCss(fontSizePx, fontFamily, bold, italic);
   ctx.fillStyle = color;
-  // Automatic titles stay bounded to the axis run. An authored title layout
-  // is authoritative and keeps its complete text rather than being elided by
-  // the automatic plot-width estimate.
-  // Authored breaks: one line per authored line (each elided on its own),
-  // one font size apart, stacked perpendicular to the text and centred on the
-  // anchor. Text without breaks is elided and drawn whole, as before.
-  const authoredLines = authoredTextLines(text);
-  const label = manualLayout
-    ? text
-    : authoredLines.length === 1
-      ? elideToWidth(ctx, text, maxPx)
-      : authoredLines.map(line => elideToWidth(ctx, line, maxPx)).join('\n');
-  const textHeight = fontSizePx + titleExtraLinesPx(label, fontSizePx);
+  // Every line, authored or wrapped, stands one line below the previous one,
+  // stacked perpendicular to the text and centred on the anchor. An authored
+  // title layout is authoritative and is never elided.
+  const label = manualLayout || wrapped
+    ? text : authoredTextLines(text).map(line => elideToWidth(ctx, line, plotPx)).join('\n');
+  const linePx = wrapped && authoredLineCount(label) > 1 ? axisTitleLinePx(ctx, ctx.font, fontSizePx) : fontSizePx;
+  const textHeight = fontSizePx + authoredExtraLinesHeight([label], linePx);
   const rotation = axisTitleRotationRad(side, authoredRotation, authoredVerticalMode);
   let resolvedAnchorX = anchorX;
   let resolvedAnchorY = anchorY;
@@ -1566,6 +1661,16 @@ export function drawAxisTitle(
       resolvedAnchorX = resolved.x + resolved.w / 2;
       resolvedAnchorY = resolved.y + resolved.h / 2;
     }
+  } else if (wrapped && chartRect) {
+    // A title longer than the plot starts at the left or upper end of it. Excel
+    // then lets it run out of the chart; it is kept inside here.
+    const [along, across] = axisTitleTurn(side, authoredRotation, authoredVerticalMode);
+    const half = (along * (measureAuthoredTextWidth(ctx, label) + 2 * AXIS_TITLE_INSET_PT * ptToPx)
+      + across * textHeight) / 2;
+    const place = (anchor: number, start: number, size: number): number => half * 2 <= plotPx
+      ? anchor : Math.max(start + half, Math.min(anchor - plotPx / 2 + half, start + size - half));
+    if (side === 'horizontal') resolvedAnchorX = place(anchorX, chartRect.x, chartRect.w);
+    else resolvedAnchorY = place(anchorY, chartRect.y, chartRect.h);
   }
   ctx.translate(resolvedAnchorX, resolvedAnchorY);
   if (rotation !== 0) ctx.rotate(rotation);
@@ -1577,7 +1682,7 @@ export function drawAxisTitle(
     h: textHeight,
   }, fontSizePx, ptToPx), ptToPx);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  fillAuthoredText(ctx, label, 0, 0, fontSizePx);
+  fillAuthoredText(ctx, label, 0, 0, linePx);
   ctx.restore();
 }
 
@@ -1648,12 +1753,6 @@ export function drawAxisTitles(
     const centre = extent != null
       ? axisTitleCentrePx(extent, titlePtToPx)
       : axisTitleMargin(crossSize) + fontSizePx / 2 + extra;
-    const maxPx = Math.min(
-      side === 'left' ? ph : pw,
-      extent != null
-        ? axisTitleRunPx(axisTitleTurn(side, authoredRotation, authoredVerticalMode)[1], crossSize)
-        : Infinity,
-    );
     if (side === 'left') {
       drawAxisTitle(
         ctx, text,
@@ -1661,9 +1760,9 @@ export function drawAxisTitles(
           ? oppositeEdge - centre
           : x + legLeftW + centre,
         py0 + ph / 2,
-        side, fontSizePx, bold, italic, color, maxPx, fontFamily, authoredRotation,
+        side, fontSizePx, bold, italic, color, ph, fontFamily, authoredRotation,
         authoredVerticalMode, manualLayout, { x, y, w, h }, box,
-        titlePtToPx,
+        titlePtToPx, extent != null,
       );
       return;
     }
@@ -1673,9 +1772,9 @@ export function drawAxisTitles(
       oppositeEdge != null
         ? oppositeEdge + centre
         : y + h - legBottomH - centre,
-      side, fontSizePx, bold, italic, color, maxPx, fontFamily, authoredRotation,
+      side, fontSizePx, bold, italic, color, pw, fontFamily, authoredRotation,
       authoredVerticalMode, manualLayout, { x, y, w, h }, box,
-      titlePtToPx,
+      titlePtToPx, extent != null,
     );
   };
   if (chart.valAxisTitle) {

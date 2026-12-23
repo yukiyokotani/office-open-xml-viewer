@@ -179,7 +179,9 @@ describe('vertical merge interior border footprint (WORD_VERTICAL_MERGE_INTERIOR
     vMerge,
     borders: { top: null, bottom, left: null, right: null, insideH: null, insideV: null },
   }) as unknown as DocTableCell;
-  const plainRow = () => rowWith(para('A', 0));
+  // The rows hold their own height, as in the Word controls. Without one, only
+  // the merged text would set the last row, and it stands on the border too.
+  const plainRow = () => ({ ...rowWith(para('A', 0)), rowHeight: 20, rowHeightRule: 'atLeast' }) as DocTableRow;
   const advances = (restartBottom: typeof single | null, continuationBottom: typeof single | null) =>
     layoutBodyTableRowAdvances({
       ...table(),
@@ -195,6 +197,25 @@ describe('vertical merge interior border footprint (WORD_VERTICAL_MERGE_INTERIOR
     expect(restart[1]).toBeCloseTo(none[1]!, 10);
     expect(restart[2]).toBeCloseTo(none[2]! + 0.5, 10);
     expect(restart[3]).toBeCloseTo(none[3]!, 10);
+  });
+
+  it('takes the border off the growth of the last row where the merged text sets it', () => {
+    // Word: 12 lines of 20pt beside six 20pt rows with 3pt borders end at 240pt.
+    const text = Array<string>(12).fill('WORD ALPHA').join(' ');
+    const merge = (bottom: typeof single | null) => layoutBodyTableRowAdvances({
+      ...table(),
+      rows: [
+        { ...plainRow(), cells: [{ ...mergedCell(true, bottom), content: cellWith(para(text, 0)).content }] },
+        { ...plainRow(), cells: [mergedCell(false, bottom)] },
+        { ...plainRow(), cells: [mergedCell(false, null)] },
+        plainRow(),
+      ],
+    } as DocTable, SECTION, makeMeasureContext());
+    const none = merge(null);
+    const ruled = merge({ width: 3, color: null, style: 'single' } as unknown as typeof single);
+    expect(none[2]).toBeGreaterThan(26);
+    expect(ruled.slice(0, 2)).toEqual([20, 23]);
+    expect(ruled[0]! + ruled[1]! + ruled[2]!).toBeCloseTo(none[0]! + none[1]! + none[2]!, 10);
   });
 
   it('charges nothing inside the merge for a border on the last constituent only', () => {

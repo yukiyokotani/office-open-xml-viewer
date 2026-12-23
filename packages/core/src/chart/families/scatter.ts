@@ -18,12 +18,11 @@ import {
 } from '../shared/axis.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catMinorGridStroke, valAxisReversed, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, axisLabelPx, horizontalLabelRoomPx, horizontalTickLabels } from '../shared/axis.js';
-import { forEachErrorBarEndpoint, drawSecondaryValueAxis, secondaryAxisSpace, secondaryLabelLinePt } from '../shared/secondary-axis.js';
+import { drawSecondaryValueAxis, secondaryAxisSpace, secondaryLabelLinePt } from '../shared/secondary-axis.js';
 import type { SecondaryAxisScale } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
-import { scatterXValue } from '../shared/scatter-geometry.js';
 import type { BubbleGroupSettings } from '../shared/scatter-geometry.js';
-import { drawScatterSeriesLayer, scatterSmoothCurveExtent } from '../shared/scatter-paint.js';
+import { drawScatterSeriesLayer, scatterCoordinates } from '../shared/scatter-paint.js';
 import { axisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText } from '../chart-text-lines.js';
 
@@ -89,40 +88,7 @@ export function renderScatterChart(
     xLogBase: number | null | undefined,
     yLogBase: number | null | undefined,
   ): { x: { min: number; max: number }; y: { min: number; max: number } } => {
-    const xs: number[] = [];
-    const ys: number[] = [];
-    for (const { series, index: seriesIndex } of entries) {
-      const cats = series.categories ?? chart.categories;
-      const { style, isBubble } = scatterStyleFor(seriesIndex);
-      const curve = scatterSmoothCurveExtent(
-        chart, series, seriesIndex, cats, useIndexX, style, isBubble, xLogBase, yLogBase,
-      );
-      if (curve?.x) xs.push(...curve.x);
-      if (curve?.y) ys.push(...curve.y);
-      for (let index = 0; index < series.values.length; index++) {
-        const yValue = series.values[index];
-        if (yValue == null) continue;
-        const xValue = scatterXValue(cats, index, useIndexX);
-        if (xValue == null) continue;
-        xs.push(xValue);
-        ys.push(yValue);
-      }
-      forEachErrorBarEndpoint(
-        series,
-        'x',
-        index => series.values[index] == null ? null : scatterXValue(cats, index, useIndexX),
-        value => xs.push(value),
-      );
-      forEachErrorBarEndpoint(
-        series,
-        'y',
-        index => {
-          const xValue = scatterXValue(cats, index, useIndexX);
-          return xValue == null ? null : series.values[index] ?? null;
-        },
-        value => ys.push(value),
-      );
-    }
+    const { x: xs, y: ys } = scatterCoordinates(chart, entries, useIndexX, scatterStyleFor, { x: xLogBase, y: yLogBase });
     if (useIndexX && xs.length === 0) {
       let count = 0;
       for (const { series } of entries) count = Math.max(count, series.values.length);
@@ -158,7 +124,7 @@ export function renderScatterChart(
   );
   const xLabelBox = axisLabelBox(ctx, chart, 'cat');
   const yLabelBox = axisLabelBox(ctx, chart, 'val');
-  const axisTitles = primaryAxisTitleExtents(ctx, chart, w, h, ptToPx);
+  const axisTitles = primaryAxisTitleExtents(ctx, chart, ptToPx);
 
   // Title placement — manual layout overrides the auto position.
   drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx, titleBand.lines);
@@ -174,7 +140,7 @@ export function renderScatterChart(
   const estimatedPads = plotVerticalPads(
     h, ptToPx, { bottom: { band: xLabelBandH, title: axisTitles.cat }, top: {}, lineH: yLabelLineH }, topH, legBottomH,
   );
-  const phEst = h - estimatedPads.t - estimatedPads.b;
+  const phEst = h - estimatedPads.t - estimatedPads.b + axisTitles.catExtraH;
 
   // Plot area placement: honor `<c:plotArea><c:manualLayout>` when present.
   // ECMA-376: layoutTarget="inner" (default) describes the inner plot rect
@@ -206,7 +172,7 @@ export function renderScatterChart(
         value, secondaryY.formatCode, chart.date1904, secondaryY.displayUnits, chartFormatSections(secondaryY),
         chart.regionalFormat,
       )) : [],
-    secondaryYFontPx, w, ptToPx,
+    secondaryYFontPx, ptToPx,
   );
   const secondaryXFontPx = chartTextFontSizePx(secondaryX?.fontSizeHpt, ptToPx) ?? xAxLabelFontPx;
   const secondaryXBox = secondaryX ? axisLabelBox(ctx, chart, secondaryX) : undefined;
@@ -354,6 +320,7 @@ export function renderScatterChart(
     },
   );
   const { px0, py0, pw, ph } = scatterFrame.plotRect;
+  const scaleH = ph + (chart.plotAreaManualLayout ? 0 : axisTitles.catExtraH);
   if (pw <= 0 || ph <= 0) {
     drawLegendForLayout(ctx, chart, leg, x, y, w, h, px0, py0, pw, ph, titleBand.bandH + 2, ptToPx);
     return;
@@ -376,7 +343,7 @@ export function renderScatterChart(
     dataMax: yMax,
     explicitMin: chart.valMin,
     explicitMax: chart.valMax,
-    axisLenPt: ph / ptToPx,
+    axisLenPt: scaleH / ptToPx,
     axisOrientation: 'vertical',
     labelLinePt: yLabelLineH / ptToPx,
     majorUnit: chart.valAxisMajorUnit,
@@ -431,7 +398,7 @@ export function renderScatterChart(
         dataMax: secondaryExtent.y.max,
         explicitMin: secondaryY.min,
         explicitMax: secondaryY.max,
-        axisLenPt: ph / ptToPx,
+        axisLenPt: scaleH / ptToPx,
         axisOrientation: 'vertical',
         labelLinePt: secondaryYLinePt,
         majorUnit: secondaryY.majorUnit,
@@ -622,12 +589,17 @@ export function renderScatterChart(
     range: { min: number; max: number },
     displayUnits?: ChartDisplayUnits | null,
     bubbleSettings?: BubbleGroupSettings,
+    secondary = { x: false, y: false },
   ): void => {
     if (entries.length === 0) return;
     drawScatterSeriesLayer(
       ctx, chart, entries, useIndexX, xMap, yMap, r,
       px0, py0, pw, ph, ptToPx, isBubble, style,
       { x, y, w, h }, range, displayUnits, shapeRotationDeg, bubbleSettings,
+      {
+        x: secondary.x ? secondaryX?.logBase : chart.catAxisLogBase,
+        y: secondary.y ? secondaryY?.logBase : chart.valAxisLogBase,
+      },
     );
   };
   if (chart.plotGroups == null) {
@@ -640,7 +612,7 @@ export function renderScatterChart(
     if (secondaryEntries.length > 0 && secondaryXPlan && secondaryYPlan) {
       drawNumericEntries(
         secondaryEntries, isBubble, style, toSecondaryX, toSecondaryY,
-        secondaryYPlan, secondaryY?.displayUnits,
+        secondaryYPlan, secondaryY?.displayUnits, undefined, { x: true, y: true },
       );
     }
   } else {
@@ -665,6 +637,7 @@ export function renderScatterChart(
           bubbleSizeRepresents: group.bubbleSizeRepresents ?? chart.bubbleSizeRepresents,
           showNegativeBubbles: group.showNegativeBubbles ?? chart.showNegativeBubbles,
         } : undefined,
+        { x: usesSecondaryX, y: usesSecondaryY },
       );
     }
   }

@@ -207,8 +207,15 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * substitute without inspecting the CSS alias or changing its paint route. */
   authoredFontFamily?: string | null;
   fontSource?: import('../layout/font-service.js').FontResolutionSource;
+  /** The resolution behind {@link fontRoute}, read where a rule needs the
+   * parsed data of the resource that paints. */
+  fontResolution?: import('../layout/font-service.js').FontResolution;
   /** §17.3.2.26 script slot selected by the authoritative shaping service. */
   script?: FontScriptSlot;
+  /** The font of this text's own slot (`script`) is a symbol font: `text`
+   * stands for its glyphs, also where it was mapped to Unicode letters. An
+   * East Asian letter in such a slot is still that letter. */
+  symbolFontText?: true;
   /** Internal §17.6.5 snapToChars allocation retained from measure to paint. */
   snapGridClass?: 'eastAsia' | 'latin' | 'complexScript';
   snapGridNaturalWidthPx?: number;
@@ -219,8 +226,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * (offsets into `text`), for paint and hit testing. */
   snapGridClusterCells?: readonly SnapGridClusterCells[];
   /** Registered Word projection of ECMA-376 §17.15.3.3 onto a `linesAndChars`
-   * grid: half of `charSpace` for SBCS and the observed space classes, full
-   * delta for DBCS. Present only when width balancing is enabled. */
+   * grid: the share of `charSpace` the segment is set in, before the clusters
+   * of its other class are adjusted. Present only when width balancing is
+   * enabled. */
   widthBalanceGridDeltaFactor?: 0.5 | 1;
   /** Registered compatibility projection for a two-or-more authored U+0020 sequence.
    * The flag preserves sequence membership through source/split boundaries;
@@ -239,15 +247,6 @@ export interface LayoutTextSeg extends LayoutSegSource {
   /** The source run's explicit U+0020 advance (pt, unchanged by horizontal
    * scaling), projected onto the same per-space adjustment. */
   spaceAdvancePt?: number;
-  /** Internal marker assigned once after queue construction: this segment is
-   * part of the paragraph-final U+3000-only suffix. */
-  paragraphFinalIdeographicSpaceTail?: true;
-  /** Number of trailing U+3000 characters owned by this segment. Kept
-   * separately from the suffix-wide count so a source seam cannot move visible
-   * text into the tail when the segment is split for line breaking. */
-  paragraphFinalIdeographicSpaceLocalCount?: number;
-  paragraphFinalIdeographicSpaceCount?: number;
-  paragraphFinalIdeographicSpaceTailStart?: true;
   /** Zero-advance anchor-character placeholder: contributes run metrics to the
    * line box but paints no glyph. */
   metricOnly?: true;
@@ -438,11 +437,14 @@ export interface LayoutTextSeg extends LayoutSegSource {
    *  When true the segment's text is treated as a strong-RTL embedding in the
    *  per-line bidi pass (so leading digits / neutrals resolve RTL). */
   rtl?: boolean;
-  /** `word-rtl-run-ambiguous-class-override`: classify this segment's European digits
-   *  (U+0030–0039) as Arabic-Number (AN) in the per-line bidi pass, so a date
-   *  like "28-02-2026" in an Arabic complex-script run reorders to "2026-02-28"
-   *  in the registered order (ECMA-376 §17.3.2.20 w:lang w:bidi). */
+  /** WORD_RTL_DIGITS: a number of a w:rtl run whose European digits are Arabic
+   *  numbers (AN) in the per-line bidi pass, or the slash between two numbers
+   *  that parts them, so that "1/2/2020" runs from right to left. */
   digitsAsAN?: boolean;
+  /** The isolate of text that does not take the one of its `rtl`: the result
+   *  of a PAGE or NUMPAGES field its own, a w:sym character that of the text
+   *  without w:rtl (WORD_RUN_DIRECTION_ISOLATE). */
+  runIsolate?: 'own' | 'ltr';
   /** ECMA-376 §17.3.2.26 eastAsia axis (`<w:rFonts w:eastAsia>`) DECLARED on the
    *  originating run, retained for a line-box design floor. The floor is read
    *  from the resolved font resource; the authored family name itself carries
@@ -512,6 +514,10 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * least one cluster of this segment (retainBalancedRunSpacing). Paint
    * reads it: a segment without it paints exactly as without the rule. */
   balancedRunSpacingAdjusted?: true;
+  /** WORD_BALANCED_LINES_AND_CHARS_GRID_DELTA: the adjustment (pt) of a
+   * cluster whose class is not the one the segment is set in, as an entry of
+   * {@link punctuationCompressions}. */
+  balancedGridAdjustmentPt?: number;
   /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the compression each mark
    * may take (negative, as {@link punctuationCompressions}): exactly what the
    * unconditional path settled for it, deferred until a line is admitted with
@@ -679,6 +685,10 @@ export interface LayoutTabSeg extends LayoutSegSource {
    *  below 15): custom stops move with a float-displaced leading line edge and
    *  an out-of-window cell overflows instead of breaking the line. */
   displacedFloatTabFrame?: boolean;
+  /** A tab of a source laid out as LibreOffice does (`libreOfficeLineBoxes`):
+   * Word's rules for the end of the line do not apply
+   * (WORD_TAB_STOP_PAST_LINE_END, WORD_ALIGNED_TAB_CELL_TRAILING_SPACES). */
+  libreOffice?: true;
   /** Set at placement when WORD_TAB_DISPLACED_READING_FRAME let this tab's
    *  complete cell overflow the float window; the bidi walk keeps it there. */
   windowOverflow?: boolean;

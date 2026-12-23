@@ -1,3 +1,4 @@
+import { paginationFieldDependency } from '../layout/pagination-fields.js';
 import { revisionIsOmitted } from '../layout/revision-visibility.js';
 import { graphemeClusterOffsets, isSymbolFontFamily } from '@silurus/ooxml-core';
 import { canvasLanguageTag, type ParagraphLayoutRun, type ParagraphTextBearingRun } from '../layout/text.js';
@@ -32,6 +33,10 @@ function visibleTextRun(run: ParagraphLayoutRun, environment: LineLayoutEnvironm
   if (r.optionalHyphen || r.ruby || r.rubyBaseContinuation || r.noteRef || r.fitTextVal != null || r.noBreakRanges?.length
     || r.noBreakBefore || r.noBreakAfter || r.eastAsianVert || r.spaceAdvancePt !== undefined
     || r.listLabel !== undefined) return undefined;
+  // Nor does a page number join its right-to-left neighbours
+  // (WORD_RUN_DIRECTION_ISOLATE).
+  if (run.type === 'field' && (environment.paragraphRtl === true || r.rtl === true)
+    && paginationFieldDependency(run) !== undefined) return undefined;
   const text = run.type === 'text' ? run.text : resolveFieldText(run as FieldRun, environment);
   const { type: _type, ...properties } = run;
   const projected = { ...properties, type: 'text' as const, text,
@@ -58,8 +63,12 @@ function formattingKey(run: SequenceRun, environment: LineLayoutEnvironment): st
     fontSize: run.fontSize, fontFamily: run.fontFamily,
     fontFamilyHighAnsi: run.fontFamilyHighAnsi, fontFamilyEastAsia: run.fontFamilyEastAsia,
     fontFamilyCs: run.fontFamilyCs, fontSlots: run.fontSlots, fontHint: run.fontHint,
-    fontSizeCs: run.fontSizeCs, bold: run.bold, italic: run.italic,
+    // (w:szCs sizes complex-script runs only; it is no format of other text.)
+    fontSizeCs: run.rtl === true || run.cs === true ? run.fontSizeCs : undefined,
+    bold: run.bold, italic: run.italic,
     boldCs: run.boldCs, italicCs: run.italicCs, rtl: run.rtl, cs: run.cs,
+    // (A w:sym has another isolate than w:rtl text.)
+    symbolCharacter: run.rtl === true ? run.symbolCharacter : undefined,
     // No §17.3.2.20 language: a language seam is not a sequence boundary
     // (SequenceLanguages).
     vertAlign: effective(input?.verticalAlign, run.vertAlign ?? undefined),

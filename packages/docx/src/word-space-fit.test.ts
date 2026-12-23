@@ -4,8 +4,10 @@ import {
   setMixedSpaceSummaryAssertions,
 } from './test-support/mixed-space-fit.test-support.js';
 import {
-  BAND_DEFICIT_PT, FONTS, VARIANTS, advancePt, layoutStubParagraph, stubMeasurements, type Variant,
+  BAND_DEFICIT_PT, FONTS, VARIANTS, advancePt, buildStubSegments, layoutStubParagraph, stubMeasurements, type Variant,
 } from './test-support/word-space-fit.test-support.js';
+import type { LayoutTextSeg } from './line-layout.js';
+import type { DocxTextRun } from './types.js';
 
 // WORD_COMPRESSED_SPACE_LINE_FIT. Every case is a synthetic Word control
 // (issue #1660: 576 coarse, 595 fine and 602 round-3 cells) exported by Word
@@ -39,7 +41,7 @@ function lineCount(variant: Variant, widthTwips: number) {
       bold: variant.bold, kerning: kerning(variant),
     })),
     environment: {
-      compatibilityMode: variant.compatibilityMode,
+      __eastAsianDefaultFont: true, compatibilityMode: variant.compatibilityMode,
       ...(variant.characterSpacingControl
         ? { characterSpacingControl: variant.characterSpacingControl } : {}),
       enableOpenTypeFeatures: variant.enableOpenTypeFeatures,
@@ -59,7 +61,7 @@ const inScope = VARIANTS.filter((variant) => variant.outOfScope === null);
 beforeAll(() => setMixedSpaceSummaryAssertions(true));
 afterAll(() => setMixedSpaceSummaryAssertions(false));
 const BIZ = { ascii: 'BIZ UDGothic', eastAsia: 'BIZ UDGothic', sizePt: 8.5, bold: true } as const;
-const MODE_14 = { compatibilityMode: 14, characterSpacingControl: 'compressPunctuation' } as const;
+const MODE_14 = { __eastAsianDefaultFont: true, compatibilityMode: 14, characterSpacingControl: 'compressPunctuation' } as const;
 
 describe('WORD_COMPRESSED_SPACE_LINE_FIT controls', () => {
   it('covers every measured cell exactly once', () => {
@@ -188,20 +190,29 @@ describe('WORD_LINE_END_PUNCTUATION_OVERHANG on mixed lines', () => {
     expect(at(all + 0.05).map((segment) => segment.text)).not.toContain('乙');
   });
 
-  it('takes the half of the mark at the line end whole or not at all', () => {
-    const total = (text: string, natural: number, overflow: number) => {
-      const line = first([text], natural - overflow);
+  it('takes the half of a mark that may hang whole or not at all', () => {
+    const total = (text: string, overflow: number, overflowPunct: boolean) => {
+      const natural = text.replace(/一+$/u, '').length * 8.5;
+      const line = layoutStubParagraph({
+        runs: [{ ...BIZ, text }], environment: MODE_14, bandPt: natural - overflow, justification: 'both', overflowPunct,
+      })[0]!;
       expect(line.map((segment) => segment.text).join('')).toBe(text.replace(/一+$/u, ''));
       return line.reduce((sum, segment) => sum + segment.width, 0);
     };
-    // Up to its half it gives all of it, and the line ends short of its band.
-    for (const overflow of [1, 3, 4.25]) expect(total('甲、甲甲。一一一', 42.5, overflow)).toBe(38.25);
-    // Two marks inside take 8.5 together and leave the last one its cell.
-    expect(total('甲、甲、甲甲。一一一', 59.5, 6)).toBe(53.5);
-    expect(total('甲、甲、甲甲。一一一', 59.5, 8.5)).toBe(51);
-    // One mark inside takes 4.25: the last one gives way as well.
-    expect(total('甲、甲甲。一一一', 42.5, 6)).toBe(36.5);
-    expect(total('甲、甲甲。一一一', 42.5, 8.5)).toBe(34);
+    // Up to its half it gives all of it, and the line ends short of its band;
+    // one that may not hang gives what is needed.
+    for (const overflow of [1, 3, 4.25]) {
+      expect(total('甲、甲甲。一一一', overflow, true)).toBe(38.25);
+      expect(total('甲、甲甲。一一一', overflow, false)).toBe(42.5 - overflow);
+    }
+    for (const overflowPunct of [true, false]) {
+      // Two marks inside take 8.5 together and leave the last one its cell.
+      expect(total('甲、甲、甲甲。一一一', 6, overflowPunct)).toBe(53.5);
+      expect(total('甲、甲、甲甲。一一一', 8.5, overflowPunct)).toBe(51);
+      // One mark inside takes 4.25: the last one gives way as well.
+      expect(total('甲、甲甲。一一一', 6, overflowPunct)).toBe(36.5);
+      expect(total('甲、甲甲。一一一', 8.5, overflowPunct)).toBe(34);
+    }
   });
 
   it('hangs the last mark only where the line cannot take it', () => {
@@ -269,6 +280,37 @@ describe('WORD_LINE_END_PUNCTUATION_OVERHANG on mixed lines', () => {
     // The two single spaces give 0.28pt each.
     expect(keeps('o o  o o', 0.5)).toBe(true);
     expect(keeps('o o  o o', 0.6)).toBe(false);
+  });
+
+  // WORD_LATIN_LINE_END_ROOM
+  it('narrows the spaces of a Latin line only with an East Asian default font or w:wpJustification', () => {
+    const line = (environment: object, bandPt: number) => layoutStubParagraph({
+      runs: [{ ascii: 'Arial', eastAsia: 'Meiryo', sizePt: 10, bold: true, text: 'o o o o o' }],
+      environment: { ...MODE_14, ...environment }, bandPt, justification: 'left',
+    })[0]!.map((segment) => segment.text).join('').trimEnd();
+    const natural = layoutStubParagraph({
+      runs: [{ ascii: 'Arial', eastAsia: 'Meiryo', sizePt: 10, bold: true, text: 'o o o o o' }],
+      environment: MODE_14, bandPt: 1000, justification: 'left',
+    })[0]!.reduce((sum, segment) => sum + segment.width, 0);
+    expect(line({}, natural - 0.5)).toBe('o o o o o');
+    expect(line({ __eastAsianDefaultFont: false }, natural - 0.5)).toBe('o o o o');
+    expect(line({ __eastAsianDefaultFont: false }, natural)).toBe('o o o o o');
+    expect(line({ __eastAsianDefaultFont: false, __wpJustification: true }, natural - 0.5)).toBe('o o o o o');
+  });
+
+  it('offers the spaces of every horizontal Latin run', () => {
+    const offered = (properties: Partial<DocxTextRun>, environment = {}) => buildStubSegments({
+      runs: [{ ascii: 'Arial', eastAsia: 'Meiryo', sizePt: 10, bold: true, text: 'o o', properties }],
+      environment: { ...MODE_14, ...environment }, bandPt: 100, justification: 'left',
+    }).filter((segment): segment is LayoutTextSeg => 'text' in segment && segment.text.includes(' '))
+      .map((segment) => segment.latinSpaceCompressionEligible === true && segment.latinSpaceFloorRatio! > 0);
+    for (const properties of [{}, { charSpacing: 1 }, { charSpacing: -0.5 }, { charScale: 0.9 }, { vertAlign: 'super' },
+      { vertAlign: 'sub' }] as const) expect(offered(properties), JSON.stringify(properties)).toEqual([true]);
+    expect(offered({}, { compatibilityMode: 15 })).toEqual([false]);
+    // Upright cells are allocated in another way.
+    for (const environment of [{ verticalCJK: true }, { verticalFrameLines: 'upright' }]) {
+      expect(offered({}, environment), JSON.stringify(environment)).toEqual([false]);
+    }
   });
 
   it('keeps a Latin word directly after an ideograph while its first letter is inside', () => {
@@ -648,13 +690,13 @@ describe('WORD_COMPRESSED_SPACE_LINE_FIT and U+3000', () => {
   // origin/main 4a387ebcb (BIZ UDGothic bold 8.5pt, mode 14,
   // compressPunctuation), their widths since
   // WORD_LINE_END_PUNCTUATION_OVERHANG with natural cells but for the overflow
-  // of a line, which a closing mark at its end takes with its whole half cell;
+  // of a line, which a closing mark at its end takes up to half of its cell;
   // formatting-only seams use that same joined input.
   const MAIN: readonly Readonly<{
     chunks: readonly string[];
     band: number;
     main: readonly (readonly [string, number])[];
-  }>[] = [{"chunks": ["甲甲甲甲  + 乙乙 +  丙丙、）　　("], "band": 108.5, "main": [["甲甲甲甲  + 乙乙 +  丙", 93.5], ["丙、）　　(", 46.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙、）　", "　("], "band": 108.5, "main": [["甲甲甲甲  + 乙乙 +  丙", 93.5], ["丙、）　　(", 46.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ーｱ，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　", "【ーｱ，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【", "ーｱ，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ー", "ｱ，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ーｱ", "，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ーｱ，", "」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ーｱ，」", "　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙．1，ｱ。　丙ゃ　"], "band": 120, "main": [["甲甲甲甲  + 乙乙 +  丙丙．1，", 119], ["ｱ。　丙ゃ　", 46.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙．1，ｱ。　", "丙ゃ　"], "band": 120, "main": [["甲甲甲甲  + 乙乙 +  丙丙．1，", 119], ["ｱ。　丙ゃ　", 46.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙．1，ｱ。　丙", "ゃ　"], "band": 120, "main": [["甲甲甲甲  + 乙乙 +  丙丙．1，", 119], ["ｱ。　丙ゃ　", 46.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙．1，ｱ。　丙ゃ", "　"], "band": 120, "main": [["甲甲甲甲  + 乙乙 +  丙丙．1，", 119], ["ｱ。　丙ゃ　", 46.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙】1　　『"], "band": 107.75, "main": [["甲甲甲甲  + 乙乙 +  丙丙】", 106.25], ["1　　『", 29.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙】1　", "　『"], "band": 107.75, "main": [["甲甲甲甲  + 乙乙 +  丙丙】", 106.25], ["1　　『", 29.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　　("], "band": 108.5, "main": [["甲甲甲甲  + 乙乙 +  丙丙　　", 119], ["(", 4.25]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　", "　("], "band": 108.5, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["　(", 12.75]]}];
+  }>[] = [{"chunks": ["甲甲甲甲  + 乙乙 +  丙丙、）　　("], "band": 108.5, "main": [["甲甲甲甲  + 乙乙 +  丙", 93.5], ["丙、）　　(", 46.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙、）　", "　("], "band": 108.5, "main": [["甲甲甲甲  + 乙乙 +  丙", 93.5], ["丙、）　　(", 46.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ーｱ，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　", "【ーｱ，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【", "ーｱ，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ー", "ｱ，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ーｱ", "，」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ーｱ，", "」　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　(，　【ーｱ，」", "　"], "band": 109.25, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["(，　【ーｱ，」　", 68]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙．1，ｱ。　丙ゃ　"], "band": 120, "main": [["甲甲甲甲  + 乙乙 +  丙丙．1，", 120], ["ｱ。　丙ゃ　", 46.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙．1，ｱ。　", "丙ゃ　"], "band": 120, "main": [["甲甲甲甲  + 乙乙 +  丙丙．1，", 120], ["ｱ。　丙ゃ　", 46.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙．1，ｱ。　丙", "ゃ　"], "band": 120, "main": [["甲甲甲甲  + 乙乙 +  丙丙．1，", 120], ["ｱ。　丙ゃ　", 46.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙．1，ｱ。　丙ゃ", "　"], "band": 120, "main": [["甲甲甲甲  + 乙乙 +  丙丙．1，", 120], ["ｱ。　丙ゃ　", 46.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙】1　　『"], "band": 107.75, "main": [["甲甲甲甲  + 乙乙 +  丙丙】", 107.75], ["1　　『", 29.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙】1　", "　『"], "band": 107.75, "main": [["甲甲甲甲  + 乙乙 +  丙丙】", 107.75], ["1　　『", 29.75]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　　("], "band": 108.5, "main": [["甲甲甲甲  + 乙乙 +  丙丙　　", 119], ["(", 4.25]]}, {"chunks": ["甲甲甲甲  + 乙乙 +  丙丙　", "　("], "band": 108.5, "main": [["甲甲甲甲  + 乙乙 +  丙丙　", 110.5], ["　(", 12.75]]}];
   const run = { ascii: 'BIZ UDGothic', eastAsia: 'BIZ UDGothic', sizePt: 8.5, bold: true } as const;
   const groups = [...new Map(MAIN.map(item => [item.chunks.join(''), item])).keys()];
   it.each(groups)('%s keeps compression disabled with transparent source seams', text => {

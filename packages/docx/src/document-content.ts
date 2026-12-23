@@ -1,5 +1,6 @@
 import type {
   BodyElement,
+  BreakRunLayoutFacts,
   DocParagraph,
   DocRun,
   DocxTextRun,
@@ -224,7 +225,8 @@ function* textResultUsages(
     if (complexScriptFamily) yield {
       text,
       eastAsiaLanguage: facts.langEastAsia,
-      fontFamilies: [complexScriptFamily],
+      // The digits of a w:rtl run paint in the ascii face (WORD_RTL_DIGITS).
+      fontFamilies: facts.rtl === true ? [complexScriptFamily, asciiFamily] : [complexScriptFamily],
       // ECMA-376 §17.3.2.3/§17.3.2.17: bCs/iCs are independent of b/i.
       // Probe the tuple that complex-script paint actually requests.
       bold: facts.boldCs ?? false,
@@ -285,6 +287,10 @@ function* runContentUsages(run: DocRun, collection: FontCollection): Generator<D
       { fieldType: field.fieldType, instruction: field.instruction });
   } else if (run.type === 'shape') {
     yield* shapeTextUsages(run, collection);
+  } else if (run.type === 'break') {
+    // A line that holds only the break is measured in the break's own face.
+    const font = (run as BreakRunLayoutFacts).fontFacts;
+    if (font) yield* textResultUsages('', font.fontFamily ?? null, font, font.bold === true, font.italic === true, collection);
   } else if (run.type === 'anchorHost') {
     yield {
       text: '',

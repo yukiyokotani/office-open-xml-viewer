@@ -37,7 +37,7 @@ import type { ChartRegionMapRenderer } from './region-map-contract.js';
 import type { ChartExRenderer } from './chart-ex-contract.js';
 
 export { resolveChartExLabel } from './chart-ex-label.js';
-import { withChartStyleIndexCache, withEffectiveChartStyleRoles } from './effective-style.js';
+import { chartModelIsChartEx, withChartStyleIndexCache, withEffectiveChartStyleRoles } from './effective-style.js';
 import { withSparseStyleIndexCache } from './sparse-style-index.js';
 
 import { applyPlotVisibleOnly } from './source-visibility.js';
@@ -46,7 +46,7 @@ import { resolveNativeFill as resolveFill, withPatternPointScale } from '../shap
 
 import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 
-import { drawChartDisplayUnitLabels } from './shared/axis.js';
+import { drawChartDisplayUnitLabels, withWrappedAxisTitles } from './shared/axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from './shared/title.js';
 import { applyLinkedChartStyleRoles } from './shared/style-roles.js';
 import { dashPatternForLine } from './shared/geometry.js';
@@ -138,6 +138,7 @@ function paintClassicFamily(
   family: ClassicFamilyRenderer, ctx: CanvasRenderingContext2D, chart: ChartModel, rect: ChartRect,
   ptToPx: number, rotation: number,
 ): void {
+  if (!chartModelIsChartEx(chart)) chart = withWrappedAxisTitles(ctx, chart, rect.w, rect.h, ptToPx);
   if (chart.titleOverlay !== true || family === renderSurfaceChart) {
     family(ctx, chart, rect, ptToPx, rotation);
     return;

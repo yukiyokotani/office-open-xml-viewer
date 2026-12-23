@@ -165,22 +165,22 @@ it('resolves the space inside an LTR word group in its complete RTL host', () =>
   }
 });
 
-it('preserves a mixed-level paint slice until its internal islands are retained', () => {
+it('orders an unmarked run from left to right, a word of two directions included', () => {
   const content = 'עבריתXray Yoke טקסט';
   const [first] = lines(para([textRun(content)], 'left', { bidi: true }), MODE_15);
   const placed = first!.placements.filter((p): p is TextPlacement => p.kind === 'text');
   expect([...placed].sort((a, b) => a.origin.xPt - b.origin.xPt).map(p => p.text.trim()))
-    .toEqual(['טקסט', 'Yoke', 'עבריתXray']);
+    .toEqual(['עברית', 'Xray', 'Yoke', 'טקסט']);
   expect([...placed].sort((a, b) => a.range.start - b.range.start).map(p => p.text).join(''))
     .toBe(content);
 });
 
-it('preserves existing LTR paragraph ordering outside the RTL label correction', () => {
+it('orders a right-to-left run from right to left in a left-to-right paragraph', () => {
   const content = 'Label זהו טקסט';
   const [first] = lines(para([textRun(content, { rtl: true })], 'left'), MODE_15);
   const placed = first!.placements.filter((p): p is TextPlacement => p.kind === 'text');
-  expect([...placed].sort((a, b) => a.origin.xPt - b.origin.xPt).map(p => p.text.trim()))
-    .toEqual(['Label', 'טקסט', 'זהו']);
+  expect(placed.filter(p => /\S/.test(p.text)).sort((a, b) => a.origin.xPt - b.origin.xPt).map(p => p.text.trim()))
+    .toEqual(['טקסט', 'זהו', 'Label']);
   expect([...placed].sort((a, b) => a.range.start - b.range.start).map(p => p.text).join(''))
     .toBe(content);
 });

@@ -220,7 +220,13 @@ describe('first-line indents beside floats through the DOCX parser', () => {
     const paragraph = layoutParagraph(documentBytes('w:right="7200"', false, 0,
       { alignment: 'right', count: 1, text: 'word '.repeat(100).trim(), positional, noFloat: true }));
     expect(paragraph.lines.length).toBeGreaterThan(1);
-    for (const line of paragraph.lines) {
+    // WORD_TAB_STOP_PAST_LINE_END, no compatibility mode: the line of the
+    // ordinary stop has no end but the widest page. Word sets 63 words on it.
+    if (!positional) {
+      expect(paragraph.lines[0].placements.filter((node) => node.kind === 'text').map((node) => node.text).join('').trim())
+        .toBe('word '.repeat(63).trim());
+    }
+    for (const line of paragraph.lines.slice(positional ? 0 : 1)) {
       for (const text of line.placements) {
         if (text.kind === 'text') {
           expect(text.bounds.xPt).toBeGreaterThanOrEqual(72);
@@ -231,14 +237,20 @@ describe('first-line indents beside floats through the DOCX parser', () => {
     }
   });
 
-  // The margin extension is a line band only where no exclusion intersects
-  // it: a float inside the right indent keeps #1675's indent-band fitting.
+  // In mode 15 a float inside the right indent keeps the cell in the indent
+  // band. Before it (no mode here) an ordinary right stop is used beside the
+  // float too, and Word draws the text over the float
+  // (WORD_TAB_STOP_PAST_LINE_END).
   it.each([undefined, 15].flatMap((mode) => [false, true].flatMap((rtl) => [false, true].map((positional) => ({ mode, rtl, positional })))))(
     'keeps aligned cells out of a float inside the right indent, mode=$mode, rtl=$rtl, positional=$positional', ({ mode, rtl, positional }) => {
       const paragraph = layoutParagraph(documentBytes('w:right="7200"', rtl, 268,
         { alignment: 'right', count: 1, text: 'word', positional, ...(mode === undefined ? {} : { compatibilityMode: mode }) }));
       const texts = paragraph.lines.flatMap((line) => line.placements).filter((node) => node.kind === 'text');
       expect(texts.map((text) => text.text).join('')).toBe('word');
+      if (mode === undefined && !rtl && !positional) {
+        expect(texts.map((text) => text.bounds)).toEqual([{ xPt: 332, yPt: 72, widthPt: 20, heightPt: 12 }]);
+        return;
+      }
       for (const text of texts) {
         // Float occupies x=340–540pt, y=72–172pt.
         const overlapsFloat = text.bounds.xPt + text.bounds.widthPt > 340 && text.bounds.yPt < 172;
@@ -259,15 +271,14 @@ describe('first-line indents beside floats through the DOCX parser', () => {
         expect(text.bounds.xPt + text.bounds.widthPt).toBeLessThanOrEqual(540);
       }
       if (!rtl && !positional) {
-        // An ordinary right stop at 352pt extends the band to the margin,
-        // leaving 188pt that center/right alignment distribute as usual.
+        // An ordinary right stop at 352pt takes the line past its end: Word
+        // then aligns it with no jc (WORD_TAB_STOP_PAST_LINE_END).
         expect(paragraph.lines).toHaveLength(1);
         const prefix = texts.find((text) => text.text === 'prefix');
         const word = texts.find((text) => text.text === 'word');
-        const shift = jc === 'center' ? 94 : jc === 'right' ? 188 : 0;
         if (jc !== 'distribute') {
-          expect(prefix?.bounds.xPt).toBe(72 + shift);
-          expect((word?.bounds.xPt ?? 0) + (word?.bounds.widthPt ?? 0)).toBe(352 + shift);
+          expect(prefix?.bounds.xPt).toBe(72);
+          expect((word?.bounds.xPt ?? 0) + (word?.bounds.widthPt ?? 0)).toBe(352);
         }
       }
     });

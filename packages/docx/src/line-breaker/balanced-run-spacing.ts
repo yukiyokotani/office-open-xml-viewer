@@ -29,7 +29,7 @@ export function balancedRunSpacingFlows(
   return environment.horizontalLineFlow === true || environment.rotatedCellFlow === true;
 }
 
-type EmGlyphJudge = (fontRoute: CanvasFontRoute, weight: number, style: FontStyle, grapheme: string) => boolean;
+type EmGlyphJudge = (fontRoute: CanvasFontRoute, weight: number, style: FontStyle, grapheme: string) => boolean | undefined;
 
 /** The named families of a route, before its first generic, each as a route
  * of its own: the faces a cluster may be drawn by in list order (CSS Fonts 4
@@ -60,6 +60,8 @@ const JUDGED_FACES = 256;
 const JUDGED_GRAPHEMES = 4096;
 const JUDGED_SIZES_PER_SERVICE = 64;
 const judgesByService = new WeakMap<object, Map<number, EmGlyphJudge>>();
+const KANA_PROBE = [...WORD_BALANCED_RUN_SPACING_KANA_PROBE];
+const KANA_PROBED = new Set(KANA_PROBE);
 
 /** Judges em-glyph characters by the face that draws them. The rule's
  * criterion is one face: its kana and the judged glyph. That face is
@@ -71,11 +73,14 @@ const judgesByService = new WeakMap<object, Map<number, EmGlyphJudge>>();
  * or a kana or the glyph falls to a generic or fallback face, no face is
  * established and the glyph keeps single spacing (as in a document that
  * names no run language, whose text service has no coverage oracle:
- * production-services.ts).
+ * production-services.ts). The judgement is undefined, not false, where no
+ * named family draws the glyph or none can be asked: the grid delta then
+ * stays as the segment has it.
  *
  * Advances are then measured through the route (the face it draws them
- * with), as glyph advances without spacing or kerning. Every kana of the
- * face must be one em wide. Judgements are host facts for the service's
+ * with), as glyph advances without spacing or kerning. The kana of the face
+ * must be one em wide, and one face must draw them all: each is judged once
+ * for all kana together, as one string. Judgements are host facts for the service's
  * life: one judge per service and size (judgesByService) remembers each
  * face's kana verdict and each face and grapheme's verdict across
  * paragraphs, in bounded tables that start afresh when full. */
@@ -85,9 +90,9 @@ function emGlyphJudge(
 ): EmGlyphJudge {
   const routeAdvancePt = service.routeAdvancePt?.bind(service);
   const drawsCluster = service.namedFamilyDrawsCluster?.bind(service);
-  if (!routeAdvancePt || !drawsCluster) return () => false;
+  if (!routeAdvancePt || !drawsCluster) return () => undefined;
   const faces = new Map<string, boolean>();
-  const glyphs = new Map<string, boolean>();
+  const glyphs = new Map<string, boolean | undefined>();
   let families = coverageByService.get(service);
   if (!families) coverageByService.set(service, families = new Map());
   let lastRoute: CanvasFontRoute | undefined;
@@ -105,20 +110,18 @@ function emGlyphJudge(
     }
     const key = `${face}${grapheme}`;
     const known = glyphs.get(key);
-    if (known !== undefined) return known;
+    if (known !== undefined || glyphs.has(key)) return known;
     const advancePt = (text: string) => routeAdvancePt({ text, fontRoute, fontSizePt, weight, style });
     let kanaEmWide = faces.get(face);
     if (kanaEmWide === undefined) {
       if (faces.size >= JUDGED_FACES) faces.clear();
-      // The whole probe first: a face with proportional kana fails there
-      // with one measurement. Only a face whose kana add up to one em each
-      // has every kana measured on its own.
+      // One measurement of all kana: one em each on average.
       kanaEmWide = wordBalancedRunSpacingEmWide(
-        advancePt(WORD_BALANCED_RUN_SPACING_KANA_PROBE) / WORD_BALANCED_RUN_SPACING_KANA_PROBE.length, fontSizePt)
-        && [...WORD_BALANCED_RUN_SPACING_KANA_PROBE].every((kana) => wordBalancedRunSpacingEmWide(advancePt(kana), fontSizePt));
+        advancePt(WORD_BALANCED_RUN_SPACING_KANA_PROBE) / KANA_PROBE.length, fontSizePt);
       faces.set(face, kanaEmWide);
     }
-    let double = kanaEmWide && wordBalancedRunSpacingEmWide(advancePt(grapheme), fontSizePt);
+    let double: boolean | undefined = kanaEmWide
+      && (KANA_PROBED.has(grapheme) || wordBalancedRunSpacingEmWide(advancePt(grapheme), fontSizePt));
     if (double) {
       let named = families.get(familyKey);
       if (!named) {
@@ -127,24 +130,29 @@ function emGlyphJudge(
       }
       const draws = (route: CanvasFontRoute, cluster: string) =>
         drawsCluster({ text: cluster, fontRoute: route, weight, style });
-      const routes = named.routes ?? [];
-      let index = named.glyphFace.get(grapheme);
+      const { routes, glyphFace, kanaFace } = named;
+      const drawsKana = (at: number): boolean => {
+        let whole = kanaFace.get(at);
+        if (whole === undefined) {
+          const own = routes![at]!;
+          // The families before it, as one list: none may draw a kana.
+          const before = at === 0 ? undefined
+            : createCanvasFontRoute(routes!.slice(0, at).map((route) => route.familyList).join(', '), own.scope);
+          whole = draws(own, WORD_BALANCED_RUN_SPACING_KANA_PROBE)
+            && (before === undefined || !KANA_PROBE.some((kana) => draws(before, kana)));
+          kanaFace.set(at, whole);
+        }
+        return whole;
+      };
+      let index = glyphFace.get(grapheme);
       if (index === undefined) {
-        index = routes.findIndex((route) => draws(route, grapheme));
-        if (named.glyphFace.size >= COVERAGE_GRAPHEMES_PER_LIST) named.glyphFace.clear();
-        named.glyphFace.set(grapheme, index);
+        index = !routes?.length ? -1
+          : KANA_PROBED.has(grapheme) && drawsKana(0) ? 0
+            : routes.findIndex((route) => draws(route, grapheme));
+        if (glyphFace.size >= COVERAGE_GRAPHEMES_PER_LIST) glyphFace.clear();
+        glyphFace.set(grapheme, index);
       }
-      let kanaFace = index < 0 ? false : named.kanaFace.get(index);
-      if (kanaFace === undefined) {
-        const own = routes[index]!;
-        // The families before it, as one list: none may draw a kana.
-        const before = index === 0 ? undefined
-          : createCanvasFontRoute(routes.slice(0, index).map((route) => route.familyList).join(', '), own.scope);
-        kanaFace = [...WORD_BALANCED_RUN_SPACING_KANA_PROBE]
-          .every((kana) => draws(own, kana) && (before === undefined || !draws(before, kana)));
-        named.kanaFace.set(index, kanaFace);
-      }
-      double = kanaFace;
+      double = index < 0 ? undefined : drawsKana(index);
     }
     if (glyphs.size >= JUDGED_GRAPHEMES) glyphs.clear();
     glyphs.set(key, double);
@@ -152,10 +160,13 @@ function emGlyphJudge(
   };
 }
 
-/** Whether the grapheme cluster `[start, end)` of a segment takes its run
- * spacing twice (WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH). Shared by the
- * spacing pass and the automatic gap, so both read one judgement. */
-export type BalancedRunSpacingDoubles = (segment: LayoutTextSeg, start: number, end: number) => boolean;
+/** Whether the grapheme cluster `[start, end)` of a segment is double width:
+ * it takes its run spacing twice (WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH) and
+ * the whole grid delta (WORD_BALANCED_LINES_AND_CHARS_GRID_DELTA). Undefined
+ * for a character that was not measured or whose face is not established.
+ * Shared by the spacing pass and the automatic gap, so both read one
+ * judgement. */
+export type BalancedRunSpacingDoubles = (segment: LayoutTextSeg, start: number, end: number) => boolean | undefined;
 
 /** One walker per paragraph build; the judges it consults are kept per
  * service and size across paragraphs (judgesByService). */
@@ -167,10 +178,10 @@ export function balancedRunSpacingDoubles(): BalancedRunSpacingDoubles {
   return (segment, start, end) => {
     if (segment.balancedRunSpacingPt === undefined || start >= end) return false;
     const kind = wordBalancedRunSpacingClass(segment.text.codePointAt(start)!);
-    if (kind !== 'em-glyph') return kind === 'double';
+    if (kind !== 'em-glyph') return kind && kind === 'double';
     const service = segment.textLayoutService;
     const route = segment.fontRoute;
-    if (!service || !route) return false;
+    if (!service || !route) return undefined;
     const request = segment.textShapeRequest;
     const fontSizePt = request?.fontSizePt ?? segment.fontSize;
     let bySize = judgesByService.get(service);
@@ -217,6 +228,11 @@ export function balancedRunSpacingDoubles(): BalancedRunSpacingDoubles {
  * sizing, cluster geometry, justification and paint already honour. Like
  * `charSpacing` it is not scaled by §17.3.2.43 w:w.
  *
+ * WORD_BALANCED_LINES_AND_CHARS_GRID_DELTA: a double-width character takes
+ * the whole charSpace of the grid, a single-width one half. A segment is set
+ * in one share throughout (`widthBalanceGridDeltaFactor`); each cluster of
+ * the other class gets the difference as an adjustment of the same kind.
+ *
  * Runs after WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND has turned the
  * settled compressions into capacities (deferPunctuationCompressions), so a
  * negative spacing is never taken for a compression the line may withdraw;
@@ -227,11 +243,17 @@ export function balancedRunSpacingDoubles(): BalancedRunSpacingDoubles {
 export function retainBalancedRunSpacing(
   segs: readonly LayoutSeg[],
   doubles: BalancedRunSpacingDoubles,
+  gridDeltaPt = 0,
 ): void {
   for (const seg of segs) {
     if (!('text' in seg)) continue;
     const spacingPt = seg.balancedRunSpacingPt;
-    if (spacingPt === undefined || spacingPt === 0 || seg.text.length === 0) continue;
+    if (spacingPt === undefined || seg.text.length === 0) continue;
+    // What a cluster of the segment's other class adds to the pitch.
+    const factor = seg.widthBalanceGridDeltaFactor;
+    const gridPt = factor === undefined || seg.script === 'ascii' || seg.snapToCharacterGrid === false
+      ? 0 : (factor === 1 ? -gridDeltaPt : gridDeltaPt) / 2;
+    if (spacingPt === 0 && gridPt === 0) continue;
     const bounds = graphemeClusterOffsets(seg.text);
     const adjustments: { end: number; adjustmentPt: number }[] = [];
     // A mark's on-demand capacity counts half its effective spacing
@@ -239,18 +261,26 @@ export function retainBalancedRunSpacing(
     // records its second spacing.
     const capacities = seg.punctuationCompressionCapacities;
     let capacityIndex = 0;
+    let gridAdjusted = false;
     let markedCapacities: { end: number; adjustmentPt: number; balancedSpacingPt?: number }[] | undefined;
     for (let index = 0, start = 0; start < seg.text.length; index += 1) {
       const end = bounds[index] ?? seg.text.length;
       if (end <= start) continue;
-      if (doubles(seg, start, end)) {
-        adjustments.push({ end, adjustmentPt: spacingPt });
-        if (capacities) {
-          while (capacityIndex < capacities.length && capacities[capacityIndex]!.end < end) capacityIndex += 1;
-          if (capacities[capacityIndex]?.end === end) {
-            markedCapacities ??= capacities.map((entry) => ({ ...entry }));
-            markedCapacities[capacityIndex]!.balancedSpacingPt = spacingPt;
-          }
+      const double = doubles(seg, start, end);
+      const other = gridPt !== 0 && double === (factor !== 1);
+      let adjustmentPt = (double ? spacingPt : 0) + (other ? gridPt : 0);
+      // U+FF9E and U+FF9F extend the cluster before them; each is a
+      // single-width character of its own on the grid.
+      if (gridPt !== 0 && factor === 1) {
+        for (let at = start + 1; at < end; at += 1) if (/[\uff9e\uff9f]/u.test(seg.text[at]!)) adjustmentPt += gridPt;
+      }
+      gridAdjusted ||= other;
+      if (adjustmentPt !== 0) adjustments.push({ end, adjustmentPt });
+      if (double && spacingPt !== 0 && capacities) {
+        while (capacityIndex < capacities.length && capacities[capacityIndex]!.end < end) capacityIndex += 1;
+        if (capacities[capacityIndex]?.end === end) {
+          markedCapacities ??= capacities.map((entry) => ({ ...entry }));
+          markedCapacities[capacityIndex]!.balancedSpacingPt = spacingPt;
         }
       }
       start = end;
@@ -258,6 +288,8 @@ export function retainBalancedRunSpacing(
     if (markedCapacities) seg.punctuationCompressionCapacities = Object.freeze(markedCapacities.map((entry) => Object.freeze(entry)));
     if (adjustments.length === 0) continue;
     seg.balancedRunSpacingAdjusted = true;
+    // A double-width cluster of a segment set in half of it adds both.
+    if (gridAdjusted) seg.balancedGridAdjustmentPt = factor === 1 ? gridPt : spacingPt + gridPt;
     // Merge into the ascending list, one entry per end (paint reads one
     // adjustment per cluster end).
     const merged: { end: number; adjustmentPt: number }[] = [];

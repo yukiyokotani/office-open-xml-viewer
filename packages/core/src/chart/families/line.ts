@@ -44,9 +44,9 @@ import { categorySlotFraction, categorySlots } from '../category-slots.js';
 import { categoryLabelSkip, linedCategoryLabels, planCategoryLabels } from '../shared/category-label-plan.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { chartStyleRoleErrorBar } from '../shared/style-roles.js';
-import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue } from '../shared/line-decorations.js';
+import { drawLineGroupDecorations, categoryAxisCrossingValue } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
-import { appendCurve, leavesPlot, paintWithin } from '../shared/geometry.js';
+import { appendCurve, leavesPlot, markRect, paintWithin } from '../shared/geometry.js';
 import { drawCategoryErrorBars, withPercentErrorBars } from '../shared/error-bars.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -166,6 +166,9 @@ export function renderLineChart(
   // conversion to the inner plot rectangle needs the width of the formatted
   // tick labels. This is the same extent used again for the final scale below.
   let dataMin = Infinity; let dataMax = -Infinity;
+  const hasPlace = (si: number) => (ci: number): boolean => isSecondarySeries(chart.series[si])
+    ? hasPlaceOnAxis(plotted(si, ci), sec?.logBase, secondaryAxisIsPercent)
+    : hasPlaceOnAxis(plotted(si, ci), chart.valAxisLogBase, axisIsPercent);
   const isLogAxis = chart.valAxisLogBase != null && chart.valAxisLogBase >= 2;
   const includeInRange = (value: number): void => {
     if (!hasPlaceOnAxis(value, chart.valAxisLogBase, axisIsPercent)) return;
@@ -189,7 +192,7 @@ export function renderLineChart(
       return null;
     }
     return smoothCurveExtent(
-      classicLineRunIndices(series, n, dispBlanks, stackedBySeries[si], pointOrder)
+      classicLineRunIndices(series, n, dispBlanks, stackedBySeries[si], pointOrder, hasPlace(si))
         .map(run => run.map(ci => plotted(si, ci))),
       logBase,
     );
@@ -275,7 +278,7 @@ export function renderLineChart(
   const secSpace = secondaryAxisSpace(
     ctx, chart, sec, sec && provisionalSecScale && !sec.hidden && sec.tickLabelPos !== 'none'
       ? provisionalSecScale.majorLines.map(value => formatSecondaryValueAxisTick(chart, sec, value, secondaryAxisIsPercent)) : [],
-    secFontPx, w, ptToPx,
+    secFontPx, ptToPx,
   );
   const {
     px0, pw, valLabelMaxW, secLabelMaxW, secLabelBandW, secondaryW, valueAxis, valueRight, categorySides,
@@ -341,7 +344,7 @@ export function renderLineChart(
   // auto major unit, same model as the bar/column renderer). `planValueAxis`
   // folds in the CH6 major unit / logBase / orientation; with none set it is
   // byte-identical to the old `valueAxisScale` + linear `toY`.
-  const [plan, secScale] = planScales((ph + space.turnedExtraPx) / ptToPx);
+  const [plan, secScale] = planScales((ph + space.unscaledPx) / ptToPx);
   if (plan.max - plan.min === 0) return;
 
   const toY = (v: number) => py0 + ph - plan.frac(v) * ph;
@@ -354,12 +357,7 @@ export function renderLineChart(
     categoryAxisCrossingValue(chart, plan.min, plan.max, axisIsPercent),
   );
   const secondaryCategoryAxisY = sec && secScale
-    ? toYSecondary(axisCrossingValue(
-      chart.secondaryCatAxis?.crossesAt,
-      chart.secondaryCatAxis?.crosses,
-      secScale.min,
-      secScale.max,
-    ))
+    ? toYSecondary(categoryAxisCrossingValue(chart, secScale.min, secScale.max, secondaryAxisIsPercent, true))
     : primaryCategoryAxisY;
   const categoryAxisYFor = (series: ChartSeries): number =>
     isSecondarySeries(series) ? secondaryCategoryAxisY : primaryCategoryAxisY;
@@ -466,10 +464,12 @@ export function renderLineChart(
   const decorationSlotWidth = dateAxisPlan
     ? (dateAxisPlan.categoryBandFractions[0] ?? 0) * pw
     : pw / Math.max(1, between ? slots.count : slots.count - 1);
+  const lineBounds = { x: px0, y: py0, w: pw, h: ph };
+  const valueRows = markRect(r, lineBounds, dateAxisPlan);
   const lineSeriesIndex = new Map(
     chart.series.map((series, seriesIndex) => [series, seriesIndex]),
   );
-  paintWithin(ctx, { x, y: py0, w, h: ph }, () => drawLineGroupDecorations(
+  paintWithin(ctx, valueRows, () => drawLineGroupDecorations(
     ctx, chart, n, toX, yMapFor,
     categoryAxisYFor,
     (series, index) => {
@@ -491,8 +491,6 @@ export function renderLineChart(
   // series geometry, so collect the label painters and flush them only after
   // every line, error bar, marker, and trendline has been painted.
   const deferredDataLabels: Array<() => void> = [];
-  const lineBounds = { x: px0, y: py0, w: pw, h: ph };
-  const valueRows = { x, y: py0, w, h: ph };
   for (let si = 0; si < chart.series.length; si++) {
     const s = chart.series[si];
     const seriesStacked = stackedBySeries[si];
@@ -504,7 +502,7 @@ export function renderLineChart(
     // series when there is no secondary axis) map through the primary `toY`.
     const yOf = yMapFor(s);
     const smooth = s.smooth === true;
-    const runs: IndexedLinePoint[][] = classicLineRunIndices(s, n, dispBlanks, seriesStacked, pointOrder)
+    const runs: IndexedLinePoint[][] = classicLineRunIndices(s, n, dispBlanks, seriesStacked, pointOrder, hasPlace(si))
       .map(run => run.map(ci => ({ x: toX(ci), y: yOf(plotted(si, ci)), index: ci })));
     if (chartSeriesVariesByPoint(chart, si)) {
       paintWithin(ctx, valueRows, () => paintClassicVaryingLineSegments(
@@ -609,7 +607,7 @@ export function renderLineChart(
       // "gap"/"span" leave the hole empty.
       if (!seriesStacked && s.values[ci] == null && dispBlanks !== 'zero') continue;
       const pv = plotted(si, ci);
-      if (drawMarkers && !leavesPlot(yOf(pv), py0, ph)) {
+      if (drawMarkers && !leavesPlot(yOf(pv), py0, ph) && !leavesPlot(toX(ci), px0, pw)) {
         const dpt = pointOverrides.get(ci);
         if (hasMarkerDetail || pointHasMarkerDetail(dpt)) {
           const symbol = effectiveMarkerSymbol(s, dpt, 'circle', seriesMarkersVisible);
@@ -675,7 +673,7 @@ export function renderLineChart(
     );
   }
 
-  paintWithin(ctx, { x, y: py0, w, h: ph }, () => drawLineGroupDecorations(
+  paintWithin(ctx, valueRows, () => drawLineGroupDecorations(
     ctx, chart, n, toX, yMapFor,
     categoryAxisYFor,
     (series, index) => {

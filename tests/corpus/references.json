@@ -1091,17 +1091,49 @@
     "source": "1960212cb14a2b75ec52c433d5868c032e1b98ee245656f5dfbf5c71f89229b1",
     "pdf": "87db361a867e8e09aef546556265fba7afac2f2149180cbca692284e7a377959"
   },
-  "docx-162-row-properties-wide-tables.win.pdf": {
-    "source": "3472ec53e0faaddf0c3ea4ea03f44f9d3f06c73b79e6ed590acb4f85c0779f7a",
-    "pdf": "a0421234a7e3c484a26dcbc0c30ea0997b7729cb645714286bcbe2c60316529f"
+  "docx-160-justified-line-narrowing.win.pdf": {
+    "source": "88584294aa8872fa453c7025506929912bb849d0c8f7154aae9c250b55bcd3cb",
+    "pdf": "905820af2b5891653600ddf0056e73c16b5125b916c974ed7dda258607ec461a"
   },
   "docx-161-unpainted-outline-inset.win.pdf": {
     "source": "c82ec9ede45b6614a7c825ef64809cedf0979b8e63f89f5be2dc9d268fd63d18",
     "pdf": "a8fd0ed1fe5a38c013a259877cb68934b4c91979b622c73eace5a315f228f6d0"
-    },
+  },
+  "docx-162-row-properties-wide-tables.win.pdf": {
+    "source": "3472ec53e0faaddf0c3ea4ea03f44f9d3f06c73b79e6ed590acb4f85c0779f7a",
+    "pdf": "a0421234a7e3c484a26dcbc0c30ea0997b7729cb645714286bcbe2c60316529f"
+  },
   "docx-163-merged-cell-page-cut.win.pdf": {
     "source": "25f1ec1ef1914886a65280695fd6785272c1028515c2d483d834c4cf9195af4c",
     "pdf": "616814aad82c2409fffca3c335ac8bda29a8558268207026d469a44d0d697f49"
+  },
+  "docx-164-tab-stops-past-line-end.win.pdf": {
+    "source": "79ed64638071a21f6f4b090e0fc8684288cf72fb71c01589d0c09def8a80934e",
+    "pdf": "62e20ec4c20e050500eac97be684cd4a3839836647bfd03f0a818def36acb7a9"
+  },
+  "docx-165-autofit-least-width-tabs.win.pdf": {
+    "source": "3d469ab6c5aa3451e6ed5280b9624b58183b47d38802a25816a5bf9b06decb5f",
+    "pdf": "83379cf6eb0b0fe4039aa14b71b82c20596b598b361987f364b26d1a70e76906"
+  },
+  "docx-166-paragraph-box-sides.win.pdf": {
+    "source": "ff50e297ca2c5ac8e4a7d17953dc8f604e1bd908ac1169d3161d71b96a0ae048",
+    "pdf": "299760926747edc441bf7f71378199d235f73dbddf5e12598d019c3051f0371f"
+  },
+  "docx-168-top-line-punctuation-places.win.pdf": {
+    "source": "4a1517ef3582ae3bbf7d5185a4fed2850bdb7f1687723363663086b653daac30",
+    "pdf": "9d8b5b45e8c0afa0984b7358d9d14acda671de7b73eea0a76336224161a57ed6"
+  },
+  "docx-167-balanced-grid-pitch.win.pdf": {
+    "source": "ee833a2a5b41e9996613fb155ca3fd2ab12d420f13ce0014161b2d866d313ba5",
+    "pdf": "eb4167976fbf9ad5afde3e0452b38309132c9dd1b9232c1915bfd039fd3a2f2e"
+  },
+  "docx-169-ideographic-spaces-at-line-ends.win.pdf": {
+    "source": "29f48bf3b1517d9a96262262bcbbcc61cb7f15a07c7e22693596d61bd35d212e",
+    "pdf": "40af791cc73f3475c9639b4b581a34eba557950374100789ebb9dede7223238e"
+  },
+  "docx-170-letter-gaps.win.pdf": {
+    "source": "39869909ec627ee9886fd73439b4f48eb461107b895810878c9daa47a37afc48",
+    "pdf": "ad03c1b3f06e62a18f5178e9f018dc0e7ab42cf097009ab7ea1e33cbc8596c04"
   },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",

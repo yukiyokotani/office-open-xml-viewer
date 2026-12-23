@@ -159,7 +159,7 @@ export function placeOptionalHyphenPrefix(
  * line order as line planning, and asked only for a candidate its hanging
  * space alone admits (one per line), so the walk costs one line per line. */
 export function rtlLineEndSpaceInside(
-  context: Pick<BreakOpportunityIteratorContext, 'baseRtl' | 'breakerState' | 'bidiOrdering' | 'isJustified' | 'stretchLastLine'>,
+  context: Pick<BreakOpportunityIteratorContext, 'baseRtl' | 'breakerState' | 'bidiOrdering' | 'isJustified'>,
   tail: readonly LayoutSeg[],
 ): boolean {
   if (!context.baseRtl || tail.length === 0 || context.isJustified) return false;
@@ -172,7 +172,6 @@ export function rtlLineEndSpaceInside(
   const last = tail.at(-1)!;
   if (!('text' in last) || last.text.trim() === '') return false;
   const items = [...context.breakerState.currentLine, ...tail];
-  const model = tabLineOrderModel({ baseRtl: true, bidiOrdering: context.bidiOrdering,
-    isJustified: context.isJustified, stretchLastLine: context.stretchLastLine });
+  const model = tabLineOrderModel(context.bidiOrdering);
   return !rtlLineEndSpaceHangsAt(computeLineVisualOrder(items, true, model), items.length - 1);
 }

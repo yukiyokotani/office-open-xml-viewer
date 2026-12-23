@@ -190,12 +190,12 @@ describe('legend row fit at fractional px/pt (top/bottom bands)', () => {
     x: 0.05, y: 0.5, w: 0.9, h: boxH / h,
   });
 
-  it('6 pt: one row in a 16.5 px manual box', () => {
+  it('6 pt: one row of two columns in a 16.5 px manual box', () => {
     const rec = textRecorder(SMALL_TEXT_WIDTHS);
     renderChart(rec.ctx, barModel({
       legendPos: 'b', legendFontSizeHpt: 600, legendManualLayout: manualBottom(95, 16.5),
     }, SMALL_TEXT_NAMES), { x: 0, y: 0, w: 150, h: 95 }, PT_TO_PX);
-    expect(drawnOf(SMALL_TEXT_NAMES, rec.texts)).toEqual(['Alpha']);
+    expect(drawnOf(SMALL_TEXT_NAMES, rec.texts)).toEqual(['Alpha', 'Bravo']);
   });
 
   it('3 pt: one row in a 13 px manual box', () => {
@@ -247,12 +247,11 @@ describe('legend row fit at fractional px/pt (top/bottom bands)', () => {
     expect(failures.slice(0, 5)).toEqual([]);
   });
 
-  it('keeps the strict fit in a manual box just short of two rows', () => {
-    // 12 pt at 1 px/pt: 16 px rows, two need 36 px. A manual box of
-    // 36 - 2^-27 px is short of the second row, so one row shows.
+  it('keeps every entry in a manual box a little lower than two rows of text', () => {
+    // Office leaves a row out only when it gets clearly lower than its text.
     const names = ['Series name number 1', 'Series name number 2', 'Series name number 3',
       'Series name number 4', 'Series name number 5', 'Series name number 6'];
-    const boxH = 36 - 2 ** -27;
+    const boxH = 24;
     const rec = textRecorder();
     renderChart(rec.ctx, barModel({
       legendPos: 'b',
@@ -262,8 +261,7 @@ describe('legend row fit at fractional px/pt (top/bottom bands)', () => {
         x: 0.05, y: 0.5, w: 0.9, h: boxH / RECT.h,
       },
     }, names), RECT, 1);
-    // Row one holds four 136 px items in the 576 px box; row two does not show.
-    expect(names.filter(name => rec.texts.includes(name))).toEqual(names.slice(0, 4));
+    expect(names.filter(name => rec.texts.includes(name))).toEqual(names);
   });
 
   it('reports the uncapped row count', () => {
@@ -303,9 +301,8 @@ describe('side legend text fit at fractional px/pt', () => {
   });
 
   it('keeps the keys of a manual side legend too narrow for any text', () => {
-    // A 6 px wide box holds the 4.8 px filled key but no text after the gap. The text slot is negative, and a manual column
-    // uses main's exact width, so nothing may turn it positive: that would wrap each label into
-    // more lines than the 20 px box holds and drop both keys.
+    // A 6 px wide box has no room for text beside the 4.8 px filled key. The
+    // text slot is negative, and the entries keep their rows and keys.
     const box = { x: 0.8, y: 0.1, w: 6 / RECT.w, h: 20 / RECT.h };
     const rec = textRecorder();
     renderChart(
@@ -323,7 +320,7 @@ describe('side legend text fit at fractional px/pt', () => {
     const left = RECT.w * box.x;
     const top = RECT.h * box.y;
     const keys = rec.rects.filter(rect =>
-      rect.x >= left - 1e-9 && rect.x + rect.w <= left + RECT.w * box.w + 1e-9
+      rect.x >= left - 1e-9 && rect.x <= left + RECT.w * box.w && rect.w < 6
       && rect.y >= top - 1e-9 && rect.y + rect.h <= top + 20 + 1e-9);
     expect(keys).toHaveLength(2);
   });
@@ -889,5 +886,28 @@ describe('distance from a legend to the chart edge', () => {
   it('keeps the plot of a legend that overlays it', () => {
     const at = (over: Partial<ChartModel>) => plotOf(barModel({ legendPos: 'r', ...over }, ['Alpha']), RECT);
     expect(at({ legendOverlay: true }).right).toBeCloseTo(at({ showLegend: false }).right, 9);
+  });
+});
+
+describe('3-D legend of an authored size', () => {
+  const names = (w: number, h: number): string[] => {
+    const { ctx, texts } = textRecorder();
+    const chart = barModel({
+      chartType: 'pie', threeD: { rotationX: 30 }, legendPos: 'b',
+      categories: ['Point 1', 'Point 2', 'Point 3', 'Point 4'],
+      series: [{ name: 'S', color: null, values: [8, 6, 2, 2] }],
+      legendManualLayout: { xMode: 'edge', yMode: 'edge', x: 0.05, y: 0.85, w: w / 640, h: h / 360 },
+    }, []);
+    renderSimpleThreeDChart(ctx, chart, RECT, PT_TO_PX);
+    return texts.filter(text => text.startsWith('Point'));
+  };
+
+  it('packs its entries like that of a 2-D chart', () => {
+    const all = ['Point 1', 'Point 2', 'Point 3', 'Point 4'];
+    // One row, also in a frame lower than a line of text.
+    expect(names(300, 24)).toEqual(all);
+    expect(names(300, 10)).toEqual(all);
+    // Two rows of equal columns.
+    expect(names(150, 40)).toEqual(all);
   });
 });

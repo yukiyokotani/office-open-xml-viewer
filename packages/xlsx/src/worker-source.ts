@@ -10,6 +10,7 @@ import {
   WasmParserHost,
 } from '@silurus/ooxml-core';
 import {
+  archiveUnavailableError,
   decodeOoxmlResourceUsage,
   resourcePolicyForWasm,
   serializeWorkerError,
@@ -181,7 +182,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
     const archive = source?.cursor() ?? host.archive;
 
     if (req.type === 'extractImage') {
-      if (!archive) throw new Error('No xlsx loaded');
+      if (!archive) throw archiveUnavailableError('No xlsx loaded');
       // wasm-bindgen already hands back a fresh, standalone Uint8Array here (its
       // glue does `getArrayU8FromWasm0(ptr,len).slice()` then frees the Rust Vec),
       // so `.buffer` is a full-span, non-WASM-backed ArrayBuffer we own outright —

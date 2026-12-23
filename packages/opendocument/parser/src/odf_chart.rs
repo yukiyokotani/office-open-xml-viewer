@@ -25,7 +25,8 @@ use crate::ods_number::{DataStyles, FormatCode};
 use crate::package::OdfPackage;
 use crate::xml::{self, NS_OFFICE, NS_TABLE, NS_TEXT};
 use ooxml_common::chart::{
-    canonical_chart_type, ChartModel, ChartSeries, ChartSeriesDataLabels, ChartThreeD,
+    canonical_chart_type, ChartDataPointOverride, ChartModel, ChartSeries, ChartSeriesDataLabels,
+    ChartThreeD,
 };
 use std::collections::HashMap;
 
@@ -908,8 +909,7 @@ impl Reader<'_> {
                 model.hole_size = get(&plot_chain, "chart:chart:hole-size")
                     .or_else(|| get(&plot_chain, "chart:loext:hole-size"))
                     .and_then(percent)
-                    .map(|v| (v * 100.0).round() as u32)
-                    .or(Some(50));
+                    .map(|v| (v * 100.0).round() as u32);
             }
         }
         let secondary_y = self.axes(plot, primary, &mut model, data)?;
@@ -1248,6 +1248,8 @@ impl Reader<'_> {
         model.category_source_hidden = hidden_flags(&category_points);
         let categories: Vec<String> = category_points.into_iter().map(|p| p.text).collect();
         let mut series_models = Vec::new();
+        let mut series_offsets = Vec::new();
+        let three_d = model.three_d.is_some();
         // §11.13: a series without the domains its class needs uses the
         // ones the previous series of the same class defined. Kept per
         // class as (y values, x values); shared, never copied.
@@ -1458,15 +1460,12 @@ impl Reader<'_> {
                 series.marker_size = Some(size);
             }
             series.smooth = smooth(kind, &chain, (primary, plot_chain));
-            if let Some(offset) =
-                get(&chain, "chart:chart:pie-offset").and_then(|v| v.parse::<f64>().ok())
-            {
-                if offset > 0.0 {
-                    series.explosion = Some(offset.round() as u32);
-                }
-            }
+            let offset = pie_offset(&chain).unwrap_or(0.0);
+            let mut offsets = Vec::new();
             budget::tick(1)?;
-            if let Some(labels) = self.data_labels(&chain, data, own_values) {
+            // LibreOffice gives the series of a ring the class of a pie.
+            let label_kind = if primary == "doughnut" { primary } else { kind };
+            if let Some(labels) = self.data_labels(label_kind, &chain, data, own_values) {
                 series.series_data_labels = Some(labels);
             }
             // Data points (§11.13): per-point styles and repeats.
@@ -1483,8 +1482,9 @@ impl Reader<'_> {
                 if point_colors.len().saturating_add(repeat as usize) > MAX_POINTS {
                     return Err(chart_limit("chart point"));
                 }
+                let chain = self.chain(point);
+                let point_offset = pie_offset(&chain).unwrap_or(offset);
                 let color = point.attribute((NS_CHART, "style-name")).and_then(|_| {
-                    let chain = self.chain(point);
                     let p = self.paint(&chain);
                     if line_drawn {
                         p.line.or(p.fill)
@@ -1496,9 +1496,17 @@ impl Reader<'_> {
                 for item in budget::each(1, repeat) {
                     item?;
                     point_colors.push(color.clone());
+                    offsets.push(point_offset);
                 }
             }
-            if any_point {
+            // An area is one shape in the colour of its series.
+            if any_point && kind != "area" {
+                // A 3-D chart draws the fill of this style before the colours of
+                // the points. The colour of the series stays in `color`.
+                if let Some(style) = series.chartex_style.as_mut().filter(|_| three_d) {
+                    style.fill_paint_authored = None;
+                    style.fill_colors = None;
+                }
                 series.data_point_colors = Some(point_colors);
             }
             // Regression curves (§11.16) as trendlines.
@@ -1540,7 +1548,17 @@ impl Reader<'_> {
             if !trendlines.is_empty() {
                 series.trend_lines = Some(trendlines);
             }
+            series_offsets.push((offset, offsets));
             series_models.push(series);
+        }
+        if matches!(primary, "pie" | "doughnut") {
+            pull_out(
+                &mut series_models,
+                &series_offsets,
+                primary == "doughnut",
+                model.cat_axis_orientation.is_some(),
+                three_d,
+            )?;
         }
         // A chart without `chart:series` elements plots every series of its
         // tabular data, in the chart's class and the default colours.
@@ -1599,6 +1617,13 @@ impl Reader<'_> {
                 model.stock_up_down_bars = Some(true);
             }
         }
+        if primary == "doughnut" {
+            // LibreOffice draws the hole as wide as a ring (its PDF of one to four
+            // rings); a series without values keeps its place.
+            let widths = series_models.len() + 1;
+            let hole = (100.0 / widths as f64).round() as u32;
+            model.hole_size.get_or_insert(hole);
+        }
         // `show_data_labels` stays false: it is the fallback of every series
         // without labels, and ODF states labels per series.
         model.series = series_models;
@@ -1608,6 +1633,7 @@ impl Reader<'_> {
     /// Series data labels (§20.32-§20.36 chart:data-label-*).
     fn data_labels(
         &self,
+        kind: &str,
         chain: &[&Style],
         data: &mut DataStyles,
         values_address: Option<&str>,
@@ -1660,25 +1686,44 @@ impl Reader<'_> {
         } else {
             Default::default()
         };
+        let position = get(chain, "chart:chart:label-position");
+        // ODF states only whether the text wraps (§20.230). The width is that of
+        // LibreOffice, whose default is not to wrap: four fifths of the radius of
+        // a pie for a label inside its slice, a third of the shorter side of any
+        // other chart. Its PDFs of 229 pies with centred labels break as this
+        // says, but for a few numbers with a unit in parts of the word. Outside
+        // the pie it takes a fifth of the chart's width, the limit of Office. An
+        // automatic place can be either, and that fifth fits more of 229 PDFs.
+        let inside = kind == "doughnut" || matches!(position, Some("center" | "inside"));
+        let width_share = match get(chain, "graphic:fo:wrap-option") {
+            Some("wrap") if inside && matches!(kind, "pie" | "doughnut") => Some(0.8),
+            Some("wrap") if kind == "pie" => None,
+            Some("wrap") => Some(1.0 / 3.0),
+            _ => Some(0.0),
+        };
         Some(ChartSeriesDataLabels {
             show_val,
             show_percent,
             show_cat_name,
             show_ser_name,
-            position: get(chain, "chart:chart:label-position").map(|p| {
-                match p {
-                    "outside" => "outEnd",
-                    "inside" => "inEnd",
-                    "center" => "ctr",
-                    "top" => "t",
-                    "bottom" => "b",
-                    "left" => "l",
-                    "right" => "r",
-                    "near-origin" => "inBase",
-                    _ => "bestFit",
-                }
-                .to_string()
-            }),
+            // The labels of a ring stand on it, whatever the position says.
+            position: position
+                .filter(|_| kind != "doughnut")
+                .map(|p| {
+                    match p {
+                        "outside" => "outEnd",
+                        "inside" => "inEnd",
+                        "center" => "ctr",
+                        "top" => "t",
+                        "bottom" => "b",
+                        "left" => "l",
+                        "right" => "r",
+                        "near-origin" => "inBase",
+                        _ => "bestFit",
+                    }
+                    .to_string()
+                })
+                .or_else(|| (kind == "doughnut").then(|| "ctr".into())),
             font_color: font.color,
             font_size_hpt: font.size,
             font_bold: font.bold,
@@ -1686,6 +1731,7 @@ impl Reader<'_> {
             font_face: font.face,
             separator,
             category_first: true,
+            width_share,
             format_code,
             format_divisors,
             format_locales,
@@ -1695,6 +1741,65 @@ impl Reader<'_> {
             ..ChartSeriesDataLabels::default()
         })
     }
+}
+
+/// §20.27 chart:pie-offset, a percentage of the radius.
+fn pie_offset(chain: &[&Style]) -> Option<f64> {
+    get(chain, "chart:chart:pie-offset")
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v >= 0.0)
+}
+
+/// Pulls out the slices as LibreOffice does (its PDF of 20 pies and rings with
+/// offsets): the largest offset of the first series, its own or of a point with a
+/// value, shrinks the circle, whether or not a slice has it, and only the outermost
+/// ring moves. The offsets of a later series do not shrink it, as long as the ring
+/// stays inside the frame. An offset counts in widths of a ring, and the hole is as
+/// wide as a ring. The renderer shrinks the circle by the offset of a series and
+/// never by that of a point (Office), so every series gets the largest one, and the
+/// points theirs; a 3-D pie reads the offsets of the points alone.
+fn pull_out(
+    series: &mut [ChartSeries],
+    offsets: &[(f64, Vec<f64>)],
+    rings: bool,
+    reversed: bool,
+    three_d: bool,
+) -> Result<(), String> {
+    let largest = |(series, (own, points)): (&ChartSeries, &(f64, Vec<f64>))| {
+        let drawn = points.iter().take(series.values.len());
+        drawn.fold(*own, |a, b| a.max(*b))
+    };
+    if series.iter().zip(offsets).all(|s| largest(s) == 0.0) {
+        return Ok(());
+    }
+    let shrink = largest((&series[0], &offsets[0]));
+    let widths = if rings { offsets.len() + 1 } else { 1 } as f64;
+    let share = |offset: f64| (offset / widths).round() as u32;
+    let outermost = if rings && !reversed {
+        offsets.len() - 1
+    } else {
+        0
+    };
+    for (index, (series, (own, points))) in series.iter_mut().zip(offsets).enumerate() {
+        series.explosion = Some(share(shrink));
+        let mut overrides = Vec::new();
+        for idx in 0..series.values.len() {
+            budget::tick(1)?;
+            let offset = points.get(idx).copied().unwrap_or(*own);
+            let explosion = share(if index == outermost { offset } else { 0.0 });
+            if three_d || Some(explosion) != series.explosion {
+                overrides.push(ChartDataPointOverride {
+                    idx: idx as u32,
+                    explosion: Some(explosion),
+                    ..Default::default()
+                });
+            }
+        }
+        if !overrides.is_empty() {
+            series.data_point_overrides = Some(overrides);
+        }
+    }
+    Ok(())
 }
 
 /// `colour` with the alpha of an opacity percentage, when it is not opaque.
@@ -2217,6 +2322,43 @@ mod tests {
     }
 
     #[test]
+    fn wrapped_labels_state_the_width_of_libreoffice() {
+        let share = |class: &str, label: &str, wrap: &str| {
+            let styles = format!(
+                r##"<style:style style:name="s" style:family="chart"><style:chart-properties chart:data-label-number="value" {label}/><style:graphic-properties {wrap}/></style:style>"##
+            );
+            let body = format!(
+                r##"<chart:chart chart:class="chart:{class}"><chart:plot-area><chart:series chart:style-name="s" chart:values-cell-range-address="S.B1:S.B2"/></chart:plot-area></chart:chart>"##
+            );
+            let model = read_chart_document(&chart(&body, &styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap();
+            model.series[0]
+                .series_data_labels
+                .as_ref()
+                .unwrap()
+                .width_share
+        };
+        let [center, inside, outside] = [
+            r#"chart:label-position="center""#,
+            r#"chart:label-position="inside""#,
+            r#"chart:label-position="outside""#,
+        ];
+        let wrap = r#"fo:wrap-option="wrap""#;
+        assert_eq!(share("circle", center, wrap), Some(0.8));
+        assert_eq!(share("circle", inside, wrap), Some(0.8));
+        assert_eq!(share("ring", "", wrap), Some(0.8));
+        assert_eq!(share("bar", outside, wrap), Some(1.0 / 3.0));
+        // The fifth of the chart's width, as in Office.
+        assert_eq!(share("circle", outside, wrap), None);
+        assert_eq!(share("circle", "", wrap), None);
+        for alone in [r#"fo:wrap-option="no-wrap""#, ""] {
+            assert_eq!(share("circle", outside, alone), Some(0.0));
+            assert_eq!(share("bar", center, alone), Some(0.0));
+        }
+    }
+
+    #[test]
     fn hidden_cells_axis_names_and_attribute_strings() {
         // Two y axes with free names: the second is the secondary axis and
         // the series attached to it uses it. The local label cell holds its
@@ -2298,6 +2440,159 @@ mod tests {
             model.series[0].data_point_colors,
             Some(vec![Some("FF0000".into()), Some("00FF00".into())])
         );
+    }
+
+    #[test]
+    fn pulled_out_slices_shrink_the_circle_by_the_largest_offset() {
+        let styles: String = ["0", "10", "25", "50"]
+            .map(|v| {
+                format!(
+                    r##"<style:style style:name="o{v}" style:family="chart"><style:chart-properties chart:pie-offset="{v}"/></style:style>"##
+                )
+            })
+            .concat()
+            + r##"<style:style style:name="rev" style:family="chart"><style:chart-properties chart:reverse-direction="true"/></style:style><style:style style:name="3d" style:family="chart"><style:chart-properties chart:three-dimensional="true"/></style:style>"##;
+        // `plot` styles the plot area and its x axis.
+        // Per series: its explosion and those of the points that differ.
+        let read = |class: &str, plot: &str, series: &[(&str, &[&str])]| {
+            let style = |name: &str| match name {
+                "" => String::new(),
+                name => format!(r#" chart:style-name="{name}""#),
+            };
+            let series: String = series
+                .iter()
+                .map(|(own, points)| {
+                    let points: String = points
+                        .iter()
+                        .map(|p| format!("<chart:data-point{}/>", style(p)))
+                        .collect();
+                    format!(
+                        r##"<chart:series{} chart:values-cell-range-address="Sheet1.B2:Sheet1.B3">{points}</chart:series>"##,
+                        style(own)
+                    )
+                })
+                .collect();
+            let body = format!(
+                r##"<chart:chart chart:class="chart:{class}"><chart:plot-area{0}><chart:axis chart:dimension="x" chart:name="primary-x"{0}/>{series}</chart:plot-area></chart:chart>"##,
+                style(plot)
+            );
+            let model = read_chart_document(&chart(&body, &styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap();
+            model
+                .series
+                .iter()
+                .map(|s| {
+                    let points = s.data_point_overrides.iter().flatten();
+                    (
+                        s.explosion,
+                        points.map(|p| (p.idx, p.explosion.unwrap())).collect(),
+                    )
+                })
+                .collect::<Vec<(Option<u32>, Vec<(u32, u32)>)>>()
+        };
+        assert_eq!(read("circle", "", &[("", &["", ""])]), [(None, vec![])]);
+        assert_eq!(read("circle", "", &[("o10", &[])]), [(Some(10), vec![])]);
+        assert_eq!(
+            read("circle", "", &[("", &["o25", ""])]),
+            [(Some(25), vec![(1, 0)])]
+        );
+        // The offset of a point replaces that of its series.
+        assert_eq!(
+            read("circle", "", &[("o10", &["o0", "o50"])]),
+            [(Some(50), vec![(0, 0)])]
+        );
+        // A point behind the last value has no slice.
+        assert_eq!(
+            read("circle", "", &[("", &["o10", "", "o50"])]),
+            [(Some(10), vec![(1, 0)])]
+        );
+        // A 3-D pie reads the offsets of the points alone.
+        assert_eq!(
+            read("circle", "3d", &[("o10", &["", "o50"])]),
+            [(Some(50), vec![(0, 10), (1, 50)])]
+        );
+        // One ring is half the radius wide, one of two a third. The last
+        // series is the outermost ring, the first on a reversed axis.
+        assert_eq!(read("ring", "", &[("o50", &[])]), [(Some(25), vec![])]);
+        let still = |e| (Some(e), if e == 0 { vec![] } else { vec![(0, 0), (1, 0)] });
+        let first: [(&str, &[&str]); 2] = [("o50", &[]), ("", &[])];
+        assert_eq!(read("ring", "", &first), [still(17), still(17)]);
+        assert_eq!(read("ring", "rev", &first), [(Some(17), vec![]), still(17)]);
+        // The offsets of a later series do not shrink the circle.
+        let last: [(&str, &[&str]); 2] = [("", &[]), ("", &["", "o50"])];
+        assert_eq!(
+            read("ring", "", &last),
+            [still(0), (Some(0), vec![(1, 17)])]
+        );
+        assert_eq!(read("ring", "rev", &last), [still(0), still(0)]);
+    }
+
+    #[test]
+    fn the_hole_of_a_ring_chart_is_as_wide_as_a_ring() {
+        let hole = |rings: usize, own: &str| {
+            let series =
+                r##"<chart:series chart:values-cell-range-address="Sheet1.B2:Sheet1.B3"/>"##
+                    .repeat(rings);
+            let body = format!(
+                r##"<chart:chart chart:class="chart:ring"><chart:plot-area chart:style-name="P">{series}</chart:plot-area></chart:chart>"##
+            );
+            let styles = format!(
+                r##"<style:style style:name="P" style:family="chart"><style:chart-properties {own}/></style:style>"##
+            );
+            read_chart_document(&chart(&body, &styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap()
+                .hole_size
+        };
+        assert_eq!(
+            [1, 2, 3].map(|n| hole(n, "")),
+            [Some(50), Some(33), Some(25)]
+        );
+        assert_eq!(hole(2, r#"chart:hole-size="70%""#), Some(70));
+    }
+
+    #[test]
+    fn points_of_a_3d_chart_keep_their_colours() {
+        for (three_d, fill) in [("true", None), ("false", Some(vec![Some("0000FF".into())]))] {
+            let styles = format!(
+                r##"<style:style style:name="P" style:family="chart"><style:chart-properties chart:three-dimensional="{three_d}"/></style:style><style:style style:name="S" style:family="chart"><style:graphic-properties draw:stroke="none" draw:fill-color="#0000ff"/></style:style><style:style style:name="p" style:family="chart"><style:graphic-properties draw:fill-color="#ff0000"/></style:style>"##
+            );
+            let body = r##"<chart:chart chart:class="chart:circle"><chart:plot-area chart:style-name="P"><chart:series chart:style-name="S" chart:values-cell-range-address="Sheet1.B2:Sheet1.B3"><chart:data-point chart:style-name="p"/><chart:data-point/></chart:series></chart:plot-area></chart:chart>"##;
+            let model = read_chart_document(&chart(body, &styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap();
+            let series = &model.series[0];
+            let style = series.chartex_style.as_ref().unwrap();
+            assert_eq!(style.fill_colors, fill);
+            assert_eq!(style.line_hidden, Some(true));
+            assert_eq!(series.color.as_deref(), Some("0000FF"));
+            assert_eq!(
+                series.data_point_colors,
+                Some(vec![Some("FF0000".into()), None])
+            );
+            // An area has no points to colour, and keeps its own fill.
+            let area = body.replace("chart:circle", "chart:area");
+            let model = read_chart_document(&chart(&area, &styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap();
+            assert_eq!(model.series[0].data_point_colors, None);
+        }
+    }
+
+    #[test]
+    fn labels_of_a_ring_stand_on_it() {
+        let styles = r##"<style:style style:name="S" style:family="chart"><style:chart-properties chart:data-label-number="value" chart:label-position="avoid-overlap"/></style:style>"##;
+        for (class, position) in [("ring", "ctr"), ("circle", "bestFit")] {
+            let body = format!(
+                r##"<chart:chart chart:class="chart:{class}"><chart:plot-area><chart:series chart:class="chart:circle" chart:style-name="S"/></chart:plot-area></chart:chart>"##
+            );
+            let model = read_chart_document(&chart(&body, styles), None, None)
+                .unwrap()
+                .unwrap();
+            let labels = model.series[0].series_data_labels.as_ref().unwrap();
+            assert_eq!(labels.position.as_deref(), Some(position));
+        }
     }
 
     #[test]

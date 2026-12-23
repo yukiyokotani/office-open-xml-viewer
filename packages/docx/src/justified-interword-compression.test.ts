@@ -342,18 +342,18 @@ describe('WORD_JUSTIFIED_INTERWORD_COMPRESSION', () => {
     expect(words((await renderLines(paragraph(text, 'both'), 56.55))[0])).toEqual(['Quiet']);
   });
 
-  it('keeps natural visible fit but excludes compression under a character grid', async () => {
+  it('compresses under a linesAndChars grid as without one', async () => {
     const grid = { docGridType: 'linesAndChars', docGridLinePitch: 18, docGridCharSpace: 0 };
     // A prospective line's edge separator cannot reject visible text that
-    // naturally fits, with or without a grid. The grid excludes the observed
-    // compression allowance only when the visible prefix really overflows.
+    // naturally fits, with or without a grid, nor does the grid refuse the
+    // compression of a visible prefix that overflows.
     const visible = GEORGIA_SUM('Quiet rivers carry morning light across') * 11 / 2048;
     const [natural] = await renderLines(paragraph(CONTROL, 'both'), 190, undefined, grid);
     expect(words(natural).at(-1)).toBe('across');
     const [plain] = await renderLines(paragraph(CONTROL, 'both'), visible - 0.5);
     expect(words(plain).at(-1)).toBe('across');
     const [gridded] = await renderLines(paragraph(CONTROL, 'both'), visible - 0.5, undefined, grid);
-    expect(words(gridded).at(-1)).toBe('light');
+    expect(words(gridded).at(-1)).toBe('across');
   });
 
   const textRun = (text: string, extra: Partial<DocxTextRun> = {}) => ({
@@ -517,12 +517,8 @@ describe('WORD_JUSTIFIED_INTERWORD_COMPRESSION', () => {
   });
 
   // Closed paragraph/layout classes are outside the measured Word rule.
-  // Compare their actual partitions with the previous mode-14 policy. The
-  // linesAndChars row opts out of the pre-15 grid line-width reduction
-  // (WORD_GRID_RIGHT_INDENT_PITCH_ALIGNMENT), which mode 15 does not apply,
-  // so the two modes differ only in the compression rule under test.
+  // Compare their actual partitions with the previous mode-14 policy.
   it.each([
-    ['linesAndChars', { ...paragraph(CONTROL, 'both'), adjustRightInd: false } as BodyElement, { docGridType: 'linesAndChars', docGridLinePitch: 18, docGridCharSpace: 0 }, {}],
     ['snapToChars', paragraph(CONTROL, 'both'), { docGridType: 'snapToChars', docGridLinePitch: 18, docGridCharSpace: 0 }, {}],
     ['medium kashida', paragraph(CONTROL, 'mediumKashida'), {}, {}],
     ['RTL', withRuns([textRun(CONTROL)], { bidi: true }), {}, {}],

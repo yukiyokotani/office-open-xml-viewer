@@ -101,20 +101,21 @@ describe('ECMA-376 §17.15.3.3 single-byte/double-byte width balance', () => {
     const grid = { type: 'linesAndChars', linePitchPt: 12, charSpacePt: -2 };
 
     expect(latin.widthBalanceGridDeltaFactor).toBe(0.5);
-    expect(ideographicSpace.widthBalanceGridDeltaFactor).toBe(0.5);
+    // U+3000 follows the kana of its face, which nothing establishes here.
+    expect(ideographicSpace.widthBalanceGridDeltaFactor).toBe(1);
     expect(eastAsian.widthBalanceGridDeltaFactor).toBe(1);
     expect(segAdvanceWidth(latin, 10, grid, 1)).toBe(8);
-    expect(segAdvanceWidth(ideographicSpace, 10, grid, 1)).toBe(9);
+    expect(segAdvanceWidth(ideographicSpace, 10, grid, 1)).toBe(8);
     expect(segAdvanceWidth(eastAsian, 20, grid, 1)).toBe(16);
   });
 
-  it('keeps the U+3000 half-delta boundary separate from adjacent CJK text', () => {
+  it('keeps U+3000 separate from adjacent CJK text', () => {
     expect(textSegments([textRun('日\u3000本')]).map((segment) => [
       segment.text,
       segment.widthBalanceGridDeltaFactor,
     ])).toEqual([
       ['日', 1],
-      ['\u3000', 0.5],
+      ['\u3000', 1],
       ['本', 1],
     ]);
   });
@@ -185,8 +186,6 @@ describe('ECMA-376 §17.15.3.3 single-byte/double-byte width balance', () => {
       .filter((segment): segment is LayoutTextSeg => 'text' in segment)
       .map((segment) => segment.text)
       .join(''))).toEqual(['見出し\u3000\u3000']);
-    expect(segments.some((segment) => segment.paragraphFinalIdeographicSpaceTail === true))
-      .toBe(false);
   });
 
   it('balances two or more authored U+0020 spaces against half an ideographic cell', () => {
@@ -335,8 +334,8 @@ describe('ECMA-376 §17.15.3.3 single-byte/double-byte width balance', () => {
   });
 
   it.each([
-    ['high-ANSI', 'é'],
-    ['unmarked Arabic', 'مرحبا'],
+    ['Arabic', 'مرحبا'],
+    ['Devanagari', 'नमस्ते'],
   ] as const)('keeps non-matrix %s scalars on the preexisting grid route', (_name, text) => {
     const [enabled] = textSegments([textRun(text)]);
     const [disabled] = textSegments([textRun(text)], false);

@@ -19,7 +19,7 @@ const INDENT_FLAGS = ['doNotSuppressIndentation', 'ww11IndentRules',
 function previousGates(s: DocxCompatSettingsInput) {
   const mode = s.compatibilityMode;
   return {
-    latinInterwordXavgFloor: mode === undefined || mode < 15,
+    latinInterwordXavgFloor: (mode === undefined || mode < 15) && s.__eastAsianDefaultFont === true,
     pageWideFootnoteArea: mode === 15,
     rowStaysAboveFootnoteStart: mode === 15 && s.__plainTableRowPagination !== true,
     keptRowsLeaveHeading: mode === 15 && s.__plainTableRowPagination !== true,
@@ -39,7 +39,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     tableMode15Geometry: mode === 15,
     autofitLeadingIndentBandMode: mode === undefined || mode === 14 || mode === 15,
     autofitOuterMarginsHangOutsideBand: mode === undefined || mode === 14,
-    textMarkerKeepsBodyDescent: mode == null || mode === 12 || mode === 14 || mode === 15,
+    textMarkerKeepsBodyDescent: mode == null || mode === 11 || mode === 12 || mode === 14 || mode === 15,
     textMarkerFirstLineUnionMode15: mode === 15,
     numberedWindowFrame: (mode === undefined || mode === 12 || mode === 14)
       && s.doNotSuppressIndentation !== true && s.ww11IndentRules !== true
@@ -55,7 +55,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     gridLineWrapBandExcludesTrailingLeading: mode === 15,
     lineEndJustificationBeforeMode15: mode !== 15,
     justifiesWordSpacesOnly: false,
-    eastAsianDefaultFont: false,
+    eastAsianDefaultFont: s.__eastAsianDefaultFont === true,
     thaiDistributeProportionalSpread: (mode ?? 0) < 15,
     kashidaLineFitMode15: mode === 15,
     justifiedInterwordCompression: mode === 15,
@@ -126,7 +126,7 @@ function* settingsCases(): Generator<DocxCompatSettingsInput> {
               enableOpenTypeFeatures,
               lineWrapLikeWord6,
               ...(shared ? {
-                footnoteLayoutLikeWW8: true, __footnoteColumnBands: true, __wholeHeaderFooterStories: true, adjustLineHeightInTable: true,
+                __eastAsianDefaultFont: true, footnoteLayoutLikeWW8: true, __footnoteColumnBands: true, __wholeHeaderFooterStories: true, adjustLineHeightInTable: true,
                 useFeLayout: true, balanceSingleByteDoubleByteWidth: true, ulTrailSpace: true,
                 doNotExpandShiftReturn: true, doNotUseHtmlParagraphAutoSpacing: true,
               } : {}),
@@ -173,7 +173,8 @@ describe('DocxCompatProfile', () => {
         plain.rotatedTextSizesTable,
       ]).toEqual(['clip', 'header-rows', 'repeat', 'each-page', 'plain', 'clip', 'fit', true]);
       expect(latinLineEndMarksInside, JSON.stringify(settings))
-        .toBe(mode === 15 || mode === 16 ? 'paragraphs' : mode === 14 ? 'cells' : 'none');
+        .toBe(mode === 15 || mode === 16 ? 'paragraphs'
+          : (mode ?? 0) < 15 && settings.__eastAsianDefaultFont !== true ? 'everywhere' : mode === 14 ? 'cells' : 'none');
       expect(dashLineBreaks, JSON.stringify(settings)).toBe('all');
       for (const characterSpacingControl of ['compressPunctuation', 'compressPunctuationAndJapaneseKana', 'doNotCompress']) {
         expect(buildDocxCompatProfile({ ...settings, characterSpacingControl }).dashLineBreaks, JSON.stringify(settings))
@@ -187,6 +188,22 @@ describe('DocxCompatProfile', () => {
             || (settings.footnoteLayoutLikeWW8 === true && !hasColumnBands));
       }
     }
+  });
+
+  it('gives a Latin line end its room before mode 15 with an East Asian default font or w:wpJustification', () => {
+    const room = (settings: DocxCompatSettingsInput) => {
+      const { latinInterwordXavgFloor, latinLineEndMarksInside } = buildDocxCompatProfile(settings);
+      return [latinInterwordXavgFloor, latinLineEndMarksInside];
+    };
+    for (const compatibilityMode of [undefined, 11, 12]) {
+      expect(room({ compatibilityMode })).toEqual([false, 'everywhere']);
+      expect(room({ compatibilityMode, __eastAsianDefaultFont: true })).toEqual([true, 'none']);
+      expect(room({ compatibilityMode, __wpJustification: true })).toEqual([true, 'none']);
+    }
+    for (const setting of ['__eastAsianDefaultFont', '__wpJustification']) {
+      expect(room({ compatibilityMode: 15, [setting]: true })).toEqual([false, 'paragraphs']);
+    }
+    expect(room({ __plainTableRowPagination: true })).toEqual([false, 'none']);
   });
 
   it('reproduces the previous closing-mark hang policy', () => {

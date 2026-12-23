@@ -84,7 +84,7 @@ describe('physical line allocation regressions', () => {
         maxWidth: width, firstIndent: 0, scale: 1, tabStops: [], wrapCtx: w,
         fontFamilyClasses: {}, tabOriginPx: 0, kinsoku: DEFAULT_KINSOKU_RULES,
         defaultTabPt: 36, marginRightPx: width, baseRtl: false, isJustified: false,
-        stretchLastLine: false, widthPolicy: 'bounded', overflowPunct: true,
+        stretchLastLine: false, widthPolicy: 'bounded', overflowPunct: true, lineEndIdeographicSpaceHangs: true,
         passContext: { probeHeights },
       });
     }, () => 10);

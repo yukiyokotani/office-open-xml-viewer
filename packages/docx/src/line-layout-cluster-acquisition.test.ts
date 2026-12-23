@@ -107,7 +107,7 @@ describe('line layout cluster acquisition', () => {
     const lines = layoutLines(measureContext(), [segment], width, 0, 1, [], undefined, {}, 0,
       undefined, undefined, undefined, undefined, false, text.includes(' '), false,
       undefined, 'bounded', undefined, false,
-      text.includes(' ') ? { admissionOnly: true, lineEndIdeographicSpaceHangs: false } : false);
+      text.includes(' ') ? { admissionOnly: true } : false);
     const finalSegments = lines.flatMap((line) => line.segments)
       .filter((candidate): candidate is LayoutTextSeg => 'text' in candidate);
     const aggregateRequests = requests.filter((request) => request.clusterGeometry === false);

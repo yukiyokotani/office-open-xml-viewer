@@ -496,6 +496,36 @@ describe('a page end in the rows of a vertical merge', () => {
     ]);
   });
 
+  it('counts the text of a merge that ends on the page once', () => {
+    const rowsOf = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_v, index) => `${from + index}:1`).join(' ');
+    // Eight rows with twelve merged lines take 240pt, and thirteen rows follow.
+    expect(shown(paginate(mergedRows(12, Array<number>(8).fill(1), undefined, 40), 500, 620, 'word'))).toEqual([
+      { merged: 12 + 13, rows: rowsOf(0, 20), heightPt: 500 },
+      { merged: 27, rows: rowsOf(21, 47), heightPt: 540 },
+    ]);
+    // Merges one after another: the last one goes on over the page end.
+    const groups = Array.from({ length: 4 }, () => mergedRows(3, [1, 1, 1, 1, 1]).input.rows).flat()
+      .map((item, index) => ({ ...item, logicalRowIndex: index }));
+    expect(shown(paginate(acquisition(groups), 340, 620, 'word'))).toEqual([
+      { merged: 11, rows: rowsOf(0, 16), heightPt: 340 },
+      { merged: 1, rows: rowsOf(17, 19), heightPt: 60 },
+    ]);
+  });
+
+  it('places a merged cell once where a page between keeps the earlier cut', () => {
+    // Six merged lines over rows 0 to 2; a merge with an exact row opens in row 2.
+    const roles = [['restart', 'none'], ['continue', 'none'], ['continue', 'restart'], ['none', 'continue']] as const;
+    const pages = shown(paginate(acquisition(roles.map((merges, rowIndex) => ({
+      ...row(rowIndex, [], rowIndex === 3 ? { exactHeightPt: 20 } : {}),
+      cells: parallelRow(rowIndex, [Array<number>(rowIndex === 0 ? 6 : 1).fill(20), [20], [20]]).cells
+        .map((cell, column) => {
+          const verticalMerge = merges[column] ?? 'none';
+          return { ...cell, verticalMerge, blocks: verticalMerge === 'continue' ? [] : cell.blocks };
+        }),
+    }))), 30, 50, 'word'));
+    expect(pages.reduce((sum, page) => sum + page.merged, 0)).toBe(7);
+  });
+
   it('keeps the earlier cut for a merge with an exact row', () => {
     const pages = shown(paginate(
       mergedRows(12, [1, 1, 1], (rowIndex) => (rowIndex === 1 ? { exactHeightPt: 20 } : {})), 128, 648, 'word',

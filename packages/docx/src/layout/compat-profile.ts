@@ -207,7 +207,7 @@ export interface DocxCompatProfile {
 
   // Numbering.
   /**
-   * Compatibility mode omitted, 12, 14 or 15.
+   * Compatibility mode omitted, 11, 12, 14 or 15.
    * @compatRule word-numbering-marker-first-line-union
    */
   readonly textMarkerKeepsBodyDescent: boolean;
@@ -297,6 +297,7 @@ export interface DocxCompatProfile {
   /**
    * The document's default East Asian font is an East Asian font.
    * @compatRule word-justified-stretch-order
+   * @compatRule word-latin-line-end-room
    */
   readonly eastAsianDefaultFont: boolean;
   /**
@@ -359,8 +360,9 @@ export interface DocxCompatProfile {
   readonly tabDisplacedReadingFrame: boolean;
   /**
    * Document gate of the Latin interword floor: compatibility mode omitted or
-   * below 15.
+   * below 15, with an East Asian default font or w:wpJustification.
    * @compatRule word-latin-interword-xavg-floor
+   * @compatRule word-latin-line-end-room
    */
   readonly latinInterwordXavgFloor: boolean;
   /**
@@ -415,11 +417,13 @@ export interface DocxCompatProfile {
   readonly cjkClosingMarkHangProfile: 'mode15' | 'earlier' | 'unmeasured';
   /**
    * Where a Latin `.` or `,` at the line end takes no extension past the
-   * text limit: everywhere measured (modes 15 and 16), only in table cells
-   * (mode 14), or nowhere.
+   * text limit: everywhere (before mode 15 without an East Asian default font
+   * or w:wpJustification), where measured in modes 15 and 16, only in table
+   * cells (mode 14), or nowhere.
    * @compatRule word-latin-line-end-marks-mode15
+   * @compatRule word-latin-line-end-room
    */
-  readonly latinLineEndMarksInside: 'paragraphs' | 'cells' | 'none';
+  readonly latinLineEndMarksInside: 'everywhere' | 'paragraphs' | 'cells' | 'none';
   /**
    * Compatibility mode omitted or 11, 12, 14 or 15.
    * @compatRule word-paragraph-off-japanese-line-edges
@@ -472,6 +476,7 @@ export type DocxCompatSettingsInput = Partial<Pick<DocSettings,
     readonly __footnoteColumnBands?: boolean;
     readonly __wholeHeaderFooterStories?: boolean;
     readonly __eastAsianDefaultFont?: boolean;
+    readonly __wpJustification?: boolean;
     readonly __plainTableRowPagination?: boolean;
   };
 
@@ -494,6 +499,7 @@ export function buildDocxCompatProfile(
   const compressesPunctuation = settings?.characterSpacingControl === 'compressPunctuation'
     || settings?.characterSpacingControl === 'compressPunctuationAndJapaneseKana';
   const flag = (value: boolean | undefined) => value === true;
+  const latinLineEndRoom = preMode15 && (flag(settings?.__eastAsianDefaultFont) || flag(settings?.__wpJustification));
   const enableOpenTypeFeatures = flag(settings?.enableOpenTypeFeatures);
   const lineWrapLikeWord6 = flag(settings?.lineWrapLikeWord6);
   const doNotSuppressIndentation = flag(settings?.doNotSuppressIndentation);
@@ -531,7 +537,7 @@ export function buildDocxCompatProfile(
     tableMode15Geometry: mode15,
     autofitLeadingIndentBandMode: omitted || mode14 || mode15,
     autofitOuterMarginsHangOutsideBand: omitted || mode14,
-    textMarkerKeepsBodyDescent: omitted || mode === 12 || mode14 || mode15,
+    textMarkerKeepsBodyDescent: omitted || measuredMode,
     textMarkerFirstLineUnionMode15: mode15,
     numberedWindowFrame: (omitted || mode === 12 || mode14) && !doNotSuppressIndentation
       && !ww11IndentRules && !doNotUseIndentAsNumberingTabStop && !noTabHangInd,
@@ -557,7 +563,7 @@ export function buildDocxCompatProfile(
     squareWrapGap: settings?.__plainTableRowPagination === true ? 'fit' : preMode15 ? 'sole' : 'least',
     paragraphBorderBoxSplitsOnEdgeChange: mode15,
     tabDisplacedReadingFrame: preMode15,
-    latinInterwordXavgFloor: preMode15,
+    latinInterwordXavgFloor: latinLineEndRoom,
     compressedSpaceLineFitMode: authoredPreMode15,
     firstOwnerClosingPairAdvance: omitted || measuredMode,
     closedPairSurvivesLineEnd: preMode15,
@@ -566,7 +572,9 @@ export function buildDocxCompatProfile(
     gridRightIndentPitchAlignment: preMode15,
     snapToCharsCellsFillWidth: mode15,
     cjkClosingMarkHangProfile: mode15 ? 'mode15' : earlierMeasured ? 'earlier' : 'unmeasured',
-    latinLineEndMarksInside: mode15 || mode === 16 ? 'paragraphs' : mode === 14 ? 'cells' : 'none',
+    latinLineEndMarksInside: mode15 || mode === 16 ? 'paragraphs'
+      : preMode15 && !latinLineEndRoom && settings?.__plainTableRowPagination !== true ? 'everywhere'
+        : mode === 14 ? 'cells' : 'none',
     paragraphOffJapaneseLineEdges: omitted || measuredMode,
     paragraphOffThaiLineEdges: earlierMeasured,
     adjustLineHeightInTable: flag(settings?.adjustLineHeightInTable),

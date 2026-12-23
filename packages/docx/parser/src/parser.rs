@@ -40,7 +40,7 @@ use crate::ref_bookmark_flow::{
 use crate::styles::{
     apply_direct_para, apply_para, apply_run, merge_cond_layers, merge_tab_stops,
     merge_table_margin_layer, parse_para_fmt, parse_run_fmt, CondFmt, EdgeBorder, ParaFmt,
-    RawTblBorders, RunFmt, StyleMap,
+    RawTblBorders, RunFmt, StyleMap, UNDECLARED_FONT,
 };
 use crate::types::*;
 use crate::xml_util::*;
@@ -2761,7 +2761,7 @@ fn finish_document_in_final_section(
         .unwrap_or_else(|| Some("word/fontTable.xml".to_string()));
     let font_table_xml = read_part_string(zip, font_table_path.as_deref()).unwrap_or_default();
     let (
-        font_family_classes,
+        mut font_family_classes,
         font_family_pitches,
         font_family_charsets,
         mut font_family_panoses,
@@ -2779,6 +2779,13 @@ fn finish_document_in_final_section(
             .document_settings
             .get_or_insert_with(Default::default)
             .east_asian_default_font = true;
+    }
+    // The font of undeclared slots may be missing from the font table, as the
+    // document does not name it; its fallback is a serif font all the same.
+    if environment.style_map.has_undeclared_font() {
+        font_family_classes
+            .entry(UNDECLARED_FONT.to_string())
+            .or_insert_with(|| "roman".to_string());
     }
     environment
         .theme
@@ -5558,6 +5565,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
     let do_not_use_indent_as_numbering_tab_stop = compat_bool("doNotUseIndentAsNumberingTabStop");
     let no_tab_hang_ind = compat_bool("noTabHangInd");
     let split_pg_break_and_para_mark = compat_bool("splitPgBreakAndParaMark");
+    let wp_justification = compat_bool("wpJustification") == Some(true);
 
     // ECMA-376 §22.1.2.30 `m:mathPr/m:defJc@m:val` — document-wide default math
     // justification (math namespace, bare `val` fallback).
@@ -5592,6 +5600,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         && ww11_indent_rules.is_none()
         && do_not_use_indent_as_numbering_tab_stop.is_none()
         && no_tab_hang_ind.is_none()
+        && !wp_justification
         && compatibility_mode.is_none()
     {
         return None;
@@ -5629,6 +5638,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         libre_office_no_external_leading: false,
         plain_table_row_pagination: false,
         east_asian_default_font: false,
+        wp_justification,
     })
 }
 
@@ -9327,7 +9337,7 @@ fn resolve_numbering_marker(
         marker_position,
     ) = num_map.get_level(num_id, marker_level).map(|level| {
         let mut marker_run = paragraph_mark_run.clone();
-        apply_direct_run(&mut marker_run, &level.rpr);
+        apply_run(&mut marker_run, &level.rpr);
         (
             level.format.clone(),
             level.indent_left,
@@ -9387,7 +9397,7 @@ fn resolve_numbering_marker(
                 let marker_size = font_facts.as_ref().map(|facts| {
                     let complex = facts.rtl == Some(true) || facts.cs == Some(true);
                     let size = if complex {
-                        facts.font_size_cs.or(facts.font_size)
+                        facts.font_size_cs
                     } else {
                         facts.font_size
                     };
@@ -9444,25 +9454,18 @@ fn resolve_numbering_marker(
 /// scope leaves out (`DocParagraph::top_line_punct_source_excluded`), wherever
 /// it sits among the paragraph's runs (a field result, a hyperlink, a content
 /// control, a revision):
-/// - a tab the renderer can lay out: `w:tab` or `w:ptab` (§17.3.3.32,
-///   §17.3.3.23), or a U+0009 in `w:t` or `w:delText` (deleted text is laid
-///   out when tracked changes are shown);
+/// - a positional tab: `w:ptab` (§17.3.3.23);
 /// - field result text: a simple field (`w:fldSimple`, §17.16.19) or any part
 ///   of a complex field (`w:fldChar`, §17.16.18), whose cached result runs the
 ///   layout does not keep apart from ordinary runs.
 ///
-/// Tab stops (`w:pPr/w:tabs/w:tab`) and the paragraphs of text boxes, drawings
-/// and embedded objects are not the paragraph's content.
+/// The paragraphs of text boxes, drawings and embedded objects are not the
+/// paragraph's content.
 fn paragraph_source_excludes_top_line_punct(node: roxmltree::Node) -> bool {
     let mut stack: Vec<roxmltree::Node> = node.children().filter(|n| n.is_element()).collect();
     while let Some(item) = stack.pop() {
         match item.tag_name().name() {
-            "tab" | "ptab" | "fldSimple" | "fldChar" => return true,
-            "t" | "delText" => {
-                if item.text().is_some_and(|text| text.contains('\t')) {
-                    return true;
-                }
-            }
+            "ptab" | "fldSimple" | "fldChar" => return true,
             "pPr" | "rPr" | "drawing" | "pict" | "object" | "AlternateContent" | "txbxContent" => {}
             _ => stack.extend(item.children().filter(|n| n.is_element())),
         }
@@ -9614,7 +9617,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         apply_direct_para(&mut base_para, &direct_para);
         if let Some(rpr) = child_w(ppr, "rPr") {
             let direct_run = parse_run_fmt(rpr);
-            apply_direct_run(&mut mark_run, &direct_run);
+            apply_run(&mut mark_run, &direct_run);
         }
     }
     if section_end_mark_alone(node) {
@@ -9787,6 +9790,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         depth,
         diagnostics,
     );
+    omit_repeated_line_break_fonts(&mut runs);
     // Revision-free paragraphs are the common case. Keep the aligned sidecar
     // only when at least one run actually carries §17.13.5 provenance; an
     // all-None vector would otherwise inflate JSON and force TS normalization
@@ -10336,7 +10340,7 @@ fn parse_para_content(
                     .find(|n| n.is_element() && n.tag_name().name() == "r")
                 {
                     if let Some(rpr) = child_w(r, "rPr") {
-                        apply_direct_run(&mut fmt, &parse_run_fmt(rpr));
+                        apply_run(&mut fmt, &parse_run_fmt(rpr));
                     }
                 }
                 let fallback = extract_text_from_runs(child);
@@ -10420,7 +10424,7 @@ fn push_comment_mark(
 fn field_control_run_fmt(r_node: roxmltree::Node, base_run: &RunFmt) -> RunFmt {
     let mut fmt = base_run.clone();
     if let Some(rpr) = child_w(r_node, "rPr") {
-        apply_direct_run(&mut fmt, &parse_run_fmt(rpr));
+        apply_run(&mut fmt, &parse_run_fmt(rpr));
     }
     fmt
 }
@@ -10484,8 +10488,6 @@ fn begin_complex_field(
         if let Some(size_pt) = legacy_checkbox_size_pt {
             fmt.font_size = Some(size_pt);
             fmt.font_size_cs = Some(size_pt);
-            fmt.font_size_set_here = true;
-            fmt.font_size_cs_set_here = true;
         }
         fmt
     });
@@ -10634,7 +10636,7 @@ fn handle_run_in_para(
                 .get_or_insert_with(|| {
                     let mut fmt = base_run.clone();
                     if let Some(rpr) = run_rpr {
-                        apply_direct_run(&mut fmt, &parse_run_fmt(rpr));
+                        apply_run(&mut fmt, &parse_run_fmt(rpr));
                     }
                     fmt
                 })
@@ -10984,7 +10986,7 @@ fn resolved_run_font_facts(fmt: &RunFmt, theme: &ThemeColors) -> RunFontFacts {
         cs: fmt.cs_toggle,
         font_family_cs: theme.resolve_font_ref(fmt.font_family_cs.clone()),
         font_size: fmt.font_size,
-        font_size_cs: fmt.font_size_cs,
+        font_size_cs: fmt.complex_script_size(),
         bold: fmt.bold.unwrap_or(false),
         italic: fmt.italic.unwrap_or(false),
         bold_cs: fmt.bold_cs,
@@ -11001,6 +11003,71 @@ fn resolved_run_font_facts(fmt: &RunFmt, theme: &ThemeColors) -> RunFontFacts {
         kerning: fmt.kerning,
         position: None,
     }
+}
+
+/// The run font of a line break.
+fn line_break_font_facts(fmt: &RunFmt, font_size: f64, theme: &ThemeColors) -> Box<RunFontFacts> {
+    let mut facts = RunFontFacts {
+        lang_bidi: None,
+        lang_east_asia: None,
+        lang: None,
+        lang_east_asia_automatic: false,
+        lang_bidi_automatic: false,
+        kerning: None,
+        position: fmt.position.filter(|&position| position != 0.0),
+        ..resolved_run_font_facts(fmt, theme)
+    };
+    facts.font_size.get_or_insert(font_size);
+    Box::new(facts)
+}
+
+/// Keep the font of a line break only where it can matter: not when the text
+/// run directly before the break, which layout reads instead, has the same
+/// font. Text of a tracked change does not count, as a view may leave it out.
+fn omit_repeated_line_break_fonts(runs: &mut [DocRun]) {
+    let mut before = None;
+    for index in 0..runs.len() {
+        let (earlier, rest) = runs.split_at_mut(index);
+        match &mut rest[0] {
+            DocRun::Break {
+                break_type: BreakType::Line,
+                font_facts,
+                ..
+            } => {
+                if let (Some(facts), Some(DocRun::Text(text))) =
+                    (&*font_facts, before.map(|at: usize| &earlier[at]))
+                {
+                    if line_break_repeats_text_font(facts, text) {
+                        *font_facts = None;
+                    }
+                }
+            }
+            DocRun::Break {
+                break_type: BreakType::RenderedPage,
+                ..
+            } => {}
+            _ => before = Some(index),
+        }
+    }
+}
+
+fn line_break_repeats_text_font(facts: &RunFontFacts, text: &TextRun) -> bool {
+    text.revision.is_none()
+        && facts.position.is_none()
+        && facts.font_size == Some(text.font_size)
+        && facts.font_size_cs == text.font_size_cs
+        && facts.font_family == text.font_family
+        && facts.font_family_high_ansi == text.font_family_high_ansi
+        && facts.font_family_east_asia == text.font_family_east_asia
+        && facts.font_family_cs == text.font_family_cs
+        && facts.font_slots == text.font_slots
+        && facts.font_hint == text.font_hint
+        && facts.bold == text.bold
+        && facts.italic == text.italic
+        && facts.bold_cs == text.bold_cs
+        && facts.italic_cs == text.italic_cs
+        && facts.rtl == text.rtl
+        && facts.cs == text.cs
 }
 
 fn missing_typography_value<T>() -> TypographyValueWire<T> {
@@ -11091,12 +11158,12 @@ fn ruby_typography_wire(
             {
                 let style = style_map.resolve_run_style(&style_id);
                 apply_character_style(&mut fmt, &style, style_map);
-                apply_direct_run(&mut own, &style);
+                apply_run(&mut own, &style);
             }
             if let Some(properties) = rpr {
                 let direct = parse_run_fmt(properties);
-                apply_direct_run(&mut fmt, &direct);
-                apply_direct_run(&mut own, &direct);
+                apply_run(&mut fmt, &direct);
+                apply_run(&mut own, &direct);
             }
             let language = rpr
                 .and_then(|properties| child_w(properties, "lang"))
@@ -11231,7 +11298,7 @@ fn make_field_run(
         rtl: fmt.rtl,
         cs: fmt.cs_toggle,
         font_family_cs: theme.resolve_font_ref(fmt.font_family_cs.clone()),
-        font_size_cs: fmt.font_size_cs,
+        font_size_cs: fmt.complex_script_size(),
         bold_cs: fmt.bold_cs,
         italic_cs: fmt.italic_cs,
         lang_bidi: fmt.lang_bidi.clone(),
@@ -11313,6 +11380,8 @@ fn text_runs_mergeable(a: &TextRun, b: &TextRun) -> bool {
         && !b.note_separator_marker
         && !a.optional_hyphen
         && !b.optional_hyphen
+        && !a.symbol_character
+        && !b.symbol_character
         && a.ruby.is_none()
         && b.ruby.is_none()
         && a.revision.is_none()
@@ -11424,7 +11493,7 @@ fn run_formatting(
             apply_character_style(&mut fmt, &style_run, style_map);
         }
         let direct = parse_run_fmt(rpr);
-        apply_direct_run(&mut fmt, &direct);
+        apply_run(&mut fmt, &direct);
     }
     fmt
 }
@@ -11638,7 +11707,7 @@ fn parse_run_inner(
     let rtl = fmt.rtl;
     let cs_toggle = fmt.cs_toggle;
     let font_family_cs = theme.resolve_font_ref(fmt.font_family_cs.clone());
-    let font_size_cs = fmt.font_size_cs;
+    let font_size_cs = fmt.complex_script_size();
     // Complex-script bold / italic (ECMA-376 §17.3.2.3 / §17.3.2.17) and the
     // complex-script language tag (§17.3.2.20). Recorded so the renderer can
     // route cs-classified content to cs formatting and decide AN digit ordering.
@@ -11711,6 +11780,7 @@ fn parse_run_inner(
                         no_break_hyphen_offsets: Vec::new(),
                         optional_hyphen: false,
                         ruby_base_continuation: false,
+                        symbol_character: false,
                         space_advance_pt: None,
                         list_label: None,
                         bold,
@@ -11842,6 +11912,7 @@ fn parse_run_inner(
                     emphasis_mark: emphasis_mark.clone(),
                     ruby: None,
                     ruby_base_continuation: false,
+                    symbol_character: false,
                     revision: revision.cloned(),
                     rtl,
                     cs: cs_toggle,
@@ -11906,6 +11977,7 @@ fn parse_run_inner(
                         no_break_hyphen_offsets: Vec::new(),
                         optional_hyphen: false,
                         ruby_base_continuation: false,
+                        symbol_character: true,
                         space_advance_pt: None,
                         list_label: None,
                         bold,
@@ -11979,6 +12051,7 @@ fn parse_run_inner(
                     no_break_hyphen_offsets: Vec::new(),
                     optional_hyphen: false,
                     ruby_base_continuation: false,
+                    symbol_character: false,
                     space_advance_pt: None,
                     list_label: None,
                     bold,
@@ -12059,7 +12132,15 @@ fn parse_run_inner(
                     },
                     _ => None,
                 };
-                runs.push(DocRun::Break { break_type, clear });
+                let font_facts = match break_type {
+                    BreakType::Line => Some(line_break_font_facts(&fmt, font_size, theme)),
+                    _ => None,
+                };
+                runs.push(DocRun::Break {
+                    break_type,
+                    clear,
+                    font_facts,
+                });
             }
             "cr" => {
                 // ECMA-376 §17.3.3.4 <w:cr> — a carriage return. The spec defines
@@ -12071,6 +12152,7 @@ fn parse_run_inner(
                 runs.push(DocRun::Break {
                     break_type: BreakType::Line,
                     clear: None,
+                    font_facts: Some(line_break_font_facts(&fmt, font_size, theme)),
                 });
             }
             "noBreakHyphen" | "softHyphen" => {
@@ -12108,6 +12190,7 @@ fn parse_run_inner(
                     },
                     optional_hyphen: optional,
                     ruby_base_continuation: false,
+                    symbol_character: false,
                     space_advance_pt: None,
                     list_label: None,
                     // If the hyphen cannot merge with the previous text run,
@@ -12232,6 +12315,7 @@ fn parse_run_inner(
                 runs.push(DocRun::Break {
                     break_type: BreakType::RenderedPage,
                     clear: None,
+                    font_facts: None,
                 });
             }
             "ruby" => {
@@ -12362,6 +12446,7 @@ fn parse_run_inner(
                     no_break_hyphen_offsets: Vec::new(),
                     optional_hyphen: false,
                     ruby_base_continuation: false,
+                    symbol_character: false,
                     space_advance_pt: None,
                     list_label: None,
                     bold,
@@ -15861,7 +15946,7 @@ fn extract_simple_paragraph_text(
     let (style_para, base_run) = style_map.resolve_para(style_id.as_deref(), None);
     let mut mark_run = base_run.clone();
     if let Some(rpr) = ppr_node.and_then(|ppr| child_w(ppr, "rPr")) {
-        apply_direct_run(&mut mark_run, &parse_run_fmt(rpr));
+        apply_run(&mut mark_run, &parse_run_fmt(rpr));
     }
     let paragraph_style = style_map.resolve_paragraph_style_layer(style_id.as_deref());
     let direct_numbering = ppr_node.and_then(|ppr| child_w(ppr, "numPr")).is_some();
@@ -15872,7 +15957,7 @@ fn extract_simple_paragraph_text(
             if let Some(rs) = child_w(rpr, "rStyle").and_then(|n| attr_w(n, "val")) {
                 apply_character_style(&mut fmt, &style_map.resolve_run_style(&rs), style_map);
             }
-            apply_direct_run(&mut fmt, &parse_run_fmt(rpr));
+            apply_run(&mut fmt, &parse_run_fmt(rpr));
         }
         fmt
     };
@@ -15909,11 +15994,7 @@ fn extract_simple_paragraph_text(
             font_family_cs: theme
                 .resolve_font_ref(fmt.font_family_cs.clone())
                 .or_else(|| resolve_font_with_default(&fmt)),
-            font_size_cs_pt: Some(
-                fmt.font_size_cs
-                    .or(fmt.font_size)
-                    .unwrap_or(DEFAULT_FONT_SIZE),
-            ),
+            font_size_cs_pt: fmt.complex_script_size(),
             // §17.3.2.2 / §17.3.2.17: these toggles are independent of b/i.
             // Explicit false also distinguishes parser runs from hand-built
             // public runs, whose missing CS companions retain Latin formatting.
@@ -20834,28 +20915,13 @@ mod normalize_align_tests {
     }
 }
 
-/// Layer a run's DIRECT rPr (`direct`) over its resolved formatting (`base`).
-/// Reuse the canonical field merge (`styles::apply_run`) so the direct path can
-/// never drift from the style cascade (a drift previously dropped direct
-/// `<w:highlight>` / `<w:bdr>` on styleless body runs); the szCs-mirror rule
-/// (§17.3.2.18) and the auto-breaks-inheritance color rule (§17.3.2.6) both live
-/// there. The ONE divergence: `apply_run` OR-propagates the `*_set_here` markers
-/// so a folded rStyle sub-chain can re-mirror `w:sz`→szCs later, but the direct
-/// rPr is the TERMINAL merge — the szCs mirror is now fully resolved, so reset the
-/// markers to stop them leaking into any subsequent merge.
-fn apply_direct_run(base: &mut RunFmt, direct: &RunFmt) {
-    apply_run(base, direct);
-    base.font_size_set_here = false;
-    base.font_size_cs_set_here = false;
-}
-
 /// Layer a run's character style (§17.3.2.29, `style` resolved along its own
 /// `basedOn` chain) over the paragraph's run formatting. Every property merges
-/// as [`apply_direct_run`] does except the run effects, which §17.7.3 combines
+/// as [`apply_run`] does except the run effects, which §17.7.3 combines
 /// with the levels beneath as a toggle.
 fn apply_character_style(fmt: &mut RunFmt, style: &RunFmt, style_map: &StyleMap) {
     let mut effects = fmt.effects;
-    apply_direct_run(fmt, style);
+    apply_run(fmt, style);
     style_map.apply_character_style_effects(&mut effects, &style.effects);
     fmt.effects = effects;
 }
@@ -20916,18 +20982,22 @@ mod tests {
             2 => DocRun::Break {
                 break_type: BreakType::Line,
                 clear: None,
+                font_facts: None,
             },
             3 => DocRun::Break {
                 break_type: BreakType::Page,
                 clear: None,
+                font_facts: None,
             },
             4 => DocRun::Break {
                 break_type: BreakType::Column,
                 clear: None,
+                font_facts: None,
             },
             5 => DocRun::Break {
                 break_type: BreakType::RenderedPage,
                 clear: None,
+                font_facts: None,
             },
             _ => unreachable!(),
         };
@@ -21619,14 +21689,14 @@ mod tests {
         }
     }
 
-    // Regression guard for the direct-rPr merge path. `apply_direct_run` now
+    // Regression guard for the direct-rPr merge path. `apply_run` now
     // delegates to `styles::apply_run` (the single source of truth) — this test
     // pins the end-to-end direct-rPr contract so a future change to that merge
     // can't silently drop a directly-applied run property. Such a drop previously
     // lost `<w:highlight>` and (later) `<w:bdr>` / `w:color="auto"` on styleless
     // body runs, which `parse_run_fmt`-only unit tests could not catch.
     #[test]
-    fn apply_direct_run_carries_decoration_fields() {
+    fn apply_run_carries_decoration_fields() {
         let mut base = RunFmt::default();
         let direct = RunFmt {
             highlight: Some("yellow".to_string()),
@@ -21643,7 +21713,7 @@ mod tests {
             vanish: Some(true),
             ..Default::default()
         };
-        apply_direct_run(&mut base, &direct);
+        apply_run(&mut base, &direct);
         assert_eq!(base.highlight.as_deref(), Some("yellow"));
         // §17.3.2.12 w:em — a directly-applied emphasis mark must survive the
         // merge (same value-property shape as highlight).
@@ -21660,7 +21730,7 @@ mod tests {
     // final color to background contrast at render time (implementation-defined
     // black/white pick; no normative algorithm).
     #[test]
-    fn apply_direct_run_color_auto_breaks_inherited_color() {
+    fn apply_run_color_auto_breaks_inherited_color() {
         let mut base = RunFmt {
             color: Some("808080".to_string()),
             ..Default::default()
@@ -21669,7 +21739,7 @@ mod tests {
             color_auto: true,
             ..Default::default()
         };
-        apply_direct_run(&mut base, &direct);
+        apply_run(&mut base, &direct);
         assert_eq!(base.color, None);
         assert!(base.color_auto);
     }
@@ -22170,6 +22240,7 @@ mod tests {
             DepthGuard::root(),
             &mut diagnostics,
         );
+        omit_repeated_line_break_fonts(&mut runs);
         (runs, complex_field_boundaries)
     }
 
@@ -22971,7 +23042,9 @@ mod tests {
         let breaks: Vec<(BreakType, Option<BreakClear>)> = runs
             .iter()
             .filter_map(|r| match r {
-                DocRun::Break { break_type, clear } => Some((break_type.clone(), *clear)),
+                DocRun::Break {
+                    break_type, clear, ..
+                } => Some((break_type.clone(), *clear)),
                 _ => None,
             })
             .collect();
@@ -23018,6 +23091,66 @@ mod tests {
             })
             .collect();
         assert_eq!(texts, vec!["a", "b"]);
+    }
+
+    // A line break carries its run's font unless the text before it has the same.
+    #[test]
+    fn line_break_carries_its_own_font() {
+        let facts = |xml: &str| -> Vec<Option<(Option<f64>, Option<String>)>> {
+            let base = RunFmt {
+                font_family_ascii: Some("Base".into()),
+                font_size: Some(12.0),
+                ..RunFmt::default()
+            };
+            parse_para(xml, &base, &StyleMap::parse(""))
+                .iter()
+                .filter_map(|run| match run {
+                    DocRun::Break { font_facts, .. } => Some(
+                        font_facts
+                            .as_ref()
+                            .map(|facts| (facts.font_size, facts.font_family.clone())),
+                    ),
+                    _ => None,
+                })
+                .collect()
+        };
+        let own = |size: f64| Some((Some(size), Some("Base".to_string())));
+        let big = r#"<w:rPr><w:sz w:val="48"/></w:rPr>"#;
+        assert_eq!(
+            facts(r#"<w:r><w:br/><w:t>a</w:t><w:br/><w:br/><w:cr/></w:r>"#),
+            vec![own(12.0), None, None, None]
+        );
+        assert_eq!(
+            facts(&format!(
+                r#"<w:r><w:t>a</w:t></w:r><w:r>{big}<w:br/><w:cr/></w:r><w:r><w:br/></w:r>"#
+            )),
+            vec![own(24.0), own(24.0), None]
+        );
+        // The substitute of a break is never raised, so a raised break names
+        // its font.
+        assert_eq!(
+            facts(
+                r#"<w:r><w:rPr><w:position w:val="12"/></w:rPr><w:t>a</w:t><w:br/></w:r><w:r><w:br/></w:r>"#
+            ),
+            vec![own(12.0), None]
+        );
+        // Text of a tracked change may leave the view, and a page break
+        // starts another part of the paragraph; page breaks carry no font.
+        assert_eq!(
+            facts(
+                r#"<w:del w:id="1"><w:r><w:delText>a</w:delText></w:r></w:del><w:r><w:br/><w:t>b</w:t><w:br w:type="page"/><w:br/></w:r>"#
+            ),
+            vec![own(12.0), None, own(12.0)]
+        );
+        // Every break of a series is compared with the text before the series,
+        // across runs and page hints (which carry no font).
+        let pair = format!("<w:r><w:br/><w:lastRenderedPageBreak/></w:r><w:r>{big}<w:cr/></w:r>");
+        assert_eq!(
+            facts(&format!("<w:r><w:t>a</w:t></w:r>{}", pair.repeat(100))),
+            (0..100)
+                .flat_map(|_| [None, None, own(24.0)])
+                .collect::<Vec<_>>()
+        );
     }
 
     // §17.3.3.18 <w:noBreakHyphen> — displays a U+002D glyph (non-breaking).
@@ -23536,6 +23669,7 @@ mod tests {
                 DocRun::Break {
                     break_type: BreakType::Line,
                     clear: None,
+                    font_facts: None,
                 },
                 "break",
             ),
@@ -24690,6 +24824,19 @@ mod math_jc_tests {
         assert!(parse("").is_none());
     }
 
+    // Part 4 §14.8.3.56 alone keeps the settings; switched off it says nothing.
+    #[test]
+    fn settings_wp_justification_surfaces() {
+        let parse = |element: &str| {
+            parse_document_settings(&format!(
+                r#"<w:settings xmlns:w="{W_NS}"><w:compat>{element}</w:compat></w:settings>"#
+            ))
+        };
+        assert!(parse("<w:wpJustification/>").unwrap().wp_justification);
+        assert!(parse(r#"<w:wpJustification w:val="0"/>"#).is_none());
+        assert!(!parse("<w:useFELayout/>").unwrap().wp_justification);
+    }
+
     #[test]
     fn settings_footnote_layout_like_ww8_preserves_explicit_on_off_and_absence() {
         for (element, expected) in [
@@ -25095,6 +25242,10 @@ mod sym_run_tests {
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].text, "\u{F0A7}");
         assert_eq!(runs[0].font_family.as_deref(), Some("Wingdings"));
+        assert!(runs[0].symbol_character);
+        // The same code in w:t is ordinary text.
+        let p = parse_p("<w:r><w:t>\u{F0A7}</w:t></w:r>");
+        assert!(!text_runs(&p)[0].symbol_character);
     }
 
     // The sym font overrides the run's rFonts ascii axis for that glyph only:
@@ -25654,11 +25805,11 @@ mod cs_toggle_tests {
         assert_eq!(run.snap_to_grid, Some(false));
     }
 
-    // run_of (above) covers only the DIRECT-rPr path (apply_direct_run). The two
+    // run_of (above) covers only the DIRECT-rPr path (apply_run). The two
     // tests below exercise the STYLE-CHAIN path (styles::apply_run): a <w:cs/>
     // authored in a paragraph/character style rPr (§17.3.2.7) must survive the
     // chain merge. Before the apply_run cs_toggle arm was added it was dropped,
-    // even though apply_direct_run had it (the two were out of parity).
+    // even though apply_run had it (the two were out of parity).
     fn run_of_with_styles(styles_xml: &str, body_inner: &str) -> TextRun {
         let xml = format!(
             r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body_inner}</w:body></w:document>"#
@@ -26292,54 +26443,30 @@ mod rtl_tests {
         assert_eq!(run.rtl, Some(false));
     }
 
-    /// ECMA-376 §17.3.2.18: a directly-applied `w:sz` with NO accompanying
-    /// `w:szCs` mirrors into the complex-script size (Word draws Arabic in a
-    /// run that only sets `w:sz` at that size — sample-7's underlined title sets
-    /// sz=36 / no szCs and renders the Arabic at 18pt). An explicit `w:szCs`
-    /// still wins independently.
+    /// ECMA-376 §17.3.2.39: w:szCs alone sizes a complex-script run, whatever
+    /// w:sz stands next to it, and is 10pt where no level declares it.
     #[test]
-    fn direct_sz_without_szcs_mirrors_into_cs_size() {
-        // sz=36 (18pt), no szCs -> font_size_cs == font_size == 18.
-        let body = body_from(
-            r#"<w:p><w:r><w:rPr><w:b/><w:sz w:val="36"/></w:rPr><w:t>نبذة</w:t></w:r></w:p>"#,
-        );
-        let run = body
-            .iter()
-            .find_map(|e| match e {
-                BodyElement::Paragraph(p) => p.runs.iter().find_map(|r| match r {
-                    DocRun::Text(t) => Some(t),
-                    _ => None,
-                }),
-                _ => None,
-            })
-            .expect("text run present");
-        assert_eq!(run.font_size, 18.0, "sz=36 half-pts → 18pt");
-        assert_eq!(
-            run.font_size_cs,
-            Some(18.0),
-            "sz without szCs mirrors into the complex-script size (§17.3.2.18)"
-        );
-
-        // sz=36 AND szCs=24 -> cs size honors the explicit szCs (12pt).
-        let body2 = body_from(
-            r#"<w:p><w:r><w:rPr><w:sz w:val="36"/><w:szCs w:val="24"/></w:rPr><w:t>x</w:t></w:r></w:p>"#,
-        );
-        let run2 = body2
-            .iter()
-            .find_map(|e| match e {
-                BodyElement::Paragraph(p) => p.runs.iter().find_map(|r| match r {
-                    DocRun::Text(t) => Some(t),
-                    _ => None,
-                }),
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(run2.font_size, 18.0);
-        assert_eq!(
-            run2.font_size_cs,
-            Some(12.0),
-            "explicit szCs wins over sz mirroring"
-        );
+    fn sz_never_sizes_a_complex_script_run() {
+        let size_cs = |properties: &str| {
+            let body = body_from(&format!(
+                r#"<w:p><w:r><w:rPr>{properties}</w:rPr><w:t>نبذة</w:t></w:r></w:p>"#
+            ));
+            match &body[0] {
+                BodyElement::Paragraph(p) => match &p.runs[0] {
+                    DocRun::Text(t) => (t.font_size, t.font_size_cs),
+                    other => panic!("text run expected, got {other:?}"),
+                },
+                other => panic!("paragraph expected, got {other:?}"),
+            }
+        };
+        let sz = r#"<w:sz w:val="36"/>"#;
+        let both = r#"<w:sz w:val="36"/><w:szCs w:val="24"/>"#;
+        assert_eq!(size_cs(sz), (18.0, None));
+        assert_eq!(size_cs(both), (18.0, Some(12.0)));
+        for flag in ["<w:rtl/>", "<w:cs/>"] {
+            assert_eq!(size_cs(&format!("{flag}{sz}")), (18.0, Some(10.0)));
+            assert_eq!(size_cs(&format!("{flag}{both}")), (18.0, Some(12.0)));
+        }
     }
 
     /// ECMA-376 §17.3.2.3 w:bCs, §17.3.2.17 w:iCs, §17.3.2.20 w:lang/@w:bidi —
@@ -26591,7 +26718,7 @@ mod rtl_tests {
                 <w:p><w:pPr><w:topLinePunct/></w:pPr><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>
                 <w:p><w:pPr><w:topLinePunct/></w:pPr><w:r><w:t>b</w:t></w:r></w:p>"#
             ),
-            vec![true, false, true, false, true, true, true, true, true, true, false]
+            vec![true, false, true, false, false, false, true, true, true, true, false]
         );
     }
 
@@ -30028,7 +30155,7 @@ mod anchor_image_relative_from_tests {
     }
 
     #[test]
-    fn word_chart_host_style_scope_retains_seventh_point_fallback() {
+    fn word_chart_host_style_scope_varies_the_sets_of_seven_points() {
         let theme = ThemeColors::parse(
             r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="Test"><a:dk1><a:srgbClr val="111111"/></a:dk1><a:lt1><a:srgbClr val="FEFEFE"/></a:lt1><a:accent1><a:srgbClr val="808080"/></a:accent1></a:clrScheme><a:fmtScheme name="Test"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst></a:fmtScheme></a:themeElements></a:theme>"#,
         );
@@ -30057,12 +30184,9 @@ mod anchor_image_relative_from_tests {
             .fill_colors
             .as_ref()
             .unwrap_or_else(|| panic!("point palette: {role:?}"));
-        assert_eq!(colors[0].as_deref(), Some("808080"));
-        assert_eq!(colors[6].as_deref(), None);
-        assert_eq!(
-            role.fill_semantic_fallback_indices.as_deref(),
-            Some(&[6][..])
-        );
+        // Seven points take two sets: 24 % darker, then 23 % lighter.
+        assert_eq!(colors[0].as_deref(), Some("717171"));
+        assert_eq!(colors[6].as_deref(), Some("A9A9A9"));
         // Direct point paint stays separate from the automatic palette so
         // the renderer can preserve its precedence at either host boundary.
         assert_eq!(

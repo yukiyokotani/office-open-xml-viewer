@@ -145,10 +145,10 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH consumers', () => {
   });
 
   it('places the split operations of right-to-left resolved text in visual order', () => {
-    // （±） between two right-to-left runs resolves right-to-left. Its
+    // （±） between two Hebrew words resolves right-to-left. Its
     // brackets take a second spacing and ± does not, so it paints as three
     // operations; one fillText would have ordered them right to left.
-    const hebrew = (text: string) => `<w:r><w:rPr><w:rtl/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t>${text}</w:t></w:r>`;
+    const hebrew = (text: string) => `<w:r><w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t>${text}</w:t></w:r>`;
     const doc = parsed(`<w:p>${hebrew('אברהם')}${run('（±）', '<w:spacing w:val="20"/><w:sz w:val="20"/>')}${hebrew('שלום')}</w:p>`);
     const middle = placements(doc, recording()).find((placement) => placement.text === '（±）');
     if (!middle) throw new Error('Expected the bracketed placement');
@@ -176,9 +176,9 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH consumers', () => {
   });
 
   it('places a final doubled cluster of right-to-left resolved text in visual order', () => {
-    // ±） between two right-to-left runs: only ） takes the spacing twice.
+    // ±） between two Hebrew words: only ） takes the spacing twice.
     // Its second spacing is the run's last logically and internal visually.
-    const hebrew = (text: string) => `<w:r><w:rPr><w:rtl/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t>${text}</w:t></w:r>`;
+    const hebrew = (text: string) => `<w:r><w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t>${text}</w:t></w:r>`;
     const doc = parsed(`<w:p>${hebrew('אברהם')}${run('±）', '<w:spacing w:val="50"/><w:sz w:val="20"/>')}${hebrew('שלום')}</w:p>`);
     const middle = placements(doc, recording()).find((placement) => placement.text === '±）');
     if (!middle) throw new Error('Expected the middle placement');
@@ -203,7 +203,7 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH consumers', () => {
 // main's grouping, bidi handling and neutrality checks. The cases are the
 // review repros that once split such a segment.
 describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint without varying spacing', () => {
-  const hebrew = (text: string) => `<w:r><w:rPr><w:rtl/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t>${text}</w:t></w:r>`;
+  const hebrew = (text: string) => `<w:r><w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr><w:t>${text}</w:t></w:r>`;
   /** Each `pairs` occurrence advances 5 pt less together than apart, whatever
    * the letter spacing; ink keeps the fixture's selected-glyph edges. */
   const kerned = (pairs: RegExp) => {
@@ -285,15 +285,18 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH paint without varying spacing',
   });
 
   it('splits varying spacing where its levels change in the direction it paints', () => {
-    // ±（１２） between two right-to-left runs paints right to left: the
+    // ±（１２） between two Hebrew words paints right to left: the
     // full-width digits resolve to level 2 and the rest to level 1, so the
-    // doubled （１２） is split at both changes and the parts are placed in
+    // doubled （１２） is divided at both changes and the parts are placed in
     // visual order.
     const doc = parsed(`<w:p>${hebrew('אברהם')}${run('±（１２）', spaced(1))}${hebrew('שלום')}</w:p>`);
-    const middle = placements(doc, recording()).find((placement) => placement.text === '±（１２）');
-    if (!middle) throw new Error('Expected the middle placement');
-    const at = (text: string) => middle.paintOps.find((op) => op.text === text)!;
-    expect(middle.paintOps.map((op) => [op.text, op.direction])).toEqual([
+    const line = [...placements(doc, recording())].sort((a, b) => a.range.start - b.range.start);
+    const pieces = line.filter((placement) => !/[\u05d0-\u05ea]/u.test(placement.text));
+    const left = Math.min(...pieces.map((placement) => placement.origin.xPt));
+    const ops = pieces.flatMap((placement) => placement.paintOps.map((op) => (
+      { text: op.text, direction: op.direction, offset: { xPt: op.offset.xPt + placement.origin.xPt - left } })));
+    const at = (text: string) => ops.find((op) => op.text === text)!;
+    expect(ops.map((op) => [op.text, op.direction])).toEqual([
       ['±', 'rtl'], ['（', 'rtl'], ['１２', 'ltr'], ['）', 'rtl'],
     ]);
     // ± 10 + 1 pt, （ and ） 10 + 2 pt, １２ 2 x (10 + 2) pt, from the left.

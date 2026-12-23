@@ -86,7 +86,7 @@ import {
 } from './text.js';
 import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
 import { numberTrackChangeMarkup, runRules, trackChangeMarkup, type TrackChangeMarkup } from './track-changes.js';
-import { wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordUnwrappedTextBoxMaximumBandPt, libraryUnwrappedVerticalTextBoxMaximumBandPt } from './paint-compatibility.js';
+import { WORD_PARAGRAPH_BOX_SIDE_REACH_PT, wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordUnwrappedTextBoxMaximumBandPt, libraryUnwrappedVerticalTextBoxMaximumBandPt } from './paint-compatibility.js';
 import type { BreakRunLayoutFacts, DocRun, ShapeRun } from '../types.js';
 import {
   computeLineVisualOrder,
@@ -288,6 +288,7 @@ export type MeasuredTextPlanSegment = Readonly<
     /** WordprocessingML bidi classification facts consumed by the shared UAX#9 seam. */
     rtl?: boolean;
     digitsAsAN?: boolean;
+    runIsolate?: 'own' | 'ltr';
     /** A fitText region, a character-grid cell or a horizontal-in-vertical
      * cell is an atom for paragraph justification. */
     fixedPitch?: boolean;
@@ -1979,7 +1980,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   const { line } = input;
   let segments = line.segments;
   const bidi = input.baseRtl || segmentsHaveRtl(segments);
-  // The existing character-spread gap model cannot place directional isolates.
+  // The existing character-spread gap model cannot place source space cells.
   const characterSpreadBidi = bidi && input.displayMathJustification === undefined
     && resolveAlignEdge(input.alignment, input.baseRtl) === 'justify'
     && wordLineEndJustification(input, line.endsWithBreak) === 'character';
@@ -2055,7 +2056,7 @@ export function planLine(input: PlanLineInput): LineLayout {
     if (segment.kind !== 'text') return {};
     if (segment.ruby || !segment.rubyBasePiece) rubyCell += 1;
     return {
-      text: segment.text, rtl: segment.rtl, digitsAsAN: segment.digitsAsAN,
+      text: segment.text, rtl: segment.rtl, digitsAsAN: segment.digitsAsAN, runIsolate: segment.runIsolate,
       ...(segment.rubyBasePiece ? { rubyCell } : {}),
     };
   });
@@ -2064,10 +2065,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   if (hasChargedNativeSpace && !preparedSourceCells) {
     throw new TypeError('Selected native source bundle lost projectable SPACE geometry');
   }
-  const orderModel = paragraphLineOrderModel({
-    baseRtl: input.baseRtl, alignment: input.alignment,
-    runDirectionUnauthored: input.runDirectionUnauthored, characterSpreadBidi,
-  });
+  const orderModel = paragraphLineOrderModel(input);
   const resolved = preparedSourceCells
     ? computeLineSourceCellOrder(descriptors, preparedSourceCells.projection, input.baseRtl, orderModel) : undefined;
   if (hasChargedNativeSpace && resolved?.view !== 'cells') {
@@ -2081,7 +2079,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   const visual = resolved ? {
     order: resolved.order,
     // A validated SPACE uses its OWN level inside the ORIGINAL author span.
-    // A rejected mixed visible island returns only the full legacy parent view.
+    // A rejected mixed visible island returns the order of the parents.
     rtl: sourceCells ? resolved.rtl.map((rtl, index) => sourceCells!.spaceOnly[index]
       ? (resolved.anchorLevels[index]! & 1) === 1 : rtl) : resolved.rtl,
   } : computeLineVisualOrder(descriptors, input.baseRtl, orderModel);
@@ -2527,6 +2525,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         breakBefore: _breakBefore,
         rtl: _rtl,
         digitsAsAN: _digitsAsAN,
+        runIsolate: _runIsolate,
         fixedPitch: _fixedPitch,
         listLabel: _listLabel,
         widestSpacePt: _widestSpacePt,
@@ -3744,11 +3743,10 @@ function retainedNumberingPlan(
     // Marker alignment is authored at the hanging-indent reference. The
     // context's firstIndentPt is already the resolved BODY offset.
     authoredFirstIndentPt: paragraph.indentFirst,
-    physicalIndentLeftPt: context.physicalIndentLeftPt,
+    leadingIndentPt: context.baseRtl ? context.physicalIndentRightPt : context.physicalIndentLeftPt,
     tabStops: paragraph.tabStops,
     defaultTabPt: context.defaultTabPt,
     ...(options.environment.compat ? { compat: options.environment.compat } : {}),
-    baseRtl: context.baseRtl,
   }, service);
 }
 
@@ -3783,9 +3781,7 @@ function numberedWindowScopeEligible(options: Pick<ParagraphAcquisitionOptions,
 }
 
 /** Body start for a numbered first line whose marker leading edge a float
- * moved (WrapLayoutCtx.numberingFirstLine; issue #1883). Only paragraphs whose
- * body offset is the resolved marker+suffix geometry take part: the RTL forms
- * that keep the authored first-line indent position their marker otherwise. */
+ * moved (WrapLayoutCtx.numberingFirstLine; issue #1883). */
 function numberingFirstLineWindow(
   paragraph: ParagraphAcquisitionInput,
   context: ParagraphLayoutContext,
@@ -3796,9 +3792,7 @@ function numberingFirstLineWindow(
   const markerInput = paragraph.numberingMarkerShapeInput;
   const service = options.environment.layoutServices?.text;
   // Same admission as applyNumberingBodyOffset (numbering-marker.ts).
-  const usesResolvedBodyOffset = !context.baseRtl
-    || ((numbering?.suff || 'tab') === 'tab' && paragraph.indentFirst < 0);
-  if (!numbering || !markerInput || !service || !usesResolvedBodyOffset
+  if (!numbering || !markerInput || !service
     || (numbering.text === '' && numbering.picBulletImagePath == null)) return undefined;
   // `word-numbered-window-frame` (modes absent/12/14): marker,
   // custom stops and automatic grid follow each actual column float window;
@@ -3832,11 +3826,10 @@ function numberingFirstLineWindow(
       authoredFirstIndentPt: markerLeadingEdgePx,
       ...(numberedWindowFrameApplies ? { suffixFrameOriginPt: markerLeadingEdgePx - paragraph.indentFirst } : {}),
       // Tab stops are measured from the leading margin: the right one in RTL.
-      physicalIndentLeftPt: context.baseRtl ? context.physicalIndentRightPt : context.physicalIndentLeftPt,
+      leadingIndentPt: context.baseRtl ? context.physicalIndentRightPt : context.physicalIndentLeftPt,
       tabStops: paragraph.tabStops,
       defaultTabPt: context.defaultTabPt,
       ...(options.environment.compat ? { compat: options.environment.compat } : {}),
-      baseRtl: context.baseRtl,
     }, service).bodyOffsetPt,
   };
 }
@@ -3847,6 +3840,7 @@ function numberingAlignedLeadingEdgePt(
   paragraphXPt: number,
   availableWidthPt: number,
   line: LineLayout,
+  lineStartCompressionPt: number,
   moved?: Readonly<{ leadingEdgePx: number; authoredFirstIndentPt: number }>,
 ): number {
   // A float moved the marker's leading edge (numberingFirstLineWindow): the
@@ -3862,9 +3856,10 @@ function numberingAlignedLeadingEdgePt(
   if (line.bounds.widthPt <= 0) {
     return context.baseRtl ? paragraphXPt + availableWidthPt : paragraphXPt;
   }
+  // WORD_TOP_LINE_PUNCTUATION_COMPRESSION moves the text, not its label.
   return context.baseRtl
     ? line.bounds.xPt + line.bounds.widthPt + plan.bodyOffsetPt
-    : line.bounds.xPt - plan.bodyOffsetPt;
+    : line.bounds.xPt + lineStartCompressionPt - plan.bodyOffsetPt;
 }
 
 /** WORD_NUMBERING_MARKER_POSITION: how far the marker stands above the
@@ -3885,6 +3880,7 @@ function numberingMarkerPlacements(
   paragraphXPt: number,
   availableWidthPt: number,
   line: LineLayout,
+  lineStartCompressionPt: number,
   movedLeadingEdgePx?: number,
   markup?: TrackChangeMarkup,
   baselinePt = line.baselinePt,
@@ -3902,6 +3898,7 @@ function numberingMarkerPlacements(
       paragraphXPt,
       availableWidthPt,
       line,
+      lineStartCompressionPt,
       movedLeadingEdgePx === undefined ? undefined
         : { leadingEdgePx: movedLeadingEdgePx, authoredFirstIndentPt: paragraph.indentFirst },
     ),
@@ -4075,6 +4072,19 @@ function visibleParagraphBorder(
   return edge != null && edge.style !== 'none';
 }
 
+/** `word-paragraph-box-side-reach`: the fill of a line beside a float reaches
+ * past both ends of each gap the line occupies. */
+function withWrapFillReach(lines: readonly LineLayout[], reachPt: number): readonly LineLayout[] {
+  if (!lines.some((line) => line.wrapBounds || line.wrapFragments)) return lines;
+  const reach = (rect: LayoutRect): LayoutRect =>
+    ({ ...rect, xPt: rect.xPt - reachPt, widthPt: rect.widthPt + 2 * reachPt });
+  return lines.map((line) => line.wrapBounds || line.wrapFragments ? sealLineCopy({
+    ...line,
+    ...(line.wrapBounds ? { wrapBounds: reach(line.wrapBounds) } : {}),
+    ...(line.wrapFragments ? { wrapFragments: line.wrapFragments.map(reach) } : {}),
+  }, [line]) : line);
+}
+
 function paragraphDecorationBox(
   paragraph: ParagraphAcquisitionInput,
   lines: readonly LineLayout[],
@@ -4084,6 +4094,7 @@ function paragraphDecorationBox(
   contentHeightPt: number,
   topSpacePt: number,
   bottomSpacePt: number,
+  sideReachPt: number,
 ): LayoutRect {
   let leftPt = paragraphXPt;
   let rightPt = paragraphXPt + availableWidthPt;
@@ -4102,9 +4113,9 @@ function paragraphDecorationBox(
   const leftSpacePt = visibleParagraphBorder(borders?.left ?? null) ? borders!.left!.space ?? 0 : 0;
   const rightSpacePt = visibleParagraphBorder(borders?.right ?? null) ? borders!.right!.space ?? 0 : 0;
   return {
-    xPt: leftPt - leftSpacePt,
+    xPt: leftPt - leftSpacePt - sideReachPt,
     yPt: contentTopPt - topSpacePt,
-    widthPt: rightPt - leftPt + leftSpacePt + rightSpacePt,
+    widthPt: rightPt - leftPt + leftSpacePt + rightSpacePt + 2 * sideReachPt,
     heightPt: contentHeightPt + topSpacePt + bottomSpacePt,
   };
 }
@@ -4796,7 +4807,8 @@ function textPlanSegment(
             // cluster keeps main's check.
             const balancedSpacingPt = segment.balancedRunSpacingPt;
             const spacingOnly = (adjustment: number | null) => adjustment === null
-              || (balancedSpacingPt !== undefined && adjustment === balancedSpacingPt);
+              || (balancedSpacingPt !== undefined && adjustment === balancedSpacingPt)
+              || adjustment === segment.balancedGridAdjustmentPt;
             const groups: Array<{
               start: number;
               end: number;
@@ -5055,6 +5067,7 @@ function textPlanSegment(
     breakBefore: segment.breakBefore !== false,
     rtl: segment.rtl,
     digitsAsAN: segment.digitsAsAN,
+    ...(segment.runIsolate ? { runIsolate: segment.runIsolate } : {}),
     fixedPitch: segment.fitTextRegionIndex !== undefined || segment.snapGridClass !== undefined
       || segment.tateChuYoko === true,
     ...(segment.listLabel !== undefined ? { listLabel: true as const } : {}),
@@ -10095,11 +10108,12 @@ function projectAcquiredParagraph(
   const firstLineMovedMarkerEdgePx = options.continuesFromPrevious
     ? undefined : measured.lines[0]?.layout.numberingFirstLine?.leadingEdgePx
       ?? measured.markNumberingLeadingEdgePt;
+  const firstLineCompressionPt = measured.lines[0]?.layout.lineStartCompressionPx ?? 0;
   if (numberingPlan && lines[0]) {
     const markup = numberTrackChangeMarkup(paragraph.numberingMarkerShapeInput, options.environment);
     const markerPlacements = numberingMarkerPlacements(
       numberingPlan, paragraph, options.context, paragraphXPt, availableWidthPt, lines[0],
-      firstLineMovedMarkerEdgePx, markup,
+      firstLineCompressionPt, firstLineMovedMarkerEdgePx, markup,
       lines[0].baselinePt - numberingMarkerPositionPt(paragraph, options.environment),
     );
     if (markerPlacements.length > 0) {
@@ -10297,6 +10311,7 @@ function projectAcquiredParagraph(
         paragraphXPt,
         availableWidthPt,
         lines[0],
+        firstLineCompressionPt,
         firstLineMovedMarkerEdgePx === undefined ? undefined
           : { leadingEdgePx: firstLineMovedMarkerEdgePx, authoredFirstIndentPt: paragraph.indentFirst },
       ),
@@ -10339,6 +10354,12 @@ function projectAcquiredParagraph(
     ? paragraphBorderStrokeOutsetPt(topEdge) : 0;
   const bottomOutsetPt = !options.frameGroupMember && visibleParagraphBorder(bottomEdge)
     ? paragraphBorderStrokeOutsetPt(bottomEdge) : 0;
+  const wordBoxSides = options.environment.layoutServices?.text.libreOfficeLineBoxes !== true;
+  const leftSideVisible = visibleParagraphBorder(paragraph.borders?.left ?? null);
+  const rightSideVisible = visibleParagraphBorder(paragraph.borders?.right ?? null);
+  const sideReachPt = !wordBoxSides || options.frameGroupMember && !leftSideVisible && !rightSideVisible
+    && !(paragraph.framePr?.hSpace) ? 0 : WORD_PARAGRAPH_BOX_SIDE_REACH_PT;
+  if (paragraph.shading && sideReachPt > 0) lines = withWrapFillReach(lines, sideReachPt);
   const borderBounds = paragraphDecorationBox(
     paragraph,
     lines,
@@ -10348,7 +10369,23 @@ function projectAcquiredParagraph(
     contentHeightPt,
     topSpacePt,
     bottomSpacePt,
+    sideReachPt,
   );
+  // `word-paragraph-box-side-reach`: a side stroke grows outward from the box
+  // edge, and the top and bottom rules reach its outer edge. A LibreOffice
+  // producer centres a single stroke on the edge instead.
+  const sideOutsetPt = (edge: NonNullable<ParagraphAcquisitionInput['borders']>['left']): number => {
+    if (!visibleParagraphBorder(edge)) return 0;
+    const outsetPt = options.frameGroupMember ? edge.width : paragraphBorderStrokeOutsetPt(edge);
+    if (wordBoxSides) return outsetPt;
+    const { style } = retainedBorderTreatment(edge.style, edge.width);
+    return (style === 'double' || style === 'compound') && outsetPt > edge.width ? outsetPt : 0;
+  };
+  const leftOutsetPt = sideOutsetPt(paragraph.borders?.left ?? null);
+  const rightOutsetPt = sideOutsetPt(paragraph.borders?.right ?? null);
+  // `word-paragraph-box-side-reach`: with a left border alone the fill leaves
+  // out the left w:space.
+  const unfilledLeftPt = wordBoxSides && leftSideVisible && !rightSideVisible ? paragraph.borders!.left!.space ?? 0 : 0;
   const borderEntries: Array<readonly [
     NonNullable<import('./types.js').BorderSegment['edge']>,
     NonNullable<ParagraphAcquisitionInput['borders']>['top'],
@@ -10365,34 +10402,32 @@ function projectAcquiredParagraph(
         if (!visibleParagraphBorder(edge)) return [];
         const horizontal = side === 'top' || side === 'between' || side === 'bottom';
         const atEnd = side === 'right' || side === 'bottom';
-        // The outer horizontal strokes sit outside the shading box. Side
-        // strokes reach their outer edge so even the farthest rail joins.
+        // The outer strokes sit outside the shading box and reach each
+        // other's outer edge so even the farthest rail joins.
         const wave = options.frameGroupMember ? undefined : wordParagraphWaveBorder(edge.style, edge.width ?? 0);
         const treatment = retainedBorderTreatment(edge.style, edge.width);
         // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: a double/compound pattern
         // has its whole thickness (3w for double, summed rails and gaps for
         // compound) on every side. Flow reserves it above and below the
-        // text; a side band grows outward from the box edge, so its inner
-        // edge stays put whatever w:sz is.
+        // text.
         const bandPt = !options.frameGroupMember
           && (treatment.style === 'double' || treatment.style === 'compound')
           ? paragraphBorderStrokeOutsetPt(edge) : undefined;
-        const sideBandOutsetPt = !horizontal && bandPt !== undefined && bandPt > edge.width
-          ? bandPt / 2 : 0;
+        const outer = side === 'top' || side === 'bottom';
         const coordinate = horizontal
           ? atEnd
             ? borderBounds.yPt + borderBounds.heightPt + bottomOutsetPt / 2
             : borderBounds.yPt - topOutsetPt / 2
           : atEnd
-            ? borderBounds.xPt + borderBounds.widthPt + sideBandOutsetPt
-            : borderBounds.xPt - sideBandOutsetPt;
+            ? borderBounds.xPt + borderBounds.widthPt + rightOutsetPt / 2
+            : borderBounds.xPt - leftOutsetPt / 2;
         return [{
           edge: side,
           from: horizontal
-            ? { xPt: borderBounds.xPt, yPt: coordinate }
+            ? { xPt: borderBounds.xPt - (outer ? leftOutsetPt : 0), yPt: coordinate }
             : { xPt: coordinate, yPt: borderBounds.yPt - topOutsetPt },
           to: horizontal
-            ? { xPt: borderBounds.xPt + borderBounds.widthPt, yPt: coordinate }
+            ? { xPt: borderBounds.xPt + borderBounds.widthPt + (outer ? rightOutsetPt : 0), yPt: coordinate }
             : { xPt: coordinate, yPt: borderBounds.yPt + borderBounds.heightPt + bottomOutsetPt },
           color: edge.color ? `#${edge.color}` : '#000000',
           widthPt: edge.width,
@@ -10457,7 +10492,7 @@ function projectAcquiredParagraph(
     },
     inkBounds: {
       ...(paragraph.shading || paragraph.borders
-        ? borderBounds
+        ? { ...borderBounds, xPt: borderBounds.xPt + unfilledLeftPt, widthPt: borderBounds.widthPt - unfilledLeftPt }
         : {
             xPt: paragraphXPt,
             yPt: measured.contentStartYPt,
@@ -10482,7 +10517,10 @@ function projectAcquiredParagraph(
     ),
     ...(anchorResults.length ? { anchorFrames: anchorResults } : {}),
     paragraphMark: measured.markOnly ? {
-      ...(measured.markWrapBounds ? { wrapBounds: measured.markWrapBounds } : {}),
+      ...(measured.markWrapBounds ? { wrapBounds: paragraph.shading && sideReachPt > 0
+        ? { ...measured.markWrapBounds, xPt: measured.markWrapBounds.xPt - sideReachPt,
+            widthPt: measured.markWrapBounds.widthPt + 2 * sideReachPt }
+        : measured.markWrapBounds } : {}),
       ...((measured.markPageEdgeOverhangPt ?? 0) > 0
         ? { pageEdgeOverhangPt: measured.markPageEdgeOverhangPt } : {}),
       hidden: paragraph.markVanish === true,

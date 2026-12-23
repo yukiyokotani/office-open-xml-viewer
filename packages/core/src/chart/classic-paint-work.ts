@@ -300,7 +300,7 @@ function classicDataMarkPaintWorkCountImpl(
         chartType: markerChartTypeForPlotGroup(chart.chartType, group),
         bubbleScale: group?.bubbleScale ?? chart.bubbleScale,
         showNegativeBubbles: group?.showNegativeBubbles ?? chart.showNegativeBubbles,
-      }, sourceIndex,
+      },
     );
     const seriesLegendVisible = legendSeriesHasVisibleEntry(
       legendRanges, deletedLegendEntries, sourceIndex,

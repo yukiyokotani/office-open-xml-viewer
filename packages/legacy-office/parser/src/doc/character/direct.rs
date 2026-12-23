@@ -161,6 +161,7 @@ impl Properties {
             // ascii, high-ANSI and East Asian axes, no slot provenance). A
             // symbol font slot without a name keeps the run's own fonts.
             run.text = glyph;
+            run.symbol_character = true;
             if let Some(font) = font {
                 run.font_family = Some(font.clone());
                 run.font_family_high_ansi = Some(font.clone());
@@ -1367,6 +1368,17 @@ mod tests {
         let object = run.as_object_mut().unwrap();
         object.remove("type");
         object.remove("__typographyAcquisition");
+        // The DOCX reader names a complex-script size only where w:szCs or
+        // w:rtl/w:cs gives one; the DOC projection names one on every run.
+        let font_size = object["fontSize"].clone();
+        object.entry("fontSizeCs").or_insert(font_size);
+        // Nor has it undeclared fonts, which the DOCX reader fills in.
+        let undeclared = serde_json::json!("Times New Roman");
+        if object["fontFamily"] == undeclared {
+            object["fontFamily"] = serde_json::Value::Null;
+            object.remove("fontSlots");
+        }
+        object.retain(|_, value| *value != undeclared);
         run
     }
 

@@ -1,32 +1,28 @@
 export { getDefaultBidiEngine, getBidiEngineLifecycleToken } from './engine.js';
-export { unicodePunctuationOrSymbol, bidiClass } from './char-data.js';
+export { bidiClass } from './char-data.js';
 import { getDefaultBidiEngine } from './engine.js';
 import { hasStrongRtl, OBJECT_PLACEHOLDER, buildVisualOrder } from './line-order.js';
 import type { BidiClass } from './types.js';
-import { bidiClass, bracket, unicodePunctuationOrSymbol } from './char-data.js';
+import { bidiClass, bracket } from './char-data.js';
 import { isUnmodifiedNativeBidiEngine } from './uax9/index.js';
+
+export type IsolateDirection = 'ltr' | 'rtl' | 'own';
 
 export interface SegmentLineBidiOptions {
   /** DrawingML and Word tabs use Bidi_Class S; ordinary cell objects do not. */
   isTab?: (segment: unknown) => boolean;
-  /** Word's run-level rtl mark is an HL1 ambiguous-class override. */
+  /** Word's run-level rtl mark, which makes a line bidirectional. */
   isRtlMarked?: (segment: unknown) => boolean;
-  /** Word's bidi-language digits are classified AN. */
+  /** A segment of an Arabic number: its digits are AN, and a segment that is
+   * only a slash parts the numbers beside it (ON). */
   digitsAsAN?: (segment: unknown) => boolean;
-  isRtlAmbiguous?: (character: string) => boolean;
-  /** Internal host HL1 policy: preserve an original CS between numeric
-   * effective EN/AN in the complete authored host (§17.3.2.30 / UAX#9 W4).
-   * Omitted by ordinary character-only consumers and DrawingML formats. */
-  preserveRtlNumericCS?: boolean;
   /** Word paints a whole word slice RTL if any non-space unit is odd-level. */
   directionFromAnyOdd?: boolean;
-  /** Host-authored direction of a text span. Consecutive opposite-direction
-   * segments resolve together inside a UAX #9 directional isolate. Objects
-   * and tabs return undefined and terminate the span. */
-  isolateDirection?: (segment: unknown) => 'ltr' | 'rtl' | undefined;
-  /** Preserve legacy ordering when one retained paint slice crosses a resolved
-   * odd/even level boundary that the host cannot project into separate paint. */
-  isolateRequiresUniformSlices?: boolean;
+  /** Host-authored direction of a text span. In a line with a span against the
+   * base direction, consecutive segments of one direction resolve together
+   * inside a UAX #9 directional isolate. Objects and tabs return undefined and
+   * terminate the span; 'own' is a left-to-right isolate of one segment. */
+  isolateDirection?: (segment: unknown) => IsolateDirection | undefined;
 }
 
 export interface SegmentLineVisualOrder {
@@ -58,16 +54,12 @@ const textOf = (segment: unknown): string | undefined => {
   return typeof value === 'string' ? value : undefined;
 };
 
-/** HL1 precedence is shared with certification. `character` is one UTF-16
- * code unit, exactly as canonical override construction supplies it; the native
- * adapter reads the leading unit of each code point, not an astral string. */
-function classOverrideForUnit(
-  character: string, digitsAsAN: boolean, rtlMarked: boolean,
-  options: SegmentLineBidiOptions,
-): BidiClass | undefined {
-  const code = character.charCodeAt(0);
-  if (digitsAsAN && code >= 0x30 && code <= 0x39) return 'AN';
-  return rtlMarked && options.isRtlAmbiguous?.(character) ? 'R' : undefined;
+/** The HL1 class of one UTF-16 code unit, shared with certification. */
+function classOverrideForUnit(text: string, offset: number, digitsAsAN: boolean): BidiClass | undefined {
+  if (!digitsAsAN) return undefined;
+  const code = text.charCodeAt(offset);
+  if (code >= 0x30 && code <= 0x39) return 'AN';
+  return text === '/' ? 'ON' : undefined;
 }
 
 /** Exact native UAX#9 Unicode 17 (revision 51, X1-X10/W2-W7/N0-N2/I2/L1-L2)
@@ -78,13 +70,12 @@ function classOverrideForUnit(
  * Pure L pieces must start L, end L/EN before trailing U+0020, and contain no
  * R/AL/AN: W2/W7 reset at their first L, N1/N2 bound interior NI by L, and their
  * content stays level 2 both at outer base 1 and inside a synthetic LRI span.
- * Every opposite span member must be such an L piece. Thus even a global
- * mixed-slice fallback that removes synthetic isolates preserves these anchors.
  * Space-only slices have rtl=false but can have level 2: with L pieces present,
  * certify their level-1 anchor only at host start, after an R piece, or where
  * L1 resets them before an actual S tab/end. Tabs are barriers, not strong R.
- * Other space contexts require full resolution. L2 runs on the exact short
- * anchor vector; the all-R case retains its direct descending order.
+ * Other space contexts, and L pieces that an isolate boundary parts, require
+ * full resolution. L2 runs on the exact short anchor vector; the all-R case
+ * retains its direct descending order.
  * Only synchronous acquisition memo misses opt in; no result cache lives here.
  */
 export function certifyNativeSegmentLineOrder(
@@ -94,41 +85,19 @@ export function certifyNativeSegmentLineOrder(
   if (!baseRtl || !options.directionFromAnyOdd) return undefined;
   const engine = getDefaultBidiEngine();
   if (!isUnmodifiedNativeBidiEngine(engine)) return undefined;
-  // This policy must be one stable fact for the complete certificate. A
-  // mutable/accessor/inherited opt-in cannot be captured like private frozen
-  // DOCX options; use canonical resolution instead, without invoking getters.
-  let preserveNumericCS = false;
-  try {
-    const descriptor = Object.getOwnPropertyDescriptor(options, 'preserveRtlNumericCS');
-    if (descriptor) {
-      if (!('value' in descriptor) || descriptor.writable !== false || descriptor.configurable !== false) return undefined;
-      preserveNumericCS = descriptor.value === true;
-    } else if ('preserveRtlNumericCS' in options) return undefined;
-  } catch { return undefined; }
-
   // Private tags preserve real tab barriers until space certification. Reuse
   // this backing store as the level vector only after those checks finish.
   const SPACE = 0, RIGHT = 1, LEFT = 2, TAB = 3;
   const kinds = new Uint8Array(segments.length);
   const rtl: boolean[] = [];
   let hasL = false;
-  // Only an immutable own reference to this closed, stateless primitive can
-  // skip repeated character callbacks. Mutable/accessor/unknown policies keep
-  // the full scan; never freeze or register a caller's policy as trusted.
-  let reuseAdjacent = false;
-  try {
-    const descriptor = Object.getOwnPropertyDescriptor(options, 'isRtlAmbiguous');
-    reuseAdjacent = descriptor?.value === unicodePunctuationOrSymbol
-      && descriptor.writable === false && descriptor.configurable === false;
-  } catch { /* Unknown policy proxies keep the existing full scan. */ }
   let previousText: string | undefined;
-  let previousRtl = false;
   let previousDigits = false;
 
-  let previousIsolate: 'ltr' | 'rtl' | undefined;
+  let previousIsolate: IsolateDirection | undefined;
   let previousKind: number | undefined;
 
-  const classifyPiece = (text: string, digitsAsAN: boolean, rtlMarked: boolean): number | undefined => {
+  const classifyPiece = (text: string, digitsAsAN: boolean): number | undefined => {
     let contentEnd = text.length;
     while (contentEnd > 0 && text[contentEnd - 1] === ' ') contentEnd--;
     let hasR = false;
@@ -146,10 +115,7 @@ export function certifyNativeSegmentLineOrder(
         default: return undefined;
       }
       if (bracket(cp)) return undefined;
-      const override = classOverrideForUnit(text[offset], digitsAsAN, rtlMarked, options);
-      // A neighboring source piece can complete this numeric context. The
-      // intrinsic certificate cannot decide it; canonical assembly must.
-      if (preserveNumericCS && original === 'CS' && override === 'R') return undefined;
+      const override = classOverrideForUnit(text, offset, digitsAsAN);
       const effective = override ?? original;
       first ??= effective;
       if (offset < contentEnd) lastContent = effective;
@@ -166,6 +132,7 @@ export function certifyNativeSegmentLineOrder(
   for (const segment of segments) {
     if (typeof segment !== 'object' || segment === null) return undefined;
     const isolate = options.isolateDirection?.(segment);
+    if (isolate === 'own') return undefined;
     const text = textOf(segment);
     if (options.isTab?.(segment) === true) {
       if ((isolate !== undefined && isolate !== 'rtl')
@@ -178,15 +145,14 @@ export function certifyNativeSegmentLineOrder(
     }
     if (text === undefined || text.length === 0) return undefined;
     const digitsAsAN = options.digitsAsAN?.(segment) === true;
-    const rtlMarked = options.isRtlMarked?.(segment) === true;
     // Per-segment hooks above remain fresh even on a hit. This constant local
     // workspace reuses only intrinsic kind, never space context or geometry.
-    const adjacent = reuseAdjacent && previousKind !== undefined && text === previousText
-      && rtlMarked === previousRtl && digitsAsAN === previousDigits && isolate === previousIsolate;
-    const kind = adjacent ? previousKind : classifyPiece(text, digitsAsAN, rtlMarked);
+    const adjacent = previousKind !== undefined && text === previousText && digitsAsAN === previousDigits && isolate === previousIsolate;
+    const kind = adjacent ? previousKind : classifyPiece(text, digitsAsAN);
     if (kind === undefined || (kind !== LEFT && isolate !== undefined && isolate !== 'rtl')) return undefined;
+    // The level-1 end of an isolate parts two L pieces in L2.
+    if (kind === LEFT && previousKind === LEFT && (isolate === 'ltr') !== (previousIsolate === 'ltr')) return undefined;
     previousText = text;
-    previousRtl = rtlMarked;
     previousDigits = digitsAsAN;
     previousIsolate = isolate;
     previousKind = kind;
@@ -224,7 +190,7 @@ export function segmentLineHasRtl(
 /**
  * UAX#9 L2 ordering of laid-out segments. All three renderers paint complete
  * segments with Canvas; this helper supplies their visual order and per-segment
- * direction. Host hooks express Word's HL1 run overrides and PowerPoint's tab
+ * direction. Host hooks express Word's run isolates and PowerPoint's tab
  * separator without copying the algorithm. The segment-level approximation
  * cannot split a single styled run at an internal embedding-level boundary.
  */
@@ -258,29 +224,17 @@ export function resolveSegmentNativeLevelUnits(
 
 /** Final acquired-cell projection only. Author scopes are assembled from the
  * ORIGINAL parents. A mixed visible island cannot be split by paint, so its
- * whole line returns the exact legacy parent model (#2076). Default format
- * consumers do not use this entry and retain their existing algorithm/API. */
+ * whole line returns the parents in the order of the same resolution (#2076).
+ * Default format consumers do not use this entry. */
 export function computeSegmentLineSourceCellOrder(
   parents: readonly unknown[], cells: readonly SegmentLineSourceCell[],
   baseRtl: boolean, options: SegmentLineBidiOptions,
-  legacyOptions: SegmentLineBidiOptions,
 ): SegmentLineSourceCellOrder {
   const legacy = (): SegmentLineSourceCellOrder => ({
-    ...computeSegmentLineOrder(parents, baseRtl, legacyOptions, true) as SegmentLineResolvedOrder,
+    ...computeSegmentLineOrder(parents, baseRtl, options, true) as SegmentLineResolvedOrder,
     view: 'parents',
   });
-  // Reusing levels/falling directly to the existing no-isolate pass requires
-  // the same classification hooks and either the same authored scope policy
-  // with its established uniform-slice fallback, or no legacy isolates.
-  if (!options.directionFromAnyOdd
-    || options.isTab !== legacyOptions.isTab || options.isRtlMarked !== legacyOptions.isRtlMarked
-    || options.digitsAsAN !== legacyOptions.digitsAsAN
-    || options.isRtlAmbiguous !== legacyOptions.isRtlAmbiguous
-    || options.preserveRtlNumericCS !== legacyOptions.preserveRtlNumericCS
-    || options.directionFromAnyOdd !== legacyOptions.directionFromAnyOdd
-    || (legacyOptions.isolateDirection !== undefined
-      && (legacyOptions.isolateDirection !== options.isolateDirection
-        || !legacyOptions.isolateRequiresUniformSlices))) return legacy();
+  if (!options.directionFromAnyOdd) return legacy();
   let ci = 0;
   for (let pi = 0; pi < parents.length; pi++) {
     const text = textOf(parents[pi]) ?? '';
@@ -296,13 +250,13 @@ export function computeSegmentLineSourceCellOrder(
     if (count === 0 || end !== text.length || (text.length === 0 && count !== 1)) return legacy();
   }
   if (ci !== cells.length) return legacy();
-  return computeSegmentLineOrder(parents, baseRtl, options, true, { cells, legacyOptions }) as SegmentLineSourceCellOrder;
+  return computeSegmentLineOrder(parents, baseRtl, options, true, cells) as SegmentLineSourceCellOrder;
 }
 
 function computeSegmentLineOrder(
   segments: readonly unknown[], baseRtl: boolean,
   options: SegmentLineBidiOptions, retainAnchorLevels: boolean,
-  projection?: Readonly<{ cells: readonly SegmentLineSourceCell[]; legacyOptions: SegmentLineBidiOptions }>,
+  projection?: readonly SegmentLineSourceCell[],
   retainNativeUnits?: (units: readonly SegmentNativeLevelUnit[]) => void,
 ): SegmentLineVisualOrder | SegmentLineResolvedOrder | SegmentLineSourceCellOrder {
   const count = segments.length;
@@ -315,66 +269,33 @@ function computeSegmentLineOrder(
   // The UAX#9 engine treats a missing entry as no override, so only authored
   // HL1 positions need storage; the array can remain sparse.
   let override: (BidiClass | undefined)[] | undefined;
-  let hasIsolate = false;
-  // Allocate only for old R overrides which might be numeric separators.
-  // All other/default paths retain the original override construction.
-  let numericCS: number[] | undefined;
-  const isolates = options.isolateDirection
-    ? segments.map(segment => {
-      const direction = options.isolateDirection!(segment);
-      if (direction !== undefined && (direction === 'rtl') !== baseRtl) {
-        hasIsolate = true;
-        return direction;
-      }
-      return undefined;
-    })
-    : undefined;
+  let isolates: (IsolateDirection | undefined)[] | undefined;
+  if (options.isolateDirection) {
+    isolates = segments.map(segment => options.isolateDirection!(segment));
+    // Isolates of the base direction matter only beside others.
+    if (!isolates.some(direction => direction !== undefined && (direction === 'rtl') !== baseRtl)) isolates = undefined;
+  }
   for (let i = 0; i < count; i++) {
     const segment = segments[i];
     const value = textOf(segment) ?? '';
     const isolate = isolates?.[i];
-    if (isolate !== undefined && isolates![i - 1] !== isolate) {
+    if (isolate !== undefined && (isolates![i - 1] !== isolate || isolate === 'own')) {
       full += isolate === 'rtl' ? '\u2067' : '\u2066';
     }
     const digitsAsAN = options.digitsAsAN?.(segment) === true;
-    const rtlMarked = options.isRtlMarked?.(segment) === true;
     start[i] = full.length;
     full += value.length > 0 ? value : OBJECT_PLACEHOLDER;
     end[i] = full.length;
     if (options.isTab?.(segment)) {
       (override ??= [])[start[i]] = 'S';
-    } else if (value.length > 0 && (digitsAsAN || rtlMarked)) {
+    } else if (digitsAsAN) {
       const classes = override ??= [];
-      for (let offset = start[i]; offset < end[i]; offset++) {
-        const value = classOverrideForUnit(full[offset], digitsAsAN, rtlMarked, options);
-        if (value !== undefined) classes[offset] = value;
-        if (value === 'R' && options.preserveRtlNumericCS
-          && bidiClass(full.charCodeAt(offset)) === 'CS') (numericCS ??= []).push(offset);
+      for (let offset = 0; offset < value.length; offset++) {
+        const type = classOverrideForUnit(value, offset, true);
+        if (type !== undefined) classes[start[i]! + offset] = type;
       }
     }
-    if (isolate !== undefined && isolates![i + 1] !== isolate) full += '\u2069';
-  }
-  if (numericCS) {
-    const numericAt = (offset: number): 'EN' | 'AN' | undefined => {
-      if (offset < 0 || offset >= full.length) return undefined;
-      const original = bidiClass(full.codePointAt(offset)!);
-      // Only the preexisting digit override can change a numeric class here;
-      // prior separator decisions never become a neighbor's digit authority.
-      const type = original === 'EN' && override?.[offset] === 'AN' ? 'AN' : original;
-      return type === 'EN' || type === 'AN' ? type : undefined;
-    };
-    for (const offset of numericCS) {
-      let previous = offset - 1;
-      // Previous numeric code point may be astral. Never classify its low
-      // surrogate as an independent source neighbor.
-      if (previous > 0 && full.charCodeAt(previous) >= 0xdc00 && full.charCodeAt(previous) <= 0xdfff
-        && full.charCodeAt(previous - 1) >= 0xd800 && full.charCodeAt(previous - 1) <= 0xdbff) previous--;
-      const left = numericAt(previous);
-      // Numeric membership precedes W2: an EN neighbor may become AN after
-      // an earlier AL. Preserve CS here; the SAME UAX pass decides W2/W4
-      // matching and subsequent neutral resolution, not this host predicate.
-      if (left !== undefined && numericAt(offset + 1) !== undefined) delete override![offset];
-    }
+    if (isolate !== undefined && (isolates![i + 1] !== isolate || isolate === 'own')) full += '\u2069';
   }
   const { levels, paragraphLevel } = getDefaultBidiEngine().computeLevels(
     full, baseRtl ? 'rtl' : 'ltr', override,
@@ -396,47 +317,25 @@ function computeSegmentLineOrder(
     return { order: [], rtl: [] };
   }
   if (projection) {
-    const cellStart = projection.cells.map(cell => start[cell.parentIndex]! + cell.startUTF16);
-    const cellEnd = projection.cells.map(cell =>
+    const cellStart = projection.map(cell => start[cell.parentIndex]! + cell.startUTF16);
+    const cellEnd = projection.map(cell =>
       end[cell.parentIndex]! - start[cell.parentIndex]! === 1
         && (textOf(segments[cell.parentIndex]) ?? '').length === 0
         ? end[cell.parentIndex]! : start[cell.parentIndex]! + cell.endUTF16);
     const fine = projectResolvedLine(full, levels, paragraphLevel, cellStart, cellEnd, options,
-      projection.cells, true) as SegmentLineResolvedOrder | undefined;
+      projection, true) as SegmentLineResolvedOrder | undefined;
     if (fine) return { ...fine, view: 'cells' };
-    if (!hasIsolate) {
-      // Identical host/classification: project original parent anchors from
-      // the SAME resolved levels, without another UAX pass.
-      const coarse = projectResolvedLine(full, levels, paragraphLevel, start, end,
-        projection.legacyOptions, false, true) as SegmentLineResolvedOrder;
-      return { ...coarse, view: 'parents' };
-    }
-    // The mixed visible interval belongs to its original parent too. If the
-    // legacy model used these isolates, its existing mixed-parent fallback
-    // necessarily chooses no isolates; line-level legacy already uses none.
-    // Go directly there: at most the established two whole-host resolutions,
-    // never an extra authored pass or a fine-paint/coarse-budget mixture.
-    const coarse = computeSegmentLineOrder(segments, baseRtl, {
-      ...projection.legacyOptions, isolateDirection: undefined,
-    }, true) as SegmentLineResolvedOrder;
+    const coarse = projectResolvedLine(full, levels, paragraphLevel, start, end, options,
+      undefined, true) as SegmentLineResolvedOrder;
     return { ...coarse, view: 'parents' };
   }
-  const result = projectResolvedLine(full, levels, paragraphLevel, start, end, options,
-    Boolean(hasIsolate && options.isolateRequiresUniformSlices), retainAnchorLevels);
-  if (!result) {
-    // Existing whole-line mixed-slice fallback; the second pass has no isolate
-    // hook, so work remains at most two linear UAX resolutions (#2076).
-    return computeSegmentLineOrder(segments, baseRtl, {
-      ...options, isolateDirection: undefined,
-    }, retainAnchorLevels);
-  }
-  return result;
+  return projectResolvedLine(full, levels, paragraphLevel, start, end, options, undefined, retainAnchorLevels)!;
 }
 
 function projectResolvedLine(
   full: string, levels: Uint8Array, paragraphLevel: number,
   start: readonly number[], end: readonly number[], options: SegmentLineBidiOptions,
-  rejectMixed: boolean | readonly SegmentLineSourceCell[], retainAnchorLevels: boolean,
+  cells: readonly SegmentLineSourceCell[] | undefined, retainAnchorLevels: boolean,
 ): SegmentLineVisualOrder | SegmentLineResolvedOrder | undefined {
   const count = start.length;
   if (!options.directionFromAnyOdd) {
@@ -450,6 +349,9 @@ function projectResolvedLine(
   // L2 and the Canvas direction agree for a leading-neutral RTL slice.
   const rtl = new Array<boolean>(count);
   const anchor = new Array<number>(count);
+  // Segments followed by an isolate boundary, which resolved lower than their
+  // content, with its offset: UAX#9 L2 ends the level run there.
+  let parted: number[] | undefined;
   for (let i = 0; i < count; i++) {
     let scanEnd = end[i];
     while (scanEnd > start[i] && full[scanEnd - 1] === ' ') scanEnd--;
@@ -461,10 +363,31 @@ function projectResolvedLine(
       if ((level & 1) === 1 && firstOdd < 0) firstOdd = k;
       else if ((level & 1) === 0 && firstEven < 0) firstEven = k;
     }
-    if ((typeof rejectMixed === 'boolean' ? rejectMixed : !rejectMixed[i]!.spaceOnly)
-      && firstOdd >= 0 && firstEven >= 0) return undefined;
+    if (cells && !cells[i]!.spaceOnly && firstOdd >= 0 && firstEven >= 0) return undefined;
     rtl[i] = firstOdd >= 0;
     anchor[i] = firstOdd >= 0 ? firstOdd : firstEven >= 0 ? firstEven : start[i];
+    if (i + 1 < count) {
+      let low = anchor[i]!;
+      for (let k = end[i]!; k < start[i + 1]!; k++) if (levels[k]! < levels[low]!) low = k;
+      if (low !== anchor[i]) (parted ??= []).push(i, low);
+    }
+  }
+  if (parted) {
+    const starts: number[] = [];
+    const parent: number[] = [];
+    for (let i = 0, next = 0; i < count; i++) {
+      starts.push(anchor[i]!);
+      parent.push(i);
+      if (parted[next] !== i) continue;
+      starts.push(parted[next + 1]!);
+      next += 2;
+      parent.push(-1);
+    }
+    const { order, segLevels } = buildVisualOrder(levels, paragraphLevel, starts);
+    const visual = order.map((index) => parent[index]!).filter((index) => index >= 0);
+    return retainAnchorLevels
+      ? { order: visual, rtl, anchorLevels: segLevels.filter((_, index) => parent[index]! >= 0) }
+      : { order: visual, rtl };
   }
   const { order, segLevels } = buildVisualOrder(levels, paragraphLevel, anchor);
   return retainAnchorLevels ? { order, rtl, anchorLevels: segLevels } : { order, rtl };

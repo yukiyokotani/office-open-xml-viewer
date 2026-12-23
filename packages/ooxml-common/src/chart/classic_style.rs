@@ -139,10 +139,6 @@ impl ColorResolver for OfficeDefaultClassicResolver<'_> {
             .or_else(|| office_default_scheme_color(&format!("accent{}", idx % 6 + 1)))
     }
 
-    fn classic_pattern2_set_transform(&self, set_index: usize) -> Option<f64> {
-        self.source.classic_pattern2_set_transform(set_index)
-    }
-
     fn theme_format_scheme(&self) -> Option<&crate::theme::ThemeFormatScheme> {
         Some(office_default_format_scheme())
     }
@@ -325,21 +321,16 @@ fn data_point_recipe(style: u8) -> DataPointRecipe {
     }
 }
 
-/// Whether Table 5's data-point palette depends on the highest formatting
-/// index in the semantic object domain. Pattern palettes are stable by index;
-/// Fade palettes use the complete domain to place their endpoints.
-pub(super) fn surface_band_palette_depends_on_count(style: u8) -> bool {
-    (1..=48).contains(&style) && matches!(data_point_recipe(style).pattern, PaletteRecipe::Fade(_))
-}
-
 /// Resolve the numeric `dataPoint3D` role in a Surface value-band domain.
 ///
 /// A Surface band index is not a source series index. The final band count is
-/// known only after the renderer plans the value axis, so callers retain a
-/// bounded set of count-specific Fade roles while Pattern roles may retain one
-/// complete 0..47 role. Reusing the ordinary resolver here is intentional: it
-/// keeps theme-matrix gradients, patterns, effects, and `phClr` substitution
-/// in the same implementation as every other classic data mark.
+/// known only after the renderer plans the value axis, so callers retain one
+/// role for each of a bounded set of counts. The palette counts one object more
+/// than there are bands: five of them already take the two sets of six objects
+/// (Word, PowerPoint and Excel exports of 3 to 13 bands). Reusing the ordinary
+/// resolver here is intentional: it keeps theme-matrix gradients, patterns,
+/// effects, and `phClr` substitution in the same implementation as every other
+/// classic data mark.
 pub(super) fn resolve_classic_surface_band_style_with_images(
     style: u8,
     resolver: &dyn ColorResolver,
@@ -358,7 +349,7 @@ pub(super) fn resolve_classic_surface_band_style_with_images(
         &band_indices,
         Some(&band_indices),
         true,
-        None,
+        Some(band_count + 1),
     )?
     .remove("dataPoint3D")
 }
@@ -384,7 +375,7 @@ pub(super) fn resolve_classic_surface_wireframe_band_style_with_images(
         &band_indices,
         None,
         false,
-        None,
+        Some(band_count + 1),
     )?
     .remove("dataPointWireframe")
 }
@@ -431,10 +422,43 @@ fn up_down_recipe(style: u8) -> UpDownRecipe {
     }
 }
 
+/// Shade (below zero) or tint of step `index` of `steps`. ECMA-376 §21.2.3.46
+/// leaves the values to the application and suggests -70 % + 140 % × index /
+/// (highest index + 1) for a fade. Word, PowerPoint and Excel start one step
+/// later, so that the steps lie evenly around the plain color, and round down to
+/// a whole percent: 8 series give -55, -39, -24, -8, 7, 23, 38 and 54 %.
+fn spread(index: usize, steps: usize) -> f64 {
+    let percent = 140 * (index as u64 + 1) / (steps as u64 + 1);
+    (percent as f64 - 70.0) / 100.0
+}
+
+/// Color of object `index` of `count` in a pattern of six colors. Table 6 asks for
+/// a changed shade or tint in every repeated set and does not state it. The three
+/// programs spread the sets like the steps of a fade, the first one included, and
+/// start a new set as soon as one is full: 6 objects have two sets, 12 have three.
+/// `count` is the highest formatting index of the chart plus one. Exports of all
+/// three with up to 30 objects agree, without a colors part and with the usual
+/// one (method `cycle`, id 10). Other colors parts are not measured.
+pub fn vary_pattern_set(
+    color: &str,
+    index: usize,
+    count: usize,
+    tint_mode: crate::color::TintMode,
+) -> String {
+    match count / 6 {
+        0 => color.to_owned(),
+        repeated => crate::color::apply_signed_tint_or_shade(
+            color,
+            spread(index / 6, repeated + 1),
+            tint_mode,
+        ),
+    }
+}
+
 fn resolve_scheme_recipe(
     recipe: PaletteRecipe,
     formatting_indices: &[usize],
-    highest_formatting_index: usize,
+    object_count: usize,
     resolver: &dyn ColorResolver,
 ) -> Vec<Option<String>> {
     let apply = |name: &str, amount: f64| {
@@ -446,39 +470,21 @@ fn resolve_scheme_recipe(
         const P1: [f64; 6] = [0.885, 0.55, 0.78, 0.925, 0.70, 0.30];
         const P4: [f64; 6] = [0.05, 0.55, 0.78, 0.15, 0.70, 0.30];
         let slot = index % 6;
-        match pattern {
+        let color = match pattern {
             1 => apply("dk1", 1.0 - P1[slot]),
-            2 => {
-                let set_index = index / 6;
-                // ECMA-376 §21.2.3.46 Table 6 fixes the first set at the six
-                // unmodified accents and requires changed tint/shade in each
-                // repeated set, but leaves those transforms host-defined.
-                // Excel's host resolver supplies its measured eight-set cycle.
-                // Other hosts keep repeated sets unresolved rather than
-                // inheriting Excel's application-defined endpoints.
-                resolver
-                    .classic_pattern2_set_transform(set_index)
-                    .and_then(|amount| apply(style_accent(slot as u8 + 1, 1), amount))
-            }
+            2 => apply(style_accent(slot as u8 + 1, 1), 0.0),
             3 => apply(style_accent(slot as u8 + 1, 1), -0.5),
             4 => apply("dk1", 1.0 - P4[slot]),
             _ => None,
-        }
+        };
+        color.map(|color| vary_pattern_set(&color, index, object_count, resolver.tint_mode()))
     };
     formatting_indices
         .iter()
         .map(|index| match recipe {
             PaletteRecipe::Scheme(name, amount) => apply(name, amount),
             PaletteRecipe::Pattern(pattern) => pattern_color(pattern, *index),
-            PaletteRecipe::Fade(name) => {
-                // Table 5 makes the fade endpoints application-defined.  This
-                // is ECMA's published deterministic suggestion, not a claim of
-                // cross-version Office pixel equivalence.  The source `c:ser`
-                // indexes and the global maximum are supplied by the caller.
-                let amount =
-                    -0.70 + 1.40 * (*index as f64 / (highest_formatting_index as f64 + 1.0));
-                apply(name, amount)
-            }
+            PaletteRecipe::Fade(name) => apply(name, spread(*index, object_count)),
         })
         .collect()
 }
@@ -619,7 +625,7 @@ fn role_style(
 }
 
 fn constant_palette(recipe: PaletteRecipe, resolver: &dyn ColorResolver) -> Vec<Option<String>> {
-    resolve_scheme_recipe(recipe, &[0], 0, resolver)
+    resolve_scheme_recipe(recipe, &[0], 1, resolver)
 }
 
 fn table_two(style: u8) -> (PaletteRecipe, PaletteRecipe, PaletteRecipe, ThemeTier) {
@@ -765,7 +771,8 @@ pub(super) fn apply_office_dark_text_contrast(
 /// either the source `c:ser@idx` domain or, for an effectively varying chart,
 /// the data-point domain. Keeping those domains distinct preserves
 /// Table 5's highest-index semantics without allocating through a hostile
-/// `u32` index.
+/// `u32` index. `object_count` replaces the count that follows from the highest
+/// index where the palette counts something else.
 #[cfg(test)]
 pub(super) fn resolve_classic_chart_style_roles(
     style: u8,
@@ -815,7 +822,7 @@ pub(super) fn resolve_classic_varying_point_roles_with_images(
     chart_font_size_hpt: Option<i32>,
     series_formatting_indices: &[usize],
     varying_point_formatting_indices: &[usize],
-    aggregate_index: Option<usize>,
+    object_count: Option<usize>,
 ) -> Option<BTreeMap<String, ChartExElementStyle>> {
     resolve_classic_chart_style_roles_selected(
         style,
@@ -825,7 +832,7 @@ pub(super) fn resolve_classic_varying_point_roles_with_images(
         series_formatting_indices,
         Some(varying_point_formatting_indices),
         true,
-        aggregate_index,
+        object_count,
     )
 }
 
@@ -838,7 +845,7 @@ fn resolve_classic_chart_style_roles_selected(
     series_formatting_indices: &[usize],
     varying_point_formatting_indices: Option<&[usize]>,
     varying_roles_only: bool,
-    aggregate_index: Option<usize>,
+    object_count: Option<usize>,
 ) -> Option<BTreeMap<String, ChartExElementStyle>> {
     if !(1..=48).contains(&style) {
         return None;
@@ -880,35 +887,10 @@ fn resolve_classic_chart_style_roles_selected(
     let fixed = |recipe| constant_palette(recipe, resolver);
     let palette = |recipe, indices: &[usize]| {
         let highest = indices.iter().copied().max().unwrap_or(0);
-        resolve_scheme_recipe(recipe, indices, highest, resolver)
+        let count = object_count.unwrap_or(highest.saturating_add(1));
+        resolve_scheme_recipe(recipe, indices, count, resolver)
     };
-    // Once the aggregate slice of an of-pie chart repeats an accent, PowerPoint
-    // varies every set of six by the fade formula of `resolve_scheme_recipe`,
-    // in linear light and rounded down to a percent: set k of m gets
-    // -0.70 + 1.40 (k + 1) / (m + 1). Only m = 2 is measured (24 % shade, 23 %
-    // tint; PowerPoint export of a six-point chart); Word follows by extension.
-    // A host with its own repeated-set transform keeps it.
-    let of_pie_sets = aggregate_index
-        .map(|index| index / 6 + 1)
-        .filter(|sets| *sets > 1 && resolver.classic_pattern2_set_transform(1).is_none());
-    let data_palette = |recipe| match (recipe, of_pie_sets) {
-        (PaletteRecipe::Pattern(2), Some(sets)) => point_indices
-            .iter()
-            .map(|index| {
-                let percent = (140 * (index / 6 + 1)) as f64 / (sets + 1) as f64 - 70.0;
-                resolver
-                    .resolve_scheme_color(style_accent((index % 6) as u8 + 1, 1))
-                    .map(|accent| {
-                        crate::color::apply_signed_tint_or_shade(
-                            &accent,
-                            percent.floor() / 100.0,
-                            resolver.tint_mode(),
-                        )
-                    })
-            })
-            .collect(),
-        _ => palette(recipe, point_indices),
-    };
+    let data_palette = |recipe| palette(recipe, point_indices);
     let series_palette = |recipe| palette(recipe, series_indices);
     let mut roles = BTreeMap::new();
     let no_fill = || (ThemeTier::None, Vec::new());
@@ -1063,73 +1045,6 @@ fn resolve_classic_chart_style_roles_selected(
     }
     if let Some(role_style) = roles.get_mut("dataPointWireframe") {
         role_style.line_formatting_indices = Some(series_indices.clone());
-    }
-
-    // Table 6 requires a changed transform for every repeated Pattern 2 set,
-    // but does not define that host transform. Excel evidence establishes the
-    // complete eight-set (48 object) cycle in its host resolver; hosts without
-    // repeated-set evidence support only the first six accents. Beyond each
-    // host's supported boundary the
-    // numeric style deliberately delegates to the mark's semantic automatic
-    // paint. Keep those slots distinct from a theme colour that was authored
-    // inside the observed range but could not be resolved: the latter remains
-    // fail-closed and must not expose a lower automatic colour.
-    let point_fallbacks = point_indices
-        .iter()
-        .copied()
-        .filter(|index| {
-            resolver
-                .classic_pattern2_set_transform(*index / 6)
-                .is_none()
-                && of_pie_sets.is_none()
-        })
-        .collect::<Vec<_>>();
-    let series_fallbacks = series_indices
-        .iter()
-        .copied()
-        .filter(|index| {
-            resolver
-                .classic_pattern2_set_transform(*index / 6)
-                .is_none()
-        })
-        .collect::<Vec<_>>();
-    if data.pattern == PaletteRecipe::Pattern(2) {
-        for role in ["dataPoint", "dataPoint3D"] {
-            if let Some(role_style) = roles.get_mut(role) {
-                role_style.fill_semantic_fallback_indices =
-                    (!point_fallbacks.is_empty()).then(|| point_fallbacks.clone());
-            }
-        }
-        let marker_fallbacks = if varying_point_domain {
-            &point_fallbacks
-        } else {
-            &series_fallbacks
-        };
-        if let Some(role_style) = roles.get_mut("dataPointMarker") {
-            role_style.fill_semantic_fallback_indices =
-                (!marker_fallbacks.is_empty()).then(|| marker_fallbacks.clone());
-        }
-        for role in ["dataPointMarker", "dataPointLine"] {
-            if let Some(role_style) = roles.get_mut(role) {
-                role_style.line_semantic_fallback_indices =
-                    (!marker_fallbacks.is_empty()).then(|| marker_fallbacks.clone());
-            }
-        }
-        if let Some(role_style) = roles.get_mut("dataPointWireframe") {
-            role_style.line_semantic_fallback_indices =
-                (!series_fallbacks.is_empty()).then(|| series_fallbacks.clone());
-        }
-    }
-    // The Table 5 body and outline recipes are independent. Styles 10 and 34
-    // use Pattern 2 only for the body; their fixed-lt1 / Pattern 3 outlines
-    // remain valid beyond the host-supported Pattern 2 body boundary.
-    if data.outline == Some(PaletteRecipe::Pattern(2)) {
-        for role in ["dataPoint", "dataPoint3D"] {
-            if let Some(role_style) = roles.get_mut(role) {
-                role_style.line_semantic_fallback_indices =
-                    (!point_fallbacks.is_empty()).then(|| point_fallbacks.clone());
-            }
-        }
     }
 
     if !varying_roles_only {
@@ -1305,12 +1220,6 @@ mod tests {
 
         fn theme_format_scheme(&self) -> Option<&crate::theme::ThemeFormatScheme> {
             Some(&self.format_scheme)
-        }
-
-        fn classic_pattern2_set_transform(&self, set_index: usize) -> Option<f64> {
-            [0.0, -0.4, 0.2, -0.2, 0.4, -0.5, 0.3, -0.3]
-                .get(set_index)
-                .copied()
         }
 
         fn office_dark_text_contrast_applies(&self, style: u8) -> bool {
@@ -1567,89 +1476,46 @@ mod tests {
             .is_some());
     }
 
+    /// Colors in Word, PowerPoint and Excel exports of charts with these numbers of
+    /// objects (the three agree).
     #[test]
-    fn table_six_first_cycles_and_fade_use_source_formatting_indexes() {
-        struct Resolver;
-        impl ColorResolver for Resolver {
-            fn resolve_solid_fill(&self, _: roxmltree::Node) -> Option<String> {
-                None
-            }
-            fn resolve_scheme_color(&self, name: &str) -> Option<String> {
-                Some(
-                    match name {
-                        "dk1" => "000000",
-                        "accent1" => "808080",
-                        "accent2" => "222222",
-                        "accent3" => "333333",
-                        "accent4" => "444444",
-                        "accent5" => "555555",
-                        "accent6" => "666666",
-                        _ => "FFFFFF",
-                    }
-                    .to_owned(),
-                )
-            }
-            fn classic_pattern2_set_transform(&self, set_index: usize) -> Option<f64> {
-                [0.0, -0.4, 0.2, -0.2, 0.4, -0.5, 0.3, -0.3]
-                    .get(set_index)
-                    .copied()
-            }
-        }
-        let pattern2 = resolve_scheme_recipe(
-            PaletteRecipe::Pattern(2),
-            &(0..48).collect::<Vec<_>>(),
-            47,
-            &Resolver,
-        );
-        let cycle_amounts = [0.0, -0.4, 0.2, -0.2, 0.4, -0.5, 0.3, -0.3];
-        for (index, actual) in pattern2.iter().enumerate() {
-            let accent = match index % 6 {
-                0 => "808080",
-                1 => "222222",
-                2 => "333333",
-                3 => "444444",
-                4 => "555555",
-                _ => "666666",
-            };
-            assert_eq!(
-                actual.as_deref(),
-                Some(
-                    crate::color::apply_signed_tint_or_shade(
-                        accent,
-                        cycle_amounts[index / 6],
-                        Resolver.tint_mode(),
-                    )
-                    .as_str(),
-                ),
-                "Pattern 2 index {index}",
-            );
-        }
+    fn repeated_sets_and_fades_spread_around_the_plain_color() {
+        let resolver = MatrixResolver::new();
+        let colors = |recipe, indices: &[usize], count| {
+            resolve_scheme_recipe(recipe, indices, count, &resolver)
+                .into_iter()
+                .map(|color| color.expect("resolved"))
+                .collect::<Vec<_>>()
+        };
+        let accents = PaletteRecipe::Pattern(2);
         assert_eq!(
-            resolve_scheme_recipe(PaletteRecipe::Pattern(2), &[48], 48, &Resolver),
-            vec![None],
-            "the first unobserved ninth-set index remains unresolved",
+            colors(accents, &[0, 1, 4], 5),
+            ["4472C4", "ED7D31", "5B9BD5"]
         );
-
-        // The formatting extent must never recolour existing points. Office
-        // keeps indexes 0..5 unchanged and index 6 at its first repeated-set
-        // shade in 7-, 12-, and 13-point controls alike.
-        let repeated_accent1 =
-            crate::color::apply_signed_tint_or_shade("808080", -0.4, Resolver.tint_mode());
-        for highest in [6, 11, 12, 47] {
-            assert_eq!(
-                resolve_scheme_recipe(PaletteRecipe::Pattern(2), &[0, 5, 6], highest, &Resolver),
-                vec![
-                    Some("808080".to_owned()),
-                    Some("666666".to_owned()),
-                    Some(repeated_accent1.clone()),
-                ],
-                "highest formatting index {highest}",
-            );
-        }
-
-        let fade = resolve_scheme_recipe(PaletteRecipe::Fade("accent1"), &[2, 8], 9, &Resolver);
-        assert_ne!(fade[0], fade[1]);
-        assert_eq!(fade.len(), 2, "sparse c:ser indexes stay compact");
+        // A full set starts the next one, and the first is darker from then on.
+        assert_eq!(colors(accents, &[0, 5], 6), ["3B64AD", "62993E"]);
+        assert_eq!(
+            colors(accents, &[0, 6, 7], 8),
+            ["3B64AD", "8FA2D4", "F1A78A"]
+        );
+        assert_eq!(
+            colors(accents, &[0, 6, 12], 13),
+            ["375DA1", "4472C4", "A7B5DB"]
+        );
+        // Every pattern varies its sets, here the grays of style 1.
+        assert_eq!(
+            colors(PaletteRecipe::Pattern(1), &[0, 1, 2, 3, 4, 5], 6),
+            ["535353", "9E9E9E", "727272", "434343", "838383", "C1C1C1"],
+        );
+        let fade = PaletteRecipe::Fade("accent1");
+        assert_eq!(colors(fade, &[0], 1), ["4472C4"]);
+        assert_eq!(
+            colors(fade, &[0, 1, 2, 3, 4], 5),
+            ["315493", "3B64AD", "4472C4", "8FA2D4", "BAC4E2"],
+        );
+        // The largest index of an untrusted file does not overflow.
+        let largest = u32::MAX as usize;
+        assert_eq!(colors(accents, &[largest], largest).len(), 1);
 
         let roles =
             resolve_classic_chart_style_roles(3, &MatrixResolver::new(), None, &[2, 8], None)
@@ -1662,56 +1528,23 @@ mod tests {
     }
 
     #[test]
-    fn surface_band_domain_uses_band_count_for_fade_but_not_pattern_cycles() {
+    fn surface_bands_count_one_object_more_than_there_are() {
         let resolver = MatrixResolver::new();
-        let pattern_six = resolve_classic_surface_band_style_with_images(
-            2,
-            &resolver,
-            &EmptyChartImageResolver,
-            6,
-        )
-        .unwrap();
-        let pattern_thirteen = resolve_classic_surface_band_style_with_images(
-            2,
-            &resolver,
-            &EmptyChartImageResolver,
-            13,
-        )
-        .unwrap();
-        assert!(!surface_band_palette_depends_on_count(2));
-        assert_eq!(
-            &pattern_six.fill_colors.as_ref().unwrap()[..6],
-            &pattern_thirteen.fill_colors.as_ref().unwrap()[..6],
-            "Pattern 2 colors are stable by band index",
-        );
-
-        let fade_six = resolve_classic_surface_band_style_with_images(
-            3,
-            &resolver,
-            &EmptyChartImageResolver,
-            6,
-        )
-        .unwrap();
-        let fade_thirteen = resolve_classic_surface_band_style_with_images(
-            3,
-            &resolver,
-            &EmptyChartImageResolver,
-            13,
-        )
-        .unwrap();
-        assert!(surface_band_palette_depends_on_count(3));
-        assert_ne!(
-            fade_six.fill_colors.as_ref().unwrap()[5],
-            fade_thirteen.fill_colors.as_ref().unwrap()[5],
-            "Table 5 Fade uses the final semantic band extent",
-        );
-        assert!(resolve_classic_surface_band_style_with_images(
-            2,
-            &resolver,
-            &EmptyChartImageResolver,
-            49,
-        )
-        .is_none());
+        let first = |style, count| {
+            resolve_classic_surface_band_style_with_images(
+                style,
+                &resolver,
+                &EmptyChartImageResolver,
+                count,
+            )
+            .and_then(|role| role.fill_colors?[0].clone())
+        };
+        // Word, PowerPoint and Excel exports of 3 to 13 bands.
+        assert_eq!(first(2, 3).as_deref(), Some("4472C4"));
+        assert_eq!(first(2, 5).as_deref(), Some("3B64AD"));
+        assert_eq!(first(2, 12).as_deref(), Some("375DA1"));
+        assert_ne!(first(3, 6), first(3, 13));
+        assert_eq!(first(2, 49), None);
 
         let wireframe = resolve_classic_surface_wireframe_band_style_with_images(
             2,
@@ -1731,12 +1564,6 @@ mod tests {
     fn every_classic_style_resolves_surface_band_boundaries_in_its_own_domain() {
         let resolver = MatrixResolver::new();
         for style in 1..=48 {
-            let count_dependent = (style - 1) % 8 >= 2;
-            assert_eq!(
-                surface_band_palette_depends_on_count(style),
-                count_dependent,
-                "style {style}",
-            );
             for band_count in [1, 6, 7, 12, 13, 48] {
                 let role = resolve_classic_surface_band_style_with_images(
                     style,
@@ -1775,74 +1602,6 @@ mod tests {
         assert!(
             resolve_classic_chart_style_roles(11, &NoTheme, None, &[0], Some(&oversized)).is_none()
         );
-    }
-
-    #[test]
-    fn host_unresolved_pattern_two_sets_delegate_without_erasing_outlines() {
-        struct FirstSetOnly(MatrixResolver);
-        impl ColorResolver for FirstSetOnly {
-            fn resolve_solid_fill(&self, _: roxmltree::Node) -> Option<String> {
-                None
-            }
-            fn resolve_scheme_color(&self, name: &str) -> Option<String> {
-                self.0.resolve_scheme_color(name)
-            }
-            fn theme_format_scheme(&self) -> Option<&crate::theme::ThemeFormatScheme> {
-                self.0.theme_format_scheme()
-            }
-        }
-        let resolver = FirstSetOnly(MatrixResolver::new());
-        for style in [2, 10, 34] {
-            let roles =
-                resolve_classic_chart_style_roles(style, &resolver, None, &[5, 6], Some(&[5, 6]))
-                    .unwrap();
-            for role in ["dataPoint", "dataPoint3D"] {
-                assert_eq!(
-                    roles[role].fill_semantic_fallback_indices.as_deref(),
-                    Some(&[6][..])
-                );
-                assert!(roles[role].fill_colors.as_ref().unwrap()[0].is_some());
-                assert!(roles[role].fill_colors.as_ref().unwrap()[1].is_none());
-                if style != 2 {
-                    assert_eq!(roles[role].line_semantic_fallback_indices, None);
-                    assert!(roles[role].line_colors.as_ref().unwrap()[1].is_some());
-                }
-            }
-            assert_eq!(
-                roles["dataPointLine"]
-                    .line_semantic_fallback_indices
-                    .as_deref(),
-                Some(&[6][..])
-            );
-        }
-    }
-
-    #[test]
-    fn pattern_two_body_fallback_does_not_erase_independent_outlines() {
-        let resolver = MatrixResolver::new();
-        for style in [10, 34] {
-            let roles =
-                resolve_classic_chart_style_roles(style, &resolver, None, &[48], Some(&[48]))
-                    .expect("valid style");
-            for role in ["dataPoint", "dataPoint3D"] {
-                assert_eq!(
-                    roles[role].fill_semantic_fallback_indices.as_deref(),
-                    Some(&[48][..]),
-                    "style {style} {role} body",
-                );
-                assert_eq!(
-                    roles[role].line_semantic_fallback_indices, None,
-                    "style {style} {role} outline",
-                );
-                assert!(
-                    roles[role]
-                        .line_colors
-                        .as_ref()
-                        .is_some_and(|colors| colors.first().is_some_and(Option::is_some)),
-                    "style {style} {role} keeps its resolved outline",
-                );
-            }
-        }
     }
 
     #[test]

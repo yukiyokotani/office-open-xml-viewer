@@ -35,6 +35,7 @@ import {
 } from '@silurus/ooxml-core';
 import type { OoxmlResourceUsageSnapshot } from '@silurus/ooxml-core';
 import {
+  archiveUnavailableError,
   decodeOoxmlResourceUsage,
   HARD_MAX_PPTX_CACHED_SLIDES,
   HARD_MAX_PPTX_CACHED_SLIDE_PROJECTION_BYTES,
@@ -75,7 +76,7 @@ let sourceTableRowHeightRule: TableRowHeightRule | undefined;
 function executeArchive<T>(operation: (archive: WorkerCursorArchive) => T): T {
   if (source) return source.execute(operation);
   const archive = host.archive;
-  if (!archive) throw new Error('Presentation not loaded');
+  if (!archive) throw archiveUnavailableError('Presentation not loaded');
   return host.run(() => operation(archive));
 }
 
@@ -197,7 +198,7 @@ function loadSlide(slideIndex: number) {
 function getMedia(path: string): Promise<Blob> {
   const mimeType = findPreflightMimeType(requirePreflight(), path);
   return rawParts.get(path, mimeType, () => slidePull.run(() => {
-    const bytes = source ? source.extractMedia(path) : host.run(() => host.archive!.extract_media(path));
+    const bytes = source ? source.extractMedia(path) : executeArchive((archive) => (archive as PptxArchive).extract_media(path));
     return new Blob([bytes as BlobPart], { type: mimeType });
   }));
 }

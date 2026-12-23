@@ -1,7 +1,6 @@
 import type { LineOrderResolver } from '../bidi-line.js';
 import { rubyCellOf } from './ruby-cell.js';
 import { paragraphLineOrderModel, type LineOrderModel } from '../bidi-line.js';
-import { wordLineEndJustification } from '../layout/line-compatibility.js';
 import { physicalDecimalAlignmentPoint } from './decimal-anchor.js';
 import type { TabStop, DocSettings } from '../types';
 import { nextTabStop, nextTabStopRtl, type ResolvedTabStop } from '../layout/text.js';
@@ -382,30 +381,16 @@ export interface BidiTabOrderPolicy {
   readonly alignment?: string;
   readonly runDirectionUnauthored?: boolean;
   readonly lineEndJustificationBeforeMode15?: boolean;
-  readonly doNotExpandShiftReturn?: boolean;
-  readonly endsAtHardBreak?: boolean;
 }
 
-export function tabLineOrderModel(input: Readonly<{
-  baseRtl: boolean; bidiOrdering?: BidiTabOrderPolicy; isJustified?: boolean;
-  stretchLastLine?: boolean; endsWithBreak?: boolean;
-}>): LineOrderModel {
-  if (!input.bidiOrdering) return 'line-level';
-  const policy = input.bidiOrdering;
-  return paragraphLineOrderModel({ ...policy, baseRtl: input.baseRtl,
-    characterSpreadBidi: input.isJustified === true && wordLineEndJustification({
-      ...policy, isLastLine: false, stretchLastLine: input.stretchLastLine,
-    }, input.endsWithBreak === true) === 'character',
-  });
+export function tabLineOrderModel(policy: BidiTabOrderPolicy | undefined): LineOrderModel {
+  return policy ? paragraphLineOrderModel(policy) : 'line-level';
 }
 
 export interface BidiTabPostPassInput {
   readonly decimalOrder?: LineOrderResolver;
   readonly baseRtl: boolean;
   readonly bidiOrdering?: BidiTabOrderPolicy;
-  readonly isJustified?: boolean;
-  readonly stretchLastLine?: boolean;
-  readonly endsWithBreak?: boolean;
   /** WORD_KASHIDA_LINE_FIT: the line's fit width when it is narrower than its
    * band; resolved cells end within it, while stops keep the band's frame. */
   readonly fitWidth?: number;
@@ -552,7 +537,7 @@ function resolveBidiTabRange(
           cellStart: from + tabIndex + 1, cellEnd: from + cellEnd,
           advances: input.currentLine.map(member => member.measuredWidth),
           selectedPrefixAdvance: prefix + (segment.leadingWordBoundaryPx ?? 0),
-          model: tabLineOrderModel(input),
+          model: tabLineOrderModel(input.bidiOrdering),
           resolveOrder: input.decimalOrder,
         });
       }

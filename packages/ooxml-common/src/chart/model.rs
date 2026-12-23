@@ -316,9 +316,8 @@ pub struct ChartSurfaceBandFormat {
 }
 
 /// Built-in `c:style` dataPoint3D roles resolved in the semantic Surface-band
-/// formatting-index domain. Pattern palettes are index-stable and use one
-/// complete role; Table 5 Fade palettes retain one bounded role per final
-/// 1..48 band count because their endpoint depends on the domain maximum.
+/// formatting-index domain, one for each band count from 1 to 48. `fixed`
+/// serves every count.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -983,8 +982,7 @@ pub struct ChartModel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_axis_is_date: Option<bool>,
     /// The application chooses between a category and a date axis by the data
-    /// (`<c:catAx><c:auto val="1">`). Kept as a category axis; the renderer
-    /// uses it only for the number format of the labels.
+    /// (`<c:catAx>` without `<c:auto val="0">`). The renderer makes the choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_axis_auto_type: Option<bool>,
     /// `<c:dateAx><c:baseTimeUnit val>` (`days` when omitted).
@@ -1912,7 +1910,7 @@ pub struct ChartTrendline {
 }
 
 /// Mirror of TS `ChartDataPointOverride`.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ChartDataPointOverride {
@@ -2193,6 +2191,15 @@ pub struct ChartSeriesDataLabels {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub category_first: bool,
+    /// The widest line of a label as a share of the radius of its pie, or of
+    /// the shorter side of the chart for any other label; 0 is no limit.
+    /// Absent: the limits of Office. Internal; never set by DrawingML parsers.
+    #[serde(
+        default,
+        rename = "__widthShare",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub width_share: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_bold: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2282,7 +2289,7 @@ pub struct ChartErrBars {
 }
 
 /// Mirror of TS `SecondaryValueAxis`.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SecondaryValueAxis {

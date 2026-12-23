@@ -354,16 +354,17 @@ describe('paragraph acquisition cache', () => {
     const input = paragraphAcquisitionInput(paragraph, source);
     const base = options(services, { context: { ...context, baseRtl: true } });
     const admitted = { ...base, environment: { ...base.environment, nativeUnitMinimumBandPt: 468 } };
-    const hasMixed = (result: ReturnType<typeof acquireParagraphResult>) => result.layout.lines
+    // Directed units draw a word and its space apart, ordinary text together.
+    const drawsSpaces = (result: ReturnType<typeof acquireParagraphResult>) => result.layout.lines
       .flatMap(line => line.placements).filter(piece => piece.kind === 'text')
-      .flatMap(piece => piece.paintOps).some(op => /[ابت]/u.test(op.text) && /[A-Za-z]/u.test(op.text));
-    expect(hasMixed(acquireParagraphResult(input, admitted))).toBe(false);
+      .flatMap(piece => piece.paintOps).some(op => /[A-Za-z] /u.test(op.text));
+    expect(drawsSpaces(acquireParagraphResult(input, admitted))).toBe(false);
     // Same paragraph, dimensions and memo owner, but frame/intrinsic callers
     // do not supply the semantic body band. Both placement and line memos miss.
-    expect(hasMixed(acquireParagraphResult(input, base))).toBe(true);
+    expect(drawsSpaces(acquireParagraphResult(input, base))).toBe(true);
     const { acquireProjectableNativeUnits: _capability, ...ordinary } = services.text;
     const legacy = createLayoutServicesRuntimeView(services, { text: Object.freeze(ordinary) });
-    expect(hasMixed(acquireParagraphResult(input, { ...admitted,
+    expect(drawsSpaces(acquireParagraphResult(input, { ...admitted,
       environment: { ...admitted.environment, layoutServices: legacy } }))).toBe(true);
     const originalEngine = getDefaultBidiEngine();
     let bundles = 0;
@@ -378,11 +379,11 @@ describe('paragraph acquisition cache', () => {
     }) });
     const fresh = paragraphAcquisitionInput({ ...paragraph, runs: [...paragraph.runs] }, source);
     try {
-      expect(hasMixed(acquireParagraphResult(fresh, { ...admitted,
+      expect(drawsSpaces(acquireParagraphResult(fresh, { ...admitted,
         environment: { ...admitted.environment, layoutServices: changing } }))).toBe(true);
       expect(bundles).toBe(1);
       // The new lifecycle cannot hit the previous ordinary deferral snapshot.
-      expect(hasMixed(acquireParagraphResult(fresh, admitted))).toBe(false);
+      expect(drawsSpaces(acquireParagraphResult(fresh, admitted))).toBe(false);
     } finally { setBidiEngine(originalEngine); }
 
   });

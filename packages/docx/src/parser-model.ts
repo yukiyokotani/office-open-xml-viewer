@@ -196,6 +196,7 @@ function isListLabel(value: unknown): value is 'start' | 'end' | 'center' {
 interface InternalNoBreakHyphenWire {
   readonly __optionalHyphen?: boolean;
   readonly __rubyBaseContinuation?: boolean;
+  readonly __symbolCharacter?: boolean;
   /** Explicit advance (pt) of each U+0020, from producers other than DOCX. */
   readonly __spaceAdvancePt?: number;
   /** The run belongs to a list label emitted as leading runs by producers
@@ -237,7 +238,8 @@ export interface InternalDocParagraph extends DocParagraph {
    * measured text source (WORD_PAGE_BREAK_LINE_OCCUPANCY). */
   readonly __measuredText?: true;
   /** topLinePunct is on and the source paragraph of this piece (which may
-   *  be split at a page or column break) holds a tab or field result text,
+   *  be split at a page or column break) holds a positional tab or field
+   *  result text,
    *  which the topLinePunct layout scope leaves out. A parser fact, not
    *  part of the public paragraph. */
   readonly __topLinePunctSourceExcluded?: boolean;
@@ -2493,6 +2495,7 @@ export function paragraphAcquisitionInput(
         __noBreakHyphenOffsets: noBreakHyphenOffsets,
         __optionalHyphen: optionalHyphen,
         __rubyBaseContinuation: rubyBaseContinuation,
+        __symbolCharacter: symbolCharacter,
         __spaceAdvancePt: spaceAdvancePt,
         __listLabel: listLabel,
         ...publicRun
@@ -2508,6 +2511,7 @@ export function paragraphAcquisitionInput(
         ...structuredClone(publicRun),
         ...(optionalHyphen === true && run.type === 'text' ? { optionalHyphen: true } : {}),
         ...(rubyBaseContinuation === true && run.type === 'text' ? { rubyBaseContinuation: true } : {}),
+        ...(symbolCharacter === true && run.type === 'text' ? { symbolCharacter: true } : {}),
         ...(run.type === 'text' && typeof spaceAdvancePt === 'number'
           && Number.isFinite(spaceAdvancePt) && spaceAdvancePt >= 0 ? { spaceAdvancePt } : {}),
         ...(run.type === 'text' && isListLabel(listLabel) ? { listLabel } : {}),

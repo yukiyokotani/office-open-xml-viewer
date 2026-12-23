@@ -1407,8 +1407,8 @@ mod tests {
             r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:style val="11"/>
               <c:chart><c:plotArea>
                 <c:areaChart>{}</c:areaChart>
-                <c:lineChart><c:varyColors val="1"/>{}</c:lineChart>
-                <c:radarChart><c:radarStyle val="marker"/><c:varyColors val="1"/>{}</c:radarChart>
+                <c:pieChart><c:varyColors val="1"/>{}</c:pieChart>
+                <c:doughnutChart><c:varyColors val="1"/>{}</c:doughnutChart>
               </c:plotArea></c:chart></c:chartSpace>"#,
             series(0, 100),
             series(1, 3),
@@ -1444,6 +1444,40 @@ mod tests {
                 .as_deref(),
             Some(&[0, 1, 2, 3, 4][..]),
         );
+    }
+
+    /// Word, PowerPoint and Excel obey c:varyColors of an axis group only when
+    /// its series is the only one of the whole chart (control exports of bar +
+    /// line, bar + scatter, bar + bar and line + line).
+    #[test]
+    fn combined_axis_groups_have_no_point_domain() {
+        let group = |kind: &str, idx: usize| {
+            format!(
+                r#"<c:{kind}><c:varyColors val="1"/><c:ser><c:idx val="{idx}"/><c:order val="{idx}"/>
+                  <c:val><c:numLit><c:ptCount val="2"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt></c:numLit></c:val>
+                </c:ser></c:{kind}>"#
+            )
+        };
+        let point_domain = |groups: String| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>{groups}</c:plotArea></c:chart></c:chartSpace>"#
+            );
+            let document = chart_space_of(&xml);
+            parse_chart_part(
+                document.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("chart parses")
+            .classic_varying_point_chart_style_roles
+            .is_some()
+        };
+        assert!(point_domain(group("barChart", 0)));
+        assert!(point_domain(group("lineChart", 0)));
+        assert!(!point_domain(group("barChart", 0) + &group("lineChart", 1)));
+        assert!(point_domain(group("barChart", 0) + &group("pieChart", 1)));
     }
 
     /// §21.2.2.140 pie3DChart retains the canonical `pie` family plus the
@@ -2124,15 +2158,10 @@ mod tests {
             .classic_surface_band_styles
             .as_ref()
             .expect("filled Surface has a band-domain numeric role");
-        assert!(surface_numeric.by_band_count.is_none());
-        assert_eq!(
-            surface_numeric
-                .fixed
-                .as_ref()
-                .and_then(|style| style.fill_colors.as_ref())
-                .map(Vec::len),
-            Some(48),
-        );
+        assert!(surface_numeric.fixed.is_none());
+        let by_band_count = surface_numeric.by_band_count.as_ref().expect("counts");
+        assert_eq!(by_band_count.len(), 48);
+        assert_eq!(by_band_count[4].fill_colors.as_ref().map(Vec::len), Some(5),);
         let bands = model.surface_band_formats.as_ref().expect("band formats");
         let band = &bands[0];
         assert_eq!(band.idx, 0);
@@ -2179,7 +2208,7 @@ mod tests {
         let wireframe_numeric = wireframe
             .classic_surface_band_styles
             .as_ref()
-            .and_then(|styles| styles.fixed.as_ref())
+            .and_then(|styles| styles.by_band_count.as_ref()?.last())
             .expect("wireframe has a band-domain numeric role");
         assert!(wireframe_numeric.fill_colors.is_none());
         assert_eq!(
@@ -2434,27 +2463,27 @@ mod tests {
             style.fill_colors.as_ref().expect("fill colors")[index].clone()
         };
 
-        // Measured in PowerPoint for accent 1 = 4472C4: the first slice is
-        // shaded and the aggregate is tinted.
+        // Word, PowerPoint and Excel exports, accent 1 = 4472C4: the first slice
+        // is shaded and the aggregate is tinted.
         let six = data_point("ofPieChart", 6);
         assert_eq!(color(&six, 0).as_deref(), Some("3B64AD"));
         assert_eq!(color(&six, 1).as_deref(), Some("D26E2A"));
         assert_eq!(color(&six, 6).as_deref(), Some("8FA2D4"));
-        assert_eq!(six.fill_semantic_fallback_indices, None);
-        // Fewer points leave every slice, the aggregate too, on a plain accent.
-        assert_eq!(
-            color(&data_point("ofPieChart", 1), 0).as_deref(),
-            Some("4472C4")
-        );
-        assert_eq!(
-            color(&data_point("ofPieChart", 1), 1).as_deref(),
-            Some("ED7D31")
-        );
-        // Ordinary pies keep the semantic fallback.
-        assert_eq!(
-            data_point("pieChart", 7).fill_semantic_fallback_indices,
-            Some(vec![6])
-        );
+        // The aggregate itself is not counted: with five points every slice, the
+        // sixth one too, has a plain accent.
+        for (points, index, expected) in [(1, 0, "4472C4"), (1, 1, "ED7D31"), (5, 0, "4472C4")] {
+            assert_eq!(
+                color(&data_point("ofPieChart", points), index).as_deref(),
+                Some(expected)
+            );
+        }
+        // An ordinary pie follows the same rule.
+        for (points, index, expected) in [(5, 0, "4472C4"), (7, 0, "3B64AD"), (7, 6, "8FA2D4")] {
+            assert_eq!(
+                color(&data_point("pieChart", points), index).as_deref(),
+                Some(expected)
+            );
+        }
     }
 
     #[test]

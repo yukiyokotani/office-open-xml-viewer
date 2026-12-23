@@ -1,3 +1,4 @@
+use crate::find_internal_rel_target_by_type;
 use crate::parse_color;
 use crate::read_zip_string;
 use crate::types::*;
@@ -108,11 +109,25 @@ pub(crate) struct ParsedStyleProjection {
     pub(crate) chart_number_formats: crate::chart::ChartNumberFormatCache,
 }
 
+/// A package has "no more than one Styles part" (ECMA-376 §12.3.20). Without
+/// one the style sheet is empty. A part that the workbook declares but that is
+/// not there, or that cannot be read, stays an error.
+fn read_styles_part(archive: &mut crate::XlsxZip) -> Result<String, String> {
+    const PART: &str = "xl/styles.xml";
+    if archive.index_for_name(PART).is_none() {
+        let relationships = read_zip_string(archive, "xl/_rels/workbook.xml.rels")?;
+        if find_internal_rel_target_by_type(&relationships, "/styles").is_none() {
+            return Ok("<styleSheet/>".to_owned());
+        }
+    }
+    read_zip_string(archive, PART)
+}
+
 pub(crate) fn parse_styles(
     archive: &mut crate::XlsxZip,
     theme_colors: &[String],
 ) -> Result<ParsedStylesPart, String> {
-    let xml = read_zip_string(archive, "xl/styles.xml")?;
+    let xml = read_styles_part(archive)?;
     let doc = parse_guarded(&xml).map_err(|e| e.to_string())?;
 
     let normal_font_size = parse_normal_font_size(&doc);
@@ -153,7 +168,7 @@ pub(crate) fn parse_styles(
 pub(crate) fn parse_style_projection(
     archive: &mut crate::XlsxZip,
 ) -> Result<ParsedStyleProjection, String> {
-    let xml = read_zip_string(archive, "xl/styles.xml")?;
+    let xml = read_styles_part(archive)?;
     let doc = parse_guarded(&xml).map_err(|e| e.to_string())?;
     Ok(ParsedStyleProjection {
         default_font: parse_default_font(&doc),

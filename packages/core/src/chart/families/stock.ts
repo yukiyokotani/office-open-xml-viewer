@@ -27,6 +27,7 @@ import { chartColor, indexPointOverrides, applyClassicStyleLine, paintClassicVar
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import { chartDateAxisPlan, drawAxisTitles, drawCategoryTickLabel } from '../shared/axis.js';
+import { planCategoryLabels } from '../shared/category-label-plan.js';
 import { categoryPlotSpace } from '../shared/category-plot.js';
 import { chartDataTableCategoryWidth, chartDataTableSlots, measureChartDataTable, drawChartDataTable } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
@@ -40,7 +41,7 @@ import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selected
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleBarPaint, drawDropLineEnvelopes, chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { drawUpDownBars } from '../shared/line-decorations.js';
 import { drawChartMarker } from '../shared/markers.js';
-import { appendCurve, leavesPlot, paintWithin } from '../shared/geometry.js';
+import { appendCurve, leavesPlot, markRect, paintWithin } from '../shared/geometry.js';
 import { seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
 import { drawCategoryErrorBars } from '../shared/error-bars.js';
 
@@ -162,7 +163,7 @@ export function renderStockChart(
         value, sec.formatCode ?? null, chart.date1904, sec.displayUnits, chartFormatSections(sec),
         chart.regionalFormat,
       )) : [],
-    secFontPx, w, ptToPx,
+    secFontPx, ptToPx,
   );
 
   // ── Value-axis extent: across every series' plotted values (the hi-lo line
@@ -207,6 +208,11 @@ export function renderStockChart(
     px0, py0, pw, valLabelMaxW, secLabelMaxW, secLabelBandW, secondaryW, ...stockFrame
   } = space.frame(planStock(phEst), false, secSpace, { edges: true });
   let { ph } = stockFrame;
+  const labelled = chart.catAxisIsDate === true ? planCategoryLabels(ctx, chart, cats, catsNumeric, catAxFontPx, pw) : null;
+  if (labelled) {
+    renderStockChart(ctx, { ...chart, ...labelled }, r, ptToPx, shapeRotationDeg);
+    return;
+  }
   drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx, titleBand.lines);
   if (pw <= 0 || ph <= 0) {
     drawLegendForLayout(ctx, chart, leg, x, y, w, h, px0, py0, pw, ph, titleH + 2, ptToPx);
@@ -246,7 +252,7 @@ export function renderStockChart(
 
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
 
-  const plan = planStock(ph + space.turnedExtraPx);
+  const plan = planStock(ph + space.unscaledPx);
   if (plan.max - plan.min === 0) return;
   const toY = (v: number) => py0 + ph - plan.frac(v) * ph;
   const toYSecondary = secScale?.makeToY(py0, ph) ?? toY;
@@ -317,7 +323,7 @@ export function renderStockChart(
     );
   }
 
-  const valueRows = { x, y: py0, w, h: ph };
+  const valueRows = markRect(r, { x: px0, y: py0, w: pw, h: ph }, dateAxisPlan);
   // CT_StockChart/dropLines uses the same chart-line paint contract as line
   // and area charts. A stock drop line connects the category axis to the
   // envelope of every finite stock value at that category.
@@ -404,7 +410,7 @@ export function renderStockChart(
       if (v == null) continue;
       const cx = toX(ci);
       const cy = toYFor(s)(v);
-      if (leavesPlot(cy, py0, ph)) continue;
+      if (leavesPlot(cy, py0, ph) || leavesPlot(cx, px0, pw)) continue;
       const point = pointOverrides.get(ci);
       if (point?.markerSymbol === 'none' || (point?.markerSymbol == null && s.markerSymbol === 'none')) {
         continue;
@@ -532,7 +538,7 @@ export function renderStockChart(
         const symbol = effectiveMarkerSymbol(
           lineSeries, point, 'circle', seriesMarkersVisible,
         );
-        if (symbol === 'none' || leavesPlot(yOf(value), py0, ph)) continue;
+        if (symbol === 'none' || leavesPlot(yOf(value), py0, ph) || leavesPlot(toX(categoryIndex), px0, pw)) continue;
         drawChartMarker(
           ctx, chart, lineSeries, point, categoryIndex, toX(categoryIndex), yOf(value), symbol,
           point?.markerSize ?? lineSeries.markerSize ?? 5,
