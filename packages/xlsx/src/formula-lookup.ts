@@ -8,14 +8,15 @@ import {
 // (ECMA-376 Part 1 §18.17.7: CHOOSE, HLOOKUP, INDEX, LOOKUP, MATCH, VLOOKUP).
 
 /** One row or column of an area: `n` elements from `start`, `step` apart. A
- *  whole column has `size` elements, those past `n` equal to the last one. */
+ *  column stands for `size` elements, those past `n` equal to the last one, and
+ *  every row past the ones kept is the last one. */
 interface Vector { area: EvalArray; start: number; step: number; n: number; size: number }
 
 function column(area: EvalArray, c: number): Vector {
   return { area, start: c, step: area.cols, n: area.rows, size: area.height };
 }
 function row(area: EvalArray, r: number): Vector {
-  return { area, start: r * area.cols, step: 1, n: area.cols, size: area.cols };
+  return { area, start: Math.min(r, area.rows - 1) * area.cols, step: 1, n: area.cols, size: area.cols };
 }
 function at(v: Vector, i: number): EvalScalar {
   return v.area.at(v.start + Math.min(i, v.n - 1) * v.step);
@@ -217,7 +218,7 @@ function tableLookup(vertical: boolean): (args: EvalValue[]) => EvalScalar {
     const approximate = args.length < 4 || toBool(args[3]!);
     const line = vertical ? column : row;
     if (k < 1) return formulaError('#VALUE!');
-    if (k > (vertical ? table.cols : table.rows)) return formulaError('#REF!');
+    if (k > (vertical ? table.cols : table.height)) return formulaError('#REF!');
     const i = (approximate ? ascendingPosition : exactPosition)(value, line(table, 0));
     return i < 0 ? notFound() : at(line(table, k - 1), i);
   };
@@ -239,14 +240,14 @@ function match(args: EvalValue[]): EvalScalar {
 function lookup(args: EvalValue[]): EvalScalar {
   const value = lookupValue(args[0]!);
   const area = areaOf(args[1]!);
-  const line = area.cols > area.rows ? row : column;
+  const line = area.cols > area.height ? row : column;
   const i = ascendingPosition(value, line(area, 0));
-  if (args.length < 3) return i < 0 ? notFound() : at(line(area, (line === row ? area.rows : area.cols) - 1), i);
+  if (args.length < 3) return i < 0 ? notFound() : at(line(area, (line === row ? area.height : area.cols) - 1), i);
   const result = areaOf(args[2]!);
   if (Math.min(area.rows, area.cols) > 1 || Math.min(result.cols, result.rows) > 1) return notFound();
   if (i < 0) return notFound();
   // §18.17.7.202 requires both vectors to have the same size.
-  if (i >= result.length + result.more) throw new FormulaFailure('unsupported');
+  if (i >= Math.max(result.height, result.cols)) throw new FormulaFailure('unsupported');
   return result.at(Math.min(i, result.length - 1));
 }
 

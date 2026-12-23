@@ -164,14 +164,17 @@ describe('statistical functions', () => {
   ])('%s', (formula, expected) => expect(result(formula, data)).toEqual(expected));
 });
 
-// The results of Excel for Windows in a PDF export, too.
+// A PDF export of Excel for Windows settles these forms of SUMPRODUCT, COUNTIFS,
+// SUMIF, SUMIFS, LOOKUP and HLOOKUP.
 describe('areas longer than the data', () => {
   // A: 3 and 5 in rows 2 and 3, B: 2 and 4 in rows 1 and 2.
   const data = [[null, 2], [3, 4], [5]];
-  // A cell that no formula names, in or below the last row of the areas.
+  // D to H: a table of two rows, wider than the rows that hold data.
+  const table = [[1, 10, 20, 30, 40], [2, 11, 21, 31, 41]];
+  // A cell that no formula but the last LOOKUP names, in or below the last row of the areas.
   const strays = [0, 101, 5001, 60_000].map((row) => {
-    const at = sheet(data);
-    if (row) at.cellIndex.set(`${row}:8`, { row, col: 8, styleIndex: 0, value: cellValue(1) });
+    const at = sheet(data.map((values, r) => [values[0]!, values[1] ?? null, null, ...table[r] ?? []]));
+    if (row) at.cellIndex.set(`${row}:9`, { row, col: 9, styleIndex: 0, value: cellValue(1) });
     return at;
   });
 
@@ -187,6 +190,9 @@ describe('areas longer than the data', () => {
     // The rows left out count.
     ['SUMPRODUCT(--($A$1:$A$5000=""))', 4998], ['SUMPRODUCT(($B$7000:$B$99000="")*1)', 92_001], ['SUMPRODUCT($A$1:$A$5000,1/(ROW($A$1:$A$5000)<>5000))', '#DIV/0!'],
     ['SUMPRODUCT($A$1:$A$5000,$B$1:$B$4999)', '#VALUE!'],
+    // An area wider than high is searched along its first row.
+    ['LOOKUP(2,$D:$H)', 41], ['LOOKUP(25,$D:$H)', 41], ['LOOKUP(15,$D$1:$F$2)', 11], ['LOOKUP(15,$D$1:$F$3)', 21], ['LOOKUP(15,$1:$4000)', null],
+    ['HLOOKUP(10,$D:$F,2,FALSE)', 11], ['HLOOKUP(10,$D:$F,4000,FALSE)', null], ['HLOOKUP(10,$D$1:$F$3000,3001,FALSE)', '#REF!'],
   ])('%s, whatever else the sheet holds', (formula, expected) => {
     expect(strays.map((at) => result(formula, at))).toEqual(strays.map(() => expected));
   });
