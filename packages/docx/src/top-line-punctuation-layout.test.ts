@@ -306,16 +306,15 @@ describe('topLinePunct through the parser and layout', () => {
     expect(lineContents(body(36, true))).not.toEqual(lineContents(body(36, false)));
   });
 
-  it('leaves a justified mode-15 line led by a zero-width space at the plain measure (known gap)', () => {
-    // Justified admission takes the ZWSP and the opener as one candidate
-    // before the line-start decision sees the opener, so the line is laid
-    // out in the plain measure, as without the rule: under-compression.
+  it('gives a justified mode-15 line led by a zero-width space the half cell of its opener', () => {
+    // （甲 乙 is 5pt narrower with the rule and then fits its 36pt band.
     const mode15 = '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>';
     const rPr = (extra = '') => `<w:rPr>${extra}<w:sz w:val="40"/><w:lang w:val="en-US" w:eastAsia="ja-JP"/></w:rPr>`;
     const body = (top: boolean) => `<w:p><w:pPr>${top ? '<w:topLinePunct/>' : ''}<w:ind w:right="8640"/><w:jc w:val="both"/></w:pPr>`
       + `<w:r>${rPr('<w:b/>')}<w:t>​</w:t></w:r><w:r>${rPr()}<w:t xml:space="preserve">（甲 </w:t></w:r>`
       + `<w:r>${rPr()}<w:t>乙</w:t></w:r></w:p>`;
-    expect(lineContents(body(true), mode15)).toEqual(lineContents(body(false), mode15));
+    expect(lineContents(body(true), mode15)).toEqual(['\u200b（甲 乙']);
+    expect(lineContents(body(false), mode15)).toEqual(['\u200b（甲 ', '乙']);
   });
 
   it('compresses only a mark that is a grapheme cluster of its own', () => {

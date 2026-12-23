@@ -297,11 +297,11 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
     expect(texts[0]).toBe('甲'.repeat(19));
   });
 
-  it('admits a closing mark after spaces by the compression of the line\'s marks', () => {
+  it('admits a closing mark after spaces by what the spaces and marks of the line give', () => {
     // Bracketed words with kept spaces in a justified paragraph: 甲甲甲（ 幅
-    // ）甲甲、甲甲（ mm ） is 165pt; its spaces, ） and 、 and half of the last
-    // ） take the 17-19pt it exceeds a 146-148pt band by, so that ） stands
-    // inside with half its cell (WORD_LINE_END_PUNCTUATION_OVERHANG) and the
+    // ）甲甲、甲甲（ mm ） is 160pt; its spaces (5pt), ） and 、 (5pt each) take
+    // the 12-14pt it exceeds a 146-148pt band by, so that the last ） stands
+    // inside with its whole cell (WORD_MODE15_JUSTIFIED_SHARES) and the
     // bracketed word ends line 1, and the paragraph keeps the per-language tables: （ ends no line
     // (WORD_KINSOKU_TABLES across U+0020 spaces) but moves down with 1 ）.
     for (const bandPt of [146, 147, 148]) {
@@ -312,7 +312,7 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
       expect(texts).toEqual(['甲甲甲（ 幅 ）甲甲、甲甲（ mm ）', `とする。${'甲'.repeat(9)}`, '（ 1 ）で変わらない。']);
       const mark = node.lines[0]!.placements.at(-1)!;
       if (mark.kind !== 'text' || mark.text !== '）') throw new Error('no mark of its own');
-      expect(mark.origin.xPt).toBeCloseTo(72 + bandPt - 5, 6);
+      expect(mark.origin.xPt).toBeCloseTo(72 + bandPt - 10, 6);
     }
   });
 
@@ -443,5 +443,71 @@ describe('WORD_LINE_END_PUNCTUATION_OVERHANG', () => {
     expect(first(`かな${text.slice(8)}`, 1.25, { control })).toBe(`かな${text.slice(8)}`);
     expect(first(`かな${text.slice(8)}`, 1.5, { control })).not.toContain('丙');
     expect(first(text, 1)).not.toBe(text);
+  });
+});
+
+describe('WORD_MODE15_JUSTIFIED_SHARES', () => {
+  // Word's own numbers: 12pt MS Mincho has the cells of this measurer, 12pt
+  // for an ideograph or a mark and 6pt for U+0020.
+  const run12 = (text: string, extra = '') => run(text, 'ja-JP', extra).replace('w:sz w:val="40"', 'w:sz w:val="24"');
+  const naturalPt = (text: string) => [...text].reduce((sum, character) => sum + (character === ' ' ? 6 : 12), 0);
+  const firstLine = (runs: string, bandPt: number, options: { jc?: string; pPr?: string; control?: string } = {}) => {
+    const node = layout(paragraph(runs, { bandPt, ...options }), '', settings(options.control))[0]!
+      .layers.body.find((item) => item.kind === 'paragraph');
+    if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+    return node.lines[0]!.placements.flatMap((piece) => piece.kind === 'text' ? [{ text: piece.text, x: piece.origin.xPt }] : []);
+  };
+  const keeps = (text: string, overPt: number, options?: Parameters<typeof firstLine>[2], runs = run12(`${text}\u5348\u672a\u7533\u9149`)) =>
+    firstLine(runs, naturalPt(text) - overPt, options).map((piece) => piece.text).join('').trimEnd() === text;
+
+  const LINES: readonly (readonly [string, number, number])[] = [
+    // The line, the largest overflow Word keeps and the smallest it does not.
+    ['甲乙丙丁戊己庚辛 壬癸子丑寅卯辰巳', 1.5, 1.75],
+    ['甲乙丙 丁戊己 庚辛壬 癸子丑 寅卯辰巳', 3.25, 3.5],
+    ['甲乙丙 丁戊己 庚辛壬 癸子丑 寅卯辰 巳', 6, 6.25],
+    ['甲乙丙丁戊己、辛 壬癸子丑寅卯辰巳', 6.75, 7],
+    ['甲乙丙 丁、己 庚、壬 癸子丑 寅卯辰巳', 6.5, 6.75],
+    ['甲乙丙丁 戊、庚辛 壬、子 丑寅卯辰 巳', 10.75, 11],
+  ];
+
+  it.each(LINES)('keeps the last character of %s as far as Word does', (text, kept, moved) => {
+    expect(keeps(text, kept)).toBe(true);
+    expect(keeps(text, moved)).toBe(false);
+    expect(keeps(text, kept, { jc: 'distribute' })).toBe(true);
+    expect(keeps(text, moved, { jc: 'distribute' })).toBe(false);
+  });
+
+  it('does not depend on formatting seams', () => {
+    for (const [text, kept, moved] of LINES) {
+      const runs = [...`${text}午未申酉`].map((character, index) => run12(character, index % 2 ? '<w:color w:val="C00000"/>' : '')).join('');
+      expect(keeps(text, kept, {}, runs), text).toBe(true);
+      expect(keeps(text, moved, {}, runs), text).toBe(false);
+    }
+  });
+
+  it('takes a number after an ideograph whole', () => {
+    // 3 spaces give 4.5; without the number the line leaves 18 - C.
+    const text = '甲乙丙 丁戊己庚 辛壬癸 子丑寅123';
+    const off = { pPr: '<w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/>' };
+    const line = (overPt: number) => firstLine(run12(`${text}午未申酉`), naturalPt(text) - 18 - overPt, off).map((piece) => piece.text).join('');
+    expect(line(4.5)).toBe(text);
+    expect(line(4.75)).toBe('甲乙丙 丁戊己庚 辛壬癸 子丑寅');
+  });
+
+  // Hanging or not, the overflow, and Word's x of 丙, of the second U+0020 and
+  // of 己.
+  it.each([
+    [true, 3, [103.6, 139.6, 147.1]], // half of ）, the rest widens the spaces
+    [true, 7.5, [100.5, 134.2, 138.6]], // the spaces, then 、
+    [true, 16.5, [100.5, 132.7, 137.2]], // half of ）, the spaces, then 、
+    [true, 18, [100.5, 132, 136.5]], // ） hangs
+    [false, 3, [102, 138, 144]], // ） alone
+    [false, 7.5, [101.3, 137.3, 142.6]], // half of ）, then the spaces
+    [false, 16.5, [100.5, 132.7, 137.2]],
+  ])('sets the parts of a narrowed line (overflowPunct %s, %d pt)', (hang, overPt, expected) => {
+    const text = '甲乙 丙、戊 己、辛壬癸子丑寅卯辰巳）';
+    const line = firstLine(run12(`${text}午未申酉`), naturalPt(text) - overPt, { pPr: hang ? '' : '<w:overflowPunct w:val="0"/>' });
+    expect(line.map((piece) => piece.text)).toEqual(['甲乙', ' ', '丙、戊', ' ', '己、辛壬癸子丑寅卯辰巳）']);
+    expected.forEach((x, order) => expect(Math.abs(line[order + 2]!.x - x)).toBeLessThan(0.25));
   });
 });

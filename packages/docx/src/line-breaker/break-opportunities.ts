@@ -64,7 +64,8 @@ import {
 } from './text-runs.js';
 import { LINE_FIT_EPSILON_PX, fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
 import { closesLeadingBlank, isTabBoundary, onDemandCandidateCellPx, onDemandCentredEndPx, onDemandLineFacts, onDemandOverhangAdmits, onDemandPrefixFacts, onDemandUnitFacts, settledCompressionPx, trailingLatinWordStart, type OnDemandFacts } from './punctuation-on-demand.js';
-import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, latinSpacesMayNarrow, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, markMayHang, type PassOperationState, latinSpacePieceEligible } from './pass-operations.js';
+import { justifiedShares, justifiedSharesApply } from './justified-shares.js';
+import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, measuredPrefix, kernedSpacePairAdvance, latinSpacesMayNarrow, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, markMayHang, type PassOperationState, latinSpacePieceEligible } from './pass-operations.js';
 
 /** The iterator reads only its declared slice of the explicit pass state. */
 export type BreakOpportunityIteratorContext = Pick<
@@ -105,6 +106,7 @@ export type BreakOpportunityIteratorContext = Pick<
   | 'strAdvance'
   | 'justifiedCompression'
   | 'justifiedCompressionAdmissionOnly'
+  | 'justifiedSharesApply'
   | 'lineFit'
   | 'isJustified'
   | 'stretchLastLine'
@@ -1589,6 +1591,11 @@ function onDemandUnitOverflow(
       visible.pop();
     }
   }
+  if (!breakerState.punctuationOverhangs) {
+    const shares = justifiedShares(context, visible.map(({ segment, text }) =>
+      'text' in segment ? measuredPrefix(context, segment, text) : segment));
+    if (shares) return shares.admitted ? shares.overflowPx : undefined;
+  }
   const facts = onDemandUnitFacts(breakerState.currentLine, visible, scale, context.characterGrid);
   // The candidate cell is the unit's last grapheme, or the whole Latin word
   // that ends it, across formatting seams within the unit and back into the
@@ -2721,6 +2728,27 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       mixedSpaceExtended = true;
     }
   }
+  // WORD_MODE15_JUSTIFIED_SHARES decides every prefix of a justified mode-15
+  // line that holds U+0020. A mark that may hang gives its whole cell, so a
+  // longer prefix may be admitted where a shorter one is not; none is once
+  // the line cannot give the overflow.
+  let sharesDecide = false;
+  let sharedHead: Readonly<{ text: string; overflowPx: number }> | undefined;
+  if (!mixedSpaceExtended && breakerState.currentLine.length > 0 && justifiedSharesApply(context)) {
+    const naturalLength = allChars.slice(0, naturalRawSplit).join('').length;
+    for (const offset of graphemeClusterOffsets(s.text)) {
+      if (offset <= naturalLength) continue;
+      const text = s.text.slice(0, offset);
+      const shares = justifiedShares(context, [measuredPrefix(context, s, text)]);
+      sharesDecide ||= shares !== undefined;
+      if (shares === undefined || shares.overflowPx > shares.shrinkPx + 1e-6) break;
+      if (shares.admitted && legalTextSplitAtOrBefore(s, offset, 0) === offset
+        && !(kinsoku.enabled && textBreakForbidden(text, s.text.codePointAt(offset), kinsoku, undefined))) {
+        sharedHead = { text, overflowPx: shares.overflowPx };
+      }
+    }
+    if (sharedHead) rawPrefix = sharedHead.text;
+  }
   // WORD_JUSTIFIED_INTERWORD_COMPRESSION: on a justified mode-15 line a CJK
   // prefix is admitted like a whole unit, by the line's compressible gaps
   // (U+0020 and WORD_EAST_ASIAN_AUTO_SPACE). Admission is monotone in the
@@ -2728,7 +2756,7 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   let justifiedExtended = false;
   // Only a line holding an automatic gap: other prefixes keep their
   // established natural CJK fit.
-  if (!mixedSpaceExtended && breakerState.currentLine.length > 0 && justifiedCompressionApplies(context)
+  if (!mixedSpaceExtended && !sharesDecide && breakerState.currentLine.length > 0 && justifiedCompressionApplies(context)
     && (leadingAutoSpacePx(context, s) > 0 || breakerState.currentLine.some((item) =>
       'text' in item && (item.autoSpaceLeadingPx ?? 0) > 0))) {
     const characters = [...s.text];
@@ -2765,7 +2793,7 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   let punctuationOverflowOf: ((head: string) => number) | undefined;
   // The rule admits nothing without a mark: a line holding none, continued by
   // a segment holding none, skips the per-prefix setup.
-  const lineFacts = !mixedSpaceExtended && !justifiedExtended && context.widthPolicy === 'bounded'
+  const lineFacts = !mixedSpaceExtended && !justifiedExtended && !sharesDecide && context.widthPolicy === 'bounded'
     && breakerState.punctuationMarksSeen && breakerState.currentWidth <= 2 * availW()
     ? onDemandLineFacts(breakerState.currentLine, scale, characterGrid) : undefined;
   if (lineFacts !== undefined
@@ -2879,6 +2907,11 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     mixedSpaceExtended = needsShrink(prefix);
   }
   let justifiedOverflow = 0;
+  if (sharedHead) {
+    const extended = prefix === sharedHead.text ? undefined : justifiedShares(context, [measuredPrefix(context, s, prefix)]);
+    if (!extended?.admitted) prefix = sharedHead.text;
+    justifiedOverflow = extended?.admitted ? extended.overflowPx : sharedHead.overflowPx;
+  }
   if (justifiedExtended) {
     // The final head (after kinsoku and hanging) is itself admitted, or the
     // checked head, or the natural break.

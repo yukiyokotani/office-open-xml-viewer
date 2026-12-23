@@ -39,6 +39,7 @@ import {
   WORD_PICTURE_BULLET_LINE_PARTICIPATION,
   WORD_TAB_ONLY_LINE_MARK_HEIGHT,
   wordJustifiedInterwordCompressionApplies,
+  wordJustifiedSharesApply,
   wordJustifiedLineFit,
   wordUnmarkedArabicKashidaChargesSourceSpace,
   wordInlineDrawingRunLeadingApplies,
@@ -915,6 +916,7 @@ export function measureParagraph(
         ? {
             lineEndIdeographicSpaceHangs: paragraph.wordWrap !== false,
             admissionOnly: paragraph.alignment === 'distribute' || paragraph.alignment === 'lowKashida',
+            shares: wordJustifiedSharesApply(paragraph.alignment, compat),
           }
         : false,
       chargeArabicSourceSpace && lineFit ? { ...lineFit, rtlVisiblePrefix: false } : lineFit,

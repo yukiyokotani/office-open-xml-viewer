@@ -1,0 +1,152 @@
+// WORD_MODE15_JUSTIFIED_SHARES: a justified line of compatibility mode 15 that
+// mixes East Asian text with U+0020 is narrowed by its spaces, by the marks of
+// punctuation-on-demand.ts and by its automatic gaps together. One admission
+// serves a whole unit, a joined group and a split prefix; the closed line is
+// narrowed by the same parts (pass-operations.ts settleJustifiedShares).
+
+import { graphemeClusterOffsets, isCjkBreakChar } from '@silurus/ooxml-core';
+import { wordJustifiedLineShrink, wordJustifiedSharesAdmit } from '../layout/line-compatibility.js';
+import { charScaleFactor, leadingAutoSpacePx } from './advance.js';
+import { textBreakForbidden } from './kinsoku.js';
+import { lineGapModel, type LineGapModel } from './line-gaps.js';
+import type { LayoutSeg, LayoutTextSeg } from './model.js';
+import { gapSegment, justifiedCompressionApplies, markMayHang, type PassOperationState } from './pass-operations.js';
+import { isTabBoundary, onDemandUnitFacts } from './punctuation-on-demand.js';
+
+type State = Pick<PassOperationState, 'breakerState' | 'strAdvance' | 'availW' | 'scale' | 'characterGrid'
+  | 'kinsoku' | 'overflowPunct' | 'cjkClosingMarkHang' | 'justifiedCompression' | 'justifiedSharesApply' | 'baseRtl' | 'widthPolicy'
+  | 'lineEndIdeographicSpaceHangs'>;
+
+/** One grapheme cluster of the line, or an item that is not text. */
+interface Cell { readonly item: number; readonly start: number; readonly end: number; readonly text?: string }
+
+const eastAsian = (text: string | undefined): boolean => text !== undefined && isCjkBreakChar(text.codePointAt(0)!);
+
+/** Whether the line may end between two clusters because one of them is East
+ * Asian (§17.3.1.16). */
+function eastAsianBreak(state: Pick<State, 'kinsoku'>, before: string, after: string): boolean {
+  return (eastAsian(before) || eastAsian(after))
+    && !(state.kinsoku.enabled && textBreakForbidden(before, after.codePointAt(0), state.kinsoku, undefined));
+}
+
+/** {@link eastAsianBreak} at the seam between two segments. */
+export function mayBreakBetween(state: Pick<State, 'kinsoku'>, before: LayoutSeg, after: LayoutSeg): boolean {
+  if (!('text' in before) || !('text' in after) || after.joinPrev || after.hardJoinPrev) return false;
+  const last = [...before.text.slice(-2)].at(-1);
+  return last !== undefined && after.text !== '' && eastAsianBreak(state, last, after.text);
+}
+
+/** The paragraphs of WORD_MODE15_JUSTIFIED_SHARES. */
+export function justifiedSharesApply(state: Pick<State, 'justifiedSharesApply' | 'justifiedCompression' | 'baseRtl'
+  | 'widthPolicy' | 'characterGrid'>): boolean {
+  return state.justifiedSharesApply === true && justifiedCompressionApplies(state);
+}
+
+export function holdsEastAsianText(items: readonly LayoutSeg[]): boolean {
+  return items.some((item) => 'text' in item && [...item.text].some(eastAsian));
+}
+
+/** Whether {@link WORD_MODE15_JUSTIFIED_SHARES} decides a line of East Asian
+ * text: one with U+0020 between text or with marks and no automatic gap. */
+export function sharesDecideLine(spacesPx: number, facts: Readonly<{ marks: number; gaps: number }>): boolean {
+  return spacesPx > 1e-9 || (facts.marks > 0 && facts.gaps === 0);
+}
+
+/** What follows the last tab of the line, without the spaces that end it. */
+function visibleCells(items: readonly LayoutSeg[]): Cell[] {
+  const cells: Cell[] = [];
+  items.forEach((item, index) => {
+    if (isTabBoundary(item)) cells.length = 0;
+    if (!('text' in item)) {
+      cells.push({ item: index, start: 0, end: 0 });
+      return;
+    }
+    if (item.text.length === 0) return;
+    const starts = [0, ...graphemeClusterOffsets(item.text), item.text.length];
+    for (let at = 0; at + 1 < starts.length; at += 1) {
+      const [start, end] = [starts[at]!, starts[at + 1]!];
+      cells.push({ item: index, start, end, text: item.text.slice(start, end) });
+    }
+  });
+  while (cells.at(-1)?.text === ' ') cells.pop();
+  return cells;
+}
+
+/** Judge the line with `unit` after it (text segments, each at its measured
+ * width): undefined where another rule decides. `shrinkPx` is what the line can
+ * give for its overflow. */
+export function justifiedShares(state: State, unit: readonly LayoutSeg[]): {
+  readonly overflowPx: number; readonly shrinkPx: number; readonly admitted: boolean; readonly model: LineGapModel;
+} | undefined {
+  const { breakerState: breaker, scale } = state;
+  if (!justifiedSharesApply(state) || breaker.currentLine.length === 0 || unit.some((item) => !('text' in item))) return undefined;
+  if (breaker.justifiedGapModel?.segmentCount !== breaker.currentLine.length) {
+    breaker.justifiedGapModel = lineGapModel(breaker.currentLine.map((item) => gapSegment(state, item)), undefined, false);
+  }
+  const model = lineGapModel(unit.map((item) => gapSegment(state, item)), breaker.justifiedGapModel, false);
+  const overflowPx = model.visibleWidthPx - state.availW();
+  const items: LayoutSeg[] = [...breaker.currentLine, ...unit];
+  if (!holdsEastAsianText(items)) return undefined;
+  const cells = visibleCells(items);
+  const last = cells.at(-1);
+  if (last?.text === undefined) return undefined;
+  const widthPx = (from: number, to: number): number => {
+    let sum = 0;
+    for (let at = from; at < to;) {
+      const { item, start } = cells[at]!;
+      while (at + 1 < to && cells[at + 1]!.item === item) at += 1;
+      const segment = items[item] as LayoutTextSeg;
+      sum += state.strAdvance(segment, segment.text.slice(0, cells[at]!.end))
+        - (start > 0 ? state.strAdvance(segment, segment.text.slice(0, start)) : 0);
+      at += 1;
+    }
+    return sum;
+  };
+  const lastItem = items[last.item] as LayoutTextSeg;
+  // A last mark that may hang gives its whole cell, any other half of it.
+  const hangs = markMayHang(state, lastItem, last.text, () => last.start, cells.at(-2)?.text, () => undefined);
+  const lastInUnit = last.item - breaker.currentLine.length;
+  if (lastInUnit < 0) return undefined;
+  const facts = onDemandUnitFacts(breaker.currentLine, unit.slice(0, lastInUnit + 1).map((segment, index) => ({
+    segment, text: index < lastInUnit ? (segment as LayoutTextSeg).text : lastItem.text.slice(0, hangs ? last.start : last.end),
+  })), scale, state.characterGrid);
+  const spacesPx = model.S - facts.gaps;
+  if (!sharesDecideLine(spacesPx, facts)) return undefined;
+  const shrinkPx = wordJustifiedLineShrink({ spaces: spacesPx, marks: facts.capacity - facts.gaps, gaps: facts.gaps })
+    + (hangs ? widthPx(cells.length - 1, cells.length) : 0);
+  if (!(overflowPx > 0)) return { overflowPx: 0, shrinkPx, admitted: true, model };
+  if (overflowPx > shrinkPx + 1e-6) return { overflowPx, shrinkPx, admitted: false, model };
+  // What would move to the next line, back to the last place the line may end.
+  let first = cells.length - 1;
+  for (; first > 0; first -= 1) {
+    const [before, cell] = [cells[first - 1]!, cells[first]!];
+    if (before.text === undefined || before.text === ' ' || eastAsianBreak(state, before.text, cell.text!)) break;
+    const segment = items[cell.item] as LayoutTextSeg;
+    if (cell.start === 0 && cell.item === breaker.currentLine.length && !segment.joinPrev && !segment.hardJoinPrev) break;
+  }
+  let end = first;
+  while (end > 0 && cells[end - 1]!.text === ' ') end -= 1;
+  const separatorPx = widthPx(end, first);
+  const gapPx = first > 0 && cells[first]!.start === 0 ? leadingAutoSpacePx(state, items[cells[first]!.item] as LayoutTextSeg) : 0;
+  let neighbourEmPx = 0;
+  let previous: Cell | undefined;
+  for (let at = 0; at < end; at += 1) {
+    const cell = cells[at]!;
+    if (cell.text === ' ') continue;
+    if (eastAsian(cell.text) && eastAsian(previous?.text)) {
+      const segment = items[cell.item] as LayoutTextSeg;
+      neighbourEmPx += (segment.fontSize * charScaleFactor(segment) + (segment.charSpacing ?? 0)) * scale;
+    }
+    previous = cell;
+  }
+  return {
+    overflowPx, shrinkPx, model,
+    admitted: wordJustifiedSharesAdmit({
+      overflow: overflowPx,
+      shrink: shrinkPx,
+      room: widthPx(end, cells.length) - overflowPx,
+      gaps: Math.max(0, model.S - separatorPx - gapPx),
+      neighbourEms: neighbourEmPx,
+    }),
+  };
+}

@@ -112,6 +112,8 @@ export interface LineBreakerPassInput {
   readonly justifiedCompression?: boolean;
   /** Acquisition-only capability: no unused positive-expansion gap plan. */
   readonly justifiedCompressionAdmissionOnly?: boolean;
+  /** The paragraph is one of WORD_MODE15_JUSTIFIED_SHARES. */
+  readonly justifiedSharesApply?: boolean;
   /** A line-end U+3000 hangs from the visible fit (WORD_LINE_END_SPACE_HANGS). */
   readonly lineEndIdeographicSpaceHangs?: boolean;
   /** WORD_KASHIDA_LINE_FIT: a bounded line's text may fill `fraction` of its

@@ -27,6 +27,8 @@ export type JustifiedCompressionOption = boolean | Readonly<{
   lineEndIdeographicSpaceHangs: boolean;
   /** No positive-expansion plan: acquire gap work only for contraction. */
   admissionOnly?: boolean;
+  /** Lines with East Asian text follow WORD_MODE15_JUSTIFIED_SHARES. */
+  shares?: boolean;
 }>;
 
 export function layoutLines(
@@ -230,6 +232,7 @@ export function layoutLines(
     justifiedCompression: justifiedCompression !== false,
     justifiedCompressionAdmissionOnly: typeof justifiedCompression === 'object'
       && justifiedCompression.admissionOnly === true,
+    justifiedSharesApply: typeof justifiedCompression === 'object' && justifiedCompression.shares === true,
     lineEndIdeographicSpaceHangs: typeof justifiedCompression === 'object'
       ? justifiedCompression.lineEndIdeographicSpaceHangs
       : justifiedCompression,
