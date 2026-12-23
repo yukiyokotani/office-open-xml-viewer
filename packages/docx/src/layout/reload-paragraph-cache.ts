@@ -80,8 +80,9 @@ const records = new Map<string, ParagraphRecord>();
 const facts = new Map<string, number>();
 /** Shorthands measured at the reference em, by service fact (see
  * {@link ReloadParagraphSession.noteReferenceFont}), known before a result
- * that depends on them is kept. */
-const referenceFonts = new Map<number, Set<string>>();
+ * that depends on them is kept, and counted with the facts. A set is replaced,
+ * never changed: a session has adopted the very set it knows. */
+const referenceFonts = new Map<number, ReadonlySet<string>>();
 let retainedBytes = 0;
 let factBytes = 0;
 let factSerial = 0;
@@ -92,6 +93,7 @@ let expiry: ReturnType<typeof setTimeout> | undefined;
 function clear(): void {
   records.clear();
   facts.clear();
+  referenceFonts.clear();
   retainedBytes = 0;
   factBytes = 0;
 }
@@ -103,7 +105,6 @@ function release(holder: object): void {
     // Nothing may be kept after this: no timer would drop it again.
     for (const session of openSessions) session.discardNoted();
     clear();
-    referenceFonts.clear();
   }, RETENTION_MS);
 }
 
@@ -123,6 +124,19 @@ function factNumber(value: string): number {
     retainedBytes += bytes;
   }
   return number;
+}
+
+function keepReferenceFonts(services: number, fonts: ReadonlySet<string>): void {
+  let added = [...fonts].filter((font) => !referenceFonts.get(services)?.has(font));
+  if (added.length === 0) return;
+  const bytesOf = (): number => added.reduce((sum, font) => sum + 8 + stringBytes(font), 0);
+  if (factBytes + bytesOf() > MAX_FACT_BYTES) {
+    clear();
+    added = [...fonts];
+  }
+  referenceFonts.set(services, new Set([...referenceFonts.get(services) ?? [], ...added]));
+  factBytes += bytesOf();
+  retainedBytes += bytesOf();
 }
 
 function drop(content: string, record: ParagraphRecord): void {
@@ -353,7 +367,7 @@ export class ReloadParagraphSession {
   private readonly notedPlacements = new Map<ParagraphAcquisitionInput, Note[]>();
   private settling: ReturnType<typeof setTimeout> | undefined;
   private readonly fonts = new Set<string>();
-  private adoptedFonts = 0;
+  private adoptedFonts: ReadonlySet<string> | undefined;
 
   constructor(private readonly options: ReloadParagraphSessionOptions) {
     const deadline = performance.now() + HANDOVER_MS;
@@ -383,8 +397,8 @@ export class ReloadParagraphSession {
    * size. False when this document decides otherwise. */
   private adoptReferenceFonts(): boolean {
     const fonts = referenceFonts.get(this.services());
-    if (!fonts || fonts.size === this.adoptedFonts) return true;
-    this.adoptedFonts = fonts.size;
+    if (!fonts || fonts === this.adoptedFonts) return true;
+    this.adoptedFonts = fonts;
     for (const font of fonts) if (!this.options.usesReferenceEm(font)) return this.usable = false;
     return true;
   }
@@ -470,11 +484,6 @@ export class ReloadParagraphSession {
       if (note.placed && !(handle.lines && retainedBytes > SPARE_BYTES)) this.set(handle, handle.placed, withoutSegments(note.placed));
     };
     try {
-      if (usable && this.fonts.size > 0) {
-        let fonts = referenceFonts.get(this.services());
-        if (!fonts) referenceFonts.set(this.services(), fonts = new Set());
-        for (const font of this.fonts) fonts.add(font);
-      }
       while (this.notedLines.length > 0) {
         if (performance.now() > deadline) return false;
         keep(this.notedLines.shift()!);
@@ -548,6 +557,8 @@ export class ReloadParagraphSession {
   }
 
   private set(handle: ReloadParagraphHandle, key: string, value: object): void {
+    // The key is complete, so nothing drops the fonts again before the result.
+    keepReferenceFonts(this.services(), this.fonts);
     let record = records.get(handle.content);
     if (record?.variants.has(key)) return;
     let bytes = stringBytes(key) + (record ? 0 : stringBytes(handle.content));

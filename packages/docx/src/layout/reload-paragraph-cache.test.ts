@@ -487,6 +487,23 @@ describe('reuse of paragraph measurements by the next document', () => {
     expect(reloadParagraphCacheUsage()).toEqual({ paragraphs: 0, bytes: 0 });
   });
 
+  it('counts the shorthands it keeps for the reference em, and drops them with the rest', () => {
+    const fonts = Array.from({ length: 100 }, (_, index) => `10px ${'x'.repeat(10_000)}${index}`);
+    let most = 0;
+    for (let round = 0; round < 12; round++) {
+      const document = load({ serviceFacts: round, usesReferenceEm: () => true });
+      for (const font of fonts) document.session.noteReferenceFont(font);
+      const before = reloadParagraphCacheUsage().bytes;
+      acquire(document, paragraphOf());
+      vi.advanceTimersByTime(SETTLED_MS);
+      const { bytes } = reloadParagraphCacheUsage();
+      if (round === 0) expect(bytes - before).toBeGreaterThan(1_000_000);
+      most = Math.max(most, bytes);
+    }
+    // Twelve such sets are 12 MB, more than the quarter that facts may take.
+    expect(most).toBeLessThan(MAX_RETAINED_BYTES / 4 + 500_000);
+  });
+
   it('does not run the numbers of two facts together', async () => {
     // A module of its own, so that the numbers are known: services 1 with
     // classes 22 and services 12 with classes 2 differ.
