@@ -9458,6 +9458,45 @@ fn level_frame_cascade(
     cascade.frame_pr
 }
 
+/// Whether the paragraph ends a section (§17.6.17) and holds nothing but its
+/// mark. ECMA-376 does not say that such a paragraph differs from any other
+/// empty one, but Word shows nothing of it: no number or picture bullet, no
+/// border and no shading, and the next paragraph of the list takes the number
+/// it would have had. An empty paragraph that ends no section keeps them all.
+/// Windows Word 16.0 PDF exports: number, picture bullet, box border and
+/// shading, each without a page break, with pageBreakBefore and after a page
+/// break (mode 15, all but the picture bullet also mode 14); continuous and
+/// evenPage starts. An empty run, a run with properties only, empty text, a
+/// bookmark and a layout-cache hint leave the mark alone; hidden text, a space,
+/// a tab, a break and a floating picture do not. After a table, and where the
+/// mark is all of its section, Word keeps the shading only; it is left out here
+/// too.
+fn section_end_mark_alone(paragraph: roxmltree::Node) -> bool {
+    body_block_section_properties(paragraph).is_some()
+        && paragraph
+            .children()
+            .filter(|child| child.is_element())
+            .all(|child| {
+                is_w_ns(child.tag_name().namespace())
+                    && match child.tag_name().name() {
+                        "pPr" | "bookmarkStart" | "bookmarkEnd" | "proofErr" | "permStart"
+                        | "permEnd" => true,
+                        "r" => child
+                            .children()
+                            .filter(|item| item.is_element())
+                            .all(|item| {
+                                is_w_ns(item.tag_name().namespace())
+                                    && match item.tag_name().name() {
+                                        "rPr" | "lastRenderedPageBreak" => true,
+                                        "t" => item.text().is_none_or(str::is_empty),
+                                        _ => false,
+                                    }
+                            }),
+                        _ => false,
+                    }
+            })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn parse_paragraph_cond_at_depth_with_diagnostics(
     node: roxmltree::Node,
@@ -9533,6 +9572,11 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
             let direct_run = parse_run_fmt(rpr);
             apply_direct_run(&mut mark_run, &direct_run);
         }
+    }
+    if section_end_mark_alone(node) {
+        base_para.num_id = None;
+        base_para.para_borders = None;
+        base_para.shading = None;
     }
 
     let alignment = base_para
