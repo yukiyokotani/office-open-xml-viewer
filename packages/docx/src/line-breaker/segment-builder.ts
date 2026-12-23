@@ -1,5 +1,5 @@
 import { deferPunctuationCompressions } from './punctuation-on-demand.js';
-import { seamLeadForbidden } from './kinsoku.js';
+import { seamLeadForbidden, textBreakForbidden } from './kinsoku.js';
 import { compatOf } from '../layout/compat-profile.js';
 import { joinsCursively, rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
@@ -13,6 +13,7 @@ import { acquireTextSequences, type SequenceLanguageRange, type SequenceLanguage
 import type { HyperlinkTarget, ResolvedFontMetric } from '@silurus/ooxml-core';
 import {
   canvasFontRouteFaces,
+  isCjkBreakChar,
   isUax14NoBreakPair,
   resolveWordKinsokuRules,
   DEFAULT_KINSOKU_RULES,
@@ -69,6 +70,7 @@ import {
   characterSpacingControlCompresses,
   nearbyFontSizeLookup,
   formatNoteNumber,
+  dividesLikeIdeograph,
   hasCJKBreakOpportunity,
   isRtlBidiLang,
   resolveFieldText,
@@ -763,6 +765,19 @@ function widthBalanceSpaceAdjustmentPartsOf(
 /** A group that holds a WORD_DASH_LINE_BREAKS dash. */
 const DASH_RE = /[-\u2013\u2014]/u;
 
+/** Whether `segment` holds no ideograph but text that divides like one. */
+function dividesWithoutIdeograph(segment: LayoutTextSeg): boolean {
+  let divides = false;
+  for (let at = 0; at < segment.text.length; at += 1) {
+    if (segment.text.charCodeAt(at) <= 0x7f) continue;
+    const codePoint = segment.text.codePointAt(at)!;
+    if (isCjkBreakChar(codePoint)) return false;
+    divides ||= dividesLikeIdeograph(segment, at);
+    if (codePoint > 0xffff) at += 1;
+  }
+  return divides;
+}
+
 /** Resolve source-level no-break ownership and adjacent UAX14/fitText seams
  * after every display segment has been emitted. */
 /** Linear projection onto immutable offset windows. A real source/font seam
@@ -805,6 +820,8 @@ export function finalizeBuiltSegments(
   // splitting or merging shaped segments. Atomic cells and external-link
   // syntax have their own owners below. The kinsoku rules of the pass veto an
   // opportunity, except the one of a U+002D between letters or digits.
+  // WORD_AUTOFIT_LATIN_WORD_WITH_MARK: text without an ideograph that divides
+  // like one gets an opportunity beside each such character.
   const tables = environment.kinsoku?.enabled ? environment.kinsoku : DEFAULT_KINSOKU_RULES;
   const { dashLineBreaks } = compatOf(environment);
   let rubyOwnedRuns: Set<number | undefined> | undefined;
@@ -819,15 +836,21 @@ export function finalizeBuiltSegments(
     let end = start;
     const group: LayoutTextSeg[] = [];
     let hasDash = false;
+    let length = 0;
+    let ideographLike: Set<number> | undefined;
     while (end < segs.length && ordinary(segs[end]!)) {
       const segment = segs[end++] as LayoutTextSeg;
       group.push(segment);
       hasDash ||= DASH_RE.test(segment.text);
+      if (dividesWithoutIdeograph(segment)) for (const at of [0, ...graphemeClusterOffsets(segment.text)]) {
+        if (dividesLikeIdeograph(segment, at)) (ideographLike ??= new Set()).add(length + at);
+      }
+      length += segment.text.length;
     }
-    if (hasDash) {
+    if (hasDash || ideographLike) {
       const text = group.map(segment => segment.text).join('');
       const boundaries = [...graphemeClusterOffsets(text), text.length];
-      let boundaryIndex = 0;
+      let boundaryIndex = 0, clusterStart = 0;
       // Authored noBreakHyphen owns its whole extended grapheme. Its XML
       // range can end at HY before a following mark, so test that original
       // edge as well as the displayed cluster end below.
@@ -863,7 +886,13 @@ export function finalizeBuiltSegments(
             && !protectedOffsets.has(offset) && !protectedOffsets.has(clusterEnd)) {
             offsets.push(clusterEnd);
           } else if (codePoint === 0x2d || !wordDashBreaksWords(codePoint, dashLineBreaks)) gluedSeams.add(clusterEnd);
+        } else if (ideographLike && offset === clusterEnd && clusterEnd < text.length
+          && (ideographLike.has(clusterStart) || ideographLike.has(clusterEnd)) && !protectedOffsets.has(clusterEnd)
+          && !/\s/u.test(scalar + text[clusterEnd]!)
+          && !textBreakForbidden(text.slice(clusterStart, clusterEnd), text.codePointAt(clusterEnd), tables, undefined)) {
+          offsets.push(clusterEnd);
         }
+        if (offset === clusterEnd) clusterStart = clusterEnd;
         // LB9: CM/ZWJ inherit a preceding base; the grapheme check above still
         // places any dash opportunity after its complete extended grapheme.
         if (cls !== 'CM' && cls !== 'ZWJ') base = codePoint;
