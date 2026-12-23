@@ -974,9 +974,11 @@ function* paintBarChart(
     // (PowerPoint control chart-2332-trend2; inferred for a rule at the top).
     const secondaryNextTo = visibleSecondaryCat?.tickLabelPos !== 'high' && visibleSecondaryCat?.tickLabelPos !== 'low';
     const labelsOpposite = !secondaryNextTo && (secondaryEdgeLabelSide === 'top') !== (secondaryCrossingSide === 'top');
+    const axesCoincide = secScale != null
+      && Math.abs(secScale.makeToY(0, 1)(secondaryCrossing) - (1 - plan.frac(primaryCatCrossValue))) < 1e-9;
     const secondaryStacked = visibleSecondaryCat != null && secScale != null && (drawCatLine || primaryLabelsVisible)
       && !labelsOpposite
-      && Math.abs(secScale.makeToY(0, 1)(secondaryCrossing) - (1 - plan.frac(primaryCatCrossValue))) < 1e-9;
+      && axesCoincide;
     const secondaryAxisSide = secondaryStacked && secondaryCrossingSide !== 'top'
       ? 'bottom' : secondaryCrossingSide;
     const secondaryLabelSide = secondaryNextTo ? secondaryAxisSide : secondaryEdgeLabelSide;
@@ -1038,6 +1040,9 @@ function* paintBarChart(
       secondaryLabelSide, labelsOnSecondaryRule, secondaryTicksAbove, secondaryTickOut,
       secondaryRuleOffset, secondaryRuleTextH, attachedBottomBandH, detachedBottomLabelsH,
       secondaryTopBandH, secondaryBottomBandH, secondaryCatTitleBandH, secondaryTitleExtent, secondaryRuleLiftH,
+      // Without first labels the band of the second axis takes their place,
+      // whose margin the plot height does not lack.
+      secondaryScaleMarginH: axesCoincide && !primaryLabelsVisible ? 0 : tickLabelBandPx(0, 0, ptToPx),
     };
   };
 
@@ -1359,17 +1364,18 @@ function* paintBarChart(
   // The scale affects tick widths and crossing sides, and those the layout.
   // Office counts the band of a second category axis, with the margin outside
   // its labels, as part of the plot when it chooses the steps, also in an
-  // authored plot, but not the titles (controls chart-2332-trend3 and
-  // two-axis-titles-r1). An axis whose labels would then stand closer than 0.8
-  // of their font size (0.81 in the controls) follows the plot itself. That
-  // limit is ours, as is the one to the height without the second axis; an axis
+  // authored inner plot, but not the titles (controls chart-2332-trend3 and
+  // two-axis-titles-r1). In an authored outer plot Office has more steps. An
+  // axis whose labels would then stand closer than 0.8 of their font size (0.81
+  // in the controls) follows the plot itself. That limit is ours, as is the one
+  // to the height without the second axis; an axis
   // inside the plot takes no band and has no title in it.
   let layout = resolvePlotLayout(basePlotHeight);
   if (visibleSecondaryCat && layout.ph > 0) {
     const { bands, frame } = layout;
     const bandH = bands.secondaryTopBandH + bands.secondaryBottomBandH
       - (bands.secondaryAxisSide === 'inside' ? 0 : bands.secondaryCatTitleBandH);
-    const scaleH = layout.ph + (bandH > 0 ? bandH + tickLabelBandPx(0, 0, ptToPx) : 0);
+    const scaleH = layout.ph + (bandH > 0 ? bandH + bands.secondaryScaleMarginH : 0);
     const height = frame.plotAreaManualLayoutApplied ? scaleH : Math.min(basePlotHeight, scaleH);
     layout = resolvePlotLayout(height);
     const { ph, plan, secScale, secFontPx, valueLabelTopExtraH } = layout;
