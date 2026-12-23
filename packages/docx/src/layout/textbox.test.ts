@@ -411,10 +411,10 @@ describe('rich text-box story acquisition', () => {
 
   it.each([
     // WORD_TEXT_BOX_PHYSICAL_INSETS (#2069): the insets start at the inner edge
-    // of a painted outline, so every edge moves in by half its width; a box
-    // whose outline is not painted keeps the bare insets.
+    // of the outline, painted or not, so every edge moves in by half its width.
     ['a 2pt outline', { stroke: '000000', strokeWidth: 2 }, { xPt: 8, yPt: 12, widthPt: 78, heightPt: 42 }],
-    ['no outline colour', { stroke: null, strokeWidth: 2 }, { xPt: 7, yPt: 11, widthPt: 80, heightPt: 44 }],
+    ['an unpainted 2pt outline', { stroke: null, strokeWidth: 2 }, { xPt: 8, yPt: 12, widthPt: 78, heightPt: 42 }],
+    ['no outline', { stroke: null }, { xPt: 7, yPt: 11, widthPt: 80, heightPt: 44 }],
     ['a zero-width outline', { stroke: '000000', strokeWidth: 0 }, { xPt: 7, yPt: 11, widthPt: 80, heightPt: 44 }],
     ['a VML v:textbox outline', { stroke: '000000', strokeWidth: 2, vmlTextBox: true }, { xPt: 7, yPt: 11, widthPt: 80, heightPt: 44 }],
   ] as const)('starts text-box insets inside %s', (_label, outline, bounds) => {

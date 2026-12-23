@@ -1,10 +1,11 @@
 import type { DocxTextRun, FieldRun } from '../types';
 import type { NumberFormat } from '@silurus/ooxml-core';
 import { isCjkBreakChar, isComplexScriptCodePoint, formatOrdinalNumber, parseFieldFormatSwitch, formatDateTimePicture, parseDateTimePictureSwitch, lineBreakClass } from '@silurus/ooxml-core';
-import type { ParagraphLayoutRun } from '../layout/text.js';
-import { RTL_PRIMARY_SUBTAGS } from '../layout/line-compatibility.js';
+import { bidiClass } from '@silurus/ooxml-core/internal/bidi-line';
+import { scriptSlot, type ParagraphLayoutRun } from '../layout/text.js';
+import { HEBREW_SCRIPT_SUBTAGS, RTL_PRIMARY_SUBTAGS, wordIsTraditionalChinese } from '../layout/line-compatibility.js';
 import { wordNeutralAttachesToActiveScript } from '../layout/script-compatibility.js';
-import { type LineLayoutEnvironment } from './model.js';
+import type { LayoutTextSeg, LineLayoutEnvironment } from './model.js';
 
 /**
  * Resolve the formatting axis that actually governs a run's glyphs.
@@ -167,56 +168,44 @@ export function formatCustomNoteNumber(value: number, pattern: string): string {
   return prefix + formatted + suffix;
 }
 
-export function findNearbyFontSize(
+/** The text or field run whose properties stand for those of an item that
+ * carries none (a manual break, an equation without a size): the last one
+ * before `idx`, else the first one after it. */
+function nearbyTextRun(
   runs: readonly ParagraphLayoutRun[],
   idx: number,
-): number {
-  // Look backwards then forwards for a text or field run to get font size
-  for (let i = idx - 1; i >= 0; i--) {
-    const r = runs[i];
-    if (r.type === 'text') return (r as unknown as DocxTextRun).fontSize;
-    if (r.type === 'field') return (r as unknown as FieldRun).fontSize;
-  }
-  for (let i = idx + 1; i < runs.length; i++) {
-    const r = runs[i];
-    if (r.type === 'text') return (r as unknown as DocxTextRun).fontSize;
-    if (r.type === 'field') return (r as unknown as FieldRun).fontSize;
-  }
-  return 10; // pt fallback
+): DocxTextRun | FieldRun | undefined {
+  for (let i = idx - 1; i >= 0; i--) if (isTextRun(runs[i])) return runs[i] as unknown as DocxTextRun | FieldRun;
+  for (let i = idx + 1; i < runs.length; i++) if (isTextRun(runs[i])) return runs[i] as unknown as DocxTextRun | FieldRun;
+  return undefined;
 }
 
+const isTextRun = (run: ParagraphLayoutRun): boolean => run.type === 'text' || run.type === 'field';
 
-/** The {@link findNearbyFontSize} answer for a run index. The first lookup
+/** The {@link nearbyTextRun} answer for a run index. The first lookup
  *  scans directly, as one break needs no table; a second lookup fills a table
  *  in two linear passes, so a paragraph of many breaks stays linear. */
-export function nearbyFontSizeLookup(
+export function nearbyTextRunLookup(
   runs: readonly ParagraphLayoutRun[],
-): (idx: number) => number {
+): (idx: number) => DocxTextRun | FieldRun | undefined {
   let lookups = 0;
-  let sizes: Float64Array | undefined;
+  let nearby: Int32Array | undefined;
   return (idx) => {
-    if (++lookups === 1) return findNearbyFontSize(runs, idx);
-    if (!sizes) {
-      const own = (r: ParagraphLayoutRun): number | undefined =>
-        r.type === 'text' ? (r as unknown as DocxTextRun).fontSize
-          : r.type === 'field' ? (r as unknown as FieldRun).fontSize
-            : undefined;
-      const previous: (number | undefined)[] = new Array(runs.length);
-      let last: number | undefined;
+    if (++lookups === 1) return nearbyTextRun(runs, idx);
+    if (!nearby) {
+      nearby = new Int32Array(runs.length).fill(-1);
+      let last = -1;
       for (let i = 0; i < runs.length; i++) {
-        previous[i] = last;
-        const size = own(runs[i]);
-        if (size !== undefined) last = size;
+        nearby[i] = last;
+        if (isTextRun(runs[i])) last = i;
       }
-      sizes = new Float64Array(runs.length);
-      let next: number | undefined;
+      let next = -1;
       for (let i = runs.length - 1; i >= 0; i--) {
-        sizes[i] = previous[i] ?? next ?? 10; // pt fallback, as findNearbyFontSize
-        const size = own(runs[i]);
-        if (size !== undefined) next = size;
+        if (nearby[i] < 0) nearby[i] = next;
+        if (isTextRun(runs[i])) next = i;
       }
     }
-    return sizes[idx] ?? 10;
+    return runs[nearby[idx]] as unknown as DocxTextRun | FieldRun | undefined;
   };
 }
 
@@ -262,6 +251,31 @@ export function resolveFieldText(f: FieldRun, environment: LineLayoutEnvironment
 
 
 
+/** Whether the character of `segment` at `offset` divides like an ideograph
+ * (WORD_AUTOFIT_LATIN_WORD_WITH_MARK): one of the East Asian ranges, an emoji
+ * beyond U+FFFF, or with w:hint="eastAsia" one that takes the run's East Asian
+ * font (§17.3.2.26), in Japanese or Chinese text or, but for a letter, where no
+ * East Asian language is known. */
+export function dividesLikeIdeograph(segment: LayoutTextSeg, offset: number): boolean {
+  const codePoint = segment.text.codePointAt(offset) ?? 0;
+  if (codePoint <= 0x7f) return false;
+  // The planes of ideographs (CJK Unified Ideographs Extension B onwards).
+  if (isCjkBreakChar(codePoint) || codePoint >= 0x20000 && codePoint <= 0x3ffff) return true;
+  const request = segment.textShapeRequest;
+  if (request === undefined) return false;
+  const language = (request.eastAsiaLanguage ?? '').toLowerCase();
+  const known = /^(?:ja|zh)(?:[-_]|$)/u.test(language);
+  if (!known && language !== '') return false;
+  const character = String.fromCodePoint(codePoint);
+  // The slot table (§17.3.2.26) gives the East Asian font to every character
+  // beyond U+FFFF, letters of other scripts too.
+  if (request.fontHint !== 'eastAsia') return codePoint > 0xffff && request.complexScript !== true && /\p{Emoji}/u.test(character);
+  if (!known && /\p{L}/u.test(character)) return false;
+  if (codePoint === 0xb7 && known && language.startsWith('zh') && !wordIsTraditionalChinese(language)) return false;
+  return scriptSlot(codePoint, request.complexScript ?? false,
+    request.fontHint, request.eastAsiaLanguage, request.eastAsiaFontCharset) === 'eastAsia';
+}
+
 /** Returns true when any code point of `text` permits a line break between
  *  adjacent characters (CJK / ideographic). The canonical ranges live in core's
  *  {@link isCjkBreakChar} (single source of truth across all renderers). */
@@ -289,6 +303,18 @@ export function hasCJKBreakOpportunity(text: string): boolean {
 // registered in layout/line-compatibility.ts.
 export const COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION = new Set([
   '、', '。', '，', '．', '」', '』', '】', '）', '］', '｝',
+]);
+
+/** Full-width marks outside COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION that
+ * give way only on a line that needs it
+ * (WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND): the share of the half cell
+ * each may give that lies before the ink. JLReq cl-05 has a quarter of a cell
+ * on both sides, an opening bracket (cl-01) its half before the ink, a closing
+ * one (cl-02) after it. */
+export const ON_DEMAND_LEADING_BLANK_SHARE: ReadonlyMap<string, number> = new Map([
+  ['・', 0.5], ['：', 0.5], ['；', 0.5],
+  ...[...'（「『【［｛〔〈《“‘'].map((mark) => [mark, 1] as const),
+  ...[...'〕〉》”’'].map((mark) => [mark, 0] as const),
 ]);
 
 
@@ -352,10 +378,6 @@ export function rebaseSeaBreaks(offsets: readonly number[] | undefined, cut: num
 }
 
 
-/**
- * Binary-search the longest prefix of `text` whose rendered width fits in `maxWidth`.
- * Used for CJK overflow splitting.
- */
 /** Extend an accepted split point through IMMEDIATELY FOLLOWING IDEOGRAPHIC
  *  SPACES (U+3000): the fullwidth space belongs to the line it ends, hanging
  *  past the band (JLReq line-end ideographic-space handling — the same
@@ -363,21 +385,12 @@ export function rebaseSeaBreaks(offsets: readonly number[] | undefined, cut: num
  *  strand it at the head of the next line — including the FORCE-FIT paths
  *  where the band is narrower than a single glyph (a one-glyph-wide form
  *  label column). A zero split (whole-run move / kinsoku retraction) is left
- *  untouched. */
-export function extendThroughTrailingIdeographicSpaces(
-  chars: string[],
-  split: number,
-  maximum = Number.POSITIVE_INFINITY,
-): number {
-  if (split <= 0 || maximum <= 0) return split;
-  if (Number.isFinite(maximum) && chars[split - 1] === '\u3000') return split;
-  let s = split;
-  let remaining = maximum;
-  while (s < chars.length && chars[s] === '\u3000' && remaining > 0) {
-    s++;
-    remaining--;
-  }
-  return s;
+ *  untouched, and so is every split where the spaces do not hang
+ *  (WORD_IDEOGRAPHIC_SPACE_LINE_END). */
+export function extendThroughTrailingIdeographicSpaces(chars: string[], split: number, hangs: boolean): number {
+  let end = split;
+  while (hangs && end > 0 && chars[end] === '\u3000') end += 1;
+  return end;
 }
 
 
@@ -388,7 +401,8 @@ export function extendThroughTrailingIdeographicSpaces(
 /**
  * Decide whether a `w:lang w:bidi` tag (§17.3.2.20) designates an RTL
  * complex-script language, so the run's European digits are classified AN
- * (Word's date ordering). The tag's primary subtag (before the first '-') is
+ * (Word's date ordering; a Hebrew-script language keeps them EN,
+ * WORD_RTL_DIGITS). The tag's primary subtag (before the first '-') is
  * matched against {@link RTL_PRIMARY_SUBTAGS}. When the tag is absent OR a
  * malformed/unknown value (e.g. the "ae-AR" seen in real-world files), fall
  * back to whether the run is explicitly rtl-marked — `w:rtl` already asserts
@@ -397,6 +411,7 @@ export function extendThroughTrailingIdeographicSpaces(
 export function isRtlBidiLang(langBidi: string | undefined, runIsRtl: boolean): boolean {
   if (langBidi) {
     const primary = langBidi.split('-')[0].toLowerCase();
+    if (HEBREW_SCRIPT_SUBTAGS.has(primary)) return false;
     if (RTL_PRIMARY_SUBTAGS.has(primary)) return true;
   }
   return runIsRtl;
@@ -487,50 +502,89 @@ export function splitByEastAsia(text: string): { text: string; ea: boolean }[] {
 }
 
 
-/**
- * Split a token into maximal runs of European digits (U+0030–0039) versus the
- * separators between them, so a date in an AN-classified Arabic run can be
- * reordered group-by-group by the per-line bidi pass (which works at segment
- * granularity). "28-02-2026" → ["28","-","02","-","2026"], which the RTL reorder
- * then enters the right-to-left layout pass.
- *
- * EXCEPTION — ECMA-376 relies on UAX#9 W4: a SINGLE common separator (CS) sitting
- * between two numbers of the same type joins them into ONE number. So a decimal /
- * thousands / time separator (`.`, `,`, `:`, `/`, NBSP) flanked by European
- * digits on BOTH sides stays inside the digit group: "1234.56", "1,234.56" and
- * "12:34" are one left-to-right number, not three reorderable pieces. (A European
- * separator like `-` is ES, NOT CS, and W4's ES clause is EN-only — these run
- * digits are AN — so a hyphen still splits, preserving the date case.) Splitting
- * a decimal sent "1234.56" through the RTL segment reorder and drew it "56.1234".
- */
-export function splitDigitGroups(text: string): string[] {
-  const isEuDigit = (c: number) => c >= 0x30 && c <= 0x39;
-  // UAX#9 Common Separator (CS) subset that can join two adjacent numbers (W4).
-  // The last char is NBSP (U+00A0, e.g. a French thousands separator), itself CS;
-  // a plain space is WS and never reaches here (splitTextForLayout breaks on it).
-  const isJoiningCS = (ch: string) =>
-    ch === '.' || ch === ',' || ch === ':' || ch === '/' || ch === ' ';
-  const out: string[] = [];
-  let buf = '';
-  let bufDigit: boolean | null = null;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    let isDigit = isEuDigit(ch.charCodeAt(0));
-    // W4: a single CS between two European digits is part of the number — keep it
-    // in the current digit group so the whole number stays one (LTR) segment.
-    if (!isDigit && bufDigit === true && isJoiningCS(ch) && isEuDigit(text.charCodeAt(i + 1))) {
-      isDigit = true;
-    }
-    if (bufDigit === null || isDigit === bufDigit) {
-      buf += ch;
-    } else {
-      out.push(buf);
-      buf = ch;
-    }
-    bufDigit = isDigit;
+/** How a w:bidi language reads the European digits of a w:rtl run
+ * (WORD_RTL_DIGITS): as European numbers, or as Arabic numbers, which a slash
+ * parts (`parted`) or joins. A malformed or unknown tag, and a language that
+ * is not written from right to left, keep the slash. */
+export type RtlNumbers = 'european' | 'arabic' | 'parted';
+
+export function rtlNumbers(langBidi: string | undefined): RtlNumbers {
+  if (!isRtlBidiLang(langBidi, true)) return 'european';
+  return !langBidi || isRtlBidiLang(langBidi, false) ? 'parted' : 'arabic';
+}
+
+/** A stretch of a token of a w:rtl run. `number`: one number, which takes the
+ * ascii slot. `arabic`: its digits are Arabic numbers (UAX#9 AN), or it is the
+ * slash that parts two numbers. */
+export interface DigitSlice { readonly text: string; readonly number: boolean; readonly arabic: boolean }
+
+/** The class of the last strong letter of `text` (UAX#9). */
+export function lastStrongLetter(text: string): 'L' | 'R' | 'AL' | undefined {
+  let last: 'L' | 'R' | 'AL' | undefined;
+  for (const character of text) {
+    const type = bidiClass(character.codePointAt(0)!);
+    if (type === 'L' || type === 'R' || type === 'AL') last = type;
   }
-  if (buf.length > 0) out.push(buf);
-  return out.length ? out : [text];
+  return last;
+}
+
+const isEuropeanDigit = (code: number): boolean => code >= 0x30 && code <= 0x39;
+
+/**
+ * Split a token of a w:rtl run into its numbers and the text between them, so
+ * that the per-line bidi pass (which works at segment granularity) can place
+ * the numbers of "1/2/2020" one by one and each takes its font slot.
+ *
+ * `numbersAt` reads the w:bidi language at an offset. The last letter before
+ * the digits decides with it (`state`, kept across the stretch of w:rtl runs):
+ * digits after a Latin letter stay with it, and those after an Arabic letter
+ * or none are Arabic numbers.
+ *
+ * UAX#9 W4: a SINGLE common separator (`.`, `,`, `:`, NBSP, and a slash that
+ * does not part) between two digits joins them into ONE number.
+ */
+export function digitSlices(
+  text: string,
+  state: { lastLetter?: 'L' | 'R' | 'AL' },
+  numbersAt: (offset: number) => RtlNumbers,
+): DigitSlice[] {
+  const slices: DigitSlice[] = [];
+  let start = 0;
+  const push = (end: number, number: boolean, arabic: boolean): void => {
+    if (end > start) slices.push({ text: text.slice(start, end), number, arabic });
+    start = end;
+  };
+  const digitAt = (offset: number): boolean => isEuropeanDigit(text.charCodeAt(offset)) && numbersAt(offset) !== 'european';
+  // A date whose parts are formatted apart continues in the neighbouring run.
+  const numberAt = (offset: number): boolean => offset < 0 || offset >= text.length
+    || ['EN', 'AN'].includes(bidiClass(text.charCodeAt(offset)));
+  const joins = (offset: number): boolean => {
+    const character = text[offset];
+    return character === '.' || character === ',' || character === ':' || character === '\u00a0'
+      || (character === '/' && numbersAt(offset) === 'arabic');
+  };
+  for (let offset = 0; offset < text.length;) {
+    const code = text.codePointAt(offset)!;
+    if (!isEuropeanDigit(code)) {
+      const type = bidiClass(code);
+      if (type === 'L' || type === 'R' || type === 'AL') state.lastLetter = type;
+      if (code === 0x2f && state.lastLetter !== 'L' && numbersAt(offset) === 'parted'
+        && numberAt(offset - 1) && numberAt(offset + 1)) {
+        push(offset, false, false);
+        push(offset + 1, false, true);
+      }
+      offset += code > 0xffff ? 2 : 1;
+    } else if (state.lastLetter === 'L' || !digitAt(offset)) {
+      offset += 1;
+    } else {
+      push(offset, false, false);
+      do offset += 1;
+      while (digitAt(offset) || (joins(offset) && digitAt(offset + 1)));
+      push(offset, true, state.lastLetter !== 'R');
+    }
+  }
+  push(text.length, false, false);
+  return slices.length > 0 ? slices : [{ text, number: false, arabic: false }];
 }
 
 

@@ -108,7 +108,12 @@ pub(super) fn text_run(run: &TextRun) -> Result<usize, String> {
     total.string(&run.text)?;
     if let Some(revision) = &run.revision {
         total.string(&revision.kind)?;
-        for value in [&revision.id, &revision.author, &revision.date] {
+        for value in [
+            &revision.id,
+            &revision.author,
+            &revision.date,
+            &revision.inserted_by,
+        ] {
             total.option_string(value)?;
         }
     }
@@ -193,7 +198,7 @@ pub(super) fn field_run(run: &docx_model::FieldRun) -> Result<usize, String> {
 pub(super) fn run_revision(value: &docx_model::RunRevision) -> Result<usize, String> {
     let mut total = Total::default();
     total.string(&value.kind)?;
-    for string in [&value.id, &value.author, &value.date] {
+    for string in [&value.id, &value.author, &value.date, &value.inserted_by] {
         total.option_string(string)?;
     }
     total.typography_string(&value.typography_id)?;
@@ -429,6 +434,7 @@ impl Total {
             &facts.lang,
             &facts.lang_bidi,
             &facts.lang_east_asia,
+            &facts.inserted_by,
         ] {
             self.option_string(value)?;
         }
@@ -496,6 +502,7 @@ impl Total {
             self.typography_string(&revision.id)?;
             self.option_string(&revision.author)?;
             self.option_string(&revision.date)?;
+            self.option_string(&revision.inserted_by)?;
         }
         if let Some(ruby) = &value.ruby {
             self.ruby_typography(ruby)?;
@@ -669,6 +676,7 @@ mod tests {
             page_borders: None,
             page_geometry: None,
             page_orient: None,
+            ending_mark_alone: false,
         }));
         assert_eq!(
             section(&section_value).unwrap(),
@@ -682,6 +690,7 @@ mod tests {
         paragraph_value.runs.push(docx_model::DocRun::Break {
             break_type: docx_model::BreakType::Line,
             clear: None,
+            font_facts: None,
         });
         assert!(paragraph(&paragraph_value)
             .unwrap_err()

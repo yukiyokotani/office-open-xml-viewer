@@ -55,6 +55,11 @@ pub(crate) struct ProjectedBodyBlock {
     /// word-page-break-line-occupancy: the verdict of the raw source scan
     /// (`break_line_source`), taken before any Part 3 processing.
     pub(crate) break_line_source: BreakLineSource,
+    /// `BreakLineSourceScan::tail_is_bare`.
+    pub(crate) bare_tail: bool,
+    /// The ordinal of the source block this is, unchanged. The final view
+    /// (`final_view`) also writes blocks of its own.
+    pub(crate) source_ordinal: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -273,20 +278,20 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     let (kind, mce_scope) =
                         self.classify_processed_element(namespace, &start, &context, visible)?;
                     if self.capture.is_some() {
-                        if let ProcessedElementKind::Retained { opaque, .. } = &kind {
+                        if let ProcessedElementKind::Retained { .. } = &kind {
                             if visible {
                                 self.append_retained_element(
-                                    &start, &context, &mce_scope, *opaque, false,
+                                    &start, &context, &mce_scope, &kind, false,
                                 )?;
                             }
                         }
-                    } else if let ProcessedElementKind::Retained { opaque, .. } = &kind {
+                    } else if let ProcessedElementKind::Retained { .. } = &kind {
                         if visible
                             && self.handle_start(namespace, &start, next_depth, source_offset)?
                         {
                             self.start_raw_scan(namespace, &start);
                             self.append_retained_element(
-                                &start, &context, &mce_scope, *opaque, false,
+                                &start, &context, &mce_scope, &kind, false,
                             )?;
                         }
                     }
@@ -326,9 +331,9 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                     self.reject_empty_provisional_choice(&kind);
                     if self.capture.is_some() {
                         match kind {
-                            ProcessedElementKind::Retained { opaque, .. } if visible => {
+                            ProcessedElementKind::Retained { .. } if visible => {
                                 self.append_retained_element(
-                                    &empty, &context, &mce_scope, opaque, true,
+                                    &empty, &context, &mce_scope, &kind, true,
                                 )?;
                             }
                             ProcessedElementKind::AlternateContent {
@@ -343,11 +348,11 @@ impl<R: BufRead> DocumentBodyProjector<R> {
                         }
                     } else {
                         match kind {
-                            ProcessedElementKind::Retained { opaque, .. } if visible => {
+                            ProcessedElementKind::Retained { .. } if visible => {
                                 if self.handle_empty(namespace, &empty, source_offset)? {
                                     self.start_raw_scan(namespace, &empty);
                                     self.append_retained_element(
-                                        &empty, &context, &mce_scope, opaque, true,
+                                        &empty, &context, &mce_scope, &kind, true,
                                     )?;
                                     if let Some(block) = self.finish_capture()? {
                                         return Ok(Some(block));
@@ -1005,9 +1010,17 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         element: &BytesStart<'_>,
         context: &NamespaceContext,
         scope: &StreamedMceScope,
-        opaque: bool,
+        kind: &ProcessedElementKind,
         empty: bool,
     ) -> Result<(), String> {
+        let ProcessedElementKind::Retained {
+            namespace,
+            local_name,
+            opaque,
+        } = kind
+        else {
+            unreachable!("only retained elements are appended")
+        };
         let capture = self.capture.as_ref().expect("retained element has capture");
         let block_root = capture.root_depth == self.depth + 1;
         let processed_parent = self
@@ -1034,6 +1047,15 @@ impl<R: BufRead> DocumentBodyProjector<R> {
         } else {
             None
         };
+        // The parser reads a paragraph's w14:paraId ([MS-DOCX] §2.6.2.3), so an
+        // Ignorable w14 declaration does not drop the w14 attributes of w:p.
+        // Other elements lose theirs: the VML reader takes an attribute it does
+        // not know, such as w14:anchorId, for an unsupported drawing mode.
+        let is_paragraph = is_w_ns(namespace.as_deref()) && local_name == "p";
+        let reads_attribute_namespace = |namespace: &str| {
+            docx_understands_namespace(namespace)
+                || (is_paragraph && namespace == crate::xml_util::W14_NS)
+        };
         let result = bounded_xml::append_projected_start_tag(
             &mut self
                 .capture
@@ -1044,7 +1066,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             element,
             bounded_xml::StartTagProjection {
                 repair,
-                mce: (!opaque).then_some((scope, &docx_understands_namespace)),
+                mce: (!opaque).then_some((scope, &reads_attribute_namespace)),
                 empty,
             },
             self.block_xml_limit,
@@ -1486,6 +1508,10 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             self.background = Some(capture.xml);
             return Ok(None);
         }
+        let bare_tail = capture
+            .scan
+            .as_ref()
+            .is_some_and(BreakLineSourceScan::tail_is_bare);
         let break_line_source = capture
             .scan
             .map_or(BreakLineSource::Unmeasured, BreakLineSourceScan::finish);
@@ -1513,6 +1539,8 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             local_name: capture.local_name,
             xml: capture.xml,
             break_line_source,
+            bare_tail,
+            source_ordinal: Some(ordinal),
         }))
     }
 

@@ -218,7 +218,8 @@ describe('kerned U+0020 pairs (WORD_KERNED_SPACE_PAIRS)', () => {
     // Unkerned, so no seam pair: the ideograph keeps the position it has
     // without WORD_KERNED_SPACE_PAIRS (its snapped space cell's leading
     // padding is not hanging advance).
-    const [line] = lines(layout([run('\u6f22 ')], 100, 15, 'right', grid));
+    // (Mode 14: mode 15 widens the cells to fill the column.)
+    const [line] = lines(layout([run('\u6f22 ')], 100, 14, 'right', grid));
     expect(line![0]!.x).toBeCloseTo(80, 6);
   });
 
@@ -258,8 +259,9 @@ describe('kerned U+0020 pairs (WORD_KERNED_SPACE_PAIRS)', () => {
 
   it('hangs trailing punctuation after a visible prefix measured with its seam pair', () => {
     // 'x AB' is 26 natural and 25.25 with its space+A pair; the comma hangs
-    // (mode 14: word-latin-line-end-marks-mode15 keeps it inside from 15).
-    const text = (width: number) => lines(layout([run('x AB,', { kerning: 2 })], width, 14))
+    // (mode 14 with an East Asian default font: WORD_LATIN_LINE_END_ROOM).
+    const settings = { __eastAsianDefaultFont: true } as unknown as LayoutOptions['settings'];
+    const text = (width: number) => lines(layout([run('x AB,', { kerning: 2 })], width, 14, 'left', { settings }))
       .map(line => line.map(p => p.text).join(''));
     expect(text(25.25)).toEqual(['x AB,']);
     expect(text(25.2)).toEqual(['x ', 'AB,']);

@@ -122,7 +122,7 @@ fn stop_if_true_kept_for_every_rule_type() {
         "aboveAverage",
         "duplicateValues",
         "uniqueValues",
-        "timePeriod",
+        "expression",
         "colorScale",
         "dataBar",
         "iconSet",
@@ -297,11 +297,25 @@ fn repeated_standard_links_do_not_multiply_extension_payload() {
         assert!(rule.get("min").is_none());
     }
     let standard = parse_cf_rules(
-        r#"<conditionalFormatting sqref="A1"><cfRule type="timePeriod" priority="1"><formula>TODAY()</formula></cfRule><cfRule type="timePeriod" priority="2"/></conditionalFormatting>"#,
+        r#"<conditionalFormatting sqref="A1"><cfRule type="timePeriod" priority="1"><formula>FLOOR(A1,1)=TODAY()</formula></cfRule><cfRule type="futureRule" priority="2"><formula>TRUE</formula></cfRule></conditionalFormatting>"#,
     );
     let rules = serde_json::to_value(standard).unwrap();
-    assert_eq!(rules[0]["unsupportedFormulaPhases"], 1);
-    assert!(rules[1].get("unsupportedFormulaPhases").is_none());
+    // Excel writes the date comparison of a timePeriod rule as its formula.
+    assert_eq!(rules[0]["type"], "expression");
+    assert_eq!(rules[0]["formula"], "FLOOR(A1,1)=TODAY()");
+    assert_eq!(rules[1]["unsupportedFormulaPhases"], 1);
+    // Excel goes by the attribute, whatever the formula says.
+    let period = |attributes: &str| {
+        let rules = parse_cf_rules(&format!(
+            r#"<conditionalFormatting sqref="AB6:AB8 C3:D5"><cfRule type="timePeriod" priority="1" {attributes}><formula>TRUE</formula></cfRule></conditionalFormatting>"#
+        ));
+        serde_json::to_value(rules).unwrap()[0]["formula"].clone()
+    };
+    assert_eq!(
+        period(r#"timePeriod="thisMonth""#),
+        "AND(MONTH(C3)=MONTH(TODAY()),YEAR(C3)=YEAR(TODAY()))"
+    );
+    assert_eq!(period(r#"timePeriod="someday""#), "TRUE");
 }
 
 #[test]

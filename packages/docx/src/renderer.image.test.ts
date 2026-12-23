@@ -877,7 +877,7 @@ describe('docx lazy image bytes', () => {
     }
   });
 
-  it('propagates a corrupt image decode and allows a later retry', async () => {
+  it('omits a corrupt image decode without caching the failure', async () => {
     const path = 'word/media/corrupt.png';
     const fetchImage = vi.fn(
       async (_path: string, mime: string) => new Blob([new Uint8Array([1])], { type: mime }),
@@ -893,7 +893,7 @@ describe('docx lazy image bytes', () => {
     const decode = globalThis.createImageBitmap as ReturnType<typeof vi.fn>;
     decode.mockRejectedValueOnce(new Error('corrupt PNG payload'));
 
-    await expect(preloadImages(doc, fetchImage)).rejects.toThrow('corrupt PNG payload');
+    await expect(preloadImages(doc, fetchImage)).resolves.toEqual(new Map());
     await expect(preloadImages(doc, fetchImage)).resolves.toEqual(new Map([
       [path, expect.any(Object)],
     ]));

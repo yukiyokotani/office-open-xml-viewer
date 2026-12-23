@@ -31,6 +31,10 @@ export const RESET_SLICED_TEXT_MEASUREMENT = {
   snapGridTrailingPadPx: undefined,
   snapGridCellPitchPx: undefined,
   snapGridClusterCells: undefined,
+  latinNaturalTrailingSpacePx: undefined,
+  latinSpaceCompressionPx: undefined,
+  mixedNaturalTrailingSpacePx: undefined,
+  mixedNaturalTrailingSpaceCount: undefined,
 } as const;
 
 
@@ -431,7 +435,7 @@ export function tightHorizontalGraphemeInk(
   segment: LayoutTextSeg,
   grapheme: string,
   start = 0,
-): Readonly<{ advancePt: number; xMinPt: number; xMaxPt: number }> | undefined {
+): Readonly<{ advancePt: number; xMinPt: number; xMaxPt: number; route: string | undefined }> | undefined {
   if (!segment.textLayoutService || !segment.textShapeRequest || grapheme.length === 0) {
     return undefined;
   }
@@ -454,6 +458,7 @@ export function tightHorizontalGraphemeInk(
     advancePt: shaped.advancePt * scale,
     xMinPt: shaped.inkBounds.xMinPt * scale,
     xMaxPt: shaped.inkBounds.xMaxPt * scale,
+    route: shaped.spans[0]?.fontRoute.fingerprint,
   };
 }
 
@@ -784,7 +789,7 @@ export function condensedUnitAdvancesPx(
     return adjustmentPx
       ? unit.advancePx * charScale
         + countedSpacingAdvance(
-          countSpacingCharacters(unit.text), gridPx, spacingPx, gridPx + spacingPx,
+          countSpacingCharacters(seg.text, start, offset), gridPx, spacingPx, gridPx + spacingPx,
         )
         + adjustmentPx(start, offset)
       : unit.advancePx;

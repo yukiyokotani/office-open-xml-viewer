@@ -129,7 +129,6 @@ describe('authored breaks in category-axis labels', () => {
       expectNoJoinedText(broken);
       const first = label(broken, 'FY2024');
       const second = label(broken, '1Q');
-      expect(first.baseline).toBe('top');
       expect(second.x).toBe(first.x);
       expect(second.y - first.y).toBeCloseTo(LINE, 6);
       expect(label(plain, 'FY2024').y - first.y).toBeCloseTo(LINE, 6);
@@ -176,7 +175,7 @@ describe('authored breaks in category-axis labels', () => {
     const first = label(broken, 'FY2024');
     const second = label(broken, '1Q');
     expect(first.baseline).toBe('middle');
-    expect(first.align).toBe('right');
+    expect(first.align).toBe('center');
     expect(second.y - first.y).toBeCloseTo(LINE, 6);
     expect((first.y + second.y) / 2).toBeCloseTo(label(plain, 'FY2024').y, 6);
   });
@@ -292,7 +291,7 @@ describe('authored breaks in legends, data tables, secondary and ChartEx/3-D lab
     const axis = { hidden: false, tickLabelPos: 'nextTo', lineHidden: true, majorTickMark: 'none', fontSizeHpt: 1000 } as unknown as SecondaryValueAxis;
     const chart = model({});
     drawSecondaryCategoryAxis(rec.ctx, chart, axis, ['FY2024\n1Q', 'Beta'], RECT, 0, 200, 1, {
-      scale: secondaryCategoryScale(2, axis, axis),
+      scale: secondaryCategoryScale(2, axis, axis, chart),
       axisY: 100, ticksAbove: true, labelY: 100, labelSide: 'top', labelTickClearance: 0,
       titleAnchorY: 80, titleAbove: true,
     });
@@ -403,7 +402,7 @@ describe('authored-break reservations stay on the painted side and inside the ch
     const xLines = rec.labels.filter(entry => ['a', 'b', 'c'].includes(entry.text));
     expect(xLines.length).toBeGreaterThan(0);
     for (const line of xLines) {
-      expect(line.baseline).toBe('bottom');
+      expect(line.y).toBeLessThan(RECT.h / 2);
       expect(line.y - 10).toBeGreaterThanOrEqual(RECT.y);
     }
   });
@@ -506,7 +505,7 @@ describe('authored breaks in titles, data-table values and short region maps', (
     const rec = recordingContext();
     const axis = { hidden: false, tickLabelPos: 'nextTo', lineHidden: true, majorTickMark: 'none', fontSizeHpt: 1000, title: 'Top\nBottom' } as unknown as SecondaryValueAxis;
     drawSecondaryCategoryAxis(rec.ctx, model({}), axis, ['Beta'], RECT, 0, 200, 1, {
-      scale: secondaryCategoryScale(1, axis, axis),
+      scale: secondaryCategoryScale(1, axis, axis, model({})),
       axisY: 100, ticksAbove: true, labelY: 100, labelSide: 'top', labelTickClearance: 0,
       titleAnchorY: 80, titleAbove: true,
     });

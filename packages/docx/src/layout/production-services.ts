@@ -11,13 +11,15 @@ import {
   canvasFontString,
   createSymbolFaceOracle,
   createNamedFamilyOracle,
-  farEastFaceClass,
+  farEastClassFromCharset,
+  farEastClassFromCodePages,
   weightedAverageCharWidth,
 } from '@silurus/ooxml-core';
 import type { ResolvedFontMetric } from '@silurus/ooxml-core';
 import type { FontSubstituteScript } from '@silurus/ooxml-core';
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
 import { scriptScopedSubstitutedFamilies } from '../font-substitution-scope.js';
+import { fontFaceWeightCovers } from '../served-face-lines.js';
 import { appFontResourceIdentity, sourceFontLineMetrics, sourceFontResourceIdentity } from '../source-font-metrics.js';
 import type { PreparedServedFaceLines } from '../served-face-lines.js';
 import type { LoadedEmbeddedFontRoute } from '../embedded-fonts.js';
@@ -138,33 +140,28 @@ function docxScriptScopedFamilies(
  * integer-rounded advances of a hinting backend stay below 0.1% of the em. */
 const AVERAGE_WIDTH_PROBE_PT = 1000;
 
-/** A CSS font-weight descriptor (`normal`, `bold`, a number or a range)
- * covers a WordprocessingML weight. */
-function fontFaceWeightCovers(descriptor: string, weight: number): boolean {
-  const normalized = descriptor.trim().toLowerCase();
-  if (normalized === 'normal') return weight === 400;
-  if (normalized === 'bold') return weight === 700;
-  const range = /^(\d+)(?:\s+(\d+))?$/u.exec(normalized);
-  if (!range) return false;
-  return Number(range[1]) <= weight && weight <= Number(range[2] ?? range[1]);
-}
-
-/** Normalized authored families whose document data (§17.8.3.20 `w:sig@csb0`
- * code pages, else §17.8.3.2 `w:charset`) classes the authored face as Far
- * East (core far-east-class.ts). Native routes look up the record of
- * the measured family (font-service.ts). */
-export function documentFarEastFamilies(source: LayoutSourceStore): string[] {
+/** Office line class by normalized authored family, for the families whose
+ * document data (§17.8.3.20 `w:sig@csb0` code pages, else §17.8.3.2
+ * `w:charset`) records one (core far-east-class.ts). A family with neither is
+ * absent, and its installed face decides (WORD_UNRECORDED_FACE_LINE_CLASS). */
+export function documentFamilyLineClasses(source: LayoutSourceStore): Map<string, boolean> {
   const codePages = source.fonts.familyCodePages ?? {};
   const charsets = source.fontFamilyCharsets;
-  const names = new Set([...Object.keys(codePages), ...Object.keys(charsets)]);
-  return [...names].filter((name) => {
+  const classes = new Map<string, boolean>();
+  for (const name of new Set([...Object.keys(codePages), ...Object.keys(charsets)])) {
     const charsetHex = ownValue(charsets, name);
-    const charset = charsetHex === undefined ? undefined : Number.parseInt(charsetHex, 16);
-    return farEastFaceClass({
-      codePages: ownValue(codePages, name),
-      charset: Number.isFinite(charset) ? charset : undefined,
-    });
-  }).map((name) => name.trim().toLowerCase()).sort();
+    const farEast = farEastClassFromCodePages(ownValue(codePages, name))
+      ?? farEastClassFromCharset(charsetHex === undefined ? undefined : Number.parseInt(charsetHex, 16));
+    const key = name.trim().toLowerCase();
+    if (farEast !== undefined) classes.set(key, farEast || classes.get(key) === true);
+  }
+  return classes;
+}
+
+/** Normalized authored families the document records as Far East. Native
+ * routes look up the record of the measured family (font-service.ts). */
+export function documentFarEastFamilies(source: LayoutSourceStore): string[] {
+  return [...documentFamilyLineClasses(source)].filter(([, farEast]) => farEast).map(([name]) => name).sort();
 }
 
 /** Every family layout can route for this document (authored, classified,
@@ -254,7 +251,7 @@ export function createProductionTextLayoutService(
   // Served faces are sized from their own tables (source-font-metrics.ts),
   // exactly as an installed or embedded face with the same tables.
   const sourceMetrics = options.sourceFonts || options.servedFaceLines
-    ? sourceFontLineMetrics(options.sourceFonts, fontSet, options.servedFaceLines,
+    ? sourceFontLineMetrics(options.sourceFonts, options.servedFaceLines,
       source.fonts.libreOfficeLineBoxes === true) : {};
   const appFaceIdentities = new Set(Object.values(sourceMetrics)
     .flatMap((metric) => metric.sourceIdentity?.startsWith('app-face:') ? [metric.sourceIdentity] : []));

@@ -61,12 +61,13 @@ import {
 } from '@silurus/ooxml-core/worker';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import { engineLoad, throwIfAborted, type LoadCancellation } from '@silurus/ooxml-core/internal/abort';
+import { deferred } from '@silurus/ooxml-core/internal/deferred';
 import type { ParsedWorkbook, Worksheet, ViewportRange, RenderViewportOptions, XlsxRenderViewportOptions, WorkerRequest, WorkerResponse, Cell, SheetVisibility, XlsxComment, Row, XlsxLoadedFontSources } from './types.js';
 import { selectSheetVisibility } from './sheet-visibility.js';
 import { renderWorksheetViewport, xlsxRenderCommitGuardOf } from './render-orchestrator.js';
 import { xlsxWorksheetShapeLineFamilies } from './font-requests.js';
 import { cellDisplayTexts, formatCellValue } from './number-format.js';
-import { beginCfPass, compileCf, evaluateCf } from './conditional-format.js';
+import { beginCfPass, compileCf, evaluateCf, textRules } from './conditional-format.js';
 import {
   addWorksheetUsage,
   addWorksheetCacheUsage,
@@ -710,8 +711,8 @@ export class XlsxWorkbook {
     if (!parsedWorkbook) throw new Error('XLSX worker returned no workbook metadata');
     this.cjkFallback = xlsxCjkFallback(parsedWorkbook, this.cjkFallback);
     this.ensureWorksheetPullClient();
-    // #773: a workbook-level degradation (a present-but-corrupt shared part such
-    // as `xl/sharedStrings.xml`, which blanks every string cell across all sheets)
+    // #773: a workbook-level degradation (a shared string table that is corrupt,
+    // or declared but missing, which blanks every string cell across all sheets)
     // still opens the workbook, but must not be SILENT. Surface it once at load —
     // the model also carries it on `workbook.parseError` for callers that inspect
     // it. Per-sheet placeholders (a broken worksheet) already surface via the
@@ -1625,14 +1626,12 @@ export class XlsxWorkbook {
     const parsed = this.parsedWorkbook;
     if (!parsed) return () => ({ text: '' });
     const styles = parsed.styles;
-    const cf = ws.conditionalFormats?.length ? compileCf(ws) : null;
+    const dxfs = styles.dxfs ?? [];
+    const cf = ws.conditionalFormats?.length ? compileCf(ws, undefined, dxfs) : null;
+    if (cf) beginCfPass(cf);
+    const rules = cf ? textRules(cf, dxfs) : [];
     return (cell) => {
-      // Find visits the whole sheet rather than one painted viewport, so each
-      // cell gets a fresh pass budget instead of sharing one across the sheet
-      // (a shared budget would drop CF number formats past an arbitrary row).
-      // Per-evaluation work stays bounded as before (see wildcardStepLimit).
-      if (cf) beginCfPass(cf);
-      const numFmt = cf ? evaluateCf(cell, cell.row, cell.col, cf, styles.dxfs ?? []).numFmt : null;
+      const numFmt = cf ? evaluateCf(cell, cell.row, cell.col, cf, dxfs, rules).numFmt : null;
       return cellDisplayTexts(cell, styles, numFmt, ws.date1904, this.regionalFormat);
     };
   }
@@ -1905,12 +1904,7 @@ export class XlsxWorkbook {
     const sheetMeta = this.parsedWorkbook.workbook.sheets[sheetIndex];
     if (!sheetMeta) return Promise.reject(new Error(`Sheet index ${sheetIndex} out of range`));
 
-    let resolveLoad!: (worksheet: Worksheet) => void;
-    let rejectLoad!: (error: unknown) => void;
-    const load = new Promise<Worksheet>((resolve, reject) => {
-      resolveLoad = resolve;
-      rejectLoad = reject;
-    });
+    const { promise: load, resolve: resolveLoad, reject: rejectLoad } = deferred<Worksheet>();
     // The composite render promise is the primary caller. A concurrent
     // getWorksheet may also observe `load`, but a lone failed render must not
     // leave this coordination promise as an unhandled rejection.

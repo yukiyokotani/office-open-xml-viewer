@@ -1,5 +1,5 @@
 import { compatOf, type DocxCompatSettingsInput } from '../layout/compat-profile.js';
-import { wordCharacterSpacingKeepsPunctuationCells, wordJustifiedPunctuationOnDemandApplies } from '../layout/line-compatibility.js';
+import { wordCharacterSpacingKeepsPunctuationCells, wordPunctuationOnDemand } from '../layout/line-compatibility.js';
 import { withCompat } from './compat-environment.test-support.js';
 // Shared stub for WORD_COMPRESSED_SPACE_LINE_FIT tests: the Word-control
 // fixture's embedded-face hmtx advances, glyf ink bounds and OS/2
@@ -13,7 +13,7 @@ import { acquireParagraphLayout } from '../layout/paragraph.js';
 import { createTextLayoutService, type ResolvedFontMetric } from '../layout/text.js';
 import { buildSegments, layoutLines, type LayoutTextSeg, type LineLayoutEnvironment } from '../line-layout.js';
 import { paragraphAcquisitionInput } from '../parser-model.js';
-import type { DocParagraph, DocRun, DocxDocumentModel } from '../types.js';
+import type { DocParagraph, DocRun, DocxDocumentModel, DocxTextRun } from '../types.js';
 
 export interface Variant {
   readonly stage: string;
@@ -172,14 +172,22 @@ export interface StubRun {
   readonly sizePt: number;
   readonly bold: boolean;
   readonly kerning?: number;
+  readonly charSpacing?: number;
+  readonly charScale?: number;
+  /** A run of the list label that starts the paragraph. */
+  readonly listLabel?: true;
+  /** Further properties of the run. */
+  readonly properties?: Partial<DocxTextRun>;
 }
 
 export interface StubParagraph {
+  /** §17.3.1.21; off unless a test sets it. */
+  readonly overflowPunct?: boolean;
   readonly runs: readonly StubRun[];
   /** Environment overrides; document settings keys become its `compat`. */
   readonly environment: Partial<LineLayoutEnvironment> & DocxCompatSettingsInput;
   readonly bandPt: number;
-  readonly justification: 'left' | 'both' | 'distribute' | 'center';
+  readonly justification: 'left' | 'both' | 'distribute' | 'center' | 'thaiDistribute' | 'lowKashida';
   /** Build uncached text services (for measurement counting). */
   readonly freshServices?: boolean;
   /** Custom tab stops of the retained paragraph. */
@@ -191,11 +199,12 @@ function stubRuns(paragraph: StubParagraph): DocRun[] {
     type: 'text', text: run.text, fontFamily: run.ascii, fontFamilyHighAnsi: run.ascii,
     fontFamilyEastAsia: run.eastAsia, fontSize: run.sizePt, bold: run.bold,
     italic: false, underline: false, strikethrough: false, kerning: run.kerning,
-    lang: 'en-US', langEastAsia: 'ja-JP',
+    charSpacing: run.charSpacing, charScale: run.charScale, ...(run.listLabel ? { __listLabel: 'start' } : {}),
+    lang: 'en-US', langEastAsia: 'ja-JP', ...run.properties,
   })) as unknown as DocRun[];
 }
 
-/** Production measurement and retained left-aligned paragraph layout over the
+/** Production measurement and retained paragraph layout over the
  * fixture faces, for checks on placed cluster and source-owner geometry. */
 export function retainStubParagraph(paragraph: StubParagraph) {
   const families = [...new Set(paragraph.runs.flatMap((run) => [run.ascii, run.eastAsia]))];
@@ -211,7 +220,8 @@ export function retainStubParagraph(paragraph: StubParagraph) {
     rightIndentGrid: { pitchPt: null, paragraphAllowsAdjustment: true },
     physicalIndentLeftPt: 0, physicalIndentRightPt: 0, firstIndentPt: 0,
     lineSpacing: null, spaceBeforePt: 0, spaceAfterPt: 0,
-    baseRtl: false, isJustified: false, stretchLastLine: false,
+    baseRtl: false, isJustified: paragraph.justification === 'both' || paragraph.justification === 'distribute',
+    stretchLastLine: paragraph.justification === 'distribute',
     tabStops: [...(paragraph.tabStops ?? [])], hasRuby: false, hasEastAsianText: true,
     kinsoku: DEFAULT_KINSOKU_RULES, defaultTabPt: 36,
   };
@@ -234,13 +244,11 @@ export function retainStubParagraph(paragraph: StubParagraph) {
   });
 }
 
-/** Production buildSegments + layoutLines over the fixture faces; returns each
- * line's segment texts and measured widths. */
-export function layoutStubParagraph(paragraph: StubParagraph) {
+/** Production buildSegments over the fixture faces. */
+export function buildStubSegments(paragraph: StubParagraph) {
   const families = [...new Set(paragraph.runs.flatMap((run) => [run.ascii, run.eastAsia]))];
-  const runs = stubRuns(paragraph);
   const environment = withCompat(paragraph.environment);
-  const segments = buildSegments(runs, {
+  return buildSegments(stubRuns(paragraph), {
     pageIndex: 0, totalPages: 1, layoutServices: paragraph.freshServices ? services(families) : cachedServices(families),
     // The Word controls author both automatic-spacing flags off; stub
     // paragraphs follow them unless a test sets the flags.
@@ -248,13 +256,19 @@ export function layoutStubParagraph(paragraph: StubParagraph) {
     // As paragraph-measure.ts resolves it for the paragraph.
     characterSpacingKeepsPunctuationCells:
       wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.justification),
-    punctuationCompressionOnDemand: wordJustifiedPunctuationOnDemandApplies(
+    punctuationCompressionOnDemand: wordPunctuationOnDemand(
       { ...environment, compat: compatOf(environment) }, paragraph.justification, false),
   });
+}
+
+/** buildStubSegments + layoutLines; returns each line's segment texts and
+ * measured widths. */
+export function layoutStubParagraph(paragraph: StubParagraph) {
+  const segments = buildStubSegments(paragraph);
   const justified = paragraph.justification === 'both' || paragraph.justification === 'distribute';
   return layoutLines(canvas, segments, paragraph.bandPt, 0, 1, [], undefined, {}, 0, undefined,
     undefined, 36, 0, false, justified, paragraph.justification === 'distribute', undefined,
-    'bounded', undefined, false).map((line) => line.segments.map((segment) => ({
+    'bounded', undefined, paragraph.overflowPunct === true).map((line) => line.segments.map((segment) => ({
     text: (segment as LayoutTextSeg).text ?? '',
     width: Math.round(segment.measuredWidth * 1e6) / 1e6,
     compression: (segment as LayoutTextSeg).latinSpaceCompressionPx ?? 0,

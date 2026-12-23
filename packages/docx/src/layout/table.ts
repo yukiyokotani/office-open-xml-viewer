@@ -1,6 +1,6 @@
 import { resolveBorderConflict, type BorderCandidate } from '../cell-border-conflict.js';
 import { retainedBorderTreatment } from './border-treatment.js';
-import { paragraphGapFoldOf, paragraphGapPt } from './paragraph-spacing.js';
+import { authoredParagraphSpacing, paragraphGapFoldOf, paragraphGapPt } from './paragraph-spacing.js';
 import { hasEngineProvenance, sealEngineDerivedPlainData, sealPlainData, snapshotPlainData } from './plain-data.js';
 import { tableCellHorizontalSpacingInsets } from './table-columns.js';
 import { firstAuthoredTableBorder } from './table-border-layer.js';
@@ -11,6 +11,7 @@ import {
   wordExactRowFloorPt,
   wordCellContentClipBounds,
   wordExactRowVerticalClipBounds,
+  wordNestedTableCellClipBounds,
   wordRotatedCellRuleInsets,
   wordSpacedCellInsideBorderOverridesTable,
   wordVerticalMergeInteriorBorderPt,
@@ -73,10 +74,6 @@ interface HorizontalBoundary {
   readonly edge: ResolvedBorderSegment['edge'];
 }
 
-function paragraphBlockAdvance(layout: ParagraphLayout): number {
-  return Math.max(0, layout.advancePt - layout.spacing.beforePt - layout.spacing.afterPt);
-}
-
 /**
  * Fold the retained child layouts once. Paragraph spacing is a relationship
  * between adjacent paragraphs, so it cannot be recovered by summing each
@@ -100,12 +97,11 @@ function resolveCellFlow(
   for (const block of blocks) {
     const layout = block.layout;
     if (layout.kind === 'paragraph') {
-      const beforePt = layout.spacing.beforePt;
-      const afterPt = layout.spacing.afterPt;
+      const { beforePt, afterPt } = authoredParagraphSpacing(layout.spacing);
       const gapPt = previousParagraph
         ? paragraphGapPt(previousParagraph, layout, previousAfterPt, beforePt, paragraphGapFoldOf(layout))
         : beforePt;
-      const advancePt = block.ownsNoCellFlow ? 0 : paragraphBlockAdvance(layout);
+      const advancePt = block.ownsNoCellFlow ? 0 : Math.max(0, layout.advancePt - beforePt - afterPt);
       const offsetPt = cursorPt + (block.ownsNoCellFlow ? 0 : gapPt);
       placements.push({ layout, offsetPt, advancePt });
       if (!block.ownsNoCellFlow) {
@@ -389,6 +385,8 @@ interface OpenMergeTrack {
   readonly cell: TableCellLayoutInput;
   readonly start: number;
   readonly topInsetPt: number;
+  /** The rules between the merge's rows so far, which its cell runs over. */
+  readonly rulesPt: number;
 }
 
 function continuesMerge(cell: TableCellLayoutInput, owner: TableCellLayoutInput): boolean {
@@ -429,6 +427,10 @@ interface RowTrackStore {
  * authored continuation's content suppressed), so it requires its margins and
  * row spacing only, with no assumed paragraph-mark height (library
  * projected-segment contract, not a Word measurement).
+ *
+ * `topRulePt` is the rule above the row that its track gets later
+ * (WORD_COLLAPSED_BORDER_ROW_TRACK_FOOTPRINT). A merged cell also stands on
+ * the rules between its rows (WORD_MERGED_CELL_PAGE_CUT).
  */
 function resolveRowTrack(
   store: RowTrackStore,
@@ -437,6 +439,7 @@ function resolveRowTrack(
   open: readonly OpenMergeTrack[],
   flowOf: (cell: TableCellLayoutInput) => CellFlowGeometry,
   segmentOpeningLogicalRowIndex: TableLayoutInput['segmentOpeningLogicalRowIndex'],
+  topRulePt: number,
 ): readonly OpenMergeTrack[] {
   const row = rows[index]!;
   const next = rows[index + 1];
@@ -459,9 +462,9 @@ function resolveRowTrack(
   // the merged region but not deficit distribution. The terminal-growable greedy
   // policy makes the minimum total change, preserves earlier boundaries, reuses
   // prior interval growth, and never violates an exact track.
-  const owners: OpenMergeTrack[] = [...open];
+  const owners: OpenMergeTrack[] = open.map((merge) => ({ ...merge, rulesPt: merge.rulesPt + topRulePt }));
   for (const [cellIndex, cell] of row.cells.entries()) {
-    if (roles[cellIndex] === 'restart') owners.push({ cell, start: rowIndex, topInsetPt: spacing.topPt });
+    if (roles[cellIndex] === 'restart') owners.push({ cell, start: rowIndex, topInsetPt: spacing.topPt, rulesPt: 0 });
   }
   const stillOpen: OpenMergeTrack[] = [];
   for (const merge of owners) {
@@ -475,7 +478,7 @@ function resolveRowTrack(
       { topPt: merge.topInsetPt, bottomPt: spacing.bottomPt },
     ) + 2 * (row.spacingGeometry?.borderPt ?? 0);
     store.raiseContentHeight(merge.start, requiredPt);
-    const deficitPt = requiredPt - store.sum(merge.start, rowIndex);
+    const deficitPt = requiredPt - store.sum(merge.start, rowIndex) - merge.rulesPt;
     if (deficitPt <= 0) continue;
     const target = store.lastNonExact(rowIndex);
     if (target >= merge.start) store.grow(target, deficitPt);
@@ -483,10 +486,16 @@ function resolveRowTrack(
   return stillOpen;
 }
 
+/** The top rule a row's track gets on top of its height: none for an exact
+ * row, whose height holds it. */
+const trackTopRulePt = (row: TableRowLayoutInput, topRulePt: number | undefined): number =>
+  row.heightRule === 'exact' ? 0 : topRulePt ?? 0;
+
 function resolveRowHeights(
   input: TableLayoutInput,
   flows: ReadonlyMap<string, CellFlowGeometry>,
   boundaryFootprintsPt: readonly number[],
+  topRulesPt: readonly number[],
 ): Readonly<{ heights: readonly number[]; contentHeights: readonly number[] }> {
   const rows = input.rows;
   const heights: number[] = [];
@@ -513,7 +522,9 @@ function resolveRowHeights(
   const flowOf = (cell: TableCellLayoutInput) => flows.get(cell.id) ?? resolveCellFlow([]);
   let open: readonly OpenMergeTrack[] = [];
   for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
-    open = resolveRowTrack(store, rows, rowIndex, open, flowOf, input.segmentOpeningLogicalRowIndex);
+    open = resolveRowTrack(
+      store, rows, rowIndex, open, flowOf, input.segmentOpeningLogicalRowIndex, trackTopRulePt(rows[rowIndex]!, topRulesPt[rowIndex]),
+    );
   }
   rows.forEach((_row, rowIndex) => {
     heights[rowIndex] = (heights[rowIndex] ?? 0) + (boundaryFootprintsPt[rowIndex] ?? 0);
@@ -1614,6 +1625,7 @@ export function layoutTable(
     input,
     flows,
     rowBoundaryFootprintsPt(input, boundaries, ruleInsetsPt),
+    ruleInsetsPt.top,
   );
   // ECMA-376 §17.4.80 owns the authored row height; an exact track already
   // contains its top rule, and only the table's bottom rule extends it.
@@ -1841,12 +1853,26 @@ function materializeTableRow(
       bottomInsetPt: margins.bottomPt,
       ...(clipBounds ? { exactVerticalClip: clipBounds } : {}),
     });
+    const openingBlock = cell.blocks.findIndex((block) => block.ownsNoCellFlow !== true);
     const blocks = cell.verticalMerge === 'continue'
       ? []
-      : flow.blocks.map((block) => ({
-          ...block,
-          offsetPt: inkOffsetPt + block.offsetPt,
-        }));
+      : flow.blocks.map((block, index) => {
+          const { layout } = block;
+          const leftPt = contentBounds.xPt - cellXPt + layout.flowBounds.xPt;
+          // WORD_NESTED_TABLE_CELL_CLIP: a fragment holds the blocks of one page.
+          const cellClipBounds = layout.kind === 'table' ? wordNestedTableCellClipBounds({
+            cellWidthPt,
+            leftPt,
+            rightPt: leftPt + layout.flowBounds.widthPt,
+            opensCell: index === openingBlock,
+            exactRow: clipBounds !== undefined,
+          }) : undefined;
+          return {
+            ...block,
+            offsetPt: inkOffsetPt + block.offsetPt,
+            ...(cellClipBounds ? { cellClipBounds } : {}),
+          };
+        });
     const childInk = blocks
       .map((block) => placedChildInkBounds(block, contentBounds.xPt, cellFlowBounds.yPt))
       .map((bounds) => clipBounds ? intersectRects(bounds, clipBounds) : bounds)
@@ -1892,6 +1918,7 @@ function materializeTableRow(
     heightPt: rowHeightPt,
     contentHeightPt: frame.contentHeightsPt[rowIndex] ?? 0,
     ...(row.repeatedHeader ? { repeatedHeader: true } : {}),
+    ...(row.keepNext ? { keepNext: true as const } : {}),
     cells,
   };
 }
@@ -2183,11 +2210,13 @@ export function tablePrefixTracks(input: TableLayoutInput, services?: LayoutServ
     const next = rows[rowIndex + 1]!;
     const above = rowIndex === 0 ? null : { row: rows[rowIndex - 1]!, covered: tracks.covered };
     const coverage = rowCoverage(row, above?.row, tracks.open, columnCount, input.segmentOpeningLogicalRowIndex);
+    // A row before the last has no other rule than the one above it.
+    const footprintPt = footprintOf(above, row, next);
     tracks.open = resolveRowTrack(
       committedStore, above ? [above.row, row, next] : [row, next], above ? 1 : 0, tracks.open, flowOf,
-      input.segmentOpeningLogicalRowIndex,
+      input.segmentOpeningLogicalRowIndex, footprintPt,
     );
-    tracks.footprints.push(footprintOf(above, row, next));
+    tracks.footprints.push(footprintPt);
     tracks.covered = coverage.covered;
     tracks.regular &&= coverage.regular;
     tracks.rows[rowIndex] = row;
@@ -2267,22 +2296,22 @@ export function tablePrefixTracks(input: TableLayoutInput, services?: LayoutServ
       const last = rows[count - 1]!;
       const coverage = rowCoverage(last, above?.row, open, columnCount, input.segmentOpeningLogicalRowIndex);
       regular &&= coverage.regular;
+      lastFootprintPt = footprintOf(above, last, candidate);
       open = resolveRowTrack(
         store, above ? [above.row, last, candidate] : [last, candidate], above ? 1 : 0, open, flowOf,
-        input.segmentOpeningLogicalRowIndex,
+        input.segmentOpeningLogicalRowIndex, lastFootprintPt,
       );
-      lastFootprintPt = footprintOf(above, last, candidate);
       above = { row: last, covered: coverage.covered };
     }
     regular &&= rowCoverage(candidate, above?.row, open, columnCount, input.segmentOpeningLogicalRowIndex).regular;
+    const candidateNeighbourhood = neighbourhood(above, candidate, undefined);
+    const candidateInsets = tableRowRuleInsetsPt({ ...input, rows: candidateNeighbourhood.rows });
     resolveRowTrack(
       store, above ? [above.row, candidate] : [candidate], above ? 1 : 0, open, flowOf,
-      input.segmentOpeningLogicalRowIndex,
+      input.segmentOpeningLogicalRowIndex, trackTopRulePt(candidate, candidateInsets.top[candidateNeighbourhood.index]),
     );
     if (!regular) return null;
     const candidateFootprintPt = footprintOf(above, candidate, undefined);
-    const candidateNeighbourhood = neighbourhood(above, candidate, undefined);
-    const candidateInsets = tableRowRuleInsetsPt({ ...input, rows: candidateNeighbourhood.rows });
     const footprintAt = (rowIndex: number) => (
       rowIndex >= base ? lastFootprintPt : tracks.footprints[rowIndex]!
     );

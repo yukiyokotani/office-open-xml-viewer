@@ -179,11 +179,26 @@ describe('WORD_KINSOKU_TABLES fallback to the established rules', () => {
     // established rules), except that a Latin word wider than its line is
     // cut before a mark that does not fit (18 of the paragraphs,
     // WORD_OVERLONG_TOKEN_EMERGENCY_BREAK), that no mark hangs on a
-    // document grid in mode 15 (WORD_JUSTIFICATION_PUNCTUATION_HANG) and
-    // that a closing mark which begins a run of its own takes the end of a
-    // full line down with it, as inside one run, instead of running past the
-    // line (49 of the paragraphs, §17.3.1.16). A change to the established
-    // rules changes it.
-    expect(digest(lines.join('\n\n'))).toBe('db85d374');
+    // document grid in mode 15 except one on a snapToChars grid, and that
+    // one hangs after the word it is bound to
+    // (21 of the paragraphs, WORD_JUSTIFICATION_PUNCTUATION_HANG), that
+    // a closing mark which begins a run of its own takes the end of a full
+    // line down with it, as inside one run, instead of running past the line
+    // (49 of the paragraphs, §17.3.1.16), that a mark hanging from a
+    // justified line starts at the end of the line (10 of the paragraphs,
+    // WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND), that the cells of a mode
+    // 15 snapToChars grid fill the column (97 of the paragraphs,
+    // WORD_SNAP_TO_CHARS_CELLS_FILL_WIDTH), that a justified line widens its
+    // spaces first (231 of the paragraphs, with the same lines in other
+    // places, WORD_JUSTIFIED_STRETCH_ORDER), that a Latin full stop does
+    // not hang without an East Asian default font (13 of the paragraphs,
+    // WORD_LATIN_LINE_END_ROOM), that an automatic gap takes a quarter of the
+    // pitch of the character before it (67 of the paragraphs, with the same
+    // lines, WORD_EAST_ASIAN_AUTO_SPACE), and that a justified line of mode 15
+    // with East Asian text ends where its marks, gaps and spaces allow
+    // together (12 of the paragraphs end a line elsewhere,
+    // WORD_MODE15_JUSTIFIED_SHARES). A change to the established rules
+    // changes it.
+    expect(digest(lines.join('\n\n'))).toBe('6135d09d');
   }, 120_000);
 });

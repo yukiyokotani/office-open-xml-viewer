@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { TextPlacement } from './layout/types.js';
-import { assignEastAsianAutoSpace } from './line-breaker/east-asian-autospace.js';
+import { assignEastAsianAutoSpace, eastAsianAutoSpaceClass } from './line-breaker/east-asian-autospace.js';
 import type { LayoutSeg, LayoutTextSeg } from './line-breaker/model.js';
 import {
-  FONTS, advancePt, layoutStubParagraph, retainStubParagraph,
+  FONTS, advancePt, layoutStubParagraph, retainStubParagraph, services,
 } from './test-support/word-space-fit.test-support.js';
+import { initParser, lineText, paragraphLayouts, parse, r } from './test-support/one-paragraph-layout.test-support.js';
 
 // WORD_EAST_ASIAN_AUTO_SPACE (§17.3.1.2 autoSpaceDE / §17.3.1.3 autoSpaceDN):
 // production segment building, line breaking and retained paint over the
@@ -24,7 +25,7 @@ const wide = (runs: readonly ReturnType<typeof run>[], environment: object = MOD
   layoutStubParagraph({ runs, environment, bandPt: 1000, justification: 'left' });
 
 describe('WORD_EAST_ASIAN_AUTO_SPACE', () => {
-  it('adds a quarter em of the East Asian side on both sides of a Latin letter or digit', () => {
+  it('adds a quarter em on both sides of a Latin letter or digit whose face field is unknown', () => {
     for (const [text, flags] of [
       ['甲A甲', { autoSpaceDE: true, autoSpaceDN: false }],
       ['甲1甲', { autoSpaceDE: false, autoSpaceDN: true }],
@@ -34,13 +35,57 @@ describe('WORD_EAST_ASIAN_AUTO_SPACE', () => {
       expect(line!.map((segment) => segment.width)).toEqual([...text].map((character, index) =>
         expect.closeTo(adv(character) + (index > 0 ? 8.5 / 4 : 0), 6)));
     }
-    // The East Asian side's size defines the em, whichever side follows.
+    // The character before the gap gives the size, whichever side it is.
     const [mixed] = wide([run('甲', 10), run('A', 20), run('甲', 12)]);
     expect(mixed!.map((segment) => segment.width)).toEqual([
       expect.closeTo(adv('甲', 10), 6),
       expect.closeTo(adv('A', 20) + 10 / 4, 6),
-      expect.closeTo(adv('甲', 12) + 12 / 4, 6),
+      expect.closeTo(adv('甲', 12) + 20 / 4, 6),
     ]);
+  });
+
+  it('adds half the OS/2 average width after Latin text in a resource outside the Far East class', () => {
+    const base = services(['Arial', 'Meiryo']);
+    const widths = (farEast: Readonly<Record<string, boolean | undefined>>, environment = {}) => {
+      const fontMetrics = Object.fromEntries(Object.entries(base.text.fontMetrics!).map(
+        ([key, metric]) => [key, { ...metric, farEastCodePage: farEast[metric.family] }]));
+      const [line] = layoutStubParagraph({
+        runs: [{ text: '甲A甲', ascii: 'Arial', eastAsia: 'Meiryo', sizePt: 10, bold: true }],
+        environment: { ...MODE_15, ...environment, layoutServices: { ...base, text: { ...base.text, fontMetrics } } },
+        bandPt: 1000, justification: 'left',
+      });
+      const latin = advancePt(FONTS['Arial|700']!, 'A', 10);
+      const ideograph = advancePt(FONTS['Meiryo|700']!, '甲', 10);
+      return [line![1]!.width - latin, line![2]!.width - ideograph];
+    };
+    const field = FONTS['Arial|700']!.xAvgCharWidth / FONTS['Arial|700']!.unitsPerEm;
+    expect(field / 2).not.toBeCloseTo(1 / 4, 2);
+    const known = { Arial: false, Meiryo: true };
+    expect(widths(known)).toEqual([expect.closeTo(2.5, 5), expect.closeTo(10 * field / 2, 5)]);
+    expect(widths(known, { balanceSingleByteDoubleByteWidth: true }))
+      .toEqual([expect.closeTo(2.5, 5), expect.closeTo(2.5, 5)]);
+    // A Far East face, and a face of unknown class, take the quarter em.
+    for (const Arial of [true, undefined]) {
+      expect(widths({ ...known, Arial })).toEqual([expect.closeTo(2.5, 5), expect.closeTo(2.5, 5)]);
+    }
+  });
+
+  it('takes size, scale, spacing and grid pitch from the character before the gap', () => {
+    const gap = (before: Partial<LayoutTextSeg>, after: Partial<LayoutTextSeg> = {}, linesAndCharsDeltaPt?: number) =>
+      (['甲A', 'A甲'] as const).map(([left, right]) => {
+        const segs = [{ text: left, fontSize: 10, ...before }, { text: right, fontSize: 10, ...after }];
+        assignEastAsianAutoSpace(segs as unknown as LayoutSeg[], { linesAndCharsDeltaPt });
+        return (segs[1] as unknown as LayoutTextSeg).autoSpaceBeforePt;
+      });
+    const both = (value: number) => [expect.closeTo(value, 9), expect.closeTo(value, 9)];
+    expect(gap({}, { fontSize: 30, vertAlign: 'super', charScale: 2, charSpacing: 4 })).toEqual(both(2.5));
+    expect(gap({ fontSize: 20 })).toEqual(both(5));
+    expect(gap({ vertAlign: 'super' })).toEqual(both(1.625));
+    expect(gap({ charScale: 2 })).toEqual(both(5));
+    expect(gap({ charSpacing: 2 })).toEqual(both(3));
+    expect(gap({ charSpacing: -50 })).toEqual(both(0));
+    expect(gap({}, {}, 1)).toEqual(both(2.75));
+    expect(gap({ snapToCharacterGrid: false }, {}, 1)).toEqual(both(2.5));
   });
 
   it('applies each flag to its own class and leaves neutral neighbours unspaced', () => {
@@ -54,6 +99,59 @@ describe('WORD_EAST_ASIAN_AUTO_SPACE', () => {
       expect(lineWidths(wide([run(text)], { ...MODE_15, ...flags }))[0], text)
         .toBeCloseTo(natural(text), 6);
     }
+  });
+
+  it('takes a cased letter as Latin text unless its font slot is the East Asian one', () => {
+    const kinds = (characters: string, slot: LayoutTextSeg['script']) =>
+      new Set([...characters].map((character) => eastAsianAutoSpaceClass(character, { script: slot })));
+    expect(kinds('AzÀßŒĀªºµⁱⁿμαΩЯжℓℕ\u212a\u212b', 'highAnsi')).toEqual(new Set(['latinLetter']));
+    expect(kinds('éªºⁿμαΩЯжℓℕ\u212a\u212bＡ', 'eastAsia')).toEqual(new Set([undefined]));
+    // Uncased letters, letters of no case pair and symbols, in any slot.
+    expect(kinds('ʰʔƻℵ²°±×Ⅳⓐאაქ', 'highAnsi')).toEqual(new Set([undefined]));
+  });
+
+  describe('from w:hint and the run font', () => {
+    beforeAll(initParser);
+    /** Gaps on the one line of `content`: every scalar is 10pt wide, a gap 5pt. */
+    const gaps = (content: string, eastAsia = 'ja-JP') => {
+      const [line] = paragraphLayouts(parse(content, { widthPt: 400, eastAsia }))[0]!.lines;
+      const last = line!.placements.filter((placement): placement is TextPlacement => placement.kind === 'text').at(-1)!;
+      const penPt = last.bounds.xPt + last.clusters.at(-1)!.offset.xPt;
+      return (penPt - 10 * ([...lineText(line!)].length - 1)) / 5;
+    };
+    const HINT = '<w:rFonts w:hint="eastAsia"/>';
+
+    it('leaves a letter unspaced that takes the East Asian font', () => {
+      for (const [text, plain, hinted] of [
+        ['甲μ甲', 2, 0], ['甲Я甲', 2, 0], ['甲ª甲', 2, 0], ['甲µ甲', 2, 2], ['甲A甲', 2, 2], ['甲é甲', 2, 2],
+        ['甲μm甲', 2, 1], ['甲Ａ甲', 0, 0], ['甲±甲', 0, 0],
+      ] as const) {
+        expect(gaps(r(text)), text).toBeCloseTo(plain, 6);
+        expect(gaps(r(text, HINT)), `${text} hinted`).toBeCloseTo(hinted, 6);
+      }
+      // In Chinese text the hint moves é too.
+      expect(gaps(r('甲é甲'), 'zh-CN')).toBeCloseTo(2, 6);
+      expect(gaps(r('甲é甲', HINT), 'zh-CN')).toBeCloseTo(0, 6);
+    });
+
+    it('leaves the glyphs of a symbol font unspaced, Greek letters or not', () => {
+      const symbol = '<w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/>';
+      for (const content of ['<w:r><w:sym w:font="Symbol" w:char="F061"/></w:r>', r('a', symbol), r('1', symbol)]) {
+        expect(gaps(r('甲') + content + r('甲')), content).toBeCloseTo(0, 6);
+      }
+    });
+
+    it('goes by the font of the slot the text uses, not by a symbol font elsewhere in the run', () => {
+      const fonts = (names: string) => `<w:rFonts w:ascii="Probe" w:hAnsi="Probe" ${names}/>`;
+      for (const names of ['w:eastAsia="Symbol"', 'w:eastAsia="Symbol" w:hint="eastAsia"', 'w:cs="Wingdings"']) {
+        expect(gaps(r('永HH永HH永', fonts(names))), names).toBeCloseTo(4, 6);
+        expect(gaps(r('永55永55永', fonts(names))), names).toBeCloseTo(4, 6);
+      }
+      expect(gaps(r('甲A1乙', '<w:rFonts w:ascii="Probe" w:hAnsi="Wingdings"/>'))).toBeCloseTo(2, 6);
+      const symbol = '<w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/>';
+      expect(gaps(r('甲乙', symbol) + r('A'))).toBeCloseTo(1, 6);
+      expect(gaps(r('甲a乙', symbol) + r('A'))).toBeCloseTo(1, 6);
+    });
   });
 
   it('keeps the gap only between partners on the same line', () => {
@@ -148,12 +246,14 @@ describe('WORD_EAST_ASIAN_AUTO_SPACE', () => {
     expect(ea.paintOps[0]!.offset.xPt).toBeCloseTo(ea.clusters[0]!.offset.xPt, 9);
   });
 
-  it('leaves justified lines without an automatic gap on their established fit', () => {
+  it('lets the space alone keep a character on a justified line without automatic gaps', () => {
     const lines = retainStubParagraph({
       runs: [run('甲甲 乙乙乙乙')], environment: { ...MODE_15, autoSpaceDE: false, autoSpaceDN: false },
       bandPt: 29, justification: 'both',
     }).lines;
-    expect(lines).toHaveLength(3);
+    // The third ideograph overflows by less than a quarter of the space
+    // (WORD_MODE15_JUSTIFIED_SHARES).
+    expect(lines).toHaveLength(2);
   });
 
   it('keeps a compressed justified line consistent when a kinsoku leader is forced onto it', () => {
@@ -210,10 +310,9 @@ describe('WORD_EAST_ASIAN_AUTO_SPACE', () => {
     // A boundary inside one segment (a Latin letter on the East Asian face)
     // becomes a segment seam that owns the gap.
     expect(gaps(segments('漢é漢'))).toEqual([['漢', undefined], ['é', 2.5], ['漢', 2.5]]);
-    // Full-width Latin, Greek and an empty metric host do not form a boundary;
-    // the empty host does not interrupt one either.
-    expect(gaps(segments('漢', 'Ａ', 'Ω', '漢'))).toEqual([
-      ['漢', undefined], ['Ａ', undefined], ['Ω', undefined], ['漢', undefined]]);
+    // A symbol and an empty metric host do not form a boundary; the empty
+    // host does not interrupt one either.
+    expect(gaps(segments('漢', '±', '漢'))).toEqual([['漢', undefined], ['±', undefined], ['漢', undefined]]);
     expect(gaps(segments('漢', '', 'A'))).toEqual([['漢', undefined], ['', undefined], ['A', 2.5]]);
   });
 });

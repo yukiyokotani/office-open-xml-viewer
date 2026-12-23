@@ -33,10 +33,10 @@ pub(super) fn parse_classic_impl(
     let color_style = color_style_xml.and_then(|xml| parse_chart_color_style(xml, color_resolver));
     let unresolved_color_style_palette =
         (color_style_xml.is_some() && color_style.is_none()).then(|| vec![None]);
-    let chart_style_color_method = color_style.as_ref().map(|(method, _)| method.clone());
+    let chart_style_color_method = color_style.as_ref().map(|style| style.method.clone());
     let chart_style_color_palette = color_style
         .as_ref()
-        .map(|(_, palette)| palette.clone())
+        .map(|style| style.colors.clone())
         .or_else(|| unresolved_color_style_palette.clone());
     let theme_style_palette = style_doc.as_ref().and_then(|_| {
         let colors = (0..6)
@@ -44,8 +44,12 @@ pub(super) fn parse_classic_impl(
             .collect::<Vec<_>>();
         colors.iter().any(Option::is_some).then_some(colors)
     });
-    let style_palette = chart_style_color_palette
-        .as_deref()
+    // The linked roles that classic charts consume are single objects, not
+    // data points, so a linear method leaves its colors plain here.
+    let style_palette = color_style
+        .as_ref()
+        .map(ChartColorStyle::fixed_colors)
+        .or(unresolved_color_style_palette.as_deref())
         .or(theme_style_palette.as_deref());
     let mut chart_style_roles = if style_xml.is_some() && style_doc.is_none() {
         Some(unreadable_chart_style_role_table())
@@ -55,7 +59,7 @@ pub(super) fn parse_classic_impl(
                 document.root_element(),
                 color_resolver,
                 style_palette,
-                chart_style_color_method.as_deref(),
+                style_palette,
                 image_resolver,
             )
             .or_else(|| {
@@ -403,7 +407,19 @@ pub(super) fn parse_classic_impl(
                 chart_cache_points_limit(),
             ),
             second_pie_size_percent: percent("secondPieSize", 75.0).clamp(5.0, 200.0),
-            gap_width_percent: percent("gapWidth", 150.0).max(0.0),
+            // The schema default of 150 applies to an element without `@val`.
+            // An omitted element is application-defined: PowerPoint lays it
+            // out exactly like an authored 100. Word and Excel follow by
+            // extension; neither is measured.
+            gap_width_percent: percent(
+                "gapWidth",
+                if child(node, "gapWidth").is_some() {
+                    150.0
+                } else {
+                    100.0
+                },
+            )
+            .max(0.0),
             series_lines: child(node, "serLines").is_some(),
             series_line_style: child(node, "serLines")
                 .map(|line| parse_chart_decoration_line_style(line, color_resolver)),
@@ -753,10 +769,14 @@ pub(super) fn parse_classic_impl(
         None
     };
 
+    let bar_pairs = horizontal_bar_axis_pairs(root, &real_cat_ax_nodes, &val_ax_nodes);
+
     // Primary value axis. Normally the first value axis that isn't on the right.
     // For scatter it's the VERTICAL (l/r) axis — never the horizontal one, which
     // is the category axis above. Secondary (combo charts) = a right-edge valAx.
-    let val_ax = if is_scatter_axes {
+    let val_ax = if let Some(pairs) = &bar_pairs {
+        Some(pairs.primary.1)
+    } else if is_scatter_axes {
         val_ax_nodes
             .iter()
             .find(|n| matches!(ax_pos(n).as_deref(), Some("l") | Some("r")))
@@ -828,12 +848,12 @@ pub(super) fn parse_classic_impl(
     // category/value pair in its axId list (CT_BarChart etc. axId), and Excel
     // draws the group whose pair holds the primary (non-right) value axis on the
     // primary category axis, in either XML order of the axes (observed in Excel
-    // 365). The pairing is adopted only when every group agrees with it and the
-    // secondary category axis is deleted; a visible second axis on the same side
-    // has its own label row, which no painter lays out, so it stays ambiguous,
-    // as do two same-side date axes.
+    // 365). The pairing is adopted only when every group agrees with it. A
+    // visible second axis takes the row below the first one, or the top with
+    // crosses="max" (PowerPoint control chart-2332-trend3). Two same-side date
+    // axes stay ambiguous.
     let paired_category_axes = (|| {
-        if is_scatter_axes || !combo_scatter_axis_ids.is_empty() {
+        if is_scatter_axes || !combo_scatter_axis_ids.is_empty() || bar_pairs.is_some() {
             return None;
         }
         let positional = positional_real_cat_ax?;
@@ -907,12 +927,12 @@ pub(super) fn parse_classic_impl(
                         .filter(|other| ax_id_of(other) == id)
                         .count()
                         == 1
-            })
-            && axis_is_deleted(secondary))
+            }))
         .then_some((primary, secondary))
     })();
     let real_cat_ax = paired_category_axes
         .map(|(primary, _)| primary)
+        .or(bar_pairs.as_ref().map(|pairs| pairs.primary.0))
         .or(positional_real_cat_ax);
     let cat_ax = real_cat_ax.or(scatter_x_val_ax);
     let secondary_real_cat_ax = paired_category_axes
@@ -943,6 +963,7 @@ pub(super) fn parse_classic_impl(
             .and_then(|ids| ids.get(1))
             .or_else(|| combo_scatter_axis_ids.get(1)),
     )
+    .or(bar_pairs.as_ref().map(|pairs| pairs.secondary.1))
     .or_else(|| {
         if !is_scatter_axes && val_ax_nodes.len() >= 2 {
             val_ax_nodes
@@ -1082,6 +1103,10 @@ pub(super) fn parse_classic_impl(
         .filter(|ids| ids.len() > 1)
         .flatten()
         .collect();
+    if bar_pairs.is_some() {
+        // The groups name their pairs; the sides of the axes do not matter.
+        ambiguous_axis_ids.clear();
+    }
     let mut axis_id_counts = BTreeMap::<String, usize>::new();
     for axis in &plot_axis_nodes {
         if let Some(id) = ax_id_of(axis) {
@@ -1486,6 +1511,10 @@ pub(super) fn parse_classic_impl(
                 .unwrap_or(position)
         })
         .collect::<Vec<_>>();
+    let automatic_color_count = source_series_formatting_indices
+        .iter()
+        .max()
+        .map_or(1, |highest| highest.saturating_add(1));
     // Direct marker gradients are replayed for data points by the Canvas
     // renderer. Share one component budget across every series and point in
     // this chart so many individually-valid recipes cannot amplify the wire
@@ -1782,7 +1811,18 @@ pub(super) fn parse_classic_impl(
                             .and_then(|ln| color_resolver.resolve_shape_fill(ln))
                     }
                 })
-                .or_else(|| color_resolver.resolve_series_accent(series_idx));
+                .or_else(|| {
+                    color_resolver
+                        .resolve_series_accent(series_idx)
+                        .map(|accent| {
+                            classic_style::vary_pattern_set(
+                                &accent,
+                                series_idx,
+                                automatic_color_count,
+                                color_resolver.tint_mode(),
+                            )
+                        })
+                });
 
             // §21.2.2.198 series-level `<c:spPr><a:ln>`: an explicit `<a:noFill/>`
             // turns the connecting line OFF, overriding the chart-group
@@ -1941,6 +1981,10 @@ pub(super) fn parse_classic_impl(
                                 .unwrap_or(0)
                         });
                     let mut formats = vec![None; point_count];
+                    // Only authored codes are kept, and those only where a
+                    // point differs from the cache. General is a difference
+                    // where the cache has a code.
+                    let source = cat_format_code.as_deref().unwrap_or("General");
                     for point in cache
                         .children()
                         .filter(|node| node.is_element() && node.tag_name().name() == "pt")
@@ -1953,10 +1997,14 @@ pub(super) fn parse_classic_impl(
                         if idx >= formats.len() {
                             formats.resize(idx + 1, None);
                         }
-                        formats[idx] = attr(&point, "formatCode")
-                            .filter(|format| !format.is_empty() && format != "General");
+                        formats[idx] =
+                            attr(&point, "formatCode").filter(|format| !format.is_empty());
                     }
-                    formats.iter().any(Option::is_some).then_some(formats)
+                    formats
+                        .iter()
+                        .flatten()
+                        .any(|format| format != source)
+                        .then_some(formats)
                 });
 
             // Series-level data-label text colour from `<c:dLbls><c:txPr>…solidFill`.
@@ -1985,9 +2033,15 @@ pub(super) fn parse_classic_impl(
             // so a bare `<c:marker/>` enables markers (val default true); absent
             // ⇒ false (line series draw no markers unless opted in).
             let chart_marker_default = group.and_then(|g| bool_child(g, "marker")).unwrap_or(false);
-            let chart_smooth_default = group
-                .filter(|owner| owner.tag_name().name() == "lineChart")
-                .and_then(|owner| bool_child(owner, "smooth"));
+            // §21.2.2.194 states no default for an omitted element: Word,
+            // PowerPoint and Excel draw a 2-D line or scatter series without
+            // `<c:smooth>` as a curve, except in files of Office 2007
+            // ([`super::Office2007Omissions`]).
+            let chart_smooth_default = group.and_then(|owner| match owner.tag_name().name() {
+                "lineChart" => Some(bool_child(owner, "smooth").unwrap_or(true)),
+                "scatterChart" => Some(true),
+                _ => None,
+            });
             let marker_node = child(*ser, "marker");
             let (
                 (
@@ -2512,7 +2566,8 @@ pub(super) fn parse_classic_impl(
 
     // Plot groups carry the axis IDs and series ranges. A linked axis reads
     // its source format from the first series bound to that axis, in XML
-    // order. A numRef's chart cache must not substitute for worksheet style;
+    // order. Except on a catAx or dateAx (`category_source_code` below) a
+    // numRef's chart cache must not substitute for worksheet style;
     // an actual numLit formatCode is the source format for literal data.
     // Excel uses General when the first numLit omits formatCode; it does not
     // advance to a later source-backed series or use the authored axis code.
@@ -2523,8 +2578,9 @@ pub(super) fn parse_classic_impl(
     // bubble horizontal/vertical axes, with differing source styles and
     // explicit/omitted sourceLinked. A scatter series without xVal/yVal source
     // nodes retains the authored code. DOCX/PPTX have no worksheet
-    // resolver, so only literal source formats can replace authored codes.
-    let axis_source = |axis_role: &str, category: bool| {
+    // resolver, so only literal source formats can replace the authored codes
+    // of value, scatter and bubble axes.
+    let axis_source_node = |axis_role: &str, category: bool| {
         plot_groups
             .iter()
             .filter(|group| {
@@ -2549,20 +2605,48 @@ pub(super) fn parse_classic_impl(
                 } else {
                     "val"
                 };
-                let source = child(*series, source_tag);
-                Some(match source {
-                    Some(source) if child(source, "numLit").is_some() => child(source, "numLit")
-                        .and_then(|literal| child(literal, "formatCode"))
-                        .and_then(|code| code.text())
-                        .map(|code| AxisNumberFormatSource::Literal(code.to_string()))
-                        .unwrap_or_else(|| AxisNumberFormatSource::Literal("General".to_string())),
-                    Some(source) => reference_formula(source)
-                        .map(AxisNumberFormatSource::Formula)
-                        .unwrap_or(AxisNumberFormatSource::Unavailable),
-                    None => AxisNumberFormatSource::Unavailable,
-                })
+                Some(child(*series, source_tag))
             })
     };
+    let axis_source = |axis_role: &str, category: bool| {
+        axis_source_node(axis_role, category).map(|source| match source {
+            Some(source) if child(source, "numLit").is_some() => child(source, "numLit")
+                .and_then(|literal| child(literal, "formatCode"))
+                .and_then(|code| code.text())
+                .map(|code| AxisNumberFormatSource::Literal(code.to_string()))
+                .unwrap_or_else(|| AxisNumberFormatSource::Literal("General".to_string())),
+            Some(source) => reference_formula(source)
+                .map(AxisNumberFormatSource::Formula)
+                .unwrap_or(AxisNumberFormatSource::Unavailable),
+            None => AxisNumberFormatSource::Unavailable,
+        })
+    };
+    // The format of a category axis's numeric source, None for General. It wins
+    // over the code of a linked axis, and an axis without c:numFmt has it for
+    // every label, whatever the points' own formats (control category-formats,
+    // charts c06 and c05, in Word, PowerPoint and Excel). Unlike the value
+    // axes, a reference that the host cannot resolve has the cache's format.
+    let mut category_source_code = |axis: Node, axis_role: &str| {
+        let unlinked = axis_number_format(axis).is_some_and(|f| f.source_linked == Some(false));
+        if !matches!(axis.tag_name().name(), "catAx" | "dateAx") || unlinked {
+            return None;
+        }
+        let source = axis_source_node(axis_role, true)??;
+        let reference = child(source, "numRef");
+        reference
+            .and_then(|_| reference_formula(source))
+            .and_then(|formula| references.resolve_number_format(&formula))
+            .or_else(|| {
+                let numbers = reference
+                    .and_then(|reference| child(reference, "numCache"))
+                    .or_else(|| child(source, "numLit"))?;
+                child(numbers, "formatCode")?.text().map(str::to_string)
+            })
+            .filter(|code| !code.is_empty() && code != "General")
+    };
+    let cat_source_code = cat_ax.and_then(|axis| category_source_code(axis, "primary"));
+    let secondary_cat_source_code =
+        secondary_cat_ax.and_then(|axis| category_source_code(axis, "secondary"));
     let primary_value_source = axis_source("primary", false);
     let primary_category_source = axis_source("primary", true);
     let secondary_value_source = axis_source("secondary", false);
@@ -2572,8 +2656,10 @@ pub(super) fn parse_classic_impl(
     let val_axis_format_code = val_axis_number_format.as_ref().and_then(|format| {
         effective_axis_format_code(format, primary_value_source.as_ref(), references)
     });
-    let cat_axis_format_code = cat_axis_number_format.as_ref().and_then(|format| {
-        effective_axis_format_code(format, primary_category_source.as_ref(), references)
+    let cat_axis_format_code = cat_source_code.or_else(|| {
+        cat_axis_number_format.as_ref().and_then(|format| {
+            effective_axis_format_code(format, primary_category_source.as_ref(), references)
+        })
     });
     let val_axis_display_units =
         val_ax.and_then(|axis| parse_axis_display_units(axis, color_resolver));
@@ -2679,6 +2765,7 @@ pub(super) fn parse_classic_impl(
                 .filter(|value| *value > 0),
             cross_between: child(ax, "crossBetween").and_then(|node| attr(&node, "val")),
             date_axis: (ax.tag_name().name() == "dateAx").then_some(true),
+            auto_type: automatic_category_axis(ax),
             paired_beside_primary: None,
             crosses,
             crosses_at,
@@ -2697,14 +2784,18 @@ pub(super) fn parse_classic_impl(
     };
     let secondary_val_axis = secondary_val_ax
         .map(|axis| parse_auxiliary_value_axis(axis, secondary_value_source.as_ref()));
-    let secondary_cat_axis = secondary_cat_ax.map(|axis| SecondaryValueAxis {
-        // Only the same-side pairing above (`paired_category_axes`) sets this;
-        // the dispatcher keeps a group on such an axis to the shared-category
-        // routes that pairing opened.
-        paired_beside_primary: paired_category_axes
-            .is_some_and(|(_, secondary)| secondary == axis)
-            .then_some(true),
-        ..parse_auxiliary_value_axis(axis, secondary_category_source.as_ref())
+    let secondary_cat_axis = secondary_cat_ax.map(|axis| {
+        let parsed = parse_auxiliary_value_axis(axis, secondary_category_source.as_ref());
+        SecondaryValueAxis {
+            // Only the same-side pairing above (`paired_category_axes`) sets this;
+            // the dispatcher keeps a group on such an axis to the shared-category
+            // routes that pairing opened.
+            paired_beside_primary: paired_category_axes
+                .is_some_and(|(_, secondary)| secondary == axis)
+                .then_some(true),
+            format_code: secondary_cat_source_code.or(parsed.format_code),
+            ..parsed
+        }
     });
 
     // `<c:plotArea><c:layout><c:manualLayout>` — use the shared parser so
@@ -2757,8 +2848,9 @@ pub(super) fn parse_classic_impl(
     // `<c:catAx>`/`<c:valAx>` so the scatter case — two `<c:valAx>`, no
     // `<c:catAx>` — resolves correctly: a `<c:valAx>` whose `<c:axPos val>` is
     // `b`/`t` is the horizontal (X) axis → cat-axis title; `l`/`r` is the
-    // vertical (Y) axis → val-axis title. First title wins among the axes that
-    // feed each primary title.
+    // vertical (Y) axis → val-axis title. The value axis of horizontal bars is
+    // a `<c:valAx>` at `b`/`t` too, beside a `<c:catAx>`. First title wins
+    // among the axes that feed each primary title.
     let mut cat_axis_title: Option<String> = None;
     let mut cat_axis_title_size: Option<i32> = None;
     let mut cat_axis_title_bold: Option<bool> = None;
@@ -2790,9 +2882,9 @@ pub(super) fn parse_classic_impl(
         .filter(|n| n.is_element() && matches!(n.tag_name().name(), "catAx" | "dateAx" | "valAx"))
     {
         // Excel control, #2368: a visible secondary catAx owns its title
-        // even when the primary catAx has no title. Horizontal bars paint
-        // only primary axes, so keep their first-title fallback.
-        if !horizontal_bars
+        // even when the primary catAx has no title. Horizontal bars with one
+        // axis pair keep their first-title fallback.
+        if (!horizontal_bars || bar_pairs.is_some())
             && ax.tag_name().name() == "catAx"
             && Some(ax) == secondary_cat_ax
             && Some(ax) != cat_ax
@@ -2800,8 +2892,19 @@ pub(super) fn parse_classic_impl(
         {
             continue;
         }
+        // A secondary value axis, or the X axis of points over bars, keeps its
+        // title in its own model. The second X axis of a pure scatter chart
+        // still lends its title, as its own is not painted.
+        if ax.tag_name().name() == "valAx"
+            && Some(ax) != val_ax
+            && (Some(ax) == secondary_val_ax || (!is_scatter_axes && Some(ax) == secondary_cat_ax))
+        {
+            continue;
+        }
         let is_cat = if matches!(ax.tag_name().name(), "catAx" | "dateAx") {
             true
+        } else if horizontal_bars {
+            false
         } else {
             // valAx: disambiguate by axPos (b/t → X/cat, l/r → Y/val).
             let ax_pos = ax
@@ -2981,6 +3084,7 @@ pub(super) fn parse_classic_impl(
     let cat_axis_is_date = real_cat_ax
         .filter(|axis| axis.tag_name().name() == "dateAx")
         .map(|_| true);
+    let cat_axis_auto_type = real_cat_ax.and_then(automatic_category_axis);
     let date_axis_time_unit = |name: &str| {
         real_cat_ax
             .filter(|axis| axis.tag_name().name() == "dateAx")
@@ -3057,6 +3161,8 @@ pub(super) fn parse_classic_impl(
         .and_then(extract_legend_manual_layout);
     let (legend_overlay, legend_entries) = extract_legend_overrides(root, color_resolver);
 
+    let title_overlay = title_node_opt.and_then(|title| bool_child(title, "overlay"));
+
     // Chart-title `<c:title><c:layout><c:manualLayout>` (ECMA-376 §21.2.2.88).
     let title_manual_layout = title_node_opt
         .and_then(|t| child(t, "layout"))
@@ -3099,12 +3205,14 @@ pub(super) fn parse_classic_impl(
     // the two: Table 5's Fade recipe depends on the highest formatting index,
     // so an unused sparse series index must not recolour otherwise identical
     // varying points. The multi-ring behaviour is observed in Excel-produced
-    // classic doughnut charts with two series and six points per ring.
+    // classic doughnut charts with two series and six points per ring. Outside
+    // the pie families Office obeys c:varyColors only for the only series of the
+    // whole chart: two groups of one series each keep one colour per series.
     let group_varies_by_point = |group: &ChartPlotGroup| match group.kind.as_str() {
         "pie" | "pie3D" | "doughnut" | "ofPie" => group.vary_colors.unwrap_or(true),
-        "bubble" => group.series_count == 1 && group.vary_colors.unwrap_or(true),
+        "bubble" => series_count == 1 && group.vary_colors.unwrap_or(true),
         "bar" | "bar3D" | "line" | "scatter" => {
-            group.series_count == 1 && group.vary_colors == Some(true)
+            series_count == 1 && group.vary_colors == Some(true)
         }
         // Observed Office behaviour: lone standard/marker radar groups use
         // point formatting when c:varyColors=1, whereas filled radar remains
@@ -3112,7 +3220,7 @@ pub(super) fn parse_classic_impl(
         // than the Office-produced true/false counterexamples establish.
         "radar" => {
             group.radar_style.as_deref() != Some("filled")
-                && group.series_count == 1
+                && series_count == 1
                 && group.vary_colors == Some(true)
         }
         _ => false,
@@ -3167,11 +3275,8 @@ pub(super) fn parse_classic_impl(
     // Surface value bands are neither source series nor source points. Their
     // count becomes final only after the Canvas renderer plans the value axis,
     // so preserve a bounded band-domain numeric role here instead of replaying
-    // a series-domain palette by modulo. Pattern roles are stable by index;
-    // Table 5 Fade roles depend on the final highest band index and therefore
-    // retain the complete evidenced 1..48 count lattice. Unsupported Pattern-2 sets
-    // return to semantic automatic paint at each host's evidence boundary
-    // (after six objects for Word/PowerPoint, or 48 for Excel).
+    // a series-domain palette by modulo. Every palette depends on the count, so
+    // the roles of 1 to 48 bands are retained.
     let effective_classic_style = legacy_chart_style.unwrap_or(2);
     let classic_surface_band_styles = matches!(chart_type.as_str(), "surface" | "surface3D")
         .then(|| {
@@ -3192,20 +3297,13 @@ pub(super) fn parse_classic_impl(
                     )
                 }
             };
-            if classic_style::surface_band_palette_depends_on_count(effective_classic_style) {
-                (1..=48)
-                    .map(resolve)
-                    .collect::<Option<Vec<_>>>()
-                    .map(|by_band_count| ChartClassicSurfaceBandStyles {
-                        fixed: None,
-                        by_band_count: Some(by_band_count),
-                    })
-            } else {
-                resolve(48).map(|fixed| ChartClassicSurfaceBandStyles {
-                    fixed: Some(fixed),
-                    by_band_count: None,
+            (1..=48)
+                .map(resolve)
+                .collect::<Option<Vec<_>>>()
+                .map(|by_band_count| ChartClassicSurfaceBandStyles {
+                    fixed: None,
+                    by_band_count: Some(by_band_count),
                 })
-            }
         })
         .flatten();
     let varying_point_counts = plot_groups
@@ -3226,7 +3324,9 @@ pub(super) fn parse_classic_impl(
                 .max()
                 .unwrap_or(0)
                 .max(1);
-            Some(point_count)
+            // The aggregate slice of an of-pie chart is formatted as the point
+            // after the last source point, so it belongs to the point domain.
+            Some(point_count + usize::from(group.kind == "ofPie"))
         })
         .collect::<Vec<_>>();
     // Store the most common bounded point domain once in the singular field.
@@ -3258,6 +3358,9 @@ pub(super) fn parse_classic_impl(
             chart_text_font_size_hpt,
             &source_series_formatting_indices,
             &point_indices,
+            // The palette does not count the aggregate: a sixth object starts a
+            // second set of colors only when it is a point.
+            (chart_type == "ofPie").then_some(point_count - 1),
         )
         .unwrap_or_default()
     };
@@ -3461,6 +3564,8 @@ pub(super) fn parse_classic_impl(
         // Pie/doughnut geometry (CH8) + chart text font faces (CH10).
         hole_size,
         first_slice_angle,
+        counter_clockwise: None,
+        first_area_in_front: None,
         cat_axis_font_face,
         val_axis_font_face,
         cat_axis_title_font_face: cat_axis_title_face,
@@ -3499,6 +3604,7 @@ pub(super) fn parse_classic_impl(
         legend_manual_layout,
         legend_overlay,
         legend_entries,
+        title_overlay,
         title_manual_layout,
         cat_axis_crosses,
         cat_axis_crosses_at,
@@ -3540,6 +3646,7 @@ pub(super) fn parse_classic_impl(
         cat_axis_major_unit,
         cat_axis_minor_unit,
         cat_axis_is_date,
+        cat_axis_auto_type,
         cat_axis_base_time_unit,
         cat_axis_major_time_unit,
         cat_axis_minor_time_unit,
@@ -3603,6 +3710,69 @@ pub(super) fn parse_classic_impl(
         chartex_marker_size_pt: None,
         chartex_marker_symbol: None,
         chartex_connector_lines: None,
+    })
+}
+
+/// The category and value axis of each of the two axis pairs of a chart.
+struct AxisPairs<'a, 'input> {
+    primary: (roxmltree::Node<'a, 'input>, roxmltree::Node<'a, 'input>),
+    secondary: (roxmltree::Node<'a, 'input>, roxmltree::Node<'a, 'input>),
+}
+
+/// The axis pairs of a chart whose groups are all horizontal bars and use two
+/// value axes. Each group names its pair in `c:axId`. Word, PowerPoint and Excel
+/// control exports: the pair whose value axis comes first in the file is the
+/// primary one, whatever the order of the groups and `c:axPos`; two groups can
+/// share one category axis.
+fn horizontal_bar_axis_pairs<'a, 'input>(
+    root: roxmltree::Node<'a, 'input>,
+    category_axes: &[roxmltree::Node<'a, 'input>],
+    value_axes: &[roxmltree::Node<'a, 'input>],
+) -> Option<AxisPairs<'a, 'input>> {
+    let [first, second] = value_axes else {
+        return None;
+    };
+    let id = |node: &roxmltree::Node| {
+        child(*node, "axId")
+            .and_then(|n| attr(&n, "val"))
+            .and_then(|value| parse_chart_axis_id_value(&value))
+    };
+    let mut paired = [None, None];
+    for group in root
+        .descendants()
+        .filter(|n| n.tag_name().name().ends_with("Chart") && child(*n, "ser").is_some())
+        .take(MAX_CHART_PLOT_GROUPS + 1)
+    {
+        if group.tag_name().name() != "barChart"
+            || child(group, "barDir")
+                .and_then(|n| attr(&n, "val"))
+                .as_deref()
+                != Some("bar")
+        {
+            return None;
+        }
+        let ids: Vec<String> = group
+            .children()
+            .filter(|n| n.is_element() && n.tag_name().name() == "axId")
+            .filter_map(|n| attr(&n, "val"))
+            .filter_map(|value| parse_chart_axis_id_value(&value))
+            .take(MAX_CHART_GROUP_AXIS_IDS + 1)
+            .collect();
+        let named = |axis: &&roxmltree::Node| id(axis).is_some_and(|id| ids.contains(&id));
+        let category = *category_axes.iter().find(named)?;
+        let slot = match (named(&first), named(&second)) {
+            (true, false) => 0,
+            (false, true) => 1,
+            _ => return None,
+        };
+        if paired[slot].is_some_and(|known| known != category) {
+            return None;
+        }
+        paired[slot] = Some(category);
+    }
+    Some(AxisPairs {
+        primary: (paired[0]?, *first),
+        secondary: (paired[1]?, *second),
     })
 }
 

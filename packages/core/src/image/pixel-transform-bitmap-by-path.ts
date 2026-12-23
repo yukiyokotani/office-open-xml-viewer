@@ -69,10 +69,12 @@ export async function getCachedPixelTransformBitmapByPath(
     failClosedOnDuotoneFailure?: boolean;
   } = {},
 ): Promise<ImageBitmap | null> {
-  // A complete chain owns its entire acquisition lifecycle: preflight,
-  // source/dependency decode (including SVG), preparation, fill rasterization,
-  // and bitmap bake. Host broken-image fallbacks may swallow native errors;
-  // normalize here before any such fallback can turn failure into an omission.
+  // A complete chain owns everything it does to its decoded source: preflight,
+  // dependency decode, preparation, fill rasterization and bitmap bake. Host
+  // broken-image fallbacks may swallow native errors; normalize here before
+  // any such fallback can turn failure into an omission. The source itself is
+  // not part of the chain: it fails with the error a plain picture would.
+  let acquiringSource = false;
   try {
     const { offscreenFactory, failClosedOnDuotoneFailure = false, ...requestedBitmapOpts } = opts;
     const bitmapOpts = duotone
@@ -104,7 +106,9 @@ export async function getCachedPixelTransformBitmapByPath(
       ? captureDecodedBitmapCacheEpoch(fetchImage, DUOTONE_CACHE_NAMESPACE)
       : undefined;
     // Base, colour-free bitmap from the shared path-keyed cache.
+    acquiringSource = true;
     const base = await getCachedBitmapByPath(imagePath, mimeType, fetchImage, sourceBitmapOpts);
+    acquiringSource = false;
     // No duotone → return the base directly (no second-layer entry). A `null`
     // (unsupported metafile) propagates unchanged.
     if (!duotone || !base) return base;
@@ -187,7 +191,7 @@ export async function getCachedPixelTransformBitmapByPath(
       duotone.prepare ? () => (duotone.prepare as (base: ImageBitmap) => Promise<void>)(base) : undefined,
     );
   } catch (error) {
-    if (duotone?.strict) throw imageEffectError(error);
+    if (duotone?.strict && !acquiringSource) throw imageEffectError(error);
     throw error;
   }
 }

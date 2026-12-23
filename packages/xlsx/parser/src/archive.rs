@@ -176,7 +176,7 @@ fn build_cursor_preview(
             .map(|bytes| (bytes, None));
     }
     let (hyperlink_rids, sheet_shell_xml) = (parsed.1.clone(), parsed.2.clone());
-    let (mut worksheet, saw_chart_frame, reference_sources) = finalize_projected_sheet_reusing(
+    let (mut worksheet, chart_usage, reference_sources) = finalize_projected_sheet_reusing(
         zip,
         shared,
         sheet_index,
@@ -192,7 +192,7 @@ fn build_cursor_preview(
         &mut worksheet,
         hyperlink_rids,
         sheet_shell_xml,
-        saw_chart_frame,
+        chart_usage,
         reference_sources,
     );
     Ok((bytes, Some(parts)))

@@ -34,8 +34,9 @@ const ARABIC_TAIL_GROUP: ScriptFallbackGroup = { script: 'arabic', families: ARA
  *   `cjkLangFromCharset`), or `null` when the document records none. The tail
  *   then follows the document/viewer `fallback` language (default `jp`), so
  *   shared Han glyphs take that language's shapes (see core/fonts/scripts.ts).
- *   Only library fallback families appear: no named platform face is chosen
- *   for any authored face.
+ *   Only library fallback families appear, and the one Latin face that stands
+ *   for the generic of its class (core LATIN_GENERIC_FACES): no platform face is
+ *   chosen for a particular authored face.
  *
  * Order: a non-CJK face is followed by the Latin/Cyrillic/Greek Noto, a CJK
  * face by its CJK chain; then the generic keyword; then the remaining script
@@ -61,7 +62,7 @@ function tailStack(variant: 'sans' | 'serif', cjk: CjkLang | null, fallback?: Cj
   const generic = variant === 'serif' ? 'serif' : 'sans-serif, system-ui';
   const cjkGroup = cjkFallbackGroup(cjk ?? fallback ?? 'jp', variant);
   const [latin, ...scripts] = nonCjkFallbackGroups(variant);
-  if (cjk == null) return { lead: latin!.families, generic, after: [...scripts, cjkGroup, ARABIC_TAIL_GROUP] };
+  if (cjk == null) return { lead: latin!.families, latin: variant, generic, after: [...scripts, cjkGroup, ARABIC_TAIL_GROUP] };
   return { lead: cjkGroup.families, generic, after: [ARABIC_TAIL_GROUP, latin!, ...scripts] };
 }
 
@@ -249,7 +250,7 @@ export function normalizeFontFamilyStack(
     const chain = cjkFallbackGroup(cjk ?? cjkFallback ?? 'jp', 'sans');
     return cjk
       ? { lead: chain.families, generic: 'monospace', after: [] }
-      : { lead: [], generic: 'monospace', after: [chain] };
+      : { lead: [], latin: 'mono', generic: 'monospace', after: [chain] };
   };
   if (family === 'monospace') return monoTail(null);
   // §17.8.3.1: the alternate names locate the same font when the primary

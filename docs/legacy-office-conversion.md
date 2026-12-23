@@ -56,8 +56,8 @@ await viewer.load(docOrDocxBytes);
 | Input | Entry | Reader / factory | Option | Loaders and viewers |
 | --- | --- | --- | --- | --- |
 | DOC | `@silurus/ooxml-legacy-office/doc` | `legacyDoc` / `createLegacyDoc()` | `legacyDoc` | `DocxViewer`, `DocxScrollViewer`, `DocxDocument.load`, `openDocxDocument`, `materializeDocxDocument` |
-| XLS | `@silurus/ooxml-legacy-office/xls` | `legacyXls` / `createLegacyXls()` | `legacyXls` | `XlsxViewer`, `XlsxSheetViewer`, `XlsxWorkbook.load`, `openXlsxWorkbook` |
-| PPT | `@silurus/ooxml-legacy-office/ppt` | `legacyPpt` / `createLegacyPpt()` | `legacyPpt` | `PptxViewer`, `PptxScrollViewer`, `PptxPresentation.load`, `openPptxPresentation` |
+| XLS | `@silurus/ooxml-legacy-office/xls` | `legacyXls` / `createLegacyXls()` | `legacyXls` | `XlsxViewer`, `XlsxSheetViewer`, `XlsxWorkbook.load`, `openXlsxWorkbook`, `materializeXlsxWorkbook` |
+| PPT | `@silurus/ooxml-legacy-office/ppt` | `legacyPpt` / `createLegacyPpt()` | `legacyPpt` | `PptxViewer`, `PptxScrollViewer`, `PptxPresentation.load`, `openPptxPresentation`, `materializePptxPresentation` |
 
 `legacyDoc`, `legacyXls` and `legacyPpt` use the bundled asset URLs. To change
 them, or to set an input limit, create a reader with the matching factory; each
@@ -117,15 +117,16 @@ shared-strings table, which the typed BIFF projection does not carry, and the
 PPTX projection consumes a whole presentation including notes and comments,
 which the streaming legacy PPT session does not assemble.
 
-To cancel a load, destroy the document or viewer, or start another load in
-its place. Node sessions keep their `signal` option.
+To cancel a load, pass `signal` to the engine `load()` or the Node session; for
+a viewer, destroy it or start another load.
 
 ## Admission and failure behavior
 
 A source's synchronous `claim(bytes)` accepts only its own [MS-CFB] family:
-a compound file whose directory names `WordDocument` (DOC), `Workbook` or
-`Book` (XLS), or `PowerPoint Document` (PPT). A container that names more than
-one family, or that carries `EncryptionInfo`, is not claimed. Every input a
+a compound file whose root storage holds a stream named `WordDocument` (DOC),
+`Workbook` or `Book` (XLS), or `PowerPoint Document` (PPT), in any letter case.
+A container that names more than one family, or that holds an encrypted OOXML
+package, is not claimed. Every input a
 source does not claim takes the unchanged OOXML path, so:
 
 - a legacy file without a matching source rejects with the typed
@@ -246,6 +247,13 @@ This is a narrow experimental reader, not full DOC support. Unsupported
 formatting, fields, numbering, notes and other unimplemented structures may
 reject the entire document.
 
+Tracked insertions and deletions are read with their author and date, and
+shown as for a DOCX: the default view leaves deleted content out, and
+`showTrackedChanges: true` marks it. Where a paragraph mark, table row, page
+break or section end is deleted, the default view joins the paragraphs or
+sections and leaves the row or break out; the other view keeps them. The DOC
+format stores a move as a deletion and an insertion.
+
 When a DOC prints its revision markup (MS-DOC `DopBase.fRMPrint`) and carries
 revision marks, the reader reports `showTrackedChanges: true` as its view
 default. An explicit `showTrackedChanges` option, including `false`, takes
@@ -254,8 +262,8 @@ precedence.
 Missing header and footer distances use the MS-DOC 2.6.4 defaults for the
 stored producer installation language when the specification lists that
 language; explicit values, including zero, take priority. The host locale and
-the document's text language are not used. A missing distance that no listed
-language resolves rejects the document.
+the document's text language are not used. For any other language a missing
+distance is 0.5 inch (720 twips), as Word shows it for English (United Kingdom).
 
 Fields are never executed. Visible fields map onto the fields the DOCX reader
 supports:
@@ -266,7 +274,8 @@ supports:
   the file.
 - A locked PAGE, NUMPAGES, DATE or TIME field is not recomputed; it shows its
   stored result unless that result is marked private.
-- EQ fields become phonetic guides or inline equations.
+- EQ fields become phonetic guides or inline equations, a FORMCHECKBOX field
+  a check box, and a SYMBOL field without a stored result one character.
 - HYPERLINK fields whose instruction the reader can parse, and REF or PAGEREF
   fields with a bookmark and `\h`, become links. Stored results are not
   recomputed, so a PAGEREF number can differ from a PDF that Word produced
@@ -373,11 +382,12 @@ programs, external links and macros are never evaluated.
 
 Some content without a model equivalent is left out while the workbook still
 loads, for example AutoFilter criteria, list validations whose drop-down is
-suppressed, the comment box Excel keeps visible on the sheet, and drawing
-shadows. Other structures the model cannot state reject the workbook, for
-example inactive conditional-formatting rules. Page setup, headers, footers
-and page breaks are not part of the model; print areas and titles are
-defined names.
+suppressed, inactive conditional-formatting rules, the comment box Excel
+keeps visible on the sheet, and drawing shadows. An OLAP PivotTable shows its
+stored cells without the PivotTable layout. Other structures the model cannot
+state reject the workbook, for example a conditional-formatting rule without
+a stated priority. Page setup, headers, footers and page breaks are not part
+of the model; print areas and titles are defined names.
 
 Worksheet visibility, including very hidden sheets, is kept as model
 metadata; display follows the existing `XlsxViewer` `hiddenSheetMode` option,

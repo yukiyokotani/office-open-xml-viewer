@@ -96,10 +96,30 @@ export interface ServedFaceLine {
   /** The private family whose clusters the route sentinels judge. */
   readonly ownershipFamily: string;
   readonly lines: Readonly<Record<string, LocalFontNormalLine | null>>;
+  /** Application families: the scalars each tuple's subsets declare. */
+  readonly ranges?: Readonly<Record<string, readonly Range[]>>;
 }
 
-const holdsSpace = (unicodeRange: string) =>
-  (parseUnicodeRange(unicodeRange) ?? [[0, 0x10ffff] as const]).some(([lo, hi]) => lo <= 0x20 && 0x20 <= hi);
+type Range = readonly [number, number];
+
+export function normalizedRanges(ranges: readonly Range[]): [number, number][] {
+  const merged: [number, number][] = [];
+  for (const [lo, hi] of [...ranges].sort((a, b) => a[0] - b[0])) {
+    const last = merged[merged.length - 1];
+    if (last && lo <= last[1] + 1) last[1] = Math.max(last[1], hi);
+    else merged.push([lo, hi]);
+  }
+  return merged;
+}
+
+export const frozenRanges = (ranges: readonly Range[]) =>
+  Object.freeze(normalizedRanges(ranges).map((range) => Object.freeze(range as Range)));
+
+const declaredRanges = (unicodeRange: string) => parseUnicodeRange(unicodeRange) ?? [[0, 0x10ffff] as [number, number]];
+
+const rangesHoldSpace = (ranges: readonly Range[]) => ranges.some(([lo, hi]) => lo <= 0x20 && 0x20 <= hi);
+
+const holdsSpace = (unicodeRange: string) => rangesHoldSpace(declaredRanges(unicodeRange));
 
 /** The faces to measure: each face without tables, except that the loaded
  * subsets of a shared-metric style are measured once, through the last
@@ -214,6 +234,11 @@ async function loaded(face: FontFace, signal?: AbortSignal): Promise<boolean> {
 
 type TupleLines = Readonly<Record<string, LocalFontNormalLine | null>>;
 
+function measureLines(requests: Parameters<typeof measureFontFaceNormalLines>[0], owner: Document): (LocalFontNormalLine | null)[] {
+  const context = requests.length ? owner.createElement('canvas').getContext('2d') : null;
+  return context ? measureFontFaceNormalLines(requests, owner.fonts, context, PROBE_EM_PX, owner) : [];
+}
+
 /** Every WordprocessingML tuple of each face, measured in one batch (core
  * measureFontFaceNormalLines: at most a few layouts for the whole list).
  * Every document measures its own probes, even a probe it shares: a
@@ -221,11 +246,7 @@ type TupleLines = Readonly<Record<string, LocalFontNormalLine | null>>;
  * nothing), so another document's earlier answer never stands in for it. */
 function measureTuples(faces: readonly FontFace[], owner: Document): TupleLines[] {
   const distinct = [...new Set(faces)];
-  const context = distinct.length ? owner.createElement('canvas').getContext('2d') : null;
-  const measured = context
-    ? measureFontFaceNormalLines(distinct.flatMap((face) => WML_TUPLES.map(({ weight, style }) => ({ face, weight, style }))),
-      owner.fonts, context, PROBE_EM_PX, owner)
-    : [];
+  const measured = measureLines(distinct.flatMap((face) => WML_TUPLES.map(({ weight, style }) => ({ face, weight, style }))), owner);
   const byFace = new Map<FontFace, TupleLines>();
   distinct.forEach((face, index) => {
     const lines: Record<string, LocalFontNormalLine | null> = Object.create(null);
@@ -338,16 +359,25 @@ export async function prepareServedFaceLines(
     releaseFaces(faces);
     return { ...NO_SERVED_FACE_LINES, faces: [] };
   }
-  // A loaded FontFace the application registered for an authored family
-  // (`css` inventory). Its source is not readable, so it cannot be registered
-  // alone; it is measured under its own family only when it is that family's
-  // single loaded face and its unicode-range holds U+0020, so it is the
-  // family's first available font (CSS Fonts 4 §5) and both the strut and the
-  // Canvas box are its own.
-  const appLines = appFaces.length ? measureTuples(appFaces, owner!) : [];
-  appFaces.forEach((face, position) => {
-    familyLines.set(fontFamilyKey(unquoted(face.family)), { ownershipFamily: unquoted(face.family), lines: appLines[position]! });
-  });
+  // FontFaces the application registered for an authored family (`css`
+  // inventory) cannot be registered alone (their sources are not readable):
+  // they are measured under their own family (appRegisteredFaces).
+  // A line once measured belongs to the face file and stays with the tuple's
+  // record; a page that cannot measure (a hidden body) leaves none there.
+  const unmeasured = appFaces.filter(({ record }) => !record.line);
+  if (unmeasured.length > 0) {
+    measureLines(unmeasured, owner!).forEach((line, position) => { if (line) unmeasured[position]!.record.line = line; });
+  }
+  for (const { face, weight, style, record } of appFaces) {
+    const family = unquoted(face.family);
+    const known = familyLines.get(fontFamilyKey(family));
+    const tuple = tupleKey(weight, style);
+    familyLines.set(fontFamilyKey(family), {
+      ownershipFamily: family,
+      lines: { ...known?.lines, [tuple]: record.line ?? null },
+      ranges: { ...known?.ranges, [tuple]: record.ranges },
+    });
+  }
   if (faceLines.size === 0 && familyLines.size === 0) {
     releaseFaces(faces);
     return { ...NO_SERVED_FACE_LINES, faces: [] };
@@ -357,28 +387,102 @@ export async function prepareServedFaceLines(
 
 const unquoted = (family: string) => family.trim().replace(/^(['"])(.*)\1$/, '$2');
 
-/** Loaded application FontFaces of `families` that are their family's only
- * loaded face and cover U+0020. Font sources register under private families
- * (core source-session.ts), so a face declaring a document family is always
- * the application's own. */
+/** One WordprocessingML tuple of an application-registered family, with a
+ * loaded face of it that holds U+0020. */
+export interface AppFaceTuple {
+  readonly face: FontFace;
+  readonly weight: number;
+  readonly style: string;
+  readonly record: AppTupleRecord;
+}
+
+/** What the documents of a page share about one tuple of a family. */
+interface AppTupleRecord {
+  /** All its FontFaces with their declared ranges and metric overrides: a
+   * page that changes the family gets a new record. */
+  readonly faces: readonly FontFace[];
+  readonly declared: string;
+  /** Those that hold U+0020. */
+  readonly space: readonly FontFace[];
+  /** The scalars all its subsets declare, loaded or not: the route sentinels
+   * judge which of them the family draws. */
+  readonly ranges: readonly Range[];
+  line?: LocalFontNormalLine;
+}
+
+const appTupleRecords = new WeakMap<FontFace, Map<string, AppTupleRecord>>();
+
+function appTupleRecord(faces: readonly FontFace[], tuple: string): AppTupleRecord {
+  const values = faces.map((face) => face.unicodeRange);
+  // A loaded face takes new values of these as well, and measures by them.
+  const declared = JSON.stringify(faces.map((face) => [face.unicodeRange, face.ascentOverride, face.descentOverride,
+    face.lineGapOverride, (face as { sizeAdjust?: string }).sizeAdjust]));
+  let records = appTupleRecords.get(faces[0]!);
+  if (!records) appTupleRecords.set(faces[0]!, records = new Map());
+  const known = records.get(tuple);
+  if (known?.declared === declared && known.faces.length === faces.length
+    && known.faces.every((face, index) => face === faces[index])) return known;
+  const ranges = values.map(declaredRanges);
+  const record: AppTupleRecord = {
+    faces, declared,
+    space: faces.filter((_, index) => rangesHoldSpace(ranges[index]!)),
+    ranges: frozenRanges(ranges.flat()),
+  };
+  records.set(tuple, record);
+  return record;
+}
+
+/**
+ * The tuples of `families` whose normal line the application's own FontFaces
+ * decide. A family may be split into `unicode-range` subsets. For the family's
+ * first available font (CSS Fonts 4 §5) the engine takes the subset that holds
+ * U+0020, and both the CSS normal line and the Canvas font box are that
+ * face's, whatever subset draws the text. So the measurement names the face
+ * whose Canvas box already sizes every line of the family, and adds the line
+ * gap and the document's line class to it.
+ *
+ * A tuple counts only when faces of exactly this weight and style hold U+0020
+ * and all of them are loaded: otherwise another family, another weight or a
+ * fallback would be measured, or the measurement would start a download. The
+ * tuple then keeps the Canvas box. The answer does not depend on the order in
+ * which the faces were registered or loaded. Font sources register under
+ * private families (core source-session.ts), so a face declaring a document
+ * family is always the application's own.
+ */
 export function appRegisteredFaces(
   fontSet: FontFaceSet | null,
   families: readonly string[],
-): FontFace[] {
+): AppFaceTuple[] {
   if (!fontSet || typeof fontSet[Symbol.iterator] !== 'function') return [];
   const wanted = new Set(families.map(fontFamilyKey));
-  const byFamily = new Map<string, FontFace[]>();
+  const tuples = new Map<string, { weight: number; style: string; faces: FontFace[] }>();
   for (const face of fontSet) {
-    if (face.status !== 'loaded') continue;
     const key = fontFamilyKey(unquoted(face.family));
-    if (wanted.has(key)) byFamily.set(key, [...byFamily.get(key) ?? [], face]);
+    if (!wanted.has(key)) continue;
+    const faceStyle = face.style.trim().toLowerCase();
+    const faceWeight = face.weight;
+    for (const { weight, style } of WML_TUPLES) {
+      if (faceStyle !== style || !fontFaceWeightCovers(faceWeight, weight)) continue;
+      const id = `${key}\u0000${tupleKey(weight, style)}`;
+      const tuple = tuples.get(id);
+      if (tuple) tuple.faces.push(face);
+      else tuples.set(id, { weight, style, faces: [face] });
+    }
   }
-  const single: FontFace[] = [];
-  for (const faces of byFamily.values()) {
-    const [face] = faces;
-    if (faces.length !== 1 || !face) continue;
-    const ranges = parseUnicodeRange(face.unicodeRange) ?? [[0, 0x10ffff]];
-    if (ranges.some(([lo, hi]) => lo <= 0x20 && 0x20 <= hi)) single.push(face);
-  }
-  return single;
+  return [...tuples.values()].flatMap(({ weight, style, faces }) => {
+    const record = appTupleRecord(faces, tupleKey(weight, style));
+    const [face] = record.space;
+    return face && record.space.every(({ status }) => status === 'loaded') ? [{ face, weight, style, record }] : [];
+  });
+}
+
+/** A CSS font-weight descriptor (`normal`, `bold`, a number or a range)
+ * covers a WordprocessingML weight. */
+export function fontFaceWeightCovers(descriptor: string, weight: number): boolean {
+  const normalized = descriptor.trim().toLowerCase();
+  if (normalized === 'normal') return weight === 400;
+  if (normalized === 'bold') return weight === 700;
+  const range = /^(\d+)(?:\s+(\d+))?$/u.exec(normalized);
+  if (!range) return false;
+  return Number(range[1]) <= weight && weight <= Number(range[2] ?? range[1]);
 }

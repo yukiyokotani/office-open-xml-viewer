@@ -4,7 +4,7 @@
 //! stories. A zero-width slot inherits its prior entry; an authored blank range
 //! is a real replacement and therefore projects to an empty paragraph.
 
-use super::{fields::StoryFields, story, ModelBudget};
+use super::{fields::StoryFields, final_view, story, ModelBudget};
 use crate::doc::{
     floating, formatting, headers, numbering, pictures, tokenize_with_fields, Fields,
 };
@@ -14,6 +14,14 @@ pub(super) struct Resolver<'a, 'h> {
     source: Option<&'h headers::Headers<'a>>,
     fields: Option<StoryFields>,
     inherited: [Option<&'h headers::Entry>; 6],
+}
+
+/// The section to project and which page kinds it has besides the default.
+pub(super) struct Section {
+    /// The sections of the file it is made of, whose stories follow in order.
+    pub(super) source: std::ops::RangeInclusive<usize>,
+    pub(super) title_page: bool,
+    pub(super) even_and_odd: bool,
 }
 
 impl<'a, 'h> Resolver<'a, 'h> {
@@ -45,7 +53,7 @@ impl<'a, 'h> Resolver<'a, 'h> {
     /// projected under the document's single output budget.
     pub(super) fn project_section(
         &mut self,
-        section: usize,
+        section: Section,
         formatting: &mut formatting::Formatting<'a>,
         pictures: &mut pictures::Store<'a>,
         drawings: &mut floating::Store<'a>,
@@ -53,17 +61,33 @@ impl<'a, 'h> Resolver<'a, 'h> {
         table_sequence: &mut usize,
     ) -> Result<(HeadersFooters, HeadersFooters), String> {
         if let Some(source) = self.source {
-            for (slot, inherited) in self.inherited.iter_mut().enumerate() {
-                if let Some(entry) = source.entry(section * 6 + slot) {
-                    *inherited = Some(entry);
+            for index in section.source {
+                for (slot, inherited) in self.inherited.iter_mut().enumerate() {
+                    if let Some(entry) = source.entry(index * 6 + slot) {
+                        *inherited = Some(entry);
+                    }
                 }
             }
         }
 
+        // A story no page shows is not projected, so what the model cannot
+        // hold in it does not refuse the document: the first-page slots need
+        // sprmSFTitlePage and the even slots fFacingPages (ECMA-376 17.10.6
+        // and 17.10.1). Word's PDF of a file with unsupported table rows in
+        // such a first-page header shows the document without that story.
+        let drawn = [
+            section.even_and_odd,
+            true,
+            section.even_and_odd,
+            true,
+            section.title_page,
+            section.title_page,
+        ];
         let mut projected = Vec::with_capacity(6);
-        for entry in self.inherited {
+        for (entry, drawn) in self.inherited.into_iter().zip(drawn) {
             projected.push(
                 entry
+                    .filter(|_| drawn)
                     .map(|entry| {
                         self.project_entry(
                             entry,
@@ -129,6 +153,7 @@ impl<'a, 'h> Resolver<'a, 'h> {
             None,
             false, // Page-story breaks do not advance body pages.
             table_sequence,
+            final_view::Kind::Page,
         )?;
         if body.iter().any(|element| {
             matches!(element, BodyElement::Paragraph(paragraph)

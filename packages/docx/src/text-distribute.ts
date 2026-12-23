@@ -19,13 +19,12 @@
 // behavior: `both` widens ASCII word gaps and inter-CJK boundaries, but not the
 // boundary between two Latin letters in one word.
 //
-// `both` and `distribute` select the same gap opportunities and differ only in
-// the last line: `both` leaves the paragraph's final line natural, `distribute`
-// fills it too — a policy the RENDERER owns (it decides whether to call this for
-// a given line). NOTE: per spec `distribute` should additionally add pitch
-// between Latin letters within a word ("all characters on the line"). That
-// pure-Latin refinement is explicitly unsupported pending independent evidence;
-// CJK content, this kernel's target, is unaffected.
+// `distribute` also fills the paragraph's last line and adds pitch between the
+// letters of a word. The RENDERER owns both: it decides which lines to justify,
+// counts the openings between letters itself (paragraph.ts
+// distributeCharacterSlack) and asks this module whether the line has a word gap
+// at all. How much of the slack each opening takes is
+// `word-justified-stretch-order`.
 //
 // The gap geometry itself lives in the shared kernel
 // `@silurus/ooxml-core` → `distributeLineSlack` (packages/core/src/text/
@@ -45,6 +44,8 @@
 
 import {
   distributeLineSlack as distributeLineSlackCore,
+  isCjkBreakChar,
+  isSeaScriptCodePoint,
   type DistributeResult,
 } from '@silurus/ooxml-core';
 
@@ -54,6 +55,24 @@ export type {
   DistributeResult,
   SegStretch,
 } from '@silurus/ooxml-core';
+
+/** The characters beside which a widened line opens gaps
+ * (`word-justified-stretch-order`): every East Asian one, all but Hangul, or
+ * none, U+3000 included. */
+export type JustifiedGapCharacters = 'east-asian' | 'no-hangul' | 'word-spaces';
+
+/** The {@link JustifiedGapCharacters} of a paragraph. `wordSpacesOnly` is
+ * DocxCompatProfile.justifiesWordSpacesOnly. */
+export function justifiedGapCharacters(alignment: string | null | undefined, wordSpacesOnly: boolean): JustifiedGapCharacters {
+  return alignment === 'distribute' ? 'east-asian' : wordSpacesOnly ? 'word-spaces' : 'no-hangul';
+}
+
+/** Whether a gap opens beside `cp`. Paint widens these gaps, and
+ * `word-mode15-justified-shares` counts them where it admits a line. */
+export function opensJustifiedGap(cp: number, characters: JustifiedGapCharacters): boolean {
+  return characters !== 'word-spaces' && isCjkBreakChar(cp)
+    && !(characters === 'no-hangul' && cp >= 0xac00 && cp <= 0xd7a3);
+}
 
 /**
  * Distribute `slack` px across a justified line's gap opportunities (inter-word
@@ -91,6 +110,10 @@ export type {
  *                       cluster ending at the code point before it, and a SEA
  *                       cluster before a space run opens a gap too
  *                       (`word-thai-distribute-proportional-spread`).
+ * @param gapCharacters  The characters whose boundaries an expansion opens
+ *                       ({@link opensJustifiedGap}).
+ * @param opensBeforeSpace Whether the boundary between such a character and a
+ *                       space after it is a gap besides the space.
  * @returns The distribution, or `null` when nothing stretches.
  */
 export function distributeLineSlack(
@@ -102,7 +125,10 @@ export function distributeLineSlack(
   includeCJK = true,
   seaClusterGaps = false,
   clusterAdvanceWeights?: (segmentIndex: number, cpOffset: number) => number,
+  gapCharacters: JustifiedGapCharacters = 'east-asian',
+  opensBeforeSpace = true,
 ): DistributeResult | null {
+  const isGapChar = (cp: number): boolean => includeCJK && opensJustifiedGap(cp, gapCharacters);
   return distributeLineSlackCore(segments, slack, {
     firstContentSi,
     lastDrawnSi,
@@ -111,12 +137,13 @@ export function distributeLineSlack(
     // Proportional allocation by the advance of the cluster before each gap,
     // with the SEA cluster before a space opening its own gap.
     ...(clusterAdvanceWeights
-      ? { seaClusterSpaceGaps: true, gapWidth: (si: number, off: number) => clusterAdvanceWeights(si, off) }
-      : {}),
-    // Compression (includeCJK=false) opens spaces only; never widen an inter-CJK
-    // boundary, which would overlap ideographs. The kernel default isGapChar
-    // (core.isCjkBreakChar) handles expansion.
-    ...(includeCJK ? {} : { isGapChar: () => false }),
+      ? { isGapBeforeSpace: isSeaScriptCodePoint, gapWidth: (si: number, off: number) => clusterAdvanceWeights(si, off) }
+      : seaClusterGaps ? {} : { atomicSpaceGaps: true,
+        ...(opensBeforeSpace ? { isGapBeforeSpace: (cp: number, space: number) => isGapChar(cp) || isGapChar(space) } : {}) }),
+    // Compression (includeCJK=false) opens spaces only; never narrow an inter-CJK
+    // boundary, which would overlap ideographs.
+    isGapChar,
+    ...(includeCJK && gapCharacters === 'word-spaces' ? { isWhitespace: (cp: number) => cp === 0x20 } : {}),
   });
 }
 

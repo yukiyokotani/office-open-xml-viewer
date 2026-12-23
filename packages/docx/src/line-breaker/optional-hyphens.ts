@@ -4,7 +4,7 @@ import { computeLineVisualOrder } from '../bidi-line.js';
 import { tabLineOrderModel } from './tabs.js';
 import type { LayoutSeg } from './model.js';
 import type { BreakOpportunityIteratorContext } from './break-opportunities.js';
-import { seamPairAdvance } from './pass-operations.js';
+import { latinSpacePieceEligible, seamPairAdvance } from './pass-operations.js';
 import type { LayoutTextSeg } from './model.js';
 import { RESET_SLICED_TEXT_MEASUREMENT, slicedTextMetadata } from './advance.js';
 import type { KinsokuRules } from '@silurus/ooxml-core';
@@ -101,9 +101,8 @@ export function placeOptionalHyphenPrefix(
   if (context.fitsMeasuredWidth(width, context.availW())) return false;
   // An unselected owner cannot bypass the existing registered-face space
   // fit. Its conditional glyph is absent from this complete-word request.
-  // Real visible font seams retain that policy's mixed-face exclusion.
-  if (members.every(member => member.optionalHyphen || context.sameLatinSpaceFace(member, first))
-    && context.fitHomogeneousLatinSpaces(first, width - context.breakerState.currentWidth)) return false;
+  if (members.every(member => member.optionalHyphen || latinSpacePieceEligible(member, context.characterGrid))
+    && context.fitLatinSpaces(first, width - context.breakerState.currentWidth)) return false;
   if (!candidate) {
     // Move the complete word to the next band before resorting to the
     // ordinary overlong-word policy. A too-wide conditional glyph must not
@@ -160,7 +159,7 @@ export function placeOptionalHyphenPrefix(
  * line order as line planning, and asked only for a candidate its hanging
  * space alone admits (one per line), so the walk costs one line per line. */
 export function rtlLineEndSpaceInside(
-  context: Pick<BreakOpportunityIteratorContext, 'baseRtl' | 'breakerState' | 'bidiOrdering' | 'isJustified' | 'stretchLastLine'>,
+  context: Pick<BreakOpportunityIteratorContext, 'baseRtl' | 'breakerState' | 'bidiOrdering' | 'isJustified'>,
   tail: readonly LayoutSeg[],
 ): boolean {
   if (!context.baseRtl || tail.length === 0 || context.isJustified) return false;
@@ -173,7 +172,6 @@ export function rtlLineEndSpaceInside(
   const last = tail.at(-1)!;
   if (!('text' in last) || last.text.trim() === '') return false;
   const items = [...context.breakerState.currentLine, ...tail];
-  const model = tabLineOrderModel({ baseRtl: true, bidiOrdering: context.bidiOrdering,
-    isJustified: context.isJustified, stretchLastLine: context.stretchLastLine });
+  const model = tabLineOrderModel(context.bidiOrdering);
   return !rtlLineEndSpaceHangsAt(computeLineVisualOrder(items, true, model), items.length - 1);
 }

@@ -1,7 +1,7 @@
 //! One sheet from its part to the finished `Worksheet`: part kind, limits and the
 //! related parts joined after the row stream.
 
-use crate::chart::{load_sheet_charts_observing_frames, ChartReferenceContext};
+use crate::chart::{load_drawing_charts, ChartReferenceContext};
 use crate::comments::load_sheet_comments;
 use crate::drawing::{
     for_each_sheet_drawing, load_sheet_images, load_sheet_ole_images, load_sheet_shape_groups,
@@ -21,7 +21,8 @@ use crate::worksheet::{
     load_hyperlinks, parse_projected_worksheet, stream_sheet_data_from_archive, HyperlinkRids,
 };
 use crate::worksheet_reference::{
-    ReferenceIndexLimit, ReusableReferenceSources, WorksheetCellLookup, WorksheetReferenceSession,
+    ReferenceIndexLimit, ReferenceUsage, ReusableReferenceSources, WorksheetCellLookup,
+    WorksheetReferenceSession,
 };
 use ooxml_common::depth::parse_guarded;
 use ooxml_common::json_measurement::{measure_json, serialize_json_with_policy_limit};
@@ -228,10 +229,10 @@ pub(crate) fn finalize_projected_sheet(
 /// already finalized. Each is a function of the package, the sheet path, the
 /// theme and the parsed sheet shell only, so the terminal product of the same
 /// cursor reuses them instead of reading and parsing the same drawing,
-/// comment, table, slicer and pivot parts a second time. Charts and
-/// sparklines resolve cell references and are rebuilt with the complete
-/// current-sheet lookup, except that a drawing without any graphic frame
-/// yields no chart for any lookup. Their other-sheet indexes and chart
+/// comment, table, slicer and pivot parts a second time. Charts are reused
+/// while none of them looked at the current sheet, whose cells the preview does
+/// not have. Otherwise they, and always the sparklines, are rebuilt with the
+/// complete current-sheet lookup. Their other-sheet indexes and chart
 /// source-style answers do not depend on the current sheet, so the rebuild
 /// reuses them instead of parsing every source sheet a second time (#2138).
 pub(crate) struct FinalizedSheetParts {
@@ -246,18 +247,19 @@ pub(crate) struct FinalizedSheetParts {
     slicers: Vec<SlicerAnchor>,
     pivot_tables: Vec<PivotTableMetadata>,
     pivot_diagnostics: Vec<PivotDiagnostic>,
-    pub(crate) charts_without_frames: Option<Vec<ChartAnchor>>,
+    /// The charts and what resolving their references consumed.
+    pub(crate) charts: Option<(Vec<ChartAnchor>, ReferenceUsage)>,
     pub(crate) reference_sources: ReusableReferenceSources,
 }
 
 impl FinalizedSheetParts {
-    /// Move the reusable parts out of a finalized worksheet. `saw_chart_frame`
-    /// is the chart loader's report for that same finalization.
+    /// Move the reusable parts out of a finalized worksheet. `chart_usage` is
+    /// that finalization's report on its charts.
     pub(crate) fn take_from(
         worksheet: &mut Worksheet,
         hyperlink_rids: HyperlinkRids,
         sheet_shell_xml: String,
-        saw_chart_frame: bool,
+        chart_usage: Option<ReferenceUsage>,
         reference_sources: ReusableReferenceSources,
     ) -> Self {
         Self {
@@ -272,16 +274,16 @@ impl FinalizedSheetParts {
             slicers: std::mem::take(&mut worksheet.slicers),
             pivot_tables: std::mem::take(&mut worksheet.pivot_tables),
             pivot_diagnostics: std::mem::take(&mut worksheet.pivot_diagnostics),
-            charts_without_frames: (!saw_chart_frame)
-                .then(|| std::mem::take(&mut worksheet.charts)),
+            charts: chart_usage.map(|usage| (std::mem::take(&mut worksheet.charts), usage)),
             reference_sources,
         }
     }
 }
 
 /// Finalize a projected sheet, reusing `reuse` when it was finalized from the
-/// same sheet shell. Also returns whether the chart loader saw a graphic frame
-/// and the reference sources a later finalization of this sheet may reuse.
+/// same sheet shell. Also returns what the charts consumed if they do not depend
+/// on the current sheet's cells, and the reference sources a later finalization
+/// of this sheet may reuse.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn finalize_projected_sheet_reusing(
     archive: &mut XlsxZip,
@@ -292,7 +294,7 @@ pub(crate) fn finalize_projected_sheet_reusing(
     parsed: (Worksheet, HyperlinkRids, String),
     current_lookup: CurrentSheetLookup,
     reuse: Option<FinalizedSheetParts>,
-) -> Result<(Worksheet, bool, ReusableReferenceSources), String> {
+) -> Result<(Worksheet, Option<ReferenceUsage>, ReusableReferenceSources), String> {
     let wb_doc = parse_guarded(&shared.workbook_xml).map_err(|e| e.to_string())?;
     let rels_doc = parse_guarded(&shared.rels_xml).map_err(|e| e.to_string())?;
     let theme_colors = shared.theme_colors.as_ref();
@@ -303,9 +305,7 @@ pub(crate) fn finalize_projected_sheet_reusing(
 
     // The picture, chart and shape loaders share one read and parse of each
     // drawing part. Reused parts may leave no loader that needs them.
-    let needs_drawings = reuse
-        .as_ref()
-        .is_none_or(|parts| parts.charts_without_frames.is_none());
+    let needs_drawings = reuse.as_ref().is_none_or(|parts| parts.charts.is_none());
     let mut reference_session = WorksheetReferenceSession::default();
     if let Some(parts) = reuse.as_mut() {
         reference_session.adopt_reusable_sources(std::mem::take(&mut parts.reference_sources));
@@ -322,11 +322,11 @@ pub(crate) fn finalize_projected_sheet_reusing(
         }
     };
     let defined_names = parse_defined_names_for_sheet(&wb_doc, sheet_index);
-    let mut saw_chart_frame = false;
-    let reused_charts = reuse
+    let (mut charts, reused_usage) = reuse
         .as_mut()
-        .and_then(|parts| parts.charts_without_frames.take());
-    let mut charts = reused_charts.unwrap_or_default();
+        .and_then(|parts| parts.charts.take())
+        .unwrap_or_default();
+    reference_session.consume_usage(reused_usage);
     if needs_drawings {
         for_each_sheet_drawing(archive, sheet_path, |archive, drawing| {
             let drawings = std::slice::from_ref(drawing);
@@ -334,7 +334,7 @@ pub(crate) fn finalize_projected_sheet_reusing(
                 ws.images
                     .extend(load_sheet_images(archive, drawings, theme_colors));
             }
-            charts.extend(load_sheet_charts_observing_frames(
+            charts.extend(load_drawing_charts(
                 archive,
                 drawings,
                 Some(ChartReferenceContext {
@@ -357,7 +357,6 @@ pub(crate) fn finalize_projected_sheet_reusing(
                     .theme_format_scheme_present
                     .then_some(shared.theme_format_scheme.as_ref()),
                 shared.theme_chart_images.as_ref(),
-                &mut saw_chart_frame,
             ));
             if reuse.is_none() {
                 ws.shape_groups.extend(load_sheet_shape_groups(
@@ -369,7 +368,16 @@ pub(crate) fn finalize_projected_sheet_reusing(
             }
         });
     }
+    // Excel reads every chart in the date system of its workbook and ignores
+    // `<c:date1904>` (ECMA-376 §21.2.2.38). Its PDF export of 16 line charts
+    // shows this for an absent, bare, 0 and 1 element, cell references and
+    // literal data, in a 1900 and a 1904 workbook, on category axes. Value axes,
+    // data labels and ChartEx parts, which have no such element, are inferred.
+    for anchor in &mut charts {
+        anchor.chart.date1904 = shared.date1904;
+    }
     ws.charts = charts;
+    let chart_usage = reference_session.usage_without_sheet(name);
     if let Some(parts) = reuse {
         ws.images = parts.images;
         ws.shape_groups = parts.shape_groups;
@@ -413,6 +421,7 @@ pub(crate) fn finalize_projected_sheet_reusing(
     ws.default_font_italic = shared.default_font.3.then_some(true);
     ws.default_font_family_class = shared.default_font.4.family;
     ws.default_font_charset = shared.default_font.4.charset;
+    ws.default_font_scheme = shared.default_font.4.scheme.clone();
     ws.normal_font_size = shared.normal_font_size;
     ws.theme_japanese_major_font = shared.theme_japanese_fonts.0.clone();
     ws.theme_japanese_minor_font = shared.theme_japanese_fonts.1.clone();
@@ -422,26 +431,34 @@ pub(crate) fn finalize_projected_sheet_reusing(
     ws.date1904 = shared.date1904;
 
     let reference_sources = reference_session.take_reusable_sources(name);
-    Ok((ws, saw_chart_frame, reference_sources))
+    Ok((ws, chart_usage, reference_sources))
 }
 
 #[cfg(test)]
 mod chartsheet_tests {
     use super::*;
     use crate::archive::XlsxArchive;
+    use crate::parse_sheet_native;
     use std::io::{Cursor, Write};
     use zip::write::SimpleFileOptions;
 
     fn chartsheet_bytes() -> Vec<u8> {
+        chartsheet_bytes_with("", "")
+    }
+
+    fn chartsheet_bytes_with(workbook_pr: &str, chart_date_system: &str) -> Vec<u8> {
+        let workbook = format!(
+            r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">{workbook_pr}<sheets><sheet name="Map" sheetId="1" r:id="rSheet"/></sheets></workbook>"#
+        );
+        let chart = format!(
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{chart_date_system}<c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:cat><c:strLit><c:pt idx="0"><c:v>A</c:v></c:pt></c:strLit></c:cat><c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#
+        );
         let mut bytes = Vec::new();
         {
             let mut zip = zip::ZipWriter::new(Cursor::new(&mut bytes));
             let options = SimpleFileOptions::default();
             let files = [
-                (
-                    "xl/workbook.xml",
-                    r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Map" sheetId="1" r:id="rSheet"/></sheets></workbook>"#,
-                ),
+                ("xl/workbook.xml", workbook.as_str()),
                 (
                     "xl/_rels/workbook.xml.rels",
                     r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rSheet" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet" Target="chartsheets/sheet1.xml"/></Relationships>"#,
@@ -462,10 +479,7 @@ mod chartsheet_tests {
                     "xl/drawings/_rels/drawing1.xml.rels",
                     r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/></Relationships>"#,
                 ),
-                (
-                    "xl/charts/chart1.xml",
-                    r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:cat><c:strLit><c:pt idx="0"><c:v>A</c:v></c:pt></c:strLit></c:cat><c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#,
-                ),
+                ("xl/charts/chart1.xml", chart.as_str()),
             ];
             for (path, content) in files {
                 zip.start_file(path, options).unwrap();
@@ -475,6 +489,56 @@ mod chartsheet_tests {
             zip.finish().unwrap();
         }
         bytes
+    }
+
+    /// Excel control: the workbook decides the date system of its charts,
+    /// whatever the chart part says.
+    #[test]
+    fn charts_take_the_date_system_of_the_workbook() {
+        for (workbook_pr, expected) in [
+            ("", false),
+            (r#"<workbookPr date1904="0"/>"#, false),
+            (r#"<workbookPr date1904="1"/>"#, true),
+        ] {
+            for element in [
+                "",
+                "<c:date1904/>",
+                r#"<c:date1904 val="0"/>"#,
+                r#"<c:date1904 val="1"/>"#,
+            ] {
+                let json =
+                    parse_sheet_native(&chartsheet_bytes_with(workbook_pr, element), 0, "Map")
+                        .expect("chart sheet");
+                let sheet: serde_json::Value = serde_json::from_str(&json).unwrap();
+                let chart = &sheet["charts"][0]["chart"];
+                assert!(chart.is_object(), "{json}");
+                assert_eq!(
+                    chart["date1904"].as_bool().unwrap_or(false),
+                    expected,
+                    "workbook {workbook_pr:?}, chart {element:?}",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn charts_of_office_2007_hide_labels_above_the_maximum_by_default() {
+        let read = |bytes: &[u8]| {
+            let json = parse_sheet_native(bytes, 0, "Map").expect("chart sheet");
+            let sheet: serde_json::Value = serde_json::from_str(&json).unwrap();
+            let chart = &sheet["charts"][0]["chart"];
+            assert!(chart.is_object(), "{json}");
+            chart["showDataLabelsOverMax"].as_bool()
+        };
+        let mut bytes = chartsheet_bytes_with("", "");
+        assert_eq!(read(&bytes), None);
+        let mut zip = zip::ZipWriter::new_append(Cursor::new(&mut bytes)).unwrap();
+        zip.start_file("docProps/app.xml", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(br#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><AppVersion>12.0000</AppVersion></Properties>"#)
+            .unwrap();
+        zip.finish().unwrap();
+        assert_eq!(read(&bytes), Some(false));
     }
 
     fn chartsheet_archive() -> XlsxZip {

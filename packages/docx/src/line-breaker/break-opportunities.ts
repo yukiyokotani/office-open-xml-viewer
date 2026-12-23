@@ -1,7 +1,6 @@
 import { candidateUnitIsSingleton } from './line-gaps.js';
 import { topLineAllowance, topLineAllowanceAvailable } from './top-line-punctuation.js';
 import { advanceLineBoundary } from './source-cursor.js';
-import { segmentPunctuationRange } from './language-parts.js';
 import { gluedMemberMayRetract, isInklessLineItem } from './break-queue.js';
 import { placedUnitOf } from './ruby-cell.js';
 import { holdsUnreadText, requeueWiderWindow, unreadFollowingCharacter, wholeOverlongRest, WINDOW_LINES, windowOverlongText } from './overlong-window.js';
@@ -20,14 +19,11 @@ import {
   type KinsokuRules,
   SYNTHETIC_DESCENT_EM,
 } from '@silurus/ooxml-core';
-import { EAST_ASIAN_RE, LIST_LABEL_PICTURE_INSET_PT } from '../layout/text.js';
+import { LIST_LABEL_PICTURE_INSET_PT } from '../layout/text.js';
 import {
-  wordCjkClosingMarkHangRefused,
   wordInlineObjectPositionedExtentPx,
   wordIsOverflowPunctuation,
-  wordLatinLineEndMarkStaysInside,
   lastCharacterOf,
-  wordIdeographicSpaceLineEndAllowanceCount,
   wordVisiblePrefixFitWidthPx,
 } from '../layout/line-compatibility.js';
 import {
@@ -52,7 +48,7 @@ import {
   snapToCharsClass,
 } from './advance.js';
 import { createBidiTabCellResolver, bidiTabFrame, nextLineTabStop, positionalTabTarget, tabAlignmentRole, wordTabGlueUnit } from './tabs.js';
-import { wordJustifiedPunctuationCompressionAdmits, wordPositionalTabReferenceBox } from '../layout/line-compatibility.js';
+import { wordJustifiedPunctuationCompressionAdmits, wordLineEndOverhangWithinCapacity, wordPositionalTabReferenceBox } from '../layout/line-compatibility.js';
 import { buildFont } from './font-routes.js';
 import {
   mixedCandidateMayShrink,
@@ -65,9 +61,10 @@ import {
   isWordGlueCodeUnit,
   rebaseSeaBreaks,
 } from './text-runs.js';
-import { LINE_FIT_EPSILON_PX, fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
-import { isTabBoundary, onDemandCandidateCellPx, onDemandLineFacts, onDemandPrefixFacts, settledCompressionPx, trailingLatinWordStart } from './punctuation-on-demand.js';
-import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, type PassOperationState } from './pass-operations.js';
+import { LINE_FIT_EPSILON_PX, fitCJKPrefix, fitsLineWidth } from './fit-search.js';
+import { closesLeadingBlank, isTabBoundary, onDemandCandidateCellPx, onDemandCentredEndPx, onDemandLineFacts, onDemandOverhangAdmits, onDemandPrefixFacts, onDemandUnitFacts, settledCompressionPx, trailingLatinWordStart, type OnDemandFacts } from './punctuation-on-demand.js';
+import { justifiedShares, justifiedSharesApply } from './justified-shares.js';
+import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, measuredPrefix, kernedSpacePairAdvance, endsWithLatinGap, latinSpacesMayNarrow, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, markMayHang, type PassOperationState, latinSpacePieceEligible } from './pass-operations.js';
 
 /** The iterator reads only its declared slice of the explicit pass state. */
 export type BreakOpportunityIteratorContext = Pick<
@@ -107,16 +104,17 @@ export type BreakOpportunityIteratorContext = Pick<
   | 'segAdvance'
   | 'strAdvance'
   | 'justifiedCompression'
+  | 'lineEndIdeographicSpaceHangs'
   | 'justifiedCompressionAdmissionOnly'
+  | 'justifiedShares'
   | 'lineFit'
   | 'isJustified'
   | 'stretchLastLine'
   | 'widthPolicy'
   | 'overflowPunct'
   | 'cjkClosingMarkHang'
-  | 'sameLatinSpaceFace'
   | 'fitsMeasuredWidth'
-  | 'fitHomogeneousLatinSpaces'
+  | 'fitLatinSpaces'
   | 'mixedSpaceRequirement'
   | 'markMixedSpacesCompressed'
   | 'appendQueuedIdeographicSpaceSegment'
@@ -184,9 +182,8 @@ function placedAdvanceExceeds(
   admittedCompressionPx = 0,
 ): boolean {
   const { breakerState, strAdvance, availW, fitsMeasuredWidth } = context;
-  // A line-end U+3000 run hangs as whitespace (word-ideographic-space hang).
-  const visible = (lineEndSpaceCharged(context) ? placedText : placedText.replace(/ +$/u, ''))
-    .replace(/\u3000+$/u, '');
+  const unspaced = lineEndSpaceCharged(context) ? placedText : placedText.replace(/ +$/u, '');
+  const visible = context.lineEndIdeographicSpaceHangs ? unspaced.replace(/\u3000+$/u, '') : unspaced;
   // A head admitted by WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND is placed
   // at its compressed advance.
   return !fitsMeasuredWidth(
@@ -272,8 +269,10 @@ function processQueuedSegment(
     // justified paragraph left-aligns it like its final line (§17.18.44).
     // Its `w:clear` decides where the next line restarts (performFlush).
     breakerState.breakClear = seg.clear;
+    breakerState.breakCharacter = seg.runCharacter;
     flush(seg.fontSize, true);
     breakerState.breakClear = undefined;
+    breakerState.breakCharacter = undefined;
     breakerState.trailingBreakFontSize = seg.fontSize;
     return;
   }
@@ -324,7 +323,6 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     segAdvance,
     strAdvance,
     overflowPunct,
-    sameLatinSpaceFace,
   } = context;
   const s = seg as LayoutTextSeg;
   decideLineStartCompression(context, s);
@@ -390,77 +388,10 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
       return;
     }
   }
-  const paragraphFinalIdeographicSpaceTail = s.paragraphFinalIdeographicSpaceTail === true;
-  const paragraphFinalIdeographicSpaceCount = s.paragraphFinalIdeographicSpaceCount ?? 0;
-  const paragraphFinalIdeographicSpaceLocalCount = s.paragraphFinalIdeographicSpaceLocalCount ?? 0;
-  const visibleBeforeParagraphFinalTail = paragraphFinalIdeographicSpaceTail
-    ? s.text.slice(0, Math.max(0, s.text.length - paragraphFinalIdeographicSpaceLocalCount))
-    : s.text;
   // A ruby cell's unit (WORD_RUBY_ALIGN_PLACEMENT, placedUnitOf) is never
   // cut: every path below that splits, hangs or admits a segment by itself
   // defers to placeRubyCell.
   const rubyCell = placedUnitOf(s) !== undefined;
-  if (
-    !rubyCell &&
-    paragraphFinalIdeographicSpaceTail &&
-    paragraphFinalIdeographicSpaceCount > 1 &&
-    visibleBeforeParagraphFinalTail.length > 0
-  ) {
-    const visibleSegment: LayoutTextSeg = {
-      ...s,
-      ...RESET_SLICED_TEXT_MEASUREMENT,
-      text: visibleBeforeParagraphFinalTail,
-      paragraphFinalIdeographicSpaceTail: undefined,
-      paragraphFinalIdeographicSpaceLocalCount: undefined,
-      paragraphFinalIdeographicSpaceCount: undefined,
-      paragraphFinalIdeographicSpaceTailStart: undefined,
-      measuredWidth: 0,
-      ...slicedTextMetadata(s, 0, visibleBeforeParagraphFinalTail.length),
-    };
-    const trailingSegment: LayoutTextSeg = {
-      ...s,
-      ...RESET_SLICED_TEXT_MEASUREMENT,
-      text: s.text.slice(visibleBeforeParagraphFinalTail.length),
-      paragraphFinalIdeographicSpaceLocalCount,
-      joinPrev: undefined,
-      hardJoinPrev: undefined,
-      paragraphFinalIdeographicSpaceTailStart: true,
-      measuredWidth: 0,
-      ...slicedTextMetadata(s, visibleBeforeParagraphFinalTail.length, s.text.length),
-      src: s.src
-        ? advanceLineBoundary(s.src!, visibleBeforeParagraphFinalTail.length)
-        : undefined,
-    };
-    breakerState.queue.unshift(trailingSegment);
-    breakerState.queue.unshift(visibleSegment);
-    return;
-  }
-  if (
-    !rubyCell &&
-    paragraphFinalIdeographicSpaceTail &&
-    /^\u3000+$/u.test(s.text) &&
-    s.paragraphFinalIdeographicSpaceTailStart === true
-  ) {
-    const currentLineHasVisibleText = breakerState.currentLine.some(
-      (candidate) => 'text' in candidate && /[^\u3000]/u.test(candidate.text),
-    );
-    if (currentLineHasVisibleText) {
-      let trailingTailWidth = w;
-      const tail: LineStartPiece[] = [{ segment: s, text: s.text }];
-      for (const candidate of breakerState.queue) {
-        if (!('text' in candidate) || candidate.paragraphFinalIdeographicSpaceTail !== true) break;
-        trailingTailWidth += segAdvance(candidate);
-        tail.push({ segment: candidate, text: candidate.text });
-      }
-      if (!fitsLineWidth(breakerState.currentWidth + trailingTailWidth, availW())) {
-        if (!endLineBefore(context, s, trailingTailWidth, undefined, () => ({ pieces: tail, width: trailingTailWidth }))) {
-          breakerState.queue.unshift(s);
-        }
-        return;
-      }
-    }
-  }
-
   // ECMA-376 §17.3.2.14: a fit region is an atomic fixed-width cell. The
   // first segment judges the WHOLE resolved region; after an optional flush,
   // every member is added without entering the CJK/overlong-word split paths.
@@ -503,12 +434,10 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
       ? w - (trimmed ? kernedSpacePair : 0) - strAdvance(s, trimmed)
       : 0;
   s.latinNaturalTrailingSpacePx =
-    trailingSpaceW > 0 &&
-    // One U+0020 after a word. A separator emitted as its own run is outside
-    // both observed classes and makes the line inhomogeneous.
-    s.latinSpaceCompressionEligible === true &&
-    /^[^ ]+ $/u.test(s.text)
-      ? trailingSpaceW
+    trailingSpaceW > 0 && endsWithLatinGap(breakerState, s, trimmed)
+      // The pair of the word's last glyph and the space narrows that glyph,
+      // not the space (WORD_KERNED_SPACE_PAIRS).
+      ? s.textShapeRequest?.kerning === true ? strAdvance(s, s.text.slice(trimmed.length), true) : trailingSpaceW
       : undefined;
   s.latinSpaceCompressionPx = undefined;
   // WORD_COMPRESSED_SPACE_LINE_FIT: the trailing U+0020 of a word, or a
@@ -634,43 +563,23 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     if (previousUnit >= 0xd800 && previousUnit <= 0xdbff) overflowOffset -= 1;
   }
   const trailingOverflowCharacter = overflowOffset >= 0 ? trimmed.slice(overflowOffset) : undefined;
-  // The mark's own language range where the segment crosses language ranges;
-  // text without ranges reads the segment's own facts, as before languages.
-  const trailingOverflowRange = s.languageRanges === undefined || trailingOverflowCharacter === undefined
-    ? undefined : segmentPunctuationRange(s, overflowOffset);
-  // §17.3.1.21 permits paragraph-edge hanging, not intrusion into a
-  // DrawingML exclusion (§20.4.2.17). A narrowed float gap owns its full ink.
-  const admitsTrailingOverflowPunctuation =
-    overflowPunct &&
-    breakerState.gapTransaction?.endsAtExclusion !== true &&
+  const trailingMarkMayHang =
     trailingOverflowCharacter !== undefined &&
     (breakerState.currentLine.length > 0 || overflowOffset > 0) &&
-    !wordLatinLineEndMarkStaysInside(overflowPunct, trailingOverflowCharacter,
-      s.rtl === true ? undefined
-        : overflowOffset > 0 ? lastCharacterOf(trimmed.slice(0, overflowOffset)) : lineEndCharacter(breakerState.currentLine)) &&
-    // `word-overflow-punctuation-latin-parent-run`: classify by the parent run.
-    wordIsOverflowPunctuation(
-      trailingOverflowCharacter,
-      trailingOverflowRange ? trailingOverflowRange.langEastAsia : s.eastAsiaLanguage,
-      s.overflowPunctuationEastAsianRun === true,
-      s.script === 'ascii' || s.script === 'highAnsi',
-      s.script === 'complexScript',
-      trailingOverflowRange ? trailingOverflowRange.langBidi : s.overflowPunctuationBidiLanguage,
-    ) &&
-    // word-justification-punctuation-hang, the following character taken
-    // across queued segments.
-    !wordCjkClosingMarkHangRefused(
-      context.cjkClosingMarkHang,
-      trailingOverflowCharacter,
+    // WORD_LATIN_INTERWORD_XAVG_FLOOR: not at the paragraph end beside spaces
+    // the rule may narrow.
+    !(breakerState.queue.length === 0 && latinSpacesMayNarrow(context, s)) &&
+    markMayHang(context, s, trailingOverflowCharacter, () => overflowOffset,
+      overflowOffset > 0 ? lastCharacterOf(trimmed.slice(0, overflowOffset)) : lineEndCharacter(breakerState.currentLine),
       () => trimmed.length < s.text.length
         ? String.fromCodePoint(s.text.codePointAt(trimmed.length)!)
-        : queuedFollowingCharacter(context, s),
-      context.kinsoku,
-      s.verticalRun === true,
-    ) &&
-    // The visible prefix keeps the WORD_KERNED_SPACE_PAIRS seam pair that
-    // placement charges.
-    fitsLineWidth(breakerState.currentWidth + kernedSpacePair + strAdvance(s, trimmed.slice(0, overflowOffset)), availW());
+        : queuedFollowingCharacter(context, s));
+  // The visible prefix keeps the WORD_KERNED_SPACE_PAIRS seam pair that
+  // placement charges.
+  const widthBeforeHangingMark = trailingMarkMayHang
+    ? kernedSpacePair + strAdvance(s, trimmed.slice(0, overflowOffset)) : undefined;
+  const admitsTrailingOverflowPunctuation = widthBeforeHangingMark !== undefined
+    && fitsLineWidth(breakerState.currentWidth + widthBeforeHangingMark, availW());
 
   // WORD_COMPRESSED_SPACE_LINE_FIT: once a mixed line's spaces are shrunk, a
   // following unit (such as a closing mark split into its own source run) is
@@ -685,20 +594,6 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     }
   }
 
-  // A line already admitted using this homogeneous-face rule cannot lend
-  // that prior compression to a later mixed-face candidate. Its allocation
-  // is finalized here, and the new route starts a fresh line.
-  if (
-    breakerState.latinAppliedPerGap > 0 &&
-    (!breakerState.latinLineHomogeneous ||
-      !breakerState.latinLineFace ||
-      !sameLatinSpaceFace(s, breakerState.latinLineFace))
-  ) {
-    if (!endLineBefore(context, s, wForFit, undefined,
-      () => ({ pieces: [{ segment: s, text: s.text }], width: prospectiveWidth }))) breakerState.queue.unshift(s);
-    return;
-  }
-
   placeOrSplitText(context, {
     s,
     w,
@@ -707,7 +602,7 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     desc,
     wForFit,
     prospectiveWidth,
-    paragraphFinalIdeographicSpaceTail,
+    widthBeforeHangingMark,
     admitsTrailingOverflowPunctuation,
   });
 }
@@ -811,9 +706,7 @@ function processImageSegment(context: BreakOpportunityIteratorContext, seg: Layo
  * measurement path preserves ordinary TOC/field allocation, while callers leave
  * oversized cells in the queue for normal legal-break and emergency fitting. */
 function commitAlignedTabCell(context: BreakOpportunityIteratorContext): void {
-  const {
-    breakerState, scale, addToLine, measureText, verticalInkExtra, characterGrid, measurement,
-  } = context;
+  const { breakerState, scale, addToLine } = context;
   while (breakerState.queue.length > 0) {
     const q = breakerState.queue.peek()!;
     if ('isTab' in q || 'lineBreak' in q) break;
@@ -828,22 +721,11 @@ function commitAlignedTabCell(context: BreakOpportunityIteratorContext): void {
     } else if ('math' in q) {
       addToLine(q, q.measuredWidth || 0, q.fontSize, q.mathAscent || 0, q.mathDescent || 0);
     } else {
-      const m = measureText(q);
-      // #1014 — fold the vo=Tr ink deficit into the committed advance too.
-      // The same-line WORD_EAST_ASIAN_AUTO_SPACE gap is part of the cell.
-      const w = segAdvanceWidth(
-        q,
-        m.width + verticalInkExtra(q, q.text),
-        characterGrid,
-        scale,
-        measurement.condensedAdvanceUnits(q, q.text, 0, characterGrid, context.reservePrefixWork),
-      ) + leadingAutoSpacePx(context, q);
-      q.measuredWidth = w;
-      const asc =
-        m.fontBoundingBoxAscent ?? m.actualBoundingBoxAscent ?? q.fontSize * scale * SYNTHETIC_ASCENT_EM;
-      const desc =
-        m.fontBoundingBoxDescent ?? m.actualBoundingBoxDescent ?? q.fontSize * scale * SYNTHETIC_DESCENT_EM;
-      addToLine(q, w, q.fontSize, asc, desc);
+      // The advance and line box every other placement of text commits: its
+      // face's own sides, never the Canvas sides Chromium rounds to pixels.
+      const box = context.textSegmentBox(q);
+      q.measuredWidth = box.width;
+      addToLine(q, box.width, box.height, box.ascent, box.descent);
     }
   }
 }
@@ -863,7 +745,8 @@ function commitAlignedTabCell(context: BreakOpportunityIteratorContext): void {
  * controls overlap floats and that overlap is not emulated.
  */
 function alignedTabCellAvailW(context: BreakOpportunityIteratorContext): number {
-  return lineBandW(context) + context.breakerState.lineMarginExtension;
+  const { lineMarginExtension, lineTabExtension } = context.breakerState;
+  return lineBandW(context) + (lineTabExtension > 0 ? 0 : lineMarginExtension);
 }
 
 /** Whether a tab's cell aligns to its stop (right, centre, decimal or an
@@ -880,12 +763,45 @@ function tabCellIsAligned(
 
 
 /** The line's band width, without the WORD_KASHIDA_LINE_FIT reserve: an
- * aligned tab cell may reach its stop anywhere in the band. */
+ * aligned tab cell may reach its stop anywhere in the band. A line led by a
+ * compressed mark starts half a cell earlier
+ * (WORD_TOP_LINE_PUNCTUATION_COMPRESSION), so its pen has that much more. */
 function lineBandW(context: BreakOpportunityIteratorContext): number {
   const { breakerState, firstIndent, widthPolicy } = context;
   return widthPolicy !== 'bounded'
     ? Number.POSITIVE_INFINITY
-    : breakerState.lineMaxWidth - (breakerState.isFirst ? firstIndent : 0);
+    : breakerState.lineMaxWidth - (breakerState.isFirst ? firstIndent : 0) + breakerState.lineTabExtension
+      + breakerState.lineStartCompressionPx;
+}
+
+/** The widest page Word makes (22in): where a line without an end ends. */
+const WIDEST_PAGE_PT = 1584;
+
+/** WORD_TAB_STOP_PAST_LINE_END: whether a tab to a stop `stopW` from the start
+ * of the line's text has to leave the line: the stop lies past the end of the
+ * line, or at the end with text right after the tab. An authored stop may give
+ * the line room up to the text margin instead, before mode 15 without a limit. */
+function tabLeavesLine(
+  context: BreakOpportunityIteratorContext, seg: LayoutTabSeg, stopW: number, authored: boolean,
+): boolean {
+  const { breakerState, scale } = context;
+  const bandW = lineBandW(context);
+  if (context.widthPolicy !== 'bounded' || seg.libreOffice || seg.listLabel !== undefined || glueLineNarrowed(context)
+    || stopW < bandW - 1e-6) return false;
+  if (authored && breakerState.lineTabExtension === 0 && breakerState.currentWidth < bandW - 1e-6) {
+    const extension = seg.displacedFloatTabFrame === true ? Math.max(0, WIDEST_PAGE_PT * scale - bandW)
+      : stopW < bandW + breakerState.lineMarginExtension ? breakerState.lineMarginExtension : 0;
+    breakerState.lineTabExtension = extension;
+    if (extension > 0) return false;
+  }
+  const next = breakerState.queue.peek();
+  return stopW > bandW + 1e-6 || (next !== undefined && 'text' in next && /^\S/u.test(next.text));
+}
+
+/** WORD_TAB_STOP_PAST_LINE_END: a tab took the line up to its end, so the text
+ * after it starts the next line. */
+function lineFilledByTab(context: BreakOpportunityIteratorContext, tab: LayoutSeg | undefined): boolean {
+  return !(tab && 'isTab' in tab && tab.libreOffice) && context.breakerState.currentWidth > lineBandW(context) - 1e-6;
 }
 
 /** WORD_TAB_GLUED_TO_FOLLOWING_TEXT: a tab cannot end a line before the text
@@ -938,6 +854,14 @@ function alignedCellEndsAtTab(context: BreakOpportunityIteratorContext): boolean
     if ('lineBreak' in item) return false;
   }
   return false;
+}
+
+/** WORD_TAB_STOP_PAST_LINE_END: whether the cell after an aligned tab ends at
+ * a later tab on the line the aligned tab would leave. */
+function alignedCellReachesNextTab(context: BreakOpportunityIteratorContext): boolean {
+  if (!alignedCellEndsAtTab(context)) return false;
+  const { totalWidth, trailingSpaceWidth } = context.tabFollowingMetrics();
+  return context.fitsMeasuredWidth(context.breakerState.currentWidth + totalWidth - trailingSpaceWidth, lineBandW(context));
 }
 
 /** Per pass, the advance from each queued item to the paragraph end or the
@@ -1169,7 +1093,9 @@ function processTabSegment(
   // RTL tabs are resolved in reading order by the post-pass above.
   const lineOrigin = breakerState.lineXOffset;
   const narrowed = breakerState.lineXOffset !== 0 || breakerState.lineMaxWidth !== maxWidth;
-  const absFromParaX = lineOrigin + breakerState.currentWidth
+  // A line led by a compressed mark starts half a cell earlier
+  // (WORD_TOP_LINE_PUNCTUATION_COMPRESSION); its stops keep their places.
+  const absFromParaX = lineOrigin + breakerState.currentWidth - breakerState.lineStartCompressionPx
     + (breakerState.isFirst ? firstIndent : 0);
 
   // ── ECMA-376 §17.3.3.23 absolute-position tab (<w:ptab>) ──────────────
@@ -1247,21 +1173,28 @@ function processTabSegment(
   seg.resolvedAlignment = stop?.alignment ?? 'left';
   // Convert the chosen margin-space stop back to paraX-relative px.
   const stopParaX = stop ? stop.pos - tabOriginPx : absFromParaX;
+  const stopW = breakerState.currentWidth + stopParaX - absFromParaX;
+  const leavesLine = stop !== null && tabLeavesLine(context, seg, stopW,
+    customStopsPx.some((entry) => entry.alignment !== 'bar' && entry.pos === stop.pos));
   // Right/center/decimal tab: place the tab + its trailing content (up to the next
   // tab / line end) so the content ends at / centers on the stop. This is what
   // makes TOC "heading …… page" lines work. Automatic stops returned by
   // nextTabStop are left-aligned, so they fall through to the left-tab path below.
   const alignmentRole = stop ? tabAlignmentRole(stop.alignment) : 'leading';
-  if (stop && tabCellIsAligned(seg, () => stop)) {
+  const alignedCell = stop !== null && tabCellIsAligned(seg, () => stop)
+    && !(leavesLine && stopW > lineBandW(context) + 1e-6 && alignedCellReachesNextTab(context));
+  if (stop && alignedCell) {
     const stopX = stopParaX;
     seg.leader = stop.leader;
     const following = tabFollowingMetrics();
+    // WORD_ALIGNED_TAB_CELL_TRAILING_SPACES
+    const visibleWidth = following.totalWidth - (seg.libreOffice ? 0 : following.trailingSpaceWidth);
     const alignmentWidth =
       alignmentRole === 'center'
-        ? following.totalWidth / 2
+        ? visibleWidth / 2
         : alignmentRole === 'decimal'
           ? (following.decimalPrefixWidth ?? following.totalWidth)
-          : following.totalWidth;
+          : visibleWidth;
     let tabW = stopX - absFromParaX - alignmentWidth;
     if (tabW <= 0) tabW = 0;
     // Stop coordinates are margin-relative (§17.3.1.37): a fitting cell keeps
@@ -1270,11 +1203,11 @@ function processTabSegment(
     // WORD_KASHIDA_LINE_FIT reserves nothing for an aligned cell: it is
     // admitted against the band, while text before the tab keeps the fit width.
     const cellAvail = alignedTabCellAvailW(context);
-    const fitsAligned = context.fitsMeasuredWidth(breakerState.currentWidth + tabW + following.totalWidth, cellAvail);
+    const fitsAligned = context.fitsMeasuredWidth(breakerState.currentWidth + tabW + visibleWidth, cellAvail);
     let cellLimit = fitsAligned ? cellAvail : availW();
     seg.marginAllocation = cellLimit > lineBandW(context)
-      && breakerState.currentWidth + tabW + following.totalWidth > lineBandW(context);
-    if (!context.fitsMeasuredWidth(breakerState.currentWidth + tabW + following.totalWidth, cellLimit)) {
+      && breakerState.currentWidth + tabW + visibleWidth > lineBandW(context);
+    if (!context.fitsMeasuredWidth(breakerState.currentWidth + tabW + visibleWidth, cellLimit)) {
       if (narrowed && tabW > 0 && overflowsWindowWhole()) {
         // WORD_TAB_DISPLACED_READING_FRAME: before mode 15 the displaced cell
         // keeps its stop-aligned place past the float window or the margin.
@@ -1305,7 +1238,7 @@ function processTabSegment(
         // back with no gap, the cell is admitted against the band, as the
         // bidi path admits it (#2060).
         if (lineFitReduced(context)
-          && context.fitsMeasuredWidth(breakerState.currentWidth + following.totalWidth, lineBandW(context))) {
+          && context.fitsMeasuredWidth(breakerState.currentWidth + visibleWidth, lineBandW(context))) {
           cellLimit = lineBandW(context);
         } else if (tabFollowingUnitOverflows(context, 0)) {
           breakBeforeTab();
@@ -1317,7 +1250,7 @@ function processTabSegment(
     addToLine(seg, tabW, seg.fontSize, tabAscent, tabDescent);
     // Keep an aligned cell atomic only when it fits its band. Oversized cells
     // return to the iterator at their ordinary break sites.
-    if (context.fitsMeasuredWidth(breakerState.currentWidth + following.totalWidth, cellLimit)) {
+    if (context.fitsMeasuredWidth(breakerState.currentWidth + visibleWidth, cellLimit)) {
       commitAlignedTabCell(context);
     }
     return;
@@ -1340,7 +1273,7 @@ function processTabSegment(
     seg.measuredWidth = 0;
     addToLine(seg, 0, 0, 0, 0);
     return;
-  } else if (!fitsLineWidth(breakerState.currentWidth + tabWidth, availW())
+  } else if (leavesLine || !fitsLineWidth(breakerState.currentWidth + tabWidth, availW())
     || (listLabelTab && breakerState.currentWidth + tabWidth >= availW())) {
     if (narrowed && overflowsWindowWhole()) {
       // WORD_TAB_DISPLACED_READING_FRAME: before mode 15 the tab keeps its
@@ -1355,18 +1288,68 @@ function processTabSegment(
       breakBeforeTab();
       return;
     }
-    tabWidth = 0;
+    // WORD_TAB_STOP_PAST_LINE_END: such a tab takes the whole line.
+    tabWidth = leavesLine ? lineBandW(context) : 0;
   }
   tabWidth = Math.max(0, tabWidth);
   // A list label's separator tab is not glued to the body's first unit: that
   // unit is split inside the word on the label's line instead (see above).
-  if (!listLabelTab && tabFollowingUnitOverflows(context, tabWidth)) {
+  if (!listLabelTab && !leavesLine && tabFollowingUnitOverflows(context, tabWidth)) {
     breakBeforeTab();
     return;
   }
   seg.measuredWidth = tabWidth;
   addToLine(seg, tabWidth, seg.fontSize, tabAscent, tabDescent);
   return;
+}
+
+/** Whether `text`, of `segment`, fits the line once the East Asian mark it ends
+ * with hangs. `before` are the pieces of the unit that are not placed yet,
+ * `beforePx` wide, `previous` the character before `text` and `rest` the text
+ * after it. */
+function fitsWithHangingMark(
+  context: BreakOpportunityIteratorContext, segment: LayoutTextSeg, text: string,
+  before: ReturnType<typeof measureJoinedTextUnit>['pieces'], beforePx: number, previous: string | undefined, rest: string,
+): boolean {
+  const mark = lastCharacterOf(text);
+  if (!context.overflowPunct || mark === undefined || !isCjkBreakChar(mark.codePointAt(0)!)) return false;
+  const head = text.slice(0, -mark.length);
+  const widthPx = beforePx + (head ? context.strAdvance(segment, head) : 0);
+  return markMayHang(context, segment, mark, () => head.length, head ? lastCharacterOf(head) : previous,
+    () => rest ? String.fromCodePoint(rest.codePointAt(0)!) : undefined)
+    && (fitsLineWidth(context.breakerState.currentWidth + widthPx, context.availW())
+      || recordOnDemandUnit(context, [...before, ...(head ? [{ segment, text: head }] : [])], widthPx));
+}
+
+/** fitsWithHangingMark for a joined unit (measureJoinedTextUnit), `fitWidth`
+ * wide. The unit is admitted here; its last piece then takes the same
+ * allowance where it is placed. Not in a right-to-left paragraph or Korean
+ * text (WORD_JUSTIFICATION_PUNCTUATION_HANG). */
+function joinedUnitFitsWithHangingMark(
+  context: BreakOpportunityIteratorContext, unit: ReturnType<typeof measureJoinedTextUnit>, fitWidth: number,
+): boolean {
+  const last = unit.pieces.at(-1)!;
+  if (!context.overflowPunct || context.baseRtl || unit.pieces.length === 1
+    || /^ko\b/iu.test(last.segment.eastAsiaLanguage ?? '')) return false;
+  const text = last.text.replace(/ +$/, '');
+  const rest = last.text.length < last.segment.text.length ? last.segment.text.slice(text.length)
+    : unit.next !== undefined && 'text' in unit.next ? unit.next.text : '';
+  return fitsWithHangingMark(context, last.segment, text, unit.pieces.slice(0, -1),
+    fitWidth - context.strAdvance(last.segment, text), lastCharacterOf(unit.pieces.at(-2)!.text), rest);
+}
+
+/** Place the first legal piece of a hard-joined member when it only fits once
+ * the mark it ends with hangs: no break stands before that mark, and the text
+ * after it goes to the next line. */
+function placeHangingLead(context: BreakOpportunityIteratorContext, { s, h, asc, desc }: TextFitFrame): boolean {
+  const lead = context.minimalLegalText(s);
+  if (lead.length >= s.text.length || !placedAdvanceExceeds(context, s, lead) || !fitsWithHangingMark(context, s, lead, [], 0,
+    lineEndCharacter(context.breakerState.currentLine), s.text.slice(lead.length))) return false;
+  const width = context.strNaturalAdvance(s, lead);
+  context.addToLine({ ...s, ...RESET_SLICED_TEXT_MEASUREMENT, text: lead, measuredWidth: width,
+    ...slicedTextMetadata(s, 0, lead.length) }, width, h, asc, desc);
+  context.queueEmergencyTail(s, lead.length);
+  return true;
 }
 
 /** The first character of the next queued text, or `undefined` when no text
@@ -1392,8 +1375,11 @@ interface TextFitFrame {
   /** `w` as it would be placed on the line (prospectiveSnapAdvance), the
    * width `wForFit` is fitted from. */
   readonly prospectiveWidth: number;
-  readonly paragraphFinalIdeographicSpaceTail: boolean;
-  readonly admitsTrailingOverflowPunctuation: boolean | undefined;
+  /** Fit width up to a trailing mark that may hang past the line end
+   * (§17.3.1.21); undefined when none may. */
+  readonly widthBeforeHangingMark: number | undefined;
+  /** That width fits the line as it stands. */
+  readonly admitsTrailingOverflowPunctuation: boolean;
 }
 
 /**
@@ -1415,7 +1401,9 @@ function mixedSeamCandidate(
   const pieces: { segment: LayoutTextSeg; text: string }[] = [{ segment, text }];
   // Unread text of an overlong source goes on after `segment`
   // (overlong-window.ts): the candidate, already wider than a line, ends here.
-  if (text !== segment.text || text.length === 0 || text.endsWith(' ') || holdsUnreadText(segment)) return { pieces, fitWidth };
+  if (text !== segment.text || text.length === 0 || text.endsWith(' ') || holdsUnreadText(segment)) {
+    return { pieces, fitWidth, hangingMarkPx: () => candidateHangingMarkPx(context, pieces) };
+  }
   const { kinsoku, strAdvance } = context;
   const pairIllegal = (previous: string, next: string): boolean => kinsoku.enabled && (
     kinsoku.lineEndForbidden.has(previous.codePointAt(0)!) ||
@@ -1454,7 +1442,36 @@ function mixedSeamCandidate(
     }
     if (complete || take < characters.length) break;
   }
-  return { pieces, fitWidth: width };
+  return { pieces, fitWidth: width, hangingMarkPx: () => candidateHangingMarkPx(context, pieces) };
+}
+
+/** The advance of the mark that ends the text of `pieces` and may hang past
+ * the line end (§17.3.1.21), or 0. */
+function candidateHangingMarkPx(
+  context: BreakOpportunityIteratorContext,
+  pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[],
+): number {
+  const { segment, text } = pieces.at(-1)!;
+  const visible = text.replace(/ +$/u, '');
+  const mark = visible.at(-1);
+  if (mark === undefined) return 0;
+  const at = visible.length - 1;
+  const previous = at > 0 ? lastCharacterOf(visible.slice(0, at))
+    : pieces.length > 1 ? lastCharacterOf(pieces.at(-2)!.text) : lineEndCharacter(context.breakerState.currentLine);
+  const next = (): string | undefined => {
+    if (visible.length < segment.text.length) return segment.text[visible.length];
+    const unread = unreadFollowingCharacter(segment);
+    if (unread !== null) return unread;
+    let found = pieces.length === 1;
+    for (const follower of context.breakerState.queue) {
+      if (!('text' in follower)) return undefined;
+      if (found && follower.text.length > 0) return String.fromCodePoint(follower.text.codePointAt(0)!);
+      found ||= follower === segment;
+    }
+    return undefined;
+  };
+  return previous !== undefined && previous !== ' ' && markMayHang(context, segment, mark, () => at, previous, next)
+    ? context.strAdvance(segment, visible) - context.strAdvance(segment, visible.slice(0, at)) : 0;
 }
 
 /** WORD_COMPRESSED_SPACE_LINE_FIT admission of a whole segment. */
@@ -1468,7 +1485,9 @@ function fitMixedSpaces(
     mixedSeamCandidate(context, segment, segment.text, fitWidth),
   );
   if (required === undefined) return false;
-  if (required > 0) context.markMixedSpacesCompressed();
+  if (required > 0 || !context.fitsMeasuredWidth(context.breakerState.currentWidth + fitWidth, context.availW())) {
+    context.markMixedSpacesCompressed();
+  }
   return true;
 }
 
@@ -1502,19 +1521,6 @@ function settleLineStartKernedSpacePair(
   return { ...frame, w: frame.w - pair, wForFit: frame.wForFit - pair };
 }
 
-/** For a unit wider than the full band, the narrowed/vertically displaced
- * observation is mode-15 only. The separately measured full-band case applies in every mode. Compare the
- * physical query origin so an ordinary later line is not mistaken for a
- * line a float pushed down. */
-function overlongAnchorLineInScope(context: BreakOpportunityIteratorContext, unitWidth: number): boolean {
-  if (!context.wrapCtx?.preservePre15AnchorLine
-    || context.fitsMeasuredWidth(unitWidth, context.maxWidth)) return true;
-  const { breakerState } = context;
-  return breakerState.lineXOffset === 0 && breakerState.lineMaxWidth === context.maxWidth
-    && (breakerState.gapTransaction === null
-      || breakerState.currentLineTopY === breakerState.gapTransaction.requestTopY);
-}
-
 /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND for a whole candidate unit
  * (one segment, or a joined group of pieces): the overflow its admission
  * leaves for the line's marks, 0 when it fits, undefined when refused or
@@ -1540,6 +1546,8 @@ function onDemandUnitOverflow(
     && !pieces.some((piece) => holdsMark(piece.segment, piece.text.length))) return undefined;
   const overflow = breakerState.currentWidth + unitWidth - availW();
   if (!(overflow > 0)) return 0;
+  // No line gives up more than half of its width.
+  if (overflow > availW()) return undefined;
   const visible = pieces.map((piece) => ({ ...piece }));
   const fullWidth = pieces.reduce((sum, piece) => sum + ('text' in piece.segment ? strAdvance(piece.segment, piece.text) : 0), 0);
   if (unitWidth < fullWidth - 1e-6) {
@@ -1553,44 +1561,43 @@ function onDemandUnitOverflow(
       visible.pop();
     }
   }
-  const lineFacts = onDemandLineFacts(breakerState.currentLine, scale, context.characterGrid);
-  let { capacity, marks, cells } = lineFacts;
-  const lastItem = breakerState.currentLine.at(-1);
-  let lastText = lastItem !== undefined && 'text' in lastItem ? lastItem.text : '';
-  let afterText = lastText.length > 0;
-  for (const piece of visible) {
-    if (!('text' in piece.segment)) {
-      if (isTabBoundary(piece.segment)) {
-        capacity = 0;
-        marks = 0;
-      }
-      cells += 1;
-      afterText = false;
-      lastText = '';
-      continue;
-    }
-    if (piece.text.length === 0) continue;
-    const facts = onDemandPrefixFacts(piece.segment, scale, afterText, context.characterGrid,
-      trailingLatinWordStart(lastText) !== undefined)(piece.text.length);
-    capacity += facts.capacity;
-    marks += facts.marks;
-    cells += facts.cells;
-    afterText = true;
-    lastText = piece.text;
+  if (!breakerState.punctuationOverhangs) {
+    const shares = justifiedShares(context, visible.map(({ segment, text }) =>
+      'text' in segment ? measuredPrefix(context, segment, text) : segment));
+    if (shares) return shares.admitted ? shares.overflowPx : undefined;
   }
+  const facts = onDemandUnitFacts(breakerState.currentLine, visible, scale, context.characterGrid);
   // The candidate cell is the unit's last grapheme, or the whole Latin word
   // that ends it, across formatting seams within the unit and back into the
   // line (punctuation-on-demand.ts).
   type Item = Parameters<typeof onDemandLineFacts>[0][number];
   const items = [...breakerState.currentLine, ...visible.map((piece) => piece.segment)] as Item[];
   const texts = [...breakerState.currentLine.map(() => undefined), ...visible.map((piece) => piece.text)];
+  if (breakerState.punctuationOverhangs) {
+    return overhangAdmits(context, facts, overflow, items, texts) ? overflow : undefined;
+  }
   return wordJustifiedPunctuationCompressionAdmits({
     overflow,
-    capacity,
-    marks,
-    cells,
+    ...facts,
     cell: onDemandCandidateCellPx(items, strAdvance, texts),
   }) ? overflow : undefined;
+}
+
+/** WORD_LINE_END_PUNCTUATION_OVERHANG: whether `items` (read at `texts`), a line
+ * and the content that ends it `overflow` past the band, stay on the line. */
+function overhangAdmits(
+  context: BreakOpportunityIteratorContext,
+  facts: OnDemandFacts,
+  overflow: number,
+  items: Parameters<typeof onDemandLineFacts>[0],
+  texts: readonly (string | undefined)[],
+): boolean {
+  const last = items.at(-1);
+  const centredPx = last !== undefined && 'text' in last
+    ? onDemandCentredEndPx(last, texts.at(-1) ?? last.text, context.scale, context.characterGrid) : 0;
+  return wordLineEndOverhangWithinCapacity(overflow, { ...facts, capacity: facts.capacity - centredPx })
+    && onDemandOverhangAdmits(items, context.strAdvance, context.scale, overflow, (before, lead) =>
+      context.kinsoku.enabled && textBreakForbidden(before, lead, context.kinsoku, undefined), texts);
 }
 
 function recordOnDemandUnit(
@@ -1610,7 +1617,7 @@ function recordOnDemandUnit(
  * overflow. */
 function recordOnDemandFixedUnit(context: BreakOpportunityIteratorContext, unitWidth: number): boolean {
   const { breakerState, availW, scale } = context;
-  if (context.widthPolicy !== 'bounded' || !breakerState.punctuationMarksSeen) return false;
+  if (context.widthPolicy !== 'bounded' || !breakerState.punctuationMarksSeen || breakerState.punctuationOverhangs) return false;
   const overflow = breakerState.currentWidth + unitWidth - availW();
   const { capacity, marks, cells } = onDemandLineFacts(breakerState.currentLine, scale, context.characterGrid);
   if (!(overflow > 0) || !wordJustifiedPunctuationCompressionAdmits({
@@ -1648,7 +1655,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     addToLine,
     availW,
     fitsMeasuredWidth,
-    fitHomogeneousLatinSpaces,
+    fitLatinSpaces,
     appendQueuedIdeographicSpaceSegment,
     emergencyTextSplit,
     strNaturalAdvance,
@@ -1662,6 +1669,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     asc,
     desc,
     wForFit,
+    widthBeforeHangingMark,
     admitsTrailingOverflowPunctuation,
   } = frame;
   if (placedUnitOf(s)) {
@@ -1675,8 +1683,8 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     && requeueWiderWindow(context, s)) return;
   if (
     (fitsMeasuredWidth(breakerState.currentWidth + wForFit, availW()) &&
-      breakerState.latinAppliedPerGap === 0) ||
-    fitHomogeneousLatinSpaces(s, wForFit) ||
+      breakerState.latinAppliedPx === 0) ||
+    fitLatinSpaces(s, wForFit) ||
     fitMixedSpaces(context, s, wForFit) ||
     fitsMeasuredWidth(breakerState.currentWidth + wForFit, availW()) ||
     recordOnDemandUnit(context, [{ segment: s, text: s.text }], wForFit)
@@ -1685,7 +1693,10 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     s.measuredWidth = w;
     addToLine(s, w, h, asc, desc);
     appendQueuedIdeographicSpaceSegment(s);
-  } else if (admitsTrailingOverflowPunctuation) {
+  } else if (admitsTrailingOverflowPunctuation
+    // WORD_LATIN_INTERWORD_XAVG_FLOOR: spaces that cannot take the whole word
+    // take what is left once its mark hangs.
+    || (widthBeforeHangingMark !== undefined && fitLatinSpaces(s, widthBeforeHangingMark))) {
     s.measuredWidth = w;
     addToLine(s, w, h, asc, desc);
     appendQueuedIdeographicSpaceSegment(s);
@@ -1700,7 +1711,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
   } else if (breakerState.currentLine.length === 0
     || (s.listLabel === undefined && breakerState.currentWidth < availW()
       && breakerState.currentLine.every(isListLabelItem))
-    || breakerState.currentLine.every(isInklessLineItem) && overlongAnchorLineInScope(context, wForFit)) {
+    || breakerState.currentLine.every(isInklessLineItem)) {
     // `word-overlong-token-emergency-break`: for a single non-CJK token wider
     // than a full line, fit the widest character prefix (at least one
     // character), draw it, and re-queue the remainder. Segments are already
@@ -1768,6 +1779,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       queueEmergencyTail(s, semanticSplit);
       return;
     }
+    if (s.hardJoinPrev === true && placeHangingLead(context, frame)) return;
     if (s.joinPrev) {
       // LB14 and the other UAX glue rules prohibit a line boundary at this
       // source seam. If the complete glued group is wider than the fresh
@@ -1969,7 +1981,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       && lastTab.resolvedAlignment === 'decimal' && !cellText.text.includes('.')
       && !alignedCellHasDecimalSeparator(context);
     if (!unmeasuredDecimalFallback
-      && tabsOnly && !glueLineNarrowed(context)
+      && tabsOnly && !glueLineNarrowed(context) && !lineFilledByTab(context, lastTab)
       && wordTabGlueUnit(cellText, breakerState.queue.peek(), context.characterGrid?.type === 'snapToChars', context.baseRtl)) {
       const remaining = availW() - breakerState.currentWidth;
       const split = emergencyTextSplit(s, remaining);
@@ -2173,7 +2185,7 @@ function placeRubyCell(context: BreakOpportunityIteratorContext, frame: TextFitF
   const startsLine = breakerState.currentLine.length === 0
     || (s.listLabel === undefined && breakerState.currentWidth < availW()
       && breakerState.currentLine.every(isListLabelItem))
-    || (breakerState.currentLine.every(isInklessLineItem) && overlongAnchorLineInScope(context, unitWidth));
+    || breakerState.currentLine.every(isInklessLineItem);
   if (startsLine) {
     context.forcedPlacement(unitWidth);
     admit();
@@ -2233,26 +2245,24 @@ function markHangCompression(
   if (before === undefined || !perLanguageTables(context.kinsoku)) return 0;
   const head = allChars.slice(0, split).join('');
   const width = breakerState.currentWidth + context.strAdvance(s, head);
-  if (before === ' ') {
-    const needed = Math.max(0, width - availW() - breakerState.justifiedCompressionPx);
-    if (fitsLineWidth(needed, breakerState.punctuationCompressionPx)) return 0;
-    return spacesFitCompressedLine(context, s, head, width) ? needed : undefined;
-  }
-  return context.cjkClosingMarkHang !== undefined && context.kinsoku.enabled
-    && wordIsOverflowPunctuation(before, s.eastAsiaLanguage, true)
-    && !fitsLineWidth(width, availW() + breakerState.punctuationCompressionPx) ? undefined : 0;
+  const afterMark = context.cjkClosingMarkHang !== undefined && context.kinsoku.enabled
+    && wordIsOverflowPunctuation(before, s.eastAsiaLanguage, true);
+  if (before !== ' ' && !afterMark) return 0;
+  const needed = Math.max(0, width - availW() - (afterMark ? 0 : breakerState.justifiedCompressionPx));
+  if (fitsLineWidth(needed, breakerState.punctuationCompressionPx)) return 0;
+  return headFitsCompressedLine(context, s, head, width) ? needed : undefined;
 }
 
 /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: whether the compression of
  * the marks on the line (and in `head`, the part of `s` before the mark)
  * admits the content before a mark, `width` wide with the U+0020 spaces it
  * ends with, inside the band. */
-function spacesFitCompressedLine(
+function headFitsCompressedLine(
   context: BreakOpportunityIteratorContext, s: LayoutTextSeg, head: string, width: number,
 ): boolean {
   const { breakerState, availW, strAdvance, scale } = context;
   if (head.length > 0) return onDemandUnitOverflow(context, [{ segment: s, text: head }], strAdvance(s, head)) !== undefined;
-  if (context.widthPolicy !== 'bounded' || !breakerState.punctuationMarksSeen) return false;
+  if (context.widthPolicy !== 'bounded' || !breakerState.punctuationMarksSeen || breakerState.punctuationOverhangs) return false;
   const { capacity, marks, cells } = onDemandLineFacts(breakerState.currentLine, scale, context.characterGrid);
   return wordJustifiedPunctuationCompressionAdmits({
     overflow: width - availW(), capacity, marks, cells,
@@ -2336,6 +2346,7 @@ function prepareAtomicTextFit(
       joinedUnitInkBound(context));
     const wholeFitWidth = fitWidthFor(whole.width, whole.trailingSpace, whole.next, whole.pieces);
     if (!fitsLineWidth(breakerState.currentWidth + wholeFitWidth, availW())
+      && !joinedUnitFitsWithHangingMark(context, whole, wholeFitWidth)
       && onDemandUnitOverflow(context, whole.pieces, wholeFitWidth) === undefined) {
       // The prefix keeps the leader's WORD_KERNED_SPACE_PAIRS seam pair.
       const split = context.explicitTextSplit(s,
@@ -2398,16 +2409,19 @@ function prepareAtomicTextFit(
     // rule is measured for Latin words only: a unit holding SEA dictionary
     // text keeps ending such a line first.
     const anchorOnlyLine = breakerState.currentLine.every(isInklessLineItem)
-      && overlongAnchorLineInScope(context, groupFitWidth)
       && group.pieces.every((piece) => piece.segment.seaBreaks === undefined);
     if (
       !anchorOnlyLine &&
       !fitsLineWidth(breakerState.currentWidth + groupFitWidth, availW()) &&
+      !joinedUnitFitsWithHangingMark(context, group, groupFitWidth) &&
       onDemandUnitOverflow(context, group.pieces, groupFitWidth) === undefined &&
       // WORD_COMPRESSED_SPACE_LINE_FIT judges a joined unit as one candidate,
       // so a source-run seam inside it cannot change the decision.
       !(mixedCandidateMayShrink(breakerState, group.pieces.map((piece) => piece.text).join(''), group.pieces[0]?.segment)
-        && context.mixedSpaceRequirement({ pieces: group.pieces, fitWidth: groupFitWidth }) !== undefined)
+        && context.mixedSpaceRequirement({ pieces: group.pieces, fitWidth: groupFitWidth }) !== undefined) &&
+      // So does WORD_LATIN_INTERWORD_XAVG_FLOOR; each piece then fits.
+      !(group.pieces.every(({ segment }) => 'text' in segment && latinSpacePieceEligible(segment, context.characterGrid))
+        && context.fitLatinSpaces(s, groupFitWidth))
     ) {
       // A hard seam (an authored noBreakHyphen, glue) joins the unit, but an
       // overlong unit still breaks at its emergency boundaries, so a
@@ -2507,7 +2521,6 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     h,
     asc,
     desc,
-    paragraphFinalIdeographicSpaceTail,
   } = frame;
 
   // CJK overflow: split at the maximum prefix that fits, re-queue the tail.
@@ -2517,12 +2530,6 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   // (issue #960), so both scripts break by their own rule from one offset set.
   const available = availW() - breakerState.currentWidth;
   let rawPrefix = '';
-  const maximumIdeographicSpaceHang = paragraphFinalIdeographicSpaceTail
-    ? wordIdeographicSpaceLineEndAllowanceCount(
-        hasEastAsianVisiblePredecessor(s.text),
-        s.paragraphFinalIdeographicSpaceCount ?? 0,
-      )
-    : Number.POSITIVE_INFINITY;
   if (available > 0) {
     const nonMonotoneAllocation =
       charSpacingDeltaPx(s, scale) < 0 || snapToCharsClass(s, characterGrid) === 'latin';
@@ -2550,10 +2557,15 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
           s.verticalRun === true,
           verticalGlyphMeasurement,
           (prefix) => strAdvance(s, prefix),
-          maximumIdeographicSpaceHang,
+          context.lineEndIdeographicSpaceHangs,
         );
       });
     }
+  }
+  // WORD_IDEOGRAPHIC_SPACE_LINE_END: a line with room for no further
+  // character still takes the U+3000 that follow it.
+  if (rawPrefix === '' && context.lineEndIdeographicSpaceHangs && breakerState.currentLine.length > 0) {
+    rawPrefix = /^\u3000*/u.exec(s.text)![0];
   }
   // WORD_COMPRESSED_SPACE_LINE_FIT: a mixed line's U+0020 may shrink to admit
   // further characters of this run. Extend the natural prefix while the space
@@ -2599,10 +2611,9 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   const hangCompressions = new Map<string, number>();
   const proposedPrefixFor = (split: number, extensions: boolean): string => {
     let hangCompression: number | undefined;
-    const hangingCandidate =
+    const hangingSplit =
       extensions &&
       overflowPunct &&
-      breakerState.gapTransaction?.endsAtExclusion !== true &&
       split < allChars.length &&
       // The admitted Japanese OFF class owns one extension from a fitting
       // prefix (§17.3.1.21), not another mark after an overfull queued tail.
@@ -2617,43 +2628,14 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       // measured policy with kinsoku on, no mark hangs after one already past
       // the band.
       (hangCompression = markHangCompression(context, s, allChars, split)) !== undefined &&
-      // word-justification-punctuation-hang (the following character may
-      // sit in a later queued segment).
-      !wordCjkClosingMarkHangRefused(
-        context.cjkClosingMarkHang,
-        allChars[split]!,
-        () => split + 1 < allChars.length ? allChars[split + 1] : queuedFollowingCharacter(context, s),
-        context.kinsoku,
-        s.verticalRun === true,
-      );
-    // The mark's own language range where the segment crosses language
-    // ranges, resolved once; text without ranges reads the segment's facts.
-    const markRange = hangingCandidate && s.languageRanges !== undefined
-      ? segmentPunctuationRange(s, allChars.slice(0, split).join('').length) : undefined;
-    const hangingSplit =
-      hangingCandidate &&
-      !wordLatinLineEndMarkStaysInside(overflowPunct, allChars[split]!,
-        s.rtl === true ? undefined
-          : split > 0 ? allChars[split - 1] : lineEndCharacter(breakerState.currentLine)) &&
-      wordIsOverflowPunctuation(
-        allChars[split],
-        markRange ? markRange.langEastAsia : s.eastAsiaLanguage,
-        s.overflowPunctuationEastAsianRun === true,
-        s.script === 'ascii' || s.script === 'highAnsi',
-        s.script === 'complexScript',
-        markRange ? markRange.langBidi : s.overflowPunctuationBidiLanguage,
-      )
+      markMayHang(context, s, allChars[split]!, () => allChars.slice(0, split).join('').length,
+        split > 0 ? allChars[split - 1] : lineEndCharacter(breakerState.currentLine),
+        () => split + 1 < allChars.length ? allChars[split + 1] : queuedFollowingCharacter(context, s))
         ? split + 1
         : null;
     const adjusted = hangingSplit ?? kinsokuSplit(split, minSplit);
     const proposedSplit = extensions
-      ? extendThroughTrailingIdeographicSpaces(
-          allChars,
-          adjusted,
-          paragraphFinalIdeographicSpaceTail && maximumIdeographicSpaceHang === 0
-            ? 0
-            : maximumIdeographicSpaceHang,
-        )
+      ? extendThroughTrailingIdeographicSpaces(allChars, adjusted, context.lineEndIdeographicSpaceHangs)
       : adjusted;
     const proposedPrefix = allChars.slice(0, proposedSplit).join('').length;
     const prefix = s.text.slice(0, legalTextSplitAtOrBefore(s, proposedPrefix, minSplit > 0 ? 1 : 0));
@@ -2708,6 +2690,29 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       mixedSpaceExtended = true;
     }
   }
+  // WORD_MODE15_JUSTIFIED_SHARES decides every prefix of a justified mode-15
+  // line that holds U+0020. A mark that may hang gives its whole cell, so a
+  // longer prefix may be admitted where a shorter one is not; none is once
+  // the line cannot give the overflow. The whole segment is judged too: a unit
+  // that goes on with a closing mark of the next segment was refused before.
+  let sharesDecide = false;
+  let sharedHead: Readonly<{ text: string; overflowPx: number }> | undefined;
+  if (!mixedSpaceExtended && breakerState.currentLine.length > 0 && justifiedSharesApply(context)) {
+    const naturalLength = allChars.slice(0, naturalRawSplit).join('').length;
+    for (const offset of graphemeClusterOffsets(s.text).concat(s.text.length)) {
+      if (offset <= naturalLength) continue;
+      const text = s.text.slice(0, offset);
+      const shares = justifiedShares(context, [measuredPrefix(context, s, text)]);
+      sharesDecide ||= shares !== undefined;
+      if (shares === undefined || shares.overflowPx > shares.shrinkPx + 1e-6) break;
+      if (shares.admitted && legalTextSplitAtOrBefore(s, offset, 0) === offset
+        && !(kinsoku.enabled && textBreakForbidden(text,
+          s.text.codePointAt(offset) ?? queuedFollowingCharacter(context, s)?.codePointAt(0), kinsoku, undefined))) {
+        sharedHead = { text, overflowPx: shares.overflowPx };
+      }
+    }
+    if (sharedHead) rawPrefix = sharedHead.text;
+  }
   // WORD_JUSTIFIED_INTERWORD_COMPRESSION: on a justified mode-15 line a CJK
   // prefix is admitted like a whole unit, by the line's compressible gaps
   // (U+0020 and WORD_EAST_ASIAN_AUTO_SPACE). Admission is monotone in the
@@ -2715,7 +2720,7 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   let justifiedExtended = false;
   // Only a line holding an automatic gap: other prefixes keep their
   // established natural CJK fit.
-  if (!mixedSpaceExtended && breakerState.currentLine.length > 0 && justifiedCompressionApplies(context)
+  if (!mixedSpaceExtended && !sharesDecide && breakerState.currentLine.length > 0 && justifiedCompressionApplies(context)
     && (leadingAutoSpacePx(context, s) > 0 || breakerState.currentLine.some((item) =>
       'text' in item && (item.autoSpaceLeadingPx ?? 0) > 0))) {
     const characters = [...s.text];
@@ -2752,8 +2757,8 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   let punctuationOverflowOf: ((head: string) => number) | undefined;
   // The rule admits nothing without a mark: a line holding none, continued by
   // a segment holding none, skips the per-prefix setup.
-  const lineFacts = !mixedSpaceExtended && !justifiedExtended && context.widthPolicy === 'bounded'
-    && breakerState.punctuationMarksSeen
+  const lineFacts = !mixedSpaceExtended && !justifiedExtended && !sharesDecide && context.widthPolicy === 'bounded'
+    && breakerState.punctuationMarksSeen && breakerState.currentWidth <= 2 * availW()
     ? onDemandLineFacts(breakerState.currentLine, scale, characterGrid) : undefined;
   if (lineFacts !== undefined
     && (lineFacts.marks > 0 || (s.punctuationCompressionCapacities?.length ?? 0) > 0)) {
@@ -2761,7 +2766,7 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     const lastItem = breakerState.currentLine.at(-1);
     const lastText = lastItem !== undefined && 'text' in lastItem ? lastItem.text : '';
     const afterLatinWord = trailingLatinWordStart(lastText) !== undefined;
-    const prefixFacts = onDemandPrefixFacts(s, scale, lastText.length > 0, characterGrid, afterLatinWord);
+    const prefixFacts = onDemandPrefixFacts(s, scale, lastText.length > 0, characterGrid, afterLatinWord, closesLeadingBlank(lastItem));
     // A head that only continues the line's last Latin word extends that word
     // as the candidate cell, across the formatting seam.
     const lineWordPx = afterLatinWord
@@ -2773,6 +2778,14 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
       if (fitsLineWidth(breakerState.currentWidth + strAdvance(s, head), availW())) return true;
       const lastStart = trailingLatinWordStart(head) ?? graphemeClusterOffsets(head).at(-1) ?? 0;
       const facts = prefixFacts(head.length);
+      if (breakerState.punctuationOverhangs) {
+        return overhangAdmits(context, {
+          capacity: lineFacts.capacity + facts.capacity,
+          marks: lineFacts.marks + facts.marks,
+          cells: lineFacts.cells + facts.cells,
+          gaps: lineFacts.gaps + facts.gaps,
+        }, overflow, [...breakerState.currentLine, s], [...breakerState.currentLine.map(() => undefined), head]);
+      }
       return wordJustifiedPunctuationCompressionAdmits({
         overflow,
         capacity: lineFacts.capacity + facts.capacity,
@@ -2858,6 +2871,14 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     mixedSpaceExtended = needsShrink(prefix);
   }
   let justifiedOverflow = 0;
+  if (sharedHead) {
+    const extended = prefix === sharedHead.text ? undefined : justifiedShares(context, [measuredPrefix(context, s, prefix)]);
+    if (!extended?.admitted) prefix = sharedHead.text;
+    justifiedOverflow = extended?.admitted ? extended.overflowPx : sharedHead.overflowPx;
+  } else if (sharesDecide && Math.max(breakerState.punctuationCompressionPx, breakerState.justifiedCompressionPx) > 0) {
+    // The line gives already for what it holds: a refused mark does not hang.
+    prefix = proposedPrefixFor(naturalRawSplit, false);
+  }
   if (justifiedExtended) {
     // The final head (after kinsoku and hanging) is itself admitted, or the
     // checked head, or the natural break.
@@ -2962,16 +2983,7 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     const forcedChars = [...s.text];
     const forcedSplit =
       forcedChars.length > 0
-        ? extendThroughTrailingIdeographicSpaces(
-            forcedChars,
-            1,
-            s.paragraphFinalIdeographicSpaceTail === true
-              ? wordIdeographicSpaceLineEndAllowanceCount(
-                  EAST_ASIAN_RE.test(forcedChars[0] ?? ''),
-                  s.paragraphFinalIdeographicSpaceCount ?? 0,
-                )
-              : Number.POSITIVE_INFINITY,
-          )
+        ? extendThroughTrailingIdeographicSpaces(forcedChars, 1, context.lineEndIdeographicSpaceHangs)
         : 0;
     const forcedUtf16 = forcedChars.slice(0, forcedSplit).join('').length;
     const legalForcedUtf16 =

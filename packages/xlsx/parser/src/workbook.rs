@@ -15,6 +15,37 @@ use ooxml_common::retained_package::{read_zip_string, FormatPackage};
 use ooxml_common::spreadsheet_color::resolve_color_attrs;
 use std::rc::Rc;
 
+pub(crate) const STYLES_PART: &str = "xl/styles.xml";
+const SHARED_STRINGS_PART: &str = "xl/sharedStrings.xml";
+
+/// The part that the workbook's `kind` relationship names (ECMA-376 §12.3). The
+/// usual name serves when no relationship leads to a part, as for files that
+/// omit it. `None`: no relationship and no part. A name without a part: only
+/// declared.
+fn workbook_part(
+    archive: &XlsxZip,
+    rels: &std::collections::BTreeMap<String, ooxml_common::rels::RelTarget>,
+    kind: &str,
+    usual_name: &str,
+) -> Option<String> {
+    let exists = |name: &String| archive.index_for_name(name).is_some();
+    let declared: Vec<String> = rels
+        .values()
+        .filter(|rel| rel.mode == ooxml_common::rels::TargetMode::Internal)
+        .filter(|rel| {
+            rel.relationship_type
+                .as_deref()
+                .is_some_and(|value| is_office_relationship_type(value, kind))
+        })
+        .map(|rel| rel.resolve_part("xl/workbook.xml"))
+        // A target that is no part name still declares the part.
+        .map(|name| name.unwrap_or_else(|| usual_name.to_owned()))
+        .collect();
+    let usual = Some(usual_name.to_owned()).filter(exists);
+    let found = declared.iter().find(|name| exists(name)).cloned();
+    found.or(usual).or_else(|| declared.into_iter().next())
+}
+
 /// Workbook-level parts that every worksheet projection needs but that do NOT change
 /// between sheets: the workbook.xml / workbook.xml.rels source strings, the
 /// resolved sheet list, the theme palette, and the shared-string table.
@@ -57,10 +88,10 @@ pub(crate) struct WorkbookShared {
     pub(crate) normal_font_color: Option<Option<String>>,
     pub(crate) chart_number_formats: ChartNumberFormatCache,
     pub(crate) shared_strings: Rc<[SharedString]>,
-    /// #773: a part-tagged degradation error set when `xl/sharedStrings.xml` was
-    /// PRESENT but corrupt (a broken shared-string table blanks every string cell
-    /// across all sheets). `None` when the part read cleanly or is legitimately
-    /// absent. Surfaced onto the workbook index's `parse_error` so the loss is
+    /// #773: a part-tagged degradation error set when the shared string table was
+    /// declared but missing, or present but corrupt (either blanks every string
+    /// cell across all sheets). `None` when the part read cleanly or is
+    /// legitimately absent. Surfaced onto the workbook index's `parse_error` so the loss is
     /// visible rather than silent, without taking any sheet down.
     shared_strings_error: Option<String>,
     /// Workbook date system (`<workbookPr date1904>`, ECMA-376 §18.2.28).
@@ -170,6 +201,9 @@ impl WorkbookShared {
             (sheets, defined_columns, parse_workbook_date1904(&wb_doc))
         };
         let rels_xml = read_zip_string(archive, "xl/_rels/workbook.xml.rels").unwrap_or_default();
+        let rels = ooxml_common::rels::parse_rels(&rels_xml);
+        archive.styles_part = workbook_part(archive, &rels, "styles", STYLES_PART);
+        let strings_part = workbook_part(archive, &rels, "sharedStrings", SHARED_STRINGS_PART);
         let theme = XlsxThemeData::load(archive, &rels_xml);
         let theme_colors: Rc<[String]> = theme.colors.into();
         let theme_format_scheme = Rc::new(theme.format_scheme);
@@ -210,7 +244,7 @@ impl WorkbookShared {
                 }
             };
         let (mut shared_strings, shared_strings_error) =
-            read_shared_strings(archive, theme_colors.as_ref());
+            read_shared_strings(archive, strings_part.as_deref(), theme_colors.as_ref());
         for string in &mut shared_strings {
             mark_run_colors(string.runs.as_deref_mut(), normal_font_color.as_ref());
         }
@@ -356,7 +390,7 @@ pub(crate) fn parse_xlsx_inner_with(
         workbook: Workbook {
             sheets,
             date1904: shared.date1904,
-            // #773: a corrupt-but-present `xl/sharedStrings.xml` surfaces here as a
+            // #773: a corrupt or missing shared string table surfaces here as a
             // workbook-level, part-tagged error so the blanked string cells across
             // all sheets are visible rather than silent. Every sheet still opens.
             parse_error: shared.shared_strings_error.clone(),

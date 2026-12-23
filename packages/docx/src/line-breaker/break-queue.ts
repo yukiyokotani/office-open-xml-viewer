@@ -13,6 +13,19 @@ import type { LineGapModel } from './line-gaps.js';
 import { SegmentQueue, type SegmentQueueCursor } from './segment-queue.js';
 import type { LineAdmission } from './line-admission.js';
 
+/** One gap of a line under WORD_LATIN_INTERWORD_XAVG_FLOOR. */
+export interface LatinLineGap {
+  /** The piece whose trailing U+0020 are the gap. */
+  readonly piece: LayoutTextSeg;
+  /** How many they are. */
+  readonly spaces: number;
+  /** Their own advances less their floors. */
+  readonly overFloorPx: number;
+  /** What they can give up, 0 until the piece that follows it is on the
+   * line (their pair narrows the space, WORD_KERNED_SPACE_PAIRS). */
+  roomPx: number;
+}
+
 let asciiRetractionPattern = /[^ -~]/;
 let lastForbiddenAsciiEnds = '';
 let spacedStartPattern: RegExp | undefined;
@@ -174,67 +187,6 @@ export function prepareBreakQueue(
     }
   }
 
-  // Mark the paragraph-final U+3000 suffix once. A backwards pass avoids the
-  // O(N²) suffix rescans that would result from queue.every/reduce per segment.
-  let paragraphFinalIdeographicSpaceCount = 0;
-  let paragraphFinalIdeographicSpaceTailStartIndex = -1;
-  const markedParagraphFinalTail: Array<
-    Readonly<{
-      index: number;
-      segment: LayoutTextSeg;
-    }>
-  > = [];
-  for (let index = queue.length - 1; index >= 0; index -= 1) {
-    const candidate = queue[index];
-    if (!candidate || !('text' in candidate) || candidate.text.length === 0) break;
-    // `fitText` (§17.3.2.14) and tate-chu-yoko (§17.3.2.10) are indivisible
-    // layout cells. Ruby owns one base/guide pair. Paragraph-final whitespace
-    // may affect how those cells measure, but must never split or clone them.
-    if (
-      candidate.fitTextRegionIndex !== undefined ||
-      candidate.tateChuYoko === true ||
-      rubyCellOf(candidate) !== undefined
-    ) {
-      // buildSegments can split an atomic source run before its U+3000 tail
-      // (ruby is retained only on the first emitted segment). Undo any markers
-      // already assigned to trailing pieces from that same authored run.
-      if (candidate.sourceRunIndex !== undefined) {
-        for (
-          let markedIndex = markedParagraphFinalTail.length - 1;
-          markedIndex >= 0;
-          markedIndex -= 1
-        ) {
-          const marked = markedParagraphFinalTail[markedIndex];
-          if (marked.segment.sourceRunIndex !== candidate.sourceRunIndex) continue;
-          marked.segment.paragraphFinalIdeographicSpaceTail = undefined;
-          marked.segment.paragraphFinalIdeographicSpaceLocalCount = undefined;
-          marked.segment.paragraphFinalIdeographicSpaceCount = undefined;
-          marked.segment.paragraphFinalIdeographicSpaceTailStart = undefined;
-          markedParagraphFinalTail.splice(markedIndex, 1);
-        }
-        paragraphFinalIdeographicSpaceTailStartIndex = markedParagraphFinalTail.at(-1)?.index ?? -1;
-      }
-      break;
-    }
-    const trailingSpaces = /^\u3000+$/u.test(candidate.text);
-    const visibleWithTrailingSpaces = /[^\u3000]\u3000+$/u.test(candidate.text);
-    if (!trailingSpaces && !visibleWithTrailingSpaces) break;
-    const localTrailingCount = trailingSpaces
-      ? [...candidate.text].length
-      : [...candidate.text].reverse().findIndex((character) => character !== '\u3000');
-    paragraphFinalIdeographicSpaceCount += localTrailingCount;
-    candidate.paragraphFinalIdeographicSpaceTail = true;
-    candidate.paragraphFinalIdeographicSpaceLocalCount = localTrailingCount;
-    candidate.paragraphFinalIdeographicSpaceCount = paragraphFinalIdeographicSpaceCount;
-    paragraphFinalIdeographicSpaceTailStartIndex = index;
-    markedParagraphFinalTail.push({ index, segment: candidate });
-    if (visibleWithTrailingSpaces) break;
-  }
-  if (paragraphFinalIdeographicSpaceTailStartIndex >= 0) {
-    const start = queue[paragraphFinalIdeographicSpaceTailStartIndex];
-    if (start && 'text' in start) start.paragraphFinalIdeographicSpaceTailStart = true;
-  }
-
   // Resolve §17.3.2.14 from RAW natural advances at this exact layout scale.
   // The resulting per-gap is folded into segAdvanceWidth below, so the line
   // breaker and paint pen use one width authority. Cached w:spacing is ignored.
@@ -370,6 +322,9 @@ export interface GapTransaction {
   /** WORD_NUMBERED_FIRST_LINE_GAP_FIT: `numberingHead` in a window that may
    * hang its trailing overflow punctuation (one not ending at an exclusion). */
   numberingHangingHead?: number;
+  /** The rejected head is an object: WORD_SQUARE_WRAP_GAP breaks words only,
+   * so the line keeps asking for a window that holds it. */
+  objectHead?: true;
   /** The clear of the previous line's break (§17.3.3.1 `w:clear`): only a
    * window whose cleared side(s) are free admits this line, which is then
    * float-conditioned. */
@@ -392,10 +347,16 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     punctuationCompressionPx: 0,
     /** Whether the paragraph has met a segment with on-demand capacities. */
     punctuationMarksSeen: false,
+    /** WORD_LINE_END_PUNCTUATION_OVERHANG governs the paragraph's marks. */
+    punctuationOverhangs: false,
     justifiedUnitEnd: undefined as LayoutSeg | undefined,
-    latinLineFace: undefined as LayoutTextSeg | undefined,
-    latinLineHomogeneous: true,
-    latinLineGaps: [] as LayoutTextSeg[],
+    /** No item so far keeps the line's U+0020 from narrowing. */
+    latinLineEligible: true,
+    latinLineGaps: [] as LatinLineGap[],
+    /** The first of `latinLineGaps` after the line's last tab. */
+    latinFirstGap: 0,
+    /** Sum of their `roomPx` from `latinFirstGap` on. */
+    latinLineRoomPx: 0,
     /** WORD_COMPRESSED_SPACE_LINE_FIT state of the current line. */
     mixedSpace: createMixedSpaceState(),
     /** Some segment of the paragraph carries the rule's eligibility; when
@@ -405,26 +366,39 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
      * (LayoutTextSeg.languageRanges); when false a closed line is never
      * examined for language stretches (language-parts.ts). */
     languageRanges: false,
-    latinUniformGapCapacity: undefined as number | undefined,
+    /** Compression `currentWidth` already carries, and the number of leading
+     * gaps that share it once the line is materialized. */
+    latinAppliedPx: 0,
     latinAppliedGapCount: 0,
-    latinAppliedPerGap: 0,
     snapBlock: null as SnapBlockState | null,
     physicalLineIndex: 0,
     positionReferencePt: undefined as number | null | undefined,
-    firstPositioned: undefined as LayoutTextSeg | undefined,
-    uniformPositionEligible: true,
     fragmentCursor: null as { topY: number; left: number; right: number } | null,
     /** Pass-local admission transaction of the line fragment being filled. */
     gapTransaction: null as GapTransaction | null,
     /** Queue item taken by the iterator and not yet committed or re-queued. */
     inHand: undefined as LayoutSeg | undefined,
     lineHeight: 0,
+    /** The line's extents are those of floating objects' anchors only
+     * (WORD_ANCHOR_LINE_HEIGHT). */
+    lineAnchorMetrics: false,
+    /** The line's extents are those of its tabs only
+     * (WORD_TAB_BESIDE_TEXT_LINE_HEIGHT). */
+    lineTabMetrics: false,
+    /** Largest size (px) of the ideographic spaces that alone make the line's
+     * extents, else 0 (WORD_IDEOGRAPHIC_SPACE_LINE_HEIGHT). */
+    lineIdeographicSpacePx: 0,
+    /** Largest size (px) of the line's other text. */
+    lineTextPx: 0,
     lineAscent: 0,
     lineDescent: 0,
     /** Largest descent of the line's items before the zero floor (a vertical
      * run moved by w:position may reach past the axis). */
     lineSignedDescent: Number.NEGATIVE_INFINITY,
     lineSignedAscent: Number.NEGATIVE_INFINITY,
+    /** The box of the line's items without their w:position. */
+    lineUnmovedAscent: 0,
+    lineUnmovedDescent: 0,
     lineIntendedSingle: 0,
     lineHasInlinePicture: false,
     linePictureMarkSingle: 0,
@@ -477,11 +451,16 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** Exclusion-free width past the paragraph's trailing indent, up to the
      *  text margin, that an aligned tab cell on this line may allocate. */
     lineMarginExtension: 0,
+    /** WORD_TAB_STOP_PAST_LINE_END: the room a stop at or past the end of
+     *  this line gives the rest of the line. */
+    lineTabExtension: 0,
     currentLineTopY: wrapCtx?.startPageY ?? 0,
     lineHasRuby: false,
     lineEastAsian: false,
     queue: new SegmentQueue(),
     trailingBreakFontSize: null as number | null,
+    /** `runCharacter` of the break that closes the line in hand. */
+    breakCharacter: undefined as (() => LayoutTextSeg) | undefined,
     /** One record per item of `currentLine` (line-admission.ts): what each
      * admission changed, so that any suffix of the line can be taken back
      * with the line's extents recomputed. */

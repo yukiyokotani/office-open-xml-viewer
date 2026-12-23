@@ -1,3 +1,4 @@
+import { noteNumberingSource } from './final-view-source.js';
 import { wordParagraphFrameGeometry } from './anchor-compatibility.js';
 import { layoutLimitScaleOf } from './runtime-state.js';
 import { noteOverflowAllowed, noteOverflowPolicyOf, NoteOverflowRecoveryRequired,
@@ -31,6 +32,8 @@ import {
   pushFloatRect,
   registerFrameFloat,
 } from '../frame-geometry.js';
+import type { PageStoryTableExclusion } from './header-footer-reserve.js';
+import { translateTableLayout } from './retained-geometry-translation.js';
 import { resolveFloatingTableBoxPt } from '../float-table-geometry.js';
 import { xContainer, yContainer, resolveAnchorX, resolveAnchorY } from '../anchor-geometry.js';
 import { enterTableCellStoryContext, resolveParagraphLayoutContext, resolveSectionLayoutContext, tableCellFlowsHorizontally, withoutClosingMarkHangAdmission, withoutCjkClosingMarkHang, type DocumentLayoutSettings, type SectionLayoutContext, type StoryContext } from '../layout-context.js';
@@ -62,7 +65,10 @@ import {
   floatingTableRegistryDelta,
   validateFloatingTableRegistryDelta,
 } from './floating-table-transaction.js';
-import { FLOAT_OVERLAP_EPS, floatRectParticipant, resolveBlockFlowAdmission } from './floats.js';
+import {
+  FLOAT_OVERLAP_EPS, FLOAT_PAGE_RIGHT_SLACK, floatRectParticipant, floatRegistryParticipant,
+  floatingTableAvoidance, resolveBlockFlowAdmission, resolveFloatPlacement,
+} from './floats.js';
 import type { LayoutOptions } from './options.js';
 import { createStoryLayoutCache, type StoryLayoutCache } from './story-layout-cache.js';
 import {
@@ -119,6 +125,7 @@ import {
   uprightBlockPaginates,
   uprightDrawingLimits,
   bodyUprightBlockLookAhead,
+  keptTableLead,
   measureBodyTableEntry,
   ownerSegmentedFlowExtents,
   uprightTableFlowExtents,
@@ -136,8 +143,10 @@ import {
 } from './table-owner-runs.js';
 import { solveExactTranslation, storyAnchorPageFrames, type StoryPageFrames } from './story-page-frames.js';
 import { ExactConvergenceError } from './convergence.js';
+import { withoutFloatMoves } from './compat-profile.js';
 import { LayoutInvariantError } from './diagnostics.js';
 import { measureParagraphIntrinsicWidths, measureTableCellIntrinsicWidths } from './intrinsic-width.js';
+import { measureParagraph } from '../paragraph-measure.js';
 // ── Line-layout engine (segmentation + line-breaking + measurement) ──────────
 // Body acquisition drives the pure root line-layout kernel through this
 // one-directional dependency, with mutable acquisition state owned under layout/.
@@ -160,11 +169,11 @@ import {
   layoutWholeTableOnPage,
   type PageDependentTableBlockRequest,
 } from './table-pagination.js';
-import { paragraphGapAdjustment, paragraphGapFoldOf } from './paragraph-spacing.js';
+import { paragraphGapAdjustment, paragraphGapFoldOf, paragraphGapPt, type ParagraphGapFold } from './paragraph-spacing.js';
 import { bottomBorderExtentPt, frameBottomBorderExtentPt, resolveParagraphBorderEdges, topBorderExtentPt, type ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import { acquireParagraphResult, acquireRetainedFrameGroup, anchorAxisOwnership, anchorCollisionBlockers, anchorObstacleMove, bodyFrameGroupFor, bodyParagraphBorderEdgesFor, projectPhysicalAnchorResult, retainedFrameMaximumBaselineLoweringPt, engineContinuation, sliceParagraphLayout, type BodyFrameGroup } from './paragraph.js';
 import { libreOfficeProportionalLineAdmissionExtentPt, pageEdgeOverhangOf, wordFinalParagraphAdmissionExtentPt, wordGridLeadingWrapExclusionOverlaps, wordLoweredDropCapAnchorLeadingPt, noteSeparatorArea, noteSeparatorRuleSpan, wordNoteSeparatorRuleDropPt, wordNoteSeparatorRuleWidthPt } from './body-pagination-compatibility.js';
-import { WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT, WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT, WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT, WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT, wordGridFrameCarrierSourceOwnsNoFlow } from './table-compatibility.js';
+import { WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT, WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT, WORD_UPRIGHT_TABLE_TABLE_CLEARANCE_PT, WORD_UPRIGHT_TABLE_TEXT_CLEARANCE_PT, wordAutofitEmptyParagraphHasNoIntrinsicContent, wordAutofitWrappingPictureWidthPt, wordGridFrameCarrierSourceOwnsNoFlow } from './table-compatibility.js';
 import type { CompleteTextBoxStoryAcquirer } from './paragraph.js';
 import type { UprightDrawingPin } from './body-layout-kernel.js';
 import type { AnchorFloatRegistrationState, BodyAcquisitionState, BodyMeasurementContext, CompleteTextBoxStoryOwner, PhysicalAnchorFrame, RetainedTableRecord } from './acquisition-context.js';
@@ -223,7 +232,7 @@ export function createProductionBodyLayoutRuntime(
   resolvedLocalFonts: Readonly<Record<string, ResolvedFontMetric>>,
   cjkFallback?: CjkLang,
 ) {
-  prepareBodyFrameMetadata(source.blocks.body, source.documentLayoutSettings.compat.paragraphBorderBoxSplitsOnEdgeChange);
+  prepareBodyFrameMetadata(source.blocks.body, source.documentLayoutSettings.compat);
   const model = source.acquisition;
   const bodyAcquisitionInputProjections = model.acquisitionInputs;
   const effectiveTablePositioning = model.effectiveTablePositioning;
@@ -333,12 +342,14 @@ function buildMeasureState(
       // text-box table keep the group.
       splitsChangedBorderBox: (state) => state.storyContext?.mainBodyFlow === true
         && state.layoutSettings.compat.paragraphBorderBoxSplitsOnEdgeChange,
+      paragraphGapFold: (state) => paragraphGapFoldOf(state.layoutSettings.compat),
+      rotatedTextSizesTable: (state) => state.layoutSettings.compat.rotatedTextSizesTable,
       nestedTablesRepeatHeaderRows: (state) => state.layoutSettings.compat.nestedTableHeaderRows === 'repeat',
       withFieldPage: (state, fieldPageIndex) => ({ ...state, ...repeatedHeaderFieldPage(state, fieldPageIndex) }),
       tableFormat: bodyAcquisitionInputProjections.tableFormatInput,
       tableDecision: singleTableDecision,
       resolveColumns: resolveColumnWidths,
-      createCellState: (state, contentWidthPt, cell, verticalMode, anchorCellMinimumHeightPt = 0 as number | null) => ({
+      createCellState: (state, contentWidthPt, cell, verticalMode, anchorCellMinimumHeightPt = 0 as number | null, exactRow = false) => ({
         ...withTableCellStory(tableCellOwnerState(state), tableCellFlowsHorizontally(cell), verticalMode),
         storyColumnFrame: state.storyColumnFrame ?? { xPt: state.contentX, widthPt: state.contentW },
         contentX: 0,
@@ -350,6 +361,7 @@ function buildMeasureState(
         pageAnchorPrescanned: new Set<ParagraphLayoutSource>(),
         anchorCellMinimumHeightPt,
         anchorCellSplitRow: false,
+        anchorCellExactRow: exactRow,
       }),
       acquireParagraph: (
         cellState,
@@ -382,6 +394,10 @@ function buildMeasureState(
         const topBorder = paragraphContextWithTopBorder(
           context, paragraph, paragraphBorderEdges?.top ?? 'top', true,
         );
+        // Space before is suppressed above, so the context holds the reservation alone.
+        const borderBeforePt = topBorder.suppressSpaceBefore ? 0 : topBorder.context.spaceBeforePt;
+        const borderAfterPt = paragraphBorderEdges?.bottom === 'none'
+          ? 0 : bottomBorderExtentPt(paragraph.borders);
         const layout = acquireRegisteredParagraph(
           cellState,
           cellState.acquisitionInputs.paragraphAcquisitionInput(paragraph, source),
@@ -417,13 +433,11 @@ function buildMeasureState(
             anchorCellContentHeightPt: cellState.anchorCellMinimumHeightPt === undefined
               ? 0 : cellState.anchorCellMinimumHeightPt,
             ...(cellState.anchorCellSplitRow ? { anchorCellSplitRow: true } : {}),
+            ...(cellState.anchorCellExactRow ? { anchorCellExactRow: true } : {}),
             containerShading: cellState.containerShading,
             ...(paragraphBorderEdges ? { paragraphBorderEdges } : {}),
             // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: space after adds to the border.
-            trailingExtentPt: context.spaceAfterPt + (
-              paragraphBorderEdges?.bottom === 'none'
-                ? 0
-                : bottomBorderExtentPt(paragraph.borders)),
+            trailingExtentPt: context.spaceAfterPt + borderAfterPt,
             continuesFromPrevious: false,
             // WORD_STORY_VML_PAGE_POSITION: a cell's page-positioned story
             // shape takes the real page and the enclosing story's column,
@@ -451,7 +465,7 @@ function buildMeasureState(
           },
           inheritedAuthority,
         ).layout;
-        if (paragraph.spaceBefore === 0) return layout;
+        if (paragraph.spaceBefore === 0 && borderBeforePt === 0 && borderAfterPt === 0) return layout;
         return Object.freeze({
           ...layout,
           flowBounds: Object.freeze({
@@ -462,6 +476,8 @@ function buildMeasureState(
           spacing: Object.freeze({
             ...layout.spacing,
             beforePt: (layout.spacing?.beforePt ?? 0) + paragraph.spaceBefore,
+            ...(borderBeforePt > 0 ? { borderBeforePt } : {}),
+            ...(borderAfterPt > 0 ? { borderAfterPt } : {}),
           }),
         });
       },
@@ -700,6 +716,9 @@ function acquireBodyParagraphAtLocation(
         // computes it (block end less the footnote reserve).
         clearStopYPt: location.availableBounds.yPt + location.availableBounds.heightPt,
         suppressSpaceBefore: topBorder.suppressSpaceBefore,
+        ...(paragraph.keepLines ? {
+          keepsLinesInStrip: location.opensPageColumn ? 'afterFirst' as const : { pageExtentPt: location.pageExtentPt },
+        } : {}),
       },
       measurer: { context: state.ctx, fontFamilyClasses: state.fontFamilyClasses },
       environment,
@@ -849,10 +868,11 @@ function acquireBodyStoryLayout(
   const { source, services } = dependencies;
   const root = bodyStoryRoot(source, requested.source);
   // `pagePlacedFrameWrap: false` changes only a footer holding page-placed
-  // frames; for any other story it is the ordinary request, and acquires
+  // frames or positioned tables; for any other story it is the ordinary request, and acquires
   // (and caches) as one.
   const request = requested.pagePlacedFrameWrap === false
-    && !(requested.source.story === 'footer' && root.some(isPagePlacedStoryFrameSource))
+    && !(requested.source.story === 'footer' && root.some((block) => isPagePlacedStoryFrameSource(block)
+      || (block.type === 'table' && source.acquisition.effectiveTablePositioning(block) !== null)))
     ? (({ pagePlacedFrameWrap: _unused, ...ordinary }) => ordinary)(requested)
     : requested;
   if (request.sourceStart?.sourceRunCursor) {
@@ -1078,6 +1098,9 @@ function acquireBodyStoryLayout(
   });
 }
 
+/** A placed positioned table of a header or footer root (placeStoryTable). */
+type PlacedStoryTable = Readonly<{ layout: TableLayout; registered: FloatRect; pagePlaced: boolean }>;
+
 /** The one story layout algorithm behind {@link acquireBodyStoryLayout}'s
  * cache admission; it never reads or writes a cache itself. */
 function layoutBodyStory(
@@ -1088,6 +1111,8 @@ function layoutBodyStory(
   /** A field-only refresh in an admitted, anchor/frame-free recovery epoch. */
   fieldBlockIndex?: number,
   fieldWindow?: NoteParagraphWindow,
+  /** Text-anchored tables that keep the place an earlier layout gave them. */
+  settledTables?: ReadonlyMap<string, PlacedStoryTable>,
 ): StoryLayout {
   const { source, state, services, publicAnchorBridge } = dependencies;
   const start = request.sourceStart;
@@ -1160,10 +1185,13 @@ function layoutBodyStory(
       ...(request.container.verticalFrameLines ? { verticalFrameLines: request.container.verticalFrameLines } : {}),
       ...(textBoxStoryHostedByHeaderFooter(request.source) ? { headerFooterHosted: true as const } : {}),
       // WORD_JUSTIFICATION_PUNCTUATION_HANG: Word matches the main body in a
-      // header and a footnote (blk-0898-cjk-kincell); footers, endnotes, note
-      // separators and text-box stories are unmeasured.
+      // header and a footnote (blk-0898-cjk-kincell); an unturned text box
+      // hangs none; footers, endnotes, note separators and turned text
+      // boxes are unmeasured.
       ...(!separatorRoot && (request.source.story === 'header' || request.source.story === 'footnote')
         ? { closingMarkHangAdmitted: true as const } : {}),
+      ...(request.source.story === 'textbox' && !request.container.quarterTurned
+        && !request.container.withinRotatedFrame ? { closingMarkHangAdmitted: 'none' as const } : {}),
     },
   };
   if (fieldBlockIndex === undefined) preRegisterPageFloats(root, request.sourceStart?.blockIndex ?? 0, candidate);
@@ -1224,6 +1252,15 @@ function layoutBodyStory(
     });
   })();
   const storyTableAcquisitions = new Map<string, RetainedTableAcquisition>();
+  const placedStoryTables = new Map<string, PlacedStoryTable>(settledTables ?? []);
+  settledTables?.forEach(({ registered }) => candidate.floats.push(registered));
+  candidate.floatParaSeq += settledTables?.size ?? 0;
+  // Where the story text does not wrap, the tables still avoid each other.
+  const tableFloatState = state.layoutSettings.compat.headerFooterTextWrapsTables
+    ? candidate : { ...candidate, floats: [] };
+  let storyTablesBottomPt = settledTables
+    ? Math.max(...[...settledTables.values()].map(({ registered }) => registered.imageY + registered.imageH))
+    : Number.NEGATIVE_INFINITY;
   let bandDependent = false;
   let pagePlacedFrames = false;
   const selectedBlocks = fieldBlockIndex === undefined ? root : [root[fieldBlockIndex]!];
@@ -1359,7 +1396,8 @@ function layoutBodyStory(
                 acquiredGroup = acquired;
               },
               story: { story: block.source.story, storyInstance: block.source.storyInstance },
-              borderEdgesFor: (member) => storyFrameBorderEdges(frameGroup, member),
+              borderEdgesFor: (member) => storyFrameBorderEdges(
+                frameGroup, member, paragraphGapFoldOf(state.layoutSettings.compat)),
               ...(pagePlacedFrame && band ? { storyBandYPt: band.yPt } : {}),
               ...(pagePlacedFrame && request.source.story === 'footer'
                 ? { pageOverflowClamp: true as const } : {}),
@@ -1432,7 +1470,9 @@ function layoutBodyStory(
       const context = resolveStateParagraphLayoutContext(candidate, paragraph);
       // A detached story (header, footer, note, text box) keeps the
       // §17.3.1.24 group: the changed-box split is main-body policy.
-      const borderEdges = resolveParagraphBorderEdges(previous, paragraph, next);
+      const borderEdges = resolveParagraphBorderEdges(
+        previous, paragraph, next, false, false, paragraphGapFoldOf(state.layoutSettings.compat),
+      );
       const topBorder = paragraphContextWithTopBorder(
         context,
         paragraph,
@@ -1504,6 +1544,8 @@ function layoutBodyStory(
               : { ...result.layout,
                   noteLineEndBoundaries: result.measured.markOnly ? Object.freeze([]) : paragraphSourceBoundaries(result.measured) }),
             ...(continuation ? { noteSourceStart: continuation } : {}),
+            ...(request.source.story === 'footnote' && paragraph.widowControl === false
+              ? { noteWidowControlOff: true as const } : {}),
           }, result.layout)
         : result.layout;
       previousParagraph = paragraph;
@@ -1538,6 +1580,12 @@ function layoutBodyStory(
       };
       if (block.ownerHost) {
         return layoutStoryOwnerHost(normalizedInput, block.ownerHost.framePr, placement);
+      }
+      const position = storyTablePosition(block);
+      if (position) {
+        const placed = placedStoryTables.get(block.id)
+          ?? placeStoryTable(normalizedInput, position, placement.cursor.yPt);
+        return { layout: placed.layout, nextCursor: placement.cursor };
       }
       previousParagraph = null;
       const result = normalizedInput.ordinaryFlow
@@ -1741,6 +1789,127 @@ function layoutBodyStory(
       nextCursor: placement.cursor,
     };
   }
+  /** The position of a root table of a header or footer
+   * (WORD_HEADER_FOOTER_POSITIONED_TABLE); null in every other story. */
+  function storyTablePosition(input: TableLayoutInput) {
+    if (input.ordinaryFlow || input.ownerHost
+      || (request.source.story !== 'header' && request.source.story !== 'footer')) return null;
+    const table = bodyStoryElement(source, input.source);
+    const positioning = table.type === 'table'
+      ? candidate.acquisitionInputs.tableFormatInput(table).positioning : null;
+    if (table.type !== 'table' || !positioning) return null;
+    // WORD_HEADER_FOOTER_POSITIONED_TABLE (6): jc aligns the box in its
+    // anchor frame and wins over tblpX; before mode 15 tblInd adds to tblpX.
+    const aligned = table.jc === 'center' ? 'center' : table.jc === 'right' || table.jc === 'end' ? 'right' : null;
+    const shifts = positioning.xAlign == null && table.bidiVisual !== true;
+    return {
+      positioning: shifts && aligned ? { ...positioning, xAlign: aligned }
+        : shifts && !state.layoutSettings.compat.headerFooterTextWrapsTables
+          ? { ...positioning, xPt: positioning.xPt + (table.tblInd ?? 0) } : positioning,
+      overlap: table.overlap === 'never' ? 'never' as const : 'overlap' as const };
+  }
+  /**
+   * WORD_HEADER_FOOTER_POSITIONED_TABLE: a positioned table (§17.4.57) of the
+   * header or footer root, in story coordinates. The page and margin frames
+   * are the destination page's through the inverse of the band; a layout
+   * without its band is only a trial for them. The table advances no flow.
+   */
+  function placeStoryTable(
+    input: TableLayoutInput,
+    { positioning, overlap }: NonNullable<ReturnType<typeof storyTablePosition>>,
+    cursorYPt: number,
+  ): PlacedStoryTable {
+    const text = request.container.bounds;
+    const widthPt = input.columnWidthsPt.reduce((sum, width) => sum + width, 0);
+    const layoutAt = (xPt: number, yPt: number) => layoutStoryTable(input, {
+      container: request.container,
+      cursor: { xPt, yPt },
+      availableBounds: { xPt, yPt, widthPt, heightPt: text.heightPt },
+    }, band).layout;
+    const toStory = (rect: LayoutRect): LayoutRect => ({
+      ...rect, xPt: rect.xPt - (band?.xPt ?? 0), yPt: rect.yPt - (band?.yPt ?? 0),
+    });
+    const page = toStory(storyPageFrames.page);
+    const pageBottomPt = page.yPt + page.heightPt;
+    const pagePlaced = positioning.vertAnchor === 'page' || positioning.vertAnchor === 'margin';
+    const bandTrial = request.pagePlacedFrameWrap === false;
+    const boxFor = (heightPt: number) => {
+      const box = resolveFloatingTableBoxPt(positioning, {
+        page,
+        margin: toStory(storyPageFrames.margin),
+        text: { xPt: text.xPt, yPt: cursorYPt, widthPt: text.widthPt, heightPt },
+      }, widthPt, heightPt);
+      if (pagePlaced || !band || bandTrial || box.y + heightPt <= pageBottomPt) return box;
+      return { ...box, y: Math.max(page.yPt, pageBottomPt - heightPt) };
+    };
+    let layout = layoutAt(text.xPt, cursorYPt);
+    let box = boxFor(layout.advancePt);
+    const acquisition = storyTableAcquisitions.get(input.id);
+    if (acquisition && hasPagePlacedTableContent(acquisition)) {
+      // The content of its cells depends on where the table is.
+      layout = layoutAt(box.x - (layout.flowBounds.xPt - text.xPt), box.y);
+      box = { ...box, h: layout.advancePt };
+    } else {
+      // tblInd and jc (§17.4.50, §17.4.28) moved the flow layout; §17.4.57
+      // places the box itself.
+      layout = translateTableLayout(layout, {
+        xPt: box.x - layout.flowBounds.xPt, yPt: box.y - layout.flowBounds.yPt,
+      });
+    }
+    const registered = pushFloatRect(tableFloatState, {
+      x: box.x, y: box.y, w: box.w, h: box.h,
+      dl: positioning.leftFromTextPt,
+      dr: positioning.rightFromTextPt,
+      dt: positioning.topFromTextPt,
+      db: positioning.bottomFromTextPt,
+      kind: 'table',
+      mode: 'square',
+      side: 'bothSides',
+      imageKey: '',
+      paraId: tableFloatState.floatParaSeq++,
+      avoidOverlap: true,
+      tableOverlap: overlap,
+    });
+    // tblOverlap="never" (§17.4.56) can move it off another positioned table.
+    if (registered.imageX !== box.x || registered.imageY !== box.y) {
+      layout = translateTableLayout(layout, { xPt: registered.imageX - box.x, yPt: registered.imageY - box.y });
+    }
+    if (pagePlaced) {
+      pagePlacedFrames = true;
+      // As a page-placed frame, it does not take part in finding the band.
+      if (bandTrial) tableFloatState.floats.splice(tableFloatState.floats.indexOf(registered), 1);
+      else bandDependent = true;
+    } else {
+      storyTablesBottomPt = Math.max(storyTablesBottomPt, registered.imageY + registered.imageH);
+    }
+    const placed = Object.freeze({
+      registered,
+      pagePlaced,
+      layout: Object.freeze({
+        ...layout,
+        ordinaryFlow: false,
+        storyPositioned: Object.freeze({
+          exclusionBounds: Object.freeze({
+            xPt: registered.xLeft,
+            yPt: registered.yTop,
+            widthPt: registered.xRight - registered.xLeft,
+            heightPt: registered.yBottom - registered.yTop,
+          }),
+          overlap,
+        }),
+      }),
+    });
+    placedStoryTables.set(input.id, placed);
+    return placed;
+  }
+  // The text before a page- or margin-anchored table keeps clear of it too.
+  for (const input of blockInputs) {
+    if (!('columnWidthsPt' in input)) continue;
+    const position = storyTablePosition(input);
+    if (position?.positioning.vertAnchor === 'page' || position?.positioning.vertAnchor === 'margin') {
+      placeStoryTable({ ...input, flowDomainId: request.container.id }, position, request.container.bounds.yPt);
+    }
+  }
   attachStoryBlockLayoutAlgorithms(storyServices, algorithms);
   const acquired = layoutSharedStory(
     {
@@ -1750,6 +1919,31 @@ function layoutBodyStory(
     },
     storyServices,
   );
+  if (storyTablesBottomPt !== Number.NEGATIVE_INFINITY) {
+    // A text-anchored table past the page's bottom edge is moved up to it, so
+    // its place depends on the band after all.
+    const { pageHeight, headerDistance, footerDistance } = request.section.geometry;
+    const belowOriginPt = storyTablesBottomPt - request.container.bounds.yPt;
+    if (!band && belowOriginPt > (request.source.story === 'header'
+      ? pageHeight - headerDistance : acquired.advancePt + footerDistance)) {
+      pagePlacedFrames = true;
+      if (request.pagePlacedFrameWrap !== false) bandDependent = true;
+    }
+    // Text laid out before a text-anchored table that covers it is laid out
+    // again around the table, which keeps its place.
+    if (tableFloatState === candidate && !settledTables) {
+      const covers = [...placedStoryTables].some(([id, { layout, pagePlaced }]) => {
+        const at = pagePlaced ? 0 : acquired.blocks.findIndex((block) => block.id === id);
+        return acquired.blocks.slice(0, at).some((block) => block.kind === 'paragraph' && block.ordinaryFlow
+          && block.flowBounds.yPt < layout.flowBounds.yPt + layout.flowBounds.heightPt - FLOAT_OVERLAP_EPS
+          && layout.flowBounds.yPt < block.flowBounds.yPt + block.flowBounds.heightPt - FLOAT_OVERLAP_EPS);
+      });
+      if (covers) {
+        return layoutBodyStory(dependencies, request, root, separatorRoot, fieldBlockIndex, fieldWindow,
+          new Map([...placedStoryTables].filter(([, { pagePlaced }]) => !pagePlaced)));
+      }
+    }
+  }
   // A text box of a story paragraph places its own story's page-placed
   // content through the band that paragraph receives
   // (hostFlowPageTranslationPt above).
@@ -1939,12 +2133,13 @@ function measureBodyParagraphEntry(
     const absoluteVertical =
       paragraph.framePr.vAnchor === 'page' || paragraph.framePr.vAnchor === 'margin';
     const frameOccurrenceId = box.exclusionId ?? `frame:${request.input.source.path.join(':')}`;
-    const frameEntry: FloatRegistryEntryPt = Object.freeze({
+    const frameEntry: Extract<FloatRegistryEntryPt, { kind: 'frame' }> = Object.freeze({
       kind: 'frame',
       occurrenceId: frameOccurrenceId,
       exclusionId: frameOccurrenceId,
       paragraphId: sessionState.floatRegistry.nextParagraphId,
       exclusionMode: frameWrapExclusionMode(frameGroup.framePr),
+      ...(frameGroup.framePr.wrap === 'none' ? {} : { avoidedByTablesAfter: request.input.source.path[0]! }),
       bounds: Object.freeze({
         xPt: box.x,
         yPt: box.y,
@@ -1998,6 +2193,8 @@ function measureBodyParagraphEntry(
               bounds: frameEntry.bounds,
               exclusionBounds: frameEntry.exclusionBounds,
               exclusionMode: frameWrapExclusionMode(frameGroup.framePr),
+              ...(frameEntry.avoidedByTablesAfter === undefined
+                ? {} : { avoidedByTablesAfter: frameEntry.avoidedByTablesAfter }),
             }),
           }
         : {}),
@@ -2898,6 +3095,30 @@ function keptParagraphDrawings(
   );
 }
 
+type MeasureFollowingBlock = NonNullable<BodyLayoutSession['measureFollowingBlock']>;
+
+/** A table that fits the page whole, on a page without floats, measures the
+ * same wherever it starts there. Every heading of a page looks at the tables
+ * below it, so that each is measured once per flow domain. */
+function withWholeTablesMeasuredOnce(
+  measure: MeasureFollowingBlock, pageHasFloats: () => boolean,
+): MeasureFollowingBlock {
+  const measured = new WeakMap<object, Readonly<{ request: Parameters<MeasureFollowingBlock>[0]; result: ReturnType<MeasureFollowingBlock> }>>();
+  return (request) => {
+    if (request.input.kind === 'paragraph' || pageHasFloats()) return measure(request);
+    const fits = (extentPt: number) => extentPt
+      <= request.location.availableBounds.heightPt - (request.precedingFootnoteReservePt ?? 0);
+    const known = measured.get(request.input);
+    if (known && known.request.location.flowDomainId === request.location.flowDomainId
+      && known.request.availableInlineExtentPt === request.availableInlineExtentPt
+      && known.request.freshPageBlockExtentPt === request.freshPageBlockExtentPt
+      && fits(known.result.fullExtentPt)) return known.result;
+    const result = measure(request);
+    if (result.keptAboveRows && fits(result.fullExtentPt)) measured.set(request.input, Object.freeze({ request, result }));
+    return result;
+  };
+}
+
 function measureFollowingBodyBlock(
   context: BodySessionDependencies,
   request: Parameters<NonNullable<BodyLayoutSession['measureFollowingBlock']>>[0],
@@ -2913,7 +3134,9 @@ function measureFollowingBodyBlock(
   const candidate: BodyAcquisitionState = {
     ...state,
     floats: [...state.floats],
-    retainedTablesBySourceIndex: new Map(state.retainedTablesBySourceIndex),
+    // A paragraph acquires no body table: only a table needs its own index.
+    ...(request.input.kind === 'paragraph' ? {}
+      : { retainedTablesBySourceIndex: new Map(state.retainedTablesBySourceIndex) }),
   };
   applyBodyAcquisitionLocationTo(services, candidate, request.location);
   if (request.input.kind !== 'paragraph' && candidate.verticalPhys
@@ -2963,6 +3186,20 @@ function measureFollowingBodyBlock(
       });
     }
   }
+  // The room left after the keep set and the notes it refers to.
+  const keptLead = (retained: RetainedTableAcquisition) => {
+    const { input, location, availableInlineExtentPt } = request;
+    if (input.kind === 'paragraph' || request.freshPageBlockExtentPt === undefined) return null;
+    return keptTableLead({ ...context, state: candidate }, {
+      input,
+      location,
+      availableInlineExtentPt,
+      availableBlockExtentPt: Math.max(0, location.availableBounds.heightPt - (request.precedingFootnoteReservePt ?? 0)),
+      freshPageBlockExtentPt: request.freshPageBlockExtentPt,
+      pageHasContent: true,
+      ...(request.lastColumnOfPage === undefined ? {} : { lastColumnOfPage: request.lastColumnOfPage }),
+    }, tableOperations, retained);
+  };
   if (request.input.kind === 'adjacent-table-group') {
     // A logical table of a vertical section is upright, as when it is
     // measured (body-table-measurement.ts measureUprightTable).
@@ -3007,6 +3244,7 @@ function measureFollowingBodyBlock(
       fullExtentPt: ownerExtents?.fullExtentPt ?? layout.advancePt,
       leadContentExtentPt: ownerExtents?.leadContentExtentPt
         ?? layout.rows[0]?.advancePt ?? layout.advancePt,
+      ...keptLead(combined),
       fullFootnoteReferenceIds: footnoteIdsInRetainedSlice(layout),
       leadFootnoteReferenceIds: footnoteIdsInRetainedSlice({
         ...layout,
@@ -3109,6 +3347,7 @@ function measureFollowingBodyBlock(
     fullExtentPt: ownerExtents?.fullExtentPt ?? layout.advancePt,
     leadContentExtentPt: ownerExtents?.leadContentExtentPt
       ?? layout.rows[0]?.advancePt ?? layout.advancePt,
+    ...keptLead(acquisition),
     fullFootnoteReferenceIds: footnoteIdsInRetainedSlice(layout),
     leadFootnoteReferenceIds: footnoteIdsInRetainedSlice({
       ...layout,
@@ -3299,6 +3538,8 @@ function prescanBodyPageAnchors(
           exclusionId: anchor.occurrenceId,
           paragraphId: paragraphIdFor(anchor.paragraphSource),
           exclusionMode: carry.exclusionMode,
+          ...(carry.avoidedByTablesAfter === undefined
+            ? {} : { avoidedByTablesAfter: carry.avoidedByTablesAfter }),
           bounds: carry.bounds,
           exclusionBounds: carry.exclusionBounds,
         }),
@@ -3365,19 +3606,30 @@ function prescanBodyPageAnchors(
         throw new Error('Page-positioned table prescan source kind mismatch');
       }
       const positioning = state.acquisitionInputs.tableFormatInput(table).positioning;
-      if (
-        !positioning ||
-        (positioning.vertAnchor !== 'page' && positioning.vertAnchor !== 'margin')
-      ) {
-        throw new Error('Page-positioned table prescan requires a page-owned vertical axis');
-      }
-      const { bounds } = anchor;
+      if (!positioning) throw new Error('Positioned table prescan lacks positioning');
+      const overlap = table.overlap === 'never' ? ('never' as const) : ('overlap' as const);
+      const paragraphId = paragraphIdFor(anchor.tableSource);
+      // The first pass places the table before the page's header and footer
+      // tables are measured, so tblOverlap (§17.4.56) is applied to them here.
+      const { bounds } = resolveFloatPlacement({
+        moving: {
+          occurrenceId: anchor.occurrenceId, kind: 'table', tableOverlap: overlap, paragraphId,
+          bounds: anchor.bounds, exclusionBounds: anchor.bounds,
+        },
+        blockers: sessionState.floatRegistry.entries
+          .filter((entry) => pageStoryTableEntries.has(entry)).map(floatRegistryParticipant),
+        avoidance: floatingTableAvoidance(),
+        rightBoundaryPt: geometry.pageWidth,
+        overlapEpsilonPt: FLOAT_OVERLAP_EPS,
+        rightBoundarySlackPt: FLOAT_PAGE_RIGHT_SLACK,
+        pageVerticalBoundsPt: { topPt: 0, bottomPt: geometry.pageHeight },
+      });
       return [
         Object.freeze({
           kind: 'table' as const,
           occurrenceId: anchor.occurrenceId,
-          overlap: table.overlap === 'never' ? ('never' as const) : ('overlap' as const),
-          paragraphId: paragraphIdFor(anchor.tableSource),
+          overlap,
+          paragraphId,
           bounds,
           exclusionBounds: Object.freeze({
             xPt: bounds.xPt - positioning.leftFromTextPt,
@@ -3632,6 +3884,50 @@ function resetBodyPageAcquisition(
     'logical-page-points',
   );
   setBodyAcquisitionLocation(services, state, sessionState, next);
+}
+
+/** The registry entries of header and footer tables. */
+const pageStoryTableEntries = new WeakSet<FloatRegistryEntryPt>();
+
+/** WORD_HEADER_FOOTER_POSITIONED_TABLE: the body keeps clear of the page's
+ * header and footer tables as it does of its own positioned tables. */
+function registerBodyPageStoryTables(
+  context: BodySessionDependencies,
+  tables: readonly PageStoryTableExclusion[],
+): void {
+  const { sessionState } = context;
+  const firstParagraphId = sessionState.floatRegistry.nextParagraphId;
+  const { headerFooterTextWrapsTables } = context.state.layoutSettings.compat;
+  const entries = tables.map(({ id, bounds, exclusionBounds, overlap }, index): FloatRegistryEntryPt => Object.freeze({
+    kind: 'table', occurrenceId: id, exclusionId: id, paragraphId: firstParagraphId + index,
+    bounds, exclusionBounds,
+    // WORD_BODY_TABLE_AT_STORY_TABLE: before mode 15 only the body table's
+    // own tblOverlap="never" keeps the two apart.
+    overlap: headerFooterTextWrapsTables ? overlap : 'overlap',
+  }));
+  for (const entry of entries) pageStoryTableEntries.add(entry);
+  const { coordinateSpace, flowDomainId, entries: baseEntries } = sessionState.floatRegistry;
+  commitBodyFlowRegistryDelta(context, {
+    floats: {
+      coordinateSpace, flowDomainId, baseEntries, baseNextParagraphId: firstParagraphId,
+      nextParagraphId: firstParagraphId + entries.length, entries: Object.freeze(entries),
+    },
+  });
+}
+
+function captureBodyPageAcquisition(context: BodySessionDependencies): () => void {
+  const { state, sessionState } = context;
+  const { floatRegistry, drawingCollisionRegistry } = sessionState;
+  const { floatParaSeq } = state;
+  const floats = [...state.floats];
+  const prescanned = new Set(state.pageAnchorPrescanned);
+  return () => {
+    state.floats = [...floats];
+    state.floatParaSeq = floatParaSeq;
+    state.pageAnchorPrescanned = new Set(prescanned);
+    sessionState.floatRegistry = floatRegistry;
+    sessionState.drawingCollisionRegistry = drawingCollisionRegistry;
+  };
 }
 
 function bodyFlowRegistrySnapshot(
@@ -4130,6 +4426,7 @@ function reacquireBodyTableBlock(
     ),
     anchorCellMinimumHeightPt: request.anchorCellContentHeightPt === undefined ? 0 : request.anchorCellContentHeightPt,
     anchorCellSplitRow: request.splitRowFragment === true,
+    anchorCellExactRow: request.verticalCellExactRow === true,
     contentX: 0,
     contentW: request.acquired.flowBounds.widthPt,
     y: request.acquired.flowBounds.yPt,
@@ -4284,11 +4581,12 @@ function openConcreteBodyLayoutSession(
   const section = isVerticalTextDirection(physicalSection.textDirection)
     ? verticalLayoutSection(physicalSection, input.section.sectionFlow)
     : physicalSection;
+  const fallbackCompat = input.withoutFloatMoves ? withoutFloatMoves(source.documentLayoutSettings.compat) : undefined;
   const state = buildMeasureState(
     measureContext,
     section,
     documentFontFamilyClasses,
-    source.documentLayoutSettings,
+    fallbackCompat ? { ...source.documentLayoutSettings, compat: fallbackCompat } : source.documentLayoutSettings,
     resolvedLocalFonts,
     services,
     options,
@@ -4311,13 +4609,14 @@ function openConcreteBodyLayoutSession(
     footnote: noteSettings?.footnoteNumbering ?? { format: wordNoteNumberFormat('footnote', undefined), start: 1 },
     endnote: noteSettings?.endnoteNumbering ?? { format: wordNoteNumberFormat('endnote', undefined), start: 1 },
   };
-  const sectionNumbering = noteSettings?.sectionNoteNumbering;
+  const { blocks: numberedBlocks, bodyLayoutInput: { noteLayoutSettings: numberedSettings } } = noteNumberingSource(source);
+  const sectionNumbering = numberedSettings?.sectionNoteNumbering;
   // §17.11.19 eachPage uses the reference-page map chosen by pagination
   // convergence, shared by the body marks and the acquired note stories.
   const footnoteNumbering = fieldAcquisitionContextOf(services).footnoteNumbering;
   const numbered = (kind: 'footnote' | 'endnote', notes: typeof sourceFootnotes) => buildSectionedNoteNumbers(
     notes,
-    source.blocks.body,
+    numberedBlocks.body,
     kind,
     // A section without its own sectPr entry (an omitted final body sectPr)
     // takes the defaults, never the previous section's numbering.
@@ -4465,11 +4764,10 @@ function openConcreteBodyLayoutSession(
     ): ReturnType<NonNullable<BodyLayoutSession['layoutNotes']>> {
       return layoutBodyNotes(sessionDependencies, request);
     },
-    measureFollowingBlock(
-      request: Parameters<NonNullable<BodyLayoutSession['measureFollowingBlock']>>[0],
-    ): ReturnType<NonNullable<BodyLayoutSession['measureFollowingBlock']>> {
-      return measureFollowingBodyBlock(sessionDependencies, request, tableOperations);
-    },
+    measureFollowingBlock: withWholeTablesMeasuredOnce(
+      (request) => measureFollowingBodyBlock(sessionDependencies, request, tableOperations),
+      () => sessionState.floatRegistry.entries.length > 0,
+    ),
     prescanPageAnchors(
       request: Parameters<NonNullable<BodyLayoutSession['prescanPageAnchors']>>[0],
     ): ReturnType<NonNullable<BodyLayoutSession['prescanPageAnchors']>> {
@@ -4485,6 +4783,8 @@ function openConcreteBodyLayoutSession(
     ): ReturnType<NonNullable<BodyLayoutSession['resetPageAcquisition']>> {
       return resetBodyPageAcquisition(sessionDependencies, next);
     },
+    registerPageStoryTables: (tables) => registerBodyPageStoryTables(sessionDependencies, tables),
+    capturePageAcquisition: () => captureBodyPageAcquisition(sessionDependencies),
     moveAcquisitionCursor: (next) =>
       setBodyAcquisitionLocation(services, state, sessionState, next),
     flowRegistrySnapshot(): ReturnType<NonNullable<BodyLayoutSession['flowRegistrySnapshot']>> {
@@ -4798,11 +5098,41 @@ function acquireTableColumnInput(
       });
     });
     return (cell, preferredWidth) => {
+      const verticalMode = verticalCellMode(cell as Parameters<typeof verticalCellMode>[0]);
+      if (verticalMode !== undefined && ownerLayout !== 'fixed' && !state.layoutSettings.compat.rotatedTextSizesTable) {
+        // WORD_ROTATED_CELL_AUTO_FIT_WIDTH: the unwrapped lines, as cell
+        // acquisition measures them, stand across the column.
+        const cellState = withTableCellStory({ ...state, storyContext: ownerStory }, false, verticalMode);
+        const environment = paragraphMeasurementEnvironment(cellState);
+        const margins = ownerMargins.get(cell as object) ?? effCellMargins(cell, owner);
+        const insetPt = margins.left + margins.right;
+        let extentPt = insetPt;
+        if (cell.content.every((block) => block.type === 'paragraph' && wordAutofitEmptyParagraphHasNoIntrinsicContent(block))) {
+          return { minWidthPt: insetPt, maxWidthPt: insetPt, horizontalInsetPt: insetPt };
+        }
+        let previous: ParagraphLayoutSource | null = null;
+        let previousAfterPt = 0;
+        let pictureWidthPt = 0;
+        for (const paragraph of cell.content) {
+          if (paragraph.type !== 'paragraph') continue;
+          const measured = measureParagraph(paragraph, resolveStateParagraphLayoutContext(cellState, paragraph), {
+            startYPt: 0, paragraphXPt: 0, availableWidthPt: Number.MAX_SAFE_INTEGER,
+            maximumYPt: Number.POSITIVE_INFINITY, suppressSpaceBefore: true,
+          }, { context: state.ctx, fontFamilyClasses: state.fontFamilyClasses }, environment);
+          extentPt += paragraphGapPt(previous, paragraph, previousAfterPt, measured.requestedSpaceBeforePt,
+            paragraphGapFoldOf(state.layoutSettings.compat)) + measured.contentEndYPt - measured.contentStartYPt;
+          previous = paragraph;
+          previousAfterPt = measured.requestedSpaceAfterPt;
+          pictureWidthPt = Math.max(pictureWidthPt, wordAutofitWrappingPictureWidthPt(paragraph));
+        }
+        extentPt = Math.max(extentPt + previousAfterPt, insetPt + pictureWidthPt);
+        return { minWidthPt: extentPt, maxWidthPt: extentPt, horizontalInsetPt: insetPt };
+      }
       const cellStory = enterTableCellStoryContext(ownerStory, tableCellFlowsHorizontally(cell));
       // A cell laid out in a rotated frame (verticalCellMode) holds no
       // horizontal lines, which cell acquisition enters it with; the intrinsic
       // measurement keeps the parent's other environment policies.
-      const cellRotated = verticalCellMode(cell as Parameters<typeof verticalCellMode>[0]) !== undefined;
+      const cellRotated = verticalMode !== undefined;
       const cellEnvironment = (): ReturnType<typeof paragraphMeasurementEnvironment> => {
         const environment = paragraphMeasurementEnvironment(state, cellStory);
         // An upright table of a vertical section holds horizontal lines
@@ -4848,11 +5178,10 @@ function acquireTableColumnInput(
               ?? (paragraph.numbering && markerInput && state.layoutServices?.text
                 ? resolveNumberingMarkerGeometry(paragraph.numbering, markerInput, {
                     authoredFirstIndentPt: paragraph.indentFirst,
-                    physicalIndentLeftPt: context.physicalIndentLeftPt,
+                    leadingIndentPt: context.baseRtl ? context.physicalIndentRightPt : context.physicalIndentLeftPt,
                     tabStops: paragraph.tabStops,
                     defaultTabPt: state.defaultTabPt,
                     compat: state.layoutSettings.compat,
-                    baseRtl: context.baseRtl,
                   }, state.layoutServices.text, false)
                 : undefined);
             const intrinsic = measureParagraphIntrinsicWidths(
@@ -4936,14 +5265,10 @@ function acquireTableColumnInput(
     contentResolution: decision.contentResolution,
     ...(decision.contentResolution && state.layoutSettings.compat.tableMode15Geometry
       ? { contentResolutionCeilingInsetPt: outerHalfRulesPt(table) } : {}),
-    // A leading left-to-right table of mode 15 keeps an absolute tblW past
-    // its ceiling.
-    ...(decision.contentResolution && state.layoutSettings.compat.tableMode15Geometry && table.bidiVisual !== true
-      && !tableDecisionEnvironment(state).inTableCell && (table.jc == null || table.jc === 'left' || table.jc === 'start')
-      ? { contentResolutionAbsoluteWidthUnbounded: true } : {}),
-    // The one-line share of a span is measured for a top-level table only.
+    // The one-line share of a span and an absolute tblW past the ceiling are
+    // measured for a top-level table only.
     ...(decision.contentResolution && !tableDecisionEnvironment(state).inTableCell
-      ? { contentResolutionSpanOneLine: true } : {}),
+      ? { contentResolutionTopLevel: true } : {}),
     // The ceiling an automatic table is held to is measured for the leading
     // indent band and, in mode 15, for an unindented or nested table.
     contentResolutionCeilingEstablished: decision.usesLeadingIndentBand
@@ -5070,6 +5395,7 @@ function frameAnchorLineHeightPx(
 function storyFrameBorderEdges(
   group: BodyFrameGroup<LayoutParagraphBlock>,
   paragraph: LayoutParagraphBlock,
+  fold: ParagraphGapFold,
 ): ReturnType<typeof resolveParagraphBorderEdges> {
   const index = group.members.indexOf(paragraph);
   return resolveParagraphBorderEdges(
@@ -5077,6 +5403,8 @@ function storyFrameBorderEdges(
     paragraph,
     group.members[index + 1] ?? null,
     true,
+    false,
+    fold,
   );
 }
 

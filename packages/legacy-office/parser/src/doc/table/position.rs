@@ -51,6 +51,41 @@ impl Position {
         Ok(true)
     }
 
+    /// The placement a row without its own position takes from the frame of
+    /// its first paragraph ([MS-DOC] 2.4.3 row identity).
+    ///
+    /// Word's PDFs of two Word 97 files, both with the table in a header, show
+    /// the frame placing the whole table: the stored row origin is measured
+    /// from the frame's X, rows stating one absolute Y stack as usual, and
+    /// cells without a frame follow. Only what they show is taken over: an
+    /// authored anchor with offsets on both axes, automatic size and around
+    /// wrapping. A paragraph frame has one distance per axis.
+    pub(in crate::doc) fn from_row_frame(
+        frame: crate::doc::table_structure::FrameKey,
+    ) -> Option<Self> {
+        let position = Self {
+            anchors: Some(frame.anchors? & 0xf0),
+            x: frame.x.into(),
+            y: frame.y.into(),
+            distances: [
+                frame.horizontal_space.into(),
+                frame.vertical_space.into(),
+                frame.horizontal_space.into(),
+                frame.vertical_space.into(),
+            ],
+            no_overlap: frame.no_overlap,
+        };
+        (position.active_anchors().is_some()
+            && matches!(resolved_coordinate("X", position.x), Coordinate::Offset(_))
+            && matches!(resolved_coordinate("Y", position.y), Coordinate::Offset(_))
+            && frame.width == 0
+            && frame.height == 0
+            && frame.drop_cap == 0
+            && frame.text_flow == 0
+            && frame.wrap == 2)
+            .then_some(position)
+    }
+
     pub(in crate::doc) fn direct(&self) -> (Option<docx_model::TblpPr>, Option<String>) {
         let position = self.active_anchors().map(|(horizontal, vertical)| {
             let (tblp_x, tblp_x_spec) = direct_coordinate("X", self.x);
@@ -126,9 +161,14 @@ impl Position {
         let Some((horizontal, vertical)) = self.active_anchors() else {
             return false;
         };
+        // A frame without sprmPPc has the anchors `Frame::direct` measured,
+        // which are also the ones of a row without sprmTPc: Word draws such a
+        // pair as the positioned table and does not move the cell text
+        // (observed in Word's PDF output).
         frame
             .position_code
-            .is_some_and(|code| (code >> 6, (code >> 4) & 3) == (horizontal, vertical))
+            .map_or((0, 0), |code| (code >> 6, (code >> 4) & 3))
+            == (horizontal, vertical)
             && i32::from(frame.dxa_abs) == self.x
             && i32::from(frame.dya_abs) == self.y
             && i32::from(frame.dxa_from_text) == self.distances[0]

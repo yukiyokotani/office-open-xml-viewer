@@ -1,4 +1,5 @@
 import type { LayoutParagraphBlock } from './layout-source-store.js';
+import type { PageStoryTableExclusion } from './header-footer-reserve.js';
 import type { SectionLayoutContext } from '../layout-context.js';
 import type { LayoutOptions } from './options.js';
 import type {
@@ -51,12 +52,19 @@ export interface BodyAcquisitionLocation {
   readonly section: DeepReadonly<SectionLayoutContext>;
   readonly cursorPt: PointPt;
   readonly availableBounds: LayoutRect;
+  /** The cursor is at the page's content start: the next block is the first
+   * of its page, or of a column that starts there. */
+  readonly opensPageColumn?: boolean;
+  /** Height of the page's body, whatever stands on the page. */
+  readonly pageExtentPt?: number;
 }
 
 export interface BodyLayoutSessionInput {
   readonly source: SourceRef;
   readonly section: DeepReadonly<SectionLayoutContext>;
   readonly initialLocation: BodyAcquisitionLocation;
+  /** Lays the body out with `withoutFloatMoves` (compat-profile). */
+  readonly withoutFloatMoves?: boolean;
 }
 
 export interface BodyParagraphAcquisitionInput {
@@ -99,6 +107,8 @@ export type BodyTableContinuationCursor =
       kind: 'table';
       cursor: TableFragmentCursor;
       floatingContinuationFrame?: 'fresh-text' | 'authored';
+      /** How far a floating table that must not overlap was moved right. */
+      floatingMovedRightPt?: number;
       ownerSegmentEntry?: OwnerSegmentEntry;
     }>
   | Readonly<{
@@ -123,6 +133,12 @@ export interface BodyTableAcquisitionInput {
   /** The current page's reserved body interval has zero extent: a header or
    * footer covers the body area (#2443, LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP). */
   readonly emptyBodyInterval?: true;
+  /** WORD_BODY_TABLE_AT_STORY_TABLE: the positioned header and footer tables
+   * of the page, by occurrence id. `fit` is absent for the first request. A
+   * fragment that finds no room below them is then asked for `above` (the
+   * rows that end before them) and, on an empty page only, for `below` (one
+   * row that runs past the body below them) and for `over`. */
+  readonly pageStoryTables?: Readonly<{ ids: readonly string[]; fit?: 'above' | 'below' | 'over' }>;
   /** The fragment starts a page, in its first column, whose reserved body
    * interval is positive but narrower than the margins give, because a
    * header or footer story extends past its margin
@@ -138,8 +154,15 @@ export interface BodyTableAcquisitionInput {
   /** Whether the block before the table in source order is a keepNext
    * paragraph (§17.3.1.15), which the paginator keeps with the table. */
   readonly followsKeepWithNext?: boolean;
+  /** The fragment starts a column that is no shorter than the next page's:
+   * rows kept together gain nothing there (WORD_KEEP_NEXT_ROW). */
+  readonly startsFullRegion?: true;
+  /** WORD_KEEP_NEXT_ROW: the fragment ends before this row. */
+  readonly breakBeforeRowIndex?: number;
   /** Whether no further column of the page follows the current one. */
   readonly lastColumnOfPage?: boolean;
+  /** Where the section region of the current column starts on this page. */
+  readonly flowRegionStartBlockPt?: number;
   /** `word-vertical-section-upright-block-table`: the text exclusions of the
    * wrapped drawings that the paragraph fragment before the table anchors,
    * in section-logical page points, when the table is planned with that
@@ -201,6 +224,8 @@ export type FrameCarryObservation = Readonly<{
   bounds: Readonly<{ xPt: number; yPt: number; widthPt: number; heightPt: number }>;
   exclusionBounds: Readonly<{ xPt: number; yPt: number; widthPt: number; heightPt: number }>;
   exclusionMode: 'square' | 'topAndBottom';
+  /** As on the registry entry (FloatRegistryEntryPt). */
+  avoidedByTablesAfter?: number;
 }>;
 
 export interface AcquiredTableBlock {
@@ -208,10 +233,15 @@ export interface AcquiredTableBlock {
   readonly blockExtentPt: number;
   /** Retained table height beyond an Office-clipped page band. */
   readonly unpaintedOverflowPt?: number;
-  /** The fragment is a whole row placed past a story-narrowed band: the
-   * physical page ends with it (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). */
+  /** The physical page ends with the fragment: a whole row placed past a
+   * story-narrowed band (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT), or a part
+   * of kept rows longer than a column (WORD_KEEP_NEXT_ROW). */
   readonly endsPhysicalPage?: true;
-  readonly deferCellFootnote?: true;
+  /** The notes of the fragment start on the following page: on a page of
+   * their own (`note-page`, WORD_OVER_BAND_CELL_UNIT), or at the foot of the
+   * page the body goes on with (`next-page`,
+   * WORD_REPEATED_HEADER_ROW_ADMISSION before mode 15). */
+  readonly deferCellFootnote?: 'note-page' | 'next-page';
   /** Clipped at the band end because a row's authored exact or atLeast track
    * exceeds every band (table-pagination.ts TableFragmentResult). */
   readonly clipsAuthoredTrack?: true;
@@ -224,7 +254,16 @@ export interface AcquiredTableBlock {
   /** With requiresFreshFlowRegion: the fresh region must start a new page,
    * not the next column. */
   readonly requiresFreshPage?: boolean;
+  /** The least extent in which the row that the fragment ends before is cut
+   * (table-pagination.ts TableFragmentResult). */
+  readonly minimumRowExtentPt?: number;
+  /** WORD_KEEP_NEXT_ROW: the table ends here, and the block after it is kept
+   * with its rows from this one on. */
+  readonly keptRowsStartIndex?: number;
   readonly retryAtBlockStartPt?: number;
+  /** WORD_BODY_TABLE_AT_STORY_TABLE: the rows after this fragment are tried
+   * further down the same region first. */
+  readonly continuesInRegion?: true;
   /** `word-vertical-section-upright-block-table`: what accepting this
    * fragment adds to the page's upright blocks
    * (BodyLayoutSession.commitUprightBlocks). */
@@ -404,6 +443,14 @@ export interface FollowingBodyBlockMeasurement {
    * fresh region, and a keep set ending with it starts there too
    * (`word-vertical-section-upright-block-table`). */
   readonly startsFreshRegion?: true;
+  /** Table only: every row is kept with the next, so that the block after the
+   * table belongs to the keep set too (WORD_KEEP_NEXT_ROW). */
+  readonly keptWithNextBlock?: true;
+  /** Table only: placed under WORD_KEEP_NEXT_BEFORE_TABLE. */
+  readonly keptAboveRows?: true;
+  /** Table only, with startsFreshRegion: its rows start the next page, not the
+   * next column (WORD_KEEP_NEXT_ROW). */
+  readonly startsFreshPage?: true;
   /** Paragraph only: the text exclusions of the wrapped drawings it anchors
    * (uprightPrecedingDrawings), which its keep set is not committed with. */
   readonly precedingDrawings?: readonly LayoutRect[];
@@ -512,7 +559,13 @@ export interface BodyLayoutSession {
   prescanPageAnchors?(request: PageAnchorPrescanInput): BodyFlowRegistryDeltaPt | null;
   measureLineNumberGlyph(text: string): LineNumberGlyphMetrics;
   resetPageAcquisition(location: BodyAcquisitionLocation): void;
+  /** Registers the page's positioned header and footer tables before its body
+   * is laid out (WORD_HEADER_FOOTER_POSITIONED_TABLE). */
+  registerPageStoryTables?(tables: readonly PageStoryTableExclusion[]): void;
   moveAcquisitionCursor(location: BodyAcquisitionLocation): void;
+  /** What takes the page's float registries back to their present content
+   * (`word-text-table-earlier-line-push`). */
+  capturePageAcquisition?(): () => void;
   flowRegistrySnapshot(): BodyFlowRegistrySnapshotPt;
   commitFlowRegistryDelta(delta: BodyFlowRegistryDeltaPt): void;
   /**

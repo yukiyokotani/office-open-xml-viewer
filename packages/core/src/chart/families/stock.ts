@@ -1,4 +1,5 @@
 // Classic stock chart family.
+import { categoryTickLabeler } from '../category-tick-label.js';
 import type { ChartExElementStyle, ChartModel, ChartRect, ChartSeries } from '../../types/chart';
 
 import { chartStyleEffectOwner, paintChartStyleEffects } from '../style-effects.js';
@@ -11,18 +12,12 @@ import {
   seriesHasMarkerDetail,
 } from '../marker-style.js';
 
-import {
-  computeChartFrame,
-  catAxisLabelBandH,
-  chartLegendBands,
-  chartAxisTitleBands,
-  chartTextFontSizePx,
-} from '../layout.js';
+import { chartTextFontSizePx } from '../layout.js';
 
 import { axisLineWidthPx, resolveAxisLine, isCrossBetween } from '../axis-style.js';
 import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
-import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
-import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
+import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText } from '../chart-text-lines.js';
+import { categoryLabelAnchorFraction } from '../category-spacing.js';
 
 import { chartSeriesVariesByPoint } from '../effective-style.js';
 
@@ -31,23 +26,22 @@ import { paintPlotAreaFrame } from '../plot-area-frame.js';
 import { chartColor, indexPointOverrides, applyClassicStyleLine, paintClassicVaryingLineSegments, chartExSeriesFormatIndex } from '../shared/palette.js';
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
-import { drawAxisTitles, fitValueLabelWidths } from '../shared/axis.js';
-import {
-  chartDataTableSharesCategoryAxis, chartDataTableGap, chartDataTableCategoryWidth,
-  chartHasDataTable, chartDataTableBaseHeight, chartDataTableHeaderWidth,
-  measureChartDataTable, drawChartDataTable,
-} from '../shared/data-table.js';
+import { chartDateAxisPlan, drawAxisTitles, drawCategoryTickLabel } from '../shared/axis.js';
+import { planCategoryLabels } from '../shared/category-label-plan.js';
+import { categoryPlotSpace } from '../shared/category-plot.js';
+import { chartDataTableCategoryWidth, chartDataTableSlots, measureChartDataTable, drawChartDataTable } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, planValueAxis, axisLabelPx, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
-import { drawSeriesTrendlines } from '../shared/trendline.js';
-import { chartDateAxisPlan, forEachErrorBarEndpoint, computeSecondaryAxis, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisTitleBandW } from '../shared/secondary-axis.js';
-import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
-import { dataLabelWithinAxisMaximum, drawSeriesDataLabels } from '../shared/data-labels.js';
+import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, planValueAxis, catLabelsVisible, catLabelRotationRad } from '../shared/axis.js';
+import { categoryTrendlineAxis, drawSeriesTrendlines } from '../shared/trendline.js';
+import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, secondaryLabelLinePt, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
+import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
+import { dataLabelWithinAxis, drawSeriesDataLabels } from '../shared/data-labels.js';
+import { categorySlotFraction, categorySlots } from '../category-slots.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleBarPaint, drawDropLineEnvelopes, chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { drawUpDownBars } from '../shared/line-decorations.js';
 import { drawChartMarker } from '../shared/markers.js';
-import { appendCurve } from '../shared/geometry.js';
+import { appendCurve, leavesPlot, markRect, paintWithin } from '../shared/geometry.js';
 import { seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
 import { drawCategoryErrorBars } from '../shared/error-bars.js';
 
@@ -79,8 +73,10 @@ export function renderStockChart(
   const { x, y, w, h } = r;
   const cats = chartCategories(chart);
   const catsNumeric = chartCategoriesNumeric(chart);
+  const categoryLabelAt = categoryTickLabeler(chart, cats, catsNumeric);
   const n = cats.length;
   if (n === 0) return;
+  const slots = categorySlots(chart, n);
   const dataLabelLegendKey = createDataLabelLegendKeyResolver(chart, ptToPx);
 
   // Fixed spec series roles by position. With 4 series the first is Open; the
@@ -117,34 +113,19 @@ export function renderStockChart(
     sec != null && stockSeries.useSecondaryAxis === true;
 
   // ── Shared Cartesian frame (mirrors renderLineChart's band computation) ──
-  const titleBand = measuredCartesianTitleBand(ctx, chart, w, h, ptToPx);
+  const titleBand = officeTitleBand(ctx, chart, w, h, ptToPx);
   const titleFontPx = titleBand.fontPx;
   const titleTopPad = titleBand.topPad;
   const titleH = titleBand.bandH;
   const leg = measuredLegendReserve(ctx, chart, w, h, ptToPx);
-  const { legRightW, legLeftW, legBottomH, legTopH } = chartLegendBands(
-    leg, chart.legendOverlay === true,
-  );
-  const catAxFontPx = axisLabelPx(chart.catAxisFontSizeHpt, h, ptToPx);
-  const valAxFontPx = axisLabelPx(chart.valAxisFontSizeHpt, h, ptToPx);
-  const axBands = chartAxisTitleBands(chart, w, h, ptToPx);
-  const catTitlePx = axBands.catFontPx;
-  const valTitlePx = axBands.valFontPx;
-  const catTitleH = axBands.catBandH;
-  const valTitleW = axBands.valBandW;
-  const hasDataTable = chartHasDataTable(chart);
-  const tableOwnsCategoryLabels = hasDataTable && chartDataTableSharesCategoryAxis(chart);
-  let dataTableGap = chartDataTableGap(chart, catAxFontPx);
-  const dataTableBaseH = chartDataTableBaseHeight(chart, ptToPx);
-  const dataTableHeaderW = chartDataTableHeaderWidth(ctx, chart, ptToPx);
-
-  const padT = titleH + legTopH + valAxFontPx / 2 + 2;
-  const padB = (hasDataTable
-    ? dataTableBaseH + dataTableGap
-    : catAxisLabelBandH(catAxFontPx, chart.catAxisLabelOffsetPercent))
-    + catTitleH + legBottomH;
-
-  const phEst = h - padT - padB;
+  // The painter below keeps both axes at the left and bottom edge.
+  const space = categoryPlotSpace(ctx, chart, r, ptToPx, titleBand, leg, cats, catsNumeric, [6, 5]);
+  const {
+    legLeftW, legBottomH, catFontPx: catAxFontPx, valFontPx: valAxFontPx, catBox, catLabelAscentPx, valLabelAscentPx,
+    catLabelGapPx, valLabelGapPx, catTitlePx, valTitlePx, axisTitles, hasDataTable, tableOwnsCategoryLabels,
+    dataTableBaseH, heightPx: phEst,
+  } = space;
+  let { dataTableGap } = space;
   // A smoothed overlay line's automatic axis covers the curve it draws (see
   // smoothCurveExtent). The overlay is drawn in runs broken at blank values.
   const overlayCurveExtent = (
@@ -169,38 +150,21 @@ export function renderStockChart(
     const curve = overlayCurveExtent(lineSeries, sec?.logBase);
     if (curve) secondaryCurveValues.push(...curve);
   }
+  const secTickFontPx = Math.max(8, Math.min(11, h / 20));
+  const secFontPx = chartTextFontSizePx(sec?.fontSizeHpt, ptToPx) ?? secTickFontPx;
   const secScale = computeSecondaryAxis(
     sec, scaleSeries, phEst / ptToPx, 'y', false, false, undefined, undefined,
     secondaryCurveValues,
+    secondaryLabelLinePt(ctx, chart, sec, secFontPx, ptToPx),
   );
-  const secTickFontPx = Math.max(8, Math.min(11, h / 20));
-  const secFontPx = chartTextFontSizePx(sec?.fontSizeHpt, ptToPx) ?? secTickFontPx;
-  let secLabelTextW = 0;
-  if (sec && secScale && !sec.hidden) {
-    const previousFont = ctx.font;
-    ctx.font = chartFontCss(
-      secFontPx,
-      chartFontFamily(chart, sec.fontFace, 'minor'),
-      sec.fontBold ?? false,
-      sec.fontItalic ?? false,
-    );
-    let maxLabelWidth = 0;
-    for (const value of secScale.majorLines) {
-      maxLabelWidth = Math.max(maxLabelWidth, measureAuthoredTextWidth(ctx, formatAxisTickWithUnits(
+  const secSpace = secondaryAxisSpace(
+    ctx, chart, sec, sec && secScale && !sec.hidden && sec.tickLabelPos !== 'none'
+      ? secScale.majorLines.map(value => formatAxisTickWithUnits(
         value, sec.formatCode ?? null, chart.date1904, sec.displayUnits, chartFormatSections(sec),
         chart.regionalFormat,
-      )));
-    }
-    secLabelTextW = maxLabelWidth;
-    ctx.font = previousFont;
-  }
-  const secTitleBandW = sec?.title
-    ? secondaryAxisTitleBandW(sec, ptToPx)
-    : 0;
-  const secLabelGapW = sec && secScale && !sec.hidden ? 18 : 0;
-  let secLabelBandW = secLabelGapW > 0 ? secLabelTextW + secLabelGapW : 0;
-  // Set only by the overflow fallback below; labels are then elided to it.
-  let secLabelMaxW: number | undefined;
+      )) : [],
+    secFontPx, ptToPx,
+  );
 
   // ── Value-axis extent: across every series' plotted values (the hi-lo line
   // needs both the low and high extremes). Authored bounds are retained and
@@ -236,85 +200,45 @@ export function renderStockChart(
   if (!isFinite(dataMin)) { dataMin = 0; dataMax = 1; }
   if (chart.valMin != null) dataMin = chart.valMin;
   if (chart.valMax != null) dataMax = chart.valMax;
+  const planStock = (heightPx: number) => planValueAxis(
+    chart, dataMin, dataMax, heightPx / ptToPx, false, 'vertical', undefined, space.valLabelLinePt,
+  );
 
-  // Value tick labels with authored breaks (a number format containing a line
-  // feed) are centred on their ticks, so the top label rises half its extra
-  // lines above the single-line half-label reserve. Counted on the scale the
-  // estimated plot height yields; exactly 0 without breaks.
-  const valueLabelTopExtraH = Math.max(
-    chart.valAxisHidden || chart.valAxisTickLabelPos === 'none'
-      ? 0
-      : authoredExtraLinesHeight(
-        planValueAxis(chart, dataMin, dataMax, phEst / ptToPx).majorLines
-          .map(value => formatPrimaryValueAxisTick(chart, value, false)),
-        axisLabelLineHeightPx(valAxFontPx),
-      ),
-    sec && secScale && !sec.hidden && sec.tickLabelPos !== 'none'
-      ? authoredExtraLinesHeight(
-        secScale.majorLines.map(value => formatAxisTickWithUnits(
-          value, sec.formatCode ?? null, chart.date1904, sec.displayUnits, chartFormatSections(sec),
-          chart.regionalFormat,
-        )),
-        axisLabelLineHeightPx(secFontPx),
-      )
-      : 0,
-  ) / 2;
-
-  // Fixed gutter terms: library policy, see ChartPad in layout.ts.
-  const pad = {
-    t: padT + valueLabelTopExtraH,
-    r: legRightW + w * 0.05 + secLabelBandW + secTitleBandW,
-    b: padB,
-    l: legLeftW + Math.max(valAxFontPx * 2.2 + 10 + valTitleW, dataTableHeaderW),
-  };
-
-  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx);
-
-  let stockFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
-    titleBand,
-    legendReserve: leg,
-    pad,
-    honorPlotAreaManualLayout: true,
-  });
-  // Overflow fallback (see `fitValueLabelWidths`): only when the measured
-  // secondary tick labels leave no plot. The band enters the right pad
-  // linearly, so without label text the plot would be `pw + secLabelTextW`
-  // wide.
-  if (stockFrame.plotRect.pw <= 0 && secLabelTextW > 0) {
-    const [fittedSecLabelW] = fitValueLabelWidths([secLabelTextW], stockFrame.plotRect.pw + secLabelTextW);
-    const narrowedW = secLabelTextW - fittedSecLabelW;
-    secLabelMaxW = fittedSecLabelW;
-    secLabelBandW -= narrowedW;
-    pad.r -= narrowedW;
-    stockFrame = computeChartFrame(chart, x, y, w, h, ptToPx, {
-      titleBand,
-      legendReserve: leg,
-      pad,
-      honorPlotAreaManualLayout: true,
-    });
+  const {
+    px0, py0, pw, valLabelMaxW, secLabelMaxW, secLabelBandW, secondaryW, ...stockFrame
+  } = space.frame(planStock(phEst), false, secSpace, { edges: true });
+  let { ph } = stockFrame;
+  const labelled = chart.catAxisIsDate === true ? planCategoryLabels(ctx, chart, cats, catsNumeric, catAxFontPx, pw) : null;
+  if (labelled) {
+    renderStockChart(ctx, { ...chart, ...labelled }, r, ptToPx, shapeRotationDeg);
+    return;
   }
-  const { px0, py0, pw } = stockFrame.plotRect;
-  let { ph } = stockFrame.plotRect;
-  if (pw <= 0 || ph <= 0) return;
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx, titleBand.lines);
+  if (pw <= 0 || ph <= 0) {
+    drawLegendForLayout(ctx, chart, leg, x, y, w, h, px0, py0, pw, ph, titleH + 2, ptToPx);
+    return;
+  }
 
-  const dataTableWidth = chartDataTableCategoryWidth(chart, pw, secLabelBandW + secTitleBandW);
+  const dataTableWidth = chartDataTableCategoryWidth(chart, pw, secondaryW);
   const dataTableLayout = hasDataTable
-    ? measureChartDataTable(ctx, chart, dataTableWidth / n, ptToPx)
+    ? measureChartDataTable(ctx, chart, dataTableWidth / chartDataTableSlots(chart).count, ptToPx)
     : null;
   if (dataTableLayout && dataTableLayout.totalHeight > dataTableBaseH) {
     ph = Math.max(1, ph - (dataTableLayout.totalHeight - dataTableBaseH));
   }
-  const dateAxisPlan = chartDateAxisPlan(chart, cats);
+  const dateAxisPlan = chartDateAxisPlan(
+    chart, cats, undefined, dateLabelFraction(ctx, chart, cats, catAxFontPx, pw),
+  );
   // Authored breaks in a category label stack extra lines below the first;
   // an automatic/outer layout lifts the plot bottom by them (an authored inner
   // rectangle already leaves its own label band). Exactly 0 without breaks.
   if (!chart.catAxisHidden && !tableOwnsCategoryLabels && catLabelsVisible(chart)) {
     const labelInterval = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
     const labels = dateAxisPlan && dateAxisPlan.majorTicks.length > 0
-      ? dateAxisPlan.majorTicks.map(tick =>
+      ? dateAxisPlan.labelTicks.map(tick =>
         formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat))
       : Array.from({ length: Math.ceil(n / labelInterval) }, (_, index) =>
-        formatCategoryLabel((cats[index * labelInterval] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catsNumeric, chart.regionalFormat));
+        categoryLabelAt(index * labelInterval).text);
     const manualInner = chart.plotAreaManualLayout?.layoutTarget === 'inner' &&
       chart.plotAreaManualLayout.w != null && chart.plotAreaManualLayout.h != null;
     const categoryLabelExtraH = authoredExtraLinesHeight(
@@ -328,7 +252,7 @@ export function renderStockChart(
 
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
 
-  const plan = planValueAxis(chart, dataMin, dataMax, ph / ptToPx);
+  const plan = planStock(ph + space.unscaledPx);
   if (plan.max - plan.min === 0) return;
   const toY = (v: number) => py0 + ph - plan.frac(v) * ph;
   const toYSecondary = secScale?.makeToY(py0, ph) ?? toY;
@@ -341,9 +265,7 @@ export function renderStockChart(
   const catRev = catAxisReversed(chart);
   const toX = dateAxisPlan
     ? (i0: number) => px0 + dateAxisPlan.positions[i0]! * pw
-    : between
-      ? (i0: number) => { const i = catRev ? n - 1 - i0 : i0; return px0 + ((i + 0.5) / n) * pw; }
-      : (i0: number) => { const i = catRev ? n - 1 - i0 : i0; return px0 + (n === 1 ? pw / 2 : (i / (n - 1)) * pw); };
+    : (index: number) => px0 + categorySlotFraction(slots, index, between, catRev) * pw;
 
   // ── Value axis: gridlines + ticks + labels (identical to the line renderer) ──
   if (!chart.valAxisHidden) {
@@ -362,13 +284,13 @@ export function renderStockChart(
     for (const v of plan.majorLines) {
       const gy = toY(v);
       if (drawMajorGrid) strokeValueGridlineH(ctx, px0, pw, gy, v === 0, grid);
-      drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', px0, gy, undefined, undefined, false, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash);
+      drawAxisTick(ctx, chart.valAxisMajorTickMark, 'val', px0, gy, undefined, undefined, false, chart.valAxisLineHidden, 'major', ptToPx, chart.valAxisLineDash, valLabelAscentPx);
       if (drawLabels) {
         ctx.fillStyle = chart.valAxisFontColor ? `#${chart.valAxisFontColor}` : '#555';
         ctx.textAlign = 'right';
         fillAuthoredText(
-          ctx, formatPrimaryValueAxisTick(chart, v, false), px0 - 6, gy,
-          axisLabelLineHeightPx(valAxFontPx),
+          ctx, formatPrimaryValueAxisTick(chart, v, false), px0 - valLabelGapPx, gy,
+          axisLabelLineHeightPx(valAxFontPx), valLabelMaxW,
         );
       }
     }
@@ -376,7 +298,7 @@ export function renderStockChart(
       drawAxisTick(
         ctx, chart.valAxisMinorTickMark, 'val', px0, toY(v),
         undefined, undefined, false, chart.valAxisLineHidden, 'minor', ptToPx,
-        chart.valAxisLineDash,
+        chart.valAxisLineDash, valLabelAscentPx,
       );
     }
   }
@@ -401,6 +323,7 @@ export function renderStockChart(
     );
   }
 
+  const valueRows = markRect(r, { x: px0, y: py0, w: pw, h: ph }, dateAxisPlan);
   // CT_StockChart/dropLines uses the same chart-line paint contract as line
   // and area charts. A stock drop line connects the category axis to the
   // envelope of every finite stock value at that category.
@@ -416,7 +339,7 @@ export function renderStockChart(
     if ((dropLineStyle.paintAuthored !== true || dropLineStyle.color != null)
       && (dropLineStyle.color != null || dropLineStyle.widthEmu != null
       || dropLineStyle.dash != null) && applyDecorationLineStyle(ctx, dropLineStyle, ptToPx)) {
-      drawDropLineEnvelopes(
+      paintWithin(ctx, valueRows, () => drawDropLineEnvelopes(
         ctx,
         series,
         n,
@@ -424,7 +347,7 @@ export function renderStockChart(
         stockSeries => toYFor(stockSeries),
         () => py0 + ph,
         (stockSeries, index) => stockSeries.values[index] ?? null,
-      );
+      ));
     }
   }
 
@@ -447,18 +370,20 @@ export function renderStockChart(
     if ((lineStyle.paintAuthored !== true || lineStyle.color != null)
       && (lineStyle.color != null || lineStyle.widthEmu != null || lineStyle.dash != null)
       && applyDecorationLineStyle(ctx, lineStyle, ptToPx)) {
-      for (let ci = 0; ci < n; ci++) {
-        const hi = highS.values[ci];
-        const lo = lowS.values[ci];
-        if (hi == null || lo == null) continue;
-        const cx = toX(ci);
-        const highToY = toYFor(highS);
-        const lowToY = toYFor(lowS);
-        ctx.beginPath();
-        ctx.moveTo(cx, highToY(hi));
-        ctx.lineTo(cx, lowToY(lo));
-        ctx.stroke();
-      }
+      paintWithin(ctx, valueRows, () => {
+        for (let ci = 0; ci < n; ci++) {
+          const hi = highS.values[ci];
+          const lo = lowS.values[ci];
+          if (hi == null || lo == null) continue;
+          const cx = toX(ci);
+          const highToY = toYFor(highS);
+          const lowToY = toYFor(lowS);
+          ctx.beginPath();
+          ctx.moveTo(cx, highToY(hi));
+          ctx.lineTo(cx, lowToY(lo));
+          ctx.stroke();
+        }
+      });
     }
   }
 
@@ -479,12 +404,13 @@ export function renderStockChart(
       && seriesHasMarkerDetail(s);
     // Open/close tick length (22 % of a category slot): library policy; #753
     // compared bar heights and close marks with Word, not the tick length.
-    const tickLen = Math.max(3, (pw / n) * 0.22);
+    const tickLen = Math.max(3, (pw / slots.count) * 0.22);
     for (let ci = 0; ci < n; ci++) {
       const v = s.values[ci];
       if (v == null) continue;
       const cx = toX(ci);
       const cy = toYFor(s)(v);
+      if (leavesPlot(cy, py0, ph) || leavesPlot(cx, px0, pw)) continue;
       const point = pointOverrides.get(ci);
       if (point?.markerSymbol === 'none' || (point?.markerSymbol == null && s.markerSymbol === 'none')) {
         continue;
@@ -534,6 +460,15 @@ export function renderStockChart(
       );
     }
   };
+  const drawTrendlines = (stockSeries: ChartSeries, color: string): void => drawSeriesTrendlines(
+    ctx, stockSeries, color,
+    categoryTrendlineAxis(n, toX, dateAxisPlan, fraction => px0 + fraction * pw),
+    toYFor(stockSeries), ptToPx,
+    { chart, chartRect: r, plotRect: { x: px0, y: py0, w: pw, h: ph }, shapeRotationDeg },
+  );
+  for (const stockSeries of series) {
+    drawTrendlines(stockSeries, chartColor(Math.max(0, sourceSeriesIndices.get(stockSeries) ?? 0), stockSeries));
+  }
   // Office accepts a line group after a stock group. Stock decorations retain
   // ownership of the stock slice; the later line group is a normal category
   // line overlay on its resolved value axis rather than becoming a fifth stock
@@ -565,21 +500,23 @@ export function renderStockChart(
         { x: px0, y: py0, w: pw, h: ph }, shapeRotationDeg,
       );
       if (visible) {
-        target.beginPath();
-        for (const run of overlayRuns) {
-          target.moveTo(run[0].x, run[0].y);
-          appendCurve(target, run, lineSeries.smooth === true);
-        }
-        target.stroke();
+        paintWithin(target, valueRows, () => {
+          target.beginPath();
+          for (const run of overlayRuns) {
+            target.moveTo(run[0].x, run[0].y);
+            appendCurve(target, run, lineSeries.smooth === true);
+          }
+          target.stroke();
+        });
       }
       target.restore();
     };
     if (varyingLinePaint) {
-      paintClassicVaryingLineSegments(
+      paintWithin(ctx, valueRows, () => paintClassicVaryingLineSegments(
         ctx, chart, lineSeries, overlayRuns, lineSeries.smooth === true, false,
         color, Math.max(1, 2.25 * ptToPx), ptToPx,
         { x: px0, y: py0, w: pw, h: ph }, shapeRotationDeg,
-      );
+      ));
     } else {
       paintChartStyleEffects(
         ctx,
@@ -601,7 +538,7 @@ export function renderStockChart(
         const symbol = effectiveMarkerSymbol(
           lineSeries, point, 'circle', seriesMarkersVisible,
         );
-        if (symbol === 'none') continue;
+        if (symbol === 'none' || leavesPlot(yOf(value), py0, ph) || leavesPlot(toX(categoryIndex), px0, pw)) continue;
         drawChartMarker(
           ctx, chart, lineSeries, point, categoryIndex, toX(categoryIndex), yOf(value), symbol,
           point?.markerSize ?? lineSeries.markerSize ?? 5,
@@ -619,13 +556,7 @@ export function renderStockChart(
         );
       }
     }
-    drawSeriesTrendlines(
-      ctx, lineSeries, color, toX, yOf, ptToPx, undefined,
-      {
-        chart, chartRect: r, plotRect: { x: px0, y: py0, w: pw, h: ph },
-        shapeRotationDeg,
-      },
-    );
+    drawTrendlines(lineSeries, color);
   }
 
   // ── First/last-series up-down bars (§21.2.2.218/227). In DrawingML these
@@ -650,14 +581,14 @@ export function renderStockChart(
     };
     const slotWidth = dateAxisPlan
       ? (dateAxisPlan.categoryBandFractions[0] ?? 0) * pw
-      : between ? pw / n : n > 1 ? pw / (n - 1) : pw;
-    drawUpDownBars(
+      : pw / Math.max(1, between ? slots.count : slots.count - 1);
+    paintWithin(ctx, valueRows, () => drawUpDownBars(
       ctx,
       index => upDownStartS.values[index] ?? null,
       index => upDownEndS.values[index] ?? null,
       n, toX, toYFor(upDownStartS), toYFor(upDownEndS),
       slotWidth, style, ptToPx, undefined, shapeRotationDeg,
-    );
+    ));
   }
 
   // Marker/tick glyphs are the foreground annotation of a stock datum. Desktop
@@ -679,7 +610,7 @@ export function renderStockChart(
     const seriesIndex = sourceSeriesIndices.get(stockSeries) ?? 0;
     const color = chartColor(seriesIndex, stockSeries);
     for (const errorBars of stockSeries.errBars ?? []) {
-      drawCategoryErrorBars(
+      paintWithin(ctx, valueRows, () => drawCategoryErrorBars(
         ctx,
         stockSeries,
         chartStyleRoleErrorBar(chart, errorBars),
@@ -688,7 +619,8 @@ export function renderStockChart(
         toYFor(stockSeries),
         index => stockSeries.values[index] ?? 0,
         color,
-      );
+        ptToPx,
+      ));
     }
   }
 
@@ -711,20 +643,21 @@ export function renderStockChart(
       stockSeries,
       cats,
       true,
-      toX,
+      // The painter passes the one-based ordinal of the category.
+      ordinal => toX(ordinal - 1),
       toYFor(stockSeries),
       ph,
       ptToPx,
       chart.date1904,
       chartFontFamily(chart, chart.dataLabelFontFace, 'minor'),
       chart.dataLabelPosition ?? 'r',
-      { x: px0, y: py0, w: pw, h: ph },
+      r,
       r,
       face => chartFontFamily(chart, face, 'minor'),
       isSecondarySeries(stockSeries) ? sec?.displayUnits : chart.valAxisDisplayUnits,
       pointIndex => dataLabelLegendKey(seriesIndex, pointIndex),
-      value => dataLabelWithinAxisMaximum(
-        chart, value, isSecondarySeries(stockSeries) ? secScale?.max ?? plan.max : plan.max,
+      value => dataLabelWithinAxis(
+        chart, value, isSecondarySeries(stockSeries) ? secScale ?? plan : plan,
       ),
       shapeRotationDeg,
       undefined,
@@ -744,58 +677,58 @@ export function renderStockChart(
       chart.catAxisFontBold ?? false,
       chart.catAxisFontItalic ?? false,
     );
+    // A date label may use the interval up to the next one, less the gap the
+    // date axis plans between labels.
+    const dateTicks = dateAxisPlan?.labelTicks ?? [];
     const catSlotMaxPx = dateAxisPlan
-      ? (dateAxisPlan.categoryBandFractions[0] ?? 0) * pw - 4
-      : (pw / n) * labelInterval - 4;
+      ? (dateTicks.length > 1 ? Math.abs(dateTicks[1].labelFraction - dateTicks[0].labelFraction) : 1) * pw - Math.min(4, catAxFontPx / 2)
+      : (pw / slots.count) * labelInterval - 4;
     const showLabels = !tableOwnsCategoryLabels && catLabelsVisible(chart);
     const rotRad = catLabelRotationRad(chart);
     const labelEntries = dateAxisPlan && dateAxisPlan.majorTicks.length > 0
-      ? dateAxisPlan.majorTicks.map(tick => ({
+      ? dateAxisPlan.labelTicks.map(tick => ({
         label: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat),
-        x: px0 + tick.fraction * pw,
+        x: px0 + tick.labelFraction * pw,
         categoryIndex: -1,
       }))
       : Array.from({ length: Math.ceil(n / labelInterval) }, (_, index) => {
         const ci = index * labelInterval;
         return {
-          label: formatCategoryLabel((cats[ci] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catsNumeric, chart.regionalFormat),
+          label: categoryLabelAt(ci).text,
           x: toX(ci),
           categoryIndex: ci,
         };
       });
+    const tickFractions = dateAxisPlan && dateAxisPlan.majorTicks.length > 0
+      ? dateAxisPlan.majorTicks.map(tick => tick.fraction)
+      : catTickFractions(chart, slots);
+    for (const fraction of tickFractions) {
+      drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', py0 + ph, px0 + fraction * pw, stockCatLine.color, stockCatLine.width, false, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash, catLabelAscentPx);
+    }
     for (const entry of labelEntries) {
       const anchor = entry.categoryIndex < 0
         ? null
         : categoryLabelAnchorFraction(
-          entry.categoryIndex,
-          n,
+          slots.before + entry.categoryIndex,
+          slots.count,
           isCrossBetween(chart),
           catAxisReversed(chart),
           chart.catAxisLabelAlignment,
         );
       const tx = anchor ? px0 + anchor.fraction * pw : entry.x;
-      drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', py0 + ph, tx, stockCatLine.color, stockCatLine.width, false, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash);
       if (!showLabels) continue;
       ctx.textAlign = anchor?.textAlign ?? 'center';
       ctx.fillStyle = catLabelColor;
       const label = entry.label;
-      const budget = rotRad === 0 ? catSlotMaxPx : ph * 0.4;
-      drawRotatedCatLabel(
-        ctx,
-        label,
-        tx,
-        py0 + ph + categoryLabelOffsetPx(5, chart.catAxisLabelOffsetPercent),
-        rotRad,
-        axisLabelLineHeightPx(catAxFontPx),
-        budget,
-      );
+      const budget = rotRad === 0 ? catSlotMaxPx : space.turnedLabelMaxPx ?? ph * 0.4;
+      drawCategoryTickLabel(ctx, label, tx, py0 + ph, catLabelGapPx, false, rotRad, catBox, catAxFontPx, budget);
     }
     if (chart.catAxisMinorTickMark && chart.catAxisMinorTickMark !== 'none' && dateAxisPlan) {
       for (const tick of dateAxisPlan.minorTicks) {
         drawAxisTick(
           ctx, chart.catAxisMinorTickMark, 'cat', py0 + ph,
           px0 + tick.fraction * pw, undefined, undefined,
-          false, chart.catAxisLineHidden, 'minor', ptToPx, chart.catAxisLineDash,
+          false, chart.catAxisLineHidden, 'minor', ptToPx, chart.catAxisLineDash, catLabelAscentPx,
         );
       }
     }
@@ -806,7 +739,7 @@ export function renderStockChart(
     drawSecondaryValueAxis(
       ctx, chart, sec, secScale, toYSecondary, r,
       px0, py0, pw, ph, ptToPx,
-      secFontPx, secLabelBandW, primaryLabelColor, chart.date1904,
+      secFontPx, secLabelBandW, primaryLabelColor,
       undefined, undefined, secLabelMaxW,
     );
   }
@@ -818,5 +751,5 @@ export function renderStockChart(
   }
 
   drawLegendForLayout(ctx, chart, leg, x, y, w, h, px0, py0, pw, ph, titleH + 2, ptToPx);
-  drawAxisTitles(ctx, chart, x, y, w, h, px0, py0, pw, ph, legLeftW, legBottomH, catTitlePx, valTitlePx);
+  drawAxisTitles(ctx, chart, x, y, w, h, px0, py0, pw, ph, legLeftW, legBottomH, catTitlePx, valTitlePx, false, undefined, axisTitles);
 }

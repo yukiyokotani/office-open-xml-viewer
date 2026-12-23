@@ -1,19 +1,6 @@
 import type { MeasurementTextContext, VerticalGlyphMeasurementService } from '../layout/measurement-capabilities.js';
-import { EAST_ASIAN_RE } from '../layout/text.js';
 import { textAdvanceWidth } from './advance.js';
 import { verticalRunInkExtra } from './vertical-text.js';
-
-/** Project the registered line-end allowance from the immediately preceding
- * visible East-Asian character, not from another character elsewhere in a
- * mixed-script segment. */
-export function hasEastAsianVisiblePredecessor(text: string): boolean {
-  const characters = [...text];
-  for (let index = characters.length - 1; index >= 0; index -= 1) {
-    if (characters[index] === '\u3000') continue;
-    return EAST_ASIAN_RE.test(characters[index]);
-  }
-  return false;
-}
 
 /** Numerical tolerance of every line-fit admission, in device px. Line bands
  * are differences of authored twip geometry carried as binary64 pt values
@@ -53,8 +40,8 @@ export function fitCJKPrefix(
    * same substring measurement used by whole-segment fit so every prefix uses
    * the canonical selected-face and OOXML pitch model. */
   measureAdvance?: (text: string) => number,
-  /** Maximum trailing U+3000 characters excluded from the fit width. */
-  maximumIdeographicSpaceHang = Number.POSITIVE_INFINITY,
+  /** WORD_IDEOGRAPHIC_SPACE_LINE_END: false where w:wordWrap is off. */
+  trailingSpacesHang = true,
 ): string {
   const chars = [...text]; // spread handles surrogate pairs
   const advanceOf = (prefix: string): number => measureAdvance?.(prefix) ?? (() => {
@@ -81,12 +68,7 @@ export function fitCJKPrefix(
   // binary search remains valid.
   const fitsWithHang = (endExclusive: number): boolean => {
     let visibleEnd = endExclusive;
-    let remainingHang = maximumIdeographicSpaceHang;
-    if (remainingHang > 0) {
-      while (visibleEnd > 0 && chars[visibleEnd - 1] === '\u3000') visibleEnd--;
-      const trailingCount = endExclusive - visibleEnd;
-      visibleEnd += Math.max(0, trailingCount - remainingHang);
-    }
+    while (trailingSpacesHang && visibleEnd > 0 && chars[visibleEnd - 1] === '\u3000') visibleEnd--;
     const prefix = chars.slice(0, visibleEnd).join('');
     return fitsLineWidth(advanceOf(prefix), maxWidth);
   };

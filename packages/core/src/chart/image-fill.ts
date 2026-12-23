@@ -9,7 +9,7 @@ import { imageEffectFrame, imageEffectOutsetPeriods } from '../image/image-effec
 import type { BlipPixelEffects } from '../image/blip-effects.js';
 import type { Duotone } from '../image/duotone.js';
 import { fillCanProduceVisiblePixels } from '../shape/paint.js';
-import { EMU_PER_PT, PT_TO_PX } from '../units.js';
+import { EMU_PER_INCH, EMU_PER_PT, PT_TO_PX } from '../units.js';
 import { boxWhiskerDotCandidateCount, computeBoxWhiskerStats } from './box-whisker.js';
 import {
   classicDataLabelPointIsPainted,
@@ -271,7 +271,7 @@ export function chartImageFillPixelTransform(
   // A per-occurrence chain is sampled from the occurrence's physical frame,
   // which hosts pass as widthPt/heightPt to the shared loader.
   if (occurrence) return { effects: fill.blipEffects, duotone: fill.duotone ?? null, ...orientation };
-  const emuPerPixel = 914400 / chartImageFillEffectDpi(fill);
+  const emuPerPixel = EMU_PER_INCH / chartImageFillEffectDpi(fill);
   return {
     effects: fill.blipEffects, duotone: fill.duotone ?? null, emuPerPixelX: emuPerPixel, emuPerPixelY: emuPerPixel,
     ...orientation,
@@ -992,7 +992,7 @@ function collectChartMarkerImageFillResult(
         || (label?.showLegendKey ?? series.seriesDataLabels?.showLegendKey)
       );
       if (!hasContent || !classicDataLabelPointIsPainted(
-        chart, series, family, index, scatterHasNumericX, seriesIndex,
+        chart, series, family, index, scatterHasNumericX,
       )) continue;
       const direct = mergeChartLabelBoxes(label?.labelBox, series.seriesDataLabels?.labelBox);
       const usesCalloutRole = chartLabelBoxHasVisiblePaint(direct);
@@ -1019,7 +1019,7 @@ function collectChartMarkerImageFillResult(
       }
     }
     const labelKeyVisible = dataLabelLegendKeyCount(
-      chart, series, family, pointCount, scatterHasNumericX, markerContext, seriesIndex,
+      chart, series, family, pointCount, scatterHasNumericX, markerContext,
     ) > 0;
     const labelOverrides = new Map(
       (series.dataLabelOverrides ?? []).map(label => [label.idx, label]),
@@ -1029,7 +1029,7 @@ function collectChartMarkerImageFillResult(
       return !dataLabelIsDeleted(series.seriesDataLabels, label)
         && (label?.showLegendKey ?? series.seriesDataLabels?.showLegendKey ?? false) === true
         && classicDataLabelPointIsPainted(
-          chart, series, family, pointIndex, scatterHasNumericX, seriesIndex,
+          chart, series, family, pointIndex, scatterHasNumericX,
         );
     };
     const pointDrivenLegend = legendRanges[seriesIndex]?.pointDriven === true;
@@ -1119,6 +1119,15 @@ function collectChartMarkerImageFillResult(
             const styleIndex = variesByPoint ? pointIndex : sourceSeriesIndex;
             const decision = classicDataPointFillDecision(
               chart, series, point, styleIndex, pointIndex,
+            );
+            if (decision?.fillType === 'image') add(decision);
+          }
+          if (chart.chartType === 'ofPie') {
+            // The aggregate slice is painted as the point after the last one.
+            const aggregate = series.values.length;
+            const decision = classicDataPointFillDecision(
+              chart, series, pointOverrides.get(aggregate),
+              variesByPoint ? aggregate : sourceSeriesIndex, aggregate,
             );
             if (decision?.fillType === 'image') add(decision);
           }

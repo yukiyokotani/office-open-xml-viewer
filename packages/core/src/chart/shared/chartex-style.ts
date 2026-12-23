@@ -40,34 +40,10 @@ export function chartExStyleColor(
 }
 
 
-function chartExPaletteColor(
-  chart: ChartModel,
-  colors: ReadonlyArray<string | null | undefined>,
-  colorIndex: number,
-  _count: number,
-): string | null {
-  if (!colors.length) return null;
-  const method = chart.chartexColorStyleMethod;
-  const knownMethod = method === 'withinLinear'
-    || method === 'acrossLinear'
-    || method === 'withinLinearReversed'
-    || method === 'acrossLinearReversed';
-  // MS-ODRAWXML §2.8.4.1: unknown method strings have cycle semantics.
-  if (!knownMethod) return colors[colorIndex % colors.length] ?? null;
-  const within = method === 'withinLinear' || method === 'withinLinearReversed';
-  // The specification defines which base color linear methods use, but does
-  // not define the brightness range or color space. Preserve the authored
-  // color here instead of inventing an Office compatibility curve. Once an
-  // observed/approved rule exists, brightness belongs before styleClr/style
-  // matrix transforms in the shared parser model, not as a post-paint tweak.
-  return colors[within ? 0 : colorIndex % colors.length] ?? null;
-}
-
-
-function chartExSemanticFill(chart: ChartModel, index: number, count: number): string {
-  return (chart.chartexColorPalette
-      ? chartExPaletteColor(chart, chart.chartexColorPalette, index, count)
-      : null)
+function chartExSemanticFill(chart: ChartModel, index: number): string {
+  // The parser applies the Chart Colors method, so one entry belongs to each
+  // object index and the list cycles.
+  return chart.chartexColorPalette?.[index % (chart.chartexColorPalette.length || 1)]
     ?? chart.chartexAccents?.[index % (chart.chartexAccents.length || 1)]
     ?? CHARTEX_DEFAULT_PALETTE[index % CHARTEX_DEFAULT_PALETTE.length];
 }
@@ -81,7 +57,7 @@ export function chartExDataPointFill(
 ): string {
   return chartExStyleColor(chart, localStyle, 'fill', index, count)
     ?? chartExStyleColor(chart, chart.chartexDataPointStyle, 'fill', index, count)
-    ?? chartExSemanticFill(chart, index, count);
+    ?? chartExSemanticFill(chart, index);
 }
 
 
@@ -139,7 +115,7 @@ export function chartExMarkerPaint(
   if (legacyColor) return { fillType: 'solid', color: legacyColor };
   const linked = chartExStylePaintDecision(chart, linkedStyle, index, count);
   if (linked !== undefined) return linked;
-  return { fillType: 'solid', color: chartExSemanticFill(chart, index, count) };
+  return { fillType: 'solid', color: chartExSemanticFill(chart, index) };
 }
 
 
@@ -151,6 +127,7 @@ export function chartExDataPointPaint(
   legacyColor?: string | null,
   linkedStyle: ChartExStyle | null | undefined = chart.chartexDataPointStyle,
 ): Fill | null {
+  void count;
   // ChartEx direct CT_Series / CT_DataPoint `spPr` owns each fill atom: a
   // positive paint and an explicit `a:noFill` both replace the linked
   // dataPoint Chart Style fill, which supplies only an omitted fill. Unlike
@@ -162,7 +139,7 @@ export function chartExDataPointPaint(
   if (legacyColor) return { fillType: 'solid', color: legacyColor };
   const linked = chartStyleFillDecision(linkedStyle, index);
   if (linked !== undefined) return linked;
-  return { fillType: 'solid', color: chartExSemanticFill(chart, index, count) };
+  return { fillType: 'solid', color: chartExSemanticFill(chart, index) };
 }
 
 
@@ -359,9 +336,10 @@ export function resolveChartExPointFill(
   count: number,
   linkedStyle: ChartExStyle | null | undefined = chart.chartexDataPointStyle,
 ): Fill | null {
+  void count;
   const decision = chartExPointFillDecision(chart, series, point, index, linkedStyle);
   if (decision !== undefined) return decision;
-  return { fillType: 'solid', color: chartExSemanticFill(chart, index, count) };
+  return { fillType: 'solid', color: chartExSemanticFill(chart, index) };
 }
 
 

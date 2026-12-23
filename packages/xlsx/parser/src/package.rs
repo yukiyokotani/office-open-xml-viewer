@@ -1,5 +1,6 @@
 //! The XLSX package: one validated session, its operation and its worksheet policy.
 
+use crate::workbook::STYLES_PART;
 use crate::worksheet_resource_policy::WorksheetResourcePolicy;
 use ooxml_common::resource::OoxmlFormat;
 use ooxml_common::retained_package::{FormatPackage, RetainedPackage};
@@ -21,6 +22,9 @@ pub(crate) struct XlsxZip {
     /// Set when the policy is configured or when the first operation is
     /// attempted. After that, the policy is immutable.
     worksheet_policy_locked: bool,
+    /// The workbook's Styles part, set when the workbook is read. `None` for a
+    /// workbook without one.
+    pub(crate) styles_part: Option<String>,
 }
 
 impl FormatPackage for XlsxZip {
@@ -35,6 +39,7 @@ impl FormatPackage for XlsxZip {
             package,
             worksheet_policy: WorksheetResourcePolicy::default(),
             worksheet_policy_locked: false,
+            styles_part: Some(STYLES_PART.to_owned()),
         }
     }
 

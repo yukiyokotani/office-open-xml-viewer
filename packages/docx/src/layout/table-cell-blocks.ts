@@ -1,6 +1,6 @@
 import type { FlowFragment } from './flow-fragment.js';
 import type { ParagraphLayout } from './types.js';
-import { paragraphGapFoldOf, paragraphGapPt } from './paragraph-spacing.js';
+import { authoredParagraphSpacing, paragraphGapFoldOf, paragraphGapPt, type ParagraphGapFold } from './paragraph-spacing.js';
 import { paragraphFragmentAdvancePt } from './flow-fragment.js';
 import {
   resolveParagraphBorderEdges,
@@ -42,6 +42,8 @@ export interface TableCellBlockAcquisitionDependencies<State> {
   advanceState(state: State, advancePt: number): void;
   /** DocxCompatProfile.paragraphBorderBoxSplitsOnEdgeChange of the document. */
   splitsChangedBorderBox(state: State): boolean;
+  /** The document's paragraph gap fold. Absent: `maximum`. */
+  paragraphGapFold?(state: State): ParagraphGapFold;
 }
 
 export interface AcquireTableCellBlocksInput<State> {
@@ -149,8 +151,7 @@ export function resolveRetainedCellBlockPlacement(
     );
     if (block.kind === 'paragraph' && element?.type === 'paragraph') {
       const paragraph: ParagraphLayoutSource = element;
-      const blockBeforePt = block.spacing?.beforePt ?? 0;
-      const blockAfterPt = block.spacing?.afterPt ?? 0;
+      const { beforePt: blockBeforePt, afterPt: blockAfterPt } = authoredParagraphSpacing(block.spacing);
       const gapPt = previousParagraph
         ? paragraphGapPt(
             previousParagraph,
@@ -246,6 +247,7 @@ export function acquireTableCellBlocks<State>(
             ? nextElement : null,
           false,
           dependencies.splitsChangedBorderBox(cellState),
+          dependencies.paragraphGapFold?.(cellState),
         ),
       );
       blocks.push(block);

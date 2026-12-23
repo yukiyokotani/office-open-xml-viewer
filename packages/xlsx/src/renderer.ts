@@ -1,33 +1,22 @@
-import {
-  wrapSpreadsheetCellParagraph, layoutSpreadsheetCellRichLines,
-  type SpreadsheetCellRichSeg, type SpreadsheetCellRichLine,
-} from './spreadsheet-cell.js';
 import { ownValue } from '@silurus/ooxml-core/internal/own-key';
-import { inheritCellFontLanguage, usesJapaneseCellFonts } from './internal/cell-font-language.js';
+import { inheritCellFontLanguage } from './internal/cell-font-language.js';
 import { drawShapeStackedText } from './shape-stacked-text.js';
 import { cellXfAt, effectiveCellStyleIndex } from './internal/cell-style.js';
 import type { CjkLang } from '@silurus/ooxml-core';
-import { quoteCssFontFamily, scopeServedFontFamilies } from '@silurus/ooxml-core/internal/css-font-family';
-import { arabicFallbackGroup, containsArabicFallbackText } from '@silurus/ooxml-core/internal/font-stack';
 import {
   breakDrawingMlText, drawingMlTextRect, drawingMlLineHeight,
   drawingMlSpacedLineBox, drawingMlParagraphSpacing, drawingMlBlockTop, drawingMlLineX, paintDrawingMlLine,
   type DrawingMlInputRun,
 } from '@silurus/ooxml-core/internal/drawingml-text';
-import { containsCjkScript, fallbackFamilyList, fallbackScriptsOf, nonCjkFallbackGroups, type ScriptFallbackGroup } from '@silurus/ooxml-core/internal/script-preload-accumulator';
-import { activeFontSet, graphemeClusterOffsets, isHTMLCanvas, substituteEntryCoversText, type FontSubstituteScript } from '@silurus/ooxml-core';
-import { fontFamilyKey } from '@silurus/ooxml-core/internal/font-sources';
+import { graphemeClusterOffsets } from '@silurus/ooxml-core';
 import { chartFontSubstitutions, withChartFontSubstitutions } from '@silurus/ooxml-core/internal/chart-font-sources';
 import { buildStructuredStyleMap, type StructuredCellFormat } from './pivot-style.js';
 import { buildMergeCoverageIndex } from './merge-coverage-index.js';
 import type {
-  Worksheet, Styles, Cell, CellValue, CellFont, CellFill, Border, BorderEdge, CellXf,
-  ViewportRange, RenderViewportOptions, XlsxTextRunInfo,
-  Dxf,
-  Run, GradientFillSpec, ShapeInfo, ShapeHatchFill, ShapeImageFill, ShapeAnchor, ImageAnchor, ChartAnchor,
-  SlicerItem, SlicerStyle, SlicerElementStyle,
-  PhoneticRun, PhoneticProperties, PhoneticAlignment, Duotone, PathInfo,
-  XlsxLoadedFontSources,
+  Worksheet, Styles, Cell, CellFont, CellFill, Border, BorderEdge, CellXf, ViewportRange,
+  RenderViewportOptions, Dxf, GradientFillSpec, ShapeInfo, ShapeHatchFill, ShapeImageFill,
+  ShapeAnchor, ImageAnchor, ChartAnchor, SlicerItem, SlicerStyle, SlicerElementStyle, Duotone,
+  PathInfo, XlsxLoadedFontSources,
 } from './types.js';
 import type {
   Stroke,
@@ -37,18 +26,27 @@ import type {
 } from '@silurus/ooxml-core';
 import { blipEffectsMayExtendCoverage, blipPixelEffectsKey, imageEffectFrame, stretchedSourceFrame, type BlipEffect, type BlipPixelEffects } from '@silurus/ooxml-core';
 import { usesPathShade, trackPaintPath, currentStrokeBounds, chartImageFillStoreLookup, paintOptionalImagePlaceholder, pathFillModeOverlay, withDrawingMLShapeTransform, buildPresetGeometryFillPath } from '@silurus/ooxml-core';
-import { placePhoneticRuns } from './phonetic.js';
-import { resolveRegionalFormat, crispOffset, renderChart, renderSparkline, renderPresetShape, createAuxCanvas, PT_TO_PX, EMU_PER_PX, mathToMathML, rasterizeMathSvg, cachedTintedMathRaster, cjkLangFromCharset, genericClassFromSpreadsheetFamily, cjkFallbackChain, NON_CJK_SANS_FALLBACKS, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexToRgba, verticalTrLongMark, verticalVertGlyphReachable, drawEaVertRun, eaVertRunAdvance, applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent, lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader, drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd, type SparklineModel, type MathNode, type MathRenderer, type RasterizedMathSvg } from '@silurus/ooxml-core';
+import {
+  resolveRegionalFormat, crispOffset, renderChart, renderSparkline, renderPresetShape,
+  createAuxCanvas, PT_TO_PX, EMU_PER_INCH, EMU_PER_PX, mathToMathML, rasterizeMathSvg,
+  cachedTintedMathRaster, isCjkBreakChar, xlsxBorderDashArray, drawImageCropped, hexRgb,
+  hexToRgba, verticalTrLongMark, verticalVertGlyphReachable, drawEaVertRun, eaVertRunAdvance,
+  applyStroke, resolveFill, getConnectorAnchors, getCustGeomEndpoints, lineEndPaintExtent,
+  lineEndRetract, traceTrimmedPath, planPresetLeader, tracePlannedPresetLeader,
+  drawPresetLineEndArrows, EMU_PER_PT, type LineEndAnchors, type PathCmd as CorePathCmd,
+  type SparklineModel, type MathNode, type MathRenderer, type RasterizedMathSvg,
+} from '@silurus/ooxml-core';
 import {
   canvasPaintingFaceBox, canvasShapeFontBoxProbe, excelShapeSpacing, shapePaintingFaces, shapeRunLineRatios,
   type ShapeRunLineRatios,
 } from './shape-office-line.js';
-import { generalCharBudget, hashFillCount, numberCellMetric, numberTextFits, type NumberCellMetric, type NumberTextAdvance } from './internal/number-cell-width.js';
-import { fitGeneralNumber, formatCellValueWithColor, indexStyleNumFmts, type FormattedCell, type StyleNumFmtIndex } from './number-format.js';
+import {
+  formatCellValueWithColor, indexStyleNumFmts, type StyleNumFmtIndex,
+} from './number-format.js';
 import { symbolPaint, type SymbolPaint } from './symbol-paint.js';
-import { createSymbolFaceOracle, isSymbolFontFamily, type SymbolFaceOracle, type SymbolFaceOracleCache } from '@silurus/ooxml-core';
-import { beginCfPass, type CfContext, type CfResult, compileCf, evaluateCf } from './conditional-format.js';
-import { computeLineVisualOrder, cellBaseRtl, resolveCellBidi } from './bidi-line.js';
+import { isSymbolFontFamily } from '@silurus/ooxml-core';
+import { beginCfPass, type CfContext, compileCf, evaluateCf, textRules } from './conditional-format.js';
+import { cellBaseRtl, resolveCellBidi } from './bidi-line.js';
 import { formatA1, parseA1 } from './a1.js';
 import { drawStackedVerticalChar } from './vertical-text.js';
 import {
@@ -66,13 +64,44 @@ import { isOptionalImageUnavailable } from './internal/optional-image-fallback.j
 import { getWorksheetPolicy, inheritWorksheetPolicy } from './worksheet-policy-context.js';
 import { rotatedImageBounds } from './internal/image-anchor-transform.js';
 import {
-  COLUMN_PADDING_PX,
-  MDW_FALLBACK,
   colWidthToPx,
   pxToColWidth,
   rowHeightToPx,
   pxToRowHeight,
 } from './internal/grid-metrics.js';
+import type { RenderContext } from './render/context.js';
+import {
+  DEFAULT_FONT_FAMILY, installedFamiliesByContext, fontSourcesByContext, themeCellFontByContext,
+  bindXlsxCanvasFonts, symbolOracle, contextRegularAlias, contextSubstitutions, contextScoped,
+  pinXlsxGridGeometry, XlsxTextCoverage, fontStackFor, DEFAULT_FONT_SIZE,
+  getGridGeometryForWorksheet, cachedThemeCellFont, buildFont, cellFontFamilies,
+  SYMBOL_UNICODE_FAMILIES, cellIndentPx, indentSides,
+} from './render/cell-fonts.js';
+import {
+  vMetricPx, cellSymbolPaint, symbolRichRuns, richRunSegments, paintedSlots, phoneticSlotMeasure,
+  drawPhoneticBand, measureInFont, drawTextDecoLine, applyRunFont, cellBreaksLines,
+  unwrappedLineText, paintedCellRuns, wrapTextLines, layoutRichTextLines,
+  generalHorizontalAlignment, type RichCellGeom, breaksAtLineFeedsOnly, singleLineVerticalAnchor,
+  drawResolvedRichLine, fitNumberToCell, condenseToCell, numberPaintRoom, drawHashFill,
+  drawNonWrapRichText, drawWrappedPlainText, drawWrappedRichText, drawStackedRichRuns,
+  stackedRunsHeight, cellHorizontalAlignment, shrinksToFit, shrinkToCell,
+} from './render/cell-text.js';
+import {
+  tableRunFontColor, styleFontColor, richRunsWithTableColor, layeredCellFont,
+} from './render/table-style.js';
+import { fillDataBar, cellIconPad, paintCellIcon } from './render/conditional-format-visuals.js';
+import { drawCommentMarker } from './render/comment-marker.js';
+
+export {
+  bindXlsxCanvasFonts, bindXlsxWorksheetFonts, pinXlsxGridGeometry, type XlsxFontData,
+  XlsxTextCoverage, cssTailFor, fontStackFor, computeMdw, getMdwForWorksheet,
+  getGridGeometryForWorksheet, resolvedThemeCellFont,
+} from './render/cell-fonts.js';
+export {
+  drawPhoneticBand, wrapParagraphLines, layoutRichTextLines, generalHorizontalAlignment,
+  type RichCellGeom, drawResolvedRichLine, drawNonWrapRichText, drawWrappedPlainText,
+  drawWrappedRichText,
+} from './render/cell-text.js';
 
 export { colWidthToPx, pxToColWidth, rowHeightToPx, pxToRowHeight };
 
@@ -157,7 +186,7 @@ export function blipEffectFramePt(frame?: XlsxPictureEffectFrame): { widthPt: nu
   }
   // The srcRect window is stretched over the picture, so the full source
   // frame is the picture extent divided by the visible source fraction.
-  const full = stretchedSourceFrame(frame.cx / 12700, frame.cy / 12700, frame.srcRect, null);
+  const full = stretchedSourceFrame(frame.cx / EMU_PER_PT, frame.cy / EMU_PER_PT, frame.srcRect, null);
   return { widthPt: full.width, heightPt: full.height };
 }
 
@@ -208,344 +237,7 @@ export function imagePixelTransform(image: {
       }
     : image.duotone ?? null;
 }
-
-// A cell font naming no face paints the generic sans chain; no named face is
-// chosen in its place. The generic class of a named face comes from its
-// `<font><family>` record (§18.8.18), its CJK language from `<charset>`.
-// A family that an application font source (`LoadOptions.fonts`) actually
-// loaded for the authored face (Calibri → Carlito, …) follows it; that
-// optional route is threaded per worksheet/canvas below. No named face
-// inherits a substitute merely because its authored font is unavailable.
-// Arabic fallbacks enter a run's stack only when its text contains Arabic;
-// Noto Naskh Arabic also carries Latin glyphs, so putting it in every sans
-// stack would change the fallback class of ordinary Latin text.
-// The trailing non-CJK Noto faces (Hebrew / Thai / Devanagari, plus "Noto Sans"
-// for Cyrillic) extend the same per-glyph fallback idea to the other
-// non-Latin, non-CJK scripts: any such codepoint resolves to a real web font
-// (loaded opt-in from a font source) instead of an OS face or tofu. CJK is NOT
-// appended here — shared Han glyphs differ in shape per language, so the
-// correct Noto CJK is chosen per cell from the cell's font name; see
-// fontStackFor() / cssTailFor().
-// Viewer labels and standalone Unicode symbols keep their own sans stack.
-// They do not use the workbook's column metrics.
-const NON_CJK_SANS_TAIL = `"${NON_CJK_SANS_FALLBACKS[0]}", sans-serif, ${
-  NON_CJK_SANS_FALLBACKS.slice(1).map((n) => `"${n}"`).join(', ')}`;
-const DEFAULT_FONT_FAMILY = NON_CJK_SANS_TAIL;
-/** Shape-text families proven present in a canvas's realm
- * (RenderViewportOptions.installedFontFamilies). */
-const installedFamiliesByContext = new WeakMap<object, ReadonlySet<string>>();
-type NormalFontBinding = {
-  family: string | null;
-  hasDeclaredFace: boolean;
-  canvasMdw?: number;
-};
-const normalFontBindingByWorksheet = new WeakMap<Worksheet, NormalFontBinding>();
 export type { XlsxLoadedFontSources };
-type LoadedSubstitutions = XlsxLoadedFontSources['substitutions'];
-const NO_ALIASES: ReadonlyMap<string, string> = new Map();
-const fontSourcesByContext = new WeakMap<object, XlsxLoadedFontSources>();
-const fontSourcesByWorksheet = new WeakMap<Worksheet, XlsxLoadedFontSources>();
-const fontSourceFingerprints = new WeakMap<XlsxLoadedFontSources, string>();
-const fontSourceKeyByWorksheet = new WeakMap<Worksheet, string>();
-
-/** Content identity of a loaded snapshot: every ensure publishes a new
- *  snapshot object, so geometry invalidates only when the substitutions or
- *  aliases that stacks read actually changed. */
-function fontSourceFingerprint(sources: XlsxLoadedFontSources | undefined): string {
-  if (!sources) return '';
-  let key = fontSourceFingerprints.get(sources);
-  if (key === undefined) {
-    key = JSON.stringify([
-      [...sources.substitutions].map(([family, sub]) => [family, sub.family, sub.script ?? '']).sort(),
-      [...sources.regularAliases].sort(),
-      [...sources.families].sort(),
-    ]);
-    fontSourceFingerprints.set(sources, key);
-  }
-  return key;
-}
-
-function bindFontSources(worksheet: Worksheet, sources: XlsxLoadedFontSources | undefined): boolean {
-  const key = fontSourceFingerprint(sources);
-  const changed = (fontSourceKeyByWorksheet.get(worksheet) ?? '') !== key;
-  fontSourceKeyByWorksheet.set(worksheet, key);
-  if (sources) fontSourcesByWorksheet.set(worksheet, sources);
-  else fontSourcesByWorksheet.delete(worksheet);
-  return changed;
-}
-
-function regularAliasOf(sources: XlsxLoadedFontSources | undefined, name: string | null | undefined): string | undefined {
-  return name ? (sources?.regularAliases ?? NO_ALIASES).get(name.trim().toLocaleLowerCase('en-US')) : undefined;
-}
-type ResolvedThemeCellFont = {
-  family: string | null; weight: number;
-  /** The records of `family` when it is not the cell font's own name. */
-  fontData?: XlsxFontData;
-};
-/** The workbook's default font, `<fonts>[0]` (§18.8.23): a cell font naming
- *  no face paints with it, so its own records travel with its name. */
-type WorkbookDefaultFace = { readonly name: string; readonly data: XlsxFontData };
-type ThemeCellFontState = Pick<Worksheet, 'themeJapaneseMajorFont' | 'themeJapaneseMinorFont'> & {
-  japanese: boolean;
-  defaultFace?: WorkbookDefaultFace;
-  cache: Map<string, ResolvedThemeCellFont>;
-};
-// A live caller-owned canvas must not retain a worksheet's cell/resource graph
-// after workbook destruction or cache eviction. Bind only two theme names, the
-// session language snapshot, and at most eight resolved style combinations.
-const themeCellFontByContext = new WeakMap<object, ThemeCellFontState>();
-const themeCellFontByWorksheet = new WeakMap<Worksheet, ThemeCellFontState>();
-
-function bindThemeCellFontState(ctx: CanvasRenderingContext2D, worksheet: Worksheet): void {
-  const japanese = usesJapaneseCellFonts(worksheet);
-  let state = themeCellFontByWorksheet.get(worksheet);
-  const defaultName = worksheet.defaultFontFamily?.trim() || undefined;
-  if (!state || state.japanese !== japanese
-      || state.themeJapaneseMajorFont !== worksheet.themeJapaneseMajorFont
-      || state.themeJapaneseMinorFont !== worksheet.themeJapaneseMinorFont
-      || state.defaultFace?.name !== defaultName
-      || state.defaultFace?.data.family !== worksheet.defaultFontFamilyClass
-      || state.defaultFace?.data.charset !== worksheet.defaultFontCharset) {
-    state = { themeJapaneseMajorFont: worksheet.themeJapaneseMajorFont,
-      themeJapaneseMinorFont: worksheet.themeJapaneseMinorFont, japanese, cache: new Map(),
-      ...(defaultName ? { defaultFace: { name: defaultName, data: defaultFontData(worksheet) } } : {}) };
-    inheritCellFontLanguage(worksheet, state);
-    themeCellFontByWorksheet.set(worksheet, state);
-  }
-  themeCellFontByContext.set(ctx, state);
-}
-
-function bindNormalFontState(
-  worksheet: Worksheet,
-  fontSet: FontFaceSet | null, sources: XlsxLoadedFontSources | undefined,
-  measureCtx?: CanvasRenderingContext2D,
-): void {
-  const family = worksheet.defaultFontFamily
-    ? `${worksheet.defaultFontFamily.trim().toLocaleLowerCase('en-US')}:${
-      worksheet.defaultFontBold ? 700 : 400}:${worksheet.defaultFontItalic ? 'italic' : 'normal'}`
-    : null;
-  const hasDeclaredFace = worksheet.defaultFontFamily
-    ? hasDeclaredFamilyFace(worksheet.defaultFontFamily, fontSet) : false;
-  // A default font naming no face (a stylesheet that names none) still
-  // paints cells with its stack: MDW measures that stack too.
-  const canvasMdw = measureCtx && worksheet.defaultFontSize
-    ? computeMdw(worksheet.defaultFontFamily ?? '', worksheet.defaultFontSize,
-      sources?.substitutions, worksheet.defaultFontBold ? 700 : 400,
-      worksheet.defaultFontItalic ? 'italic' : 'normal', measureCtx,
-      regularAliasOf(sources, worksheet.defaultFontFamily), sources?.families,
-      defaultFontData(worksheet))
-    : undefined;
-  const next = { family, hasDeclaredFace, canvasMdw };
-  const old = normalFontBindingByWorksheet.get(worksheet);
-  // A popup can use another FontFaceSet for the same worksheet, and loaded
-  // faces can change. Either change can alter MDW while the worksheet's
-  // cached grid geometry still has the previous column widths.
-  if (!old || old.family !== next.family || old.hasDeclaredFace !== next.hasDeclaredFace
-      || old.canvasMdw !== next.canvasMdw) GridGeometry.invalidate(worksheet);
-  normalFontBindingByWorksheet.set(worksheet, next);
-}
-
-/** Bind a canvas's font state for a worksheet: its realm's font sources,
- * symbol oracle and shape-face presence are scoped to the canvas, not the
- * process: popups and workers have distinct FontFaceSets. */
-export function bindXlsxCanvasFonts(
-  ctx: CanvasRenderingContext2D,
-  worksheet: Worksheet,
-  installedFamilies?: ReadonlySet<string>,
-  fontSources?: XlsxLoadedFontSources,
-  symbolFaces?: SymbolFaceOracleCache,
-): void {
-  bindThemeCellFontState(ctx, worksheet);
-  // Symbol-font codes are judged in this context's realm: by the workbook's
-  // oracle, kept while the realm's faces are unchanged, or by one of this
-  // bind alone (core symbol-face.ts, symbol-face-cache.ts).
-  symbolFacesByContext.set(ctx, symbolFaces ? symbolFaces.oracleFor(ctx) : createSymbolFaceOracle(ctx));
-  if (bindFontSources(worksheet, fontSources)) GridGeometry.invalidate(worksheet);
-  if (fontSources) fontSourcesByContext.set(ctx, fontSources);
-  else fontSourcesByContext.delete(ctx);
-  const fontSet = (isHTMLCanvas(ctx.canvas) ? ctx.canvas.ownerDocument?.fonts : undefined)
-    ?? activeFontSet();
-  bindNormalFontState(worksheet, fontSet, fontSources, ctx);
-  if (installedFamilies) installedFamiliesByContext.set(ctx, installedFamilies);
-  else installedFamiliesByContext.delete(ctx);
-}
-
-const symbolFacesByContext = new WeakMap<object, SymbolFaceOracle>();
-
-/** The symbol oracle bound to `ctx` (bindXlsxCanvasFonts), or one of
- *  this context alone when it was never bound. */
-function symbolOracle(ctx: CanvasRenderingContext2D): SymbolFaceOracle {
-  let oracle = symbolFacesByContext.get(ctx);
-  if (!oracle) {
-    oracle = createSymbolFaceOracle(ctx);
-    symbolFacesByContext.set(ctx, oracle);
-  }
-  return oracle;
-}
-
-function contextRegularAlias(ctx: CanvasRenderingContext2D, name: string | null | undefined): string | undefined {
-  return regularAliasOf(fontSourcesByContext.get(ctx), name);
-}
-
-function contextSubstitutions(ctx: CanvasRenderingContext2D): LoadedSubstitutions | undefined {
-  return fontSourcesByContext.get(ctx)?.substitutions;
-}
-
-/** A font-family list bound to `ctx` with this realm's served families
- *  scoped: font sources register their faces under the workbook session's
- *  private families (core source-session.ts), never under the real names,
- *  so another open document's faces are never selected for this one. */
-function contextScoped(ctx: CanvasRenderingContext2D, families: string): string {
-  return scopeServedFontFamilies(families, fontSourcesByContext.get(ctx)?.families);
-}
-
-/** Bind a worksheet's font sources without a canvas (main-realm geometry). */
-export function bindXlsxWorksheetFonts(
-  worksheet: Worksheet, fontSources?: XlsxLoadedFontSources,
-): void {
-  if (bindFontSources(worksheet, fontSources)) GridGeometry.invalidate(worksheet);
-  bindNormalFontState(worksheet, activeFontSet(), fontSources);
-}
-
-/** Keep a viewer-owned column metric after local font binding. The main realm
- * owns hit testing; a worker may have a different FontFaceSet and must not
- * silently replace the scalar while rendering the same worksheet. */
-export function pinXlsxGridGeometry(worksheet: Worksheet, mdw?: number): void {
-  if (mdw === undefined) return;
-  if (!Number.isFinite(mdw) || mdw <= 0) {
-    throw new Error('XLSX maximum digit width must be a finite positive number');
-  }
-  GridGeometry.forWorksheet(worksheet, mdw);
-}
-
-/** The font data a SpreadsheetML `<font>` records for its face: `<family>`
- * (§18.8.18, ST_FontFamily §18.18.94) and `<charset>`. The stack is chosen
- * from these, never from the face name; a font without them takes the sans
- * class and the workbook's CJK fallback. */
-export interface XlsxFontData {
-  readonly family?: number;
-  readonly charset?: number;
-}
-
-/**
- * The script coverage of a text that chooses its font stack: which fallback
- * scripts it holds and whether a script-scoped substitute may paint it. It
- * does not depend on the face, so one text resolved under several faces (the
- * base context of a cluster continued by runs in other faces) is scanned once.
- * Each answer is computed on first use.
- */
-export class XlsxTextCoverage {
-  #cjk?: boolean;
-  #arabic?: boolean;
-  #greekCyrillic?: boolean;
-  #scripts?: ReturnType<typeof fallbackScriptsOf>;
-  readonly #substitute = new Map<FontSubstituteScript, boolean>();
-  constructor(readonly text: string) {}
-  get cjk(): boolean { return this.#cjk ??= containsCjkScript(this.text); }
-  get arabic(): boolean { return this.#arabic ??= containsArabicFallbackText(this.text); }
-  get greekCyrillic(): boolean {
-    return this.#greekCyrillic ??= /[\p{Script=Greek}\p{Script=Cyrillic}]/u.test(this.text);
-  }
-  get scripts(): ReturnType<typeof fallbackScriptsOf> { return this.#scripts ??= fallbackScriptsOf(this.text); }
-  /** Whether a loaded substitute (script-scoped or not) may paint this text. */
-  substituteCovers(entry: Readonly<{ script?: FontSubstituteScript }>): boolean {
-    if (!entry.script) return true;
-    let covers = this.#substitute.get(entry.script);
-    if (covers === undefined) {
-      covers = substituteEntryCoversText(entry, this.text, 'any');
-      this.#substitute.set(entry.script, covers);
-    }
-    return covers;
-  }
-}
-
-/**
- * CSS font-family TAIL (everything after the cell's named face) for an xlsx
- * cell. A cell font naming no face paints with the workbook's default font
- * (cachedThemeCellFont); with none here, it takes the generic sans chain. A
- * family that a font source loaded for the authored face
- * (`substitutions`, keyed per authored family; a script-scoped substitute only
- * for text of its script) leads the generic fallback of the face's class; no
- * other named face is substituted. For a CJK face the matching Noto CJK
- * leads so shared Han glyphs take the document language's shapes; see
- * core/fonts/scripts.ts. Exported for unit testing.
- */
-export function cssTailFor(
-  name: string | null | undefined,
-  fallback?: CjkLang,
-  substitutions?: LoadedSubstitutions,
-  text: string | XlsxTextCoverage = '',
-  fontData?: XlsxFontData,
-): string {
-  const coverage = typeof text === 'string' ? new XlsxTextCoverage(text) : text;
-  const authored = name?.trim() || null;
-  const cjk = authored ? cjkLangFromCharset(fontData?.charset) : null;
-  const generic = authored ? genericClassFromSpreadsheetFamily(fontData?.family) : null;
-  // The stack is assembled from tokens, never by splicing a joined string.
-  // The authored face's loaded substitute (design §3.6: data from loaded
-  // faces, no vendor table). A cell font naming no face has none.
-  const loaded = authored ? substitutions?.get(fontFamilyKey(authored)) : undefined;
-  const substitute = loaded && coverage.substituteCovers(loaded) ? loaded.family : undefined;
-  const serif = generic === 'serif';
-  const families: string[] = [];
-  if (cjk) {
-    // CJK Noto leads for the authored region (a native Noto CJK name a source
-    // serves under its distribution name leads it); Latin glyphs a CJK face
-    // lacks fall back by the matching generic class, never to an unrelated
-    // Office substitute.
-    if (substitute) families.push(substitute);
-    families.push(...cjkFallbackChain(cjk, serif ? 'serif' : 'sans').filter((family) => family !== substitute));
-  } else {
-    if (substitute) families.push(substitute);
-  }
-  // A CJK face's own region chain already precedes; the workbook's Han
-  // fallback joins only a non-CJK face.
-  const regional = !cjk && fallback ? cjkFallbackChain(fallback, serif ? 'serif' : 'sans') : [];
-  const classGroups = generic === 'mono' && !cjk ? [] : nonCjkFallbackGroups(serif ? 'serif' : 'sans');
-  const arabic: ScriptFallbackGroup[] = coverage.arabic ? [arabicFallbackGroup(serif)] : [];
-  const keyword = generic === 'mono' && !cjk ? 'monospace' : serif ? 'serif' : 'sans-serif';
-  // Use the host generic for the recorded class after the authored face
-  // and any loaded substitute. A script fallback installed for coverage
-  // can have wider digits, changing both the default font’s maximum digit width and
-  // which values fit in fixed columns. Promote only scripts in this cell.
-  const regionalGroup: ScriptFallbackGroup[] = regional.length ? [{ script: 'cjk', families: regional }] : [];
-  // The first group is also the Greek and Cyrillic coverage requested
-  // by ScriptPreloadAccumulator. Retain it ahead of the generic there.
-  const promote = !cjk && classGroups.length > 0 && coverage.greekCyrillic;
-  if (promote) families.push(...classGroups[0]!.families);
-  const rest = [...(promote ? classGroups.slice(1) : classGroups), ...regionalGroup, ...arabic];
-  // Each family appears once, at its first place.
-  const seen = new Set<string>();
-  const once = (names: readonly string[]) => names.filter((name) => !seen.has(name) && !!seen.add(name));
-  return fallbackFamilyList({
-    lead: once(families),
-    generic: keyword,
-    after: rest.map((group) => ({ script: group.script, families: once(group.families) })),
-  }, coverage.scripts);
-}
-
-/** Full CSS font-family list for a cell font name (named face first). The
- * consumer-selected region is relevant only to Han glyphs; authored CJK font
- * names remain authoritative for every string. */
-export function fontStackFor(
-  name: string | null | undefined,
-  cjkFallback?: CjkLang,
-  text: string | XlsxTextCoverage = '',
-  substitutions?: LoadedSubstitutions,
-  regularAlias?: string,
-  fontData?: XlsxFontData,
-): string {
-  const normalized = name?.trim();
-  const coverage = typeof text === 'string' ? new XlsxTextCoverage(text) : text;
-  const fallback = coverage.cjk ? cjkFallback : undefined;
-  const regularPart = regularAlias && regularAlias.toLocaleLowerCase('en-US') !== normalized?.toLocaleLowerCase('en-US')
-    ? `${quoteCssFontFamily(regularAlias)}, ` : '';
-  return normalized
-    ? `${quoteCssFontFamily(normalized)}, ${regularPart}${cssTailFor(normalized, fallback, substitutions, coverage, fontData)}`
-    : cssTailFor(null, fallback, substitutions, coverage);
-}
-
-const DEFAULT_FONT_SIZE = 11;
 // Fallback Max Digit Width when the workbook's default font isn't known.
 // Calibri 11 pt at 96 DPI ≈ 8 px (Canvas2D measurement), matching the EMU
 // offsets Excel 365 writes into <xdr:twoCellAnchor>. ECMA-376 §18.3.1.13
@@ -596,135 +288,6 @@ export function sheetAnchoredRectX(
 
 // Thin line drawn between frozen and scrollable areas
 const FREEZE_LINE_COLOR = '#7a7a7a';
-
-/** Measure the Max Digit Width (ECMA-376 §18.3.1.13) for an arbitrary font
- *  using Canvas2D. The maximum of `measureText('0'..'9').width` is taken.
- *  Round to integer CSS pixels, using Windows Excel as the layout reference
- *  independently of the viewer OS.
- *
- *  A bound worksheet caches the measured scalar for its current owner; each
- *  rebind refreshes it after font preflight, without retaining that Canvas.
- *  Direct calls measure afresh in the current realm. */
-export function computeMdw(
-  family: string, sizePt: number,
-  substitutions?: LoadedSubstitutions,
-  weight: 400 | 700 = 400,
-  style: 'normal' | 'italic' = 'normal',
-  ownerCtx?: CanvasRenderingContext2D,
-  regularAlias?: string,
-  servedFamilies?: ReadonlyMap<string, string>,
-  fontData?: XlsxFontData,
-): number {
-  const sizePx = sizePt * PT_TO_PX;
-  // A viewer-owned context resolves CSS faces in its own Document (which may
-  // be a popup). Direct calls without an owner use an off-DOM canvas.
-  const canvas = ownerCtx ? null : (typeof OffscreenCanvas !== 'undefined')
-    ? new OffscreenCanvas(1, 1)
-    : (typeof document !== 'undefined' ? document.createElement('canvas') : null);
-  const ctx = ownerCtx ?? canvas?.getContext('2d');
-  if (!ctx) return MDW_FALLBACK;
-  // Quote the family so multi-word names like "Meiryo UI" parse as one face.
-  const stylePrefix = weight !== 400 || style !== 'normal' ? `${style} ${weight} ` : '';
-  if (ownerCtx) ctx.save();
-  try {
-    ctx.font = `${stylePrefix}${sizePx}px ${scopeServedFontFamilies(
-      fontStackFor(family, undefined, '', substitutions, regularAlias, fontData),
-      servedFamilies)}`;
-    let mdw = 0;
-    for (const d of '0123456789') {
-      const w = ctx.measureText(d).width;
-      if (w > mdw) mdw = w;
-    }
-    return quantizeMdw(mdw);
-  } finally {
-    // The caller may continue measuring or painting with this same context.
-    if (ownerCtx) ctx.restore();
-  }
-}
-
-function quantizeMdw(widthPx: number): number {
-  return Math.round(widthPx) || MDW_FALLBACK;
-}
-
-function hasDeclaredFamilyFace(family: string, fontSet: FontFaceSet | null): boolean {
-  if (!fontSet || typeof fontSet[Symbol.iterator] !== 'function') return false;
-  const requested = family.trim().toLocaleLowerCase('en-US');
-  for (const face of fontSet) {
-    if (face.family.trim().replace(/^(['"])(.*)\1$/u, '$2').toLocaleLowerCase('en-US') === requested) return true;
-  }
-  return false;
-}
-
-/** Resolve the Max Digit Width from the workbook's default font face
- *  (`<fonts>[0]`, as Excel sizes columns). ECMA-376 §18.3.1.13 defines the
- *  source digit metric, measured on the face Canvas paints the cells with
- *  (the installed face, or an application font source's face), so column
- *  widths and painted text never disagree. A default font naming no face measures the stack its cells paint with; without a default
- *  font size (or a measuring context), use the conventional 8 px fallback. */
-export function getMdwForWorksheet(ws: Pick<Worksheet,
-  'defaultFontFamily' | 'defaultFontSize' | 'defaultFontBold' | 'defaultFontItalic'
-  | 'defaultFontFamilyClass' | 'defaultFontCharset'>): number {
-  if (!ws.defaultFontSize) return MDW_FALLBACK;
-  const weight = ws.defaultFontBold ? 700 : 400;
-  const style = ws.defaultFontItalic ? 'italic' : 'normal';
-  const boundFont = normalFontBindingByWorksheet.get(ws as Worksheet);
-  return boundFont?.canvasMdw ?? computeMdw(
-    ws.defaultFontFamily ?? '', ws.defaultFontSize,
-    fontSourcesByWorksheet.get(ws as Worksheet)?.substitutions,
-    weight,
-    style,
-    undefined,
-    regularAliasOf(fontSourcesByWorksheet.get(ws as Worksheet), ws.defaultFontFamily),
-    fontSourcesByWorksheet.get(ws as Worksheet)?.families,
-    defaultFontData(ws),
-  );
-}
-
-/** `<fonts>[0]`'s own font data: MDW measures the fallback cells paint with. */
-function defaultFontData(ws: Pick<Worksheet, 'defaultFontFamilyClass' | 'defaultFontCharset'>): XlsxFontData {
-  return { family: ws.defaultFontFamilyClass, charset: ws.defaultFontCharset };
-}
-
-/** Worksheet-lifetime geometry snapshot. Font loading completes before a
- * worksheet reaches paint; explicit model mutations invalidate this snapshot. */
-export function getGridGeometryForWorksheet(ws: Worksheet): GridGeometry {
-  return GridGeometry.forWorksheetMeasured(ws, () => getMdwForWorksheet(ws));
-}
-
-/** Convert a stored column-width value (ECMA-376 §18.3.1.13 `<col width>`, in
- *  "number of characters" = max digit widths) to CSS pixels.
- *
- *  This is the spec's file→pixel formula verbatim:
- *    `Truncate(((256 * width + Truncate(128 / MDW)) / 256) * MDW)`
- *  Note both truncations: the `Truncate(128 / MDW)` constant is computed and
- *  truncated *before* it is folded into the numerator (§18.3.1.13), then the
- *  whole expression is truncated to an integer pixel. Excel stores integer
- *  pixel column widths, so this yields exactly the width Excel renders. */
-/**
- * Fill a data-bar rectangle. Excel 2010+ dataBars default to a horizontal
- * gradient (`x14:dataBar@gradient="1"`): solid color on the left, fading
- * to an ~85%-tinted-to-white version on the right. We render with alpha
- * stops rather than literally mixing toward white so underlying cell
- * background (including zebra-striping or fills) shows through. With
- * `gradient="0"` the bar is drawn as a flat solid color.
- */
-function fillDataBar(
-  ctx: CanvasRenderingContext2D,
-  color: string,
-  x: number, y: number, w: number, h: number,
-  gradient: boolean,
-): void {
-  if (w <= 0 || h <= 0) return;
-  if (gradient) {
-    const grad = ctx.createLinearGradient(x, y, x + w, y);
-    grad.addColorStop(0, hexToRgba(color, 0.85));
-    grad.addColorStop(1, hexToRgba(color, 0.15));
-    ctx.fillStyle = grad;
-  } else {
-    ctx.fillStyle = hexToRgba(color);
-  }
-  ctx.fillRect(x, y, w, h);
-}
 
 /**
  * Fractional fg coverage for an ECMA-376 ST_PatternType (§18.8.22). Values are
@@ -1026,515 +589,17 @@ function buildGradientFill(
  *  agree on ref parsing (the shared form also tolerates `$`-absolute markers). */
 const parseA1Ref = parseA1;
 
-/**
- * Draw Excel's comment marker — a small filled triangle in the top-right
- * corner of the cell — coloured like Excel's default red indicator. Scales
- * with cell size but is clamped so it stays legible at small zoom.
- */
-function drawCommentMarker(
-  ctx: CanvasRenderingContext2D,
-  x: number, y: number, w: number, h: number,
-): void {
-  const size = Math.max(4, Math.min(8, Math.min(w, h) * 0.18));
-  ctx.save();
-  ctx.fillStyle = '#D40000';
-  ctx.beginPath();
-  ctx.moveTo(x + w - size, y);
-  ctx.lineTo(x + w, y);
-  ctx.lineTo(x + w, y + size);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-}
-
 /** Linear-interpolate two #RRGGBB values in RGB space at coverage fg weight. */
 function blendHex(fgHex: string, bgHex: string, fgCoverage: number): string {
   const fh = fgHex.replace('#', '');
   const bh = bgHex.replace('#', '');
-  const fr = parseInt(fh.slice(0, 2), 16);
-  const fg = parseInt(fh.slice(2, 4), 16);
-  const fb = parseInt(fh.slice(4, 6), 16);
-  const br = parseInt(bh.slice(0, 2), 16);
-  const bg = parseInt(bh.slice(2, 4), 16);
-  const bb = parseInt(bh.slice(4, 6), 16);
+  const [fr, fg, fb] = hexRgb(fh);
+  const [br, bg, bb] = hexRgb(bh);
   const c = Math.min(1, Math.max(0, fgCoverage));
   const r = Math.round(fr * c + br * (1 - c));
   const g = Math.round(fg * c + bg * (1 - c));
   const b = Math.round(fb * c + bb * (1 - c));
   return `rgb(${r},${g},${b})`;
-}
-
-/** Vertical pixel metric for cell text: point size → device px at the current
- *  cell scale `cs`. `factor` is the line-height / char-height multiplier (1.2
- *  for wrapped lines, 1.1 for stacked chars, 1.0 for decoration/baseline
- *  offsets). Centralizes the `* cs` factor so a new vertical-metric draw site
- *  can't silently omit it. (Glyph SIZE uses buildFont's floored variant.)
- *
- *  An authored family name cannot establish the selected face's font tables.
- *  Keep cell sizing independent of the former family-keyed correction table
- *  until Excel resource identity and line allocation are established. */
-function vMetricPx(sizePt: number, cs: number, factor = 1): number {
-  return Math.round(sizePt * PT_TO_PX * factor * cs);
-}
-
-/** Excel for Mac 16.113.2 and Windows Excel 16.0.20430 (Japanese UI,
- * with Japanese editing enabled on Windows) select the theme's Jpan face for
- * the whole scheme-marked cell, including Latin glyphs. Controlled Excel PDFs
- * covered minor/major, Calibri/Arial authored names, Latin/Japanese/mixed text,
- * regular/bold/italic, Gothic/Mincho themes, absent Jpan, and absent scheme.
- * Missing scheme or Jpan retained the authored name; major Light/Demibold
- * retained their named weight even with bold. Italic retained the theme family.
- *
- * SpreadsheetML name/scheme (§18.8.29/§18.8.35) and DrawingML's supplemental
- * font (CT_SupplementalFont) encode the choices, not Excel's UI/editing language.
- * This is observed Office behavior, not a normative rule for every locale.
- * Snapshot navigator.language starting with 'ja' when opening the workbook as
- * the declared proxy on every OS. Layout and paint keep that choice until the
- * workbook is re-opened, including sheets loaded later and worker projections.
- * Non-Japanese Windows UI remains unverified. Keeping the authored name for
- * non-ja viewers is library policy: default Office themes commonly include
- * Jpan. The proxy cannot recover a producer's different UI/editing language
- * from the workbook. */
-export function resolvedThemeCellFont(
-  font: Pick<CellFont, 'name' | 'scheme' | 'bold' | 'italic'>,
-  worksheet?: Pick<Worksheet, 'themeJapaneseMajorFont' | 'themeJapaneseMinorFont'>,
-): ResolvedThemeCellFont {
-  const fallback = { family: font.name, weight: font.bold ? 700 : 400 };
-  if (!usesJapaneseCellFonts(worksheet)) return fallback;
-  const themeFace = themeFaceForCellFont(font, worksheet);
-  if (!themeFace) return fallback;
-
-  // Library policy: the theme face takes the cell's requested weight, and
-  // CSS font matching picks the installed face of that weight or synthesizes
-  // it, the same for every face. Excel keeps a theme face's own Light or
-  // Regular weight for a bold cell and strokes it (Windows Excel 16.0.20430
-  // PDF controls: 2 Tr, em / 35); which weights a face has is not knowable
-  // from the document, so that rule is not reproduced.
-  return { family: themeFace, weight: fallback.weight };
-}
-
-function themeFaceForCellFont(
-  font: Pick<CellFont, 'scheme'>,
-  worksheet?: Pick<Worksheet, 'themeJapaneseMajorFont' | 'themeJapaneseMinorFont'>,
-): string | undefined {
-  return font.scheme === 'major' ? worksheet?.themeJapaneseMajorFont
-    : font.scheme === 'minor' ? worksheet?.themeJapaneseMinorFont : undefined;
-}
-
-function cachedThemeCellFont(font: CellFont, state?: ThemeCellFontState): ResolvedThemeCellFont {
-  const themeFace = state?.japanese && themeFaceForCellFont(font, state);
-  if (!state || !themeFace) {
-    // A font naming no face paints with the workbook's default font (CSV and
-    // a workbook whose font 0 names none keep the generic chain).
-    const unnamed = !font.name?.trim() ? state?.defaultFace : undefined;
-    return unnamed
-      ? { family: unnamed.name, weight: font.bold ? 700 : 400, fontData: unnamed.data }
-      : { family: font.name, weight: font.bold ? 700 : 400 };
-  }
-  // Two theme faces × four requested bold/italic combinations. Neither the
-  // cached values nor the state contain a reference back to the worksheet.
-  const key = `${font.scheme}:${font.bold ? 1 : 0}:${font.italic ? 1 : 0}`;
-  let selected = state.cache.get(key);
-  if (!selected) {
-    selected = resolvedThemeCellFont(font, state);
-    if (state.cache.size < 8) state.cache.set(key, selected);
-  }
-  return selected;
-}
-
-function buildFont(
-  ctx: CanvasRenderingContext2D, font: CellFont, cs = 1, cjkFallback?: CjkLang, text = '',
-  /** The font size in px: the painted one unless a measurement needs another. */
-  sizePx = Math.max(1, Math.round(font.size * PT_TO_PX * cs)),
-): string {
-  const style = font.italic ? 'italic ' : '';
-  const selected = cachedThemeCellFont(font, themeCellFontByContext.get(ctx));
-  const weight = selected.weight === 400 ? '' : `${selected.weight} `;
-  if ((font as SymbolCellFont).symbolUnicode) return `${style}${weight}${sizePx}px ${contextScoped(ctx, SYMBOL_UNICODE_FAMILIES)}`;
-  return `${style}${weight}${sizePx}px ${cellFontFamilies(ctx, font, cjkFallback, text)}`;
-}
-
-/** The CSS family list `font` paints `text` with in `ctx`: its face, or for a
- *  font naming no face the workbook default font (cachedThemeCellFont). */
-function cellFontFamilies(ctx: CanvasRenderingContext2D, font: CellFont, cjkFallback?: CjkLang, text = ''): string {
-  const selected = cachedThemeCellFont(font, themeCellFontByContext.get(ctx));
-  return contextScoped(ctx, fontStackFor(
-    selected.family, cjkFallback, text,
-    contextSubstitutions(ctx),
-    contextRegularAlias(ctx, selected.family),
-    // The style font's records describe its own face only.
-    selected.fontData
-      ?? (selected.family?.trim() === font.name?.trim() ? { family: font.family, charset: font.charset } : undefined),
-  ));
-}
-
-/** A cell or run font whose text converted from a symbol encoding
- *  (symbol-paint.ts): it keeps the authored face's size and line metrics but
- *  paints in {@link SYMBOL_UNICODE_FAMILIES}. Renderer-internal. */
-type SymbolCellFont = CellFont & { readonly symbolUnicode?: true };
-/** A rich run whose text is already in its painted form, flagged when that
- *  form paints in the Unicode fallback face. Renderer-internal. */
-type SymbolRun = Run & {
-  readonly symbolUnicode?: true;
-  /** The painted form of each authored code point of the run, in order (a
-   *  conversion may add VS15; an authored VS15 is its own code point). */
-  readonly slots?: readonly string[];
-};
-
-/** The Unicode fallback face of converted symbol text: the sans class tail
- *  without the authored symbol family or its substitute (a symbol cmap would
- *  re-read a converted U+0020..U+00FF target as its own code). */
-const SYMBOL_UNICODE_FAMILIES = DEFAULT_FONT_FAMILY;
-
-/** A cell value (or any text authored in one cell font) as it paints
- *  (symbol-paint.ts). In one face: `text` in `font`, and `paint` gives the
- *  painted form of any substring. In two faces (a partial symbol face):
- *  `runs` are its stretches in painted form, each inheriting `font` and
- *  flagged where it paints in the Unicode face; `text`/`font` then describe
- *  the joined text only for logic that does not measure (hard breaks, bidi). */
-interface CellPaint {
-  readonly text: string;
-  readonly font: CellFont;
-  readonly paint: SymbolPaint['paint'];
-  readonly runs?: Run[];
-}
-
-function cellSymbolPaint(
-  ctx: CanvasRenderingContext2D, font: CellFont, text: string, cs = 1, cjkFallback?: CjkLang,
-): CellPaint {
-  // Only a symbol-encoded face (never an already converted font) is judged;
-  // every other cell pays one family test.
-  const family = cachedThemeCellFont(font, themeCellFontByContext.get(ctx)).family;
-  if (!text || (font as SymbolCellFont).symbolUnicode || !isSymbolFontFamily(family)) {
-    return { text, font, paint: (value) => value };
-  }
-  const painted = symbolPaint(symbolOracle(ctx), text, family, buildFont(ctx, font, cs, cjkFallback, text),
-    () => buildFont(ctx, { ...font, size: 24, symbolUnicode: true } as SymbolCellFont, 1));
-  const { segments, paint } = painted;
-  if (segments.length === 1) {
-    return {
-      text: paint(text),
-      font: segments[0]!.unicode ? { ...font, symbolUnicode: true } as SymbolCellFont : font,
-      paint,
-    };
-  }
-  return {
-    text: paint(text), font, paint,
-    runs: segments.map((segment): SymbolRun => {
-      const slots = [...segment.authored].map(paint);
-      return segment.unicode ? { text: slots.join(''), symbolUnicode: true, slots } : { text: slots.join(''), slots };
-    }),
-  };
-}
-
-/** Rich runs in their painted form (cellSymbolPaint per run, in the run's
- *  resolved font; a run needing two faces splits); the input array itself
- *  when no run changes. */
-function symbolPaintRuns(
-  ctx: CanvasRenderingContext2D, runs: Run[], baseFont: CellFont, cs = 1, cjkFallback?: CjkLang,
-): Run[] {
-  let out: Run[] | undefined;
-  runs.forEach((run, index) => {
-    const font = applyRunFont(baseFont, run);
-    const painted = cellSymbolPaint(ctx, font, run.text, cs, cjkFallback);
-    if (!painted.runs && painted.text === run.text && painted.font === font) {
-      out?.push(run);
-      return;
-    }
-    out ??= runs.slice(0, index);
-    if (painted.runs) {
-      for (const piece of painted.runs as SymbolRun[]) {
-        out.push({ ...run, text: piece.text, slots: piece.slots,
-          ...(piece.symbolUnicode ? { symbolUnicode: true } : {}) } as SymbolRun);
-      }
-      return;
-    }
-    const slots = [...run.text].map(painted.paint);
-    const next: SymbolRun = painted.font === font
-      ? { ...run, text: painted.text, slots }
-      : { ...run, text: painted.text, symbolUnicode: true, slots };
-    out.push(next);
-  });
-  return out ?? runs;
-}
-
-/**
- * A cell value that paints in more than one face because of a symbol-encoded
- * face, as painted runs; undefined for any other value. That is a rich value
- * with a run in a symbol-encoded face (its codes are judged against its own
- * face), or a plain value in a partial symbol face (`plain.runs`). Such a
- * value is measured and painted run by run on every path: overflow,
- * shrink-to-fit, fill and distributed alignment, rotated and stacked text,
- * wrapping, the automatic row height, the virtualized overflow pre-pass and
- * the phonetic band. Other rich values keep the established measurement of
- * their joined text in the cell font (library simplification).
- */
-function symbolRichRuns(
-  ctx: CanvasRenderingContext2D, runs: Run[] | undefined, baseFont: CellFont, cs = 1, cjkFallback?: CjkLang,
-  plain?: CellPaint,
-): Run[] | undefined {
-  if (!runs?.length) return plain?.runs;
-  const state = themeCellFontByContext.get(ctx);
-  const symbolic = runs.some((run) => isSymbolFontFamily(cachedThemeCellFont(applyRunFont(baseFont, run), state).family));
-  return symbolic ? symbolPaintRuns(ctx, runs, baseFont, cs, cjkFallback) : undefined;
-}
-
-/** Painted runs as measured segments of one line (line breaks read as spaces). */
-function richRunSegments(
-  ctx: CanvasRenderingContext2D, runs: readonly Run[], baseFont: CellFont, cs: number, cjkFallback?: CjkLang,
-): RichSeg[] {
-  const previous = ctx.font;
-  const segs = runs.map((run) => {
-    const font = applyRunFont(baseFont, run);
-    const text = run.text.replace(/\n/gu, ' ');
-    ctx.font = buildFont(ctx, vertAlignDrawFont(font), cs, cjkFallback, text);
-    return { text, font, width: ctx.measureText(text).width };
-  });
-  ctx.font = previous;
-  return segs;
-}
-
-/** The painted slots of runs, one per authored code point (as recorded
- *  when the run was painted; an unchanged run is its own code points), with
- *  their fonts. */
-function paintedSlots(runs: readonly Run[], baseFont: CellFont): { text: string; font: CellFont }[] {
-  return runs.flatMap((run) => {
-    const font = applyRunFont(baseFont, run);
-    return ((run as SymbolRun).slots ?? [...run.text]).map((text) => ({ text, font }));
-  });
-}
-
-/** Width of the authored code points `start .. start + [...text].length` of
- *  a value painted as `runs`, each stretch in its own font. */
-function slotRangeWidth(
-  ctx: CanvasRenderingContext2D, slots: readonly { text: string; font: CellFont }[],
-  start: number, count: number, cs: number, cjkFallback?: CjkLang,
-): number {
-  const previous = ctx.font;
-  let width = 0;
-  let index = start;
-  const end = Math.min(slots.length, start + count);
-  while (index < end) {
-    const font = slots[index]!.font;
-    let text = '';
-    while (index < end && slots[index]!.font === font) text += slots[index++]!.text;
-    ctx.font = buildFont(ctx, vertAlignDrawFont(font), cs, cjkFallback, text);
-    width += ctx.measureText(text).width;
-  }
-  ctx.font = previous;
-  return width;
-}
-
-/** The phonetic base-span measure of a value painted as runs: a span of
- *  authored code points measured slot by slot in their own fonts. */
-function phoneticSlotMeasure(
-  ctx: CanvasRenderingContext2D, runs: readonly Run[], baseFont: CellFont, cs: number, cjkFallback?: CjkLang,
-): (text: string, start: number) => number {
-  const slots = paintedSlots(runs, baseFont);
-  return (text, start) => slotRangeWidth(ctx, slots, start, [...text].length, cs, cjkFallback);
-}
-
-/** Width of `text` painted in `font` (in its painted form, in one or more
- *  faces), restoring the context font. */
-function measureCellText(
-  ctx: CanvasRenderingContext2D, font: CellFont, text: string, cs: number, cjkFallback?: CjkLang,
-): number {
-  const painted = cellSymbolPaint(ctx, font, text, cs, cjkFallback);
-  if (painted.runs) {
-    return richRunSegments(ctx, painted.runs, font, cs, cjkFallback).reduce((sum, seg) => sum + seg.width, 0);
-  }
-  const previous = ctx.font;
-  ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text);
-  const width = ctx.measureText(painted.text).width;
-  ctx.font = previous;
-  return width;
-}
-
-/**
- * Draw the furigana (phonetic-hint) band across the top of a cell
- * (ECMA-376 §18.4.6 `<rPh>` / §18.4.3 `<phoneticPr>`).
- *
- * The caller must have already set the clip to the cell rect and drawn the base
- * text; this stamps the small reading glyphs ABOVE the base text, sitting in the
- * top strip Excel reserves when a phonetic row is auto-fitted (that expanded
- * height is already stored in the row's `ht`, so we never grow the row here —
- * we draw within the existing rectangle, which clips an over-tall reading the
- * same way Excel clips when a manual height is too small).
- *
- * `phoneticPr.fontId` (§18.18.32) selects the reading font from the style sheet;
- * out of bounds falls back to font 0 (§18.4.3). `alignment` (§18.18.56) and
- * `type` (§18.18.57) default to `left` / `fullwidthKatakana` when absent.
- * `baseLeftX` is the sheet-x of the base text's first glyph — the phonetic
- * band is positioned relative to the base glyphs it annotates.
- */
-export function drawPhoneticBand(
-  ctx: CanvasRenderingContext2D,
-  runs: readonly PhoneticRun[],
-  pr: PhoneticProperties | undefined,
-  baseText: string,
-  baseFontStr: string,
-  styles: Styles,
-  baseLeftX: number,
-  cellTopY: number,
-  cs: number,
-  color: string,
-  cjkFallback?: CjkLang,
-  /** Width of a base-text span (its code-point offset `start`) as it
-   *  paints (symbol-paint.ts); default: the span in `baseFontStr`. */
-  baseMeasure?: (text: string, start: number) => number,
-): void {
-  if (runs.length === 0) return;
-  // §18.4.3: fontId selects the reading font; out of bounds → font 0.
-  const fontId = pr?.fontId ?? 0;
-  const phFont: CellFont | undefined = styles.fonts[fontId] ?? styles.fonts[0];
-  if (!phFont) return;
-  const alignment: PhoneticAlignment = pr?.alignment ?? 'left';
-
-  ctx.save();
-  ctx.textBaseline = 'top';
-  ctx.textAlign = 'left';
-  ctx.fillStyle = color;
-  // Each reading paints in the reading font like any cell text, in its
-  // painted form and, in a partial symbol face, stretch by stretch
-  // (symbol-paint.ts): measured and painted piece by piece.
-  const pieces = (text: string): { text: string; font: CellFont }[] => {
-    const painted = cellSymbolPaint(ctx, phFont, text, cs, cjkFallback);
-    return painted.runs
-      ? painted.runs.map((run) => ({ text: run.text, font: applyRunFont(painted.font, run) }))
-      : [{ text: painted.text, font: painted.font }];
-  };
-  const widthOf = (parts: readonly { text: string; font: CellFont }[]) => parts.reduce((sum, part) => {
-    ctx.font = buildFont(ctx, part.font, cs, cjkFallback, part.text);
-    return sum + ctx.measureText(part.text).width;
-  }, 0);
-  /** Paints the pieces from `x`, returning the pen after them. */
-  const paintPieces = (parts: readonly { text: string; font: CellFont }[], x: number, yy: number): number => {
-    let pen = x;
-    for (const part of parts) {
-      ctx.font = buildFont(ctx, part.font, cs, cjkFallback, part.text);
-      ctx.fillText(part.text, pen, yy);
-      pen += ctx.measureText(part.text).width;
-    }
-    return pen;
-  };
-
-  // Sit the reading just below the cell's top padding.
-  const y = cellTopY + Math.round(2 * cs);
-
-  if (alignment === 'noControl') {
-    // §18.18.56 noControl: NOT per word — lay the readings out left-to-right
-    // from the base text's left edge, each at its own natural (reading-font)
-    // width, in run order.
-    let cursor = baseLeftX;
-    for (const run of runs) cursor = paintPieces(pieces(run.text), cursor, y);
-    ctx.restore();
-    return;
-  }
-
-  // Per-word (left / center / distributed): position each hint over its base
-  // span using BASE-font advances (so the band lines up with the glyphs it
-  // annotates). `baseFontStr` is the font string the base text was drawn with.
-  const placed = placePhoneticRuns(runs, baseText, baseLeftX, alignment, (s, start) =>
-    baseMeasure ? baseMeasure(s, start) : measureInFont(ctx, s, baseFontStr),
-  );
-
-  for (const p of placed) {
-    // Gaps per authored reading character; widths of the painted form.
-    const cps = [...p.text];
-    const parts = pieces(p.text);
-    const naturalW = widthOf(parts);
-    if (p.spread === 'distribute' && cps.length > 1 && naturalW < p.width) {
-      // §18.18.56 distributed: spread the reading glyphs so the first hugs the
-      // left edge and the last the right edge of the base span.
-      const extra = (p.width - naturalW) / (cps.length - 1);
-      try { (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = `${extra}px`; } catch { /* ignore */ }
-      paintPieces(parts, p.x, y);
-      try { (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = '0px'; } catch { /* ignore */ }
-    } else if (p.spread === 'center') {
-      // §18.18.56 center: centre the natural reading width over the base span.
-      paintPieces(parts, p.x + (p.width - naturalW) / 2, y);
-    } else {
-      // §18.18.56 left: left-justified at the base span's left edge.
-      paintPieces(parts, p.x, y);
-    }
-  }
-  ctx.restore();
-}
-
-/** Measure `s` under `fontStr`, restoring the caller's current font afterward. */
-function measureInFont(ctx: CanvasRenderingContext2D, s: string, fontStr: string): number {
-  const prev = ctx.font;
-  ctx.font = fontStr;
-  const w = ctx.measureText(s).width;
-  ctx.font = prev;
-  return w;
-}
-
-/**
- * Stroke a single or double horizontal text-decoration line
- * (underline / strikethrough). ECMA-376 §18.4.13 ST_UnderlineValues
- * "double" / "doubleAccounting" both render as two parallel lines with a
- * small gap. The two strokes straddle the requested baseline ±1px so the
- * pair reads as a ~3px-thick rule and the visual centre matches Excel.
- */
-function drawTextDecoLine(
-  ctx: CanvasRenderingContext2D,
-  x1: number, x2: number, y: number,
-  color: string, double: boolean,
-  dpr = 1,
-): void {
-  ctx.save();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 0.5;
-  ctx.beginPath();
-  // crispOffset snaps each horizontal stroke onto the device pixel grid so the
-  // 0.5-px rule renders crisp at any dpr (matches docx/pptx underline/strike).
-  if (double) {
-    const yUp = y - 1, yDn = y + 1;
-    const yu = yUp + crispOffset(yUp, 0.5, dpr);
-    const yd = yDn + crispOffset(yDn, 0.5, dpr);
-    ctx.moveTo(x1, yu); ctx.lineTo(x2, yu);
-    ctx.moveTo(x1, yd); ctx.lineTo(x2, yd);
-  } else {
-    const ys = y + crispOffset(y, 0.5, dpr);
-    ctx.moveTo(x1, ys); ctx.lineTo(x2, ys);
-  }
-  ctx.stroke();
-  ctx.restore();
-}
-
-/**
- * Resolve a Run's font against a base Font. Per ECMA-376, a run's <rPr>
- * completely specifies bold/italic/underline/strike for that run, while
- * size/name fall back to the base when omitted. A run with no <rPr>
- * (run.font undefined) inherits the base entirely. An <rPr> without a
- * <color> is automatic (black) rather than the cell's color: Excel draws
- * such a run black even in a red cell.
- */
-function applyRunFont(base: CellFont, run: Run): CellFont {
-  const font = authoredRunFont(base, run);
-  return (run as SymbolRun).symbolUnicode ? { ...font, symbolUnicode: true } as SymbolCellFont : font;
-}
-
-function authoredRunFont(base: CellFont, run: Run): CellFont {
-  const rf = run.font;
-  if (!rf) return base;
-  return {
-    bold: rf.bold,
-    italic: rf.italic,
-    underline: rf.underline,
-    underlineStyle: rf.underlineStyle,
-    strike: rf.strike,
-    size: rf.size ?? base.size,
-    color: rf.color ?? null,
-    name: rf.name ?? base.name,
-    // A run naming its own face carries that face's records; one without
-    // `<rFont>` keeps the cell face and its records.
-    ...(rf.name
-      ? { family: rf.family, charset: rf.charset }
-      : { family: base.family, charset: base.charset }),
-    vertAlign: rf.vertAlign,
-  };
 }
 
 function resolveXf(styles: Styles, styleIndex: number): { font: CellFont; fill: CellFill; border: Border; xf: CellXf } {
@@ -1547,698 +612,6 @@ function resolveXf(styles: Styles, styleIndex: number): { font: CellFont; fill: 
   return { font, fill, border, xf };
 }
 
-/**
- * Whether a cell value is laid out in lines: under Wrap Text (§18.8.1), which
- * is what lets a SpreadsheetML value break at all, or as a text whose line
- * feeds are the boundaries of its content (`explicitBreaks`: the paragraphs
- * and line breaks of an OpenDocument cell). Every other value is one line
- * ({@link unwrappedLineText}).
- */
-function cellBreaksLines(cell: Cell, xf: CellXf): boolean {
-  return xf.wrapText || (cell.value.type === 'text' && cell.value.explicitBreaks === true);
-}
-
-/**
- * The text of a value that is one line ({@link cellBreaksLines}) as it is
- * painted: a line feed neither breaks the line nor takes room. Excel paints
- * the text "top<LF>bottom" without Wrap Text as "topbottom" and the format
- * `"USD"<LF>0` as "USD12345", whatever the row height and vertical alignment
- * (control workbooks, issue #2592). The value itself, as `onTextRun` reports
- * it, keeps its line feeds.
- */
-function unwrappedLineText(text: string): string {
-  return text.includes('\n') ? text.replace(/\n/g, '') : text;
-}
-
-/** {@link unwrappedLineText} for rich runs; a run of line feeds alone goes. */
-function unwrappedLineRuns(runs: Run[]): Run[] {
-  if (!runs.some((run) => run.text.includes('\n'))) return runs;
-  return runs.map((run) => ({ ...run, text: unwrappedLineText(run.text) })).filter((run) => run.text !== '');
-}
-
-/** The rich runs a cell paints: those of its text, on one line unless the
- *  value breaks lines ({@link cellBreaksLines}). */
-function paintedCellRuns(cell: Cell, breaksLines: boolean): Run[] | undefined {
-  const runs = cell.value.type === 'text' ? cell.value.runs : undefined;
-  return runs && !breaksLines ? unwrappedLineRuns(runs) : runs;
-}
-
-/** The lines of a value that breaks lines: each line feed starts a line, and
- *  a line too wide for `maxWidth` breaks again. */
-function wrapTextLines(
-  ctx: CanvasRenderingContext2D, text: string, maxWidth: number,
-  measureWidth?: (value: string) => number,
-): string[] {
-  // No width to break at: the lines are those the line feeds make. Fitting
-  // them to an unbounded width would measure every prefix of every line.
-  if (maxWidth === Infinity) return text.split('\n');
-  const lines: string[] = [];
-  for (const paragraph of text.split('\n')) {
-    lines.push(...wrapParagraphLines(ctx, paragraph, maxWidth, measureWidth));
-  }
-  return lines;
-}
-
-/** SpreadsheetML `wrapText` uses the shared cell host hook. It retains cell
- * overflow and terminal-space policy; DrawingML text boxes use the distinct
- * `a:txBody` break phase below in `drawShapeText`. */
-export function wrapParagraphLines(
-  ctx: CanvasRenderingContext2D, paragraph: string, maxWidth: number,
-  measureWidth: (value: string) => number = (value) => ctx.measureText(value).width,
-): string[] {
-  return wrapSpreadsheetCellParagraph(paragraph, maxWidth, measureWidth);
-}
-
-type RichSeg = SpreadsheetCellRichSeg<CellFont>;
-type RichLine = SpreadsheetCellRichLine<CellFont>;
-
-/** Font-resolving adapter for SpreadsheetML rich shared-string lines. */
-export function layoutRichTextLines(
-  ctx: CanvasRenderingContext2D,
-  runs: Run[],
-  baseFont: CellFont,
-  cs: number,
-  maxWidth: number,
-  cjkFallback?: CjkLang,
-): RichLine[] {
-  return layoutSpreadsheetCellRichLines(
-    ctx, runs, baseFont, maxWidth, applyRunFont,
-    (font, text) => {
-      ctx.font = buildFont(ctx, vertAlignDrawFont(font), cs, cjkFallback, text);
-    },
-    DEFAULT_FONT_SIZE,
-  );
-}
-
-/** ECMA-376 §18.18.40 `general` horizontal alignment: text is left-aligned,
- *  numbers (including dates and times) right-aligned, and booleans centered.
- *  Parsers represent `general` as an absent `alignH`. */
-export function generalHorizontalAlignment(type: CellValue['type']): 'left' | 'right' | 'center' {
-  if (type === 'number') return 'right';
-  if (type === 'bool') return 'center';
-  return 'left';
-}
-
-/** Cell geometry + alignment shared by the rich-text draw helpers (wrap and
- *  non-wrap). `alignH`/`alignV` accept the raw `xf` strings; any value other
- *  than `right`/`center` anchors left, and other than `top`/`center` anchors
- *  bottom (matching the legacy single-line path's handling of `justify` /
- *  `centerContinuous` / etc.). */
-export interface RichCellGeom {
-  alignH: string;
-  alignV: string;
-  /** Cell top-left in canvas px (merge span included). */
-  cx: number;
-  cy: number;
-  cellW: number;
-  cellH: number;
-  /** Left text inset (paddingX + indent) and the symmetric paddings. */
-  leftPad: number;
-  paddingX: number;
-  paddingY: number;
-  /** The value breaks only at its line feeds, never at the cell width (see
-   *  {@link breaksAtLineFeedsOnly}). */
-  lineFeedsOnly?: boolean;
-}
-
-/**
- * Whether a value that breaks lines ({@link cellBreaksLines}) does so only at
- * its line feeds. A number does not wrap: Excel shows `00" "000`, a long date
- * and `"Total amount: "0` on one line with Wrap Text on, and the two lines of
- * `"USD"<LF>0` (control workbooks, issue #2592). A text of explicit breaks
- * without Wrap Text is the other case.
- */
-function breaksAtLineFeedsOnly(cell: Cell, xf: CellXf): boolean {
-  return cell.value.type === 'number' || !xf.wrapText;
-}
-
-/** The width a value that breaks lines breaks them at. */
-function wrapWidth(geom: RichCellGeom): number {
-  return geom.lineFeedsOnly ? Infinity : geom.cellW - geom.leftPad - geom.paddingX;
-}
-
-/** Underline / strike decoration y for a run on a line, given the line's text
- *  baseline and its `textY`. With a `'top'` baseline `textY` is the line top, so
- *  the underline sits a full text height below it and the strike near mid-height;
- *  `'middle'` / `'bottom'` shift relative to the centre / bottom baseline. The
- *  caller adds any super/subscript `yShift`. One function so the single-line and
- *  multi-line paths place decorations identically.
- *
- *  The 0.55 / 0.35 / 0.5 font-size fractions (repeated by the single-run cell
- *  path in renderQuadrant) are library policy dating from the initial xlsx
- *  underline/strike support: SpreadsheetML `<u>` / `<strike>` (§18.4.13 /
- *  §18.4.10) give no geometry and no Excel measurement is recorded. The
- *  face's own OpenType post.underlinePosition / OS/2.yStrikeoutPosition are
- *  not observable through Canvas, so every face takes this geometry. */
-function decoYForBaseline(baseline: CanvasTextBaseline, textY: number, rSizePx: number): { underline: number; strike: number } {
-  if (baseline === 'middle') return { underline: textY + Math.round(rSizePx * 0.55), strike: textY };
-  if (baseline === 'bottom') return { underline: textY + 1, strike: textY - Math.round(rSizePx * 0.35) };
-  return { underline: textY + rSizePx + 1, strike: textY + Math.round(rSizePx * 0.5) };
-}
-
-/** Resolve the vertical anchor for content that lays out as exactly one line.
- *  ECMA-376 Part 1 §18.8.1 makes wrapText a line-wrapping switch, while
- *  §18.18.88 defines vertical alignment over the cell height. A wrap-enabled
- *  value that still fits on one line therefore uses the same top/middle/bottom
- *  anchor as an unwrapped value; only a genuinely multi-line result owns a
- *  line-box block. */
-function singleLineVerticalAnchor(geom: RichCellGeom): {
-  baseline: CanvasTextBaseline;
-  textY: number;
-} {
-  const { alignV, cy, cellH, paddingY } = geom;
-  if (alignV === 'top') return { baseline: 'top', textY: cy + paddingY };
-  if (alignV === 'center') return { baseline: 'middle', textY: cy + cellH / 2 };
-  return { baseline: 'bottom', textY: cy + cellH - paddingY };
-}
-
-/** The draw font for a run/segment: super/subscript renders at ~65% size
- *  (ECMA-376 §18.4.14 vertAlign / ST_VerticalAlignRun §22.9.2.17); everything
- *  else keeps its declared size. The *base* size still governs line height and
- *  the baseline shift — only the glyph (and the width it occupies) shrinks. */
-function vertAlignDrawFont(font: CellFont): CellFont {
-  return (font.vertAlign === 'superscript' || font.vertAlign === 'subscript')
-    ? { ...font, size: font.size * 0.65 } : font;
-}
-
-/**
- * Draw a sequence of already-resolved, already-measured rich segments on one
- * line at `textY` under `baseline`, in bidi visual order (UAX#9 rule L2). The
- * caller supplies whether the cell needs the bidi pass and its base direction —
- * a wrapped cell's display lines share one paragraph direction, while hard-break
- * lines are independent paragraphs. Each segment draws with its own font/color,
- * ~65%-size super/subscript baseline shift (§18.4.14 vertAlign / §22.9.2.17), and
- * underline / strike decoration. `startX` is the line's left edge (the caller
- * resolves alignH from the line's measured width). The single shared per-segment
- * drawer for every rich path — non-wrap (via {@link drawRichLine}) and wrap.
- */
-export function drawResolvedRichLine(
-  ctx: CanvasRenderingContext2D,
-  segs: RichSeg[],
-  startX: number,
-  textY: number,
-  baseline: CanvasTextBaseline,
-  cs: number,
-  dpr: number,
-  opts: { fontColor?: string | null; needBidi?: boolean; baseRtl?: boolean },
-  cjkFallback?: CjkLang,
-): void {
-  ctx.textAlign = 'left';
-  ctx.textBaseline = baseline;
-  const vis = opts.needBidi ? computeLineVisualOrder(segs, opts.baseRtl ?? false) : null;
-  const dctx = ctx as CanvasRenderingContext2D & { direction: 'ltr' | 'rtl' };
-  let x = startX;
-  for (let vi = 0; vi < segs.length; vi++) {
-    const i = vis ? vis.order[vi] : vi;
-    if (vis) { try { dctx.direction = vis.rtl[i] ? 'rtl' : 'ltr'; } catch { /* ignore */ } }
-    const seg = segs[i];
-    const drawFont = vertAlignDrawFont(seg.font);
-    ctx.font = buildFont(ctx, drawFont, cs, cjkFallback, seg.text);
-    const segColor = opts.fontColor ?? seg.font.color;
-    ctx.fillStyle = segColor ? hexToRgba(segColor) : '#000000';
-    // Baseline shift for super/subscript, relative to the run's *base* size: up
-    // for super, slightly down for sub so each sits at the right vertical band.
-    const baseSizePx = vMetricPx(seg.font.size, cs);
-    let yShift = 0;
-    if (seg.font.vertAlign === 'superscript') yShift = -Math.round(baseSizePx * 0.35);
-    else if (seg.font.vertAlign === 'subscript') yShift = Math.round(baseSizePx * 0.10);
-    ctx.fillText(seg.text, x, textY + yShift);
-    const rSizePx = vMetricPx(drawFont.size, cs);
-    if (seg.font.underline || seg.font.strike) {
-      const deco = decoYForBaseline(baseline, textY, rSizePx);
-      if (seg.font.underline) {
-        const stroke = segColor ? hexToRgba(segColor) : '#000000';
-        const dbl = seg.font.underlineStyle === 'double' || seg.font.underlineStyle === 'doubleAccounting';
-        drawTextDecoLine(ctx, x, x + seg.width, deco.underline + yShift, stroke, dbl, dpr);
-      }
-      if (seg.font.strike) {
-        const syBase = deco.strike + yShift;
-        const sy = syBase + crispOffset(syBase, 0.5, dpr);
-        ctx.save();
-        ctx.strokeStyle = segColor ? hexToRgba(segColor) : '#000000';
-        ctx.lineWidth = 0.5;
-        ctx.beginPath(); ctx.moveTo(x, sy); ctx.lineTo(x + seg.width, sy); ctx.stroke();
-        ctx.restore();
-      }
-    }
-    x += seg.width;
-  }
-  // Defensive reset (the per-cell ctx.restore() also restores direction).
-  if (vis) { try { dctx.direction = 'ltr'; } catch { /* ignore */ } }
-}
-
-/**
- * Draw one already-grouped line of rich-text RUNS at `textY` under `baseline`,
- * positioned horizontally by `geom.alignH` over its measured width. Resolves each
- * run's font (super/subscript at ~65% size, §18.4.14) into a measured segment —
- * the segment keeps the run's *full* size (line height + baseline shift) but its
- * width is measured at the draw font, so a super/subscript run reserves its
- * reduced glyph width — then delegates the painting to {@link drawResolvedRichLine}.
- * Used by the non-wrap rich paths; the wrap path drives `drawResolvedRichLine`
- * directly from its laid-out segments.
- */
-function drawRichSegments(
-  ctx: CanvasRenderingContext2D,
-  segs: RichSeg[],
-  geom: RichCellGeom,
-  cs: number,
-  dpr: number,
-  opts: { fontColor?: string | null; readingOrder?: number },
-  textY: number,
-  baseline: CanvasTextBaseline,
-  cjkFallback?: CjkLang,
-): void {
-  const { alignH, cx, cellW, leftPad, paddingX } = geom;
-  const totalWidth = segs.reduce((a, s) => a + s.width, 0);
-  let startX: number;
-  if (alignH === 'right') startX = cx + cellW - paddingX - totalWidth;
-  else if (alignH === 'center') startX = cx + cellW / 2 - totalWidth / 2;
-  else startX = cx + leftPad;
-  const { needBidi, baseRtl } = resolveCellBidi(opts.readingOrder, segs.map((s) => s.text).join(''));
-  drawResolvedRichLine(ctx, segs, startX, textY, baseline, cs, dpr, { fontColor: opts.fontColor, needBidi, baseRtl }, cjkFallback);
-}
-
-function drawRichLine(
-  ctx: CanvasRenderingContext2D,
-  lineRuns: Run[],
-  baseFont: CellFont,
-  geom: RichCellGeom,
-  cs: number,
-  dpr: number,
-  opts: { fontColor?: string | null; readingOrder?: number },
-  textY: number,
-  baseline: CanvasTextBaseline,
-  cjkFallback?: CjkLang,
-): void {
-  const segs: RichSeg[] = lineRuns.map((r) => {
-    const font = applyRunFont(baseFont, r);
-    ctx.font = buildFont(ctx, vertAlignDrawFont(font), cs, cjkFallback, r.text);
-    return { text: r.text, font, width: ctx.measureText(r.text).width };
-  });
-  drawRichSegments(ctx, segs, geom, cs, dpr, opts, textY, baseline, cjkFallback);
-}
-
-/** The horizontal alignments Excel's width test was measured under (general,
- *  left, right, center and center across selection; control workbooks, issue
- *  #2592). A number under any other alignment (fill, justify, distributed) is
- *  fitted as before that test: General by its measured advance against the
- *  §18.3.1.13 padding, any other format unchanged, never a `#` fill. */
-const HASH_FILL_ALIGNMENTS: ReadonlySet<string> = new Set(['left', 'right', 'center', 'centerContinuous']);
-
-const DIGITS = /\d/g;
-const NON_DIGITS = /\D/g;
-
-/** A number cell after the width test of `internal/number-cell-width.ts`. */
-interface NumberCellFit {
-  formatted: FormattedCell;
-  /** The `#` a hash fill paints, when the cell was tested: none leaves the
-   *  cell empty. */
-  hashCount?: number;
-  /** The measured one-line advance of a text the test accepted. It can be
-   *  wider than the cell paints ({@link condenseToCell}). */
-  shownAdvance?: number;
-}
-
-/** The metric of the font a number cell is measured in, which is the
- *  context's current font. Measured once per font of a render: the digits at
- *  the painted size and at the exact size the column grid measures the normal
- *  font at ({@link computeMdw}). A symbol-encoded face, measured through
- *  `measure`, scales its painted digits to the exact size instead. */
-function numberCellFontMetric(
-  ctx: CanvasRenderingContext2D, metrics: Map<string, NumberCellMetric>,
-  font: CellFont, cs: number, cjkFallback: CjkLang | undefined, normalDigitWidth: number,
-  measure?: (text: string) => number,
-): NumberCellMetric {
-  const key = `${font.size}|${ctx.font}`;
-  let metric = metrics.get(key);
-  if (!metric) {
-    const maxDigit = (width: (digit: string) => number): number => {
-      let max = 0;
-      for (const digit of '0123456789') max = Math.max(max, width(digit));
-      return max;
-    };
-    const painted = maxDigit(measure ?? ((digit) => ctx.measureText(digit).width));
-    const exactPx = font.size * PT_TO_PX;
-    const exactOverPaintedSize = exactPx * cs / Math.max(1, Math.round(exactPx * cs));
-    let exact: number;
-    if (measure) {
-      exact = painted * exactOverPaintedSize / cs;
-    } else {
-      const previous = ctx.font;
-      ctx.font = buildFont(ctx, font, 1, cjkFallback, '0', exactPx);
-      exact = maxDigit((digit) => ctx.measureText(digit).width);
-      ctx.font = previous;
-    }
-    metric = numberCellMetric({
-      exactDigitAdvance: exact, paintedDigitAdvance: painted, exactOverPaintedSize, normalDigitWidth, cs,
-    });
-    metrics.set(key, metric);
-  }
-  return metric;
-}
-
-/**
- * Tests a number against its cell (`internal/number-cell-width.ts`; issues
- * #2179 and #2592): a General number takes the first of its forms that fits
- * ({@link fitGeneralNumber}), and a number whose text does not fit is marked
- * for the `#` fill. The cell is `cellW` wide less `reservedW` for indent or
- * an icon-set icon, and the text is measured as one line in `font`, the
- * cell's font at the size it paints (a super- or subscript cell at its
- * reduced size, as Excel measures it).
- *
- * Shrink-to-fit cells scale instead and rotated or stacked text has no
- * horizontal width to fit, so those keep their text. Wrap Text changes
- * nothing: a number does not wrap ({@link breaksAtLineFeedsOnly}).
- */
-function fitNumberToCell(
-  ctx: CanvasRenderingContext2D,
-  rc: Pick<RenderContext, 'numberMetrics' | 'cs' | 'regionalFormat' | 'mdw'>,
-  cell: Cell,
-  formatted: FormattedCell,
-  xf: CellXf,
-  font: CellFont,
-  alignH: string,
-  cellW: number,
-  reservedW: number,
-  cjkFallback?: CjkLang,
-): NumberCellFit {
-  if (cell.value.type !== 'number' || xf.shrinkToFit || xf.textRotation) return { formatted };
-  if (!HASH_FILL_ALIGNMENTS.has(alignH)) {
-    const measure = cellTextMeasure(ctx, font, rc.cs, cjkFallback) ?? ((text: string) => ctx.measureText(text).width);
-    const availableW = cellW - reservedW - COLUMN_PADDING_PX;
-    return { formatted: fitGeneralNumber(cell, formatted, (text) => measure(unwrappedLineText(text)) <= availableW, rc.regionalFormat) };
-  }
-  const fitFont = vertAlignDrawFont(font);
-  const cellFont = ctx.font;
-  if (fitFont !== font) ctx.font = buildFont(ctx, fitFont, rc.cs, cjkFallback, formatted.text);
-  const symbolMeasure = cellTextMeasure(ctx, fitFont, rc.cs, cjkFallback);
-  const measure = symbolMeasure ?? ((text: string) => ctx.measureText(text).width);
-  const metric = numberCellFontMetric(ctx, rc.numberMetrics, fitFont, rc.cs, cjkFallback, rc.mdw, symbolMeasure);
-  const availableW = cellW - reservedW - metric.padding;
-  const hashCount = () => hashFillCount(measure('#'), metric, availableW);
-  let fit: NumberCellFit;
-  if (formatted.fill) {
-    fit = { formatted, hashCount: hashCount() };
-  } else {
-    let advance = 0;
-    // The digits of a text and the rest of it are measured apart: Excel
-    // gives them different widths (excelAdvance).
-    const advanceOf = (line: string): NumberTextAdvance => {
-      const rest = line.replace(DIGITS, '');
-      return {
-        digits: rest.length === line.length ? 0 : measure(rest ? line.replace(NON_DIGITS, '') : line),
-        rest: rest ? measure(rest) : 0,
-      };
-    };
-    const fits = (text: string): boolean => {
-      // One line, as it paints; its line feeds still take room in the test.
-      const line = unwrappedLineText(text);
-      const measured = advanceOf(line);
-      advance = measured.digits + measured.rest;
-      measured.lineFeeds = text.length - line.length;
-      return numberTextFits(measured, metric, availableW);
-    };
-    let shown: boolean;
-    let fitted = formatted;
-    if (formatted.general) {
-      let budget: number | undefined;
-      shown = false;
-      fitted = fitGeneralNumber(cell, formatted, (text, numberChars, affixes) => {
-        budget ??= generalCharBudget(advanceOf(affixes), metric, availableW);
-        return shown = numberChars <= budget && fits(text);
-      }, rc.regionalFormat);
-    } else {
-      shown = fits(formatted.text);
-      // The repeat character of `*x` is no part of what the cell must hold.
-      if (!shown && formatted.required !== undefined && (shown = fits(formatted.required))) {
-        fitted = { ...formatted, text: formatted.required };
-      }
-    }
-    if (shown) fit = { formatted: fitted, shownAdvance: advance };
-    // The value stays the cell's text (`onTextRun` reports it); paint fills
-    // the cell with '#'.
-    else fit = { formatted: { ...formatted, fill: true }, hashCount: hashCount() };
-  }
-  if (fitFont !== font) ctx.font = cellFont;
-  return fit;
-}
-
-/** How a candidate cell text (a General number shortening) is measured: in
- *  the context's current font, or, for a symbol-encoded face, in its painted
- *  form and font (symbol-paint.ts). */
-function cellTextMeasure(
-  ctx: CanvasRenderingContext2D, font: CellFont, cs: number, cjkFallback?: CjkLang,
-): ((text: string) => number) | undefined {
-  return isSymbolFontFamily(cachedThemeCellFont(font, themeCellFontByContext.get(ctx)).family)
-    ? (text) => measureCellText(ctx, font, text, cs, cjkFallback) : undefined;
-}
-
-/**
- * Narrows the context horizontally about `pivotX` so that a text of the
- * measured `advance` takes `room` px. The width test of a number is in
- * Excel's whole-pixel digit widths, and Canvas paints the same digits a few
- * percent wider (`internal/number-cell-width.ts`): a number Excel shows in a
- * column sized to it would otherwise be cut by the cell's clip. The scale is
- * bounded below by about the ratio of the two digit widths.
- */
-function condenseToCell(ctx: CanvasRenderingContext2D, advance: number | undefined, room: number, pivotX: number): void {
-  if (advance === undefined || !(room > 0) || advance <= room) return;
-  const scale = room / advance;
-  ctx.transform(scale, 0, 0, 1, pivotX * (1 - scale), 0);
-}
-
-/** The width a one-line number may paint in a cell `cellW` wide: to one
- *  pixel from the edge it runs toward (both edges when centred). */
-function numberPaintRoom(alignH: string, cellW: number, reservedW: number, paddingX: number): number {
-  return alignH === 'center' || alignH === 'centerContinuous' ? cellW - 2 : cellW - reservedW - paddingX - 1;
-}
-
-/** The `#` fill of a number that does not show: an invalid date or time
- * (issue #1710) or a text wider than its cell (issue #2592).
- * Formatting APIs expose only '#'; painting repeats it in the cell and keeps
- * the marker horizontal even for wrapped or rotated cells.
- *
- * With `counted`, the marks the width test counted are laid out in its
- * span after `reservedW` (indent, icon) and narrowed into it where Canvas
- * paints them wider; a count of none leaves the cell empty.
- *
- * Without it (a cell the width test does not cover: shrink-to-fit, rotated,
- * fill, justify or distributed), as many marks as the cell's own `cellW`
- * holds inside its padding, from `cx` plus the padding, as before the width
- * test.
- *
- * Either way the count, origin and spacing of the marks do not depend on the
- * canvas, which only bounds the marks that are drawn: `canvasW` is its width
- * in the pixels of `x` (CSS pixels, not the backing store's
- * `ctx.canvas.width`, which is narrower below a device pixel ratio of 1;
- * issue #2613).
- */
-function drawHashFill(
-  ctx: CanvasRenderingContext2D,
-  cx: number, cy: number, cellW: number, cellH: number,
-  alignV: string, font: CellFont, cs: number, canvasW: number, cjkFallback?: CjkLang,
-  counted?: { count: number; x: number; width: number; reservedW: number },
-): void {
-  if (counted?.count === 0) return;
-  const padding = 3;
-  if (!counted && !(cellW - 2 * padding > 0)) return;
-  // The marker is text in the cell font like any value (symbol-paint.ts).
-  const painted = cellSymbolPaint(ctx, font, '#', cs, cjkFallback);
-  if (painted.font !== font) ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text);
-  const hashWidth = ctx.measureText(painted.text).width;
-  if (!(hashWidth > 0)) return;
-  let count: number;
-  let origin: number;
-  let step = hashWidth;
-  if (counted) {
-    const { reservedW } = counted;
-    count = counted.count;
-    if (!(counted.width > reservedW)) return;
-    // From the inset the span has room for to one pixel from its right edge.
-    const inset = Math.min(padding, (counted.width - reservedW) / 4);
-    origin = counted.x + reservedW + inset;
-    const room = counted.width - reservedW - inset - Math.min(1, inset);
-    step = Math.min(hashWidth, room / count);
-    condenseToCell(ctx, count * hashWidth, room, origin);
-  } else {
-    count = Math.max(1, Math.floor((cellW - 2 * padding) / hashWidth));
-    origin = cx + padding;
-  }
-  const first = Math.max(0, Math.floor(-origin / step));
-  const marks = Math.min(count, Math.ceil((canvasW - origin) / step)) - first;
-  if (!(marks > 0)) return;
-  const left = origin + first * hashWidth;
-  ctx.textAlign = 'left';
-  const { baseline, textY } = singleLineVerticalAnchor({
-    alignH: 'left', alignV, cx, cy, cellW, cellH,
-    leftPad: padding, paddingX: padding, paddingY: 2,
-  });
-  ctx.textBaseline = baseline;
-  ctx.fillText(painted.paint('#'.repeat(marks)), left, textY);
-}
-
-/**
- * Draw rich text (mixed-font runs, ECMA-376 §18.4.4 r) in a NON-wrapped cell:
- * one line with per-run fonts, line feeds included ({@link unwrappedLineRuns}),
- * anchored by the cell's alignV-dependent baseline (`'top'` at the top padding,
- * `'middle'` at the cell centre, `'bottom'` at the bottom padding). Shared by
- * the in-viewport draw path and the off-screen-anchor merge pre-pass so a
- * merged rich cell renders identically whether or not its anchor is scrolled
- * out of view.
- */
-export function drawNonWrapRichText(
-  ctx: CanvasRenderingContext2D,
-  runs: Run[],
-  baseFont: CellFont,
-  geom: RichCellGeom,
-  cs: number,
-  dpr: number,
-  opts: { fontColor?: string | null; readingOrder?: number } = {},
-  cjkFallback?: CjkLang,
-): void {
-  const { baseline, textY } = singleLineVerticalAnchor(geom);
-  drawRichLine(ctx, unwrappedLineRuns(runs), baseFont, geom, cs, dpr, opts, textY, baseline, cjkFallback);
-}
-
-/** Lay out and draw a plain wrap-enabled cell value. A value that does not
- *  actually wrap remains a single line and uses the ordinary cell-height
- *  anchor; only two or more produced lines use the design line-box block. This
- *  helper is shared by visible cells and off-screen merged anchors so scrolling
- *  cannot select a different vertical-placement algorithm. */
-export function drawWrappedPlainText(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  textX: number,
-  font: CellFont,
-  geom: RichCellGeom,
-  cs: number,
-): void {
-  const { alignV, cy, cellH, paddingY } = geom;
-  // Wrap and paint with the same resolved Canvas face. A fixed-height cell
-  // may clip lines when a substitute is wider, as it would with any wider
-  // installed face; narrowing glyphs to an unrelated font's advances makes
-  // the substitute itself look distorted and can conceal overflow.
-  const lines = wrapTextLines(ctx, text, wrapWidth(geom));
-  const lineH = vMetricPx(font.size, cs, 1.2);
-  if (lines.length === 1) {
-    const { baseline, textY } = singleLineVerticalAnchor(geom);
-    ctx.textBaseline = baseline;
-    ctx.fillText(lines[0], textX, textY);
-    return;
-  }
-
-  const totalTextH = lines.length * lineH;
-  let startY: number;
-  if (alignV === 'top') startY = cy + paddingY;
-  else if (alignV === 'center') startY = cy + (cellH - totalTextH) / 2;
-  else startY = cy + cellH - totalTextH - paddingY;
-  ctx.textBaseline = 'top';
-  for (let li = 0; li < lines.length; li++) {
-    ctx.fillText(lines[li], textX, startY + li * lineH);
-  }
-}
-
-/**
- * Lay out and draw WRAP-mode rich text (mixed-font runs, §18.8.1 wrapText on).
- * `layoutRichTextLines` soft-wraps at word / CJK boundaries (and hard breaks),
- * and each resulting line is painted by the shared {@link drawResolvedRichLine}
- * (super/subscript §18.4.14, underline/strike, bidi).
- *
- * Base direction (§18.8.1 readingOrder) is resolved PER LF-delimited paragraph,
- * not once for the whole cell: a soft wrap continues the same bidi paragraph (its
- * display lines share a direction), but a hard break (Alt+Enter LF) starts a new
- * paragraph that, under Context reading order (0/absent), resolves its OWN base
- * direction from its OWN first strong character (UAX#9 P1–P3). Explicit LTR/RTL
- * (1/2) is cell-wide, so only Context varies between paragraphs. Each line carries
- * its paragraph index ({@link RichLine.para}) to pick the matching direction.
- *
- * Drives both the in-viewport draw path and the off-screen-anchor merge pre-pass
- * so a merged wrapped cell renders identically regardless of anchor visibility.
- */
-export function drawWrappedRichText(
-  ctx: CanvasRenderingContext2D,
-  runs: Run[],
-  baseFont: CellFont,
-  geom: RichCellGeom,
-  cs: number,
-  dpr: number,
-  opts: { fontColor?: string | null; readingOrder?: number } = {},
-  cjkFallback?: CjkLang,
-): void {
-  const { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY } = geom;
-  const rLines = layoutRichTextLines(ctx, runs, baseFont, cs, wrapWidth(geom), cjkFallback);
-  // A value that did not break (layoutRichTextLines keeps every hard-break
-  // region as a line) is placed as any single line is.
-  if (rLines.length === 1) {
-    const { baseline, textY } = singleLineVerticalAnchor(geom);
-    drawRichSegments(ctx, rLines[0].segments, geom, cs, dpr, opts, textY, baseline, cjkFallback);
-    return;
-  }
-  const totalH = rLines.reduce((s, l) => s + vMetricPx(l.maxFontSize, cs, 1.2), 0);
-  let yy: number;
-  if (alignV === 'top') yy = cy + paddingY;
-  else if (alignV === 'center') yy = cy + (cellH - totalH) / 2;
-  else yy = cy + cellH - totalH - paddingY;
-  // Resolve the bidi base direction for each LF-delimited paragraph from its own
-  // text (Context = first-strong; explicit 1/2 = cell-wide). `line.para` indexes
-  // this, so soft-wrapped lines share their paragraph's direction while a hard
-  // break gets its own. `resolveCellBidi` gates each so pure-LTR paragraphs keep
-  // the exact pre-bidi path — the same gate the non-wrap path uses per line.
-  const paraTexts = runs.map((r) => r.text).join('').split('\n');
-  const paraBidi = paraTexts.map((t) => resolveCellBidi(opts.readingOrder, t));
-  for (const line of rLines) {
-    const totalW = line.segments.reduce((s, seg) => s + seg.width, 0);
-    let xx: number;
-    if (alignH === 'right') xx = cx + cellW - paddingX - totalW;
-    else if (alignH === 'center') xx = cx + cellW / 2 - totalW / 2;
-    else xx = cx + leftPad;
-    const { needBidi, baseRtl } = paraBidi[line.para];
-    drawResolvedRichLine(ctx, line.segments, xx, yy, 'top', cs, dpr, { fontColor: opts.fontColor, needBidi, baseRtl }, cjkFallback);
-    yy += vMetricPx(line.maxFontSize, cs, 1.2);
-  }
-}
-
-/**
- * Stacked text (`textRotation="255"`, §18.8.1) of a value painted as runs
- * (symbolRichRuns): one slot per authored code point, each painted in its
- * run's font and colour, its height the compact 1.1 em slot of that font
- * (as the plain stacked path and stackedRunsHeight), with the same UAX #50
- * orientation as the plain stacked path.
- */
-function drawStackedRichRuns(
-  ctx: CanvasRenderingContext2D, runs: readonly Run[], baseFont: CellFont,
-  centerX: number, cy: number, cellH: number, alignV: string, paddingY: number,
-  cs: number, fontColor: string | null | undefined, cjkFallback?: CjkLang,
-): void {
-  const slots = paintedSlots(runs, baseFont);
-  const totalH = stackedRunsHeight(slots, cs);
-  let charY = alignV === 'top' ? cy + paddingY
-    : alignV === 'center' ? cy + (cellH - totalH) / 2
-    : cy + cellH - totalH - paddingY;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  let current: CellFont | undefined;
-  for (const { text: ch, font } of slots) {
-    if (font !== current) {
-      current = font;
-      ctx.font = buildFont(ctx, font, cs, cjkFallback, ch);
-      const color = fontColor ?? font.color;
-      ctx.fillStyle = color ? hexToRgba(color) : '#000000';
-    }
-    const charH = vMetricPx(font.size, cs, 1.1);
-    const cp = ch.codePointAt(0) ?? 0;
-    const vertCapable = verticalTrLongMark(cp) && verticalVertGlyphReachable(ctx, cp);
-    drawStackedVerticalChar(ctx, ch, centerX, charY, charH, vertCapable,
-      (value, x, y) => ctx.fillText(value, x, y));
-    charY += charH;
-  }
-}
-
-/** Total height of stacked slots, each the 1.1 em slot of its own font. */
-function stackedRunsHeight(slots: readonly { font: CellFont }[], cs: number): number {
-  return slots.reduce((sum, slot) => sum + vMetricPx(slot.font.size, cs, 1.1), 0);
-}
-
 function colToLetter(col: number): string {
   let result = '';
   while (col > 0) {
@@ -2247,158 +620,6 @@ function colToLetter(col: number): string {
     col = Math.floor((col - 1) / 26);
   }
   return result;
-}
-
-interface TextRunBuffer {
-  /** Runs reported by the pane that owns the cell, in paint order. */
-  owned: Map<string, XlsxTextRunInfo>;
-  /** Runs painted only as cross-pane overflow so far. */
-  foreign: Map<string, XlsxTextRunInfo>;
-}
-
-interface RenderContext {
-  regionalFormat: string;
-  worksheet: Worksheet;
-  styles: Styles;
-  cellMap: Map<string, Cell>;
-  mergeAnchorMap: Map<string, { totalW: number; totalH: number; right: number; bottom: number }>;
-  mergeSkipSet: Set<string>;
-  cfContext: CfContext;
-  colWidths: number[];
-  rowHeights: number[];
-  colAxis: GridAxisGeometry;
-  rowAxis: GridAxisGeometry;
-  frozenColWidths: number[];
-  frozenRowHeights: number[];
-  frozenW: number;
-  frozenH: number;
-  startRow: number;
-  startCol: number;
-  cs: number;
-  dpr: number;
-  autoFilterCells: Set<string>;
-  hyperlinkMap: Map<string, string>;
-  /** row:col keys for cells that carry a comment; renderer draws a small
-   *  red triangle in the top-right corner (ECMA-376 §18.7.3 commentList). */
-  commentCells: Set<string>;
-  /** row:col → table-style overlay (bold header, banded rows, borders). */
-  structuredStyleMap: Map<string, StructuredCellFormat>;
-  /** row:col → render-ready SparklineModel for cells that host an
-   *  `x14:sparkline`. Built once at viewport start by flattening the
-   *  parser's SparklineGroup + per-cell Sparkline pair. */
-  sparklineMap: Map<string, SparklineModel>;
-  /** Off-screen cells whose unwrapped text reaches this viewport through empty
-   *  neighbours. These anchors bypass the ordinary cell-rectangle cull so the
-   *  existing overflow clip can paint the still-visible portion of the text. */
-  overflowTextAnchors: Set<string>;
-  /** Text-run reporting for this pane. Each pane paints the sheet in its own
-   *  coordinates, so a value can also be painted as overflow into the other
-   *  pane across the freeze line. `first..last` is the inclusive logical
-   *  column range this pane owns; `ownerShiftX` converts this pane's un-mirrored
-   *  canvas x into the owning pane's for any other column. */
-  textRunPane: { first: number; last: number; ownerShiftX: number };
-  /** Per-frame `onTextRun` buffer shared by all panes, so every painted value
-   *  is reported once with its owning pane's cell geometry. */
-  textRuns?: TextRunBuffer;
-  /** This pane's first viewport column, before any overflow overscan. */
-  firstViewportCol: number;
-  /** Last column a `centerContinuous` selection (§18.18.40) may span in this
-   *  pane. The frozen pane keeps its selections inside its own band whatever
-   *  overflow overscan another row adds to its column list. */
-  selectionLastCol: number;
-  /** Max Digit Width resolved for the workbook's default font, `<fonts>[0]`
-   *  (ECMA-376 §18.3.1.13). Used by `colWidthToPx` to convert character-
-   *  unit column widths into pixels. */
-  mdw: number;
-  /** The metric of each font a number cell of this render was measured in
-   *  ({@link numberCellFontMetric}). */
-  numberMetrics: Map<string, NumberCellMetric>;
-  /** Sheet-level right-to-left grid mirror (ECMA-376 §18.3.1.87
-   *  `<sheetView rightToLeft>`). When true the whole grid is mirrored:
-   *  column A sits at the right edge, columns flow right-to-left, and the
-   *  row-number header strip sits on the right of the canvas. Implemented
-   *  by remapping each cell's canvas x to `canvasW - cx - cellW` (mirror
-   *  about the cell-area band) — glyphs themselves are NOT flipped, and
-   *  cell-level left/right alignment stays physical (Excel behavior). */
-  rtl: boolean;
-  /** Logical canvas width (device-independent px). Needed by the RTL
-   *  mirror; identical to the value the top-level render fn computes. */
-  canvasW: number;
-  threeD?: ChartThreeDRenderer;
-  regionMap?: ChartRegionMapRenderer;
-}
-
-// ────────────────────────────────────────────────────────────────
-// Icon Set drawing
-// ────────────────────────────────────────────────────────────────
-/** The width a conditional-format icon takes at the left of its cell (the
- *  icon square with a 2 px margin on each side), or 0 without an icon. Every
- *  measurement and both paint paths of a cell reserve it. */
-function cellIconPad(icon: CfResult['iconSet'], cellW: number, cellH: number): number {
-  return icon ? Math.max(8, Math.round(Math.min(cellW, cellH) * 0.55)) + 4 : 0;
-}
-
-/** Paints the icon of a cell inside the cell's rectangle. */
-function paintCellIcon(
-  ctx: CanvasRenderingContext2D, icon: CfResult['iconSet'], x: number, y: number, cellW: number, cellH: number,
-): void {
-  const size = cellIconPad(icon, cellW, cellH) - 4;
-  if (!icon || size <= 0) return;
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, y, cellW, cellH);
-  ctx.clip();
-  drawCfIcon(ctx, icon.name, icon.index, x + 2, y + (cellH - size) / 2, size);
-  ctx.restore();
-}
-
-const ICON_COLORS_3 = ['#FF0000', '#FFFF00', '#00B050'];
-const ICON_COLORS_4 = ['#FF0000', '#FF6600', '#FFFF00', '#00B050'];
-const ICON_COLORS_5 = ['#FF0000', '#FF6600', '#FFFF00', '#92D050', '#00B050'];
-
-function drawCfIcon(ctx: CanvasRenderingContext2D, name: string, index: number, x: number, y: number, sz: number): void {
-  if (name === 'NoIcons') return;
-  const safeName = name || '3TrafficLights1';
-  const nIcons = parseInt(safeName[0]) || 3;
-  const palette = nIcons === 5 ? ICON_COLORS_5 : nIcons === 4 ? ICON_COLORS_4 : ICON_COLORS_3;
-  const color = palette[Math.max(0, Math.min(index, palette.length - 1))];
-  ctx.save();
-  ctx.fillStyle = color;
-  if (safeName.includes('Arrow')) {
-    const half = sz / 2;
-    ctx.beginPath();
-    if (index === nIcons - 1) {
-      ctx.moveTo(x + half, y); ctx.lineTo(x + sz, y + sz); ctx.lineTo(x, y + sz);
-    } else if (index === 0) {
-      ctx.moveTo(x, y); ctx.lineTo(x + sz, y); ctx.lineTo(x + half, y + sz);
-    } else {
-      ctx.moveTo(x, y + sz * 0.3); ctx.lineTo(x + sz, y + half); ctx.lineTo(x, y + sz * 0.7);
-    }
-    ctx.closePath();
-    ctx.fill();
-  } else if (safeName === '3Signs' && index < 2) {
-    // ECMA-376 §18.18.42 3Signs: Excel draws a red diamond, a yellow
-    // triangle and a green circle (observed in Excel's PDF output).
-    ctx.beginPath();
-    if (index === 0) {
-      ctx.moveTo(x + sz / 2, y); ctx.lineTo(x + sz, y + sz / 2);
-      ctx.lineTo(x + sz / 2, y + sz); ctx.lineTo(x, y + sz / 2);
-    } else {
-      ctx.moveTo(x + sz / 2, y); ctx.lineTo(x + sz, y + sz); ctx.lineTo(x, y + sz);
-    }
-    ctx.closePath();
-    ctx.fill();
-  } else if (safeName.includes('Flag')) {
-    ctx.beginPath();
-    ctx.moveTo(x, y); ctx.lineTo(x + sz, y); ctx.lineTo(x, y + sz);
-    ctx.closePath();
-    ctx.fill();
-  } else {
-    ctx.beginPath();
-    ctx.arc(x + sz / 2, y + sz / 2, sz / 2, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
 }
 
 function drawAutoFilterArrow(ctx: CanvasRenderingContext2D, cx: number, cy: number, cw: number, ch: number): void {
@@ -2657,19 +878,21 @@ function renderQuadrant(
     ctx.fillStyle = textColor ? hexToRgba(textColor) : '#000000';
 
     const paddingX = 3, paddingY = 2;
-    const alignH = xf.alignH ?? generalHorizontalAlignment(cell.value.type);
+    const alignH = cellHorizontalAlignment(cell, xf, unfitted);
     const alignV = xf.alignV ?? 'bottom';
-    // Indent: ECMA-376 §18.8.1 alignment@indent — one level indents by 3
-    // character widths (MDW) of the workbook's normal-style font.
-    const indentPx = xf.indent ? Math.round(xf.indent * 3 * rc.mdw) : 0;
+    const indent = indentSides(xf, alignH, cellIndentPx(ctx, rc.worksheet, xf, cs));
     // The icon of an icon set is painted and its width reserved as in the
     // main loop, so neither the icon nor the text changes when the anchor
     // scrolls out of view.
     paintCellIcon(ctx, cf.iconSet, aCx, aCy, cW, cH);
-    const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + cellIconPad(cf.iconSet, cW, cH);
+    const iconW = cellIconPad(cf.iconSet, cW, cH);
+    const leftPad = paddingX + indent.left + iconW;
+    // The cell less the indent of a right-aligned value: what its text is
+    // placed in.
+    const textCellW = cW - indent.right;
     // A General number shortens to the merged width (issue #2179) exactly as
     // in the main loop.
-    const fit = fitNumberToCell(ctx, rc, cell, unfitted, xf, fontForDraw, alignH, cW, leftPad - paddingX, cjkFallback);
+    const fit = fitNumberToCell(ctx, rc, cell, unfitted, xf, fontForDraw, alignH, cW, iconW, indent.left + indent.right, cjkFallback);
     const formatted = fit.formatted;
     // The value as it paints: one line unless it breaks lines, in its painted
     // form (symbol-encoded faces, symbol-paint.ts).
@@ -2685,17 +908,17 @@ function renderQuadrant(
 
     if (formatted.fill) {
       drawHashFill(ctx, aCx, aCy, cW, cH, alignV, fontForDraw, cs, rc.canvasW, cjkFallback, fit.hashCount === undefined
-        ? undefined : { count: fit.hashCount, x: aCx, width: cW, reservedW: leftPad - paddingX });
+        ? undefined : { count: fit.hashCount, x: aCx, width: cW, iconW });
       ctx.restore();
       continue;
     }
 
     let textX: number;
-    if (alignH === 'right') { textX = aCx + cW - paddingX; ctx.textAlign = 'right'; }
+    if (alignH === 'right') { textX = aCx + textCellW - paddingX; ctx.textAlign = 'right'; }
     else if (alignH === 'center') { textX = aCx + cW / 2; ctx.textAlign = 'center'; }
     else { textX = aCx + leftPad; ctx.textAlign = 'left'; }
     if (!text.includes('\n')) {
-      condenseToCell(ctx, fit.shownAdvance, numberPaintRoom(alignH, cW, leftPad - paddingX, paddingX), textX);
+      condenseToCell(ctx, fit.shownAdvance, numberPaintRoom(alignH, textCellW, leftPad - paddingX, paddingX), textX);
     }
 
     // Text layout mirrors the main loop's merged-anchor path (see the
@@ -2719,9 +942,16 @@ function renderQuadrant(
     const hasRichText = runs && runs.length > 0;
 
     const geom: RichCellGeom = {
-      alignH, alignV, cx: aCx, cy: aCy, cellW: cW, cellH: cH, leftPad, paddingX, paddingY,
+      alignH, alignV, cx: aCx, cy: aCy, cellW: textCellW, cellH: cH, leftPad, paddingX, paddingY,
       lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf),
     };
+    if (shrinksToFit(cell, xf)) {
+      const width = symbolRuns
+        ? richRunSegments(ctx, symbolRuns, runBase, cs, cjkFallback).reduce((sum, seg) => sum + seg.width, 0)
+        : ctx.measureText(painted.text).width;
+      ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text);
+      shrinkToCell(ctx, width, textCellW - leftPad - paddingX, textX, geom);
+    }
     if (breaksLines && hasRichText) {
       // Same helper as the in-viewport wrap path so an off-screen-anchored merge
       // renders identical wrapped rich text — per-run fonts, super/subscript,
@@ -3057,14 +1287,15 @@ function renderQuadrant(
       const paddingX = 3;
       const paddingY = 2;
       const isNumeric = cell.value.type === 'number';
-      const alignH = xf.alignH ?? generalHorizontalAlignment(cell.value.type);
+      const alignH = cellHorizontalAlignment(cell, xf, unfitted);
       const alignV = xf.alignV ?? 'bottom';
-      // Indent: ECMA-376 §18.8.1 alignment@indent — one level indents by 3
-      // character widths (MDW) of the workbook's normal-style font.
-      const indentPx = xf.indent ? Math.round(xf.indent * 3 * rc.mdw) : 0;
+      const indent = indentSides(xf, alignH, cellIndentPx(ctx, rc.worksheet, xf, cs));
       // IconSet: reserve space on the left for the icon
       const iconPad = cellIconPad(cf.iconSet, cellW, cellH);
-      const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + iconPad;
+      const leftPad = paddingX + indent.left + iconPad;
+      // The cell less the indent of a right-aligned value: what its text is
+      // placed in.
+      const textCellW = cellW - indent.right;
 
       // ECMA-376 §18.18.40 ST_HorizontalAlignment value `centerContinuous`:
       // text is centered across the **selection range** — the leftmost cell
@@ -3098,7 +1329,7 @@ function renderQuadrant(
       // than being clipped (issue #2179).
       const fit = fitNumberToCell(
         ctx, rc, cell, unfitted, xf, fontForDraw, alignH,
-        alignH === 'centerContinuous' ? centerContinuousW : cellW, leftPad - paddingX,
+        alignH === 'centerContinuous' ? centerContinuousW : cellW, iconPad, indent.left + indent.right,
         cjkFallback,
       );
       const formatted = fit.formatted;
@@ -3149,7 +1380,7 @@ function renderQuadrant(
       if (!mergeInfo && !breaksLines && !xf.textRotation && !isNumeric) {
         const textW = valueWidth();
         const isCenterCont = alignH === 'centerContinuous';
-        const textPx = isCenterCont ? textW + paddingX * 2 : textW + leftPad + paddingX;
+        const textPx = isCenterCont ? textW + paddingX * 2 : textW + leftPad + paddingX + indent.right;
         const containerW = isCenterCont ? centerContinuousW : cellW;
         if (textPx > containerW) {
           const overflow = textPx - containerW;
@@ -3241,7 +1472,7 @@ function renderQuadrant(
       let textX: number;
       let textAlign: CanvasTextAlign;
       if (alignH === 'right') {
-        textX = cx + cellW - paddingX;
+        textX = cx + textCellW - paddingX;
         textAlign = 'right';
       } else if (alignH === 'center') {
         textX = cx + cellW / 2;
@@ -3295,7 +1526,7 @@ function renderQuadrant(
 
       if (formatted.fill) {
         drawHashFill(ctx, cx, cy, cellW, cellH, alignV, fontForDraw, cs, rc.canvasW, cjkFallback, fit.hashCount === undefined
-          ? undefined : { count: fit.hashCount, x: drawX, width: drawW, reservedW: leftPad - paddingX });
+          ? undefined : { count: fit.hashCount, x: drawX, width: drawW, iconW: iconPad });
         ctx.restore();
         // A number too wide for its cell is still the cell's text.
         if (!unfitted.fill) reportTextRun();
@@ -3361,20 +1592,16 @@ function renderQuadrant(
         return;
       }
 
-      // shrinkToFit: scale context horizontally if text is wider than cell
-      if (xf.shrinkToFit) {
-        const textW = valueWidth();
-        const availW = cellW - leftPad - paddingX;
-        if (textW > availW && textW > 0) {
-          const scale = availW / textW;
-          const pivotX = alignH === 'right' ? cx + cellW - paddingX
-            : alignH === 'center' ? cx + cellW / 2
-            : cx + leftPad;
-          ctx.transform(scale, 0, 0, 1, pivotX * (1 - scale), 0);
-        }
+      const cellGeom: RichCellGeom = {
+        alignH, alignV, cx, cy, cellW: textCellW, cellH, leftPad, paddingX, paddingY,
+        lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf),
+      };
+      let shrunk = false;
+      if (shrinksToFit(cell, xf)) {
+        shrunk = shrinkToCell(ctx, valueWidth(), textCellW - leftPad - paddingX, textX, cellGeom);
       } else if (!text.includes('\n')) {
         // A number the width test shows, painted wider than its cell.
-        condenseToCell(ctx, fit.shownAdvance, numberPaintRoom(alignH, drawW, leftPad - paddingX, paddingX), textX);
+        condenseToCell(ctx, fit.shownAdvance, numberPaintRoom(alignH, drawW - indent.right, leftPad - paddingX, paddingX), textX);
       }
 
       ctx.textAlign = textAlign;
@@ -3399,8 +1626,8 @@ function renderQuadrant(
       // A value painted as runs because of a symbol face keeps the plain
       // path's centerContinuous geometry: centred across its selection range.
       const runGeom = symbolRuns && alignH === 'centerContinuous'
-        ? { alignH: 'center', alignV, cx: centerContinuousX, cy, cellW: centerContinuousW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf) }
-        : { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf) };
+        ? { ...cellGeom, alignH: 'center', cx: centerContinuousX, cellW: centerContinuousW }
+        : cellGeom;
 
       if (breaksLines && richRuns) {
         // Rich text with wrapping — shared with the off-screen pre-pass.
@@ -3415,7 +1642,7 @@ function renderQuadrant(
           paintText,
           textX,
           paintFont,
-          { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf) },
+          cellGeom,
           cs,
         );
       } else if (richRuns) {
@@ -3449,9 +1676,10 @@ function renderQuadrant(
         let overlayMetrics: TextMetrics | null = null;
         const measureOverlay = () => overlayMetrics ??= ctx.measureText(paintText);
         const overlayX = () => {
-          const tW = Math.min(measureOverlay().width, drawW - leftPad - paddingX);
+          const tW = shrunk ? measureOverlay().width
+            : Math.min(measureOverlay().width, drawW - indent.right - leftPad - paddingX);
           return {
-            x: alignH === 'right' ? cx + cellW - paddingX - tW
+            x: alignH === 'right' ? cx + textCellW - paddingX - tW
               : alignH === 'center' ? cx + cellW / 2 - tW / 2
               : cx + leftPad,
             width: tW,
@@ -3502,9 +1730,7 @@ function renderQuadrant(
             ctx.fillText(lines[li], textX, startY + li * lineH + vaYShift);
           }
         } else {
-          const { baseline, textY } = singleLineVerticalAnchor({
-            alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY,
-          });
+          const { baseline, textY } = singleLineVerticalAnchor(cellGeom);
           ctx.textBaseline = baseline;
           ctx.fillText(painted.paint(drawText), textX, textY + vaYShift);
         }
@@ -3525,7 +1751,7 @@ function renderQuadrant(
         const baseFontStr = buildFont(ctx, paintFont, cs, cjkFallback, paintText);
         const baseTextW = symbolSegments ? valueWidth() : measureInFont(ctx, paintText, baseFontStr);
         let baseLeftX: number;
-        if (alignH === 'right') baseLeftX = cx + cellW - paddingX - baseTextW;
+        if (alignH === 'right') baseLeftX = cx + textCellW - paddingX - baseTextW;
         else if (alignH === 'center') baseLeftX = cx + cellW / 2 - baseTextW / 2;
         else baseLeftX = cx + leftPad;
         const phColor = textColor ? hexToRgba(textColor) : '#000000';
@@ -3707,7 +1933,7 @@ export function getSheetRenderCache(worksheet: Worksheet, styles?: Styles): Shee
     coordinateIndexLimit,
     cellMap,
     nonEmptyColsByRow,
-    cfContext: compileCf(worksheet, cellMap),
+    cfContext: compileCf(worksheet, cellMap, styles?.dxfs),
     mergeAnchorSet,
     mergeSkipSet,
     autoFilterCells,
@@ -3733,65 +1959,6 @@ interface AutoRowHeightState {
 
 const autoRowHeightState = new WeakMap<Worksheet, AutoRowHeightState>();
 
-/** The Table style font color rich-text runs take (`richRunsWithTableColor`),
- *  unless the cell's font color is its own formatting (`ownFontColor`,
- *  resolved by the parser against the Normal style): Excel draws that color
- *  over the table style's. The run rule was measured for Tables only. */
-function tableRunFontColor(format: StructuredCellFormat | undefined, xf: CellXf): string | null {
-  if (xf.ownFontColor || !format?.fontColorFromTable) return null;
-  return format.fontColorAuto ? AUTOMATIC_FONT_COLOR : format.fontColor ?? null;
-}
-
-/** The automatic font color (ECMA-376 §18.3.1.15 auto), the system window
- *  text color, which Excel draws black. */
-const AUTOMATIC_FONT_COLOR = '#000000';
-
-/** The table or PivotTable style font color for a cell, or null when the
- *  cell's font color is its own formatting. Measured in Excel for both: a
- *  PivotTable cell given Automatic, RGB black or red keeps that color, while
- *  one given the theme "Black, Text 1" (authored like Normal) shows the
- *  PivotTable style's color. */
-function styleFontColor(
-  format: StructuredCellFormat | undefined,
-  xf: CellXf,
-): string | null {
-  if (xf.ownFontColor) return null;
-  return format?.fontColorAuto ? AUTOMATIC_FONT_COLOR : format?.fontColor ?? null;
-}
-
-/** Rich-text runs as Excel draws them under a table style font color
- *  (measured): a run whose <rPr> color is confirmed to be authored like the
- *  Normal style's (`normalColor`) takes the table color; any other run with
- *  <rPr> keeps its own color (automatic when it has none). Runs without <rPr>
- *  take the base font, whose color the caller sets to the table color.
- *  `tableColor` null (no table color, or the cell's font color is its own)
- *  leaves the runs unchanged. */
-function richRunsWithTableColor(runs: Run[], tableColor: string | null): Run[] {
-  if (tableColor == null) return runs;
-  return runs.map((run) => (run.font?.normalColor
-    ? { ...run, font: { ...run.font, color: tableColor } }
-    : run));
-}
-
-/** The cell font with its bold/italic/underline/strike composed from every
- *  formatting layer: cell style, table style and PivotTable style beneath,
- *  and conditional formatting on top, whose defined toggle (on or off) wins
- *  (CfResult). Matches the main paint path. */
-function layeredCellFont(
-  base: CellFont,
-  cf: CfResult,
-  styleFormat: StructuredCellFormat | undefined,
-): CellFont {
-  const bold = cf.fontBold ?? (base.bold || !!styleFormat?.bold);
-  const italic = cf.fontItalic ?? (base.italic || !!styleFormat?.italic);
-  const underline = cf.fontUnderline ?? (base.underline || !!styleFormat?.underline);
-  const strike = cf.fontStrike ?? (base.strike || !!styleFormat?.strike);
-  return bold === base.bold && italic === base.italic &&
-    underline === base.underline && strike === base.strike
-    ? base
-    : { ...base, bold, italic, underline, strike };
-}
-
 function requiredAutoCellHeightPx(
   ctx: CanvasRenderingContext2D,
   cell: Cell,
@@ -3799,18 +1966,17 @@ function requiredAutoCellHeightPx(
   font: CellFont,
   xf: CellXf,
   cellWidthPx: number,
-  mdw: number,
+  indentPx: number,
   breaksLines: boolean,
   cjkFallback?: CjkLang,
 ): number {
   const paddingX = 3;
   const paddingY = 2;
   const alignH = xf.alignH ?? generalHorizontalAlignment(cell.value.type);
-  const indentPx = xf.indent ? Math.round(xf.indent * 3 * mdw) : 0;
+  const indent = indentSides(xf, alignH, indentPx);
   // The wrapping width of paint. An icon-set icon narrows only a number's
   // text area, and a number is one line (below).
-  const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0);
-  const availableWidth = Math.max(1, cellWidthPx - leftPad - paddingX);
+  const availableWidth = Math.max(1, cellWidthPx - indent.left - indent.right - paddingX * 2);
   const rawRuns = paintedCellRuns(cell, breaksLines);
   const rotation = xf.textRotation ?? 0;
   // Measured exactly as paint measures: the painted form and font of the
@@ -3941,6 +2107,8 @@ export function applyAutoRowHeights(
   );
   const { cfContext, mergeAnchorSet, mergeSkipSet, structuredStyleMap } =
     getSheetRenderCache(worksheet, styles);
+  beginCfPass(cfContext);
+  const heightRules = textRules(cfContext, styles.dxfs ?? []);
   const derived = new Map<number, number>();
   let changed = false;
   ctx.save();
@@ -3970,17 +2138,14 @@ export function applyAutoRowHeights(
         // and Canvas measurement for those cells so one-time auto-fit remains
         // O(cells) with a small constant even on a dense virtualized sheet.
         if (!cellCanGrowAutomaticRow(cell, font, xf, defaultFontLineHeightPx)) continue;
-        // A whole-sheet sweep: each cell gets a fresh CF pass, so the cached
-        // height uses the same CF result a viewport paint of the cell does.
-        beginCfPass(cfContext);
-        const cf = evaluateCf(cell, row.index, cell.col, cfContext, styles.dxfs ?? []);
+        const cf = evaluateCf(cell, row.index, cell.col, cfContext, styles.dxfs ?? [], heightRules);
         const measuredFont = layeredCellFont(font, cf, structuredStyleMap.get(key));
         const formatted = formatCellValueWithColor(cell, styles, cf.numFmt, worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), regionalFormat);
         const text = formatted.text;
         if (!text || (text === '0' && worksheet.showZeros === false)) continue;
         const cellWidthPx = geometry.col.sizeOf(cell.col);
         requiredPx = Math.max(requiredPx, requiredAutoCellHeightPx(
-          ctx, cell, text, measuredFont, xf, cellWidthPx, geometry.maximumDigitWidth,
+          ctx, cell, text, measuredFont, xf, cellWidthPx, cellIndentPx(ctx, worksheet, xf, 1),
           cellBreaksLines(cell, xf), cjkFallback,
         ));
       }
@@ -4172,7 +2337,6 @@ function virtualizedTextOverflowOverscan(
   visibleStartCol: number,
   visibleEndCol: number,
   cs: number,
-  mdw: number,
   rtl: boolean,
   cjkFallback?: CjkLang,
   regionalFormat?: string,
@@ -4220,15 +2384,15 @@ function virtualizedTextOverflowOverscan(
 
     const alignH = xf.alignH ?? generalHorizontalAlignment(cell.value.type);
     const paddingX = 3;
-    const indentPx = xf.indent ? Math.round(xf.indent * 3 * mdw) : 0;
+    const indent = indentSides(xf, alignH, cellIndentPx(ctx, worksheet, xf, cs));
     const cellW = colAxis.sizeOf(col);
     const cellH = rowAxis.sizeOf(row);
     const iconPad = cellIconPad(cf.iconSet, cellW, cellH);
-    const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + iconPad;
+    const leftPad = paddingX + indent.left + iconPad;
     const symbolRuns = symbolRichRuns(ctx, paintedCellRuns(cell, false), effectiveFont, cs, cjkFallback, painted);
     const textPx = (symbolRuns
       ? richRunSegments(ctx, symbolRuns, effectiveFont, cs, cjkFallback).reduce((sum, seg) => sum + seg.width, 0)
-      : ctx.measureText(painted.text).width) + leftPad + paddingX;
+      : ctx.measureText(painted.text).width) + leftPad + paddingX + indent.right;
     const overflow = Math.max(0, textPx - cellW);
     if (overflow <= 0) return false;
 
@@ -4456,7 +2620,6 @@ export function renderViewport(
     visibleStartCol,
     visibleEndCol,
     cs,
-    mdw,
     worksheet.rightToLeft === true, cjkFallback, regionalFormat
   );
   // The frozen pane has the same rule on its own fixed band 1..freezeCols:
@@ -4477,7 +2640,6 @@ export function renderViewport(
       1,
       freezeCols,
       cs,
-      mdw,
       worksheet.rightToLeft === true, cjkFallback, regionalFormat
     )
     : { startCol: 1, endCol: 0, anchorKeys: new Set<string>() };
@@ -6017,7 +4179,7 @@ export function drawShapeText(
       tabStops: p.tabStops?.map((tab) => ({
         pos: tab.pos / EMU_PER_PX * cs, algn: tab.algn,
       })),
-      defaultTabSize: (p.defTabSz ?? 914400) / EMU_PER_PX * cs,
+      defaultTabSize: (p.defTabSz ?? EMU_PER_INCH) / EMU_PER_PX * cs,
       tabStartPen: (index) => marLpx + (index === 0 ? firstLineIndent : 0),
     });
     // A display equation always closes the pending line first. When nothing

@@ -90,6 +90,22 @@ impl Section {
         })
     }
 
+    /// Distance from the left page edge to the text of a left-to-right,
+    /// horizontal section with one column: the class of the Word control for
+    /// frames left of the text. None for every other section.
+    pub(in crate::doc) fn single_column_text_start_pt(&self) -> Result<Option<f64>, String> {
+        let properties = &self.properties;
+        if properties.columns > 1 || properties.bidi || properties.text_direction().is_some() {
+            return Ok(None);
+        }
+        let gutter = if properties.rtl_gutter {
+            0.0
+        } else {
+            twips_to_pt(properties.gutter)
+        };
+        Ok(Some(self.direct_geometry()?.margin_left + gutter))
+    }
+
     pub(super) fn direct_columns(&self) -> Result<Option<ColumnsSpec>, String> {
         let count = usize::from(self.properties.columns);
         if count < 2 {
@@ -149,6 +165,7 @@ impl Section {
             section_flow: (self.properties.text_flow == Some(TextFlow::BtoT))
                 .then_some(SectionFlow::BottomToTop),
             page_borders_authored: None,
+            ending_mark_alone: false,
             page_borders: None,
             page_geometry: Some(Box::new(SectionPageGeometryWire {
                 page_width: Some(geom.page_width),
@@ -273,6 +290,28 @@ mod tests {
             Some(708),
         ];
         properties
+    }
+
+    #[test]
+    fn text_start_includes_a_left_gutter_and_needs_one_horizontal_column() {
+        let start = |change: fn(&mut Properties)| {
+            let mut properties = complete_properties();
+            properties.columns = 1;
+            properties.bidi = false;
+            properties.text_flow = None;
+            properties.gutter = 720;
+            properties.rtl_gutter = false;
+            change(&mut properties);
+            section(properties, Some(720))
+                .single_column_text_start_pt()
+                .unwrap()
+        };
+        let margin = start(|p| p.gutter = 0).unwrap();
+        assert_eq!(start(|_| {}), Some(margin + 36.0));
+        assert_eq!(start(|p| p.rtl_gutter = true), Some(margin));
+        assert_eq!(start(|p| p.columns = 2), None);
+        assert_eq!(start(|p| p.bidi = true), None);
+        assert_eq!(start(|p| p.text_flow = Some(TextFlow::BtoT)), None);
     }
 
     #[test]

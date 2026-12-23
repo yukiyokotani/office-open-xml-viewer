@@ -73,7 +73,8 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     // UAX #14 keeps the classes it forbids a break before, and LB21a.
     [1, 'aaaa-)bbb', 'z |aaaa-)bbb |nn'],
     [1, 'aaaa-\u201dbbb', 'z |aaaa-\u201dbbb |nn'],
-    [4, '\u05d0\u05d1\u05d2\u05d3-1', 'zzzz |\u05d0\u05d1\u05d2\u05d3-1 nn'],
+    // (The number is drawn left of the Hebrew word: visual order.)
+    [4, '\u05d0\u05d1\u05d2\u05d3-1', 'zzzz |1\u05d0\u05d1\u05d2\u05d3- nn'],
     [4, '\u05d0\u05d1\u05d2\u05d3-\u05d4\u05d5', 'zzzz \u05d0\u05d1\u05d2\u05d3-|\u05d4\u05d5 nn'],
     // Unchanged.
     [1, 'aaaa-1bbbb', 'z aaaa-|1bbbb nn'],
@@ -310,6 +311,51 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     }
   });
 
+  it('divides text in its East Asian font like ideographs (WORD_AUTOFIT_LATIN_WORD_WITH_MARK)', () => {
+    const HINT = '<w:rFonts w:hint="eastAsia"/>';
+    // Canvas text of this file: 10pt a character, `AB ` before the token.
+    for (const token of ['\u25cb\u25cb\u25cb\u25cb\u25cb', '\u03b1\u03b2\u03b3\u03b4\u03b5', '\u{20bb7}\u{20bb7}\u{20bb7}\u{20bb7}\u{20bb7}']) {
+      const cells = [...token];
+      const always = cells[0]!.length === 2;
+      for (const parts of [[token], [cells.slice(0, 2).join(''), cells.slice(2).join('')]]) for (const eastAsia of ['ja-JP', 'zh-CN']) {
+        const lines = (hint: string, language = eastAsia) => wrapped(r('AB ') + runs(parts, hint), { eastAsia: language, widthPt: 60 });
+        const divided = `AB ${cells.slice(0, 3).join('')}|${cells.slice(3).join('')}`;
+        const whole = `AB |${token}`;
+        expect(lines(HINT), `${token} ${parts.length} ${eastAsia}`).toBe(divided);
+        expect(lines(''), `${token} ${parts.length} ${eastAsia}`).toBe(always ? divided : whole);
+        if (parts.length === 1) for (const other of ['ko-KR', 'en-US']) expect(lines(HINT, other), `${token} ${other}`).toBe(always ? divided : whole);
+      }
+    }
+    // No line ends after an opening mark or begins with a closing one.
+    expect(wrapped(r('AB ') + r('\u25cb\u25cb\u25cb\u2019\u25cb', HINT), { eastAsia: 'ja-JP', widthPt: 60 })).toBe('AB \u25cb\u25cb|\u25cb\u2019\u25cb');
+    // Letters of the ASCII font stay a word.
+    expect(wrapped(r('AB ') + r('CD\u25cb\u25cb\u25cb', HINT), { eastAsia: 'ja-JP', widthPt: 60 })).toBe('AB CD\u25cb|\u25cb\u25cb');
+    expect(wrapped(r('AB ') + r('CDEF\u25cb', HINT), { eastAsia: 'ja-JP', widthPt: 60 })).toBe('AB |CDEF\u25cb');
+  });
+
+  it('keeps letters whole that take no East Asian font by a hint in a known language', () => {
+    const HINT = '<w:rFonts w:hint="eastAsia"/>';
+    const lines = (token: string, eastAsia?: string, rPr = '') =>
+      wrapped(r('AB ') + r(token, rPr), { ...(eastAsia ? { eastAsia } : {}), widthPt: 60 });
+    // Letters beyond U+FFFF of no ideographic plane, without the hint: Gothic,
+    // Adlam, Chakma, Arabic and mathematical letters.
+    for (const letter of ['\u{10330}', '\u{1e900}', '\u{11103}', '\u{10ec3}', '\u{1d400}']) for (const eastAsia of ['ja-JP', 'zh-CN', undefined]) {
+      expect(lines(letter.repeat(5), eastAsia), `${letter} ${eastAsia}`).toBe(`AB |${letter.repeat(5)}`);
+    }
+    // Emoji divide.
+    for (const eastAsia of ['ja-JP', 'zh-CN', undefined]) {
+      expect(lines('\u{1f600}'.repeat(5), eastAsia), String(eastAsia)).toBe(`AB ${'\u{1f600}'.repeat(3)}|${'\u{1f600}'.repeat(2)}`);
+    }
+    // Hinted letters where no East Asian language is known; symbols divide.
+    for (const word of ['\u043f\u0440\u0438\u0432\u0435', '\u03b1\u03b2\u03b3\u03b4\u03b5']) {
+      expect(lines(word, undefined, HINT)).toBe(`AB |${word}`);
+    }
+    expect(lines('\u25cb'.repeat(5), undefined, HINT)).toBe('AB \u25cb\u25cb\u25cb|\u25cb\u25cb');
+    // A middle dot is a letter of the word in Simplified Chinese only.
+    expect(lines('kN\u00b7mm', 'zh-CN', HINT)).toBe('AB |kN\u00b7mm');
+    for (const eastAsia of ['zh-TW', 'ja-JP']) expect(lines('kN\u00b7mm', eastAsia, HINT), eastAsia).toBe('AB kN\u00b7|mm');
+  });
+
   it('hangs no closing mark of a unit after a dash', () => {
     // WORD_JUSTIFICATION_PUNCTUATION_HANG: none in a table cell or in mode 15,
     // with or without a document grid.
@@ -327,21 +373,23 @@ describe('WORD_DASH_LINE_BREAKS', () => {
   it.each([
     // The dash is cut from its word when the bracketed unit is wider than the
     // line: no opening mark ends a line, no closing mark leads one.
-    ['\uff0810\u2013\uff1f\uff09', 30, '\uff0810|\u2013\uff1f\uff09'],
-    ['\uff0810\u2013\uff1f\uff09', 40, '\uff0810|\u2013\uff1f\uff09'],
-    ['\uff0810\u2013\uff1f\uff09', 50, '\uff0810|\u2013\uff1f\uff09'],
+    // The least width of an AutoFit column holds that unit
+    // (WORD_AUTOFIT_LATIN_WORD_WITH_MARK): its lines are the last value.
+    ['\uff0810\u2013\uff1f\uff09', 30, '\uff0810|\u2013\uff1f\uff09', '\uff0810\u2013\uff1f\uff09'],
+    ['\uff0810\u2013\uff1f\uff09', 40, '\uff0810|\u2013\uff1f\uff09', '\uff0810\u2013\uff1f\uff09'],
+    ['\uff0810\u2013\uff1f\uff09', 50, '\uff0810|\u2013\uff1f\uff09', '\uff0810\u2013\uff1f\uff09'],
     ['\uff0810\u2013\uff1f\uff09', 60, '\uff0810\u2013\uff1f\uff09'],
-    ['\u300caa\u2014\u3002\u300d', 40, '\u300caa|\u2014\u3002\u300d'],
-    ['\uff08aa\u201325\uff09', 30, '\uff08aa|\u2013|25\uff09'],
+    ['\u300caa\u2014\u3002\u300d', 40, '\u300caa|\u2014\u3002\u300d', '\u300caa\u2014\u3002\u300d'],
+    ['\uff08aa\u201325\uff09', 30, '\uff08aa|\u2013|25\uff09', '\uff08aa\u2013|25\uff09'],
     ['\u6f22\u6f22\u300eaa\u201325\u300f', 40, '\u6f22\u6f22|\u300eaa\u2013|25\u300f'],
-    ['(\uff08aa\uff09)\u2013bb', 50, '(\uff08|aa\uff09)\u2013|bb'],
+    ['(\uff08aa\uff09)\u2013bb', 50, '(\uff08|aa\uff09)\u2013|bb', '(\uff08aa\uff09)\u2013|bb'],
     ['aa\uff08\u2013bb)', 30, 'aa|\uff08\u2013|bb)'],
-  ])('cuts %s at %ipt before the dash', (token, widthPt, expected) => {
+  ] as Array<[string, number, string, string?]>)('cuts %s at %ipt before the dash', (token, widthPt, expected, autoFit = expected) => {
     for (const eastAsia of ['ja-JP', 'zh-CN']) for (const sectionProperties of ['', '<w:docGrid w:type="lines" w:linePitch="360"/>']) {
       for (const options of [{ table: true }, { table: true, autoFit: true }, {}]) {
         for (const alternate of [COLOUR, BOLD]) for (const parts of partitions(token)) {
           expect(wrapped(runs(parts, '', alternate), { ...options, widthPt, eastAsia, sectionProperties }),
-            JSON.stringify([eastAsia, options, sectionProperties, alternate, parts])).toBe(expected);
+            JSON.stringify([eastAsia, options, sectionProperties, alternate, parts])).toBe('autoFit' in options ? autoFit : expected);
         }
       }
     }

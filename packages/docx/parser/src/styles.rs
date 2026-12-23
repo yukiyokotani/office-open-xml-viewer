@@ -36,6 +36,18 @@ impl RunFmt {
             .and_then(RunVerticalAlign::script)
             .map(str::to_owned)
     }
+
+    /// The size of complex-script text (ECMA-376 §17.3.2.39 w:szCs), which is
+    /// all text of a w:rtl (§17.3.2.30) or w:cs (§17.3.2.7) run. A w:sz never
+    /// stands for it, and the text of any other run, Arabic or Hebrew too, takes
+    /// w:sz. Where no level declares w:szCs the element leaves the size open and
+    /// Word takes 10pt. Measured in Word for Windows, modes 14 and 15: letters,
+    /// digits, breaks and paragraph marks, with w:sz and w:szCs in the run, its
+    /// character style and its paragraph style.
+    pub(crate) fn complex_script_size(&self) -> Option<f64> {
+        let complex = self.rtl == Some(true) || self.cs_toggle == Some(true);
+        self.font_size_cs.or(complex.then_some(10.0))
+    }
 }
 
 /// The run effects `w:outline` (§17.3.2.23), `w:shadow` (§17.3.2.31),
@@ -224,15 +236,6 @@ pub struct RunFmt {
     /// ECMA-376 §17.3.2.39 w:szCs/@w:val — complex-script font size in pt
     /// (converted from half-points, same units as `font_size`).
     pub font_size_cs: Option<f64>,
-    /// True when `w:sz` was set at THIS level (direct rPr or a named style),
-    /// regardless of whether `w:szCs` was also set. Word resolves the
-    /// complex-script size by mirroring a directly-applied `w:sz` when no
-    /// `w:szCs` accompanies it at the same level (a directly-set Latin size
-    /// shadows an inherited complex-script size); §17.3.2.38 / §17.3.2.18.
-    pub font_size_set_here: bool,
-    /// True when `w:szCs` was set at THIS level. Lets the merge mirror an
-    /// unaccompanied `w:sz` into `font_size_cs` (see `apply_run`).
-    pub font_size_cs_set_here: bool,
     /// ECMA-376 §17.3.2.3 w:bCs — complex-script bold toggle.
     pub bold_cs: Option<bool>,
     /// ECMA-376 §17.3.2.17 w:iCs — complex-script italic toggle.
@@ -288,7 +291,8 @@ pub struct RunFmt {
     /// value is not kerned. Stored in POINTS (source is ST_HpsMeasure =
     /// half-points). Positive presence enables kerning (subject to the threshold);
     /// `None` = inherit, and "never set in the hierarchy" ⇒ no kerning at all
-    /// (Word's default is OFF, unlike Canvas's default `fontKerning='auto'`).
+    /// (Word's default is OFF, unlike Canvas's default `fontKerning='auto'`)
+    /// where the document has a `w:rPrDefault` ([`undeclared_run_defaults`]).
     /// `Some(0.0)` preserves an explicit override: DOCX layout applies the
     /// WORD_KERN_THRESHOLD_AUTHORITY zero-disables compatibility extension.
     pub kerning: Option<f64>,
@@ -908,6 +912,8 @@ pub struct StyleMap {
     /// `pPrDefault` carries a framePr; frame cancellation is then off for
     /// the whole document (no control measured it over a default frame).
     doc_default_frame: bool,
+    /// Whether [`default_undeclared_fonts`] gives a slot its font.
+    has_undeclared_font: bool,
 }
 
 /// Library resource policy, not an ECMA-376 rule: §17.7.4.3 `basedOn` chains
@@ -986,11 +992,102 @@ fn max_style_inheritance_depth(styles: &HashMap<&str, Option<&str>>, limit: usiz
     deepest
 }
 
+/// The run defaults of a document without a `w:rPrDefault` element (§17.7.5.5),
+/// where the specification leaves them to the application: Word kerns its text
+/// at every size. Word for Windows 16.0.20625 (Japanese), 12 controls with five
+/// mark pairs at 1 to 36 pt and Latin pairs in Times New Roman, Calibri and
+/// Arial: no styles part, no styles, a Normal style alone and `w:docDefaults`
+/// without `w:rPrDefault` all kern in modes 14, 15 and without a mode, unless
+/// the run says `w:kern` 0; with an empty `w:rPrDefault` nothing is kerned.
+fn undeclared_run_defaults() -> RunFmt {
+    RunFmt {
+        kerning: Some(1.0),
+        ..RunFmt::default()
+    }
+}
+
+/// ECMA-376 §17.3.2.26 leaves the font of a slot that no level declares to the
+/// application; Word uses Times New Roman ([MS-OI29500], rFonts, item c).
+pub(crate) const UNDECLARED_FONT: &str = "Times New Roman";
+
+/// A theme reference that names no theme font. §17.3.2.26 gives a slot with a
+/// theme reference to that reference alone, so the slot names no font, and
+/// layout does not take the ascii font for it.
+const NO_FONT: &str = "@theme:undeclared";
+
+/// Fill the ascii, hAnsi and cs slots the document defaults leave undeclared,
+/// so that substitution, metrics and paint all see one font. Word for Windows
+/// 16.0.20625, 54 controls each in modes 14 and 15 without fonts in the
+/// document defaults and one run slot declared at a time: every other of these
+/// three slots is Times New Roman, 13.8 pt high at 12 pt, also under a declared
+/// eastAsia font. An undeclared eastAsia slot becomes [`NO_FONT`] beside an
+/// undeclared ascii slot: Word draws it in a font of its own choice (Yu Mincho
+/// in the Japanese Word), not in Times New Roman, which has no such glyphs. A
+/// document without `rPrDefault` takes the fonts of Word's own template
+/// instead, which differ between installations, so its slots stay undeclared.
+fn default_undeclared_fonts(defaults: &mut RunFmt) -> bool {
+    if defaults.font_family_ascii.is_none() && defaults.font_family_east_asia.is_none() {
+        defaults.font_family_east_asia = Some(NO_FONT.to_string());
+        defaults.font_family_east_asia_theme = defaults.font_family_east_asia.clone();
+    }
+    let mut applied = false;
+    for (family, direct) in [
+        (
+            &mut defaults.font_family_ascii,
+            &mut defaults.font_family_ascii_direct,
+        ),
+        (
+            &mut defaults.font_family_high_ansi,
+            &mut defaults.font_family_high_ansi_direct,
+        ),
+        (
+            &mut defaults.font_family_cs,
+            &mut defaults.font_family_cs_direct,
+        ),
+    ] {
+        if family.is_none() {
+            *family = Some(UNDECLARED_FONT.to_string());
+            *direct = family.clone();
+            applied = true;
+        }
+    }
+    applied
+}
+
 impl StyleMap {
     /// Style ID of the paragraph style marked `w:default="1"` in styles.xml.
     /// International templates may use non-English IDs (e.g. "a", "標準").
     pub fn default_para_style_id(&self) -> Option<&str> {
         self.default_para_style_id.as_deref()
+    }
+
+    /// The styles that start a page (§17.3.1.23), for the final view.
+    pub(crate) fn page_break_styles(&self) -> crate::final_view::PageBreakStyles {
+        let breaks =
+            |id: Option<&str>| self.resolve_para(id, None).0.page_break_before == Some(true);
+        crate::final_view::PageBreakStyles {
+            ids: self
+                .styles
+                .keys()
+                .filter(|id| breaks(Some(id)))
+                .cloned()
+                .collect(),
+            default: breaks(self.default_para_style_id()),
+        }
+    }
+
+    /// Add the style of a paragraph that ends a cell in the final view: the
+    /// document defaults' paragraph properties under the run formatting of
+    /// the default paragraph style (`final_view`).
+    pub(crate) fn add_final_view_cell_end_style(&mut self) {
+        let (_, run) = self.resolve_para(None, None);
+        self.styles.insert(
+            crate::final_view::CELL_END_STYLE_ID.to_string(),
+            StyleDef {
+                run,
+                ..StyleDef::default()
+            },
+        );
     }
 
     /// Style ID of the `w:type="table" w:default="1"` style (typically
@@ -1032,13 +1129,15 @@ impl StyleMap {
         let root = doc.root_element();
         let mut styles: HashMap<String, StyleDef> = HashMap::new();
         let mut defaults_para = ParaFmt::default();
-        let mut defaults_run = RunFmt::default();
+        let mut defaults_run = undeclared_run_defaults();
         let mut doc_default_frame = false;
+        let mut has_undeclared_font = false;
 
         // Parse docDefaults
         if let Some(dd) = child_w(root, "docDefaults") {
-            if let Some(rpr_def) = child_w(dd, "rPrDefault").and_then(|n| child_w(n, "rPr")) {
-                defaults_run = parse_run_fmt(rpr_def);
+            if let Some(rpr_def) = child_w(dd, "rPrDefault") {
+                defaults_run = child_w(rpr_def, "rPr").map_or_else(RunFmt::default, parse_run_fmt);
+                has_undeclared_font = default_undeclared_fonts(&mut defaults_run);
             }
             if let Some(ppr_def) = child_w(dd, "pPrDefault").and_then(|n| child_w(n, "pPr")) {
                 defaults_para = parse_para_fmt(ppr_def);
@@ -1211,6 +1310,7 @@ impl StyleMap {
             default_para_style_id: default_para_style_id.or(normal_named_default_para_style_id),
             default_table_style_id,
             doc_default_frame,
+            has_undeclared_font,
         }
     }
 
@@ -1220,10 +1320,11 @@ impl StyleMap {
             normal_para_style_id: None,
             table_styles: HashMap::new(),
             defaults_para: ParaFmt::default(),
-            defaults_run: RunFmt::default(),
+            defaults_run: undeclared_run_defaults(),
             default_para_style_id: None,
             default_table_style_id: None,
             doc_default_frame: false,
+            has_undeclared_font: false,
         }
     }
 
@@ -1508,6 +1609,17 @@ impl StyleMap {
     /// document's default East Asian language, before any style applies.
     pub fn doc_default_east_asia_language(&self) -> Option<&str> {
         self.defaults_run.lang_east_asia.as_deref()
+    }
+
+    /// §17.7.2 `w:rPrDefault/w:rPr/w:rFonts`: the document's default East
+    /// Asian font as written, a name or the `@theme:` marker of its slot.
+    pub fn doc_default_east_asia_font(&self) -> Option<&str> {
+        self.defaults_run.font_family_east_asia.as_deref()
+    }
+
+    /// Whether a font slot takes [`UNDECLARED_FONT`] where no style declares it.
+    pub fn has_undeclared_font(&self) -> bool {
+        self.has_undeclared_font
     }
 
     /// Whether `pPrDefault` carries a framePr, which turns frame
@@ -1900,11 +2012,8 @@ pub(crate) fn apply_direct_para(dst: &mut ParaFmt, src: &ParaFmt) {
 /// Layer the run format `src` OVER `dst`: every property `src` explicitly sets
 /// replaces `dst`'s. The single source of truth for "which run properties
 /// override on merge" — used by the style cascade (docDefaults → style chain →
-/// rStyle) AND, via `parser::apply_direct_run`, for a run's DIRECT rPr. Keep new
-/// `RunFmt` fields here only; the direct path reuses this so the two can never
-/// drift. The trailing `*_set_here` markers are OR-propagated (see below) so a
-/// folded rStyle sub-chain still mirrors `w:sz`→szCs when re-applied; the direct
-/// path resets them afterwards because it is the terminal merge.
+/// rStyle) AND for a run's DIRECT rPr. Keep new `RunFmt` fields here only; the
+/// direct path reuses this so the two can never drift.
 pub(crate) fn apply_run(dst: &mut RunFmt, src: &RunFmt) {
     apply_run_layer(dst, src);
     dst.background_surface.apply(&src.background_surface);
@@ -2046,7 +2155,7 @@ fn apply_run_layer(dst: &mut RunFmt, src: &RunFmt) {
         dst.snap_to_grid = src.snap_to_grid;
     }
     // §17.3.2.7 <w:cs/> — complex-script run toggle. Must mirror
-    // apply_direct_run; without this arm a style-chain <w:cs/> (set in a
+    // apply_run; without this arm a style-chain <w:cs/> (set in a
     // paragraph/character style rPr by parse_run_fmt) is silently dropped.
     if src.cs_toggle.is_some() {
         dst.cs_toggle = src.cs_toggle;
@@ -2127,27 +2236,11 @@ fn apply_run_layer(dst: &mut RunFmt, src: &RunFmt) {
         dst.combine_brackets_typography = src.combine_brackets_typography.clone();
     }
 
-    // Complex-script font size resolution (ECMA-376 §17.3.2.18). Word treats a
-    // directly-applied `w:sz` as also setting the complex-script size UNLESS the
-    // same level supplies its own `w:szCs`: a run/style that sets only `w:sz`
-    // renders its Arabic/Hebrew text at that size too (e.g. sample-7's underlined
-    // title sets sz=36 with no szCs and Word draws the Arabic at 18pt, not at the
-    // inherited docDefaults szCs=11pt). So at a level that sets sz-without-szCs,
-    // the Latin size shadows the inherited cs size; an explicit szCs always wins.
-    if src.font_size_cs_set_here {
-        dst.font_size_cs = src.font_size_cs;
-    } else if src.font_size_set_here {
-        dst.font_size_cs = src.font_size;
-    } else if src.font_size_cs.is_some() {
-        // Inherited-only szCs (no sz/szCs literally on this level): carry it.
+    // §17.3.2.39: w:szCs inherits on its own; a w:sz never stands for it
+    // (`RunFmt::complex_script_size`).
+    if src.font_size_cs.is_some() {
         dst.font_size_cs = src.font_size_cs;
     }
-    // OR-propagate the "set here" markers. `apply_run` may be used to fold a
-    // whole (rStyle) sub-chain into a single RunFmt that is later re-applied via
-    // `apply_direct_run`; carrying these flags forward lets that later merge see
-    // that the sub-chain set sz/szCs and apply the same mirroring rule.
-    dst.font_size_set_here |= src.font_size_set_here;
-    dst.font_size_cs_set_here |= src.font_size_cs_set_here;
 }
 
 pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
@@ -2893,15 +2986,6 @@ pub fn parse_run_fmt(rpr: roxmltree::Node) -> RunFmt {
         .and_then(|sz_cs| attr_w(sz_cs, "val"))
         .and_then(|value| half_pt_to_pt(&value));
 
-    // Record which of w:sz / w:szCs were set AT THIS LEVEL so the style-chain
-    // merge can mirror a directly-applied Latin size into the complex-script
-    // size when no szCs accompanies it (Word's behaviour — §17.3.2.18). Only a
-    // successfully normalized finite, non-negative value is an authored
-    // formatting fact; malformed children remain absent so they cannot
-    // manufacture a 0pt override of inheritance.
-    fmt.font_size_set_here = fmt.font_size.is_some();
-    fmt.font_size_cs_set_here = fmt.font_size_cs.is_some();
-
     // Complex-script bold / italic toggles (ECMA-376 §17.3.2.3 / §17.3.2.17).
     fmt.bold_cs = bool_prop(rpr, "bCs");
     fmt.italic_cs = bool_prop(rpr, "iCs");
@@ -3612,6 +3696,74 @@ fn parse_tbl_style_def(style_node: roxmltree::Node, based_on: Option<String>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_document_without_run_defaults_kerns_its_text() {
+        let kerning = |styles: &str| {
+            let xml = format!(
+                r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{styles}</w:styles>"#
+            );
+            StyleMap::parse(&xml).resolve_para(None, None).1.kerning
+        };
+        for styles in [
+            "",
+            "<w:docDefaults/>",
+            "<w:docDefaults><w:pPrDefault/></w:docDefaults>",
+        ] {
+            assert_eq!(kerning(styles), Some(1.0), "{styles:?}");
+        }
+        let missing = StyleMap::empty().resolve_para(None, None).1;
+        assert_eq!(missing.kerning, Some(1.0));
+        for defaults in ["<w:rPrDefault/>", "<w:rPrDefault><w:rPr/></w:rPrDefault>"] {
+            let styles = format!("<w:docDefaults>{defaults}</w:docDefaults>");
+            assert_eq!(kerning(&styles), None, "{defaults}");
+        }
+    }
+
+    #[test]
+    fn undeclared_font_slots_take_the_application_default() {
+        let slots = |defaults: &str| {
+            let styles = StyleMap::parse(&format!(
+                r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{defaults}<w:style w:type="paragraph" w:default="1" w:styleId="Normal"/></w:styles>"#
+            ));
+            let run = styles.resolve_para(None, None).1;
+            (
+                styles.has_undeclared_font(),
+                [
+                    run.font_family_ascii,
+                    run.font_family_high_ansi,
+                    run.font_family_cs,
+                    run.font_family_east_asia,
+                ],
+            )
+        };
+        let with_fonts = |fonts: &str| {
+            format!("<w:docDefaults><w:rPrDefault><w:rPr>{fonts}</w:rPr></w:rPrDefault></w:docDefaults>")
+        };
+        let default = || Some(UNDECLARED_FONT.to_string());
+        let own = || Some("Own".to_string());
+        let no_font = || Some(NO_FONT.to_string());
+        assert_eq!(slots(""), (false, [None, None, None, None]));
+        assert_eq!(
+            slots(&with_fonts("")),
+            (true, [default(), default(), default(), no_font()])
+        );
+        assert_eq!(
+            slots(&with_fonts(r#"<w:rFonts w:ascii="Own" w:eastAsia="Own"/>"#)),
+            (true, [own(), default(), default(), own()])
+        );
+        assert_eq!(
+            slots(&with_fonts(r#"<w:rFonts w:ascii="Own"/>"#)),
+            (true, [own(), default(), default(), None])
+        );
+        let theme = |name: &str| Some(format!("@theme:{name}"));
+        assert_eq!(
+            slots(&with_fonts(
+                r#"<w:rFonts w:asciiTheme="a" w:hAnsiTheme="h" w:cstheme="c"/>"#
+            )),
+            (false, [theme("a"), theme("h"), theme("c"), None])
+        );
+    }
 
     #[test]
     fn public_margin_child_inherits_whole_table_border_carrier() {
@@ -4971,7 +5123,7 @@ mod tests {
         assert_eq!(base_run.color.as_deref(), Some("365f91"));
 
         // Direct rPr on the run: explicit red. apply_run mirrors the
-        // set-value-wins merge that apply_direct_run performs for the run walk.
+        // set-value-wins merge that apply_run performs for the run walk.
         let mut fmt = base_run.clone();
         let direct = run_fmt_from(r#"<w:color w:val="FF0000"/>"#);
         apply_run(&mut fmt, &direct);
@@ -5384,7 +5536,7 @@ mod tests {
     #[test]
     fn char_metrics_merge_set_over_unset_and_inherit() {
         // The four axes follow the shared "set overrides, absent inherits" rule
-        // in `apply_run` (used by both the style cascade and apply_direct_run).
+        // in `apply_run` (used by both the style cascade and direct rPr).
         let mut base = run_fmt_from(
             r#"<w:fitText w:val="2400" w:id="-10"/><w:spacing w:val="200"/><w:w w:val="90"/><w:position w:val="4"/><w:kern w:val="24"/>"#,
         );

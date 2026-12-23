@@ -7,7 +7,7 @@ mod checksum;
 mod project;
 mod reader;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use super::drawing_anchors::{self, CellCorner};
 use super::{rich, styles, theme, u16_at, unsupported, CellValue, Record, SheetData};
@@ -123,32 +123,83 @@ impl<'a> Cells<'a> {
         Ok(result)
     }
 
+    /// The XF index of the first cell of a reference `resolve` reads. A cell
+    /// without a record counts as XF 0: Excel then draws the value axis as
+    /// General (control `xls-stored-format`, cases 3a and 3b), not in the
+    /// stored ifmt. A format of the row or column is not looked up; what Excel
+    /// makes of one for a value axis was not observed.
+    fn first_cell_xf(&self, rgce: &[u8]) -> Option<u16> {
+        let (xti, rows, columns, _) = reference_token(rgce)?;
+        let sheet = (*self.sheets_by_xti.get(usize::from(xti))?)?;
+        let styles = &self.sheets[sheet].1.cell_styles;
+        Some(styles.get(&(rows.0, columns.0)).copied().unwrap_or(0))
+    }
+
+    /// Whether the sheet of a reference hides a row, or else a column.
+    fn hides(&self, rgce: &[u8], row: bool, index: u16) -> bool {
+        let sheet = reference_token(rgce)
+            .and_then(|(xti, ..)| *self.sheets_by_xti.get(usize::from(xti))?);
+        sheet.is_some_and(|sheet| {
+            let geometry = &self.sheets[sheet].1.geometry;
+            if row {
+                geometry.hides_row(index)
+            } else {
+                geometry.hides_column(index)
+            }
+        })
+    }
+
+    /// The number and XF index of up to `limit` cells of a reference, in the
+    /// order in which `resolve` reads them; `None` for any other cell.
+    fn number_xfs(&self, rgce: &[u8], limit: usize) -> Vec<Option<(f64, u16)>> {
+        let mut output = Vec::new();
+        let mut at = 0usize;
+        while at < rgce.len() {
+            if matches!(rgce[at], 0x10 | 0x15) {
+                at += 1;
+                continue;
+            }
+            let Some((xti, rows, columns, size)) = reference_token(&rgce[at..]) else {
+                break;
+            };
+            let Some(&Some(sheet)) = self.sheets_by_xti.get(usize::from(xti)) else {
+                break;
+            };
+            if rows.0 > rows.1 || columns.0 > columns.1 {
+                break;
+            }
+            let SheetData {
+                rows: cells,
+                cell_styles,
+                ..
+            } = &self.sheets[sheet].1;
+            for row in rows.0..=rows.1 {
+                for column in columns.0..=columns.1 {
+                    if output.len() >= limit {
+                        return output;
+                    }
+                    let value = cells.get(&row).and_then(|cells| cells.get(&column));
+                    let xf = cell_styles.get(&(row, column));
+                    output.push(match (value, xf) {
+                        (Some(CellValue::Number(number)), Some(&xf)) => Some((*number, xf)),
+                        _ => None,
+                    });
+                }
+            }
+            at += size;
+        }
+        output
+    }
+
     fn resolve_optional(&self, rgce: &[u8]) -> Option<Vec<Option<reader::Cached>>> {
         let mut output = Vec::new();
         let mut at = 0usize;
         while at < rgce.len() {
-            let token = rgce[at];
-            let (xti, rows, columns, size) = match token {
-                0x3a | 0x5a | 0x7a => {
-                    let row = u16_at(rgce, at + 3).ok()?;
-                    let column = u16_at(rgce, at + 5).ok()? & 0x3fff;
-                    (u16_at(rgce, at + 1).ok()?, (row, row), (column, column), 7)
-                }
-                0x3b | 0x5b | 0x7b => (
-                    u16_at(rgce, at + 1).ok()?,
-                    (u16_at(rgce, at + 3).ok()?, u16_at(rgce, at + 5).ok()?),
-                    (
-                        u16_at(rgce, at + 7).ok()? & 0x3fff,
-                        u16_at(rgce, at + 9).ok()? & 0x3fff,
-                    ),
-                    11,
-                ),
-                0x10 | 0x15 => {
-                    at += 1;
-                    continue;
-                }
-                _ => return None,
-            };
+            if matches!(rgce[at], 0x10 | 0x15) {
+                at += 1;
+                continue;
+            }
+            let (xti, rows, columns, size) = reference_token(&rgce[at..])?;
             let sheet = (*self.sheets_by_xti.get(usize::from(xti))?)?;
             if rows.0 > rows.1 || columns.0 > columns.1 {
                 return None;
@@ -183,6 +234,76 @@ impl<'a> Cells<'a> {
     }
 }
 
+type Span = (u16, u16);
+
+/// The leading ptgRef3d or ptgArea3d of a chart formula: XTI index, rows,
+/// columns and token size.
+fn reference_token(rgce: &[u8]) -> Option<(u16, Span, Span, usize)> {
+    let word = |at| u16_at(rgce, at).ok();
+    match rgce.first()? {
+        0x3a | 0x5a | 0x7a => {
+            let (row, column) = (word(3)?, word(5)? & 0x3fff);
+            Some((word(1)?, (row, row), (column, column), 7))
+        }
+        0x3b | 0x5b | 0x7b => Some((
+            word(1)?,
+            (word(3)?, word(5)?),
+            (word(7)? & 0x3fff, word(9)? & 0x3fff),
+            11,
+        )),
+        _ => None,
+    }
+}
+
+/// One reference for each level of a category range of several columns, or of
+/// several rows where the values stand in a row; the outermost level comes
+/// first. With them the cells of the first `limit` points in each: the rows, or
+/// else the columns, that `hides` names have no point. `None` for a range of
+/// one level, and for one with too many cells to read before the last point.
+fn level_references(
+    categories: &[u8],
+    values: Option<&[u8]>,
+    points: usize,
+    limit: usize,
+    hides: impl Fn(bool, u16) -> bool,
+) -> Option<(Vec<Vec<u8>>, Vec<usize>)> {
+    let (_, rows, columns, size) = reference_token(categories)?;
+    if size != categories.len() || rows.0 >= rows.1 || columns.0 >= columns.1 {
+        return None;
+    }
+    let extent = |(first, last): Span| usize::from(last - first) + 1;
+    let in_rows = match values.and_then(reference_token) {
+        Some((_, rows, columns, _)) if rows.0 < rows.1 || columns.0 < columns.1 => rows.0 == rows.1,
+        _ => extent(columns) == points && extent(rows) != points,
+    };
+    let (levels, at) = if in_rows { (rows, 3) } else { (columns, 7) };
+    let along = if in_rows { columns } else { rows };
+    let cells: Vec<usize> = (along.0..=along.1)
+        .filter(|&index| !hides(!in_rows, index))
+        .map(|index| usize::from(index - along.0))
+        .take(limit)
+        .collect();
+    let last = *cells.last()?;
+    if last >= MAX_REFERENCED_CELLS {
+        return None;
+    }
+    let one = |level: u16| {
+        let mut reference = categories.to_vec();
+        if !in_rows {
+            // A range may go on to the end of the sheet.
+            reference[5..7].copy_from_slice(&(rows.0 + last as u16).to_le_bytes());
+        }
+        for at in [at, at + 2] {
+            // The upper bits of a column say that it is relative.
+            let flags = if in_rows { 0 } else { reference[at + 1] & 0xc0 };
+            reference[at..at + 2].copy_from_slice(&level.to_le_bytes());
+            reference[at + 1] |= flags;
+        }
+        reference
+    };
+    Some(((levels.0..=levels.1).map(one).collect(), cells))
+}
+
 struct PreparedChart {
     from: CellCorner,
     to: CellCorner,
@@ -208,7 +329,25 @@ fn with_context<R>(
     let color = |icv: u16| styles.chart_color(icv);
     let global_font = |index: u16| styles.global_font(index);
     let decode_font = |data: &[u8]| styles.chart_font(data);
+    let format_record = |ifmt: u16| styles.format_code(ifmt);
+    let source_format = |rgce: &[u8]| {
+        let xf = cells.first_cell_xf(rgce)?;
+        Some(styles.cell_number_format(xf).unwrap_or(0))
+    };
+    let point_formats = |rgce: &[u8], limit: usize| {
+        let format = |(number, xf)| (number, styles.cell_number_format(xf).unwrap_or(0));
+        let points = cells.number_xfs(rgce, limit).into_iter();
+        points.map(|point| point.map(format)).collect()
+    };
+    let hides = |rgce: &[u8], row: bool, index: u16| cells.hides(rgce, row, index);
     let palette = Palette {
+        date1904: records
+            .iter()
+            .any(|r| r.kind == 0x0022 && r.data.starts_with(&[1, 0])),
+        hides: &hides,
+        format_record: &format_record,
+        source_format: &source_format,
+        point_formats: &point_formats,
         global_font: &global_font,
         decode_font: &decode_font,
         global_font_count: styles.font_count(),

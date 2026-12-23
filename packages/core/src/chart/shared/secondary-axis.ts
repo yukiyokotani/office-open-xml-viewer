@@ -1,15 +1,16 @@
 // Classic chart secondary axis helpers.
+import { secondaryCategoryTickLabeler } from '../category-tick-label.js';
 import type { ChartModel, ChartRect, ChartSeries, SecondaryValueAxis } from '../../types/chart';
-import { planDateCategoryAxis } from '../date-axis.js';
-import { isCrossBetween, resolveAxisLine } from '../axis-style.js';
+import { dateAxisLabelRange } from '../date-axis.js';
+import { categorySlotFraction, categorySlots } from '../category-slots.js';
+import { resolveAxisLine } from '../axis-style.js';
 import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.js';
 import { axisTitleBreakThicknessPx, axisTitleFontPx, categoryTickLabelGapPx, chartTextFontSizePx } from '../layout.js';
-import { rawLinkedChartStyleRole } from '../effective-style.js';
+import { chartModelIsChartEx, rawLinkedChartStyleRole } from '../effective-style.js';
 import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText } from '../chart-text-lines.js';
 import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
-import { categoryNumericAt } from '../derived-category-labels.js';
-import { catAxisReversed, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, valueAxisUnitInRendererSpace } from './axis.js';
+import { OFFSET_AXIS_PADDING, catLabelRotationRad, axisLabelAscentPx, axisLabelBox, axisLabelPx, axisTitleBandPx, axisTitleCentreFromPlotPx, axisTitleExtentPx, secondaryAxisTitleText, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, hasPlaceOnAxis, percentAxisFormatCode, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, tickLabelBandPx, tickLabelGapPx, tickLabelWidthsPx, valueAxisUnitInRendererSpace, type ValueAxisPlan } from './axis.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
 
@@ -23,35 +24,42 @@ export interface SecondaryAxisScale {
   min: number;
   max: number;
   step: number;
+  /** What the axis has to cover, before rounding; nothing without values. */
+  extent: readonly number[];
   majorLines: number[];
   minorTicks: number[];
   makeToY: (py0: number, ph: number) => (v: number) => number;
 }
 
 
-/** Build the shared calendar/category mapping for every classic chart family
- * that can be bound to `<c:dateAx>`. Keeping this in one place prevents combo,
- * line, area and stock renderers from assigning different x coordinates to
- * the same authored date cache. */
-export function chartDateAxisPlan(
+/** Axis share one automatic date label needs: its width when horizontal, its
+ * line height when it is rotated or stacked along a vertical axis. `rotation`
+ * is the angle the family paints.
+ *
+ * Word, PowerPoint and Excel go by the first label alone and want 1.21 times its
+ * width (between 1.19, date-intervals-r2, and 1.215, chart-mixed-5), so that wider
+ * labels further on lie over each other. Library policy: 0.15 em stay between
+ * them. Twelve dates of the axis stand for its labels. */
+export function dateLabelFraction(
+  ctx: CanvasRenderingContext2D,
   chart: ChartModel,
   categories: readonly string[],
-  reversed = catAxisReversed(chart),
-): ReturnType<typeof planDateCategoryAxis> {
-  if (chart.catAxisIsDate !== true) return null;
-  return planDateCategoryAxis({
-    categories,
-    date1904: chart.date1904,
-    baseTimeUnit: chart.catAxisBaseTimeUnit,
-    majorTimeUnit: chart.catAxisMajorTimeUnit,
-    majorUnit: chart.catAxisMajorUnit,
-    minorTimeUnit: chart.catAxisMinorTimeUnit,
-    minorUnit: chart.catAxisMinorUnit,
-    explicitMin: chart.catAxisMin,
-    explicitMax: chart.catAxisMax,
-    crossBetween: isCrossBetween(chart),
-    reversed,
-  });
+  fontPx: number,
+  axisPx: number,
+  vertical = false,
+  rotation = catLabelRotationRad(chart),
+): number | null {
+  if (chart.catAxisIsDate !== true || !(axisPx > 0)) return null;
+  const lineHeight = axisLabelLineHeightPx(fontPx);
+  if (vertical) return lineHeight / axisPx;
+  const range = dateAxisLabelRange(categories, chart.catAxisBaseTimeUnit, chart.catAxisMin, chart.catAxisMax, chart.date1904);
+  if (!range) return null;
+  const widths = tickLabelWidthsPx(ctx, chart, 'cat', fontPx, range.map(serial => formatCategoryLabel(
+    String(serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), true, chart.regionalFormat,
+  )));
+  const room = Math.max(1.21 * widths[0], Math.max(...widths) + 0.15 * fontPx);
+  const sin = Math.abs(Math.sin(rotation));
+  return (sin > 0 ? Math.min(room, lineHeight / sin) : room) / axisPx;
 }
 
 
@@ -82,6 +90,15 @@ export function forEachErrorBarEndpoint(
 }
 
 
+/** Line height in pt of the tick labels of a secondary axis that shows them. */
+export function secondaryLabelLinePt(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, sec: SecondaryValueAxis | null | undefined,
+  fontPx: number, ptToPx: number,
+): number | undefined {
+  const box = sec && !sec.hidden && sec.tickLabelPos !== 'none' ? axisLabelBox(ctx, chart, sec) : undefined;
+  return box && box.height * fontPx / ptToPx;
+}
+
 /** Compute the INDEPENDENT scale of a secondary value axis from the series that
  *  opt into it (`useSecondaryAxis === true`). Shared by every axis family that
  *  supports a secondary axis (bar-combo line series, and plain line / area
@@ -93,7 +110,12 @@ export function forEachErrorBarEndpoint(
  *  `plotHeightPt` is the estimated plot height in points (the axis is the
  *  vertical right edge, so its length drives the auto major unit). `getValues`
  *  yields each opted-in series' raw values. `extraValues` are further plotted
- *  extents on this axis (a smoothed curve's overshoot).
+ *  extents on this axis (a smoothed curve's overshoot). `labelLinePt` is the
+ *  {@link secondaryLabelLinePt} of the axis.
+ *
+ *  `scatter`: only scatter series are on this axis, which then leaves less room
+ *  below its values than beside categories (PowerPoint control export
+ *  chart-review: 98 to 112 for points, 94 to 112 for a line).
  *
  *  Empty secondary data keeps the neutral 0..1 fallback. */
 export function computeSecondaryAxis(
@@ -108,12 +130,14 @@ export function computeSecondaryAxis(
   valueAt: (series: ChartSeries, pointIndex: number, seriesIndex: number) => number | null =
     () => null,
   extraValues: Iterable<number> = [],
+  labelLinePt?: number,
+  scatter = false,
 ): SecondaryAxisScale | null {
   if (!sec) return null;
   let dMin = Infinity;
   let dMax = -Infinity;
   const include = (value: number): void => {
-    if (!Number.isFinite(value)) return;
+    if (!Number.isFinite(value) || !hasPlaceOnAxis(value, sec.logBase, percentStacked)) return;
     dMin = Math.min(dMin, value);
     dMax = Math.max(dMax, value);
   };
@@ -146,28 +170,29 @@ export function computeSecondaryAxis(
     include(extraMin);
     include(extraMax);
   }
+  const empty = !Number.isFinite(Math.min(dMin, extraMin));
   if (!Number.isFinite(dMin) || !Number.isFinite(dMax)) {
     dMin = 0;
-    dMax = 1;
+    dMax = percentStacked && sec.logBase == null ? 100 : 1;
   }
   let majorUnit = valueAxisUnitInRendererSpace(sec.majorUnit, percentStacked);
   let explicitMin = valueAxisUnitInRendererSpace(sec.min, percentStacked);
   let explicitMax = valueAxisUnitInRendererSpace(sec.max, percentStacked);
   const isLog = sec.logBase != null && Number.isFinite(sec.logBase) && sec.logBase >= 2;
-  // Only a curve crossing the normalized bound (0 / 100, or a negative stack)
-  // snaps; within it the numeric plan, zero baseline included, is unchanged.
-  const lowBound = Math.min(dMin, 0);
-  const highBound = Math.max(dMax, 0);
-  const snapLow = percentStacked && !isLog && explicitMin == null && extraMin < lowBound;
-  const snapHigh = percentStacked && !isLog && explicitMax == null && extraMax > highBound;
-  if (snapLow || snapHigh) {
-    const lo = snapLow ? extraMin : lowBound;
-    const hi = snapHigh ? extraMax : highBound;
+  // The percent rule of planValueAxis: 0..100 (or down to -100) without numeric
+  // headroom. Any other automatic bound (a curve crossing 100, an error bar, a
+  // mixed-sign stack) snaps outward to the percent unit.
+  if (percentStacked && !isLog) {
+    // Summed shares miss 100 by a few ulps; that must not add a unit.
+    const settle = (value: number): number => Math.round(value * 1e6) / 1e6;
+    const lo = explicitMin ?? settle(Math.min(dMin, extraMin, 0));
+    let hi = explicitMax ?? settle(Math.max(dMax, extraMax, 0));
+    if (explicitMax == null && hi <= lo) hi = 100;
     const unit = majorUnit != null && Number.isFinite(majorUnit) && majorUnit > 0
       ? majorUnit
-      : automaticPercentMajorUnit(lo, hi, 'vertical', plotHeightPt);
-    if (snapLow) explicitMin = Math.floor(lo / unit) * unit;
-    if (snapHigh) explicitMax = Math.ceil(hi / unit) * unit;
+      : automaticPercentMajorUnit(lo, hi, 'vertical', plotHeightPt, labelLinePt);
+    explicitMin ??= lo === -100 ? lo : Math.floor(lo / unit) * unit;
+    explicitMax ??= hi === 100 ? hi : Math.ceil(hi / unit) * unit;
     majorUnit = unit;
   }
   // An explicit `<c:valAx><c:majorUnit>` on the secondary axis (§21.2.2.103)
@@ -179,6 +204,8 @@ export function computeSecondaryAxis(
     explicitMax,
     axisLenPt: plotHeightPt,
     axisOrientation: 'vertical',
+    labelLinePt,
+    offsetPadding: scatter ? undefined : OFFSET_AXIS_PADDING,
     majorUnit,
     minorUnit: valueAxisUnitInRendererSpace(sec.minorUnit, percentStacked),
     needMinor: sec.minorGridlines === true
@@ -191,6 +218,7 @@ export function computeSecondaryAxis(
     min,
     max,
     step,
+    extent: empty ? [] : [Math.min(dMin, extraMin), Math.max(dMax, extraMax)],
     majorLines: numeric.majorTicks,
     minorTicks: numeric.minorTicks,
     makeToY: (py0: number, ph: number) => (v: number): number =>
@@ -198,6 +226,63 @@ export function computeSecondaryAxis(
   };
 }
 
+
+type ValueRange = readonly [number, number];
+
+/** The scales of the two value axes of a chart. A deleted one (`<c:delete>`,
+ * §21.2.2.40) has no scale of its own: both groups then share one, over the values
+ * of both, with the bounds and units of the axis that is shown or else of the
+ * first one. Each keeps its direction, and an axis that only hides its labels
+ * keeps its scale. Word, PowerPoint and Excel exports of 22 charts agree.
+ * In Word a second group without values adds nothing, a first one its range 0 to 1.
+ *
+ * `data` is what the first axis covers, and `percentExtent` what a percent one draws
+ * beyond its stacks (see planValueAxis). The other group widens the latter there, so
+ * that the bound is a whole unit. `also` is what the second axis covers besides.
+ * Percent groups run in percentage points here, but share a scale as ratios: 80
+ * beside them is 8000%. */
+export function planValueAxisPair(
+  chart: ChartModel, sec: SecondaryValueAxis | null, data: ValueRange, percentExtent: ValueRange,
+  [firstPercent, secondPercent]: readonly [boolean, boolean],
+  planFirst: (chart: ChartModel, data: ValueRange, percentExtent: ValueRange) => ValueAxisPlan,
+  planSecond: (sec: SecondaryValueAxis | null, also: readonly number[]) => SecondaryAxisScale | null,
+): [ValueAxisPlan, SecondaryAxisScale | null] {
+  if (!sec || !(sec.hidden || chart.valAxisHidden) || chartModelIsChartEx(chart)) return [planFirst(chart, data, percentExtent), planSecond(sec, [])];
+  const [first, second] = [firstPercent ? 100 : 1, secondPercent ? 100 : 1];
+  if (sec.hidden) {
+    const other = planSecond({ ...sec, logBase: chart.valAxisLogBase }, [])!;
+    const also = other.extent.map(value => value * first / second);
+    const wider = ([low, high]: ValueRange): ValueRange => [Math.min(low, ...also), Math.max(high, ...also)];
+    const plan = firstPercent && chart.valAxisLogBase == null
+      ? planFirst(chart, data, wider(percentExtent)) : planFirst(chart, wider(data), percentExtent);
+    return [plan, planSecond({
+      ...sec, min: plan.min / first, max: plan.max / first, majorUnit: plan.step / first, logBase: chart.valAxisLogBase,
+    }, [])];
+  }
+  const scale = planSecond(sec, (firstPercent ? [...data, ...percentExtent] : data).map(value => value * second / first))!;
+  return [planFirst({
+    ...chart, valMin: scale.min / second, valMax: scale.max / second, valAxisMajorUnit: scale.step / second, valAxisLogBase: sec.logBase,
+  }, data, percentExtent), scale];
+}
+
+/** Tick text of a secondary value axis, for the painter and for every caller
+ * that measures its gutter. Mirrors `formatPrimaryValueAxisTick`: a
+ * percent-stacked scale runs in percentage points and reads `0%` by default. */
+export function formatSecondaryValueAxisTick(
+  chart: ChartModel,
+  sec: SecondaryValueAxis,
+  value: number,
+  percentStacked = false,
+): string {
+  return formatAxisTickWithUnits(
+    percentStacked ? value / 100 : value,
+    percentStacked ? percentAxisFormatCode(sec.formatCode, sec.numberFormat) : sec.formatCode ?? null,
+    chart.date1904,
+    sec.displayUnits,
+    chartFormatSections(sec),
+    chart.regionalFormat,
+  );
+}
 
 /** Paint secondary-axis gridlines below chart data. Axis rules, ticks and
  * labels remain in {@link drawSecondaryValueAxis}, which is intentionally
@@ -240,7 +325,7 @@ export function drawSecondaryValueGridlines(
  *  - `secScale`   the resolved scale (from {@link computeSecondaryAxis}),
  *  - `toYSecondary` the value→pixel map (`secScale.makeToY(py0, ph)`),
  *  - `secFontPx` / `secLabelBandW` the tick-label font size + reserved gutter
- *    width (measured up front so the title clears the labels),
+ *    width (from {@link secondaryAxisSpace}, so the title clears the labels),
  *  - `primaryLabelColor` the fallback tick-label color when the axis specifies
  *    none (the primary value-axis label color). ChartEx may put this axis on
  *    the left when its series comes first.
@@ -258,12 +343,13 @@ export function drawSecondaryValueAxis(
   secFontPx: number,
   secLabelBandW: number,
   primaryLabelColor: string,
-  date1904: boolean | undefined,
   percentStacked = false,
   side: 'left' | 'right' = 'right',
   labelMaxW?: number,
 ): void {
   const axX = side === 'left' ? px0 : px0 + pw;
+  const labelBox = axisLabelBox(ctx, chart, sec);
+  const labelAscentPx = labelBox && labelBox.ascent * axisLabelPx(sec.fontSizeHpt, chartRect.h, ptToPx);
   const { color: secLineColor, width: secLineW } = resolveAxisLine(sec.lineColor, sec.lineWidthEmu, ptToPx);
   if (!sec.lineHidden) {
     strokeAxisSegment(ctx, axX, py0, axX, py0 + ph, secLineColor, secLineW, sec.lineDash);
@@ -273,22 +359,16 @@ export function drawSecondaryValueAxis(
     ctx.fillStyle = sec.fontColor ? `#${sec.fontColor}` : primaryLabelColor;
     ctx.textAlign = side === 'left' ? 'right' : 'left';
     ctx.textBaseline = 'middle';
+    const labelGap = tickLabelGapPx(labelBox, secFontPx, 'beside', ptToPx, CHARTEX_LABEL_GAP_PX);
     for (const sval of secScale.majorLines) {
       const gy = toYSecondary(sval);
       // Same tick geometry as the left axis, mirrored to the right edge.
-      drawAxisTick(ctx, sec.majorTickMark, 'val', axX, gy, secLineColor, secLineW, side === 'right', sec.lineHidden, 'major', ptToPx, sec.lineDash);
+      drawAxisTick(ctx, sec.majorTickMark, 'val', axX, gy, secLineColor, secLineW, side === 'right', sec.lineHidden, 'major', ptToPx, sec.lineDash, labelAscentPx);
       if (sec.tickLabelPos !== 'none') {
         fillAuthoredText(
           ctx,
-          formatAxisTickWithUnits(
-            percentStacked ? sval / 100 : sval,
-            sec.formatCode ?? null,
-            date1904,
-            sec.displayUnits,
-            chartFormatSections(sec),
-            chart.regionalFormat,
-          ),
-          side === 'left' ? axX - 14 : axX + 14,
+          formatSecondaryValueAxisTick(chart, sec, sval, percentStacked),
+          side === 'left' ? axX - labelGap : axX + labelGap,
           gy,
           axisLabelLineHeightPx(secFontPx),
           labelMaxW,
@@ -297,7 +377,7 @@ export function drawSecondaryValueAxis(
     }
     if (sec.minorTickMark && sec.minorTickMark !== 'none') {
       for (const value of secScale.minorTicks) {
-        drawAxisTick(ctx, sec.minorTickMark, 'val', axX, toYSecondary(value), secLineColor, secLineW, side === 'right', sec.lineHidden, 'minor', ptToPx, sec.lineDash);
+        drawAxisTick(ctx, sec.minorTickMark, 'val', axX, toYSecondary(value), secLineColor, secLineW, side === 'right', sec.lineHidden, 'minor', ptToPx, sec.lineDash, labelAscentPx);
       }
     }
   }
@@ -309,6 +389,9 @@ export function drawSecondaryValueAxis(
   }
 }
 
+
+/** Gap of the secondary tick labels of ChartEx charts, unmeasured. */
+const CHARTEX_LABEL_GAP_PX = 14;
 
 /** Draw a secondary value-axis title. Both the duplicated combo-bar path and
  *  the shared line/area path use this helper, so the fixed 10pt
@@ -328,16 +411,17 @@ function drawSecondaryAxisTitle(
   const color = sec.titleFontColor
     ? `#${sec.titleFontColor}`
     : (sec.fontColor ? `#${sec.fontColor}` : '#555');
-  // A multi-line block's centre moves outward by half its extra thickness
-  // (reserved by `secondaryAxisTitleBandW`).
-  const extra = axisTitleBreakThicknessPx(
-    sec.title, fontSizePx, side, sec.titleRotation, sec.titleVerticalMode,
-  ) / 2;
+  const centre = chartModelIsChartEx(chart)
+    // A multi-line block's centre moves outward by half its extra thickness
+    // (reserved by `secondaryAxisSpace`).
+    ? secLabelBandW + fontSizePx * 0.6 + axisTitleBreakThicknessPx(
+      sec.title, fontSizePx, side, sec.titleRotation, sec.titleVerticalMode,
+    ) / 2
+    : axisTitleCentreFromPlotPx(secLabelBandW, axisTitleExtentPx(ctx, chart, secondaryAxisTitleText(sec), 'right', ptToPx), ptToPx);
   drawAxisTitle(
     ctx,
     sec.title,
-    side === 'left' ? px0 - secLabelBandW - fontSizePx * 0.6 - extra
-      : px0 + pw + secLabelBandW + fontSizePx * 0.6 + extra,
+    side === 'left' ? px0 - centre : px0 + pw + centre,
     py0 + ph / 2,
     side,
     fontSizePx,
@@ -357,7 +441,7 @@ function drawSecondaryAxisTitle(
       rawLinkedChartStyleRole(chart, 'axisTitle'),
       true,
     ),
-    ptToPx,
+    ptToPx, !chartModelIsChartEx(chart),
   );
 }
 
@@ -370,24 +454,26 @@ export function secondaryCategoryScale(
   count: number,
   axis: SecondaryValueAxis,
   valueAxis: SecondaryValueAxis,
+  chart: ChartModel,
 ) {
   const between = (valueAxis.crossBetween ?? 'between') === 'between';
+  const slots = categorySlots(chart, count, between);
   const reversed = axis.orientation === 'maxMin';
-  const oriented = (fraction: number): number => reversed ? 1 - fraction : fraction;
-  const center = (index: number): number => oriented(between
-    ? (index + 0.5) / count
-    : count === 1 ? 0.5 : index / (count - 1));
-  const tick = (index: number): number => between ? oriented(index / count) : center(index);
+  const center = (index: number): number => categorySlotFraction(slots, index, between, reversed);
+  // Ticks start where the first category does, half a slot before its centre
+  // under `between` (see `catGridlineFractions`).
+  const tick = (index: number): number => center(index - (between ? 0.5 : 0));
   return {
     count,
-    slotCount: between ? count : Math.max(1, count - 1),
-    tickCount: count === 0 ? 0 : between ? count + 1 : count,
+    labelCount: slots.count,
+    slotCount: between ? slots.count : Math.max(1, slots.count - 1),
+    tickCount: count === 0 ? 0 : slots.count - slots.before + (between ? 1 : 0),
     center,
     tick,
     // Match the primary category axis: minor ticks divide major intervals.
     minorTick: (index: number) => (tick(index) + tick(index + 1)) / 2,
     label: (index: number) =>
-      categoryLabelAnchorFraction(index, count, between, reversed, axis.labelAlignment),
+      categoryLabelAnchorFraction(slots.before + index, slots.count, between, reversed, axis.labelAlignment),
   };
 }
 
@@ -433,6 +519,8 @@ export function drawSecondaryCategoryAxis(
 ): void {
   if (axis.hidden || categories.length === 0) return;
   const { scale, axisY, labelY, labelSide, labelTickClearance, titleAnchorY } = layout;
+  const fontPx = chartTextFontSizePx(axis.fontSizeHpt, ptToPx) ?? 9 * ptToPx;
+  const labelAscentPx = axisLabelAscentPx(ctx, chart, axis, fontPx);
   // Excel control, #2368: nextTo labels are above a top-edge rule and
   // below both an interior rule and a bottom rule.
   const labelsBelow = labelSide !== 'top';
@@ -446,7 +534,7 @@ export function drawSecondaryCategoryAxis(
     for (let index = 0; index < scale.tickCount; index += markSkip) {
       drawAxisTick(
         ctx, axis.majorTickMark, 'cat', axisY, px0 + scale.tick(index) * pw,
-        color, width, layout.ticksAbove, axis.lineHidden, 'major', ptToPx, axis.lineDash,
+        color, width, layout.ticksAbove, axis.lineHidden, 'major', ptToPx, axis.lineDash, labelAscentPx,
       );
     }
   }
@@ -454,11 +542,10 @@ export function drawSecondaryCategoryAxis(
     for (let index = 0; index + 1 < scale.tickCount; index++) {
       drawAxisTick(
         ctx, axis.minorTickMark, 'cat', axisY, px0 + scale.minorTick(index) * pw,
-        color, width, layout.ticksAbove, axis.lineHidden, 'minor', ptToPx, axis.lineDash,
+        color, width, layout.ticksAbove, axis.lineHidden, 'minor', ptToPx, axis.lineDash, labelAscentPx,
       );
     }
   }
-  const fontPx = chartTextFontSizePx(axis.fontSizeHpt, ptToPx) ?? 9 * ptToPx;
   if (axis.tickLabelPos !== 'none') {
     ctx.font = chartFontCss(
       fontPx,
@@ -468,17 +555,18 @@ export function drawSecondaryCategoryAxis(
     );
     ctx.fillStyle = axis.fontColor ? `#${axis.fontColor}` : '#555';
     ctx.textBaseline = labelsBelow ? 'top' : 'bottom';
-    const budget = Math.max(1, pw / scale.count - 4);
+    const budget = Math.max(1, pw / scale.labelCount - 4);
     const labelGap = Math.max(
       labelTickClearance,
       categoryLabelOffsetPx(categoryTickLabelGapPx(fontPx), axis.labelOffsetPercent),
     );
+    const labelAt = secondaryCategoryTickLabeler(chart, axis, categories, categoriesNumeric);
     for (let index = 0; index < scale.count; index += labelSkip) {
       const anchor = scale.label(index);
       ctx.textAlign = anchor.textAlign;
       fillAuthoredText(
         ctx,
-        formatCategoryLabel(categories[index], axis.formatCode, chart.date1904, chartFormatSections(axis), categoryNumericAt(categories, categoriesNumeric, index), chart.regionalFormat),
+        labelAt(index).text,
         px0 + anchor.fraction * pw,
         labelY + (labelsBelow ? labelGap : -labelGap),
         axisLabelLineHeightPx(fontPx),
@@ -514,7 +602,7 @@ export function drawSecondaryCategoryAxis(
         rawLinkedChartStyleRole(chart, 'axisTitle'),
         true,
       ),
-      ptToPx,
+      ptToPx, true,
     );
   }
 }
@@ -531,18 +619,43 @@ export function secondaryCategoryLabelExtraH(
   if (axis.tickLabelPos === 'none') return 0;
   const labelSkip = Math.max(1, Math.floor(axis.tickLabelSkip ?? 1));
   const labels: string[] = [];
+  const labelAt = secondaryCategoryTickLabeler(chart, axis, categories, categoriesNumeric);
   for (let index = 0; index < categories.length; index += labelSkip) {
-    labels.push(formatCategoryLabel(categories[index], axis.formatCode, chart.date1904, chartFormatSections(axis), categoryNumericAt(categories, categoriesNumeric, index), chart.regionalFormat));
+    labels.push(labelAt(index).text);
   }
   return authoredExtraLinesHeight(labels, axisLabelLineHeightPx(fontPx));
 }
 
 
-/** Gutter width of a secondary value-axis title: one line plus the shared
- *  gap, and the extra thickness of authored title lines (0 without breaks). */
-export function secondaryAxisTitleBandW(sec: SecondaryValueAxis, ptToPx: number): number {
-  const fontPx = axisTitleFontPx(sec.titleFontSizeHpt, ptToPx);
-  return fontPx + 8 + axisTitleBreakThicknessPx(
-    sec.title, fontPx, 'right', sec.titleRotation, sec.titleVerticalMode,
-  );
+/** Space of a secondary value axis beside an automatic plot. */
+export interface SecondaryAxisSpace {
+  /** Width of the widest label and what it needs besides, 0 without labels. */
+  textW: number;
+  gapW: number;
+  /** Extent of the title of a classic chart, and the complete width it takes. */
+  title: number;
+  titleW: number;
+  /** Height that authored breaks add to the label with the most lines. */
+  extraLinesH: number;
+}
+
+/** Measured with the font of the axis; `labels` is empty where it shows none. */
+export function secondaryAxisSpace(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, sec: SecondaryValueAxis | null | undefined,
+  labels: readonly string[], fontPx: number, ptToPx: number,
+): SecondaryAxisSpace {
+  if (!sec) return { textW: 0, gapW: 0, title: 0, titleW: 0, extraLinesH: 0 };
+  const box = axisLabelBox(ctx, chart, sec);
+  const gap = tickLabelGapPx(box, fontPx, 'beside', ptToPx, CHARTEX_LABEL_GAP_PX);
+  const titlePx = axisTitleFontPx(sec.titleFontSizeHpt, ptToPx);
+  const title = box ? axisTitleExtentPx(ctx, chart, secondaryAxisTitleText(sec), 'right', ptToPx) : 0;
+  return {
+    textW: Math.max(0, ...tickLabelWidthsPx(ctx, chart, sec, fontPx, labels)),
+    gapW: labels.length === 0 ? 0 : box ? tickLabelBandPx(gap, 0, ptToPx) : gap + 4,
+    extraLinesH: authoredExtraLinesHeight(labels, axisLabelLineHeightPx(fontPx)),
+    title,
+    titleW: !sec.title ? 0 : box ? axisTitleBandPx(title, ptToPx) : titlePx + 8 + axisTitleBreakThicknessPx(
+      sec.title, titlePx, 'right', sec.titleRotation, sec.titleVerticalMode,
+    ),
+  };
 }

@@ -316,9 +316,8 @@ pub struct ChartSurfaceBandFormat {
 }
 
 /// Built-in `c:style` dataPoint3D roles resolved in the semantic Surface-band
-/// formatting-index domain. Pattern palettes are index-stable and use one
-/// complete role; Table 5 Fade palettes retain one bounded role per final
-/// 1..48 band count because their endpoint depends on the domain maximum.
+/// formatting-index domain, one for each band count from 1 to 48. `fixed`
+/// serves every count.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
@@ -758,6 +757,10 @@ pub struct ChartModel {
     pub cat_axis_min: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_axis_max: Option<f64>,
+    /// `<c:title><c:overlay>` (§21.2.2.132) of the chart title, read like
+    /// `legend_overlay`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_overlay: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_manual_layout: Option<ChartManualLayout>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -799,6 +802,14 @@ pub struct ChartModel {
     /// o'clock. `None` = 0 (byte-stable).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_slice_angle: Option<u32>,
+    /// The slices of a pie or ring run counter-clockwise from the first slice
+    /// angle. Only OpenDocument has this direction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counter_clockwise: Option<bool>,
+    /// Of the areas that are not stacked, the first series is painted last. Only
+    /// OpenDocument charts have this order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_area_in_front: Option<bool>,
     // ── Chart text font faces (CH10) ────────────────────────────────────────
     /// `<c:catAx><c:txPr>…<a:latin typeface>` tick-label font.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -885,7 +896,9 @@ pub struct ChartModel {
     pub theme_minor_font_latin: Option<String>,
     /// `<c:date1904>` (ECMA-376 §21.2.2.38). `true` = the chart's serial dates
     /// resolve against the 1904 date system. Omitted from JSON when false (the
-    /// default 1900 system) for wire parity.
+    /// default 1900 system) for wire parity. An absent element means 1904 in
+    /// documents and presentations, except those of Office 2007. An xlsx chart carries the date
+    /// system of its workbook instead: Excel ignores the element.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub date1904: bool,
     /// `<c:chart><c:dispBlanksAs val>` (ECMA-376 §21.2.2.42) — how blank cells
@@ -894,9 +907,8 @@ pub struct ChartModel {
     /// when the file sets it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disp_blanks_as: Option<String>,
-    /// `<c:chart><c:showDLblsOverMax>` (ECMA-376 §21.2.2.180). Absent and
-    /// explicit false both suppress labels above the effective axis maximum;
-    /// preserving `Option` retains the authored chart-level boolean on wire.
+    /// `<c:chart><c:showDLblsOverMax>` (ECMA-376 §21.2.2.180). An
+    /// explicit false hides labels beyond the axis range, on either side.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_data_labels_over_max: Option<bool>,
     // ── Axis scale model (CH6) ──────────────────────────────────────────────
@@ -977,6 +989,10 @@ pub struct ChartModel {
     /// The category axis is `<c:dateAx>` rather than `<c:catAx>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_axis_is_date: Option<bool>,
+    /// The application chooses between a category and a date axis by the data
+    /// (`<c:catAx>` without `<c:auto val="0">`). The renderer makes the choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cat_axis_auto_type: Option<bool>,
     /// `<c:dateAx><c:baseTimeUnit val>` (`days` when omitted).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_axis_base_time_unit: Option<String>,
@@ -1148,8 +1164,9 @@ pub struct ChartModel {
     /// the renderer then falls back to its own `CHART_PALETTE`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chartex_accents: Option<Vec<String>>,
-    /// Total color set from the linked Chart Colors part: contained colors
-    /// repeated for every authored variation (MS-ODRAWXML §2.8.3.2).
+    /// Colors of the automatically colored objects, from the linked Chart
+    /// Colors part. A linear `meth` is already applied, so an object takes the
+    /// entry at its index modulo the length under every method.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chartex_color_palette: Option<Vec<Option<String>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1735,7 +1752,9 @@ pub struct ChartSeries {
     /// literal cache format, ID 14 is localized by the consuming application.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_format_builtin_id: Option<u32>,
-    /// Per-point category/X number formats from `<c:pt@formatCode>`.
+    /// Per-point category/X number formats (`<c:pt@formatCode>`), present only
+    /// where they differ. `General` is a format of its own; `None` leaves the
+    /// point in the format of the whole source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_format_codes: Option<Vec<Option<String>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1784,8 +1803,9 @@ pub struct ChartSeries {
     #[serde(rename = "bubble3D", default, skip_serializing_if = "Option::is_none")]
     pub bubble_3d: Option<bool>,
     /// `<c:ser><c:smooth val>` (ECMA-376 §21.2.2.194) — line/area series flag
-    /// requesting a smoothed (spline) curve. `None` (omitted) = straight
-    /// polyline (the default); only serialized when the file sets it.
+    /// requesting a smoothed (spline) curve. `None` = straight polyline, or
+    /// what the group's `scatterStyle` says. The OOXML parser gives `Some(true)`
+    /// to a line or scatter series without the element, as Office does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smooth: Option<bool>,
     /// `<c:ser><c:trendline>` per-series trendlines (§21.2.2.211). `None`/empty
@@ -1898,7 +1918,7 @@ pub struct ChartTrendline {
 }
 
 /// Mirror of TS `ChartDataPointOverride`.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ChartDataPointOverride {
@@ -1955,7 +1975,7 @@ pub struct ChartDataPointOverride {
 }
 
 /// Mirror of TS `ChartDataLabelOverride`.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ChartDataLabelOverride {
@@ -2171,6 +2191,23 @@ pub struct ChartSeriesDataLabels {
     /// components. Office commonly stores a line break here for pie labels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub separator: Option<String>,
+    /// The category name of a label stands before the series name. Internal;
+    /// never set by DrawingML parsers.
+    #[serde(
+        default,
+        rename = "__categoryFirst",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub category_first: bool,
+    /// The widest line of a label as a share of the radius of its pie, or of
+    /// the shorter side of the chart for any other label; 0 is no limit.
+    /// Absent: the limits of Office. Internal; never set by DrawingML parsers.
+    #[serde(
+        default,
+        rename = "__widthShare",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub width_share: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_bold: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2260,7 +2297,7 @@ pub struct ChartErrBars {
 }
 
 /// Mirror of TS `SecondaryValueAxis`.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SecondaryValueAxis {
@@ -2369,11 +2406,14 @@ pub struct SecondaryValueAxis {
     /// axis): its categories follow its own date scale.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date_axis: Option<bool>,
+    /// As `ChartModel::cat_axis_auto_type`, for the secondary category axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_type: Option<bool>,
     /// `<c:valAx><c:crossBetween>` (§21.2.2.32) of a secondary value axis:
     /// whether the categories it crosses sit between or on its tick marks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cross_between: Option<String>,
-    /// The deleted secondary category axis shares the primary category axis's
+    /// The secondary category axis shares the primary category axis's
     /// position and was paired with it by the chart groups' axis IDs (only when
     /// used as the secondary category axis). Excel writes this form for every
     /// secondary-axis combo; an axis on another side was resolved by position.

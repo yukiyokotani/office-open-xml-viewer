@@ -144,6 +144,53 @@ mod chartex_sidecar_package_tests {
     }
 
     #[test]
+    fn pptx_package_of_office_2007_reads_omitted_elements_its_own_way() {
+        let content_types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>"#;
+        let root_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdOffice" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>"#;
+        let presentation_xml = r#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rIdSlide"/></p:sldIdLst><p:sldSz cx="9144000" cy="6858000"/></p:presentation>"#;
+        let presentation_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdSlide" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>"#;
+        let slide_xml = r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><p:cSld><p:spTree><p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="2" name="Chart 1"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="4000000" cy="3000000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="rIdChart"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld></p:sld>"#;
+        let slide_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/></Relationships>"#;
+        let chart_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>"#;
+        let app_xml = r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><AppVersion>12.0000</AppVersion></Properties>"#;
+        let read = |office_2007: bool| {
+            let mut bytes = Vec::new();
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut bytes));
+            let mut parts = vec![
+                ("[Content_Types].xml", content_types),
+                ("_rels/.rels", root_rels),
+                ("ppt/presentation.xml", presentation_xml),
+                ("ppt/_rels/presentation.xml.rels", presentation_rels),
+                ("ppt/slides/slide1.xml", slide_xml),
+                ("ppt/slides/_rels/slide1.xml.rels", slide_rels),
+                ("ppt/charts/chart1.xml", chart_xml),
+            ];
+            if office_2007 {
+                parts.push(("docProps/app.xml", app_xml));
+            }
+            for (path, xml) in parts {
+                writer
+                    .start_file(path, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                writer.write_all(xml.as_bytes()).unwrap();
+            }
+            writer.finish().unwrap();
+            let json = crate::parse_pptx_native(&bytes).expect("full PPTX package parses");
+            let presentation: serde_json::Value =
+                serde_json::from_str(&json).expect("presentation JSON");
+            let chart = &presentation["slides"][0]["elements"][0]["chart"];
+            assert!(chart.is_object());
+            (
+                chart["date1904"] == true,
+                chart["showDataLabelsOverMax"].as_bool(),
+                chart["series"][0]["smooth"].as_bool(),
+            )
+        };
+        assert_eq!(read(false), (true, None, Some(true)));
+        assert_eq!(read(true), (false, Some(false), Some(false)));
+    }
+
+    #[test]
     fn pptx_package_loads_classic_chart_style_roles() {
         let content_types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>"#;
         let root_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdOffice" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>"#;
@@ -3525,9 +3572,14 @@ fn parse_graphic_frame(
                                 )
                             })
                     } else {
+                        let mut omissions = ooxml_common::chart::Office2007Omissions::default();
                         let user_shapes_xml = crate::parse_preflighted_pptx_xml(&chart_xml)
                             .ok()
                             .and_then(|chart_doc| {
+                                omissions = ooxml_common::chart::Office2007Omissions::load(
+                                    |part| read_zip_str(zip, part).ok(),
+                                    &chart_doc,
+                                );
                                 ooxml_common::chart::load_chart_user_shapes_xml(
                                     |part| read_zip_str(zip, part).ok(),
                                     &chart_path,
@@ -3543,6 +3595,10 @@ fn parse_graphic_frame(
                             format_scheme,
                             &image_resolver,
                         )
+                        .map(|mut element| {
+                            omissions.apply(&mut element.chart);
+                            element
+                        })
                     };
                     if let Some(mut chart) = chart_opt {
                         chart.id = own_cnv_pr(node).and_then(|cnv| attr(&cnv, "id"));

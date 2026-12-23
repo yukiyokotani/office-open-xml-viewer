@@ -282,16 +282,16 @@ describe('docGrid line-cell integration through the cell measure path', () => {
     ]);
     para.lineSpacing = { value: 0, rule: 'atLeast', explicit: true };
 
-    // Observed Windows Word output keeps the first explicit-atLeast line at
-    // The resolved resource's raw 14pt design height (3269/2048 em, slightly
-    // over the 20pt pitch) is followed by one ordinary 10pt grid line.
+    // WORD_GRID_SPECIFIED_LINE_CELLS: a minimum of zero takes both lines off
+    // the 20pt grid, so each keeps its resource's design height
+    // (3269/2048 em), above and below the pitch.
     expect(retainedAdvance(rowWith(para), true))
-      .toBeCloseTo(14 * RESOLVED_EA_RATIO + 20, 12);
+      .toBeCloseTo((14 + 10) * RESOLVED_EA_RATIO, 12);
   });
 
   it('a manual line break in a SMALLER run does not shrink the line height (tallest governs)', () => {
     // Line 1: 'あ' at 24 pt + 'い' at 10 pt, terminated by a <w:br> whose
-    // nearby size resolves to 10 pt (§17.3.3.1; findNearbyFontSize looks at the
+    // nearby size resolves to 10 pt (§17.3.3.1; nearbyTextRunLookup takes the
     // preceding run). Line 2: 'う' at 10 pt. The break must NOT overwrite the
     // line's tallest box (24 px → ceil(24/20) = 2 cells = 40) with its own
     // 10 pt box (1 cell = 20).

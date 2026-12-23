@@ -50,6 +50,9 @@ function makeRecordingCanvas(): {
   const fillRects: FillRectCall[] = [];
   const strokedPaths: { points: { x: number; y: number }[]; strokeStyle: string; lineWidth: number }[] = [];
   let path: { x: number; y: number }[] = [];
+  // Cell blocks are painted under a translation.
+  let origin = { x: 0, y: 0 };
+  const origins: { x: number; y: number }[] = [];
   const ctx = {
     get font() { return font; },
     set font(v: string) { font = v; },
@@ -66,11 +69,12 @@ function makeRecordingCanvas(): {
         actualBoundingBoxAscent: p * 0.8, actualBoundingBoxDescent: p * 0.2,
       } as TextMetrics;
     },
-    save() {}, restore() {},
+    save() { origins.push(origin); }, restore() { origin = origins.pop() ?? origin; },
+    translate(x: number, y: number) { origin = { x: origin.x + x, y: origin.y + y }; },
     beginPath() { path = []; },
     closePath() {},
-    moveTo(x: number, y: number) { path.push({ x, y }); },
-    lineTo(x: number, y: number) { path.push({ x, y }); },
+    moveTo(x: number, y: number) { path.push({ x: origin.x + x, y: origin.y + y }); },
+    lineTo(x: number, y: number) { path.push({ x: origin.x + x, y: origin.y + y }); },
     stroke() {
       for (let i = 1; i < path.length; i++) {
         if (path[i].y === path[i - 1].y) hStrokes.push({ y: path[i].y, strokeStyle });
@@ -79,15 +83,15 @@ function makeRecordingCanvas(): {
     },
     fill() {},
     fillRect(x: number, y: number, w: number, h: number) {
-      fillRects.push({ x, y, w, h, fillStyle });
+      fillRects.push({ x: origin.x + x, y: origin.y + y, w, h, fillStyle });
     },
-    strokeRect() {}, clip() {}, rect() {}, scale() {}, translate() {},
+    strokeRect() {}, clip() {}, rect() {}, scale() {},
     setLineDash() {}, clearRect() {}, arc() {}, quadraticCurveTo() {},
     bezierCurveTo() {}, createLinearGradient() { return { addColorStop() {} }; },
     drawImage() {},
     fillText(t: string, _x: number, y: number) {
-      textBaselines.push(y);
-      textCalls.push({ text: t, y });
+      textBaselines.push(origin.y + y);
+      textCalls.push({ text: t, y: origin.y + y });
     },
     strokeText() {},
     lineWidth: 1,
@@ -211,6 +215,42 @@ describe('a bottom paragraph border reserves flow so following content clears it
       .toBeCloseTo(EXPECTED_EXTENT, 3);
   });
 
+  // docx-139 G (Word for Windows) has the space of a border above and below
+  // the text of a cell paragraph, as in the body.
+  it.each<[string, Partial<DocParagraph>, Partial<DocParagraph>]>([
+    ['top and bottom', { borders: { ...topBorderOnly(), bottom: bottomBorderOnly().bottom } }, {}],
+    ['a top border alone', { borders: topBorderOnly() }, {}],
+    ['a bottom border alone', { borders: bottomBorderOnly() }, {}],
+    ['spacing around the box', { borders: { ...topBorderOnly(), bottom: bottomBorderOnly().bottom }, spaceBefore: 6, spaceAfter: 4 }, { spaceBefore: 9 }],
+    ['contextual spacing', { borders: topBorderOnly(), spaceBefore: 6, contextualSpacing: true, styleId: 'S' }, {}],
+    ['two boxes', { borders: { ...topBorderOnly(), bottom: bottomBorderOnly().bottom } }, { borders: topBorderOnly() }],
+  ])('places the lines of a bordered cell paragraph as in the body: %s', async (_name, middle, after) => {
+    const content = [
+      { ...para('Before', null), styleId: 'S', spaceAfter: 3 },
+      { ...para('Middle', null), ...middle },
+      { ...para('After', null), ...after },
+      para('Last', null),
+    ] as DocParagraph[];
+    const cell = {
+      content, colSpan: 1, vMerge: null,
+      borders: { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null },
+      vAlign: 'top', widthPt: PAGE_WIDTH,
+    } as unknown as DocTableCell;
+    const table = {
+      colWidths: [PAGE_WIDTH],
+      rows: [{ cells: [cell], rowHeight: null, rowHeightRule: 'auto', isHeader: false } as DocTableRow],
+      borders: { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null },
+      cellMarginTop: 0, cellMarginBottom: 0, cellMarginLeft: 0, cellMarginRight: 0, jc: 'left',
+    } as unknown as DocTable;
+    const baselines = async (model: DocxDocumentModel) => {
+      const { canvas, textCalls } = makeRecordingCanvas();
+      await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: PAGE_WIDTH });
+      return textCalls.map((call) => [call.text, Math.round(call.y * 1000) / 1000]);
+    };
+    expect(await baselines({ ...docOf(), body: [{ type: 'table', ...table } as BodyElement] }))
+      .toEqual(await baselines(docOf(...content)));
+  });
+
   it('keeps the same top-border reservation in header paragraphs', async () => {
     const renderFollower = async (bordered: boolean): Promise<number> => {
       const model: DocxDocumentModel = {
@@ -303,7 +343,7 @@ describe('a bottom paragraph border reserves flow so following content clears it
     expect(await secondY(true) - await secondY(false)).toBeCloseTo(2 * SPACE_PT + WIDTH_PT, 3);
   });
 
-  it('paints continuous sides and shading through the whole between band', async () => {
+  it('paints continuous sides and shading up to both edges of a between rule (WORD_PARAGRAPH_BOX_GAP)', async () => {
     const edge = { style: 'single', color: BORDER_COLOR, width: 3, space: 4 };
     const borders = { top: edge, bottom: edge, left: edge, right: edge, between: edge };
     const shading = 'ffeecc';
@@ -317,12 +357,12 @@ describe('a bottom paragraph border reserves flow so following content clears it
     const fills = fillRects.filter((fill) => fill.fillStyle === `#${shading}`);
     expect(fills).toHaveLength(2);
     const joinY = fills[0]!.y + fills[0]!.h;
-    expect(fills[1]!.y).toBeCloseTo(joinY, 6);
+    expect(fills[1]!.y).toBeCloseTo(joinY + 3, 6);
     const rules = strokedPaths.filter((stroke) => stroke.strokeStyle === `#${BORDER_COLOR}`);
     const horizontal = rules.filter(({ points: [from, to] }) => from!.y === to!.y);
     expect(horizontal).toHaveLength(3);
-    // The rule stays four points from the first paragraph's end to its near edge.
-    expect(horizontal[1]!.points[0]!.y - 1.5).toBeCloseTo(joinY + 4, 6);
+    // The first paragraph's shading holds the four points above the rule.
+    expect(horizontal[1]!.points[0]!.y - 1.5).toBeCloseTo(joinY, 6);
     const sides = rules.filter(({ points: [from, to] }) => from!.x === to!.x)
       .sort((a, b) => a.points[0]!.x - b.points[0]!.x || a.points[0]!.y - b.points[0]!.y);
     expect(sides).toHaveLength(4);

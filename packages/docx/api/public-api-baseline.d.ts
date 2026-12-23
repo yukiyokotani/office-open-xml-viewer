@@ -688,6 +688,7 @@ export interface ChartModel {
     catAxisNumberFormat?: ChartAxisNumberFormat | null;
     catAxisMin?: number | null;
     catAxisMax?: number | null;
+    titleOverlay?: boolean | null;
     titleManualLayout?: ChartManualLayout | null;
     plotAreaManualLayout?: ChartManualLayout | null;
     cartesianAutoLayoutProfile?: 'wordClassicColumn' | null;
@@ -701,6 +702,8 @@ export interface ChartModel {
     date1904?: boolean;
     holeSize?: number | null;
     firstSliceAngle?: number | null;
+    counterClockwise?: boolean;
+    firstAreaInFront?: boolean;
     dispBlanksAs?: string | null;
     showDataLabelsOverMax?: boolean | null;
     valAxisMajorGridlines?: boolean | null;
@@ -728,6 +731,7 @@ export interface ChartModel {
     catAxisMajorUnit?: number | null;
     catAxisMinorUnit?: number | null;
     catAxisIsDate?: boolean | null;
+    catAxisAutoType?: boolean;
     catAxisBaseTimeUnit?: 'days' | 'months' | 'years' | string | null;
     catAxisMajorTimeUnit?: 'days' | 'months' | 'years' | string | null;
     catAxisMinorTimeUnit?: 'days' | 'months' | 'years' | string | null;
@@ -2566,6 +2570,7 @@ export interface SecondaryValueAxis {
     tickLabelSkip?: number | null;
     tickMarkSkip?: number | null;
     dateAxis?: boolean | null;
+    autoType?: boolean;
     crossBetween?: 'between' | 'midCat' | string | null;
     pairedBesidePrimary?: boolean | null;
     crosses?: string | null;

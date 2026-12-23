@@ -8,12 +8,21 @@ import { classicDataPointLineStyle } from './classic-data-point-style.js';
  * A hidden source cell always breaks the run. A blank cell follows
  * `<c:dispBlanksAs>` (§21.2.2.42): `gap` breaks the run, `span` skips the point
  * and keeps the run going, `zero` plots it. `blanksArePlotted` is set for
- * stacked series, whose blank cells already contribute 0 to the stack. */
+ * stacked series, whose blank cells already contribute 0 to the stack. `order`
+ * is that of the dates (see `dateOrder`): a blank breaks the run at its date.
+ *
+ * `hasPlace` tells whether the plotted value has a place on the axis. Zero and
+ * less have none on a logarithmic one and count as blank there: `gap` breaks the
+ * line, the other two join its neighbours, for a blank cell too (PowerPoint
+ * control export chart-review). PowerPoint also leaves out the piece of a smoothed
+ * line next to such a gap; here that piece is drawn. */
 export function classicLineRunIndices(
   series: ChartSeries,
   n: number,
   dispBlanksAs: string | null | undefined,
   blanksArePlotted = false,
+  order?: readonly number[],
+  hasPlace: (pointIndex: number) => boolean = () => true,
 ): number[][] {
   const dispBlanks = dispBlanksAs ?? 'gap';
   const runs: number[][] = [];
@@ -22,14 +31,15 @@ export function classicLineRunIndices(
     if (run.length > 0) runs.push(run);
     run = [];
   };
-  for (let ci = 0; ci < n; ci++) {
+  for (let at = 0; at < n; at++) {
+    const ci = order?.[at] ?? at;
     if (series.sourceHidden?.[ci] === true) {
       flush();
       continue;
     }
-    if (!blanksArePlotted && series.values[ci] == null) {
-      if (dispBlanks === 'gap') { flush(); continue; }
-      if (dispBlanks === 'span') continue;
+    if (!hasPlace(ci) || (!blanksArePlotted && series.values[ci] == null && dispBlanks !== 'zero')) {
+      if (dispBlanks === 'gap') flush();
+      continue;
     }
     run.push(ci);
   }
@@ -73,9 +83,7 @@ const positiveFinite = (value: number): number =>
  * placed in pixel space, which is linear in the value for a linear axis and in
  * log(value) for a logarithmic one (`logBase`): the curve is evaluated in that
  * space. A log-axis run holding a non-positive value has no finite pixel
- * position and contributes no curve (the painter clamps such a point to the
- * smallest positive number, whose control points are not a meaningful axis
- * extent). Runs of fewer than three points are
+ * position and contributes no curve. Runs of fewer than three points are
  * drawn straight and add nothing beyond their points, which the caller's
  * point extent already covers. Exact cubic extrema are used. */
 export function smoothCurveExtent(

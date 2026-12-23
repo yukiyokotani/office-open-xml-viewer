@@ -7,7 +7,7 @@ import {
   OoxmlDecodedImageLimitError,
   OoxmlResourceLimitError,
   isOoxmlDecodedImageLimitError,
-  isTiffDecodeError,
+  isTerminalImageAcquisitionError,
   captureDecodedBitmapCacheEpoch,
   decodedBitmapTargetResizeOptions,
   duotoneImageData,
@@ -52,15 +52,6 @@ import type {
   PaintResourceDescriptor,
   RasterPaintOccurrence,
 } from '../layout/types.js';
-
-/** Resource ceilings and recognized TIFF decode failures stay terminal even
- * when an SVG alternative or a chart's remaining content could be displayed.
- * Invalid authored effect chains also fail closed rather than selecting raw pixels. */
-export function isTerminalImageAcquisitionError(error: unknown): boolean {
-  return error instanceof OoxmlResourceLimitError || isOoxmlDecodedImageLimitError(error)
-    || isTiffDecodeError(error)
-    || (error instanceof OoxmlError && error.code === 'unsupported-image-effect');
-}
 
 export type DecodedImage = ImageBitmap | HTMLImageElement;
 export type DecodedPaintImage = DecodedImage | OptionalImageCodecUnavailableError | null;
@@ -670,6 +661,7 @@ export async function preloadPaintImages(
 ): Promise<Map<string, DecodedPaintImage>> {
   if (!fetchImage) return new Map();
   const policy = normalizeImageResourceOptions(imageResources);
+  const cacheEpoch = captureDecodedBitmapCacheEpoch(fetchImage, DOCX_COLOR_EFFECT_CACHE_NAMESPACE);
   // SVG targets are coverage minimums: the rasterizer keeps the SVG's aspect,
   // so a square SVG in a 96x87 box retains 96x96. Core admits exactly that
   // coverage grid (plus the per-image hard quota); a `width x height` ceiling
@@ -825,7 +817,14 @@ export async function preloadPaintImages(
           message: 'A chart picture fill could not be acquired; the remaining chart content is rendered' });
         return [requestKey(request), null] as const;
       }
-      throw error;
+      // The document was destroyed or replaced during this render: its page
+      // has no owner any more and must not be painted without its pictures.
+      if (captureDecodedBitmapCacheEpoch(fetchImage, DOCX_COLOR_EFFECT_CACHE_NAMESPACE).ownerGeneration
+        !== cacheEpoch.ownerGeneration) throw error;
+      // One broken picture leaves its authored box empty, like a source with
+      // no drawable output. The rejected decode is not cached, so the next
+      // render of the page tries it once more.
+      return null;
     }
   }));
   const decoded = new Map<string, DecodedPaintImage>();

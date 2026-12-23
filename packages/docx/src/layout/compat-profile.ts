@@ -1,3 +1,4 @@
+import { wordKinsokuLanguage } from '@silurus/ooxml-core';
 import type { DocSettings } from '../types.js';
 
 /** How a page shows and reserves a header or footer story
@@ -37,6 +38,12 @@ export interface DocxCompatProfile {
    */
   readonly pageWideFootnoteArea: boolean;
   /**
+   * Compatibility mode 15 leaves an atLeast row on the page where its minimum
+   * height fits beside the start of its footnote.
+   * @compatRule word-row-footnote-start
+   */
+  readonly rowStaysAboveFootnoteStart: boolean;
+  /**
    * Compatibility mode 15 balances the final body columns and flows
    * document-end notes through the section columns.
    * @compatRule word-page-wide-endnote-area
@@ -57,6 +64,14 @@ export interface DocxCompatProfile {
    * reserves every story whole (`whole-story`).
    * @compatRule word-header-footer-displayed-extent */
   readonly headerFooterDisplayedExtent: HeaderFooterDisplayedExtentMode;
+  /** The text of a header or footer flows around a positioned table (§17.4.57)
+   * of that story in compatibility mode 15 (and any later mode); an earlier or
+   * omitted mode lays it out as if the table were not there. A producer that
+   * shows stories whole (`__wholeHeaderFooterStories`) keeps the text clear.
+   * It also selects how flow tables and footnotes of the body avoid it.
+   * @compatRule word-header-footer-positioned-table
+   * @compatRule word-body-table-at-story-table */
+  readonly headerFooterTextWrapsTables: boolean;
   /** An earlier or omitted compatibility mode of a Word source (not a
    * producer that shows stories whole) places a body table row that starts a
    * page whose interval a header or footer narrows whole past the band.
@@ -79,6 +94,12 @@ export interface DocxCompatProfile {
    * `__plainTableRowPagination`.
    * @compatRule word-repeated-header-row-admission */
   readonly repeatedHeaderRowAdmission: 'next-unit' | 'header-rows' | 'whole-row';
+  /** Rows kept together (§17.3.1.15) that do not fit below the paragraph kept
+   * with their table go to the next page without it, and rows that no column
+   * holds leave the other columns of their pages empty: compatibility mode 15
+   * (and any later mode). Earlier modes cut them below it, and use them.
+   * @compatRule word-keep-next-row */
+  readonly keptRowsLeaveHeading: boolean;
   /** A row of exact height (§17.4.80) that the band it is offered does not
    * hold is one unit, never cut between its lines: compatibility mode 15
    * (and any later mode) places it whole at a band start and paints it
@@ -107,6 +128,13 @@ export interface DocxCompatProfile {
    * table that does not fit a page and excepts no nested table).
    * @compatRule word-nested-table-header-rows-once */
   readonly nestedTableHeaderRows: 'once' | 'repeat';
+  /** Whether the text of a rotated table cell can make its row taller and
+   * its AutoFit column wider. In Word it cannot (compatibility modes 14 and
+   * 15 measured); mode 11, which the DOC reader uses, is unmeasured, and the
+   * producer setting `__plainTableRowPagination` fits the row to the text.
+   * @compatRule word-rotated-cell-auto-row-height
+   * @compatRule word-rotated-cell-auto-fit-width */
+  readonly rotatedTextSizesTable: boolean;
   /** The fields of a header row (§17.4.49) repeated on a later page: Word
    * shows the results of the row's first occurrence in every compatibility
    * mode (`first-occurrence`). A model under the producer setting
@@ -180,7 +208,7 @@ export interface DocxCompatProfile {
 
   // Numbering.
   /**
-   * Compatibility mode omitted, 12, 14 or 15.
+   * Compatibility mode omitted, 11, 12, 14 or 15.
    * @compatRule word-numbering-marker-first-line-union
    */
   readonly textMarkerKeepsBodyDescent: boolean;
@@ -233,6 +261,26 @@ export interface DocxCompatProfile {
    */
   readonly hostFloatBottomMarginDeferral: boolean;
   /**
+   * How a floating table of the body that must not overlap finds a place:
+   * inside the text area, clear of text frames and wrapped drawings too
+   * (`text-area`, compatibility mode 15), only beside the tables it meets
+   * (`beside`, modes 12 and 14), or as two tables of any other story do
+   * (`page`, the unmeasured modes and `withoutFloatMoves`).
+   * @compatRule word-never-table-page-displacement
+   */
+  readonly neverTableSearch: 'text-area' | 'beside' | 'page';
+  /**
+   * Lines that a later text-anchored floating table covers move clear of it.
+   * Every mode; off only in `withoutFloatMoves`.
+   * @compatRule word-text-table-earlier-line-push
+   */
+  readonly textTableMovesEarlierLines: boolean;
+  /**
+   * Compatibility modes 14 and 15.
+   * @compatRule word-space-before-below-float
+   */
+  readonly spaceBeforeFollowsFloatPush: boolean;
+  /**
    * Compatibility mode 15.
    * @compatRule word-inline-picture-auto-leading
    */
@@ -242,6 +290,17 @@ export interface DocxCompatProfile {
    * @compatRule word-line-end-justification
    */
   readonly lineEndJustificationBeforeMode15: boolean;
+  /**
+   * The document's default East Asian language is Korean.
+   * @compatRule word-justified-stretch-order
+   */
+  readonly justifiesWordSpacesOnly: boolean;
+  /**
+   * The document's default East Asian font is an East Asian font.
+   * @compatRule word-justified-stretch-order
+   * @compatRule word-latin-line-end-room
+   */
+  readonly eastAsianDefaultFont: boolean;
   /**
    * Compatibility mode omitted or below 15.
    * @compatRule word-thai-distribute-proportional-spread
@@ -258,11 +317,6 @@ export interface DocxCompatProfile {
    */
   readonly justifiedInterwordCompression: boolean;
   /**
-   * Compatibility mode other than 15 (including omitted).
-   * @compatRule word-overlong-head-after-anchor
-   */
-  readonly preservePre15AnchorLine: boolean;
-  /**
    * Compatibility mode 14.
    * @compatRule word-mode14-tight-anchor-line-rewrap
    * @compatRule word-mode14-tight-anchor-top-touch
@@ -278,6 +332,17 @@ export interface DocxCompatProfile {
    * @compatRule word-through-wrap-line-step-advance
    */
   readonly throughWrapStepsLines: boolean;
+  /** How a line takes the free gaps beside a drawing with square wrapping.
+   * `least`: only a gap of WORD_SQUARE_WRAP_LEAST_GAP_PT or more, and only
+   * where it holds the line's first word or its mark (mode 15). `sole`: the
+   * only such gap of the column holds the line whatever its first word needs
+   * (modes unset, 11, 12 and 14), and drawings cut the page into strips for
+   * a paragraph with w:keepLines.
+   * `fit`: any gap that holds the first word (the producer setting
+   * `__plainTableRowPagination`).
+   * @compatRule word-square-wrap-gap
+   * @compatRule word-keep-lines-picture-strips */
+  readonly squareWrapGap: 'fit' | 'least' | 'sole';
   /**
    * Compatibility mode 15, the mode of the measured control, for main-body
    * paragraphs and cells of main-body tables (StoryContext.mainBodyFlow);
@@ -295,11 +360,12 @@ export interface DocxCompatProfile {
    */
   readonly tabDisplacedReadingFrame: boolean;
   /**
-   * Document gate of the Latin interword floor: always, only for runs without
-   * an explicit kerning threshold, or never.
+   * Document gate of the Latin interword floor: compatibility mode omitted or
+   * below 15, with an East Asian default font or w:wpJustification.
    * @compatRule word-latin-interword-xavg-floor
+   * @compatRule word-latin-line-end-room
    */
-  readonly latinInterwordXavgFloor: 'always' | 'without-explicit-kerning' | 'never';
+  readonly latinInterwordXavgFloor: boolean;
   /**
    * Compatibility mode authored below 15 (the characterSpacingControl gate
    * stays with the rule).
@@ -311,6 +377,12 @@ export interface DocxCompatProfile {
    * @compatRule word-first-owner-closing-pair-advance
    */
   readonly firstOwnerClosingPairAdvance: boolean;
+  /**
+   * Compatibility mode omitted or below 15: a closing mark or stop keeps the
+   * half of its pair at a line end.
+   * @compatRule word-first-owner-closing-pair-advance
+   */
+  readonly closedPairSurvivesLineEnd: boolean;
   /**
    * Compatibility mode 15: characterSpacingControl leaves full-width
    * punctuation at its natural cell (kana compression stays with the rule).
@@ -332,6 +404,12 @@ export interface DocxCompatProfile {
    */
   readonly gridRightIndentPitchAlignment: boolean;
   /**
+   * The cells of a snapToChars grid fill the width of the text: compatibility
+   * mode 15.
+   * @compatRule word-snap-to-chars-cells-fill-width
+   */
+  readonly snapToCharsCellsFillWidth: boolean;
+  /**
    * Closing-mark hang profile: compatibility mode 15, an earlier measured mode
    * (omitted, 11, 12, 14) or an unmeasured mode.
    * @compatRule word-justification-punctuation-hang
@@ -340,11 +418,13 @@ export interface DocxCompatProfile {
   readonly cjkClosingMarkHangProfile: 'mode15' | 'earlier' | 'unmeasured';
   /**
    * Where a Latin `.` or `,` at the line end takes no extension past the
-   * text limit: everywhere measured (modes 15 and 16), only in table cells
-   * (mode 14), or nowhere.
+   * text limit: everywhere (before mode 15 without an East Asian default font
+   * or w:wpJustification), where measured in modes 15 and 16, only in table
+   * cells (mode 14), or nowhere.
    * @compatRule word-latin-line-end-marks-mode15
+   * @compatRule word-latin-line-end-room
    */
-  readonly latinLineEndMarksInside: 'paragraphs' | 'cells' | 'none';
+  readonly latinLineEndMarksInside: 'everywhere' | 'paragraphs' | 'cells' | 'none';
   /**
    * Compatibility mode omitted or 11, 12, 14 or 15.
    * @compatRule word-paragraph-off-japanese-line-edges
@@ -379,6 +459,10 @@ export interface DocxCompatProfile {
   readonly doNotUseIndentAsNumberingTabStop: boolean;
   /** @compatSetting ECMA-376 Part 4 §14.8.3.31 */
   readonly noTabHangInd: boolean;
+  /** Whether a section-ending mark that would stand alone on its page has
+   * none: compatibility mode omitted, 12, 14 or 15 (mode 11 is unmeasured).
+   * @compatRule word-section-mark-page-break */
+  readonly loneSectionMarkCollapses: boolean;
 }
 
 /** The `w:settings` facts the profile reads, plus the producer (non-DOCX)
@@ -388,10 +472,12 @@ export type DocxCompatSettingsInput = Partial<Pick<DocSettings,
   | 'balanceSingleByteDoubleByteWidth' | 'lineWrapLikeWord6' | 'enableOpenTypeFeatures'
   | 'ulTrailSpace' | 'doNotExpandShiftReturn' | 'doNotSuppressIndentation' | 'ww11IndentRules'
   | 'doNotUseIndentAsNumberingTabStop' | 'noTabHangInd' | 'doNotUseHtmlParagraphAutoSpacing'
-  | 'characterSpacingControl'>>
+  | 'characterSpacingControl' | 'eastAsiaLanguage'>>
   & {
     readonly __footnoteColumnBands?: boolean;
     readonly __wholeHeaderFooterStories?: boolean;
+    readonly __eastAsianDefaultFont?: boolean;
+    readonly __wpJustification?: boolean;
     readonly __plainTableRowPagination?: boolean;
   };
 
@@ -414,6 +500,7 @@ export function buildDocxCompatProfile(
   const compressesPunctuation = settings?.characterSpacingControl === 'compressPunctuation'
     || settings?.characterSpacingControl === 'compressPunctuationAndJapaneseKana';
   const flag = (value: boolean | undefined) => value === true;
+  const latinLineEndRoom = preMode15 && (flag(settings?.__eastAsianDefaultFont) || flag(settings?.__wpJustification));
   const enableOpenTypeFeatures = flag(settings?.enableOpenTypeFeatures);
   const lineWrapLikeWord6 = flag(settings?.lineWrapLikeWord6);
   const doNotSuppressIndentation = flag(settings?.doNotSuppressIndentation);
@@ -422,20 +509,24 @@ export function buildDocxCompatProfile(
   const noTabHangInd = flag(settings?.noTabHangInd);
   return Object.freeze({
     pageWideFootnoteArea: mode15,
+    rowStaysAboveFootnoteStart: mode15 && settings?.__plainTableRowPagination !== true,
     pageWideEndnoteArea: mode15,
     perColumnFootnoteBands: settings?.__footnoteColumnBands === true || authoredPreMode15,
     headerFooterDisplayedExtent: settings?.__wholeHeaderFooterStories === true ? 'whole-story'
       : preMode15 ? 'pre-mode15' : 'mode15',
+    headerFooterTextWrapsTables: settings?.__wholeHeaderFooterStories === true || !preMode15,
     storyNarrowedBandRowFirstUnit: settings?.__wholeHeaderFooterStories !== true && preMode15,
     overBandCantSplitRow: settings?.__plainTableRowPagination === true ? 'clip'
       : preMode15 ? 'whole' : 'continue',
     repeatedHeaderRowAdmission: settings?.__plainTableRowPagination === true ? 'header-rows'
       : omitted ? 'whole-row' : preMode15 ? 'header-rows' : 'next-unit',
+    keptRowsLeaveHeading: mode15 && settings?.__plainTableRowPagination !== true,
     overBandExactRow: settings?.__plainTableRowPagination === true ? 'plain'
       : preMode15 ? 'band-clip' : 'unclipped',
     overBandCellUnit: settings?.__plainTableRowPagination === true ? 'clip'
       : mode15 ? 'unclipped' : 'clip',
     nestedTableHeaderRows: settings?.__plainTableRowPagination === true ? 'repeat' : 'once',
+    rotatedTextSizesTable: settings?.__plainTableRowPagination === true || mode === 11,
     repeatedHeaderRowFields: settings?.__plainTableRowPagination === true ? 'each-page' : 'first-occurrence',
     continuousSectionKeepsFootnotePage: mode15,
     footnoteLayoutLikeWW8: flag(settings?.footnoteLayoutLikeWW8),
@@ -447,7 +538,7 @@ export function buildDocxCompatProfile(
     tableMode15Geometry: mode15,
     autofitLeadingIndentBandMode: omitted || mode14 || mode15,
     autofitOuterMarginsHangOutsideBand: omitted || mode14,
-    textMarkerKeepsBodyDescent: omitted || mode === 12 || mode14 || mode15,
+    textMarkerKeepsBodyDescent: omitted || measuredMode,
     textMarkerFirstLineUnionMode15: mode15,
     numberedWindowFrame: (omitted || mode === 12 || mode14) && !doNotSuppressIndentation
       && !ww11IndentRules && !doNotUseIndentAsNumberingTabStop && !noTabHangInd,
@@ -457,28 +548,34 @@ export function buildDocxCompatProfile(
     inlinePictureAutoLeading: mode15,
     gridEdgeBesideFloatKeepsRelief: mode15,
     hostFloatBottomMarginDeferral: mode15,
+    neverTableSearch: mode15 ? 'text-area' : mode === 12 || mode14 ? 'beside' : 'page',
+    textTableMovesEarlierLines: true,
+    spaceBeforeFollowsFloatPush: mode14 || mode15,
     gridLineWrapBandExcludesTrailingLeading: mode15,
     lineEndJustificationBeforeMode15: !mode15,
+    justifiesWordSpacesOnly: wordKinsokuLanguage(settings?.eastAsiaLanguage) === 'ko-KR',
+    eastAsianDefaultFont: settings?.__eastAsianDefaultFont === true,
     thaiDistributeProportionalSpread: preMode15,
     kashidaLineFitMode15: mode15,
     justifiedInterwordCompression: mode15,
-    preservePre15AnchorLine: !mode15,
     mode14TightAnchor: mode14,
     mode14ColumnLineStartOrigin: mode14,
     throughWrapStepsLines: mode15,
+    squareWrapGap: settings?.__plainTableRowPagination === true ? 'fit' : preMode15 ? 'sole' : 'least',
     paragraphBorderBoxSplitsOnEdgeChange: mode15,
     tabDisplacedReadingFrame: preMode15,
-    // OpenType independence is measured in mode 14 only.
-    latinInterwordXavgFloor: authoredPreMode15
-      ? (mode14 || !enableOpenTypeFeatures ? 'always' : 'never')
-      : (!lineWrapLikeWord6 && !enableOpenTypeFeatures ? 'without-explicit-kerning' : 'never'),
+    latinInterwordXavgFloor: latinLineEndRoom,
     compressedSpaceLineFitMode: authoredPreMode15,
     firstOwnerClosingPairAdvance: omitted || measuredMode,
+    closedPairSurvivesLineEnd: preMode15,
     characterSpacingKeepsPunctuationCells: mode15,
     dashLineBreaks: !preMode15 || !compressesPunctuation ? 'all' : mode14 ? 'en-dash' : 'none',
     gridRightIndentPitchAlignment: preMode15,
+    snapToCharsCellsFillWidth: mode15,
     cjkClosingMarkHangProfile: mode15 ? 'mode15' : earlierMeasured ? 'earlier' : 'unmeasured',
-    latinLineEndMarksInside: mode15 || mode === 16 ? 'paragraphs' : mode === 14 ? 'cells' : 'none',
+    latinLineEndMarksInside: mode15 || mode === 16 ? 'paragraphs'
+      : preMode15 && !latinLineEndRoom && settings?.__plainTableRowPagination !== true ? 'everywhere'
+        : mode === 14 ? 'cells' : 'none',
     paragraphOffJapaneseLineEdges: omitted || measuredMode,
     paragraphOffThaiLineEdges: earlierMeasured,
     adjustLineHeightInTable: flag(settings?.adjustLineHeightInTable),
@@ -492,7 +589,18 @@ export function buildDocxCompatProfile(
     ww11IndentRules,
     doNotUseIndentAsNumberingTabStop,
     noTabHangInd,
+    loneSectionMarkCollapses: omitted || mode === 12 || mode14 || mode15,
   });
+}
+
+const FLOAT_MOVES_OFF = { neverTableSearch: 'page', textTableMovesEarlierLines: false, spaceBeforeFollowsFloatPush: false } as const;
+
+/** The profile without the rules that move already placed content for a float,
+ * or undefined when none is on. A body whose layout does not converge with
+ * them is laid out without them. */
+export function withoutFloatMoves(compat: DocxCompatProfile): DocxCompatProfile | undefined {
+  return (Object.keys(FLOAT_MOVES_OFF) as (keyof typeof FLOAT_MOVES_OFF)[]).some((rule) => compat[rule] !== FLOAT_MOVES_OFF[rule])
+    ? Object.freeze({ ...compat, ...FLOAT_MOVES_OFF }) : undefined;
 }
 
 /** Profile of a document without settings (an omitted compatibilityMode and

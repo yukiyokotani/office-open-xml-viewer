@@ -84,7 +84,7 @@ mod tests {
 
     #[test]
     fn series_smooth_present_and_absent() {
-        // No `<c:smooth>` → None (straight-polyline default).
+        // No `<c:smooth>` → None.
         let none =
             root_of(r#"<c:ser xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"/>"#);
         assert_eq!(extract_series_smooth(none.root_element()), None);
@@ -315,9 +315,9 @@ mod tests {
             format!(r#"<c:chartSpace xmlns:c="{ns}"><c:date1904 val="false"/></c:chartSpace>"#);
         assert!(!extract_chart_date1904(root_of(&false_word).root_element()));
 
-        // Absent element ⇒ false (default 1900 system).
+        // Word and PowerPoint controls: an absent element means 1904.
         let absent = format!(r#"<c:chartSpace xmlns:c="{ns}"/>"#);
-        assert!(!extract_chart_date1904(root_of(&absent).root_element()));
+        assert!(extract_chart_date1904(root_of(&absent).root_element()));
     }
 
     #[test]
@@ -508,6 +508,40 @@ mod tests {
         .expect("line chart parses");
         assert_eq!(model.series[0].smooth, Some(true));
         assert_eq!(model.series[1].smooth, Some(false));
+    }
+
+    #[test]
+    fn line_and_scatter_series_without_smooth_are_curves() {
+        let smooth_of = |group: &str, series: &str| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea><c:{group}>
+                  <c:ser><c:idx val="0"/><c:order val="0"/>
+                    <c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val>{series}
+                  </c:ser>
+                </c:{group}></c:plotArea></c:chart></c:chartSpace>"#
+            );
+            parse_chart_part(
+                chart_space_of(&xml).root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("chart parses")
+            .series[0]
+                .smooth
+        };
+        for group in ["lineChart", "scatterChart"] {
+            assert_eq!(smooth_of(group, ""), Some(true), "{group}");
+            assert_eq!(
+                smooth_of(group, r#"<c:smooth val="0"/>"#),
+                Some(false),
+                "{group}"
+            );
+        }
+        for group in ["areaChart", "barChart", "line3DChart", "radarChart"] {
+            assert_eq!(smooth_of(group, ""), None, "{group}");
+        }
     }
 
     /// (a) Bar chart with the full decoration set: title (size/bold/color),
@@ -1373,8 +1407,8 @@ mod tests {
             r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:style val="11"/>
               <c:chart><c:plotArea>
                 <c:areaChart>{}</c:areaChart>
-                <c:lineChart><c:varyColors val="1"/>{}</c:lineChart>
-                <c:radarChart><c:radarStyle val="marker"/><c:varyColors val="1"/>{}</c:radarChart>
+                <c:pieChart><c:varyColors val="1"/>{}</c:pieChart>
+                <c:doughnutChart><c:varyColors val="1"/>{}</c:doughnutChart>
               </c:plotArea></c:chart></c:chartSpace>"#,
             series(0, 100),
             series(1, 3),
@@ -1410,6 +1444,40 @@ mod tests {
                 .as_deref(),
             Some(&[0, 1, 2, 3, 4][..]),
         );
+    }
+
+    /// Word, PowerPoint and Excel obey c:varyColors of an axis group only when
+    /// its series is the only one of the whole chart (control exports of bar +
+    /// line, bar + scatter, bar + bar and line + line).
+    #[test]
+    fn combined_axis_groups_have_no_point_domain() {
+        let group = |kind: &str, idx: usize| {
+            format!(
+                r#"<c:{kind}><c:varyColors val="1"/><c:ser><c:idx val="{idx}"/><c:order val="{idx}"/>
+                  <c:val><c:numLit><c:ptCount val="2"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt></c:numLit></c:val>
+                </c:ser></c:{kind}>"#
+            )
+        };
+        let point_domain = |groups: String| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>{groups}</c:plotArea></c:chart></c:chartSpace>"#
+            );
+            let document = chart_space_of(&xml);
+            parse_chart_part(
+                document.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("chart parses")
+            .classic_varying_point_chart_style_roles
+            .is_some()
+        };
+        assert!(point_domain(group("barChart", 0)));
+        assert!(point_domain(group("lineChart", 0)));
+        assert!(!point_domain(group("barChart", 0) + &group("lineChart", 1)));
+        assert!(point_domain(group("barChart", 0) + &group("pieChart", 1)));
     }
 
     /// §21.2.2.140 pie3DChart retains the canonical `pie` family plus the
@@ -2090,15 +2158,10 @@ mod tests {
             .classic_surface_band_styles
             .as_ref()
             .expect("filled Surface has a band-domain numeric role");
-        assert!(surface_numeric.by_band_count.is_none());
-        assert_eq!(
-            surface_numeric
-                .fixed
-                .as_ref()
-                .and_then(|style| style.fill_colors.as_ref())
-                .map(Vec::len),
-            Some(48),
-        );
+        assert!(surface_numeric.fixed.is_none());
+        let by_band_count = surface_numeric.by_band_count.as_ref().expect("counts");
+        assert_eq!(by_band_count.len(), 48);
+        assert_eq!(by_band_count[4].fill_colors.as_ref().map(Vec::len), Some(5),);
         let bands = model.surface_band_formats.as_ref().expect("band formats");
         let band = &bands[0];
         assert_eq!(band.idx, 0);
@@ -2145,7 +2208,7 @@ mod tests {
         let wireframe_numeric = wireframe
             .classic_surface_band_styles
             .as_ref()
-            .and_then(|styles| styles.fixed.as_ref())
+            .and_then(|styles| styles.by_band_count.as_ref()?.last())
             .expect("wireframe has a band-domain numeric role");
         assert!(wireframe_numeric.fill_colors.is_none());
         assert_eq!(
@@ -2361,6 +2424,84 @@ mod tests {
         assert!(!of_pie.split_type_authored);
         assert!(!of_pie.split_pos_authored);
         assert_eq!(of_pie.second_pie_size_percent, 75.0);
+        // PowerPoint lays an omitted c:gapWidth out as 100, unlike the schema
+        // default of a present element without c:gapWidth/@val.
+        assert_eq!(of_pie.gap_width_percent, 100.0);
+        // Two source points plus the aggregate slice.
+        let points = m
+            .classic_varying_point_chart_style_roles
+            .expect("point-domain roles")["dataPoint"]
+            .fill_formatting_indices
+            .clone();
+        assert_eq!(points, Some(vec![0, 1, 2]));
+    }
+
+    #[test]
+    fn parse_chart_part_ofpie_varies_accents_once_the_aggregate_repeats_one() {
+        let data_point = |kind: &str, count: usize| {
+            let points = (0..count)
+                .map(|index| format!(r#"<c:pt idx="{index}"><c:v>1</c:v></c:pt>"#))
+                .collect::<String>();
+            let group = format!(
+                r#"<c:{kind}><c:varyColors val="1"/><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numLit><c:ptCount val="{count}"/>{points}</c:numLit></c:val></c:ser></c:{kind}>"#
+            );
+            let xml = chart_space_with_group(&group);
+            let document = chart_space_of(&xml);
+            parse_chart_part(
+                document.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("chart parses")
+            .classic_varying_point_chart_style_roles
+            .expect("point-domain roles")["dataPoint"]
+                .clone()
+        };
+        let color = |style: &ChartExElementStyle, index: usize| {
+            style.fill_colors.as_ref().expect("fill colors")[index].clone()
+        };
+
+        // Word, PowerPoint and Excel exports, accent 1 = 4472C4: the first slice
+        // is shaded and the aggregate is tinted.
+        let six = data_point("ofPieChart", 6);
+        assert_eq!(color(&six, 0).as_deref(), Some("3B64AD"));
+        assert_eq!(color(&six, 1).as_deref(), Some("D26E2A"));
+        assert_eq!(color(&six, 6).as_deref(), Some("8FA2D4"));
+        // The aggregate itself is not counted: with five points every slice, the
+        // sixth one too, has a plain accent.
+        for (points, index, expected) in [(1, 0, "4472C4"), (1, 1, "ED7D31"), (5, 0, "4472C4")] {
+            assert_eq!(
+                color(&data_point("ofPieChart", points), index).as_deref(),
+                Some(expected)
+            );
+        }
+        // An ordinary pie follows the same rule.
+        for (points, index, expected) in [(5, 0, "4472C4"), (7, 0, "3B64AD"), (7, 6, "8FA2D4")] {
+            assert_eq!(
+                color(&data_point("pieChart", points), index).as_deref(),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn parse_chart_part_ofpie_gap_width_without_val_keeps_the_schema_default() {
+        let group = format!(
+            r#"<c:ofPieChart><c:ofPieType val="pie"/>{CH13_SER}<c:gapWidth/></c:ofPieChart>"#
+        );
+        let xml = chart_space_with_group(&group);
+        let document = chart_space_of(&xml);
+        let model = parse_chart_part(
+            document.root_element(),
+            &ChartParseContext {
+                color_resolver: Some(&FixtureResolver),
+                ..Default::default()
+            },
+        )
+        .expect("ofPie parses");
+        assert_eq!(model.of_pie.expect("ofPie").gap_width_percent, 150.0);
     }
 
     #[test]
@@ -3019,15 +3160,17 @@ mod tests {
         );
         assert_eq!(parse(&swapped_cross, line_ids).0, resolved);
 
-        // A visible second axis on the same side, or groups that pair one
-        // category axis with both value axes, stay ambiguous.
         let visible = excel_order.replace(r#"<c:delete val="1"/>"#, "");
-        assert_eq!(parse(&visible, line_ids).0[0].0, "unresolved");
+        assert_eq!(
+            parse(&visible, line_ids),
+            (resolved.clone(), false, Some(false))
+        );
         // Two same-side date axes keep independent date scales.
         let dates = excel_order
             .replace("<c:catAx>", "<c:dateAx>")
             .replace("</c:catAx>", "</c:dateAx>");
         assert_eq!(parse(&dates, line_ids).0[0].0, "unresolved");
+        // Groups that pair one category axis with both value axes stay ambiguous.
         let conflicting = parse(&excel_order, r#"<c:axId val="30"/><c:axId val="20"/>"#).0;
         assert_eq!(conflicting[0].0, "unresolved");
         assert_eq!(conflicting[1].0, "unresolved");

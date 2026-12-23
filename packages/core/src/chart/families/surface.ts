@@ -13,6 +13,7 @@ import {
   catAxisLabelBandH,
   chartLegendBands,
   chartTextFontSizePx,
+  plotBottomPadPx,
 } from '../layout.js';
 import { automaticSurfaceMajorUnit, MAX_AXIS_TICKS } from '../axis-scale.js';
 import { axisLineWidthPx, resolveGridline, isCrossBetween } from '../axis-style.js';
@@ -58,7 +59,7 @@ import {
 import { chartColor } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { strokeAxisSegment, axisTickLengthPx, valMinorGridStroke, catMinorGridStroke, catGridlineFractions, valAxisReversed, catAxisReversed, drawValMajorGridlines, planValueAxis, axisLabelPx } from '../shared/axis.js';
+import { strokeAxisSegment, axisTickSideLengthPx, valMinorGridStroke, catMinorGridStroke, catGridlineFractions, valAxisReversed, catAxisReversed, drawValMajorGridlines, planValueAxis, axisLabelPx, axisLabelAscentPx } from '../shared/axis.js';
 import { measuredCartesianTitleBand, drawChartTitleForLayout } from '../shared/title.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
 import { localizedCategoryText } from '../chart-number-format.js';
@@ -612,10 +613,11 @@ export function renderSurfaceChart(
   const catFontPx = axisLabelPx(chart.catAxisFontSizeHpt, h, ptToPx);
   const seriesAxis = chart.threeD?.seriesAxis;
   const seriesFontPx = chartTextFontSizePx(seriesAxis?.fontSizeHpt, ptToPx) ?? catFontPx;
+  const padT = titleBand.bandH + legTopH + seriesFontPx / 2;
   const pad = {
-    t: titleBand.bandH + legTopH + seriesFontPx / 2,
+    t: padT,
     r: legRightW + seriesFontPx * 3.2 + 12,
-    b: catAxisLabelBandH(catFontPx, chart.catAxisLabelOffsetPercent) + legBottomH,
+    b: plotBottomPadPx(h, padT, catAxisLabelBandH(catFontPx, chart.catAxisLabelOffsetPercent), legBottomH, ptToPx),
     l: legLeftW + catFontPx * 1.5,
   };
   const frame = computeChartFrame(chart, x, y, w, h, ptToPx, {
@@ -625,13 +627,19 @@ export function renderSurfaceChart(
     honorPlotAreaManualLayout: true,
   });
   const { px0, py0, pw, ph } = frame.plotRect;
-  if (!(pw > 0) || !(ph > 0)) return;
   drawChartTitleForLayout(
     ctx, chart,
     chart.titleManualLayout || !chart.titleRichRuns?.length ? x : px0, y,
     chart.titleManualLayout || !chart.titleRichRuns?.length ? w : pw, h,
     y + titleBand.topPad, titleBand.fontPx,
   );
+  const drawLegend = (): void => drawLegendForLayout(
+    ctx, legendChart, legend, x, y, w, h, px0, py0, pw, ph, titleBand.bandH + 2, ptToPx, legendFillPaints,
+  );
+  if (!(pw > 0) || !(ph > 0)) {
+    drawLegend();
+    return;
+  }
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
 
   let projection = planChartThreeDProjection(surfaceView, { x: px0, y: py0, w: pw, h: ph }, {
@@ -1035,7 +1043,7 @@ export function renderSurfaceChart(
     // incorrectly draw lines through the 25%/75% data points of a two-column
     // Surface instead of the 0%/50%/100% boundaries authored by the axis.
     strokeAuthoredCategorySurfaceRules(
-      catGridlineFractions(chart, columnCount),
+      catGridlineFractions(chart, { before: 0, count: columnCount }),
       line.color,
       line.width,
       chart.catAxisGridlineDash,
@@ -1293,6 +1301,7 @@ export function renderSurfaceChart(
     lineWidth: number,
     lineHidden: boolean,
     level: 'major' | 'minor',
+    labelAscentPx: number | undefined,
     dash?: string | null,
   ): void => {
     if (lineHidden || mode == null || mode === 'none') return;
@@ -1309,8 +1318,7 @@ export function renderSurfaceChart(
       normalX = -normalX;
       normalY = -normalY;
     }
-    const length = axisTickLengthPx(level, lineWidth, ptToPx);
-    const sideLength = mode === 'cross' ? length / 2 : length;
+    const sideLength = axisTickSideLengthPx(mode, level, lineWidth, ptToPx, labelAscentPx);
     const outer = mode === 'out' || mode === 'cross' ? sideLength : 0;
     const inner = mode === 'in' || mode === 'cross' ? sideLength : 0;
     strokeAxisSegment(
@@ -1343,6 +1351,7 @@ export function renderSurfaceChart(
   const categoryAxisColor = chart.catAxisLineColor
     ? `#${chart.catAxisLineColor}` : '#000000';
   const categoryAxisSuppressed = chart.catAxisHidden || chart.catAxisLineHidden === true;
+  const catLabelAscentPx = axisLabelAscentPx(ctx, chart, 'cat', catFontPx);
   const categoryTickSkip = Math.max(1, Math.floor(chart.catAxisTickMarkSkip ?? 1));
   for (let column = 0; column < columnCount; column += categoryTickSkip) {
     drawSurfaceAxisTick(
@@ -1354,6 +1363,7 @@ export function renderSurfaceChart(
       surfaceCatLineWidth,
       categoryAxisSuppressed,
       'major',
+      catLabelAscentPx,
       chart.catAxisLineDash,
     );
   }
@@ -1372,6 +1382,7 @@ export function renderSurfaceChart(
         surfaceCatLineWidth,
         categoryAxisSuppressed,
         'minor',
+        catLabelAscentPx,
         chart.catAxisLineDash,
       );
     }
@@ -1420,6 +1431,7 @@ export function renderSurfaceChart(
     );
     const seriesAxisColor = seriesAxis?.lineColor
       ? `#${seriesAxis.lineColor}` : '#000000';
+    const seriesLabelAscentPx = axisLabelAscentPx(ctx, chart, seriesAxis, seriesFontPx);
     const seriesTickSkip = Math.max(1, Math.floor(seriesAxis?.tickMarkSkip ?? 1));
     for (let row = 0; row < rowCount; row += seriesTickSkip) {
       drawSurfaceAxisTick(
@@ -1431,6 +1443,7 @@ export function renderSurfaceChart(
         seriesAxisWidth,
         seriesAxis?.lineHidden === true,
         'major',
+        seriesLabelAscentPx,
         seriesAxis?.lineDash,
       );
     }
@@ -1445,6 +1458,7 @@ export function renderSurfaceChart(
           seriesAxisWidth,
           seriesAxis.lineHidden === true,
           'minor',
+          seriesLabelAscentPx,
           seriesAxis.lineDash,
         );
       }
@@ -1499,20 +1513,5 @@ export function renderSurfaceChart(
       }
     }
   }
-  drawLegendForLayout(
-    ctx,
-    legendChart,
-    legend,
-    x,
-    y,
-    w,
-    h,
-    px0,
-    py0,
-    pw,
-    ph,
-    titleBand.bandH + 2,
-    ptToPx,
-    legendFillPaints,
-  );
+  drawLegend();
 }

@@ -31,7 +31,7 @@ import {
 import {
   WORD_AUTO_MULTIPLE_BASELINE_PIN,
   WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY,
-  WORD_BALANCED_CONSECUTIVE_SPACE_CELL,
+  WORD_BALANCED_SPACE_CELL,
   WORD_BALANCED_LINES_AND_CHARS_GRID_DELTA,
   WORD_CJK_BOTH_INTER_CHARACTER_EXPANSION,
   WORD_DEGENERATE_LINE_SPACING_SINGLE,
@@ -42,7 +42,8 @@ import {
   WORD_FULL_WIDTH_CHARACTER_SPACING_SCOPE,
   WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS,
   wordCharacterSpacingKeepsPunctuationCells,
-  WORD_GRID_AT_LEAST_TALL_LINE_UNSNAPPED,
+  WORD_GRID_SPECIFIED_LINE_CELLS,
+  WORD_AT_LEAST_LINE_LEADING_BEFORE,
   WORD_GRID_RIGHT_INDENT_PITCH_ALIGNMENT,
   WORD_HANGING_TAB_SAME_POSITION_PRECEDENCE,
   WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL,
@@ -62,15 +63,14 @@ import {
   WORD_TAB_STOP_PAGE_EDGE_CLAMP,
   WORD_TABLE_CELL_IGNORES_GRID_RIGHT_INDENT_ADJUSTMENT,
   WORD_THAI_DISTRIBUTE_CLUSTER_POLICY,
-  WORD_UNIFORM_RUN_POSITION_LEADING,
-  wordBalancedConsecutiveSpaceCellApplies,
+  WORD_POSITIONED_RUN_LINE_BOX,
+  wordBalancedSpaceCellApplies,
   wordBalancedLinesAndCharsGridDeltaFactor,
   wordBalancedSpaceCellAdjustmentApplies,
   wordDegenerateLineSpacingIsSingle,
   wordEastAsianGridLineCells,
   wordFarEastSingleLinePx,
   wordOpenTypeAutoLineRatios,
-  wordGridAtLeastLineHeightPx,
   wordGridRightIndentAdjustmentPt,
   wordUseFeLayoutParagraphMarkGridAdvancePx,
   wordUseFeLayoutInheritedGridHeightPx,
@@ -80,7 +80,6 @@ import {
   wordSnapToCharsEastAsianCellCount,
   wordSourceRunSpaceContinuesSequence,
   wordContainerAllowsGridRightIndentAdjustment,
-  wordUniformRunPositionPaintPt,
 } from './line-compatibility.js';
 import {
   WORD_AUTO_TEXT_CONTRAST_EFFECTIVE_BACKGROUND,
@@ -99,13 +98,10 @@ import {
 import {
   WORD_KASHIDA_FINAL_FORM_PRIORITY,
   WORD_NEUTRAL_SCRIPT_ATTACHMENT,
-  WORD_RTL_COMPLEX_SCRIPT_EUROPEAN_DIGITS_AN,
-  WORD_RTL_RUN_AMBIGUOUS_CLASS_OVERRIDE,
   WORD_VERTICAL_TU_CORNER_PLACEMENT,
   wordKashidaFinalFormApplies,
   wordNeutralAttachesToActiveScript,
   wordPreservesVerticalTuCorner,
-  wordRtlAmbiguousCharacter,
 } from './script-compatibility.js';
 import {
   WORD_BOOK_FOLD_GUTTER_RIGHT_EDGE,
@@ -342,7 +338,8 @@ describe('layout compatibility inventory', () => {
       WORD_GRID_RIGHT_INDENT_PITCH_ALIGNMENT,
       WORD_HANGING_TAB_SAME_POSITION_PRECEDENCE,
       WORD_RTL_DECIMAL_TAB_PHYSICAL_ALIGNMENT,
-      WORD_GRID_AT_LEAST_TALL_LINE_UNSNAPPED,
+      WORD_GRID_SPECIFIED_LINE_CELLS,
+      WORD_AT_LEAST_LINE_LEADING_BEFORE,
       WORD_DEGENERATE_LINE_SPACING_SINGLE,
       WORD_AUTO_MULTIPLE_BASELINE_PIN,
       WORD_MIXED_ANCHOR_VISIBLE_LINE_METRICS,
@@ -363,10 +360,8 @@ describe('layout compatibility inventory', () => {
       WORD_TAB_STOP_PAGE_EDGE_CLAMP,
       WORD_DICTIONARY_SEA_ATOMIC_CHUNK,
       WORD_OVERLONG_TOKEN_EMERGENCY_BREAK,
-      WORD_UNIFORM_RUN_POSITION_LEADING,
+      WORD_POSITIONED_RUN_LINE_BOX,
       WORD_NEUTRAL_SCRIPT_ATTACHMENT,
-      WORD_RTL_RUN_AMBIGUOUS_CLASS_OVERRIDE,
-      WORD_RTL_COMPLEX_SCRIPT_EUROPEAN_DIGITS_AN,
       WORD_KASHIDA_FINAL_FORM_PRIORITY,
       WORD_VERTICAL_TU_CORNER_PLACEMENT,
       WORD_PARAGRAPH_SHADING_BORDER_BOX,
@@ -403,14 +398,6 @@ describe('layout compatibility inventory', () => {
     expect(new Set(rules.map((rule) => rule.id)).size).toBe(rules.length);
     expect(rules.every(Object.isFrozen)).toBe(true);
     expect(rules.every((rule) => Object.isFrozen(rule.evidence))).toBe(true);
-  });
-
-  it('isolates uniform w:position leading without changing mixed-run displacement', () => {
-    expect(wordUniformRunPositionPaintPt(6, 6)).toBe(3);
-    expect(wordUniformRunPositionPaintPt(-6, -6)).toBe(-3);
-    expect(wordUniformRunPositionPaintPt(6, 0)).toBe(6);
-    expect(WORD_UNIFORM_RUN_POSITION_LEADING.description)
-      .not.toMatch(/sample|private|\.docx|\.pdf/i);
   });
 
   it('records the anonymized Word observation for lower-layer anchor composition', () => {
@@ -506,31 +493,33 @@ describe('layout compatibility inventory', () => {
     });
     expect(wordSourceRunSpaceContinuesSequence('deadline ', ' ')).toBe(true);
     expect(wordSourceRunSpaceContinuesSequence('deadline', ' ')).toBe(false);
-    expect(WORD_BALANCED_CONSECUTIVE_SPACE_CELL.evidence).toEqual({
+    expect(WORD_BALANCED_SPACE_CELL.evidence).toEqual({
       kind: 'office-observation',
-      syntheticFixtureId: 'single-double-byte-width-space-grid-matrix',
+      syntheticFixtureId: 'balanced-space-neighbour-matrix',
       application: 'Microsoft Word',
-      version: '16.111.1',
-      platform: 'macOS 26.5.2',
+      version: '16.0.20625',
+      platform: 'Windows',
     });
-    expect(WORD_BALANCED_CONSECUTIVE_SPACE_CELL.description)
+    expect(WORD_BALANCED_SPACE_CELL.description)
       .not.toMatch(/sample|private|\.docx|\.pdf/i);
-    expect(wordBalancedConsecutiveSpaceCellApplies(1)).toBe(false);
-    expect(wordBalancedConsecutiveSpaceCellApplies(2)).toBe(true);
-    expect(wordBalancedConsecutiveSpaceCellApplies(8)).toBe(true);
+    expect(wordBalancedSpaceCellApplies(0, false, false)).toBe(false);
+    expect(wordBalancedSpaceCellApplies(1, true, true)).toBe(false);
+    expect(wordBalancedSpaceCellApplies(1, true, false)).toBe(true);
+    expect(wordBalancedSpaceCellApplies(1, false, true)).toBe(true);
+    expect(wordBalancedSpaceCellApplies(2, true, true)).toBe(true);
     expect(wordBalancedSpaceCellAdjustmentApplies(undefined)).toBe(true);
     expect(wordBalancedSpaceCellAdjustmentApplies('linesAndChars')).toBe(true);
     expect(wordBalancedSpaceCellAdjustmentApplies('snapToChars')).toBe(false);
     expect(WORD_BALANCED_LINES_AND_CHARS_GRID_DELTA.evidence).toEqual({
       kind: 'office-observation',
-      syntheticFixtureId: 'single-double-byte-width-grid-observation-matrix',
+      syntheticFixtureId: 'balance-grid-delta-character-class-sweep',
       application: 'Microsoft Word',
-      version: '16.111.1',
-      platform: 'macOS 26.5.2',
+      version: '16.0.20625',
+      platform: 'Windows',
     });
     expect(wordBalancedLinesAndCharsGridDeltaFactor('A', 'ascii')).toBe(0.5);
     expect(wordBalancedLinesAndCharsGridDeltaFactor(' ', 'ascii')).toBe(0.5);
-    expect(wordBalancedLinesAndCharsGridDeltaFactor('\u3000', 'eastAsia')).toBe(0.5);
+    expect(wordBalancedLinesAndCharsGridDeltaFactor('\u3000', 'eastAsia')).toBe(1);
     expect(wordBalancedLinesAndCharsGridDeltaFactor('日', 'eastAsia')).toBe(1);
     expect(wordBalancedLinesAndCharsGridDeltaFactor('Ａ', 'eastAsia')).toBe(1);
     expect(WORD_TABLE_CELL_IGNORES_GRID_RIGHT_INDENT_ADJUSTMENT.evidence).toEqual({
@@ -746,6 +735,7 @@ describe('layout compatibility inventory', () => {
     expect(WORD_TRACK_CHANGE_AUTHOR_COLORS).toEqual([
       '#D13438', '#0078D4', '#5C2E91', '#498205', '#CC3595', '#7160E8',
       '#038387', '#6D5700', '#CF0F1F', '#4E6AED', '#B146C2', '#394146',
+      '#0B6A0B',
     ]);
     expect(WORD_TRACK_CHANGE_NO_AUTHOR_COLOR).toBe('#605E5C');
     expect(WORD_TRACK_CHANGE_MOVE_COLOR).toBe('#2C6234');
@@ -797,7 +787,6 @@ describe('layout compatibility inventory', () => {
     expect(wordPageLevelAnchorY('line', false)).toBe(false);
     expect(wordPageLevelAnchorY(null, false)).toBe(true);
     expect(wordPageLevelAnchorY(undefined, true)).toBe(false);
-    expect(wordGridAtLeastLineHeightPx(28, 18, 18)).toBe(28);
     const markGridAdvance = (
       lineSpacing: Parameters<typeof wordUseFeLayoutParagraphMarkGridAdvancePx>[0]['lineSpacing'],
       gridAllocationActive = true,
@@ -821,8 +810,6 @@ describe('layout compatibility inventory', () => {
     expect(markGridAdvance({ rule: 'atLeast', value: -1, explicit: true }, false)).toBe(16);
     expect(wordDegenerateLineSpacingIsSingle('exact', 0)).toBe(true);
     expect(wordDegenerateLineSpacingIsSingle('atLeast', 0)).toBe(false);
-    expect(wordRtlAmbiguousCharacter('.')).toBe(true);
-    expect(wordRtlAmbiguousCharacter('A')).toBe(false);
     expect(wordKashidaFinalFormApplies(3, 3)).toBe(true);
     expect(wordKashidaFinalFormApplies(2, 3)).toBe(false);
     expect(wordPreservesVerticalTuCorner(0xfe11)).toBe(true);

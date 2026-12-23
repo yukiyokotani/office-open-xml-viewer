@@ -1,5 +1,7 @@
 //! Links between standard conditional-format rules and their x14 extension.
 
+use crate::shared_formula;
+use crate::types::*;
 use ooxml_common::ns::is_x_ns;
 
 pub(crate) const X14_CF_NS: &str = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
@@ -117,4 +119,29 @@ pub(crate) fn x14_formula_phases(rule: roxmltree::Node<'_, '_>, kind: &str) -> u
         0
     };
     direct | if threshold { 8 } else { 0 }
+}
+
+/// The formula Excel writes for a date-occurring rule (§18.18.82
+/// ST_TimePeriod) on the ranges `sqref`, or None for an unknown period. Excel
+/// goes by the `timePeriod` attribute and ignores the rule's own formula where
+/// the two disagree (observed in a PDF export). Relative references are
+/// anchored at the top-left of all ranges together.
+pub(crate) fn time_period_formula(period: &str, sqref: &[CellRange]) -> Option<String> {
+    let template = match period {
+        "today" => "FLOOR(#,1)=TODAY()",
+        "yesterday" => "FLOOR(#,1)=TODAY()-1",
+        "tomorrow" => "FLOOR(#,1)=TODAY()+1",
+        "last7Days" => "AND(TODAY()-FLOOR(#,1)<=6,FLOOR(#,1)<=TODAY())",
+        "lastWeek" => "AND(TODAY()-ROUNDDOWN(#,0)>=(WEEKDAY(TODAY())),TODAY()-ROUNDDOWN(#,0)<(WEEKDAY(TODAY())+7))",
+        "thisWeek" => "AND(TODAY()-ROUNDDOWN(#,0)<=WEEKDAY(TODAY())-1,ROUNDDOWN(#,0)-TODAY()<=7-WEEKDAY(TODAY()))",
+        "nextWeek" => "AND(ROUNDDOWN(#,0)-TODAY()>(7-WEEKDAY(TODAY())),ROUNDDOWN(#,0)-TODAY()<(15-WEEKDAY(TODAY())))",
+        "lastMonth" => "AND(MONTH(#)=MONTH(EDATE(TODAY(),0-1)),YEAR(#)=YEAR(EDATE(TODAY(),0-1)))",
+        "thisMonth" => "AND(MONTH(#)=MONTH(TODAY()),YEAR(#)=YEAR(TODAY()))",
+        "nextMonth" => "AND(MONTH(#)=MONTH(EDATE(TODAY(),0+1)),YEAR(#)=YEAR(EDATE(TODAY(),0+1)))",
+        _ => return None,
+    };
+    let mut cell = String::new();
+    shared_formula::write_column(&mut cell, sqref.iter().map(|r| r.left).min()?, true);
+    cell.push_str(&sqref.iter().map(|r| r.top).min()?.to_string());
+    Some(template.replace('#', &cell))
 }

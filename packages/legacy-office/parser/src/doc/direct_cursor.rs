@@ -33,9 +33,12 @@ impl DirectCursor {
                 bytes: resource.bytes,
             })
             .collect();
+        let mut inner =
+            OwnedDocumentCursor::new(result.document, resources).map_err(legacy_message)?;
+        inner.set_final_view(result.final_view.map(|document| *document));
         Ok(Self {
             revision_markup: result.revision_markup,
-            inner: OwnedDocumentCursor::new(result.document, resources).map_err(legacy_message)?,
+            inner,
         })
     }
 
@@ -126,6 +129,9 @@ mod tests {
                 bytes: vec![1, 2, 3],
             }],
             revision_markup: Default::default(),
+            final_view: None,
+            structural_deletion: false,
+            unused_model_bytes: 0,
         }
     }
 

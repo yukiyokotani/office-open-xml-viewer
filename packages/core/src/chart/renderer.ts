@@ -16,7 +16,9 @@ import { createAuxCanvas } from '../canvas/aux-canvas.js';
 import { OoxmlError } from '../errors/ooxml-error.js';
 import { imageEffectError } from '../image/image-effect-error.js';
 
-import { paintChartStyleEffects, withChartEffectBudget } from './style-effects.js';
+import {
+  chartStyleEffectRecipe, paintChartStyleEffects, withChartEffectBudget,
+} from './style-effects.js';
 
 import { strokeChartFrameRect } from './compound-frame.js';
 
@@ -35,7 +37,7 @@ import type { ChartRegionMapRenderer } from './region-map-contract.js';
 import type { ChartExRenderer } from './chart-ex-contract.js';
 
 export { resolveChartExLabel } from './chart-ex-label.js';
-import { withChartStyleIndexCache, withEffectiveChartStyleRoles } from './effective-style.js';
+import { chartModelIsChartEx, withChartStyleIndexCache, withEffectiveChartStyleRoles } from './effective-style.js';
 import { withSparseStyleIndexCache } from './sparse-style-index.js';
 
 import { applyPlotVisibleOnly } from './source-visibility.js';
@@ -44,14 +46,15 @@ import { resolveNativeFill as resolveFill, withPatternPointScale } from '../shap
 
 import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 
-import { drawChartDisplayUnitLabels } from './shared/axis.js';
+import { drawChartDisplayUnitLabels, withWrappedAxisTitles } from './shared/axis.js';
+import { drawChartTitleForLayout, officeTitleBand } from './shared/title.js';
 import { applyLinkedChartStyleRoles } from './shared/style-roles.js';
 import { dashPatternForLine } from './shared/geometry.js';
 import { MAX_CANVAS_MARKER_PAINT_COMPONENTS, MAX_CANVAS_LABEL_PAINT_COMPONENTS } from './shared/paint-limits.js';
 import { classicMarkerPaintWorkCount, classicThreeDWorkCount, rejectOversizedCanvasChart } from './shared/resource.js';
 import { chartLabelPaintWorkCount } from './shared/data-labels.js';
 import { drawChartTextBoxes, CHART_SPACE_CORNER_RADIUS_PT, chartSpaceRoundedPath } from './shared/frame.js';
-import { renderBarChart } from './families/bar.js';
+import { renderBarChart, renderHorizontalBarPairs } from './families/bar.js';
 import { renderLineChart } from './families/line.js';
 import { renderStockChart } from './families/stock.js';
 import { renderSurfaceChart } from './families/surface.js';
@@ -94,6 +97,11 @@ const groupedFamilyRenderers: Record<string, ClassicFamilyRenderer> = {
   'bar-combo': barFamily,
   'line-groups': renderLineChart,
   'area-groups': renderAreaChart,
+  'bar-pair': renderHorizontalBarPairs,
+  'mixed-bar': (ctx, chart, rect, ptToPx, rotation) =>
+    renderBarChart(ctx, chart, rect, ptToPx, { mixed: true }, rotation),
+  'mixed-area': (ctx, chart, rect, ptToPx, rotation) =>
+    renderAreaChart(ctx, chart, rect, ptToPx, rotation, true),
   'scatter-bubble': renderScatterChart,
   'stock-line': renderStockChart,
 };
@@ -122,6 +130,79 @@ const classicFamilyRenderers: Record<string, ClassicFamilyRenderer> = {
   surface: renderSurfaceChart,
   surface3D: renderSurfaceChart,
 };
+
+/** Paint a classic family. A title with `<c:overlay val="1"/>` (§21.2.2.132)
+ *  takes no room and is painted last, as in PDF exports from Word. The surface
+ *  family, whose title band is unmeasured, keeps the band. */
+function paintClassicFamily(
+  family: ClassicFamilyRenderer, ctx: CanvasRenderingContext2D, chart: ChartModel, rect: ChartRect,
+  ptToPx: number, rotation: number,
+): void {
+  if (!chartModelIsChartEx(chart)) chart = withWrappedAxisTitles(ctx, chart, rect.w, rect.h, ptToPx);
+  if (chart.titleOverlay !== true || family === renderSurfaceChart) {
+    family(ctx, chart, rect, ptToPx, rotation);
+    return;
+  }
+  family(ctx, { ...chart, title: null, titlePresent: false, titleRichRuns: null }, rect, ptToPx, rotation);
+  const { x, y, w, h } = rect;
+  const { topPad, fontPx, lines } = officeTitleBand(ctx, chart, w, h, ptToPx);
+  drawChartTitleForLayout(ctx, chart, x, y, w, h, y + topPad, fontPx, lines);
+}
+
+/** Office's default chart outline (`w="9525"`). */
+const DEFAULT_CHART_OUTLINE_WIDTH_PT = 0.75;
+
+/** How far the chart-area outline reaches beyond the chart frame.
+ *
+ * Office strokes the frame itself, so half of the line lies outside it, and
+ * its automatic layout does not react to the width: the title, plot and legend
+ * keep their distances to the frame (Excel PDF exports with 3 pt and 10 pt
+ * outlines, solid, dashed and compound; PowerPoint and Word exports with
+ * 0.25 pt ones). The default 0.75 pt of the line is kept inside, so that an
+ * ordinary thin outline stays whole at a canvas edge and on the pixel grid. */
+function chartAreaOutlineOutset(chart: ChartModel, ptToPx: number): number {
+  if (chart.chartBorderHidden === true) return 0;
+  const widthPt = (chart.chartBorderWidthEmu ?? 0) / EMU_PER_PT;
+  return Math.max(0, widthPt - DEFAULT_CHART_OUTLINE_WIDTH_PT) / 2 * ptToPx;
+}
+
+/** Stroke the explicit chart border, drawn only when DrawingML declares a
+ * paintable line. */
+function strokeChartAreaOutline(
+  ctx: CanvasRenderingContext2D,
+  chart: ChartModel,
+  { x, y, w, h }: ChartRect,
+  ptToPx: number,
+  shapeRotationDeg: number,
+): void {
+  if (chart.chartBorderHidden === true) return;
+  const stroke = chart.chartBorderLineFill
+    ? resolveFill(chart.chartBorderLineFill, ctx, x, y, w, h, shapeRotationDeg)
+    : chart.chartBorderColor ? `#${chart.chartBorderColor}` : null;
+  if (!stroke) return;
+  ctx.save();
+  ctx.strokeStyle = stroke;
+  // `<a:ln>` with no `@w` means width 0 per ECMA-376 §20.1.2.2.24, i.e. invisible;
+  // but Excel renders a fill-without-width line as a ~hairline, so we draw 1px to
+  // match the app rather than dropping a declared border.
+  const totalLineWidth = chart.chartBorderWidthEmu
+    ? Math.max(0.5, chart.chartBorderWidthEmu / EMU_PER_PT) * ptToPx
+    : 1;
+  ctx.setLineDash(dashPatternForLine(
+    chart.chartBorderCustomDash, chart.chartBorderDash, totalLineWidth,
+  ));
+  ctx.lineCap = chart.chartBorderCap === 'rnd'
+    ? 'round' : chart.chartBorderCap === 'sq' ? 'square' : 'butt';
+  ctx.lineJoin = chart.chartBorderJoin === 'round' || chart.chartBorderJoin === 'bevel'
+    ? chart.chartBorderJoin : 'miter';
+  const outset = chartAreaOutlineOutset(chart, ptToPx);
+  strokeChartFrameRect(
+    ctx, x - outset, y - outset, w + outset * 2, h + outset * 2,
+    totalLineWidth, chart.chartBorderCompound,
+    chart.roundedCorners === true ? CHART_SPACE_CORNER_RADIUS_PT * ptToPx + outset : 0,
+  );
+  ctx.restore();
+}
 
 /**
  * Render a chart (background frame + dispatch on `chartType`).
@@ -163,6 +244,13 @@ function renderChartImpl(
   // the whole body in a single save/restore here fixes it once for every
   // caller instead of requiring each call site to remember to do so.
   ctx.save();
+  // PowerPoint strokes the chart-area outline after everything else in the
+  // frame (control exports of of-pie, bar, line, area, scatter, bubble and
+  // stock charts and their combinations). Other families and hosts follow by
+  // extension: a plot area that reaches the chart edge, as in pie, doughnut
+  // and radar charts, must not erase the outline. Every return path below
+  // ends with it, except for an outline with chart-area effects.
+  let strokeOutlineLast: (() => void) | undefined;
   try {
     // Refuse oversized caller-supplied classic models before visibility/style
     // projections allocate replacement series, override, or trendline arrays.
@@ -186,12 +274,25 @@ function renderChartImpl(
     // `roundedCorners` rounds that frame; it does not clip labels or other chart
     // content. Office-produced PPTX output keeps axis labels outside the rounded
     // frame silhouette visible. Picture fill alone needs a temporary local clip.
+    // An outline that casts a shadow or glow belongs to the frame silhouette
+    // and stays with it; stroking it twice would darken a translucent line.
+    // Limitation: the plot can still cover that outline. PowerPoint's order
+    // for this case is not measured.
+    const hasEffects = chartStyleEffectRecipe(
+      chart.chartAreaStyle, chart.chartStyleRoles?.chartArea, 0,
+    ) != null;
+    if (!hasEffects) {
+      const outlined = chart;
+      strokeOutlineLast = () =>
+        strokeChartAreaOutline(ctx, outlined, rect, ptToPx, shapeRotationDeg);
+    }
+    const outset = hasEffects ? chartAreaOutlineOutset(chart, ptToPx) : 0;
     paintChartStyleEffects(
       ctx,
       chart.chartAreaStyle,
       chart.chartStyleRoles?.chartArea,
       0,
-      rect,
+      { x: x - outset, y: y - outset, w: w + outset * 2, h: h + outset * 2 },
       ptToPx,
       target => {
         if (chart.chartFillHidden === true) {
@@ -219,40 +320,7 @@ function renderChartImpl(
           fillChartSpace(target);
         }
 
-        // Explicit chart border — drawn only when DrawingML declares a paintable
-        // line. Width comes from
-        // `<a:ln@w>` (EMU → pt → px); absent width falls back to a 1px hairline.
-        if (chart.chartBorderHidden !== true
-          && (chart.chartBorderLineFill || chart.chartBorderColor)) {
-          target.save();
-          const stroke = chart.chartBorderLineFill
-            ? resolveFill(chart.chartBorderLineFill, target, x, y, w, h, shapeRotationDeg)
-            : chart.chartBorderColor ? `#${chart.chartBorderColor}` : null;
-          if (!stroke) {
-            target.restore();
-          } else {
-            target.strokeStyle = stroke;
-            // `<a:ln>` with no `@w` means width 0 per ECMA-376 §20.1.2.2.24, i.e. invisible;
-            // but Excel renders a fill-without-width line as a ~hairline, so we draw 1px to
-            // match the app rather than dropping a declared border.
-            const totalLineWidth = chart.chartBorderWidthEmu
-              ? Math.max(0.5, chart.chartBorderWidthEmu / EMU_PER_PT) * ptToPx
-              : 1;
-            target.setLineDash(dashPatternForLine(
-              chart.chartBorderCustomDash, chart.chartBorderDash, totalLineWidth,
-            ));
-            target.lineCap = chart.chartBorderCap === 'rnd'
-              ? 'round' : chart.chartBorderCap === 'sq' ? 'square' : 'butt';
-            target.lineJoin = chart.chartBorderJoin === 'round' || chart.chartBorderJoin === 'bevel'
-              ? chart.chartBorderJoin : 'miter';
-            // Inset by half the line width so the full stroke stays inside the rect.
-            strokeChartFrameRect(
-              target, x, y, w, h, totalLineWidth, chart.chartBorderCompound,
-              rounded ? cornerRadius : 0,
-            );
-            target.restore();
-          }
-        }
+        if (hasEffects) strokeChartAreaOutline(target, chart, rect, ptToPx, shapeRotationDeg);
       },
     );
 
@@ -326,7 +394,8 @@ function renderChartImpl(
     }
 
     if (plotDispatch !== 'legacy') {
-      groupedFamilyRenderers[plotDispatch]?.(ctx, chart, rect, ptToPx, shapeRotationDeg);
+      const groupedFamily = groupedFamilyRenderers[plotDispatch];
+      if (groupedFamily) paintClassicFamily(groupedFamily, ctx, chart, rect, ptToPx, shapeRotationDeg);
       drawChartDisplayUnitLabels(ctx, chart, rect, ptToPx);
       drawChartTextBoxes(ctx, chart, rect, ptToPx);
       return;
@@ -354,7 +423,7 @@ function renderChartImpl(
     const familyRenderer = Object.hasOwn(classicFamilyRenderers, chart.chartType)
       ? classicFamilyRenderers[chart.chartType] : undefined;
     if (familyRenderer) {
-      familyRenderer(ctx, chart, rect, ptToPx, shapeRotationDeg);
+      paintClassicFamily(familyRenderer, ctx, chart, rect, ptToPx, shapeRotationDeg);
     } else {
       ctx.fillStyle = '#888';
       ctx.font = '11px sans-serif';
@@ -370,6 +439,7 @@ function renderChartImpl(
     drawChartTextBoxes(ctx, chart, rect, ptToPx);
   } finally {
     ctx.restore();
+    strokeOutlineLast?.();
   }
 }
 

@@ -19,6 +19,8 @@ mod finite_worksheet_policy_tests;
 mod markdown;
 mod package;
 mod pivot;
+#[cfg(test)]
+mod pivot_metadata_tests;
 mod rels;
 mod shared_formula;
 mod shared_strings;
@@ -31,6 +33,7 @@ mod types;
 mod workbook;
 mod worksheet;
 mod worksheet_cursor;
+mod worksheet_plain_rows;
 mod worksheet_projector;
 mod worksheet_reference;
 mod worksheet_resource_policy;
@@ -437,6 +440,3 @@ mod extract_image_tests {
         }
     }
 }
-
-#[cfg(test)]
-mod pivot_metadata_tests;

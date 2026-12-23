@@ -896,7 +896,8 @@ describe('the paint of a piece that holds several runs', () => {
     // of a run that is a piece of its own do: not the lead of the next
     // cell, and every stroke of the rule ends with the ink of the last
     // character (word-snap-to-chars-terminal-underline).
-    const options = { widthPt: 200, eastAsia: 'ja-JP',
+    // The column holds six whole cells of 30 pt.
+    const options = { widthPt: 180, eastAsia: 'ja-JP',
       sectionProperties: '<w:docGrid w:type="snapToChars" w:linePitch="600" w:charSpace="40960"/>' };
     const u = '<w:u w:val="double"/><w:highlight w:val="yellow"/>';
     const first = (xml: string, context: CanvasRenderingContext2D) => {
@@ -1100,8 +1101,12 @@ describe('random text cut into runs', () => {
     // boundary. The digest is of these lines before paint seams were joined,
     // with the breaks of WORD_DASH_LINE_BREAKS, the cut of an overlong word
     // before a closing mark (WORD_OVERLONG_TOKEN_EMERGENCY_BREAK), no
-    // hanging mark (WORD_JUSTIFICATION_PUNCTUATION_HANG) and no closing mark
-    // past the line under the established rules (§17.3.1.16).
+    // hanging mark (WORD_JUSTIFICATION_PUNCTUATION_HANG), no closing mark
+    // past the line under the established rules (§17.3.1.16), AutoFit
+    // columns wide enough for a word with its marks and breaks beside an
+    // ideograph beyond U+FFFF (WORD_AUTOFIT_LATIN_WORD_WITH_MARK), and a
+    // U+3000 that hangs at the end of a line although another run holds it
+    // (WORD_IDEOGRAPHIC_SPACE_LINE_END; two of the lines).
     const lines: string[] = [];
     for (const [, alphabet, rtl] of CORPORA) {
       if (alphabet === KERNING) continue;
@@ -1111,6 +1116,6 @@ describe('random text cut into runs', () => {
         lines.push(laid(parts, options, '<w:b/>').ends.join());
       }
     }
-    expect(digest(lines.join('\n'))).toBe('ad9e192b');
+    expect(digest(lines.join('\n'))).toBe('e5931aa4');
   }, 600_000);
 });

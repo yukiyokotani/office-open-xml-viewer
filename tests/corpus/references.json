@@ -280,12 +280,12 @@
     "pdf": "f32d0eea2a67c270a9afa26b2af0d47fa9291eb06d315c79038098e99361ed0f"
   },
   "docx-036-japanese-punctuation.mac.pdf": {
-    "source": "64b1579fcb05b910cc2b6d4562917e027f4dcc86ded3248eeaff082d2b528de2",
-    "pdf": "0b1f8ff756df0d0b6806c4f2e0c815ec3399dc8e2f4405178db0ca1510d28742"
+    "source": "35a1b4352f2799c253d9a44a37fe882fc53a7770e7e140e08065923de4aa3590",
+    "pdf": "8084772563d4ffbc359b5772b9592684af2b987939cd26452cae703e957e9872"
   },
   "docx-036-japanese-punctuation.win.pdf": {
-    "source": "64b1579fcb05b910cc2b6d4562917e027f4dcc86ded3248eeaff082d2b528de2",
-    "pdf": "ad22664a7ba3704bf99fe59ea9b90ad355b6f07141c4cee9d715624d137ce17a"
+    "source": "35a1b4352f2799c253d9a44a37fe882fc53a7770e7e140e08065923de4aa3590",
+    "pdf": "f7350397e1d8c2fc210ad0c974a76b8cb904d053ca50a2eb5510a8f34d470c43"
   },
   "docx-037-run-decoration.mac.pdf": {
     "source": "56b8f4231607cb2b6c57ea82143e1a7dca582956eb130241ad2d5d072a8d8824",
@@ -735,6 +735,10 @@
     "source": "60ebd28a147d15c51fc1b0b730e0ab43c1c42f3278d1802d9d5fdfdd5744c5f2",
     "pdf": "188b000ea7c97fa9a470b5e47a1396e2ca665774d7b56f96d0c99744c2dc2096"
   },
+  "docx-093-character-unit-indents.win.pdf": {
+    "source": "476aadef248973e70b530485a2fd2199da9ea8a39ab2d0f127e81932788e3e56",
+    "pdf": "7a9babb367f2447aaf2291639d604b3a3e54b7925f0dc8a0e9904ed1face20c5"
+  },
   "docx-094-footer-page-frames.mac.pdf": {
     "source": "45f392e75401f94fbbd77ac90323046d5d8bbe4edecba436ae9cbced777224c3",
     "pdf": "8f1e57c6d9be329acab756c86a4ade3d2d1c124f32ad80b95531698ec55595c8"
@@ -903,6 +907,18 @@
     "source": "d86b68daac5c87cfc6a2411ed64ac2cb3cc2807b311958f952b8eaea9b3aea88",
     "pdf": "aa1c14ad8307936303bb02c72d81371072f4a59ec9d9be1279fa47dbe20125f4"
   },
+  "docx-116-row-line-over-narrow-band.win.pdf": {
+    "source": "6aa38239f1de4c531c612cd5c1e06f95a31123d3e641d0df7bce83af2238c6b3",
+    "pdf": "40b8a27e83c33843e4ac0756d9450a47e8465c8a8dd4da13694fa2efb7adc854"
+  },
+  "docx-117-header-row-filling-band-no-compat.win.pdf": {
+    "source": "1ba222f711a64d68f13ad508e3084afa0fe9e29cf1e5fc5d39fa99c527e3f0fb",
+    "pdf": "57e7305a66be93e3866bf29dac4f2b2354e7b41560a74cdcf8188553425850a3"
+  },
+  "docx-118-page-break-line-occupancy.win.pdf": {
+    "source": "0ba83416a9ea87ef746f4a8b2ccdceb8eea0e25ad78cf91041c8e5e417304a41",
+    "pdf": "16facef5ac8708b1c040e0370301eea227c0a421f22ae15c7e101e19bce1fcdd"
+  },
   "docx-119-style-frame-cancel.win.pdf": {
     "source": "ea4e246ca4129638f28998f604264775b4907313e0ccbd8f5c080e42b253aa5a",
     "pdf": "afadf2b26014f2b5bc51f48c0802aa78f54a48a05471105aba8f1afca1d7178a"
@@ -931,6 +947,26 @@
     "source": "cb978c05a71241fb2b8a6f2bf360e12145e9f6b604a36bd54e024828f8306950",
     "pdf": "31a47b7a248d79deed1772ec51fe836562d1cc6aa8491164cd5ed920d43fc73b"
   },
+  "docx-124-numbering-level-order.win.pdf": {
+    "source": "990e510de1ebdfe60f4875ed7f3423c49a022066ec276e24ad66965749318900",
+    "pdf": "14b5a743e58716c7ce0762a9838432096ea90cb7d74edcabbd400cb92deadc83"
+  },
+  "docx-125-merged-rows-over-page.win.pdf": {
+    "source": "8b70e7efc7c24a284ac10a68d93f45771428838a3b2cdea401da330956f18f7a",
+    "pdf": "c9c72fdefffe57dc12c1eca1554402172e4d6ecda5332b07ac0b6528f76fa2b9"
+  },
+  "docx-126-next-column-into-one-column.win.pdf": {
+    "source": "77c07d96b925acfe418c1be377b466719e841459f2afd93b5f2d34f9d6b1bf87",
+    "pdf": "b02b7eebfbdd4c7668b29571f6d1957b4e621709f724c0c178c08e50d25d149c"
+  },
+  "docx-127-adjacent-tables-over-page-row.win.pdf": {
+    "source": "986e6acd021e260f5d438a8482803b2afb38f7cf92c118864ff189cb2dffaedc",
+    "pdf": "108eff6101bc0525ecb8278ea099d85f530bb908ffd01153be903ead247957c3"
+  },
+  "docx-128-numbering-level-vanish.win.pdf": {
+    "source": "0b2f0455ce22f1b9f18f048b6f380321a4863ce6a8b75cdfdd1944909b03e509",
+    "pdf": "98b49c6d90eb43cfced8f93f260e8753d6e5e82518da4670112f512b83cf1a1b"
+  },
   "docx-129-header-over-footnoted-line.mac.pdf": {
     "source": "5c0dbf7e1e16f818b758e422a79aad5ae807bee84136799b3967134d00369739",
     "pdf": "132c1f01c53b17a30c24b961ec2604ce2401000f3e0cdd032e80b4388591b7d9"
@@ -938,6 +974,246 @@
   "docx-129-header-over-footnoted-line.win.pdf": {
     "source": "5c0dbf7e1e16f818b758e422a79aad5ae807bee84136799b3967134d00369739",
     "pdf": "b406fff2a4340bf283dbd59509cf64e95da2eb3f5dbcc4dc133d8e0c121c6cf3"
+  },
+  "docx-130-dash-line-breaks.win.pdf": {
+    "source": "297810f86a83a4200b411eabdcab96142b251c0ef7f65ac6289bd5ea4bb0c95a",
+    "pdf": "e1276e21a64511951dc771ae067764f17b12c0e1a6c119377c50fdb6dc1c9b12"
+  },
+  "docx-131-dash-line-breaks-mode-14-compressed.win.pdf": {
+    "source": "b5b556895a91b649cb880e5aa0a484a7a8e9533d60d137b54760a0b013c3b638",
+    "pdf": "0cdd625b240b48dd58b016e64250b5ef35a3f5042d558fcc9d33bc2feef3f16d"
+  },
+  "docx-132-dash-line-breaks-mode-12-compressed.win.pdf": {
+    "source": "4f29e4129c8d8111500dbe31be0fe9d3a73d725ec0c6849147eb26d860379ce2",
+    "pdf": "52c074301109e1884206217b8dcb82da3be90dd0859319150e6e5ae6b71e49bc"
+  },
+  "docx-133-line-edge-characters-japanese.win.pdf": {
+    "source": "959438c686329399c8aec4401b617d6325b0e16140d5385abd2f13e300126503",
+    "pdf": "f00a2b134a428baa670f9b7cd1254dd852d0d42cdae23f9edd2a30076f6f25cf"
+  },
+  "docx-134-line-edge-characters-chinese.win.pdf": {
+    "source": "836b6174f0c012a130bc4e4319a541d7991a9618f03f00a04a1336ba14cfefe2",
+    "pdf": "d2bcb618510017cbd61a0350092f2b7f6fb4a39183feccf3aadff60521b47a22"
+  },
+  "docx-135-line-edge-characters-korean.win.pdf": {
+    "source": "6c8abd104837a02059a41b660c5e4ba38920ccd68a7df78d647d0326b05fc5d3",
+    "pdf": "5ad892823922d2406085e3dea8cc9a97c071b297a932a89c20fa6a077dcae312"
+  },
+  "docx-136-glue-characters.win.pdf": {
+    "source": "658281d05b3f560334601ff431b8ae65ce8b2168eca3fa959ae050a9c28defd8",
+    "pdf": "2322d95453e1e11950dcabf5249298ec90eb850c00d1bf0f1f000c826cf19b6c"
+  },
+  "docx-137-word-of-several-runs.win.pdf": {
+    "source": "d46cc843ba30410e1b0aee0a130b1bad8dd36c103ab6db7707bdad1323ffe006",
+    "pdf": "eff14c4457cef4aa141c6cdfdbfeef62c83401d1edde697b8685edf5a40c74f8"
+  },
+  "docx-138-tracked-changes.win.pdf": {
+    "source": "f52db78c15220440784be829735b7ed4a1838d690472f4b99b43183efaaf2d7a",
+    "pdf": "e623437c64ed3cb45d7006e1e05ec911cc797ce71b46ec1e4e31bffa9983fde8"
+  },
+  "docx-139-none-border-space.win.pdf": {
+    "source": "4fcc7ba4d505391fe4fa1f71b6dc37b7ed557f4256f8d6756026f3a9fe72ab1d",
+    "pdf": "f76845c01d8945eaeb633803ff756e8f9abaef6aaf08f0c24705ea7d16c4d745"
+  },
+  "docx-140-auto-multiple-page-end.win.pdf": {
+    "source": "e0fdb76d593092060cec0e2c7f54024f16d4cf201a16d66ed811433d776adf92",
+    "pdf": "e3ce38520079ec594e202c93e044837c82e275523342becf48a15a2bc6c22bac"
+  },
+  "docx-141-spaces-before-page-break.win.pdf": {
+    "source": "03047571b6867fb6a6ecb6853181414e8a79f9f10b0dc9c29b1da04fce5d02e4",
+    "pdf": "6dde2e91d51aa092f382bbd37ab178faa5460acb05242df64d65e5fcf30037f8"
+  },
+  "docx-142-section-page-parity-facing.win.pdf": {
+    "source": "de180715f680d90a1eb8398fb224fb9be0a7890569ecb37645ef4fadc14baca3",
+    "pdf": "35efb8c68160f7b5b095bd7ee6c9c75d1ff08f33f6d3d4dbdbb164ec373c9a92"
+  },
+  "docx-143-section-page-parity-single.win.pdf": {
+    "source": "50d19f1d692116fdd78b8812bdf4316f5d27107cbeae8249187f805f54a057d0",
+    "pdf": "30ec7e2fa228a55aeb769ff0957e86fda3a3fe1ad20104a07226c2a11da81638"
+  },
+  "docx-144-numbering-level-frame.win.pdf": {
+    "source": "6857b1fb9d832d71aeff325f38ef14c2408739e8705df1ef2a7fb630e6cb6bc4",
+    "pdf": "4632f6e58d8ce5a320bbe932737c95393060b023958919e36d50c7372458963e"
+  },
+  "docx-145-header-over-footnoted-line-no-compat.win.pdf": {
+    "source": "5f7aa8f9548dfd24ddf2cad01b5305e0b4550acdddef7a1daf0b7db49b035a51",
+    "pdf": "cb1937d2728cd217c5059cce5d66575b7435aa73027646e6bfda84c835b96dc8"
+  },
+  "docx-146-row-over-covered-pages.win.pdf": {
+    "source": "06689ff9592dc35bb5bd9440489743fc01e8d4713f24fdd6eb9dd3d55ed9e29a",
+    "pdf": "e064ae61ed5df31bedef5841fe9391905704f8db023c837d2ccbf112f7dfbd99"
+  },
+  "docx-147-footnote-on-covered-page.win.pdf": {
+    "source": "eb76c6867f9559b751440aa5869f9d6ad1266b1abebcd05c3ee37d4e48df4110",
+    "pdf": "e92b55939f45db8ca8f8c4a8e0542b1d6251263a7013c98992e70c1458ac3f51"
+  },
+  "docx-148-keep-lines-two-footnotes.win.pdf": {
+    "source": "0fabe31b902d7d6104e5d3adf69ca0dce1bcd91499d08491bb4efcdeb2612997",
+    "pdf": "03403c4ac6b645ac73e31438f3e25a344da39ca3110696ed9c42de4f3d4eae4e"
+  },
+  "docx-149-nested-exact-row-over-page-no-compat.win.pdf": {
+    "source": "b3aabcd5692d31a52ba56fd49435338e41a8e81c89bd08dcba183854086d92fd",
+    "pdf": "5664256b47d9c326aeac593bf390f64915734a85a75a42231004a872664fd013"
+  },
+  "docx-150-vertical-endnotes-around-table.win.pdf": {
+    "source": "0ea43b00a58d1d4f8c2be9e24c9681512d9b8599165a1480a2eeb2d8b2bd60ff",
+    "pdf": "0e5006e8bfa23407d8fdf5a6203a4e8f81440c5eb0737ce21e24d406c418d7a5"
+  },
+  "docx-151-metafile-text-advances.win.pdf": {
+    "source": "53c1de3ceb482f0f8160dab96e5ebabd876ebe8ddd311f25198fa8a517062fdb",
+    "pdf": "96ecbf0e2afd40b366cd84f1208ffee1148a7df965869ce4ef2d4e5d7069a9de"
+  },
+  "docx-152-kerned-mark-pairs.mac.pdf": {
+    "source": "d6c1e1dea36a492a2fddf700226b7f2aedb191e057474383fbb51333eb692ccb",
+    "pdf": "2909d215838bd3d15b73648f64445ab8a8ad0a802be42981b8d8e1bec304512a"
+  },
+  "docx-152-kerned-mark-pairs.win.pdf": {
+    "source": "d6c1e1dea36a492a2fddf700226b7f2aedb191e057474383fbb51333eb692ccb",
+    "pdf": "e66cab06c42563d67f2dc04a5983ba1a089153b72fae0f17d1eebb33a4728e1a"
+  },
+  "docx-153-east-asian-line-units.mac.pdf": {
+    "source": "5d3f87c1f479d3d0eac102a47e117cfbd6957ec5148db07279298cd1420126ef",
+    "pdf": "1ea978167b2fe4984e5799654533a47a8197553a1b99c8653d801d63f0351f73"
+  },
+  "docx-153-east-asian-line-units.win.pdf": {
+    "source": "5d3f87c1f479d3d0eac102a47e117cfbd6957ec5148db07279298cd1420126ef",
+    "pdf": "5b13a791d556d491d808a7b31d6fb0744d02cd3ee1d47e2248d3411da79f2601"
+  },
+  "docx-154-hanging-mark-after-number.mac.pdf": {
+    "source": "ce819888a9862eec50f7b3ceeb73bc32a46fc6cbe7a6046c1b166f4712d55553",
+    "pdf": "6e9d7b55cd248f4e2e77fa165f7998980f01939b70ca5881f281cd890f26749d"
+  },
+  "docx-154-hanging-mark-after-number.win.pdf": {
+    "source": "ce819888a9862eec50f7b3ceeb73bc32a46fc6cbe7a6046c1b166f4712d55553",
+    "pdf": "416d72cce1e35318752ee121e547debddb9e8fb3a42532df6a8a51063250e845"
+  },
+  "docx-155-snap-to-chars-cells.mac.pdf": {
+    "source": "da6bb2968843df8f28d943378f343246ea22d36a2a318f5af5e54c2a36866357",
+    "pdf": "d7dba66a8ab9449315808b8060e2649d70bfb81623707cfaa15eba7b01f52685"
+  },
+  "docx-155-snap-to-chars-cells.win.pdf": {
+    "source": "da6bb2968843df8f28d943378f343246ea22d36a2a318f5af5e54c2a36866357",
+    "pdf": "c5b41d1f3c8419d0548ff20038c2a5eafa8b040422cf56b9e30e7b7825d2016e"
+  },
+  "docx-156-break-inside-paragraph.mac.pdf": {
+    "source": "2535554d15b5774dd6ed9387e0e15de2207a099b67fd42a8d55d18d1bcd67429",
+    "pdf": "0cd49edd52ebf1b7e53e95fbec7532c112fa7ae049626a817a82e8f546ffc226"
+  },
+  "docx-156-break-inside-paragraph.win.pdf": {
+    "source": "2535554d15b5774dd6ed9387e0e15de2207a099b67fd42a8d55d18d1bcd67429",
+    "pdf": "9f448af8d0369578ceddb5e051c5a52d168fbf3c7f45303bd11bc0b34c09ff24"
+  },
+  "docx-157-paragraph-box-gaps.mac.pdf": {
+    "source": "5b09060237568722e27c66f5ef64c880e780c4211511cc31d37fdd39e5e592b2",
+    "pdf": "3e10065c2f64fa1eeef9045d4574fdca68ce5b9c5ab2e3215debf4e7ae325950"
+  },
+  "docx-157-paragraph-box-gaps.win.pdf": {
+    "source": "5b09060237568722e27c66f5ef64c880e780c4211511cc31d37fdd39e5e592b2",
+    "pdf": "f8156e8e79f31ddc14bcffcae6b7825626741e66f75cee1e22cb1cdf5fb9e4d0"
+  },
+  "docx-158-justified-line-filling.mac.pdf": {
+    "source": "c4347ffe1f49a868b3b776c5b82a80a61a2bda75e793501b96d394db05c4da2f",
+    "pdf": "48308274c7abd62191603c0de590a31f16e3246009b93897386a62e5dd2540b2"
+  },
+  "docx-158-justified-line-filling.win.pdf": {
+    "source": "c4347ffe1f49a868b3b776c5b82a80a61a2bda75e793501b96d394db05c4da2f",
+    "pdf": "99ade2a01ff036a258c1f03c986bb26d022bf514bf9f4cc83d5de85581afd099"
+  },
+  "docx-159-nested-table-past-its-cell.mac.pdf": {
+    "source": "1960212cb14a2b75ec52c433d5868c032e1b98ee245656f5dfbf5c71f89229b1",
+    "pdf": "0d3afd75e9c96f03eb36ce6dc4938ed05e497c92f592929c67880a77f35e7dd8"
+  },
+  "docx-159-nested-table-past-its-cell.win.pdf": {
+    "source": "1960212cb14a2b75ec52c433d5868c032e1b98ee245656f5dfbf5c71f89229b1",
+    "pdf": "87db361a867e8e09aef546556265fba7afac2f2149180cbca692284e7a377959"
+  },
+  "docx-160-justified-line-narrowing.mac.pdf": {
+    "source": "88584294aa8872fa453c7025506929912bb849d0c8f7154aae9c250b55bcd3cb",
+    "pdf": "01569dd628f6b379eb3bdd97afcd286e47510db6df696c2ea76da393fbe01953"
+  },
+  "docx-160-justified-line-narrowing.win.pdf": {
+    "source": "88584294aa8872fa453c7025506929912bb849d0c8f7154aae9c250b55bcd3cb",
+    "pdf": "905820af2b5891653600ddf0056e73c16b5125b916c974ed7dda258607ec461a"
+  },
+  "docx-161-unpainted-outline-inset.mac.pdf": {
+    "source": "c82ec9ede45b6614a7c825ef64809cedf0979b8e63f89f5be2dc9d268fd63d18",
+    "pdf": "fcb417f94eebaf8aae4b70508b25c5afe977f4d854f9585f29bd2ee29ea0ee2a"
+  },
+  "docx-161-unpainted-outline-inset.win.pdf": {
+    "source": "c82ec9ede45b6614a7c825ef64809cedf0979b8e63f89f5be2dc9d268fd63d18",
+    "pdf": "a8fd0ed1fe5a38c013a259877cb68934b4c91979b622c73eace5a315f228f6d0"
+  },
+  "docx-162-row-properties-wide-tables.mac.pdf": {
+    "source": "3472ec53e0faaddf0c3ea4ea03f44f9d3f06c73b79e6ed590acb4f85c0779f7a",
+    "pdf": "91ce48210af7a659c9a880301548a422743359ae7a62ba5c5700b21889c77c59"
+  },
+  "docx-162-row-properties-wide-tables.win.pdf": {
+    "source": "3472ec53e0faaddf0c3ea4ea03f44f9d3f06c73b79e6ed590acb4f85c0779f7a",
+    "pdf": "a0421234a7e3c484a26dcbc0c30ea0997b7729cb645714286bcbe2c60316529f"
+  },
+  "docx-163-merged-cell-page-cut.mac.pdf": {
+    "source": "25f1ec1ef1914886a65280695fd6785272c1028515c2d483d834c4cf9195af4c",
+    "pdf": "f1a9e08e07f8975f6238d0f4ebe786628fcd26640770aaf0c97f862401f47468"
+  },
+  "docx-163-merged-cell-page-cut.win.pdf": {
+    "source": "25f1ec1ef1914886a65280695fd6785272c1028515c2d483d834c4cf9195af4c",
+    "pdf": "616814aad82c2409fffca3c335ac8bda29a8558268207026d469a44d0d697f49"
+  },
+  "docx-164-tab-stops-past-line-end.mac.pdf": {
+    "source": "79ed64638071a21f6f4b090e0fc8684288cf72fb71c01589d0c09def8a80934e",
+    "pdf": "3aecf14fd026a391e206ac7df16cc7d2bbac7fb69583f895e2e8b37e9ce501f9"
+  },
+  "docx-164-tab-stops-past-line-end.win.pdf": {
+    "source": "79ed64638071a21f6f4b090e0fc8684288cf72fb71c01589d0c09def8a80934e",
+    "pdf": "62e20ec4c20e050500eac97be684cd4a3839836647bfd03f0a818def36acb7a9"
+  },
+  "docx-165-autofit-least-width-tabs.mac.pdf": {
+    "source": "3d469ab6c5aa3451e6ed5280b9624b58183b47d38802a25816a5bf9b06decb5f",
+    "pdf": "7e498f412da9b1ae60877ec5211b0f4f55988bed0d731105604a466015ff493f"
+  },
+  "docx-165-autofit-least-width-tabs.win.pdf": {
+    "source": "3d469ab6c5aa3451e6ed5280b9624b58183b47d38802a25816a5bf9b06decb5f",
+    "pdf": "83379cf6eb0b0fe4039aa14b71b82c20596b598b361987f364b26d1a70e76906"
+  },
+  "docx-166-paragraph-box-sides.mac.pdf": {
+    "source": "ff50e297ca2c5ac8e4a7d17953dc8f604e1bd908ac1169d3161d71b96a0ae048",
+    "pdf": "0a77b0308945f14e0a21329bf2876a6420bc1d9191e4030ca5f67350111656cb"
+  },
+  "docx-166-paragraph-box-sides.win.pdf": {
+    "source": "ff50e297ca2c5ac8e4a7d17953dc8f604e1bd908ac1169d3161d71b96a0ae048",
+    "pdf": "299760926747edc441bf7f71378199d235f73dbddf5e12598d019c3051f0371f"
+  },
+  "docx-167-balanced-grid-pitch.mac.pdf": {
+    "source": "ee833a2a5b41e9996613fb155ca3fd2ab12d420f13ce0014161b2d866d313ba5",
+    "pdf": "5b7970966e8bc6998463d6eaa354e0ca48c0b5ae1c6e6ebdd96acfbf6372b875"
+  },
+  "docx-167-balanced-grid-pitch.win.pdf": {
+    "source": "ee833a2a5b41e9996613fb155ca3fd2ab12d420f13ce0014161b2d866d313ba5",
+    "pdf": "eb4167976fbf9ad5afde3e0452b38309132c9dd1b9232c1915bfd039fd3a2f2e"
+  },
+  "docx-168-top-line-punctuation-places.mac.pdf": {
+    "source": "4a1517ef3582ae3bbf7d5185a4fed2850bdb7f1687723363663086b653daac30",
+    "pdf": "f54787eaa326bc2e6f090b03687f3e59a35caffa778608c9ce1d1183361d8a6b"
+  },
+  "docx-168-top-line-punctuation-places.win.pdf": {
+    "source": "4a1517ef3582ae3bbf7d5185a4fed2850bdb7f1687723363663086b653daac30",
+    "pdf": "9d8b5b45e8c0afa0984b7358d9d14acda671de7b73eea0a76336224161a57ed6"
+  },
+  "docx-169-ideographic-spaces-at-line-ends.mac.pdf": {
+    "source": "29f48bf3b1517d9a96262262bcbbcc61cb7f15a07c7e22693596d61bd35d212e",
+    "pdf": "c6b7afcafd8fa6072be69a37d6e07f08c825943d5dc92a0a6d500550ce2f4e4c"
+  },
+  "docx-169-ideographic-spaces-at-line-ends.win.pdf": {
+    "source": "29f48bf3b1517d9a96262262bcbbcc61cb7f15a07c7e22693596d61bd35d212e",
+    "pdf": "40af791cc73f3475c9639b4b581a34eba557950374100789ebb9dede7223238e"
+  },
+  "docx-170-letter-gaps.mac.pdf": {
+    "source": "39869909ec627ee9886fd73439b4f48eb461107b895810878c9daa47a37afc48",
+    "pdf": "1dcb561e8321c5b283fc75d45be23cf75fa6e2886bfb1756b0b1a8f3c7001c38"
+  },
+  "docx-170-letter-gaps.win.pdf": {
+    "source": "39869909ec627ee9886fd73439b4f48eb461107b895810878c9daa47a37afc48",
+    "pdf": "ad03c1b3f06e62a18f5178e9f018dc0e7ab42cf097009ab7ea1e33cbc8596c04"
   },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
@@ -1131,9 +1407,33 @@
     "source": "ae4be6961f2b95b67aa1fbbf25d510d0445c034d40e38e6d0785df2006678213",
     "pdf": "ea0155c9058b285dc91bea8eb5ec4e430e9828a593e3faf81bc42ee8d6283f46"
   },
+  "pptx-025-picture-fill-shape-text.mac.pdf": {
+    "source": "092f82c68686e7ea7cd8c3b38b3dad3210b01088111fb3aa871ba61698f52f5c",
+    "pdf": "a71892a6a21bb7e0c7f2c028dcba630b040418d207121b244a980fc8dc32b23d"
+  },
   "pptx-025-picture-fill-shape-text.win.pdf": {
     "source": "092f82c68686e7ea7cd8c3b38b3dad3210b01088111fb3aa871ba61698f52f5c",
     "pdf": "32c7bd61e66941454e267f6f2e2c43f720411bdb238e8876a0975ef6a533b892"
+  },
+  "pptx-026-custom-geometry-text-rect.mac.pdf": {
+    "source": "e8a60757f0c4b20dfae5cbff29aef947c315f30beaeae947c4a8c0f82b5b9ed4",
+    "pdf": "32745fd73a213b59971e8f74f13b9f7c0885a7c26d994a18b66a832969c62328"
+  },
+  "pptx-026-custom-geometry-text-rect.win.pdf": {
+    "source": "e8a60757f0c4b20dfae5cbff29aef947c315f30beaeae947c4a8c0f82b5b9ed4",
+    "pdf": "df633e0ca6b65fd0d1047a112b949b70caebb18adebf3f5f8e37e3a7022eceed"
+  },
+  "pptx-027-area-column-line-chart.win.pdf": {
+    "source": "c24e05c491cd9621c46c973c2138aefa61085964de27b572fd897790f5d5cd43",
+    "pdf": "c6b5272489debce3a6eafd096b6c604c69103de8e07df12c6f6900b2ecc73384"
+  },
+  "pptx-028-horizontal-bars-two-axis-pairs.mac.pdf": {
+    "source": "e14c69b0d1b093263f1d9c4f68b10407b637357964415d3434f501cd39cee420",
+    "pdf": "6e51ecac7a6d0ea36da0393ec56d9c8730b56bf39c7efaf4bd05bfaa54a42ebb"
+  },
+  "pptx-028-horizontal-bars-two-axis-pairs.win.pdf": {
+    "source": "e14c69b0d1b093263f1d9c4f68b10407b637357964415d3434f501cd39cee420",
+    "pdf": "022f4e5f1eb2c3e9ae9e803930e6512e0b056f80253e05e6f1d175eaa0738b13"
   },
   "xlsx-009-chart.mac.pdf": {
     "source": "f549094c713f82e7a8dc1140f46c69e468291051e6f5239e800a9ecbb8af3aa3",
@@ -1175,8 +1475,28 @@
     "source": "567b584d58fbb0e0e3d70499f52f3cba853d61e1c83324c7146142fb027d201d",
     "pdf": "654aef389b2d3122a33a441f38bde1e849847b4c0423ea5e2002afa356bfdf95"
   },
+  "xlsx-027-shared-category-secondary-value.mac.pdf": {
+    "source": "c89a2908279c966d5e574705cca0fb2327500c444624e91b17a6579920f2f0a1",
+    "pdf": "ba1ce71cf7ef93e035cc936dcbecc0f5f0f05ee3f91357d89ec65b8f8b6baf87"
+  },
   "xlsx-027-shared-category-secondary-value.win.pdf": {
     "source": "c89a2908279c966d5e574705cca0fb2327500c444624e91b17a6579920f2f0a1",
     "pdf": "0fff61dfd1a1c4dd55f00a84efdca11cf09ac0fe5ac2b20031df94c390eb9ed7"
+  },
+  "xlsx-028-long-value-axis-labels.mac.pdf": {
+    "source": "49d888413d016237cf67a1d40dcc81d572d82388991ebe27fdbf5569d634f7b2",
+    "pdf": "08eef564c166d33351263136203bdbce7b3f25c5ceb75dcc3215ca2e7f3ab1d1"
+  },
+  "xlsx-028-long-value-axis-labels.win.pdf": {
+    "source": "49d888413d016237cf67a1d40dcc81d572d82388991ebe27fdbf5569d634f7b2",
+    "pdf": "5f4c4792bfdb67428bb43ede02c473aaecd177d85aa4361aa6ad20132016a6bf"
+  },
+  "xlsx-029-small-legend-keys.mac.pdf": {
+    "source": "4e970f94ac752c0b2b43bd84eacc6834e3b2668f3d81cd0c80a50425c1656a4d",
+    "pdf": "624c2c199e67489c5a7ac5a415b5b4cc2f35c0d643b25ab60af73b36400be056"
+  },
+  "xlsx-029-small-legend-keys.win.pdf": {
+    "source": "4e970f94ac752c0b2b43bd84eacc6834e3b2668f3d81cd0c80a50425c1656a4d",
+    "pdf": "7cc052a9d9c1c359e4b9c0c3db4418abd4b9c897b710dca52d173e0e6115d62b"
   }
 }

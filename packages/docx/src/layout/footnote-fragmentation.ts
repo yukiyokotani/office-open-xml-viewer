@@ -26,6 +26,8 @@ export interface FootnoteCursor {
    * holds for that layout only, so the suffix is acquired again from
    * `sourceContinuation` (note-column-acquisition.ts). */
   readonly uprightWrapped?: true;
+  /** The cut paragraph switches §17.3.1.44 widow control off. */
+  readonly widowControlOff?: true;
 }
 
 /** Resolve a shaped cut back to its source run, independent of preceding
@@ -147,6 +149,63 @@ export type FootnotePartitionExtent = 'largest' | 'largest-with-reserved-notice'
  * the story is absent, empty, guard-only or fully hidden. */
 export type ContinuationNoticeProvider = () => NoteSeparatorLayout | null;
 
+/** Everything a placed slice depends on besides its source paragraph. */
+interface PlacedSliceKey {
+  readonly lineStart: number;
+  readonly lineEnd: number;
+  readonly continuesFromPrevious: boolean;
+  /** Destination of the slice's flow origin, before its own offset. */
+  readonly destinationYPt: number;
+  readonly occurrenceId: string;
+  readonly flowDomainId: string;
+}
+
+type PlaceSlice = (block: ParagraphLayout, key: PlacedSliceKey) => ParagraphLayout;
+
+function slicePlaced(block: ParagraphLayout, key: PlacedSliceKey): ParagraphLayout {
+  const slice = sliceParagraphLayout(block, engineContinuation({
+    lineStart: key.lineStart, lineEnd: key.lineEnd,
+    continuesFromPrevious: key.continuesFromPrevious,
+    continuesOnNext: key.lineEnd < block.lines.length,
+  }));
+  return projectBodyOccurrence(slice, {
+    occurrenceId: key.occurrenceId,
+    destination: {
+      coordinateSpace: 'logical-page-points',
+      flowDomainId: key.flowDomainId,
+      translation: { xPt: 0, yPt: key.destinationYPt - slice.flowBounds.yPt },
+    },
+  });
+}
+
+/** Pagination partitions one acquired note again for every admission it tries:
+ * at each candidate line of the body, for the minimum head, and with and
+ * without the continuation notice. Those trials cut the same paragraphs, and
+ * most of them at the same lines, so a trial would rebuild and freeze slices
+ * the previous one built. The slice and its projection are pure functions of
+ * the paragraph and the key, and both are deeply frozen, so equal keys share
+ * one result. As with the indexes, only an engine-sealed paragraph is a key:
+ * a mutable caller graph could change between two trials. Numbers compare
+ * with Object.is, because -0 and 0 project differently. The trials of one
+ * admission differ in their last cut only, so the latest slice per paragraph
+ * is enough (keeping more added no hit on the long-notes specimen, where it
+ * serves 94% of the slices), and it is dropped with its acquisition. */
+function createSlicePlacer(): PlaceSlice {
+  const latest = new WeakMap<ParagraphLayout, Readonly<{ key: PlacedSliceKey; value: ParagraphLayout }>>();
+  return (block, key) => {
+    const prior = latest.get(block);
+    if (prior && prior.key.lineStart === key.lineStart
+      && prior.key.lineEnd === key.lineEnd
+      && prior.key.continuesFromPrevious === key.continuesFromPrevious
+      && Object.is(prior.key.destinationYPt, key.destinationYPt)
+      && prior.key.occurrenceId === key.occurrenceId
+      && prior.key.flowDomainId === key.flowDomainId) return prior.value;
+    const value = slicePlaced(block, key);
+    if (isDeepFrozenPlainDataRoot(block)) latest.set(block, { key, value });
+    return value;
+  };
+}
+
 /** One paginator pass owns these indexes. Weak keys do not retain an expired
  * acquisition; scalar prefix/range data does not point back to its key. Reuse
  * only engine-sealed roots, never arbitrary shallow-frozen/mutable callers.
@@ -158,6 +217,7 @@ export function createFootnotePartitioner(
 ): typeof partitionFootnote {
   const indexes = new WeakMap<ParagraphLayout, ParagraphContinuationIndex>();
   const supportedStories = new WeakMap<StoryLayout, boolean>();
+  const placeSlice = createSlicePlacer();
   const indexOf = (block: ParagraphLayout) => {
     let index = indexes.get(block);
     if (!index) {
@@ -180,12 +240,12 @@ export function createFootnotePartitioner(
     if (acquired.trailing) throw new Error('An acquired note cannot own a continuation notice');
     if (extent === 'minimum') {
       // The minimum is a measured charge, not a claim that this unit fits.
-      return partitionIndexedFootnote(acquired, cursor, Number.MAX_VALUE, indexOf, supports, recovery, 1, charge);
+      return partitionIndexedFootnote(acquired, cursor, Number.MAX_VALUE, indexOf, supports, placeSlice, recovery, 1, charge);
     }
     // Only admission on a fresh band requests overflow after fitting failed.
     const partition = extent === 'overflow'
-      ? partitionIndexedFootnote(acquired, cursor, Number.MAX_VALUE, indexOf, supports, recovery, 1, charge)
-      : partitionIndexedFootnote(acquired, cursor, capacityPt, indexOf, supports, recovery, Infinity, charge);
+      ? partitionIndexedFootnote(acquired, cursor, Number.MAX_VALUE, indexOf, supports, placeSlice, recovery, 1, charge)
+      : partitionIndexedFootnote(acquired, cursor, capacityPt, indexOf, supports, placeSlice, recovery, Infinity, charge);
     if (!partition?.nextCursor || !continuationNotice) return partition;
     const notice = continuationNotice();
     if (!notice) return partition;
@@ -205,7 +265,7 @@ export function createFootnotePartitioner(
     const reserved = extent === 'largest-with-reserved-notice' || extent === 'overflow'
       ? partition
       : partitionIndexedFootnote(acquired, cursor,
-        Math.max(0, capacityPt - notice.advancePt), indexOf, supports, recovery, Infinity, charge);
+        Math.max(0, capacityPt - notice.advancePt), indexOf, supports, placeSlice, recovery, Infinity, charge);
     if (!reserved) return null;
     if (!reserved.nextCursor) throw new Error('Footnote partition completed under a smaller capacity');
     const fragment = reserved.fragment;
@@ -228,6 +288,7 @@ export function createFootnotePartitioner(
 function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor | null, capacityPt: number,
   indexOf: (block: ParagraphLayout) => ParagraphContinuationIndex,
   supports: (story: StoryLayout) => boolean,
+  placeSlice: PlaceSlice,
   recovery: boolean,
   /** Most real lines/table units to keep; minimum retains one. */
   lineBudget = Number.POSITIVE_INFINITY,
@@ -289,6 +350,7 @@ function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor |
     Object.freeze({ blockIndex, lineIndex, inlineExtentPt: acquired.flowBounds.widthPt,
       sourcePosition: block.kind === 'table' ? null : lineSourcePosition(block, lineIndex, indexOf(block)),
       ...(acquired.acquisitionSourceStart ? { acquisitionStart: acquired.acquisitionSourceStart } : {}),
+      ...(block.kind === 'paragraph' && block.noteWidowControlOff ? { widowControlOff: true as const } : {}),
       ...(block.kind === 'table' ? { sourceContinuation: Object.freeze({
         blockIndex: block.source.path[0]!, paragraph: Object.freeze({ boundary: null }),
       }) } : {}),
@@ -317,11 +379,13 @@ function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor |
       const previous = acquired.story.blocks[blockIndex - 1]!;
       usedPt += original.flowBounds.yPt - (previous.flowBounds.yPt + previous.advancePt);
     }
+    const occurrenceId = `${acquired.id}:block:${blockIndex}`;
+    const flowDomainId = `${acquired.flowDomainId}:${acquired.source.story}:${acquired.source.storyInstance}`;
     const place = <T extends ParagraphLayout | TableLayout>(paragraph: T): T => projectBodyOccurrence(paragraph, {
-      occurrenceId: `${acquired.id}:block:${blockIndex}`,
+      occurrenceId,
       destination: {
         coordinateSpace: 'logical-page-points',
-        flowDomainId: `${acquired.flowDomainId}:${acquired.source.story}:${acquired.source.storyInstance}`,
+        flowDomainId,
         translation: { xPt: 0,
           yPt: acquired.story.flowBounds.yPt + usedPt - separatorPt - paragraph.flowBounds.yPt },
       },
@@ -408,12 +472,13 @@ function partitionIndexedFootnote(acquired: NoteLayout, cursor: FootnoteCursor |
     }
     charge?.(block.source, admitted - lineStart);
     for (let i = lineStart; i < admitted; i++) charge?.(block.source, block.lines[i]!.placements.length);
-    const admittedBlock = sliceParagraphLayout(block, engineContinuation({
+    const admittedBlock = placeSlice(block, {
       lineStart, lineEnd: admitted,
       continuesFromPrevious: lineStart > 0 || (sourceReflow && resumedSource!.paragraph.boundary !== null),
-      continuesOnNext: admitted < block.lines.length,
-    }));
-    retain(place(admittedBlock), block, lineStart);
+      destinationYPt: acquired.story.flowBounds.yPt + usedPt - separatorPt,
+      occurrenceId, flowDomainId,
+    });
+    retain(admittedBlock, block, lineStart);
     usedPt += admittedBlock.advancePt;
     remainingLines -= admitted - lineStart;
     if (admitted < block.lines.length) {

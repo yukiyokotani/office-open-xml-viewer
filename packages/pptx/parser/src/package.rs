@@ -238,10 +238,6 @@ pub(crate) fn read_zip_head(
     zip.operation()?.read_head(path, max_bytes)
 }
 
-// ===========================
-//  Presentation parser
-// ===========================
-
 /// Test fixtures build packages through the public admission boundary, so each
 /// synthetic ZIP must carry the OPC Media Types stream.
 #[cfg(test)]

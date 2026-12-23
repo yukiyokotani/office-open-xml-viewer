@@ -1,3 +1,4 @@
+import { buildDocxCompatProfile } from './compat-profile.js';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
 import {
@@ -386,7 +387,7 @@ describe('retained text-frame grouping', () => {
       markerInput,
       {
         authoredFirstIndentPt: numbered.indentFirst,
-        physicalIndentLeftPt: 0,
+        leadingIndentPt: 0,
         tabStops: [],
         defaultTabPt: 36,
       },
@@ -440,7 +441,7 @@ describe('retained text-frame grouping', () => {
     ).numberingMarkerShapeInput!;
     const marker = resolveNumberingMarkerGeometry(framed.numbering!, markerInput, {
       authoredFirstIndentPt: framed.indentFirst,
-      physicalIndentLeftPt: 7,
+      leadingIndentPt: 7,
       tabStops: [],
       defaultTabPt: 36,
     }, service);
@@ -517,7 +518,9 @@ describe('retained text-frame grouping', () => {
     ]).get(anchored)!;
     const acquired = acquireRetainedFrameGroup(
       group,
-      frameOptions(group, [anchored, following]),
+      frameOptions(group, [anchored, following], {
+        environment: { ...frameOptions(group, []).environment, compat: buildDocxCompatProfile({ compatibilityMode: 15 }) },
+      }),
     );
     const followingLines = acquired.members[1]!.fragment.lines.map((line) =>
       line.placements.filter((placement) => placement.kind === 'text')

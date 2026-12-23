@@ -151,6 +151,7 @@ function ooxmlAwaits(node, code, pptxFontOwnerRefactor = false) {
 const NATIVE_ROUTE_BARRIER = 'nativeRoutesPending';
 const SERVED_FACE_BARRIER = 'prepareServedFaceLines';
 const WORKER_POOL_BARRIER = 'workerPool.acquire';
+const NODE_MATH_BARRIER = 'prepareNodeMath';
 const BROWSER_LOADS = new Set([
   'packages/docx/src/document.ts',
   'packages/xlsx/src/workbook.ts',
@@ -208,6 +209,18 @@ export function auditAwaitCase(file, name, previous, current) {
     const index = candidate.indexOf(WORKER_POOL_BARRIER);
     if (index > 0 && candidate[index - 1] === 'import'
       && candidate.lastIndexOf(WORKER_POOL_BARRIER) === index) {
+      candidate = [...candidate.slice(0, index), ...candidate.slice(index + 1)];
+    }
+  }
+  // The Node DOCX session prepares equations when the caller passes the opt-in
+  // `math` engine. Accept exactly one such barrier, behind that option and
+  // directly after the acquisition, while the merge base predates it; any other
+  // addition, removal or reordering still fails.
+  if (file === 'packages/node/src/docx.ts' && name === 'openDocxDocument'
+    && !baseline.includes(NODE_MATH_BARRIER) && /options\.math\s*&&\s*await prepareNodeMath\(/.test(current)) {
+    const index = candidate.indexOf(NODE_MATH_BARRIER);
+    if (index > 0 && candidate[index - 1] === 'acquireDocxNodeDocument'
+      && candidate.lastIndexOf(NODE_MATH_BARRIER) === index) {
       candidate = [...candidate.slice(0, index), ...candidate.slice(index + 1)];
     }
   }

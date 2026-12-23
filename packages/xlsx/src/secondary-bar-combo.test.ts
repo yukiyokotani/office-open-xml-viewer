@@ -70,11 +70,18 @@ it.each([
 
 // Paired beside the primary axis, a combo that cannot share one category
 // scale stays outside the bar painter.
-it.each([
-  ['midCat on the secondary value axis', { midCat: true }],
-  ['reversed category axes', { reversed: true }],
-])('keeps a same-side pairing with %s unsupported', (_name, variant) => {
-  expect(paint(parsedChart(secondaryBarComboXlsxBytes(variant))).texts).toContain('Unsupported chart');
+it('keeps a same-side pairing with reversed category axes unsupported', () => {
+  expect(paint(parsedChart(secondaryBarComboXlsxBytes({ reversed: true }))).texts).toContain('Unsupported chart');
+});
+
+// crossBetween of the secondary value axis does not stop the sharing: it is
+// ignored (PowerPoint control export of an area over columns; two column
+// groups are inferred).
+it('draws a same-side pairing with midCat on the secondary value axis like one without', () => {
+  const midCat = paint(parsedChart(secondaryBarComboXlsxBytes({ midCat: true })));
+  expect(midCat).toEqual(paint(parsedChart(secondaryBarComboXlsxBytes({}))));
+  expect(midCat.texts).not.toContain('Unsupported chart');
+  expect(midCat.rects).toBeGreaterThanOrEqual(5);
 });
 
 // Two column groups on primary and secondary value axes over a deleted

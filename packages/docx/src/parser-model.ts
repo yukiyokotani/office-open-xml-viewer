@@ -111,6 +111,7 @@ import { isInklessParagraph, isSwallowedHiddenParagraph } from './layout/paragra
 import { cellParagraphOwnsNoFlow } from './layout/table-cell-blocks.js';
 import { collectBodyFrameGroups } from './layout/frame.js';
 import {
+  WORD_CONTEXTUAL_SPACING_CELL_EDGES,
   WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT,
   wordHiddenParagraphRetainedBreaks,
   type WordHiddenParagraphRunFact,
@@ -195,6 +196,7 @@ function isListLabel(value: unknown): value is 'start' | 'end' | 'center' {
 interface InternalNoBreakHyphenWire {
   readonly __optionalHyphen?: boolean;
   readonly __rubyBaseContinuation?: boolean;
+  readonly __symbolCharacter?: boolean;
   /** Explicit advance (pt) of each U+0020, from producers other than DOCX. */
   readonly __spaceAdvancePt?: number;
   /** The run belongs to a list label emitted as leading runs by producers
@@ -219,6 +221,8 @@ export interface InternalRunFontFacts extends InternalRunSlotMetadata {
   bold?: boolean;
   italic?: boolean;
   kerning?: number;
+  /** Paragraph-mark and numbering facts: w:position (§17.3.2.24, pt, positive raises). */
+  position?: number;
 }
 
 export interface InternalNumberingInfo extends NumberingInfo {
@@ -234,7 +238,8 @@ export interface InternalDocParagraph extends DocParagraph {
    * measured text source (WORD_PAGE_BREAK_LINE_OCCUPANCY). */
   readonly __measuredText?: true;
   /** topLinePunct is on and the source paragraph of this piece (which may
-   *  be split at a page or column break) holds a tab or field result text,
+   *  be split at a page or column break) holds a positional tab or field
+   *  result text,
    *  which the topLinePunct layout scope leaves out. A parser fact, not
    *  part of the public paragraph. */
   readonly __topLinePunctSourceExcluded?: boolean;
@@ -452,6 +457,7 @@ export interface InternalDocxDocumentModel extends DocxDocumentModel {
   }>;
   readonly __documentTypographySettings?: Readonly<{
     normalStyleFontSizePt?: number;
+    defaultParagraphStyleId?: string;
   }>;
   /** ECMA-376 §17.2.1 background, present only while §17.15.1.26
    * displayBackgroundShape is on; see layout/page-background.ts. */
@@ -793,6 +799,8 @@ interface InternalSectionPlacementWire {
   }> | null;
   /** §17.6.13 pgSz/@orient; present whenever the sectPr authors pgSz. */
   readonly pageOrient?: string | null;
+  /** The section ends in a mark that would stand alone on its page. */
+  readonly endingMarkAlone?: boolean;
 }
 
 type InternalSectionBreak = Extract<BodyElement, { type: 'sectionBreak' }> & {
@@ -1358,6 +1366,7 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
       return [anchorOccurrenceKey(source, acquisition.occurrenceId)];
     }),
   )]);
+  const inkless = !paragraphHasUnavailableDrawing(paragraph) && isInklessParagraph(paragraph);
   return Object.freeze({
     kind: 'paragraph' as const,
     source,
@@ -1374,7 +1383,8 @@ function acquiredBodyParagraph(paragraph: DocParagraph, source: SourceRef, ownsP
     spaceAfterPt: joinsNext ? 0 : paragraph.spaceAfter ?? 0,
     contextualSpacing: paragraph.contextualSpacing === true,
     styleId: paragraph.styleId ?? null,
-    inkless: !paragraphHasUnavailableDrawing(paragraph) && isInklessParagraph(paragraph),
+    inkless,
+    ...(inkless && paragraph.bookmarks?.length ? { bookmarks: paragraph.bookmarks } : {}),
     onlyTextualContent: !paragraphHasUnavailableDrawing(paragraph)
       && paragraph.runs.every((run) => run.type === 'text'
         || (run.type === 'break' && run.breakType === 'line')),
@@ -1410,7 +1420,7 @@ function acquiredBodyTable(source: SourceRef, table: TableLayoutSource) {
     source,
     ...(positioning?.vertAnchor === 'page' || positioning?.vertAnchor === 'margin'
       ? { pageOwnedFloatingTable: true }
-      : {}),
+      : positioning ? { textAnchoredFloatingTable: true } : {}),
   });
 }
 
@@ -1674,6 +1684,8 @@ function bodyLayoutSequenceInput(
         kind: 'begin-section' as const,
         source,
         section: sectionAtMarker(entryBodyIndex),
+        ...((element as InternalSectionBreak).__sectionPlacement?.endingMarkAlone
+          ? { endingMarkAlone: true as const } : {}),
         ...breakLineEntryFields(breakLine, source),
       });
     }
@@ -2141,6 +2153,7 @@ export function numberingMarkerShapeInput(
     // §17.9.6 + §17.3.2.41: the label is hidden, its suffix is not.
     ...(facts?.vanish === true ? { hidden: true as const } : {}),
     ...(facts?.insertedBy === undefined ? {} : { insertedBy: facts.insertedBy }),
+    ...(facts?.position ? { positionPt: facts.position } : {}),
   };
   // (Inline field reads: properties naming no language beyond w:eastAsia call nothing.)
   if (facts && (facts.lang !== undefined || facts.langBidi !== undefined
@@ -2178,7 +2191,9 @@ export function paragraphMarkShapeInput(
   paragraph: ParagraphLayoutSource,
 ): NumberingMarkerShapeInput | undefined {
   const facts = internalParagraph(paragraph).paragraphMarkFontFacts;
-  return facts ? nonContentRunShapeInput(facts, paragraph) : undefined;
+  if (!facts) return undefined;
+  const input = nonContentRunShapeInput(facts, paragraph);
+  return facts.position ? Object.freeze({ ...input, positionPt: facts.position }) : input;
 }
 
 /** Part 4 §19.1.2 `o:hr` of an inline VML shape (parser-private
@@ -2480,6 +2495,7 @@ export function paragraphAcquisitionInput(
         __noBreakHyphenOffsets: noBreakHyphenOffsets,
         __optionalHyphen: optionalHyphen,
         __rubyBaseContinuation: rubyBaseContinuation,
+        __symbolCharacter: symbolCharacter,
         __spaceAdvancePt: spaceAdvancePt,
         __listLabel: listLabel,
         ...publicRun
@@ -2495,6 +2511,7 @@ export function paragraphAcquisitionInput(
         ...structuredClone(publicRun),
         ...(optionalHyphen === true && run.type === 'text' ? { optionalHyphen: true } : {}),
         ...(rubyBaseContinuation === true && run.type === 'text' ? { rubyBaseContinuation: true } : {}),
+        ...(symbolCharacter === true && run.type === 'text' ? { symbolCharacter: true } : {}),
         ...(run.type === 'text' && typeof spaceAdvancePt === 'number'
           && Number.isFinite(spaceAdvancePt) && spaceAdvancePt >= 0 ? { spaceAdvancePt } : {}),
         ...(run.type === 'text' && isListLabel(listLabel) ? { listLabel } : {}),
@@ -2625,8 +2642,11 @@ export function normalizeInternalDocumentModel(doc: DocxDocumentModel): Normaliz
 /** Destructive equivalent for an exclusively builder-owned parser graph. It
  * preserves the same normalized contract while replacing changed ancestry in
  * place, avoiding another complete body-index graph at the stream terminal. */
-export function normalizeOwnedInternalDocumentModel(doc: DocxDocumentModel): NormalizedDocumentInput {
-  return normalizeInternalDocumentModelWithOwnership(doc, true);
+export function normalizeOwnedInternalDocumentModel(
+  doc: DocxDocumentModel,
+  retainedInput?: RetainedParagraphInput,
+): NormalizedDocumentInput {
+  return normalizeInternalDocumentModelWithOwnership(doc, true, retainedInput);
 }
 
 type AutomaticSpacingEdges = Parameters<typeof automaticSpacingNeighbourhood>[2];
@@ -2695,6 +2715,54 @@ function cellFlowAutoSpacingNeighbourhoods(
   return positions.map((position) => (position < 0
     ? undefined
     : automaticSpacingNeighbourhood(participants, position, CELL_AUTO_SPACING_EDGES)));
+}
+
+type SpacingSide = 'spaceBefore' | 'spaceAfter';
+
+/**
+ * Records the spaces that contextualSpacing takes away at the cell edges of a
+ * story (WORD_CONTEXTUAL_SPACING_CELL_EDGES), in one pass over its paragraphs
+ * in document order. Two paragraphs are neighbours across the start of a table
+ * and across the edge between two cells of a row, at any table depth. The end
+ * of a row stands between the last cell and what follows, like a paragraph in
+ * the default style. Neighbours in the same container keep both spaces here:
+ * their gap is folded where they are stacked (paragraphGapPt).
+ */
+function collectContextualCellEdges(
+  blocks: readonly Readonly<{ type: string }>[],
+  defaultStyleId: string | undefined,
+  dropped: Map<DocParagraph, Set<SpacingSide>>,
+): void {
+  void WORD_CONTEXTUAL_SPACING_CELL_EDGES;
+  type Neighbour = Pick<DocParagraph, 'styleId' | 'contextualSpacing'>;
+  const rowEnd: Neighbour = { styleId: defaultStyleId };
+  const meet = (above: Neighbour, below: Neighbour): void => {
+    if (!above.styleId || above.styleId !== below.styleId) return;
+    if (above.contextualSpacing === true) dropSpace(above as DocParagraph, 'spaceAfter');
+    if (below.contextualSpacing === true) dropSpace(below as DocParagraph, 'spaceBefore');
+  };
+  const dropSpace = (paragraph: DocParagraph, side: SpacingSide): void => {
+    dropped.set(paragraph, (dropped.get(paragraph) ?? new Set()).add(side));
+  };
+  let previous: Neighbour | undefined;
+  const visit = (elements: readonly Readonly<{ type: string }>[]): void => {
+    elements.forEach((element, index) => {
+      if (element.type === 'paragraph') {
+        const paragraph = element as DocParagraph & Readonly<{ type: string }>;
+        if (previous && (index === 0 || previous === rowEnd)) meet(previous, paragraph);
+        previous = paragraph;
+      } else if (element.type === 'table') {
+        for (const row of (element as unknown as DocTable).rows) {
+          for (const cell of row.cells) visit(cell.content);
+          if (previous) meet(previous, rowEnd);
+          previous = rowEnd;
+        }
+      } else {
+        previous = undefined;
+      }
+    });
+  };
+  visit(blocks);
 }
 
 /** word-note-vml-host-paragraph: append the parser's host paragraph of the
@@ -2828,9 +2896,15 @@ function withNoteShapeHostParagraph(doc: DocxDocumentModel): DocxDocumentModel {
 function normalizeInternalDocumentModelWithOwnership(
   doc: DocxDocumentModel,
   consumeOwned: boolean,
+  retainedInput?: RetainedParagraphInput,
 ): NormalizedDocumentInput {
   doc = withNoteShapeHostParagraph(doc);
   const occurrences: MathOccurrence[] = [];
+  const producer = producerDocumentSettings(doc);
+  const wordCellEdges = producer.__plainFontLineBoxes !== true && producer.__libreOfficeLineBoxes !== true;
+  const defaultStyleId = (doc as InternalDocxDocumentModel)
+    .__documentTypographySettings?.defaultParagraphStyleId;
+  const contextualCellEdges = new Map<DocParagraph, Set<SpacingSide>>();
   const normalizeElement = (
     element: BodyElement,
     story: SourceRef['story'],
@@ -2938,6 +3012,7 @@ function normalizeInternalDocumentModelWithOwnership(
         };
         const textBoxStoryInstance = `${shapeSource.story}:${shapeSource.storyInstance}:${shapeSource.path.join('.')}`;
         let contentChanged = false;
+        if (wordCellEdges) collectContextualCellEdges(content, defaultStyleId, contextualCellEdges);
         const textBoxContent = (consumeOwned ? content : new Array<InternalTextBoxBlock>(content.length));
         content.forEach((block, blockIndex): void => {
           if (block.type === 'unsupportedTextBoxBlock') {
@@ -2966,11 +3041,21 @@ function normalizeInternalDocumentModelWithOwnership(
           runs.push({ ...shape, textBoxContent } as DocRun);
         }
       }
-      const spacing = resolveAutomaticParagraphMarginsPt(
+      const margins = resolveAutomaticParagraphMarginsPt(
         element, doc.settings?.doNotUseHtmlParagraphAutoSpacing === true, autoSpacing,
       );
+      const droppedSides = contextualCellEdges.get(element);
+      // WORD_INLINE_BREAK_CONTINUATION: the space before and the number stay
+      // with the first piece of the source paragraph.
+      const continuation = element.continuesParagraph === true;
+      const spacing = {
+        spaceBefore: continuation || droppedSides?.has('spaceBefore') ? 0 : margins.spaceBefore,
+        spaceAfter: droppedSides?.has('spaceAfter') ? 0 : margins.spaceAfter,
+        ...(continuation ? { numbering: null } : {}),
+      };
       const spacingChanged = spacing.spaceBefore !== element.spaceBefore
-        || spacing.spaceAfter !== element.spaceAfter;
+        || spacing.spaceAfter !== element.spaceAfter
+        || (continuation && element.numbering != null);
       const measuredText = internalParagraph.__measuredText === true;
       let paragraph: Extract<BodyElement, { type: 'paragraph' }>;
       if (consumeOwned) {
@@ -3081,6 +3166,7 @@ function normalizeInternalDocumentModelWithOwnership(
     prefix: number[] = [],
     flow: AutomaticSpacingFlow = 'story',
   ): BodyElement[] => {
+    if (wordCellEdges && flow !== 'cell') collectContextualCellEdges(body, defaultStyleId, contextualCellEdges);
     const flowNeighbourhoods = flow === 'body' ? bodyFlowAutoSpacingNeighbourhoods(body)
       : flow === 'cell' ? cellFlowAutoSpacingNeighbourhoods(body) : undefined;
     const edges = flow === 'header' ? STORY_START_AUTO_SPACING_EDGES : NO_AUTO_SPACING_EDGES;
@@ -3201,7 +3287,7 @@ function normalizeInternalDocumentModelWithOwnership(
   const acquiredBodyLayout = (): BodyLayoutAcquisitionInput => (
     bodyLayoutAcquisition ??= bodyLayoutAcquisitionInput(document)
   );
-  const acquisitionInputs = documentScopedBodyAcquisitionInputProjections();
+  const acquisitionInputs = documentScopedBodyAcquisitionInputProjections(retainedInput);
   return Object.freeze({
     document,
     mathOccurrences: Object.freeze(occurrences),
@@ -3252,6 +3338,35 @@ export const bodyAcquisitionInputProjections = Object.freeze({
   paragraphAcquisitionInput,
 }) satisfies BodyAcquisitionInputProjections;
 
+/** The projection another view of the document made of the same source
+ * paragraph, by its location in this view. */
+export type RetainedParagraphInput = (source: SourceRef) => ParagraphAcquisitionInput | undefined;
+
+/** Whether nothing in the projection of these runs names their location or is
+ * consumed by normalization, as anchors, equations, charts, shapes and fields
+ * are. */
+export function runsProjectWithoutSource(runs: readonly Readonly<{ type: string }>[]): boolean {
+  return runs.every(({ type }) => type === 'text' || type === 'break');
+}
+
+/** `known` for `paragraph`, unless the paragraph's neighbours or its location
+ * enter the projection. The record is a new one, because layout keeps facts
+ * about a paragraph's neighbours by its identity; the frozen content is
+ * shared. */
+function sharedParagraphAcquisitionInput(
+  known: ParagraphAcquisitionInput,
+  paragraph: ParagraphLayoutSource,
+): ParagraphAcquisitionInput | undefined {
+  const same = known.complexFieldBoundaries === undefined
+    && known.carriedAnchorRuns === undefined
+    && known.runs.length === paragraph.runs.length
+    && runsProjectWithoutSource(known.runs)
+    && known.spaceBefore === paragraph.spaceBefore
+    && known.spaceAfter === paragraph.spaceAfter
+    && (known.joinsNextParagraph === true) === joinsNextParagraphs.has(paragraph);
+  return same ? Object.freeze({ ...known }) : undefined;
+}
+
 /**
  * Parser-fact projections are independent of pagination location, continuation,
  * wrap exclusions, and every other acquisition-time input. Keep their cache on
@@ -3262,7 +3377,9 @@ export const bodyAcquisitionInputProjections = Object.freeze({
  * aliasing. The canonical source key keeps source-scoped anchor, field, math,
  * and text-box identities distinct while accepting equivalent SourceRef values.
  */
-function documentScopedBodyAcquisitionInputProjections(): BodyAcquisitionInputProjections {
+function documentScopedBodyAcquisitionInputProjections(
+  retainedInput?: RetainedParagraphInput,
+): BodyAcquisitionInputProjections {
   const paragraphInputs = new WeakMap<
     object,
     Map<string, ParagraphAcquisitionInput>
@@ -3279,7 +3396,9 @@ function documentScopedBodyAcquisitionInputProjections(): BodyAcquisitionInputPr
     const key = sourceKey(source);
     const retained = bySource.get(key);
     if (retained) return retained;
-    const projected = paragraphAcquisitionInput(paragraph, source);
+    const known = retainedInput?.(source);
+    const projected = (known && sharedParagraphAcquisitionInput(known, paragraph))
+      ?? paragraphAcquisitionInput(paragraph, source);
     bySource.set(key, projected);
     return projected;
   };

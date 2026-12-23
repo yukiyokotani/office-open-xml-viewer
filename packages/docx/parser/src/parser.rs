@@ -28,9 +28,10 @@ use crate::break_line_source::BreakLineSource;
 use crate::chart_compatibility::apply_word_classic_chart_space_frame;
 use crate::document_projector::{DocumentBodyPlan, DocumentBodyProjector};
 use crate::drawing_compatibility::apply_word_direct_group_rect;
+use crate::final_view::{BodyBlocks, RevisionView};
 use crate::move_ranges::{is_paired_move, with_paired_moves, MoveRanges, PairedMoves};
 use crate::numbering::{
-    validate_level_definitions, validate_paragraph_ilvls, word_level_use, LevelDef, NumberingMap,
+    validate_level_definitions, validate_paragraph_ilvls, LevelDef, NumberingMap, ResolvedLabel,
     WORD_ILVL_ERROR_PREFIX,
 };
 use crate::ref_bookmark_flow::{
@@ -39,7 +40,7 @@ use crate::ref_bookmark_flow::{
 use crate::styles::{
     apply_direct_para, apply_para, apply_run, merge_cond_layers, merge_tab_stops,
     merge_table_margin_layer, parse_para_fmt, parse_run_fmt, CondFmt, EdgeBorder, ParaFmt,
-    RawTblBorders, RunFmt, StyleMap,
+    RawTblBorders, RunFmt, StyleMap, UNDECLARED_FONT,
 };
 use crate::types::*;
 use crate::xml_util::*;
@@ -127,17 +128,20 @@ impl FormatPackage for Zip {
     }
 }
 
-fn open_document_body_projector(
+fn open_document_body_blocks(
     zip: &mut Zip,
-    rids: Rc<HashSet<String>>,
-) -> Result<DocumentBodyProjector<BufReader<PackageEntryStream>>, String> {
+    environment: &DocumentParseEnvironment,
+) -> Result<BodyBlocks<BufReader<PackageEntryStream>>, String> {
     let operation = zip.operation()?;
     let reporter = operation.limit_reporter()?;
     let stream = operation.open_entry(DOCUMENT_PART)?;
-    Ok(DocumentBodyProjector::new(
-        BufReader::new(stream),
-        Some(reporter),
-        rids,
+    Ok(BodyBlocks::new(
+        DocumentBodyProjector::new(
+            BufReader::new(stream),
+            Some(reporter),
+            Rc::clone(&environment.renderable_chartex_rids),
+        ),
+        &environment.revision_view,
     ))
 }
 
@@ -189,6 +193,27 @@ mod private_typography_wire_tests {
             })
             .expect("requested run");
         serde_json::to_value(run).expect("run serializes")
+    }
+
+    #[test]
+    fn the_paragraph_mark_carries_its_resolved_position() {
+        let styles = StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{W_NS}">
+          <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr><w:position w:val="6"/></w:rPr></w:style>
+        </w:styles>"#
+        ));
+        for (mark, position) in [
+            ("", Some(3.0)),
+            (r#"<w:position w:val="-4"/>"#, Some(-2.0)),
+            (r#"<w:position w:val="0"/>"#, None),
+        ] {
+            let p = parse_p(&format!("<w:pPr><w:rPr>{mark}</w:rPr></w:pPr>"), &styles);
+            assert_eq!(
+                p.paragraph_mark_font_facts.unwrap().position,
+                position,
+                "{mark}"
+            );
+        }
     }
 
     #[test]
@@ -920,6 +945,39 @@ mod private_typography_wire_tests {
         assert_eq!(ruby["guideRuns"][0]["rtl"], false);
         assert_eq!(ruby["guideRuns"][0]["cs"], false);
         assert!(ruby["guideRuns"][0]["fontHint"].is_null());
+        assert!(ruby.get("runFontSizePt").is_none());
+    }
+
+    #[test]
+    fn right_vertical_ruby_keeps_the_size_of_the_run_that_holds_it() {
+        let styles = StyleMap::parse(
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="18"/></w:rPr></w:rPrDefault></w:docDefaults>
+              <w:style w:type="character" w:styleId="Mid"><w:rPr><w:sz w:val="26"/></w:rPr></w:style>
+            </w:styles>"#,
+        );
+        for (run_properties, expected) in [
+            ("", 9.0),
+            (r#"<w:rPr><w:rStyle w:val="Mid"/></w:rPr>"#, 13.0),
+            (r#"<w:rPr><w:sz w:val="60"/></w:rPr>"#, 30.0),
+        ] {
+            let paragraph = parse_p(
+                &format!(
+                    r#"<w:r>{run_properties}<w:ruby>
+                      <w:rubyPr><w:rubyAlign w:val="rightVertical"/><w:hps w:val="20"/><w:hpsBaseText w:val="80"/></w:rubyPr>
+                      <w:rt><w:r><w:t>かん</w:t></w:r></w:rt>
+                      <w:rubyBase><w:r><w:rPr><w:sz w:val="40"/></w:rPr><w:t>漢</w:t></w:r></w:rubyBase>
+                    </w:ruby></w:r>"#
+                ),
+                &styles,
+            );
+            let run = first_run_json(&paragraph, "text");
+            assert_eq!(run["fontSize"], 20.0);
+            assert_eq!(
+                run["__typographyAcquisition"]["ruby"]["runFontSizePt"],
+                expected
+            );
+        }
     }
 
     #[test]
@@ -1257,6 +1315,8 @@ struct DocumentParseEnvironment {
     /// The acquired §17.2.1 background, set by the document-part pass.
     page_background: Option<PageBackgroundWire>,
     word_ilvl_error: Option<String>,
+    /// The view of tracked changes this parse builds (`final_view`).
+    revision_view: Rc<RevisionView>,
 }
 
 /// ECMA-376 §17.11.3/.9: document-wide lists select special endnote/footnote
@@ -1493,6 +1553,7 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
         color_scheme_mapping,
         page_background: None,
         word_ilvl_error,
+        revision_view: Rc::new(RevisionView::markup()),
     }
 }
 
@@ -1518,6 +1579,8 @@ struct DocumentBodyPreflight {
     ref_budget_exceeded: bool,
     /// Move containers of the body that are half of a move (`move_ranges`).
     paired_moves: PairedMoves,
+    /// By source block, `SourceBlocks::sequence_facts` for the final view.
+    source_sequence_facts: Vec<Option<LogicalBodySequenceFact>>,
     /// Projected §17.2.1 `w:background` element, when authored.
     background_xml: Option<Vec<u8>>,
 }
@@ -1529,10 +1592,11 @@ struct DocumentBodyPreflight {
 fn preflight_document_body(
     zip: &mut Zip,
     environment: &DocumentParseEnvironment,
+    source: &SourceBlocks,
 ) -> Result<DocumentBodyPreflight, String> {
-    let mut projector =
-        open_document_body_projector(zip, Rc::clone(&environment.renderable_chartex_rids))?;
+    let mut blocks = open_document_body_blocks(zip, environment)?;
     let mut sequence_facts = Vec::new();
+    let mut source_sequence_facts = Vec::new();
     let mut sections = Vec::new();
     let mut section_note_numbering = Vec::new();
     let mut section_character_deltas = Vec::new();
@@ -1541,13 +1605,32 @@ fn preflight_document_body(
     let mut emitted_section_break_candidates = 0usize;
     let mut ref_instructions = RefInstructionCollector::default();
 
-    while let Some(block) = projector.next_block()? {
+    while let Some(block) = blocks.next_block()? {
+        for section in blocks.take_dropped_sections() {
+            if let Ok(document) = parse_guarded(&section) {
+                merge_section_refs(
+                    document.root_element(),
+                    &environment.rel_map,
+                    &mut running_refs,
+                );
+            }
+        }
+        // A block that no deletion touches gives the markup view's fact.
+        let known = block
+            .source_ordinal
+            .and_then(|ordinal| source.sequence_facts.get(ordinal));
+        if let Some(Some(fact)) = known {
+            sequence_facts.push(fact.clone());
+            final_candidate = None;
+            continue;
+        }
         let xml = std::str::from_utf8(&block.xml)
             .map_err(|error| format!("{DOCUMENT_PART}: projected block is not UTF-8: {error}"))?;
         let document = parse_guarded(xml)
             .map_err(|error| format!("{DOCUMENT_PART}: projected block: {error}"))?;
         let root = document.root_element();
         validate_paragraph_ilvls(root)?;
+        environment.revision_view.observe_block(xml, root);
         // Skip field checks for the common no-field block. A begin and its
         // instrText may occur in different projected blocks.
         let possible_field = xml.contains("fldChar") || xml.contains("instrText");
@@ -1577,8 +1660,13 @@ fn preflight_document_body(
             _ => LogicalBodySequenceFact::Transparent,
         });
 
+        if !environment.revision_view.is_final() {
+            let only_fact = !possible_field && !possible_move && !xml.contains("sectPr");
+            source_sequence_facts.push(sequence_facts.last().filter(|_| only_fact).cloned());
+        }
+
         if possible_move {
-            projector.move_ranges.observe_story(root);
+            blocks.projector.move_ranges.observe_story(root);
         }
         for node in root.descendants().filter(roxmltree::Node::is_element) {
             if possible_field {
@@ -1601,9 +1689,9 @@ fn preflight_document_body(
         });
     }
 
-    let plan = projector.plan()?;
-    let paired_moves = projector.move_ranges.paired();
-    let background_xml = projector.background_xml().map(<[u8]>::to_vec);
+    let plan = blocks.plan()?;
+    let paired_moves = blocks.projector.move_ranges.paired();
+    let background_xml = blocks.projector.background_xml().map(<[u8]>::to_vec);
     if sequence_facts.len() != plan.cover_break_after.len() {
         return Err("document body projection produced inconsistent block facts".to_string());
     }
@@ -1627,11 +1715,10 @@ fn preflight_document_body(
     let mut ref_leading_breaks = HashMap::new();
     let mut ref_budget_exceeded = ref_instructions.budget_exceeded;
     if !ref_instructions.targets.is_empty() {
-        drop(projector);
-        let mut projector =
-            open_document_body_projector(zip, Rc::clone(&environment.renderable_chartex_rids))?;
+        drop(blocks);
+        let mut blocks = open_document_body_blocks(zip, environment)?;
         let mut collector = LeadingBreakCollector::new(&ref_instructions.targets);
-        while let Some(block) = projector.next_block()? {
+        while let Some(block) = blocks.next_block()? {
             if block.local_name != "p" {
                 collector.observe_other_block();
                 continue;
@@ -1643,7 +1730,7 @@ fn preflight_document_body(
                 .map_err(|error| format!("{DOCUMENT_PART}: projected block: {error}"))?;
             collector.observe(document.root_element());
         }
-        if projector.plan()? != plan {
+        if blocks.plan()? != plan {
             return Err("document body changed between bounded passes".to_string());
         }
         ref_budget_exceeded |= collector.budget_exceeded;
@@ -1661,6 +1748,7 @@ fn preflight_document_body(
         ref_leading_breaks,
         ref_budget_exceeded,
         paired_moves,
+        source_sequence_facts,
         background_xml,
     })
 }
@@ -1691,6 +1779,23 @@ impl DocumentParseEnvironment {
 }
 
 pub fn parse(zip: &mut Zip) -> Result<Document, String> {
+    parse_markup_view(zip).map(|(document, _)| document)
+}
+
+/// The document as shown without tracked changes, for a text projection.
+pub(crate) fn parse_final_view(zip: &mut Zip) -> Result<Document, String> {
+    let (markup, needs_final_view) = parse_markup_view(zip)?;
+    if !needs_final_view {
+        return Ok(markup);
+    }
+    let failed = |failure: DocumentCursorFailure| failure.error;
+    let mut cursor =
+        DocxBodyCursor::start_final_view(zip, SourceBlocks::default()).map_err(failed)?;
+    drain_cursor(zip, &mut cursor).map_err(failed)
+}
+
+/// The markup view, and whether the final view is a model of its own.
+fn parse_markup_view(zip: &mut Zip) -> Result<(Document, bool), String> {
     let mut environment = load_document_parse_environment(zip);
     if let Some(error) = environment.word_ilvl_error.take() {
         return Err(error);
@@ -1714,16 +1819,28 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
     // is byte-for-byte unchanged (`parse_error` stays `None`).
     let doc_xml = match read_zip_string(zip, "word/document.xml") {
         Ok(xml) => xml,
-        Err(e) => return Ok(degraded_document(theme, format!("word/document.xml: {e}"))),
+        Err(e) => {
+            return Ok((
+                degraded_document(theme, format!("word/document.xml: {e}")),
+                false,
+            ))
+        }
     };
     // Bound lexical nesting before the recursive DOM parser. A crossing latches
     // a resource failure even for malformed XML; only in-budget content errors
     // follow the established degradation path.
     let xml_doc = match parse_guarded(&doc_xml) {
         Ok(doc) => doc,
-        Err(e) => return Ok(degraded_document(theme, format!("word/document.xml: {e}"))),
+        Err(e) => {
+            return Ok((
+                degraded_document(theme, format!("word/document.xml: {e}")),
+                false,
+            ))
+        }
     };
     validate_paragraph_ilvls(xml_doc.root_element())?;
+    let revision_view = Rc::clone(&environment.revision_view);
+    revision_view.observe_block(&doc_xml, xml_doc.root_element());
     // ECMA-376 Part 3 §9.1 requires a MustUnderstand mismatch to be signaled
     // but does not mandate the mechanism. Library policy, not an Office
     // observation: a mismatch on the processed MCE path means the part cannot
@@ -1740,9 +1857,9 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
         xml_doc.root_element(),
         &chart_map.renderable_chartex_rids,
     ) {
-        return Ok(degraded_document(
-            theme,
-            format!("word/document.xml: {error}"),
+        return Ok((
+            degraded_document(theme, format!("word/document.xml: {error}")),
+            false,
         ));
     }
 
@@ -1753,9 +1870,9 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
     {
         Some(n) => n,
         None => {
-            return Ok(degraded_document(
-                theme,
-                "word/document.xml: no <w:body> element".to_string(),
+            return Ok((
+                degraded_document(theme, "word/document.xml: no <w:body> element".to_string()),
+                false,
             ))
         }
     };
@@ -1795,6 +1912,7 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
             let headers = load_header_footer_set(
                 zip,
                 relationships,
+                &environment.revision_view,
                 &refs.headers,
                 "hdr",
                 style_map,
@@ -1805,6 +1923,7 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
             let footers = load_header_footer_set(
                 zip,
                 relationships,
+                &environment.revision_view,
                 &refs.footers,
                 "ftr",
                 style_map,
@@ -1899,7 +2018,7 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
             .collect(),
     );
 
-    finish_document(
+    let document = finish_document(
         zip,
         environment,
         section,
@@ -1908,7 +2027,8 @@ pub fn parse(zip: &mut Zip) -> Result<Document, String> {
         body_footers,
         revisions,
         diagnostics,
-    )
+    )?;
+    Ok((document, revision_view.needs_final_view()))
 }
 
 pub(crate) use docx_model::StreamedDocumentUnit;
@@ -1926,7 +2046,8 @@ pub(crate) struct DocxBodyCursor {
     resolved_sections: Vec<Option<ResolvedSectionHf>>,
     body_headers: HeadersFooters,
     body_footers: HeadersFooters,
-    projector: DocumentBodyProjector<BufReader<PackageEntryStream>>,
+    blocks: BodyBlocks<BufReader<PackageEntryStream>>,
+    revision_view: Rc<RevisionView>,
     semantic: BodyParseCursor,
     diagnostics: Vec<ParseDiagnostic>,
     revisions: Vec<crate::types::DocxRevision>,
@@ -1939,7 +2060,61 @@ pub(crate) struct DocxBodyCursor {
     /// Shape types defined by the body blocks pulled so far (the body streams
     /// block by block, while Word defines a shape type once per part).
     vml_shape_types: VmlShapeTypeIndex,
+    /// Written by the markup view's cursor, read by the final view's.
+    source: SourceBlocks,
+}
+
+/// What the markup view's passes found about the body's source blocks. The
+/// final view takes it over for the blocks that no deletion touches; without
+/// it (the default) every block is parsed again.
+#[derive(Default)]
+pub(crate) struct SourceBlocks {
+    /// Joined paragraphs come after the range markers that stand between the
+    /// source blocks, so the final view cannot pair the moves itself.
     paired_moves: PairedMoves,
+    /// By source block: all that the first pass learns from it, `None` where
+    /// that is more than this fact (a field, a move, a section).
+    sequence_facts: Vec<Option<LogicalBodySequenceFact>>,
+    parsed: Vec<ParsedSourceBlock>,
+}
+
+/// One source block of the markup view: where its elements are and all state
+/// from outside the block that its parse depended on.
+struct ParsedSourceBlock {
+    start: usize,
+    count: usize,
+    state: BlockParseState,
+    labels: Vec<ResolvedLabel>,
+    leaves_bare_break: bool,
+}
+
+/// State before a block, compared between the views. A block with fields,
+/// sections, text boxes or VML shape types has more (`depends_on_story`).
+#[derive(PartialEq)]
+struct BlockParseState {
+    in_field: bool,
+    after_bare_break: bool,
+    character_delta: Option<f64>,
+    table_sequence: Option<LogicalTableSequenceContext>,
+    /// A cover page's break stands before or after the block.
+    cover_break: bool,
+}
+
+/// Whether the parse of a block reads or changes story state that
+/// `BlockParseState` and the recorded labels do not cover: open fields and
+/// REF results, sections, counters of a text box, VML shape types. A shape
+/// whose type stands in a dropped row keeps the type it has in the markup view.
+fn depends_on_story(xml: &str) -> bool {
+    [
+        "fldChar",
+        "nstrText",
+        "fldSimple",
+        "sectPr",
+        "txbxContent",
+        "shapetype",
+    ]
+    .iter()
+    .any(|name| xml.contains(name))
 }
 
 pub(crate) struct DocumentCursorFailure {
@@ -1971,18 +2146,53 @@ impl DocumentCursorFailure {
 
 impl DocxBodyCursor {
     pub(crate) fn start(zip: &mut Zip) -> Result<Self, DocumentCursorFailure> {
+        Self::start_view(zip, false, SourceBlocks::default())
+    }
+
+    /// Whether the finished markup parse met a deletion that makes the final
+    /// view a model of its own.
+    pub(crate) fn needs_final_view(&self) -> bool {
+        self.revision_view.needs_final_view()
+    }
+
+    /// A second pass over the package that builds the final view (see
+    /// `final_view`), with what the first found.
+    pub(crate) fn start_final_view(
+        zip: &mut Zip,
+        source: SourceBlocks,
+    ) -> Result<Self, DocumentCursorFailure> {
+        Self::start_view(zip, true, source)
+    }
+
+    fn start_view(
+        zip: &mut Zip,
+        final_view: bool,
+        mut source: SourceBlocks,
+    ) -> Result<Self, DocumentCursorFailure> {
         let mut environment = load_document_parse_environment(zip);
+        if final_view {
+            environment.revision_view = Rc::new(RevisionView::Final {
+                page_break_styles: environment.style_map.page_break_styles(),
+            });
+            environment.style_map.add_final_view_cell_end_style();
+        }
+        let revision_view = Rc::clone(&environment.revision_view);
         if let Some(error) = environment.word_ilvl_error.take() {
             return Err(DocumentCursorFailure {
                 error,
                 theme: Box::new(environment.theme.clone()),
             });
         }
-        let preflight =
-            preflight_document_body(zip, &environment).map_err(|error| DocumentCursorFailure {
+        let preflight = preflight_document_body(zip, &environment, &source).map_err(|error| {
+            DocumentCursorFailure {
                 error,
                 theme: Box::new(environment.theme.clone()),
-            })?;
+            }
+        })?;
+        if !final_view {
+            source.paired_moves = preflight.paired_moves;
+            source.sequence_facts = preflight.source_sequence_facts;
+        }
         let degraded_theme = environment.theme.clone();
         attach_section_note_numbering(
             &mut environment.note_layout_settings,
@@ -2001,6 +2211,7 @@ impl DocxBodyCursor {
                 let headers = load_header_footer_set(
                     zip,
                     &environment.relationships,
+                    &environment.revision_view,
                     &fact.refs.headers,
                     "hdr",
                     &environment.style_map,
@@ -2011,6 +2222,7 @@ impl DocxBodyCursor {
                 let footers = load_header_footer_set(
                     zip,
                     &environment.relationships,
+                    &environment.revision_view,
                     &fact.refs.footers,
                     "ftr",
                     &environment.style_map,
@@ -2050,13 +2262,12 @@ impl DocxBodyCursor {
             );
         }
 
-        let projector =
-            open_document_body_projector(zip, Rc::clone(&environment.renderable_chartex_rids))
-                .map_err(|error| DocumentCursorFailure {
-                    error,
-                    theme: Box::new(degraded_theme.clone()),
-                })?
-                .with_break_line_classification();
+        let blocks = open_document_body_blocks(zip, &environment)
+            .map_err(|error| DocumentCursorFailure {
+                error,
+                theme: Box::new(degraded_theme.clone()),
+            })?
+            .with_break_line_classification();
         let split_pg_break_and_para_mark = environment
             .document_settings
             .as_ref()
@@ -2072,7 +2283,8 @@ impl DocxBodyCursor {
             resolved_sections,
             body_headers,
             body_footers,
-            projector,
+            blocks,
+            revision_view,
             semantic: BodyParseCursor {
                 flow: StoryFlow::MainBody {
                     split_pg_break_and_para_mark,
@@ -2102,7 +2314,7 @@ impl DocxBodyCursor {
             terminal_emitted: false,
             degraded_theme,
             vml_shape_types: VmlShapeTypeIndex::default(),
-            paired_moves: preflight.paired_moves,
+            source,
         })
     }
 
@@ -2145,8 +2357,8 @@ impl DocxBodyCursor {
                 });
             }
 
-            let Some(block) = self.projector.next_block()? else {
-                if self.projector.plan()? != self.plan {
+            let Some(block) = self.blocks.next_block()? else {
+                if self.blocks.plan()? != self.plan {
                     return Err("document body changed between bounded passes".to_string());
                 }
                 if self.section_cursor != self.resolved_sections.len() {
@@ -2177,6 +2389,47 @@ impl DocxBodyCursor {
             let xml = std::str::from_utf8(&block.xml).map_err(|error| {
                 format!("{DOCUMENT_PART}: projected block is not UTF-8: {error}")
             })?;
+            let cover_break_after = self.plan.cover_break_after.get(block.ordinal) == Some(&true);
+            let table_sequence = self.table_sequences[block.ordinal];
+            let state = BlockParseState {
+                in_field: self.semantic.field.top().is_some(),
+                after_bare_break: self.semantic.after_bare_break,
+                character_delta: self
+                    .semantic
+                    .section_character_deltas
+                    .get(self.semantic.section_ordinal)
+                    .copied(),
+                table_sequence,
+                cover_break: self.pending_cover_break || cover_break_after,
+            };
+            let environment = self
+                .environment
+                .as_mut()
+                .ok_or_else(|| "document body cursor environment is unavailable".to_string())?;
+            // The final view of a block that no deletion touches is the markup
+            // view's, unless something before it left another state.
+            if let Some(source) = block
+                .source_ordinal
+                .filter(|_| self.revision_view.is_final())
+                .and_then(|ordinal| self.source.parsed.get(ordinal))
+                .filter(|source| {
+                    !state.in_field
+                        && !state.cover_break
+                        && source.state == state
+                        && !depends_on_story(xml)
+                        && environment.num_map.repeat_labels(&source.labels)
+                })
+            {
+                self.semantic.after_bare_break = source.leaves_bare_break;
+                if source.count == 0 {
+                    continue;
+                }
+                self.emitted_body_len = self.emitted_body_len.saturating_add(source.count);
+                return Ok(StreamedDocumentUnit::FinalViewUnchanged {
+                    start: source.start,
+                    count: source.count,
+                });
+            }
             let document = parse_guarded(xml)
                 .map_err(|error| format!("{DOCUMENT_PART}: projected block: {error}"))?;
             let root = document.root_element();
@@ -2202,36 +2455,43 @@ impl DocxBodyCursor {
             }
 
             let diagnostics_start = self.diagnostics.len();
-            let environment = self
-                .environment
-                .as_mut()
-                .ok_or_else(|| "document body cursor environment is unavailable".to_string())?;
             let semantic = &mut self.semantic;
             semantic.break_line_source = block.break_line_source;
+            semantic.bare_tail = block.bare_tail;
             let diagnostics = &mut self.diagnostics;
-            let table_sequence = self.table_sequences[block.ordinal];
             let emitted_body_len = self.emitted_body_len;
             let vml_shape_types = &mut self.vml_shape_types;
-            let mut body = with_paired_moves(Rc::clone(&self.paired_moves), || {
-                with_vml_shape_types(vml_shape_types, root, || {
-                    semantic.parse_block(
-                        root,
-                        is_final_body_sect_pr,
-                        &environment.style_map,
-                        &mut environment.num_map,
-                        &environment.media_map,
-                        &environment.chart_map,
-                        &environment.rel_map,
-                        &environment.theme,
-                        &section_hf,
-                        TablePositioningContext::Normal,
-                        table_sequence,
-                        emitted_body_len,
-                        Some(diagnostics),
-                    )
+            let (mut body, labels) = environment.num_map.record_labels(|num_map| {
+                with_paired_moves(Rc::clone(&self.source.paired_moves), || {
+                    with_vml_shape_types(vml_shape_types, root, || {
+                        semantic.parse_block(
+                            root,
+                            is_final_body_sect_pr,
+                            &environment.style_map,
+                            num_map,
+                            &environment.media_map,
+                            &environment.chart_map,
+                            &environment.rel_map,
+                            &environment.theme,
+                            &section_hf,
+                            TablePositioningContext::Normal,
+                            table_sequence,
+                            emitted_body_len,
+                            Some(diagnostics),
+                        )
+                    })
                 })
             });
-            self.revisions.extend(collect_revisions(root));
+            if !self.revision_view.is_final() {
+                self.revisions.extend(collect_revisions(root));
+                self.source.parsed.push(ParsedSourceBlock {
+                    start: emitted_body_len,
+                    count: body.len(),
+                    state,
+                    labels,
+                    leaves_bare_break: self.semantic.after_bare_break,
+                });
+            }
 
             if self.pending_cover_break && !body.is_empty() {
                 self.pending_cover_break = false;
@@ -2258,14 +2518,7 @@ impl DocxBodyCursor {
                 }
             }
 
-            if self
-                .plan
-                .cover_break_after
-                .get(block.ordinal)
-                .copied()
-                .unwrap_or(false)
-                && !matches!(body.last(), Some(BodyElement::PageBreak { .. }))
-            {
+            if cover_break_after && !matches!(body.last(), Some(BodyElement::PageBreak { .. })) {
                 self.pending_cover_break = true;
             }
             if body.is_empty() {
@@ -2273,6 +2526,122 @@ impl DocxBodyCursor {
             }
             self.emitted_body_len = self.emitted_body_len.saturating_add(body.len());
             return Ok(StreamedDocumentUnit::Body { body });
+        }
+    }
+}
+
+/// Both views of one document as one stream of units: the markup view's body,
+/// then, only when a tracked deletion removes a paragraph mark, a row or a
+/// break (`final_view`), the final view's body and document, and last the
+/// markup view's document. A final view's block that is the markup view's own
+/// is sent as a reference to it. The final view still reads the body twice, as
+/// every view does, because its sections and table sequences are known only at
+/// the end and no pass keeps the text of the blocks.
+///
+/// Library policy: the final view never keeps a document from opening. Where
+/// its model does not fit the hard ceilings beside the markup view's, or its
+/// parse fails, its document is not sent. The receiver then ignores the blocks
+/// it has, and both views lay out the markup view's blocks.
+/// Only a package limit that the archive has latched still ends the load.
+pub(crate) struct DocxViewsCursor {
+    markup: DocxBodyCursor,
+    /// The markup view's document, serialized, while the final view is sent
+    /// before it.
+    markup_document: Option<StreamedUnit>,
+    final_view: Option<DocxBodyCursor>,
+    /// A unit read while a run of unchanged blocks was collected.
+    next_final_view_unit: Option<StreamedDocumentUnit>,
+}
+
+/// A unit, with its JSON where the cursor had to know its size.
+pub(crate) enum StreamedUnit {
+    Unit(StreamedDocumentUnit),
+    Serialized { json: Vec<u8>, complete: bool },
+}
+
+impl DocxViewsCursor {
+    pub(crate) fn start(zip: &mut Zip) -> Result<Self, DocumentCursorFailure> {
+        Ok(Self {
+            markup: DocxBodyCursor::start(zip)?,
+            markup_document: None,
+            final_view: None,
+            next_final_view_unit: None,
+        })
+    }
+
+    /// `room`: the JSON bytes the retained model may still grow by.
+    pub(crate) fn next_unit(&mut self, zip: &mut Zip, room: u64) -> Result<StreamedUnit, String> {
+        if self.markup_document.is_none() {
+            let unit = self.markup.next_unit(zip)?;
+            if !matches!(unit, StreamedDocumentUnit::Complete { .. })
+                || !self.markup.needs_final_view()
+            {
+                return Ok(StreamedUnit::Unit(unit));
+            }
+            let reporter = zip.operation()?.limit_reporter()?;
+            let json = crate::serialize_document_unit(&unit, &reporter)?;
+            let complete = true;
+            self.markup_document = Some(StreamedUnit::Serialized { json, complete });
+            self.final_view =
+                DocxBodyCursor::start_final_view(zip, std::mem::take(&mut self.markup.source)).ok();
+        }
+        if self.final_view.is_some() {
+            let reserved = match &self.markup_document {
+                Some(StreamedUnit::Serialized { json, .. }) => json.len() as u64,
+                _ => 0,
+            };
+            let reporter = zip.operation()?.limit_reporter()?;
+            let json = self
+                .next_final_view_unit(zip)
+                .and_then(|unit| crate::serialize_optional_document_unit(&unit, &reporter))
+                .filter(|json| json.len() as u64 <= room.saturating_sub(reserved));
+            if let Some(json) = json {
+                let complete = false;
+                return Ok(StreamedUnit::Serialized { json, complete });
+            }
+            self.final_view = None;
+        }
+        zip.assert_healthy()?;
+        self.markup_document
+            .take()
+            .ok_or_else(|| "document body cursor is complete".to_string())
+    }
+
+    /// The final view's next unit; nothing after its document or a failure.
+    fn next_final_view_unit(&mut self, zip: &mut Zip) -> Option<StreamedDocumentUnit> {
+        let mut unchanged: Option<(usize, usize)> = None;
+        loop {
+            let unit = match self.next_final_view_unit.take() {
+                Some(unit) => unit,
+                None => self.final_view.as_mut()?.next_unit(zip).ok()?,
+            };
+            match (unit, unchanged) {
+                (StreamedDocumentUnit::FinalViewUnchanged { start, count }, None) => {
+                    unchanged = Some((start, count));
+                }
+                (
+                    StreamedDocumentUnit::FinalViewUnchanged { start, count },
+                    Some((first, known)),
+                ) if first + known == start => {
+                    unchanged = Some((first, known + count));
+                }
+                (unit, Some((start, count))) => {
+                    self.next_final_view_unit = Some(unit);
+                    return Some(StreamedDocumentUnit::FinalViewUnchanged { start, count });
+                }
+                (StreamedDocumentUnit::Body { body }, None) => {
+                    return Some(StreamedDocumentUnit::FinalViewBody { body });
+                }
+                (StreamedDocumentUnit::Complete { mut document }, None) => {
+                    self.final_view = None;
+                    // Revisions and diagnostics describe the source; the
+                    // markup view's document reports them.
+                    document.revisions = Vec::new();
+                    document.diagnostics = Vec::new();
+                    return Some(StreamedDocumentUnit::FinalViewComplete { document });
+                }
+                (_, None) => return None,
+            }
         }
     }
 }
@@ -2287,6 +2656,13 @@ pub(crate) fn parse_streamed(zip: &mut Zip) -> Result<Document, String> {
 
 fn parse_streamed_with_diagnostic(zip: &mut Zip) -> Result<Document, DocumentCursorFailure> {
     let mut cursor = DocxBodyCursor::start(zip)?;
+    drain_cursor(zip, &mut cursor)
+}
+
+fn drain_cursor(
+    zip: &mut Zip,
+    cursor: &mut DocxBodyCursor,
+) -> Result<Document, DocumentCursorFailure> {
     let mut body = Vec::new();
     loop {
         let unit = cursor
@@ -2297,6 +2673,11 @@ fn parse_streamed_with_diagnostic(zip: &mut Zip) -> Result<Document, DocumentCur
             StreamedDocumentUnit::Complete { mut document } => {
                 document.body = body;
                 return Ok(*document);
+            }
+            StreamedDocumentUnit::FinalViewBody { .. }
+            | StreamedDocumentUnit::FinalViewUnchanged { .. }
+            | StreamedDocumentUnit::FinalViewComplete { .. } => {
+                unreachable!("one view's cursor yields that view's own units")
             }
         }
     }
@@ -2371,6 +2752,7 @@ fn finish_document_in_final_section(
         .1
         .font_size
         .unwrap_or(DEFAULT_FONT_SIZE);
+    let default_paragraph_style_id = default_paragraph_style_id(&environment.style_map);
 
     // ECMA-376 §17.8.3.10: font family classification from fontTable.xml.
     // Resolve via relationship (Type ending in "/fontTable"); fall back to
@@ -2379,13 +2761,32 @@ fn finish_document_in_final_section(
         .unwrap_or_else(|| Some("word/fontTable.xml".to_string()));
     let font_table_xml = read_part_string(zip, font_table_path.as_deref()).unwrap_or_default();
     let (
-        font_family_classes,
+        mut font_family_classes,
         font_family_pitches,
         font_family_charsets,
         mut font_family_panoses,
         font_family_code_pages,
         font_family_alt_names,
     ) = parse_font_table(&font_table_xml);
+    if environment
+        .style_map
+        .doc_default_east_asia_font()
+        .is_some_and(|font| {
+            is_east_asian_font(font, &font_family_charsets, &font_family_code_pages)
+        })
+    {
+        environment
+            .document_settings
+            .get_or_insert_with(Default::default)
+            .east_asian_default_font = true;
+    }
+    // The font of undeclared slots may be missing from the font table, as the
+    // document does not name it; its fallback is a serif font all the same.
+    if environment.style_map.has_undeclared_font() {
+        font_family_classes
+            .entry(UNDECLARED_FONT.to_string())
+            .or_insert_with(|| "roman".to_string());
+    }
     environment
         .theme
         .fill_missing_panoses(&mut font_family_panoses);
@@ -2442,6 +2843,7 @@ fn finish_document_in_final_section(
                 zip,
                 &path,
                 "footnote",
+                &environment.revision_view,
                 &environment.style_map,
                 &mut environment.num_map,
                 &environment.theme,
@@ -2459,6 +2861,7 @@ fn finish_document_in_final_section(
                 zip,
                 &path,
                 "endnote",
+                &environment.revision_view,
                 &environment.style_map,
                 &mut environment.num_map,
                 &environment.theme,
@@ -2579,6 +2982,7 @@ fn finish_document_in_final_section(
         settings: environment.document_settings,
         document_typography_settings: Some(crate::types::DocumentTypographySettingsWire {
             normal_style_font_size_pt,
+            default_paragraph_style_id: Some(default_paragraph_style_id),
         }),
         page_layout_settings: environment.page_layout_settings,
         note_layout_settings: environment.note_layout_settings,
@@ -2866,6 +3270,7 @@ fn parse_notes(
     zip: &mut Zip,
     path: &str,
     element_name: &str,
+    revision_view: &RevisionView,
     style_map: &StyleMap,
     num_map: &mut NumberingMap,
     theme: &ThemeColors,
@@ -2875,6 +3280,7 @@ fn parse_notes(
     let Ok(xml) = read_zip_string(zip, path) else {
         return Default::default();
     };
+    let xml = revision_view.story_part(xml);
 
     // Per-part rels for media (e.g. an image inside a footnote). The part lives
     // at e.g. word/footnotes.xml, so its rels are word/_rels/footnotes.xml.rels
@@ -5159,6 +5565,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
     let do_not_use_indent_as_numbering_tab_stop = compat_bool("doNotUseIndentAsNumberingTabStop");
     let no_tab_hang_ind = compat_bool("noTabHangInd");
     let split_pg_break_and_para_mark = compat_bool("splitPgBreakAndParaMark");
+    let wp_justification = compat_bool("wpJustification") == Some(true);
 
     // ECMA-376 §22.1.2.30 `m:mathPr/m:defJc@m:val` — document-wide default math
     // justification (math namespace, bare `val` fallback).
@@ -5193,6 +5600,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         && ww11_indent_rules.is_none()
         && do_not_use_indent_as_numbering_tab_stop.is_none()
         && no_tab_hang_ind.is_none()
+        && !wp_justification
         && compatibility_mode.is_none()
     {
         return None;
@@ -5229,6 +5637,8 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         libre_office_ms_word_grid_metrics: false,
         libre_office_no_external_leading: false,
         plain_table_row_pagination: false,
+        east_asian_default_font: false,
+        wp_justification,
     })
 }
 
@@ -5594,6 +6004,37 @@ fn parse_font_table(
     (classes, pitches, charsets, panoses, code_pages, alternates)
 }
 
+/// Whether the East Asian font of a `w:rFonts` (a name, or the `@theme:`
+/// reference it was parsed to) is an East Asian font, from the document's own
+/// data: the East Asian slots of the theme are and its other slots are not. A
+/// named font is by its font table entry, with the Far East class of
+/// core/src/fonts/far-east-class.ts (§17.8.3.20 `csb0`, else §17.8.3.2), and
+/// without a record there by the script the name is written in.
+fn is_east_asian_font(
+    font: &str,
+    charsets: &BTreeMap<String, String>,
+    code_pages: &BTreeMap<String, String>,
+) -> bool {
+    const FAR_EAST_CODE_PAGES: u32 = 0x001E_0000;
+    if let Some(slot) = font.strip_prefix("@theme:") {
+        return matches!(slot, "minorEastAsia" | "majorEastAsia");
+    }
+    let key = font_name_key(font);
+    let recorded = |facts: &BTreeMap<String, String>| {
+        let (_, value) = facts.iter().find(|(name, _)| font_name_key(name) == key)?;
+        u32::from_str_radix(value.trim(), 16).ok()
+    };
+    if let Some(pages) = recorded(code_pages).filter(|pages| *pages != 0) {
+        return pages & FAR_EAST_CODE_PAGES != 0;
+    }
+    if let Some(charset) = recorded(charsets) {
+        return matches!(charset, 0x80 | 0x81 | 0x86 | 0x88);
+    }
+    font.chars().any(|c| {
+        matches!(c, '\u{2E80}'..='\u{9FFF}' | '\u{AC00}'..='\u{D7A3}' | '\u{F900}'..='\u{FAFF}' | '\u{FF00}'..='\u{FFEF}')
+    })
+}
+
 /// The Windows charset byte (as the transitional hexadecimal `w:val`) for an
 /// IANA character-set name or alias (§17.8.3.2 `w:characterSet`). Only the
 /// sets with a Windows charset byte are listed; the names are the IANA
@@ -5852,6 +6293,17 @@ mod font_table_tests {
     }
 }
 
+/// The style of a paragraph that names none: the document's default paragraph
+/// style (w:default="1") rather than the literal "Normal" — international
+/// templates often use locale-specific IDs ("a", "標準", etc.) for it, and
+/// contextualSpacing needs a stable ID to group adjacent paragraphs.
+fn default_paragraph_style_id(style_map: &StyleMap) -> String {
+    style_map
+        .default_para_style_id()
+        .unwrap_or("Normal")
+        .to_string()
+}
+
 #[cfg(test)]
 mod document_typography_settings_tests {
     use super::*;
@@ -5902,6 +6354,10 @@ mod document_typography_settings_tests {
         let typography = document.document_typography_settings.unwrap();
 
         assert_eq!(typography.normal_style_font_size_pt, 9.0);
+        assert_eq!(
+            typography.default_paragraph_style_id.as_deref(),
+            Some("DocumentDefault")
+        );
     }
 }
 
@@ -6243,6 +6699,7 @@ struct LogicalTableSequenceFact {
     ordinary_flow: bool,
 }
 
+#[derive(Clone)]
 enum LogicalBodySequenceFact {
     Paragraph,
     Table(LogicalTableSequenceFact),
@@ -6622,6 +7079,11 @@ struct BodyParseCursor {
     /// streamed main body sets it; elsewhere it stays `Unmeasured`, so no
     /// break line and no successor fact is given.
     break_line_source: BreakLineSource,
+    /// word-section-mark-page-break: `ProjectedBodyBlock::bare_tail` of the
+    /// block being parsed, and whether the block before it ended in a page
+    /// break that only its mark follows. False outside the streamed main body.
+    bare_tail: bool,
+    after_bare_break: bool,
 }
 
 impl BodyParseCursor {
@@ -6687,6 +7149,7 @@ impl BodyParseCursor {
         source_body_index: usize,
         diagnostics: Option<&mut Vec<ParseDiagnostic>>,
     ) -> Vec<BodyElement> {
+        let after_bare_break = std::mem::take(&mut self.after_bare_break);
         let mut output = Vec::new();
         let mut child_diagnostics = Vec::new();
         // Blocks are WordprocessingML elements by expanded name: a foreign
@@ -6824,6 +7287,9 @@ impl BodyParseCursor {
                 } else {
                     None
                 };
+                // word-section-mark-page-break; a mark inside a field result
+                // is unmeasured.
+                let bare_tail = self.bare_tail && self.field.top().is_none();
                 let mut push_section_break =
                     |output: &mut Vec<BodyElement>, line: Option<Box<DocParagraph>>| {
                         if let Some(sect_pr) = paragraph_sect_pr {
@@ -6832,8 +7298,22 @@ impl BodyParseCursor {
                                 section_hf,
                                 format!("section:{}", self.section_ordinal),
                             );
-                            if let BodyElement::SectionBreak { break_line, .. } = &mut element {
+                            if let BodyElement::SectionBreak {
+                                break_line,
+                                section_placement,
+                                ..
+                            } = &mut element
+                            {
                                 *break_line = line;
+                                section_placement.ending_mark_alone = bare_tail
+                                    && match output.as_slice() {
+                                        [.., BodyElement::PageBreak { .. }] => true,
+                                        [BodyElement::Paragraph(mark)] => {
+                                            (after_bare_break || mark.page_break_before)
+                                                && mark.frame_pr.is_none()
+                                        }
+                                        _ => false,
+                                    };
                             }
                             output.push(element);
                             self.section_ordinal += 1;
@@ -6848,9 +7328,11 @@ impl BodyParseCursor {
                         // physical transition, so retaining both would create a
                         // spurious blank page. `continuous` and `nextColumn` do
                         // not subsume the authored page break and therefore keep
-                        // both events in source order.
-                        let section_subsumes_page_break =
-                            paragraph_sect_pr.is_some_and(|sect_pr| {
+                        // both events in source order, and so does a break
+                        // whose own mark stands on the new page
+                        // (word-section-mark-page-break).
+                        let section_subsumes_page_break = !lone_break_split_mark
+                            && paragraph_sect_pr.is_some_and(|sect_pr| {
                                 !matches!(
                                     read_section_break_type(sect_pr).as_deref(),
                                     Some("continuous" | "nextColumn")
@@ -6948,6 +7430,8 @@ impl BodyParseCursor {
                         push_section_break(&mut output, None);
                     }
                 }
+                self.after_bare_break =
+                    bare_tail && matches!(output.last(), Some(BodyElement::PageBreak { .. }));
             }
             "tbl" if table_has_rows(child) => {
                 let table = parse_table_with_diagnostics(
@@ -7908,6 +8392,7 @@ fn section_placement_wire(
             page_borders: None,
             page_geometry: None,
             page_orient: None,
+            ending_mark_alone: false,
         };
     };
     SectionPlacementWire {
@@ -7939,6 +8424,7 @@ fn section_placement_wire(
                 .unwrap_or(true)
         }),
         // No Transitional token selects the counter-clockwise frame.
+        ending_mark_alone: false,
         section_flow: None,
         page_borders_authored: child_w(sect_pr, "pgBorders").map(|_| true),
         page_borders: parse_page_borders(sect_pr),
@@ -8137,7 +8623,12 @@ fn load_chart_map(
             &related_parts.image_relationships,
             &theme.chart_images,
         );
+        let mut omissions = ooxml_common::chart::Office2007Omissions::default();
         let user_shapes_xml = parse_guarded(&xml).ok().and_then(|chart_doc| {
+            omissions = ooxml_common::chart::Office2007Omissions::load(
+                |part| read_zip_string(zip, part).ok(),
+                &chart_doc,
+            );
             ooxml_common::chart::load_chart_user_shapes_xml(
                 |part| read_zip_string(zip, part).ok(),
                 &path,
@@ -8160,6 +8651,7 @@ fn load_chart_map(
             // returned document. Each emitted DocRun clone is charged below.
             None,
         ) {
+            omissions.apply(&mut chart);
             if let (Some(user_shapes_xml), Ok(chart_doc)) =
                 (user_shapes_xml.as_deref(), parse_guarded(&xml))
             {
@@ -8194,6 +8686,7 @@ fn load_chart_map(
 fn load_header_footer_set(
     zip: &mut Zip,
     relationships: &BTreeMap<String, RelTarget>,
+    revision_view: &RevisionView,
     type_to_rid: &HashMap<String, String>,
     root_tag: &str,
     style_map: &StyleMap,
@@ -8213,7 +8706,7 @@ fn load_header_footer_set(
             continue;
         };
         let xml = match read_zip_string(zip, &path) {
-            Ok(s) => s,
+            Ok(s) => revision_view.story_part(s),
             Err(_) => continue,
         };
 
@@ -8827,15 +9320,7 @@ fn resolve_numbering_marker(
     ppr: Option<roxmltree::Node>,
     theme: &ThemeColors,
 ) -> Option<NumberingInfo> {
-    let ilvl_byte = u8::try_from(num_level).unwrap_or((num_level % 256) as u8);
-    let action = word_level_use(ilvl_byte);
-    // Counter mutation is independent of marker availability. A two-level
-    // definition still advances its level-0 counter for ilvl=16 while showing
-    // no marker, because no level-8 definition supplies the fallback paint.
-    let running_counter = action
-        .counter_level
-        .map(|level| num_map.advance(num_id, level));
-    let marker_level = action.marker_level?;
+    let (marker_level, text) = num_map.advance_label(num_id, num_level)?;
     let (
         format,
         indent_left,
@@ -8849,9 +9334,10 @@ fn resolve_numbering_marker(
         color_auto,
         picture_bullet,
         marker_hidden,
+        marker_position,
     ) = num_map.get_level(num_id, marker_level).map(|level| {
         let mut marker_run = paragraph_mark_run.clone();
-        apply_direct_run(&mut marker_run, &level.rpr);
+        apply_run(&mut marker_run, &level.rpr);
         (
             level.format.clone(),
             level.indent_left,
@@ -8875,14 +9361,9 @@ fn resolve_numbering_marker(
             // counts. `w:specVanish` only affects the paragraph mark's joining
             // and is not read here.
             level.rpr.vanish == Some(true),
+            marker_run.position.filter(|&position| position != 0.0),
         )
     })?;
-    let counter = action.fixed_counter.or(running_counter).unwrap_or(0);
-    let text = if action.fixed_counter == Some(0) {
-        num_map.resolve_text_word_zero(num_id, marker_level)
-    } else {
-        num_map.resolve_text(num_id, marker_level, counter)
-    };
     // §17.13.5.18 `w:ins` in the paragraph mark's properties: the paragraph,
     // and with it its label, is a tracked insertion.
     let inserted_by = ppr
@@ -8892,6 +9373,7 @@ fn resolve_numbering_marker(
     let font_facts = font_facts.map(|facts| RunFontFacts {
         vanish: marker_hidden.then_some(true),
         inserted_by,
+        position: marker_position,
         ..facts
     });
     // §17.9.24 + §17.3.2.41: a hidden label draws nothing. With a space or
@@ -8915,7 +9397,7 @@ fn resolve_numbering_marker(
                 let marker_size = font_facts.as_ref().map(|facts| {
                     let complex = facts.rtl == Some(true) || facts.cs == Some(true);
                     let size = if complex {
-                        facts.font_size_cs.or(facts.font_size)
+                        facts.font_size_cs
                     } else {
                         facts.font_size
                     };
@@ -8972,25 +9454,18 @@ fn resolve_numbering_marker(
 /// scope leaves out (`DocParagraph::top_line_punct_source_excluded`), wherever
 /// it sits among the paragraph's runs (a field result, a hyperlink, a content
 /// control, a revision):
-/// - a tab the renderer can lay out: `w:tab` or `w:ptab` (§17.3.3.32,
-///   §17.3.3.23), or a U+0009 in `w:t` or `w:delText` (deleted text is laid
-///   out when tracked changes are shown);
+/// - a positional tab: `w:ptab` (§17.3.3.23);
 /// - field result text: a simple field (`w:fldSimple`, §17.16.19) or any part
 ///   of a complex field (`w:fldChar`, §17.16.18), whose cached result runs the
 ///   layout does not keep apart from ordinary runs.
 ///
-/// Tab stops (`w:pPr/w:tabs/w:tab`) and the paragraphs of text boxes, drawings
-/// and embedded objects are not the paragraph's content.
+/// The paragraphs of text boxes, drawings and embedded objects are not the
+/// paragraph's content.
 fn paragraph_source_excludes_top_line_punct(node: roxmltree::Node) -> bool {
     let mut stack: Vec<roxmltree::Node> = node.children().filter(|n| n.is_element()).collect();
     while let Some(item) = stack.pop() {
         match item.tag_name().name() {
-            "tab" | "ptab" | "fldSimple" | "fldChar" => return true,
-            "t" | "delText" => {
-                if item.text().is_some_and(|text| text.contains('\t')) {
-                    return true;
-                }
-            }
+            "ptab" | "fldSimple" | "fldChar" => return true,
             "pPr" | "rPr" | "drawing" | "pict" | "object" | "AlternateContent" | "txbxContent" => {}
             _ => stack.extend(item.children().filter(|n| n.is_element())),
         }
@@ -9028,6 +9503,45 @@ fn level_frame_cascade(
     };
     apply_direct_para(&mut cascade, direct_para);
     cascade.frame_pr
+}
+
+/// Whether the paragraph ends a section (§17.6.17) and holds nothing but its
+/// mark. ECMA-376 does not say that such a paragraph differs from any other
+/// empty one, but Word shows nothing of it: no number or picture bullet, no
+/// border and no shading, and the next paragraph of the list takes the number
+/// it would have had. An empty paragraph that ends no section keeps them all.
+/// Windows Word 16.0 PDF exports: number, picture bullet, box border and
+/// shading, each without a page break, with pageBreakBefore and after a page
+/// break (mode 15, all but the picture bullet also mode 14); continuous and
+/// evenPage starts. An empty run, a run with properties only, empty text, a
+/// bookmark and a layout-cache hint leave the mark alone; hidden text, a space,
+/// a tab, a break and a floating picture do not. After a table, and where the
+/// mark is all of its section, Word keeps the shading only; it is left out here
+/// too.
+fn section_end_mark_alone(paragraph: roxmltree::Node) -> bool {
+    body_block_section_properties(paragraph).is_some()
+        && paragraph
+            .children()
+            .filter(|child| child.is_element())
+            .all(|child| {
+                is_w_ns(child.tag_name().namespace())
+                    && match child.tag_name().name() {
+                        "pPr" | "bookmarkStart" | "bookmarkEnd" | "proofErr" | "permStart"
+                        | "permEnd" => true,
+                        "r" => child
+                            .children()
+                            .filter(|item| item.is_element())
+                            .all(|item| {
+                                is_w_ns(item.tag_name().namespace())
+                                    && match item.tag_name().name() {
+                                        "rPr" | "lastRenderedPageBreak" => true,
+                                        "t" => item.text().is_none_or(str::is_empty),
+                                        _ => false,
+                                    }
+                            }),
+                        _ => false,
+                    }
+            })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -9103,8 +9617,13 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         apply_direct_para(&mut base_para, &direct_para);
         if let Some(rpr) = child_w(ppr, "rPr") {
             let direct_run = parse_run_fmt(rpr);
-            apply_direct_run(&mut mark_run, &direct_run);
+            apply_run(&mut mark_run, &direct_run);
         }
+    }
+    if section_end_mark_alone(node) {
+        base_para.num_id = None;
+        base_para.para_borders = None;
+        base_para.shading = None;
     }
 
     let alignment = base_para
@@ -9271,6 +9790,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         depth,
         diagnostics,
     );
+    omit_repeated_line_break_fonts(&mut runs);
     // Revision-free paragraphs are the common case. Keep the aligned sidecar
     // only when at least one run actually carries §17.13.5 provenance; an
     // all-None vector would otherwise inflate JSON and force TS normalization
@@ -9431,14 +9951,9 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         // hierarchy and ultimately defaults to true.
         adjust_right_ind: base_para.adjust_right_ind.unwrap_or(true),
         borders: base_para.para_borders.clone(),
-        // Fall back to the document's default paragraph style (w:default="1")
-        // rather than the literal "Normal" — international templates often use
-        // locale-specific IDs ("a", "標準", etc.) for the default style, and
-        // contextualSpacing needs a stable ID to group adjacent paragraphs.
         style_id: explicit_style_id
             .clone()
-            .or_else(|| style_map.default_para_style_id().map(str::to_string))
-            .or_else(|| Some("Normal".to_string())),
+            .or_else(|| Some(default_paragraph_style_id(style_map))),
         // Empty-paragraph metrics come from the paragraph-mark glyph, whose
         // formatting is the direct `pPr/rPr` (§17.3.1.29) layered over the style
         // chain — i.e. `mark_run`, not the content `base_run`.
@@ -9451,7 +9966,10 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
             .or_else(|| theme.resolve_font_ref(mark_run.font_family_east_asia.clone())),
         default_font_family_east_asia: theme
             .resolve_font_ref(mark_run.font_family_east_asia.clone()),
-        paragraph_mark_font_facts: Some(resolved_run_font_facts(&mark_run, theme)),
+        paragraph_mark_font_facts: Some(RunFontFacts {
+            position: mark_run.position.filter(|&position| position != 0.0),
+            ..resolved_run_font_facts(&mark_run, theme)
+        }),
         // §17.3.1.29 — the mark's resolved color from the SAME `mark_run`
         // chain as `default_font_size` (direct pPr/rPr → pStyle chain →
         // docDefaults; an explicit auto already collapsed to None). Word
@@ -9822,7 +10340,7 @@ fn parse_para_content(
                     .find(|n| n.is_element() && n.tag_name().name() == "r")
                 {
                     if let Some(rpr) = child_w(r, "rPr") {
-                        apply_direct_run(&mut fmt, &parse_run_fmt(rpr));
+                        apply_run(&mut fmt, &parse_run_fmt(rpr));
                     }
                 }
                 let fallback = extract_text_from_runs(child);
@@ -9906,7 +10424,7 @@ fn push_comment_mark(
 fn field_control_run_fmt(r_node: roxmltree::Node, base_run: &RunFmt) -> RunFmt {
     let mut fmt = base_run.clone();
     if let Some(rpr) = child_w(r_node, "rPr") {
-        apply_direct_run(&mut fmt, &parse_run_fmt(rpr));
+        apply_run(&mut fmt, &parse_run_fmt(rpr));
     }
     fmt
 }
@@ -9970,8 +10488,6 @@ fn begin_complex_field(
         if let Some(size_pt) = legacy_checkbox_size_pt {
             fmt.font_size = Some(size_pt);
             fmt.font_size_cs = Some(size_pt);
-            fmt.font_size_set_here = true;
-            fmt.font_size_cs_set_here = true;
         }
         fmt
     });
@@ -10120,7 +10636,7 @@ fn handle_run_in_para(
                 .get_or_insert_with(|| {
                     let mut fmt = base_run.clone();
                     if let Some(rpr) = run_rpr {
-                        apply_direct_run(&mut fmt, &parse_run_fmt(rpr));
+                        apply_run(&mut fmt, &parse_run_fmt(rpr));
                     }
                     fmt
                 })
@@ -10470,7 +10986,7 @@ fn resolved_run_font_facts(fmt: &RunFmt, theme: &ThemeColors) -> RunFontFacts {
         cs: fmt.cs_toggle,
         font_family_cs: theme.resolve_font_ref(fmt.font_family_cs.clone()),
         font_size: fmt.font_size,
-        font_size_cs: fmt.font_size_cs,
+        font_size_cs: fmt.complex_script_size(),
         bold: fmt.bold.unwrap_or(false),
         italic: fmt.italic.unwrap_or(false),
         bold_cs: fmt.bold_cs,
@@ -10485,7 +11001,73 @@ fn resolved_run_font_facts(fmt: &RunFmt, theme: &ThemeColors) -> RunFontFacts {
         ),
         lang_bidi_automatic: language_axis_automatic(&fmt.lang_bidi, fmt.lang_bidi_empty),
         kerning: fmt.kerning,
+        position: None,
     }
+}
+
+/// The run font of a line break.
+fn line_break_font_facts(fmt: &RunFmt, font_size: f64, theme: &ThemeColors) -> Box<RunFontFacts> {
+    let mut facts = RunFontFacts {
+        lang_bidi: None,
+        lang_east_asia: None,
+        lang: None,
+        lang_east_asia_automatic: false,
+        lang_bidi_automatic: false,
+        kerning: None,
+        position: fmt.position.filter(|&position| position != 0.0),
+        ..resolved_run_font_facts(fmt, theme)
+    };
+    facts.font_size.get_or_insert(font_size);
+    Box::new(facts)
+}
+
+/// Keep the font of a line break only where it can matter: not when the text
+/// run directly before the break, which layout reads instead, has the same
+/// font. Text of a tracked change does not count, as a view may leave it out.
+fn omit_repeated_line_break_fonts(runs: &mut [DocRun]) {
+    let mut before = None;
+    for index in 0..runs.len() {
+        let (earlier, rest) = runs.split_at_mut(index);
+        match &mut rest[0] {
+            DocRun::Break {
+                break_type: BreakType::Line,
+                font_facts,
+                ..
+            } => {
+                if let (Some(facts), Some(DocRun::Text(text))) =
+                    (&*font_facts, before.map(|at: usize| &earlier[at]))
+                {
+                    if line_break_repeats_text_font(facts, text) {
+                        *font_facts = None;
+                    }
+                }
+            }
+            DocRun::Break {
+                break_type: BreakType::RenderedPage,
+                ..
+            } => {}
+            _ => before = Some(index),
+        }
+    }
+}
+
+fn line_break_repeats_text_font(facts: &RunFontFacts, text: &TextRun) -> bool {
+    text.revision.is_none()
+        && facts.position.is_none()
+        && facts.font_size == Some(text.font_size)
+        && facts.font_size_cs == text.font_size_cs
+        && facts.font_family == text.font_family
+        && facts.font_family_high_ansi == text.font_family_high_ansi
+        && facts.font_family_east_asia == text.font_family_east_asia
+        && facts.font_family_cs == text.font_family_cs
+        && facts.font_slots == text.font_slots
+        && facts.font_hint == text.font_hint
+        && facts.bold == text.bold
+        && facts.italic == text.italic
+        && facts.bold_cs == text.bold_cs
+        && facts.italic_cs == text.italic_cs
+        && facts.rtl == text.rtl
+        && facts.cs == text.cs
 }
 
 fn missing_typography_value<T>() -> TypographyValueWire<T> {
@@ -10576,12 +11158,12 @@ fn ruby_typography_wire(
             {
                 let style = style_map.resolve_run_style(&style_id);
                 apply_character_style(&mut fmt, &style, style_map);
-                apply_direct_run(&mut own, &style);
+                apply_run(&mut own, &style);
             }
             if let Some(properties) = rpr {
                 let direct = parse_run_fmt(properties);
-                apply_direct_run(&mut fmt, &direct);
-                apply_direct_run(&mut own, &direct);
+                apply_run(&mut fmt, &direct);
+                apply_run(&mut own, &direct);
             }
             let language = rpr
                 .and_then(|properties| child_w(properties, "lang"))
@@ -10612,8 +11194,11 @@ fn ruby_typography_wire(
             })
         })
         .collect();
+    let run_font_size_pt = (align_value.as_deref() == Some("rightVertical"))
+        .then(|| base_fmt.font_size.unwrap_or(DEFAULT_FONT_SIZE));
     RubyTypographyWire {
         align: parsed_typography_value(align_raw, align_value),
+        run_font_size_pt,
         base_font_size_pt: half_points("hpsBaseText"),
         raise_pt: half_points("hpsRaise"),
         language: parsed_typography_value(language_raw, language_value),
@@ -10713,7 +11298,7 @@ fn make_field_run(
         rtl: fmt.rtl,
         cs: fmt.cs_toggle,
         font_family_cs: theme.resolve_font_ref(fmt.font_family_cs.clone()),
-        font_size_cs: fmt.font_size_cs,
+        font_size_cs: fmt.complex_script_size(),
         bold_cs: fmt.bold_cs,
         italic_cs: fmt.italic_cs,
         lang_bidi: fmt.lang_bidi.clone(),
@@ -10795,6 +11380,8 @@ fn text_runs_mergeable(a: &TextRun, b: &TextRun) -> bool {
         && !b.note_separator_marker
         && !a.optional_hyphen
         && !b.optional_hyphen
+        && !a.symbol_character
+        && !b.symbol_character
         && a.ruby.is_none()
         && b.ruby.is_none()
         && a.revision.is_none()
@@ -10906,7 +11493,7 @@ fn run_formatting(
             apply_character_style(&mut fmt, &style_run, style_map);
         }
         let direct = parse_run_fmt(rpr);
-        apply_direct_run(&mut fmt, &direct);
+        apply_run(&mut fmt, &direct);
     }
     fmt
 }
@@ -11120,7 +11707,7 @@ fn parse_run_inner(
     let rtl = fmt.rtl;
     let cs_toggle = fmt.cs_toggle;
     let font_family_cs = theme.resolve_font_ref(fmt.font_family_cs.clone());
-    let font_size_cs = fmt.font_size_cs;
+    let font_size_cs = fmt.complex_script_size();
     // Complex-script bold / italic (ECMA-376 §17.3.2.3 / §17.3.2.17) and the
     // complex-script language tag (§17.3.2.20). Recorded so the renderer can
     // route cs-classified content to cs formatting and decide AN digit ordering.
@@ -11193,6 +11780,7 @@ fn parse_run_inner(
                         no_break_hyphen_offsets: Vec::new(),
                         optional_hyphen: false,
                         ruby_base_continuation: false,
+                        symbol_character: false,
                         space_advance_pt: None,
                         list_label: None,
                         bold,
@@ -11324,6 +11912,7 @@ fn parse_run_inner(
                     emphasis_mark: emphasis_mark.clone(),
                     ruby: None,
                     ruby_base_continuation: false,
+                    symbol_character: false,
                     revision: revision.cloned(),
                     rtl,
                     cs: cs_toggle,
@@ -11388,6 +11977,7 @@ fn parse_run_inner(
                         no_break_hyphen_offsets: Vec::new(),
                         optional_hyphen: false,
                         ruby_base_continuation: false,
+                        symbol_character: true,
                         space_advance_pt: None,
                         list_label: None,
                         bold,
@@ -11461,6 +12051,7 @@ fn parse_run_inner(
                     no_break_hyphen_offsets: Vec::new(),
                     optional_hyphen: false,
                     ruby_base_continuation: false,
+                    symbol_character: false,
                     space_advance_pt: None,
                     list_label: None,
                     bold,
@@ -11541,7 +12132,15 @@ fn parse_run_inner(
                     },
                     _ => None,
                 };
-                runs.push(DocRun::Break { break_type, clear });
+                let font_facts = match break_type {
+                    BreakType::Line => Some(line_break_font_facts(&fmt, font_size, theme)),
+                    _ => None,
+                };
+                runs.push(DocRun::Break {
+                    break_type,
+                    clear,
+                    font_facts,
+                });
             }
             "cr" => {
                 // ECMA-376 §17.3.3.4 <w:cr> — a carriage return. The spec defines
@@ -11553,6 +12152,7 @@ fn parse_run_inner(
                 runs.push(DocRun::Break {
                     break_type: BreakType::Line,
                     clear: None,
+                    font_facts: Some(line_break_font_facts(&fmt, font_size, theme)),
                 });
             }
             "noBreakHyphen" | "softHyphen" => {
@@ -11590,6 +12190,7 @@ fn parse_run_inner(
                     },
                     optional_hyphen: optional,
                     ruby_base_continuation: false,
+                    symbol_character: false,
                     space_advance_pt: None,
                     list_label: None,
                     // If the hyphen cannot merge with the previous text run,
@@ -11714,6 +12315,7 @@ fn parse_run_inner(
                 runs.push(DocRun::Break {
                     break_type: BreakType::RenderedPage,
                     clear: None,
+                    font_facts: None,
                 });
             }
             "ruby" => {
@@ -11844,6 +12446,7 @@ fn parse_run_inner(
                     no_break_hyphen_offsets: Vec::new(),
                     optional_hyphen: false,
                     ruby_base_continuation: false,
+                    symbol_character: false,
                     space_advance_pt: None,
                     list_label: None,
                     bold,
@@ -15343,7 +15946,7 @@ fn extract_simple_paragraph_text(
     let (style_para, base_run) = style_map.resolve_para(style_id.as_deref(), None);
     let mut mark_run = base_run.clone();
     if let Some(rpr) = ppr_node.and_then(|ppr| child_w(ppr, "rPr")) {
-        apply_direct_run(&mut mark_run, &parse_run_fmt(rpr));
+        apply_run(&mut mark_run, &parse_run_fmt(rpr));
     }
     let paragraph_style = style_map.resolve_paragraph_style_layer(style_id.as_deref());
     let direct_numbering = ppr_node.and_then(|ppr| child_w(ppr, "numPr")).is_some();
@@ -15354,7 +15957,7 @@ fn extract_simple_paragraph_text(
             if let Some(rs) = child_w(rpr, "rStyle").and_then(|n| attr_w(n, "val")) {
                 apply_character_style(&mut fmt, &style_map.resolve_run_style(&rs), style_map);
             }
-            apply_direct_run(&mut fmt, &parse_run_fmt(rpr));
+            apply_run(&mut fmt, &parse_run_fmt(rpr));
         }
         fmt
     };
@@ -15391,11 +15994,7 @@ fn extract_simple_paragraph_text(
             font_family_cs: theme
                 .resolve_font_ref(fmt.font_family_cs.clone())
                 .or_else(|| resolve_font_with_default(&fmt)),
-            font_size_cs_pt: Some(
-                fmt.font_size_cs
-                    .or(fmt.font_size)
-                    .unwrap_or(DEFAULT_FONT_SIZE),
-            ),
+            font_size_cs_pt: fmt.complex_script_size(),
             // §17.3.2.2 / §17.3.2.17: these toggles are independent of b/i.
             // Explicit false also distinguishes parser runs from hand-built
             // public runs, whose missing CS companions retain Latin formatting.
@@ -18360,10 +18959,12 @@ fn docx_line_wire_properties(line: &ooxml_common::line::LineProperties) -> DocxL
         | Some(ooxml_common::line::LinePaint::Gradient(None))
         | None => (None, None),
     };
-    let width = stroke
-        .as_ref()
-        .map(|_| line.width.unwrap_or(9525) as f64 / 12700.0)
-        .unwrap_or(0.0);
+    // An outline without paint keeps its authored width, which still moves the
+    // insets of a text box; the default width belongs to a painted one.
+    let width = line
+        .width
+        .unwrap_or(if stroke.is_some() { 9525 } else { 0 }) as f64
+        / 12700.0;
     let cap = line.cap.as_deref().and_then(|cap| match cap {
         "rnd" => Some("round".to_owned()),
         "sq" => Some("square".to_owned()),
@@ -20314,28 +20915,13 @@ mod normalize_align_tests {
     }
 }
 
-/// Layer a run's DIRECT rPr (`direct`) over its resolved formatting (`base`).
-/// Reuse the canonical field merge (`styles::apply_run`) so the direct path can
-/// never drift from the style cascade (a drift previously dropped direct
-/// `<w:highlight>` / `<w:bdr>` on styleless body runs); the szCs-mirror rule
-/// (§17.3.2.18) and the auto-breaks-inheritance color rule (§17.3.2.6) both live
-/// there. The ONE divergence: `apply_run` OR-propagates the `*_set_here` markers
-/// so a folded rStyle sub-chain can re-mirror `w:sz`→szCs later, but the direct
-/// rPr is the TERMINAL merge — the szCs mirror is now fully resolved, so reset the
-/// markers to stop them leaking into any subsequent merge.
-fn apply_direct_run(base: &mut RunFmt, direct: &RunFmt) {
-    apply_run(base, direct);
-    base.font_size_set_here = false;
-    base.font_size_cs_set_here = false;
-}
-
 /// Layer a run's character style (§17.3.2.29, `style` resolved along its own
 /// `basedOn` chain) over the paragraph's run formatting. Every property merges
-/// as [`apply_direct_run`] does except the run effects, which §17.7.3 combines
+/// as [`apply_run`] does except the run effects, which §17.7.3 combines
 /// with the levels beneath as a toggle.
 fn apply_character_style(fmt: &mut RunFmt, style: &RunFmt, style_map: &StyleMap) {
     let mut effects = fmt.effects;
-    apply_direct_run(fmt, style);
+    apply_run(fmt, style);
     style_map.apply_character_style_effects(&mut effects, &style.effects);
     fmt.effects = effects;
 }
@@ -20396,18 +20982,22 @@ mod tests {
             2 => DocRun::Break {
                 break_type: BreakType::Line,
                 clear: None,
+                font_facts: None,
             },
             3 => DocRun::Break {
                 break_type: BreakType::Page,
                 clear: None,
+                font_facts: None,
             },
             4 => DocRun::Break {
                 break_type: BreakType::Column,
                 clear: None,
+                font_facts: None,
             },
             5 => DocRun::Break {
                 break_type: BreakType::RenderedPage,
                 clear: None,
+                font_facts: None,
             },
             _ => unreachable!(),
         };
@@ -21099,14 +21689,14 @@ mod tests {
         }
     }
 
-    // Regression guard for the direct-rPr merge path. `apply_direct_run` now
+    // Regression guard for the direct-rPr merge path. `apply_run` now
     // delegates to `styles::apply_run` (the single source of truth) — this test
     // pins the end-to-end direct-rPr contract so a future change to that merge
     // can't silently drop a directly-applied run property. Such a drop previously
     // lost `<w:highlight>` and (later) `<w:bdr>` / `w:color="auto"` on styleless
     // body runs, which `parse_run_fmt`-only unit tests could not catch.
     #[test]
-    fn apply_direct_run_carries_decoration_fields() {
+    fn apply_run_carries_decoration_fields() {
         let mut base = RunFmt::default();
         let direct = RunFmt {
             highlight: Some("yellow".to_string()),
@@ -21123,7 +21713,7 @@ mod tests {
             vanish: Some(true),
             ..Default::default()
         };
-        apply_direct_run(&mut base, &direct);
+        apply_run(&mut base, &direct);
         assert_eq!(base.highlight.as_deref(), Some("yellow"));
         // §17.3.2.12 w:em — a directly-applied emphasis mark must survive the
         // merge (same value-property shape as highlight).
@@ -21140,7 +21730,7 @@ mod tests {
     // final color to background contrast at render time (implementation-defined
     // black/white pick; no normative algorithm).
     #[test]
-    fn apply_direct_run_color_auto_breaks_inherited_color() {
+    fn apply_run_color_auto_breaks_inherited_color() {
         let mut base = RunFmt {
             color: Some("808080".to_string()),
             ..Default::default()
@@ -21149,7 +21739,7 @@ mod tests {
             color_auto: true,
             ..Default::default()
         };
-        apply_direct_run(&mut base, &direct);
+        apply_run(&mut base, &direct);
         assert_eq!(base.color, None);
         assert!(base.color_auto);
     }
@@ -21650,6 +22240,7 @@ mod tests {
             DepthGuard::root(),
             &mut diagnostics,
         );
+        omit_repeated_line_break_fonts(&mut runs);
         (runs, complex_field_boundaries)
     }
 
@@ -22451,7 +23042,9 @@ mod tests {
         let breaks: Vec<(BreakType, Option<BreakClear>)> = runs
             .iter()
             .filter_map(|r| match r {
-                DocRun::Break { break_type, clear } => Some((break_type.clone(), *clear)),
+                DocRun::Break {
+                    break_type, clear, ..
+                } => Some((break_type.clone(), *clear)),
                 _ => None,
             })
             .collect();
@@ -22498,6 +23091,66 @@ mod tests {
             })
             .collect();
         assert_eq!(texts, vec!["a", "b"]);
+    }
+
+    // A line break carries its run's font unless the text before it has the same.
+    #[test]
+    fn line_break_carries_its_own_font() {
+        let facts = |xml: &str| -> Vec<Option<(Option<f64>, Option<String>)>> {
+            let base = RunFmt {
+                font_family_ascii: Some("Base".into()),
+                font_size: Some(12.0),
+                ..RunFmt::default()
+            };
+            parse_para(xml, &base, &StyleMap::parse(""))
+                .iter()
+                .filter_map(|run| match run {
+                    DocRun::Break { font_facts, .. } => Some(
+                        font_facts
+                            .as_ref()
+                            .map(|facts| (facts.font_size, facts.font_family.clone())),
+                    ),
+                    _ => None,
+                })
+                .collect()
+        };
+        let own = |size: f64| Some((Some(size), Some("Base".to_string())));
+        let big = r#"<w:rPr><w:sz w:val="48"/></w:rPr>"#;
+        assert_eq!(
+            facts(r#"<w:r><w:br/><w:t>a</w:t><w:br/><w:br/><w:cr/></w:r>"#),
+            vec![own(12.0), None, None, None]
+        );
+        assert_eq!(
+            facts(&format!(
+                r#"<w:r><w:t>a</w:t></w:r><w:r>{big}<w:br/><w:cr/></w:r><w:r><w:br/></w:r>"#
+            )),
+            vec![own(24.0), own(24.0), None]
+        );
+        // The substitute of a break is never raised, so a raised break names
+        // its font.
+        assert_eq!(
+            facts(
+                r#"<w:r><w:rPr><w:position w:val="12"/></w:rPr><w:t>a</w:t><w:br/></w:r><w:r><w:br/></w:r>"#
+            ),
+            vec![own(12.0), None]
+        );
+        // Text of a tracked change may leave the view, and a page break
+        // starts another part of the paragraph; page breaks carry no font.
+        assert_eq!(
+            facts(
+                r#"<w:del w:id="1"><w:r><w:delText>a</w:delText></w:r></w:del><w:r><w:br/><w:t>b</w:t><w:br w:type="page"/><w:br/></w:r>"#
+            ),
+            vec![own(12.0), None, own(12.0)]
+        );
+        // Every break of a series is compared with the text before the series,
+        // across runs and page hints (which carry no font).
+        let pair = format!("<w:r><w:br/><w:lastRenderedPageBreak/></w:r><w:r>{big}<w:cr/></w:r>");
+        assert_eq!(
+            facts(&format!("<w:r><w:t>a</w:t></w:r>{}", pair.repeat(100))),
+            (0..100)
+                .flat_map(|_| [None, None, own(24.0)])
+                .collect::<Vec<_>>()
+        );
     }
 
     // §17.3.3.18 <w:noBreakHyphen> — displays a U+002D glyph (non-breaking).
@@ -23016,6 +23669,7 @@ mod tests {
                 DocRun::Break {
                     break_type: BreakType::Line,
                     clear: None,
+                    font_facts: None,
                 },
                 "break",
             ),
@@ -24170,6 +24824,19 @@ mod math_jc_tests {
         assert!(parse("").is_none());
     }
 
+    // Part 4 §14.8.3.56 alone keeps the settings; switched off it says nothing.
+    #[test]
+    fn settings_wp_justification_surfaces() {
+        let parse = |element: &str| {
+            parse_document_settings(&format!(
+                r#"<w:settings xmlns:w="{W_NS}"><w:compat>{element}</w:compat></w:settings>"#
+            ))
+        };
+        assert!(parse("<w:wpJustification/>").unwrap().wp_justification);
+        assert!(parse(r#"<w:wpJustification w:val="0"/>"#).is_none());
+        assert!(!parse("<w:useFELayout/>").unwrap().wp_justification);
+    }
+
     #[test]
     fn settings_footnote_layout_like_ww8_preserves_explicit_on_off_and_absence() {
         for (element, expected) in [
@@ -24400,7 +25067,10 @@ mod split_page_break_mark_tests {
             ("<w:splitPgBreakAndParaMark w:val=\"0\"/>", "", "", 2),
             ("", "", "", 2),
             ("<w:splitPgBreakAndParaMark/>", "<w:t>after</w:t>", "", 3),
-            ("<w:splitPgBreakAndParaMark/>", "", "<w:sectPr/>", 2),
+            // The section start stands for the break only without a split mark
+            // (word-section-mark-page-break).
+            ("", "", "<w:sectPr/>", 2),
+            ("<w:splitPgBreakAndParaMark/>", "", "<w:sectPr/>", 4),
             // Mode 15 keeps the mark in the model too; the break line flags
             // it for layout, which drops it only where it places the line.
             (
@@ -24474,7 +25144,10 @@ mod split_page_break_mark_tests {
                     "{setting} / {prefix} / {tail}"
                 );
                 if !section.is_empty() {
-                    assert!(matches!(document.body[0], BodyElement::SectionBreak { .. }));
+                    assert!(matches!(
+                        document.body[expected - 2],
+                        BodyElement::SectionBreak { .. }
+                    ));
                     continue;
                 }
                 assert!(matches!(
@@ -24569,6 +25242,10 @@ mod sym_run_tests {
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].text, "\u{F0A7}");
         assert_eq!(runs[0].font_family.as_deref(), Some("Wingdings"));
+        assert!(runs[0].symbol_character);
+        // The same code in w:t is ordinary text.
+        let p = parse_p("<w:r><w:t>\u{F0A7}</w:t></w:r>");
+        assert!(!text_runs(&p)[0].symbol_character);
     }
 
     // The sym font overrides the run's rFonts ascii axis for that glyph only:
@@ -25128,11 +25805,11 @@ mod cs_toggle_tests {
         assert_eq!(run.snap_to_grid, Some(false));
     }
 
-    // run_of (above) covers only the DIRECT-rPr path (apply_direct_run). The two
+    // run_of (above) covers only the DIRECT-rPr path (apply_run). The two
     // tests below exercise the STYLE-CHAIN path (styles::apply_run): a <w:cs/>
     // authored in a paragraph/character style rPr (§17.3.2.7) must survive the
     // chain merge. Before the apply_run cs_toggle arm was added it was dropped,
-    // even though apply_direct_run had it (the two were out of parity).
+    // even though apply_run had it (the two were out of parity).
     fn run_of_with_styles(styles_xml: &str, body_inner: &str) -> TextRun {
         let xml = format!(
             r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body_inner}</w:body></w:document>"#
@@ -25543,6 +26220,69 @@ mod theme_cs_tests {
     }
 
     #[test]
+    fn east_asian_default_font_follows_the_theme_slot_the_font_table_and_the_name() {
+        let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let flag = |fonts: &str, table: &str| {
+            let styles = format!(
+                r#"<w:styles xmlns:w="{w}"><w:docDefaults><w:rPrDefault><w:rPr>{fonts}</w:rPr></w:rPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr><w:rFonts w:eastAsia="Zen"/></w:rPr></w:style></w:styles>"#
+            );
+            let table = format!(r#"<w:fonts xmlns:w="{w}">{table}</w:fonts>"#);
+            let mut bytes = Vec::new();
+            {
+                let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+                write_test_content_types(&mut writer);
+                for (path, xml) in [
+                    ("word/styles.xml", styles),
+                    ("word/fontTable.xml", table),
+                    (
+                        "word/document.xml",
+                        format!(
+                            r#"<w:document xmlns:w="{w}"><w:body><w:p><w:r><w:t>a</w:t></w:r></w:p></w:body></w:document>"#
+                        ),
+                    ),
+                ] {
+                    writer
+                        .start_file(path, zip::write::SimpleFileOptions::default())
+                        .unwrap();
+                    std::io::Write::write_all(&mut writer, xml.as_bytes()).unwrap();
+                }
+                writer.finish().unwrap();
+            }
+            parse_from_bytes(&bytes)
+                .expect("package parses")
+                .settings
+                .is_some_and(|settings| settings.east_asian_default_font)
+        };
+        let named = r#"<w:rFonts w:eastAsia="Zen"/>"#;
+        let record = |facts: &str| format!(r#"<w:font w:name="zen">{facts}</w:font>"#);
+        // The slot of the theme, whatever name the element also carries.
+        assert!(flag(
+            r#"<w:rFonts w:eastAsia="Zen" w:eastAsiaTheme="minorEastAsia"/>"#,
+            ""
+        ));
+        assert!(!flag(r#"<w:rFonts w:eastAsiaTheme="minorHAnsi"/>"#, ""));
+        // The code pages of the font table entry, then its character set.
+        assert!(flag(named, &record(r#"<w:sig w:csb0="00020000"/>"#)));
+        assert!(!flag(
+            named,
+            &record(r#"<w:charset w:val="80"/><w:sig w:csb0="0000019F"/>"#)
+        ));
+        assert!(flag(
+            named,
+            &record(r#"<w:charset w:val="80"/><w:sig w:csb0="00000000"/>"#)
+        ));
+        assert!(flag(named, &record(r#"<w:charset w:characterSet="GBK"/>"#)));
+        assert!(!flag(
+            "<w:rFonts w:eastAsia=\"\u{660E}\u{671D}\"/>",
+            "<w:font w:name=\"\u{660E}\u{671D}\"><w:charset w:val=\"00\"/></w:font>"
+        ));
+        // Without a record, the script of the name; without a font, nothing.
+        assert!(flag("<w:rFonts w:eastAsia=\"\u{660E}\u{671D}\"/>", ""));
+        assert!(!flag(named, ""));
+        assert!(!flag("", &record(r#"<w:charset w:val="80"/>"#)));
+    }
+
+    #[test]
     fn document_settings_keep_each_language_no_line_breaks() {
         // One set per w:lang; the renderer selects the document language's.
         // The concatenated value stays for model consumers.
@@ -25703,54 +26443,30 @@ mod rtl_tests {
         assert_eq!(run.rtl, Some(false));
     }
 
-    /// ECMA-376 §17.3.2.18: a directly-applied `w:sz` with NO accompanying
-    /// `w:szCs` mirrors into the complex-script size (Word draws Arabic in a
-    /// run that only sets `w:sz` at that size — sample-7's underlined title sets
-    /// sz=36 / no szCs and renders the Arabic at 18pt). An explicit `w:szCs`
-    /// still wins independently.
+    /// ECMA-376 §17.3.2.39: w:szCs alone sizes a complex-script run, whatever
+    /// w:sz stands next to it, and is 10pt where no level declares it.
     #[test]
-    fn direct_sz_without_szcs_mirrors_into_cs_size() {
-        // sz=36 (18pt), no szCs -> font_size_cs == font_size == 18.
-        let body = body_from(
-            r#"<w:p><w:r><w:rPr><w:b/><w:sz w:val="36"/></w:rPr><w:t>نبذة</w:t></w:r></w:p>"#,
-        );
-        let run = body
-            .iter()
-            .find_map(|e| match e {
-                BodyElement::Paragraph(p) => p.runs.iter().find_map(|r| match r {
-                    DocRun::Text(t) => Some(t),
-                    _ => None,
-                }),
-                _ => None,
-            })
-            .expect("text run present");
-        assert_eq!(run.font_size, 18.0, "sz=36 half-pts → 18pt");
-        assert_eq!(
-            run.font_size_cs,
-            Some(18.0),
-            "sz without szCs mirrors into the complex-script size (§17.3.2.18)"
-        );
-
-        // sz=36 AND szCs=24 -> cs size honors the explicit szCs (12pt).
-        let body2 = body_from(
-            r#"<w:p><w:r><w:rPr><w:sz w:val="36"/><w:szCs w:val="24"/></w:rPr><w:t>x</w:t></w:r></w:p>"#,
-        );
-        let run2 = body2
-            .iter()
-            .find_map(|e| match e {
-                BodyElement::Paragraph(p) => p.runs.iter().find_map(|r| match r {
-                    DocRun::Text(t) => Some(t),
-                    _ => None,
-                }),
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(run2.font_size, 18.0);
-        assert_eq!(
-            run2.font_size_cs,
-            Some(12.0),
-            "explicit szCs wins over sz mirroring"
-        );
+    fn sz_never_sizes_a_complex_script_run() {
+        let size_cs = |properties: &str| {
+            let body = body_from(&format!(
+                r#"<w:p><w:r><w:rPr>{properties}</w:rPr><w:t>نبذة</w:t></w:r></w:p>"#
+            ));
+            match &body[0] {
+                BodyElement::Paragraph(p) => match &p.runs[0] {
+                    DocRun::Text(t) => (t.font_size, t.font_size_cs),
+                    other => panic!("text run expected, got {other:?}"),
+                },
+                other => panic!("paragraph expected, got {other:?}"),
+            }
+        };
+        let sz = r#"<w:sz w:val="36"/>"#;
+        let both = r#"<w:sz w:val="36"/><w:szCs w:val="24"/>"#;
+        assert_eq!(size_cs(sz), (18.0, None));
+        assert_eq!(size_cs(both), (18.0, Some(12.0)));
+        for flag in ["<w:rtl/>", "<w:cs/>"] {
+            assert_eq!(size_cs(&format!("{flag}{sz}")), (18.0, Some(10.0)));
+            assert_eq!(size_cs(&format!("{flag}{both}")), (18.0, Some(12.0)));
+        }
     }
 
     /// ECMA-376 §17.3.2.3 w:bCs, §17.3.2.17 w:iCs, §17.3.2.20 w:lang/@w:bidi —
@@ -26002,7 +26718,7 @@ mod rtl_tests {
                 <w:p><w:pPr><w:topLinePunct/></w:pPr><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>
                 <w:p><w:pPr><w:topLinePunct/></w:pPr><w:r><w:t>b</w:t></w:r></w:p>"#
             ),
-            vec![true, false, true, false, true, true, true, true, true, true, false]
+            vec![true, false, true, false, false, false, true, true, true, true, false]
         );
     }
 
@@ -29439,7 +30155,7 @@ mod anchor_image_relative_from_tests {
     }
 
     #[test]
-    fn word_chart_host_style_scope_retains_seventh_point_fallback() {
+    fn word_chart_host_style_scope_varies_the_sets_of_seven_points() {
         let theme = ThemeColors::parse(
             r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="Test"><a:dk1><a:srgbClr val="111111"/></a:dk1><a:lt1><a:srgbClr val="FEFEFE"/></a:lt1><a:accent1><a:srgbClr val="808080"/></a:accent1></a:clrScheme><a:fmtScheme name="Test"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst></a:fmtScheme></a:themeElements></a:theme>"#,
         );
@@ -29468,12 +30184,9 @@ mod anchor_image_relative_from_tests {
             .fill_colors
             .as_ref()
             .unwrap_or_else(|| panic!("point palette: {role:?}"));
-        assert_eq!(colors[0].as_deref(), Some("808080"));
-        assert_eq!(colors[6].as_deref(), None);
-        assert_eq!(
-            role.fill_semantic_fallback_indices.as_deref(),
-            Some(&[6][..])
-        );
+        // Seven points take two sets: 24 % darker, then 23 % lighter.
+        assert_eq!(colors[0].as_deref(), Some("717171"));
+        assert_eq!(colors[6].as_deref(), Some("A9A9A9"));
         // Direct point paint stays separate from the automatic palette so
         // the renderer can preserve its precedence at either host boundary.
         assert_eq!(
@@ -29963,6 +30676,57 @@ mod anchor_image_relative_from_tests {
             Some(ooxml_common::chart::ChartStyleFill::Image { image_path, .. })
                 if image_path == "word/media/theme-marker.png"
         ));
+    }
+
+    #[test]
+    fn docx_package_of_office_2007_reads_omitted_elements_its_own_way() {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+
+        let document_xml = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><w:body><w:p><w:r><w:drawing><wp:inline><wp:extent cx="4000000" cy="3000000"/><wp:docPr id="1" name="Chart 1"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="rIdChart"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>"#;
+        let document_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart1.xml"/></Relationships>"#;
+        let chart_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:order val="0"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser></c:lineChart></c:plotArea></c:chart></c:chartSpace>"#;
+        let app_xml = r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><AppVersion>12.0000</AppVersion></Properties>"#;
+        let read = |office_2007: bool| {
+            let mut bytes = Vec::new();
+            let mut writer = zip::ZipWriter::new(Cursor::new(&mut bytes));
+            crate::parser::write_test_content_types(&mut writer);
+            let mut parts = vec![
+                ("word/document.xml", document_xml),
+                ("word/_rels/document.xml.rels", document_rels),
+                ("word/charts/chart1.xml", chart_xml),
+            ];
+            if office_2007 {
+                parts.push(("docProps/app.xml", app_xml));
+            }
+            for (path, xml) in parts {
+                writer
+                    .start_file(path, SimpleFileOptions::default())
+                    .unwrap();
+                writer.write_all(xml.as_bytes()).unwrap();
+            }
+            writer.finish().unwrap();
+            let document = parse_from_bytes(&bytes).expect("DOCX package parses");
+            document
+                .body
+                .iter()
+                .find_map(|element| match element {
+                    BodyElement::Paragraph(paragraph) => {
+                        paragraph.runs.iter().find_map(|run| match run {
+                            DocRun::Chart(chart) => Some((
+                                chart.chart.date1904,
+                                chart.chart.show_data_labels_over_max,
+                                chart.chart.series[0].smooth,
+                            )),
+                            _ => None,
+                        })
+                    }
+                    _ => None,
+                })
+                .expect("classic chart run")
+        };
+        assert_eq!(read(false), (true, None, Some(true)));
+        assert_eq!(read(true), (false, Some(false), Some(false)));
     }
 
     #[test]
@@ -34686,6 +35450,32 @@ mod shape_preset_geometry_tests {
     }
 
     #[test]
+    fn unpainted_outline_keeps_its_authored_or_style_width() {
+        let width = |line: &str, style: &str| {
+            let shape = shape_with_sppr_and_style(
+                &format!(r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{line}"#),
+                style,
+                &theme_with_complete_line_style(),
+            );
+            (shape.stroke, shape.stroke_width)
+        };
+        let styled =
+            r#"<wps:style><a:lnRef idx="1"><a:srgbClr val="FF0000"/></a:lnRef></wps:style>"#;
+        assert_eq!(
+            width(r#"<a:ln w="6350"><a:noFill/></a:ln>"#, ""),
+            (None, 0.5)
+        );
+        assert_eq!(width(r#"<a:ln w="6350"/>"#, ""), (None, 0.5));
+        assert_eq!(width(r#"<a:ln><a:noFill/></a:ln>"#, ""), (None, 0.0));
+        let style_width = width("", styled).1;
+        assert!(style_width > 0.0);
+        assert_eq!(
+            width(r#"<a:ln><a:noFill/></a:ln>"#, styled),
+            (None, style_width)
+        );
+    }
+
+    #[test]
     fn local_gradient_line_paint_is_preserved_for_core_stroke_rendering() {
         let shape = shape_with_sppr_and_style(
             r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
@@ -38141,6 +38931,22 @@ mod numbering_marker_color_tests {
         assert_eq!(vanish(&mark), None);
     }
 
+    /// §17.3.2.24 — the label takes the `w:position` of its level's rPr, else
+    /// that of the paragraph mark.
+    #[test]
+    fn numbering_marker_carries_its_resolved_position() {
+        let position = |level: &str, mark: &str| {
+            let paragraph = bullet_para(level, "", mark, "");
+            paragraph.numbering.unwrap().font_facts.unwrap().position
+        };
+        let raised = r#"<w:rPr><w:position w:val="12"/></w:rPr>"#;
+        let unmoved = r#"<w:rPr><w:position w:val="0"/></w:rPr>"#;
+        assert_eq!(position("", ""), None);
+        assert_eq!(position("", raised), Some(6.0));
+        assert_eq!(position(unmoved, raised), None);
+        assert_eq!(position(raised, ""), Some(6.0));
+    }
+
     /// §17.13.5.18 — `w:ins` in the paragraph mark's rPr makes the label part of
     /// that insertion; `w:del` and an untracked mark do not.
     #[test]
@@ -40477,6 +41283,34 @@ mod streamed_body_equivalence_tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn mce_projection_keeps_paragraph_ids_of_an_ignorable_w14() {
+        // Word declares w14 Ignorable in the documents it saves. The paragraph
+        // identity survives, while a Choice requiring w14 still takes its
+        // Fallback and the w14:anchorId of a VML shape stays dropped.
+        let w14 = crate::xml_util::W14_NS;
+        let xml = format!(
+            r#"<w:document xmlns:w="{}" xmlns:mc="{}" xmlns:w14="{w14}" xmlns:v="urn:schemas-microsoft-com:vml" mc:Ignorable="w14"><w:body>
+                <w:p w14:paraId="1A2B3C4D"><w:r><w:t>Body</w:t></w:r></w:p>
+                <w:tbl><w:tr><w:tc><w:p w14:paraId="2B3C4D5E"><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+                <w:p><mc:AlternateContent><mc:Choice Requires="w14"><w:r><w:t>Choice</w:t></w:r></mc:Choice><mc:Fallback><w:r><w:t>Fallback</w:t></w:r></mc:Fallback></mc:AlternateContent></w:p>
+                <w:p><w:r><w:pict><v:rect w14:anchorId="3C4D5E6F" style="width:72pt;height:36pt"/></w:pict></w:r></w:p>
+                <w:sectPr/>
+            </w:body></w:document>"#,
+            wordprocessingml::TRANSITIONAL,
+            ooxml_common::bounded_xml::MCE_NS,
+        );
+        let document = parse_with(&build_docx(&xml), parse_streamed);
+        let body = serde_json::to_value(document.body).unwrap();
+        assert_eq!(body[0]["paragraphId"], "1A2B3C4D");
+        assert_eq!(
+            body[1]["rows"][0]["cells"][0]["content"][0]["paragraphId"],
+            "2B3C4D5E"
+        );
+        assert_eq!(body[2]["runs"][0]["text"], "Fallback");
+        assert!(!body[3].to_string().contains("unsupportedTextBoxBlock"));
     }
 
     #[test]

@@ -165,13 +165,16 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
       expect(kind(character), character).toBe('double');
     }
     // Double only for an em-wide glyph in an em-kana face.
-    for (const character of ['あ', 'ア', 'ー', '、', '。', '　', '々', 'Ω', 'α', 'Я', '─', '→', '※', '—', '‘']) {
+    for (const character of ['あ', 'ア', 'ー', '、', '。', '　', '々', 'Ω', 'α', 'Я', '─', '→', '※', '—', '‘', '①', 'Ⅲ', '㈱', '㎜', '㐂', '﨑', '𠮷']) {
       expect(kind(character), character).toBe('em-glyph');
     }
-    // Single: Latin-1, half-width kana, ASCII, U+FF60, the unmodelled
-    // U+2010/2020/2021 (issue #2621), U+0020 and unmeasured code points.
-    for (const character of ['A', '1', ' ', '±', '§', '¢', 'ｱ', '｠', '‐', '†', '‡', '−', '＂', '㐀', '가']) {
+    // Single: Latin-1 and other Latin letters, half-width kana, ASCII, U+FF60.
+    for (const character of ['A', '1', ' ', '±', '§', '¢', 'Š', '€', 'ｱ', '｠']) {
       expect(kind(character), character).toBe('single');
+    }
+    // None: the unmodelled U+2010/2020/2021 (issue #2621) and unmeasured ones.
+    for (const character of ['‐', '†', '‡', '−', '＂', '가']) {
+      expect(kind(character), character).toBeUndefined();
     }
   });
 
@@ -297,7 +300,7 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
     expect(long).toBeLessThan(5 * short);
   });
 
-  it('keeps single spacing and the quarter-em gap in vertical text', () => {
+  it('keeps single spacing in vertical text, in the automatic gap too', () => {
     const gapAndSpacing = (extra: Partial<LineLayoutEnvironment>) => buildSegments(
       [textRun('永', 1), textRun('H', 1, 'Em Face', { fontHint: undefined })],
       environment(true, { autoSpaceDE: true, ...extra }),
@@ -309,7 +312,7 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
       { verticalFrameLines: 'upright' as const, horizontalLineFlow: undefined },
       { verticalFrameLines: 'rotated' as const, horizontalLineFlow: undefined },
     ]) {
-      expect(gapAndSpacing(extra), JSON.stringify(extra)).toEqual([['永', 1, undefined], ['H', 1, 2.5]]);
+      expect(gapAndSpacing(extra), JSON.stringify(extra)).toEqual([['永', 1, undefined], ['H', 1, 2.75]]);
     }
     // Horizontal lines double both.
     expect(gapAndSpacing({})).toEqual([['永', 2, undefined], ['H', 1, 3]]);
@@ -335,16 +338,58 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
     expect(lineTexts(47.9)).toEqual(['永永永', '永']);
   });
 
-  it('adds a quarter of the East Asian side\'s grid delta and doubled spacing to the automatic gap', () => {
-    const gap = (enabled: boolean, extra: Partial<LineLayoutEnvironment> = {}) => buildSegments(
-      [textRun('永', 1), textRun('H', 1, 'Em Face', { fontHint: undefined })],
+  it('adds a quarter of the grid delta and the spacing of the character before it to the automatic gap', () => {
+    const runs = [textRun('永', 1), textRun('H', 2, 'Em Face', { fontHint: undefined })];
+    const gap = (enabled: boolean, extra: Partial<LineLayoutEnvironment> = {}, latinFirst = false) => buildSegments(
+      latinFirst ? [...runs].reverse() : runs,
       environment(enabled, { autoSpaceDE: true, ...extra }),
     ).filter((segment): segment is LayoutTextSeg => 'text' in segment)
       .map((segment) => segment.autoSpaceBeforePt);
-    // (10 + 2) / 4 and (10 - 0.5 + 2) / 4; without the setting a quarter em.
+    // (10 + 2 * 1) / 4 and (10 - 0.5 + 2 * 1) / 4; without the setting the
+    // spacing counts once.
     expect(gap(true)).toEqual([undefined, 3]);
     expect(gap(true, { linesAndCharsDeltaPt: -0.5 })).toEqual([undefined, 2.875]);
-    expect(gap(false, { linesAndCharsDeltaPt: -0.5 })).toEqual([undefined, 2.5]);
+    expect(gap(false, { linesAndCharsDeltaPt: -0.5 })).toEqual([undefined, 2.625]);
+    // After a Latin letter: (10 + 2 * 2) / 4 and (10 + 2) / 4.
+    expect(gap(true, {}, true)).toEqual([undefined, 3.5]);
+    expect(gap(false, {}, true)).toEqual([undefined, 3]);
+  });
+
+  it('gives single-width characters half of the charSpace of a linesAndChars grid', () => {
+    // WORD_BALANCED_LINES_AND_CHARS_GRID_DELTA, by the same classes. Every
+    // run is ten characters long.
+    const grid = { type: 'linesAndChars', linePitchPt: 12, charSpacePt: -1 };
+    const width = (text: string, charSpacing = 0, face = 'Em Face', enabled = true, covered = true, extra: Record<string, unknown> = {}) => {
+      const segments = buildSegments([textRun(text, charSpacing, face, extra)], environment(enabled, {
+        linesAndCharsDeltaPt: -1,
+        ...(covered ? {} : { layoutServices: coveredServices(measureContext(), () => false) }),
+      })).filter((segment): segment is LayoutTextSeg => 'text' in segment);
+      const context = measureContext();
+      context.font = face;
+      return segments.reduce((sum, segment) =>
+        sum + segAdvanceWidth(segment, context.measureText(segment.text).width, grid, 1), 0);
+    };
+    // Kana of 7 pt beside ideographs of 10 pt, and kana one em wide.
+    expect(width('永永永永永あいあいあ', 0, 'Proportional Face')).toBeCloseTo(5 * 9 + 5 * 6.5, 6);
+    expect(width('永永永永永あいあいあ')).toBeCloseTo(10 * 9, 6);
+    // With run spacing the double-width ones take it twice.
+    expect(width('永永永永永あいあいあ', 2, 'Proportional Face')).toBeCloseTo(5 * 13 + 5 * 8.5, 6);
+    // Without the setting every character takes the whole.
+    expect(width('永永永永永あいあいあ', 0, 'Proportional Face', false)).toBeCloseTo(5 * 9 + 5 * 6, 6);
+    // A circled digit one em wide follows the kana of its face.
+    expect(width('永①永')).toBeCloseTo(3 * 9, 6);
+    expect(width('永①永', 0, 'Proportional Face')).toBeCloseTo(2 * 9 + 9.5, 6);
+    // Latin-1 and half-width kana take half in every face.
+    expect(width('永±ｱ')).toBeCloseTo(9 + 2 * 4.5, 6);
+    // A half-width voicing mark is a character of its own (ｶ and ﾞ).
+    expect(width('永ｶﾞ')).toBeCloseTo(9 + 2 * 4.5, 6);
+    // Where no family of the route is known to draw them, the kana keep the
+    // whole.
+    expect(width('永あ', 0, 'Em Face', true, false)).toBeCloseTo(2 * 9, 6);
+    // Latin text of the high-ANSI slot takes half, its dash as well: the
+    // face that draws them has no kana.
+    expect(width('é—é', 0, 'Test Latin', true, true, { fontHint: undefined, fontFamilyEastAsia: 'Test Latin' }))
+      .toBeCloseTo(2 * 4.5 + 9.5, 6);
   });
 
   it('merges the adjustments of compatible runs for AutoFit sizing in linear time', () => {

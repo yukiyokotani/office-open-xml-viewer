@@ -39,6 +39,7 @@ import {
 } from '@silurus/ooxml-core';
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import {
+  archiveUnavailableError,
   decodeOoxmlResourceUsage,
   resourcePolicyForWasm,
   serializeWorkerError,
@@ -93,7 +94,7 @@ let source: WorkerWorksheetSourceOwner<XlsxArchive> | undefined;
 function executeArchive<T>(operation: (archive: WorkerWorksheetArchive) => T): T {
   if (source) return source.execute(operation);
   const archive = host.archive;
-  if (!archive) throw new Error('Workbook not loaded');
+  if (!archive) throw archiveUnavailableError('Workbook not loaded');
   return host.run(() => operation(archive));
 }
 function sourceUsage(): Uint8Array | undefined {
@@ -248,8 +249,6 @@ const fontResolverClient = new WorkerFontResolverClient(rawPost);
  *  Mime travels on the element, so the caller supplies it. */
 function getImage(path: string, mimeType: string): Promise<Blob> {
   return rawParts.get(path, mimeType, async () => {
-    const loaded = source?.cursor() ?? host.archive;
-    if (!loaded) throw new Error('Workbook not loaded');
     const bytes = executeArchive((archive) => archive.extract_image(path));
     return new Blob([bytes as BlobPart], { type: mimeType });
   });
@@ -626,8 +625,6 @@ self.onmessage = (e: MessageEvent<
         // this arm exists only for protocol parity with worker.ts. Raw bytes are
         // read straight from the retained archive (no mime needed for a byte
         // transfer).
-        const archive = source?.cursor() ?? host.archive;
-        if (!archive) throw new Error('Workbook not loaded');
         // wasm-bindgen returns an owned full-span Uint8Array; transfer its
         // standalone buffer directly, matching the parse worker contract.
         const bytes = executeArchive((current) => source

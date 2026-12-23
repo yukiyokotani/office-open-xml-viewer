@@ -18,7 +18,7 @@ function paragraph(count: number) {
     maxWidth: 200, firstIndent: 0, scale: 1, tabStops: [], fontFamilyClasses: {},
     tabOriginPx: 0, kinsoku: DEFAULT_KINSOKU_RULES, defaultTabPt: 36, marginRightPx: 200,
     baseRtl: false, isJustified: false, stretchLastLine: false, widthPolicy: 'bounded',
-    overflowPunct: true, passContext: { probeHeights: Array(count).fill(10) },
+    overflowPunct: true, lineEndIdeographicSpaceHangs: true, passContext: { probeHeights: Array(count).fill(10) },
     wrapCtx: { floats: [], paraX: 0, startPageY: 0, columnXPt: 0, columnWidthPt: 200,
       pageH: count * 10, lineBoxH: () => 10,
       lineWindow: ({ topYPt, paragraphXPt }) => ({ topYPt,

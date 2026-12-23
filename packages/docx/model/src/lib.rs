@@ -250,8 +250,28 @@ pub struct PageObjectStory {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum StreamedDocumentUnit {
-    Body { body: Vec<BodyElement> },
-    Complete { document: Box<Document> },
+    Body {
+        body: Vec<BodyElement>,
+    },
+    /// Body blocks of the final view, sent only when a tracked deletion
+    /// removes a paragraph mark or a table row: the view without markup is
+    /// then a document of its own (`final_view` in the DOCX parser).
+    FinalViewBody {
+        body: Vec<BodyElement>,
+    },
+    /// Body blocks of the final view that are the markup view's own: `count`
+    /// of its body elements, from index `start` on.
+    FinalViewUnchanged {
+        start: usize,
+        count: usize,
+    },
+    /// The final view's document, after its body blocks.
+    FinalViewComplete {
+        document: Box<Document>,
+    },
+    Complete {
+        document: Box<Document>,
+    },
 }
 
 #[cfg(test)]
@@ -269,6 +289,7 @@ mod serialization_tests {
         let document = Document {
             document_typography_settings: Some(DocumentTypographySettingsWire {
                 normal_style_font_size_pt: 11.0,
+                default_paragraph_style_id: None,
             }),
             ..Document::default()
         };
@@ -364,6 +385,10 @@ mod serialization_tests {
 #[serde(rename_all = "camelCase")]
 pub struct DocumentTypographySettingsWire {
     pub normal_style_font_size_pt: f64,
+    /// The style of a paragraph that names none: `w:default="1"` (ECMA-376
+    /// §17.7.4.17). Absent when the source states no style identities.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_paragraph_style_id: Option<String>,
 }
 
 #[derive(Serialize, Debug, Clone, Default)]
@@ -819,6 +844,23 @@ pub struct DocumentSettings {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub plain_table_row_pagination: bool,
+    /// The East Asian font of `w:docDefaults` (from `word/styles.xml`) is an
+    /// East Asian font by the document's own data: the theme's East Asian
+    /// slot, else the font table's character set or code pages, else the
+    /// script the name is written in. Word lays out justified Latin text
+    /// differently with such a default.
+    #[serde(
+        rename = "__eastAsianDefaultFont",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub east_asian_default_font: bool,
+    /// ECMA-376 Part 4 §14.8.3.56 `w:compat` / `w:wpJustification`: Word
+    /// narrows the text of a line to take a further word.
+    #[serde(
+        rename = "__wpJustification",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub wp_justification: bool,
 }
 
 /// Single track-changes event extracted from a body revision wrapper.
@@ -1268,6 +1310,11 @@ pub struct SectionPlacementWire {
     /// only to arrange two editing pages on one sheet (§§17.15.1.11/.13/.64).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page_orient: Option<String>,
+    /// word-section-mark-page-break: the section ends in a paragraph mark that
+    /// would stand alone on its page, because the source has nothing else
+    /// after the page break, or w:pageBreakBefore, that opens the page.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ending_mark_alone: bool,
 }
 
 /// See [`SectionPlacementWire::section_flow`].
@@ -1649,10 +1696,10 @@ pub struct DocParagraph {
     )]
     pub top_line_punct: bool,
     /// topLinePunct is on and the source paragraph holds content the
-    /// topLinePunct layout scope leaves out: a tab the renderer lays out
-    /// (`w:tab`, `w:ptab`, or U+0009 in run or deleted text), or field result
-    /// text (a simple field, any part of a complex field, or a complex field
-    /// carried over from an earlier paragraph), even where the runs do not keep
+    /// topLinePunct layout scope leaves out: a positional tab (`w:ptab`), or
+    /// field result text (a simple field, any part of a complex field, or a
+    /// complex field carried over from an earlier paragraph), even where the
+    /// runs do not keep
     /// it. Normalization splits a paragraph at page and column breaks
     /// (`split_para_on_page_breaks`) and every piece carries this fact of the
     /// whole source paragraph.
@@ -2078,6 +2125,13 @@ pub enum DocRun {
         /// ordinary break to the next line.
         #[serde(skip_serializing_if = "Option::is_none")]
         clear: Option<BreakClear>,
+        /// The break's own run font, which sizes a line that holds only a
+        /// `Line` break (docx layout `word-trailing-break-line-height`).
+        /// `None` where the text directly before the break has the same font,
+        /// and where a producer does not carry it: layout then takes the
+        /// nearest text's. No language: it does not size the line.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        font_facts: Option<Box<RunFontFacts>>,
     },
     Field(Box<FieldRun>),
     // Boxed: ShapeRun is by far the largest Run variant; boxing keeps the
@@ -2719,7 +2773,7 @@ pub struct ShapeRun {
     pub fill: Option<ShapeFill>,
     /// stroke hex. None = no stroke.
     pub stroke: Option<String>,
-    /// stroke width in pt.
+    /// stroke width in pt, also of an outline that is not painted.
     #[serde(skip_serializing_if = "is_zero_f64")]
     pub stroke_width: f64,
     /// Authored non-solid DrawingML line paint.
@@ -3232,6 +3286,10 @@ pub struct RunFontFacts {
     pub lang_bidi_automatic: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kerning: Option<f64>,
+    /// Paragraph-mark, numbering-marker and break facts only: ECMA-376 §17.3.2.24
+    /// `w:position` (pt, positive raises).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<f64>,
 }
 
 #[derive(Serialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -3343,6 +3401,11 @@ pub struct RubyGuideRunTypographyWire {
 #[serde(rename_all = "camelCase")]
 pub struct RubyTypographyWire {
     pub align: TypographyValueWire<String>,
+    /// The resolved size of the run that holds the `w:ruby`, for
+    /// `rightVertical` only: Word narrows that base by a share of it, not of
+    /// the base's own size.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_font_size_pt: Option<f64>,
     pub base_font_size_pt: TypographyValueWire<f64>,
     pub raise_pt: TypographyValueWire<f64>,
     pub language: TypographyValueWire<String>,
@@ -3585,6 +3648,13 @@ pub struct TextRun {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub ruby_base_continuation: bool,
+    /// The run is one §17.3.3.30 w:sym character, whose code belongs to its
+    /// font and names no letter. The same code written in w:t is ordinary text.
+    #[serde(
+        rename = "__symbolCharacter",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub symbol_character: bool,
     /// An explicit advance in points for every U+0020 in this run, replacing
     /// the space glyph's own advance as a width that horizontal scaling does
     /// not change (character spacing still applies). DOCX never sets it; other producers set it

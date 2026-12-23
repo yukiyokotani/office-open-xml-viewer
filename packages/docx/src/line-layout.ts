@@ -9,24 +9,25 @@ import { type DocGridCtx, type LayoutLine, type LayoutSeg, type LineBoundary, ty
 import { DEFAULT_TAB_PT, hasRtlDecimalTabCapability, type BidiTabOrderPolicy } from './line-breaker/tabs.js';
 import { runLineBreakerPass, type LineFitWidth } from './line-breaker/pass-driver.js';
 import type { CjkClosingMarkHang, OverflowPunctuation } from './layout/line-compatibility.js';
+import type { JustifiedGapCharacters } from './text-distribute.js';
 export { type LineBoundary, type LayoutTextSeg, type LayoutTabSeg, type LayoutImageSeg, type LayoutMathSeg, type LayoutLineBreak, type LayoutSeg, type LayoutLine, type WrapLayoutCtx, type DocGridCtx, type LineLayoutEnvironment } from './line-breaker/model.js';
 export { gridCharDeltaPx, eaGlyphCount, gridSegDeltaPx, segmentCharacterGridDeltaPx, charSpacingDeltaPx, condensedSpacingMayFloor, condensedClusterFloorPx, type NaturalClusterAdvance, type CondensedAdvanceUnits, effectiveCharacterSpacingPt, punctuationCompressionTotalPt, widthBalanceSpaceAdjustmentTotalPt, widthBalanceSpaceAdjustmentForTextPt, slicedPunctuationCompressions, charScaleFactor, segLetterSpacingPx, segAdvanceWidth, type SnapToCharsClass, snapToCharsClass, snapToCharsAllocatedWidthPx, isGridLineRule } from './line-breaker/advance.js';
 export { rubyAscentReservePx } from './line-breaker/ruby-metrics.js';
 export { quoteAll, ARABIC_TAIL_SANS, sansTail, serifTail, fontFamilyNormalizeCache, fontFamilyPitchesByClasses, fontFamilyCharsetsByClasses, fontClassesWithPitches, normalizeFontFamily, normalizeFontFamilyUncached, normalizeFontFamilyStack, buildFont, segmentIntendedSingleLinePx, segmentEastAsiaFloorSingleLinePx, getDefaultFontSize, getDefaultFontFamily } from './line-breaker/font-routes.js';
 export { docGridLineCells, eastAsianGridCountSinglePx, lineBoxHeight, emptyLineNaturalPx, type MarkLineMetrics, paragraphMarkLineMetrics, paragraphMarkLineHeight, lineBelowBaselinePx, paragraphMarkBelowBaselinePt } from './line-breaker/line-metrics.js';
-export { splitSmallCapsCase, type NoteNumbering, formatNoteNumber, findNearbyFontSize, resolveFieldText, hasCJKBreakOpportunity, isRtlBidiLang, splitByComplexScript, splitByEastAsia, splitDigitGroups, splitTextForLayout } from './line-breaker/text-runs.js';
+export { splitSmallCapsCase, type NoteNumbering, formatNoteNumber, resolveFieldText, hasCJKBreakOpportunity, rtlNumbers, splitByComplexScript, splitByEastAsia, digitSlices, splitTextForLayout } from './line-breaker/text-runs.js';
 export { fitCJKPrefix } from './line-breaker/fit-search.js';
 export { KinsokuTablesUnsafeStop } from './line-breaker/pass-operations.js';
 export { DEFAULT_TAB_PT, resolveDefaultTabPt, type BidiTabItem, type BidiTabResult, layoutBidiTabStops } from './line-breaker/tabs.js';
 export { buildSegments, keepsWordLineBoxes } from './line-breaker/segment-builder.js';
 
-/** WORD_JUSTIFIED_INTERWORD_COMPRESSION for the paragraph; the object form
- * also says whether a line-end U+3000 hangs from the visible fit
- * (WORD_LINE_END_SPACE_HANGS: not with wordWrap off). */
+/** WORD_JUSTIFIED_INTERWORD_COMPRESSION for the paragraph. */
 export type JustifiedCompressionOption = boolean | Readonly<{
-  lineEndIdeographicSpaceHangs: boolean;
   /** No positive-expansion plan: acquire gap work only for contraction. */
   admissionOnly?: boolean;
+  /** Lines with East Asian text follow WORD_MODE15_JUSTIFIED_SHARES; the
+   * characters whose boundaries count there. */
+  shares?: JustifiedGapCharacters;
 }>;
 
 export function layoutLines(
@@ -57,6 +58,7 @@ export function layoutLines(
   lineEdgeRules?: KinsokuRules,
   internalLimitScale?: number,
   kinsokuTablesStop?: boolean,
+  lineEndIdeographicSpaceHangs?: boolean,
 ): LayoutLine[];
 
 export function layoutLines(
@@ -123,6 +125,8 @@ export function layoutLines(
   // stops: every pass of its wrap convergence breaks the same lines, where
   // with exclusions the final pass alone decides.
   kinsokuTablesStop = false,
+  // WORD_IDEOGRAPHIC_SPACE_LINE_END: false where w:wordWrap is off.
+  lineEndIdeographicSpaceHangs = true,
   passContext?: Readonly<{
     probeHeights: readonly number[] | null;
     decimalOrder?: LineOrderResolver;
@@ -175,6 +179,7 @@ export function layoutLines(
       lineEdgeRules,
       internalLimitScale,
       kinsokuTablesStop && wrapCtx?.hasExclusions !== true,
+      lineEndIdeographicSpaceHangs,
       { probeHeights, probeFloors, probeLeadings, preparedFloatWrap, decimalOrder },
     );
     // DrawingML wrap=none (§21.1.2.1.1) removes only the automatic break at the
@@ -187,8 +192,10 @@ export function layoutLines(
       ? undefined
       : prepareFloatWrap(wrapCtx.floats);
     const lines = convergeLineWrap(
-      (probeHeights, probeFloors, probeLeadings) => runPass(probeHeights, preparedFloatWrap, probeFloors,
-        probeLeadings),
+      (probeHeights, probeFloors, probeLeadings) => {
+        const passLines = runPass(probeHeights, preparedFloatWrap, probeFloors, probeLeadings);
+        return wrapCtx.resolveLines?.(passLines) ?? passLines;
+      },
       (line) => wrapCtx.lineBoxH(
         line.ascent,
         line.descent,
@@ -196,7 +203,7 @@ export function layoutLines(
         line.intendedSingle,
         line.eastAsian,
         line.gridCountSingle,
-        line.uniformPositionAuto,
+        line.positionAuto,
         line.inlinePictureTextSingle,
         line.latinGridCountSingle,
       ),
@@ -214,7 +221,7 @@ export function layoutLines(
         topYPt: line.topY!,
         advancePt: advances?.[index] ?? wrapCtx.lineBoxH(
           line.ascent, line.descent, line.hasRuby, line.intendedSingle,
-          line.eastAsian, line.gridCountSingle, line.uniformPositionAuto,
+          line.eastAsian, line.gridCountSingle, line.positionAuto,
           line.inlinePictureTextSingle, line.latinGridCountSingle,
         ),
       }),
@@ -228,9 +235,8 @@ export function layoutLines(
     justifiedCompression: justifiedCompression !== false,
     justifiedCompressionAdmissionOnly: typeof justifiedCompression === 'object'
       && justifiedCompression.admissionOnly === true,
-    lineEndIdeographicSpaceHangs: typeof justifiedCompression === 'object'
-      ? justifiedCompression.lineEndIdeographicSpaceHangs
-      : justifiedCompression,
+    justifiedShares: typeof justifiedCompression === 'object' ? justifiedCompression.shares : undefined,
+    lineEndIdeographicSpaceHangs,
     ...(lineFit ? { lineFit } : {}),
     ...(cjkClosingMarkHang ? { cjkClosingMarkHang } : {}), internalLimitScale, passContext,
     ...(kinsokuTablesStop ? { kinsokuTablesStop } : {}),

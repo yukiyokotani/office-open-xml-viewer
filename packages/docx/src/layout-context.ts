@@ -23,7 +23,7 @@ import {
   establishedDocumentKinsoku,
 } from './layout/line-compatibility.js';
 import type { NumberingMarkerGeometry } from './layout/numbering-marker.js';
-import type { SectionFlow } from './layout/types.js';
+import type { SectionFlow, UprightResourceOrientation } from './layout/types.js';
 import type {
   BodyElement,
   ColumnGeom,
@@ -114,6 +114,8 @@ export interface StoryContext {
    * turns it (WORD_VERTICAL_LINE_CENTRED_BOX frame lines): tbRlV keeps East
    * Asian glyphs upright, tbRl and btLr turn every glyph. */
   readonly verticalCell?: 'rotated' | 'upright';
+  /** wordRotatedCellInlinePictureTurn of such a cell. */
+  readonly verticalCellPictureTurn?: UprightResourceOrientation;
   /** A text-box story whose outermost host is a header or footer
    * (`word-header-footer-off-line-grid`). */
   readonly headerFooterHosted?: true;
@@ -126,10 +128,12 @@ export interface StoryContext {
    * and footnote story roots carry it; entering a cell keeps it only in the
    * main body and only while the cell is horizontal, an upright physical
    * table in a vertical section drops it, and every other story (footers,
-   * endnotes, note separators, text boxes) and every fallback context starts
-   * without it, keeping the previous (v0.89) overflowPunct behaviour.
+   * endnotes, note separators, turned text boxes) and every fallback
+   * context starts without it, keeping the previous (v0.89) overflowPunct
+   * behaviour. `'none'` in an unturned text box, which hangs no mark, as a
+   * table cell.
    */
-  readonly closingMarkHangAdmitted?: true;
+  readonly closingMarkHangAdmitted?: true | 'none';
   /** Independent main-body-root provenance. Paragraph measurement applies
    * the mode, axes and content gate in wordInlineDrawingRunLeadingApplies. */
   readonly inlineObjectRunLeadingAdmitted?: true;
@@ -193,6 +197,8 @@ export interface CharacterGridPolicy {
   /** Full character pitch: Normal-style font size plus w:docGrid/@w:charSpace. */
   readonly pitchPt: number | null;
   readonly deltaPt: number;
+  /** The cells fill the text width (WORD_SNAP_TO_CHARS_CELLS_FILL_WIDTH). */
+  readonly cellsFillWidth?: true;
 }
 
 export interface RightIndentGridPolicy {
@@ -240,6 +246,10 @@ export interface ParagraphLayoutContext {
   readonly overflowPunct?: OverflowPunctuation;
   /** WORD_JUSTIFICATION_PUNCTUATION_HANG; absent outside its measured scope. */
   readonly cjkClosingMarkHang?: CjkClosingMarkHang;
+  /** The paragraph stands in a table cell or a text box, whose edge clips a
+   * mark past the band: where the policy above still hangs one there, the
+   * line keeps it inside. */
+  readonly clipsHangingMark?: true;
   /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION; absent outside its measured scope. */
   readonly topLinePunct?: true;
   /** ECMA-376 §17.3.1.45 wordWrap; present only when disabled. */
@@ -293,7 +303,7 @@ export function resolveDocumentLayoutSettings(
   // and direct layout callers. Preparing source/frame adjacency here keeps
   // the frozen pagination kernel free of migration setup and caller preconditions.
   const compat = buildDocxCompatProfile(document.settings as DocxCompatSettingsInput | undefined);
-  prepareBodyFrameMetadata(document.body, compat.paragraphBorderBoxSplitsOnEdgeChange);
+  prepareBodyFrameMetadata(document.body, compat);
   return {
     ...wordDocumentKinsoku(document.settings),
     establishedKinsoku: establishedDocumentKinsoku(document.settings),
@@ -562,6 +572,10 @@ function resolveParagraphLayoutContextFor(
       pitchPt: characterPitchPt != null && characterPitchPt > 0
         ? characterPitchPt
         : null,
+      ...(section.grid.kind === 'snapToChars' && !baseRtl
+        && (settings.compat.snapToCharsCellsFillWidth || (story.story === 'textbox'
+          && story.containers.length === 0 && !story.quarterTurned && !story.withinRotatedFrame))
+        ? { cellsFillWidth: true as const } : {}),
     },
     rightIndentGrid: {
       pitchPt: rightIndentPitchPt != null && rightIndentPitchPt > 0
@@ -572,7 +586,8 @@ function resolveParagraphLayoutContextFor(
     },
     physicalIndentLeftPt: baseRtl ? paragraph.indentRight : paragraph.indentLeft,
     physicalIndentRightPt: baseRtl ? paragraph.indentLeft : paragraph.indentRight,
-    firstIndentPt: rtlHangingSuffTabMarker ? 0 : paragraph.indentFirst,
+    // WORD_INLINE_BREAK_CONTINUATION: the piece's first line is no first line.
+    firstIndentPt: rtlHangingSuffTabMarker || paragraph.continuesParagraph === true ? 0 : paragraph.indentFirst,
     lineSpacing: paragraph.lineSpacing,
     spaceBeforePt: paragraph.spaceBefore,
     spaceAfterPt: paragraph.spaceAfter,
@@ -612,40 +627,43 @@ function resolveParagraphLayoutContextFor(
     // class: an ordinary (non-frame), left-to-right paragraph of an admitted
     // story position (StoryContext.closingMarkHangAdmitted) in a horizontal
     // section, with overflowPunct on and a measured alignment. A table cell
-    // never hangs the mark.
+    // and a text box never hang the mark.
     ...withCjkClosingMarkHang(wordCjkClosingMarkHang(
       paragraph.alignment,
-      story.closingMarkHangAdmitted === true
+      story.closingMarkHangAdmitted !== undefined
         && paragraph.framePr == null
         && paragraph.overflowPunct !== false
         && !baseRtl
         && section.textDirection === 'lrTb'
         && section.sectionFlow === undefined,
-      insideTableCell,
+      insideTableCell || story.closingMarkHangAdmitted === 'none',
       // The retained paragraph fact only admits the ON hanging extension.
       // Paragraph-OFF edge policy is resolved independently above.
       paragraph.kinsoku === false,
       settings.compat.cjkClosingMarkHangProfile,
       settings.kinsoku.enabled,
       paragraphOffAdmitted,
+      section.grid.kind === 'snapToChars',
     ), (!isSectionLineGrid(section.grid.kind) && !characterGridActive)
+      || (section.grid.kind === 'snapToChars' && settings.compat.cjkClosingMarkHangProfile === 'mode15')
       || (paragraphOffAdmitted && paragraph.kinsoku === false)),
     ...(paragraph.topLinePunct === true && wordTopLinePunctuationInScope({
       story: story.story,
-      nested: story.containers.length > 0 || story.headerFooterHosted === true,
+      headerFooter: story.headerFooterHosted === true,
       framed: paragraph.framePr != null,
       rtl: baseRtl,
-      horizontal: section.textDirection === 'lrTb' && section.sectionFlow === undefined,
+      horizontal: section.textDirection === 'lrTb' && section.sectionFlow === undefined
+        && story.quarterTurned !== true && story.withinRotatedFrame !== true && story.verticalCell === undefined
+        && !story.containers.some((container) => container.nonHorizontalFlow),
       grid: section.grid.kind,
-      tabs: paragraph.runs.some((run) => run.type === 'ptab'
-        || (run.type === 'text' && (run as DocxTextRun).text.includes('\t'))
-        || (run.type === 'field' && run.fallbackText.includes('\t'))),
+      positionalTabs: paragraph.runs.some((run) => run.type === 'ptab'),
       fields: (paragraph.complexFieldBoundaries?.length ?? 0) > 0
         || paragraph.runs.some((run) => run.type === 'field'),
       sourceExcluded: paragraph.__topLinePunctSourceExcluded === true,
       kashida: paragraph.alignment === 'lowKashida' || paragraph.alignment === 'mediumKashida'
         || paragraph.alignment === 'highKashida',
     }) ? { topLinePunct: true as const } : {}),
+    ...(insideTableCell || story.story === 'textbox' ? { clipsHangingMark: true as const } : {}),
     ...(paragraph.wordWrap === false ? { wordWrap: false as const } : {}),
     ...(paragraph.endsAtHardBreak === true ? { endsAtHardBreak: true as const } : {}),
     mathDefJc: settings.mathDefJc,

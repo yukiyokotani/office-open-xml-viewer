@@ -175,6 +175,8 @@ export function servedFontLineMetrics(
             ...(otherLine ? { otherClassLine: Object.freeze({ farEastCodePage: otherFarEast, ...otherLine }) } : {}),
             // The parsed class: grid allocation reads it.
             farEastCodePage: instance.farEastCodePage,
+            ...(instance.averageCharWidthRatio === undefined ? {}
+              : { averageCharWidthRatio: instance.averageCharWidthRatio }),
             lineHeightRatio: line.lineHeightRatio,
             designAscentRatio: line.designAscentRatio,
             designDescentRatio: line.designDescentRatio,

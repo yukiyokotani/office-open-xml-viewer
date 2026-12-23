@@ -94,12 +94,6 @@ function sourceSlice(segment: LayoutTextSeg, source: LayoutTextSeg, start: numbe
     text: source.text.slice(start, end),
     ...slicedTextMetadata(source, start, end),
     seaBreaks: windowSeaBreaks(source.seaBreaks, start, end),
-    // The paragraph-final ideographic spaces (prepareBreakQueue) end the
-    // source: only the piece reaching its end holds them.
-    paragraphFinalIdeographicSpaceTail: end < source.text.length ? undefined : source.paragraphFinalIdeographicSpaceTail,
-    paragraphFinalIdeographicSpaceLocalCount: end < source.text.length ? undefined : source.paragraphFinalIdeographicSpaceLocalCount,
-    paragraphFinalIdeographicSpaceCount: end < source.text.length ? undefined : source.paragraphFinalIdeographicSpaceCount,
-    paragraphFinalIdeographicSpaceTailStart: end < source.text.length ? undefined : source.paragraphFinalIdeographicSpaceTailStart,
     measuredWidth: 0,
     overlongWindow: undefined,
   };

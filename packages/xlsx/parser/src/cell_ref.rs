@@ -10,7 +10,7 @@ use crate::types::*;
 /// §18.18.76 describe the reference grammar, not a canonicalization rule), but
 /// Excel itself treats `A10:A1` and `A1:A10` as the identical range — the UI
 /// re-displays a reversed typed range in top-left/bottom-right order. Callers
-/// throughout this module (`extract_range_values`, dimension math) assume
+/// throughout the parser (`extract_range_values`, dimension math) assume
 /// `bottom >= top` and `right >= left` and compute spans via unsigned
 /// subtraction; an un-normalized reversed range (e.g. a crafted `<xm:f>` of
 /// `A10:A1`) underflows that subtraction — silently wrapping in a release

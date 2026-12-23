@@ -60,7 +60,7 @@ function paragraph(runs: string, { top = true, bandPt, pPr = '' }: { top?: boole
   return `<w:p><w:pPr>${top ? '<w:topLinePunct/>' : ''}${pPr}${indent}</w:pPr>${runs}</w:p>`;
 }
 
-function layout(body: string, sectPr = '', settings?: string) {
+function layout(body: string, sectPr = '', settings?: string, numbering?: string) {
   const document = `<w:document xmlns:w="${W}" xmlns:r="${R}" xmlns:m="${M}" xmlns:wp="${WP}" xmlns:a="${A}" xmlns:pic="${PIC}">`
     + `<w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>`
     + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
@@ -72,15 +72,18 @@ function layout(body: string, sectPr = '', settings?: string) {
       + '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>'
       + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
       + (settings === undefined ? '' : '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>')
+      + (numbering === undefined ? '' : '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>')
       + '</Types>')],
     ['_rels/.rels', xml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
       + `<Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`)],
     ['word/_rels/document.xml.rels', xml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
       + `<Relationship Id="rIdImg" Type="${rel}/image" Target="media/p.png"/>`
       + (settings === undefined ? '' : `<Relationship Id="rIdSet" Type="${rel}/settings" Target="settings.xml"/>`)
+      + (numbering === undefined ? '' : `<Relationship Id="rIdNum" Type="${rel}/numbering" Target="numbering.xml"/>`)
       + '</Relationships>')],
     ['word/document.xml', xml(document)],
     ...(settings === undefined ? [] : [['word/settings.xml', xml(`<w:settings xmlns:w="${W}">${settings}</w:settings>`)] as [string, Uint8Array]]),
+    ...(numbering === undefined ? [] : [['word/numbering.xml', xml(numbering)] as [string, Uint8Array]]),
     ['word/media/p.png', PNG],
   ])));
   let model: DocxDocumentModel;
@@ -178,13 +181,67 @@ describe('topLinePunct through the parser and layout', () => {
   });
 
   it('leaves a right-to-left run alone in a left-to-right paragraph', () => {
-    expect(markStart(paragraph(run('（乙乙', 'ja-JP', '<w:rtl/>')))).toEqual({ xPt: 0, line: 0 });
+    // The run reads from the right: its bracket stands after the two characters.
+    expect(markStart(paragraph(run('（乙乙', 'ja-JP', '<w:rtl/><w:szCs w:val="40"/>')))).toEqual({ xPt: 20, line: 0 });
   });
 
-  it('keeps the tab exclusion of the source paragraph across a page break', () => {
+  it('keeps the positional tab exclusion of the source paragraph across a page break', () => {
+    const positional = '<w:r><w:ptab w:relativeTo="margin" w:alignment="left" w:leader="none"/></w:r>';
     expect(markStart(paragraph(run('甲') + pageBreak + run('（乙乙')), '（', 1)).toEqual({ xPt: -5, line: 0 });
-    expect(markStart(paragraph(run('甲') + tab + run('甲') + pageBreak + run('（乙乙')), '（', 1))
+    expect(markStart(paragraph(run('甲') + positional + run('甲') + pageBreak + run('（乙乙')), '（', 1))
       .toEqual({ xPt: 0, line: 0 });
+  });
+
+  it('leaves the stops of a tab in their places', () => {
+    const pPr = '<w:tabs><w:tab w:val="left" w:pos="1200"/></w:tabs>';
+    const text = paragraph(run('（甲') + tab + run('乙'), { pPr });
+    expect(markStart(text)).toEqual({ xPt: -5, line: 0 });
+    expect(markStart(text, '乙')).toEqual({ xPt: 60, line: 0 });
+    // A mark after a tab does not start the line.
+    expect(markStart(paragraph(tab + run('（乙'), { pPr }))).toEqual({ xPt: 60, line: 0 });
+    // One cell more fits before the stop: the text starts half a cell early.
+    expect(markStart(paragraph(run('（甲甲甲甲甲') + tab + run('乙'), { pPr }), '乙')).toEqual({ xPt: 60, line: 0 });
+  });
+
+  it('compresses in a table cell, and an AutoFit column needs half a cell less', () => {
+    const table = (cell: string, layoutType: string) => '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/>'
+      + `<w:tblLayout w:type="${layoutType}"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar></w:tblPr>`
+      + '<w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid><w:tr>'
+      + `<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/></w:tcPr>${cell}</w:tc>`
+      + `<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/></w:tcPr>${paragraph(run('丁'))}</w:tc></w:tr></w:tbl>${paragraph('')}`;
+    const laidOut = (top: boolean, layoutType: string) => {
+      const node = layout(table(paragraph(run('（乙乙'), { top }), layoutType))[0]!.layers.body.find((item) => item.kind === 'table');
+      if (node?.kind !== 'table') throw new Error('no table');
+      const cell = node.rows[0]!.cells[0]!.blocks[0]!.layout;
+      const piece = cell.kind === 'paragraph' ? cell.lines[0]!.placements[0] : undefined;
+      return { xPt: piece?.kind === 'text' ? piece.origin.xPt : NaN, columnPt: node.columnWidthsPt[0]! };
+    };
+    expect(laidOut(true, 'fixed').xPt - laidOut(false, 'fixed').xPt).toBe(-5);
+    expect(laidOut(true, 'autofit')).toEqual({ xPt: -5, columnPt: 25 });
+    expect(laidOut(false, 'autofit')).toEqual({ xPt: 0, columnPt: 30 });
+  });
+
+  it.each(['tab', 'space', 'nothing'] as const)('keeps the list label where the line starts and moves the text (suffix %s)', (suff) => {
+    const numbering = `<w:numbering xmlns:w="${W}"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>`
+      + `<w:suff w:val="${suff}"/><w:lvlText w:val="%1."/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="800" w:hanging="800"/></w:pPr></w:lvl></w:abstractNum>`
+      + '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>';
+    const starts = (top: boolean, jc: string) => {
+      const pPr = `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:jc w:val="${jc}"/>`;
+      const page = layout(`<w:p><w:pPr>${top ? '<w:topLinePunct/>' : ''}${pPr}</w:pPr>${run('（一二）')}</w:p>`, '', undefined, numbering)[0]!;
+      const node = page.layers.body.find((item) => item.kind === 'paragraph');
+      if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+      return ['1.', '（'].map((start) => {
+        const piece = node.lines[0]!.placements.find((item) => item.kind === 'text' && item.text.startsWith(start));
+        if (piece?.kind !== 'text') throw new Error(`no ${start}`);
+        return piece.origin.xPt;
+      });
+    };
+    const moved = (jc: string) => starts(true, jc).map((at, index) => at - starts(false, jc)[index]!);
+    // The line is half a cell (5pt) shorter: the text starts that much
+    // earlier and the alignment shares the rest.
+    expect(moved('left')).toEqual([0, -5]);
+    expect(moved('center')).toEqual([2.5, -2.5]);
+    expect(moved('right')).toEqual([5, 0]);
   });
 
   it('leaves a line beside a float alone', () => {
@@ -207,8 +264,9 @@ describe('topLinePunct through the parser and layout', () => {
     expect(markStart(paragraph(fitted))).toEqual({ xPt: 0, line: 0 });
   });
 
-  it('leaves a run with any authored character spacing alone', () => {
-    expect(markStart(paragraph(run('（乙乙', 'ja-JP', '<w:spacing w:val="0"/>')))).toEqual({ xPt: 0, line: 0 });
+  it('gives half of the spaced cell where the run has character spacing', () => {
+    expect(markStart(paragraph(run('（乙乙', 'ja-JP', '<w:spacing w:val="0"/>')))).toEqual({ xPt: -5, line: 0 });
+    expect(markStart(paragraph(run('（乙乙', 'ja-JP', '<w:spacing w:val="40"/>')))).toEqual({ xPt: -6, line: 0 });
   });
 
   it('gives kinsoku retraction no half cell beside a float', () => {
@@ -218,10 +276,6 @@ describe('topLinePunct through the parser and layout', () => {
     expect(texts).not.toContain('（');
     expect(texts).toEqual(lineTexts(paragraph(picture(0, 100) + run('甲甲（') + run('ABC') + run(' 甲'),
       { bandPt: 136, top: false })));
-  });
-
-  it('counts a tab character in run text across a page break', () => {
-    expect(markStart(paragraph(run('甲\t甲') + pageBreak + run('（乙乙')), '（', 1)).toEqual({ xPt: 0, line: 0 });
   });
 
   it('leaves a paragraph with field result text alone', () => {
@@ -306,16 +360,15 @@ describe('topLinePunct through the parser and layout', () => {
     expect(lineContents(body(36, true))).not.toEqual(lineContents(body(36, false)));
   });
 
-  it('leaves a justified mode-15 line led by a zero-width space at the plain measure (known gap)', () => {
-    // Justified admission takes the ZWSP and the opener as one candidate
-    // before the line-start decision sees the opener, so the line is laid
-    // out in the plain measure, as without the rule: under-compression.
+  it('gives a justified mode-15 line led by a zero-width space the half cell of its opener', () => {
+    // （甲 乙 is 5pt narrower with the rule and then fits its 36pt band.
     const mode15 = '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>';
     const rPr = (extra = '') => `<w:rPr>${extra}<w:sz w:val="40"/><w:lang w:val="en-US" w:eastAsia="ja-JP"/></w:rPr>`;
     const body = (top: boolean) => `<w:p><w:pPr>${top ? '<w:topLinePunct/>' : ''}<w:ind w:right="8640"/><w:jc w:val="both"/></w:pPr>`
       + `<w:r>${rPr('<w:b/>')}<w:t>​</w:t></w:r><w:r>${rPr()}<w:t xml:space="preserve">（甲 </w:t></w:r>`
       + `<w:r>${rPr()}<w:t>乙</w:t></w:r></w:p>`;
-    expect(lineContents(body(true), mode15)).toEqual(lineContents(body(false), mode15));
+    expect(lineContents(body(true), mode15)).toEqual(['\u200b（甲 乙']);
+    expect(lineContents(body(false), mode15)).toEqual(['\u200b（甲 ', '乙']);
   });
 
   it('compresses only a mark that is a grapheme cluster of its own', () => {
@@ -357,7 +410,7 @@ describe('topLinePunct through the parser and layout', () => {
     ['a keycap sequence (wider than without the rule)', [text('（甲甲甲'), mark('#️⃣')], 39],
     ['a regional-indicator pair (wider than without the rule)', [text('（甲甲甲'), mark('\u{1f1ef}\u{1f1f5}')], 39],
     ['a zero-width space after an opener (wider than without the rule)', [opener4, mark('​'), text('甲')], 39],
-    ['seventeen regional indicators in their own run', [opener4, mark('\u{1f1ef}'.repeat(17))], 39],
+    ['seventeen regional indicators in their own run (wider than without the rule)', [opener4, mark('\u{1f1ef}'.repeat(17))], 39],
     ['an opener moved down with a non-breaking hyphen unit (wider than without the rule)', [text('甲甲'), text('（', 40, '<w:b/>'),
       { kind: 'whole', text: '-乙', xml: run('乙').replace('<w:t xml:space="preserve">', '<w:noBreakHyphen/><w:t xml:space="preserve">') }, text('甲')], 36],
     ['an opener in its own run before a Latin word (wider than without the rule)', [text('甲甲甲'), text('（', 40, '<w:b/>'), text('ABC'), text(' 甲')], 36],

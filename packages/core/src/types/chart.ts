@@ -171,7 +171,9 @@ export interface ChartSeries {
   /** Built-in worksheet number-format ID of the category source. Kept
    * separately because ID 14 is locale-sensitive, unlike a literal m/d/yy. */
   catFormatBuiltinId?: number | null;
-  /** Per-point category/X formats from `<c:pt@formatCode>`. */
+  /** Per-point category/X formats (`<c:pt@formatCode>`), present only where
+   * they differ. `General` is a format of its own; null leaves the point in
+   * the format of the whole source (`catFormatCode`, else General). */
   catFormatCodes?: (string | null)[] | null;
   /**
    * `<c:marker><c:symbol val>` (ECMA-376 §21.2.2.32) — point marker shape.
@@ -245,9 +247,9 @@ export interface ChartSeries {
   /**
    * `<c:ser><c:smooth val>` (ECMA-376 §21.2.2.194) — line/area series flag
    * requesting a smoothed (spline) curve through the points instead of straight
-   * segments. Only consulted for the line and area families (scatter carries its
-   * smoothing in `ChartModel.scatterStyle`). null/undefined/false = straight
-   * polyline (the default; byte-stable for series that never set it).
+   * segments. false = straight. null/undefined = straight, or for a scatter
+   * series what `ChartModel.scatterStyle` says. The OOXML parser sets true for a
+   * line or scatter series without the element, as Office draws it.
    */
   smooth?: boolean | null;
   /**
@@ -654,7 +656,7 @@ export interface ChartPlotGroup {
   barDirection?: string | null;
   scatterStyle?: string | null;
   radarStyle?: string | null;
-  /** Group-local `<c:varyColors>`; point domains must not depend on siblings. */
+  /** `<c:varyColors>` of this group; `chartSeriesVariesByPoint` says when it applies. */
   varyColors?: boolean | null;
   gapWidth?: number | null;
   overlap?: number | null;
@@ -795,8 +797,7 @@ export interface ChartSurfaceBandFormat {
 }
 
 /** Numeric `c:style` dataPoint3D roles resolved in the semantic Surface-band
- * index domain. Pattern palettes are count-independent; Table 5 Fade palettes
- * retain one bounded role for each evidenced 1..48 band count. */
+ * index domain, one for each band count from 1 to 48. `fixed` serves every count. */
 export interface ChartClassicSurfaceBandStyles {
   fixed?: ChartExElementStyle | null;
   byBandCount?: Array<ChartExElementStyle | null> | null;
@@ -1270,6 +1271,9 @@ export interface ChartModel {
    */
   catAxisMin?: number | null;
   catAxisMax?: number | null;
+  /** `<c:title><c:overlay>` of the chart title (ECMA-376 §21.2.2.132): the title
+   *  is painted over the plot and takes no room of the automatic layout. */
+  titleOverlay?: boolean | null;
   /**
    * `<c:title><c:layout><c:manualLayout>` (ECMA-376 §21.2.2.27) absolute
    * placement for the chart title.
@@ -1291,7 +1295,7 @@ export interface ChartModel {
   /**
    * `<c:scatterChart><c:scatterStyle val>` (ECMA-376 §21.2.2.42). Drives
    * whether scatter charts connect points with lines and whether those
-   * lines are smoothed. Values: "marker" (markers only — Excel default
+   * lines are smoothed in a series that has no `smooth` of its own. Values: "marker" (markers only — Excel default
    * "Scatter"), "line" / "lineMarker" (straight segments), "smooth" /
    * "smoothMarker" (cubic Bézier through points), "lineNoMarker",
    * "smoothNoMarker". null = renderer default ("marker"). Only consulted
@@ -1339,6 +1343,10 @@ export interface ChartModel {
    * category labels and value-axis tick labels. Omitted/false ⇒ 1900 system.
    * Note: per §21.2.2.38 the element's `val` defaults to true when present but
    * the attribute is omitted, so `<c:date1904/>` alone means date1904=true.
+   * Word and PowerPoint read an absent element as 1904 too (measured on date
+   * axes only), except in files of Office 2007.
+   * An xlsx chart carries the date system of its workbook instead: Excel
+   * ignores the element.
    */
   date1904?: boolean;
   /**
@@ -1360,6 +1368,12 @@ export interface ChartModel {
    * historical fixed −90° (canvas up) start.
    */
   firstSliceAngle?: number | null;
+  /** The slices of a pie or ring run counter-clockwise from `firstSliceAngle`.
+   *  Only OpenDocument has this direction. */
+  counterClockwise?: boolean;
+  /** Of the areas that are not stacked, the first series is painted last. Only
+   *  OpenDocument charts have this order. */
+  firstAreaInFront?: boolean;
   /**
    * `<c:chartSpace><c:chart><c:dispBlanksAs val>` (ECMA-376 §21.2.2.42,
    * `ST_DispBlanksAs` §21.2.3.10) — how blank (null) cells are plotted on
@@ -1376,9 +1390,10 @@ export interface ChartModel {
    */
   dispBlanksAs?: string | null;
   /**
-   * `<c:chart><c:showDLblsOverMax>` (ECMA-376 §21.2.2.180). When true,
-   * labels whose plotted value exceeds the effective value-axis maximum remain
-   * visible. A missing element or explicit false suppresses those labels.
+   * `<c:chart><c:showDLblsOverMax>` (ECMA-376 §21.2.2.180). False
+   * hides the labels that stand beyond the range of the value axis, on either
+   * side. Absent means true, except in files of Office 2007, for which the
+   * parsers state false, and in 3-D charts.
    */
   showDataLabelsOverMax?: boolean | null;
   // ── Axis scale model (CH6) ───────────────────────────────────────────────
@@ -1466,6 +1481,10 @@ export interface ChartModel {
    * calendar slots rather than assigning every source point an ordinal slot.
    */
   catAxisIsDate?: boolean | null;
+  /** The application chooses between a category and a date axis by the data
+   * (`<c:catAx>` without `<c:auto val="0">`, §21.2.2.7): a date axis where the
+   * categories are dates. */
+  catAxisAutoType?: boolean;
   /** `<c:dateAx><c:baseTimeUnit val>` (`days` by schema default). */
   catAxisBaseTimeUnit?: 'days' | 'months' | 'years' | string | null;
   /** `<c:dateAx><c:majorTimeUnit val>` (`days` by schema default). */
@@ -1608,9 +1627,13 @@ export interface ChartModel {
    * renderer then falls back to its own `CHART_PALETTE`.
    */
   chartexAccents?: string[] | null;
-  /** Total color set resolved from the linked Chart Colors part. */
+  /**
+   * Colors of the automatically colored objects, resolved from the linked
+   * Chart Colors part with its method already applied: an object takes the
+   * entry at its index modulo the length.
+   */
   chartexColorPalette?: Array<string | null> | null;
-  /** `<cs:colorStyle meth>`; unknown methods have `cycle` semantics. */
+  /** Authored `<cs:colorStyle meth>`, already applied to `chartexColorPalette`. */
   chartexColorStyleMethod?: string | null;
   /**
    * Bounded effective paint recipes for every paint-bearing linked Chart
@@ -2126,9 +2149,11 @@ export interface SecondaryValueAxis {
   /** The axis is a `<c:dateAx>` (only when used as `secondaryCatAxis`): its
    *  categories follow its own date scale. */
   dateAxis?: boolean | null;
+  /** As `ChartModel.catAxisAutoType`, for `secondaryCatAxis`. */
+  autoType?: boolean;
   /** `<c:valAx><c:crossBetween>` (§21.2.2.32) of a secondary value axis. */
   crossBetween?: 'between' | 'midCat' | string | null;
-  /** The deleted axis shares the primary category axis's position and was
+  /** The axis shares the primary category axis's position and was
    *  paired with it through the chart groups' axis IDs (only when used as
    *  `secondaryCatAxis`): the form Excel writes for a secondary-axis combo.
    *  Absent when the axis sits on another side and was resolved by position. */

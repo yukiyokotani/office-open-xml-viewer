@@ -47,7 +47,7 @@ describe('cssFontStack — Arabic faces keep the Arabic chain (regression)', () 
     // generic, so none of them draws or sizes it; Han, Kana and Hangul text
     // reaches the CJK chain before the generic.
     const latin = cssFontStack('Cambria', 'Cambria', 'jp', 'Latin', undefined, ROMAN);
-    expect(latin.startsWith('"Cambria", "Noto Serif", serif, ')).toBe(true);
+    expect(latin.startsWith('"Cambria", "Noto Serif", "Times New Roman", serif, ')).toBe(true);
     for (const text of ['A一', 'Aあ', 'A한']) {
       const cjk = cssFontStack('Cambria', 'Cambria', 'jp', text, undefined, ROMAN);
       expect(cjk.indexOf('"Noto Serif JP"'), text).toBeLessThan(cjk.indexOf(', serif'));
@@ -310,29 +310,38 @@ describe('buildFont — style encoded in a face name', () => {
     expect(buildFont(false, false, 24, 'Courier-Bold', rc)).toMatch(/^700 24px /);
   });
 
+  it('names the Latin face for Latin text and not for the East Asian slot', () => {
+    const rc = { themeMajorFont: null, themeMinorFont: null, dpr: 1, cjkFallback: 'jp' as const };
+    expect(buildFont(false, false, 20, 'Aptos', rc, 'Latin')).toMatch(/^20px "Aptos", "Noto Sans", "Arial", sans-serif, /);
+    expect(buildFont(false, false, 20, 'Aptos', rc, '漢', undefined, true)).toMatch(/^20px "Aptos", "Noto Sans", "Noto Sans JP", /);
+    expect(buildFont(false, false, 20, 'Aptos', rc, '漢', undefined, true)).not.toContain('"Arial"');
+    // A face recorded as Japanese (charset 0x80) keeps its own generic.
+    expect(buildFont(false, false, 20, '游ゴシック', rc, 'Latin', { charset: '-128' })).not.toContain('"Arial"');
+  });
+
   it('gives the generic hard default the library fallback groups of its class', () => {
     // Every font slot empty: the parser's hard default is the CSS generic
     // (text.rs HARD_DEFAULT_LATIN_FACE), which draws Latin text. Script text
     // still reaches its library fallback ahead of the generic.
     const rc = { themeMajorFont: null, themeMinorFont: null, dpr: 1 };
     expect(buildFont(false, false, 20, 'sans-serif', rc, 'Latin'))
-      .toBe('20px sans-serif, "Noto Sans", "Noto Sans Hebrew", "Noto Sans Thai", "Noto Sans Devanagari"');
+      .toBe('20px "Arial", sans-serif, "Noto Sans", "Noto Sans Hebrew", "Noto Sans Thai", "Noto Sans Devanagari"');
     expect(buildFont(false, false, 20, 'sans-serif', rc, '\u05e9\u05dc\u05d5\u05dd'))
-      .toBe('20px "Noto Sans Hebrew", sans-serif, "Noto Sans", "Noto Sans Thai", "Noto Sans Devanagari"');
+      .toBe('20px "Noto Sans Hebrew", "Arial", sans-serif, "Noto Sans", "Noto Sans Thai", "Noto Sans Devanagari"');
     expect(buildFont(false, false, 20, 'sans-serif', rc, '\u0645\u0631\u062d\u0628\u0627'))
-      .toContain('"Noto Sans Arabic", sans-serif');
+      .toContain('"Noto Sans Arabic", "Arial", sans-serif');
     expect(buildFont(false, false, 20, 'serif', rc, '\u05e9'))
-      .toBe('20px "Noto Serif Hebrew", serif, "Noto Serif"');
+      .toBe('20px "Noto Serif Hebrew", "Times New Roman", serif, "Noto Serif"');
     // An empty regional chain (Hong Kong serif) adds nothing and leads nothing.
     expect(buildFont(false, false, 20, 'serif', { ...rc, cjkFallback: 'hk' as const }, 'A\u6f22'))
-      .toBe('20px serif, "Noto Serif", "Noto Serif Hebrew"');
+      .toBe('20px "Times New Roman", serif, "Noto Serif", "Noto Serif Hebrew"');
     // Han keeps the Latin face ahead of the generic, as before.
     expect(buildFont(false, false, 20, 'sans-serif', { ...rc, cjkFallback: 'jp' as const }, '\u6f22'))
-      .toMatch(/^20px "Noto Sans", "Noto Sans JP", .*sans-serif/);
-    expect(buildFont(false, false, 20, 'monospace', rc, '\u05e9')).toBe('20px monospace');
+      .toMatch(/^20px "Noto Sans", "Arial", "Noto Sans JP", .*sans-serif/);
+    expect(buildFont(false, false, 20, 'monospace', rc, '\u05e9')).toBe('20px "Courier New", monospace');
     // A monospace generic keeps the regional CJK chain ahead of it for Han.
     expect(buildFont(false, false, 20, 'monospace', { ...rc, cjkFallback: 'jp' as const }, '\u6f22'))
-      .toMatch(/^20px "Noto Sans JP", .*monospace$/);
+      .toMatch(/^20px "Courier New", "Noto Sans JP", .*monospace$/);
   });
 
   it('lets an explicit bold run override a named Medium face', () => {

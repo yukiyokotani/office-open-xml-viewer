@@ -30,13 +30,17 @@ import {
 import type { ParagraphLayoutSource, ParagraphShapeRun, ParagraphImageRun } from './layout/text.js';
 import type { WrapOracle } from './layout/float-wrap-oracle.js';
 import type { ClearBreakQuery } from './layout/float-wrap.js';
-import type { NumberingMarkerShapeInput, WritingMode } from './layout/types.js';
+import type { NumberingMarkerShapeInput, UprightResourceOrientation, WritingMode } from './layout/types.js';
 import { wordEmptyMarkMinimumStartWidthPx } from './layout/compatibility.js';
 import { compatOf } from './layout/compat-profile.js';
 import {
+  WORD_ANCHOR_LINE_HEIGHT,
   WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION,
   WORD_PICTURE_BULLET_LINE_PARTICIPATION,
+  WORD_TAB_ONLY_LINE_MARK_HEIGHT,
+  WORD_TRAILING_BREAK_LINE_HEIGHT,
   wordJustifiedInterwordCompressionApplies,
+  wordJustifiedSharesApply,
   wordJustifiedLineFit,
   wordUnmarkedArabicKashidaChargesSourceSpace,
   wordInlineDrawingRunLeadingApplies,
@@ -44,9 +48,14 @@ import {
   wordExactLineBaselineOffsetPt,
   wholeGridExtent,
   wordCharacterSpacingKeepsPunctuationCells,
-  wordJustifiedPunctuationOnDemandApplies,
+  wordJustifiedSpaceMaximumNeedsFace,
+  wordPunctuationOnDemand,
+  wordSnapToCharsCellPt,
 } from './layout/line-compatibility.js';
+import { justifiedGapCharacters } from './text-distribute.js';
 import { LayoutInvariantError } from './layout/diagnostics.js';
+import { FLOAT_OVERLAP_EPS } from './layout/floats.js';
+import { WORD_SPACE_BEFORE_BELOW_FLOAT } from './layout/anchor-compatibility.js';
 import type { MeasurementTextContext } from './layout/measurement-capabilities.js';
 
 export type { LineLayoutEnvironment } from './line-layout.js';
@@ -77,6 +86,8 @@ export interface ParagraphMeasurementEnvironment extends LineLayoutEnvironment {
   /** WrapLayoutCtx.numberingFirstLine for a numbered paragraph's first line. */
   readonly numberingFirstLine?: NonNullable<WrapLayoutCtx['numberingFirstLine']>;
   readonly firstLineNumberingMarkerBox?: Readonly<{ ascentPt: number; descentPt: number; intendedSinglePt?: number }>;
+  /** pt — w:position of the numbering marker (WORD_NUMBERING_MARKER_POSITION). */
+  readonly numberingMarkerPositionPt?: number;
   /** Display height of a sized picture-bullet marker, which stands on the
    * paragraph's first baseline (see `markerMetric` in the line breaker). */
   readonly firstLinePictureMarkerHeightPt?: number;
@@ -87,6 +98,9 @@ export interface ParagraphMeasurementEnvironment extends LineLayoutEnvironment {
   readonly verticalPageFrame?: boolean;
   /** Text flows along a turned text box or cell independently of the section. */
   readonly nonHorizontalContainerFlow?: true;
+  /** StoryContext.verticalCellPictureTurn. It decides extents only: cell
+   * paint (CanvasPaintContext.textBoxVerticalMode) turns the picture itself. */
+  readonly verticalCellPictureTurn?: UprightResourceOrientation;
   /** The story is a horizontal box inside a turned box, or turned by its own shape rotation. */
   readonly withinRotatedFrame?: true;
 }
@@ -109,6 +123,10 @@ export interface ParagraphPlacement {
    *  break, the only one it can change. */
   readonly clearStopYPt?: number;
   readonly suppressSpaceBefore: boolean;
+  /** A body paragraph with w:keepLines: which of its lines WORD_KEEP_LINES_PICTURE_STRIPS
+   * keeps in one strip: `afterFirst` for the first paragraph of a page or column,
+   * else all of them, on a page of the given height. */
+  readonly keepsLinesInStrip?: 'afterFirst' | Readonly<{ pageExtentPt?: number }>;
   readonly wrap?: WrapOracle;
   /** DrawingML wrap=none: keep the real alignment band, allow inline overflow. */
   readonly noWrap?: boolean;
@@ -200,6 +218,35 @@ function snapParagraphLineToGrid(heightPt: number, grid: DocGridCtx): number {
   return wholeGridExtent(heightPt, pitchPt);
 }
 
+/** The item a floating object leaves in the lines of its paragraph. */
+function isFloatingAnchor(segment: LayoutSeg): boolean {
+  return 'imagePath' in segment ? segment.anchor : 'text' in segment && segment.floatingAnchor === true;
+}
+
+function isFloatingObjectRun(run: ParagraphLayoutSource['runs'][number]): boolean {
+  return run.type === 'anchorHost' || ('anchorAcquisitionInput' in run && run.anchorAcquisitionInput !== undefined)
+    || ((run.type === 'image' || run.type === 'chart') && run.anchor === true)
+    || (run.type === 'shape' && run.inline !== true);
+}
+
+/** Whether the paragraph's own visible mark ends its last line. The parser
+ * splits a body paragraph at a page or column break, and each piece keeps the
+ * mark's properties; elsewhere the break stays among the runs, without a line
+ * of its own. A hidden mark (§17.3.2.41) ends no line either. */
+function paragraphMarkEndsLastLine(
+  paragraph: ParagraphLayoutSource & { readonly markVanish?: boolean },
+  context: ParagraphLayoutContext,
+): boolean {
+  if (context.endsAtHardBreak === true || paragraph.markVanish === true) return false;
+  for (let index = paragraph.runs.length - 1; index >= 0; index -= 1) {
+    const run = paragraph.runs[index]!;
+    if (run.type === 'break') return run.breakType === 'line';
+    if (isFloatingObjectRun(run)) continue;
+    if (run.type !== 'ptab' && !(run.type === 'text' && /^\t*$/u.test(run.text))) return true;
+  }
+  return true;
+}
+
 export function measureParagraph(
   paragraph: ParagraphLayoutSource,
   context: ParagraphLayoutContext,
@@ -212,6 +259,9 @@ export function measureParagraph(
   },
 ): MeasuredParagraph {
   const grid = paragraphGrid(context);
+  if (context.characterGrid.cellsFillWidth && !placement.noWrap && grid.characterPitchPt) {
+    grid.characterPitchPt = wordSnapToCharsCellPt(placement.availableWidthPt, grid.characterPitchPt);
+  }
   const compat = compatOf(environment);
   const rightGridAdjustmentPt = paragraphGridRightAdjustmentPt(
     context,
@@ -228,6 +278,7 @@ export function measureParagraph(
   // WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT (decided by parser-model on the
   // paragraph's siblings): a hidden paragraph holding only floating drawings
   // joins the next paragraph and owns no spacing or line of its own.
+  const verticalLine = environment.verticalCJK === true || environment.verticalFrameLines !== undefined;
   const joinsNext = (paragraph as Readonly<{ joinsNextParagraph?: boolean }>).joinsNextParagraph === true;
   const requestedSpaceBeforePt = joinsNext ? 0 : context.spaceBeforePt;
   const requestedSpaceAfterPt = joinsNext ? 0 : context.spaceAfterPt;
@@ -279,6 +330,19 @@ export function measureParagraph(
     });
   }
 
+  // WORD_SPACE_BEFORE_BELOW_FLOAT: a first line that floats moved down takes
+  // the paragraph with it, so the paragraph is measured again from where that
+  // line came to be. Every restart lies below the float that caused it, so
+  // the restarts end with the floats below the paragraph.
+  void WORD_SPACE_BEFORE_BELOW_FLOAT;
+  const spaceBeforeFollowsFloat = compat.spaceBeforeFollowsFloatPush && placement.wrap !== undefined
+    && !continuation && !placement.suppressSpaceBefore && requestedSpaceBeforePt > 0;
+  const naturalFirstLineTopPt = placement.startYPt + requestedSpaceBeforePt;
+  const restartedAt = (startYPt: number): MeasuredParagraph => ({
+    ...measureParagraph(paragraph, context, { ...placement, startYPt }, measurer, environment, continuation),
+    placement: recordedPlacement,
+  });
+
   // Windows Word 16.0 #1884 controls (Arial 10pt / Times New Roman 12pt
   // marks; 6-20pt Symbol bullets and Arial numbers; exact 12/18/30, atLeast
   // 18/30/60, auto 1/1.5/2): an empty item's text marker joins its mark line
@@ -294,51 +358,61 @@ export function measureParagraph(
     && environment.verticalPageFrame !== true && !environment.nonHorizontalContainerFlow
     && (environment.layoutServices?.text.libreOfficeLineBoxes !== true || keepsWordLineBoxes(paragraph.runs))
     ? wordExactLineBaselineOffsetPt(lineSpacing) : undefined;
+  // WORD_NUMBERING_MARKER_POSITION: the marker stands at its own w:position.
+  const markerPositionPt = environment.numberingMarkerPositionPt ?? 0;
+  const markPositionPt = verticalLine ? 0 : environment.paragraphMarkShapeInput?.positionPt ?? 0;
   const textMarkerAscentPt = !continuation && firstLinePictureMarkerHeightPt === undefined
-    && compat.specifiedTextLineBoxMode15
+    && (compat.specifiedTextLineBoxMode15 || markerPositionPt !== markPositionPt)
     && !context.lineGrid.active && !context.hasRuby
     // Outside the horizontal rule the earlier numbered-mark controls cover 12–30pt.
     && !(exactMarkBaselinePt === undefined && lineSpacing?.rule === 'exact'
       && (lineSpacing.value < 12 || lineSpacing.value > 30))
-    ? environment.markOnlyTextMarkerAscentPt : undefined;
+    && environment.markOnlyTextMarkerAscentPt !== undefined
+    // As if the mark, whose position then moves both, were not moved; the
+    // ascent of a picture below likewise.
+    ? environment.markOnlyTextMarkerAscentPt + markerPositionPt - markPositionPt : undefined;
   const textMarkerMarkBelowBaselinePt = (advancePt: number, ascentPt: number, descentPt: number) => {
     const spacing = context.lineSpacing;
     if (spacing?.rule === 'exact' && spacing.value > 0) return advancePt / 5;
     if (spacing?.rule === 'atLeast') return Math.min(advancePt, descentPt);
     return Math.max(0, advancePt - ascentPt);
   };
+  const markPictureAscentPt = firstLinePictureMarkerHeightPt === undefined
+    ? undefined : firstLinePictureMarkerHeightPt - markPositionPt;
+  // Beside drawings the gap alone decides (WORD_SQUARE_WRAP_GAP).
+  const markStartWidthPt = placement.wrap?.statesLeastGaps === true
+    ? 0 : wordEmptyMarkMinimumStartWidthPx(getDefaultFontSize(paragraph), 1);
   // `emptyMark`: the paragraph has no content at all. A mark line that only
   // carries wrap-float anchors is not an empty paragraph mark.
+  const markLineMetrics = (emptyMark: boolean, minimumAscentPt: number) => paragraphMarkLineMetrics(
+    paragraph,
+    1,
+    grid,
+    context.hasRuby,
+    markUsesEastAsianGrid,
+    measurer.context,
+    fontFamilyClasses,
+    context.lineSpacing,
+    environment.resolvedLocalFonts,
+    environment.layoutServices?.text,
+    environment.paragraphMarkShapeInput,
+    compat.useFeLayout,
+    minimumAscentPt,
+    emptyMark,
+    verticalLine,
+    markPositionPt,
+  );
   const measureMarkOnly = (emptyMark: boolean): MeasuredParagraph => {
     let markTopPt = cursorPt;
-    const markMetrics = paragraphMarkLineMetrics(
-      paragraph,
-      1,
-      grid,
-      context.hasRuby,
-      markUsesEastAsianGrid,
-      measurer.context,
-      fontFamilyClasses,
-      context.lineSpacing,
-      environment.resolvedLocalFonts,
-      environment.layoutServices?.text,
-      environment.paragraphMarkShapeInput,
-      compat.useFeLayout,
-      firstLinePictureMarkerHeightPt ?? textMarkerAscentPt ?? 0,
-      emptyMark,
-      environment.verticalCJK === true || environment.verticalFrameLines !== undefined,
-    );
+    const markMetrics = markLineMetrics(emptyMark, markPictureAscentPt ?? textMarkerAscentPt ?? 0);
     const markAdvancePt = joinsNext && !emptyMark ? 0 : markMetrics.advancePx;
     let markWrapBounds: MeasuredParagraph['markWrapBounds'];
     let markNumberingLeadingEdgePt: number | undefined;
     if (placement.wrap) {
       const window = placement.wrap.lineWindow({
         topYPt: markTopPt,
-        minimumStartWidthPt: getDefaultFontSize(paragraph),
-        squareMinimumStartWidthPt: wordEmptyMarkMinimumStartWidthPx(
-          getDefaultFontSize(paragraph),
-          1,
-        ),
+        minimumStartWidthPt: markStartWidthPt,
+        squareMinimumStartWidthPt: markStartWidthPt,
         probeHeightPt: markAdvancePt,
         paragraphXPt,
         maximumWidthPt: paragraphWidthPt,
@@ -349,6 +423,7 @@ export function measureParagraph(
         ...((paragraph as { readonly __indentsFromFloats?: boolean }).__indentsFromFloats === true
           ? { indentsFromFloats: true } : {}),
       });
+      if (spaceBeforeFollowsFloat && window.topYPt > naturalFirstLineTopPt + FLOAT_OVERLAP_EPS) return restartedAt(window.topYPt);
       markTopPt = window.topYPt;
       const numbering = environment.numberingFirstLine;
       if (numbering && !continuation) {
@@ -424,16 +499,25 @@ export function measureParagraph(
 
   const segments = buildSegments(paragraph.runs, {
     ...environment,
-    closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context, environment),
+    closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context),
+    paragraphHasRuby: context.hasRuby,
+    ...(paragraph.defaultFontSize !== undefined ? { paragraphRun: {
+      fontSize: paragraph.defaultFontSize,
+      fontFamily: paragraph.defaultFontFamily ?? null,
+      fontFamilyEastAsia: paragraph.defaultFontFamilyEastAsia ?? undefined,
+    } } : {}),
     characterSpacingKeepsPunctuationCells:
       wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.alignment),
-    punctuationCompressionOnDemand: wordJustifiedPunctuationOnDemandApplies(
+    punctuationCompressionOnDemand: wordPunctuationOnDemand(
       { ...environment, compat: compatOf(environment) },
       paragraph.alignment,
       context.characterGrid.active && context.characterGrid.kind === 'snapToChars',
     ),
+    ...(wordJustifiedSpaceMaximumNeedsFace(compatOf(environment), paragraph.alignment)
+      ? { justifiedSpaceMaximumNeedsFace: true } : {}),
     ...(context.topLinePunct === true ? { topLinePunct: true } : {}),
-    uprightResourceOrientation: uprightResourceOrientation(environment.verticalPageFrame, environment.pageWritingMode),
+    uprightResourceOrientation: environment.verticalCellPictureTurn
+      ?? uprightResourceOrientation(environment.verticalPageFrame, environment.pageWritingMode),
     lineSpacing: context.lineSpacing,
     lineGridActive: context.lineGrid.active,
     characterGridActive: context.characterGrid.active,
@@ -446,6 +530,17 @@ export function measureParagraph(
     kinsoku: context.kinsoku,
   });
   if (segments.length === 0) return measureMarkOnly(true);
+  // WORD_TAB_ONLY_LINE_MARK_HEIGHT was not measured on a line that a page or
+  // column break ends: its tabs keep their em boxes, beside anchors too.
+  const markEndsLastLine = !context.hasRuby && paragraphMarkEndsLastLine(paragraph, context);
+  if (!markEndsLastLine) {
+    for (let index = segments.length - 1; index >= 0; index -= 1) {
+      const segment = segments[index]!;
+      if (isFloatingAnchor(segment)) continue;
+      if (!('isTab' in segment)) break;
+      delete segment.runCharacter;
+    }
+  }
   if (segments.some((segment) => horizontalRuleOf(paragraph, segment) !== undefined)) {
     expandHorizontalRuleLines(segments, paragraph, {
       continuation: continuation !== undefined,
@@ -545,6 +640,41 @@ export function measureParagraph(
   // reserve cannot determine either a probe band or the next physical origin.
   const specifiedParagraph = specifiedTextParagraphIsHomogeneous(paragraph,
     context.lineGrid.active || !compat.specifiedTextLineBoxMode15);
+  /** WORD_TAB_ONLY_LINE_MARK_HEIGHT, WORD_ANCHOR_LINE_HEIGHT: the
+   * paragraph's last line, holding only tabs and floating objects' anchors in
+   * every fragment a float splits it into, is as high as an empty paragraph's
+   * mark line, and so is the empty line after a final manual break
+   * (WORD_TRAILING_BREAK_LINE_HEIGHT). Resolved on the lines of each breaker pass, so that float
+   * probes, allocation and placement read the same line. A ruby paragraph
+   * keeps its uniform allocation (word-ruby-paragraph-uniform-line-advance),
+   * and a line that the mark does not end the box of its tabs or anchors. */
+  const resolveMarkLine = (lines: LayoutLine[]): LayoutLine[] => {
+    const last = lines.at(-1);
+    if (!last || !markEndsLastLine || last.endsWithBreak === true
+      || last.consumedEnd?.segIndex !== segments.length) return lines;
+    let start = lines.length - 1;
+    while (start > 0 && last.physicalLineIndex !== undefined
+      && lines[start - 1]!.physicalLineIndex === last.physicalLineIndex) start -= 1;
+    const fragments = lines.slice(start);
+    const openedByBreak = start > 0 ? lines[start - 1]!.endsWithBreak === true
+      : continuation?.boundary?.trailingEmptyLine === true;
+    if ((!openedByBreak && fragments.every((line) => line.segments.length === 0))
+      || !fragments.every((line) => line.segments.every((segment) => segment.listLabel === undefined
+        && ('isTab' in segment || isFloatingAnchor(segment))))
+      || (environment.layoutServices?.text.libreOfficeLineBoxes === true && !keepsWordLineBoxes(paragraph.runs))) {
+      return lines;
+    }
+    void WORD_TAB_ONLY_LINE_MARK_HEIGHT;
+    void WORD_ANCHOR_LINE_HEIGHT;
+    void WORD_TRAILING_BREAK_LINE_HEIGHT;
+    const mark = markLineMetrics(true, start === 0 ? markPictureAscentPt ?? 0 : 0);
+    return [...lines.slice(0, start), ...fragments.map((line): LayoutLine => ({
+      ...line,
+      ascent: mark.ascentPx, descent: mark.descentPx, intendedSingle: mark.intendedSinglePx,
+      visibleAscent: mark.ascentPx, visibleDescent: mark.descentPx, visibleIntendedSingle: mark.intendedSinglePx,
+      markAdvance: mark.advancePx,
+    }))];
+  };
   const allocateLines = (lines: readonly LayoutLine[]) => {
     // `word-ruby-paragraph-uniform-line-advance`
     let uniformRubyAdvancePt = context.hasRuby
@@ -579,7 +709,8 @@ export function measureParagraph(
           && line.physicalLineIndex === markerFragment.physicalLineIndex));
     for (const [lineIndex, fragment] of lines.entries()) {
       const firstPhysicalLine = holdsPictureMarker(fragment, lineIndex);
-      const originalLine = firstPhysicalLine && lineIndex !== 0
+      // The mark's box already holds the bullet.
+      const originalLine = firstPhysicalLine && lineIndex !== 0 && fragment.markAdvance === undefined
         ? {
             ...fragment,
             ascent: Math.max(fragment.ascent, pictureMarkerHeightPt!),
@@ -611,10 +742,10 @@ export function measureParagraph(
           || (windowsMarkerUnion && context.lineSpacing.rule === 'atLeast')
           || (context.lineSpacing.rule === 'auto' && context.lineSpacing.value >= 1))
         && !context.hasRuby
-        && !originalLine.uniformPositionAuto && !originalLine.inlinePictureTextSingle
+        && !originalLine.inlinePictureTextSingle
         ? environment.firstLineNumberingMarkerBox : undefined;
-      const markerAscent = markerBox?.ascentPt;
-      const markerDescent = markerBox?.descentPt;
+      const markerAscent = markerBox && markerBox.ascentPt + markerPositionPt;
+      const markerDescent = markerBox && markerBox.descentPt - markerPositionPt;
       const line = markerAscentOnly
         ? (markerAscent !== undefined && Number.isFinite(markerAscent)
           && markerAscent > originalLine.ascent
@@ -659,9 +790,11 @@ export function measureParagraph(
         : undefined;
       // Automatic multiples add the text's own leading to the raised box; an
       // atLeast line takes the larger of its minimum and that box (below).
-      let advancePt = specified ? specified.advancePt
+      let advancePt = fragment.markAdvance !== undefined && line === fragment ? fragment.markAdvance
+        : specified ? specified.advancePt
         : markerRaisesBox && context.lineSpacing?.rule !== 'atLeast'
-        ? markerNaturalPt + textSinglePt * ((context.lineSpacing?.value ?? 1) - 1)
+        ? markerNaturalPt + (originalLine.positionAuto?.normalSinglePx ?? textSinglePt)
+          * ((context.lineSpacing?.value ?? 1) - 1)
         : context.hasRuby
         ? uniformRubyAdvancePt
         : lineBoxHeight(
@@ -677,7 +810,7 @@ export function measureParagraph(
             line.eastAsian ?? false,
             pictureMarkerGridCountPt ?? line.gridCountSingle,
             undefined,
-            line.uniformPositionAuto,
+            line.positionAuto,
             line.inlinePictureTextSingle,
             line.latinGridCountSingle,
           );
@@ -707,7 +840,8 @@ export function measureParagraph(
   const wrapContext: WrapLayoutCtx | undefined = placement.wrap
     ? {
         startPageY: cursorPt,
-        preservePre15AnchorLine: compat.preservePre15AnchorLine,
+         keepsHead: segments.some((segment) => 'isTab' in segment),
+         resolveLines: resolveMarkLine,
         resolveLineAdvances: (lines) => allocateLines(lines).allocations.map(line => line.advancePt),
         paraX: paragraphXPt,
         // Raw COLUMN band (placement) for the topAndBottom gate; paraX above is
@@ -716,10 +850,7 @@ export function measureParagraph(
         columnXPt: placement.paragraphXPt,
         columnWidthPt: placement.availableWidthPt,
         floats: [],
-        paragraphMarkLineStartWidth: wordEmptyMarkMinimumStartWidthPx(
-          getDefaultFontSize(paragraph),
-          1,
-        ),
+        paragraphMarkLineStartWidth: markStartWidthPt,
         hasExclusions: placement.wrap!.hasExclusions,
         ...(environment.numberingFirstLine && !continuation
           ? { numberingFirstLine: environment.numberingFirstLine } : {}),
@@ -735,7 +866,7 @@ export function measureParagraph(
           ? { probeTrailingLeading: (line: LayoutLine, advancePx: number) =>
             Math.max(0, (advancePx - Math.max(line.ascent + line.descent, line.intendedSingle ?? 0)) / 2) }
           : {}),
-        lineBoxH: (ascent, descent, _hasRuby, intendedSingle, eastAsian, gridCountSingle, uniformPositionAuto, inlinePictureTextSingle, latinGridCountSingle) => lineBoxHeight(
+        lineBoxH: (ascent, descent, _hasRuby, intendedSingle, eastAsian, gridCountSingle, positionAuto, inlinePictureTextSingle, latinGridCountSingle) => lineBoxHeight(
           context.lineSpacing,
           ascent,
           descent,
@@ -748,7 +879,7 @@ export function measureParagraph(
           context.hasRuby ? context.hasEastAsianText : (eastAsian ?? false),
           gridCountSingle,
           undefined,
-          uniformPositionAuto,
+          positionAuto,
           inlinePictureTextSingle,
           latinGridCountSingle,
         ),
@@ -811,8 +942,10 @@ export function measureParagraph(
         && ((paragraph.alignment !== 'distribute' && paragraph.alignment !== 'lowKashida')
           || (!context.baseRtl && !segmentsHaveRtl(segments)))
         ? {
-            lineEndIdeographicSpaceHangs: paragraph.wordWrap !== false,
             admissionOnly: paragraph.alignment === 'distribute' || paragraph.alignment === 'lowKashida',
+            shares: wordJustifiedSharesApply(paragraph.alignment, compat)
+              ? justifiedGapCharacters(paragraph.alignment, compat.justifiesWordSpacesOnly)
+              : undefined,
           }
         : false,
       chargeArabicSourceSpace && lineFit ? { ...lineFit, rtlVisiblePrefix: false } : lineFit,
@@ -821,12 +954,11 @@ export function measureParagraph(
         alignment: paragraph.alignment,
         runDirectionUnauthored: context.runDirectionUnauthored,
         lineEndJustificationBeforeMode15: compat.lineEndJustificationBeforeMode15,
-        doNotExpandShiftReturn: compat.doNotExpandShiftReturn,
-        endsAtHardBreak: context.endsAtHardBreak,
       },
       context.lineEdgeRules,
       layoutLimitScaleOf(environment.layoutServices),
       fallsBack,
+      context.wordWrap !== false,
     );
   } catch (error) {
     if (!(error instanceof KinsokuTablesUnsafeStop)) throw error;
@@ -837,6 +969,7 @@ export function measureParagraph(
     return measureParagraph(paragraph, establishedParagraphContext(context), placement, measurer, environment,
       continuation);
   }
+  if (!wrapContext) lines = resolveMarkLine(lines);
   if (lines.length === 0) return measureMarkOnly(!segments.some(segment => 'imagePath' in segment && segment.anchor));
   // WORD_VERTICAL_LINE_CENTRED_BOX: the empty line a terminal manual break
   // opens (§17.3.3.1) holds only the paragraph mark, so a vertical line is
@@ -865,6 +998,11 @@ export function measureParagraph(
   // too (word-ruby-paragraph-uniform-line-advance spans the text lines).
   if (trailingMark) {
     allocations[allocations.length - 1] = { layout: finalLine, advancePt: trailingMark.advancePx };
+  }
+  const firstLineTopPt = allocations[0]!.layout.wrapAllocation?.topYPt;
+  if (spaceBeforeFollowsFloat && firstLineTopPt !== undefined
+    && firstLineTopPt > naturalFirstLineTopPt + FLOAT_OVERLAP_EPS) {
+    return restartedAt(firstLineTopPt);
   }
   const measuredLines: MeasuredLine[] = [];
   let physicalLineIndex: number | undefined;

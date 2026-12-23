@@ -1,3 +1,4 @@
+import { LayoutInvariantError } from './diagnostics.js';
 import type { PageNoteFlow, PageNoteSource } from './page-note-area.js';
 
 /** Internal control transfer to the live page's immutable source checkpoint. */
@@ -16,6 +17,8 @@ interface NoteAreaSearch {
   capacityPt: number;
   best?: PageNoteFlow;
   finalizing: boolean;
+  /** The balanced area lost a reference: the page keeps `best` unbalanced. */
+  unbalanced?: true;
   readonly outcomes: Map<number, boolean>;
 }
 
@@ -37,6 +40,8 @@ export class PageNoteController {
   private required: readonly string[] = [];
   private readonly actual = new Set<string>();
   private readonly blocked = new Set<string>();
+  /** Every reference that was turned down, also while it is tried again. */
+  private readonly refused = new Set<string>();
   private readonly incoming: ReadonlySet<string>;
   private search: NoteAreaSearch | undefined;
   private evaluations = 0;
@@ -64,6 +69,49 @@ export class PageNoteController {
   private forcedHeads = false;
   get hasForcedHeads(): boolean { return this.forcedHeads; }
 
+  private rowCut = false;
+  /** The table row that starts the page is cut beside the notes, also within
+   * its minimum height: no trial placed them below that minimum. Not beside
+   * forced heads, whose references the page keeps with their rows. */
+  get cutsFirstRow(): boolean { return this.rowCut && !this.forcedHeads; }
+  /** The page holds the rows above the first note that it turned down. */
+  get holdsPartOfRows(): boolean { return this.rowCut; }
+
+  /** The most references of the present group that one trial placed. */
+  private reached: readonly string[] = [];
+  /** The part of the last rejected group to try next: those that a trial
+   * placed or the first half, whichever is more. Empty after a group of one. */
+  private smaller: readonly string[] = [];
+  /** Turned-down references to try again once the smaller group is settled. */
+  private waiting: readonly string[] = [];
+
+  /** Tries the notes of the page's first rows again beside a cut of the row,
+   * then ever smaller groups of them: a page holds the notes of the rows that
+   * stay on it, and the other rows go on with theirs. */
+  retryBesideCutRow(ids: readonly string[]): void {
+    const group = this.rowCut ? this.smaller : ids;
+    if (group.length === 0 || !this.turnsDown(ids)) return;
+    this.rowCut = true;
+    this.smaller = [];
+    group.forEach(id => this.blocked.delete(id));
+    this.waiting = ids.filter(id => this.blocked.has(id));
+    throw new PageNoteReplay();
+  }
+
+  /** Whether the page has turned down the note of one of these references. */
+  turnsDown(ids: readonly string[]): boolean { return ids.some(id => this.blocked.has(id)); }
+
+  private settle(): void {
+    this.search = undefined;
+    this.waiting.forEach(id => this.blocked.delete(id));
+    this.waiting = [];
+  }
+
+  private reach(placed: ReadonlySet<string>): void {
+    const ids = this.search!.addedIds.filter(id => placed.has(id));
+    if (ids.length > this.reached.length) this.reached = ids;
+  }
+
   /** Reset only the page's real-reference journal before replay. Incoming
    * fragments own this page without requiring another body reference. */
   resetActual(): readonly string[] {
@@ -77,12 +125,13 @@ export class PageNoteController {
   /** False asks the ordinary selector to relocate this reference. New plans
    * throw PageNoteReplay so every column sees their common reserve. */
   discover(ids: readonly string[], mandatoryUnit: boolean): boolean {
-    if (ids.some(id => this.blocked.has(id))) return false;
+    if (this.turnsDown(ids)) return false;
     const known = new Set(this.sources.map(source => source.id));
     const added = [...new Set(ids)].filter(id => !known.has(id));
     if (added.length === 0) return true;
     if (this.search && !mandatoryUnit) return false;
     const prior = this.search;
+    if (!prior) this.reached = this.smaller = [];
     const baseSources = prior?.baseSources ?? this.sources;
     const baseRequired = prior?.baseRequired ?? this.required;
     const baseArea = prior?.baseArea ?? this.retained;
@@ -96,7 +145,10 @@ export class PageNoteController {
     const first = this.evaluate(this.maximumPt, false);
     // A source-ordered prefix unable to reach every required head at full
     // capacity cannot coexist with this reference unit on this page.
-    if (!this.containsRequired(first)) return this.rejectGroup();
+    if (!this.containsRequired(first)) {
+      this.reach(new Set(first.chunks.map(chunk => chunk.layout.source.storyInstance)));
+      return this.rejectGroup();
+    }
     this.retained = first;
     throw new PageNoteReplay();
   }
@@ -109,7 +161,7 @@ export class PageNoteController {
     const heads = this.recoveryAllowed(ids)
       ? new Set(this.retained.chunks.map(chunk => chunk.layout.source.storyInstance)) : undefined;
     if (heads && ids.some(id => !heads.has(id))) {
-      if (!ids.every(id => heads.has(id) || this.blocked.has(id))) {
+      if (!ids.every(id => heads.has(id) || this.refused.has(id))) {
         throw new Error('A committed reference has no retained note head');
       }
       const known = new Set(this.sources.map(source => source.id));
@@ -130,11 +182,11 @@ export class PageNoteController {
     // including incoming tails. Once every body reference commits, another
     // trial would only repartition that recovered source to balance it.
     if (this.behind.recovery || this.recoveryAllowed(this.sources.map(source => source.id))) {
-      this.search = undefined;
+      this.settle();
       return;
     }
     if (search.finalizing) {
-      this.search = undefined;
+      this.settle();
       return;
     }
     search.outcomes.set(this.retained.heightPt, true);
@@ -147,7 +199,18 @@ export class PageNoteController {
   beforePageClose(): void {
     const search = this.search;
     if (!search) return;
-    if (search.finalizing) throw new Error('Balanced page note area lost an admitted reference');
+    // The body can flow differently in the balanced area than in the trial
+    // that this area was chosen from: around floats, or where a lower reserve
+    // lets a row take a reference more.
+    if (search.finalizing) {
+      if (search.best && !search.unbalanced) {
+        search.unbalanced = true;
+        this.retained = search.best;
+        throw new PageNoteReplay();
+      }
+      throw new LayoutInvariantError('NON_CONVERGENCE', 'Balanced page note area lost an admitted reference');
+    }
+    this.reach(this.actual);
     search.outcomes.set(this.retained.heightPt, false);
     search.upperPt = search.capacityPt;
     this.nextTrial();
@@ -204,7 +267,13 @@ export class PageNoteController {
 
   private rejectGroup(): never {
     const search = this.search!;
-    search.addedIds.forEach(id => this.blocked.add(id));
+    const half = search.addedIds.slice(0, search.addedIds.length / 2);
+    this.smaller = this.reached.length > half.length ? this.reached : half;
+    for (const id of search.addedIds) {
+      this.blocked.add(id);
+      this.refused.add(id);
+    }
+    this.waiting = [];
     this.sources = search.baseSources;
     this.required = search.baseRequired;
     this.retained = search.baseArea;

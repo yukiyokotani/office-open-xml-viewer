@@ -1,3 +1,4 @@
+import { categoryNameLabel, categoryTickLabeler } from './category-tick-label.js';
 import type {
   ChartDataLabelOverride,
   ChartDataPointOverride,
@@ -26,8 +27,10 @@ import { dataLabelIsDeleted } from './data-label-style.js';
 
 import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 import { pptxPresetDashArray } from '../draw/dash.js';
+import { clusteredBarsRunUp, percentAxisFormatCode, turnedLabelStartsAtTick } from './shared/axis.js';
 import { finiteDataExtent, planNumericValueAxis, type NumericValueAxisPlan } from './axis-scale.js';
-import { chartFormatSections, formatCategoryLabel, formatChartValWithCode, localizedCategoryText } from './chart-number-format.js';
+import { chartFormatSections, formatChartValWithCode, localizedCategoryText } from './chart-number-format.js';
+import type { ChartLabelSource } from './chart-number-format.js';
 import {
   axisTitleFontPx,
   axisTitleMargin,
@@ -37,6 +40,7 @@ import {
   cartesianTitleBand,
   chartLegendBands,
   chartLegendReserve,
+  legendBottomMarginPx,
   chartAxisTitleBands,
   chartTextFontSizePx,
   computeChartFrame,
@@ -50,7 +54,7 @@ import { authoredExtraLinesHeight, authoredLineCount, authoredTextLines, axisLab
 import { chartFallbackFontStack, chartFaceList, resolveThemeFontRef } from './shared/fonts.js';
 import { fitDataLabelLines, resolveDataLabelPlacement } from './data-label-layout.js';
 import { paintRichDataLabelBlock, resolveRichDataLabelBlock } from './rich-data-label.js';
-import { effectiveDataLabelLabel, effectiveDataLabelText } from './data-label-content.js';
+import { effectiveDataLabelLabel, labelCategoryFirst, effectiveDataLabelText, sliceValueFormat } from './data-label-content.js';
 import { mergeChartLabelBoxes, paintChartLabelBox } from './label-box.js';
 import {
   anchoredDataLabelPoint,
@@ -102,6 +106,7 @@ import {
 } from './three-d-stroke.js';
 import { buildThreeDOutlineTopology } from './three-d-outline.js';
 import { paintLegendFrame } from './legend-frame.js';
+import { layoutThreeDSizedLegend, paintLegendCells } from './shared/legend-cells.js';
 import { paintPlotAreaFrame } from './plot-area-frame.js';
 import { resolveNativeFill as resolveFill } from '../shape/paint.js';
 import {
@@ -1311,7 +1316,7 @@ function drawAngledCategoryLabel(
   ctx.save();
   ctx.translate(point.x, point.y + outwardY * offset);
   ctx.rotate(rotation);
-  ctx.textAlign = outwardY < 0 ? 'left' : 'right';
+  ctx.textAlign = turnedLabelStartsAtTick(rotation, outwardY < 0) ? 'left' : 'right';
   ctx.textBaseline = 'middle';
   fillAuthoredText(ctx, label, 0, 0, lineHeightPx);
   ctx.restore();
@@ -1461,12 +1466,14 @@ function paintThreeDMarker(
 
 /** A 3-D point label's category: the series' own entry, else the chart's,
  * else the generated index, with the provenance of the list that supplied it. */
-function threeDPointCategory(chart: ChartModel, series: ChartSeries, index: number): string {
-  const own = series.categories?.[index];
-  if (own != null) return localizedCategoryText(own, series.categoriesNumeric, chart.regionalFormat);
-  const shared = chart.categories[index];
-  return shared != null
-    ? localizedCategoryText(shared, sharedCategoriesNumeric(chart.categoriesNumeric, series), chart.regionalFormat)
+function threeDPointCategory(chart: ChartModel, series: ChartSeries, index: number): ChartLabelSource {
+  if (series.categories?.[index] != null) {
+    return categoryNameLabel(chart, series, series.categories, index, series.categoriesNumeric);
+  }
+  return chart.categories[index] != null
+    ? categoryNameLabel(
+      chart, series, chart.categories, index, sharedCategoriesNumeric(chart.categoriesNumeric, series),
+    )
     : `${index + 1}`;
 }
 
@@ -1480,6 +1487,20 @@ function threeDPieLegendCategories(chart: ChartModel): readonly string[] {
     ? first?.categoriesNumeric
     : sharedCategoriesNumeric(chart.categoriesNumeric, first);
   return numeric === true ? list.map(label => localizedCategoryText(label, true, chart.regionalFormat)) : list;
+}
+
+/** The number formats of a label; {@link sliceValueFormat} beside a percentage. */
+function threeDLabelFormats(
+  chart: ChartModel, series: ChartSeries, override: ChartDataLabelOverride | undefined, besidePercent: boolean,
+) {
+  const defaults = series.seriesDataLabels;
+  return {
+    ...sliceValueFormat(besidePercent, override, defaults,
+      besidePercent ? series.valFormatCode : chart.dataLabelFormatCode ?? series.valFormatCode),
+    percentFormatCode: override?.formatCode
+      ?? defaults?.percentFormatCode ?? defaults?.formatCode ?? chart.dataLabelFormatCode ?? '0%',
+    percentFormatSections: override?.formatCode != null ? null : chartFormatSections(defaults, 'percentFormat'),
+  };
 }
 
 function drawThreeDDataLabel(
@@ -1509,6 +1530,8 @@ function drawThreeDDataLabel(
   const override = resolvedOverride;
   const defaults = series.seriesDataLabels;
   if (dataLabelIsDeleted(defaults, override)) return;
+  // No control covers 3-D charts, so they keep hiding these labels unless the
+  // file shows them, also where 2-D charts show them by default.
   if (chart.showDataLabelsOverMax !== true
     && axisMaximum != null
     && Number.isFinite(axisMaximum)
@@ -1530,14 +1553,11 @@ function drawThreeDDataLabel(
     sourceValue: value,
     valueDivisor: valueDisplayUnits?.divisor,
     percentRatio: percentValue != null && Number.isFinite(percentValue) ? percentValue : undefined,
-    formatCode: override?.formatCode
-      ?? defaults?.formatCode ?? chart.dataLabelFormatCode ?? series.valFormatCode,
-    formatSections: override?.formatCode != null ? null : chartFormatSections(defaults),
-    percentFormatCode: override?.formatCode
-      ?? defaults?.percentFormatCode ?? defaults?.formatCode ?? chart.dataLabelFormatCode ?? '0%',
-    percentFormatSections: override?.formatCode != null ? null : chartFormatSections(defaults, 'percentFormat'),
+    ...threeDLabelFormats(chart, series, override, showPercent && percentValue != null),
     date1904: chart.date1904,
     separator: override?.separator ?? defaults?.separator,
+    categoryFirst: labelCategoryFirst(defaults),
+    slice: chart.chartType === 'pie',
   });
   const text = label.text;
   if (!text) return;
@@ -1713,6 +1733,7 @@ function titleAndPlot(
   const legendLabels = rawLegendLabels.flatMap((label, index) =>
     legendOverrides.get(index)?.deleted === true ? [] : [{ label, index }]
   );
+  if (clusteredBarsRunUp(chart)) legendLabels.reverse();
   const legendStyles = legendLabels.map(entry =>
     threeDLegendTextStyle(chart, legendOverrides.get(entry.index), ptToPx)
   );
@@ -1728,6 +1749,7 @@ function titleAndPlot(
     itemGap: 12,
     horizontalPadding: 8,
     verticalPadding: 4,
+    bottomMargin: legendBottomMarginPx(rect.h, ptToPx, 4),
   });
   ctx.restore();
   const legendBands = chartLegendBands(legendReserve, chart.legendOverlay === true);
@@ -1790,7 +1812,7 @@ function titleAndPlot(
         ? { x: rect.x, y: plot.y, w: legendReserve.reserveW, h: plot.h }
         : legendReserve.side === 't'
           ? { x: rect.x + 4, y: rect.y + band.bandH, w: Math.max(1, rect.w - 8), h: legendReserve.reserveH }
-          : { x: rect.x + 4, y: rect.y + rect.h - legendReserve.reserveH, w: Math.max(1, rect.w - 8), h: legendReserve.reserveH };
+          : { x: rect.x + 4, y: rect.y + rect.h - legendReserve.reserveH, w: Math.max(1, rect.w - 8), h: legendReserve.boxH ?? legendReserve.reserveH };
   const manualLegend = defaultLegend && chart.legendManualLayout
     ? resolveManualLayoutRect(chart.legendManualLayout, rect, defaultLegend)
     : null;
@@ -2363,6 +2385,7 @@ function simpleLegend(
   const entries = rawEntries.filter(entry =>
     legendOverrides.get(entry.sourceIndex)?.deleted !== true
   );
+  if (clusteredBarsRunUp(chart)) entries.reverse();
   const canReuseMeasure = measured != null
     && measured.labels.length === entries.length
     && measured.labels.every((label, index) => label === entries[index].label);
@@ -2373,6 +2396,30 @@ function simpleLegend(
       );
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
+  const paintKey = (index: number, x: number, y: number, size: number): void => {
+    const { series, point, sourceIndex, seriesIndex, color } = entries[index];
+    if (!series) return;
+    if (!categoryDriven && chart.chartType.toLowerCase().includes('line')) {
+      paintThreeDLineLegendKey(ctx, chart, series, seriesIndex, color, x, y, size, ptToPx, shapeRotationDeg);
+    } else {
+      paintThreeDDatumLegendSwatch(
+        ctx, chart, series, point, sourceIndex, seriesIndex, x, y, size, ptToPx, shapeRotationDeg, categoryDriven,
+      );
+    }
+  };
+  const manual = chart.legendManualLayout;
+  if (manual?.w != null || manual?.h != null) {
+    const legend = layoutThreeDSizedLegend(ctx, chart, entries.map(({ label }, index) => {
+      ctx.font = entryStyles[index].font;
+      return { label, ...entryStyles[index], width: measureAuthoredTextWidth(ctx, label) };
+    }), bounds, ptToPx);
+    paintLegendCells(ctx, legend, bounds.x, bounds.y, (index, x, y) => {
+      paintKey(index, x, y, legend.keyW);
+      ctx.font = entryStyles[index].font;
+      ctx.fillStyle = entryStyles[index].color;
+    });
+    return;
+  }
   const legendFontPx = Math.max(0, ...entryStyles.map(style => style.fontPx));
   const singleLineRow = Math.max(legendFontPx * 1.45, 12);
   const key = Math.min(7 * ptToPx, singleLineRow * 0.7);
@@ -2404,16 +2451,7 @@ function simpleLegend(
         const textStyle = entryStyles[index];
         ctx.font = textStyle.font;
         const available = Math.max(0, widths[position] - key - 4);
-        const lineKey = !categoryDriven && chart.chartType.toLowerCase().includes('line');
-        if (lineKey && entry.series) {
-          paintThreeDLineLegendKey(
-            ctx, chart, entry.series, entry.seriesIndex, entry.color,
-            itemX, rowY, key, ptToPx, shapeRotationDeg,
-          );
-        } else if (entry.series) paintThreeDDatumLegendSwatch(
-          ctx, chart, entry.series, entry.point, entry.sourceIndex, entry.seriesIndex,
-          itemX, rowY, key, ptToPx, shapeRotationDeg, categoryDriven,
-        );
+        paintKey(index, itemX, rowY, key);
         ctx.fillStyle = textStyle.color;
         fillAuthoredText(
           ctx, entry.label, itemX + key + 4, rowY,
@@ -2450,16 +2488,7 @@ function simpleLegend(
     const itemHeight = Math.max(singleLineRow, lines.length * lineHeight + 2);
     if (rowTop + itemHeight > bounds.y + bounds.h + 1e-6) break;
     const cy = rowTop + itemHeight / 2;
-    const lineKey = !categoryDriven && chart.chartType.toLowerCase().includes('line');
-    if (lineKey && entry.series) {
-      paintThreeDLineLegendKey(
-        ctx, chart, entry.series, entry.seriesIndex, entry.color,
-        bounds.x + 4, cy, key, ptToPx, shapeRotationDeg,
-      );
-    } else if (entry.series) paintThreeDDatumLegendSwatch(
-      ctx, chart, entry.series, entry.point, entry.sourceIndex, entry.seriesIndex,
-      bounds.x + 4, cy, key, ptToPx, shapeRotationDeg, categoryDriven,
-    );
+    paintKey(index, bounds.x + 4, cy, key);
     ctx.fillStyle = textStyle.color;
     const firstY = cy - (lines.length - 1) * lineHeight / 2;
     lines.forEach((line, lineIndex) => ctx.fillText(line, textX, firstY + lineIndex * lineHeight));
@@ -2489,6 +2518,7 @@ function axisPlan(
     logBase: chart.valAxisLogBase,
     reversed: chart.valAxisOrientation === 'maxMin',
     needMinor: chart.valAxisMinorGridlines === true || minorTickMark !== 'none',
+    independentEnds: true,
   } as const;
   return planNumericValueAxis(options);
 }
@@ -3078,6 +3108,8 @@ function projectedAxisTick(
   ctx.stroke();
 }
 
+/** Fixed lengths, unlike `axisTickSideLengthPx` of the 2-D classic axes: no Office
+ *  export measures the ticks of a projected axis. */
 function projectedAxisTickLengthPx(level: 'major' | 'minor', ptToPx: number): number {
   return (level === 'minor' ? 4 : 6) * ptToPx;
 }
@@ -3345,7 +3377,9 @@ function renderCartesian(
   const percentScales = percent
     ? planThreeDPercentCategoryScales(chart, categoryCount)
     : undefined;
-  const categoryReversed = chart.catAxisOrientation === 'maxMin';
+  // Fractions run down the plot of horizontal bars, whose categories run up it
+  // unless the axis is reversed (Word, PowerPoint and Excel exports).
+  const categoryReversed = (chart.catAxisOrientation === 'maxMin') !== horizontal;
   const categoryBetween = chart.catAxisCrossBetween === 'between';
   const dispBlanks = chart.dispBlanksAs ?? 'gap';
   const logarithmic = chart.valAxisLogBase != null
@@ -3498,7 +3532,7 @@ function renderCartesian(
       const clusterSlot = planThreeDBarClusterSlot(
         interval,
         gapWidth,
-        depthArranged ? 0 : seriesIndex,
+        depthArranged ? 0 : clusteredBarsRunUp(chart) ? seriesCount - 1 - seriesIndex : seriesIndex,
         depthArranged ? 1 : seriesCount,
         stacked || depthArranged,
       );
@@ -4497,7 +4531,8 @@ function renderCartesian(
               && displayUnitDivisor > 0
             ? value / displayUnitDivisor
             : value,
-        percent ? chart.valAxisFormatCode ?? '0%' : chart.valAxisFormatCode,
+        percent
+          ? percentAxisFormatCode(chart.valAxisFormatCode, chart.valAxisNumberFormat) : chart.valAxisFormatCode,
         chart.date1904,
         chartFormatSections(chart, 'valAxisFormat'),
         chart.regionalFormat,
@@ -4515,15 +4550,9 @@ function renderCartesian(
       ),
       chart.catAxisLabelOffsetPercent,
     );
+    const categoryLabelAt = categoryTickLabeler(chart, categories, categoriesNumeric);
     const formattedCategories = Array.from({ length: categoryCount }, (_, index) =>
-      formatCategoryLabel(
-        String(categories[index] ?? index + 1),
-        chart.catAxisFormatCode,
-        chart.date1904,
-        chartFormatSections(chart, 'catAxisFormat'),
-        categoriesNumeric,
-        chart.regionalFormat,
-      )
+      categoryLabelAt(index, String(categories[index] ?? index + 1)).text
     );
     let rotation = authoredCategoryRotation(chart);
     if (rotation == null) {
@@ -4717,7 +4746,9 @@ function renderPie(
   for (const item of values) {
     const percentValue = (item.value / maxMagnitude) / scaledTotal;
     const angles = threeDPieSliceAngles(
-      chart.firstSliceAngle, cumulativeFraction, percentValue,
+      chart.firstSliceAngle,
+      chart.counterClockwise ? 1 - cumulativeFraction - percentValue : cumulativeFraction,
+      percentValue,
     );
     const pointOverride = pointOverrides.get(item.index);
     const paint = threeDDatumPaint(chart, series, pointOverride, item.index, 0);
@@ -4871,23 +4902,22 @@ function renderPie(
         ?? chart.dataLabelFontBold ? 'bold ' : ''}${fontPx}px ${chartFontFamily(
         chart, labelOverride?.fontFace ?? defaults?.fontFace ?? chart.dataLabelFontFace,
       )}`;
+      const showPercent = labelOverride?.showPercent ?? defaults?.showPercent ?? false;
       const labelText = effectiveDataLabelText({
         regionalFormat: chart.regionalFormat,
         customText: labelOverride?.text,
         showCategory: labelOverride?.showCatName ?? defaults?.showCatName ?? false,
         showSeries: labelOverride?.showSerName ?? defaults?.showSerName ?? false,
         showValue: labelOverride?.showVal ?? defaults?.showVal ?? chart.showDataLabels,
-        showPercent: labelOverride?.showPercent ?? defaults?.showPercent ?? false,
+        showPercent,
         category: threeDPointCategory(chart, series, slice.index),
         seriesName: series.name || 'Series 1',
         sourceValue: slice.value,
         percentRatio: slice.percentValue,
-        formatCode: labelOverride?.formatCode
-          ?? defaults?.formatCode ?? chart.dataLabelFormatCode ?? series.valFormatCode,
-        formatSections: labelOverride?.formatCode != null ? null : chartFormatSections(defaults),
-        percentFormatCode: labelOverride?.formatCode ?? defaults?.percentFormatCode,
-        percentFormatSections: labelOverride?.formatCode != null ? null : chartFormatSections(defaults, 'percentFormat'),
+        ...threeDLabelFormats(chart, series, labelOverride, showPercent),
         separator: labelOverride?.separator ?? defaults?.separator,
+        categoryFirst: labelCategoryFirst(defaults),
+        slice: true,
         date1904: chart.date1904,
       });
       const fallbackFamily = chartFontFamily(

@@ -3,7 +3,7 @@
 //! carrying a part-tagged `parseError`, so the other sheets stay openable.
 use super::*;
 use crate::package::write_test_content_types;
-use crate::workbook::parse_xlsx_inner;
+use crate::workbook::{parse_xlsx_inner, parse_xlsx_inner_with_limits};
 use crate::worksheet::parse_worksheet;
 use crate::{
     parse_sheet_model_native, parse_sheet_native, parse_workbook_model_native,
@@ -632,7 +632,7 @@ fn build_chart_workbook(sheet1: &str, chart: &str, sheet2: Option<&str>) -> Vec<
     let sheet_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rDrawing" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>"#;
     let drawing = r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><xdr:twoCellAnchor><xdr:from><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>8</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>10</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="1" name="Chart"/></xdr:nvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="rChart"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>"#;
     let drawing_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/></Relationships>"#;
-    let styles = r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="165" formatCode="0.0000"/></numFmts><fonts count="1"><font><b/><i/><sz val="13"/><name val="Cursor Test Font"/></font></fonts><fills count="0"/><borders count="0"/><cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0"/><xf numFmtId="165" fontId="0"/></cellXfs></styleSheet>"#;
+    let styles = r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="165" formatCode="0.0000"/></numFmts><fonts count="1"><font><b/><i/><sz val="13"/><name val="Cursor Test Font"/><scheme val="minor"/></font></fonts><fills count="0"/><borders count="0"/><cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0"/><xf numFmtId="165" fontId="0"/></cellXfs></styleSheet>"#;
     let mut entries = vec![
         ("xl/workbook.xml", workbook.as_str()),
         ("xl/_rels/workbook.xml.rels", workbook_rels.as_str()),
@@ -981,6 +981,7 @@ fn full_parse_after_sheet_cursor_matches_fresh_styles_and_chart_formats() {
         terminal["worksheet"]["defaultFontFamily"],
         "Cursor Test Font"
     );
+    assert_eq!(terminal["worksheet"]["__defaultFontScheme"], "minor");
     assert_eq!(terminal["worksheet"]["defaultFontBold"], true);
     assert_eq!(terminal["worksheet"]["defaultFontItalic"], true);
     assert_eq!(
@@ -1128,7 +1129,7 @@ fn wasm_cursor_terminal_reuses_preview_parts_with_full_parse_parity() {
     assert_eq!(parts.hyperlinks.len(), 1);
     assert_eq!(parts.comments.len(), 1);
     assert_eq!(
-        parts.charts_without_frames.as_deref().map(<[_]>::len),
+        parts.charts.as_ref().map(|(charts, _)| charts.len()),
         Some(0)
     );
     let preview: serde_json::Value =
@@ -1203,6 +1204,61 @@ fn wasm_cursor_terminal_reuses_the_preview_source_index() {
         series["sourceHidden"],
         serde_json::json!([false, true, false])
     );
+}
+
+/// The terminal keeps the preview's charts only while none of them looked
+/// at the current sheet, whose cells the preview does not have. Kept charts
+/// still count against the cells a worksheet's references may resolve.
+#[test]
+fn wasm_cursor_terminal_keeps_charts_of_other_sheets() {
+    let sheet = |sparkline: &str| {
+        format!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><sheetData><row r="1"><c r="A1"><v>5</v></c></row></sheetData><drawing r:id="rDrawing"/><extLst><ext uri="spark"><x14:sparklineGroups><x14:sparklineGroup><x14:sparklines><x14:sparkline><xm:f>{sparkline}</xm:f><xm:sqref>C1</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup></x14:sparklineGroups></ext></extLst></worksheet>"#
+        )
+    };
+    let data = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><v>7</v></c></row></sheetData></worksheet>"#;
+    let chart = |values: &str| {
+        let series: String = values
+            .split(',')
+            .map(|formula| {
+                format!("<c:ser><c:val><c:numRef><c:f>{formula}</c:f></c:numRef></c:val></c:ser>")
+            })
+            .collect();
+        format!(
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/>{series}</c:barChart></c:plotArea></c:chart></c:chartSpace>"#
+        )
+    };
+    for (formulas, kept) in [("Data!A1", true), ("Data!A1,Sheet1!A1", false)] {
+        let bytes = build_chart_workbook(&sheet("Sheet1!A1"), &chart(formulas), Some(data));
+        let mut archive = XlsxArchive::new(bytes.clone(), None, None, None).unwrap();
+        archive.open_sheet_cursor(0, "Sheet1").unwrap();
+        let parts = archive.active_worksheet.as_ref().unwrap();
+        let parts = parts.preview_parts.as_ref().unwrap();
+        assert_eq!(parts.charts.is_some(), kept, "{formulas}");
+        let model = assert_cursor_parity(bytes);
+        let series = &model["charts"][0]["chart"]["series"];
+        assert_eq!(series[0]["values"], serde_json::json!([7.0]));
+        if !kept {
+            assert_eq!(series[1]["values"], serde_json::json!([5.0]));
+        }
+    }
+
+    // 600 000 chart cells leave no room for as many sparkline cells.
+    let bytes = build_chart_workbook(
+        &sheet("Sheet1!A1:A600000"),
+        &chart("Data!A1:A600000"),
+        Some(data),
+    );
+    assert!(parse_sheet_native(&bytes, 0, "Sheet1").is_err());
+    let mut archive = XlsxArchive::new(bytes, None, None, None).unwrap();
+    archive.open_sheet_cursor(0, "Sheet1").unwrap();
+    let error = loop {
+        match archive.pull_sheet_cursor_inner(128) {
+            Ok(_) => assert!(!archive.sheet_cursor_pull_finished()),
+            Err(error) => break error,
+        }
+    };
+    assert!(error.starts_with("OOXML_RESOURCE_LIMIT:"), "{error}");
 }
 
 #[test]
@@ -1298,6 +1354,264 @@ fn implicit_refs_resolve_full_grid_through_archive() {
     assert_eq!(c2["value"]["number"].as_f64(), Some(100.0));
 }
 
+// ── Optional workbook parts ──────────────────────────────────────────────
+
+/// A one-sheet workbook whose cell, row and column name style 5, with the
+/// given styles part and additional workbook relationships. It has no
+/// theme and no sharedStrings part, though B1 names a shared string.
+fn build_workbook_with_styles_part(styles: Option<&str>, relationships: &str) -> Vec<u8> {
+    let styles = styles.map(|styles| ("xl/styles.xml", styles.to_owned()));
+    build_workbook(relationships, styles.as_slice())
+}
+
+fn build_workbook(relationships: &str, parts: &[(&str, String)]) -> Vec<u8> {
+    const NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    const OFFICE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let mut entries = vec![
+        (
+            "xl/workbook.xml",
+            format!(
+                r#"<workbook xmlns="{NS}" xmlns:r="{OFFICE}"><sheets><sheet name="Alpha" sheetId="1" r:id="rId1"/></sheets></workbook>"#
+            ),
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            format!(
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{OFFICE}/worksheet" Target="worksheets/sheet1.xml"/>{relationships}</Relationships>"#
+            ),
+        ),
+        (
+            "xl/worksheets/sheet1.xml",
+            format!(
+                r#"<worksheet xmlns="{NS}"><cols><col min="3" max="3" width="9" style="5"/></cols><sheetData><row r="1" s="5" customFormat="1"><c r="A1" s="5"><v>7</v></c><c r="B1" t="s"><v>0</v></c></row></sheetData></worksheet>"#
+            ),
+        ),
+    ];
+    entries.extend(parts.iter().cloned());
+    let mut buf = Vec::new();
+    {
+        let mut w = zip::ZipWriter::new(Cursor::new(&mut buf));
+        for (name, body) in &entries {
+            w.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            w.write_all(body.as_bytes()).unwrap();
+        }
+        crate::write_test_content_types(&mut w);
+        w.finish().unwrap();
+    }
+    buf
+}
+
+const STYLES_RELATIONSHIP: &str = r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#;
+
+fn workbook_json(data: &[u8]) -> Result<serde_json::Value, String> {
+    parse_xlsx_inner(data).map(|parsed| serde_json::to_value(&parsed).unwrap())
+}
+
+/// ECMA-376 §12.3.20 allows "no more than one Styles part": without one the
+/// workbook opens as with an empty style sheet, and its style indexes stay.
+#[test]
+fn workbook_without_a_styles_part_has_an_empty_style_sheet() {
+    let empty =
+        r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>"#;
+    let empty = build_workbook_with_styles_part(Some(empty), STYLES_RELATIONSHIP);
+    let missing = build_workbook_with_styles_part(None, "");
+    let workbook = workbook_json(&missing).expect("a workbook without styles opens");
+    assert_eq!(workbook, workbook_json(&empty).unwrap());
+    assert_eq!(workbook["styles"]["cellXfs"], serde_json::json!([]));
+    assert!(workbook["workbook"]["parseError"].is_null());
+
+    let sheet = parse_sheet_json(&missing, 0, "Alpha");
+    assert_eq!(sheet, parse_sheet_json(&empty, 0, "Alpha"));
+    assert!(sheet["parseError"].is_null());
+    assert_eq!(sheet["rows"][0]["cells"][0]["styleIndex"], 5);
+    assert_eq!(sheet["rows"][0]["cells"][0]["value"]["number"], 7.0);
+}
+
+/// Only the absence of the part is a valid empty style sheet.
+#[test]
+fn declared_broken_or_oversized_styles_parts_still_fail() {
+    let declared = build_workbook_with_styles_part(None, STYLES_RELATIONSHIP);
+    assert_eq!(
+        workbook_json(&declared).unwrap_err(),
+        "entry not found: xl/styles.xml"
+    );
+    for relationship in ["", STYLES_RELATIONSHIP] {
+        let broken = build_workbook_with_styles_part(Some("<styleSheet"), relationship);
+        assert!(workbook_json(&broken).is_err());
+    }
+    let large = format!(
+        r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><!--{}--></styleSheet>"#,
+        "x".repeat(8192)
+    );
+    let large = build_workbook_with_styles_part(Some(&large), "");
+    let Err(error) = parse_xlsx_inner_with_limits(&large, Some(4096), None) else {
+        panic!("an oversized styles part must fail");
+    };
+    assert!(error.starts_with("OOXML_RESOURCE_LIMIT:"), "{error}");
+}
+
+const TRANSITIONAL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const STRICT: &str = "http://purl.oclc.org/ooxml/officeDocument/relationships";
+
+fn relationship(kind: &str, target: &str) -> String {
+    format!(r#"<Relationship Id="{kind}" Type="{kind}" Target="{target}"/>"#)
+}
+
+fn style_sheet(font: &str) -> String {
+    format!(
+        r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts><font><name val="{font}"/></font></fonts></styleSheet>"#
+    )
+}
+
+fn string_table(text: &str) -> String {
+    format!(
+        r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>{text}</t></si></sst>"#
+    )
+}
+
+/// The font, the shared string and the reported failure of a workbook.
+type StylesAndStrings = (Option<String>, Option<String>, Option<String>);
+
+/// Opens a workbook with these parts and additional relationships.
+fn styles_and_strings(
+    relationships: &str,
+    parts: &[(&str, String)],
+) -> Result<StylesAndStrings, String> {
+    let workbook = workbook_json(&build_workbook(relationships, parts))?;
+    let text = |value: &serde_json::Value| value.as_str().map(str::to_owned);
+    Ok((
+        text(&workbook["styles"]["fonts"][0]["name"]),
+        text(&workbook["sharedStrings"][0]["text"]),
+        text(&workbook["workbook"]["parseError"]),
+    ))
+}
+
+/// ECMA-376 §12.3.15 and §12.3.20: the parts are the targets of implicit
+/// relationships of the workbook, whatever their names are.
+#[test]
+fn styles_and_shared_strings_are_found_by_their_relationships() {
+    for (base, styles, strings, styles_target, strings_target) in [
+        (
+            TRANSITIONAL,
+            "xl/formats.xml",
+            "xl/texts.xml",
+            "formats.xml",
+            "texts.xml",
+        ),
+        (
+            STRICT,
+            "xl/formats.xml",
+            "xl/texts.xml",
+            "formats.xml",
+            "texts.xml",
+        ),
+        (
+            TRANSITIONAL,
+            "xl/a/styles.xml",
+            "xl/a/sharedStrings.xml",
+            "a/styles.xml",
+            "a/sharedStrings.xml",
+        ),
+        (
+            TRANSITIONAL,
+            "book/s.xml",
+            "book/t.xml",
+            "/book/s.xml",
+            "../book/t.xml",
+        ),
+        (
+            TRANSITIONAL,
+            "xl/Formats.xml",
+            "xl/TEXTS.XML",
+            "formats.xml",
+            "texts.xml",
+        ),
+        (
+            TRANSITIONAL,
+            "xl/Styles.xml",
+            "xl/SharedStrings.xml",
+            "styles.xml",
+            "/XL/sharedstrings.xml",
+        ),
+    ] {
+        let relationships = relationship(&format!("{base}/styles"), styles_target)
+            + &relationship(&format!("{base}/sharedStrings"), strings_target);
+        // Unrelated parts under the usual names are not the workbook's.
+        let mut parts = vec![
+            (styles, style_sheet("Declared")),
+            (strings, string_table("declared")),
+        ];
+        let expected = Ok((Some("Declared".into()), Some("declared".into()), None));
+        assert_eq!(
+            styles_and_strings(&relationships, &parts),
+            expected,
+            "{styles}"
+        );
+        if styles.eq_ignore_ascii_case("xl/styles.xml") {
+            continue;
+        }
+        parts.push(("xl/styles.xml", style_sheet("Other")));
+        parts.push(("xl/sharedStrings.xml", string_table("other")));
+        assert_eq!(
+            styles_and_strings(&relationships, &parts),
+            expected,
+            "{styles}"
+        );
+    }
+}
+
+/// Workbooks that opened by the usual names alone still do.
+#[test]
+fn usual_names_serve_without_a_usable_relationship() {
+    let parts = [
+        ("xl/styles.xml", style_sheet("Usual")),
+        ("xl/sharedStrings.xml", string_table("usual")),
+    ];
+    let expected = Ok((Some("Usual".into()), Some("usual".into()), None));
+    assert_eq!(styles_and_strings("", &parts), expected);
+    for (styles, strings) in [
+        ("missing.xml", "missing.xml"),
+        ("http://example.com/styles.xml", "//host/texts.xml"),
+    ] {
+        let relationships = relationship(&format!("{TRANSITIONAL}/styles"), styles)
+            + &relationship(&format!("{TRANSITIONAL}/sharedStrings"), strings);
+        assert_eq!(
+            styles_and_strings(&relationships, &parts),
+            expected,
+            "{styles}"
+        );
+        let external = relationships.replace("/>", r#" TargetMode="External"/>"#);
+        assert_eq!(styles_and_strings(&external, &parts), expected, "{styles}");
+    }
+    // Another relationship type does not name the part.
+    let foreign = relationship("http://example.com/styles", "worksheets/sheet1.xml")
+        + &relationship("http://example.com/sharedStrings", "worksheets/sheet1.xml");
+    assert_eq!(styles_and_strings(&foreign, &parts), expected);
+}
+
+/// A declared string table that is not there loses text, as a broken one
+/// does: the workbook opens and reports it.
+#[test]
+fn a_missing_declared_shared_string_table_is_reported() {
+    let relationships = relationship(&format!("{TRANSITIONAL}/sharedStrings"), "texts.xml");
+    assert_eq!(
+        styles_and_strings(&relationships, &[]),
+        Ok((
+            None,
+            None,
+            Some("xl/texts.xml: entry not found: xl/texts.xml".into())
+        ))
+    );
+    assert_eq!(styles_and_strings("", &[]), Ok((None, None, None)));
+    // So does a target that is no part name, without a part to fall back to.
+    let invalid = relationship(&format!("{TRANSITIONAL}/sharedStrings"), "//host/texts.xml");
+    let (_, _, reported) = styles_and_strings(&invalid, &[]).unwrap();
+    assert!(reported.is_some_and(|error| error.contains("entry not found")));
+    let invalid = relationship(&format!("{TRANSITIONAL}/styles"), "//host/styles.xml");
+    assert!(styles_and_strings(&invalid, &[]).is_err());
+}
+
 // ── #773: corrupt sharedStrings surfaces (not silent) ────────────────────
 
 /// Build a 1-sheet workbook whose one string cell (`A1`, `t="s"`) references
@@ -1307,8 +1621,6 @@ fn build_workbook_with_shared_strings(shared_strings_xml: Option<&str>) -> Vec<u
     let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>"#;
     let workbook = r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Alpha" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
     let wb_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#;
-    // `parse_xlsx_inner_with` (the workbook-index path, unlike the per-sheet
-    // path) reads `xl/styles.xml` with `?`, so a minimal styles part is needed.
     let styles = r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="1"><fill><patternFill patternType="none"/></fill></fills><borders count="1"><border/></borders><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellXfs></styleSheet>"#;
     let mut entries: Vec<(String, String)> = vec![
         ("xl/workbook.xml".into(), workbook.into()),

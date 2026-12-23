@@ -1,6 +1,10 @@
 // Classic chart fonts helpers.
 import type { ChartModel } from '../../types/chart';
+import { LATIN_GENERIC_FACES } from '../../fonts/scripts.js';
+import { FONT_BOX_PROBE_PX } from '../../fonts/face-box.js';
+import { withProbeTextState } from '../../fonts/route-sentinels.js';
 import { fontFamilyKey } from '../../fonts/substitutions.js';
+import { SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM } from '../../text/synthetic-em-box.js';
 
 
 // ─── Font-face resolution (CH10) ─────────────────────────────────────────────
@@ -21,10 +25,11 @@ export type ChartFontRole = 'major' | 'minor';
  *  `<a:latin>` or the theme font scheme, §20.1.4.1.16/§20.1.4.2) but leaves
  *  the substitute for an unavailable face to the consumer. Calibri is the body
  *  face of the Office 2007–2019 default theme, and the family a font source
- *  loaded for it follows it ({@link chartFallbackFontStack}); then the generic
- *  `sans-serif`, so a missing face degrades to a sans-serif rather than the
- *  platform's serif default. No Office measurement backs the order. */
-export const CHART_FALLBACK_FONT_STACK = 'Calibri, sans-serif';
+ *  loaded for it follows it ({@link chartFallbackFontStack}); then the Latin
+ *  face of the class and the generic `sans-serif` (fonts/scripts.ts
+ *  LATIN_GENERIC_FACES), so a missing face degrades to a sans-serif rather than
+ *  the platform's serif default. No Office measurement backs the order. */
+export const CHART_FALLBACK_FONT_STACK = `Calibri, ${LATIN_GENERIC_FACES.sans}, sans-serif`;
 
 type ChartFontSubstitutions = Pick<ChartModel, 'fontSubstitutions'>;
 
@@ -53,7 +58,7 @@ export function chartFaceList(face: string, chart?: ChartFontSubstitutions): str
 export function chartFallbackFontStack(chart?: ChartFontSubstitutions): string {
   if (!chart?.fontSubstitutions) return CHART_FALLBACK_FONT_STACK;
   const substitute = chartFontSubstitute(chart, 'Calibri');
-  return substitute ? `Calibri, "${substitute.replace(/["\\]/g, '')}", sans-serif` : CHART_FALLBACK_FONT_STACK;
+  return substitute ? `Calibri, "${substitute.replace(/["\\]/g, '')}", ${LATIN_GENERIC_FACES.sans}, sans-serif` : CHART_FALLBACK_FONT_STACK;
 }
 
 /** CSS family list for a resolved chart face plus {@link CHART_FALLBACK_FONT_STACK}. */
@@ -93,4 +98,23 @@ export function chartFontCss(
   italic = false,
 ): string {
   return `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fontSizePx}px ${fontFamily}`;
+}
+
+
+/** Font box per em: the ascent, and ascent and descent together. */
+export interface TextLineBox { ascent: number; height: number }
+
+/** Font box of the CSS font `font` at any size. It is measured at a large one,
+ *  because Chromium rounds a font box to whole pixels: up to 5 % of a 10 pt line,
+ *  which would leave out legend entries at some scales only. The context state is
+ *  restored. */
+export function textLineBox(ctx: CanvasRenderingContext2D, font: string): TextLineBox {
+  const box = withProbeTextState(ctx, () => {
+    ctx.font = font.replace(/[\d.]+px/, `${FONT_BOX_PROBE_PX}px`);
+    return ctx.measureText('0');
+  });
+  const ascent = box.fontBoundingBoxAscent / FONT_BOX_PROBE_PX;
+  return ascent > 0
+    ? { ascent, height: ascent + (box.fontBoundingBoxDescent || 0) / FONT_BOX_PROBE_PX }
+    : { ascent: SYNTHETIC_ASCENT_EM, height: SYNTHETIC_ASCENT_EM + SYNTHETIC_DESCENT_EM };
 }

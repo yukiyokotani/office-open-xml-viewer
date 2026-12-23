@@ -627,15 +627,46 @@ describe('table intrinsic content widths', () => {
     expect(resolveColumnWidths(source, 200, columnState(measuringContext()))).toEqual([65]);
   });
 
+  const mode15 = (state: ColumnState): ColumnState => ({
+    ...state, layoutSettings: { ...state.layoutSettings, compat: compatProfile({ compatibilityMode: 15 }) },
+  }) as ColumnState;
+
+  it.each([
+    // [text, mode 15, before it]: a stop at 60, 5pt per letter.
+    ['AB\tCD', {}, 60, 60], // gap 50 + CD
+    ['ABCDEFGH\tCD', {}, 40, 40], // the word; gap 20 + CD = 30
+    ['AB\t CD', {}, 50, 50], // the gap alone
+    ['AB\t\tCD', { tabStops: [{ pos: 30, alignment: 'left', leader: 'none' }, { pos: 60, alignment: 'left', leader: 'none' }] }, 40, 40],
+    ['\tCD', { tabStops: [{ pos: 60, alignment: 'right', leader: 'none' }] }, 60, 60],
+    ['AB\tCD', { indentRight: 20 }, 80, 80],
+    ['AB CDEFGHIJ', { indentLeft: 20, indentFirst: -10 }, 60, 50],
+    ['ABCDEFGH IJ', { indentFirst: 20 }, 60, 40],
+    ['AB\tCD', { indentLeft: 30, indentFirst: -20 }, 50, 40], // gap to the indent
+    // Text that stands out to the left of the cell takes no room there.
+    ['ABCDEFGHIJ', { indentLeft: -15 }, 35, 35],
+    ['ABCDEFGHIJ', { indentLeft: -15, indentRight: -15 }, 35, 20],
+    ['ABCDEFGH IJKLMN', { indentLeft: 10, indentFirst: -30 }, 40, 20],
+    ['AB\tCDEFGH', { indentLeft: 10, indentFirst: -30, tabStops: [] }, 60, 36],
+  ] as const)('asks for the furthest unit of %j %j', (text, overrides, in15, before) => {
+    const source = table([row([cell([paragraph([textRun(text)], {
+      tabStops: [{ pos: 60, alignment: 'left', leader: 'none' }], ...overrides,
+    } as never) as CellElement])])], [0]);
+    const rtl = table([row([cell([paragraph([{ ...textRun(text), rtl: true } as DocParagraph['runs'][number]], {
+      tabStops: [{ pos: 60, alignment: 'left', leader: 'none' }], bidi: true, ...overrides,
+    } as never) as CellElement])])], [0]);
+    for (const [state, expected] of [[mode15(columnState(measuringContext())), in15], [columnState(measuringContext()), before]] as const) {
+      expect(resolveColumnWidths(source, 400, state)).toEqual([expected]);
+      expect(resolveColumnWidths(rtl, 400, state)).toEqual([expected]);
+    }
+  });
+
   it.each([
     { alignment: 'left', bidi: false, rtlRun: false, minimum: 125 },
     { alignment: 'start', bidi: false, rtlRun: false, minimum: 125 },
     { alignment: 'left', bidi: true, rtlRun: true, minimum: 125 },
     { alignment: 'start', bidi: true, rtlRun: true, minimum: 125 },
-    // A left-to-right run in a bidi paragraph is outside the glue rule's
-    // measured scope and keeps the earlier whole-line minimum.
-    { alignment: 'left', bidi: true, rtlRun: false, minimum: 195 },
-    { alignment: 'start', bidi: true, rtlRun: false, minimum: 195 },
+    { alignment: 'left', bidi: true, rtlRun: false, minimum: 125 },
+    { alignment: 'start', bidi: true, rtlRun: false, minimum: 125 },
   ] as const)('gives a leading $alignment stop (bidi $bidi, rtl run $rtlRun) a $minimum pt minimum', ({ alignment, bidi, rtlRun, minimum }) => {
     // \tX then a 25-character word: the stop (60) and the glued X (5), or the
     // 125 pt word alone on the next line.
@@ -647,22 +678,18 @@ describe('table intrinsic content widths', () => {
     expect(resolveColumnWidths(source, 400, columnState(measuringContext()))).toEqual([minimum]);
   });
 
-  it('judges the glued word on the runs layout breaks, before the intrinsic merge', () => {
-    // "\tAB" then a bold "CDEF": a seam that changes a metric inside the word
-    // puts it out of WORD_TAB_GLUED_TO_FOLLOWING_TEXT's scope, so the stop
-    // alone counts. A red "CDEF" is the same word (FORMATTING_SEAM_NO_BREAK).
+  it('adds the gap of a tab to the whole word after it, whatever its formats', () => {
     const widthWith = (second: DocParagraph['runs'][number]) => resolveColumnWidths(
       table([row([cell([paragraph([textRun('\tAB'), second], {
         tabStops: [{ pos: 60, alignment: 'left', leader: 'none' }],
       }) as CellElement])])], [0]), 400, columnState(measuringContext()));
-    expect(widthWith({ ...textRun('CDEF'), bold: true } as DocParagraph['runs'][number])).toEqual([60]);
+    expect(widthWith({ ...textRun('CDEF'), bold: true } as DocParagraph['runs'][number])).toEqual([90]);
     expect(widthWith({ ...textRun('CDEF'), color: 'FF0000' } as DocParagraph['runs'][number])).toEqual([90]);
     expect(resolveColumnWidths(table([row([cell([paragraph([textRun('\tABCDEF')], {
       tabStops: [{ pos: 60, alignment: 'left', leader: 'none' }],
     }) as CellElement])])], [0]), 400, columnState(measuringContext()))).toEqual([90]);
 
-    // Only the first word after the tab counts: a later hyphen does not
-    // take "ABC" out of scope (60 + 15).
+    // Only the first word after the tab counts (60 + 15).
     const later = table([row([cell([paragraph([textRun('\tABC de-f')], {
       tabStops: [{ pos: 60, alignment: 'left', leader: 'none' }],
     }) as CellElement])])], [0]);
@@ -690,15 +717,18 @@ describe('table intrinsic content widths', () => {
     const source = table([row([cell([numbered as CellElement])])], [0]);
 
     // The six-glyph marker overruns the 9pt hanging area, so the suffix tab
-    // advances the body to the next 36pt default stop: 18 + 54 + 5 = 77pt.
-    expect(resolveColumnWidths(source, 200, columnState(measuringContext()))).toEqual([77]);
+    // advances the body to the next 36pt default stop: 72 + 5 = 77pt from the
+    // margin. Before mode 15 the least width counts the 30pt marker and its
+    // tab from the start of the marker: 9 + 36 + 5 = 50pt.
+    expect(resolveColumnWidths(source, 200, columnState(measuringContext()))).toEqual([50]);
+    expect(resolveColumnWidths(source, 200, mode15(columnState(measuringContext())))).toEqual([77]);
   });
 
   it('measures a tab constraint from the start of the line that owns it', () => {
     // left = hanging = 36: the "1." marker (10pt) sits at the margin and a
     // nothing suffix starts the first-line body at 10pt (§17.9.28). The tab
-    // reaches the 90pt stop and y ends at 95pt; the 36pt continuation indent
-    // must not be added to that first-line span.
+    // starts at 40pt, so its gap to the 90pt stop is 50pt and y asks for 55pt
+    // from the start of its line: 0 before mode 15, the 36pt indent in it.
     const numbered = paragraph([textRun('xxxxxx\ty')], {
       indentLeft: 36,
       indentFirst: -36,
@@ -710,16 +740,14 @@ describe('table intrinsic content widths', () => {
     });
     const source = table([row([cell([numbered as CellElement])])], [0]);
 
-    expect(resolveColumnWidths(source, 400, columnState(measuringContext()))).toEqual([95]);
+    expect(resolveColumnWidths(source, 400, columnState(measuringContext()))).toEqual([55]);
+    expect(resolveColumnWidths(source, 400, mode15(columnState(measuringContext())))).toEqual([91]);
   });
 
   it.each(['nothing', 'space'] as const)(
     'keeps a right-to-left %s-suffix marker and body inside the AutoFit cell',
     (suff) => {
-      // The right-to-left mirror of the case above: start = hanging = 36. No
-      // Word control measures right-to-left nothing/space suffixes, so they
-      // keep the established clamped path (numbering-marker.ts) and its
-      // line-independent tab fold (intrinsic-width.ts): 36 + 95 = 131pt.
+      // The right-to-left mirror of the case above: start = hanging = 36.
       const run = { ...textRun('\u05d0\u05d1\u05d2\u05d3\u05d4\u05d5\u05d6\u05d7\t\u05d8'), rtl: true };
       const numbered = paragraph([run as DocParagraph['runs'][number]], {
         bidi: true,
@@ -745,10 +773,14 @@ describe('table intrinsic content widths', () => {
       const marker = line.placements.find((placement) => 'role' in placement
         && placement.role === 'numbering-marker')!;
       const cellWidthPt = retained.columnWidthsPt[0]!;
-      expect(cellWidthPt).toBe(131);
       expect(line.bounds.xPt).toBeGreaterThanOrEqual(0);
       expect(line.bounds.xPt + line.bounds.widthPt).toBeLessThanOrEqual(cellWidthPt);
       expect(marker.bounds!.xPt + marker.bounds!.widthPt).toBeLessThanOrEqual(cellWidthPt);
+      // WORD_NUMBERING_HANGING_REGION_SUFFIX_BODY: the body follows the marker.
+      const bodyRightPt = Math.max(...line.placements
+        .filter((placement) => placement !== marker && placement.kind === 'text')
+        .map((placement) => placement.bounds!.xPt + placement.bounds!.widthPt));
+      expect(marker.bounds!.xPt - bodyRightPt).toBeCloseTo(suff === 'space' ? 5 : 0, 6);
     },
   );
 
@@ -919,11 +951,9 @@ describe('table intrinsic content widths', () => {
 
   it('retains every rebased punctuation compression across compatible run seams', () => {
     const ctx = measuringContext();
-    const document = model([]);
-    const services = createLayoutServices(document, { measureContext: ctx });
+    const services = createLayoutServices(model([]), { measureContext: ctx });
     const source = paragraph([textRun('甲、'), textRun('乙。')]);
-
-    const intrinsic = measureParagraphIntrinsicWidths(
+    const widths = (verticalFrameLines?: 'rotated') => measureParagraphIntrinsicWidths(
       source,
       intrinsicContext(),
       200,
@@ -932,16 +962,51 @@ describe('table intrinsic content widths', () => {
         pageIndex: 0,
         totalPages: 1,
         pageWritingMode: 'horizontal-tb',
+        verticalFrameLines,
         documentHasEastAsianText: true,
         characterSpacingControl: 'compressPunctuation',
         layoutServices: services,
       },
     );
 
-    expect(intrinsic).toEqual({
-      minWidthPt: 7.5,
-      maxWidthPt: 15,
-    });
+    expect(widths('rotated')).toEqual({ minWidthPt: 7.5, maxWidthPt: 15 });
+    // A mark keeps its cell in an AutoFit column (WORD_LINE_END_PUNCTUATION_OVERHANG).
+    expect(widths()).toEqual({ minWidthPt: 10, maxWidthPt: 20 });
+  });
+
+  it('keeps a Latin word whole with the East Asian marks bound to it', () => {
+    const ctx = measuringContext();
+    const services = createLayoutServices(model([]), { measureContext: ctx });
+    const optionalHyphen = { ...textRun(''), optionalHyphen: true } as never;
+    let hint: 'eastAsia' | undefined;
+    const least = (...texts: string[]) => measureParagraphIntrinsicWidths(
+      paragraph(texts.map((text) => text === '\u00ad' ? optionalHyphen : { ...textRun(text), fontHint: hint } as never)),
+      intrinsicContext(),
+      500,
+      { context: ctx, fontFamilyClasses: {} },
+      {
+        pageIndex: 0,
+        totalPages: 1,
+        pageWritingMode: 'horizontal-tb',
+        documentHasEastAsianText: true,
+        layoutServices: services,
+      },
+    ).minWidthPt / 5;
+
+    // In characters, each 5pt wide here.
+    expect([least('甲乙1234、丙'), least('Overview。丙'), least('甲（12）丙'), least('￥1000、丙')]).toEqual([5, 9, 4, 6]);
+    expect([least('甲乙12', '、丙'), least('甲乙1', '2、丙'), least('AB、CD')]).toEqual([3, 3, 3]);
+    // A hyphen, and East Asian text beside the word, divide it as without a mark.
+    expect([least('甲乙12-34、丙'), least('甲乙1234丙')]).toEqual([3, 4]);
+    // Symbols are letters of a word, unless w:hint gives them the East Asian font.
+    expect([least('○○○○、丙'), least('AB○○'), least('αβγ')]).toEqual([5, 4, 3]);
+    hint = 'eastAsia';
+    // Hinted letters stay a word where no East Asian language is known.
+    expect([least('○○○○、丙'), least('AB○○'), least('αβγ'), least('甲乙1234、丙'), least('①②③④')]).toEqual([2, 2, 3, 5, 1]);
+    hint = undefined;
+    expect([least('\u{20bb7}\u{20bb7}\u{20bb7}'), least('AB\u{20bb7}')]).toEqual([1, 2]);
+    // The part before an optional hyphen shows the hyphen.
+    expect([least('甲乙Overall', '\u00ad', 'view'), least('甲乙Overall', '\u00ad', 'view、丙')]).toEqual([8, 8]);
   });
 
   it('does not acquire content widths for fixed-layout columns', () => {

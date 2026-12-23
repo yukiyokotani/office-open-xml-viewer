@@ -21,6 +21,7 @@ mod floating;
 mod formatting;
 mod header_fields;
 mod headers;
+mod html_blocks;
 mod notes;
 mod number_format;
 mod numbering;
@@ -94,7 +95,7 @@ enum Token {
     NoteMarker,
     NoteReference(notes::Reference),
     /// A field Word evaluates for display, projected by the direct model only.
-    EvaluatedField(Box<direct_model::fields::Evaluated>),
+    EvaluatedField(std::rc::Rc<direct_model::fields::Evaluated>),
     /// An automatic note-number character inside note text (the DOCX
     /// `footnoteRef`/`endnoteRef`), projected by the direct model only.
     NoteNumber(notes::Kind),
@@ -110,7 +111,19 @@ pub(crate) fn direct_model(
     cfb: &CompoundFile<'_>,
     max_model_bytes: usize,
 ) -> Result<direct_model::DirectDocResult, String> {
-    with_acquired_doc(cfb, |facts| direct_model::build(facts, max_model_bytes))
+    let mut result = with_acquired_doc(cfb, |facts| direct_model::build(facts, max_model_bytes))?;
+    if result.structural_deletion {
+        // Both models count against the one budget. As in the DOCX parser, the
+        // final view never keeps a document from opening: without it, both
+        // views show the blocks of the markup view.
+        let room = result.unused_model_bytes;
+        let final_view = with_acquired_doc(cfb, |mut facts| {
+            facts.formatting.final_view = true;
+            direct_model::build(facts, room)
+        });
+        result.final_view = final_view.ok().map(|result| Box::new(result.document));
+    }
+    Ok(result)
 }
 
 /// GitHub-flavoured Markdown projection of a direct DOC source, through the
@@ -123,7 +136,8 @@ pub(crate) fn direct_markdown(data: &[u8], max_model_bytes: usize) -> Result<Str
     let cfb = CompoundFile::open(data).map_err(unsupported)?;
     let result = direct_model(&cfb, max_model_bytes)?;
     let limit = ooxml_common::resource::HARD_MAX_DOCX_MARKDOWN_BYTES;
-    let output = docx_model::markdown::render_document_with_limit(&result.document, limit);
+    let document = result.final_view.as_deref().unwrap_or(&result.document);
+    let output = docx_model::markdown::render_document_with_limit(document, limit);
     if output.exceeded() {
         return Err(crate::rejection::resource(
             "DOC markdown projection exceeds its hard ceiling",
@@ -438,6 +452,11 @@ struct Paragraph {
     tokens: Vec<(Token, usize)>,
     end_cp: usize,
     mark: char,
+    /// In the final view, properties that are not those of `end_cp`.
+    borrowed: Option<direct_model::final_view::Borrowed>,
+    /// In the final view, of a row's end: the ordinal of its table. The
+    /// paragraph that stood between two tables may be gone.
+    table: usize,
 }
 
 fn tokenize_with_fields(
@@ -450,6 +469,8 @@ fn tokenize_with_fields(
         tokens: Vec::new(),
         end_cp: base_cp,
         mark: '\0',
+        borrowed: None,
+        table: 0,
     }];
     let mut buffered = String::new();
     let mut buffer_cp = base_cp;
@@ -494,6 +515,8 @@ fn tokenize_with_fields(
                     tokens: Vec::new(),
                     end_cp: cp + 1,
                     mark: '\0',
+                    borrowed: None,
+                    table: 0,
                 });
             }
             '\t' => paragraph.tokens.push((Token::Tab, cp)),

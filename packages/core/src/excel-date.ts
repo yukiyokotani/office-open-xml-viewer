@@ -2,7 +2,8 @@
 //
 // A "serial date-time" is a signed number of days relative to a base date. Two
 // base dates exist, selected by the `<workbookPr date1904>` attribute
-// (§18.2.28) for cells and by `<c:date1904>` (§21.2.2.38) for charts:
+// (§18.2.28) for cells and charts of a workbook, and by `<c:date1904>`
+// (§21.2.2.38) for charts in presentations and documents:
 //
 //   • 1900 date system (default): base date is 1899-12-30 (serial 0), so
 //     serial 1 → 1900-01-01. Excel additionally reproduces the Lotus 1-2-3

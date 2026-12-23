@@ -619,22 +619,24 @@ describe('stopIfTrue needs an established match', () => {
     expect(evalAt([between, lowerRed]).fontColor).toBe('#FF0000');
   });
 
-  it('cellIs decodes literals and single-cell references, nothing else', () => {
+  it('cellIs evaluates its operand formulas', () => {
     expect(evalAt([cellIs('greaterThan', '0+10'), lowerRed]).fontColor).toBe('#FF0000');
-    expect(evalAt([cellIs('greaterThan', '0+1'), lowerRed]).fontColor).toBe('#FF0000');
+    expect(evalAt([cellIs('greaterThan', '0+1'), lowerRed]).fontColor).toBeUndefined();
+    expect(evalAt([cellIs('greaterThan', 'AVERAGE($B$1:$B$3)'), lowerRed], [numCell(1, 2, 3)]).fontColor).toBeUndefined();
+    expect(evalAt([cellIs('lessThan', 'TODAY()'), lowerRed]).fontColor).toBeUndefined();
     expect(evalAt([cellIs('greaterThan', '4'), lowerRed]).fontColor).toBeUndefined();
     // A cell reference reads the cached value (Excel: 5 > $B$1 = 3 matches).
     expect(evalAt([cellIs('greaterThan', '$B$1'), lowerRed], [numCell(1, 2, 3)]).fontColor).toBeUndefined();
     expect(evalAt([cellIs('greaterThan', '$B$1'), lowerRed], [numCell(1, 2, 9)]).fontColor).toBe('#FF0000');
-    // A blank or logical referenced value is not converted.
-    expect(evalAt([cellIs('greaterThan', '$B$1'), lowerRed]).fontColor).toBe('#FF0000');
+    // A blank reads as 0, and a logical follows every number.
+    expect(evalAt([cellIs('greaterThan', '$B$1'), lowerRed]).fontColor).toBeUndefined();
     const bool: Cell = { row: 1, col: 2, value: { type: 'bool', bool: false }, styleIndex: 0 };
     expect(evalAt([cellIs('greaterThan', '$B$1'), lowerRed], [bool]).fontColor).toBe('#FF0000');
-    // Functions, arithmetic and ranges are not decodable (round-3 review
-    // reproducers included): no match, no stop.
+    // Errors, unsettled conversions, areas and unknown functions: no match,
+    // no stop.
     const textTrue: Cell = { row: 1, col: 2, value: { type: 'text', text: 'TRUE' }, styleIndex: 0 };
     for (const [operator, formula, extra, value] of [
-      ['greaterThan', 'IF(OR(0,B1),0,10)', [textTrue], 5],
+      ['greaterThan', 'IF(OR(B1),0,10)', [textTrue], 5],
       ['greaterThan', 'IF(OR(1,"invalid"),0,10)', [], 5],
       ['lessThan', 'IF(1,B1,0)+1', [], 1.5],
       ['lessThan', 'B1*B1', [numCell(1, 2, 1e200)], 5],
@@ -665,10 +667,11 @@ describe('stopIfTrue needs an established match', () => {
     expect(relative('B2', 2)).toBeUndefined();
     expect(relative('B2', 3)).toBe('#FF0000');
     expect(relative('$B$2', 3)).toBeUndefined();
-    // A logical result is not read as zero / nonzero.
-    expect(evalAt([icons('B1'), lowerRed], [{ row: 1, col: 2, value: { type: 'bool', bool: true }, styleIndex: 0 }]).fontColor).toBe('#FF0000');
-    // Not decodable (a function, arithmetic): inactive rather than guessed.
-    for (const formula of ['UNSUPPORTED(A1)', 'IF(1,B1,0)', 'B1*B1', '1+0']) {
+    // A comparison yields a logical, which tests as 0 or 1 (§18.17.2.2).
+    expect(evalAt([icons('B1>1'), lowerRed], [numCell(1, 2, 2)]).fontColor).toBeUndefined();
+    expect(evalAt([icons('B1>1'), lowerRed], [numCell(1, 2, 1)]).fontColor).toBe('#FF0000');
+    // An error or an unknown function: inactive rather than guessed.
+    for (const formula of ['UNSUPPORTED(A1)', 'B1*B1', '1-1']) {
       const unknown = evalAt([icons(formula), lowerRed], [numCell(1, 2, 1e200)]);
       expect(unknown.fontColor, formula).toBe('#FF0000');
       expect(unknown.iconSet, formula).toBeUndefined();
@@ -685,4 +688,34 @@ it('uses the worksheet date system for a conditional-formatting expression', () 
   const sheet = sheetFromColumn([0], [{ sqref: [fullColumnSqref(1)], rules: [rule] }]);
   sheet.date1904 = true;
   expect(evaluateCf(sheet.rows[0].cells[0], 0, 0, compileCf(sheet), [FILL_RED]).fill).toEqual(FILL_RED.fill);
+});
+
+describe('percentile thresholds interpolate between ranks (§18.17.7.248)', () => {
+  const evaluate = (values: number[], at: number, rule: CfRule) => {
+    const ws = sheetFromColumn(values, [{ sqref: [fullColumnSqref(values.length)], rules: [rule] }]);
+    return evaluateCf(numCell(0, 0, at), 0, 0, compileCf(ws), []);
+  };
+
+  it('puts the 50th percentile of an even count between its two middle values', () => {
+    const rule: CfRule = {
+      type: 'colorScale', priority: 1, stops: [
+        { kind: 'min', value: null, color: '#000000' },
+        { kind: 'percentile', value: '50', color: '#808080' },
+        { kind: 'max', value: null, color: '#FFFFFF' },
+      ],
+    };
+    expect(evaluate([0, 10, 20, 100], 15, rule).fill?.fgColor).toBe('#808080');
+  });
+
+  it('reaches a value that is the threshold itself', () => {
+    // (n - 1) * p is whole here, but 0.07 * 100 is not in binary.
+    const values = Array.from({ length: 101 }, (_, i) => i / 10);
+    const rule: CfRule = {
+      type: 'iconSet', iconSet: '3Arrows', reverse: false, priority: 1, cfvos: [
+        { kind: 'percent', value: '0' }, { kind: 'percentile', value: '7' }, { kind: 'percentile', value: '90' },
+      ],
+    };
+    expect(evaluate(values, 0.7, rule).iconSet?.index).toBe(1);
+    expect(evaluate(values, 0.6, rule).iconSet?.index).toBe(0);
+  });
 });

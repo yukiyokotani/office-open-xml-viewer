@@ -1,13 +1,15 @@
 import { compatOf } from '../layout/compat-profile.js';
+import { calcEffectiveFontPx } from '../layout/text.js';
 import { rubyCellOf } from './ruby-cell.js';
 import type { BalancedRunSpacingDoubles } from './balanced-run-spacing.js';
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
 import {
-  wordBalancedEastAsianAutoSpacePt,
   wordCompressedSpaceLineFitApplies,
   wordEastAsianAutoSpacePt,
 } from '../layout/line-compatibility.js';
-import { RESET_SLICED_TEXT_MEASUREMENT, slicedTextMetadata } from './advance.js';
+import {
+  RESET_SLICED_TEXT_MEASUREMENT, charScaleFactor, effectiveCharacterSpacingPt, slicedTextMetadata,
+} from './advance.js';
 import type { LayoutSeg, LayoutTextSeg, LineLayoutEnvironment } from './model.js';
 
 /** Side of an ECMA-376 §17.3.1.2-3 automatic-spacing boundary. */
@@ -16,22 +18,26 @@ export type EastAsianAutoSpaceClass = 'eastAsian' | 'latinLetter' | 'digit';
 // §17.3.1.2 determines the regions "by the Unicode character values of the
 // text content". The classes follow WORD_EAST_ASIAN_AUTO_SPACE: letters of
 // the Han, Hiragana, Katakana (including half-width) and Hangul scripts
-// against Latin letters (DE) and ASCII digits (DN). East Asian punctuation,
-// ASCII symbols/punctuation and the full-width Latin forms are neutral; so is
-// anything else (Greek, Cyrillic, U+3000, …).
-const EAST_ASIAN_LETTER = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]$/u;
-const LETTER = /^\p{L}$/u;
+// against the letters below (DE) and ASCII digits (DN). Everything else is
+// neutral: punctuation, symbols, U+3000, uncased letters.
+const EAST_ASIAN_LETTER = /^(?=\p{L})[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]$/u;
 const GRAPHEME_EXTENDERS = /^[\p{Grapheme_Extend}\u200D]+$/u;
-const LATIN_LETTER = /^\p{Script=Latin}$/u;
+// Cased letters of any script. Word's class is older than Unicode's: ª º ⁱ ⁿ,
+// once Ll, are in it, and Georgian, cased since Unicode 11, is not.
+const LATIN_TEXT_LETTER = /^(?!\p{Script=Georgian})[\p{Cased_Letter}ªºⁱⁿ]$/u;
 
-export function eastAsianAutoSpaceClass(character: string): EastAsianAutoSpaceClass | undefined {
-  if (character >= '0' && character <= '9' && character.length === 1) return 'digit';
-  if (!LETTER.test(character)) return undefined;
+/** `script` is the font slot shaping gave the character (§17.3.2.26). One that
+ * takes the East Asian font (always, or by w:hint="eastAsia") is no Latin
+ * text: a full-width letter, or Greek under that hint. ASCII never does,
+ * whatever slot text shaped without slots carries. The glyphs of a symbol
+ * font are neither letters nor digits. */
+export function eastAsianAutoSpaceClass(
+  character: string, { script, symbolFontText }: Pick<LayoutTextSeg, 'script' | 'symbolFontText'>,
+): EastAsianAutoSpaceClass | undefined {
+  if (character >= '0' && character <= '9' && character.length === 1) return symbolFontText ? undefined : 'digit';
   if (EAST_ASIAN_LETTER.test(character)) return 'eastAsian';
-  const cp = character.codePointAt(0)!;
-  // U+FF21-FF3A / U+FF41-FF5A carry Script=Latin; the rule makes them neutral.
-  if (cp >= 0xff00 && cp <= 0xffef) return undefined;
-  return LATIN_LETTER.test(character) ? 'latinLetter' : undefined;
+  if (symbolFontText) return undefined;
+  return (script !== 'eastAsia' || character <= 'z') && LATIN_TEXT_LETTER.test(character) ? 'latinLetter' : undefined;
 }
 
 /** Whether §17.3.1.2 (DE) or §17.3.1.3 (DN) spaces the adjacent pair. */
@@ -73,7 +79,7 @@ function lastClusterBase(text: string): string | undefined {
 /** The [start, end) piece of an ordinary text segment, with every
  * offset-bearing fact projected through the shared slicing authority. A piece
  * after the first starts at a grapheme boundary that is not a source seam. */
-function segmentPiece(segment: LayoutTextSeg, start: number, end: number): LayoutTextSeg {
+export function segmentPiece(segment: LayoutTextSeg, start: number, end: number): LayoutTextSeg {
   return {
     ...segment,
     ...RESET_SLICED_TEXT_MEASUREMENT,
@@ -91,21 +97,26 @@ function segmentPiece(segment: LayoutTextSeg, start: number, end: number): Layou
 
 /**
  * WORD_EAST_ASIAN_AUTO_SPACE (§17.3.1.2 autoSpaceDE / §17.3.1.3 autoSpaceDN):
- * record a quarter-em gap before each segment that starts on the far side of
- * an East Asian / Latin-letter or East Asian / digit boundary. The gap belongs
- * to the segment after the boundary (`autoSpaceBeforePt`); the line breaker
- * applies it only when that segment follows its partner on the same line, so
- * neither a line start nor a line end carries it.
+ * record a gap before each segment that starts on the far side of an East
+ * Asian / Latin-letter or East Asian / digit boundary. Its amount is that of
+ * the character before the boundary (wordEastAsianAutoSpacePt), but it is kept
+ * on the segment after it (`autoSpaceBeforePt`); the line breaker applies it
+ * only when that segment follows its partner on the same line, so neither a
+ * line start nor a line end carries it.
+ *
+ * `latinAverageWidthRatio` answers the OS/2 xAvgCharWidth of the Latin face a
+ * segment is painted in, or nothing where the host does not tell it.
  *
  * Script-slot shaping already separates East Asian text from ASCII letters and
- * digits; a boundary inside one segment (a Latin letter assigned to the East
- * Asian face) is split here so every boundary is a segment seam.
+ * digits; a boundary inside one segment (text shaped without slots) is split
+ * here so every boundary is a segment seam.
  */
 export function assignEastAsianAutoSpace(
   segs: LayoutSeg[],
   environment: Pick<LineLayoutEnvironment, 'autoSpaceDE' | 'autoSpaceDN' | 'compat'
     | 'characterSpacingControl' | 'verticalCJK' | 'linesAndCharsDeltaPt'>,
   balancedDoubles?: BalancedRunSpacingDoubles,
+  latinAverageWidthRatio?: (segment: LayoutTextSeg) => number | undefined,
 ): void {
   if (environment.autoSpaceDE === false && environment.autoSpaceDN === false) return;
   // WORD_COMPRESSED_SPACE_LINE_FIT shrinks the gap with the line's spaces
@@ -115,17 +126,14 @@ export function assignEastAsianAutoSpace(
   const compressible = wordCompressedSpaceLineFitApplies(
     compat, environment.characterSpacingControl,
   ) && !compat.lineWrapLikeWord6 && environment.verticalCJK !== true;
-  const applies = (left: string | undefined, right: string | undefined): boolean =>
-    left !== undefined && right !== undefined && eastAsianAutoSpacePairApplies(
-      eastAsianAutoSpaceClass(left), eastAsianAutoSpaceClass(right),
-      environment.autoSpaceDE, environment.autoSpaceDN,
-    );
+  const applies = (left: EastAsianAutoSpaceClass | undefined, right: EastAsianAutoSpaceClass | undefined): boolean =>
+    eastAsianAutoSpacePairApplies(left, right, environment.autoSpaceDE, environment.autoSpaceDN);
   // One linear pass; the array is rewritten once only when a seam was added.
   // A cluster that is only an extender (a mark authored apart from its base,
   // possibly in the previous run) is transparent: adjacency continues from
   // the preceding base, across runs.
   let split: LayoutSeg[] | undefined;
-  let before: string | undefined;
+  let before: EastAsianAutoSpaceClass | undefined;
   for (let index = 0; index < segs.length; index += 1) {
     const segment = segs[index]!;
     const splits: number[] = [];
@@ -137,8 +145,9 @@ export function assignEastAsianAutoSpace(
       for (const cursor of [0, ...graphemeClusterOffsets(segment.text)]) {
         const base = String.fromCodePoint(segment.text.codePointAt(cursor)!);
         if (GRAPHEME_EXTENDERS.test(base)) continue;
-        if (!sea && cursor > 0 && applies(before, base)) splits.push(cursor);
-        before = base;
+        const kind = eastAsianAutoSpaceClass(base, segment);
+        if (!sea && cursor > 0 && applies(before, kind)) splits.push(cursor);
+        before = kind;
       }
     }
     if (splits.length === 0) {
@@ -165,7 +174,8 @@ export function assignEastAsianAutoSpace(
     // WORD_EAST_ASIAN_AUTO_SPACE: a ruby cell's edges interrupt adjacency;
     // its base pieces are spaced among themselves.
     if (previous && rubyCellOf(previous) !== rubyCellOf(segment)) previous = undefined;
-    segment.autoSpaceBeforePt = undefined;
+    // The seam of two marks (closing-pair-advance.ts, never positive) stays.
+    if ((segment.autoSpaceBeforePt ?? 1) > 0) segment.autoSpaceBeforePt = undefined;
     segment.autoSpaceCompressible = undefined;
     // An empty metric host (an anchor character) has no glyph and no
     // advance; it neither forms nor interrupts the visible adjacency. A run
@@ -173,36 +183,23 @@ export function assignEastAsianAutoSpace(
     // mark authored apart from its base) belongs to the preceding base; a
     // leading extender prefix was split off above.
     if (segment.text.length === 0 || GRAPHEME_EXTENDERS.test(segment.text)) continue;
-    const left = previous ? lastClusterBase(previous.text) : undefined;
-    const right = firstScalar(segment.text);
+    const left = previous && eastAsianAutoSpaceClass(lastClusterBase(previous.text) ?? '', previous);
+    const right = eastAsianAutoSpaceClass(firstScalar(segment.text)!, segment);
     if (previous && applies(left, right)) {
-      const eastAsianSide = eastAsianAutoSpaceClass(left!) === 'eastAsian' ? previous : segment;
-      // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH: under §17.15.3.3 the gap also
-      // takes a quarter of the East Asian side's grid delta and of the
-      // spacing its seam cluster takes (twice for a double-width one, read
-      // from the judgement that spaced it).
-      const balancedSpacingPt = balancedDoubles ? eastAsianSide.balancedRunSpacingPt : undefined;
-      if (balancedSpacingPt === 0) {
-        // No run spacing: the factor multiplies nothing, so no judgement.
-        segment.autoSpaceBeforePt = wordBalancedEastAsianAutoSpacePt(
-          eastAsianSide.fontSize,
-          eastAsianSide.snapToCharacterGrid === false ? 0 : environment.linesAndCharsDeltaPt ?? 0,
-          0,
-        );
-      } else if (balancedSpacingPt !== undefined) {
-        const seamStart = eastAsianSide === previous
-          ? graphemeClusterOffsets(previous.text).at(-1) ?? 0 : 0;
-        const seamEnd = eastAsianSide === previous
-          ? previous.text.length : graphemeClusterOffsets(segment.text)[0] ?? segment.text.length;
-        const factor = balancedDoubles!(eastAsianSide, seamStart, seamEnd) ? 2 : 1;
-        segment.autoSpaceBeforePt = wordBalancedEastAsianAutoSpacePt(
-          eastAsianSide.fontSize,
-          eastAsianSide.snapToCharacterGrid === false ? 0 : environment.linesAndCharsDeltaPt ?? 0,
-          factor * balancedSpacingPt,
-        );
-      } else {
-        segment.autoSpaceBeforePt = wordEastAsianAutoSpacePt(eastAsianSide.fontSize);
-      }
+      const latin = left !== 'eastAsian';
+      const spacingPt = effectiveCharacterSpacingPt(previous);
+      // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH: under §17.15.3.3 the spacing
+      // counts twice, for an East Asian character where its cell takes it
+      // twice (read from the judgement that spaced it).
+      const twice = Boolean(previous.balancedRunSpacingPt) && balancedDoubles !== undefined && (latin || balancedDoubles(
+        previous, graphemeClusterOffsets(previous.text).at(-1) ?? 0, previous.text.length,
+      ));
+      segment.autoSpaceBeforePt = wordEastAsianAutoSpacePt(
+        calcEffectiveFontPx(previous, 1) * charScaleFactor(previous),
+        (twice ? 2 : 1) * spacingPt
+          + (previous.snapToCharacterGrid === false ? 0 : environment.linesAndCharsDeltaPt ?? 0),
+        latin && !compat.balanceSingleByteDoubleByteWidth ? latinAverageWidthRatio?.(previous) : undefined,
+      );
       // A positive authored character pitch keeps its expanded spacing
       // (WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY) on either side.
       if (compressible && !((previous!.charSpacing ?? 0) > 0) && !((segment.charSpacing ?? 0) > 0)) {

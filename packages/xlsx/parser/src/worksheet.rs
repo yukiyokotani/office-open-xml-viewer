@@ -6,8 +6,8 @@ use crate::cell_ref::{
 };
 use crate::color::parse_color;
 use crate::conditional_format::{
-    cf_guid, cf_ns_element, standard_cf_link, x14_cf_containers, x14_formula_phases,
-    X14DataBarFacts, X14_CF_NS, XM_CF_NS,
+    cf_guid, cf_ns_element, standard_cf_link, time_period_formula, x14_cf_containers,
+    x14_formula_phases, X14DataBarFacts, X14_CF_NS, XM_CF_NS,
 };
 use crate::package::XlsxZip;
 use crate::rels::parse_rels_map;
@@ -754,21 +754,26 @@ pub(crate) fn parse_projected_worksheet(
                         }
                         "expression" | "containsBlanks" | "notContainsBlanks" | "containsText"
                         | "notContainsText" | "beginsWith" | "endsWith" | "containsErrors"
-                        | "notContainsErrors" => {
-                            // For `containsBlanks`/`notContainsBlanks`/`containsText` etc.,
+                        | "notContainsErrors" | "timePeriod" => {
+                            // For `containsBlanks`/`containsText`/`timePeriod` etc.,
                             // Excel serializes an equivalent boolean formula (e.g.
                             // `LEN(TRIM(C8))>0`) as the rule's `<formula>` child
                             // (ECMA-376 §18.3.1.10). Evaluate as an expression rule.
-                            let formula = cf
-                                .children()
-                                .find(|n| {
-                                    n.is_element()
-                                        && is_x_ns(n.tag_name().namespace())
-                                        && n.tag_name().name() == "formula"
-                                })
-                                .and_then(|n| n.text())
-                                .unwrap_or("")
-                                .to_string();
+                            let period = cf
+                                .attribute("timePeriod")
+                                .filter(|_| kind == "timePeriod")
+                                .and_then(|period| time_period_formula(period, &sqref));
+                            let formula = period.unwrap_or_else(|| {
+                                cf.children()
+                                    .find(|n| {
+                                        n.is_element()
+                                            && is_x_ns(n.tag_name().namespace())
+                                            && n.tag_name().name() == "formula"
+                                    })
+                                    .and_then(|n| n.text())
+                                    .unwrap_or("")
+                                    .to_string()
+                            });
                             rules.push(CfRule::Expression {
                                 formula,
                                 dxf_id,
@@ -1167,6 +1172,7 @@ pub(crate) fn parse_projected_worksheet(
         default_font_italic: None,
         default_font_family_class: None,
         default_font_charset: None,
+        default_font_scheme: None,
         normal_font_size: None,
         theme_japanese_major_font: None,
         theme_japanese_minor_font: None,
@@ -1420,7 +1426,6 @@ pub(crate) fn parse_row_cells(
             .filter(|s| !s.is_empty());
 
         let v_node = c_node.children().find(|n| n.tag_name().name() == "v");
-        let v_text = v_node.and_then(|n| n.text()).unwrap_or("").to_string();
 
         // ECMA-376 §§18.3.1.4/.96: CT_Cell permits an absent <v>, while
         // a present string cache can contain empty ST_Xstring text. Preserve
@@ -1440,44 +1445,8 @@ pub(crate) fn parse_row_cells(
                 }
                 None => CellValue::Empty,
             }
-        } else if v_text.is_empty() && !(cell_type == "str" && v_node.is_some()) {
-            CellValue::Empty
         } else {
-            match cell_type {
-                "s" => {
-                    // Ship only the shared-string index; the consumer resolves
-                    // it against the workbook `sharedStrings` table (once per
-                    // workbook, not cloned per cell). Emit `Shared`
-                    // unconditionally — an out-of-range index resolves to empty
-                    // text consumer-side, matching the historical fallback.
-                    let idx: usize = v_text.parse().unwrap_or(0);
-                    CellValue::Shared { si: idx }
-                }
-                "str" => CellValue::Text {
-                    text: v_text,
-                    runs: None,
-                    phonetic_runs: Vec::new(),
-                    phonetic_pr: None,
-                    explicit_breaks: false,
-                },
-                "b" => CellValue::Bool {
-                    bool: v_text == "1" || v_text == "true",
-                },
-                "e" => CellValue::Error { error: v_text },
-                _ => {
-                    if let Ok(n) = v_text.parse::<f64>() {
-                        CellValue::Number { number: n }
-                    } else {
-                        CellValue::Text {
-                            text: v_text,
-                            runs: None,
-                            phonetic_runs: Vec::new(),
-                            phonetic_pr: None,
-                            explicit_breaks: false,
-                        }
-                    }
-                }
-            }
+            cached_cell_value(cell_type, v_node.map(|n| n.text().unwrap_or("")))
         };
 
         // Furigana display resolves as `cell/@ph ?? row/@ph ?? false`:
@@ -1498,6 +1467,43 @@ pub(crate) fn parse_row_cells(
         });
     }
     Ok(cells)
+}
+
+/// The cached value of a cell that is not an inline string. `value` is the
+/// `<v>` text, `None` without a `<v>`.
+pub(crate) fn cached_cell_value(cell_type: &str, value: Option<&str>) -> CellValue {
+    let text = value.unwrap_or("");
+    let plain_text = || CellValue::Text {
+        text: text.to_string(),
+        runs: None,
+        phonetic_runs: Vec::new(),
+        phonetic_pr: None,
+        explicit_breaks: false,
+    };
+    if text.is_empty() && !(cell_type == "str" && value.is_some()) {
+        return CellValue::Empty;
+    }
+    match cell_type {
+        // Ship only the shared-string index; the consumer resolves
+        // it against the workbook `sharedStrings` table (once per
+        // workbook, not cloned per cell). Emit `Shared`
+        // unconditionally — an out-of-range index resolves to empty
+        // text consumer-side, matching the historical fallback.
+        "s" => CellValue::Shared {
+            si: text.parse().unwrap_or(0),
+        },
+        "str" => plain_text(),
+        "b" => CellValue::Bool {
+            bool: text == "1" || text == "true",
+        },
+        "e" => CellValue::Error {
+            error: text.to_string(),
+        },
+        _ => match text.parse::<f64>() {
+            Ok(number) => CellValue::Number { number },
+            Err(_) => plain_text(),
+        },
+    }
 }
 
 #[cfg(test)]

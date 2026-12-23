@@ -265,6 +265,9 @@ export interface DrawingLayout extends LayoutNodeBase {
      * only the block interval of the cell clip
      * (wordExactRowDrawingKeepsBlockIntervalOnly). */
     exactRowBlockClip?: true;
+    /** WORD_ROTATED_CELL_FLOATING_PICTURE: painted without the clip of its
+     * rotated cell. */
+    escapesRotatedCellClip?: true;
     /** A DOCX text-box story's VML shape placed from the page origin
      * (WORD_STORY_VML_PAGE_POSITION): its text box paints and indexes it in
      * the box's host frame, outside the box's transform and clip. */
@@ -396,6 +399,14 @@ export interface TextClusterLayout {
   readonly glyphOffsetPt?: number;
 }
 
+/** One joined form of a tracked cursive operation (trackedCursivePieces). */
+export interface JoinedTextPiece {
+  /** Source letters between the join controls that select their forms. */
+  readonly text: string;
+  /** Left edge along the line, from the operation's origin. */
+  readonly offsetPt: number;
+}
+
 export interface TextPaintOp {
   readonly text: string;
   readonly range: TextRange;
@@ -420,6 +431,9 @@ export interface TextPaintOp {
    * whose advance took the zero floor; its glyph's natural advance. RTL paint
    * anchors the glyph's trailing (left) edge on the pen with it. */
   readonly naturalAdvancePt?: number;
+  /** Paint alone: drawn without Canvas tracking in place of `text`, which
+   * with its range, offset and spacing still describes the operation. */
+  readonly joinedPieces?: readonly JoinedTextPiece[];
   /** Selected-face ink relative to this operation's alphabetic baseline.
    * Pagination may consume it, but paint must never reconstruct it. */
   readonly inkBounds?: GlyphInkBounds;
@@ -908,8 +922,8 @@ export interface LineNumberPaintOperation {
 }
 
 /** Markup-view tracked-change margin bar (`word-track-change-bar`): a
- * vertical rule centered in the left page margin beside a line that contains
- * revision content. Attached only to markup-variant layouts; paint reads
+ * rule in the page margin beside a line that contains revision content, in
+ * physical page points. Attached only to markup-variant layouts; paint reads
  * bounds only. */
 export interface ChangeBarLayout {
   readonly bounds: LayoutRect;
@@ -926,6 +940,12 @@ export interface LineNumberLayout {
 export interface ParagraphSpacingLayout {
   readonly beforePt: number;
   readonly afterPt: number;
+  /** The parts of `beforePt` and `afterPt` that a cell paragraph's top and
+   * bottom border reserve (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION). They are
+   * inside the paragraph's own line geometry and take no part in the gap to
+   * its neighbours (paragraph-spacing.ts authoredParagraphSpacing). */
+  readonly borderBeforePt?: number;
+  readonly borderAfterPt?: number;
 }
 
 export interface ParagraphLayout extends LayoutNodeBase {
@@ -958,6 +978,8 @@ export interface ParagraphLayout extends LayoutNodeBase {
    * shape the unconsumed suffix at its own width through the same paragraph engine. */
   readonly noteLineEndBoundaries?: readonly LineBoundary[];
   readonly noteSourceStart?: ParagraphFragmentCursor;
+  /** A footnote paragraph that switches §17.3.1.44 widow control off. */
+  readonly noteWidowControlOff?: true;
   /** Its note boundaries are source run/UTF-16 positions, not shaped segments. */
   readonly noteSourceWindow?: true;
   readonly borders: readonly BorderSegment[];
@@ -1003,6 +1025,9 @@ export interface TableCellBlockLayout {
   /** Final block origin from the cell border-box top. */
   readonly offsetPt: number;
   readonly advancePt: number;
+  /** WORD_NESTED_TABLE_CELL_CLIP: the clip of a nested table that its cell
+   * cuts, relative to the cell's flowBounds origin; absent where it does not. */
+  readonly cellClipBounds?: LayoutRect;
 }
 
 /** ECMA-376 §17.4.72 rotated cell text, expressed with the DrawingML text-box
@@ -1051,6 +1076,8 @@ export interface TableRowLayout extends LayoutNodeBase {
   readonly heightPt: number;
   readonly contentHeightPt: number;
   readonly repeatedHeader?: boolean;
+  /** {@link TableRowLayoutInput.keepNext}, for the balance of columns. */
+  readonly keepNext?: true;
 }
 
 export interface TableLayout extends LayoutNodeBase {
@@ -1076,6 +1103,11 @@ export interface TableLayout extends LayoutNodeBase {
    * page coordinates (a page/margin frame result). Like a page-owned anchor
    * layer, story band and occurrence translation leave those axes in place. */
   readonly ownerHostPageAxes?: Readonly<{ horizontal: boolean; vertical: boolean }>;
+  /** @internal A positioned table (§17.4.57) of a header or footer root, in
+   * its story's coordinates (WORD_HEADER_FOOTER_POSITIONED_TABLE). It is not
+   * story flow. `exclusionBounds` is its box with the distances from text;
+   * body text of the page keeps clear of it. */
+  readonly storyPositioned?: Readonly<{ exclusionBounds: LayoutRect; overlap: 'never' | 'overlap' }>;
 }
 
 /**
@@ -1156,6 +1188,10 @@ export type FloatRegistryEntryPt =
        * Body paragraph frames and cell-owner row hosts always state it;
        * absent projects square. */
       readonly exclusionMode?: 'square' | 'topAndBottom';
+      /** Body source index of a paragraph frame with a w:wrap other than
+       * none, which a tblOverlap="never" table after it in the body avoids
+       * (`word-never-table-page-displacement`). */
+      readonly avoidedByTablesAfter?: number;
     }>;
 
 export type FloatRegistryCoordinateSpace = Exclude<
@@ -1276,8 +1312,9 @@ export interface StoryLayout {
    * (`StoryLayoutAcquisitionInput.bandTranslationPt` / `pageFrames`). */
   readonly bandDependent?: true;
   /** @internal The story holds a header/footer frame paragraph placed by a
-   * page or margin anchor (`pagePlacedStoryFrame`); a footer then takes its
-   * band from its layout without their wraps (body-paginator.ts
+   * page or margin anchor (`pagePlacedStoryFrame`), or a positioned root table
+   * whose place depends on the page (WORD_HEADER_FOOTER_POSITIONED_TABLE); a
+   * footer then takes its band from its layout without them (body-paginator.ts
    * layoutBandStory, WORD_FOOTER_PAGE_FRAME_FIXED_BAND). */
   readonly pagePlacedFrames?: true;
 }
@@ -1433,10 +1470,15 @@ export interface PageSectionRegion {
   readonly columnIndexes: readonly number[];
   readonly flowDomainIds: readonly string[];
   readonly section: DeepReadonly<SectionLayoutContext>;
+  /** §17.13.6.2 bookmarks of the mark that ends the section before and is not
+   * laid out: they resolve to the start of this region. */
+  readonly openingBookmarks?: readonly string[];
 }
 
 export interface PageBookmarkStart {
   readonly name: string;
+  /** The paragraph that owns the bookmark, or the section region that opens
+   * at it (PageSectionRegion.openingBookmarks). */
   readonly nodeId: LayoutNodeId;
   readonly sectionOccurrenceId: string;
 }
@@ -1564,6 +1606,9 @@ export interface NumberingMarkerShapeInput {
   /** TextShapeRequest.scriptClassLanguage of those run properties. */
   readonly scriptClassLanguage?: string;
   readonly kerning?: boolean;
+  /** The w:position of a paragraph mark (WORD_MARK_POSITION_LINE_HEIGHT) or a
+   * numbering marker (WORD_NUMBERING_MARKER_POSITION). */
+  readonly positionPt?: number;
   /** The level rPr is `w:vanish` (§17.9.6 + §17.3.2.41) on a tab-suffix label:
    * the label keeps its measured width and placement, but paint and the text
    * index skip it. Space/nothing suffixes never reach layout hidden — the
@@ -1699,11 +1744,10 @@ export interface TableColumnLayoutInput {
   /** Whether the ceiling of an automatic table is a measured one; a table
    * that would bind another ceiling is outside the rule. */
   readonly contentResolutionCeilingEstablished?: boolean;
-  /** An absolute preferred table width is not held to the ceiling. */
-  readonly contentResolutionAbsoluteWidthUnbounded?: boolean;
-  /** A top-level table, whose spans may ask for their content on one line
-   * (the measured one-line share of WORD_AUTOFIT_CONTENT_RESOLUTION). */
-  readonly contentResolutionSpanOneLine?: boolean;
+  /** A top-level table (WORD_AUTOFIT_CONTENT_RESOLUTION): its spans may ask
+   * for their content on one line, and an absolute preferred table width is
+   * not held to the ceiling. */
+  readonly contentResolutionTopLevel?: boolean;
   /** WORD_TABLE_CELL_SPACING_GEOMETRY: gaps are outside solver cell boxes. */
   readonly separatedCellSpacingPt?: number;
   /** Width of the uniform table border rule of the spaced geometry. */
@@ -1889,6 +1933,8 @@ export interface TableRowLayoutInput {
   readonly indentPt: number;
   readonly cells: readonly TableCellLayoutInput[];
   readonly repeatedHeader: boolean;
+  /** The first paragraph of the first cell has keepNext (WORD_KEEP_NEXT_ROW). */
+  readonly keepNext?: true;
   /** Cell-owner row carrier (table-owner-runs.ts): a plain snapshot
    * of the leading logical-cell paragraph's parsed framePr and its source,
    * present only on rows of a body, header or footer root table

@@ -9,36 +9,31 @@ use ooxml_common::depth::parse_guarded;
 use ooxml_common::ns::is_x_ns;
 use ooxml_common::retained_package::read_zip_string;
 
-/// Read + parse `xl/sharedStrings.xml` (§18.4.9) into the dedup'd string table.
+/// Read + parse the shared string table (§18.4.9) into the dedup'd table.
 ///
 /// Returns the strings plus an optional **part-tagged degradation error** (#773).
-/// The two failure modes are treated differently, on purpose:
 ///
-///  - **Missing part** (`read_zip_string` fails): NOT an error. A workbook with no
-///    string cells legitimately ships no `sharedStrings.xml`, so an absent part is
-///    the normal empty-table case — `(Vec::new(), None)`.
-///  - **Present but corrupt** (`parse_guarded` fails on a part that IS in the zip):
-///    a real degradation. Before #773 this returned an empty table silently, so
-///    EVERY string cell across ALL sheets rendered blank with no indication why.
-///    Now it returns `(Vec::new(), Some("xl/sharedStrings.xml: <detail>"))` so the
-///    caller can surface a workbook-level `parse_error`. We still return the empty
-///    table (not an `Err`) so the workbook keeps opening and every sheet renders
-///    its non-string content — partial degradation, just no longer silent.
+///  - **No part and no relationship** (`part` is `None`): not an error. A
+///    workbook with no string cells legitimately has no table.
+///  - **Declared but missing, unreadable or malformed**: every string cell of
+///    every sheet is blank. The caller surfaces the error as the workbook's
+///    `parse_error`. The table is empty, not an `Err`, so the workbook opens
+///    and every sheet renders its other content.
 pub(crate) fn read_shared_strings(
     archive: &mut XlsxZip,
+    part: Option<&str>,
     theme_colors: &[String],
 ) -> (Vec<SharedString>, Option<String>) {
-    let Ok(xml) = read_zip_string(archive, "xl/sharedStrings.xml") else {
-        // Absent part ⇒ legitimately empty table, not a degradation.
+    let Some(part) = part else {
         return (Vec::new(), None);
+    };
+    let xml = match read_zip_string(archive, part) {
+        Ok(xml) => xml,
+        Err(e) => return (Vec::new(), Some(format!("{part}: {e}"))),
     };
     let doc = match parse_guarded(&xml) {
         Ok(doc) => doc,
-        Err(e) => {
-            // Present but unparseable ⇒ surface it so the blank string cells aren't
-            // a silent mystery; keep the workbook openable with an empty table.
-            return (Vec::new(), Some(format!("xl/sharedStrings.xml: {e}")));
-        }
+        Err(e) => return (Vec::new(), Some(format!("{part}: {e}"))),
     };
     let mut strings = Vec::new();
     for si in doc.descendants() {

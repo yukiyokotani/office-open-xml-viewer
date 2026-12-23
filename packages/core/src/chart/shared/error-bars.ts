@@ -1,8 +1,27 @@
 // Classic chart error bars helpers.
-import type { ChartSeries } from '../../types/chart';
+import type { ChartModel, ChartSeries } from '../../types/chart';
 import { EMU_PER_PT } from '../../units.js';
+import { indexChartPlotGroups } from '../plot-groups.js';
 import { dashPatternForPreset } from './geometry.js';
 import { scatterXValue } from './scatter-geometry.js';
+
+/** Error-bar stroke width in canvas pixels. `<a:ln w>` is EMU (ECMA-376
+ *  §20.1.2.2.24), so it scales with the chart. The 0.75 pt used for an omitted
+ *  width is library policy, shared by every family. */
+export function errorBarLineWidthPx(
+  eb: NonNullable<ChartSeries['errBars']>[number],
+  ptToPx: number,
+): number {
+  return Math.max(0.5, (eb.lineWidthEmu ? eb.lineWidthEmu / EMU_PER_PT : 0.75) * ptToPx);
+}
+
+
+/** Half the length of an error-bar end cap. PowerPoint draws every cap 6 px at
+ * 96 dpi long, for line widths from 0.25 pt to 10 pt, in line, area, column and
+ * scatter charts and in both directions (control exports for issue #2332). */
+export function errorBarCapHalfPx(ptToPx: number): number {
+  return 2.25 * ptToPx;
+}
 
 
 /** Draw error bars for one series + one direction. Each segment is a line
@@ -17,20 +36,17 @@ export function drawSeriesErrorBars(
   toX: (v: number) => number,
   toY: (v: number) => number,
   fallbackColor: string,
+  ptToPx: number,
 ): void {
   if (eb.hidden === true || (eb.linePaintAuthored === true && eb.color == null)) return;
   ctx.save();
   ctx.strokeStyle = eb.color ? `#${eb.color}` : fallbackColor;
-  ctx.lineWidth = eb.lineWidthEmu ? Math.max(0.5, eb.lineWidthEmu / EMU_PER_PT) : 1;
+  ctx.lineWidth = errorBarLineWidthPx(eb, ptToPx);
   ctx.setLineDash(dashPatternForPreset(eb.dash, ctx.lineWidth));
   const drawPlus = eb.barType === 'plus' || eb.barType === 'both';
   const drawMinus = eb.barType === 'minus' || eb.barType === 'both';
   const isX = eb.dir === 'x';
-  // Office's error-bar cap spans one stroke width. Keeping the cap square with
-  // the authored error-bar stroke also lets a same-size endpoint marker cover
-  // it, as Excel does; the former 3× stroke-width cap protruded above/below
-  // overlaid markers.
-  const capHalf = ctx.lineWidth / 2;
+  const capHalf = errorBarCapHalfPx(ptToPx);
   for (let i = 0; i < s.values.length; i++) {
     const yv = s.values[i]; if (yv == null) continue;
     const xv = scatterXValue(cats, i, useIndexX);
@@ -77,6 +93,38 @@ export function drawSeriesErrorBars(
 }
 
 
+/** Error amounts in the units in which a percent-stacked series is plotted. The
+ * model holds them in data units, also for `percentage` error bars, so each
+ * amount takes the factor of its category's value. */
+export const scaledErrorBars = (
+  errBars: ChartSeries['errBars'], factor: (categoryIndex: number) => number,
+): ChartSeries['errBars'] => errBars?.map(errorBars => ({
+  ...errorBars,
+  plus: errorBars.plus.map((value, index) => value == null ? value : value * factor(index)),
+  minus: errorBars.minus.map((value, index) => value == null ? value : value * factor(index)),
+}));
+
+/** The chart with the error amounts of its percent-stacked series scaled like
+ * their values: to 100 on an axis of percent groups only, else to 1. They are
+ * shares of the category total in lone lines, areas and columns too (PowerPoint
+ * control exports). A chart without plot groups (OpenDocument) has one stack. */
+export function withPercentErrorBars(chart: ChartModel): ChartModel {
+  const groups = indexChartPlotGroups(chart);
+  const lone = !chart.plotGroups && chart.chartType.endsWith('Pct')
+    ? chart.series.filter(series => series.seriesType !== 'line' || chart.chartType === 'stackedLinePct') : null;
+  return { ...chart, series: chart.series.map((series, index) => {
+    const group = groups[index];
+    const members = group?.grouping === 'percentStacked'
+      ? chart.series.slice(group.seriesStart, group.seriesStart + group.seriesCount)
+      : lone?.includes(series) ? lone : null;
+    if (!series.errBars?.length || !members) return series;
+    const multiplier = groups.every(other =>
+      other?.valueAxis !== group?.valueAxis || other?.grouping === 'percentStacked') ? 100 : 1;
+    return { ...series, errBars: scaledErrorBars(series.errBars, ci =>
+      multiplier / (members.reduce((sum, member) => sum + Math.abs(member.values[ci] ?? 0), 0) || 1)) };
+  }) };
+}
+
 /** Draw error bars for a category-axis series (line / area). Mirrors the scatter
  *  {@link drawSeriesErrorBars} cap/dash geometry, but maps points by CATEGORY
  *  INDEX (`xAt(ci)`) with a per-series value→px mapping (`yAt`) instead of the
@@ -94,6 +142,7 @@ export function drawCategoryErrorBars(
   yAt: (v: number) => number,
   plotted: (ci: number) => number,
   fallbackColor: string,
+  ptToPx: number,
 ): void {
   if (eb.hidden === true || (eb.linePaintAuthored === true && eb.color == null)
     || eb.dir === 'x') return; // no data-unit X scale on a category axis
@@ -101,9 +150,9 @@ export function drawCategoryErrorBars(
   const drawMinus = eb.barType === 'minus' || eb.barType === 'both';
   ctx.save();
   ctx.strokeStyle = eb.color ? `#${eb.color}` : fallbackColor;
-  ctx.lineWidth = eb.lineWidthEmu ? Math.max(0.5, eb.lineWidthEmu / EMU_PER_PT) : 1;
+  ctx.lineWidth = errorBarLineWidthPx(eb, ptToPx);
   ctx.setLineDash(dashPatternForPreset(eb.dash, ctx.lineWidth));
-  const capHalf = ctx.lineWidth / 2;
+  const capHalf = errorBarCapHalfPx(ptToPx);
   for (let ci = 0; ci < n; ci++) {
     if (s.values[ci] == null) continue;
     const pv = plotted(ci);

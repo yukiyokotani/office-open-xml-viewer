@@ -431,10 +431,11 @@ function chartStyleRoleAxisLine(
 }
 
 
-/** The flat axis model can carry a resolved solid color but not an arbitrary
- * DrawingML stroke paint. Preserve authored ownership by suppressing an
- * unresolved/structured paint here instead of reviving the semantic black
- * fallback in `resolveAxisLine`. */
+/** The flat axis model can carry a color but not an arbitrary DrawingML stroke
+ * paint; the parser flattens direct gradient and pattern lines to one color.
+ * Preserve authored ownership by suppressing an unresolved direct paint, or a
+ * structured paint inherited from a style role, here instead of reviving the
+ * semantic black fallback in `resolveAxisLine`. */
 function chartAxisLineIsHidden(line: ChartDecorationLineStyle): boolean {
   return line.hidden === true || (line.paintAuthored === true && line.color == null);
 }
@@ -1653,7 +1654,11 @@ export function applyLinkedChartStyleRoles(chart: ChartModel, ptToPx: number): C
     chart.valAxisStyle,
   );
   const catAxisLineHidden = chartAxisLineIsHidden(catAxisLine);
-  const valAxisLineHidden = chartAxisLineIsHidden(valAxisLine);
+  // The automatic value axis of a radar chart has no line and no tick marks
+  // (PDFs of Word, PowerPoint and Excel for Windows).
+  const valAxisLineHidden = chartAxisLineIsHidden(valAxisLine)
+    || (chart.chartType === 'radar' && chart.valAxisLinePaintAuthored !== true
+      && chart.valAxisLineColor == null && !rawLinkedChartStyleRole(chart, 'valueAxis'));
   const catAxisStyle = chart.chartStyleRoles?.categoryAxis;
   const valAxisStyle = chart.chartStyleRoles?.valueAxis;
   const titleStyle = chart.chartStyleRoles?.title;

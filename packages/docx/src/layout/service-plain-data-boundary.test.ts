@@ -174,6 +174,7 @@ type AcquisitionInputClass = 'services' | 'engine-run' | 'primitive';
 const acquisitionOptionClasses: Record<keyof ParagraphAcquisitionOptions, AcquisitionInputClass> = {
   id: 'primitive', flowDomainId: 'primitive', ordinaryFlow: 'primitive',
   anchorCellContentHeightPt: 'primitive', anchorCellSplitRow: 'primitive',
+  anchorCellExactRow: 'primitive',
   storyAnchorMarginBottomPt: 'primitive', carriedNoteMarginBottomPt: 'primitive',
   containerShading: 'primitive', frameGroupMember: 'primitive', trailingExtentPt: 'primitive',
   continuesFromPrevious: 'primitive', sourceRangeStart: 'primitive',
@@ -192,6 +193,7 @@ const acquisitionOptionClasses: Record<keyof ParagraphAcquisitionOptions, Acquis
 
 const acquisitionContextClasses: Record<keyof ParagraphLayoutContext, AcquisitionInputClass> = {
   runDirectionUnauthored: 'primitive', sectionDocumentGrid: 'primitive',
+  clipsHangingMark: 'primitive',
   physicalIndentLeftPt: 'primitive', physicalIndentRightPt: 'primitive', firstIndentPt: 'primitive',
   spaceBeforePt: 'primitive', spaceAfterPt: 'primitive', baseRtl: 'primitive',
   isJustified: 'primitive', stretchLastLine: 'primitive', hasRuby: 'primitive',

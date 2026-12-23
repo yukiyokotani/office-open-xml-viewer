@@ -271,7 +271,8 @@ mod tests {
         .expect("chart parses");
 
         assert_eq!(chart.series[0].color.as_deref(), Some("ED7D31"));
-        assert_eq!(chart.series[1].color.as_deref(), Some("ED7D31"));
+        // The same accent, 23 % lighter in the second set of six.
+        assert_eq!(chart.series[1].color.as_deref(), Some("F1A78A"));
     }
 
     #[test]
@@ -1283,10 +1284,10 @@ mod tests {
         let groups = (0..MAX_CHART_PLOT_GROUPS)
             .map(|idx| {
                 format!(
-                    r#"<c:barChart><c:barDir val="col"/><c:varyColors val="1"/><c:ser>
+                    r#"<c:pieChart><c:varyColors val="1"/><c:ser>
                   <c:idx val="{idx}"/><c:order val="{idx}"/><c:val><c:numLit>
                   <c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt>
-                  </c:numLit></c:val></c:ser></c:barChart>"#,
+                  </c:numLit></c:val></c:ser></c:pieChart>"#,
                 )
             })
             .collect::<String>();
@@ -1644,22 +1645,10 @@ mod tests {
         let xml = format!(r#"<cs:fillRef xmlns:cs="{CS_NS}" idx="1"/>"#);
         let document = root_of(&xml);
         let reference = Some(document.root_element());
-        let classic = chart_style_placeholder(
-            reference,
-            &FixtureResolver,
-            Some("112233"),
-            None,
-            None,
-            false,
-        );
-        let chartex = chart_style_placeholder(
-            reference,
-            &FixtureResolver,
-            Some("112233"),
-            None,
-            None,
-            true,
-        );
+        let classic =
+            chart_style_placeholder(reference, &FixtureResolver, Some("112233"), None, false);
+        let chartex =
+            chart_style_placeholder(reference, &FixtureResolver, Some("112233"), None, true);
         assert_eq!(classic.as_deref(), Some("112233"));
         assert_eq!(chartex.as_deref(), Some("000000"));
     }
@@ -1860,17 +1849,122 @@ mod tests {
             r#"<cs:colorStyle xmlns:cs="{CS_NS}" xmlns:a="{A_NS}" meth="cycle">{colors}</cs:colorStyle>"#,
         );
         let style_doc = root_of(&style_xml);
-        let (_, palette) = parse_chart_color_style(&colors_xml, &FixtureResolver)
-            .expect("bounded color style parses");
+        let palette = parse_chart_color_style(&colors_xml, &FixtureResolver)
+            .expect("bounded color style parses")
+            .colors;
         assert!(parse_chart_style_role_table_for_chart(
             style_doc.root_element(),
             &FixtureResolver,
             Some(&palette),
-            Some("cycle"),
+            Some(&palette),
             &EmptyChartImageResolver,
             true,
         )
         .is_none());
+    }
+
+    #[test]
+    fn linear_chart_colors_give_each_object_the_brightness_powerpoint_exports() {
+        // Legend swatches of PowerPoint sunburst exports (accent1 4472C4,
+        // accent2 ED7D31, accent3 A5A5A5), read back as 8-bit colors.
+        let within: [&[&str]; 7] = [
+            &["4472C4"],
+            &["3B64AD", "8FA2D4"],
+            &["375DA1", "4472C4", "A7B5DB"],
+            &["335899", "3F6AB7", "7991CE", "B3BEDF"],
+            &["315493", "3B64AD", "4472C4", "8FA2D4", "BAC4E2"],
+            &["2F528F", "3960A7", "406DBB", "6D89CB", "9EADD8", "C0C9E4"],
+            &[
+                "2E4F8B", "375DA1", "3D68B3", "4472C4", "8197D0", "A7B5DB", "C3CCE5",
+            ],
+        ];
+        // (base colors, expected).
+        let across: [(usize, &[&str]); 9] = [
+            (3, &["4472C4", "ED7D31"]),
+            (3, &["3B64AD", "D26E2A", "929292"]),
+            (3, &["3B64AD", "D26E2A", "929292", "8FA2D4"]),
+            (3, &["3B64AD", "D26E2A", "929292", "8FA2D4", "F1A78A"]),
+            (
+                3,
+                &["375DA1", "C46627", "888888", "4472C4", "ED7D31", "A5A5A5"],
+            ),
+            (
+                3,
+                &[
+                    "375DA1", "C46627", "888888", "4472C4", "ED7D31", "A5A5A5", "A7B5DB",
+                ],
+            ),
+            (2, &["3B64AD", "D26E2A", "8FA2D4"]),
+            (2, &["375DA1", "C46627", "4472C4", "ED7D31"]),
+            (2, &["375DA1", "C46627", "4472C4", "ED7D31", "A7B5DB"]),
+        ];
+        let colors_for = |method: &str, colors: &str, count: usize| {
+            parse_chart_color_style(
+                &format!(
+                    r#"<cs:colorStyle xmlns:cs="{CS_NS}" xmlns:a="{A_NS}" meth="{method}">{colors}<cs:variation/></cs:colorStyle>"#
+                ),
+                &FixtureResolver,
+            )
+            .expect("color style parses")
+            .object_colors(count, crate::color::TintMode::PowerPointLinear)
+        };
+        let assert_close = |actual: Vec<Option<String>>, expected: Vec<&str>| {
+            assert_eq!(actual.len(), expected.len());
+            for (actual, expected) in actual.iter().zip(&expected) {
+                let actual = actual.as_deref().expect("resolved color");
+                for channel in [0..2, 2..4, 4..6] {
+                    let value = |hex: &str| i32::from_str_radix(&hex[channel.clone()], 16).unwrap();
+                    assert!(
+                        (value(actual) - value(expected)).abs() <= 1,
+                        "{actual} is not {expected}"
+                    );
+                }
+            }
+        };
+        let accent1 = r#"<a:srgbClr val="4472C4"/>"#;
+        let accents =
+            r#"<a:srgbClr val="4472C4"/><a:srgbClr val="ED7D31"/><a:srgbClr val="A5A5A5"/>"#;
+        for expected in within {
+            assert_close(
+                colors_for("withinLinear", accent1, expected.len()),
+                expected.to_vec(),
+            );
+            assert_close(
+                colors_for("withinLinearReversed", accent1, expected.len()),
+                expected.iter().rev().copied().collect(),
+            );
+        }
+        let two_accents = r#"<a:srgbClr val="4472C4"/><a:srgbClr val="ED7D31"/>"#;
+        for (base, expected) in across {
+            let colors = if base == 2 { two_accents } else { accents };
+            assert_close(
+                colors_for("acrossLinear", colors, expected.len()),
+                expected.to_vec(),
+            );
+            assert_close(
+                colors_for("acrossLinearReversed", colors, expected.len()),
+                expected.iter().rev().copied().collect(),
+            );
+        }
+        // An unresolved color keeps its place in every step.
+        let gap = r#"<a:srgbClr val="4472C4"/><a:schemeClr val="unknown"/>"#;
+        let with_gap = colors_for("acrossLinear", gap, 4);
+        assert_eq!(
+            with_gap.iter().map(Option::is_some).collect::<Vec<_>>(),
+            [true, false, true, false],
+        );
+        // The list is bounded; further objects cycle through it.
+        assert_eq!(
+            colors_for("withinLinear", accent1, usize::MAX).len(),
+            MAX_CHART_LINEAR_COLORS,
+        );
+        // Unknown methods cycle, and authored variation transforms are kept.
+        assert_close(
+            colors_for("cycle", accents, 6),
+            vec!["4472C4", "ED7D31", "A5A5A5"],
+        );
+        let varied = format!(r#"{accent1}<cs:variation><a:lumMod val="100000"/></cs:variation>"#);
+        assert_close(colors_for("withinLinear", &varied, 6), vec!["4472C4"]);
     }
 
     #[test]
@@ -1907,14 +2001,15 @@ mod tests {
             format_scheme: crate::theme::ThemeFormatScheme::parse(&theme_xml),
         };
         let style_doc = root_of(&style_xml);
-        let (_, palette) =
-            parse_chart_color_style(&colors_xml, &resolver).expect("color style parses");
+        let palette = parse_chart_color_style(&colors_xml, &resolver)
+            .expect("color style parses")
+            .colors;
 
         assert!(parse_chart_style_role_table_for_chart(
             style_doc.root_element(),
             &resolver,
             Some(&palette),
-            Some("cycle"),
+            Some(&palette),
             &EmptyChartImageResolver,
             true,
         )
@@ -1939,7 +2034,7 @@ mod tests {
             locally_overridden_style_doc.root_element(),
             &resolver,
             Some(&palette),
-            Some("cycle"),
+            Some(&palette),
             &EmptyChartImageResolver,
             true,
         )
@@ -2209,6 +2304,94 @@ mod tests {
         assert!(parse(Some(48), &FixtureResolver)
             .stock_automatic_style
             .is_none());
+    }
+
+    /// Carriers whose model holds only a line colour keep a gradient or pattern
+    /// line visible through one representative colour.
+    #[test]
+    fn color_only_line_carriers_flatten_structured_paint() {
+        let gradient = |first: &str| {
+            format!(
+                r#"<a:gradFill><a:gsLst><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs><a:gs pos="0">{first}</a:gs></a:gsLst><a:lin ang="0"/></a:gradFill>"#
+            )
+        };
+        let red = r#"<a:srgbClr val="FF0000"/>"#;
+        let clear_red = r#"<a:srgbClr val="FF0000"><a:alpha val="0"/></a:srgbClr>"#;
+        let pattern = r#"<a:pattFill prst="wdUpDiag"><a:fgClr><a:srgbClr val="FF0000"/></a:fgClr><a:bgClr><a:srgbClr val="FFFF00"/></a:bgClr></a:pattFill>"#;
+        let unresolved = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:schemeClr val="missing"/></a:gs></a:gsLst></a:gradFill>"#;
+        for (paint, expected, hidden) in [
+            (gradient(red), Some("FF0000"), false),
+            // A fade-in line must not flatten to its transparent end.
+            (gradient(clear_red), Some("0000FF"), false),
+            (pattern.to_owned(), Some("FF0000"), false),
+            ("<a:noFill/>".to_owned(), None, true),
+            (unresolved.to_owned(), None, false),
+        ] {
+            let sp_pr = format!(r#"<c:spPr><a:ln w="38100">{paint}</a:ln></c:spPr>"#);
+            let axis = |name: &str, id: u32, cross: u32, side: &str| {
+                format!(
+                    r#"<c:{name}><c:axId val="{id}"/><c:axPos val="{side}"/><c:majorGridlines>{sp_pr}</c:majorGridlines><c:minorGridlines>{sp_pr}</c:minorGridlines>{sp_pr}<c:crossAx val="{cross}"/></c:{name}>"#
+                )
+            };
+            let line_chart = |index: u32, cat: u32, val: u32| {
+                format!(
+                    r#"<c:lineChart><c:ser><c:idx val="{index}"/><c:order val="{index}"/>
+                      <c:trendline>{sp_pr}<c:trendlineType val="linear"/></c:trendline>
+                      <c:errBars><c:errBarType val="both"/><c:errValType val="fixedVal"/><c:val val="1"/>{sp_pr}</c:errBars>
+                      <c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser>
+                      <c:dropLines>{sp_pr}</c:dropLines>
+                      <c:upDownBars><c:upBars>{sp_pr}</c:upBars></c:upDownBars>
+                      <c:axId val="{cat}"/><c:axId val="{val}"/></c:lineChart>"#
+                )
+            };
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:plotArea>{}{}{}{}{}{}<c:dTable><c:showOutline val="1"/>{sp_pr}</c:dTable></c:plotArea></c:chart></c:chartSpace>"#,
+                line_chart(0, 1, 2),
+                line_chart(1, 3, 4),
+                axis("catAx", 1, 2, "b"),
+                axis("valAx", 2, 1, "l"),
+                axis("catAx", 3, 4, "t"),
+                axis("valAx", 4, 3, "r"),
+            );
+            let document = chart_space_of(&xml);
+            let model = parse_chart_part(
+                document.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("line chart");
+            let secondary = model.secondary_val_axis.as_ref().expect("secondary axis");
+            let trend = &model.series[0].trend_lines.as_ref().expect("trendline")[0];
+            let error = &model.series[0].err_bars.as_ref().expect("error bars")[0];
+            let table = model.data_table.as_ref().expect("data table");
+            let decorations = &model.line_group_decorations.as_ref().expect("decorations")[0];
+            let up = &decorations.up_down_bars.as_ref().expect("up bars").up;
+            for (carrier, color) in [
+                ("category axis", &model.cat_axis_line_color),
+                ("value axis", &model.val_axis_line_color),
+                ("category major", &model.cat_axis_gridline_color),
+                ("value major", &model.val_axis_gridline_color),
+                ("category minor", &model.cat_axis_minor_gridline_color),
+                ("value minor", &model.val_axis_minor_gridline_color),
+                ("secondary axis", &secondary.line_color),
+                ("secondary major", &secondary.major_gridline_color),
+                ("secondary minor", &secondary.minor_gridline_color),
+                ("trendline", &trend.line_color),
+                ("error bars", &error.color),
+                ("data table", &table.line_color),
+                ("up bars", &up.line_color),
+            ] {
+                assert_eq!(color.as_deref(), expected, "{carrier}: {paint}");
+            }
+            assert_eq!(model.val_axis_line_hidden, hidden, "{paint}");
+            assert_eq!(model.val_axis_line_paint_authored, Some(true), "{paint}");
+            // A carrier with a full paint path keeps the structured paint alone.
+            let drop_lines = decorations.drop_lines.as_ref().expect("drop lines");
+            assert_eq!(drop_lines.color, None, "{paint}");
+            assert_eq!(drop_lines.fill.is_some(), expected.is_some(), "{paint}");
+        }
     }
 
     #[test]

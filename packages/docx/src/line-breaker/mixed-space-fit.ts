@@ -9,13 +9,15 @@
  *
  * Every decision is a pure function of the candidate line's content: while a
  * line is built `currentWidth` stays the natural advance of its committed
- * items, and the line facts (shrinkable space count and floor, East Asian
+ * items, and the line facts (shrinkable spaces and their room, East Asian
  * presence, unsupported content, visible-text tail) come from a reversible
  * running summary that mirrors `currentLine` item for item. The summary is
  * updated O(1) per commit through the same helpers that mutate the line, and
  * tests assert it equals a full recomputation. The reduction is materialized
  * once, when the line is finalized, onto each space-bearing segment.
  */
+import { fitsLineWidth } from './fit-search.js';
+import { materializeOnDemandCompression, onDemandLineEnd, onDemandLineFacts, onDemandOverhangAdmits, onDemandUnitFacts } from './punctuation-on-demand.js';
 import { calcEffectiveFontPx, EAST_ASIAN_RE } from '../layout/text.js';
 import {
   wordCompressedAutoSpaceFloorPt,
@@ -26,7 +28,7 @@ import { COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION } from './text-runs.js';
 import type { LayoutSeg, LayoutTextSeg } from './model.js';
 import type { PassOperationState } from './pass-operations.js';
 import { leadingAutoSpacePx } from './advance.js';
-import { sameRouteFaces } from './font-routes.js';
+import { textBreakForbidden } from './kinsoku.js';
 
 /** One committed line item's contribution to the running summary. */
 interface Contribution {
@@ -39,9 +41,8 @@ interface Contribution {
   readonly invalid: boolean;
   /** Shrinkable trailing U+0020 carried by the item (0 when none). */
   readonly gapCount: number;
+  /** What those spaces hold over their floors. */
   readonly capacity: number;
-  /** The gap differs in face or floor from the line's first gap. */
-  readonly mismatched: boolean;
   /** Shrinkable room of the item's WORD_EAST_ASIAN_AUTO_SPACE gap (0 when none). */
   readonly autoSpaceCapacity: number;
   /** Content with its own advance geometry, which ends automatic-gap
@@ -62,9 +63,11 @@ interface Contribution {
 interface LineTail {
   readonly tailPx: number;
   readonly coreLast: string | undefined;
+  /** A U+0020 stands directly before `coreLast`. */
+  readonly afterSpace: boolean;
 }
 
-const EMPTY_TAIL: LineTail = { tailPx: 0, coreLast: undefined };
+const EMPTY_TAIL: LineTail = { tailPx: 0, coreLast: undefined, afterSpace: false };
 
 /** Natural advance of a substring of a committed or candidate segment. */
 export type MixedSpaceMeasure = (segment: LayoutTextSeg, text: string) => number;
@@ -77,7 +80,6 @@ function clusterCore(text: string): string {
   }
   return core;
 }
-
 
 /**
  * Running summary of the committed line, O(1) per commit. It is maintained
@@ -94,10 +96,10 @@ export interface MixedSpaceState {
   contributions: Contribution[];
   eastAsianItems: number;
   invalidItems: number;
-  mismatchedGaps: number;
-  spaceCount: number;
-  /** Index into `contributions` of the line's first gap, or -1. */
-  firstGap: number;
+  /** Count of the committed U+0020 the rule covers. */
+  spaces: number;
+  /** Their total shrinkable room; some have none (WORD_BALANCED_SPACE_CELL). */
+  spaceCapacity: number;
   /** Count of contributions with visible text. */
   visibleItems: number;
   /** Total shrinkable room of the committed automatic East Asian gaps. */
@@ -111,9 +113,8 @@ export function createMixedSpaceState(): MixedSpaceState {
     contributions: [],
     eastAsianItems: 0,
     invalidItems: 0,
-    mismatchedGaps: 0,
-    spaceCount: 0,
-    firstGap: -1,
+    spaces: 0,
+    spaceCapacity: 0,
     visibleItems: 0,
     autoSpaceCapacity: 0,
     autoSpaceInvalidItems: 0,
@@ -123,36 +124,42 @@ export function createMixedSpaceState(): MixedSpaceState {
 type BreakerState = PassOperationState['breakerState'];
 type LineItem = BreakerState['currentLine'][number];
 
-function tailAfter(previous: LineTail, item: LayoutSeg, measure: MixedSpaceMeasure): LineTail {
+function tailAfter(
+  previous: LineTail, item: LayoutSeg, measure: MixedSpaceMeasure,
+  /** The text before `item` ends with U+0020. */
+  endsWithSpace: boolean,
+): LineTail {
   if (inkless(item)) return previous;
   if (!('text' in item)) return EMPTY_TAIL;
   const core = clusterCore(item.text);
-  if (core.length === 0) return { tailPx: previous.tailPx + item.measuredWidth, coreLast: previous.coreLast };
-  if (core.length === item.text.length) return { tailPx: 0, coreLast: core.at(-1) };
+  if (core.length === 0) return { ...previous, tailPx: previous.tailPx + item.measuredWidth };
+  const coreLast = core.at(-1);
+  const afterSpace = core.length > 1 ? core.at(-2) === ' ' : endsWithSpace;
+  if (core.length === item.text.length) return { tailPx: 0, coreLast, afterSpace };
   // A plain U+0020 tail reuses the advance ordinary fitting already derived.
   if (
     item.mixedNaturalTrailingSpacePx !== undefined &&
     item.text.replace(/ +$/u, '').length === core.length
   ) {
-    return { tailPx: item.mixedNaturalTrailingSpacePx, coreLast: core.at(-1) };
+    return { tailPx: item.mixedNaturalTrailingSpacePx, coreLast, afterSpace };
   }
-  return { tailPx: item.measuredWidth - measure(item, core), coreLast: core.at(-1) };
+  return { tailPx: item.measuredWidth - measure(item, core), coreLast, afterSpace };
 }
 
-function contributionOf(state: MixedSpaceState, item: LayoutSeg, scale: number): Contribution {
+function contributionOf(item: LayoutSeg, scale: number): Contribution {
   if (inkless(item)) {
     return {
       item, inkless: true,
       // The visible-content predicate counts every text item, as before.
       visibleText: 'text' in item && /\S/u.test(item.text), eastAsian: false,
-      invalid: false, gapCount: 0, capacity: 0, mismatched: false, autoSpaceCapacity: 0,
+      invalid: false, gapCount: 0, capacity: 0, autoSpaceCapacity: 0,
       autoSpaceInvalid: false,
     };
   }
   if (!('text' in item)) {
     return {
       item, inkless: false, visibleText: false, eastAsian: false,
-      invalid: true, gapCount: 0, capacity: 0, mismatched: false, autoSpaceCapacity: 0,
+      invalid: true, gapCount: 0, capacity: 0, autoSpaceCapacity: 0,
       autoSpaceInvalid: true,
     };
   }
@@ -167,30 +174,24 @@ function contributionOf(state: MixedSpaceState, item: LayoutSeg, scale: number):
     spaces === item.mixedNaturalTrailingSpaceCount &&
     !item.text.slice(0, item.text.length - spaces).includes(' ')
   ) {
-    const capacity = perSpaceCapacity(item, spaces, scale);
-    const first = state.firstGap >= 0 ? state.contributions[state.firstGap]! : undefined;
-    const mismatched = first !== undefined && (
-      !sameSpaceFace(item, first.item as LayoutTextSeg) || Math.abs(capacity - first.capacity) > 1e-6
-    );
     return {
       item, inkless: false, visibleText, eastAsian, invalid: false,
-      gapCount: spaces, capacity, mismatched, autoSpaceCapacity, autoSpaceInvalid,
+      gapCount: spaces, capacity: spaceRoom(item, spaces, scale), autoSpaceCapacity, autoSpaceInvalid,
     };
   }
   return {
     item, inkless: false, visibleText, eastAsian, invalid: !neutral(item, item.text),
-    gapCount: 0, capacity: 0, mismatched: false, autoSpaceCapacity, autoSpaceInvalid,
+    gapCount: 0, capacity: 0, autoSpaceCapacity, autoSpaceInvalid,
   };
 }
 
 function addContribution(state: MixedSpaceState, contribution: Contribution): void {
-  if (contribution.gapCount > 0 && state.firstGap < 0) state.firstGap = state.contributions.length;
   state.contributions.push(contribution);
   if (contribution.visibleText) state.visibleItems += 1;
   if (contribution.eastAsian) state.eastAsianItems += 1;
   if (contribution.invalid) state.invalidItems += 1;
-  if (contribution.mismatched) state.mismatchedGaps += 1;
-  state.spaceCount += contribution.gapCount;
+  state.spaces += contribution.gapCount;
+  state.spaceCapacity += contribution.capacity;
   state.autoSpaceCapacity += contribution.autoSpaceCapacity;
   if (contribution.autoSpaceInvalid) state.autoSpaceInvalidItems += 1;
 }
@@ -201,11 +202,10 @@ function removeContribution(state: MixedSpaceState): void {
   if (contribution.visibleText) state.visibleItems -= 1;
   if (contribution.eastAsian) state.eastAsianItems -= 1;
   if (contribution.invalid) state.invalidItems -= 1;
-  if (contribution.mismatched) state.mismatchedGaps -= 1;
-  state.spaceCount -= contribution.gapCount;
+  state.spaces -= contribution.gapCount;
+  state.spaceCapacity -= contribution.capacity;
   state.autoSpaceCapacity -= contribution.autoSpaceCapacity;
   if (contribution.autoSpaceInvalid) state.autoSpaceInvalidItems -= 1;
-  if (state.firstGap === state.contributions.length) state.firstGap = -1;
 }
 
 /** Append a committed item to the line and, when the paragraph can use the
@@ -217,13 +217,22 @@ export function commitMixedLineItem(
 ): void {
   breakerState.currentLine.push(item);
   if (!breakerState.mixedSpaceEnabled) return;
-  addContribution(breakerState.mixedSpace, contributionOf(breakerState.mixedSpace, item, scale));
+  addContribution(breakerState.mixedSpace, contributionOf(item, scale));
 }
 
 /** Remove the last committed item from the line and its summary. */
 export function popMixedLineItem(breakerState: BreakerState): void {
   breakerState.currentLine.pop();
   if (breakerState.mixedSpaceEnabled) removeContribution(breakerState.mixedSpace);
+}
+
+/** The text of the last item before `index` that is not inkless. */
+function textBefore(contributions: readonly Contribution[], index: number): string | undefined {
+  for (let at = index - 1; at >= 0; at -= 1) {
+    const { item, inkless: skipped } = contributions[at]!;
+    if (!skipped) return 'text' in item ? item.text : undefined;
+  }
+  return undefined;
 }
 
 /** Terminal-cluster facts of the committed line; amortized O(1): each
@@ -234,7 +243,8 @@ function lineTail(state: MixedSpaceState, measure: MixedSpaceMeasure): LineTail 
   while (start >= 0 && contributions[start]!.tail === undefined) start -= 1;
   let tail = start >= 0 ? contributions[start]!.tail! : EMPTY_TAIL;
   for (let index = start + 1; index < contributions.length; index += 1) {
-    tail = tailAfter(tail, contributions[index]!.item, measure);
+    const before = textBefore(contributions, index);
+    tail = tailAfter(tail, contributions[index]!.item, measure, before?.endsWith(' ') === true);
     contributions[index]!.tail = tail;
   }
   return tail;
@@ -251,8 +261,52 @@ export function mixedLineHasVisibleText(breakerState: BreakerState): boolean {
 export function mixedLineMayShrink(breakerState: BreakerState): boolean {
   const state = breakerState.mixedSpace;
   return breakerState.mixedSpaceEnabled && (
-    (state.spaceCount > 0 && state.invalidItems === 0 && state.mismatchedGaps === 0)
+    ((state.spaceCapacity > 0 || (state.spaces > 0 && breakerState.punctuationOverhangs)) && state.invalidItems === 0)
     || (state.autoSpaceCapacity > 0 && state.autoSpaceInvalidItems === 0));
+}
+
+/** WORD_LATIN_INTERWORD_XAVG_FLOOR and WORD_COMPRESSED_SPACE_LINE_FIT: a line
+ * gives way for the word that crosses its end, not for the words before it.
+ * Whether what stands before the last space of `line`, `naturalWidth` wide,
+ * exceeds the band without giving way. */
+export function textBeforeWordOverflows(
+  line: readonly LayoutSeg[],
+  naturalWidth: number,
+  band: number,
+  advance: (segment: LayoutTextSeg, text: string) => number,
+): boolean {
+  let end = naturalWidth;
+  let inSpaces = false;
+  for (let index = line.length - 1; index >= 0 && end > band; index -= 1) {
+    const item = line[index]!;
+    const spaces = 'text' in item ? trailingSpaceCount(item.text) : 0;
+    if (!('text' in item) || (inSpaces && spaces === 0)) return inSpaces && !fitsLineWidth(end, band);
+    if (spaces > 0 && spaces < item.text.length) {
+      // Measured within the item: a space alone can take another face.
+      return !fitsLineWidth(end - advance(item, item.text) + advance(item, item.text.slice(0, -spaces)), band);
+    }
+    // A segment of the last word, or of nothing but spaces before it.
+    end -= item.measuredWidth;
+    inSpaces ||= spaces > 0;
+  }
+  return false;
+}
+
+/** Whether East Asian text stands between the last U+0020 and the word that
+ * ends `pieces`, which follow `line`; the closing marks after it do not count. */
+function wordFollowsEastAsian(line: readonly LayoutSeg[], pieces: MixedSpaceCandidate['pieces']): boolean {
+  let atEnd = true;
+  for (let index = line.length + pieces.length - 1; index >= 0; index -= 1) {
+    const item = index < line.length ? line[index]! : pieces[index - line.length]!;
+    if (!('text' in item)) return false;
+    const text = atEnd ? clusterCore(item.text) : item.text;
+    if (text.length === 0) continue;
+    atEnd = false;
+    const word = text.slice(text.lastIndexOf(' ') + 1);
+    if (EAST_ASIAN_RE.test(word)) return true;
+    if (word.length < text.length) return false;
+  }
+  return false;
 }
 
 /** Scope gate for a candidate holding `text`: the line can shrink — through
@@ -286,44 +340,15 @@ function autoSpaceRoom(segment: LayoutTextSeg, appliedPx: number, scale: number)
   return Math.max(0, appliedPx - wordCompressedAutoSpaceFloorPt(segment.autoSpaceBeforePt) * scale);
 }
 
-/** Line facts from the running summary; O(1). */
-function summaryLine(state: MixedSpaceState): {
-  valid: boolean;
-  eastAsian: boolean;
-  face: LayoutTextSeg | undefined;
-  perSpaceCapacity: number;
-  count: number;
-} {
-  const first = state.firstGap >= 0 ? state.contributions[state.firstGap]! : undefined;
-  const valid = state.invalidItems === 0 && state.mismatchedGaps === 0;
-  return {
-    valid,
-    eastAsian: state.eastAsianItems > 0,
-    face: valid ? first?.item as LayoutTextSeg | undefined : undefined,
-    perSpaceCapacity: valid ? first?.capacity ?? 0 : 0,
-    count: valid ? state.spaceCount : 0,
-  };
-}
-
 /** One candidate unit: consecutive pieces of text that must share a line
  * (a segment, a prefix of one, or a joined group across source runs). */
 export interface MixedSpaceCandidate {
   readonly pieces: readonly Readonly<{ segment: LayoutTextSeg; text: string }>[];
   /** Fit width of the whole unit, as used by the ordinary natural fit test. */
   readonly fitWidth: number;
-}
-
-function sameSpaceFace(candidate: LayoutTextSeg, reference: LayoutTextSeg): boolean {
-  return (
-    candidate.mixedSpaceAverageWidthRatio === reference.mixedSpaceAverageWidthRatio &&
-    (candidate.fontRoute?.fingerprint === reference.fontRoute?.fingerprint
-      || ((candidate.fontRoute?.lang !== undefined || reference.fontRoute?.lang !== undefined)
-        && sameRouteFaces(candidate.fontRoute, reference.fontRoute))) &&
-    candidate.fontFamily === reference.fontFamily &&
-    candidate.fontSize === reference.fontSize &&
-    candidate.bold === reference.bold &&
-    candidate.italic === reference.italic
-  );
+  /** The advance of the mark that ends the unit and may hang (§17.3.1.21), or
+   * 0. Asked only where the line cannot take the unit with it. */
+  readonly hangingMarkPx?: () => number;
 }
 
 /** Content that keeps its natural advance beside shrinking automatic East
@@ -342,8 +367,7 @@ function neutral(segment: LayoutTextSeg, text: string): boolean {
     !segment.verticalRun &&
     !segment.tateChuYoko &&
     !segment.rtl &&
-    segment.fitTextRegionIndex === undefined &&
-    segment.widthBalanceGridDeltaFactor === undefined
+    segment.fitTextRegionIndex === undefined
   );
 }
 
@@ -352,22 +376,62 @@ function inkless(segment: LayoutSeg): boolean {
     || ('imagePath' in segment && Boolean(segment.anchor));
 }
 
-function trailingSpaceCount(text: string): number {
+/** The U+0020 that end `text`. */
+export function trailingSpaceCount(text: string): number {
   return text.length - text.replace(/ +$/u, '').length;
 }
 
-function perSpaceCapacity(segment: LayoutTextSeg, count: number, scale: number): number {
+/** What the `count` U+0020 that end `segment` hold over their floors. */
+function spaceRoom(segment: LayoutTextSeg, count: number, scale: number): number {
+  if (segment.widthBalanceSpaceSequence) return 0;
   return Math.max(
     0,
-    segment.mixedNaturalTrailingSpacePx! / count -
-      wordCompressedSpaceFloor(calcEffectiveFontPx(segment, scale), segment.mixedSpaceAverageWidthRatio!),
+    segment.mixedNaturalTrailingSpacePx! -
+      count * wordCompressedSpaceFloor(calcEffectiveFontPx(segment, scale), segment.mixedSpaceAverageWidthRatio!),
   );
+}
+
+/** The room over its floor every space keeps where the first `count` of `gaps`
+ * give up `reductionPx` together (WORD_LATIN_INTERWORD_XAVG_FLOOR: the spaces
+ * with the most room give way first). */
+export function roomEverySpaceKeeps(
+  gaps: readonly Readonly<{ roomPx: number; spaces: number }>[], count: number, reductionPx: number,
+): number {
+  // Leaving out the gaps that hold less only raises it, so the first value
+  // that raises it no further is final.
+  let keptPx = -Infinity;
+  for (;;) {
+    let sumPx = -reductionPx;
+    let giving = 0;
+    for (let index = 0; index < count; index += 1) {
+      const { roomPx, spaces } = gaps[index]!;
+      if (roomPx / spaces > keptPx) { sumPx += roomPx; giving += spaces; }
+    }
+    if (!(sumPx / giving > keptPx)) return keptPx;
+    keptPx = sumPx / giving;
+  }
 }
 
 /** Total U+0020 reduction the line needs to append `candidate`, or undefined
  * when the candidate belongs on the next line. Pure; O(1) in the committed
  * line plus the candidate's own text. */
 export function performMixedSpaceRequirement(
+  operationState: PassOperationState,
+  candidate: MixedSpaceCandidate,
+): number | undefined {
+  const required = requirementOf(operationState, candidate);
+  const hangingPx = required === undefined ? candidate.hangingMarkPx?.() ?? 0 : 0;
+  if (!(hangingPx > 0)) return required;
+  // What the mark leaves is judged like any other unit.
+  const last = candidate.pieces.at(-1)!;
+  const inside = last.text.replace(/ +$/u, '').slice(0, -1);
+  return requirementOf(operationState, {
+    pieces: [...candidate.pieces.slice(0, -1), ...(inside.length > 0 ? [{ segment: last.segment, text: inside }] : [])],
+    fitWidth: candidate.fitWidth - hangingPx,
+  });
+}
+
+function requirementOf(
   operationState: PassOperationState,
   candidate: MixedSpaceCandidate,
 ): number | undefined {
@@ -393,13 +457,13 @@ export function performMixedSpaceRequirement(
     breakerState.currentLine.length === 0
   )
     return undefined;
-  const line = summaryLine(breakerState.mixedSpace);
+  const { mixedSpace } = breakerState;
   // Only mixed East Asian / Latin lines; Latin-only lines keep their own rule.
-  if (!line.eastAsian && !pieces.some((piece) => EAST_ASIAN_RE.test(piece.text))) return undefined;
+  if (mixedSpace.eastAsianItems === 0 && !pieces.some((piece) => EAST_ASIAN_RE.test(piece.text))) return undefined;
   // U+0020 shrink only on a line and candidate inside their observed scope;
   // automatic East Asian gaps only beside content of natural advance.
-  let spacesValid = line.valid && spacesShrinkOnGrid(characterGrid?.type);
-  let autoSpaceValid = breakerState.mixedSpace.autoSpaceInvalidItems === 0;
+  let spacesValid = mixedSpace.invalidItems === 0 && spacesShrinkOnGrid(characterGrid?.type);
+  let autoSpaceValid = mixedSpace.autoSpaceInvalidItems === 0;
   let candidateAutoSpaceCapacity = 0;
   for (const [index, piece] of pieces.entries()) {
     const spaces = trailingSpaceCount(piece.text);
@@ -407,34 +471,36 @@ export function performMixedSpaceRequirement(
     if (!piece.segment.fontRoute) return undefined;
     if (!autoSpaceNeutral(piece.segment)) autoSpaceValid = false;
     if (!neutral(piece.segment, visible)) spacesValid = false;
-    // Trailing spaces become gaps of the line; they must share its face.
-    if (
-      spaces > 0 &&
-      (index !== pieces.length - 1 ||
-        piece.segment.mixedSpaceAverageWidthRatio === undefined ||
-        (line.face !== undefined && !sameSpaceFace(piece.segment, line.face)))
-    ) {
-      spacesValid = false;
-    }
+    // Trailing spaces become gaps of the line.
+    if (spaces > 0 && (piece.segment.mixedSpaceAverageWidthRatio === undefined
+      || pieces.slice(index + 1).some((later) => later.text.trim().length > 0))) spacesValid = false;
     // Every piece starts its segment and follows text on this line, so it
     // brings its same-line automatic gap.
     candidateAutoSpaceCapacity += autoSpaceRoom(
       piece.segment, leadingAutoSpacePx(operationState, piece.segment), scale,
     );
   }
-  const spaceCapacity = spacesValid && line.face ? line.perSpaceCapacity * line.count : 0;
+  const spaceCapacity = spacesValid ? mixedSpace.spaceCapacity : 0;
   const autoSpaceCapacity = autoSpaceValid
-    ? breakerState.mixedSpace.autoSpaceCapacity + candidateAutoSpaceCapacity : 0;
+    ? mixedSpace.autoSpaceCapacity + candidateAutoSpaceCapacity : 0;
   const capacity = spaceCapacity + autoSpaceCapacity;
-  if (!(capacity > 0)) return undefined;
+  const marksGive = breakerState.punctuationOverhangs && spacesValid && mixedSpace.spaces > 0;
+  if (!(capacity > 0 || marksGive)) return undefined;
   const naturalWidth = breakerState.currentWidth;
   const fitWidth = candidate.fitWidth;
-  const required = Math.max(0, naturalWidth + fitWidth - availW());
-  if (required > capacity || !fitsMeasuredWidth(naturalWidth + fitWidth - required, availW())) {
+  // WORD_LINE_END_PUNCTUATION_OVERHANG: the marks give way with the spaces;
+  // without spaces that rule alone decides with the marks.
+  const overflow = Math.max(0, naturalWidth + fitWidth - availW());
+  // No line gives up more than half of its width.
+  const facts = marksGive && overflow > 0 && overflow <= availW()
+    ? onDemandUnitFacts(breakerState.currentLine, pieces, scale, characterGrid) : undefined;
+  const marksPx = facts === undefined ? 0 : facts.capacity - facts.gaps;
+  const required = Math.max(0, overflow - marksPx);
+  if (required > capacity || !fitsMeasuredWidth(naturalWidth + fitWidth - required - marksPx, availW())) {
     return undefined;
   }
-  // An East Asian final core character may overflow by at most half its font
-  // size, measured naturally up to the end of the line-plus-candidate core:
+  // An East Asian final core character that follows another character directly
+  // may overflow by at most half its font size, measured naturally up to the end of the line-plus-candidate core:
   // the terminal cluster (U+0020, then closing punctuation, which keeps its
   // own line-end compression) is excluded whether it was committed earlier or
   // arrives with the candidate, so a source-run seam cannot change it.
@@ -447,11 +513,22 @@ export function performMixedSpaceRequirement(
   }
   const tail = last >= 0 ? EMPTY_TAIL : lineTail(breakerState.mixedSpace, strNaturalAdvance);
   const lastCharacter = last >= 0 ? cores[last]!.at(-1) : tail.coreLast;
+  const before = last < 0 ? undefined : cores[last]!.length > 1 ? cores[last]!.at(-2)
+    : (last > 0 ? pieces[last - 1]!.text : textBefore(mixedSpace.contributions, mixedSpace.contributions.length))?.at(-1);
+  const afterSpace = last >= 0 ? before === ' ' : tail.afterSpace;
   const limitSegment = last >= 0 ? pieces[last]!.segment : pieces[0]!.segment;
+  const endsEastAsian = lastCharacter !== undefined && EAST_ASIAN_RE.test(lastCharacter);
   const limit = wordCompressedSpaceEastAsianOverflowLimit(
-    lastCharacter !== undefined && EAST_ASIAN_RE.test(lastCharacter),
+    endsEastAsian && !afterSpace,
     calcEffectiveFontPx(limitSegment, scale),
   );
+  if (limit === undefined && overflow > 0
+    && (!endsEastAsian && wordFollowsEastAsian(breakerState.currentLine, pieces)
+      // WORD_LINE_END_PUNCTUATION_OVERHANG: no space before the word lets it cross the band.
+      ? !onDemandOverhangAdmits([...breakerState.currentLine, ...pieces.map((piece) => piece.segment)], operationState.strAdvance,
+        scale, overflow, (text, lead) => operationState.kinsoku.enabled && textBreakForbidden(text, lead, operationState.kinsoku, undefined),
+        [...breakerState.currentLine.map(() => undefined), ...pieces.map((piece) => piece.text.replace(/ +$/u, ''))])
+      : textBeforeWordOverflows(breakerState.currentLine, naturalWidth, availW(), strNaturalAdvance))) return undefined;
   if (limit !== undefined) {
     let coreEnd = naturalWidth - (last >= 0 ? 0 : tail.tailPx);
     for (let index = 0; index <= last; index += 1) {
@@ -469,17 +546,31 @@ export function performMarkMixedSpacesCompressed(operationState: PassOperationSt
   operationState.breakerState.mixedSpace.compressed = true;
 }
 
+/** Whether a mark at the end of the current line may hang (§17.3.1.21,
+ * WORD_JUSTIFICATION_PUNCTUATION_HANG); a line that ends at an exclusion
+ * keeps all its ink inside. */
+export function lineEndMarkMayHang(operationState: PassOperationState): boolean {
+  return Boolean(operationState.overflowPunct) && operationState.cjkClosingMarkHang !== 'none'
+    && operationState.breakerState.gapTransaction?.endsAtExclusion !== true;
+}
+
 /** Finalize the line: shrink its spaces by exactly what its committed natural
  * advance still exceeds the band (a kinsoku retraction may have shortened it),
- * write each space-bearing segment once, and reset for the next line. */
-export function performSettleMixedSpaces(operationState: PassOperationState): void {
-  const { breakerState, availW, characterGrid } = operationState;
-  if (breakerState.mixedSpace.compressed) {
-    const line = summaryLine(breakerState.mixedSpace);
+ * write each space-bearing segment once, and reset for the next line. Returns
+ * whether it settled the line's marks as well. */
+export function performSettleMixedSpaces(operationState: PassOperationState): boolean {
+  const { breakerState, availW, characterGrid, baseRtl, widthPolicy, scale } = operationState;
+  // A closing mark that hangs past the band was placed without the gaps: they
+  // take its overflow where they can take all of it.
+  const hanging = !breakerState.mixedSpace.compressed && breakerState.mixedSpaceEnabled
+    && breakerState.mixedSpace.eastAsianItems > 0 && breakerState.currentWidth > availW()
+    && !baseRtl && widthPolicy === 'bounded' && characterGrid?.type !== 'snapToChars';
+  let settledMarks = false;
+  if (breakerState.mixedSpace.compressed || hanging) {
     // Finalization walks the line once; every gap is written exactly once.
     const gaps = breakerState.mixedSpace.contributions.flatMap((contribution) => {
       return contribution.gapCount > 0
-        ? [{ segment: contribution.item as LayoutTextSeg, count: contribution.gapCount }]
+        ? [{ segment: contribution.item as LayoutTextSeg, spaces: contribution.gapCount, roomPx: contribution.capacity }]
         : [];
     });
     // Spaces ending the line are not gaps: like every fit decision, the line
@@ -494,27 +585,45 @@ export function performSettleMixedSpaces(operationState: PassOperationState): vo
       lineEndSpacePx += gap.segment.mixedNaturalTrailingSpacePx!;
       if (gap.segment.text.trim().length > 0) break;
     }
-    const count = gaps.reduce((sum, gap) => sum + gap.count, 0);
-    const needed = Math.max(0, breakerState.currentWidth - lineEndSpacePx - availW());
-    const spaceCapacity = line.valid && count > 0 && spacesShrinkOnGrid(characterGrid?.type)
-      ? line.perSpaceCapacity * count : 0;
+    let needed = Math.max(0, breakerState.currentWidth - lineEndSpacePx - availW());
+    const spaceCapacity = breakerState.mixedSpace.invalidItems === 0 && spacesShrinkOnGrid(characterGrid?.type)
+      ? gaps.reduce((sum, gap) => sum + gap.roomPx, 0) : 0;
     const autoSpaceGaps = breakerState.mixedSpace.autoSpaceInvalidItems === 0
       ? breakerState.mixedSpace.contributions.filter((contribution) => contribution.autoSpaceCapacity > 0)
       : [];
-    const autoSpaceCapacity = autoSpaceGaps.reduce((sum, gap) => sum + gap.autoSpaceCapacity, 0);
+    let autoSpaceCapacity = autoSpaceGaps.reduce((sum, gap) => sum + gap.autoSpaceCapacity, 0);
+    let spaceReduction: number | undefined;
+    const facts = breakerState.punctuationOverhangs
+      ? onDemandLineFacts(breakerState.currentLine, scale, characterGrid) : undefined;
+    // Where the line cannot take its closing mark, the mark hangs whole and
+    // the line takes the rest.
+    const mayHang = lineEndMarkMayHang(operationState);
+    const markHangs = mayHang && facts !== undefined && needed > spaceCapacity + autoSpaceCapacity + facts.capacity - facts.gaps + 1e-6
+      ? onDemandLineEnd(breakerState.currentLine, operationState.strAdvance).mark : undefined;
+    if (markHangs) needed = Math.max(0, needed + lineEndSpacePx - markHangs.advancePx);
+    if (facts !== undefined && facts.marks > 0) {
+      // WORD_LINE_END_PUNCTUATION_OVERHANG.
+      const { removedPx, spacesPx } = materializeOnDemandCompression(breakerState.currentLine, needed, scale, characterGrid,
+        markHangs, true, spaceCapacity, !mayHang);
+      breakerState.currentWidth -= removedPx;
+      needed = spacesPx;
+      spaceReduction = spacesPx;
+      autoSpaceCapacity = 0;
+    }
+    settledMarks = facts !== undefined;
     const reduction = Math.min(needed, spaceCapacity + autoSpaceCapacity);
-    if (reduction > 0) {
-      // Every gap gives up the same share of its own room; with U+0020 alone
-      // that is the same amount per space.
-      const spaceReduction = autoSpaceCapacity > 0
+    if (reduction > 0 && !(hanging && spaceReduction === undefined && reduction < needed)) {
+      // Every gap gives up the same share of its own room; spaces of one face
+      // the same amount each.
+      spaceReduction ??= autoSpaceCapacity > 0
         ? reduction * spaceCapacity / (spaceCapacity + autoSpaceCapacity)
         : reduction;
       if (spaceReduction > 0) {
-        const perSpace = spaceReduction / count;
-        for (const gap of gaps) {
-          const gapReduction = perSpace * gap.count;
-          gap.segment.measuredWidth -= gapReduction;
-          gap.segment.latinSpaceCompressionPx = gapReduction;
+        const keptPx = roomEverySpaceKeeps(gaps, gaps.length, spaceReduction);
+        for (const { segment, roomPx, spaces } of gaps) {
+          const gapReduction = Math.max(0, roomPx - keptPx * spaces);
+          segment.measuredWidth -= gapReduction;
+          segment.latinSpaceCompressionPx = gapReduction;
         }
       }
       if (autoSpaceCapacity > 0) {
@@ -530,4 +639,5 @@ export function performSettleMixedSpaces(operationState: PassOperationState): vo
     }
   }
   breakerState.mixedSpace = createMixedSpaceState();
+  return settledMarks;
 }

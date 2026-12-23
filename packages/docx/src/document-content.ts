@@ -1,5 +1,6 @@
 import type {
   BodyElement,
+  BreakRunLayoutFacts,
   DocParagraph,
   DocRun,
   DocxTextRun,
@@ -224,7 +225,8 @@ function* textResultUsages(
     if (complexScriptFamily) yield {
       text,
       eastAsiaLanguage: facts.langEastAsia,
-      fontFamilies: [complexScriptFamily],
+      // The digits of a w:rtl run paint in the ascii face (WORD_RTL_DIGITS).
+      fontFamilies: facts.rtl === true ? [complexScriptFamily, asciiFamily] : [complexScriptFamily],
       // ECMA-376 §17.3.2.3/§17.3.2.17: bCs/iCs are independent of b/i.
       // Probe the tuple that complex-script paint actually requests.
       bold: facts.boldCs ?? false,
@@ -285,6 +287,10 @@ function* runContentUsages(run: DocRun, collection: FontCollection): Generator<D
       { fieldType: field.fieldType, instruction: field.instruction });
   } else if (run.type === 'shape') {
     yield* shapeTextUsages(run, collection);
+  } else if (run.type === 'break') {
+    // A line that holds only the break is measured in the break's own face.
+    const font = (run as BreakRunLayoutFacts).fontFacts;
+    if (font) yield* textResultUsages('', font.fontFamily ?? null, font, font.bold === true, font.italic === true, collection);
   } else if (run.type === 'anchorHost') {
     yield {
       text: '',
@@ -429,6 +435,36 @@ export function* docxRenderedTextUsages(
   }
   yield* reservedSeparatorUsages(doc, collection);
   yield* selectedSeparatorUsages(doc, collection);
+  yield* finalViewUsages.get(doc) ?? [];
+}
+
+const finalViewUsages = new WeakMap<DocxDocumentModel, readonly DocxRenderedTextUsage[]>();
+
+/** Fonts are prepared once for both views, from `doc`, the markup view's
+ * model. Where the final view has a model of its own (layout/final-view-
+ * source.ts), a run of a joined paragraph takes the next paragraph's style, so
+ * it can ask for a face that no run of `doc` names. Record the usages of every
+ * block of `final` that has no equal in `doc`, before `final` is consumed. */
+export function recordFinalViewUsages(
+  doc: DocxDocumentModel,
+  final: DocxDocumentModel,
+  /** The final view's blocks that are the markup view's. */
+  unchanged: ReadonlyMap<number, number>,
+): void {
+  function* blocks(
+    model: DocxDocumentModel,
+    skipped?: ReadonlyMap<number, number>,
+  ): Generator<readonly DocxRenderedTextUsage[]> {
+    for (const [index, element] of (model.body ?? []).entries()) {
+      if (!skipped?.has(index)) yield [...bodyUsages([element], 'font-demand')];
+    }
+    yield [...docxRenderedTextUsages({ ...model, body: [] }, 'font-demand')];
+  }
+  const known = new Set<string>();
+  for (const usages of blocks(doc)) known.add(JSON.stringify(usages));
+  const added: DocxRenderedTextUsage[] = [];
+  for (const usages of blocks(final, unchanged)) if (!known.has(JSON.stringify(usages))) added.push(...usages);
+  finalViewUsages.set(doc, added);
 }
 
 /** Unique authored families in first-rendered-use order. */

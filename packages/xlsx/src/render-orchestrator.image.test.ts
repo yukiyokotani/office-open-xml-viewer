@@ -366,6 +366,26 @@ describe('render-orchestrator image decode (lazy bytes)', () => {
     expect(decode.mock.calls[1]).toHaveLength(1);
   });
 
+  it('skips only a broken picture that carries an effect chain', async () => {
+    const drawable = { width: 8, height: 8, close() {} } as unknown as ImageBitmap;
+    vi.stubGlobal('createImageBitmap', vi.fn(async (source: unknown) => {
+      if (source instanceof Blob && await source.text() === 'broken') throw new Error('corrupt PNG payload');
+      return drawable;
+    }));
+    const ws = worksheetWithImages();
+    ws.shapeGroups = [];
+    const [image] = ws.images as ImageAnchor[];
+    ws.images = [
+      { ...image, imagePath: 'xl/media/broken.png', blipEffects: [{ type: 'luminance', bright: 0.2, contrast: 0 }] },
+      { ...image, imagePath: 'xl/media/good.png' },
+    ];
+    const cache = new Map<string, CanvasImageSource | null>();
+
+    await prefetchImages(ws, cache, async path => new Blob([path.includes('broken') ? 'broken' : 'good'], { type: 'image/png' }));
+
+    expect([...cache]).toEqual([['xl/media/good.png', drawable]]);
+  });
+
   it('retains the authored display target for worker-decoded SVG images', async () => {
     // Targets are coverage minimums (#1950): an SVG taller than its anchor box
     // keeps its own aspect, so the retained grid exceeds the box on one axis

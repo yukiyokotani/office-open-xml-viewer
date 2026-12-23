@@ -45,8 +45,10 @@ const COMMON = {
   // needs a reviewed entry.
   'ChartModel.__catAxisFormatLocales: missing-in-ts': 'internal ODF separator metadata',
   'ChartModel.__valAxisFormatLocales: missing-in-ts': 'internal ODF separator metadata',
+  'ChartSeriesDataLabels.__categoryFirst: missing-in-ts': 'internal ODF order of label parts',
   'ChartSeriesDataLabels.__formatLocales: missing-in-ts': 'internal ODF separator metadata',
   'ChartSeriesDataLabels.__percentFormatLocales: missing-in-ts': 'internal ODF separator metadata',
+  'ChartSeriesDataLabels.__widthShare: missing-in-ts': 'internal ODF width of label text',
   'SecondaryValueAxis.__formatLocales: missing-in-ts': 'internal ODF separator metadata',
   'MathNode<kind=run>.__script: missing-in-ts': 'internal channel',
 
@@ -178,6 +180,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'ShapeFill<fillType=image>.__dpi: missing-in-ts': 'internal channel',
     'Document(ts DocxDocumentModel).__pageLayoutSettings: missing-in-ts': 'internal channel',
     'Document(ts DocxDocumentModel).__pageObjects: missing-in-ts': 'internal channel',
+    'DocumentSettings(ts DocSettings).__eastAsianDefaultFont: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__footnoteColumnBands: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__libreOfficeLineBoxes: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__libreOfficeMsWordGridMetrics: missing-in-ts': 'internal channel',
@@ -186,6 +189,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'DocumentSettings(ts DocSettings).__physicalSectionParity: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__plainTableRowPagination: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__wholeHeaderFooterStories: missing-in-ts': 'internal channel',
+    'DocumentSettings(ts DocSettings).__wpJustification: missing-in-ts': 'internal channel',
     'FieldRun<type=field>.__typographyAcquisition: missing-in-ts': 'internal channel',
     'FramePr.__anchorLock: missing-in-ts': 'internal channel',
     'FramePr.__wAutomatic: missing-in-ts': 'internal channel',
@@ -214,6 +218,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'TextRun<type=text>.__noBreakHyphenOffsets: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__optionalHyphen: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__spaceAdvancePt: missing-in-ts': 'internal channel',
+    'TextRun<type=text>.__symbolCharacter: missing-in-ts': 'internal channel consumed by DOCX parser-model acquisition',
     'TextRun<type=text>.__typographyAcquisition: missing-in-ts': 'internal channel',
 
     // ---- Intentional: facts read through internal (non-public) wire types ---
@@ -233,6 +238,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'FieldRun<type=field>.fontHint: missing-in-ts': 'typography acquisition input',
     'FieldRun<type=field>.fontSizeCs: missing-in-ts': 'typography acquisition input',
     'DocRun<type=break>.clear: missing-in-ts': 'line-breaker input (BreakRunLayoutFacts, types.ts)',
+    'DocRun<type=break>.fontFacts: missing-in-ts': 'line-breaker input (BreakRunLayoutFacts, types.ts)',
     'FieldRun<type=field>.fontSlots: missing-in-ts': 'typography acquisition input',
     'FieldRun<type=field>.italicCs: missing-in-ts': 'typography acquisition input',
     'FieldRun<type=field>.langBidi: missing-in-ts': 'typography acquisition input',
@@ -360,6 +366,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
   xlsx: {
     ...COMMON,
     'NumFmt.__sectionLocales: missing-in-ts': 'internal ODF separator metadata',
+    'Worksheet.__defaultFontScheme: missing-in-ts': 'internal channel',
     // ---- Intentional: parser-private or stripped values ---------------------
     // UnavailableDrawing runs are parser-private (recovered through a sidecar and
     // typed as layout/text.ts UnavailableDrawingAcquisitionRun); Word rendered-page
@@ -555,7 +562,8 @@ export const MODEL_WIRE_TS_WIDENING_ALLOWLIST = {
         'stockUpDownBars', 'surfaceBandFormats', 'surfaceWireframe', 'themeAccentColors',
         'themeMajorFontLatin', 'themeMinorFontLatin', 'threeD', 'titleFontBaseline',
         'titleFontBold', 'titleFontItalic', 'titleFontLanguage', 'titleFontPaintAuthored',
-        'titleManualLayout', 'titleRichRuns', 'titleStyle', 'valAxisCrosses', 'valAxisCrossesAt',
+        'titleManualLayout', 'titleOverlay', 'titleRichRuns', 'titleStyle', 'valAxisCrosses',
+        'valAxisCrossesAt',
         'valAxisDisplayUnits', 'valAxisFontBold', 'valAxisFontColor', 'valAxisFontFace',
         'valAxisFontItalic', 'valAxisFontPaintAuthored', 'valAxisFormatCode',
         'valAxisFormatDivisors', 'valAxisGridlineColor', 'valAxisGridlineDash',
@@ -844,7 +852,8 @@ export const MODEL_WIRE_TS_WIDENING_ALLOWLIST = {
         'stockUpDownBars', 'surfaceBandFormats', 'surfaceWireframe', 'themeAccentColors',
         'themeMajorFontLatin', 'themeMinorFontLatin', 'threeD', 'titleFontBaseline',
         'titleFontBold', 'titleFontItalic', 'titleFontLanguage', 'titleFontPaintAuthored',
-        'titleManualLayout', 'titleRichRuns', 'titleStyle', 'valAxisCrosses', 'valAxisCrossesAt',
+        'titleManualLayout', 'titleOverlay', 'titleRichRuns', 'titleStyle', 'valAxisCrosses',
+        'valAxisCrossesAt',
         'valAxisDisplayUnits', 'valAxisFontBold', 'valAxisFontColor', 'valAxisFontFace',
         'valAxisFontItalic', 'valAxisFontPaintAuthored', 'valAxisFormatCode',
         'valAxisFormatDivisors', 'valAxisGridlineColor', 'valAxisGridlineDash',
@@ -1103,7 +1112,8 @@ export const MODEL_WIRE_TS_WIDENING_ALLOWLIST = {
         'stockUpDownBars', 'surfaceBandFormats', 'surfaceWireframe', 'themeAccentColors',
         'themeMajorFontLatin', 'themeMinorFontLatin', 'threeD', 'titleFontBaseline',
         'titleFontBold', 'titleFontItalic', 'titleFontLanguage', 'titleFontPaintAuthored',
-        'titleManualLayout', 'titleRichRuns', 'titleStyle', 'valAxisCrosses', 'valAxisCrossesAt',
+        'titleManualLayout', 'titleOverlay', 'titleRichRuns', 'titleStyle', 'valAxisCrosses',
+        'valAxisCrossesAt',
         'valAxisDisplayUnits', 'valAxisFontBold', 'valAxisFontColor', 'valAxisFontFace',
         'valAxisFontItalic', 'valAxisFontPaintAuthored', 'valAxisFormatCode',
         'valAxisFormatDivisors', 'valAxisGridlineColor', 'valAxisGridlineDash',

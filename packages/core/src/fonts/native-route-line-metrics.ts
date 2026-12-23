@@ -3,7 +3,8 @@ import { quoteCssFontFamily } from '../internal/css-font-family.js';
 import { getGraphemeSegmenter } from '../text/sea-break.js';
 import { scratchCanvas, type SymbolProbeCanvasFactory } from './symbol-face.js';
 import {
-  PROBE_EM, SENTINELS, SENTINEL_FAMILIES, SENTINEL_UPM, parseFamilyList, sentinelsWork, type FamilyEntry,
+  PROBE_EM, SENTINELS, SENTINEL_FAMILIES, SENTINEL_UPM, fontBox, paintsNoGlyph, parseFamilyList, sentinelsWork,
+  type FamilyEntry,
 } from './route-sentinels.js';
 
 export { loadNativeRouteSentinels } from './route-sentinels.js';
@@ -305,7 +306,15 @@ const SENTINEL_ONLY_FONTS = [
 const ownershipContexts: (CanvasFontBoxProbeContext | null)[] = [];
 const ownershipFonts: (string | undefined)[] = [];
 /** Route-independent control results, bounded like the per-route caches. */
-const sentinelControls = new Map<string, boolean>();
+const sentinelControls = new Map<string, SentinelControl>();
+
+/** What a cluster's sentinel-only control shows: a sentinel draws it, the
+ * engine paints it without a glyph, or another face draws it. */
+type SentinelControl = 'routed' | 'blank' | 'bypassed';
+
+function sentinelControl(a: readonly number[], b: readonly number[]): SentinelControl {
+  return !sameGeometry(a, b) ? 'routed' : paintsNoGlyph(a) ? 'blank' : 'bypassed';
+}
 
 /** Advance and ink extents. A sentinel glyph is an ink bar 11 em (A) or
  * 13 em (B) tall; wherever a shaper places it (a zero-advance mark over a
@@ -369,8 +378,10 @@ const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
  * are not owned. Every other cluster must first pass a control: with a
  * sentinel as the only family, the two registrations must give different
  * geometry, i.e. a sentinel demonstrably draws the cluster when no listed
- * face does. A cluster failing either is not owned (the span keeps its
- * Canvas box). Each sentinel has its own private context, so a font string
+ * face does. A blank the engine paints without a glyph is the first
+ * available family's (route-sentinels.ts), which `fonts` starts with. Any
+ * other cluster failing the control is not owned (the span keeps its Canvas
+ * box). Each sentinel has its own private context, so a font string
  * is parsed only when the route changes.
  *
  * This is the realm's native line-metric proof, which every document (tagged
@@ -384,11 +395,11 @@ export function nativeRouteClusterOwned(
   if (routed === undefined) {
     const control = measurePair(SENTINEL_ONLY_FONTS, cluster);
     if (!control) return undefined;
-    routed = !sameGeometry(control[0]!, control[1]!);
+    routed = sentinelControl(control[0]!, control[1]!);
     if (sentinelControls.size >= 4096) sentinelControls.delete(sentinelControls.keys().next().value!);
     sentinelControls.set(cluster, routed);
   }
-  if (!routed) return false;
+  if (routed !== 'routed') return routed === 'blank';
   const measured = measurePair(fonts, cluster);
   if (!measured) return undefined;
   // Equal geometry proves no sentinel glyph only while the cluster's own ink
@@ -396,6 +407,36 @@ export function nativeRouteClusterOwned(
   // (stacked marks) may contain it, so such a cluster is not owned.
   const [, , , ascent, descent] = measured[0]!;
   return sameGeometry(measured[0]!, measured[1]!) && ascent! + descent! < SENTINEL_A_INK_PX;
+}
+
+/** One character of each script whose code pages make up Office's Far East
+ * class (far-east-class.ts): kana, Han and Hangul. */
+const FAR_EAST_CLASS_PROBES = ['\u3042', '\u6f22', '\uac00'] as const;
+
+/** Judged families of this realm. An installed face does not change while the
+ * page lives, and a family a page font registers is never judged (callers
+ * pass only families {@link measureNativeRouteNormalLines} identified). */
+const farEastFamilies = new Map<string, boolean>();
+
+/** Whether an installed family draws kana, Han or Hangul itself, never through
+ * font fallback. No web API shows OS/2 ulCodePageRange1, so this stands in
+ * for its Far East bits. `familyText` is a first available family as
+ * {@link measureNativeRouteNormalLines} reports it, and the sentinels must
+ * still be loaded: with them gone, every family would seem to draw the probes.
+ * At most three measurements per font string and family, once per realm. */
+export function nativeFamilyDrawsFarEast(familyText: string): boolean {
+  const known = farEastFamilies.get(familyText);
+  if (known !== undefined) return known;
+  const fonts = nativeRouteOwnershipFonts(familyText, 400, 'normal');
+  let owned = false;
+  for (const probe of FAR_EAST_CLASS_PROBES) {
+    const drawn = nativeRouteClusterOwned(fonts, probe);
+    // A realm that cannot measure has no answer to keep.
+    if (drawn === undefined) return false;
+    if ((owned = drawn)) break;
+  }
+  farEastFamilies.set(familyText, owned);
+  return owned;
 }
 
 /** UTF-16 units of the longest grapheme cluster a language-admission cache
@@ -410,7 +451,7 @@ interface OwnershipProbe {
   readonly create: () => CanvasFontBoxProbeContext | null;
   readonly contexts: (CanvasFontBoxProbeContext | null | undefined)[];
   readonly fonts: (string | undefined)[];
-  readonly controls: Map<string, boolean>;
+  readonly controls: Map<string, SentinelControl>;
 }
 
 const ownershipProbe = (create: () => CanvasFontBoxProbeContext | null): OwnershipProbe =>
@@ -427,6 +468,7 @@ function probeContext(probe: OwnershipProbe, index: number): CanvasFontBoxProbeC
  * run of cold clusters judged against one route assigns no font per cluster. */
 function measureProbePair(
   fonts: readonly [string, string], cluster: string, probe: OwnershipProbe, slot: number,
+  measure: (context: CanvasFontBoxProbeContext, text: string) => readonly number[] = geometry,
 ): (readonly number[])[] | undefined {
   const results: (readonly number[])[] = [];
   for (let pair = 0; pair < 2; pair += 1) {
@@ -437,7 +479,7 @@ function measureProbePair(
       context.font = fonts[pair]!;
       probe.fonts[index] = fonts[pair];
     }
-    results.push(geometry(context, cluster));
+    results.push(measure(context, cluster));
   }
   return results;
 }
@@ -457,15 +499,17 @@ function languageClusterOwned(
     // Invalid readings are no evidence: negating an equality over them would
     // pass the control, so non-finite geometry cannot judge (nor be cached).
     if (!control || !control.every((geometry) => geometry.every(Number.isFinite))) return undefined;
-    routed = !sameGeometry(control[0]!, control[1]!);
+    routed = sentinelControl(control[0]!, control[1]!);
     if (cacheable) {
       if (probe.controls.size >= 4096) probe.controls.delete(probe.controls.keys().next().value!);
       probe.controls.set(cluster, routed);
     }
   }
-  if (!routed) return false;
-  const measured = measureProbePair(fonts, cluster, probe, 0);
+  if (routed === 'bypassed') return false;
+  const measured = measureProbePair(fonts, cluster, probe, 0, routed === 'blank' ? fontBox : undefined);
   if (!measured) return undefined;
+  // A blank belongs to the list when the list has an available family.
+  if (routed === 'blank') return sameGeometry(measured[0]!, measured[1]!);
   const [, , , ascent, descent] = measured[0]!;
   return sameGeometry(measured[0]!, measured[1]!) && ascent! + descent! < SENTINEL_A_INK_PX;
 }

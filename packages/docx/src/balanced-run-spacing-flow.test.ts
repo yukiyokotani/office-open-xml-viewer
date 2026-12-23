@@ -62,7 +62,26 @@ async function firstColumnPt(direction: string, balanced: boolean): Promise<numb
 }
 
 describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH in turned table cells', () => {
-  it.each(['tbRl', 'btLr', 'tbRlV'])('sizes an AutoFit column of a %s cell with single spacing', async (direction) => {
+  it.each(['tbRl', 'btLr', 'tbRlV'])('doubles the spacing of a %s cell', (direction) => {
+    // Four 20pt ideographs with 2pt of spacing, twice after each: 96pt
+    // fit only the higher row.
+    const lineTexts = (heightPt: number) => {
+      const row = table(direction).replace('<w:tr>', `<w:tr><w:trPr><w:trHeight w:val="${heightPt * 20}" w:hRule="exact"/></w:trPr>`);
+      const doc = parsed(row, true);
+      const layout = layoutDocument(doc, createLayoutServices(doc, {
+        measureContext: makeRecordingCanvas().canvas.getContext('2d') as CanvasRenderingContext2D,
+      }), { currentDateMs: 0 });
+      const node = layout.pages[0]!.layers.body.find((entry) => entry.kind === 'table');
+      if (!node || node.kind !== 'table') throw new Error('Expected table');
+      const block = node.rows[0]!.cells[0]!.blocks[0]!.layout;
+      if (block.kind !== 'paragraph') throw new Error('Expected a paragraph');
+      return block.lines.map((line) => line.placements.map((item) => item.kind === 'text' ? item.text : '').join(''));
+    };
+    expect(lineTexts(95)).toEqual(['永永永', '永']);
+    expect(lineTexts(97)).toEqual(['永永永永']);
+  });
+
+  it.each(['tbRl', 'btLr', 'tbRlV'])('sizes an AutoFit column of a %s cell without its spacing', async (direction) => {
     expect(await firstColumnPt(direction, true)).toBeCloseTo(await firstColumnPt(direction, false), 6);
   });
 
@@ -273,13 +292,14 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH in laid-out paragraphs', () => 
   });
 
   it('lays out consecutive spaces beside an ideograph whatever was laid out before', () => {
-    // WORD_BALANCED_CONSECUTIVE_SPACE_CELL probes the ideographic cell: the
+    // WORD_BALANCED_SPACE_CELL probes the ideographic cell: the
     // paragraph is laid out alike first or after other Han text.
     const target = spaced('永  A  B');
     const alone = paragraphs(target, true)[0];
     const after = paragraphs(`${spaced('一二三')}${target}`, true)[1];
     expect(after).toEqual(alone);
-    // The spaces themselves take one spacing each, as without the rule.
+    // Their letter spacing is the run's, as without the rule; the second one
+    // of the half cells is part of their advance.
     const unbalanced = paragraphs(target, false)[0]!;
     expect(alone!.filter(([text]) => /^ +$/u.test(text)).map(([, , letterSpacing]) => letterSpacing))
       .toEqual(unbalanced.filter(([text]) => /^ +$/u.test(text)).map(([, , letterSpacing]) => letterSpacing));
@@ -311,8 +331,8 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH in laid-out paragraphs', () => 
     expect(paragraphs(`${spaced('一二三', lang)}${target}`, true, context())[1]).toEqual(alone);
     // The two spaces painted on their own (before B) advance half the cell
     // of the face that draws the run's ideographs (20 pt) plus the run
-    // spacing each: 2 × (10 + 1).
-    expect(alone.filter(([text]) => /^ +$/u.test(text)).map(([, advancePt]) => advancePt)).toEqual([22]);
+    // spacing twice each: 2 × (10 + 2).
+    expect(alone.filter(([text]) => /^ +$/u.test(text)).map(([, advancePt]) => advancePt)).toEqual([24]);
   });
 
   it('keeps single spacing in a field result fitted by w:fitText', () => {

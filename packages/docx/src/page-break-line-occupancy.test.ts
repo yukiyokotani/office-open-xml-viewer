@@ -341,12 +341,12 @@ describe('contexts that keep the earlier path', () => {
       .toEqual([range('L', 10), '', 'TEXT']);
   });
 
-  it('keeps one transition for a page break before a page-advancing section start', () => {
-    // The break paragraph ends a section that started continuous; the next
-    // (final) section starts on a new page, which advances the page again.
+  it('advances once for a break whose section-ending paragraph closes a continuous section', () => {
+    // The next (final) section starts on a new page, which stands for the
+    // break; a line that does not fit moves on first.
     const ending = `<w:p><w:pPr>${sectPr('<w:type w:val="continuous"/>')}</w:pPr><w:r><w:br w:type="page"/></w:r></w:p>`;
     expect(layout(`${lines('L', 10)}${ending}${para('TEXT')}`, { mode: 15 })).toEqual([range('L', 10), '', 'TEXT']);
-    expect(layout(`${lines('L', 9)}${ending}${para('TEXT')}`, { mode: 15 })).toEqual([range('L', 9), '', 'TEXT']);
+    expect(layout(`${lines('L', 9)}${ending}${para('TEXT')}`, { mode: 15 })).toEqual([range('L', 9), 'TEXT']);
   });
 
   it('folds pageBreakBefore into the break in a vertical section, as before', () => {
@@ -948,6 +948,15 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     }
   });
 
+  it('keeps the page of a section-ending mark that carries note shapes', () => {
+    // Markup view: the deleted note shape rides the mark, the last paragraph.
+    const pages = geometryAndBookmarks(
+      `<w:p><w:r><w:t>A</w:t></w:r>${NOTE_REF}<w:r><w:br w:type="page"/></w:r></w:p><w:p><w:pPr>${sectPr()}</w:pPr></w:p>`,
+      { mode: 15, markup: true, footnotes: DELETED_RECT_NOTE },
+    );
+    expect(pages.filter((page) => page.endsWith('~1'))).toHaveLength(1);
+  });
+
   it('keeps the earlier path before a page-anchored frame', () => {
     same(`${lines('L', 10)}${BREAK}${FRAME('F')}${para('TEXT')}`, { mode: 15 });
   });
@@ -1097,10 +1106,10 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
     }
   });
 
-  it('keeps the successor spacing of a hinted break as without break lines', () => {
-    // The layout-cache hint may decide nothing about the successor: a break
-    // it splits from its paragraph is not standalone, as on the earlier path,
-    // so the successor keeps its 30pt (or 70pt) space before.
+  it('starts the successor of a hinted break at the top, as without break lines', () => {
+    // The layout-cache hint may decide nothing about the successor: as after
+    // the same break without the hint, its 30pt (or 70pt) space before is
+    // suppressed (WORD_INLINE_BREAK_CONTINUATION).
     const hinted = '<w:p><w:r><w:lastRenderedPageBreak/><w:br w:type="page"/></w:r></w:p>';
     for (const before of [600, 1400]) {
       const text = `<w:p><w:pPr><w:spacing w:before="${before}"/></w:pPr><w:r><w:t>TEXT</w:t></w:r></w:p>`;
@@ -1111,7 +1120,7 @@ describe('the earlier path where the rule does not apply (Sol round 3)', () => {
         expect(geometry(`${lines('L', 10)}${hinted}${text}`, options).at(-1))
           .toBe(geometry(`${lines('L', 10)}${hinted}${text}`, { ...options, withoutBreakLines: true }).at(-1));
       }
-      expect(geometry(`${lines('L', 9)}${hinted}${text}`, { mode: 15 })[1]).toMatch(new RegExp(`^TEXT@${20 + before / 20}( |$)`));
+      expect(geometry(`${lines('L', 9)}${hinted}${text}`, { mode: 15 })[1]).toMatch(/^TEXT@20( |$)/);
     }
   });
 

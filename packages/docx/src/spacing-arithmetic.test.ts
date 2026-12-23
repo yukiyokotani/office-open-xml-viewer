@@ -18,7 +18,12 @@ const mainStreams = JSON.parse(readFileSync(
 // line-end space out of justification slack: only its gap offsets changed.
 // 'kashida' (highKashida) was re-recorded for WORD_KASHIDA_LINE_FIT: its
 // over-wide Latin run now force-breaks at 0.8 of the width; every advance,
-// transform and fill keeps its arithmetic.
+// transform and fill keeps its arithmetic. Its two elongated words were
+// re-recorded for WORD_CURSIVE_LETTER_TRACKING: this canvas does not space
+// joined letters and counts a join control as a letter, so each is drawn whole
+// and untracked, ending at the right edge of its unchanged advance.
+// WORD_RUN_DIRECTION_ISOLATE put the space that ends its Arabic line at the end
+// of the left-to-right line, so the two words start at the left edge.
 // 'vertical' and 'vertical-upright' were re-recorded for
 // WORD_VERTICAL_LINE_CENTRED_BOX: only the cross-line translate of each glyph
 // moved to the centred line axis; advances and fills are unchanged.
@@ -36,13 +41,14 @@ describe('unexcluded text keeps main spacing arithmetic bit for bit', () => {
   it('adds grid and tracking to the scaled natural width in main order', () => {
     for (const text of ['AV To WAVE AVATAR', '甲乙😀', 'سلام']) {
       const n = [...text].length;
+      const pitches = text === 'سلام' ? n - 1 : n; // One for the lam-alef.
       for (const [natural, grid, scale, tracking] of [
         [143.125, 1200 / 4096, 0.66, 0.35],
         [77.33333333333333, -0.1, 1.33, -0.15],
         [175.7744903564453, 0.1, 0.66, 0.35],
       ]) {
         expect(textAdvanceWidth(natural, text, grid, scale, tracking)).toBe(
-          natural * scale + n * grid + n * tracking,
+          natural * scale + n * grid + pitches * tracking,
         );
       }
     }

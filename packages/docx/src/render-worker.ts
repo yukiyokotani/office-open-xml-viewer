@@ -11,9 +11,8 @@ import {
   type NamedFamilyOracle,
   loadNativeRouteSentinels,
   probeFontFamilyPresence,
-  type NativeRouteNormalLine,
 } from '@silurus/ooxml-core';
-import { admitDocxNativeRouteLines } from './native-route-line-metrics.js';
+import { admitDocxNativeRouteLines, type DocxNativeRouteLine } from './native-route-line-metrics.js';
 import { normalizeDocxParserError } from './internal/parser-errors.js';
 import type { LayoutDiagnostic } from './layout/types.js';
 /**
@@ -37,6 +36,7 @@ import {
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import type { OoxmlResourceUsageSnapshot } from '@silurus/ooxml-core';
 import {
+  archiveUnavailableError,
   decodeOoxmlResourceUsage,
   PULL_SESSION_PROTOCOL,
   resourcePolicyForWasm,
@@ -69,6 +69,7 @@ import type {
 } from './worker-protocol';
 import { layoutSourceModelAdapterFromOwnedModel } from './layout-source-model-adapter.js';
 import { layoutSourceStoreOf, textAdvanceLookupOf } from './layout/runtime-state.js';
+import { reloadParagraphSessionOf } from './layout/reload-paragraph-cache.js';
 import { errorPageLayoutReady } from './layout/document-layout-variants.js';
 import {
   retainRenderWorkerDocumentLayout,
@@ -114,7 +115,7 @@ let sourceOwner: WorkerDocumentSourceOwner<DocxArchive> | undefined;
 function executeArchive<T>(operation: (archive: WorkerDocumentArchive) => T): T {
   if (sourceOwner) return sourceOwner.execute(operation);
   const archive = host.archive;
-  if (!archive) throw new Error('No docx loaded');
+  if (!archive) throw archiveUnavailableError('No docx loaded');
   return host.run(() => operation(archive));
 }
 function sourceUsage(): Uint8Array | undefined {
@@ -201,7 +202,7 @@ function getImage(path: string, mimeType: string): Promise<Blob> {
 const servedFaceMeasurements = new Map<number, (measurements: ServedFaceLineMeasurement[]) => void>();
 /** Aborted when a parse is superseded (served-face-lines.ts probe waits). */
 let servedFaceProbe = new AbortController();
-const nativeRouteMeasurements = new Map<number, (lines: (NativeRouteNormalLine | null)[]) => void>();
+const nativeRouteMeasurements = new Map<number, (lines: (DocxNativeRouteLine | null)[]) => void>();
 
 /**
  * Drop the current document: what a re-parse does before it opens the next
@@ -230,6 +231,7 @@ async function dropDocument(generation: number): Promise<void> {
   sourceOwner?.closeModelSource();
   sourceOwner = undefined;
   host.run(() => host.disposeArchive());
+  reloadParagraphSessionOf(doc?.layoutServices.text)?.release();
   doc = null;
   reviewIndexInput = null;
   releaseRetainedFonts();
@@ -412,7 +414,9 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
           // such as unavailable-drawing geometry. Stream the untouched parser
           // model to the main-thread normalization boundary one body block at a
           // time, without exposing those facts through `DocxDocument.document`.
-          const fallbackArchive = new MaterializedDocumentCursorArchive(pulledModels.document);
+          const fallbackArchive = new MaterializedDocumentCursorArchive(
+            pulledModels.document, pulledModels.finalView,
+          );
           fallbackPull = new DocumentPullWorker(() => fallbackArchive);
           documentGeneration += 1;
           const fallbackIdentity = {
@@ -442,6 +446,7 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
             pulledModels.document,
             pulledModels.ownedLayoutDocument,
             capabilities,
+            pulledModels.finalView,
           );
           nativeRouteRequests = nativeRouteLineRequests(adapted.source, adapted.document, {
             fontSubstitutes: declaredFontSubstitutions(fontSources), cjkFallback: req.cjkFallback,
@@ -467,7 +472,7 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
         // own sentinels to re-verify each measurement and to judge glyph
         // ownership during layout.
         const pendingNativeRouteLines = nativeRouteRequests.length > 0
-          ? new Promise<(NativeRouteNormalLine | null)[]>(resolve => {
+          ? new Promise<(DocxNativeRouteLine | null)[]>(resolve => {
               nativeRouteMeasurements.set(id, resolve);
               post({ type: 'measureNativeRouteLines', forId: id, requests: nativeRouteRequests });
             })
@@ -547,7 +552,9 @@ self.onmessage = (e: MessageEvent<RenderWorkerWireRequest | WorkerSvgDecodeRespo
           const errorPage = errorPageLayoutReady(source);
           if (errorPage) await errorPage;
           if (requestedGeneration !== parseGeneration) throw new Error('render-worker parse was superseded');
-          const layoutServices = createLayoutServices(source, { ...serviceOptions, servedFaceLines, nativeRouteMetrics });
+          const layoutServices = createLayoutServices(source, {
+            ...serviceOptions, servedFaceLines, nativeRouteMetrics, reuseParagraphsAcrossLoads: true,
+          });
           const requestedDoc = retainRenderWorkerDocumentLayout(
             source,
             layoutServices,

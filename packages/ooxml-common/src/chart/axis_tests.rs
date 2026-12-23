@@ -1054,7 +1054,77 @@ mod tests {
     }
 
     #[test]
-    fn horizontal_bar_keeps_the_secondary_category_title_as_the_primary_fallback() {
+    fn title_of_a_secondary_value_axis_is_not_the_title_of_the_primary_one() {
+        let title = |text: &str| {
+            format!(
+                r#"<c:title><c:tx><c:rich><a:p><a:r><a:t>{text}</a:t></a:r></a:p></c:rich></c:tx></c:title>"#
+            )
+        };
+        let values =
+            r#"<c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit>"#;
+        let parse = |groups: String, axes: String| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>{groups}{axes}</c:plotArea></c:chart></c:chartSpace>"#
+            );
+            parse_chart_part(
+                chart_space_of(&xml).root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("chart with two value axes")
+        };
+        let secondary = |model: &ChartModel| {
+            let axis = model.secondary_val_axis.as_ref().expect("secondary axis");
+            axis.title.clone()
+        };
+
+        // Columns with a line on the right axis, written before the left one.
+        let combo = |left: &str| {
+            parse(
+                format!(
+                    r#"<c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:val>{values}</c:val></c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>
+                      <c:lineChart><c:ser><c:idx val="1"/><c:val>{values}</c:val></c:ser><c:axId val="3"/><c:axId val="4"/></c:lineChart>"#
+                ),
+                format!(
+                    r#"<c:valAx><c:axId val="4"/><c:axPos val="r"/>{}<c:crossAx val="3"/><c:crosses val="max"/></c:valAx>
+                      <c:catAx><c:axId val="1"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx>
+                      <c:valAx><c:axId val="2"/><c:axPos val="l"/>{left}<c:crossAx val="1"/></c:valAx>
+                      <c:catAx><c:axId val="3"/><c:delete val="1"/><c:axPos val="b"/><c:crossAx val="4"/></c:catAx>"#,
+                    title("Right"),
+                ),
+            )
+        };
+        let model = combo("");
+        assert_eq!(model.val_axis_title, None);
+        assert_eq!(secondary(&model).as_deref(), Some("Right"));
+        let model = combo(&title("Left"));
+        assert_eq!(model.val_axis_title.as_deref(), Some("Left"));
+        assert_eq!(secondary(&model).as_deref(), Some("Right"));
+
+        // Horizontal bars with scatter points on axes of their own.
+        let model = parse(
+            format!(
+                r#"<c:barChart><c:barDir val="bar"/><c:ser><c:idx val="0"/><c:val>{values}</c:val></c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>
+                  <c:scatterChart><c:ser><c:idx val="1"/><c:xVal>{values}</c:xVal><c:yVal>{values}</c:yVal></c:ser><c:axId val="3"/><c:axId val="4"/></c:scatterChart>"#
+            ),
+            format!(
+                r#"<c:catAx><c:axId val="1"/><c:axPos val="l"/><c:crossAx val="2"/></c:catAx>
+                  <c:valAx><c:axId val="2"/><c:axPos val="b"/><c:crossAx val="1"/></c:valAx>
+                  <c:valAx><c:axId val="4"/><c:axPos val="r"/>{}<c:crossAx val="3"/><c:crosses val="max"/></c:valAx>
+                  <c:valAx><c:axId val="3"/><c:axPos val="b"/>{}<c:crossAx val="4"/></c:valAx>"#,
+                title("Y2"),
+                title("X2"),
+            ),
+        );
+        assert_eq!(model.chart_type, "clusteredBarH");
+        assert_eq!(model.val_axis_title, None);
+        assert_eq!(model.cat_axis_title, None);
+    }
+
+    #[test]
+    fn each_category_axis_of_horizontal_bars_on_two_axis_pairs_keeps_its_title() {
         let xml = format!(
             r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>
               <c:barChart><c:barDir val="bar"/><c:ser><c:idx val="0"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser>
@@ -1083,7 +1153,135 @@ mod tests {
         let secondary = model.secondary_cat_axis.expect("secondary category axis");
         assert!(!secondary.hidden);
         assert_eq!(secondary.title.as_deref(), Some("Categories"));
-        assert_eq!(model.cat_axis_title.as_deref(), Some("Categories"));
+        assert_eq!(model.cat_axis_title, None);
+    }
+
+    #[test]
+    fn horizontal_bars_resolve_two_axis_pairs_by_the_order_of_the_value_axes() {
+        // Office control exports: the pair whose value axis comes first in the
+        // file is the primary one, whatever the order of the groups, the sides
+        // in axPos and the kind of the crossings.
+        let group = |value: u32, category: u32, axis: u32| {
+            format!(
+                r#"<c:barChart><c:barDir val="bar"/><c:grouping val="clustered"/><c:ser><c:idx val="{value}"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>{value}</c:v></c:pt></c:numLit></c:val></c:ser><c:axId val="{category}"/><c:axId val="{axis}"/></c:barChart>"#
+            )
+        };
+        let axis = |kind: &str, id: u32, side: &str, max: u32| {
+            format!(
+                r#"<c:{kind}><c:axId val="{id}"/><c:scaling><c:max val="{max}"/></c:scaling><c:axPos val="{side}"/></c:{kind}>"#
+            )
+        };
+        let parse = |body: String| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>{body}</c:plotArea></c:chart></c:chartSpace>"#
+            );
+            let doc = chart_space_of(&xml);
+            let model = parse_chart_part(
+                doc.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("bar chart");
+            let groups: Vec<_> = model
+                .plot_groups
+                .expect("groups")
+                .into_iter()
+                .map(|group| format!("{}/{}", group.category_axis, group.value_axis))
+                .collect();
+            (
+                groups.join(" "),
+                model.val_max,
+                model.secondary_val_axis.and_then(|axis| axis.max),
+                model.secondary_cat_axis.is_some(),
+            )
+        };
+        let groups = group(1, 1, 2) + &group(2, 3, 4);
+        let pair = |category: u32, side: &str| {
+            axis("catAx", category, "l", 1) + &axis("valAx", category + 1, side, category * 10)
+        };
+        let resolved = "primary/primary secondary/secondary".to_string();
+        for (first, second) in [("b", "t"), ("t", "t"), ("t", "b"), ("b", "r")] {
+            assert_eq!(
+                parse(groups.clone() + &pair(1, first) + &pair(3, second)),
+                (resolved.clone(), Some(10.0), Some(30.0), true)
+            );
+        }
+        assert_eq!(
+            parse(groups.clone() + &pair(3, "t") + &pair(1, "b")),
+            (
+                "secondary/secondary primary/primary".to_string(),
+                Some(30.0),
+                Some(10.0),
+                true
+            )
+        );
+        // Two value axes on one category axis.
+        assert_eq!(
+            parse(group(1, 1, 2) + &group(2, 1, 4) + &pair(1, "b") + &axis("valAx", 4, "t", 30)),
+            (
+                "primary/primary primary/secondary".to_string(),
+                Some(10.0),
+                Some(30.0),
+                false
+            )
+        );
+        // A group on the first category and the second value axis has no pair.
+        let crossed = parse(
+            group(1, 1, 2) + &group(2, 3, 4) + &group(3, 1, 4) + &pair(1, "b") + &pair(3, "t"),
+        );
+        assert_ne!(
+            crossed.0,
+            "primary/primary secondary/secondary primary/secondary"
+        );
+    }
+
+    #[test]
+    fn value_axis_title_of_horizontal_bars_is_not_a_category_title() {
+        let title = |text: &str, size: u32| {
+            format!(
+                r#"<c:title><c:tx><c:rich><a:p><a:r><a:rPr sz="{size}"/><a:t>{text}</a:t></a:r></a:p></c:rich></c:tx></c:title>"#
+            )
+        };
+        let titles = |dir: &str, category: &str, value: &str| {
+            let (cat_pos, val_pos) = if dir == "bar" { ("l", "b") } else { ("b", "l") };
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>
+                  <c:barChart><c:barDir val="{dir}"/><c:ser><c:idx val="0"/><c:val><c:numLit><c:ptCount val="1"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser>
+                    <c:axId val="1"/><c:axId val="2"/></c:barChart>
+                  <c:catAx><c:axId val="1"/><c:axPos val="{cat_pos}"/>{category}<c:crossAx val="2"/></c:catAx>
+                  <c:valAx><c:axId val="2"/><c:axPos val="{val_pos}"/>{value}<c:crossAx val="1"/></c:valAx>
+                </c:plotArea></c:chart></c:chartSpace>"#,
+            );
+            let doc = chart_space_of(&xml);
+            let model = parse_chart_part(
+                doc.root_element(),
+                &ChartParseContext {
+                    color_resolver: Some(&FixtureResolver),
+                    ..Default::default()
+                },
+            )
+            .expect("bar chart");
+            (
+                model.cat_axis_title,
+                model.cat_axis_title_font_size_hpt,
+                model.val_axis_title,
+                model.val_axis_title_font_size_hpt,
+            )
+        };
+        let (quarter, amount) = (title("Quarter", 900), title("Amount", 1200));
+        let some = |text: &str| Some(text.to_string());
+        for dir in ["bar", "col"] {
+            assert_eq!(
+                titles(dir, &quarter, &amount),
+                (some("Quarter"), Some(900), some("Amount"), Some(1200)),
+            );
+            assert_eq!(
+                titles(dir, "", &amount),
+                (None, None, some("Amount"), Some(1200)),
+            );
+        }
     }
 
     #[test]

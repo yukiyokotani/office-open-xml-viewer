@@ -1,5 +1,6 @@
+import { finalViewMathResources, finalViewSourceOf } from './layout/final-view-source.js';
 import { restoreCanvasLanguage, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
-import { cjkLangFromCharset, type CjkLang, type NativeRouteLineRequest } from '@silurus/ooxml-core';
+import { cjkLangFromCharset, type CjkLang } from '@silurus/ooxml-core';
 import {
   activeFontSet,
   createReferenceAdvanceContext,
@@ -28,11 +29,16 @@ import type {
 import {
   createProductionBodyLayoutRuntime,
 } from './layout/production-body-layout.js';
-import { createProductionLayoutServices, createProductionTextLayoutService } from './layout/production-services.js';
+import {
+  createProductionLayoutServices,
+  createProductionTextLayoutService,
+  documentFamilyLineClasses,
+} from './layout/production-services.js';
 import {
   admitDocxNativeRouteLines,
   docxNativeRouteRequests,
   measureDocxNativeRouteLines,
+  type DocxNativeRouteRequest,
 } from './native-route-line-metrics.js';
 import {
   isLayoutSourceStore,
@@ -44,8 +50,10 @@ import {
   verticalRunInkExtraPx,
   verticalVertGlyphReachable,
 } from './vertical-text.js';
+import { attachReloadParagraphSession, type ReloadParagraphSession } from './layout/reload-paragraph-cache.js';
 import {
   attachBodyLayoutKernel,
+  attachFinalViewServices,
   attachLayoutSourceStore,
   attachLayoutLimitScale,
   attachTextAdvancePlanner,
@@ -95,7 +103,7 @@ export function nativeRouteLineRequests(
   input: DocxDocumentModel | LayoutSourceStore,
   model: DocxDocumentModel,
   options: Readonly<{ fontSubstitutes?: readonly FontSubstitution[]; cjkFallback?: CjkLang }> = {},
-): NativeRouteLineRequest[] {
+): DocxNativeRouteRequest[] {
   const source = isLayoutSourceStore(input) ? input : layoutSourceStore(input);
   const service = (familiesLocated: boolean) => createProductionTextLayoutService(source, {
     fontSubstitutes: options.fontSubstitutes,
@@ -109,10 +117,14 @@ export function nativeRouteLineRequests(
   // it installed. Which one layout requests is known only after this
   // enumeration, so both are requested, for those families only.
   const altNames = source.fonts.familyAltNames;
-  return docxNativeRouteRequests(model, service(false), altNames && {
+  const text = service(false);
+  // A source with another producer's line boxes (plain or LibreOffice) keeps
+  // them: WORD_UNRECORDED_FACE_LINE_CLASS does not apply to it.
+  const classes = text.plainLineBoxes || text.libreOfficeLineBoxes ? undefined : documentFamilyLineClasses(source);
+  return docxNativeRouteRequests(model, text, altNames && {
     text: service(true),
     applies: (family) => fontFamilyAlternates(altNames, family).length > 0,
-  });
+  }, (family) => classes !== undefined && !classes.has(family.toLowerCase()));
 }
 
 /** Main-thread preparation: enumerate, measure and admit in this realm. The
@@ -164,9 +176,12 @@ export function createLayoutServices(
      * (vert-feature-alias-load.ts). It is bound to the measuring canvas, and
      * retained paint binds it to each page's paint surface. */
     readonly vertAliases?: import('@silurus/ooxml-core').VertAliasSession;
+    /** The document takes part in the realm's reuse of paragraph measurements
+     * (layout/reload-paragraph-cache.ts); whoever sets it releases it. */
+    readonly reuseParagraphsAcrossLoads?: boolean;
   } = {},
 ): LayoutServices {
-  const source = isLayoutSourceStore(input) ? input : layoutSourceStore(input);
+  const markupSource = isLayoutSourceStore(input) ? input : layoutSourceStore(input);
   // Main-thread layout must use an element-backed canvas when one is available:
   // OpenType `vert` of faces the library did not register (installed, generic,
   // fallback) is selected only through the canvas element's CSS feature state,
@@ -218,12 +233,15 @@ export function createLayoutServices(
   const planner = canvasContext === null
     ? null
     : createTextAdvancePlanner(canvasContext, { probeClusters: TEXT_ADVANCE_PROBE_CLUSTERS });
+  let reloadParagraphs: ReloadParagraphSession | undefined;
   // A planner probe measures the context in its current language.
   const advancePlanner = planner === null || !deferLang ? planner : Object.freeze({
     planned: (font: string) => planner.planned(font),
     plan: (font: string) => {
       if (planner.planned(font) === undefined) applyLang();
-      return planner.plan(font);
+      const plan = planner.plan(font);
+      if (plan) reloadParagraphs?.noteReferenceFont(font);
+      return plan;
     },
   });
   const measured = canvasContext === null || advancePlanner === null
@@ -342,38 +360,68 @@ export function createLayoutServices(
     ...localMetrics,
     ...options.fontMetrics,
   });
-  const cjkFallback = layoutCjkFallback(source, options.cjkFallback);
-  const services = createProductionLayoutServices(source, {
-    ...options,
-    cjkFallback,
-    localMetrics,
-    fontMetrics: inputFontMetrics,
-    measureContext: context,
-    ...(advancePlanner ? { textAdvancePlanner: advancePlanner } : {}),
-    symbolProbeOwner: canvasContext,
-    ...(options.namedFamilyOracle ? { namedFamilyOracle: options.namedFamilyOracle } : {}),
-    ...(options.createCanvas ? { symbolProbeCanvas: options.createCanvas } : {}),
-    // A caller canvas may belong to a popup/iframe. CSS face admission must
-    // inspect the FontFaceSet that also shapes this context's glyphs.
-    fontSet: (isHTMLCanvas(canvasElement) ? canvasElement.ownerDocument?.fonts : undefined)
-      ?? activeFontSet(),
-    verticalGlyphMeasurement,
-  });
-  // Body layout and text measurement share one immutable resource snapshot,
-  // including caller-supplied or decoded embedded font metrics.
-  const fontMetrics = services.text.fontMetrics ?? inputFontMetrics;
-  attachLayoutSourceStore(services, source);
-  attachLayoutLimitScale(services, options.internalLimitScale ?? 1);
-  if (advancePlanner !== null) attachTextAdvancePlanner(services, advancePlanner);
-  if (options.vertAliases) attachVertAliasSession(services, options.vertAliases);
-  attachBodyLayoutKernel(
-    services,
-    createConcreteBodyLayoutKernel(
-      source,
-      context,
-      fontMetrics,
+  const cjkFallback = layoutCjkFallback(markupSource, options.cjkFallback);
+  const finalView = finalViewSourceOf(markupSource);
+  const createViewServices = (
+    source: LayoutSourceStore,
+    math?: ReturnType<typeof finalViewMathResources>,
+  ): LayoutServices => {
+    const services = createProductionLayoutServices(source, {
+      ...options,
+      ...math,
       cjkFallback,
-    ),
-  );
+      localMetrics,
+      fontMetrics: inputFontMetrics,
+      measureContext: context,
+      ...(advancePlanner ? { textAdvancePlanner: advancePlanner } : {}),
+      symbolProbeOwner: canvasContext,
+      ...(options.namedFamilyOracle ? { namedFamilyOracle: options.namedFamilyOracle } : {}),
+      ...(options.createCanvas ? { symbolProbeCanvas: options.createCanvas } : {}),
+      // A caller canvas may belong to a popup/iframe. CSS face admission must
+      // inspect the FontFaceSet that also shapes this context's glyphs.
+      fontSet: (isHTMLCanvas(canvasElement) ? canvasElement.ownerDocument?.fonts : undefined)
+        ?? activeFontSet(),
+      verticalGlyphMeasurement,
+    });
+    const fontSet = activeFontSet();
+    // A served font has a private family name per document, which is part of
+    // the kept text: no other document could use it. A document with a final
+    // view of its own has two text services on this one context, and a session
+    // belongs to one.
+    if (options.reuseParagraphsAcrossLoads && !finalView && deferLang && context && advancePlanner && fontSet
+      && !options.vertAliases && !options.sourceFonts?.loaded.families.size) {
+      reloadParagraphs = attachReloadParagraphSession({
+        text: services.text,
+        measureContext: context,
+        fonts: fontSet,
+        ambient: () => [typeof document === 'undefined' ? undefined : document.documentElement?.lang,
+          globalThis.devicePixelRatio],
+        serviceFacts: [services.verticalGlyphFingerprint, services.allowFootnoteContinuation, options.internalLimitScale],
+        usesReferenceEm: (font) => advancePlanner.plan(font) !== null,
+      });
+    }
+    // Body layout and text measurement share one immutable resource snapshot,
+    // including caller-supplied or decoded embedded font metrics.
+    const fontMetrics = services.text.fontMetrics ?? inputFontMetrics;
+    attachLayoutSourceStore(services, source);
+    attachLayoutLimitScale(services, options.internalLimitScale ?? 1);
+    if (advancePlanner !== null) attachTextAdvancePlanner(services, advancePlanner);
+    if (options.vertAliases) attachVertAliasSession(services, options.vertAliases);
+    attachBodyLayoutKernel(
+      services,
+      createConcreteBodyLayoutKernel(
+        source,
+        context,
+        fontMetrics,
+        cjkFallback,
+      ),
+    );
+    return services;
+  };
+  const services = createViewServices(markupSource);
+  if (finalView) {
+    attachFinalViewServices(services, createViewServices(finalView, options.mathResources
+      && finalViewMathResources(markupSource, finalView, options.mathResources, options.mathDrawables)));
+  }
   return services;
 }

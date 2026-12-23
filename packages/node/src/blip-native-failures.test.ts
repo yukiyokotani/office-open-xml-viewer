@@ -14,12 +14,18 @@ const stages = [
   'nested fill draw', 'nested fill readback', 'pixel write', 'bitmap bake', 'nested bitmap bake', 'nested duotone readback', 'nested duotone bake',
 ] as const;
 type Stage = typeof stages[number];
+/** The picture's own source, which is not part of its effect chain. */
+const isSource = (stage: Stage) => stage.startsWith('base ');
 
 describe.skipIf(!skia || !docx || !pptx)('strict blip native failures at host picture boundaries', () => {
   it.each(['DOCX', 'PPTX'] as const)('renders the valid nested-fill control through %s', async format => {
     expect(await paint(format)).toEqual([255, 0, 0, 255]);
   });
-  it.each((['DOCX', 'PPTX'] as const).flatMap(format => stages.map(stage => ({ format, stage }))))(
+  it.each((['DOCX', 'PPTX'] as const).flatMap(format => stages.filter(isSource).map(stage => ({ format, stage }))))(
+    '$format skips only the picture on $stage', async ({ format, stage }) => {
+      await paint(format, stage);
+    });
+  it.each((['DOCX', 'PPTX'] as const).flatMap(format => stages.filter(stage => !isSource(stage)).map(stage => ({ format, stage }))))(
     '$format rejects $stage instead of successfully painting an empty picture', async ({ format, stage }) => {
       await paint(format, stage);
     });
@@ -100,7 +106,8 @@ async function paint(format: 'DOCX' | 'PPTX', stage?: Stage): Promise<number[]> 
   });
   try {
     if (stage) {
-      await expect(render()).rejects.toMatchObject({ code: 'unsupported-image-effect' });
+      if (isSource(stage)) await render();
+      else await expect(render()).rejects.toMatchObject({ code: 'unsupported-image-effect' });
       expect(injected).toBeGreaterThan(0);
       // A rejected preparation/bake must evict its promise and release leases:
       // the same owner must be able to retry and paint the picture.

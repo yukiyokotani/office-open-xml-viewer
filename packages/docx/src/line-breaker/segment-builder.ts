@@ -1,5 +1,5 @@
 import { deferPunctuationCompressions } from './punctuation-on-demand.js';
-import { seamLeadForbidden } from './kinsoku.js';
+import { seamLeadForbidden, textBreakForbidden } from './kinsoku.js';
 import { compatOf } from '../layout/compat-profile.js';
 import { joinsCursively, rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
@@ -13,6 +13,7 @@ import { acquireTextSequences, type SequenceLanguageRange, type SequenceLanguage
 import type { HyperlinkTarget, ResolvedFontMetric } from '@silurus/ooxml-core';
 import {
   canvasFontRouteFaces,
+  isCjkBreakChar,
   isUax14NoBreakPair,
   resolveWordKinsokuRules,
   DEFAULT_KINSOKU_RULES,
@@ -27,6 +28,7 @@ import {
 } from '@silurus/ooxml-core';
 import type { SymbolTextRequest } from '../layout/text.js';
 import { groupFitTextRegions, type FitTextRun } from '../fit-text.js';
+import { paginationFieldDependency } from '../layout/pagination-fields.js';
 import { mathFallbackText } from '../layout/math-fallback-text.js';
 import type { FontResolution } from '../layout/font-service.js';
 import type {
@@ -42,10 +44,10 @@ import {
   wordDocumentCharacterCompressionApplies,
   wordJapanesePunctuationRetainedExtentPt,
   wordCompressedSpaceLineFitApplies,
-  wordLatinInterwordXavgFloorApplies,
   wordSourceRunSpaceContinuesSequence,
-  wordBalancedConsecutiveSpaceCellApplies,
   wordBalancedLinesAndCharsGridDeltaFactor,
+  wordBalancedSpaceCellApplies,
+  wordLatinSpaceFloorRatio,
   wordExternalLinkSyntaxBreakOffsets,
   isWordLineBreakDash,
   wordDashBreaksBefore,
@@ -62,24 +64,29 @@ import {
   balancedRunSpacingDoubles,
   balancedRunSpacingFlows,
   retainBalancedRunSpacing,
+  type BalancedRunSpacingDoubles,
 } from './balanced-run-spacing.js';
 import {
   COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION,
   characterSpacingControlCompresses,
-  nearbyFontSizeLookup,
+  nearbyTextRunLookup,
   formatNoteNumber,
+  dividesLikeIdeograph,
   hasCJKBreakOpportunity,
-  isRtlBidiLang,
+  lastStrongLetter,
+  rtlNumbers,
+  type RtlNumbers,
   resolveFieldText,
   splitByEastAsia,
-  splitDigitGroups,
+  digitSlices,
+  type DigitSlice,
   splitSmallCapsCase,
   splitTextForLayout,
   isWordGlueCodeUnit,
 } from './text-runs.js';
 import {
   indexedFontMetrics,
-  selectResourceAverageWidthRatio,
+  selectResourceAverageWidthMetric,
   selectResourceMetric,
   selectedFontLineMetric,
   fontLineBoxProjection,
@@ -165,6 +172,9 @@ export interface SegmentBuildContext {
     selected: FontResolution | undefined,
     probeText: string,
   ) => number | undefined;
+  /** The last strong letter before the text being appended in its stretch of
+   * w:rtl text (WORD_RUN_DIRECTION_ISOLATE); undefined at the stretch's start. */
+  lastLetter?: 'L' | 'R' | 'AL';
 }
 
 /** The §17.3.2.26 slots a run's text is shaped with (as pushSegmentPiece
@@ -327,6 +337,7 @@ export function appendTextPiece(
   // Splitting on word boundaries would lose the association, so attach
   // the annotation only to the first emitted segment.
   const baseRuby = r.ruby;
+  const runFontSizePt = baseRuby ? acquiredTypography?.ruby?.runFontSizePt : undefined;
   const rubyAlign = baseRuby ? acquiredValue(acquiredTypography?.ruby?.align, undefined) : undefined;
   // §17.3.3.24: each w:rt run keeps its own properties; the guide is shaped
   // run by run when the runs spell the guide text.
@@ -354,6 +365,7 @@ export function appendTextPiece(
         fontSizePt: baseRuby.fontSizePt,
         ...(baseRuby.hpsRaisePt != null ? { hpsRaisePt: baseRuby.hpsRaisePt } : {}),
         ...(rubyAlign ? { align: rubyAlign } : {}),
+        ...(runFontSizePt === undefined ? {} : { runFontSizePt }),
         ...(guideRuns ? { guideRuns } : {}),
       }
     : undefined;
@@ -379,7 +391,7 @@ export function appendTextPiece(
         && environment.characterGridActive !== true && environment.paragraphRtl !== true
         && rubyBaseAdmitsColumn(state.runs, sourceRunIndex)
         ? { rightVerticalColumn: true as const } : {}),
-      guideFarEastClass: (font, guideText) => faceFarEastClass(environment, selectedMetric, font, guideText),
+      guideFaceLine: (font, guideText) => guideFaceLine(environment, selectedMetric, font, guideText),
     }
     : previousSegment && 'text' in previousSegment
       ? rubyCellOf(previousSegment) : undefined;
@@ -395,16 +407,15 @@ export function appendTextPiece(
       : fitTextRegionByEntry.get(fitTextFragmentEntryIndex);
 
   // WORD_TOP_LINE_PUNCTUATION_COMPRESSION is measured for horizontal runs
-  // without character spacing, ruby or fitText. Any authored spacing (an
-  // explicit 0 included) and any fitText (a field result's too, which has no
-  // region index) decline. The language and the direction are those of the
+  // without ruby or fitText. Any fitText (a field result's too, which has no
+  // region index) declines. The language and the direction are those of the
   // mark itself (top-line-punctuation.ts): a segment can cross language
   // ranges, and a wrapped tail starts inside it.
   const topLinePunctRun = environment.topLinePunct === true && environment.verticalCJK !== true
-    && effectiveCharacterSpacing === undefined && rubyGroup === undefined
+    && rubyGroup === undefined
     && fitTextRegionIndex === undefined && r.fitTextVal === undefined
     && acquiredTypography?.fitText === undefined ? true as const : undefined;
-  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH was measured in horizontal lines
+  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH was measured in horizontal lines and in turned cells,
   // outside fitText (a field result's too, which has no region index); a
   // complex-script or mapped-symbol piece declines at emission.
   const balancedRunSpacingPt = compatOf(environment).balanceSingleByteDoubleByteWidth
@@ -430,12 +441,12 @@ export function appendTextPiece(
   const forceCs = r.rtl === true || r.cs === true;
 
   // Complex-script (cs) formatting sources. SIZE (§17.3.2.39 szCs) and TYPEFACE
-  // (§17.3.2.26 rFonts@cs) fall back to their Latin counterpart when absent —
-  // the parser resolves szCs through the full style chain, mirroring a
-  // directly-set `w:sz` per §17.3.2.18. But BOLD (§17.3.2.3 bCs) and ITALIC
-  // (§17.3.2.17 iCs) are independent toggles: absent `bCs`/`iCs` defaults off
-  // and must not inherit Latin-axis `w:b`/`w:i`, which govern only non-complex
-  // content.
+  // (§17.3.2.26 rFonts@cs) fall back to their Latin counterpart when absent.
+  // A parsed w:rtl or w:cs run always names its szCs size, never the size of
+  // `w:sz`; the size fallback serves hand-built models. But BOLD (§17.3.2.3
+  // bCs) and ITALIC (§17.3.2.17 iCs) are independent toggles: absent
+  // `bCs`/`iCs` defaults off and must not inherit Latin-axis `w:b`/`w:i`,
+  // which govern only non-complex content.
   const csFontSize = r.fontSizeCs ?? base.fontSize;
   const csFontFamily = r.fontFamilyCs ?? base.fontFamily;
   const highAnsiFontFamily = r.fontFamilyHighAnsi ?? base.fontFamily;
@@ -451,10 +462,6 @@ export function appendTextPiece(
   // shares the Latin (non-cs) toggles, so only the family differs.
   const eaFontFamily = r.fontFamilyEastAsia ?? base.fontFamily;
 
-  // `word-rtl-complex-script-european-digits-an`: use the bidi language's
-  // primary subtag when present, otherwise fall back to an rtl-marked run.
-  const digitsAsAN = (forceCs || Boolean(r.rtl)) && isRtlBidiLang(r.langBidi, Boolean(r.rtl));
-
   const emissionState: SegmentEmissionState = {
     base,
     joinPreviousRun,
@@ -468,7 +475,9 @@ export function appendTextPiece(
     languageRangeRuns: undefined,
     shapeLanguageRanges: undefined,
     crossesLanguageRanges: false,
-    bidiDigitRun: forceCs || Boolean(r.rtl),
+    lastLetter: state.lastLetter,
+    number: false,
+    arabicNumber: false,
     effectiveVertAlign,
     effectivePosition,
     effectiveCharacterSpacing,
@@ -487,7 +496,6 @@ export function appendTextPiece(
     csBold,
     csItalic,
     eaFontFamily,
-    digitsAsAN,
     sourceRunIndex,
     sourceFragmentIndex,
     hyperlink,
@@ -548,7 +556,12 @@ export function appendTextPiece(
     // seg.text is never transformed later).
     if (symbolicRun(cs) ?? isSymbolFontFamily(fontFamily)) {
       for (const part of symbolSegments(environment, word, fontFamily, runSymbolRequest(r, cs))) {
+        const first = segs.length;
         pushSeg(part.text, cs, part.mapped ? null : fontFamily, undefined, false, part.mapped);
+        // The run may name the symbol font for another slot than this text's.
+        for (const seg of segs.slice(first)) {
+          if ('text' in seg && (part.mapped || isSymbolFontFamily(seg.authoredFontFamily))) seg.symbolFontText = true;
+        }
       }
       return;
     }
@@ -592,24 +605,16 @@ export function appendTextPiece(
     const displayText = base.allCaps || base.smallCaps ? piece.text.toUpperCase() : piece.text;
     for (const word of splitTextForLayout(displayText)) {
       if (forceCs) {
-        // When the run's digits are AN-classified, split a token into maximal
-        // digit-groups and the surrounding separators so the per-line bidi pass
-        // (which reorders at SEGMENT granularity) can place the groups in Word's
-        // order — e.g. "28-02-2026" → segments [28][-][02][-][2026] reordered to
-        // 2026-02-28. Canvas only reorders WITHIN a fillText using EN semantics,
-        // so a single-segment date would otherwise stay 28-02-2026.
-        // (w:bidi is per language range of a sequence: each stretch of the
-        // word follows the digit class of its own range.)
-        if (!emissionState.languageRanges) {
-          // No language ranges: the run's own digit class, no part list.
-          if (emissionState.digitsAsAN) {
-            for (const slice of splitDigitGroups(word)) emit(slice, 'cs');
-          } else {
-            emit(word, 'cs');
-          }
+        // The numbers of a w:rtl run are segments of their own (digitSlices).
+        if (r.rtl !== true) {
+          emit(word, 'cs');
           continue;
         }
-        for (const slice of bidiDigitSlices(emissionState, word)) emit(slice, 'cs');
+        for (const slice of bidiDigitSlices(emissionState, word)) {
+          emissionState.number = slice.number;
+          emissionState.arabicNumber = slice.arabic;
+          emit(slice.text, 'cs');
+        }
       } else {
         // Mixed Arabic+Latin word (no w:rtl / w:cs): split at script boundaries
         // so each side gets its own (cs vs Latin) size and typeface; the non-cs
@@ -760,6 +765,19 @@ function widthBalanceSpaceAdjustmentPartsOf(
 /** A group that holds a WORD_DASH_LINE_BREAKS dash. */
 const DASH_RE = /[-\u2013\u2014]/u;
 
+/** Whether `segment` holds no ideograph but text that divides like one. */
+function dividesWithoutIdeograph(segment: LayoutTextSeg): boolean {
+  let divides = false;
+  for (let at = 0; at < segment.text.length; at += 1) {
+    if (segment.text.charCodeAt(at) <= 0x7f) continue;
+    const codePoint = segment.text.codePointAt(at)!;
+    if (isCjkBreakChar(codePoint)) return false;
+    divides ||= dividesLikeIdeograph(segment, at);
+    if (codePoint > 0xffff) at += 1;
+  }
+  return divides;
+}
+
 /** Resolve source-level no-break ownership and adjacent UAX14/fitText seams
  * after every display segment has been emitted. */
 /** Linear projection onto immutable offset windows. A real source/font seam
@@ -787,6 +805,7 @@ export function finalizeBuiltSegments(
   runs: readonly ParagraphLayoutRun[],
   environment: LineLayoutEnvironment,
   segs: LayoutSeg[],
+  balancedDoubles: BalancedRunSpacingDoubles | undefined,
 ): void {
   // Project acquisition-owned no-break ranges through the display case
   // transform and onto the single-font layout segments produced above.
@@ -801,6 +820,8 @@ export function finalizeBuiltSegments(
   // splitting or merging shaped segments. Atomic cells and external-link
   // syntax have their own owners below. The kinsoku rules of the pass veto an
   // opportunity, except the one of a U+002D between letters or digits.
+  // WORD_AUTOFIT_LATIN_WORD_WITH_MARK: text without an ideograph that divides
+  // like one gets an opportunity beside each such character.
   const tables = environment.kinsoku?.enabled ? environment.kinsoku : DEFAULT_KINSOKU_RULES;
   const { dashLineBreaks } = compatOf(environment);
   let rubyOwnedRuns: Set<number | undefined> | undefined;
@@ -815,15 +836,21 @@ export function finalizeBuiltSegments(
     let end = start;
     const group: LayoutTextSeg[] = [];
     let hasDash = false;
+    let length = 0;
+    let ideographLike: Set<number> | undefined;
     while (end < segs.length && ordinary(segs[end]!)) {
       const segment = segs[end++] as LayoutTextSeg;
       group.push(segment);
       hasDash ||= DASH_RE.test(segment.text);
+      if (dividesWithoutIdeograph(segment)) for (const at of [0, ...graphemeClusterOffsets(segment.text)]) {
+        if (dividesLikeIdeograph(segment, at)) (ideographLike ??= new Set()).add(length + at);
+      }
+      length += segment.text.length;
     }
-    if (hasDash) {
+    if (hasDash || ideographLike) {
       const text = group.map(segment => segment.text).join('');
       const boundaries = [...graphemeClusterOffsets(text), text.length];
-      let boundaryIndex = 0;
+      let boundaryIndex = 0, clusterStart = 0;
       // Authored noBreakHyphen owns its whole extended grapheme. Its XML
       // range can end at HY before a following mark, so test that original
       // edge as well as the displayed cluster end below.
@@ -859,7 +886,13 @@ export function finalizeBuiltSegments(
             && !protectedOffsets.has(offset) && !protectedOffsets.has(clusterEnd)) {
             offsets.push(clusterEnd);
           } else if (codePoint === 0x2d || !wordDashBreaksWords(codePoint, dashLineBreaks)) gluedSeams.add(clusterEnd);
+        } else if (ideographLike && offset === clusterEnd && clusterEnd < text.length
+          && (ideographLike.has(clusterStart) || ideographLike.has(clusterEnd)) && !protectedOffsets.has(clusterEnd)
+          && !/\s/u.test(scalar + text[clusterEnd]!)
+          && !textBreakForbidden(text.slice(clusterStart, clusterEnd), text.codePointAt(clusterEnd), tables, undefined)) {
+          offsets.push(clusterEnd);
         }
+        if (offset === clusterEnd) clusterStart = clusterEnd;
         // LB9: CM/ZWJ inherit a preceding base; the grapheme check above still
         // places any dash opportunity after its complete extended grapheme.
         if (cls !== 'CM' && cls !== 'ZWJ') base = codePoint;
@@ -948,11 +981,8 @@ export function finalizeBuiltSegments(
   }
 
   if (compatOf(environment).balanceSingleByteDoubleByteWidth) {
-    // ECMA-376 §17.15.3.3 normatively requests a 1:2 SBCS/DBCS width balance,
-    // but does not define how a proportional inter-word separator becomes a
-    // fixed-pitch half-width cell. The registered Word observation limits that
-    // projection to two-or-more explicitly authored U+0020 spaces. One normal
-    // separator remains at its natural proportional advance.
+    // WORD_BALANCED_SPACE_CELL: every U+0020 takes half an East Asian cell,
+    // except a single one between two characters set in the Latin font.
     const metricCache = new Map<string, number>();
     const adjustmentFor = (segment: LayoutTextSeg): number | undefined => {
       const service = segment.textLayoutService;
@@ -1013,40 +1043,48 @@ export function finalizeBuiltSegments(
     let naturalSpaceCache: Map<string, number> | undefined;
     let sequence: LayoutTextSeg[] = [];
     let sequenceCount = 0;
-    const flushSequence = () => {
-      if (wordBalancedConsecutiveSpaceCellApplies(sequenceCount)) {
+    // Whether a character set in the Latin font stands before the sequence.
+    let latinBefore = false;
+    const closeSequence = (latinAfter: boolean) => {
+      if (wordBalancedSpaceCellApplies(sequenceCount, latinBefore, latinAfter)) {
         for (const segment of sequence) {
           segment.widthBalanceSpaceSequence = true;
-          const adjustmentPt = adjustmentFor(segment);
-          if (adjustmentPt !== undefined) {
-            segment.widthBalanceSpaceAdjustmentPt = adjustmentPt;
-            if (segment.textShapeRequest?.languageRanges !== undefined) {
-              const parts = widthBalanceSpaceAdjustmentPartsOf(
-                segment, adjustmentPt, naturalSpaceCache ??= new Map());
-              if (parts) segment.widthBalanceSpaceAdjustmentParts = parts;
-            }
+          let adjustmentPt = adjustmentFor(segment);
+          if (adjustmentPt === undefined) continue;
+          // The run spacing is added a second time; like the first one it is
+          // not scaled by w:w, which scales the adjustment.
+          if (segment.balancedRunSpacingPt) adjustmentPt += segment.balancedRunSpacingPt / charScaleFactor(segment);
+          segment.widthBalanceSpaceAdjustmentPt = adjustmentPt;
+          if (segment.textShapeRequest?.languageRanges !== undefined) {
+            const parts = widthBalanceSpaceAdjustmentPartsOf(
+              segment, adjustmentPt, naturalSpaceCache ??= new Map());
+            if (parts) segment.widthBalanceSpaceAdjustmentParts = parts;
           }
         }
       }
       sequence = [];
       sequenceCount = 0;
+      latinBefore = latinAfter;
     };
     for (const candidate of segs) {
+      // The anchor character of a floating picture separates nothing.
+      if ('imagePath' in candidate && candidate.anchor) continue;
       if (!('text' in candidate) || candidate.script === 'complexScript') {
-        flushSequence();
+        closeSequence(false);
         continue;
       }
-      const trailingSpaces = candidate.text.length - candidate.text.replace(/ +$/u, '').length;
-      const spaceOnly = trailingSpaces > 0 && trailingSpaces === candidate.text.length;
-      if (!spaceOnly) flushSequence();
-      if (trailingSpaces > 0) {
+      const visible = candidate.text.replace(/ +$/u, '');
+      if (visible !== '') {
+        const latin = !candidate.noteMark && (candidate.script === 'ascii' || candidate.script === 'highAnsi');
+        closeSequence(latin && !visible.startsWith('\u00a0'));
+        latinBefore = latin;
+      }
+      if (visible.length < candidate.text.length) {
         sequence.push(candidate);
-        sequenceCount += trailingSpaces;
-      } else {
-        flushSequence();
+        sequenceCount += candidate.text.length - visible.length;
       }
     }
-    flushSequence();
+    closeSequence(false);
   }
 
   // A run's explicit U+0020 advance (set by producers other than DOCX)
@@ -1143,7 +1181,9 @@ export function finalizeBuiltSegments(
     // Whitespace on either side of the seam is a wrap boundary; decide it
     // before expanding the previous segment into code points.
     if (/\s$/u.test(prev.text) || /^\s/u.test(cur.text)) continue;
-    if (uax14SeamJoins(prev.text, cur.text, [...prev.text].at(-1)?.codePointAt(0))) cur.joinPrev = true;
+    // LB13 and LB25 for the slash that digitSlices parts from its numbers.
+    const partedSlash = (cur: LayoutTextSeg): boolean => cur.digitsAsAN === true && cur.text === '/';
+    if (partedSlash(cur) || partedSlash(prev) || uax14SeamJoins(prev.text, cur.text, [...prev.text].at(-1)?.codePointAt(0))) cur.joinPrev = true;
   }
 
   // §17.3.2.14 fitText is a fixed-width, non-wrapping unit. Glue every segment
@@ -1192,13 +1232,14 @@ export function finalizeBuiltSegments(
   }
 
   retainHorizontalPunctuationInkClearance(segs);
-  retainClosingPairAdvances(runs, environment, segs);
-  // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the marks keep their cells;
-  // the settled compressions become the capacities the line breaker draws on.
-  if (environment.punctuationCompressionOnDemand === true) {
+  // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND, WORD_LINE_END_PUNCTUATION_OVERHANG:
+  // the marks keep their cells; the settled compressions become the capacities the line breaker draws on.
+  if (environment.punctuationCompressionOnDemand !== undefined) {
     deferPunctuationCompressions(segs, (grapheme) => characterSpacingControlCompresses(
-      grapheme, environment.characterSpacingControl, environment.characterSpacingKeepsPunctuationCells === true));
+      grapheme, environment.characterSpacingControl, environment.characterSpacingKeepsPunctuationCells === true),
+      environment.punctuationCompressionOnDemand === 'overhang');
   }
+  retainClosingPairAdvances(environment, segs, balancedDoubles);
 }
 
 /** Paragraphs LIBREOFFICE_FONT_LINE_BOX leaves on Word's projection, as
@@ -1323,17 +1364,18 @@ export function buildSegments(
     return selectResourceMetric(metricIndex(), selected, probeText);
   };
   // The xAvg of the face that paints: a selected resource's parsed OS/2
-  // value, else the face's measured average width (the same definition,
-  // core weightedAverageCharWidth), for every face alike.
+  // value, else the face's measured average width (core
+  // weightedAverageCharWidth), for every face alike. The measured one is the
+  // definition of OS/2 versions 0 to 2 (lower-case letters by frequency);
+  // from version 3 the field is the mean of all glyphs, which a canvas cannot
+  // tell, so a face like Calibri measures narrower than its field.
   const selectedAverageWidth = (
     selected: FontResolution | undefined,
     probeText: string,
   ): number | undefined => {
     if (!selected) return undefined;
-    if (selected.source !== 'native') {
-      const selectedRatio = selectResourceAverageWidthRatio(metricIndex(), selected, probeText);
-      if (selectedRatio !== undefined) return selectedRatio;
-    }
+    const selectedRatio = selectResourceAverageWidthMetric(metricIndex(), selected, probeText)?.averageCharWidthRatio;
+    if (selectedRatio !== undefined) return selectedRatio;
     return environment.layoutServices?.text.averageCharWidthRatio?.(selected);
   };
   // Group §17.3.2.14 adjacency over SOURCE RUNS before script/font, word, or
@@ -1382,15 +1424,22 @@ export function buildSegments(
 
   appendRunsToSegments(runs, environment, segs, segmentBuildContext, selectedMetric);
 
-  finalizeBuiltSegments(runs, environment, segs);
-  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH, after every compression pass of
-  // finalizeBuiltSegments (deferPunctuationCompressions last): the automatic
-  // gap reads the same per-cluster judgement.
+  // One WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH judgement for the closed mark
+  // pairs, the spacing pass and the automatic gap.
   const balancedDoubles = compatOf(environment).balanceSingleByteDoubleByteWidth
     && balancedRunSpacingFlows(environment) ? balancedRunSpacingDoubles() : undefined;
-  if (balancedDoubles) retainBalancedRunSpacing(segs, balancedDoubles);
-  assignEastAsianAutoSpace(segs, environment, balancedDoubles);
-  withdrawMixedSpaceEligibilityOutsideScope(segs);
+  finalizeBuiltSegments(runs, environment, segs, balancedDoubles);
+  // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH, after every compression pass of
+  // finalizeBuiltSegments (deferPunctuationCompressions last).
+  if (balancedDoubles) retainBalancedRunSpacing(segs, balancedDoubles, environment.linesAndCharsDeltaPt);
+  assignEastAsianAutoSpace(segs, environment, balancedDoubles, (segment) => {
+    // Only the field itself decides (WORD_EAST_ASIAN_AUTO_SPACE), and only a
+    // face known to be outside the Far East class takes it.
+    const metric = segment.fontResolution
+      && selectResourceAverageWidthMetric(metricIndex(), segment.fontResolution, segment.text);
+    return metric?.farEastCodePage === false ? metric.averageCharWidthRatio : undefined;
+  });
+  if (environment.punctuationCompressionOnDemand !== 'overhang') withdrawMixedSpaceEligibilityOutsideScope(segs);
 
   const nativeSourceText = environment.nativeUnitMinimumBandPt === undefined
     ? undefined : eligibleNativeSourceText(runs);
@@ -1402,10 +1451,10 @@ const GRAPHEME_EXTEND = /[\p{Grapheme_Extend}\u200D]/u;
 
 /**
  * Scope of WORD_COMPRESSED_SPACE_LINE_FIT (see its registered description):
- * the paragraph keeps the unchanged line breaker when a compressible closing
- * mark is directly followed by U+0020, where the registered rule records a
- * full retained cell that WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL does not
- * reproduce. Read on the paragraph's joined text, with extender-transparent
+ * a paragraph whose marks are compressed unconditionally
+ * (WORD_JAPANESE_PUNCTUATION_COMPRESSION_CELL) keeps the unchanged line breaker
+ * when a compressible closing mark is directly followed by U+0020, where the
+ * registered rule records a full retained cell. Read on the paragraph's joined text, with extender-transparent
  * base adjacency as well as scalar adjacency. This only withdraws unsupported
  * paragraphs; it cannot re-admit an excluded one. `texts` lists the segments
  * in order; `undefined` marks a non-text segment, which ends the adjacency.
@@ -1475,9 +1524,11 @@ interface SegmentEmissionState {
   /** The piece being emitted crosses language ranges: its shape request
    * carries them, and the text service shapes it range by range. */
   crossesLanguageRanges: boolean;
-  /** Whether the run's digits may take the AN class (forced complex-script
-   * or rtl): its w:bidi language then decides {@link digitsAsAN}. */
-  readonly bidiDigitRun: boolean;
+  /** The last strong letter of the w:rtl text emitted so far (digitSlices). */
+  lastLetter: 'L' | 'R' | 'AL' | undefined;
+  /** The piece being emitted: a number, and an Arabic one (digitSlices). */
+  number: boolean;
+  arabicNumber: boolean;
   readonly effectiveVertAlign: 'super' | 'sub' | null;
   readonly effectivePosition: number | undefined;
   readonly effectiveCharacterSpacing: number | undefined;
@@ -1499,13 +1550,12 @@ interface SegmentEmissionState {
   readonly fitTextFragmentEntryIndex: number | undefined;
   readonly fitTextRegionIndex: number | undefined;
   readonly csFontSize: number;
-  readonly csFontFamily: string | null;
+  /** Of the piece being emitted ({@link pushDigitSegmentPiece}). */
+  csFontFamily: string | null;
   readonly highAnsiFontFamily: string | null;
   readonly csBold: boolean;
   readonly csItalic: boolean;
   readonly eaFontFamily: string | null;
-  /** Of the piece being emitted (per language range, like {@link r}). */
-  digitsAsAN: boolean;
   readonly sourceRunIndex: number;
   readonly sourceFragmentIndex: number | undefined;
   readonly hyperlink: HyperlinkTarget | undefined;
@@ -1530,51 +1580,19 @@ interface SegmentEmissionState {
   readonly scopeContext: { readonly text: string; cursor: number };
 }
 
-/** Whether digits of a run that may class them AN do so under `langBidi`. */
-const bidiDigitsAsAN = (emissionState: SegmentEmissionState, langBidi: string | undefined): boolean =>
-  emissionState.bidiDigitRun && isRtlBidiLang(langBidi, Boolean(emissionState.sequenceRun.rtl));
-
-/** `word`, the next text a forced complex-script run of a sequence with
- * language ranges emits, as the slices to emit apart. Only a maximal digit
- * group whose range classes its digits AN (w:bidi of that range) is a
- * segment of its own, for the per-line bidi pass; everything between such
- * groups is contiguous text, across range seams too, so a seam that changes
- * no digit's class cuts nothing. */
-function bidiDigitSlices(emissionState: SegmentEmissionState, word: string): readonly string[] {
-  const ranges = emissionState.languageRanges!;
+/** `word`, the next text a w:rtl run emits, as the slices to emit apart
+ * ({@link digitSlices}). In a sequence with language ranges the w:bidi of its
+ * range decides for each digit. */
+function bidiDigitSlices(emissionState: SegmentEmissionState, word: string): readonly DigitSlice[] {
+  const ranges = emissionState.languageRanges;
   const start = emissionState.scopeContext.cursor;
   // The word is located by the run's cursor; text that is not the display
   // text at the cursor keeps the sequence run's class.
-  if (!emissionState.scopeContext.text.startsWith(word, start)) {
-    return emissionState.digitsAsAN ? splitDigitGroups(word) : [word];
-  }
-  // Consecutive ranges of one digit class are one stretch of the word.
-  const stretches: { text: string; digitsAsAN: boolean }[] = [];
-  const end = start + word.length;
-  for (let partStart = start, index = languageRangeIndex(ranges, start); partStart < end; index += 1) {
-    const partEnd = Math.min(end, ranges[index]?.end ?? end);
-    const digitsAsAN = bidiDigitsAsAN(emissionState, ranges[index]?.langBidi);
-    const part = word.slice(partStart - start, partEnd - start);
-    const previous = stretches.at(-1);
-    if (previous && previous.digitsAsAN === digitsAsAN) previous.text += part;
-    else stretches.push({ text: part, digitsAsAN });
-    partStart = partEnd;
-  }
-  const slices: string[] = [];
-  // Whether the last slice is text that following non-group text continues.
-  let open = false;
-  for (const stretch of stretches) {
-    const tokens = stretch.digitsAsAN
-      ? splitDigitGroups(stretch.text).map((text) => ({ text, group: /^[0-9]/u.test(text) }))
-      : [{ text: stretch.text, group: false }];
-    for (const token of tokens) {
-      if (!token.text) continue;
-      if (!token.group && open) slices[slices.length - 1] += token.text;
-      else slices.push(token.text);
-      open = !token.group;
-    }
-  }
-  return slices.length > 0 ? slices : [word];
+  const located = ranges && emissionState.scopeContext.text.startsWith(word, start);
+  let numbers: RtlNumbers | undefined;
+  return digitSlices(word, emissionState, located
+    ? (offset) => rtlNumbers(ranges[languageRangeIndex(ranges, start + offset)]?.langBidi)
+    : () => numbers ??= rtlNumbers(emissionState.sequenceRun.langBidi));
 }
 
 /**
@@ -1615,22 +1633,56 @@ function pushRangedSegmentPiece(
   const pieceEnd = context.offset + text.length;
   const range = ranges[index]!;
   const outerRun = emissionState.r;
-  const outerDigitsAsAN = emissionState.digitsAsAN;
   const outerCrossing = emissionState.crossesLanguageRanges;
   emissionState.r = languageRangeRun(emissionState, index);
   emissionState.crossesLanguageRanges = range.end < pieceEnd;
-  // Digits of a piece take the AN class only where every range it lies in
-  // gives it (bidiDigitSlices keeps an AN digit group inside such ranges).
-  let digitsAsAN = bidiDigitsAsAN(emissionState, range.langBidi);
-  for (let next = index + 1; digitsAsAN && next < ranges.length && ranges[next - 1]!.end < pieceEnd; next += 1) {
-    digitsAsAN = bidiDigitsAsAN(emissionState, ranges[next]!.langBidi);
-  }
-  emissionState.digitsAsAN = digitsAsAN;
   pushSegmentPiece(emissionState, text, cs, fontFamily, authoritativeSpan,
     compressCharacterWhitespace, mappedSymbolUnicode, context, true);
   emissionState.r = outerRun;
-  emissionState.digitsAsAN = outerDigitsAsAN;
   emissionState.crossesLanguageRanges = outerCrossing;
+}
+
+/** The numbers of a w:rtl run take the ascii slot's font in the
+ * complex-script size, bold and italic (WORD_RTL_DIGITS). */
+function pushDigitSegmentPiece(
+  emissionState: SegmentEmissionState,
+  text: string,
+  authoritativeSpan: TextShapeSpan | undefined,
+  compressCharacterWhitespace: boolean,
+  mappedSymbolUnicode: boolean,
+  substituteContext: TextShapeRequest['substituteContext'],
+): void {
+  const { r, csFontFamily } = emissionState;
+  const { family, run } = digitRun(r, emissionState.base.fontFamily);
+  emissionState.r = run;
+  emissionState.csFontFamily = family;
+  pushSegmentPiece(emissionState, text, true, family, authoritativeSpan,
+    compressCharacterWhitespace, mappedSymbolUnicode, substituteContext, true);
+  emissionState.r = r;
+  emissionState.csFontFamily = csFontFamily;
+}
+
+const digitRuns = new WeakMap<ParagraphTextBearingRun, { family: string | null; run: ParagraphTextBearingRun }>();
+
+/** `r` with the ascii slot in place of the complex-script slot. */
+function digitRun(r: ParagraphTextBearingRun, family: string | null): { family: string | null; run: ParagraphTextBearingRun } {
+  let digits = digitRuns.get(r);
+  if (!digits) {
+    const slots = r.fontSlots;
+    const run = Object.freeze({
+      ...r,
+      fontFamilyCs: family,
+      ...(slots ? { fontSlots: {
+        direct: { ...slots.direct, complexScript: slots.direct.ascii },
+        theme: { ...slots.theme, complexScript: slots.theme.ascii },
+        themePresent: { ...slots.themePresent, complexScript: slots.themePresent.ascii },
+      } } : {}),
+    }) as ParagraphTextBearingRun;
+    digits = { family, run };
+    digitRuns.set(r, digits);
+    digitRuns.set(run, digits);
+  }
+  return digits;
 }
 
 /** The language run facts of range `index` of the run: the sequence run with
@@ -1719,6 +1771,12 @@ function pushSegmentPiece(
 ): void {
   if (!rangeResolved && emissionState.languageRanges) {
     pushRangedSegmentPiece(emissionState, text, cs, fontFamily, authoritativeSpan,
+      compressCharacterWhitespace, mappedSymbolUnicode, substituteContext);
+    return;
+  }
+  if (cs && emissionState.number
+    && digitRuns.get(emissionState.r)?.run !== emissionState.r) {
+    pushDigitSegmentPiece(emissionState, text, authoritativeSpan,
       compressCharacterWhitespace, mappedSymbolUnicode, substituteContext);
     return;
   }
@@ -2112,7 +2170,7 @@ function emitResolvedTextSegment(
     csFontFamily,
     highAnsiFontFamily,
     eaFontFamily,
-    digitsAsAN,
+    arabicNumber,
     hyperlink,
     rtl,
     overflowPunctuationEastAsianRun,
@@ -2313,22 +2371,18 @@ function emitResolvedTextSegment(
     authoritativeSpan?.script ??
     (cs ? 'complexScript' : EAST_ASIAN_RE.test(text) ? 'eastAsia' : 'ascii');
   // WORD_LATIN_INTERWORD_XAVG_FLOOR: the document gate (compatibility mode,
-  // lineWrapLikeWord6, OpenType features, kerning threshold) lives with the
-  // rule; the four Times New Roman linesAndChars 100pt fits recorded there
-  // remain unexplained and do not justify a broader allowance or lower floor.
+  // OpenType features) is resolved in the profile. Four measured Times New
+  // Roman linesAndChars 100pt fits remain unexplained and do not justify a
+  // broader allowance or lower floor.
   const latinSpaceCompressionEligible =
     environment.characterSpacingControl === 'compressPunctuation' &&
-    wordLatinInterwordXavgFloorApplies(compatOf(environment), effectiveKerningThreshold != null) &&
+    compatOf(environment).latinInterwordXavgFloor &&
     // The xAvg floor was measured for horizontal Latin words; upright
     // vertical runs and tate-chu-yoko use distinct advance allocation.
-    environment.verticalCJK !== true &&
-    documentCharacterCompressionApplies &&
-    (resolvedScript === 'ascii' || resolvedScript === 'highAnsi') &&
-    !emissionState.reduced &&
-    effectiveVertAlign == null &&
-    (effectiveCharacterSpacing == null || effectiveCharacterSpacing === 0) &&
-    (effectiveCharacterScale == null || effectiveCharacterScale === 1);
+    !verticalGlyphFlow(environment) &&
+    (resolvedScript === 'ascii' || resolvedScript === 'highAnsi');
   const latinSpaceAverageWidthRatio = latinSpaceCompressionEligible
+    || (environment.justifiedSpaceMaximumNeedsFace === true && text.includes(' '))
     ? selectedAverageWidth(resolvedSpan?.font, text)
     : undefined;
   // WORD_COMPRESSED_SPACE_LINE_FIT: U+0020 on mixed East Asian / Latin lines.
@@ -2373,6 +2427,10 @@ function emitResolvedTextSegment(
         }
       : {}),
     ...(useFeEastAsianMetric ? { metricEastAsian: true as const } : {}),
+    ...(useFeEastAsianMetric && resolvedScript !== 'eastAsia' && !EAST_ASIAN_RE.test(text)
+      && resolvedSpan !== undefined && resolvedSpan.font.authoredFarEast !== true
+      && resourceFamilyLineMetric?.farEastCodePage !== true
+      ? { ownFaceGridCells: true as const } : {}),
     bold,
     italic,
     underline: base.underline,
@@ -2387,9 +2445,10 @@ function emitResolvedTextSegment(
     fontFamily: resolvedSpan?.font.resolvedFamily ?? localFont?.family ?? fontFamily,
     authoredFontFamily: resolvedSpan?.font.requestedFamily ?? fontFamily,
     fontSource: resolvedSpan?.font.source,
+    fontResolution: resolvedSpan?.font,
     fontRoute: resolvedSpan?.fontRoute,
     resolvedLineHeightRatio: familyLineMetric?.lineHeightRatio,
-    resolvedLatinGridCellAllocation: resourceFamilyLineMetric?.farEastCodePage === false,
+    resolvedLatinGridCellAllocation: resourceFamilyLineMetric?.farEastCodePage !== undefined,
     ...(resourceFamilyLineMetric?.farEastCodePage === true
       ? { resolvedFarEastLineClass: true as const } : {}),
     ...(environment.verticalFrameLines ? { verticalFrameRun: environment.verticalFrameLines } : {}),
@@ -2402,10 +2461,17 @@ function emitResolvedTextSegment(
       : {}),
     resolvedEastAsianLineHeightRatio: familyLineMetric?.eastAsianLineHeightRatio,
     ...(latinSpaceAverageWidthRatio != null && latinSpaceAverageWidthRatio > 0
-      ? { latinSpaceAverageWidthRatio, latinSpaceCompressionEligible: true as const }
+      ? {
+          latinSpaceFloorRatio: wordLatinSpaceFloorRatio(
+            latinSpaceAverageWidthRatio, compatOf(environment).balanceSingleByteDoubleByteWidth,
+          ),
+          ...(latinSpaceCompressionEligible ? { latinSpaceCompressionEligible: true as const } : {}),
+        }
       : {}),
     ...(mixedSpaceAverageWidthRatio != null && mixedSpaceAverageWidthRatio > 0
-      ? { mixedSpaceAverageWidthRatio }
+      // With balanceSingleByteDoubleByteWidth the floor is a quarter em for every face.
+      ? { mixedSpaceAverageWidthRatio: compatOf(environment).balanceSingleByteDoubleByteWidth
+        ? Math.max(mixedSpaceAverageWidthRatio, 1 / 2) : mixedSpaceAverageWidthRatio }
       : {}),
     vertAlign: effectiveVertAlign,
     measuredWidth: 0,
@@ -2447,7 +2513,7 @@ function emitResolvedTextSegment(
     revision,
     ...(trackChangesMarkup ? { trackChangesMarkup } : {}),
     rtl,
-    digitsAsAN: digitsAsAN ? true : undefined,
+    digitsAsAN: arabicNumber ? true : undefined,
     // §17.3.2.26 declared eastAsia axis — used by text-box line floors and
     // the compatibility-owned useFELayout body metric path.
     eaFloorFamily: resolvedEaFloorFamily,
@@ -2465,10 +2531,11 @@ function emitResolvedTextSegment(
     // §17.3.2.24 position / §17.3.2.19 kern). Uniform across the run, so
     // every emitted segment carries the same values; the measure and paint
     // passes apply them identically (measure==paint).
-    // WORD_RUBY_ALIGN_PLACEMENT: a horizontal line narrows the letters of a
-    // base under a rightVertical guide; the cell gives the last one back.
+    // WORD_RUBY_ALIGN_PLACEMENT: a horizontal line narrows every letter of a
+    // base under a rightVertical guide by one amount, taken of the size of
+    // the run that holds the ruby; it replaces the base's own spacing.
     charSpacing: rubyGroup?.rightVerticalColumn === true
-      ? (effectiveCharacterSpacing ?? 0) - WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM * (cs ? csFontSize : base.fontSize)
+      ? -WORD_RUBY_RIGHT_VERTICAL_BASE_NARROWING_EM * (rubyGroup.ruby.runFontSizePt ?? base.fontSize)
       : effectiveCharacterSpacing,
     punctuationCompressions,
     eastAsiaLanguage: r.langEastAsia,
@@ -2514,22 +2581,24 @@ function emitResolvedTextSegment(
   emissionState.gluePending = false;
 }
 
-/** The Far East single-line class of the face `font` selected for `text`, as
- * a run in that face resolves it (`resolvedFarEastLineClass`, and
- * `resolvedLineHeightRatio` for a face of the other class); undefined when
- * no line data is admitted for the face. */
-function faceFarEastClass(
+/** The single line of the face `font` selected for a guide's `text`, as a base
+ * run in that face resolves it; undefined when no line data is admitted for
+ * the face. */
+function guideFaceLine(
   environment: LineLayoutEnvironment,
   selectedMetric: SegmentBuildContext['selectedMetric'],
   font: FontResolution,
   text: string,
-): boolean | undefined {
-  const { resourceMetric, lineMetric } = selectedFontLineMetric(selectedMetric(font, text),
-    environment.lineSpacing?.rule !== 'exact',
+): Readonly<{ boxPerEm?: number; farEast: boolean }> | undefined {
+  // The line's own spacing rule does not size the guide's line.
+  const { resourceMetric, lineMetric } = selectedFontLineMetric(selectedMetric(font, text), true,
     fontLineBoxProjection(environment.layoutServices?.text, environment.lineGridActive === true,
       environment.verticalCJK === true || environment.wordLineBoxes === true));
-  if (resourceMetric?.farEastCodePage === true) return true;
-  return lineMetric?.lineHeightRatio != null ? false : undefined;
+  const farEast = resourceMetric?.farEastCodePage === true;
+  if (!farEast && lineMetric?.lineHeightRatio == null) return undefined;
+  return lineMetric?.designAscentRatio != null && lineMetric.designDescentRatio != null
+    ? { boxPerEm: lineMetric.designAscentRatio + lineMetric.designDescentRatio, farEast }
+    : { farEast };
 }
 
 /** ECMA-376 §20.4.2.6: an inline object's line box is its extent widened by
@@ -2644,7 +2713,22 @@ function appendRunsToSegments(
     : acquireTextSequences(runs, environment, (text, run) => transformedRunText(text, run, environment));
   let sequenceEnd = -1;
   let joinNextVisibleText = false;
-  const nearbyFontSize = nearbyFontSizeLookup(runs);
+  // The last strong letter of the stretch of w:rtl text so far (digitSlices).
+  // Tabs, objects, w:sym and text without w:rtl end the stretch.
+  let lastLetter: SegmentBuildContext['lastLetter'];
+  const nearbyRun = nearbyTextRunLookup(runs);
+  const nearbyFontSize = (index: number): number => nearbyRun(index)?.fontSize ?? 10; // pt fallback
+  // WORD_TAB_ONLY_LINE_MARK_HEIGHT, WORD_TRAILING_BREAK_LINE_HEIGHT: a ruby
+  // paragraph keeps its uniform allocation, and LibreOffice its own boxes.
+  const lineOfRunCharacter = environment.paragraphHasRuby !== true;
+  const libreOfficeBoxes = environment.layoutServices?.text.libreOfficeLineBoxes === true
+    && environment.wordLineBoxes !== true;
+  const characterOf = (run: ParagraphTextBearingRun, runIndex: number) => (): LayoutTextSeg => {
+    const probe: LayoutSeg[] = [];
+    appendTextPiece({ ...segmentBuildContext, segs: probe }, 'x', run, run.vertAlign, runIndex,
+      ownRunContext('x', run, environment));
+    return probe[0] as LayoutTextSeg;
+  };
   for (const [runIndex, sourceRun] of runs.entries()) {
     if (runIndex <= sequenceEnd) continue;
     const sequence = sequences.get(runIndex);
@@ -2665,6 +2749,8 @@ function appendRunsToSegments(
     joinNextVisibleText =
       run.type === 'text' && (run as ParagraphTextBearingRun).noBreakAfter === true;
     const emittedStart = segs.length;
+    const stretchLetter = run.type === 'text' && run.rtl === true ? lastLetter : undefined;
+    lastLetter = undefined;
     if (run.type === 'text') {
       const t = run as unknown as DocxTextRun & { type: 'text' };
       if ((run as ParagraphTextBearingRun).optionalHyphen === true) {
@@ -2808,7 +2894,7 @@ function appendRunsToSegments(
       for (let i = 0; i < parts.length; i++) {
         if (parts[i].length > 0) {
           appendTextPiece(
-            segmentBuildContext,
+            stretchLetter && i === 0 ? { ...segmentBuildContext, lastLetter: stretchLetter } : segmentBuildContext,
             parts[i],
             t,
             t.vertAlign,
@@ -2823,12 +2909,14 @@ function appendRunsToSegments(
           segs.push({
             isTab: true,
             fontSize: t.fontSize,
+            ...(t.position ? { position: t.position } : {}),
             measuredWidth: 0,
             // LIBREOFFICE_FONT_LINE_BOX: a tab portion takes its own face's
             // box, not the synthetic em box.
             ...(environment.layoutServices?.text.libreOfficeLineBoxes === true && environment.lineGridActive !== true
               && environment.verticalCJK !== true && environment.wordLineBoxes !== true
-              ? tabFaceLineBox(t, environment, selectedMetric) : {}),
+              ? tabFaceLineBox(t, environment, selectedMetric)
+              : lineOfRunCharacter ? { runCharacter: characterOf(run as ParagraphTextBearingRun, runIndex) } : {}),
             bold: t.bold,
             italic: t.italic,
             sourceRunIndex: runIndex,
@@ -2837,7 +2925,15 @@ function appendRunsToSegments(
             // WORD_TAB_DISPLACED_READING_FRAME
             ...(compatOf(environment).tabDisplacedReadingFrame
               ? { displacedFloatTabFrame: true } : {}),
+            ...(environment.layoutServices?.text.libreOfficeLineBoxes === true ? { libreOffice: true as const } : {}),
           });
+        }
+      }
+      if (t.rtl === true) {
+        if ((run as ParagraphTextBearingRun).symbolCharacter === true) {
+          for (const segment of segs.slice(emittedStart)) (segment as LayoutTextSeg).runIsolate = 'ltr';
+        } else {
+          lastLetter = lastStrongLetter(parts.at(-1)!) ?? (parts.length === 1 ? stretchLetter : undefined);
         }
       }
     } else if (run.type === 'image') {
@@ -2897,9 +2993,17 @@ function appendRunsToSegments(
       });
     } else if (run.type === 'break') {
       if (run.breakType === 'line') {
-        // Determine font size for the line break height from surrounding text runs
-        const fontSize = nearbyFontSize(runIndex);
-        segs.push({ lineBreak: true, fontSize, measuredWidth: 0, ...clearOf(run) });
+        // Without the break's own font, a run of text near it stands for it,
+        // else the paragraph's properties. Only the break's own raise counts,
+        // and lowering it does not.
+        const own = (run as BreakRunLayoutFacts).fontFacts;
+        const near = own ?? nearbyRun(runIndex) ?? environment.paragraphRun;
+        segs.push({
+          lineBreak: true, fontSize: near?.fontSize ?? 10, measuredWidth: 0, ...clearOf(run),
+          ...(near && lineOfRunCharacter && !libreOfficeBoxes
+            ? { runCharacter: characterOf({ type: 'text', ...near, vertAlign: null, position: Math.max(0, own?.position ?? 0), typographyInput: undefined } as unknown as ParagraphTextBearingRun, runIndex) }
+            : {}),
+        });
       }
       // page/column breaks handled at the document level (splitPages)
     } else if (run.type === 'field') {
@@ -2916,6 +3020,9 @@ function appendRunsToSegments(
           undefined,
           joinFromPreviousNoBreakHyphen,
         );
+        if (paginationFieldDependency(f)) {
+          for (const segment of segs.slice(emittedStart)) (segment as LayoutTextSeg).runIsolate = 'own';
+        }
       }
     } else if (run.type === 'math') {
       // The parser resolves the paragraph font size; fall back to a nearby run only
@@ -2988,6 +3095,7 @@ function appendRunsToSegments(
       segs.push({
         text: '',
         metricOnly: true,
+        ...(environment.layoutServices?.text.libreOfficeLineBoxes === true ? {} : { floatingAnchor: true as const }),
         ...(eastAsian ? { metricEastAsian: true as const } : {}),
         bold,
         italic,

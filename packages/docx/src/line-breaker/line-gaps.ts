@@ -17,6 +17,10 @@ export interface GapSegment {
    * hangs: it then stands outside the visible width like U+0020
    * (WORD_LINE_END_SPACE_HANGS). */
   ideographicSpaceWidths?: ReadonlyMap<number, number>;
+  /** WORD_BALANCED_SPACE_CELL: the U+0020 of the segment are half cells, wider
+   * than their natural advance by this much (included in the widths above).
+   * They keep their width in a line fitted by compression. */
+  balancedSpacePx?: number;
   /** Right-to-left text: the line keeps its U+3000 inside the visible width. */
   rtl?: boolean;
   /** WORD_EAST_ASIAN_AUTO_SPACE gap included in `widthPx` before the first
@@ -34,11 +38,8 @@ export const textCellGapOptions: DistributeOptions = {
 
 /** Complete opportunities retained once when the accepted line closes. The
  * streaming prefix remains constant-size during candidate comparisons. */
-export interface LineGapPlan extends LineGapModel {
-  expansionGaps: LineGap[];
-}
-
 export interface LineGapModel {
+  /** (A half-cell space offers compression no width: `naturalPx` 0.) */
   gaps: LineGap[];
   /** Natural opportunity sum, without the gaps before a hanging U+3000 tail. */
   S: number;
@@ -64,12 +65,13 @@ export function lineGapModel(
   collect = true,
 ): LineGapModel {
   const offset = prefix?.segmentCount ?? 0;
+  const spaceWidth = (segment: GapSegment, off: number): number => segment.spaceWidths?.get(off) ?? segment.spacePx;
   const enumerate = (input: readonly GapSegment[], collectGaps: boolean) => enumerateGaps(input, {
     ...textCellGapOptions,
     segmentOffset: offset,
     prefix: prefix?.scan,
     collect: collectGaps,
-    gapWidth: (si, cpOffset) => input[si - offset].spaceWidths?.get(cpOffset) ?? input[si - offset].spacePx,
+    gapWidth: (si, cpOffset) => input[si - offset].balancedSpacePx === undefined ? spaceWidth(input[si - offset], cpOffset) : 0,
     leadingGapWidth: (si) => input[si - offset]?.leadingGapPx ?? 0,
   });
   const enumeration = enumerate(segments, collect);
@@ -94,17 +96,16 @@ export function lineGapModel(
       return;
     }
     const characters = [...segment.text];
-    const spaceWidth = (off: number): number => segment.spaceWidths?.get(off) ?? segment.spacePx;
     let latin = characters.length;
     while (latin > 0 && characters[latin - 1] === ' ') latin -= 1;
     latinPx = 0;
-    for (let off = latin; off < characters.length; off++) latinPx += spaceWidth(off);
+    for (let off = latin; off < characters.length; off++) latinPx += spaceWidth(segment, off);
     let full = characters.length;
     while (full > 0 && (characters[full - 1] === ' '
       || segment.ideographicSpaceWidths?.has(full - 1) === true)) full -= 1;
     let trailingPx = 0;
     for (let off = full; off < characters.length; off++) {
-      trailingPx += characters[off] === ' ' ? spaceWidth(off) : segment.ideographicSpaceWidths!.get(off)!;
+      trailingPx += characters[off] === ' ' ? spaceWidth(segment, off) : segment.ideographicSpaceWidths!.get(off)!;
     }
     if (full === 0) {
       fullPx += trailingPx;
@@ -136,7 +137,9 @@ export function lineGapModel(
     gaps: ideographicTail && gapPx > 0 ? enumeration.gaps.filter((gap) => !inTail(gap)) : enumeration.gaps,
     S: enumeration.state.naturalGapSum - (ideographicTail ? gapPx : 0),
     naturalWidthPx,
-    visibleWidthPx: naturalWidthPx - lineEndSeparatorPx,
+    // Each hanging U+3000 is measured by itself, so on a line of nothing else
+    // their sum can exceed the measured run by a rounding error.
+    visibleWidthPx: Math.max(0, naturalWidthPx - lineEndSeparatorPx),
     lineEndSeparatorPx,
     segmentCount: offset + segments.length,
     scan: enumeration.state,
@@ -167,23 +170,27 @@ export function candidateUnitIsSingleton(first: LayoutSeg, next: LayoutSeg | und
 export function candidateUnit(
   first: LayoutSeg, queue: Iterable<LayoutSeg>,
   /** Stop once the members' ink exceeds `bound` (overlong-window.ts
-   * WINDOW_LINES): no compression admits the unit past it. */
+   * WINDOW_LINES): no compression admits the unit past it. Ink is read only
+   * once a follower joins: most units are one word, whose ink bounds
+   * nothing. */
   stopPastInk?: Readonly<{ bound: number; ink: (segment: LayoutTextSeg) => number }>,
 ): LayoutSeg[] {
   const segments = [first];
   if (!('text' in first) || rubyCellOf(first) || first.fitTextRegionIndex !== undefined) return segments;
   let hasSeparator = first.text.endsWith(' ');
-  let ink = stopPastInk ? stopPastInk.ink(first) : 0;
+  let ink = 0;
   for (const next of queue) {
-    if (stopPastInk && ink > stopPastInk.bound) break;
     // Unread text of an overlong source follows the last member
     // (overlong-window.ts); the queue's next segment follows that text.
     if (holdsUnreadText(segments.at(-1)!) || candidateUnitStopsBefore(next, hasSeparator)) break;
+    if (stopPastInk) {
+      ink += stopPastInk.ink(segments.at(-1) as LayoutTextSeg);
+      if (ink > stopPastInk.bound) break;
+    }
     segments.push(next);
     // The shared stop predicate already excluded every non-text follower.
     const nextText = (next as LayoutTextSeg).text;
     if (nextText.length > 0) hasSeparator = nextText.endsWith(' ');
-    if (stopPastInk) ink += stopPastInk.ink(next as LayoutTextSeg);
   }
   return segments;
 }

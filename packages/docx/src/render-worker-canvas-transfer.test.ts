@@ -65,7 +65,7 @@ vi.mock('./document-pull-worker.js', async (load) => ({
 }));
 vi.mock('./document-pull-client.js', async (load) => ({
   ...await load<typeof import('./document-pull-client.js')>(),
-  materializeDocumentPullOwnedModelsSession: async () => ({ document: {}, ownedLayoutDocument: {} }),
+  materializeDocumentPullOwnedModelsSession: async () => ({ document: { body: [] }, ownedLayoutDocument: {} }),
 }));
 vi.mock('./vertical-render-capability.js', async (load) => ({
   ...await load<typeof import('./vertical-render-capability.js')>(),

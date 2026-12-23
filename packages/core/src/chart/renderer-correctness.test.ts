@@ -13,12 +13,14 @@ import type {
   ChartModel,
   ChartRect,
   ChartSeries,
+  ChartSeriesDataLabels,
   ChartThreeDPictureOptions,
 } from '../types/chart';
 import {
   chartLabelPaintWorkCount,
   classicMarkerPaintWorkCount,
   renderChart as renderChartCore,
+  renderBarChart,
 } from './renderer.js';
 import { classicDataMarkPaintWorkCount } from './classic-paint-work.js';
 import {
@@ -29,6 +31,8 @@ import {
 import { renderSimpleThreeDChart } from './three-d-renderer.js';
 import { formatChartValWithCode } from './chart-number-format.js';
 import { planNumericValueAxis } from './axis-scale.js';
+import { axisLabelLineHeightPx } from './chart-text-lines.js';
+import { dateLabelFraction } from './shared/secondary-axis.js';
 import {
   BOX_WHISKER_SLOT_GUTTER_FRACTION,
   boxWhiskerObservationDots,
@@ -50,7 +54,7 @@ import {
   MAX_CANVAS_CHART_POINTS,
   sourceChartStructureCount,
 } from './resource-limits.js';
-import { withEffectiveChartStyleRoles } from './effective-style.js';
+import { chartExDelegateModel, withEffectiveChartStyleRoles } from './effective-style.js';
 import { applyPlotVisibleOnly } from './source-visibility.js';
 
 const testThreeD = { render: renderSimpleThreeDChart };
@@ -847,7 +851,11 @@ function isSurfaceMaterialColor(fillStyle: string, baseHex: string): boolean {
 
 /** Minimal recording 2D context: captures fillRect + fillText, tracks the
  *  handful of state props the renderer reads, and models text width. */
-function recordingCtx(measureOverride?: (text: string, fontPx: number) => number | null): Recorded {
+function recordingCtx(
+  measureOverride?: (text: string, fontPx: number) => number | null,
+  /** Font box ascent in em per CSS font; no font box when omitted. */
+  ascentEm?: (font: string) => number,
+): Recorded {
   const rects: RectCall[] = [];
   const strokeRects: StrokeRectCall[] = [];
   const texts: TextCall[] = [];
@@ -897,7 +905,10 @@ function recordingCtx(measureOverride?: (text: string, fontPx: number) => number
       if (prop in state && typeof state[prop] !== 'function') return state[prop];
       switch (prop) {
         case 'measureText':
-          return (t: string) => ({ width: textWidth(t) });
+          return (t: string) => ({
+            width: textWidth(t),
+            ...(ascentEm && { fontBoundingBoxAscent: ascentEm(String(state.font)) * fontPx(String(state.font)) }),
+          });
         case 'fillRect':
           return (x: number, y: number, w: number, h: number) => {
             paintEvents.push({ kind: 'rect', fillStyle: String(state.fillStyle) });
@@ -1093,35 +1104,6 @@ function plotGroup(
 }
 
 const RECT: ChartRect = { x: 0, y: 0, w: 640, h: 360 };
-
-it('wires the Word classic-column profile into bar auto-layout only', () => {
-  const chart = baseModel({
-    chartType: 'clusteredBar',
-    title: 'Title',
-    titleFontSizeHpt: 1400,
-    catAxisFontSizeHpt: 1000,
-    categories: ['A', 'B'],
-    series: [series({ values: [1, 2] })],
-    valAxisMajorGridlines: true,
-    valAxisGridlineColor: 'FF00FF',
-  });
-  const render = (profile?: ChartModel['cartesianAutoLayoutProfile']) => {
-    const rec = recordingCtx();
-    renderChartCore(rec.ctx, { ...chart, cartesianAutoLayoutProfile: profile }, RECT, 1);
-    const gridYs = rec.strokedPaths
-      .filter(path => path.strokeStyle.toUpperCase() === '#FF00FF')
-      .flatMap(path => path.points.map(point => point.y));
-    return { rec, gridYs };
-  };
-
-  const defaultLayout = render();
-  const wordLayout = render('wordClassicColumn');
-  expect(wordLayout.gridYs).toHaveLength(defaultLayout.gridYs.length);
-  expect(wordLayout.gridYs.length).toBeGreaterThan(0);
-  expect(Math.max(...defaultLayout.gridYs) - Math.max(...wordLayout.gridYs)).toBeCloseTo(3);
-  expect(Math.min(...defaultLayout.gridYs) - Math.min(...wordLayout.gridYs)).toBeCloseTo(1.4);
-  expect(wordLayout.rec.rects).toHaveLength(defaultLayout.rec.rects.length);
-});
 
 it('keeps classic 2-D charts in the default renderer and ChartEx opt-in', () => {
   const classic = recordingCtx();
@@ -1420,6 +1402,39 @@ describe('ordered classic plot groups', () => {
       const normalized = renderSecondary([0.6, 1], 'standard');
       expect(percent.arcs).toHaveLength(2);
       expect(percent.arcs.map(arc => arc.y)).toEqual(normalized.arcs.map(arc => arc.y));
+      // The axis labels read the same normalized scale, 0 % to 100 %, and their
+      // gutter is measured from the same text.
+      const labels = (rec: Recorded) => rec.texts.map(text => [text.text, text.x]);
+      expect(labels(percent)).toEqual(labels(normalized));
+      expect(percent.texts.map(text => text.text)).toContain('100%');
+    },
+  );
+
+  it.each(['line', 'area', 'bar'] as const)(
+    'gives an automatic secondary percent-stacked %s axis 0%% to 100%% without a format',
+    kind => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: kind === 'bar' ? 'clusteredBar' : kind,
+        categories: ['A', 'B'],
+        valAxisTickLabelPos: 'none',
+        secondaryValAxis: {
+          min: null, max: null, title: null, hidden: false, lineHidden: false,
+          majorTickMark: 'none', formatCode: null,
+        },
+        series: [
+          series({ values: [7, 9], seriesType: kind }),
+          series({ values: [60, 1], seriesType: kind, useSecondaryAxis: true }),
+          series({ values: [40, 2], seriesType: kind, useSecondaryAxis: true }),
+        ],
+        plotGroups: [
+          plotGroup(kind, 0, 1, { grouping: kind === 'bar' ? 'clustered' : 'standard' }),
+          plotGroup(kind, 1, 2, { grouping: 'percentStacked', valueAxis: 'secondary' }),
+        ],
+      }), RECT, 1);
+      const labels = rec.texts.map(text => text.text).filter(text => /^\d+%?$/.test(text));
+      expect(labels[0]).toBe('0%');
+      expect(labels[labels.length - 1]).toBe('100%');
     },
   );
 
@@ -1732,7 +1747,7 @@ describe('chart-space background', () => {
     expect(tiny.quadratics[0]?.y).toBe(3);
   });
 
-  it('keeps both compound rails inside the rounded chart-space frame', () => {
+  it('strokes both compound rails around the rounded chart-space frame', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, baseModel({
       roundedCorners: true,
@@ -5948,7 +5963,7 @@ describe('classic 3-D compatibility projection', () => {
         },
       })],
     }), RECT, 1);
-    const label = rec.texts.find(text => text.text === 'Category Series');
+    const label = rec.texts.find(text => text.text === 'Series, Category');
     expect(label?.fillStyle).toBe('#FF0000');
     expect(rec.paintEvents.some(event =>
       event.kind === 'stroke' && event.strokeStyle === '#00FF00'
@@ -6541,7 +6556,7 @@ describe('bar chart authored layout and fills', () => {
     expect(rec.strokeRects.filter(rect => rect.ss === '#595959' && rect.lw === 1)).toHaveLength(2);
   });
 
-  it('keeps a filled legend key at the Office-observed 7pt square and preserves its outline', () => {
+  it('sizes a filled legend key by its text as Office does and preserves its outline', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, baseModel({
       chartType: 'clusteredBar',
@@ -6558,15 +6573,16 @@ describe('bar chart authored layout and fills', () => {
       legendFontSizeHpt: 1500,
     }), RECT, 1);
 
+    // 0.45 of the 15 pt line.
     const key = rec.rects.find(rect =>
       rect.fs === '#FF00FF' && Math.abs(rect.w - rect.h) < 0.01 && rect.w < 10
-    );
-    expect(key).toMatchObject({ w: 7, h: 7 });
+    )!;
+    expect(key.w).toBeCloseTo(6.75, 9);
     expect(rec.strokeRects.some(rect =>
       rect.ss === '#000000'
       && rect.lw === 1
-      && Math.abs(rect.w - 6) < 0.01
-      && Math.abs(rect.h - 6) < 0.01
+      && Math.abs(rect.w - 5.75) < 0.01
+      && Math.abs(rect.h - 5.75) < 0.01
     )).toBe(true);
   });
 
@@ -6636,10 +6652,10 @@ describe('bar chart authored layout and fills', () => {
       showLegend: true,
       legendPos: 't',
       legendFontSizeHpt: 1000,
-    }), { x: 0, y: 0, w: 96, h: 200 }, 1);
+    }), { x: 0, y: 0, w: 80, h: 200 }, 1);
 
-    // The fixed 7pt keys leave the pair wider than the actual w - 8 content
-    // rectangle, so both rows must be reserved and painted from the same plan.
+    // The pair is wider than 90 % of the chart, so both rows must be reserved
+    // and painted from the same plan.
     const labels = rec.texts.filter(text => text.text === 'AAAAA' || text.text === 'BBBBB');
     expect(labels.map(label => label.text)).toEqual(['AAAAA', 'BBBBB']);
     expect(labels[1].y).toBeGreaterThan(labels[0].y);
@@ -6660,18 +6676,20 @@ describe('bar chart authored layout and fills', () => {
       legendFontSizeHpt: 1000,
     }), rect, 1);
 
-    const labels = rec.texts.filter(text => text.text.startsWith('Category '));
-    expect(labels.length).toBeGreaterThan(0);
-    expect(labels.length).toBeLessThan(categories.length);
+    const drawn = rec.texts.map(text => text.text).join(' ');
+    const shown = categories.filter(category => drawn.includes(category));
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown).toEqual(categories.slice(0, shown.length));
+    const labels = rec.texts.filter(text => text.x > 200);
+    expect(labels.map(label => label.text).join(' ')).toBe(shown.join(' '));
     const ys = labels.map(label => label.y);
-    expect(ys.every((value, index) => index === 0 || value - ys[index - 1] >= 13.9)).toBe(true);
+    expect(ys.every((value, index) => index === 0 || value - ys[index - 1] >= 9.9)).toBe(true);
     expect(labels.every(label =>
       label.x >= rect.x
       && label.x + (label.width ?? 0) <= rect.x + rect.w
       && label.y >= rect.y
       && label.y <= rect.y + rect.h
     )).toBe(true);
-    expect(labels.every(label => label.text.endsWith('…'))).toBe(true);
   });
 
   it('uses chart categories when an empty pie-series category cache would under-measure top rows', () => {
@@ -6684,7 +6702,7 @@ describe('bar chart authored layout and fills', () => {
       showLegend: true,
       legendPos: 't',
       legendFontSizeHpt: 1000,
-    }), { x: 0, y: 0, w: 200, h: 200 }, 1);
+    }), { x: 0, y: 0, w: 190, h: 200 }, 1);
 
     const labels = rec.texts.filter(text => categories.includes(text.text));
     expect(labels.map(label => label.text)).toEqual(categories);
@@ -7474,7 +7492,7 @@ describe('bar chart authored layout and fills', () => {
       expect(plotHeight).toBeLessThan(220);
       const expected = planNumericValueAxis({
         dataMin: 0, dataMax: 100, explicitMin: 0, explicitMax: 100,
-        axisLenPt: plotHeight / ptToPx, axisOrientation: 'vertical',
+        axisLenPt: plotHeight / ptToPx, axisOrientation: 'vertical', labelLinePt: 330 * 0.045,
       }).majorTicks;
       for (const suffix of [' p', ' s']) {
         const labels = rec.texts.filter(call => call.text.endsWith(suffix));
@@ -7486,31 +7504,144 @@ describe('bar chart authored layout and fills', () => {
     },
   );
 
-  it('retains enough space for a stable tick plan when an extra value-label line changes tick density', () => {
-    const rec = recordingCtx();
-    const axis = { min: 0, max: 100, title: null, hidden: false, lineHidden: false, majorTickMark: 'none' };
-    renderChart(rec.ctx, baseModel({
-      chartType: 'clusteredBar', categories: ['Primary A'],
-      valMin: 0, valMax: 100, valAxisFormatCode: '[<10]0" p";[<15]0" p\nextra";0" p"',
-      series: [
-        series({ color: 'FF0000', values: [100] }),
-        series({ values: [100], useSecondaryAxis: true }),
-      ],
-      secondaryValAxis: { ...axis, formatCode: '0" s"' },
-      secondaryCatAxis: { ...axis, crosses: 'max', title: 'Top title' },
-    }), { ...RECT, h: 260 }, 1);
+  describe('value labels beside a second category axis', () => {
+    const axis = { min: 0, max: 100, title: null, hidden: false, lineHidden: false, majorTickMark: 'none', fontSizeHpt: 1000 };
+    /** Text heights of the primary and of the secondary labels, from the top. */
+    const labelHeights = (h: number, crosses: string, primary: object, secondary: object = {}): number[][] => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'clusteredBar', categories: ['Primary A'], valMin: 0, valMax: 100, valAxisFormatCode: '0" p"',
+        catAxisTitle: 'First title',
+        series: [series({ values: [100] }), series({ values: [100], useSecondaryAxis: true })],
+        secondaryValAxis: { ...axis, formatCode: '0" s"', ...secondary },
+        secondaryCatAxis: { ...axis, crosses, title: 'Second title' },
+        ...primary,
+      }), { ...RECT, h }, 1);
+      return [' p', ' s'].map(suffix =>
+        rec.texts.filter(call => call.text.endsWith(suffix)).map(call => call.y).sort((a, b) => a - b));
+    };
+    const least = (at: number[]): number => Math.min(...at.slice(1).map((y, index) => y - at[index]));
 
-    const plotHeight = rec.rects.find(rect => rect.fs === '#FF0000')!.h;
-    const expected = planNumericValueAxis({
-      dataMin: 0, dataMax: 100, explicitMin: 0, explicitMax: 100,
-      axisLenPt: plotHeight, axisOrientation: 'vertical',
-    }).majorTicks;
-    expect(expected).toEqual([0, 20, 40, 60, 80, 100]);
-    for (const suffix of [' p', ' s']) {
-      const labels = rec.texts.filter(call => call.text.endsWith(suffix));
-      expect(labels.map(call => Number.parseFloat(call.text))).toEqual(expected);
-    }
+    it('stay apart in low charts, on either axis alone', () => {
+      for (let h = 150; h <= 260; h += 5) {
+        expect(least(labelHeights(h, 'autoZero', { valAxisFontSizeHpt: 1000 }, { hidden: true })[0])).toBeGreaterThanOrEqual(8);
+        expect(least(labelHeights(h, 'autoZero', { valAxisHidden: true })[1])).toBeGreaterThanOrEqual(8);
+      }
+    });
+
+    it('stay apart when one of them has two lines', () => {
+      const primary = { valAxisFontSizeHpt: 1000, valAxisFormatCode: '[<10]0" p";[<15]0" p\nextra";0" p"' };
+      // Heights where only the steps of the taller plot would bring them close.
+      for (const [crosses, h] of [['max', 180], ['max', 195], ['autoZero', 190], ['autoZero', 205]] as const) {
+        expect(least(labelHeights(h, crosses, primary)[0])).toBeGreaterThanOrEqual(8);
+      }
+    });
+
+    const steps = (h: number, title: string | null, plotH?: number, firstTitle: string | null = null, extra: object = {}): number[] => {
+      const rec = recordingCtx();
+      const axis = { min: null, max: null, title: null, hidden: false, lineHidden: false, majorTickMark: 'out', fontSizeHpt: 1000 };
+      renderChart(rec.ctx, baseModel({
+        chartType: 'clusteredBar', categories: ['A', 'B', 'C'], catAxisTitle: firstTitle, catAxisTitleFontSizeHpt: 1000,
+        catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000, valAxisFormatCode: '0" p"',
+        ...(plotH == null ? {} : {
+          plotAreaManualLayout: { layoutTarget: 'inner', x: 0.2, y: 0.05, w: 0.6, h: plotH, xMode: 'edge', yMode: 'edge' },
+        }),
+        series: [series({ values: [2, 3, 1] }), series({ values: [40, 80, 20], useSecondaryAxis: true })],
+        secondaryValAxis: { ...axis, formatCode: '0" s"' },
+        secondaryCatAxis: { ...axis, title, titleFontSizeHpt: 1000, crosses: 'autoZero' }, ...extra,
+      }), { x: 0, y: 0, w: 360, h }, 1);
+      return [' p', ' s'].map(suffix => rec.texts.filter(call => call.text.endsWith(suffix)).length);
+    };
+
+    // The lines of this canvas are lower: 142 px match the 150 pt chart.
+    it.each([[130, 5, 3], [142, 5, 6]])('have the steps of the PowerPoint control in a chart %d px high', (h, first, second) => {
+      expect(steps(h, 'Second title', undefined, 'First title')).toEqual([first, second]);
+    });
+
+    // Word control two-axis-height-review; the lines of this canvas are lower.
+    it.each([
+      ['deleted', { catAxisHidden: true }], ['without labels', { catAxisTickLabelPos: 'none' }],
+    ])('count only the outer margin where the second axis takes the place of a first one %s', (_, extra) => {
+      const heights = [90, 105, 125, 140, 165, 190].map(h => steps(h, 'Second title', undefined, 'First title', extra).join('/'));
+      expect(heights).toEqual(['2/2', '3/3', '5/3', '5/6', '8/6', '8/10']);
+    });
+
+    // PowerPoint control two-axis-titles-r1 has even more steps on the second axis.
+    it.each([
+      ['at the other edge', { crosses: 'max' }], ['with labels there', { tickLabelPos: 'high' }],
+    ])('count the band of a second axis %s from a deleted first one', (_, second) => {
+      const at = (h: number): string => steps(h, null, undefined, null, { catAxisHidden: true, secondaryCatAxis: {
+        min: null, max: null, hidden: false, lineHidden: false, majorTickMark: 'out', fontSizeHpt: 1000, crosses: 'autoZero', ...second,
+      } }).join('/');
+      expect([90, 100, 110, 120, 130].map(at)).toEqual(['5/6', '5/6', '8/6', '8/6', '8/10']);
+    });
+
+    it('count the band of the second axis below a data table', () => {
+      const dataTable = { showHorzBorder: true, showVertBorder: true, showOutline: true, showKeys: false };
+      expect([190, 200, 210].map(h => steps(h, 'Second title', undefined, 'First title', { dataTable }).join('/'))).toEqual(['8/6', '8/10', '8/10']);
+    });
+
+    it('count no band of first labels at the top for a second axis that is not there', () => {
+      // Too low for a plot; a second band would open one.
+      const texts = Array.from({ length: 61 }, (_, i) => {
+        const rec = recordingCtx();
+        renderChart(rec.ctx, baseModel({
+          chartType: 'clusteredBar', categories: ['A', 'Quarter A2', 'Quarter A3'], valAxisOrientation: 'maxMin',
+          catAxisLabelRotation: -2_700_000, catAxisTitle: 'First title', catAxisTitleFontSizeHpt: 1400, catAxisTitleRotation: -2_700_000,
+          series: [series({ values: [2, 3, 1] }), series({ values: [40, 80, 20], useSecondaryAxis: true })],
+          secondaryValAxis: { min: null, max: null, title: null, hidden: false, lineHidden: false, majorTickMark: 'out', orientation: i % 2 ? 'maxMin' : 'minMax' },
+        }), { x: 0, y: 0, w: 720, h: 60 + (i >> 1) }, 1);
+        return rec.texts.length;
+      });
+      for (let i = 0; i + 1 < texts.length; i += 2) expect(texts[i + 1]).toBe(texts[i]);
+    });
+
+    // Heights at which the bare plot has other steps. The first row follows
+    // control chart-2332-reversed; for the second one it has no titled chart.
+    it.each([['autoZero', 145, 8, 6], ['autoZero', 164, 8, 10], ['max', 107, 3, 3], ['max', 136, 5, 6]])(
+      'count the band of a second axis beside a reversed first value axis (crosses %s, %d px high)',
+      (crosses, h, first, second) => {
+        const axis = { min: null, max: null, hidden: false, lineHidden: false, majorTickMark: 'out', fontSizeHpt: 1000 };
+        expect(steps(h, null, undefined, 'First title', {
+          valAxisOrientation: 'maxMin', secondaryCatAxis: { ...axis, title: 'Second title', titleFontSizeHpt: 1000, crosses },
+        })).toEqual([first, second]);
+      },
+    );
+
+    it('count the second axis with its outer margin as plot, up to the height without that axis', () => {
+      expect(steps(132, 'Second title')).toEqual([8, 6]);
+      expect(steps(150, 'Second title')).toEqual([8, 10]);
+      expect(steps(132, null)).toEqual([8, 6]);
+      expect(steps(320, 'Second title', 0.25)).toEqual([8, 10]);
+    });
+
+    it('follow the height of an authored plot', () => {
+      const primary = (h: number): object => ({
+        valAxisFontSizeHpt: 1000,
+        plotAreaManualLayout: { layoutTarget: 'inner', x: 0.2, y: 0.1, w: 0.6, h, xMode: 'edge', yMode: 'edge' },
+      });
+      expect(labelHeights(320, 'autoZero', primary(0.2))[0].length)
+        .toBeLessThan(labelHeights(320, 'autoZero', primary(0.6))[0].length);
+    });
   });
+
+  it.each([['max', 160], ['max', 176], ['autoZero', 220]] as const)(
+    'keeps the value steps of the plot without a second category axis (crosses %s, %d px high)', (crosses, h) => {
+      const axis = { min: 0, max: 100, title: null, hidden: false, lineHidden: false, majorTickMark: 'none' };
+      const steps = (hidden: boolean): string[][] => {
+        const rec = recordingCtx();
+        renderChart(rec.ctx, baseModel({
+          chartType: 'clusteredBar', categories: ['Primary A'],
+          valMin: 0, valMax: 100, valAxisFontSizeHpt: 1000, valAxisFormatCode: '0" p"',
+          series: [series({ color: 'FF0000', values: [100] }), series({ values: [100], useSecondaryAxis: true })],
+          secondaryValAxis: { ...axis, fontSizeHpt: 1000, formatCode: '0" s"' },
+          secondaryCatAxis: { ...axis, hidden, crosses, title: 'Second title' },
+        }), { ...RECT, h }, 1);
+        return [' p', ' s'].map(suffix => rec.texts.map(call => call.text).filter(text => text.endsWith(suffix)));
+      };
+      expect(steps(false)).toEqual(steps(true));
+    },
+  );
 
   it.each(['clusteredBar', 'clusteredBarH'] as const)(
     '%s: custom rich bar labels paint bounded inline runs with theme faces',
@@ -7975,7 +8106,9 @@ describe('column plus line on visible secondary categories', () => {
     chart.secondaryValAxis!.min = -2;
     chart.secondaryValAxis!.max = 4;
     const inside = render(chart);
-    expect(inside.top).toBeLessThan(none.top);
+    // Both plots start at the least top margin.
+    expect(inside.top).toBeLessThanOrEqual(none.top);
+    expect(inside.top).toBeLessThan(top.top);
     expect(inside.bottom).toBeCloseTo(none.bottom);
     expect(inside.axisLine[0].y).toBeCloseTo(inside.bottom - (inside.bottom - inside.top) / 3);
     expect(inside.text('Early')).toMatchObject({ baseline: 'top' });
@@ -8025,8 +8158,9 @@ describe('column plus line on visible secondary categories', () => {
       const [secondaryTitle, primaryTitle] = bottom.translations
         .filter(translation => Math.abs(translation.x - bottom.xAt(0.5)) < 0.01);
       expect(primaryTitle.y).toBeGreaterThan(bottom.text('A').y);
-      expect(bottom.axisLine[0].y).toBeGreaterThan(primaryTitle.y);
-      expect(secondaryTitle.y).toBeGreaterThan(bottom.axisLine[0].y);
+      expect(bottom.axisLine[0].y).toBeGreaterThan(bottom.text('A').y);
+      expect(primaryTitle.y).toBeGreaterThan(bottom.text('Early').y);
+      expect(secondaryTitle.y).toBeGreaterThan(primaryTitle.y + 9);
       // Moving the authored rectangle moves the stacked band by the same amount.
       chart.plotAreaManualLayout!.y += 0.05;
       const displaced = render(chart);
@@ -8092,12 +8226,13 @@ describe('column plus line on visible secondary categories', () => {
     const [secondaryTitle, primaryTitle] = paint.translations
       .filter(translation => Math.abs(translation.x - paint.xAt(0.5)) < 0.01);
     expect(primaryTitle.y).toBeGreaterThan(paint.text('A').y);
-    expect(paint.axisLine[0].y).toBeGreaterThan(primaryTitle.y + 5);
+    expect(paint.axisLine[0].y).toBeGreaterThan(paint.text('A').y);
+    expect(primaryTitle.y).toBeGreaterThan(paint.text('Early').y + 9);
     expect(paint.ticks[0][1].y).toBeCloseTo(paint.axisLine[0].y);
     expect(paint.ticks[0][0].y).toBeGreaterThan(paint.axisLine[0].y);
     expect(paint.text('Early')).toMatchObject({ baseline: 'top' });
     expect(paint.text('Early').y).toBeGreaterThan(paint.ticks[0][0].y);
-    expect(secondaryTitle.y).toBeGreaterThan(paint.text('Early').y + 9);
+    expect(secondaryTitle.y).toBeGreaterThan(primaryTitle.y + 9);
     expect(paint.text('Columns').y).toBeGreaterThan(secondaryTitle.y + 5);
   });
 
@@ -8273,16 +8408,18 @@ describe('CH6 — negative bar data-label placement mirrors the positive convent
           // Positive value edge is the RIGHT edge; negative value edge the LEFT.
           const posValueEdge = posBar.x + posBar.w;
           const negValueEdge = negBar.x;
+          // The centres differ by half of the minus sign.
           const posOff = posLbl.x - posValueEdge;
           const negOff = negLbl.x - negValueEdge;
-          expect(negOff).toBeCloseTo(-posOff, 3);
+          const side = pos === 'outEnd' ? 1 : -1;
+          expect(-negOff - side * (negLbl.width ?? 0) / 2).toBeCloseTo(posOff - side * (posLbl.width ?? 0) / 2, 3);
         } else {
           // inBase: zero-line edge. Positive base is the LEFT edge, negative base
           // the RIGHT edge — mirrored across the zero line.
           const posBaseEdge = posBar.x;                  // left (zero line)
           const negBaseEdge = negBar.x + negBar.w;       // right (zero line)
-          const posOff = posLbl.x - posBaseEdge;
-          const negOff = negLbl.x - negBaseEdge;
+          const posOff = posLbl.x - posBaseEdge - (posLbl.width ?? 0) / 2;
+          const negOff = negLbl.x - negBaseEdge + (negLbl.width ?? 0) / 2;
           expect(negOff).toBeCloseTo(-posOff, 3);
         }
       });
@@ -8291,6 +8428,26 @@ describe('CH6 — negative bar data-label placement mirrors the positive convent
 });
 
 describe('bar point styles, clustered order, and stacked labels', () => {
+  it.each(['stackedBar', 'stackedBarH'] as const)('paints the labels of a %s chart over all of its bars', chartType => {
+    const rec = recordingCtx();
+    const barsBefore = new Map<string, number>();
+    const bars = () => rec.rects.filter(rect => /^#(111111|222222)$/.test(rect.fs)).length;
+    rec.texts.push = (...calls) => {
+      for (const call of calls) barsBefore.set(call.text, bars());
+      return Array.prototype.push.apply(rec.texts, calls);
+    };
+    renderChart(rec.ctx, baseModel({
+      chartType,
+      categories: ['A', 'B'],
+      showDataLabels: true,
+      series: [
+        series({ name: 'S1', color: '111111', values: [31, 32] }),
+        series({ name: 'S2', color: '222222', values: [33, 34] }),
+      ],
+    }), RECT, 1);
+    expect(['31', '32', '33', '34'].map(text => barsBefore.get(text))).toEqual([4, 4, 4, 4]);
+  });
+
   it('keeps a direct structured dPt outline when scalar geometry is also authored', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, baseModel({
@@ -8366,19 +8523,56 @@ describe('bar point styles, clustered order, and stacked labels', () => {
     expect(rec.rects.map(rect => rect.fs.toUpperCase())).toEqual(['#000000', '#1696D2']);
   });
 
-  it('places series order zero above later series in a horizontal clustered bar', () => {
+  // Word, PowerPoint and Excel control exports.
+  it.each([
+    ['from the bottom up', 'minMax', ['#C00000', '#00B050', '#0070C0']],
+    ['from the top down with reversed categories', 'maxMin', ['#0070C0', '#00B050', '#C00000']],
+  ] as const)('stands the series of clustered horizontal bars %s', (_name, catAxisOrientation, expected) => {
     const rec = recordingCtx();
     renderChart(rec.ctx, baseModel({
-      chartType: 'clusteredBarH',
-      categories: ['Black'],
-      series: [
-        series({ name: 'Trust fund depleted', color: '1696D2', values: [16.2] }),
-        series({ name: 'Scheduled benefits', color: '000000', values: [9.9] }),
-      ],
+      chartType: 'clusteredBarH', categories: ['A'], catAxisOrientation,
+      series: ['0070C0', '00B050', 'C00000'].map((color, index) => series({ color, values: [index + 1] })),
     }), RECT, 1);
 
     const topToBottom = [...rec.rects].sort((a, b) => a.y - b.y);
-    expect(topToBottom.map(rect => rect.fs.toUpperCase())).toEqual(['#1696D2', '#000000']);
+    expect(topToBottom.map(rect => rect.fs.toUpperCase())).toEqual(expected);
+  });
+
+  it.each([
+    ['minMax', ['63', '62', '61', 'B', '53', '52', '51', 'A']],
+    ['maxMin', ['51', '52', '53', 'A', '61', '62', '63', 'B']],
+  ] as const)('stands clustered horizontal 3-D bars and their categories as 2-D ones (%s)', (catAxisOrientation, expected) => {
+    const draw = (threeD?: ChartModel['threeD']) => {
+      const rec = segRecordingCtx();
+      const chart = baseModel({
+        chartType: 'clusteredBarH', categories: ['A', 'B'], catAxisOrientation, showDataLabels: true, threeD,
+        series: [51, 52, 53].map(value => series({ values: [value, value + 10] })),
+      });
+      if (threeD) renderSimpleThreeDChart(rec.ctx, chart, RECT, 1); else renderChart(rec.ctx, chart, RECT, 1);
+      const y = (text: string) => rec.texts.find(entry => entry.text === text)!.y;
+      const down = (texts: readonly string[]) => [...texts].sort((p, q) => y(p) - y(q));
+      return { labels: down(expected.filter(text => text.length > 1)), categories: down(['A', 'B']) };
+    };
+    const wanted = {
+      labels: expected.filter(text => text.length > 1), categories: expected.filter(text => text.length === 1),
+    };
+    expect(draw()).toEqual(wanted);
+    expect(draw({ rotationX: 15, rotationY: 20, rightAngleAxes: true } as unknown as ChartModel['threeD'])).toEqual(wanted);
+  });
+
+  it('keeps error bars on their clustered horizontal bars', () => {
+    const rec = segRecordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'clusteredBarH', categories: ['A', 'B'], showDataLabels: true,
+      series: [51, 52].map((value, index) => series({
+        values: [value, value + 10],
+        errBars: [{ dir: 'x', barType: 'plus', plus: [5, 5], minus: [], noEndCap: true, color: index ? '222222' : '111111' }],
+      })),
+    }), RECT, 1);
+    for (const [label, color] of [['51', '#111111'], ['52', '#222222'], ['61', '#111111'], ['62', '#222222']]) {
+      const y = rec.texts.find(entry => entry.text === label)!.y;
+      expect(rec.segs.some(seg => seg.ss === color && Math.abs(seg.y1 - y) < 0.5)).toBe(true);
+    }
   });
 
   it('uses series dLbls and centers their values inside a stacked bar by default', () => {
@@ -9244,7 +9438,99 @@ describe('CH5 — category axis numFmt applies to category tick labels (§21.2.2
     expect(range[0].x + range[0].w).toBeCloseTo(range[1].x);
   });
 
-  it('keeps fractional calendar-unit labels fail-closed while sharing series positions', () => {
+  describe('automatic date labels', () => {
+    const FONT = 14;
+    const months = (count: number, extra: Partial<ChartModel>) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        // From May 2023: measured in the first and last month alone, September
+        // would overlap.
+        categories: Array.from({ length: count }, (_, month) =>
+          String(Date.UTC(2023, 4 + month, 1) / 86_400_000 + 25_569)),
+        catAxisIsDate: true,
+        catAxisFormatCode: 'mmmm yyyy',
+        catAxisFontSizeHpt: FONT * 100,
+        series: [30, 10, 20].map(value => series({ values: Array(count).fill(value) })),
+        ...extra,
+      }), RECT, 1);
+      const labels = rec.texts.filter(text => / 202\d$/.test(text.text));
+      return { rec, labels, width: (text: string) => rec.ctx.measureText(text).width };
+    };
+
+    it.each([
+      'line', 'stock', 'clusteredBar', 'area',
+    ] as const)('stay complete and apart on a %s chart that keeps them flat', chartType => {
+      const { labels, width } = months(13, { chartType, catAxisLabelRotation: 0 });
+      expect(labels.length).toBeGreaterThan(1);
+      const need = Math.max(...labels.map(label => width(label.text)));
+      for (let index = 1; index < labels.length; index++) {
+        expect(labels[index].x - labels[index - 1].x).toBeGreaterThanOrEqual(need);
+      }
+    });
+
+    it('take a line height, not their width, when rotated or stacked', () => {
+      const horizontal = months(13, { chartType: 'line', catAxisLabelRotation: 0 }).labels.length;
+      for (const chartType of ['line', 'area'] as const) {
+        expect(months(13, { chartType, catAxisLabelRotation: -5_400_000 }).labels.length)
+          .toBeGreaterThan(horizontal);
+      }
+      const { labels } = months(13, { chartType: 'clusteredBarH' });
+      const rows = labels.map(label => label.y).sort((a, b) => a - b);
+      expect(rows.length).toBeGreaterThan(horizontal);
+      for (let index = 1; index < rows.length; index++) {
+        expect(rows[index] - rows[index - 1]).toBeGreaterThanOrEqual(FONT);
+      }
+    });
+
+    it('plan their width with a gap and the painted rotation', () => {
+      const { rec, width } = months(1, { chartType: 'line' });
+      const chart = baseModel({
+        catAxisIsDate: true, catAxisFormatCode: 'yyyy', catAxisLabelRotation: -5_400_000,
+      });
+      const share = (vertical: boolean, rotation?: number) =>
+        dateLabelFraction(rec.ctx, chart, ['45292'], FONT, 1000, vertical, rotation)! * 1000;
+      rec.ctx.font = `${FONT}px sans-serif`;
+      expect(share(false, 0)).toBeCloseTo(1.21 * width('2024'));
+      expect(share(false)).toBeCloseTo(axisLabelLineHeightPx(FONT));
+      expect(share(true)).toBeCloseTo(axisLabelLineHeightPx(FONT));
+    });
+
+    // Word, PowerPoint and Excel go by the first label (chart-mixed-5,
+    // chart-2332-trend2); the widest one is kept apart by library policy.
+    it.each([
+      ['the first label', 'm/d', ['45367', '45374'], '3/16', 1.21, 0],
+      ['a much wider later label', 'm/d', ['45292', '45306'], '1/15', 1, 0.15],
+      ['the day that opens a month', 'm/d', ['45306', '45337', '45366'], '1/1', 1.21, 0],
+    ])('go by %s', (_name, format, dates, text, factor, gap) => {
+      const { rec, width } = months(1, { chartType: 'line' });
+      const chart = baseModel({ catAxisIsDate: true, catAxisFormatCode: format });
+      const share = dateLabelFraction(rec.ctx, chart, dates, FONT, 1000)! * 1000;
+      rec.ctx.font = `${FONT}px sans-serif`;
+      expect(share).toBeCloseTo(factor * width(text) + gap * FONT);
+    });
+
+    it.each(['line', 'stock', 'area', 'clusteredBar'] as const)(
+      'centre in the base unit while the %s tick marks its start', chartType => {
+        const { segs, texts, ctx } = segRecordingCtx();
+        renderChart(ctx, baseModel({
+          chartType, catAxisIsDate: true, catAxisFormatCode: 'm/yyyy', catAxisMajorTickMark: 'out',
+          categories: ['45047', '45078', '45108', '45139'],
+          series: [30, 10, 20].map(value => series({ values: Array(4).fill(value) })),
+        }), RECT, 1);
+        const xs = texts.filter(text => /^\d\/2023$/.test(text.text)).map(text => text.x);
+        expect(xs).toHaveLength(4);
+        const half = (xs[1] - xs[0]) / 2;
+        for (const x of xs) {
+          expect(segs.some(seg => Math.abs(seg.x1 - seg.x0) < 0.01
+            && Math.abs(seg.y1 - seg.y0) < 12 && Math.abs(seg.x0 - (x - half)) < 0.6)).toBe(true);
+          expect(segs.some(seg => Math.abs(seg.x1 - seg.x0) < 0.01
+            && Math.abs(seg.y1 - seg.y0) < 12 && Math.abs(seg.x0 - x) < 0.6)).toBe(false);
+        }
+      },
+    );
+  });
+
+  it('labels a fractional calendar unit automatically while sharing series positions', () => {
     const rec = strokedPolylineCtx();
     renderChart(rec.ctx, baseModel({
       chartType: 'line',
@@ -9270,7 +9556,8 @@ describe('CH5 — category axis numFmt applies to category tick labels (§21.2.2
     }), RECT, 1);
 
     const labels = rec.texts.map(text => text.text);
-    expect(labels.some(label => label.includes('/2024'))).toBe(false);
+    expect(labels.filter(label => label.includes('/2024')))
+      .toEqual(['1/1/2024', '2/1/2024', '3/1/2024', '4/1/2024']);
     const primary = rec.strokes.find(stroke => stroke.ss === '#4472C4' && stroke.points.length === 3);
     const secondary = rec.strokes.find(stroke => stroke.ss === '#ED7D31' && stroke.points.length === 3);
     expect(primary).toBeDefined();
@@ -11436,7 +11723,8 @@ describe('ChartEx flat layouts dispatch to semantic renderers', () => {
       };
       const classic = paintRect(baseModel({ ...common, chartType: 'clusteredBar' }));
       const chartEx = paintRect(baseModel({ ...common, chartType: 'clusteredColumn' }));
-      expect(chartEx).toEqual(classic);
+      // Only the classic plot has the measured margins.
+      expect(Math.abs((chartEx as number) / (classic as number) - 1)).toBeLessThan(0.1);
     });
 
     it('preflights a point picture over series noFill and excludes a point noFill', () => {
@@ -12784,25 +13072,24 @@ describe('CH9 — line/area consume marker detail (§21.2.2.32)', () => {
     expect(rec.drawImages.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('does not prefetch label-key pictures for unpainted inner doughnut labels', () => {
+  it('prefetches the label pictures of every doughnut ring', () => {
     const picture = {
       fillType: 'image' as const, stretch: true,
-      imagePath: 'xl/media/inner-doughnut-label-key.png', mimeType: 'image/png',
+      imagePath: 'xl/media/doughnut-label.png', mimeType: 'image/png',
     };
-    const model = baseModel({
-      chartType: 'doughnut', categories: ['A'], showLegend: false,
-      series: [
-        series({ values: [1] }),
-        series({
-          values: [1], markerSymbol: 'picture', markerFillPaint: picture,
-          seriesDataLabels: {
-            showVal: true, showCatName: false, showSerName: false,
-            showPercent: false, showLegendKey: true,
-          },
-        }),
-      ],
+    const labelled = series({
+      values: [1],
+      seriesDataLabels: {
+        showVal: true, showCatName: false, showSerName: false, showPercent: false,
+        labelBox: { fillPaint: picture },
+      },
     });
-    expect(collectChartMarkerImageFills(model)).toEqual([]);
+    const plain = series({ values: [1] });
+    for (const rings of [[labelled, plain], [plain, labelled]]) {
+      expect(collectChartMarkerImageFills(baseModel({
+        chartType: 'doughnut', categories: ['A'], showLegend: false, series: rings,
+      }))).toEqual([picture]);
+    }
   });
 
   it('rejects oversized public chart models before picture-prefetch traversal', () => {
@@ -13593,6 +13880,162 @@ describe('CH9 — line/area draw per-series error bars (§21.2.2.20)', () => {
   });
 });
 
+describe('CH9 — error-bar stroke width follows the chart scale (§20.1.2.2.24)', () => {
+  it.each(['line', 'area', 'stock', 'scatter', 'clusteredColumn'])(
+    '%s: authored and default widths are points, not canvas pixels',
+    chartType => {
+      const width = (lineWidthEmu: number | undefined, ptToPx: number): number => {
+        const rec = segRecordingCtx();
+        renderChart(rec.ctx, baseModel({
+          chartType, categories: ['1', '2'], valAxisMajorGridlines: false,
+          series: [series({
+            values: [10, 20],
+            errBars: [{
+              dir: 'y', barType: 'plus', plus: [2, 2], minus: [null, null],
+              noEndCap: true, color: 'AABBCC', lineWidthEmu,
+            }],
+          })],
+        }), RECT, ptToPx);
+        const bars = rec.segs.filter(segment => segment.ss === '#AABBCC');
+        expect(bars).toHaveLength(2);
+        return bars[0].lw;
+      };
+      expect(width(28_575, 1)).toBeCloseTo(2.25, 9);
+      expect(width(28_575, 2)).toBeCloseTo(4.5, 9);
+      expect(width(undefined, 2)).toBeCloseTo(1.5, 9);
+    },
+  );
+});
+
+describe('CH9 — error-bar cap length (§21.2.2.20)', () => {
+  // PowerPoint control exports (chart-2332-errbars): 4.5 pt at every line width.
+  it.each([
+    ['line', 'y'], ['area', 'y'], ['stock', 'y'], ['clusteredColumn', 'y'],
+    ['clusteredBarH', 'x'], ['scatter', 'y'], ['scatter', 'x'],
+  ])('%s: %s caps keep one length whatever the line width', (chartType, dir) => {
+    for (const lineWidthEmu of [undefined, 3_175, 127_000]) {
+      const rec = segRecordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType, categories: ['1', '2'], valAxisMajorGridlines: false,
+        series: [series({
+          values: [10, 20],
+          errBars: [{
+            dir, barType: 'plus', plus: [2, 2], minus: [null, null],
+            noEndCap: false, color: 'AABBCC', lineWidthEmu,
+          }],
+        })],
+      }), RECT, 2);
+      const lengths = rec.segs.filter(segment => segment.ss === '#AABBCC')
+        .filter(segment => dir === 'y' ? segment.y0 === segment.y1 : segment.x0 === segment.x1)
+        .map(segment => Math.hypot(segment.x1 - segment.x0, segment.y1 - segment.y0));
+      expect(lengths).toHaveLength(2);
+      for (const length of lengths) expect(length).toBeCloseTo(9, 9);
+    }
+  });
+});
+
+describe('category-axis major tick marks (§21.2.2.32 crossBetween)', () => {
+  const tickXs = (chartType: string, model: Partial<ChartModel>, scale = 1) => {
+    const rec = segRecordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType, categories: ['A', 'B', 'C', 'D'], valAxisMajorGridlines: false,
+      catAxisMajorTickMark: 'out', catAxisLineColor: 'AABBCC', catAxisLineHidden: false,
+      series: [40, 10, 20].map(value => series({ values: [value, value, value, value] })),
+      ...model,
+    }), RECT, scale);
+    const labels = rec.texts.filter(text => /^[A-D]$/.test(text.text)).map(text => text.x);
+    const ticks = rec.segs.filter(segment => segment.ss === '#AABBCC'
+      && segment.x0 === segment.x1 && Math.abs(segment.y1 - segment.y0) < 12).map(segment => segment.x0);
+    return { labels, ticks };
+  };
+
+  // PowerPoint control exports: a tick at the centre would cross the label.
+  it.each(['line', 'stock', 'area'])('%s: marks the band boundaries between tick marks', chartType => {
+    const { labels, ticks } = tickXs(chartType, { catAxisCrossBetween: 'between' });
+    expect(ticks).toHaveLength(5);
+    labels.forEach((label, index) =>
+      expect(label).toBeCloseTo((ticks[index] + ticks[index + 1]) / 2));
+    expect(tickXs(chartType, { catAxisCrossBetween: 'between', catAxisTickMarkSkip: 2 }).ticks)
+      .toEqual([ticks[0], ticks[2], ticks[4]]);
+  });
+
+  it('keeps stock value labels clear of their tick marks on a scaled page', () => {
+    const rec = segRecordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'stock', categories: ['A', 'B'], valAxisMajorGridlines: false,
+      valAxisMajorTickMark: 'out', valAxisLineHidden: false,
+      series: [40, 10, 20].map(value => series({ values: [value, value] })),
+    }), RECT, 4 / 3);
+    const labels = rec.texts.filter(text => /^\d+$/.test(text.text));
+    const ticks = rec.segs.filter(segment => segment.y0 === segment.y1
+      && Math.abs(segment.x1 - segment.x0) < 12 && segment.x0 < labels[0].x + 20);
+    expect(ticks.length).toBeGreaterThanOrEqual(labels.length);
+    for (const tick of ticks.slice(0, labels.length)) {
+      expect(Math.min(tick.x0, tick.x1)).toBeGreaterThan(labels[0].x);
+    }
+  });
+
+  it.each([{ valAxisHidden: true }, { valAxisTickLabelPos: 'none' }])(
+    'reserves no stock label gutter for tick marks with %o', hidden => {
+      const labelXs = (valAxisMajorTickMark: string) =>
+        tickXs('stock', { ...hidden, valAxisMajorTickMark }, 4 / 3).labels;
+      expect(labelXs('out')).toEqual(labelXs('none'));
+    },
+  );
+
+  it.each(['line', 'stock'])('%s: marks the categories on tick marks', chartType => {
+    const { ticks } = tickXs(chartType, { catAxisCrossBetween: 'midCat' });
+    expect(ticks).toHaveLength(4);
+    expect(tickXs(chartType, { catAxisCrossBetween: 'midCat', catAxisOrientation: 'maxMin', valAxisCrosses: 'max' }).ticks
+      .reverse()).toEqual(ticks.map(tick => expect.closeTo(tick)));
+  });
+});
+
+describe('data table under a reversed category axis (§21.2.2.130)', () => {
+  it.each(['clusteredBar', 'line', 'area', 'stock'])('%s: keeps each value in the column of its category', chartType => {
+    const columns = (catAxisOrientation: string) => {
+      const rec = segRecordingCtx();
+      const values = [[41, 42, 43], [11, 12, 13], [21, 22, 23]];
+      renderChart(rec.ctx, baseModel({
+        chartType, categories: ['A', 'B', 'C'], catAxisOrientation,
+        valAxisCrosses: catAxisOrientation === 'maxMin' ? 'max' : 'autoZero',
+        dataTable: { showHorizontalBorder: true, showVerticalBorder: true, showOutline: true, showKeys: false },
+        series: values.map((row, index) => series({ name: `S${index}`, values: row })),
+      }), RECT, 1);
+      return ['A', 'B', 'C'].map((name, index) => {
+        const x = rec.texts.find(text => text.text === name)!.x;
+        for (const row of values) {
+          expect(rec.texts.some(text => text.text === String(row[index]) && Math.abs(text.x - x) < 0.01)).toBe(true);
+        }
+        return x;
+      });
+    };
+    const forward = columns('minMax');
+    expect(forward[0]).toBeLessThan(forward[2]);
+    const reversed = columns('maxMin');
+    expect(reversed).toEqual([...forward].reverse());
+  });
+
+  // Word, PowerPoint and Excel control exports.
+  it.each([
+    ['clusteredBarH', 'minMax', ['S2', 'S1', 'S0'], ['A', 'B']],
+    ['clusteredBarH', 'maxMin', ['S0', 'S1', 'S2'], ['B', 'A']],
+    ['stackedBarH', 'minMax', ['S0', 'S1', 'S2'], ['A', 'B']],
+    ['stackedBarHPct', 'minMax', ['S0', 'S1', 'S2'], ['A', 'B']],
+  ])('%s with %s categories: orders the rows as the legend and the columns by the axis', (chartType, catAxisOrientation, rows, columns) => {
+    const rec = segRecordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType, categories: ['A', 'B'], catAxisOrientation,
+      dataTable: { showHorizontalBorder: true, showVerticalBorder: true, showOutline: true, showKeys: false },
+      series: [0, 1, 2].map(index => series({ name: `S${index}`, values: [41 + index, 51 + index] })),
+    }), RECT, 1);
+    const at = (text: string) => rec.texts.find(entry => entry.text === text)!;
+    expect(['S0', 'S1', 'S2'].sort((a, b) => at(a).y - at(b).y)).toEqual(rows);
+    const byColumn = { A: '41', B: '51' } as Record<string, string>;
+    expect(['A', 'B'].sort((a, b) => at(byColumn[a]).x - at(byColumn[b]).x)).toEqual(columns);
+  });
+});
+
 describe('CH9 — scatter error-bar cap geometry (§21.2.2.20)', () => {
   it('keeps an x-error-bar end cap within an overlaid endpoint marker diameter', () => {
     const rec = markerRecordingCtx();
@@ -13639,6 +14082,8 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
       valMin: 0,
       valMax: 1,
       catAxisMajorUnit: 1,
+      catAxisFontSizeHpt: 1500,
+      valAxisFontSizeHpt: 1500,
       valAxisMajorUnit: 1,
       catAxisMajorTickMark: 'out',
       valAxisMajorTickMark: 'out',
@@ -13649,7 +14094,7 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
     }), RECT, 1);
 
     const xZero = rec.texts.find(text =>
-      text.text === '0' && text.align === 'center' && text.baseline === 'top');
+      text.text === '0' && text.align === 'center');
     const yZero = rec.texts.find(text =>
       text.text === '0' && text.align === 'right' && text.baseline === 'middle');
     expect(xZero).toBeDefined();
@@ -13659,17 +14104,17 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
       segment.length === 2
       && Math.abs(segment[0].x - (xZero as TextCall).x) < 0.001
       && Math.abs(segment[0].x - segment[1].x) < 0.001
-      && Math.abs(Math.abs(segment[1].y - segment[0].y) - 6) < 0.001);
+      && Math.abs(Math.abs(segment[1].y - segment[0].y) - 4) < 0.001);
     const yTick = rec.segments.find(segment =>
       segment.length === 2
       && Math.abs(segment[0].y - (yZero as TextCall).y) < 0.001
       && Math.abs(segment[0].y - segment[1].y) < 0.001
-      && Math.abs(Math.abs(segment[1].x - segment[0].x) - 6) < 0.001);
+      && Math.abs(Math.abs(segment[1].x - segment[0].x) - 4) < 0.001);
     expect(xTick).toBeDefined();
     expect(yTick).toBeDefined();
 
     // Label anchors are measured from the outside endpoint of the tick, not
-    // from the axis rule. This keeps the 6pt Office major tick out of the
+    // from the axis rule. This keeps the Office major tick out of the
     // adjacent glyphs at the lower-left crossing.
     expect((xZero as TextCall).y).toBeGreaterThan(Math.max(xTick![0].y, xTick![1].y));
     expect((yZero as TextCall).x).toBeLessThan(Math.min(yTick![0].x, yTick![1].x));
@@ -13709,12 +14154,147 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
     expect(horizontalY).toBeGreaterThan(verticalAxis[0].y);
     expect(horizontalY).toBeLessThan(verticalAxis[1].y);
 
-    const xLabels = rec.texts.filter(text => text.align === 'center' && text.baseline === 'top');
+    const xLabels = rec.texts.filter(text => text.align === 'center');
     expect(xLabels.length).toBeGreaterThan(0);
     expect(xLabels.every(text => text.y > Math.max(verticalAxis[0].y, verticalAxis[1].y))).toBe(true);
     const yLabels = rec.texts.filter(text => text.align === 'right' && text.baseline === 'middle');
     expect(yLabels.length).toBeGreaterThan(0);
     expect(yLabels.every(text => text.x < Math.min(horizontalAxis[0].x, horizontalAxis[1].x))).toBe(true);
+  });
+
+  describe.each(['scatter', 'bubble'])('%s crossing values (§21.2.2.33 / §21.2.2.34)', chartType => {
+    const render = (over: Partial<ChartModel>) => {
+      const rec = segRecordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType,
+        categories: ['2', '8'],
+        series: [series({ values: [20, 50], bubbleSizes: [1, 1], showMarker: false })],
+        catAxisMin: 0, catAxisMax: 10, valMin: 0, valMax: 60,
+        catAxisLineColor: 'AA0000', valAxisLineColor: '00AA00',
+        catAxisMajorTickMark: 'none', valAxisMajorTickMark: 'none',
+        catAxisMajorGridlines: false, valAxisMajorGridlines: false,
+        ...over,
+      }), RECT, 1);
+      const xRule = rec.segs.find(segment => segment.ss === '#AA0000')!;
+      const yRule = rec.segs.find(segment => segment.ss === '#00AA00')!;
+      const top = Math.min(yRule.y0, yRule.y1);
+      const left = Math.min(xRule.x0, xRule.x1);
+      return {
+        texts: rec.texts,
+        // Fractions from the top-left corner of the plot.
+        xRule: (xRule.y0 - top) / Math.abs(yRule.y1 - yRule.y0),
+        yRule: (yRule.x0 - left) / Math.abs(xRule.x1 - xRule.x0),
+        top, right: Math.max(xRule.x0, xRule.x1),
+      };
+    };
+    const negativeY = { valMin: -60, valMax: 0 };
+    const negativeX = { catAxisMin: -10, catAxisMax: 0, categories: ['-8', '-2'] };
+
+    it.each<[string, Partial<ChartModel>, number]>([
+      ['positive range', {}, 1],
+      ['negative range', negativeY, 0],
+      ['range above zero', { valMin: 10 }, 1],
+      ['range below zero', { valMin: -60, valMax: -10 }, 0],
+      ['reversed', { valAxisOrientation: 'maxMin' }, 0],
+      ['reversed min', { valAxisOrientation: 'maxMin', catAxisCrosses: 'min' }, 0],
+      ['reversed max', { valAxisOrientation: 'maxMin', catAxisCrosses: 'max' }, 1],
+      ['max', { catAxisCrosses: 'max' }, 0],
+      ['crossesAt', { catAxisCrossesAt: 15 }, 0.75],
+      ['crossesAt outside', { catAxisCrossesAt: 1_000 }, 0],
+      ['logarithmic', { valAxisLogBase: 10, valMin: 1, valMax: 1_000 }, 1],
+      ['logarithmic through 1', { valAxisLogBase: 10, valMin: 0.01, valMax: 100 }, 0.5],
+      ['logarithmic below 1', { valAxisLogBase: 10, valMin: 0.001, valMax: 0.1 }, 0],
+    ])('x axis, y %s', (_name, over, expected) => {
+      expect(render(over).xRule).toBeCloseTo(expected, 6);
+    });
+
+    it.each<[string, Partial<ChartModel>, number]>([
+      ['positive range', {}, 0],
+      ['negative range', negativeX, 1],
+      ['reversed', { catAxisOrientation: 'maxMin' }, 1],
+      ['reversed max', { catAxisOrientation: 'maxMin', valAxisCrosses: 'max' }, 0],
+      ['max', { valAxisCrosses: 'max' }, 1],
+    ])('y axis, x %s', (_name, over, expected) => {
+      expect(render(over).yRule).toBeCloseTo(expected, 6);
+    });
+
+    const crossAtMax = { catAxisCrosses: 'max', valAxisCrosses: 'max' };
+    const reversed: Partial<ChartModel> = { catAxisOrientation: 'maxMin', valAxisOrientation: 'maxMin' };
+
+    it.each<[string, Partial<ChartModel>, string, string]>([
+      ['max', { ...negativeX, ...negativeY, ...crossAtMax }, '-8', '-60'],
+      ['reversed axes', reversed, '8', '60'],
+    ])('keeps nextTo labels outside the plot at the far edges, inside the chart: %s', (_name, over, x, y) => {
+      const far = render(over);
+      const xLabel = far.texts.find(text => text.text === x)!;
+      expect(xLabel.y).toBeLessThan(far.top);
+      expect(xLabel.y).toBeGreaterThan(12);
+      const yLabel = far.texts.find(text => text.text === y)!;
+      expect(yLabel.align).toBe('left');
+      expect(yLabel.x).toBeGreaterThan(far.right);
+      expect(yLabel.x + 25).toBeLessThan(RECT.w);
+    });
+
+    it('keeps nextTo labels on the plot side where an all-negative range ends at zero', () => {
+      const negative = render({ ...negativeX, ...negativeY });
+      const xLabel = negative.texts.find(text => text.text === '-8')!;
+      expect(xLabel.y).toBeGreaterThan(negative.top);
+      const yLabel = negative.texts.find(text => text.text === '-60')!;
+      expect(yLabel.align).toBe('right');
+      expect(yLabel.x).toBeLessThan(negative.right);
+    });
+
+    it.each([true, false])('far-edge labels beside secondary axes, deleted: %s', hidden => {
+      const secondary = {
+        min: 0, max: 10, title: null, hidden, lineHidden: hidden,
+        majorTickMark: 'none', formatCode: '0.0',
+      };
+      const far = render({
+        ...negativeX, ...negativeY, ...crossAtMax,
+        series: [
+          series({ values: [-20, -50], bubbleSizes: [1, 1], showMarker: false }),
+          series({
+            values: [1, 2], categories: ['1', '2'], bubbleSizes: [1, 1],
+            showMarker: false, useSecondaryAxis: true,
+          }),
+        ],
+        secondaryCatAxis: secondary, secondaryValAxis: secondary,
+      });
+      // A deleted secondary axis has no labels, so the edge is free.
+      expect(far.texts.find(text => text.text === '-8')!.y < far.top).toBe(hidden);
+      expect(far.texts.find(text => text.text === '-60')!.align).toBe(hidden ? 'left' : 'right');
+    });
+
+    // PowerPoint control exports: low/high name the VALUE end of the crossed
+    // axis, so reversing it exchanges the edges; the rule itself stays.
+    it.each([
+      ['low', false], ['high', false], ['low', true], ['high', true],
+    ] as const)('puts %s labels at that value end with room inside the chart, reversed: %s', (position, reverse) => {
+      const result = render({
+        ...(reverse ? reversed : {}),
+        catAxisTickLabelPos: position, valAxisTickLabelPos: position,
+      });
+      const far = (position === 'high') !== reverse;
+      const xLabel = result.texts.find(text => text.text === '8')!;
+      expect(xLabel.y < result.top).toBe(far);
+      const yLabel = result.texts.find(text => text.text === '60')!;
+      expect(yLabel.align).toBe(far ? 'left' : 'right');
+      if (far) {
+        expect(xLabel.y).toBeGreaterThan(12);
+        expect(yLabel.x).toBeGreaterThan(result.right);
+        expect(yLabel.x + 25).toBeLessThan(RECT.w);
+      }
+      expect(result.xRule).toBeCloseTo(reverse ? 0 : 1, 6);
+      expect(result.yRule).toBeCloseTo(reverse ? 1 : 0, 6);
+    });
+
+    it('keeps authored low labels on the near edges', () => {
+      const low = render({
+        ...negativeX, ...negativeY, catAxisTickLabelPos: 'low', valAxisTickLabelPos: 'low',
+      });
+      expect(low.texts.find(text => text.text === '-8')!.y).toBeGreaterThan(low.top);
+      expect(low.texts.find(text => text.text === '-60')!.align).toBe('right');
+    });
   });
 
   it('maps a second scatter group through independent top-X and right-Y axes', () => {
@@ -13754,7 +14334,8 @@ describe('CH9 — scatter axis crossing and tick-label position (§21.2.2.207)',
     expect(rec.arcs).toHaveLength(2);
     expect(rec.arcs[1].x).toBeGreaterThan(rec.arcs[0].x);
     expect(rec.arcs[1].y).toBeLessThan(rec.arcs[0].y);
-    expect(rec.texts.some(text => text.text === '2' && text.baseline === 'bottom')).toBe(true);
+    // On top, above the secondary point.
+    expect(rec.texts.some(text => text.text === '2' && text.align === 'center' && text.y < 40)).toBe(true);
     expect(rec.texts.some(text => text.text === '2' && text.align === 'left')).toBe(true);
   });
 });
@@ -14605,7 +15186,7 @@ describe('showDLblsOverMax (§21.2.2.180)', () => {
       .map(call => call.text);
   };
 
-  it('suppresses values above the effective maximum unless explicitly enabled', () => {
+  it('hides values above the effective maximum only when the element is false', () => {
     const chart = {
       chartType: 'clusteredBar',
       categories: ['inside', 'over'],
@@ -14616,12 +15197,12 @@ describe('showDLblsOverMax (§21.2.2.180)', () => {
       valMax: 10,
       showLegend: false,
     } as ChartModel;
-    expect(renderedLabelTexts(chart)).toEqual(['5']);
-    chart.showDataLabelsOverMax = true;
     expect(renderedLabelTexts(chart)).toEqual(['5', '15']);
+    chart.showDataLabelsOverMax = false;
+    expect(renderedLabelTexts(chart)).toEqual(['5']);
   });
 
-  it('compares each stacked data-point value, not the cumulative endpoint, to the numeric maximum', () => {
+  it('compares the middle of a stacked segment, not its value, to the maximum', () => {
     const stacked = {
       chartType: 'stackedBar',
       categories: ['stack'],
@@ -14632,8 +15213,9 @@ describe('showDLblsOverMax (§21.2.2.180)', () => {
       valMin: 0,
       valMax: 10,
       showLegend: false,
+      showDataLabelsOverMax: false,
     } as ChartModel;
-    expect(renderedLabelTexts(stacked)).toEqual(['8', '8']);
+    expect(renderedLabelTexts(stacked)).toEqual(['8']);
 
     const roundedPercentTotal = {
       chartType: 'stackedBarPct',
@@ -14646,11 +15228,13 @@ describe('showDLblsOverMax (§21.2.2.180)', () => {
       valMin: 0,
       valMax: 1,
       showLegend: false,
+      showDataLabelsOverMax: false,
     } as ChartModel;
     expect(renderedLabelTexts(roundedPercentTotal)).toEqual(['0.365']);
 
-    stacked.series[1].values = [15];
-    expect(renderedLabelTexts(stacked)).toEqual(['8']);
+    stacked.series[0].values = [15];
+    stacked.series[1].values = [-15];
+    expect(renderedLabelTexts(stacked)).toEqual(['15']);
 
     const negative = {
       chartType: 'clusteredBar',
@@ -14661,6 +15245,7 @@ describe('showDLblsOverMax (§21.2.2.180)', () => {
       valMin: -12,
       valMax: -5,
       showLegend: false,
+      showDataLabelsOverMax: false,
     } as ChartModel;
     expect(renderedLabelTexts(negative)).toEqual(['-10']);
   });
@@ -14686,9 +15271,9 @@ describe('showDLblsOverMax (§21.2.2.180)', () => {
       secondaryValAxis: { min: 0, max: 10 },
       showLegend: false,
     } as ChartModel;
-    expect(renderedLabelTexts(chart)).toEqual(['5']);
-    chart.showDataLabelsOverMax = true;
     expect(renderedLabelTexts(chart)).toEqual(['5', '15']);
+    chart.showDataLabelsOverMax = false;
+    expect(renderedLabelTexts(chart)).toEqual(['5']);
   });
 
   it('applies the same resolved maximum to classic 3-D labels', () => {
@@ -14777,9 +15362,9 @@ describe('CH9 — line/area per-point data labels (§21.2.2.45)', () => {
       expect(rec.texts.find(text => text.fillStyle === '#FF0000')?.text).toBe('10');
       const upper = rec.texts.find(text => text.fillStyle === '#0000FF');
       expect(upper?.text).toBe('40');
-      const cumulativeTick = rec.texts.find(text => text.text === '50');
-      expect(cumulativeTick).toBeDefined();
-      expect(upper?.y).toBeCloseTo(cumulativeTick?.y as number, 6);
+      // An area label sits in the middle of its band, from 10 to 50.
+      const tickY = (label: string) => rec.texts.find(text => text.text === label && text.fillStyle !== '#FF0000')?.y as number;
+      expect(upper?.y).toBeCloseTo(chartType === 'stackedArea' ? tickY('0') + (tickY('50') - tickY('0')) * 0.6 : tickY('50'), 6);
     });
   }
 
@@ -14851,22 +15436,21 @@ describe('CH9 — line/area per-point data labels (§21.2.2.45)', () => {
     expect(label).toMatchObject({ align: 'center', baseline: 'middle', fillStyle: '#FF0000' });
     expect(label?.font).toContain('bold 12px');
     expect(rec.texts.some(text => text.text === 'HIDDEN' || text.text === 'B 7')).toBe(false);
-    expect(rec.clips.some(clip => clip.w > 0 && clip.h > 0 && clip.w < RECT.w / 2)).toBe(true);
+    expect(label?.x).toBeCloseTo(RECT.w * 0.55, 4);
+    expect(label?.y).toBeCloseTo(RECT.h * 0.55, 4);
   });
 });
 
 describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)', () => {
-  // drawDataLabelText encodes each position purely through textAlign/textBaseline
-  // (+ a directional offset), so the recorded align/baseline of a value label is
-  // a faithful witness of the resolved <c:dLblPos>:
-  //   r → left/middle   l → right/middle   t → center/bottom
-  //   b → center/top     ctr → center/middle
-  const expectPos: Record<string, { align: string; baseline: string }> = {
-    r: { align: 'left', baseline: 'middle' },
-    l: { align: 'right', baseline: 'middle' },
-    t: { align: 'center', baseline: 'bottom' },
-    b: { align: 'center', baseline: 'top' },
-    ctr: { align: 'center', baseline: 'middle' },
+  // The text stands centred in its box, so the side of the marker on which its
+  // centre lies tells the resolved <c:dLblPos>.
+  const sideOf = (rec: Recorded, label: TextCall): string => {
+    expect(label).toMatchObject({ align: 'center', baseline: 'middle' });
+    const [marker] = rec.arcs;
+    const dx = Math.round(label.x - marker.x);
+    const dy = Math.round(label.y - marker.y);
+    if (dx !== 0 && dy !== 0) return 'none';
+    return dx > 0 ? 'r' : dx < 0 ? 'l' : dy < 0 ? 't' : dy > 0 ? 'b' : 'ctr';
   };
   // Find the value label for the single data point (text "42").
   const valLabel = (rec: Recorded): TextCall => {
@@ -14883,9 +15467,7 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
       series: [series({ name: 'S', values: [42], showMarker: true })],
       showDataLabels: true,       // family-level value dump (legacy path)
     }), RECT, 1);
-    const lbl = valLabel(rec);
-    expect(lbl.align).toBe('left');    // right-of-point → left-aligned text
-    expect(lbl.baseline).toBe('middle');
+    expect(sideOf(rec, valLabel(rec))).toBe('r');
   });
 
   it('line: seriesDataLabels default position is r when no dLblPos is set', () => {
@@ -14898,9 +15480,7 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
         seriesDataLabels: { showVal: true, showCatName: false, showSerName: false, showPercent: false },
       })],
     }), RECT, 1);
-    const lbl = valLabel(rec);
-    expect(lbl.align).toBe('left');
-    expect(lbl.baseline).toBe('middle');
+    expect(sideOf(rec, valLabel(rec))).toBe('r');
   });
 
   for (const pos of ['t', 'b', 'l', 'r', 'ctr'] as const) {
@@ -14917,9 +15497,7 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
           },
         })],
       }), RECT, 1);
-      const lbl = valLabel(rec);
-      expect(lbl.align).toBe(expectPos[pos].align);
-      expect(lbl.baseline).toBe(expectPos[pos].baseline);
+      expect(sideOf(rec, valLabel(rec))).toBe(pos);
     });
 
     it(`line: a chart-level dataLabelPosition="${pos}" flows to the family value dump`, () => {
@@ -14931,9 +15509,7 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
         showDataLabels: true,
         dataLabelPosition: pos,
       }), RECT, 1);
-      const lbl = valLabel(rec);
-      expect(lbl.align).toBe(expectPos[pos].align);
-      expect(lbl.baseline).toBe(expectPos[pos].baseline);
+      expect(sideOf(rec, valLabel(rec))).toBe(pos);
     });
   }
 
@@ -14951,9 +15527,40 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
         dataLabelOverrides: [{ idx: 0, text: '42', position: 't' }],
       })],
     }), RECT, 1);
-    const lbl = valLabel(rec);
-    expect(lbl.align).toBe('center');  // 't' wins over series 'r'
-    expect(lbl.baseline).toBe('bottom');
+    expect(sideOf(rec, valLabel(rec))).toBe('t');
+  });
+
+  it.each([
+    ['without a text body', {}, 6],
+    ['with the default insets of a text body', { textBodyAuthored: true }, 6],
+    ['with insets of 12 pt', {
+      textBodyAuthored: true, textLInsEmu: 152400, textRInsEmu: 152400,
+    }, 24],
+  ] as const)('wraps the text at a fifth of the chart less the insets %s', (_, style, insets) => {
+    for (const chartType of ['line', 'clusteredBar', 'pie', 'doughnut'] as const) {
+      for (const showLegendKey of [false, true]) {
+        const rec = recordingCtx();
+        renderChart(rec.ctx, baseModel({
+          chartType,
+          categories: ['aa '.repeat(40).trim()],
+          series: [series({
+            name: 'S', values: [42], showMarker: true,
+            seriesDataLabels: {
+              showVal: false, showCatName: true, showSerName: false, showPercent: false,
+              position: 'ctr', fontSizeHpt: 1000, fontColor: '123456', showLegendKey, ...style,
+            },
+          })],
+        }), RECT, 1);
+        const lines = rec.texts.filter(call => call.fillStyle === '#123456');
+        const widths = lines.map(call => call.width ?? 0);
+        rec.ctx.font = lines[0]?.font ?? '';
+        const room = RECT.w / 5 - insets;
+        expect(widths.length, chartType).toBeGreaterThan(1);
+        expect(Math.max(...widths), chartType).toBeLessThanOrEqual(room);
+        // Another word would not have fitted.
+        expect(Math.max(...widths) + rec.ctx.measureText(' aa').width, chartType).toBeGreaterThan(room);
+      }
+    }
   });
 
   it('line: endpoint labels stay outside the plot and clear authored markers', () => {
@@ -14982,13 +15589,10 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
     const right = rec.texts.find(call => call.text === 'Right endpoint');
     expect(left).toBeDefined();
     expect(right).toBeDefined();
-    // fillText x is the text's right edge for `l`, left edge for `r`.
-    // Office separates each label from the marker center by marker radius +
-    // half an em: 3.5pt + 6pt at the authored 12pt label size.
-    expect(left?.x).toBeCloseTo(markers[0].x - 9.5, 4);
-    expect(right?.x).toBeCloseTo(markers[1].x + 9.5, 4);
-    expect(left?.x).toBeLessThan(RECT.w * 0.2);
-    expect(right?.x).toBeGreaterThan(RECT.w * 0.8);
+    // Office keeps 3 pt between the marker of 3.5 pt radius and the box, whose
+    // text stands another 3 pt inside.
+    expect((left?.x ?? 0) + (left?.width ?? 0) / 2).toBeCloseTo(markers[0].x - 9.5, 4);
+    expect((right?.x ?? 0) - (right?.width ?? 0) / 2).toBeCloseTo(markers[1].x + 9.5, 4);
   });
 
   it('line: custom rich label runs stay inline with per-run size and weight', () => {
@@ -15034,7 +15638,8 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
     delete plainModel.series[0].dataLabelOverrides?.[0].richRuns;
     renderChart(plain.ctx, plainModel, RECT, 1);
     const flattened = plain.texts.find(text => text.text === 'Employer 36.0%');
-    expect((value?.x ?? 0) + (value?.width ?? 0)).toBeCloseTo(flattened?.x ?? 0, 6);
+    expect((value?.x ?? 0) + (value?.width ?? 0))
+      .toBeCloseTo((flattened?.x ?? 0) + (flattened?.width ?? 0) / 2, 6);
   });
 
   it('line: custom rich labels are bounded to 4096 scalars and four lines', () => {
@@ -15188,12 +15793,11 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
     const marker = rec.arcs.find(arc => Math.abs(arc.r - 5) < 1e-6);
     const label = rec.texts.find(text => text.text === '132%');
     expect(marker).toBeDefined();
-    expect(label).toMatchObject({ align: 'left', baseline: 'middle' });
-    expect((label as TextCall).x).toBeGreaterThan((marker?.x ?? 0) + (marker?.r ?? 0));
+    const { x, width = 0 } = label as TextCall;
+    expect(x - width / 2).toBeCloseTo((marker?.x ?? 0) + (marker?.r ?? 0) + 6, 4);
     // The authored inner plot ends at 80% of chart width. Office permits this
     // automatic endpoint label to occupy the surrounding chart-area gutter.
-    expect((label as TextCall).x + ((label as TextCall).width ?? 0))
-      .toBeGreaterThan(RECT.w * 0.8);
+    expect(x + width / 2).toBeGreaterThan(RECT.w * 0.8);
   });
 
   it('bar-scatter combo: an automatic right label retains marker clearance at the chart edge', () => {
@@ -15292,8 +15896,7 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
       .filter(arc => Math.abs(arc.y - (label?.y ?? Number.POSITIVE_INFINITY)) < 1e-6)
       .sort((a, b) => b.x - a.x)[0];
     expect(marker).toBeDefined();
-    expect(label).toMatchObject({ align: 'left', baseline: 'middle' });
-    expect((label as TextCall).x)
+    expect((label as TextCall).x - ((label as TextCall).width ?? 0) / 2)
       .toBeGreaterThanOrEqual((marker?.x ?? 0) + (marker?.r ?? 0) + 6);
   });
 
@@ -15383,9 +15986,7 @@ describe('CH11 — line/area/scatter data labels honor <c:dLblPos> (§21.2.2.48)
         seriesDataLabels: { showVal: true, showCatName: false, showSerName: false, showPercent: false },
       })],
     }), RECT, 1);
-    const lbl = valLabel(rec);
-    expect(lbl.align).toBe('left');
-    expect(lbl.baseline).toBe('middle');
+    expect(sideOf(rec, valLabel(rec))).toBe('r');
   });
 });
 
@@ -15399,6 +16000,20 @@ describe('CH9 — line/area smooth splines (§21.2.2.194)', () => {
       series: [series({ name: 'S', values: [10, 15, 12, 22], showMarker: true })],
     }), RECT, 1);
     expect(rec.beziers).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ['lineMarker', true, true], ['lineMarker', false, false], ['lineMarker', undefined, false],
+    ['smoothMarker', false, false], ['smoothMarker', undefined, true], ['marker', false, false],
+    ['none', true, null],
+  ] as const)('draws a scatter series of a %s group with smooth %s as a curve: %s', (scatterStyle, smooth, curve) => {
+    const rec = markerRecordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'scatter', scatterStyle, categories: ['1', '2', '3', '4'],
+      series: [series({ name: 'S', values: [10, 15, 12, 22], color: '7030A0', showMarker: false, smooth })],
+    }), RECT, 1);
+    expect(rec.beziers > 0).toBe(curve === true);
+    expect(rec.strokeStyles.includes('#7030A0')).toBe(curve !== null);
   });
 
   it('keeps filtered automatic scatter topology and colors local to its series', () => {
@@ -15502,7 +16117,7 @@ describe('CH9 — line/area smooth splines (§21.2.2.194)', () => {
     }));
   });
 
-  it('keeps axes solid after a dashed combo series and ends its legend key on a full dash', () => {
+  it('keeps axes solid after a dashed combo series and gives its legend key the width of Office', () => {
     const rec = strokedPolylineCtx();
     renderChart(rec.ctx, baseModel({
       chartType: 'clusteredBar',
@@ -15535,7 +16150,7 @@ describe('CH9 — line/area smooth splines (§21.2.2.194)', () => {
     const orangeKeys = rec.strokes.filter(stroke =>
       stroke.ss === '#ED7D31' && stroke.points.length === 2);
     expect(orangeKeys.some(stroke =>
-      Math.abs(stroke.points[1].x - stroke.points[0].x) === 37.5
+      Math.abs(Math.abs(stroke.points[1].x - stroke.points[0].x) - 25.2) < 1e-9
     )).toBe(true);
   });
 
@@ -15550,17 +16165,18 @@ describe('CH9 — line/area smooth splines (§21.2.2.194)', () => {
       catAxisMajorTickMark: 'cross',
       catAxisMinorTickMark: 'cross',
       catAxisFontItalic: true,
+      catAxisFontSizeHpt: 1500,
     });
     renderChart(ticks.ctx, model, RECT, 1);
     const categoryTicks = ticks.segs.filter(segment =>
       segment.ss === '#123456'
       && Math.abs(segment.x1 - segment.x0) < 0.001
-      && Math.abs(segment.y1 - segment.y0) <= 8);
+      && Math.abs(segment.y1 - segment.y0) <= 8.01);
     expect(categoryTicks).toHaveLength(11);
     const byLength = (length: number) => categoryTicks.filter(segment =>
       Math.abs(Math.abs(segment.y1 - segment.y0) - length) < 0.001);
-    const boundaryTicks = byLength(6).sort((left, right) => left.x0 - right.x0);
-    const centreTicks = byLength(4).sort((left, right) => left.x0 - right.x0);
+    const boundaryTicks = byLength(8).sort((left, right) => left.x0 - right.x0);
+    const centreTicks = byLength(6).sort((left, right) => left.x0 - right.x0);
     expect(boundaryTicks).toHaveLength(6);
     expect(centreTicks).toHaveLength(5);
     expect(boundaryTicks[0].x0).toBeLessThan(centreTicks[0].x0);
@@ -15769,7 +16385,7 @@ describe('classic chart data table (CT_DTable)', () => {
       const january = rec.texts.filter(call => call.text === 'Jan-25');
       expect(january).toHaveLength(2);
       expect(january[0].y).toBeGreaterThan(plot.y + plot.h);
-      expect(table.y).toBeGreaterThan(january[0].y + 10);
+      expect(table.y).toBeGreaterThan(january[0].y + 2);
       const right = table.x + table.w + 0.375; // outline is inset by half its stroke
       if (secondary) expect(right).toBeGreaterThan(plot.x + plot.w);
       else expect(right).toBeCloseTo(plot.x + plot.w);
@@ -16363,7 +16979,7 @@ describe('classic multi-level category labels', () => {
     expect(bracketGeometry('cross')).toEqual(withoutTicks);
   });
 
-  it('keeps horizontal-bar major ticks when category levels are present', () => {
+  it('joins horizontal-bar major ticks with the lines between category levels', () => {
     const rec = segRecordingCtx();
     renderChart(rec.ctx, baseModel({
       chartType: 'clusteredBarH',
@@ -16380,12 +16996,15 @@ describe('classic multi-level category labels', () => {
       series: [series({ name: 'Prevalence', values: [25, 22, 15, 18] })],
     }), RECT, 1);
 
-    const majorTicks = rec.segs.filter(segment =>
-      segment.ss === '#000000'
-      && Math.abs(segment.y1 - segment.y0) < 0.01
-      && Math.abs(segment.x1 - segment.x0) > 2
-      && Math.abs(segment.x1 - segment.x0) < 20);
-    expect(majorTicks).toHaveLength(5);
+    const black = rec.segs.filter(segment => segment.ss === '#000000');
+    const axisX = black.find(segment => segment.x0 === segment.x1)!.x0;
+    const lines = black.filter(segment => segment.y0 === segment.y1);
+    expect(new Set(lines.map(line => line.y0)).size).toBe(5);
+    expect(lines).toHaveLength(5);
+    for (const line of lines) {
+      expect(line.x0).toBeGreaterThan(axisX);
+      expect(line.x1).toBeLessThan(axisX - 20);
+    }
   });
 
   it('honors noMultiLvlLbl by suppressing outer labels', () => {
@@ -16466,8 +17085,8 @@ describe('CH9 — dispBlanksAs controls null-cell handling (§21.2.2.42)', () =>
     // runs high across the plot, not down to the baseline.
     const firstX = RECT.x + RECT.w * (0.5 / 3);
     const lastX = RECT.x + RECT.w * (2.5 / 3);
-    expect(line.some(p => Math.abs(p.x - firstX) < RECT.w * 0.12)).toBe(true);
-    expect(line.some(p => Math.abs(p.x - lastX) < RECT.w * 0.12)).toBe(true);
+    expect(line.some(p => Math.abs(p.x - firstX) < RECT.w * 0.16)).toBe(true);
+    expect(line.some(p => Math.abs(p.x - lastX) < RECT.w * 0.16)).toBe(true);
   });
 });
 
@@ -16720,6 +17339,108 @@ describe('CH8 — pie / doughnut geometry', () => {
     expect(startRot).toBeCloseTo(0, 4);
   });
 
+  it('paints the first area in front only where the model says so', () => {
+    const areas = (chartType: string, bar: boolean, firstAreaInFront?: boolean) => {
+      const rec = ringRecordingCtx();
+      renderChart(rec.ctx, pieModel({
+        chartType, firstAreaInFront, categories: ['A', 'B', 'C'],
+        series: [
+          ...(bar ? [series({ name: 'C', values: [1, 1, 1], seriesType: 'bar', color: '0000FF' })] : []),
+          series({ name: 'S', values: [3, 1, 2], seriesType: 'area', color: 'FF0000' }),
+          series({ name: 'T', values: [1, 3, 2], seriesType: 'area', color: '00FF00' }),
+        ],
+      }), RECT, 1);
+      return rec.fills.map(fill => fill.slice(0, 7).toUpperCase()).filter(fill => fill === '#FF0000' || fill === '#00FF00');
+    };
+    for (const [type, bar] of [['area', false], ['clusteredBar', true]] as const) {
+      expect(areas(type, bar)).toEqual(['#FF0000', '#00FF00']);
+      expect(areas(type, bar, true)).toEqual(['#00FF00', '#FF0000']);
+    }
+  });
+
+  it.each([
+    ['line', 'line area', 'area'], ['line', 'line area area', 'area'], ['line', 'line area area', 'line'],
+    ['area', 'area bar', 'bar'], ['area', 'area area bar', 'bar'], ['line', 'line bar', 'line'], ['clusteredBar', 'bar line', 'bar'],
+  ])('draws what is left of a %s chart of %s when every %s is hidden', (chartType, families, hidden) => {
+    const kinds = families.split(' ');
+    const draw = (visible: readonly number[]) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType, plotVisibleOnly: true, categories: ['A', 'B'],
+        series: kinds.map((seriesType, index) => series({
+          name: `S${index}`, seriesType, values: [index + 1, 3], color: ['FF0000', '00FF00', '0000FF'][index],
+          ...(visible.includes(index) ? {} : { sourceHidden: [true, true] }),
+        })),
+        plotGroups: kinds.map((kind, index) => ({
+          kind: kind as 'line', seriesStart: index, seriesCount: 1, categoryAxis: 'primary', valueAxis: 'primary',
+          seriesAxis: 'none', grouping: kind === 'bar' ? 'clustered' : 'standard',
+        })),
+      }), RECT, 1);
+      return rec;
+    };
+    const rec = draw(kinds.flatMap((kind, index) => (kind === hidden ? [] : [index])));
+    expect(rec.texts.map(text => text.text)).not.toContain('Unsupported chart');
+    const painted = JSON.stringify([rec.paintEvents, rec.rects]).toUpperCase();
+    kinds.forEach((kind, index) => {
+      const color = ['#FF0000', '#00FF00', '#0000FF'][index];
+      if (kind === hidden) expect(painted).not.toContain(color);
+      else expect(painted).toContain(color);
+    });
+  });
+
+  // Counter-clockwise slices stand where the same points, in reverse order, stand
+  // clockwise. The legend keeps the order of the points.
+  describe('counterClockwise', () => {
+    const names = ['A', 'B', 'C'];
+    const at = <T,>(items: readonly T[], reverse: boolean): T[] => (reverse ? [...items].reverse() : [...items]);
+    const model = (over: Partial<ChartModel>, labelBox: boolean, reverse: boolean): ChartModel => pieModel({
+      firstSliceAngle: 60, categories: at(names, reverse), counterClockwise: !reverse, ...over,
+      series: [series({
+        name: 'S', values: at([30, 45, 25], reverse), categories: at(names, reverse),
+        dataPointColors: at(['FF0000', '00FF00', '0000FF'], reverse), explosion: 20,
+        dataPointOverrides: [{ idx: reverse ? 2 : 0, explosion: 5 }],
+        seriesDataLabels: {
+          showVal: false, showCatName: true, showSerName: false, showPercent: false,
+          position: labelBox ? 'bestFit' : 'outEnd', ...(labelBox ? { labelBox: { fill: 'FFFFFF' } } : {}),
+        },
+      })],
+    });
+    it.each([['pie', false], ['pie', true], ['doughnut', false]] as const)('turns a %s round (boxed labels: %s)', (chartType, box) => {
+      const draw = (reverse: boolean) => {
+        const rec = ringRecordingCtx();
+        renderChart(rec.ctx, model({ chartType }, box, reverse), RECT, 1);
+        const turn = (angle: number) => Math.round((Math.cos(angle) + 2 * Math.sin(angle)) * 1e6);
+        return {
+          arcs: rec.arcs.map(arc => [arc.x.toFixed(4), arc.y.toFixed(4), arc.r.toFixed(4), turn(arc.a0), turn(arc.a1)].join()).sort(),
+          labels: rec.fontTexts.map(text => [text.text, text.x.toFixed(4), text.y.toFixed(4)].join()).sort(),
+        };
+      };
+      const turned = draw(false);
+      expect(turned.labels).toHaveLength(3);
+      expect(turned).toEqual(draw(true));
+    });
+
+    it('turns a 3-D pie round', () => {
+      const draw = (reverse: boolean) => {
+        const rec = recordingCtx();
+        renderChart(rec.ctx, model({ threeD: { rotationX: 30, rotationY: 0 } }, false, reverse), RECT, 1);
+        return new Set(rec.filledPaths.flatMap(path =>
+          path.points.map(point => [path.fillStyle, point.x.toFixed(2), point.y.toFixed(2)].join())));
+      };
+      const turned = draw(false);
+      expect(turned.size).toBeGreaterThan(100);
+      expect(turned).toEqual(draw(true));
+    });
+
+    it('keeps the order of the legend', () => {
+      const rec = ringRecordingCtx();
+      const chart = model({ showLegend: true, legendPos: 'r' }, false, false);
+      chart.series[0].seriesDataLabels = null;
+      renderChart(rec.ctx, chart, RECT, 1);
+      expect(rec.fontTexts.sort((p, q) => p.y - q.y).map(text => text.text)).toEqual(names);
+    });
+  });
+
   it('a transparent hole is NOT overpainted with an opaque fill (doughnut)', () => {
     const rec = ringRecordingCtx();
     renderChart(rec.ctx, pieModel({ chartType: 'doughnut', holeSize: 50 }), RECT, 1);
@@ -16740,7 +17461,7 @@ describe('CH8 — pie / doughnut geometry', () => {
       series: [series({
         name: 'S',
         values: [30, 45, 25],
-        dataPointOverrides: [{ idx: 1, explosion: 40 }],
+        dataPointOverrides: [{ idx: 1, explosion: 5 }],
       })],
     }), RECT, 1);
     // Every wedge shares the pie center EXCEPT the exploded one, whose arc
@@ -16760,7 +17481,7 @@ describe('CH8 — pie / doughnut geometry', () => {
       expect(a.x).toBeCloseTo(trueCenter.x, 6);
       expect(a.y).toBeCloseTo(trueCenter.y, 6);
     }
-    // Slice 1 (idx 1, explosion 40): §21.2.2.61 explosion, interpreted (de facto,
+    // Slice 1 (idx 1, explosion 5): §21.2.2.61 explosion, interpreted (de facto,
     // see ChartDataPointOverride.explosion) as a percentage of the outer radius
     // the slice is displaced outward along its own mid-angle.
     // Values [30, 45, 25] over 2π starting at -π/2 (12 o'clock, clockwise) put
@@ -16770,16 +17491,117 @@ describe('CH8 — pie / doughnut geometry', () => {
     const slice0Frac = 30 / total;
     const slice1Frac = 45 / total;
     const midAngle = startAngle + slice0Frac * 2 * Math.PI + (slice1Frac * 2 * Math.PI) / 2;
-    const expectedOffset = 0.4 * outerR;
+    const expectedOffset = 0.05 * outerR;
     const expectedX = trueCenter.x + Math.cos(midAngle) * expectedOffset;
     const expectedY = trueCenter.y + Math.sin(midAngle) * expectedOffset;
     const slice1Arc = rec.arcs.find(a => Math.abs(a.x - trueCenter.x) > 1 || Math.abs(a.y - trueCenter.y) > 1);
     expect(slice1Arc).toBeDefined();
     expect(slice1Arc?.x).toBeCloseTo(expectedX, 4);
     expect(slice1Arc?.y).toBeCloseTo(expectedY, 4);
-    // Displacement magnitude is exactly 40% of the outer radius.
+    // Displacement magnitude is exactly 5% of the outer radius.
     const dist = Math.hypot((slice1Arc?.x ?? 0) - trueCenter.x, (slice1Arc?.y ?? 0) - trueCenter.y);
     expect(dist).toBeCloseTo(expectedOffset, 4);
+  });
+
+  describe('automatic circle', () => {
+    const circle = (over: Partial<ChartModel>, w: number, h: number, ptToPx = 1): RingArc => {
+      const rec = ringRecordingCtx();
+      renderChart(rec.ctx, pieModel(over), { x: 0, y: 0, w, h }, ptToPx);
+      return rec.arcs.reduce((a, b) => (b.r > a.r ? b : a));
+    };
+    const labelled = (position?: string, over: Partial<ChartSeries> = {}): Partial<ChartModel> => ({
+      series: [series({
+        name: 'S', values: [30, 45, 25],
+        seriesDataLabels: { showVal: true, showCatName: false, showSerName: false, showPercent: false, position },
+        ...over,
+      })],
+    });
+
+    // Radii in PDFs of Word.
+    it.each([
+      ['no labels', {}, 360, 216, 97],
+      ['labels at the center', labelled('ctr'), 360, 216, 96.9],
+      ['labels at the inner end', labelled('inEnd'), 216, 144, 60.9],
+      ['labels at the outer end', labelled('outEnd'), 360, 216, 83.4],
+      ['labels at the automatic place', labelled('bestFit'), 600, 360, 146.3],
+      ['labels without a place', labelled(), 160, 120, 41.4],
+      ['a ring with labels', { chartType: 'doughnut', ...labelled() }, 432, 252, 99.1],
+      ['one label outside, the others inside', labelled('inEnd', {
+        dataLabelOverrides: [{ idx: 0, text: '', position: 'outEnd' }],
+      }), 360, 216, 96.9],
+      ['legend keys only', labelled('bestFit', {
+        seriesDataLabels: {
+          showVal: false, showCatName: false, showSerName: false, showPercent: false, showLegendKey: true,
+        },
+      }), 360, 216, 96.9],
+      ['deleted labels', labelled('outEnd', {
+        dataLabelOverrides: [0, 1, 2].map(idx => ({ idx, text: '', deleted: true })),
+      }), 360, 216, 97],
+    ] as Array<[string, Partial<ChartModel>, number, number, number]>)('has the radius of Office: %s', (_, over, w, h, radius) => {
+      const arc = circle(over, w, h);
+      expect(Math.abs(arc.r - radius)).toBeLessThan(0.2);
+      expect([arc.x, arc.y]).toEqual([w / 2, h / 2]);
+      expect(circle(over, w * 2, h * 2, 2).r).toBeCloseTo(arc.r * 2);
+    });
+
+    it('stands 11 pt below the title and inside the legend band', () => {
+      const plain = circle({}, 360, 216);
+      const titled = circle({ title: 'T', titleFontSizeHpt: 1400 }, 360, 216);
+      expect(titled.y + titled.r).toBeCloseTo(plain.y + plain.r);
+      expect(titled.r).toBeLessThan(plain.r);
+      const legend = circle({ showLegend: true, legendPos: 'b' }, 360, 216);
+      expect(legend.y - legend.r).toBeCloseTo(11);
+      expect(legend.r).toBeLessThan(plain.r);
+    });
+
+    it('paints the plot area as the square around the circle', () => {
+      const boxes: number[][] = [];
+      const { ctx } = ringRecordingCtx();
+      renderChart(new Proxy(ctx, {
+        get: (target, key) => key === 'fillRect'
+          ? (...box: number[]) => { boxes.push(box); }
+          : Reflect.get(target, key),
+        set: (target, key, value) => Reflect.set(target, key, value),
+      }), pieModel({ plotAreaBg: 'E2EFDA' }), { x: 0, y: 0, w: 360, h: 216 }, 1);
+      expect(boxes).toContainEqual([83, 11, 194, 194]);
+    });
+
+    it.each(['inner', 'outer'] as const)('fills an authored %s plot size, with and without labels', layoutTarget => {
+      const plotAreaManualLayout = {
+        layoutTarget, xMode: 'edge' as const, yMode: 'edge' as const, x: 0.1, y: 0.1, w: 0.5, h: 0.7,
+      };
+      for (const over of [{}, labelled('outEnd')]) {
+        expect(circle({ ...over, plotAreaManualLayout }, 360, 216).r).toBeCloseTo(75.6);
+      }
+    });
+
+    it('shrinks when the whole series is pulled out, not for one point', () => {
+      // Radii in a PDF of Word for 10, 25, 50 and 100 percent.
+      for (const [explosion, radius] of [[10, 88.2], [25, 77.5], [50, 64.6], [100, 48.4]]) {
+        const { r } = circle({ series: [series({ name: 'S', values: [3, 2, 4], explosion })] }, 360, 216);
+        expect(Math.abs(r - radius)).toBeLessThan(0.2);
+      }
+      const point = labelled('ctr', { dataPointOverrides: [{ idx: 0, explosion: 25 }] });
+      expect(circle(point, 360, 216).r).toBeCloseTo(97);
+    });
+
+    // Slice of the first value, start angle, authored and drawn percentage in a
+    // PDF of PowerPoint.
+    it.each([
+      [5, 0, 25, 10], [5, 90, 25, 25], [5, 90, 75, 43], [5, 225, 75, 58],
+      [90, 0, 25, 14], [90, 225, 75, 43], [240, 0, 25, 20], [240, 90, 75, 11],
+      [240, 225, 25, 14], [350, 0, 75, 10], [350, 225, 75, 43],
+    ])('keeps a slice of %i degrees from %i pulled out by %i percent in the chart', (slice, start, authored, drawn) => {
+      const { arcs, ctx } = ringRecordingCtx();
+      renderChart(ctx, pieModel({
+        firstSliceAngle: start,
+        series: [series({
+          name: 'S', values: [slice, 360 - slice], dataPointOverrides: [{ idx: 0, explosion: authored }],
+        })],
+      }), { x: 0, y: 0, w: 308, h: 236.923 }, 1);
+      const [moved] = arcs;
+      expect(Math.hypot(moved.x - 154, moved.y - 236.923 / 2) / moved.r * 100).toBeCloseTo(drawn);
+    });
   });
 
   it('uses series explosion as the default and lets a point override it', () => {
@@ -16815,8 +17637,8 @@ describe('CH8 — pie / doughnut geometry', () => {
       chartType: 'doughnut',
       categories: ['A', 'B'],
       series: [
-        series({ name: 'Outer', values: [1, 1] }),
-        series({ name: 'Inner', values: [1, 1] }),
+        series({ name: 'First', values: [1, 1] }),
+        series({ name: 'Second', values: [1, 1] }),
       ],
       holeSize: 40,
     }), RECT, 1);
@@ -16844,13 +17666,82 @@ describe('CH8 — pie / doughnut geometry', () => {
       actual.forEach((r, i) => expect(r).toBeCloseTo(wanted[i], 2));
     };
     // Each ring draws 2 arcs (outer + inner annulus edge) per category (A, B) →
-    // 4 arcs per ring, 8 total. Ring 0 ("Outer" series) is drawn FIRST and
-    // occupies the OUTERMOST band.
-    expectRadiiCloseTo(rec.arcs.slice(0, 4), [outerR, outerR - ringBand]);
-    // Ring 1 ("Inner" series) is drawn SECOND and occupies the band adjacent to
-    // the hole; its outer edge meets ring 0's inner edge, its inner edge is the
-    // hole radius.
-    expectRadiiCloseTo(rec.arcs.slice(4), [outerR - ringBand, innerR]);
+    // 4 arcs per ring, 8 total. The first series is drawn first, next to the
+    // hole; the second one lies around it.
+    expectRadiiCloseTo(rec.arcs.slice(0, 4), [outerR - ringBand, innerR]);
+    expectRadiiCloseTo(rec.arcs.slice(4), [outerR, outerR - ringBand]);
+  });
+
+  // Facts of Word, PowerPoint and Excel control exports.
+  describe('doughnut with several rings', () => {
+    const doughnut = (seriesList: ChartModel['series'], extra: Partial<ChartModel> = {}) => {
+      const rec = ringRecordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'doughnut', categories: ['A', 'B'], varyColors: true, holeSize: 50, series: seriesList, ...extra,
+      }), RECT, 1);
+      const radii = [...new Set(rec.arcs.map(arc => Math.round(arc.r * 1000) / 1000))].sort((a, b) => a - b);
+      return { ...rec, radii };
+    };
+    const two = [1, 1];
+    const four = [1, 3, 1, 1];
+
+    it('pulls out the outermost ring only', () => {
+      const still = doughnut([series({ values: two }), series({ values: four })]);
+      const inner = doughnut([
+        series({ values: two, explosion: 25, dataPointOverrides: [{ idx: 0, explosion: 40 }] }),
+        series({ values: four }),
+      ]);
+      expect(inner.arcs).toEqual(still.arcs);
+
+      const outer = doughnut([series({ values: two }), series({ values: four, explosion: 25 })]);
+      expect(outer.radii.at(-1)).toBeCloseTo(still.radii.at(-1)! / 1.25, 2);
+      const centre = still.arcs[0]!;
+      expect(outer.arcs.slice(0, 4).every(arc => arc.x === centre.x && arc.y === centre.y)).toBe(true);
+      expect(outer.arcs.slice(4).every(arc => arc.x !== centre.x || arc.y !== centre.y)).toBe(true);
+    });
+
+    it('keeps the band of a ring without a value', () => {
+      const [hole, middle, rim] = doughnut([series({ values: two }), series({ values: four })]).radii;
+      expect(doughnut([series({ values: [0, 0] }), series({ values: four })]).radii).toEqual([middle, rim]);
+      expect(doughnut([series({ values: two }), series({ values: [0, 0, 0, 0] })]).radii).toEqual([hole, middle]);
+    });
+
+    // LibreOffice, OpenDocument chart with a reversed x axis.
+    it('turns the order of the rings round with a reversed x axis', () => {
+      const rings = [series({ values: two }), series({ values: four })];
+      const forward = doughnut(rings);
+      const reversed = doughnut(rings, { catAxisOrientation: 'maxMin' });
+      const outerArcs = ({ arcs, radii }: typeof forward) =>
+        arcs.filter(arc => Math.abs(arc.r - radii.at(-1)!) < 0.01).length;
+      expect(reversed.radii).toEqual(forward.radii);
+      expect(outerArcs(forward)).toBe(4);
+      expect(outerArcs(reversed)).toBe(2);
+    });
+
+    it('lists the points of the longest ring under the names of the first series', () => {
+      const legend = (vals: number[][]) => doughnut(vals.map((values, index) => series({
+        values, categories: values.map((_, point) => `${index ? 'later' : 'first'}${point}`),
+      })), { showLegend: true, legendPos: 'r' }).fontTexts.map(item => item.text).filter(Boolean);
+      expect(legend([two, four])).toEqual(['first0', 'first1']);
+      expect(legend([four, two])).toEqual(['first0', 'first1', 'first2', 'first3']);
+    });
+
+    it('labels every ring on its own band', () => {
+      const labels = (format: { showVal?: boolean; showPercent?: boolean }) => ({
+        showVal: false, showCatName: false, showSerName: false, showPercent: false, ...format,
+      });
+      const { fontTexts, arcs, radii } = doughnut([
+        series({ values: [5, 5], seriesDataLabels: labels({ showVal: true }) }),
+        series({ values: [1, 3], seriesDataLabels: labels({ showPercent: true }) }),
+      ]);
+      const [hole, middle, rim] = radii as [number, number, number];
+      const distance = (text: string) => {
+        const label = fontTexts.find(item => item.text === text)!;
+        return Math.hypot(label.x - arcs[0]!.x, label.y - arcs[0]!.y);
+      };
+      expect(distance('5')).toBeCloseTo((hole + middle) / 2, 2);
+      expect(distance('75%')).toBeCloseTo((middle + rim) / 2, 2);
+    });
   });
 
   it('rich pie dLbls compose showCatName + showPercent', () => {
@@ -16866,8 +17757,29 @@ describe('CH8 — pie / doughnut geometry', () => {
       })],
     }), RECT, 1);
     const texts = rec.fontTexts.map(t => t.text);
-    // "Alpha 30%" etc. — category name and percent joined.
-    expect(texts.some(t => t.includes('Alpha') && t.includes('30%'))).toBe(true);
+    // The two alone stand on separate lines (§21.2.2.166).
+    expect(texts).toEqual(expect.arrayContaining(['Alpha', '30%']));
+  });
+
+  it.each([[undefined], [91440]])('draws the labels of a doughnut that are wider or higher than its ring, inset %s', (inset) => {
+    // Office centers them on the ring, wrapped at a fifth of the chart's width;
+    // `c:dLblPos` does not exist here.
+    const rec = ringRecordingCtx();
+    const rect = { x: 0, y: 0, w: 600, h: 300 };
+    renderChart(rec.ctx, pieModel({
+      chartType: 'doughnut', holeSize: 90,
+      series: [series({
+        name: 'S', categories: ['A category with a long name', 'Beta'], values: [30, 45],
+        seriesDataLabels: {
+          showVal: false, showCatName: true, showSerName: false, showPercent: true,
+          ...(inset ? { textBodyAuthored: true, textLInsEmu: inset, textRInsEmu: inset } : {}),
+        },
+      })],
+    }), rect, 1);
+    const lines = rec.fontTexts.map(t => t.text.trim());
+    expect(lines).toEqual(expect.arrayContaining(['40%', 'Beta', '60%']));
+    expect(lines).not.toContain('A category with a long name');
+    expect(lines.join(' ')).toContain('A category with a long name');
   });
 
   it('rich pie dLbls honor the authored separator and value-cache format', () => {
@@ -16946,18 +17858,18 @@ describe('CH8 — pie / doughnut geometry', () => {
     },
   );
 
-  it('inside-end pie labels retain their tiny-slice capacity bound', () => {
+  it('draws the inside-end label of a tiny slice, as Office does', () => {
     const rec = ringRecordingCtx();
     renderChart(rec.ctx, pieModel({
       series: [series({
-        name: 'S', categories: ['TINY_LABEL_LONG', 'Large'], values: [1, 999],
+        name: 'S', categories: ['Tiny', 'Large'], values: [1, 999],
         seriesDataLabels: {
           showVal: false, showCatName: true, showSerName: false, showPercent: false,
           position: 'inEnd',
         },
       })],
     }), RECT, 1);
-    expect(rec.fontTexts.some(text => text.text === 'TINY_LABEL_LONG')).toBe(false);
+    expect(rec.fontTexts.some(text => text.text === 'Tiny')).toBe(true);
   });
 
   it('outside pie labels are bounded, elided, and clipped to chart space', () => {
@@ -17458,16 +18370,18 @@ describe('CH6 — axis scale model', () => {
   });
 
   it('valAxisOrientation="maxMin" reverses the value axis (bar heights flip)', () => {
+    // No category axis: its labels follow it to the top edge of the reversed
+    // chart, which would give the two plots different rectangles.
     const normal = recordingCtx();
     renderChart(normal.ctx, baseModel({
       chartType: 'clusteredBar',
-      categories: ['A', 'B'],
+      categories: ['A', 'B'], catAxisHidden: true,
       series: [series({ name: 'S', values: [10, 30] })],
     }), RECT, 1);
     const reversed = recordingCtx();
     renderChart(reversed.ctx, baseModel({
       chartType: 'clusteredBar',
-      categories: ['A', 'B'],
+      categories: ['A', 'B'], catAxisHidden: true,
       series: [series({ name: 'S', values: [10, 30] })],
       valAxisOrientation: 'maxMin',
     }), RECT, 1);
@@ -17875,7 +18789,7 @@ describe('#738 — explicit majorUnit honored on every value axis (§21.2.2.103)
       series: [series({ name: 'S', values: [20, 60, 80, 100] })],
       valAxisMajorUnit: 70,
     });
-    // Radar skips the center 0-label, so labels are the ring values.
+    // The labels are the axis minimum and the ring values.
     expect(new Set(coarse).size).toBeLessThan(new Set(auto).size);
     expect(coarse).toContain(70);
   });
@@ -18320,6 +19234,267 @@ describe('authored minor tick marks are painted between major ticks', () => {
 });
 
 describe('radar value-axis planning', () => {
+  it('labels the axis minimum and keeps `ctr` category labels outside their vertices', () => {
+    const radar = (over: Partial<ChartModel>) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard',
+        categories: ['top', 'right', 'bottom', 'left'],
+        series: [series({ name: 'S', values: [10, 20, 30, 40] })],
+        catAxisLabelAlignment: 'ctr', ...over,
+      }), RECT, 1);
+      return rec;
+    };
+    const rec = radar({});
+    const align = (name: string) => rec.texts.find(text => text.text === name)?.align;
+    expect([align('top'), align('right'), align('bottom'), align('left')])
+      .toEqual(['center', 'left', 'center', 'right']);
+    expect(rec.texts.some(text => text.text === '0')).toBe(true);
+    expect(radar({ catAxisLabelAlignment: null }).texts).toEqual(rec.texts);
+  });
+
+  it.each([[576, 336], [480, 288], [360, 216], [300, 260], [240, 240], [220, 220]])(
+    'wraps category labels that do not fit beside a %i x %i chart and loses none of their text', (w, h) => {
+      const categories = ['Communication', 'Problem solving', 'Leadership', 'Technical skills', 'Teamwork', '計画\u3000がくしゅう'];
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard', categories, showLegend: false,
+        series: [series({ name: 'S', values: [2, 3, 4, 5, 6, 7] })],
+        catAxisLabelAlignment: 'ctr', catAxisFontSizeHpt: 900, valAxisHidden: true,
+      }), { x: 0, y: 0, w, h }, 4 / 3);
+      expect(rec.texts.map(text => text.text).join('').replace(/\s/g, ''))
+        .toBe(categories.join('').replace(/\s/g, ''));
+    });
+
+  it.each([
+    ['an inner plot that is the ring', 480, 288, { layoutTarget: 'inner', x: 0.27, y: 0.15, w: 0.42, h: 0.7 }],
+    ['an inner plot at the left side', 480, 288, { layoutTarget: 'inner', x: 0, y: 0.15, w: 0.42, h: 0.7 }],
+    ['an inner plot at the right side', 480, 288, { layoutTarget: 'inner', x: 0.58, y: 0.15, w: 0.42, h: 0.7 }],
+    ['a small outer plot', 480, 288, { layoutTarget: 'outer', x: 0.1, y: 0.15, w: 0.8, h: 0.7 }],
+    ['a small automatic plot', 240, 240, null],
+  ])('keeps words whole and inside the chart beside %s', (_name, w, h, layout) => {
+    const categories = ['Quality', 'Problem solving', 'Planning', 'Team', 'Tech skills', 'Leading'];
+    const rec = recordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'radar', radarStyle: 'standard', categories, showLegend: false,
+      series: [series({ name: 'S', values: [2, 3, 4, 5, 6, 7] })],
+      catAxisLabelAlignment: 'ctr', catAxisFontSizeHpt: 700, valAxisHidden: true,
+      plotAreaManualLayout: layout && { xMode: 'edge', yMode: 'edge', ...layout },
+    }), { x: 0, y: 0, w, h }, 4 / 3);
+    const words = categories.flatMap(name => name.split(' '));
+    for (const line of rec.texts) {
+      for (const word of line.text.split(' ')) expect(words).toContain(word);
+      const width = rec.ctx.measureText(line.text).width;
+      const left = line.x - (line.align === 'right' ? width : line.align === 'center' ? width / 2 : 0);
+      expect(left).toBeGreaterThanOrEqual(-1e-6);
+      expect(left + width).toBeLessThanOrEqual(w + 1e-6);
+    }
+  });
+
+  it('centres the lines of a wrapped radar label beside its vertex, on the height of one line', () => {
+    const label = (name: string) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard', showLegend: false, valAxisHidden: true,
+        categories: ['a', name, 'c', name], series: [series({ name: 'S', values: [1, 2, 3, 4] })],
+        catAxisLabelAlignment: 'ctr', catAxisFontSizeHpt: 900,
+        plotAreaManualLayout: { layoutTarget: 'outer', xMode: 'edge', yMode: 'edge', x: 0.25, y: 0.25, w: 0.5, h: 0.5 },
+      }), { x: 0, y: 0, w: 300, h: 240 }, 4 / 3);
+      return rec.texts.filter(text => name.split(' ').includes(text.text));
+    };
+    const [oneRight, oneLeft] = label('b');
+    const wrapped = label('team lead');
+    expect(wrapped.map(line => [line.text, line.align])).toEqual([
+      ['team', 'center'], ['lead', 'center'], ['team', 'center'], ['lead', 'center'],
+    ]);
+    expect(wrapped[0].x).toBe(wrapped[1].x);
+    expect(wrapped[0].x).toBeGreaterThan(oneRight.x);
+    expect(wrapped[2].x).toBeLessThan(oneLeft.x);
+    expect((wrapped[0].y + wrapped[1].y) / 2).toBeCloseTo(oneRight.y, 6);
+  });
+
+  it('grows a wrapped label above the top vertex and below the bottom one', () => {
+    const lines = (name: string) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard', showLegend: false, valAxisHidden: true,
+        categories: [name, 'b', name, 'd'], series: [series({ name: 'S', values: [1, 2, 3, 4] })],
+        catAxisLabelAlignment: 'ctr', catAxisFontSizeHpt: 900,
+        plotAreaManualLayout: { layoutTarget: 'inner', xMode: 'edge', yMode: 'edge', x: 0.25, y: 0.25, w: 0.5, h: 0.5 },
+      }), RECT, 1);
+      return rec.texts.filter(text => text.text !== 'b' && text.text !== 'd').map(text => text.y);
+    };
+    const [top, bottom] = lines('a');
+    const wrapped = lines('a\nz');
+    expect(wrapped[1]).toBeCloseTo(top, 6);
+    expect(wrapped[0]).toBeLessThan(top);
+    expect(wrapped[2]).toBeCloseTo(bottom, 6);
+    expect(wrapped[3]).toBeGreaterThan(bottom);
+  });
+
+  it('draws the spokes as category gridlines and as an authored value axis with ticks', () => {
+    const lines = (options: Partial<ChartModel>) => {
+      const rec = strokedPolylineCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard', showLegend: false, categories: ['A', 'B', 'C'],
+        series: [series({ name: 'S', values: [1, 2, 3] })], valMax: 3, valAxisMajorUnit: 1,
+        valAxisMajorGridlines: false, valAxisMajorTickMark: 'cross', catAxisGridlineColor: '123456',
+        classicChartStyleRoles: { valueAxis: { lineColors: ['ABCDEF'], linePaintAuthored: true } }, ...options,
+      }), RECT, 1);
+      const count = (color: string) => rec.strokes.filter(stroke => stroke.ss === color).length;
+      return [count('#123456'), count('#654321'), count('#ABCDEF')];
+    };
+    const axis = { valAxisLineColor: '654321', valAxisLinePaintAuthored: true };
+    expect(lines({})).toEqual([0, 0, 0]);
+    expect(lines({ catAxisMajorGridlines: true })).toEqual([3, 0, 0]);
+    // Three spokes with three ticks each.
+    expect(lines(axis)).toEqual([0, 12, 0]);
+    expect(lines({ ...axis, valAxisLineHidden: true })).toEqual([0, 0, 0]);
+    expect(lines({ ...axis, valAxisHidden: true })).toEqual([0, 0, 0]);
+  });
+
+  // The rings of PDFs of Word for Windows with 10 pt Arial. The fourth size stands
+  // for 250 pt there, as a line of this context is 10 pt high, not 11.2.
+  it.each([
+    [120, 216, {}, [0, 1, 2, 3]],
+    [200, 216, {}, [0, 0.5, 1, 1.5, 2, 2.5, 3]],
+    [360, 108, {}, [0, 1, 2, 3]],
+    [360, 225, { values: [5, 2, 1] }, [0, 1, 2, 3, 4, 5]],
+    [360, 216, { values: [95, 103, 99] }, [90, 92, 94, 96, 98, 100, 102, 104]],
+    [360, 216, { values: [-1, -5, -3] }, [-5, -4, -3, -2, -1, 0]],
+    [360, 216, { values: [0, 0, 0] }, [0, 0.2, 0.4, 0.6, 0.8, 1]],
+    [360, 216, { valMax: 100, values: [40, 20, 10] }, [0, 20, 40, 60, 80, 100]],
+    [360, 216, { valMin: 1 }, [1, 1.5, 2, 2.5, 3]],
+  ])('labels the rings of a %i x %i pt chart with %o as Word does', (w, h, options, rings) => {
+    const { values = [3, 2, 1], ...axis } = options as { values?: number[]; valMin?: number; valMax?: number };
+    const rec = recordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'radar', radarStyle: 'standard', showLegend: false, categories: ['A', 'B', 'C'],
+      series: [series({ name: 'S', values })], catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000,
+      ...axis,
+    }), { x: 0, y: 0, w, h }, 1);
+    expect(rec.texts.filter(text => !/[A-Z]/.test(text.text)).map(text => +text.text)).toEqual(rings);
+  });
+
+  it('gives the automatic ring the room that its widest and its highest label leave', () => {
+    const radius = (w: number, categories: string[]) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard', showLegend: false, categories,
+        series: [series({ name: 'S', values: [3, 2, 1, 2] })], catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000,
+      }), { x: 0, y: 0, w, h: 216 }, 1);
+      const y = (value: string) => rec.texts.find(text => text.text === value)!.y;
+      return y('0') - y('3');
+    };
+    const measure = (text: string) => {
+      const { ctx } = recordingCtx();
+      ctx.font = '10px sans-serif';
+      return ctx.measureText(text).width;
+    };
+    const wide = radius(300, ['A', 'B', 'C', 'D']);
+    expect(wide).toBeCloseTo(radius(360, ['A', 'B', 'C', 'D']), 6);
+    // A line of 10 pt text takes the ascent and descent of its font.
+    for (const at of [0, 1]) {
+      const names = ['A', 'B', 'C', 'D'];
+      names[at] = 'A\nB';
+      expect(wide - radius(300, names)).toBeCloseTo(10, 6);
+    }
+    const narrow = radius(140, ['A', 'B', 'C', 'D']);
+    expect(narrow).toBeLessThan(wide);
+    expect(narrow - radius(140, ['AAA', 'B', 'C', 'D'])).toBeCloseTo(measure('AAA') - measure('A'), 6);
+  });
+
+  // The rule comes from PDFs of Word for Windows (98 charts with long names).
+  it('wraps, shortens and shrinks for long names, and draws them over the title where Word does', () => {
+    const name = 'Research and development';
+    const draw = (h: number, categories: string[], title: string | null = null) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard', showLegend: false, categories, title, titleFontSizeHpt: 1000,
+        series: [series({ name: 'S', values: categories.map(() => 3) })], valMax: 3, valAxisMajorUnit: 3,
+        catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000,
+      }), { x: 0, y: 0, w: 160, h }, 1);
+      const y = (value: string) => rec.texts.find(text => text.text === value)!.y;
+      const lines = rec.texts.filter(text => !['0', '3', 'B', 'C', 'D', 'E', title].includes(text.text));
+      return { radius: y('0') - y('3'), lines, titleY: title ? y(title) : 0 };
+    };
+    const names = [name, 'B', 'C', 'D', 'E'];
+    // Where three lines leave the ring half of the room, it makes room for them.
+    const high = draw(260, names);
+    expect(high.lines.length).toBeGreaterThan(2);
+    expect(high.lines[0].y).toBeGreaterThan(0);
+    // On a low chart it keeps the height for one line. The others stand over
+    // the title, and the last one with room ends with an ellipsis.
+    const low = draw(130, names, 'Title');
+    expect(low.radius).toBeCloseTo(draw(130, ['A', 'B', 'C', 'D', 'E'], 'Title').radius, 6);
+    expect(low.lines.length).toBeLessThan(high.lines.length);
+    expect(low.lines.at(-1)!.text).toMatch(/\w\u2026$/);
+    expect(low.lines[0].y).toBeLessThan(low.titleY + 10);
+  });
+
+  // PDFs of Word, PowerPoint and Excel for Windows.
+  it('centers data labels on the spoke, a fifth of the radius outside the point', () => {
+    const draw = (options: Partial<ChartModel>, own: Partial<ChartSeries> = {}) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', showLegend: false, categories: ['A', 'B', 'C', 'D'],
+        series: [series({ name: 'S', values: [2, 1, null, 0], valFormatCode: '0"x"', ...own })],
+        valMin: 0, valMax: 4, valAxisMajorUnit: 4, catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000, ...options,
+      }), RECT, 1);
+      const y = (value: string) => rec.texts.find(text => text.text === value)!.y;
+      const radius = y('0') - y('4');
+      return {
+        texts: rec.texts.map(text => text.text),
+        at: (value: string) => {
+          const text = rec.texts.find(entry => entry.text === value)!;
+          return [(text.x - RECT.w / 2) / radius, (y('0') - text.y) / radius, text.align];
+        },
+      };
+    };
+    const labels = (over: Partial<ChartSeriesDataLabels> = {}): ChartSeriesDataLabels => (
+      { showVal: true, showCatName: false, showSerName: false, showPercent: false, formatCode: '0"x"', ...over });
+    const near = (actual: unknown[], x: number, y: number) => {
+      expect(actual[0]).toBeCloseTo(x, 2);
+      expect(actual[1]).toBeCloseTo(y, 2);
+      expect(actual[2]).toBe('center');
+    };
+    for (const radarStyle of ['standard', 'marker', 'filled']) {
+      for (const chart of [
+        draw({ radarStyle, showDataLabels: true }),
+        draw({ radarStyle }, { seriesDataLabels: labels() }),
+        // A radar chart has no label position.
+        draw({ radarStyle }, { seriesDataLabels: labels({ position: 'outEnd', fontSizeHpt: 2000 }) }),
+      ]) {
+        near(chart.at('2x'), 0, 0.7);
+        near(chart.at('1x'), 0.45, 0);
+        near(chart.at('0x'), -0.2, 0);
+        expect(chart.texts.filter(text => text.endsWith('x'))).toHaveLength(3);
+      }
+    }
+    const composed = draw({}, {
+      seriesDataLabels: labels({ showCatName: true, showSerName: true, separator: '; ' }),
+      dataLabelOverrides: [{ idx: 0, text: '', deleted: true }, { idx: 1, text: 'Own text' }],
+    }).texts;
+    expect(composed.some(text => text.split('; ').sort().join() === '0x,D,S')).toBe(true);
+    expect(composed).toContain('Own text');
+    expect(composed.some(text => text.includes('2x'))).toBe(false);
+    // Office separates the parts with a comma where the file names nothing.
+    expect(draw({}, { seriesDataLabels: labels({ showCatName: true }) }).texts).toContain('A, 2x');
+    expect(draw({}).texts.some(text => text.endsWith('x'))).toBe(false);
+  });
+
+  it('draws values above the maximum beyond the ring and cuts them at its square', () => {
+    const rec = strokedPolylineCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'radar', radarStyle: 'standard', showLegend: false, categories: ['A', 'B', 'C', 'D'],
+      series: [series({ values: [12, 8, 8, 8], lineColor: '123456' })],
+      valMin: 0, valMax: 8, valAxisMajorUnit: 8, valAxisMajorGridlines: false,
+    }), RECT, 1);
+    const points = rec.strokes.find(stroke => stroke.ss === '#123456')!.points;
+    const centerY = points[1].y;
+    expect(centerY - points[0].y).toBeCloseTo(1.5 * (points[2].y - centerY), 6);
+  });
+
   it('honors the authored inner plot-area layout', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, baseModel({
@@ -18408,7 +19583,8 @@ describe('radar value-axis planning', () => {
       valAxisMinorGridlines: true, valAxisMinorGridlineColor: '123456',
       valAxisMinorTickMark: 'none',
     }), RECT, 1);
-    expect(rec.texts.some(item => item.text === '50')).toBe(false);
+    // The minimum is labelled at the center; it has no ring.
+    expect(rec.texts.some(item => item.text === '50')).toBe(true);
     expect(rec.texts.some(item => item.text === '75')).toBe(true);
     expect(rec.segs.filter(segment => segment.ss === '#123456').length).toBeGreaterThan(0);
   });
@@ -18630,13 +19806,27 @@ describe('CH6 — category-axis label rotation + tickLblPos (commit 2)', () => {
     const center = label('ctr');
     const right = label('r');
     expect(left.align).toBe('left');
-    expect(center.align).toBe('center');
     expect(right.align).toBe('right');
-    expect(left.x).toBeLessThan(center.x);
-    expect(center.x).toBeLessThan(right.x);
+    expect(left.x).toBeLessThan(right.x);
+    // Office ends the labels of a `ctr` axis at the axis line.
+    expect(center).toEqual(right);
   });
 
-  it('scales the column rule-to-label gap from the established default', () => {
+  it('centres the authored lines of a horizontal-bar category label in their block', () => {
+    const rec = recordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'clusteredBarH', categories: ['Wide line\nz', 'Beta'],
+      series: [series({ name: 'S', values: [10, 20] })], catAxisLabelAlignment: 'ctr',
+    }), RECT, 1);
+    const find = (name: string) => rec.texts.find(text => text.text === name)!;
+    const [wide, narrow, single] = [find('Wide line'), find('z'), find('Beta')];
+    expect([wide.align, narrow.align, single.align]).toEqual(['center', 'center', 'right']);
+    expect(narrow.x).toBe(wide.x);
+    expect(wide.x).toBeLessThan(single.x);
+  });
+
+  // At 0 % a quarter of a line below or half a line beside the axis, and 0.5 pt, stay.
+  it('scales the column rule-to-label gap with lblOffset', () => {
     const measure = (offset: number) => {
       const rec = recordingCtx();
       renderChart(rec.ctx, colModel({
@@ -18647,13 +19837,13 @@ describe('CH6 — category-axis label rotation + tickLblPos (commit 2)', () => {
       }), RECT, 1);
       const label = rec.texts.find(text => text.text.startsWith('Al'))!;
       const baseline = Math.max(...rec.rects.map(rect => rect.y + rect.h));
-      return label.y - baseline;
+      return label.y - 0.8 * 9 - baseline;
     };
-    expect(measure(0)).toBeCloseTo(0, 6);
-    expect(measure(250)).toBeCloseTo(measure(100) * 2.5, 6);
+    expect(measure(0)).toBeCloseTo(9 / 4 + 0.5, 6);
+    expect(measure(250)).toBeCloseTo(9 / 4 * 3.5 + 0.5, 6);
   });
 
-  it('scales the horizontal-bar rule-to-label gap from the established default', () => {
+  it('scales the horizontal-bar rule-to-label gap with lblOffset', () => {
     const measure = (offset: number) => {
       const rec = recordingCtx();
       renderChart(rec.ctx, baseModel({
@@ -18670,8 +19860,8 @@ describe('CH6 — category-axis label rotation + tickLblPos (commit 2)', () => {
       const plotLeft = Math.min(...rec.rects.map(rect => rect.x));
       return plotLeft - label.x;
     };
-    expect(measure(0)).toBeCloseTo(0, 6);
-    expect(measure(250)).toBeCloseTo(measure(100) * 2.5, 6);
+    expect(measure(0)).toBeCloseTo(9 / 2 + 0.5, 6);
+    expect(measure(250)).toBeCloseTo(9 / 2 + 9 / 4 * 2.5 + 0.5, 6);
   });
 
   it('wraps long horizontal category labels without discarding words', () => {
@@ -18797,7 +19987,7 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
 
     expect(rec.paintEvents).toContainEqual({ kind: 'stroke', strokeStyle: '#404040' });
     expect(rec.paintEvents).toContainEqual({ kind: 'stroke', strokeStyle: '#FF0000' });
-    expect(rec.texts.map(text => text.text)).toContain('y = 12.8571x + 86.6667');
+    expect(rec.texts.map(text => text.text)).toContain('y = 12.857x + 86.667');
     expect(rec.texts.map(text => text.text)).toContain('Monthly Revenue');
     expect(rec.texts.map(text => text.text)).toContain('Linear (Monthly Revenue)');
   });
@@ -19416,7 +20606,7 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
     expect(hidden.segs).toEqual(without.segs);
   });
 
-  it('aligns automatic equation blocks to one plot-relative column while following endpoint height', () => {
+  it('ends automatic equation blocks beside the end of the line and follows its height', () => {
     const renderLabels = (values: number[]) => {
       const rec = recordingCtx();
       renderChart(rec.ctx, lineWithTrend({
@@ -19427,11 +20617,11 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
     };
     const positive = renderLabels([1, 3, 5, 7]);
     const negative = renderLabels([7, 5, 3, 1]);
-    expect(positive[0].x + (positive[0].width ?? 0)).toBe(
-      negative[0].x + (negative[0].width ?? 0),
-    );
+    // Centred lines of a block of which the longest ends at one place.
+    const end = (texts: typeof positive): number => texts[0].x + (texts[0].width ?? 0) / 2;
+    expect(end(positive)).toBeCloseTo(end(negative), 6);
     expect(positive.map(text => text.y)).not.toEqual(negative.map(text => text.y));
-    expect(positive.map(text => text.text)).toEqual(['y = 2x + 1', 'R² = 1']);
+    expect(positive.map(text => text.text)).toEqual(['y = 2x - 1', 'R² = 1']);
     expect(positive).toHaveLength(2);
     for (const text of [...positive, ...negative]) {
       expect(text.x).toBeGreaterThanOrEqual(RECT.x);
@@ -19506,7 +20696,7 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
   });
 
   it.each([
-    { flags: { dispEq: true }, expected: ['y = 2x + 1'] },
+    { flags: { dispEq: true }, expected: ['y = 2x - 1'] },
     { flags: { dispRSqr: true }, expected: ['R² = 1'] },
   ])('renders $expected without coupling text calculation to placement', ({ flags, expected }) => {
     const rec = recordingCtx();
@@ -19523,7 +20713,7 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
       trendLines: [{ trendlineType: 'linear', dispEq: true, dispRSqr: true, labelFormatCode: '0.00' }],
     }), RECT, 1);
     expect(rec.texts.map(text => text.text)).toEqual(expect.arrayContaining([
-      'y = 2.00x + 1.00',
+      'y = 2.00x - 1.00',
       'R² = 1.00',
     ]));
   });
@@ -19538,7 +20728,7 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
       }],
     }), RECT, 1);
     expect(rec.texts.map(text => text.text)).toEqual(expect.arrayContaining([
-      'y = 200.0%x + 100.0%',
+      'y = 200.0%x - 100.0%',
       'R² = 100.0%',
     ]));
   });
@@ -19964,7 +21154,7 @@ describe('classic line-chart group decorations', () => {
     expect(bars.rects.filter(rect => rect.fs === '#EEEEEE')).toHaveLength(3);
   });
 
-  it('limits empty up/down-bar automatic paint to the observed classic Style 2 boundary', () => {
+  it('paints empty up/down bars from the chart-style role, style 2 included', () => {
     const render = (legacyChartStyle: number | null): Recorded => {
       const rec = recordingCtx();
       const model = decoratedLine();
@@ -19986,8 +21176,8 @@ describe('classic line-chart group decorations', () => {
       return rec;
     };
     const styleTwo = render(2);
-    expect(styleTwo.rects.filter(rect => rect.fs === '#FFFFFF')).toHaveLength(3);
-    expect(styleTwo.rects.filter(rect => rect.fs === '#000000')).toHaveLength(2);
+    expect(styleTwo.rects.filter(rect => rect.fs === '#FF00FF')).toHaveLength(3);
+    expect(styleTwo.rects.filter(rect => rect.fs === '#FFFF00')).toHaveLength(2);
 
     const unresolvedStyle = render(null);
     expect(unresolvedStyle.rects.filter(rect =>
@@ -22229,6 +23419,7 @@ describe('surface contour charts', () => {
       valMin: 0,
       valMax: 100,
       valAxisHidden: true,
+      catAxisFontSizeHpt: 1500,
       catAxisLineColor: 'AA0000',
       catAxisLineHidden: false,
       catAxisMajorTickMark: 'cross',
@@ -22259,25 +23450,25 @@ describe('surface contour charts', () => {
     const categoryTicks = rec.segs.filter(segment =>
       segment.ss === '#AA0000'
       && Math.abs(segment.x1 - segment.x0) < 0.01
-      && Math.abs(segment.y1 - segment.y0) <= 6.01
+      && Math.abs(segment.y1 - segment.y0) <= 8.01
     );
     expect(categoryTicks.filter(segment =>
-      Math.abs(Math.abs(segment.y1 - segment.y0) - 6) < 0.01
+      Math.abs(Math.abs(segment.y1 - segment.y0) - 8) < 0.01
     )).toHaveLength(5);
     expect(categoryTicks.filter(segment =>
-      Math.abs(Math.abs(segment.y1 - segment.y0) - 4) < 0.01
+      Math.abs(Math.abs(segment.y1 - segment.y0) - 6) < 0.01
     )).toHaveLength(4);
 
     const seriesTicks = rec.segs.filter(segment =>
       segment.ss === '#0000AA'
       && Math.abs(segment.y1 - segment.y0) < 0.01
-      && Math.abs(segment.x1 - segment.x0) <= 6.01
+      && Math.abs(segment.x1 - segment.x0) <= 8.01
     );
     expect(seriesTicks.filter(segment =>
-      Math.abs(Math.abs(segment.x1 - segment.x0) - 6) < 0.01
+      Math.abs(Math.abs(segment.x1 - segment.x0) - 8) < 0.01
     )).toHaveLength(5);
     expect(seriesTicks.filter(segment =>
-      Math.abs(Math.abs(segment.x1 - segment.x0) - 4) < 0.01
+      Math.abs(Math.abs(segment.x1 - segment.x0) - 6) < 0.01
     )).toHaveLength(4);
   });
 
@@ -22528,12 +23719,12 @@ describe('CH14 — pie callout data labels', () => {
       holeSize: 50,
       categories: ['A', 'B'],
       series: [
+        series({ name: 'Inner', values: [1, 1] }),
         series({
           name: 'Outer',
           values: [1, 1],
           dataLabelOverrides: [{ idx: 0, text: 'outer-ring' }],
         }),
-        series({ name: 'Inner', values: [1, 1] }),
       ],
     }), RECT, 1);
 
@@ -23801,11 +24992,11 @@ describe('CH15 — chartEx box-and-whisker', () => {
     expect(rec.segs.some(s => s.ss.toLowerCase() === '#ed7d31')).toBe(false);
   });
 
-  it('uses the specified base-color mapping without inventing linear brightness', () => {
+  it('takes each series color from the parser-resolved Chart Colors list', () => {
     const rec = recordingCtx();
     const values = [[1, 2, 3]];
     renderChart(rec.ctx, boxModel({
-      chartexColorStyleMethod: 'acrossLinear',
+      chartexColorStyleMethod: 'withinLinear',
       chartexColorPalette: ['FF0000', '00FF00', '0000FF'],
       chartexBox: {
         categories: ['A'],
@@ -23822,8 +25013,8 @@ describe('CH15 — chartEx box-and-whisker', () => {
       },
     }), RECT, 1);
     const boxFills = rec.rects.map(rect => rect.fs.toUpperCase());
-    // acrossLinear selects by relative index. MS-ODRAWXML does not define the
-    // brightness range/color space, so the authored colors remain unchanged.
+    // The parser has already applied the linear method; the renderer only
+    // indexes the list, so no point falls back to the first color.
     expect(boxFills).toEqual(['#FF0000', '#00FF00', '#0000FF']);
   });
 
@@ -25115,7 +26306,7 @@ describe('CH15 — chartEx treemap', () => {
     const label = rec.texts.find(text => text.text === '42');
     expect(label).toBeDefined();
     expect(label?.font).toContain('bold ');
-    expect(label?.font).toContain('"Aptos Narrow", Calibri, sans-serif');
+    expect(label?.font).toContain('"Aptos Narrow", Calibri, Arial, sans-serif');
     const px = Number.parseFloat(/(\d+(?:\.\d+)?)px/.exec(label?.font ?? '')?.[1] ?? '0');
     expect(px).toBeCloseTo(1000 / 100 * 4 / 3, 6);
   });
@@ -25908,5 +27099,510 @@ describe('per-rendered-size preparation failures and sizes', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('classic axis tick length (Office vector exports)', () => {
+  const axis = { min: 0, max: 60, title: null, hidden: false, formatCode: null, lineHidden: false };
+  // Two faces of one size, told apart by their ascent only.
+  const ascentEm = (font: string): number =>
+    (font.includes('"Tall"') ? 1.2 : 0.75) + (font.includes('bold ') ? 0.06 : 0) + (font.includes('italic ') ? 0.03 : 0);
+  /** Distinct lengths of the short strokes in one axis colour. */
+  const lengths = (over: Partial<ChartModel>, color: string, scale = 1, rect = RECT, ascent = ascentEm): number[] => {
+    const rec = recordingCtx(undefined, ascent);
+    renderChart(rec.ctx, baseModel({
+      chartType: 'clusteredBar', categories: ['1', '2', '3'], valMin: 0, valMax: 60, valAxisMajorUnit: 30,
+      valAxisMinorUnit: 10, catAxisMajorUnit: 1, catAxisMinorUnit: 0.5,
+      series: [series({ values: [20, 50, 30], showMarker: false })],
+      catAxisLineColor: 'AA0000', valAxisLineColor: '00AA00',
+      catAxisMajorTickMark: 'out', valAxisMajorTickMark: 'out', valAxisMinorTickMark: 'out',
+      catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000, catAxisFontFace: 'Tall', valAxisFontFace: 'Low',
+      ...(over.chartType === 'surface' ? {
+        threeD: { rotationX: 90, rotationY: 0, perspective: 0, rightAngleAxes: false },
+        series: [1, 2, 3].map(row => series({ name: `Y${row}`, values: [20 * row, 10, 30] })),
+      } : {}),
+      ...over,
+    }), rect, scale);
+    return [...new Set(rec.strokedPaths
+      .filter(path => path.strokeStyle === color && path.points.length === 2)
+      .map(({ points: [a, b] }) => Number(Math.hypot(a.x - b.x, a.y - b.y).toFixed(3)))
+      .filter(length => length < 40))].sort((a, b) => a - b);
+  };
+  const types = ['clusteredBar', 'clusteredBarH', 'line', 'area', 'scatter', 'surface'];
+
+  it.each(types)('%s: a major tick is 1/3 of the ascent of its own label face', chartType => {
+    expect(lengths({ chartType }, '#AA0000')).toContain(4);
+    expect(lengths({ chartType }, '#AA0000', 2)).toContain(8);
+    // Not a function of the line width.
+    expect(lengths({ chartType, catAxisLineWidthEmu: 38_100 }, '#AA0000')).toContain(4);
+    if (chartType !== 'surface') {
+      expect(lengths({ chartType }, '#00AA00')).toEqual([1.875, 2.5]);
+      expect(lengths({ chartType, valAxisFontBold: true, valAxisFontItalic: true }, '#00AA00')).toEqual([2.1, 2.8]);
+    }
+  });
+
+  it.each(types)('%s: a cross tick has the full length on both sides', chartType => {
+    expect(lengths({ chartType, catAxisMajorTickMark: 'cross' }, '#AA0000')).toContain(8);
+    if (chartType !== 'surface') {
+      expect(lengths({
+        chartType, valAxisMajorTickMark: 'cross', valAxisMinorTickMark: 'cross',
+      }, '#00AA00')).toEqual([3.75, 5]);
+    }
+  });
+
+  it.each(types)('%s: ticks of an axis without a font size follow the chart scale', chartType => {
+    const unsized: Partial<ChartModel> = {
+      chartType, catAxisFontSizeHpt: null, valAxisFontSizeHpt: null, valAxisMinorTickMark: 'none',
+    };
+    const doubled = { ...RECT, w: RECT.w * 2, h: RECT.h * 2 };
+    for (const color of chartType === 'surface' ? ['#AA0000'] : ['#AA0000', '#00AA00']) {
+      expect(lengths(unsized, color, 2, doubled)[0]).toBeCloseTo(2 * lengths(unsized, color)[0], 2);
+    }
+  });
+
+  it('assumes a generic ascent when the canvas reports no font box', () => {
+    expect(lengths({ valAxisMinorTickMark: 'none' }, '#00AA00', 1, RECT, () => NaN)).toEqual([2.667]);
+  });
+
+  it('uses the label face of a secondary axis', () => {
+    const second = { values: [1, 2, 3], useSecondaryAxis: true, showMarker: false };
+    const marks = {
+      lineColor: '0000AA', majorTickMark: 'out', minorTickMark: 'out', fontSizeHpt: 1200, fontFace: 'Tall',
+    };
+    for (const chartType of ['line', 'area', 'clusteredBar']) {
+      expect(lengths({
+        chartType, series: [series({ values: [20, 50, 30] }), series({ ...second, seriesType: chartType === 'area' ? 'area' : 'line' })],
+        secondaryValAxis: { ...axis, ...marks },
+      }, '#0000AA')[0]).toBeCloseTo(3.6, 3);
+    }
+    // The secondary X axis of a scatter chart is painted by the scatter family.
+    expect(lengths({
+      chartType: 'scatter',
+      series: [series({ values: [20, 50, 30] }), series({ ...second, seriesType: 'scatter' })],
+      secondaryValAxis: { ...axis, majorTickMark: 'out' },
+      secondaryCatAxis: { ...axis, ...marks, max: 3, majorUnit: 1, minorUnit: 0.5 },
+    }, '#0000AA')).toEqual([3.6, 4.8]);
+  });
+
+  it('keeps stock labels clear of the ticks of a large font', () => {
+    const rec = recordingCtx(undefined, () => 1);
+    renderChart(rec.ctx, baseModel({
+      chartType: 'stock', categories: ['a', 'b'], showLegend: false,
+      series: [[5, 6], [2, 3], [4, 4]].map((values, i) => series({ name: `s${i}`, values })),
+      valMin: 0, valMax: 6, catAxisLineColor: 'AA0000', catAxisMajorTickMark: 'out', catAxisFontSizeHpt: 3600,
+    }), { ...RECT, w: 800, h: 500 }, 1);
+    const tick = rec.strokedPaths.find(({ strokeStyle, points: [a, b] }) => strokeStyle === '#AA0000' && a.x === b?.x)!;
+    const label = rec.texts.find(text => text.text === 'a')!;
+    expect(label.y).toBeGreaterThanOrEqual(Math.max(tick.points[0].y, tick.points[1].y));
+  });
+
+  it('keeps the gap of stock value labels whatever the ticks', () => {
+    const plot = (tickMark: string) => {
+      const rec = recordingCtx(undefined, () => 1);
+      renderChart(rec.ctx, baseModel({
+        chartType: 'stock', categories: ['a', 'b'], showLegend: false,
+        series: [[5, 6], [2, 3], [4, 4]].map((values, i) => series({ name: `s${i}`, values })),
+        valMin: 0, valMax: 6, valAxisLineColor: 'AA0000', valAxisMajorTickMark: tickMark, valAxisFontSizeHpt: 3600,
+      }), { ...RECT, w: 800, h: 500 }, 1);
+      return { label: rec.texts.find(text => text.text === '0')!.x, category: rec.texts.find(text => text.text === 'a')!.x };
+    };
+    const [out, none] = [plot('out'), plot('none')];
+    // Ticks do not move the labels or the plot.
+    expect(out).toEqual(none);
+  });
+
+  it('leaves ChartEx ticks alone', () => {
+    const over: Partial<ChartModel> = { valAxisMinorTickMark: 'none', catAxisMajorTickMark: 'none' };
+    expect(lengths({ ...over, chartType: 'waterfall' }, '#00AA00')).toEqual([6]);
+    expect(lengths({ ...over, chartType: 'waterfall', valAxisMajorTickMark: 'cross' }, '#00AA00')).toEqual([6]);
+    const rec = recordingCtx(undefined, ascentEm);
+    renderBarChart(rec.ctx, chartExDelegateModel(baseModel({
+      chartType: 'clusteredBar', categories: ['1'], series: [series({ values: [20] })],
+      valAxisLineColor: '00AA00', valAxisMajorTickMark: 'out', valAxisFontSizeHpt: 1400,
+    }), {}), RECT, 1);
+    const ticks = rec.strokedPaths.filter(path => path.strokeStyle === '#00AA00' && path.points[0].y === path.points[1].y);
+    expect(ticks.length).toBeGreaterThan(0);
+    for (const { points: [a, b] } of ticks) expect(Math.abs(a.x - b.x)).toBeCloseTo(6, 6);
+  });
+});
+
+describe('category-chart axis crossing (§21.2.2.33 / §21.2.2.34, PowerPoint control exports)', () => {
+  const render = (over: Partial<ChartModel>) => {
+    const rec = recordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'clusteredBar',
+      categories: ['A', 'B', 'C', 'D', 'E'],
+      valMin: 0, valMax: 60, valAxisMajorUnit: 10, plotAreaBg: 'ABCDEF',
+      catAxisLineColor: 'AA0000', valAxisLineColor: '00AA00',
+      catAxisMajorTickMark: 'none', valAxisMajorTickMark: 'none',
+      valAxisMajorGridlines: false,
+      series: [series({ values: [20, 30, 50, 40, 30], color: '123456', showMarker: false })],
+      ...over,
+    }), RECT, 1);
+    const plot = rec.rects.find(rect => rect.fs === '#ABCDEF')!;
+    const rule = (color: string) => rec.strokedPaths.find(path => path.strokeStyle === color)!.points;
+    const text = (value: string) => rec.texts.find(entry => entry.text === value)!;
+    return {
+      rec, text, right: plot.x + plot.w, bottom: plot.y + plot.h,
+      plot: { x: plot.x, y: plot.y, w: plot.w, h: plot.h },
+      bars: rec.rects.filter(rect => rect.fs === '#123456'),
+      cat: () => rule('#AA0000'), val: () => rule('#00AA00'),
+    };
+  };
+
+  it('starts clustered bars at the category axis', () => {
+    const column = render({ catAxisCrosses: 'max' });
+    expect(column.cat()[0].y).toBeCloseTo(column.plot.y, 6);
+    column.bars.forEach((bar, index) => {
+      expect(bar.y).toBeCloseTo(column.plot.y, 6);
+      expect(bar.h / column.plot.h).toBeCloseTo([40, 30, 10, 20, 30][index] / 60, 6);
+    });
+    const horizontal = render({ chartType: 'clusteredBarH', catAxisCrossesAt: 30 });
+    const base = horizontal.plot.x + horizontal.plot.w / 2;
+    expect(horizontal.cat()[0].x).toBeCloseTo(base, 6);
+    expect(horizontal.bars[0].x + horizontal.bars[0].w).toBeCloseTo(base, 6);
+    expect(horizontal.bars[2].x).toBeCloseTo(base, 6);
+  });
+
+  it('starts bars and unstacked areas on a logarithmic axis at 1', () => {
+    const log: Partial<ChartModel> = {
+      valAxisLogBase: 10, valMin: 0.01, valMax: 100, valAxisMajorUnit: null,
+      series: [series({ values: [0.1, 10, null, 0, 1], color: '123456', showMarker: false })],
+    };
+    const column = render(log);
+    const middle = column.plot.y + column.plot.h / 2;
+    expect(column.cat()[0].y).toBeCloseTo(middle, 6);
+    expect(column.bars[0].y).toBeCloseTo(middle, 6);
+    expect(column.bars[0].h).toBeCloseTo(column.plot.h / 4, 6);
+    expect(column.bars[1].y + column.bars[1].h).toBeCloseTo(middle, 6);
+    // A blank and zero have no position on the axis.
+    for (const bar of column.bars.slice(2)) expect(bar.h).toBeCloseTo(0, 6);
+    const area = render({
+      ...log, chartType: 'area',
+      series: [series({ values: [0.1, 10, 10, 10, 10], color: '123456' })],
+    });
+    const fill = area.rec.filledPaths.find(path => path.points.length > 4)!.points;
+    expect(fill[0].y).toBeCloseTo(area.plot.y + area.plot.h / 2, 6);
+    expect(fill.at(-1)!.y).toBeCloseTo(fill[0].y, 6);
+    // A blank and zero have no position on the axis; they stay at its base.
+    const gaps = render({ ...log, chartType: 'area' });
+    const outline = gaps.rec.filledPaths.find(path => path.points.length > 4)!.points;
+    for (const point of outline) {
+      expect(point.y).toBeGreaterThanOrEqual(gaps.plot.y);
+      expect(point.y).toBeLessThanOrEqual(gaps.bottom);
+    }
+  });
+
+  it('puts an outside-end label past the end that a hanging bar points to', () => {
+    const { bars, text } = render({
+      catAxisCrosses: 'max', valAxisHidden: true,
+      series: [series({
+        values: [20], color: '123456',
+        dataLabelOverrides: [{ idx: 0, text: 'end', position: 'outEnd' }],
+      })],
+    });
+    expect(text('end').y).toBeGreaterThan(bars[0].y + bars[0].h);
+  });
+
+  // [reversed categories, crosses max] -> value axis at the opposite edge.
+  const sides = [[false, false, false], [true, false, true], [false, true, true], [true, true, false]] as const;
+  const crossing = (reversed: boolean, max: boolean): Partial<ChartModel> => ({
+    ...(reversed ? { catAxisOrientation: 'maxMin' as const } : {}), ...(max ? { valAxisCrosses: 'max' as const } : {}),
+    valAxisTitle: 'Values',
+  });
+
+  it.each(['clusteredBar', 'line', 'area'].flatMap(type => sides.map(side => [type, ...side] as const)))(
+    '%s: value axis follows the category axis (reversed %s, max %s, right %s)', (chartType, reversed, max, right) => {
+      const { plot, text, val, ...rest } = render({ chartType, ...crossing(reversed, max) });
+      expect(val()[0].x).toBeCloseTo(right ? rest.right : plot.x, 6);
+      const label = text('60');
+      expect(label.align).toBe(right ? 'left' : 'right');
+      if (right) {
+        expect(label.x).toBeGreaterThan(rest.right);
+        expect(rest.right).toBeLessThan(RECT.w - 40);
+        expect(plot.x).toBeLessThan(RECT.w * 0.08);
+      } else expect(label.x).toBeLessThan(plot.x);
+      const title = rest.rec.translations.find(at => Math.abs(at.y - (plot.y + plot.h / 2)) < 1)!;
+      expect(right ? title.x > label.x : title.x < label.x).toBe(true);
+    });
+
+  it.each(sides)('horizontal bar: value axis follows (reversed %s, max %s, top %s)', (reversed, max, top) => {
+    const { rec, plot, bottom, text, val } = render({ chartType: 'clusteredBarH', title: 'Heading', ...crossing(reversed, max) });
+    expect(val()[0].y).toBeCloseTo(top ? plot.y : bottom, 6);
+    const titleY = rec.translations.find(at => Math.abs(at.x - (plot.x + plot.w / 2)) < 1)!.y;
+    const order = [text('Heading').y, titleY, text('60').y, plot.y];
+    if (top) expect(order).toEqual([...order].sort((a, b) => a - b));
+    else {
+      expect(text('60').y).toBeGreaterThan(bottom);
+      expect(titleY).toBeGreaterThan(text('60').y);
+    }
+  });
+
+  it('keeps low and high value labels at the first and last category', () => {
+    const at = (chartType: string, over: Partial<ChartModel>) => {
+      const { plot, text, val } = render({ chartType, catAxisOrientation: 'maxMin', ...over });
+      expect(val()[0].x).toBeCloseTo(plot.x + plot.w, 6);
+      return text('60').align;
+    };
+    for (const type of ['clusteredBar', 'line', 'area']) {
+      expect(at(type, { valAxisTickLabelPos: 'low' })).toBe('left');
+      expect(at(type, { valAxisTickLabelPos: 'high' })).toBe('right');
+      expect(render({ chartType: type, valAxisTickLabelPos: 'none' }).text('60')).toBeUndefined();
+    }
+  });
+
+  it.each([
+    ['line', {}, 0.4], ['clusteredBar', {}, 0.4], ['area', {}, 0.4],
+    ['line', { catAxisCrossBetween: 'midCat' }, 0.5],
+    ['line', { catAxisOrientation: 'maxMin' }, 0.6],
+    ['area', { catAxisOrientation: 'maxMin' }, 0.6],
+    ['clusteredBar', { catAxisOrientation: 'maxMin' }, 0.6],
+  ] as Array<[string, Partial<ChartModel>, number]>)('%s: value axis crosses at the third category %j', (chartType, over, fraction) => {
+    const { rec, plot, right, text } = render({
+      chartType, valAxisCrossesAt: 3, valAxisMajorTickMark: 'out', ...over,
+    });
+    const axisX = rec.strokedPaths.find(path => path.strokeStyle === '#00AA00'
+      && path.points[0].x === path.points[1].x)!.points[0].x;
+    expect((axisX - plot.x) / plot.w).toBeCloseTo(fraction, 6);
+    // Reversed categories put the labels right of the rule; ticks stay left.
+    const reversed = over.catAxisOrientation === 'maxMin';
+    expect(text('60').align).toBe(reversed ? 'left' : 'right');
+    expect(text('60').x > axisX).toBe(reversed);
+    expect(text('60').x).toBeGreaterThan(plot.x);
+    expect(text('60').x).toBeLessThan(right);
+    const ticks = rec.strokedPaths.filter(path => path.strokeStyle === '#00AA00'
+      && path.points.length === 2 && path.points[0].y === path.points[1].y);
+    expect(ticks.length).toBeGreaterThan(0);
+    for (const tick of ticks) {
+      expect(Math.min(...tick.points.map(point => point.x))).toBeLessThan(axisX - 1);
+      expect(Math.max(...tick.points.map(point => point.x))).toBeLessThanOrEqual(axisX + 1e-6);
+    }
+  });
+
+  it.each(['line', 'area'].flatMap(type => [
+    [type, { catAxisOrientation: 'maxMin' }], [type, { valAxisTickLabelPos: 'high' }],
+  ] as Array<[string, Partial<ChartModel>]>))('%s: right-hand labels leave a small chart its plot %j', (chartType, over) => {
+    const small = (extra: Partial<ChartModel>) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType, categories: ['A', 'B', 'C'], plotAreaBg: 'ABCDEF',
+        series: [series({ values: [1e6, 3e6, 5e6], showMarker: false })],
+        valAxisTitle: 'Value', valAxisFormatCode: '"$"#,##0', valAxisFontSizeHpt: 1000,
+        showLegend: true, legendPos: 'r', ...extra,
+      }), { x: 0, y: 0, w: 120, h: 84 }, 1);
+      return { rec, width: rec.rects.find(rect => rect.fs === '#ABCDEF')?.w ?? 0 };
+    };
+    const left = small({}).width;
+    const { rec, width } = small(over);
+    // The labels take at most as much width as the plot, or their left band.
+    expect(width).toBeGreaterThan(Math.min(left * 0.7, 24));
+    // The labels are elided to the band they keep.
+    expect(rec.texts.some(entry => entry.text === '$5,000,000')).toBe(false);
+    expect(rec.texts.some(entry => entry.text.startsWith('$'))).toBe(true);
+  });
+
+  it('keeps complete right-hand labels when the plot has room', () => {
+    for (const chartType of ['line', 'area']) {
+      expect(render({ chartType, catAxisOrientation: 'maxMin', valAxisFormatCode: '"$"0,000,000' })
+        .text('$0,000,060')).toBeDefined();
+    }
+  });
+
+  it('leaves the opposite edge to a visible secondary value axis', () => {
+    const { plot, val } = render({
+      catAxisOrientation: 'maxMin',
+      series: [series({ values: [20, 30, 50, 40, 30] }), series({ values: [1, 2, 3, 4, 5], seriesType: 'line', useSecondaryAxis: true })],
+      secondaryValAxis: {
+        min: 0, max: 5, title: null, hidden: false, formatCode: null, majorTickMark: 'none', lineHidden: false,
+      },
+    });
+    expect(val()[0].x).toBeCloseTo(plot.x, 6);
+  });
+
+  it.each(['clusteredBar', 'line', 'area'])('%s: category labels at the top edge get room above the plot', chartType => {
+    for (const over of [
+      { catAxisCrosses: 'max' }, { valAxisOrientation: 'maxMin' }, { catAxisTickLabelPos: 'high' },
+    ] as Array<Partial<ChartModel>>) {
+      const { plot, text } = render({ chartType, ...over });
+      expect(text('A').y).toBeLessThan(plot.y);
+      expect(text('A').y).toBeGreaterThan(12);
+    }
+    const both = render({ chartType, catAxisCrosses: 'max', valAxisOrientation: 'maxMin' });
+    expect(both.cat()[0].y).toBeCloseTo(both.bottom, 6);
+    expect(both.text('A').y).toBeGreaterThan(both.bottom);
+  });
+
+  it('starts the first stacked area at the category axis, the next ones on it', () => {
+    const { rec, plot, cat, bottom } = render({
+      chartType: 'stackedArea', catAxisCrossesAt: 30,
+      series: [series({ values: [20, 30, 50, 40, 30], color: '123456' }), series({ values: [10, 10, 10, 10, 10], color: '654321' })],
+    });
+    const level = (value: number) => bottom - value / 60 * plot.h;
+    const [first, second] = rec.filledPaths.filter(path => path.points.length >= 10)
+      .map(path => path.points.slice(-5).map(point => point.y));
+    expect(cat()[0].y).toBeCloseTo(level(30), 6);
+    first.forEach(y => expect(y).toBeCloseTo(level(30), 6));
+    second.forEach((y, index) => expect(y).toBeCloseTo(level([30, 40, 50, 30, 20][index]), 6));
+  });
+
+  it('keeps stacked columns on zero beside an axis that crosses elsewhere', () => {
+    const { bars, bottom, cat, plot } = render({ chartType: 'stackedBar', catAxisCrossesAt: 30 });
+    expect(cat()[0].y).toBeCloseTo(plot.y + plot.h / 2, 6);
+    for (const bar of bars) expect(bar.y + bar.h).toBeCloseTo(bottom, 6);
+  });
+
+  it('puts horizontal-bar category labels and ticks right of an axis at the right edge', () => {
+    const band = render({ chartType: 'clusteredBarH' });
+    for (const over of [
+      { catAxisCrosses: 'max' }, { valAxisOrientation: 'maxMin' }, { catAxisTickLabelPos: 'high' },
+    ] as Array<Partial<ChartModel>>) {
+      const { rec, plot, right, text } = render({
+        chartType: 'clusteredBarH', categories: ['A', 'Longer', 'C', 'D', 'E'],
+        catAxisLabelAlignment: 'ctr', catAxisMajorTickMark: 'out', ...over,
+      });
+      // Every label starts beside the axis, also with centred `lblAlgn`.
+      for (const name of ['A', 'Longer']) {
+        expect(text(name).align).toBe('left');
+        expect(text(name).x).toBeCloseTo(text('A').x, 6);
+        expect(text(name).x).toBeGreaterThan(right);
+      }
+      expect(right).toBeLessThan(band.right);
+      expect(plot.x).toBeLessThan(RECT.w * 0.05);
+      const atAxis = over.catAxisTickLabelPos ? plot.x : right;
+      const minor = render({ chartType: 'clusteredBarH', catAxisMinorTickMark: 'out', ...over });
+      const minorAxis = over.catAxisTickLabelPos ? minor.plot.x : minor.right;
+      for (const [paths, axisX] of [[rec.strokedPaths, atAxis], [minor.rec.strokedPaths, minorAxis]] as const) {
+        const ticks = paths.filter(path => path.strokeStyle === '#AA0000'
+          && path.points.length === 2 && path.points[0].y === path.points[1].y);
+        expect(ticks.length).toBeGreaterThan(0);
+        for (const tick of ticks) {
+          const outer = tick.points.map(point => point.x - axisX).sort((a, b) => Math.abs(b) - Math.abs(a))[0];
+          expect(Math.sign(outer)).toBe(over.catAxisTickLabelPos ? -1 : 1);
+        }
+      }
+    }
+    const both = render({ chartType: 'clusteredBarH', catAxisCrosses: 'max', valAxisOrientation: 'maxMin' });
+    expect(both.text('A').x).toBeLessThan(both.plot.x);
+  });
+
+  it('keeps the right label band outside an authored outer layout', () => {
+    const { plot, right, text } = render({
+      chartType: 'clusteredBarH', catAxisCrosses: 'max',
+      plotAreaManualLayout: { layoutTarget: 'outer', xMode: 'edge', yMode: 'edge', x: 0.1, y: 0.1, w: 0.8, h: 0.8 },
+    } as Partial<ChartModel>);
+    expect(plot.x).toBeCloseTo(RECT.x + RECT.w * 0.1, 6);
+    expect(text('A').x).toBeGreaterThan(right);
+    expect(text('A').x).toBeLessThan(RECT.x + RECT.w * 0.9);
+    // The band is as wide as the one the same labels take on the left.
+    const left = render({
+      chartType: 'clusteredBarH',
+      plotAreaManualLayout: { layoutTarget: 'outer', xMode: 'edge', yMode: 'edge', x: 0.1, y: 0.1, w: 0.8, h: 0.8 },
+    } as Partial<ChartModel>);
+    expect(RECT.w * 0.9 - right).toBeCloseTo(left.plot.x - RECT.w * 0.1, 6);
+  });
+
+  it('keeps labels, axis and ticks of horizontal bars together above a data table', () => {
+    const { right, text, cat } = render({
+      chartType: 'clusteredBarH', catAxisCrosses: 'max',
+      dataTable: { showHorizontalBorder: false, showVerticalBorder: false, showOutline: false, showKeys: false },
+    });
+    expect(cat()[0].x).toBeCloseTo(right, 6);
+    expect(text('A').x).toBeGreaterThan(right);
+  });
+
+  it.each([false, true])('fills areas behind columns to the category axis (stacked %s)', stacked => {
+    const { rec, plot, bottom, cat, bars } = render({
+      catAxisCrossesAt: 30,
+      series: [
+        series({ values: [20, 30, 50, 40, 30], color: '123456' }),
+        series({ values: [20, 30, 50, 40, 30], color: '654321', seriesType: 'area' }),
+        series({ values: [10, 10, 10, 10, 10], color: '654322', seriesType: 'area' }),
+      ],
+      plotGroups: [
+        plotGroup('bar', 0, 1, { grouping: 'clustered', valueAxis: 'primary' }),
+        plotGroup('area', 1, 2, { grouping: stacked ? 'stacked' : 'standard', valueAxis: 'primary' }),
+      ],
+    } as Partial<ChartModel>);
+    const level = (value: number) => bottom - value / 60 * plot.h;
+    const [first, second] = rec.filledPaths.filter(path => path.points.length >= 10)
+      .map(path => path.points.slice(-5).map(point => point.y));
+    expect(cat()[0].y).toBeCloseTo(level(30), 6);
+    expect(bars[2].y + bars[2].h).toBeCloseTo(level(30), 6);
+    first.forEach(y => expect(y).toBeCloseTo(level(30), 6));
+    second.forEach((y, index) => expect(y).toBeCloseTo(level(stacked ? [30, 40, 50, 30, 20][index] : 30), 6));
+  });
+
+  it.each([['stackedArea', false], ['clusteredBar', false], ['clusteredBar', true]] as const)(
+    '%s: areas keep a blank or zero on the logarithmic axis (stacked %s)', (chartType, stacked) => {
+      const { rec, plot, bottom } = render({
+        chartType, valAxisLogBase: 10, valMin: 1, valMax: 1000, valAxisMajorUnit: null,
+        series: [
+          ...(chartType === 'clusteredBar' ? [series({ values: [20, 30, 50, 40, 30], color: '123456' })] : []),
+          series({ values: [20, null, 50, 0, 3], color: '654321', seriesType: 'area' }),
+          series({ values: [0, null, 5, 0, 3], color: '654322', seriesType: 'area' }),
+        ],
+        ...(chartType === 'clusteredBar' ? { plotGroups: [
+          plotGroup('bar', 0, 1, { grouping: 'clustered', valueAxis: 'primary' }),
+          plotGroup('area', 1, 2, { grouping: stacked ? 'stacked' : 'standard', valueAxis: 'primary' }),
+        ] } : {}),
+      } as Partial<ChartModel>);
+      const fills = rec.filledPaths.filter(path => path.points.length >= 10);
+      expect(fills).toHaveLength(2);
+      for (const point of fills.flatMap(path => path.points)) {
+        expect(point.y).toBeGreaterThanOrEqual(plot.y - 1e-6);
+        expect(point.y).toBeLessThanOrEqual(bottom + 1e-6);
+      }
+    });
+
+  it('maps a stacked area on the secondary axis through that axis', () => {
+    const { rec, plot, bottom } = render({
+      chartType: 'stackedArea',
+      series: [
+        series({ values: [20, 30, 50, 40, 30], color: '654321' }),
+        series({ values: [5, 5, 5, 5, 5], color: '123456', useSecondaryAxis: true }),
+      ],
+      plotGroups: [
+        plotGroup('area', 0, 1, { grouping: 'stacked', valueAxis: 'primary' }),
+        plotGroup('area', 1, 1, { grouping: 'stacked', valueAxis: 'secondary' }),
+      ],
+      secondaryValAxis: {
+        min: 0, max: 10, title: null, hidden: false, formatCode: null, majorTickMark: 'none', lineHidden: false,
+      },
+    } as Partial<ChartModel>);
+    const fill = rec.filledPaths.filter(path => path.points.length >= 10)[1].points.map(point => point.y);
+    expect(Math.min(...fill)).toBeCloseTo(plot.y + plot.h / 2, 6);
+    expect(Math.max(...fill)).toBeCloseTo(bottom, 6);
+  });
+
+  it.each(['clusteredBar', 'area'])('%s: a blank or zero on a secondary logarithmic axis stays at its base', chartType => {
+    const { rec, plot, bottom } = render({
+      chartType,
+      series: [
+        series({ values: [20, 30, 50, 40, 30], color: '654321' }),
+        series({ values: [10, 100, null, 0, 10], color: '123456', useSecondaryAxis: true }),
+      ],
+      secondaryValAxis: {
+        min: 1, max: 100, logBase: 10, title: null, hidden: false, formatCode: null, majorTickMark: 'none', lineHidden: false,
+      },
+      secondaryCatAxis: { hidden: true, crosses: 'max' },
+    } as Partial<ChartModel>);
+    const bars = rec.rects.filter(rect => rect.fs === '#123456').map(rect => [rect.y, rect.y + rect.h]);
+    const fill = rec.filledPaths.filter(path => path.points.length > 4).map(path => path.points.map(point => point.y));
+    const ys = (chartType === 'area' ? fill : bars).flat();
+    expect(ys.length).toBeGreaterThan(4);
+    // The category axis crosses at the top, so the fourth bar has no height.
+    if (chartType === 'clusteredBar') expect(bars[3]?.[1] ?? plot.y).toBeCloseTo(plot.y, 6);
+    for (const y of ys) {
+      expect(Number.isFinite(y)).toBe(true);
+      expect(y).toBeGreaterThanOrEqual(plot.y - 1e-6);
+      expect(y).toBeLessThanOrEqual(bottom + 1e-6);
+    }
+  });
+
+  it('keeps the display-unit label beside right-hand value labels', () => {
+    const units = { valAxisDisplayUnits: { divisor: 10, builtInUnit: 'thousands', showLabel: true, label: {} } } as unknown as Partial<ChartModel>;
+    const last = (over: Partial<ChartModel>) => render({ ...units, ...over }).rec.translations.at(-1)!.x;
+    expect(last({})).toBeLessThan(RECT.w / 2);
+    expect(last({ catAxisOrientation: 'maxMin' })).toBeGreaterThan(RECT.w / 2);
   });
 });

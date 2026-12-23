@@ -52,7 +52,9 @@ export interface FontResolution {
   readonly routeLineMetric?: NativeRouteLineMetric;
   /** The document's own record of the authored face (§17.8.3.20 code pages,
    * else §17.8.3.2 charset) puts it in Office's Far East class. For native
-   * routes the record must describe the first available family. */
+   * routes the record must describe the first available family; an authored
+   * family without a record takes the class of its installed face
+   * ({@link NativeRouteLineMetric} drawnFarEast). */
   readonly authoredFarEast?: true;
 }
 
@@ -61,7 +63,11 @@ export interface FontResolution {
 export type NativeRouteLineMetric = Readonly<Pick<ResolvedFontMetric,
   'family' | 'requestedFamily' | 'weight' | 'style' | 'farEastCodePage' | 'requiresGlyphCoverage'
   | 'nativeRoutePrimaryFamily' | 'lineHeightRatio' | 'designAscentRatio' | 'designDescentRatio'
-  | 'lineGapRatio' | 'normalAscentRatio' | 'normalDescentRatio' | 'normalLineGapRatio'>>;
+  | 'lineGapRatio' | 'normalAscentRatio' | 'normalDescentRatio' | 'normalLineGapRatio'>> & {
+    /** The authored family itself paints, the document records no class for
+     * it, and it draws Far East characters (WORD_UNRECORDED_FACE_LINE_CLASS). */
+    readonly drawnFarEast?: true;
+  };
 
 export interface FontResolver {
   readonly fingerprint: string;
@@ -228,7 +234,10 @@ export function createFontResolver(
   const forText = (familyList: FamilyListSource, request: Readonly<FontRequest>, prefix?: string): string => {
     if (typeof familyList === 'string') return prefix ? `${quoteCssFontFamily(prefix)}, ${familyList}` : familyList;
     const stack = prefix ? { ...familyList, lead: [prefix, ...familyList.lead] } : familyList;
-    return fallbackFamilyList(stack, request.fallbackScripts ?? []);
+    // DOCX promotes the CJK chain only for text of the eastAsia slot (text.ts
+    // slotFallbackScripts), which is East Asian by its own data.
+    const scripts = request.fallbackScripts ?? [];
+    return fallbackFamilyList(stack, scripts, scripts.includes('cjk'));
   };
   const scriptScopedFamilies = Object.freeze(Object.fromEntries(
     Object.entries(options.scriptScopedFamilies ?? {})
@@ -368,7 +377,8 @@ export function createFontResolver(
       return freezeResolution({
         ...(installedFamily ? { installedFamily: true as const } : {}),
         ...(routeLineMetric ? { routeLineMetric } : {}),
-        ...(farEastFamilySet.has(normalizeFamily(routeLineMetric?.family ?? authored)) ? { authoredFarEast: true as const } : {}),
+        ...(routeLineMetric?.drawnFarEast
+          || farEastFamilySet.has(normalizeFamily(routeLineMetric?.family ?? authored)) ? { authoredFarEast: true as const } : {}),
         requestedFamily,
         resolvedFamily: authored,
         route,

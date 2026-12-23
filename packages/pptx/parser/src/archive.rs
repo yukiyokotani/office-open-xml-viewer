@@ -18,7 +18,7 @@ use wasm_bindgen::prelude::*;
 
 /// A stateful handle over an opened pptx archive.
 ///
-/// The free functions above (`parse_pptx` / `pptx_to_markdown` / `extract_media`
+/// The free functions in `lib.rs` (`parse_pptx` / `pptx_to_markdown` / `extract_media`
 /// / `extract_image` / `extract_font`) each re-copy the whole file into WASM and re-scan the ZIP
 /// central directory on every call. A `PptxArchive` copies the bytes into WASM
 /// **once** (in `new`) and keeps the opened [`PptxZip`] session alive, so a `parse`

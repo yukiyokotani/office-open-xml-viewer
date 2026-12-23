@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fontFamilyOwningText, SENTINELS, SENTINEL_UPM } from './route-sentinels';
+import { fontFamilyOwningAscii, fontFamilyOwningText, SENTINELS, SENTINEL_UPM } from './route-sentinels';
 import { stackedFontDrawsVerticalForm } from '../drawingml-text/stacked-faces';
 import { parseFamilyList } from '../internal/css-font-family';
 
@@ -7,9 +7,10 @@ import { parseFamilyList } from '../internal/css-font-family';
  * A realm whose faces cover the listed characters. Each character is drawn by
  * the first family of the list that covers it (CSS Fonts 4 §5.4); a character
  * no listed face covers is drawn by a system fallback face. The two route
- * sentinels cover every character with their own geometry.
+ * sentinels cover every character with their own geometry. `painted` characters
+ * are drawn by no face of any list: one em wide, with that much ink.
  */
-function fakeRealm(coverage: Readonly<Record<string, string>>) {
+function fakeRealm(coverage: Readonly<Record<string, string>>, painted: Readonly<Record<string, number>> = {}) {
   const context = {
     font: '',
     textBaseline: 'alphabetic' as CanvasTextBaseline,
@@ -20,10 +21,18 @@ function fakeRealm(coverage: Readonly<Record<string, string>>) {
       let width = 0;
       let up = 0;
       let down = 0;
-      const lead = SENTINELS.find((s) => s.family === families[0]);
+      // The font box is that of the first available family.
+      const first = parseFamilyList(split[3]!)!.find((entry) => entry.generic || entry.name in coverage
+        || SENTINELS.some((s) => s.family === entry.name));
+      const lead = SENTINELS.find((s) => s.family === first?.name);
       const boxAscent = lead ? lead.ascent * size / SENTINEL_UPM : 0.9 * size;
       const boxDescent = lead ? lead.descent * size / SENTINEL_UPM : 0.2 * size;
       for (const ch of text) {
+        if (ch in painted) {
+          width += size;
+          up = Math.max(up, painted[ch]! * size);
+          continue;
+        }
         const family = families.find((name) => SENTINELS.some((s) => s.family === name) || coverage[name]?.includes(ch));
         const sentinel = SENTINELS.find((s) => s.family === family);
         const scale = size / SENTINEL_UPM;
@@ -60,6 +69,52 @@ describe('fontFamilyOwningText', () => {
     expect(fontFamilyOwningText(realm, '12px "Latin Face", "Wide Face"', 'A'))
       .toMatchObject({ family: 'Latin Face' });
     expect(fontFamilyOwningText(realm, '12px "Latin Face"', '一')).toBeNull();
+    // Whether a generic was asked on the way.
+    expect(fontFamilyOwningText(realm, '12px "Latin Face", "Wide Face", serif', '一')?.pastGeneric).toBe(false);
+    expect(fontFamilyOwningText(realm, '12px "Latin Face", serif, "Wide Face"', '一')?.pastGeneric).toBe(true);
+  });
+});
+
+describe('fontFamilyOwningText for a character the engine paints without a glyph', () => {
+  const paintingSpace = (inkEm: number) => fakeRealm({ 'Latin Face': 'A' }, { '\u3000': inkEm });
+
+  it('names the first available family of the list for a blank', () => {
+    expect(fontFamilyOwningText(paintingSpace(0), '12px "Absent Face", "Latin Face"', '\u3000'))
+      .toMatchObject({ family: 'Latin Face' });
+    expect(fontFamilyOwningText(paintingSpace(0), '12px "Absent Face"', '\u3000')).toBeNull();
+  });
+
+  it('does not judge a glyph chosen past the list', () => {
+    expect(fontFamilyOwningText(paintingSpace(0.7), '12px "Latin Face"', '\u3000')).toBeUndefined();
+  });
+});
+
+describe('fontFamilyOwningAscii', () => {
+  const ascii = String.fromCharCode(...Array.from({ length: 95 }, (_, index) => 0x20 + index));
+
+  it('answers for every printable-ASCII text what the text itself would', () => {
+    const cases: [Record<string, string>, string][] = [
+      [{ 'Latin Face': ascii }, '12px "Latin Face", "Wide Face"'],
+      // The first face draws no ASCII at all; the second owns all of it.
+      [{ 'Han Face': '一二', 'Latin Face': ascii }, 'bold 9px "Han Face", "Latin Face", serif'],
+      [{ 'Han Face': '一二' }, '12px "Han Face", "Absent Face"'],
+    ];
+    for (const [coverage, font] of cases) {
+      const realm = fakeRealm(coverage);
+      const all = fontFamilyOwningAscii(realm, font);
+      for (const text of [...ascii, 'Ab c', ascii]) {
+        expect(fontFamilyOwningText(realm, font, text), `${font} ${text}`).toEqual(all);
+      }
+    }
+  });
+
+  it('declines when a face draws only some of the characters', () => {
+    // One missing character is enough, whichever family has it.
+    const partial = fakeRealm({ 'Latin Face': ascii.replace('~', ''), 'Wide Face': ascii });
+    expect(fontFamilyOwningAscii(partial, '12px "Latin Face", "Wide Face"')).toBe('mixed');
+    expect(fontFamilyOwningAscii(partial, '12px "Wide Face", "Latin Face"')).toMatchObject({ family: 'Wide Face' });
+    const one = fakeRealm({ 'Symbol Face': 'A', 'Wide Face': ascii });
+    expect(fontFamilyOwningAscii(one, '12px "Symbol Face", "Wide Face"')).toBe('mixed');
   });
 });
 

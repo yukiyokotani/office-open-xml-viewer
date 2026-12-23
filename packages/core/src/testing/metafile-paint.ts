@@ -31,8 +31,9 @@ export function metafilePaintedTexts(bytes: Uint8Array): string[] {
       get font() { return font; },
       set font(value: string) { font = value; },
       measureText: (text: string) => {
-        // Exclude only probes whose entire family list is a generated sentinel.
-        if (!sentinelFamilies.has(font.slice(font.indexOf('px ') + 3))) texts.push(text);
+        // Exclude only probes whose entire family list is a generated sentinel,
+        // and the noncharacter that stands for a missing glyph (wmf-text.ts).
+        if (text !== '\u{10fffe}' && !sentinelFamilies.has(font.slice(font.indexOf('px ') + 3))) texts.push(text);
         return metrics(text);
       },
       fillText: (text: string) => { texts.push(text); },

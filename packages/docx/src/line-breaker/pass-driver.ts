@@ -11,7 +11,8 @@ import type {
   MeasurementTextContext,
   VerticalGlyphMeasurementService,
 } from '../layout/measurement-capabilities.js';
-import { wordUniformRunPositionPaintPt, type CjkClosingMarkHang, type OverflowPunctuation } from '../layout/line-compatibility.js';
+import { type CjkClosingMarkHang, type OverflowPunctuation } from '../layout/line-compatibility.js';
+import type { JustifiedGapCharacters } from '../text-distribute.js';
 import { calcEffectiveFontPx } from '../layout/text.js';
 import {
   type DocGridCtx,
@@ -42,7 +43,6 @@ import {
   minimalLegalTextPrefix,
   performRejectGap,
   performCaptureGapSnapshot,
-  performSameLatinSpaceFace,
   performMaterializeLatinSpaceCompression,
   performStartLine,
   performAvailW,
@@ -57,7 +57,7 @@ import {
   performStrNaturalAdvance,
   performEastAsianSnapCellCount,
   performStrAdvance,
-  performFitHomogeneousLatinSpaces,
+  performFitLatinSpaces,
   performTextSegmentBox,
   performAppendQueuedIdeographicSpaceSegment,
   performTabFollowWidth,
@@ -113,8 +113,12 @@ export interface LineBreakerPassInput {
   readonly justifiedCompression?: boolean;
   /** Acquisition-only capability: no unused positive-expansion gap plan. */
   readonly justifiedCompressionAdmissionOnly?: boolean;
-  /** A line-end U+3000 hangs from the visible fit (WORD_LINE_END_SPACE_HANGS). */
-  readonly lineEndIdeographicSpaceHangs?: boolean;
+  /** The paragraph is one of WORD_MODE15_JUSTIFIED_SHARES, where the
+   * boundaries of these characters count. */
+  readonly justifiedShares?: JustifiedGapCharacters;
+  /** The U+3000 that end a line hang past it
+   * (WORD_IDEOGRAPHIC_SPACE_LINE_END); false where w:wordWrap is off. */
+  readonly lineEndIdeographicSpaceHangs: boolean;
   /** WORD_KASHIDA_LINE_FIT: a bounded line's text may fill `fraction` of its
    * available width less its reserve (absent: the whole width; paint still
    * justifies to the full width), and WORD_RTL_LINE_END_SPACE_HANGS. */
@@ -133,6 +137,11 @@ export interface LineBreakerPassInput {
     probeLeadings?: readonly number[] | null;
     preparedFloatWrap?: PreparedFloatWrap;
   }>;
+}
+
+function runsVertically(segment: LayoutSeg): boolean {
+  return 'text' in segment
+    && (segment.verticalRun === true || segment.tateChuYoko === true || segment.verticalFrameRun === 'upright');
 }
 
 /**
@@ -168,16 +177,17 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
   const breakerState = createLineBreakerState(maxWidth, wrapCtx);
   // WORD_COMPRESSED_SPACE_LINE_FIT scope, fixed for the paragraph: only
   // segments acquired under its document gate carry the eligibility. No
-  // Word control measured U+3000, whose hanging and paragraph-final rules
-  // (WORD_IDEOGRAPHIC_SPACE_LINE_END_ALLOWANCE) the observed rule does not
-  // define; a paragraph holding U+3000 keeps this compression rule disabled.
+  // control of that rule holds U+3000, which hangs at a line's end
+  // (WORD_IDEOGRAPHIC_SPACE_LINE_END); a paragraph holding U+3000 keeps this
+  // compression rule disabled.
   breakerState.mixedSpaceEnabled = segs.some(
     (segment) => 'text' in segment
       && (segment.mixedSpaceAverageWidthRatio !== undefined || segment.autoSpaceCompressible === true),
   ) && !segs.some((segment) => 'text' in segment && segment.text.includes('\u3000'));
 
+  breakerState.punctuationOverhangs = segs.some((segment) => 'text' in segment && segment.punctuationOverhangs === true);
+
   let operationState: PassOperationState;
-  const sameLatinSpaceFace = performSameLatinSpaceFace;
 
   const materializeLatinSpaceCompression = (): void =>
     performMaterializeLatinSpaceCompression(operationState);
@@ -322,15 +332,15 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
 
   /** Compatibility projection governed by WORD_LATIN_INTERWORD_XAVG_FLOOR.
    * The selected face's OS/2 xAvgCharWidth / 2 is the minimum inter-word
-   * advance. Equal-face gaps share the required deficit uniformly; a natural
-   * space narrower than that minimum retains its natural advance. This is not
-   * an ECMA-376 definition or a replacement for glyph advance.
-   * Mixed faces, authored spacing, and snap-to-character cells are outside
-   * the measured scope and retain their natural widths. The §17.6.5 grid
-   * pitch is additive to the selected-face floor. The Word 6 compatibility
-   * setting excludes the fit projection at segment acquisition. */
-  const fitHomogeneousLatinSpaces = (next: LayoutTextSeg, nextFitWidth: number): boolean =>
-    performFitHomogeneousLatinSpaces(operationState, next, nextFitWidth);
+   * advance. The gaps of a Latin line with the most room over their own
+   * minimum give way first, until all have the same room left; a space the
+   * pair with the next word already narrows to it (WORD_KERNED_SPACE_PAIRS),
+   * or naturally narrower, keeps its advance. This is not an ECMA-376
+   * definition or a replacement for glyph advance. Authored spacing and
+   * snap-to-character cells are outside the measured scope and retain their
+   * natural widths. The §17.6.5 grid pitch is additive to the floor. */
+  const fitLatinSpaces = (next: LayoutTextSeg, nextFitWidth: number): boolean =>
+    performFitLatinSpaces(operationState, next, nextFitWidth);
   const mixedSpaceRequirement = (candidate: MixedSpaceCandidate): number | undefined =>
     performMixedSpaceRequirement(operationState, candidate);
   const markMixedSpacesCompressed = (): void => performMarkMixedSpacesCompressed(operationState);
@@ -369,6 +379,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
 
   const tabFollowingMetrics = (physicalDecimalTab?: LayoutTabSeg): Readonly<{
     totalWidth: number;
+    trailingSpaceWidth: number;
     decimalPrefixWidth?: number;
     physicalDecimalOffset?: number;
   }> => performTabFollowingMetrics(operationState, physicalDecimalTab);
@@ -445,7 +456,6 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     probeLeadings: passContext.probeLeadings ?? null,
     preparedFloatWrap,
     breakerState,
-    sameLatinSpaceFace,
     materializeLatinSpaceCompression,
     snapPitchPx,
     lineHeadRequirement,
@@ -474,7 +484,7 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
     strNaturalAdvance,
     eastAsianSnapCellCount,
     strAdvance,
-    fitHomogeneousLatinSpaces,
+    fitLatinSpaces,
     mixedSpaceRequirement,
     markMixedSpacesCompressed,
     textSegmentBox,
@@ -540,10 +550,11 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
       for (const segment of line.segments) {
         // A vertical line positioned uniformly stays on its axis
         // (WORD_VERTICAL_LINE_CENTRED_BOX); its runs paint relative to it.
-        if ('text' in segment) segment.lineRelativePosition = segment.verticalRun || segment.tateChuYoko
-          || segment.verticalFrameRun === 'upright'
-          ? (segment.position ?? 0) - (positionReference ?? 0)
-          : wordUniformRunPositionPaintPt(segment.position ?? 0, positionReference ?? 0);
+        if ('text' in segment) segment.lineRelativePosition = (segment.position ?? 0)
+          - (runsVertically(segment) ? positionReference ?? 0 : 0);
+        else if ('isTab' in segment && segment.position && !line.segments.some(runsVertically)) {
+          segment.lineRelativePosition = segment.position;
+        }
       }
     }
     start = end;

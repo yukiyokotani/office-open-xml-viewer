@@ -37,13 +37,78 @@ export function niceStep(range: number, targetSteps = 5): number {
 }
 
 /**
+ * The first step of the 1/2/5 ladder from `unit` on that leaves a line of tick
+ * label text for each interval of a vertical axis and 12 pt, or the first one
+ * that is not smaller than the range. (Word on charts 30 to 72 pt high: 95 to
+ * 103 gives 80, 100, 120, and 1 to 3 gives 0, 5.)
+ *
+ * `fixed` bounds stay where they are, with a last interval that may be shorter
+ * and still counts; others move out to the unit.
+ *
+ * ECMA-376 leaves an omitted `<c:majorUnit>` (§21.2.2.103) to the application.
+ * Measured in PDFs of Word for Windows: 465 of 472 automatic axes, 13 to 398 pt
+ * long with labels of 8 to 28 pt in eight fonts, follow this rule, and so do
+ * percent-stacked axes and axes with authored bounds. Five of the other seven
+ * are low plots above a category axis title, where Word leaves one step more.
+ * PowerPoint and Excel choose the same units in the 35 charts compared. In three
+ * PowerPoint charts 134 pt high, with values on both sides of zero and category
+ * labels at `low` or `high`, the unit is one step finer.
+ *
+ * On a horizontal axis each interval takes 4.19 times the text size, in a room that
+ * does not depend on the labels of the other axis or on an authored place of the
+ * plot ({@link HorizontalTickLabels.roomPt}). It also holds the widest label, on the
+ * axis as drawn. Fitted to 240 different bar, scatter and bubble charts in PDFs of
+ * Word, PowerPoint and Excel for Windows, with text of 6 to 24 pt; it gives the unit
+ * of 231 of them. Office takes the next finer unit in five of the others and the next
+ * coarser in three. In the last one, 120 pt wide with values up to 3,000,000, Word
+ * ends the axis at 4,000,000.
+ */
+function unitWithLabelRoom(
+  unit: number, lo: number, hi: number, axisLenPt: number | undefined,
+  labels: number | HorizontalTickLabels, fixed = false, fromMax = false,
+): number {
+  const room = typeof labels === 'number' ? axisLenPt : labels.roomPt;
+  if (room == null || !isFinite(room)) return unit;
+  const intervalsOf = (step: number): number => (
+    fixed
+      ? Math.ceil(spanQuotient(lo, hi, step) - 1e-9)
+      : Math.ceil(hi / step - 1e-9) - Math.floor(lo / step + 1e-9)
+  );
+  const lacksRoom = (step: number): boolean => {
+    const intervals = intervalsOf(step);
+    if (typeof labels === 'number') return intervals * labels + 12 > room;
+    const first = !fixed ? Math.floor(lo / step + 1e-9) * step : fromMax ? hi - intervals * step : lo;
+    const width = labels.widthPt(indexedTicks(first, first + intervals * step, step, 'skip'));
+    return intervals * 4.19 * labels.fontPt > room || intervals * width > (axisLenPt ?? room);
+  };
+  while (unit < hi - lo && lacksRoom(unit)) {
+    const next = ceilingNiceStep(unit * 1.5);
+    if (!(next > unit)) break;
+    unit = next;
+  }
+  return unit;
+}
+
+/** Tick labels of a horizontal axis: their text size and the width of the widest
+ * label of some ticks. */
+export interface HorizontalTickLabels {
+  fontPt: number;
+  /** The width of the chart without its margins, its legend at a side and the
+   * titles of the vertical axes. */
+  roomPt: number;
+  widthPt: (values: readonly number[]) => number;
+}
+
+/**
  * Automatic percent-stacked major unit in percentage-point data space.
  * OOXML does not define the omitted unit.  The 48-case boundary corpus found
  * two stable density classes:
  *
  * - horizontal value axes: five positive intervals, or four signed intervals;
- * - vertical value axes: the same compact density below a 120pt plot axis,
- *   otherwise ten intervals.
+ * - vertical value axes: ten intervals, or the compact density below 120pt.
+ *
+ * With labels, both take ten intervals or as many as {@link unitWithLabelRoom}
+ * allows.
  *
  * The result stays on the shared 1/2/5 ceiling ladder. Authored majorUnit is
  * resolved by the caller and always wins over this compatibility default.
@@ -53,10 +118,17 @@ export function automaticPercentMajorUnit(
   max: number,
   orientation: 'vertical' | 'horizontal',
   axisLenPt?: number,
+  labelLinePt?: number | HorizontalTickLabels,
 ): number {
   const lo = Number.isFinite(min) ? min : 0;
   const hi = Number.isFinite(max) ? max : 100;
   const span = hi > lo ? hi - lo : 100;
+  if (labelLinePt && hi > lo) {
+    const unit = unitWithLabelRoom(ceilingNiceStep(span / 10), lo, hi, axisLenPt, labelLinePt);
+    // The full stacks of both signs are 200 long. A longer range holds other values,
+    // e.g. those of a group on a deleted axis: 0% to 8000% by 1000% in Word.
+    return span > 200 ? unit : Math.min(100, unit);
+  }
   const signed = lo < 0 && hi > 0;
   const compact = orientation === 'horizontal'
     || axisLenPt == null
@@ -64,27 +136,6 @@ export function automaticPercentMajorUnit(
     || axisLenPt < 120;
   const intervals = compact ? (signed ? 4 : 5) : 10;
   return ceilingNiceStep(hi > lo ? spanQuotient(lo, hi, intervals) : span / intervals);
-}
-
-/**
- * Automatic radar-ring unit in value space. The 36-case Office corpus shows
- * three radial densities: about 4 intervals on a small spoke, 8 on an ordinary
- * spoke and 10 on a large spoke. Keeping this in the shared axis module avoids
- * the former renderer-local fixed five-ring path while preserving authored
- * majorUnit and logarithmic axes at the call site.
- */
-export function automaticRadarMajorUnit(
-  min: number,
-  max: number,
-  spokeLenPt?: number,
-): number {
-  const lo = Number.isFinite(min) ? min : 0;
-  const hi = Number.isFinite(max) ? max : 1;
-  const span = hi > lo ? null : 1;
-  const intervals = spokeLenPt != null && Number.isFinite(spokeLenPt)
-    ? spokeLenPt < 45 ? 4 : spokeLenPt < 90 ? 8 : 10
-    : 8;
-  return ceilingNiceStep(hi > lo ? spanQuotient(lo, hi, intervals) : (span ?? 1) / intervals);
 }
 
 /** Automatic major unit for classic Surface value bands.
@@ -125,6 +176,18 @@ export interface LinearValueAxisOptions {
   axisLenPt?: number;
   /** Physical direction of the numeric axis. Omitted keeps the legacy policy. */
   axisOrientation?: 'vertical' | 'horizontal';
+  /** Height of one line of tick labels on a vertical axis with labels, or the
+   *  labels of a horizontal one. */
+  labelLinePt?: number | HorizontalTickLabels;
+  /** Share of the range of the values that an axis which does not reach zero
+   *  goes beyond them toward zero. By default both ends take `outerPadding`. */
+  offsetPadding?: number;
+  /** Share of the range that an automatic axis goes beyond the values
+   *  elsewhere; 5 % by default. */
+  outerPadding?: number;
+  /** An automatic end does not follow an authored other end. For the axes whose
+   *  Office rule is not measured (ChartEx, surface and 3-D charts). */
+  independentEnds?: boolean;
   majorUnit?: number | null;
   minorUnit?: number | null;
   /** Minor positions are needed by either minor ticks or minor gridlines. */
@@ -242,10 +305,27 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
   let dataMax = isFinite(options.dataMax) ? options.dataMax : 1;
   if (dataMin > dataMax) [dataMin, dataMax] = [dataMax, dataMin];
 
+  const explicitMin = finiteBound(options.explicitMin);
+  const explicitMax = finiteBound(options.explicitMax);
+  // One authored end, measured in PDFs of Word for Windows (47 charts): it
+  // first cuts the values. Where nothing is left, the axis is as long as the
+  // distance of this end from zero, or 1. The unit and the ticks count from it.
+  const oneEnd = !options.independentEnds && (explicitMin == null) !== (explicitMax == null);
+  let outside = false;
+  if (oneEnd) {
+    const end = (explicitMin ?? explicitMax) as number;
+    const cut = explicitMin != null ? Math.max : Math.min;
+    dataMin = cut(dataMin, end);
+    dataMax = cut(dataMax, end);
+    outside = dataMin === end && dataMax === end;
+    if (outside && explicitMin != null) dataMax = Math.min(Number.MAX_VALUE, end + (Math.abs(end) || 1));
+    else if (outside) dataMin = Math.max(-Number.MAX_VALUE, end - (Math.abs(end) || 1));
+  }
+
   let autoMin: number;
   let autoMax: number;
   let autoMajor: number;
-  if (dataMin === 0 && dataMax === 0) {
+  if (dataMin === 0 && dataMax === 0 && !oneEnd) {
     autoMin = 0;
     autoMax = 1;
     autoMajor = 0.1;
@@ -260,14 +340,24 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
       && (dataMin === 0 || dataMax > 1.2 * dataMin);
     const anchorNegativeAtZero = dataMax <= 0
       && (dataMax === 0 || Math.abs(dataMin) > 1.2 * Math.abs(dataMax));
-    const paddedMin = anchorPositiveAtZero ? 0 : dataMin;
-    const paddedMax = anchorNegativeAtZero ? 0 : dataMax;
+    // An authored end between zero and the values takes the place of zero:
+    // from 50, values up to 96 end at 100, not at 110 (Word, 9 charts).
+    const paddedMin = anchorPositiveAtZero ? Math.max(0, oneEnd && explicitMin || 0) : dataMin;
+    const paddedMax = anchorNegativeAtZero ? Math.min(0, oneEnd && explicitMax || 0) : dataMax;
     const span = paddedMax - paddedMin;
+    const share = options.outerPadding ?? 0.05;
     const padding = isFinite(span)
-      ? span * 0.05
-      : paddedMax * 0.05 - paddedMin * 0.05;
+      ? span * share
+      : paddedMax * share - paddedMin * share;
     let lo = anchorPositiveAtZero ? 0 : dataMin - padding;
     let hi = anchorNegativeAtZero ? 0 : dataMax + padding;
+    if (options.offsetPadding != null && isFinite(span) && lo !== 0 && hi !== 0 && dataMin * dataMax > 0) {
+      // The other end takes its share of the range that this makes.
+      const toZero = span * options.offsetPadding;
+      const outer = (span + toZero) * share;
+      lo = dataMin - (dataMin > 0 ? toZero : outer);
+      hi = dataMax + (dataMin > 0 ? outer : toZero);
+    }
     // Observed Office rule (not in ECMA-376 §21.2.2.107/108/160): the strict
     // 1.2 zero-pin boundary, the 1/2/5 ladder and the 5 % padding come from
     // an Office corpus of 6,354 fully automatic finite linear value axes
@@ -282,12 +372,35 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
     // the 1/2/5 ladder from roughly ten intervals.  Using the plot length here
     // made ordinary vertical charts collapse to only three or four labelled
     // intervals (for example 0..600 by 200 instead of 0..600 by 100).  Physical
-    // size remains relevant only for the separately observed explicit-bounds
-    // rule below; the fully automatic compact policy is intentionally one
+    // size matters for low charts, below, and for the separately observed
+    // explicit-bounds rule; the fully automatic compact policy is otherwise one
     // shared ten-interval rule across chart families.
-    autoMajor = ceilingNiceStep(hi / 10 - lo / 10);
-    autoMin = Math.floor(lo / autoMajor) * autoMajor;
-    autoMax = Math.ceil(hi / autoMajor) * autoMajor;
+    if (outside) [lo, hi] = [dataMin, dataMax];
+    const from = explicitMin ?? lo;
+    const to = explicitMax ?? hi;
+    // Without labels to fit, the unit of the padded range also holds beside an
+    // authored end.
+    const tenth = spanQuotient(from, to, 10);
+    autoMajor = ceilingNiceStep(
+      oneEnd && options.labelLinePt ? tenth
+        : Math.max(hi / 10 - lo / 10, oneEnd ? tenth * (outside ? 1 + share : 1) : 0),
+    );
+    if (options.labelLinePt && positiveUnit(options.majorUnit) == null && to > from) {
+      autoMajor = unitWithLabelRoom(
+        ceilingNiceStep(tenth), from, to, options.axisLenPt, options.labelLinePt, oneEnd, explicitMin == null,
+      );
+    }
+    // The tolerance keeps an end that is a multiple of the unit but for the
+    // rounding of the padding: 0.95 - 0.5 * 0.02 is 0.94, not 0.935.
+    autoMin = Math.floor(lo / autoMajor + 1e-9) * autoMajor;
+    autoMax = Math.ceil(hi / autoMajor - 1e-9) * autoMajor + 0; // no negative zero
+    if (oneEnd) {
+      const unit = positiveUnit(options.majorUnit) ?? autoMajor;
+      const length = Math.ceil(spanQuotient(from, to, unit) - 1e-9) * unit;
+      autoMin = explicitMin ?? to - length;
+      autoMax = explicitMax ?? from + length;
+      if (Math.abs(autoMin) < unit * 1e-9) autoMin = 0;
+    }
     // Large offsets can erase sub-ULP padding/rounding. Keep a finite range
     // containing the data without inventing special offset heuristics.
     if (!isFinite(autoMin) || !isFinite(autoMax) || !(autoMax > autoMin)) {
@@ -296,16 +409,14 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
     }
   }
 
-  const explicitMin = finiteBound(options.explicitMin);
-  const explicitMax = finiteBound(options.explicitMax);
   const authoredMajor = positiveUnit(options.majorUnit);
   // When only a major unit is authored, Excel keeps automatic bounds aligned
   // to that unit.  The previous coarser automatic unit happened to mask this
   // rule for common values; make it explicit now that auto density is finer.
-  const min = explicitMin ?? (authoredMajor == null
+  const min = explicitMin ?? (authoredMajor == null || oneEnd
     ? autoMin
     : Math.floor(autoMin / authoredMajor) * authoredMajor);
-  const max = explicitMax ?? (authoredMajor == null
+  const max = explicitMax ?? (authoredMajor == null || oneEnd
     ? autoMax
     : Math.ceil(autoMax / authoredMajor) * authoredMajor);
   let automaticMajor = autoMajor;
@@ -313,18 +424,24 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
   // both bounds are present and majorUnit is omitted. A bounded corpus across
   // column, stacked-column, line, area, scatter-Y, and combo axes found that
   // axes choose from the authored span, not the interior data range. The
-  // vertical fit below matched all 231 measured vertical rows. Horizontal axes
-  // form a second density class: a ceiling-ladder step at roughly one interval
-  // per 38pt matched all 66 measured bar/scatter-X rows, including the 1600
-  // boundary and the compact-chart controls. Keeping both observations here
-  // avoids family-local axis paths.
+  // vertical fit below matched all 231 measured vertical rows; it remains for
+  // axes that do not give their labels. Horizontal axes without labels form a
+  // second density class: a ceiling-ladder step at roughly one interval per 38pt
+  // matched all 66 measured bar/scatter-X rows, including the 1600 boundary and
+  // the compact-chart controls. Keeping both observations here avoids
+  // family-local axis paths.
   if (
     authoredMajor == null
     && explicitMin != null
     && explicitMax != null
     && explicitMax > explicitMin
   ) {
-    if (options.axisOrientation === 'horizontal') {
+    if (options.axisOrientation && options.labelLinePt) {
+      automaticMajor = unitWithLabelRoom(
+        ceilingNiceStep(spanQuotient(explicitMin, explicitMax, 10)),
+        explicitMin, explicitMax, options.axisLenPt, options.labelLinePt, true,
+      );
+    } else if (options.axisOrientation === 'horizontal') {
       const axisTarget = options.axisLenPt != null
         && isFinite(options.axisLenPt)
         && options.axisLenPt > 0
@@ -438,8 +555,12 @@ export function axisFraction(
 
 /** Logarithmic value-axis bounds + gridline decades. Snaps `dataMin` down and
  *  `dataMax` up to whole powers of `base` (Excel's log-axis behavior) and lists
- *  every power-of-base gridline in `[min, max]`. Explicit `<c:scaling><c:min /
- *  max>` override the snapped bounds. A non-positive `dataMin` (log undefined at
+ *  every power-of-base gridline in `[min, max]`. An automatic range always
+ *  contains 1 (base^0), above and below the data alike: PowerPoint control
+ *  exports with line, column, area and scatter charts and with base 2 and 10.
+ *  Explicit `<c:scaling><c:min / max>` override the snapped bounds; the other
+ *  end then keeps the automatic rule, at least up to the next power beyond the
+ *  explicit one (control exports). A non-positive `dataMin` (log undefined at
  *  <= 0) floors to the base's lowest decade at or below the smallest positive
  *  datum, defaulting to `base^0 = 1` when there is none. */
 export function logAxisScale(
@@ -452,15 +573,17 @@ export function logAxisScale(
   // Floor the min to a decade; clamp a non-positive min up to the smallest
   // decade that is still <= the positive max.
   const rawMin = dataMin > 0 ? dataMin : posMax;
-  const minExp = Math.floor(logB(rawMin));
-  const maxExp = Math.ceil(logB(posMax));
+  let minExp = Math.min(0, Math.floor(logB(rawMin)));
+  let maxExp = Math.max(0, minExp + 1, Math.ceil(logB(posMax)));
+  if (explicitMin != null && explicitMin > 0) maxExp = Math.max(maxExp, Math.floor(logB(explicitMin) + 1e-9) + 1);
+  if (explicitMax != null && explicitMax > 0) minExp = Math.min(minExp, Math.ceil(logB(explicitMax) - 1e-9) - 1);
   const finitePow = (exponent: number): number => {
     const value = Math.pow(b, exponent);
     if (value === 0) return Number.MIN_VALUE;
     return isFinite(value) ? value : Number.MAX_VALUE;
   };
   const min = explicitMin != null ? explicitMin : finitePow(minExp);
-  const max = explicitMax != null ? explicitMax : finitePow(Math.max(maxExp, minExp + 1));
+  const max = explicitMax != null ? explicitMax : finitePow(maxExp);
   const lines: number[] = [];
   const startExp = Math.ceil(logB(min) - 1e-9);
   const endExp = Math.floor(logB(max) + 1e-9);
@@ -539,6 +662,7 @@ export interface TrendlinePoints { xs: number[]; ys: number[] }
 export interface LinearTrendlineStats {
   slope: number;
   intercept: number;
+  /** NaN for values that are all alike: Office shows #N/A. */
   rSquared: number;
 }
 
@@ -559,11 +683,30 @@ export function linearTrendlineStats(
     slope = sxx === 0 ? 0 : (sxy - forcedIntercept * sx) / sxx;
     intercept = forcedIntercept;
   } else {
-    const denom = n * sxx - sx * sx;
-    slope = denom === 0 ? 0 : (n * sxy - sx * sy) / denom;
-    intercept = (sy - slope * sx) / n;
+    // Centred, so that years or dates leave no rounding of their own size.
+    const meanX = sx / n;
+    const meanY = sy / n;
+    let spread = 0, shared = 0, reach = 0, size = 0;
+    for (let i = 0; i < n; i++) {
+      const dx = xs[i] - meanX;
+      spread += dx * dx;
+      shared += dx * (ys[i] - meanY);
+      reach = Math.max(reach, Math.abs(dx));
+      size = Math.max(size, Math.abs(ys[i]));
+    }
+    slope = spread === 0 ? 0 : shared / spread;
+    // The label would show a slope that is only rounding, as 5E-17.
+    if (Math.abs(slope) * reach <= size * 1e-12) slope = 0;
+    intercept = meanY - slope * meanX;
   }
-  const mean = sy / n;
+  // Office measures a line forced through 0 against 0, not the mean (control
+  // chart-2332-trendlabels). For another intercept it gives the squared
+  // correlation of the values with the line, that of the free line (chart-review).
+  if (forcedIntercept && isFinite(forcedIntercept)) {
+    return { slope, intercept, rSquared: linearTrendlineStats(xs, ys)!.rSquared };
+  }
+  const mean = forcedIntercept === 0 ? 0 : sy / n;
+  const alike = ys.every(y => y === ys[0]);
   let residual = 0;
   let total = 0;
   for (let i = 0; i < n; i++) {
@@ -572,22 +715,168 @@ export function linearTrendlineStats(
     const centered = ys[i] - mean;
     total += centered * centered;
   }
-  const rSquared = total === 0 ? (residual === 0 ? 1 : 0) : 1 - residual / total;
+  const rSquared = alike ? Number.NaN : 1 - residual / total;
   return { slope, intercept, rSquared };
+}
+
+/** A nonlinear trendline: `y = b·e^(a·x)`, `y = a·ln(x) + b`, `y = b·x^a` with
+ * the coefficients [b, a], or a polynomial with one coefficient per power. */
+export interface TrendlineCurve {
+  coefficients: number[];
+  /** NaN for values that are all alike, as for a line, and for a curve that comes
+   * out flat. */
+  rSquared: number;
+  evaluate: (x: number) => number;
+  minX: number;
+  maxX: number;
+}
+
+/** Fit an exponential, logarithmic, power or polynomial trendline. R² is the
+ * squared correlation of the values with the curve, also for the types that are
+ * fitted in logarithms. A forced `intercept` applies to exponentials and
+ * polynomials. An exponential has no fit beside a value of zero (all from the
+ * PowerPoint control chart-2332-trend3; inferred for powers and negative
+ * values). Points without a logarithm of x are omitted. Polynomials of order 2
+ * to 6 use a scaled Vandermonde matrix, centred without a forced intercept,
+ * solved by modified Gram-Schmidt rather than unstable normal equations. */
+export function fitTrendlineCurve(
+  xs: readonly number[], ys: readonly number[], type: string, order?: number | null, intercept?: number | null,
+): TrendlineCurve | null {
+  const transformed: Array<{ x: number; y: number }> = [];
+  for (let index = 0; index < Math.min(xs.length, ys.length); index++) {
+    const x = xs[index];
+    const y = ys[index];
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    if ((type === 'log' || type === 'power') && x <= 0) continue;
+    if ((type === 'exp' || type === 'power') && y <= 0) return null;
+    transformed.push({ x, y });
+  }
+  if (transformed.length < 2) return null;
+
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  for (const point of transformed) {
+    minX = Math.min(minX, point.x);
+    maxX = Math.max(maxX, point.x);
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(maxX) || maxX <= minX) return null;
+  const withFit = (coefficients: number[], evaluate: (x: number) => number): TrendlineCurve => {
+    const mean = (value: (point: { x: number; y: number }) => number): number =>
+      transformed.reduce((sum, point) => sum + value(point) / transformed.length, 0);
+    const meanY = mean(point => point.y);
+    const meanFit = mean(point => evaluate(point.x));
+    const shared = mean(point => (point.y - meanY) * (evaluate(point.x) - meanFit));
+    const spread = mean(point => (point.y - meanY) ** 2) * mean(point => (evaluate(point.x) - meanFit) ** 2);
+    const alike = transformed.every(point => point.y === transformed[0].y);
+    return { coefficients, evaluate, minX, maxX, rSquared: alike ? Number.NaN : shared ** 2 / spread };
+  };
+  const forced = intercept != null && Number.isFinite(intercept) ? intercept : null;
+
+  if (type === 'exp' || type === 'log' || type === 'power') {
+    const stats = linearTrendlineStats(
+      transformed.map(point => type === 'exp' ? point.x : Math.log(point.x)),
+      transformed.map(point => type === 'log' ? point.y : Math.log(point.y)),
+      type === 'exp' && forced != null ? Math.log(forced) : null,
+    );
+    if (!stats || ![stats.slope, stats.intercept].every(Number.isFinite)) return null;
+    const { slope } = stats;
+    const constant = type === 'log' ? stats.intercept : Math.exp(stats.intercept);
+    // In the exponent, where the constant underflows beside dates.
+    return withFit([constant, slope], type === 'log' ? x => slope * Math.log(x) + constant
+      : x => Math.exp(slope * (type === 'exp' ? x : Math.log(x)) + stats.intercept));
+  }
+
+  if (type === 'poly') {
+    // A forced intercept leaves out the constant column, so x is not centred.
+    const first = forced == null ? 0 : 1;
+    const distinct = new Set(transformed.map(point => point.x));
+    if (first) distinct.delete(0);
+    const degree = Math.min(6, distinct.size - 1 + first, Math.max(2, Math.round(order ?? 2)));
+    if (degree < 2) return null;
+    // Halved addition avoids overflow for large opposite-sign endpoints.
+    const center = first ? 0 : minX / 2 + maxX / 2;
+    const scale = Math.max(Math.abs(minX - center), Math.abs(maxX - center));
+    if (!Number.isFinite(center) || !Number.isFinite(scale) || scale <= 0) {
+      return null;
+    }
+    const rowCount = transformed.length;
+    const columnCount = degree + 1 - first;
+    const columns: number[][] = Array.from({ length: columnCount }, () => Array(rowCount).fill(0));
+    for (let row = 0; row < rowCount; row++) {
+      const z = (transformed[row].x - center) / scale;
+      let power = first ? z : 1;
+      for (let column = 0; column < columnCount; column++) {
+        columns[column][row] = power;
+        power *= z;
+      }
+    }
+    const orthonormal: number[][] = [];
+    const upper: number[][] = Array.from(
+      { length: columnCount },
+      () => Array(columnCount).fill(0),
+    );
+    const projectedY = Array(columnCount).fill(0);
+    for (let column = 0; column < columnCount; column++) {
+      const vector = columns[column].slice();
+      // The second pass removes what rounding left: the columns of a forced
+      // intercept are not centred and nearly parallel for years or dates.
+      for (let pass = 0; pass < column * 2; pass++) {
+        const prior = pass % column;
+        let projection = 0;
+        for (let row = 0; row < rowCount; row++) projection += orthonormal[prior][row] * vector[row];
+        upper[prior][column] += projection;
+        for (let row = 0; row < rowCount; row++) vector[row] -= projection * orthonormal[prior][row];
+      }
+      let magnitudeSquared = 0;
+      for (const value of vector) magnitudeSquared += value * value;
+      const magnitude = Math.sqrt(magnitudeSquared);
+      if (!Number.isFinite(magnitude) || magnitude <= Number.EPSILON * Math.sqrt(rowCount)) {
+        return null;
+      }
+      upper[column][column] = magnitude;
+      const normalized = vector.map(value => value / magnitude);
+      orthonormal.push(normalized);
+      let projection = 0;
+      for (let row = 0; row < rowCount; row++) projection += normalized[row] * (transformed[row].y - (forced ?? 0));
+      if (!Number.isFinite(projection)) return null;
+      projectedY[column] = projection;
+    }
+    const coefficients: number[] = Array(columnCount).fill(0);
+    for (let row = columnCount - 1; row >= 0; row--) {
+      let remainder = projectedY[row];
+      for (let column = row + 1; column < columnCount; column++) {
+        remainder -= upper[row][column] * coefficients[column];
+      }
+      coefficients[row] = remainder / upper[row][row];
+      if (!Number.isFinite(coefficients[row])) return null;
+    }
+    if (first) coefficients.unshift(forced!);
+    const evaluate = (x: number): number => {
+      const z = (x - center) / scale;
+      let value = coefficients[degree];
+      for (let index = degree - 1; index >= 0; index--) value = value * z + coefficients[index];
+      return value;
+    };
+    // The same Horner scheme on polynomials in x gives the authored powers.
+    let powers = [coefficients[degree]];
+    for (let index = degree - 1; index >= 0; index--) {
+      powers = [0, ...powers].map((value, power) =>
+        (value - center * (powers[power] ?? 0)) / scale + (power === 0 ? coefficients[index] : 0));
+    }
+    return withFit(powers, evaluate);
+  }
+  return null;
 }
 
 /** Fit a trendline to `(xs, ys)` data points (nulls already filtered by the
  *  caller). Implements every ECMA-376 `ST_TrendlineType` (§21.2.3.50):
  *   - `linear` — ordinary least-squares `y = m·x + b` (honors a forced
- *     `intercept`), sampled at the first and last x (a straight line).
- *   - `exp`, `log`, and `power` — least squares in their standard transformed
- *     domains, sampled as a bounded 65-point curve.
- *   - `poly` — order 2..6 least squares over a centred/scaled Vandermonde
- *     matrix, solved by modified Gram-Schmidt rather than unstable normal
- *     equations, then sampled as a bounded 65-point curve.
+ *     `intercept`), sampled at both ends (a straight line).
+ *   - `exp`, `log`, `power` and `poly` — see {@link fitTrendlineCurve}, sampled
+ *     as a bounded 65-point curve.
  *   - `movingAvg` — the trailing average of the previous `period` points
  *     (default 2), producing a point from index `period-1` onward.
- * Invalid transformed-domain points are omitted. Any non-finite fit or sample
+ * Any non-finite fit or sample
  * fails closed instead of sending invalid geometry to Canvas. */
 export function fitTrendline(
   xs: number[], ys: number[], type: string,
@@ -597,18 +886,22 @@ export function fitTrendline(
     intercept?: number | null;
     forward?: number | null;
     backward?: number | null;
+    /** The x values that the line spans before its periods; the points otherwise. */
+    range?: readonly [number, number];
+    /** The x value that the line is fitted against, where it differs. */
+    equationX?: (x: number) => number;
   },
 ): TrendlinePoints {
   const n = Math.min(xs.length, ys.length);
   if (n < 2) return { xs: [], ys: [] };
+  const equationX = opts?.equationX ?? (x => x);
+  const fittedXs = opts?.equationX ? xs.map(equationX) : xs;
   if (type === 'linear') {
-    const stats = linearTrendlineStats(xs, ys, opts?.intercept);
+    const stats = linearTrendlineStats(fittedXs, ys, opts?.intercept);
     if (!stats) return { xs: [], ys: [] };
-    const x0 = xs[0]; const x1 = xs[n - 1];
-    return {
-      xs: [x0, x1],
-      ys: [stats.slope * x0 + stats.intercept, stats.slope * x1 + stats.intercept],
-    };
+    const [first, last] = opts?.range ?? [xs[0], xs[n - 1]];
+    const ends = [first - (opts?.backward ?? 0), last + (opts?.forward ?? 0)];
+    return { xs: ends, ys: ends.map(x => stats.slope * equationX(x) + stats.intercept) };
   }
   if (type === 'movingAvg') {
     const period = Math.max(2, Math.round(opts?.period ?? 2));
@@ -624,31 +917,14 @@ export function fitTrendline(
     return { xs: ox, ys: oy };
   }
 
-  const transformed: Array<{ x: number; y: number }> = [];
-  for (let index = 0; index < n; index++) {
-    const x = xs[index];
-    const y = ys[index];
-    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
-    if ((type === 'log' && x <= 0) || (type === 'exp' && y <= 0)
-      || (type === 'power' && (x <= 0 || y <= 0))) continue;
-    transformed.push({ x, y });
-  }
-  if (transformed.length < 2) return { xs: [], ys: [] };
-
-  let minX = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  for (const point of transformed) {
-    minX = Math.min(minX, point.x);
-    maxX = Math.max(maxX, point.x);
-  }
-  if (!Number.isFinite(minX) || !Number.isFinite(maxX) || maxX <= minX) {
-    return { xs: [], ys: [] };
-  }
+  const curve = fitTrendlineCurve(fittedXs, ys, type, opts?.order, opts?.intercept);
+  if (!curve) return { xs: [], ys: [] };
+  const [rangeMin, rangeMax] = opts?.range ?? [curve.minX, curve.maxX];
   const backward = Number.isFinite(opts?.backward) ? Math.max(0, opts?.backward ?? 0) : 0;
   const forward = Number.isFinite(opts?.forward) ? Math.max(0, opts?.forward ?? 0) : 0;
-  let sampleMin = minX - backward;
-  const sampleMax = maxX + forward;
-  if (type === 'log' || type === 'power') sampleMin = Math.max(Number.MIN_VALUE, sampleMin);
+  let sampleMin = rangeMin - backward;
+  const sampleMax = rangeMax + forward;
+  if (!opts?.equationX && (type === 'log' || type === 'power')) sampleMin = Math.max(Number.MIN_VALUE, sampleMin);
   if (!Number.isFinite(sampleMin) || !Number.isFinite(sampleMax) || sampleMax <= sampleMin) {
     return { xs: [], ys: [] };
   }
@@ -659,7 +935,7 @@ export function fitTrendline(
     for (let index = 0; index <= 64; index++) {
       const fraction = index / 64;
       const x = sampleMin * (1 - fraction) + sampleMax * fraction;
-      const y = evaluate(x);
+      const y = evaluate(equationX(x));
       if (!Number.isFinite(x) || !Number.isFinite(y)) return { xs: [], ys: [] };
       sampledXs.push(x);
       sampledYs.push(y);
@@ -667,93 +943,5 @@ export function fitTrendline(
     return { xs: sampledXs, ys: sampledYs };
   };
 
-  if (type === 'exp' || type === 'log' || type === 'power') {
-    const regressionXs = transformed.map(point =>
-      type === 'log' || type === 'power' ? Math.log(point.x) : point.x
-    );
-    const regressionYs = transformed.map(point =>
-      type === 'exp' || type === 'power' ? Math.log(point.y) : point.y
-    );
-    const stats = linearTrendlineStats(regressionXs, regressionYs);
-    if (!stats || ![stats.slope, stats.intercept].every(Number.isFinite)) {
-      return { xs: [], ys: [] };
-    }
-    if (type === 'exp') {
-      const coefficient = Math.exp(stats.intercept);
-      return sample(x => coefficient * Math.exp(stats.slope * x));
-    }
-    if (type === 'log') return sample(x => stats.slope * Math.log(x) + stats.intercept);
-    const coefficient = Math.exp(stats.intercept);
-    return sample(x => coefficient * x ** stats.slope);
-  }
-
-  if (type === 'poly') {
-    const degree = Math.min(
-      6,
-      transformed.length - 1,
-      Math.max(2, Math.round(opts?.order ?? 2)),
-    );
-    if (degree < 2) return { xs: [], ys: [] };
-    // Halved addition avoids overflow for large opposite-sign endpoints.
-    const center = minX / 2 + maxX / 2;
-    const scale = Math.max(Math.abs(minX - center), Math.abs(maxX - center));
-    if (!Number.isFinite(center) || !Number.isFinite(scale) || scale <= 0) {
-      return { xs: [], ys: [] };
-    }
-    const rowCount = transformed.length;
-    const columnCount = degree + 1;
-    const columns: number[][] = Array.from({ length: columnCount }, () => Array(rowCount).fill(0));
-    for (let row = 0; row < rowCount; row++) {
-      const z = (transformed[row].x - center) / scale;
-      let power = 1;
-      for (let column = 0; column < columnCount; column++) {
-        columns[column][row] = power;
-        power *= z;
-      }
-    }
-    const orthonormal: number[][] = [];
-    const upper: number[][] = Array.from(
-      { length: columnCount },
-      () => Array(columnCount).fill(0),
-    );
-    const projectedY = Array(columnCount).fill(0);
-    for (let column = 0; column < columnCount; column++) {
-      const vector = columns[column].slice();
-      for (let prior = 0; prior < column; prior++) {
-        let projection = 0;
-        for (let row = 0; row < rowCount; row++) projection += orthonormal[prior][row] * vector[row];
-        upper[prior][column] = projection;
-        for (let row = 0; row < rowCount; row++) vector[row] -= projection * orthonormal[prior][row];
-      }
-      let magnitudeSquared = 0;
-      for (const value of vector) magnitudeSquared += value * value;
-      const magnitude = Math.sqrt(magnitudeSquared);
-      if (!Number.isFinite(magnitude) || magnitude <= Number.EPSILON * Math.sqrt(rowCount)) {
-        return { xs: [], ys: [] };
-      }
-      upper[column][column] = magnitude;
-      const normalized = vector.map(value => value / magnitude);
-      orthonormal.push(normalized);
-      let projection = 0;
-      for (let row = 0; row < rowCount; row++) projection += normalized[row] * transformed[row].y;
-      if (!Number.isFinite(projection)) return { xs: [], ys: [] };
-      projectedY[column] = projection;
-    }
-    const coefficients = Array(columnCount).fill(0);
-    for (let row = columnCount - 1; row >= 0; row--) {
-      let remainder = projectedY[row];
-      for (let column = row + 1; column < columnCount; column++) {
-        remainder -= upper[row][column] * coefficients[column];
-      }
-      coefficients[row] = remainder / upper[row][row];
-      if (!Number.isFinite(coefficients[row])) return { xs: [], ys: [] };
-    }
-    return sample(x => {
-      const z = (x - center) / scale;
-      let value = coefficients[degree];
-      for (let index = degree - 1; index >= 0; index--) value = value * z + coefficients[index];
-      return value;
-    });
-  }
-  return { xs: [], ys: [] };
+  return sample(curve.evaluate);
 }

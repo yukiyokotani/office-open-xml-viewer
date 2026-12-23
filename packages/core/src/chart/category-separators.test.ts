@@ -13,7 +13,8 @@ import originMain from './category-separators.origin-main.json';
 // `localizedCategoryText`): separators only. For one representative chart per
 // paint-site class,
 // - en-US matches the frozen origin/main capture, with day-spaced date
-//   ticks for the four half-day major interval cases (#2369);
+//   ticks for the four half-day major interval cases (#2369), whose labels
+//   sit at the centre of their day as in PowerPoint (#2332);
 // - fr-FR paints the same labels in the same places, differing only in the
 //   decimal (`,`) and group (U+202F) separators of numbers;
 // - authored text (no numbers, no formats) paints under fr-FR exactly what
@@ -164,8 +165,8 @@ interface Site {
 }
 
 const AUTHORED_DIGITS = ['1 234 567 890', '123 456', '2 345 678 901', '234 567', 'C', 'D', 'E', 'F'];
-const TRENDLINE_EN = ['y = 1,234,567.5x + 1,000,000.0'];
-const TRENDLINE_FR = ['y = 1\u202f234\u202f567,5x + 1\u202f000\u202f000,0'];
+const TRENDLINE_EN = ['y = 1,234,567.5x - 234,567.5'];
+const TRENDLINE_FR = ['y = 1\u202f234\u202f567,5x - 234\u202f567,5'];
 const WRAPPED = ['North America', 'Region', 'South Asia', 'Pacific', 'East', 'West', 'Mid', 'Up'];
 
 const sites: Site[] = [
@@ -534,8 +535,8 @@ const sites: Site[] = [
         seriesDataLabels: { showVal: true, showCatName: false, showSerName: true, showPercent: false, formatCode: '#,##0', separator: ' ' },
       })],
     }),
-    en: ['Net sales volume 1,234,567', 'Net sales volume 2,345,678'],
-    fr: ['Net sales volume 1\u202f234\u202f567', 'Net sales volume 2\u202f345\u202f678'],
+    en: ['Net sales volume', '1,234,567', 'Net sales volume', '2,345,678'],
+    fr: ['Net sales volume', '1\u202f234\u202f567', 'Net sales volume', '2\u202f345\u202f678'],
   },
   {
     name: '3-D column value labels under a grouping code',
