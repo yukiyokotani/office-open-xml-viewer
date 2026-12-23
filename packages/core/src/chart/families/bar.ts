@@ -1867,6 +1867,7 @@ function* paintBarChart(
             }
             ctx.restore();
           } : undefined,
+          !isChartExColumn,
         );
       }
     });
@@ -2034,6 +2035,9 @@ function* paintBarChart(
   // Office paints the labels over all bars: in a stack a label may pass the end of
   // its segment.
   const barLabels: (() => void)[] = [];
+  const queueLabel = (paint: () => void): void => {
+    if (isChartExColumn) paint(); else barLabels.push(paint);
+  };
   for (let ci = 0; ci < n; ci++) {
     // Stacked charts accumulate positive and negative contributions on opposite
     // sides of the zero line, so each category tracks two running offsets.
@@ -2317,7 +2321,7 @@ function* paintBarChart(
           const labelFont = chartFontFamily(
             chart, label.fontFace ?? chart.dataLabelFontFace, 'minor',
           );
-          barLabels.push(() => {
+          queueLabel(() => {
             ctx.font = `${label.textStyle.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${lsz}px ${labelFont}`;
             // drawBarDataLabel takes (bx, by, barL=length, barW=thickness). For
             // a vertical column bar, "length" is the bar's height and
@@ -2353,6 +2357,7 @@ function* paintBarChart(
               shapeRotationDeg,
               labelSpan,
               isStackedGroup,
+              !isChartExColumn,
             );
           });
         }
@@ -2423,7 +2428,7 @@ function* paintBarChart(
           const labelFont = chartFontFamily(
             chart, label.fontFace ?? chart.dataLabelFontFace, 'minor',
           );
-          barLabels.push(() => {
+          queueLabel(() => {
             ctx.font = `${label.textStyle.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${lsz}px ${labelFont}`;
             drawBarDataLabel(
               ctx, label.source,
@@ -2452,6 +2457,7 @@ function* paintBarChart(
               shapeRotationDeg,
               labelSpan,
               isStackedGroup,
+              !isChartExColumn,
             );
           });
         }
@@ -3190,11 +3196,14 @@ export function drawBarDataLabel(
   /** Base and end of the bar along the value axis ({@link barLabelSpan}). */
   uncut?: readonly [number, number],
   stacked = false,
+  /** Not for ChartEx, whose labels in Office are not measured. */
+  office = true,
 ): void {
   // The label stands where the uncut bar puts it, also beyond the plot, and only
   // the chart frame holds it, also across the bar: the label of a column that the
   // plot edge halves stands on that edge.
-  const held = uncut?.every(Number.isFinite) ? uncut : undefined;
+  const inside = position === 'inBase' || position === 'inEnd' || position === 'ctr';
+  const held = (office || !inside) && uncut?.every(Number.isFinite) ? uncut : undefined;
   const start = held ? Math.min(...held) : orient === 'vertical' ? by : bx;
   const length = held ? Math.abs(held[1] - held[0]) : barL;
   const rect = orient === 'vertical'
@@ -3204,7 +3213,7 @@ export function drawBarDataLabel(
   drawBoundedDataLabelText(
     ctx,
     text,
-    { kind: 'bar', rect, orientation: orient, negative, position: position ?? 'outEnd', office: true, stacked },
+    { kind: 'bar', rect, orientation: orient, negative, position: position ?? 'outEnd', office, stacked },
     layoutReferenceRect,
     fontSizePx,
     color ? `#${color}` : '#333',

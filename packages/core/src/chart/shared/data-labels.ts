@@ -176,13 +176,15 @@ export function drawDataLabelText(
   labelBox?: ChartLabelBox,
   shapeRotationDeg = 0,
   paintLeader?: (labelRect: DataLabelRect) => void,
+  /** Not for ChartEx, whose labels in Office are not measured. */
+  office = true,
 ): void {
   ctx.save();
   ctx.font = `${textStyle?.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fontSizePx}px ${fontFamily}`;
   drawBoundedDataLabelText(
     ctx,
     text,
-    { kind: 'point', x: cx, y: cy, position, markerGap, office: true },
+    { kind: 'point', x: cx, y: cy, position, markerGap, office },
     bounds,
     fontSizePx,
     color ? `#${color}` : '#333',
@@ -618,6 +620,7 @@ export function drawCategoryDataLabels(
   /** Provenance of `cats` (`categoriesNumeric` of that list). */
   catsNumeric?: boolean,
   regionalFormat?: string,
+  office = true,
 ): boolean {
   const overrides = s.dataLabelOverrides ?? [];
   const overridesByIndex = indexPointOverrides(overrides);
@@ -684,6 +687,8 @@ export function drawCategoryDataLabels(
       effectiveDataLabelTextStyle(ovr, seriesDef),
       mergeChartLabelBoxes(ovr?.labelBox, seriesDef?.labelBox),
       shapeRotationDeg,
+      undefined,
+      office,
     );
   }
   return true;
