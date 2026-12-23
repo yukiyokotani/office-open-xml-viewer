@@ -6,6 +6,7 @@ import {
 } from '@silurus/ooxml-core';
 import { createAbortError } from '@silurus/ooxml-core/internal/abort';
 import {
+  archiveUnavailableError,
   decodeOoxmlResourceUsage,
   PULL_SESSION_PROTOCOL,
   resourcePolicyForWasm,
@@ -147,7 +148,7 @@ self.onmessage = async (e: MessageEvent<WorkerRequest | PullSessionCommand<numbe
         ? source.extractImage(req.path)
         : host.run(() => {
           const archive = host.archive;
-          if (!archive) throw new Error('No docx loaded');
+          if (!archive) throw archiveUnavailableError('No docx loaded');
           return archive.extract_image(req.path).buffer as ArrayBuffer;
         });
       const res: WorkerResponse = { type: 'imageExtracted', id, bytes: out };
