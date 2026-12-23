@@ -8,7 +8,7 @@ import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.j
 import { axisTitleBreakThicknessPx, axisTitleFontPx, categoryTickLabelGapPx, chartTextFontSizePx } from '../layout.js';
 import { chartModelIsChartEx, rawLinkedChartStyleRole } from '../effective-style.js';
 import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
-import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
+import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText } from '../chart-text-lines.js';
 import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
 import { OFFSET_AXIS_PADDING, catLabelRotationRad, axisLabelAscentPx, axisLabelBox, axisLabelPx, axisTitleBandPx, axisTitleCentreFromPlotPx, axisTitleExtentPx, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, hasPlaceOnAxis, percentAxisFormatCode, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, tickLabelBandPx, tickLabelGapPx, tickLabelWidthsPx, valueAxisUnitInRendererSpace, type ValueAxisPlan } from './axis.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
