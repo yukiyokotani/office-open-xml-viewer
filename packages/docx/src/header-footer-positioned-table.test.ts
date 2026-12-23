@@ -88,7 +88,7 @@ function table(rows: number, position: Partial<TblpPr> | null, properties: objec
 }
 
 function pages(
-  stories: Readonly<{ header?: BodyElement[]; footer?: BodyElement[]; body?: BodyElement[] }>,
+  stories: Readonly<{ header?: BodyElement[]; footer?: BodyElement[]; evenFooter?: BodyElement[]; body?: BodyElement[] }>,
   compatibilityMode: number,
   footnotes: DocxDocumentModel['footnotes'] = [],
   pageSection = section,
@@ -99,7 +99,7 @@ function pages(
     section: pageSection,
     settings: { compatibilityMode },
     headers: { default: story(stories.header), first: null, even: null },
-    footers: { default: story(stories.footer), first: null, even: null },
+    footers: { default: story(stories.footer), first: null, even: story(stories.evenFooter) },
     footnotes, endnotes: [], fontFamilyClasses: {},
   };
   const services = createLayoutServices(model, { measureContext: makeCtx(), allowFootnoteContinuation: true });
@@ -226,6 +226,26 @@ describe('positioned tables directly in a header or footer (§17.4.57)', () => {
       .toEqual([[[40, 80, 1]], [[40, 80, 1]]]);
   });
 
+  it('use the rooms above and below a footer table that ends inside the body before mode 15', () => {
+    const stories = {
+      header: [wide(6, 10, { tblpY: 40 }), paragraph('')], footer: [wide(7, 10, { tblpY: 170 }), paragraph('')],
+    };
+    expect(fragments(pages({ ...stories, body: [wide(24)] }, 14)))
+      .toEqual([[[40, 100, 7], [40, 240, 2]], [[40, 100, 7], [40, 240, 2]], [[40, 100, 6]]]);
+  });
+
+  it('take the last room of the page in mode 15', () => {
+    const stories = {
+      header: [wide(3, 10, { tblpY: 70 }), paragraph('')], footer: [wide(10, 10, { tblpY: 160 }), paragraph('')],
+    };
+    expect(fragments(pages({ ...stories, body: [wide(12)] }, 15))).toEqual([[[40, 100, 6]], [[40, 100, 6]]]);
+    // 5pt below the footer table hold no row.
+    const inside = {
+      header: [wide(6, 10, { tblpY: 40 }), paragraph('')], footer: [wide(1, 85, { tblpY: 170 }), paragraph('')],
+    };
+    expect(fragments(pages({ ...inside, body: [wide(12)] }, 15))).toEqual([[[40, 100, 7]], [[40, 100, 5]]]);
+  });
+
   it('take one body row a page where no page has room', () => {
     const header = [wide(28, 10, { tblpY: 10, rightFromText: 30 }), paragraph('')];
     expect(fragments(pages({ header, body: [paragraph('b'), wide(2)] }, 14)))
@@ -292,6 +312,32 @@ describe('positioned tables directly in a header or footer (§17.4.57)', () => {
       .flatMap((page) => page.notes.flatMap((note) => note.kind === 'note' ? lines(note.story.blocks) : []));
     expect(last(15).map(([, , y]) => y)).toEqual([210]);
     expect(last(14).map(([, , y]) => y)).toEqual([250]);
+  });
+
+  const oneNote = [{ id: '1', content: [paragraph('note')] }];
+
+  it('leave the footnote over a footer table with too little room above it', () => {
+    // 15pt of body above the table hold the text or the note, not both.
+    const footer = [wide(24, 10, { tblpY: 55, rightFromText: 30 }), paragraph('')];
+    const result = pages({ footer, body: [noted('b')] }, 15, oneNote);
+    expect(result.map((page) => page.notes.length)).toEqual([1]);
+  });
+
+  it('do not shorten a page without footnotes', () => {
+    // A row of 130pt has no room above the table of an odd page.
+    const result = pages({
+      footer: [wide(14, 10, { tblpY: 164, rightFromText: 30 }), paragraph('')], evenFooter: [paragraph('')],
+      body: [wide(4, 130), noted('b')],
+    }, 15, oneNote, { ...section, evenAndOddHeaders: true });
+    expect(fragments(result).slice(0, 4).map((page) => page.length)).toEqual([1, 1, 1, 1]);
+  });
+
+  it('lift footnotes only where the footer tables together leave no room', () => {
+    const top = (...footer: BodyElement[]) => pages({ footer: [...footer, paragraph('')], body: [noted('b')] }, 15, oneNote)
+      .flatMap((page) => page.notes.flatMap((note) => note.kind === 'note' ? lines(note.story.blocks) : []))[0]![2];
+    expect(top(table(8, { tblpX: 50, tblpY: 200 }, { colWidths: [30] }))).toBe(250);
+    const half = (tblpX: number) => table(8, { tblpX, tblpY: 200 }, { colWidths: [150] });
+    expect(top(half(45), half(205))).toBe(190);
   });
 
   it('do not stop a body that has a layout without them', () => {

@@ -1966,15 +1966,21 @@ function storyTableRoom(
     : { exclusions, wraps: context.state.layoutSettings.compat.headerFooterTextWrapsTables };
 }
 
-/** The end of the first story table that the cursor reaches, where the next
- * free room of the page starts. */
-function belowFirstStoryTablePt(story: StoryTableRoom, request: BodyTableRequest): number | undefined {
-  const { yPt } = request.location.cursorPt;
-  const ahead = story.exclusions.filter((bounds) => bounds.yPt + bounds.heightPt - yPt > FLOAT_OVERLAP_EPS);
-  const topPt = Math.max(yPt, Math.min(...ahead.map((bounds) => bounds.yPt)));
-  const endPt = Math.min(...ahead.filter((bounds) => bounds.yPt - topPt <= FLOAT_OVERLAP_EPS)
-    .map((bounds) => bounds.yPt + bounds.heightPt));
-  return endPt < yPt + request.availableBlockExtentPt ? endPt : undefined;
+/** The free block ranges beside no story table from the cursor to the end of
+ * the region, from the top. */
+function storyTableRooms(
+  story: StoryTableRoom, request: BodyTableRequest,
+): readonly Readonly<{ startPt: number; endPt: number }>[] {
+  const regionEndPt = request.location.cursorPt.yPt + request.availableBlockExtentPt;
+  const rooms: { startPt: number; endPt: number }[] = [];
+  let startPt = request.location.cursorPt.yPt;
+  for (const bounds of [...story.exclusions].sort((a, b) => a.yPt - b.yPt)) {
+    const endPt = Math.min(bounds.yPt, regionEndPt);
+    if (endPt - startPt > FLOAT_OVERLAP_EPS) rooms.push({ startPt, endPt });
+    startPt = Math.max(startPt, bounds.yPt + bounds.heightPt);
+  }
+  if (regionEndPt - startPt > FLOAT_OVERLAP_EPS) rooms.push({ startPt, endPt: regionEndPt });
+  return rooms;
 }
 
 /** The rows that end before the first story table below the cursor, or the
@@ -2114,9 +2120,9 @@ function takeInFlowTableFragment(
   if (story && request.pageStoryTables?.fit === 'above') {
     const above = takeAbove(story);
     if (above) return above;
-    const belowPt = belowFirstStoryTablePt(story, request);
-    return belowPt === undefined ? Object.freeze({ kind: 'fresh-flow-region' as const })
-      : Object.freeze({ kind: 'retry' as const, retryAtBlockStartPt: belowPt });
+    const next = storyTableRooms(story, request).find(({ startPt }) => startPt > request.location.cursorPt.yPt);
+    return next ? Object.freeze({ kind: 'retry' as const, retryAtBlockStartPt: next.startPt })
+      : Object.freeze({ kind: 'fresh-flow-region' as const });
   }
   let result = takeTableFragment(retained, cursor, fragmentContext);
   const remainingTableExtentPt = result.fragment?.advancePt ?? 0;
@@ -2161,6 +2167,19 @@ function takeInFlowTableFragment(
     if (over) result = takeFirstRow(retained, cursor, fragmentContext);
   }
   if (retryAtBlockStartPt > request.location.cursorPt.yPt) {
+    const cursorPt = request.location.cursorPt.yPt;
+    if (story && placesBeside && !request.pageStoryTables?.fit
+      && retryAtBlockStartPt + remainingTableExtentPt - cursorPt - request.availableBlockExtentPt > FLOAT_OVERLAP_EPS) {
+      // No room of the page holds the rest of the table. In mode 15 it takes
+      // the last one, before that each in turn.
+      const rooms = storyTableRooms(story, request);
+      const room = story.wraps ? rooms.at(-1) : rooms.find(({ startPt }) => startPt > cursorPt);
+      const inRoom = room && room.startPt <= cursorPt ? takeAbove(story) : undefined;
+      if (inRoom) return inRoom;
+      if (room && room.startPt > cursorPt) {
+        return Object.freeze({ kind: 'retry' as const, retryAtBlockStartPt: Math.min(retryAtBlockStartPt, room.startPt) });
+      }
+    }
     return Object.freeze({ kind: 'retry' as const, retryAtBlockStartPt });
   }
   if (!result.fragment || result.requiresFreshPage) {
