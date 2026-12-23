@@ -1,0 +1,86 @@
+// Automatic category axes over dates, as in the Word, PowerPoint and Excel
+// control exports of auto-date-r1.
+import { describe, expect, it } from 'vitest';
+import type { ChartModel, ChartSeries } from '../types/chart';
+import { classicPlotDispatch } from './plot-groups.js';
+import { applyPlotVisibleOnly } from './source-visibility.js';
+
+const DATES = ['45300', '45303', '45304', '45309'];
+const chart = (extra: object = {}, first: object = {}, more: object[] = []): ChartModel => ({
+  chartType: 'clusteredBar', title: null, categories: DATES, showDataLabels: false, showLegend: false,
+  subtotalIndices: [], catAxisAutoType: true,
+  series: [{ values: [5, 9, 3, 6], catFormatCode: 'yyyy\\-mm\\-dd', ...first }, ...more] as unknown as ChartSeries[],
+  ...extra,
+} as unknown as ChartModel);
+const dated = (...args: Parameters<typeof chart>): boolean => applyPlotVisibleOnly(chart(...args)).catAxisIsDate === true;
+
+describe('an automatic category axis', () => {
+  it.each(['yyyy\\-mm\\-dd', 'm/d/yyyy', 'mmm\\-yy', 'yyyy', 'd\\-mmm', 'mmm', 'dddd', 'd', 'm', 'mm\\-dd', 'aaa',
+    'yyyy"年"m"月"d"日"', '[$-409]d\\-mmm\\-yy;@', 'm/d/yyyy\\ h:mm'])('is a date axis over %s', catFormatCode => {
+    expect(dated({}, { catFormatCode })).toBe(true);
+  });
+
+  it.each(['General', '0', '@', '0"d"', 'h:mm', 'mm:ss', '[h]:mm:ss'])('stays a category axis over %s', catFormatCode => {
+    expect(dated({}, { catFormatCode })).toBe(false);
+  });
+
+  it('goes by the format of every cell of the first series', () => {
+    const date = 'yyyy\\-mm\\-dd';
+    expect(dated({}, { catFormatCode: 'General', catFormatCodes: [date, date, date, date] })).toBe(true);
+    expect(dated({}, { catFormatCodes: [null, null, 'General', null] })).toBe(false);
+    expect(dated({ categories: ['2024-01-09', '2024-01-12', 'total', '2024-01-18'] })).toBe(false);
+    expect(dated({}, {}, [{ values: [1, 2, 3, 4], categories: ['a', 'b', 'c', 'd'] }])).toBe(true);
+    expect(dated({}, { catFormatCode: undefined }, [{ values: [1, 2, 3, 4], catFormatCode: date }])).toBe(false);
+  });
+
+  it('leaves a point without a date out', () => {
+    const model = applyPlotVisibleOnly(chart({ categories: ['45300', '45303', '', '45309'] }));
+    expect(model.categories).toEqual(['45300', '45303', '45309']);
+    expect(model.series[0].values).toEqual([5, 9, 6]);
+  });
+
+  it('takes the label skip as the interval in base units', () => {
+    expect(applyPlotVisibleOnly(chart({ catAxisTickLabelSkip: 2 })).catAxisMajorUnit).toBe(2);
+  });
+
+  it('writes the ticks of a source in General like its first date', () => {
+    const points = { catFormatCode: 'General', catFormatCodes: ['m/d/yy', 'yyyy', 'yyyy', 'yyyy'] };
+    const linked = { catAxisFormatCode: 'General', catAxisNumberFormat: { sourceLinked: true } };
+    expect(applyPlotVisibleOnly(chart(linked, points)).catAxisFormatCode).toBe('m/d/yy');
+    const own = { catAxisFormatCode: '0', catAxisNumberFormat: { sourceLinked: false } };
+    expect(applyPlotVisibleOnly(chart(own, points)).catAxisFormatCode).toBe('0');
+  });
+
+  it('stays a category axis where it is not automatic, or has several levels', () => {
+    expect(dated({ catAxisAutoType: undefined })).toBe(false);
+    expect(dated({ categoryLevels: [DATES, ['A', '', 'B', '']] })).toBe(false);
+  });
+
+  it.each(['radar', 'pie', 'surface'])('stays a category axis in a %s chart', chartType => {
+    expect(dated({ chartType })).toBe(false);
+  });
+
+  describe('beside a second category axis', () => {
+    const group = (kind: string, axis: string, seriesStart: number) => ({
+      kind, categoryAxis: axis, valueAxis: axis, seriesStart, seriesCount: 1, grouping: kind === 'bar' ? 'clustered' : 'standard',
+      barDirection: kind === 'bar' ? 'col' : null,
+    });
+    const combo = (secondaryCatAxis: object, line: object = {}): ChartModel => chart({
+      plotGroups: [group('bar', 'primary', 0), group('line', 'secondary', 1)],
+      secondaryValAxis: { hidden: false }, secondaryCatAxis: { pairedBesidePrimary: true, ...secondaryCatAxis },
+    }, {}, [{ values: [3, 1, 4, 2], seriesType: 'line', useSecondaryAxis: true, ...line }]);
+
+    it('shares its dates with a line whose axis is deleted', () => {
+      const model = applyPlotVisibleOnly(combo({ hidden: true }));
+      expect(model.catAxisIsDate).toBe(true);
+      expect(classicPlotDispatch(model)).toBe(classicPlotDispatch(combo({ hidden: true })));
+      expect(classicPlotDispatch(model)).not.toBe('unsupported');
+    });
+
+    it('stays a category axis with other dates, or beside an axis that is drawn', () => {
+      const other = { categories: ['45302', '45305', '45312', '45313'] };
+      expect(applyPlotVisibleOnly(combo({ hidden: true }, other)).catAxisIsDate).toBeUndefined();
+      expect(applyPlotVisibleOnly(combo({ hidden: false }, other)).catAxisIsDate).toBeUndefined();
+    });
+  });
+});

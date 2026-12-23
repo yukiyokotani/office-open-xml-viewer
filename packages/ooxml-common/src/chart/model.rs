@@ -983,8 +983,7 @@ pub struct ChartModel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_axis_is_date: Option<bool>,
     /// The application chooses between a category and a date axis by the data
-    /// (`<c:catAx><c:auto val="1">`). Kept as a category axis; the renderer
-    /// uses it only for the number format of the labels.
+    /// (`<c:catAx>` without `<c:auto val="0">`). The renderer makes the choice.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cat_axis_auto_type: Option<bool>,
     /// `<c:dateAx><c:baseTimeUnit val>` (`days` when omitted).
