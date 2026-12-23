@@ -33,7 +33,7 @@ import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import { dataLabelWithinAxis, drawCategoryDataLabels } from '../shared/data-labels.js';
-import { drawAxisTick, valGridStroke, valMinorGridStroke, valAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, axisLabelPx, axisLabelAscentPx, axisLabelBox, OFFSET_AXIS_PADDING, catLabelsVisible, wrapMeasuredText, drawCatMajorGridlines, catGridStroke } from '../shared/axis.js';
+import { drawAxisTick, valGridStroke, valMinorGridStroke, valAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, hasPlaceOnAxis, axisLabelPx, axisLabelAscentPx, axisLabelBox, OFFSET_AXIS_PADDING, catLabelsVisible, wrapMeasuredText, drawCatMajorGridlines, catGridStroke } from '../shared/axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
 import { elideToWidth } from '../text-elide.js';
@@ -204,8 +204,12 @@ export function renderRadarChart(
 
   let dataMin = Infinity;
   let dataMax = -Infinity;
+  // Zero and less have no place on a logarithmic axis: no point, line or label
+  // (PowerPoint control exports).
+  const placed = (value: number | null | undefined): value is number =>
+    value != null && hasPlaceOnAxis(value, chart.valAxisLogBase, false);
   for (const s of chart.series) for (const v of s.values) {
-    if (v == null) continue;
+    if (!placed(v)) continue;
     dataMin = Math.min(dataMin, v);
     dataMax = Math.max(dataMax, v);
   }
@@ -399,7 +403,7 @@ export function renderRadarChart(
     let beyondRing = false;
     for (let i = 0; i < n; i++) {
       const v = s.values[i];
-      if (v == null) { pts.push(null); continue; }
+      if (!placed(v)) { pts.push(null); continue; }
       // A value below an authored minimum stands on the opposite side of the
       // center, as its label does (PowerPoint control export chart-review).
       const frac = radarAxisPlan.fraction(v);
@@ -535,6 +539,7 @@ export function renderRadarChart(
     if (!ownLabels && !chart.showDataLabels) return;
     const labelled: ChartSeries = {
       ...s,
+      values: s.values.map(value => placed(value) ? value : null),
       seriesDataLabels: {
         showVal: !ownLabels, showCatName: false, showSerName: false, showPercent: false,
         ...(ownLabels ? s.seriesDataLabels : {

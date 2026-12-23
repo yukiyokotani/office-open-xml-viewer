@@ -754,6 +754,12 @@ function* paintBarChart(
   // A blank cell adds 0 to a stacked line, as in the line painter.
   const overlayBlanksArePlotted = (series: ChartSeries): boolean => mixed
     && /tacked$/.test(plotGroupBySeries.get(series)?.grouping ?? '');
+  const overlayRuns = (series: ChartSeries): number[][] => classicLineRunIndices(
+    series, overlayCountFor(series), chart.dispBlanksAs, overlayBlanksArePlotted(series),
+    ci => sec && isSecondarySeries(series)
+      ? hasPlaceOnAxis(overlayValue(series, ci), sec.logBase, secondaryPercentAxis)
+      : hasPlaceOnAxis(overlayValue(series, ci), chart.valAxisLogBase, primaryPercentAxis),
+  );
   // A smoothed overlay line's automatic axis covers the curve it draws (see
   // smoothCurveExtent), on whichever value axis it rides.
   const overlayCurveExtent = (
@@ -764,13 +770,7 @@ function* paintBarChart(
       || !seriesPaintsSmoothedLine(
         chart, series, chartExSeriesFormatIndex(series, sourceSeriesIndices.get(series) ?? 0),
       )) return null;
-    return smoothCurveExtent(
-      classicLineRunIndices(
-        series, overlayCountFor(series), chart.dispBlanksAs, overlayBlanksArePlotted(series),
-      )
-        .map(run => run.map(ci => overlayValue(series, ci))),
-      logBase,
-    );
+    return smoothCurveExtent(overlayRuns(series).map(run => run.map(ci => overlayValue(series, ci))), logBase);
   };
   // Combo line series plotted on the PRIMARY value axis (a bar+line chart whose
   // line rides the same `<c:valAx>` as the bars — no secondary axis, or one the
@@ -910,10 +910,11 @@ function* paintBarChart(
     }
   }
   const scatterEntries = scatterSeries.map((series, index) => ({ series, index: sourceSeriesIndices.get(series) ?? index }));
+  const scatterLogBases = { x: chart.secondaryCatAxis?.logBase, y: chart.secondaryValAxis?.logBase };
   const scatterPoints = scatterCoordinates(
     chart, scatterEntries, false,
     () => ({ style: chart.scatterStyle ?? 'marker', isBubble: false }),
-    chart.secondaryCatAxis?.logBase, chart.secondaryValAxis?.logBase,
+    scatterLogBases,
   );
   if (sec) secondaryCurveValues.push(...scatterPoints.y);
   const scatterOwnsSecondary = chart.series.every(series => !isSecondarySeries(series) || seriesKind(series) === 'scatter');
@@ -2903,9 +2904,7 @@ function* paintBarChart(
         || s.lineWidthEmu != null
         || chart.chartexDataPointLineStyle != null;
       const smooth = s.smooth === true;
-      const runs: IndexedLinePoint[][] = classicLineRunIndices(
-        s, lineCount, chart.dispBlanksAs, overlayBlanksArePlotted(s),
-      ).map(run => run.map(ci => ({ x: lineX(ci), y: yOf(plotted(ci)), index: ci })));
+      const runs: IndexedLinePoint[][] = overlayRuns(s).map(run => run.map(ci => ({ x: lineX(ci), y: yOf(plotted(ci)), index: ci })));
       if (varyingLinePaint) {
         paintWithin(ctx, valueRows, () => paintClassicVaryingLineSegments(
           ctx, chart, s, runs, smooth, false, color,
@@ -3073,6 +3072,8 @@ function* paintBarChart(
       yScale,
       undefined,
       shapeRotationDeg,
+      undefined,
+      scatterLogBases,
     );
   }
 

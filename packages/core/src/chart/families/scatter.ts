@@ -88,7 +88,7 @@ export function renderScatterChart(
     xLogBase: number | null | undefined,
     yLogBase: number | null | undefined,
   ): { x: { min: number; max: number }; y: { min: number; max: number } } => {
-    const { x: xs, y: ys } = scatterCoordinates(chart, entries, useIndexX, scatterStyleFor, xLogBase, yLogBase);
+    const { x: xs, y: ys } = scatterCoordinates(chart, entries, useIndexX, scatterStyleFor, { x: xLogBase, y: yLogBase });
     if (useIndexX && xs.length === 0) {
       let count = 0;
       for (const { series } of entries) count = Math.max(count, series.values.length);
@@ -574,12 +574,17 @@ export function renderScatterChart(
     range: { min: number; max: number },
     displayUnits?: ChartDisplayUnits | null,
     bubbleSettings?: BubbleGroupSettings,
+    secondary = { x: false, y: false },
   ): void => {
     if (entries.length === 0) return;
     drawScatterSeriesLayer(
       ctx, chart, entries, useIndexX, xMap, yMap, r,
       px0, py0, pw, ph, ptToPx, isBubble, style,
       { x, y, w, h }, range, displayUnits, shapeRotationDeg, bubbleSettings,
+      {
+        x: secondary.x ? secondaryX?.logBase : chart.catAxisLogBase,
+        y: secondary.y ? secondaryY?.logBase : chart.valAxisLogBase,
+      },
     );
   };
   if (chart.plotGroups == null) {
@@ -592,7 +597,7 @@ export function renderScatterChart(
     if (secondaryEntries.length > 0 && secondaryXPlan && secondaryYPlan) {
       drawNumericEntries(
         secondaryEntries, isBubble, style, toSecondaryX, toSecondaryY,
-        secondaryYPlan, secondaryY?.displayUnits,
+        secondaryYPlan, secondaryY?.displayUnits, undefined, { x: true, y: true },
       );
     }
   } else {
@@ -617,6 +622,7 @@ export function renderScatterChart(
           bubbleSizeRepresents: group.bubbleSizeRepresents ?? chart.bubbleSizeRepresents,
           showNegativeBubbles: group.showNegativeBubbles ?? chart.showNegativeBubbles,
         } : undefined,
+        { x: usesSecondaryX, y: usesSecondaryY },
       );
     }
   }

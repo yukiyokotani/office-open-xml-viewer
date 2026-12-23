@@ -188,3 +188,77 @@ describe('a radar chart', () => {
     expect(at('4').y - south[1]).toBeCloseTo(2 * unit, 6);
   });
 });
+
+describe('a line on a logarithmic axis', () => {
+  const log = { valAxisLogBase: 10 };
+  const beside: Group = { kind: 'bar', series: [{ values: [5, 5, 5, 5, 5] }] };
+  const scenes: [string, (values: (number | null)[], extra?: object, smooth?: boolean) => ReturnType<typeof draw>][] = [
+    ['alone', (values, extra, smooth) => draw(model([{ kind: 'line', series: [{ values, smooth, color: RED }] }], { ...log, ...extra }))],
+    ['over columns', (values, extra, smooth) => draw(model([beside, { kind: 'line', series: [{ values, smooth, color: RED }] }], { ...log, ...extra }))],
+    ['on a second axis', (values, extra, smooth) => draw(model(
+      [beside, { kind: 'line', axis: 'secondary', series: [{ values, smooth, color: RED }] }],
+      { secondaryValAxis: { hidden: false, crosses: 'max', logBase: 10 }, ...extra },
+    ))],
+    ['over areas', (values, extra, smooth) => draw(model(
+      [{ ...beside, kind: 'area' }, { kind: 'line', series: [{ values, smooth, color: RED }] }], { ...log, ...extra },
+    ))],
+    ['of a scatter chart', (values, extra, smooth = false) => draw(model(
+      [{ kind: 'scatter', series: [{ values, smooth, categories: ['1', '2', '3', '4', '5'], color: RED }] }],
+      { ...log, scatterStyle: 'lineMarker', ...extra },
+    ))],
+  ];
+  const inside = (points: Point[]): void => points.forEach(([, y]) => {
+    expect(y).toBeGreaterThanOrEqual(0);
+    expect(y).toBeLessThanOrEqual(300);
+  });
+
+  it.each(scenes)('%s breaks at zero as at a blank, and joins its neighbours for span and zero', (_name, scene) => {
+    const categories = ['a', 'b', 'c', 'd', 'e'];
+    for (const value of [0, -5]) {
+      const [gap] = scene([5, value, 50, 20, 30], { categories, dispBlanksAs: 'gap' }).of('stroke', RED);
+      // A single point needs no line.
+      const drawn = gap.points.slice(-3);
+      expect(gap.points.length - 3).toBeLessThanOrEqual(1);
+      inside(gap.points);
+      for (const dispBlanksAs of ['span', 'zero']) {
+        const [joined] = scene([5, value, 50, 20, 30], { categories, dispBlanksAs }).of('stroke', RED);
+        expect(joined.subpaths).toBe(1);
+        expect(joined.points).toHaveLength(4);
+        expect(joined.points.slice(1)).toEqual(drawn);
+      }
+    }
+  });
+
+  it.each(scenes)('%s is smoothed without the point that has no place', (_name, scene) => {
+    const [curve] = scene([0, 5, 5, 50, 10], { categories: ['a', 'b', 'c', 'd', 'e'] }, true).of('stroke', RED);
+    expect(curve.points).toHaveLength(10);
+    inside(curve.points);
+  });
+
+  it('joins the neighbours of a blank that counts as zero', () => {
+    const [line] = scenes[0][1]([5, null, 50], { dispBlanksAs: 'zero' }).of('stroke', RED);
+    expect(line.points).toHaveLength(2);
+  });
+
+  it('of a scatter chart breaks at an x value of zero too', () => {
+    const chart = (dispBlanksAs: string) => draw(model(
+      [{ kind: 'scatter', series: [{ values: [5, 20, 30], smooth: false, categories: ['1', '0', '100'], color: RED }] }],
+      { catAxisLogBase: 10, scatterStyle: 'lineMarker', dispBlanksAs },
+    )).of('stroke', RED);
+    expect(chart('gap')).toHaveLength(0);
+    expect(chart('span')[0].points).toHaveLength(2);
+  });
+
+  it('of a radar chart breaks, and small values keep their place', () => {
+    const chart = draw({
+      ...model([{ kind: 'line', series: [{ values: [0, 100, 0.02, -5], showMarker: true }] }], {
+        ...log, chartType: 'radar', categories: ['N', 'E', 'S', 'W'], showDataLabels: true, valAxisHidden: false,
+      }), plotGroups: undefined,
+    } as unknown as ChartModel);
+    expect(chart.of('fill', COLORS[0])).toHaveLength(2);
+    expect(chart.of('stroke', COLORS[0]).filter(({ points }) => points.length === 2)).toHaveLength(1);
+    expect(chart.at('0.01')).toBeDefined();
+    expect(chart.at('0')).toBeUndefined();
+    expect(chart.at('-5')).toBeUndefined();
+  });
+});

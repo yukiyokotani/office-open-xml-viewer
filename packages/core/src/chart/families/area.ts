@@ -226,6 +226,12 @@ export function renderAreaChart(
   } = space;
   let { dataTableGap } = space;
 
+  const lineRuns = (series: ChartSeries): number[][] => classicLineRunIndices(
+    series, n, chart.dispBlanksAs, lineTopValues.has(series),
+    ci => isSecondarySeries(series)
+      ? hasPlaceOnAxis(lineValue(series, ci) ?? 0, sec?.logBase, secondaryAxisIsPercent)
+      : hasPlaceOnAxis(lineValue(series, ci) ?? 0, chart.valAxisLogBase, axisIsPercent),
+  );
   // A smoothed line group's automatic axis covers the curve it draws (see
   // smoothCurveExtent). On a percentStacked axis the curve goes to
   // planValueAxis, which snaps it to the percent unit.
@@ -237,11 +243,7 @@ export function renderAreaChart(
     if (!seriesPaintsSmoothedLine(chart, series, chartExSeriesFormatIndex(series, chartIndex))) {
       return null;
     }
-    return smoothCurveExtent(
-      classicLineRunIndices(series, n, chart.dispBlanksAs, lineTopValues.has(series))
-        .map(run => run.map(ci => lineValue(series, ci) ?? 0)),
-      logBase,
-    );
+    return smoothCurveExtent(lineRuns(series).map(run => run.map(ci => lineValue(series, ci) ?? 0)), logBase);
   };
   const secondaryCurveValues: number[] = [];
   if (sec) {
@@ -759,9 +761,7 @@ export function renderAreaChart(
     const styleIndex = chartExSeriesFormatIndex(s, chartIndex);
     const yOf = yMapFor(s);
     const varyingLinePaint = chartSeriesVariesByPoint(chart, chartIndex);
-    const overlayRuns: IndexedLinePoint[][] = classicLineRunIndices(
-      s, n, chart.dispBlanksAs, lineTopValues.has(s),
-    ).map(run => run.map(ci => ({ x: toX(ci), y: yOf(lineValue(s, ci) ?? 0), index: ci })));
+    const overlayRuns: IndexedLinePoint[][] = lineRuns(s).map(run => run.map(ci => ({ x: toX(ci), y: yOf(lineValue(s, ci) ?? 0), index: ci })));
     const paintOverlayLine = (target: CanvasRenderingContext2D): void => {
       if (!applyClassicStyleLine(
         target, chart, 'dataPointLine', s, undefined, styleIndex, color,

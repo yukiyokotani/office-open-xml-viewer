@@ -163,6 +163,9 @@ export function renderLineChart(
   // conversion to the inner plot rectangle needs the width of the formatted
   // tick labels. This is the same extent used again for the final scale below.
   let dataMin = Infinity; let dataMax = -Infinity;
+  const hasPlace = (si: number) => (ci: number): boolean => isSecondarySeries(chart.series[si])
+    ? hasPlaceOnAxis(plotted(si, ci), sec?.logBase, secondaryAxisIsPercent)
+    : hasPlaceOnAxis(plotted(si, ci), chart.valAxisLogBase, axisIsPercent);
   const isLogAxis = chart.valAxisLogBase != null && chart.valAxisLogBase >= 2;
   const includeInRange = (value: number): void => {
     if (!hasPlaceOnAxis(value, chart.valAxisLogBase, axisIsPercent)) return;
@@ -186,7 +189,7 @@ export function renderLineChart(
       return null;
     }
     return smoothCurveExtent(
-      classicLineRunIndices(series, n, dispBlanks, stackedBySeries[si])
+      classicLineRunIndices(series, n, dispBlanks, stackedBySeries[si], hasPlace(si))
         .map(run => run.map(ci => plotted(si, ci))),
       logBase,
     );
@@ -494,7 +497,7 @@ export function renderLineChart(
     // series when there is no secondary axis) map through the primary `toY`.
     const yOf = yMapFor(s);
     const smooth = s.smooth === true;
-    const runs: IndexedLinePoint[][] = classicLineRunIndices(s, n, dispBlanks, seriesStacked)
+    const runs: IndexedLinePoint[][] = classicLineRunIndices(s, n, dispBlanks, seriesStacked, hasPlace(si))
       .map(run => run.map(ci => ({ x: toX(ci), y: yOf(plotted(si, ci)), index: ci })));
     if (chartSeriesVariesByPoint(chart, si)) {
       paintWithin(ctx, valueRows, () => paintClassicVaryingLineSegments(

@@ -10,7 +10,8 @@ import { applyClassicStyleLine, chartColor, chartExSeriesFormatIndex, paintClass
 import type { IndexedLinePoint } from './palette.js';
 import { bubbleSizeMagnitude, scatterXValue } from './scatter-geometry.js';
 import type { BubbleGroupSettings } from './scatter-geometry.js';
-import { clamp, leavesPlot, paintWithin } from './geometry.js';
+import { hasPlaceOnAxis } from './axis.js';
+import { appendCurve, clamp, leavesPlot, paintWithin } from './geometry.js';
 import { createDataLabelLegendKeyResolver } from './legend.js';
 import { drawSeriesErrorBars } from './error-bars.js';
 import { chartStyleRoleErrorBar } from './style-roles.js';
@@ -40,70 +41,69 @@ export function scatterSeriesDrawsSmoothLine(
   );
 }
 
-/** X and Y extents of the smoothed curve a scatter series draws (see
- * smoothCurveExtent); null when it draws no visible smoothed line. The curve
- * is one run through every point that has both coordinates, as painted. */
-export function scatterSmoothCurveExtent(
-  chart: ChartModel,
-  series: ChartSeries,
-  seriesIndex: number,
-  cats: string[],
-  useIndexX: boolean,
-  style: string,
-  isBubble: boolean,
-  xLogBase: number | null | undefined,
-  yLogBase: number | null | undefined,
-): { x: [number, number] | null; y: [number, number] | null } | null {
-  if (!seriesPaintsSmoothedLine(
-    chart, series, chartExSeriesFormatIndex(series, seriesIndex),
-    scatterSeriesDrawsSmoothLine(series, style, isBubble),
-  )) return null;
-  const xs: number[] = [];
-  const ys: number[] = [];
+/** `<c:logBase>` of the axes that a scatter group is on. */
+export interface ScatterLogBases {
+  x?: number | null;
+  y?: number | null;
+}
+
+/** The runs of points that a scatter line connects: those with both coordinates.
+ * A coordinate without a place on a logarithmic axis breaks the line as in a line
+ * chart (see classicLineRunIndices; the same control export). */
+function scatterLineRuns(
+  chart: ChartModel, series: ChartSeries, cats: string[], useIndexX: boolean, logBases: ScatterLogBases,
+): IndexedLinePoint[][] {
+  const runs: IndexedLinePoint[][] = [[]];
   for (let index = 0; index < series.values.length; index++) {
-    const yValue = series.values[index];
-    if (yValue == null) continue;
-    const xValue = scatterXValue(cats, index, useIndexX);
-    if (xValue == null) continue;
-    xs.push(xValue);
-    ys.push(yValue);
+    const y = series.values[index];
+    if (y == null) continue;
+    const x = scatterXValue(cats, index, useIndexX);
+    if (x == null) continue;
+    if (hasPlaceOnAxis(x, logBases.x, false) && hasPlaceOnAxis(y, logBases.y, false)) {
+      runs[runs.length - 1].push({ x, y, index });
+    } else if ((chart.dispBlanksAs ?? 'gap') === 'gap') runs.push([]);
   }
-  return { x: smoothCurveExtent([xs], xLogBase), y: smoothCurveExtent([ys], yLogBase) };
+  return runs;
 }
 
 /** Every coordinate that the axes of scatter series cover: their points, error
- * bars and smoothed curves, those in the linear or logarithmic space of the axis. */
+ * bars and smoothed curves (see smoothCurveExtent), those in the linear or
+ * logarithmic space of the axis. */
 export function scatterCoordinates(
   chart: ChartModel,
   entries: ReadonlyArray<{ series: ChartSeries; index: number }>,
   useIndexX: boolean,
   styleFor: (index: number) => { style: string; isBubble: boolean },
-  xLogBase: number | null | undefined,
-  yLogBase: number | null | undefined,
+  logBases: ScatterLogBases,
 ): { x: number[]; y: number[] } {
   const xs: number[] = [];
   const ys: number[] = [];
+  const includeX = (value: number): void => { if (hasPlaceOnAxis(value, logBases.x, false)) xs.push(value); };
+  const includeY = (value: number): void => { if (hasPlaceOnAxis(value, logBases.y, false)) ys.push(value); };
   for (const { series, index: seriesIndex } of entries) {
     const cats = series.categories ?? chart.categories;
     const { style, isBubble } = styleFor(seriesIndex);
-    const curve = scatterSmoothCurveExtent(
-      chart, series, seriesIndex, cats, useIndexX, style, isBubble, xLogBase, yLogBase,
-    );
-    if (curve?.x) xs.push(...curve.x);
-    if (curve?.y) ys.push(...curve.y);
+    if (seriesPaintsSmoothedLine(
+      chart, series, chartExSeriesFormatIndex(series, seriesIndex),
+      scatterSeriesDrawsSmoothLine(series, style, isBubble),
+    )) {
+      const runs = scatterLineRuns(chart, series, cats, useIndexX, logBases);
+      smoothCurveExtent(runs.map(run => run.map(({ x }) => x)), logBases.x)?.forEach(includeX);
+      smoothCurveExtent(runs.map(run => run.map(({ y }) => y)), logBases.y)?.forEach(includeY);
+    }
     for (let index = 0; index < series.values.length; index++) {
       const yValue = series.values[index];
       if (yValue == null) continue;
       const xValue = scatterXValue(cats, index, useIndexX);
       if (xValue == null) continue;
-      xs.push(xValue);
-      ys.push(yValue);
+      includeX(xValue);
+      includeY(yValue);
     }
     forEachErrorBarEndpoint(
       series,
       'x',
       index => series.values[index] == null ? null : scatterXValue(cats, index, useIndexX),
-      value => xs.push(value),
+      includeX,
     );
     forEachErrorBarEndpoint(
       series,
@@ -112,7 +112,7 @@ export function scatterCoordinates(
         const xValue = scatterXValue(cats, index, useIndexX);
         return xValue == null ? null : series.values[index] ?? null;
       },
-      value => ys.push(value),
+      includeY,
     );
   }
   return { x: xs, y: ys };
@@ -208,6 +208,7 @@ export function drawScatterSeriesLayer(
   valueDisplayUnits?: ChartDisplayUnits | null,
   shapeRotationDeg = 0,
   bubbleSettings?: BubbleGroupSettings,
+  logBases: ScatterLogBases = {},
 ): void {
   const plotRect = { x: px0, y: py0, w: pw, h: ph };
   const groupDrawsLines = style !== 'none' && !(style === 'marker' && isBubble);
@@ -241,19 +242,14 @@ export function drawScatterSeriesLayer(
     const drawLines = automaticPointStyle || groupDrawsLines;
     const drawSmooth = scatterSeriesDrawsSmoothLine(s, style, isBubble);
     if (drawLines) {
-      const pts: IndexedLinePoint[] = [];
-      for (let ci = 0; ci < s.values.length; ci++) {
-        const yv = s.values[ci];
-        if (yv == null) continue;
-        const xv = scatterXValue(cats, ci, useIndexX);
-        if (xv == null) continue;
-        pts.push({ x: toX(xv), y: toY(yv), index: ci });
-      }
-      if (pts.length >= 2) {
+      const runs = scatterLineRuns(chart, s, cats, useIndexX, logBases)
+        .filter(run => run.length >= 2)
+        .map(run => run.map(({ x, y, index }) => ({ x: toX(x), y: toY(y), index })));
+      if (runs.length > 0) {
         const styleIndex = chartExSeriesFormatIndex(s, seriesIndex);
         if (chartSeriesVariesByPoint(chart, seriesIndex)) {
           paintWithin(ctx, plotRect, () => paintClassicVaryingLineSegments(
-            ctx, chart, s, [pts], drawSmooth, false, fallbackColor, 1.5,
+            ctx, chart, s, runs, drawSmooth, false, fallbackColor, 1.5,
             ptToPx, plotRect, shapeRotationDeg, true,
           ));
           continue;
@@ -266,8 +262,8 @@ export function drawScatterSeriesLayer(
           );
           if (paintLine && automaticPointStyle && s.dataPointColors?.some(Boolean)) {
             target.lineWidth = 1.5;
-            for (let i = 1; i < pts.length; i++) {
-              target.strokeStyle = `#${s.dataPointColors[i] ?? s.color ?? fallbackColor.replace(/^#/, '')}`;
+            for (const pts of runs) for (let i = 1; i < pts.length; i++) {
+              target.strokeStyle = `#${s.dataPointColors[pts[i].index] ?? s.color ?? fallbackColor.replace(/^#/, '')}`;
               target.beginPath();
               target.moveTo(pts[i - 1].x, pts[i - 1].y);
               target.lineTo(pts[i].x, pts[i].y);
@@ -275,24 +271,9 @@ export function drawScatterSeriesLayer(
             }
           } else if (paintLine) {
             target.beginPath();
-            target.moveTo(pts[0].x, pts[0].y);
-            if (drawSmooth && pts.length >= 3) {
-              for (let i = 0; i < pts.length - 1; i++) {
-                const p0 = pts[i - 1] ?? pts[i];
-                const p1 = pts[i];
-                const p2 = pts[i + 1];
-                const p3 = pts[i + 2] ?? p2;
-                target.bezierCurveTo(
-                  p1.x + (p2.x - p0.x) / 6,
-                  p1.y + (p2.y - p0.y) / 6,
-                  p2.x - (p3.x - p1.x) / 6,
-                  p2.y - (p3.y - p1.y) / 6,
-                  p2.x,
-                  p2.y,
-                );
-              }
-            } else {
-              for (let i = 1; i < pts.length; i++) target.lineTo(pts[i].x, pts[i].y);
+            for (const pts of runs) {
+              target.moveTo(pts[0].x, pts[0].y);
+              appendCurve(target, pts, drawSmooth);
             }
             target.stroke();
           }
