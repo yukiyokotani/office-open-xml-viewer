@@ -1,6 +1,8 @@
 // Classic chart axis helpers.
 import type { ChartAxisNumberFormat, ChartDisplayUnits, ChartLabelBox, ChartManualLayout, ChartModel, ChartRect, SecondaryValueAxis } from '../../types/chart';
 import { isCrossBetween, resolveGridline } from '../axis-style.js';
+import { categorySlotFraction, categorySlots, trendlineSlots, type CategorySlots } from '../category-slots.js';
+import { planDateCategoryAxis } from '../date-axis.js';
 import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
 import { chartFormatSections, type ChartFormatSections, formatCategoryLabel, formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
 import type { ChartLabelText } from '../chart-number-format.js';
@@ -324,17 +326,18 @@ export function categoryLabelReachPx(
   fontPx: number, w: number,
 ): [number, number] {
   const last = categories.length - 1;
-  if (last < 1 || isCrossBetween(chart) || chart.catAxisIsDate === true || catLabelRotationRad(chart) !== 0) return [0, 0];
+  const slots = categorySlots(chart, categories.length);
+  if (last < 0 || slots.count < 2 || isCrossBetween(chart) || chart.catAxisIsDate === true || catLabelRotationRad(chart) !== 0) return [0, 0];
   const skip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
   const label = (index: number): [number, string] => [
-    catAxisReversed(chart) ? 1 - index / last : index / last,
+    categorySlotFraction(slots, index, false, catAxisReversed(chart)),
     formatCategoryLabel(
       categories[index], chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'),
       categoryNumericAt(categories, numeric, index), chart.regionalFormat,
     ),
   ];
   return tickLabelReachPx(
-    ctx, chart, 'cat', fontPx, [label(0), label(last - last % skip)], w, w * 0.7 * skip / last,
+    ctx, chart, 'cat', fontPx, [label(0), label(last - last % skip)], w, w * 0.7 * skip / (slots.count - 1),
   );
 }
 
@@ -369,13 +372,14 @@ export function turnedLabelHangs(
   const texts = dates ? dates.map(tick => formatCategoryLabel(
     String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), true, chart.regionalFormat,
   )) : turnedCategoryLabels(chart, categories, numeric);
+  const slots = categorySlots(chart, categories.length);
   const toRight = turnedLabelStartsAtTick(angle, above);
   return tickLabelWidthsPx(ctx, chart, 'cat', fontPx, texts).map((width, index) => {
     const along = Math.cos(angle) * Math.min(width, maxWidthPx);
     const across = Math.abs(Math.sin(angle)) * axisLabelLineHeightPx(fontPx) * authoredTextLines(texts[index]).length / 2;
     return {
       at: dates ? dates[index].labelFraction : categoryLabelAnchorFraction(
-        index * skip, categories.length, isCrossBetween(chart), catAxisReversed(chart), chart.catAxisLabelAlignment,
+        slots.before + index * skip, slots.count, isCrossBetween(chart), catAxisReversed(chart), chart.catAxisLabelAlignment,
       ).fraction,
       left: across + (toRight ? 0 : along), right: across + (toRight ? along : 0),
     };
@@ -663,31 +667,35 @@ export function catMinorGridStroke(chart: ChartModel, ptToPx: number): { color: 
 
 
 /** The plot-fraction positions (0..1 across the category extent) of the CATEGORY
- *  major gridlines / ticks for `n` categories. With crossBetween="between" (the
- *  bar/column default) they sit on the `n+1` band BOUNDARIES; under "midCat"
- *  they sit at the `n` category CENTERS. Shared by the category tick loop and
- *  the category-gridline pass so both stay aligned (§21.2.2.100/§21.2.2.32). */
-export function catGridlineFractions(chart: ChartModel, n: number): number[] {
-  if (n <= 0) return [];
+ *  major gridlines. With crossBetween="between" (the bar/column default) they sit
+ *  on the `count+1` band BOUNDARIES; under "midCat" at the `count` category
+ *  CENTERS (§21.2.2.100/§21.2.2.32). They start where category 1 does: the slots
+ *  of a backward trendline period have neither gridlines nor tick marks (PowerPoint
+ *  control exports chart-2332-trend, -trend2 and -trend3).
+ *  `horizontal`: the categories run upwards. */
+export function catGridlineFractions(
+  chart: ChartModel, slots: CategorySlots, horizontal = false, skip = 1,
+): number[] {
   const onBoundary = isCrossBetween(chart);
+  const { before, count } = slots;
   const fracs: number[] = [];
-  const last = onBoundary ? n : n - 1;
-  for (let ci = 0; ci <= last; ci++) {
-    fracs.push(onBoundary ? ci / n : (n === 1 ? 0.5 : ci / (n - 1)));
+  if (count <= 0) return fracs;
+  const last = onBoundary ? count : count - 1;
+  const mirrored = catAxisReversed(chart) !== horizontal;
+  for (let slot = before; slot <= last; slot += skip) {
+    const fraction = last === 0 ? 0.5 : slot / last;
+    fracs.push(mirrored ? 1 - fraction : fraction);
   }
   return fracs;
 }
 
 /** Major category tick marks: the gridline positions, less those skipped by
- * `c:tickMarkSkip`, on the side the axis orientation puts them. A tick at the
- * centre of a band would run through its label (PowerPoint control exports,
- * line and stock charts). */
-export function catTickFractions(chart: ChartModel, n: number): number[] {
-  const skip = Math.max(1, Math.floor(chart.catAxisTickMarkSkip ?? 1));
-  const reversed = catAxisReversed(chart);
-  return catGridlineFractions(chart, n)
-    .filter((_, index) => index % skip === 0)
-    .map(fraction => reversed ? 1 - fraction : fraction);
+ * `c:tickMarkSkip`, which counts from category 1. A tick at the centre of a band
+ * would run through its label (PowerPoint control exports, line and stock charts). */
+export function catTickFractions(chart: ChartModel, slots: CategorySlots, horizontal = false): number[] {
+  return catGridlineFractions(
+    chart, slots, horizontal, Math.max(1, Math.floor(chart.catAxisTickMarkSkip ?? 1)),
+  );
 }
 
 
@@ -701,6 +709,39 @@ export function valAxisReversed(chart: ChartModel): boolean {
 /** True when the category axis is reversed (`<c:catAx>…orientation="maxMin">`). */
 export function catAxisReversed(chart: ChartModel): boolean {
   return chart.catAxisOrientation === 'maxMin';
+}
+
+
+/** Build the shared calendar/category mapping for every classic chart family
+ * that can be bound to `<c:dateAx>`. Keeping this in one place prevents combo,
+ * line, area and stock renderers from assigning different x coordinates to
+ * the same authored date cache. */
+export function chartDateAxisPlan(
+  chart: ChartModel,
+  categories: readonly string[],
+  reversed = catAxisReversed(chart),
+  minLabelFraction: number | null = null,
+): ReturnType<typeof planDateCategoryAxis> {
+  if (chart.catAxisIsDate !== true) return null;
+  const { before, after } = trendlineSlots(chart);
+  return planDateCategoryAxis({
+    unitsBefore: before,
+    unitsAfter: after,
+    categories,
+    date1904: chart.date1904,
+    baseTimeUnit: chart.catAxisBaseTimeUnit,
+    majorTimeUnit: chart.catAxisMajorTimeUnit,
+    majorUnit: chart.catAxisMajorUnit,
+    minorTimeUnit: chart.catAxisMinorTimeUnit,
+    minorUnit: chart.catAxisMinorUnit,
+    explicitMin: chart.catAxisMin,
+    explicitMax: chart.catAxisMax,
+    crossBetween: isCrossBetween(chart),
+    reversed,
+    minLabelFraction,
+    // Horizontal bars keep every label, also in PowerPoint.
+    thinLabels: !authoredCatLabelRotation(chart) && !chart.chartType.endsWith('H'),
+  });
 }
 
 
@@ -721,25 +762,37 @@ export function catAxisReversed(chart: ChartModel): boolean {
  *  scatter controls, no category chart covers them.
  *
  *  A visible secondary value axis owns the opposite edge, so the primary one
- *  then keeps the default edge. So does `crossesAt` on a date axis, which holds
- *  a date serial instead of a category number (no control). */
+ *  then keeps the default edge. On a date axis `crossesAt` is a serial: the axis
+ *  crosses at the start of that day, or of its month on a month axis, within the
+ *  dates (controls chart-2332-trend2 and -trend3). */
 export function valueAxisPlacement(
   chart: ChartModel,
-  categoryCount: number,
+  categories: readonly string[],
 ): { axis: number; labels: number; labelsFar: boolean } {
   if (chart.valAxisHidden || chart.secondaryValAxis?.hidden === false) {
     return { axis: 0, labels: 0, labelsFar: false };
   }
   const at = chart.valAxisCrossesAt;
-  const crossing = at != null && Number.isFinite(at)
-    ? chart.catAxisIsDate === true ? 0
-      : clamp((at - 1) / Math.max(1, isCrossBetween(chart) ? categoryCount : categoryCount - 1), 0, 1)
-    : chart.valAxisCrosses === 'max' ? 1 : 0;
+  const slots = categorySlots(chart, categories.length);
+  // `autoZero` stands at the start of category 0, which a backward period of two
+  // or more has in the plot; `min`, and `autoZero` on a date axis, keep the plot
+  // edge (PowerPoint control exports chart-2332-trend and -trend2).
+  const authored = at != null && Number.isFinite(at);
+  const slot = authored ? at : slots.before > 0 ? 0 : 1;
+  const dates = authored ? chartDateAxisPlan(chart, categories, false) : null;
+  const crossing = !authored && chart.valAxisCrosses === 'max' ? 1
+    : dates ? dates.startFraction(at!)
+    : chart.catAxisIsDate === true || (!authored && chart.valAxisCrosses === 'min') ? 0
+      : clamp((slots.before + slot - 1) / Math.max(1, isCrossBetween(chart) ? slots.count : slots.count - 1), 0, 1);
   const reversed = catAxisReversed(chart);
   const axis = reversed ? 1 - crossing : crossing;
   const labels = chart.valAxisTickLabelPos === 'low' ? (reversed ? 1 : 0)
     : chart.valAxisTickLabelPos === 'high' ? (reversed ? 0 : 1) : axis;
-  return { axis, labels, labelsFar: labels === 1 || (labels > 0 && reversed) };
+  // An authored date after the last one leaves the labels beside the axis inside
+  // the plot (chart-2332-trend3). Inferred: for `midCat` and horizontal bars, and
+  // that reversed dates keep theirs outside.
+  const far = labels === 1 && !(dates && chart.valAxisTickLabelPos !== 'high');
+  return { axis, labels, labelsFar: far || (labels > 0 && reversed) };
 }
 
 
@@ -885,7 +938,7 @@ export function drawChartDisplayUnitLabels(
   // default position and no Office measurement is recorded (#1259).
   // The label stays beside value-axis labels at the right of the plot.
   const valueRight = /^(clusteredBar|stackedBar(Pct)?|(stacked)?(Line|line|Area|area)(Pct)?)$/.test(chart.chartType)
-    && chart.threeD == null && valueAxisPlacement(chart, chart.categories.length).labels === 1;
+    && chart.threeD == null && valueAxisPlacement(chart, chart.categories).labels === 1;
   const entries = [
     { units: chart.valAxisDisplayUnits, vertical: true, fallbackX: rect.x + rect.w * (valueRight ? 0.92 : 0.08), fallbackY: rect.y + rect.h * 0.12, axis: { size: chart.valAxisFontSizeHpt, bold: chart.valAxisFontBold, italic: chart.valAxisFontItalic, color: chart.valAxisFontColor, paintAuthored: chart.valAxisFontPaintAuthored, face: chart.valAxisFontFace } },
     { units: chart.catAxisDisplayUnits, vertical: false, fallbackX: rect.x + rect.w * 0.82, fallbackY: rect.y + rect.h * 0.82, axis: { size: chart.catAxisFontSizeHpt, bold: chart.catAxisFontBold, italic: chart.catAxisFontItalic, color: chart.catAxisFontColor, paintAuthored: chart.catAxisFontPaintAuthored, face: chart.catAxisFontFace } },
@@ -1313,10 +1366,12 @@ const FIXED_ANGLE_LIMIT_60K = 5_400_000;
  *  near-vertical). Genuine rotations within the
  *  closed range (-45° = -2700000, -90° = -5400000) are honored unchanged. */
 export function catLabelRotationRad(chart: ChartModel): number {
-  const rot = chart.catAxisLabelRotation;
-  if (rot == null || rot === 0) return 0;
-  if (Math.abs(rot) > FIXED_ANGLE_LIMIT_60K) return 0;
-  return (rot / 60000) * (Math.PI / 180);
+  return authoredCatLabelRotation(chart) ? (chart.catAxisLabelRotation! / 60000) * (Math.PI / 180) : 0;
+}
+
+/** Whether the labels keep an authored angle, 0 included. */
+function authoredCatLabelRotation({ catAxisLabelRotation: rot }: ChartModel): boolean {
+  return rot != null && Math.abs(rot) <= FIXED_ANGLE_LIMIT_60K;
 }
 
 

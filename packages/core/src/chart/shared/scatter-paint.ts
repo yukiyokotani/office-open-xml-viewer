@@ -368,7 +368,7 @@ export function drawScatterSeriesLayer(
   for (const { series: s, fallbackColor, cats } of layers) {
     const trendlineX = s.values.map((_, index) => scatterXValue(cats, index, useIndexX));
     drawSeriesTrendlines(
-      ctx, s, fallbackColor, toX, toY, ptToPx, trendlineX,
+      ctx, s, fallbackColor, { xs: trendlineX, toX }, toY, ptToPx,
       {
         chart,
         chartRect,

@@ -7,7 +7,7 @@ import {
 } from '../layout.js';
 import type { ChartLegendReserve, ChartPad, ChartTitleBand } from '../layout.js';
 import {
-  axisLabelBox, axisLabelPx, catLabelsVisible, categoryLabelDepth, categoryLabelReachPx, formatPrimaryValueAxisTick, frameBetweenLabels,
+  axisLabelBox, axisLabelPx, catLabelsVisible, chartDateAxisPlan, categoryLabelDepth, categoryLabelReachPx, formatPrimaryValueAxisTick, frameBetweenLabels,
   fitTurnedLabelInsets, moveOuterAxisInsets, plotSideSpacePx, plotVerticalPads, primaryAxisTitleExtents, tickLabelBandPx, tickLabelGapPx, turnedLabelHangs,
   tickLabelWidthsPx, valueAxisPlacement, type ValueAxisPlan,
 } from './axis.js';
@@ -15,7 +15,7 @@ import {
   chartDataTableBaseHeight, chartDataTableGap, chartDataTableHeaderWidth, chartDataTableSharesCategoryAxis, chartHasDataTable,
 } from './data-table.js';
 import { categoryAxisCrossingValue, farAxisSides } from './line-decorations.js';
-import { chartDateAxisPlan, dateLabelFraction, type SecondaryAxisSpace } from './secondary-axis.js';
+import { dateLabelFraction, type SecondaryAxisSpace } from './secondary-axis.js';
 
 /** What the axes, titles, legend and data table leave for the plot. The plot
  *  height sets the value scales, whose labels set its width, so the caller plans
@@ -90,8 +90,8 @@ export function categoryPlotSpace(
     frame(plan: ValueAxisPlan, percent: boolean, sec: SecondaryAxisSpace, {
       edges = false, drawnFontPx = valFontPx,
     } = {}) {
-      const valueAxis = edges ? { axis: 0, labels: 0, labelsFar: false } : valueAxisPlacement(chart, cats.length);
-      const valueRight = valueAxis.labels === 1;
+      const valueAxis = edges ? { axis: 0, labels: 0, labelsFar: false } : valueAxisPlacement(chart, cats);
+      const valueRight = valueAxis.labels === 1 && valueAxis.labelsFar;
       const categorySides = farAxisSides(
         plan, plan.frac, chart.catAxisCrossesAt, chart.catAxisCrosses, chart.catAxisTickLabelPos,
       );

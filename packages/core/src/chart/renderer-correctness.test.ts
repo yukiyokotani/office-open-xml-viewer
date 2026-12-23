@@ -19959,7 +19959,7 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
       negative[0].x + (negative[0].width ?? 0),
     );
     expect(positive.map(text => text.y)).not.toEqual(negative.map(text => text.y));
-    expect(positive.map(text => text.text)).toEqual(['y = 2x + 1', 'R² = 1']);
+    expect(positive.map(text => text.text)).toEqual(['y = 2x − 1', 'R² = 1']);
     expect(positive).toHaveLength(2);
     for (const text of [...positive, ...negative]) {
       expect(text.x).toBeGreaterThanOrEqual(RECT.x);
@@ -20034,7 +20034,7 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
   });
 
   it.each([
-    { flags: { dispEq: true }, expected: ['y = 2x + 1'] },
+    { flags: { dispEq: true }, expected: ['y = 2x − 1'] },
     { flags: { dispRSqr: true }, expected: ['R² = 1'] },
   ])('renders $expected without coupling text calculation to placement', ({ flags, expected }) => {
     const rec = recordingCtx();
@@ -20051,7 +20051,7 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
       trendLines: [{ trendlineType: 'linear', dispEq: true, dispRSqr: true, labelFormatCode: '0.00' }],
     }), RECT, 1);
     expect(rec.texts.map(text => text.text)).toEqual(expect.arrayContaining([
-      'y = 2.00x + 1.00',
+      'y = 2.00x − 1.00',
       'R² = 1.00',
     ]));
   });
@@ -20066,7 +20066,7 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
       }],
     }), RECT, 1);
     expect(rec.texts.map(text => text.text)).toEqual(expect.arrayContaining([
-      'y = 200.0%x + 100.0%',
+      'y = 200.0%x − 100.0%',
       'R² = 100.0%',
     ]));
   });

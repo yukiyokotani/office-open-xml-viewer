@@ -215,7 +215,7 @@ describe('category labels with an angle', () => {
 
   it.each(['line', 'clusteredBar'])('%s: use the room up to a legend or an axis title', (chartType) => {
     const last = { chartType, ...angle(45) };
-    const toLegend = [['A', 'B', 'C', 'D'], ['A']].map((others) => {
+    const toLegend = [['A', 'B', 'C', 'D'], ['A', 'B']].map((others) => {
       const { labels } = draw({ ...last, categories: [...others, 'Category number 1234567'], showLegend: true, legendPos: 'r' } as Partial<ChartModel>);
       return labels.find(entry => entry.text === 'S0')!.start[0] - labels.find(entry => entry.text.startsWith('Category'))!.end[0];
     });
@@ -231,6 +231,15 @@ describe('category labels with an angle', () => {
   it('leave the plot more than a third of the width', () => {
     const { plot } = draw({ ...angle(90), catAxisCrossBetween: 'midCat', categories: Array(2).fill('n\n'.repeat(60)) });
     expect(plot.right - plot.left).toBeGreaterThan(W * 0.35);
+  });
+
+  it('take room beside the plot from their slots when a trendline adds some', () => {
+    const over = (forward: number): Partial<ChartModel> => ({ ...angle(45), series: [{
+      name: 'S0', color: '0000AA', values: [30, 45, 60, 25, 70], trendLines: [{ trendlineType: 'linear', forward }],
+    }] as unknown as ChartSeries[] });
+    const long = { categories: ['A', 'B', 'C', 'D', 'Category number 5'] };
+    expect(draw({ ...over(0), ...long }).plot.right).toBeLessThan(draw(over(0)).plot.right - 5);
+    expect(draw({ ...over(3), ...long }).plot.right).toBeCloseTo(draw({ ...over(3), ...angle(0) }).plot.right, 6);
   });
 
   it('take no room for names that are not drawn, nor on the other side above the plot', () => {

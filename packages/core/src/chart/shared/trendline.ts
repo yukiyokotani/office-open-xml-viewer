@@ -2,6 +2,7 @@
 import type { ChartModel, ChartRect, ChartSeries, ChartTrendline } from '../../types/chart';
 import { formatChartVal, formatChartValLabel, joinLabelText } from '../chart-number-format.js';
 import type { ChartLabelSource, ChartLabelText } from '../chart-number-format.js';
+import type { DateCategoryAxisPlan } from '../date-axis.js';
 import { fitTrendline, linearTrendlineStats } from '../axis-scale.js';
 import { chartTextFontSizePx } from '../layout.js';
 import { paintRichDataLabelBlock, resolveRichDataLabelBlock } from '../rich-data-label.js';
@@ -248,6 +249,36 @@ function drawTrendlineLabel(
 }
 
 
+/** The x values of a series' points and where they stand. */
+export interface TrendlineAxis {
+  /** 1, 2, 3 … when omitted: the numbers of the categories. */
+  xs?: readonly (number | null)[];
+  /** The x values that the line spans before its periods. */
+  range?: readonly [number, number];
+  toX: (x: number) => number;
+  /** The x values of the equation where they differ from `xs`. */
+  equationXs?: readonly number[];
+}
+
+/** Categories count from 1, dates by their base units. The line spans all of
+ * them, also those without a value (PowerPoint control exports of a blank first
+ * and last value and of dates with gaps). The equation of a date axis counts in
+ * serial dates, also for months. An exponential line fitted against serials
+ * underflows in PowerPoint, which then draws none; here it is drawn. */
+export function categoryTrendlineAxis(
+  count: number,
+  toX: (index: number) => number,
+  datePlan?: DateCategoryAxisPlan | null,
+  fromFraction?: (fraction: number) => number,
+): TrendlineAxis {
+  return datePlan && fromFraction ? {
+    xs: datePlan.units,
+    range: [1, Math.max(...datePlan.units)],
+    toX: x => fromFraction(datePlan.unitFraction(x)),
+    equationXs: datePlan.equationXs,
+  } : { range: [1, count], toX: x => toX(x - 1) };
+}
+
 /** Draw a series' `<c:trendline>` regression lines (ECMA-376 §21.2.2.211).
  *  Each trendline is fitted over the series' non-null `(categoryIndex, value)`
  *  points via {@link fitTrendline} and stroked through the chart's
@@ -260,22 +291,26 @@ export function drawSeriesTrendlines(
   ctx: CanvasRenderingContext2D,
   s: ChartSeries,
   seriesColor: string,
-  toX: (i: number) => number,
+  axis: TrendlineAxis,
   toY: (v: number) => number,
   ptToPx: number,
-  xValues?: readonly (number | null)[],
   labelContext?: TrendlineLabelContext,
   mapPoint?: (categoryValue: number, seriesValue: number) => { x: number; y: number },
 ): void {
   const tls = s.trendLines;
   if (!tls || tls.length === 0) return;
   // Collect the fittable (index, value) points once.
-  const xs: number[] = []; const ys: number[] = [];
+  const xs: number[] = []; const ys: number[] = []; const equationXs: number[] = [];
+  // A blank that the chart plots as zero counts as zero (PowerPoint control
+  // export of a line; the other category charts are inferred).
+  const blank = axis.range && labelContext?.chart.dispBlanksAs === 'zero' ? 0 : null;
   for (let i = 0; i < s.values.length; i++) {
-    const v = s.values[i];
-    const x = xValues ? xValues[i] : i;
-    if (v != null && x != null && Number.isFinite(v) && Number.isFinite(x)) {
+    const v = s.values[i] ?? blank;
+    const x = axis.xs ? axis.xs[i] : i + 1;
+    if (v != null && x != null && Number.isFinite(v) && Number.isFinite(x)
+      && x <= (axis.range?.[1] ?? x)) {
       xs.push(x);
+      equationXs.push(axis.equationXs?.[i] ?? x);
       ys.push(v);
     }
   }
@@ -288,11 +323,12 @@ export function drawSeriesTrendlines(
       intercept: tl.intercept,
       forward: tl.forward,
       backward: tl.backward,
+      range: axis.range,
     });
     if (fit.xs.length < 2) continue;
     if (![...fit.xs, ...fit.ys].every(Number.isFinite)) continue;
     const candidateStats = tl.trendlineType === 'linear'
-      ? linearTrendlineStats(xs, ys, tl.intercept)
+      ? linearTrendlineStats(equationXs, ys, tl.intercept)
       : null;
     const stats = candidateStats && [
       candidateStats.slope,
@@ -314,7 +350,7 @@ export function drawSeriesTrendlines(
     if (![...fxs, ...fys].every(Number.isFinite)) continue;
     const mapped = fxs.map((x, index) => mapPoint
       ? mapPoint(x, fys[index])
-      : ({ x: toX(x), y: toY(fys[index]) }));
+      : ({ x: axis.toX(x), y: toY(fys[index]) }));
     if (!mapped.every(point => Number.isFinite(point.x) && Number.isFinite(point.y))) continue;
   if (!tl.lineHidden && (tl.linePaintAuthored !== true || tl.lineColor != null)) {
       const stroke = (): void => {
