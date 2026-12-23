@@ -3202,8 +3202,7 @@ export function drawBarDataLabel(
   // The label stands where the uncut bar puts it, also beyond the plot, and only
   // the chart frame holds it, also across the bar: the label of a column that the
   // plot edge halves stands on that edge.
-  const inside = position === 'inBase' || position === 'inEnd' || position === 'ctr';
-  const held = (office || !inside) && uncut?.every(Number.isFinite) ? uncut : undefined;
+  const held = uncut?.every(Number.isFinite) ? uncut : undefined;
   const start = held ? Math.min(...held) : orient === 'vertical' ? by : bx;
   const length = held ? Math.abs(held[1] - held[0]) : barL;
   const rect = orient === 'vertical'
@@ -3213,7 +3212,7 @@ export function drawBarDataLabel(
   drawBoundedDataLabelText(
     ctx,
     text,
-    { kind: 'bar', rect, orientation: orient, negative, position: position ?? 'outEnd', office, stacked },
+    { kind: 'bar', rect, orientation: orient, negative, position: position ?? 'outEnd', office, stacked, held: held != null },
     layoutReferenceRect,
     fontSizePx,
     color ? `#${color}` : '#333',

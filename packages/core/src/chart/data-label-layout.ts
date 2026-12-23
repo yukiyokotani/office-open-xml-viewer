@@ -25,6 +25,9 @@ export type DataLabelAnchor =
       position?: string;
       office?: boolean;
       stacked?: boolean;
+      /** `rect` is the bar as the plot does not cut it. The label moves into the
+       * bounds rather than be cut, before a manual layout shifts it (inferred). */
+      held?: boolean;
     };
 
 export interface DataLabelPlacement {
@@ -253,7 +256,7 @@ export function resolveDataLabelPlacement(
     const pos = anchor.position ?? 'outEnd';
     const inside = pos === 'inBase' || pos === 'inEnd' || pos === 'ctr';
     clipWithoutReanchoring = !inside;
-    if (inside) {
+    if (inside && !anchor.held) {
       const bar = intersection(anchor.rect, bounds);
       if (!bar) return null;
       constraint = bar;
@@ -294,6 +297,30 @@ export function resolveDataLabelPlacement(
     }
   }
 
+  if (anchor.kind === 'bar' && anchor.held && !clipWithoutReanchoring) {
+    // An inside label may use the length of the whole bar. That room follows the
+    // label into the bounds, so a cut bar keeps its label.
+    const room = (at: number, size: number, start: number, length: number, low: number, extent: number) => {
+      const half = Math.min(size, length) / 2;
+      const span = Math.min(length, extent);
+      const center = clamp(at, start + half, start + length - half);
+      return { center, from: clamp(center - span / 2, low, low + extent - span), span };
+    };
+    const { rect } = anchor;
+    const across = intersection(anchor.orientation === 'vertical'
+      ? { ...rect, y: bounds.y, h: bounds.h } : { ...rect, x: bounds.x, w: bounds.w }, bounds);
+    if (!across) return null;
+    if (anchor.orientation === 'vertical') {
+      const along = room(y, textSize.h, rect.y, rect.h, bounds.y, bounds.h);
+      y = along.center;
+      constraint = { ...across, y: along.from, h: along.span };
+    } else {
+      const along = room(x, textSize.w, rect.x, rect.w, bounds.x, bounds.w);
+      x = along.center;
+      constraint = { ...across, x: along.from, w: along.span };
+    }
+  }
+
   const minLineWidth = Math.max(2, fontSizePx * 0.5);
   const minLineHeight = Math.max(2, fontSizePx * 0.9);
   if (constraint.w < minLineWidth || constraint.h < minLineHeight) return null;
@@ -304,6 +331,10 @@ export function resolveDataLabelPlacement(
     w: Math.min(textSize.w, constraint.w),
     h: Math.min(textSize.h, constraint.h),
   };
+  if (anchor.kind === 'bar' && anchor.held) {
+    resolved.x = clamp(resolved.x, constraint.x, constraint.x + constraint.w - resolved.w);
+    resolved.y = clamp(resolved.y, constraint.y, constraint.y + constraint.h - resolved.h);
+  }
   let manualPositionChanged = false;
   if (manualLayout) {
     const manual = resolveManualLayoutRect(manualLayout, layoutReferenceRect, resolved);
