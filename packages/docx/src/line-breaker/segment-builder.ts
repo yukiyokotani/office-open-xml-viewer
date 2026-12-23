@@ -1539,7 +1539,8 @@ interface SegmentEmissionState {
   readonly fitTextFragmentEntryIndex: number | undefined;
   readonly fitTextRegionIndex: number | undefined;
   readonly csFontSize: number;
-  readonly csFontFamily: string | null;
+  /** Of the piece being emitted ({@link pushDigitSegmentPiece}). */
+  csFontFamily: string | null;
   readonly highAnsiFontFamily: string | null;
   readonly csBold: boolean;
   readonly csItalic: boolean;
@@ -1673,6 +1674,49 @@ function pushRangedSegmentPiece(
   emissionState.crossesLanguageRanges = outerCrossing;
 }
 
+/** The digit groups of a w:rtl run take the ascii slot's font in the
+ * complex-script size, bold and italic (WORD_RTL_DIGITS). */
+function pushDigitSegmentPiece(
+  emissionState: SegmentEmissionState,
+  text: string,
+  authoritativeSpan: TextShapeSpan | undefined,
+  compressCharacterWhitespace: boolean,
+  mappedSymbolUnicode: boolean,
+  substituteContext: TextShapeRequest['substituteContext'],
+): void {
+  const { r, csFontFamily } = emissionState;
+  const { family, run } = digitRun(r, emissionState.base.fontFamily);
+  emissionState.r = run;
+  emissionState.csFontFamily = family;
+  pushSegmentPiece(emissionState, text, true, family, authoritativeSpan,
+    compressCharacterWhitespace, mappedSymbolUnicode, substituteContext, true);
+  emissionState.r = r;
+  emissionState.csFontFamily = csFontFamily;
+}
+
+const digitRuns = new WeakMap<ParagraphTextBearingRun, { family: string | null; run: ParagraphTextBearingRun }>();
+
+/** `r` with the ascii slot in place of the complex-script slot. */
+function digitRun(r: ParagraphTextBearingRun, family: string | null): { family: string | null; run: ParagraphTextBearingRun } {
+  let digits = digitRuns.get(r);
+  if (!digits) {
+    const slots = r.fontSlots;
+    const run = Object.freeze({
+      ...r,
+      fontFamilyCs: family,
+      ...(slots ? { fontSlots: {
+        direct: { ...slots.direct, complexScript: slots.direct.ascii },
+        theme: { ...slots.theme, complexScript: slots.theme.ascii },
+        themePresent: { ...slots.themePresent, complexScript: slots.themePresent.ascii },
+      } } : {}),
+    }) as ParagraphTextBearingRun;
+    digits = { family, run };
+    digitRuns.set(r, digits);
+    digitRuns.set(run, digits);
+  }
+  return digits;
+}
+
 /** The language run facts of range `index` of the run: the sequence run with
  * that range's whole language tuple. */
 function languageRangeRun(emissionState: SegmentEmissionState, index: number): ParagraphTextBearingRun {
@@ -1759,6 +1803,12 @@ function pushSegmentPiece(
 ): void {
   if (!rangeResolved && emissionState.languageRanges) {
     pushRangedSegmentPiece(emissionState, text, cs, fontFamily, authoritativeSpan,
+      compressCharacterWhitespace, mappedSymbolUnicode, substituteContext);
+    return;
+  }
+  if (cs && emissionState.digitsAsAN && emissionState.r.rtl === true && /^[0-9]/u.test(text)
+    && digitRuns.get(emissionState.r)?.run !== emissionState.r) {
+    pushDigitSegmentPiece(emissionState, text, authoritativeSpan,
       compressCharacterWhitespace, mappedSymbolUnicode, substituteContext);
     return;
   }

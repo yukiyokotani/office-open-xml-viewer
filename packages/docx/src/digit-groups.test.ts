@@ -20,8 +20,8 @@ describe('splitDigitGroups — UAX#9 W4 keeps a CS-joined number whole', () => {
     expect(splitDigitGroups('12:34')).toEqual(['12:34']);
   });
 
-  it('keeps a slash-joined number whole (CS)', () => {
-    expect(splitDigitGroups('3/4')).toEqual(['3/4']);
+  it('splits a slash date for RTL reorder, as Word does (WORD_RTL_DIGITS)', () => {
+    expect(splitDigitGroups('1/2/2020')).toEqual(['1', '/', '2', '/', '2020']);
   });
 
   it('still splits a hyphen date (ES is not CS for AN digits) for RTL reorder', () => {

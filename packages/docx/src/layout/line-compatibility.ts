@@ -1829,6 +1829,24 @@ export const RTL_PRIMARY_SUBTAGS = new Set([
   'ar', 'fa', 'ur', 'he', 'iw', 'yi', 'ji', 'ps', 'sd', 'ug', 'dv', 'syr', 'ckb',
 ]);
 
+/** Languages in Hebrew script, whose digits stay European numbers in
+ * right-to-left text (WORD_RTL_DIGITS). */
+export const HEBREW_SCRIPT_SUBTAGS = new Set(['he', 'iw', 'yi', 'ji']);
+
+/** ECMA-376 leaves the order and the font of European digits in w:rtl runs
+ * (§17.3.2.30) to the bidirectional algorithm and to the consumer. */
+export const WORD_RTL_DIGITS = defineCompatibilityRule({
+  id: 'word-rtl-digits',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'issue-2545-rtl-digits',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'European digits of a w:rtl run follow its w:lang/@w:bidi. Arabic (ar-SA): they are Arabic numbers, so that 1/2/2020 and +81 (3) 12-34 run from right to left number by number, while a full stop between digits joins them (12.5); they take the ascii font slot, every other character the complex-script slot, both in w:szCs with w:bCs and w:iCs. Hebrew (he-IL): they are European numbers, the date keeps its order and all characters take the complex-script slot. A w:cs run without w:rtl keeps the order and the complex-script slot. Windows Word controls, modes 14 and 15 with equal results, four fonts in the four slots. Persian (fa-IR) takes the ascii slot and splits the date like Arabic, but keeps 12-34 in order and draws a percent or dollar sign with its number; that, and digits after Latin letters of the same run (a1b2, abc 5 def), which Word leaves in the complex-script slot, are not reproduced.',
+});
+
 /** Whether a Chinese language tag, in lower case, names Traditional Chinese. */
 export function wordIsTraditionalChinese(language: string): boolean {
   return /(?:^|-)(?:tw|hk|mo)(?:-|$)|hant/u.test(language);

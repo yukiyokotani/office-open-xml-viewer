@@ -224,7 +224,8 @@ function* textResultUsages(
     if (complexScriptFamily) yield {
       text,
       eastAsiaLanguage: facts.langEastAsia,
-      fontFamilies: [complexScriptFamily],
+      // The digits of a w:rtl run paint in the ascii face (WORD_RTL_DIGITS).
+      fontFamilies: facts.rtl === true ? [complexScriptFamily, asciiFamily] : [complexScriptFamily],
       // ECMA-376 §17.3.2.3/§17.3.2.17: bCs/iCs are independent of b/i.
       // Probe the tuple that complex-script paint actually requests.
       bold: facts.boldCs ?? false,

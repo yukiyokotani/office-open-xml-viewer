@@ -2,7 +2,7 @@ import type { DocxTextRun, FieldRun } from '../types';
 import type { NumberFormat } from '@silurus/ooxml-core';
 import { isCjkBreakChar, isComplexScriptCodePoint, formatOrdinalNumber, parseFieldFormatSwitch, formatDateTimePicture, parseDateTimePictureSwitch, lineBreakClass } from '@silurus/ooxml-core';
 import { scriptSlot, type ParagraphLayoutRun } from '../layout/text.js';
-import { RTL_PRIMARY_SUBTAGS, wordIsTraditionalChinese } from '../layout/line-compatibility.js';
+import { HEBREW_SCRIPT_SUBTAGS, RTL_PRIMARY_SUBTAGS, wordIsTraditionalChinese } from '../layout/line-compatibility.js';
 import { wordNeutralAttachesToActiveScript } from '../layout/script-compatibility.js';
 import type { LayoutTextSeg, LineLayoutEnvironment } from './model.js';
 
@@ -413,7 +413,8 @@ export function extendThroughTrailingIdeographicSpaces(
 /**
  * Decide whether a `w:lang w:bidi` tag (§17.3.2.20) designates an RTL
  * complex-script language, so the run's European digits are classified AN
- * (Word's date ordering). The tag's primary subtag (before the first '-') is
+ * (Word's date ordering; a Hebrew-script language keeps them EN,
+ * WORD_RTL_DIGITS). The tag's primary subtag (before the first '-') is
  * matched against {@link RTL_PRIMARY_SUBTAGS}. When the tag is absent OR a
  * malformed/unknown value (e.g. the "ae-AR" seen in real-world files), fall
  * back to whether the run is explicitly rtl-marked — `w:rtl` already asserts
@@ -422,6 +423,7 @@ export function extendThroughTrailingIdeographicSpaces(
 export function isRtlBidiLang(langBidi: string | undefined, runIsRtl: boolean): boolean {
   if (langBidi) {
     const primary = langBidi.split('-')[0].toLowerCase();
+    if (HEBREW_SCRIPT_SUBTAGS.has(primary)) return false;
     if (RTL_PRIMARY_SUBTAGS.has(primary)) return true;
   }
   return runIsRtl;
@@ -521,12 +523,13 @@ export function splitByEastAsia(text: string): { text: string; ea: boolean }[] {
  *
  * EXCEPTION — ECMA-376 relies on UAX#9 W4: a SINGLE common separator (CS) sitting
  * between two numbers of the same type joins them into ONE number. So a decimal /
- * thousands / time separator (`.`, `,`, `:`, `/`, NBSP) flanked by European
+ * thousands / time separator (`.`, `,`, `:`, NBSP) flanked by European
  * digits on BOTH sides stays inside the digit group: "1234.56", "1,234.56" and
  * "12:34" are one left-to-right number, not three reorderable pieces. (A European
  * separator like `-` is ES, NOT CS, and W4's ES clause is EN-only — these run
  * digits are AN — so a hyphen still splits, preserving the date case.) Splitting
  * a decimal sent "1234.56" through the RTL segment reorder and drew it "56.1234".
+ * Word splits at a slash, which UAX#9 counts as a CS too (WORD_RTL_DIGITS).
  */
 export function splitDigitGroups(text: string): string[] {
   const isEuDigit = (c: number) => c >= 0x30 && c <= 0x39;
@@ -534,7 +537,7 @@ export function splitDigitGroups(text: string): string[] {
   // The last char is NBSP (U+00A0, e.g. a French thousands separator), itself CS;
   // a plain space is WS and never reaches here (splitTextForLayout breaks on it).
   const isJoiningCS = (ch: string) =>
-    ch === '.' || ch === ',' || ch === ':' || ch === '/' || ch === ' ';
+    ch === '.' || ch === ',' || ch === ':' || ch === ' ';
   const out: string[] = [];
   let buf = '';
   let bufDigit: boolean | null = null;
