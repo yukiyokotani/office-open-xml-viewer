@@ -552,11 +552,14 @@ export function appendTextPiece(
     // point as the WRONG glyph. Done once at build time so measure==draw (the
     // seg.text is never transformed later).
     if (symbolicRun(cs) ?? isSymbolFontFamily(fontFamily)) {
-      const first = segs.length;
       for (const part of symbolSegments(environment, word, fontFamily, runSymbolRequest(r, cs))) {
+        const first = segs.length;
         pushSeg(part.text, cs, part.mapped ? null : fontFamily, undefined, false, part.mapped);
+        // The run may name the symbol font for another slot than this text's.
+        for (const seg of segs.slice(first)) {
+          if ('text' in seg && (part.mapped || isSymbolFontFamily(seg.authoredFontFamily))) seg.symbolFontText = true;
+        }
       }
-      for (const seg of segs.slice(first)) if ('text' in seg) seg.symbolFontText = true;
       return;
     }
     pushSeg(word, cs, fontFamily);

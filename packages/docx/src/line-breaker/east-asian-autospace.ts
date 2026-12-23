@@ -24,16 +24,18 @@ const GRAPHEME_EXTENDERS = /^[\p{Grapheme_Extend}\u200D]+$/u;
 // once Ll, are in it, and Georgian, cased since Unicode 11, is not.
 const LATIN_TEXT_LETTER = /^(?!\p{Script=Georgian})[\p{Cased_Letter}ªºⁱⁿ]$/u;
 
-/** `slot` is the font slot shaping gave the character (§17.3.2.26). One that
+/** `script` is the font slot shaping gave the character (§17.3.2.26). One that
  * takes the East Asian font (always, or by w:hint="eastAsia") is no Latin
  * text: a full-width letter, or Greek under that hint. ASCII never does,
- * whatever slot text shaped without slots carries. */
+ * whatever slot text shaped without slots carries. The glyphs of a symbol
+ * font are neither letters nor digits. */
 export function eastAsianAutoSpaceClass(
-  character: string, slot: LayoutTextSeg['script'],
+  character: string, { script, symbolFontText }: Pick<LayoutTextSeg, 'script' | 'symbolFontText'>,
 ): EastAsianAutoSpaceClass | undefined {
-  if (character >= '0' && character <= '9' && character.length === 1) return 'digit';
+  if (character >= '0' && character <= '9' && character.length === 1) return symbolFontText ? undefined : 'digit';
   if (EAST_ASIAN_LETTER.test(character)) return 'eastAsian';
-  return (slot !== 'eastAsia' || character <= 'z') && LATIN_TEXT_LETTER.test(character) ? 'latinLetter' : undefined;
+  if (symbolFontText) return undefined;
+  return (script !== 'eastAsia' || character <= 'z') && LATIN_TEXT_LETTER.test(character) ? 'latinLetter' : undefined;
 }
 
 /** Whether §17.3.1.2 (DE) or §17.3.1.3 (DN) spaces the adjacent pair. */
@@ -50,12 +52,12 @@ export function eastAsianAutoSpacePairApplies(
 }
 
 /** Text that participates in automatic spacing as an ordinary inline cell.
- * Fixed-width fitText cells, tate-chu-yoko, symbol-font and complex-script text keep
+ * Fixed-width fitText cells, tate-chu-yoko and complex-script text keep
  * their own geometry; each interrupts adjacency like a tab or an object. A
  * ruby base (rubyCell) is spaced only inside itself. */
 function participates(segment: LayoutTextSeg): boolean {
   return segment.fitTextRegionIndex === undefined && !segment.tateChuYoko
-    && segment.script !== 'complexScript' && !segment.symbolFontText && segment.optionalHyphen === undefined
+    && segment.script !== 'complexScript' && segment.optionalHyphen === undefined
     && !segment.optionalHyphenGlyph;
 }
 
@@ -136,7 +138,7 @@ export function assignEastAsianAutoSpace(
       for (const cursor of [0, ...graphemeClusterOffsets(segment.text)]) {
         const base = String.fromCodePoint(segment.text.codePointAt(cursor)!);
         if (GRAPHEME_EXTENDERS.test(base)) continue;
-        const kind = eastAsianAutoSpaceClass(base, segment.script);
+        const kind = eastAsianAutoSpaceClass(base, segment);
         if (!sea && cursor > 0 && applies(before, kind)) splits.push(cursor);
         before = kind;
       }
@@ -174,8 +176,8 @@ export function assignEastAsianAutoSpace(
     // mark authored apart from its base) belongs to the preceding base; a
     // leading extender prefix was split off above.
     if (segment.text.length === 0 || GRAPHEME_EXTENDERS.test(segment.text)) continue;
-    const left = previous && eastAsianAutoSpaceClass(lastClusterBase(previous.text) ?? '', previous.script);
-    const right = eastAsianAutoSpaceClass(firstScalar(segment.text)!, segment.script);
+    const left = previous && eastAsianAutoSpaceClass(lastClusterBase(previous.text) ?? '', previous);
+    const right = eastAsianAutoSpaceClass(firstScalar(segment.text)!, segment);
     if (previous && applies(left, right)) {
       const eastAsianSide = left === 'eastAsian' ? previous : segment;
       // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH: under §17.15.3.3 the gap also
