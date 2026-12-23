@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { formatChartValLabel, joinLabelText, type ChartLabelText } from './chart-number-format';
 import { effectiveDataLabelLabel, effectiveDataLabelText } from './data-label-content';
-import { fitDataLabelLines, resolveDataLabelPlacement } from './data-label-layout';
+import { fitDataLabelLines, officeLabelRoom, resolveDataLabelPlacement } from './data-label-layout';
 
 const bounds = { x: 0, y: 0, w: 200, h: 100 };
 
@@ -308,6 +308,17 @@ describe('data-label parts', () => {
     expect(effectiveDataLabelText({ ...parts, showValue: true })).toBe('East, 4, 50%');
     expect(effectiveDataLabelText({ ...parts, separator: ' ' })).toBe('East 50%');
     expect(effectiveDataLabelText({ ...parts, slice: false })).toBe('East, 50%');
+  });
+
+  // Lines of a PowerPoint for Windows PDF: pie labels in Arial 20 pt.
+  it.each([
+    [234, 312, '5.00', ['5.00']], [234, 312, '355.00', ['355.', '00']], [234, 312, '330.0 units', ['330.', '0', 'unit', 's']],
+    [308, 237, '30.00', ['30.00']], [308, 237, '355.00', ['355.0', '0']], [308, 154, '330.0 units', ['330.0', 'units']],
+  ])('breaks inside a number or word wider than a fifth of the chart (%i x %i pt, %s)', (w, h, text, lines) => {
+    const advance: Record<string, number> = { '.': 0.278, ' ': 0.278, i: 0.222, t: 0.278, s: 0.5 };
+    const width = (value: string) => [...value].reduce((sum, ch) => sum + 20 * (advance[ch] ?? 0.556), 0);
+    const room = officeLabelRoom({ w, h }, { left: 3, top: 1.5, right: 3, bottom: 1.5 }, 0, 20);
+    expect(fitDataLabelLines(text, room.maxWidth, room.maxHeight, 23, width, true)).toEqual(lines);
   });
 
   it('starts no wrapped line with the space between two words', () => {

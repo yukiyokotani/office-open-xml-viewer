@@ -70,7 +70,9 @@ const OFFICE_LABEL_WIDTH_PARTS = 5;
 /** Room for the text of a label in a 2-D chart: the box with its insets takes at
  * most a fifth of the chart's width and half of its height, the other way round
  * when it is turned by 90 degrees. Measured in PDFs of Word, PowerPoint and Excel
- * for Windows. At least one line and one em are left (inferred). */
+ * for Windows. At least one line and one em are left (inferred). A word or number
+ * wider than that is broken inside: PowerPoint draws "355.00" in 20 pt as "355." and
+ * "00" in a chart 234 pt wide, and Word "Research" in two parts in one of 160 pt. */
 export function officeLabelRoom(
   chart: { w: number; h: number },
   insets: { left: number; top: number; right: number; bottom: number },
