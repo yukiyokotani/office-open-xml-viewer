@@ -7581,6 +7581,33 @@ describe('bar chart authored layout and fills', () => {
       expect([190, 200, 210].map(h => steps(h, 'Second title', undefined, 'First title', { dataTable }).join('/'))).toEqual(['8/6', '8/10', '8/10']);
     });
 
+    it('count no band of first labels at the top for a second axis that is not there', () => {
+      // Too low for a plot; a second band would open one.
+      const texts = Array.from({ length: 61 }, (_, i) => {
+        const rec = recordingCtx();
+        renderChart(rec.ctx, baseModel({
+          chartType: 'clusteredBar', categories: ['A', 'Quarter A2', 'Quarter A3'], valAxisOrientation: 'maxMin',
+          catAxisLabelRotation: -2_700_000, catAxisTitle: 'First title', catAxisTitleFontSizeHpt: 1400, catAxisTitleRotation: -2_700_000,
+          series: [series({ values: [2, 3, 1] }), series({ values: [40, 80, 20], useSecondaryAxis: true })],
+          secondaryValAxis: { min: null, max: null, title: null, hidden: false, lineHidden: false, majorTickMark: 'out', orientation: i % 2 ? 'maxMin' : 'minMax' },
+        }), { x: 0, y: 0, w: 720, h: 60 + (i >> 1) }, 1);
+        return rec.texts.length;
+      });
+      for (let i = 0; i + 1 < texts.length; i += 2) expect(texts[i + 1]).toBe(texts[i]);
+    });
+
+    // Heights at which the bare plot has other steps. The first row follows
+    // control chart-2332-reversed; for the second one it has no titled chart.
+    it.each([['autoZero', 145, 8, 6], ['autoZero', 164, 8, 10], ['max', 107, 3, 3], ['max', 136, 5, 6]])(
+      'count the band of a second axis beside a reversed first value axis (crosses %s, %d px high)',
+      (crosses, h, first, second) => {
+        const axis = { min: null, max: null, hidden: false, lineHidden: false, majorTickMark: 'out', fontSizeHpt: 1000 };
+        expect(steps(h, null, undefined, 'First title', {
+          valAxisOrientation: 'maxMin', secondaryCatAxis: { ...axis, title: 'Second title', titleFontSizeHpt: 1000, crosses },
+        })).toEqual([first, second]);
+      },
+    );
+
     it('count the second axis with its outer margin as plot, up to the height without that axis', () => {
       expect(steps(132, 'Second title')).toEqual([8, 6]);
       expect(steps(150, 'Second title')).toEqual([8, 10]);
