@@ -1022,7 +1022,7 @@ file without uploading it.
 | | Page-number formats (`w:pgNumType` restart / format §17.6.12; PAGE `\*` switches — decimal / roman / letter / hex / ordinal-dash / hebrew2 / koreanLegal, §17.18.59) | ✅ |
 | | Field date/time pictures (`TIME` / `DATE` field `\@` format, §17.16.5.72 / .16) | ✅ |
 | | `w:snapToGrid` opt-out of the document grid (§17.3.1.32) | ✅ |
-| | Track changes (§17.13.5 `w:ins` / `w:del` / `w:moveFrom` / `w:moveTo`) — the default render is the FINAL state (deletions and moved-away text hidden); the opt-in markup view (`showTrackedChanges`) draws insertions underlined and deletions struck through, text and line in the author's colour, and moves (a source and destination paired by their named move ranges) with double lines in one fixed green, plus margin change bars, and body-story revision records are available as data | ✅ |
+| | Track changes (§17.13.5 `w:ins` / `w:del` / `w:moveFrom` / `w:moveTo`) — the default render is the FINAL state (deletions and moved-away text hidden, deleted paragraph marks and table rows removed); the opt-in markup view (`showTrackedChanges`) draws insertions underlined and deletions struck through, text and line in the author's colour, and moves (a source and destination paired by their named move ranges) with double lines in one fixed green, plus margin change bars, and body-story revision records are available as data | ✅ |
 | | Comments (§17.13.4) — opt-in margin balloons (`DocxScrollViewer` with `comments: true`): commented ranges tinted, threaded replies via `commentsExtended.xml`, resolved threads hidden, click-to-select stacking; also available as data (`doc.comments`, `doc.commentAnchorRanges()`) | ✅ |
 | | Heading outline (`DocxDocument.getOutline()` — body headings with their level and page, main and worker mode) | ✅ |
 | | Markdown export (`DocxDocument.toMarkdown()` — headings, lists, tables, footnotes / comments) | ✅ |
@@ -1126,7 +1126,8 @@ file without uploading it.
 | | Charts (pie, doughnut, pie-of-pie, bar-of-pie, surface) | ✅ |
 | | Charts (scatter — `scatterStyle` marker / line / smooth variants) | ✅ |
 | | Charts (bubble — `bubbleSize` per-point area scaling) | ✅ |
-| | Charts (ordered classic combo groups — observed bar/line/area, scatter/bubble, and stock/line combinations; unsupported mixes fail closed) | ✅ |
+| | Charts (combinations — column, line and area groups in any order on one or two value axes, columns on two visible category axes, horizontal bars on two pairs of axes or with lines or areas over them, scatter with bubble, stock with lines; other mixes show "Unsupported chart") | ✅ |
+| | Chart data labels (radar charts included) and trendlines (linear, exponential, logarithmic, power and polynomial with equation and R²; moving average) | ✅ |
 | | ChartEx (waterfall / histogram / Pareto / funnel / box &amp; whisker / treemap / sunburst), 3-D charts and country-level Region Maps ([optional modules](#optional-rendering-modules)) | ✅ opt-in |
 | | Charts (stock — high / low / close candlesticks) | ✅ |
 | | SmartArt (renders the PowerPoint-saved drawing layout `dsp:drawing`, or a staged fallback to a text list when no drawing part is present; no native diagram layout engine) | ✅ |
@@ -1398,6 +1399,11 @@ When each failure becomes known:
   loaded: when a viewer shows it, or when you call `getWorksheet(i)`. In the
   `'skip'` hidden-sheet mode, a hidden sheet is reported only if it is opened
   explicitly with `goToSheet(i)`.
+
+A single picture that cannot be decoded is not a part failure: it is left out
+and the rest of the page, slide or sheet is drawn. A decode error of the opt-in
+TIFF codec (in DOCX and PPTX), a resource limit, invalid effect data or a lost
+parser worker still rejects the render.
 
 `errorPlaceholder` replaces the placeholder's title and detail text. It is
 accepted by the viewers and by the engines' render options. It never changes

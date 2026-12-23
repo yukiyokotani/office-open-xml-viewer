@@ -385,9 +385,10 @@ loads, for example AutoFilter criteria, list validations whose drop-down is
 suppressed, inactive conditional-formatting rules, the comment box Excel
 keeps visible on the sheet, and drawing shadows. An OLAP PivotTable shows its
 stored cells without the PivotTable layout. Other structures the model cannot
-state reject the workbook, for example a conditional-formatting rule without
-a stated priority. Page setup, headers, footers and page breaks are not part
-of the model; print areas and titles are defined names.
+state reject the workbook, for example a sheet that mixes
+conditional-formatting rules with and without a stated priority. Page setup,
+headers, footers and page breaks are not part of the model; print areas and
+titles are defined names.
 
 Worksheet visibility, including very hidden sheets, is kept as model
 metadata; display follows the existing `XlsxViewer` `hiddenSheetMode` option,
