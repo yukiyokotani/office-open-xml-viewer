@@ -582,7 +582,7 @@ export function primaryAxisTitleExtents(
   const cat = extent('cat');
   return {
     cat, val: extent('val'),
-    catExtraH: horizontalValueAxis || !chart.catAxisTitle ? 0
+    catExtraH: horizontalValueAxis || !chart.catAxisTitle || authoredLineCount(chart.catAxisTitle) < 2 ? 0
       : cat - axisTitleExtentPx(ctx, chart, { ...primaryAxisTitleText(chart, 'cat'), text: authoredTextLines(chart.catAxisTitle)[0] }, 'horizontal', ptToPx),
   };
 }
@@ -1627,7 +1627,7 @@ export function drawAxisTitle(
   // title layout is authoritative and is never elided.
   const label = manualLayout || wrapped
     ? text : authoredTextLines(text).map(line => elideToWidth(ctx, line, plotPx)).join('\n');
-  const linePx = wrapped ? axisTitleLinePx(ctx, ctx.font, fontSizePx) : fontSizePx;
+  const linePx = wrapped && authoredLineCount(label) > 1 ? axisTitleLinePx(ctx, ctx.font, fontSizePx) : fontSizePx;
   const textHeight = fontSizePx + authoredExtraLinesHeight([label], linePx);
   const rotation = axisTitleRotationRad(side, authoredRotation, authoredVerticalMode);
   let resolvedAnchorX = anchorX;

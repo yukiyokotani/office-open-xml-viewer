@@ -440,13 +440,15 @@ describe('two category axes at the bottom', () => {
 
   it('keep a long turned second title in the chart', () => {
     const texts: Record<string, number> = {};
-    const title = 'A long second title '.repeat(4).trim();
+    const title = 'North South East West Spring Summer Autumn Winter';
     rules('nextTo', titled, texts, { title, titleRotation: 5400000 });
-    // Cut to a third of the height, centred on the middle of its band.
-    const [, y] = Object.entries(texts).find(([text]) => text.startsWith('A long'))!;
-    expect(Object.keys(texts)).not.toContain(title);
-    expect(y - texts.First).toBeGreaterThan(320 / 6);
-    expect(y + 320 / 6).toBeLessThan(320);
+    // Its lines take at most 0.175 of the height, centred on the middle of its band.
+    const lines = Object.entries(texts).filter(([text]) => text.split(' ').every(word => title.split(' ').includes(word)));
+    expect(lines.map(([text]) => text).join(' ')).toBe(title);
+    expect(Math.max(...lines.map(([text]) => text.length * 5))).toBeLessThanOrEqual(0.175 * 320);
+    const middle = (lines[0][1] + lines.at(-1)![1]) / 2;
+    expect(middle - texts.First).toBeGreaterThan(0.175 * 320 / 2);
+    expect(middle + 0.175 * 320 / 2).toBeLessThan(320);
   });
 
   it('leave room for wrapped labels below an authored inner plot', () => {

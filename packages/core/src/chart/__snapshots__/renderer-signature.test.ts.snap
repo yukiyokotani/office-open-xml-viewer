@@ -3,6 +3,9 @@
 exports[`renderChart draw-call signature (characterization) > is stable for: area+legend 1`] = `
 "save
 save
+set font=bold 10.5px sans-serif
+restore
+save
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=bold 1000px Calibri, Arial, sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
@@ -566,6 +569,11 @@ restore"
 exports[`renderChart draw-call signature (characterization) > is stable for: clusteredBar+title+legendR+dataLabels+axisTitles 1`] = `
 "save
 save
+set font=bold 10.5px sans-serif
+restore
+save
+restore
+save
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=bold 1000px Calibri, Arial, sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
@@ -1057,6 +1065,9 @@ restore"
 exports[`renderChart draw-call signature (characterization) > is stable for: combo bar+line secondary 1`] = `
 "save
 save
+set font=bold 10.5px sans-serif
+restore
+save
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=bold 1000px Calibri, Arial, sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
@@ -1447,6 +1458,11 @@ restore"
 
 exports[`renderChart draw-call signature (characterization) > is stable for: line+markers+legend+axisTitles+12cats 1`] = `
 "save
+save
+set font=bold 10.5px sans-serif
+restore
+save
+restore
 save
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=bold 1000px Calibri, Arial, sans-serif
@@ -2542,6 +2558,11 @@ restore"
 
 exports[`renderChart draw-call signature (characterization) > is stable for: scatter+lineMarker+axisTitles 1`] = `
 "save
+save
+set font=bold 10.5px sans-serif
+restore
+save
+restore
 save
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=bold 1000px Calibri, Arial, sans-serif

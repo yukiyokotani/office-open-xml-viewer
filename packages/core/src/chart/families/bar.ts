@@ -2821,7 +2821,7 @@ function* paintBarChart(
         - (categoryTitleRight && catTitleBandW > 0 ? catTitleBandW + (OFFICE_AXIS_PT.titleEdge - OFFICE_AXIS_PT.title) * ptToPx : 0)
       : pair && !pair.second && axisPairPitchPx(pair.own.sides.left, pair.other.sides.left, ptToPx) > 0
         ? pair.own.sides.left.band! - gap
-        : horizLabelAxisX - gap - categoryLabelEdgeX) - (sideLevels?.widthPx ?? 0) - OFFICE_AXIS_PT.nameEdge * ptToPx;
+        : horizLabelAxisX - gap - categoryLabelEdgeX) - (sideLevels?.widthPx ?? OFFICE_AXIS_PT.nameEdge * ptToPx);
     // `<c:catAx><c:txPr><a:bodyPr rot>` rotates the column labels (0 = flat).
     const rotRad = catLabelRotation;
     const labelEntries = dateAxisPlan
