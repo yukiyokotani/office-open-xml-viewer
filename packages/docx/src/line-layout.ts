@@ -14,7 +14,7 @@ export { gridCharDeltaPx, eaGlyphCount, gridSegDeltaPx, segmentCharacterGridDelt
 export { rubyAscentReservePx } from './line-breaker/ruby-metrics.js';
 export { quoteAll, ARABIC_TAIL_SANS, sansTail, serifTail, fontFamilyNormalizeCache, fontFamilyPitchesByClasses, fontFamilyCharsetsByClasses, fontClassesWithPitches, normalizeFontFamily, normalizeFontFamilyUncached, normalizeFontFamilyStack, buildFont, segmentIntendedSingleLinePx, segmentEastAsiaFloorSingleLinePx, getDefaultFontSize, getDefaultFontFamily } from './line-breaker/font-routes.js';
 export { docGridLineCells, eastAsianGridCountSinglePx, lineBoxHeight, emptyLineNaturalPx, type MarkLineMetrics, paragraphMarkLineMetrics, paragraphMarkLineHeight, lineBelowBaselinePx, paragraphMarkBelowBaselinePt } from './line-breaker/line-metrics.js';
-export { splitSmallCapsCase, type NoteNumbering, formatNoteNumber, resolveFieldText, hasCJKBreakOpportunity, isRtlBidiLang, splitByComplexScript, splitByEastAsia, digitSlices, splitTextForLayout } from './line-breaker/text-runs.js';
+export { splitSmallCapsCase, type NoteNumbering, formatNoteNumber, resolveFieldText, hasCJKBreakOpportunity, rtlNumbers, splitByComplexScript, splitByEastAsia, digitSlices, splitTextForLayout } from './line-breaker/text-runs.js';
 export { fitCJKPrefix } from './line-breaker/fit-search.js';
 export { KinsokuTablesUnsafeStop } from './line-breaker/pass-operations.js';
 export { DEFAULT_TAB_PT, resolveDefaultTabPt, type BidiTabItem, type BidiTabResult, layoutBidiTabStops } from './line-breaker/tabs.js';

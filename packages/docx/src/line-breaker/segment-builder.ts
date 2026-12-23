@@ -28,6 +28,7 @@ import {
 } from '@silurus/ooxml-core';
 import type { SymbolTextRequest } from '../layout/text.js';
 import { groupFitTextRegions, type FitTextRun } from '../fit-text.js';
+import { paginationFieldDependency } from '../layout/pagination-fields.js';
 import { mathFallbackText } from '../layout/math-fallback-text.js';
 import type { FontResolution } from '../layout/font-service.js';
 import type {
@@ -72,7 +73,9 @@ import {
   formatNoteNumber,
   dividesLikeIdeograph,
   hasCJKBreakOpportunity,
-  isRtlBidiLang,
+  lastStrongLetter,
+  rtlNumbers,
+  type RtlNumbers,
   resolveFieldText,
   splitByEastAsia,
   digitSlices,
@@ -169,6 +172,9 @@ export interface SegmentBuildContext {
     selected: FontResolution | undefined,
     probeText: string,
   ) => number | undefined;
+  /** The last strong letter before the text being appended in its stretch of
+   * w:rtl text (WORD_RUN_DIRECTION_ISOLATE); undefined at the stretch's start. */
+  lastLetter?: 'L' | 'R' | 'AL';
 }
 
 /** The §17.3.2.26 slots a run's text is shaped with (as pushSegmentPiece
@@ -457,9 +463,6 @@ export function appendTextPiece(
   // shares the Latin (non-cs) toggles, so only the family differs.
   const eaFontFamily = r.fontFamilyEastAsia ?? base.fontFamily;
 
-  // WORD_RTL_DIGITS: whether the bidi language has Arabic numbers.
-  const digitsAsAN = forceCs && isRtlBidiLang(r.langBidi, r.rtl === true);
-
   const emissionState: SegmentEmissionState = {
     base,
     joinPreviousRun,
@@ -473,8 +476,9 @@ export function appendTextPiece(
     languageRangeRuns: undefined,
     shapeLanguageRanges: undefined,
     crossesLanguageRanges: false,
-    lastLetter: undefined,
-    digitGroup: false,
+    lastLetter: state.lastLetter,
+    number: false,
+    arabicNumber: false,
     effectiveVertAlign,
     effectivePosition,
     effectiveCharacterSpacing,
@@ -493,7 +497,6 @@ export function appendTextPiece(
     csBold,
     csItalic,
     eaFontFamily,
-    digitsAsAN,
     sourceRunIndex,
     sourceFragmentIndex,
     hyperlink,
@@ -598,14 +601,14 @@ export function appendTextPiece(
     const displayText = base.allCaps || base.smallCaps ? piece.text.toUpperCase() : piece.text;
     for (const word of splitTextForLayout(displayText)) {
       if (forceCs) {
-        // Arabic numbers are segments of their own, so that the per-line bidi
-        // pass can place them (digitSlices).
-        if (!emissionState.languageRanges && !emissionState.digitsAsAN) {
+        // The numbers of a w:rtl run are segments of their own (digitSlices).
+        if (r.rtl !== true) {
           emit(word, 'cs');
           continue;
         }
         for (const slice of bidiDigitSlices(emissionState, word)) {
-          emissionState.digitGroup = slice.group;
+          emissionState.number = slice.number;
+          emissionState.arabicNumber = slice.arabic;
           emit(slice.text, 'cs');
         }
       } else {
@@ -1175,8 +1178,8 @@ export function finalizeBuiltSegments(
     // before expanding the previous segment into code points.
     if (/\s$/u.test(prev.text) || /^\s/u.test(cur.text)) continue;
     // LB13 and LB25 for the slash that digitSlices parts from its numbers.
-    const partedSlash = (cur.digitsAsAN && prev.text === '/') || (prev.digitsAsAN && cur.text === '/');
-    if (partedSlash || uax14SeamJoins(prev.text, cur.text, [...prev.text].at(-1)?.codePointAt(0))) cur.joinPrev = true;
+    const partedSlash = (cur: LayoutTextSeg): boolean => cur.digitsAsAN === true && cur.text === '/';
+    if (partedSlash(cur) || partedSlash(prev) || uax14SeamJoins(prev.text, cur.text, [...prev.text].at(-1)?.codePointAt(0))) cur.joinPrev = true;
   }
 
   // §17.3.2.14 fitText is a fixed-width, non-wrapping unit. Glue every segment
@@ -1510,10 +1513,11 @@ interface SegmentEmissionState {
   /** The piece being emitted crosses language ranges: its shape request
    * carries them, and the text service shapes it range by range. */
   crossesLanguageRanges: boolean;
-  /** The last strong letter of the run's text emitted so far (digitSlices). */
+  /** The last strong letter of the w:rtl text emitted so far (digitSlices). */
   lastLetter: 'L' | 'R' | 'AL' | undefined;
-  /** The piece being emitted is one Arabic number (digitSlices). */
-  digitGroup: boolean;
+  /** The piece being emitted: a number, and an Arabic one (digitSlices). */
+  number: boolean;
+  arabicNumber: boolean;
   readonly effectiveVertAlign: 'super' | 'sub' | null;
   readonly effectivePosition: number | undefined;
   readonly effectiveCharacterSpacing: number | undefined;
@@ -1541,9 +1545,6 @@ interface SegmentEmissionState {
   readonly csBold: boolean;
   readonly csItalic: boolean;
   readonly eaFontFamily: string | null;
-  /** Of the piece being emitted (per language range, like {@link r}). */
-  /** Whether the bidi language of the run has Arabic numbers. */
-  readonly digitsAsAN: boolean;
   readonly sourceRunIndex: number;
   readonly sourceFragmentIndex: number | undefined;
   readonly hyperlink: HyperlinkTarget | undefined;
@@ -1568,21 +1569,19 @@ interface SegmentEmissionState {
   readonly scopeContext: { readonly text: string; cursor: number };
 }
 
-/** `word`, the next text a forced complex-script run emits, as the slices to
- * emit apart ({@link digitSlices}). In a sequence with language ranges the
- * w:bidi of its range decides for each digit; everything between numbers is
- * contiguous text, across range seams too, so a seam that changes no digit's
- * class cuts nothing. */
+/** `word`, the next text a w:rtl run emits, as the slices to emit apart
+ * ({@link digitSlices}). In a sequence with language ranges the w:bidi of its
+ * range decides for each digit. */
 function bidiDigitSlices(emissionState: SegmentEmissionState, word: string): readonly DigitSlice[] {
   const ranges = emissionState.languageRanges;
-  const rtl = emissionState.sequenceRun.rtl === true;
   const start = emissionState.scopeContext.cursor;
   // The word is located by the run's cursor; text that is not the display
   // text at the cursor keeps the sequence run's class.
   const located = ranges && emissionState.scopeContext.text.startsWith(word, start);
-  return digitSlices(word, emissionState, rtl, located
-    ? (offset) => isRtlBidiLang(ranges[languageRangeIndex(ranges, start + offset)]?.langBidi, rtl)
-    : () => emissionState.digitsAsAN);
+  let numbers: RtlNumbers | undefined;
+  return digitSlices(word, emissionState, located
+    ? (offset) => rtlNumbers(ranges[languageRangeIndex(ranges, start + offset)]?.langBidi)
+    : () => numbers ??= rtlNumbers(emissionState.sequenceRun.langBidi));
 }
 
 /**
@@ -1632,7 +1631,7 @@ function pushRangedSegmentPiece(
   emissionState.crossesLanguageRanges = outerCrossing;
 }
 
-/** The digit groups of a w:rtl run take the ascii slot's font in the
+/** The numbers of a w:rtl run take the ascii slot's font in the
  * complex-script size, bold and italic (WORD_RTL_DIGITS). */
 function pushDigitSegmentPiece(
   emissionState: SegmentEmissionState,
@@ -1764,7 +1763,7 @@ function pushSegmentPiece(
       compressCharacterWhitespace, mappedSymbolUnicode, substituteContext);
     return;
   }
-  if (cs && emissionState.digitGroup && emissionState.sequenceRun.rtl === true
+  if (cs && emissionState.number
     && digitRuns.get(emissionState.r)?.run !== emissionState.r) {
     pushDigitSegmentPiece(emissionState, text, authoritativeSpan,
       compressCharacterWhitespace, mappedSymbolUnicode, substituteContext);
@@ -2160,7 +2159,7 @@ function emitResolvedTextSegment(
     csFontFamily,
     highAnsiFontFamily,
     eaFontFamily,
-    digitGroup,
+    arabicNumber,
     hyperlink,
     rtl,
     overflowPunctuationEastAsianRun,
@@ -2506,7 +2505,7 @@ function emitResolvedTextSegment(
     revision,
     ...(trackChangesMarkup ? { trackChangesMarkup } : {}),
     rtl,
-    digitsAsAN: digitGroup ? true : undefined,
+    digitsAsAN: arabicNumber ? true : undefined,
     // §17.3.2.26 declared eastAsia axis — used by text-box line floors and
     // the compatibility-owned useFELayout body metric path.
     eaFloorFamily: resolvedEaFloorFamily,
@@ -2706,6 +2705,9 @@ function appendRunsToSegments(
     : acquireTextSequences(runs, environment, (text, run) => transformedRunText(text, run, environment));
   let sequenceEnd = -1;
   let joinNextVisibleText = false;
+  // The last strong letter of the stretch of w:rtl text so far (digitSlices).
+  // Tabs, objects and text without w:rtl end the stretch.
+  let lastLetter: SegmentBuildContext['lastLetter'];
   const nearbyRun = nearbyTextRunLookup(runs);
   const nearbyFontSize = (index: number): number => nearbyRun(index)?.fontSize ?? 10; // pt fallback
   // WORD_TAB_ONLY_LINE_MARK_HEIGHT, WORD_TRAILING_BREAK_LINE_HEIGHT: a ruby
@@ -2739,6 +2741,8 @@ function appendRunsToSegments(
     joinNextVisibleText =
       run.type === 'text' && (run as ParagraphTextBearingRun).noBreakAfter === true;
     const emittedStart = segs.length;
+    const stretchLetter = run.type === 'text' && run.rtl === true ? lastLetter : undefined;
+    lastLetter = undefined;
     if (run.type === 'text') {
       const t = run as unknown as DocxTextRun & { type: 'text' };
       if ((run as ParagraphTextBearingRun).optionalHyphen === true) {
@@ -2882,7 +2886,7 @@ function appendRunsToSegments(
       for (let i = 0; i < parts.length; i++) {
         if (parts[i].length > 0) {
           appendTextPiece(
-            segmentBuildContext,
+            stretchLetter && i === 0 ? { ...segmentBuildContext, lastLetter: stretchLetter } : segmentBuildContext,
             parts[i],
             t,
             t.vertAlign,
@@ -2916,6 +2920,7 @@ function appendRunsToSegments(
           });
         }
       }
+      if (t.rtl === true) lastLetter = lastStrongLetter(parts.at(-1)!) ?? (parts.length === 1 ? stretchLetter : undefined);
     } else if (run.type === 'image') {
       segs.push({ ...imageSegment(run, environment), ...listLabelOf(run) });
     } else if (run.type === 'chart') {
@@ -2998,6 +3003,9 @@ function appendRunsToSegments(
           undefined,
           joinFromPreviousNoBreakHyphen,
         );
+        if (paginationFieldDependency(f)) {
+          for (const segment of segs.slice(emittedStart)) (segment as LayoutTextSeg).pageField = true;
+        }
       }
     } else if (run.type === 'math') {
       // The parser resolves the paragraph font size; fall back to a nearby run only

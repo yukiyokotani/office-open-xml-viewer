@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { digitSlices } from './line-layout.js';
+import type { RtlNumbers } from './line-breaker/text-runs.js';
 
 // ECMA-376 RTL number handling relies on UAX#9. In an AN-classified Arabic run
 // the renderer splits a token into European-digit groups + separators so the
@@ -7,8 +8,8 @@ import { digitSlices } from './line-layout.js';
 // EN-LTR within one fillText). A SINGLE common separator (CS) between two numbers
 // joins them into one number (W4) and must NOT split — else a decimal is drawn
 // reversed (sample-8: "1234.56" came out "56.1234").
-const splitDigitGroups = (text: string, rtl = true, lastLetter?: 'L' | 'R' | 'AL') =>
-  digitSlices(text, { lastLetter }, rtl, () => true).map((slice) => slice.text);
+const splitDigitGroups = (text: string, lastLetter?: 'L' | 'R' | 'AL', numbers: RtlNumbers = 'parted') =>
+  digitSlices(text, { lastLetter }, () => numbers).map((slice) => slice.text);
 
 describe('digitSlices — UAX#9 W4 keeps a CS-joined number whole', () => {
   it('keeps a decimal number as one left-to-right group', () => {
@@ -46,14 +47,20 @@ describe('digitSlices — UAX#9 W4 keeps a CS-joined number whole', () => {
 
   it('keeps digits after a Latin letter with that letter (WORD_RTL_DIGITS)', () => {
     expect(splitDigitGroups('ISO27001/2013')).toEqual(['ISO27001/2013']);
-    expect(splitDigitGroups('28-02-2026', true, 'L')).toEqual(['28-02-2026']);
-    expect(splitDigitGroups('a1\u06282')).toEqual(['a1', '\u0628', '2']);
+    expect(splitDigitGroups('28-02-2026', 'L')).toEqual(['28-02-2026']);
+    expect(splitDigitGroups('a1\u06282')).toEqual(['a1\u0628', '2']);
   });
 
-  it('splits in a w:cs run only after an Arabic letter, and not at a slash (UAX#9 W2, W4)', () => {
-    expect(splitDigitGroups('12-34', false)).toEqual(['12-34']);
-    expect(splitDigitGroups('12-34', false, 'R')).toEqual(['12-34']);
-    expect(splitDigitGroups('12-34', false, 'AL')).toEqual(['12', '-', '34']);
-    expect(splitDigitGroups('1/2/2020', false, 'AL')).toEqual(['1/2/2020']);
+  it('parts Arabic-Indic numbers at a slash, and joins at it under another language', () => {
+    expect(splitDigitGroups('\u0661/\u0662')).toEqual(['\u0661', '/', '\u0662']);
+    expect(splitDigitGroups('1/2/2020', undefined, 'arabic')).toEqual(['1/2/2020']);
+    expect(splitDigitGroups('12-34', undefined, 'arabic')).toEqual(['12', '-', '34']);
+    expect(splitDigitGroups('12-34', undefined, 'european')).toEqual(['12-34']);
+  });
+
+  it('parts at a slash formatted apart from its numbers, not beside a letter', () => {
+    const arabic = (text: string) => digitSlices(text, {}, () => 'parted').map((slice) => slice.arabic);
+    expect(arabic('/')).toEqual([true]);
+    expect(arabic('\u0628/\u0628')).toEqual([false]);
   });
 });

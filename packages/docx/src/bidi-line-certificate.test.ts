@@ -63,10 +63,10 @@ describe('native line-order certificate (#2130)', () => {
   const arabicDigits = (text: string) => ({ text, rtl: true, digitsAsAN: true });
   const mark = (text: string) => ({ text, rtl: true });
   it.each([
-    ['a slash date', [latin('Date: '), arabicDigits('28'), mark('/'), arabicDigits('02'), mark('/'), arabicDigits('2026')],
+    ['a slash date', [latin('Date: '), arabicDigits('28'), arabicDigits('/'), arabicDigits('02'), arabicDigits('/'), arabicDigits('2026')],
       '2026|/|02|/|28|Date:'],
     ['a hyphen date', [latin('abc '), arabicDigits('28'), mark('-'), arabicDigits('02')], '02|-|28|abc'],
-    ['a number after a word without a space', [latin('ISO'), arabicDigits('27001'), mark('/'), arabicDigits('2013')],
+    ['a number after a word without a space', [latin('ISO'), arabicDigits('27001'), arabicDigits('/'), arabicDigits('2013')],
       '2013|/|27001|ISO'],
     ['a Hebrew date', [mark('\u05e9 '), latin('abc '), mark('28-02-2026')], '28-02-2026|abc|\u05e9'],
     ['a Latin word of a marked run', [latin('abc '), mark('def '), mark('\u0633')], '\u0633|def|abc'],

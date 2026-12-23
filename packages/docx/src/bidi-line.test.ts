@@ -118,7 +118,7 @@ describe('authored opposite-direction run ordering', () => {
   it('keeps LTR word order for English text in rtl-marked runs', () => {
     // w:rtl on a run of pure Latin (e.g. "first leader name" in sample-7's
     // signature block): the RLE embedding must NOT reverse the words — only
-    // weak/neutral content (digits, punctuation) takes the RTL embedding.
+    // neutral content between them could take the direction of the run.
     const segs = [
       { text: 'first ', rtl: true },
       { text: 'leader ', rtl: true },
@@ -295,27 +295,15 @@ describe('computeLineVisualOrder', () => {
     expect(resolve(segs, true).order.map(i => segs[i]!.text).join('')).toBe('2026-02-28');
   });
 
-  it('reorders date groups even without AN classification when the run is rtl-marked', () => {
-    // Same split, base RTL, no digitsAsAN: the digits stay EN, but the
-    // rtl-marked "-" separators are ambiguous punctuation and resolve R per
-    // §17.3.2.30, so the EN groups still reorder to Word's visual order.
-    const segs = [
-      { text: '28', rtl: false },
-      { text: '-', rtl: false },
-      { text: '02', rtl: false },
-      { text: '-', rtl: false },
-      { text: '2026', rtl: false },
-    ];
-    const resolve = createLineOrderResolver();
-    expect(resolve(segs, true).order.map(i => segs[i]!.text).join('')).toBe('28-02-2026');
-    for (const segment of segs) segment.rtl = true;
-    const { order } = resolve(segs, true);
-    const visual = order.map((i) => segs[i].text).join('');
-    expect(visual).toBe('2026-02-28');
+  it('keeps the groups of a European date in order when the run is rtl-marked', () => {
+    // UAX #9 W4: the separators keep their class under w:rtl, as in Word for
+    // a Hebrew run (WORD_RUN_DIRECTION_ISOLATE).
+    const segs = ['28', '-', '02', '-', '2026'].map((text) => ({ text, rtl: true }));
+    expect(createLineOrderResolver()(segs, true).order.map(i => segs[i]!.text).join('')).toBe('28-02-2026');
   });
 });
 
-describe('rtl-marked run punctuation (§17.3.2.30 ambiguous → RTL)', () => {
+describe('rtl-marked run punctuation (§17.3.2.30)', () => {
   it('places a trailing rtl-marked "." at the line start edge, not after the number', () => {
     // sample-7 page 1: logical [Arabic… (rtl)]["2022"][". " (rtl)] under w:bidi.
     // Word renders the period at the visual LEFT end (".2022 …"); the old

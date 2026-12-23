@@ -1,3 +1,4 @@
+import { paginationFieldDependency } from '../layout/pagination-fields.js';
 import { revisionIsOmitted } from '../layout/revision-visibility.js';
 import { graphemeClusterOffsets, isSymbolFontFamily } from '@silurus/ooxml-core';
 import { canvasLanguageTag, type ParagraphLayoutRun, type ParagraphTextBearingRun } from '../layout/text.js';
@@ -32,6 +33,10 @@ function visibleTextRun(run: ParagraphLayoutRun, environment: LineLayoutEnvironm
   if (r.optionalHyphen || r.ruby || r.rubyBaseContinuation || r.noteRef || r.fitTextVal != null || r.noBreakRanges?.length
     || r.noBreakBefore || r.noBreakAfter || r.eastAsianVert || r.spaceAdvancePt !== undefined
     || r.listLabel !== undefined) return undefined;
+  // Nor does a page number join its right-to-left neighbours
+  // (WORD_RUN_DIRECTION_ISOLATE).
+  if (run.type === 'field' && (environment.paragraphRtl === true || r.rtl === true)
+    && paginationFieldDependency(run) !== undefined) return undefined;
   const text = run.type === 'text' ? run.text : resolveFieldText(run as FieldRun, environment);
   const { type: _type, ...properties } = run;
   const projected = { ...properties, type: 'text' as const, text,

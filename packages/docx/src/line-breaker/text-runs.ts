@@ -515,70 +515,89 @@ export function splitByEastAsia(text: string): { text: string; ea: boolean }[] {
 }
 
 
-/** A stretch of a forced complex-script token. `group`: one number whose digits
- * are Arabic numbers (UAX#9 AN). */
-export interface DigitSlice { readonly text: string; readonly group: boolean }
+/** How a w:bidi language reads the European digits of a w:rtl run
+ * (WORD_RTL_DIGITS): as European numbers, or as Arabic numbers, which a slash
+ * parts (`parted`) or joins. A malformed or unknown tag, and a language that
+ * is not written from right to left, keep the slash. */
+export type RtlNumbers = 'european' | 'arabic' | 'parted';
+
+export function rtlNumbers(langBidi: string | undefined): RtlNumbers {
+  if (!isRtlBidiLang(langBidi, true)) return 'european';
+  return !langBidi || isRtlBidiLang(langBidi, false) ? 'parted' : 'arabic';
+}
+
+/** A stretch of a token of a w:rtl run. `number`: one number, which takes the
+ * ascii slot. `arabic`: its digits are Arabic numbers (UAX#9 AN), or it is the
+ * slash that parts two numbers. */
+export interface DigitSlice { readonly text: string; readonly number: boolean; readonly arabic: boolean }
+
+/** The class of the last strong letter of `text` (UAX#9). */
+export function lastStrongLetter(text: string): 'L' | 'R' | 'AL' | undefined {
+  let last: 'L' | 'R' | 'AL' | undefined;
+  for (const character of text) {
+    const type = bidiClass(character.codePointAt(0)!);
+    if (type === 'L' || type === 'R' || type === 'AL') last = type;
+  }
+  return last;
+}
 
 const isEuropeanDigit = (code: number): boolean => code >= 0x30 && code <= 0x39;
 
 /**
- * Split a token of a w:rtl or w:cs run into the numbers whose European digits
- * are Arabic numbers and the text between them, so that the per-line bidi pass
- * (which works at segment granularity; canvas reorders with EN semantics within
- * one fillText) can place a date number by number: "28-02-2026" is
- * ["28","-","02","-","2026"].
+ * Split a token of a w:rtl run into its numbers and the text between them, so
+ * that the per-line bidi pass (which works at segment granularity) can place
+ * the numbers of "1/2/2020" one by one and each takes its font slot.
  *
- * `arabicAt` tells whether the w:bidi language at an offset has Arabic numbers.
- * The last letter before the digits in the run (`state`, kept across tokens)
- * decides with it (WORD_RTL_DIGITS): in a w:rtl run digits after a Latin letter
- * are not Arabic numbers, in a w:cs run only digits after an Arabic letter are
- * (UAX#9 W2).
+ * `numbersAt` reads the w:bidi language at an offset. The last letter before
+ * the digits decides with it (`state`, kept across the stretch of w:rtl runs):
+ * digits after a Latin letter stay with it, and those after an Arabic letter
+ * or none are Arabic numbers.
  *
- * UAX#9 W4: a SINGLE common separator (`.`, `,`, `:`, NBSP) between two digits
- * joins them into ONE number: "1234.56", "1,234.56" and "12:34" stay whole. (A
- * hyphen is a European separator, which joins EN only, so it splits.) A slash,
- * which UAX#9 counts as a common separator too, splits in a w:rtl run.
+ * UAX#9 W4: a SINGLE common separator (`.`, `,`, `:`, NBSP, and a slash that
+ * does not part) between two digits joins them into ONE number.
  */
 export function digitSlices(
   text: string,
   state: { lastLetter?: 'L' | 'R' | 'AL' },
-  rtl: boolean,
-  arabicAt: (offset: number) => boolean,
+  numbersAt: (offset: number) => RtlNumbers,
 ): DigitSlice[] {
   const slices: DigitSlice[] = [];
   let start = 0;
-  // Digits after a Latin letter follow that letter, not a later Arabic one.
-  let latinDigits = false;
-  const flush = (end: number): void => {
-    if (end > start) slices.push({ text: text.slice(start, end), group: false });
+  const push = (end: number, number: boolean, arabic: boolean): void => {
+    if (end > start) slices.push({ text: text.slice(start, end), number, arabic });
     start = end;
-    latinDigits = false;
   };
-  const digitAt = (offset: number): boolean => isEuropeanDigit(text.charCodeAt(offset)) && arabicAt(offset);
-  const joins = (character: string): boolean => character === '.' || character === ',' || character === ':'
-    || character === '\u00a0' || (character === '/' && !rtl);
+  const digitAt = (offset: number): boolean => isEuropeanDigit(text.charCodeAt(offset)) && numbersAt(offset) !== 'european';
+  // A date whose parts are formatted apart continues in the neighbouring run.
+  const numberAt = (offset: number): boolean => offset < 0 || offset >= text.length
+    || ['EN', 'AN'].includes(bidiClass(text.charCodeAt(offset)));
+  const joins = (offset: number): boolean => {
+    const character = text[offset];
+    return character === '.' || character === ',' || character === ':' || character === '\u00a0'
+      || (character === '/' && numbersAt(offset) === 'arabic');
+  };
   for (let offset = 0; offset < text.length;) {
     const code = text.codePointAt(offset)!;
     if (!isEuropeanDigit(code)) {
       const type = bidiClass(code);
-      if (type === 'L' || type === 'R' || type === 'AL') {
-        if (latinDigits && type !== 'L') flush(offset);
-        state.lastLetter = type;
+      if (type === 'L' || type === 'R' || type === 'AL') state.lastLetter = type;
+      if (code === 0x2f && state.lastLetter !== 'L' && numbersAt(offset) === 'parted'
+        && numberAt(offset - 1) && numberAt(offset + 1)) {
+        push(offset, false, false);
+        push(offset + 1, false, true);
       }
       offset += code > 0xffff ? 2 : 1;
-    } else if (!(rtl ? state.lastLetter !== 'L' : state.lastLetter === 'AL') || !arabicAt(offset)) {
-      if (rtl && state.lastLetter === 'L') latinDigits = true;
+    } else if (state.lastLetter === 'L' || !digitAt(offset)) {
       offset += 1;
     } else {
-      flush(offset);
+      push(offset, false, false);
       do offset += 1;
-      while (digitAt(offset) || (joins(text[offset] ?? '') && digitAt(offset + 1)));
-      slices.push({ text: text.slice(start, offset), group: true });
-      start = offset;
+      while (digitAt(offset) || (joins(offset) && digitAt(offset + 1)));
+      push(offset, true, state.lastLetter !== 'R');
     }
   }
-  if (start < text.length || slices.length === 0) slices.push({ text: text.slice(start), group: false });
-  return slices;
+  push(text.length, false, false);
+  return slices.length > 0 ? slices : [{ text, number: false, arabic: false }];
 }
 
 

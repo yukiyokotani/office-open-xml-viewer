@@ -437,11 +437,13 @@ export interface LayoutTextSeg extends LayoutSegSource {
    *  When true the segment's text is treated as a strong-RTL embedding in the
    *  per-line bidi pass (so leading digits / neutrals resolve RTL). */
   rtl?: boolean;
-  /** `word-rtl-run-ambiguous-class-override`: classify this segment's European digits
-   *  (U+0030–0039) as Arabic-Number (AN) in the per-line bidi pass, so a date
-   *  like "28-02-2026" in an Arabic complex-script run reorders to "2026-02-28"
-   *  in the registered order (ECMA-376 §17.3.2.20 w:lang w:bidi). */
+  /** WORD_RTL_DIGITS: a number of a w:rtl run whose European digits are Arabic
+   *  numbers (AN) in the per-line bidi pass, or the slash between two numbers
+   *  that parts them, so that "1/2/2020" runs from right to left. */
   digitsAsAN?: boolean;
+  /** The result of a PAGE or NUMPAGES field, which parts the text around it
+   *  (WORD_RUN_DIRECTION_ISOLATE). */
+  pageField?: true;
   /** ECMA-376 §17.3.2.26 eastAsia axis (`<w:rFonts w:eastAsia>`) DECLARED on the
    *  originating run, retained for a line-box design floor. The floor is read
    *  from the resolved font resource; the authored family name itself carries

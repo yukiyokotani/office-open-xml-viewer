@@ -98,12 +98,10 @@ import {
 import {
   WORD_KASHIDA_FINAL_FORM_PRIORITY,
   WORD_NEUTRAL_SCRIPT_ATTACHMENT,
-  WORD_RTL_RUN_AMBIGUOUS_CLASS_OVERRIDE,
   WORD_VERTICAL_TU_CORNER_PLACEMENT,
   wordKashidaFinalFormApplies,
   wordNeutralAttachesToActiveScript,
   wordPreservesVerticalTuCorner,
-  wordRtlAmbiguousCharacter,
 } from './script-compatibility.js';
 import {
   WORD_BOOK_FOLD_GUTTER_RIGHT_EDGE,
@@ -364,7 +362,6 @@ describe('layout compatibility inventory', () => {
       WORD_OVERLONG_TOKEN_EMERGENCY_BREAK,
       WORD_POSITIONED_RUN_LINE_BOX,
       WORD_NEUTRAL_SCRIPT_ATTACHMENT,
-      WORD_RTL_RUN_AMBIGUOUS_CLASS_OVERRIDE,
       WORD_KASHIDA_FINAL_FORM_PRIORITY,
       WORD_VERTICAL_TU_CORNER_PLACEMENT,
       WORD_PARAGRAPH_SHADING_BORDER_BOX,
@@ -813,8 +810,6 @@ describe('layout compatibility inventory', () => {
     expect(markGridAdvance({ rule: 'atLeast', value: -1, explicit: true }, false)).toBe(16);
     expect(wordDegenerateLineSpacingIsSingle('exact', 0)).toBe(true);
     expect(wordDegenerateLineSpacingIsSingle('atLeast', 0)).toBe(false);
-    expect(wordRtlAmbiguousCharacter('.')).toBe(true);
-    expect(wordRtlAmbiguousCharacter('A')).toBe(false);
     expect(wordKashidaFinalFormApplies(3, 3)).toBe(true);
     expect(wordKashidaFinalFormApplies(2, 3)).toBe(false);
     expect(wordPreservesVerticalTuCorner(0xfe11)).toBe(true);

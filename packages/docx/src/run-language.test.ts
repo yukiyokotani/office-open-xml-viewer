@@ -1315,8 +1315,9 @@ describe('Canvas lang at measure and paint', () => {
     };
     // Each run's own region decides whether its trailing '!' hangs (§17.3.1.21),
     // so swapping the regions swaps the line structure.
-    expect(await lines('ja-jp', 'zh-cn')).toEqual(['\u0628\u062f!', '\u0633', ' ']);
-    expect(await lines('zh-cn', 'ja-jp')).toEqual(['\u0633', ' ', '\u0628\u062f!']);
+    // The mark is drawn apart from its word, on the right of it.
+    expect(await lines('ja-jp', 'zh-cn')).toEqual(['\u0628\u062f', '\u0633', ' ', '!']);
+    expect(await lines('zh-cn', 'ja-jp')).toEqual(['\u0633', ' ', '\u0628\u062f', '!']);
   });
 
   it('reads a punctuation mark\'s own regional value inside a piece crossing a language seam', async () => {

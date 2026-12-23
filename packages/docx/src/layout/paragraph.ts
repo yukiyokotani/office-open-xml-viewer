@@ -288,6 +288,7 @@ export type MeasuredTextPlanSegment = Readonly<
     /** WordprocessingML bidi classification facts consumed by the shared UAX#9 seam. */
     rtl?: boolean;
     digitsAsAN?: boolean;
+    pageField?: true;
     /** A fixed-pitch fitText region is an atom for paragraph justification. */
     fixedPitch?: boolean;
     /** A list label emitted as leading runs (`LayoutSegSource.listLabel`):
@@ -1921,7 +1922,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   const { line } = input;
   let segments = line.segments;
   const bidi = input.baseRtl || segmentsHaveRtl(segments);
-  // The existing character-spread gap model cannot place directional isolates.
+  // The existing character-spread gap model cannot place source space cells.
   const characterSpreadBidi = bidi && input.displayMathJustification === undefined
     && resolveAlignEdge(input.alignment, input.baseRtl) === 'justify'
     && wordLineEndJustification(input, line.endsWithBreak) === 'character';
@@ -1997,7 +1998,7 @@ export function planLine(input: PlanLineInput): LineLayout {
     if (segment.kind !== 'text') return {};
     if (segment.ruby || !segment.rubyBasePiece) rubyCell += 1;
     return {
-      text: segment.text, rtl: segment.rtl, digitsAsAN: segment.digitsAsAN,
+      text: segment.text, rtl: segment.rtl, digitsAsAN: segment.digitsAsAN, pageField: segment.pageField,
       ...(segment.rubyBasePiece ? { rubyCell } : {}),
     };
   });
@@ -2006,10 +2007,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   if (hasChargedNativeSpace && !preparedSourceCells) {
     throw new TypeError('Selected native source bundle lost projectable SPACE geometry');
   }
-  const orderModel = paragraphLineOrderModel({
-    baseRtl: input.baseRtl, alignment: input.alignment,
-    runDirectionUnauthored: input.runDirectionUnauthored, characterSpreadBidi,
-  });
+  const orderModel = paragraphLineOrderModel(input);
   const resolved = preparedSourceCells
     ? computeLineSourceCellOrder(descriptors, preparedSourceCells.projection, input.baseRtl, orderModel) : undefined;
   if (hasChargedNativeSpace && resolved?.view !== 'cells') {
@@ -2023,7 +2021,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   const visual = resolved ? {
     order: resolved.order,
     // A validated SPACE uses its OWN level inside the ORIGINAL author span.
-    // A rejected mixed visible island returns only the full legacy parent view.
+    // A rejected mixed visible island returns the order of the parents.
     rtl: sourceCells ? resolved.rtl.map((rtl, index) => sourceCells!.spaceOnly[index]
       ? (resolved.anchorLevels[index]! & 1) === 1 : rtl) : resolved.rtl,
   } : computeLineVisualOrder(descriptors, input.baseRtl, orderModel);
@@ -2469,6 +2467,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         breakBefore: _breakBefore,
         rtl: _rtl,
         digitsAsAN: _digitsAsAN,
+        pageField: _pageField,
         fixedPitch: _fixedPitch,
         listLabel: _listLabel,
         decorationTerminalAdvancePt,
@@ -4996,6 +4995,7 @@ function textPlanSegment(
     breakBefore: segment.breakBefore !== false && !segment.joinPrev,
     rtl: segment.rtl,
     digitsAsAN: segment.digitsAsAN,
+    ...(segment.pageField ? { pageField: true as const } : {}),
     fixedPitch: segment.fitTextRegionIndex !== undefined || segment.snapGridClass !== undefined,
     ...(segment.listLabel !== undefined ? { listLabel: true as const } : {}),
     ...(characterGrid?.type === 'snapToChars' && terminalUnderline
