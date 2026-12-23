@@ -3,7 +3,7 @@ import type { TextPlacement } from './layout/types.js';
 import { assignEastAsianAutoSpace } from './line-breaker/east-asian-autospace.js';
 import type { LayoutSeg, LayoutTextSeg } from './line-breaker/model.js';
 import {
-  FONTS, advancePt, layoutStubParagraph, retainStubParagraph,
+  FONTS, advancePt, layoutStubParagraph, retainStubParagraph, services,
 } from './test-support/word-space-fit.test-support.js';
 
 // WORD_EAST_ASIAN_AUTO_SPACE (§17.3.1.2 autoSpaceDE / §17.3.1.3 autoSpaceDN):
@@ -24,7 +24,7 @@ const wide = (runs: readonly ReturnType<typeof run>[], environment: object = MOD
   layoutStubParagraph({ runs, environment, bandPt: 1000, justification: 'left' });
 
 describe('WORD_EAST_ASIAN_AUTO_SPACE', () => {
-  it('adds a quarter em of the East Asian side on both sides of a Latin letter or digit', () => {
+  it('adds a quarter em on both sides of a Latin letter or digit whose face field is unknown', () => {
     for (const [text, flags] of [
       ['甲A甲', { autoSpaceDE: true, autoSpaceDN: false }],
       ['甲1甲', { autoSpaceDE: false, autoSpaceDN: true }],
@@ -34,13 +34,57 @@ describe('WORD_EAST_ASIAN_AUTO_SPACE', () => {
       expect(line!.map((segment) => segment.width)).toEqual([...text].map((character, index) =>
         expect.closeTo(adv(character) + (index > 0 ? 8.5 / 4 : 0), 6)));
     }
-    // The East Asian side's size defines the em, whichever side follows.
+    // The character before the gap gives the size, whichever side it is.
     const [mixed] = wide([run('甲', 10), run('A', 20), run('甲', 12)]);
     expect(mixed!.map((segment) => segment.width)).toEqual([
       expect.closeTo(adv('甲', 10), 6),
       expect.closeTo(adv('A', 20) + 10 / 4, 6),
-      expect.closeTo(adv('甲', 12) + 12 / 4, 6),
+      expect.closeTo(adv('甲', 12) + 20 / 4, 6),
     ]);
+  });
+
+  it('adds half the OS/2 average width after Latin text in a resource outside the Far East class', () => {
+    const base = services(['Arial', 'Meiryo']);
+    const widths = (farEast: Readonly<Record<string, boolean | undefined>>, environment = {}) => {
+      const fontMetrics = Object.fromEntries(Object.entries(base.text.fontMetrics!).map(
+        ([key, metric]) => [key, { ...metric, farEastCodePage: farEast[metric.family] }]));
+      const [line] = layoutStubParagraph({
+        runs: [{ text: '甲A甲', ascii: 'Arial', eastAsia: 'Meiryo', sizePt: 10, bold: true }],
+        environment: { ...MODE_15, ...environment, layoutServices: { ...base, text: { ...base.text, fontMetrics } } },
+        bandPt: 1000, justification: 'left',
+      });
+      const latin = advancePt(FONTS['Arial|700']!, 'A', 10);
+      const ideograph = advancePt(FONTS['Meiryo|700']!, '甲', 10);
+      return [line![1]!.width - latin, line![2]!.width - ideograph];
+    };
+    const field = FONTS['Arial|700']!.xAvgCharWidth / FONTS['Arial|700']!.unitsPerEm;
+    expect(field / 2).not.toBeCloseTo(1 / 4, 2);
+    const known = { Arial: false, Meiryo: true };
+    expect(widths(known)).toEqual([expect.closeTo(2.5, 5), expect.closeTo(10 * field / 2, 5)]);
+    expect(widths(known, { balanceSingleByteDoubleByteWidth: true }))
+      .toEqual([expect.closeTo(2.5, 5), expect.closeTo(2.5, 5)]);
+    // A Far East face, and a face of unknown class, take the quarter em.
+    for (const Arial of [true, undefined]) {
+      expect(widths({ ...known, Arial })).toEqual([expect.closeTo(2.5, 5), expect.closeTo(2.5, 5)]);
+    }
+  });
+
+  it('takes size, scale, spacing and grid pitch from the character before the gap', () => {
+    const gap = (before: Partial<LayoutTextSeg>, after: Partial<LayoutTextSeg> = {}, linesAndCharsDeltaPt?: number) =>
+      (['甲A', 'A甲'] as const).map(([left, right]) => {
+        const segs = [{ text: left, fontSize: 10, ...before }, { text: right, fontSize: 10, ...after }];
+        assignEastAsianAutoSpace(segs as unknown as LayoutSeg[], { linesAndCharsDeltaPt });
+        return (segs[1] as unknown as LayoutTextSeg).autoSpaceBeforePt;
+      });
+    const both = (value: number) => [expect.closeTo(value, 9), expect.closeTo(value, 9)];
+    expect(gap({}, { fontSize: 30, vertAlign: 'super', charScale: 2, charSpacing: 4 })).toEqual(both(2.5));
+    expect(gap({ fontSize: 20 })).toEqual(both(5));
+    expect(gap({ vertAlign: 'super' })).toEqual(both(1.625));
+    expect(gap({ charScale: 2 })).toEqual(both(5));
+    expect(gap({ charSpacing: 2 })).toEqual(both(3));
+    expect(gap({ charSpacing: -50 })).toEqual(both(0));
+    expect(gap({}, {}, 1)).toEqual(both(2.75));
+    expect(gap({ snapToCharacterGrid: false }, {}, 1)).toEqual(both(2.5));
   });
 
   it('applies each flag to its own class and leaves neutral neighbours unspaced', () => {
