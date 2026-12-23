@@ -62,6 +62,16 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
   const lines = paras('l', 7);
   const six = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => `l${index + from}`);
 
+  it.each([12, 14, 15])('moves where it is longer than a page too (mode %d)', (mode) => {
+    const long = (minimumPt: number) => pagesOf([...paras('p', 16), table(row([paras('a', 25)], minimumPt))], mode);
+    expect(long(60).map((page) => page.length)).toEqual([16, 20, 5]);
+    expect(long(30).map((page) => page.length)).toEqual([20, 20, 1]);
+    // The first page of the document, and a row above it in the table.
+    expect(pagesOf([table(row([paras('a', 25)], 60))], mode).map((page) => page.length)).toEqual([20, 5]);
+    expect(pagesOf([...paras('p', 15), table(row([paras('h', 1)]), row([paras('a', 25)], 60))], mode)
+      .map((page) => page.length)).toEqual([16, 20, 5]);
+  });
+
   it('takes the first header rows along in compatibility mode 15 only', () => {
     const body = [...lead, table(row([[para('h')]], undefined, true), row([lines], 60)), para('z')];
     const above = lead.map((_, index) => `p${index + 1}`);
