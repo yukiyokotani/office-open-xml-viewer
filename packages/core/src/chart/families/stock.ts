@@ -27,6 +27,7 @@ import { chartColor, indexPointOverrides, applyClassicStyleLine, paintClassicVar
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import { chartDateAxisPlan, drawAxisTitles, drawCategoryTickLabel } from '../shared/axis.js';
+import { planCategoryLabels } from '../shared/category-label-plan.js';
 import { categoryPlotSpace } from '../shared/category-plot.js';
 import { chartDataTableCategoryWidth, chartDataTableSlots, measureChartDataTable, drawChartDataTable } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
@@ -207,6 +208,11 @@ export function renderStockChart(
     px0, py0, pw, valLabelMaxW, secLabelMaxW, secLabelBandW, secondaryW, ...stockFrame
   } = space.frame(planStock(phEst), false, secSpace, { edges: true });
   let { ph } = stockFrame;
+  const labelled = chart.catAxisIsDate === true ? planCategoryLabels(ctx, chart, cats, catsNumeric, catAxFontPx, pw) : null;
+  if (labelled) {
+    renderStockChart(ctx, { ...chart, ...labelled }, r, ptToPx, shapeRotationDeg);
+    return;
+  }
   drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx, titleBand.lines);
   if (pw <= 0 || ph <= 0) {
     drawLegendForLayout(ctx, chart, leg, x, y, w, h, px0, py0, pw, ph, titleH + 2, ptToPx);

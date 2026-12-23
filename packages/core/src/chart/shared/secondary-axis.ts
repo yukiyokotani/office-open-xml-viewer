@@ -66,7 +66,9 @@ export function dateLabelFraction(
   }
   ctx.font = previousFont;
   const sin = Math.abs(Math.sin(rotation));
-  const room = width + fontPx / 2;
+  // Excel turns labels that have less room than 1.19 (exports of
+  // date-intervals-r2) to 1.26 times (date-base-r1) their width.
+  const room = 1.22 * width;
   return (sin > 0 ? Math.min(room, lineHeight / sin) : room) / axisPx;
 }
 

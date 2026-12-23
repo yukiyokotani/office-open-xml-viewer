@@ -191,15 +191,20 @@ function applyExcelFilteredScatterAutomaticStyle(
 }
 
 /** `c:auto`: an automatic category axis over dates is a date axis (Word,
- * PowerPoint and Excel control exports of auto-date-r1), whose interval is the
- * label skip in base units. It stays a category axis where the painters have no
- * date axis: in 3-D and beside a second category axis that is drawn. */
+ * PowerPoint and Excel control exports of auto-date-r1). Its label skip counts
+ * the units of the automatic interval: days on a short axis, months over two
+ * years (date-skip-r1). An authored date axis has no label skip. It stays a
+ * category axis where the painters have no date axis: in 3-D and beside a second
+ * category axis that is drawn. */
 function withAutomaticDateAxis(chart: ChartModel): ChartModel {
-  if (chart.catAxisAutoType !== true || chart.catAxisIsDate === true || chart.threeD != null
+  if (chart.catAxisIsDate === true) {
+    return chart.catAxisTickLabelSkip == null ? chart : { ...chart, catAxisTickLabelSkip: undefined };
+  }
+  if (chart.catAxisAutoType !== true || chart.threeD != null
     || !/line|area|bar|stock/i.test(chart.chartType)
     || chart.secondaryCatAxis != null && chart.secondaryCatAxis.hidden !== true
     || (chart.categoryLevels?.length ?? 0) > 1 || !categoriesAreDates(chart)) return chart;
-  const dated = { ...chart, catAxisIsDate: true, catAxisMajorUnit: chart.catAxisTickLabelSkip };
+  const dated = { ...chart, catAxisIsDate: true };
   // Of a source in General the linked labels take the format of the first date.
   const [{ catFormatCode: source, catFormatCodes: points }] = chart.series;
   if (points && !(source && sourceFormatCode(source)) && chart.catAxisNumberFormat?.sourceLinked !== false) {

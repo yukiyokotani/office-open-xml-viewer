@@ -4,6 +4,8 @@ import { MAX_AXIS_TICKS } from './axis-scale.js';
 export type ChartDateTimeUnit = 'days' | 'months' | 'years';
 
 export interface DateCategoryAxisPlan {
+  /** The major interval, unless the file has one. */
+  automatic: { unit: ChartDateTimeUnit; step: number } | null;
   positions: number[];
   /** See {@link dateOrder}. */
   order: readonly number[] | undefined;
@@ -45,9 +47,10 @@ export interface DateCategoryAxisOptions {
   /** Axis share one label needs. Enables the automatic major interval. */
   minLabelFraction?: number | null;
   /** Labels of an authored interval that lack this room are left out in even
-   * steps. PowerPoint turns them instead, which only an authored rotation does
-   * here; their ticks stay. */
+   * steps; their ticks stay. */
   thinLabels?: boolean;
+  /** Units of the automatic interval, else major ticks, from label to label. */
+  tickLabelSkip?: number | null;
 }
 
 function timeUnit(value: string | null | undefined): ChartDateTimeUnit | null {
@@ -94,20 +97,19 @@ function derivedBaseUnit(serials: readonly number[]): ChartDateTimeUnit {
   return (['years', 'months'] as const).find(unit => gap >= UNIT_DAYS[unit]) ?? 'days';
 }
 
-/** Smallest interval that gives each label its room. PowerPoint steps daily
- * data by 1, 2 or 7 days, then months, then years, and month or year data by
- * any whole count (control chart-2332-dates). The 3 and 6 month steps are
- * library policy for labels that stay horizontal where Office rotates them. */
+/** The automatic interval for labels that need `minUnits` base units each.
+ * Month and year data take any whole count. Daily data step by 1, 2 or 7 days,
+ * 1 or 2 months, then years. The limits between them lie, in the Excel exports
+ * of date-intervals-r1, between 3.6 and 4.3 days and between 1.3 and 1.8 months. */
 function automaticInterval(
   unit: ChartDateTimeUnit,
   minUnits: number,
 ): { unit: ChartDateTimeUnit; step: number } {
-  if (unit !== 'days') return { unit, step: Math.max(1, Math.ceil(minUnits - 1e-9)) };
-  for (const step of [1, 2, 7]) if (step >= minUnits) return { unit, step };
-  for (const step of [1, 3, 6]) {
-    if (step * UNIT_DAYS.months >= minUnits) return { unit: 'months', step };
-  }
-  return { unit: 'years', step: Math.ceil(minUnits / UNIT_DAYS.years) };
+  const whole = (units: number): number => Math.max(1, Math.ceil(units - 1e-9));
+  if (unit !== 'days') return { unit, step: whole(minUnits) };
+  if (minUnits <= 4) return { unit, step: minUnits <= 2 ? whole(minUnits) : 7 };
+  const months = minUnits / 30.4;
+  return months <= 1.5 ? { unit: 'months', step: whole(months) } : { unit: 'years', step: whole(months / 12) };
 }
 
 /** The indices of the dates from the first to the last, `undefined` where the
@@ -279,12 +281,16 @@ export function planDateCategoryAxis(
   const automatic = majorStep == null && minLabelFraction != null && minLabelFraction > 0
     ? automaticInterval(majorUnit, minLabelFraction * range * UNIT_DAYS[baseUnit] / UNIT_DAYS[majorUnit])
     : null;
-  const majorTicks = automatic
-    ? planTicks(automatic.unit, automatic.step)
-    : planTicks(majorUnit, majorStep);
+  const skip = options.tickLabelSkip;
+  let majorTicks = automatic ? planTicks(automatic.unit, skip ?? automatic.step) : planTicks(majorUnit, majorStep);
+  if (automatic && skip != null) {
+    // Library policy: a skip with more ticks than the ceiling is ignored.
+    if (majorTicks.length > 0) automatic.step = skip;
+    else majorTicks = planTicks(automatic.unit, automatic.step);
+  }
   const spacing = majorTicks.reduce((least, tick, index) => index
     ? Math.min(least, Math.abs(tick.fraction - majorTicks[index - 1].fraction)) : least, Infinity);
-  const labelStep = options.thinLabels && minLabelFraction != null && spacing > 0
+  const labelStep = !automatic && skip != null ? skip : options.thinLabels && minLabelFraction != null && spacing > 0
     ? Math.max(1, Math.ceil(minLabelFraction / spacing - 1e-9)) : 1;
   const majorCoordinates = new Set(majorTicks.map(tick => coordinate(tick.serial)));
   const minorTicks = minorStep == null
@@ -293,6 +299,7 @@ export function planDateCategoryAxis(
       .filter(tick => !majorCoordinates.has(coordinate(tick.serial)));
 
   return {
+    automatic,
     positions,
     order: dateOrder(options.categories),
     equationXs: serials.map(serial => utcDateToExcelSerial(

@@ -3,9 +3,10 @@ import type { ChartModel } from '../../types/chart';
 import { categoryTickLabeler } from '../category-tick-label.js';
 import type { ChartLabelText } from '../chart-number-format.js';
 import {
-  authoredCatLabelRotation, axisLabelBox, axisLabelFontCss, catLabelRotationRad, catLabelsVisible, labelWords, tickLabelWidthsPx, wrapMeasuredText,
+  authoredCatLabelRotation, axisLabelBox, axisLabelFontCss, catLabelRotationRad, catLabelsVisible, chartDateAxisPlan, labelWords, tickLabelWidthsPx, wrapMeasuredText,
 } from './axis.js';
 import { chartDataTableSharesCategoryAxis, chartHasDataTable } from './data-table.js';
+import { dateLabelFraction } from './secondary-axis.js';
 
 /** Categories from one drawn label to the next. */
 export function categoryLabelSkip(chart: ChartModel): number {
@@ -71,6 +72,32 @@ export function linedCategoryLabels(
   return flatLabelsBreak(ctx, chart, Math.max(...lined.map(label => label.split('\n').length)), fontPx, plotPx) ? lined : labels;
 }
 
+type CategoryLabelPlan = Pick<ChartModel,
+  'catAxisTickLabelSkip' | 'catAxisLabelRotation' | 'catAxisMajorUnit' | 'catAxisMajorTimeUnit'>;
+
+/** The same for a date axis. Office takes the automatic interval first, for
+ *  upright labels, and then the angle: flat, 45 degrees or upright. In the Excel
+ *  exports of date-intervals-r1 the interval leaves each label between 1.20 and
+ *  1.35 lines, and the angle between 1.09 and 1.19. Labels of an authored interval
+ *  that lie over each other upright are thinned out, which is library policy:
+ *  Office draws them all. */
+function planDateLabels(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, categories: readonly string[],
+  fontPx: number, axisPx: number, lineHeight: number,
+): CategoryLabelPlan | null {
+  const flat = authoredCatLabelRotation(chart) ? null : dateLabelFraction(ctx, chart, categories, fontPx, axisPx);
+  const plan = flat == null ? null : chartDateAxisPlan(chart, categories, undefined, Math.min(flat, 1.25 * lineHeight / axisPx));
+  if (flat == null || !plan) return null;
+  const line = 7 / 6 * lineHeight / axisPx;
+  const pitch = plan.majorTicks.reduce((least, tick, index) => index
+    ? Math.min(least, Math.abs(tick.fraction - plan.majorTicks[index - 1].fraction)) : least, Infinity);
+  return {
+    ...plan.automatic && { catAxisMajorUnit: plan.automatic.step, catAxisMajorTimeUnit: plan.automatic.unit },
+    catAxisTickLabelSkip: Math.max(1, Math.ceil(fontPx / axisPx / pitch - 1e-9)),
+    catAxisLabelRotation: flat <= pitch ? 0 : (line <= pitch * Math.SQRT1_2 ? -45 : -90) * 60000,
+  };
+}
+
 /** The interval and the angle that Office gives category labels where the file
  *  leaves them open, or null for flat labels of every category. ECMA-376 leaves
  *  both to the application (§21.2.2.208). Found in 253 controls of Word, PowerPoint
@@ -82,17 +109,18 @@ export function linedCategoryLabels(
  *
  *  Not followed: the taller lines that Office gives East Asian fonts, which turn
  *  dense labels upright a little earlier, and charts too low for turned labels.
- *  Labels of a date axis, a data table or several levels have rules of their own. */
+ *  Labels of a data table or several levels have rules of their own. */
 export function planCategoryLabels(
   ctx: CanvasRenderingContext2D, chart: ChartModel, categories: readonly string[], numeric: boolean | undefined,
   fontPx: number, axisPx: number,
-): Pick<ChartModel, 'catAxisTickLabelSkip' | 'catAxisLabelRotation'> | null {
+): CategoryLabelPlan | null {
   const autoAngle = !authoredCatLabelRotation(chart);
   const autoSkip = chart.catAxisTickLabelSkip == null;
   const box = axisLabelBox(ctx, chart, 'cat');
-  if (!box || (!autoAngle && !autoSkip) || chart.catAxisIsDate === true || chart.catAxisHidden || !catLabelsVisible(chart)
+  if (!box || (!autoAngle && !autoSkip) || chart.catAxisHidden || !catLabelsVisible(chart)
     || categories.length < 2 || !(axisPx > 0) || (chart.categoryLevels?.length ?? 0) > 1 && chart.catAxisNoMultiLevelLabels !== true
     || chartHasDataTable(chart) && chartDataTableSharesCategoryAxis(chart)) return null;
+  if (chart.catAxisIsDate === true) return planDateLabels(ctx, chart, categories, fontPx, axisPx, box.height * fontPx);
   const texts = categoryLabels(chart, categories, numeric);
   const labels = texts.map(label => label.text);
   const authored = categoryLabelSkip(chart);
@@ -101,7 +129,7 @@ export function planCategoryLabels(
   const widest = (texts: string[]): number => tickLabelWidthsPx(ctx, chart, 'cat', fontPx, texts).reduce((a, b) => Math.max(a, b), 0);
   const word = widest([...new Set(texts.flatMap((label, index) => autoSkip || index % authored === 0 ? labelWords(label) : []))]);
   const line = box.height * fontPx;
-  const resolved = (skip: number, degrees: number): ReturnType<typeof planCategoryLabels> => ({
+  const resolved = (skip: number, degrees: number): CategoryLabelPlan => ({
     catAxisTickLabelSkip: skip, catAxisLabelRotation: autoAngle ? degrees * 60000 : chart.catAxisLabelRotation,
   });
   const authoredSin = Math.abs(Math.sin(catLabelRotationRad(chart)));

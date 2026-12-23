@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ChartModel, ChartSeries } from '../types/chart';
 import { classicPlotDispatch } from './plot-groups.js';
+import { chartDateAxisPlan } from './shared/axis.js';
 import { applyPlotVisibleOnly } from './source-visibility.js';
 
 const DATES = ['45300', '45303', '45304', '45309'];
@@ -39,8 +40,24 @@ describe('an automatic category axis', () => {
     expect(model.series[0].values).toEqual([5, 9, 6]);
   });
 
-  it('takes the label skip as the interval in base units', () => {
-    expect(applyPlotVisibleOnly(chart({ catAxisTickLabelSkip: 2 })).catAxisMajorUnit).toBe(2);
+  // Word, PowerPoint and Excel exports of date-skip-r1.
+  it.each([
+    ['every month', 105, 7, 1, '2024-02-09'],
+    ['every second month', 105, 7, 2, '2024-03-09'],
+    ['every seventh month', 105, 7, 7, '2024-08-09'],
+    ['every month', 21, 7, 1, '2024-02-09'],
+    ['every day', 28, 1, 1, '2024-01-10'],
+  ])('labels %s of %s dates %s days apart at a label skip of %s', (_name, count, step, skip, second) => {
+    const categories = Array.from({ length: count }, (_, index) => String(45300 + index * step));
+    const model = applyPlotVisibleOnly(chart({ categories, catAxisTickLabelSkip: skip }));
+    const plan = chartDateAxisPlan(model, model.categories, false, 0.035)!;
+    expect(new Date(Date.UTC(1899, 11, 30 + plan.labelTicks[1].serial)).toISOString().slice(0, 10)).toBe(second);
+  });
+
+  it('ignores a label skip with more ticks than an axis can have', () => {
+    const categories = Array.from({ length: 700 }, (_, month) => String(Math.round(45300 + month * 30.5)));
+    const model = applyPlotVisibleOnly(chart({ categories, catAxisTickLabelSkip: 1 }));
+    expect(chartDateAxisPlan(model, model.categories, false, 0.05)!.labelTicks.length).toBeGreaterThan(10);
   });
 
   it('writes the ticks of a source in General like its first date', () => {

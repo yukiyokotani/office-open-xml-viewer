@@ -163,29 +163,38 @@ describe('labels without room', () => {
 });
 
 describe('labels of an authored daily interval', () => {
-  const labels = (extra: object = {}): string[] => {
+  let angle = 0;
+  const labels = (extra: object = {}, count = 15, w = 320): string[] => {
     const texts: string[] = [];
+    angle = 0;
     const state: Record<string, unknown> = { font: '10px sans-serif' };
     const calls: Record<string, unknown> = {
       measureText: (text: string) => ({ width: text.length * 5 }), getLineDash: () => [],
       fillText: (text: string) => { texts.push(text); },
+      rotate: (by: number) => { angle = Math.round(by * 180 / Math.PI); },
     };
     renderChart(new Proxy(state, {
       get: (target, key: string) => target[key] ?? calls[key] ?? (() => undefined),
       set: (target, key: string, value) => { target[key] = value; return true; },
-    }) as unknown as CanvasRenderingContext2D, chart(days(15), {
+    }) as unknown as CanvasRenderingContext2D, chart(days(count), {
       catAxisMajorTimeUnit: 'days', catAxisMajorUnit: 1, ...extra,
-    }), { x: 0, y: 0, w: 320, h: 240 }, 1);
+    }), { x: 0, y: 0, w, h: 240 }, 1);
     return texts.filter(text => text.startsWith('2023-'));
   };
 
-  it.each(['line', 'area', 'stock', 'clusteredBar'])('leave out those without room: %s', chartType => {
-    const drawn = labels({ chartType });
-    expect(drawn.length).toBeGreaterThan(2);
-    expect(drawn.length).toBeLessThan(6);
+  it.each(['line', 'area', 'stock', 'clusteredBar'])('turn, and leave out those without room even so: %s', chartType => {
+    expect(labels({ chartType }, 4)).toHaveLength(4);
+    expect(angle).toBe(0);
+    expect(labels({ chartType })).toHaveLength(15);
+    expect(angle).toBe(-45);
+    expect(labels({ chartType }, 25)).toHaveLength(25);
+    expect(angle).toBe(-90);
+    const drawn = labels({ chartType }, 60);
+    expect(drawn.length).toBeGreaterThan(15);
+    expect(drawn.length).toBeLessThan(35);
     expect(drawn[0]).toBe('2023-03-15');
     // The file says "automatic angle" with a value outside the range.
-    expect(labels({ chartType, catAxisLabelRotation: -60_000_000 })).toEqual(drawn);
+    expect(labels({ chartType, catAxisLabelRotation: -60_000_000 }, 60)).toEqual(drawn);
   });
 
   it('are all drawn at an authored angle, 0 included, and beside horizontal bars', () => {
