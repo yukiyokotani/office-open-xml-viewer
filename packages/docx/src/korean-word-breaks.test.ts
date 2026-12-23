@@ -77,6 +77,20 @@ describe('WORD_KOREAN_WORD_BREAKS', () => {
     expect(set(5, '가나 다라마바사아 자')).toBe('가나/다라마바사/아 자');
     expect(set(3, MARKS)).toBe('가나「/한국어/」와、/문서。/끝（가/나）다/라：마/바！사/아');
     expect(set(11, MARKS)).toBe('가나「한국어」와、문서/。끝（가나）다라：마바/！사아');
+    // An ASCII mark after Hangul too, unlike one that ends Japanese text.
+    expect(set(9, '大韓民國(대한민국) 문서')).toBe('大韓民國(대한민국/) 문서');
+  });
+
+  it('leaves the other lines to the table where it is cut at an end the table forbids', () => {
+    // A mark before a space goes with the word after it, also below the cut before `)`.
+    expect(set(13, '한국산업안전보건공단(본부)·지방노동관서 협의 ( 별첨 ) 참조'))
+      .toBe('한국산업안전보건공단(본부/)·지방노동관서 협의/( 별첨 ) 참조');
+  });
+
+  it('moves whole in a justified line, whose spaces shrink for it as for a Latin word', () => {
+    const paragraphProperties = '<w:jc w:val="both"/>';
+    expect(set(10.5, '가 나 다 라 마바사 자차', { paragraphProperties })).toBe('가 나 다 라 마바사/자차');
+    expect(set(10.5, 'a b c d efg hi', { paragraphProperties })).toBe('a b c d efg/hi');
   });
 
   it('breaks after a dash where a Latin word does', () => {
