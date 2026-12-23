@@ -16,8 +16,8 @@ import { classicDataPointFillDecision, classicDataPointLineStyle } from '../clas
 import {
   chartLegendReserve, chartTextFontSizePx, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
 } from '../layout.js';
-import { layoutOfficeLegend, OFFICE_LEGEND_KEY_EM, OFFICE_LEGEND_PT, OFFICE_LEGEND_SLOT_EM } from '../office-legend.js';
-import type { OfficeLegendLayout } from '../office-legend.js';
+import { layoutOfficeLegend, layoutSizedLegend, OFFICE_LEGEND_KEY_EM, OFFICE_LEGEND_PT, OFFICE_LEGEND_SLOT_EM } from '../office-legend.js';
+import type { OfficeLegendInput, OfficeLegendLayout } from '../office-legend.js';
 import type { ChartLegendReserve } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
 import { paintLegendFrame } from '../legend-frame.js';
@@ -1103,7 +1103,7 @@ function measureOfficeLegend(
   });
   const { slotW, keyW, filledKeys } = officeLegendKey(entries, lineHeights, ptToPx);
   const pos = chart.legendPos ?? 'r';
-  const layout = layoutOfficeLegend({
+  const input: OfficeLegendInput = {
     side: pos === 'l' || pos === 't' || pos === 'b' ? pos : 'r',
     topRight: pos === 'tr',
     w, h, ptToPx, slotW, filledKeys, lineHeights,
@@ -1116,10 +1116,20 @@ function measureOfficeLegend(
       const lines = wrapLegendEntry(ctx, label, maxTextW);
       return { lines, width: Math.max(0, ...lines.map(line => ctx.measureText(line).width)) };
     },
-  });
+  };
+  const layout = layoutOfficeLegend(input);
+  const manual = chart.legendManualLayout;
+  const { box } = layout;
+  const sized = manual && (manual.w != null || manual.h != null)
+    ? resolveManualLayoutRect(manual, { x: 0, y: 0, w, h }, box) : null;
   const keyX = (slotW - keyW) / 2 + OFFICE_LEGEND_PT.keyShift * ptToPx;
   return {
     ...layout, keyX, keyW,
+    // `box` stays the automatic place, from which the authored one is resolved.
+    ...(sized ? {
+      cells: layoutSizedLegend(input, sized)
+        .map(cell => ({ ...cell, x: box.x + cell.x, y: box.y + cell.y })),
+    } : {}),
     gap: slotW + OFFICE_LEGEND_PT.textGap * ptToPx - keyX - keyW,
     keyHeights: lineHeights.map(lineH => lineH * OFFICE_LEGEND_KEY_EM),
     // Office cuts markers at 4, 6 and 12 pt beside 8, 10 and 20 pt Arial. A
@@ -1243,8 +1253,8 @@ export function drawLegend(
   pieVaryColors = true,
   chartForEntryStyles?: ChartModel,
   measured?: MeasuredLegendLayout | null,
-  /** The box is the automatic band or column `measured` reserved, not a
-   *  manual layout box. */
+  /** The box is the automatic band or column `measured` reserved, or that of
+   *  the classic legend it laid out, not a manual layout box. */
   automatic = false,
 ): void {
   const entries = legendDisplayOrder(chartForEntryStyles, buildLegendEntries(
@@ -1477,9 +1487,7 @@ export function drawLegendForLayout(
   );
   const sideContentWidth = Math.max(0, leg.reserveW - sideInset * 2);
   const ml = chart.legendManualLayout;
-  // Without a size a manual layout only moves the automatic legend.
   const office = leg.office;
-  const moved = office != null && ml?.w == null && ml?.h == null;
   const defaultBox = office
     ? { ...office.box, x: x + office.box.x, y: y + office.box.y }
     : leg.side === 'r' || leg.side === 'l'
@@ -1503,9 +1511,9 @@ export function drawLegendForLayout(
     ? resolveManualLayoutRect(ml, { x, y, w, h }, defaultBox)
     : null;
   if (manualBox) {
-    const orient = !moved && manualBox.w >= manualBox.h ? 'horizontal' : 'vertical';
+    const orient = manualBox.w >= manualBox.h ? 'horizontal' : 'vertical';
     paintLegendFrame(ctx, chart, manualBox, ptToPx, shapeRotationDeg);
-    drawLegend(ctx, legendSeries, manualBox.x, manualBox.y, manualBox.w, manualBox.h, orient, chart.chartType, legStyle, chart.scatterStyle, varyByPoint, chart.categories, ptToPx, fillPaints, shapeRotationDeg, chart.varyColors !== false, chart, leg, moved);
+    drawLegend(ctx, legendSeries, manualBox.x, manualBox.y, manualBox.w, manualBox.h, orient, chart.chartType, legStyle, chart.scatterStyle, varyByPoint, chart.categories, ptToPx, fillPaints, shapeRotationDeg, chart.varyColors !== false, chart, leg, office != null);
     return;
   }
   paintLegendFrame(ctx, chart, defaultBox, ptToPx, shapeRotationDeg);
