@@ -22749,7 +22749,9 @@ mod tests {
         let pair = format!("<w:r><w:br/><w:lastRenderedPageBreak/></w:r><w:r>{big}<w:cr/></w:r>");
         assert_eq!(
             facts(&format!("<w:r><w:t>a</w:t></w:r>{}", pair.repeat(100))),
-            [None, None, own(24.0)].repeat(100)
+            (0..100)
+                .flat_map(|_| [None, None, own(24.0)])
+                .collect::<Vec<_>>()
         );
     }
 
