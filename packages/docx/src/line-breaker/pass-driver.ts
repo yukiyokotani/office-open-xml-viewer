@@ -11,7 +11,7 @@ import type {
   MeasurementTextContext,
   VerticalGlyphMeasurementService,
 } from '../layout/measurement-capabilities.js';
-import { wordUniformRunPositionPaintPt, type CjkClosingMarkHang, type OverflowPunctuation } from '../layout/line-compatibility.js';
+import { type CjkClosingMarkHang, type OverflowPunctuation } from '../layout/line-compatibility.js';
 import { calcEffectiveFontPx } from '../layout/text.js';
 import {
   type DocGridCtx,
@@ -132,6 +132,11 @@ export interface LineBreakerPassInput {
     probeLeadings?: readonly number[] | null;
     preparedFloatWrap?: PreparedFloatWrap;
   }>;
+}
+
+function runsVertically(segment: LayoutSeg): boolean {
+  return 'text' in segment
+    && (segment.verticalRun === true || segment.tateChuYoko === true || segment.verticalFrameRun === 'upright');
 }
 
 /**
@@ -539,10 +544,11 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
       for (const segment of line.segments) {
         // A vertical line positioned uniformly stays on its axis
         // (WORD_VERTICAL_LINE_CENTRED_BOX); its runs paint relative to it.
-        if ('text' in segment) segment.lineRelativePosition = segment.verticalRun || segment.tateChuYoko
-          || segment.verticalFrameRun === 'upright'
-          ? (segment.position ?? 0) - (positionReference ?? 0)
-          : wordUniformRunPositionPaintPt(segment.position ?? 0, positionReference ?? 0);
+        if ('text' in segment) segment.lineRelativePosition = (segment.position ?? 0)
+          - (runsVertically(segment) ? positionReference ?? 0 : 0);
+        else if ('isTab' in segment && segment.position && !line.segments.some(runsVertically)) {
+          segment.lineRelativePosition = segment.position;
+        }
       }
     }
     start = end;

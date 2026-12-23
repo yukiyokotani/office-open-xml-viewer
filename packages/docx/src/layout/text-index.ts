@@ -862,7 +862,12 @@ function visitTable(
       for (const block of cell.blocks) {
         const child = block.layout;
         visitNode(child, placedChildProjection(child, tableCellBlockPlacement(cell, block),
-          child.kind === 'paragraph' ? paragraphProjection : cellProjection), context);
+          child.kind === 'paragraph'
+            ? paragraphProjection : withClip(cellProjection, block.cellClipBounds && {
+              ...block.cellClipBounds,
+              xPt: cell.flowBounds.xPt + block.cellClipBounds.xPt,
+              yPt: cell.flowBounds.yPt + block.cellClipBounds.yPt,
+            })), context);
       }
     }
   }

@@ -218,7 +218,8 @@ describe('kerned U+0020 pairs (WORD_KERNED_SPACE_PAIRS)', () => {
     // Unkerned, so no seam pair: the ideograph keeps the position it has
     // without WORD_KERNED_SPACE_PAIRS (its snapped space cell's leading
     // padding is not hanging advance).
-    const [line] = lines(layout([run('\u6f22 ')], 100, 15, 'right', grid));
+    // (Mode 14: mode 15 widens the cells to fill the column.)
+    const [line] = lines(layout([run('\u6f22 ')], 100, 14, 'right', grid));
     expect(line![0]!.x).toBeCloseTo(80, 6);
   });
 

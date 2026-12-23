@@ -1057,6 +1057,49 @@ fn formatted_chart(axis_formats: [Option<u16>; 2]) -> Vec<(u16, Vec<u8>)> {
     owned
 }
 
+#[test]
+fn radar_keeps_the_gridlines_and_the_value_axis_line() {
+    let model = |group: u16, line: Vec<u8>, grid: bool| {
+        let mut owned = formatted_chart([None, None]);
+        for record in owned.iter_mut().filter(|r| r.0 == 0x1017) {
+            *record = (group, u16s(&[0, 0, 0]));
+        }
+        let axes: Vec<usize> = (0..owned.len()).filter(|i| owned[*i].0 == 0x101d).collect();
+        let mut value = vec![record(0x1021, u16s(&[0])), record(0x1007, line)];
+        if grid {
+            value.extend([
+                record(0x1021, u16s(&[1])),
+                record(0x1007, line_format(0, 0, 8)),
+            ]);
+        }
+        owned.splice(axes[1] + 2..axes[1] + 2, value);
+        let spokes = [
+            record(0x1021, u16s(&[1])),
+            record(0x1007, line_format(0, 0, 8)),
+        ];
+        owned.splice(axes[0] + 2..axes[0] + 2, spokes);
+        let model = project_formats(&owned, &|_| None);
+        (
+            model.cat_axis_major_gridlines,
+            model.val_axis_major_gridlines,
+            model.val_axis_line_color,
+            model.val_axis_line_hidden,
+        )
+    };
+    let black = || Some("000000".to_string());
+    for group in [0x103e, 0x1040] {
+        let red = model(group, line_format(0, 4, 10), false);
+        assert_eq!(red, (Some(true), Some(false), Some("FF0000".into()), false));
+        // An automatic line is drawn black, on every spoke.
+        let automatic = model(group, line_format(0, 5, 8), true);
+        assert_eq!(automatic, (Some(true), Some(true), black(), false));
+        assert!(model(group, line_format(5, 0, 8), false).3);
+    }
+    // Other charts keep the lines of the shared renderer.
+    let bar = model(0x1017, line_format(0, 4, 10), true);
+    assert_eq!(bar, (None, None, None, false));
+}
+
 /// Set fUnlinkedIfmt and ifmt of the series' BRAI for `part`.
 fn set_part_format(owned: &mut [(u16, Vec<u8>)], part: u8, unlinked: bool, ifmt: u16) {
     let brai = owned
@@ -1278,6 +1321,27 @@ fn category_axis_takes_the_intervals_of_its_labels_and_ticks() {
 }
 
 #[test]
+fn category_axis_takes_its_direction_and_the_side_of_the_value_axis() {
+    let project_flags = |flags: u16, more: &[(u16, Vec<u8>)]| {
+        let range = record(0x1020, u16s(&[1, 1, 1, flags]));
+        let model = category_axis_model(&[&[range], more].concat());
+        // The value axis keeps its own direction.
+        assert_eq!(model.val_axis_orientation, None);
+        assert_eq!(model.cat_axis_crosses, None);
+        (model.cat_axis_orientation, model.val_axis_crosses)
+    };
+    let max_min = || Some("maxMin".to_string());
+    let max = || Some("max".to_string());
+    assert_eq!(project_flags(1, &[]), (None, None));
+    assert_eq!(project_flags(1 | 4, &[]), (max_min(), None));
+    assert_eq!(project_flags(1 | 2, &[]), (None, max()));
+    assert_eq!(project_flags(1 | 2 | 4, &[]), (max_min(), max()));
+    // A date axis has the same record.
+    let date = [axc_ext(2, 0xff)];
+    assert_eq!(project_flags(1 | 4, &date), (max_min(), None));
+}
+
+#[test]
 fn date_axis_keeps_one_label_per_category() {
     let range = record(0x1020, u16s(&[1, 2, 3, 1]));
     // The all-automatic date axis Excel writes, then an authored interval.
@@ -1298,6 +1362,8 @@ fn secondary_category_axis_does_not_set_the_primary_intervals() {
         date_axis,
         tick_label_skip: Some(2),
         tick_mark_skip: Some(3),
+        reversed: axis_group == 1,
+        max_cross: axis_group == 1,
         ..Default::default()
     };
     let owned = formatted_chart([None, None]);
@@ -1306,4 +1372,6 @@ fn secondary_category_axis_does_not_set_the_primary_intervals() {
     let model = project(&raw, &palette(), &|_| None).unwrap();
     assert_eq!(model.cat_axis_tick_label_skip, None);
     assert_eq!(model.cat_axis_tick_mark_skip, None);
+    assert_eq!(model.cat_axis_orientation, None);
+    assert_eq!(model.val_axis_crosses, None);
 }

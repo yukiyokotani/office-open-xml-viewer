@@ -84,12 +84,13 @@ function paintPlacedChild(
   // fractional clip edge. A paragraph without escaping content is clipped
   // whole in this frame; otherwise the clip is handed to the paragraph.
   // An empty clip stays empty: widening it would open a one-pixel strip.
-  const clip = cellContentClip && layout.kind === 'paragraph'
+  // A nested table is clipped whole (WORD_NESTED_TABLE_CELL_CLIP).
+  const clip = cellContentClip
     ? cellContentClip.widthPt <= 0 || cellContentClip.heightPt <= 0
       ? cellContentClip : outwardRasterClipBounds(cellContentClip, context)
     : undefined;
-  const clipWhole = clip !== undefined && layout.kind === 'paragraph'
-    && !paragraphEscapesCellClip(layout, context.omitAnchoredDrawings);
+  const clipWhole = clip !== undefined
+    && (layout.kind === 'table' || !paragraphEscapesCellClip(layout, context.omitAnchoredDrawings));
   const frame = canvasPaintFrame(context.ctx, () => {
     if (clipWhole) {
       context.ctx.beginPath();
@@ -141,6 +142,7 @@ function paintPlacedTableBorders(
   node: TableLayout,
   placement: Readonly<{ xPt: number; yPt: number }>,
   context: CanvasPaintContext,
+  cellClip?: LayoutRect,
 ): void {
   const dxPt = placement.xPt - node.flowBounds.xPt;
   const dyPt = placement.yPt - node.flowBounds.yPt;
@@ -149,7 +151,15 @@ function paintPlacedTableBorders(
     context.pointToCss ?? scaleAffine(context.scale),
     translationAffine(dxPt, dyPt),
   );
-  const frame = canvasPaintFrame(context.ctx, () => context.ctx.translate(dxPt, dyPt));
+  const frame = canvasPaintFrame(context.ctx, () => {
+    if (cellClip) {
+      const clip = outwardRasterClipBounds(cellClip, context);
+      context.ctx.beginPath();
+      context.ctx.rect(clip.xPt, clip.yPt, clip.widthPt, clip.heightPt);
+      context.ctx.clip();
+    }
+    context.ctx.translate(dxPt, dyPt);
+  });
   const borderContext: CanvasPaintContext = {
     ...context,
     pointToCss,
@@ -194,8 +204,13 @@ function paintTableContents(
           + (block.layout.kind === 'table' ? block.layout.flowBounds.yPt : 0),
       });
       // WORD_CELL_CONTENT_CLIP: paragraphs paint under the cell content clip;
-      // a nested table is not clipped by it.
+      // a nested table has its own (WORD_NESTED_TABLE_CELL_CLIP).
       const contentClip = cell.contentClipBounds;
+      const nestedClip = ({ cellClipBounds: clip }: (typeof cell.blocks)[number]) => clip && {
+        ...clip,
+        xPt: cell.flowBounds.xPt + clip.xPt,
+        yPt: cell.flowBounds.yPt + clip.yPt,
+      };
       const paintBlocks = (
         blockContext: CanvasPaintContext,
         paintDirectNestedTableBorders = true,
@@ -203,7 +218,7 @@ function paintTableContents(
         for (const block of cell.blocks) {
           paintPlacedChild(block.layout, placeBlock(block), blockContext,
             block.layout.kind !== 'table' || paintDirectNestedTableBorders,
-            block.layout.kind === 'paragraph' ? contentClip : undefined);
+            block.layout.kind === 'paragraph' ? contentClip : nestedClip(block));
         }
       };
       if (cell.verticalText) {
@@ -276,7 +291,7 @@ function paintTableContents(
             paintPlacedTableBorders(block.layout, {
               xPt: cell.contentBounds.xPt + block.layout.flowBounds.xPt,
               yPt: cell.flowBounds.yPt + block.offsetPt + block.layout.flowBounds.yPt,
-            }, context);
+            }, context, nestedClip(block));
           }
         })();
       }

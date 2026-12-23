@@ -192,6 +192,27 @@ mod private_typography_wire_tests {
     }
 
     #[test]
+    fn the_paragraph_mark_carries_its_resolved_position() {
+        let styles = StyleMap::parse(&format!(
+            r#"<w:styles xmlns:w="{W_NS}">
+          <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:rPr><w:position w:val="6"/></w:rPr></w:style>
+        </w:styles>"#
+        ));
+        for (mark, position) in [
+            ("", Some(3.0)),
+            (r#"<w:position w:val="-4"/>"#, Some(-2.0)),
+            (r#"<w:position w:val="0"/>"#, None),
+        ] {
+            let p = parse_p(&format!("<w:pPr><w:rPr>{mark}</w:rPr></w:pPr>"), &styles);
+            assert_eq!(
+                p.paragraph_mark_font_facts.unwrap().position,
+                position,
+                "{mark}"
+            );
+        }
+    }
+
+    #[test]
     fn top_line_punct_inherits_through_based_on_and_yields_to_explicit_off() {
         // ECMA-376 §17.3.1.43 through the §17.7.2 style hierarchy.
         let styles = StyleMap::parse(&format!(
@@ -8979,6 +9000,7 @@ fn resolve_numbering_marker(
         color_auto,
         picture_bullet,
         marker_hidden,
+        marker_position,
     ) = num_map.get_level(num_id, marker_level).map(|level| {
         let mut marker_run = paragraph_mark_run.clone();
         apply_direct_run(&mut marker_run, &level.rpr);
@@ -9005,6 +9027,7 @@ fn resolve_numbering_marker(
             // counts. `w:specVanish` only affects the paragraph mark's joining
             // and is not read here.
             level.rpr.vanish == Some(true),
+            marker_run.position.filter(|&position| position != 0.0),
         )
     })?;
     let counter = action.fixed_counter.or(running_counter).unwrap_or(0);
@@ -9022,6 +9045,7 @@ fn resolve_numbering_marker(
     let font_facts = font_facts.map(|facts| RunFontFacts {
         vanish: marker_hidden.then_some(true),
         inserted_by,
+        position: marker_position,
         ..facts
     });
     // §17.9.24 + §17.3.2.41: a hidden label draws nothing. With a space or
@@ -9576,7 +9600,10 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
             .or_else(|| theme.resolve_font_ref(mark_run.font_family_east_asia.clone())),
         default_font_family_east_asia: theme
             .resolve_font_ref(mark_run.font_family_east_asia.clone()),
-        paragraph_mark_font_facts: Some(resolved_run_font_facts(&mark_run, theme)),
+        paragraph_mark_font_facts: Some(RunFontFacts {
+            position: mark_run.position.filter(|&position| position != 0.0),
+            ..resolved_run_font_facts(&mark_run, theme)
+        }),
         // §17.3.1.29 — the mark's resolved color from the SAME `mark_run`
         // chain as `default_font_size` (direct pPr/rPr → pStyle chain →
         // docDefaults; an explicit auto already collapsed to None). Word
@@ -10610,6 +10637,7 @@ fn resolved_run_font_facts(fmt: &RunFmt, theme: &ThemeColors) -> RunFontFacts {
         ),
         lang_bidi_automatic: language_axis_automatic(&fmt.lang_bidi, fmt.lang_bidi_empty),
         kerning: fmt.kerning,
+        position: None,
     }
 }
 
@@ -38387,6 +38415,22 @@ mod numbering_marker_color_tests {
         let mark = bullet_para("", "", "<w:rPr><w:vanish/></w:rPr>", "");
         assert_eq!(mark.numbering.as_ref().unwrap().text, "•");
         assert_eq!(vanish(&mark), None);
+    }
+
+    /// §17.3.2.24 — the label takes the `w:position` of its level's rPr, else
+    /// that of the paragraph mark.
+    #[test]
+    fn numbering_marker_carries_its_resolved_position() {
+        let position = |level: &str, mark: &str| {
+            let paragraph = bullet_para(level, "", mark, "");
+            paragraph.numbering.unwrap().font_facts.unwrap().position
+        };
+        let raised = r#"<w:rPr><w:position w:val="12"/></w:rPr>"#;
+        let unmoved = r#"<w:rPr><w:position w:val="0"/></w:rPr>"#;
+        assert_eq!(position("", ""), None);
+        assert_eq!(position("", raised), Some(6.0));
+        assert_eq!(position(unmoved, raised), None);
+        assert_eq!(position(raised, ""), Some(6.0));
     }
 
     /// §17.13.5.18 — `w:ins` in the paragraph mark's rPr makes the label part of

@@ -126,6 +126,7 @@ function document(
     bidi?: boolean;
     textDirection?: string;
     ulTrailSpace?: boolean;
+    compatibilityMode?: number;
   }> = {},
 ): DocxDocumentModel {
   const paragraph: DocParagraph = {
@@ -167,7 +168,10 @@ function document(
     headers: { default: null, first: null, even: null },
     footers: { default: null, first: null, even: null },
     fontFamilyClasses: { 'Test Mincho': 'roman' },
-    ...(options.ulTrailSpace ? { settings: { ulTrailSpace: true } } : {}),
+    ...(options.ulTrailSpace || options.compatibilityMode ? { settings: {
+      ...(options.ulTrailSpace ? { ulTrailSpace: true } : {}),
+      ...(options.compatibilityMode ? { compatibilityMode: options.compatibilityMode } : {}),
+    } } : {}),
   } as unknown as DocxDocumentModel;
 }
 
@@ -323,5 +327,35 @@ describe('snap-to-chars-terminal-underline-boundaries', () => {
     const maxLength = (lines: readonly StrokeLine[]) => Math.max(...lines.map(line =>
       Math.hypot(line.x2 - line.x1, line.y2 - line.y1)));
     expect(maxLength(vertical.strokes)).toBeGreaterThan(maxLength(horizontal.strokes));
+  });
+});
+
+describe('WORD_SNAP_TO_CHARS_CELLS_FILL_WIDTH', () => {
+  const starts = async (compatibilityMode: number, columnPt: number, indentPt = 0, bidi = false) => {
+    const { canvas, texts } = recordingCanvas();
+    const model = document('あいうえ', { compatibilityMode, bidi });
+    model.section.pageWidth = columnPt;
+    (model.body[0] as unknown as DocParagraph).indentRight = indentPt;
+    await renderDocumentToCanvas(model, canvas, 0, { dpr: 1, width: columnPt });
+    return texts.map(({ text, x }) => `${text}${Math.round(x * 100) / 100}`).join(' ');
+  };
+
+  it('widens the cells of a mode 15 line to fill the text width', async () => {
+    // Two cells of 20 in 50: each is 25 wide, a 10pt character in its middle.
+    expect(await starts(15, 50)).toBe('あ7.5 い32.5 う7.5 え32.5');
+    expect(await starts(15, 40)).toBe('あ5 い25 う5 え25');
+  });
+
+  it('takes the width without the paragraph indents', async () => {
+    expect(await starts(15, 70, 20)).toBe('あ6.67 い30 う6.67 え30');
+  });
+
+  it('keeps the nominal cells of a right-to-left paragraph', async () => {
+    expect(await starts(15, 50, 0, true)).toBe('あ15 い35 う15 え35');
+  });
+
+  it('keeps the nominal cells before mode 15 and in a column narrower than one', async () => {
+    expect(await starts(14, 50)).toBe('あ5 い25 う5 え25');
+    expect(await starts(15, 15)).toBe('あ5 い5 う5 え5');
   });
 });

@@ -294,3 +294,30 @@ describe('the mark\'s line and the other line allocations', () => {
     expect(first([para([run('\t', { fontSize: 24 })], { numbering })]).lines[0]!.advancePt).toBeCloseTo(25.8, 6);
   });
 });
+
+// WORD_TRAILING_BREAK_LINE_HEIGHT
+describe('the empty line after a final manual break', () => {
+  const lineBreak = (fontSize: number): Run => ({ type: 'break', breakType: 'line', fontSize } as Run);
+  const mark = (fontSize: number) => ({
+    defaultFontSize: fontSize, paragraphMarkFontFacts: { fontFamily: 'Own Face', fontSize },
+  });
+
+  it.each([[12, 24], [24, 12], [12, 18]])('is as high as the mark: %dpt break, %dpt mark', (size, markSize) => {
+    const spaced = { lineSpacing: { rule: 'auto', value: 1.5, explicit: true } };
+    for (const extra of [{}, spaced]) {
+      const [empty] = lines(para([run('ab')], { ...mark(markSize), ...extra, runs: [run('ab', { fontSize: markSize })] }));
+      const found = lines(para([run('ab', { fontSize: size }), lineBreak(size)], { ...mark(markSize), ...extra }));
+      expect(found).toHaveLength(2);
+      expect(found[1]!.advancePt).toBeCloseTo(empty!.advancePt, 6);
+      const twice = lines(para([run('ab', { fontSize: size }), lineBreak(size), lineBreak(size)], { ...mark(markSize), ...extra }));
+      expect(twice).toHaveLength(3);
+      expect(twice[2]!.advancePt).toBeCloseTo(empty!.advancePt, 6);
+    }
+  });
+
+  it('takes the position of the mark', () => {
+    const found = lines(para([run('ab'), lineBreak(12)],
+      { paragraphMarkFontFacts: { fontFamily: 'Own Face', fontSize: 12, position: 6 } }));
+    expect(found.map((line) => line.advancePt)).toEqual([expect.closeTo(14.4, 6), expect.closeTo(17.4, 6)]);
+  });
+});

@@ -33,7 +33,7 @@ import {
   resolveRichDataLabelBlock,
   type RichDataLabelBlock,
 } from '../rich-data-label.js';
-import { effectiveDataLabelLabel } from '../data-label-content.js';
+import { effectiveDataLabelLabel, labelCategoryFirst } from '../data-label-content.js';
 
 import { chartDataPointStyleRole, chartSeriesSourceIndex } from '../effective-style.js';
 import { chartStyleLineDecision } from '../style-paint.js';
@@ -618,11 +618,15 @@ function drawPieRichLabels(
       percentFormatSections: ov?.formatCode != null ? null : chartFormatSections(def, 'percentFormat'),
       date1904: chart.date1904 ?? false,
       separator: ov?.separator ?? def.separator,
+      categoryFirst: labelCategoryFirst(def),
+      slice: true,
     });
     const legendKey = showLegendKey ? dataLabelLegendKey(0, i) : undefined;
     const text = label.text;
     if (!text && !legendKey) continue;
-    const pos = ov?.position ?? def.position ?? 'bestFit';
+    // A doughnut has no position (§21.2.2.48); Office centers its labels on the
+    // ring, also where they are wider.
+    const pos = ov?.position ?? def.position ?? (innerR > 0.01 ? 'ctr' : 'bestFit');
     const outside = pos === 'outEnd';
     const sizeHpt = ov?.fontSizeHpt ?? def.fontSizeHpt;
     const sizePx = chartTextFontSizePx(sizeHpt, ptToPx) ?? Math.max(8, outerR * 0.1);
@@ -711,8 +715,15 @@ function drawPieRichLabels(
       ? outerR - innerR - sizePx
       : outerR - sizePx;
     if (pos !== 'ctr' && (!(tangentialCapacity > 0) || !(radialCapacity > 0))) continue;
+    // Office wraps the text of a doughnut label at a fifth of the chart's width,
+    // less 3 pt on each side, whatever the width of the ring (29 charts of 160 to
+    // 432 pt). The drawing takes the insets off again.
+    const insets = dataLabelInsets(textStyle, ptToPx);
+    const ringLabelW = Math.max(0, chartW / 5 - 6 * ptToPx) + insets.left + insets.right;
     const sliceBounds = pos === 'ctr'
-      ? { x: plotX, y: plotY, w: plotW, h: plotH }
+      ? innerR > 0.01
+        ? { x: lx2 - ringLabelW / 2, y: plotY, w: ringLabelW, h: plotH }
+        : { x: plotX, y: plotY, w: plotW, h: plotH }
       : dataLabelRectIntersection(
         {
           x: lx2 - tangentialCapacity / 2,
@@ -1059,9 +1070,7 @@ function drawPieCalloutLabels(
     if (dataLabelIsDeleted(def, ov)) continue;
 
     // §21.2.2.35 composition, with per-point `<c:dLbl>` show-flags (§21.2.2.47)
-    // overriding the series defaults for this slice. Word stacks category name
-    // and percent on separate lines, so each `show*` part is
-    // its own line rather than space-joined.
+    // overriding the series defaults for this slice.
     const showCatName = ov?.showCatName ?? def.showCatName;
     const showSerName = ov?.showSerName ?? def.showSerName;
     const showVal     = ov?.showVal ?? def.showVal;
@@ -1094,7 +1103,8 @@ function drawPieCalloutLabels(
       percentFormatSections: ov?.formatCode != null ? null : chartFormatSections(def, 'percentFormat'),
       date1904: chart.date1904 ?? false,
       separator: ov?.separator ?? def.separator,
-      defaultSeparator: '\n',
+      categoryFirst: labelCategoryFirst(def),
+      slice: true,
     });
     const legendKey = showLegendKey ? dataLabelLegendKey(0, i) : undefined;
     const text = label.text;

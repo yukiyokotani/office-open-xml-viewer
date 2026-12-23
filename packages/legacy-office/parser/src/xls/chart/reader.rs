@@ -217,6 +217,8 @@ pub(crate) struct Axis {
     pub minor: Option<f64>,
     pub log: bool,
     pub reversed: bool,
+    /// CatSerRange.fMaxCross: the value axis stands at the last category.
+    pub max_cross: bool,
     pub major_gridlines: bool,
     /// FontX.iFont of the axis labels (AXS rule).
     pub font: Option<u16>,
@@ -752,9 +754,8 @@ pub(crate) fn read(
             }
             id::CAT_SER_RANGE => {
                 // MS-XLS 2.4.39 CatSerRange, of a category or a series axis
-                // (2.1.7.20.1). Only the intervals of a category axis are
-                // read; its catCross, fBetween, fMaxCross and fReverse are not
-                // projected.
+                // (2.1.7.20.1). The catCross and fBetween of a category axis
+                // are not projected.
                 match stack.last_mut().and_then(|b| b.axis.as_mut()) {
                     Some(axis) if axis.kind == 2 => {
                         if record.data.len() != 8 {
@@ -779,6 +780,9 @@ pub(crate) fn read(
                         };
                         axis.tick_label_skip = skip(2);
                         axis.tick_mark_skip = skip(4);
+                        let flags = u16_at(record.data, 6)?;
+                        axis.max_cross = flags & 2 != 0;
+                        axis.reversed = flags & 4 != 0;
                     }
                     _ => {}
                 }
