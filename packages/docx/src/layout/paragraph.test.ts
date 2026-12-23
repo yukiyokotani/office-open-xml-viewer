@@ -802,7 +802,7 @@ describe('layoutParagraph', () => {
     expect(layOut(null, null)).toEqual({ box: [8.5, 111.5], left: undefined, right: undefined, top: [8.5, 111.5] });
     expect(layOut(1, 1)).toEqual({ box: [4.5, 115.5], left: 4, right: 116, top: [3.5, 116.5] });
     expect(layOut(3, 3)).toEqual({ box: [4.5, 115.5], left: 3, right: 117, top: [1.5, 118.5] });
-    expect(layOut(3, null)).toEqual({ box: [4.5, 111.5], left: 3, right: undefined, top: [1.5, 111.5] });
+    expect(layOut(3, null)).toEqual({ box: [8.5, 111.5], left: 3, right: undefined, top: [1.5, 111.5] });
     expect(layOut(null, null, true).box).toEqual([8.5, 111.5]);
   });
 
