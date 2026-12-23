@@ -141,14 +141,23 @@ export const computeLineVisualOrder = (
 /** Final acquired source cells only; acquisition's coarse memo and decimal
  * anchors keep their established API/lifetime and native certificates. The
  * parent model is the SAME canonical resolver's original segment view, not
- * an alternate layout or paint pipeline. */
+ * an alternate layout or paint pipeline. `keepsEndSpaces`: lineLevelParts left
+ * the spaces that end the line with the text before them, so they take the
+ * level of that text, as a mark does (UAX #9 W1), not that of L1. */
 export const computeLineSourceCellOrder = (
   parents: readonly unknown[], cells: readonly SegmentLineSourceCell[],
-  baseRtl: boolean, model: LineOrderModel,
-) => computeSegmentLineSourceCellOrder(
-  parents, cells, baseRtl,
-  lineOrderPolicy(model),
-);
+  baseRtl: boolean, model: LineOrderModel, keepsEndSpaces: boolean,
+) => {
+  const last = parents.length - 1;
+  const { text = '' } = (keepsEndSpaces ? parents[last] : {}) as { text?: string };
+  const visible = text.replace(/ +$/u, '');
+  return visible === text ? computeSegmentLineSourceCellOrder(parents, cells, baseRtl, lineOrderPolicy(model))
+    : computeSegmentLineSourceCellOrder(
+      [...parents.slice(0, last), { ...parents[last] as object, text: visible.padEnd(text.length, '\u0300') }],
+      cells.map((cell) => cell.parentIndex === last && cell.startUTF16 >= visible.length ? { ...cell, spaceOnly: false } : cell),
+      baseRtl, lineOrderPolicy(model),
+    );
+};
 
 export type LineOrderResolver = (
   segments: readonly unknown[], baseRtl: boolean, model?: LineOrderModel,

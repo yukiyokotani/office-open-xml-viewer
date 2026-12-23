@@ -143,15 +143,21 @@ const AVERAGE_WIDTH_PROBE_PT = 1000;
 /** Office line class by normalized authored family, for the families whose
  * document data (§17.8.3.20 `w:sig@csb0` code pages, else §17.8.3.2
  * `w:charset`) records one (core far-east-class.ts). A family with neither is
- * absent, and its installed face decides (WORD_UNRECORDED_FACE_LINE_CLASS). */
+ * absent, and its installed face decides (WORD_UNRECORDED_FACE_LINE_CLASS).
+ * So does the ANSI charset beside a signature without any code page: that is
+ * what a producer writes for a font it does not have, also one that draws
+ * kana, and it states nothing about the face. */
 export function documentFamilyLineClasses(source: LayoutSourceStore): Map<string, boolean> {
   const codePages = source.fonts.familyCodePages ?? {};
   const charsets = source.fontFamilyCharsets;
   const classes = new Map<string, boolean>();
   for (const name of new Set([...Object.keys(codePages), ...Object.keys(charsets)])) {
+    const pages = ownValue(codePages, name);
     const charsetHex = ownValue(charsets, name);
-    const farEast = farEastClassFromCodePages(ownValue(codePages, name))
-      ?? farEastClassFromCharset(charsetHex === undefined ? undefined : Number.parseInt(charsetHex, 16));
+    const charset = charsetHex === undefined ? undefined : Number.parseInt(charsetHex, 16);
+    const farEast = farEastClassFromCodePages(pages)
+      ?? (charset === 0 && pages !== undefined && Number.parseInt(pages, 16) === 0
+        ? undefined : farEastClassFromCharset(charset));
     const key = name.trim().toLowerCase();
     if (farEast !== undefined) classes.set(key, farEast || classes.get(key) === true);
   }
@@ -495,7 +501,7 @@ export function createProductionTextLayoutService(
       if (previousLang !== undefined) restoreCanvasLanguage(context, previousLang);
       if (savedFont !== undefined && context.restoreFont) context.restoreFont(savedFont);
       else context.font = previousFont;
-      context.letterSpacing = previousLetterSpacing;
+      context.letterSpacing = previousLetterSpacing || '0px';
       if (request.kerning != null) context.fontKerning = previousKerning;
     }
   };

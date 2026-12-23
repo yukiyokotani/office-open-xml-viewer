@@ -13,7 +13,7 @@ pub(super) struct PresentationStorage<R, S, B> {
     pub text_masters: Vec<Option<std::rc::Rc<text_style::Master>>>,
     pub metro_themes: Vec<Option<std::rc::Rc<metro::Theme>>>,
     pub document_text_axes: Option<text_style::DocumentAxes>,
-    pub fonts: Vec<String>,
+    pub fonts: Vec<text_style::Font>,
     pub schemes: Vec<Option<scheme::Scheme>>,
     pub image_entries: Vec<R>,
     pub ole_objects: media::OleCatalog,

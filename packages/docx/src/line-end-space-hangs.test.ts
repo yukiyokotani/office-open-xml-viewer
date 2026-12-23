@@ -210,14 +210,13 @@ describe('WORD_LINE_END_SPACE_HANGS', () => {
     expect(visibleEnd(variant!)).toBeCloseTo(380, 6);
   });
 
-  it('leaves right-to-left lines to their previous geometry', () => {
-    // A line with right-to-left text is outside the rule: its line-end space
-    // and a trailing anchor host keep their cells, so seven gaps share the
-    // 10 pt of slack (350 pt natural width) as before the rule.
+  it('hangs it on a left-to-right line that holds right-to-left text', () => {
+    // The space and a trailing anchor host keep no cell, so six gaps share
+    // the 20 pt of slack (340 pt visible width).
     const host = { type: 'anchorHost', fontSize: 20, fontFamily: 'NotInMetrics', bold: false, italic: false } as DocParagraph['runs'][number];
     const [line] = lines(para([textRun('אאאא bbbb cccc dddd eeee ffff gggg '), host, textRun('hhhh')], 'both'));
     const last = texts(line!).find((p) => p.text.startsWith('gggg'))!;
-    expect(last.bounds.xPt).toBeCloseTo(20 + 6 * 40 + 6 * (10 + 10 / 7), 6);
+    expect(last.bounds.xPt).toBeCloseTo(340, 6);
   });
 
   it('keeps the line-end spaces of a wordWrap-off paragraph in the line', () => {

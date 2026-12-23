@@ -72,7 +72,11 @@ import {
   nearbyTextRunLookup,
   formatNoteNumber,
   dividesLikeIdeograph,
+  breaksBetweenCharacters,
   hasCJKBreakOpportunity,
+  holdsHangul,
+  isKorean,
+  koreanWordParts,
   lastStrongLetter,
   rtlNumbers,
   type RtlNumbers,
@@ -589,6 +593,11 @@ export function appendTextPiece(
     for (const part of splitByEastAsia(slice)) emit(part.text, part.ea ? 'ea' : 'latin');
   };
 
+  // WORD_KOREAN_WORD_BREAKS: only a run in Korean or with Hangul has words to
+  // keep.
+  const korean = isKorean(r.langEastAsia);
+  const koreanWords = environment.koreanWords === true
+    && (korean || holdsHangul(text) || emissionState.languageRanges?.some((range) => isKorean(range.langEastAsia)) === true);
   // Small caps split the run into full-size (uppercase-origin / non-cased) and
   // reduced (lowercase-origin) case-pieces; everything else is one piece. Each
   // piece is still UPPERCASED for display (allCaps or smallCaps), and `reduced`
@@ -623,7 +632,20 @@ export function appendTextPiece(
         // forces the run. Arabic/Hebrew code points in an ordinary run stay
         // on ascii/hAnsi; the text service performs the remaining grapheme-
         // safe East Asian slot split.
-        emitNonCs(word);
+        if (!koreanWords) {
+          emitNonCs(word);
+          continue;
+        }
+        const ranges = emissionState.languageRanges;
+        const offset = emissionState.scopeContext.cursor;
+        for (const part of koreanWordParts(word, ranges
+          ? (at) => isKorean(ranges[languageRangeIndex(ranges, offset + at)]!.langEastAsia) : () => korean)) {
+          const first = segs.length;
+          emitNonCs(part.text);
+          if (part.whole) for (const seg of segs.slice(first)) {
+            if ('text' in seg && hasCJKBreakOpportunity(seg.text)) seg.wholeWord = true;
+          }
+        }
       }
     }
   }
@@ -658,6 +680,17 @@ export function uax14SeamJoins(previous: string, current: string, beforeCp: numb
   // after a combining mark or ZWJ.
   const seamCp = [...previous].at(-1)?.codePointAt(0);
   return seamCp !== undefined && isUax14QuotationOrInseparableNoBreakPair(seamCp, afterCp);
+}
+
+/** WORD_KOREAN_WORD_BREAKS: a formatting or font seam beside a Korean word is
+ * no break opportunity unless the text on the other side breaks between its
+ * characters. The caller checks whitespace, U+3000 included, and the breaks
+ * after dashes first. */
+function koreanWordGoesOn(previous: LayoutTextSeg, current: LayoutTextSeg): boolean {
+  return (previous.wholeWord === true || current.wholeWord === true)
+    && !breaksBetweenCharacters(previous) && !breaksBetweenCharacters(current)
+    && !previous.text.endsWith('\u200b') && !current.text.startsWith('\u200b')
+    && !containsSeaScript(previous.text) && !containsSeaScript(current.text);
 }
 
 /** A request of text crossing language ranges in the language state of its
@@ -868,6 +901,8 @@ export function finalizeBuiltSegments(
       const gluedSeams = new Set<number>();
       let cursor = 0;
       let base: number | undefined;
+      // The segment that holds `clusterEnd`.
+      let owner = 0, ownerEnd = group[0]!.text.length;
       const inWord = (cp: number | undefined) => cp !== undefined && /^(?:AL|HL|NU)$/u.test(lineBreakClass(cp));
       for (const scalar of text) {
         const codePoint = scalar.codePointAt(0)!;
@@ -879,8 +914,9 @@ export function finalizeBuiltSegments(
         if (dash && base !== undefined && wordDashJoinsAfter(base)) gluedSeams.add(cursor);
         if (dash && clusterEnd < text.length) {
           const after = text.codePointAt(clusterEnd)!;
+          while (ownerEnd <= clusterEnd) ownerEnd += group[++owner]!.text.length;
           const vetoed = seamLeadForbidden(after, tables) || tables.lineEndForbidden.has(codePoint);
-          if (wordDashBreaksBefore(base, codePoint, after, dashLineBreaks)
+          if (wordDashBreaksBefore(base, codePoint, after, dashLineBreaks, group[owner]!.wholeWord)
             && (!vetoed || codePoint === 0x2d && inWord(base) && inWord(after))
             && text.codePointAt(clusterEnd - 1) !== 0x200d
             && !protectedOffsets.has(offset) && !protectedOffsets.has(clusterEnd)) {
@@ -1125,8 +1161,8 @@ export function finalizeBuiltSegments(
   //   replaces the East Asian table and must not re-orphan a Latin comma).
   // - The paragraph's per-character kinsoku start table (WORD_KINSOKU_TABLES,
   //   the same set the retraction and emergency paths read inside one run):
-  //   small kana and ー are not members in Japanese, Korean has none between
-  //   characters (seamLeadForbidden). A glued member that cannot fit is placed by
+  //   small kana and ー are not members in Japanese (seamLeadForbidden). A
+  //   glued member that cannot fit is placed by
   //   break-opportunities.ts, which never lets the table run it past the band.
   //   With kinsoku off no retraction can make room for a glued group, so the
   //   seams glue by the established table (DEFAULT_KINSOKU_RULES), as they
@@ -1183,7 +1219,7 @@ export function finalizeBuiltSegments(
     if (/\s$/u.test(prev.text) || /^\s/u.test(cur.text)) continue;
     // LB13 and LB25 for the slash that digitSlices parts from its numbers.
     const partedSlash = (cur: LayoutTextSeg): boolean => cur.digitsAsAN === true && cur.text === '/';
-    if (partedSlash(cur) || partedSlash(prev) || uax14SeamJoins(prev.text, cur.text, [...prev.text].at(-1)?.codePointAt(0))) cur.joinPrev = true;
+    if (partedSlash(cur) || partedSlash(prev) || koreanWordGoesOn(prev, cur) || uax14SeamJoins(prev.text, cur.text, [...prev.text].at(-1)?.codePointAt(0))) cur.joinPrev = true;
   }
 
   // §17.3.2.14 fitText is a fixed-width, non-wrapping unit. Glue every segment

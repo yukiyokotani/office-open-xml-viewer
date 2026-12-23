@@ -19,8 +19,9 @@ import {
   autoSpaceLeadingAdvancePx, contextualHorizontalGraphemeAdvances, segmentCharacterGridDeltaPx, tightHorizontalGraphemeInk,
 } from './advance.js';
 import type { DocGridCtx, LayoutImageSeg, LayoutMathSeg, LayoutSeg, LayoutTabSeg, LayoutTextSeg } from './model.js';
+import { segmentPunctuationRange } from './language-parts.js';
 import { wordLineOverflowShares } from '../layout/line-compatibility.js';
-import { ON_DEMAND_LEADING_BLANK_SHARE, isFullWidthJapaneseKana } from './text-runs.js';
+import { ON_DEMAND_LEADING_BLANK_SHARE, isFullWidthJapaneseKana, isKorean } from './text-runs.js';
 
 type LineItem = LayoutTextSeg | LayoutImageSeg | LayoutMathSeg | LayoutTabSeg;
 
@@ -30,7 +31,9 @@ type LineItem = LayoutTextSeg | LayoutImageSeg | LayoutMathSeg | LayoutTabSeg;
  * entry where that path has one; the marks it passes over, those that give way
  * before their ink and those `eligible` in a run with positive spacing
  * (wordDocumentCharacterCompressionApplies), and kana are added here
- * ({@link blankCapacities}). */
+ * ({@link blankCapacities}). 、, 。 and ・ of a Korean run give nothing
+ * (WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND), which before mode 15
+ * (`overhangs`) is not measured. */
 export function deferPunctuationCompressions(
   segs: readonly LayoutSeg[],
   eligible: (grapheme: string) => boolean,
@@ -48,7 +51,9 @@ export function deferPunctuationCompressions(
         .filter((entry) => entry.adjustmentPt <= 0 && !isFullWidthJapaneseKana(seg.text[entry.end - 1]!))
         .map((entry) => Object.freeze({ end: entry.end, adjustmentPt: entry.adjustmentPt })),
       ...blankCapacities(seg, before, eligible),
-    ].sort((left, right) => left.end - right.end);
+    ].filter(({ end }) => overhangs || !'、。・'.includes(seg.text[end - 1]!) || !isKorean(seg.languageRanges
+      ? segmentPunctuationRange(seg, end - 1)?.langEastAsia : seg.eastAsiaLanguage))
+      .sort((left, right) => left.end - right.end);
     seg.punctuationCompressions = undefined;
     seg.punctuationCompressionCapacities = capacities.length > 0 ? Object.freeze(capacities) : undefined;
     if (overhangs && capacities.length > 0) seg.punctuationOverhangs = true;

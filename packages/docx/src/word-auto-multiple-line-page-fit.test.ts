@@ -172,6 +172,25 @@ describe('WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
     }
   });
 
+  it('starts the text below balanced columns after the space of their last paragraph', () => {
+    // Two lines and one. The third line ends the single column they are first
+    // laid out in, at some page heights without its extra space or space after.
+    const columns = { count: 2, spacePt: 10, equalWidth: true, sep: false, cols: [] };
+    const lines = [0, 1, 2].map((index) => para([run(`L${index}`)], auto(1.08), { spaceAfter: 8 }));
+    const belowColumns = (bottom: number) => {
+      const geometry = { marginBottom: bottom };
+      const [page] = bodyPages([
+        ...lines,
+        { type: 'sectionBreak', kind: 'continuous', columns, geom: section(geometry), titlePage: false } as unknown as BodyElement,
+        para([run('End')], { rule: 'exact', value: 1, explicit: true } as LineSpacing),
+      ], { ...geometry, sectionStart: 'continuous' } as Partial<SectionProps>);
+      return page!.find((paragraph) => paragraph.source.path[0] === 4)?.lines[0]!.bounds.yPt;
+    };
+    for (let bottom = 100; bottom <= 120; bottom += 1) {
+      expect([bottom, belowColumns(bottom)]).toEqual([bottom, expect.closeTo(20 + 2 * (SINGLE * 1.08 + 8), 6)]);
+    }
+  });
+
   it('leaves widow control acting on the lines the rule admits', () => {
     const advancePt = SINGLE * 1.5;
     const probe = para([run('One'), BR, run('Two'), BR, run('Three'), BR, run('Four')], auto(1.5), { widowControl: true });

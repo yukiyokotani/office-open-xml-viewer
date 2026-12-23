@@ -214,6 +214,9 @@ fn with_acquired_doc<T>(
         .unwrap_or_default();
     let mut formatting = formatting::Formatting::read(&word, &table, &data)?;
     formatting.configure_table_styles(effective_nfib, true);
+    formatting.space_of_same_style_in_tables = document_settings
+        .as_ref()
+        .is_some_and(|settings| settings.space_of_same_style_in_tables);
     let note_references = notes::References::read(&note_stories, &story, &mut formatting)?;
     let mut pictures = pictures::Store::new(&data);
     // Read-only, lazy-failing acquisition of the hidden Bullet Pictures

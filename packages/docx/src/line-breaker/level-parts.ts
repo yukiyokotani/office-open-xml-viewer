@@ -1,5 +1,5 @@
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
-import { resolveLevelUnits, segmentsHaveRtl, type LineOrderModel } from '../bidi-line.js';
+import { computeLineVisualOrder, resolveLevelUnits, segmentsHaveRtl, type LineOrderModel } from '../bidi-line.js';
 import type { LayoutTextSeg } from './model.js';
 import { hasNativeUnitReceipt } from './native-unit-contract.js';
 import { rubyCellOf } from './ruby-cell.js';
@@ -16,27 +16,49 @@ const isOneCell = (segment: LayoutTextSeg): boolean => segment.fitTextRegionInde
   || rubyCellOf(segment) !== undefined || segment.tateChuYoko === true || segment.verticalRun === true
   || hasNativeUnitReceipt(segment) || /[\u202a-\u202e\u2066-\u2069]/u.test(segment.text);
 
+/** Whether the spaces that end a line would be drawn past its start edge:
+ * left of right-to-left text that stands leftmost on a left-to-right line, or
+ * the mirror of it. `levels` are those of the last segment's text. */
+function endSpacesStandOutside(
+  line: readonly unknown[], levels: readonly number[], baseRtl: boolean, model: LineOrderModel,
+): boolean {
+  const own = levels.at(-1)!;
+  if ((own % 2 === 0) !== baseRtl) return false;
+  // UAX #9 L2 within the segment: its last character is outermost only where
+  // no stretch around it runs the other way.
+  for (let rest = levels; ;) {
+    const lowest = Math.min(...rest);
+    if (lowest % 2 !== own % 2) return false;
+    if (lowest === own) break;
+    rest = rest.slice(rest.lastIndexOf(lowest) + 1);
+  }
+  return computeLineVisualOrder(line, baseRtl, model).order.at(baseRtl ? -1 : 0) === line.length - 1;
+}
+
 /**
  * The parts of each text segment of a closed line between its changes of the
  * resolved UAX #9 level; no entry for a segment of one level. A line places
  * and paints whole segments, so a number and the space after it, or a sign
- * and its number, need a segment each where L2 parts them. The spaces before a
- * soft line end take the level of the line (UAX #9 L1). `ends` marks a line
- * that a paragraph mark or a break ends: there they stay in the isolate of
- * their run (WORD_RUN_DIRECTION_ISOLATE).
+ * and its number, need a segment each where L2 parts them. The spaces that end
+ * the line stay in the isolate of their run (WORD_RUN_DIRECTION_ISOLATE). At a
+ * soft line end (`soft`) those past the line's start edge are divided from
+ * their text, so that they hang at its end (UAX #9 L1), and before mode 15
+ * those after right-to-left text stay with it.
  */
 export function lineLevelParts(
-  line: readonly unknown[], baseRtl: boolean, model: LineOrderModel, ends: boolean,
+  line: readonly unknown[], baseRtl: boolean, model: LineOrderModel,
+  soft?: Readonly<{ beforeMode15: boolean }>,
 ): ReadonlyMap<unknown, readonly SegmentPart[]> | undefined {
   if (!baseRtl && !segmentsHaveRtl(line)) return undefined;
-  const units = resolveLevelUnits(ends ? [...line, {}] : line, baseRtl, model);
+  // The object after the line keeps its spaces out of L1.
+  const units = resolveLevelUnits([...line, {}], baseRtl, model);
   if (!units) return undefined;
-  // The last space of a line whose text is of one level hangs beside its word
-  // whatever its own level is (WORD_RTL_LINE_END_SPACE_HANGS); on a
-  // left-to-right line it does not hang beside right-to-left text.
-  const last = units.at(-1);
-  if (!ends && last && (baseRtl || units[0]!.level % 2 === 0) && units.every((unit) => unit.level === units[0]!.level || unit === last)
-    && /^ +$/u.test((line[last.parentIndex] as LayoutTextSeg).text?.slice(last.startUTF16, last.endUTF16) ?? '')) return undefined;
+  const last = line.at(-1) as Partial<LayoutTextSeg> | undefined;
+  const visible = soft ? last?.text?.replace(/ +$/u, '').length ?? 0 : 0;
+  const endSpaces = visible > 0 && visible < last!.text!.length ? visible : undefined;
+  const hangs = endSpaces !== undefined && endSpacesStandOutside(line, units.filter(
+    ({ parentIndex, startUTF16, level }) => parentIndex === line.length - 1 && startUTF16 < endSpaces && level !== REMOVED_LEVEL,
+  ).map(({ level }) => level), baseRtl, model);
   let result: Map<unknown, SegmentPart[]> | undefined;
   for (let at = 0; at < units.length;) {
     const { parentIndex } = units[at]!;
@@ -49,6 +71,11 @@ export function lineLevelParts(
       // A removed character stays with the text beside it.
       if (parts.length === 0 || (level !== REMOVED_LEVEL && current !== undefined && current !== level)) parts.push({ start });
       if (level !== REMOVED_LEVEL) current = level;
+    }
+    if (segment === last && endSpaces !== undefined) {
+      const cut = parts.at(-1)!.start === endSpaces;
+      if (hangs && !cut) parts.push({ start: endSpaces });
+      else if (!hangs && cut && soft!.beforeMode15 && current! % 2 === 0) parts.pop();
     }
     if (parts.length < 2 || isOneCell(segment)) continue;
     const clusters = new Set(graphemeClusterOffsets(segment.text));

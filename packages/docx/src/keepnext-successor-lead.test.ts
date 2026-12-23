@@ -57,8 +57,8 @@ function pagesOf(body: BodyElement[]): number[] {
   return pages;
 }
 
-/** Per page, the line count of each body element on it. */
-function linesByPage(body: BodyElement[], settings?: Record<string, unknown>, section: Partial<SectionProps> = {}): Map<number, number>[] {
+/** Per page, the body paragraphs on it. */
+function pagesLaidOut(body: BodyElement[], settings?: Record<string, unknown>, section: Partial<SectionProps> = {}): ParagraphLayout[][] {
   const model = {
     ...(settings ? { settings } : {}),
     section: {
@@ -73,15 +73,14 @@ function linesByPage(body: BodyElement[], settings?: Record<string, unknown>, se
     fontFamilyClasses: { 'Times New Roman': 'roman' },
     footnotes: [],
   } as unknown as DocxDocumentModel;
-  return layoutDocument(model).pages.map((page) => {
-    const lines = new Map<number, number>();
-    for (const node of page.layers.body) {
-      if (node.kind !== 'paragraph') continue;
-      const { source, lines: placed } = node as ParagraphLayout;
-      lines.set(source.path[0]!, placed.length);
-    }
-    return lines;
-  });
+  return layoutDocument(model).pages.map((page) => page.layers.body
+    .filter((node): node is ParagraphLayout => node.kind === 'paragraph'));
+}
+
+/** Per page, the line count of each body element on it. */
+function linesByPage(...document: Parameters<typeof pagesLaidOut>): Map<number, number>[] {
+  return pagesLaidOut(...document).map((nodes) => (
+    new Map(nodes.map(({ source, lines }) => [source.path[0]!, lines.length]))));
 }
 
 const filler = (lines: number) => Array.from({ length: lines }, () => para(1));
@@ -218,4 +217,57 @@ describe('no kept paragraph is left without the next one, wherever the run start
     expect(stranded).toEqual([]);
     expect(cut).toBeGreaterThan(0);
   }, 60_000);
+});
+
+describe('lines left over from a cut in the next column of the page', () => {
+  // Columns of `rows` 20pt lines below other text; a kept heading, `kept`
+  // lines and the next paragraph, as Windows Word 16.0.20625 places them.
+  // Per column: h heading, k kept lines, s the next paragraph.
+  it.each([
+    // [columns, rows, kept lines, float height, mode 15, mode 14]
+    [2, 4, 6, 0, 'hkkk|kkks', 'hkkk|kkks'],
+    [2, 4, 7, 0, 'hkkk|kk||kks', 'hkkk||kkkks'],
+    [2, 4, 8, 0, 'hkkk|kkk||kks', 'hkkk|kkk||kks'],
+    [2, 4, 10, 0, 'hkkk|kkkk||kkks', 'hkkk|kkkk||kkks'],
+    [3, 4, 7, 0, 'hkkk|kk|kks', 'hkkk||kkkks'],
+    [2, 4, 5, 60, 'hkkk||kks', undefined],
+    [2, 4, 7, 60, 'hkkk|kk||kks', undefined],
+    [3, 4, 5, 60, 'hkkk||kks', undefined],
+    [3, 4, 8, 60, 'hkkk|kkk||kks', undefined],
+  ] as const)('%s columns of %s lines, %s kept lines, float of %s pt', (count, rows, lines, floatPt, mode15, mode14) => {
+    const columns = { count, spacePt: 10, equalWidth: true, sep: false, cols: [] };
+    const geom = {
+      pageWidth: 400, pageHeight: 400, marginTop: 10, marginRight: 10, marginBottom: 10, marginLeft: 10,
+      headerDistance: 4, footerDistance: 4,
+    };
+    const kept = { keepNext: true, widowControl: true };
+    const next = para(1);
+    if (floatPt) next.runs.push({
+      type: 'image', imagePath: 'word/media/a.png', mimeType: 'image/png', widthPt: 30, heightPt: floatPt, anchor: true,
+      anchorXPt: 30, anchorYPt: 0, anchorXRelativeFrom: 'column', anchorYRelativeFrom: 'paragraph',
+      anchorXFromMargin: true, anchorYFromPara: true, wrapMode: 'topAndBottom', wrapSide: 'bothSides',
+    } as unknown as DocParagraph['runs'][number]);
+    const body = [
+      para(1, { lineSpacing: { value: 380 - rows * 20, rule: 'exact' } as DocParagraph['lineSpacing'] }),
+      { type: 'sectionBreak', kind: 'continuous', columns: null, geom, titlePage: false },
+      para(1, kept), para(lines, kept), next,
+    ] as unknown as BodyElement[];
+    for (const [mode, expected] of [[15, mode15], [14, mode14]] as const) {
+      if (expected === undefined) continue;
+      const placed = pagesLaidOut(body, { compatibilityMode: mode }, {
+        ...geom, sectionStart: 'continuous', columns,
+      } as unknown as Partial<SectionProps>).map((nodes) => {
+        const byColumn = new Map<number, string>();
+        for (const { source, lines: own } of nodes) {
+          const mark = { 2: 'h', 3: 'k', 4: 's' }[source.path[0]!];
+          for (const line of mark ? own : []) {
+            const column = Math.floor((line.bounds.xPt - 10) / ((380 + 10) / count) + 0.01);
+            byColumn.set(column, (byColumn.get(column) ?? '') + mark);
+          }
+        }
+        return [...byColumn].sort(([a], [b]) => a - b).map(([, text]) => text).join('|');
+      });
+      expect(placed.join('||'), `mode ${mode}`).toBe(expected);
+    }
+  });
 });

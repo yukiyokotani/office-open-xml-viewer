@@ -100,10 +100,11 @@ function retainedColumnBalanceFragments(
     // space may hang below the body bottom (WORD_AUTO_MULTIPLE_LINE_PAGE_FIT,
     // WORD_GRID_LINE_CONTENT_FIT_ADMISSION, LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT).
     // The allocation then ends at the bottom. A balanced column ends higher,
-    // where the line needs its whole advance again.
+    // where the line needs its whole advance again, and the text below the
+    // columns starts after the paragraph's own space.
     const lastLine = node.kind === 'paragraph' ? node.lines.at(-1) : undefined;
-    const blockEndPt = lastLine
-      ? Math.max(allocation.blockEndPt, lastLine.bounds.yPt + lastLine.advancePt)
+    const blockEndPt = node.kind === 'paragraph' && lastLine
+      ? Math.max(allocation.blockEndPt, lastLine.bounds.yPt + lastLine.advancePt + node.spacing.afterPt)
       : allocation.blockEndPt;
     const retainedBoundariesPt = node.kind === 'paragraph'
       && !policy.keepLines
