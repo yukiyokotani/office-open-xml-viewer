@@ -854,6 +854,13 @@ pub struct DocumentSettings {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub east_asian_default_font: bool,
+    /// ECMA-376 Part 4 §14.8.3.56 `w:compat` / `w:wpJustification`: Word
+    /// narrows the text of a line to take a further word.
+    #[serde(
+        rename = "__wpJustification",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub wp_justification: bool,
 }
 
 /// Single track-changes event extracted from a body revision wrapper.
@@ -1689,10 +1696,10 @@ pub struct DocParagraph {
     )]
     pub top_line_punct: bool,
     /// topLinePunct is on and the source paragraph holds content the
-    /// topLinePunct layout scope leaves out: a tab the renderer lays out
-    /// (`w:tab`, `w:ptab`, or U+0009 in run or deleted text), or field result
-    /// text (a simple field, any part of a complex field, or a complex field
-    /// carried over from an earlier paragraph), even where the runs do not keep
+    /// topLinePunct layout scope leaves out: a positional tab (`w:ptab`), or
+    /// field result text (a simple field, any part of a complex field, or a
+    /// complex field carried over from an earlier paragraph), even where the
+    /// runs do not keep
     /// it. Normalization splits a paragraph at page and column breaks
     /// (`split_para_on_page_breaks`) and every piece carries this fact of the
     /// whole source paragraph.
@@ -2118,6 +2125,13 @@ pub enum DocRun {
         /// ordinary break to the next line.
         #[serde(skip_serializing_if = "Option::is_none")]
         clear: Option<BreakClear>,
+        /// The break's own run font, which sizes a line that holds only a
+        /// `Line` break (docx layout `word-trailing-break-line-height`).
+        /// `None` where the text directly before the break has the same font,
+        /// and where a producer does not carry it: layout then takes the
+        /// nearest text's. No language: it does not size the line.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        font_facts: Option<Box<RunFontFacts>>,
     },
     Field(Box<FieldRun>),
     // Boxed: ShapeRun is by far the largest Run variant; boxing keeps the
@@ -3272,7 +3286,7 @@ pub struct RunFontFacts {
     pub lang_bidi_automatic: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kerning: Option<f64>,
-    /// Paragraph-mark and numbering-marker facts only: ECMA-376 §17.3.2.24
+    /// Paragraph-mark, numbering-marker and break facts only: ECMA-376 §17.3.2.24
     /// `w:position` (pt, positive raises).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position: Option<f64>,

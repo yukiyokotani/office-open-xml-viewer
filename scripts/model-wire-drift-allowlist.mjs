@@ -48,6 +48,7 @@ const COMMON = {
   'ChartSeriesDataLabels.__categoryFirst: missing-in-ts': 'internal ODF order of label parts',
   'ChartSeriesDataLabels.__formatLocales: missing-in-ts': 'internal ODF separator metadata',
   'ChartSeriesDataLabels.__percentFormatLocales: missing-in-ts': 'internal ODF separator metadata',
+  'ChartSeriesDataLabels.__widthShare: missing-in-ts': 'internal ODF width of label text',
   'SecondaryValueAxis.__formatLocales: missing-in-ts': 'internal ODF separator metadata',
   'MathNode<kind=run>.__script: missing-in-ts': 'internal channel',
 
@@ -188,6 +189,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'DocumentSettings(ts DocSettings).__physicalSectionParity: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__plainTableRowPagination: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__wholeHeaderFooterStories: missing-in-ts': 'internal channel',
+    'DocumentSettings(ts DocSettings).__wpJustification: missing-in-ts': 'internal channel',
     'FieldRun<type=field>.__typographyAcquisition: missing-in-ts': 'internal channel',
     'FramePr.__anchorLock: missing-in-ts': 'internal channel',
     'FramePr.__wAutomatic: missing-in-ts': 'internal channel',
@@ -235,6 +237,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'FieldRun<type=field>.fontHint: missing-in-ts': 'typography acquisition input',
     'FieldRun<type=field>.fontSizeCs: missing-in-ts': 'typography acquisition input',
     'DocRun<type=break>.clear: missing-in-ts': 'line-breaker input (BreakRunLayoutFacts, types.ts)',
+    'DocRun<type=break>.fontFacts: missing-in-ts': 'line-breaker input (BreakRunLayoutFacts, types.ts)',
     'FieldRun<type=field>.fontSlots: missing-in-ts': 'typography acquisition input',
     'FieldRun<type=field>.italicCs: missing-in-ts': 'typography acquisition input',
     'FieldRun<type=field>.langBidi: missing-in-ts': 'typography acquisition input',

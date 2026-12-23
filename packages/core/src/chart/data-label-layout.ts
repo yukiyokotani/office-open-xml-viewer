@@ -84,13 +84,18 @@ const OFFICE_LABEL_WIDTH_PARTS = 5;
 /** Room for the text of a label in a 2-D chart: the box with its insets takes at
  * most a fifth of the chart's width and half of its height, the other way round
  * when it is turned by 90 degrees. Measured in PDFs of Word, PowerPoint and Excel
- * for Windows. At least one line and one em are left (inferred). */
+ * for Windows. At least one line and one em are left (inferred). A word or number
+ * wider than that is broken inside: PowerPoint draws "355.00" in 20 pt as "355." and
+ * "00" in a chart 234 pt wide, and Word "Research" in two parts in one of 160 pt. */
 export function officeLabelRoom(
   chart: { w: number; h: number },
   insets: { left: number; top: number; right: number; bottom: number },
   radians: number,
   fontSizePx: number,
+  /** The widest text of a label that does not follow Office, which has no highest. */
+  ownWidth?: number,
 ): { maxWidth: number; maxHeight: number } {
+  if (ownWidth !== undefined) return { maxWidth: Math.max(fontSizePx, ownWidth), maxHeight: Number.MAX_VALUE };
   const turned = Math.abs(Math.cos(radians)) < 1e-6;
   return {
     maxWidth: Math.max(fontSizePx, (turned ? chart.h / 2 : chart.w / OFFICE_LABEL_WIDTH_PARTS) - insets.left - insets.right),
@@ -218,10 +223,11 @@ function placeOfficeLabel(
   manualLayout: ChartManualLayout | undefined,
   chart: DataLabelRect,
   fontSizePx: number,
+  widest = chart.w / OFFICE_LABEL_WIDTH_PARTS,
 ): DataLabelPlacement | null {
   let x: number;
   let y: number;
-  const boxWidth = Math.min(w, chart.w / OFFICE_LABEL_WIDTH_PARTS);
+  const boxWidth = Math.min(w, widest);
   if (anchor.kind === 'point') {
     ({ x, y } = anchor);
     const gap = OFFICE_LABEL_GAP_PT * ptToPx
@@ -297,9 +303,14 @@ export function resolveDataLabelPlacement(
   manualLayout?: ChartManualLayout,
   layoutReferenceRect: DataLabelRect = bounds,
   ptToPx = 1,
+  /** {@link officeLabelRoom} had a width of its own: the box takes all of its text. */
+  ownWidth?: number,
 ): DataLabelPlacement | null {
   if (anchor.kind !== 'box' && anchor.office) {
-    return placeOfficeLabel(anchor, bounds, textSize, ptToPx, manualLayout, layoutReferenceRect, fontSizePx);
+    return placeOfficeLabel(
+      anchor, bounds, textSize, ptToPx, manualLayout, layoutReferenceRect, fontSizePx,
+      ownWidth === undefined ? undefined : Infinity,
+    );
   }
   if (!finiteRect(bounds) || !finiteRect(layoutReferenceRect) ||
       !Number.isFinite(fontSizePx) || fontSizePx <= 0 ||

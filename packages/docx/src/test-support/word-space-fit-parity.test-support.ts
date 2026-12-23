@@ -53,6 +53,7 @@ export function parityGroups(): Map<string, string> {
                     cases.push([`${kind}|${run.text}|${mode}|${spacing}|${word6}`, {
                       runs: [{ ...run, kerning }],
                       environment: {
+                        __eastAsianDefaultFont: true,
                         ...(mode === undefined ? {} : { compatibilityMode: mode }),
                         ...(spacing === undefined ? {} : { characterSpacingControl: spacing }),
                         enableOpenTypeFeatures: openType,

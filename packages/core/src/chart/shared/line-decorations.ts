@@ -200,18 +200,21 @@ export function axisCrossingValue(
 }
 
 
-/** Value where the category axis crosses the primary value axis. Bars and
- *  unstacked areas also start from it, and so does the first area of a stack;
- *  stacked columns keep zero, stacked horizontal bars by inference (PowerPoint
- *  control exports).
+/** Value where the category axis of the first or the second axis pair crosses its
+ *  value axis. Bars and unstacked areas also start from it, and so does the first
+ *  area of a stack; stacked columns keep zero, stacked horizontal bars by inference
+ *  (PowerPoint control exports of both pairs).
  *  `percentStacked` geometry is in percentage points, `crossesAt` in ratios. */
 export function categoryAxisCrossingValue(
-  chart: ChartModel, min: number, max: number, percentStacked: boolean,
+  chart: ChartModel, min: number, max: number, percentStacked: boolean, secondary = false,
 ): number {
+  const [crossesAt, crosses, logBase] = secondary
+    ? [chart.secondaryCatAxis?.crossesAt, chart.secondaryCatAxis?.crosses, chart.secondaryValAxis?.logBase]
+    : [chart.catAxisCrossesAt, chart.catAxisCrosses, chart.valAxisLogBase];
   return axisCrossingValue(
-    valueAxisUnitInRendererSpace(chart.catAxisCrossesAt, percentStacked),
+    valueAxisUnitInRendererSpace(crossesAt, percentStacked),
     // No control covers a logarithmic percentStacked axis; it keeps its minimum.
-    chart.catAxisCrosses, min, max, percentStacked ? null : chart.valAxisLogBase,
+    crosses, min, max, percentStacked ? null : logBase,
   );
 }
 

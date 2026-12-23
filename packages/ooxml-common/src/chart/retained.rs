@@ -1237,6 +1237,7 @@ impl_retained_struct!(ChartSeriesDataLabels {
     percent_format_locales,
     separator,
     category_first,
+    width_share,
     font_bold,
     font_italic,
     font_language,

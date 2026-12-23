@@ -133,6 +133,7 @@ pub use axis::*;
 pub use cache::*;
 use chartex::*;
 use classic::*;
+pub use classic_style::vary_pattern_set;
 pub use labels::*;
 pub use model::*;
 pub use related_parts::{

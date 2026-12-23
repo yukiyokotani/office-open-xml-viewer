@@ -327,7 +327,7 @@ mod tests {
     }
 
     #[test]
-    fn powerpoint_chart_host_style_scope_retains_seventh_point_fallback() {
+    fn powerpoint_chart_host_style_scope_varies_the_sets_of_seven_points() {
         let theme = HashMap::from([
             ("dk1".to_string(), "111111".to_string()),
             ("lt1".to_string(), "FEFEFE".to_string()),
@@ -360,12 +360,9 @@ mod tests {
             .fill_colors
             .as_ref()
             .unwrap_or_else(|| panic!("point palette: {role:?}"));
-        assert_eq!(colors[0].as_deref(), Some("808080"));
-        assert_eq!(colors[6].as_deref(), None);
-        assert_eq!(
-            role.fill_semantic_fallback_indices.as_deref(),
-            Some(&[6][..])
-        );
+        // Seven points take two sets: 24 % darker, then 23 % lighter.
+        assert_eq!(colors[0].as_deref(), Some("717171"));
+        assert_eq!(colors[6].as_deref(), Some("A9A9A9"));
         // Direct point paint stays separate from the automatic palette so
         // the renderer can preserve its precedence at either host boundary.
         assert_eq!(

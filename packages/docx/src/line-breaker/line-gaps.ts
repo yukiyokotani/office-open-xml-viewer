@@ -137,7 +137,9 @@ export function lineGapModel(
     gaps: ideographicTail && gapPx > 0 ? enumeration.gaps.filter((gap) => !inTail(gap)) : enumeration.gaps,
     S: enumeration.state.naturalGapSum - (ideographicTail ? gapPx : 0),
     naturalWidthPx,
-    visibleWidthPx: naturalWidthPx - lineEndSeparatorPx,
+    // Each hanging U+3000 is measured by itself, so on a line of nothing else
+    // their sum can exceed the measured run by a rounding error.
+    visibleWidthPx: Math.max(0, naturalWidthPx - lineEndSeparatorPx),
     lineEndSeparatorPx,
     segmentCount: offset + segments.length,
     scan: enumeration.state,

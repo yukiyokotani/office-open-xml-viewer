@@ -406,8 +406,8 @@ describe('classic chart style family wiring', () => {
       varyColors: true,
       categories: ['A', 'B', 'C'],
       series: [
-        series({ name: 'Outer', values: [1, 1, 1], chartexFormatIdx: 8 }),
-        series({ name: 'Inner', values: [1, 1, 1], chartexFormatIdx: 9 }),
+        series({ name: 'First', values: [1, 1, 1], chartexFormatIdx: 8 }),
+        series({ name: 'Second', values: [1, 1, 1], chartexFormatIdx: 9 }),
       ],
       classicChartStyleRoles: {
         dataPoint: {
@@ -431,8 +431,8 @@ describe('classic chart style family wiring', () => {
       legendPos: 'r',
       categories: ['A', 'B', 'C'],
       series: [
-        series({ name: 'Outer', values: [1, 1, 1], chartexFormatIdx: 8 }),
-        series({ name: 'Inner', values: [1, 1, 1], chartexFormatIdx: 9 }),
+        series({ name: 'First', values: [1, 1, 1], chartexFormatIdx: 8 }),
+        series({ name: 'Second', values: [1, 1, 1], chartexFormatIdx: 9 }),
       ],
       classicChartStyleRoles: {
         dataPoint: {
@@ -444,8 +444,8 @@ describe('classic chart style family wiring', () => {
 
     expect(rec.fills.filter(color => color === '#AA0000')).toHaveLength(3);
     expect(rec.fills.filter(color => color === '#00AA00')).toHaveLength(3);
-    expect(rec.texts).toContain('Outer');
-    expect(rec.texts).toContain('Inner');
+    expect(rec.texts).toContain('First');
+    expect(rec.texts).toContain('Second');
     expect(rec.texts).not.toContain('A');
   });
 
@@ -540,7 +540,7 @@ describe('classic chart style family wiring', () => {
   );
 
   it.each(['bar', 'area'] as const)(
-    'keeps a varyColors line overlay point-indexed in a %s combo',
+    'keeps one colour for a varyColors line overlay in a %s combo',
     host => {
       const rec = recordingContext();
       const hostSeries = series({
@@ -576,8 +576,8 @@ describe('classic chart style family wiring', () => {
         ],
       }), RECT, 1);
 
-      expect(rec.strokes).toContain('#00AA00');
-      expect(rec.strokes).toContain('#0000AA');
+      expect(rec.strokes).not.toContain('#00AA00');
+      expect(rec.strokes).not.toContain('#0000AA');
     },
   );
 

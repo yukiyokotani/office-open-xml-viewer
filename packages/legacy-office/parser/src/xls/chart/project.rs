@@ -5,12 +5,14 @@
 //! Automatic formatting is left unset so the shared renderer applies its
 //! ordinary automatic series colors.
 use super::reader::{
-    solid_gel_fill, Cached, DateUnits, Format, Group, GroupKind, NumberFormat, RawChart,
+    solid_gel_fill, Axis, Cached, DateUnits, Format, Group, GroupKind, Layout, NumberFormat,
+    RawChart, Series,
 };
 use ooxml_common::chart::{
-    builtin_number_format_code, ChartAxisNumberFormat, ChartDataLabelOverride,
-    ChartDecorationLineStyle, ChartLineGroupDecorations, ChartModel, ChartPlotGroup, ChartSeries,
-    ChartStockBarPaint, ChartStockUpDownBarStyle, ChartThreeD, ChartThreeDSeriesAxis,
+    builtin_number_format_code, vary_pattern_set, ChartAxisNumberFormat, ChartDataLabelOverride,
+    ChartDecorationLineStyle, ChartLineGroupDecorations, ChartManualLayout, ChartModel,
+    ChartPlotGroup, ChartSeries, ChartStockBarPaint, ChartStockUpDownBarStyle, ChartThreeD,
+    ChartThreeDSeriesAxis, LegendManualLayout, SecondaryValueAxis,
 };
 use ooxml_common::color::{parse_color_node, ThemeResolver, TintMode};
 
@@ -169,11 +171,13 @@ impl Palette<'_> {
             .or_else(|| values.filter(|_| !percent).map(str::to_owned))
     }
 
-    /// Theme accentN for an automatic series or varied point (N = i mod 6 + 1).
-    fn accent(&self, index: usize) -> Option<String> {
-        self.theme[4 + index % 6]
-            .as_deref()
-            .map(|hex| hex.trim_start_matches('#').to_uppercase())
+    /// Color of automatic object `index` of `count`: theme accentN (N = i mod 6 + 1),
+    /// darker or lighter in each set of six as in the numeric chart styles.
+    fn accent(&self, index: usize, count: usize) -> Option<String> {
+        self.theme[4 + index % 6].as_deref().map(|hex| {
+            let accent = hex.trim_start_matches('#').to_uppercase();
+            vary_pattern_set(&accent, index, count, TintMode::PowerPointLinear)
+        })
     }
 }
 
@@ -308,17 +312,21 @@ fn paint(format: &Format, palette: &Palette<'_>) -> Paint {
     }
 }
 
-/// The gridlines of the primary axes, as in DrawingML: an axis without them has
-/// none, and automatic ones carry no paint. The category axis slots hold the X
-/// axis of a scatter chart.
+/// The major (0) or minor (1) gridlines of an axis, as in DrawingML: an axis
+/// without them has none, and automatic ones carry no paint.
+fn gridlines(axis: &Axis, minor: usize, palette: &Palette<'_>) -> Option<Paint> {
+    let xml = axis.format.shape_xml.get(&(minor as u16 + 1));
+    let paint = paint(&Format::of_line(axis.gridlines[minor]?, xml), palette);
+    (!paint.line_hidden).then_some(paint)
+}
+
+/// The gridlines of the primary axes. The category axis slots hold the X axis of
+/// a scatter chart.
 fn axis_gridlines(model: &mut ChartModel, raw: &RawChart, palette: &Palette<'_>) {
     for axis in raw.axes.iter().filter(|a| a.axis_group == 0) {
-        for (minor, line) in axis.gridlines.iter().enumerate() {
-            let paint = line.map(|line| {
-                let xml = axis.format.shape_xml.get(&(minor as u16 + 1));
-                paint(&Format::of_line(line, xml), palette)
-            });
-            let shown = Some(paint.as_ref().is_some_and(|paint| !paint.line_hidden));
+        for minor in [0, 1] {
+            let paint = gridlines(axis, minor, palette);
+            let shown = Some(paint.is_some());
             let (color, width, dash) = paint.map_or((None, None, None), |paint| {
                 (paint.line, paint.line_width_emu, paint.line_dash)
             });
@@ -357,13 +365,8 @@ fn axis_gridlines(model: &mut ChartModel, raw: &RawChart, palette: &Palette<'_>)
 /// automatic ones (an empty or missing shape XML) are drawn as their BIFF records
 /// say: Excel's PDFs show the color of GelFrame, and lines of 0.75 pt for the
 /// weight "hairline" and of 1 pt for "narrow". No file shows the other weights.
+/// A line that the shape XML does not state is an automatic one, too.
 fn decoration_paint(format: &Format, palette: &Palette<'_>) -> Paint {
-    let xml = format.shape_xml.get(&0);
-    if let Some(xml) = xml.filter(|xml| !xml.trim().is_empty()) {
-        if let Some(paint) = xml_paint(xml, palette) {
-            return paint;
-        }
-    }
     let mut paint = biff_paint(format, palette);
     if paint.fill.is_some() {
         let gel = format.gel_frame.as_deref();
@@ -376,7 +379,19 @@ fn decoration_paint(format: &Format, palette: &Palette<'_>) -> Paint {
             _ => None,
         };
     }
-    paint
+    let xml = format.shape_xml.get(&0);
+    let xml = xml.filter(|xml| !xml.trim().is_empty());
+    match xml.and_then(|xml| xml_paint(xml, palette)) {
+        Some(stated) if stated.line.is_some() || stated.line_hidden => stated,
+        Some(stated) => Paint {
+            fill: stated.fill,
+            fill_hidden: stated.fill_hidden,
+            line_width_emu: stated.line_width_emu.or(paint.line_width_emu),
+            line_dash: stated.line_dash.or(paint.line_dash),
+            ..paint
+        },
+        None => paint,
+    }
 }
 
 fn is_line(group: &Group) -> bool {
@@ -476,6 +491,140 @@ fn radar_axis(model: &mut ChartModel, raw: &RawChart, palette: &Palette<'_>) {
         model.val_axis_line_color = line.line.or_else(|| biff.then(|| "000000".into()));
         model.val_axis_line_width_emu = line.line_width_emu;
     }
+}
+
+/// A bound or interval of the value axis of a chart group.
+///
+/// MS-XLS Bar/Line/Area f100 (2.4.15 / 2.4.155 / 2.4.2) declares percentage
+/// stacking. Office BIFF percent-stacked bar output stores a 50%-step ValueRange
+/// interval as 50 percentage points, while the canonical OOXML model stores 0.5;
+/// ValueRange (2.4.341) itself does not spell out this format-unit distinction.
+/// All f100 families share that percentage axis. Convert bounds and both authored
+/// intervals together to ratios; the shared renderer performs the inverse x100
+/// conversion. Select by the authored group, never by the scalar's magnitude.
+fn axis_value(kind: GroupKind, value: f64) -> f64 {
+    match kind {
+        GroupKind::Bar {
+            stacked: true,
+            percent: true,
+            ..
+        }
+        | GroupKind::Line {
+            stacked: true,
+            percent: true,
+        }
+        | GroupKind::Area {
+            stacked: true,
+            percent: true,
+        } => value / 100.0,
+        _ => value,
+    }
+}
+
+/// Whether the axis was deleted. Excel then keeps its records and states an axis
+/// line that is not displayed (LineFormat, MS-XLS 2.4.156: fAxisOn 0, lns 5);
+/// for an axis that only has no line it sets fAxisOn.
+fn axis_deleted(axis: &Axis) -> bool {
+    axis.format
+        .line
+        .is_some_and(|line| line[4..6] == [5, 0] && line[8] & 4 == 0)
+}
+
+/// The modes of a layout (MS-XLS 2.5.62) as c:xMode and its like have them. An
+/// automatic part is a factor of 0, or has no value: see `layout_values`.
+fn layout_modes(layout: &Layout) -> [String; 4] {
+    layout
+        .modes
+        .map(|mode| if mode == 2 { "edge" } else { "factor" }.into())
+}
+
+fn layout_values(layout: &Layout) -> [Option<f64>; 4] {
+    std::array::from_fn(|at| (layout.modes[at] != 0).then_some(layout.values[at]))
+}
+
+fn manual_layout(layout: &Layout) -> ChartManualLayout {
+    let [x_mode, y_mode, w_mode, h_mode] = layout_modes(layout);
+    let [x, y, w, h] = layout_values(layout);
+    ChartManualLayout {
+        x_mode,
+        y_mode,
+        w_mode,
+        h_mode,
+        layout_target: None,
+        x: x.unwrap_or(0.0),
+        y: y.unwrap_or(0.0),
+        w,
+        h,
+    }
+}
+
+type AxisFormat = (Option<String>, Option<ChartAxisNumberFormat>);
+
+/// An axis of the second group (AxisParent.iax 1): the value axis, or the
+/// category axis or X axis (`axis.kind` 0).
+fn secondary_axis(
+    raw: &RawChart,
+    axis: &Axis,
+    kind: GroupKind,
+    (format_code, number_format): AxisFormat,
+    palette: &Palette<'_>,
+) -> SecondaryValueAxis {
+    let value = |value: Option<f64>| value.map(|value| axis_value(kind, value));
+    let max = |axis: &Axis| axis.max_cross.then(|| "max".to_owned());
+    let mut axes = raw.axes.iter();
+    // A deleted value axis states no crossing: Excel then stands the columns on
+    // the bottom, where a deleted category axis alone leaves them hanging.
+    let crossed = axes.find(|a| {
+        a.axis_group == 1 && a.kind == 1 - axis.kind && !(a.kind == 1 && axis_deleted(a))
+    });
+    let line = paint(&axis.format, palette);
+    let font = axis.font.and_then(|index| palette.font(raw, index));
+    let [major, minor] = [0, 1].map(|index| gridlines(axis, index, palette));
+    let mut model = SecondaryValueAxis {
+        min: value(axis.min),
+        max: value(axis.max),
+        major_unit: value(axis.major),
+        minor_unit: value(axis.minor),
+        orientation: axis.reversed.then(|| "maxMin".into()),
+        crosses: crossed.and_then(max),
+        // Titles of the value axis and of the category axis: ObjectLink 2 and 3.
+        title: raw.axis_titles.get(&(1, 3 - axis.kind)).cloned(),
+        hidden: axis_deleted(axis),
+        format_code,
+        number_format,
+        date_axis: axis.date_axis.then_some(true),
+        tick_label_skip: axis.tick_label_skip.filter(|_| !axis.auto_label_skip),
+        tick_mark_skip: axis.tick_mark_skip,
+        major_tick_mark: axis.ticks.map_or("out", |ticks| ticks.major).into(),
+        minor_tick_mark: axis.ticks.map(|ticks| ticks.minor.into()),
+        tick_label_pos: axis.ticks.map(|ticks| ticks.labels.into()),
+        line_paint_authored: (line.line_hidden || line.line.is_some()).then_some(true),
+        line_color: line.line,
+        line_width_emu: line.line_width_emu,
+        line_dash: line.line_dash,
+        line_hidden: line.line_hidden,
+        major_gridlines: major.is_some(),
+        minor_gridlines: minor.is_some(),
+        ..Default::default()
+    };
+    if let Some(paint) = major {
+        model.major_gridline_color = paint.line;
+        model.major_gridline_width_emu = paint.line_width_emu;
+        model.major_gridline_dash = paint.line_dash;
+    }
+    if let Some(paint) = minor {
+        model.minor_gridline_color = paint.line;
+        model.minor_gridline_width_emu = paint.line_width_emu;
+        model.minor_gridline_dash = paint.line_dash;
+    }
+    if let Some(font) = font {
+        model.font_size_hpt = Some(i32::from(font.size_twips) * 5);
+        model.font_bold = Some(font.bold);
+        model.font_italic = Some(font.italic);
+        model.font_color = font.color.map(hex);
+        model.font_face = Some(font.name);
+    }
+    model
 }
 
 fn number_text(value: f64) -> String {
@@ -755,17 +904,50 @@ pub(crate) fn project_bounded(
         model.surface_wireframe = Some(wireframe);
     }
     let mut series_models = Vec::new();
-    let mut axis_formats_resolved = false;
+    // Per axis group, by the kind of the axis.
+    let mut axis_formats: [Option<[AxisFormat; 2]>; 2] = [None, None];
     let single_level = raw
         .axes
         .iter()
         .any(|axis| axis.kind == 0 && axis.axis_group == 0 && axis.no_multi_level);
+    // The number that Excel stores for an automatic color, else the place in the file.
+    let color_number =
+        |index: usize, series: &Series| series.color_index.map_or(index, usize::from);
+    let automatic_colors = raw
+        .series
+        .iter()
+        .enumerate()
+        .filter(|(_, series)| !series.trend_or_error)
+        .map(|(index, series)| color_number(index, series) + 1)
+        .max()
+        .unwrap_or(0);
+    let only_series = raw
+        .series
+        .iter()
+        .filter(|series| !series.trend_or_error)
+        .count()
+        == 1;
+    // ChartFormat.fVaried colors the points of pies and of the only series of
+    // the chart, never an area (Excel exports of these cases).
+    let varied = |group: usize| {
+        raw.groups.get(group).is_some_and(|format| {
+            format.varied_colors
+                && match format.kind {
+                    GroupKind::Pie { .. } | GroupKind::OfPie => true,
+                    GroupKind::Area { .. }
+                    | GroupKind::Surface { .. }
+                    | GroupKind::Radar { filled: true } => false,
+                    _ => only_series,
+                }
+        })
+    };
     for (index, series) in raw.series.iter().enumerate() {
         if series.trend_or_error {
             continue;
         }
         let key = index as u16;
         let group = raw.groups.get(usize::from(series.group)).unwrap_or(primary);
+        let varied_points = varied(usize::from(series.group));
         let part = |numindex: u16,
                     cache: Option<&std::collections::BTreeMap<(u16, u16), Cached>>|
          -> Result<Vec<Option<Cached>>, String> {
@@ -963,12 +1145,11 @@ pub(crate) fn project_bounded(
                     palette.category_formats(series, ifmt, &category_numbers, budget)?;
             }
         }
-        if group.axis_group == 0 && !axis_formats_resolved {
-            axis_formats_resolved = true;
+        if let Some(formats @ None) = axis_formats.get_mut(group.axis_group) {
             let axis_ifmt = |kind| {
                 raw.axes
                     .iter()
-                    .find(|axis| axis.kind == kind && axis.axis_group == 0)
+                    .find(|axis| axis.kind == kind && axis.axis_group == group.axis_group)
                     .map(|axis| axis.ifmt)
             };
             let axis_format = |kind, source: &Option<String>| match axis_ifmt(kind) {
@@ -990,10 +1171,8 @@ pub(crate) fn project_bounded(
                 }
                 None => (None, None),
             };
-            if numeric_categories || matches!(group.kind, GroupKind::Scatter { .. }) {
-                (model.cat_axis_format_code, model.cat_axis_number_format) =
-                    axis_format(0, &model_series.cat_format_code);
-            }
+            let numbers = numeric_categories || matches!(group.kind, GroupKind::Scatter { .. });
+            let categories = numbers.then(|| axis_format(0, &model_series.cat_format_code));
             // The axis of a percent-stacked group shows shares of the total,
             // not the values, so it does not take the values' format.
             let values = model_series.val_format_code.clone().filter(|_| {
@@ -1004,7 +1183,7 @@ pub(crate) fn project_bounded(
                         | GroupKind::Area { percent: true, .. }
                 )
             });
-            (model.val_axis_format_code, model.val_axis_number_format) = axis_format(1, &values);
+            *formats = Some([categories.unwrap_or_default(), axis_format(1, &values)]);
         }
         if group.three_d.is_some() && matches!(group.kind, GroupKind::Bar { .. }) {
             model_series.three_d_shape = series
@@ -1047,8 +1226,8 @@ pub(crate) fn project_bounded(
         }
         // Automatic series formatting uses the theme accents by the series' own number,
         // matching the XLSX parser's automatic series color.
-        if model_series.color.is_none() && !group.varied_colors {
-            model_series.color = palette.accent(series.color_index.map_or(index, usize::from));
+        if model_series.color.is_none() && !varied_points {
+            model_series.color = palette.accent(color_number(index, series), automatic_colors);
         }
         if let Some(marker) = series
             .series_format
@@ -1078,34 +1257,71 @@ pub(crate) fn project_bounded(
             };
             let percent = labels.show_percent;
             let default = usize::from(labels.show_val || percent);
-            let text = raw.label_formats.get(&(key, u16::MAX)).copied();
-            labels.format_code =
-                palette.label_code(text.or(group.label_formats[default]), values, percent);
+            let text = raw.label_texts.get(&(key, u16::MAX)).copied();
+            let text = text.unwrap_or_default();
+            labels.format_code = palette.label_code(
+                text.format.or(group.label_formats[default]),
+                values,
+                percent,
+            );
+            labels.position = text.position.map(str::to_owned);
+            let label_font = |font: Option<u16>| {
+                let font = font.and_then(|index| palette.font(raw, index));
+                charge(budget, font.as_ref().map_or(0, |font| font.name.len()))?;
+                Ok::<_, String>(font)
+            };
+            if let Some(font) = label_font(text.font)? {
+                labels.font_size_hpt = Some(i32::from(font.size_twips) * 5);
+                labels.font_bold = Some(font.bold);
+                labels.font_italic = Some(font.italic);
+                labels.font_color = font.color.map(hex);
+                labels.font_face = Some(font.name);
+            }
+            let series_font = text.font;
             let mut overrides = Vec::new();
-            for (&(_, point), &format) in raw.label_formats.range((key, 0)..(key, u16::MAX)) {
-                let code = palette.label_code(Some(format), values, percent);
-                if code == labels.format_code {
-                    continue;
-                }
+            for (&(_, point), text) in raw.label_texts.range((key, 0)..(key, u16::MAX)) {
+                let code = match text.format {
+                    Some(format) => palette.label_code(Some(format), values, percent),
+                    None => labels.format_code.clone(),
+                };
                 // An override replaces the series' code, so the default it
                 // restores is spelled out. It has one code for the value
                 // and the percentage, so a label of both keeps the series'.
                 let code = match (code, percent) {
-                    (Some(code), _) => code,
-                    (None, false) => "General".into(),
-                    (None, true) if labels.show_val => continue,
-                    (None, true) => "0%".into(),
+                    (code, _) if code == labels.format_code => None,
+                    (None, false) => Some("General".into()),
+                    (None, true) if labels.show_val => None,
+                    (None, true) => Some("0%".into()),
+                    (code, _) => code,
                 };
+                let position = text.position.map(str::to_owned);
+                let font = label_font(text.font.filter(|_| text.font != series_font))?;
+                if code.is_none()
+                    && font.is_none()
+                    && (position.is_none() || position == labels.position)
+                {
+                    continue;
+                }
                 // Any number of labels can name one FORMAT record.
                 charge(
                     budget,
-                    std::mem::size_of::<ChartDataLabelOverride>() + code.len(),
+                    std::mem::size_of::<ChartDataLabelOverride>()
+                        + code.as_ref().map_or(0, String::len),
                 )?;
-                overrides.push(ChartDataLabelOverride {
+                let mut label = ChartDataLabelOverride {
                     idx: point.into(),
-                    format_code: Some(code),
+                    format_code: code,
+                    position,
                     ..ChartDataLabelOverride::default()
-                });
+                };
+                if let Some(font) = font {
+                    label.font_size_hpt = Some(i32::from(font.size_twips) * 5);
+                    label.font_bold = Some(font.bold);
+                    label.font_italic = Some(font.italic);
+                    label.font_color = font.color.map(hex);
+                    label.font_face = Some(font.name);
+                }
+                overrides.push(label);
             }
             if !overrides.is_empty() {
                 model_series.data_label_overrides = Some(overrides);
@@ -1131,7 +1347,7 @@ pub(crate) fn project_bounded(
                 model_series.smooth = Some(true);
             }
         }
-        if !series.point_formats.is_empty() || group.varied_colors {
+        if !series.point_formats.is_empty() || varied_points {
             let points = count.max(
                 series
                     .point_formats
@@ -1152,7 +1368,11 @@ pub(crate) fn project_bounded(
                         .point_formats
                         .get(&(point as u16))
                         .and_then(|format| paint(format, palette).fill)
-                        .or_else(|| group.varied_colors.then(|| palette.accent(point)).flatten())
+                        .or_else(|| {
+                            varied_points
+                                .then(|| palette.accent(point, points))
+                                .flatten()
+                        })
                 })
                 .collect::<Vec<_>>();
             if colors.iter().any(Option::is_some) {
@@ -1206,6 +1426,24 @@ pub(crate) fn project_bounded(
         Some(levels)
     });
     model.series = series_models;
+    model.vary_colors = match primary.kind {
+        GroupKind::Pie { .. } | GroupKind::OfPie => Some(primary.varied_colors),
+        _ => (raw.groups.len() == 1 && varied(0)).then_some(true),
+    };
+    let [primary_formats, secondary_formats] = axis_formats.map(Option::unwrap_or_default);
+    let [categories, values] = primary_formats;
+    (model.cat_axis_format_code, model.cat_axis_number_format) = categories;
+    (model.val_axis_format_code, model.val_axis_number_format) = values;
+    if let Some(group) = raw.groups.iter().find(|group| group.axis_group == 1) {
+        let mut axes = raw.axes.iter().filter(|axis| axis.axis_group == 1);
+        let [categories, values] = secondary_formats;
+        let axis = |axis: &Axis, format| secondary_axis(raw, axis, group.kind, format, palette);
+        model.secondary_cat_axis = axes
+            .clone()
+            .find(|a| a.kind == 0)
+            .map(|a| axis(a, categories));
+        model.secondary_val_axis = axes.find(|a| a.kind == 1).map(|a| axis(a, values));
+    }
     // A BIFF 3-D chart has one axis/chart group (MS-XLS 2.2.3.5). Preserve
     // its ownership metadata just as the XLSX parser does, without changing
     // the existing projection/dispatch of ordinary 2-D combination charts.
@@ -1286,31 +1524,28 @@ pub(crate) fn project_bounded(
             }
             .into(),
         );
-    }
-    if let Some(axis) = raw.axes.iter().find(|a| a.kind == 1 && a.axis_group == 0) {
-        // MS-XLS Bar/Line/Area f100 (2.4.15 / 2.4.155 / 2.4.2) declares
-        // percentage stacking. Office BIFF percent-stacked bar output stores a
-        // 50%-step ValueRange interval as 50 percentage points, while the
-        // canonical OOXML model stores 0.5; ValueRange (2.4.341) itself does not
-        // spell out this format-unit distinction. All f100 families share that
-        // percentage axis. Convert bounds and both authored intervals together
-        // to ratios; the shared renderer performs the inverse x100 conversion.
-        // Select by the authored group, never by the scalar's magnitude.
-        let percent_axis = matches!(
-            primary.kind,
-            GroupKind::Bar {
-                stacked: true,
-                percent: true,
-                ..
-            } | GroupKind::Line {
-                stacked: true,
-                percent: true
-            } | GroupKind::Area {
-                stacked: true,
-                percent: true
+        model.legend_manual_layout = legend.layout.map(|layout| {
+            let [x_mode, y_mode, w_mode, h_mode] = layout_modes(&layout);
+            let [x, y, w, h] = layout_values(&layout);
+            LegendManualLayout {
+                x_mode,
+                y_mode,
+                w_mode,
+                h_mode,
+                x: x.unwrap_or(0.0),
+                y: y.unwrap_or(0.0),
+                w,
+                h,
             }
-        );
-        let canonical_value = |value: f64| if percent_axis { value / 100.0 } else { value };
+        });
+    }
+    model.title_manual_layout = raw.title_layout.map(|layout| manual_layout(&layout));
+    model.plot_area_manual_layout = raw.plot_layout.map(|(inner, layout)| ChartManualLayout {
+        layout_target: Some(if inner { "inner" } else { "outer" }.into()),
+        ..manual_layout(&layout)
+    });
+    if let Some(axis) = raw.axes.iter().find(|a| a.kind == 1 && a.axis_group == 0) {
+        let canonical_value = |value| axis_value(primary.kind, value);
         model.val_min = axis.min.map(canonical_value);
         model.val_max = axis.max.map(canonical_value);
         // MS-XLS 2.4.341 ValueRange: fAutoMajor/fAutoMinor suppress the
@@ -1331,7 +1566,7 @@ pub(crate) fn project_bounded(
     // MS-XLS 2.4.39 CatSerRange, also of a date axis, or 2.4.341 ValueRange of the
     // X axis of a scatter or bubble chart. The two belong together: a
     // reversed axis takes the value axis to the other side unless it stands at
-    // the last category. The axes of the secondary group are not projected.
+    // the last category.
     if let Some(axis) = raw.axes.iter().find(|a| a.kind == 0 && a.axis_group == 0) {
         model.cat_axis_orientation = axis.reversed.then(|| "maxMin".into());
         model.val_axis_crosses = axis.max_cross.then(|| "max".into());
@@ -1349,6 +1584,11 @@ pub(crate) fn project_bounded(
     } else if let Some(axis) = raw.axes.iter().find(|a| a.kind == 0 && a.axis_group == 0) {
         date_axis_units(&mut model, &axis.dates, palette.date1904);
     }
+    let deleted = |kind| {
+        let mut axes = raw.axes.iter().filter(|axis| axis.axis_group == 0);
+        axes.any(|axis| axis.kind == kind && axis_deleted(axis))
+    };
+    (model.cat_axis_hidden, model.val_axis_hidden) = (deleted(0), deleted(1));
     // MS-XLS 2.4.327: authored Tick locations belong to their enclosing axis,
     // not to the chart or the other axis group. Preserve them in the existing
     // primary-axis renderer slots; a secondary/series axis cannot overwrite
@@ -1389,14 +1629,22 @@ pub(crate) fn project_bounded(
             let font = axis.font.and_then(|i| palette.font(raw, i));
             let axis_paint = paint(&axis.format, palette);
             let line_authored = axis_paint.line_hidden || axis_paint.line.is_some();
+            // Excel keeps the title of a deleted axis.
+            let title = raw.axis_titles.get(&(0, 7)).cloned();
+            let deleted = axis_deleted(axis);
+            let ticks = axis.ticks.filter(|_| !deleted);
+            let absent = if deleted { "none" } else { "out" };
             view.series_axis = Some(ChartThreeDSeriesAxis {
-                title: raw.axis_titles.get(&7).cloned(),
+                hidden: deleted && title.is_none(),
+                title,
                 orientation: axis.reversed.then(|| "maxMin".into()),
-                tick_label_pos: axis.ticks.map(|t| t.labels.into()),
+                tick_label_pos: ticks
+                    .map(|t| t.labels.into())
+                    .or_else(|| deleted.then(|| "none".into())),
                 tick_label_skip: axis.tick_label_skip,
                 tick_mark_skip: axis.tick_mark_skip,
-                major_tick_mark: axis.ticks.map_or("out", |t| t.major).into(),
-                minor_tick_mark: axis.ticks.map(|t| t.minor.into()),
+                major_tick_mark: ticks.map_or(absent, |t| t.major).into(),
+                minor_tick_mark: ticks.map(|t| t.minor.into()),
                 font_size_hpt: font.as_ref().map(|f| hpt(f.size_twips)),
                 font_bold: font.as_ref().map(|f| f.bold),
                 font_italic: font.as_ref().map(|f| f.italic),
@@ -1447,8 +1695,8 @@ pub(crate) fn project_bounded(
             model.cat_axis_font_face = face;
         }
     }
-    model.val_axis_title = raw.axis_titles.get(&2).cloned();
-    model.cat_axis_title = raw.axis_titles.get(&3).cloned();
+    model.val_axis_title = raw.axis_titles.get(&(0, 2)).cloned();
+    model.cat_axis_title = raw.axis_titles.get(&(0, 3)).cloned();
     if let Some(format) = raw.chart_format.as_ref() {
         // An empty verified ShapePropsStream on the chart area is automatic
         // formatting, and Excel writes that automatic chart area into the
