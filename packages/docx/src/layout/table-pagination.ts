@@ -34,6 +34,7 @@ import {
   projectedMergeRole,
   tablePrefixTracks,
   tableRowBoundaryFootprintsPt,
+  tableRowRuleInsetsPt,
   type TablePrefixTracks,
 } from './table.js';
 import { tableCellBlockPlacement } from './table-cell-placement.js';
@@ -4100,9 +4101,9 @@ function mergedCellHasMeasuredContent(
 
 /**
  * WORD_MERGED_CELL_PAGE_CUT: the merges whose rows go on past the page, or
- * went on from the page before. The rows of a merge are admitted by their own
- * tracks, so they are selected without that content; its last row alone holds
- * what the rows above it leave over.
+ * end on it with content taller than the row that opens them. The rows of a
+ * merge are admitted by their own tracks, so they are selected without that
+ * content; its last row alone holds what the rows above it leave over.
  */
 function mergedCellPageCut(
   source: RetainedTableAcquisition,
@@ -4127,18 +4128,22 @@ function mergedCellPageCut(
     if (heightPt > leftPt + EPSILON_PT) break;
     leftPt -= heightPt;
   }
-  const cut = merges.filter((merge) => merge.endRow >= cutRow);
-  // A merge that went on from the page before and ends here is admitted by its
-  // tracks as well: the row it goes on in holds only the start of its content.
-  const ended = cursor.mergedCells ? merges.filter((merge) => (
-    merge.rowIndex === cursor.rowIndex && merge.endRow < cutRow)) : [];
-  if (cut.length + ended.length === 0
-    || ![...cut, ...ended].every((merge) => mergedCellHasMeasuredContent(source, merge))) return null;
+  const open = merges.filter((merge) => merge.endRow >= cutRow);
+  const cut = open.every((merge) => mergedCellHasMeasuredContent(source, merge)) ? open : [];
+  // A merge that ends on the page is admitted by its tracks as well: its
+  // content stands beside all of its rows, not in the row that opens it.
+  const ended = merges.filter((merge) => {
+    const row = source.layout.rows[merge.rowIndex]!;
+    return merge.endRow < cutRow && row.contentHeightPt > row.heightPt + EPSILON_PT
+      && mergedCellHasMeasuredContent(source, merge);
+  });
+  if (cut.length + ended.length === 0) return null;
   const heightAbovePt = (merge: CutMerge): number => source.layout.rows
     .slice(merge.rowIndex, cutRow).reduce((sumPt, row) => sumPt + row.heightPt, 0);
   const selections = cut.map((merge) => {
     const cell = rows[merge.rowIndex]!.cells[merge.cellIndex]!;
-    const heightPt = heightAbovePt(merge) + (merge.rowIndex === cutRow ? leftPt : 0);
+    const heightPt = heightAbovePt(merge) + (merge.rowIndex === cutRow ? leftPt : 0)
+      - (sourceRowFootprintsPt(source)[merge.rowIndex] ?? 0);
     return selectMergedCell(source, cell, heightPt - cell.margins.topPt - cell.margins.bottomPt, context);
   });
   const pageRows = [...rows];
@@ -4148,8 +4153,10 @@ function mergedCellPageCut(
     pageRows[rowIndex] = { ...row, cells: row.cells.map((own, index) => (index === cellIndex ? cell : own)) };
     layoutRows[rowIndex] = { ...layoutRows[rowIndex]!, contentHeightPt: layoutRows[rowIndex]!.heightPt };
   };
-  if (ended.length > 0) {
-    layoutRows[cursor.rowIndex] = { ...layoutRows[cursor.rowIndex]!, contentHeightPt: layoutRows[cursor.rowIndex]!.heightPt };
+  for (const { rowIndex } of ended) {
+    // A merge beside it that keeps the earlier cut keeps the row's charge.
+    if (merges.some((merge) => merge.rowIndex === rowIndex && !cut.includes(merge) && !ended.includes(merge))) continue;
+    layoutRows[rowIndex] = { ...layoutRows[rowIndex]!, contentHeightPt: layoutRows[rowIndex]!.heightPt };
   }
   cut.forEach((merge, index) => {
     const cell = rows[merge.rowIndex]!.cells[merge.cellIndex]!;
@@ -4221,7 +4228,7 @@ function placeMergedCells(
     id: `${source.input.id}:merged-cells:${context.page.occurrenceId}`,
     rows: placed.map((row) => row.input),
   }, context.placement, context.services).layout.rows.map((row) => row.heightPt);
-  const footprints = tableRowBoundaryFootprintsPt({ ...source.input, rows: placed.map((row) => row.input) });
+  const rules = tableRowRuleInsetsPt({ ...source.input, rows: placed.map((row) => row.input) });
   const sumFrom = (values: readonly number[], from: number, to = values.length): number => (
     values.slice(from, to).reduce((sumPt, valuePt) => sumPt + valuePt, 0));
   // A row the page cuts goes on in the next fragment, so its merges reach the page end.
@@ -4237,7 +4244,7 @@ function placeMergedCells(
     }
     const selection = selectMergedCell(
       source, cell,
-      endPt - sumFrom(heights, 0, position) - sumFrom(footprints, position)
+      endPt - sumFrom(heights, 0, position) - (rules.top[position] ?? 0) - (rules.bottom.at(-1) ?? 0)
         - cell.margins.topPt - cell.margins.bottomPt,
       context,
     );
