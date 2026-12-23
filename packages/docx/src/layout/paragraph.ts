@@ -7756,10 +7756,9 @@ function acquireShapeTextBoxLayoutIn(
   // below then mirrors the block axis without swapping these insets. vert270
   // runs inline start/end from physical bottom to top, block from left.
   // WORD_TEXT_BOX_PHYSICAL_INSETS: a DrawingML text body's insets start at the
-  // inner edge of a painted outline (the visible-outline test of shapeStroke
-  // in shape-drawing-plan.ts); a legacy v:textbox keeps the bare insets.
-  const outlineHalfPt = !shape.vmlTextBox && shape.stroke && shape.strokeWidth && shape.strokeWidth > 0
-    ? shape.strokeWidth / 2 : 0;
+  // inner edge of the outline, painted or not; a legacy v:textbox keeps the
+  // bare insets.
+  const outlineHalfPt = shape.vmlTextBox ? 0 : Math.max(0, shape.strokeWidth ?? 0) / 2;
   const physicalInsets = {
     topPt: (shape.textInsetT ?? 0) + outlineHalfPt, rightPt: (shape.textInsetR ?? 0) + outlineHalfPt,
     bottomPt: (shape.textInsetB ?? 0) + outlineHalfPt, leftPt: (shape.textInsetL ?? 0) + outlineHalfPt,

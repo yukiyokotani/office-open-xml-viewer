@@ -2729,7 +2729,7 @@ pub struct ShapeRun {
     pub fill: Option<ShapeFill>,
     /// stroke hex. None = no stroke.
     pub stroke: Option<String>,
-    /// stroke width in pt.
+    /// stroke width in pt, also of an outline that is not painted.
     #[serde(skip_serializing_if = "is_zero_f64")]
     pub stroke_width: f64,
     /// Authored non-solid DrawingML line paint.
