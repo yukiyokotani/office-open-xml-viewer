@@ -248,6 +248,18 @@ describe('planLinearValueAxis (bounded automatic value-axis policy)', () => {
     ticks.forEach((tick, index) => expect(tick).toBeCloseTo(expected[index], 9));
   });
 
+  it.each([
+    [0, 1, 1, [0, 0.2, 0.4, 0.6, 0.8, 1]],
+    [20, 100, 100, [0, 20, 40, 60, 80, 100]],
+    // Word's labels on horizontal bars 360 pt wide.
+    [95, 103, 0.5, [0, 0.1, 0.2, 0.3, 0.4, 0.5]],
+    [95, 103, 0, [-1, -0.8, -0.6, -0.4, -0.2, 0]],
+    [95, 103, -110, [-230, -210, -190, -170, -150, -130, -110]],
+  ])('takes no finer unit on a horizontal axis: %d to %d up to %d', (dataMin, dataMax, explicitMax, expected) => {
+    const { majorTicks } = planLinearValueAxis({ dataMin, dataMax, explicitMax, axisLenPt: 290, orientation: 'horizontal' });
+    expect(majorTicks.map(tick => +tick.toFixed(9) + 0)).toEqual(expected);
+  });
+
   it('keeps an automatic end of an axis with independent ends on multiples of the unit', () => {
     const plan = { dataMin: 9, dataMax: 18, explicitMax: 25, independentEnds: true };
     expect(planLinearValueAxis(plan).min).toBe(0);

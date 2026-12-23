@@ -342,7 +342,11 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
     if (outside) [lo, hi] = [dataMin, dataMax];
     const from = explicitMin ?? lo;
     const to = explicitMax ?? hi;
-    autoMajor = oneEnd ? ceilingNiceStep(spanQuotient(from, to, 10)) : ceilingNiceStep(hi / 10 - lo / 10);
+    // A horizontal axis, whose rule needs the width of its labels, keeps the unit
+    // of the padded range, also with an authored end.
+    autoMajor = ceilingNiceStep(Math.max(
+      hi / 10 - lo / 10, oneEnd ? spanQuotient(from, to, 10) * (outside ? 1.05 : 1) : 0,
+    ));
     if (options.labelLinePt && positiveUnit(options.majorUnit) == null && to > from) {
       autoMajor = unitWithLabelRoom(
         ceilingNiceStep(spanQuotient(from, to, 10)), from, to, options.axisLenPt, options.labelLinePt, oneEnd,
