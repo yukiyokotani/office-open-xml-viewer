@@ -296,6 +296,12 @@ export interface DocxCompatProfile {
    */
   readonly justifiesWordSpacesOnly: boolean;
   /**
+   * Off for a producer setting `__plainTableRowPagination` (the OpenDocument
+   * reader), whose text keeps its breaks between Hangul syllables.
+   * @compatRule word-korean-word-breaks
+   */
+  readonly keepsKoreanWords: boolean;
+  /**
    * The document's default East Asian font is an East Asian font.
    * @compatRule word-justified-stretch-order
    * @compatRule word-latin-line-end-room
@@ -554,6 +560,7 @@ export function buildDocxCompatProfile(
     gridLineWrapBandExcludesTrailingLeading: mode15,
     lineEndJustificationBeforeMode15: !mode15,
     justifiesWordSpacesOnly: wordKinsokuLanguage(settings?.eastAsiaLanguage) === 'ko-KR',
+    keepsKoreanWords: settings?.__plainTableRowPagination !== true,
     eastAsianDefaultFont: settings?.__eastAsianDefaultFont === true,
     thaiDistributeProportionalSpread: preMode15,
     kashidaLineFitMode15: mode15,

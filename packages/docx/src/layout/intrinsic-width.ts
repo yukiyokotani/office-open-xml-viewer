@@ -354,6 +354,7 @@ export function mergeCompatibleTextSegments(
       // spacing, which its advance floor reads (condensedSpacingMayFloor).
       && previous.balancedRunSpacingPt === segment.balancedRunSpacingPt
       && previous.topLinePunct === segment.topLinePunct
+      && previous.wholeWord === segment.wholeWord
       // A kerned seam beside U+0020 keeps the WORD_KERNED_SPACE_PAIRS ownership
       // of bounded lines, where the line breaker acquires it between pieces:
       // slot-by-slot shaping of a merged string would drop a font-slot seam
@@ -531,6 +532,8 @@ function measureTextRange(
       ));
       widthPt += boundaryAdapter.wordBoundaryAdvance(previousCandidate, candidate);
     }
+    // The automatic gap inside a word of WORD_KOREAN_WORD_BREAKS.
+    if (previousCandidate && (previousCandidate.wholeWord || candidate.wholeWord)) widthPt += candidate.autoSpaceBeforePt ?? 0;
     previousCandidate = candidate;
     const measureCandidate = (measured: LayoutTextSeg): number => {
       // WORD_CONDENSED_SPACING_ADVANCE_FLOOR needs each cluster's advance.
@@ -937,6 +940,7 @@ export function measureParagraphIntrinsicWidths(
   const builtSegments = buildSegments(paragraph.runs, {
     ...environment,
     closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context),
+    koreanWords: compatOf(environment).keepsKoreanWords && context.wordWrap !== false,
     characterSpacingKeepsPunctuationCells:
       wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.alignment),
     punctuationCompressionOnDemand: wordPunctuationOnDemand(

@@ -473,6 +473,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   explicitBreaks?: import('./text-break-window.js').TextBreakWindow;
   /** This source seam follows a legal ordinary-hyphen or URL break. */
   explicitBreakBefore?: true;
+  /** WORD_KOREAN_WORD_BREAKS: the text holds characters that isCjkBreakChar
+   * lets a line end between, but breaks as a Latin word does. */
+  wholeWord?: true;
   /** The §17.3.2.20 language ranges of the text sequence this segment's
    * piece belongs to (text-sequence.ts SequenceLanguages), present only where
    * the piece crosses ranges. A language seam is never a segment boundary:
@@ -1054,6 +1057,8 @@ export interface LineLayoutEnvironment {
   readonly closingPairAdvanceAdmitted?: boolean;
   /** The paragraph's lines share the allocation of its ruby. */
   readonly paragraphHasRuby?: boolean;
+  /** WORD_KOREAN_WORD_BREAKS keeps the paragraph's Korean words whole. */
+  readonly koreanWords?: boolean;
   /** The paragraph's own run properties, for a break in a paragraph without text. */
   readonly paragraphRun?: Pick<DocxTextRun, 'fontSize' | 'fontFamily' | 'fontFamilyEastAsia'>;
   /** WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS for this

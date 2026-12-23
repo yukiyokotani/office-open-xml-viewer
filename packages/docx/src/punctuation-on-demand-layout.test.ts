@@ -395,6 +395,27 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
     }
   }, 30_000);
 
+  it('takes nothing from 、 。 and ・ of a Korean run', () => {
+    // A line 2pt too wide, without spaces: only its mark can give way.
+    const first = (mark: string, lang: string) => {
+      const node = layout(paragraph(run10(`甲甲甲甲甲${mark}甲甲甲甲甲甲甲甲甲乙丙丙丙`).replace('"ja-JP"', `"${lang}"`),
+        { bandPt: 158, pPr: '<w:wordWrap w:val="0"/>' }), '', settings())[0]!.layers.body.find((item) => item.kind === 'paragraph');
+      if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+      return node.lines[0]!.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join('').at(-1);
+    };
+    narrowLatin = true;
+    inkEndsEarly = /[、。，．）」』】〕〉》]$/u;
+    try {
+      for (const mark of '、。・，．：；）」』】〕〉》（「『【〔〈《') {
+        expect(first(mark, 'ja-JP'), mark).toBe('乙');
+        expect(first(mark, 'ko-KR'), mark).toBe('、。・'.includes(mark) ? '甲' : '乙');
+      }
+    } finally {
+      narrowLatin = false;
+      inkEndsEarly = /[、）]$/u;
+    }
+  });
+
   it('sets up prefix facts only where a mark can compress', () => {
     // One 、 opens a paragraph of 2000 ideographs, 20 to a line: the lines
     // after the first hold no mark, so their unit and split checks skip the

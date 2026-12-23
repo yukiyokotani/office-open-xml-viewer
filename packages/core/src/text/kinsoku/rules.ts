@@ -137,10 +137,10 @@ export const DEFAULT_KINSOKU_RULES: KinsokuRules = resolveKinsokuRules();
  * kana, ー, ｰ, ‐, –, —, 〜, ～, ／, ゠, 〻, 〙, 〟, ｠, », ‼, ⁇, ', ", «, ‹, „,
  * ＃, #, @ and €; in ja-JP also 〗 and ›.
  *
- * `perCharacter`: whether the table also applies between two characters
- * with no space between them. Korean applies its table only at spaces
- * (measured: every mark may begin a line after a kana in ko-KR documents);
- * the other three languages apply it on both paths.
+ * Every table applies between two characters and across spaces. Korean text
+ * itself breaks only at spaces (the DOCX WORD_KOREAN_WORD_BREAKS), so there
+ * its table shows between characters with w:wordWrap off and in text of
+ * another language.
  * ------------------------------------------------------------------ */
 
 /** A language whose kinsoku table Word carries (§17.15.1.58 `w:lang`). */
@@ -151,29 +151,24 @@ export interface WordKinsokuTable {
   readonly start: string;
   /** Characters that may not end a line (the §17.15.1.58 role). */
   readonly end: string;
-  readonly perCharacter: boolean;
 }
 
 export const WORD_KINSOKU_TABLES: Readonly<Record<WordKinsokuLanguage, WordKinsokuTable>> = Object.freeze({
   'ja-JP': Object.freeze({
     start: '!%),.:;?]}¢°’”‰′″℃、。々〉》」』】〕゛゜ゝゞ・ヽヾ！％），．：；？］｝｡｣､･ﾞﾟ￠◽◾',
     end: '$([\\{£¥‘“〈《「『【〔＄（［｛｢￡￥',
-    perCharacter: true,
   }),
   'zh-CN': Object.freeze({
     start: '!%),.:;>?]}¢¨°·ˇˉ―‖’”…‰′″›℃、。〃〉》」』】〕〗〞︶︺︾﹀﹄﹚﹜﹞！＂％＇），．：；？］｀｜｝～￠◽◾',
     end: '$([{£¥‘“〈《「『【〔〖〝﹙﹛﹝＄（［｛￡￥',
-    perCharacter: true,
   }),
   'zh-TW': Object.freeze({
     start: '!),.:;?]}¢·’”•‥…‧′╴、。〉》」』】〕〞︰︱︳︴︶︸︺︼︾﹀﹂﹄﹏﹐﹑﹒﹔﹕﹖﹗﹚﹜﹞！），．：；？］｜｝､◽◾',
     end: '([{£¥‘“‵〈《「『【〔〝︵︷︹︻︽︿﹁﹃﹙﹛﹝（｛',
-    perCharacter: true,
   }),
   'ko-KR': Object.freeze({
     start: '!%),.:;?]}¢°’”′″℃〉》」』】〕！％），．：；？］｝￠◽◾',
     end: '$([\\{£¥‘“〈《「『【〔＄（［｛￡￥￦',
-    perCharacter: false,
   }),
 });
 
@@ -196,7 +191,6 @@ export interface WordKinsokuCustomTable {
   readonly val: string;
 }
 
-const EMPTY_CODE_POINTS: ReadonlySet<number> = new Set();
 const wordRulesCache = new Map<string, KinsokuRules>();
 
 /** Word's {@link KinsokuRules} for a document.
@@ -206,9 +200,7 @@ const wordRulesCache = new Map<string, KinsokuRules>();
  *    language, and then replaces that direction's table entirely (measured:
  *    a ja-JP start table holding only 」 lets `)`, `.`, `%`, `¢` begin a line
  *    after a space; an en-US table in a document without an East Asian
- *    language changes nothing). A Korean custom table keeps the Korean
- *    reach, at spaces only (unmeasured: the measured Korean reach of the
- *    default table).
+ *    language changes nothing).
  *  Rules without a custom table are shared per language and `enabled`. */
 export function resolveWordKinsokuRules(settings: {
   readonly eastAsiaLanguage?: string;
@@ -228,14 +220,14 @@ export function resolveWordKinsokuRules(settings: {
   const key = customStart === undefined && customEnd === undefined ? `${language}:${enabled}` : undefined;
   let rules = key === undefined ? undefined : wordRulesCache.get(key);
   if (!rules) {
-    const spacedStart = codePointSet(customStart ?? table.start);
-    const spacedEnd = codePointSet(customEnd ?? table.end);
+    const lineStartForbidden = codePointSet(customStart ?? table.start);
+    const lineEndForbidden = codePointSet(customEnd ?? table.end);
     rules = Object.freeze({
       enabled,
-      lineStartForbidden: table.perCharacter ? spacedStart : EMPTY_CODE_POINTS,
-      lineEndForbidden: table.perCharacter ? spacedEnd : EMPTY_CODE_POINTS,
-      spacedLineStartForbidden: spacedStart,
-      spacedLineEndForbidden: spacedEnd,
+      lineStartForbidden,
+      lineEndForbidden,
+      spacedLineStartForbidden: lineStartForbidden,
+      spacedLineEndForbidden: lineEndForbidden,
     });
     if (key !== undefined) wordRulesCache.set(key, rules);
   }
