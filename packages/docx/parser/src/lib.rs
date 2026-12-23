@@ -407,9 +407,9 @@ impl DocxArchive {
                 .expect("document cursor checked above");
             let unit =
                 if let Some(cursor) = state.cursor.as_mut() {
-                    let admits_final_view =
-                        state.accepted_json_bytes <= docx_retained_model_json_limit() / 2;
-                    cursor.next_unit(&mut self.archive, admits_final_view)?
+                    let room =
+                        docx_retained_model_json_limit().saturating_sub(state.accepted_json_bytes);
+                    cursor.next_unit(&mut self.archive, room)?
                 } else {
                     parser::StreamedDocumentUnit::Complete {
                         document: Box::new(state.degraded_terminal.take().ok_or_else(|| {

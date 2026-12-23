@@ -33,6 +33,11 @@
 //! - A table without a remaining row is absent, and what stood on both sides
 //!   of it becomes adjacent.
 //!
+//! Two measured details are left out, each seen in one export only: Word adds
+//! up the space on both sides of a table that disappeared instead of taking
+//! the larger one, and the paragraph kept after a nested table at the end of a
+//! cell has its own properties.
+//!
 //! What the final view drops still marks a place: deletions, bookmarks and
 //! comment ranges of a dropped row or paragraph move to the paragraph that
 //! follows (at the end of a story, the one before), so that a revision, a
@@ -233,11 +238,124 @@ enum StoryEnd {
     Note,
 }
 
+/// The namespaces in scope at an element, by prefix.
+type Scope = Vec<(Option<String>, String)>;
+
+fn scope_of(element: Node) -> Scope {
+    element
+        .namespaces()
+        .filter(|namespace| namespace.name() != Some("xml"))
+        .map(|namespace| {
+            (
+                namespace.name().map(str::to_string),
+                namespace.uri().to_string(),
+            )
+        })
+        .collect()
+}
+
+fn lookup<'a>(scope: &'a Scope, prefix: Option<&str>) -> Option<&'a str> {
+    scope
+        .iter()
+        .find(|(name, _)| name.as_deref() == prefix)
+        .map(|(_, uri)| uri.as_str())
+}
+
+/// Elements that move to another paragraph. One scope serves all of them;
+/// written on every element, the namespaces of a Word document would weigh far
+/// more than the elements.
+#[derive(Default)]
+struct Moved {
+    xml: String,
+    scope: Scope,
+}
+
+impl Moved {
+    fn is_empty(&self) -> bool {
+        self.xml.is_empty()
+    }
+
+    fn push(&mut self, element: Node, source: &str) {
+        if self.xml.is_empty() {
+            self.scope = scope_of(element);
+        }
+        let same = element
+            .namespaces()
+            .filter(|namespace| namespace.name() != Some("xml"))
+            .map(|namespace| (namespace.name(), namespace.uri()))
+            .eq(self
+                .scope
+                .iter()
+                .map(|(name, uri)| (name.as_deref(), uri.as_str())));
+        if same {
+            self.xml.push_str(source);
+        } else {
+            push_self_contained(&mut self.xml, element, source);
+        }
+    }
+
+    fn append(&mut self, other: Moved) {
+        if self.xml.is_empty() {
+            *self = other;
+        } else if self.scope == other.scope {
+            self.xml.push_str(&other.xml);
+        } else {
+            self.xml.push_str(&other.into_children(&Scope::new(), None));
+        }
+    }
+
+    /// The elements as children of an element with `scope`. Prefixes that are
+    /// free there go to `declarations`, for that element's start tag; without
+    /// one, each element declares its own namespaces.
+    fn into_children(self, scope: &Scope, declarations: Option<&mut String>) -> String {
+        let free = |prefix: &Option<String>| {
+            declarations.is_some() && prefix.is_some() && lookup(scope, prefix.as_deref()).is_none()
+        };
+        let fits = lookup(scope, None) == lookup(&self.scope, None)
+            && self
+                .scope
+                .iter()
+                .all(|(prefix, uri)| free(prefix) || lookup(scope, prefix.as_deref()) == Some(uri));
+        if fits {
+            if let Some(declarations) = declarations {
+                for (prefix, uri) in &self.scope {
+                    if lookup(scope, prefix.as_deref()).is_none() {
+                        push_declaration(declarations, prefix.as_deref(), uri);
+                    }
+                }
+            }
+            return self.xml;
+        }
+        let mut wrapped = String::from("<moved");
+        for (prefix, uri) in &self.scope {
+            push_declaration(&mut wrapped, prefix.as_deref(), uri);
+        }
+        wrapped.push('>');
+        wrapped.push_str(&self.xml);
+        wrapped.push_str("</moved>");
+        let mut out = String::new();
+        if let Ok(document) = parse_guarded(&wrapped) {
+            for child in document.root_element().children() {
+                push_self_contained(&mut out, child, &wrapped[child.range()]);
+            }
+        }
+        out
+    }
+}
+
+fn push_declaration(out: &mut String, prefix: Option<&str>, uri: &str) {
+    let uri = escape_attribute(uri);
+    match prefix {
+        Some(prefix) => out.push_str(&format!(r#" xmlns:{prefix}="{uri}""#)),
+        None => out.push_str(&format!(r#" xmlns="{uri}""#)),
+    }
+}
+
 /// Paragraphs with a deleted mark, waiting for the paragraph they join.
 #[derive(Default)]
 struct Pending {
-    /// Their content without `w:pPr`; each element names its namespaces.
-    content: String,
+    /// Their content without `w:pPr`.
+    content: Moved,
     shown: bool,
     /// The last such paragraph's `w:pPr`.
     properties: String,
@@ -253,8 +371,8 @@ struct Story {
     has_block: bool,
     /// Whether the last block written ended a section.
     after_section: bool,
-    /// The end tag of the last block written, where that is a paragraph.
-    paragraph_end: Option<String>,
+    /// The `w:sectPr` of the paragraphs joined.
+    dropped_sections: Vec<String>,
     /// The first written paragraph's `w:pPr` (of a first table: its first
     /// cell's), read when this story is a cell before which kept text stands.
     first_properties: Option<String>,
@@ -267,7 +385,7 @@ impl Story {
             pending: Pending::default(),
             has_block: false,
             after_section: false,
-            paragraph_end: None,
+            dropped_sections: Vec::new(),
             first_properties: None,
         }
     }
@@ -281,8 +399,8 @@ impl Story {
     }
 
     /// Write what is left when no further block follows. `out` ends with the
-    /// last block written.
-    fn finish(&mut self, out: &mut String) {
+    /// last block written; `scope`: the namespaces known at its last paragraph.
+    fn finish(&mut self, out: &mut String, scope: &Scope) {
         let pending = std::mem::take(&mut self.pending);
         let empty = !self.has_block || self.after_section;
         let needs = match self.end {
@@ -290,10 +408,8 @@ impl Story {
             _ => pending.shown || (empty && pending.paragraph),
         };
         if !needs {
-            if let Some(end) = self.paragraph_end.as_deref() {
-                if out.ends_with(end) {
-                    out.insert_str(out.len() - end.len(), &pending.content);
-                }
+            if self.has_block && !pending.content.is_empty() {
+                append_to_last_paragraph(out, pending.content.into_children(scope, None));
             }
             return;
         }
@@ -304,16 +420,48 @@ impl Story {
             }
             StoryEnd::Note => pending.properties,
         };
-        push_paragraph(out, &properties, &pending.content);
+        push_paragraph(out, &properties, pending.content);
         self.wrote_paragraph(|| properties);
     }
 }
 
-fn push_paragraph(out: &mut String, properties: &str, content: &str) {
-    out.push_str(&format!(r#"<w:p xmlns:w="{W_NS}">"#));
-    out.push_str(properties);
-    out.push_str(content);
-    out.push_str("</w:p>");
+fn push_paragraph(out: &mut String, properties: &str, content: Moved) {
+    let scope = vec![(Some("w".to_string()), W_NS.to_string())];
+    let mut declarations = String::new();
+    let content = content.into_children(&scope, Some(&mut declarations));
+    out.push_str(&format!(
+        r#"<w:p xmlns:w="{W_NS}"{declarations}>{properties}{content}</w:p>"#
+    ));
+}
+
+/// Add `content` at the end of the paragraph that ends `out`: the last block,
+/// or the last paragraph of the last cell where that is a table (every cell
+/// ends with a paragraph, §17.4.65).
+fn append_to_last_paragraph(out: &mut String, content: String) {
+    let mut end = out.trim_end().len();
+    while let Some(start) = out[..end].rfind('<') {
+        let tag = &out[start..end];
+        let name = tag
+            .trim_start_matches(['<', '/'])
+            .split(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
+            .next()
+            .unwrap_or_default();
+        let closes = tag.starts_with("</");
+        match name.rsplit(':').next() {
+            Some("p") if closes => return out.insert_str(start, &content),
+            Some("p") => {
+                if let Some(open) = tag.strip_suffix("/>") {
+                    let grown = format!("{open}>{content}</{name}>");
+                    out.replace_range(start..end, &grown);
+                }
+                return;
+            }
+            Some("tc" | "tr" | "tbl" | "sdtContent" | "sdt" | "customXml") if closes => {}
+            _ if tag.ends_with("/>") => {}
+            _ => return,
+        }
+        end = out[..start].trim_end().len();
+    }
 }
 
 fn escape_attribute(value: &str) -> String {
@@ -417,7 +565,7 @@ impl Source<'_> {
         for child in node.children() {
             self.block(child, story, out);
         }
-        story.finish(out);
+        story.finish(out, &Scope::new());
         out.push_str(&close);
     }
 
@@ -480,11 +628,16 @@ impl Source<'_> {
                 }
                 let mut content = String::new();
                 self.nested(child, &mut content);
-                push_self_contained(&mut pending.content, child, &content);
+                pending.content.push(child, &content);
                 pending.shown |= is_shown(child);
             }
             pending.properties = self.properties(properties);
             pending.paragraph = true;
+            if let Some(section) = properties.and_then(|properties| child_w(properties, "sectPr")) {
+                let mut own = String::new();
+                push_self_contained(&mut own, section, self.raw(section));
+                story.dropped_sections.push(own);
+            }
             return;
         }
         let pending = std::mem::take(&mut story.pending);
@@ -492,18 +645,23 @@ impl Source<'_> {
             self.nested(node, out);
         } else {
             let (open, close) = self.tags(node);
-            out.push_str(&open);
+            let mut declarations = String::new();
+            let content = pending
+                .content
+                .into_children(&scope_of(node), Some(&mut declarations));
+            out.push_str(&open[..open.len() - 1]);
+            out.push_str(&declarations);
+            out.push('>');
             if let Some(properties) = properties {
                 out.push_str(self.raw(properties));
             }
-            out.push_str(&pending.content);
+            out.push_str(&content);
             for child in node.children().filter(|child| Some(*child) != properties) {
                 self.nested(child, out);
             }
             out.push_str(&close);
         }
         story.wrote_paragraph(|| self.properties(properties));
-        story.paragraph_end = Some(self.tags(node).1).filter(|end| out.ends_with(end.as_str()));
         story.after_section =
             properties.is_some_and(|properties| child_w(properties, "sectPr").is_some());
     }
@@ -519,14 +677,14 @@ impl Source<'_> {
     fn table(&self, node: Node, story: &mut Story, out: &mut String) {
         let mut table = String::new();
         let mut first_cell = None;
-        let mut dropped = String::new();
+        let mut dropped = Moved::default();
         if may_delete_structure(self.raw(node)) {
             let mut rows = 0usize;
             self.rewrite(node, &mut table, |child, out| {
                 self.row_level(child, &mut rows, &mut first_cell, &mut dropped, out)
             });
             if rows == 0 && !children_w_flat(node, "tr").is_empty() {
-                story.pending.content.push_str(&dropped);
+                story.pending.content.append(dropped);
                 return;
             }
         } else {
@@ -541,14 +699,13 @@ impl Source<'_> {
         if story.pending.shown {
             let pending = std::mem::take(&mut story.pending);
             let properties = properties_before_table(first_cell.as_deref().unwrap_or_default());
-            push_paragraph(out, &properties, &pending.content);
+            push_paragraph(out, &properties, pending.content);
             story.wrote_paragraph(|| properties);
         }
         story.pending.paragraph = false;
-        story.pending.content.push_str(&dropped);
+        story.pending.content.append(dropped);
         out.push_str(&table);
         story.wrote_paragraph(|| first_cell.unwrap_or_default());
-        story.paragraph_end = None;
     }
 
     /// A child of a table, or of a wrapper around rows.
@@ -557,7 +714,7 @@ impl Source<'_> {
         node: Node,
         rows: &mut usize,
         first_cell: &mut Option<String>,
-        dropped: &mut String,
+        dropped: &mut Moved,
         out: &mut String,
     ) {
         if named(node, "tr") {
@@ -568,7 +725,7 @@ impl Source<'_> {
                 for place in places.filter(|child| marks_a_place(*child)) {
                     let mut content = String::new();
                     self.nested(place, &mut content);
-                    push_self_contained(dropped, place, &content);
+                    dropped.push(place, &content);
                 }
             } else {
                 *rows += 1;
@@ -754,9 +911,6 @@ impl ResolvedBlocks {
             if block.local_name != "sectPr" {
                 self.story.has_block = true;
                 self.story.after_section = block.local_name == "p" && xml.contains("sectPr");
-                self.story.paragraph_end = (block.local_name == "p")
-                    .then(|| xml.rfind("</").map(|end| xml[end..].to_string()))
-                    .flatten();
             }
             self.push(block);
             self.written_after.push(self.written);
@@ -771,17 +925,12 @@ impl ResolvedBlocks {
             self.written_after.push(self.written);
             return Ok(());
         }
-        if block.local_name == "p" && mark_is_deleted(root) {
-            if let Some(section) =
-                child_w(root, "pPr").and_then(|properties| child_w(properties, "sectPr"))
-            {
-                let mut out = String::new();
-                push_self_contained(&mut out, section, &xml[section.range()]);
-                self.dropped_sections.push((self.written, out));
-            }
-        }
         let mut out = String::new();
         Source { xml }.block(root, &mut self.story, &mut out);
+        let before = self.written;
+        let sections = self.story.dropped_sections.drain(..);
+        self.dropped_sections
+            .extend(sections.map(|section| (before, section)));
         if out == xml {
             drop(document);
             self.push(block);
@@ -801,7 +950,15 @@ impl ResolvedBlocks {
                 .map_err(|error| format!("projected block is not UTF-8: {error}"))?;
         }
         let written = out.len();
-        self.story.finish(&mut out);
+        let mut scope = Scope::new();
+        if !self.story.pending.content.is_empty() {
+            // `out` is empty where the body has no block before its end.
+            if let Ok(document) = parse_guarded(&out) {
+                let mut paragraphs = document.descendants().filter(|node| named(*node, "p"));
+                scope = paragraphs.next_back().map(scope_of).unwrap_or_default();
+            }
+        }
+        self.story.finish(&mut out, &scope);
         if let Some(block) = last.as_mut() {
             // Either the paragraph grew or a new one follows it.
             if !out.as_bytes().starts_with(&block.xml) {
@@ -929,7 +1086,7 @@ mod tests {
         bytes
     }
 
-    fn views_with(body: &str, parts: &[(&str, &str, &str)], admits: bool) -> Views {
+    fn views_with(body: &str, parts: &[(&str, &str, &str)], room: u64) -> Views {
         let bytes = package(body, parts);
         let mut zip = open_zip(bytes.clone()).unwrap();
         let mut cursor = DocxViewsCursor::start(&mut zip)
@@ -938,7 +1095,7 @@ mod tests {
         let (mut markup, mut finished) = (Vec::new(), Vec::new());
         let mut finished_document = None;
         let markup = loop {
-            match cursor.next_unit(&mut zip, admits).unwrap() {
+            match cursor.next_unit(&mut zip, room).unwrap() {
                 StreamedDocumentUnit::Body { body } => markup.extend(body),
                 StreamedDocumentUnit::FinalViewBody { body } => finished.extend(body),
                 StreamedDocumentUnit::FinalViewComplete { mut document } => {
@@ -960,7 +1117,7 @@ mod tests {
     }
 
     fn views(body: &str) -> Views {
-        views_with(body, &[], true)
+        views_with(body, &[], u64::MAX)
     }
 
     /// `indent:number text` of each paragraph, `[rows]` of each table. Runs of
@@ -1170,7 +1327,7 @@ mod tests {
                 ("header", "header1", &header),
                 ("footnotes", "footnotes", &notes),
             ],
-            true,
+            u64::MAX,
         );
         let finished = views.finished.unwrap();
         let header = &finished["headers"]["default"]["body"];
@@ -1208,7 +1365,7 @@ mod tests {
             )
             + &ends("", "")
             + &section("");
-        let finished = views_with(&body, &[("header", "header1", &header)], true)
+        let finished = views_with(&body, &[("header", "header1", &header)], u64::MAX)
             .finished
             .unwrap();
         let headers: Vec<bool> = finished["body"]
@@ -1222,10 +1379,61 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_section_in_a_content_control_gives_its_header_too() {
+        let header = r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p/></w:hdr>"#;
+        let body = format!(
+            r#"<w:sdt><w:sdtContent><w:p><w:pPr>{DEL}<w:sectPr><w:headerReference w:type="default" r:id="r_header1"/></w:sectPr></w:pPr></w:p>{}</w:sdtContent></w:sdt><w:sectPr/>"#,
+            p(100, "", &run("a"))
+        );
+        let finished = views_with(&body, &[("header", "header1", header)], u64::MAX)
+            .finished
+            .unwrap();
+        assert!(finished["headers"]["default"].is_object());
+    }
+
+    #[test]
     fn a_document_too_large_for_two_models_keeps_one() {
-        let views = views_with(&(gone("a") + &p(100, "", &run("b"))), &[], false);
-        assert!(views.finished.is_none());
-        assert_eq!(outline(&views.markup["body"]).len(), 2);
+        let body = gone("a") + &p(100, "", &run("b"));
+        let whole = serde_json::to_string(&views(&body).markup).unwrap().len() as u64;
+        for room in [0, whole / 2] {
+            let views = views_with(&body, &[], room);
+            assert!(views.finished.is_none());
+            assert_eq!(outline(&views.markup["body"]).len(), 2);
+        }
+    }
+
+    #[test]
+    fn what_a_dropped_end_marks_moves_to_the_paragraph_before_it() {
+        let end = p(100, DEL, &deleted("gone"));
+        for before in [
+            table(&row("", &p(100, "", &run("a")))),
+            table(&row("", "<w:p/>")),
+            "<w:p/>".to_string(),
+            format!(
+                "<w:sdt><w:sdtContent>{}</w:sdtContent></w:sdt>",
+                p(100, "", &run("a"))
+            ),
+        ] {
+            let finished = views(&(before + &end)).finished.unwrap();
+            let body = finished["body"].as_array().unwrap();
+            assert_eq!(body.len(), 1);
+            assert!(body[0].to_string().contains("deletion"), "{}", body[0]);
+        }
+    }
+
+    #[test]
+    fn moved_content_does_not_repeat_the_namespaces_of_its_block() {
+        use super::*;
+        let namespaces: String = (0..30)
+            .map(|n| format!(r#" xmlns:n{n}="urn:n{n}""#))
+            .collect();
+        let xml = format!(
+            r#"<w:hdr xmlns:w="{W_NS}"{namespaces}>{}{}</w:hdr>"#,
+            gone("x").repeat(50),
+            p(100, "", &run("b"))
+        );
+        let out = RevisionView::Final.story_part(xml.clone());
+        assert!(out.len() < xml.len());
     }
 
     #[test]

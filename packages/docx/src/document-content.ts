@@ -429,6 +429,26 @@ export function* docxRenderedTextUsages(
   }
   yield* reservedSeparatorUsages(doc, collection);
   yield* selectedSeparatorUsages(doc, collection);
+  yield* finalViewUsages.get(doc) ?? [];
+}
+
+const finalViewUsages = new WeakMap<DocxDocumentModel, readonly DocxRenderedTextUsage[]>();
+
+/** Fonts are prepared once for both views, from `doc`, the markup view's
+ * model. Where the final view has a model of its own (layout/final-view-
+ * source.ts), a run of a joined paragraph takes the next paragraph's style, so
+ * it can ask for a face that no run of `doc` names. Record the usages of every
+ * block of `final` that has no equal in `doc`, before `final` is consumed. */
+export function recordFinalViewUsages(doc: DocxDocumentModel, final: DocxDocumentModel): void {
+  function* blocks(model: DocxDocumentModel): Generator<readonly DocxRenderedTextUsage[]> {
+    for (const element of model.body ?? []) yield [...bodyUsages([element], 'font-demand')];
+    yield [...docxRenderedTextUsages({ ...model, body: [] }, 'font-demand')];
+  }
+  const known = new Set<string>();
+  for (const usages of blocks(doc)) known.add(JSON.stringify(usages));
+  const added: DocxRenderedTextUsage[] = [];
+  for (const usages of blocks(final)) if (!known.has(JSON.stringify(usages))) added.push(...usages);
+  finalViewUsages.set(doc, added);
 }
 
 /** Unique authored families in first-rendered-use order. */

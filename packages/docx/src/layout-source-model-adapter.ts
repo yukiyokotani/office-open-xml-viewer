@@ -1,3 +1,4 @@
+import { recordFinalViewUsages } from './document-content.js';
 import { attachFinalViewSource } from './layout/final-view-source.js';
 import type { DocParagraph, DocRun, DocxDocumentModel, HeadersFooters } from './types.js';
 import { docxRenderedFontFamilies } from './document-content.js';
@@ -488,7 +489,10 @@ export function layoutSourceModelAdapterFromOwnedModel(
   const normalizedPublic = normalizeOwnedInternalDocumentModel(compatibleDocumentModel(publicInput));
   const normalizedPrivate = normalizeOwnedInternalDocumentModel(compatibleDocumentModel(ownedLayoutInput));
   const adapter = buildLayoutSourceModelAdapter(normalizedPublic, normalizedPrivate, true, publicInput, capabilities);
-  if (ownedFinalView) attachFinalViewSource(adapter.source, layoutSourceStoreFromOwnedModel(ownedFinalView));
+  if (ownedFinalView) {
+    recordFinalViewUsages(adapter.document, ownedFinalView);
+    attachFinalViewSource(adapter.source, layoutSourceStoreFromOwnedModel(ownedFinalView));
+  }
   return adapter;
 }
 

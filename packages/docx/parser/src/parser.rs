@@ -2392,12 +2392,20 @@ impl DocxBodyCursor {
 }
 
 /// Both views of one document as one stream of units: the markup view's body,
-/// then, only when a tracked deletion removes a paragraph mark or a row
-/// (`final_view`), the final view's body and document, and last the markup
-/// view's document.
+/// then, only when a tracked deletion removes a paragraph mark, a row or a
+/// break (`final_view`), the final view's body and document, and last the
+/// markup view's document.
+///
+/// Library policy: the final view never keeps a document from opening. Where
+/// its model does not fit the hard ceilings beside the markup view's, or its
+/// parse fails, its document is not sent. The receiver then ignores the blocks
+/// it has, and both views lay out the markup view's blocks.
+/// Only a package limit that the archive has latched still ends the load.
 pub(crate) struct DocxViewsCursor {
     markup: DocxBodyCursor,
-    markup_document: Option<Box<Document>>,
+    /// The markup view's document and its JSON bytes, while the final view is
+    /// sent before it.
+    markup_document: Option<(Box<Document>, u64)>,
     final_view: Option<DocxBodyCursor>,
 }
 
@@ -2410,49 +2418,77 @@ impl DocxViewsCursor {
         })
     }
 
-    /// `admits_final_view`: whether a second model as large as the one sent so
-    /// far fits the retained model's hard ceiling. Library policy: a document
-    /// too large for two models still opens, and its final view keeps the
-    /// deleted marks and rows.
+    /// `room`: the JSON bytes the retained model may still grow by.
     pub(crate) fn next_unit(
         &mut self,
         zip: &mut Zip,
-        admits_final_view: bool,
+        room: u64,
     ) -> Result<StreamedDocumentUnit, String> {
         if self.markup_document.is_none() {
             let unit = self.markup.next_unit(zip)?;
-            let StreamedDocumentUnit::Complete { document } = unit else {
+            if !matches!(unit, StreamedDocumentUnit::Complete { .. })
+                || !self.markup.needs_final_view()
+            {
                 return Ok(unit);
-            };
-            if !admits_final_view || !self.markup.needs_final_view() {
-                return Ok(StreamedDocumentUnit::Complete { document });
             }
-            self.markup_document = Some(document);
-            self.final_view = Some(
-                DocxBodyCursor::start_final_view(zip, Rc::clone(&self.markup.paired_moves))
-                    .map_err(|failure| failure.error)?,
-            );
+            let bytes = json_bytes(&unit)?;
+            if let StreamedDocumentUnit::Complete { document } = unit {
+                self.markup_document = Some((document, bytes));
+            }
+            self.final_view =
+                DocxBodyCursor::start_final_view(zip, Rc::clone(&self.markup.paired_moves)).ok();
         }
         if let Some(cursor) = self.final_view.as_mut() {
-            return Ok(match cursor.next_unit(zip)? {
-                StreamedDocumentUnit::Complete { mut document } => {
+            let reserved = self.markup_document.as_ref().map_or(0, |(_, bytes)| *bytes);
+            let (unit, ceiling) = match cursor.next_unit(zip) {
+                Ok(StreamedDocumentUnit::Body { body }) => (
+                    Some(StreamedDocumentUnit::FinalViewBody { body }),
+                    ooxml_common::resource::HARD_MAX_DOCX_BODY_CHUNK_JSON_BYTES,
+                ),
+                Ok(StreamedDocumentUnit::Complete { mut document }) => {
                     self.final_view = None;
                     // Revisions and diagnostics describe the source; the
                     // markup view's document reports them.
                     document.revisions = Vec::new();
                     document.diagnostics = Vec::new();
-                    StreamedDocumentUnit::FinalViewComplete { document }
+                    (
+                        Some(StreamedDocumentUnit::FinalViewComplete { document }),
+                        ooxml_common::resource::HARD_MAX_DOCX_BOOTSTRAP_JSON_BYTES,
+                    )
                 }
-                StreamedDocumentUnit::Body { body } => StreamedDocumentUnit::FinalViewBody { body },
-                unit => unit,
-            });
+                _ => (None, 0),
+            };
+            if let Some(unit) = unit {
+                if json_bytes(&unit)? <= ceiling.min(room.saturating_sub(reserved)) {
+                    return Ok(unit);
+                }
+            }
+            self.final_view = None;
         }
-        let document = self
+        zip.assert_healthy()?;
+        let (document, _) = self
             .markup_document
             .take()
             .ok_or_else(|| "document body cursor is complete".to_string())?;
         Ok(StreamedDocumentUnit::Complete { document })
     }
+}
+
+/// The bytes of the unit's JSON, without keeping them.
+fn json_bytes(unit: &StreamedDocumentUnit) -> Result<u64, String> {
+    struct Count(u64);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len() as u64;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, unit).map_err(|error| error.to_string())?;
+    Ok(count.0)
 }
 
 /// Compatibility materializer over the canonical bounded cursor. It is allowed

@@ -12,7 +12,8 @@ import {
   MaterializedDocumentCursorArchive,
   type DocxDocumentCursorArchive,
 } from './document-pull-worker.js';
-import { createLayoutServices } from './layout-runtime.js';
+import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.js';
+import { docxRenderedTextUsages } from './document-content.js';
 import { finalViewSourceOf } from './layout/final-view-source.js';
 import type { LayoutSourceStore } from './layout/layout-source-store.js';
 import { documentOutlineForView } from './outline.js';
@@ -42,7 +43,7 @@ const note = (id: number) => `<w:r><w:footnoteReference w:id="${id}"/></w:r>`;
 
 function docx(body: string): Uint8Array {
   const parts = {
-    styles: `<w:styles xmlns:w="${W}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"/><w:style w:type="paragraph" w:styleId="H1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style></w:styles>`,
+    styles: `<w:styles xmlns:w="${W}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"/><w:style w:type="paragraph" w:styleId="H1"><w:name w:val="heading 1"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style>${['Body', 'Head'].map((id) => `<w:style w:type="paragraph" w:styleId="${id}"><w:rPr><w:rFonts w:ascii="${id}Font" w:hAnsi="${id}Font"/></w:rPr></w:style>`).join('')}</w:styles>`,
     numbering: `<w:numbering xmlns:w="${W}"><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>`,
     footnotes: `<w:footnotes xmlns:w="${W}">${[1, 2, 3].map((id) => `<w:footnote w:id="${id}">${p(run(`note ${id}`))}</w:footnote>`).join('')}</w:footnotes>`,
     comments: `<w:comments xmlns:w="${W}"><w:comment w:id="7" w:author="A">${p(run('remark'))}</w:comment></w:comments>`,
@@ -162,6 +163,17 @@ describe('final view of deleted paragraph marks and rows', () => {
     };
     expect(paths(false)).toEqual([['0'], new Set(['0'])]);
     expect(paths(true)).toEqual([['1'], new Set(['0', '2'])]);
+  });
+
+  it('prepares the face that a joined run takes from the next paragraph', async () => {
+    const style = (name: string) => `<w:pStyle w:val="${name}"/>`;
+    const bold = '<w:r><w:rPr><w:b/></w:rPr><w:t>bold</w:t></w:r>';
+    const { source, document } = await load(p(run('same'), style('Body')) + p(bold, style('Body') + MARK) + p(run('head'), style('Head')));
+    const usages = [...docxRenderedTextUsages(document, 'font-demand')];
+    expect(usages.some((usage) => usage.bold && usage.text === 'bold' && usage.fontFamilies.includes('HeadFont'))).toBe(true);
+    expect(usages.filter((usage) => usage.text === 'same')).toHaveLength(1);
+    expect(nativeRouteLineRequests(source, document)
+      .some((request) => request.weight === 700 && request.familyList.includes('HeadFont'))).toBe(true);
   });
 
   it('survives the worker fallback and the layout-only session', async () => {

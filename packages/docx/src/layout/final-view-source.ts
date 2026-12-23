@@ -10,8 +10,9 @@ import type { MathLayoutResource } from './types.js';
  * paragraph mark or table row changes the blocks themselves, so the parser
  * then sends a second model (`final_view.rs`) and this module pairs its store
  * with the markup view's. The markup store stays the document's own: resource
- * preparation, the public model and the revision list read it, and it holds
- * everything the final view shows. Whatever lays out a view, or resolves its
+ * preparation, the public model and the revision list read it, because it holds
+ * everything the final view shows. The one exception is the face of a run that
+ * joins another paragraph (document-content.ts recordFinalViewUsages). Whatever lays out a view, or resolves its
  * coordinates, asks here for the store of that view.
  */
 const finalViewSources = new WeakMap<LayoutSourceStore, LayoutSourceStore>();
@@ -61,11 +62,13 @@ export function finalViewMathResources(
   const mathDrawables = new Map<string, CanvasImageSource>();
   let next = 0;
   for (const occurrence of final.mathOccurrences) {
-    while (next < markup.mathOccurrences.length && !same(markup.mathOccurrences[next]!, occurrence)) next += 1;
-    const prepared = markup.mathOccurrences[next];
+    let at = next;
+    while (at < markup.mathOccurrences.length && !same(markup.mathOccurrences[at]!, occurrence)) at += 1;
+    const prepared = markup.mathOccurrences[at];
     const record = prepared && recordsByKey.get(key(prepared));
-    if (!record) throw new Error('Final view equation has no counterpart in the markup view');
-    next += 1;
+    // Without a prepared counterpart it is skipped, as without a math engine.
+    if (!record) continue;
+    next = at + 1;
     const resourceKey = key(occurrence);
     mathResources.push({ ...record, resourceKey });
     const drawable = drawables?.get(record.resourceKey);
