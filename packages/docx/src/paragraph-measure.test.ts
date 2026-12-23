@@ -228,26 +228,45 @@ describe('measureParagraph', () => {
       expect(lines[0]!.layout.ascent).toBe(ascentPt);
     }
   });
-  it('leaves a vertical grid line at the box of its text', () => {
-    // A vertical line's box is centred in its cells: a label of the text's
-    // own size (13 pt) must not move it off the column centre or take a
-    // second 18 pt cell.
-    const doc = paragraph({ runs: [{ type: 'text', ...textRun('日本'), fontSize: 13 }] });
-    const context = layoutContext({ spaceBeforePt: 0, lineGrid: { active: true, pitchPt: 18 } });
-    for (const flow of [
-      { verticalCJK: true, verticalPageFrame: true, pageWritingMode: 'vertical-rl' as const },
-      { verticalCJK: true, verticalPageFrame: true, pageWritingMode: 'vertical-lr' as const },
-      { nonHorizontalContainerFlow: true as const },
-    ]) {
-      const [plain, labelled] = [{}, { firstLineNumberingMarkerBox: { ascentPt: 16, descentPt: 3 } }].map((marker) =>
-        measureParagraph(doc, context, placement({ startYPt: 0 }), measurer,
-          environment({ compatibilityMode: 15, ...flow, ...marker, verticalGlyphMeasurement: {
-            fingerprint: 'vertical:test', measureRunInkExtra: () => 0, planRun: () => [],
-          } })).lines[0]!);
-      expect(plain!.advancePt).toBe(18);
-      expect(labelled!.advancePt).toBe(18);
-      expect(labelled!.layout.ascent).toBe(plain!.layout.ascent);
-    }
+  describe('a numbering label in vertical text', () => {
+    const verticalGlyphMeasurement = {
+      fingerprint: 'vertical:test', measureRunInkExtra: () => 0, planRun: () => [],
+    };
+    const section = { verticalCJK: true, verticalPageFrame: true, pageWritingMode: 'vertical-rl' as const };
+    // 日本 without face data: the text's single line T is centred on the axis.
+    const doc = paragraph({ runs: [{ type: 'text', ...textRun('日本') }] });
+    const first = (value: number, gridPt: number | undefined, extra: object) => measureParagraph(doc, layoutContext({
+      spaceBeforePt: 0, lineSpacing: { rule: 'auto', value, explicit: true },
+      ...(gridPt ? { lineGrid: { active: true, pitchPt: gridPt } } : {}),
+    }), placement({ startYPt: 0 }), measurer, environment({ verticalGlyphMeasurement, ...extra })).lines[0]!;
+    const label = (verticalAscentPt: number) =>
+      ({ firstLineNumberingMarkerBox: { ascentPt: 40, descentPt: 3, verticalAscentPt } });
+    const single = first(1, undefined, section).advancePt;
+
+    it.each([14, 15])('raises a section line by its half beyond the text half (mode %s)', (compatibilityMode) => {
+      const at = { ...section, compatibilityMode };
+      for (const value of [1, 1.5]) {
+        expect(first(value, undefined, { ...at, ...label(single / 2) }).advancePt).toBeCloseTo(single * value, 6);
+        const raised = first(value, undefined, { ...at, ...label(single / 2 + 4) });
+        expect(raised.advancePt).toBeCloseTo(single * value + 4, 6);
+        // The axis moves down by the raise, the tail half stays.
+        expect(raised.layout.ascent).toBeCloseTo(single / 2 + 4, 6);
+        expect(raised.layout.descent).toBeCloseTo(single / 2, 6);
+      }
+    });
+
+    it('counts the cells of a grid from the raised box', () => {
+      const pitch = Math.ceil(single) + 2;
+      expect(first(1, pitch, { ...section, ...label(single / 2) }).advancePt).toBe(pitch);
+      expect(first(1, pitch, { ...section, ...label(pitch - single / 2 - 0.1) }).advancePt).toBe(pitch);
+      expect(first(1, pitch, { ...section, ...label(pitch - single / 2 + 0.1) }).advancePt).toBe(2 * pitch);
+    });
+
+    it('leaves turned text on a grid at the box of its text', () => {
+      const turned = { nonHorizontalContainerFlow: true as const };
+      const plain = first(1, 18, turned);
+      expect(first(1, 18, { ...turned, ...label(30) }).advancePt).toBe(plain.advancePt);
+    });
   });
   it.each([undefined, 11, 12])('keeps marker descent out of a legacy list line (mode %s)', (compatibilityMode) => {
     const doc = paragraph({ runs: [{ type: 'text', ...textRun('List item') }] });
