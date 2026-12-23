@@ -178,6 +178,30 @@ describe('w:position shared by a whole line of text', () => {
     expect(line(-6, -6)).toEqual([14.4, 11.4, -6]);
   });
 
+  // WORD_TAB_BESIDE_TEXT_LINE_HEIGHT
+  it('does not count a tab beside the text of its line', () => {
+    const extra = { tabStops: [{ pos: 60, alignment: 'left', leader: 'none' }] };
+    for (const position of [-12, -6, 3, 12]) {
+      for (const size of [12, 24]) {
+        const tab = text('\t', { position, fontSize: size });
+        for (const other of [0, 6, -6]) {
+          const runs = [text('ab', { position: other })];
+          expect(lineOf([tab, ...runs], extra)).toEqual(lineOf(runs));
+          expect(lineOf([tab, text('\t'), ...runs], extra)).toEqual(lineOf(runs));
+          expect(lineOf([...runs, tab, ...runs], extra)).toEqual(lineOf(runs));
+          expect(lineOf([...runs, tab], extra)).toEqual(lineOf(runs));
+        }
+      }
+    }
+  });
+
+  it('does not count a tab beside a picture', () => {
+    const picture = { type: 'image', imagePath: 'word/media/image1.png', mimeType: 'image/png', widthPt: 20, heightPt: 20 } as Runs[number];
+    const tab = text('\t', { position: -24, fontSize: 36 });
+    expect(heightPt([picture, tab])).toBeCloseTo(heightPt([picture]), 6);
+    expect(heightPt([tab, picture])).toBeCloseTo(heightPt([picture]), 6);
+  });
+
   it('moves a ruby run with its guide and counts it unmoved', () => {
     const line = (position: number) => {
       const runs = [text('ab', { position }), text('漢', { position, ruby: { text: 'か', fontSizePt: 6, hpsRaisePt: 11 } })];

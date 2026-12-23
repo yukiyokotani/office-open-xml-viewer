@@ -450,6 +450,7 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
 /** The extents a floating object's anchor can give a line. */
 function resetLineExtents({ breakerState }: PassOperationState): void {
   breakerState.lineAnchorMetrics = false;
+  breakerState.lineTabMetrics = false;
   breakerState.lineHeight = 0;
   breakerState.lineAscent = 0;
   breakerState.lineDescent = 0;
@@ -2057,16 +2058,6 @@ function positionMovesLineBox(s: LayoutTextSeg): boolean {
     && (rubyCellOf(s) === undefined || rubyUsesVerticalLine(s));
 }
 
-/** WORD_POSITIONED_RUN_LINE_BOX: the w:position of a tab moves its leader, not
- * its line; its box goes with the text before it. */
-function tabBoxPositionPt(line: readonly LayoutSeg[], tab: LayoutTabSeg): number {
-  for (let index = line.length - 1; index >= 0; index -= 1) {
-    const item = line[index]!;
-    if ('text' in item) return positionMovesLineBox(item) ? item.position ?? 0 : 0;
-  }
-  return tab.position ?? 0;
-}
-
 /** Union one item's vertical contribution into the open line. */
 function addLineMetrics(
   operationState: PassOperationState,
@@ -2076,20 +2067,27 @@ function addLineMetrics(
   desc: number,
 ): void {
   const { breakerState, effectiveFontPx, ctx, scale, fontFamilyClasses } = operationState;
-  // What w:position moved the item's box by. A tab's box is measured without it.
-  const movedPx = 'isTab' in s ? tabBoxPositionPt(breakerState.currentLine, s) * scale
-    : 'text' in s && positionMovesLineBox(s) ? (s.position ?? 0) * scale : 0;
-  if ('isTab' in s) {
-    asc += movedPx;
-    desc -= movedPx;
-  }
+  // What w:position moved the item's box by.
+  const movedPx = 'text' in s && positionMovesLineBox(s) ? (s.position ?? 0) * scale : 0;
   // WORD_ANCHOR_LINE_HEIGHT: a floating object's anchor adds nothing beside
   // other content, before or after it.
   if ('text' in s && s.floatingAnchor === true) {
     if (breakerState.lineHeight > 0 && !breakerState.lineAnchorMetrics) return;
     breakerState.lineAnchorMetrics = true;
-  } else if (breakerState.lineAnchorMetrics) {
-    resetLineExtents(operationState);
+  } else {
+    const anchorsOnly = breakerState.lineAnchorMetrics;
+    if (anchorsOnly) resetLineExtents(operationState);
+    // WORD_TAB_BESIDE_TEXT_LINE_HEIGHT: a tab adds nothing beside other
+    // content, before or after it. LibreOffice sizes a line with its tabs.
+    if ('isTab' in s) {
+      if (s.textOwnedLineBox !== true && !breakerState.lineTabMetrics) {
+        if (breakerState.lineHasVisibleMetrics && !anchorsOnly) return;
+        breakerState.lineTabMetrics = breakerState.lineHeight === 0;
+      }
+    } else if (breakerState.lineTabMetrics) {
+      resetLineExtents(operationState);
+      breakerState.lineVisibleAscent = breakerState.lineVisibleDescent = breakerState.lineVisibleIntendedSingle = 0;
+    }
   }
   if (h > breakerState.lineHeight) breakerState.lineHeight = h;
   if ('imagePath' in s && s.inlinePicture === true) {
@@ -2227,7 +2225,7 @@ function sizeTabOnlyLine(operationState: PassOperationState): Partial<PassOperat
   if (tabs.length === 0) return undefined;
   const { lineHeight, lineAscent, lineDescent, lineSignedAscent, lineSignedDescent, lineIntendedSingle,
     lineGridCountSingle, lineLatinGridCountSingle, lineVisibleAscent, lineVisibleDescent, lineVisibleIntendedSingle,
-    lineEastAsian } = breakerState;
+    lineEastAsian, lineTabMetrics, lineUnmovedAscent, lineUnmovedDescent } = breakerState;
   breakerState.lineHeight = breakerState.lineAscent = breakerState.lineDescent = 0;
   breakerState.lineSignedAscent = breakerState.lineSignedDescent = Number.NEGATIVE_INFINITY;
   breakerState.lineVisibleAscent = breakerState.lineVisibleDescent = 0;
@@ -2241,7 +2239,7 @@ function sizeTabOnlyLine(operationState: PassOperationState): Partial<PassOperat
   }
   return { lineHeight, lineAscent, lineDescent, lineSignedAscent, lineSignedDescent, lineIntendedSingle,
     lineGridCountSingle, lineLatinGridCountSingle, lineVisibleAscent, lineVisibleDescent, lineVisibleIntendedSingle,
-    lineEastAsian };
+    lineEastAsian, lineTabMetrics, lineUnmovedAscent, lineUnmovedDescent };
 }
 
 /** Admit a metric-only picture-bullet marker that takes no width or segment
