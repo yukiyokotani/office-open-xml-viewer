@@ -494,6 +494,36 @@ describe('WORD_MODE15_JUSTIFIED_SHARES', () => {
     expect(line(4.75)).toBe('甲乙丙 丁戊己庚 辛壬癸 子丑寅');
   });
 
+  // The same with automatic gaps in place of U+0020: 10.5pt MS Mincho, a gap
+  // of 2.625pt on each side of a number.
+  const run105 = (text: string) => run12(text).replace('w:sz w:val="24"', 'w:sz w:val="21"');
+  const gapped = (text: string, overPt: number, after = '東西南北') => {
+    const numbers = text.match(/\d+/gu)!;
+    const sides = numbers.length * 2 - (/\d$/u.test(text) ? 1 : 0);
+    const natural = [...text].reduce((sum, character) => sum + (character < '\u0080' ? 5.25 : 10.5), sides * 2.625);
+    return firstLine(run105(text + after), natural - overPt).map((piece) => piece.text).join('').trimEnd() === text;
+  };
+
+  it.each([
+    ['甲乙丙丁戊己庚辛壬癸12子丑寅卯辰巳午未申酉', 2.5, 3],
+    ['甲乙丙丁戊己12庚辛壬癸子丑12寅卯辰巳午未申酉', 3, 3.5],
+    ['甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉12戌亥天地玄黄宇宙洪荒日月盈昃辰宿列張寒来', 1.5, 2],
+    ['甲乙丙丁戊己庚辛12壬癸子丑寅卯辰巳12午未申酉戌亥天地12玄黄宇宙洪荒日月12盈昃辰宿列張寒来', 2.5, 3],
+    ['甲乙丙丁戊己12庚辛壬癸子丑、寅卯辰巳午未申酉', 5, 5.5],
+    ['甲乙丙丁戊己庚辛12壬癸子丑寅卯辰巳、午未申酉戌亥天地12玄黄宇宙洪荒日月、盈昃辰宿列張寒来', 5, 5.5],
+  ])('narrows the automatic gaps of %s as far as Word does', (text, kept, moved) => {
+    expect(gapped(text, kept)).toBe(true);
+    expect(gapped(text, moved)).toBe(false);
+  });
+
+  it('counts the gap to an ideograph that would start the next line', () => {
+    const text = '甲乙丙丁戊己庚辛壬癸子丑寅12';
+    expect(gapped(text, 2.5)).toBe(true);
+    expect(gapped(text, 2.75)).toBe(false);
+    expect(gapped(text, 1.25, ' 東西南北')).toBe(true);
+    expect(gapped(text, 1.5, ' 東西南北')).toBe(false);
+  });
+
   // Hanging or not, the overflow, and Word's x of 丙, of the second U+0020 and
   // of 己.
   it.each([

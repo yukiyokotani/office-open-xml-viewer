@@ -1,5 +1,5 @@
 // WORD_MODE15_JUSTIFIED_SHARES: a justified line of compatibility mode 15 that
-// mixes East Asian text with U+0020 is narrowed by its spaces, by the marks of
+// holds East Asian text is narrowed by its U+0020, by the marks of
 // punctuation-on-demand.ts and by its automatic gaps together. One admission
 // serves a whole unit, a joined group and a split prefix; the closed line is
 // narrowed by the same parts (pass-operations.ts settleJustifiedShares).
@@ -46,12 +46,6 @@ export function holdsEastAsianText(items: readonly LayoutSeg[]): boolean {
   return items.some((item) => 'text' in item && [...item.text].some(eastAsian));
 }
 
-/** Whether {@link WORD_MODE15_JUSTIFIED_SHARES} decides a line of East Asian
- * text: one with U+0020 between text or with marks and no automatic gap. */
-export function sharesDecideLine(spacesPx: number, facts: Readonly<{ marks: number; gaps: number }>): boolean {
-  return spacesPx > 1e-9 || (facts.marks > 0 && facts.gaps === 0);
-}
-
 /** What follows the last tab of the line, without the spaces that end it. */
 function visibleCells(items: readonly LayoutSeg[]): Cell[] {
   const cells: Cell[] = [];
@@ -74,8 +68,9 @@ function visibleCells(items: readonly LayoutSeg[]): Cell[] {
 
 /** Judge the line with `unit` after it (text segments, each at its measured
  * width): undefined where another rule decides. `shrinkPx` is what the line can
- * give for its overflow. */
-export function justifiedShares(state: State, unit: readonly LayoutSeg[]): {
+ * give for its overflow. `gapAfterPx` is the automatic gap between the unit
+ * and what follows it. */
+export function justifiedShares(state: State, unit: readonly LayoutSeg[], gapAfterPx = 0): {
   readonly overflowPx: number; readonly shrinkPx: number; readonly admitted: boolean; readonly model: LineGapModel;
 } | undefined {
   const { breakerState: breaker, scale } = state;
@@ -111,8 +106,7 @@ export function justifiedShares(state: State, unit: readonly LayoutSeg[]): {
     segment, text: index < lastInUnit ? (segment as LayoutTextSeg).text : lastItem.text.slice(0, hangs ? last.start : last.end),
   })), scale, state.characterGrid);
   const spacesPx = model.S - facts.gaps;
-  if (!sharesDecideLine(spacesPx, facts)) return undefined;
-  const shrinkPx = wordJustifiedLineShrink({ spaces: spacesPx, marks: facts.capacity - facts.gaps, gaps: facts.gaps })
+  const shrinkPx = wordJustifiedLineShrink({ spaces: spacesPx, marks: facts.capacity - facts.gaps, gaps: facts.gaps + gapAfterPx })
     + (hangs ? widthPx(cells.length - 1, cells.length) : 0);
   if (!(overflowPx > 0)) return { overflowPx: 0, shrinkPx, admitted: true, model };
   if (overflowPx > shrinkPx + 1e-6) return { overflowPx, shrinkPx, admitted: false, model };
@@ -145,7 +139,8 @@ export function justifiedShares(state: State, unit: readonly LayoutSeg[]): {
       overflow: overflowPx,
       shrink: shrinkPx,
       room: widthPx(end, cells.length) - overflowPx,
-      gaps: Math.max(0, model.S - separatorPx - gapPx),
+      spaces: Math.max(0, spacesPx - separatorPx),
+      gaps: Math.max(0, facts.gaps - gapPx),
       neighbourEms: neighbourEmPx,
     }),
   };

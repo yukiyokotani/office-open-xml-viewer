@@ -9,7 +9,7 @@ import { uax14SeamJoins } from './segment-builder.js';
 import { physicalDecimalAlignmentPoint } from './decimal-anchor.js';
 import { tabLineOrderModel } from './tabs.js';
 import { lineEndSpaceCharged } from './atomic-units.js';
-import { holdsEastAsianText, justifiedShares, justifiedSharesApply, mayBreakBetween, sharesDecideLine } from './justified-shares.js';
+import { holdsEastAsianText, justifiedShares, justifiedSharesApply, mayBreakBetween } from './justified-shares.js';
 import { textBreakOffsetAt, textBreakOffsets } from './text-break-window.js';
 import { candidateUnit, lineGapModel, type GapSegment } from './line-gaps.js';
 import { LineMeasurementAdapter } from './measurement-adapter.js';
@@ -1415,10 +1415,8 @@ function settleJustifiedShares(operationState: PassOperationState): boolean {
   if (!(breakerState.currentWidth > availW()) || !justifiedSharesApply(operationState)
     || !holdsEastAsianText(currentLine)) return false;
   const model = lineGapModel(currentLine.map((item) => gapSegment(operationState, item)), undefined, false);
-  const facts = onDemandLineFacts(currentLine, scale, characterGrid);
-  const { capacity, gaps } = facts;
+  const { capacity, gaps } = onDemandLineFacts(currentLine, scale, characterGrid);
   const spaces = model.S - gaps;
-  if (!sharesDecideLine(spaces, facts)) return false;
   const overflow = model.visibleWidthPx - availW();
   const admittedPx = Math.max(breakerState.justifiedCompressionPx, breakerState.punctuationCompressionPx);
   breakerState.justifiedCompressionPx = 0;
@@ -2730,8 +2728,7 @@ export function justifiedCompressionApplies(state: Pick<PassOperationState,
   'justifiedCompression' | 'baseRtl' | 'widthPolicy' | 'characterGrid'>): boolean {
   return state.justifiedCompression === true && !state.baseRtl
     && state.widthPolicy === 'bounded'
-    && state.characterGrid?.type !== 'snapToChars'
-    && state.characterGrid?.type !== 'linesAndChars';
+    && state.characterGrid?.type !== 'snapToChars';
 }
 
 function contextualSpaceWidthPx(
@@ -3002,7 +2999,9 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
     ? certifiedCapRefusalOverflow(state, first) : undefined;
   let overflow = refusedOverflow ?? 0;
   let factor: number | undefined;
-  const shares = refusedOverflow === undefined ? justifiedShares(state, members) : undefined;
+  const next = breaker.queue.at(members.length - 1);
+  const shares = refusedOverflow === undefined
+    ? justifiedShares(state, members, next && 'text' in next ? leadingAutoSpacePx(state, next) : 0) : undefined;
   if (shares !== undefined) {
     overflow = shares.overflowPx;
     factor = shares.admitted ? 0 : undefined;
