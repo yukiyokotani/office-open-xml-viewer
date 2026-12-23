@@ -541,7 +541,7 @@ function paintLineContents(
       else spanPass(0, 0, false);
     } else if (placement.textEffects) paintTextEffects(placement.textEffects, color, context, paintPass);
     else paintPass(0, 0, false);
-    ctx.letterSpacing = previousLetterSpacing;
+    ctx.letterSpacing = previousLetterSpacing || '0px';
     ctx.fontKerning = previousKerning;
     if (lang !== undefined) restoreCanvasLanguage(ctx, previousLang);
     if (placement.ruby) {

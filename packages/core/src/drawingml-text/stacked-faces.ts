@@ -29,8 +29,8 @@ export const STACKED_CELL_FACTOR = 7 / 6;
  * the alphabetic baseline whatever the caller set). `font` is a CSS font
  * shorthand whose size is its first `<number>px` token. Undefined when the
  * engine reports no font box or the box may belong to another face of a split
- * family than the one that paints `text`; the caller then keeps its default cell box. The context's state is
- * restored.
+ * family than one that paints some of `text`; the caller then keeps its
+ * default cell box. The context's state is restored.
  */
 export function stackedFaceBox(
   context: CanvasFontBoxProbeContext,

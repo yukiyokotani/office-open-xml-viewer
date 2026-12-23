@@ -203,7 +203,7 @@ export function hasNativeLetterSpacing(ctx: CanvasRenderingContext2D): boolean {
   } catch {
     supported = false;
   } finally {
-    try { spacingCtx.letterSpacing = previous; } catch { /* inert implementation */ }
+    try { spacingCtx.letterSpacing = previous || '0px'; } catch { /* inert implementation */ }
   }
   nativeLetterSpacingSupport.set(ctx, supported);
   return supported;
@@ -231,11 +231,32 @@ export function measureTextAdvance(
         return text.length > 0 ? tracked - letterSpacingPx : tracked;
       }
     } finally {
-      try { spacingCtx.letterSpacing = previous; } catch { /* inert implementation */ }
+      try { spacingCtx.letterSpacing = previous || '0px'; } catch { /* inert implementation */ }
     }
   }
   const internalBoundaries = Math.max(0, codePointCount(text) - 1);
   return ctx.measureText(text).width + letterSpacingPx * internalBoundaries;
+}
+
+/**
+ * A partly measured face (PowerPointFaceMetrics.partial) sizes a paragraph's
+ * text in one Canvas font only when the measured part paints all of it. With
+ * one uncovered cluster all of that text keeps the ordinary line model, as an
+ * unmeasured face does: runs merge, justify, highlight and seat their lines
+ * alike whichever letters the measured part happens to hold.
+ */
+function wholeFontMetrics(input: readonly DrawingMlInputRun<LayoutSegment>[]): void {
+  if (!input.some((run) => run.type === 'text' && run.style.lineMetric?.partial)) return;
+  const metrics = new Map<string, PowerPointFaceMetrics | undefined>();
+  for (const run of input) {
+    if (run.type !== 'text') continue;
+    const { font, lineMetric } = run.style;
+    if (!metrics.has(font)) metrics.set(font, lineMetric);
+    else if (metrics.get(font) !== lineMetric) metrics.set(font, undefined);
+  }
+  for (const run of input) {
+    if (run.type === 'text' && run.style.lineMetric?.partial) run.style.lineMetric = metrics.get(run.style.font);
+  }
 }
 
 /**
@@ -497,6 +518,9 @@ export function paragraphInputRuns(
     let group = '';
     let groupFont = '';
     let groupShare: PowerPointFaceMetrics | undefined;
+    // A partly measured face never splits a run: its segments break where they
+    // would without a metric (wholeFontMetrics settles which metric they keep).
+    const splitShare = (share: PowerPointFaceMetrics | undefined) => share?.partial ? undefined : share;
     let groupFamily = family;
     const latinShare = lineMetricFor(family, bold, italic, rc, measureCtx, fontDataFor('latin', family)) ?? null;
     const emitGroup = () => {
@@ -571,10 +595,10 @@ export function paragraphInputRuns(
       const quoteSeam = runQuoteSeams && (
         (isKinsokuQuote(cluster) && isKinsokuIdeograph(lastCluster))
         || (isKinsokuQuote(lastCluster) && isKinsokuIdeograph(cluster)));
-      if (group && (font !== groupFont || share !== groupShare || quoteSeam)) emitGroup();
+      if (group && (font !== groupFont || splitShare(share) !== splitShare(groupShare) || quoteSeam)) emitGroup();
+      groupShare = !group || groupShare === share ? share : undefined;
       group += glyph;
       groupFont = font;
-      groupShare = share;
       groupFamily = face;
       lastCluster = cluster;
     }
@@ -584,6 +608,8 @@ export function paragraphInputRuns(
       seam = last?.type === 'text' ? last : null;
     }
   }
+
+  wholeFontMetrics(input);
 
   const sameStyle = (a: LayoutSegment, b: LayoutSegment): boolean =>
     a.font === b.font && a.color === b.color && a.patternFill === b.patternFill && a.gradientFill === b.gradientFill

@@ -57,6 +57,9 @@ export interface PowerPointFaceMetrics {
   /** #1604 natural box (`excelMeasuredLineRatios`), used under an explicit
    * compatLnSpc="0" (see `powerPointCompatOffNaturalLine`). */
   readonly excel: ExcelLineBox | undefined;
+  /** The box is that of one unicode-range part of the family, so it stands for
+   * a text only when that part paints all of it (core fontBoxCoverage). */
+  readonly partial?: true;
 }
 
 /** The probe size: Canvas font boxes are whole pixels on some engines, so a
@@ -102,7 +105,8 @@ export function powerPointFaceMetrics(
   } else {
     const covers = fontBoxCoverage(context, font);
     const metrics = covers ? measureFaceMetrics(context, font, farEast) : null;
-    entry = covers && metrics ? { metrics, covers } : null;
+    entry = !covers || !metrics ? null
+      : { metrics: covers === true ? metrics : { ...metrics, partial: true }, covers };
   }
   cache.set(key, entry);
   if (cache.size > SHARE_CACHE_LIMIT) {

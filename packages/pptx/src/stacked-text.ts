@@ -46,7 +46,7 @@ import {
   type StackedGlyph,
   type StackedParagraph,
 } from '@silurus/ooxml-core/internal/drawingml-text';
-import { fontBoxCoverage, type HyperlinkTarget } from '@silurus/ooxml-core';
+import type { HyperlinkTarget } from '@silurus/ooxml-core';
 
 /** The segment fields stacked layout and paint read (renderer's LayoutSegment). */
 export interface StackedSegmentStyle {
@@ -137,24 +137,25 @@ interface Measured<T> extends StackedGlyph<T> {
   cell: number;
 }
 
-function makeMeasurer<T extends StackedSegmentStyle>(ctx: Ctx2D) {
-  const boxes = new Map<string, { box?: { ascent: number; descent: number }; covers: ReturnType<typeof fontBoxCoverage> }>();
+/** `texts`: the body's text per Canvas font. One box serves all of it, so the
+ * cells of a word are even whichever part of a split family draws each letter. */
+function makeMeasurer<T extends StackedSegmentStyle>(ctx: Ctx2D, texts: ReadonlyMap<string, string>) {
+  const boxes = new Map<string, { ascent: number; descent: number }>();
   // Whether a Canvas font draws a vertical presentation form, per font and
   // form: one sentinel proof per pair for the whole body.
   const forms = new Map<string, boolean>();
   return (text: string, style: T, upright = false): Measured<T>[] => {
-    // Face box of `on` in em: the measured Canvas font box of the face that
+    // Face box of a font in em: the measured Canvas font box of the face that
     // paints it (core `stackedFaceBox`), the same measurement for every face.
-    const boxOf = (font: string, on = ' ') => {
+    const boxOf = (font: string) => {
       let measured = boxes.get(font);
       if (!measured) {
-        measured = { box: stackedFaceBox(ctx, font, ' '), covers: fontBoxCoverage(ctx, font) };
+        measured = stackedFaceBox(ctx, font, texts.get(font) ?? ' ') ?? DEFAULT_FACE_BOX;
         boxes.set(font, measured);
       }
-      const { box, covers } = measured;
-      return box && (covers === true || (covers && covers(on))) ? box : DEFAULT_FACE_BOX;
+      return measured;
     };
-    const box = boxOf(style.font, text);
+    const box = boxOf(style.font);
     const family = style.faceFamily ?? '';
     const cellEm = box.ascent + box.descent;
     const cell = STACKED_CELL_FACTOR * cellEm * style.sizePx;
@@ -200,7 +201,13 @@ export function renderStackedText<T extends StackedSegmentStyle>(
   ctx: Ctx2D,
   body: StackedBodyInput<T>,
 ): StackedGlyphRun[] {
-  const measure = makeMeasurer<T>(ctx);
+  const texts = new Map<string, string>();
+  const addText = (font: string, text: string) => texts.set(font, (texts.get(font) ?? '') + text);
+  for (const { runs, marker } of body.paragraphs) {
+    for (const run of runs) if (run.type === 'text') addText(run.style.font, run.text);
+    if (marker && 'text' in marker) addText(marker.style.font, marker.text);
+  }
+  const measure = makeMeasurer<T>(ctx, texts);
   const markers = body.paragraphs.map(p => p.marker && 'text' in p.marker
     ? measure(p.marker.text, p.marker.style, true) : []);
   const paragraphs: StackedParagraph<T>[] = body.paragraphs.map((p, index) => ({
