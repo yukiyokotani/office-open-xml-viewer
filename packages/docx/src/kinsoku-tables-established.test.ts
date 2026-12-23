@@ -186,10 +186,12 @@ describe('WORD_KINSOKU_TABLES fallback to the established rules', () => {
     // line down with it, as inside one run, instead of running past the line
     // (49 of the paragraphs, §17.3.1.16), that a mark hanging from a
     // justified line starts at the end of the line (10 of the paragraphs,
-    // WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND), and that the cells of a mode
+    // WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND), that the cells of a mode
     // 15 snapToChars grid fill the column (97 of the paragraphs,
-    // WORD_SNAP_TO_CHARS_CELLS_FILL_WIDTH). A change to the established
+    // WORD_SNAP_TO_CHARS_CELLS_FILL_WIDTH), and that an automatic gap takes
+    // a quarter of the pitch of the character before it (67 of the
+    // paragraphs, WORD_EAST_ASIAN_AUTO_SPACE). A change to the established
     // rules changes it.
-    expect(digest(lines.join('\n\n'))).toBe('b0378a56');
+    expect(digest(lines.join('\n\n'))).toBe('ff33c0b9');
   }, 120_000);
 });

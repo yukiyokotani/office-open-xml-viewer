@@ -100,6 +100,22 @@ describe('served font line metrics', () => {
     expect(lineEm('Ooxml Fixture Gap', [served])).toBeCloseTo(word.lineHeightRatio, 6);
   });
 
+  it('hands the OS/2 average character width of a served face to the automatic gap', () => {
+    const family = 'Ooxml Fixture Gap';
+    const doc = model(family);
+    const served = { family, weight: '400', style: 'normal', resourceMetrics: TABLES };
+    const sources = [fontFiles({ faces: [{ family, url: 'https://app.example/gap.ttf' }] })];
+    const gap = (faces: readonly Face[]) => (buildSegments([run(family, 'Hello甲')], {
+      pageIndex: 0, totalPages: 1,
+      layoutServices: createLayoutServices(doc, {
+        measureContext: canvasBoxContext(), ...sourceFontLayoutOptions(doc, faces, { sources }),
+      }),
+    }).at(-1) as LayoutTextSeg).autoSpaceBeforePt;
+    expect(TABLES.averageCharWidthRatio).not.toBeCloseTo(0.5, 2);
+    expect(gap([served])).toBeCloseTo(10 * TABLES.averageCharWidthRatio! / 2, 6);
+    expect(gap([])).toBeCloseTo(2.5, 6);
+  });
+
   it('sizes a face served under an Office name from the served bytes', () => {
     // Metric-compatible substitutes are commonly served under the Office name.
     const served = { family: 'Calibri', weight: '400', style: 'normal', resourceMetrics: TABLES };
