@@ -1454,7 +1454,7 @@ impl Reader<'_> {
                 }
             }
             budget::tick(1)?;
-            if let Some(labels) = self.data_labels(&chain, data, own_values) {
+            if let Some(labels) = self.data_labels(kind, &chain, data, own_values) {
                 series.series_data_labels = Some(labels);
             }
             // Data points (§11.13): per-point styles and repeats.
@@ -1596,6 +1596,7 @@ impl Reader<'_> {
     /// Series data labels (§20.32-§20.36 chart:data-label-*).
     fn data_labels(
         &self,
+        kind: &str,
         chain: &[&Style],
         data: &mut DataStyles,
         values_address: Option<&str>,
@@ -1648,12 +1649,26 @@ impl Reader<'_> {
         } else {
             Default::default()
         };
+        let position = get(chain, "chart:chart:label-position");
+        // ODF states only whether the text wraps (§20.230). The width is that of
+        // LibreOffice: four fifths of the radius of a pie, a third of the shorter
+        // side of any other chart. In its PDFs of 229 pies with centred labels
+        // those break as this says, but for 5 with a break inside a word that has
+        // room on the next line. Outside a pie it takes a fifth of the chart's
+        // width, which is the limit of Office. Its default is not to wrap.
+        let pie = matches!(kind, "pie" | "doughnut");
+        let width_share = match get(chain, "graphic:fo:wrap-option") {
+            Some("wrap") if pie && position == Some("outside") => None,
+            Some("wrap") if pie => Some(0.8),
+            Some("wrap") => Some(1.0 / 3.0),
+            _ => Some(0.0),
+        };
         Some(ChartSeriesDataLabels {
             show_val,
             show_percent,
             show_cat_name,
             show_ser_name,
-            position: get(chain, "chart:chart:label-position").map(|p| {
+            position: position.map(|p| {
                 match p {
                     "outside" => "outEnd",
                     "inside" => "inEnd",
@@ -1674,6 +1689,7 @@ impl Reader<'_> {
             font_face: font.face,
             separator,
             category_first: true,
+            width_share,
             format_code,
             format_divisors,
             format_locales,
@@ -2202,6 +2218,40 @@ mod tests {
         assert_eq!(labels.percent_format_code.as_deref(), Some("0%"));
         assert_eq!(labels.separator.as_deref(), Some(" "));
         assert!(labels.category_first);
+    }
+
+    #[test]
+    fn wrapped_labels_state_the_width_of_libreoffice() {
+        let share = |class: &str, label: &str, wrap: &str| {
+            let styles = format!(
+                r##"<style:style style:name="s" style:family="chart"><style:chart-properties chart:data-label-number="value" {label}/><style:graphic-properties {wrap}/></style:style>"##
+            );
+            let body = format!(
+                r##"<chart:chart chart:class="chart:{class}"><chart:plot-area><chart:series chart:style-name="s" chart:values-cell-range-address="S.B1:S.B2"/></chart:plot-area></chart:chart>"##
+            );
+            let model = read_chart_document(&chart(&body, &styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap();
+            model.series[0]
+                .series_data_labels
+                .as_ref()
+                .unwrap()
+                .width_share
+        };
+        let (center, outside) = (
+            r#"chart:label-position="center""#,
+            r#"chart:label-position="outside""#,
+        );
+        let wrap = r#"fo:wrap-option="wrap""#;
+        assert_eq!(share("circle", center, wrap), Some(0.8));
+        assert_eq!(share("ring", "", wrap), Some(0.8));
+        assert_eq!(share("bar", outside, wrap), Some(1.0 / 3.0));
+        // The fifth of the chart's width, as in Office.
+        assert_eq!(share("circle", outside, wrap), None);
+        for alone in [r#"fo:wrap-option="no-wrap""#, ""] {
+            assert_eq!(share("circle", outside, alone), Some(0.0));
+            assert_eq!(share("bar", center, alone), Some(0.0));
+        }
     }
 
     #[test]

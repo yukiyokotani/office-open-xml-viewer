@@ -78,7 +78,10 @@ export function officeLabelRoom(
   insets: { left: number; top: number; right: number; bottom: number },
   radians: number,
   fontSizePx: number,
+  /** The widest text of a label that does not follow Office, which has no highest. */
+  ownWidth?: number,
 ): { maxWidth: number; maxHeight: number } {
+  if (ownWidth !== undefined) return { maxWidth: Math.max(fontSizePx, ownWidth), maxHeight: Number.MAX_VALUE };
   const turned = Math.abs(Math.cos(radians)) < 1e-6;
   return {
     maxWidth: Math.max(fontSizePx, (turned ? chart.h / 2 : chart.w / OFFICE_LABEL_WIDTH_PARTS) - insets.left - insets.right),
@@ -103,10 +106,11 @@ function placeOfficeLabel(
   ptToPx: number,
   manualLayout: ChartManualLayout | undefined,
   chart: DataLabelRect,
+  widest = chart.w / OFFICE_LABEL_WIDTH_PARTS,
 ): DataLabelPlacement | null {
   let x: number;
   let y: number;
-  const boxWidth = Math.min(w, chart.w / OFFICE_LABEL_WIDTH_PARTS);
+  const boxWidth = Math.min(w, widest);
   if (anchor.kind === 'point') {
     ({ x, y } = anchor);
     const gap = OFFICE_LABEL_GAP_PT * ptToPx
@@ -178,9 +182,14 @@ export function resolveDataLabelPlacement(
   manualLayout?: ChartManualLayout,
   layoutReferenceRect: DataLabelRect = bounds,
   ptToPx = 1,
+  /** {@link officeLabelRoom} had a width of its own: the box takes all of its text. */
+  ownWidth?: number,
 ): DataLabelPlacement | null {
   if (anchor.kind !== 'box' && anchor.office) {
-    return placeOfficeLabel(anchor, bounds, textSize, ptToPx, manualLayout, layoutReferenceRect);
+    return placeOfficeLabel(
+      anchor, bounds, textSize, ptToPx, manualLayout, layoutReferenceRect,
+      ownWidth === undefined ? undefined : Infinity,
+    );
   }
   if (!finiteRect(bounds) || !finiteRect(layoutReferenceRect) ||
       !Number.isFinite(fontSizePx) || fontSizePx <= 0 ||

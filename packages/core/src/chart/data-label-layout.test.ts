@@ -57,6 +57,14 @@ describe('resolveDataLabelPlacement', () => {
       expect(wide?.rect).toEqual({ x: 105.5 + 36 - 50, y: 93, w: 100, h: 14 });
     });
 
+    it('keeps the whole of a wider box off the marker where the file has its own limit', () => {
+      const wide = resolveDataLabelPlacement(
+        { kind: 'point', x: 100, y: 100, position: 'r', office: true }, chart, { w: 100, h: 14 }, 10,
+        undefined, chart, 1, 100,
+      );
+      expect(wide?.rect).toEqual({ x: 105.5, y: 93, w: 100, h: 14 });
+    });
+
     it('drops the whole word that does not fit beside the ellipsis', () => {
       const fit = (text: string, width: number, office = true) =>
         fitDataLabelLines(text, width, 20, 10, value => value.length, office);

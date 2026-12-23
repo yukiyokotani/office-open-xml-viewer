@@ -1455,6 +1455,7 @@ pub(super) fn parse_data_labels_node_with_paint_policy(
         percent_format_locales: Vec::new(),
         separator,
         category_first: false,
+        width_share: None,
         font_bold: font_bold_default,
         font_italic: font_italic_default,
         font_language: font_language_default,
