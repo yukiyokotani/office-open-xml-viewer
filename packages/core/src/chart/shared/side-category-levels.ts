@@ -15,8 +15,8 @@ export interface SideCategoryLevels {
  *  (§21.2.2.102). In Excel each level has a column of its own, as wide as its
  *  tallest label and the distance of labels from an axis. The labels are turned
  *  and centred on their group, whose height they are broken to, inside a word
- *  if need be. `maxPx` for all columns is ours: Excel was not measured with
- *  labels that leave no plot. */
+ *  if need be. `maxPx` for all columns is ours: controls show whole labels in
+ *  two fifths of the width of a chart, and none with wider ones. */
 export function planSideCategoryLevels(
   ctx: CanvasRenderingContext2D, levels: readonly (readonly string[])[], count: number,
   slotPx: number, lineHeightPx: number, gapPx: number, maxPx: number,

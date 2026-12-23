@@ -490,7 +490,7 @@ function* paintBarChart(
   const categoryLevels = isH ? null : allCategoryLevels;
   const sideLevelsAt = (fontPx: number, slotPx: number): SideCategoryLevels | null =>
     isH && allCategoryLevels ? planSideCategoryLevels(
-      ctx, allCategoryLevels, n, slotPx, axisLabelLineHeightPx(fontPx), catLabelGapPx(fontPx), w / 4,
+      ctx, allCategoryLevels, n, slotPx, axisLabelLineHeightPx(fontPx), catLabelGapPx(fontPx), w / 2,
     ) : null;
   // Extra height authored breaks add to one outer category level (its labels
   // are elided, never width-wrapped, so only authored breaks add lines).
@@ -626,6 +626,7 @@ function* paintBarChart(
   const basePlotHeight = h - estimatedPads.t - estimatedPads.b + (turnedLabels?.extraPx ?? 0);
   let horizontalCategoryLabelTextW = 0;
   let automaticHorizontalCategoryLabelBandW = 0;
+  let sideLevelsW = 0;
   let horizontalCategoryLabelBandW = 0;
   if (isH && !chart.catAxisHidden && catLabelsVisible(chart)) {
     // The paint path derives an unauthored tick font from the category slot,
@@ -649,26 +650,31 @@ function* paintBarChart(
         measureAuthoredTextWidth(ctx, categoryLabelAt(categoryIndex).text),
       );
     }
-    const outerLevelsW = sideLevelsAt(measuredHorizontalCatTickFontPx, basePlotHeight / slots.count)?.widthPx ?? 0;
+    sideLevelsW = sideLevelsAt(measuredHorizontalCatTickFontPx, basePlotHeight / slots.count)?.widthPx ?? 0;
     ctx.restore();
-    horizontalCategoryLabelBandW = horizontalCategoryLabelTextW + outerLevelsW + categoryLabelOffsetPx(
+    horizontalCategoryLabelBandW = horizontalCategoryLabelTextW + sideLevelsW + categoryLabelOffsetPx(
       chart.catAxisFontSizeHpt != null
         ? valueTickLabelGapPx(measuredHorizontalCatTickFontPx)
         : 4,
       chart.catAxisLabelOffsetPercent,
     ) + AXIS_OUTER_TEXT_MARGIN_PT * ptToPx;
     automaticHorizontalCategoryLabelBandW = tickLabelBandPx(
-      catLabelGapPx(measuredHorizontalCatTickFontPx), horizontalCategoryLabelTextW + outerLevelsW, ptToPx,
+      catLabelGapPx(measuredHorizontalCatTickFontPx), horizontalCategoryLabelTextW + sideLevelsW, ptToPx,
     );
   }
   const catTitleBandW = isH && axisTitles && axisTitles.cat > 0 ? axisTitleBandPx(axisTitles.cat, ptToPx) : 0;
   // Auto layout keeps at least half of the frame available to the data plot;
-  // labels beyond that measured budget are elided at paint time. Authored outer
-  // layouts still use the full measured band in `manualOuterInsets` below.
-  automaticHorizontalCategoryLabelBandW = Math.min(
-    automaticHorizontalCategoryLabelBandW,
-    Math.max(0, w / 2 - catTitleBandW - legLeftW),
+  // labels beyond that measured budget are elided at paint time. Outer category
+  // levels stay whole and take more (Word and PowerPoint control exports), which
+  // leaves the innermost labels at most a quarter of the frame. That quarter is
+  // ours. Authored outer layouts still use the full measured band in
+  // `manualOuterInsets` below.
+  const wholeCategoryLabelBandW = automaticHorizontalCategoryLabelBandW;
+  const categoryLabelBandW = (halfBandW: number): number => Math.min(
+    wholeCategoryLabelBandW,
+    Math.max(0, halfBandW, sideLevelsW && w / 4 + Math.min(sideLevelsW, halfBandW)),
   );
+  automaticHorizontalCategoryLabelBandW = categoryLabelBandW(w / 2 - catTitleBandW - legLeftW);
   // Horizontal bars run the value axis along the (wide) bottom, so its length is
   // the plot WIDTH. Estimate it from the same measured category-label band that
   // the final frame uses so automatic tick density agrees with painted geometry.
@@ -1281,7 +1287,26 @@ function* paintBarChart(
       isChartExColumn || chart.plotAreaManualLayout?.layoutTarget === 'inner', frameFor,
     );
     const secLabelBandW = secondaryBandW(secLabelW);
-    const { px0, pw } = frame.plotRect;
+    let { px0, pw } = frame.plotRect;
+    // Levels beside an authored inner plot have the room from the edge of the
+    // chart, over the axis title and a legend on the left (PowerPoint controls).
+    const levelsFromEdge = sideLevelsW > 0 && !pair && chart.plotAreaManualLayout?.layoutTarget === 'inner'
+      && frame.plotAreaManualLayoutApplied && !categoryLabelsRight;
+    if (levelsFromEdge) {
+      // Word, PowerPoint and Excel move the left edge of a plot that leaves too
+      // little room for the whole labels: the levels then begin at the edge of
+      // the chart. An axis inside the plot leaves more room, but the plot moves
+      // as far. The right edge, which Office moves by a few points without a
+      // rule we know, stays, unless the plot gets narrower than 8 % of the
+      // chart, the width it had in the only control with too little room.
+      // A tenth of a pixel keeps rounding from cutting the widest label.
+      const labelsEndX = (bandW: number): number => x + bandW - tickLabelBandPx(0, 0, ptToPx) + 0.1;
+      if (labelsEndX(wholeCategoryLabelBandW) > px0 + categoryLabelsInside * pw) {
+        const left = Math.max(px0, labelsEndX(categoryLabelBandW(w / 2)));
+        if (left > px0) pw = Math.max(px0 + pw - left, 0.08 * w);
+        px0 = left;
+      }
+    }
     const hasSecondaryBands = secondaryTopBandH > 0 || secondaryBottomBandH > 0;
     let ph = hasSecondaryBands ? Math.max(1, frame.plotRect.ph) : frame.plotRect.ph;
     let py0 = hasSecondaryBands && !frame.plotAreaManualLayoutApplied && frame.plotRect.ph < 1
@@ -1409,7 +1434,7 @@ function* paintBarChart(
       plan, secScale, bands, frame, px0, py0, pw, ph,
       catLabelRotation, wrappedColumnCategories, innerAuthoredExtraH, interiorCategoryOverflowH,
       dataTableGap, dataTableWidth, dataTableLayout, secFontPx, secLabelBandW,
-      valLabelMaxW, secLabelMaxW, categorySides, categoryLabelsAbove, categoryLabelsRight, categoryLabelsInside, padB,
+      valLabelMaxW, secLabelMaxW, categorySides, categoryLabelsAbove, categoryLabelsRight, categoryLabelsInside, levelsFromEdge, padB,
       categoryTitleRight,
       unreservedLabelsH, valueLabelTopExtraH,
     };
@@ -1466,7 +1491,7 @@ function* paintBarChart(
     plan, secScale, bands, frame, px0, py0, pw, ph,
     catLabelRotation, wrappedColumnCategories, innerAuthoredExtraH, interiorCategoryOverflowH,
     dataTableGap, dataTableWidth, dataTableLayout, secFontPx, secLabelBandW,
-    valLabelMaxW, secLabelMaxW, categorySides, categoryLabelsAbove, categoryLabelsRight, categoryLabelsInside, padB,
+    valLabelMaxW, secLabelMaxW, categorySides, categoryLabelsAbove, categoryLabelsRight, categoryLabelsInside, levelsFromEdge, padB,
     categoryTitleRight,
     unreservedLabelsH,
   } = layout;
@@ -2758,6 +2783,7 @@ function* paintBarChart(
       chart.catAxisFontItalic ?? false,
     );
     const gap = catLabelGapPx(drawnCatTickFontPx);
+    const categoryLabelEdgeX = levelsFromEdge ? x : x + legLeftW + catTitleBandW;
     // Column: each label is centered in a category slot of width `catGap`, so
     // cap it just under that so neighbours don't collide. Horizontal bars: the
     // label sits right-aligned in the left gutter between the val-title/legend
@@ -2772,7 +2798,7 @@ function* paintBarChart(
         - (categoryTitleRight && catTitleBandW > 0 ? catTitleBandW + (OFFICE_AXIS_PT.titleEdge - OFFICE_AXIS_PT.title) * ptToPx : 0)
       : pair && !pair.second && axisPairPitchPx(pair.own.sides.left, pair.other.sides.left, ptToPx) > 0
         ? pair.own.sides.left.band! - gap
-        : horizLabelAxisX - gap - (x + legLeftW + catTitleBandW)) - (sideLevels?.widthPx ?? 0);
+        : horizLabelAxisX - gap - categoryLabelEdgeX) - (sideLevels?.widthPx ?? 0);
     // `<c:catAx><c:txPr><a:bodyPr rot>` rotates the column labels (0 = flat).
     const rotRad = catLabelRotation;
     const labelEntries = dateAxisPlan
@@ -2831,7 +2857,7 @@ function* paintBarChart(
           ? py0 + entry.fraction * ph
           : categoryStart(entry.categoryIndex, true) + catGap / 2;
         const boxStart = categoryLabelsRight ? categoryLabelAxisX + gap
-          : x + legLeftW + catTitleBandW + tickLabelBandPx(0, sideLevels?.widthPx ?? 0, ptToPx);
+          : categoryLabelEdgeX + tickLabelBandPx(0, sideLevels?.widthPx ?? 0, ptToPx);
         const boxEnd = horizLabelAxisX - gap;
         // Labels on the right start beside the axis; a PowerPoint control
         // export shows it with `lblAlgn="ctr"`, no control covers `r`.
@@ -3268,7 +3294,7 @@ function* paintBarChart(
     pair && !pair.second ? axisPairTitlePx(pair.other.sides[side], ptToPx) : 0;
   drawAxisTitles(
     ctx, chart, x, y, w, h, px0, py0, pw, ph,
-    legLeftW + pairTitle('left'), secondaryBottomBandH > 0
+    (levelsFromEdge ? 0 : legLeftW) + pairTitle('left'), secondaryBottomBandH > 0
       ? y + h - primaryBottomBandEnd - (secondaryRuleLiftH > 0 ? secondaryBottomBandH - secondaryCatTitleBandH : 0)
       : legBottomH + pairTitle('bottom'),
     catTitlePx, valTitlePx, isH,

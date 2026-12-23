@@ -86,8 +86,66 @@ describe('the outer category levels of horizontal bars', () => {
     expect(lines.map(line => line.text).join('').replace(' ', '')).toBe('Northernpart');
     expect(lines.length).toBeGreaterThan(1);
     lines.slice(1).forEach((line, index) => expect(line.x - lines[index].x).toBeCloseTo(12, 6));
-    const { texts } = outer('one of very many words that would leave no room at all for the bars of the chart');
+    const { texts } = outer('one of very many words that would leave no room at all for the bars of the chart '.repeat(3));
     expect(texts.some(drawn => drawn.text.endsWith('…'))).toBe(true);
+  });
+
+  it('move the left edge of an authored plot that leaves them too little room', () => {
+    const plot = (x: number, over: object = {}) => {
+      const layout = { xMode: 'edge', yMode: 'edge', layoutTarget: 'inner', x, y: 0.1, w: 0.95 - x, h: 0.7 };
+      const drawn = draw({ plotAreaManualLayout: layout, ...over });
+      const longest = Math.max(...drawn.rules.map(rule => Math.max(rule.from, rule.to)));
+      return { ...drawn, axisX: longest, starts: drawn.rules.map(rule => Math.min(rule.from, rule.to)) };
+    };
+    expect(plot(0.3).axisX).toBeCloseTo(126, 0);
+    const narrow = plot(0.05);
+    // The names stay whole and the levels begin at the edge of the chart.
+    expect(narrow.at('Green').text).toBe('Green');
+    expect(Math.min(...narrow.starts)).toBeCloseTo(0, 0);
+    expect(narrow.axisX).toBeGreaterThan(50);
+    // Values end at the authored right edge.
+    expect(narrow.at('40').x).toBeCloseTo(399, 0);
+    // Names without levels are not covered by the controls.
+    expect(plot(0.05, { catAxisNoMultiLevelLabels: true }).texts.some(drawn => drawn.text.endsWith('…'))).toBe(true);
+  });
+
+  // PowerPoint control export horizontal-levels-review.
+  describe('beside an authored plot', () => {
+    const plot = (from: number, to: number, over: object = {}) => draw({
+      plotAreaManualLayout: { xMode: 'edge', yMode: 'edge', layoutTarget: 'inner', x: from, y: 0.1, w: to - from, h: 0.7 }, ...over,
+    });
+    const long = ['Red with a very long category name', 'Green', 'Blue', 'Red', 'Green', 'Blue'];
+    const longNames = { categories: long, categoryLevels: [long, ['North', '', '', 'South', '', '']] };
+    const negative = { series: [{ name: 'S', values: [10, -31, 17, -38, 24, -10] }], valMin: -60, valMax: 40 };
+
+    it.each([
+      ['short names', {}, 0.12],
+      ['long names', longNames, 0.4],
+      ['a legend and a title', { showLegend: true, legendPos: 'l', catAxisTitle: 'Axis title' }, 0.12],
+    ])('leave a plot of 8 percent of the chart: %s', (_, over, to) => {
+      const { at } = plot(0.05, to, over);
+      expect(at('40').x - at('0').x).toBeCloseTo(0.08 * 420, 0);
+    });
+
+    it('take the room under a legend on the left and an axis title', () => {
+      const plain = plot(0.1, 0.95).at('0').x;
+      expect(plain).toBeGreaterThan(0.1 * 420 + 5);
+      for (const over of [{ showLegend: true, legendPos: 'l' }, { catAxisTitle: 'Axis title' },
+        { showLegend: true, legendPos: 'l', catAxisTitle: 'Axis title' }]) {
+        const { at, texts } = plot(0.1, 0.95, over);
+        expect(at('0').x).toBeCloseTo(plain, 6);
+        expect(at('Green').text).toBe('Green');
+        // The title keeps its place at the edge, over the levels.
+        expect(texts.find(drawn => drawn.text === 'Axis title')?.x ?? 0).toBeLessThan(42);
+      }
+    });
+
+    it('stay beside an axis inside the plot that leaves them room', () => {
+      expect(plot(0.1, 0.95, negative).at('-60').x).toBeCloseTo(42, 6);
+      // At the low side, and with names too long for the room, the plot moves.
+      expect(plot(0.05, 0.95, { ...negative, catAxisTickLabelPos: 'low' }).at('-60').x).toBeGreaterThan(50);
+      expect(plot(0.1, 0.7, { ...negative, ...longNames }).at('-60').x).toBeGreaterThan(150);
+    });
   });
 
   it('follow a reversed axis', () => {
