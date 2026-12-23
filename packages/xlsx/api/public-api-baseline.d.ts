@@ -852,6 +852,7 @@ export interface ChartModel {
     catAxisMajorUnit?: number | null;
     catAxisMinorUnit?: number | null;
     catAxisIsDate?: boolean | null;
+    catAxisAutoType?: boolean | null;
     catAxisBaseTimeUnit?: 'days' | 'months' | 'years' | string | null;
     catAxisMajorTimeUnit?: 'days' | 'months' | 'years' | string | null;
     catAxisMinorTimeUnit?: 'days' | 'months' | 'years' | string | null;
@@ -2104,6 +2105,7 @@ export interface SecondaryValueAxis {
     tickLabelSkip?: number | null;
     tickMarkSkip?: number | null;
     dateAxis?: boolean | null;
+    autoType?: boolean | null;
     crossBetween?: 'between' | 'midCat' | string | null;
     pairedBesidePrimary?: boolean | null;
     crosses?: string | null;

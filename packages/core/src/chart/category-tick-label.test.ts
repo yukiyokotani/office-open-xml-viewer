@@ -4,7 +4,7 @@ import { renderChart } from './renderer.js';
 import { renderSimpleThreeDChart } from './three-d-renderer.js';
 import { categoryLabelDepth, categoryLabelReachPx } from './shared/axis.js';
 import { drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryScale } from './shared/secondary-axis.js';
-import { categoryTickLabeler, secondaryCategoryTickLabeler } from './category-tick-label.js';
+import { categoryNameLabel, categoryTickLabeler, secondaryCategoryTickLabeler } from './category-tick-label.js';
 
 const RECT = { x: 0, y: 0, w: 900, h: 400 };
 
@@ -116,6 +116,11 @@ describe('category labels of an axis linked to its source', () => {
   });
 });
 
+const labels = (model: ChartModel, categories = model.categories): string[] => {
+  const labelAt = categoryTickLabeler(model, categories, true);
+  return categories.map((_, index) => labelAt(index).text);
+};
+
 // The control category-formats, rendered by Word, PowerPoint and Excel.
 describe('category labels as in the control category-formats', () => {
   const DATES = ['45292', '45293', '45294', '45295'];
@@ -146,6 +151,31 @@ describe('category labels as in the control category-formats', () => {
 
   it('have their own formats on an axis of automatic type with other numbers', () => {
     expect(paintedTexts(chart({ catAxisAutoType: true }))).toEqual(expect.arrayContaining(OWN_LABELS));
+    const times = chart({ catAxisAutoType: true, categories: ['0.25', '0.5'] },
+      { categories: ['0.25', '0.5'], catFormatCode: 'h:mm', catFormatCodes: [null, '"at "h:mm'] });
+    expect(labels(times)[1]).toBe('at 12:00');
+  });
+
+  it('skip a blank category when they are all dates', () => {
+    const categories = ['', ...DATES.slice(1)];
+    const model = chart({ catAxisAutoType: true, categories }, { categories, catFormatCodes: DATE_CODES });
+    expect(labels(model)).toEqual(['', 'first 2024', 'first 2024', 'first 2024']);
+  });
+
+  it.each([{ catAxisIsDate: true }, { catAxisAutoType: true }])('stay dates where the source is General (%o)', (axis) => {
+    const codes = ['yyyy', '"own "yyyy', '"own "yyyy', '"own "yyyy'];
+    const model = chart({ ...axis, categories: DATES, catAxisFormatCode: null },
+      { categories: [...DATES], catFormatCode: null, catFormatCodes: codes });
+    expect(labels(model)).toEqual(['2024', 'own 2024', 'own 2024', 'own 2024']);
+  });
+
+  it('name a point by the axis and the list that it uses, in the date system of the chart', () => {
+    const model = chart({ date1904: true, secondaryCatAxis: { numberFormat: { authoredCode: 'x', sourceLinked: false } } } as Partial<ChartModel>);
+    const [series] = model.series;
+    const name = (own: Partial<ChartSeries>, list = CATEGORIES) => categoryNameLabel(model, { ...series, ...own }, list, 0, true).text;
+    expect(name({})).toBe('first 2027');
+    expect(name({ useSecondaryAxis: true })).toBe('45000');
+    expect(name({ categories: ['1'] })).toBe('45000');
   });
 
   it('have the axis format in a data table under an axis that is not linked (c15)', () => {
@@ -169,11 +199,6 @@ describe('category labels as in the control category-formats', () => {
       expect(count(unlinked, '45000')).toBe(1);
     });
 });
-
-const labels = (model: ChartModel, categories = model.categories): string[] => {
-  const labelAt = categoryTickLabeler(model, categories, true);
-  return categories.map((_, index) => labelAt(index).text);
-};
 
 describe('categoryTickLabeler', () => {
   it('keeps the axis code on an axis that is not linked', () => {

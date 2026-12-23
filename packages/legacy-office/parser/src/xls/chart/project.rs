@@ -691,10 +691,12 @@ pub(crate) fn project_bounded(
             model_series.cat_format_builtin_id = ifmt.map(u32::from);
             // The X values of a scatter chart are no category labels, and every
             // label of a date axis (AxcExt.fDateAxis, which the model does not
-            // keep) has the format of the whole source.
-            let date_axis = raw.axes.iter().any(|axis| {
-                axis.kind == 0 && axis.axis_group == group.axis_group && axis.date_axis
-            });
+            // keep) has the format of the whole source. Where that is General no
+            // control shows the labels, and the cells keep their own formats.
+            let date_axis = model_series.cat_format_code.is_some()
+                && raw.axes.iter().any(|axis| {
+                    axis.kind == 0 && axis.axis_group == group.axis_group && axis.date_axis
+                });
             if !date_axis && !matches!(group.kind, GroupKind::Scatter { .. }) {
                 model_series.cat_format_codes =
                     palette.category_formats(series, ifmt, &category_numbers, budget)?;

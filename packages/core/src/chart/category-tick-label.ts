@@ -1,5 +1,5 @@
 import type { ChartAxisNumberFormat, ChartModel, ChartSeries, SecondaryValueAxis } from '../types/chart';
-import { isDateFormatSection, splitFormatSections } from '../excel-number-format.js';
+import { splitFormatSections } from '../excel-number-format.js';
 import { chartFormatSections, formatCategoryLabelText } from './chart-number-format.js';
 import type { ChartFormatSections, ChartLabelText } from './chart-number-format.js';
 import { categoryNumericAt } from './derived-category-labels.js';
@@ -30,15 +30,17 @@ export function primaryCategoryAxisFormat(chart: ChartModel): CategoryAxisFormat
  *
  * Null where one code serves the whole axis: it is not linked to its source
  * (§21.2.2.121 `sourceLinked`, true where omitted), or it is a date axis.
- * Office writes every label of a date axis in the format of the first point,
- * also where it chose that axis itself because all categories are dates
- * (control category-formats, charts c16, c18 and c25). */
+ * Office writes every label of a date axis in the format of the source, also
+ * where it chose that axis itself because all categories are dates (control
+ * category-formats, charts c16, c18 and c25; their first points have no other
+ * format than the source). Of a source in General no control shows the
+ * labels: there the points keep their formats, so that dates stay dates. */
 export function linkedPointFormatCodes(
   chart: ChartModel,
   categories: readonly string[],
   axis: CategoryAxisFormat,
 ): readonly string[] | null {
-  if (axis.authored == null || axis.authored.sourceLinked === false || axis.date === true) return null;
+  if (axis.authored == null || axis.authored.sourceLinked === false) return null;
   if (!chart.series.some(series => series.catFormatCodes?.length)) return null;
   const owner = chart.series.find(series => series.categories === categories)
     ?? (categories === chart.categories
@@ -46,10 +48,12 @@ export function linkedPointFormatCodes(
         || own.length === categories.length && own.every((label, index) => label === categories[index]))
       : undefined);
   const codes = owner?.catFormatCodes?.map(code => code ?? owner.catFormatCode ?? 'General') ?? null;
-  return codes && axis.autoType === true && areDates(categories, codes) ? null : codes;
+  if (!codes || !owner?.catFormatCode || !sourceFormatCode(owner.catFormatCode)) return codes;
+  return axis.date === true || axis.autoType === true && areDates(categories, codes) ? null : codes;
 }
 
-/** Whether every category that is not blank is a number in a date format. */
+/** Whether every category that is not blank is a number in a format with a day,
+ * a year or the name of a month. Times alone were not observed. */
 function areDates(categories: readonly string[], codes: readonly string[]): boolean {
   const dateCodes = new Set<string>();
   for (const [index, category] of categories.entries()) {
@@ -57,7 +61,7 @@ function areDates(categories: readonly string[], codes: readonly string[]): bool
     const code = codes[index];
     if (!Number.isFinite(Number(category)) || !code) return false;
     if (dateCodes.has(code)) continue;
-    if (!isDateFormatSection(splitFormatSections(code)[0])) return false;
+    if (!/[dy]|m{3}/i.test(splitFormatSections(code)[0].replace(/"[^"]*"|[\\_*].|\[[^\]]*\]/g, ''))) return false;
     dateCodes.add(code);
   }
   return dateCodes.size > 0;
@@ -108,8 +112,8 @@ export function secondaryCategoryTickLabeler(
 /**
  * The category name in a point's data label, whose text `list` supplies. Where
  * the category axis is linked to its source the name has the source format of
- * the point (control category-formats, chart c20: a column chart, the names in
- * the formats of the points). Elsewhere it is the cached text: what Office
+ * the point (control category-formats, chart c20: a column chart on a category
+ * axis; a date axis is taken to be the same). Elsewhere it is the cached text: what Office
  * writes for another axis, or a chart without one, was not observed.
  */
 export function categoryNameLabel(

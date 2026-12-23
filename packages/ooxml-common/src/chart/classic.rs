@@ -2594,12 +2594,14 @@ pub(super) fn parse_classic_impl(
             None => AxisNumberFormatSource::Unavailable,
         })
     };
-    // A category axis without c:numFmt writes every label in the one format of
-    // its numeric source, whatever the points' own formats (control
-    // category-formats, chart c05, in Word, PowerPoint and Excel).
-    let mut unformatted_axis_code = |axis: Node, axis_role: &str| {
-        if !matches!(axis.tag_name().name(), "catAx" | "dateAx") || child(axis, "numFmt").is_some()
-        {
+    // The format of a category axis's numeric source, None for General. It wins
+    // over the code of a linked axis, and an axis without c:numFmt has it for
+    // every label, whatever the points' own formats (control category-formats,
+    // charts c06 and c05, in Word, PowerPoint and Excel). Unlike the value
+    // axes, a reference that the host cannot resolve has the cache's format.
+    let mut category_source_code = |axis: Node, axis_role: &str| {
+        let unlinked = axis_number_format(axis).is_some_and(|f| f.source_linked == Some(false));
+        if !matches!(axis.tag_name().name(), "catAx" | "dateAx") || unlinked {
             return None;
         }
         let source = axis_source_node(axis_role, true)??;
@@ -2615,9 +2617,9 @@ pub(super) fn parse_classic_impl(
             })
             .filter(|code| !code.is_empty() && code != "General")
     };
-    let unformatted_cat_axis_code = cat_ax.and_then(|axis| unformatted_axis_code(axis, "primary"));
-    let unformatted_secondary_cat_axis_code =
-        secondary_cat_ax.and_then(|axis| unformatted_axis_code(axis, "secondary"));
+    let cat_source_code = cat_ax.and_then(|axis| category_source_code(axis, "primary"));
+    let secondary_cat_source_code =
+        secondary_cat_ax.and_then(|axis| category_source_code(axis, "secondary"));
     let primary_value_source = axis_source("primary", false);
     let primary_category_source = axis_source("primary", true);
     let secondary_value_source = axis_source("secondary", false);
@@ -2627,10 +2629,11 @@ pub(super) fn parse_classic_impl(
     let val_axis_format_code = val_axis_number_format.as_ref().and_then(|format| {
         effective_axis_format_code(format, primary_value_source.as_ref(), references)
     });
-    let cat_axis_format_code = cat_axis_number_format.as_ref().and_then(|format| {
-        effective_axis_format_code(format, primary_category_source.as_ref(), references)
+    let cat_axis_format_code = cat_source_code.or_else(|| {
+        cat_axis_number_format.as_ref().and_then(|format| {
+            effective_axis_format_code(format, primary_category_source.as_ref(), references)
+        })
     });
-    let cat_axis_format_code = cat_axis_format_code.or(unformatted_cat_axis_code);
     let val_axis_display_units =
         val_ax.and_then(|axis| parse_axis_display_units(axis, color_resolver));
     let cat_axis_display_units =
@@ -2763,7 +2766,7 @@ pub(super) fn parse_classic_impl(
             paired_beside_primary: paired_category_axes
                 .is_some_and(|(_, secondary)| secondary == axis)
                 .then_some(true),
-            format_code: parsed.format_code.or(unformatted_secondary_cat_axis_code),
+            format_code: secondary_cat_source_code.or(parsed.format_code),
             ..parsed
         }
     });

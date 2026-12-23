@@ -1385,6 +1385,18 @@ fn date_axis_has_no_formats_of_single_categories() {
     assert_eq!(project_flags(0x7f), (false, None));
     assert_eq!(project_flags(0xff), (false, None));
     assert_eq!(project_flags(0xef), (true, Some(true)));
+    // A source in General keeps the formats of its cells.
+    let mut owned = formatted_chart([None, None]);
+    let begin = owned.iter().position(|r| r.0 == 0x101d).unwrap() + 2;
+    owned.splice(begin..begin, [axc_ext(1, 0xff)]);
+    let mut resources = palette();
+    resources.source_format = &|_| Some(0);
+    resources.point_formats = &|_, _| vec![Some((45_000.0, 0)), Some((45_001.0, 17))];
+    let model = project(&read(&as_records(&owned)).unwrap(), &resources, &|_| None).unwrap();
+    assert_eq!(
+        model.series[0].cat_format_codes,
+        Some(vec![None, Some("mmm-yy".to_string())])
+    );
 }
 
 #[test]
