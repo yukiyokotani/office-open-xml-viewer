@@ -914,6 +914,9 @@ pub struct StyleMap {
     doc_default_frame: bool,
     /// Whether [`default_undeclared_fonts`] gives a slot its font.
     has_undeclared_font: bool,
+    /// contextualSpacing (§17.3.1.9) does not apply to paragraphs in table
+    /// cells (`parser::keeps_space_of_same_style_in_tables`).
+    pub(crate) keeps_space_of_same_style_in_tables: bool,
 }
 
 /// Library resource policy, not an ECMA-376 rule: §17.7.4.3 `basedOn` chains
@@ -1311,6 +1314,7 @@ impl StyleMap {
             default_table_style_id,
             doc_default_frame,
             has_undeclared_font,
+            keeps_space_of_same_style_in_tables: false,
         }
     }
 
@@ -1325,6 +1329,7 @@ impl StyleMap {
             default_table_style_id: None,
             doc_default_frame: false,
             has_undeclared_font: false,
+            keeps_space_of_same_style_in_tables: false,
         }
     }
 

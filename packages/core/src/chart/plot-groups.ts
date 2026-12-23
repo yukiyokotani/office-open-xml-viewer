@@ -101,16 +101,20 @@ export function usesVisibleSecondaryCategories(
     && chart.secondaryValAxis != null;
 }
 
-/** Legend entries keep the file order while all groups share one axis pair.
- * With a group on a secondary value axis they are listed area, column, line,
- * in file order within a family (PowerPoint control exports of columns; beside
- * horizontal bars it is inferred). The bars of the primary axis pair come before
- * those of a second one: horizontal bars in Word, PowerPoint and Excel, columns
- * on a visible second category axis in PowerPoint. */
+/** Legend entries keep the file order while all groups share one category axis,
+ * also with a second value axis on it. With a group on a second axis pair they
+ * are listed area, column, line, in file order within a family. The bars of the
+ * primary axis pair come before those of a second one: horizontal bars, also on
+ * one category axis, and columns on a visible second category axis. Word,
+ * PowerPoint and Excel control exports; the file order of horizontal bars beside
+ * a line on one category axis is not measured. LibreOffice lists the families in
+ * this order for a second value axis alone; a group of OpenDocument has no axis
+ * ids. */
 export function legendFollowsFamilyOrder(chart: ChartModel): boolean {
   const groups = (chart.plotGroups ?? []).filter(group => group.seriesCount > 0);
   return groups.every(({ kind }) => kind === 'area' || kind === 'bar' || kind === 'line')
-    && groups.some(group => group.valueAxis === 'secondary');
+    && groups.some(group => group.valueAxis === 'secondary'
+      && (group.categoryAxis !== 'primary' || group.barDirection === 'bar' || !group.axisIds));
 }
 
 /** Whether the lines over horizontal bars can be painted. PowerPoint control

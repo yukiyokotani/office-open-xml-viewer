@@ -129,28 +129,28 @@ export interface StackedGlyphRun {
 
 type Ctx2D = CanvasRenderingContext2D;
 
-/** Face box of a segment in em: the measured Canvas font box of the face
- * that paints it (core `stackedFaceBox`), the same measurement for every
- * face; a library default when the engine reports no font box. */
-function faceBox(ctx: Ctx2D, font: string): { ascent: number; descent: number } {
-  return stackedFaceBox(ctx, font) ?? { ascent: 0.9, descent: 0.25 };
-}
+/** The face box in em where Canvas reports none for the painting face. */
+const DEFAULT_FACE_BOX = { ascent: 0.9, descent: 0.25 };
 
 interface Measured<T> extends StackedGlyph<T> {
   box: { ascent: number; descent: number };
   cell: number;
 }
 
-function makeMeasurer<T extends StackedSegmentStyle>(ctx: Ctx2D) {
+/** `texts`: the body's text per Canvas font. One box serves all of it, so the
+ * cells of a word are even whichever part of a split family draws each letter. */
+function makeMeasurer<T extends StackedSegmentStyle>(ctx: Ctx2D, texts: ReadonlyMap<string, string>) {
   const boxes = new Map<string, { ascent: number; descent: number }>();
   // Whether a Canvas font draws a vertical presentation form, per font and
   // form: one sentinel proof per pair for the whole body.
   const forms = new Map<string, boolean>();
   return (text: string, style: T, upright = false): Measured<T>[] => {
+    // Face box of a font in em: the measured Canvas font box of the face that
+    // paints it (core `stackedFaceBox`), the same measurement for every face.
     const boxOf = (font: string) => {
       let measured = boxes.get(font);
       if (!measured) {
-        measured = faceBox(ctx, font);
+        measured = stackedFaceBox(ctx, font, texts.get(font) ?? ' ') ?? DEFAULT_FACE_BOX;
         boxes.set(font, measured);
       }
       return measured;
@@ -201,7 +201,13 @@ export function renderStackedText<T extends StackedSegmentStyle>(
   ctx: Ctx2D,
   body: StackedBodyInput<T>,
 ): StackedGlyphRun[] {
-  const measure = makeMeasurer<T>(ctx);
+  const texts = new Map<string, string>();
+  const addText = (font: string, text: string) => texts.set(font, (texts.get(font) ?? '') + text);
+  for (const { runs, marker } of body.paragraphs) {
+    for (const run of runs) if (run.type === 'text') addText(run.style.font, run.text);
+    if (marker && 'text' in marker) addText(marker.style.font, marker.text);
+  }
+  const measure = makeMeasurer<T>(ctx, texts);
   const markers = body.paragraphs.map(p => p.marker && 'text' in p.marker
     ? measure(p.marker.text, p.marker.style, true) : []);
   const paragraphs: StackedParagraph<T>[] = body.paragraphs.map((p, index) => ({

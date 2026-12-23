@@ -304,6 +304,9 @@ pub(super) fn build(
         note_layout_settings,
         ..Document::default()
     };
+    let font_records = std::mem::take(&mut facts.formatting.font_records);
+    budget.charge(font_records.byte_len())?;
+    font_records.store(&mut document);
     report_nested_cell_frame_flow(&mut document, &mut budget)?;
     let mut revision_markup = facts
         .document_settings

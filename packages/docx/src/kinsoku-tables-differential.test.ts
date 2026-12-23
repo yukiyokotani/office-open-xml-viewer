@@ -397,7 +397,8 @@ function forbiddenSpaceBreaks(testCase: Case, lines: readonly { text: string }[]
  * ends the line and the lead of the next) the per-character sets,
  * across the U+0020 spaces that end a line the across-space sets. Ends at a
  * tab, or at spaces after one, are left out (no retraction crosses a tab),
- * as are paragraphs with kinsoku off. */
+ * as are paragraphs with kinsoku off, and the cut beside Hangul of a word
+ * that has the line to itself (WORD_KOREAN_WORD_BREAKS). */
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 function tableViolations(testCase: Case, lines: readonly { text: string }[]): string[][] {
@@ -416,6 +417,7 @@ function tableViolations(testCase: Case, lines: readonly { text: string }[]): st
     while (before >= 0 && source[before] === ' ') before -= 1;
     if (source[before] === '\t' || source[position] === '\t') continue;
     const head = lines[index]!.text;
+    if (!head.includes(' ') && /[가-힣]/u.test(source.slice(position - 1, position + 1))) continue;
     const lead = [...lines[index + 1]!.text][0];
     // The base of the cluster that ends the line: its combining marks and
     // variation selector are not what the table names.
@@ -842,7 +844,7 @@ describe('WORD_KINSOKU_TABLES against the established table', () => {
     const flagged: Case[] = [
       // Round-8 repros: a Latin word before spaces and marks on a Korean
       // character grid, and a mark pair after a space in mode 14.
-      { ...plain, runs: ['abcdefghijklmnop   ›°》'], settings: { eastAsiaLanguage: 'ko-KR' }, overflowPunct: true,
+      { ...plain, runs: ['abcdefghijklmnop   °°》'], settings: { eastAsiaLanguage: 'ko-KR' }, overflowPunct: true,
         grid: { type: 'linesAndChars', charSpace: 0 } },
       { ...plain, runs: ['hello banana 。¢banana'], settings: { eastAsiaLanguage: 'ja-JP', compatibilityMode: 14 }, band: 140 },
       // A table member in a run of its own after a number it would cut.

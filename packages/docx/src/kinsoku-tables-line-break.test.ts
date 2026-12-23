@@ -225,7 +225,8 @@ describe('kinsoku across U+0020 spaces', () => {
   });
 
   it('keeps right-to-left paragraphs breaking at every space', () => {
-    expect(lines([`${LEAD}aaaaa )x`], { paragraph: { bidi: true } })).toEqual([`${LEAD}aaaaa `, ')x']);
+    // From left to right: the line-end space hangs at the left.
+    expect(lines([`${LEAD}aaaaa )x`], { paragraph: { bidi: true } })).toEqual([` ${LEAD}aaaaa`, ')x']);
   });
 });
 
@@ -249,11 +250,13 @@ describe('the table follows the document East Asian language', () => {
     expect(lines([`${LEAD}aaaaa >x`])).toEqual([`${LEAD}aaaaa `, '>x']);
   });
 
-  it('applies the Korean table across spaces only', () => {
+  it('applies the Korean table across spaces and between characters', () => {
     expect(lines([`${LEAD}aaaaa )x`], language('ko-kr'))).toEqual([LEAD, 'aaaaa )x']);
     expect(lines([`${OPEN}aaaaa ( bbbbbb`], language('ko-KR'))).toEqual([`${OPEN}aaaaa `, '( bbbbbb']);
-    // Between two characters every mark may begin a line.
     const kana = 'あ'.repeat(20);
+    expect(lines([`${kana}）い`], language('ko-kr'))).toEqual(['あ'.repeat(19), 'あ）い']);
+    expect(lines([`${kana.slice(1)}（い`], language('ko-kr'))).toEqual(['あ'.repeat(19), '（い']);
+    // 、 is a Japanese and Chinese member only.
     expect(lines([`${kana}、い`], language('ko-kr'))).toEqual([kana, '、い']);
     expect(lines([`${kana}、い`])).toEqual(['あ'.repeat(19), 'あ、い']);
   });
@@ -294,7 +297,8 @@ describe('the per-character table at a run seam', () => {
     for (const result of both('〃')) expect(result).toEqual([kana, '〃い']);
   });
 
-  it('lets every mark begin a line at a Korean seam', () => {
+  it('takes the Korean table at a seam', () => {
+    for (const result of both('）', language('ko-kr'))) expect(result).toEqual(['あ'.repeat(19), 'あ）い']);
     for (const result of both('、', language('ko-kr'))) expect(result).toEqual([kana, '、い']);
   });
 
@@ -357,7 +361,7 @@ describe('a table member in its own run after other text', () => {
     const ideographs = '漢'.repeat(20);
     for (const lang of ['ja-JP', 'zh-CN', 'zh-TW', 'ko-KR'] as const) {
       const table = WORD_KINSOKU_TABLES[lang];
-      const forbidden = table.perCharacter && table.start.includes(mark);
+      const forbidden = table.start.includes(mark);
       expect(lines([ideographs, mark], language(lang)), lang)
         .toEqual(forbidden ? [ideographs.slice(0, -1), `漢${mark}`] : [ideographs, mark]);
       // The number fills the line and has no earlier break: it is cut before

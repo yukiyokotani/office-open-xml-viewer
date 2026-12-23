@@ -1,5 +1,5 @@
 import { restoreCanvasLanguage, selectCanvasLanguage } from '../internal/canvas-language.js';
-import { enterVertFeatureScope, exitVertFeatureScope, vertAliasSessionOf } from '../fonts/vert-feature-aliases.js';
+import { enterVertFeatureScope, exitVertFeatureScope, vertAliasSessionOf } from '../fonts/vert-alias-binding.js';
 
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 

@@ -105,7 +105,7 @@ import { rubyAscentReservePx } from './ruby-metrics.js';
 import { placedUnitOf, rubyBaseOffsetPx, rubyCellGeometry, rubyCellOf, rubyPieceWideningPx, rubyUsesVerticalLine, type RubyGuideFaceBox } from './ruby-cell.js';
 import { captureLineAdmission, recordLineAdmission } from './line-admission.js';
 import { fitCJKPrefix, fitsLineWidth, LINE_FIT_EPSILON_PX } from './fit-search.js';
-import { rebaseSeaBreaks, hasCJKBreakOpportunity, isWordGlueCodeUnit } from './text-runs.js';
+import { rebaseSeaBreaks, breaksBetweenCharacters, hasCJKBreakOpportunity, isWordGlueCodeUnit } from './text-runs.js';
 import {
   keepLeadingKinsoku,
   lineEndForbidden,
@@ -391,7 +391,7 @@ export function minimalLegalTextPrefix(operationState: PassOperationState, segme
       end = hardJoinPrefixEnd(segment) ?? text.length;
     } else if (segment.seaBreaks !== undefined) {
       end = segment.seaBreaks.find((offset) => offset > 0 && offset < text.length) ?? text.length;
-    } else if (hasCJKBreakOpportunity(text)) {
+    } else if (breaksBetweenCharacters(segment)) {
       const characters = [...text];
       for (let count = 1; count < characters.length; count += 1) {
         if (kinsokuAdjustedSplit(characters, count, kinsoku, 0) !== count) continue;
@@ -1394,6 +1394,15 @@ function lineStartCharacter(line: readonly LayoutSeg[]): string | undefined {
   return undefined;
 }
 
+/** Whether the boundary between two lines cuts a word of
+ * WORD_KOREAN_WORD_BREAKS, which no kinsoku table governs. */
+function cutsKoreanWord(line: readonly LayoutSeg[], next: readonly LayoutSeg[]): boolean {
+  const before = line.at(-1);
+  const after = next.find((item) => !isListLabelItem(item as LayoutTextSeg));
+  return before !== undefined && 'text' in before && after !== undefined && 'text' in after
+    && (before.wholeWord === true || after.wholeWord === true) && !before.text.endsWith(' ');
+}
+
 /** WORD_KINSOKU_TABLES library policy, the second half of
  * {@link kinsokuTablesUnsafe}: the line before the one about to close ends
  * inside a run of Latin letters or digits that this line goes on with (no
@@ -1487,8 +1496,9 @@ function kinsokuTablesForbiddenEnd(operationState: PassOperationState): boolean 
   const previous = breakerState.lines.at(-1);
   if (previous === undefined || previous.endsWithBreak || previous.kinsokuTablesUnsafe) return false;
   const lead = lineStartCharacter(breakerState.currentLine);
-  return lead !== undefined && lineEndForbidden(previous.segments, lead.codePointAt(0)!, lineEdgeRules,
-    spacedKinsokuEdges(lineEdgeRules, topLineAllowanceAvailable(operationState.wrapCtx)));
+  return lead !== undefined && !cutsKoreanWord(previous.segments, breakerState.currentLine)
+    && lineEndForbidden(previous.segments, lead.codePointAt(0)!, lineEdgeRules,
+      spacedKinsokuEdges(lineEdgeRules, topLineAllowanceAvailable(operationState.wrapCtx)));
 }
 
 export function performFlush(
@@ -1555,7 +1565,8 @@ export function performFlush(
       breakerState.currentLine = splitLineLanguageParts(breakerState.currentLine, advance, slice, uax14SeamJoins);
     }
     const levels = lineLevelParts(breakerState.currentLine, baseRtl, tabLineOrderModel(operationState.bidiOrdering),
-      brTerminated || (nextStart === undefined && breakerState.queue.peek() === undefined));
+      brTerminated || (nextStart === undefined && breakerState.queue.peek() === undefined) ? undefined
+        : { beforeMode15: operationState.bidiOrdering?.lineEndJustificationBeforeMode15 !== false });
     if (levels) {
       breakerState.currentLine = splitLineParts(
         breakerState.currentLine, (segment) => levels.get(segment), advance, slice, uax14SeamJoins);
@@ -3018,7 +3029,7 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
   // A distributed line with U+0020 follows WORD_MODE15_JUSTIFIED_SHARES.
   if (state.justifiedCompressionAdmissionOnly === true
     && !(justifiedSharesApply(state) && breaker.currentLine.some((item) => 'text' in item && item.text.includes(' ')))
-    && members.some(member => 'text' in member && hasCJKBreakOpportunity(member.text))) {
+    && members.some(member => 'text' in member && breaksBetweenCharacters(member))) {
     // Record the refused unit as the refusal path below does, so its later
     // members are not collected again (linear in the unit length).
     if (members.length > 1) breaker.justifiedUnitEnd = members.at(-1);

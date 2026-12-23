@@ -8,7 +8,10 @@
 //! caller decides whether a partially inherited shape is usable.
 use super::*;
 use crate::theme::{apply_clr_map, parse_clr_map_node, PptxTheme};
-use ooxml_common::ns::is_a_ns;
+use ooxml_common::depth::xml_dom_complexity_exceeds;
+use ooxml_common::ns::{is_a_ns, is_p_ns, is_r_ns};
+use ooxml_common::rels::relationship_part_path;
+use ooxml_common::resource::{HardResourceLimitKind, ResourceUsage};
 use ooxml_common::theme::StyleMatrixLookup;
 
 /// A parsed standalone shape and the facts a caller needs to judge whether it

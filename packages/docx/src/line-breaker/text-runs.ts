@@ -258,7 +258,7 @@ export function resolveFieldText(f: FieldRun, environment: LineLayoutEnvironment
  * East Asian language is known. */
 export function dividesLikeIdeograph(segment: LayoutTextSeg, offset: number): boolean {
   const codePoint = segment.text.codePointAt(offset) ?? 0;
-  if (codePoint <= 0x7f) return false;
+  if (codePoint <= 0x7f || segment.wholeWord === true) return false;
   // The planes of ideographs (CJK Unified Ideographs Extension B onwards).
   if (isCjkBreakChar(codePoint) || codePoint >= 0x20000 && codePoint <= 0x3ffff) return true;
   const request = segment.textShapeRequest;
@@ -288,6 +288,48 @@ export function hasCJKBreakOpportunity(text: string): boolean {
   return false;
 }
 
+/** Whether a line may end between the characters of `segment`:
+ * {@link hasCJKBreakOpportunity}, except in a word of
+ * WORD_KOREAN_WORD_BREAKS. */
+export function breaksBetweenCharacters(segment: Pick<LayoutTextSeg, 'text' | 'wholeWord'>): boolean {
+  return segment.wholeWord !== true && hasCJKBreakOpportunity(segment.text);
+}
+
+/** Hangul that isCjkBreakChar covers: syllables, compatibility and halfwidth
+ * jamo, the enclosed forms and the tone marks. */
+const HANGUL_RE = /[\u302e\u302f\u3131-\u318e\u3200-\u321e\u3260-\u327e\uac00-\ud7a3\uffa0-\uffdc]/;
+
+export function holdsHangul(text: string): boolean {
+  return HANGUL_RE.test(text);
+}
+
+/** Whether `language` (w:lang@w:eastAsia) is Korean. */
+export function isKorean(language: string | null | undefined): boolean {
+  return language != null && /^ko(?:[-_]|$)/iu.test(language);
+}
+
+/** WORD_KOREAN_WORD_BREAKS: `token` (no break at U+0020 inside) cut where text
+ * that breaks as a Latin word does (`whole`: Hangul, and where `koreanAt` says
+ * the run is Korean every character but U+3000) meets text that breaks between
+ * its characters. Other characters stay with the text before them. */
+export function koreanWordParts(
+  token: string, koreanAt: (offset: number) => boolean,
+): { readonly text: string; readonly whole: boolean }[] {
+  const parts: { text: string; whole: boolean }[] = [];
+  let start = 0;
+  let whole: boolean | undefined;
+  for (let at = 0; at < token.length; at += 1) {
+    if (!isCjkBreakChar(token.charCodeAt(at))) continue;
+    const word = token[at] !== '\u3000' && (HANGUL_RE.test(token[at]!) || koreanAt(at));
+    if (whole !== undefined && word !== whole) {
+      parts.push({ text: token.slice(start, at), whole });
+      start = at;
+    }
+    whole = word;
+  }
+  parts.push({ text: token.slice(start), whole: whole === true });
+  return parts;
+}
 
 // ECMA-376 §17.15.1.18 / §17.18.7 distinguishes punctuation-only compression
 // from punctuation-plus-Japanese-kana compression. This is the reviewed

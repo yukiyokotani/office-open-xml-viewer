@@ -219,12 +219,13 @@ describe('word-justification-punctuation-hang', () => {
     expect(first([textRun(kana(34) + '12\u2011、丙丁')])).toBe(kana(34));
   });
 
-  it('moves the word down with its mark in right-to-left and Korean text', () => {
+  it('moves the word down with its mark in right-to-left text and cuts a Korean one', () => {
     const first = (extra: object, run: object = {}) => text(lines(
       { ...para([{ ...textRun(KANA.slice(0, 34) + '12、丙丁'), ...run } as DocParagraph['runs'][number]], 'left'), autoSpaceDE: false, autoSpaceDN: false, ...extra } as BodyElement,
       { compatibilityMode: 14 })[0]!);
     expect([...first({ bidi: true })].length).toBe(34);
-    expect(first({}, { langEastAsia: 'ko-KR' })).toBe(KANA.slice(0, 34));
+    // WORD_KOREAN_WORD_BREAKS: one word wider than the line.
+    expect(first({}, { langEastAsia: 'ko-KR' })).toBe(KANA.slice(0, 34) + '12');
     expect(first({}, { langEastAsia: 'ja-JP' })).toBe(KANA.slice(0, 34) + '12、');
   });
 

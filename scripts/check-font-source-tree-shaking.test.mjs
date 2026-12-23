@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { staticLazyFontSourceModules, staticLazyPartFailureModules } from './check-font-source-tree-shaking.mjs';
+import { staticDocxOnlyModules, staticLazyFontSourceModules, staticLazyPartFailureModules } from './check-font-source-tree-shaking.mjs';
 
 const chunk = (imports, ...modules) => ({ imports, modules: Object.fromEntries(modules.map((id) => [id, ''])) });
 
@@ -65,4 +65,18 @@ test('part-failure placeholder code retained by a static chunk is reported per e
     ['xlsx.mjs', text, 'text.js'],
     ['pptx.mjs', card, 'presentation.js'],
   ]);
+});
+
+test('the vert alias implementation is reported in the XLSX and PPTX entries only', () => {
+  const aliases = 'packages/core/src/fonts/vert-feature-aliases.ts';
+  const stats = {
+    chunks: {
+      'docx.mjs': chunk(['aliases.js'], 'src/docx.ts'),
+      'xlsx.mjs': chunk(['shared.js'], 'src/xlsx.ts'),
+      'pptx.mjs': chunk(['shared.js', 'aliases.js'], 'src/pptx.ts'),
+      'shared.js': chunk([], 'packages/core/src/fonts/vert-alias-binding.ts'),
+      'aliases.js': chunk([], aliases),
+    },
+  };
+  assert.deepEqual(staticDocxOnlyModules(stats), [['pptx.mjs', aliases, 'aliases.js']]);
 });

@@ -32,7 +32,7 @@ function hasNativeSpacing(ctx: CanvasRenderingContext2D): boolean {
   } catch {
     supported = false;
   } finally {
-    try { tracking.letterSpacing = previous; } catch { /* inert context */ }
+    try { tracking.letterSpacing = previous || '0px'; } catch { /* inert context */ }
   }
   nativeSpacing.set(ctx, supported);
   return supported;
@@ -51,7 +51,7 @@ export function measureDrawingMlAdvance(
       const tracked = ctx.measureText(text).width;
       if (Number.isFinite(tracked)) return text.length > 0 ? tracked - letterSpacingPx : tracked;
     } finally {
-      try { tracking.letterSpacing = previous; } catch { /* inert context */ }
+      try { tracking.letterSpacing = previous || '0px'; } catch { /* inert context */ }
     }
   }
   return ctx.measureText(text).width

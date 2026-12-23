@@ -1,9 +1,9 @@
 import type { CanvasFontRoute, ResolvedFontMetric } from '@silurus/ooxml-core';
-import { localFontMetricCoversText, normalizeFontMetricFamily } from '@silurus/ooxml-core';
+import { localFontMetricShare, normalizeFontMetricFamily } from '@silurus/ooxml-core';
 import { officeFarEastMeasuredBox } from '@silurus/ooxml-core/internal/office-auto-line';
 import type { FontResolution } from '../layout/font-service.js';
-import type { TextLayoutService } from '../layout/text.js';
-import { libreOfficeLineBox, type LibreOfficeLineBoxOptions } from '../layout/line-compatibility.js';
+import { EAST_ASIAN_RE, type TextLayoutService } from '../layout/text.js';
+import { libreOfficeLineBox, WORD_MISSING_GLYPH_LINE, type LibreOfficeLineBoxOptions } from '../layout/line-compatibility.js';
 
 /** How a face's tables become a line box: Word's projection (OOXML), the
  * plain hhea box of a producer's grid-snapped lines (`plainLineBoxes`), or
@@ -202,9 +202,18 @@ export function selectedFontLineMetric(
   return { resourceMetric, lineMetric: resourceMetric };
 }
 
-/** A subset face lends design metrics only to spans whose every scalar it owns.
- * A FontFace tuple can win CSS selection while Canvas silently paints missing
+/** Whether a face lends its geometry to a span. A subset face
+ * (`unicodeRanges`) lends it only to spans whose every scalar it owns: a
+ * FontFace tuple can win CSS selection while Canvas silently paints missing
  * glyphs from another face. Ranges are normalized once at the service boundary.
+ *
+ * A measured face lends its line to a span it draws in part: a character it
+ * lacks adds the face that draws it to that line and takes nothing from the
+ * text beside it, and a span is often a whole paragraph
+ * (WORD_MISSING_GLYPH_LINE). The exception is a face outside the Far East
+ * class in a span with East Asian text it lacks: that text's own Far East
+ * face, unmeasured here, decides the line, so the East Asian fallback line
+ * stays.
  *
  * `paintsGlyphs` is false only for a probe that selects a face without painting
  * it: the paragraph mark (§17.3.1.29). Painted-glyph ownership exists to keep a
@@ -215,9 +224,13 @@ export function selectedFontLineMetric(
  * gate the match, because they decide which registered resource is selected. */
 export function metricCoversText(
   metric: ResolvedFontMetric, text: string, route?: CanvasFontRoute, paintsGlyphs = true,
+  farEast = false,
 ): boolean {
-  if (paintsGlyphs && metric.requiresGlyphCoverage
-    && !localFontMetricCoversText(metric, text, route)) return false;
+  if (paintsGlyphs && metric.requiresGlyphCoverage) {
+    void WORD_MISSING_GLYPH_LINE;
+    const share = localFontMetricShare(metric, text, route);
+    if (share === 'none' || (share === 'part' && !farEast && EAST_ASIAN_RE.test(text))) return false;
+  }
   const ranges = metric.unicodeRanges;
   if (ranges === undefined || text.length === 0) return true;
   for (const scalar of text) {
@@ -245,7 +258,7 @@ export function metricMatchesSelectedFont(
   paintsGlyphs = true,
 ): boolean {
   if (resourceMetricKey(metric) !== resolutionMetricKey(selected)
-    || !metricCoversText(metric, text, selected.route, paintsGlyphs)) return false;
+    || !metricCoversText(metric, text, selected.route, paintsGlyphs, selected.authoredFarEast === true)) return false;
   const identity = metric.sourceIdentity;
   if (selected.source === 'embedded') {
     // The production loader routes Canvas to a resource-derived private family.
@@ -362,7 +375,7 @@ export function selectResourceMetric(
     // absent authored one; it lends geometry only to clusters that face draws
     // (or, for a paragraph mark that draws nothing, to the face it selects).
     const metric = selected.routeLineMetric;
-    return metric && metricCoversText(metric, probeText, selected.route, paintsGlyphs)
+    return metric && metricCoversText(metric, probeText, selected.route, paintsGlyphs, selected.authoredFarEast === true)
       ? measuredMetricForAuthoredClass(metric, selected.authoredFarEast === true) : undefined;
   }
   // A served face (`source`, or a `substitute` claimed through a font
@@ -385,7 +398,7 @@ export function selectResourceMetric(
   let normalLineAgrees = true;
   let wordBoxAgrees = true;
   for (const metric of candidates) {
-    if (!metricCoversText(metric, probeText, selected.route, paintsGlyphs)) continue;
+    if (!metricCoversText(metric, probeText, selected.route, paintsGlyphs, selected.authoredFarEast === true)) continue;
     if (!sameResourceGeometry(first, metric)) return undefined;
     normalLineAgrees &&= sameNormalLine(first, metric);
     wordBoxAgrees &&= sameWordBox(first, metric);
@@ -489,6 +502,6 @@ export function selectResourceAverageWidthMetric(
   const first = candidates.find((metric) => metricMatchesSelectedFont(metric, selected, withSpace));
   const ratio = first?.averageCharWidthRatio;
   if (ratio == null || ratio <= 0) return undefined;
-  return candidates.every((metric) => !metricCoversText(metric, withSpace, selected.route)
+  return candidates.every((metric) => !metricCoversText(metric, withSpace, selected.route, true, selected.authoredFarEast === true)
     || metric.averageCharWidthRatio === ratio) ? first : undefined;
 }

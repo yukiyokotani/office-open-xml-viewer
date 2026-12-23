@@ -39,7 +39,7 @@
  */
 
 import { saveCanvasState } from '../internal/canvas-language.js';
-import { vertFeatureScopedFont } from '../fonts/vert-feature-aliases.js';
+import { vertFeatureScopedFont } from '../fonts/vert-alias-binding.js';
 
 /**
  * Reference em in CSS px. Embedded bitmap strikes are indexed by a uint8 ppem
