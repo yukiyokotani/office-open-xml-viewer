@@ -77,18 +77,18 @@ type CategoryLabelPlan = Pick<ChartModel,
 
 /** The same for a date axis. Office takes the automatic interval first, for
  *  upright labels, and then the angle: flat, 45 degrees or upright. In the Excel
- *  exports of date-intervals-r1 the interval leaves each label between 1.20 and
- *  1.35 lines, and the angle between 1.09 and 1.19. Labels of an authored interval
- *  that lie over each other upright are thinned out, which is library policy:
- *  Office draws them all. */
+ *  exports of date-intervals-r1 to -r3, at 6.5 to 24 pt, the interval leaves each
+ *  label between 1.196 and 1.205 lines, and the angle between 1.17 and 1.19.
+ *  Labels of an authored interval that lie over each other upright are thinned
+ *  out, which is library policy: Office draws them all. */
 function planDateLabels(
   ctx: CanvasRenderingContext2D, chart: ChartModel, categories: readonly string[],
   fontPx: number, axisPx: number, lineHeight: number,
 ): CategoryLabelPlan | null {
   const flat = authoredCatLabelRotation(chart) ? null : dateLabelFraction(ctx, chart, categories, fontPx, axisPx);
-  const plan = flat == null ? null : chartDateAxisPlan(chart, categories, undefined, Math.min(flat, 1.25 * lineHeight / axisPx));
+  const plan = flat == null ? null : chartDateAxisPlan(chart, categories, undefined, Math.min(flat, 1.2 * lineHeight / axisPx));
   if (flat == null || !plan) return null;
-  const line = 7 / 6 * lineHeight / axisPx;
+  const line = 1.18 * lineHeight / axisPx;
   const pitch = plan.majorTicks.reduce((least, tick, index) => index
     ? Math.min(least, Math.abs(tick.fraction - plan.majorTicks[index - 1].fraction)) : least, Infinity);
   return {

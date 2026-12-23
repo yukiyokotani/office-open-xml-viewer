@@ -9463,7 +9463,7 @@ describe('CH5 — category axis numFmt applies to category tick labels (§21.2.2
       const share = (vertical: boolean, rotation?: number) =>
         dateLabelFraction(rec.ctx, chart, ['45292'], FONT, 1000, vertical, rotation)! * 1000;
       rec.ctx.font = `${FONT}px sans-serif`;
-      expect(share(false, 0)).toBeCloseTo(1.22 * width('2024'));
+      expect(share(false, 0)).toBeCloseTo(1.21 * width('2024'));
       expect(share(false)).toBeCloseTo(axisLabelLineHeightPx(FONT));
       expect(share(true)).toBeCloseTo(axisLabelLineHeightPx(FONT));
     });
