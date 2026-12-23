@@ -79,7 +79,7 @@ import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import {
   chartDateAxisPlan,
   axisLabelAscentPx, axisLabelBox, axisTickOutwardExtentPx, axisTitleBandPx, axisTitleCentrePx, axisTitleExtentPx, belowSecondAxisPx, categoryLabelDepth, categoryLabelReachPx, drawAxisTitles, drawCategoryTickLabel,
-  frameBetweenLabels, horizontalTickLabelY, moveOuterAxisInsets, plotSideSpacePx, plotVerticalPads, primaryAxisTitleExtents,
+  frameBetweenLabels, horizontalTickLabelY, horizontalTitleRunPx, moveOuterAxisInsets, plotSideSpacePx, plotVerticalPads, primaryAxisTitleExtents,
   tickLabelBandPx, tickLabelGapPx, tickLabelReachPx, tickLabelWidthsPx, valueAxisPlacement,
 } from '../shared/axis.js';
 import {
@@ -916,7 +916,8 @@ export function renderBarChart(
       ? secondaryCategoryLabelSide(secondaryCat?.tickLabelPos, secondaryCrossing, secScale, sec?.orientation === 'maxMin')
       : 'inside';
     // Excel control, #2368: coincident category rules stack outward. The lower
-    // secondary rule (including its ticks) clears the primary labels.
+    // secondary rule (including its ticks) clears the primary labels. That it
+    // stands above the primary title is from PowerPoint, not checked in Excel.
     // With its labels at the opposite edge the rule stays on the primary one
     // (PowerPoint control chart-2332-trend2; inferred for a rule at the top).
     const secondaryNextTo = visibleSecondaryCat?.tickLabelPos !== 'high' && visibleSecondaryCat?.tickLabelPos !== 'low';
@@ -948,14 +949,17 @@ export function renderBarChart(
         categoryTickInwardExtentPx(chart.catAxisMajorTickMark, 'major', catLineW, ptToPx, catLabelAscentPx),
         categoryTickInwardExtentPx(chart.catAxisMinorTickMark, 'minor', catLineW, ptToPx, catLabelAscentPx),
       ) : 0;
-    const secondaryRuleOffset = secondaryStacked
-      ? primaryTopTickExtent + secondaryTickExtent(true) + (catLineW + secondaryTickWidth) / 2 : 0;
-    const labelsOnRuleBandH = labelsOnSecondaryRule && secondaryCatLabelBandH > 0
-      ? secondaryCatLabelBandH + Math.max(0, secondaryTickOut - secondaryCatLabelGap) : 0;
-    const secondaryRuleTextH = Math.max(secondaryTickOut, labelsOnRuleBandH);
     // Titles and the margin outside the labels stand below both axes. A data
     // table between the axes keeps the older order (unmeasured).
     const belowBothAxes = secondaryStacked && secondaryAxisSide === 'bottom' && axisTitles && !hasDataTable;
+    // Labels without a size may be painted larger than their band, up to 11 px.
+    const unsizedLabelsH = belowBothAxes && primaryLabelsVisible && chart.catAxisFontSizeHpt == null && catAxFontPx < 11
+      ? catLabelGapPx(11) - catLabelGapPx(catAxFontPx) + (catLabelBox?.height ?? 1) * (11 - catAxFontPx) : 0;
+    const secondaryRuleOffset = secondaryStacked
+      ? primaryTopTickExtent + secondaryTickExtent(true) + (catLineW + secondaryTickWidth) / 2 + unsizedLabelsH : 0;
+    const labelsOnRuleBandH = labelsOnSecondaryRule && secondaryCatLabelBandH > 0
+      ? secondaryCatLabelBandH + Math.max(0, secondaryTickOut - secondaryCatLabelGap) : 0;
+    const secondaryRuleTextH = Math.max(secondaryTickOut, labelsOnRuleBandH);
     const secondaryTitleExtent = belowBothAxes && showsSecondaryCatTitle ? axisTitleExtentPx(ctx, chart, {
       text: secondaryCat.title, sizeHpt: secondaryCat.titleFontSizeHpt, face: secondaryCat.titleFontFace,
       bold: secondaryCat.titleFontBold, italic: secondaryCat.titleFontItalic,
@@ -963,8 +967,10 @@ export function renderBarChart(
     }, 'horizontal', h, ptToPx) : 0;
     const secondaryCatTitleBandH = !showsSecondaryCatTitle ? 0
       : belowBothAxes ? axisTitleBandPx(secondaryTitleExtent, ptToPx) : secondaryCatTitleFontPx + 6 + secondaryCatTitleExtraH;
+    // The margin below the second labels, which the first ones otherwise lend.
+    const secondaryMarginH = belowBothAxes && !primaryLabelsVisible ? tickLabelBandPx(0, 0, ptToPx) : 0;
     const secondaryRuleLiftH = belowBothAxes ? belowSecondAxisPx(primaryLabelsVisible, axisTitles.cat, ptToPx) : 0;
-    const secondaryRuleBandH = secondaryRuleOffset + secondaryRuleTextH + secondaryCatTitleBandH;
+    const secondaryRuleBandH = secondaryRuleOffset + secondaryRuleTextH + secondaryMarginH + secondaryCatTitleBandH;
     const attachedBottomBandH = secondaryAxisSide === 'bottom' && !secondaryStacked ? secondaryRuleBandH : 0;
     const detachedBottomLabelsH = secondaryLabelSide === 'bottom' && !labelsOnSecondaryRule ? secondaryCatLabelBandH : 0;
     const secondaryTopBandH = secondaryAxisSide === 'top'
@@ -1270,10 +1276,18 @@ export function renderBarChart(
 
   // The scale affects tick widths and crossing sides, and those the layout.
   // PowerPoint keeps the steps that the plot would have without the second
-  // category axis and its title (control chart-2332-trend3). An authored plot
-  // beside such an axis plans for its own height.
+  // category axis (control chart-2332-trend3). The same for its title is
+  // inferred: one chart, close to the limit. Library policy: an authored plot
+  // beside such an axis, and one whose labels would stand closer than 0.9 of
+  // their font size (0.96 in the controls), plan for their own height.
   let layout = resolvePlotLayout(basePlotHeight);
-  if (visibleSecondaryCat && layout.frame.plotAreaManualLayoutApplied && layout.ph > 0) layout = resolvePlotLayout(layout.ph);
+  if (visibleSecondaryCat && layout.ph > 0) {
+    const crowded = (lines: readonly number[] | undefined, fontPx: number): boolean =>
+      layout.ph < 0.9 * fontPx * ((lines?.length ?? 0) - 1);
+    if (layout.frame.plotAreaManualLayoutApplied
+      || (showsValueLabels && crowded(layout.plan.majorLines, valAxLabelFontPx))
+      || (sec && !sec.hidden && crowded(layout.secScale?.majorLines, layout.secFontPx))) layout = resolvePlotLayout(layout.ph);
+  }
   const {
     plan, secScale, bands, frame, px0, py0, pw, ph,
     catLabelRotation, wrappedColumnCategories, innerAuthoredExtraH, interiorCategoryOverflowH,
@@ -2982,6 +2996,8 @@ export function renderBarChart(
       {
         scale: secondaryCategoriesScale, axisY, ticksAbove: secondaryTicksAbove,
         labelY, labelSide: secondaryLabelSide, titleAnchorY, titleAbove,
+        titleMaxPx: secondaryTitleExtent > 0
+          ? horizontalTitleRunPx(visibleSecondaryCat.titleRotation, visibleSecondaryCat.titleVerticalMode, h) : undefined,
         labelTickClearance: labelsOnSecondaryRule ? secondaryTickOut : 0,
       },
       secondaryCategoriesNumeric,

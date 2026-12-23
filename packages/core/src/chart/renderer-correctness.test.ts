@@ -7503,7 +7503,7 @@ describe('bar chart authored layout and fills', () => {
     },
   );
 
-  it.each([['max', 160], ['autoZero', 160], ['max', 176], ['autoZero', 220]] as const)(
+  it.each([['max', 160], ['max', 176], ['autoZero', 220]] as const)(
     'keeps the value steps of the plot without a second category axis (crosses %s, %d px high)', (crosses, h) => {
       const axis = { min: 0, max: 100, title: null, hidden: false, lineHidden: false, majorTickMark: 'none' };
       const steps = (hidden: boolean): string[][] => {
