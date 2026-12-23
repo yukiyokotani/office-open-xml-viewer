@@ -1272,7 +1272,7 @@ function* paintBarChart(
         cats.map((category, categoryIndex) => formatCategoryLabel(category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex), chart.regionalFormat)),
         axisLabelLineHeightPx(wrapFontPx),
       );
-      if (roomPx > 0 && maxLines > 1 && !flatLabelsBreak(ctx, chart, maxLines, wrapFontPx, h)) {
+      if (roomPx > 0 && maxLines > 1 && !flatLabelsBreak(ctx, chart, maxLines, wrapFontPx, ph)) {
         // Painted with their authored breaks only.
         wrappedColumnCategories.length = 0;
         innerCategoryExtraH = innerAuthoredExtraH;

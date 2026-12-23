@@ -28,15 +28,15 @@ export function wrapCategoryLabel(ctx: CanvasRenderingContext2D, label: string |
   return wrapMeasuredText(ctx, label, Math.max(1, roomPx), Infinity);
 }
 
-/** Whether flat labels are broken into their lines. In a low chart Office leaves
- *  long names on one line, over their neighbours, before they take the height of
- *  the plot: controls break them at 0.38 of the height of the chart and not at
- *  0.46. 0.4 is the share of turned labels. An authored inner plot keeps its size. */
+/** Whether flat labels are broken into their lines. Office leaves long names on
+ *  one line, over their neighbours, where the broken ones would be higher than
+ *  the plot that is left above them. `plotPx` is the plot above one line. An
+ *  authored inner plot keeps its size. */
 export function flatLabelsBreak(
-  ctx: CanvasRenderingContext2D, chart: ChartModel, lines: number, fontPx: number, heightPx: number,
+  ctx: CanvasRenderingContext2D, chart: ChartModel, lines: number, fontPx: number, plotPx: number,
 ): boolean {
   return chart.plotAreaManualLayout?.layoutTarget === 'inner'
-    || lines * (axisLabelBox(ctx, chart, 'cat')?.height ?? 1) * fontPx <= heightPx * 0.4;
+    || (2 * lines - 1) * (axisLabelBox(ctx, chart, 'cat')?.height ?? 1) * fontPx <= plotPx;
 }
 
 /** Categories from one label beside a vertical axis to the next: authored, else
@@ -60,7 +60,7 @@ function categoryLabels(chart: ChartModel, categories: readonly string[], numeri
 /** The labels of a line or area chart, flat ones broken into their lines. */
 export function linedCategoryLabels(
   ctx: CanvasRenderingContext2D, chart: ChartModel, categories: readonly string[], numeric: boolean | undefined,
-  fontPx: number, axisPx: number, heightPx: number,
+  fontPx: number, axisPx: number, plotPx: number,
 ): string[] {
   const labels = categoryLabels(chart, categories, numeric);
   if (!axisLabelBox(ctx, chart, 'cat') || catLabelRotationRad(chart) !== 0 || !labels.some(label => /\s/.test(label))) return labels;
@@ -69,7 +69,7 @@ export function linedCategoryLabels(
   ctx.font = axisLabelFontCss(chart, 'cat', fontPx);
   const lined = labels.map(label => wrapCategoryLabel(ctx, label, roomPx).join('\n'));
   ctx.font = previous;
-  return flatLabelsBreak(ctx, chart, Math.max(...lined.map(label => label.split('\n').length)), fontPx, heightPx) ? lined : labels;
+  return flatLabelsBreak(ctx, chart, Math.max(...lined.map(label => label.split('\n').length)), fontPx, plotPx) ? lined : labels;
 }
 
 /** The interval and the angle that Office gives category labels where the file

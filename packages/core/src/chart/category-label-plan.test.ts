@@ -1,9 +1,9 @@
 // Interval, angle and lines of category labels, as in the Word, PowerPoint and
-// Excel control exports dense-categories-r1 to -r3, label-height and hbar-skip.
+// Excel control exports dense-categories-r1 to -r3, label-height, label-share and hbar-skip.
 import { describe, expect, it } from 'vitest';
 import type { ChartModel } from '../types/chart';
 import { renderChart } from './renderer.js';
-import { planCategoryLabels, wrapCategoryLabel } from './shared/category-label-plan.js';
+import { flatLabelsBreak, planCategoryLabels, wrapCategoryLabel } from './shared/category-label-plan.js';
 
 const FONT = 10; // Every character is 5 px wide, a line 12 px high.
 const measure = (font: unknown) => (text: string) => {
@@ -70,16 +70,24 @@ describe('dense category labels', () => {
   });
 
   it.each(['clusteredBar', 'line', 'area'])('%s: leaves a long name on one line where its lines would take the plot', (chartType) => {
-    const long = 'word '.repeat(28).trim(); // Six lines of 12 px in a slot of 125 px or less.
-    const drawn = (h: number, over: Partial<ChartModel> = {}): string[] => {
+    const long = 'word '.repeat(28).trim();
+    const drawn = (h: number, title: string | null = null): string[] => {
       const texts: string[] = [];
-      renderChart(context({ fillText: (text: string) => { texts.push(text); } }), model([long, 'B', 'C'], { chartType, ...over }), { x: 0, y: 0, w: 400, h }, 1);
+      renderChart(context({ fillText: (text: string) => { texts.push(text); } }), model([long, 'B', 'C'], { chartType, title }), { x: 0, y: 0, w: 400, h }, 1);
       return texts.filter(text => text.includes('word'));
     };
-    const lines = drawn(400).length;
-    expect(lines).toBeGreaterThan(4);
-    expect(drawn(Math.ceil(lines * 12 / 0.4) + 1)).toHaveLength(lines);
-    expect(drawn(Math.floor(lines * 12 / 0.4) - 1)).toEqual([long]);
+    expect(drawn(400).length).toBeGreaterThan(4);
+    expect(drawn(100)).toEqual([long]);
+    // The height that a title takes is missing for the lines.
+    const lowest = (title: string | null): number => Array.from({ length: 300 }, (_, index) => 100 + index).find(h => drawn(h, title).length > 1)!;
+    expect(lowest('Title')).toBeGreaterThan(lowest(null) + 10);
+  });
+
+  it('are broken while the plot above them is as high as they are', () => {
+    const chart = model(['A', 'B']);
+    expect(flatLabelsBreak(context(), chart, 3, FONT, 60)).toBe(true); // 60 less two more lines leaves three.
+    expect(flatLabelsBreak(context(), chart, 3, FONT, 59)).toBe(false);
+    expect(flatLabelsBreak(context(), { ...chart, plotAreaManualLayout: { layoutTarget: 'inner' } } as unknown as ChartModel, 3, FONT, 1)).toBe(true);
   });
 
   it.each<[string, number, Partial<ChartModel>, number]>([
