@@ -1394,7 +1394,7 @@ export function catLabelRotationRad(chart: ChartModel): number {
 }
 
 /** Whether the labels keep an authored angle, 0 included. */
-function authoredCatLabelRotation({ catAxisLabelRotation: rot }: ChartModel): boolean {
+export function authoredCatLabelRotation({ catAxisLabelRotation: rot }: ChartModel): boolean {
   return rot != null && Math.abs(rot) <= FIXED_ANGLE_LIMIT_60K;
 }
 

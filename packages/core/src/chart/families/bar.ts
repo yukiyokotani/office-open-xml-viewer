@@ -97,6 +97,7 @@ import { drawChartTitleForLayout, measuredCartesianTitleBand, officeTitleBand } 
 import type { MeasuredTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, customRichDataLabelOptions, drawBoundedDataLabelText, drawDataLabelText } from '../shared/data-labels.js';
 import { categorySlots } from '../category-slots.js';
+import { categoryLabelRoomPx, categoryLabelSkip, planCategoryLabels, wrapCategoryLabel } from '../shared/category-label-plan.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar, chartStyleRoleLeaderLine, drawDropLineEnvelopes } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
@@ -1026,6 +1027,7 @@ function* paintBarChart(
     ? planChartExColumnDateCategoryVisibility(chart, barSeries, dateAxisPlan)
     : null;
 
+  const labelSkip = isChartExColumn || categoryLevels ? 1 : categoryLabelSkip(chart);
   const paintChartTitle = (): void => {
     if (pair?.second) return;
     drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
@@ -1208,7 +1210,6 @@ function* paintBarChart(
     let py0 = hasSecondaryBands && !frame.plotAreaManualLayoutApplied && frame.plotRect.ph < 1
       ? Math.min(frame.plotRect.py0, y + h - ph)
       : frame.plotRect.py0;
-    if (!visibleSecondaryCat) paintChartTitle();
 
     // Horizontal DrawingML category text (`wrap="square"`) wraps within its
     // category slot. Measure the complete strings with the actual tick font and
@@ -1237,7 +1238,12 @@ function* paintBarChart(
         chart.catAxisFontBold ?? false,
         chart.catAxisFontItalic ?? false,
       );
+      const roomPx = isChartExColumn || categoryLevels ? 0 : categoryLabelRoomPx(chart, cats, pw);
       for (const [categoryIndex, category] of cats.entries()) {
+        if (roomPx > 0 && categoryIndex % labelSkip !== 0) {
+          wrappedColumnCategories.push([]);
+          continue;
+        }
         // Wrapping gets the label with the positions of its generated group
         // separators, so a grouped number is not split at them.
         const label = withDerivedHeldBreaks(cats, categoryIndex, formatCategoryLabelText(
@@ -1248,7 +1254,7 @@ function* paintBarChart(
           catNumericAt(categoryIndex),
           chart.regionalFormat,
         ));
-        wrappedColumnCategories.push(wrapMeasuredText(
+        wrappedColumnCategories.push(roomPx > 0 ? wrapCategoryLabel(ctx, label, roomPx) : wrapMeasuredText(
           ctx,
           label,
           Math.max(1, slotW),
@@ -1377,7 +1383,16 @@ function* paintBarChart(
   const titleH = titleBand.bandH;
   const { step } = plan;
   const primaryCatCrossValue = categoryAxisCrossingValue(chart, plan.min, plan.max, primaryPercentAxis);
-  if (visibleSecondaryCat) paintChartTitle();
+  // Nothing is painted before this.
+  const labelled = isH ? null : planCategoryLabels(
+    ctx, chart, cats, catsNumeric,
+    chart.catAxisFontSizeHpt != null ? catAxFontPx : Math.max(8, Math.min(11, pw / slots.count * 0.5)), pw,
+  );
+  if (labelled) {
+    renderBarChart(ctx, { ...chart, ...labelled }, r, ptToPx, options, shapeRotationDeg);
+    return;
+  }
+  paintChartTitle();
   const paintLegend = (): void => {
     if (pair?.second) return;
     const legendPaints = varyingBarSeries && wholeChart.series.length === 1
@@ -2645,6 +2660,7 @@ function* paintBarChart(
       }));
     for (const entry of labelEntries) {
       const { raw } = entry;
+      if (!isH && entry.categoryIndex > 0 && entry.categoryIndex % labelSkip !== 0) continue;
       if (!isH) {
         const anchor = entry.fraction != null || entry.categoryIndex < 0
           ? { fraction: entry.fraction ?? 0.5, textAlign: 'center' as CanvasTextAlign }

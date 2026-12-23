@@ -45,6 +45,7 @@ import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, secon
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { categorySlotFraction, categorySlots } from '../category-slots.js';
+import { categoryLabelSkip, linedCategoryLabels, planCategoryLabels } from '../shared/category-label-plan.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { axisCrossingValue, categoryAxisCrossingValue, drawLineGroupDecorations } from '../shared/line-decorations.js';
@@ -69,6 +70,7 @@ export function renderAreaChart(
    * painted. */
   mixed = false,
 ): void {
+  const source = chart;
   chart = withPercentErrorBars(chart);
   const { x, y, w, h } = r;
   const cats = chartCategories(chart);
@@ -345,6 +347,13 @@ export function renderAreaChart(
     drawnFontPx: chart.valAxisFontSizeHpt != null ? valAxFontPx : Math.max(8, Math.min(11, phEst / 20)),
   });
   let { py0, ph } = areaFrame;
+  const drawnCatFontPx = chart.catAxisFontSizeHpt != null
+    ? catAxFontPx : Math.max(8, Math.min(11, pw / slots.count * 0.8));
+  const labelled = planCategoryLabels(ctx, chart, cats, catsNumeric, drawnCatFontPx, pw);
+  if (labelled) {
+    renderAreaChart(ctx, { ...source, ...labelled }, r, ptToPx, shapeRotationDeg, mixed);
+    return;
+  }
   drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx, titleBand.lines);
   if (pw <= 0 || ph <= 0) {
     drawLegendForLayout(ctx, chart, leg, x, y, w, h, px0, py0, pw, ph, titleH + 2, ptToPx);
@@ -362,14 +371,15 @@ export function renderAreaChart(
     chart, cats, undefined,
     dateLabelFraction(ctx, chart, cats, catAxFontPx, pw),
   );
-  const categoryLabelSkip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
+  const labelSkip = categoryLabelSkip(chart);
   // Category labels as painted below (authored tickLblSkip interval, date-axis
   // ticks formatted by the axis numFmt).
+  const categoryLabels = linedCategoryLabels(ctx, chart, cats, catsNumeric, drawnCatFontPx, pw);
   const categoryLabelTexts = (): string[] => dateAxisPlan
     ? dateAxisPlan.labelTicks.map(tick =>
       formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat))
-    : Array.from({ length: Math.ceil(n / categoryLabelSkip) }, (_, index) =>
-      formatCategoryLabel((cats[index * categoryLabelSkip] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catsNumeric, chart.regionalFormat));
+    : Array.from({ length: Math.ceil(n / labelSkip) }, (_, index) =>
+      categoryLabels[index * labelSkip]);
   // Authored breaks in a category label stack extra lines below the first;
   // an automatic/outer layout lifts the plot bottom by them (an authored inner
   // rectangle already leaves its own label band). Exactly 0 without breaks.
@@ -938,26 +948,19 @@ export function renderAreaChart(
     const catGapPx = tickLabelGapPx(
       catBox, drawnCatTickFontPx, 'below', ptToPx, 0, chart.catAxisLabelOffsetPercent,
     );
-    // Category labels are controlled by the authored `<c:tickLblSkip>` interval.
-    // Do not add an automatic collision interval: sparse category caches often
-    // deliberately leave alternating entries empty to obtain a two-year label
-    // cadence, and a computed interval starting at index 0 can discard every
-    // non-empty label. Excel paints the authored sparse labels even when the
-    // final pair overlaps.
     // §21.2.2.71: format numeric-serial categories (e.g. dateAx) via the
     // category-axis numFmt before measuring and drawing; string categories
     // pass through unchanged.
-    const authoredSkip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
     const labelEntries = dateAxisPlan
       ? dateAxisPlan.labelTicks.map(tick => ({
         label: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat),
         x: px0 + tick.labelFraction * pw,
         categoryIndex: -1,
       }))
-      : Array.from({ length: Math.ceil(n / authoredSkip) }, (_, index) => {
-        const ci = index * authoredSkip;
+      : Array.from({ length: Math.ceil(n / labelSkip) }, (_, index) => {
+        const ci = index * labelSkip;
         return {
-          label: formatCategoryLabel((cats[ci] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catsNumeric, chart.regionalFormat),
+          label: categoryLabels[ci],
           x: toX(ci),
           categoryIndex: ci,
         };
