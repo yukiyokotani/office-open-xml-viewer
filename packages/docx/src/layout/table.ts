@@ -11,6 +11,7 @@ import {
   wordExactRowFloorPt,
   wordCellContentClipBounds,
   wordExactRowVerticalClipBounds,
+  wordNestedTableCellClipBounds,
   wordRotatedCellRuleInsets,
   wordSpacedCellInsideBorderOverridesTable,
   wordVerticalMergeInteriorBorderPt,
@@ -1838,10 +1839,23 @@ function materializeTableRow(
     });
     const blocks = cell.verticalMerge === 'continue'
       ? []
-      : flow.blocks.map((block) => ({
-          ...block,
-          offsetPt: inkOffsetPt + block.offsetPt,
-        }));
+      : flow.blocks.map((block, index) => {
+          const { layout } = block;
+          const leftPt = contentBounds.xPt - cellXPt + layout.flowBounds.xPt;
+          // WORD_NESTED_TABLE_CELL_CLIP: a fragment holds the blocks of one page.
+          const cellClipBounds = layout.kind === 'table' ? wordNestedTableCellClipBounds({
+            cellWidthPt,
+            leftPt,
+            rightPt: leftPt + layout.flowBounds.widthPt,
+            opensCell: index === 0,
+            exactRow: clipBounds !== undefined,
+          }) : undefined;
+          return {
+            ...block,
+            offsetPt: inkOffsetPt + block.offsetPt,
+            ...(cellClipBounds ? { cellClipBounds } : {}),
+          };
+        });
     const childInk = blocks
       .map((block) => placedChildInkBounds(block, contentBounds.xPt, cellFlowBounds.yPt))
       .map((bounds) => clipBounds ? intersectRects(bounds, clipBounds) : bounds)
