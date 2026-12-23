@@ -9,7 +9,8 @@ import { esc } from '../lib/xml.mjs';
 // measured for #2669:
 //   docx-133  ja-JP, docx-134  zh-CN: the table holds between characters and
 //             across spaces, with different members;
-//   docx-135  ko-KR: the table holds across spaces only.
+//   docx-135  ko-KR: text without a space is one word, which breaks where the
+//             line is full; the table holds across spaces.
 // The body is the same in all three and carries no run language. All rows are
 // set in grid columns 1-2, 25.2 em wide.
 //   A. Twenty-five full-width characters fill the line; the twenty-sixth is

@@ -57,7 +57,7 @@ import {
 } from './mixed-space-fit.js';
 import {
   extendThroughTrailingIdeographicSpaces,
-  hasCJKBreakOpportunity,
+  breaksBetweenCharacters,
   isWordGlueCodeUnit,
   rebaseSeaBreaks,
 } from './text-runs.js';
@@ -1414,7 +1414,7 @@ function mixedSeamCandidate(
   for (const follower of context.breakerState.queue) {
     if (!('text' in follower) || follower.text.length === 0) break;
     const characters = [...follower.text];
-    const breakable = hasCJKBreakOpportunity(follower.text);
+    const breakable = breaksBetweenCharacters(follower);
     let take = 0;
     let complete = false;
     while (take < characters.length) {
@@ -1701,7 +1701,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
     addToLine(s, w, h, asc, desc);
     appendQueuedIdeographicSpaceSegment(s);
   } else if (
-    hasCJKBreakOpportunity(s.text) &&
+    breaksBetweenCharacters(s) &&
     s.seaBreaks === undefined &&
     s.hardJoinPrev !== true
   ) {
@@ -1801,7 +1801,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       // line can move the member stays on the line, which under the tables the
       // paragraph's fallback to the established rules then decides
       // (paragraph-measure.ts).
-      const tableLeader = !gluedDash(s) && markOfCjkText(breakerState.currentLine, s.text.codePointAt(0) ?? -1, context.lineEdgeRules);
+      const tableLeader = !gluedDash(s) && s.wholeWord !== true && markOfCjkText(breakerState.currentLine, s.text.codePointAt(0) ?? -1, context.lineEdgeRules);
       if (tableLeader && context.kinsoku.enabled && s.hardJoinPrev !== true
         && placedAdvanceExceeds(context, s, forbiddenHead(s, context.lineEdgeRules)) && placedUnitOf(s) === undefined
         && s.fitTextRegionIndex === undefined && s.tateChuYoko !== true) {
@@ -2297,7 +2297,7 @@ function splitBreakableLeaderOfHardUnit(
   const { breakerState, availW } = context;
   if (s.joinPrev || follower?.hardJoinPrev !== true || !(breakerState.lineHasInk || s.seaBreaks)
     || placedUnitOf(s) !== undefined || s.fitTextRegionIndex !== undefined || s.tateChuYoko === true
-    || !(s.seaBreaks?.length || hasCJKBreakOpportunity(s.text))) return false;
+    || !(s.seaBreaks?.length || breaksBetweenCharacters(s))) return false;
   const unit = measureJoinedTextUnit(s, breakerState.queue, context, context.segAdvance(s), 0, 0, false, 'whole-leader',
     joinedUnitInkBound(context));
   if (fitsLineWidth(breakerState.currentWidth + unit.width, availW())) return false;
@@ -2395,7 +2395,7 @@ function prepareAtomicTextFit(
     breakerState.currentLine.length > 0 &&
     follower?.joinPrev &&
     ((breakerState.queue.peek() as LayoutTextSeg | undefined)?.hardJoinPrev === true ||
-      !hasCJKBreakOpportunity(s.text)) &&
+      !breaksBetweenCharacters(s)) &&
     // A SEA (Thai/Lao/Khmer) lead with usable word breaks is NOT atomic — the
     // run splits at a dictionary boundary (issue #797), mirroring the CJK gate.
     ((breakerState.queue.peek() as LayoutTextSeg | undefined)?.hardJoinPrev === true ||

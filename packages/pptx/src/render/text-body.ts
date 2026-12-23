@@ -1757,7 +1757,7 @@ export function renderTextBody(
           if (hasNativeLetterSpacing(target)) {
             lctx.letterSpacing = `${ls}px`;
             paint(text, atX, segBaseline);
-            try { lctx.letterSpacing = prev; } catch { /* inert implementation */ }
+            try { lctx.letterSpacing = prev || '0px'; } catch { /* inert implementation */ }
           } else {
             // Pre-letterSpacing Canvas fallback. It cannot preserve contextual
             // shaping across the split, but its manual advance matches the
@@ -1837,7 +1837,7 @@ export function renderTextBody(
             const prev = lctx.letterSpacing;
             lctx.letterSpacing = `${pitch}px`;
             paint(seg.text, penX, segBaseline);
-            try { lctx.letterSpacing = prev; } catch { /* inert implementation */ }
+            try { lctx.letterSpacing = prev || '0px'; } catch { /* inert implementation */ }
           } else {
             // Old/inert Canvas: use the same code-point pitch approximation as
             // measureTextAdvance so distributed layout and paint stay aligned.

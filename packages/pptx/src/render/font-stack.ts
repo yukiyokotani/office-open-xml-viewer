@@ -398,13 +398,13 @@ export function lineMetricFor(
       const key = fontFamilyKey(normalizeFontFamily(family, rc));
       ownerFarEast = fontFamilyKey(owner.family) === key || owner.family === rc.fontSources?.families.get(key);
     }
-    return powerPointFaceMetrics(ctx, owner.font, ownerFarEast, (owner.generic ? render : kept).metrics);
+    return powerPointFaceMetrics(ctx, owner.font, ownerFarEast, (owner.generic ? render : kept).metrics, text || ' ');
   }
   if (CSS_GENERIC_FAMILIES.has(family)) return undefined;
   const normalized = normalizeFontFamily(family, rc);
   const embedded = rc.embeddedFontAuthoredFamilies?.has(normalized) === true;
   if (!embedded && !familyInstalled(authoredFamilyOf(normalized, rc), rc)) return undefined;
-  return powerPointFaceMetrics(ctx, buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, ''), farEast, render.metrics);
+  return powerPointFaceMetrics(ctx, buildFont(bold, italic, FACE_METRICS_PROBE_PX, family, rc, ''), farEast, render.metrics, text || ' ');
 }
 
 /**

@@ -119,8 +119,11 @@ export function justifiedShares(state: State, unit: readonly LayoutSeg[], gapAft
   let first = cells.length - 1;
   for (; first > 0; first -= 1) {
     const [before, cell] = [cells[first - 1]!, cells[first]!];
-    if (before.text === undefined || before.text === ' ' || eastAsianBreak(state, before.text, cell.text!)) break;
     const segment = items[cell.item] as LayoutTextSeg;
+    // WORD_KOREAN_WORD_BREAKS: a word moves whole.
+    if (cell.start > 0 ? segment.wholeWord
+      : segment.joinPrev && (segment.wholeWord || (items[before.item] as LayoutTextSeg).wholeWord)) continue;
+    if (before.text === undefined || before.text === ' ' || eastAsianBreak(state, before.text, cell.text!)) break;
     if (cell.start === 0 && cell.item === breaker.currentLine.length && !segment.joinPrev && !segment.hardJoinPrev) break;
   }
   let end = first;

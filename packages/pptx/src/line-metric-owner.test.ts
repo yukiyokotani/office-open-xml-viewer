@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { TextRunData } from '@silurus/ooxml-core';
 import { parseFamilyList, SENTINELS, SENTINEL_UPM } from '@silurus/ooxml-core/internal/font-sources';
-import { layoutParagraph, type RenderContext } from './renderer.js';
-import type { Paragraph } from './types.js';
+import { layoutParagraph, renderTextBody, type RenderContext } from './renderer.js';
+import type { Paragraph, TextBody } from './types.js';
 
 // The line metric of a run is the box of the face that paints its text in the
 // stack the renderer builds, proven with the route sentinels; the Far East
@@ -210,7 +210,7 @@ describe('PowerPoint line metric of the painting face', () => {
     expect(glyph([], kept)).toEqual(drawing);
   });
 
-  it('keeps the ordinary line model when the painting family is registered as several faces', () => {
+  it('measures a family registered in unicode-range parts by the part with the space', () => {
     const rc = (): RenderContext => ({
       themeMajorFont: null, themeMinorFont: null, dpr: 1, officeInstalledFamilies: ['latin face'],
     });
@@ -218,12 +218,86 @@ describe('PowerPoint line metric of the painting face', () => {
       { family: 'Latin Face', style: 'normal', weight: '400', unicodeRange: 'U+0-7F' },
       { family: 'Latin Face', style: 'normal', weight: '400', unicodeRange: 'U+3000-9FFF' },
     ];
-    expect(metricOf(realm('Latin Face', '__served', true, [0.8, 0.2], split), paragraph('Ab', 'Latin Face'), rc(), 'A'))
-      .toBeUndefined();
+    const partOf = (faces: FakeFace[]) =>
+      metricOf(realm('Latin Face', '__served', true, [0.8, 0.2], faces), paragraph('Ab', 'Latin Face'), rc(), 'A');
+    expect(partOf(split)?.glyph).toEqual({ ascent: 0.8, descent: 0.2 });
+    // Another part than the one with the space paints the run: the box may be
+    // another design's, so the ordinary line model stays.
+    expect(partOf([{ ...split[0]!, unicodeRange: 'U+0-40' }, { ...split[1]!, unicodeRange: 'U+41-7F' }])).toBeUndefined();
     // One registered face for the run's style and weight: its box is the run's.
     const one: FakeFace[] = [split[0]!, { ...split[1]!, style: 'italic' }];
     expect(metricOf(realm('Latin Face', '__served', true, [0.8, 0.2], one), paragraph('Ab', 'Latin Face'),
       rc(), 'A')?.glyph).toEqual({ ascent: 0.8, descent: 0.2 });
+  });
+
+  describe('with letters outside the measured unicode-range part', () => {
+    const part = (unicodeRange: string): FakeFace => ({ family: 'Web Face', style: 'normal', weight: '400', unicodeRange });
+    const parts = [part('U+400-4FF'), part('U+100-17F'), part('U+0-FF')];
+    const context = () => realm('Latin Face', 'Web Face', true, [0.8, 0.2], parts);
+    const rc = (): RenderContext => ({
+      themeMajorFont: null, themeMinorFont: null, dpr: 1, officeInstalledFamilies: ['web face'],
+    });
+    const runsOf = (...runs: { text: string; color?: string; highlight?: string }[]): Paragraph => {
+      const para = paragraph('', 'Web Face');
+      return { ...para, runs: runs.map((run) => ({ ...para.runs[0], ...run }) as TextRunData) };
+    };
+    const segments = (para: Paragraph, width = 1e6) =>
+      layoutParagraph(context(), para, width, 24, '#000', 1 / 12700, 0, false, false, 1, undefined, rc())
+        .flatMap((line) => line.segments);
+
+    it('keeps each word whole, without a metric', () => {
+      for (const text of ['Zażółć gęślą jaźń', 'Мир Zazolc и труд']) {
+        const drawn = segments(runsOf({ text }));
+        expect(drawn.map((segment) => segment.text)).toEqual([text]);
+        expect(drawn[0]!.lineMetric).toBeUndefined();
+      }
+      const [plain] = segments(runsOf({ text: 'Zazolc gesla' }));
+      expect(plain!.lineMetric?.glyph).toEqual({ ascent: 0.9, descent: 0.3 });
+    });
+
+    it('decides for the whole paragraph, across run and line boundaries', () => {
+      expect(segments(runsOf({ text: 'Zazol' }, { text: 'ć' })).map((segment) => segment.text)).toEqual(['Zazolć']);
+      const drawn = segments(runsOf({ text: 'Lodz i ' }, { text: 'świat', color: 'FF0000' }), 60);
+      expect(drawn.length).toBeGreaterThan(1);
+      expect(drawn.every((segment) => segment.lineMetric === undefined)).toBe(true);
+    });
+
+    it('justifies and highlights a word as one piece', () => {
+      const text = 'Zażółć gęślą jaźń Łódź świat oraz inne słowa';
+      const body = {
+        verticalAnchor: 't', paragraphs: [{ ...runsOf({ text, highlight: 'FFFF00' }), alignment: 'just' }],
+        defaultFontSize: 24, defaultBold: null, defaultItalic: null,
+        lIns: 0, rIns: 0, tIns: 0, bIns: 0, wrap: 'square', vert: 'horz', autoFit: 'none',
+      } as TextBody;
+      const ctx = context();
+      const words: string[] = [];
+      const bands: { y: number; height: number }[] = [];
+      ctx.fillText = (piece: string) => { words.push(...piece.trim().split(' ')); };
+      ctx.fillRect = (_x: number, y: number, _w: number, height: number) => { bands.push({ y, height }); };
+      renderTextBody(ctx, body, 0, 0, 260, 400, 1 / 12700, null, 0, false, false, '#000000', undefined, rc());
+      expect(words.filter(Boolean)).toEqual(text.split(' '));
+      // One band height, and one top per line.
+      expect(new Set(bands.map((band) => band.height)).size).toBe(1);
+      expect(new Set(bands.map((band) => band.y)).size).toBeLessThan(5);
+    });
+
+    it('stacks a word in even cells', () => {
+      const pitches = (text: string) => {
+        const body = {
+          verticalAnchor: 't', paragraphs: [runsOf({ text })],
+          defaultFontSize: 24, defaultBold: null, defaultItalic: null,
+          lIns: 0, rIns: 0, tIns: 0, bIns: 0, wrap: 'square', vert: 'wordArtVert', autoFit: 'none',
+        } as TextBody;
+        const ctx = context();
+        const tops: number[] = [];
+        ctx.fillText = (_piece: string, _x: number, y: number) => { tops.push(y); };
+        renderTextBody(ctx, body, 0, 0, 260, 400, 1 / 12700, null, 0, false, false, '#000000', undefined, rc());
+        return tops.slice(1).map((y, index) => +(y - tops[index]!).toFixed(3));
+      };
+      // 7/6 of the library box (1.15 em), and of the measured one (1.2 em).
+      expect(pitches('aż bó')).toEqual([32.2, 64.4, 32.2]);
+      expect(pitches('ab bo')).toEqual([33.6, 67.2, 33.6]);
+    });
   });
 
   it('measures the box under the alphabetic baseline whatever the caller left set', () => {

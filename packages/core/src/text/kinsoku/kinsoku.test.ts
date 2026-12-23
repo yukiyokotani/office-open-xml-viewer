@@ -210,9 +210,9 @@ describe('WORD_KINSOKU_TABLES / resolveWordKinsokuRules', () => {
 
   it('carries each language table', () => {
     const sizes = Object.fromEntries(Object.entries(WORD_KINSOKU_TABLES)
-      .map(([lang, table]) => [lang, [[...table.start].length, [...table.end].length, table.perCharacter]]));
+      .map(([lang, table]) => [lang, [[...table.start].length, [...table.end].length]]));
     expect(sizes).toEqual({
-      'ja-JP': [53, 22, true], 'zh-CN': [64, 25, true], 'zh-TW': [64, 28, true], 'ko-KR': [36, 22, false],
+      'ja-JP': [53, 22], 'zh-CN': [64, 25], 'zh-TW': [64, 28], 'ko-KR': [36, 22],
     });
     expect(WORD_KINSOKU_TABLES['ja-JP'].start).toContain('◽◾');
     // Small kana and the long-vowel mark may begin a line in every table.
@@ -240,10 +240,11 @@ describe('WORD_KINSOKU_TABLES / resolveWordKinsokuRules', () => {
     expect(resolveWordKinsokuRules({ kinsoku: false }).enabled).toBe(false);
   });
 
-  it('applies the Korean table across spaces only', () => {
+  it('applies the Korean table between characters and across spaces', () => {
     const ko = resolveWordKinsokuRules({ eastAsiaLanguage: 'ko-kr' });
-    expect(ko.lineStartForbidden.size).toBe(0);
-    expect(ko.lineEndForbidden.size).toBe(0);
+    expect(has(ko.lineStartForbidden, ')）')).toBe(true);
+    expect(lacks(ko.lineStartForbidden, '、。')).toBe(true);
+    expect(has(ko.lineEndForbidden, '(（')).toBe(true);
     expect(has(ko.spacedLineStartForbidden, ')')).toBe(true);
   });
 
@@ -258,7 +259,7 @@ describe('WORD_KINSOKU_TABLES / resolveWordKinsokuRules', () => {
     const empty = resolveWordKinsokuRules({ noLineBreaksAfter: [{ lang: 'ja-jp', val: '' }] });
     expect(empty.lineEndForbidden.size).toBe(0);
     const korean = resolveWordKinsokuRules({ eastAsiaLanguage: 'ko-KR', noLineBreaksBefore: [{ lang: 'ko-KR', val: '」' }] });
-    expect(korean.lineStartForbidden.size).toBe(0);
+    expect([...korean.lineStartForbidden]).toEqual(['」'.codePointAt(0)]);
     expect([...korean.spacedLineStartForbidden!]).toEqual(['」'.codePointAt(0)]);
   });
 });

@@ -59,6 +59,11 @@ export const LAZY_PART_FAILURE_MODULES = Object.freeze({
   'pptx.mjs': Object.freeze([PLACEHOLDER_TEXT_MODULE, 'packages/pptx/src/parse-error-placeholder.ts']),
 });
 
+// Only DOCX opens `vert` alias sessions. The vertical text code all formats
+// share reads them through vert-alias-binding.ts, so the implementation stays
+// out of the other two entries.
+export const DOCX_ONLY_MODULES = Object.freeze(['packages/core/src/fonts/vert-feature-aliases.ts']);
+
 /** `[entry, module, chunk]` for every lazy font-source module that a chunk
  * in the static graph of a format entry retains. */
 export function staticLazyFontSourceModules(stats, entries = ['docx.mjs', 'xlsx.mjs', 'pptx.mjs']) {
@@ -68,6 +73,11 @@ export function staticLazyFontSourceModules(stats, entries = ['docx.mjs', 'xlsx.
 /** The same for the modules only a failed part needs. */
 export function staticLazyPartFailureModules(stats, entries = Object.keys(LAZY_PART_FAILURE_MODULES)) {
   return staticLazyModules(stats, entries, (entry) => LAZY_PART_FAILURE_MODULES[entry] ?? []);
+}
+
+/** The same for the DOCX-only modules in the other entries. */
+export function staticDocxOnlyModules(stats, entries = ['xlsx.mjs', 'pptx.mjs']) {
+  return staticLazyModules(stats, entries, () => DOCX_ONLY_MODULES);
 }
 
 function staticLazyModules(stats, entries, lazyModulesOf) {
@@ -153,6 +163,14 @@ function checkStaticGraphs() {
         partFailureViolations.map(([entry, module, chunk]) => `  ${entry}: ${module} (chunk ${chunk})`).join('\n')}`);
     }
     console.log(`docx.mjs, xlsx.mjs, pptx.mjs: static graphs retain none of ${partFailureModules.length} part-failure modules`);
+    const missingDocxOnly = DOCX_ONLY_MODULES.filter((module) => !retained.has(module));
+    if (missingDocxOnly.length > 0) throw new Error(`DOCX-only modules missing from the build: ${missingDocxOnly.join(', ')}`);
+    const docxOnlyViolations = staticDocxOnlyModules(stats);
+    if (docxOnlyViolations.length > 0) {
+      throw new Error(`DOCX-only code in another format entry's static graph:\n${
+        docxOnlyViolations.map(([entry, module, chunk]) => `  ${entry}: ${module} (chunk ${chunk})`).join('\n')}`);
+    }
+    console.log(`xlsx.mjs, pptx.mjs: static graphs retain none of ${DOCX_ONLY_MODULES.length} DOCX-only modules`);
   } finally {
     // A unique directory created by this run; rmSync does not follow symlinks.
     rmSync(root, { recursive: true, force: true });

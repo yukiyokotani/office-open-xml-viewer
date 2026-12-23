@@ -174,6 +174,27 @@ describe('stacked face box and character classes', () => {
     const cjk = { ...latin, unicodeRange: 'U+3000-9FFF' };
     expect(stackedFaceBox(realm([latin, cjk]), '24px "Split Face", sans-serif')).toBeUndefined();
     expect(fontBoxAmbiguous(realm([latin, cjk]), '24px "Split Face"')).toBe(true);
+    // Canvas reports the box of the face U+0020 selects (CSS Fonts 4 §5.2), so
+    // a text that this face alone draws has a box, in either order.
+    for (const faces of [[latin, cjk], [cjk, latin]]) {
+      const font = '24px "Split Face", sans-serif';
+      expect(stackedFaceBox(realm(faces), font, 'Ab 1')).toEqual({ ascent: 0.905, descent: 0.212 });
+      expect(stackedFaceBox(realm(faces), font, '漢')).toBeUndefined();
+      expect(stackedFaceBox(realm(faces), font, 'A漢')).toBeUndefined();
+      // In neither range: another family paints it.
+      expect(stackedFaceBox(realm(faces), font, 'é')).toBeUndefined();
+    }
+    // Where ranges overlap the last declared face draws (§4.5).
+    const letters = { ...latin, unicodeRange: 'U+41-5A' };
+    expect(fontBoxAmbiguous(realm([latin, letters]), '24px "Split Face"', 'a')).toBe(false);
+    expect(fontBoxAmbiguous(realm([latin, letters]), '24px "Split Face"', 'A')).toBe(true);
+    expect(fontBoxAmbiguous(realm([letters, latin]), '24px "Split Face"', 'A')).toBe(false);
+    // No face with the space, one still loading, or faces that are not one
+    // composite face: no attribution.
+    expect(fontBoxAmbiguous(realm([letters, cjk]), '24px "Split Face"', 'A')).toBe(true);
+    const loading = { ...latin, status: 'loading' };
+    expect(fontBoxAmbiguous(realm([cjk, loading]), '24px "Split Face"', 'A')).toBe(true);
+    expect(fontBoxAmbiguous(realm([latin, { ...cjk, weight: '100 900' }]), '24px "Split Face"', 'A')).toBe(true);
     // A bold face beside the regular one is another tuple: not ambiguous.
     expect(stackedFaceBox(realm([latin, { ...cjk, weight: '700' }]), '24px "Split Face"'))
       .toEqual({ ascent: 0.905, descent: 0.212 });

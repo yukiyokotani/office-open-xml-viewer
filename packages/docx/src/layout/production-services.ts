@@ -495,7 +495,7 @@ export function createProductionTextLayoutService(
       if (previousLang !== undefined) restoreCanvasLanguage(context, previousLang);
       if (savedFont !== undefined && context.restoreFont) context.restoreFont(savedFont);
       else context.font = previousFont;
-      context.letterSpacing = previousLetterSpacing;
+      context.letterSpacing = previousLetterSpacing || '0px';
       if (request.kerning != null) context.fontKerning = previousKerning;
     }
   };
