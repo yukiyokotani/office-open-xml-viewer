@@ -1104,9 +1104,62 @@ fn radar_keeps_the_gridlines_and_the_value_axis_line() {
         assert_eq!(automatic, (Some(true), Some(true), black(), false));
         assert!(model(group, line_format(5, 0, 8), false).3);
     }
-    // Other charts keep the lines of the shared renderer.
+    // Other charts keep the axis line of the shared renderer.
     let bar = model(0x1017, line_format(0, 4, 10), true);
-    assert_eq!(bar, (None, None, None, false));
+    assert_eq!(bar, (Some(true), Some(true), None, false));
+}
+
+#[test]
+fn an_axis_has_the_gridlines_that_its_records_state() {
+    // The records of the two axes, `None` for no gridlines.
+    let model = |category: Option<Vec<(u16, Vec<u8>)>>, value: Option<Vec<(u16, Vec<u8>)>>| {
+        let mut owned = formatted_chart([None, None]);
+        let axes: Vec<usize> = (0..owned.len()).filter(|i| owned[*i].0 == 0x101d).collect();
+        for (at, lines) in [(axes[1], value), (axes[0], category)] {
+            owned.splice(at + 2..at + 2, lines.into_iter().flatten());
+        }
+        project_formats(&owned, &|_| None)
+    };
+    let line = |id: u16, format: Vec<u8>| [record(0x1021, u16s(&[id])), record(0x1007, format)];
+    let none = model(None, None);
+    assert_eq!(none.cat_axis_major_gridlines, Some(false));
+    assert_eq!(none.val_axis_major_gridlines, Some(false));
+
+    // LineFormat alone: color and dash. Shape XML: these and the width.
+    let grey = line_format(1, 0, 22);
+    let valid = checksum::crc(&checksum::line_properties(&grey).unwrap());
+    let xml = r#"<a:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ln w="9525"><a:solidFill><a:srgbClr val="CCCCCC"/></a:solidFill><a:prstDash val="sysDot"/></a:ln></a:spPr>"#;
+    let styled = |xml: &str| {
+        let mut lines = line(1, grey.clone()).to_vec();
+        lines.push(record(0x08a4, shape_props(1, valid, xml)));
+        lines
+    };
+    let both = [
+        line(1, line_format(0, 0, 10)),
+        line(2, line_format(2, 0, 10)),
+    ]
+    .concat();
+    let drawn = model(Some(styled(xml)), Some(both));
+    let text = |value: &str| Some(value.to_string());
+    assert_eq!(drawn.cat_axis_major_gridlines, Some(true));
+    assert_eq!(drawn.cat_axis_minor_gridlines, Some(false));
+    assert_eq!(drawn.cat_axis_gridline_color, text("CCCCCC"));
+    assert_eq!(drawn.cat_axis_gridline_width_emu, Some(9525));
+    assert_eq!(drawn.cat_axis_gridline_dash, text("sysDot"));
+    assert_eq!(drawn.val_axis_major_gridlines, Some(true));
+    assert_eq!(drawn.val_axis_gridline_color, text("FF0000"));
+    assert_eq!(drawn.val_axis_gridline_dash, None);
+    assert_eq!(drawn.val_axis_minor_gridlines, Some(true));
+    assert_eq!(drawn.val_axis_minor_gridline_dash, text("dot"));
+
+    // An empty stream is an automatic line, whatever LineFormat holds.
+    let automatic = model(Some(styled("")), None);
+    assert_eq!(automatic.cat_axis_major_gridlines, Some(true));
+    assert_eq!(automatic.cat_axis_gridline_color, None);
+    assert_eq!(automatic.cat_axis_gridline_dash, None);
+    // A line without paint is not drawn.
+    let hidden = model(Some(line(1, line_format(5, 0, 8)).to_vec()), None);
+    assert_eq!(hidden.cat_axis_major_gridlines, Some(false));
 }
 
 /// Set fUnlinkedIfmt and ifmt of the series' BRAI for `part`.
