@@ -171,7 +171,9 @@ export interface ChartSeries {
   /** Built-in worksheet number-format ID of the category source. Kept
    * separately because ID 14 is locale-sensitive, unlike a literal m/d/yy. */
   catFormatBuiltinId?: number | null;
-  /** Per-point category/X formats from `<c:pt@formatCode>`. */
+  /** Per-point category/X formats (`<c:pt@formatCode>`), present only where
+   * they differ. `General` is a format of its own; null leaves the point in
+   * the format of the whole source (`catFormatCode`, else General). */
   catFormatCodes?: (string | null)[] | null;
   /**
    * `<c:marker><c:symbol val>` (ECMA-376 §21.2.2.32) — point marker shape.
