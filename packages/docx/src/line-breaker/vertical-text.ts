@@ -15,3 +15,13 @@ export function verticalRunInkExtra(
   }
   return measurement.measureRunInkExtra(text, lang);
 }
+
+const EAST_ASIAN_LETTER = /(?=\p{L})[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+/** WORD_VERTICAL_LINE_CENTRED_BOX: symbol-font text turns with an upright
+ * vertical line (planRun `turned`), whatever UAX #50 says of its private-use
+ * codes and converted characters. A letter no symbol font draws is not such
+ * text, though its slot names one. */
+export function symbolTextTurns(symbolFontText: boolean | undefined, text: string): boolean {
+  return symbolFontText === true && !EAST_ASIAN_LETTER.test(text);
+}

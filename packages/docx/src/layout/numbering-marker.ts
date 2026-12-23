@@ -10,6 +10,7 @@ import {
 import { nextTabStop, type TextLayoutService, type TextShapeRequest, type TextShapeResult } from './text.js';
 import type { DeepReadonly, NumberingMarkerShapeInput } from './types.js';
 import type { VerticalGlyphMeasurementService } from './measurement-capabilities.js';
+import { symbolTextTurns } from '../line-breaker/vertical-text.js';
 import { indexedFontMetrics, selectResourceMetric, selectedFontLineMetric } from '../line-breaker/font-metrics.js';
 
 export interface NumberingMarkerTextLayout {
@@ -300,15 +301,9 @@ export function resolveNumberingMarkerGeometry(
       ) ?? null
     : null;
   const markerShape = markerLayout?.shape ?? null;
-  // A symbol font's marker is not East Asian text, whatever the vertical
-  // orientation of its private-use code or converted character: it turns with
-  // the line as one cell, centred on the axis by its font box.
-  const turnsWhole = symbolMarker && (slotted || isSymbolFontFamily(markerFamily));
-  const verticalCells = input.verticalGlyphs && markerShape?.spans.map((span) => turnsWhole ? [{
-    range: { start: 0, end: span.text.length }, text: span.text, orientation: 'sideways' as const,
-    originPt: 0, advancePt: span.advancePt,
-    drawOffsetPt: { xPt: 0, yPt: (span.ascentPt - span.descentPt) / 2 }, verticalFeature: false,
-  }] : input.verticalGlyphs!.planRun({
+  const turned = symbolTextTurns(symbolMarker && (slotted || isSymbolFontFamily(markerFamily)), markerText);
+  const verticalCells = input.verticalGlyphs && markerShape?.spans.map((span) => input.verticalGlyphs!.planRun({
+    turned,
     text: span.text,
     font: canvasFontString(span.fontRoute, markerInput.fontSizePt, span.font.weight, span.font.style),
     fontKerning: numberingMarkerKerning(markerInput, span.text),

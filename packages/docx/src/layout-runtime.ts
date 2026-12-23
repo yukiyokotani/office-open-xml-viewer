@@ -346,6 +346,7 @@ export function createLayoutServices(
             input.writingMode,
             input.characterGridDeltaPt,
             input.characterAdjustmentPt,
+            input.turned,
           );
         } finally {
           if (previousLang !== undefined) restoreCanvasLanguage(canvasContext, previousLang);

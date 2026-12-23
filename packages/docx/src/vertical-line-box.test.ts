@@ -2189,6 +2189,17 @@ describe('numbering labels of vertical text (WORD_VERTICAL_LINE_CENTRED_BOX)', (
     expect(cellsOf(labelOf(lineOf('\u25CF', 'tbRl')))[0]!.orientation).toBe('upright');
   });
 
+  it.each(['\uF0D8', '\uF0FC', '\uF06C'])('turns the same Wingdings code %j in the text', (code) => {
+    const lineWith = (text: string) => layoutParagraph([
+      { text: '\u6587' }, { text, fontFamily: 'Wingdings' }, { text: '\u6587\u25CF' },
+    ], 'tbRl').lines[0]!;
+    const cells = cellsOf(textPlacements(lineWith(code)));
+    expect(cells.map((cell) => cell.orientation)).toEqual(['upright', 'sideways', 'upright', 'upright']);
+    expect(cells[1]!.offset!.yPt).toBeCloseTo(3, 6);
+    // An East Asian letter is not a symbol glyph, though its slot names the font.
+    expect(cellsOf(textPlacements(lineWith('\u8A9E'))).every((cell) => cell.orientation === 'upright')).toBe(true);
+  });
+
   it('starts the text after the label\'s vertical cells', () => {
     // The planner advances the rotated mark by its 21pt ink.
     longVowelInkHalfEm = 1.05;

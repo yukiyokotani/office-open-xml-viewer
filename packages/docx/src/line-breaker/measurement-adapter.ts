@@ -18,7 +18,7 @@ import {
   type NaturalClusterAdvance,
 } from './advance.js';
 import type { DocGridCtx } from './model.js';
-import { verticalRunInkExtra } from './vertical-text.js';
+import { symbolTextTurns, verticalRunInkExtra } from './vertical-text.js';
 import { restoreCanvasLanguage, selectCanvasLanguage } from '@silurus/ooxml-core/internal/canvas-language';
 import { joinedPieceRequest, segmentEndRoute, segmentLanguageStretches, type SegmentLanguagePart } from './language-parts.js';
 
@@ -363,6 +363,7 @@ export class LineMeasurementAdapter {
       // languages) is planned in it directly, as before languages.
       if (!segment.textShapeRequest?.canvasLanguagePin?.parts) {
         const cells = measurement.planRun({
+          turned: symbolTextTurns(segment.symbolFontText, segment.text),
           text,
           // (Undefined without languages: planned in the ambient state.)
           lang: segment.fontRoute?.lang,
@@ -386,6 +387,7 @@ export class LineMeasurementAdapter {
         };
       }
       const plan = (from: number, to: number, lang: string | undefined) => measurement.planRun({
+          turned: symbolTextTurns(segment.symbolFontText, segment.text),
         text: text.slice(from, to),
         ...(lang !== undefined ? { lang } : {}),
         font: this.fontForSegment(segment),
@@ -496,7 +498,8 @@ export class LineMeasurementAdapter {
 
   /** `text` is `segment.text` from `start` (a prefix, unless given). */
   verticalInkExtra(segment: LayoutTextSeg, text: string, start = 0): number {
-    if (!segment.verticalRun) return 0;
+    // Turned text (planRun `turned`) advances as it is shaped.
+    if (!segment.verticalRun || symbolTextTurns(segment.symbolFontText, segment.text)) return 0;
     if (!this.verticalGlyphMeasurement) {
       throw new Error('Vertical glyph measurement capability is required for vertical text');
     }
