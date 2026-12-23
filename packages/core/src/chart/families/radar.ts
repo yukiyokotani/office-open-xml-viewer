@@ -1,5 +1,5 @@
 // Classic radar chart family.
-import { categoryTickLabeler } from '../category-tick-label.js';
+import { categoryNameLabel, categoryTickLabeler } from '../category-tick-label.js';
 import type { ChartModel, ChartRect, ChartSeries } from '../../types/chart';
 
 import { classicDataPointFillDecision } from '../classic-data-point-style.js';
@@ -559,6 +559,7 @@ export function renderRadarChart(
       i => dataLabelLegendKey(si, i),
       plotted => dataLabelWithinAxis(chart, plotted, radarAxisPlan),
       shapeRotationDeg, catsNumeric, chart.regionalFormat,
+      i => categoryNameLabel(chart, s, cats, i, catsNumeric),
     );
   });
 

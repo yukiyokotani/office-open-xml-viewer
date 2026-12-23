@@ -689,8 +689,13 @@ pub(crate) fn project_bounded(
             model_series.cat_format_code =
                 drop_general(ifmt.and_then(|ifmt| palette.format_code(ifmt)));
             model_series.cat_format_builtin_id = ifmt.map(u32::from);
-            // The X values of a scatter chart are no category labels.
-            if !matches!(group.kind, GroupKind::Scatter { .. }) {
+            // The X values of a scatter chart are no category labels, and every
+            // label of a date axis (AxcExt.fDateAxis, which the model does not
+            // keep) has the format of the whole source.
+            let date_axis = raw.axes.iter().any(|axis| {
+                axis.kind == 0 && axis.axis_group == group.axis_group && axis.date_axis
+            });
+            if !date_axis && !matches!(group.kind, GroupKind::Scatter { .. }) {
                 model_series.cat_format_codes =
                     palette.category_formats(series, ifmt, &category_numbers, budget)?;
             }
@@ -1043,6 +1048,14 @@ pub(crate) fn project_bounded(
         model.val_axis_minor_unit = axis.minor.map(canonical_value);
         model.val_axis_orientation = axis.reversed.then(|| "maxMin".into());
     }
+    // AxcExt.fAutoDate (MS-XLS 2.4.9) is c:auto (ECMA-376 21.2.2.7): the type of
+    // the axis follows the data. That the labels then have the formats that
+    // Office gives them in DrawingML is taken from there; no XLS control shows it.
+    model.cat_axis_auto_type = raw
+        .axes
+        .iter()
+        .any(|a| a.kind == 0 && a.axis_group == 0 && a.auto_date && !a.date_axis)
+        .then_some(true);
     // As in DrawingML, only a category axis has label and tick mark skips. A date
     // axis (AxcExt.fDateAxis) stays a category axis with one label per category,
     // evenly spaced, and its AxcExt units and bounds are not projected: the

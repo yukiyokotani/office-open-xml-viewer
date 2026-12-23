@@ -1,5 +1,5 @@
 // Classic bar chart family.
-import { categoryTickLabeler } from '../category-tick-label.js';
+import { categoryNameLabel, categoryTickLabeler } from '../category-tick-label.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
 import type { ChartDataLabelOverride, ChartDataPointOverride, ChartLabelBox, ChartModel, ChartRect, ChartSeries, SecondaryValueAxis } from '../../types/chart';
 import type { DataLabelRect } from '../data-label-layout.js';
@@ -270,20 +270,11 @@ export function renderBarChart(
     // the separators its labels were generated with.
     if (own == null && primaryCategoryOwner && independentSeries.has(series)) {
       const numeric = sharedCategoriesNumeric(chart.categoriesNumeric, series);
-      return withDerivedHeldBreaks(chart.categories, index, {
-        text: localizedCategoryText(chart.categories[index] ?? '', categoryNumericAt(chart.categories, numeric, index), chart.regionalFormat),
-        heldBreaks: [],
-      });
+      return withDerivedHeldBreaks(chart.categories, index, categoryNameLabel(chart, series, chart.categories, index, categoryNumericAt(chart.categories, numeric, index)));
     }
     return own != null
-      ? withDerivedHeldBreaks(series.categories!, index, {
-        text: localizedCategoryText(own, categoryNumericAt(series.categories!, series.categoriesNumeric, index), chart.regionalFormat),
-        heldBreaks: [],
-      })
-      : withDerivedHeldBreaks(cats, index, {
-        text: localizedCategoryText(cats[index] ?? '', selectedCategoriesNumeric(primaryCategoryChart, cats, catNumericAt(index), series), primaryCategoryChart.regionalFormat),
-        heldBreaks: [],
-      });
+      ? withDerivedHeldBreaks(series.categories!, index, categoryNameLabel(chart, series, series.categories!, index, categoryNumericAt(series.categories!, series.categoriesNumeric, index)))
+      : withDerivedHeldBreaks(cats, index, categoryNameLabel(chart, series, cats, index, selectedCategoriesNumeric(primaryCategoryChart, cats, catNumericAt(index), series)));
   };
   const n = cats.length;
   const slots = categorySlots(chart, n);

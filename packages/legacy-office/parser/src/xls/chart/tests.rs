@@ -1363,6 +1363,30 @@ fn date_axis_keeps_one_label_per_category() {
     }
 }
 
+/// Office gives every label of a date axis the format of the source, and the
+/// labels of an axis of automatic type too if all categories are dates.
+#[test]
+fn date_axis_has_no_formats_of_single_categories() {
+    let project_flags = |flags| {
+        let mut owned = formatted_chart([None, None]);
+        let begin = owned.iter().position(|r| r.0 == 0x101d).unwrap() + 2;
+        owned.splice(begin..begin, [axc_ext(1, flags)]);
+        let mut resources = palette();
+        resources.source_format = &|_| Some(14);
+        resources.point_formats = &|_, _| vec![Some((45_000.0, 14)), Some((45_001.0, 17))];
+        let model = project(&read(&as_records(&owned)).unwrap(), &resources, &|_| None).unwrap();
+        assert_eq!(model.cat_axis_format_code.as_deref(), Some("m/d/yy"));
+        (
+            model.series[0].cat_format_codes.is_some(),
+            model.cat_axis_auto_type,
+        )
+    };
+    assert_eq!(project_flags(0x6f), (true, None));
+    assert_eq!(project_flags(0x7f), (false, None));
+    assert_eq!(project_flags(0xff), (false, None));
+    assert_eq!(project_flags(0xef), (true, Some(true)));
+}
+
 #[test]
 fn secondary_category_axis_does_not_set_the_primary_intervals() {
     let axis = |axis_group, date_axis| super::reader::Axis {

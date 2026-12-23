@@ -605,6 +605,8 @@ export function drawCategoryDataLabels(
   /** Provenance of `cats` (`categoriesNumeric` of that list). */
   catsNumeric?: boolean,
   regionalFormat?: string,
+  /** The category name of a point, where it is not the text of `cats`. */
+  categoryNameAt?: (index: number) => ChartLabelSource,
 ): boolean {
   const overrides = s.dataLabelOverrides ?? [];
   const overridesByIndex = indexPointOverrides(overrides);
@@ -633,7 +635,7 @@ export function drawCategoryDataLabels(
       showSeries: showSerName,
       showValue: showVal,
       showPercent,
-      category: localizedCategoryText(cats[ci] ?? '', categoryNumericAt(cats, catsNumeric, ci), regionalFormat),
+      category: categoryNameAt?.(ci) ?? localizedCategoryText(cats[ci] ?? '', categoryNumericAt(cats, catsNumeric, ci), regionalFormat),
       seriesName: s.name,
       sourceValue,
       valueDivisor: displayUnitDivisor(valueDisplayUnits),

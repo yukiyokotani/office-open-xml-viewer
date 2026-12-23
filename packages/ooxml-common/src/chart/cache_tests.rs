@@ -195,6 +195,47 @@ mod tests {
         }
     }
 
+    /// Control `category-formats`, charts c05 (no `c:numFmt`) and c25 (`c:auto`).
+    #[test]
+    fn category_axis_reads_its_source_format_and_automatic_type() {
+        let model = |axis: &str, categories: &str| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>
+                  <c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:cat>{categories}</c:cat>
+                    <c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val>
+                  </c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>
+                  <c:catAx><c:axId val="1"/>{axis}</c:catAx><c:valAx><c:axId val="2"/></c:valAx>
+                </c:plotArea></c:chart></c:chartSpace>"#
+            );
+            let doc = chart_space_of(&xml);
+            let context = ChartParseContext {
+                color_resolver: Some(&FixtureResolver),
+                ..Default::default()
+            };
+            parse_chart_part(doc.root_element(), &context).unwrap()
+        };
+        let cached = |code: &str| {
+            format!(
+                r#"<c:numRef><c:f>S!A1:A2</c:f><c:numCache><c:formatCode>{code}</c:formatCode><c:pt idx="0"><c:v>45000</c:v></c:pt></c:numCache></c:numRef>"#
+            )
+        };
+        let code = |axis: &str, categories: &str| model(axis, categories).cat_axis_format_code;
+        assert_eq!(code("", &cached("yyyy")).as_deref(), Some("yyyy"));
+        assert_eq!(code("", &cached("General")), None);
+        let text = "<c:strRef><c:f>S!A1</c:f><c:strCache><c:pt idx=\"0\"><c:v>7</c:v></c:pt></c:strCache></c:strRef>";
+        assert_eq!(code("", text), None);
+        let own = r#"<c:numFmt formatCode="General" sourceLinked="0"/>"#;
+        assert_eq!(
+            code(own, &cached("yyyy")),
+            code(own, &cached("General")),
+            "an axis with c:numFmt keeps its own code"
+        );
+        let auto = |axis: &str| model(axis, &cached("yyyy")).cat_axis_auto_type;
+        assert_eq!(auto(r#"<c:auto val="1"/>"#), Some(true));
+        assert_eq!(auto(r#"<c:auto val="0"/>"#), None);
+        assert_eq!(auto(""), None);
+    }
+
     #[test]
     fn parse_chart_part_bar_scatter_combo_keeps_xy_sources_and_both_numeric_axes() {
         let xml = format!(

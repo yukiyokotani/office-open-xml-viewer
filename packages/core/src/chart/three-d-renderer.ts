@@ -1,4 +1,4 @@
-import { categoryTickLabeler } from './category-tick-label.js';
+import { categoryNameLabel, categoryTickLabeler } from './category-tick-label.js';
 import type {
   ChartDataLabelOverride,
   ChartDataPointOverride,
@@ -30,6 +30,7 @@ import { pptxPresetDashArray } from '../draw/dash.js';
 import { clusteredBarsRunUp, percentAxisFormatCode } from './shared/axis.js';
 import { finiteDataExtent, planNumericValueAxis, type NumericValueAxisPlan } from './axis-scale.js';
 import { chartFormatSections, formatChartValWithCode, localizedCategoryText } from './chart-number-format.js';
+import type { ChartLabelSource } from './chart-number-format.js';
 import {
   axisTitleFontPx,
   axisTitleMargin,
@@ -1464,12 +1465,14 @@ function paintThreeDMarker(
 
 /** A 3-D point label's category: the series' own entry, else the chart's,
  * else the generated index, with the provenance of the list that supplied it. */
-function threeDPointCategory(chart: ChartModel, series: ChartSeries, index: number): string {
-  const own = series.categories?.[index];
-  if (own != null) return localizedCategoryText(own, series.categoriesNumeric, chart.regionalFormat);
-  const shared = chart.categories[index];
-  return shared != null
-    ? localizedCategoryText(shared, sharedCategoriesNumeric(chart.categoriesNumeric, series), chart.regionalFormat)
+function threeDPointCategory(chart: ChartModel, series: ChartSeries, index: number): ChartLabelSource {
+  if (series.categories?.[index] != null) {
+    return categoryNameLabel(chart, series, series.categories, index, series.categoriesNumeric);
+  }
+  return chart.categories[index] != null
+    ? categoryNameLabel(
+      chart, series, chart.categories, index, sharedCategoriesNumeric(chart.categoriesNumeric, series),
+    )
     : `${index + 1}`;
 }
 
