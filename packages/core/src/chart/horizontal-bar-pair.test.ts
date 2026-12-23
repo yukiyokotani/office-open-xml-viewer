@@ -254,4 +254,12 @@ describe('horizontal bars on two axis pairs', () => {
     const names = texts.filter(({ text }) => /^[ST]\d$/.test(text)).sort((a, b) => a.y - b.y).map(({ text }) => text);
     expect(names).toEqual(['S2', 'S1', 'T1']);
   });
+
+  it('list the bars of the first value axis first, also on one category axis', () => {
+    // Word, PowerPoint and Excel control exports.
+    const chart = model({ cat2: null, extra: { showLegend: true, legendPos: 'r' } as Partial<ChartModel>, secondFirst: true });
+    chart.plotGroups = chart.plotGroups!.map(group => ({ ...group, axisIds: ['10', group.valueAxis === 'primary' ? '20' : '21'] }));
+    const names = render(chart).texts.filter(({ text }) => /^[ST]\d$/.test(text)).sort((a, b) => a.y - b.y).map(({ text }) => text);
+    expect(names).toEqual(['S2', 'S1', 'T1']);
+  });
 });

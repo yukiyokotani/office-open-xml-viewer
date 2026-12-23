@@ -208,8 +208,8 @@ describe('area, column and line groups', () => {
     expect(rowOf('x')).toBeGreaterThan(rowOf('a'));
   });
 
-  const legendOrder = (groups: Group[]): string[] =>
-    render(model(groups, { showLegend: true, legendPos: 'b' })).texts
+  const legendOrder = (groups: Group[], edit = (chart: ChartModel) => chart): string[] =>
+    render(edit(model(groups, { showLegend: true, legendPos: 'b' }))).texts
       .filter(({ text }) => /^S\d$/.test(text)).sort((a, b) => a.x - b.x).map(({ text }) => text);
 
   it('lists area, column, line as soon as one group is on a secondary axis', () => {
@@ -223,6 +223,28 @@ describe('area, column and line groups', () => {
     expect(legendOrder([line(), bar('secondary')])).toEqual(['S2', 'S1']);
     expect(legendOrder([line(), area('secondary')])).toEqual(['S2', 'S1']);
     expect(legendOrder([bar(), area()])).toEqual(['S1', 'S2']);
+  });
+
+  /** Every group on the first category axis, with or without the ids of the file. */
+  const oneCategoryAxis = (withIds: boolean) => (chart: ChartModel): ChartModel => ({
+    ...chart, secondaryCatAxis: null,
+    plotGroups: chart.plotGroups!.map(group => ({
+      ...group, categoryAxis: 'primary',
+      axisIds: withIds ? ['10', group.valueAxis === 'primary' ? '20' : '21'] : null,
+    })),
+  });
+
+  it('keeps the file order for a second value axis on the first category axis', () => {
+    // Word, PowerPoint and Excel control exports.
+    const columns: Group = { ...bar(), series: [...bar().series, ...bar().series] };
+    expect(legendOrder([line(), bar('secondary')], oneCategoryAxis(true))).toEqual(['S1', 'S2']);
+    expect(legendOrder([bar(), line(), area('secondary')], oneCategoryAxis(true))).toEqual(['S1', 'S2', 'S3']);
+    expect(legendOrder([line('secondary'), bar(), area()], oneCategoryAxis(true))).toEqual(['S1', 'S2', 'S3']);
+    expect(legendOrder([columns, area('secondary')], oneCategoryAxis(true))).toEqual(['S1', 'S2', 'S3']);
+    // The area is still painted behind the columns.
+    expect(paintOrder(render(oneCategoryAxis(true)(model([columns, area('secondary')]))).marks)).toEqual([3, 1, 2]);
+    // LibreOffice export of an OpenDocument chart, which has no axis ids.
+    expect(legendOrder([columns, area('secondary')], oneCategoryAxis(false))).toEqual(['S3', 'S1', 'S2']);
   });
 
   it.each([

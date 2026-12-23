@@ -8,6 +8,8 @@ import type { ParagraphLayoutContext } from './layout-context.js';
 import type { DocxDocumentModel, ShapeRun } from './types';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import type { LineLayout, TextPlacement } from './layout/types.js';
+import { DocxFindController } from './find.js';
+import { textRunsForPage } from './text-run-projection.js';
 import type { BodyElement, DocParagraph, DocSettings, DocxTextRun, SectionProps } from './types';
 
 // WORD_KASHIDA_LINE_FIT (#2008): Windows Word reserves 10% (mediumKashida)
@@ -329,18 +331,18 @@ describe('WORD_RTL_LINE_END_SPACE_HANGS', () => {
     const hebrew = Array.from({ length: 20 }, () => '\u05d0\u05d1\u05d2\u05d3').join(' ');
     for (const settings of MODES) {
       // Seven words justified across the band, the space hanging outside.
-      const [justified] = lines(para([textRun(hebrew)], 'both', rtl), settings);
+      const [justified] = lines(para([textRun(hebrew, { rtl: true })], 'both', rtl), settings);
       expect(start(justified!)).toBeCloseTo(35);
       expect(end(justified!)).toBeCloseTo(380);
       // A 340 pt single word with its space (350 pt) fits the 345 pt band and
       // stays at the start edge.
       const word = '\u05d0'.repeat(34);
-      const [single] = lines(para([textRun(`${word} ${word}`)], 'both', rtl), settings);
+      const [single] = lines(para([textRun(`${word} ${word}`, { rtl: true })], 'both', rtl), settings);
       expect(characters(single!)).toHaveLength(34);
       expect(end(single!)).toBeCloseTo(380);
       expect(start(single!)).toBeCloseTo(40);
       // highKashida: the line-end space hangs as well.
-      const [kashida] = lines(para([textRun(hebrew)], 'highKashida', rtl), settings);
+      const [kashida] = lines(para([textRun(hebrew, { rtl: true })], 'highKashida', rtl), settings);
       expect(end(kashida!)).toBeCloseTo(380);
       expect(start(kashida!)).toBeCloseTo(35);
       // Latin text keeps its line-end space at the right of its run, where it
@@ -628,4 +630,137 @@ it('does not infer authored Arabic direction from a flattened compatibility text
   // flattened public shape model cannot establish that source provenance.
   expect(characters(body[0]!).length / 3).toBe(7);
   expect(characters(child.lines[0]!).length / 3).toBe(8);
+});
+
+// WORD_RUN_DIRECTION_ISOLATE at a soft line end (blk-0898-kfit6 LA rows,
+// w2041-final and blk-0898-bidi-order rows; Hebrew here, for no elongation).
+describe('the space before a soft line end', () => {
+  const hebrew = Array.from({ length: 20 }, () => '\u05d0\u05d1\u05d2\u05d3').join(' ');
+  /** The gap between the label and the word right of it. */
+  const seam = (line: LineLayout): number => characters(line)[3]!.xPt - characters(line)[2]!.xPt - 10;
+
+  it('stays beside its right-to-left text after a left-to-right label', () => {
+    const source = [textRun('Lab '), textRun(hebrew, { rtl: true })];
+    for (const settings of MODES) {
+      for (const alignment of ['both', 'mediumKashida', 'left', 'right'] as const) {
+        const label = `${alignment} mode ${settings?.compatibilityMode}`;
+        const [first] = lines(para(source, alignment), settings);
+        const words = (characters(first!).length - 3) / 4;
+        const natural = 40 + words * 50;
+        const justified = alignment === 'both' || alignment === 'mediumKashida';
+        // The label's space and the line-end space; the first takes a share.
+        if (justified) expect(seam(first!), label).toBeGreaterThan(21);
+        else expect(seam(first!), label).toBeCloseTo(20);
+        expect(start(first!), label).toBeCloseTo(alignment === 'right' ? 380 - natural : 20);
+        expect(end(first!), label).toBeCloseTo(alignment === 'left' ? 20 + natural : 380);
+      }
+    }
+  });
+
+  it('hangs outside a left-to-right line of right-to-left text alone', () => {
+    for (const settings of MODES) {
+      for (const alignment of ['both', 'mediumKashida', 'left', 'center', 'right'] as const) {
+        const label = `${alignment} mode ${settings?.compatibilityMode}`;
+        const [first] = lines(para([textRun(hebrew, { rtl: true })], alignment), settings);
+        const justified = alignment === 'both' || alignment === 'mediumKashida';
+        const slack = justified ? 0 : 360 - (characters(first!).length / 4 * 50 - 10);
+        const before = alignment === 'right' ? slack : alignment === 'center' ? slack / 2 : 0;
+        expect(start(first!), label).toBeCloseTo(20 + before);
+        expect(end(first!), label).toBeCloseTo(380 - slack + before);
+      }
+    }
+  });
+
+  it('follows the text of an unmarked run before mode 15 and the run from it', () => {
+    for (const settings of MODES) {
+      const [first] = lines(para([textRun(`Lab ${hebrew}`)], 'left', { bidi: true }), settings);
+      expect(seam(first!), `mode ${settings?.compatibilityMode}`).toBeCloseTo(settings?.compatibilityMode === 15 ? 10 : 20);
+      expect(end(first!)).toBeCloseTo(380);
+    }
+  });
+
+  it('stays at the right of a Latin run that ends a right-to-left line', () => {
+    const source = [textRun(`${Array.from({ length: 5 }, () => '\u05d0\u05d1\u05d2\u05d3').join(' ')} `, { rtl: true }),
+      textRun(WORDS)];
+    for (const settings of MODES) {
+      const [first] = lines(para(source, 'left', { bidi: true }), settings);
+      const placed = characters(first!);
+      const last = placed.findIndex(({ character }) => character !== 'a') - 1;
+      expect(placed[last + 1]!.xPt - placed[last]!.xPt - 10, `mode ${settings?.compatibilityMode}`).toBeCloseTo(20);
+    }
+  });
+
+  /** The left edge of the visible text; the band runs from 20 to 380. */
+  const left = (line: LineLayout): number => Math.min(...characters(line).map(({ xPt }) => xPt));
+  const right = (line: LineLayout): number => Math.max(...characters(line).map(({ xPt }) => xPt)) + 10;
+
+  it('hangs whole on an unjustified right-to-left line where it leaves the text', () => {
+    for (const settings of MODES) {
+      for (const [text, rtl] of [[WORDS, false], [WORDS, true], [hebrew, true]] as const) {
+        const at = (alignment: 'left' | 'center' | 'right') =>
+          lines(para([textRun(text, { rtl })], alignment, { bidi: true }), settings)[0]!;
+        const label = `${text.slice(0, 4)} rtl ${rtl} mode ${settings?.compatibilityMode}`;
+        expect(left(at('right')), label).toBeCloseTo(20);
+        expect(left(at('center')) + right(at('center')), label).toBeCloseTo(400);
+        expect(right(at('left')), label).toBeCloseTo(380);
+      }
+    }
+  });
+
+  it('is part of a right-to-left line where its unmarked run follows right-to-left text', () => {
+    const apart = hebrew.split(' ').flatMap((word) => [textRun(word, { rtl: true }), textRun(' ')]);
+    for (const settings of MODES) {
+      const mode15 = settings?.compatibilityMode === 15;
+      for (const alignment of ['right', 'both'] as const) {
+        const label = `${alignment} mode ${settings?.compatibilityMode}`;
+        expect(left(lines(para(apart, alignment, { bidi: true }), settings)[0]!), label).toBeCloseTo(30);
+        // Before mode 15 the space of one unmarked run stays with its text.
+        expect(left(lines(para([textRun(hebrew)], alignment, { bidi: true }), settings)[0]!), label)
+          .toBeCloseTo(mode15 ? 20 : 30);
+      }
+    }
+  });
+
+  it('stays between the texts of a justified right-to-left line', () => {
+    const source = [textRun(`${hebrew.slice(0, 24)} `, { rtl: true }), textRun(WORDS)];
+    for (const settings of MODES) {
+      const [first] = lines(para(source, 'both', { bidi: true }), settings);
+      const latin = characters(first!).filter(({ character }) => character === 'a');
+      const seamPt = Math.min(...characters(first!).filter(({ character }) => character !== 'a').map(({ xPt }) => xPt))
+        - Math.max(...latin.map(({ xPt }) => xPt)) - 10;
+      expect([left(first!), right(first!)], `mode ${settings?.compatibilityMode}`)
+        .toEqual([expect.closeTo(20), expect.closeTo(380)]);
+      expect(seamPt).toBeGreaterThan(19.99);
+    }
+  });
+
+  it('is part of a left-to-right line where a w:rtl run of its own follows Latin text', () => {
+    const source = [textRun(WORDS.slice(0, 29)), textRun(' ', { rtl: true }), textRun(hebrew.replaceAll(' ', ''), { rtl: true })];
+    for (const settings of MODES) {
+      const [first] = lines(para(source, 'right'), settings);
+      expect(right(first!), `mode ${settings?.compatibilityMode}`).toBeCloseTo(370);
+    }
+  });
+
+  it('is read after its text, wherever it is drawn', async () => {
+    const words = Array.from({ length: 40 }, (_, index) => `w${index + 10}`);
+    const text = words.join(' ');
+    const runsOf = (run: DocParagraph['runs'][number], alignment: DocParagraph['alignment'], settings?: DocSettings) =>
+      textRunsForPage(layoutBodyModel([para([run], alignment, { bidi: true })], section, makeCtx(), {}, settings), 0, { scale: 1 });
+    for (const settings of MODES) {
+      for (const alignment of ['left', 'center', 'right', 'both'] as const) {
+        const label = `${alignment} mode ${settings?.compatibilityMode}`;
+        const runs = runsOf(textRun(text), alignment, settings);
+        expect(runs.map((run) => run.text).join(''), label).toBe(text);
+        const find = new DocxFindController(() => 1, async () => runs);
+        // Every pair of words, those with a line end between them included.
+        for (let index = 1; index < words.length; index += 1) {
+          expect(await find.find(`${words[index - 1]} ${words[index]}`), label).toHaveLength(1);
+        }
+        // Words read from the left, each with the space after it.
+        const read = runsOf(textRun(hebrew, { rtl: true }), alignment, settings).map((run) => run.text).join('');
+        expect(read, label).toMatch(/^(?:[\u05d0-\u05d3]{4} ?)+$/u);
+      }
+    }
+  });
 });
