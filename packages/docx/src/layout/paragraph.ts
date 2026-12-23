@@ -4016,6 +4016,19 @@ function visibleParagraphBorder(
   return edge != null && edge.style !== 'none';
 }
 
+/** `word-paragraph-box-side-reach`: the fill of a line beside a float reaches
+ * past both ends of each gap the line occupies. */
+function withWrapFillReach(lines: readonly LineLayout[], reachPt: number): readonly LineLayout[] {
+  if (!lines.some((line) => line.wrapBounds || line.wrapFragments)) return lines;
+  const reach = (rect: LayoutRect): LayoutRect =>
+    ({ ...rect, xPt: rect.xPt - reachPt, widthPt: rect.widthPt + 2 * reachPt });
+  return lines.map((line) => line.wrapBounds || line.wrapFragments ? sealLineCopy({
+    ...line,
+    ...(line.wrapBounds ? { wrapBounds: reach(line.wrapBounds) } : {}),
+    ...(line.wrapFragments ? { wrapFragments: line.wrapFragments.map(reach) } : {}),
+  }, [line]) : line);
+}
+
 function paragraphDecorationBox(
   paragraph: ParagraphAcquisitionInput,
   lines: readonly LineLayout[],
@@ -4025,6 +4038,7 @@ function paragraphDecorationBox(
   contentHeightPt: number,
   topSpacePt: number,
   bottomSpacePt: number,
+  sideReachPt: number,
 ): LayoutRect {
   let leftPt = paragraphXPt;
   let rightPt = paragraphXPt + availableWidthPt;
@@ -4043,9 +4057,9 @@ function paragraphDecorationBox(
   const leftSpacePt = visibleParagraphBorder(borders?.left ?? null) ? borders!.left!.space ?? 0 : 0;
   const rightSpacePt = visibleParagraphBorder(borders?.right ?? null) ? borders!.right!.space ?? 0 : 0;
   return {
-    xPt: leftPt - leftSpacePt - WORD_PARAGRAPH_BOX_SIDE_REACH_PT,
+    xPt: leftPt - leftSpacePt - sideReachPt,
     yPt: contentTopPt - topSpacePt,
-    widthPt: rightPt - leftPt + leftSpacePt + rightSpacePt + 2 * WORD_PARAGRAPH_BOX_SIDE_REACH_PT,
+    widthPt: rightPt - leftPt + leftSpacePt + rightSpacePt + 2 * sideReachPt,
     heightPt: contentHeightPt + topSpacePt + bottomSpacePt,
   };
 }
@@ -10274,6 +10288,12 @@ function projectAcquiredParagraph(
     ? paragraphBorderStrokeOutsetPt(topEdge) : 0;
   const bottomOutsetPt = !options.frameGroupMember && visibleParagraphBorder(bottomEdge)
     ? paragraphBorderStrokeOutsetPt(bottomEdge) : 0;
+  const wordBoxSides = options.environment.layoutServices?.text.libreOfficeLineBoxes !== true;
+  const leftSideVisible = visibleParagraphBorder(paragraph.borders?.left ?? null);
+  const rightSideVisible = visibleParagraphBorder(paragraph.borders?.right ?? null);
+  const sideReachPt = !wordBoxSides || options.frameGroupMember && !leftSideVisible && !rightSideVisible
+    && !(paragraph.framePr?.hSpace) ? 0 : WORD_PARAGRAPH_BOX_SIDE_REACH_PT;
+  if (paragraph.shading && sideReachPt > 0) lines = withWrapFillReach(lines, sideReachPt);
   const borderBounds = paragraphDecorationBox(
     paragraph,
     lines,
@@ -10283,13 +10303,23 @@ function projectAcquiredParagraph(
     contentHeightPt,
     topSpacePt,
     bottomSpacePt,
+    sideReachPt,
   );
   // `word-paragraph-box-side-reach`: a side stroke grows outward from the box
-  // edge, and the top and bottom rules reach its outer edge.
-  const sideOutsetPt = (edge: NonNullable<ParagraphAcquisitionInput['borders']>['left']): number => !visibleParagraphBorder(edge) ? 0
-    : options.frameGroupMember ? edge.width : paragraphBorderStrokeOutsetPt(edge);
+  // edge, and the top and bottom rules reach its outer edge. A LibreOffice
+  // producer centres a single stroke on the edge instead.
+  const sideOutsetPt = (edge: NonNullable<ParagraphAcquisitionInput['borders']>['left']): number => {
+    if (!visibleParagraphBorder(edge)) return 0;
+    const outsetPt = options.frameGroupMember ? edge.width : paragraphBorderStrokeOutsetPt(edge);
+    if (wordBoxSides) return outsetPt;
+    const { style } = retainedBorderTreatment(edge.style, edge.width);
+    return (style === 'double' || style === 'compound') && outsetPt > edge.width ? outsetPt : 0;
+  };
   const leftOutsetPt = sideOutsetPt(paragraph.borders?.left ?? null);
   const rightOutsetPt = sideOutsetPt(paragraph.borders?.right ?? null);
+  // `word-paragraph-box-side-reach`: with a left border alone the fill leaves
+  // out the left w:space.
+  const unfilledLeftPt = wordBoxSides && leftSideVisible && !rightSideVisible ? paragraph.borders!.left!.space ?? 0 : 0;
   const borderEntries: Array<readonly [
     NonNullable<import('./types.js').BorderSegment['edge']>,
     NonNullable<ParagraphAcquisitionInput['borders']>['top'],
@@ -10396,7 +10426,7 @@ function projectAcquiredParagraph(
     },
     inkBounds: {
       ...(paragraph.shading || paragraph.borders
-        ? borderBounds
+        ? { ...borderBounds, xPt: borderBounds.xPt + unfilledLeftPt, widthPt: borderBounds.widthPt - unfilledLeftPt }
         : {
             xPt: paragraphXPt,
             yPt: measured.contentStartYPt,
@@ -10421,7 +10451,10 @@ function projectAcquiredParagraph(
     ),
     ...(anchorResults.length ? { anchorFrames: anchorResults } : {}),
     paragraphMark: measured.markOnly ? {
-      ...(measured.markWrapBounds ? { wrapBounds: measured.markWrapBounds } : {}),
+      ...(measured.markWrapBounds ? { wrapBounds: paragraph.shading && sideReachPt > 0
+        ? { ...measured.markWrapBounds, xPt: measured.markWrapBounds.xPt - sideReachPt,
+            widthPt: measured.markWrapBounds.widthPt + 2 * sideReachPt }
+        : measured.markWrapBounds } : {}),
       ...((measured.markPageEdgeOverhangPt ?? 0) > 0
         ? { pageEdgeOverhangPt: measured.markPageEdgeOverhangPt } : {}),
       hidden: paragraph.markVanish === true,
