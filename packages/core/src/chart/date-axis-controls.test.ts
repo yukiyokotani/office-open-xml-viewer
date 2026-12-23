@@ -272,7 +272,7 @@ describe('two category axes at the bottom', () => {
     expect(close - bare).toBeLessThan(second - first - 1);
     // Unmeasured, and left as it was: no first title.
     const [untitled, apart] = rules('nextTo', { catAxisTickLabelPos: 'none', catAxisMajorTickMark: 'out' });
-    expect(apart - untitled).toBeGreaterThan(8);
+    expect(apart - untitled).toBeGreaterThan(12);
   });
 
   it('leave room for labels without a size, painted at up to 11 px', () => {
