@@ -51,7 +51,7 @@ import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selected
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { categoryAxisCrossingValue, drawLineGroupDecorations } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
-import { appendCurve, leavesPlot, paintWithin } from '../shared/geometry.js';
+import { appendCurve, datesLeavePlot, leavesPlot, markRect, paintWithin } from '../shared/geometry.js';
 import { dateOrder } from '../date-axis.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
 import { drawCategoryErrorBars, withPercentErrorBars } from '../shared/error-bars.js';
@@ -534,8 +534,8 @@ export function renderAreaChart(
     const smooth = s.smooth === true;
     const paintAreaSeries = (target: CanvasRenderingContext2D): void => {
       // An area beyond an authored bound ends at the plot edge (PowerPoint
-      // control export).
-      const cut = cats.some((_, ci) => leavesPlot(yOf(plottedAreaValue(areaIndex, ci)), py0, ph));
+      // control export, for dates Excel).
+      const cut = datesLeavePlot(dateAxisPlan) || cats.some((_, ci) => leavesPlot(yOf(plottedAreaValue(areaIndex, ci)), py0, ph));
       if (cut) {
         target.save();
         target.beginPath();
@@ -586,7 +586,7 @@ export function renderAreaChart(
     );
   }
 
-  const valueRows = { x, y: py0, w, h: ph };
+  const valueRows = markRect(r, { x: px0, y: py0, w: pw, h: ph }, dateAxisPlan);
   // `CT_AreaChart` includes `dropLines` through `EG_AreaChartShared`
   // (ECMA-376 Part 1, dml-chart.xsd). Office vector output establishes one
   // drop line per category, spanning the extrema of the category-axis crossing
@@ -684,7 +684,7 @@ export function renderAreaChart(
           const symbol = effectiveMarkerSymbol(s, dpt, 'circle', seriesMarkersVisible);
           if (symbol === 'none') continue;
           const px = toX(ci); const py = yOf(plottedOf(ci));
-          if (leavesPlot(py, py0, ph)) continue;
+          if (leavesPlot(py, py0, ph) || leavesPlot(px, px0, pw)) continue;
           if (resolvedMarkerDetail || pointHasMarkerDetail(dpt)) {
             const sizePt = dpt?.markerSize ?? s.markerSize ?? 5;
             const fill = markerFillColorFor(s, dpt, ci, color);
@@ -810,7 +810,7 @@ export function renderAreaChart(
         if (value == null) continue;
         const dpt = pointOverrides.get(ci);
         const symbol = effectiveMarkerSymbol(s, dpt, 'circle', seriesMarkersVisible);
-        if (symbol === 'none' || leavesPlot(yOf(plottedOf(ci)), py0, ph)) continue;
+        if (symbol === 'none' || leavesPlot(yOf(plottedOf(ci)), py0, ph) || leavesPlot(toX(ci), px0, pw)) continue;
         drawChartMarker(
           ctx, chart, s, dpt, ci, toX(ci), yOf(plottedOf(ci)), symbol, dpt?.markerSize ?? s.markerSize ?? 5,
           markerFillColorFor(s, dpt, ci, stroke),
