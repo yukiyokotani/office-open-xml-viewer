@@ -12,7 +12,7 @@ import { axisLineWidthPx } from '../axis-style.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
 import { catAxisReversed, clusteredBarsRunUp, wrapMeasuredText } from './axis.js';
-import { buildLegendEntries, drawLegendSwatch } from './legend.js';
+import { buildLegendEntries, drawLegendSwatch, legendReversesGroup } from './legend.js';
 import { dashPatternForPreset } from './geometry.js';
 
 
@@ -80,6 +80,15 @@ export function chartDataTableCategoryWidth(
 
 function chartDataTableRows(chart: ChartModel): Array<{ series: ChartSeries; sourceIndex: number }> {
   const rows = chart.series.map((series, sourceIndex) => ({ series, sourceIndex }));
+  const groups = chart.plotGroups?.filter(group => group.barDirection === 'bar') ?? [];
+  if (groups.some(group => group.valueAxis === 'secondary')) {
+    // In the order of the legend: the bars on a second axis pair come last.
+    return ['primary', 'secondary'].flatMap(axis => groups.filter(group => group.valueAxis === axis)
+      .flatMap(group => {
+        const own = rows.slice(group.seriesStart, group.seriesStart + group.seriesCount);
+        return legendReversesGroup(chart, group) ? own.reverse() : own;
+      }));
+  }
   return clusteredBarsRunUp(chart) ? rows.reverse() : rows;
 }
 

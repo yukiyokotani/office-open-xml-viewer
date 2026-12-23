@@ -128,6 +128,13 @@ describe('word-nested-table-cell-clip', () => {
     }
   });
 
+  it('does not count a paragraph hidden with its mark as a block before the table', () => {
+    const hidden = (mark: string) => `<w:p><w:pPr>${mark}</w:pPr><w:r><w:rPr><w:vanish/></w:rPr><w:t>Hidden</w:t></w:r></w:p>`;
+    const clip = (mark: string) => ruleClip(bodyTable(layout(outer(hidden(mark) + inner() + p('End')))));
+    expect(clip('<w:rPr><w:vanish/></w:rPr>')).toEqual([-Infinity, Infinity]);
+    expect(clip('')).toEqual([-Infinity, 200]);
+  });
+
   it('cuts a centered table at both cell edges', () => {
     expect(ruleClip(bodyTable(layout(outer(p('Before') + inner(CENTER) + p('End')))))).toEqual([100, 200]);
   });

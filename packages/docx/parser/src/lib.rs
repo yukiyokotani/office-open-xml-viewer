@@ -16,6 +16,7 @@ mod chart_compatibility;
 mod chartex_choice;
 mod document_projector;
 mod drawing_compatibility;
+mod final_view;
 mod math;
 mod move_ranges;
 mod numbering;
@@ -54,7 +55,7 @@ fn docx_markdown_limit() -> u64 {
 }
 
 fn render_markdown_from_zip(zip: &mut parser::Zip) -> Result<String, String> {
-    let doc = parser::parse(zip)?;
+    let doc = parser::parse_final_view(zip)?;
     let limit = HardResourceLimitKind::DocxMarkdownBytes.limit(docx_markdown_limit());
     let output = docx_model::markdown::render_document_with_limit(&doc, limit);
     zip.operation()?.limit_reporter()?.observe_hard_limit(
@@ -154,7 +155,7 @@ struct DocumentCursorState {
     generation: u32,
     next_sequence: u32,
     accepted_json_bytes: u64,
-    cursor: Option<parser::DocxBodyCursor>,
+    cursor: Option<parser::DocxViewsCursor>,
     degraded_terminal: Option<types::Document>,
 }
 
@@ -168,29 +169,53 @@ struct PreparedDocumentChunk {
     accepted_json_bytes_after: u64,
 }
 
-fn serialize_document_unit(
+/// The ceiling of one unit's JSON.
+fn document_unit_limit(
     unit: &parser::StreamedDocumentUnit,
-    reporter: Option<&PackageLimitReporter>,
-) -> Result<Vec<u8>, String> {
+    reporter: &PackageLimitReporter,
+) -> (HardResourceLimitKind, u64) {
     let (kind, limit) = match unit {
-        parser::StreamedDocumentUnit::Body { .. } => (
+        parser::StreamedDocumentUnit::Body { .. }
+        | parser::StreamedDocumentUnit::FinalViewBody { .. }
+        | parser::StreamedDocumentUnit::FinalViewUnchanged { .. } => (
             HardResourceLimitKind::DocxBodyChunkJsonBytes,
             HARD_MAX_DOCX_BODY_CHUNK_JSON_BYTES,
         ),
-        parser::StreamedDocumentUnit::Complete { .. } => (
+        parser::StreamedDocumentUnit::Complete { .. }
+        | parser::StreamedDocumentUnit::FinalViewComplete { .. } => (
             HardResourceLimitKind::DocxBootstrapJsonBytes,
             HARD_MAX_DOCX_BOOTSTRAP_JSON_BYTES,
         ),
     };
-    let limit = reporter.map_or_else(|| kind.limit(limit), |reporter| reporter.limit(kind, limit));
+    (kind, reporter.limit(kind, limit))
+}
+
+fn serialize_document_unit(
+    unit: &parser::StreamedDocumentUnit,
+    reporter: &PackageLimitReporter,
+) -> Result<Vec<u8>, String> {
+    let (kind, limit) = document_unit_limit(unit, reporter);
     serialize_json_with_limit(
         unit,
-        reporter,
+        Some(reporter),
         kind,
         Some("word/document.xml"),
         limit,
         "document cursor JSON exceeds its hard ceiling",
     )
+}
+
+/// A unit the document can do without: one above its ceiling is `None` and
+/// does not end the load.
+fn serialize_optional_document_unit(
+    unit: &parser::StreamedDocumentUnit,
+    reporter: &PackageLimitReporter,
+) -> Option<Vec<u8>> {
+    let (kind, limit) = document_unit_limit(unit, reporter);
+    let part = Some("word/document.xml");
+    let json = serialize_json_with_limit(unit, None, kind, part, limit, "").ok()?;
+    let observed = reporter.observe_hard_limit(kind, part, limit, json.len() as u64);
+    observed.ok().map(|()| json)
 }
 
 #[wasm_bindgen]
@@ -301,7 +326,7 @@ impl DocxArchive {
         let zip = &mut self.archive;
         zip.begin_operation("document-cursor")?;
         let _resource_scope = zip.operation()?.resource_scope()?;
-        let result = parser::DocxBodyCursor::start(zip);
+        let result = parser::DocxViewsCursor::start(zip);
         if let Err(error) = zip.assert_healthy() {
             zip.cancel_operation();
             return Err(error);
@@ -404,17 +429,24 @@ impl DocxArchive {
                 .expect("document cursor checked above");
             let unit =
                 if let Some(cursor) = state.cursor.as_mut() {
-                    cursor.next_unit(&mut self.archive)?
+                    let room =
+                        docx_retained_model_json_limit().saturating_sub(state.accepted_json_bytes);
+                    cursor.next_unit(&mut self.archive, room)?
                 } else {
-                    parser::StreamedDocumentUnit::Complete {
+                    parser::StreamedUnit::Unit(parser::StreamedDocumentUnit::Complete {
                         document: Box::new(state.degraded_terminal.take().ok_or_else(|| {
                             "degraded document terminal is unavailable".to_string()
                         })?),
-                    }
+                    })
                 };
-            let done = matches!(unit, parser::StreamedDocumentUnit::Complete { .. });
-            let reporter = self.archive.operation()?.limit_reporter()?;
-            let bytes = serialize_document_unit(&unit, Some(&reporter))?;
+            let (bytes, done) = match unit {
+                parser::StreamedUnit::Serialized { json, complete } => (json, complete),
+                parser::StreamedUnit::Unit(unit) => {
+                    let done = matches!(unit, parser::StreamedDocumentUnit::Complete { .. });
+                    let reporter = self.archive.operation()?.limit_reporter()?;
+                    (serialize_document_unit(&unit, &reporter)?, done)
+                }
+            };
             self.archive.assert_healthy()?;
             Ok((bytes, done))
         })();

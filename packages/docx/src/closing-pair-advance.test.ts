@@ -30,7 +30,7 @@ import type { ParagraphPlacement } from './layout/types.js';
 import type { DocParagraph, DocxDocumentModel, DocTable } from './types.js';
 import { makeRecordingCanvas } from './test-support/recording-canvas.test-support.js';
 
-type Variant = 'fixed' | 'proportional' | 'native-pair' | 'native-opening' | 'missing-proof' | 'admitting' | 'opening-ink' | 'narrow-corner' | 'narrow-trimmed';
+type Variant = 'fixed' | 'proportional' | 'native-pair' | 'native-opening' | 'missing-proof' | 'admitting' | 'opening-ink' | 'narrow-corner' | 'narrow-trimmed' | 'narrow-closer' | 'narrow-before';
 function service(variant: Variant = 'fixed', measured?: string[], proofs?: string[]) {
   return createTextLayoutService({
     fonts: createFontResolver(['Pair Face', 'Following Face'].map(family => ({
@@ -55,6 +55,9 @@ function service(variant: Variant = 'fixed', measured?: string[], proofs?: strin
         if ((variant === 'narrow-corner' || variant === 'narrow-trimmed') && r.fontRoute.familyList.includes('Following Face')) {
           advancePt -= (r.text.match(/[「」]/gu)?.length ?? 0) * r.fontSizePt / 2;
         }
+        if (variant === 'narrow-closer') advancePt -= (r.text.match(/」/gu)?.length ?? 0) * r.fontSizePt / 2;
+        // Something other than the closing of a pair narrows 。 after 甲.
+        if (variant === 'narrow-before') advancePt -= (r.text.match(/甲。/gu)?.length ?? 0) * r.fontSizePt / 4;
         // The platform takes half an em between two of them even so.
         if (variant === 'narrow-trimmed') advancePt -= (r.text.match(/」「/gu)?.length ?? 0) * r.fontSizePt / 2;
         if (variant === 'native-opening') advancePt -= (r.text.match(/」「/gu)?.length ?? 0) * r.fontSizePt / 2;
@@ -92,6 +95,12 @@ function model(p: DocParagraph): DocxDocumentModel {
     section: { pageWidth: 468, pageHeight: 600, marginLeft: 0, marginRight: 0, marginTop: 0, marginBottom: 0,
       headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false },
     headers: { default: null, first: null, even: null }, footers: { default: null, first: null, even: null } } as DocxDocumentModel;
+}
+/** Whether any pair of the runs (one run of a string) closes. */
+function closedSegments(variant: Variant, runs: string | DocParagraph['runs'], measured?: string[]): boolean {
+  return buildSegments(typeof runs === 'string' ? [run(runs)] : runs, { pageIndex: 0, totalPages: 1, compat: compatProfile({ compatibilityMode: 15 }),
+    closingPairAdvanceAdmitted: true, layoutServices: { text: service(variant, measured) } as never })
+    .some((seg) => 'text' in seg && (seg.autoSpaceBeforePt !== undefined || (seg.punctuationCompressions?.length ?? 0) > 0));
 }
 const intrinsicContext = {
   lineGrid: { active: false, pitchPt: null }, characterGrid: { active: false, kind: null, pitchPt: null, deltaPt: 0 },
@@ -366,6 +375,25 @@ describe('first-owner closing-pair allocation', () => {
       expect(closed(run(`甲${pair[0]}`), run(`${pair[1]}乙`, narrow)), pair).toBe(false);
       expect(closed(run(`甲${pair[0]}`), run(`${pair[1]}乙`, { bold: true })), pair).toBe(true);
     }
+  });
+
+  it('judges a face by its 「, not its 」', () => {
+    expect(closedSegments('narrow-closer', '甲）（乙')).toBe(true);
+  });
+
+  it('leaves a mark alone whose width in the text neither its cell nor the marks beside it explain', () => {
+    expect(closedSegments('narrow-before', '乙。」乙')).toBe(true);
+    expect(closedSegments('narrow-before', '甲。」乙')).toBe(false);
+  });
+
+  it('charges the corner bracket of a face once for a segment, not for every pair', () => {
+    // 236 of these pairs exhaust the work quota when each is charged for it.
+    expect(closedSegments('fixed', '。」'.repeat(280))).toBe(true);
+  });
+
+  it('charges a segment with one pair for no more than that pair', () => {
+    // 391 of these runs exhaust the work quota when each is also charged for a following face.
+    expect(closedSegments('fixed', Array.from({ length: 440 }, (_, i) => run('甲。」乙', { bold: i % 2 === 1 })))).toBe(true);
   });
 
   it.each([1, undefined])('keeps narrow brackets apart where the platform trims them (kerning %s)', (kerning) => {

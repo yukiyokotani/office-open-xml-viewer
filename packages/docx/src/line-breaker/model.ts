@@ -1,4 +1,4 @@
-import type { BreakClear, LineSpacing, TabStop, DocxRunBorder, DocxRunEffects, EmphasisMark } from '../types';
+import type { BreakClear, LineSpacing, TabStop, DocxRunBorder, DocxRunEffects, DocxTextRun, EmphasisMark } from '../types';
 import type { CanvasFontRoute, HyperlinkTarget, KinsokuRules, NumberFormat, Duotone, ResolvedFontMetric } from '@silurus/ooxml-core';
 import {
   type ClearBreakQuery, type ClearBreakAction, type FloatRect, type LineSweepHints, type LineWindowAdmission,
@@ -816,6 +816,9 @@ export interface LayoutLineBreak extends LayoutSegSource {
   measuredWidth: 0;
   /** §17.3.3.1 `w:clear` (ST_BrClear, §17.18.3); absent for `none`. */
   clear?: BreakClear;
+  /** A character of the break's run as laid out in text, never placed: a line
+   * that holds only the break takes its line box. */
+  runCharacter?: () => LayoutTextSeg;
 }
 
 
@@ -1041,6 +1044,8 @@ export interface LineLayoutEnvironment {
   readonly closingPairAdvanceAdmitted?: boolean;
   /** The paragraph's lines share the allocation of its ruby. */
   readonly paragraphHasRuby?: boolean;
+  /** The paragraph's own run properties, for a break in a paragraph without text. */
+  readonly paragraphRun?: Pick<DocxTextRun, 'fontSize' | 'fontFamily' | 'fontFamilyEastAsia'>;
   /** WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS for this
    * paragraph (wordCharacterSpacingKeepsPunctuationCells): characterSpacingControl
    * leaves full-width punctuation at its natural cell. Absent means false. */

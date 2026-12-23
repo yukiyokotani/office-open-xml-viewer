@@ -68,7 +68,7 @@ import {
 import {
   COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION,
   characterSpacingControlCompresses,
-  nearbyFontSizeLookup,
+  nearbyTextRunLookup,
   formatNoteNumber,
   dividesLikeIdeograph,
   hasCJKBreakOpportunity,
@@ -2455,7 +2455,9 @@ function emitResolvedTextSegment(
         }
       : {}),
     ...(mixedSpaceAverageWidthRatio != null && mixedSpaceAverageWidthRatio > 0
-      ? { mixedSpaceAverageWidthRatio }
+      // With balanceSingleByteDoubleByteWidth the floor is a quarter em for every face.
+      ? { mixedSpaceAverageWidthRatio: compatOf(environment).balanceSingleByteDoubleByteWidth
+        ? Math.max(mixedSpaceAverageWidthRatio, 1 / 2) : mixedSpaceAverageWidthRatio }
       : {}),
     vertAlign: effectiveVertAlign,
     measuredWidth: 0,
@@ -2697,7 +2699,19 @@ function appendRunsToSegments(
     : acquireTextSequences(runs, environment, (text, run) => transformedRunText(text, run, environment));
   let sequenceEnd = -1;
   let joinNextVisibleText = false;
-  const nearbyFontSize = nearbyFontSizeLookup(runs);
+  const nearbyRun = nearbyTextRunLookup(runs);
+  const nearbyFontSize = (index: number): number => nearbyRun(index)?.fontSize ?? 10; // pt fallback
+  // WORD_TAB_ONLY_LINE_MARK_HEIGHT, WORD_TRAILING_BREAK_LINE_HEIGHT: a ruby
+  // paragraph keeps its uniform allocation, and LibreOffice its own boxes.
+  const lineOfRunCharacter = environment.paragraphHasRuby !== true;
+  const libreOfficeBoxes = environment.layoutServices?.text.libreOfficeLineBoxes === true
+    && environment.wordLineBoxes !== true;
+  const characterOf = (run: ParagraphTextBearingRun, runIndex: number) => (): LayoutTextSeg => {
+    const probe: LayoutSeg[] = [];
+    appendTextPiece({ ...segmentBuildContext, segs: probe }, 'x', run, run.vertAlign, runIndex,
+      ownRunContext('x', run, environment));
+    return probe[0] as LayoutTextSeg;
+  };
   for (const [runIndex, sourceRun] of runs.entries()) {
     if (runIndex <= sequenceEnd) continue;
     const sequence = sequences.get(runIndex);
@@ -2857,12 +2871,6 @@ function appendRunsToSegments(
       const parts = t.text.split('\t');
       const tabListLabel = (t as { listLabel?: LayoutTextSeg['listLabel'] }).listLabel;
       const fullDisplayText = transformedRunText(t.text, t, environment);
-      const runCharacter = (): LayoutTextSeg => {
-        const probe: LayoutSeg[] = [];
-        appendTextPiece({ ...segmentBuildContext, segs: probe }, 'x', t, t.vertAlign, runIndex,
-          ownRunContext('x', t, environment));
-        return probe[0] as LayoutTextSeg;
-      };
       let displayOffset = 0;
       for (let i = 0; i < parts.length; i++) {
         if (parts[i].length > 0) {
@@ -2889,7 +2897,7 @@ function appendRunsToSegments(
             ...(environment.layoutServices?.text.libreOfficeLineBoxes === true && environment.lineGridActive !== true
               && environment.verticalCJK !== true && environment.wordLineBoxes !== true
               ? tabFaceLineBox(t, environment, selectedMetric)
-              : environment.paragraphHasRuby === true ? {} : { runCharacter }),
+              : lineOfRunCharacter ? { runCharacter: characterOf(run as ParagraphTextBearingRun, runIndex) } : {}),
             bold: t.bold,
             italic: t.italic,
             sourceRunIndex: runIndex,
@@ -2958,9 +2966,15 @@ function appendRunsToSegments(
       });
     } else if (run.type === 'break') {
       if (run.breakType === 'line') {
-        // Determine font size for the line break height from surrounding text runs
-        const fontSize = nearbyFontSize(runIndex);
-        segs.push({ lineBreak: true, fontSize, measuredWidth: 0, ...clearOf(run) });
+        // The model does not carry the break's own run properties: a run of
+        // text near it stands for them, else the paragraph's properties.
+        const near = nearbyRun(runIndex) ?? environment.paragraphRun;
+        segs.push({
+          lineBreak: true, fontSize: near?.fontSize ?? 10, measuredWidth: 0, ...clearOf(run),
+          ...(near && lineOfRunCharacter && !libreOfficeBoxes
+            ? { runCharacter: characterOf({ type: 'text', ...near, vertAlign: null, position: undefined } as unknown as ParagraphTextBearingRun, runIndex) }
+            : {}),
+        });
       }
       // page/column breaks handled at the document level (splitPages)
     } else if (run.type === 'field') {
