@@ -17520,18 +17520,18 @@ describe('CH8 — pie / doughnut geometry', () => {
     },
   );
 
-  it('inside-end pie labels retain their tiny-slice capacity bound', () => {
+  it('draws the inside-end label of a tiny slice, as Office does', () => {
     const rec = ringRecordingCtx();
     renderChart(rec.ctx, pieModel({
       series: [series({
-        name: 'S', categories: ['TINY_LABEL_LONG', 'Large'], values: [1, 999],
+        name: 'S', categories: ['Tiny', 'Large'], values: [1, 999],
         seriesDataLabels: {
           showVal: false, showCatName: true, showSerName: false, showPercent: false,
           position: 'inEnd',
         },
       })],
     }), RECT, 1);
-    expect(rec.fontTexts.some(text => text.text === 'TINY_LABEL_LONG')).toBe(false);
+    expect(rec.fontTexts.some(text => text.text === 'Tiny')).toBe(true);
   });
 
   it('outside pie labels are bounded, elided, and clipped to chart space', () => {
