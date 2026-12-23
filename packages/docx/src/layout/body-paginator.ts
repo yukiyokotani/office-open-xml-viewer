@@ -2639,6 +2639,8 @@ function* paginateBodyPassSteps(
     /** The band's inline room beside upright tables
      * (uprightFootnoteBandInlineSpan), in place of the column's. */
     inlineSpan?: FootnoteInlineSpan,
+    /** The block room the page has for these notes, where it is known. */
+    roomPt?: number,
   ): readonly NoteLayout[] => {
     if (ids.length === 0) return Object.freeze([]);
     if (!session.layoutNotes) throw new Error('Footnote layout requires a note-capable layout session');
@@ -2680,8 +2682,8 @@ function* paginateBodyPassSteps(
       location.section.grid.kind === 'none'
         ? WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT : WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT);
     const narrowed = span ? layoutIn(span) : natural;
-    return state.footnoteReservePt + narrowed.reduce((sum, note) => sum + note.advancePt, 0)
-      > bandEndPt - state.flow.pageContentStartBlockPt ? natural : narrowed;
+    return narrowed.reduce((sum, note) => sum + note.advancePt, 0)
+      > (roomPt ?? bandEndPt - state.flow.pageContentStartBlockPt - state.footnoteReservePt) ? natural : narrowed;
   };
   /** `pending` summarises earlier reference-line plans of the fragment being
    * admitted (maintained incrementally by their owner): their notes are not
@@ -2728,7 +2730,7 @@ function* paginateBodyPassSteps(
       throw new Error('Footnote layout requires a note-capable layout session');
     }
     const layouts = acquireFootnoteHeads(ids, inlineExtentPt,
-      !bandHasFootnotes(activeFootnoteBandId()) && pendingIds.size === 0, inlineSpan);
+      !bandHasFootnotes(activeFootnoteBandId()) && pendingIds.size === 0, inlineSpan, availableReservePt);
     const continuations: Array<Readonly<{ id: string; cursor: FootnoteCursor }>> = [];
     const admittedLayouts = layouts.map((note, index) => {
       if (services.allowFootnoteContinuation !== true
@@ -5744,7 +5746,7 @@ function* paginateBodyPassSteps(
         // taller than any page.
         if (fittedToStoryTables?.fit === 'below' && !acquired.requiresFreshFlowRegion
           && (notes.ids.length > 0 || notes.reservePt > 0
-            || acquired.layout.flowBounds.heightPt > freshPageExtent(state))) {
+            || acquired.layout.rows.some((row) => row.flowBounds.heightPt > freshPageExtent(state)))) {
           fitToStoryTables('over');
           continue;
         }

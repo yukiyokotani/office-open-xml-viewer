@@ -222,6 +222,9 @@ describe('positioned tables directly in a header or footer (§17.4.57)', () => {
     const past = [wide(22, 10, { tblpY: 50, rightFromText: 30 }), paragraph('')];
     expect(fragments(pages({ footer: past, body: [paragraph('b'), wide(2, 80)] }, 15)))
       .toEqual([[], [[40, 40, 1]], [[40, 40, 1]]]);
+    // A row taller than the page would lose its text below the table.
+    const short = [wide(2, 10, { tblpY: 200, rightFromText: 30 }), paragraph('')];
+    expect(fragments(pages({ footer: short, body: [wide(2, 250)] }, 14))[0]).toEqual([[40, 40, 1]]);
   });
 
   const noted = (text: string) => {
@@ -242,6 +245,17 @@ describe('positioned tables directly in a header or footer (§17.4.57)', () => {
     const footer = [wide(3, 10, { tblpY: 245, rightFromText: 10 }), paragraph('')];
     const [page] = pages({ footer, body: [noted('b')] }, 15, [{ id: '1', content: [paragraph('note note')] }]);
     expect(page!.notes.flatMap((note) => note.kind === 'note' ? lines(note.story.blocks) : [])).toHaveLength(1);
+  });
+
+  it('keep footnotes over a table where the page cannot hold them beside it', () => {
+    const footer = () => [table(1, { tblpY: 250 }), paragraph('')];
+    const last = (words: number) => pages({ footer: footer(), body: [noted('b')] }, 15,
+      [{ id: '1', content: [paragraph('note '.repeat(words).trim())] }])
+      .flatMap((page) => page.notes.flatMap((note) => note.kind === 'note' ? lines(note.story.blocks) : []));
+    expect(new Set(last(20).map(([, x]) => x))).toEqual(new Set([140]));
+    // 84 words take 21 lines beside the table, which with the referring line
+    // and the separator do not fit the page, and 14 over it.
+    expect(new Set(last(84).map(([, x]) => x))).toEqual(new Set([40]));
   });
 
   it('keep the text of a page clear that is laid out again for its notes', () => {
