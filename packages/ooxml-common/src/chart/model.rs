@@ -2290,7 +2290,7 @@ pub struct ChartErrBars {
 }
 
 /// Mirror of TS `SecondaryValueAxis`.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SecondaryValueAxis {

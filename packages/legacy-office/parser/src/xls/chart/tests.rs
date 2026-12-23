@@ -677,8 +677,8 @@ fn chart3d_line_area_pie_and_surface_keep_their_family_and_view() {
     }
 }
 
-#[test]
-fn standard_chart3d_keeps_series_axis_ticks_title_direction_and_skips() {
+/// The series axis of a standard 3-D chart with the given records at its end.
+fn chart3d_series_axis(records: &[(u16, Vec<u8>)]) -> ooxml_common::chart::ChartThreeDSeriesAxis {
     let mut owned = bar_chart(true, None);
     let at = owned.iter().position(|r| r.0 == 0x1014).unwrap();
     let mut ticks = vec![0; 30];
@@ -698,6 +698,8 @@ fn standard_chart3d_keeps_series_axis_ticks_title_direction_and_skips() {
             record(0x1034, vec![]),
         ],
     );
+    let at = owned.iter().position(|r| r.0 == 0x101e).unwrap() + 1;
+    owned.splice(at..at, records.iter().cloned());
     let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
     owned[at].1 = u16s(&[0, 150, 0]);
     owned.insert(
@@ -706,13 +708,30 @@ fn standard_chart3d_keeps_series_axis_ticks_title_direction_and_skips() {
     );
     let raw = read(&as_records(&owned)).unwrap();
     let model = project(&raw, &palette(), &|_| None).unwrap();
-    let axis = model.three_d.unwrap().series_axis.unwrap();
+    model.three_d.unwrap().series_axis.unwrap()
+}
+
+#[test]
+fn standard_chart3d_keeps_series_axis_ticks_title_direction_and_skips() {
+    let axis = chart3d_series_axis(&[]);
     assert_eq!(axis.major_tick_mark, "in");
     assert_eq!(axis.tick_label_pos.as_deref(), Some("high"));
     assert_eq!(axis.title.as_deref(), Some("Series"));
     assert_eq!(axis.orientation.as_deref(), Some("maxMin"));
     assert_eq!(axis.tick_label_skip, Some(2));
     assert_eq!(axis.tick_mark_skip, Some(3));
+}
+
+/// Excel keeps the title of a deleted axis, but no line, ticks or labels.
+#[test]
+fn a_deleted_series_axis_keeps_its_title_only() {
+    let axis = chart3d_series_axis(&axis_line(0, 5, 0, 0x4d));
+    assert_eq!(axis.title.as_deref(), Some("Series"));
+    assert!(!axis.hidden);
+    assert!(axis.line_hidden);
+    assert_eq!(axis.major_tick_mark, "none");
+    assert_eq!(axis.minor_tick_mark, None);
+    assert_eq!(axis.tick_label_pos.as_deref(), Some("none"));
 }
 
 #[test]
@@ -1871,7 +1890,7 @@ fn a_range_outside_the_workbook_keeps_its_cached_texts() {
 
 /// The records of a line group with bars and lines, as Excel writes them for a
 /// stock chart: up bars, down bars, then `lines` (CrtLine.id and LineFormat).
-fn stock_chart(lines: &[(u16, Vec<u8>)]) -> ooxml_common::chart::ChartModel {
+fn stock_chart(lines: &[(u16, Vec<u8>)]) -> super::reader::RawChart {
     let bar = |[red, green, blue]: [u8; 3], icv: u16| {
         // OfficeArtFOPT with fillType 0 (solid) and fillColor, flag fPaletteRGB.
         let mut gel = vec![0x23, 0, 0x0b, 0xf0, 12, 0, 0, 0, 0x80, 1, 0, 0, 0, 0];
@@ -1893,15 +1912,15 @@ fn stock_chart(lines: &[(u16, Vec<u8>)]) -> ooxml_common::chart::ChartModel {
         records.extend([record(0x101c, u16s(&[*id])), record(0x1007, format.clone())]);
     }
     owned.splice(group + 1..group + 1, records);
-    let raw = read(&as_records(&owned)).unwrap();
-    project(&raw, &palette(), &|_| None).unwrap()
+    read(&as_records(&owned)).unwrap()
 }
 
 #[test]
 fn a_stock_chart_has_its_high_low_lines_and_its_up_and_down_bars() {
     // Drop lines (id 0) come first in the group.
     let high_low = line_format(0, 0, 10);
-    let model = stock_chart(&[(0, line_format(0, 0, 8)), (1, high_low)]);
+    let raw = stock_chart(&[(0, line_format(0, 0, 8)), (1, high_low)]);
+    let model = project(&raw, &palette(), &|_| None).unwrap();
     assert_eq!(model.series[0].line_group_index, Some(0));
     let decorations = model.line_group_decorations.unwrap();
     assert_eq!(decorations.len(), 1);
@@ -1916,7 +1935,8 @@ fn a_stock_chart_has_its_high_low_lines_and_its_up_and_down_bars() {
     assert_eq!(bars.up.line_width_emu, Some(12700));
 
     // Drop lines alone are no high-low lines, and a group of bars has neither.
-    let model = stock_chart(&[(0, line_format(0, 0, 8))]);
+    let raw = stock_chart(&[(0, line_format(0, 0, 8))]);
+    let model = project(&raw, &palette(), &|_| None).unwrap();
     assert_eq!(model.line_group_decorations.unwrap()[0].hi_low_lines, None);
     let raw = read(&as_records(&bar_chart(true, None))).unwrap();
     let model = project(&raw, &palette(), &|_| None).unwrap();
@@ -1974,4 +1994,175 @@ fn a_legend_stands_on_the_side_of_crt_layout12() {
     // With a wrong checksum the record is not valid.
     let stale = legend_chart(0, 2, true);
     assert_eq!(stale.legend_pos.as_deref(), Some("r"));
+}
+
+/// ValueRange with the given flags: bounds, intervals and numCross.
+fn value_range(values: [f64; 4], flags: u16) -> (u16, Vec<u8>) {
+    let mut data: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+    data.extend([0; 8]);
+    data.extend(u16s(&[flags]));
+    record(0x101f, data)
+}
+
+/// The line of an axis or its gridlines: AxisLine and LineFormat.
+fn axis_line(id: u16, lns: u16, flags: u16, icv: u16) -> [(u16, Vec<u8>); 2] {
+    [
+        record(0x1021, u16s(&[id])),
+        record(0x1007, line_format(lns, flags, icv)),
+    ]
+}
+
+/// `bar_chart` whose series hangs from a second axis group of lines with the
+/// given records in its category axis and in its value axis.
+fn second_axes_chart(
+    categories: &[(u16, Vec<u8>)],
+    values: &[(u16, Vec<u8>)],
+) -> ooxml_common::chart::ChartModel {
+    let mut owned = bar_chart(true, None);
+    let title = |link: u16, text| {
+        [
+            record(0x1025, vec![0; 32]),
+            record(0x1033, vec![]),
+            record(0x1027, u16s(&[link, 0, 0])),
+            record(0x100d, short_text(text)),
+            record(0x1034, vec![]),
+        ]
+    };
+    let axis = |kind: u16, records: &[(u16, Vec<u8>)]| {
+        let mut axis = vec![
+            record(0x101d, [u16s(&[kind]), vec![0; 16]].concat()),
+            record(0x1033, vec![]),
+        ];
+        axis.extend(records.iter().cloned());
+        axis.push(record(0x1034, vec![]));
+        axis
+    };
+    let first = [axis(0, &[]), axis(1, &[]), title(2, "First").to_vec()].concat();
+    let group = owned.iter().position(|r| r.0 == 0x1014).unwrap();
+    owned.splice(group..group, first);
+    let format = owned.iter().position(|r| r.0 == 0x1045).unwrap();
+    owned[format].1 = u16s(&[1]);
+    // Behind the group and the first AxisParent.
+    let group = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+    let mut second = vec![record(0x1041, u16s(&[1; 9])), record(0x1033, vec![])];
+    second.extend(axis(0, categories));
+    second.extend(axis(1, values));
+    second.extend(title(2, "Second"));
+    second.extend([
+        record(0x1014, [vec![0; 16], u16s(&[0, 1])].concat()),
+        record(0x1033, vec![]),
+        record(0x1018, u16s(&[0])),
+        record(0x1034, vec![]),
+        record(0x1034, vec![]),
+    ]);
+    owned.splice(group + 3..group + 3, second);
+    project_formats(&owned, &|_| None)
+}
+
+#[test]
+fn the_second_axis_group_has_axes_of_its_own() {
+    let mut ticks = vec![0; 30];
+    ticks[..3].copy_from_slice(&[1, 0, 2]);
+    let categories = [
+        &[record(0x1020, u16s(&[1, 1, 1, 1 | 2]))],
+        &axis_line(0, 5, 0, 0x4d)[..],
+    ]
+    .concat();
+    let values = [
+        &[
+            // An automatic maximum and minor interval, reversed, fMaxCross.
+            value_range([2.0, 9.0, 4.0, 1.0], 2 | 8 | 0x10 | 0x40 | 0x80),
+            record(0x104e, u16s(&[164])),
+            record(0x101e, ticks),
+        ],
+        &axis_line(0, 0, 4, 10)[..],
+        &axis_line(1, 1, 0, 10)[..],
+    ]
+    .concat();
+    let model = second_axes_chart(&categories, &values);
+    assert_eq!(model.series[0].use_secondary_axis, Some(true));
+
+    let axis = model.secondary_val_axis.unwrap();
+    assert_eq!((axis.min, axis.max), (Some(2.0), None));
+    assert_eq!((axis.major_unit, axis.minor_unit), (Some(4.0), None));
+    assert_eq!(axis.orientation.as_deref(), Some("maxMin"));
+    // It stands at the last category.
+    assert_eq!(axis.crosses.as_deref(), Some("max"));
+    assert_eq!(axis.title.as_deref(), Some("Second"));
+    assert_eq!(axis.format_code.as_deref(), Some("0.0\"x\""));
+    assert_eq!(axis.major_tick_mark, "in");
+    assert_eq!(axis.tick_label_pos.as_deref(), Some("high"));
+    assert_eq!(axis.line_color.as_deref(), Some("FF0000"));
+    assert!(axis.major_gridlines && !axis.minor_gridlines);
+    assert_eq!(axis.major_gridline_dash.as_deref(), Some("dash"));
+    assert!(!axis.hidden);
+
+    let axis = model.secondary_cat_axis.unwrap();
+    assert!(axis.hidden);
+    assert_eq!(axis.crosses.as_deref(), Some("max"));
+    assert_eq!(axis.title, None);
+
+    // The first group keeps what its own records say.
+    assert_eq!(model.val_axis_title.as_deref(), Some("First"));
+    assert_eq!((model.val_min, model.val_axis_major_unit), (None, None));
+    assert_eq!(model.val_axis_orientation, None);
+    assert_eq!(model.val_axis_crosses, None);
+    assert_eq!(model.val_axis_major_gridlines, Some(false));
+    assert!(!model.val_axis_hidden && !model.cat_axis_hidden);
+}
+
+/// Excel's columns hang from the maximum where only the category axis is
+/// deleted, and stand on the bottom where the value axis is deleted too.
+#[test]
+fn a_deleted_second_value_axis_states_no_crossing() {
+    let deleted = axis_line(0, 5, 0, 0x4d);
+    let crosses = |values: &[(u16, Vec<u8>)]| {
+        let values = [&[value_range([0.0; 4], 0x1f | 0x80)], values].concat();
+        let model = second_axes_chart(&deleted, &values);
+        model.secondary_cat_axis.unwrap().crosses
+    };
+    assert_eq!(crosses(&[]).as_deref(), Some("max"));
+    assert_eq!(crosses(&deleted), None);
+}
+
+#[test]
+fn a_chart_with_one_axis_group_has_no_second_axes() {
+    let model = category_axis_model(&[]);
+    assert_eq!(model.secondary_val_axis, None);
+    assert_eq!(model.secondary_cat_axis, None);
+}
+
+#[test]
+fn an_axis_whose_line_is_not_displayed_is_deleted() {
+    let hidden = |lns, flags| category_axis_model(&axis_line(0, lns, flags, 0x4d)).cat_axis_hidden;
+    assert!(hidden(5, 0));
+    // An axis without a line, and one with a line.
+    assert!(!hidden(5, 4));
+    assert!(!hidden(0, 0));
+    assert!(!category_axis_model(&axis_line(1, 5, 0, 0x4d)).cat_axis_hidden);
+}
+
+#[test]
+fn an_up_bar_with_only_a_fill_stated_keeps_the_automatic_outline() {
+    let up = |properties: &str| {
+        let mut raw = stock_chart(&[]);
+        let format = &mut raw.groups[0].drop_bars[0].1;
+        let xml = format!(
+            r#"<a:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{properties}</a:spPr>"#
+        );
+        format.shape_xml.insert(0, xml);
+        let model = project(&raw, &palette(), &|_| None).unwrap();
+        let bars = model.line_group_decorations.unwrap().remove(0).up_down_bars;
+        bars.unwrap().up
+    };
+    let fill = r#"<a:solidFill><a:srgbClr val="70AD47"/></a:solidFill>"#;
+    let bar = up(fill);
+    assert_eq!(bar.fill_color.as_deref(), Some("70AD47"));
+    assert_eq!(bar.line_color.as_deref(), Some("FF0000"));
+    assert_eq!(bar.line_width_emu, Some(12700));
+    let bar = up("<a:noFill/>");
+    assert_eq!((bar.fill_color, bar.fill_hidden), (None, Some(true)));
+    assert_eq!(bar.line_color.as_deref(), Some("FF0000"));
+    let bar = up(&format!("{fill}<a:ln><a:noFill/></a:ln>"));
+    assert_eq!((bar.line_color, bar.line_hidden), (None, Some(true)));
 }
