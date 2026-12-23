@@ -952,9 +952,12 @@ impl ResolvedBlocks {
         let written = out.len();
         let mut scope = Scope::new();
         if !self.story.pending.content.is_empty() {
-            // `out` is empty where the body has no block before its end.
+            // `out` is empty where the body has no block before its end. The
+            // last paragraph is not one of a text box in it.
             if let Ok(document) = parse_guarded(&out) {
-                let mut paragraphs = document.descendants().filter(|node| named(*node, "p"));
+                let mut paragraphs = document.descendants().filter(|node| {
+                    named(*node, "p") && !node.ancestors().skip(1).any(|parent| named(parent, "p"))
+                });
                 scope = paragraphs.next_back().map(scope_of).unwrap_or_default();
             }
         }
