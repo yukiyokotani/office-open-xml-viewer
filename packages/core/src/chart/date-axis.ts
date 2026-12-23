@@ -82,19 +82,16 @@ function unitCoordinate(date: Date, unit: ChartDateTimeUnit): number {
 
 const UNIT_DAYS: Record<ChartDateTimeUnit, number> = { days: 1, months: 28, years: 365 };
 
-/** Without `c:baseTimeUnit` Office takes the largest unit that still keeps the
- * dates apart: month starts and quarters give months, year starts give years.
- * The spacing alone is not enough, since two dates 28 or 30 days apart can
- * share one month. */
-function derivedBaseUnit(serials: readonly number[], date1904: boolean): ChartDateTimeUnit {
+/** Without `c:baseTimeUnit` Office takes years from a least gap of 365 days up,
+ * months from 28 days up, else days, even where two dates then share a month or
+ * a year (Word, PowerPoint and Excel control exports of date-base-r1). */
+function derivedBaseUnit(serials: readonly number[]): ChartDateTimeUnit {
   const days = [...new Set(serials.map(Math.floor))].sort((a, b) => a - b);
   if (days.length < 2) return 'days';
   const gap = days.reduce(
     (least, day, index) => index ? Math.min(least, day - days[index - 1]) : least, Infinity,
   );
-  const dates = days.map(day => excelSerialToUtcDate(day, date1904));
-  return (['years', 'months'] as const).find(unit => gap >= UNIT_DAYS[unit]
-    && new Set(dates.map(date => unitCoordinate(date, unit))).size === days.length) ?? 'days';
+  return (['years', 'months'] as const).find(unit => gap >= UNIT_DAYS[unit]) ?? 'days';
 }
 
 /** Smallest interval that gives each label its room. PowerPoint steps daily
@@ -146,7 +143,7 @@ export function planDateCategoryAxis(
 
   const date1904 = options.date1904 === true;
   const baseUnit = timeUnit(options.baseTimeUnit)
-    ?? derivedBaseUnit(serials, date1904);
+    ?? derivedBaseUnit(serials);
   // Major units finer than the base unit would stack their labels on one
   // category slot, so the base unit is the finest major unit.
   const authoredMajorUnit = timeUnit(options.majorTimeUnit) ?? baseUnit;
