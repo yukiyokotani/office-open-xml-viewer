@@ -5,7 +5,7 @@ import {
 } from '../layout/compat-profile.js';
 
 const SETTINGS_KEYS = [
-  'eastAsiaLanguage', 'compatibilityMode', 'footnoteLayoutLikeWW8', 'adjustLineHeightInTable', 'useFeLayout',
+  'eastAsiaLanguage', '__eastAsianDefaultFont', 'compatibilityMode', 'footnoteLayoutLikeWW8', 'adjustLineHeightInTable', 'useFeLayout',
   'balanceSingleByteDoubleByteWidth', 'lineWrapLikeWord6', 'enableOpenTypeFeatures',
   'ulTrailSpace', 'doNotExpandShiftReturn', 'doNotSuppressIndentation', 'ww11IndentRules',
   'doNotUseIndentAsNumberingTabStop', 'noTabHangInd', 'doNotUseHtmlParagraphAutoSpacing',

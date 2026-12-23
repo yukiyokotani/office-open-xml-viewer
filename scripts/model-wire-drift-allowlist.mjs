@@ -178,6 +178,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'ShapeFill<fillType=image>.__dpi: missing-in-ts': 'internal channel',
     'Document(ts DocxDocumentModel).__pageLayoutSettings: missing-in-ts': 'internal channel',
     'Document(ts DocxDocumentModel).__pageObjects: missing-in-ts': 'internal channel',
+    'DocumentSettings(ts DocSettings).__eastAsianDefaultFont: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__footnoteColumnBands: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__libreOfficeLineBoxes: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__libreOfficeMsWordGridMetrics: missing-in-ts': 'internal channel',
