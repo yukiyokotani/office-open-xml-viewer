@@ -957,7 +957,7 @@ function* paintBarChart(
     const primaryCatCrossValue = categoryAxisCrossingValue(chart, plan.min, plan.max, primaryPercentAxis);
     // The category axis crosses the value scale, including for bar baselines.
     const secondaryCrossing = secScale
-      ? axisCrossingValue(secondaryCat?.crossesAt, secondaryCat?.crosses, secScale.min, secScale.max)
+      ? categoryAxisCrossingValue(chart, secScale.min, secScale.max, secondaryPercentAxis, true)
       : 0;
     const secondaryCrossingSide = secScale
       ? secondaryCategoryLabelSide(undefined, secondaryCrossing, secScale, sec?.orientation === 'maxMin')
@@ -1473,7 +1473,7 @@ function* paintBarChart(
     : secondaryCrossingSide === 'bottom' ? py0 + ph : toYSecondary(secondaryCrossing);
   // A bar group sharing the secondary value scale still owns primary categories.
   const secondaryBarBaseY = independentSeries.size > 0 && secScale
-    ? toYSecondary(axisCrossingValue(undefined, undefined, secScale.min, secScale.max))
+    ? toYSecondary(axisCrossingValue(undefined, undefined, secScale.min, secScale.max, secondaryPercentAxis ? null : sec?.logBase))
     : secondaryCatAxisY;
 
   // Resolved value-axis gridline stroke (`<c:majorGridlines><c:spPr><a:ln>` or

@@ -43,7 +43,7 @@ import { categorySlotFraction, categorySlots } from '../category-slots.js';
 import { categoryLabelSkip, linedCategoryLabels, planCategoryLabels } from '../shared/category-label-plan.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { chartStyleRoleErrorBar } from '../shared/style-roles.js';
-import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue } from '../shared/line-decorations.js';
+import { drawLineGroupDecorations, categoryAxisCrossingValue } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
 import { appendCurve, leavesPlot, paintWithin } from '../shared/geometry.js';
 import { drawCategoryErrorBars, withPercentErrorBars } from '../shared/error-bars.js';
@@ -349,12 +349,7 @@ export function renderLineChart(
     categoryAxisCrossingValue(chart, plan.min, plan.max, axisIsPercent),
   );
   const secondaryCategoryAxisY = sec && secScale
-    ? toYSecondary(axisCrossingValue(
-      chart.secondaryCatAxis?.crossesAt,
-      chart.secondaryCatAxis?.crosses,
-      secScale.min,
-      secScale.max,
-    ))
+    ? toYSecondary(categoryAxisCrossingValue(chart, secScale.min, secScale.max, secondaryAxisIsPercent, true))
     : primaryCategoryAxisY;
   const categoryAxisYFor = (series: ChartSeries): number =>
     isSecondarySeries(series) ? secondaryCategoryAxisY : primaryCategoryAxisY;

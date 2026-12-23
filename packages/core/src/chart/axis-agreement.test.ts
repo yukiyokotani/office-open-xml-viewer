@@ -1,0 +1,94 @@
+// What a chart draws stands where the ticks and categories of its axes say. The
+// expected places are those of the PowerPoint control export chart-review.
+import { describe, expect, it } from 'vitest';
+import type { ChartModel, ChartSeries } from '../types/chart';
+import { renderChart } from './renderer.js';
+
+type Point = [number, number];
+interface Mark { op: 'fill' | 'stroke'; color: string; points: Point[]; subpaths: number }
+const COLORS = ['AA0001', 'AA0002', 'AA0003'], RED = 'CC0001';
+
+function draw(chart: ChartModel) {
+  const marks: Mark[] = [];
+  const texts: { text: string; x: number; y: number }[] = [];
+  let points: Point[] = [], subpaths = 0;
+  const state: Record<string, unknown> = {
+    font: '10px sans-serif', fillStyle: '#000', strokeStyle: '#000', lineWidth: 1, globalAlpha: 1,
+  };
+  const paint = (op: Mark['op'], style: string) => () =>
+    marks.push({ op, color: String(state[style]).toUpperCase().replace('#', ''), points: [...points], subpaths });
+  const calls: Record<string, (...args: never[]) => unknown> = {
+    measureText: (text: string) => ({ width: text.length * 6 }),
+    beginPath: () => { points = []; subpaths = 0; },
+    arc: (x: number, y: number) => { points.push([x, y]); },
+    moveTo: (x: number, y: number) => { points.push([x, y]); subpaths++; },
+    lineTo: (x: number, y: number) => { points.push([x, y]); },
+    bezierCurveTo: (a: number, b: number, c: number, d: number, x: number, y: number) => { points.push([a, b], [c, d], [x, y]); },
+    fill: paint('fill', 'fillStyle'),
+    stroke: paint('stroke', 'strokeStyle'),
+    fillText: (text: string, x: number, y: number) => { texts.push({ text, x, y }); },
+    getLineDash: () => [],
+  };
+  renderChart(new Proxy(state, {
+    get: (target, key: string) => key in target ? target[key] : calls[key] ?? (() => undefined),
+    set: (target, key: string, value) => { target[key] = value; return true; },
+  }) as unknown as CanvasRenderingContext2D, chart, { x: 0, y: 0, w: 400, h: 300 }, 1);
+  return {
+    texts,
+    at: (text: string) => texts.find(entry => entry.text === text)!,
+    of: (op: Mark['op'], color: string) => marks.filter(mark => mark.op === op && mark.color === color),
+  };
+}
+
+type Kind = 'area' | 'bar' | 'line' | 'scatter';
+interface Group { kind: Kind; axis?: 'secondary'; grouping?: string; direction?: string; series: (Partial<ChartSeries> & { values: (number | null)[] })[] }
+
+function model(groups: Group[], extra: object = {}): ChartModel {
+  const series: object[] = [];
+  const plotGroups = groups.map(({ kind, axis = 'primary', grouping, direction = 'col', series: members }, index) => {
+    const seriesStart = series.length;
+    for (const member of members) series.push({
+      name: `S${series.length}`, seriesType: kind, color: COLORS[series.length], useSecondaryAxis: axis === 'secondary',
+      showMarker: false, [`${kind}GroupIndex`]: index, ...member,
+    });
+    return {
+      kind, seriesStart, seriesCount: members.length, categoryAxis: axis, valueAxis: axis, seriesAxis: 'none',
+      grouping: grouping ?? (kind === 'bar' ? 'clustered' : 'standard'), ...(kind === 'bar' ? { barDirection: direction } : {}),
+    };
+  });
+  const bars = groups.find(({ kind }) => kind === 'bar');
+  return {
+    chartType: bars ? bars.direction === 'bar' ? 'clusteredBarH' : 'clusteredBar' : groups[0].kind, title: null,
+    categories: ['a', 'b', 'c'], series, plotGroups, showDataLabels: false, subtotalIndices: [], catAxisCrossBetween: 'between',
+    ...(groups.some(({ axis }) => axis) ? {
+      secondaryCatAxis: { hidden: true, crosses: 'autoZero' }, secondaryValAxis: { hidden: false, crosses: 'max' },
+    } : {}),
+    ...extra,
+  } as unknown as ChartModel;
+}
+const ys = (mark: Mark): number[] => mark.points.map(([, y]) => y);
+
+describe('the second category axis', () => {
+  const beside: Group[] = [
+    { kind: 'bar', series: [{ values: [1, 2, 3] }] }, { kind: 'line', series: [{ values: [1, 2, 3] }] },
+  ];
+
+  it.each(beside)('is where areas beside $kind start, on a percent and a logarithmic axis', first => {
+    const percent = draw(model([first, {
+      kind: 'area', axis: 'secondary', grouping: 'percentStacked', series: [{ values: [30, 60, 30] }, { values: [70, 40, 70] }],
+    }], { secondaryCatAxis: { hidden: true, crossesAt: 0.5 } }));
+    const half = (percent.at('40%').y + percent.at('60%').y) / 2;
+    const [area] = percent.of('fill', COLORS[1]);
+    expect(area.points.filter(([, y]) => Math.abs(y - half) < 0.1).length).toBeGreaterThanOrEqual(3);
+    expect(Math.max(...ys(area))).toBeLessThan(percent.at('20%').y);
+
+    const log = draw(model([first, { kind: 'area', axis: 'secondary', series: [{ values: [0.1, 100, 1] }] }], {
+      secondaryValAxis: { hidden: false, crosses: 'max', logBase: 10 },
+    }));
+    const one = (log.at('0.1').y + log.at('10').y) / 2;
+    // The left edge runs from 1 down to 0.1, the right one has no height.
+    const edge = ys(log.of('fill', COLORS[1])[0]);
+    expect(edge[0]).toBeCloseTo(one, 1);
+    expect(edge.filter(y => Math.abs(y - one) < 0.1).length).toBeGreaterThanOrEqual(3);
+  });
+});
