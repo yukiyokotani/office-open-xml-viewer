@@ -296,13 +296,13 @@ describe('two category axes at the bottom', () => {
     expect(between(['A', 'A long name that takes several lines here', 'C'])).toBeGreaterThan(between(['A', 'B', 'C']) + 10);
   });
 
-  it('keep the first title between them around a data table', () => {
+  it('stand above both titles also around a data table', () => {
     const texts: Record<string, number> = {};
     const [, second] = rules('nextTo', {
       ...titled, dataTable: { showHorizontalBorder: false, showVerticalBorder: false, showOutline: false, showKeys: false },
     }, texts);
-    expect(texts.First).toBeLessThan(second);
-    expect(texts.Second).toBeGreaterThan(second);
+    expect(texts.First).toBeGreaterThan(second + 10);
+    expect(texts.Second).toBeGreaterThan(texts.First + 10);
   });
 
   it('use fewer value steps where the labels would touch', () => {
@@ -310,9 +310,25 @@ describe('two category axes at the bottom', () => {
       const texts: Record<string, number> = {};
       rules('nextTo', { ...titled, valMax: 80, valAxisFontSizeHpt: 1000, valAxisFormatCode: '0"p"' }, texts, {}, h);
       const at = Object.entries(texts).filter(([text]) => text.endsWith('p')).map(([, y]) => y).sort((a, b) => a - b);
-      for (let index = 1; index < at.length; index++) expect(at[index] - at[index - 1]).toBeGreaterThanOrEqual(9);
+      for (let index = 1; index < at.length; index++) expect(at[index] - at[index - 1]).toBeGreaterThanOrEqual(8);
       return at.length;
     };
     for (let h = 150; h <= 320; h += 10) expect(steps(h)).toBeGreaterThan(1);
+  });
+
+  it.each([
+    ['the second labels at the top', 'high', {}], ['the first axis deleted', 'nextTo', { catAxisHidden: true }],
+    ['the first axis deleted and low labels', 'low', { catAxisHidden: true }],
+  ] as const)('keep the order of the titles with %s', (_, position, extra) => {
+    const texts: Record<string, number> = {};
+    const { catAxisHidden } = extra as { catAxisHidden?: boolean };
+    const [, second] = rules(position, { ...titled, ...extra }, texts);
+    // One row of labels stands between the axis and the first title.
+    if (catAxisHidden) expect(texts.A).toBeGreaterThan(second);
+    expect(texts.First).toBeGreaterThan(second + 20);
+    expect(texts.First).toBeLessThan(second + 36);
+    expect(texts.Second - texts.First).toBeGreaterThan(15);
+    expect(texts.Second - texts.First).toBeLessThan(26);
+    expect(texts.Second).toBeLessThan(320);
   });
 });
