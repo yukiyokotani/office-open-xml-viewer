@@ -1448,6 +1448,51 @@ fn data_labels_take_the_format_of_their_text() {
     );
 }
 
+#[test]
+fn data_labels_take_the_position_of_their_text() {
+    // Text.dlp of (series, point 1) -> position of the series, of point 1.
+    let case = |series: u8, point: Option<u8>| {
+        let mut owned = formatted_chart([None, None]);
+        let at = owned.iter().position(|r| r.0 == 0x1007).unwrap();
+        owned.insert(at, record(0x100c, u16s(&[0x11])));
+        let at = owned.iter().position(|r| r.0 == 0x1065).unwrap() - 1;
+        let text = |target, dlp: u8| {
+            let mut text = label_text(target, (false, 0));
+            // The rest of the field is unused3 and iReadingOrder.
+            text[0].1[28] = 0x20 | dlp;
+            text[0].1[29] = 0x40;
+            text
+        };
+        let mut texts = text(u16::MAX, series);
+        texts.extend(point.into_iter().flat_map(|dlp| text(1, dlp)));
+        owned.splice(at..at, texts);
+        let model = project_formats(&owned, &|_| None);
+        let series = &model.series[0];
+        let point = series.data_label_overrides.as_ref().map(|overrides| {
+            assert_eq!((overrides.len(), overrides[0].idx), (1, 1));
+            assert_eq!(overrides[0].format_code, None);
+            overrides[0].position.clone().unwrap()
+        });
+        (series.series_data_labels.clone().unwrap().position, point)
+    };
+    let places = [
+        "outEnd", "inEnd", "ctr", "inBase", "t", "b", "l", "r", "bestFit",
+    ];
+    for (dlp, place) in (1..).zip(places) {
+        assert_eq!(case(dlp, None), (Some(place.into()), None));
+        assert_eq!(case(0, Some(dlp)), (None, Some(place.into())));
+    }
+    // Automatic, and moved by the user from the automatic place.
+    assert_eq!(case(0, None), (None, None));
+    assert_eq!(case(0xa, None), (None, None));
+    // Only a point whose place differs from its series' has its own.
+    assert_eq!(case(1, Some(1)), (Some("outEnd".into()), None));
+    assert_eq!(
+        case(1, Some(3)),
+        (Some("outEnd".into()), Some("ctr".into()))
+    );
+}
+
 /// The labels of 64 points name one FORMAT record of 64 KiB. The copies count
 /// against the budget one by one, not when all of them are made.
 #[test]

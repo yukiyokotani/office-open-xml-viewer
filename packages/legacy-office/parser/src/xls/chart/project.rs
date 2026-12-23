@@ -1229,32 +1229,44 @@ pub(crate) fn project_bounded(
             };
             let percent = labels.show_percent;
             let default = usize::from(labels.show_val || percent);
-            let text = raw.label_formats.get(&(key, u16::MAX)).copied();
-            labels.format_code =
-                palette.label_code(text.or(group.label_formats[default]), values, percent);
+            let text = raw.label_texts.get(&(key, u16::MAX)).copied();
+            let text = text.unwrap_or_default();
+            labels.format_code = palette.label_code(
+                text.format.or(group.label_formats[default]),
+                values,
+                percent,
+            );
+            labels.position = text.position.map(str::to_owned);
             let mut overrides = Vec::new();
-            for (&(_, point), &format) in raw.label_formats.range((key, 0)..(key, u16::MAX)) {
-                let code = palette.label_code(Some(format), values, percent);
-                if code == labels.format_code {
-                    continue;
-                }
+            for (&(_, point), text) in raw.label_texts.range((key, 0)..(key, u16::MAX)) {
+                let code = match text.format {
+                    Some(format) => palette.label_code(Some(format), values, percent),
+                    None => labels.format_code.clone(),
+                };
                 // An override replaces the series' code, so the default it
                 // restores is spelled out. It has one code for the value
                 // and the percentage, so a label of both keeps the series'.
                 let code = match (code, percent) {
-                    (Some(code), _) => code,
-                    (None, false) => "General".into(),
-                    (None, true) if labels.show_val => continue,
-                    (None, true) => "0%".into(),
+                    (code, _) if code == labels.format_code => None,
+                    (None, false) => Some("General".into()),
+                    (None, true) if labels.show_val => None,
+                    (None, true) => Some("0%".into()),
+                    (code, _) => code,
                 };
+                let position = text.position.map(str::to_owned);
+                if code.is_none() && (position.is_none() || position == labels.position) {
+                    continue;
+                }
                 // Any number of labels can name one FORMAT record.
                 charge(
                     budget,
-                    std::mem::size_of::<ChartDataLabelOverride>() + code.len(),
+                    std::mem::size_of::<ChartDataLabelOverride>()
+                        + code.as_ref().map_or(0, String::len),
                 )?;
                 overrides.push(ChartDataLabelOverride {
                     idx: point.into(),
-                    format_code: Some(code),
+                    format_code: code,
+                    position,
                     ..ChartDataLabelOverride::default()
                 });
             }
