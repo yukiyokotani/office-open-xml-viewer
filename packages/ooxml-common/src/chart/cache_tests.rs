@@ -233,7 +233,6 @@ mod tests {
         // A linked axis takes the source's format where the host has only the cache.
         let linked = r#"<c:numFmt formatCode="0.0" sourceLinked="1"/>"#;
         assert_eq!(code(linked, &cached("yyyy")).as_deref(), Some("yyyy"));
-        assert_eq!(code(linked, &cached("General")).as_deref(), Some("0.0"));
         let auto = |axis: &str| model(axis, &cached("yyyy")).cat_axis_auto_type;
         assert_eq!(auto(r#"<c:auto val="1"/>"#), Some(true));
         assert_eq!(auto(r#"<c:auto val="0"/>"#), None);

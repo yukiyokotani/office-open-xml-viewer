@@ -34,7 +34,9 @@ export function primaryCategoryAxisFormat(chart: ChartModel): CategoryAxisFormat
  * where it chose that axis itself because all categories are dates (control
  * category-formats, charts c16, c18 and c25; their first points have no other
  * format than the source). Of a source in General no control shows the
- * labels: there the points keep their formats, so that dates stay dates. */
+ * labels: there the points keep their formats, so that dates stay dates where
+ * each label stands for a point (3-D charts, c:auto, XLS). The ticks that a 2-D
+ * date axis generates are no points: they have the axis code, General here. */
 export function linkedPointFormatCodes(
   chart: ChartModel,
   categories: readonly string[],

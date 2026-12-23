@@ -162,7 +162,7 @@ describe('category labels as in the control category-formats', () => {
     expect(labels(model)).toEqual(['', 'first 2024', 'first 2024', 'first 2024']);
   });
 
-  it.each([{ catAxisIsDate: true }, { catAxisAutoType: true }])('stay dates where the source is General (%o)', (axis) => {
+  it.each([{ catAxisIsDate: true }, { catAxisAutoType: true }])('of points stay dates where the source is General (%o)', (axis) => {
     const codes = ['yyyy', '"own "yyyy', '"own "yyyy', '"own "yyyy'];
     const model = chart({ ...axis, categories: DATES, catAxisFormatCode: null },
       { categories: [...DATES], catFormatCode: null, catFormatCodes: codes });

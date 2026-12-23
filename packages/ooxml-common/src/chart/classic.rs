@@ -2541,7 +2541,8 @@ pub(super) fn parse_classic_impl(
 
     // Plot groups carry the axis IDs and series ranges. A linked axis reads
     // its source format from the first series bound to that axis, in XML
-    // order. A numRef's chart cache must not substitute for worksheet style;
+    // order. Except on a catAx or dateAx (`category_source_code` below) a
+    // numRef's chart cache must not substitute for worksheet style;
     // an actual numLit formatCode is the source format for literal data.
     // Excel uses General when the first numLit omits formatCode; it does not
     // advance to a later source-backed series or use the authored axis code.
@@ -2552,7 +2553,8 @@ pub(super) fn parse_classic_impl(
     // bubble horizontal/vertical axes, with differing source styles and
     // explicit/omitted sourceLinked. A scatter series without xVal/yVal source
     // nodes retains the authored code. DOCX/PPTX have no worksheet
-    // resolver, so only literal source formats can replace authored codes.
+    // resolver, so only literal source formats can replace the authored codes
+    // of value, scatter and bubble axes.
     let axis_source_node = |axis_role: &str, category: bool| {
         plot_groups
             .iter()
