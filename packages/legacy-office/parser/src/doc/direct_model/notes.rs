@@ -35,7 +35,7 @@
 
 use super::{
     fields::{Linked, StoryFields},
-    story, ModelBudget,
+    final_view, story, ModelBudget,
 };
 use crate::doc::{
     formatting, header_fields, headers, notes, numbering, pictures, sections, settings,
@@ -402,6 +402,7 @@ pub(super) fn project(
             None,
             false, // Page-story breaks do not advance body pages.
             table_sequence,
+            final_view::Kind::Note,
         )?;
         let id = (index + 1).to_string();
         budget.charge(id.capacity())?;
