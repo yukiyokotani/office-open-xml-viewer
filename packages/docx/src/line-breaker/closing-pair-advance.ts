@@ -4,7 +4,7 @@ import { checkedMetadataUtf16Work, checkedPrefixWorkTotal } from './prefix-work-
 import { segmentsHaveRtl } from '../bidi-line.js';
 import type { ParagraphLayoutContext } from '../layout-context.js';
 import { wordKerningApplies } from '../layout/line-compatibility.js';
-import { independentTextShapeRequest, sliceTextShapeRequest, textShapeRequestAtStart, type ParagraphLayoutSource, type TextLayoutService, type TextShapeResult } from '../layout/text.js';
+import { independentTextShapeRequest, sliceTextShapeRequest, textShapeRequestAtStart, type ParagraphLayoutSource, type TextLayoutService, type TextShapeRequest, type TextShapeResult } from '../layout/text.js';
 import { fitsLineWidth } from './fit-search.js';
 import type { BalancedRunSpacingDoubles } from './balanced-run-spacing.js';
 import { segmentPiece } from './east-asian-autospace.js';
@@ -204,6 +204,16 @@ function namedFaceDrawsPair(service: TextLayoutService, pair: string, span: Text
   }) === true);
 }
 
+/** Whether the platform closes the pair where it is one string, in a face no
+ * name proves: divideMarkPairs keeps that pair closed within a segment, so a
+ * change of format between the two marks must not open it. */
+function platformClosesPair(service: TextLayoutService, first: TextShapeRequest, pair: string): boolean {
+  const advance = (request: TextShapeRequest): number =>
+    service.shape({ ...request, measure: true, clusterGeometry: false }).advancePt;
+  return equal(advance(independentTextShapeRequest(first, pair)) - advance(first)
+    - advance(independentTextShapeRequest(first, pair[1]!)), -first.fontSizePt / 2);
+}
+
 export function retainClosingPairAdvances(environment: LineLayoutEnvironment, segments: LayoutSeg[],
   doubles?: BalancedRunSpacingDoubles): void {
   if (!environment.closingPairAdvanceAdmitted
@@ -298,13 +308,17 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
   // absent face whose fallback paints) cannot become a positive receipt.
   // Reject that whole optional acquisition before spending native prefix
   // work; the drawing proof is repeated on the receipt's own span below.
+  // Without it, two segments keep closed what the platform closes in one.
+  const admitted = ({ segment, ranges, pairs }: (typeof groups)[number], j: number, span: TextShapeResult['spans'][number] | undefined): boolean =>
+    pairFaceIdentified(span) && namedFaceDrawsPair(service, pairs[j]!, span!)
+      || ranges[j]!.end === segment.text.length && platformClosesPair(service,
+        sliceTextShapeRequest(segment.textShapeRequest!, ranges[j]!.start, ranges[j]!.end), pairs[j]!);
   if (!groups.some((group, i) => {
     const plan = plans[i]!;
     let spanIndex = 0;
     return group.ranges.some((range, j) => {
       while (spanIndex < plan.shape!.spans.length && plan.shape!.spans[spanIndex]!.end <= range.start) spanIndex++;
-      const span = plan.shape!.spans[spanIndex];
-      return pairFaceIdentified(span) && namedFaceDrawsPair(service, group.pairs[j]!, span!);
+      return admitted(group, j, plan.shape!.spans[spanIndex]);
     });
   })) return;
   const batch = groups.map((g, i) => ({ request: g.segment.textShapeRequest!, ranges: g.ranges,
@@ -333,12 +347,13 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
       const range = ranges[j]!, pair = pairs[j]!;
       while (spanIndex < receipt.shape.spans.length && receipt.shape.spans[spanIndex]!.end <= range.start) spanIndex++;
       const span = receipt.shape.spans[spanIndex];
-      if (!span || span.start > range.start || span.end < range.end || !pairFaceIdentified(span)) continue;
+      if (!span || span.start > range.start || span.end < range.end) continue;
       // The pair and the ideographic cell must be drawn by a named face of
       // the span's route (core createNamedFamilyOracle), in the language of
       // the route they are measured and painted through: the comparands
-      // below then measure that face, never an unidentified fallback.
-      if (!namedFaceDrawsPair(service, pair, span)) continue;
+      // below then measure that face, never an unidentified fallback, whose
+      // pairs close only where the platform closes them.
+      if (!admitted(groups[i]!, j, span)) continue;
       const acquire = (r: typeof request) => service.shape({ ...r, measure: true, clusterGeometry: false });
       const first = sliceTextShapeRequest(request, range.start, range.end);
       // First owner: the cell, pair and follower probes all stand in for the
