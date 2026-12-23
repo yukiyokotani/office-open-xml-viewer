@@ -3841,6 +3841,7 @@ function numberingAlignedLeadingEdgePt(
   paragraphXPt: number,
   availableWidthPt: number,
   line: LineLayout,
+  lineStartCompressionPt: number,
   moved?: Readonly<{ leadingEdgePx: number; authoredFirstIndentPt: number }>,
 ): number {
   // A float moved the marker's leading edge (numberingFirstLineWindow): the
@@ -3856,9 +3857,10 @@ function numberingAlignedLeadingEdgePt(
   if (line.bounds.widthPt <= 0) {
     return context.baseRtl ? paragraphXPt + availableWidthPt : paragraphXPt;
   }
+  // WORD_TOP_LINE_PUNCTUATION_COMPRESSION moves the text, not its label.
   return context.baseRtl
     ? line.bounds.xPt + line.bounds.widthPt + plan.bodyOffsetPt
-    : line.bounds.xPt - plan.bodyOffsetPt;
+    : line.bounds.xPt + lineStartCompressionPt - plan.bodyOffsetPt;
 }
 
 /** WORD_NUMBERING_MARKER_POSITION: how far the marker stands above the
@@ -3879,6 +3881,7 @@ function numberingMarkerPlacements(
   paragraphXPt: number,
   availableWidthPt: number,
   line: LineLayout,
+  lineStartCompressionPt: number,
   movedLeadingEdgePx?: number,
   markup?: TrackChangeMarkup,
   baselinePt = line.baselinePt,
@@ -3896,6 +3899,7 @@ function numberingMarkerPlacements(
       paragraphXPt,
       availableWidthPt,
       line,
+      lineStartCompressionPt,
       movedLeadingEdgePx === undefined ? undefined
         : { leadingEdgePx: movedLeadingEdgePx, authoredFirstIndentPt: paragraph.indentFirst },
     ),
@@ -10104,11 +10108,12 @@ function projectAcquiredParagraph(
   const firstLineMovedMarkerEdgePx = options.continuesFromPrevious
     ? undefined : measured.lines[0]?.layout.numberingFirstLine?.leadingEdgePx
       ?? measured.markNumberingLeadingEdgePt;
+  const firstLineCompressionPt = measured.lines[0]?.layout.lineStartCompressionPx ?? 0;
   if (numberingPlan && lines[0]) {
     const markup = numberTrackChangeMarkup(paragraph.numberingMarkerShapeInput, options.environment);
     const markerPlacements = numberingMarkerPlacements(
       numberingPlan, paragraph, options.context, paragraphXPt, availableWidthPt, lines[0],
-      firstLineMovedMarkerEdgePx, markup,
+      firstLineCompressionPt, firstLineMovedMarkerEdgePx, markup,
       lines[0].baselinePt - numberingMarkerPositionPt(paragraph, options.environment),
     );
     if (markerPlacements.length > 0) {
@@ -10306,6 +10311,7 @@ function projectAcquiredParagraph(
         paragraphXPt,
         availableWidthPt,
         lines[0],
+        firstLineCompressionPt,
         firstLineMovedMarkerEdgePx === undefined ? undefined
           : { leadingEdgePx: firstLineMovedMarkerEdgePx, authoredFirstIndentPt: paragraph.indentFirst },
       ),
