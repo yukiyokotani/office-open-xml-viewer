@@ -1218,7 +1218,7 @@ describe('Canvas lang at measure and paint', () => {
     // Complex-script text: no Canvas language, while digits stay AN under
     // the per-attribute w:bidi.
     const arabic = recordingCanvas();
-    await renderDocumentToCanvas(documentOf([run('\u0633 12-34', { cs: true, ...partial })]), arabic.canvas, 0, { dpr: 1, width: 600 });
+    await renderDocumentToCanvas(documentOf([run('\u0633 12-34', { rtl: true, ...partial })]), arabic.canvas, 0, { dpr: 1, width: 600 });
     expect(arabic.draws.map(draw => draw.text)).toEqual(expect.arrayContaining(['-', '12', '34', '\u0633']));
     expect(new Set(arabic.draws.map(draw => draw.lang))).toEqual(new Set(['inherit']));
     const inherited = recordingCanvas();
@@ -1251,15 +1251,15 @@ describe('Canvas lang at measure and paint', () => {
       await renderDocumentToCanvas(documentOf(runs), canvas, 0, { dpr: 1, width: 600 });
       return draws.map(draw => draw.text).sort();
     };
-    // Digits of a complex-script run are AN under an RTL w:bidi language (segmented
-    // into digit groups) and EN otherwise; runs differing only in w:bidi are
+    // Digits of a right-to-left run are AN under an Arabic w:bidi language (segmented
+    // into digit groups) and EN under a Hebrew one; runs differing only in w:bidi are
     // one sequence, and each part keeps its own class.
-    const arabic = run('12-34', { cs: true, langBidi: 'ar-sa' });
-    const english = run('56-78', { cs: true, langBidi: 'en-us' });
-    expect(await drawn([arabic, english]))
-      .toEqual([...await drawn([arabic]), ...await drawn([english])].sort());
+    const arabic = run('12-34', { rtl: true, langBidi: 'ar-sa' });
+    const hebrew = run('56-78', { rtl: true, langBidi: 'he-il' });
+    expect(await drawn([arabic, hebrew]))
+      .toEqual([...await drawn([arabic]), ...await drawn([hebrew])].sort());
     expect(await drawn([arabic])).toEqual(['-', '12', '34']);
-    expect(await drawn([english])).toEqual(['56-78']);
+    expect(await drawn([hebrew])).toEqual(['56-78']);
   });
 
   it('keeps Arabic joining across runs whose unused w:val differs', async () => {
@@ -1315,8 +1315,9 @@ describe('Canvas lang at measure and paint', () => {
     };
     // Each run's own region decides whether its trailing '!' hangs (§17.3.1.21),
     // so swapping the regions swaps the line structure.
-    expect(await lines('ja-jp', 'zh-cn')).toEqual(['\u0628\u062f!', '\u0633', ' ']);
-    expect(await lines('zh-cn', 'ja-jp')).toEqual(['\u0633', ' ', '\u0628\u062f!']);
+    // The mark is drawn apart from its word, on the right of it.
+    expect(await lines('ja-jp', 'zh-cn')).toEqual(['\u0628\u062f', '\u0633', ' ', '!']);
+    expect(await lines('zh-cn', 'ja-jp')).toEqual(['\u0633', ' ', '\u0628\u062f', '!']);
   });
 
   it('reads a punctuation mark\'s own regional value inside a piece crossing a language seam', async () => {

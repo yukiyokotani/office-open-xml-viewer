@@ -4,7 +4,8 @@ import { settleClosedPairs } from './closing-pair-advance.js';
 import { isTopLineInkless, topLineAllowance, topLineAllowanceAvailable } from './top-line-punctuation.js';
 import { holdsUnreadText, inkAdvance, wholeOverlongRest, WINDOW_LINES } from './overlong-window.js';
 import { advanceLineBoundary } from './source-cursor.js';
-import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } from './language-parts.js';
+import { segmentPunctuationRange, splitLineLanguageParts, splitLineParts, stretchSeaBreaks } from './language-parts.js';
+import { lineLevelParts } from './level-parts.js';
 import { uax14SeamJoins } from './segment-builder.js';
 import { physicalDecimalAlignmentPoint } from './decimal-anchor.js';
 import { tabLineOrderModel } from './tabs.js';
@@ -1507,30 +1508,33 @@ export function performFlush(
   // The line's content and widths are decided. A segment holding several
   // applied §17.3.2.20 languages (a language seam is never a segment
   // boundary while lines are broken) becomes one segment per language here,
-  // before the visual order and the retained gap plan are taken. A paragraph
-  // without such a segment (always, without languages) skips this.
-  if (breakerState.languageRanges && operationState.widthPolicy !== 'intrinsic') {
-    breakerState.currentLine = splitLineLanguageParts(
-      breakerState.currentLine,
-      (stretch) => operationState.strNaturalAdvance(stretch, stretch.text),
-      (segment, start, end) => ({
-        ...segment,
-        ...RESET_SLICED_TEXT_MEASUREMENT,
-        text: segment.text.slice(start, end),
-        ...slicedTextMetadata(segment, start, end),
-        seaBreaks: stretchSeaBreaks(segment.seaBreaks, start, end),
-        ...(start > 0 && segment.src ? { src: advanceLineBoundary(segment.src, start) } : {}),
-      }),
-      uax14SeamJoins,
-    );
+  // before the visual order and the retained gap plan are taken, and so does
+  // one that holds several bidi levels. A paragraph without such a segment
+  // (always, without languages and right-to-left text) skips this.
+  if (operationState.widthPolicy !== 'intrinsic') {
+    const advance = (stretch: LayoutTextSeg) => operationState.strNaturalAdvance(stretch, stretch.text);
+    const slice = (segment: LayoutTextSeg, start: number, end: number): LayoutTextSeg => ({
+      ...segment,
+      ...RESET_SLICED_TEXT_MEASUREMENT,
+      text: segment.text.slice(start, end),
+      ...slicedTextMetadata(segment, start, end),
+      seaBreaks: stretchSeaBreaks(segment.seaBreaks, start, end),
+      ...(start > 0 && segment.src ? { src: advanceLineBoundary(segment.src, start) } : {}),
+    });
+    if (breakerState.languageRanges) {
+      breakerState.currentLine = splitLineLanguageParts(breakerState.currentLine, advance, slice, uax14SeamJoins);
+    }
+    const levels = lineLevelParts(breakerState.currentLine, baseRtl, tabLineOrderModel(operationState.bidiOrdering),
+      brTerminated || (nextStart === undefined && breakerState.queue.peek() === undefined));
+    if (levels) {
+      breakerState.currentLine = splitLineParts(
+        breakerState.currentLine, (segment) => levels.get(segment), advance, slice, uax14SeamJoins);
+    }
   }
   breakerState.currentWidth += applyBidiTabPostPass({
     baseRtl,
     bidiOrdering: operationState.bidiOrdering,
     decimalOrder: operationState.passContext.decimalOrder,
-    isJustified: operationState.isJustified,
-    stretchLastLine: operationState.stretchLastLine,
-    endsWithBreak: brTerminated,
     ...(operationState.lineFit ? { fitWidth: operationState.availW() } : {}),
     currentLine: breakerState.currentLine,
     marginRightPx,
@@ -3456,12 +3460,8 @@ export function performTabFollowingMetrics(operationState: PassOperationState, p
   const following: LayoutSeg[] = [];
   let totalWidth = 0;
   const advances = physicalDecimalTab ? [] as number[] : undefined;
-  let endsWithBreak = false;
   for (const q of breakerState.queue) {
-    if ('isTab' in q || 'lineBreak' in q) {
-      endsWithBreak = 'lineBreak' in q;
-      break;
-    }
+    if ('isTab' in q || 'lineBreak' in q) break;
     following.push(q);
     const width = tabFollowSeamWidth(operationState, following, following.length - 1);
     totalWidth += width;
@@ -3496,11 +3496,7 @@ export function performTabFollowingMetrics(operationState: PassOperationState, p
     resolveOrder: operationState.passContext.decimalOrder,
     advances: [...prefix.map(segment => segment.measuredWidth), 0, ...advances],
     selectedPrefixAdvance,
-    model: tabLineOrderModel({
-      baseRtl: operationState.baseRtl, bidiOrdering: operationState.bidiOrdering,
-      isJustified: operationState.isJustified, stretchLastLine: operationState.stretchLastLine,
-      endsWithBreak,
-    }),
+    model: tabLineOrderModel(operationState.bidiOrdering),
   });
   return { totalWidth, trailingSpaceWidth, decimalPrefixWidth, ...(physicalDecimalOffset === undefined ? {} : { physicalDecimalOffset }) };
 }

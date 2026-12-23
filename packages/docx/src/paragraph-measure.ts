@@ -949,8 +949,6 @@ export function measureParagraph(
         alignment: paragraph.alignment,
         runDirectionUnauthored: context.runDirectionUnauthored,
         lineEndJustificationBeforeMode15: compat.lineEndJustificationBeforeMode15,
-        doNotExpandShiftReturn: compat.doNotExpandShiftReturn,
-        endsAtHardBreak: context.endsAtHardBreak,
       },
       context.lineEdgeRules,
       layoutLimitScaleOf(environment.layoutServices),

@@ -11380,6 +11380,8 @@ fn text_runs_mergeable(a: &TextRun, b: &TextRun) -> bool {
         && !b.note_separator_marker
         && !a.optional_hyphen
         && !b.optional_hyphen
+        && !a.symbol_character
+        && !b.symbol_character
         && a.ruby.is_none()
         && b.ruby.is_none()
         && a.revision.is_none()
@@ -11778,6 +11780,7 @@ fn parse_run_inner(
                         no_break_hyphen_offsets: Vec::new(),
                         optional_hyphen: false,
                         ruby_base_continuation: false,
+                        symbol_character: false,
                         space_advance_pt: None,
                         list_label: None,
                         bold,
@@ -11909,6 +11912,7 @@ fn parse_run_inner(
                     emphasis_mark: emphasis_mark.clone(),
                     ruby: None,
                     ruby_base_continuation: false,
+                    symbol_character: false,
                     revision: revision.cloned(),
                     rtl,
                     cs: cs_toggle,
@@ -11973,6 +11977,7 @@ fn parse_run_inner(
                         no_break_hyphen_offsets: Vec::new(),
                         optional_hyphen: false,
                         ruby_base_continuation: false,
+                        symbol_character: true,
                         space_advance_pt: None,
                         list_label: None,
                         bold,
@@ -12046,6 +12051,7 @@ fn parse_run_inner(
                     no_break_hyphen_offsets: Vec::new(),
                     optional_hyphen: false,
                     ruby_base_continuation: false,
+                    symbol_character: false,
                     space_advance_pt: None,
                     list_label: None,
                     bold,
@@ -12184,6 +12190,7 @@ fn parse_run_inner(
                     },
                     optional_hyphen: optional,
                     ruby_base_continuation: false,
+                    symbol_character: false,
                     space_advance_pt: None,
                     list_label: None,
                     // If the hyphen cannot merge with the previous text run,
@@ -12439,6 +12446,7 @@ fn parse_run_inner(
                     no_break_hyphen_offsets: Vec::new(),
                     optional_hyphen: false,
                     ruby_base_continuation: false,
+                    symbol_character: false,
                     space_advance_pt: None,
                     list_label: None,
                     bold,
@@ -25234,6 +25242,10 @@ mod sym_run_tests {
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].text, "\u{F0A7}");
         assert_eq!(runs[0].font_family.as_deref(), Some("Wingdings"));
+        assert!(runs[0].symbol_character);
+        // The same code in w:t is ordinary text.
+        let p = parse_p("<w:r><w:t>\u{F0A7}</w:t></w:r>");
+        assert!(!text_runs(&p)[0].symbol_character);
     }
 
     // The sym font overrides the run's rFonts ascii axis for that glyph only:

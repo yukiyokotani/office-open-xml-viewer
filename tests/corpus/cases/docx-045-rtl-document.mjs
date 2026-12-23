@@ -4,10 +4,10 @@ import { XML_DECL, esc } from '../lib/xml.mjs';
 
 // Right-to-left text in Word (w:bidi paragraphs, w:rtl runs), in Arabic.
 //   A. A paragraph with an English word inside the sentence, Western and
-//      Arabic-Indic digits, and an ISO date, which Word keeps in its LTR
-//      order inside the RTL line.
+//      Arabic-Indic digits, and an ISO date, whose numbers Word runs from
+//      right to left.
 //   B. Bold and size on the complex-script axis: w:b alone (bold), w:b with
-//      w:bCs="0" (not bold), w:sz alone (the size applies), and w:szCs.
+//      w:bCs="0" (not bold), w:sz alone (no effect), and w:szCs.
 //   C. A bulleted and a numbered list in RTL paragraphs: markers on the
 //      right, hanging indents mirrored.
 //   D. Contents lines: a right-aligned tab with a dot leader to the page

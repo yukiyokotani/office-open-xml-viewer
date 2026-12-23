@@ -298,8 +298,9 @@ export function stretchSeaBreaks(
 export type LanguagePartSeamJoins = (previous: string, current: string, beforeCp: number | undefined) => boolean;
 
 /**
- * The segments of a closed line with every segment that holds several
- * applied Canvas languages replaced by one segment per stretch, in logical
+ * The segments of a closed line with every segment that `partsOf` divides
+ * (several applied Canvas languages, segmentLanguageParts, or several bidi
+ * levels, lineLevelParts) replaced by one segment per stretch, in logical
  * order: retained geometry and paint draw each stretch through its own
  * route, the state it was measured in.
  *
@@ -310,11 +311,11 @@ export type LanguagePartSeamJoins = (previous: string, current: string, beforeCp
  * and each is measured once, linear in the text); the leading allocations
  * stay with the first stretch and the trailing ones, with any residual,
  * with the last, so the stretch widths sum to the segment's committed width
- * exactly. Returns `line` itself when no segment needs it (always, without
- * languages).
+ * exactly. Returns `line` itself when no segment needs it.
  */
-export function splitLineLanguageParts(
+export function splitLineParts(
   line: LineItem[],
+  partsOf: (segment: LayoutTextSeg) => readonly Readonly<{ start: number; end: number }>[] | undefined,
   advance: (stretch: LayoutTextSeg) => number,
   slice: (segment: LayoutTextSeg, start: number, end: number) => LayoutTextSeg,
   seamJoins: LanguagePartSeamJoins,
@@ -323,7 +324,7 @@ export function splitLineLanguageParts(
   for (let index = 0; index < line.length; index += 1) {
     const item = line[index]!;
     const segment = 'text' in item ? item : undefined;
-    const parts = segment ? segmentLanguageParts(segment) : undefined;
+    const parts = segment ? partsOf(segment) : undefined;
     if (!segment || !parts) {
       result?.push(item);
       continue;
@@ -387,3 +388,11 @@ export function splitLineLanguageParts(
   }
   return result ?? line;
 }
+
+/** {@link splitLineParts} at the changes of the applied Canvas language. */
+export const splitLineLanguageParts = (
+  line: LineItem[],
+  advance: (stretch: LayoutTextSeg) => number,
+  slice: (segment: LayoutTextSeg, start: number, end: number) => LayoutTextSeg,
+  seamJoins: LanguagePartSeamJoins,
+): LineItem[] => splitLineParts(line, segmentLanguageParts, advance, slice, seamJoins);
