@@ -135,6 +135,20 @@ impl<'a> Cells<'a> {
         Some(styles.get(&(rows.0, columns.0)).copied().unwrap_or(0))
     }
 
+    /// Whether the sheet of a reference hides a row, or else a column.
+    fn hides(&self, rgce: &[u8], row: bool, index: u16) -> bool {
+        let sheet = reference_token(rgce)
+            .and_then(|(xti, ..)| *self.sheets_by_xti.get(usize::from(xti))?);
+        sheet.is_some_and(|sheet| {
+            let geometry = &self.sheets[sheet].1.geometry;
+            if row {
+                geometry.hides_row(index)
+            } else {
+                geometry.hides_column(index)
+            }
+        })
+    }
+
     /// The number and XF index of up to `limit` cells of a reference, in the
     /// order in which `resolve` reads them; `None` for any other cell.
     fn number_xfs(&self, rgce: &[u8], limit: usize) -> Vec<Option<(f64, u16)>> {
@@ -243,12 +257,16 @@ fn reference_token(rgce: &[u8]) -> Option<(u16, Span, Span, usize)> {
 
 /// One reference for each level of a category range of several columns, or of
 /// several rows where the values stand in a row; the outermost level comes
-/// first. `None` for a range of one level.
+/// first. With them the cells of the first `limit` points in each: the rows, or
+/// else the columns, that `hides` names have no point. `None` for a range of
+/// one level, and for one with too many cells to read before the last point.
 fn level_references(
     categories: &[u8],
     values: Option<&[u8]>,
     points: usize,
-) -> Option<Vec<Vec<u8>>> {
+    limit: usize,
+    hides: impl Fn(bool, u16) -> bool,
+) -> Option<(Vec<Vec<u8>>, Vec<usize>)> {
     let (_, rows, columns, size) = reference_token(categories)?;
     if size != categories.len() || rows.0 >= rows.1 || columns.0 >= columns.1 {
         return None;
@@ -259,8 +277,22 @@ fn level_references(
         _ => extent(columns) == points && extent(rows) != points,
     };
     let (levels, at) = if in_rows { (rows, 3) } else { (columns, 7) };
+    let along = if in_rows { columns } else { rows };
+    let cells: Vec<usize> = (along.0..=along.1)
+        .filter(|&index| !hides(!in_rows, index))
+        .map(|index| usize::from(index - along.0))
+        .take(limit)
+        .collect();
+    let last = *cells.last()?;
+    if last >= MAX_REFERENCED_CELLS {
+        return None;
+    }
     let one = |level: u16| {
         let mut reference = categories.to_vec();
+        if !in_rows {
+            // A range may go on to the end of the sheet.
+            reference[5..7].copy_from_slice(&(rows.0 + last as u16).to_le_bytes());
+        }
         for at in [at, at + 2] {
             // The upper bits of a column say that it is relative.
             let flags = if in_rows { 0 } else { reference[at + 1] & 0xc0 };
@@ -269,7 +301,7 @@ fn level_references(
         }
         reference
     };
-    Some((levels.0..=levels.1).map(one).collect())
+    Some(((levels.0..=levels.1).map(one).collect(), cells))
 }
 
 struct PreparedChart {
@@ -307,10 +339,12 @@ fn with_context<R>(
         let points = cells.number_xfs(rgce, limit).into_iter();
         points.map(|point| point.map(format)).collect()
     };
+    let hides = |rgce: &[u8], row: bool, index: u16| cells.hides(rgce, row, index);
     let palette = Palette {
         date1904: records
             .iter()
             .any(|r| r.kind == 0x0022 && r.data.starts_with(&[1, 0])),
+        hides: &hides,
         format_record: &format_record,
         source_format: &source_format,
         point_formats: &point_formats,

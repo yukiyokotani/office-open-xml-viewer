@@ -148,6 +148,7 @@ fn palette() -> Palette<'static> {
         format_record: &|ifmt| (ifmt == 164).then(|| "0.0\"x\"".into()),
         source_format: &|_| None,
         point_formats: &|_, _| Vec::new(),
+        hides: &|_, _, _| false,
         global_font: &no_font,
         decode_font: &no_decode,
         global_font_count: 0,
@@ -1562,14 +1563,25 @@ fn secondary_category_axis_does_not_set_the_primary_intervals() {
     assert_eq!(model.val_axis_crosses, None);
 }
 
+fn leveled_chart(
+    cache: bool,
+    categories: ((u16, u16), (u16, u16)),
+    values: ((u16, u16), (u16, u16)),
+    cell: fn(u16, u16) -> Option<Cached>,
+    single_level: Option<u8>,
+) -> ooxml_common::chart::ChartModel {
+    leveled_chart_with(cache, categories, values, cell, single_level, &palette())
+}
+
 /// A bar chart whose categories cover the cells `rows` x `columns` of sheet 0,
 /// with values in `values`, read against these cells (row, column).
-fn leveled_chart(
+fn leveled_chart_with(
     cache: bool,
     (rows, columns): ((u16, u16), (u16, u16)),
     values: ((u16, u16), (u16, u16)),
     cell: fn(u16, u16) -> Option<Cached>,
     single_level: Option<u8>,
+    palette: &Palette<'_>,
 ) -> ooxml_common::chart::ChartModel {
     let area = |rows: (u16, u16), columns: (u16, u16)| {
         let ends = [columns.0 | 0xc000, columns.1 | 0xc000];
@@ -1600,6 +1612,9 @@ fn leveled_chart(
         label.1.extend(text.bytes());
     }
     insert_axes(&mut owned, [None, None]);
+    // ShtProps.fPlotVisOnly, as in every chart of Excel by default.
+    let begin = owned.iter().position(|r| r.0 == 0x1033).unwrap();
+    owned.insert(begin + 1, record(0x1044, u16s(&[2, 0])));
     if let Some(on) = single_level {
         // CrtMlFrt: FrtHeader, cb, xmltkParent 4, XmlTkNoMultiLvlLbl.
         let mut data = u16s(&[0x089e, 0, 0, 0, 0, 0, 10, 0, 0, 4, 2, 0x2e]);
@@ -1613,7 +1628,7 @@ fn leveled_chart(
         Some(cells.map(|(r, c)| cell(r, c)).collect())
     };
     let raw = read(&as_records(&owned)).unwrap();
-    project(&raw, &palette(), &references).unwrap()
+    project(&raw, palette, &references).unwrap()
 }
 
 /// Smoker, Male, 25; (empty), Female, 24; Non-smoker, Male, 23; (empty), Female, 22.
@@ -1658,6 +1673,52 @@ fn a_category_range_of_several_columns_or_rows_gives_levels() {
 fn levels_come_from_the_cells_and_not_from_the_joined_texts_of_the_cache() {
     let area = ((0, 1), (0, 1));
     let model = leveled_chart(true, area, ((0, 1), (2, 2)), leveled_cell, None);
+    assert_eq!(model.categories, ["Male", "Female"]);
+    assert_eq!(model.category_levels.unwrap()[1], ["Smoker", ""]);
+}
+
+/// Excel's PDF of the control `xls-attack-r2`: hidden rows and columns are not
+/// in the cache, and the outer text that stands in one covers no other cell.
+#[test]
+fn hidden_cells_have_no_place_in_the_levels() {
+    let turned = |row, column| leveled_cell(column, row);
+    let charts = |cache, hidden: [u16; 2]| {
+        let rows = Palette {
+            hides: &|_, row, index| row && hidden.contains(&index),
+            ..palette()
+        };
+        let columns = Palette {
+            hides: &|_, row, index| !row && hidden.contains(&index),
+            ..palette()
+        };
+        let down = (((0, 3), (0, 1)), ((0, 3), (2, 2)));
+        let across = (((0, 1), (0, 3)), ((2, 2), (0, 3)));
+        [
+            leveled_chart_with(cache, down.0, down.1, leveled_cell, None, &rows),
+            leveled_chart_with(cache, across.0, across.1, turned, None, &columns),
+        ]
+    };
+    for (hidden, inner, outer) in [
+        ([1, 3], ["Male", "Male"], ["Smoker", "Non-smoker"]),
+        ([0, 3], ["Female", "Male"], ["", "Non-smoker"]),
+    ] {
+        for model in charts(true, hidden) {
+            assert_eq!(model.categories, inner);
+            assert_eq!(model.category_levels.unwrap()[1], outer);
+        }
+        // Without a cache the values come from all cells, so the names do too.
+        for model in charts(false, hidden) {
+            assert_eq!(model.series[0].values.len(), 4);
+            assert_eq!(model.categories.len(), 4);
+        }
+    }
+}
+
+/// A range can go on to the end of the sheet; only the cells of points count.
+#[test]
+fn levels_of_whole_columns_are_read_up_to_the_last_point() {
+    let whole = (0, u16::MAX);
+    let model = leveled_chart(true, (whole, (0, 1)), (whole, (2, 2)), leveled_cell, None);
     assert_eq!(model.categories, ["Male", "Female"]);
     assert_eq!(model.category_levels.unwrap()[1], ["Smoker", ""]);
 }
