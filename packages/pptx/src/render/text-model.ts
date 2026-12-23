@@ -1,6 +1,7 @@
 /** The laid-out text of a paragraph, as layout produces it and the text painters read it. */
 import type { Fill } from '../types';
 import type { MathNode, HyperlinkTarget } from '@silurus/ooxml-core';
+import type { MathRender } from './math.js';
 import type { PowerPointFaceMetrics } from '../powerpoint-line-metrics.js';
 
 export type LayoutSegment = {
@@ -87,6 +88,8 @@ export type LayoutSegment = {
    */
   math?: {
     nodes: MathNode[];
+    /** The converted equation; absent when `unavailable` or without an engine. */
+    render?: MathRender;
     display: boolean;
     width: number;
     ascent: number;

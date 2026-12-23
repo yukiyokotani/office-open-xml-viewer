@@ -341,4 +341,17 @@ describe('unit of a horizontal axis with labels', () => {
     expect(long[1].x - long[0].x).toBeLessThan((short[1].x - short[0].x) * 0.8);
     expect(long.map(({ text }) => text)).toEqual(short.map(({ text }) => text));
   });
+
+  it('keeps the labels apart in a narrow plot whose place the file states', () => {
+    const { texts } = render(chart('clusteredBarH', [series({ values: [3400000, 1200000, 900000, 2100000, 600000] })], {
+      ...auto, valAxisFormatCode: '#,##0',
+      plotAreaManualLayout: { layoutTarget: 'inner', xMode: 'edge', yMode: 'edge', x: 0.3, y: 0.1, w: 0.5, h: 0.7 },
+    } as Partial<ChartModel>));
+    const labels = texts.filter(({ text }) => /^(0|[\d,]+000)$/.test(text)).sort((a, b) => a.x - b.x);
+    expect(labels.length).toBeGreaterThan(1);
+    // The labels are centred on their ticks, 6 px per character.
+    for (let i = 1; i < labels.length; i++) {
+      expect(labels[i].x - labels[i - 1].x).toBeGreaterThanOrEqual((labels[i].text.length + labels[i - 1].text.length) * 3);
+    }
+  });
 });

@@ -1,7 +1,7 @@
 /** What every slide painter shares: the render context, the text-run callback and the EMU scale. */
 import {
   type CjkLang, type OwningFamily, hexToRgba as hexToRgbaCore, type SymbolFaceOracle,
-  type FontSubstituteScript, type SvgImageSource, type HyperlinkTarget,
+  type FontSubstituteScript, type MathRenderer, type SvgImageSource, type HyperlinkTarget,
 } from '@silurus/ooxml-core';
 import type { MediaElement, TableElement, TableRowHeightRule, ChartElement } from '../types';
 import type { PowerPointFaceMetricsCache } from '../powerpoint-line-metrics.js';
@@ -30,6 +30,9 @@ export interface RenderContext {
    *  the substitutions whose served face loaded, and the private families
    *  its faces are registered under. Absent without sources. */
   fontSources?: PptxLoadedFontSources;
+  /** The engine that prepared the equations of this render (math.ts). Absent,
+   *  equations are left out. */
+  math?: MathRenderer;
   themeMajorFont: string | null;
   themeMinorFont: string | null;
   /** Lower-cased authored family → this presentation's isolated FontFace alias. */

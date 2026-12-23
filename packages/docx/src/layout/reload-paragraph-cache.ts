@@ -39,7 +39,10 @@
  * **Lifetime.** Entries live while a document that uses the cache lives, and
  * {@link RETENTION_MS} longer. Documents of one realm share the cache. It holds
  * at most {@link MAX_RETAINED_BYTES} (estimated); see {@link makeRoom}. A
- * worker realm has its own, which ends with the worker.
+ * worker realm has its own, which ends with the worker. What a document noted
+ * and has not kept yet comes on top: no more than its own paragraph cache holds
+ * while it lives, and nothing once it is destroyed and another document has
+ * taken the thread (see {@link ReloadParagraphSession.settleAfter}).
  */
 import { getBidiEngineLifecycleToken } from '@silurus/ooxml-core/internal/bidi-line';
 import type { ParagraphLayoutContext } from '../layout-context.js';
@@ -80,8 +83,9 @@ const records = new Map<string, ParagraphRecord>();
 const facts = new Map<string, number>();
 /** Shorthands measured at the reference em, by service fact (see
  * {@link ReloadParagraphSession.noteReferenceFont}), known before a result
- * that depends on them is kept. */
-const referenceFonts = new Map<number, Set<string>>();
+ * that depends on them is kept, and counted with the facts. A set is replaced,
+ * never changed: a session has adopted the very set it knows. */
+const referenceFonts = new Map<number, ReadonlySet<string>>();
 let retainedBytes = 0;
 let factBytes = 0;
 let factSerial = 0;
@@ -92,6 +96,7 @@ let expiry: ReturnType<typeof setTimeout> | undefined;
 function clear(): void {
   records.clear();
   facts.clear();
+  referenceFonts.clear();
   retainedBytes = 0;
   factBytes = 0;
 }
@@ -103,7 +108,6 @@ function release(holder: object): void {
     // Nothing may be kept after this: no timer would drop it again.
     for (const session of openSessions) session.discardNoted();
     clear();
-    referenceFonts.clear();
   }, RETENTION_MS);
 }
 
@@ -123,6 +127,19 @@ function factNumber(value: string): number {
     retainedBytes += bytes;
   }
   return number;
+}
+
+function keepReferenceFonts(services: number, fonts: ReadonlySet<string>): void {
+  let added = [...fonts].filter((font) => !referenceFonts.get(services)?.has(font));
+  if (added.length === 0) return;
+  const bytesOf = (): number => added.reduce((sum, font) => sum + 8 + stringBytes(font), 0);
+  if (factBytes + bytesOf() > MAX_FACT_BYTES) {
+    clear();
+    added = [...fonts];
+  }
+  referenceFonts.set(services, new Set([...referenceFonts.get(services) ?? [], ...added]));
+  factBytes += bytesOf();
+  retainedBytes += bytesOf();
 }
 
 function drop(content: string, record: ParagraphRecord): void {
@@ -279,10 +296,11 @@ function isPrivateFace(face: FontFace): boolean {
 const SETTLE_MS = 250;
 const SLICE_MS = 4;
 /** The most of it done at once for the next document, which may be the same
- * one reloaded before the realm was idle. The rest stays noted. */
+ * one reloaded before the realm was idle. The rest stays noted while the
+ * document that measured it lives. */
 const HANDOVER_MS = 50;
-/** Placements noted per paragraph, as in the document's own cache. */
-const MAX_NOTED_PLACEMENTS = 2;
+/** Lines and placements noted per paragraph, as in the document's own cache. */
+const MAX_NOTED = 2;
 
 /** One measured paragraph, not yet kept. */
 interface Note {
@@ -344,20 +362,23 @@ export class ReloadParagraphSession {
    * what is in use fills the cache, and trying on would evict in turn. */
   private full = false;
   private readonly factNumbers = new WeakMap<object, number>();
-  private readonly contents = new WeakMap<object, string>();
+  private contents = new WeakMap<object, string>();
   private usable = true;
   private released = false;
   private checked = false;
   private readonly holder = {};
-  private readonly notedLines: Note[] = [];
+  private readonly notedLines = new Map<ParagraphAcquisitionInput, Note[]>();
   private readonly notedPlacements = new Map<ParagraphAcquisitionInput, Note[]>();
   private settling: ReturnType<typeof setTimeout> | undefined;
   private readonly fonts = new Set<string>();
-  private adoptedFonts = 0;
+  private adoptedFonts: ReadonlySet<string> | undefined;
 
   constructor(private readonly options: ReloadParagraphSessionOptions) {
     const deadline = performance.now() + HANDOVER_MS;
-    for (const session of openSessions) session.keepNoted(deadline);
+    for (const session of openSessions) {
+      // This document notes what it measures again itself.
+      if (!session.keepNoted(deadline) && session.released) session.discardNoted();
+    }
     this.realm = new RealmState(options.fonts, options.ambient);
     this.realmText = this.realm.text();
     clearTimeout(expiry);
@@ -383,8 +404,8 @@ export class ReloadParagraphSession {
    * size. False when this document decides otherwise. */
   private adoptReferenceFonts(): boolean {
     const fonts = referenceFonts.get(this.services());
-    if (!fonts || fonts.size === this.adoptedFonts) return true;
-    this.adoptedFonts = fonts.size;
+    if (!fonts || fonts === this.adoptedFonts) return true;
+    this.adoptedFonts = fonts;
     for (const font of fonts) if (!this.options.usesReferenceEm(font)) return this.usable = false;
     return true;
   }
@@ -398,8 +419,10 @@ export class ReloadParagraphSession {
   discardNoted(): void {
     clearTimeout(this.settling);
     this.settling = undefined;
-    this.notedLines.length = 0;
+    this.notedLines.clear();
     this.notedPlacements.clear();
+    // Written for the notes; the cache has its own of what it kept.
+    this.contents = new WeakMap();
     openSessions.delete(this);
   }
 
@@ -435,28 +458,29 @@ export class ReloadParagraphSession {
     placed: AcquiredParagraphResult,
   ): void {
     if (this.released || this.full || !this.current() || !eligible(paragraph, options)) return;
-    // Page and note facts may belong to tables the document still fills.
-    const handle = known ?? (paragraph.runs.some((run) => run.type === 'field'
-      || (run.type === 'text' && run.noteRef !== undefined))
-      ? this.handle(paragraph, options, dependsOnPosition) : undefined);
-    const shared = { paragraph, options, dependsOnPosition, handle };
-    if (lines) this.notedLines.push({ ...shared, lines });
-    let placements = this.notedPlacements.get(paragraph);
-    if (!placements) this.notedPlacements.set(paragraph, placements = []);
-    placements.push({ ...shared, placed });
-    if (placements.length > MAX_NOTED_PLACEMENTS) placements.shift();
     activity++;
+    const shared = { paragraph, options, dependsOnPosition, handle: known };
+    if (lines) this.note(this.notedLines, { ...shared, lines });
+    this.note(this.notedPlacements, { ...shared, placed });
     this.realmCompared = false;
     openSessions.add(this);
     this.settling ??= this.settleAfter(SETTLE_MS);
   }
 
+  private note(noted: Map<ParagraphAcquisitionInput, Note[]>, note: Note): void {
+    const notes = noted.get(note.paragraph);
+    if (!notes) noted.set(note.paragraph, [note]);
+    else if (notes.push(note) > MAX_NOTED) notes.shift();
+  }
+
   /** Keeps the notes in short tasks once no document measured anything
-   * for a while. */
+   * for a while. A destroyed document does not wait for another one: its notes
+   * would be all that still holds its results. */
   private settleAfter(delayMs: number): ReturnType<typeof setTimeout> {
     const count = activity;
     return later(() => {
       const quiet = count === activity;
+      if (!quiet && this.released) return this.discardNoted();
       const done = quiet && this.keepNoted(performance.now() + SLICE_MS);
       this.settling = done ? undefined : this.settleAfter(quiet ? 0 : SETTLE_MS);
     }, delayMs);
@@ -474,19 +498,12 @@ export class ReloadParagraphSession {
       if (note.placed && !(handle.lines && retainedBytes > SPARE_BYTES)) this.set(handle, handle.placed, withoutSegments(note.placed));
     };
     try {
-      if (usable && this.fonts.size > 0) {
-        let fonts = referenceFonts.get(this.services());
-        if (!fonts) referenceFonts.set(this.services(), fonts = new Set());
-        for (const font of this.fonts) fonts.add(font);
-      }
-      while (this.notedLines.length > 0) {
-        if (performance.now() > deadline) return false;
-        keep(this.notedLines.shift()!);
-      }
-      for (const [paragraph, notes] of this.notedPlacements) {
-        if (performance.now() > deadline) return false;
-        this.notedPlacements.delete(paragraph);
-        notes.forEach(keep);
+      for (const noted of [this.notedLines, this.notedPlacements]) {
+        for (const [paragraph, notes] of noted) {
+          if (performance.now() > deadline) return false;
+          noted.delete(paragraph);
+          notes.forEach(keep);
+        }
       }
     } catch {
       // Keeping is optional, and this may run inside another document's load.
@@ -552,6 +569,8 @@ export class ReloadParagraphSession {
   }
 
   private set(handle: ReloadParagraphHandle, key: string, value: object): void {
+    // The key is complete, so nothing drops the fonts again before the result.
+    keepReferenceFonts(this.services(), this.fonts);
     let record = records.get(handle.content);
     if (record?.variants.has(key)) return;
     let bytes = stringBytes(key) + (record ? 0 : stringBytes(handle.content));
@@ -644,12 +663,20 @@ export class ReloadParagraphSession {
       // Covered by the text fingerprint and the service facts.
       if (key === 'layoutServices' || key === 'verticalGlyphMeasurement') continue;
       text += `${key}:${key === 'engineIssued' ? 'true'
-        : SHARED_FACTS.has(key) ? this.fact(value as object) : spell(value)},`;
+        : key === 'noteNumbering' ? this.noteNumberingKey(value as NoteNumbering)
+          : SHARED_FACTS.has(key) ? this.fact(value as object) : spell(value)},`;
     }
     return `${text}}`;
   }
+
+  /** Every note story has a numbering of its own around the one map of all
+   * notes' formats, which is therefore known by its own number. */
+  private noteNumberingKey({ formats, ...own }: NoteNumbering): string {
+    return `${formats ? this.fact(formats) : ''}${spell(own)}`;
+  }
 }
 
+type NoteNumbering = NonNullable<ParagraphAcquisitionOptions['environment']['noteNumbering']>;
 type MeasuredSegment = MeasuredParagraph['lines'][number]['layout']['segments'][number];
 
 /** The same lines with another text service. A measured segment carries the
@@ -694,7 +721,7 @@ function withoutSegments(result: AcquiredParagraphResult): AcquiredParagraphResu
 const PAGE_FACTS = new Set(['pageIndex', 'totalPages', 'displayPageNumber', 'pageNumberFormat', 'currentDateMs']);
 const NOTE_FACTS = new Set(['noteNumbers', 'noteNumbering', 'noteReferenceNumber']);
 /** Large values the paragraphs of a document share, kept as numbers. */
-const SHARED_FACTS = new Set(['noteNumbers', 'noteNumbering', 'compat', 'resolvedLocalFonts',
+const SHARED_FACTS = new Set(['noteNumbers', 'compat', 'resolvedLocalFonts',
   'kinsoku', 'lineEdgeRules', 'documentKinsoku', 'established']);
 /** Read apart from the walk over the options. */
 const KEYED_APART = new Set(['environment', 'context', 'measurer']);

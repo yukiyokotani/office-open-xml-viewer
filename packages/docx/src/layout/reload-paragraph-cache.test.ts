@@ -263,6 +263,32 @@ describe('reuse of paragraph measurements by the next document', () => {
     expect(reuses(note(), {})).toBe(true);
   });
 
+  it('writes the number formats of all notes once, not once for every note', () => {
+    let visited = 0;
+    class Formats extends Map<string, string> {
+      override *[Symbol.iterator]() { for (const entry of super.entries()) { visited++; yield entry; } return undefined; }
+    }
+    const note = (index: number) => paragraphOf([run(`Several words ${index} `), run('1', { noteRef: { kind: 'footnote', id: '2' } })]);
+    const formats = (format = 'decimal') => new Formats(Array.from({ length: 50 }, (_, index) => [`footnote:${index}`, format]));
+    // As every note story does: a numbering of its own around the same formats.
+    const open = (all: Formats, own: object = {}) => {
+      const document = load();
+      for (let index = 0; index < 50; index++) {
+        acquire(document, note(index), { environment: { noteNumbering: {
+          footnote: { format: 'decimal', start: 1, ...own }, endnote: { format: 'lowerRoman', start: 1 }, formats: all,
+        } } as never });
+      }
+      vi.advanceTimersByTime(SETTLED_MS);
+      return document;
+    };
+    open(formats());
+    expect(visited).toBe(50);
+    expect(measuredWords(open(formats()))).toBe(false);
+    expect(visited).toBe(100);
+    expect(measuredWords(open(formats('lowerRoman')))).toBe(true);
+    expect(measuredWords(open(formats(), { format: 'upperRoman' }))).toBe(true);
+  });
+
   it('keeps nothing whose key it cannot complete', () => {
     const first = load();
     acquire(first, paragraphOf(), { environment: { showTrackedChanges: true } });
@@ -459,6 +485,45 @@ describe('reuse of paragraph measurements by the next document', () => {
     now.mockRestore();
     vi.advanceTimersByTime(10 * RETENTION_MS);
     expect(reloadParagraphCacheUsage()).toEqual({ paragraphs: 0, bytes: 0 });
+  });
+
+  it('drops what a destroyed document noted once another one is laid out', () => {
+    const now = vi.spyOn(performance, 'now');
+    // One paragraph is kept in a slice.
+    let clock = 0;
+    now.mockImplementation(() => clock += 3);
+    for (const releasedFirst of [true, false]) {
+      const first = load();
+      for (let index = 0; index < 60; index++) acquire(first, paragraphOf([run(`${releasedFirst} words ${index}`)]));
+      if (releasedFirst) first.session.release();
+      const next = load();
+      const { paragraphs } = reloadParagraphCacheUsage();
+      first.session.release();
+      for (let turn = 0; turn < 5; turn++) {
+        acquire(next, paragraphOf([run(`${releasedFirst} other ${turn}`)]));
+        vi.advanceTimersByTime(200);
+      }
+      vi.advanceTimersByTime(10 * SETTLED_MS);
+      expect(reloadParagraphCacheUsage().paragraphs).toBe(paragraphs + 5);
+    }
+    now.mockRestore();
+  });
+
+  it('counts the shorthands it keeps for the reference em, and drops them with the rest', () => {
+    const fonts = Array.from({ length: 100 }, (_, index) => `10px ${'x'.repeat(10_000)}${index}`);
+    let most = 0;
+    for (let round = 0; round < 12; round++) {
+      const document = load({ serviceFacts: round, usesReferenceEm: () => true });
+      for (const font of fonts) document.session.noteReferenceFont(font);
+      const before = reloadParagraphCacheUsage().bytes;
+      acquire(document, paragraphOf());
+      vi.advanceTimersByTime(SETTLED_MS);
+      const { bytes } = reloadParagraphCacheUsage();
+      if (round === 0) expect(bytes - before).toBeGreaterThan(1_000_000);
+      most = Math.max(most, bytes);
+    }
+    // Twelve such sets are 12 MB, more than the quarter that facts may take.
+    expect(most).toBeLessThan(MAX_RETAINED_BYTES / 4 + 500_000);
   });
 
   it('does not run the numbers of two facts together', async () => {

@@ -34,6 +34,7 @@
 //! the picture.
 
 use crate::doc::{header_fields, unsupported, Paragraph, Token};
+use std::rc::Rc;
 
 /// Maximum retained instruction/result UTF-8 bytes per field. The value only
 /// bounds scratch work: a longer instruction of an evaluated field is
@@ -51,8 +52,9 @@ pub(in crate::doc) struct Evaluated {
     pub(in crate::doc) instruction: String,
     /// Stored result text, the DOCX `FieldRun.fallback_text`.
     pub(in crate::doc) cached_result: String,
-    /// The character position of each character of `cached_result`.
-    pub(in crate::doc) result_cps: Vec<usize>,
+    /// The parts of `cached_result` whose characters follow each other in the
+    /// story: the position of the first one and the end of the part's text.
+    pub(in crate::doc) result_parts: Vec<(usize, usize)>,
     /// Character whose properties format the evaluated result.
     pub(in crate::doc) format_cp: usize,
     /// First stored result character when its formatting must agree with
@@ -109,13 +111,14 @@ pub(in crate::doc) struct SymbolForm {
 /// Link semantics of stored-result content, as the DOCX parser derives them
 /// for runs inside `<w:hyperlink>` (ECMA-376 17.16.22) and inside REF/PAGEREF
 /// results with the `\h` switch (17.16.5.45/51). A DOC HYPERLINK field
-/// (17.16.5.25) is the field form of `<w:hyperlink>`.
+/// (17.16.5.25) is the field form of `<w:hyperlink>`. Every token of a
+/// result, and every field nested in it, refers to the text of the targets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::doc) struct Link {
     /// External target (`TextRun.hyperlink`).
-    pub(in crate::doc) href: Option<String>,
+    pub(in crate::doc) href: Option<Rc<str>>,
     /// Bookmark target (`TextRun.hyperlink_anchor`).
-    pub(in crate::doc) anchor: Option<String>,
+    pub(in crate::doc) anchor: Option<Rc<str>>,
     /// Inside a TOC field result: the DOCX parser keeps the paragraph-level
     /// color and underline for link runs there, as Word displays TOC entries
     /// (observed: a DOC TOC whose HYPERLINK results carry the blue underlined
@@ -137,7 +140,7 @@ pub(in crate::doc) struct StoryFields {
     /// slice that shows one is refused (`apply`): a header story no page
     /// shows is not projected.
     refused: Vec<(usize, String)>,
-    evaluated: Vec<(usize, usize, Evaluated)>,
+    evaluated: Vec<(usize, usize, Rc<Evaluated>)>,
     /// Piecewise-constant link context: each entry applies from its CP up to
     /// the next entry.
     links: Vec<(usize, Option<Link>)>,
@@ -162,10 +165,10 @@ enum Role {
     None,
     Toc,
     Hyperlink {
-        href: Option<String>,
-        anchor: Option<String>,
+        href: Option<Rc<str>>,
+        anchor: Option<Rc<str>>,
     },
-    Anchor(String),
+    Anchor(Rc<str>),
 }
 
 #[derive(Default)]
@@ -188,8 +191,10 @@ struct Open {
     result: String,
     result_overflow: bool,
     result_cp: Option<usize>,
-    /// The position of each character of `result`.
-    result_cps: Vec<usize>,
+    /// See `Evaluated::result_parts`.
+    result_parts: Vec<(usize, usize)>,
+    /// The position after the last character of `result`.
+    result_end: usize,
     result_controls: bool,
 }
 
@@ -204,7 +209,7 @@ impl StoryFields {
         partitions: &[usize],
     ) -> Result<Self, String> {
         let mut stack: Vec<Open> = Vec::new();
-        let mut evaluated: Vec<(usize, usize, Evaluated)> = Vec::new();
+        let mut evaluated: Vec<(usize, usize, Rc<Evaluated>)> = Vec::new();
         let mut private: Vec<(usize, usize)> = Vec::new();
         let mut refused: Vec<(usize, String)> = Vec::new();
         let mut links = Vec::new();
@@ -298,7 +303,7 @@ impl StoryFields {
                             {
                                 evaluated.pop();
                             }
-                            evaluated.push((field.begin, cp, entry));
+                            evaluated.push((field.begin, cp, Rc::new(entry)));
                         }
                         Display::Private => {
                             if let Some(separator) = field.separator {
@@ -395,7 +400,7 @@ impl StoryFields {
                 while let Some((begin, end, field)) = pending.next_if(|(begin, ..)| *begin < cp) {
                     paragraph
                         .tokens
-                        .push((Token::EvaluatedField(Box::new(field.clone())), *begin));
+                        .push((Token::EvaluatedField(Rc::clone(field)), *begin));
                     covered_until = Some(*end);
                 }
                 if covered_until.is_some_and(|end| cp <= end) || self.is_private(cp) {
@@ -410,7 +415,7 @@ impl StoryFields {
             {
                 paragraph
                     .tokens
-                    .push((Token::EvaluatedField(Box::new(field.clone())), *begin));
+                    .push((Token::EvaluatedField(Rc::clone(field)), *begin));
                 covered_until = Some(*end);
             }
             if self.links.is_empty() {
@@ -462,7 +467,12 @@ impl Open {
                 self.result_controls = true;
             } else if self.result.len() < MAX_FIELD_TEXT {
                 self.result.push(character);
-                self.result_cps.push(cp);
+                let end = self.result.len();
+                match self.result_parts.last_mut() {
+                    Some(part) if self.result_end == cp => part.1 = end,
+                    _ => self.result_parts.push((cp, end)),
+                }
+                self.result_end = cp + character.len_utf16();
             } else {
                 self.result_overflow = true;
             }
@@ -534,7 +544,7 @@ fn role(instruction: &str) -> Role {
             .map(|target| target.trim_matches(['\'', '"']))
             .filter(|target| !target.is_empty())
         {
-            return Role::Anchor(anchor.to_string());
+            return Role::Anchor(anchor.into());
         }
     }
     Role::None
@@ -548,7 +558,9 @@ fn hyperlink(instruction: &str) -> Role {
     fn read(instruction: &str) -> Option<Role> {
         let items = arguments(instruction)?;
         let mut items = items.into_iter().skip(1).peekable();
-        let href = items.next_if(|(switch, _)| !switch).map(|(_, value)| value);
+        let href = items
+            .next_if(|(switch, _)| !switch)
+            .map(|(_, value)| value.into());
         let mut anchor = None;
         while let Some((switch, name)) = items.next() {
             if !switch {
@@ -557,7 +569,7 @@ fn hyperlink(instruction: &str) -> Role {
             match name.as_str() {
                 "\\l" | "\\o" | "\\t" => {
                     let (_, value) = items.next_if(|(switch, _)| !switch)?;
-                    if name == "\\l" && anchor.replace(value).is_some() {
+                    if name == "\\l" && anchor.replace(value.into()).is_some() {
                         return None;
                     }
                 }
@@ -724,7 +736,7 @@ fn classify(field: &Open, flags: Option<u8>) -> Result<Display, String> {
         field_type,
         instruction,
         cached_result: field.result.clone(),
-        result_cps: field.result_cps.clone(),
+        result_parts: field.result_parts.clone(),
         format_cp,
         agreeing_result_cp,
         form_data_cp: None,
@@ -751,7 +763,7 @@ fn equation(field: &Open) -> Display {
         },
         instruction: field.instruction.trim().to_string(),
         cached_result: String::new(),
-        result_cps: Vec::new(),
+        result_parts: Vec::new(),
         format_cp,
         agreeing_result_cp: None,
         form_data_cp: None,
@@ -811,7 +823,7 @@ fn symbol(field: &Open) -> Display {
         field_type: "symbol",
         instruction: field.instruction.trim().to_string(),
         cached_result: String::new(),
-        result_cps: Vec::new(),
+        result_parts: Vec::new(),
         // 17.16.5.63: the field's own character formatting applies.
         format_cp: field.keyword_cp.unwrap_or(field.begin + 1),
         agreeing_result_cp: None,
@@ -860,7 +872,7 @@ fn checkbox(field: &Open, flags: u8) -> Result<Evaluated, String> {
         field_type: "checkbox",
         instruction: field.instruction.trim().to_string(),
         cached_result: String::new(),
-        result_cps: Vec::new(),
+        result_parts: Vec::new(),
         // The DOCX parser formats legacy check boxes like the begin run.
         format_cp: field.begin,
         agreeing_result_cp: None,
@@ -1089,7 +1101,7 @@ mod tests {
             field_type: "page",
             instruction: instruction.trim().into(),
             cached_result: result.into(),
-            result_cps: Vec::new(),
+            result_parts: Vec::new(),
             format_cp: 2,
             agreeing_result_cp: None,
             form_data_cp: None,
@@ -1103,13 +1115,13 @@ mod tests {
         let table = with_types(text, &[0x21], &[0x80]);
         let actual = tokens(text, &table).unwrap();
         let mut expected = page("PAGE \\* roman", "iv");
-        expected.result_cps = vec![16, 17];
+        expected.result_parts = vec![(16, 2)];
         expected.agreeing_result_cp = Some(16);
         assert_eq!(
             actual,
             vec![
                 (Token::Text("A".into()), 0),
-                (Token::EvaluatedField(Box::new(expected)), 1),
+                (Token::EvaluatedField(Rc::new(expected)), 1),
                 (Token::Text("B".into()), 19),
             ]
         );
@@ -1124,7 +1136,7 @@ mod tests {
         let actual = tokens(text, &table).unwrap();
         let mut expected = page("PAGE", "");
         expected.format_cp = 1;
-        assert_eq!(actual, vec![(Token::EvaluatedField(Box::new(expected)), 0)]);
+        assert_eq!(actual, vec![(Token::EvaluatedField(Rc::new(expected)), 0)]);
     }
 
     #[test]
@@ -1194,6 +1206,36 @@ mod tests {
     }
 
     #[test]
+    fn a_result_keeps_the_positions_of_its_characters_as_ranges() {
+        // A nested field and a line break end a range; a pair of surrogates
+        // takes two positions.
+        let text = "\u{13}PAGE\u{14}a\u{1f600}b\u{13}XE x\u{15}c\u{b}d\u{15}\r";
+        let table = with_types(text, &[0x21, 0x04], &[0x80, 0x00]);
+        let actual = tokens(text, &table).unwrap();
+        let [(Token::EvaluatedField(field), 0)] = actual.as_slice() else {
+            panic!("{actual:?}");
+        };
+        assert_eq!(field.cached_result, "a\u{1f600}bcd");
+        assert_eq!(field.result_parts, [(6, 6), (16, 7), (18, 8)]);
+    }
+
+    #[test]
+    fn tokens_of_one_result_share_the_link_target() {
+        let text = "\u{13}HYPERLINK \"http://a\"\u{14}\t\u{13}PAGEREF x \\h\u{14}1\u{15}\t\u{15}\r";
+        let table = with_types(text, &[0x58, 0x25], &[0xc0, 0x80]);
+        let actual = tokens(text, &table).unwrap();
+        let targets: Vec<_> = actual
+            .iter()
+            .map(|(token, _)| match token {
+                Token::Linked(linked) => linked.link.href.as_ref().unwrap(),
+                _ => panic!("{token:?}"),
+            })
+            .collect();
+        assert_eq!(targets.len(), 3);
+        assert!(targets.iter().all(|target| Rc::ptr_eq(target, targets[0])));
+    }
+
+    #[test]
     fn structure_must_match_the_field_table() {
         let text = "\u{13}PAGE\u{14}1\u{15}\r";
         // No table entries at all.
@@ -1239,7 +1281,7 @@ mod tests {
             .unwrap()
             .into_iter()
             .filter_map(|(token, _)| match token {
-                Token::EvaluatedField(field) => Some(*field),
+                Token::EvaluatedField(field) => Some(Evaluated::clone(&field)),
                 _ => None,
             })
             .collect()
@@ -1515,7 +1557,7 @@ mod tests {
             field_type: "checkbox",
             instruction: "FORMCHECKBOX".into(),
             cached_result: String::new(),
-            result_cps: Vec::new(),
+            result_parts: Vec::new(),
             format_cp: 1,
             agreeing_result_cp: None,
             form_data_cp: Some(16),
@@ -1525,7 +1567,7 @@ mod tests {
             actual,
             vec![
                 (Token::Text("A".into()), 0),
-                (Token::EvaluatedField(Box::new(expected)), 1),
+                (Token::EvaluatedField(Rc::new(expected)), 1),
                 (Token::Text("B".into()), 19),
             ]
         );

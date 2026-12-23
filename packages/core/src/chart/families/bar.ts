@@ -1,5 +1,6 @@
 // Classic bar chart family.
 import { categoryNameLabel, categoryTickLabeler } from '../category-tick-label.js';
+import { dateOrder } from '../date-axis.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
 import type { ChartDataLabelOverride, ChartDataPointOverride, ChartLabelBox, ChartModel, ChartRect, ChartSeries, SecondaryValueAxis } from '../../types/chart';
 import type { DataLabelRect } from '../data-label-layout.js';
@@ -309,6 +310,8 @@ function* paintBarChart(
       + secondaryCategories.length * independentSeries.size
       + (primaryCategoryOwner?.categoryOuterLevels?.reduce((slots, level) => slots + Math.max(n, level.length), 0) ?? 0),
   )) return;
+  const pointOrder = chart.catAxisIsDate === true ? dateOrder(cats) : undefined;
+  const overlayOrder = (series: ChartSeries) => independentSeries.has(series) ? undefined : pointOrder;
   const overlayCountFor = (series: ChartSeries): number =>
     independentSeries.has(series) ? secondaryCategories.length : n;
   const barGroups = new Map<string, ChartSeries[]>();
@@ -770,6 +773,7 @@ function* paintBarChart(
     return smoothCurveExtent(
       classicLineRunIndices(
         series, overlayCountFor(series), chart.dispBlanksAs, overlayBlanksArePlotted(series),
+        overlayOrder(series),
       )
         .map(run => run.map(ci => overlayValue(series, ci))),
       logBase,
@@ -932,11 +936,12 @@ function* paintBarChart(
   // target in that case. Feeding the plot length into the visible-tick planner
   // over-refines the major unit and stretches bars relative to slide-authored
   // overlay labels.
+  let valueAxisW = pwEst - (pair?.other.categoryW ?? 0);
   const planPrimaryScale = (
     plotHeight: number, axes: ChartModel, [low, high]: readonly [number, number], beyond: readonly [number, number],
   ) => {
     const valAxisLenPt = chart.valAxisHidden && !pair?.sharedScale
-      ? undefined : (isH ? pwEst - (pair?.other.categoryW ?? 0) : plotHeight) / ptToPx;
+      ? undefined : (isH ? valueAxisW : plotHeight) / ptToPx;
     // `planValueAxis` folds in the CH6 major unit / logBase / orientation; with
     // none set it is byte-identical to `valueAxisScale` + a linear map.
     return usesChartExColumnSharedPlan
@@ -1413,6 +1418,15 @@ function* paintBarChart(
     const secondaryCrowded = sec != null && !sec.hidden && crowded(secScale?.majorLines, secFontPx);
     if (primaryCrowded || secondaryCrowded) {
       heights = [primaryCrowded ? ph : height, secondaryCrowded ? ph : height];
+      layout = resolvePlotLayout(...heights);
+    }
+  }
+  if (isH && !pair && layout.pw > 0) {
+    // The labels have to fit on the drawn axis: an authored plot and the reach of the
+    // last label change its length.
+    valueAxisW = layout.pw;
+    const { min, max, step } = planScales(heights[0], heights[1] ?? heights[0])[0];
+    if (min !== layout.plan.min || max !== layout.plan.max || step !== layout.plan.step) {
       layout = resolvePlotLayout(...heights);
     }
   }
@@ -2039,7 +2053,9 @@ function* paintBarChart(
       if (cut) ctx.restore();
       run = [];
     };
-    for (let ci = 0; ci < lineCount; ci++) {
+    const order = overlayOrder(series);
+    for (let at = 0; at < lineCount; at++) {
+      const ci = order?.[at] ?? at;
       if (series.sourceHidden?.[ci] === true) {
         paintRun();
         continue;
@@ -2949,7 +2965,7 @@ function* paintBarChart(
         || chart.chartexDataPointLineStyle != null;
       const smooth = s.smooth === true;
       const runs: IndexedLinePoint[][] = classicLineRunIndices(
-        s, lineCount, chart.dispBlanksAs, overlayBlanksArePlotted(s),
+        s, lineCount, chart.dispBlanksAs, overlayBlanksArePlotted(s), overlayOrder(s),
       ).map(run => run.map(ci => ({ x: lineX(ci), y: yOf(plotted(ci)), index: ci })));
       if (varyingLinePaint) {
         paintWithin(ctx, valueRows, () => paintClassicVaryingLineSegments(
