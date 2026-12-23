@@ -234,6 +234,8 @@ pub(crate) struct Axis {
     pub auto_label_skip: bool,
     /// AxcExt.fDateAxis: a date axis, not a category axis.
     pub date_axis: bool,
+    /// AxcExt.fAutoDate: Excel chooses between the two by the data.
+    pub auto_date: bool,
     pub format: Format,
 }
 
@@ -790,7 +792,9 @@ pub(crate) fn read(
             id::AXC_EXT => {
                 // MS-XLS 2.4.9: the flags follow eight 2-byte fields.
                 if let Some(axis) = stack.last_mut().and_then(|b| b.axis.as_mut()) {
-                    axis.date_axis = u16_at(record.data, 16).is_ok_and(|flags| flags & 0x10 != 0);
+                    let flags = u16_at(record.data, 16).unwrap_or(0);
+                    axis.date_axis = flags & 0x10 != 0;
+                    axis.auto_date = flags & 0x80 != 0;
                 }
             }
             id::CAT_LAB => {

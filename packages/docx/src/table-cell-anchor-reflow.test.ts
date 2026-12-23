@@ -1006,7 +1006,7 @@ describe('table-cell parser-owned anchor reflow', () => {
     expect(rowHeight(withOverlay)).toBe(rowHeight(baseline));
   });
 
-  it('moves a cell-owned overlay row when its image would leave the remaining page band', () => {
+  it('cuts a row by its text where the picture of its cell leaves the remaining page band', () => {
     const document = model([
       paragraph(anchoredImageRuns({
         occurrenceId: 'page-edge-cell-image',
@@ -1031,9 +1031,8 @@ describe('table-cell parser-owned anchor reflow', () => {
       createLayoutServices(document, { measureContext: makeCtx() }),
       { currentDateMs: 0 },
     );
-    expect(result.pages[0]?.layers.body.some((node) => node.kind === 'table')).toBe(false);
-    expect(result.pages[1]?.layers.body.find((node) => node.kind === 'table'))
-      .toMatchObject({ rows: [{ fragmentIndex: 0 }] });
+    const tables = result.pages.map((page) => page.layers.body.find((node) => node.kind === 'table'));
+    expect(tables).toMatchObject([{ rows: [{ fragmentIndex: 0 }] }, { rows: [{ fragmentIndex: 1 }] }]);
   });
 });
 
@@ -1640,7 +1639,7 @@ describe('word-layout-in-cell-reference-box across pages', () => {
   });
 
   it('keeps the frames of a split row for an overlay in the final fragment of an at-least row', () => {
-    // A 100pt at-least row with a 5pt top margin after four lines: page 1
+    // A row of at least 70pt with a 5pt top margin after four lines: page 1
     // holds three of its five lines, and the last anchors a bottom-aligned
     // overlay in the fragment on page 2.
     const document = (vml: boolean) => {
@@ -1648,7 +1647,7 @@ describe('word-layout-in-cell-reference-box across pages', () => {
       const result = model([
         ...Array.from({ length: 4 }, () => paragraph([textRun('A')])),
         paragraph([...(vml ? asVml(runs) : runs), textRun('B')]),
-      ], 160, 100, 'atLeast');
+      ], 160, 70, 'atLeast');
       (result.body[0] as unknown as { cellMarginTop: number }).cellMarginTop = 5;
       result.body = [...lead(4) as unknown as BodyElement[], ...result.body];
       return result;

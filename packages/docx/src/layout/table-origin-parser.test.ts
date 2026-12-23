@@ -248,13 +248,18 @@ describe('Word table origin and occupied grid', () => {
     // controls vary omitted/zero/positive/negative indentation with explicit
     // margins (pages 2/3 and RTL pages 5/6: zero, +36pt, −36pt controls).
     // ECMA-376 §17.4.50 ignores it for every nonleading row.
-    // A preferred width beyond the band exposes the width-ceiling leak.
+    // A preferred width beyond the band exposes the width-ceiling leak: the
+    // table keeps it over the 468pt band (WORD_AUTOFIT_CONTENT_RESOLUTION),
+    // and the row override outside that rule is held to the band.
     for (const jc of ['center', 'right']) {
       for (const indentTwips of [null, 0, 720, -720]) {
         const xml = table(`<w:tr>${cell(4680)}${cell(4680)}</w:tr>`, `<w:tblW w:type="dxa" w:w="10800"/><w:jc w:val="${jc}"/>${indentTwips === null ? '' : `<w:tblInd w:type="dxa" w:w="${indentTwips}"/>`}`)
           .replace('w:tblLayout w:type="fixed"', 'w:tblLayout w:type="autofit"')
           .replace('<w:gridCol w:w="2160"/><w:gridCol w:w="3600"/>', '<w:gridCol w:w="4680"/><w:gridCol w:w="4680"/>');
-        expect(layoutTable(xml, mode).columnWidthsPt).toEqual([234, 234]);
+        const kept = layoutTable(xml, mode);
+        expect(kept.columnWidthsPt).toEqual([270, 270]);
+        const hangPt = mode === 15 || jc === 'center' ? 0 : 18;
+        expect(kept.rows[0]?.cells[0]?.flowBounds.xPt).toBe((jc === 'center' ? 36 : 0) + hangPt);
         // §17.4.50 uses the resulting row justification, including tblPrEx.
         const rowAligned = xml.replace(`<w:jc w:val="${jc}"/>`, '<w:jc w:val="left"/>')
           .replace('<w:tr>', `<w:tr><w:tblPrEx><w:jc w:val="${jc}"/></w:tblPrEx>`);
@@ -356,12 +361,13 @@ describe('Word table origin and occupied grid', () => {
     const split = layoutTable(rows.map(make).join(''));
     // The origin observation stays disabled for the whole group, but
     // WORD_TABLE_NONLEADING_INDENT_SCOPE drops the centred -36pt indent
-    // (ECMA-376 §17.4.50) identically in both forms and both row orders, so
-    // the AutoFit grid fits the 468pt band instead of main's 540pt.
-    for (const layout of [split, single]) {
-      expect(layout.columnWidthsPt).toEqual([234, 234]);
+    // (ECMA-376 §17.4.50) in both forms and both row orders. The split form
+    // fits the 468pt band; a single table keeps its 540pt, centred over the
+    // band (WORD_AUTOFIT_CONTENT_RESOLUTION, measured for one table).
+    for (const [layout, xs, widthPt] of [[split, [72, 306], 234], [single, [36, 306], 270]] as const) {
+      expect(layout.columnWidthsPt).toEqual([widthPt, widthPt]);
       expect(layout.rows.map((r) => r.cells.map((c) => c.flowBounds))).toEqual(
-        [72, 82].map((yPt) => [72, 306].map((xPt) => ({ xPt, yPt, widthPt: 234, heightPt: 10 }))),
+        [72, 82].map((yPt) => xs.map((xPt) => ({ xPt, yPt, widthPt, heightPt: 10 }))),
       );
     }
   });

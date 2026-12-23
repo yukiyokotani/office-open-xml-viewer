@@ -39,6 +39,12 @@ pub(super) fn axis_number_format(axis: Node) -> Option<ChartAxisNumberFormat> {
     })
 }
 
+/// `<c:catAx><c:auto val="1">` (§21.2.2.7): the application chooses between a
+/// category and a date axis by the data.
+pub(super) fn automatic_category_axis(axis: Node) -> Option<bool> {
+    (axis.tag_name().name() == "catAx" && bool_child(axis, "auto") == Some(true)).then_some(true)
+}
+
 pub(super) enum AxisNumberFormatSource {
     Formula(String),
     Literal(String),

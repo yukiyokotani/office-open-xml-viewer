@@ -171,7 +171,9 @@ export interface ChartSeries {
   /** Built-in worksheet number-format ID of the category source. Kept
    * separately because ID 14 is locale-sensitive, unlike a literal m/d/yy. */
   catFormatBuiltinId?: number | null;
-  /** Per-point category/X formats from `<c:pt@formatCode>`. */
+  /** Per-point category/X formats (`<c:pt@formatCode>`), present only where
+   * they differ. `General` is a format of its own; null leaves the point in
+   * the format of the whole source (`catFormatCode`, else General). */
   catFormatCodes?: (string | null)[] | null;
   /**
    * `<c:marker><c:symbol val>` (ECMA-376 §21.2.2.32) — point marker shape.
@@ -1474,6 +1476,10 @@ export interface ChartModel {
    * calendar slots rather than assigning every source point an ordinal slot.
    */
   catAxisIsDate?: boolean | null;
+  /** The application chooses between a category and a date axis by the data
+   * (`<c:catAx><c:auto val="1">`, §21.2.2.7). Drawn as a category axis; only
+   * the number format of its labels follows the choice. */
+  catAxisAutoType?: boolean;
   /** `<c:dateAx><c:baseTimeUnit val>` (`days` by schema default). */
   catAxisBaseTimeUnit?: 'days' | 'months' | 'years' | string | null;
   /** `<c:dateAx><c:majorTimeUnit val>` (`days` by schema default). */
@@ -2138,6 +2144,8 @@ export interface SecondaryValueAxis {
   /** The axis is a `<c:dateAx>` (only when used as `secondaryCatAxis`): its
    *  categories follow its own date scale. */
   dateAxis?: boolean | null;
+  /** As `ChartModel.catAxisAutoType`, for `secondaryCatAxis`. */
+  autoType?: boolean;
   /** `<c:valAx><c:crossBetween>` (§21.2.2.32) of a secondary value axis. */
   crossBetween?: 'between' | 'midCat' | string | null;
   /** The axis shares the primary category axis's position and was

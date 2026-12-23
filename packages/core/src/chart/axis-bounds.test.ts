@@ -208,6 +208,16 @@ describe('labels beyond the axis range (§21.2.2.180)', () => {
   });
 
   it.each([
+    'clusteredBar', 'stackedBar', 'stackedBarPct', 'clusteredBarH', 'stackedBarH', 'stackedBarHPct',
+  ])('labels a zero but not a blank cell: %s', type => {
+    const cell = (value: number | null) => render(chart(type, [[40, 50], [value, 60]].map((values, index) => series({
+      name: `S${index}`, values, seriesDataLabels: { ...labels, showVal: false, showSerName: true, position: 'ctr' },
+    } as unknown as Partial<ChartSeries>)), { valMin: 0, valMax: undefined, categories: ['1', '2'] } as unknown as Partial<ChartModel>))
+      .texts.filter(({ text }) => text === 'S1').length;
+    expect([cell(0), cell(null)]).toEqual([2, 1]);
+  });
+
+  it.each([
     ['ctr', [25]],
     ['inEnd', []],
     ['inBase', [25, 41, 31, 61]],
