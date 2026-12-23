@@ -155,6 +155,15 @@ pub(super) fn project(
             // footers), and header placement is unobserved: keep refusing.
             formatting.unsupported_paragraph_properties = true;
         }
+        if !main_story
+            && direct
+                .native_frame
+                .as_ref()
+                .is_some_and(|facts| facts.is_left_of_text())
+        {
+            // The Word control is a main-story one.
+            formatting.unsupported_paragraph_properties = true;
+        }
         match (
             context,
             direct
@@ -188,8 +197,14 @@ pub(super) fn project(
                     crate::rejection::skipped("Word nested cell frame offsets without sprmPPc");
                     paragraph.frame_pr = None;
                 } else if table_context
-                    .outer_row_position(paragraph_index)?
-                    .is_some_and(|position| position.matches_cell_frame(frame))
+                    .outer_row(paragraph_index)?
+                    .is_some_and(|row| {
+                        row.frame_position
+                            .as_ref()
+                            .filter(|_| positioning == TablePositioning::Header)
+                            .unwrap_or(&row.position)
+                            .matches_cell_frame(frame)
+                    })
                 {
                     // The positioned table itself carries this placement.
                     paragraph.frame_pr = None;

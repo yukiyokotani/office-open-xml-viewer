@@ -852,6 +852,30 @@ export const WORD_EFFECTIVE_FLOATING_TABLE_POSITIONING = defineCompatibilityRule
   description: 'Use parser-retained effective positioning status rather than lexical tblpPr presence to decide whether a table leaves ordinary flow.',
 });
 
+export const WORD_HEADER_FOOTER_POSITIONED_TABLE = defineCompatibilityRule({
+  id: 'word-header-footer-positioned-table',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'positioned-header-footer-tables',
+    application: 'Microsoft Word for Microsoft 365',
+    version: 'build not recorded in the PDF exports',
+    platform: 'Windows (ExportAsFixedFormat)',
+  },
+  description: 'ECMA-376 §17.4.57 positions a table and does not say how one directly in a header or footer acts on the story and the page body. PDF controls (compatibility modes 14 and 15, header and footer, each pair of the horizontal and vertical anchors page, margin and text, and 14 flow cases each) show: (1) The table stands where §17.4.57 puts it on the destination page; vertAnchor="text" counts from the end of the content before it. It adds nothing to the extent of the story. (2) In mode 15 the text of the story keeps clear of the table, the text before it included, and the lines this adds count in the story extent; in mode 14 the story text is laid out as if the table were not there. (3) In both modes the body text of the page keeps clear of it, as of a positioned table of the body. (4) A text-anchored table that would pass the bottom edge of the page is moved up to it. A footer is placed by its layout before that move. (5) Two tables at one place overlap (tblOverlap omitted). (6) jc center and right align the table in its anchor frame and win over tblpX; tblInd adds to tblpX in mode 14 and counts for nothing in mode 15 (tables with bidiVisual or tblpXSpec: not measured, neither is applied). An omitted mode and modes below 14 follow mode 14 without a measurement. Not measured: vertical sections, whose body does not avoid the table here. WORD_BODY_TABLE_AT_STORY_TABLE holds the rules for flow tables and notes of the body.',
+});
+
+export const WORD_BODY_TABLE_AT_STORY_TABLE = defineCompatibilityRule({
+  id: 'word-body-table-at-story-table',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'body-flow-beside-header-footer-tables',
+    application: 'Microsoft Word for Microsoft 365',
+    version: 'build not recorded in the PDF exports',
+    platform: 'Windows (ExportAsFixedFormat)',
+  },
+  description: 'What a flow table and the footnotes of the body do at a positioned table of the header or footer (word-header-footer-positioned-table). PDF controls in compatibility modes 14 and 15 with 28 cases for each of header and footer show: (1) A body table that meets it and fits at its right within the text area stands there, at the end of its distance to the text. In mode 14 the rows that end above it stay and only the rest moves. (2) Otherwise the body table goes below it. Where nothing fits below, the rows that end above it stay and the rest starts the next page. Between a header and a footer table the rows, or the lines of one row, fill the room from the one to the other on every page. Of several rooms none of which holds the rest of the table, mode 15 takes the last, even where the one above it is larger, and mode 14 each in turn. Where the last holds no row, this library takes the first that does (not measured). Two differences of this library in those controls: in mode 15 Word ends the room three lines earlier; in mode 14 Word starts a row taller than the room on the next page and divides it there, and this library divides it at once. In mode 14 the rows above come first and the rest goes on below it on the same page. (3) Where no row fits above, between or below, a page start takes the table anyway: below the story table where that ends inside the body, one row a page, past the end of the body; else at the right of the story table while the text area reaches past it (in mode 15 with all rows, past the text area; in mode 14 one row a page), else over the story table, one row a page. The page ends with such a row: the content after the table starts the next one. (4) In mode 15 the footnotes and their separator take the room beside a story table that reaches them, and end above footer tables that leave no room beside them (library policy: not where the page then has no room for its content); in mode 14 they lie over it. (5) A positioned body table overlaps it unless tblOverlap="never" stands on the body table or, in mode 15, on either; it then moves to its right. Differences kept: Word keeps the text distances of both tables between them there and this library none; Word applies jc and tblInd as in word-header-footer-positioned-table (6) to positioned body tables too, which keep the placement they have without header and footer tables. Not measured, library policy: in mode 14 a row of several lines may be divided at the top of the story table; right-to-left tables and tables divided by cell owners do not move beside it; footnotes continued from an earlier page or in several columns do not avoid it; a note band partly beside it is narrowed whole, but notes committed to the page before a later one pushes them up beside the table keep their width; less room than word-vertical-section-upright-footnote-band asks for, or notes that the page cannot hold in that room, leave them over a table that ends before the body does; a row with footnotes, or an undivided one taller than a page, is laid over the story table and not below it.',
+});
+
 export const WORD_TABLE_CELL_SPACING_SCOPE_SHADOW = defineCompatibilityRule({
   id: 'word-table-cell-spacing-scope-shadow',
   evidence: {
