@@ -1,0 +1,218 @@
+[
+  {
+    "id": "reversed-pptx-01",
+    "file": "chart-2332-reversed.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 1,
+    "parameter": "line on the second axes",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-pptx-02",
+    "file": "chart-2332-reversed.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 4,
+    "parameter": "columns on the second axes",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-pptx-03",
+    "file": "chart-2332-reversed.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 7,
+    "parameter": "first labels low",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-pptx-04",
+    "file": "chart-2332-reversed.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 10,
+    "parameter": "first labels high",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-pptx-05",
+    "file": "chart-2332-reversed.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 1,
+    "parameter": "both value axes reversed",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-pptx-06",
+    "file": "chart-2332-reversed.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 4,
+    "parameter": "second axis crosses at the maximum",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-pptx-07",
+    "file": "chart-2332-reversed.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 7,
+    "parameter": "both category axis titles",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-pptx-08",
+    "file": "chart-2332-reversed.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 10,
+    "parameter": "second category axis deleted",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-docx-01",
+    "file": "chart-2332-reversed.docx",
+    "page": 1,
+    "row": 1,
+    "column": 1,
+    "parameter": "line on the second axes",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-docx-02",
+    "file": "chart-2332-reversed.docx",
+    "page": 1,
+    "row": 1,
+    "column": 2,
+    "parameter": "columns on the second axes",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-docx-03",
+    "file": "chart-2332-reversed.docx",
+    "page": 1,
+    "row": 2,
+    "column": 1,
+    "parameter": "first labels low",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-docx-04",
+    "file": "chart-2332-reversed.docx",
+    "page": 1,
+    "row": 2,
+    "column": 2,
+    "parameter": "first labels high",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-docx-05",
+    "file": "chart-2332-reversed.docx",
+    "page": 1,
+    "row": 3,
+    "column": 1,
+    "parameter": "both value axes reversed",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-docx-06",
+    "file": "chart-2332-reversed.docx",
+    "page": 1,
+    "row": 3,
+    "column": 2,
+    "parameter": "second axis crosses at the maximum",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-docx-07",
+    "file": "chart-2332-reversed.docx",
+    "page": 1,
+    "row": 4,
+    "column": 1,
+    "parameter": "both category axis titles",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-docx-08",
+    "file": "chart-2332-reversed.docx",
+    "page": 1,
+    "row": 4,
+    "column": 2,
+    "parameter": "second category axis deleted",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-xlsx-01",
+    "file": "chart-2332-reversed.xlsx",
+    "page": 1,
+    "row": 1,
+    "column": 1,
+    "parameter": "line on the second axes",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-xlsx-02",
+    "file": "chart-2332-reversed.xlsx",
+    "page": 1,
+    "row": 1,
+    "column": 2,
+    "parameter": "columns on the second axes",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-xlsx-03",
+    "file": "chart-2332-reversed.xlsx",
+    "page": 1,
+    "row": 2,
+    "column": 1,
+    "parameter": "first labels low",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-xlsx-04",
+    "file": "chart-2332-reversed.xlsx",
+    "page": 1,
+    "row": 2,
+    "column": 2,
+    "parameter": "first labels high",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-xlsx-05",
+    "file": "chart-2332-reversed.xlsx",
+    "page": 1,
+    "row": 3,
+    "column": 1,
+    "parameter": "both value axes reversed",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-xlsx-06",
+    "file": "chart-2332-reversed.xlsx",
+    "page": 1,
+    "row": 3,
+    "column": 2,
+    "parameter": "second axis crosses at the maximum",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-xlsx-07",
+    "file": "chart-2332-reversed.xlsx",
+    "page": 1,
+    "row": 4,
+    "column": 1,
+    "parameter": "both category axis titles",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  },
+  {
+    "id": "reversed-xlsx-08",
+    "file": "chart-2332-reversed.xlsx",
+    "page": 1,
+    "row": 4,
+    "column": 2,
+    "parameter": "second category axis deleted",
+    "question": "Places of the labels and titles of both category axes, and height of the plot."
+  }
+]
