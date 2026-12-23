@@ -2881,6 +2881,7 @@ function appendRunsToSegments(
           segs.push({
             isTab: true,
             fontSize: t.fontSize,
+            ...(t.position ? { position: t.position } : {}),
             measuredWidth: 0,
             // LIBREOFFICE_FONT_LINE_BOX: a tab portion takes its own face's
             // box, not the synthetic em box.

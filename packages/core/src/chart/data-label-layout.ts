@@ -368,7 +368,8 @@ export function fitDataLabelLines(
         if (measure(candidate) <= maxWidth) current = candidate;
         else {
           if (current) lines.push(current);
-          const chunks = splitMeasuredToken(word);
+          // Only the space after the word may be too wide.
+          const chunks = measure(word.trimEnd()) <= maxWidth ? [word] : splitMeasuredToken(word);
           current = chunks.pop() ?? '';
           lines.push(...chunks);
         }

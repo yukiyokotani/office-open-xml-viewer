@@ -1071,6 +1071,22 @@
     "source": "ce819888a9862eec50f7b3ceeb73bc32a46fc6cbe7a6046c1b166f4712d55553",
     "pdf": "416d72cce1e35318752ee121e547debddb9e8fb3a42532df6a8a51063250e845"
   },
+  "docx-155-snap-to-chars-cells.win.pdf": {
+    "source": "da6bb2968843df8f28d943378f343246ea22d36a2a318f5af5e54c2a36866357",
+    "pdf": "c5b41d1f3c8419d0548ff20038c2a5eafa8b040422cf56b9e30e7b7825d2016e"
+  },
+  "docx-156-break-inside-paragraph.win.pdf": {
+    "source": "2535554d15b5774dd6ed9387e0e15de2207a099b67fd42a8d55d18d1bcd67429",
+    "pdf": "9f448af8d0369578ceddb5e051c5a52d168fbf3c7f45303bd11bc0b34c09ff24"
+  },
+  "docx-157-paragraph-box-gaps.win.pdf": {
+    "source": "5b09060237568722e27c66f5ef64c880e780c4211511cc31d37fdd39e5e592b2",
+    "pdf": "f8156e8e79f31ddc14bcffcae6b7825626741e66f75cee1e22cb1cdf5fb9e4d0"
+  },
+  "docx-159-nested-table-past-its-cell.win.pdf": {
+    "source": "1960212cb14a2b75ec52c433d5868c032e1b98ee245656f5dfbf5c71f89229b1",
+    "pdf": "87db361a867e8e09aef546556265fba7afac2f2149180cbca692284e7a377959"
+  },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
     "pdf": "683ae01f7021c4caf144b2bccbe1da518ee113d848aa307092ecc2eec3fe6126"
