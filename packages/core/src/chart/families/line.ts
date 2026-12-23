@@ -23,7 +23,7 @@ import { categoryLabelAnchorFraction } from '../category-spacing.js';
 
 import { effectiveDataLabelLabel } from '../data-label-content.js';
 
-import { chartSeriesVariesByPoint } from '../effective-style.js';
+import { chartModelIsChartEx, chartSeriesVariesByPoint } from '../effective-style.js';
 
 import { paintPlotAreaFrame } from '../plot-area-frame.js';
 
@@ -62,6 +62,7 @@ export function renderLineChart(
   chart = withPercentErrorBars(chart);
   const { x, y, w, h } = r;
   const cats = chartCategories(chart);
+  const isChartEx = chartModelIsChartEx(chart);
   const catsNumeric = chartCategoriesNumeric(chart);
   const n = cats.length; if (n === 0) return;
   const slots = categorySlots(chart, n);
@@ -594,6 +595,7 @@ export function renderLineChart(
           selectedCategoriesNumeric(chart, cats, catsNumeric, s),
           chart.regionalFormat,
           ci => categoryNameLabel(chart, s, cats, ci, selectedCategoriesNumeric(chart, cats, catsNumeric, s)),
+          !isChartEx,
         );
       });
     }
@@ -648,8 +650,9 @@ export function renderLineChart(
             chart.dataLabelPosition ?? 'r', dataLabelPx,
             chart.dataLabelFontColor ?? undefined, chart.dataLabelFontBold ?? false,
             chartFontFamily(chart, chart.dataLabelFontFace, 'minor'),
-            drawMarkers ? markerR + 1 : 2,
-            { x, y, w, h },
+            drawMarkers ? markerR : isChartEx ? 2 : 0,
+            { x, y, w, h }, undefined, undefined, undefined, ptToPx,
+            undefined, undefined, undefined, undefined, undefined, undefined, !isChartEx,
           );
         }
       });

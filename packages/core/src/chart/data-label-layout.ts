@@ -11,7 +11,11 @@ export interface DataLabelRect {
 }
 
 export type DataLabelAnchor =
-  | { kind: 'point'; x: number; y: number; position?: string; markerGap?: number }
+  | {
+      kind: 'point'; x: number; y: number; position?: string; markerGap?: number;
+      /** Place the label as Office does in 2-D charts ({@link placeOfficeLabel}). */
+      office?: boolean;
+    }
   | { kind: 'box'; rect: DataLabelRect; position?: string }
   | {
       kind: 'bar';
@@ -19,6 +23,8 @@ export type DataLabelAnchor =
       orientation: 'vertical' | 'horizontal';
       negative: boolean;
       position?: string;
+      office?: boolean;
+      stacked?: boolean;
       /** `rect` is the bar as the plot does not cut it. The label moves into the
        * bounds rather than be cut, before a manual layout shifts it (inferred). */
       held?: boolean;
@@ -58,6 +64,101 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
+/** The widest label box takes this part of the chart's width: a fifth. */
+const OFFICE_LABEL_WIDTH_PARTS = 5;
+
+/** Room for the text of a label in a 2-D chart: the box with its insets takes at
+ * most a fifth of the chart's width and half of its height, the other way round
+ * when it is turned by 90 degrees. Measured in PDFs of Word, PowerPoint and Excel
+ * for Windows. At least one line and one em are left (inferred). */
+export function officeLabelRoom(
+  chart: { w: number; h: number },
+  insets: { left: number; top: number; right: number; bottom: number },
+  radians: number,
+  fontSizePx: number,
+): { maxWidth: number; maxHeight: number } {
+  const turned = Math.abs(Math.cos(radians)) < 1e-6;
+  return {
+    maxWidth: Math.max(fontSizePx, (turned ? chart.h / 2 : chart.w / OFFICE_LABEL_WIDTH_PARTS) - insets.left - insets.right),
+    maxHeight: Math.max(fontSizePx * 1.15, (turned ? chart.w / OFFICE_LABEL_WIDTH_PARTS : chart.h / 2) - insets.top - insets.bottom),
+  };
+}
+
+/** Distances between the box of a label and its bar, or the marker of its point.
+ * A point without a marker counts as one of 5 pt. */
+const OFFICE_LABEL_GAP_PT = 3;
+const OFFICE_LABEL_MARKER_RADIUS_PT = 2.5;
+
+/** The box of a label as Office places it in 2-D charts, whatever its text size
+ * (PDFs of Word, PowerPoint and Excel for Windows). A label inside a bar that is
+ * too short for it keeps its distance from the base and passes the end. The whole
+ * box stays in `bounds`, also when the file moves it. Text that may not wrap runs
+ * over both sides of the widest box. */
+function placeOfficeLabel(
+  anchor: Exclude<DataLabelAnchor, { kind: 'box' }>,
+  bounds: DataLabelRect,
+  { w, h }: { w: number; h: number },
+  ptToPx: number,
+  manualLayout: ChartManualLayout | undefined,
+  chart: DataLabelRect,
+): DataLabelPlacement | null {
+  let x: number;
+  let y: number;
+  const boxWidth = Math.min(w, chart.w / OFFICE_LABEL_WIDTH_PARTS);
+  if (anchor.kind === 'point') {
+    ({ x, y } = anchor);
+    const gap = OFFICE_LABEL_GAP_PT * ptToPx
+      + (anchor.markerGap || OFFICE_LABEL_MARKER_RADIUS_PT * ptToPx);
+    switch (anchor.position ?? 'r') {
+      case 'l': x -= gap + boxWidth / 2; break;
+      case 't': y -= gap + h / 2; break;
+      case 'b': y += gap + h / 2; break;
+      case 'ctr': case 'inEnd': case 'bestFit': break;
+      default: x += gap + boxWidth / 2;
+    }
+  } else {
+    const { rect, position } = anchor;
+    const vertical = anchor.orientation === 'vertical';
+    if (!((vertical ? rect.w : rect.h) > 0)) return null;
+    const start = vertical ? rect.y : rect.x;
+    const length = vertical ? rect.h : rect.w;
+    // The direction from the base of the bar to its end.
+    const out = vertical === anchor.negative ? 1 : -1;
+    const base = out > 0 ? start : start + length;
+    const end = base + out * length;
+    const reach = (vertical ? h : boxWidth) / 2 + OFFICE_LABEL_GAP_PT * ptToPx;
+    let at = end + out * reach;
+    if (position === 'inBase' || position === 'inEnd' || position === 'ctr') {
+      at = position === 'inBase' ? base + out * reach : position === 'inEnd' ? end - out * reach : (base + end) / 2;
+      // The label of a single bar keeps its distance from the base and rather passes
+      // the end; in a stack it passes either.
+      if (!anchor.stacked && (at - base) * out < reach) at = base + out * reach;
+    }
+    x = vertical ? rect.x + rect.w / 2 : at;
+    y = vertical ? at : rect.y + rect.h / 2;
+  }
+  const hold = (box: DataLabelRect): DataLabelRect => ({
+    ...box,
+    x: Math.max(bounds.x, Math.min(box.x, bounds.x + bounds.w - box.w)),
+    y: Math.max(bounds.y, Math.min(box.y, bounds.y + bounds.h - box.h)),
+  });
+  const automatic = hold({ x: x - w / 2, y: y - h / 2, w, h });
+  const moved = manualLayout ? resolveManualLayoutRect(manualLayout, chart, automatic) : automatic;
+  if (!moved || !finiteRect(moved) || !finiteRect(bounds)) return null;
+  const rect = hold(moved);
+  return {
+    x: rect.x + rect.w / 2,
+    y: rect.y + rect.h / 2,
+    textAlign: 'center',
+    textBaseline: 'middle',
+    maxWidth: rect.w,
+    maxHeight: rect.h,
+    clip: bounds,
+    rect,
+    manualPositionChanged: rect.x !== automatic.x || rect.y !== automatic.y,
+  };
+}
+
 /**
  * Resolve the shared, intentionally simple chart data-label anchor.
  *
@@ -65,6 +166,7 @@ function clamp(value: number, min: number, max: number): number {
  * one half-em inset for every family, keep authored manual layout ahead of the
  * automatic anchor, and bound the result to the caller's plot/slice rectangle.
  * An inside-bar label is omitted when the bar cannot contain one text line.
+ * Labels of 2-D charts follow {@link placeOfficeLabel} instead.
  */
 export function resolveDataLabelPlacement(
   anchor: DataLabelAnchor,
@@ -73,7 +175,11 @@ export function resolveDataLabelPlacement(
   fontSizePx: number,
   manualLayout?: ChartManualLayout,
   layoutReferenceRect: DataLabelRect = bounds,
+  ptToPx = 1,
 ): DataLabelPlacement | null {
+  if (anchor.kind !== 'box' && anchor.office) {
+    return placeOfficeLabel(anchor, bounds, textSize, ptToPx, manualLayout, layoutReferenceRect);
+  }
   if (!finiteRect(bounds) || !finiteRect(layoutReferenceRect) ||
       !Number.isFinite(fontSizePx) || fontSizePx <= 0 ||
       ![textSize.w, textSize.h].every(Number.isFinite) || textSize.w < 0 || textSize.h <= 0) {
@@ -318,10 +424,13 @@ export function fitDataLabelLines(
   maxHeight: number,
   lineHeight: number,
   measure: (value: string) => number,
+  /** As Office does in 2-D charts: only the height limits the lines, and the
+   * space after a word may stand beyond the line. */
+  office = false,
 ): string[] {
   if (![maxWidth, maxHeight, lineHeight].every(Number.isFinite) ||
       maxWidth <= 0 || maxHeight < lineHeight || lineHeight <= 0) return [];
-  const lineLimit = Math.max(1, Math.min(MAX_LABEL_LINES, Math.floor(maxHeight / lineHeight)));
+  const lineLimit = Math.max(1, Math.min(office ? Infinity : MAX_LABEL_LINES, Math.floor(maxHeight / lineHeight)));
   const bounded = boundDataLabelText(labelSourceText(text));
   // A group separator the number format generated is not a word boundary,
   // even when it is a space (fr-FR U+202F): words are found on a shadow of
@@ -365,7 +474,7 @@ export function fitDataLabelLines(
       let current = '';
       for (const word of words) {
         const candidate = `${current}${word}`;
-        if (measure(candidate) <= maxWidth) current = candidate;
+        if (measure(office ? candidate.trimEnd() : candidate) <= maxWidth) current = candidate;
         else {
           if (current) lines.push(current);
           // Only the space after the word may be too wide.
@@ -378,9 +487,15 @@ export function fitDataLabelLines(
     }
   }
   truncated ||= lines.length > lineLimit;
-  const result = lines.slice(0, lineLimit);
+  const result = lines.slice(0, lineLimit).map(line => office ? line.trimEnd() : line);
   if (truncated && result.length > 0 && !result[result.length - 1].endsWith('…')) {
-    result[result.length - 1] = elide(`${result[result.length - 1]}…`, maxWidth, measure);
+    const line = result[result.length - 1];
+    let cut = elide(`${line}…`, maxWidth, measure);
+    // Office drops the whole word that does not fit beside the ellipsis.
+    const kept = cut.length - 1;
+    const space = office && kept < line.length && line[kept] !== ' ' ? cut.lastIndexOf(' ') : 0;
+    if (space > 0) cut = `${cut.slice(0, space)}…`;
+    result[result.length - 1] = cut;
   }
   return result;
 }

@@ -336,7 +336,8 @@ export function drawScatterSeriesLayer(
           effectiveBubbleSettings, s.bubbleSizes?.[pointIndex],
         );
         if (bubbleSize == null) return 0;
-        sizePt = bubbleSizeMagnitude(effectiveBubbleSettings, bubbleSize) * bubbleScale / ptToPx;
+        // Office adds the radius of the default marker to that of the bubble.
+        sizePt = 5 + bubbleSizeMagnitude(effectiveBubbleSettings, bubbleSize) * bubbleScale / ptToPx;
       }
       return Math.max(0, sizePt * ptToPx / 2);
     };
