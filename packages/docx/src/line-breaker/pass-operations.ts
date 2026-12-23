@@ -28,7 +28,6 @@ import {
 import { calcEffectiveFontPx, EAST_ASIAN_RE, independentTextShapeRequest, sliceTextShapeRequest } from '../layout/text.js';
 import {
   wordSnapToCharsEastAsianCellCount,
-  wordIdeographicSpaceLineEndAllowanceCount,
   wordJustifiedInterwordCompressionFactor,
   wordJustifiedCompressionExceedsCap,
   wordIsOverflowPunctuation,
@@ -101,7 +100,7 @@ import {
 import { rubyAscentReservePx } from './ruby-metrics.js';
 import { placedUnitOf, rubyBaseOffsetPx, rubyCellGeometry, rubyCellOf, rubyPieceWideningPx, rubyUsesVerticalLine, type RubyGuideFaceBox } from './ruby-cell.js';
 import { captureLineAdmission, recordLineAdmission } from './line-admission.js';
-import { fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor, LINE_FIT_EPSILON_PX } from './fit-search.js';
+import { fitCJKPrefix, fitsLineWidth, LINE_FIT_EPSILON_PX } from './fit-search.js';
 import { rebaseSeaBreaks, hasCJKBreakOpportunity, isWordGlueCodeUnit } from './text-runs.js';
 import {
   keepLeadingKinsoku,
@@ -3324,46 +3323,9 @@ export function performAppendQueuedIdeographicSpaceSegment(
   )
     return;
   breakerState.queue.shift();
-  const hangingCount = wordIdeographicSpaceLineEndAllowanceCount(
-    hasEastAsianVisiblePredecessor(source.text),
-    follower.paragraphFinalIdeographicSpaceCount ?? [...follower.text].length,
-  );
-  if (hangingCount === 0) {
-    breakerState.queue.unshift(follower);
-    return;
-  }
-  const hangingText = follower.text.slice(0, hangingCount);
-  const hangingSegment: LayoutTextSeg = {
-    ...follower,
-    ...RESET_SLICED_TEXT_MEASUREMENT,
-    text: hangingText,
-    measuredWidth: 0,
-    ...slicedTextMetadata(follower, 0, hangingText.length),
-  };
-  const followerBox = textSegmentBox(hangingSegment);
-  hangingSegment.measuredWidth = followerBox.width;
-  addToLine(
-    hangingSegment,
-    followerBox.width,
-    followerBox.height,
-    followerBox.ascent,
-    followerBox.descent,
-  );
-  const remainder = follower.text.slice(hangingText.length);
-  if (remainder.length > 0) {
-    breakerState.queue.unshift({
-      ...follower,
-      ...RESET_SLICED_TEXT_MEASUREMENT,
-      text: remainder,
-      measuredWidth: 0,
-      joinPrev: undefined,
-      hardJoinPrev: undefined,
-      ...slicedTextMetadata(follower, hangingText.length, follower.text.length),
-      src: follower.src
-        ? advanceLineBoundary(follower.src!, hangingText.length)
-        : undefined,
-    });
-  }
+  const followerBox = textSegmentBox(follower);
+  follower.measuredWidth = followerBox.width;
+  addToLine(follower, followerBox.width, followerBox.height, followerBox.ascent, followerBox.descent);
 }
 
 export function performTabFollowWidth(operationState: PassOperationState, q: LayoutSeg): number {

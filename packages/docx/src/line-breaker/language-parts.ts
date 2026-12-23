@@ -369,7 +369,6 @@ export function splitLineLanguageParts(
           explicitBreakBefore: undefined,
           breakBefore: true,
           ruby: undefined,
-          paragraphFinalIdeographicSpaceTailStart: undefined,
         }),
         ...(segment.snapGridClass !== undefined ? {
           snapGridClass: segment.snapGridClass,
@@ -385,9 +384,6 @@ export function splitLineLanguageParts(
           latinSpaceCompressionPx: undefined,
           mixedNaturalTrailingSpacePx: undefined,
           mixedNaturalTrailingSpaceCount: undefined,
-          paragraphFinalIdeographicSpaceTail: undefined,
-          paragraphFinalIdeographicSpaceLocalCount: undefined,
-          paragraphFinalIdeographicSpaceCount: undefined,
         }),
       };
       result.push(piece);

@@ -240,15 +240,6 @@ export interface LayoutTextSeg extends LayoutSegSource {
   /** The source run's explicit U+0020 advance (pt, unchanged by horizontal
    * scaling), projected onto the same per-space adjustment. */
   spaceAdvancePt?: number;
-  /** Internal marker assigned once after queue construction: this segment is
-   * part of the paragraph-final U+3000-only suffix. */
-  paragraphFinalIdeographicSpaceTail?: true;
-  /** Number of trailing U+3000 characters owned by this segment. Kept
-   * separately from the suffix-wide count so a source seam cannot move visible
-   * text into the tail when the segment is split for line breaking. */
-  paragraphFinalIdeographicSpaceLocalCount?: number;
-  paragraphFinalIdeographicSpaceCount?: number;
-  paragraphFinalIdeographicSpaceTailStart?: true;
   /** Zero-advance anchor-character placeholder: contributes run metrics to the
    * line box but paints no glyph. */
   metricOnly?: true;

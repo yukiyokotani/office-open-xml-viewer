@@ -187,67 +187,6 @@ export function prepareBreakQueue(
     }
   }
 
-  // Mark the paragraph-final U+3000 suffix once. A backwards pass avoids the
-  // O(N²) suffix rescans that would result from queue.every/reduce per segment.
-  let paragraphFinalIdeographicSpaceCount = 0;
-  let paragraphFinalIdeographicSpaceTailStartIndex = -1;
-  const markedParagraphFinalTail: Array<
-    Readonly<{
-      index: number;
-      segment: LayoutTextSeg;
-    }>
-  > = [];
-  for (let index = queue.length - 1; index >= 0; index -= 1) {
-    const candidate = queue[index];
-    if (!candidate || !('text' in candidate) || candidate.text.length === 0) break;
-    // `fitText` (§17.3.2.14) and tate-chu-yoko (§17.3.2.10) are indivisible
-    // layout cells. Ruby owns one base/guide pair. Paragraph-final whitespace
-    // may affect how those cells measure, but must never split or clone them.
-    if (
-      candidate.fitTextRegionIndex !== undefined ||
-      candidate.tateChuYoko === true ||
-      rubyCellOf(candidate) !== undefined
-    ) {
-      // buildSegments can split an atomic source run before its U+3000 tail
-      // (ruby is retained only on the first emitted segment). Undo any markers
-      // already assigned to trailing pieces from that same authored run.
-      if (candidate.sourceRunIndex !== undefined) {
-        for (
-          let markedIndex = markedParagraphFinalTail.length - 1;
-          markedIndex >= 0;
-          markedIndex -= 1
-        ) {
-          const marked = markedParagraphFinalTail[markedIndex];
-          if (marked.segment.sourceRunIndex !== candidate.sourceRunIndex) continue;
-          marked.segment.paragraphFinalIdeographicSpaceTail = undefined;
-          marked.segment.paragraphFinalIdeographicSpaceLocalCount = undefined;
-          marked.segment.paragraphFinalIdeographicSpaceCount = undefined;
-          marked.segment.paragraphFinalIdeographicSpaceTailStart = undefined;
-          markedParagraphFinalTail.splice(markedIndex, 1);
-        }
-        paragraphFinalIdeographicSpaceTailStartIndex = markedParagraphFinalTail.at(-1)?.index ?? -1;
-      }
-      break;
-    }
-    const trailingSpaces = /^\u3000+$/u.test(candidate.text);
-    const visibleWithTrailingSpaces = /[^\u3000]\u3000+$/u.test(candidate.text);
-    if (!trailingSpaces && !visibleWithTrailingSpaces) break;
-    const localTrailingCount = trailingSpaces
-      ? [...candidate.text].length
-      : [...candidate.text].reverse().findIndex((character) => character !== '\u3000');
-    paragraphFinalIdeographicSpaceCount += localTrailingCount;
-    candidate.paragraphFinalIdeographicSpaceTail = true;
-    candidate.paragraphFinalIdeographicSpaceLocalCount = localTrailingCount;
-    candidate.paragraphFinalIdeographicSpaceCount = paragraphFinalIdeographicSpaceCount;
-    paragraphFinalIdeographicSpaceTailStartIndex = index;
-    markedParagraphFinalTail.push({ index, segment: candidate });
-    if (visibleWithTrailingSpaces) break;
-  }
-  if (paragraphFinalIdeographicSpaceTailStartIndex >= 0) {
-    const start = queue[paragraphFinalIdeographicSpaceTailStartIndex];
-    if (start && 'text' in start) start.paragraphFinalIdeographicSpaceTailStart = true;
-  }
-
   // Resolve §17.3.2.14 from RAW natural advances at this exact layout scale.
   // The resulting per-gap is folded into segAdvanceWidth below, so the line
   // breaker and paint pen use one width authority. Cached w:spacing is ignored.

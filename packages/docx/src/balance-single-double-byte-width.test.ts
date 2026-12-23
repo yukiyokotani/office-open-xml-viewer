@@ -186,8 +186,6 @@ describe('ECMA-376 §17.15.3.3 single-byte/double-byte width balance', () => {
       .filter((segment): segment is LayoutTextSeg => 'text' in segment)
       .map((segment) => segment.text)
       .join(''))).toEqual(['見出し\u3000\u3000']);
-    expect(segments.some((segment) => segment.paragraphFinalIdeographicSpaceTail === true))
-      .toBe(false);
   });
 
   it('balances two or more authored U+0020 spaces against half an ideographic cell', () => {

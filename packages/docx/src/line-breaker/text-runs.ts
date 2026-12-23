@@ -377,10 +377,6 @@ export function rebaseSeaBreaks(offsets: readonly number[] | undefined, cut: num
 }
 
 
-/**
- * Binary-search the longest prefix of `text` whose rendered width fits in `maxWidth`.
- * Used for CJK overflow splitting.
- */
 /** Extend an accepted split point through IMMEDIATELY FOLLOWING IDEOGRAPHIC
  *  SPACES (U+3000): the fullwidth space belongs to the line it ends, hanging
  *  past the band (JLReq line-end ideographic-space handling — the same
@@ -389,20 +385,10 @@ export function rebaseSeaBreaks(offsets: readonly number[] | undefined, cut: num
  *  where the band is narrower than a single glyph (a one-glyph-wide form
  *  label column). A zero split (whole-run move / kinsoku retraction) is left
  *  untouched. */
-export function extendThroughTrailingIdeographicSpaces(
-  chars: string[],
-  split: number,
-  maximum = Number.POSITIVE_INFINITY,
-): number {
-  if (split <= 0 || maximum <= 0) return split;
-  if (Number.isFinite(maximum) && chars[split - 1] === '\u3000') return split;
-  let s = split;
-  let remaining = maximum;
-  while (s < chars.length && chars[s] === '\u3000' && remaining > 0) {
-    s++;
-    remaining--;
-  }
-  return s;
+export function extendThroughTrailingIdeographicSpaces(chars: string[], split: number): number {
+  let end = split;
+  while (end > 0 && chars[end] === '\u3000') end += 1;
+  return end;
 }
 
 

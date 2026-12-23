@@ -172,9 +172,9 @@ export function runLineBreakerPass(input: LineBreakerPassInput): LayoutLine[] {
   const breakerState = createLineBreakerState(maxWidth, wrapCtx);
   // WORD_COMPRESSED_SPACE_LINE_FIT scope, fixed for the paragraph: only
   // segments acquired under its document gate carry the eligibility. No
-  // Word control measured U+3000, whose hanging and paragraph-final rules
-  // (WORD_IDEOGRAPHIC_SPACE_LINE_END_ALLOWANCE) the observed rule does not
-  // define; a paragraph holding U+3000 keeps this compression rule disabled.
+  // control of that rule holds U+3000, which hangs at a line's end
+  // (WORD_IDEOGRAPHIC_SPACE_LINE_END); a paragraph holding U+3000 keeps this
+  // compression rule disabled.
   breakerState.mixedSpaceEnabled = segs.some(
     (segment) => 'text' in segment
       && (segment.mixedSpaceAverageWidthRatio !== undefined || segment.autoSpaceCompressible === true),
