@@ -28,18 +28,18 @@ import SiteFooter from '../components/SiteFooter.astro';
           <tbody>
             <tr>
               <th>DOCX static JavaScript</th>
-              <td>2,366 KiB</td>
-              <td>648 KiB</td>
+              <td>2,375 KiB</td>
+              <td>718 KiB</td>
             </tr>
             <tr>
               <th>XLSX static JavaScript</th>
-              <td>1,280 KiB</td>
-              <td>337 KiB</td>
+              <td>1,039 KiB</td>
+              <td>330 KiB</td>
             </tr>
             <tr>
               <th>PPTX static JavaScript</th>
-              <td>1,268 KiB</td>
-              <td>333 KiB</td>
+              <td>983 KiB</td>
+              <td>306 KiB</td>
             </tr>
           </tbody>
         </table>
@@ -57,9 +57,9 @@ import SiteFooter from '../components/SiteFooter.astro';
             <tr><th>Configuration</th><th>Raw</th><th>gzip</th></tr>
           </thead>
           <tbody>
-            <tr><th>DOCX viewer, re-bundled</th><td>2,216 KiB</td><td>602 KiB</td></tr>
-            <tr><th>XLSX viewer, re-bundled</th><td>1,208 KiB</td><td>299 KiB</td></tr>
-            <tr><th>PPTX viewer, re-bundled</th><td>1,167 KiB</td><td>293 KiB</td></tr>
+            <tr><th>DOCX viewer, re-bundled</th><td>2,218 KiB</td><td>672 KiB</td></tr>
+            <tr><th>XLSX viewer, re-bundled</th><td>959 KiB</td><td>289 KiB</td></tr>
+            <tr><th>PPTX viewer, re-bundled</th><td>875 KiB</td><td>265 KiB</td></tr>
           </tbody>
         </table>
       </div>
@@ -70,14 +70,20 @@ import SiteFooter from '../components/SiteFooter.astro';
             <tr><th>Configuration</th><th>Raw</th><th>gzip</th></tr>
           </thead>
           <tbody>
-            <tr><th>ChartEx</th><td>31.5 KiB</td><td>10.8 KiB</td></tr>
-            <tr><th>3-D charts</th><td>81.5 KiB</td><td>27.0 KiB</td></tr>
+            <tr><th>ChartEx</th><td>31.5 KiB</td><td>10.9 KiB</td></tr>
+            <tr><th>3-D charts</th><td>81.6 KiB</td><td>27.3 KiB</td></tr>
             <tr><th>Region Map</th><td>168.1 KiB</td><td>57.9 KiB</td></tr>
-            <tr><th>Math adapter</th><td>1.0 KiB</td><td>0.5 KiB</td></tr>
+            <tr><th>Math adapter</th><td>1.0 KiB</td><td>0.6 KiB</td></tr>
             <tr><th>TIFF image codec</th><td>23.1 KiB</td><td>7.8 KiB</td></tr>
+            <tr><th>EMF/WMF pictures</th><td>2.3 KiB</td><td>1.2 KiB</td></tr>
           </tbody>
         </table>
       </div>
+      <p>
+        The EMF/WMF row is for an application that also imports a viewer: the viewers already contain
+        the players. An application that imports only <code>@silurus/ooxml/metafile</code> loads 90 KiB
+        (34 KiB gzip).
+      </p>
       <h2>Loaded on demand</h2>
       <p>
         Part of every format, but outside the static import graph: the classic chart renderer loads
@@ -90,7 +96,7 @@ import SiteFooter from '../components/SiteFooter.astro';
             <tr><th>Configuration</th><th>Raw</th><th>gzip</th></tr>
           </thead>
           <tbody>
-            <tr><th>Classic chart renderer</th><td>396.4 KiB</td><td>121.1 KiB</td></tr>
+            <tr><th>Classic chart renderer</th><td>450.6 KiB</td><td>146.0 KiB</td></tr>
           </tbody>
         </table>
       </div>
@@ -109,13 +115,13 @@ import SiteFooter from '../components/SiteFooter.astro';
             <tr><th>DOC entry (/doc)</th><td>0.6 KiB</td><td>0.4 KiB</td></tr>
             <tr><th>XLS entry (/xls)</th><td>0.5 KiB</td><td>0.3 KiB</td></tr>
             <tr><th>PPT entry (/ppt)</th><td>0.5 KiB</td><td>0.3 KiB</td></tr>
-            <tr><th>Shared source helper</th><td>5.4 KiB</td><td>2.1 KiB</td></tr>
+            <tr><th>Shared source helper</th><td>7.8 KiB</td><td>2.8 KiB</td></tr>
             <tr><th>DOC reader module</th><td>11.0 KiB</td><td>4.2 KiB</td></tr>
             <tr><th>XLS reader module</th><td>10.5 KiB</td><td>4.0 KiB</td></tr>
             <tr><th>PPT reader module</th><td>10.1 KiB</td><td>3.9 KiB</td></tr>
-            <tr><th>DOC reader WASM</th><td>1,358.8 KiB</td><td>547.6 KiB</td></tr>
-            <tr><th>XLS reader WASM</th><td>1,316.3 KiB</td><td>541.0 KiB</td></tr>
-            <tr><th>PPT reader WASM</th><td>1,411.0 KiB</td><td>594.1 KiB</td></tr>
+            <tr><th>DOC reader WASM</th><td>1,427.2 KiB</td><td>577.4 KiB</td></tr>
+            <tr><th>XLS reader WASM</th><td>1,405.4 KiB</td><td>577.4 KiB</td></tr>
+            <tr><th>PPT reader WASM</th><td>1,425.7 KiB</td><td>601.0 KiB</td></tr>
           </tbody>
         </table>
       </div>
@@ -135,12 +141,12 @@ import SiteFooter from '../components/SiteFooter.astro';
             <tr><th>ODP entry (/odp)</th><td>0.6 KiB</td><td>0.4 KiB</td></tr>
             <tr><th>ODS entry (/ods)</th><td>0.6 KiB</td><td>0.4 KiB</td></tr>
             <tr><th>Shared source helper</th><td>6.6 KiB</td><td>2.5 KiB</td></tr>
-            <tr><th>ODT reader module</th><td>9.9 KiB</td><td>3.8 KiB</td></tr>
+            <tr><th>ODT reader module</th><td>9.8 KiB</td><td>3.8 KiB</td></tr>
             <tr><th>ODP reader module</th><td>10.0 KiB</td><td>3.8 KiB</td></tr>
             <tr><th>ODS reader module</th><td>10.1 KiB</td><td>3.8 KiB</td></tr>
-            <tr><th>ODT reader WASM</th><td>1,245.5 KiB</td><td>527.8 KiB</td></tr>
-            <tr><th>ODP reader WASM</th><td>1,417.8 KiB</td><td>557.0 KiB</td></tr>
-            <tr><th>ODS reader WASM</th><td>1,440.8 KiB</td><td>557.7 KiB</td></tr>
+            <tr><th>ODT reader WASM</th><td>1,262.6 KiB</td><td>534.8 KiB</td></tr>
+            <tr><th>ODP reader WASM</th><td>1,431.8 KiB</td><td>562.4 KiB</td></tr>
+            <tr><th>ODS reader WASM</th><td>1,449.7 KiB</td><td>560.3 KiB</td></tr>
           </tbody>
         </table>
       </div>
@@ -151,9 +157,9 @@ import SiteFooter from '../components/SiteFooter.astro';
             <tr><th>Asset</th><th>Raw</th><th>gzip</th></tr>
           </thead>
           <tbody>
-            <tr><th>DOCX parser WASM</th><td>2,339 KiB</td><td>981 KiB</td></tr>
-            <tr><th>XLSX parser WASM</th><td>1,938 KiB</td><td>804 KiB</td></tr>
-            <tr><th>PPTX parser WASM</th><td>2,013 KiB</td><td>808 KiB</td></tr>
+            <tr><th>DOCX parser WASM</th><td>2,475 KiB</td><td>1,044 KiB</td></tr>
+            <tr><th>XLSX parser WASM</th><td>1,947 KiB</td><td>815 KiB</td></tr>
+            <tr><th>PPTX parser WASM</th><td>2,039 KiB</td><td>819 KiB</td></tr>
             <tr><th>MathJax runtime</th><td>3,846 KiB</td><td>1,269 KiB</td></tr>
           </tbody>
         </table>

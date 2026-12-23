@@ -207,6 +207,10 @@ applications need no code change; read the next section before upgrading.
   about ten times as fast (#2804).
 - **PowerPoint:** the answer which font draws a text is kept between slides and
   repaints (#2736).
+- **Download size:** the Excel and PowerPoint entries are smaller, because the
+  built-in font metrics are gone (#2496). The compressed Word entry, the Word
+  parser and the chart renderer, which loads on demand, are larger. The
+  bundle-size page of the site has the numbers.
 
 ### Fixed: Word
 
