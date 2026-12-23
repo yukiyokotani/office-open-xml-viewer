@@ -411,10 +411,12 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** WORD_LINE_END_PUNCTUATION_OVERHANG governs the paragraph's marks. */
     punctuationOverhangs: false,
     justifiedUnitEnd: undefined as LayoutSeg | undefined,
-    /** Every item so far is Latin text whose spaces may narrow. */
+    /** No item so far keeps the line's U+0020 from narrowing. */
     latinLineEligible: true,
     latinLineGaps: [] as LatinLineGap[],
-    /** Sum of the `roomPx` of `latinLineGaps`. */
+    /** The first of `latinLineGaps` after the line's last tab. */
+    latinFirstGap: 0,
+    /** Sum of their `roomPx` from `latinFirstGap` on. */
     latinLineRoomPx: 0,
     /** WORD_COMPRESSED_SPACE_LINE_FIT state of the current line. */
     mixedSpace: createMixedSpaceState(),

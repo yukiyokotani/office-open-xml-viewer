@@ -64,7 +64,7 @@ import {
 } from './text-runs.js';
 import { LINE_FIT_EPSILON_PX, fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
 import { closesLeadingBlank, isTabBoundary, onDemandCandidateCellPx, onDemandCentredEndPx, onDemandLineFacts, onDemandOverhangAdmits, onDemandPrefixFacts, onDemandUnitFacts, settledCompressionPx, trailingLatinWordStart, type OnDemandFacts } from './punctuation-on-demand.js';
-import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, latinSpacesMayNarrow, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, markMayHang, type PassOperationState, latinSpacePieceEligible } from './pass-operations.js';
+import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, endsWithLatinGap, latinSpacesMayNarrow, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, markMayHang, type PassOperationState, latinSpacePieceEligible } from './pass-operations.js';
 
 /** The iterator reads only its declared slice of the explicit pass state. */
 export type BreakOpportunityIteratorContext = Pick<
@@ -500,12 +500,7 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
       ? w - (trimmed ? kernedSpacePair : 0) - strAdvance(s, trimmed)
       : 0;
   s.latinNaturalTrailingSpacePx =
-    trailingSpaceW > 0 &&
-    // The U+0020 after a word, which may be runs of their own.
-    s.latinSpaceCompressionEligible === true && !trimmed.includes(' ') &&
-    (trimmed.length > 0 || /[^ ]/u.test(lineEndCharacter(breakerState.currentLine) ?? ' ')
-      || (breakerState.latinLineGaps.length > 0
-        && breakerState.latinLineGaps.at(-1)!.piece === breakerState.currentLine.at(-1)))
+    trailingSpaceW > 0 && endsWithLatinGap(breakerState, s, trimmed)
       // The pair of the word's last glyph and the space narrows that glyph,
       // not the space (WORD_KERNED_SPACE_PAIRS).
       ? s.textShapeRequest?.kerning === true ? strAdvance(s, s.text.slice(trimmed.length), true) : trailingSpaceW
@@ -663,15 +658,6 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
       context.appendQueuedIdeographicSpaceSegment(s);
       return;
     }
-  }
-
-  // A line whose Latin spaces are narrowed cannot lend that to a segment the
-  // rule does not cover. Its allocation is final, and the segment starts a
-  // fresh line.
-  if (breakerState.latinAppliedPx > 0 && !latinSpacesMayNarrow(context, s)) {
-    if (!endLineBefore(context, s, wForFit, undefined,
-      () => ({ pieces: [{ segment: s, text: s.text }], width: prospectiveWidth }))) breakerState.queue.unshift(s);
-    return;
   }
 
   placeOrSplitText(context, {

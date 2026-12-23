@@ -85,6 +85,7 @@ import {
   hardJoinPrefixEnd,
   legalTextSplitAtOrBefore,
   segAdvanceWidth,
+  effectiveCharacterSpacingPt,
   segmentCharacterGridDeltaPx,
   slicedPunctuationCompressions,
   slicedTextMetadata,
@@ -224,30 +225,51 @@ export interface PassOperationState extends LineBreakerPassInput {
   readonly preparedFloatWrap?: PreparedFloatWrap;
 }
 
-/** WORD_LATIN_INTERWORD_XAVG_FLOOR admits `piece`: Latin text in the measured
- * layouts. Every gap has its own floor, so faces and sizes may differ. */
+/** WORD_LATIN_INTERWORD_XAVG_FLOOR: a line with `piece` may still narrow its
+ * spaces. Every gap has its own floor, so faces, sizes, spacing and scale may
+ * differ; East Asian text puts the line under WORD_COMPRESSED_SPACE_LINE_FIT. */
 export function latinSpacePieceEligible(
   piece: LayoutTextSeg,
   characterGrid: PassOperationState['characterGrid'],
 ): boolean {
-  return piece.latinSpaceCompressionEligible === true &&
-    piece.latinSpaceFloorRatio != null &&
-    piece.fontRoute !== undefined &&
-    !piece.rtl &&
-    !piece.verticalRun &&
-    !piece.tateChuYoko &&
-    (piece.charScale == null || piece.charScale === 1) &&
-    piece.fitTextRegionIndex === undefined &&
+  return piece.script !== 'eastAsia' &&
     (characterGrid?.type !== 'linesAndChars' || piece.widthBalanceGridDeltaFactor === 0.5);
+}
+
+/** The line's last item, anchor characters and mark metrics aside: they have
+ * no advance and no separator, so they neither form nor interrupt a gap. */
+function lastPlacedItem(line: readonly LayoutSeg[]): LayoutSeg | undefined {
+  let index = line.length - 1;
+  while (index >= 0 && isInklessLineItem(line[index]!)) index -= 1;
+  return line[index];
+}
+
+/** The gap the line ends with so far, whose room its next piece settles. */
+function trailingLatinGap({ latinLineGaps, latinFirstGap, currentLine }: PassOperationState['breakerState']): LatinLineGap | undefined {
+  return latinLineGaps.length > latinFirstGap && lastPlacedItem(currentLine) === latinLineGaps.at(-1)!.piece
+    ? latinLineGaps.at(-1) : undefined;
+}
+
+/** WORD_LATIN_INTERWORD_XAVG_FLOOR: the U+0020 that end `piece` form a gap.
+ * They follow a word, which may be runs of its own; beside a picture, a
+ * formula, a tab or fitted text they keep their width. */
+export function endsWithLatinGap(
+  breakerState: PassOperationState['breakerState'], piece: LayoutTextSeg, trimmed: string,
+): boolean {
+  if (piece.latinSpaceCompressionEligible !== true || trimmed.includes(' ')) return false;
+  if (trimmed.length > 0 || trailingLatinGap(breakerState) !== undefined) return true;
+  const before = lastPlacedItem(breakerState.currentLine);
+  return before !== undefined && 'text' in before && before.fitTextRegionIndex === undefined
+    && /[^ ]$/u.test(before.text);
 }
 
 export function performMaterializeLatinSpaceCompression(operationState: PassOperationState): void {
   const { breakerState } = operationState;
-  const { latinAppliedPx: appliedPx, latinAppliedGapCount: count, latinLineGaps: gaps } = breakerState;
+  const { latinAppliedPx: appliedPx, latinAppliedGapCount: count, latinFirstGap } = breakerState;
   if (appliedPx > 0) {
-    const keptPx = roomEverySpaceKeeps(gaps, count, appliedPx);
-    for (let index = 0; index < count; index += 1) {
-      const { piece, roomPx, spaces } = gaps[index]!;
+    const gaps = breakerState.latinLineGaps.slice(latinFirstGap, count);
+    const keptPx = roomEverySpaceKeeps(gaps, gaps.length, appliedPx);
+    for (const { piece, roomPx, spaces } of gaps) {
       const compressionPx = Math.max(0, roomPx - keptPx * spaces);
       piece.measuredWidth -= compressionPx;
       piece.latinSpaceCompressionPx = compressionPx;
@@ -268,13 +290,14 @@ function latinSpaceOverFloorPx(
   return spacePx - spaces * (
     calcEffectiveFontPx(piece, scale) * piece.latinSpaceFloorRatio! * charScaleFactor(piece)
     + segmentCharacterGridDeltaPx(piece, characterGrid, scale)
+    + (effectiveCharacterSpacingPt(piece) + (piece.balancedRunSpacingPt ?? 0)) / 4 * scale
   );
 }
 
 /** What the gap gives up when `followingPairPx` is the pair of its last space
- * and the piece that follows it. */
-const latinGapRoomPx = (gap: LatinLineGap, followingPairPx: number): number =>
-  Math.max(0, gap.overFloorPx + followingPairPx);
+ * and `next`, the piece that follows it. */
+const latinGapRoomPx = (gap: LatinLineGap, next: LayoutTextSeg, followingPairPx: number): number =>
+  next.fitTextRegionIndex === undefined ? Math.max(0, gap.overFloorPx + followingPairPx) : 0;
 
 /** WORD_KINSOKU_TABLES library policy: a line of a pass that may stop
  * (`kinsokuTablesStop`) is unsafe under the tables; its caller lays the
@@ -1753,6 +1776,7 @@ export function performFlush(
   breakerState.justifiedUnitEnd = undefined;
   breakerState.latinLineEligible = true;
   breakerState.latinLineGaps = [];
+  breakerState.latinFirstGap = 0;
   breakerState.latinLineRoomPx = 0;
   breakerState.lineLabelShiftPx = 0;
   breakerState.isFirst = breakerState.isFirst && listLabelOnly;
@@ -2089,6 +2113,7 @@ export function performAddToLine(
   } else {
     breakerState.snapBlock = null;
   }
+  const followedGap = trailingLatinGap(breakerState);
   commitMixedLineItem(breakerState, s, scale);
   if (!breakerState.lineHasInk && !isTopLineInkless(s)) breakerState.lineHasInk = true;
   breakerState.currentWidth += placed.penAdvancePx;
@@ -2103,10 +2128,16 @@ export function performAddToLine(
       ? lineGapModel([gapSegment(operationState, s)], previous, false)
       : lineGapModel(breakerState.currentLine.map(item => gapSegment(operationState, item)), undefined, false);
   }
-  if ('text' in s && latinSpacePieceEligible(s, operationState.characterGrid)) {
-    const followedGap = breakerState.latinLineGaps.at(-1);
-    if (followedGap !== undefined && followedGap.piece === breakerState.currentLine.at(-2)) {
-      followedGap.roomPx = latinGapRoomPx(followedGap, placed.seamPairPx);
+  if ('isTab' in s) {
+    // Only the spaces after a line's last tab give way.
+    materializeLatinSpaceCompression();
+    breakerState.latinFirstGap = breakerState.latinLineGaps.length;
+    breakerState.latinLineRoomPx = 0;
+  } else if (!('text' in s) || isInklessLineItem(s)) {
+    // A picture or formula fixes the spaces beside it, not those of the line.
+  } else if (latinSpacePieceEligible(s, operationState.characterGrid)) {
+    if (followedGap !== undefined) {
+      followedGap.roomPx = latinGapRoomPx(followedGap, s, placed.seamPairPx);
       breakerState.latinLineRoomPx += followedGap.roomPx;
     }
     if (s.latinNaturalTrailingSpacePx !== undefined) {
@@ -2118,9 +2149,7 @@ export function performAddToLine(
         roomPx: 0,
       });
     }
-  } else if (!(operationState.isJustified && isInklessLineItem(s))) {
-    // In a justified line an anchor character or paragraph-mark metric has no
-    // advance or separator, so it neither forms nor interrupts a gap.
+  } else {
     materializeLatinSpaceCompression();
     breakerState.latinLineEligible = false;
   }
@@ -2690,7 +2719,7 @@ export function latinSpacesMayNarrow(
     widthPolicy === 'bounded' &&
     characterGrid?.type !== 'snapToChars' &&
     breakerState.latinLineEligible &&
-    breakerState.latinLineGaps.length > 0 &&
+    breakerState.latinLineGaps.length > breakerState.latinFirstGap &&
     latinSpacePieceEligible(next, characterGrid);
 }
 
@@ -2701,11 +2730,11 @@ export function performFitLatinSpaces(
 ): boolean {
   const { breakerState, availW, fitsMeasuredWidth, strNaturalAdvance } = operationState;
   if (!latinSpacesMayNarrow(operationState, next)) return false;
-  const lastGap = breakerState.latinLineGaps.at(-1)!;
+  const lastGap = trailingLatinGap(breakerState);
   // More spaces of the gap that ends the line hang with it.
-  if (lastGap.piece === breakerState.currentLine.at(-1) && trailingSpaceCount(next.text) === next.text.length) return true;
-  const roomPx = breakerState.latinLineRoomPx + (lastGap.piece === breakerState.currentLine.at(-1)
-    ? latinGapRoomPx(lastGap, next.leadingWordBoundaryPx ?? 0) : 0);
+  if (lastGap !== undefined && trailingSpaceCount(next.text) === next.text.length) return true;
+  const roomPx = breakerState.latinLineRoomPx + (lastGap !== undefined
+    ? latinGapRoomPx(lastGap, next, next.leadingWordBoundaryPx ?? 0) : 0);
   if (roomPx <= 0) return false;
   const restored = breakerState.latinAppliedPx;
   const required = Math.max(0, breakerState.currentWidth + restored + nextFitWidth - availW());
