@@ -628,7 +628,7 @@ describe('authored radial and bubble geometry', () => {
     const geometry = pieGeometry(rec.arcs);
     expect(geometry.cx).toBeCloseTo(RECT.w * 0.3);
     expect(geometry.cy).toBeCloseTo(RECT.h * 0.5);
-    expect(geometry.outerR).toBeCloseTo(Math.min(RECT.w * 0.4, RECT.h * 0.6) * 0.42);
+    expect(geometry.outerR).toBeCloseTo(Math.min(RECT.w * 0.4, RECT.h * 0.6) / 2);
   });
 
   it('applies Office\'s bounded bubbleScale curve to the shorter plot dimension', () => {

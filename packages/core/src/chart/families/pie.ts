@@ -24,7 +24,7 @@ import {
   type DataLabelTextStyle,
 } from '../data-label-style.js';
 
-import { computeChartFrame, chartTextFontSizePx } from '../layout.js';
+import { computeChartFrame, chartTextFontSizePx, plotAreaSizeAuthored, type ChartFrame } from '../layout.js';
 
 import { planOfPieSecondaryIndices } from '../of-pie.js';
 
@@ -51,7 +51,7 @@ import { chartFontFamily } from '../shared/fonts.js';
 import { drawLegendSwatch, createDataLabelLegendKeyResolver, LEGEND_SWATCH_TEXT_GAP, legendSwatchWidths, legendSwatchHeight, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import type { DataLabelLegendKey } from '../shared/legend.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
-import { customRichDataLabelOptions, drawBoundedDataLabelText } from '../shared/data-labels.js';
+import { customRichDataLabelOptions, dataLabelHasContent, drawBoundedDataLabelText } from '../shared/data-labels.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleLeaderLine } from '../shared/style-roles.js';
 import { dashPatternForPreset } from '../shared/geometry.js';
 import { paintClassicDataPointPath, paintClassicDataPointRect } from '../shared/chartex-style.js';
@@ -66,6 +66,40 @@ function pieCategoriesNumeric(chart: ChartModel, series: ChartSeries): boolean |
   return series.categories && series.categories.length > 0
     ? series.categoriesNumeric
     : sharedCategoriesNumeric(chart.categoriesNumeric, series);
+}
+
+/**
+ * Office's automatic circle keeps this distance in pt to the chart edges, the
+ * title band and the legend band. Labels that may stand outside the pie, or on a
+ * ring, first take an eighth of the room, whatever their size; one label placed
+ * inside keeps the full room. ECMA-376 leaves the automatic layout to the
+ * application (§21.2.2.88). Measured in PDFs of Word, PowerPoint and Excel,
+ * charts 160 to 600 pt wide and 108 to 360 pt high.
+ */
+const PIE_MARGIN_PT = 11;
+const PIE_LABEL_SHARE = 1 / 8;
+
+/** The plot area of a pie: the circle, or both plots of a pie of pie, touches
+ *  its sides. An authored size (§21.2.2.88) is this area itself. */
+function piePlotArea(
+  chart: ChartModel, frame: ChartFrame, rings: readonly ChartSeries[], ptToPx: number,
+): ChartRect {
+  const { px0, py0, pw, ph } = frame.plotRect;
+  if (plotAreaSizeAuthored(chart, frame)) return { x: px0, y: py0, w: pw, h: ph };
+  const positions = rings.flatMap(series => {
+    const overrides = indexPointOverrides(series.dataLabelOverrides);
+    return series.values.flatMap((_, idx) => {
+      const override = overrides.get(idx);
+      // A legend key alone is no label.
+      return dataLabelHasContent(chart, series, idx, { idx, text: '', ...override, showLegendKey: false })
+        ? [override?.position ?? series.seriesDataLabels?.position] : [];
+    });
+  });
+  const share = positions.length > 0 && positions.every(p => p !== 'ctr' && p !== 'inEnd')
+    ? PIE_LABEL_SHARE : 0;
+  const dx = pw * share / 2 + PIE_MARGIN_PT * ptToPx;
+  const dy = ph * share / 2 + PIE_MARGIN_PT * ptToPx;
+  return { x: px0 + dx, y: py0 + dy, w: pw - 2 * dx, h: ph - 2 * dy };
 }
 
 interface OfPiePoint {
@@ -113,7 +147,7 @@ export function renderOfPieChart(
   const frame = computeChartFrame(chart, r.x, r.y, r.w, r.h, ptToPx, {
     titleBand,
     legendReserve: legend,
-    radialGapFrac: 0.02,
+    radialGapFrac: 0,
     honorPlotAreaManualLayout: true,
   });
   drawChartTitleForLayout(
@@ -121,25 +155,25 @@ export function renderOfPieChart(
     r.y + titleBand.topPad, titleBand.fontPx, titleBand.lines,
   );
   const { px0, py0, pw, ph } = frame.plotRect;
-  if (!(pw > 0) || !(ph > 0)) {
+  const area = piePlotArea(chart, frame, [source], ptToPx);
+  if (!(area.w > 0) || !(area.h > 0)) {
     drawLegendForLayout(
       ctx, legendChart, legend, r.x, r.y, r.w, r.h, px0, py0, pw, ph, frame.title.bandH + 2, ptToPx,
     );
     return;
   }
-  paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
+  paintPlotAreaFrame(ctx, chart, area.x, area.y, area.w, area.h, ptToPx, shapeRotationDeg);
   const options = chart.ofPie;
   const sizeRatio = Math.max(0.05, Math.min(2, (options?.secondPieSizePercent ?? 75) / 100));
   const isBar = options?.type === 'bar';
   // The split, secondPieSize and gapWidth follow §21.2.2.126 ofPieChart. The
   // rest was read from PowerPoint control exports: gapWidth is a percentage of
   // the primary radius, halved for bar-of-pie; the bar is one secondary radius
-  // wide and starts right after the gap; the whole group is centred. The 44 %
-  // height / 90 % width fit is library policy.
+  // wide and starts right after the gap; the whole group is centred.
   const gapUnits = Math.max(0, options?.gapWidthPercent ?? 100) / (isBar ? 200 : 100);
   const detailUnits = isBar ? sizeRatio : 2 * sizeRatio;
   const groupUnits = 2 + gapUnits + detailUnits;
-  const mainRadius = Math.min(ph * 0.44 / Math.max(1, sizeRatio), pw * 0.9 / groupUnits);
+  const mainRadius = Math.min(area.h / 2 / Math.max(1, sizeRatio), area.w / groupUnits);
   const detailRadius = mainRadius * sizeRatio;
   if (!(mainRadius > 0) || !(detailRadius > 0)) return;
   const mainCx = px0 + (pw - groupUnits * mainRadius) / 2 + mainRadius;
@@ -304,26 +338,35 @@ export function renderPieChart(
   const frame = computeChartFrame(chart, x, y, w, h, ptToPx, {
     titleBand,
     legendReserve: pieLeg,
-    radialGapFrac: 0.02,
+    radialGapFrac: 0,
     honorPlotAreaManualLayout: true,
   });
   const titleH = titleBand.bandH;
   drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
 
   const { px0: plotLeft, py0: plotTop, pw, ph } = frame.plotRect;
-  // A title band grown by authored lines can exhaust a small frame; paint no
-  // plot into a non-positive rectangle, as the cartesian families do.
-  if (!(pw > 0) || !(ph > 0)) {
+  // Concentric rings. Doughnut plots EVERY series as a ring (outermost =
+  // series[0]); pie plots only series[0].
+  const rings = isDoughnut ? chart.series : [s];
+  const pointOverridesBySeries = new Map(
+    rings.map(series => [series, indexPointOverrides(series.dataPointOverrides)] as const),
+  );
+  const area = piePlotArea(chart, frame, rings, ptToPx);
+  const plotR = Math.min(area.w, area.h) / 2;
+  // Pulling out the whole series shrinks the circle, pulling out one point does
+  // not (the same PDFs).
+  const outerR = plotR / (1 + (s.explosion ?? 0) / 100);
+  // Title and legend can exhaust a small frame; paint no plot then, as the
+  // cartesian families do.
+  if (!(outerR > 0)) {
     drawLegendForLayout(ctx, legendChart, pieLeg, x, y, w, h, plotLeft, plotTop, pw, ph, titleH + 2, ptToPx);
     return;
   }
-  paintPlotAreaFrame(
-    ctx, chart, plotLeft, plotTop, pw, ph, ptToPx, shapeRotationDeg,
-  );
   const cx2 = frame.center.cx;
   const cy2 = frame.center.cy;
-  // Pie radius (42 % of the plot): library policy from the initial renderer (#11).
-  const outerR = Math.min(pw, ph) * 0.42;
+  paintPlotAreaFrame(
+    ctx, chart, cx2 - plotR, cy2 - plotR, plotR * 2, plotR * 2, ptToPx, shapeRotationDeg,
+  );
 
   // §21.2.2.52 firstSliceAng: the first slice begins `firstSliceAngle` degrees
   // clockwise from 12 o'clock. Canvas 0 rad points right (+x) and its angles
@@ -338,14 +381,8 @@ export function renderPieChart(
   // no hole (innerR = 0).
   const holePct = isDoughnut ? Math.max(1, Math.min(90, chart.holeSize ?? 50)) : 0;
 
-  // Concentric rings. Doughnut plots EVERY series as a ring (outermost =
-  // series[0]); pie plots only series[0]. The band from the hole radius to the
-  // outer radius is split evenly across the rings. A single-series doughnut is
-  // byte-identical to the prior single-ring geometry.
-  const rings = isDoughnut ? chart.series : [s];
-  const pointOverridesBySeries = new Map(
-    rings.map(series => [series, indexPointOverrides(series.dataPointOverrides)] as const),
-  );
+  // The band from the hole radius to the outer radius is split evenly across
+  // the rings.
   const innerR = outerR * (holePct / 100);
   const ringBand = (outerR - innerR) / rings.length;
 
@@ -356,10 +393,34 @@ export function renderPieChart(
   // interpretation is a de-facto Office convention (the Point Explosion UI
   // slider), not a spec-mandated range (see `ChartDataPointOverride.explosion`
   // in types/chart.ts). Absent / zero explosion → no offset (byte-stable).
-  const explodeOffset = (ser: ChartSeries, i: number): number => {
+  // Office takes the largest whole percentage up to it that leaves the corners
+  // of the slice, the middle of its arc and the right, bottom and left of the
+  // circle in the chart. It does not look at the top of the circle inside a
+  // slice across 12 o'clock (72 slices in a PDF of PowerPoint).
+  const explodeOffset = (ser: ChartSeries, i: number, mid: number, slice: number): number => {
     const e = pointOverridesBySeries.get(ser)?.get(i)?.explosion ?? ser.explosion ?? 0;
-    return e > 0 ? (e / 100) * outerR : 0;
+    if (!(e > 0)) return 0;
+    const top = -Math.PI / 2;
+    const start = top + ((mid - slice / 2 - top) % (2 * Math.PI));
+    const dx = Math.cos(mid);
+    const dy = Math.sin(mid);
+    const roomX = dx > 0 ? x + w - cx2 : cx2 - x;
+    const roomY = dy > 0 ? y + h - cy2 : cy2 - y;
+    let limit = e;
+    for (const a of [
+      start, mid, start + slice,
+      ...[0, Math.PI / 2, Math.PI].filter(q => q > start && q < start + slice),
+    ]) {
+      if (Math.abs(dx) > 1e-9) {
+        limit = Math.min(limit, (roomX / outerR - Math.cos(a) * Math.sign(dx)) / Math.abs(dx) * 100);
+      }
+      if (Math.abs(dy) > 1e-9) {
+        limit = Math.min(limit, (roomY / outerR - Math.sin(a) * Math.sign(dy)) / Math.abs(dy) * 100);
+      }
+    }
+    return Math.max(0, limit < e ? Math.floor(limit) : e) / 100 * outerR;
   };
+  const sliceOffsets: number[] = [];
 
   // The legacy `showDataLabels` percent label (drawn INLINE per slice on the
   // outer ring, exactly as before) is used only when the series has no rich
@@ -401,7 +462,8 @@ export function renderPieChart(
       const color = pieSliceColor(i, rs, chart.varyColors !== false, ring);
       const point = pointOverridesBySeries.get(rs)?.get(i);
       const midAngle = angle + slice / 2;
-      const off = explodeOffset(rs, i);
+      const off = explodeOffset(rs, i, midAngle, slice);
+      if (ring === 0) sliceOffsets[i] = off;
       const ox = off > 0 ? Math.cos(midAngle) * off : 0;
       const oy = off > 0 ? Math.sin(midAngle) * off : 0;
       const fillDecision = classicDataPointFillDecision(chart, rs, point, styleIndex, i);
@@ -474,7 +536,7 @@ export function renderPieChart(
       cx2, cy2, outerR, outerRingInnerR, startAngle, dLblFont, ptToPx,
       plotLeft, plotTop, pw, ph,
       x, y, w, h,
-      vals.map((_, index) => explodeOffset(s, index)),
+      sliceOffsets,
       shapeRotationDeg,
       labelRoom,
     );

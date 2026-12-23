@@ -17299,7 +17299,7 @@ describe('CH8 — pie / doughnut geometry', () => {
       series: [series({
         name: 'S',
         values: [30, 45, 25],
-        dataPointOverrides: [{ idx: 1, explosion: 40 }],
+        dataPointOverrides: [{ idx: 1, explosion: 5 }],
       })],
     }), RECT, 1);
     // Every wedge shares the pie center EXCEPT the exploded one, whose arc
@@ -17319,7 +17319,7 @@ describe('CH8 — pie / doughnut geometry', () => {
       expect(a.x).toBeCloseTo(trueCenter.x, 6);
       expect(a.y).toBeCloseTo(trueCenter.y, 6);
     }
-    // Slice 1 (idx 1, explosion 40): §21.2.2.61 explosion, interpreted (de facto,
+    // Slice 1 (idx 1, explosion 5): §21.2.2.61 explosion, interpreted (de facto,
     // see ChartDataPointOverride.explosion) as a percentage of the outer radius
     // the slice is displaced outward along its own mid-angle.
     // Values [30, 45, 25] over 2π starting at -π/2 (12 o'clock, clockwise) put
@@ -17329,16 +17329,117 @@ describe('CH8 — pie / doughnut geometry', () => {
     const slice0Frac = 30 / total;
     const slice1Frac = 45 / total;
     const midAngle = startAngle + slice0Frac * 2 * Math.PI + (slice1Frac * 2 * Math.PI) / 2;
-    const expectedOffset = 0.4 * outerR;
+    const expectedOffset = 0.05 * outerR;
     const expectedX = trueCenter.x + Math.cos(midAngle) * expectedOffset;
     const expectedY = trueCenter.y + Math.sin(midAngle) * expectedOffset;
     const slice1Arc = rec.arcs.find(a => Math.abs(a.x - trueCenter.x) > 1 || Math.abs(a.y - trueCenter.y) > 1);
     expect(slice1Arc).toBeDefined();
     expect(slice1Arc?.x).toBeCloseTo(expectedX, 4);
     expect(slice1Arc?.y).toBeCloseTo(expectedY, 4);
-    // Displacement magnitude is exactly 40% of the outer radius.
+    // Displacement magnitude is exactly 5% of the outer radius.
     const dist = Math.hypot((slice1Arc?.x ?? 0) - trueCenter.x, (slice1Arc?.y ?? 0) - trueCenter.y);
     expect(dist).toBeCloseTo(expectedOffset, 4);
+  });
+
+  describe('automatic circle', () => {
+    const circle = (over: Partial<ChartModel>, w: number, h: number, ptToPx = 1): RingArc => {
+      const rec = ringRecordingCtx();
+      renderChart(rec.ctx, pieModel(over), { x: 0, y: 0, w, h }, ptToPx);
+      return rec.arcs.reduce((a, b) => (b.r > a.r ? b : a));
+    };
+    const labelled = (position?: string, over: Partial<ChartSeries> = {}): Partial<ChartModel> => ({
+      series: [series({
+        name: 'S', values: [30, 45, 25],
+        seriesDataLabels: { showVal: true, showCatName: false, showSerName: false, showPercent: false, position },
+        ...over,
+      })],
+    });
+
+    // Radii in PDFs of Word.
+    it.each([
+      ['no labels', {}, 360, 216, 97],
+      ['labels at the center', labelled('ctr'), 360, 216, 96.9],
+      ['labels at the inner end', labelled('inEnd'), 216, 144, 60.9],
+      ['labels at the outer end', labelled('outEnd'), 360, 216, 83.4],
+      ['labels at the automatic place', labelled('bestFit'), 600, 360, 146.3],
+      ['labels without a place', labelled(), 160, 120, 41.4],
+      ['a ring with labels', { chartType: 'doughnut', ...labelled() }, 432, 252, 99.1],
+      ['one label outside, the others inside', labelled('inEnd', {
+        dataLabelOverrides: [{ idx: 0, text: '', position: 'outEnd' }],
+      }), 360, 216, 96.9],
+      ['legend keys only', labelled('bestFit', {
+        seriesDataLabels: {
+          showVal: false, showCatName: false, showSerName: false, showPercent: false, showLegendKey: true,
+        },
+      }), 360, 216, 96.9],
+      ['deleted labels', labelled('outEnd', {
+        dataLabelOverrides: [0, 1, 2].map(idx => ({ idx, text: '', deleted: true })),
+      }), 360, 216, 97],
+    ] as Array<[string, Partial<ChartModel>, number, number, number]>)('has the radius of Office: %s', (_, over, w, h, radius) => {
+      const arc = circle(over, w, h);
+      expect(Math.abs(arc.r - radius)).toBeLessThan(0.2);
+      expect([arc.x, arc.y]).toEqual([w / 2, h / 2]);
+      expect(circle(over, w * 2, h * 2, 2).r).toBeCloseTo(arc.r * 2);
+    });
+
+    it('stands 11 pt below the title and inside the legend band', () => {
+      const plain = circle({}, 360, 216);
+      const titled = circle({ title: 'T', titleFontSizeHpt: 1400 }, 360, 216);
+      expect(titled.y + titled.r).toBeCloseTo(plain.y + plain.r);
+      expect(titled.r).toBeLessThan(plain.r);
+      const legend = circle({ showLegend: true, legendPos: 'b' }, 360, 216);
+      expect(legend.y - legend.r).toBeCloseTo(11);
+      expect(legend.r).toBeLessThan(plain.r);
+    });
+
+    it('paints the plot area as the square around the circle', () => {
+      const boxes: number[][] = [];
+      const { ctx } = ringRecordingCtx();
+      renderChart(new Proxy(ctx, {
+        get: (target, key) => key === 'fillRect'
+          ? (...box: number[]) => { boxes.push(box); }
+          : Reflect.get(target, key),
+        set: (target, key, value) => Reflect.set(target, key, value),
+      }), pieModel({ plotAreaBg: 'E2EFDA' }), { x: 0, y: 0, w: 360, h: 216 }, 1);
+      expect(boxes).toContainEqual([83, 11, 194, 194]);
+    });
+
+    it.each(['inner', 'outer'] as const)('fills an authored %s plot size, with and without labels', layoutTarget => {
+      const plotAreaManualLayout = {
+        layoutTarget, xMode: 'edge' as const, yMode: 'edge' as const, x: 0.1, y: 0.1, w: 0.5, h: 0.7,
+      };
+      for (const over of [{}, labelled('outEnd')]) {
+        expect(circle({ ...over, plotAreaManualLayout }, 360, 216).r).toBeCloseTo(75.6);
+      }
+    });
+
+    it('shrinks when the whole series is pulled out, not for one point', () => {
+      // Radii in a PDF of Word for 10, 25, 50 and 100 percent.
+      for (const [explosion, radius] of [[10, 88.2], [25, 77.5], [50, 64.6], [100, 48.4]]) {
+        const { r } = circle({ series: [series({ name: 'S', values: [3, 2, 4], explosion })] }, 360, 216);
+        expect(Math.abs(r - radius)).toBeLessThan(0.2);
+      }
+      const point = labelled('ctr', { dataPointOverrides: [{ idx: 0, explosion: 25 }] });
+      expect(circle(point, 360, 216).r).toBeCloseTo(97);
+    });
+
+    // Slice of the first value, start angle, authored and drawn percentage in a
+    // PDF of PowerPoint.
+    it.each([
+      [5, 0, 25, 10], [5, 90, 25, 25], [5, 90, 75, 43], [5, 225, 75, 58],
+      [90, 0, 25, 14], [90, 225, 75, 43], [240, 0, 25, 20], [240, 90, 75, 11],
+      [240, 225, 25, 14], [350, 0, 75, 10], [350, 225, 75, 43],
+    ])('keeps a slice of %i degrees from %i pulled out by %i percent in the chart', (slice, start, authored, drawn) => {
+      const { arcs, ctx } = ringRecordingCtx();
+      renderChart(ctx, pieModel({
+        firstSliceAngle: start,
+        series: [series({
+          name: 'S', values: [slice, 360 - slice], dataPointOverrides: [{ idx: 0, explosion: authored }],
+        })],
+      }), { x: 0, y: 0, w: 308, h: 236.923 }, 1);
+      const [moved] = arcs;
+      expect(Math.hypot(moved.x - 154, moved.y - 236.923 / 2) / moved.r * 100).toBeCloseTo(drawn);
+    });
   });
 
   it('uses series explosion as the default and lets a point override it', () => {

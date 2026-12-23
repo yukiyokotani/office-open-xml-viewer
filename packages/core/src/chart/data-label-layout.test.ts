@@ -403,6 +403,11 @@ describe('places of pie labels', () => {
     const moved = place('bestFit', 322, 7, 19.4, 16.8, placed, 0, 92.6, chart, layout);
     expect([moved.x, moved.y]).toEqual([expect.closeTo(alone.x - 30.8), expect.closeTo(alone.y)]);
     expect(placed.size).toBe(1);
+    // PowerPoint: a name of two lines on a slice of 7 degrees, the chart's edge above it.
+    const above = (offset?: ChartManualLayout) =>
+      place('bestFit', 356.4, 7.2, 65.3, 25.7, undefined, 0, 83.4, { x: -180, y: -108, w: 360, h: 216 }, offset);
+    expect(above().x).toBeLessThan(-40);
+    expect(Math.abs(above({ ...layout, x: 0 }).x + 11.8)).toBeLessThan(1);
   });
 
   it('places an automatic label that is wider than the pie', () => {

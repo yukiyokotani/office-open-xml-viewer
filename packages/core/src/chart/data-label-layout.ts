@@ -165,14 +165,15 @@ function officeSliceLabelCentre(
       (inner + part * (px * dx + py * dy)) * Math.sin(sweep / 2)
         >= part * Math.abs(py * dx - px * dy) * Math.cos(sweep / 2));
   if (fits(1)) return place(at(inner));
-  // Outside, the edge of the room moves the label along the rim of the pie.
+  // Outside, the edge of the room moves the label along the rim of the pie. An
+  // authored offset counts from the place before that (one label of PowerPoint).
   const outside = (turn: number, out: number): { x: number; y: number } => {
     let { x, y } = beside(1.01 * radius + out, turn);
     const held = clamp(y, room.y + h / 2, Math.max(room.y + h / 2, room.y + room.h - h / 2));
     if (held !== y) {
       y = held;
       const near = Math.max(0, Math.abs(y - cy) - h / 2);
-      if (near < radius) {
+      if (near < radius && !moved) {
         x = cx + Math.sign(Math.cos(angle + turn))
           * Math.max(Math.abs(x - cx), w / 2 + Math.sqrt(radius ** 2 - near ** 2));
       }
