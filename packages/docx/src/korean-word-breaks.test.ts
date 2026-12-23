@@ -66,6 +66,10 @@ describe('WORD_KOREAN_WORD_BREAKS', () => {
     expect(set(4, r('ab 漢字', KO) + r('漢字漢', JA))).toBe('ab/漢字漢字/漢');
     // Hangul of a Japanese run goes on with the Korean word before it.
     expect(set(5, r('ab 漢字', KO) + r('가나', JA))).toBe('ab/漢字가나');
+    // A zero width space at a seam is a break as inside a run.
+    for (const parts of [['가나\u200b다라마 바'], ['가나\u200b', '다라마 바']]) {
+      expect(set(5, runs(parts))).toBe('가나\u200b/다라마 바');
+    }
   });
 
   it('cuts a word wider than its line at the last character that fits, whatever leads the next line', () => {
