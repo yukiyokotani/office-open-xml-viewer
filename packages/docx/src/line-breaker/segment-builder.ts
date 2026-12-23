@@ -4,7 +4,6 @@ import { compatOf } from '../layout/compat-profile.js';
 import { joinsCursively, rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
 import { ownSourceCursor } from './source-cursor.js';
-import { bidiClass } from '@silurus/ooxml-core/internal/bidi-line';
 import { acquireNativeSourceUnits, eligibleNativeSourceText } from './native-source-units.js';
 import { revisionIsOmitted } from '../layout/revision-visibility.js';
 import { trackChangeMarkup } from '../layout/track-changes.js';
@@ -76,7 +75,8 @@ import {
   isRtlBidiLang,
   resolveFieldText,
   splitByEastAsia,
-  splitDigitGroups,
+  digitSlices,
+  type DigitSlice,
   splitSmallCapsCase,
   splitTextForLayout,
   isWordGlueCodeUnit,
@@ -457,9 +457,8 @@ export function appendTextPiece(
   // shares the Latin (non-cs) toggles, so only the family differs.
   const eaFontFamily = r.fontFamilyEastAsia ?? base.fontFamily;
 
-  // WORD_RTL_DIGITS: in an rtl-marked run, unless its bidi language keeps
-  // them European.
-  const digitsAsAN = r.rtl === true && isRtlBidiLang(r.langBidi, true);
+  // WORD_RTL_DIGITS: whether the bidi language has Arabic numbers.
+  const digitsAsAN = forceCs && isRtlBidiLang(r.langBidi, r.rtl === true);
 
   const emissionState: SegmentEmissionState = {
     base,
@@ -474,8 +473,8 @@ export function appendTextPiece(
     languageRangeRuns: undefined,
     shapeLanguageRanges: undefined,
     crossesLanguageRanges: false,
-    bidiDigitRun: r.rtl === true,
-    digitsAfterLatin: false,
+    lastLetter: undefined,
+    digitGroup: false,
     effectiveVertAlign,
     effectivePosition,
     effectiveCharacterSpacing,
@@ -599,24 +598,16 @@ export function appendTextPiece(
     const displayText = base.allCaps || base.smallCaps ? piece.text.toUpperCase() : piece.text;
     for (const word of splitTextForLayout(displayText)) {
       if (forceCs) {
-        // When the run's digits are AN-classified, split a token into maximal
-        // digit-groups and the surrounding separators so the per-line bidi pass
-        // (which reorders at SEGMENT granularity) can place the groups in Word's
-        // order — e.g. "28-02-2026" → segments [28][-][02][-][2026] reordered to
-        // 2026-02-28. Canvas only reorders WITHIN a fillText using EN semantics,
-        // so a single-segment date would otherwise stay 28-02-2026.
-        // (w:bidi is per language range of a sequence: each stretch of the
-        // word follows the digit class of its own range.)
-        if (!emissionState.languageRanges) {
-          // No language ranges: the run's own digit class, no part list.
-          if (emissionState.digitsAsAN) {
-            for (const slice of splitDigitGroups(word)) emit(slice, 'cs');
-          } else {
-            emit(word, 'cs');
-          }
+        // Arabic numbers are segments of their own, so that the per-line bidi
+        // pass can place them (digitSlices).
+        if (!emissionState.languageRanges && !emissionState.digitsAsAN) {
+          emit(word, 'cs');
           continue;
         }
-        for (const slice of bidiDigitSlices(emissionState, word)) emit(slice, 'cs');
+        for (const slice of bidiDigitSlices(emissionState, word)) {
+          emissionState.digitGroup = slice.group;
+          emit(slice.text, 'cs');
+        }
       } else {
         // Mixed Arabic+Latin word (no w:rtl / w:cs): split at script boundaries
         // so each side gets its own (cs vs Latin) size and typeface; the non-cs
@@ -1183,7 +1174,9 @@ export function finalizeBuiltSegments(
     // Whitespace on either side of the seam is a wrap boundary; decide it
     // before expanding the previous segment into code points.
     if (/\s$/u.test(prev.text) || /^\s/u.test(cur.text)) continue;
-    if (uax14SeamJoins(prev.text, cur.text, [...prev.text].at(-1)?.codePointAt(0))) cur.joinPrev = true;
+    // LB13 and LB25 for the slash that digitSlices parts from its numbers.
+    const partedSlash = (cur.digitsAsAN && prev.text === '/') || (prev.digitsAsAN && cur.text === '/');
+    if (partedSlash || uax14SeamJoins(prev.text, cur.text, [...prev.text].at(-1)?.codePointAt(0))) cur.joinPrev = true;
   }
 
   // §17.3.2.14 fitText is a fixed-width, non-wrapping unit. Glue every segment
@@ -1517,12 +1510,10 @@ interface SegmentEmissionState {
   /** The piece being emitted crosses language ranges: its shape request
    * carries them, and the text service shapes it range by range. */
   crossesLanguageRanges: boolean;
-  /** Whether the run's digits may take the AN class (rtl-marked): its w:bidi
-   * language then decides {@link digitsAsAN}. */
-  readonly bidiDigitRun: boolean;
-  /** The last letter emitted so far is a left-to-right one
-   * ({@link takesDigitFont}). */
-  digitsAfterLatin: boolean;
+  /** The last strong letter of the run's text emitted so far (digitSlices). */
+  lastLetter: 'L' | 'R' | 'AL' | undefined;
+  /** The piece being emitted is one Arabic number (digitSlices). */
+  digitGroup: boolean;
   readonly effectiveVertAlign: 'super' | 'sub' | null;
   readonly effectivePosition: number | undefined;
   readonly effectiveCharacterSpacing: number | undefined;
@@ -1551,7 +1542,8 @@ interface SegmentEmissionState {
   readonly csItalic: boolean;
   readonly eaFontFamily: string | null;
   /** Of the piece being emitted (per language range, like {@link r}). */
-  digitsAsAN: boolean;
+  /** Whether the bidi language of the run has Arabic numbers. */
+  readonly digitsAsAN: boolean;
   readonly sourceRunIndex: number;
   readonly sourceFragmentIndex: number | undefined;
   readonly hyperlink: HyperlinkTarget | undefined;
@@ -1576,51 +1568,21 @@ interface SegmentEmissionState {
   readonly scopeContext: { readonly text: string; cursor: number };
 }
 
-/** Whether digits of a run that may class them AN do so under `langBidi`. */
-const bidiDigitsAsAN = (emissionState: SegmentEmissionState, langBidi: string | undefined): boolean =>
-  emissionState.bidiDigitRun && isRtlBidiLang(langBidi, Boolean(emissionState.sequenceRun.rtl));
-
-/** `word`, the next text a forced complex-script run of a sequence with
- * language ranges emits, as the slices to emit apart. Only a maximal digit
- * group whose range classes its digits AN (w:bidi of that range) is a
- * segment of its own, for the per-line bidi pass; everything between such
- * groups is contiguous text, across range seams too, so a seam that changes
- * no digit's class cuts nothing. */
-function bidiDigitSlices(emissionState: SegmentEmissionState, word: string): readonly string[] {
-  const ranges = emissionState.languageRanges!;
+/** `word`, the next text a forced complex-script run emits, as the slices to
+ * emit apart ({@link digitSlices}). In a sequence with language ranges the
+ * w:bidi of its range decides for each digit; everything between numbers is
+ * contiguous text, across range seams too, so a seam that changes no digit's
+ * class cuts nothing. */
+function bidiDigitSlices(emissionState: SegmentEmissionState, word: string): readonly DigitSlice[] {
+  const ranges = emissionState.languageRanges;
+  const rtl = emissionState.sequenceRun.rtl === true;
   const start = emissionState.scopeContext.cursor;
   // The word is located by the run's cursor; text that is not the display
   // text at the cursor keeps the sequence run's class.
-  if (!emissionState.scopeContext.text.startsWith(word, start)) {
-    return emissionState.digitsAsAN ? splitDigitGroups(word) : [word];
-  }
-  // Consecutive ranges of one digit class are one stretch of the word.
-  const stretches: { text: string; digitsAsAN: boolean }[] = [];
-  const end = start + word.length;
-  for (let partStart = start, index = languageRangeIndex(ranges, start); partStart < end; index += 1) {
-    const partEnd = Math.min(end, ranges[index]?.end ?? end);
-    const digitsAsAN = bidiDigitsAsAN(emissionState, ranges[index]?.langBidi);
-    const part = word.slice(partStart - start, partEnd - start);
-    const previous = stretches.at(-1);
-    if (previous && previous.digitsAsAN === digitsAsAN) previous.text += part;
-    else stretches.push({ text: part, digitsAsAN });
-    partStart = partEnd;
-  }
-  const slices: string[] = [];
-  // Whether the last slice is text that following non-group text continues.
-  let open = false;
-  for (const stretch of stretches) {
-    const tokens = stretch.digitsAsAN
-      ? splitDigitGroups(stretch.text).map((text) => ({ text, group: /^[0-9]/u.test(text) }))
-      : [{ text: stretch.text, group: false }];
-    for (const token of tokens) {
-      if (!token.text) continue;
-      if (!token.group && open) slices[slices.length - 1] += token.text;
-      else slices.push(token.text);
-      open = !token.group;
-    }
-  }
-  return slices.length > 0 ? slices : [word];
+  const located = ranges && emissionState.scopeContext.text.startsWith(word, start);
+  return digitSlices(word, emissionState, rtl, located
+    ? (offset) => isRtlBidiLang(ranges[languageRangeIndex(ranges, start + offset)]?.langBidi, rtl)
+    : () => emissionState.digitsAsAN);
 }
 
 /**
@@ -1661,36 +1623,13 @@ function pushRangedSegmentPiece(
   const pieceEnd = context.offset + text.length;
   const range = ranges[index]!;
   const outerRun = emissionState.r;
-  const outerDigitsAsAN = emissionState.digitsAsAN;
   const outerCrossing = emissionState.crossesLanguageRanges;
   emissionState.r = languageRangeRun(emissionState, index);
   emissionState.crossesLanguageRanges = range.end < pieceEnd;
-  // Digits of a piece take the AN class only where every range it lies in
-  // gives it (bidiDigitSlices keeps an AN digit group inside such ranges).
-  let digitsAsAN = bidiDigitsAsAN(emissionState, range.langBidi);
-  for (let next = index + 1; digitsAsAN && next < ranges.length && ranges[next - 1]!.end < pieceEnd; next += 1) {
-    digitsAsAN = bidiDigitsAsAN(emissionState, ranges[next]!.langBidi);
-  }
-  emissionState.digitsAsAN = digitsAsAN;
   pushSegmentPiece(emissionState, text, cs, fontFamily, authoritativeSpan,
     compressCharacterWhitespace, mappedSymbolUnicode, context, true);
   emissionState.r = outerRun;
-  emissionState.digitsAsAN = outerDigitsAsAN;
   emissionState.crossesLanguageRanges = outerCrossing;
-}
-
-/** Whether a complex-script piece of a run with Arabic numbers is a digit group
- * that takes the ascii slot; after a left-to-right letter of the run it does
- * not (WORD_RTL_DIGITS). */
-function takesDigitFont(emissionState: SegmentEmissionState, text: string): boolean {
-  if (/^[0-9]/u.test(text)) return !emissionState.digitsAfterLatin;
-  for (let index = text.length - 1; index >= 0; index -= 1) {
-    const type = bidiClass(text.charCodeAt(index));
-    if (type !== 'L' && type !== 'R' && type !== 'AL') continue;
-    emissionState.digitsAfterLatin = type === 'L';
-    break;
-  }
-  return false;
 }
 
 /** The digit groups of a w:rtl run take the ascii slot's font in the
@@ -1825,8 +1764,8 @@ function pushSegmentPiece(
       compressCharacterWhitespace, mappedSymbolUnicode, substituteContext);
     return;
   }
-  if (cs && emissionState.digitsAsAN && digitRuns.get(emissionState.r)?.run !== emissionState.r
-    && takesDigitFont(emissionState, text)) {
+  if (cs && emissionState.digitGroup && emissionState.sequenceRun.rtl === true
+    && digitRuns.get(emissionState.r)?.run !== emissionState.r) {
     pushDigitSegmentPiece(emissionState, text, authoritativeSpan,
       compressCharacterWhitespace, mappedSymbolUnicode, substituteContext);
     return;
@@ -2221,7 +2160,7 @@ function emitResolvedTextSegment(
     csFontFamily,
     highAnsiFontFamily,
     eaFontFamily,
-    digitsAsAN,
+    digitGroup,
     hyperlink,
     rtl,
     overflowPunctuationEastAsianRun,
@@ -2567,7 +2506,7 @@ function emitResolvedTextSegment(
     revision,
     ...(trackChangesMarkup ? { trackChangesMarkup } : {}),
     rtl,
-    digitsAsAN: digitsAsAN ? true : undefined,
+    digitsAsAN: digitGroup ? true : undefined,
     // §17.3.2.26 declared eastAsia axis — used by text-box line floors and
     // the compatibility-owned useFELayout body metric path.
     eaFloorFamily: resolvedEaFloorFamily,

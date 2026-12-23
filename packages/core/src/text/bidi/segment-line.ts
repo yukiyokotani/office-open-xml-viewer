@@ -16,7 +16,9 @@ export interface SegmentLineBidiOptions {
   isRtlAmbiguous?: (character: string) => boolean;
   /** Internal host HL1 policy: preserve an original CS between numeric
    * effective EN/AN in the complete authored host (§17.3.2.30 / UAX#9 W4),
-   * except a slash beside AN, which Word lets part Arabic numbers.
+   * except a slash beside AN, which Word lets part Arabic numbers, and
+   * an original CS or ES that joins EN to EN or L after a strong L, whose EN
+   * W7 makes L as well.
    * Omitted by ordinary character-only consumers and DrawingML formats. */
   preserveRtlNumericCS?: boolean;
   /** Word paints a whole word slice RTL if any non-space unit is odd-level. */
@@ -70,6 +72,10 @@ function classOverrideForUnit(
   if (digitsAsAN && code >= 0x30 && code <= 0x39) return 'AN';
   return rtlMarked && options.isRtlAmbiguous?.(character) ? 'R' : undefined;
 }
+
+/** Whether the unit at `offset` is EN, or lies in a neighboring piece. */
+const mayBeNumeric = (text: string, offset: number): boolean =>
+  offset < 0 || offset >= text.length || bidiClass(text.charCodeAt(offset)) === 'EN';
 
 /** Exact native UAX#9 Unicode 17 (revision 51, X1-X10/W2-W7/N0-N2/I2/L1-L2)
  * execution certificate, not an alternate bidi policy.
@@ -150,7 +156,8 @@ export function certifyNativeSegmentLineOrder(
       const override = classOverrideForUnit(text[offset], digitsAsAN, rtlMarked, options);
       // A neighboring source piece can complete this numeric context. The
       // intrinsic certificate cannot decide it; canonical assembly must.
-      if (preserveNumericCS && original === 'CS' && override === 'R') return undefined;
+      if (preserveNumericCS && override === 'R' && (original === 'CS'
+        || (original === 'ES' && mayBeNumeric(text, offset - 1) && mayBeNumeric(text, offset + 1)))) return undefined;
       const effective = override ?? original;
       first ??= effective;
       if (offset < contentEnd) lastContent = effective;
@@ -319,7 +326,7 @@ function computeSegmentLineOrder(
   let hasIsolate = false;
   // Allocate only for old R overrides which might be numeric separators.
   // All other/default paths retain the original override construction.
-  let numericCS: number[] | undefined;
+  let numericSeparators: number[] | undefined;
   const isolates = options.isolateDirection
     ? segments.map(segment => {
       const direction = options.isolateDirection!(segment);
@@ -349,13 +356,15 @@ function computeSegmentLineOrder(
       for (let offset = start[i]; offset < end[i]; offset++) {
         const value = classOverrideForUnit(full[offset], digitsAsAN, rtlMarked, options);
         if (value !== undefined) classes[offset] = value;
-        if (value === 'R' && options.preserveRtlNumericCS
-          && bidiClass(full.charCodeAt(offset)) === 'CS') (numericCS ??= []).push(offset);
+        if (value === 'R' && options.preserveRtlNumericCS) {
+          const original = bidiClass(full.charCodeAt(offset));
+          if (original === 'CS' || original === 'ES') (numericSeparators ??= []).push(offset);
+        }
       }
     }
     if (isolate !== undefined && isolates![i + 1] !== isolate) full += '\u2069';
   }
-  if (numericCS) {
+  if (numericSeparators) {
     const numericAt = (offset: number): 'EN' | 'AN' | undefined => {
       if (offset < 0 || offset >= full.length) return undefined;
       const original = bidiClass(full.codePointAt(offset)!);
@@ -364,7 +373,21 @@ function computeSegmentLineOrder(
       const type = original === 'EN' && override?.[offset] === 'AN' ? 'AN' : original;
       return type === 'EN' || type === 'AN' ? type : undefined;
     };
-    for (const offset of numericCS) {
+    // The offsets ascend, so the text is read once.
+    let read = 0;
+    let strong: BidiClass | undefined;
+    const followsL = (offset: number): boolean => {
+      while (read < offset) {
+        const cp = full.codePointAt(read)!;
+        const type = bidiClass(cp);
+        if (type === 'L' || type === 'R' || type === 'AL') strong = type;
+        read += cp > 0xffff ? 2 : 1;
+      }
+      return strong === 'L';
+    };
+    const strongAt = (offset: number): 'L' | undefined =>
+      offset >= 0 && offset < full.length && bidiClass(full.codePointAt(offset)!) === 'L' ? 'L' : undefined;
+    for (const offset of numericSeparators) {
       let previous = offset - 1;
       // Previous numeric code point may be astral. Never classify its low
       // surrogate as an independent source neighbor.
@@ -372,10 +395,16 @@ function computeSegmentLineOrder(
         && full.charCodeAt(previous - 1) >= 0xd800 && full.charCodeAt(previous - 1) <= 0xdbff) previous--;
       const left = numericAt(previous);
       // Numeric membership precedes W2: an EN neighbor may become AN after
-      // an earlier AL. Preserve CS here; the SAME UAX pass decides W2/W4
+      // an earlier AL. Preserve CS and ES here; the SAME UAX pass decides W2/W4
       // matching and subsequent neutral resolution, not this host predicate.
       const right = numericAt(offset + 1);
-      if (left === undefined || right === undefined) continue;
+      if (left !== 'AN' && right !== 'AN' && (left ?? right) !== undefined
+        && (left ?? strongAt(previous)) !== undefined && (right ?? strongAt(offset + 1)) !== undefined
+        && followsL(offset)) {
+        delete override![offset];
+        continue;
+      }
+      if (left === undefined || right === undefined || bidiClass(full.charCodeAt(offset)) === 'ES') continue;
       if (full[offset] === '/' && (left === 'AN' || right === 'AN')) continue;
       delete override![offset];
     }

@@ -1,6 +1,7 @@
 import type { DocxTextRun, FieldRun } from '../types';
 import type { NumberFormat } from '@silurus/ooxml-core';
 import { isCjkBreakChar, isComplexScriptCodePoint, formatOrdinalNumber, parseFieldFormatSwitch, formatDateTimePicture, parseDateTimePictureSwitch, lineBreakClass } from '@silurus/ooxml-core';
+import { bidiClass } from '@silurus/ooxml-core/internal/bidi-line';
 import { scriptSlot, type ParagraphLayoutRun } from '../layout/text.js';
 import { HEBREW_SCRIPT_SUBTAGS, RTL_PRIMARY_SUBTAGS, wordIsTraditionalChinese } from '../layout/line-compatibility.js';
 import { wordNeutralAttachesToActiveScript } from '../layout/script-compatibility.js';
@@ -514,51 +515,70 @@ export function splitByEastAsia(text: string): { text: string; ea: boolean }[] {
 }
 
 
+/** A stretch of a forced complex-script token. `group`: one number whose digits
+ * are Arabic numbers (UAX#9 AN). */
+export interface DigitSlice { readonly text: string; readonly group: boolean }
+
+const isEuropeanDigit = (code: number): boolean => code >= 0x30 && code <= 0x39;
+
 /**
- * Split a token into maximal runs of European digits (U+0030–0039) versus the
- * separators between them, so a date in an AN-classified Arabic run can be
- * reordered group-by-group by the per-line bidi pass (which works at segment
- * granularity). "28-02-2026" → ["28","-","02","-","2026"], which the RTL reorder
- * then enters the right-to-left layout pass.
+ * Split a token of a w:rtl or w:cs run into the numbers whose European digits
+ * are Arabic numbers and the text between them, so that the per-line bidi pass
+ * (which works at segment granularity; canvas reorders with EN semantics within
+ * one fillText) can place a date number by number: "28-02-2026" is
+ * ["28","-","02","-","2026"].
  *
- * EXCEPTION — ECMA-376 relies on UAX#9 W4: a SINGLE common separator (CS) sitting
- * between two numbers of the same type joins them into ONE number. So a decimal /
- * thousands / time separator (`.`, `,`, `:`, NBSP) flanked by European
- * digits on BOTH sides stays inside the digit group: "1234.56", "1,234.56" and
- * "12:34" are one left-to-right number, not three reorderable pieces. (A European
- * separator like `-` is ES, NOT CS, and W4's ES clause is EN-only — these run
- * digits are AN — so a hyphen still splits, preserving the date case.) Splitting
- * a decimal sent "1234.56" through the RTL segment reorder and drew it "56.1234".
- * A slash, which UAX#9 counts as a CS too, splits (WORD_RTL_DIGITS).
+ * `arabicAt` tells whether the w:bidi language at an offset has Arabic numbers.
+ * The last letter before the digits in the run (`state`, kept across tokens)
+ * decides with it (WORD_RTL_DIGITS): in a w:rtl run digits after a Latin letter
+ * are not Arabic numbers, in a w:cs run only digits after an Arabic letter are
+ * (UAX#9 W2).
+ *
+ * UAX#9 W4: a SINGLE common separator (`.`, `,`, `:`, NBSP) between two digits
+ * joins them into ONE number: "1234.56", "1,234.56" and "12:34" stay whole. (A
+ * hyphen is a European separator, which joins EN only, so it splits.) A slash,
+ * which UAX#9 counts as a common separator too, splits in a w:rtl run.
  */
-export function splitDigitGroups(text: string): string[] {
-  const isEuDigit = (c: number) => c >= 0x30 && c <= 0x39;
-  // UAX#9 Common Separator (CS) subset that can join two adjacent numbers (W4).
-  // The last char is NBSP (U+00A0, e.g. a French thousands separator), itself CS;
-  // a plain space is WS and never reaches here (splitTextForLayout breaks on it).
-  const isJoiningCS = (ch: string) =>
-    ch === '.' || ch === ',' || ch === ':' || ch === ' ';
-  const out: string[] = [];
-  let buf = '';
-  let bufDigit: boolean | null = null;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    let isDigit = isEuDigit(ch.charCodeAt(0));
-    // W4: a single CS between two European digits is part of the number — keep it
-    // in the current digit group so the whole number stays one (LTR) segment.
-    if (!isDigit && bufDigit === true && isJoiningCS(ch) && isEuDigit(text.charCodeAt(i + 1))) {
-      isDigit = true;
-    }
-    if (bufDigit === null || isDigit === bufDigit) {
-      buf += ch;
+export function digitSlices(
+  text: string,
+  state: { lastLetter?: 'L' | 'R' | 'AL' },
+  rtl: boolean,
+  arabicAt: (offset: number) => boolean,
+): DigitSlice[] {
+  const slices: DigitSlice[] = [];
+  let start = 0;
+  // Digits after a Latin letter follow that letter, not a later Arabic one.
+  let latinDigits = false;
+  const flush = (end: number): void => {
+    if (end > start) slices.push({ text: text.slice(start, end), group: false });
+    start = end;
+    latinDigits = false;
+  };
+  const digitAt = (offset: number): boolean => isEuropeanDigit(text.charCodeAt(offset)) && arabicAt(offset);
+  const joins = (character: string): boolean => character === '.' || character === ',' || character === ':'
+    || character === '\u00a0' || (character === '/' && !rtl);
+  for (let offset = 0; offset < text.length;) {
+    const code = text.codePointAt(offset)!;
+    if (!isEuropeanDigit(code)) {
+      const type = bidiClass(code);
+      if (type === 'L' || type === 'R' || type === 'AL') {
+        if (latinDigits && type !== 'L') flush(offset);
+        state.lastLetter = type;
+      }
+      offset += code > 0xffff ? 2 : 1;
+    } else if (!(rtl ? state.lastLetter !== 'L' : state.lastLetter === 'AL') || !arabicAt(offset)) {
+      if (rtl && state.lastLetter === 'L') latinDigits = true;
+      offset += 1;
     } else {
-      out.push(buf);
-      buf = ch;
+      flush(offset);
+      do offset += 1;
+      while (digitAt(offset) || (joins(text[offset] ?? '') && digitAt(offset + 1)));
+      slices.push({ text: text.slice(start, offset), group: true });
+      start = offset;
     }
-    bufDigit = isDigit;
   }
-  if (buf.length > 0) out.push(buf);
-  return out.length ? out : [text];
+  if (start < text.length || slices.length === 0) slices.push({ text: text.slice(start), group: false });
+  return slices;
 }
 
 
