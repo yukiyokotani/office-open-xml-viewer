@@ -167,56 +167,44 @@ export function formatCustomNoteNumber(value: number, pattern: string): string {
   return prefix + formatted + suffix;
 }
 
-export function findNearbyFontSize(
+/** The text or field run whose properties stand for those of an item that
+ * carries none (a manual break, an equation without a size): the last one
+ * before `idx`, else the first one after it. */
+function nearbyTextRun(
   runs: readonly ParagraphLayoutRun[],
   idx: number,
-): number {
-  // Look backwards then forwards for a text or field run to get font size
-  for (let i = idx - 1; i >= 0; i--) {
-    const r = runs[i];
-    if (r.type === 'text') return (r as unknown as DocxTextRun).fontSize;
-    if (r.type === 'field') return (r as unknown as FieldRun).fontSize;
-  }
-  for (let i = idx + 1; i < runs.length; i++) {
-    const r = runs[i];
-    if (r.type === 'text') return (r as unknown as DocxTextRun).fontSize;
-    if (r.type === 'field') return (r as unknown as FieldRun).fontSize;
-  }
-  return 10; // pt fallback
+): DocxTextRun | FieldRun | undefined {
+  for (let i = idx - 1; i >= 0; i--) if (isTextRun(runs[i])) return runs[i] as unknown as DocxTextRun | FieldRun;
+  for (let i = idx + 1; i < runs.length; i++) if (isTextRun(runs[i])) return runs[i] as unknown as DocxTextRun | FieldRun;
+  return undefined;
 }
 
+const isTextRun = (run: ParagraphLayoutRun): boolean => run.type === 'text' || run.type === 'field';
 
-/** The {@link findNearbyFontSize} answer for a run index. The first lookup
+/** The {@link nearbyTextRun} answer for a run index. The first lookup
  *  scans directly, as one break needs no table; a second lookup fills a table
  *  in two linear passes, so a paragraph of many breaks stays linear. */
-export function nearbyFontSizeLookup(
+export function nearbyTextRunLookup(
   runs: readonly ParagraphLayoutRun[],
-): (idx: number) => number {
+): (idx: number) => DocxTextRun | FieldRun | undefined {
   let lookups = 0;
-  let sizes: Float64Array | undefined;
+  let nearby: Int32Array | undefined;
   return (idx) => {
-    if (++lookups === 1) return findNearbyFontSize(runs, idx);
-    if (!sizes) {
-      const own = (r: ParagraphLayoutRun): number | undefined =>
-        r.type === 'text' ? (r as unknown as DocxTextRun).fontSize
-          : r.type === 'field' ? (r as unknown as FieldRun).fontSize
-            : undefined;
-      const previous: (number | undefined)[] = new Array(runs.length);
-      let last: number | undefined;
+    if (++lookups === 1) return nearbyTextRun(runs, idx);
+    if (!nearby) {
+      nearby = new Int32Array(runs.length).fill(-1);
+      let last = -1;
       for (let i = 0; i < runs.length; i++) {
-        previous[i] = last;
-        const size = own(runs[i]);
-        if (size !== undefined) last = size;
+        nearby[i] = last;
+        if (isTextRun(runs[i])) last = i;
       }
-      sizes = new Float64Array(runs.length);
-      let next: number | undefined;
+      let next = -1;
       for (let i = runs.length - 1; i >= 0; i--) {
-        sizes[i] = previous[i] ?? next ?? 10; // pt fallback, as findNearbyFontSize
-        const size = own(runs[i]);
-        if (size !== undefined) next = size;
+        if (nearby[i] < 0) nearby[i] = next;
+        if (isTextRun(runs[i])) next = i;
       }
     }
-    return sizes[idx] ?? 10;
+    return runs[nearby[idx]] as unknown as DocxTextRun | FieldRun | undefined;
   };
 }
 

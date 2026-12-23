@@ -320,4 +320,17 @@ describe('the empty line after a final manual break', () => {
       { paragraphMarkFontFacts: { fontFamily: 'Own Face', fontSize: 12, position: 6 } }));
     expect(found.map((line) => line.advancePt)).toEqual([expect.closeTo(14.4, 6), expect.closeTo(17.4, 6)]);
   });
+
+  it('is as high as its character where a line holds only the break', () => {
+    const breakOnly = { type: 'break', breakType: 'line' } as Run;
+    const advances = (runs: Run[], extra: object = {}): number[] => lines(para(runs, extra)).map((line) => line.advancePt);
+    const heights = (...expected: number[]) => expected.map((height) => expect.closeTo(height, 6));
+    // The run beside the break stands for it, the paragraph's font without one.
+    expect(advances([run('ab'), breakOnly, breakOnly, run('cd')])).toEqual(heights(14.4, 14.4, 14.4));
+    expect(advances([breakOnly, run('ab', { fontSize: 24 })])).toEqual(heights(28.8, 28.8));
+    expect(advances([breakOnly, run('ab', { fontSize: 24, position: 6 })])[0]).toBeCloseTo(28.8, 6);
+    expect(advances([breakOnly])).toEqual(heights(14.4, 14.4));
+    expect(advances([breakOnly, breakOnly], mark(24))).toEqual(heights(28.8, 28.8, 28.8));
+    expect(advances([breakOnly, run('ab')], { lineSpacing: { rule: 'auto', value: 1.5, explicit: true } })[0]).toBeCloseTo(21.6, 6);
+  });
 });

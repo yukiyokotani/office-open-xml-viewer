@@ -494,6 +494,11 @@ export function measureParagraph(
     ...environment,
     closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context),
     paragraphHasRuby: context.hasRuby,
+    ...(paragraph.defaultFontSize !== undefined ? { paragraphRun: {
+      fontSize: paragraph.defaultFontSize,
+      fontFamily: paragraph.defaultFontFamily ?? null,
+      fontFamilyEastAsia: paragraph.defaultFontFamilyEastAsia ?? undefined,
+    } } : {}),
     characterSpacingKeepsPunctuationCells:
       wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.alignment),
     punctuationCompressionOnDemand: wordPunctuationOnDemand(
