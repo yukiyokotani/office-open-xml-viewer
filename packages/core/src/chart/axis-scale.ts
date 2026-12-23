@@ -384,11 +384,12 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
     // rounding of the padding: 0.95 - 0.5 * 0.02 is 0.94, not 0.935.
     autoMin = Math.floor(lo / autoMajor + 1e-9) * autoMajor;
     autoMax = Math.ceil(hi / autoMajor - 1e-9) * autoMajor + 0; // no negative zero
-    if (oneEnd && positiveUnit(options.majorUnit) == null) {
-      const length = Math.ceil(spanQuotient(from, to, autoMajor) - 1e-9) * autoMajor;
+    if (oneEnd) {
+      const unit = positiveUnit(options.majorUnit) ?? autoMajor;
+      const length = Math.ceil(spanQuotient(from, to, unit) - 1e-9) * unit;
       autoMin = explicitMin ?? to - length;
       autoMax = explicitMax ?? from + length;
-      if (Math.abs(autoMin) < autoMajor * 1e-9) autoMin = 0;
+      if (Math.abs(autoMin) < unit * 1e-9) autoMin = 0;
     }
     // Large offsets can erase sub-ULP padding/rounding. Keep a finite range
     // containing the data without inventing special offset heuristics.
@@ -402,10 +403,10 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
   // When only a major unit is authored, Excel keeps automatic bounds aligned
   // to that unit.  The previous coarser automatic unit happened to mask this
   // rule for common values; make it explicit now that auto density is finer.
-  const min = explicitMin ?? (authoredMajor == null
+  const min = explicitMin ?? (authoredMajor == null || oneEnd
     ? autoMin
     : Math.floor(autoMin / authoredMajor) * authoredMajor);
-  const max = explicitMax ?? (authoredMajor == null
+  const max = explicitMax ?? (authoredMajor == null || oneEnd
     ? autoMax
     : Math.ceil(autoMax / authoredMajor) * authoredMajor);
   let automaticMajor = autoMajor;

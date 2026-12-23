@@ -546,6 +546,17 @@ describe('planLinearValueAxis (bounded automatic value-axis policy)', () => {
     expect(withMinor.majorTicks.length).toBeGreaterThan(0);
   });
 
+  // Word's first and last label with one authored bound and an authored unit.
+  it.each([
+    [58, 96, { explicitMin: 50 }, 10, 50, 100],
+    [12, 96, { explicitMin: 10 }, 20, 10, 110],
+    [1410, 1710, { explicitMin: 1400 }, 61, 1400, 1766],
+    [-903, -303, { explicitMax: -240 }, 100, -940, -240],
+  ])('counts authored units from the one bound: %d to %d with %o by %d', (dataMin, dataMax, bound, majorUnit, first, last) => {
+    const { majorTicks } = planLinearValueAxis({ dataMin, dataMax, ...bound, majorUnit, axisLenPt: 180, labelLinePt: 11.5 });
+    expect([majorTicks[0], majorTicks.at(-1)]).toEqual([first, last]);
+  });
+
   it('bounds huge and tiny authored units before allocation', () => {
     const tinyOffset = planLinearValueAxis({
       dataMin: 1e12, dataMax: 1e12 + 1e-3, needMinor: true,
