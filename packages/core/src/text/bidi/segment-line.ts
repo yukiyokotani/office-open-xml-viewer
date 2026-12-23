@@ -90,7 +90,8 @@ const mayBeNumeric = (text: string, offset: number): boolean =>
  * Space-only slices have rtl=false but can have level 2: with L pieces present,
  * certify their level-1 anchor only at host start, after an R piece, or where
  * L1 resets them before an actual S tab/end. Tabs are barriers, not strong R.
- * Other space contexts require full resolution. L2 runs on the exact short
+ * Other space contexts, and L pieces that an isolate boundary parts, require
+ * full resolution. L2 runs on the exact short
  * anchor vector; the all-R case retains its direct descending order.
  * Only synchronous acquisition memo misses opt in; no result cache lives here.
  */
@@ -193,6 +194,8 @@ export function certifyNativeSegmentLineOrder(
       && rtlMarked === previousRtl && digitsAsAN === previousDigits && isolate === previousIsolate;
     const kind = adjacent ? previousKind : classifyPiece(text, digitsAsAN, rtlMarked);
     if (kind === undefined || (kind !== LEFT && isolate !== undefined && isolate !== 'rtl')) return undefined;
+    // The level-1 end of an isolate parts two L pieces in L2.
+    if (kind === LEFT && previousKind === LEFT && (isolate === 'ltr') !== (previousIsolate === 'ltr')) return undefined;
     previousText = text;
     previousRtl = rtlMarked;
     previousDigits = digitsAsAN;
@@ -483,6 +486,9 @@ function projectResolvedLine(
   // L2 and the Canvas direction agree for a leading-neutral RTL slice.
   const rtl = new Array<boolean>(count);
   const anchor = new Array<number>(count);
+  // Segments whose trailing space or isolate end resolved lower than their
+  // content, with the lowest offset: UAX#9 L2 ends the level run there.
+  let parted: number[] | undefined;
   for (let i = 0; i < count; i++) {
     let scanEnd = end[i];
     while (scanEnd > start[i] && full[scanEnd - 1] === ' ') scanEnd--;
@@ -498,6 +504,28 @@ function projectResolvedLine(
       && firstOdd >= 0 && firstEven >= 0) return undefined;
     rtl[i] = firstOdd >= 0;
     anchor[i] = firstOdd >= 0 ? firstOdd : firstEven >= 0 ? firstEven : start[i];
+    if (i + 1 < count) {
+      let low = anchor[i]!;
+      for (let k = scanEnd; k < start[i + 1]!; k++) if (levels[k]! < levels[low]!) low = k;
+      if (low !== anchor[i]) (parted ??= []).push(i, low);
+    }
+  }
+  if (parted) {
+    const starts: number[] = [];
+    const parent: number[] = [];
+    for (let i = 0, next = 0; i < count; i++) {
+      starts.push(anchor[i]!);
+      parent.push(i);
+      if (parted[next] !== i) continue;
+      starts.push(parted[next + 1]!);
+      next += 2;
+      parent.push(-1);
+    }
+    const { order, segLevels } = buildVisualOrder(levels, paragraphLevel, starts);
+    const visual = order.map((index) => parent[index]!).filter((index) => index >= 0);
+    return retainAnchorLevels
+      ? { order: visual, rtl, anchorLevels: segLevels.filter((_, index) => parent[index]! >= 0) }
+      : { order: visual, rtl };
   }
   const { order, segLevels } = buildVisualOrder(levels, paragraphLevel, anchor);
   return retainAnchorLevels ? { order, rtl, anchorLevels: segLevels } : { order, rtl };
