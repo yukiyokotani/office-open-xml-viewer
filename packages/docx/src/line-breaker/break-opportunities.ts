@@ -830,12 +830,15 @@ function tabCellIsAligned(
 
 
 /** The line's band width, without the WORD_KASHIDA_LINE_FIT reserve: an
- * aligned tab cell may reach its stop anywhere in the band. */
+ * aligned tab cell may reach its stop anywhere in the band. A line led by a
+ * compressed mark starts half a cell earlier
+ * (WORD_TOP_LINE_PUNCTUATION_COMPRESSION), so its pen has that much more. */
 function lineBandW(context: BreakOpportunityIteratorContext): number {
   const { breakerState, firstIndent, widthPolicy } = context;
   return widthPolicy !== 'bounded'
     ? Number.POSITIVE_INFINITY
-    : breakerState.lineMaxWidth - (breakerState.isFirst ? firstIndent : 0) + breakerState.lineTabExtension;
+    : breakerState.lineMaxWidth - (breakerState.isFirst ? firstIndent : 0) + breakerState.lineTabExtension
+      + breakerState.lineStartCompressionPx;
 }
 
 /** The widest page Word makes (22in): where a line without an end ends. */
@@ -1157,7 +1160,9 @@ function processTabSegment(
   // RTL tabs are resolved in reading order by the post-pass above.
   const lineOrigin = breakerState.lineXOffset;
   const narrowed = breakerState.lineXOffset !== 0 || breakerState.lineMaxWidth !== maxWidth;
-  const absFromParaX = lineOrigin + breakerState.currentWidth
+  // A line led by a compressed mark starts half a cell earlier
+  // (WORD_TOP_LINE_PUNCTUATION_COMPRESSION); its stops keep their places.
+  const absFromParaX = lineOrigin + breakerState.currentWidth - breakerState.lineStartCompressionPx
     + (breakerState.isFirst ? firstIndent : 0);
 
   // ── ECMA-376 §17.3.3.23 absolute-position tab (<w:ptab>) ──────────────

@@ -649,14 +649,14 @@ function resolveParagraphLayoutContextFor(
       || (paragraphOffAdmitted && paragraph.kinsoku === false)),
     ...(paragraph.topLinePunct === true && wordTopLinePunctuationInScope({
       story: story.story,
-      nested: story.containers.length > 0 || story.headerFooterHosted === true,
+      headerFooter: story.headerFooterHosted === true,
       framed: paragraph.framePr != null,
       rtl: baseRtl,
-      horizontal: section.textDirection === 'lrTb' && section.sectionFlow === undefined,
+      horizontal: section.textDirection === 'lrTb' && section.sectionFlow === undefined
+        && story.quarterTurned !== true && story.withinRotatedFrame !== true && story.verticalCell === undefined
+        && !story.containers.some((container) => container.nonHorizontalFlow),
       grid: section.grid.kind,
-      tabs: paragraph.runs.some((run) => run.type === 'ptab'
-        || (run.type === 'text' && (run as DocxTextRun).text.includes('\t'))
-        || (run.type === 'field' && run.fallbackText.includes('\t'))),
+      positionalTabs: paragraph.runs.some((run) => run.type === 'ptab'),
       fields: (paragraph.complexFieldBoundaries?.length ?? 0) > 0
         || paragraph.runs.some((run) => run.type === 'field'),
       sourceExcluded: paragraph.__topLinePunctSourceExcluded === true,

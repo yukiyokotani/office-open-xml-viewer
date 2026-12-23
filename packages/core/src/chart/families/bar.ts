@@ -399,15 +399,14 @@ function* paintBarChart(
     return scaledErrorBars(series.errBars, index => percentFactor(series, index)) ?? [];
   };
 
-  // §21.2.2.227 varyColors belongs to each chart-group child. A combo chart
-  // can therefore contain a lone varying bar group alongside unrelated line
-  // or area groups; total plot-series count is not the ownership domain.
+  // §21.2.2.227 varyColors belongs to each chart-group child, and applies when
+  // its series is the only one of the chart (chartSeriesVariesByPoint).
   // Models produced before plot-group metadata existed retain the chart-level
   // fallback for backward compatibility.
   const barVariesByPoint = (series: ChartSeries): boolean => {
     const group = plotGroupBySeries.get(series);
     if (group?.kind === 'bar' || group?.kind === 'bar3D') {
-      return group.seriesCount === 1 && group.varyColors === true;
+      return chart.series.length === 1 && group.varyColors === true;
     }
     return chartVariesColorsByPoint(chart);
   };
@@ -1880,7 +1879,8 @@ function* paintBarChart(
   // and beside an area or a line, columns stay centered on the points, one step
   // is their whole category, and the plot edge cuts the outer ones. Columns on
   // the secondary axis are inferred. Horizontal bars do the same in Word and
-  // PowerPoint. A date axis keeps its own plan.
+  // PowerPoint. A date axis places its columns by its own plan; the plot edge
+  // cuts them too (chart 59 of the control exports auto-date-r1).
   const pointsOnTicks = !dateAxisPlan && slots.count > 1 && !isCrossBetween(chart);
   const categoryGap = (horizontal: boolean): number =>
     (horizontal ? ph : pw) / (pointsOnTicks ? slots.count - 1 : slots.count);
@@ -1888,7 +1888,8 @@ function* paintBarChart(
     (horizontal ? py0 : px0) - (pointsOnTicks ? categoryGap(horizontal) / 2 : 0);
   const catGap = categoryGap(isH);
   const clipOuterBars = (series: ChartSeries, paint: () => void): void => {
-    const cut = independentSeries.has(series) ? sec?.crossBetween === 'midCat' : pointsOnTicks || datesLeavePlot(dateAxisPlan);
+    const cut = independentSeries.has(series) ? sec?.crossBetween === 'midCat'
+      : pointsOnTicks || datesLeavePlot(dateAxisPlan) || dateAxisPlan && !isCrossBetween(chart);
     if (cut) paintWithin(ctx, { x: px0, y: py0, w: pw, h: ph }, paint); else paint();
   };
   const catRev = catAxisReversed(chart);

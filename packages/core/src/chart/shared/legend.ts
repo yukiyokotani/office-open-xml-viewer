@@ -11,7 +11,7 @@ import { localizedCategoryText } from '../chart-number-format.js';
 import { sharedCategoriesNumeric } from '../category-spacing.js';
 import { resolveNativeFill as resolveFill } from '../../shape/paint.js';
 import { drawingmlLineDashArray } from '../../draw/dash.js';
-import { chartVariesColorsByPoint, legendEntryGlobalIndex, legendEntryRanges, legendIsCategoryDriven } from '../legend-entry-plan.js';
+import { chartVariesColorsByPoint, legendEntryGlobalIndex, legendEntryRanges, legendIsCategoryDriven, pointLegendEntryCount } from '../legend-entry-plan.js';
 import { classicDataPointFillDecision, classicDataPointLineStyle } from '../classic-data-point-style.js';
 import {
   chartLegendReserve, chartTextFontSizePx, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
@@ -647,7 +647,7 @@ export function buildLegendEntries(
     // its category and colored exactly like the mark the plot draws for that
     // point (pie slice, varyColors bar, or string-X bubble).
     const first = series[0];
-    const n = first ? first.values.length : 0;
+    const n = pointLegendEntryCount(chartType, series);
     const cats = first?.categories ?? chartCategories;
     // Provenance of `cats`: the series' own list, else the chart's shared
     // list, which is what every caller that names a chart passes.
@@ -704,7 +704,9 @@ export function buildLegendEntries(
         ? pieSliceColor(i, first, pieVaryColors, 0)
         : legendEntryColor(chartType, series, i, varyByPoint, pieVaryColors);
       return {
-        label: cats[i] == null ? `Item ${i + 1}` : localizedCategoryText(cats[i].toString(), catsNumeric, chart?.regionalFormat),
+        label: cats[i] == null
+          ? (i < (first?.values.length ?? 0) ? `Item ${i + 1}` : '')
+          : localizedCategoryText(cats[i].toString(), catsNumeric, chart?.regionalFormat),
         color: resolvedFill?.fillType === 'solid'
           ? (resolvedFill.color.startsWith('#') ? resolvedFill.color : `#${resolvedFill.color}`)
           : legacyColor,
@@ -737,9 +739,8 @@ export function buildLegendEntries(
       && group?.kind !== 'doughnut' && group?.kind !== 'ofPie'
       && chartSeriesVariesByPoint(chart, sourceIndex);
   })) {
-    // `varyColors` belongs to a chart-group child, not the plot area. Expand
-    // only the series owned by a varying single-series group and retain every
-    // unrelated combo series in its original order.
+    // `varyColors` belongs to a chart-group child, not the plot area: the
+    // chart-level flag of a lone line, scatter or radar series is absent.
     const entries = series.flatMap((candidate): LegendEntry[] => {
       const sourceIndex = chartSeriesSourceIndex(chart, candidate);
       const group = chartPlotGroupForSeries(chart, sourceIndex);

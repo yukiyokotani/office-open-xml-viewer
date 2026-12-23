@@ -3205,12 +3205,14 @@ pub(super) fn parse_classic_impl(
     // the two: Table 5's Fade recipe depends on the highest formatting index,
     // so an unused sparse series index must not recolour otherwise identical
     // varying points. The multi-ring behaviour is observed in Excel-produced
-    // classic doughnut charts with two series and six points per ring.
+    // classic doughnut charts with two series and six points per ring. Outside
+    // the pie families Office obeys c:varyColors only for the only series of the
+    // whole chart: two groups of one series each keep one colour per series.
     let group_varies_by_point = |group: &ChartPlotGroup| match group.kind.as_str() {
         "pie" | "pie3D" | "doughnut" | "ofPie" => group.vary_colors.unwrap_or(true),
-        "bubble" => group.series_count == 1 && group.vary_colors.unwrap_or(true),
+        "bubble" => series_count == 1 && group.vary_colors.unwrap_or(true),
         "bar" | "bar3D" | "line" | "scatter" => {
-            group.series_count == 1 && group.vary_colors == Some(true)
+            series_count == 1 && group.vary_colors == Some(true)
         }
         // Observed Office behaviour: lone standard/marker radar groups use
         // point formatting when c:varyColors=1, whereas filled radar remains
@@ -3218,7 +3220,7 @@ pub(super) fn parse_classic_impl(
         // than the Office-produced true/false counterexamples establish.
         "radar" => {
             group.radar_style.as_deref() != Some("filled")
-                && group.series_count == 1
+                && series_count == 1
                 && group.vary_colors == Some(true)
         }
         _ => false,

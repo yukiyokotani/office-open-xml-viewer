@@ -506,7 +506,7 @@ export function chartEffectConsumerUpperBound(chart: ChartModel): number {
         chartType: effectiveChartType,
         bubbleScale: group?.bubbleScale ?? chart.bubbleScale,
         showNegativeBubbles: group?.showNegativeBubbles ?? chart.showNegativeBubbles,
-      }, seriesIndex,
+      },
     ) > 0) {
       const labelOverrides = new Map(
         (series.dataLabelOverrides ?? []).map(label => [label.idx, label]),
@@ -516,7 +516,7 @@ export function chartEffectConsumerUpperBound(chart: ChartModel): number {
         if (dataLabelIsDeleted(series.seriesDataLabels, label)
           || (label?.showLegendKey ?? series.seriesDataLabels?.showLegendKey) !== true
           || !classicDataLabelPointIsPainted(
-            chart, series, family, pointIndex, scatterHasNumericX, seriesIndex,
+            chart, series, family, pointIndex, scatterHasNumericX,
           )) continue;
         addKey(pointIndex, legendRanges[seriesIndex]?.pointDriven === true);
       }
@@ -527,7 +527,7 @@ export function chartEffectConsumerUpperBound(chart: ChartModel): number {
         || dataLabelIsDeleted(series.seriesDataLabels, label)
         || !dataLabelHasContent(chart, series, label)
         || !classicDataLabelPointIsPainted(
-          chart, series, family, label.idx, scatterHasNumericX, seriesIndex,
+          chart, series, family, label.idx, scatterHasNumericX,
         )) continue;
       const labelBox = mergeChartLabelBoxes(
         label.labelBox, series.seriesDataLabels?.labelBox,
@@ -549,7 +549,7 @@ export function chartEffectConsumerUpperBound(chart: ChartModel): number {
       for (let pointIndex = 0; pointIndex < limit; pointIndex++) {
         if (overriddenLabels.has(pointIndex)) continue;
         if (!classicDataLabelPointIsPainted(
-          chart, series, family, pointIndex, scatterHasNumericX, seriesIndex,
+          chart, series, family, pointIndex, scatterHasNumericX,
         )) continue;
         if (!dataLabelHasContent(chart, series, undefined)) continue;
         add(
