@@ -13,6 +13,7 @@ fn empty<'a>() -> Formatting<'a> {
         fonts: vec![],
         symbol_fonts: vec![],
         east_asian_default_font: false,
+        font_records: Default::default(),
         defaults: Properties::default(),
         styles: vec![],
         space_of_same_style_in_tables: false,

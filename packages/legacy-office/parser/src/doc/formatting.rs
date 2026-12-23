@@ -12,7 +12,9 @@ use std::rc::Rc;
 
 mod cnf;
 mod direct;
+mod font_records;
 pub(in crate::doc) use direct::{revision_wire, DirectRuleControlFacts};
+use font_records::FontRecords;
 mod table_style;
 mod tapx;
 pub(in crate::doc) use table_style::TableFormattingKey;
@@ -109,6 +111,8 @@ pub struct Formatting<'a> {
     /// The default East Asian font of the style sheet (MS-DOC 2.9.274
     /// Stshif ftcFE) states an East Asian character set.
     pub(in crate::doc) east_asian_default_font: bool,
+    /// What the font table records about the fonts, for the document model.
+    pub(in crate::doc) font_records: FontRecords,
     defaults: Properties,
     styles: Vec<Option<Style<'a>>>,
     /// `settings::Properties::space_of_same_style_in_tables`.
@@ -170,8 +174,12 @@ impl<'a> Formatting<'a> {
     }
 
     pub fn read(word: &'a [u8], table: &'a [u8], data: &'a [u8]) -> Result<Self, String> {
-        let (fonts, symbol_fonts, east_asian_fonts) =
-            read_fonts(fkp::table_part(word, table, 0x112)?)?;
+        let Fonts {
+            names: fonts,
+            symbol: symbol_fonts,
+            east_asian: east_asian_fonts,
+            records: font_records,
+        } = read_fonts(fkp::table_part(word, table, 0x112)?)?;
         let (defaults, styles) = read_styles(fkp::table_part(word, table, 0xa2)?)?;
         let east_asian_default_font =
             defaults.fonts[1].is_some_and(|font| east_asian_fonts.contains(&font));
@@ -185,6 +193,7 @@ impl<'a> Formatting<'a> {
             fonts,
             symbol_fonts,
             east_asian_default_font,
+            font_records,
             defaults,
             styles,
             space_of_same_style_in_tables: false,
@@ -1102,9 +1111,17 @@ const SYMBOL_CHARSET: u8 = 2;
 /// FFN chs of Japanese, Korean, Simplified and Traditional Chinese.
 const EAST_ASIAN_CHARSETS: [u8; 4] = [0x80, 0x81, 0x86, 0x88];
 
-/// The font names, the names of the symbol fonts and the indices of the fonts
-/// with an East Asian character set.
-type Fonts = (Vec<String>, Vec<String>, Vec<usize>);
+/// The font table (MS-DOC 2.9.286 SttbfFfn).
+#[derive(Debug, Default)]
+struct Fonts {
+    /// The font names; an empty slot names no font.
+    names: Vec<String>,
+    /// The names of the fonts with the symbol character set.
+    symbol: Vec<String>,
+    /// The indices of the fonts with an East Asian character set.
+    east_asian: Vec<usize>,
+    records: FontRecords,
+}
 
 fn read_fonts(bytes: &[u8]) -> Result<Fonts, String> {
     if bytes.is_empty() {
@@ -1118,6 +1135,7 @@ fn read_fonts(bytes: &[u8]) -> Result<Fonts, String> {
     let mut fonts = Vec::with_capacity(count);
     let mut symbol_fonts = Vec::new();
     let mut east_asian_fonts = Vec::new();
+    let mut records = FontRecords::default();
     for index in 0..count {
         let size = *bytes
             .get(offset)
@@ -1126,10 +1144,10 @@ fn read_fonts(bytes: &[u8]) -> Result<Fonts, String> {
         let font = bytes
             .get(offset..offset + size)
             .ok_or_else(|| unsupported("truncated Word font data"))?;
-        let name = font
+        let names = font
             .get(39..)
             .ok_or_else(|| unsupported("short Word font data"))?;
-        let mut units = ffn_string(name, 0)
+        let mut units = ffn_string(names, 0)
             .ok_or_else(|| crate::rejection::corrupt("unterminated Word font name"))?;
         // MS-DOC 2.9.82 FFN: xszFfn MUST hold a name. An empty one takes the
         // xszAlt substitution name when ixchSzAlt declares one; otherwise the
@@ -1145,7 +1163,7 @@ fn read_fonts(bytes: &[u8]) -> Result<Fonts, String> {
                 }
                 alt => crate::rejection::spec_default(
                     "empty Word font name",
-                    ffn_string(name, alt.into()).ok_or_else(|| {
+                    ffn_string(names, alt.into()).ok_or_else(|| {
                         crate::rejection::corrupt("unterminated Word alternate font name")
                     })?,
                 ),
@@ -1159,10 +1177,17 @@ fn read_fonts(bytes: &[u8]) -> Result<Fonts, String> {
         if EAST_ASIAN_CHARSETS.contains(&font[3]) {
             east_asian_fonts.push(index);
         }
+        records.add(&name, font);
         fonts.push(name);
         offset += size;
     }
-    Ok((fonts, symbol_fonts, east_asian_fonts))
+    records.share_with_alternates();
+    Ok(Fonts {
+        names: fonts,
+        symbol: symbol_fonts,
+        east_asian: east_asian_fonts,
+        records,
+    })
 }
 
 /// The NUL-terminated UTF-16LE string that starts at code unit `start` of an
@@ -1297,7 +1322,7 @@ mod tests {
         }
         bytes.push(font.len() as u8);
         bytes.extend(font);
-        assert_eq!(read_fonts(&bytes).unwrap().0, ["日本語 Font"]);
+        assert_eq!(read_fonts(&bytes).unwrap().names, ["日本語 Font"]);
         bytes.pop();
         assert!(read_fonts(&bytes).is_err());
     }
@@ -1314,7 +1339,7 @@ mod tests {
             bytes.extend(font);
         }
         crate::rejection::take_best_effort();
-        assert_eq!(read_fonts(&bytes).unwrap().0, ["", "Calibri"]);
+        assert_eq!(read_fonts(&bytes).unwrap().names, ["", "Calibri"]);
         assert_eq!(
             crate::rejection::take_best_effort(),
             [(
@@ -1351,9 +1376,12 @@ mod tests {
     #[test]
     fn an_empty_font_name_takes_its_declared_alternate_name() {
         crate::rejection::take_best_effort();
-        assert_eq!(read_fonts(&one_font(1, "\0Arial\0")).unwrap().0, ["Arial"]);
+        assert_eq!(
+            read_fonts(&one_font(1, "\0Arial\0")).unwrap().names,
+            ["Arial"]
+        );
         // Without ixchSzAlt there is no alternate name to read.
-        assert_eq!(read_fonts(&one_font(0, "\0Arial\0")).unwrap().0, [""]);
+        assert_eq!(read_fonts(&one_font(0, "\0Arial\0")).unwrap().names, [""]);
         assert_eq!(crate::rejection::take_best_effort().len(), 2);
         for (ixch_sz_alt, names) in [(1, "\0Ar"), (9, "\0Arial\0")] {
             assert_eq!(
@@ -1371,6 +1399,7 @@ mod tests {
             fonts: vec![],
             symbol_fonts: vec![],
             east_asian_default_font: false,
+            font_records: FontRecords::default(),
             defaults: Properties::default(),
             styles: vec![],
             space_of_same_style_in_tables: false,
