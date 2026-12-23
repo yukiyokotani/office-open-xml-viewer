@@ -13,8 +13,8 @@ import type { LayoutSeg, LayoutTextSeg, LineLayoutEnvironment } from './model.js
 
 /** WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE: two adjoining full-width marks
  * whose runs are both kerned close by half the cell of one of them
- * (firstHalves). The first
- * scalar's complete request owns the selected cell and the unchanged
+ * (firstHalves), where the faces of both close pairs (faceClosesPairs). The
+ * first scalar's complete request owns the selected cell and the unchanged
  * native/contextual advance. A pair no named face of its route draws and
  * prior reductions keep their geometry. */
 const OPENING = new Set([...'「『（【［｛〔〈《“‘']);
@@ -140,7 +140,8 @@ function dropPairCapacity(segment: LayoutTextSeg, end: number, next: LayoutTextS
  * pair as one string: where the closed half belongs to the seam
  * (closesAtSeam), and where Canvas closes a pair by itself, as it does for
  * faces with the halt or chws features, kerned or not, though the rule keeps
- * the pair apart or gives another half. */
+ * the pair apart or gives another half. (A closing mark or stop before any but an
+ * opening mark is left as Canvas sets it, without measuring its face.) */
 function divideMarkPairs(environment: LineLayoutEnvironment, segments: LayoutSeg[], survives: boolean,
   doubles: BalancedRunSpacingDoubles | undefined): void {
   for (let index = 0; index < segments.length; index++) {
@@ -153,16 +154,18 @@ function divideMarkPairs(environment: LineLayoutEnvironment, segments: LayoutSeg
     for (let at = 1; at < segment.text.length; at++) {
       const first = segment.text[at - 1]!, second = segment.text[at]!;
       if (!TRIMMED.has(first) || !TRIMMED.has(second)) continue;
-      const closes = kern && pairCloses(first, markLanguage(segment, at - 1), second, markLanguage(segment, at));
+      let closes = kern && pairCloses(first, markLanguage(segment, at - 1), second, markLanguage(segment, at));
       const atSeam = closesAtSeam(first, second, segment, survives);
       if (closes && segment.punctuationCompressions?.some((mark) => mark.end === at)) continue;
       // Only spacing or a grid delta, half of which goes with the cell, parts
       // such a pair from what Canvas closes.
       if (closes && !OPENING.has(second) && equal(addedToCellPt(segment, at - 1, environment, doubles), 0)) continue;
       const cells = advance(at - 1, at) + advance(at, at + 1);
-      // Two full-width cells: a proportional face keeps its own pair kerning.
-      if (!equal(cells, 2 * segment.fontSize)) continue;
       const nativePt = advance(at - 1, at + 1) - cells;
+      // Two full-width cells: a proportional face keeps its own pair kerning,
+      // but not the half em Canvas trims from its narrow marks as well.
+      if (!equal(cells, 2 * segment.fontSize) && !equal(nativePt, -segment.fontSize / 2)) continue;
+      closes &&= faceClosesPairs(service, segment, at - 1);
       if (!equal(nativePt, 0)) {
         const halfPt = closes ? -(segment.fontSize + addedToCellPt(segment, at - 1, environment, doubles)) / 2 : 0;
         splits.push(atSeam ? { at, gapPt: halfPt } : { at, gapPt: 0, firstPt: halfPt });
@@ -181,6 +184,15 @@ function divideMarkPairs(environment: LineLayoutEnvironment, segments: LayoutSeg
     segments.splice(index, 1, ...pieces);
     index += pieces.length - 1;
   }
+}
+
+/** Whether the face that draws the mark at `offset` closes pairs at all: one
+ * whose 「 is as wide as its ideographic cell. */
+function faceClosesPairs(service: TextLayoutService, segment: LayoutTextSeg, offset: number): boolean {
+  const mark = sliceTextShapeRequest(segment.textShapeRequest!, offset, offset + 1);
+  const advance = (text: string): number => service.shape({ ...independentTextShapeRequest(mark, text),
+    fontHint: 'eastAsia', measure: true, clusterGeometry: false }).advancePt;
+  return equal(advance('「'), advance('一'));
 }
 
 /** Whether named families of the span's route draw both marks and the
@@ -269,11 +281,11 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
       routeWork = next;
     }
     // Four short A/C/P/B shape metadata keys, two of a second mark that gives
-    // the half across a seam, two of the mark before, and one named-family
-    // drawing proof. Charge the whole route/tuple descriptor for each, even on cache
-    // hits.
-    const proofWork = checkedPrefixWorkTotal(8 * (shortWork + originalWork),
-      9 * routeWork + 5 * 6 + 8); // eight short source units + escaped key text
+    // the half across a seam, two of the mark before, two corner brackets
+    // (faceClosesPairs), and one named-family drawing proof. Charge the whole
+    // route/tuple descriptor for each, even on cache hits.
+    const proofWork = checkedPrefixWorkTotal(10 * (shortWork + originalWork),
+      11 * routeWork + 5 * 6 + 10); // ten short source units + escaped key text
     const total = proofWork === undefined ? undefined : checkedPrefixWorkTotal(plan.additionalWorkUtf16,
       proofWork * group.ranges.length);
     if (total === undefined) return;
@@ -352,10 +364,11 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
         && shape.spans[0]!.fontRoute.lang === span.fontRoute.lang;
       if (![a, p, b].every(same) || !sameFace(c) || !(a.advancePt > 0 && c.advancePt > 0 && b.advancePt > 0)
         || !equal(a.advancePt, c.advancePt)) continue;
+      const seam = range.end === segment.text.length;
+      if (!faceClosesPairs(service, segment, range.start) || seam && !faceClosesPairs(service, next!, 0)) continue;
       // The platform leaves the pair alone or has already closed it by half a
       // cell, before or after the seam between the two glyphs.
       // Marks of two segments are shaped apart.
-      const seam = range.end === segment.text.length;
       const nativePt = seam ? a.advancePt : p.advancePt - b.advancePt, clusterPt = receipt.clusters[j]!.advancePt;
       if (!equal(nativePt, a.advancePt) && !equal(nativePt, c.advancePt / 2)) continue;
       if (!equal(clusterPt, a.advancePt) && !equal(clusterPt, nativePt)) {
