@@ -9327,7 +9327,7 @@ fn resolve_numbering_marker(
         marker_position,
     ) = num_map.get_level(num_id, marker_level).map(|level| {
         let mut marker_run = paragraph_mark_run.clone();
-        apply_direct_run(&mut marker_run, &level.rpr);
+        apply_run(&mut marker_run, &level.rpr);
         (
             level.format.clone(),
             level.indent_left,
@@ -9387,7 +9387,7 @@ fn resolve_numbering_marker(
                 let marker_size = font_facts.as_ref().map(|facts| {
                     let complex = facts.rtl == Some(true) || facts.cs == Some(true);
                     let size = if complex {
-                        facts.font_size_cs.or(facts.font_size)
+                        facts.font_size_cs
                     } else {
                         facts.font_size
                     };
@@ -9614,7 +9614,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         apply_direct_para(&mut base_para, &direct_para);
         if let Some(rpr) = child_w(ppr, "rPr") {
             let direct_run = parse_run_fmt(rpr);
-            apply_direct_run(&mut mark_run, &direct_run);
+            apply_run(&mut mark_run, &direct_run);
         }
     }
     if section_end_mark_alone(node) {
@@ -10337,7 +10337,7 @@ fn parse_para_content(
                     .find(|n| n.is_element() && n.tag_name().name() == "r")
                 {
                     if let Some(rpr) = child_w(r, "rPr") {
-                        apply_direct_run(&mut fmt, &parse_run_fmt(rpr));
+                        apply_run(&mut fmt, &parse_run_fmt(rpr));
                     }
                 }
                 let fallback = extract_text_from_runs(child);
@@ -10421,7 +10421,7 @@ fn push_comment_mark(
 fn field_control_run_fmt(r_node: roxmltree::Node, base_run: &RunFmt) -> RunFmt {
     let mut fmt = base_run.clone();
     if let Some(rpr) = child_w(r_node, "rPr") {
-        apply_direct_run(&mut fmt, &parse_run_fmt(rpr));
+        apply_run(&mut fmt, &parse_run_fmt(rpr));
     }
     fmt
 }
@@ -10485,8 +10485,6 @@ fn begin_complex_field(
         if let Some(size_pt) = legacy_checkbox_size_pt {
             fmt.font_size = Some(size_pt);
             fmt.font_size_cs = Some(size_pt);
-            fmt.font_size_set_here = true;
-            fmt.font_size_cs_set_here = true;
         }
         fmt
     });
@@ -10635,7 +10633,7 @@ fn handle_run_in_para(
                 .get_or_insert_with(|| {
                     let mut fmt = base_run.clone();
                     if let Some(rpr) = run_rpr {
-                        apply_direct_run(&mut fmt, &parse_run_fmt(rpr));
+                        apply_run(&mut fmt, &parse_run_fmt(rpr));
                     }
                     fmt
                 })
@@ -10985,7 +10983,7 @@ fn resolved_run_font_facts(fmt: &RunFmt, theme: &ThemeColors) -> RunFontFacts {
         cs: fmt.cs_toggle,
         font_family_cs: theme.resolve_font_ref(fmt.font_family_cs.clone()),
         font_size: fmt.font_size,
-        font_size_cs: fmt.font_size_cs,
+        font_size_cs: fmt.complex_script_size(),
         bold: fmt.bold.unwrap_or(false),
         italic: fmt.italic.unwrap_or(false),
         bold_cs: fmt.bold_cs,
@@ -11157,12 +11155,12 @@ fn ruby_typography_wire(
             {
                 let style = style_map.resolve_run_style(&style_id);
                 apply_character_style(&mut fmt, &style, style_map);
-                apply_direct_run(&mut own, &style);
+                apply_run(&mut own, &style);
             }
             if let Some(properties) = rpr {
                 let direct = parse_run_fmt(properties);
-                apply_direct_run(&mut fmt, &direct);
-                apply_direct_run(&mut own, &direct);
+                apply_run(&mut fmt, &direct);
+                apply_run(&mut own, &direct);
             }
             let language = rpr
                 .and_then(|properties| child_w(properties, "lang"))
@@ -11297,7 +11295,7 @@ fn make_field_run(
         rtl: fmt.rtl,
         cs: fmt.cs_toggle,
         font_family_cs: theme.resolve_font_ref(fmt.font_family_cs.clone()),
-        font_size_cs: fmt.font_size_cs,
+        font_size_cs: fmt.complex_script_size(),
         bold_cs: fmt.bold_cs,
         italic_cs: fmt.italic_cs,
         lang_bidi: fmt.lang_bidi.clone(),
@@ -11490,7 +11488,7 @@ fn run_formatting(
             apply_character_style(&mut fmt, &style_run, style_map);
         }
         let direct = parse_run_fmt(rpr);
-        apply_direct_run(&mut fmt, &direct);
+        apply_run(&mut fmt, &direct);
     }
     fmt
 }
@@ -11704,7 +11702,7 @@ fn parse_run_inner(
     let rtl = fmt.rtl;
     let cs_toggle = fmt.cs_toggle;
     let font_family_cs = theme.resolve_font_ref(fmt.font_family_cs.clone());
-    let font_size_cs = fmt.font_size_cs;
+    let font_size_cs = fmt.complex_script_size();
     // Complex-script bold / italic (ECMA-376 §17.3.2.3 / §17.3.2.17) and the
     // complex-script language tag (§17.3.2.20). Recorded so the renderer can
     // route cs-classified content to cs formatting and decide AN digit ordering.
@@ -15937,7 +15935,7 @@ fn extract_simple_paragraph_text(
     let (style_para, base_run) = style_map.resolve_para(style_id.as_deref(), None);
     let mut mark_run = base_run.clone();
     if let Some(rpr) = ppr_node.and_then(|ppr| child_w(ppr, "rPr")) {
-        apply_direct_run(&mut mark_run, &parse_run_fmt(rpr));
+        apply_run(&mut mark_run, &parse_run_fmt(rpr));
     }
     let paragraph_style = style_map.resolve_paragraph_style_layer(style_id.as_deref());
     let direct_numbering = ppr_node.and_then(|ppr| child_w(ppr, "numPr")).is_some();
@@ -15948,7 +15946,7 @@ fn extract_simple_paragraph_text(
             if let Some(rs) = child_w(rpr, "rStyle").and_then(|n| attr_w(n, "val")) {
                 apply_character_style(&mut fmt, &style_map.resolve_run_style(&rs), style_map);
             }
-            apply_direct_run(&mut fmt, &parse_run_fmt(rpr));
+            apply_run(&mut fmt, &parse_run_fmt(rpr));
         }
         fmt
     };
@@ -15985,11 +15983,7 @@ fn extract_simple_paragraph_text(
             font_family_cs: theme
                 .resolve_font_ref(fmt.font_family_cs.clone())
                 .or_else(|| resolve_font_with_default(&fmt)),
-            font_size_cs_pt: Some(
-                fmt.font_size_cs
-                    .or(fmt.font_size)
-                    .unwrap_or(DEFAULT_FONT_SIZE),
-            ),
+            font_size_cs_pt: fmt.complex_script_size(),
             // §17.3.2.2 / §17.3.2.17: these toggles are independent of b/i.
             // Explicit false also distinguishes parser runs from hand-built
             // public runs, whose missing CS companions retain Latin formatting.
@@ -20910,28 +20904,13 @@ mod normalize_align_tests {
     }
 }
 
-/// Layer a run's DIRECT rPr (`direct`) over its resolved formatting (`base`).
-/// Reuse the canonical field merge (`styles::apply_run`) so the direct path can
-/// never drift from the style cascade (a drift previously dropped direct
-/// `<w:highlight>` / `<w:bdr>` on styleless body runs); the szCs-mirror rule
-/// (§17.3.2.18) and the auto-breaks-inheritance color rule (§17.3.2.6) both live
-/// there. The ONE divergence: `apply_run` OR-propagates the `*_set_here` markers
-/// so a folded rStyle sub-chain can re-mirror `w:sz`→szCs later, but the direct
-/// rPr is the TERMINAL merge — the szCs mirror is now fully resolved, so reset the
-/// markers to stop them leaking into any subsequent merge.
-fn apply_direct_run(base: &mut RunFmt, direct: &RunFmt) {
-    apply_run(base, direct);
-    base.font_size_set_here = false;
-    base.font_size_cs_set_here = false;
-}
-
 /// Layer a run's character style (§17.3.2.29, `style` resolved along its own
 /// `basedOn` chain) over the paragraph's run formatting. Every property merges
-/// as [`apply_direct_run`] does except the run effects, which §17.7.3 combines
+/// as [`apply_run`] does except the run effects, which §17.7.3 combines
 /// with the levels beneath as a toggle.
 fn apply_character_style(fmt: &mut RunFmt, style: &RunFmt, style_map: &StyleMap) {
     let mut effects = fmt.effects;
-    apply_direct_run(fmt, style);
+    apply_run(fmt, style);
     style_map.apply_character_style_effects(&mut effects, &style.effects);
     fmt.effects = effects;
 }
@@ -21699,14 +21678,14 @@ mod tests {
         }
     }
 
-    // Regression guard for the direct-rPr merge path. `apply_direct_run` now
+    // Regression guard for the direct-rPr merge path. `apply_run` now
     // delegates to `styles::apply_run` (the single source of truth) — this test
     // pins the end-to-end direct-rPr contract so a future change to that merge
     // can't silently drop a directly-applied run property. Such a drop previously
     // lost `<w:highlight>` and (later) `<w:bdr>` / `w:color="auto"` on styleless
     // body runs, which `parse_run_fmt`-only unit tests could not catch.
     #[test]
-    fn apply_direct_run_carries_decoration_fields() {
+    fn apply_run_carries_decoration_fields() {
         let mut base = RunFmt::default();
         let direct = RunFmt {
             highlight: Some("yellow".to_string()),
@@ -21723,7 +21702,7 @@ mod tests {
             vanish: Some(true),
             ..Default::default()
         };
-        apply_direct_run(&mut base, &direct);
+        apply_run(&mut base, &direct);
         assert_eq!(base.highlight.as_deref(), Some("yellow"));
         // §17.3.2.12 w:em — a directly-applied emphasis mark must survive the
         // merge (same value-property shape as highlight).
@@ -21740,7 +21719,7 @@ mod tests {
     // final color to background contrast at render time (implementation-defined
     // black/white pick; no normative algorithm).
     #[test]
-    fn apply_direct_run_color_auto_breaks_inherited_color() {
+    fn apply_run_color_auto_breaks_inherited_color() {
         let mut base = RunFmt {
             color: Some("808080".to_string()),
             ..Default::default()
@@ -21749,7 +21728,7 @@ mod tests {
             color_auto: true,
             ..Default::default()
         };
-        apply_direct_run(&mut base, &direct);
+        apply_run(&mut base, &direct);
         assert_eq!(base.color, None);
         assert!(base.color_auto);
     }
@@ -25798,11 +25777,11 @@ mod cs_toggle_tests {
         assert_eq!(run.snap_to_grid, Some(false));
     }
 
-    // run_of (above) covers only the DIRECT-rPr path (apply_direct_run). The two
+    // run_of (above) covers only the DIRECT-rPr path (apply_run). The two
     // tests below exercise the STYLE-CHAIN path (styles::apply_run): a <w:cs/>
     // authored in a paragraph/character style rPr (§17.3.2.7) must survive the
     // chain merge. Before the apply_run cs_toggle arm was added it was dropped,
-    // even though apply_direct_run had it (the two were out of parity).
+    // even though apply_run had it (the two were out of parity).
     fn run_of_with_styles(styles_xml: &str, body_inner: &str) -> TextRun {
         let xml = format!(
             r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body_inner}</w:body></w:document>"#
@@ -26436,54 +26415,30 @@ mod rtl_tests {
         assert_eq!(run.rtl, Some(false));
     }
 
-    /// ECMA-376 §17.3.2.18: a directly-applied `w:sz` with NO accompanying
-    /// `w:szCs` mirrors into the complex-script size (Word draws Arabic in a
-    /// run that only sets `w:sz` at that size — sample-7's underlined title sets
-    /// sz=36 / no szCs and renders the Arabic at 18pt). An explicit `w:szCs`
-    /// still wins independently.
+    /// ECMA-376 §17.3.2.39: w:szCs alone sizes a complex-script run, whatever
+    /// w:sz stands next to it, and is 10pt where no level declares it.
     #[test]
-    fn direct_sz_without_szcs_mirrors_into_cs_size() {
-        // sz=36 (18pt), no szCs -> font_size_cs == font_size == 18.
-        let body = body_from(
-            r#"<w:p><w:r><w:rPr><w:b/><w:sz w:val="36"/></w:rPr><w:t>نبذة</w:t></w:r></w:p>"#,
-        );
-        let run = body
-            .iter()
-            .find_map(|e| match e {
-                BodyElement::Paragraph(p) => p.runs.iter().find_map(|r| match r {
-                    DocRun::Text(t) => Some(t),
-                    _ => None,
-                }),
-                _ => None,
-            })
-            .expect("text run present");
-        assert_eq!(run.font_size, 18.0, "sz=36 half-pts → 18pt");
-        assert_eq!(
-            run.font_size_cs,
-            Some(18.0),
-            "sz without szCs mirrors into the complex-script size (§17.3.2.18)"
-        );
-
-        // sz=36 AND szCs=24 -> cs size honors the explicit szCs (12pt).
-        let body2 = body_from(
-            r#"<w:p><w:r><w:rPr><w:sz w:val="36"/><w:szCs w:val="24"/></w:rPr><w:t>x</w:t></w:r></w:p>"#,
-        );
-        let run2 = body2
-            .iter()
-            .find_map(|e| match e {
-                BodyElement::Paragraph(p) => p.runs.iter().find_map(|r| match r {
-                    DocRun::Text(t) => Some(t),
-                    _ => None,
-                }),
-                _ => None,
-            })
-            .unwrap();
-        assert_eq!(run2.font_size, 18.0);
-        assert_eq!(
-            run2.font_size_cs,
-            Some(12.0),
-            "explicit szCs wins over sz mirroring"
-        );
+    fn sz_never_sizes_a_complex_script_run() {
+        let size_cs = |properties: &str| {
+            let body = body_from(&format!(
+                r#"<w:p><w:r><w:rPr>{properties}</w:rPr><w:t>نبذة</w:t></w:r></w:p>"#
+            ));
+            match &body[0] {
+                BodyElement::Paragraph(p) => match &p.runs[0] {
+                    DocRun::Text(t) => (t.font_size, t.font_size_cs),
+                    other => panic!("text run expected, got {other:?}"),
+                },
+                other => panic!("paragraph expected, got {other:?}"),
+            }
+        };
+        let sz = r#"<w:sz w:val="36"/>"#;
+        let both = r#"<w:sz w:val="36"/><w:szCs w:val="24"/>"#;
+        assert_eq!(size_cs(sz), (18.0, None));
+        assert_eq!(size_cs(both), (18.0, Some(12.0)));
+        for flag in ["<w:rtl/>", "<w:cs/>"] {
+            assert_eq!(size_cs(&format!("{flag}{sz}")), (18.0, Some(10.0)));
+            assert_eq!(size_cs(&format!("{flag}{both}")), (18.0, Some(12.0)));
+        }
     }
 
     /// ECMA-376 §17.3.2.3 w:bCs, §17.3.2.17 w:iCs, §17.3.2.20 w:lang/@w:bidi —

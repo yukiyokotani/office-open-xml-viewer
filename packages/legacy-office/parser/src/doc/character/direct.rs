@@ -1367,6 +1367,10 @@ mod tests {
         let object = run.as_object_mut().unwrap();
         object.remove("type");
         object.remove("__typographyAcquisition");
+        // The DOCX reader names a complex-script size only where w:szCs or
+        // w:rtl/w:cs gives one; the DOC projection names one on every run.
+        let font_size = object["fontSize"].clone();
+        object.entry("fontSizeCs").or_insert(font_size);
         run
     }
 

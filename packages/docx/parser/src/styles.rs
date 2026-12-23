@@ -36,6 +36,18 @@ impl RunFmt {
             .and_then(RunVerticalAlign::script)
             .map(str::to_owned)
     }
+
+    /// The size of complex-script text (ECMA-376 §17.3.2.39 w:szCs), which is
+    /// all text of a w:rtl (§17.3.2.30) or w:cs (§17.3.2.7) run. A w:sz never
+    /// stands for it, and the text of any other run, Arabic or Hebrew too, takes
+    /// w:sz. Where no level declares w:szCs the element leaves the size open and
+    /// Word takes 10pt. Measured in Word for Windows, modes 14 and 15: letters,
+    /// digits, breaks and paragraph marks, with w:sz and w:szCs in the run, its
+    /// character style and its paragraph style.
+    pub(crate) fn complex_script_size(&self) -> Option<f64> {
+        let complex = self.rtl == Some(true) || self.cs_toggle == Some(true);
+        self.font_size_cs.or(complex.then_some(10.0))
+    }
 }
 
 /// The run effects `w:outline` (§17.3.2.23), `w:shadow` (§17.3.2.31),
@@ -224,15 +236,6 @@ pub struct RunFmt {
     /// ECMA-376 §17.3.2.39 w:szCs/@w:val — complex-script font size in pt
     /// (converted from half-points, same units as `font_size`).
     pub font_size_cs: Option<f64>,
-    /// True when `w:sz` was set at THIS level (direct rPr or a named style),
-    /// regardless of whether `w:szCs` was also set. Word resolves the
-    /// complex-script size by mirroring a directly-applied `w:sz` when no
-    /// `w:szCs` accompanies it at the same level (a directly-set Latin size
-    /// shadows an inherited complex-script size); §17.3.2.38 / §17.3.2.18.
-    pub font_size_set_here: bool,
-    /// True when `w:szCs` was set at THIS level. Lets the merge mirror an
-    /// unaccompanied `w:sz` into `font_size_cs` (see `apply_run`).
-    pub font_size_cs_set_here: bool,
     /// ECMA-376 §17.3.2.3 w:bCs — complex-script bold toggle.
     pub bold_cs: Option<bool>,
     /// ECMA-376 §17.3.2.17 w:iCs — complex-script italic toggle.
@@ -1950,11 +1953,8 @@ pub(crate) fn apply_direct_para(dst: &mut ParaFmt, src: &ParaFmt) {
 /// Layer the run format `src` OVER `dst`: every property `src` explicitly sets
 /// replaces `dst`'s. The single source of truth for "which run properties
 /// override on merge" — used by the style cascade (docDefaults → style chain →
-/// rStyle) AND, via `parser::apply_direct_run`, for a run's DIRECT rPr. Keep new
-/// `RunFmt` fields here only; the direct path reuses this so the two can never
-/// drift. The trailing `*_set_here` markers are OR-propagated (see below) so a
-/// folded rStyle sub-chain still mirrors `w:sz`→szCs when re-applied; the direct
-/// path resets them afterwards because it is the terminal merge.
+/// rStyle) AND for a run's DIRECT rPr. Keep new `RunFmt` fields here only; the
+/// direct path reuses this so the two can never drift.
 pub(crate) fn apply_run(dst: &mut RunFmt, src: &RunFmt) {
     apply_run_layer(dst, src);
     dst.background_surface.apply(&src.background_surface);
@@ -2096,7 +2096,7 @@ fn apply_run_layer(dst: &mut RunFmt, src: &RunFmt) {
         dst.snap_to_grid = src.snap_to_grid;
     }
     // §17.3.2.7 <w:cs/> — complex-script run toggle. Must mirror
-    // apply_direct_run; without this arm a style-chain <w:cs/> (set in a
+    // apply_run; without this arm a style-chain <w:cs/> (set in a
     // paragraph/character style rPr by parse_run_fmt) is silently dropped.
     if src.cs_toggle.is_some() {
         dst.cs_toggle = src.cs_toggle;
@@ -2177,27 +2177,11 @@ fn apply_run_layer(dst: &mut RunFmt, src: &RunFmt) {
         dst.combine_brackets_typography = src.combine_brackets_typography.clone();
     }
 
-    // Complex-script font size resolution (ECMA-376 §17.3.2.18). Word treats a
-    // directly-applied `w:sz` as also setting the complex-script size UNLESS the
-    // same level supplies its own `w:szCs`: a run/style that sets only `w:sz`
-    // renders its Arabic/Hebrew text at that size too (e.g. sample-7's underlined
-    // title sets sz=36 with no szCs and Word draws the Arabic at 18pt, not at the
-    // inherited docDefaults szCs=11pt). So at a level that sets sz-without-szCs,
-    // the Latin size shadows the inherited cs size; an explicit szCs always wins.
-    if src.font_size_cs_set_here {
-        dst.font_size_cs = src.font_size_cs;
-    } else if src.font_size_set_here {
-        dst.font_size_cs = src.font_size;
-    } else if src.font_size_cs.is_some() {
-        // Inherited-only szCs (no sz/szCs literally on this level): carry it.
+    // §17.3.2.39: w:szCs inherits on its own; a w:sz never stands for it
+    // (`RunFmt::complex_script_size`).
+    if src.font_size_cs.is_some() {
         dst.font_size_cs = src.font_size_cs;
     }
-    // OR-propagate the "set here" markers. `apply_run` may be used to fold a
-    // whole (rStyle) sub-chain into a single RunFmt that is later re-applied via
-    // `apply_direct_run`; carrying these flags forward lets that later merge see
-    // that the sub-chain set sz/szCs and apply the same mirroring rule.
-    dst.font_size_set_here |= src.font_size_set_here;
-    dst.font_size_cs_set_here |= src.font_size_cs_set_here;
 }
 
 pub fn parse_para_fmt(ppr: roxmltree::Node) -> ParaFmt {
@@ -2942,15 +2926,6 @@ pub fn parse_run_fmt(rpr: roxmltree::Node) -> RunFmt {
     fmt.font_size_cs = child_w(rpr, "szCs")
         .and_then(|sz_cs| attr_w(sz_cs, "val"))
         .and_then(|value| half_pt_to_pt(&value));
-
-    // Record which of w:sz / w:szCs were set AT THIS LEVEL so the style-chain
-    // merge can mirror a directly-applied Latin size into the complex-script
-    // size when no szCs accompanies it (Word's behaviour — §17.3.2.18). Only a
-    // successfully normalized finite, non-negative value is an authored
-    // formatting fact; malformed children remain absent so they cannot
-    // manufacture a 0pt override of inheritance.
-    fmt.font_size_set_here = fmt.font_size.is_some();
-    fmt.font_size_cs_set_here = fmt.font_size_cs.is_some();
 
     // Complex-script bold / italic toggles (ECMA-376 §17.3.2.3 / §17.3.2.17).
     fmt.bold_cs = bool_prop(rpr, "bCs");
@@ -5044,7 +5019,7 @@ mod tests {
         assert_eq!(base_run.color.as_deref(), Some("365f91"));
 
         // Direct rPr on the run: explicit red. apply_run mirrors the
-        // set-value-wins merge that apply_direct_run performs for the run walk.
+        // set-value-wins merge that apply_run performs for the run walk.
         let mut fmt = base_run.clone();
         let direct = run_fmt_from(r#"<w:color w:val="FF0000"/>"#);
         apply_run(&mut fmt, &direct);
@@ -5457,7 +5432,7 @@ mod tests {
     #[test]
     fn char_metrics_merge_set_over_unset_and_inherit() {
         // The four axes follow the shared "set overrides, absent inherits" rule
-        // in `apply_run` (used by both the style cascade and apply_direct_run).
+        // in `apply_run` (used by both the style cascade and direct rPr).
         let mut base = run_fmt_from(
             r#"<w:fitText w:val="2400" w:id="-10"/><w:spacing w:val="200"/><w:w w:val="90"/><w:position w:val="4"/><w:kern w:val="24"/>"#,
         );
