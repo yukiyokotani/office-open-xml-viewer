@@ -4141,9 +4141,9 @@ function mergedCellPageCut(
   const merges: CutMerge[] = [];
   for (; cutRow < rows.length; cutRow += 1) {
     rows[cutRow]!.cells.forEach((cell, cellIndex) => {
-      // A cell the cursor is past the start of was placed whole before.
-      if (cell.verticalMerge !== 'restart'
-        || (cutRow === cursor.rowIndex && (cursor.cells[cellIndex]?.blockIndex ?? 0) > 0)) return;
+      // A cell the cursor is past the start of was placed before.
+      const from = cutRow === cursor.rowIndex ? cursor.cells[cellIndex] : undefined;
+      if (cell.verticalMerge !== 'restart' || (from && (from.blockIndex > 0 || from.paragraphLineStart > 0))) return;
       const endRow = mergeEndRow(rows, cutRow, cell.columnStart, cell.columnSpan);
       if (endRow > cutRow) merges.push({ rowIndex: cutRow, cellIndex, endRow });
     });
