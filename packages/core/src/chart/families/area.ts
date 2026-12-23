@@ -52,6 +52,7 @@ import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar } 
 import { axisCrossingValue, categoryAxisCrossingValue, drawLineGroupDecorations } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
 import { appendCurve, leavesPlot, paintWithin } from '../shared/geometry.js';
+import { dateOrder } from '../date-axis.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
 import { drawCategoryErrorBars, withPercentErrorBars } from '../shared/error-bars.js';
 import { paintClassicDataPointPath } from '../shared/chartex-style.js';
@@ -75,6 +76,7 @@ export function renderAreaChart(
   chart = withPercentErrorBars(chart);
   const { x, y, w, h } = r;
   const cats = chartCategories(chart);
+  const pointOrder = chart.catAxisIsDate === true ? dateOrder(cats) : undefined;
   const catsNumeric = chartCategoriesNumeric(chart);
   const n = cats.length; if (n === 0) return;
   const slots = categorySlots(chart, n);
@@ -238,7 +240,7 @@ export function renderAreaChart(
       return null;
     }
     return smoothCurveExtent(
-      classicLineRunIndices(series, n, chart.dispBlanksAs, lineTopValues.has(series))
+      classicLineRunIndices(series, n, chart.dispBlanksAs, lineTopValues.has(series), pointOrder)
         .map(run => run.map(ci => lineValue(series, ci) ?? 0)),
       logBase,
     );
@@ -509,6 +511,7 @@ export function renderAreaChart(
   const seriesOrder = areaGroupMembers.flatMap(({ areaIndices }) => areaIndices);
   const plottedAreaValue = (areaIndex: number, categoryIndex: number): number =>
     areaTopValues[areaIndex]?.[categoryIndex] ?? 0;
+  const order = pointOrder ?? cats.map((_, ci) => ci);
   for (const areaIndex of seriesOrder) {
     const { series: s, chartIndex } = areaSeries[areaIndex];
     const color = chartColor(chartIndex, s);
@@ -549,23 +552,24 @@ export function renderAreaChart(
       target.beginPath();
       if (stackedByArea[areaIndex]) {
         const topPts = [];
-        for (let ci = 0; ci < n; ci++) {
+        for (const ci of order) {
           topPts.push({ x: toX(ci), y: yOf(areaTopValues[areaIndex][ci]) });
         }
         target.moveTo(topPts[0].x, topPts[0].y);
         appendCurve(target, topPts, smooth);
-        for (let ci = n - 1; ci >= 0; ci--) {
+        for (let at = n - 1; at >= 0; at--) {
+          const ci = order[at];
           target.lineTo(toX(ci), firstOfStack ? baseY : yOf(areaBaseValues[areaIndex][ci]));
         }
       } else {
         const topPts = [];
-        for (let ci = 0; ci < n; ci++) {
+        for (const ci of order) {
           topPts.push({ x: toX(ci), y: yOf(s.values[ci] ?? 0) });
         }
-        target.moveTo(toX(0), baseY);
+        target.moveTo(topPts[0].x, baseY);
         target.lineTo(topPts[0].x, topPts[0].y);
         appendCurve(target, topPts, smooth);
-        target.lineTo(toX(n - 1), baseY);
+        target.lineTo(topPts[n - 1].x, baseY);
       }
       target.closePath();
       paintClassicDataPointPath(
@@ -765,7 +769,7 @@ export function renderAreaChart(
     const yOf = yMapFor(s);
     const varyingLinePaint = chartSeriesVariesByPoint(chart, chartIndex);
     const overlayRuns: IndexedLinePoint[][] = classicLineRunIndices(
-      s, n, chart.dispBlanksAs, lineTopValues.has(s),
+      s, n, chart.dispBlanksAs, lineTopValues.has(s), pointOrder,
     ).map(run => run.map(ci => ({ x: toX(ci), y: yOf(lineValue(s, ci) ?? 0), index: ci })));
     const paintOverlayLine = (target: CanvasRenderingContext2D): void => {
       if (!applyClassicStyleLine(

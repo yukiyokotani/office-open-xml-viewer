@@ -1,5 +1,6 @@
 // Classic line chart family.
 import { categoryNameLabel } from '../category-tick-label.js';
+import { dateOrder } from '../date-axis.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
 import type { ChartModel, ChartRect, ChartSeries } from '../../types/chart';
 
@@ -62,6 +63,7 @@ export function renderLineChart(
   chart = withPercentErrorBars(chart);
   const { x, y, w, h } = r;
   const cats = chartCategories(chart);
+  const pointOrder = chart.catAxisIsDate === true ? dateOrder(cats) : undefined;
   const isChartEx = chartModelIsChartEx(chart);
   const catsNumeric = chartCategoriesNumeric(chart);
   const n = cats.length; if (n === 0) return;
@@ -187,7 +189,7 @@ export function renderLineChart(
       return null;
     }
     return smoothCurveExtent(
-      classicLineRunIndices(series, n, dispBlanks, stackedBySeries[si])
+      classicLineRunIndices(series, n, dispBlanks, stackedBySeries[si], pointOrder)
         .map(run => run.map(ci => plotted(si, ci))),
       logBase,
     );
@@ -500,7 +502,7 @@ export function renderLineChart(
     // series when there is no secondary axis) map through the primary `toY`.
     const yOf = yMapFor(s);
     const smooth = s.smooth === true;
-    const runs: IndexedLinePoint[][] = classicLineRunIndices(s, n, dispBlanks, seriesStacked)
+    const runs: IndexedLinePoint[][] = classicLineRunIndices(s, n, dispBlanks, seriesStacked, pointOrder)
       .map(run => run.map(ci => ({ x: toX(ci), y: yOf(plotted(si, ci)), index: ci })));
     if (chartSeriesVariesByPoint(chart, si)) {
       paintWithin(ctx, valueRows, () => paintClassicVaryingLineSegments(

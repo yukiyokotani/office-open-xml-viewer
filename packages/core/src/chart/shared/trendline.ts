@@ -312,6 +312,8 @@ export interface TrendlineAxis {
   toX: (x: number) => number;
   /** The x values of the equation where they differ from `xs`. */
   equationXs?: readonly number[];
+  /** The order of the points for a moving average. */
+  order?: readonly number[];
 }
 
 /** Categories count from 1, dates by their base units. The line spans all of
@@ -330,6 +332,7 @@ export function categoryTrendlineAxis(
     range: [1, Math.max(...datePlan.units)],
     toX: x => fromFraction(datePlan.unitFraction(x)),
     equationXs: datePlan.equationXs,
+    order: datePlan.order,
   } : { range: [1, count], toX: x => toX(x - 1) };
 }
 
@@ -369,7 +372,8 @@ export function drawSeriesTrendlines(
   // A blank that the chart plots as zero counts as zero (PowerPoint control
   // export of a line; the other category charts are inferred).
   const blank = axis.range && labelContext?.chart.dispBlanksAs === 'zero' ? 0 : null;
-  for (let i = 0; i < s.values.length; i++) {
+  for (let at = 0; at < s.values.length; at++) {
+    const i = axis.order?.[at] ?? at;
     const v = s.values[i] ?? blank;
     const x = axis.xs ? axis.xs[i] : i + 1;
     if (v != null && x != null && Number.isFinite(v) && Number.isFinite(x)

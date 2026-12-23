@@ -1,5 +1,6 @@
 // Classic bar chart family.
 import { categoryNameLabel, categoryTickLabeler } from '../category-tick-label.js';
+import { dateOrder } from '../date-axis.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
 import type { ChartDataLabelOverride, ChartDataPointOverride, ChartLabelBox, ChartModel, ChartRect, ChartSeries, SecondaryValueAxis } from '../../types/chart';
 import type { DataLabelRect } from '../data-label-layout.js';
@@ -309,6 +310,8 @@ function* paintBarChart(
       + secondaryCategories.length * independentSeries.size
       + (primaryCategoryOwner?.categoryOuterLevels?.reduce((slots, level) => slots + Math.max(n, level.length), 0) ?? 0),
   )) return;
+  const pointOrder = chart.catAxisIsDate === true ? dateOrder(cats) : undefined;
+  const overlayOrder = (series: ChartSeries) => independentSeries.has(series) ? undefined : pointOrder;
   const overlayCountFor = (series: ChartSeries): number =>
     independentSeries.has(series) ? secondaryCategories.length : n;
   const barGroups = new Map<string, ChartSeries[]>();
@@ -768,6 +771,7 @@ function* paintBarChart(
     return smoothCurveExtent(
       classicLineRunIndices(
         series, overlayCountFor(series), chart.dispBlanksAs, overlayBlanksArePlotted(series),
+        overlayOrder(series),
       )
         .map(run => run.map(ci => overlayValue(series, ci))),
       logBase,
@@ -1993,7 +1997,9 @@ function* paintBarChart(
       if (cut) ctx.restore();
       run = [];
     };
-    for (let ci = 0; ci < lineCount; ci++) {
+    const order = overlayOrder(series);
+    for (let at = 0; at < lineCount; at++) {
+      const ci = order?.[at] ?? at;
       if (series.sourceHidden?.[ci] === true) {
         paintRun();
         continue;
@@ -2902,7 +2908,7 @@ function* paintBarChart(
         || chart.chartexDataPointLineStyle != null;
       const smooth = s.smooth === true;
       const runs: IndexedLinePoint[][] = classicLineRunIndices(
-        s, lineCount, chart.dispBlanksAs, overlayBlanksArePlotted(s),
+        s, lineCount, chart.dispBlanksAs, overlayBlanksArePlotted(s), overlayOrder(s),
       ).map(run => run.map(ci => ({ x: lineX(ci), y: yOf(plotted(ci)), index: ci })));
       if (varyingLinePaint) {
         paintWithin(ctx, valueRows, () => paintClassicVaryingLineSegments(
