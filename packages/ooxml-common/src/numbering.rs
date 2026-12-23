@@ -124,6 +124,15 @@ pub struct CounterEngine<Shared, Instance, Orphan> {
     started: HashSet<(Instance, u32)>,
 }
 
+/// What one [`CounterEngine::advance`] can change, as it was before.
+#[derive(Debug)]
+pub struct SavedCounter<Shared, Instance, Orphan> {
+    identity: CounterIdentity<Shared, Orphan>,
+    counters: Option<LevelCounters>,
+    occurrence: (Instance, u32),
+    started: bool,
+}
+
 /// Live counters of one counter identity. A level is live when it has an
 /// explicit value or lies below `seeded_below`; an implicitly live level
 /// shows 1.
@@ -260,6 +269,38 @@ where
         entry.seeded_below = seeded_below.max(level);
         entry.values.insert(level, value);
         value
+    }
+
+    /// Save what an advance of `identity` by `instance` at `level` can change.
+    /// The work does not depend on the other counters.
+    pub fn save(
+        &self,
+        identity: CounterIdentity<Shared, Orphan>,
+        instance: Instance,
+        level: u32,
+    ) -> SavedCounter<Shared, Instance, Orphan> {
+        let occurrence = (instance, level);
+        SavedCounter {
+            identity,
+            counters: self.counters.get(&identity).cloned(),
+            occurrence,
+            started: self.started.contains(&occurrence),
+        }
+    }
+
+    /// Undo an advance. Several are undone from the last to the first.
+    pub fn restore(&mut self, saved: SavedCounter<Shared, Instance, Orphan>) {
+        match saved.counters {
+            Some(counters) => {
+                self.counters.insert(saved.identity, counters);
+            }
+            None => {
+                self.counters.remove(&saved.identity);
+            }
+        }
+        if !saved.started {
+            self.started.remove(&saved.occurrence);
+        }
     }
 
     /// Resolve `%1`…`%9` from deepest to shallowest so placeholders cannot

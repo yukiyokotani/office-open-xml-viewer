@@ -2081,7 +2081,8 @@ struct BlockParseState {
 
 /// Whether the parse of a block reads or changes story state that
 /// `BlockParseState` and the recorded labels do not cover: open fields and
-/// REF results, sections, counters of a text box, VML shape types.
+/// REF results, sections, counters of a text box, VML shape types. A shape
+/// whose type stands in a dropped row keeps the type it has in the markup view.
 fn depends_on_story(xml: &str) -> bool {
     [
         "fldChar",

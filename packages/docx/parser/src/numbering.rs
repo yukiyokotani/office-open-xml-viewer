@@ -626,19 +626,25 @@ impl NumberingMap {
     /// Count the paragraphs of `labels` again. Where a label comes out
     /// different the counters stay as they were, and the answer is false.
     pub(crate) fn repeat_labels(&mut self, labels: &[ResolvedLabel]) -> bool {
-        if labels.is_empty() {
-            return true;
+        let mut saved = Vec::with_capacity(labels.len());
+        for label in labels {
+            let action =
+                word_level_use(u8::try_from(label.level).unwrap_or((label.level % 256) as u8));
+            if let Some(level) = action.counter_level {
+                let identity = counter_identity(&self.num_to_abstract, label.num_id);
+                saved.push(self.counters.save(identity, label.num_id, level));
+            }
+            let text = self
+                .advance_label(label.num_id, label.level)
+                .map(|(_, text)| text);
+            if text != label.text {
+                for counter in saved.into_iter().rev() {
+                    self.counters.restore(counter);
+                }
+                return false;
+            }
         }
-        let counters = self.counters.clone();
-        let same = labels.iter().all(|label| {
-            self.advance_label(label.num_id, label.level)
-                .map(|(_, text)| text)
-                == label.text
-        });
-        if !same {
-            self.counters = counters;
-        }
-        same
+        true
     }
 
     /// Resolve formatting for separator candidates without advancing a
@@ -1040,6 +1046,71 @@ mod tests {
             &format!("<w:numbering {W}>{body}</w:numbering>"),
             &HashMap::new(),
         )
+    }
+
+    #[test]
+    fn labels_that_differ_leave_every_counter_as_it_was() {
+        let level = |n: u32| {
+            format!(
+                r#"<w:lvl w:ilvl="{n}"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%{}."/></w:lvl>"#,
+                n + 1
+            )
+        };
+        let list = |id: u32| {
+            format!(
+                r#"<w:abstractNum w:abstractNumId="{id}">{}{}</w:abstractNum>"#,
+                level(0),
+                level(1)
+            )
+        };
+        let num = |id: u32, of: u32, more: &str| {
+            format!(r#"<w:num w:numId="{id}"><w:abstractNumId w:val="{of}"/>{more}</w:num>"#)
+        };
+        let body = [
+            list(1),
+            list(2),
+            num(1, 1, ""),
+            num(
+                2,
+                1,
+                r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="7"/></w:lvlOverride>"#,
+            ),
+            num(3, 2, ""),
+        ]
+        .concat();
+        let block = [(1, 1), (2, 0), (3, 0), (2, 0), (1, 1)];
+        let count = |map: &mut NumberingMap| {
+            map.record_labels(|map| {
+                for (num_id, level) in block {
+                    map.advance_label(num_id, level);
+                }
+            })
+            .1
+        };
+        let start = || {
+            let mut map = map(&body);
+            map.advance_label(1, 0);
+            map
+        };
+        let labels = count(&mut start());
+        let text: Vec<_> = labels
+            .iter()
+            .map(|label| label.text.as_deref().unwrap())
+            .collect();
+        assert_eq!(text, ["1.", "7.", "1.", "8.", "1."]);
+
+        // The same labels count; the next ones go on from there.
+        let mut same = start();
+        assert!(same.repeat_labels(&labels));
+        assert_eq!(same.advance_label(2, 0).unwrap().1, "9.");
+
+        // The last label differs: nothing has been counted.
+        let mut wrong = count(&mut start());
+        wrong[4].text = Some("5.".to_string());
+        let mut other = start();
+        assert!(!other.repeat_labels(&wrong));
+        let again = count(&mut other);
+        assert!(again.iter().zip(&labels).all(|(a, b)| a.text == b.text));
     }
 
     /// §17.9.20 / §17.9.9 — a `<w:numPicBullet>` image resolves through the
