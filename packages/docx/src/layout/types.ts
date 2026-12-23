@@ -1101,6 +1101,11 @@ export interface TableLayout extends LayoutNodeBase {
    * page coordinates (a page/margin frame result). Like a page-owned anchor
    * layer, story band and occurrence translation leave those axes in place. */
   readonly ownerHostPageAxes?: Readonly<{ horizontal: boolean; vertical: boolean }>;
+  /** @internal A positioned table (§17.4.57) of a header or footer root, in
+   * its story's coordinates (WORD_HEADER_FOOTER_POSITIONED_TABLE). It is not
+   * story flow. `exclusionBounds` is its box with the distances from text;
+   * body text of the page keeps clear of it. */
+  readonly storyPositioned?: Readonly<{ exclusionBounds: LayoutRect; overlap: 'never' | 'overlap' }>;
 }
 
 /**
@@ -1305,8 +1310,9 @@ export interface StoryLayout {
    * (`StoryLayoutAcquisitionInput.bandTranslationPt` / `pageFrames`). */
   readonly bandDependent?: true;
   /** @internal The story holds a header/footer frame paragraph placed by a
-   * page or margin anchor (`pagePlacedStoryFrame`); a footer then takes its
-   * band from its layout without their wraps (body-paginator.ts
+   * page or margin anchor (`pagePlacedStoryFrame`), or a positioned root table
+   * whose place depends on the page (WORD_HEADER_FOOTER_POSITIONED_TABLE); a
+   * footer then takes its band from its layout without them (body-paginator.ts
    * layoutBandStory, WORD_FOOTER_PAGE_FRAME_FIXED_BAND). */
   readonly pagePlacedFrames?: true;
 }

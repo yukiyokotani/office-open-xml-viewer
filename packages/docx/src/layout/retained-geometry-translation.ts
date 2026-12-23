@@ -433,6 +433,12 @@ export function translateTableLayout(table: TableLayout, translation: LayoutTran
     ...(table.clipBounds ? { clipBounds: translateRect(table.clipBounds, delta) } : {}),
     ...(table.borderClipBounds
       ? { borderClipBounds: translateRect(table.borderClipBounds, delta) } : {}),
+    ...(table.storyPositioned ? {
+      storyPositioned: {
+        ...table.storyPositioned,
+        exclusionBounds: translateRect(table.storyPositioned.exclusionBounds, delta),
+      },
+    } : {}),
     borders: table.borders.map((border) => translateBorder(border, delta)),
     ...(table.compoundBorderFrames ? {
       compoundBorderFrames: table.compoundBorderFrames.map((frame) => ({

@@ -21,7 +21,7 @@
  *
  * ## What is guaranteed
  *
- * The final layout is produced by the ordinary full `paginateBody`, so it is
+ * The final layout is produced by the ordinary full pagination, so it is
  * byte-identical to a blocking load. Publications only affect what is on screen
  * BEFORE that finishes.
  */
@@ -31,6 +31,7 @@ import {
   drainPaginationAsync,
   type PaginationSchedulerOptions,
 } from './pagination-scheduler.js';
+import { paginateWithStoryTableAttempts } from './story-table-attempts.js';
 import type { LayoutOptions } from './options.js';
 import type { DocumentLayout, LayoutServices } from './types.js';
 
@@ -92,7 +93,8 @@ export async function layoutDocumentProgressively(
       }
     : undefined;
   return drainPaginationAsync(
-    paginateBodySteps(input, services, options, observer),
+    paginateWithStoryTableAttempts(input, (body, first) => (
+      paginateBodySteps(body, services, options, first ? observer : undefined))),
     scheduler,
   );
 }
