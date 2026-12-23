@@ -37,6 +37,12 @@ import { parseFamilyList, quoteCssFontFamily } from '../internal/css-font-family
 //   nothing: callers decline a route when one of them is a registered
 //   FontFace (a unicode-range resource can draw some clusters without being
 //   the first available face).
+// - Blanks: an engine may paint a character without a glyph of any face, as
+//   Chrome 159 does U+3000 (one em, whatever the font) and Firefox the bidi
+//   controls. The control pair is then equal and has no ink (paintsNoGlyph).
+//   Such a cluster tells nothing about the faces of its text, so it belongs to
+//   the first available one, as CSS sizes a line without glyphs. An equal
+//   control with ink is another face's glyph, chosen past the list.
 //
 // This proves which faces of the list draw a cluster without a coverage table,
 // a family-name guess or size-adjust (WebKit keeps ink extents under
@@ -262,8 +268,21 @@ const DRAWN_PROBE_PX = 64;
 function drawnGeometry(context: CanvasFontBoxProbeContext, font: string, text: string): readonly number[] {
   context.font = font;
   const m = context.measureText(text);
-  return [m.width, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent,
-    m.actualBoundingBoxLeft, m.actualBoundingBoxRight];
+  return [m.width, m.actualBoundingBoxLeft, m.actualBoundingBoxRight,
+    m.actualBoundingBoxAscent, m.actualBoundingBoxDescent];
+}
+
+/** Whether a cluster whose two controls measure alike is a blank the engine
+ * paints without a glyph (see the sentinel notes above). `control` is width,
+ * left, right, ascent, descent; WebKit gives a blank its advance as extent. */
+export function paintsNoGlyph(control: readonly number[]): boolean {
+  return control[3] === 0 && control[4] === 0;
+}
+
+/** Font box of the context's first available face. */
+export function fontBox(context: CanvasFontBoxProbeContext): readonly number[] {
+  const m = context.measureText('');
+  return [m.fontBoundingBoxAscent, m.fontBoundingBoxDescent];
 }
 
 function sameDrawn(a: readonly number[], b: readonly number[]): boolean | undefined {
@@ -324,7 +343,16 @@ function drawnShare(
   return withProbeTextState(context, () => {
     try {
       const [aloneA, aloneB] = [drawnGeometry(context, a, text), drawnGeometry(context, b, text)];
-      if (sameDrawn(aloneA, aloneB) !== false) return undefined;
+      const alike = sameDrawn(aloneA, aloneB);
+      if (alike === undefined || (alike && !paintsNoGlyph(aloneA))) return undefined;
+      if (alike) {
+        // A blank is the first available family's: whether the list has one.
+        context.font = listA;
+        const box = fontBox(context);
+        context.font = listB;
+        const available = sameDrawn(box, fontBox(context));
+        return available === undefined ? undefined : available ? 'all' : 'none';
+      }
       const [drawnA, drawnB] = [drawnGeometry(context, listA, text), drawnGeometry(context, listB, text)];
       const same = sameDrawn(drawnA, drawnB);
       if (same === undefined) return undefined;
