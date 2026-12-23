@@ -33,7 +33,7 @@ const EXACT = `<w:trPr><w:trHeight w:val="${3 * LINE}" w:hRule="exact"/></w:trPr
 const caption = (value) => ({ kind: 'p', style: 'caption', bold: true, lines: [value], before: 1, after: 1 });
 
 export default {
-  id: 'docx-158',
+  id: 'docx-159',
   slug: 'nested-table-past-its-cell',
   format: 'docx',
   title: 'Nested table wider than its cell',
@@ -43,7 +43,7 @@ export default {
   ],
   parts: () => docxPackage([
     ...header({
-      id: 'docx-158',
+      id: 'docx-159',
       title: 'Table past its cell',
       verify: [
         'Verify: a colored cell, "Past the cell", stands',
