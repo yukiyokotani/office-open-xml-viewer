@@ -785,6 +785,7 @@ export function chartDateAxisPlan(
     crossBetween: isCrossBetween(chart),
     reversed,
     minLabelFraction,
+    tickLabelSkip: chart.catAxisTickLabelSkip == null ? null : Math.max(1, Math.floor(chart.catAxisTickLabelSkip)),
     // Horizontal bars keep every label, also in PowerPoint.
     thinLabels: !authoredCatLabelRotation(chart) && !chart.chartType.endsWith('H'),
   });

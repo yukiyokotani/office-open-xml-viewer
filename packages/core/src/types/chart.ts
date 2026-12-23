@@ -1476,8 +1476,8 @@ export interface ChartModel {
    */
   catAxisIsDate?: boolean | null;
   /** The application chooses between a category and a date axis by the data
-   * (`<c:catAx><c:auto val="1">`, §21.2.2.7). Drawn as a category axis; only
-   * the number format of its labels follows the choice. */
+   * (`<c:catAx>` without `<c:auto val="0">`, §21.2.2.7): a date axis where the
+   * categories are dates. */
   catAxisAutoType?: boolean;
   /** `<c:dateAx><c:baseTimeUnit val>` (`days` by schema default). */
   catAxisBaseTimeUnit?: 'days' | 'months' | 'years' | string | null;

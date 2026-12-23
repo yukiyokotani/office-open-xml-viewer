@@ -51,15 +51,13 @@ describe('classic chart date-axis planning', () => {
     expect(automatic(starts(6, 12), 0.1).slice(0, 2)).toEqual(['2024-01-01', '2025-01-01']);
   });
 
+  // Word, PowerPoint and Excel exports of date-base-r1. From 2024-01-01, dates
+  // 28 days apart share one month, and dates 365 days apart one year.
   it.each([
-    ['28 days apart', 13, 28],
-    ['30 days apart', 13, 30],
-    ['365 days apart across a leap year', 2, 365],
-  ])('keeps dates %s in separate positions', (_name, count, step) => {
-    // 2024-01-01: two of these dates share one month, or one year.
+    [27, 8, 190], [28, 9, 8], [30, 9, 8], [364, 3, 24], [365, 3, 2],
+  ])('measures dates %s days apart in the largest unit they span', (step, count, units) => {
     const categories = Array.from({ length: count }, (_, index) => String(45292 + index * step));
-    const plan = planDateCategoryAxis({ categories })!;
-    expect(new Set(plan.positions).size).toBe(count);
+    expect(1 / planDateCategoryAxis({ categories })!.categoryBandFractions[0]).toBeCloseTo(units);
   });
 
   it('gives one label per base unit when the major unit is finer', () => {

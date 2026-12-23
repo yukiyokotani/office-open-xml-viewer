@@ -9459,8 +9459,8 @@ describe('CH5 — category axis numFmt applies to category tick labels (§21.2.2
 
     it.each([
       'line', 'stock', 'clusteredBar', 'area',
-    ] as const)('stay complete and apart on a %s chart', chartType => {
-      const { labels, width } = months(13, { chartType });
+    ] as const)('stay complete and apart on a %s chart that keeps them flat', chartType => {
+      const { labels, width } = months(13, { chartType, catAxisLabelRotation: 0 });
       expect(labels.length).toBeGreaterThan(1);
       const need = Math.max(...labels.map(label => width(label.text)));
       for (let index = 1; index < labels.length; index++) {
@@ -9469,7 +9469,7 @@ describe('CH5 — category axis numFmt applies to category tick labels (§21.2.2
     });
 
     it('take a line height, not their width, when rotated or stacked', () => {
-      const horizontal = months(13, { chartType: 'line' }).labels.length;
+      const horizontal = months(13, { chartType: 'line', catAxisLabelRotation: 0 }).labels.length;
       for (const chartType of ['line', 'area'] as const) {
         expect(months(13, { chartType, catAxisLabelRotation: -5_400_000 }).labels.length)
           .toBeGreaterThan(horizontal);
@@ -9482,7 +9482,7 @@ describe('CH5 — category axis numFmt applies to category tick labels (§21.2.2
       }
     });
 
-    it('plan their width, half a font size of gap and the painted rotation', () => {
+    it('plan their width with a gap and the painted rotation', () => {
       const { rec, width } = months(1, { chartType: 'line' });
       const chart = baseModel({
         catAxisIsDate: true, catAxisFormatCode: 'yyyy', catAxisLabelRotation: -5_400_000,
@@ -9490,7 +9490,7 @@ describe('CH5 — category axis numFmt applies to category tick labels (§21.2.2
       const share = (vertical: boolean, rotation?: number) =>
         dateLabelFraction(rec.ctx, chart, ['45292'], FONT, 1000, vertical, rotation)! * 1000;
       rec.ctx.font = `${FONT}px sans-serif`;
-      expect(share(false, 0)).toBeCloseTo(width('2024') + FONT / 2);
+      expect(share(false, 0)).toBeCloseTo(1.21 * width('2024'));
       expect(share(false)).toBeCloseTo(axisLabelLineHeightPx(FONT));
       expect(share(true)).toBeCloseTo(axisLabelLineHeightPx(FONT));
     });

@@ -1879,7 +1879,8 @@ function* paintBarChart(
   // and beside an area or a line, columns stay centered on the points, one step
   // is their whole category, and the plot edge cuts the outer ones. Columns on
   // the secondary axis are inferred. Horizontal bars do the same in Word and
-  // PowerPoint. A date axis keeps its own plan.
+  // PowerPoint. A date axis places its columns by its own plan; the plot edge
+  // cuts them too (chart 59 of the control exports auto-date-r1).
   const pointsOnTicks = !dateAxisPlan && slots.count > 1 && !isCrossBetween(chart);
   const categoryGap = (horizontal: boolean): number =>
     (horizontal ? ph : pw) / (pointsOnTicks ? slots.count - 1 : slots.count);
@@ -1887,7 +1888,8 @@ function* paintBarChart(
     (horizontal ? py0 : px0) - (pointsOnTicks ? categoryGap(horizontal) / 2 : 0);
   const catGap = categoryGap(isH);
   const clipOuterBars = (series: ChartSeries, paint: () => void): void => {
-    const cut = independentSeries.has(series) ? sec?.crossBetween === 'midCat' : pointsOnTicks || datesLeavePlot(dateAxisPlan);
+    const cut = independentSeries.has(series) ? sec?.crossBetween === 'midCat'
+      : pointsOnTicks || datesLeavePlot(dateAxisPlan) || dateAxisPlan && !isCrossBetween(chart);
     if (cut) paintWithin(ctx, { x: px0, y: py0, w: pw, h: ph }, paint); else paint();
   };
   const catRev = catAxisReversed(chart);

@@ -151,6 +151,11 @@ function drawsHorizontalBarPairs(chart: ChartModel, groups: readonly ChartPlotGr
       || (!chart.valAxisHidden && chart.secondaryValAxis?.hidden !== true));
 }
 
+function automaticDatesAreShared(chart: ChartModel): boolean {
+  return chart.catAxisAutoType === true && chart.series.every(({ categories }) => !categories?.length
+    || categories.length === chart.categories.length && categories.every((date, index) => date === chart.categories[index]));
+}
+
 /** Determine only the Office-observed/spec-safe mixed-family routing boundary.
  * `mixed-bar` and `mixed-area` use the column and area painters like
  * `bar-combo` and `area-groups`, with the rules of an area/column/line mix. */
@@ -184,7 +189,8 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
   //   the shared painters take one count for every group, so every category
   //   series must carry the same count (group order does not matter: the
   //   model's categories come from the first series, whichever axis it uses);
-  // - date axes keep their own date scales;
+  // - date axes keep their own date scales, unless an automatic axis found the
+  //   same dates in every series (chart 71 of the control exports auto-date-r1);
   // - horizontal bars on two axis pairs are painted before; beside another
   //   family only a line over them has secondary axes
   //   (`drawsLinesOverHorizontalBars`).
@@ -214,7 +220,7 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
     && (chart.secondaryCatAxis.orientation ?? 'minMax') === 'minMax'
     && (chart.catAxisOrientation ?? 'minMax') === 'minMax'
     && chart.secondaryCatAxis.dateAxis !== true
-    && chart.catAxisIsDate !== true
+    && (chart.catAxisIsDate !== true || automaticDatesAreShared(chart))
     && (!horizontalBars || drawsLinesOverHorizontalBars(chart))
     // A series without categories of its own (`categories` absent, which the
     // parser also emits for the first series) falls back to the chart's
