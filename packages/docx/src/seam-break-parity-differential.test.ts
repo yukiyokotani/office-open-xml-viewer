@@ -1101,9 +1101,9 @@ describe('random text cut into runs', () => {
     // with the breaks of WORD_DASH_LINE_BREAKS, the cut of an overlong word
     // before a closing mark (WORD_OVERLONG_TOKEN_EMERGENCY_BREAK), no
     // hanging mark (WORD_JUSTIFICATION_PUNCTUATION_HANG), no closing mark
-    // past the line under the established rules (§17.3.1.16) and AutoFit
-    // columns wide enough for a word with its marks
-    // (WORD_AUTOFIT_LATIN_WORD_WITH_MARK).
+    // past the line under the established rules (§17.3.1.16), and AutoFit
+    // columns wide enough for a word with its marks and breaks beside an
+    // ideograph beyond U+FFFF (WORD_AUTOFIT_LATIN_WORD_WITH_MARK).
     const lines: string[] = [];
     for (const [, alphabet, rtl] of CORPORA) {
       if (alphabet === KERNING) continue;
@@ -1113,6 +1113,6 @@ describe('random text cut into runs', () => {
         lines.push(laid(parts, options, '<w:b/>').ends.join());
       }
     }
-    expect(digest(lines.join('\n'))).toBe('075597d1');
+    expect(digest(lines.join('\n'))).toBe('e2c5b202');
   }, 600_000);
 });
