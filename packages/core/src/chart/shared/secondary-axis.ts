@@ -1,8 +1,7 @@
 // Classic chart secondary axis helpers.
 import type { ChartModel, ChartRect, ChartSeries, SecondaryValueAxis } from '../../types/chart';
 import { excelSerialToUtcDate } from '../../excel-date.js';
-import { planDateCategoryAxis } from '../date-axis.js';
-import { categorySlotFraction, categorySlots, trendlineSlots } from '../category-slots.js';
+import { categorySlotFraction, categorySlots } from '../category-slots.js';
 import { isCrossBetween, resolveAxisLine } from '../axis-style.js';
 import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.js';
 import { axisTitleBreakThicknessPx, axisTitleFontPx, categoryTickLabelGapPx, chartTextFontSizePx } from '../layout.js';
@@ -30,36 +29,6 @@ export interface SecondaryAxisScale {
   makeToY: (py0: number, ph: number) => (v: number) => number;
 }
 
-
-/** Build the shared calendar/category mapping for every classic chart family
- * that can be bound to `<c:dateAx>`. Keeping this in one place prevents combo,
- * line, area and stock renderers from assigning different x coordinates to
- * the same authored date cache. */
-export function chartDateAxisPlan(
-  chart: ChartModel,
-  categories: readonly string[],
-  reversed = catAxisReversed(chart),
-  minLabelFraction: number | null = null,
-): ReturnType<typeof planDateCategoryAxis> {
-  if (chart.catAxisIsDate !== true) return null;
-  const { before, after } = trendlineSlots(chart);
-  return planDateCategoryAxis({
-    unitsBefore: before,
-    unitsAfter: after,
-    categories,
-    date1904: chart.date1904,
-    baseTimeUnit: chart.catAxisBaseTimeUnit,
-    majorTimeUnit: chart.catAxisMajorTimeUnit,
-    majorUnit: chart.catAxisMajorUnit,
-    minorTimeUnit: chart.catAxisMinorTimeUnit,
-    minorUnit: chart.catAxisMinorUnit,
-    explicitMin: chart.catAxisMin,
-    explicitMax: chart.catAxisMax,
-    crossBetween: isCrossBetween(chart),
-    reversed,
-    minLabelFraction,
-  });
-}
 
 /** Axis share one automatic date label needs: its width when horizontal, its
  * line height when it is rotated or stacked along a vertical axis. `rotation`

@@ -1,7 +1,8 @@
 // Classic chart axis helpers.
 import type { ChartAxisNumberFormat, ChartDisplayUnits, ChartLabelBox, ChartManualLayout, ChartModel, ChartRect, SecondaryValueAxis } from '../../types/chart';
 import { isCrossBetween, resolveGridline } from '../axis-style.js';
-import { categorySlotFraction, categorySlots, type CategorySlots } from '../category-slots.js';
+import { categorySlotFraction, categorySlots, trendlineSlots, type CategorySlots } from '../category-slots.js';
+import { planDateCategoryAxis } from '../date-axis.js';
 import { categoryLabelOffsetPx } from '../category-spacing.js';
 import { chartFormatSections, type ChartFormatSections, formatCategoryLabel, formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
 import type { ChartLabelText } from '../chart-number-format.js';
@@ -636,6 +637,39 @@ export function catAxisReversed(chart: ChartModel): boolean {
 }
 
 
+/** Build the shared calendar/category mapping for every classic chart family
+ * that can be bound to `<c:dateAx>`. Keeping this in one place prevents combo,
+ * line, area and stock renderers from assigning different x coordinates to
+ * the same authored date cache. */
+export function chartDateAxisPlan(
+  chart: ChartModel,
+  categories: readonly string[],
+  reversed = catAxisReversed(chart),
+  minLabelFraction: number | null = null,
+): ReturnType<typeof planDateCategoryAxis> {
+  if (chart.catAxisIsDate !== true) return null;
+  const { before, after } = trendlineSlots(chart);
+  return planDateCategoryAxis({
+    unitsBefore: before,
+    unitsAfter: after,
+    categories,
+    date1904: chart.date1904,
+    baseTimeUnit: chart.catAxisBaseTimeUnit,
+    majorTimeUnit: chart.catAxisMajorTimeUnit,
+    majorUnit: chart.catAxisMajorUnit,
+    minorTimeUnit: chart.catAxisMinorTimeUnit,
+    minorUnit: chart.catAxisMinorUnit,
+    explicitMin: chart.catAxisMin,
+    explicitMax: chart.catAxisMax,
+    crossBetween: isCrossBetween(chart),
+    reversed,
+    minLabelFraction,
+    // Horizontal bars keep every label, also in PowerPoint.
+    thinLabels: !authoredCatLabelRotation(chart) && !chart.chartType.endsWith('H'),
+  });
+}
+
+
 /** Where the primary value axis of a category chart and its tick labels sit
  *  along the category axis, as fractions of the plot from its default edge
  *  (left; bottom for horizontal bars). 1 is the opposite edge, whose labels are
@@ -653,31 +687,35 @@ export function catAxisReversed(chart: ChartModel): boolean {
  *  scatter controls, no category chart covers them.
  *
  *  A visible secondary value axis owns the opposite edge, so the primary one
- *  then keeps the default edge. So does `crossesAt` on a date axis, which holds
- *  a date serial instead of a category number: PowerPoint crosses at the start
- *  of that day (control chart-2332-trend2), which is not followed yet. */
+ *  then keeps the default edge. On a date axis `crossesAt` is a serial: the axis
+ *  crosses at the start of that day, or of its month on a month axis, within the
+ *  dates (controls chart-2332-trend2 and -trend3). */
 export function valueAxisPlacement(
   chart: ChartModel,
-  categoryCount: number,
+  categories: readonly string[],
 ): { axis: number; labels: number; labelsFar: boolean } {
   if (chart.valAxisHidden || chart.secondaryValAxis?.hidden === false) {
     return { axis: 0, labels: 0, labelsFar: false };
   }
   const at = chart.valAxisCrossesAt;
-  const slots = categorySlots(chart, categoryCount);
+  const slots = categorySlots(chart, categories.length);
   // `autoZero` stands at the start of category 0, which a backward period of two
   // or more has in the plot; `min`, and `autoZero` on a date axis, keep the plot
   // edge (PowerPoint control exports chart-2332-trend and -trend2).
   const authored = at != null && Number.isFinite(at);
   const slot = authored ? at : slots.before > 0 ? 0 : 1;
+  const dates = authored ? chartDateAxisPlan(chart, categories, false) : null;
   const crossing = !authored && chart.valAxisCrosses === 'max' ? 1
+    : dates ? dates.startFraction(at!)
     : chart.catAxisIsDate === true || (!authored && chart.valAxisCrosses === 'min') ? 0
       : clamp((slots.before + slot - 1) / Math.max(1, isCrossBetween(chart) ? slots.count : slots.count - 1), 0, 1);
   const reversed = catAxisReversed(chart);
   const axis = reversed ? 1 - crossing : crossing;
   const labels = chart.valAxisTickLabelPos === 'low' ? (reversed ? 1 : 0)
     : chart.valAxisTickLabelPos === 'high' ? (reversed ? 0 : 1) : axis;
-  return { axis, labels, labelsFar: labels === 1 || (labels > 0 && reversed) };
+  // An authored date after the last one leaves the labels inside the plot.
+  const far = labels === 1 && !(dates && labels === axis && !reversed);
+  return { axis, labels, labelsFar: far || (labels > 0 && reversed) };
 }
 
 
@@ -816,7 +854,7 @@ export function drawChartDisplayUnitLabels(
   // default position and no Office measurement is recorded (#1259).
   // The label stays beside value-axis labels at the right of the plot.
   const valueRight = /^(clusteredBar|stackedBar(Pct)?|(stacked)?(Line|line|Area|area)(Pct)?)$/.test(chart.chartType)
-    && chart.threeD == null && valueAxisPlacement(chart, chart.categories.length).labels === 1;
+    && chart.threeD == null && valueAxisPlacement(chart, chart.categories).labels === 1;
   const entries = [
     { units: chart.valAxisDisplayUnits, vertical: true, fallbackX: rect.x + rect.w * (valueRight ? 0.92 : 0.08), fallbackY: rect.y + rect.h * 0.12, axis: { size: chart.valAxisFontSizeHpt, bold: chart.valAxisFontBold, italic: chart.valAxisFontItalic, color: chart.valAxisFontColor, paintAuthored: chart.valAxisFontPaintAuthored, face: chart.valAxisFontFace } },
     { units: chart.catAxisDisplayUnits, vertical: false, fallbackX: rect.x + rect.w * 0.82, fallbackY: rect.y + rect.h * 0.82, axis: { size: chart.catAxisFontSizeHpt, bold: chart.catAxisFontBold, italic: chart.catAxisFontItalic, color: chart.catAxisFontColor, paintAuthored: chart.catAxisFontPaintAuthored, face: chart.catAxisFontFace } },
@@ -1244,10 +1282,12 @@ const FIXED_ANGLE_LIMIT_60K = 5_400_000;
  *  near-vertical). Genuine rotations within the
  *  closed range (-45° = -2700000, -90° = -5400000) are honored unchanged. */
 export function catLabelRotationRad(chart: ChartModel): number {
-  const rot = chart.catAxisLabelRotation;
-  if (rot == null || rot === 0) return 0;
-  if (Math.abs(rot) > FIXED_ANGLE_LIMIT_60K) return 0;
-  return (rot / 60000) * (Math.PI / 180);
+  return authoredCatLabelRotation(chart) ? (chart.catAxisLabelRotation! / 60000) * (Math.PI / 180) : 0;
+}
+
+/** Whether the labels keep an authored angle, 0 included. */
+function authoredCatLabelRotation({ catAxisLabelRotation: rot }: ChartModel): boolean {
+  return rot != null && Math.abs(rot) <= FIXED_ANGLE_LIMIT_60K;
 }
 
 

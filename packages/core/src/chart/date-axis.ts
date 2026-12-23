@@ -16,6 +16,11 @@ export interface DateCategoryAxisPlan {
   /** `labelFraction` is the centre of the base unit the tick opens; Office
    * centres the label there while the tick mark stays on the boundary. */
   majorTicks: Array<{ serial: number; fraction: number; labelFraction: number }>;
+  /** The major ticks that carry a label. */
+  labelTicks: Array<{ serial: number; labelFraction: number }>;
+  /** Where the base unit of a serial starts: the point on it without
+   * `crossBetween`. Within the axis. */
+  startFraction: (serial: number) => number;
   minorTicks: Array<{ serial: number; fraction: number }>;
 }
 
@@ -37,6 +42,10 @@ export interface DateCategoryAxisOptions {
   reversed?: boolean;
   /** Axis share one label needs. Enables the automatic major interval. */
   minLabelFraction?: number | null;
+  /** Labels of an authored interval that lack this room are left out in even
+   * steps. PowerPoint turns them instead, which only an authored rotation does
+   * here; their ticks stay. */
+  thinLabels?: boolean;
 }
 
 function timeUnit(value: string | null | undefined): ChartDateTimeUnit | null {
@@ -107,11 +116,13 @@ function automaticInterval(
  * CT_DateAx supplies a `baseTimeUnit`: values within one base calendar unit
  * occupy the same category slot (for example January 1 and January 31 share
  * the January slot when the base unit is months). Major/minor ticks advance on
- * authored UTC calendar boundaries rather than on elapsed-day fractions.
+ * UTC calendar dates rather than on elapsed-day fractions, counted from the
+ * base unit of the first date or of the authored minimum: months from the 17th
+ * stand on the 17th of each month (PowerPoint and Excel control exports
+ * chart-2332-dates2; inferred for minor units).
  *
  * OOXML does not define the automatic major interval. It is planned from
- * `minLabelFraction` and counted from the first date, as in PowerPoint; an
- * omitted minor unit adds no ticks, also as in PowerPoint.
+ * `minLabelFraction`; an omitted minor unit adds no ticks, as in PowerPoint.
  */
 export function planDateCategoryAxis(
   options: DateCategoryAxisOptions,
@@ -219,10 +230,9 @@ export function planDateCategoryAxis(
   const planTicks = (
     unit: ChartDateTimeUnit,
     step: number | null,
-    originUnit = unit,
   ): DateCategoryAxisPlan['majorTicks'] => {
     if (step == null) return [];
-    const origin = floorToUnit(excelSerialToUtcDate(tickMinSerial, date1904), originUnit);
+    const origin = floorToUnit(excelSerialToUtcDate(tickMinSerial, date1904), baseUnit);
     let index = 0;
     let tickDate = origin;
     let tickSerial = utcDateToExcelSerial(tickDate, date1904);
@@ -258,8 +268,12 @@ export function planDateCategoryAxis(
     ? automaticInterval(majorUnit, minLabelFraction * range * UNIT_DAYS[baseUnit] / UNIT_DAYS[majorUnit])
     : null;
   const majorTicks = automatic
-    ? planTicks(automatic.unit, automatic.step, baseUnit)
+    ? planTicks(automatic.unit, automatic.step)
     : planTicks(majorUnit, majorStep);
+  const spacing = majorTicks.reduce((least, tick, index) => index
+    ? Math.min(least, Math.abs(tick.fraction - majorTicks[index - 1].fraction)) : least, Infinity);
+  const labelStep = !automatic && options.thinLabels && minLabelFraction != null && spacing > 0
+    ? Math.max(1, Math.ceil(minLabelFraction / spacing - 1e-9)) : 1;
   const majorCoordinates = new Set(majorTicks.map(tick => coordinate(tick.serial)));
   const minorTicks = minorStep == null
     ? []
@@ -274,5 +288,7 @@ export function planDateCategoryAxis(
     units: coordinates.map(value => value - dataMin + 1),
     unitFraction: unit => coordinateFraction(dataMin + unit - 1),
     categoryBandFractions, majorTicks, minorTicks,
+    labelTicks: labelStep === 1 ? majorTicks : majorTicks.filter((_, index) => index % labelStep === 0),
+    startFraction: serial => Math.min(1, Math.max(0, axisFraction(serial))),
   };
 }

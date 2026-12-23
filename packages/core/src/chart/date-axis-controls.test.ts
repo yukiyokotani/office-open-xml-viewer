@@ -1,0 +1,172 @@
+// Date axes as in the PowerPoint and Excel control exports chart-2332-trend3
+// and chart-2332-dates2.
+import { describe, expect, it } from 'vitest';
+import type { ChartModel, ChartSeries } from '../types/chart';
+import { planDateCategoryAxis } from './date-axis.js';
+import { renderChart } from './renderer.js';
+import { valueAxisPlacement } from './shared/axis.js';
+import { applyPlotVisibleOnly } from './source-visibility.js';
+
+const chart = (categories: string[], extra: object = {}): ChartModel => ({
+  chartType: 'line', title: null, categories, showDataLabels: false, showLegend: false, subtotalIndices: [],
+  series: [{ name: 'S', values: categories.map((_, index) => index + 1), color: '0000AA' } as unknown as ChartSeries],
+  catAxisIsDate: true, catAxisFormatCode: 'yyyy-mm-dd', valMin: 0, valMax: 80,
+  ...extra,
+} as unknown as ChartModel);
+const days = (count: number): string[] => Array.from({ length: count }, (_, index) => String(45000 + index));
+
+describe('the crossing of the value axis on a date axis', () => {
+  const place = (at: number, extra: object = {}, dates = ['45000', '45001', '45003', '45006', '45007']) =>
+    valueAxisPlacement(chart(dates, { valAxisCrossesAt: at, ...extra }), dates);
+
+  it('is the start of the day', () => {
+    expect(place(45002).axis).toBeCloseTo(2 / 8, 9);
+    expect(place(45002)).toMatchObject({ labelsFar: false });
+    expect(place(45002, { catAxisCrossBetween: 'midCat' }).axis).toBeCloseTo(2 / 7, 9);
+    expect(place(45007).axis).toBeCloseTo(7 / 8, 9);
+  });
+
+  it('mirrors on reversed dates', () => {
+    expect(place(45002, { catAxisOrientation: 'maxMin' })).toMatchObject({ axis: 6 / 8, labelsFar: true });
+  });
+
+  it('is the start of the month on a month axis', () => {
+    const months = ['45292', '45323', '45352', '45383', '45413'];
+    expect(place(45366, { catAxisBaseTimeUnit: 'months' }, months).axis).toBeCloseTo(2 / 5, 9);
+  });
+
+  it('stays within the dates, with the labels inside after the last one', () => {
+    expect(place(44000)).toEqual({ axis: 0, labels: 0, labelsFar: false });
+    expect(place(46000)).toEqual({ axis: 1, labels: 1, labelsFar: false });
+    expect(valueAxisPlacement(chart(days(3), { valAxisCrosses: 'max' }), days(3)))
+      .toEqual({ axis: 1, labels: 1, labelsFar: true });
+  });
+});
+
+describe('points without a date', () => {
+  it('are dropped with everything that belongs to them', () => {
+    const model = chart(['45000', '', '45002'], {
+      series: [{
+        name: 'S', values: [1, 2, 3], color: '0000AA', sourceHidden: [false, false, true],
+        dataPointOverrides: [{ idx: 1, color: 'FF0000' }, { idx: 2, color: '00FF00' }],
+      }],
+    });
+    const { categories, series: [series], catAxisIsDate } = applyPlotVisibleOnly(model);
+    expect(catAxisIsDate).toBe(true);
+    expect(categories).toEqual(['45000', '45002']);
+    expect(series.values).toEqual([1, 3]);
+    expect(series.dataPointOverrides).toEqual([{ idx: 1, color: '00FF00' }]);
+  });
+
+  it('go together with hidden points', () => {
+    const model = chart(['', '45001', '45002', '45003'], {
+      plotVisibleOnly: true, categorySourceHidden: [false, true, false, false],
+    });
+    expect(applyPlotVisibleOnly(model)).toMatchObject({ categories: ['45002', '45003'], series: [{ values: [3, 4] }] });
+  });
+
+  it('leave text categories when no point has one', () => {
+    expect(applyPlotVisibleOnly(chart(['', '']))).toMatchObject({ catAxisIsDate: false, categories: ['', ''] });
+  });
+
+  it('do not matter on a text axis, and no copy is made without them', () => {
+    const text = chart(['A', ''], { catAxisIsDate: false }), dates = chart(days(3));
+    expect(applyPlotVisibleOnly(text)).toBe(text);
+    expect(applyPlotVisibleOnly(dates)).toBe(dates);
+  });
+});
+
+describe('ticks of an authored interval', () => {
+  const serials = (options: Partial<Parameters<typeof planDateCategoryAxis>[0]>): number[] =>
+    planDateCategoryAxis({ categories: ['45308', '45339', '45368', '45399'], baseTimeUnit: 'days', ...options })!
+      .majorTicks.map(tick => tick.serial);
+
+  it('count months from the first date', () => {
+    expect(serials({ majorTimeUnit: 'months', majorUnit: 1 })).toEqual([45308, 45339, 45368, 45399]);
+    expect(serials({ majorTimeUnit: 'months', majorUnit: 2 })).toEqual([45308, 45368]);
+  });
+
+  it('count from an authored minimum', () => {
+    expect(serials({ majorTimeUnit: 'months', majorUnit: 1, explicitMin: 45293 })).toEqual([45293, 45324, 45353, 45384]);
+  });
+
+  it('count years from the first month of a month axis', () => {
+    expect(serials({
+      categories: ['45366', '45458', '45731'], baseTimeUnit: 'months', majorTimeUnit: 'years', majorUnit: 1,
+    })).toEqual([45352, 45717]);
+  });
+});
+
+describe('labels of an authored daily interval', () => {
+  const labels = (extra: object = {}): string[] => {
+    const texts: string[] = [];
+    const state: Record<string, unknown> = { font: '10px sans-serif' };
+    const calls: Record<string, unknown> = {
+      measureText: (text: string) => ({ width: text.length * 5 }), getLineDash: () => [],
+      fillText: (text: string) => { texts.push(text); },
+    };
+    renderChart(new Proxy(state, {
+      get: (target, key: string) => target[key] ?? calls[key] ?? (() => undefined),
+      set: (target, key: string, value) => { target[key] = value; return true; },
+    }) as unknown as CanvasRenderingContext2D, chart(days(15), {
+      catAxisMajorTimeUnit: 'days', catAxisMajorUnit: 1, ...extra,
+    }), { x: 0, y: 0, w: 320, h: 240 }, 1);
+    return texts.filter(text => text.startsWith('2023-'));
+  };
+
+  it.each(['line', 'area', 'stock', 'clusteredBar'])('leave out those without room: %s', chartType => {
+    const drawn = labels({ chartType });
+    expect(drawn.length).toBeGreaterThan(2);
+    expect(drawn.length).toBeLessThan(6);
+    expect(drawn[0]).toBe('2023-03-15');
+    // The file says "automatic angle" with a value outside the range.
+    expect(labels({ chartType, catAxisLabelRotation: -60_000_000 })).toEqual(drawn);
+  });
+
+  it('are all drawn at an authored angle, 0 included, and beside horizontal bars', () => {
+    expect(labels({ catAxisLabelRotation: 0 })).toHaveLength(15);
+    expect(labels({ catAxisLabelRotation: -5_400_000 })).toHaveLength(15);
+    expect(labels({ chartType: 'clusteredBarH' })).toHaveLength(15);
+  });
+});
+
+describe('two category axes at the bottom', () => {
+  /** Heights of the horizontal strokes in the colors of both axes. */
+  const rules = (tickLabelPos: string): [number, number] => {
+    const at: Record<string, number> = {};
+    let points: [number, number][] = [];
+    const add = (x: number, y: number): void => { points.push([x, y]); };
+    const state: Record<string, unknown> = { font: '10px sans-serif' };
+    const calls: Record<string, unknown> = {
+      measureText: (text: string) => ({ width: text.length * 5 }), getLineDash: () => [],
+      beginPath: () => { points = []; }, moveTo: add, lineTo: add,
+      stroke: () => {
+        if (points.length === 2 && points[0][1] === points[1][1]) at[String(state.strokeStyle).toUpperCase()] = points[0][1];
+      },
+    };
+    const names = ['A', 'B', 'C'];
+    renderChart(new Proxy(state, {
+      get: (target, key: string) => target[key] ?? calls[key] ?? (() => undefined),
+      set: (target, key: string, value) => { target[key] = value; return true; },
+    }) as unknown as CanvasRenderingContext2D, chart(names, {
+      chartType: 'clusteredBar', catAxisIsDate: false, catAxisLineColor: '00CC01',
+      series: [1, 2].map(value => ({ name: 'S', values: [value, 2, 3], color: '0000AA', categories: names })),
+      plotGroups: (['bar', 'line'] as const).map((kind, index) => ({
+        kind, seriesStart: index, seriesCount: 1, seriesAxis: 'none', grouping: index ? 'standard' : 'clustered',
+        categoryAxis: index ? 'secondary' : 'primary', valueAxis: index ? 'secondary' : 'primary',
+      })),
+      secondaryCatAxis: { hidden: false, min: null, max: null, lineColor: '00CC02', pairedBesidePrimary: true, tickLabelPos },
+      secondaryValAxis: { hidden: false, min: 0, max: 10, crosses: 'max' },
+    }), { x: 0, y: 0, w: 480, h: 320 }, 1);
+    return [at['#00CC01'], at['#00CC02']];
+  };
+
+  it('stack, unless the labels of the second one are at the top', () => {
+    for (const position of ['nextTo', 'low', 'none']) {
+      const [first, second] = rules(position);
+      expect(second).toBeGreaterThan(first + 5);
+    }
+    const [first, second] = rules('high');
+    expect(second).toBe(first);
+  });
+});

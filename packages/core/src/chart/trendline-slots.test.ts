@@ -239,7 +239,7 @@ describe('the category axis with trendline periods', () => {
 
 describe('the value axis beside a backward period', () => {
   const at = (backward: number, extra: object = {}): number =>
-    valueAxisPlacement(chart('line', [series({ backward })], extra), 5).axis;
+    valueAxisPlacement(chart('line', [series({ backward })], extra), NAMES).axis;
 
   it('stands at the start of category 0 for autoZero', () => {
     expect(at(1)).toBe(0);
