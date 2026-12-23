@@ -23,6 +23,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     pageWideFootnoteArea: mode === 15,
     rowStaysAboveFootnoteStart: mode === 15 && s.__plainTableRowPagination !== true,
     keptRowsLeaveHeading: mode === 15 && s.__plainTableRowPagination !== true,
+    keepNextSplit: s.__plainTableRowPagination === true ? 'none' : mode === 15 ? 'last-lines' : 'overflow',
     pageWideEndnoteArea: mode === 15,
     perColumnFootnoteBands: s.__footnoteColumnBands === true || (mode !== undefined && mode < 15),
     headerFooterDisplayedExtent: s.__wholeHeaderFooterStories === true ? 'whole-story'
