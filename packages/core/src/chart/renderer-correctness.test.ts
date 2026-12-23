@@ -5963,7 +5963,7 @@ describe('classic 3-D compatibility projection', () => {
         },
       })],
     }), RECT, 1);
-    const label = rec.texts.find(text => text.text === 'Category Series');
+    const label = rec.texts.find(text => text.text === 'Series, Category');
     expect(label?.fillStyle).toBe('#FF0000');
     expect(rec.paintEvents.some(event =>
       event.kind === 'stroke' && event.strokeStyle === '#00FF00'
@@ -17261,8 +17261,29 @@ describe('CH8 — pie / doughnut geometry', () => {
       })],
     }), RECT, 1);
     const texts = rec.fontTexts.map(t => t.text);
-    // "Alpha 30%" etc. — category name and percent joined.
-    expect(texts.some(t => t.includes('Alpha') && t.includes('30%'))).toBe(true);
+    // The two alone stand on separate lines (§21.2.2.166).
+    expect(texts).toEqual(expect.arrayContaining(['Alpha', '30%']));
+  });
+
+  it.each([[undefined], [91440]])('draws the labels of a doughnut that are wider or higher than its ring, inset %s', (inset) => {
+    // Office centers them on the ring, wrapped at a fifth of the chart's width;
+    // `c:dLblPos` does not exist here.
+    const rec = ringRecordingCtx();
+    const rect = { x: 0, y: 0, w: 600, h: 300 };
+    renderChart(rec.ctx, pieModel({
+      chartType: 'doughnut', holeSize: 90,
+      series: [series({
+        name: 'S', categories: ['A category with a long name', 'Beta'], values: [30, 45],
+        seriesDataLabels: {
+          showVal: false, showCatName: true, showSerName: false, showPercent: true,
+          ...(inset ? { textBodyAuthored: true, textLInsEmu: inset, textRInsEmu: inset } : {}),
+        },
+      })],
+    }), rect, 1);
+    const lines = rec.fontTexts.map(t => t.text.trim());
+    expect(lines).toEqual(expect.arrayContaining(['40%', 'Beta', '60%']));
+    expect(lines).not.toContain('A category with a long name');
+    expect(lines.join(' ')).toContain('A category with a long name');
   });
 
   it('rich pie dLbls honor the authored separator and value-cache format', () => {
