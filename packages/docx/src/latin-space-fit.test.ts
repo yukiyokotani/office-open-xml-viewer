@@ -210,6 +210,26 @@ describe('selected-face Latin inter-word space fit', () => {
     expect(first(['BB,'], 5, 1)).toEqual(['BB,']);
   });
 
+  it('cuts a word wider than its line without the space that ends it', () => {
+    // 2 px letters and a 4 px space: `AAAA` is 8 px.
+    const lines = (words: LayoutTextSeg[], width: number) => lay(words, width)
+      .map((line) => line.segments.map((segment) => [(segment as LayoutTextSeg).text, segment.measuredWidth]));
+    const sources = (...words: LayoutTextSeg[]) =>
+      words.map((segment, segIndex) => ({ ...segment, src: { segIndex, charOffset: 0 } }));
+    expect(lines(sources(word('AAAA '), word('B')), 7)).toEqual([[['AAA', 6]], [['A ', 5], ['B', 2]]]);
+    expect(lines(sources(word('AAAA '), word('B')), 4)).toEqual([[['AA', 4]], [['AA ', 8]], [['B', 2]]]);
+    // A word joined to the text before it is cut at another place.
+    const joined = { ...word('AAA '), joinPrev: true, hardJoinPrev: true as const };
+    expect(lines(sources(word('A'), joined, word('B')), 7)).toEqual([[['A', 2], ['AA', 4]], [['A ', 5], ['B', 2]]]);
+    expect(lines(sources(word('A'), joined, word('B')), 4)).toEqual([[['A', 2], ['A', 2]], [['AA ', 8]], [['B', 2]]]);
+    // So is one behind a space that may narrow.
+    expect(lines(sources(word('C '), { ...joined, text: 'AAAAAA ' }, word('B')), 15))
+      .toEqual([[['C ', 6], ['AAAA', 8]], [['AA ', 8], ['B', 2]]]);
+    // The same facts of a line that mixes scripts (WORD_COMPRESSED_SPACE_LINE_FIT).
+    const [cut] = lay(sources({ ...word('AAAA '), mixedSpaceAverageWidthRatio: 0.2 }), 7)[0]!.segments as LayoutTextSeg[];
+    expect([cut!.text, cut!.mixedNaturalTrailingSpacePx, cut!.mixedNaturalTrailingSpaceCount]).toEqual(['AAA', undefined, undefined]);
+  });
+
   describe('around other items', () => {
     const picture = {
       imagePath: 'p.png', mimeType: 'image/png', widthPt: 3, heightPt: 3, measuredWidth: 0, anchor: false,
