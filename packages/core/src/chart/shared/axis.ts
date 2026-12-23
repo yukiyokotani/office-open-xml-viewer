@@ -684,6 +684,15 @@ export function chartDateAxisPlan(
   });
 }
 
+/** Whether the series of a chart of clustered horizontal bars stand from the
+ *  bottom up in each category, which its legend and data table list from the top
+ *  down. They turn with reversed categories; stacked bars keep the file order
+ *  (Word, PowerPoint and Excel exports, 2-D and 3-D). 3-D bars one behind
+ *  another are not measured. */
+export function clusteredBarsRunUp(chart: ChartModel): boolean {
+  return chart.chartType === 'clusteredBarH' && chart.threeD?.barGrouping !== 'standard' && !catAxisReversed(chart);
+}
+
 
 /** Where the primary value axis of a category chart and its tick labels sit
  *  along the category axis, as fractions of the plot from its default edge

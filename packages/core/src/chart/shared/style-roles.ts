@@ -1654,7 +1654,11 @@ export function applyLinkedChartStyleRoles(chart: ChartModel, ptToPx: number): C
     chart.valAxisStyle,
   );
   const catAxisLineHidden = chartAxisLineIsHidden(catAxisLine);
-  const valAxisLineHidden = chartAxisLineIsHidden(valAxisLine);
+  // The automatic value axis of a radar chart has no line and no tick marks
+  // (PDFs of Word, PowerPoint and Excel for Windows).
+  const valAxisLineHidden = chartAxisLineIsHidden(valAxisLine)
+    || (chart.chartType === 'radar' && chart.valAxisLinePaintAuthored !== true
+      && chart.valAxisLineColor == null && !rawLinkedChartStyleRole(chart, 'valueAxis'));
   const catAxisStyle = chart.chartStyleRoles?.categoryAxis;
   const valAxisStyle = chart.chartStyleRoles?.valueAxis;
   const titleStyle = chart.chartStyleRoles?.title;

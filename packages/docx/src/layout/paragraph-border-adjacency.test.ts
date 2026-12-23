@@ -186,7 +186,7 @@ describe('paragraph border groups (§17.3.1.24)', () => {
     }) as unknown as ParagraphLayoutSource;
     const a = withLeft(4);
     const b = withLeft(10);
-    expect(edges(null, a, b)).toEqual({ top: 'top', bottom: 'none' });
+    expect(edges(null, a, b)).toEqual({ top: 'top', bottom: 'none', gapAfterPt: 1 });
     expect(edges(a, b, null)).toEqual({ top: 'between', bottom: 'bottom' });
     // A paragraph whose only none-with-space edges are left/right forms no group.
     const sideOnly = {
@@ -206,5 +206,70 @@ describe('paragraph border groups (§17.3.1.24)', () => {
     expect(resolveParagraphBorderEdges(null, spaced(10), spaced(10)).bottom).toBe('none');
     expect(resolveParagraphBorderEdges(null, spaced(10), spaced(20)).bottom).toBe('bottom');
     expect(resolveParagraphBorderEdges(null, spaced(10, {}), spaced(10, {}), true).bottom).toBe('none');
+  });
+});
+
+describe('the gap inside one painted box (WORD_PARAGRAPH_BOX_GAP)', () => {
+  const edge = { style: 'single', width: 1, space: 4, color: 'FF0000' };
+  const box = { top: edge, left: edge, bottom: edge, right: edge, between: null };
+  type Extra = Record<string, unknown>;
+  const pair = (common: Extra, upper: Extra = {}, lower: Extra = {}, frame = false, split = false, additive = false) => {
+    const a = { spaceBefore: 0, spaceAfter: 6, ...common, ...upper } as unknown as ParagraphLayoutSource;
+    const b = { spaceBefore: 12, spaceAfter: 0, ...common, ...lower } as unknown as ParagraphLayoutSource;
+    const fold = additive ? 'additive' : 'maximum';
+    return [
+      resolveParagraphBorderEdges(null, a, b, frame, split, fold).gapAfterPt ?? 0,
+      resolveParagraphBorderEdges(a, b, null, frame, split, fold).gapBeforePt ?? 0,
+    ];
+  };
+  const shaded = { shading: 'FFFF66' };
+
+  it('gives the upper box its space after and the lower one the remainder', () => {
+    for (const common of [shaded, { borders: box }, { borders: box, ...shaded }]) {
+      expect(pair(common)).toEqual([6, 6]);
+      expect(pair(common, { spaceAfter: 12 }, { spaceBefore: 6 })).toEqual([12, 0]);
+      expect(pair(common, { spaceAfter: 0 })).toEqual([0, 12]);
+      expect(pair(common, {}, {}, false, false, true)).toEqual([6, 12]);
+    }
+  });
+
+  it('follows the contextualSpacing suppression of each side', () => {
+    const styled = { ...shaded, styleId: 'a' };
+    const contextual = { contextualSpacing: true };
+    expect(pair(styled, contextual, contextual)).toEqual([0, 0]);
+    expect(pair(styled, contextual)).toEqual([0, 6]);
+    expect(pair(styled, {}, contextual)).toEqual([6, 0]);
+  });
+
+  it('joins shading of any colour, on the same painted edges only', () => {
+    expect(pair(shaded, {}, { shading: 'FFFFFF', indentFirst: 36 })).toEqual([6, 6]);
+    expect(pair(shaded, { indentLeft: 18 }, { indentLeft: 36, indentFirst: -18 })).toEqual([6, 6]);
+    expect(pair(shaded, {}, { indentLeft: 1 })).toEqual([0, 0]);
+    expect(pair(shaded, {}, { shading: null })).toEqual([0, 0]);
+    expect(pair(shaded, {}, { borders: box })).toEqual([0, 0]);
+    expect(pair(shaded, { borders: box }, { borders: { ...box, top: null } })).toEqual([0, 0]);
+  });
+
+  it('puts the between rule below the space after', () => {
+    const rule = { borders: { ...box, between: edge } };
+    expect(pair(rule)).toEqual([10, 6]);
+    expect(pair(rule, { spaceAfter: 0 }, { spaceBefore: 0 })).toEqual([4, 0]);
+  });
+
+  it('closes both boxes at pageBreakBefore', () => {
+    expect(pair(shaded, {}, { pageBreakBefore: true })).toEqual([0, 0]);
+    expect(pair({ borders: box }, {}, { pageBreakBefore: true })).toEqual([0, 0]);
+  });
+
+  it('leaves the gap of a group whose painted edges move', () => {
+    for (const split of [false, true]) {
+      expect(pair({ borders: box }, {}, { indentLeft: 36 }, false, split)).toEqual([0, 0]);
+    }
+  });
+
+  it('joins the members of one frame, not a frame and the body', () => {
+    const framed = { ...shaded, framePr: {} };
+    expect(pair(framed, {}, {}, true)).toEqual([6, 6]);
+    expect(pair(shaded, { framePr: {} })).toEqual([0, 0]);
   });
 });

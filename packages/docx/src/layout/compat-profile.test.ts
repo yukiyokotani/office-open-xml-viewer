@@ -63,6 +63,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     firstOwnerClosingPairAdvance: ([undefined, 11, 12, 14, 15] as (number | undefined)[]).includes(mode),
     closedPairSurvivesLineEnd: mode === undefined || mode < 15,
     gridRightIndentPitchAlignment: mode === undefined || mode < 15,
+    snapToCharsCellsFillWidth: mode === 15,
     paragraphOffJapaneseLineEdges: mode === undefined || mode === 11 || mode === 12 || mode === 14 || mode === 15,
     paragraphOffThaiLineEdges: !(mode !== undefined && mode !== 11 && mode !== 12 && mode !== 14),
     adjustLineHeightInTable: s.adjustLineHeightInTable === true,

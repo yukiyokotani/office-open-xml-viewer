@@ -108,27 +108,6 @@ export function automaticPercentMajorUnit(
   return ceilingNiceStep(hi > lo ? spanQuotient(lo, hi, intervals) : span / intervals);
 }
 
-/**
- * Automatic radar-ring unit in value space. The 36-case Office corpus shows
- * three radial densities: about 4 intervals on a small spoke, 8 on an ordinary
- * spoke and 10 on a large spoke. Keeping this in the shared axis module avoids
- * the former renderer-local fixed five-ring path while preserving authored
- * majorUnit and logarithmic axes at the call site.
- */
-export function automaticRadarMajorUnit(
-  min: number,
-  max: number,
-  spokeLenPt?: number,
-): number {
-  const lo = Number.isFinite(min) ? min : 0;
-  const hi = Number.isFinite(max) ? max : 1;
-  const span = hi > lo ? null : 1;
-  const intervals = spokeLenPt != null && Number.isFinite(spokeLenPt)
-    ? spokeLenPt < 45 ? 4 : spokeLenPt < 90 ? 8 : 10
-    : 8;
-  return ceilingNiceStep(hi > lo ? spanQuotient(lo, hi, intervals) : (span ?? 1) / intervals);
-}
-
 /** Automatic major unit for classic Surface value bands.
  *
  * OOXML leaves an omitted major unit application-defined. The Surface
@@ -170,8 +149,11 @@ export interface LinearValueAxisOptions {
   /** Height of one line of tick labels on a vertical axis with labels. */
   labelLinePt?: number;
   /** Share of the range of the values that an axis which does not reach zero
-   *  goes beyond them toward zero. By default both ends take 5 %. */
+   *  goes beyond them toward zero. By default both ends take `outerPadding`. */
   offsetPadding?: number;
+  /** Share of the range that an automatic axis goes beyond the values
+   *  elsewhere; 5 % by default. */
+  outerPadding?: number;
   majorUnit?: number | null;
   minorUnit?: number | null;
   /** Minor positions are needed by either minor ticks or minor gridlines. */
@@ -310,15 +292,16 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
     const paddedMin = anchorPositiveAtZero ? 0 : dataMin;
     const paddedMax = anchorNegativeAtZero ? 0 : dataMax;
     const span = paddedMax - paddedMin;
+    const share = options.outerPadding ?? 0.05;
     const padding = isFinite(span)
-      ? span * 0.05
-      : paddedMax * 0.05 - paddedMin * 0.05;
+      ? span * share
+      : paddedMax * share - paddedMin * share;
     let lo = anchorPositiveAtZero ? 0 : dataMin - padding;
     let hi = anchorNegativeAtZero ? 0 : dataMax + padding;
     if (options.offsetPadding != null && isFinite(span) && lo !== 0 && hi !== 0 && dataMin * dataMax > 0) {
-      // The other end takes its 5 % of the range that this makes.
+      // The other end takes its share of the range that this makes.
       const toZero = span * options.offsetPadding;
-      const outer = (span + toZero) * 0.05;
+      const outer = (span + toZero) * share;
       lo = dataMin - (dataMin > 0 ? toZero : outer);
       hi = dataMax + (dataMin > 0 ? outer : toZero);
     }
