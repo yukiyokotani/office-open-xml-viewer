@@ -38,6 +38,7 @@ import {
   WORD_INLINE_OBJECT_GRID_LINE_ALLOCATION,
   WORD_PICTURE_BULLET_LINE_PARTICIPATION,
   WORD_TAB_ONLY_LINE_MARK_HEIGHT,
+  WORD_TRAILING_BREAK_LINE_HEIGHT,
   wordJustifiedInterwordCompressionApplies,
   wordJustifiedLineFit,
   wordUnmarkedArabicKashidaChargesSourceSpace,
@@ -632,7 +633,8 @@ export function measureParagraph(
   /** WORD_TAB_ONLY_LINE_MARK_HEIGHT, WORD_ANCHOR_LINE_HEIGHT: the
    * paragraph's last line, holding only tabs and floating objects' anchors in
    * every fragment a float splits it into, is as high as an empty paragraph's
-   * mark line. Resolved on the lines of each breaker pass, so that float
+   * mark line, and so is the empty line after a final manual break
+   * (WORD_TRAILING_BREAK_LINE_HEIGHT). Resolved on the lines of each breaker pass, so that float
    * probes, allocation and placement read the same line. A ruby paragraph
    * keeps its uniform allocation (word-ruby-paragraph-uniform-line-advance),
    * and a line that the mark does not end the box of its tabs or anchors. */
@@ -644,7 +646,9 @@ export function measureParagraph(
     while (start > 0 && last.physicalLineIndex !== undefined
       && lines[start - 1]!.physicalLineIndex === last.physicalLineIndex) start -= 1;
     const fragments = lines.slice(start);
-    if (fragments.every((line) => line.segments.length === 0)
+    const openedByBreak = start > 0 ? lines[start - 1]!.endsWithBreak === true
+      : continuation?.boundary?.trailingEmptyLine === true;
+    if ((!openedByBreak && fragments.every((line) => line.segments.length === 0))
       || !fragments.every((line) => line.segments.every((segment) => segment.listLabel === undefined
         && ('isTab' in segment || isFloatingAnchor(segment))))
       || (environment.layoutServices?.text.libreOfficeLineBoxes === true && !keepsWordLineBoxes(paragraph.runs))) {
@@ -652,6 +656,7 @@ export function measureParagraph(
     }
     void WORD_TAB_ONLY_LINE_MARK_HEIGHT;
     void WORD_ANCHOR_LINE_HEIGHT;
+    void WORD_TRAILING_BREAK_LINE_HEIGHT;
     const mark = markLineMetrics(true, start === 0 ? markPictureAscentPt ?? 0 : 0);
     return [...lines.slice(0, start), ...fragments.map((line): LayoutLine => ({
       ...line,
