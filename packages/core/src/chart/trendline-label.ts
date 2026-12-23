@@ -14,7 +14,9 @@ export interface TrendlineLabelPlacement {
  *
  * Automatic labels use the visible fitted-curve endpoint for vertical
  * placement when supplied. A valid authored manual layout is resolved against
- * chart space and bypasses that anchor.
+ * chart space and bypasses that anchor. With `gapBeforeEnd` the label ends that
+ * far before the end of the curve, centred on it, and may leave the plot
+ * (PowerPoint controls chart-2332-trend2 and -trend3).
  */
 export function placeTrendlineLabel(
   chartRect: ManualLayoutRect,
@@ -24,6 +26,7 @@ export function placeTrendlineLabel(
   fontPx: number,
   manual?: ChartManualLayout | null,
   automaticAnchor?: { x: number; y: number } | null,
+  gapBeforeEnd?: number,
 ): TrendlineLabelPlacement | null {
   if (![measuredWidth, measuredHeight, fontPx].every(Number.isFinite) ||
       measuredWidth <= 0 || measuredHeight <= 0 || plotRect.w <= 0 || plotRect.h <= 0) return null;
@@ -37,7 +40,12 @@ export function placeTrendlineLabel(
   // with a quarter-em text-baseline allowance. Keep this compatibility rule
   // local to automatic trendline labels; authored manual layout remains exact.
   const automaticRight = plotRect.x + plotRect.w * 0.75;
-  const automatic = {
+  const automatic = automaticAnchor && gapBeforeEnd != null ? {
+    x: Math.max(chartRect.x, Math.min(chartRect.x + chartRect.w, automaticAnchor.x - gapBeforeEnd) - measuredWidth),
+    y: Math.max(chartRect.y, Math.min(chartRect.y + chartRect.h - measuredHeight, automaticAnchor.y - measuredHeight / 2)),
+    w: measuredWidth,
+    h: measuredHeight,
+  } : {
     x: automaticAnchor
       ? Math.max(plotRect.x, Math.min(plotRect.x + plotRect.w - w, automaticRight - w))
       : Math.max(plotRect.x, plotRect.x + plotRect.w - inset - w),
