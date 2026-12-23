@@ -72,6 +72,12 @@ export function composeCanonicalSectionFlow(
 ): DocumentLayout {
   const sectionCounters = new Map<string, number>();
   let continuousCounter: number | undefined;
+  const allocationsByDomain = new Map<string, BodyFlowAllocation[]>();
+  for (const allocation of allocations) {
+    const owned = allocationsByDomain.get(allocation.flowDomainId);
+    if (owned) owned.push(allocation);
+    else allocationsByDomain.set(allocation.flowDomainId, [allocation]);
+  }
   const pages = layout.pages.map((page): LayoutPage => {
     if (page.parityBlank) return page;
     let body = [...page.layers.body];
@@ -80,10 +86,9 @@ export function composeCanonicalSectionFlow(
       const domains = new Set(region.flowDomainIds);
       const indices = body.flatMap((node, index) => domains.has(node.flowDomainId) ? [index] : []);
       const nodesById = new Map(indices.map((index) => [body[index]!.id, body[index]!]));
-      const ownedAllocations = allocations.filter((allocation) => {
+      const ownedAllocations = [...domains].flatMap((id) => allocationsByDomain.get(id) ?? []).filter((allocation) => {
         const node = nodesById.get(allocation.nodeId);
-        return domains.has(allocation.flowDomainId)
-          && allocation.blockEndPt > allocation.blockStartPt
+        return allocation.blockEndPt > allocation.blockStartPt
           && node !== undefined
           && (node.ordinaryFlow || node.sectionFlowOwnership === 'host-flow');
       });

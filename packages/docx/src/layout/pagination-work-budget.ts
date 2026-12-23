@@ -10,8 +10,11 @@ export const MAX_PAGINATION_ACQUISITION_MISSES = 1_000_000;
 
 export interface PaginationWorkBudget {
   readonly limit: number;
+  /** Since the pagination, or its last `beginBalance`, started. */
   readonly misses: number;
   noteMiss(): void;
+  /** One more section has its columns balanced and is laid out again. */
+  beginBalance(): void;
   admitPageStories(owner: string, pageIndex: number, sources: readonly (SourceRef | null)[]): void;
 }
 
@@ -105,9 +108,15 @@ function sourceWorkCounter(source: LayoutSourceStore, maxMisses: number) {
 /** Library resource policy, not an OOXML rule: allow 32 acquisitions per source
  * unit for reserve/field/anchor solves, plus 32 per selected page-story unit.
  * This is an operational allowance rather than a promise that every document
- * below the page ceiling converges. A single execution can never exceed one
- * million misses, including nested solves and all service views:
- * min(1_000_000, max(25_000, 32 * (sourceUnits + pageStoryUnits))). Source work
+ * below the page ceiling converges. The allowance is
+ * min(1_000_000, max(25_000, 32 * (sourceUnits + pageStoryUnits))), including
+ * nested solves and all service views. It holds for a whole execution, except
+ * that every section whose columns are balanced starts it again
+ * (`beginBalance`): the balance lays out the section, its page or the document
+ * once more, and a sum over all of them would refuse a document for its number
+ * of sections. A pass balances a section at most once and the passes have
+ * limits of their own, so work without progress still stops at one allowance.
+ * Source work
  * is counted once; each selected page/owner/root earns its full recursive
  * text-box work once, never once per pass or miss. Numbered notes also receive
  * page credits: page-dependent continued notes can reacquire a whole source
@@ -186,6 +195,9 @@ export function createPaginationWorkBudget(source?: LayoutSourceStore, scale = 1
         throw new LayoutInvariantError('NON_CONVERGENCE',
           `layout acquisition exceeded the operational miss budget ${limit}`);
       }
+    },
+    beginBalance() {
+      if (!exhausted) misses = 0;
     },
     admitPageStories(owner: string, pageIndex: number, sources: readonly (SourceRef | null)[]) {
       if (exhausted || limit === maxMisses) return;
