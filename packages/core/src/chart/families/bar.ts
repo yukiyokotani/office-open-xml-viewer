@@ -2761,6 +2761,11 @@ function* paintBarChart(
         );
       };
 
+      const boundaryX = (boundaryIndex: number): number => {
+        const fraction = (slots.before + boundaryIndex) / slots.count;
+        return px0 + (catRev ? 1 - fraction : fraction) * pw;
+      };
+
       // Each boundary in the innermost category level separates adjacent
       // labels. Boundaries shared by an outer level are extended below by the
       // outer-level brackets drawn next; extend the remaining boundaries
@@ -2788,7 +2793,7 @@ function* paintBarChart(
       const firstBandBottom = categoryLabelAxisY + gap + drawnCatTickFontPx + 2 + innerLabelExtraH;
       for (let boundaryIndex = 0; boundaryIndex <= n; boundaryIndex++) {
         if (outerBoundaryIndices.has(boundaryIndex)) continue;
-        const boundary = px0 + (slots.before + boundaryIndex) / slots.count * pw;
+        const boundary = boundaryX(boundaryIndex);
         ctx.beginPath();
         ctx.moveTo(boundary, boundaryStartY(boundaryIndex));
         ctx.lineTo(boundary, firstBandBottom);
@@ -2806,8 +2811,8 @@ function* paintBarChart(
           const start = starts[groupIndex];
           const end = starts[groupIndex + 1] ?? n;
           const label = level[start] ?? '';
-          const left = px0 + (slots.before + start) / slots.count * pw;
-          const right = px0 + (slots.before + end) / slots.count * pw;
+          const left = Math.min(boundaryX(start), boundaryX(end));
+          const right = Math.max(boundaryX(start), boundaryX(end));
           const rowTop = levelRowTop(levelIndex);
           const alignment = chart.catAxisLabelAlignment;
           const labelX = alignment === 'l'
@@ -2836,7 +2841,7 @@ function* paintBarChart(
       // boundary once to its deepest required extent so coincident strokes do
       // not become darker or wider.
       for (const [boundaryIndex, bracketBottom] of outerBoundaryBottoms) {
-        const boundary = px0 + (slots.before + boundaryIndex) / slots.count * pw;
+        const boundary = boundaryX(boundaryIndex);
         ctx.beginPath();
         ctx.moveTo(boundary, boundaryStartY(boundaryIndex));
         ctx.lineTo(boundary, bracketBottom);

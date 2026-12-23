@@ -92,3 +92,17 @@ describe('the second category axis', () => {
     expect(edge.filter(y => Math.abs(y - one) < 0.1).length).toBeGreaterThanOrEqual(3);
   });
 });
+
+describe('category levels', () => {
+  it.each([undefined, 2])('stand under their categories in both directions (trendline forward %s)', forward => {
+    for (const catAxisOrientation of ['minMax', 'maxMin']) {
+      const { at } = draw(model([{ kind: 'bar', series: [{
+        values: [1, 2, 3, 4], trendLines: [{ trendlineType: 'linear', forward }],
+      }] }], {
+        categories: ['a', 'b', 'c', 'd'], categoryLevels: [['a', 'b', 'c', 'd'], ['East', '', '', 'West']], catAxisOrientation,
+      }));
+      expect(at('East').x).toBeCloseTo(at('b').x, 6);
+      expect(at('West').x).toBeCloseTo(at('d').x, 6);
+    }
+  });
+});
