@@ -305,6 +305,34 @@ describe('vertical line box (WORD_VERTICAL_LINE_CENTRED_BOX)', () => {
     const tbLrV = layoutParagraph([{ text: 'あ' }], 'tbLrV', atLeast).lines[0]!;
     expect(tbLrV.baselinePt - tbLrV.bounds.yPt).toBeCloseTo(single / 2, 6);
   });
+
+  it.each(['tbRl', 'tbLrV'])('keeps half a Far East single line after an atLeast %s axis, with or without a label', (direction) => {
+    // The stub measures a 1 em font box; the face's tables make its Office
+    // single line 1.3 times that, whose leading lies on both sides.
+    const localMetrics = { face: tableFaceMetric('Face',
+      { unitsPerEm: 1000, hhea: [800, -200, 0], win: [800, 200], farEast: true }, 'local:face') };
+    const lineOf = (label: string | null): LineLayout => {
+      const run = { text: '\u3042', fontFamily: 'Face' };
+      const document = {
+        section: { pageWidth: 600, pageHeight: 800, marginTop: 60, marginRight: 90, marginBottom: 80, marginLeft: 40,
+          headerDistance: 36, footerDistance: 36, titlePage: false, evenAndOddHeaders: false, textDirection: direction } as SectionProps,
+        body: [{ ...paragraphOf([run], { rule: 'atLeast', value: 30, explicit: true }, 'Face'), indentLeft: 60, indentFirst: -60,
+          ...(label ? { numbering: { numId: 1, level: 0, format: 'bullet', text: label, indentLeft: 60, tab: 60, suff: 'tab', fontSize: 15 } } : {}) }],
+        settings: { compatibilityMode: 15 },
+        headers: { default: null, first: null, even: null }, footers: { default: null, first: null, even: null },
+        fontFamilyClasses: {},
+      } as unknown as DocxDocumentModel;
+      return (layoutDocument(document, createLayoutServices(document, { measureContext: makeCtx(), localMetrics }),
+        { currentDateMs: 0 }).pages[0]!.layers.body
+        .find((entry): entry is ParagraphLayout => entry.kind === 'paragraph')!).lines[0]!;
+    };
+    const plain = lineOf(null);
+    const tailPt = (line: LineLayout) => direction === 'tbRl'
+      ? line.bounds.yPt + line.advancePt - line.baselinePt : line.baselinePt - line.bounds.yPt;
+    expect(plain.advancePt).toBeCloseTo(30, 6);
+    expect(tailPt(plain)).toBeCloseTo(twips((10 + 10 / 30) * 1.3) / 2, 6);
+    if (direction === 'tbRl') expect(tailPt(lineOf('\u2022'))).toBeCloseTo(tailPt(plain), 6);
+  });
 });
 
 describe('w:position and empty marks in vertical lines (WORD_VERTICAL_LINE_CENTRED_BOX)', () => {
@@ -2093,10 +2121,10 @@ describe('snapToChars cells of a vertical run (\u00a717.6.5)', () => {
 });
 
 describe('numbering labels of vertical text (WORD_VERTICAL_LINE_CENTRED_BOX)', () => {
-  const lineOf = (label: string, direction?: string): LineLayout => {
+  const lineOf = (label: string, direction?: string, suff = 'tab'): LineLayout => {
     const paragraph = {
       ...paragraphOf([{ text: '\u6587ab' }]), indentLeft: 60, indentFirst: -60,
-      numbering: { numId: 1, level: 0, format: 'decimal', text: label, indentLeft: 60, tab: 60, suff: 'tab' },
+      numbering: { numId: 1, level: 0, format: 'decimal', text: label, indentLeft: 60, tab: 60, suff },
     } as unknown as DocParagraph & BodyElement;
     const node = layoutBody([paragraph], direction).layers.body
       .find((entry): entry is ParagraphLayout => entry.kind === 'paragraph')!;
@@ -2141,6 +2169,19 @@ describe('numbering labels of vertical text (WORD_VERTICAL_LINE_CENTRED_BOX)', (
     expect(boxes.map((box) => box.widthPt)).toEqual([10, 10, 10]);
     // Every glyph's 10pt box is centred on the axis.
     for (const box of boxes) expect(box.crossPt).toBeCloseTo(line.baselinePt - 5, 6);
+  });
+
+  it('starts the text after the label\'s vertical cells', () => {
+    // The planner advances the rotated mark by its 21pt ink.
+    longVowelInkHalfEm = 1.05;
+    try {
+      const line = lineOf('\u4E00\u30FC', 'tbRl', 'nothing');
+      const [label, text] = [labelOf(line)[0]!, textPlacements(line).find((entry) => entry.role !== 'numbering-marker')!];
+      expect(label.advancePt).toBeCloseTo(31, 6);
+      expect(text.origin.xPt - label.origin.xPt).toBeCloseTo(31, 6);
+    } finally {
+      longVowelInkHalfEm = null;
+    }
   });
 
   it('keeps a horizontal label one operation on the baseline', () => {

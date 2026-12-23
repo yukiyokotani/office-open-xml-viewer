@@ -1,13 +1,15 @@
 import { DEFAULT_DOCX_COMPAT_PROFILE, type DocxCompatProfile } from './compat-profile.js';
-import { isSymbolFontFamily, symbolTextToUnicodeSegments } from '@silurus/ooxml-core';
+import { canvasFontString, isSymbolFontFamily, symbolTextToUnicodeSegments } from '@silurus/ooxml-core';
 import type { NumberingInfo, TabStop } from '../types.js';
 import {
+  wordArabicTextKerned,
   wordNumberingSuffixAcceptsCoincidentListTab,
   wordNumberingSuffixBodyFloorPt,
   wordVerticalSingleLinePx,
 } from './line-compatibility.js';
 import { nextTabStop, type TextLayoutService, type TextShapeRequest, type TextShapeResult } from './text.js';
 import type { DeepReadonly, NumberingMarkerShapeInput } from './types.js';
+import type { VerticalGlyphMeasurementService } from './measurement-capabilities.js';
 import { indexedFontMetrics, selectResourceMetric, selectedFontLineMetric } from '../line-breaker/font-metrics.js';
 
 export interface NumberingMarkerTextLayout {
@@ -32,6 +34,13 @@ export interface NumberingMarkerGeometry {
   readonly markerShiftPt: number;
   readonly shape: TextShapeResult | null;
   readonly lineBox?: NumberingMarkerLineBox;
+  /** The planned cells of each span of `shape` in an upright vertical line. */
+  readonly verticalCells?: readonly ReturnType<VerticalGlyphMeasurementService['planRun']>[];
+}
+
+/** The marker's Canvas kerning (§17.3.2.19). */
+export function numberingMarkerKerning(input: NumberingMarkerShapeInput | undefined, text: string): 'normal' | 'none' {
+  return input?.kerning || wordArabicTextKerned(text) ? 'normal' : 'none';
 }
 
 /** Marker interval in the paragraph's logical-leading coordinate system. */
@@ -81,6 +90,7 @@ export function applyNumberingBodyOffset<Context extends Readonly<{
     compat?: DocxCompatProfile;
     service?: TextLayoutService;
     clusterGeometry?: boolean;
+    verticalGlyphs?: VerticalGlyphMeasurementService;
   }>,
 ): Context {
   const { numbering, markerInput, service } = input;
@@ -93,6 +103,7 @@ export function applyNumberingBodyOffset<Context extends Readonly<{
     tabStops: input.tabStops,
     defaultTabPt: input.defaultTabPt ?? context.defaultTabPt,
     ...(input.compat ? { compat: input.compat } : {}),
+    ...(input.verticalGlyphs ? { verticalGlyphs: input.verticalGlyphs } : {}),
   }, service, input.clusterGeometry ?? true);
   return {
     ...context,
@@ -203,6 +214,9 @@ export function resolveNumberingMarkerGeometry(
     defaultTabPt: number;
     /** Document profile; absent means DEFAULT_DOCX_COMPAT_PROFILE. */
     compat?: DocxCompatProfile;
+    /** The planner of an upright vertical line, whose label paints and takes
+     * the cells its text would (WORD_VERTICAL_LINE_CENTRED_BOX). */
+    verticalGlyphs?: VerticalGlyphMeasurementService;
   }>,
   service: TextLayoutService,
   clusterGeometry = true,
@@ -286,8 +300,20 @@ export function resolveNumberingMarkerGeometry(
       ) ?? null
     : null;
   const markerShape = markerLayout?.shape ?? null;
+  const verticalCells = input.verticalGlyphs && markerShape?.spans.map((span) => input.verticalGlyphs!.planRun({
+    text: span.text,
+    font: canvasFontString(span.fontRoute, markerInput.fontSizePt, span.font.weight, span.font.style),
+    fontKerning: numberingMarkerKerning(markerInput, span.text),
+    lang: span.fontRoute.lang,
+    fontSizePt: markerInput.fontSizePt,
+    letterSpacingPt: 0,
+    charScale: 1,
+    growTrRotateInk: true,
+    writingMode: 'vertical-rl',
+  }));
   const markerWidthPt = numbering.picBulletImagePath
     ? numbering.picBulletWidthPt ?? markerInput.fontSizePt
+    : verticalCells ? verticalCells.flat().reduce((sum, cell) => sum + cell.advancePt, 0)
     : markerShape?.advancePt ?? 0;
   const markerShiftPt = numbering.jc === 'right'
     ? -markerWidthPt
@@ -330,5 +356,6 @@ export function resolveNumberingMarkerGeometry(
     markerShiftPt,
     shape: markerShape,
     ...(markerLayout ? { lineBox: markerLayout.lineBox } : {}),
+    ...(verticalCells ? { verticalCells } : {}),
   };
 }

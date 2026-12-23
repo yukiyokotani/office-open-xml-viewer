@@ -121,6 +121,7 @@ import {
 } from './textbox-input.js';
 import {
   numberingMarkerPhysicalLeft,
+  numberingMarkerKerning,
   resolveNumberingMarkerGeometry,
   shapeNumberingMarkerText,
 } from './numbering-marker.js';
@@ -3779,6 +3780,7 @@ interface RetainedNumberingPlan {
   readonly markerShiftPt: number;
   readonly shape: NonNullable<ReturnType<typeof shapeNumberingMarkerText>>['shape'] | null;
   readonly lineBox?: import('./numbering-marker.js').NumberingMarkerLineBox;
+  readonly verticalCells?: import('./numbering-marker.js').NumberingMarkerGeometry['verticalCells'];
 }
 
 function retainedNumberingPlan(
@@ -3800,6 +3802,7 @@ function retainedNumberingPlan(
     tabStops: paragraph.tabStops,
     defaultTabPt: context.defaultTabPt,
     ...(options.environment.compat ? { compat: options.environment.compat } : {}),
+    verticalGlyphs: verticalGlyphFlow(options.environment) ? options.environment.verticalGlyphMeasurement : undefined,
   }, service);
 }
 
@@ -3883,6 +3886,7 @@ function numberingFirstLineWindow(
       tabStops: paragraph.tabStops,
       defaultTabPt: context.defaultTabPt,
       ...(options.environment.compat ? { compat: options.environment.compat } : {}),
+      verticalGlyphs: verticalGlyphFlow(options.environment) ? options.environment.verticalGlyphMeasurement : undefined,
     }, service).bodyOffsetPt,
   };
 }
@@ -3937,8 +3941,6 @@ function numberingMarkerPlacements(
   movedLeadingEdgePx?: number,
   markup?: TrackChangeMarkup,
   baselinePt = line.baselinePt,
-  /** The planner of an upright vertical line (verticalGlyphFlow). */
-  verticalGlyphs?: VerticalGlyphMeasurementService,
 ): readonly TextPlacement[] {
   if (!plan.shape || plan.markerText === '') return [];
   // A hidden label (level rPr w:vanish) keeps its placement and geometry for
@@ -3972,26 +3974,16 @@ function numberingMarkerPlacements(
         ? { kind: 'explicit', color: `#${paragraph.paragraphMarkColor}` }
         : { kind: 'default' };
   let spanOffsetPt = 0;
-  return shape.spans.map((span) => {
+  return shape.spans.map((span, spanIndex) => {
     const offsetPt = spanOffsetPt;
-    spanOffsetPt += span.advancePt;
     const fontSizePt = paragraph.numberingMarkerShapeInput?.fontSizePt ?? span.ascentPt + span.descentPt;
-    const kerning = paragraph.numberingMarkerShapeInput?.kerning || wordArabicTextKerned(span.text)
-      ? 'normal' as const : 'none' as const;
+    const kerning = numberingMarkerKerning(paragraph.numberingMarkerShapeInput, span.text);
     // WORD_VERTICAL_LINE_CENTRED_BOX: the label of an upright vertical line
     // paints the cells its text would: East Asian characters stand upright in
     // their vertical forms, others are turned, all centred on the axis.
-    const cells = verticalGlyphs?.planRun({
-      text: span.text,
-      font: canvasFontString(span.fontRoute, fontSizePt, span.font.weight, span.font.style),
-      fontKerning: kerning,
-      lang: span.fontRoute.lang,
-      fontSizePt,
-      letterSpacingPt: 0,
-      charScale: 1,
-      growTrRotateInk: true,
-      writingMode: 'vertical-rl',
-    });
+    const cells = plan.verticalCells?.[spanIndex];
+    const advancePt = cells ? cells.reduce((sum, cell) => sum + cell.advancePt, 0) : span.advancePt;
+    spanOffsetPt += advancePt;
     const shaped = shape.clusters
       ?.filter((cluster) => cluster.range.start >= span.start && cluster.range.end <= span.end)
       .map((cluster) => ({
@@ -4024,7 +4016,7 @@ function numberingMarkerPlacements(
     const xPt = markerLeftPt + offsetPt;
     const fontBox = {
       xPt, yPt: baselinePt - span.ascentPt,
-      widthPt: span.advancePt, heightPt: span.ascentPt + span.descentPt,
+      widthPt: advancePt, heightPt: span.ascentPt + span.descentPt,
     };
     return {
       kind: 'text', role: 'numbering-marker', text: span.text,
@@ -4033,7 +4025,7 @@ function numberingMarkerPlacements(
       origin: { xPt, yPt: baselinePt },
       bounds: cells ? { ...fontBox, yPt: baselinePt - fontBox.heightPt / 2 } : fontBox,
       ...(cells ? { highlightBounds: fontBox } : {}),
-      advancePt: span.advancePt, clusters,
+      advancePt, clusters,
       paintOps: cells ? cells.map((cell) => ({
         text: cell.text,
         range: { start: rangeBase + span.start + cell.range.start, end: rangeBase + span.start + cell.range.end },
@@ -5445,6 +5437,10 @@ function planMeasuredLines(
       && !context.lineGrid.active
       && raw.segments.some((segment) => 'text' in segment && (segment.verticalRun === true || segment.tateChuYoko === true
       || segment.verticalFrameRun === 'upright'));
+    // Its tail is half the single line, which holds the leading that a Far
+    // East face adds to the measured box.
+    const verticalTailLeadingPt = atLeastVerticalLine ? Math.max(0, (raw.visibleIntendedSingle ?? raw.intendedSingle)
+      - (raw.visibleAscent ?? raw.ascent) - (raw.visibleDescent ?? raw.descent)) / 2 : 0;
     // A model source's fixed or minimum line in LibreOffice's placement
     // (`__lineExtraAbove`; DOCX never sets it): a minimum line puts all extra
     // space above the text, so the baseline sits the text's descent above the
@@ -5481,7 +5477,7 @@ function planMeasuredLines(
       : specified
       ? measuredLine.topYPt + specified.baselineOffsetPt
       : atLeastRubyLine || atLeastVerticalLine
-          ? measuredLine.topYPt + measuredLine.advancePt - (raw.visibleDescent ?? raw.descent)
+          ? measuredLine.topYPt + measuredLine.advancePt - (raw.visibleDescent ?? raw.descent) - verticalTailLeadingPt
           : plannedBaselinePt(measuredLine, context, libreOfficeLines) + atLeastLeadingShiftPt;
     // WORD_VERTICAL_LINE_CENTRED_BOX: the space an automatic multiple adds
     // after the line and an atLeast minimum adds before it follow the strip
@@ -10210,7 +10206,6 @@ function projectAcquiredParagraph(
       numberingPlan, paragraph, options.context, paragraphXPt, availableWidthPt, lines[0],
       firstLineCompressionPt, firstLineMovedMarkerEdgePx, markup,
       lines[0].baselinePt - numberingMarkerPositionPt(paragraph, options.environment),
-      verticalGlyphFlow(options.environment) ? options.environment.verticalGlyphMeasurement : undefined,
     );
     if (markerPlacements.length > 0) {
       lines = [markup
