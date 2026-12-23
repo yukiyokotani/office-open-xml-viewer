@@ -1394,15 +1394,6 @@ function lineStartCharacter(line: readonly LayoutSeg[]): string | undefined {
   return undefined;
 }
 
-/** Whether the boundary between two lines cuts a word of
- * WORD_KOREAN_WORD_BREAKS, which no kinsoku table governs. */
-function cutsKoreanWord(line: readonly LayoutSeg[], next: readonly LayoutSeg[]): boolean {
-  const before = line.at(-1);
-  const after = next.find((item) => !isListLabelItem(item as LayoutTextSeg));
-  return before !== undefined && 'text' in before && after !== undefined && 'text' in after
-    && (before.wholeWord === true || after.wholeWord === true) && !before.text.endsWith(' ');
-}
-
 /** WORD_KINSOKU_TABLES library policy, the second half of
  * {@link kinsokuTablesUnsafe}: the line before the one about to close ends
  * inside a run of Latin letters or digits that this line goes on with (no
@@ -1496,9 +1487,8 @@ function kinsokuTablesForbiddenEnd(operationState: PassOperationState): boolean 
   const previous = breakerState.lines.at(-1);
   if (previous === undefined || previous.endsWithBreak || previous.kinsokuTablesUnsafe) return false;
   const lead = lineStartCharacter(breakerState.currentLine);
-  return lead !== undefined && !cutsKoreanWord(previous.segments, breakerState.currentLine)
-    && lineEndForbidden(previous.segments, lead.codePointAt(0)!, lineEdgeRules,
-      spacedKinsokuEdges(lineEdgeRules, topLineAllowanceAvailable(operationState.wrapCtx)));
+  return lead !== undefined && lineEndForbidden(previous.segments, lead.codePointAt(0)!, lineEdgeRules,
+    spacedKinsokuEdges(lineEdgeRules, topLineAllowanceAvailable(operationState.wrapCtx)));
 }
 
 export function performFlush(

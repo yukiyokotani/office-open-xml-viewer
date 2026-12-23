@@ -81,6 +81,12 @@ describe('WORD_KOREAN_WORD_BREAKS', () => {
     expect(set(9, '大韓民國(대한민국) 문서')).toBe('大韓民國(대한민국/) 문서');
   });
 
+  it('takes the established rules after a line end the table forbids, as other text does', () => {
+    // The table of the Korean document lets 、 and 。 lead a line; Word does not
+    // in a Japanese run (a control at three cells: 와、/문서。/끝).
+    expect(set(3, r('나「한국어」와、문서。끝', JA))).toContain('/와、/문서。/끝');
+  });
+
   it('moves whole in a justified line, whose spaces shrink for it as for a Latin word', () => {
     const paragraphProperties = '<w:jc w:val="both"/>';
     expect(set(10.5, '가 나 다 라 마바사 자차', { paragraphProperties })).toBe('가 나 다 라 마바사/자차');
