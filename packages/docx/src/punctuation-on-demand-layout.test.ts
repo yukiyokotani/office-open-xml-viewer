@@ -316,6 +316,21 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
     }
   });
 
+  it('keeps U+3000 of another font on the line it does not fit', () => {
+    const spaces = run10('\u3000\u3000').replaceAll('"Face"', '"Other"');
+    for (const text of ['甲甲甲甲甲甲甲', '甲甲甲 甲甲甲甲', '甲甲甲、甲甲。']) {
+      // 68pt: the marks of the last text give the 2pt it is too wide.
+      for (const [after, bandPt] of [['', 75], ['', 79], ['乙乙乙', 68], ['乙乙乙', 75], ['乙乙乙', 79]] as const) {
+        const node = layout(paragraph(run10(text) + spaces + (after && run10(after)), { bandPt }), '', settings())[0]!
+          .layers.body.find((item) => item.kind === 'paragraph');
+        if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+        const texts = node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join(''));
+        expect(texts.filter((line) => line.startsWith('\u3000')), `${text}|${after} ${bandPt}`).toEqual([]);
+        if (!after) expect(texts).toHaveLength(1);
+      }
+    }
+  });
+
   it('hangs a mark after spaces only with the compression the line takes', () => {
     // （ mm ） （ mm ）。 （ 幅 ） in an 81pt band (overflowPunct on): the line
     // paints at most its one hanging final mark past the band, never content

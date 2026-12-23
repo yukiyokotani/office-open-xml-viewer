@@ -29,9 +29,11 @@ function eastAsianBreak(state: Pick<State, 'kinsoku'>, before: string, after: st
     && !(state.kinsoku.enabled && textBreakForbidden(before, after.codePointAt(0), state.kinsoku, undefined));
 }
 
-/** {@link eastAsianBreak} at the seam between two segments. */
-export function mayBreakBetween(state: Pick<State, 'kinsoku'>, before: LayoutSeg, after: LayoutSeg): boolean {
+/** {@link eastAsianBreak} at the seam between two segments. U+3000 that
+ * hangs at the line end stays with the text before it. */
+export function mayBreakBetween(state: Pick<State, 'kinsoku' | 'lineEndIdeographicSpaceHangs'>, before: LayoutSeg, after: LayoutSeg): boolean {
   if (!('text' in before) || !('text' in after) || after.joinPrev || after.hardJoinPrev) return false;
+  if (state.lineEndIdeographicSpaceHangs === true && /^\u3000+$/u.test(after.text)) return false;
   const last = [...before.text.slice(-2)].at(-1);
   return last !== undefined && after.text !== '' && eastAsianBreak(state, last, after.text);
 }
@@ -46,8 +48,9 @@ export function holdsEastAsianText(items: readonly LayoutSeg[]): boolean {
   return items.some((item) => 'text' in item && [...item.text].some(eastAsian));
 }
 
-/** What follows the last tab of the line, without the spaces that end it. */
-function visibleCells(items: readonly LayoutSeg[]): Cell[] {
+/** What follows the last tab of the line, without the spaces that end it
+ * (U+3000 only where it hangs, as in gapSegment). */
+function visibleCells(items: readonly LayoutSeg[], ideographicSpaceHangs: boolean): Cell[] {
   const cells: Cell[] = [];
   items.forEach((item, index) => {
     if (isTabBoundary(item)) cells.length = 0;
@@ -62,7 +65,7 @@ function visibleCells(items: readonly LayoutSeg[]): Cell[] {
       cells.push({ item: index, start, end, text: item.text.slice(start, end) });
     }
   });
-  while (cells.at(-1)?.text === ' ') cells.pop();
+  while (cells.at(-1)?.text === ' ' || (ideographicSpaceHangs && cells.at(-1)?.text === '\u3000')) cells.pop();
   return cells;
 }
 
@@ -82,9 +85,12 @@ export function justifiedShares(state: State, unit: readonly LayoutSeg[], gapAft
   const overflowPx = model.visibleWidthPx - state.availW();
   const items: LayoutSeg[] = [...breaker.currentLine, ...unit];
   if (!holdsEastAsianText(items)) return undefined;
-  const cells = visibleCells(items);
+  const cells = visibleCells(items, state.lineEndIdeographicSpaceHangs === true);
   const last = cells.at(-1);
   if (last?.text === undefined) return undefined;
+  const lastInUnit = last.item - breaker.currentLine.length;
+  // Hanging spaces alone add nothing to what the line holds.
+  if (lastInUnit < 0) return { overflowPx: Math.max(0, overflowPx), shrinkPx: Math.max(0, overflowPx), admitted: true, model };
   const widthPx = (from: number, to: number): number => {
     let sum = 0;
     for (let at = from; at < to;) {
@@ -100,8 +106,6 @@ export function justifiedShares(state: State, unit: readonly LayoutSeg[], gapAft
   const lastItem = items[last.item] as LayoutTextSeg;
   // A last mark that may hang gives its whole cell, any other half of it.
   const hangs = markMayHang(state, lastItem, last.text, () => last.start, cells.at(-2)?.text, () => undefined);
-  const lastInUnit = last.item - breaker.currentLine.length;
-  if (lastInUnit < 0) return undefined;
   const facts = onDemandUnitFacts(breaker.currentLine, unit.slice(0, lastInUnit + 1).map((segment, index) => ({
     segment, text: index < lastInUnit ? (segment as LayoutTextSeg).text : lastItem.text.slice(0, hangs ? last.start : last.end),
   })), scale, state.characterGrid);
