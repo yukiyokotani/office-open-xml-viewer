@@ -235,11 +235,8 @@ describe('line-grid page-bottom admission', () => {
     expect(layout.pages[1].layers.notes).toHaveLength(0);
   });
 
-  it.each([
-    ['bar-tab', 'complete'], ['bar-tab', 'continuing'], ['bar-tab', 'keep-next'],
-    ['run-border', 'complete'], ['run-border', 'continuing'], ['run-border', 'keep-next'],
-  ] as const)(
-    'charges a %s caption its full grid cell on the %s path', (decoration, path) => {
+  it.each(['complete', 'continuing', 'keep-next'] as const)(
+    'charges a run-border caption its full grid cell on the %s path', path => {
       const caption = paragraph('Caption', auto(1)) as Extract<BodyElement, { type: 'paragraph' }>;
       caption.defaultFontSize = 16;
       caption.runs = [{ type: 'text', ...textRun('Caption'), fontSize: 16 }];
@@ -247,12 +244,8 @@ describe('line-grid page-bottom admission', () => {
         { type: 'break', breakType: 'line' },
         { type: 'text', ...textRun('Continuation'), fontSize: 16 },
       );
-      if (decoration === 'bar-tab') {
-        caption.tabStops = [{ pos: 40, alignment: 'bar', leader: 'none' }];
-      } else {
-        for (const run of caption.runs) if (run.type === 'text') {
-          run.border = { style: 'single', color: '000000', width: 1, space: 1 };
-        }
+      for (const run of caption.runs) if (run.type === 'text') {
+        run.border = { style: 'single', color: '000000', width: 1, space: 1 };
       }
       const preceding = path === 'keep-next'
         ? [paragraph('Preceding', exact(10)), { ...paragraph('Heading', exact(10)), keepNext: true } as BodyElement]
@@ -266,31 +259,30 @@ describe('line-grid page-bottom admission', () => {
         localMetrics: testFontSnapshot([{ family: TEST_FONT }]),
         measureContext: canvas.getContext('2d'),
       }));
-      // Text ends at 38pt, but the bar paints through 40pt, and the
-      // run border through 41.5pt (cell + spacing + half the stroke).
+      // Text ends at 38pt, but the run border paints through 41.5pt
+      // (cell + spacing + half the stroke).
       // A continuation must defer that line; keep-next must move its heading too.
       expect(layout.pages).toHaveLength(path === 'continuing' ? 3 : 2);
       expect(layout.pages[0].layers.body).toHaveLength(1);
-      let barCount = 0;
+      let borderCount = 0;
       for (const page of layout.pages) for (const block of page.layers.body) {
         if (block.kind !== 'paragraph') continue;
-        for (const line of block.lines) for (const rule of decoration === 'bar-tab'
-          ? line.barTabRules ?? []
-          : line.placements.flatMap(placement => placement.kind === 'text'
-            ? placement.runBorderFragments ?? [] : [])) {
-          barCount += 1;
+        for (const line of block.lines) for (const rule of line.placements.flatMap(
+          placement => placement.kind === 'text' ? placement.runBorderFragments ?? [] : [])) {
+          borderCount += 1;
           expect(Math.max(rule.from.yPt, rule.to.yPt) + rule.widthPt / 2).toBeLessThanOrEqual(38);
         }
       }
-      expect(barCount).toBe((path === 'continuing' ? 2 : 1) * (decoration === 'run-border' ? 4 : 1));
+      expect(borderCount).toBe((path === 'continuing' ? 2 : 1) * 4);
     },
   );
 
+  // Word's page-fit controls r25 (underline): the paint does not count.
   it.each([
-    { underline: true }, { strikethrough: true }, { doubleStrikethrough: true },
-    { highlight: 'yellow' }, { background: 'EEEEEE' }, { emphasisMark: 'dot' as const },
-    { ruby: { text: 'Guide', fontSizePt: 8 } },
-  ])('charges a decorated text run its full grid cell: %j', decoration => {
+    [{ underline: true }, 1], [{ strikethrough: true }, 1], [{ doubleStrikethrough: true }, 1],
+    [{ highlight: 'yellow' }, 1], [{ background: 'EEEEEE' }, 1],
+    [{ emphasisMark: 'dot' as const }, 2], [{ ruby: { text: 'Guide', fontSizePt: 8 } }, 2],
+  ])('fits a grid line with run formatting %j on %s page(s)', (decoration, pages) => {
     const caption = paragraph('Caption', auto(1)) as Extract<BodyElement, { type: 'paragraph' }>;
     caption.defaultFontSize = 16;
     caption.runs = [{ type: 'text', ...textRun('Caption'), fontSize: 16, ...decoration }];
@@ -303,11 +295,15 @@ describe('line-grid page-bottom admission', () => {
       localMetrics: testFontSnapshot([{ family: TEST_FONT }]),
       measureContext: canvas.getContext('2d'),
     }));
-    expect(layout.pages.map(page => page.layers.body.length)).toEqual([1, 1]);
+    expect(layout.pages).toHaveLength(pages);
   });
 
-  it.each(['top border', 'between border', 'bar border', 'shading', 'inline image'] as const)(
-    'retains the full grid cell for a caption with %s', decoration => {
+  // Word's page-fit controls r24, r26 and r28 (shading, borders, tab).
+  it.each([
+    ['side border', 1], ['between border', 1], ['bar border', 1], ['shading', 1],
+    ['tab', 1], ['bar tab', 1], ['numbering', 1], ['inline image', 2],
+  ] as const)(
+    'fits a grid line of a paragraph with %s on %s page(s)', (decoration, pages) => {
       const caption = paragraph('Caption', auto(1)) as Extract<BodyElement, { type: 'paragraph' }>;
       caption.defaultFontSize = 16;
       caption.runs = [{ type: 'text', ...textRun('Caption'), fontSize: 16 }];
@@ -323,13 +319,18 @@ describe('line-grid page-bottom admission', () => {
           shadow: missing, frame: missing,
         } } } });
       } else if (decoration === 'shading') caption.shading = 'EEEEEE';
+      else if (decoration === 'tab') caption.runs.push({ type: 'text', ...textRun('\tT'), fontSize: 16 });
+      else if (decoration === 'bar tab') caption.tabStops = [{ pos: 40, alignment: 'bar', leader: 'none' }];
+      else if (decoration === 'numbering') caption.numbering = {
+        numId: 1, level: 0, format: 'decimal', text: '1.', indentLeft: 20, tab: 20,
+      } as typeof caption.numbering;
       else if (decoration === 'inline image') caption.runs.push({
         type: 'image', imagePath: 'word/media/picture.png', mimeType: 'image/png',
         widthPt: 10, heightPt: 16, anchor: false,
       });
       else caption.borders = {
         top: null, left: null, right: null, bottom: null, between: null,
-        [decoration === 'top border' ? 'top' : 'between']:
+        [decoration === 'side border' ? 'left' : 'between']:
           { style: 'single', color: '000000', width: 1, space: 0 },
       };
       const model = docWith(paragraph('Preceding', exact(20)), caption);
@@ -341,11 +342,11 @@ describe('line-grid page-bottom admission', () => {
         localMetrics: testFontSnapshot([{ family: TEST_FONT }]),
         measureContext: canvas.getContext('2d'),
       }));
-      expect(layout.pages.map(page => page.layers.body.length)).toEqual([1, 1]);
+      expect(layout.pages).toHaveLength(pages);
     },
   );
 
-  it('keeps a bordered paragraph ineligible after its top border is sliced away', () => {
+  it('admits a continued line below a top border', () => {
     const caption = paragraph('First', auto(1)) as Extract<BodyElement, { type: 'paragraph' }>;
     caption.defaultFontSize = 16;
     caption.runs = ['First', 'Second', 'Third'].flatMap((text, index) => [
@@ -366,7 +367,7 @@ describe('line-grid page-bottom admission', () => {
       measureContext: canvas.getContext('2d'),
     }));
     expect(layout.pages.map(page => page.layers.body.flatMap(block =>
-      block.kind === 'paragraph' ? block.lines.length : []))).toEqual([[1], [1], [1]]);
+      block.kind === 'paragraph' ? block.lines.length : []))).toEqual([[1], [2]]);
   });
 
   it.each([[40, 2], [41.5, 2], [42, 1]])('keeps the grid caption bottom-border stroke inside body bottom %s', (bodyBottom, pages) => {

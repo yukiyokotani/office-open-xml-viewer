@@ -309,7 +309,7 @@ export function nativeCanvasLineRatio(
  *  the ascent/descent to locate the mark baseline within the box). */
 export interface MarkLineMetrics {
   readonly advancePx: number;
-  /** Grid-only leading below the centered own (natural/authored) box. */
+  /** Leading below the own (natural, exact or atLeast) box centred on the grid. */
   readonly gridAfterLeadingPx: number;
   readonly ascentPx: number;
   readonly descentPx: number;
@@ -601,11 +601,11 @@ export function paragraphMarkLineMetrics(
       })
     : ordinaryAdvancePx;
   // WORD_GRID_LINE_CONTENT_FIT_ADMISSION also covers an empty mark. Resolve
-  // its own box from the same selected font and spacing, without re-shaping.
-  // §17.6.5 grid allocation remains the full retained advance; authored exact,
-  // atLeast and automatic multiples never become an admission allowance.
+  // its own box from the same selected font, without re-shaping. An automatic
+  // multiple is part of the grid allocation (§17.6.5), which remains the full
+  // retained advance; authored exact and atLeast never become an allowance.
   const ownAdvancePx = lineBoxHeight(
-    effectiveLineSpacing, asc, desc, scale, undefined, paraHasRuby,
+    effectiveLineSpacing?.rule === 'auto' ? null : effectiveLineSpacing, asc, desc, scale, undefined, paraHasRuby,
     intendedSingle, eastAsian, gridCountSingle,
   );
   const gridAfterLeadingPx = isGridLineRule(grid)
