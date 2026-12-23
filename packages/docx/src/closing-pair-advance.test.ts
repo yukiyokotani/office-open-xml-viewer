@@ -516,6 +516,33 @@ describe('first-owner closing-pair allocation', () => {
     }
   });
 
+  it('looks at each mark that can lend room once, however many pairs close', () => {
+    let visits = 0;
+    const filter = Array.prototype.filter;
+    const spy = vi.spyOn(Array.prototype, 'filter').mockImplementation(function (this: unknown[], ...args: Parameters<typeof filter>) {
+      if ((this[0] as { adjustmentPt?: number } | undefined)?.adjustmentPt !== undefined) visits += this.length;
+      return filter.apply(this, args);
+    });
+    try {
+      const perPair = [40, 160].map((pairs) => {
+        visits = 0;
+        const segments = buildSegments([run('文章です。」'.repeat(pairs))], { pageIndex: 0, totalPages: 1,
+          compat: compatProfile({ compatibilityMode: 15 }), closingPairAdvanceAdmitted: true,
+          characterSpacingControl: 'compressPunctuation', punctuationCompressionOnDemand: 'gaps',
+          layoutServices: { text: service() } as never });
+        // 。 has given its half to the pair; only 」 can still lend.
+        const ends = segments.flatMap((segment) => 'text' in segment
+          ? segment.punctuationCompressionCapacities?.map((entry) => segment.text[entry.end - 1]) ?? [] : []);
+        expect(ends).toEqual(Array(pairs).fill('」'));
+        return visits / pairs;
+      });
+      expect(perPair[0]).toBeGreaterThan(0);
+      expect(perPair[1]).toBe(perPair[0]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('keeps the seam of a mark pair in the least and natural width', () => {
     const text = service();
     const width = (runs: DocParagraph['runs']) => measureParagraphIntrinsicWidths(paragraph(runs), intrinsicContext, 500,

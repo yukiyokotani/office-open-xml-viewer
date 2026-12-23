@@ -83,9 +83,14 @@ const markLanguage = (segment: LayoutTextSeg, offset: number): string | null | u
   segment.languageRanges === undefined ? segment.textShapeRequest!.eastAsiaLanguage
     : segmentPunctuationRange(segment, offset)?.langEastAsia;
 
-function dropCapacity(segment: LayoutTextSeg, end: number): void {
-  const capacities = segment.punctuationCompressionCapacities?.filter((entry) => entry.end !== end);
-  segment.punctuationCompressionCapacities = capacities?.length ? Object.freeze(capacities) : undefined;
+/** Marks that lend nothing on demand, by the offset after them. */
+type SpentMarks = Map<LayoutTextSeg, Set<number>>;
+
+function dropCapacities(spent: SpentMarks): void {
+  for (const [segment, ends] of spent) {
+    const capacities = segment.punctuationCompressionCapacities?.filter((entry) => !ends.has(entry.end));
+    segment.punctuationCompressionCapacities = capacities?.length ? Object.freeze(capacities) : undefined;
+  }
 }
 
 /** Whether the closed half belongs to the seam between the marks, so that a
@@ -129,11 +134,12 @@ export function settleClosedPairs(line: readonly LayoutSeg[], scale: number): vo
 const firstHalves = (first: string): boolean => CLOSING.has(first) || STOPS.has(first);
 
 /** The mark whose half a pair gives lends none of it on demand. */
-function dropPairCapacity(segment: LayoutTextSeg, end: number, next: LayoutTextSeg | undefined): void {
-  const first = segment.text[end - 1]!;
-  if (firstHalves(first)) dropCapacity(segment, end);
-  else if (end < segment.text.length) dropCapacity(segment, end + 1);
-  else dropCapacity(next!, 1);
+function spendPair(spent: SpentMarks, segment: LayoutTextSeg, end: number, next: LayoutTextSeg | undefined): void {
+  const [owner, mark] = firstHalves(segment.text[end - 1]!) ? [segment, end]
+    : end < segment.text.length ? [segment, end + 1] : [next!, 1];
+  const ends = spent.get(owner);
+  if (ends) ends.add(mark);
+  else spent.set(owner, new Set([mark]));
 }
 
 /** Divide segments between two marks where the text service cannot set the
@@ -174,13 +180,15 @@ function divideMarkPairs(environment: LineLayoutEnvironment, segments: LayoutSeg
     if (splits.length === 0) continue;
     const bounds = [0, ...splits.map((split) => split.at), segment.text.length];
     const pieces = bounds.slice(1).map((end, i) => segmentPiece(segment, bounds[i]!, end));
+    const spent: SpentMarks = new Map();
     splits.forEach(({ gapPt, firstPt = 0 }, i) => {
       if (gapPt === undefined) return;
       const piece = pieces[i]!, end = piece.text.length;
       pieces[i + 1]!.autoSpaceBeforePt = gapPt;
       if (firstPt < 0) piece.punctuationCompressions = Object.freeze([...(piece.punctuationCompressions ?? []), { end, adjustmentPt: firstPt }]);
-      if (gapPt + firstPt < 0) dropPairCapacity(piece, end, pieces[i + 1]);
+      if (gapPt + firstPt < 0) spendPair(spent, piece, end, pieces[i + 1]);
     });
+    dropCapacities(spent);
     segments.splice(index, 1, ...pieces);
     index += pieces.length - 1;
   }
@@ -337,6 +345,7 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
         || span.font.weight !== planned.font.weight || span.font.style !== planned.font.style;
     })
     || r.clusters.some((c, j) => !Number.isFinite(c.offsetPt) || !Number.isFinite(c.advancePt) || c.range.start !== groups[i]!.ranges[j]!.start || c.range.end !== groups[i]!.ranges[j]!.end))) return;
+  const spent: SpentMarks = new Map();
   for (let i = 0; i < groups.length; i++) {
     const { segment, next, ranges, pairs } = groups[i]!, receipt = receipts[i]!;
     const request = segment.textShapeRequest!;
@@ -415,10 +424,11 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
       const adjustmentPt = c.advancePt - nativePt - halfPt;
       if (atSeam) next!.autoSpaceBeforePt = adjustmentPt;
       else if (!equal(adjustmentPt, 0)) adjustments.push({ end: range.end, adjustmentPt });
-      dropPairCapacity(segment, range.end, next);
+      spendPair(spent, segment, range.end, next);
     }
     if (adjustments.length) segment.punctuationCompressions = Object.freeze([
       ...(segment.punctuationCompressions ?? []), ...adjustments,
     ].sort((a, b) => a.end - b.end).map(a => Object.freeze(a)));
   }
+  dropCapacities(spent);
 }
