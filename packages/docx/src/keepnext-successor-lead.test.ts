@@ -184,4 +184,38 @@ describe('no kept paragraph is left without the next one, wherever the run start
       expect(stranded).toEqual([]);
       expect(cut).toBeGreaterThan(0);
     }, 60_000);
+
+  it.each([['balanced', 'continuous'], ['filled', 'nextPage']])('two %s columns below other text', (_name, after) => {
+    // The columns are shorter than a fresh page: the float of the paragraph
+    // after the run fits only on the next one.
+    const columns = { count: 2, spacePt: 10, equalWidth: true, sep: false, cols: [] };
+    const geom = {
+      pageWidth: 200, pageHeight: 400, marginTop: 10, marginRight: 10, marginBottom: 10, marginLeft: 10,
+      headerDistance: 4, footerDistance: 4,
+    };
+    const end = (count: typeof columns | null) => ({ type: 'sectionBreak', kind: 'continuous', columns: count, geom, titlePage: false });
+    const inColumn = { ...float(200, 'topAndBottom'), widthPt: 30, anchorXPt: 30 } as DocParagraph['runs'][number];
+    const stranded: string[] = [];
+    let cut = 0;
+    for (const [spacing, lineSpacing] of [spacings[0], spacings[3]]) for (const image of [null, inColumn]) {
+      for (let fillPt = 1; fillPt < 380; fillPt += 12) {
+        const spaced = { lineSpacing: lineSpacing as DocParagraph['lineSpacing'] };
+        const kept = { ...spaced, keepNext: true, widowControl: true };
+        const next = para(1, spaced);
+        const body = [
+          para(1, { lineSpacing: { value: fillPt, rule: 'exact' } as DocParagraph['lineSpacing'] }), end(null),
+          para(5, spaced), para(1, kept), para(5, kept), image ? { ...next, runs: [...next.runs, image] } : next,
+          para(4, spaced), end(columns), para(1, spaced),
+        ] as unknown as BodyElement[];
+        const pages = linesByPage(body, { compatibilityMode: 15 }, { sectionStart: after } as Partial<SectionProps>);
+        const on = (index: number) => pages.flatMap((page, pageIndex) => (page.has(index) ? [pageIndex] : []));
+        if (on(4).length > 1) cut += 1;
+        for (const index of [3, 4]) {
+          if (on(index).at(-1) !== on(index + 1)[0]) stranded.push(`${spacing}, ${image ? 'float' : 'no float'}, ${fillPt} pt: ${index}`);
+        }
+      }
+    }
+    expect(stranded).toEqual([]);
+    expect(cut).toBeGreaterThan(0);
+  }, 60_000);
 });
