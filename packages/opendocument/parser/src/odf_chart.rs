@@ -1463,7 +1463,9 @@ impl Reader<'_> {
             let offset = pie_offset(&chain).unwrap_or(0.0);
             let mut offsets = Vec::new();
             budget::tick(1)?;
-            if let Some(labels) = self.data_labels(kind, &chain, data, own_values) {
+            // LibreOffice gives the series of a ring the class of a pie.
+            let label_kind = if primary == "doughnut" { primary } else { kind };
+            if let Some(labels) = self.data_labels(label_kind, &chain, data, own_values) {
                 series.series_data_labels = Some(labels);
             }
             // Data points (§11.13): per-point styles and repeats.
@@ -2498,7 +2500,7 @@ mod tests {
         let styles = r##"<style:style style:name="S" style:family="chart"><style:chart-properties chart:data-label-number="value" chart:label-position="avoid-overlap"/></style:style>"##;
         for (class, position) in [("ring", "ctr"), ("circle", "bestFit")] {
             let body = format!(
-                r##"<chart:chart chart:class="chart:{class}"><chart:plot-area><chart:series chart:style-name="S"/></chart:plot-area></chart:chart>"##
+                r##"<chart:chart chart:class="chart:{class}"><chart:plot-area><chart:series chart:class="chart:circle" chart:style-name="S"/></chart:plot-area></chart:chart>"##
             );
             let model = read_chart_document(&chart(&body, styles), None, None)
                 .unwrap()
