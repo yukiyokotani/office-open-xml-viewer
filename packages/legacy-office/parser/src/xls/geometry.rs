@@ -54,6 +54,20 @@ pub(super) struct Geometry {
 }
 
 impl Geometry {
+    /// Whether a row is hidden, by its own record or by the sheet's default.
+    pub(super) fn hides_row(&self, row: u16) -> bool {
+        match self.rows.get(&row) {
+            Some(&(height, flags)) => row_facts(height, flags).hidden,
+            None => self.default_row.is_some_and(|(_, flags)| flags & 2 != 0),
+        }
+    }
+
+    pub(super) fn hides_column(&self, column: u16) -> bool {
+        self.columns
+            .get(&column)
+            .is_some_and(|&(width, style, flags)| column_facts(width, style, flags).hidden)
+    }
+
     /// Apply already-validated BIFF geometry to the renderer worksheet model.
     /// The 8.43/15.0 values are the existing XLSX parser's model defaults when
     /// SpreadsheetML omits sheetFormatPr; they are not additional BIFF facts.
@@ -670,6 +684,14 @@ mod tests {
         geometry.columns.insert(0, (3072, 0, 0));
         // Column B hidden without a custom width: zero width, still hidden.
         geometry.columns.insert(1, (3072, 0, 1));
+        assert_eq!(
+            [0, 1, 2].map(|row| geometry.hides_row(row)),
+            [true, false, false]
+        );
+        assert_eq!(
+            [0, 1, 2].map(|at| geometry.hides_column(at)),
+            [false, true, false]
+        );
         let mut model = worksheet();
         model.rows = vec![row(1), row(2), row(3)];
         geometry

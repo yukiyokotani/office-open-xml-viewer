@@ -32,6 +32,8 @@ pub(crate) struct Palette<'a> {
     /// The number and IFmt of each cell a BRAI reference names, up to a number
     /// of cells; `None` for a cell without a number.
     pub point_formats: &'a PointFormats<'a>,
+    /// Whether the sheet of a BRAI reference hides a row (`true`) or a column.
+    pub hides: &'a dyn Fn(&[u8], bool, u16) -> bool,
 }
 
 impl ThemeResolver for Palette<'_> {
@@ -751,6 +753,7 @@ pub(crate) fn project_bounded(
                 None => Ok(Vec::new()),
             }
         };
+        let cached_values = values;
         let values = part(1, values)?;
         charge(
             budget,
@@ -770,16 +773,34 @@ pub(crate) fn project_bounded(
         // The cache of a range with several levels holds their joined texts, so
         // the levels come from the cells where they are in this workbook. An
         // axis without levels shows the joined texts, one under the other.
+        // Excel leaves hidden cells out of the cache, also the text of a level
+        // that covers visible ones (control `xls-attack-r2`, charts 1, 3 and 5).
         let joined = single_level && point_count(categories, key) > 0;
+        let visible_only = raw.plot_visible_only && point_count(cached_values, key) > 0;
         let mut levels = match series.references[2].as_deref() {
             Some(source) if !joined && !matches!(group.kind, GroupKind::Scatter { .. }) => {
-                super::level_references(source, series.references[1].as_deref(), count)
+                super::level_references(
+                    source,
+                    series.references[1].as_deref(),
+                    count,
+                    count.max(point_count(categories, key)),
+                    |row, index| visible_only && (palette.hides)(source, row, index),
+                )
             }
             _ => None,
         }
-        .map(|sources| -> Result<_, String> {
-            let cells = sources.iter().map(|source| references(source));
-            Ok((cells.collect::<Result<Option<Vec<_>>, _>>()?, sources))
+        .map(|(sources, points)| -> Result<_, String> {
+            let cells = sources.iter().map(|source| {
+                let all = references(source)?;
+                Ok(all.map(|mut all| {
+                    let points = points.iter();
+                    points.map(|&at| all.get_mut(at)?.take()).collect()
+                }))
+            });
+            Ok((
+                cells.collect::<Result<Option<Vec<Vec<_>>>, String>>()?,
+                sources,
+            ))
         })
         .transpose()?
         .and_then(|(cells, sources)| Some((cells?, sources)));
