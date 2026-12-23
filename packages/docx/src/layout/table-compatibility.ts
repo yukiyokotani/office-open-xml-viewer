@@ -738,6 +738,33 @@ export const WORD_OVER_PAGE_CELL_BREAK_OCCUPANCY = defineCompatibilityRule({
   description: 'A table-cell paragraph taller than the body band counts its invisible continuation page before a following authored page break. A fitting paragraph does not. This holds with and without cantSplit; without the authored break, the next paragraph starts at the top of the continuation page. Tested at 500pt and 800pt against a 648pt body band, so farther overflow remains an inferred geometric extension.',
 });
 
+/** Consumed by body-table-measurement.ts keptTableLead. */
+export const WORD_KEEP_NEXT_BEFORE_TABLE = defineCompatibilityRule({
+  id: 'word-keep-next-before-table',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'issue-2545-keep-next-rows',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.15 keeps a paragraph on the page of the next paragraph and does not say how much of a table that is. Word keeps it with the part of the first row that the page takes: 34 cases per mode (12, 14, 15), one or two such paragraphs with 5 to 80pt left below them, above rows of automatic and atLeast height, exact, cantSplit, longer than a page, and below repeated header rows. The paragraph stays above one line of a row that is cut, and moves where the page takes nothing of the row: a cantSplit or exact row that does not fit, an atLeast minimum that does not fit, no room for a line, or in mode 15 no more than the header rows. Not measured, kept as before (the whole first row): a first row that refers to a footnote, floating tables and tables of vertical sections.',
+});
+
+/** Consumed by table-pagination.ts takeKeptTableFragment and, at the end of a
+ * table, by body-paginator.ts nextBlockStartsBelow. */
+export const WORD_KEEP_NEXT_ROW = defineCompatibilityRule({
+  id: 'word-keep-next-row',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'issue-2545-keep-next-rows',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.15 does not say what w:keepNext means for the paragraphs of a table row. In Word the first paragraph of the first cell decides for its row: such a row is not cut, and the next row, or the paragraph after the table, starts on its page. 39 cases per mode (12, 14, 15), equal: with w:keepNext on that paragraph alone the row moves as with it on every paragraph; with it only on the last paragraph of the cell, or only in the second cell, the row is cut as any other. Rows that follow one another this way move together to a page that has more room, the rows above them stay, and rows that no page holds start on a page of their own and are cut there. The paragraphs kept with the table stay together above it: with one, two or three headings above 70 such rows, with and without text before them (22 files), modes 12 and 14 cut the rows below the headings where these start a page, and in mode 15 the headings end that page and the rows start on the next (two headings: 49 rows stay below them, 50 to 52, which one page holds, do not). On a page in two or three columns (18 files) rows that a column holds with their heading move to the next column; for longer ones the next column takes the place of the page in modes 12 and 14, but mode 15 leaves the other columns empty: headings and rows start on the next page and the rows go on there from page to page (it treats kept paragraphs without a table the same way, not implemented). Columns of equal height before a continuous section break are as high as such rows need (6 files, 6 and 12 rows, modes 12 and 15). One line of the next row, or its atLeast minimum, is enough. Mode 15 alone also keeps the paragraphs of another cell together (one case, not implemented). Applied to tables in the text flow of the body. Not measured, and cut as other rows: rows that refer to a footnote, tables in cells and notes, floating tables.',
+});
+
 export const WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY = defineCompatibilityRule({
   id: 'word-authored-row-height-page-boundary',
   evidence: {
@@ -747,7 +774,7 @@ export const WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY = defineCompatibilityRule({
     version: '16.113.2',
     platform: 'macOS 27.0',
   },
-  description: 'Word relocates an ordinary splittable exact-height or atLeast row when its authored height exceeds the remaining page band and the row fits a fresh page. An atLeast minimum that fits the band permits content fragmentation; an auto row may fragment. Tested with cantSplit on/off, fitting/overflow bands, and keepLines/widow controls. An atLeast row that its content makes higher than the minimum moves too when the minimum does not fit, and is cut between its lines when it does: Windows Word 16.0.20625, modes 14 and 15 with equal results, 70 cases each, a row of six 12.65pt lines as the first or second row, minimum none, 50, 60, 70 and 90pt, 30 to 72pt left. With 58pt left the row with a 60pt minimum moves whole and the one with 50pt keeps four lines. Windows Word also shows, for a row of six lines with a 60pt minimum and 50 or 62pt left: the header rows above it: WORD_REPEATED_HEADER_ROW_ADMISSION; as the row of a table nested in an auto row, mode 15 moves the outer row with it, and modes 12 and 14 cut both. A row that refers to a footnote is cut where its minimum fits the band but not beside the whole note, and the note continues (six documents, mode 15). Beside the start of a note: WORD_ROW_FOOTNOTE_START. A row longer than a page moves too when its minimum does not fit, and is cut on the page it moves to: modes 12, 14 and 15, 70 lines with a 60pt minimum as the first row and below another row with 50pt left (with 62pt left the first row starts there), and 60 lines with a 700pt minimum and 600pt left.',
+  description: 'Word relocates an ordinary splittable exact-height or atLeast row when its authored height exceeds the remaining page band and the row fits a fresh page. An atLeast minimum that fits the band permits content fragmentation; an auto row may fragment. Tested with cantSplit on/off, fitting/overflow bands, and keepLines/widow controls. An atLeast row that its content makes higher than the minimum moves too when the minimum does not fit, and is cut between its lines when it does: Windows Word 16.0.20625, modes 14 and 15 with equal results, 70 cases each, a row of six 12.65pt lines as the first or second row, minimum none, 50, 60, 70 and 90pt, 30 to 72pt left. With 58pt left the row with a 60pt minimum moves whole and the one with 50pt keeps four lines. The header rows above such a row: WORD_REPEATED_HEADER_ROW_ADMISSION. Windows Word also shows, for a row of six lines with a 60pt minimum and 50 or 62pt left that is the row of a table nested in an auto row: mode 15 moves the outer row with it, and modes 12 and 14 cut both. A row that refers to a footnote is cut where its minimum fits the band but not beside the whole note, and the note continues (six documents, mode 15). Beside the start of a note: WORD_ROW_FOOTNOTE_START. A row longer than a page moves too when its minimum does not fit, and is cut on the page it moves to: modes 12, 14 and 15, 70 lines with a 60pt minimum as the first row and below another row with 50pt left (with 62pt left the first row starts there), and 60 lines with a 700pt minimum and 600pt left.',
 });
 
 /** ECMA-376 §17.4.84 joins the cells of a vertical merge into one, and

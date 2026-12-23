@@ -17,6 +17,7 @@ import type {
   BodySectionLayoutInput,
 } from './body-layout-input.js';
 import type {
+  AcquiredTableBlock,
   AcquiredParagraphBlock,
   BodyAcquisitionLocation,
   BodyLayoutSession,
@@ -3615,6 +3616,20 @@ function* paginateBodyPassSteps(
     state.flow.pageHasContent || (state.footnoteReservePt > 0
       && !(noteController?.hasForcedHeads && incomingTailSourceIds.size === 0))
   );
+  /** WORD_KEEP_NEXT_BEFORE_TABLE: the column of the page holds nothing above
+   * the entry but the paragraphs kept with it: the page starts with them. */
+  const startsColumnWithKept = (entryIndex: number): boolean => {
+    if (state.flow.regionStartBlockPt > state.flow.pageContentStartBlockPt + 1e-6) return false;
+    const { flowDomainId } = acquisitionLocation(state);
+    let at = entryIndex - 1;
+    let last = allocations.length - 1;
+    for (; allocations[last]?.flowDomainId === flowDomainId; last -= 1, at -= 1) {
+      while (input.sequence[at]?.kind === 'consume-source') at -= 1;
+      const entry = input.sequence[at];
+      if (entry?.kind !== 'body-block' || entry.block.kind !== 'paragraph' || !entry.block.keepNext) return false;
+    }
+    return true;
+  };
   const noteContinuationEligibilityByEntry = new Map<number, boolean>();
   const noteContinuationBeforeHardBreak = (entryIndex: number): boolean => {
     const cached = noteContinuationEligibilityByEntry.get(entryIndex);
@@ -4837,6 +4852,12 @@ function* paginateBodyPassSteps(
           let terminalUprightEndPt: number | undefined;
           let terminalUprightReferenceIds: readonly string[] = [];
           let keepSetBlockedByDeferral = false;
+          // WORD_KEEP_NEXT_ROW: the set as it ends with the first table it
+          // runs through, taken where no page holds all of it.
+          let endingWithTable: Readonly<{ extentPt: number; leadExtentPt: number; ids: readonly string[]; startsFreshRegion: boolean }> | undefined;
+          let lastMemberIsTable = false;
+          let partsPageStart = false;
+          let startsFreshPage = false;
           let bridgeSuccessor = wordEmptyKeepNextBridgesSuccessor({
             keepNext: block.keepNext,
             inkless: block.inkless === true,
@@ -4881,7 +4902,7 @@ function* paginateBodyPassSteps(
                 ? { precedingDrawings: Object.freeze(keepSetDrawings.flat()) } : {}),
               // The notes the keep set refers to take their reserve before
               // the table is placed, as when the flow reaches it.
-              ...(nextBlock.kind !== 'paragraph' && collectsKeepSetDrawings && keepSetReferenceIds.size > 0
+              ...(nextBlock.kind !== 'paragraph' && keepSetReferenceIds.size > 0
                 ? {
                     precedingFootnoteReservePt: footnoteAdmissionForIds(
                       [...keepSetReferenceIds], followingLocation.availableBounds.widthPt,
@@ -4893,7 +4914,8 @@ function* paginateBodyPassSteps(
               keepSetDrawings.push(following.precedingDrawings);
             }
             const continues = nextBlock.kind === 'paragraph'
-              && (nextBlock.keepNext || bridgeSuccessor);
+              ? nextBlock.keepNext || bridgeSuccessor
+              : following.keptWithNextBlock === true;
             bridgeSuccessor = false;
             // The terminal's first fragment under its own keepLines or widow
             // control, unless that fragment and its notes cannot fit a fresh
@@ -4937,6 +4959,21 @@ function* paginateBodyPassSteps(
                 continues ? undefined : keptLineCount).line !== undefined) {
               keepSetBlockedByDeferral = true;
             }
+            lastMemberIsTable = nextBlock.kind !== 'paragraph';
+            startsFreshPage ||= following.startsFreshPage === true;
+            if (following.keptAboveRows && !keepSetBlockedByDeferral && startsColumnWithKept(entryIndex)) {
+              partsPageStart = true;
+              break;
+            }
+            if (continues && lastMemberIsTable) {
+              endingWithTable ??= {
+                extentPt: keepSetExtentPt + following.leadContentExtentPt,
+                leadExtentPt: following.leadContentExtentPt,
+                ids: [...keepSetReferenceIds, ...following.leadFootnoteReferenceIds ?? []],
+                startsFreshRegion: following.startsFreshRegion === true,
+              };
+              if (following.startsFreshRegion) terminalStartsFreshRegion = true;
+            }
             keepSetExtentPt += continues
               ? following.fullExtentPt
               : keptLead ? followingKeptLeadExtentPt! : followingLeadContentExtentPt;
@@ -4954,7 +4991,7 @@ function* paginateBodyPassSteps(
               terminalLeadExtentPt = keptLead ? followingKeptLeadExtentPt! : followingLeadContentExtentPt;
               terminalFreshExtraPt = (keptLead ? freshKeptLeadExtentPt!
                 : following.reservedLeadContentExtentPt ?? following.leadContentExtentPt) - terminalLeadExtentPt;
-              terminalStartsFreshRegion = following.startsFreshRegion === true
+              terminalStartsFreshRegion ||= following.startsFreshRegion === true
                 || (nextBlock.kind !== 'paragraph' && uprightReleasedHere(sourceKey(nextBlock.source)));
             }
             if (!continues || keepSetBlockedByDeferral) {
@@ -4967,6 +5004,21 @@ function* paginateBodyPassSteps(
             // the bound, stop re-measuring the shared tail of a long chain.
             if (!atMostWithinLayoutPrecision(
               keepSetExtentPt - previousKeepParagraph.spaceAfterPt, freshPageExtent(state))) break;
+          }
+          // A table that nothing follows ends the set.
+          if (lastMemberIsTable) hasTerminalBlock = true;
+          if (endingWithTable && !atMostWithinLayoutPrecision(keepSetExtentPt + footnoteAdmissionForIds(
+            [...keepSetReferenceIds], location.availableBounds.widthPt).reservePt, freshPageExtent(state))) {
+            keepSetExtentPt = endingWithTable.extentPt;
+            terminalLeadExtentPt = endingWithTable.leadExtentPt;
+            terminalStartsFreshRegion = endingWithTable.startsFreshRegion;
+            terminalFreshExtraPt = 0;
+            terminalCompletes = false;
+            terminalGridParagraph = undefined;
+            terminalUprightEndPt = undefined;
+            keepSetReferenceIds.clear();
+            endingWithTable.ids.forEach((id) => keepSetReferenceIds.add(id));
+            hasTerminalBlock = true;
           }
           const keepSetReservePt = footnoteAdmissionForIds(
             [...keepSetReferenceIds],
@@ -4999,7 +5051,7 @@ function* paginateBodyPassSteps(
             keepSetReservePt, location.availableBounds.widthPt,
           )) terminalStartsFreshRegion = true;
           if (
-            hasTerminalBlock
+            hasTerminalBlock && !partsPageStart
             && (!atMostWithinLayoutPrecision(keepSetAdmissionPt, location.availableBounds.heightPt)
               || keepSetBlockedByDeferral
               // `word-vertical-section-upright-block-table`: the table the
@@ -5008,7 +5060,9 @@ function* paginateBodyPassSteps(
             && atMostWithinLayoutPrecision(keepSetAdmissionPt + terminalFreshExtraPt, freshPageExtent(state))
           ) {
             yield* commitTransition(
-              advanceColumnOrPage(state.flow, 'overflow'),
+              startsFreshPage
+                ? advanceToPage(state.flow, state.flow.section, 'overflow')
+                : advanceColumnOrPage(state.flow, 'overflow'),
               entryIndex,
               true,
             );
@@ -5599,9 +5653,36 @@ function* paginateBodyPassSteps(
         const pageStoryTableIds = openedStoryTables.get(state.flow.pageIndex)?.map(({ id }) => id);
         const storyTableKey = `${location.flowDomainId}:${fragmentStartKey}`;
         const fittedToStoryTables = storyTableFit?.key === storyTableKey ? storyTableFit : undefined;
-        const requestAt = (
+        const startsFullRegion = state.flow.cursorBlockPt <= state.flow.regionStartBlockPt + 1e-6
+          && activeBlockEndPt(state) - state.flow.cursorBlockPt + 1e-6 >= freshPageExtent(state);
+        const nextBlockStartsBelow = (table: AcquiredTableBlock): boolean => {
+          let at = entryIndex + 1;
+          while (input.sequence[at]?.kind === 'consume-source') at += 1;
+          const entry = input.sequence[at];
+          if (entry?.kind !== 'body-block' && entry?.kind !== 'adjacent-table-group') return true;
+          const next = entry.kind === 'body-block' ? entry.block : entry;
+          if (next.kind === 'paragraph' && (next.pageBreakBefore || next.sectionMarkRole === 'collapse-mark')) return true;
+          const below = locationAfter(location, table.blockExtentPt);
+          const tableIds = footnoteIdsInRetainedSlice(table.layout);
+          const reserveOf = (ids: readonly string[] = []) => footnoteAdmissionForIds(
+            [...new Set([...tableIds, ...ids])], location.availableBounds.widthPt).reservePt;
+          const following = session.measureFollowingBlock({
+            input: next,
+            location: below,
+            availableInlineExtentPt: below.availableBounds.widthPt,
+            freshPageBlockExtentPt: freshPageExtent(state),
+            lastColumnOfPage: inLastColumn(state),
+            ...(next.kind !== 'paragraph' && tableIds.length > 0 ? { precedingFootnoteReservePt: reserveOf() } : {}),
+          });
+          const leadIds = following.keptLeadExtentPt === undefined
+            ? following.leadFootnoteReferenceIds : following.keptLeadFootnoteReferenceIds;
+          return !following.startsFreshRegion && atMostWithinLayoutPrecision(
+            (following.keptLeadExtentPt ?? following.leadContentExtentPt) + reserveOf(leadIds), below.availableBounds.heightPt);
+        };
+        const measureAt = (
           availableBlockExtentPt: number,
-          freshPageBlockExtentPt = freshPageExtent(state),
+          freshPageBlockExtentPt: number,
+          breakBeforeRowIndex?: number,
         ) => session.measureTable({
             input: block,
             location,
@@ -5625,12 +5706,23 @@ function* paginateBodyPassSteps(
               ...(fittedToStoryTables?.fit ? { fit: fittedToStoryTables.fit } : {}),
             } } : {}),
             ...(followsKeepWithNext ? { followsKeepWithNext } : {}),
+            ...(startsFullRegion ? { startsFullRegion } : {}),
             lastColumnOfPage: inLastColumn(state),
             flowRegionStartBlockPt: state.flow.regionStartBlockPt,
             ...(pageHasSeveralColumns(state) ? { multiColumnPage: true as const } : {}),
             ...(state.footnoteReservePt > 0 ? { footnoteReservePage: true as const } : {}),
             ...(cursor ? { cursor } : {}),
+            ...(breakBeforeRowIndex === undefined ? {} : { breakBeforeRowIndex }),
           });
+        const requestAt = (availableBlockExtentPt: number, freshPageBlockExtentPt = freshPageExtent(state)): AcquiredTableBlock => {
+          const acquired = measureAt(availableBlockExtentPt, freshPageBlockExtentPt);
+          const start = acquired.keptRowsStartIndex;
+          // WORD_KEEP_NEXT_ROW: the last rows go to the next page with a block that starts there.
+          if (start === undefined || (start === 0 && (!state.flow.pageHasContent || followsKeepWithNext || startsFullRegion))
+            || nextBlockStartsBelow(acquired)) return acquired;
+          return start > 0 ? measureAt(availableBlockExtentPt, freshPageBlockExtentPt, start)
+            : Object.freeze({ layout: acquired.layout, blockExtentPt: 0, nextCursor: null, requiresFreshFlowRegion: true });
+        };
         let availableBlockExtentPt = location.availableBounds.heightPt;
         let acquired = !state.flow.pageHasContent && noteController?.cutsFirstRow && availableBlockExtentPt > 0
           ? requestAt(availableBlockExtentPt, Math.min(availableBlockExtentPt, freshPageExtent(state)))
@@ -6203,7 +6295,8 @@ function* paginateBodyPassSteps(
           // shares that empty interval, so the table continues on the next
           // page, not in the next column. A whole row placed past a
           // story-narrowed band ends its page the same way
-          // (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT).
+          // (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT), and so do kept rows
+          // longer than a column in mode 15 (WORD_KEEP_NEXT_ROW).
           yield* commitTransition(
             rowEndsPhysicalPage || emptyBodyInterval
               ? advanceToPage(state.flow, state.flow.section, 'overflow')

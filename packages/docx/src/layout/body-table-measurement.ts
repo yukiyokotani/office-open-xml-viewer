@@ -41,6 +41,7 @@ import type {
   BodyAcquisitionLocation,
   BodyLayoutSession,
   BodyTableContinuationCursor,
+  FollowingBodyBlockMeasurement,
   OwnerSegmentEntry,
 } from './body-layout-kernel.js';
 import { retainedTableRecord } from './acquisition-state.js';
@@ -56,6 +57,8 @@ import {
   acceptTableAnchorReferenceRefinement,
   startTableFragmentCursor,
   takeTableFragment,
+  keptRowsStart,
+  rowKeptWithNext,
   withRepeatedHeaderPages,
   type PageDependentTableBlockRequest,
   type TableFragmentContext,
@@ -341,6 +344,7 @@ export function measureBodyTableEntry(
   return Object.freeze({
     layout: fragment,
     ...inFlowFragmentCharge(result, fragment),
+    ...keptTableEnd(retained, cursor, result.nextCursor),
     nextCursor: result.nextCursor
       ? Object.freeze({ kind: 'table' as const, cursor: result.nextCursor })
       : null,
@@ -1911,8 +1915,9 @@ function wordTableRowPolicies(
  * bound of its repeated header rows. */
 function inFlowTableRowRules(
   state: BodyTableMeasurementContext['state'],
-  request: Pick<BodyTableRequest, 'multiColumnPage' | 'footnoteReservePage' | 'freshPageBlockExtentPt'>,
-): Pick<TableFragmentContext, 'clipsOverBandTrack' | 'clipsNestedOverBandTrack' | 'pageBandBoundPt'
+  request: Pick<BodyTableRequest, 'multiColumnPage' | 'footnoteReservePage' | 'freshPageBlockExtentPt' | 'pageHasContent'
+    | 'followsKeepWithNext' | 'startsFullRegion' | 'breakBeforeRowIndex'>,
+): Pick<TableFragmentContext, 'clipsOverBandTrack' | 'clipsNestedOverBandTrack' | 'pageBandBoundPt' | 'keepNextRows' | 'breakBeforeRowIndex'
   | 'overBandCantSplitRow' | 'repeatedHeaderRowAdmission' | 'overBandExactRow' | 'overBandCellUnit'> {
   return {
     // A row whose authored exact or atLeast track exceeds a fresh band is
@@ -1921,6 +1926,11 @@ function inFlowTableRowRules(
     // So does a table nested in its rows, on a page no story narrows at its
     // start (TableFragmentContext.clipsNestedOverBandTrack).
     clipsNestedOverBandTrack: true,
+    // The paragraph kept with the table has moved with its rows already.
+    keepNextRows: { movesTable: request.pageHasContent === true && !request.startsFullRegion
+      && (!request.followsKeepWithNext || state.layoutSettings.compat.keptRowsLeaveHeading),
+    leavesPage: state.layoutSettings.compat.keptRowsLeaveHeading },
+    ...(request.breakBeforeRowIndex === undefined ? {} : { breakBeforeRowIndex: request.breakBeforeRowIndex }),
     ...wordTableRowPolicies(state.layoutSettings.compat, request),
     // No page of the section offers a body band taller than its margins
     // give along the block axis (a header or footer only narrows it); in a
@@ -2183,7 +2193,10 @@ function takeInFlowTableFragment(
     return Object.freeze({ kind: 'retry' as const, retryAtBlockStartPt });
   }
   if (!result.fragment || result.requiresFreshPage) {
-    return Object.freeze({ kind: 'fresh-flow-region' as const, ...minimumRowExtent(result) });
+    return Object.freeze({
+      kind: 'fresh-flow-region' as const, ...minimumRowExtent(result),
+      ...(result.keptRowsLeavePage ? { freshPage: true as const } : {}),
+    });
   }
   const initial = request.unwrappedLocation;
   if (initial && initial.flowDomainId === request.location.flowDomainId
@@ -2217,11 +2230,56 @@ function takeInFlowTableFragment(
   return Object.freeze({ kind: 'fragment' as const, result, fragment: result.fragment! });
 }
 
+/** WORD_KEEP_NEXT_BEFORE_TABLE: what a paragraph kept with an in-flow table
+ * needs below it: the part of the first row that the page takes there, or
+ * nothing where the page takes none and both go to the next. Null for a table
+ * that other rules place, and for a first row that refers to a footnote. */
+export function keptTableLead(
+  context: BodyTableMeasurementContext,
+  request: BodyTableRequest,
+  operations: BodyTableMeasurementOperations,
+  retained: RetainedTableAcquisition,
+): Pick<FollowingBodyBlockMeasurement, 'leadContentExtentPt' | 'startsFreshRegion' | 'startsFreshPage' | 'keptWithNextBlock' | 'keptAboveRows'> | null {
+  const { state } = context;
+  const table = request.input.kind === 'adjacent-table-group' ? null
+    : operations.sourceElement(context.dependencies.source, request.input.source);
+  if (state.verticalPhys || retained.input.rows.length === 0 || tableOwnerSegments(retained.input)
+    || (table?.type === 'table' && state.acquisitionInputs.tableFormatInput(table).positioning)
+    || footnoteIdsInRetainedSlice({ ...retained.layout, rows: retained.layout.rows.slice(0, 1) }).length > 0) return null;
+  // A table that fits the page whole, with nothing to clear, is not cut.
+  const whole = context.sessionState.floatRegistry.entries.length === 0
+    && retained.layout.advancePt <= request.availableBlockExtentPt;
+  const taken = whole ? null
+    : takeInFlowTableFragment(context, request, operations, retained, startTableFragmentCursor());
+  if (taken?.kind === 'retry') return null;
+  return {
+    keptAboveRows: true,
+    ...(taken === null || taken.kind === 'fragment'
+      ? { leadContentExtentPt: (taken?.fragment ?? retained.layout).rows[0]?.advancePt ?? 0 }
+      : { leadContentExtentPt: 0, startsFreshRegion: true, ...(taken.freshPage ? { startsFreshPage: true as const } : {}) }),
+    // Decided for a page of its own, not for the room left here: rows that
+    // reach the next page do not end the rows and paragraphs kept together.
+    ...(retained.layout.advancePt <= request.freshPageBlockExtentPt + 1e-6
+      && retained.input.rows.every((_, index) => rowKeptWithNext(retained, index)) ? { keptWithNextBlock: true } : {}),
+  };
+}
+
 function deferredCellFootnote(
   result: ReturnType<typeof takeTableFragment>,
 ): Pick<AcquiredTableBlock, 'deferCellFootnote'> {
   if (result.cellUnitPastBand) return { deferCellFootnote: 'note-page' };
   return result.defersFootnote ? { deferCellFootnote: 'next-page' } : {};
+}
+
+/** WORD_KEEP_NEXT_ROW at the end of a table. */
+function keptTableEnd(
+  source: RetainedTableAcquisition, from: ReturnType<typeof startTableFragmentCursor>, next: unknown,
+): Pick<AcquiredTableBlock, 'keptRowsStartIndex'> {
+  const last = source.input.rows.length - 1;
+  if (next || !rowKeptWithNext(source, last)) return {};
+  const start = keptRowsStart(source, from.rowIndex, last);
+  // Rows that started on an earlier page stay.
+  return start > from.rowIndex || (start === 0 && from.rowFragmentIndex === 0) ? { keptRowsStartIndex: start } : {};
 }
 
 const minimumRowExtent = ({ minimumRowExtentPt }: Readonly<{ minimumRowExtentPt?: number }>) => (
@@ -2234,7 +2292,7 @@ function inFlowFragmentCharge(
 ) {
   return {
     blockExtentPt: fragment.advancePt,
-    ...(result.placedWholePastBand || result.endsPageWithoutHeaderRows ? { endsPhysicalPage: true as const } : {}),
+    ...(result.placedWholePastBand || result.endsPageWithoutHeaderRows || result.keptRowsLeavePage ? { endsPhysicalPage: true as const } : {}),
     ...deferredCellFootnote(result),
     ...minimumRowExtent(result),
     ...(result.clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
@@ -2518,6 +2576,7 @@ function measureAdjacentGroupAt(
         cursor: groupCursor,
       }),
       requiresFreshFlowRegion: true,
+      ...(result.keptRowsLeavePage ? { requiresFreshPage: true as const } : {}),
       ...minimumRowExtent(result),
     });
   }
@@ -2529,11 +2588,12 @@ function measureAdjacentGroupAt(
     blockExtentPt: result.fragment.advancePt,
     // A table of the group that ends its page without header rows ends it
     // only where the group ends with it.
-    ...(result.placedWholePastBand || (result.endsPageWithoutHeaderRows && nextGroupCursor === null)
+    ...(result.placedWholePastBand || result.keptRowsLeavePage || (result.endsPageWithoutHeaderRows && nextGroupCursor === null)
       ? { endsPhysicalPage: true as const } : {}),
     // Clipped for an authored track as one table is (inFlowFragmentCharge).
     ...deferredCellFootnote(result),
     ...minimumRowExtent(result),
+    ...keptTableEnd(combined, cursor, result.nextCursor),
     ...(result.clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
     ...(result.fragment.unpaintedOverflowPt !== undefined
       ? { unpaintedOverflowPt: result.fragment.unpaintedOverflowPt }

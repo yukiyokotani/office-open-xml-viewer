@@ -1918,6 +1918,7 @@ function materializeTableRow(
     heightPt: rowHeightPt,
     contentHeightPt: frame.contentHeightsPt[rowIndex] ?? 0,
     ...(row.repeatedHeader ? { repeatedHeader: true } : {}),
+    ...(row.keepNext ? { keepNext: true as const } : {}),
     cells,
   };
 }
