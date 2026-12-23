@@ -24,19 +24,20 @@
 //! - Before a table the kept text stays a line outside the table. It has the
 //!   properties of the first cell's first paragraph, no list number and no
 //!   space after.
-//! - At the end of a cell a paragraph remains, even for wholly deleted text.
-//!   It has the document defaults' paragraph properties and the run formatting
-//!   of the default paragraph style.
+//! - A cell always keeps its last paragraph, with the run formatting of its
+//!   own mark. It joins across the cell's end: in a row's last cell it has the
+//!   document defaults' paragraph properties and the run formatting of the
+//!   default paragraph style; in any other cell it has the properties of the
+//!   next cell's first paragraph. Library policy: without its list number, as
+//!   before a table.
 //! - At the end of any other story kept text is a paragraph of the default
 //!   style without its space after, which shows where the body starts below a
 //!   header; wholly deleted paragraphs leave nothing.
 //! - A table without a remaining row is absent, and what stood on both sides
 //!   of it becomes adjacent.
 //!
-//! Two measured details are left out. Word adds up the space on both sides of
-//! a table that disappeared; layout takes the larger. After a nested table the
-//! paragraph that ends a cell has the properties of a paragraph near it; the
-//! one export that shows it does not tell which.
+//! One measured detail is left out: Word adds up the space on both sides of a
+//! table that disappeared; layout takes the larger.
 //!
 //! What the final view drops still marks a place: deletions, bookmarks and
 //! comment ranges of a dropped row or paragraph move to the paragraph that
@@ -48,12 +49,12 @@
 //! keeps its own properties (Word runs it into the next note's text).
 
 use std::cell::Cell;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::BufRead;
 
 use ooxml_common::depth::parse_guarded;
 use ooxml_common::ns::is_w_ns;
-use roxmltree::Node;
+use roxmltree::{Node, NodeId};
 
 use crate::break_line_source::BreakLineSource;
 use crate::document_projector::{DocumentBodyPlan, DocumentBodyProjector, ProjectedBodyBlock};
@@ -67,6 +68,11 @@ pub(crate) const CELL_END_STYLE_ID: &str = "final view cell end";
 
 /// `w:pPr` of a paragraph in the default style without a space after.
 const NO_SPACE_AFTER: &str = r#"<w:pPr><w:spacing w:after="0" w:afterAutospacing="0"/></w:pPr>"#;
+
+/// A list id without a definition: no number, also where the style gives one.
+/// `numId` 0 would drop the indents of the style too (`parser.rs`, the
+/// de-listed paragraph), which Word keeps here.
+const NO_NUMBER: &str = r#"<w:numPr><w:ilvl w:val="0"/><w:numId w:val="4294967295"/></w:numPr>"#;
 
 /// Which view of the tracked changes a parse of the package builds.
 pub(crate) enum RevisionView {
@@ -230,11 +236,11 @@ fn is_shown(node: Node) -> bool {
 }
 
 /// How a story treats a paragraph that has no following one to join.
-#[derive(Clone, Copy, PartialEq)]
 enum StoryEnd {
     /// Body, header, footer and text box.
     Ordinary,
-    Cell,
+    /// The `w:pPr` of the next cell's first paragraph; none in a last cell.
+    Cell(Option<String>),
     Note,
 }
 
@@ -363,6 +369,24 @@ struct Pending {
     paragraph: bool,
 }
 
+/// Whether `node` is a wrapper around blocks, rows or cells.
+fn wraps_blocks(node: Node) -> bool {
+    ["sdt", "sdtContent", "customXml"]
+        .iter()
+        .any(|name| named(node, name))
+}
+
+/// The cells of a row, or of a wrapper in it.
+fn cells_of<'a, 'input>(node: Node<'a, 'input>, cells: &mut Vec<Node<'a, 'input>>) {
+    for child in node.children() {
+        if named(child, "tc") {
+            cells.push(child);
+        } else if wraps_blocks(child) {
+            cells_of(child, cells);
+        }
+    }
+}
+
 /// The state of one story while its blocks pass in document order.
 struct Story {
     end: StoryEnd,
@@ -404,7 +428,7 @@ impl Story {
         let pending = std::mem::take(&mut self.pending);
         let empty = !self.has_block || self.after_section;
         let needs = match self.end {
-            StoryEnd::Cell => pending.paragraph,
+            StoryEnd::Cell(_) => pending.paragraph,
             _ => pending.shown || (empty && pending.paragraph),
         };
         if !needs {
@@ -413,11 +437,9 @@ impl Story {
             }
             return;
         }
-        let properties = match self.end {
+        let properties = match &self.end {
             StoryEnd::Ordinary => NO_SPACE_AFTER.to_string(),
-            StoryEnd::Cell => {
-                format!(r#"<w:pPr><w:pStyle w:val="{CELL_END_STYLE_ID}"/></w:pPr>"#)
-            }
+            StoryEnd::Cell(next) => cell_end_properties(next.as_deref(), &pending.properties),
             StoryEnd::Note => pending.properties,
         };
         push_paragraph(out, &properties, pending.content);
@@ -608,10 +630,7 @@ impl Source<'_> {
             self.paragraph(node, story, out);
         } else if named(node, "tbl") {
             self.table(node, story, out);
-        } else if ["sdt", "sdtContent", "customXml"]
-            .iter()
-            .any(|name| named(node, name))
-        {
+        } else if wraps_blocks(node) {
             self.rewrite(node, out, |child, out| self.block(child, story, out));
         } else {
             self.nested(node, out);
@@ -729,14 +748,24 @@ impl Source<'_> {
                 }
             } else {
                 *rows += 1;
-                self.rewrite(node, out, |child, out| {
-                    self.cell_level(child, first_cell, out)
-                });
+                // From the last cell on: the end of a cell reads the next one.
+                let mut next = None;
+                let mut sources = Vec::new();
+                cells_of(node, &mut sources);
+                let mut cells = HashMap::new();
+                for cell in sources.into_iter().rev() {
+                    let mut story = Story::new(StoryEnd::Cell(next));
+                    let mut written = String::new();
+                    self.story(cell, &mut story, &mut written);
+                    next = Some(story.first_properties.unwrap_or_default());
+                    cells.insert(cell.id(), written);
+                }
+                if first_cell.is_none() {
+                    *first_cell = next;
+                }
+                self.rewrite(node, out, |child, out| self.cell_level(child, &cells, out));
             }
-        } else if ["sdt", "sdtContent", "customXml"]
-            .iter()
-            .any(|name| named(node, name))
-        {
+        } else if wraps_blocks(node) {
             self.rewrite(node, out, |child, out| {
                 self.row_level(child, rows, first_cell, dropped, out)
             });
@@ -745,67 +774,82 @@ impl Source<'_> {
         }
     }
 
-    /// A child of a row, or of a wrapper around cells.
-    fn cell_level(&self, node: Node, first_cell: &mut Option<String>, out: &mut String) {
-        if named(node, "tc") {
-            let mut story = Story::new(StoryEnd::Cell);
-            self.story(node, &mut story, out);
-            if first_cell.is_none() {
-                *first_cell = Some(story.first_properties.unwrap_or_default());
-            }
-        } else if ["sdt", "sdtContent", "customXml"]
-            .iter()
-            .any(|name| named(node, name))
-        {
-            self.rewrite(node, out, |child, out| {
-                self.cell_level(child, first_cell, out)
-            });
+    /// A child of a row, or of a wrapper around cells. `cells`: the row's
+    /// cells as written.
+    fn cell_level(&self, node: Node, cells: &HashMap<NodeId, String>, out: &mut String) {
+        if let Some(written) = cells.get(&node.id()) {
+            out.push_str(written);
+        } else if wraps_blocks(node) {
+            self.rewrite(node, out, |child, out| self.cell_level(child, cells, out));
         } else {
             self.nested(node, out);
         }
     }
 }
 
+/// The children of the property element `source` (or nothing) without `dropped`.
+fn push_properties(out: &mut String, source: &str, dropped: &[&str]) {
+    if let Ok(document) = parse_guarded(source) {
+        for child in document.root_element().children().filter(Node::is_element) {
+            if !dropped.contains(&child.tag_name().name()) {
+                push_self_contained(out, child, &source[child.range()]);
+            }
+        }
+    }
+}
+
+/// The properties of the paragraph a cell keeps at its end. `next`: the
+/// `w:pPr` (or nothing) it joins in the next cell; `own`: its own, which
+/// gives the formatting of its mark.
+fn cell_end_properties(next: Option<&str>, own: &str) -> String {
+    let mut out = format!(r#"<w:pPr xmlns:w="{W_NS}">"#);
+    match next {
+        None => out.push_str(&format!(r#"<w:pStyle w:val="{CELL_END_STYLE_ID}"/>"#)),
+        Some(next) => {
+            push_properties(&mut out, next, &["numPr", "sectPr", "pPrChange", "rPr"]);
+            out.push_str(NO_NUMBER);
+        }
+    }
+    out.push_str("<w:rPr>");
+    if let Ok(document) = parse_guarded(own) {
+        if let Some(mark) = child_w(document.root_element(), "rPr") {
+            let mut source = String::new();
+            push_self_contained(&mut source, mark, &own[mark.range()]);
+            let changes = ["del", "ins", "moveFrom", "moveTo", "rPrChange"];
+            push_properties(&mut out, &source, &changes);
+        }
+    }
+    out.push_str("</w:rPr></w:pPr>");
+    out
+}
+
 /// The properties of kept text before a table: those of the table's first
 /// paragraph (`source`, its `w:pPr` or nothing) without a list number, a
 /// section or a space after.
 fn properties_before_table(source: &str) -> String {
-    if source.is_empty() {
-        return NO_SPACE_AFTER.to_string();
-    }
-    let Ok(document) = parse_guarded(source) else {
-        return NO_SPACE_AFTER.to_string();
-    };
-    let root = document.root_element();
-    let text = Source { xml: source };
-    let spacing = child_w(root, "spacing");
-    let mut spacing_xml = r#"<w:spacing w:after="0" w:afterAutospacing="0""#.to_string();
-    for name in [
-        "before",
-        "beforeLines",
-        "beforeAutospacing",
-        "line",
-        "lineRule",
-    ] {
-        if let Some(value) = spacing.and_then(|spacing| attr_w(spacing, name)) {
-            spacing_xml.push_str(&format!(r#" w:{name}="{}""#, escape_attribute(&value)));
-        }
-    }
-    spacing_xml.push_str("/>");
     let mut out = format!(r#"<w:pPr xmlns:w="{W_NS}">"#);
-    let keep = |out: &mut String, child: Node| {
-        push_self_contained(out, child, text.raw(child));
-    };
-    for child in root.children().filter(Node::is_element) {
-        match child.tag_name().name() {
-            // §17.9.18: numId 0 removes a number the style gives.
-            "numPr" | "sectPr" | "spacing" | "pPrChange" => {}
-            _ => keep(&mut out, child),
+    push_properties(
+        &mut out,
+        source,
+        &["numPr", "sectPr", "spacing", "pPrChange"],
+    );
+    out.push_str(NO_NUMBER);
+    out.push_str(r#"<w:spacing w:after="0" w:afterAutospacing="0""#);
+    if let Ok(document) = parse_guarded(source) {
+        let spacing = child_w(document.root_element(), "spacing");
+        for name in [
+            "before",
+            "beforeLines",
+            "beforeAutospacing",
+            "line",
+            "lineRule",
+        ] {
+            if let Some(value) = spacing.and_then(|spacing| attr_w(spacing, name)) {
+                out.push_str(&format!(r#" w:{name}="{}""#, escape_attribute(&value)));
+            }
         }
     }
-    out.push_str(r#"<w:numPr><w:numId w:val="0"/></w:numPr>"#);
-    out.push_str(&spacing_xml);
-    out.push_str("</w:pPr>");
+    out.push_str("/></w:pPr>");
     out
 }
 
@@ -1289,6 +1333,12 @@ mod tests {
     }
 
     #[test]
+    fn kept_text_before_a_table_keeps_the_indent_of_the_style_of_its_cell() {
+        let body = p(300, DEL, &run("t")) + &table(&row("", "<w:p/>"));
+        assert_eq!(final_outline(&body), ["10.0: t", "[10.0: ]"]);
+    }
+
+    #[test]
     fn deleted_rows_and_a_table_without_rows_disappear() {
         let kept = row("", &p(100, "", &run("a")));
         let lost = row(DELETED_ROW, &p(100, "", &run("b")));
@@ -1379,6 +1429,54 @@ mod tests {
             .map(|block| block["headers"]["default"].is_object())
             .collect();
         assert_eq!(headers, [false, true]);
+    }
+
+    #[test]
+    fn the_end_of_a_cell_joins_the_next_cell_of_its_row() {
+        let sized = |indent: u32, size: u32, content: &str| {
+            format!(
+                r#"<w:p><w:pPr>{LIST}<w:ind w:left="{indent}"/><w:rPr><w:del w:id="1" w:author="A"/><w:sz w:val="{size}"/></w:rPr></w:pPr>{content}</w:p>"#
+            )
+        };
+        let cells = |contents: &[String]| {
+            let cells: String = contents
+                .iter()
+                .map(|content| format!("<w:tc>{content}</w:tc>"))
+                .collect();
+            let finished = views(&table(&format!("<w:tr>{cells}</w:tr>")))
+                .finished
+                .unwrap();
+            let cells = finished["body"][0]["rows"][0]["cells"]
+                .as_array()
+                .unwrap()
+                .clone();
+            cells
+                .iter()
+                .map(|cell| {
+                    let last = cell["content"].as_array().unwrap().last().unwrap();
+                    assert!(last["numbering"].is_null());
+                    (
+                        last["indentLeft"].as_f64().unwrap(),
+                        last["defaultFontSize"].as_f64(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let next = p(700, "", &run("n"));
+        let nested = table(&row("", &next));
+        // The next cell's first paragraph, also inside a nested table.
+        let two = sized(400, 36, &deleted("x")) + &sized(500, 44, &run("kept"));
+        for second in [next.clone(), nested + &p(100, "", "")] {
+            assert_eq!(cells(&[two.clone(), second])[0], (35.0, Some(22.0)));
+        }
+        // A next cell without a kept mark passes the join on.
+        let gone = sized(400, 36, &deleted("x"));
+        let passed = cells(&[gone.clone(), gone.clone(), next]);
+        assert_eq!([passed[0].0, passed[1].0], [35.0, 35.0]);
+        // The indent of the default style stays.
+        assert_eq!(cells(&[gone.clone(), "<w:p/>".to_string()])[0].0, 10.0);
+        // The end of the row: the document defaults.
+        assert_eq!(cells(&[gone.clone(), gone]), [(0.0, Some(18.0)); 2]);
     }
 
     #[test]
