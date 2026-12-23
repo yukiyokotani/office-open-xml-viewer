@@ -275,6 +275,8 @@ fn biff_paint(format: &Format, palette: &Palette<'_>) -> Paint {
                 line_dash = match pattern {
                     1 => Some("dash".into()),
                     2 => Some("dot".into()),
+                    3 => Some("dashDot".into()),
+                    4 => Some("lgDashDotDot".into()),
                     _ => None,
                 };
                 // LineFormat.we (2.4.156) names hairline/narrow/medium/wide
