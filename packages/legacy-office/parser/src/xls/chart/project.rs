@@ -24,7 +24,7 @@ pub(crate) struct Palette<'a> {
     /// The workbook's FORMAT record string for an IFmt.
     pub format_record: &'a dyn Fn(u16) -> Option<String>,
     /// IFmt of the first cell a BRAI reference (rgce) names, when the
-    /// workbook holds that cell's sheet.
+    /// workbook has a record of that cell.
     pub source_format: &'a dyn Fn(&[u8]) -> Option<u16>,
 }
 
@@ -78,7 +78,8 @@ impl Palette<'_> {
 
     /// The IFmt a series part is displayed with. A linked part takes the
     /// format of its first source cell, as Excel does for XLSX charts; the
-    /// stored ifmt stands in when the source is not in this workbook.
+    /// stored ifmt stands in when this workbook has no record of that cell,
+    /// as the axis's own format code does in the XLSX parser.
     fn part_format(&self, series: &super::reader::Series, part: usize) -> Option<u16> {
         let stored = series.number_formats[part]?;
         if !stored.unlinked {
