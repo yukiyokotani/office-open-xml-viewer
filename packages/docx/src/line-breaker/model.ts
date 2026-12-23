@@ -442,9 +442,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
    *  numbers (AN) in the per-line bidi pass, or the slash between two numbers
    *  that parts them, so that "1/2/2020" runs from right to left. */
   digitsAsAN?: boolean;
-  /** The result of a PAGE or NUMPAGES field, which parts the text around it
-   *  (WORD_RUN_DIRECTION_ISOLATE). */
-  pageField?: true;
+  /** The result of a PAGE or NUMPAGES field, or a w:sym character of a w:rtl
+   *  run: it parts the text around it (WORD_RUN_DIRECTION_ISOLATE). */
+  ownIsolate?: true;
   /** ECMA-376 §17.3.2.26 eastAsia axis (`<w:rFonts w:eastAsia>`) DECLARED on the
    *  originating run, retained for a line-box design floor. The floor is read
    *  from the resolved font resource; the authored family name itself carries

@@ -218,6 +218,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'TextRun<type=text>.__noBreakHyphenOffsets: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__optionalHyphen: missing-in-ts': 'internal channel',
     'TextRun<type=text>.__spaceAdvancePt: missing-in-ts': 'internal channel',
+    'TextRun<type=text>.__symbolCharacter: missing-in-ts': 'internal channel consumed by DOCX parser-model acquisition',
     'TextRun<type=text>.__typographyAcquisition: missing-in-ts': 'internal channel',
 
     // ---- Intentional: facts read through internal (non-public) wire types ---

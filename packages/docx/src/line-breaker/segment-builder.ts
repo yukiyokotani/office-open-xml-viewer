@@ -2701,7 +2701,7 @@ function appendRunsToSegments(
   let sequenceEnd = -1;
   let joinNextVisibleText = false;
   // The last strong letter of the stretch of w:rtl text so far (digitSlices).
-  // Tabs, objects and text without w:rtl end the stretch.
+  // Tabs, objects, w:sym and text without w:rtl end the stretch.
   let lastLetter: SegmentBuildContext['lastLetter'];
   const nearbyRun = nearbyTextRunLookup(runs);
   const nearbyFontSize = (index: number): number => nearbyRun(index)?.fontSize ?? 10; // pt fallback
@@ -2916,7 +2916,13 @@ function appendRunsToSegments(
           });
         }
       }
-      if (t.rtl === true) lastLetter = lastStrongLetter(parts.at(-1)!) ?? (parts.length === 1 ? stretchLetter : undefined);
+      if (t.rtl === true) {
+        if ((run as ParagraphTextBearingRun).symbolCharacter === true) {
+          for (const segment of segs.slice(emittedStart)) (segment as LayoutTextSeg).ownIsolate = true;
+        } else {
+          lastLetter = lastStrongLetter(parts.at(-1)!) ?? (parts.length === 1 ? stretchLetter : undefined);
+        }
+      }
     } else if (run.type === 'image') {
       segs.push({ ...imageSegment(run, environment), ...listLabelOf(run) });
     } else if (run.type === 'chart') {
@@ -3002,7 +3008,7 @@ function appendRunsToSegments(
           joinFromPreviousNoBreakHyphen,
         );
         if (paginationFieldDependency(f)) {
-          for (const segment of segs.slice(emittedStart)) (segment as LayoutTextSeg).pageField = true;
+          for (const segment of segs.slice(emittedStart)) (segment as LayoutTextSeg).ownIsolate = true;
         }
       }
     } else if (run.type === 'math') {

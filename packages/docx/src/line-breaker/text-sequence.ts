@@ -33,8 +33,9 @@ function visibleTextRun(run: ParagraphLayoutRun, environment: LineLayoutEnvironm
   if (r.optionalHyphen || r.ruby || r.rubyBaseContinuation || r.noteRef || r.fitTextVal != null || r.noBreakRanges?.length
     || r.noBreakBefore || r.noBreakAfter || r.eastAsianVert || r.spaceAdvancePt !== undefined
     || r.listLabel !== undefined) return undefined;
-  // Nor does a page number join its right-to-left neighbours
+  // Nor does a page number or a symbol join its right-to-left neighbours
   // (WORD_RUN_DIRECTION_ISOLATE).
+  if (r.symbolCharacter && r.rtl === true) return undefined;
   if (run.type === 'field' && (environment.paragraphRtl === true || r.rtl === true)
     && paginationFieldDependency(run) !== undefined) return undefined;
   const text = run.type === 'text' ? run.text : resolveFieldText(run as FieldRun, environment);

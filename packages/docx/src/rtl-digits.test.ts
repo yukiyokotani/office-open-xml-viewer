@@ -61,9 +61,17 @@ describe('digits of right-to-left runs', () => {
 
   const R = { rtl: true, langBidi: 'ar-SA' }, L = { langBidi: 'ar-SA' };
   const he = { rtl: true, langBidi: 'he-IL' };
+  const PHONE = '\uf028', BOX = '\uf0a8', TICK = '\uf0fe';
+  const sym = (extra: Record<string, unknown>) => ({ ...extra, symbolCharacter: true });
   // Word's order of glyphs and spaces, alike in both paragraph directions
   // unless a second one is given (left-to-right paragraph).
   it.each<[string, [string, Record<string, unknown>][], string, string?]>([
+    ['a w:sym and a number', [[PHONE, sym(R)], [' 011 123-4567', R]], `4567-123 011 ${PHONE}`, `${PHONE}4567-123 011 `],
+    ['w:sym boxes and ranges', [[BOX, sym(R)], [' 18-25 ', R], [TICK, sym(R)], [' 26-35', R]],
+      `35-26 ${TICK} 25-18 ${BOX}`, `${BOX} 25-18 ${TICK}35-26 `],
+    ['a w:sym between words', [['\u0633 12 ', R], [TICK, sym(R)], [' \u0633', R]], `\u0633 ${TICK} 12 \u0633`, ` 12 \u0633${TICK}\u0633 `],
+    ['an unmarked w:sym', [[PHONE, sym(L)], [' 011-1234567', L]], `${PHONE} 011-1234567`],
+    ['the same code in w:t', [[PHONE, R], [' 011-1234567', R]], `${PHONE} 011-1234567`],
     ['a date', [['\u0633 1/2/2020 \u0633', R]], '\u0633 2020/2/1 \u0633'],
     ['a Hebrew date', [['\u05e9 28-02-2026 \u05e9', he]], '\u05e9 28-02-2026 \u05e9'],
     ['numbers divided by spaces', [['\u05e9 050 123 4567 \u05e9', he]], '\u05e9 4567 123 050 \u05e9'],

@@ -288,7 +288,7 @@ export type MeasuredTextPlanSegment = Readonly<
     /** WordprocessingML bidi classification facts consumed by the shared UAX#9 seam. */
     rtl?: boolean;
     digitsAsAN?: boolean;
-    pageField?: true;
+    ownIsolate?: true;
     /** A fitText region, a character-grid cell or a horizontal-in-vertical
      * cell is an atom for paragraph justification. */
     fixedPitch?: boolean;
@@ -2056,7 +2056,7 @@ export function planLine(input: PlanLineInput): LineLayout {
     if (segment.kind !== 'text') return {};
     if (segment.ruby || !segment.rubyBasePiece) rubyCell += 1;
     return {
-      text: segment.text, rtl: segment.rtl, digitsAsAN: segment.digitsAsAN, pageField: segment.pageField,
+      text: segment.text, rtl: segment.rtl, digitsAsAN: segment.digitsAsAN, ownIsolate: segment.ownIsolate,
       ...(segment.rubyBasePiece ? { rubyCell } : {}),
     };
   });
@@ -2525,7 +2525,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         breakBefore: _breakBefore,
         rtl: _rtl,
         digitsAsAN: _digitsAsAN,
-        pageField: _pageField,
+        ownIsolate: _ownIsolate,
         fixedPitch: _fixedPitch,
         listLabel: _listLabel,
         widestSpacePt: _widestSpacePt,
@@ -5062,7 +5062,7 @@ function textPlanSegment(
     breakBefore: segment.breakBefore !== false,
     rtl: segment.rtl,
     digitsAsAN: segment.digitsAsAN,
-    ...(segment.pageField ? { pageField: true as const } : {}),
+    ...(segment.ownIsolate ? { ownIsolate: true as const } : {}),
     fixedPitch: segment.fitTextRegionIndex !== undefined || segment.snapGridClass !== undefined
       || segment.tateChuYoko === true,
     ...(segment.listLabel !== undefined ? { listLabel: true as const } : {}),
