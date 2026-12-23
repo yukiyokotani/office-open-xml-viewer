@@ -1,4 +1,5 @@
 // Classic chart data table helpers.
+import { linkedPointFormatCodes, sourceFormatCode } from '../category-tick-label.js';
 import { categorySlots } from '../category-slots.js';
 import type { CategorySlots } from '../category-slots.js';
 import type { ChartModel, ChartSeries } from '../../types/chart';
@@ -147,15 +148,19 @@ export function measureChartDataTable(
     .find(series => series.catFormatBuiltinId != null)?.catFormatBuiltinId;
   const categoriesNumeric = chartCategoriesNumeric(chart);
   const headerCategories = chartCategories(chart);
+  const pointFormats = linkedPointFormatCodes(chart, headerCategories, chart.catAxisNumberFormat);
   const headerLines = headerCategories.map((category, index) => {
     const numeric = category.trim() === '' ? Number.NaN : Number(category);
-    const localized = categoryBuiltinId != null && Number.isFinite(numeric)
+    // A point that repeats the source's format keeps its built-in id.
+    const pointFormat = pointFormats?.[index];
+    const own = pointFormat === seriesCategoryFormat ? null : pointFormat;
+    const localized = !own && categoryBuiltinId != null && Number.isFinite(numeric)
       ? formatLocalizedExcelBuiltinDate(categoryBuiltinId, numeric, chart.date1904, chart.regionalFormat)
       : undefined;
     const label = localized !== undefined
       ? localized
       : withDerivedHeldBreaks(headerCategories, index, formatCategoryLabelText(
-        category, categoryFormat, chart.date1904, categorySections,
+        category, own ? sourceFormatCode(own) : categoryFormat, chart.date1904, own ? undefined : categorySections,
         categoryNumericAt(headerCategories, categoriesNumeric, index),
         chart.regionalFormat,
       ));

@@ -1,4 +1,5 @@
 // Classic line chart family.
+import { categoryTickLabeler } from '../category-tick-label.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
 import type { ChartModel, ChartRect, ChartSeries } from '../../types/chart';
 
@@ -40,7 +41,6 @@ import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, drawDataLabelText, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { categorySlotFraction, categorySlots } from '../category-slots.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
-import { categoryNumericAt } from '../derived-category-labels.js';
 import { chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
@@ -61,6 +61,7 @@ export function renderLineChart(
   const { x, y, w, h } = r;
   const cats = chartCategories(chart);
   const catsNumeric = chartCategoriesNumeric(chart);
+  const categoryLabelAt = categoryTickLabeler(chart, cats, catsNumeric);
   const n = cats.length; if (n === 0) return;
   const slots = categorySlots(chart, n);
   const dataLabelLegendKey = createDataLabelLegendKeyResolver(chart, ptToPx);
@@ -297,7 +298,7 @@ export function renderLineChart(
     ? dateAxisPlan.labelTicks.map(tick =>
       formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat))
     : Array.from({ length: Math.ceil(n / categoryLabelInterval) }, (_, index) =>
-      formatCategoryLabel((cats[index * categoryLabelInterval] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), categoryNumericAt(cats, catsNumeric, index * categoryLabelInterval), chart.regionalFormat));
+      categoryLabelAt(index * categoryLabelInterval).text);
   // Authored breaks in a category label stack extra lines below the first;
   // an automatic/outer layout lifts the plot bottom by them, as the column
   // family does for its wrapped labels. An authored inner rectangle already
@@ -713,7 +714,7 @@ export function renderLineChart(
       : Array.from({ length: Math.ceil(n / labelInterval) }, (_, index) => {
         const ci = index * labelInterval;
         return {
-          label: formatCategoryLabel((cats[ci] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), categoryNumericAt(cats, catsNumeric, ci), chart.regionalFormat),
+          label: categoryLabelAt(ci).text,
           x: toX(ci),
           categoryIndex: ci,
         };

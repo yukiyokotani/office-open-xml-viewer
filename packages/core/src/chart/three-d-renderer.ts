@@ -1,3 +1,4 @@
+import { categoryTickLabeler } from './category-tick-label.js';
 import type {
   ChartDataLabelOverride,
   ChartDataPointOverride,
@@ -28,7 +29,7 @@ import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 import { pptxPresetDashArray } from '../draw/dash.js';
 import { clusteredBarsRunUp, percentAxisFormatCode } from './shared/axis.js';
 import { finiteDataExtent, planNumericValueAxis, type NumericValueAxisPlan } from './axis-scale.js';
-import { chartFormatSections, formatCategoryLabel, formatChartValWithCode, localizedCategoryText } from './chart-number-format.js';
+import { chartFormatSections, formatChartValWithCode, localizedCategoryText } from './chart-number-format.js';
 import {
   axisTitleFontPx,
   axisTitleMargin,
@@ -4529,15 +4530,9 @@ function renderCartesian(
       ),
       chart.catAxisLabelOffsetPercent,
     );
+    const categoryLabelAt = categoryTickLabeler(chart, categories, categoriesNumeric);
     const formattedCategories = Array.from({ length: categoryCount }, (_, index) =>
-      formatCategoryLabel(
-        String(categories[index] ?? index + 1),
-        chart.catAxisFormatCode,
-        chart.date1904,
-        chartFormatSections(chart, 'catAxisFormat'),
-        categoriesNumeric,
-        chart.regionalFormat,
-      )
+      categoryLabelAt(index, String(categories[index] ?? index + 1)).text
     );
     let rotation = authoredCategoryRotation(chart);
     if (rotation == null) {

@@ -1,10 +1,11 @@
 // Classic chart axis helpers.
+import { categoryTickLabeler } from '../category-tick-label.js';
 import type { ChartAxisNumberFormat, ChartDisplayUnits, ChartLabelBox, ChartManualLayout, ChartModel, ChartRect, SecondaryValueAxis } from '../../types/chart';
 import { isCrossBetween, resolveGridline } from '../axis-style.js';
 import { categorySlotFraction, categorySlots, trendlineSlots, type CategorySlots } from '../category-slots.js';
 import { planDateCategoryAxis } from '../date-axis.js';
 import { categoryLabelOffsetPx } from '../category-spacing.js';
-import { chartFormatSections, type ChartFormatSections, formatCategoryLabel, formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
+import { chartFormatSections, type ChartFormatSections, formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
 import type { ChartLabelText } from '../chart-number-format.js';
 import { axisTitleBreakThicknessPx, axisTitleFontPx, axisTitleMargin, axisTitleRotationRad, chartTextFontSizePx, plotBottomPadPx, resolveManualLayoutRect, titleExtraLinesPx } from '../layout.js';
 import type { ChartAxisTitleSide, ChartFrame, ChartPad } from '../layout.js';
@@ -13,7 +14,6 @@ import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fil
 import type { ChartExStyle } from './chartex-style.js';
 import { paintChartLabelBox, titleFrameRect } from '../label-box.js';
 import { chartModelIsChartEx, rawLinkedChartStyleRole } from '../effective-style.js';
-import { categoryNumericAt } from '../derived-category-labels.js';
 import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.js';
 import { clamp, dashPatternForPreset } from './geometry.js';
 import { chartFontCss, chartFontFamily, textLineBox } from './fonts.js';
@@ -302,12 +302,10 @@ export function categoryLabelReachPx(
   const slots = categorySlots(chart, categories.length);
   if (last < 0 || slots.count < 2 || isCrossBetween(chart) || chart.catAxisIsDate === true || catLabelRotationRad(chart) !== 0) return [0, 0];
   const skip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
+  const labelAt = categoryTickLabeler(chart, categories, numeric);
   const label = (index: number): [number, string] => [
     categorySlotFraction(slots, index, false, catAxisReversed(chart)),
-    formatCategoryLabel(
-      categories[index], chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'),
-      categoryNumericAt(categories, numeric, index), chart.regionalFormat,
-    ),
+    labelAt(index).text,
   ];
   return tickLabelReachPx(
     ctx, chart, 'cat', fontPx, [label(0), label(last - last % skip)], w, w * 0.7 * skip / (slots.count - 1),
@@ -326,10 +324,8 @@ export function categoryLabelDepth(
   const maxWidthPx = Math.max(0, heightPx * 0.4);
   if (!(angle > 0)) return { depth: lineH, maxWidthPx };
   const skip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
-  const labels = categories.flatMap((category, index) => index % skip ? [] : [formatCategoryLabel(
-    category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'),
-    categoryNumericAt(categories, numeric, index), chart.regionalFormat,
-  )]);
+  const labelAt = categoryTickLabeler(chart, categories, numeric);
+  const labels = categories.flatMap((_, index) => index % skip ? [] : [labelAt(index).text]);
   const length = tickLabelWidthsPx(ctx, chart, 'cat', fontPx, labels).reduce((a, b) => Math.max(a, b), 0);
   return { depth: Math.sin(angle) * Math.min(length, maxWidthPx) + Math.cos(angle) * lineH, maxWidthPx };
 }

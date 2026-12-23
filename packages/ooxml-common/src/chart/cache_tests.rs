@@ -165,6 +165,36 @@ mod tests {
         );
     }
 
+    /// The codes of the points are kept as authored where one differs from its
+    /// cache, and `General` is a format of its own.
+    #[test]
+    fn category_points_that_differ_name_their_format() {
+        let codes = |code: &str| Some(vec![None, Some(code.to_string())]);
+        for (source, point, codes) in [
+            ("m/d/yy", "General", codes("General")),
+            ("General", "yyyy", codes("yyyy")),
+            ("General", "General", None),
+            ("m/d/yy", "m/d/yy", None),
+        ] {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>
+                  <c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/>
+                    <c:cat><c:numLit><c:formatCode>{source}</c:formatCode><c:pt idx="0"><c:v>45000</c:v></c:pt><c:pt idx="1" formatCode="{point}"><c:v>7</c:v></c:pt></c:numLit></c:cat>
+                    <c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt></c:numLit></c:val>
+                  </c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>
+                  <c:catAx><c:axId val="1"/></c:catAx><c:valAx><c:axId val="2"/></c:valAx>
+                </c:plotArea></c:chart></c:chartSpace>"#
+            );
+            let doc = chart_space_of(&xml);
+            let context = ChartParseContext {
+                color_resolver: Some(&FixtureResolver),
+                ..Default::default()
+            };
+            let model = parse_chart_part(doc.root_element(), &context).unwrap();
+            assert_eq!(model.series[0].cat_format_codes, codes);
+        }
+    }
+
     #[test]
     fn parse_chart_part_bar_scatter_combo_keeps_xy_sources_and_both_numeric_axes() {
         let xml = format!(
