@@ -5245,8 +5245,8 @@ function planMeasuredLines(
   numberingPlan?: RetainedNumberingPlan,
   textService?: import('./text.js').TextLayoutService,
   verticalGlyphMeasurement?: VerticalGlyphMeasurementService,
-  flow: Pick<ParagraphMeasurementEnvironment, 'verticalPageFrame' | 'verticalCJK' | 'nonHorizontalContainerFlow'
-    | 'showTrackedChanges' | 'revisionAuthorColor'> = {},
+  flow: Partial<Pick<ParagraphMeasurementEnvironment, 'verticalPageFrame' | 'verticalCJK' | 'pageWritingMode'
+    | 'nonHorizontalContainerFlow' | 'showTrackedChanges' | 'revisionAuthorColor'>> = {},
   compat: DocxCompatProfile = DEFAULT_DOCX_COMPAT_PROFILE,
   paragraphMarkShapeInput?: NumberingMarkerShapeInput,
   /** Owner section's counter-turn for upright inline graphics. */
@@ -5320,10 +5320,12 @@ function planMeasuredLines(
   // per paragraph, outside the line loop.
   const exactLineBaselinePt = wordExactLineBaselineOffsetPt(context.lineSpacing);
   // WORD_AUTO_MULTIPLE_LINE_PAGE_FIT scope, per paragraph: an unsnapped
-  // automatic multiple above 1 on a horizontal root-body Word line box.
+  // automatic multiple above 1 on a root-body Word line box of a horizontal
+  // or tbRl section.
   const wordAutoMultipleOverhang = wordOverhangScope
     && textService?.libreOfficeLineBoxes !== true
-    && !verticalPageFrame && !nonHorizontalContainerFlow && flow.verticalCJK !== true
+    && !nonHorizontalContainerFlow
+    && (flow.pageWritingMode === 'vertical-rl' || (!verticalPageFrame && flow.verticalCJK !== true))
     && !context.lineGrid.active && context.sectionDocumentGrid !== true && !context.hasRuby
     && context.lineSpacing?.rule === 'auto' && context.lineSpacing.value > 1;
   const exactWordLineBoxes = exactLineBaselinePt !== undefined

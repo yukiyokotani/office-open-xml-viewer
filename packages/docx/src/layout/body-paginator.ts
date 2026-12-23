@@ -4840,14 +4840,16 @@ function* paginateBodyPassSteps(
           && unreservedBodyBottomPt !== undefined;
         // WORD_AUTO_MULTIPLE_LINE_PAGE_FIT is measured at this edge and at
         // the edge a tall footer raised (not one raised for the page's
-        // notes, `noteLift`).
+        // notes, `noteLift`), and in a tbRl section at the left margin its
+        // pages end at.
         const reserve = reserves[state.flow.pageIndex];
         const noteFreeBodyBottom = unreservedBodyBottomPt !== undefined
           || (region.writingMode === 'horizontal-tb'
-            && (reserve?.bottom ?? 0) > 0 && !reserve?.noteLift
-            && activeBlockEndPt(state) === state.flow.pageContentEndBlockPt
-            && state.footnoteReservePt === 0);
-        // WORD_GRID_LINE_CONTENT_FIT_ADMISSION is measured at both edges too.
+            ? (reserve?.bottom ?? 0) > 0 && !reserve?.noteLift
+            : region.writingMode === 'vertical-rl' && (reserve?.bottom ?? 0) === 0)
+          && activeBlockEndPt(state) === state.flow.pageContentEndBlockPt
+          && state.footnoteReservePt === 0;
+        // WORD_GRID_LINE_CONTENT_FIT_ADMISSION is measured at these edges too.
         const gridLineBodyBottomPt = noteFreeBodyBottom ? activeBlockEndPt(state) : undefined;
         // WORD_KEEP_NEXT_SPLIT: the keep set does not fit here, and moves
         // unless this paragraph, its last member that can be cut, is.

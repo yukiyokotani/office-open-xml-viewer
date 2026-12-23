@@ -325,8 +325,9 @@ describe('resolveNumberingMarkerGeometry', () => {
       { authoredFirstIndentPt: 0, leadingIndentPt: 0, tabStops: [], defaultTabPt: 36 }, textService,
     );
     const sameSize = acquire(10);
-    expect(sameSize.lineBox).toEqual({ ascentPt: 8, descentPt: 2, intendedSinglePt: 10 });
-    expect(acquire(20).lineBox).toEqual({ ascentPt: 16, descentPt: 4, intendedSinglePt: 20 });
+    // The vertical half: (single + 1/30 em) / 2 of whole twips.
+    expect(sameSize.lineBox).toEqual({ ascentPt: 8, descentPt: 2, intendedSinglePt: 10, verticalAscentPt: 5.175 });
+    expect(acquire(20).lineBox).toEqual({ ascentPt: 16, descentPt: 4, intendedSinglePt: 20, verticalAscentPt: 10.325 });
     // Geometry for painting and horizontal fitting still belongs to Canvas.
     expect(sameSize.markerWidthPt).toBe(10);
     expect(sameSize.shape?.ascentPt).toBe(9);
@@ -334,7 +335,7 @@ describe('resolveNumberingMarkerGeometry', () => {
     // A selected subset lacking marker digits cannot lend its design geometry
     // to Canvas fallback glyphs, even when it covers the following body text.
     expect(acquire(10, serviceWithCoverage([[65, 90]])).lineBox)
-      .toEqual({ ascentPt: 9, descentPt: 3, intendedSinglePt: 0 });
+      .toEqual({ ascentPt: 9, descentPt: 3, intendedSinglePt: 0, verticalAscentPt: 6.175 });
   });
   function geometryWithSuffix(suff: 'nothing' | 'space', authoredFirstIndentPt: number) {
     return resolveNumberingMarkerGeometry(

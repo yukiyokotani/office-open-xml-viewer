@@ -4,6 +4,7 @@ import type { NumberingInfo, TabStop } from '../types.js';
 import {
   wordNumberingSuffixAcceptsCoincidentListTab,
   wordNumberingSuffixBodyFloorPt,
+  wordVerticalSingleLinePx,
 } from './line-compatibility.js';
 import { nextTabStop, type TextLayoutService, type TextShapeRequest, type TextShapeResult } from './text.js';
 import type { DeepReadonly, NumberingMarkerShapeInput } from './types.js';
@@ -19,6 +20,9 @@ export interface NumberingMarkerLineBox {
   readonly ascentPt: number;
   readonly descentPt: number;
   readonly intendedSinglePt: number;
+  /** The head side of the marker in an upright vertical line: half its
+   * vertical single line (WORD_VERTICAL_LINE_CENTRED_BOX). */
+  readonly verticalAscentPt: number;
 }
 
 export interface NumberingMarkerGeometry {
@@ -137,6 +141,7 @@ export function shapeNumberingMarkerText(
   let ascentPt = 0;
   let descentPt = 0;
   let intendedSinglePt = 0;
+  let verticalAscentPt = 0;
   for (const span of shape.spans) {
     const { resourceMetric, lineMetric } = selectedFontLineMetric(
       selectResourceMetric(metrics, span.font, span.text), true, 'word',
@@ -146,17 +151,22 @@ export function shapeNumberingMarkerText(
     // only for markers adds device-pixel rounding to otherwise precise lines,
     // including same-face/same-size numbered headings near a keepNext boundary.
     const ownsSides = design?.designAscentRatio != null && design.designDescentRatio != null;
-    ascentPt = Math.max(ascentPt, ownsSides
-      ? design.designAscentRatio! * input.fontSizePt * scale : span.ascentPt);
-    descentPt = Math.max(descentPt, ownsSides
-      ? design.designDescentRatio! * input.fontSizePt * scale : span.descentPt);
+    const spanAscentPt = ownsSides ? design.designAscentRatio! * input.fontSizePt * scale : span.ascentPt;
+    const spanDescentPt = ownsSides ? design.designDescentRatio! * input.fontSizePt * scale : span.descentPt;
+    ascentPt = Math.max(ascentPt, spanAscentPt);
+    descentPt = Math.max(descentPt, spanDescentPt);
     const ratio = span.script === 'eastAsia'
       ? lineMetric?.eastAsianLineHeightRatio ?? lineMetric?.lineHeightRatio
       : lineMetric?.lineHeightRatio;
-    intendedSinglePt = Math.max(intendedSinglePt, (ratio ?? 0) * input.fontSizePt * scale);
+    const singlePt = (ratio ?? 0) * input.fontSizePt * scale;
+    intendedSinglePt = Math.max(intendedSinglePt, singlePt);
+    verticalAscentPt = Math.max(verticalAscentPt, wordVerticalSingleLinePx(
+      singlePt > 0 ? singlePt : spanAscentPt + spanDescentPt, input.fontSizePt * scale,
+      design ? design.farEastCodePage === true : span.script === 'eastAsia', scale) / 2);
   }
-  const lineBox = Object.freeze(shape.spans.length > 0 ? { ascentPt, descentPt, intendedSinglePt }
-    : { ascentPt: shape.ascentPt, descentPt: shape.descentPt, intendedSinglePt: 0 });
+  const lineBox = Object.freeze(shape.spans.length > 0 ? { ascentPt, descentPt, intendedSinglePt, verticalAscentPt }
+    : { ascentPt: shape.ascentPt, descentPt: shape.descentPt, intendedSinglePt: 0,
+        verticalAscentPt: (shape.ascentPt + shape.descentPt) / 2 });
   return { shape, fontSizePx: input.fontSizePt * scale, lineBox };
 }
 
