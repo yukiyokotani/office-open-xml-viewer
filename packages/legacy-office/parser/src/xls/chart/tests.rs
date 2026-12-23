@@ -384,6 +384,26 @@ fn shape_xml_is_used_only_when_its_checksum_matches_the_biff_formats() {
 }
 
 #[test]
+fn an_automatic_series_color_follows_the_number_in_its_data_format() {
+    let mut data = checksum::line_properties(&line_format(0, 0, 8))
+        .unwrap()
+        .to_vec();
+    let area = area_format(0, 10);
+    data.extend(checksum::interior_properties(&area, &area).unwrap());
+    let mut owned = bar_chart(true, Some((checksum::crc(&data), "")));
+    let at = owned.iter().position(|r| r.0 == 0x1006).unwrap();
+    // The first series of the file has the color of the second one (iss 1).
+    owned[at] = record(0x1006, u16s(&[0xffff, 0, 1, 0]));
+    let raw = read(&as_records(&owned)).unwrap();
+    let palette = Palette {
+        theme: std::array::from_fn(|index| Some(format!("00000{}", index % 10))),
+        ..palette()
+    };
+    let model = project(&raw, &palette, &|_| None).unwrap();
+    assert_eq!(model.series[0].color.as_deref(), Some("000005"));
+}
+
+#[test]
 fn a_maximal_shape_xml_length_leaves_the_biff_formats() {
     let mut data = checksum::line_properties(&line_format(0, 0, 8))
         .unwrap()
