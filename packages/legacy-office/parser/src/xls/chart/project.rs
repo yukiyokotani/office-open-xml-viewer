@@ -362,13 +362,8 @@ fn axis_gridlines(model: &mut ChartModel, raw: &RawChart, palette: &Palette<'_>)
 /// automatic ones (an empty or missing shape XML) are drawn as their BIFF records
 /// say: Excel's PDFs show the color of GelFrame, and lines of 0.75 pt for the
 /// weight "hairline" and of 1 pt for "narrow". No file shows the other weights.
+/// A line that the shape XML does not state is an automatic one, too.
 fn decoration_paint(format: &Format, palette: &Palette<'_>) -> Paint {
-    let xml = format.shape_xml.get(&0);
-    if let Some(xml) = xml.filter(|xml| !xml.trim().is_empty()) {
-        if let Some(paint) = xml_paint(xml, palette) {
-            return paint;
-        }
-    }
     let mut paint = biff_paint(format, palette);
     if paint.fill.is_some() {
         let gel = format.gel_frame.as_deref();
@@ -381,7 +376,19 @@ fn decoration_paint(format: &Format, palette: &Palette<'_>) -> Paint {
             _ => None,
         };
     }
-    paint
+    let xml = format.shape_xml.get(&0);
+    let xml = xml.filter(|xml| !xml.trim().is_empty());
+    match xml.and_then(|xml| xml_paint(xml, palette)) {
+        Some(stated) if stated.line.is_some() || stated.line_hidden => stated,
+        Some(stated) => Paint {
+            fill: stated.fill,
+            fill_hidden: stated.fill_hidden,
+            line_width_emu: stated.line_width_emu.or(paint.line_width_emu),
+            line_dash: stated.line_dash.or(paint.line_dash),
+            ..paint
+        },
+        None => paint,
+    }
 }
 
 fn is_line(group: &Group) -> bool {

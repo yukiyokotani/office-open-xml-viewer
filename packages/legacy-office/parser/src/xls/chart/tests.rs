@@ -1751,7 +1751,7 @@ fn a_range_outside_the_workbook_keeps_its_cached_texts() {
 
 /// The records of a line group with bars and lines, as Excel writes them for a
 /// stock chart: up bars, down bars, then `lines` (CrtLine.id and LineFormat).
-fn stock_chart(lines: &[(u16, Vec<u8>)]) -> ooxml_common::chart::ChartModel {
+fn stock_chart(lines: &[(u16, Vec<u8>)]) -> super::reader::RawChart {
     let bar = |[red, green, blue]: [u8; 3], icv: u16| {
         // OfficeArtFOPT with fillType 0 (solid) and fillColor, flag fPaletteRGB.
         let mut gel = vec![0x23, 0, 0x0b, 0xf0, 12, 0, 0, 0, 0x80, 1, 0, 0, 0, 0];
@@ -1773,15 +1773,15 @@ fn stock_chart(lines: &[(u16, Vec<u8>)]) -> ooxml_common::chart::ChartModel {
         records.extend([record(0x101c, u16s(&[*id])), record(0x1007, format.clone())]);
     }
     owned.splice(group + 1..group + 1, records);
-    let raw = read(&as_records(&owned)).unwrap();
-    project(&raw, &palette(), &|_| None).unwrap()
+    read(&as_records(&owned)).unwrap()
 }
 
 #[test]
 fn a_stock_chart_has_its_high_low_lines_and_its_up_and_down_bars() {
     // Drop lines (id 0) come first in the group.
     let high_low = line_format(0, 0, 10);
-    let model = stock_chart(&[(0, line_format(0, 0, 8)), (1, high_low)]);
+    let raw = stock_chart(&[(0, line_format(0, 0, 8)), (1, high_low)]);
+    let model = project(&raw, &palette(), &|_| None).unwrap();
     assert_eq!(model.series[0].line_group_index, Some(0));
     let decorations = model.line_group_decorations.unwrap();
     assert_eq!(decorations.len(), 1);
@@ -1796,7 +1796,8 @@ fn a_stock_chart_has_its_high_low_lines_and_its_up_and_down_bars() {
     assert_eq!(bars.up.line_width_emu, Some(12700));
 
     // Drop lines alone are no high-low lines, and a group of bars has neither.
-    let model = stock_chart(&[(0, line_format(0, 0, 8))]);
+    let raw = stock_chart(&[(0, line_format(0, 0, 8))]);
+    let model = project(&raw, &palette(), &|_| None).unwrap();
     assert_eq!(model.line_group_decorations.unwrap()[0].hi_low_lines, None);
     let raw = read(&as_records(&bar_chart(true, None))).unwrap();
     let model = project(&raw, &palette(), &|_| None).unwrap();
@@ -1986,4 +1987,29 @@ fn an_axis_whose_line_is_not_displayed_is_deleted() {
     assert!(!hidden(5, 4));
     assert!(!hidden(0, 0));
     assert!(!category_axis_model(&axis_line(1, 5, 0, 0x4d)).cat_axis_hidden);
+}
+
+#[test]
+fn an_up_bar_with_only_a_fill_stated_keeps_the_automatic_outline() {
+    let up = |properties: &str| {
+        let mut raw = stock_chart(&[]);
+        let format = &mut raw.groups[0].drop_bars[0].1;
+        let xml = format!(
+            r#"<a:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{properties}</a:spPr>"#
+        );
+        format.shape_xml.insert(0, xml);
+        let model = project(&raw, &palette(), &|_| None).unwrap();
+        let bars = model.line_group_decorations.unwrap().remove(0).up_down_bars;
+        bars.unwrap().up
+    };
+    let fill = r#"<a:solidFill><a:srgbClr val="70AD47"/></a:solidFill>"#;
+    let bar = up(fill);
+    assert_eq!(bar.fill_color.as_deref(), Some("70AD47"));
+    assert_eq!(bar.line_color.as_deref(), Some("FF0000"));
+    assert_eq!(bar.line_width_emu, Some(12700));
+    let bar = up("<a:noFill/>");
+    assert_eq!((bar.fill_color, bar.fill_hidden), (None, Some(true)));
+    assert_eq!(bar.line_color.as_deref(), Some("FF0000"));
+    let bar = up(&format!("{fill}<a:ln><a:noFill/></a:ln>"));
+    assert_eq!((bar.line_color, bar.line_hidden), (None, Some(true)));
 }
