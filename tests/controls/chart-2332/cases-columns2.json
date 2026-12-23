@@ -1,0 +1,218 @@
+[
+  {
+    "id": "columns2-01",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 1,
+    "parameter": "clustered and clustered",
+    "question": "Left edge and width of the columns of each group, and which group covers the other."
+  },
+  {
+    "id": "columns2-02",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 4,
+    "parameter": "clustered and stacked",
+    "question": "Left edge and width of the columns of each group, and which group covers the other."
+  },
+  {
+    "id": "columns2-03",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 7,
+    "parameter": "stacked and stacked",
+    "question": "Left edge and width of the columns of each group, and which group covers the other."
+  },
+  {
+    "id": "columns2-04",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 1,
+    "row": 1,
+    "column": 10,
+    "parameter": "clustered and percent",
+    "question": "Left edge and width of the columns of each group, and which group covers the other."
+  },
+  {
+    "id": "columns2-05",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 1,
+    "parameter": "percent and percent",
+    "question": "Left edge and width of the columns of each group, and which group covers the other."
+  },
+  {
+    "id": "columns2-06",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 4,
+    "parameter": "gap 50 overlap 40, gap 200 overlap -50",
+    "question": "Left edge and width of the columns of each group, and which group covers the other."
+  },
+  {
+    "id": "columns2-07",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 7,
+    "parameter": "5 and 3 categories",
+    "question": "Left edge and width of the columns of each group, and which group covers the other."
+  },
+  {
+    "id": "columns2-08",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 1,
+    "row": 2,
+    "column": 10,
+    "parameter": "3 and 5 categories",
+    "question": "Left edge and width of the columns of each group, and which group covers the other."
+  },
+  {
+    "id": "columns2-09",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 1,
+    "parameter": "5 and 3 categories, second axis at the top",
+    "question": "Left edge and width of the columns of each group, and which group covers the other."
+  },
+  {
+    "id": "columns2-10",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 4,
+    "parameter": "5 categories and 3 on the same list",
+    "question": "Left edge and width of the columns of each group, and which group covers the other."
+  },
+  {
+    "id": "columns2-11",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 7,
+    "parameter": "second group first in the file, legend",
+    "question": "Order in which the groups cover each other, and order of the legend."
+  },
+  {
+    "id": "columns2-12",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 1,
+    "row": 3,
+    "column": 10,
+    "parameter": "line on the first axes, legend",
+    "question": "Order in which the groups cover each other, and order of the legend."
+  },
+  {
+    "id": "columns2-13",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 1,
+    "parameter": "line on the second axes, legend",
+    "question": "Order in which the groups cover each other, and order of the legend."
+  },
+  {
+    "id": "columns2-14",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 4,
+    "parameter": "negative values on the second axis",
+    "question": "Where the columns of the second group start, and the places of both category axes."
+  },
+  {
+    "id": "columns2-15",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 7,
+    "parameter": "negative on the second axis, second labels low",
+    "question": "Where the columns of the second group start, and the places of both category axes."
+  },
+  {
+    "id": "columns2-16",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 2,
+    "row": 1,
+    "column": 10,
+    "parameter": "negative on the first axis",
+    "question": "Where the columns of the second group start, and the places of both category axes."
+  },
+  {
+    "id": "columns2-17",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 1,
+    "parameter": "negative on both, labels low",
+    "question": "Where the columns of the second group start, and the places of both category axes."
+  },
+  {
+    "id": "columns2-18",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 4,
+    "parameter": "second axis crosses at 400",
+    "question": "Where the columns of the second group start, and the places of both category axes."
+  },
+  {
+    "id": "columns2-19",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 7,
+    "parameter": "second value axis reversed",
+    "question": "Where the columns of the second group start, and the places of both category axes."
+  },
+  {
+    "id": "columns2-20",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 2,
+    "row": 2,
+    "column": 10,
+    "parameter": "second midCat",
+    "question": "Left edge and width of the columns of each group, and which group covers the other."
+  },
+  {
+    "id": "columns2-21",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 1,
+    "parameter": "both midCat",
+    "question": "Left edge and width of the columns of each group, and which group covers the other."
+  },
+  {
+    "id": "columns2-22",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 4,
+    "parameter": "data labels on both groups",
+    "question": "Whether the columns of the second group cover the labels of the first."
+  },
+  {
+    "id": "columns2-23",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 7,
+    "parameter": "second group with a trendline, forward 1, and error bars",
+    "question": "Centres of the columns, ends of the error bars and of the trendline."
+  },
+  {
+    "id": "columns2-24",
+    "file": "chart-2332-columns2.pptx",
+    "slide": 2,
+    "row": 3,
+    "column": 10,
+    "parameter": "second category axis reversed",
+    "question": "Order of the second columns and side of the second value axis."
+  }
+]
