@@ -256,6 +256,69 @@ describe('two category axes at the bottom', () => {
 
   const titled = { catAxisTitle: 'First', catAxisTitleFontSizeHpt: 1000 };
 
+  // Control chart-2332-reversed, the same in PowerPoint, Word and Excel.
+  describe('with the first value axis reversed', () => {
+    const at = (extra: object = {}, second: object = {}, labels = 'nextTo', h = 320) => {
+      const texts: Record<string, number> = {};
+      const [first, rule] = rules(labels, {
+        valAxisOrientation: 'maxMin', ...titled,
+        series: [['A', 'B', 'C'], ['K', 'L', 'M']].map((categories, i) => ({ name: 'S', values: [i + 1, 2, 3], color: '0000AA', categories })), ...extra,
+      }, texts, second, h);
+      return { first, rule, a: texts.A, k: texts.K, title: texts.First, secondTitle: texts.Second };
+    };
+
+    it.each(['nextTo', 'low'])('stand at both edges, each with its %s labels and title outside', catAxisTickLabelPos => {
+      const { first, rule, a, k, title, secondTitle } = at({ catAxisTickLabelPos });
+      expect([title, a, first, rule, k, secondTitle]).toEqual([title, a, first, rule, k, secondTitle].sort((p, q) => p - q));
+      expect(first - a).toBeGreaterThan(2);
+      expect(a - title).toBeGreaterThan(8);
+      expect(title).toBeGreaterThan(8);
+    });
+
+    it('stack above the first labels where the second one is at the top too', () => {
+      const { first, rule, a, k } = at({}, { crosses: 'max' });
+      expect([k, rule, a, first]).toEqual([k, rule, a, first].sort((p, q) => p - q));
+      expect(a - rule).toBeGreaterThan(5);
+      expect(rule - k).toBeGreaterThan(2);
+      expect(k).toBeGreaterThan(8);
+      // The distance of two axes at the bottom.
+      const [low, below] = rules('nextTo', titled);
+      expect(first - rule).toBeCloseTo(below - low, 0);
+    });
+
+    it('leave room for first labels of two lines', () => {
+      const { first, rule, a } = at({
+        catAxisTitle: null, categories: ['A', 'B\nD', 'C'], catAxisFontSizeHpt: 1000,
+      }, { crosses: 'max' });
+      expect(a - rule).toBeGreaterThan(5);
+      expect(first - rule).toBeGreaterThan(20);
+    });
+
+    it('stack below first labels at the other edge', () => {
+      const { first, rule, a, k } = at({ catAxisTickLabelPos: 'high' });
+      expect([first, a, rule, k]).toEqual([first, a, rule, k].sort((p, q) => p - q));
+      expect(rule - a).toBeGreaterThan(1);
+    });
+
+    it('leave the margin of labels below the second ones', () => {
+      const { k } = at({ catAxisTitle: null }, { title: null });
+      // As far from the edge as below first labels.
+      expect(Math.abs(k - at({ catAxisTitle: null, valAxisOrientation: 'minMax' }, { title: null }).k)).toBeLessThan(2);
+    });
+
+    it('move the first title inside an authored outer plot to the top', () => {
+      const plotAreaManualLayout = { layoutTarget: 'outer', x: 0.1, y: 0.1, w: 0.8, h: 0.8, xMode: 'edge', yMode: 'edge' };
+      const titleless = at({ plotAreaManualLayout, catAxisTitle: null }), { first, rule } = at({ plotAreaManualLayout });
+      expect(rule).toBeCloseTo(titleless.rule, 6);
+      expect(first).toBeGreaterThan(titleless.first + 8);
+    });
+
+    it('keep second labels at the top off the first ones', () => {
+      const { a, k } = at({}, {}, 'high');
+      expect(a - k).toBeGreaterThan(9);
+    });
+  });
+
   it('keep the margin below the second labels without the first ones', () => {
     const gap = (position: string): number => {
       const texts: Record<string, number> = {};

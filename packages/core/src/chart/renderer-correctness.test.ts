@@ -7564,6 +7564,18 @@ describe('bar chart authored layout and fills', () => {
       expect(deleted(150)).toEqual([8, 6]);
     });
 
+    // Heights at which the bare plot has other steps. The first row follows
+    // control chart-2332-reversed; for the second one it has no titled chart.
+    it.each([['autoZero', 145, 8, 6], ['autoZero', 164, 8, 10], ['max', 107, 3, 3], ['max', 136, 5, 6]])(
+      'count the band of a second axis beside a reversed first value axis (crosses %s, %d px high)',
+      (crosses, h, first, second) => {
+        const axis = { min: null, max: null, hidden: false, lineHidden: false, majorTickMark: 'out', fontSizeHpt: 1000 };
+        expect(steps(h, null, undefined, 'First title', {
+          valAxisOrientation: 'maxMin', secondaryCatAxis: { ...axis, title: 'Second title', titleFontSizeHpt: 1000, crosses },
+        })).toEqual([first, second]);
+      },
+    );
+
     it('count the second axis with its outer margin as plot, up to the height without that axis', () => {
       expect(steps(132, 'Second title')).toEqual([8, 6]);
       expect(steps(150, 'Second title')).toEqual([8, 10]);
