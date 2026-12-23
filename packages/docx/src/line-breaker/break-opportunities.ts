@@ -826,7 +826,8 @@ function commitAlignedTabCell(context: BreakOpportunityIteratorContext): void {
  * controls overlap floats and that overlap is not emulated.
  */
 function alignedTabCellAvailW(context: BreakOpportunityIteratorContext): number {
-  return lineBandW(context) + context.breakerState.lineMarginExtension;
+  const { lineMarginExtension, lineTabExtension } = context.breakerState;
+  return lineBandW(context) + (lineTabExtension > 0 ? 0 : lineMarginExtension);
 }
 
 /** Whether a tab's cell aligns to its stop (right, centre, decimal or an
@@ -848,7 +849,37 @@ function lineBandW(context: BreakOpportunityIteratorContext): number {
   const { breakerState, firstIndent, widthPolicy } = context;
   return widthPolicy !== 'bounded'
     ? Number.POSITIVE_INFINITY
-    : breakerState.lineMaxWidth - (breakerState.isFirst ? firstIndent : 0);
+    : breakerState.lineMaxWidth - (breakerState.isFirst ? firstIndent : 0) + breakerState.lineTabExtension;
+}
+
+/** The widest page Word makes (22in): the bound of a line without a limit. */
+const WIDEST_PAGE_PT = 1584;
+
+/** WORD_TAB_STOP_PAST_LINE_END: whether a tab to a stop `stopW` from the start
+ * of the line's text has to leave the line: the stop lies past the end of the
+ * line, or at the end with text right after the tab. An authored stop may give
+ * the line room up to the text margin instead, before mode 15 without a limit. */
+function tabLeavesLine(
+  context: BreakOpportunityIteratorContext, seg: LayoutTabSeg, stopW: number, authored: boolean,
+): boolean {
+  const { breakerState, scale } = context;
+  const bandW = lineBandW(context);
+  if (context.widthPolicy !== 'bounded' || seg.listLabel !== undefined || glueLineNarrowed(context)
+    || stopW < bandW - 1e-6) return false;
+  if (authored && breakerState.lineTabExtension === 0 && breakerState.currentWidth < bandW - 1e-6) {
+    const extension = seg.displacedFloatTabFrame === true ? WIDEST_PAGE_PT * scale
+      : stopW < bandW + breakerState.lineMarginExtension ? breakerState.lineMarginExtension : 0;
+    breakerState.lineTabExtension = extension;
+    if (extension > 0) return false;
+  }
+  const next = breakerState.queue.peek();
+  return stopW > bandW + 1e-6 || (next !== undefined && 'text' in next && /^\S/u.test(next.text));
+}
+
+/** WORD_TAB_STOP_PAST_LINE_END: a tab took the line up to its end, so the text
+ * after it starts the next line. */
+function lineFilledByTab(context: BreakOpportunityIteratorContext): boolean {
+  return context.breakerState.currentWidth > lineBandW(context) - 1e-6;
 }
 
 /** WORD_TAB_GLUED_TO_FOLLOWING_TEXT: a tab cannot end a line before the text
@@ -1210,21 +1241,27 @@ function processTabSegment(
   seg.resolvedAlignment = stop?.alignment ?? 'left';
   // Convert the chosen margin-space stop back to paraX-relative px.
   const stopParaX = stop ? stop.pos - tabOriginPx : absFromParaX;
+  const leavesLine = stop !== null && tabLeavesLine(context, seg, breakerState.currentWidth + stopParaX - absFromParaX,
+    customStopsPx.some((entry) => entry.alignment !== 'bar' && entry.pos === stop.pos));
   // Right/center/decimal tab: place the tab + its trailing content (up to the next
   // tab / line end) so the content ends at / centers on the stop. This is what
   // makes TOC "heading …… page" lines work. Automatic stops returned by
   // nextTabStop are left-aligned, so they fall through to the left-tab path below.
   const alignmentRole = stop ? tabAlignmentRole(stop.alignment) : 'leading';
-  if (stop && tabCellIsAligned(seg, () => stop)) {
+  const alignedCell = stop !== null && tabCellIsAligned(seg, () => stop)
+    && !(leavesLine && alignedCellEndsAtTab(context));
+  if (stop && alignedCell) {
     const stopX = stopParaX;
     seg.leader = stop.leader;
     const following = tabFollowingMetrics();
+    // WORD_ALIGNED_TAB_CELL_TRAILING_SPACES
+    const visibleWidth = following.totalWidth - following.trailingSpaceWidth;
     const alignmentWidth =
       alignmentRole === 'center'
-        ? following.totalWidth / 2
+        ? visibleWidth / 2
         : alignmentRole === 'decimal'
           ? (following.decimalPrefixWidth ?? following.totalWidth)
-          : following.totalWidth;
+          : visibleWidth;
     let tabW = stopX - absFromParaX - alignmentWidth;
     if (tabW <= 0) tabW = 0;
     // Stop coordinates are margin-relative (§17.3.1.37): a fitting cell keeps
@@ -1233,11 +1270,11 @@ function processTabSegment(
     // WORD_KASHIDA_LINE_FIT reserves nothing for an aligned cell: it is
     // admitted against the band, while text before the tab keeps the fit width.
     const cellAvail = alignedTabCellAvailW(context);
-    const fitsAligned = context.fitsMeasuredWidth(breakerState.currentWidth + tabW + following.totalWidth, cellAvail);
+    const fitsAligned = context.fitsMeasuredWidth(breakerState.currentWidth + tabW + visibleWidth, cellAvail);
     let cellLimit = fitsAligned ? cellAvail : availW();
     seg.marginAllocation = cellLimit > lineBandW(context)
-      && breakerState.currentWidth + tabW + following.totalWidth > lineBandW(context);
-    if (!context.fitsMeasuredWidth(breakerState.currentWidth + tabW + following.totalWidth, cellLimit)) {
+      && breakerState.currentWidth + tabW + visibleWidth > lineBandW(context);
+    if (!context.fitsMeasuredWidth(breakerState.currentWidth + tabW + visibleWidth, cellLimit)) {
       if (narrowed && tabW > 0 && overflowsWindowWhole()) {
         // WORD_TAB_DISPLACED_READING_FRAME: before mode 15 the displaced cell
         // keeps its stop-aligned place past the float window or the margin.
@@ -1268,7 +1305,7 @@ function processTabSegment(
         // back with no gap, the cell is admitted against the band, as the
         // bidi path admits it (#2060).
         if (lineFitReduced(context)
-          && context.fitsMeasuredWidth(breakerState.currentWidth + following.totalWidth, lineBandW(context))) {
+          && context.fitsMeasuredWidth(breakerState.currentWidth + visibleWidth, lineBandW(context))) {
           cellLimit = lineBandW(context);
         } else if (tabFollowingUnitOverflows(context, 0)) {
           breakBeforeTab();
@@ -1280,7 +1317,7 @@ function processTabSegment(
     addToLine(seg, tabW, seg.fontSize, tabAscent, tabDescent);
     // Keep an aligned cell atomic only when it fits its band. Oversized cells
     // return to the iterator at their ordinary break sites.
-    if (context.fitsMeasuredWidth(breakerState.currentWidth + following.totalWidth, cellLimit)) {
+    if (context.fitsMeasuredWidth(breakerState.currentWidth + visibleWidth, cellLimit)) {
       commitAlignedTabCell(context);
     }
     return;
@@ -1303,7 +1340,7 @@ function processTabSegment(
     seg.measuredWidth = 0;
     addToLine(seg, 0, 0, 0, 0);
     return;
-  } else if (!fitsLineWidth(breakerState.currentWidth + tabWidth, availW())
+  } else if (leavesLine || !fitsLineWidth(breakerState.currentWidth + tabWidth, availW())
     || (listLabelTab && breakerState.currentWidth + tabWidth >= availW())) {
     if (narrowed && overflowsWindowWhole()) {
       // WORD_TAB_DISPLACED_READING_FRAME: before mode 15 the tab keeps its
@@ -1318,12 +1355,13 @@ function processTabSegment(
       breakBeforeTab();
       return;
     }
-    tabWidth = 0;
+    // WORD_TAB_STOP_PAST_LINE_END: such a tab takes the whole line.
+    tabWidth = leavesLine ? lineBandW(context) : 0;
   }
   tabWidth = Math.max(0, tabWidth);
   // A list label's separator tab is not glued to the body's first unit: that
   // unit is split inside the word on the label's line instead (see above).
-  if (!listLabelTab && tabFollowingUnitOverflows(context, tabWidth)) {
+  if (!listLabelTab && !leavesLine && tabFollowingUnitOverflows(context, tabWidth)) {
     breakBeforeTab();
     return;
   }
@@ -2006,7 +2044,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       && lastTab.resolvedAlignment === 'decimal' && !cellText.text.includes('.')
       && !alignedCellHasDecimalSeparator(context);
     if (!unmeasuredDecimalFallback
-      && tabsOnly && !glueLineNarrowed(context)
+      && tabsOnly && !glueLineNarrowed(context) && !lineFilledByTab(context)
       && wordTabGlueUnit(cellText, breakerState.queue.peek(), context.characterGrid?.type === 'snapToChars', context.baseRtl)) {
       const remaining = availW() - breakerState.currentWidth;
       const split = emergencyTextSplit(s, remaining);

@@ -510,6 +510,9 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     /** Exclusion-free width past the paragraph's trailing indent, up to the
      *  text margin, that an aligned tab cell on this line may allocate. */
     lineMarginExtension: 0,
+    /** WORD_TAB_STOP_PAST_LINE_END: the room a stop at or past the end of
+     *  this line gives the rest of the line. */
+    lineTabExtension: 0,
     currentLineTopY: wrapCtx?.startPageY ?? 0,
     lineHasRuby: false,
     lineEastAsian: false,
