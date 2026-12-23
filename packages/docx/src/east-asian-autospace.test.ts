@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { TextPlacement } from './layout/types.js';
 import { assignEastAsianAutoSpace, eastAsianAutoSpaceClass } from './line-breaker/east-asian-autospace.js';
 import type { LayoutSeg, LayoutTextSeg } from './line-breaker/model.js';
 import {
   FONTS, advancePt, layoutStubParagraph, retainStubParagraph,
 } from './test-support/word-space-fit.test-support.js';
+import { initParser, lineText, paragraphLayouts, parse, r } from './test-support/one-paragraph-layout.test-support.js';
 
 // WORD_EAST_ASIAN_AUTO_SPACE (§17.3.1.2 autoSpaceDE / §17.3.1.3 autoSpaceDN):
 // production segment building, line breaking and retained paint over the
@@ -56,9 +57,45 @@ describe('WORD_EAST_ASIAN_AUTO_SPACE', () => {
     }
   });
 
-  it('takes the cased letters of the Latin blocks as Latin, no other letter', () => {
-    for (const character of 'AzÀßÿŒĀƏµ') expect(eastAsianAutoSpaceClass(character), character).toBe('latinLetter');
-    for (const character of 'ªº\u212b\u212aΩЯж°×Ａ') expect(eastAsianAutoSpaceClass(character), character).toBeUndefined();
+  it('takes a cased letter as Latin text unless its font slot is the East Asian one', () => {
+    const kinds = (characters: string, slot: LayoutTextSeg['script']) =>
+      new Set([...characters].map((character) => eastAsianAutoSpaceClass(character, slot)));
+    expect(kinds('AzÀßŒĀªºµⁱⁿμαΩЯжℓℕ\u212a\u212b', 'highAnsi')).toEqual(new Set(['latinLetter']));
+    expect(kinds('éªºⁿμαΩЯжℓℕ\u212a\u212bＡ', 'eastAsia')).toEqual(new Set([undefined]));
+    // Uncased letters, letters of no case pair and symbols, in any slot.
+    expect(kinds('ʰʔƻℵ²°±×Ⅳⓐאაქ', 'highAnsi')).toEqual(new Set([undefined]));
+  });
+
+  describe('from w:hint and the run font', () => {
+    beforeAll(initParser);
+    /** Gaps on the one line of `content`: every scalar is 10pt wide, a gap 5pt. */
+    const gaps = (content: string, eastAsia = 'ja-JP') => {
+      const [line] = paragraphLayouts(parse(content, { widthPt: 400, eastAsia }))[0]!.lines;
+      const last = line!.placements.filter((placement): placement is TextPlacement => placement.kind === 'text').at(-1)!;
+      const penPt = last.bounds.xPt + last.clusters.at(-1)!.offset.xPt;
+      return (penPt - 10 * ([...lineText(line!)].length - 1)) / 5;
+    };
+    const HINT = '<w:rFonts w:hint="eastAsia"/>';
+
+    it('leaves a letter unspaced that takes the East Asian font', () => {
+      for (const [text, plain, hinted] of [
+        ['甲μ甲', 2, 0], ['甲Я甲', 2, 0], ['甲ª甲', 2, 0], ['甲µ甲', 2, 2], ['甲A甲', 2, 2], ['甲é甲', 2, 2],
+        ['甲μm甲', 2, 1], ['甲Ａ甲', 0, 0], ['甲±甲', 0, 0],
+      ] as const) {
+        expect(gaps(r(text)), text).toBeCloseTo(plain, 6);
+        expect(gaps(r(text, HINT)), `${text} hinted`).toBeCloseTo(hinted, 6);
+      }
+      // In Chinese text the hint moves é too.
+      expect(gaps(r('甲é甲'), 'zh-CN')).toBeCloseTo(2, 6);
+      expect(gaps(r('甲é甲', HINT), 'zh-CN')).toBeCloseTo(0, 6);
+    });
+
+    it('leaves the glyphs of a symbol font unspaced, Greek letters or not', () => {
+      const symbol = '<w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/>';
+      for (const content of ['<w:r><w:sym w:font="Symbol" w:char="F061"/></w:r>', r('a', symbol), r('1', symbol)]) {
+        expect(gaps(r('甲') + content + r('甲')), content).toBeCloseTo(0, 6);
+      }
+    });
   });
 
   it('keeps the gap only between partners on the same line', () => {
@@ -215,10 +252,9 @@ describe('WORD_EAST_ASIAN_AUTO_SPACE', () => {
     // A boundary inside one segment (a Latin letter on the East Asian face)
     // becomes a segment seam that owns the gap.
     expect(gaps(segments('漢é漢'))).toEqual([['漢', undefined], ['é', 2.5], ['漢', 2.5]]);
-    // Full-width Latin, Greek and an empty metric host do not form a boundary;
-    // the empty host does not interrupt one either.
-    expect(gaps(segments('漢', 'Ａ', 'Ω', '漢'))).toEqual([
-      ['漢', undefined], ['Ａ', undefined], ['Ω', undefined], ['漢', undefined]]);
+    // A symbol and an empty metric host do not form a boundary; the empty
+    // host does not interrupt one either.
+    expect(gaps(segments('漢', '±', '漢'))).toEqual([['漢', undefined], ['±', undefined], ['漢', undefined]]);
     expect(gaps(segments('漢', '', 'A'))).toEqual([['漢', undefined], ['', undefined], ['A', 2.5]]);
   });
 });

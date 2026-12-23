@@ -209,6 +209,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   fontSource?: import('../layout/font-service.js').FontResolutionSource;
   /** §17.3.2.26 script slot selected by the authoritative shaping service. */
   script?: FontScriptSlot;
+  /** The run's font is a symbol font: `text` stands for its glyphs, also where
+   * it was mapped to Unicode letters. */
+  symbolFontText?: true;
   /** Internal §17.6.5 snapToChars allocation retained from measure to paint. */
   snapGridClass?: 'eastAsia' | 'latin' | 'complexScript';
   snapGridNaturalWidthPx?: number;
