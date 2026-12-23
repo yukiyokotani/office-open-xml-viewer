@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { formatChartValLabel, joinLabelText, type ChartLabelText } from './chart-number-format';
-import { effectiveDataLabelLabel } from './data-label-content';
+import { effectiveDataLabelLabel, effectiveDataLabelText } from './data-label-content';
 import { fitDataLabelLines, resolveDataLabelPlacement } from './data-label-layout';
 
 const bounds = { x: 0, y: 0, w: 200, h: 100 };
@@ -164,7 +164,7 @@ describe('fitDataLabelLines', () => {
 
     it('keeps the number whole when words wrap, and breaks at authored spaces', () => {
       const label = (): ChartLabelText => effectiveDataLabelLabel({
-        showSeries: true, seriesName: 'Net sales', showValue: true, sourceValue: 1234567, formatCode: '#,##0',
+        showSeries: true, seriesName: 'Net sales', showValue: true, separator: ' ', sourceValue: 1234567, formatCode: '#,##0',
       });
       expect(inLocale('fr-FR', () => fit(label(), 10))).toEqual(['Net sales ', '1\u202f234\u202f567']);
       expect(inLocale('en-US', () => fit(label(), 10))).toEqual(['Net sales ', '1,234,567']);
@@ -236,5 +236,27 @@ describe('fitDataLabelLines', () => {
     expect(result).toHaveLength(1);
     expect(Array.from(result[0])).toHaveLength(4097);
     expect(result[0]).toBe(`${'😀'.repeat(4096)}…`);
+  });
+});
+
+describe('data-label parts', () => {
+  const point = {
+    category: 'East', seriesName: 'Alpha', sourceValue: 4, percentRatio: 0.5, percentFormatCode: '0%',
+  };
+
+  it('writes series, category, value and percentage in this order', () => {
+    expect(effectiveDataLabelText({
+      ...point, showSeries: true, showCategory: true, showValue: true, showPercent: true,
+    })).toBe('Alpha, East, 4, 50%');
+    expect(effectiveDataLabelText({
+      ...point, showSeries: true, showCategory: true, showValue: true, separator: '; ',
+    })).toBe('Alpha; East; 4');
+  });
+
+  it('breaks the line between category and percentage alone (§21.2.2.166)', () => {
+    const parts = { ...point, showCategory: true, showPercent: true };
+    expect(effectiveDataLabelText(parts)).toBe('East\n50%');
+    expect(effectiveDataLabelText({ ...parts, showValue: true })).toBe('East, 4, 50%');
+    expect(effectiveDataLabelText({ ...parts, separator: ' ' })).toBe('East 50%');
   });
 });

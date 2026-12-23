@@ -1059,9 +1059,7 @@ function drawPieCalloutLabels(
     if (dataLabelIsDeleted(def, ov)) continue;
 
     // §21.2.2.35 composition, with per-point `<c:dLbl>` show-flags (§21.2.2.47)
-    // overriding the series defaults for this slice. Word stacks category name
-    // and percent on separate lines, so each `show*` part is
-    // its own line rather than space-joined.
+    // overriding the series defaults for this slice.
     const showCatName = ov?.showCatName ?? def.showCatName;
     const showSerName = ov?.showSerName ?? def.showSerName;
     const showVal     = ov?.showVal ?? def.showVal;
@@ -1094,7 +1092,6 @@ function drawPieCalloutLabels(
       percentFormatSections: ov?.formatCode != null ? null : chartFormatSections(def, 'percentFormat'),
       date1904: chart.date1904 ?? false,
       separator: ov?.separator ?? def.separator,
-      defaultSeparator: '\n',
     });
     const legendKey = showLegendKey ? dataLabelLegendKey(0, i) : undefined;
     const text = label.text;

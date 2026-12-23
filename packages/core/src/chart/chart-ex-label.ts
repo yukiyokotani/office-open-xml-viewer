@@ -98,7 +98,8 @@ export function resolveChartExLabel(
     percentFormatCode: override?.formatCode ?? definition?.percentFormatCode ?? authoredFormatCode ?? '0%',
     percentFormatSections: override?.formatCode != null ? null : chartFormatSections(definition, 'percentFormat'),
     date1904: chart.date1904,
-    separator: override?.separator ?? definition?.separator,
+    // The default of ChartEx is not documented; the files Office writes name one.
+    separator: override?.separator ?? definition?.separator ?? ' ',
   });
   const text = source.text;
   if (!text && !showLegendKey) return null;

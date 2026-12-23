@@ -5962,7 +5962,7 @@ describe('classic 3-D compatibility projection', () => {
         },
       })],
     }), RECT, 1);
-    const label = rec.texts.find(text => text.text === 'Category Series');
+    const label = rec.texts.find(text => text.text === 'Series, Category');
     expect(label?.fillStyle).toBe('#FF0000');
     expect(rec.paintEvents.some(event =>
       event.kind === 'stroke' && event.strokeStyle === '#00FF00'
@@ -17260,8 +17260,8 @@ describe('CH8 — pie / doughnut geometry', () => {
       })],
     }), RECT, 1);
     const texts = rec.fontTexts.map(t => t.text);
-    // "Alpha 30%" etc. — category name and percent joined.
-    expect(texts.some(t => t.includes('Alpha') && t.includes('30%'))).toBe(true);
+    // The two alone stand on separate lines (§21.2.2.166).
+    expect(texts).toEqual(expect.arrayContaining(['Alpha', '30%']));
   });
 
   it('rich pie dLbls honor the authored separator and value-cache format', () => {
