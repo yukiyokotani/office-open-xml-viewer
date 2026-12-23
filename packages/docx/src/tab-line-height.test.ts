@@ -189,10 +189,10 @@ describe('a line split by a float', () => {
     expect(line.advancePt).toBeCloseTo(33, 6);
   });
 
-  it('has the tallest of its runs before a manual break when every fragment holds tabs alone', () => {
+  it('takes the run of the manual break that ends it when every fragment holds tabs alone', () => {
     const { line } = split([run('\t', { fontSize: 24 }), run('\t'), lineBreak, run('ab')], stops(60, 220));
-    expect(line.advancePt).toBeCloseTo(28.8, 6);
-    expect(line.baselinePt).toBeCloseTo(20 + 22.8, 6);
+    expect(line.advancePt).toBeCloseTo(14.4, 6);
+    expect(line.baselinePt).toBeCloseTo(20 + 11.4, 6);
   });
 });
 
@@ -332,5 +332,20 @@ describe('the empty line after a final manual break', () => {
     expect(advances([breakOnly])).toEqual(heights(14.4, 14.4));
     expect(advances([breakOnly, breakOnly], mark(24))).toEqual(heights(28.8, 28.8, 28.8));
     expect(advances([breakOnly, run('ab')], { lineSpacing: { rule: 'auto', value: 1.5, explicit: true } })[0]).toBeCloseTo(21.6, 6);
+  });
+
+  it('takes the font of the break\'s own run where the model gives it', () => {
+    const own = (fontFacts: object): Run => ({ type: 'break', breakType: 'line', fontFacts: { fontFamily: 'Own Face', ...fontFacts } } as Run);
+    const advances = (...runs: Run[]): number[] => lines(para(runs)).map((line) => line.advancePt);
+    const heights = (...expected: number[]) => expected.map((height) => expect.closeTo(height, 6));
+    expect(advances(own({ fontSize: 24 }), run('ab'))).toEqual(heights(28.8, 14.4));
+    expect(advances(own({ fontSize: 12 }), run('ab', { fontSize: 24 }))).toEqual(heights(14.4, 28.8));
+    expect(advances(run('ab'), own({ fontSize: 24 }), own({ fontSize: 24 }), run('cd'))).toEqual(heights(14.4, 28.8, 14.4));
+    // The complex-script size sizes a break of a right-to-left run.
+    expect(advances(own({ fontSize: 12, fontSizeCs: 24, rtl: true }), run('ab'))).toEqual(heights(28.8, 14.4));
+    expect(advances(own({ fontSize: 12, fontSizeCs: 24 }), run('ab'))).toEqual(heights(14.4, 14.4));
+    // The break, not the tabs before it, sizes their line.
+    expect(advances(run('\t'), own({ fontSize: 24 }), run('ab'))).toEqual(heights(28.8, 14.4));
+    expect(advances(run('\t', { fontSize: 24 }), own({ fontSize: 12 }), run('ab'))).toEqual(heights(14.4, 14.4));
   });
 });

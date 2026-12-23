@@ -381,10 +381,12 @@ mod tests {
                         DocRun::Break {
                             break_type: BreakType::Page,
                             clear: None,
+                            font_facts: None,
                         },
                         DocRun::Break {
                             break_type: last.clone(),
                             clear: None,
+                            font_facts: None,
                         },
                     ],
                     ..Default::default()
@@ -408,10 +410,12 @@ mod tests {
         let hint = || DocRun::Break {
             break_type: BreakType::RenderedPage,
             clear: None,
+            font_facts: None,
         };
         let column = || DocRun::Break {
             break_type: BreakType::Column,
             clear: None,
+            font_facts: None,
         };
         for runs in [vec![hint(), column()], vec![column(), hint()]] {
             let pieces = split_para_on_page_breaks(
@@ -443,6 +447,7 @@ mod tests {
                         DocRun::Break {
                             break_type: BreakType::Column,
                             clear: None,
+                            font_facts: None,
                         },
                     ],
                     ..Default::default()
@@ -465,10 +470,12 @@ mod tests {
                     DocRun::Break {
                         break_type: BreakType::RenderedPage,
                         clear: None,
+                        font_facts: None,
                     },
                     DocRun::Break {
                         break_type: BreakType::Column,
                         clear: None,
+                        font_facts: None,
                     },
                 ],
                 ..Default::default()
@@ -501,15 +508,18 @@ mod tests {
                 DocRun::Break {
                     break_type: BreakType::RenderedPage,
                     clear: None,
+                    font_facts: None,
                 },
                 DocRun::Break {
                     break_type: BreakType::Column,
                     clear: None,
+                    font_facts: None,
                 },
             ],
             vec![DocRun::Break {
                 break_type: BreakType::Column,
                 clear: None,
+                font_facts: None,
             }],
         ] {
             let end = runs.len();
@@ -546,6 +556,7 @@ mod tests {
         let stop = |break_type| DocRun::Break {
             break_type,
             clear: None,
+            font_facts: None,
         };
         let deletion = || {
             Some(crate::RunRevision {
@@ -602,10 +613,12 @@ mod tests {
                     DocRun::Break {
                         break_type: BreakType::RenderedPage,
                         clear: None,
+                        font_facts: None,
                     },
                     DocRun::Break {
                         break_type: BreakType::Column,
                         clear: None,
+                        font_facts: None,
                     },
                 ],
                 run_revisions: vec![None, None],
@@ -640,6 +653,7 @@ mod tests {
                 DocRun::Break {
                     break_type: BreakType::Page,
                     clear: None,
+                    font_facts: None,
                 },
                 DocRun::Text(Box::new(crate::TextRun {
                     text: "b".into(),
@@ -674,6 +688,7 @@ mod tests {
                     DocRun::Break {
                         break_type: BreakType::Page,
                         clear: None,
+                        font_facts: None,
                     },
                     text("b"),
                 ],
@@ -706,6 +721,7 @@ mod tests {
                 DocRun::Break {
                     break_type: BreakType::Page,
                     clear: None,
+                    font_facts: None,
                 }
             });
             para.complex_field_boundaries
@@ -738,6 +754,7 @@ mod tests {
                 DocRun::Break {
                     break_type: BreakType::RenderedPage,
                     clear: None,
+                    font_facts: None,
                 }
             } else {
                 DocRun::Text(Box::new(crate::TextRun {
@@ -766,6 +783,7 @@ mod tests {
             para.runs.push(DocRun::Break {
                 break_type: BreakType::Page,
                 clear: None,
+                font_facts: None,
             });
             para.complex_field_boundaries
                 .push(ComplexFieldBoundaryWire {

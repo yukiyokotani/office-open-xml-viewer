@@ -2088,6 +2088,13 @@ pub enum DocRun {
         /// ordinary break to the next line.
         #[serde(skip_serializing_if = "Option::is_none")]
         clear: Option<BreakClear>,
+        /// The break's own run font, which sizes a line that holds only a
+        /// `Line` break (docx layout `word-trailing-break-line-height`).
+        /// `None` where the text directly before the break has the same font,
+        /// and where a producer does not carry it: layout then takes the
+        /// nearest text's. No language: it does not size the line.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        font_facts: Option<Box<RunFontFacts>>,
     },
     Field(Box<FieldRun>),
     // Boxed: ShapeRun is by far the largest Run variant; boxing keeps the

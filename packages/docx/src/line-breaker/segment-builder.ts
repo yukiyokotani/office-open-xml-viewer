@@ -2963,9 +2963,9 @@ function appendRunsToSegments(
       });
     } else if (run.type === 'break') {
       if (run.breakType === 'line') {
-        // The model does not carry the break's own run properties: a run of
-        // text near it stands for them, else the paragraph's properties.
-        const near = nearbyRun(runIndex) ?? environment.paragraphRun;
+        // Without the break's own font, a run of text near it stands for it,
+        // else the paragraph's properties.
+        const near = (run as BreakRunLayoutFacts).fontFacts ?? nearbyRun(runIndex) ?? environment.paragraphRun;
         segs.push({
           lineBreak: true, fontSize: near?.fontSize ?? 10, measuredWidth: 0, ...clearOf(run),
           ...(near && lineOfRunCharacter && !libreOfficeBoxes

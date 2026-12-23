@@ -2257,8 +2257,8 @@ function addLineMetrics(
 /** A tab sizes a line with other content by its em box only (the content's
  * face decides the line). A line of tabs alone has no other content: replace
  * the em boxes with the box of a character of each run (§17.3.1.33), which
- * WORD_TAB_ONLY_LINE_MARK_HEIGHT gives a wrapped line and, for want of the
- * break's own properties, a line before a manual break. measureParagraph
+ * WORD_TAB_ONLY_LINE_MARK_HEIGHT gives a wrapped line, or of the run of the
+ * manual break that ends the line. measureParagraph
  * gives the paragraph's last line its mark's box instead. A list label's
  * separator tab adds no metrics to its line, and an item without run fonts
  * (w:ptab, a tab before a page or column break) or with a producer's own box (LIBREOFFICE_FONT_LINE_BOX) keeps
@@ -2288,11 +2288,12 @@ function sizeTabOnlyLine(operationState: PassOperationState): Partial<PassOperat
   breakerState.lineHeight = breakerState.lineAscent = breakerState.lineDescent = 0;
   breakerState.lineSignedAscent = breakerState.lineSignedDescent = Number.NEGATIVE_INFINITY;
   breakerState.lineVisibleAscent = breakerState.lineVisibleDescent = 0;
-  let previousRun: number | undefined;
-  for (const tab of tabs) {
-    if (tab.sourceRunIndex !== undefined && tab.sourceRunIndex === previousRun) continue;
-    previousRun = tab.sourceRunIndex;
-    const character = tab.runCharacter!();
+  // A manual break ends the line as a character of its own run.
+  const characters = breakerState.breakCharacter ? [breakerState.breakCharacter]
+    : tabs.filter((tab, index) => index === 0 || tab.sourceRunIndex === undefined
+      || tab.sourceRunIndex !== tabs[index - 1]!.sourceRunIndex).map((tab) => tab.runCharacter!);
+  for (const characterOf of characters) {
+    const character = characterOf();
     const box = performTextSegmentBox(operationState, character);
     addLineMetrics(operationState, character, box.height, box.ascent, box.descent);
   }

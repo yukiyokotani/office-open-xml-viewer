@@ -379,6 +379,7 @@ pub(super) fn project(
                         DocRun::Break {
                             break_type: BreakType::Line,
                             clear,
+                            font_facts: None,
                         },
                     )?
                 }
@@ -406,6 +407,7 @@ pub(super) fn project(
                                 BreakType::Column
                             },
                             clear: None,
+                            font_facts: None,
                         },
                     )?
                 }

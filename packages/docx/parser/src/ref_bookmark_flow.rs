@@ -413,6 +413,7 @@ pub(crate) fn apply_matching_leading_break(
             rebuilt.push(DocRun::Break {
                 break_type: BreakType::Page,
                 clear: None,
+                font_facts: None,
             });
             next_insertion += 1;
         }
