@@ -535,8 +535,8 @@ const sites: Site[] = [
         seriesDataLabels: { showVal: true, showCatName: false, showSerName: true, showPercent: false, formatCode: '#,##0', separator: ' ' },
       })],
     }),
-    en: ['Net sales volume 1,234,567', 'Net sales volume 2,345,678'],
-    fr: ['Net sales volume 1\u202f234\u202f567', 'Net sales volume 2\u202f345\u202f678'],
+    en: ['Net sales volume', '1,234,567', 'Net sales volume', '2,345,678'],
+    fr: ['Net sales volume', '1\u202f234\u202f567', 'Net sales volume', '2\u202f345\u202f678'],
   },
   {
     name: '3-D column value labels under a grouping code',

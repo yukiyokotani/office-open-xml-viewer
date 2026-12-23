@@ -1308,8 +1308,9 @@ Stable failures can be narrowed without parsing message strings:
   usage snapshot.
 - `OoxmlDecodedImageLimitError`
   (`code === 'ooxml-decoded-image-limit'`) — a raster crossed an image pixel or
-  active decoded-byte ceiling. Its `metric`, `limit`, and `observed` properties
-  are stable.
+  active decoded-byte ceiling, or an EMF or WMF picture crossed a limit on what
+  one record holds or on the path and clip work of its drawing. Its `metric`,
+  `limit`, and `observed` properties are stable.
 - `TiffDecodeError` (`code === 'ooxml-tiff-decode'`) — a recognized TIFF part
   is malformed, uses a class the configured codec does not support, or fails
   during bitmap handoff. Its message is diagnostic rather than a stable subtype.

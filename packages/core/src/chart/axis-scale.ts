@@ -53,22 +53,48 @@ export function niceStep(range: number, targetSteps = 5): number {
  * PowerPoint and Excel choose the same units in the 35 charts compared. In three
  * PowerPoint charts 134 pt high, with values on both sides of zero and category
  * labels at `low` or `high`, the unit is one step finer.
+ *
+ * On a horizontal axis each interval takes 4.19 times the text size, in a room that
+ * does not depend on the labels of the other axis or on an authored place of the
+ * plot ({@link HorizontalTickLabels.roomPt}), and holds the widest label. Fitted to
+ * 221 different bar, scatter and bubble charts in PDFs of Word, PowerPoint and Excel
+ * for Windows, with text of 6 to 20 pt; it gives the unit of 213 of them. Office
+ * takes the next finer unit in five of the others and the next coarser in three.
  */
 function unitWithLabelRoom(
-  unit: number, lo: number, hi: number, axisLenPt: number | undefined, labelLinePt: number, fixed = false,
+  unit: number, lo: number, hi: number, axisLenPt: number | undefined,
+  labels: number | HorizontalTickLabels, fixed = false, fromMax = false,
 ): number {
-  if (axisLenPt == null || !isFinite(axisLenPt)) return unit;
+  const room = typeof labels === 'number' ? axisLenPt : labels.roomPt;
+  if (room == null || !isFinite(room)) return unit;
   const intervalsOf = (step: number): number => (
     fixed
       ? Math.ceil(spanQuotient(lo, hi, step) - 1e-9)
       : Math.ceil(hi / step - 1e-9) - Math.floor(lo / step + 1e-9)
   );
-  while (unit < hi - lo && intervalsOf(unit) * labelLinePt + 12 > axisLenPt) {
+  const lacksRoom = (step: number): boolean => {
+    const intervals = intervalsOf(step);
+    if (typeof labels === 'number') return intervals * labels + 12 > room;
+    const first = !fixed ? Math.floor(lo / step + 1e-9) * step : fromMax ? hi - intervals * step : lo;
+    const width = labels.widthPt(indexedTicks(first, first + intervals * step, step, 'skip'));
+    return intervals * 4.19 * labels.fontPt > room || intervals * width > (axisLenPt ?? room);
+  };
+  while (unit < hi - lo && lacksRoom(unit)) {
     const next = ceilingNiceStep(unit * 1.5);
     if (!(next > unit)) break;
     unit = next;
   }
   return unit;
+}
+
+/** Tick labels of a horizontal axis: their text size and the width of the widest
+ * label of some ticks. */
+export interface HorizontalTickLabels {
+  fontPt: number;
+  /** The width of the chart without its margins, its legend at a side and the
+   * titles of the vertical axes. */
+  roomPt: number;
+  widthPt: (values: readonly number[]) => number;
 }
 
 /**
@@ -77,8 +103,10 @@ function unitWithLabelRoom(
  * two stable density classes:
  *
  * - horizontal value axes: five positive intervals, or four signed intervals;
- * - vertical value axes: ten intervals, or as many as {@link unitWithLabelRoom}
- *   allows. Without the height of the labels the compact density below 120pt.
+ * - vertical value axes: ten intervals, or the compact density below 120pt.
+ *
+ * With labels, both take ten intervals or as many as {@link unitWithLabelRoom}
+ * allows.
  *
  * The result stays on the shared 1/2/5 ceiling ladder. Authored majorUnit is
  * resolved by the caller and always wins over this compatibility default.
@@ -88,13 +116,16 @@ export function automaticPercentMajorUnit(
   max: number,
   orientation: 'vertical' | 'horizontal',
   axisLenPt?: number,
-  labelLinePt?: number,
+  labelLinePt?: number | HorizontalTickLabels,
 ): number {
   const lo = Number.isFinite(min) ? min : 0;
   const hi = Number.isFinite(max) ? max : 100;
   const span = hi > lo ? hi - lo : 100;
-  if (labelLinePt && orientation === 'vertical' && hi > lo) {
-    return Math.min(100, unitWithLabelRoom(ceilingNiceStep(span / 10), lo, hi, axisLenPt, labelLinePt));
+  if (labelLinePt && hi > lo) {
+    const unit = unitWithLabelRoom(ceilingNiceStep(span / 10), lo, hi, axisLenPt, labelLinePt);
+    // The full stacks of both signs are 200 long. A longer range holds other values,
+    // e.g. those of a group on a deleted axis: 0% to 8000% by 1000% in Word.
+    return span > 200 ? unit : Math.min(100, unit);
   }
   const signed = lo < 0 && hi > 0;
   const compact = orientation === 'horizontal'
@@ -143,8 +174,9 @@ export interface LinearValueAxisOptions {
   axisLenPt?: number;
   /** Physical direction of the numeric axis. Omitted keeps the legacy policy. */
   axisOrientation?: 'vertical' | 'horizontal';
-  /** Height of one line of tick labels on a vertical axis with labels. */
-  labelLinePt?: number;
+  /** Height of one line of tick labels on a vertical axis with labels, or the
+   *  labels of a horizontal one. */
+  labelLinePt?: number | HorizontalTickLabels;
   /** Share of the range of the values that an axis which does not reach zero
    *  goes beyond them toward zero. By default both ends take `outerPadding`. */
   offsetPadding?: number;
@@ -306,8 +338,10 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
       && (dataMin === 0 || dataMax > 1.2 * dataMin);
     const anchorNegativeAtZero = dataMax <= 0
       && (dataMax === 0 || Math.abs(dataMin) > 1.2 * Math.abs(dataMax));
-    const paddedMin = anchorPositiveAtZero ? 0 : dataMin;
-    const paddedMax = anchorNegativeAtZero ? 0 : dataMax;
+    // An authored end between zero and the values takes the place of zero:
+    // from 50, values up to 96 end at 100, not at 110 (Word, 9 charts).
+    const paddedMin = anchorPositiveAtZero ? Math.max(0, oneEnd && explicitMin || 0) : dataMin;
+    const paddedMax = anchorNegativeAtZero ? Math.min(0, oneEnd && explicitMax || 0) : dataMax;
     const span = paddedMax - paddedMin;
     const share = options.outerPadding ?? 0.05;
     const padding = isFinite(span)
@@ -342,25 +376,28 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
     if (outside) [lo, hi] = [dataMin, dataMax];
     const from = explicitMin ?? lo;
     const to = explicitMax ?? hi;
-    // A horizontal axis, whose rule needs the width of its labels, keeps the unit
-    // of the padded range, also with an authored end.
-    autoMajor = ceilingNiceStep(Math.max(
-      hi / 10 - lo / 10, oneEnd ? spanQuotient(from, to, 10) * (outside ? 1.05 : 1) : 0,
-    ));
+    // Without labels to fit, the unit of the padded range also holds beside an
+    // authored end.
+    const tenth = spanQuotient(from, to, 10);
+    autoMajor = ceilingNiceStep(
+      oneEnd && options.labelLinePt ? tenth
+        : Math.max(hi / 10 - lo / 10, oneEnd ? tenth * (outside ? 1 + share : 1) : 0),
+    );
     if (options.labelLinePt && positiveUnit(options.majorUnit) == null && to > from) {
       autoMajor = unitWithLabelRoom(
-        ceilingNiceStep(spanQuotient(from, to, 10)), from, to, options.axisLenPt, options.labelLinePt, oneEnd,
+        ceilingNiceStep(tenth), from, to, options.axisLenPt, options.labelLinePt, oneEnd, explicitMin == null,
       );
     }
     // The tolerance keeps an end that is a multiple of the unit but for the
     // rounding of the padding: 0.95 - 0.5 * 0.02 is 0.94, not 0.935.
     autoMin = Math.floor(lo / autoMajor + 1e-9) * autoMajor;
     autoMax = Math.ceil(hi / autoMajor - 1e-9) * autoMajor + 0; // no negative zero
-    if (oneEnd && positiveUnit(options.majorUnit) == null) {
-      const length = Math.ceil(spanQuotient(from, to, autoMajor) - 1e-9) * autoMajor;
+    if (oneEnd) {
+      const unit = positiveUnit(options.majorUnit) ?? autoMajor;
+      const length = Math.ceil(spanQuotient(from, to, unit) - 1e-9) * unit;
       autoMin = explicitMin ?? to - length;
       autoMax = explicitMax ?? from + length;
-      if (Math.abs(autoMin) < autoMajor * 1e-9) autoMin = 0;
+      if (Math.abs(autoMin) < unit * 1e-9) autoMin = 0;
     }
     // Large offsets can erase sub-ULP padding/rounding. Keep a finite range
     // containing the data without inventing special offset heuristics.
@@ -374,10 +411,10 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
   // When only a major unit is authored, Excel keeps automatic bounds aligned
   // to that unit.  The previous coarser automatic unit happened to mask this
   // rule for common values; make it explicit now that auto density is finer.
-  const min = explicitMin ?? (authoredMajor == null
+  const min = explicitMin ?? (authoredMajor == null || oneEnd
     ? autoMin
     : Math.floor(autoMin / authoredMajor) * authoredMajor);
-  const max = explicitMax ?? (authoredMajor == null
+  const max = explicitMax ?? (authoredMajor == null || oneEnd
     ? autoMax
     : Math.ceil(autoMax / authoredMajor) * authoredMajor);
   let automaticMajor = autoMajor;
@@ -386,18 +423,23 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
   // column, stacked-column, line, area, scatter-Y, and combo axes found that
   // axes choose from the authored span, not the interior data range. The
   // vertical fit below matched all 231 measured vertical rows; it remains for
-  // axes that do not give the height of their labels. Horizontal axes
-  // form a second density class: a ceiling-ladder step at roughly one interval
-  // per 38pt matched all 66 measured bar/scatter-X rows, including the 1600
-  // boundary and the compact-chart controls. Keeping both observations here
-  // avoids family-local axis paths.
+  // axes that do not give their labels. Horizontal axes without labels form a
+  // second density class: a ceiling-ladder step at roughly one interval per 38pt
+  // matched all 66 measured bar/scatter-X rows, including the 1600 boundary and
+  // the compact-chart controls. Keeping both observations here avoids
+  // family-local axis paths.
   if (
     authoredMajor == null
     && explicitMin != null
     && explicitMax != null
     && explicitMax > explicitMin
   ) {
-    if (options.axisOrientation === 'horizontal') {
+    if (options.axisOrientation && options.labelLinePt) {
+      automaticMajor = unitWithLabelRoom(
+        ceilingNiceStep(spanQuotient(explicitMin, explicitMax, 10)),
+        explicitMin, explicitMax, options.axisLenPt, options.labelLinePt, true,
+      );
+    } else if (options.axisOrientation === 'horizontal') {
       const axisTarget = options.axisLenPt != null
         && isFinite(options.axisLenPt)
         && options.axisLenPt > 0
@@ -405,11 +447,6 @@ export function planLinearValueAxis(options: LinearValueAxisOptions): LinearValu
         : 8;
       automaticMajor = ceilingNiceStep(
         spanQuotient(explicitMin, explicitMax, axisTarget),
-      );
-    } else if (options.axisOrientation === 'vertical' && options.labelLinePt) {
-      automaticMajor = unitWithLabelRoom(
-        ceilingNiceStep(spanQuotient(explicitMin, explicitMax, 10)),
-        explicitMin, explicitMax, options.axisLenPt, options.labelLinePt, true,
       );
     } else if (options.axisOrientation === 'vertical') {
       const axisTarget = options.axisLenPt != null

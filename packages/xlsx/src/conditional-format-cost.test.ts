@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { beginCfPass, compileCf, evaluateCf, textRules } from './conditional-format.js';
+import { compileRuleFormula, evaluateRule, type SheetCtx, sheetContext } from './formula.js';
 import { evaluateFormula } from './formula-fixture.js';
 import { EvalArray, FormulaFailure } from './formula-values.js';
-import type { CellValue, CfRule, Dxf, Worksheet } from './types.js';
+import type { Cell, CellValue, CfRule, Dxf, Worksheet } from './types.js';
 
 // The cost of conditional-formatting formulas (#1547): a rule is drawn for all
 // its matching cells or for none, whatever other rules cost and wherever and
@@ -315,6 +316,57 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     expect(formulas.map((formula) => refused(sheet(20_000, orders, [formula], {}, [BOLD]))[0])).toEqual([false, true, true, true]);
   });
 
+  it('charges a lookup in a column for the cells that hold a value, however far down', () => {
+    // Columns A and D hold a pattern and a text in 5,000 rows, column B a text in every `step`th row down to `last`.
+    const context = (last: number, step: number) => {
+      const cells = new Map<string, Cell>();
+      const add = (row: number, col: number, v: Raw) => cells.set(`${row}:${col}`, { row, col, styleIndex: 0, value: cellValue(v) });
+      for (let i = 0; i < 5000; i++) { add(i + 1, 1, `x${i}*`); add(i + 1, 4, `x${i}`); }
+      for (let row = last; row > 0; row -= step) add(row, 2, row === last ? 'x1' : 'a');
+      return sheetContext({ cellIndex: cells, definedNames: new Map() });
+    };
+    const looked = (formula: string, at: SheetCtx) => {
+      const rule = compileRuleFormula(formula, at, [{ top: 1, left: 1, bottom: 5000, right: 1 }], true);
+      if (rule.node instanceof FormulaFailure) return 'refused';
+      let result;
+      const reads = readsOf(() => { result = evaluateRule(rule, at, 2, 1); });
+      return [result, reads < 100];
+    };
+    const [dense, sparse] = [context(600_000, 1), context(1_000_000, 400_000)];
+    for (const [formula, value] of [
+      ['MATCH($A1,$B:$B,0)', 1_000_000], ['MATCH($D1,$B:$B)', 1_000_000], ['IFNA(MATCH($D1,$B:$B,-1),0)', 0],
+      ['VLOOKUP($D1,$B:$C,1)', 'x1'], ['LOOKUP($D1,$B:$B)', 'x1'],
+    ] as const) {
+      expect([formula, looked(formula, dense)]).toEqual([formula, 'refused']);
+      expect([formula, looked(formula, sparse)]).toEqual([formula, [{ kind: 'value', value }, true]]);
+    }
+  });
+
+  it('charges a lookup in a moving column for the fullest one it reaches', () => {
+    // A to C: sizes with a wildcard character, checked against the lists in E, F and G, of which the first is short.
+    const compiled = (formula: string, right = 3) => {
+      const cells = new Map<string, Cell>();
+      const add = (row: number, col: number, v: Raw) => cells.set(`${row}:${col}`, { row, col, styleIndex: 0, value: cellValue(v) });
+      for (let row = 1; row <= 5000; row++) {
+        for (let col = 1; col <= 3; col++) add(row, col, `${100 + row * col % 997}*${row % 50}`);
+        if (row <= 20) add(row, 5, `L${row}`);
+        for (const col of [6, 7]) add(row, col, `${100 + row * col % 991}*${row % 49}x`);
+        add(row, 8, row);
+      }
+      const at = sheetContext({ cellIndex: cells, definedNames: new Map() });
+      return !(compileRuleFormula(formula, at, [{ top: 2, left: 1, bottom: 5000, right }], true).node instanceof FormulaFailure);
+    };
+    for (const [formula, admitted] of [
+      ['ISNA(MATCH(A2,E:E,0))', false], ['ISNA(MATCH(A2,E$2:E$5000,0))', false], ['ISNA(VLOOKUP(A2,E:F,1,FALSE))', false],
+      // The left edge moves towards a fixed one.
+      ['ISNA(VLOOKUP(A2,E:$G,1,FALSE))', false],
+      // Only the first column of a table is searched.
+      ['ISNA(MATCH($A2,$E:$E,0))', true], ['ISNA(VLOOKUP(A2,$E:$G,1,FALSE))', true], ['ISNA(VLOOKUP($A2,$E:G,1,FALSE))', true],
+    ] as const) expect([formula, compiled(formula)]).toEqual([formula, admitted]);
+    // One column of numbers in order, beside the full lists.
+    expect(compiled('MATCH($H2,$H:$H,1)>0', 1)).toBe(true);
+  });
+
   it('admits a count of a computed text in a whole column', () => {
     const cf = sheet(20_000, (r) => [`n${r % 19_990}`], ['COUNTIF($A:$A,$A2&"")>1'], {}, [BOLD]);
     expect(refused(cf)).toEqual([false]);
@@ -370,6 +422,8 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
       `MATCH($A2,${a},0)>1`, 'MATCH($A2,$B$2:$B2,0)>1', `MATCH($A2,${a})>1`, 'VLOOKUP($A2,$A:$B,2,FALSE)>1', 'VLOOKUP($A2,$A:$B,2)>1', `HLOOKUP($A2,${a},1,FALSE)>1`,
       `SUMPRODUCT((${a}=$A2)*(${b}<>$B2))>1`, `SUMPRODUCT(--(${a}<=$A2))>1`, `SUMPRODUCT(--ISNUMBER(SEARCH($A2,${b})))>0`, `SUM(IF(${a}=$A2,1,0))>1`,
       `SUMPRODUCT(1/COUNTIF($A$2:$A2,$A$2:$A2&""))>5`, `$A2>LARGE(${a},2)`, 'SUM($A$2:$B2)>5', 'COUNTBLANK($A$2:$A2)>5', `SUM(INDEX($A$2:$B$${LAST},2)*1)>0`,
+      // Areas longer than the data, which keep different numbers of rows.
+      'SUMPRODUCT((MOD(ROW($A$1:$A$5000),2)=0)*($A$1:$A$5000=$A2))>1', 'SUMPRODUCT(--(INDEX($A$2:$D$3000,0,1)<=$A2))>1',
     ]) {
       const cf = sheet(LAST, row, [formula], {}, [BOLD]);
       // Hundreds of patterns for each row.
@@ -408,6 +462,16 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     // A key of 100 texts takes some 1,600 of 2^20 units.
     expect(results(cf)).toBeGreaterThan(100);
     expect(results(cf)).toBeLessThan(700);
+  });
+
+  it('counts the texts among the kept results', () => {
+    // 32,000 characters for each row, 2,000 units.
+    const cf = sheet(1000, (r) => [r, 'k'.repeat(32_000)], ['LEN(_xlfn.CONCAT($B$1:$B$1,$A2))<9', 'LEN(_xlfn.CONCAT($B$1:$B$1,"same"))>9'], {}, [BOLD, BOLD]);
+    for (let row = 2; row <= 1000; row++) evaluateCf(undefined, row, 1, cf, [BOLD, BOLD]);
+    expect(results(cf)).toBeGreaterThan(100);
+    expect(results(cf)).toBeLessThan(525);
+    // The result of the second rule outlives the others and stays counted.
+    expect(cf.sheet!.store.held).toBeGreaterThanOrEqual(2000 * results(cf));
   });
 
   it('finds the first of many equal values without listing them', () => {

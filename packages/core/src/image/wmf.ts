@@ -231,14 +231,15 @@ function clipTree(rects: readonly RectBounds[], start = 0, end = rects.length): 
 
 /** Inserts an object at the FIRST free slot (lowest index whose slot is empty
  *  or was deleted), mirroring the WMF object-table allocation rule. */
-function insertObject(table: (WmfObject | null)[], obj: WmfObject): void {
-  for (let i = 0; i < table.length; i++) {
-    if (table[i] == null) {
-      table[i] = obj;
-      return;
-    }
+function insertObject(s: PlayState, obj: WmfObject): void {
+  let block = 0;
+  while (s.freeSlots[block] === 0) block++;
+  if (block === s.freeSlots.length) {
+    s.objects.push(obj);
+    return;
   }
-  table.push(obj);
+  s.freeSlots[block]--;
+  s.objects[s.objects.indexOf(null, block * 256)] = obj;
 }
 
 // ── little-endian cursor over the param region of one record ───────────────
@@ -314,6 +315,9 @@ interface PlayState {
   mapMode: number;
   // GDI state
   objects: (WmfObject | null)[];
+  /** Empty slots of `objects` in each block of 256, so that a record looks
+   *  at no more than one block. A record names a slot with 16 bits. */
+  freeSlots: Uint16Array;
   curPen: Pen | null;
   curBrush: Brush | null;
   curFont: Font | null;
@@ -804,6 +808,7 @@ export function playWmf(
     // this player's caller-sized anisotropic viewport until SETMAPMODE.
     mapMode: 8,
     objects: [],
+    freeSlots: new Uint16Array(256),
     curPen: null,
     curBrush: null,
     curFont: null,
@@ -845,7 +850,7 @@ export function playWmf(
 /** Replay owns the WMF DC stack; the public wrapper owns Canvas state cleanup. */
 function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
   // Object table, diagnostics and output are player-owned, not saved DC state.
-  type SavedDc = Omit<PlayState, 'objects' | 'unsupported' | 'drew' | 'ctx' | 'clipDirty' | 'clipWork'>;
+  type SavedDc = Omit<PlayState, 'objects' | 'freeSlots' | 'unsupported' | 'drew' | 'ctx' | 'clipDirty' | 'clipWork'>;
   const stack: SavedDc[] = [];
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
@@ -878,8 +883,8 @@ function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
       case META.SAVEDC: {
         if (c.remaining !== 0) { s.unsupported.add('META_SAVEDC malformed'); break; }
         const {
-          objects: _objects, unsupported: _unsupported, drew: _drew, ctx: _ctx, clipDirty: _clipDirty,
-          clipWork: _clipWork, ...dc
+          objects: _objects, freeSlots: _freeSlots, unsupported: _unsupported, drew: _drew, ctx: _ctx,
+          clipDirty: _clipDirty, clipWork: _clipWork, ...dc
         } = s;
         stack.push(dc);
         break;
@@ -898,7 +903,7 @@ function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
       }
       case META.CREATEREGION: {
         const region = createRegion(c);
-        insertObject(s.objects, region);
+        insertObject(s, region);
         if (!region.valid) s.unsupported.add('META_CREATEREGION malformed');
         break;
       }
@@ -1055,17 +1060,17 @@ function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
       case META.CREATEPATTERNBRUSH:
       case META.DIBCREATEPATTERNBRUSH: {
         // MS-WMF 3.1.4.1: every object record takes the lowest free slot.
-        insertObject(s.objects, { kind: 'other' });
+        insertObject(s, { kind: 'other' });
         break;
       }
       case META.CREATEPENINDIRECT: {
         if (c.remaining !== 10) s.lineStateSafe = false;
-        insertObject(s.objects, createPen(c));
+        insertObject(s, createPen(c));
         break;
       }
       case META.CREATEBRUSHINDIRECT: {
         if (c.remaining !== 8) s.lineStateSafe = false;
-        insertObject(s.objects, createBrush(c));
+        insertObject(s, createBrush(c));
         break;
       }
       case META.CREATEFONTINDIRECT: {
@@ -1074,7 +1079,7 @@ function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
         // takes an object slot; a malformed font is reported when used.
         const created = parseWmfFont(c.bytes(c.remaining));
         if (!created.valid) s.lineStateSafe = false;
-        insertObject(s.objects, created);
+        insertObject(s, created);
         break;
       }
       case META.SELECTOBJECT: {
@@ -1108,6 +1113,7 @@ function replayWmfRecords(bytes: Uint8Array, s: PlayState, pos: number): void {
           if (obj === s.curBrush) s.curBrush = null;
           if (obj === s.curFont) s.curFont = null;
           s.objects[idx] = null;
+          s.freeSlots[idx >> 8]++;
         }
         break;
       }

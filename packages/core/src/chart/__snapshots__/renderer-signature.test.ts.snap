@@ -297,6 +297,10 @@ set font=16.2px sans-serif
 set font=10px sans-serif
 set font=16.2px sans-serif
 set font=10px sans-serif
+set font=16.2px sans-serif
+set font=10px sans-serif
+set font=16.2px sans-serif
+set font=10px sans-serif
 set font=11px sans-serif
 set strokeStyle=#e0e0e0
 set lineWidth=0.5
@@ -822,6 +826,8 @@ set font=11px sans-serif
 set font=1000px sans-serif
 set font=11px sans-serif
 restore
+set font=16.2px sans-serif
+set font=11px sans-serif
 set font=1000px sans-serif
 set font=11px sans-serif
 save
@@ -1394,32 +1400,32 @@ set font=1000px sans-serif
 set font=10.5px sans-serif
 restore
 beginPath
-arc 332,192.1025,138.5181,-1.5708,0.3142
-arc 332,192.1025,69.2591,0.3142,-1.5708
+arc 332,188.5025,135.8897,-1.5708,0.3142
+arc 332,188.5025,67.9448,0.3142,-1.5708
 closePath
 set fillStyle=#AA0000
 fill fs=#AA0000 ga=1
-set font=bold 13.85181px sans-serif
+set font=bold 13.58896875px sans-serif
 set fillStyle=#fff
 set textAlign=center
 set textBaseline=middle
-fillText "30%" 416.0476,131.0383 fs=#fff font=bold 13.85181px sans-serif al=center bl=middle
+fillText "30%" 414.4528,128.597 fs=#fff font=bold 13.58896875px sans-serif al=center bl=middle
 beginPath
-arc 332,192.1025,138.5181,0.3142,3.1416
-arc 332,192.1025,69.2591,3.1416,0.3142
+arc 332,188.5025,135.8897,0.3142,3.1416
+arc 332,188.5025,67.9448,3.1416,0.3142
 closePath
 set fillStyle=#ED7D31
 fill fs=#ED7D31 ga=1
 set fillStyle=#fff
-fillText "45%" 315.7482,294.712 fs=#fff font=bold 13.85181px sans-serif al=center bl=middle
+fillText "45%" 316.0566,289.165 fs=#fff font=bold 13.58896875px sans-serif al=center bl=middle
 beginPath
-arc 332,192.1025,138.5181,3.1416,4.7124
-arc 332,192.1025,69.2591,4.7124,3.1416
+arc 332,188.5025,135.8897,3.1416,4.7124
+arc 332,188.5025,67.9448,4.7124,3.1416
 closePath
 set fillStyle=#CC0000
 fill fs=#CC0000 ga=1
 set fillStyle=#fff
-fillText "25%" 258.5397,118.6422 fs=#fff font=bold 13.85181px sans-serif al=center bl=middle
+fillText "25%" 259.9336,116.4361 fs=#fff font=bold 13.58896875px sans-serif al=center bl=middle
 set font=10.5px sans-serif
 set fillStyle=#AA0000
 fillRect 298.7675,362.99,4.725,4.725 fs=#AA0000
@@ -2143,31 +2149,31 @@ set fillStyle=#333
 fillText "Share" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=alphabetic
 restore
 beginPath
-moveTo 314.675,215.675
-arc 314.675,215.675,138.033,-1.5708,0.3142
+moveTo 314.675,212.075
+arc 314.675,212.075,135.3844,-1.5708,0.3142
 closePath
 set fillStyle=#4472C4
 fill fs=#4472C4 ga=1
-set font=bold 13.803300000000002px sans-serif
+set font=bold 13.5384375px sans-serif
 set fillStyle=#fff
 set textBaseline=middle
-fillText "30%" 381.6776,166.9947 fs=#fff font=bold 13.803300000000002px sans-serif al=center bl=middle
+fillText "30%" 380.392,164.3288 fs=#fff font=bold 13.5384375px sans-serif al=center bl=middle
 beginPath
-moveTo 314.675,215.675
-arc 314.675,215.675,138.033,0.3142,3.1416
+moveTo 314.675,212.075
+arc 314.675,212.075,135.3844,0.3142,3.1416
 closePath
 set fillStyle=#ED7D31
 fill fs=#ED7D31 ga=1
 set fillStyle=#fff
-fillText "45%" 301.7191,297.4752 fs=#fff font=bold 13.803300000000002px sans-serif al=center bl=middle
+fillText "45%" 301.9677,292.3055 fs=#fff font=bold 13.5384375px sans-serif al=center bl=middle
 beginPath
-moveTo 314.675,215.675
-arc 314.675,215.675,138.033,3.1416,4.7124
+moveTo 314.675,212.075
+arc 314.675,212.075,135.3844,3.1416,4.7124
 closePath
 set fillStyle=#A9D18E
 fill fs=#A9D18E ga=1
 set fillStyle=#fff
-fillText "25%" 256.1126,157.1126 fs=#fff font=bold 13.803300000000002px sans-serif al=center bl=middle
+fillText "25%" 257.2363,154.6363 fs=#fff font=bold 13.5384375px sans-serif al=center bl=middle
 set font=10.5px sans-serif
 set fillStyle=#4472C4
 fillRect 622.075,193.0175,4.725,4.725 fs=#4472C4
@@ -2562,6 +2568,10 @@ set textAlign=center
 set fillStyle=#333
 fillText "XY" 332,39.74 fs=#333 font=bold 14.700000000000001px Calibri, Arial, sans-serif al=center bl=alphabetic
 restore
+set font=16.2px sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
+set font=16.2px sans-serif
+set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=16.2px sans-serif
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif
 set font=16.2px sans-serif

@@ -480,11 +480,13 @@ function applyChartNumberSection(abs: number, section: string, symbols: NumberSy
     // No numeric pattern at all — section is purely literal (e.g. `"N/A"`).
     return plainLabel(toks.map(t => t.text).join(''));
   }
-  const value = percent ? abs * 100 : abs;
+  let pattern = '';
+  for (const t of toks) if (t.kind === 'num') pattern += t.text;
+  // Each comma after the last placeholder divides by a thousand (§18.8.30).
+  const thousandths = /,*$/.exec(pattern)![0].length;
+  const value = (percent ? abs * 100 : abs) / 1000 ** thousandths;
   if (fraction) return formatFractionSection(value, toks, symbols);
   if (exponent) {
-    let pattern = '';
-    for (const t of toks) if (t.kind === 'num') pattern += t.text;
     // The exponent is a multiple of the integer placeholders (`##0.0E+0`
     // is engineering notation); a mantissa that rounds up to the next
     // power takes the next exponent.
@@ -511,8 +513,6 @@ function applyChartNumberSection(abs: number, section: string, symbols: NumberSy
   // single pattern even when flanked by literals. We keep the literal tokens
   // where they are and replace the first num token with the formatted number,
   // dropping subsequent num tokens (they're all part of the same pattern).
-  let pattern = '';
-  for (const t of toks) if (t.kind === 'num') pattern += t.text;
   const formatted = formatNumericPattern(value, pattern, symbols);
   let seenNum = false;
   return joinLabelText(toks.map(t => {
@@ -591,7 +591,7 @@ function formatNumericPattern(value: number, pattern: string, symbols: NumberSym
   const dotIdx = pattern.indexOf('.');
   const intPart = dotIdx >= 0 ? pattern.slice(0, dotIdx) : pattern;
   const fracPart = dotIdx >= 0 ? pattern.slice(dotIdx + 1) : '';
-  const thousands = /,/.test(intPart);
+  const thousands = /,[#0?]/.test(intPart);
   const fracDigits = (fracPart.match(/[#0?]/g) ?? []).length;
   // Minimum integer digits = count of `0` in integer part.
   const minIntDigits = (intPart.replace(/,/g, '').match(/0/g) ?? []).length;

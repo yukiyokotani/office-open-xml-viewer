@@ -24,7 +24,7 @@ import {
   type DataLabelTextStyle,
 } from '../data-label-style.js';
 
-import { computeChartFrame, chartTextFontSizePx } from '../layout.js';
+import { computeChartFrame, chartTextFontSizePx, plotAreaSizeAuthored, type ChartFrame } from '../layout.js';
 
 import { planOfPieSecondaryIndices } from '../of-pie.js';
 
@@ -33,7 +33,7 @@ import {
   resolveRichDataLabelBlock,
   type RichDataLabelBlock,
 } from '../rich-data-label.js';
-import { effectiveDataLabelLabel, labelCategoryFirst } from '../data-label-content.js';
+import { effectiveDataLabelLabel, labelCategoryFirst, sliceValueFormat } from '../data-label-content.js';
 
 import { chartDataPointStyleRole, chartSeriesSourceIndex } from '../effective-style.js';
 import { chartStyleLineDecision } from '../style-paint.js';
@@ -51,7 +51,7 @@ import { chartFontFamily } from '../shared/fonts.js';
 import { drawLegendSwatch, createDataLabelLegendKeyResolver, LEGEND_SWATCH_TEXT_GAP, legendSwatchWidths, legendSwatchHeight, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import type { DataLabelLegendKey } from '../shared/legend.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
-import { customRichDataLabelOptions, drawBoundedDataLabelText } from '../shared/data-labels.js';
+import { customRichDataLabelOptions, dataLabelHasContent, drawBoundedDataLabelText } from '../shared/data-labels.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleLeaderLine } from '../shared/style-roles.js';
 import { dashPatternForPreset } from '../shared/geometry.js';
 import { paintClassicDataPointPath, paintClassicDataPointRect } from '../shared/chartex-style.js';
@@ -59,23 +59,6 @@ import { paintClassicDataPointPath, paintClassicDataPointRect } from '../shared/
 // ═══════════════════════════════════════════════════════════════════════════
 // Pie / Doughnut — supports dataPointColors (per slice).
 // ═══════════════════════════════════════════════════════════════════════════
-
-/** Legacy fallback for solid-pie inEnd / bestFit, NOT a rule for ctr.
- * ECMA-376 §§21.2.2.48, 21.2.3.11 distinguish these positions but do not define
- * their automatic layout. The Windows PowerPoint controls in
- * controls-auditc-pie/manifest.json (717 charts: 5–350° slices, 2–8 points,
- * single slices, font sizes 8/12/20pt, wrapped formats, aspect ratios, explosion,
- * start angles and 10/50/80% doughnut holes) reject a common radius for all
- * three positions. ctr uses the radial midpoint; its text may cross wedge
- * boundaries. Glyph bounds are not label frames, so these controls do not
- * establish a general inEnd padding or bestFit collision algorithm. Keep the
- * existing 0.88 fallback for those positions rather than refitting a subset.
- * Glyph-box midpoint errors are at most 2.80pt for solid ctr (229 charts) and
- * 0.32pt for doughnut (30 charts). Retained inEnd / bestFit anchor errors reach
- * 62.83 / 87.67pt, including labels overflowing their chart frame in Office.
- * These are intentional fidelity limits, not Office guarantees. No label-frame
- * padding, arbitrary backgrounds or automatic collision equivalence is claimed. */
-const LEGACY_PIE_INSIDE_END_RADIUS_FRAC = 0.88;
 
 /** Provenance of the category list a pie paints: the series' own non-empty
  * list, else the chart's, as `renderPieChart` chooses it. */
@@ -85,9 +68,38 @@ function pieCategoriesNumeric(chart: ChartModel, series: ChartSeries): boolean |
     : sharedCategoriesNumeric(chart.categoriesNumeric, series);
 }
 
-function pieInsideLabelRadius(position: string, innerR: number, outerR: number): number {
-  if (position === 'ctr' || innerR > 0.01) return (innerR + outerR) / 2;
-  return outerR * LEGACY_PIE_INSIDE_END_RADIUS_FRAC;
+/**
+ * Office's automatic circle keeps this distance in pt to the chart edges, the
+ * title band and the legend band. Labels that may stand outside the pie, or on a
+ * ring, first take an eighth of the room, whatever their size; one label placed
+ * inside keeps the full room. ECMA-376 leaves the automatic layout to the
+ * application (§21.2.2.88). Measured in PDFs of Word, PowerPoint and Excel,
+ * charts 160 to 600 pt wide and 108 to 360 pt high.
+ */
+const PIE_MARGIN_PT = 11;
+const PIE_LABEL_SHARE = 1 / 8;
+
+/** The plot area of a pie: the circle, or both plots of a pie of pie, touches
+ *  its sides. An authored size (§21.2.2.88) is this area itself. */
+function piePlotArea(
+  chart: ChartModel, frame: ChartFrame, rings: readonly ChartSeries[], ptToPx: number,
+): ChartRect {
+  const { px0, py0, pw, ph } = frame.plotRect;
+  if (plotAreaSizeAuthored(chart, frame)) return { x: px0, y: py0, w: pw, h: ph };
+  const positions = rings.flatMap(series => {
+    const overrides = indexPointOverrides(series.dataLabelOverrides);
+    return series.values.flatMap((_, idx) => {
+      const override = overrides.get(idx);
+      // A legend key alone is no label.
+      return dataLabelHasContent(chart, series, idx, { idx, text: '', ...override, showLegendKey: false })
+        ? [override?.position ?? series.seriesDataLabels?.position] : [];
+    });
+  });
+  const share = positions.length > 0 && positions.every(p => p !== 'ctr' && p !== 'inEnd')
+    ? PIE_LABEL_SHARE : 0;
+  const dx = pw * share / 2 + PIE_MARGIN_PT * ptToPx;
+  const dy = ph * share / 2 + PIE_MARGIN_PT * ptToPx;
+  return { x: px0 + dx, y: py0 + dy, w: pw - 2 * dx, h: ph - 2 * dy };
 }
 
 interface OfPiePoint {
@@ -135,7 +147,7 @@ export function renderOfPieChart(
   const frame = computeChartFrame(chart, r.x, r.y, r.w, r.h, ptToPx, {
     titleBand,
     legendReserve: legend,
-    radialGapFrac: 0.02,
+    radialGapFrac: 0,
     honorPlotAreaManualLayout: true,
   });
   drawChartTitleForLayout(
@@ -143,25 +155,25 @@ export function renderOfPieChart(
     r.y + titleBand.topPad, titleBand.fontPx, titleBand.lines,
   );
   const { px0, py0, pw, ph } = frame.plotRect;
-  if (!(pw > 0) || !(ph > 0)) {
+  const area = piePlotArea(chart, frame, [source], ptToPx);
+  if (!(area.w > 0) || !(area.h > 0)) {
     drawLegendForLayout(
       ctx, legendChart, legend, r.x, r.y, r.w, r.h, px0, py0, pw, ph, frame.title.bandH + 2, ptToPx,
     );
     return;
   }
-  paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
+  paintPlotAreaFrame(ctx, chart, area.x, area.y, area.w, area.h, ptToPx, shapeRotationDeg);
   const options = chart.ofPie;
   const sizeRatio = Math.max(0.05, Math.min(2, (options?.secondPieSizePercent ?? 75) / 100));
   const isBar = options?.type === 'bar';
   // The split, secondPieSize and gapWidth follow §21.2.2.126 ofPieChart. The
   // rest was read from PowerPoint control exports: gapWidth is a percentage of
   // the primary radius, halved for bar-of-pie; the bar is one secondary radius
-  // wide and starts right after the gap; the whole group is centred. The 44 %
-  // height / 90 % width fit is library policy.
+  // wide and starts right after the gap; the whole group is centred.
   const gapUnits = Math.max(0, options?.gapWidthPercent ?? 100) / (isBar ? 200 : 100);
   const detailUnits = isBar ? sizeRatio : 2 * sizeRatio;
   const groupUnits = 2 + gapUnits + detailUnits;
-  const mainRadius = Math.min(ph * 0.44 / Math.max(1, sizeRatio), pw * 0.9 / groupUnits);
+  const mainRadius = Math.min(area.h / 2 / Math.max(1, sizeRatio), area.w / groupUnits);
   const detailRadius = mainRadius * sizeRatio;
   if (!(mainRadius > 0) || !(detailRadius > 0)) return;
   const mainCx = px0 + (pw - groupUnits * mainRadius) / 2 + mainRadius;
@@ -326,26 +338,35 @@ export function renderPieChart(
   const frame = computeChartFrame(chart, x, y, w, h, ptToPx, {
     titleBand,
     legendReserve: pieLeg,
-    radialGapFrac: 0.02,
+    radialGapFrac: 0,
     honorPlotAreaManualLayout: true,
   });
   const titleH = titleBand.bandH;
   drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
 
   const { px0: plotLeft, py0: plotTop, pw, ph } = frame.plotRect;
-  // A title band grown by authored lines can exhaust a small frame; paint no
-  // plot into a non-positive rectangle, as the cartesian families do.
-  if (!(pw > 0) || !(ph > 0)) {
+  // Concentric rings. Doughnut plots EVERY series as a ring (outermost =
+  // series[0]); pie plots only series[0].
+  const rings = isDoughnut ? chart.series : [s];
+  const pointOverridesBySeries = new Map(
+    rings.map(series => [series, indexPointOverrides(series.dataPointOverrides)] as const),
+  );
+  const area = piePlotArea(chart, frame, rings, ptToPx);
+  const plotR = Math.min(area.w, area.h) / 2;
+  // Pulling out the whole series shrinks the circle, pulling out one point does
+  // not (the same PDFs).
+  const outerR = plotR / (1 + (s.explosion ?? 0) / 100);
+  // Title and legend can exhaust a small frame; paint no plot then, as the
+  // cartesian families do.
+  if (!(outerR > 0)) {
     drawLegendForLayout(ctx, legendChart, pieLeg, x, y, w, h, plotLeft, plotTop, pw, ph, titleH + 2, ptToPx);
     return;
   }
-  paintPlotAreaFrame(
-    ctx, chart, plotLeft, plotTop, pw, ph, ptToPx, shapeRotationDeg,
-  );
   const cx2 = frame.center.cx;
   const cy2 = frame.center.cy;
-  // Pie radius (42 % of the plot): library policy from the initial renderer (#11).
-  const outerR = Math.min(pw, ph) * 0.42;
+  paintPlotAreaFrame(
+    ctx, chart, cx2 - plotR, cy2 - plotR, plotR * 2, plotR * 2, ptToPx, shapeRotationDeg,
+  );
 
   // §21.2.2.52 firstSliceAng: the first slice begins `firstSliceAngle` degrees
   // clockwise from 12 o'clock. Canvas 0 rad points right (+x) and its angles
@@ -360,14 +381,8 @@ export function renderPieChart(
   // no hole (innerR = 0).
   const holePct = isDoughnut ? Math.max(1, Math.min(90, chart.holeSize ?? 50)) : 0;
 
-  // Concentric rings. Doughnut plots EVERY series as a ring (outermost =
-  // series[0]); pie plots only series[0]. The band from the hole radius to the
-  // outer radius is split evenly across the rings. A single-series doughnut is
-  // byte-identical to the prior single-ring geometry.
-  const rings = isDoughnut ? chart.series : [s];
-  const pointOverridesBySeries = new Map(
-    rings.map(series => [series, indexPointOverrides(series.dataPointOverrides)] as const),
-  );
+  // The band from the hole radius to the outer radius is split evenly across
+  // the rings.
   const innerR = outerR * (holePct / 100);
   const ringBand = (outerR - innerR) / rings.length;
 
@@ -378,10 +393,34 @@ export function renderPieChart(
   // interpretation is a de-facto Office convention (the Point Explosion UI
   // slider), not a spec-mandated range (see `ChartDataPointOverride.explosion`
   // in types/chart.ts). Absent / zero explosion → no offset (byte-stable).
-  const explodeOffset = (ser: ChartSeries, i: number): number => {
+  // Office takes the largest whole percentage up to it that leaves the corners
+  // of the slice, the middle of its arc and the right, bottom and left of the
+  // circle in the chart. It does not look at the top of the circle inside a
+  // slice across 12 o'clock (72 slices in a PDF of PowerPoint).
+  const explodeOffset = (ser: ChartSeries, i: number, mid: number, slice: number): number => {
     const e = pointOverridesBySeries.get(ser)?.get(i)?.explosion ?? ser.explosion ?? 0;
-    return e > 0 ? (e / 100) * outerR : 0;
+    if (!(e > 0)) return 0;
+    const top = -Math.PI / 2;
+    const start = top + ((mid - slice / 2 - top) % (2 * Math.PI));
+    const dx = Math.cos(mid);
+    const dy = Math.sin(mid);
+    const roomX = dx > 0 ? x + w - cx2 : cx2 - x;
+    const roomY = dy > 0 ? y + h - cy2 : cy2 - y;
+    let limit = e;
+    for (const a of [
+      start, mid, start + slice,
+      ...[0, Math.PI / 2, Math.PI].filter(q => q > start && q < start + slice),
+    ]) {
+      if (Math.abs(dx) > 1e-9) {
+        limit = Math.min(limit, (roomX / outerR - Math.cos(a) * Math.sign(dx)) / Math.abs(dx) * 100);
+      }
+      if (Math.abs(dy) > 1e-9) {
+        limit = Math.min(limit, (roomY / outerR - Math.sin(a) * Math.sign(dy)) / Math.abs(dy) * 100);
+      }
+    }
+    return Math.max(0, limit < e ? Math.floor(limit) : e) / 100 * outerR;
   };
+  const sliceOffsets: number[] = [];
 
   // The legacy `showDataLabels` percent label (drawn INLINE per slice on the
   // outer ring, exactly as before) is used only when the series has no rich
@@ -423,7 +462,8 @@ export function renderPieChart(
       const color = pieSliceColor(i, rs, chart.varyColors !== false, ring);
       const point = pointOverridesBySeries.get(rs)?.get(i);
       const midAngle = angle + slice / 2;
-      const off = explodeOffset(rs, i);
+      const off = explodeOffset(rs, i, midAngle, slice);
+      if (ring === 0) sliceOffsets[i] = off;
       const ox = off > 0 ? Math.cos(midAngle) * off : 0;
       const oy = off > 0 ? Math.sin(midAngle) * off : 0;
       const fillDecision = classicDataPointFillDecision(chart, rs, point, styleIndex, i);
@@ -484,13 +524,21 @@ export function renderPieChart(
   // labels above are byte-identical to the pre-CH8 pie.
   if (hasRichLabels) {
     const outerRingInnerR = isDoughnut ? outerR - ringBand : 0;
+    const bands = frame.legendBands;
+    const labelRoom = {
+      x: x + bands.legLeftW,
+      y: y + titleH + bands.legTopH,
+      w: w - bands.legLeftW - bands.legRightW,
+      h: h - titleH - bands.legTopH - bands.legBottomH,
+    };
     drawPieRichLabels(
       ctx, chart, richDef, s, cats, vals, total,
       cx2, cy2, outerR, outerRingInnerR, startAngle, dLblFont, ptToPx,
       plotLeft, plotTop, pw, ph,
       x, y, w, h,
-      vals.map((_, index) => explodeOffset(s, index)),
+      sliceOffsets,
       shapeRotationDeg,
+      labelRoom,
     );
   }
 
@@ -536,6 +584,7 @@ function drawPieRichLabels(
   chartX: number, chartY: number, chartW: number, chartH: number,
   sliceOffsets: readonly number[],
   shapeRotationDeg: number,
+  room: DataLabelRect,
 ): void {
   const overrides = s.dataLabelOverrides ?? [];
   const overridesByIndex = indexPointOverrides(overrides);
@@ -555,7 +604,7 @@ function drawPieRichLabels(
     // labels even though the authored labels remain on their slices.
     const hasVisibleCalloutFill = labelBox?.fillHidden !== true
       && (labelBox?.fill != null || labelBox?.fillPaint != null);
-    if (hasVisibleCalloutFill) {
+    if (hasVisibleCalloutFill && (override?.position ?? def.position ?? 'bestFit') === 'bestFit') {
       calloutIndices.add(index);
     }
   }
@@ -564,13 +613,13 @@ function drawPieRichLabels(
   // callout or change the sibling's authored radial position.
   if (calloutIndices.size > 0) {
     drawPieCalloutLabels(
-      ctx, chart, def, s, cats, vals, total, cx2, cy2, outerR, innerR, startAngle,
+      ctx, chart, def, s, cats, vals, total, cx2, cy2, outerR, startAngle,
       font, ptToPx, plotX, plotW, plotY, plotH, chartX, chartY, chartW, chartH,
-      calloutIndices, overridesByIndex, sliceOffsets, shapeRotationDeg,
+      calloutIndices, overridesByIndex, shapeRotationDeg,
     );
   }
 
-  const outsideLabels: PieOutsideLabel[] = [];
+  const placed = new Map<number, DataLabelRect>();
   let angle = startAngle;
   for (let i = 0; i < vals.length; i++) {
     const slice = (vals[i] / total) * Math.PI * 2;
@@ -612,8 +661,7 @@ function drawPieRichLabels(
       seriesName: s.name,
       sourceValue: vals[i],
       percentRatio: vals[i] / total,
-      formatCode: ov?.formatCode ?? def.formatCode ?? s.valFormatCode ?? null,
-      formatSections: ov?.formatCode != null ? null : chartFormatSections(def),
+      ...sliceValueFormat(showPercent, ov, def, s.valFormatCode),
       percentFormatCode: ov?.formatCode ?? def.percentFormatCode ?? def.formatCode ?? '0%',
       percentFormatSections: ov?.formatCode != null ? null : chartFormatSections(def, 'percentFormat'),
       date1904: chart.date1904 ?? false,
@@ -626,8 +674,7 @@ function drawPieRichLabels(
     if (!text && !legendKey) continue;
     // A doughnut has no position (§21.2.2.48); Office centers its labels on the
     // ring, also where they are wider.
-    const pos = ov?.position ?? def.position ?? (innerR > 0.01 ? 'ctr' : 'bestFit');
-    const outside = pos === 'outEnd';
+    const pos = innerR > 0.01 ? 'ctr' : ov?.position ?? def.position ?? 'bestFit';
     const sizeHpt = ov?.fontSizeHpt ?? def.fontSizeHpt;
     const sizePx = chartTextFontSizePx(sizeHpt, ptToPx) ?? Math.max(8, outerR * 0.1);
     const bold = ov?.fontBold ?? def.fontBold;
@@ -639,104 +686,27 @@ function drawPieRichLabels(
     const rich = customRichDataLabelOptions(
       chart, ov, ptToPx, labelFont, bold ?? false, textStyle,
     );
-    // A centered marker belongs to the painted slice, including its explosion.
-    const automaticLabelR = pieInsideLabelRadius(pos, innerR, outerR)
-      + (pos === 'ctr' ? sliceOffsets[i] ?? 0 : 0);
+    // The label belongs to the painted slice, including its explosion.
+    const explosion = sliceOffsets[i] ?? 0;
+    const middle = explosion + (innerR + outerR) / 2;
     const chartBounds = { x: chartX, y: chartY, w: chartW, h: chartH };
-    if (ov?.manualLayout) {
-      ctx.font = `${textStyle.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${sizePx}px ${labelFont}`;
-      drawBoundedDataLabelText(
-        ctx,
-        label,
-        {
-          kind: 'point',
-          x: cx2 + Math.cos(midAngle) * automaticLabelR,
-          y: cy2 + Math.sin(midAngle) * automaticLabelR,
-          position: 'ctr',
-          office: true,
-        },
-        chartBounds,
-        sizePx,
-        fontColor ? `#${fontColor}` : '#fff',
-        ov.manualLayout,
-        chartBounds,
-        rich,
-        legendKey,
-        textStyle,
-        ptToPx,
-        mergeChartLabelBoxes(ov?.labelBox, def.labelBox),
-        shapeRotationDeg,
-      );
-      continue;
-    }
-    if (outside) {
-      ctx.font = `${textStyle.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${sizePx}px ${labelFont}`;
-      const richBlock = rich
-        ? resolveRichDataLabelBlock(ctx, rich, sizePx, fontColor ? `#${fontColor}` : '#333')
-        : null;
-      const lineHeight = sizePx * 1.15;
-      const fittedLines = richBlock ? [] : fitStyledDataLabelLines(
-        label, Math.max(0, chartW - sizePx), Math.max(0, chartH - sizePx),
-        lineHeight, value => ctx.measureText(value).width, textStyle,
-      );
-      if (rich && !richBlock) continue;
-      if (!richBlock && fittedLines.length === 0 && !legendKey) continue;
-      const textW = richBlock?.width ?? fittedLines.reduce(
-        (max, line) => Math.max(max, ctx.measureText(line).width), 0,
-      );
-      const textH = richBlock?.height
-        ?? (sizePx + Math.max(0, fittedLines.length - 1) * lineHeight);
-      const keyW = legendKey
-        ? (legendSwatchWidths([legendKey.entry], sizePx, ptToPx)[0] ?? 0)
-        : 0;
-      const keyH = legendKey ? legendSwatchHeight(legendKey.entry, sizePx, ptToPx) : 0;
-      outsideLabels.push(createPieOutsideLabel(
-        fittedLines, midAngle, cx2, cy2, outerR,
-        Math.min(keyW + (text ? LEGEND_SWATCH_TEXT_GAP : 0) + textW, Math.max(0, chartW - sizePx)),
-        Math.min(Math.max(keyH, textH), Math.max(0, chartH - sizePx)),
-        lineHeight, sizePx, bold ?? false,
-        fontColor ? `#${fontColor}` : '#333',
-        labelFont,
-        richBlock ?? undefined,
-        legendKey,
-        textStyle,
-        ptToPx,
-      ));
-      continue;
-    }
-    // ctr centers the label on the radial marker, including narrow slices;
-    // clipping to a wedge chord would hide their labels or force extra wrapping.
-    // The other automatic positions retain the bounded fallback above.
-    const labelR = automaticLabelR;
-    const lx2 = cx2 + Math.cos(midAngle) * labelR;
-    const ly2 = cy2 + Math.sin(midAngle) * labelR;
     ctx.font = `${textStyle.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${sizePx}px ${labelFont}`;
-    const tangentialCapacity = 2 * labelR * Math.sin(Math.min(Math.PI, Math.abs(slice)) / 2)
-      - sizePx;
-    const radialCapacity = innerR > 0.01
-      ? outerR - innerR - sizePx
-      : outerR - sizePx;
-    if (pos !== 'ctr' && (!(tangentialCapacity > 0) || !(radialCapacity > 0))) continue;
-    const sliceBounds = pos === 'ctr'
-      ? chartBounds
-      : dataLabelRectIntersection(
-        {
-          x: lx2 - tangentialCapacity / 2,
-          y: ly2 - radialCapacity / 2,
-          w: tangentialCapacity,
-          h: radialCapacity,
-        },
-        { x: plotX, y: plotY, w: plotW, h: plotH },
-      );
-    if (!sliceBounds) continue;
     drawBoundedDataLabelText(
       ctx,
       label,
-      { kind: 'point', x: lx2, y: ly2, position: 'ctr', office: pos === 'ctr' },
-      sliceBounds,
+      pos === 'ctr'
+        ? {
+            kind: 'point', x: cx2 + Math.cos(midAngle) * middle, y: cy2 + Math.sin(midAngle) * middle,
+            position: 'ctr', office: true,
+          }
+        : {
+            kind: 'slice', x: cx2, y: cy2, radius: outerR, angle: midAngle, sweep: slice, explosion,
+            position: pos, placed, room, office: true,
+          },
+      chartBounds,
       sizePx,
-      fontColor ? `#${fontColor}` : '#fff',
-      undefined,
+      fontColor ? `#${fontColor}` : pos === 'ctr' || pos === 'inEnd' ? '#fff' : '#333',
+      ov?.manualLayout,
       chartBounds,
       rich,
       legendKey,
@@ -746,233 +716,6 @@ function drawPieRichLabels(
       shapeRotationDeg,
     );
   }
-
-  drawPieOutsideLabels(ctx, outsideLabels, chartX, chartY, chartW, chartH);
-}
-
-/** Plain `<c:dLblPos val="outEnd">` label block. */
-interface PieOutsideLabel {
-  lines: string[];
-  rich?: RichDataLabelBlock;
-  legendKey?: DataLabelLegendKey;
-  boxW: number;
-  boxH: number;
-  unrotatedW: number;
-  unrotatedH: number;
-  textStyle: DataLabelTextStyle;
-  ptToPx: number;
-  lineHeight: number;
-  fontPx: number;
-  bold: boolean;
-  fontColor: string;
-  font: string;
-  cxBox: number;
-  cyBox: number;
-}
-
-function pointToRectDistance(
-  px: number, py: number,
-  rectCx: number, rectCy: number,
-  halfW: number, halfH: number,
-): number {
-  const dx = Math.max(Math.abs(rectCx - px) - halfW, 0);
-  const dy = Math.max(Math.abs(rectCy - py) - halfH, 0);
-  return Math.hypot(dx, dy);
-}
-
-/** Find the first point on a slice-midpoint ray whose complete visible label
- * rectangle clears the pie. This restores the release geometry without
- * reintroducing collision moves or their synthetic leader lines. */
-function outsideLabelRadialDistance(
-  midAngle: number,
-  outerR: number,
-  halfW: number,
-  halfH: number,
-  clearance: number,
-): number {
-  const ux = Math.cos(midAngle);
-  const uy = Math.sin(midAngle);
-  const target = outerR + clearance;
-  let low = 0;
-  let high = target + Math.hypot(halfW, halfH);
-  for (let i = 0; i < 32; i++) {
-    const mid = (low + high) / 2;
-    const distance = pointToRectDistance(0, 0, ux * mid, uy * mid, halfW, halfH);
-    if (distance >= target) high = mid;
-    else low = mid;
-  }
-  return high;
-}
-
-function createPieOutsideLabel(
-  lines: string[],
-  midAngle: number,
-  pieCx: number,
-  pieCy: number,
-  outerR: number,
-  boxW: number,
-  boxH: number,
-  lineHeight: number,
-  fontPx: number,
-  bold: boolean,
-  fontColor: string,
-  font: string,
-  rich?: RichDataLabelBlock,
-  legendKey?: DataLabelLegendKey,
-  textStyle: DataLabelTextStyle = {},
-  ptToPx = 1,
-): PieOutsideLabel {
-  const visibleRotated = rotatedDataLabelSize(
-    boxW, boxH, textStyle.textRotation, textStyle.textVerticalMode,
-  );
-  const insets = dataLabelInsets(textStyle, ptToPx);
-  const unrotatedW = boxW + insets.left + insets.right;
-  const unrotatedH = boxH + insets.top + insets.bottom;
-  const rotated = rotatedDataLabelSize(
-    unrotatedW, unrotatedH, textStyle.textRotation, textStyle.textVerticalMode,
-  );
-  boxW = rotated.w;
-  boxH = rotated.h;
-  // `outEnd` requires the visible label content, rather than only its anchor,
-  // to clear the pie. Keep the release-era radial geometry while leaving each
-  // label on its authored slice-midpoint ray; no collision movement means no
-  // synthetic leader line is introduced.
-  const distance = outsideLabelRadialDistance(
-    midAngle, outerR, visibleRotated.w / 2, visibleRotated.h / 2, fontPx * 0.5,
-  );
-  const cxBox = pieCx + Math.cos(midAngle) * distance;
-  const cyBox = pieCy + Math.sin(midAngle) * distance;
-  return {
-    lines, rich, legendKey,
-    boxW, boxH, unrotatedW, unrotatedH, textStyle, ptToPx,
-    lineHeight, fontPx, bold, fontColor, font,
-    cxBox, cyBox,
-  };
-}
-
-/** Paint automatic plain outEnd labels at their authored slice-midpoint anchors.
- * Rich callout labels retain their separate bounded collision/leader resolver. */
-function drawPieOutsideLabels(
-  ctx: CanvasRenderingContext2D,
-  labels: PieOutsideLabel[],
-  boundsX: number,
-  boundsY: number,
-  boundsW: number,
-  boundsH: number,
-): void {
-  if (labels.length === 0) return;
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(boundsX, boundsY, boundsW, boundsH);
-  ctx.clip();
-
-  for (const label of labels) {
-    const insets = dataLabelInsets(label.textStyle, label.ptToPx);
-    const rotated = rotatedDataLabelSize(
-      label.unrotatedW, label.unrotatedH,
-      label.textStyle.textRotation, label.textStyle.textVerticalMode,
-    );
-    const textCx = label.cxBox + (insets.left - insets.right) / 2;
-    const textCy = label.cyBox + (insets.top - insets.bottom) / 2;
-    const innerWidth = Math.max(0, label.unrotatedW - insets.left - insets.right);
-    const paintAlign = dataLabelCanvasTextAlign(label.textStyle, 'center');
-    const textAnchorX = paintAlign === 'left'
-      ? label.cxBox - label.unrotatedW / 2 + insets.left
-      : paintAlign === 'right'
-        ? label.cxBox + label.unrotatedW / 2 - insets.right
-        : textCx;
-    ctx.save();
-    if (rotated.radians !== 0) {
-      ctx.translate(label.cxBox, label.cyBox);
-      ctx.rotate(rotated.radians);
-      ctx.translate(-label.cxBox, -label.cyBox);
-    }
-    if (!label.legendKey) {
-      if (label.rich) {
-        paintRichDataLabelBlock(
-          ctx, label.rich, textAnchorX, textCy, paintAlign, 'middle', innerWidth,
-        );
-        ctx.restore();
-        continue;
-      }
-      ctx.font = `${label.textStyle.fontItalic ? 'italic ' : ''}${label.bold ? 'bold ' : ''}${label.fontPx}px ${label.font}`;
-      ctx.fillStyle = label.fontColor;
-      ctx.textAlign = paintAlign;
-      ctx.textBaseline = 'middle';
-      const baselineShift = (label.textStyle.fontBaseline ?? 0) * label.fontPx;
-      const firstY = textCy - ((label.lines.length - 1) * label.lineHeight) / 2 - baselineShift;
-      if (!(label.textStyle.fontPaintAuthored === true
-        && (label.textStyle.fontHidden === true || label.textStyle.fontColor == null))) {
-        for (let i = 0; i < label.lines.length; i++) {
-          ctx.fillText(label.lines[i], textAnchorX, firstY + i * label.lineHeight);
-        }
-      }
-      ctx.restore();
-      continue;
-    }
-    ctx.font = `${label.textStyle.fontItalic ? 'italic ' : ''}${label.bold ? 'bold ' : ''}${label.fontPx}px ${label.font}`;
-    const keyWidth = label.legendKey
-      ? (legendSwatchWidths([label.legendKey.entry], label.fontPx, label.legendKey.ptToPx)[0] ?? 0)
-      : 0;
-    const keyHeight = label.legendKey
-      ? legendSwatchHeight(label.legendKey.entry, label.fontPx, label.legendKey.ptToPx)
-      : 0;
-    const textWidth = label.rich?.width ?? label.lines.reduce(
-      (max, line) => Math.max(max, ctx.measureText(line).width), 0,
-    );
-    const gap = label.legendKey && (label.rich || label.lines.length > 0)
-      ? LEGEND_SWATCH_TEXT_GAP
-      : 0;
-    const contentWidth = keyWidth + gap + textWidth;
-    const contentLeft = textCx - contentWidth / 2;
-    if (label.legendKey) {
-      drawLegendSwatch(
-        ctx,
-        label.legendKey.entry.swatchStyle,
-        label.legendKey.entry.color,
-        contentLeft,
-        textCy - keyHeight / 2,
-        keyWidth,
-        keyHeight,
-        label.legendKey.entry.marker,
-        label.legendKey.entry.fillPaint,
-        label.legendKey.entry.outlinePaint,
-        label.legendKey.entry.outlineColor,
-        label.legendKey.entry.outlineWidthEmu,
-        label.legendKey.entry.outlineDash,
-        label.legendKey.entry.outlineCustomDash,
-        label.legendKey.entry.outlineCap,
-        label.legendKey.entry.outlineJoin,
-        label.legendKey.ptToPx,
-        label.legendKey.shapeRotationDeg,
-        label.legendKey.entry.directEffect,
-        label.legendKey.entry.fallbackEffect,
-        label.legendKey.entry.directEffectIndex,
-        label.legendKey.entry.fallbackEffectIndex,
-      );
-    }
-    if (label.rich) {
-      paintRichDataLabelBlock(
-        ctx, label.rich, contentLeft + keyWidth + gap, textCy, 'left', 'middle',
-      );
-      ctx.restore();
-      continue;
-    }
-    ctx.fillStyle = label.fontColor;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    const baselineShift = (label.textStyle.fontBaseline ?? 0) * label.fontPx;
-    const firstY = textCy - ((label.lines.length - 1) * label.lineHeight) / 2 - baselineShift;
-    if (!(label.textStyle.fontPaintAuthored === true
-      && (label.textStyle.fontHidden === true || label.textStyle.fontColor == null))) {
-      for (let i = 0; i < label.lines.length; i++) {
-        ctx.fillText(label.lines[i], contentLeft + keyWidth + gap, firstY + i * label.lineHeight);
-      }
-    }
-    ctx.restore();
-  }
-  ctx.restore();
 }
 
 /** One laid-out pie callout label: its wrapped text lines, box rectangle, the
@@ -1004,8 +747,6 @@ interface PieCalloutLabel {
   font: string;
   textStyle: DataLabelTextStyle;
   ptToPx: number;
-  /** An authored inside position keeps the box at its slice anchor. */
-  inside: boolean;
   /** Explicit per-point manual layout is never moved by the auto collision pass. */
   manualClip?: DataLabelRect;
 }
@@ -1027,7 +768,7 @@ function drawPieCalloutLabels(
   vals: number[],
   total: number,
   cx2: number, cy2: number,
-  outerR: number, innerR: number,
+  outerR: number,
   startAngle: number,
   font: string,
   ptToPx: number,
@@ -1035,7 +776,6 @@ function drawPieCalloutLabels(
   chartX: number, chartY: number, chartW: number, chartH: number,
   indices: ReadonlySet<number>,
   overridesByIndex: ReadonlyMap<number, ChartDataLabelOverride>,
-  sliceOffsets: readonly number[],
   shapeRotationDeg: number,
 ): void {
   const dataLabelLegendKey = createDataLabelLegendKeyResolver(chart, ptToPx);
@@ -1079,7 +819,6 @@ function drawPieCalloutLabels(
       : font;
     const fontColor = ov?.fontColor ? `#${ov.fontColor}` : (def.fontColor ? `#${def.fontColor}` : '#000');
     const box = mergeChartLabelBoxes(ov?.labelBox, seriesBox);
-    const position = ov?.position ?? def.position ?? 'bestFit';
 
     const label = effectiveDataLabelLabel({
       regionalFormat: chart.regionalFormat,
@@ -1092,8 +831,7 @@ function drawPieCalloutLabels(
       seriesName: s.name,
       sourceValue: vals[i],
       percentRatio: vals[i] / total,
-      formatCode: ov?.formatCode ?? def.formatCode ?? s.valFormatCode ?? null,
-      formatSections: ov?.formatCode != null ? null : chartFormatSections(def),
+      ...sliceValueFormat(showPercent, ov, def, s.valFormatCode),
       percentFormatCode: ov?.formatCode ?? def.percentFormatCode ?? def.formatCode ?? '0%',
       percentFormatSections: ov?.formatCode != null ? null : chartFormatSections(def, 'percentFormat'),
       date1904: chart.date1904 ?? false,
@@ -1161,7 +899,6 @@ function drawPieCalloutLabels(
     let cxBox = rimX + Math.cos(midAngle) * outGap;
     let cyBox = rimY + Math.sin(midAngle) * outGap;
     let manualClip: DataLabelRect | undefined;
-    let inside = false;
     if (ov?.manualLayout) {
       const manual = resolveDataLabelPlacement(
         { kind: 'point', x: cxBox, y: cyBox, position: 'ctr' },
@@ -1191,81 +928,13 @@ function drawPieCalloutLabels(
       cyBox = manual.rect.y + manual.rect.h / 2;
       leftSide = cxBox < cx2;
       manualClip = manual.clip;
-    } else if (position !== 'bestFit' && position !== 'outEnd') {
-      const labelR = pieInsideLabelRadius(position, innerR, outerR)
-        + (position === 'ctr' ? sliceOffsets[i] ?? 0 : 0);
-      const labelX = cx2 + Math.cos(midAngle) * labelR;
-      const labelY = cy2 + Math.sin(midAngle) * labelR;
-      const tangentialCapacity = 2 * labelR
-        * Math.sin(Math.min(Math.PI, Math.abs(slice)) / 2) - fontPx;
-      const radialCapacity = innerR > 0.01
-        ? outerR - innerR - fontPx
-        : outerR - fontPx;
-      const sliceBounds = position === 'ctr'
-        ? { x: boundsX, y: boundsY, w: boundsW, h: boundsH }
-        : dataLabelRectIntersection(
-          {
-            x: labelX - tangentialCapacity / 2,
-            y: labelY - radialCapacity / 2,
-            w: tangentialCapacity,
-            h: radialCapacity,
-          },
-          { x: boundsX, y: boundsY, w: boundsW, h: boundsH },
-        );
-      if (!sliceBounds) continue;
-      if (!rich) {
-        lines = fitStyledDataLabelLines(
-          label,
-          Math.max(0, sliceBounds.w - padLeft - padRight - keyW - keyGap),
-          Math.max(0, sliceBounds.h - padTop - padBottom),
-          lineH,
-          value => ctx.measureText(value).width,
-          textStyle,
-        );
-        if (lines.length === 0 && !legendKey) continue;
-        textW = lines.reduce((width, line) => Math.max(width, ctx.measureText(line).width), 0);
-        unrotatedW = keyW + keyGap + textW + padLeft + padRight;
-        unrotatedH = Math.max(keyH, lines.length > 0 ? lines.length * lineH - lineGap : 0)
-          + padTop + padBottom;
-        rotated = rotatedDataLabelSize(
-          unrotatedW, unrotatedH, textStyle.textRotation, textStyle.textVerticalMode,
-        );
-        boxW = rotated.w;
-        boxH = rotated.h;
-      } else {
-        boxW = Math.min(boxW, sliceBounds.w);
-        boxH = Math.min(boxH, sliceBounds.h);
-      }
-      const anchorPosition = position === 'inBase' || position === 'inEnd'
-        ? 'ctr'
-        : position;
-      const placement = resolveDataLabelPlacement(
-        { kind: 'point', x: labelX, y: labelY, position: anchorPosition },
-        sliceBounds,
-        { w: boxW, h: boxH },
-        fontPx,
-      );
-      if (!placement) continue;
-      cxBox = placement.textAlign === 'left'
-        ? placement.x + boxW / 2
-        : placement.textAlign === 'right'
-          ? placement.x - boxW / 2
-          : placement.x;
-      cyBox = placement.textBaseline === 'top'
-        ? placement.y + boxH / 2
-        : placement.textBaseline === 'bottom'
-          ? placement.y - boxH / 2
-          : placement.y;
-      leftSide = cxBox < cx2;
-      manualClip = placement.clip;
-      inside = true;
     }
 
     labels.push({
       lines, rich: rich ?? undefined, legendKey, lineHeight: lineH, midAngle, rimX, rimY,
       boxW, boxH, unrotatedW, unrotatedH, cxBox, cyBox,
       leftSide, fontColor, box, fontPx, bold, font: labelFont, textStyle, ptToPx,
-      inside, manualClip,
+      manualClip,
     });
   }
 
@@ -1385,7 +1054,7 @@ function drawPieCalloutLabels(
     const dx = edgeX - l.rimX;
     const dy = edgeY - l.rimY;
     const dist = Math.hypot(dx, dy);
-    if (!l.inside && def.showLeaderLines && leader.hidden !== true
+    if (def.showLeaderLines && leader.hidden !== true
       && (leader.paintAuthored !== true || leader.color != null)
       && dist > l.fontPx * 0.9) {
       ctx.beginPath();
@@ -1600,12 +1269,4 @@ function paintClassicPiePointOutline(
     false,
   )) ctx.stroke();
   ctx.restore();
-}
-
-function dataLabelRectIntersection(a: DataLabelRect, b: DataLabelRect): DataLabelRect | null {
-  const x = Math.max(a.x, b.x);
-  const y = Math.max(a.y, b.y);
-  const right = Math.min(a.x + a.w, b.x + b.w);
-  const bottom = Math.min(a.y + a.h, b.y + b.h);
-  return right > x && bottom > y ? { x, y, w: right - x, h: bottom - y } : null;
 }

@@ -170,6 +170,17 @@ describe('pie-of-pie geometry (PowerPoint control exports)', () => {
     expect(slices[4]!.start).toBeCloseTo(slices[0]!.start);
   });
 
+  // Type, gap, second size and radius of the first pie, chart of 213 x 134 pt.
+  it.each([
+    ['pie', 0, 75, 54.6], ['pie', 100, 75, 42.5], ['pie', 500, 75, 22.5], ['pie', 100, 5, 56],
+    ['pie', 100, 200, 27.3], ['bar', 0, 75, 56], ['bar', 200, 75, 51], ['bar', 100, 200, 28],
+  ] as const)('has the radius of PowerPoint: %s, gap %i, second size %i', (type, gap, size, radius) => {
+    const { slices } = record(
+      ofPieChart({ type, gapWidthPercent: gap, secondPieSizePercent: size }), { x: 0, y: 0, w: 213, h: 134 },
+    );
+    expect(Math.abs(slices[0]!.r - radius)).toBeLessThan(0.1);
+  });
+
   it.each([0, 100, 500])('spaces and centres the two pies for a gap of %i-percent', gap => {
     const { slices } = record(ofPieChart({ gapWidthPercent: gap }));
     const main = slices[0]!;
