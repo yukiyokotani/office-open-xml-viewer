@@ -1215,7 +1215,8 @@ fn retain_revisions(
             }
             continue;
         };
-        if revision.kind == "deletion"
+        if formatting.final_view
+            && revision.kind == "deletion"
             && matches!(
                 &paragraph.runs[index],
                 DocRun::Break {
@@ -1224,9 +1225,14 @@ fn retain_revisions(
                 }
             )
         {
-            // The shared splitter turns the break into a body-level break
-            // before any view is chosen, for a DOCX as well.
-            crate::rejection::approximated("Word deleted page or column break kept", ());
+            // The shared splitter turns the break into a body-level break,
+            // which no view can hide. The model has one body, so it follows
+            // the view the document asks for: a caller that asks for the
+            // other one sees no break here, or in a document that prints its
+            // changes sees the deleted break in the final view.
+            crate::rejection::approximated("Word deleted page or column break left out", ());
+            paragraph.runs.truncate(index);
+            return Ok(());
         }
         while paragraph.run_revisions.len() < index {
             budget.push(&mut paragraph.run_revisions, None)?;

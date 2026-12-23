@@ -79,6 +79,10 @@ pub(super) fn build(
             ..DocumentSettings::default()
         },
     });
+    facts.formatting.final_view = !facts
+        .document_settings
+        .as_ref()
+        .is_some_and(|settings| settings.revision_markup.in_print);
     let document_typography_settings = Some(DocumentTypographySettingsWire {
         normal_style_font_size_pt: facts.formatting.direct_normal_style_font_size_pt()?,
         default_paragraph_style_id: None,
@@ -4448,6 +4452,45 @@ mod field_revision_tests {
                 ("deletion", "whole")
             ]
         );
+    }
+
+    /// A deleted break ends no page in a document whose changes are not
+    /// printed. One that prints them shows the text as it was.
+    #[test]
+    fn a_deleted_break_follows_the_view_of_the_document() {
+        let blocks = |text: &str, chpx: &[u8], in_print: bool| {
+            let source = marked_source(&[(text, chpx), ("after\r", &[])]);
+            let mut dop = super::tests::default_note_dop();
+            dop[7] |= u8::from(in_print) << 4;
+            let result =
+                super::super::with_acquired_doc(&CompoundFile::open(&source).unwrap(), |mut f| {
+                    f.document_settings = super::super::settings::from_dop(&dop)?;
+                    super::build(f, 1024 * 1024)
+                })
+                .unwrap();
+            assert_eq!(result.revision_markup.in_print, in_print);
+            let body = result.document.body;
+            body.iter()
+                .map(|block| match block {
+                    BodyElement::Paragraph(p) => {
+                        assert!(p.run_revisions.len() <= p.runs.len());
+                        p.runs.len()
+                    }
+                    BodyElement::PageBreak { .. } => 100,
+                    BodyElement::ColumnBreak { .. } => 200,
+                    _ => unreachable!(),
+                })
+                .collect::<Vec<_>>()
+        };
+        for (character, block) in [("\u{c}", 100), ("\u{e}", 200)] {
+            assert_eq!(blocks(character, &[], false), [block, 1]);
+            assert_eq!(blocks(character, INSERTED, false), [block, 1]);
+            assert_eq!(blocks(character, DELETED, false), [1]);
+            assert_eq!(blocks(character, DELETED, true), [block, 1]);
+        }
+        // Alone in its paragraph, and beside deleted text.
+        assert_eq!(blocks("\u{c}\r", DELETED, false), [0, 1]);
+        assert_eq!(blocks("a\u{c}", DELETED, false), [2]);
     }
 
     /// The label of a paragraph whose mark alone is inserted is a mark of the
