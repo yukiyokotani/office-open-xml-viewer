@@ -305,3 +305,53 @@ describe('labels beyond the axis range (§21.2.2.180)', () => {
     expect(shown(labelled('clusteredBar', [values], 'outEnd', range), values)).toEqual([-40, -50, -60]);
   });
 });
+
+describe('unit of a horizontal axis with labels', () => {
+  const auto = { valMin: null, valMax: null } as Partial<ChartModel>;
+  const secondary = (formatCode: string) => ({
+    ...auto, secondaryCatAxis: { formatCode, hidden: false, position: 't' },
+    secondaryValAxis: { hidden: false, position: 'r' },
+  });
+  it.each([
+    ['horizontal bars', (formatCode: string) => chart('clusteredBarH', [series()], { ...auto, valAxisFormatCode: formatCode })],
+    ['the X axis of a scatter chart', (formatCode: string) => chart('scatter', [series({
+      categories: ['0', '20', '45', '70', '95'],
+    })], { ...auto, catAxisFormatCode: formatCode })],
+    ['the second X axis of a scatter chart', (formatCode: string) => chart('scatter', [
+      series({ categories: ['1', '2', '3', '4', '5'] }),
+      series({ categories: ['0', '20', '45', '70', '95'], useSecondaryAxis: true }),
+    ], secondary(formatCode) as unknown as Partial<ChartModel>)],
+  ])('depends on the width of the labels of %s', (_name, make) => {
+    const ticks = (formatCode: string, pattern: RegExp): Text[] => render(make(formatCode)).texts
+      .filter(({ text }) => pattern.test(text)).sort((a, b) => a.x - b.x);
+    const narrow = ticks('0"x"', /^\d+x$/), wide = ticks('0.00000000"x"', /^\d+\.0{8}x$/);
+    expect(narrow.map(({ text }) => parseFloat(text))).toEqual([0, 20, 40, 60, 80, 100]);
+    expect(wide.map(({ text }) => parseFloat(text))).toEqual([0, 50, 100]);
+    // The labels are centred on their ticks.
+    expect(wide[2].x - wide[1].x).toBeGreaterThanOrEqual(wide[2].text.length * 6);
+  });
+
+  // Excel keeps the unit of the same chart with short names.
+  it('does not depend on the length of the category names', () => {
+    const ticks = (categories: string[]): Text[] => render(chart('clusteredBarH', [series()], {
+      ...auto, categories, valAxisFormatCode: '0"x"',
+    })).texts.filter(({ text }) => /^\d+x$/.test(text)).sort((a, b) => a.x - b.x);
+    const short = ticks(['A', 'B', 'C', 'D', 'E']);
+    const long = ticks(['A long name of a category', 'B', 'C', 'D', 'E']);
+    expect(long[1].x - long[0].x).toBeLessThan((short[1].x - short[0].x) * 0.8);
+    expect(long.map(({ text }) => text)).toEqual(short.map(({ text }) => text));
+  });
+
+  it('keeps the labels apart in a narrow plot whose place the file states', () => {
+    const { texts } = render(chart('clusteredBarH', [series({ values: [3400000, 1200000, 900000, 2100000, 600000] })], {
+      ...auto, valAxisFormatCode: '#,##0',
+      plotAreaManualLayout: { layoutTarget: 'inner', xMode: 'edge', yMode: 'edge', x: 0.3, y: 0.1, w: 0.5, h: 0.7 },
+    } as Partial<ChartModel>));
+    const labels = texts.filter(({ text }) => /^(0|[\d,]+000)$/.test(text)).sort((a, b) => a.x - b.x);
+    expect(labels.length).toBeGreaterThan(1);
+    // The labels are centred on their ticks, 6 px per character.
+    for (let i = 1; i < labels.length; i++) {
+      expect(labels[i].x - labels[i - 1].x).toBeGreaterThanOrEqual((labels[i].text.length + labels[i - 1].text.length) * 3);
+    }
+  });
+});

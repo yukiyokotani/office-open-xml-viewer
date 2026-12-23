@@ -65,14 +65,30 @@ export function markerChartTypeForPlotGroup(
   return group.kind;
 }
 
+const barsAreHorizontal = (chart: ChartModel, group: ChartPlotGroup): boolean =>
+  (group.barDirection ?? (chart.chartType.endsWith('H') ? 'bar' : 'col')) === 'bar';
+
+/** PowerPoint control exports (two-axis-titles-r1, chart-2332-columns2): columns
+ * of any grouping on the second axis pair keep their own categories, gap and
+ * overlap beside columns on the first pair, also with a line on either pair. No
+ * control has an area, dates, a reversed first category axis or no columns on
+ * the first pair. */
+const columnsStandOnTwoAxisPairs = (chart: ChartModel): boolean => {
+  const groups = chart.plotGroups?.filter(group => group.seriesCount > 0) ?? [];
+  return chart.catAxisIsDate !== true && chart.catAxisOrientation !== 'maxMin'
+    && groups.every(group => group.kind === 'line' || (group.kind === 'bar' && !barsAreHorizontal(chart, group)))
+    && groups.some(group => group.kind === 'bar' && group.categoryAxis === 'primary');
+};
+
 /** Whether a group has a category scale of its own. PowerPoint control export:
  * an area hangs from a secondary category axis that crosses at the maximum.
- * No control has a stacked area or columns there. */
+ * No control has a stacked area there. */
 export function usesVisibleSecondaryCategories(
   chart: ChartModel,
   group: ChartPlotGroup | undefined,
 ): boolean {
   return (group?.kind === 'line'
+      || (group?.kind === 'bar' && columnsStandOnTwoAxisPairs(chart))
       || (group?.kind === 'area' && (group.grouping ?? 'standard') === 'standard'))
     && group.categoryAxis === 'secondary'
     && group.valueAxis === 'secondary'
@@ -88,8 +104,9 @@ export function usesVisibleSecondaryCategories(
 /** Legend entries keep the file order while all groups share one axis pair.
  * With a group on a secondary value axis they are listed area, column, line,
  * in file order within a family (PowerPoint control exports of columns; beside
- * horizontal bars it is inferred). The horizontal bars of the primary axis pair
- * come before those of the second one (Word, PowerPoint and Excel). */
+ * horizontal bars it is inferred). The bars of the primary axis pair come before
+ * those of a second one: horizontal bars in Word, PowerPoint and Excel, columns
+ * on a visible second category axis in PowerPoint. */
 export function legendFollowsFamilyOrder(chart: ChartModel): boolean {
   const groups = (chart.plotGroups ?? []).filter(group => group.seriesCount > 0);
   return groups.every(({ kind }) => kind === 'area' || kind === 'bar' || kind === 'line')
@@ -192,8 +209,7 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
     group.kind === 'scatter' || group.kind === 'bubble'
     || (group.kind === 'bar' && barRoute && resolvedByPosition);
   const primaryCategoryCount = chartCategories(chart).length;
-  const horizontalBars = groups.some(group => group.kind === 'bar'
-    && (group.barDirection ?? (chart.chartType.endsWith('H') ? 'bar' : 'col')) === 'bar');
+  const horizontalBars = groups.some(group => group.kind === 'bar' && barsAreHorizontal(chart, group));
   const sharesCategories = chart.secondaryCatAxis?.hidden === true
     && (chart.secondaryCatAxis.orientation ?? 'minMax') === 'minMax'
     && (chart.catAxisOrientation ?? 'minMax') === 'minMax'
@@ -309,8 +325,8 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
   // group stacks by itself, and the groups of one family are painted in file
   // order. Outside the rule:
   // - horizontal bars, which draw only the one line group of `bar-combo`;
-  // - a column or stacked area group on a visible secondary category axis
-  //   (`usesVisibleSecondaryCategories`).
+  // - a stacked area group on a visible secondary category axis, or columns there
+  //   without columns on the primary one (`usesVisibleSecondaryCategories`).
   if ([...kinds].every(kind => kind === 'bar' || kind === 'area' || kind === 'line')) {
     if (horizontalBars || !groups.every(group => onPrimaryCategories(group)
         || usesVisibleSecondaryCategories(chart, group))) return 'unsupported';

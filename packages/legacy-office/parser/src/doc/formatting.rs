@@ -123,6 +123,10 @@ pub struct Formatting<'a> {
     pub unsupported_piece_properties: bool,
     pub missing_tables: bool,
     pub unsupported_table_properties: bool,
+    /// The document is shown without its tracked changes unless the caller
+    /// asks for them (MS-DOC 2.7.2 DopBase fRMPrint is 0), so a deleted page
+    /// or column break and a deleted section end are left out.
+    pub(in crate::doc) final_view: bool,
     /// No HTML block has margins or borders of its own (see `html_blocks`).
     plain_html_blocks: bool,
     /// MS-DOC 2.5.6 fcSttbfRMark/lcbSttbfRMark: raw SttbfRMark (revision
@@ -178,6 +182,7 @@ impl<'a> Formatting<'a> {
             unsupported_piece_properties: false,
             missing_tables,
             unsupported_table_properties: false,
+            final_view: false,
             plain_html_blocks: super::html_blocks::are_plain(word, table),
             // FibRgFcLcb97 entry 51 (0x9A + 51 * 8).
             revision_authors: fkp::table_part(word, table, 0x232).ok().into(),
@@ -1333,6 +1338,7 @@ mod tests {
             unsupported_piece_properties: false,
             missing_tables: true,
             unsupported_table_properties: false,
+            final_view: false,
             plain_html_blocks: false,
             revision_authors: Some(&[][..]).into(),
         }

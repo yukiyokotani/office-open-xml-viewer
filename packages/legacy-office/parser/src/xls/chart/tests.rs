@@ -144,9 +144,11 @@ fn no_decode(_: &[u8]) -> Option<super::super::styles::ChartFont> {
 
 fn palette() -> Palette<'static> {
     Palette {
+        date1904: false,
         format_record: &|ifmt| (ifmt == 164).then(|| "0.0\"x\"".into()),
         source_format: &|_| None,
         point_formats: &|_, _| Vec::new(),
+        hides: &|_, _, _| false,
         global_font: &no_font,
         decode_font: &no_decode,
         global_font_count: 0,
@@ -379,6 +381,26 @@ fn shape_xml_is_used_only_when_its_checksum_matches_the_biff_formats() {
         let model = project(&raw, &palette(), &|_| None).unwrap();
         assert_eq!(model.series[0].color.as_deref(), Some(expected));
     }
+}
+
+#[test]
+fn an_automatic_series_color_follows_the_number_in_its_data_format() {
+    let mut data = checksum::line_properties(&line_format(0, 0, 8))
+        .unwrap()
+        .to_vec();
+    let area = area_format(0, 10);
+    data.extend(checksum::interior_properties(&area, &area).unwrap());
+    let mut owned = bar_chart(true, Some((checksum::crc(&data), "")));
+    let at = owned.iter().position(|r| r.0 == 0x1006).unwrap();
+    // The first series of the file has the color of the second one (iss 1).
+    owned[at] = record(0x1006, u16s(&[0xffff, 0, 1, 0]));
+    let raw = read(&as_records(&owned)).unwrap();
+    let palette = Palette {
+        theme: std::array::from_fn(|index| Some(format!("00000{}", index % 10))),
+        ..palette()
+    };
+    let model = project(&raw, &palette, &|_| None).unwrap();
+    assert_eq!(model.series[0].color.as_deref(), Some("000005"));
 }
 
 #[test]
@@ -1104,9 +1126,71 @@ fn radar_keeps_the_gridlines_and_the_value_axis_line() {
         assert_eq!(automatic, (Some(true), Some(true), black(), false));
         assert!(model(group, line_format(5, 0, 8), false).3);
     }
-    // Other charts keep the lines of the shared renderer.
+    // Other charts keep the axis line of the shared renderer.
     let bar = model(0x1017, line_format(0, 4, 10), true);
-    assert_eq!(bar, (None, None, None, false));
+    assert_eq!(bar, (Some(true), Some(true), None, false));
+}
+
+#[test]
+fn an_axis_has_the_gridlines_that_its_records_state() {
+    // The records of the two axes, `None` for no gridlines.
+    let model = |category: Option<Vec<(u16, Vec<u8>)>>, value: Option<Vec<(u16, Vec<u8>)>>| {
+        let mut owned = formatted_chart([None, None]);
+        let axes: Vec<usize> = (0..owned.len()).filter(|i| owned[*i].0 == 0x101d).collect();
+        for (at, lines) in [(axes[1], value), (axes[0], category)] {
+            owned.splice(at + 2..at + 2, lines.into_iter().flatten());
+        }
+        project_formats(&owned, &|_| None)
+    };
+    let line = |id: u16, format: Vec<u8>| [record(0x1021, u16s(&[id])), record(0x1007, format)];
+    let none = model(None, None);
+    assert_eq!(none.cat_axis_major_gridlines, Some(false));
+    assert_eq!(none.val_axis_major_gridlines, Some(false));
+
+    // LineFormat alone: color and dash. Shape XML: these and the width.
+    let grey = line_format(1, 0, 22);
+    let valid = checksum::crc(&checksum::line_properties(&grey).unwrap());
+    let xml = r#"<a:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ln w="9525"><a:solidFill><a:srgbClr val="CCCCCC"/></a:solidFill><a:prstDash val="sysDot"/></a:ln></a:spPr>"#;
+    let styled = |xml: &str| {
+        let mut lines = line(1, grey.clone()).to_vec();
+        lines.push(record(0x08a4, shape_props(1, valid, xml)));
+        lines
+    };
+    let both = [
+        line(1, line_format(0, 0, 10)),
+        line(2, line_format(2, 0, 10)),
+    ]
+    .concat();
+    let drawn = model(Some(styled(xml)), Some(both));
+    let text = |value: &str| Some(value.to_string());
+    assert_eq!(drawn.cat_axis_major_gridlines, Some(true));
+    assert_eq!(drawn.cat_axis_minor_gridlines, Some(false));
+    assert_eq!(drawn.cat_axis_gridline_color, text("CCCCCC"));
+    assert_eq!(drawn.cat_axis_gridline_width_emu, Some(9525));
+    assert_eq!(drawn.cat_axis_gridline_dash, text("sysDot"));
+    assert_eq!(drawn.val_axis_major_gridlines, Some(true));
+    assert_eq!(drawn.val_axis_gridline_color, text("FF0000"));
+    assert_eq!(drawn.val_axis_gridline_dash, None);
+    assert_eq!(drawn.val_axis_minor_gridlines, Some(true));
+    assert_eq!(drawn.val_axis_minor_gridline_dash, text("dot"));
+
+    let both = [
+        line(1, line_format(3, 0, 10)),
+        line(2, line_format(4, 0, 10)),
+    ]
+    .concat();
+    let drawn = model(None, Some(both));
+    assert_eq!(drawn.val_axis_gridline_dash, text("dashDot"));
+    assert_eq!(drawn.val_axis_minor_gridline_dash, text("lgDashDotDot"));
+
+    // An empty stream is an automatic line, whatever LineFormat holds.
+    let automatic = model(Some(styled("")), None);
+    assert_eq!(automatic.cat_axis_major_gridlines, Some(true));
+    assert_eq!(automatic.cat_axis_gridline_color, None);
+    assert_eq!(automatic.cat_axis_gridline_dash, None);
+    // A line without paint is not drawn.
+    let hidden = model(Some(line(1, line_format(5, 0, 8)).to_vec()), None);
+    assert_eq!(hidden.cat_axis_major_gridlines, Some(false));
 }
 
 /// Set fUnlinkedIfmt and ifmt of the series' BRAI for `part`.
@@ -1306,6 +1390,38 @@ fn data_labels_take_the_format_of_their_text() {
     );
 }
 
+/// The labels of 64 points name one FORMAT record of 64 KiB. The copies count
+/// against the budget one by one, not when all of them are made.
+#[test]
+fn data_label_formats_are_charged_as_they_are_copied() {
+    let mut owned = formatted_chart([None, None]);
+    let at = owned.iter().position(|r| r.0 == 0x1007).unwrap();
+    owned.insert(at, record(0x100c, u16s(&[1])));
+    let at = owned.iter().position(|r| r.0 == 0x1065).unwrap() - 1;
+    let texts: Vec<_> = (0..64)
+        .flat_map(|point| label_text(point, (true, 164)))
+        .collect();
+    owned.splice(at..at, texts);
+    let copies = std::cell::Cell::new(0);
+    let format_record = |ifmt: u16| {
+        copies.set(copies.get() + usize::from(ifmt == 164));
+        (ifmt == 164).then(|| "0".repeat(64 * 1024))
+    };
+    let palette = Palette {
+        format_record: &format_record,
+        ..palette()
+    };
+    let error = super::project::project_bounded(
+        &read(&as_records(&owned)).unwrap(),
+        &palette,
+        &|_| Ok(None),
+        &std::cell::Cell::new(1024 * 1024),
+    )
+    .unwrap_err();
+    assert!(error.starts_with("LEGACY_RESOURCE_LIMIT:"), "{error}");
+    assert!(copies.get() <= 16, "{} copies", copies.get());
+}
+
 /// `formatted_chart` whose category axis holds `records`.
 fn category_axis_model(records: &[(u16, Vec<u8>)]) -> ooxml_common::chart::ChartModel {
     let mut owned = formatted_chart([Some(14), None]);
@@ -1370,18 +1486,105 @@ fn category_axis_takes_its_direction_and_the_side_of_the_value_axis() {
     assert_eq!(project_flags(1 | 4, &date), (max_min(), None));
 }
 
+/// The CrtMlFrt that Excel writes after AxcExt: a token for each automatic
+/// unit, in between the format of the labels (tag 0x64).
+fn date_tokens(major: bool, minor: bool, base: bool) -> (u16, Vec<u8>) {
+    let double = |tag: u16| [u16s(&[3, tag, 0, 0]), 1f64.to_le_bytes().to_vec()].concat();
+    let mut chain = u16s(&[0, 4]);
+    for (tag, _) in [(0x53, major), (0x54, minor)].iter().filter(|(_, on)| *on) {
+        chain.extend(double(*tag));
+    }
+    if base {
+        chain.extend(u16s(&[6, 0x5f, 0x60]));
+    }
+    chain.extend(u16s(&[5, 0x64, 2, 0, 0x6d, 0x6d]));
+    if major {
+        chain.extend(u16s(&[6, 0x6a, 0x60]));
+    }
+    chain.extend(u16s(&[0, 0]));
+    let mut data = u16s(&[0x089e, 0, 0, 0, 0, 0]);
+    data.extend((chain.len() as u32).to_le_bytes());
+    data.extend(chain);
+    record(0x089e, data)
+}
+
 #[test]
-fn date_axis_keeps_one_label_per_category() {
+fn scatter_x_axis_takes_its_direction_and_the_side_of_the_y_axis() {
+    for bubbles in [0, 1] {
+        for (flags, reversed, max) in [(0, false, false), (0x40, true, false), (0xc0, true, true)] {
+            let mut range = vec![0; 40];
+            range.extend(u16s(&[0x011f | flags]));
+            let mut owned = bar_chart(true, None);
+            let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+            owned[at] = record(0x101b, u16s(&[100, 1, bubbles]));
+            let at = owned.iter().position(|r| r.0 == 0x1014).unwrap();
+            let x_axis = [
+                record(0x101d, vec![0; 18]),
+                record(0x1033, vec![]),
+                record(0x101f, range),
+                record(0x1034, vec![]),
+            ];
+            owned.splice(at..at, x_axis);
+            let model =
+                project(&read(&as_records(&owned)).unwrap(), &palette(), &|_| None).unwrap();
+            assert_eq!(
+                model.cat_axis_orientation,
+                reversed.then(|| "maxMin".into())
+            );
+            assert_eq!(model.val_axis_crosses, max.then(|| "max".into()));
+            assert_eq!(model.val_axis_orientation, None);
+        }
+    }
+}
+
+#[test]
+fn a_date_axis_has_the_units_that_are_not_automatic() {
+    // catMin, catMax, catMajor, duMajor, catMinor, duMinor, duBase.
+    let ext = |fields: [u16; 7], flags: u16| {
+        record(0x1062, u16s(&[&fields[..], &[43_851, flags]].concat()))
+    };
     let range = record(0x1020, u16s(&[1, 2, 3, 1]));
-    // The all-automatic date axis Excel writes, then an authored interval.
-    for flags in [0xff, 0x53] {
-        let model = category_axis_model(&[range.clone(), axc_ext(2, flags)]);
+    let units = |records: &[(u16, Vec<u8>)]| {
+        let model = category_axis_model(&[std::slice::from_ref(&range), records].concat());
+        assert_eq!(model.cat_axis_is_date, Some(true));
         assert_eq!(model.cat_axis_tick_label_skip, None);
         assert_eq!(model.cat_axis_tick_mark_skip, None);
-        assert_eq!(model.cat_axis_is_date, None);
-        assert_eq!(model.cat_axis_format_code.as_deref(), Some("m/d/yy"));
         assert_eq!(model.categories, ["45000", "45001"]);
-    }
+        (
+            model
+                .cat_axis_major_unit
+                .zip(model.cat_axis_major_time_unit),
+            model
+                .cat_axis_minor_unit
+                .zip(model.cat_axis_minor_time_unit),
+            model.cat_axis_base_time_unit,
+            (model.cat_axis_min, model.cat_axis_max),
+        )
+    };
+    let step = |count, unit: &str| Some((count, unit.to_string()));
+    let none = (None, None);
+    // Excel writes the same AxcExt for an automatic interval of 7 days and for
+    // a fixed one; the tokens differ.
+    let weekly = [43_851, 43_950, 7, 0, 1, 0, 0];
+    let automatic = units(&[ext(weekly, 0xd3), date_tokens(true, true, true)]);
+    assert_eq!(automatic, (None, None, None, none));
+    let fixed = units(&[ext(weekly, 0xd3), date_tokens(false, true, true)]);
+    assert_eq!(fixed, (step(7.0, "days"), None, None, none));
+    // The flags count where a writer sets them.
+    assert_eq!(units(&[ext(weekly, 0xff)]), (None, None, None, none));
+    let both = units(&[ext([0, 0, 1, 1, 7, 0, 0], 0xd3)]);
+    let days = Some("days".to_string());
+    assert_eq!(both, (step(1.0, "months"), step(7.0, "days"), days, none));
+
+    // Fixed bounds count the base unit, days or months.
+    let tokens = date_tokens(true, true, true);
+    let bounds = (Some(43_862.0), Some(43_921.0));
+    let axis = units(&[ext([43_862, 43_921, 7, 0, 1, 0, 0], 0xd0), tokens]);
+    assert_eq!(axis, (None, None, None, bounds));
+    let tokens = date_tokens(true, true, false);
+    let bounds = (Some(43_831.0), Some(43_922.0));
+    let axis = units(&[ext([1440, 1443, 1, 1, 1, 1, 1], 0xd0), tokens]);
+    assert_eq!(axis, (None, None, Some("months".to_string()), bounds));
 }
 
 /// Office gives every label of a date axis the format of the source, and the
@@ -1439,4 +1642,297 @@ fn secondary_category_axis_does_not_set_the_primary_intervals() {
     assert_eq!(model.cat_axis_tick_mark_skip, None);
     assert_eq!(model.cat_axis_orientation, None);
     assert_eq!(model.val_axis_crosses, None);
+}
+
+fn leveled_chart(
+    cache: bool,
+    categories: ((u16, u16), (u16, u16)),
+    values: ((u16, u16), (u16, u16)),
+    cell: fn(u16, u16) -> Option<Cached>,
+    single_level: Option<u8>,
+) -> ooxml_common::chart::ChartModel {
+    leveled_chart_with(cache, categories, values, cell, single_level, &palette())
+}
+
+/// A bar chart whose categories cover the cells `rows` x `columns` of sheet 0,
+/// with values in `values`, read against these cells (row, column).
+fn leveled_chart_with(
+    cache: bool,
+    (rows, columns): ((u16, u16), (u16, u16)),
+    values: ((u16, u16), (u16, u16)),
+    cell: fn(u16, u16) -> Option<Cached>,
+    single_level: Option<u8>,
+    palette: &Palette<'_>,
+) -> ooxml_common::chart::ChartModel {
+    let area = |rows: (u16, u16), columns: (u16, u16)| {
+        let ends = [columns.0 | 0xc000, columns.1 | 0xc000];
+        [vec![0x3b], u16s(&[0, rows.0, rows.1, ends[0], ends[1]])].concat()
+    };
+    let mut owned = bar_chart(cache, None);
+    for record in owned.iter_mut().filter(|r| r.0 == 0x1051) {
+        match record.1[0] {
+            1 => record.1 = brai(1, Some(area(values.0, values.1))),
+            2 => record.1 = brai(2, Some(area(rows, columns))),
+            _ => {}
+        }
+    }
+    // As in Excel's cache: the texts of a point, the innermost first, joined.
+    // The unit stands for the number format of the cells.
+    let labels = owned.iter_mut().filter(|r| r.0 == 0x0204);
+    for (point, label) in (0u16..).zip(labels) {
+        let texts = (columns.0..=columns.1).rev();
+        let texts = texts.filter_map(|column| {
+            Some(match cell(rows.0 + point, column)? {
+                Cached::Text(text) => text,
+                Cached::Number(number) => format!("{number} kg"),
+            })
+        });
+        let text = texts.collect::<Vec<_>>().join("\n");
+        label.1 = u16s(&[point, 0, 0, text.len() as u16]);
+        label.1.push(0);
+        label.1.extend(text.bytes());
+    }
+    insert_axes(&mut owned, [None, None]);
+    // ShtProps.fPlotVisOnly, as in every chart of Excel by default.
+    let begin = owned.iter().position(|r| r.0 == 0x1033).unwrap();
+    owned.insert(begin + 1, record(0x1044, u16s(&[2, 0])));
+    if let Some(on) = single_level {
+        // CrtMlFrt: FrtHeader, cb, xmltkParent 4, XmlTkNoMultiLvlLbl.
+        let mut data = u16s(&[0x089e, 0, 0, 0, 0, 0, 10, 0, 0, 4, 2, 0x2e]);
+        data.extend([on, 0, 0, 0, 0, 0]);
+        let axis = owned.iter().position(|r| r.0 == 0x101d).unwrap() + 2;
+        owned.insert(axis, record(0x089e, data));
+    }
+    let references = move |rgce: &[u8]| {
+        let (_, rows, columns, _) = super::reference_token(rgce)?;
+        let cells = (rows.0..=rows.1).flat_map(|r| (columns.0..=columns.1).map(move |c| (r, c)));
+        Some(cells.map(|(r, c)| cell(r, c)).collect())
+    };
+    let raw = read(&as_records(&owned)).unwrap();
+    project(&raw, palette, &references).unwrap()
+}
+
+/// Smoker, Male, 25; (empty), Female, 24; Non-smoker, Male, 23; (empty), Female, 22.
+fn leveled_cell(point: u16, level: u16) -> Option<Cached> {
+    let text = match (point, level) {
+        (0, 0) => "Smoker",
+        (2, 0) => "Non-smoker",
+        (0 | 2, 1) => "Male",
+        (1 | 3, 1) => "Female",
+        (_, 2) => return Some(Cached::Number(f64::from(25 - point))),
+        _ => return None,
+    };
+    Some(Cached::Text(text.into()))
+}
+
+#[test]
+fn a_category_range_of_several_columns_or_rows_gives_levels() {
+    let inner = ["Male", "Female", "Male", "Female"].map(String::from);
+    let outer = ["Smoker", "", "Non-smoker", ""].map(String::from);
+    let columns = (((0, 3), (0, 1)), ((0, 3), (2, 2)));
+    let in_columns = leveled_chart(false, columns.0, columns.1, leveled_cell, Some(0));
+    let turned = |row, column| leveled_cell(column, row);
+    let in_rows = leveled_chart(false, ((0, 1), (0, 3)), ((2, 2), (0, 3)), turned, None);
+    for model in [in_columns, in_rows] {
+        assert_eq!(model.categories, inner);
+        assert_eq!(
+            model.category_levels,
+            Some(vec![inner.to_vec(), outer.to_vec()])
+        );
+        assert_eq!(
+            model.series[0].category_outer_levels,
+            Some(vec![outer.to_vec()])
+        );
+        assert_eq!(model.series[0].values, [25.0, 24.0, 23.0, 22.0].map(Some));
+        assert_eq!(model.cat_axis_no_multi_level_labels, None);
+    }
+    let single = leveled_chart(false, columns.0, columns.1, leveled_cell, Some(1));
+    assert_eq!(single.cat_axis_no_multi_level_labels, Some(true));
+}
+
+#[test]
+fn levels_come_from_the_cells_and_not_from_the_joined_texts_of_the_cache() {
+    let area = ((0, 1), (0, 1));
+    let model = leveled_chart(true, area, ((0, 1), (2, 2)), leveled_cell, None);
+    assert_eq!(model.categories, ["Male", "Female"]);
+    assert_eq!(model.category_levels.unwrap()[1], ["Smoker", ""]);
+}
+
+/// Excel's PDF of the control `xls-attack-r2`: hidden rows and columns are not
+/// in the cache, and the outer text that stands in one covers no other cell.
+#[test]
+fn hidden_cells_have_no_place_in_the_levels() {
+    let turned = |row, column| leveled_cell(column, row);
+    let charts = |cache, hidden: [u16; 2]| {
+        let rows = Palette {
+            hides: &|_, row, index| row && hidden.contains(&index),
+            ..palette()
+        };
+        let columns = Palette {
+            hides: &|_, row, index| !row && hidden.contains(&index),
+            ..palette()
+        };
+        let down = (((0, 3), (0, 1)), ((0, 3), (2, 2)));
+        let across = (((0, 1), (0, 3)), ((2, 2), (0, 3)));
+        [
+            leveled_chart_with(cache, down.0, down.1, leveled_cell, None, &rows),
+            leveled_chart_with(cache, across.0, across.1, turned, None, &columns),
+        ]
+    };
+    for (hidden, inner, outer) in [
+        ([1, 3], ["Male", "Male"], ["Smoker", "Non-smoker"]),
+        ([0, 3], ["Female", "Male"], ["", "Non-smoker"]),
+    ] {
+        for model in charts(true, hidden) {
+            assert_eq!(model.categories, inner);
+            assert_eq!(model.category_levels.unwrap()[1], outer);
+        }
+        // Without a cache the values come from all cells, so the names do too.
+        for model in charts(false, hidden) {
+            assert_eq!(model.series[0].values.len(), 4);
+            assert_eq!(model.categories.len(), 4);
+        }
+    }
+}
+
+/// A range can go on to the end of the sheet; only the cells of points count.
+#[test]
+fn levels_of_whole_columns_are_read_up_to_the_last_point() {
+    let whole = (0, u16::MAX);
+    let model = leveled_chart(true, (whole, (0, 1)), (whole, (2, 2)), leveled_cell, None);
+    assert_eq!(model.categories, ["Male", "Female"]);
+    assert_eq!(model.category_levels.unwrap()[1], ["Smoker", ""]);
+}
+
+#[test]
+fn a_number_in_a_level_has_the_text_of_the_cache() {
+    let chart = |single| {
+        let area = ((0, 1), (1, 2));
+        leveled_chart(true, area, ((0, 1), (2, 2)), leveled_cell, Some(single))
+    };
+    let model = chart(0);
+    assert_eq!(model.categories, ["25 kg", "24 kg"]);
+    assert_eq!(model.category_levels.unwrap()[1], ["Male", "Female"]);
+    // Without levels Excel writes the joined texts, a line for each.
+    let model = chart(1);
+    assert_eq!(model.categories, ["25 kg\nMale", "24 kg\nFemale"]);
+    assert_eq!(model.category_levels, None);
+}
+
+#[test]
+fn a_range_outside_the_workbook_keeps_its_cached_texts() {
+    let mut owned = bar_chart(true, None);
+    let source = owned.iter_mut().filter(|r| r.0 == 0x1051).nth(2).unwrap();
+    source.1 = brai(2, Some([vec![0x3b], u16s(&[0, 1, 2, 0, 1])].concat()));
+    let raw = read(&as_records(&owned)).unwrap();
+    let model = project(&raw, &palette(), &|_| None).unwrap();
+    assert_eq!(model.categories, ["North", "South"]);
+    assert_eq!(model.category_levels, None);
+}
+
+/// The records of a line group with bars and lines, as Excel writes them for a
+/// stock chart: up bars, down bars, then `lines` (CrtLine.id and LineFormat).
+fn stock_chart(lines: &[(u16, Vec<u8>)]) -> ooxml_common::chart::ChartModel {
+    let bar = |[red, green, blue]: [u8; 3], icv: u16| {
+        // OfficeArtFOPT with fillType 0 (solid) and fillColor, flag fPaletteRGB.
+        let mut gel = vec![0x23, 0, 0x0b, 0xf0, 12, 0, 0, 0, 0x80, 1, 0, 0, 0, 0];
+        gel.extend([0x81, 1, red, green, blue, 2]);
+        [
+            record(0x103d, u16s(&[120])),
+            record(0x1033, vec![]),
+            record(0x1007, [vec![0; 6], u16s(&[0, 0, 10])].concat()),
+            record(0x100a, area_format(0, icv)),
+            record(0x1066, gel),
+            record(0x1034, vec![]),
+        ]
+    };
+    let mut owned = bar_chart(true, None);
+    let group = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+    owned[group] = record(0x1018, u16s(&[0]));
+    let mut records = [bar([0xf9; 3], 10), bar([0x3f; 3], 10)].concat();
+    for (id, format) in lines {
+        records.extend([record(0x101c, u16s(&[*id])), record(0x1007, format.clone())]);
+    }
+    owned.splice(group + 1..group + 1, records);
+    let raw = read(&as_records(&owned)).unwrap();
+    project(&raw, &palette(), &|_| None).unwrap()
+}
+
+#[test]
+fn a_stock_chart_has_its_high_low_lines_and_its_up_and_down_bars() {
+    // Drop lines (id 0) come first in the group.
+    let high_low = line_format(0, 0, 10);
+    let model = stock_chart(&[(0, line_format(0, 0, 8)), (1, high_low)]);
+    assert_eq!(model.series[0].line_group_index, Some(0));
+    let decorations = model.line_group_decorations.unwrap();
+    assert_eq!(decorations.len(), 1);
+    let lines = decorations[0].hi_low_lines.as_ref().unwrap();
+    assert_eq!(lines.color.as_deref(), Some("FF0000"));
+    assert_eq!(lines.width_emu, Some(9525));
+    let bars = decorations[0].up_down_bars.as_ref().unwrap();
+    assert_eq!(bars.gap_width_percent, 120.0);
+    assert_eq!(bars.up.fill_color.as_deref(), Some("F9F9F9"));
+    assert_eq!(bars.down.fill_color.as_deref(), Some("3F3F3F"));
+    assert_eq!(bars.up.line_color.as_deref(), Some("FF0000"));
+    assert_eq!(bars.up.line_width_emu, Some(12700));
+
+    // Drop lines alone are no high-low lines, and a group of bars has neither.
+    let model = stock_chart(&[(0, line_format(0, 0, 8))]);
+    assert_eq!(model.line_group_decorations.unwrap()[0].hi_low_lines, None);
+    let raw = read(&as_records(&bar_chart(true, None))).unwrap();
+    let model = project(&raw, &palette(), &|_| None).unwrap();
+    assert_eq!(model.line_group_decorations, None);
+}
+
+/// A legend as Excel writes it: Legend with the byte 7, Pos with the size in
+/// points, Frame, and CrtLayout12 with the docking type and the modes.
+fn legend_chart(kind: u8, modes: u16, stale: bool) -> ooxml_common::chart::ChartModel {
+    let (x, y, width, height) = (1866u32, 74u32, 267u32, 13u32);
+    let place: Vec<u8> = [x, y, width, height]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let mut layout = u16s(&[0x089d, 0, 0, 0, 0, 0]);
+    let checksum = x ^ y ^ width ^ height ^ u32::from(stale);
+    layout.extend(checksum.to_le_bytes());
+    layout.extend(u16s(&[u16::from(kind) << 1, modes, modes, modes, modes]));
+    layout.extend(
+        [0.25, 0.125, 0.75, 0.25]
+            .iter()
+            .flat_map(|v: &f64| v.to_le_bytes()),
+    );
+    layout.extend([0, 0]);
+    let mut owned = bar_chart(true, None);
+    let group = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+    let records = [
+        record(0x1015, [place.clone(), vec![7, 1, 2, 0]].concat()),
+        record(0x1033, vec![]),
+        record(0x104f, [u16s(&[5, 1]), place].concat()),
+        record(0x1032, u16s(&[0, 2])),
+        record(0x1033, vec![]),
+        record(0x1034, vec![]),
+        record(0x089d, layout),
+        record(0x1034, vec![]),
+    ];
+    owned.splice(group + 1..group + 1, records);
+    let raw = read(&as_records(&owned)).unwrap();
+    project(&raw, &palette(), &|_| None).unwrap()
+}
+
+#[test]
+fn a_legend_stands_on_the_side_of_crt_layout12() {
+    for (kind, side) in [(0, "b"), (1, "tr"), (2, "t"), (3, "r"), (4, "l")] {
+        let docked = legend_chart(kind, 0, false);
+        assert_eq!(docked.legend_pos.as_deref(), Some(side));
+    }
+    // A moved legend keeps its side; one in the corner takes no room at the top.
+    for (kind, side) in [(0, "b"), (1, "r"), (4, "l")] {
+        let moved = legend_chart(kind, 2, false);
+        assert_eq!(moved.legend_pos.as_deref(), Some(side));
+        assert_eq!(moved.legend_manual_layout, None);
+    }
+
+    // With a wrong checksum the record is not valid.
+    let stale = legend_chart(0, 2, true);
+    assert_eq!(stale.legend_pos.as_deref(), Some("r"));
 }

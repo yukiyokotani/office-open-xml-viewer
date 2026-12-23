@@ -968,8 +968,8 @@ fn linked_text_run(
         .direct_link_text_run(style, table_style, fc, prm, prcs, link.in_toc)?
         .map(|mut run| {
             run.is_link = true;
-            run.hyperlink = link.href.clone();
-            run.hyperlink_anchor = link.anchor.clone();
+            run.hyperlink = link.href.as_deref().map(str::to_owned);
+            run.hyperlink_anchor = link.anchor.as_deref().map(str::to_owned);
             run
         }))
 }
@@ -1230,7 +1230,8 @@ fn retain_revisions(
             }
             continue;
         };
-        if revision.kind == "deletion"
+        if formatting.final_view
+            && revision.kind == "deletion"
             && matches!(
                 &paragraph.runs[index],
                 DocRun::Break {
@@ -1239,9 +1240,16 @@ fn retain_revisions(
                 }
             )
         {
-            // The shared splitter turns the break into a body-level break
-            // before any view is chosen, for a DOCX as well.
-            crate::rejection::approximated("Word deleted page or column break kept", ());
+            // Word's PDF without markup shows no break here, whatever stands
+            // beside it, and its PDF with markup shows one. The shared
+            // splitter turns the break into a body-level break, which no view
+            // can hide. The model has one body, so it follows the view the
+            // document asks for: a caller that asks for the other one sees no
+            // break here, or in a document that prints its changes sees the
+            // deleted break in the final view.
+            crate::rejection::approximated("Word deleted page or column break left out", ());
+            paragraph.runs.truncate(index);
+            return Ok(());
         }
         while paragraph.run_revisions.len() < index {
             budget.push(&mut paragraph.run_revisions, None)?;
@@ -1267,13 +1275,13 @@ fn evaluated_field_run(
     begin: usize,
     field: &super::fields::Evaluated,
 ) -> Result<Option<docx_model::FieldRun>, String> {
-    let mut revision = |cp: usize| -> Result<Option<docx_model::RunRevision>, String> {
+    let revision = |formatting: &mut formatting::Formatting<'_>, cp: usize| {
         let (_, fc, piece) = story
             .position(cp)
             .ok_or_else(|| unsupported("Word field outside piece table"))?;
         formatting.direct_revision(style, table_style, fc, piece.prm, &story.prcs)
     };
-    let own = revision(begin)?;
+    let own = revision(formatting, begin)?;
     let is_deletion = |revision: &Option<docx_model::RunRevision>| {
         revision
             .as_ref()
@@ -1283,16 +1291,31 @@ fn evaluated_field_run(
     let whole = is_deletion(&own);
     let mut result = String::new();
     let mut first_kept = None;
-    for (character, &cp) in field.cached_result.chars().zip(&field.result_cps) {
-        if whole || !is_deletion(&revision(cp)?) {
-            result.push(character);
-            first_kept.get_or_insert(cp);
-        }
+    let mut start = 0;
+    for &(mut cp, end) in &field.result_parts {
+        super::super::visit_text_runs(
+            &field.cached_result[start..end],
+            cp,
+            story,
+            &mut Some(&mut *formatting),
+            |formatting, fc, prm| {
+                formatting.direct_revision(style, table_style, fc, prm, &story.prcs)
+            },
+            |text, revision| {
+                if whole || !is_deletion(&revision.flatten()) {
+                    result.push_str(text);
+                    first_kept.get_or_insert(cp);
+                }
+                cp += text.encode_utf16().count();
+                Ok(())
+            },
+        )?;
+        start = end;
     }
     // A deleted character that gives the format gives way to the first result
     // character that is not deleted, or else to the instruction.
     let mut kept = |cp: usize| -> Result<Option<usize>, String> {
-        Ok(if whole || !is_deletion(&revision(cp)?) {
+        Ok(if whole || !is_deletion(&revision(formatting, cp)?) {
             Some(cp)
         } else {
             first_kept

@@ -149,7 +149,7 @@ describe('statistical functions', () => {
     ['SUMPRODUCT($A$1:$A$5,$A$1:$A$5)', 49 + 12.25 * 2 + 5], ['SUMPRODUCT($B$1:$B$5)', 5], ['SUMPRODUCT($A$1:$A$5,$A$1:$A$4)', '#VALUE!'],
     ['SUMPRODUCT($A$1:$A$2,$A$1:$B$1)', '#VALUE!'], ['SUMPRODUCT(($A$1:$A$5>2)*($B$1:$B$5<>""))', 3], ['SUMPRODUCT($C$1:$C$5)', '#N/A'],
     ['SUMPRODUCT(--ISNUMBER(SEARCH($B$2,"ax")))', 1], ['SUMPRODUCT(($A:$A=3.5)*1)', 2], ['SUMPRODUCT($A:$A,$B:$B)', 15], ['SUMPRODUCT(($A$1:$A$5>2)*1,$A$1:$A$5)', 14],
-    ['SUMPRODUCT(($A:$A="")*1)', 'unsupported'], ['SUMPRODUCT($A$1:$A$5>2)', 0],
+    ['SUMPRODUCT(($A:$A="")*1)', 1_048_571], ['SUMPRODUCT($A$1:$A$5>2)', 0],
     ['LARGE($A$1:$A$5,1)', 7], ['LARGE($A$1:$A$5,3)', 3.5], ['SMALL($A$1:$A$5,2)', 2], ['LARGE($A$1:$A$5,6)', '#NUM!'], ['SMALL($A$1:$A$5,0)', '#NUM!'],
     ['LARGE($A$1:$A$5,1.5)', 3.5], ['LARGE($A$1:$A$5,4.2)', 1], ['LARGE($A$1:$A$5,0.5)', '#NUM!'], ['SMALL($A$1:$A$5,1.5)', 1], ['LARGE($B$1:$B$5,2)', 1], ['SMALL($C$1:$C$5,1)', '#N/A'], ['SMALL($A:$A,1)', 1], ['SUM(LARGE($A$1:$A$5,ROW($A$1:$A$2)))', 10.5],
     ['RANK(A2,$A$1:$A$5,1)', 3], ['RANK(A1,$A$1:$A$5,1)', 5], ['RANK(A2,$A$1:$A$5)', 2], ['RANK(9,$A$1:$A$5)', '#N/A'],
@@ -158,10 +158,44 @@ describe('statistical functions', () => {
     ['PERCENTILE($A$1:$A$5,0.25)', 2], ['PERCENTILE($A$1:$A$5,0.9)', expect.closeTo(5.6)], ['PERCENTILE($A$1:$A$5,1.1)', '#NUM!'], ['_xlfn.PERCENTILE.INC($A$1:$A$5,1)', 7],
     ['_xlfn.PERCENTILE.EXC($A$1:$A$5,0.25)', 1.5], ['_xlfn.PERCENTILE.EXC($A$1:$A$5,0.1)', '#NUM!'],
     ['QUARTILE($A$1:$A$5,1)', 2], ['QUARTILE($A$1:$A$5,1.9)', 2], ['QUARTILE($A$1:$A$5,4)', 7], ['QUARTILE($A$1:$A$5,5)', '#NUM!'], ['_xlfn.QUARTILE.EXC($A$1:$A$5,3)', 5.25],
-    ['_xlfn.QUARTILE.EXC($A$1:$A$5,0)', '#NUM!'], ['PERCENTILE($B$2:$B$3,0.5)', '#NUM!'], ['QUARTILE($B$2:$B$3,1)', '#NUM!'],
+    ['_xlfn.QUARTILE.EXC($A$1:$A$5,0)', '#NUM!'], ['PERCENTILE($B$2:$B$3,0.5)', '#NUM!'], ['PERCENTILE($A$1:$A$1,2)', '#NUM!'], ['PERCENTILE($A$1:$A$1,-0.1)', '#NUM!'], ['PERCENTILE($A$1:$A$1,1)', 7], ['QUARTILE($A$1:$A$1,5)', '#NUM!'], ['QUARTILE($B$2:$B$3,1)', '#NUM!'],
     ['VAR($B$1:$B$5)', 4.5], ['VARP($B$1:$B$5)', 2.25], ['_xlfn.STDEV.P($B$1:$B$5)', 1.5], ['STDEV($B$1)', '#DIV/0!'], ['STDEVP($B$1)', 0], ['STDEV(2,4,4,4,5,5,7,9)^2', expect.closeTo(32 / 7)],
     ['STDEV.S(1,2)', expect.closeTo(Math.SQRT1_2)],
   ])('%s', (formula, expected) => expect(result(formula, data)).toEqual(expected));
+});
+
+// A PDF export of Excel for Windows settles these forms of SUMPRODUCT, COUNTIFS,
+// SUMIF, SUMIFS, LOOKUP and HLOOKUP.
+describe('areas longer than the data', () => {
+  // A: 3 and 5 in rows 2 and 3, B: 2 and 4 in rows 1 and 2.
+  const data = [[null, 2], [3, 4], [5]];
+  // D to H: a table of two rows, wider than the rows that hold data.
+  const table = [[1, 10, 20, 30, 40], [2, 11, 21, 31, 41]];
+  // A cell that no formula but the last LOOKUP names, in or below the last row of the areas.
+  const strays = [0, 101, 5001, 60_000].map((row) => {
+    const at = sheet(data.map((values, r) => [values[0]!, values[1] ?? null, null, ...table[r] ?? []]));
+    if (row) at.cellIndex.set(`${row}:9`, { row, col: 9, styleIndex: 0, value: cellValue(1) });
+    return at;
+  });
+
+  it.each([
+    // Areas of one size that begin in different rows.
+    ['SUMPRODUCT($A$2:$A$5001,$B$1:$B$5000)', 26], ['SUMPRODUCT(($A$2:$A$5001=3)*($B$1:$B$5000=2))', 1],
+    ['COUNTIFS($A$2:$A$5001,3,$B$1:$B$5000,2)', 1], ['COUNTIFS($A$2:$A$5001,"<>3",$B$1:$B$5000,"<>x")', 4999],
+    ['SUMIFS($A$2:$A$5001,$B$1:$B$5000,2)', 3], ['_xlfn.MAXIFS($A$2:$A$5001,$B$1:$B$5000,">1")', 5],
+    ['AVERAGEIFS($A$2:$A$5001,$B$1:$B$5000,2)', 3], ['SUMIF($A$2:$A$5001,3,$B$1:$B$5000)', 2], ['SUMIF($A$2:$A$5001,3,$B$1)', 2],
+    // Of one height, of which one is wider or an array of numbers.
+    ['SUMPRODUCT(($A$1:$A$3000>0)*($A$1:$B$3000>0))', 3], ['SUMPRODUCT((MOD(ROW($A$1:$A$5000),2)=0)*($A$1:$A$5000>0))', 1],
+    ['SUMPRODUCT($A$1:$A$5000,ROW($A$1:$A$5000))', 21], ['SUM(INDEX($A$1:$B$3000,0,1)*($A$1:$B$3000>0))', 11],
+    // The rows left out count.
+    ['SUMPRODUCT(--($A$1:$A$5000=""))', 4998], ['SUMPRODUCT(($B$7000:$B$99000="")*1)', 92_001], ['SUMPRODUCT($A$1:$A$5000,1/(ROW($A$1:$A$5000)<>5000))', '#DIV/0!'],
+    ['SUMPRODUCT($A$1:$A$5000,$B$1:$B$4999)', '#VALUE!'],
+    // An area wider than high is searched along its first row.
+    ['LOOKUP(2,$D:$H)', 41], ['LOOKUP(25,$D:$H)', 41], ['LOOKUP(15,$D$1:$F$2)', 11], ['LOOKUP(15,$D$1:$F$3)', 21], ['LOOKUP(15,$1:$4000)', null],
+    ['HLOOKUP(10,$D:$F,2,FALSE)', 11], ['HLOOKUP(10,$D:$F,4000,FALSE)', null], ['HLOOKUP(10,$D$1:$F$3000,3001,FALSE)', '#REF!'],
+  ])('%s, whatever else the sheet holds', (formula, expected) => {
+    expect(strays.map((at) => result(formula, at))).toEqual(strays.map(() => expected));
+  });
 });
 
 describe('calendar functions', () => {
