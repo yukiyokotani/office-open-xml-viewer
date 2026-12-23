@@ -3648,6 +3648,13 @@ pub struct TextRun {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub ruby_base_continuation: bool,
+    /// The run is one §17.3.3.30 w:sym character, whose code belongs to its
+    /// font and names no letter. The same code written in w:t is ordinary text.
+    #[serde(
+        rename = "__symbolCharacter",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub symbol_character: bool,
     /// An explicit advance in points for every U+0020 in this run, replacing
     /// the space glyph's own advance as a width that horizontal scaling does
     /// not change (character spacing still applies). DOCX never sets it; other producers set it

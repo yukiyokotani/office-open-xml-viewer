@@ -16,22 +16,26 @@ export type EastAsianAutoSpaceClass = 'eastAsian' | 'latinLetter' | 'digit';
 // §17.3.1.2 determines the regions "by the Unicode character values of the
 // text content". The classes follow WORD_EAST_ASIAN_AUTO_SPACE: letters of
 // the Han, Hiragana, Katakana (including half-width) and Hangul scripts
-// against Latin letters (DE) and ASCII digits (DN). East Asian punctuation,
-// ASCII symbols/punctuation and the full-width Latin forms are neutral; so is
-// anything else (Greek, Cyrillic, U+3000, …).
-const EAST_ASIAN_LETTER = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]$/u;
-const LETTER = /^\p{L}$/u;
+// against the letters below (DE) and ASCII digits (DN). Everything else is
+// neutral: punctuation, symbols, U+3000, uncased letters.
+const EAST_ASIAN_LETTER = /^(?=\p{L})[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]$/u;
 const GRAPHEME_EXTENDERS = /^[\p{Grapheme_Extend}\u200D]+$/u;
-const LATIN_LETTER = /^\p{Script=Latin}$/u;
+// Cased letters of any script. Word's class is older than Unicode's: ª º ⁱ ⁿ,
+// once Ll, are in it, and Georgian, cased since Unicode 11, is not.
+const LATIN_TEXT_LETTER = /^(?!\p{Script=Georgian})[\p{Cased_Letter}ªºⁱⁿ]$/u;
 
-export function eastAsianAutoSpaceClass(character: string): EastAsianAutoSpaceClass | undefined {
-  if (character >= '0' && character <= '9' && character.length === 1) return 'digit';
-  if (!LETTER.test(character)) return undefined;
+/** `script` is the font slot shaping gave the character (§17.3.2.26). One that
+ * takes the East Asian font (always, or by w:hint="eastAsia") is no Latin
+ * text: a full-width letter, or Greek under that hint. ASCII never does,
+ * whatever slot text shaped without slots carries. The glyphs of a symbol
+ * font are neither letters nor digits. */
+export function eastAsianAutoSpaceClass(
+  character: string, { script, symbolFontText }: Pick<LayoutTextSeg, 'script' | 'symbolFontText'>,
+): EastAsianAutoSpaceClass | undefined {
+  if (character >= '0' && character <= '9' && character.length === 1) return symbolFontText ? undefined : 'digit';
   if (EAST_ASIAN_LETTER.test(character)) return 'eastAsian';
-  const cp = character.codePointAt(0)!;
-  // U+FF21-FF3A / U+FF41-FF5A carry Script=Latin; the rule makes them neutral.
-  if (cp >= 0xff00 && cp <= 0xffef) return undefined;
-  return LATIN_LETTER.test(character) ? 'latinLetter' : undefined;
+  if (symbolFontText) return undefined;
+  return (script !== 'eastAsia' || character <= 'z') && LATIN_TEXT_LETTER.test(character) ? 'latinLetter' : undefined;
 }
 
 /** Whether §17.3.1.2 (DE) or §17.3.1.3 (DN) spaces the adjacent pair. */
@@ -98,8 +102,8 @@ export function segmentPiece(segment: LayoutTextSeg, start: number, end: number)
  * neither a line start nor a line end carries it.
  *
  * Script-slot shaping already separates East Asian text from ASCII letters and
- * digits; a boundary inside one segment (a Latin letter assigned to the East
- * Asian face) is split here so every boundary is a segment seam.
+ * digits; a boundary inside one segment (text shaped without slots) is split
+ * here so every boundary is a segment seam.
  */
 export function assignEastAsianAutoSpace(
   segs: LayoutSeg[],
@@ -115,17 +119,14 @@ export function assignEastAsianAutoSpace(
   const compressible = wordCompressedSpaceLineFitApplies(
     compat, environment.characterSpacingControl,
   ) && !compat.lineWrapLikeWord6 && environment.verticalCJK !== true;
-  const applies = (left: string | undefined, right: string | undefined): boolean =>
-    left !== undefined && right !== undefined && eastAsianAutoSpacePairApplies(
-      eastAsianAutoSpaceClass(left), eastAsianAutoSpaceClass(right),
-      environment.autoSpaceDE, environment.autoSpaceDN,
-    );
+  const applies = (left: EastAsianAutoSpaceClass | undefined, right: EastAsianAutoSpaceClass | undefined): boolean =>
+    eastAsianAutoSpacePairApplies(left, right, environment.autoSpaceDE, environment.autoSpaceDN);
   // One linear pass; the array is rewritten once only when a seam was added.
   // A cluster that is only an extender (a mark authored apart from its base,
   // possibly in the previous run) is transparent: adjacency continues from
   // the preceding base, across runs.
   let split: LayoutSeg[] | undefined;
-  let before: string | undefined;
+  let before: EastAsianAutoSpaceClass | undefined;
   for (let index = 0; index < segs.length; index += 1) {
     const segment = segs[index]!;
     const splits: number[] = [];
@@ -137,8 +138,9 @@ export function assignEastAsianAutoSpace(
       for (const cursor of [0, ...graphemeClusterOffsets(segment.text)]) {
         const base = String.fromCodePoint(segment.text.codePointAt(cursor)!);
         if (GRAPHEME_EXTENDERS.test(base)) continue;
-        if (!sea && cursor > 0 && applies(before, base)) splits.push(cursor);
-        before = base;
+        const kind = eastAsianAutoSpaceClass(base, segment);
+        if (!sea && cursor > 0 && applies(before, kind)) splits.push(cursor);
+        before = kind;
       }
     }
     if (splits.length === 0) {
@@ -174,10 +176,10 @@ export function assignEastAsianAutoSpace(
     // mark authored apart from its base) belongs to the preceding base; a
     // leading extender prefix was split off above.
     if (segment.text.length === 0 || GRAPHEME_EXTENDERS.test(segment.text)) continue;
-    const left = previous ? lastClusterBase(previous.text) : undefined;
-    const right = firstScalar(segment.text);
+    const left = previous && eastAsianAutoSpaceClass(lastClusterBase(previous.text) ?? '', previous);
+    const right = eastAsianAutoSpaceClass(firstScalar(segment.text)!, segment);
     if (previous && applies(left, right)) {
-      const eastAsianSide = eastAsianAutoSpaceClass(left!) === 'eastAsian' ? previous : segment;
+      const eastAsianSide = left === 'eastAsian' ? previous : segment;
       // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH: under §17.15.3.3 the gap also
       // takes a quarter of the East Asian side's grid delta and of the
       // spacing its seam cluster takes (twice for a double-width one, read

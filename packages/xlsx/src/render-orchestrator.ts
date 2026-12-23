@@ -20,9 +20,9 @@ import {
   sourceRasterTargetSize,
   isOoxmlDecodedImageLimitError,
   OoxmlResourceLimitError,
-  OoxmlError,
   blipEffectsCoverageReach,
   srcRectHasVisibleArea,
+  isTerminalImageAcquisitionError,
   isTiffDecodeError,
   isOptionalImageCodecUnavailableError,
   EMU_PER_PT,
@@ -859,8 +859,8 @@ export async function prefetchImages(
         // Lazy extraction has the same terminal policy as image decode budgets.
         // An authored CT_Blip chain that cannot be evaluated is a typed,
         // terminal diagnostic too: never a silently missing picture.
-        if (error instanceof OoxmlResourceLimitError || isOoxmlDecodedImageLimitError(error)
-          || (error instanceof OoxmlError && error.code === 'unsupported-image-effect')) throw error;
+        // So is an archive that can no longer be read: its pictures may be good.
+        if (isTerminalImageAcquisitionError(error)) throw error;
         // Transient failure: DELETE any prior lookup entry rather than leaving
         // it. A prior entry is re-resolved precisely because its shared-cache
         // backing may be gone (LRU-evicted and GPU-closed); when the re-resolve

@@ -2841,7 +2841,7 @@ describe('planLine visual geometry', () => {
     // The decimal interior is now uniform; its terminal period still keeps
     // the numeric word mixed. Plain 12.5 is covered by the production tab test.
     { first: '12.5. ', rtl: true },
-  ])('keeps the complete legacy line for mixed visible islands ($first, rtl=$rtl)', ({ first, rtl }) => {
+  ])('keeps the whole segments of a line with mixed visible islands ($first, rtl=$rtl)', ({ first, rtl }) => {
     const piece = (text: string, start: number, marked: boolean) => ({
       ...measuredText(text, start, text.length * 5, marked), rtl: marked,
       clusters: [...text].map((_character, index) => ({
@@ -2850,19 +2850,15 @@ describe('planLine visual geometry', () => {
       })),
     });
     const segments = [piece(first, 0, rtl), piece('Yoke ', first.length, rtl), piece('טקסט', first.length + 5, true)];
-    const project = (legacy: boolean) => planLine({
+    const line = planLine({
       paragraphXPt: 0, availableWidthPt: 150, alignment: 'both', baseRtl: true,
-      runDirectionUnauthored: legacy, isFirstLine: true, isLastLine: false, stretchLastLine: false,
+      isFirstLine: true, isLastLine: false, stretchLastLine: false,
       line: { range: { start: 0, end: first.length + 9 }, topPt: 0, baselinePt: 8, advancePt: 10,
         xOffsetPt: 0, availableWidthPt: 150, endsWithBreak: false, segments },
     });
-    // Compatibility-source mode supplies the existing complete parent plan;
-    // this mixed visible island already forces its old no-isolate ordering.
-    const legacy = project(true);
-    expect(project(false)).toEqual(legacy);
-    const placed = legacy.placements.filter((p): p is TextPlacement => p.kind === 'text');
-    expect(placed.sort((a, b) => a.range.start - b.range.start).map(p => p.text).join(''))
-      .toBe(`${first}Yoke טקסט`);
+    // Paint cannot cut a word of two levels, so no source cell is taken.
+    const placed = line.placements.filter((p): p is TextPlacement => p.kind === 'text');
+    expect(placed.sort((a, b) => a.range.start - b.range.start).map(p => p.text)).toEqual([first, 'Yoke ', 'טקסט']);
   });
 
   it.each([0, 5])('spreads a distribute RTL line by its visible prefix with a %s pt source-tail SPACE', (spaceAdvancePt) => {

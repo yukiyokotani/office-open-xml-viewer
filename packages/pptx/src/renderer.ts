@@ -73,7 +73,7 @@ import {
   isOoxmlDecodedImageLimitError,
   OoxmlResourceLimitError,
   OoxmlError,
-  isTiffDecodeError,
+  isTerminalImageAcquisitionError,
   createSymbolFaceOracle,
   isOptionalImageCodecUnavailableError,
   paintOptionalImagePlaceholder,
@@ -100,7 +100,7 @@ import {
   type PptxLoadedFontSources, type PreparedShapeFill, applyFrameTransform,
 } from './render/context.js';
 import {
-  rasterTargetOptions, type PlannedRasterOptions, strictEffectPreparation,
+  rasterTargetOptions, type PlannedRasterOptions,
   isUnsupportedBlipEffectError, type BlipHostOrientation, pixelTransform, tiledEffectExtent,
   imagePlanKey, plannedRasterOptions, paintTiledBackground, shapeFillKey,
   shapeImageFillModeIsPaintable,
@@ -512,7 +512,7 @@ async function prepareBackground(
           },
         };
       }
-      if (error instanceof OoxmlResourceLimitError || isUnsupportedBlipEffectError(error) || isOoxmlDecodedImageLimitError(error) || isTiffDecodeError(error)) {
+      if (isTerminalImageAcquisitionError(error)) {
         return { paint: paintBase, failure: { error } };
       }
       // Decode failed — the white base remains as the fallback.
@@ -530,7 +530,7 @@ async function prepareBackground(
         ? plannedRasterOptions(imagePlan, imagePlanKey(fill.imagePath, pixelTransform(fill)))
         : undefined;
       sourceInspection = fill.tile
-        ? await strictEffectPreparation(fill, inspectCachedRasterSource(fill.imagePath, fill.mimeType, fetchImage))
+        ? await inspectCachedRasterSource(fill.imagePath, fill.mimeType, fetchImage)
         : undefined;
       bitmap = await getCachedDuotoneBitmapByPath(
         fill.imagePath,
@@ -609,7 +609,7 @@ async function prepareBackground(
             });
             return;
           }
-          if (error instanceof OoxmlResourceLimitError || isUnsupportedBlipEffectError(error) || isOoxmlDecodedImageLimitError(error) || isTiffDecodeError(error)) throw error;
+          if (isTerminalImageAcquisitionError(error)) throw error;
           // An authored CT_Blip chain is strict end to end: a native paint
           // failure is its typed diagnostic, never the white fallback.
           if (fill.blipEffects?.length) throw imageEffectError(error);
@@ -858,7 +858,7 @@ function pictureFailure(el: PictureElement, scale: number, error: unknown): Prep
   if (isOptionalImageCodecUnavailableError(error, 'tiff')) {
     return { paint: (ctx) => paintUnavailablePicture(ctx, el, scale) };
   }
-  if (error instanceof OoxmlResourceLimitError || isUnsupportedBlipEffectError(error) || isOoxmlDecodedImageLimitError(error) || isTiffDecodeError(error)) {
+  if (isTerminalImageAcquisitionError(error)) {
     return { ...NO_PAINT, failure: { error } };
   }
   return NO_PAINT;
@@ -1324,7 +1324,7 @@ async function prepareMedia(
       if (isOptionalImageCodecUnavailableError(error, 'tiff')) {
         posterCodecUnavailable = true;
       } else {
-        if (error instanceof OoxmlResourceLimitError || isUnsupportedBlipEffectError(error) || isOoxmlDecodedImageLimitError(error) || isTiffDecodeError(error)) {
+        if (isTerminalImageAcquisitionError(error)) {
           return { ...NO_PAINT, failure: { error } };
         }
         // fall through to plain fill
@@ -2078,7 +2078,7 @@ async function renderSlideLeased(
             pictureBulletImages.set(path, null);
             return;
           }
-          if (error instanceof OoxmlResourceLimitError || isUnsupportedBlipEffectError(error) || isOoxmlDecodedImageLimitError(error) || isTiffDecodeError(error)) throw error;
+          if (isTerminalImageAcquisitionError(error)) throw error;
           pictureBulletImages.set(path, null);
         }
       });
@@ -2141,7 +2141,7 @@ async function renderSlideLeased(
             chartMarkerImages.set(key, null);
             return;
           }
-          if (error instanceof OoxmlResourceLimitError || isUnsupportedBlipEffectError(error) || isOoxmlDecodedImageLimitError(error) || isTiffDecodeError(error)) throw error;
+          if (isTerminalImageAcquisitionError(error)) throw error;
           chartMarkerImages.set(key, null);
         }
       };
@@ -2176,7 +2176,7 @@ async function renderSlideLeased(
         const target = vector ? rawTarget : planned;
         try {
           const intrinsicSize = preserveNaturalSize
-            ? (await strictEffectPreparation(fill, inspectCachedRasterSource(fill.imagePath, fill.mimeType, fetchImage)))
+            ? (await inspectCachedRasterSource(fill.imagePath, fill.mimeType, fetchImage))
                 .dimensions ?? undefined
             : undefined;
           // A pixel transform (ordered chain or lone duotone) on an SVG-only
@@ -2217,7 +2217,7 @@ async function renderSlideLeased(
             shapeFillImages.set(key, null);
             return;
           }
-          if (error instanceof OoxmlResourceLimitError || isUnsupportedBlipEffectError(error) || isOoxmlDecodedImageLimitError(error) || isTiffDecodeError(error)) throw error;
+          if (isTerminalImageAcquisitionError(error)) throw error;
           shapeFillImages.set(key, null);
         }
       });

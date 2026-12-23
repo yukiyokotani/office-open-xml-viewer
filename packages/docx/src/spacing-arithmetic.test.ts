@@ -22,6 +22,8 @@ const mainStreams = JSON.parse(readFileSync(
 // re-recorded for WORD_CURSIVE_LETTER_TRACKING: this canvas does not space
 // joined letters and counts a join control as a letter, so each is drawn whole
 // and untracked, ending at the right edge of its unchanged advance.
+// WORD_RUN_DIRECTION_ISOLATE put the space that ends its Arabic line at the end
+// of the left-to-right line, so the two words start at the left edge.
 // 'vertical' and 'vertical-upright' were re-recorded for
 // WORD_VERTICAL_LINE_CENTRED_BOX: only the cross-line translate of each glyph
 // moved to the centred line axis; advances and fills are unchanged.

@@ -161,6 +161,7 @@ impl Properties {
             // ascii, high-ANSI and East Asian axes, no slot provenance). A
             // symbol font slot without a name keeps the run's own fonts.
             run.text = glyph;
+            run.symbol_character = true;
             if let Some(font) = font {
                 run.font_family = Some(font.clone());
                 run.font_family_high_ansi = Some(font.clone());

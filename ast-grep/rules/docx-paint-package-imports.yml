@@ -85,7 +85,7 @@ utils:
       - regex: "^OoxmlResourceLimitError$"
       # An invalid authored CT_Blip chain cannot be replaced by a raw fallback.
       - regex: "^OoxmlError$"
-      - regex: "^isTiffDecodeError$"
+      - regex: "^isTerminalImageAcquisitionError$"
       # Missing optional image codecs are contained at paint-resource acquisition;
       # the placeholder consumes only the already-retained authored bounds.
       - regex: "^isOptionalImageCodecUnavailableError$"

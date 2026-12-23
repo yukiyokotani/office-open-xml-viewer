@@ -1,6 +1,6 @@
 import type { BidiEngine } from '@silurus/ooxml-core';
 // WordprocessingML segment ordering uses the shared UAX#9 kernel with
-// Word's HL1 run overrides and content-level Canvas direction.
+// Word's run isolates and content-level Canvas direction.
 import {
   resolveSegmentNativeLevelUnits,
   computeSegmentLineVisualOrder, computeSegmentLineSourceCellOrder, segmentLineHasRtl,
@@ -9,53 +9,40 @@ import {
   getDefaultBidiEngine, getBidiEngineLifecycleToken,
   certifyNativeSegmentLineOrder,
 } from '@silurus/ooxml-core/internal/bidi-line';
-import { wordRtlAmbiguousCharacter, wordRunDirectionSpan } from './layout/script-compatibility.js';
+import { wordRunDirectionSpan } from './layout/script-compatibility.js';
 
 const options = Object.freeze({
   isTab: (segment: unknown) => 'isTab' in (segment as object),
   isRtlMarked: (segment: unknown) => (segment as { rtl?: unknown }).rtl === true,
   digitsAsAN: (segment: unknown) => (segment as { digitsAsAN?: unknown }).digitsAsAN === true,
-  isRtlAmbiguous: wordRtlAmbiguousCharacter,
-  // ECMA-376 §17.3.2.30 exempts numeric CS from the run RTL override.
-  // Preserve the established Office punctuation policy otherwise (terminal
-  // periods/prefixes and ES/ET are unchanged). Context belongs to the complete
-  // canonical host, not acquired word or formatting-run boundaries.
-  preserveRtlNumericCS: true,
   directionFromAnyOdd: true,
+  // Compatibility shape text: only an rtl mark names a direction.
+  isolateDirection: (segment: unknown) => wordRunDirectionSpan(segment) === 'rtl' ? 'rtl' as const : undefined,
 });
 export type LineVisualOrder = SegmentLineVisualOrder;
 export type LineOrderModel = 'line-level' | 'word';
 
-/** Library representation boundaries shared by acquisition and final placement.
- * Leading-label isolates apply only to RTL paragraphs. Coarse distribute
- * acquisition retains its prior model. Validated final source cells can retain
- * original author scopes for positive word budgets; character/native/negative
- * and unsupported terminal or mixed-visible geometry keep the whole old path.
- * Character spread cannot place isolates, and compatibility shape text lacks
- * authoritative run-direction provenance. These keep their previous model.
- */
-export function paragraphLineOrderModel(input: Readonly<{
-  baseRtl: boolean; alignment?: string; runDirectionUnauthored?: boolean;
-  characterSpreadBidi?: boolean;
-}>): LineOrderModel {
-  return input.characterSpreadBidi || input.alignment === 'distribute'
-    || !input.baseRtl || input.runDirectionUnauthored ? 'line-level' : 'word';
+/** The one order of a paragraph's text (WORD_RUN_DIRECTION_ISOLATE), shared by
+ * acquisition and final placement. Compatibility shape text lacks
+ * authoritative run-direction provenance: its unmarked runs are no isolates. */
+export function paragraphLineOrderModel(input: Readonly<{ runDirectionUnauthored?: boolean }>): LineOrderModel {
+  return input.runDirectionUnauthored ? 'line-level' : 'word';
 }
 
 export const segmentsHaveRtl = (segments: readonly unknown[]): boolean =>
   segmentLineHasRtl(segments, options);
-// WORD_RUN_DIRECTION_ISOLATE: only final authored paragraphs opt in.
-const authoredOptions = Object.freeze({
-  ...options, isolateDirection: wordRunDirectionSpan, isolateRequiresUniformSlices: true,
-});
+// WORD_RUN_DIRECTION_ISOLATE: paragraphs whose runs name their direction.
+const authoredOptions = Object.freeze({ ...options, isolateDirection: wordRunDirectionSpan });
 /** Acquisition-only source units. The authored scope is assembled once from
  * the complete original source, never reconstructed from generated children. */
 export const resolveNativeSourceLevelUnits = (segments: readonly unknown[], baseRtl: boolean) =>
   resolveSegmentNativeLevelUnits(segments, baseRtl, authoredOptions);
+/** The level runs of a paragraph's segments, for the pieces its lines place. */
+export const resolveLevelUnits = (segments: readonly unknown[], baseRtl: boolean, model: LineOrderModel) =>
+  resolveSegmentNativeLevelUnits(segments, baseRtl, lineOrderPolicy(model));
 
-// One anchor is retained per measured slice. Intra-slice resolved-level
-// boundaries are not retained, so punctuation or script changes inside one
-// slice can still be misplaced (#2076); this is not a complete bidi rewrite.
+// One anchor is retained per segment. Paragraph acquisition divides segments
+// at level changes (divideAtLevelChanges); a fixed cell keeps one (#2076).
 /** The frozen production policy for one line-order model, shared by the
  * canonical resolver and the native certificate (and their differential test). */
 export const lineOrderPolicy = (model: LineOrderModel): SegmentLineBidiOptions =>
@@ -64,7 +51,7 @@ export const lineOrderPolicy = (model: LineOrderModel): SegmentLineBidiOptions =
 /** The order, from the start of the line, in which consecutive runs stand
  * on their own: a ruby cell's base runs, or a ruby guide's shaped runs.
  * It is the line's own resolution (UAX #9 over the characters of the joined
- * text, with the run overrides of §17.3.2.30), so European digits keep
+ * text, with the run isolates of §17.3.2.30), so European digits keep
  * their direction in a right-to-left run and run seams matter only where
  * direction does. The runs are resolved by themselves, in the paragraph's
  * base direction, whatever stands beside them on the line. */
@@ -77,7 +64,7 @@ export function runDisplayOrder(
   // the cell an isolate of itself.
   return computeSegmentLineVisualOrder(
     runs.map((run) => ({ text: run.text, rtl: run.rtl === true, digitsAsAN: run.digitsAsAN === true })),
-    baseRtl, options,
+    baseRtl, authoredOptions,
   ).order;
 }
 
@@ -157,13 +144,10 @@ export const computeLineVisualOrder = (
  * an alternate layout or paint pipeline. */
 export const computeLineSourceCellOrder = (
   parents: readonly unknown[], cells: readonly SegmentLineSourceCell[],
-  baseRtl: boolean, parentModel: LineOrderModel,
+  baseRtl: boolean, model: LineOrderModel,
 ) => computeSegmentLineSourceCellOrder(
   parents, cells, baseRtl,
-  // Proper source cells can preserve authored SPACE scope even in distribute.
-  // Acquisition/decimal anchors and unsupported final lines keep their model.
-  baseRtl ? authoredOptions : options,
-  parentModel === 'word' ? authoredOptions : options,
+  lineOrderPolicy(model),
 );
 
 export type LineOrderResolver = (
@@ -172,7 +156,7 @@ export type LineOrderResolver = (
 
 type OrderSegmentFacts = Readonly<{
   text: string | undefined; tab: boolean; rtl: boolean; digits: boolean;
-  isolate: 'ltr' | 'rtl' | undefined;
+  isolate: ReturnType<typeof wordRunDirectionSpan>;
   /** The ruby cell the segment is a piece of (withRubyCellIsolates). */
   cell: unknown;
 }>;

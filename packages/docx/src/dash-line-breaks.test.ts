@@ -73,7 +73,8 @@ describe('WORD_DASH_LINE_BREAKS', () => {
     // UAX #14 keeps the classes it forbids a break before, and LB21a.
     [1, 'aaaa-)bbb', 'z |aaaa-)bbb |nn'],
     [1, 'aaaa-\u201dbbb', 'z |aaaa-\u201dbbb |nn'],
-    [4, '\u05d0\u05d1\u05d2\u05d3-1', 'zzzz |\u05d0\u05d1\u05d2\u05d3-1 nn'],
+    // (The number is drawn left of the Hebrew word: visual order.)
+    [4, '\u05d0\u05d1\u05d2\u05d3-1', 'zzzz |1\u05d0\u05d1\u05d2\u05d3- nn'],
     [4, '\u05d0\u05d1\u05d2\u05d3-\u05d4\u05d5', 'zzzz \u05d0\u05d1\u05d2\u05d3-|\u05d4\u05d5 nn'],
     // Unchanged.
     [1, 'aaaa-1bbbb', 'z aaaa-|1bbbb nn'],

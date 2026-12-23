@@ -1000,6 +1000,8 @@ export function measureParagraphIntrinsicWidths(
     undefined,
     undefined,
     layoutLimitScaleOf(environment.layoutServices),
+    undefined,
+    context.wordWrap !== false,
   );
   const lines = layoutUnbounded(leadingIndentPt, context.firstIndentPt, context.tabStops);
   // WORD_AUTOFIT_LEAST_WIDTH_UNITS: where each unit stands on its line.

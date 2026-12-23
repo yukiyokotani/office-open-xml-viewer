@@ -124,7 +124,7 @@ export function renderScatterChart(
   );
   const xLabelBox = axisLabelBox(ctx, chart, 'cat');
   const yLabelBox = axisLabelBox(ctx, chart, 'val');
-  const axisTitles = primaryAxisTitleExtents(ctx, chart, w, h, ptToPx);
+  const axisTitles = primaryAxisTitleExtents(ctx, chart, ptToPx);
 
   // Title placement — manual layout overrides the auto position.
   drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx, titleBand.lines);
@@ -140,7 +140,7 @@ export function renderScatterChart(
   const estimatedPads = plotVerticalPads(
     h, ptToPx, { bottom: { band: xLabelBandH, title: axisTitles.cat }, top: {}, lineH: yLabelLineH }, topH, legBottomH,
   );
-  const phEst = h - estimatedPads.t - estimatedPads.b;
+  const phEst = h - estimatedPads.t - estimatedPads.b + axisTitles.catExtraH;
 
   // Plot area placement: honor `<c:plotArea><c:manualLayout>` when present.
   // ECMA-376: layoutTarget="inner" (default) describes the inner plot rect
@@ -172,7 +172,7 @@ export function renderScatterChart(
         value, secondaryY.formatCode, chart.date1904, secondaryY.displayUnits, chartFormatSections(secondaryY),
         chart.regionalFormat,
       )) : [],
-    secondaryYFontPx, w, ptToPx,
+    secondaryYFontPx, ptToPx,
   );
   const secondaryXFontPx = chartTextFontSizePx(secondaryX?.fontSizeHpt, ptToPx) ?? xAxLabelFontPx;
   const secondaryXBox = secondaryX ? axisLabelBox(ctx, chart, secondaryX) : undefined;
@@ -320,6 +320,7 @@ export function renderScatterChart(
     },
   );
   const { px0, py0, pw, ph } = scatterFrame.plotRect;
+  const scaleH = ph + (chart.plotAreaManualLayout ? 0 : axisTitles.catExtraH);
   if (pw <= 0 || ph <= 0) {
     drawLegendForLayout(ctx, chart, leg, x, y, w, h, px0, py0, pw, ph, titleBand.bandH + 2, ptToPx);
     return;
@@ -342,7 +343,7 @@ export function renderScatterChart(
     dataMax: yMax,
     explicitMin: chart.valMin,
     explicitMax: chart.valMax,
-    axisLenPt: ph / ptToPx,
+    axisLenPt: scaleH / ptToPx,
     axisOrientation: 'vertical',
     labelLinePt: yLabelLineH / ptToPx,
     majorUnit: chart.valAxisMajorUnit,
@@ -397,7 +398,7 @@ export function renderScatterChart(
         dataMax: secondaryExtent.y.max,
         explicitMin: secondaryY.min,
         explicitMax: secondaryY.max,
-        axisLenPt: ph / ptToPx,
+        axisLenPt: scaleH / ptToPx,
         axisOrientation: 'vertical',
         labelLinePt: secondaryYLinePt,
         majorUnit: secondaryY.majorUnit,

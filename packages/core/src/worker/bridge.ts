@@ -26,6 +26,7 @@
  */
 
 import { createAbortError } from '../internal/abort.js';
+import { archiveUnavailableError } from './archive-unavailable.js';
 
 /** The subset of the DOM `Worker` interface the bridge depends on. Keeping it
  *  structural lets tests substitute an in-memory fake. The real `Worker`
@@ -191,7 +192,7 @@ export class WorkerBridge<TRes = unknown> {
     const opaqueOriginHint = e.type === 'error' && !detail && globalThis.origin === 'null'
       ? ': this page has an opaque origin; a sandboxed iframe without allow-same-origin can block Worker loading'
       : '';
-    this._failure ??= new Error(`Worker error${detail}${opaqueOriginHint}`);
+    this._failure ??= archiveUnavailableError(`Worker error${detail}${opaqueOriginHint}`);
     this._rejectAll(this._failure);
   };
 
@@ -277,7 +278,7 @@ export class WorkerBridge<TRes = unknown> {
           if (cb.onOrphanedResponse) this._orphaned.set(id, cb.onOrphanedResponse);
           cb.cleanup();
           notifyCancel('timeout');
-          cb.reject(new Error(`worker request timed out after ${timeoutMs}ms`));
+          cb.reject(archiveUnavailableError(`worker request timed out after ${timeoutMs}ms`));
         }, timeoutMs);
       }
 

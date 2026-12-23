@@ -1543,6 +1543,154 @@ fn data_labels_take_the_font_of_their_text() {
     );
 }
 
+/// MarkerFormat (2.4.160) belongs to line, radar and scatter groups. Excel
+/// writes one of type "none" for every bubble series and paints the bubbles.
+#[test]
+fn bubble_series_ignore_their_marker_format() {
+    let model = |bubbles: u16| {
+        let mut owned = formatted_chart([None, None]);
+        let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+        owned[at] = record(0x101b, u16s(&[100, 1, bubbles]));
+        let at = owned.iter().position(|r| r.0 == 0x1007).unwrap();
+        owned.insert(at, record(0x1009, vec![0; 20]));
+        project_formats(&owned, &|_| None)
+    };
+    let scatter = &model(0).series[0];
+    assert_eq!(scatter.marker_symbol.as_deref(), Some("none"));
+    assert_eq!(scatter.show_marker, Some(false));
+    let bubbles = &model(1).series[0];
+    assert_eq!(bubbles.marker_symbol, None);
+    assert_eq!(bubbles.show_marker, None);
+}
+
+/// Scatter (2.4.243): pcBubbleSizeRatio, wBubbleSize and fShowNegBubbles.
+#[test]
+fn bubble_groups_take_their_size_settings() {
+    let settings = |data: [u16; 3]| {
+        let mut owned = formatted_chart([None, None]);
+        let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+        owned[at] = record(0x101b, u16s(&data));
+        let model = project_formats(&owned, &|_| None);
+        (
+            model.bubble_scale,
+            model.bubble_size_represents,
+            model.show_negative_bubbles,
+        )
+    };
+    let named = |name: &str| Some(name.to_owned());
+    assert_eq!(settings([40, 1, 1]), (Some(40), named("area"), Some(false)));
+    assert_eq!(settings([300, 2, 3]), (Some(300), named("w"), Some(true)));
+    // Out of range: the renderer's defaults.
+    assert_eq!(settings([301, 0, 1]), (None, None, Some(false)));
+    // No bubbles: the fields are ignored.
+    assert_eq!(settings([40, 2, 2]), (None, None, None));
+}
+
+/// The renderer reads "no flag" of a lone bubble series as varied, so the
+/// group states it, as for the bubbleChart of an XLSX.
+#[test]
+fn bubble_groups_state_whether_their_colors_vary() {
+    let group = |varied: u8, bubbles: u16| {
+        let mut owned = formatted_chart([None, None]);
+        let at = owned.iter().position(|r| r.0 == 0x1014).unwrap();
+        owned[at].1[16] = varied;
+        let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+        owned[at] = record(0x101b, u16s(&[100, 1, bubbles]));
+        let groups = project_formats(&owned, &|_| None).plot_groups?;
+        assert_eq!(groups.len(), 1);
+        Some((groups[0].kind.clone(), groups[0].vary_colors))
+    };
+    assert_eq!(group(0, 1), Some(("bubble".into(), Some(false))));
+    assert_eq!(group(1, 1), Some(("bubble".into(), Some(true))));
+    assert_eq!(group(0, 0), None);
+}
+
+/// Series (2.4.252) sdtX: a lone bubble series over text lists its points.
+#[test]
+fn bubble_series_state_whether_their_horizontal_values_are_text() {
+    let text = |data_type: u8, bubbles: u16| {
+        let mut owned = formatted_chart([None, None]);
+        let at = owned.iter().position(|r| r.0 == 0x1003).unwrap();
+        owned[at].1[0] = data_type;
+        let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+        owned[at] = record(0x101b, u16s(&[100, 1, bubbles]));
+        project_formats(&owned, &|_| None).series[0].bubble_x_source_is_string
+    };
+    assert_eq!(text(3, 1), Some(true));
+    assert_eq!(text(1, 1), Some(false));
+    assert_eq!(text(3, 0), None);
+}
+
+/// DataLabExtContents (2.4.76) rgchSep of the label's Text.
+#[test]
+fn data_labels_take_the_separator_of_their_text() {
+    let model = |series: Option<&str>, point: Option<&str>| {
+        let mut owned = formatted_chart([None, None]);
+        let at = owned.iter().position(|r| r.0 == 0x1007).unwrap();
+        owned.insert(at, record(0x100c, u16s(&[0x11])));
+        let text = |target, separator: &str| {
+            let mut data = u16s(&[0x086b, 0, 0, 0, 0, 0, 6]);
+            let units: Vec<u16> = separator.encode_utf16().collect();
+            data.extend((units.len() as u16).to_le_bytes());
+            // No flag byte follows an empty string (XLUnicodeStringMin2).
+            if !units.is_empty() {
+                data.push(1);
+                data.extend(u16s(&units));
+            }
+            let mut text = label_text(target, (false, 0));
+            text.insert(4, record(0x086b, data));
+            text
+        };
+        let mut texts = Vec::new();
+        texts.extend(series.into_iter().flat_map(|s| text(u16::MAX, s)));
+        texts.extend(point.into_iter().flat_map(|s| text(1, s)));
+        let at = owned.iter().position(|r| r.0 == 0x1065).unwrap() - 1;
+        owned.splice(at..at, texts);
+        let model = project_formats(&owned, &|_| None);
+        let series = &model.series[0];
+        let point = series.data_label_overrides.as_ref().map(|overrides| {
+            assert_eq!((overrides.len(), overrides[0].idx), (1, 1));
+            overrides[0].separator.clone().unwrap()
+        });
+        let labels = series.series_data_labels.as_ref().unwrap();
+        (labels.separator.clone(), point)
+    };
+    let text = |text: &str| Some(text.to_owned());
+    assert_eq!(model(Some("\n"), None), (text("\n"), None));
+    assert_eq!(model(Some("\u{3001}"), None), (text("\u{3001}"), None));
+    // Empty is automatic.
+    assert_eq!(model(Some(""), None), (None, None));
+    assert_eq!(model(None, None), (None, None));
+    assert_eq!(model(Some("\n"), Some("\n")), (text("\n"), None));
+    assert_eq!(model(Some("\n"), Some("; ")), (text("\n"), text("; ")));
+}
+
+/// The separator is only additional: one that cannot be read is automatic.
+#[test]
+fn unreadable_label_separators_are_automatic() {
+    let separator = |data: Vec<u8>| {
+        let mut owned = formatted_chart([None, None]);
+        let at = owned.iter().position(|r| r.0 == 0x1007).unwrap();
+        owned.insert(at, record(0x100c, u16s(&[0x11])));
+        let mut text = label_text(u16::MAX, (false, 0));
+        text.insert(4, record(0x086b, data));
+        let at = owned.iter().position(|r| r.0 == 0x1065).unwrap() - 1;
+        owned.splice(at..at, text);
+        let labels = &project_formats(&owned, &|_| None).series[0].series_data_labels;
+        labels.as_ref().unwrap().separator.clone()
+    };
+    let mut full = u16s(&[0x086b, 0, 0, 0, 0, 0, 6, 2]);
+    full.extend(*b"\0; ");
+    assert_eq!(separator(full.clone()).as_deref(), Some("; "));
+    let mut long = full.clone();
+    long[14] = 3;
+    assert_eq!(separator(long), None);
+    // Without characters, the flag byte, a whole cch, or any of the string.
+    for length in [18, 17, 16, 15, 14, 0] {
+        assert_eq!(separator(full[..length].to_vec()), None, "{length}");
+    }
+}
+
 /// The labels of 64 points name one FORMAT record of 64 KiB. The copies count
 /// against the budget one by one, not when all of them are made.
 #[test]

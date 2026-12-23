@@ -238,10 +238,11 @@ describe('horizontal bars on two axis pairs', () => {
       second: [{ categories: [long, long, long] }], cat2: { hidden: false, crosses: 'max', title: 'Second' },
       extra: { catAxisTitle: 'First' },
     }));
-    const names = texts.filter(({ text }) => text.startsWith('A very'));
-    expect(names).toHaveLength(3);
+    const names = texts.filter(({ text }) => text.length > 1 && long.includes(text));
+    expect(names.map(({ text }) => text).join(' ')).toBe([long, long, long].join(' '));
     const title = texts.find(({ text }) => text === 'Second')!;
-    for (const { text, x } of names) expect(x + text.length * 6).toBeLessThan(title.x - 4);
+    // Lines of a wrapped name are centred on their x.
+    for (const { text, x } of names) expect(x + text.length * 3).toBeLessThan(title.x - 4);
   });
 
   it('write the labels over the bars of both groups, in the legend order of Office', () => {

@@ -87,6 +87,14 @@ function texts(line: LineLayout): TextPlacement[] {
 
 const byText = (line: LineLayout, text: string): TextPlacement =>
   texts(line).find((p) => p.text === text)!;
+/** The paint operations of a line in logical order, from its left (or top) end:
+ * a line has a placement for every stretch of one level. */
+const lineOps = (line: LineLayout) => {
+  const pieces = [...texts(line)].sort((a, b) => a.range.start - b.range.start);
+  const left = Math.min(...pieces.map((piece) => piece.origin.xPt));
+  return pieces.flatMap((piece) => piece.paintOps.map((op) => (
+    { ...op, offset: { ...op.offset, xPt: op.offset.xPt + piece.origin.xPt - left } })));
+};
 
 describe('#1975 condensed w:spacing larger than the glyph advance', () => {
   it('floors each over-condensed character at zero advance instead of rejecting', () => {
@@ -283,7 +291,7 @@ describe('#1975 condensed floor in right-to-left text', () => {
       makeCtx(),
     ).pages[0]!.layers.body[0]!;
     if (node.kind !== 'paragraph') throw new Error('expected a paragraph');
-    expect(byText(node.lines[0]!, 'אבAiBגד').paintOps.map((op) => [op.text, op.direction, op.offset.xPt]))
+    expect(lineOps(node.lines[0]!).map((op) => [op.text, op.direction, op.offset.xPt]))
       .toEqual(expected);
   });
 
@@ -303,7 +311,7 @@ describe('#1975 condensed floor in right-to-left text', () => {
       makeCtx(),
     ).pages[0]!.layers.body[0]!;
     if (node.kind !== 'paragraph') throw new Error('expected a paragraph');
-    const ops = byText(node.lines[0]!, text).paintOps;
+    const ops = lineOps(node.lines[0]!);
     expect(ops.map((op) => [op.text, op.offset.xPt])).toEqual(expected);
   });
 
@@ -353,16 +361,16 @@ describe('#1975 condensed floor in right-to-left text', () => {
       [textRun('אבA-iBגד', { rtl: true, charSpacing: -6 })],
       { bidi: true } as Partial<DocParagraph>,
     )]);
-    const ops = byText(line!, 'אבA-iBגד').paintOps;
+    const ops = lineOps(line!);
     expect(ops.find((op) => op.text === 'A-')?.direction).toBe('ltr');
     expect(ops.find((op) => op.text === 'אב')?.direction).toBe('rtl');
   });
 
   it('places a floored mixed word as Canvas orders it', () => {
-    // ab (level 2), ג, י (floored), ד (level 1): visually ד/י | ג | ab.
+    // ab (even level), ג, י (floored), ד (odd level): visually ab | ד/י | ג.
     const [line] = lines([para([textRun('abגיד', { charSpacing: -6 })])]);
-    expect(byText(line!, 'abגיד').paintOps.map((op) => [op.text, op.direction, op.offset.xPt]))
-      .toEqual([['ab', 'ltr', 8], ['ג', 'rtl', 4], ['י', 'rtl', 0], ['ד', 'rtl', 0]]);
+    expect(lineOps(line!).map((op) => [op.text, op.direction, op.offset.xPt]))
+      .toEqual([['ab', 'ltr', 0], ['ג', 'rtl', 12], ['י', 'rtl', 8], ['ד', 'rtl', 8]]);
   });
 
   it('keeps a floored cursive run as one contextual operation', () => {
@@ -388,7 +396,7 @@ describe('#1975 condensed floor in right-to-left text', () => {
       ['MiM\u200D', [['M', -6], ['i', 0], ['M\u200D', 0]]],
     ] as const) {
       const [line] = lines([para([textRun(text, { charSpacing: -6, cs: true } as Partial<DocxTextRun>)])]);
-      expect(byText(line!, text).paintOps.map((op) => [op.text, op.letterSpacingPt])).toEqual(expected);
+      expect(lineOps(line!).map((op) => [op.text, op.letterSpacingPt])).toEqual(expected);
     }
   });
 

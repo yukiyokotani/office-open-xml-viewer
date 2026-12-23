@@ -98,13 +98,10 @@ import {
 import {
   WORD_KASHIDA_FINAL_FORM_PRIORITY,
   WORD_NEUTRAL_SCRIPT_ATTACHMENT,
-  WORD_RTL_COMPLEX_SCRIPT_EUROPEAN_DIGITS_AN,
-  WORD_RTL_RUN_AMBIGUOUS_CLASS_OVERRIDE,
   WORD_VERTICAL_TU_CORNER_PLACEMENT,
   wordKashidaFinalFormApplies,
   wordNeutralAttachesToActiveScript,
   wordPreservesVerticalTuCorner,
-  wordRtlAmbiguousCharacter,
 } from './script-compatibility.js';
 import {
   WORD_BOOK_FOLD_GUTTER_RIGHT_EDGE,
@@ -365,8 +362,6 @@ describe('layout compatibility inventory', () => {
       WORD_OVERLONG_TOKEN_EMERGENCY_BREAK,
       WORD_POSITIONED_RUN_LINE_BOX,
       WORD_NEUTRAL_SCRIPT_ATTACHMENT,
-      WORD_RTL_RUN_AMBIGUOUS_CLASS_OVERRIDE,
-      WORD_RTL_COMPLEX_SCRIPT_EUROPEAN_DIGITS_AN,
       WORD_KASHIDA_FINAL_FORM_PRIORITY,
       WORD_VERTICAL_TU_CORNER_PLACEMENT,
       WORD_PARAGRAPH_SHADING_BORDER_BOX,
@@ -517,14 +512,14 @@ describe('layout compatibility inventory', () => {
     expect(wordBalancedSpaceCellAdjustmentApplies('snapToChars')).toBe(false);
     expect(WORD_BALANCED_LINES_AND_CHARS_GRID_DELTA.evidence).toEqual({
       kind: 'office-observation',
-      syntheticFixtureId: 'single-double-byte-width-grid-observation-matrix',
+      syntheticFixtureId: 'balance-grid-delta-character-class-sweep',
       application: 'Microsoft Word',
-      version: '16.111.1',
-      platform: 'macOS 26.5.2',
+      version: '16.0.20625',
+      platform: 'Windows',
     });
     expect(wordBalancedLinesAndCharsGridDeltaFactor('A', 'ascii')).toBe(0.5);
     expect(wordBalancedLinesAndCharsGridDeltaFactor(' ', 'ascii')).toBe(0.5);
-    expect(wordBalancedLinesAndCharsGridDeltaFactor('\u3000', 'eastAsia')).toBe(0.5);
+    expect(wordBalancedLinesAndCharsGridDeltaFactor('\u3000', 'eastAsia')).toBe(1);
     expect(wordBalancedLinesAndCharsGridDeltaFactor('日', 'eastAsia')).toBe(1);
     expect(wordBalancedLinesAndCharsGridDeltaFactor('Ａ', 'eastAsia')).toBe(1);
     expect(WORD_TABLE_CELL_IGNORES_GRID_RIGHT_INDENT_ADJUSTMENT.evidence).toEqual({
@@ -815,8 +810,6 @@ describe('layout compatibility inventory', () => {
     expect(markGridAdvance({ rule: 'atLeast', value: -1, explicit: true }, false)).toBe(16);
     expect(wordDegenerateLineSpacingIsSingle('exact', 0)).toBe(true);
     expect(wordDegenerateLineSpacingIsSingle('atLeast', 0)).toBe(false);
-    expect(wordRtlAmbiguousCharacter('.')).toBe(true);
-    expect(wordRtlAmbiguousCharacter('A')).toBe(false);
     expect(wordKashidaFinalFormApplies(3, 3)).toBe(true);
     expect(wordKashidaFinalFormApplies(2, 3)).toBe(false);
     expect(wordPreservesVerticalTuCorner(0xfe11)).toBe(true);

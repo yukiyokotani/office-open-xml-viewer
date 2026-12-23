@@ -22,7 +22,7 @@ export interface OdtFixtureOptions {
   readonly manifestExtra?: string;
   readonly mediaType?: string;
   /** Further package files after the required ones. */
-  readonly extraFiles?: ReadonlyArray<readonly [string, string]>;
+  readonly extraFiles?: ReadonlyArray<readonly [string, string | Uint8Array]>;
 }
 
 export function buildOdtFixture(options: OdtFixtureOptions): Uint8Array<ArrayBuffer> {

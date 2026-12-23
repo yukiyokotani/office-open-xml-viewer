@@ -1910,7 +1910,7 @@ pub struct ChartTrendline {
 }
 
 /// Mirror of TS `ChartDataPointOverride`.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ChartDataPointOverride {

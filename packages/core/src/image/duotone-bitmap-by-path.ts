@@ -23,13 +23,16 @@ export async function getCachedDuotoneBitmapByPath(
   opts: Parameters<typeof getCachedPixelTransformBitmapByPath>[4] = {},
 ): Promise<ImageBitmap | null> {
   if (!isBlipPixelEffects(value)) return getCachedDuotoneOnlyBitmapByPath(imagePath, mimeType, value, fetchImage, opts);
+  let release: (() => void) | undefined;
   try {
     assertBlipPixelEffectsBudget(value, 0);
-    const release = blipEffectImageFills(value.effects).length ? acquireCurrentBitmapCacheLease(fetchImage) : undefined;
-    return await loadEffects(imagePath, mimeType, value, fetchImage, opts, { work: 0, execution: new ImageEffectWorkLedger() }).finally(() => release?.());
+    release = blipEffectImageFills(value.effects).length ? acquireCurrentBitmapCacheLease(fetchImage) : undefined;
   } catch (error) {
     throw imageEffectError(error);
   }
+  // The shared owner normalizes the failures of the chain, those of a nested
+  // fill's source included, and leaves a failure of this picture's source as is.
+  return loadEffects(imagePath, mimeType, value, fetchImage, opts, { work: 0, execution: new ImageEffectWorkLedger() }).finally(() => release?.());
 }
 // Validation failures must reject the promise so the outer source lease is released.
 async function loadEffects(

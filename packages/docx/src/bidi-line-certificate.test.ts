@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { certifyNativeSegmentLineOrder } from '@silurus/ooxml-core/internal/bidi-line';
-import { computeLineVisualOrder, lineOrderPolicy, type LineOrderModel } from './bidi-line.js';
+import { computeLineVisualOrder, createLineOrderResolver, lineOrderPolicy, type LineOrderModel } from './bidi-line.js';
 
 // #2130 added a native certificate that skips the full UAX #9 resolution for
 // some RTL lines. Whenever it certifies a line, its order and per-segment
@@ -55,5 +55,25 @@ describe('native line-order certificate (#2130)', () => {
     }
     // The certificate must actually be exercised, not refuse everything.
     expect(certified).toBeGreaterThan(2000);
+  });
+
+  // UAX #9 L2: the space (level 1) after a Latin word parts it from an Arabic
+  // number (level 2), and the end of its isolate parts it from a European one.
+  const latin = (text: string) => ({ text });
+  const arabicDigits = (text: string) => ({ text, rtl: true, digitsAsAN: true });
+  const mark = (text: string) => ({ text, rtl: true });
+  it.each([
+    ['a slash date', [latin('Date: '), arabicDigits('28'), arabicDigits('/'), arabicDigits('02'), arabicDigits('/'), arabicDigits('2026')],
+      '2026|/|02|/|28|Date:'],
+    ['a hyphen date', [latin('abc '), arabicDigits('28'), mark('-'), arabicDigits('02')], '02|-|28|abc'],
+    ['a number after a word without a space', [latin('ISO'), arabicDigits('27001'), arabicDigits('/'), arabicDigits('2013')],
+      '2013|/|27001|ISO'],
+    ['a Hebrew date', [mark('\u05e9 '), latin('abc '), mark('28-02-2026')], '28-02-2026|abc|\u05e9'],
+    ['a Latin word of a marked run', [latin('abc '), mark('def '), mark('\u0633')], '\u0633|def|abc'],
+  ])('places %s after an unmarked Latin word, on both paths', (_name, line, expected) => {
+    const show = ({ order }: { order: readonly number[] }) =>
+      order.map((index) => line[index]!.text.trim()).join('|');
+    expect(show(computeLineVisualOrder(line, true, 'word'))).toBe(expected);
+    expect(show(createLineOrderResolver()(line, true, 'word'))).toBe(expected);
   });
 });

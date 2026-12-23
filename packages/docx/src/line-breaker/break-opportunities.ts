@@ -19,12 +19,11 @@ import {
   type KinsokuRules,
   SYNTHETIC_DESCENT_EM,
 } from '@silurus/ooxml-core';
-import { EAST_ASIAN_RE, LIST_LABEL_PICTURE_INSET_PT } from '../layout/text.js';
+import { LIST_LABEL_PICTURE_INSET_PT } from '../layout/text.js';
 import {
   wordInlineObjectPositionedExtentPx,
   wordIsOverflowPunctuation,
   lastCharacterOf,
-  wordIdeographicSpaceLineEndAllowanceCount,
   wordVisiblePrefixFitWidthPx,
 } from '../layout/line-compatibility.js';
 import {
@@ -62,7 +61,7 @@ import {
   isWordGlueCodeUnit,
   rebaseSeaBreaks,
 } from './text-runs.js';
-import { LINE_FIT_EPSILON_PX, fitCJKPrefix, fitsLineWidth, hasEastAsianVisiblePredecessor } from './fit-search.js';
+import { LINE_FIT_EPSILON_PX, fitCJKPrefix, fitsLineWidth } from './fit-search.js';
 import { closesLeadingBlank, isTabBoundary, onDemandCandidateCellPx, onDemandCentredEndPx, onDemandLineFacts, onDemandOverhangAdmits, onDemandPrefixFacts, onDemandUnitFacts, settledCompressionPx, trailingLatinWordStart, type OnDemandFacts } from './punctuation-on-demand.js';
 import { LineGapRejection, fitJustifiedCompression, isListLabelItem, justifiedCompressionApplies, justifiedPrefixCompression, kernedSpacePairAdvance, endsWithLatinGap, latinSpacesMayNarrow, lineEndCharacter, lineEndsWithText, lineFitReduced, lineFitWidth, markMayHang, type PassOperationState, latinSpacePieceEligible } from './pass-operations.js';
 
@@ -104,6 +103,7 @@ export type BreakOpportunityIteratorContext = Pick<
   | 'segAdvance'
   | 'strAdvance'
   | 'justifiedCompression'
+  | 'lineEndIdeographicSpaceHangs'
   | 'justifiedCompressionAdmissionOnly'
   | 'lineFit'
   | 'isJustified'
@@ -180,9 +180,8 @@ function placedAdvanceExceeds(
   admittedCompressionPx = 0,
 ): boolean {
   const { breakerState, strAdvance, availW, fitsMeasuredWidth } = context;
-  // A line-end U+3000 run hangs as whitespace (word-ideographic-space hang).
-  const visible = (lineEndSpaceCharged(context) ? placedText : placedText.replace(/ +$/u, ''))
-    .replace(/\u3000+$/u, '');
+  const unspaced = lineEndSpaceCharged(context) ? placedText : placedText.replace(/ +$/u, '');
+  const visible = context.lineEndIdeographicSpaceHangs ? unspaced.replace(/\u3000+$/u, '') : unspaced;
   // A head admitted by WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND is placed
   // at its compressed advance.
   return !fitsMeasuredWidth(
@@ -387,77 +386,10 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
       return;
     }
   }
-  const paragraphFinalIdeographicSpaceTail = s.paragraphFinalIdeographicSpaceTail === true;
-  const paragraphFinalIdeographicSpaceCount = s.paragraphFinalIdeographicSpaceCount ?? 0;
-  const paragraphFinalIdeographicSpaceLocalCount = s.paragraphFinalIdeographicSpaceLocalCount ?? 0;
-  const visibleBeforeParagraphFinalTail = paragraphFinalIdeographicSpaceTail
-    ? s.text.slice(0, Math.max(0, s.text.length - paragraphFinalIdeographicSpaceLocalCount))
-    : s.text;
   // A ruby cell's unit (WORD_RUBY_ALIGN_PLACEMENT, placedUnitOf) is never
   // cut: every path below that splits, hangs or admits a segment by itself
   // defers to placeRubyCell.
   const rubyCell = placedUnitOf(s) !== undefined;
-  if (
-    !rubyCell &&
-    paragraphFinalIdeographicSpaceTail &&
-    paragraphFinalIdeographicSpaceCount > 1 &&
-    visibleBeforeParagraphFinalTail.length > 0
-  ) {
-    const visibleSegment: LayoutTextSeg = {
-      ...s,
-      ...RESET_SLICED_TEXT_MEASUREMENT,
-      text: visibleBeforeParagraphFinalTail,
-      paragraphFinalIdeographicSpaceTail: undefined,
-      paragraphFinalIdeographicSpaceLocalCount: undefined,
-      paragraphFinalIdeographicSpaceCount: undefined,
-      paragraphFinalIdeographicSpaceTailStart: undefined,
-      measuredWidth: 0,
-      ...slicedTextMetadata(s, 0, visibleBeforeParagraphFinalTail.length),
-    };
-    const trailingSegment: LayoutTextSeg = {
-      ...s,
-      ...RESET_SLICED_TEXT_MEASUREMENT,
-      text: s.text.slice(visibleBeforeParagraphFinalTail.length),
-      paragraphFinalIdeographicSpaceLocalCount,
-      joinPrev: undefined,
-      hardJoinPrev: undefined,
-      paragraphFinalIdeographicSpaceTailStart: true,
-      measuredWidth: 0,
-      ...slicedTextMetadata(s, visibleBeforeParagraphFinalTail.length, s.text.length),
-      src: s.src
-        ? advanceLineBoundary(s.src!, visibleBeforeParagraphFinalTail.length)
-        : undefined,
-    };
-    breakerState.queue.unshift(trailingSegment);
-    breakerState.queue.unshift(visibleSegment);
-    return;
-  }
-  if (
-    !rubyCell &&
-    paragraphFinalIdeographicSpaceTail &&
-    /^\u3000+$/u.test(s.text) &&
-    s.paragraphFinalIdeographicSpaceTailStart === true
-  ) {
-    const currentLineHasVisibleText = breakerState.currentLine.some(
-      (candidate) => 'text' in candidate && /[^\u3000]/u.test(candidate.text),
-    );
-    if (currentLineHasVisibleText) {
-      let trailingTailWidth = w;
-      const tail: LineStartPiece[] = [{ segment: s, text: s.text }];
-      for (const candidate of breakerState.queue) {
-        if (!('text' in candidate) || candidate.paragraphFinalIdeographicSpaceTail !== true) break;
-        trailingTailWidth += segAdvance(candidate);
-        tail.push({ segment: candidate, text: candidate.text });
-      }
-      if (!fitsLineWidth(breakerState.currentWidth + trailingTailWidth, availW())) {
-        if (!endLineBefore(context, s, trailingTailWidth, undefined, () => ({ pieces: tail, width: trailingTailWidth }))) {
-          breakerState.queue.unshift(s);
-        }
-        return;
-      }
-    }
-  }
-
   // ECMA-376 §17.3.2.14: a fit region is an atomic fixed-width cell. The
   // first segment judges the WHOLE resolved region; after an optional flush,
   // every member is added without entering the CJK/overlong-word split paths.
@@ -668,7 +600,6 @@ function processTextSegment(context: BreakOpportunityIteratorContext, seg: Layou
     desc,
     wForFit,
     prospectiveWidth,
-    paragraphFinalIdeographicSpaceTail,
     widthBeforeHangingMark,
     admitsTrailingOverflowPunctuation,
   });
@@ -1442,7 +1373,6 @@ interface TextFitFrame {
   /** `w` as it would be placed on the line (prospectiveSnapAdvance), the
    * width `wForFit` is fitted from. */
   readonly prospectiveWidth: number;
-  readonly paragraphFinalIdeographicSpaceTail: boolean;
   /** Fit width up to a trailing mark that may hang past the line end
    * (§17.3.1.21); undefined when none may. */
   readonly widthBeforeHangingMark: number | undefined;
@@ -2584,7 +2514,6 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     h,
     asc,
     desc,
-    paragraphFinalIdeographicSpaceTail,
   } = frame;
 
   // CJK overflow: split at the maximum prefix that fits, re-queue the tail.
@@ -2594,12 +2523,6 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
   // (issue #960), so both scripts break by their own rule from one offset set.
   const available = availW() - breakerState.currentWidth;
   let rawPrefix = '';
-  const maximumIdeographicSpaceHang = paragraphFinalIdeographicSpaceTail
-    ? wordIdeographicSpaceLineEndAllowanceCount(
-        hasEastAsianVisiblePredecessor(s.text),
-        s.paragraphFinalIdeographicSpaceCount ?? 0,
-      )
-    : Number.POSITIVE_INFINITY;
   if (available > 0) {
     const nonMonotoneAllocation =
       charSpacingDeltaPx(s, scale) < 0 || snapToCharsClass(s, characterGrid) === 'latin';
@@ -2627,10 +2550,15 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
           s.verticalRun === true,
           verticalGlyphMeasurement,
           (prefix) => strAdvance(s, prefix),
-          maximumIdeographicSpaceHang,
+          context.lineEndIdeographicSpaceHangs,
         );
       });
     }
+  }
+  // WORD_IDEOGRAPHIC_SPACE_LINE_END: a line with room for no further
+  // character still takes the U+3000 that follow it.
+  if (rawPrefix === '' && context.lineEndIdeographicSpaceHangs && breakerState.currentLine.length > 0) {
+    rawPrefix = /^\u3000*/u.exec(s.text)![0];
   }
   // WORD_COMPRESSED_SPACE_LINE_FIT: a mixed line's U+0020 may shrink to admit
   // further characters of this run. Extend the natural prefix while the space
@@ -2700,13 +2628,7 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
         : null;
     const adjusted = hangingSplit ?? kinsokuSplit(split, minSplit);
     const proposedSplit = extensions
-      ? extendThroughTrailingIdeographicSpaces(
-          allChars,
-          adjusted,
-          paragraphFinalIdeographicSpaceTail && maximumIdeographicSpaceHang === 0
-            ? 0
-            : maximumIdeographicSpaceHang,
-        )
+      ? extendThroughTrailingIdeographicSpaces(allChars, adjusted, context.lineEndIdeographicSpaceHangs)
       : adjusted;
     const proposedPrefix = allChars.slice(0, proposedSplit).join('').length;
     const prefix = s.text.slice(0, legalTextSplitAtOrBefore(s, proposedPrefix, minSplit > 0 ? 1 : 0));
@@ -3023,16 +2945,7 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
     const forcedChars = [...s.text];
     const forcedSplit =
       forcedChars.length > 0
-        ? extendThroughTrailingIdeographicSpaces(
-            forcedChars,
-            1,
-            s.paragraphFinalIdeographicSpaceTail === true
-              ? wordIdeographicSpaceLineEndAllowanceCount(
-                  EAST_ASIAN_RE.test(forcedChars[0] ?? ''),
-                  s.paragraphFinalIdeographicSpaceCount ?? 0,
-                )
-              : Number.POSITIVE_INFINITY,
-          )
+        ? extendThroughTrailingIdeographicSpaces(forcedChars, 1, context.lineEndIdeographicSpaceHangs)
         : 0;
     const forcedUtf16 = forcedChars.slice(0, forcedSplit).join('').length;
     const legalForcedUtf16 =

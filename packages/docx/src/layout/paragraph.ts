@@ -288,6 +288,7 @@ export type MeasuredTextPlanSegment = Readonly<
     /** WordprocessingML bidi classification facts consumed by the shared UAX#9 seam. */
     rtl?: boolean;
     digitsAsAN?: boolean;
+    runIsolate?: 'own' | 'ltr';
     /** A fitText region, a character-grid cell or a horizontal-in-vertical
      * cell is an atom for paragraph justification. */
     fixedPitch?: boolean;
@@ -1979,7 +1980,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   const { line } = input;
   let segments = line.segments;
   const bidi = input.baseRtl || segmentsHaveRtl(segments);
-  // The existing character-spread gap model cannot place directional isolates.
+  // The existing character-spread gap model cannot place source space cells.
   const characterSpreadBidi = bidi && input.displayMathJustification === undefined
     && resolveAlignEdge(input.alignment, input.baseRtl) === 'justify'
     && wordLineEndJustification(input, line.endsWithBreak) === 'character';
@@ -2055,7 +2056,7 @@ export function planLine(input: PlanLineInput): LineLayout {
     if (segment.kind !== 'text') return {};
     if (segment.ruby || !segment.rubyBasePiece) rubyCell += 1;
     return {
-      text: segment.text, rtl: segment.rtl, digitsAsAN: segment.digitsAsAN,
+      text: segment.text, rtl: segment.rtl, digitsAsAN: segment.digitsAsAN, runIsolate: segment.runIsolate,
       ...(segment.rubyBasePiece ? { rubyCell } : {}),
     };
   });
@@ -2064,10 +2065,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   if (hasChargedNativeSpace && !preparedSourceCells) {
     throw new TypeError('Selected native source bundle lost projectable SPACE geometry');
   }
-  const orderModel = paragraphLineOrderModel({
-    baseRtl: input.baseRtl, alignment: input.alignment,
-    runDirectionUnauthored: input.runDirectionUnauthored, characterSpreadBidi,
-  });
+  const orderModel = paragraphLineOrderModel(input);
   const resolved = preparedSourceCells
     ? computeLineSourceCellOrder(descriptors, preparedSourceCells.projection, input.baseRtl, orderModel) : undefined;
   if (hasChargedNativeSpace && resolved?.view !== 'cells') {
@@ -2081,7 +2079,7 @@ export function planLine(input: PlanLineInput): LineLayout {
   const visual = resolved ? {
     order: resolved.order,
     // A validated SPACE uses its OWN level inside the ORIGINAL author span.
-    // A rejected mixed visible island returns only the full legacy parent view.
+    // A rejected mixed visible island returns the order of the parents.
     rtl: sourceCells ? resolved.rtl.map((rtl, index) => sourceCells!.spaceOnly[index]
       ? (resolved.anchorLevels[index]! & 1) === 1 : rtl) : resolved.rtl,
   } : computeLineVisualOrder(descriptors, input.baseRtl, orderModel);
@@ -2527,6 +2525,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         breakBefore: _breakBefore,
         rtl: _rtl,
         digitsAsAN: _digitsAsAN,
+        runIsolate: _runIsolate,
         fixedPitch: _fixedPitch,
         listLabel: _listLabel,
         widestSpacePt: _widestSpacePt,
@@ -3841,6 +3840,7 @@ function numberingAlignedLeadingEdgePt(
   paragraphXPt: number,
   availableWidthPt: number,
   line: LineLayout,
+  lineStartCompressionPt: number,
   moved?: Readonly<{ leadingEdgePx: number; authoredFirstIndentPt: number }>,
 ): number {
   // A float moved the marker's leading edge (numberingFirstLineWindow): the
@@ -3856,9 +3856,10 @@ function numberingAlignedLeadingEdgePt(
   if (line.bounds.widthPt <= 0) {
     return context.baseRtl ? paragraphXPt + availableWidthPt : paragraphXPt;
   }
+  // WORD_TOP_LINE_PUNCTUATION_COMPRESSION moves the text, not its label.
   return context.baseRtl
     ? line.bounds.xPt + line.bounds.widthPt + plan.bodyOffsetPt
-    : line.bounds.xPt - plan.bodyOffsetPt;
+    : line.bounds.xPt + lineStartCompressionPt - plan.bodyOffsetPt;
 }
 
 /** WORD_NUMBERING_MARKER_POSITION: how far the marker stands above the
@@ -3879,6 +3880,7 @@ function numberingMarkerPlacements(
   paragraphXPt: number,
   availableWidthPt: number,
   line: LineLayout,
+  lineStartCompressionPt: number,
   movedLeadingEdgePx?: number,
   markup?: TrackChangeMarkup,
   baselinePt = line.baselinePt,
@@ -3896,6 +3898,7 @@ function numberingMarkerPlacements(
       paragraphXPt,
       availableWidthPt,
       line,
+      lineStartCompressionPt,
       movedLeadingEdgePx === undefined ? undefined
         : { leadingEdgePx: movedLeadingEdgePx, authoredFirstIndentPt: paragraph.indentFirst },
     ),
@@ -4804,7 +4807,8 @@ function textPlanSegment(
             // cluster keeps main's check.
             const balancedSpacingPt = segment.balancedRunSpacingPt;
             const spacingOnly = (adjustment: number | null) => adjustment === null
-              || (balancedSpacingPt !== undefined && adjustment === balancedSpacingPt);
+              || (balancedSpacingPt !== undefined && adjustment === balancedSpacingPt)
+              || adjustment === segment.balancedGridAdjustmentPt;
             const groups: Array<{
               start: number;
               end: number;
@@ -5063,6 +5067,7 @@ function textPlanSegment(
     breakBefore: segment.breakBefore !== false,
     rtl: segment.rtl,
     digitsAsAN: segment.digitsAsAN,
+    ...(segment.runIsolate ? { runIsolate: segment.runIsolate } : {}),
     fixedPitch: segment.fitTextRegionIndex !== undefined || segment.snapGridClass !== undefined
       || segment.tateChuYoko === true,
     ...(segment.listLabel !== undefined ? { listLabel: true as const } : {}),
@@ -10103,11 +10108,12 @@ function projectAcquiredParagraph(
   const firstLineMovedMarkerEdgePx = options.continuesFromPrevious
     ? undefined : measured.lines[0]?.layout.numberingFirstLine?.leadingEdgePx
       ?? measured.markNumberingLeadingEdgePt;
+  const firstLineCompressionPt = measured.lines[0]?.layout.lineStartCompressionPx ?? 0;
   if (numberingPlan && lines[0]) {
     const markup = numberTrackChangeMarkup(paragraph.numberingMarkerShapeInput, options.environment);
     const markerPlacements = numberingMarkerPlacements(
       numberingPlan, paragraph, options.context, paragraphXPt, availableWidthPt, lines[0],
-      firstLineMovedMarkerEdgePx, markup,
+      firstLineCompressionPt, firstLineMovedMarkerEdgePx, markup,
       lines[0].baselinePt - numberingMarkerPositionPt(paragraph, options.environment),
     );
     if (markerPlacements.length > 0) {
@@ -10305,6 +10311,7 @@ function projectAcquiredParagraph(
         paragraphXPt,
         availableWidthPt,
         lines[0],
+        firstLineCompressionPt,
         firstLineMovedMarkerEdgePx === undefined ? undefined
           : { leadingEdgePx: firstLineMovedMarkerEdgePx, authoredFirstIndentPt: paragraph.indentFirst },
       ),

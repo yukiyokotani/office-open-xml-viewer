@@ -190,6 +190,8 @@ type ParagraphTextFacts = Readonly<{
   /** A §17.3.3.25 w:rubyBase run after the first: part of the ruby cell the
    * preceding annotated run opens. */
   rubyBaseContinuation?: true;
+  /** One §17.3.3.30 w:sym character: its code belongs to its font. */
+  symbolCharacter?: true;
   /** Explicit advance (pt) of every U+0020 in the run, replacing the space
    * glyph's advance as a width horizontal scaling does not change; character
    * spacing still applies. Producers other than DOCX set it where their format fixes it. */

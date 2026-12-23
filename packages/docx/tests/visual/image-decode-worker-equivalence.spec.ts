@@ -182,7 +182,12 @@ function solidPixels(width: number, height: number, color: readonly number[]): U
 function syntheticImageCases(): readonly SyntheticImageCase[] {
   const smallWidth = 8;
   const smallHeight = 8;
+  // An IDAT chunk whose type is zeroed: a PNG signature no codec can decode.
+  const brokenPng = Buffer.from(indexedPng(smallWidth, smallHeight, [255, 0, 0]));
+  brokenPng.fill(0, brokenPng.indexOf('IDAT'), brokenPng.indexOf('IDAT') + 4);
   return [
+    // The page is still painted; only the picture's box stays empty.
+    { id: 'undecodable-png', filename: 'broken.png', bytes: brokenPng, expected: [255, 255, 255, 255] },
     // A viewBox-only SVG requires explicit host rasterization in Chromium.
     // Its white authored pixels must pass through duotone in both realms.
     { id: 'svg-duotone', filename: 'duotone.svg', duotone: true,

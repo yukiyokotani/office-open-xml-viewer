@@ -888,3 +888,26 @@ describe('distance from a legend to the chart edge', () => {
     expect(at({ legendOverlay: true }).right).toBeCloseTo(at({ showLegend: false }).right, 9);
   });
 });
+
+describe('3-D legend of an authored size', () => {
+  const names = (w: number, h: number): string[] => {
+    const { ctx, texts } = textRecorder();
+    const chart = barModel({
+      chartType: 'pie', threeD: { rotationX: 30 }, legendPos: 'b',
+      categories: ['Point 1', 'Point 2', 'Point 3', 'Point 4'],
+      series: [{ name: 'S', color: null, values: [8, 6, 2, 2] }],
+      legendManualLayout: { xMode: 'edge', yMode: 'edge', x: 0.05, y: 0.85, w: w / 640, h: h / 360 },
+    }, []);
+    renderSimpleThreeDChart(ctx, chart, RECT, PT_TO_PX);
+    return texts.filter(text => text.startsWith('Point'));
+  };
+
+  it('packs its entries like that of a 2-D chart', () => {
+    const all = ['Point 1', 'Point 2', 'Point 3', 'Point 4'];
+    // One row, also in a frame lower than a line of text.
+    expect(names(300, 24)).toEqual(all);
+    expect(names(300, 10)).toEqual(all);
+    // Two rows of equal columns.
+    expect(names(150, 40)).toEqual(all);
+  });
+});

@@ -940,7 +940,6 @@ export function measureParagraph(
         && ((paragraph.alignment !== 'distribute' && paragraph.alignment !== 'lowKashida')
           || (!context.baseRtl && !segmentsHaveRtl(segments)))
         ? {
-            lineEndIdeographicSpaceHangs: paragraph.wordWrap !== false,
             admissionOnly: paragraph.alignment === 'distribute' || paragraph.alignment === 'lowKashida',
           }
         : false,
@@ -950,12 +949,11 @@ export function measureParagraph(
         alignment: paragraph.alignment,
         runDirectionUnauthored: context.runDirectionUnauthored,
         lineEndJustificationBeforeMode15: compat.lineEndJustificationBeforeMode15,
-        doNotExpandShiftReturn: compat.doNotExpandShiftReturn,
-        endsAtHardBreak: context.endsAtHardBreak,
       },
       context.lineEdgeRules,
       layoutLimitScaleOf(environment.layoutServices),
       fallsBack,
+      context.wordWrap !== false,
     );
   } catch (error) {
     if (!(error instanceof KinsokuTablesUnsafeStop)) throw error;
