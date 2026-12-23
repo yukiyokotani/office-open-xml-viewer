@@ -115,9 +115,10 @@ const LABEL_REACH_EM = 3.5;
 /** The centre of the box of a pie label, from PDFs of Office for Windows, or null
  * if there is no free place. The ends are fitted to 134 labels of Word, each within
  * 1.4 pt; 627 of PowerPoint at the inner end are within 0.4 pt. The automatic place
- * on slices up to 180 degrees is fitted to labels of PowerPoint. On 62 other charts
- * of Office 197 of 327 such labels are within 5 pt and 246 within 10 pt: some labels
- * there leave the ray through the middle of the slice, in a way not yet known. */
+ * on slices up to 180 degrees is fitted to labels of PowerPoint. On 22 charts of
+ * PowerPoint drawn after the rule 74 of 151 such labels are within 5 pt and 96 within
+ * 10 pt: Office moves many of them off the ray through the middle of the slice or
+ * keeps them inside, in a way not yet known. */
 function officeSliceLabelCentre(
   { x: cx, y: cy, radius, angle, sweep, explosion, position, placed, room }: Extract<DataLabelAnchor, { kind: 'slice' }>,
   w: number,
@@ -164,14 +165,15 @@ function officeSliceLabelCentre(
       (inner + part * (px * dx + py * dy)) * Math.sin(sweep / 2)
         >= part * Math.abs(py * dx - px * dy) * Math.cos(sweep / 2));
   if (fits(1)) return place(at(inner));
-  // Outside, the edge of the room moves the label along the rim of the pie.
+  // Outside, the edge of the room moves the label along the rim of the pie. An
+  // authored offset counts from the place before that (one label of PowerPoint).
   const outside = (turn: number, out: number): { x: number; y: number } => {
     let { x, y } = beside(1.01 * radius + out, turn);
     const held = clamp(y, room.y + h / 2, Math.max(room.y + h / 2, room.y + room.h - h / 2));
     if (held !== y) {
       y = held;
       const near = Math.max(0, Math.abs(y - cy) - h / 2);
-      if (near < radius) {
+      if (near < radius && !moved) {
         x = cx + Math.sign(Math.cos(angle + turn))
           * Math.max(Math.abs(x - cx), w / 2 + Math.sqrt(radius ** 2 - near ** 2));
       }

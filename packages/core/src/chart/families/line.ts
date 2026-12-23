@@ -1,4 +1,5 @@
 // Classic line chart family.
+import { categoryNameLabel } from '../category-tick-label.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
 import type { ChartModel, ChartRect, ChartSeries } from '../../types/chart';
 
@@ -39,8 +40,8 @@ import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, secon
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, drawDataLabelText, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { categorySlotFraction, categorySlots } from '../category-slots.js';
+import { categoryLabelSkip, linedCategoryLabels, planCategoryLabels } from '../shared/category-label-plan.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
-import { categoryNumericAt } from '../derived-category-labels.js';
 import { chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
@@ -57,6 +58,7 @@ export function renderLineChart(
   ptToPx: number,
   shapeRotationDeg = 0,
 ): void {
+  const source = chart;
   chart = withPercentErrorBars(chart);
   const { x, y, w, h } = r;
   const cats = chartCategories(chart);
@@ -274,6 +276,11 @@ export function renderLineChart(
     categoryLabelsAbove, ...lineFrame
   } = space.frame(provisionalPlan, axisIsPercent, secSpace);
   let { py0, ph } = lineFrame;
+  const labelled = planCategoryLabels(ctx, chart, cats, catsNumeric, catAxFontPx, pw);
+  if (labelled) {
+    renderLineChart(ctx, { ...source, ...labelled }, r, ptToPx, shapeRotationDeg);
+    return;
+  }
   drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleTopPad, titleFontPx, titleBand.lines);
   if (pw <= 0 || ph <= 0) {
     drawLegendForLayout(ctx, chart, leg, x, y, w, h, px0, py0, pw, ph, titleH + 2, ptToPx);
@@ -293,12 +300,13 @@ export function renderLineChart(
   const catLabelRotation = catLabelRotationRad(chart);
   // Category labels as painted below (authored tickLblSkip interval, date-axis
   // ticks formatted by the axis numFmt).
-  const categoryLabelInterval = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
+  const categoryLabelInterval = categoryLabelSkip(chart);
+  const categoryLabels = linedCategoryLabels(ctx, chart, cats, catsNumeric, catAxFontPx, pw, ph);
   const categoryLabelTexts = (): string[] => dateAxisPlan
     ? dateAxisPlan.labelTicks.map(tick =>
       formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat))
     : Array.from({ length: Math.ceil(n / categoryLabelInterval) }, (_, index) =>
-      formatCategoryLabel((cats[index * categoryLabelInterval] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), categoryNumericAt(cats, catsNumeric, index * categoryLabelInterval), chart.regionalFormat));
+      categoryLabels[index * categoryLabelInterval]);
   // Authored breaks in a category label stack extra lines below the first;
   // an automatic/outer layout lifts the plot bottom by them, as the column
   // family does for its wrapped labels. An authored inner rectangle already
@@ -586,6 +594,7 @@ export function renderLineChart(
           shapeRotationDeg,
           selectedCategoriesNumeric(chart, cats, catsNumeric, s),
           chart.regionalFormat,
+          ci => categoryNameLabel(chart, s, cats, ci, selectedCategoriesNumeric(chart, cats, catsNumeric, s)),
           !isChartEx,
         );
       });
@@ -715,7 +724,7 @@ export function renderLineChart(
       : Array.from({ length: Math.ceil(n / labelInterval) }, (_, index) => {
         const ci = index * labelInterval;
         return {
-          label: formatCategoryLabel((cats[ci] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), categoryNumericAt(cats, catsNumeric, ci), chart.regionalFormat),
+          label: categoryLabels[ci],
           x: toX(ci),
           categoryIndex: ci,
         };

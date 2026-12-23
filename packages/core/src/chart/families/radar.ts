@@ -1,4 +1,5 @@
 // Classic radar chart family.
+import { categoryNameLabel, categoryTickLabeler } from '../category-tick-label.js';
 import type { ChartModel, ChartRect, ChartSeries } from '../../types/chart';
 
 import { classicDataPointFillDecision } from '../classic-data-point-style.js';
@@ -16,7 +17,6 @@ import {
 import { computeChartFrame, plotAreaSizeAuthored } from '../layout.js';
 import { planNumericValueAxis } from '../axis-scale.js';
 import { axisLineWidthPx, resolveAxisLine } from '../axis-style.js';
-import { chartFormatSections, formatCategoryLabelText } from '../chart-number-format.js';
 import {
   authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, fillSideLabelLines, measureAuthoredTextWidth,
 } from '../chart-text-lines.js';
@@ -80,6 +80,7 @@ export function renderRadarChart(
   const { x, y, w, h } = r;
   const cats = chartCategories(chart);
   const catsNumeric = chartCategoriesNumeric(chart);
+  const categoryLabelAt = categoryTickLabeler(chart, cats, catsNumeric);
   // Two categories stand on one line, the second below the centre (PDF export
   // from Word).
   const n = cats.length; if (n === 0) return;
@@ -144,7 +145,7 @@ export function renderRadarChart(
     ? []
     // §21.2.2.71: format numeric-serial categories via the category-axis
     // numFmt; string spoke labels pass through unchanged.
-    : cats.map(cat => formatCategoryLabelText((cat ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catsNumeric, chart.regionalFormat));
+    : cats.map((_, index) => categoryLabelAt(index));
   const radarCatLineHeightPx = axisLabelLineHeightPx(radarCatFontPx);
   const radarCatLinePx = (axisLabelBox(ctx, chart, 'cat')?.height ?? 1) * radarCatFontPx;
   const labelLines = (label: (typeof radarLabels)[number], maxPx: number): string[] => (
@@ -556,6 +557,7 @@ export function renderRadarChart(
       i => dataLabelLegendKey(si, i),
       plotted => dataLabelWithinAxis(chart, plotted, radarAxisPlan),
       shapeRotationDeg, catsNumeric, chart.regionalFormat,
+      i => categoryNameLabel(chart, s, cats, i, catsNumeric),
     );
   });
 
