@@ -20,7 +20,7 @@ import type { LayoutSegment, LayoutLine } from './text-model.js';
 import {
   normalizeFontFamily, buildFont, lineMetricFor, symbolFaceSegments, authoredFamilyOf,
 } from './font-stack.js';
-import { mathRenders, failedMath } from './math.js';
+import { preparedMath } from './math.js';
 
 /**
  * Stable string key for a {@link HyperlinkTarget} so adjacent same-format runs
@@ -295,6 +295,7 @@ export function paragraphInputRuns(
   // The line-metric mark of every a:br, keyed by its input index (see
   // `followingMark` in layoutParagraph).
   const breakMarks = new Map<number, LayoutSegment>();
+  const equations = rc.math && preparedMath(rc.math);
   // Runtime recovery is library policy; Part 3 §§9.3–9.4 defines a complete
   // MCE alternative, never a per-equation preview. Prefix counts make nested
   // branch failure checks linear. The outermost failed range wins (the parser
@@ -308,7 +309,7 @@ export function paragraphInputRuns(
     const failures = [0];
     for (const run of para.runs) {
       failures.push(failures[failures.length - 1]
-        + (run.type === 'math' && failedMath.has(run.nodes) ? 1 : 0));
+        + (run.type === 'math' && equations?.failed.has(run.nodes) ? 1 : 0));
     }
     for (const fallback of para.mathFallbacks) {
       const { start, end } = fallback;
@@ -352,10 +353,10 @@ export function paragraphInputRuns(
       continue;
     }
     if (run.type === 'math') {
-      const render = preview ? undefined : mathRenders.get(run.nodes);
+      const render = preview ? undefined : equations?.renders.get(run.nodes);
       const emPx = run.fontSize != null
         ? run.fontSize * PT_TO_EMU * scale * fontScale : defaultFontSizePx;
-      const unavailable = !!preview || (!render && failedMath.has(run.nodes));
+      const unavailable = !!preview || (!render && !!equations?.failed.has(run.nodes));
       const fallbackText = preview?.text ?? (unavailable ? run.fallbackText : undefined);
       if (measureCtx) measureCtx.font = `${emPx}px sans-serif`;
       const width = render ? render.widthEm * emPx : unavailable
@@ -365,7 +366,7 @@ export function paragraphInputRuns(
         color: run.color ? hexToRgba(run.color) : defaultColor,
         underline: false, strikethrough: false,
         math: {
-          nodes: run.nodes, display: run.display, width,
+          nodes: run.nodes, render, display: run.display, width,
           ascent: render ? render.ascentEm * emPx : unavailable ? emPx : 0,
           descent: render ? render.descentEm * emPx : 0,
           fallbackText, unavailable,

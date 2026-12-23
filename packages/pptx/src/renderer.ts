@@ -115,7 +115,7 @@ import {
   paintBeveledFlat,
 } from './render/scene3d.js';
 import { createLineFaces } from './render/font-stack.js';
-import { failedMath, elementTextBodies, prepareSlideMath } from './render/math.js';
+import { elementTextBodies, preparedMath, prepareSlideMath } from './render/math.js';
 import { pictureBulletSizePt } from './render/text-body.js';
 import { renderShape } from './render/shape.js';
 import { renderTable, type TablePaintedExtent } from './render/table.js';
@@ -1607,6 +1607,7 @@ async function renderSlideLeased(
   let sourceIndices: (number | undefined)[] | undefined;
   const sourceSlide = slide;
   if (opts.math) {
+    const { failed: failedMath } = preparedMath(opts.math);
     // Resolve whole MCE branches atomically, including branches that emit more
     // than one shape. A prefix count keeps failure checks linear in the slide's
     // emitted elements rather than rescanning overlapping branch ranges.
@@ -1738,6 +1739,7 @@ async function renderSlideLeased(
     themeMinorFont: slide.theme ? slide.theme.minorFont : opts.minorFont ?? null,
     themeHlinkColor: slide.theme ? slide.theme.hlinkColor : opts.hlinkColor ?? null,
     lineFaces: createLineFaces(),
+    ...(opts.math ? { math: opts.math } : {}),
     ...(opts.tableRowHeightRule ? { tableRowHeightRule: opts.tableRowHeightRule } : {}),
     ...(opts.tableCellTextColumns ? { tableCellTextColumns: opts.tableCellTextColumns } : {}),
     ...(opts.loneTabAtLeftStop ? { loneTabAtLeftStop: true } : {}),
