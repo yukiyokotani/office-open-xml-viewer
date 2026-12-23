@@ -55,6 +55,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     gridLineWrapBandExcludesTrailingLeading: mode === 15,
     lineEndJustificationBeforeMode15: mode !== 15,
     justifiesWordSpacesOnly: false,
+    keepsKoreanWords: s.__plainTableRowPagination !== true,
     eastAsianDefaultFont: s.__eastAsianDefaultFont === true,
     thaiDistributeProportionalSpread: (mode ?? 0) < 15,
     kashidaLineFitMode15: mode === 15,
@@ -172,6 +173,7 @@ describe('DocxCompatProfile', () => {
         plain.repeatedHeaderRowFields, plain.overBandExactRow, plain.overBandCellUnit, plain.squareWrapGap,
         plain.rotatedTextSizesTable,
       ]).toEqual(['clip', 'header-rows', 'repeat', 'each-page', 'plain', 'clip', 'fit', true]);
+      expect(plain.keepsKoreanWords).toBe(false);
       expect(latinLineEndMarksInside, JSON.stringify(settings))
         .toBe(mode === 15 || mode === 16 ? 'paragraphs'
           : (mode ?? 0) < 15 && settings.__eastAsianDefaultFont !== true ? 'everywhere' : mode === 14 ? 'cells' : 'none');
