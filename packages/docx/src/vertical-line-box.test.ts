@@ -2092,6 +2092,67 @@ describe('snapToChars cells of a vertical run (\u00a717.6.5)', () => {
   });
 });
 
+describe('numbering labels of vertical text (WORD_VERTICAL_LINE_CENTRED_BOX)', () => {
+  const lineOf = (label: string, direction?: string): LineLayout => {
+    const paragraph = {
+      ...paragraphOf([{ text: '\u6587ab' }]), indentLeft: 60, indentFirst: -60,
+      numbering: { numId: 1, level: 0, format: 'decimal', text: label, indentLeft: 60, tab: 60, suff: 'tab' },
+    } as unknown as DocParagraph & BodyElement;
+    const node = layoutBody([paragraph], direction).layers.body
+      .find((entry): entry is ParagraphLayout => entry.kind === 'paragraph')!;
+    return node.lines[0]!;
+  };
+  const labelOf = (line: LineLayout) => textPlacements(line).filter((entry) => entry.role === 'numbering-marker');
+  const cellsOf = (placements: readonly TextPlacement[]) => placements.flatMap((placement) =>
+    placement.paintOps.map((op) => ({
+      text: op.text, orientation: op.glyphOrientation, vertical: op.writingMode,
+      xPt: placement.origin.xPt + op.offset.xPt,
+      yPt: placement.origin.yPt + op.offset.yPt, offset: op.glyphOffsetPt,
+    })));
+
+  it.each(['tbRl', 'tbLrV'])('stands East Asian characters upright on the axis and turns the others (%s)', (direction) => {
+    const line = lineOf('\uFF08\u4E001\uFF09', direction);
+    const cells = cellsOf(labelOf(line));
+    const start = labelOf(line)[0]!.origin.xPt;
+    expect(cells.map((cell) => [cell.orientation, cell.xPt - start])).toEqual([
+      ['upright', 5], ['upright', 15], ['sideways', 20], ['upright', 35],
+    ]);
+    // The planner's vertical forms of the brackets.
+    expect(cells[0]!.text).toBe('\uFE35');
+    expect(cells[3]!.text).toBe('\uFE36');
+    for (const cell of cells) expect(cell.yPt).toBeCloseTo(line.baselinePt, 6);
+    // (0.8 - 0.2) / 2 em tailward of the axis, as the text's own turned run.
+    expect(cells[2]!.offset!.yPt).toBeCloseTo(3, 6);
+    const text = textPlacements(line).filter((entry) => entry.role !== 'numbering-marker');
+    expect(cellsOf(text).find((cell) => cell.orientation === 'sideways')!.offset!.yPt)
+      .toBeCloseTo(cells[2]!.offset!.yPt, 6);
+  });
+
+  it('puts the selection boxes on the painted characters', () => {
+    const line = lineOf('\u4E001.', 'tbRl');
+    const boxes = labelOf(line).flatMap((placement) => clusterBoxes(
+      placement, 0, placement.clusters.length, placement.range.start, placement.range.end, placement.bounds.xPt,
+    ).map((box) => ({
+      xPt: box.xPt + placement.bounds.xPt, widthPt: box.widthPt,
+      crossPt: placement.bounds.yPt + (box.glyphCrossPt ?? placement.highlightBounds!.yPt - placement.bounds.yPt),
+    })));
+    const start = labelOf(line)[0]!.origin.xPt;
+    expect(boxes.map((box) => box.xPt - start)).toEqual([0, 10, 20]);
+    expect(boxes.map((box) => box.widthPt)).toEqual([10, 10, 10]);
+    // Every glyph's 10pt box is centred on the axis.
+    for (const box of boxes) expect(box.crossPt).toBeCloseTo(line.baselinePt - 5, 6);
+  });
+
+  it('keeps a horizontal label one operation on the baseline', () => {
+    const line = lineOf('\uFF08\u4E00\uFF09');
+    const cells = cellsOf(labelOf(line));
+    expect(cells).toEqual([expect.objectContaining({
+      text: '\uFF08\u4E00\uFF09', orientation: undefined, vertical: 'horizontal-tb', yPt: line.baselinePt,
+    })]);
+    expect(labelOf(line)[0]!.highlightBounds).toBeUndefined();
+  });
+});
+
 describe('cluster geometry of a planned vertical run', () => {
   // The planner advances a rotated long-vowel mark by its 21pt ink, not its
   // 10pt horizontal advance: caret and selection intervals follow the cells

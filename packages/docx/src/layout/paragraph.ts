@@ -5,6 +5,7 @@ import { hasNativeUnitReceipt, hasNativeVisiblePrefix } from '../line-breaker/na
 import { prepareSourceSpaceCells, type SourceSpaceCells } from './source-space-cells.js';
 import { hasRtlDecimalTabCapability } from '../line-breaker/tabs.js';
 import { rubyBaseOffsetPx, rubyCellOf, rubyGuideOriginsPx, rubyPieceWideningPx, rubyUsesVerticalLine } from '../line-breaker/ruby-cell.js';
+import { verticalGlyphFlow } from '../line-breaker/segment-builder.js';
 import { LIBREOFFICE_FONT_LINE_BOX, WORD_AT_LEAST_LINE_LEADING_BEFORE, WORD_RUBY_LINE_ASCENT, wordExactLineBaselineOffsetPt, wordInlineObjectExactLineApplies, wordInlineObjectExactLineClips, wordInlineObjectExactLineHangsFromTop, wordInlineObjectExactLineReflectsClipped, wordLineEndJustification } from './line-compatibility.js';
 import { compatOf, DEFAULT_DOCX_COMPAT_PROFILE, type DocxCompatProfile } from './compat-profile.js';
 import {
@@ -3936,6 +3937,8 @@ function numberingMarkerPlacements(
   movedLeadingEdgePx?: number,
   markup?: TrackChangeMarkup,
   baselinePt = line.baselinePt,
+  /** The planner of an upright vertical line (verticalGlyphFlow). */
+  verticalGlyphs?: VerticalGlyphMeasurementService,
 ): readonly TextPlacement[] {
   if (!plan.shape || plan.markerText === '') return [];
   // A hidden label (level rPr w:vanish) keeps its placement and geometry for
@@ -3972,40 +3975,82 @@ function numberingMarkerPlacements(
   return shape.spans.map((span) => {
     const offsetPt = spanOffsetPt;
     spanOffsetPt += span.advancePt;
-    const clusters = shape.clusters
-      ? shape.clusters
-          .filter((cluster) => cluster.range.start >= span.start && cluster.range.end <= span.end)
-          .map((cluster) => ({
-            range: { start: rangeBase + cluster.range.start, end: rangeBase + cluster.range.end },
-            offset: { xPt: cluster.offsetPt - offsetPt, yPt: 0 },
-            advancePt: cluster.advancePt,
-          }))
-      : [{
+    const fontSizePt = paragraph.numberingMarkerShapeInput?.fontSizePt ?? span.ascentPt + span.descentPt;
+    const kerning = paragraph.numberingMarkerShapeInput?.kerning || wordArabicTextKerned(span.text)
+      ? 'normal' as const : 'none' as const;
+    // WORD_VERTICAL_LINE_CENTRED_BOX: the label of an upright vertical line
+    // paints the cells its text would: East Asian characters stand upright in
+    // their vertical forms, others are turned, all centred on the axis.
+    const cells = verticalGlyphs?.planRun({
+      text: span.text,
+      font: canvasFontString(span.fontRoute, fontSizePt, span.font.weight, span.font.style),
+      fontKerning: kerning,
+      lang: span.fontRoute.lang,
+      fontSizePt,
+      letterSpacingPt: 0,
+      charScale: 1,
+      growTrRotateInk: true,
+      writingMode: 'vertical-rl',
+    });
+    const shaped = shape.clusters
+      ?.filter((cluster) => cluster.range.start >= span.start && cluster.range.end <= span.end)
+      .map((cluster) => ({
+        range: { start: rangeBase + cluster.range.start, end: rangeBase + cluster.range.end },
+        offset: { xPt: cluster.offsetPt - offsetPt, yPt: 0 },
+        advancePt: cluster.advancePt,
+      }));
+    let penPt = 0;
+    const clusters = cells
+      ? cells.flatMap((cell) => {
+          const startPt = penPt;
+          penPt += cell.advancePt;
+          const range = {
+            start: rangeBase + span.start + cell.range.start, end: rangeBase + span.start + cell.range.end,
+          };
+          // A turned cell keeps its shaped graphemes, from the cell's pen.
+          const turned = cell.orientation === 'sideways'
+            ? shaped?.filter((cluster) => cluster.range.start >= range.start && cluster.range.end <= range.end) ?? []
+            : [];
+          return turned.length > 0
+            ? turned.map((cluster) => ({
+                ...cluster, offset: { xPt: startPt + cluster.offset.xPt - turned[0]!.offset.xPt, yPt: 0 },
+              }))
+            : [{ range, offset: { xPt: startPt, yPt: 0 }, advancePt: cell.advancePt }];
+        })
+      : shaped ?? [{
           range: { start: rangeBase + span.start, end: rangeBase + span.end },
           offset: { xPt: 0, yPt: 0 }, advancePt: span.advancePt,
         }];
     const xPt = markerLeftPt + offsetPt;
+    const fontBox = {
+      xPt, yPt: baselinePt - span.ascentPt,
+      widthPt: span.advancePt, heightPt: span.ascentPt + span.descentPt,
+    };
     return {
       kind: 'text', role: 'numbering-marker', text: span.text,
       ...(hidden ? { hidden: true as const } : {}),
       range: { start: rangeBase + span.start, end: rangeBase + span.end },
       origin: { xPt, yPt: baselinePt },
-      bounds: {
-        xPt, yPt: baselinePt - span.ascentPt,
-        widthPt: span.advancePt, heightPt: span.ascentPt + span.descentPt,
-      },
+      bounds: cells ? { ...fontBox, yPt: baselinePt - fontBox.heightPt / 2 } : fontBox,
+      ...(cells ? { highlightBounds: fontBox } : {}),
       advancePt: span.advancePt, clusters,
-      paintOps: [{
+      paintOps: cells ? cells.map((cell) => ({
+        text: cell.text,
+        range: { start: rangeBase + span.start + cell.range.start, end: rangeBase + span.start + cell.range.end },
+        offset: { xPt: cell.originPt, yPt: 0 }, letterSpacingPt: 0, scaleX: 1,
+        direction: context.baseRtl ? 'rtl' as const : 'ltr' as const, kerning,
+        writingMode: 'vertical-rl' as const,
+        glyphOrientation: cell.orientation,
+        ...(cell.verticalFeature ? { verticalFeature: true as const } : {}),
+        glyphOffsetPt: cell.drawOffsetPt,
+      })) : [{
         text: span.text,
         range: { start: rangeBase + span.start, end: rangeBase + span.end },
         offset: { xPt: 0, yPt: 0 }, letterSpacingPt: 0, scaleX: 1,
-        direction: context.baseRtl ? 'rtl' : 'ltr',
-        kerning: paragraph.numberingMarkerShapeInput?.kerning || wordArabicTextKerned(span.text)
-          ? 'normal' : 'none',
+        direction: context.baseRtl ? 'rtl' : 'ltr', kerning,
         writingMode: 'horizontal-tb',
       }],
-      color, fontRoute: span.fontRoute,
-      fontSizePt: paragraph.numberingMarkerShapeInput?.fontSizePt ?? span.ascentPt + span.descentPt,
+      color, fontRoute: span.fontRoute, fontSizePt,
       fontWeight: span.font.weight, fontStyle: span.font.style,
       direction: context.baseRtl ? 'rtl' : 'ltr', decorations: [],
     } satisfies TextPlacement;
@@ -10165,6 +10210,7 @@ function projectAcquiredParagraph(
       numberingPlan, paragraph, options.context, paragraphXPt, availableWidthPt, lines[0],
       firstLineCompressionPt, firstLineMovedMarkerEdgePx, markup,
       lines[0].baselinePt - numberingMarkerPositionPt(paragraph, options.environment),
+      verticalGlyphFlow(options.environment) ? options.environment.verticalGlyphMeasurement : undefined,
     );
     if (markerPlacements.length > 0) {
       lines = [markup

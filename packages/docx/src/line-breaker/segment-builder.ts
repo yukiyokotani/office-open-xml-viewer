@@ -2033,7 +2033,9 @@ function pushSegmentPiece(
  * (vertical forms of punctuation and brackets, corner placement) applies to
  * the glyphs of such a frame. Its line geometry stays the frame's own
  * (verticalFrameLines); only glyph routing joins the section path. */
-function verticalGlyphFlow(environment: LineLayoutEnvironment): boolean {
+export function verticalGlyphFlow(
+  environment: Pick<LineLayoutEnvironment, 'verticalCJK' | 'verticalFrameLines'>,
+): boolean {
   return environment.verticalCJK === true || environment.verticalFrameLines === 'upright';
 }
 
