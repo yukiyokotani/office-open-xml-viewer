@@ -62,7 +62,8 @@ function paint(value: CellValue, xf: Record<string, unknown>, opts: {
     rows: [{ index: 1, height: null, cells: [{ row: 1, col: 1, styleIndex: 0, value }] }],
     colWidths: { 1: width, 2: width }, rowHeights: {},
     defaultColWidth: 8.43, defaultRowHeight: 15,
-    defaultFontFamily: 'Synthetic', defaultFontSize: 11,
+    // The Normal style names another font than the first one.
+    defaultFontFamily: 'Synthetic', defaultFontSize: 11, normalFontSize: 22,
     mergeCells: opts.merged ? [{ top: 1, left: 1, bottom: 1, right: 2 }] : [],
     freezeRows: 0, freezeCols: 0, images: [], charts: [], conditionalFormats: [],
   } as unknown as Worksheet;
@@ -94,7 +95,7 @@ describe('a number under a format with a text section alone', () => {
   });
 });
 
-describe('the indent of a cell (§18.8.1: three spaces of the normal font a level)', () => {
+describe('the indent of a cell (§18.8.1: three spaces of the first font a level)', () => {
   it.each([1, 2, 3])('moves a left-aligned value %i levels in from the left', (indent) => {
     expect(paint(text('ab'), { indent, alignH: 'left' }).left).toBeCloseTo(PAD + indent * 12, 6);
     expect(paint(text('ab'), { indent }).left).toBeCloseTo(PAD + indent * 12, 6);
@@ -107,7 +108,7 @@ describe('the indent of a cell (§18.8.1: three spaces of the normal font a leve
     expect(paint(number(12), { indent }).right).toBeCloseTo(right, 6);
   });
 
-  it('is measured in the normal font, not the cell font, and scales with the zoom', () => {
+  it('is measured in the first font, not that of the cell or the Normal style, and scales with the zoom', () => {
     expect(paint(text('ab'), { indent: 1, alignH: 'left' }, { size: 22 }).left).toBeCloseTo(PAD + 12, 6);
     expect(paint(text('ab'), { indent: 1, alignH: 'left' }, { cellScale: 2 }).left).toBeCloseTo(PAD + 24, 6);
   });
