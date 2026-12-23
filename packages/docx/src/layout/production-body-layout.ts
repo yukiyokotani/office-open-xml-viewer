@@ -3319,6 +3319,7 @@ function measureFollowingBodyBlock(
       fullFootnoteReferenceIds: footnoteIdsInRetainedSlice(layout),
       leadFootnoteReferenceIds: firstLine ? footnoteIdsInRetainedLines([firstLine]) : [],
       ...keptLeadFacts(layout, element, leadLineBoxExtentPt, reservedLeadLineBoxExtentPt),
+      lineCount: layout.lines.length,
       pageOwnedAnchorKeysByLine: pageOwnedAnchorKeysByLine(layout),
       ...hostFloatDeferralFacts(candidate.layoutSettings.compat, layout),
       ...(() => {

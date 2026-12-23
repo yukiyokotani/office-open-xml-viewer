@@ -432,6 +432,8 @@ export interface FollowingBodyBlockMeasurement {
   /** Paragraph only, when more than its first line: the extent and references
    * of the first fragment its keepLines or widow control place on a page. */
   readonly keptLeadExtentPt?: number;
+  /** Paragraph only (WORD_KEEP_NEXT_SPLIT). */
+  readonly lineCount?: number;
   /** `keptLeadExtentPt` at a reserved page bottom, as `reservedLeadContentExtentPt`. */
   readonly reservedKeptLeadExtentPt?: number;
   /** That fragment, for the selector's grid and vertical admission. */

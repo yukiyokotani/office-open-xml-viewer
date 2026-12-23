@@ -52,12 +52,20 @@ function para(lines: number, over: Partial<DocParagraph> = {}): DocParagraph {
 
 /** 19 lines of 20pt fit a page (380pt body). */
 function pagesOf(body: BodyElement[]): number[] {
+  const pages: number[] = [];
+  linesByPage(body).forEach((lines, pageIndex) => lines.forEach((_, index) => { pages[index] ??= pageIndex; }));
+  return pages;
+}
+
+/** Per page, the line count of each body element on it. */
+function linesByPage(body: BodyElement[], settings?: Record<string, unknown>, section: Partial<SectionProps> = {}): Map<number, number>[] {
   const model = {
+    ...(settings ? { settings } : {}),
     section: {
       pageWidth: 200, pageHeight: 400,
       marginTop: 10, marginRight: 10, marginBottom: 10, marginLeft: 10,
       headerDistance: 4, footerDistance: 4, titlePage: false, evenAndOddHeaders: false,
-      sectionStart: 'nextPage', columns: null,
+      sectionStart: 'nextPage', columns: null, ...section,
     } as SectionProps,
     body,
     headers: { default: null, first: null, even: null },
@@ -65,15 +73,15 @@ function pagesOf(body: BodyElement[]): number[] {
     fontFamilyClasses: { 'Times New Roman': 'roman' },
     footnotes: [],
   } as unknown as DocxDocumentModel;
-  const pages: number[] = [];
-  layoutDocument(model).pages.forEach((page, pageIndex) => {
+  return layoutDocument(model).pages.map((page) => {
+    const lines = new Map<number, number>();
     for (const node of page.layers.body) {
       if (node.kind !== 'paragraph') continue;
-      const index = (node as ParagraphLayout).source.path[0]!;
-      pages[index] ??= pageIndex;
+      const { source, lines: placed } = node as ParagraphLayout;
+      lines.set(source.path[0]!, placed.length);
     }
+    return lines;
   });
-  return pages;
 }
 
 const filler = (lines: number) => Array.from({ length: lines }, () => para(1));
@@ -93,4 +101,87 @@ describe('keepNext keeps the successor first fragment', () => {
     // The heading never stands apart from its successor's first fragment.
     expect(pages[fill + 1]).toBe(headingPage === 1 ? 1 : pages[fill + 1]);
   });
+});
+
+// WORD_KEEP_NEXT_SPLIT
+describe('a page that ends within a run of keepNext paragraphs', () => {
+  const kept = (lines: number, over: Partial<DocParagraph> = {}) => para(lines, { keepNext: true, widowControl: true, ...over });
+  const plain = para(1);
+  // `room` lines are left on the page. Expected: the lines of each paragraph
+  // on that page in mode 15, then in modes 12 and 14.
+  it.each([
+    ['too long, no widow control', 2, [kept(3, { widowControl: false }), plain], [2], [2]],
+    ['too long, widow control leaves no cut', 2, [kept(3), plain], [], []],
+    ['too long, widow control', 4, [kept(5), plain], [3], [3]],
+    ['too long, keepLines', 3, [kept(5, { keepLines: true }), plain], [], []],
+    ['too long, below a kept line', 4, [kept(1), kept(5), plain], [1, 3], [1, 3]],
+    ['fits without the next', 5, [kept(5), plain], [3], []],
+    ['fits without the next, no widow control', 5, [kept(5, { widowControl: false }), plain], [4], []],
+    ['fits, widow control leaves no cut', 3, [kept(3), plain], [], []],
+    ['fits below a kept line', 6, [kept(1), kept(5), plain], [1, 3], []],
+    ['fits with a kept line after it', 6, [kept(5), kept(1), plain], [3], []],
+    ['two that fit', 10, [kept(5), kept(5), plain], [5, 3], []],
+    ['the second cannot be cut', 8, [kept(5), kept(3), plain], [3], []],
+    ['a next paragraph that needs two lines', 6, [kept(5), para(4, { widowControl: true })], [3], []],
+    ['all of it fits', 6, [kept(5), plain], [5, 1], [5, 1]],
+  ] as const)('%s', (_name, room, run, mode15, earlier) => {
+    const fill = 19 - room;
+    for (const [mode, expected] of [[15, mode15], [14, earlier], [12, earlier]] as const) {
+      const [first, second] = linesByPage([...filler(fill), ...run] as BodyElement[], { compatibilityMode: mode });
+      const at = (page: Map<number, number> | undefined) => run.map((_, index) => page?.get(fill + index) ?? 0);
+      expect(at(first), `mode ${mode}`).toEqual(run.map((_, index) => expected[index] ?? 0));
+      // No line is lost.
+      expect(at(first).map((lines, index) => lines + at(second)[index]!)).toEqual(run.map((p) => (p.runs.length + 1) / 2));
+    }
+  });
+});
+
+describe('no kept paragraph is left without the next one, wherever the run starts', () => {
+  // A float at the first line of the paragraph after the run.
+  const float = (heightPt: number, wrapMode: 'square' | 'topAndBottom') => ({
+    type: 'image', imagePath: 'word/media/a.png', mimeType: 'image/png', widthPt: 60, heightPt, anchor: true,
+    anchorXPt: 100, anchorYPt: 0, anchorXRelativeFrom: 'column', anchorYRelativeFrom: 'paragraph',
+    anchorXFromMargin: true, anchorYFromPara: true, wrapMode, wrapSide: 'bothSides',
+  }) as unknown as DocParagraph['runs'][number];
+  const spacings = [
+    ['exact', { value: 20, rule: 'exact' }], ['1.15', { value: 1.15, rule: 'auto' }],
+    ['1.5', { value: 1.5, rule: 'auto' }], ['2.0', { value: 2, rule: 'auto' }],
+  ] as const;
+  const grids = [['no grid', {}], ['grid', { docGridType: 'lines', docGridLinePitch: 18 }]] as const;
+  const floats = [['no float', null], ['square', float(60, 'square')], ['tall square', float(200, 'square')],
+    ['top and bottom', float(60, 'topAndBottom')]] as const;
+  const runs = [['heading and paragraph', [1, 5]], ['two headings', [1, 1, 5]], ['two paragraphs', [1, 5, 4]]] as const;
+
+  it.each(spacings.flatMap(([spacing, lineSpacing]) => grids.map(([grid, section]) => [spacing, grid, lineSpacing, section] as const)))(
+    '%s, %s', (_spacing, _grid, lineSpacing, section) => {
+      const fillsPt = Array.from({ length: 26 }, (_, index) => 200 + index * 7);
+      const spaced = { lineSpacing: lineSpacing as DocParagraph['lineSpacing'] };
+      const kept = { ...spaced, keepNext: true, widowControl: true };
+      const stranded: string[] = [];
+      let cut = 0;
+      for (const [runName, lineCounts] of runs) for (const [floatName, image] of floats) for (const mode of [14, 15]) {
+        // Each start on a page of its own.
+        const after = para(1, spaced);
+        const body = fillsPt.flatMap((fillPt) => [
+          para(1, { pageBreakBefore: true, lineSpacing: { value: fillPt, rule: 'exact' } as DocParagraph['lineSpacing'] }),
+          ...lineCounts.map((lines) => para(lines, kept)),
+          image ? { ...after, runs: [...after.runs, image] } : after,
+        ]) as BodyElement[];
+        const pagesOfElement = new Map<number, number[]>();
+        linesByPage(body, { compatibilityMode: mode }, section as Partial<SectionProps>).forEach((page, pageIndex) => (
+          page.forEach((_, index) => pagesOfElement.set(index, [...pagesOfElement.get(index) ?? [], pageIndex]))));
+        fillsPt.forEach((fillPt, start) => {
+          for (let member = 1; member <= lineCounts.length; member += 1) {
+            const index = start * (lineCounts.length + 2) + member;
+            const pages = pagesOfElement.get(index)!;
+            if (pages.length > 1) cut += 1;
+            if (pages.at(-1) !== pagesOfElement.get(index + 1)![0]) {
+              stranded.push(`${runName}, ${floatName}, mode ${mode}, ${fillPt} pt: ${member}`);
+            }
+          }
+        });
+      }
+      expect(stranded).toEqual([]);
+      expect(cut).toBeGreaterThan(0);
+    }, 60_000);
 });
