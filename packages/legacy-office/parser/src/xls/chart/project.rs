@@ -452,7 +452,10 @@ fn date_axis_units(model: &mut ChartModel, dates: &DateUnits, date1904: bool) {
 fn first_day_of_month(month: u16) -> f64 {
     let (year, month) = (1900 + u32::from(month / 12), usize::from(month % 12));
     // 1900 counts as a leap year in the serials of Excel.
-    let leap = |year: u32| year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) || year == 1900;
+    let leap = |year: u32| {
+        year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
+            || year == 1900
+    };
     let days = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334][month];
     let before: u32 = (1900..year).map(|year| 365 + u32::from(leap(year))).sum();
     f64::from(1 + before + days + u32::from(leap(year) && month > 1))
