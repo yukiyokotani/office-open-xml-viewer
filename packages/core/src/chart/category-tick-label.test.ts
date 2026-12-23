@@ -186,6 +186,15 @@ describe('category labels as in the control category-formats', () => {
     expect(painted).not.toContain('first 2023');
   });
 
+  it('keep the source format in a data table under a date axis that is not linked', () => {
+    const painted = paintedTexts(dates({
+      dataTable, catAxisIsDate: true,
+      catAxisFormatCode: '"axis "yyyy', catAxisNumberFormat: { authoredCode: '"axis "yyyy', sourceLinked: false },
+    } as Partial<ChartModel>));
+    expect(painted).toContain('axis 2024');
+    expect(count(painted, 'first 2024')).toBe(4);
+  });
+
   it.each(['clusteredBar', 'line', 'area', 'radar', '3-D'])(
     'have the point formats as category names in the data labels of a %s chart (c20)', (type) => {
       const model = (over: Partial<ChartModel> = {}) => paintedTexts(chart({

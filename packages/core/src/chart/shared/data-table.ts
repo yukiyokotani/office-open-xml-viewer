@@ -159,8 +159,10 @@ export function measureChartDataTable(
   const headerCategories = chartCategories(chart);
   const pointFormats = linkedPointFormatCodes(chart, headerCategories, primaryCategoryAxisFormat(chart));
   // Under an axis that is not linked to its source the header has the format
-  // of the axis (control category-formats, chart c15).
-  const axisLabelAt = chart.catAxisNumberFormat?.sourceLinked === false
+  // of the axis (control category-formats, chart c15). Under a date axis it
+  // keeps that of the source, since a column stands for a point and not for a
+  // tick: Excel writes full dates over an axis in `mmm-yy`.
+  const axisLabelAt = chart.catAxisNumberFormat?.sourceLinked === false && chart.catAxisIsDate !== true
     ? categoryTickLabeler(chart, headerCategories, categoriesNumeric) : null;
   const headerLines = headerCategories.map((category, index) => {
     const numeric = category.trim() === '' ? Number.NaN : Number(category);
