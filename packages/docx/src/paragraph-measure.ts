@@ -360,7 +360,8 @@ export function measureParagraph(
     && !(exactMarkBaselinePt === undefined && lineSpacing?.rule === 'exact'
       && (lineSpacing.value < 12 || lineSpacing.value > 30))
     && environment.markOnlyTextMarkerAscentPt !== undefined
-    // As if the mark, whose position then moves both, were not moved.
+    // As if the mark, whose position then moves both, were not moved; the
+    // ascent of a picture below likewise.
     ? environment.markOnlyTextMarkerAscentPt + markerPositionPt - markPositionPt : undefined;
   const textMarkerMarkBelowBaselinePt = (advancePt: number, ascentPt: number, descentPt: number) => {
     const spacing = context.lineSpacing;
@@ -368,6 +369,8 @@ export function measureParagraph(
     if (spacing?.rule === 'atLeast') return Math.min(advancePt, descentPt);
     return Math.max(0, advancePt - ascentPt);
   };
+  const markPictureAscentPt = firstLinePictureMarkerHeightPt === undefined
+    ? undefined : firstLinePictureMarkerHeightPt - markPositionPt;
   // Beside drawings the gap alone decides (WORD_SQUARE_WRAP_GAP).
   const markStartWidthPt = placement.wrap?.statesLeastGaps === true
     ? 0 : wordEmptyMarkMinimumStartWidthPx(getDefaultFontSize(paragraph), 1);
@@ -393,7 +396,7 @@ export function measureParagraph(
   );
   const measureMarkOnly = (emptyMark: boolean): MeasuredParagraph => {
     let markTopPt = cursorPt;
-    const markMetrics = markLineMetrics(emptyMark, firstLinePictureMarkerHeightPt ?? textMarkerAscentPt ?? 0);
+    const markMetrics = markLineMetrics(emptyMark, markPictureAscentPt ?? textMarkerAscentPt ?? 0);
     const markAdvancePt = joinsNext && !emptyMark ? 0 : markMetrics.advancePx;
     let markWrapBounds: MeasuredParagraph['markWrapBounds'];
     let markNumberingLeadingEdgePt: number | undefined;
@@ -645,7 +648,7 @@ export function measureParagraph(
     }
     void WORD_TAB_ONLY_LINE_MARK_HEIGHT;
     void WORD_ANCHOR_LINE_HEIGHT;
-    const mark = markLineMetrics(true, start === 0 ? firstLinePictureMarkerHeightPt ?? 0 : 0);
+    const mark = markLineMetrics(true, start === 0 ? markPictureAscentPt ?? 0 : 0);
     return [...lines.slice(0, start), ...fragments.map((line): LayoutLine => ({
       ...line,
       ascent: mark.ascentPx, descent: mark.descentPx, intendedSingle: mark.intendedSinglePx,

@@ -210,10 +210,11 @@ describe('w:position shared by a whole line of text', () => {
 // WORD_NUMBERING_MARKER_POSITION
 describe('w:position of a numbering marker', () => {
   /** The advance of the first line, its baseline, and the raise of the marker. */
-  const line = (runs: Runs, marker: number, mark: number, extra: object = {}, mode = 15) => {
+  const line = (runs: Runs, marker: number, mark: number, extra: object = {}, mode = 15, section: object = {}) => {
     const numbering = { numId: 1, level: 0, format: 'decimal', text: '1.', indentLeft: 36, tab: 36, suff: 'tab', jc: 'left',
       fontFamily: 'Mark Face', fontFacts: { fontFamily: 'Mark Face', fontSize: 12, position: marker } };
-    const { lines } = layoutBodyModel([para(runs, mark, { indentLeft: 36, indentFirst: -36, numbering, ...extra })], SECTION,
+    const { lines } = layoutBodyModel([para(runs, mark, { indentLeft: 36, indentFirst: -36, numbering, ...extra })],
+      { ...SECTION, ...section } as SectionProps,
       canvas(), {}, { compatibilityMode: mode }, FACES).pages[0]!.layers.body[0] as ParagraphLayout;
     const placed = lines[0]!.placements.find((placement) => placement.kind === 'text' && placement.role === 'numbering-marker')!;
     if (placed.kind !== 'text') throw new Error('no marker');
@@ -237,18 +238,30 @@ describe('w:position of a numbering marker', () => {
     expect(line(at(6), 9, 9, spacing('auto', 1.5))).toEqual([27.6, 20.4, 9]);
   });
 
-  it.each([['text', at(0)], ['no text', []]])('raises a picture bullet and the line that holds it (%s)', (_name, runs) => {
-    const picture = (position: number) => {
+  it.each([['text', at(0)], ['no text', []]])('keeps to the axis of a vertical line (%s)', (_name, runs) => {
+    const vertical = (marker: number) => line(runs, marker, 0, {}, 15, { textDirection: 'tbRl' });
+    expect(vertical(6)).toEqual(vertical(0));
+    expect(vertical(-6)).toEqual(vertical(0));
+  });
+
+  it.each([['text', at(0)], ['no text', []], ['a tab', [text('\t')]]])('raises a picture bullet and the line that holds it (%s)', (_name, runs) => {
+    const picture = (position: number, mark = 0) => {
       const numbering = { numId: 1, level: 0, format: 'bullet', text: '', indentLeft: 36, tab: 36, suff: 'tab', jc: 'left',
         picBulletImagePath: 'word/media/image1.png', picBulletMimeType: 'image/png', picBulletWidthPt: 10, picBulletHeightPt: 10,
         fontFacts: { fontFamily: 'Mark Face', fontSize: 12, position } };
-      const { lines } = layoutBodyModel([para(runs, 0, { indentLeft: 36, indentFirst: -36, numbering })], SECTION,
+      const { lines } = layoutBodyModel([para(runs, mark, { indentLeft: 36, indentFirst: -36, numbering })], SECTION,
         canvas(), {}, { compatibilityMode: 15 }, FACES).pages[0]!.layers.body[0] as ParagraphLayout;
       const { bounds } = lines[0]!.placements.find((placement) => placement.kind === 'resource')!;
       return [lines[0]!.advancePt, lines[0]!.baselinePt - bounds.yPt - bounds.heightPt].map((value) => Math.round(value * 1000) / 1000 + 0);
     };
     expect(picture(0)).toEqual([14.4, 0]);
     expect(picture(6)).toEqual([19, 6]);
+    // The mark's own position moves its box, not the picture.
+    if (_name !== 'text') {
+      expect(picture(0, 6)).toEqual([17.4, 0]);
+      expect(picture(6, 6)).toEqual([17.4, 6]);
+      expect(picture(6, -6)).toEqual([25, 6]);
+    }
   });
 
   it.each([14, 15])('follows the same rule in an empty paragraph (mode %i)', (mode) => {
