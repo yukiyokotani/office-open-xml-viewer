@@ -127,6 +127,59 @@ describe('WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
     expect(lineCounts(body(2 * advancePt + SINGLE - 0.05))).toEqual([3, 1]);
   });
 
+  // A two-column section before a continuous one ends in balanced columns.
+  // One column admits its last line by less than its advance at some page
+  // heights; the balance must not see that. Returns each column's line count.
+  const balanced = (lines: number, oneParagraph: boolean, bottom: number, multiple: number, props: Partial<SectionProps> = {}) => {
+    const columns = { count: 2, spacePt: 10, equalWidth: true, sep: false, cols: [] };
+    const runs = Array.from({ length: lines }, (_, index) => run(`L${index}`));
+    const body = oneParagraph
+      ? [para(runs.flatMap((text, index) => (index ? [BR, text] : [text])), auto(multiple))]
+      : runs.map((text) => para([text], auto(multiple)));
+    const geometry = { marginBottom: bottom, ...props };
+    const [paragraphs] = bodyPages([
+      ...body,
+      { type: 'sectionBreak', kind: 'continuous', columns, geom: section(geometry), titlePage: false } as unknown as BodyElement,
+      para([run('End')], { rule: 'exact', value: 1, explicit: true } as LineSpacing),
+    ], { ...geometry, sectionStart: 'continuous' } as Partial<SectionProps>);
+    const counts = new Map<number, number>();
+    for (const paragraph of paragraphs!) for (const line of paragraph.lines) {
+      if (line.advancePt > 2) counts.set(line.bounds.xPt, (counts.get(line.bounds.xPt) ?? 0) + 1);
+    }
+    return [...counts.values()];
+  };
+
+  it.each([true, false])('balances columns by whole lines at every page height (one paragraph: %s)', (oneParagraph) => {
+    // Four to five 31.2 pt lines fill a column.
+    for (const lines of [7, 8, 9]) {
+      for (let bottom = 20; bottom <= 52; bottom += 4) {
+        // The longer column fits with its last line's extra space hanging.
+        if (180 - bottom < Math.ceil(lines / 2) * SINGLE * 2 - SINGLE) continue;
+        expect([lines, bottom, balanced(lines, oneParagraph, bottom, 2)])
+          .toEqual([lines, bottom, [Math.ceil(lines / 2), Math.floor(lines / 2)]]);
+      }
+    }
+  });
+
+  it('starts the text below balanced columns after the space of their last paragraph', () => {
+    // Two lines and one. The third line ends the single column they are first
+    // laid out in, at some page heights without its extra space or space after.
+    const columns = { count: 2, spacePt: 10, equalWidth: true, sep: false, cols: [] };
+    const lines = [0, 1, 2].map((index) => para([run(`L${index}`)], auto(1.08), { spaceAfter: 8 }));
+    const belowColumns = (bottom: number) => {
+      const geometry = { marginBottom: bottom };
+      const [page] = bodyPages([
+        ...lines,
+        { type: 'sectionBreak', kind: 'continuous', columns, geom: section(geometry), titlePage: false } as unknown as BodyElement,
+        para([run('End')], { rule: 'exact', value: 1, explicit: true } as LineSpacing),
+      ], { ...geometry, sectionStart: 'continuous' } as Partial<SectionProps>);
+      return page!.find((paragraph) => paragraph.source.path[0] === 4)?.lines[0]!.bounds.yPt;
+    };
+    for (let bottom = 100; bottom <= 120; bottom += 1) {
+      expect([bottom, belowColumns(bottom)]).toEqual([bottom, expect.closeTo(20 + 2 * (SINGLE * 1.08 + 8), 6)]);
+    }
+  });
+
   it('leaves widow control acting on the lines the rule admits', () => {
     const advancePt = SINGLE * 1.5;
     const probe = para([run('One'), BR, run('Two'), BR, run('Three'), BR, run('Four')], auto(1.5), { widowControl: true });
@@ -150,14 +203,17 @@ describe('WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
     expect(top!.lines[0]!.pageEdgeOverhangPt).toBeUndefined();
   });
 
-  it('keeps multi-column sections on the earlier path', () => {
+  it('applies at the bottom of every column of a multi-column section', () => {
     const columns = { columns: { count: 2, spacePt: 10, equalWidth: true, sep: false, cols: [] } };
     const probe = para([run('Probe')], auto(1.5));
-    // The probe goes to the second column although its single line fits.
-    const [[, kept]] = bodyPages([filler(SINGLE * 1.5 - 0.05), probe], columns);
-    expect(kept!.lines[0]!.bounds.xPt).toBeGreaterThan(100);
-    const [[, first]] = bodyPages([filler(SINGLE * 1.5 + 0.05), probe], columns);
+    const [[, moved]] = bodyPages([filler(SINGLE - 0.05), probe], columns);
+    expect(moved!.lines[0]!.bounds.xPt).toBeGreaterThan(100);
+    const [[, first]] = bodyPages([filler(SINGLE + 0.05), probe], columns);
     expect(first!.lines[0]!.bounds.xPt).toBeCloseTo(20, 6);
+    // The last column.
+    const full = para([run('x')], { rule: 'exact', value: 160, explicit: true } as LineSpacing);
+    expect(lineCounts([full, filler(SINGLE + 0.05), probe, para([run('After')])], columns)).toEqual([3, 1]);
+    expect(lineCounts([full, filler(SINGLE - 0.05), probe, para([run('After')])], columns)).toEqual([2, 2]);
   });
 
   describe('keep sets', () => {
@@ -171,14 +227,14 @@ describe('WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
       para([run('1'), BR, run('2'), BR, run('3'), BR, run('4'), BR, run('5'), BR, run('6')], auto(1.5), { keepLines: true }),
     ];
 
-    it('charges the whole kept lead in a multi-column section, as before', () => {
+    it('lets the kept lead\'s last line hang in the next column', () => {
       const columns = { columns: { count: 2, spacePt: 10, equalWidth: true, sep: false, cols: [] } };
       const pages = bodyPages(body, columns);
       expect(pages.map((paragraphs) => paragraphs.reduce((sum, paragraph) => sum + paragraph.lines.length, 0)))
-        .toEqual([2, 6]);
-      // The predecessor goes to column 2; its successor starts page 2.
+        .toEqual([8]);
+      // The whole keep set goes to column 2.
       expect(pages[0]![1]!.lines[0]!.bounds.xPt).toBeGreaterThan(100);
-      expect(pages[1]![0]!.lines[0]!.bounds.yPt).toBeCloseTo(20, 6);
+      expect(pages[0]![2]!.lines[0]!.bounds.yPt).toBeCloseTo(44, 6);
     });
 
     it('lets the kept lead\'s last line hang in a single-column section', () => {
@@ -223,6 +279,47 @@ describe('WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
     const body = [filler(16), probe, para([run('After')])];
     expect(lineCounts(body, grid)).toEqual([1, 2]);
     expect(lineCounts(body)).toEqual([2, 1]);
+  });
+
+  describe('above a footer that raises the body bottom', () => {
+    // The footer is taller than the 20 pt margin, so the text area ends
+    // `raisedPt` above 180 pt.
+    const pages = (body: readonly BodyElement[], raisedPt: number, props: Partial<SectionProps> = {}) => {
+      const footer = para([run('Footer')], { rule: 'exact', value: 20 + raisedPt, explicit: true } as LineSpacing);
+      const model = {
+        body, section: section(props), headers: { default: null, first: null, even: null },
+        footers: { default: { body: [footer] }, first: null, even: null },
+        footnotes: [], endnotes: [], fontFamilyClasses: {}, settings: undefined,
+      } as unknown as DocxDocumentModel;
+      return layoutDocument(model, createLayoutServices(model, {
+        measureContext: linearCtx(), localMetrics: METRICS,
+      }), { currentDateMs: 0 }).pages.map((page) => page.layers.body
+        .filter((node): node is ParagraphLayout => node.kind === 'paragraph'));
+    };
+    const counts = (...args: Parameters<typeof pages>) =>
+      pages(...args).map((paragraphs) => paragraphs.reduce((sum, paragraph) => sum + paragraph.lines.length, 0));
+
+    it.each([0.4, 7, 30])('judges the single line by the bottom raised by %s pt', (raisedPt) => {
+      for (const multiple of [1.5, 2, 3]) {
+        const body = (room: number) => [
+          filler(raisedPt + room), para([run('Probe')], auto(multiple)), para([run('After')]),
+        ];
+        expect(counts(body(SINGLE + 0.05), raisedPt)).toEqual([2, 1]);
+        expect(counts(body(SINGLE - 0.05), raisedPt)).toEqual([1, 2]);
+      }
+    });
+
+    it('judges a column, and an empty paragraph, alike', () => {
+      const columns = { columns: { count: 2, spacePt: 10, equalWidth: true, sep: false, cols: [] } };
+      const probe = para([run('Probe')], auto(1.5));
+      const [[, first]] = pages([filler(7 + SINGLE + 0.05), probe], 7, columns);
+      expect(first!.lines[0]!.bounds.xPt).toBeCloseTo(20, 6);
+      const [[, moved]] = pages([filler(7 + SINGLE - 0.05), probe], 7, columns);
+      expect(moved!.lines[0]!.bounds.xPt).toBeGreaterThan(100);
+      const body = (room: number) => [filler(7 + room), para([], auto(1.5)), para([run('After')])];
+      expect(pages(body(SINGLE + 0.05), 7).map((nodes) => nodes.length)).toEqual([2, 1]);
+      expect(pages(body(SINGLE - 0.05), 7).map((nodes) => nodes.length)).toEqual([1, 2]);
+    });
   });
 
   describe('with a footnote area', () => {

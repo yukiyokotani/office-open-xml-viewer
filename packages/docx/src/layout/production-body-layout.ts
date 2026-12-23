@@ -3288,8 +3288,8 @@ function measureFollowingBodyBlock(
     // overhang) are kept beside them when they differ.
     const firstLineEndPt = firstLine
       ? firstLine.bounds.yPt + firstLine.advancePt - layout.flowBounds.yPt : layout.advancePt;
-    const leadExtentAt = (pageBottomIsUnreserved: boolean): number => {
-      const overhangPt = pageEdgeOverhangOf(firstLine ?? layout.paragraphMark, pageBottomIsUnreserved);
+    const leadExtentAt = (pageBottomIsNoteFree: boolean): number => {
+      const overhangPt = pageEdgeOverhangOf(firstLine ?? layout.paragraphMark, pageBottomIsNoteFree);
       return !(overhangPt > 0) ? firstLineEndPt
         : firstLine && layout.lines.length > 1 ? firstLineEndPt - overhangPt
         // A single-line successor: the selector's own completing extent
@@ -3299,7 +3299,7 @@ function measureFollowingBodyBlock(
           advancePt: layout.advancePt,
           retainedSpaceAfterPt: layout.spacing.afterPt,
           authoredSpaceAfterPt: element.spaceAfter ?? 0,
-        }), pageBottomIsUnreserved);
+        }), pageBottomIsNoteFree);
     };
     const leadLineBoxExtentPt = leadExtentAt(true);
     const reservedLeadLineBoxExtentPt = leadExtentAt(false);

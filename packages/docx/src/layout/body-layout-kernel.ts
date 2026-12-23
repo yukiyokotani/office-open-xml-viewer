@@ -413,7 +413,7 @@ export interface FollowingBodyBlockMeasurement {
   readonly fullExtentPt: number;
   readonly leadContentExtentPt: number;
   /** WORD_AUTO_MULTIPLE_LINE_PAGE_FIT: `leadContentExtentPt` where the page
-   * bottom is reserved or the region is not a single column (the line's
+   * has a footnote area or the flow ends above the body bottom (the line's
    * overhang is not admitted there); absent when the same. */
   readonly reservedLeadContentExtentPt?: number;
   /** `word-vertical-section-upright-block-table`: where the box of an
