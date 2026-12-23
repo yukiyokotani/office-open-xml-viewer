@@ -255,7 +255,7 @@ pub(crate) struct Axis {
     pub date_axis: bool,
     /// AxcExt.fAutoDate: Excel chooses between the two by the data.
     pub auto_date: bool,
-    /// XmlTkNoMultiLvlLbl: only the innermost level of the categories is shown.
+    /// XmlTkNoMultiLvlLbl: the categories are shown without their levels.
     pub no_multi_level: bool,
     pub format: Format,
 }
