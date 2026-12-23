@@ -415,8 +415,8 @@ export function axisTitleBandPx(extent: number, ptToPx: number): number {
 
 /** The part of the space below the plot, down to its outer edge, that moves below
  *  a second category axis there: the title and the margin outside the labels.
- *  PowerPoint puts both titles below both axes (control chart-2332-trend3, whose
- *  titles read the same: that the first axis comes first is assumed). */
+ *  Office puts both titles below both axes, that of the first axis first (control
+ *  two-axis-titles-r1). */
 export function belowSecondAxisPx(hasLabels: boolean, titleExtent: number, ptToPx: number): number {
   return (hasLabels ? OFFICE_AXIS_PT.edge * ptToPx : 0) + (titleExtent > 0 ? axisTitleBandPx(titleExtent, ptToPx) : 0);
 }
