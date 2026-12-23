@@ -187,6 +187,49 @@ def boundaries():
     ))
 
 
+def nested_cell_ends():
+    """A cell that ends with a nested table and a deleted paragraph. Each
+    neighbour has its own shading, size and spacing, so the paragraph Word
+    leaves there tells whose properties it has (10-open-cases, case 06)."""
+    def look(fill, size, before, after, indent):
+        return (f'<w:shd w:val="clear" w:color="auto" w:fill="{fill}"/><w:spacing w:before="{before}" w:after="{after}"'
+                f' w:line="240" w:lineRule="auto"/><w:ind w:left="{indent}"/>', f'<w:sz w:val="{size}"/>')
+
+    blue, green, teal = look('BDD7EE', 16, 100, 60, 0), look('C6E0B4', 28, 240, 120, 100), look('70C8B8', 24, 300, 20, 200)
+    orange, purple = look('F8CBAD', 36, 360, 180, 300), look('D9C3EC', 44, 480, 240, 400)
+    grey, pink = look('D0CECE', 12, 140, 40, 500), look('FFC0D8', 20, 200, 80, 600)
+
+    def q(text, props, mark_deleted=False, text_deleted=False):
+        ppr, rpr = props
+        deleted = f'<w:del {at()}/>' if mark_deleted else ''
+        run = f'<w:r><w:rPr>{rpr}</w:rPr><w:{"delText" if text_deleted else "t"} xml:space="preserve">{text}</w:{"delText" if text_deleted else "t"}></w:r>' if text else ''
+        run = f'<w:del {at()}>{run}</w:del>' if text_deleted else run
+        return f'<w:p><w:pPr>{ppr}<w:rPr>{deleted}{rpr}</w:rPr></w:pPr>{run}</w:p>'
+
+    def x(props, text='x'):
+        return q(text, props, True, True)
+
+    inner = lambda: table(row([cell(q('Inner', green))]), cols=1)
+    before = lambda: q('Before', blue)
+    nxt = lambda: cell(q('Next', grey))
+    other = lambda: cell(q('Other', pink))
+    tested = lambda *end: cell(before() + inner() + ''.join(end))
+    two_by_two = lambda: table(row([cell(q('In 1a', green)), cell(q('In 1b', teal))]), row([cell(q('In 2a', teal)), cell(q('In 2b', pink))])).replace('2400', '1100')
+    return ''.join((
+        case('01 first cell, first row: orange deleted', table(row([tested(x(orange)), nxt()]), row([other(), other()]))),
+        case('02 last cell of a row: orange deleted', table(row([other(), tested(x(orange))]), row([nxt(), other()]))),
+        case('03 first cell of the last row: orange deleted', table(row([other(), other()]), row([tested(x(orange)), nxt()]))),
+        case('04 last cell of the last row: orange deleted', table(row([other(), other()]), row([other(), tested(x(orange))]))),
+        case('05 two deleted paragraphs: orange, purple', table(row([tested(x(orange), x(purple)), nxt()]))),
+        case('06 nested table of four different cells', table(row([cell(before() + two_by_two() + x(orange)), nxt()]))),
+        case('07 text kept, mark deleted (orange)', table(row([tested(q('Kept', orange, True)), nxt()]))),
+        case('08 text deleted, mark kept (orange)', table(row([tested(q('x', orange, False, True)), nxt()]))),
+        case('09 no paragraph before the nested table', table(row([cell(inner() + x(orange)), nxt()]))),
+        case('10 nothing deleted: empty orange paragraph', table(row([tested(q('', orange)), nxt()]))),
+        case('11 no nested table: blue kept, orange deleted', table(row([cell(before() + x(orange)), nxt()]))),
+    ))
+
+
 def main():
     save('01-joins.docx', joins())
     save('02-joins-mode-14.docx', joins(), 14)
@@ -302,6 +345,9 @@ def main():
         final='<w:headerReference w:type="default" r:id="rId_header1"/><w:footerReference w:type="default" r:id="rId_footer1"/>')
     save('11-body-end.docx', case('01 body end: last paragraph wholly deleted') + p(r('Kept.'), A) + gone('x', B), styles=yellow)
     save('12-body-end-table.docx', case('01 body end: deleted paragraph after a table') + green + gone('x', B), styles=yellow)
+
+    for name, mode in (('13-nested-cell-ends.docx', 15), ('14-nested-cell-ends-mode-14.docx', 14)):
+        save(name, nested_cell_ends(), mode, styles=yellow)
 
 
 main()
