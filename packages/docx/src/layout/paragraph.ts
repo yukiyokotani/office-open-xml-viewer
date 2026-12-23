@@ -1885,7 +1885,6 @@ function inStretchOrder(
   distribution: DistributeResult | null,
   segments: readonly MeasuredLinePlanSegment[],
   slackPt: number,
-  fromIndex: number,
   beforeMode15: boolean,
 ): DistributeResult | null {
   if (!distribution) return null;
@@ -1912,7 +1911,7 @@ function inStretchOrder(
     if (roomPt > 0) spaces.push({ stretch, at: -1, roomPt });
   }
   segments.forEach((segment, index) => {
-    if (index <= fromIndex || segment.kind !== 'text' || !segment.autoSpace) return;
+    if (segment.kind !== 'text' || !segment.autoSpace) return;
     const roomPt = wordEastAsianAutoSpaceJustifiedMaximumPt(segment.autoSpace.naturalPt)
       - segment.autoSpace.appliedPt;
     // The gap belongs to the segment before it, like any gap between two segments.
@@ -2188,7 +2187,7 @@ export function planLine(input: PlanLineInput): LineLayout {
       wordLineEndSpaceHangs(bidi, input.wordWrap !== false),
     );
     const distribution = stretchesInOrder
-      ? inStretchOrder(openings, segments, justifySlackPt, afterLastTab, beforeMode15) : openings;
+      ? inStretchOrder(openings, segments, justifySlackPt, beforeMode15) : openings;
     perGapPt = distribution?.perGap ?? 0;
     stretchByIndex = distribution?.perSeg ?? null;
     distributedWidthPt = distributedDelta(distribution);
@@ -2270,7 +2269,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         distribution = distributeCharacterSlack(segments, justifySlackPt, firstContentIndex, visual.order,
           wordLineEndSpaceHangs(bidi, input.wordWrap !== false));
       }
-      distribution = inStretchOrder(distribution, segments, justifySlackPt, afterLastTab, beforeMode15);
+      distribution = inStretchOrder(distribution, segments, justifySlackPt, beforeMode15);
     }
     perGapPt = distribution?.perGap ?? 0;
     stretchByIndex = distribution?.perSeg ?? null;

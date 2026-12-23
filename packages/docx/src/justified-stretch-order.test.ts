@@ -47,6 +47,20 @@ describe('WORD_JUSTIFIED_STRETCH_ORDER', () => {
     expect(added([run('AB CD')], roomPt + 8, { environment })).toEqual(near([0, 0, roomPt + 8, 0]));
   });
 
+  it('counts the scale of the characters and half of the pitch added to them in modes below 15', () => {
+    const environment = { compatibilityMode: 14 };
+    const line = (format: Partial<StubRun>, slackPt: number) => added([{ ...run('一丙 乙甲'), ...format }], slackPt, { environment });
+    const scaledPt = (AVERAGE - SPACE) / 2;
+    expect(line({ charScale: 0.5 }, scaledPt + 8)).toEqual(near([2, 2, scaledPt + 2, 2]));
+    // A pitch of 2pt widens the space to 12pt, and the limit by 1pt.
+    const pitchedPt = AVERAGE + 1 - (SPACE + 2);
+    expect(line({ charSpacing: 2 }, pitchedPt + 8)).toEqual(near([2, 2, pitchedPt + 2, 2]));
+  });
+
+  it('shares out the smallest slack', () => {
+    expect(added([run('一丙 乙甲')], 0.25)).toEqual(near([0, 0, 0.25, 0]));
+  });
+
   it('fills spaces of two sizes in proportion in mode 15 and to the same room before it', () => {
     const runs = [run('AB'), run(' ', 40), run('CD'), run(' '), run('AB')];
     expect(added(runs, 6)).toEqual(near([0, 0, 4, 0, 0, 2, 0]));
@@ -74,6 +88,11 @@ describe('WORD_JUSTIFIED_STRETCH_ORDER', () => {
       expect(added([run('AB CD')], roomPt - 1, options)).toEqual(near([0, 0, roomPt - 1, 0]));
       expect(added([run('AB CD')], roomPt + 8, options)).toEqual(near([2, 2, roomPt + 2, 2]));
     }
+  });
+
+  it('leaves the list label of a distribute line as it is', () => {
+    const label: StubRun = { ...run('AB '), listLabel: true };
+    expect(added([label, run('AB CD')], 13, { justification: 'distribute' })).toEqual(near([0, 0, 0, 2, 2, 7, 2]));
   });
 
   it('opens the boundary between two runs where the line may not break, and one at U+3000', () => {

@@ -172,6 +172,10 @@ export interface StubRun {
   readonly sizePt: number;
   readonly bold: boolean;
   readonly kerning?: number;
+  readonly charSpacing?: number;
+  readonly charScale?: number;
+  /** A run of the list label that starts the paragraph. */
+  readonly listLabel?: true;
 }
 
 export interface StubParagraph {
@@ -193,6 +197,7 @@ function stubRuns(paragraph: StubParagraph): DocRun[] {
     type: 'text', text: run.text, fontFamily: run.ascii, fontFamilyHighAnsi: run.ascii,
     fontFamilyEastAsia: run.eastAsia, fontSize: run.sizePt, bold: run.bold,
     italic: false, underline: false, strikethrough: false, kerning: run.kerning,
+    charSpacing: run.charSpacing, charScale: run.charScale, ...(run.listLabel ? { __listLabel: 'start' } : {}),
     lang: 'en-US', langEastAsia: 'ja-JP',
   })) as unknown as DocRun[];
 }
