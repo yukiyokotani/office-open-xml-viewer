@@ -4813,16 +4813,15 @@ function* paginateBodyPassSteps(
         // body bottom, in single- and multi-column regions.
         const hostFloatDeferralRegion = compat.hostFloatBottomMarginDeferral
           && unreservedBodyBottomPt !== undefined;
-        // WORD_AUTO_MULTIPLE_LINE_PAGE_FIT is measured in single-column
-        // sections only, at this edge and at the edge a tall footer raised
-        // (not one raised for the page's notes, `noteLift`).
+        // WORD_AUTO_MULTIPLE_LINE_PAGE_FIT is measured at this edge and at
+        // the edge a tall footer raised (not one raised for the page's
+        // notes, `noteLift`).
         const reserve = reserves[state.flow.pageIndex];
-        const noteFreeSingleColumnBottom = region.section.columns.length === 1
-          && (unreservedBodyBottomPt !== undefined
-            || (region.writingMode === 'horizontal-tb'
-              && (reserve?.bottom ?? 0) > 0 && !reserve?.noteLift
-              && activeBlockEndPt(state) === state.flow.pageContentEndBlockPt
-              && state.footnoteReservePt === 0));
+        const noteFreeBodyBottom = unreservedBodyBottomPt !== undefined
+          || (region.writingMode === 'horizontal-tb'
+            && (reserve?.bottom ?? 0) > 0 && !reserve?.noteLift
+            && activeBlockEndPt(state) === state.flow.pageContentEndBlockPt
+            && state.footnoteReservePt === 0);
         // Only a covered-page drain can leave the first usable body band
         // of this paragraph partially occupied by its own deferred note.
         if (block.keepNext && (cursor.resumedAfterDeferredNote
@@ -4928,11 +4927,11 @@ function* paginateBodyPassSteps(
             // page anyway (then its first line, as without it).
             // WORD_AUTO_MULTIPLE_LINE_PAGE_FIT: decide whether this bottom
             // admits the terminal line's overhang before any extent is
-            // chosen: only a single-column bottom without a footnote area that
-            // the keep set's notes, with the terminal's own, leave so. Every
+            // chosen: only a body bottom without a footnote area that the
+            // keep set's notes, with the terminal's own, leave so. Every
             // other region charges the reserved extents, as without the rule.
             const overhangAdmitted = (ids: readonly string[] | undefined): boolean =>
-              noteFreeSingleColumnBottom && footnoteAdmissionForIds(
+              noteFreeBodyBottom && footnoteAdmissionForIds(
                 [...keepSetReferenceIds, ...ids ?? []], location.availableBounds.widthPt,
               ).reservePt === 0;
             const followingKeptLeadExtentPt = following.reservedKeptLeadExtentPt !== undefined
@@ -5297,7 +5296,7 @@ function* paginateBodyPassSteps(
                 widowControl: block.widowControl,
                 authoredSpaceAfterPt: block.spaceAfterPt,
                 ...(unreservedBodyBottomPt === undefined ? {} : { unreservedBodyBottomPt }),
-                ...(noteFreeSingleColumnBottom ? { noteFreeSingleColumnBottom } : {}),
+                ...(noteFreeBodyBottom ? { noteFreeBodyBottom } : {}),
                 writingMode: activeRegion(state).writingMode,
               ...(anchorLineBreak === undefined ? {} : { lineEndLimit: anchorLineBreak }),
               besideFloatKeepsGridRelief: compat.gridEdgeBesideFloatKeepsRelief,
@@ -5479,7 +5478,7 @@ function* paginateBodyPassSteps(
         }
         const chargePt = Math.min(selected.admittedBlockExtentPt, location.availableBounds.heightPt);
         const retainedSpaceAfterPt = libreOfficeProportionalLineRetainedSpaceAfterPt(
-          selected.fragment, chargePt, noteFreeSingleColumnBottom && selected.additionalReservePt === 0,
+          selected.fragment, chargePt, noteFreeBodyBottom && selected.additionalReservePt === 0,
         );
         cutSpaceAfterPt = selected.fragment.spacing.afterPt - retainedSpaceAfterPt;
         state = acceptPageNode(

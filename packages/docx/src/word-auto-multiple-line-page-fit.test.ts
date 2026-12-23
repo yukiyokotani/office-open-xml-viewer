@@ -150,14 +150,17 @@ describe('WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
     expect(top!.lines[0]!.pageEdgeOverhangPt).toBeUndefined();
   });
 
-  it('keeps multi-column sections on the earlier path', () => {
+  it('applies at the bottom of every column of a multi-column section', () => {
     const columns = { columns: { count: 2, spacePt: 10, equalWidth: true, sep: false, cols: [] } };
     const probe = para([run('Probe')], auto(1.5));
-    // The probe goes to the second column although its single line fits.
-    const [[, kept]] = bodyPages([filler(SINGLE * 1.5 - 0.05), probe], columns);
-    expect(kept!.lines[0]!.bounds.xPt).toBeGreaterThan(100);
-    const [[, first]] = bodyPages([filler(SINGLE * 1.5 + 0.05), probe], columns);
+    const [[, moved]] = bodyPages([filler(SINGLE - 0.05), probe], columns);
+    expect(moved!.lines[0]!.bounds.xPt).toBeGreaterThan(100);
+    const [[, first]] = bodyPages([filler(SINGLE + 0.05), probe], columns);
     expect(first!.lines[0]!.bounds.xPt).toBeCloseTo(20, 6);
+    // The last column.
+    const full = para([run('x')], { rule: 'exact', value: 160, explicit: true } as LineSpacing);
+    expect(lineCounts([full, filler(SINGLE + 0.05), probe, para([run('After')])], columns)).toEqual([3, 1]);
+    expect(lineCounts([full, filler(SINGLE - 0.05), probe, para([run('After')])], columns)).toEqual([2, 2]);
   });
 
   describe('keep sets', () => {
@@ -171,14 +174,14 @@ describe('WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
       para([run('1'), BR, run('2'), BR, run('3'), BR, run('4'), BR, run('5'), BR, run('6')], auto(1.5), { keepLines: true }),
     ];
 
-    it('charges the whole kept lead in a multi-column section, as before', () => {
+    it('lets the kept lead\'s last line hang in the next column', () => {
       const columns = { columns: { count: 2, spacePt: 10, equalWidth: true, sep: false, cols: [] } };
       const pages = bodyPages(body, columns);
       expect(pages.map((paragraphs) => paragraphs.reduce((sum, paragraph) => sum + paragraph.lines.length, 0)))
-        .toEqual([2, 6]);
-      // The predecessor goes to column 2; its successor starts page 2.
+        .toEqual([8]);
+      // The whole keep set goes to column 2.
       expect(pages[0]![1]!.lines[0]!.bounds.xPt).toBeGreaterThan(100);
-      expect(pages[1]![0]!.lines[0]!.bounds.yPt).toBeCloseTo(20, 6);
+      expect(pages[0]![2]!.lines[0]!.bounds.yPt).toBeCloseTo(44, 6);
     });
 
     it('lets the kept lead\'s last line hang in a single-column section', () => {
@@ -253,11 +256,16 @@ describe('WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
       }
     });
 
-    it('keeps a multi-column section charging the whole line', () => {
+    it('judges a column, and an empty paragraph, alike', () => {
       const columns = { columns: { count: 2, spacePt: 10, equalWidth: true, sep: false, cols: [] } };
       const probe = para([run('Probe')], auto(1.5));
-      const [[, kept]] = pages([filler(7 + SINGLE * 1.5 - 0.05), probe], 7, columns);
-      expect(kept!.lines[0]!.bounds.xPt).toBeGreaterThan(100);
+      const [[, first]] = pages([filler(7 + SINGLE + 0.05), probe], 7, columns);
+      expect(first!.lines[0]!.bounds.xPt).toBeCloseTo(20, 6);
+      const [[, moved]] = pages([filler(7 + SINGLE - 0.05), probe], 7, columns);
+      expect(moved!.lines[0]!.bounds.xPt).toBeGreaterThan(100);
+      const body = (room: number) => [filler(7 + room), para([], auto(1.5)), para([run('After')])];
+      expect(pages(body(SINGLE + 0.05), 7).map((nodes) => nodes.length)).toEqual([2, 1]);
+      expect(pages(body(SINGLE - 0.05), 7).map((nodes) => nodes.length)).toEqual([1, 2]);
     });
   });
 
