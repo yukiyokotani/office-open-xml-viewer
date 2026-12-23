@@ -852,7 +852,7 @@ function lineBandW(context: BreakOpportunityIteratorContext): number {
     : breakerState.lineMaxWidth - (breakerState.isFirst ? firstIndent : 0) + breakerState.lineTabExtension;
 }
 
-/** The widest page Word makes (22in): the bound of a line without a limit. */
+/** The widest page Word makes (22in): where a line without an end ends. */
 const WIDEST_PAGE_PT = 1584;
 
 /** WORD_TAB_STOP_PAST_LINE_END: whether a tab to a stop `stopW` from the start
@@ -867,7 +867,7 @@ function tabLeavesLine(
   if (context.widthPolicy !== 'bounded' || seg.libreOffice || seg.listLabel !== undefined || glueLineNarrowed(context)
     || stopW < bandW - 1e-6) return false;
   if (authored && breakerState.lineTabExtension === 0 && breakerState.currentWidth < bandW - 1e-6) {
-    const extension = seg.displacedFloatTabFrame === true ? WIDEST_PAGE_PT * scale
+    const extension = seg.displacedFloatTabFrame === true ? Math.max(0, WIDEST_PAGE_PT * scale - bandW)
       : stopW < bandW + breakerState.lineMarginExtension ? breakerState.lineMarginExtension : 0;
     breakerState.lineTabExtension = extension;
     if (extension > 0) return false;
