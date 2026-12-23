@@ -667,11 +667,15 @@ function selection(
   const several = name.endsWith('IFS');
   // The range of a criterion stands before it, and that of a lookup value behind.
   const areaOf = (c: number) => parts[c ? c - 1 : 1]!;
-  /** Of a scan, which is unsupported for a larger area. */
+  /** Of a scan. A lookup reads one row, or the filled cells of one column and
+   *  those 20 halvings of it meet; the others are unsupported for a larger area. */
   const all = criteria.reduce((sum, c) => {
-    const { rows, cols, chars } = areaOf(c);
-    const size = lookup ? Math.max(rows, cols) : rows * cols;
-    return size > MAX_AREA_CELLS ? sum : sum + scan(size, 8, areaOf(c)) + size * chars * Math.min(MAX_CRITERIA_TEXT, parts[c]!.wild) / 8;
+    const { rows, cols, chars, longest, swept } = areaOf(c);
+    const line = lookup && swept ? factsOf({ ...swept.rect, c2: swept.rect.c1 }, sheet) : undefined;
+    const size = lookup ? Math.max(Math.min(rows, line ? line.filled + 20 : rows), cols) : rows * cols;
+    if (!lookup && size > MAX_AREA_CELLS) return sum;
+    const text = { ...areaOf(c), chars: Math.max(chars, line?.filled ? Math.min(longest, line.chars / line.filled) : 0) };
+    return sum + scan(size, 8, text) + size * text.chars * Math.min(MAX_CRITERIA_TEXT, parts[c]!.wild) / 8;
   }, 0);
   // Only an exact match in a column uses its index.
   const type = args[name === 'MATCH' ? 2 : 3];

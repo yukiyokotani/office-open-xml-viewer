@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { beginCfPass, compileCf, evaluateCf, textRules } from './conditional-format.js';
+import { compileRuleFormula, evaluateRule, type SheetCtx, sheetContext } from './formula.js';
 import { evaluateFormula } from './formula-fixture.js';
 import { EvalArray, FormulaFailure } from './formula-values.js';
-import type { CellValue, CfRule, Dxf, Worksheet } from './types.js';
+import type { Cell, CellValue, CfRule, Dxf, Worksheet } from './types.js';
 
 // The cost of conditional-formatting formulas (#1547): a rule is drawn for all
 // its matching cells or for none, whatever other rules cost and wherever and
@@ -313,6 +314,32 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
   it('charges a lookup without an exact match for the whole line', () => {
     const formulas = ['MATCH($A2,$B$2:$B$20000,0)>0', 'MATCH($A2,$B$2:$B$20000)>0', 'MATCH($A2,$B$2:$B$20000,-1)>0', 'VLOOKUP($A2,$B:$C,2)>0'];
     expect(formulas.map((formula) => refused(sheet(20_000, orders, [formula], {}, [BOLD]))[0])).toEqual([false, true, true, true]);
+  });
+
+  it('charges a lookup in a column for the cells that hold a value, however far down', () => {
+    // Columns A and D hold a pattern and a text in 5,000 rows, column B a text in every `step`th row down to `last`.
+    const context = (last: number, step: number) => {
+      const cells = new Map<string, Cell>();
+      const add = (row: number, col: number, v: Raw) => cells.set(`${row}:${col}`, { row, col, styleIndex: 0, value: cellValue(v) });
+      for (let i = 0; i < 5000; i++) { add(i + 1, 1, `x${i}*`); add(i + 1, 4, `x${i}`); }
+      for (let row = last; row > 0; row -= step) add(row, 2, row === last ? 'x1' : 'a');
+      return sheetContext({ cellIndex: cells, definedNames: new Map() });
+    };
+    const looked = (formula: string, at: SheetCtx) => {
+      const rule = compileRuleFormula(formula, at, [{ top: 1, left: 1, bottom: 5000, right: 1 }], true);
+      if (rule.node instanceof FormulaFailure) return 'refused';
+      let result;
+      const reads = readsOf(() => { result = evaluateRule(rule, at, 2, 1); });
+      return [result, reads < 100];
+    };
+    const [dense, sparse] = [context(600_000, 1), context(1_000_000, 400_000)];
+    for (const [formula, value] of [
+      ['MATCH($A1,$B:$B,0)', 1_000_000], ['MATCH($D1,$B:$B)', 1_000_000], ['IFNA(MATCH($D1,$B:$B,-1),0)', 0],
+      ['VLOOKUP($D1,$B:$C,1)', 'x1'], ['LOOKUP($D1,$B:$B)', 'x1'],
+    ] as const) {
+      expect([formula, looked(formula, dense)]).toEqual([formula, 'refused']);
+      expect([formula, looked(formula, sparse)]).toEqual([formula, [{ kind: 'value', value }, true]]);
+    }
   });
 
   it('admits a count of a computed text in a whole column', () => {

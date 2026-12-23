@@ -10,16 +10,32 @@ import {
 /** One row or column of an area: `n` elements from `start`, `step` apart. A
  *  column stands for `size` elements, those past `n` equal to the last one, and
  *  every row past the ones kept is the last one. */
-interface Vector { area: EvalArray; start: number; step: number; n: number; size: number }
+interface Vector {
+  area: EvalArray; start: number; step: number; n: number; size: number;
+  /** The rows of the sheet that hold a value, for a column of it. */
+  filled?: number[];
+}
 
 function column(area: EvalArray, c: number): Vector {
-  return { area, start: c, step: area.cols, n: area.rows, size: area.height };
+  const { sheet } = area;
+  return {
+    area, start: c, step: area.cols, n: area.rows, size: area.height,
+    ...(sheet && { filled: sheet.columns.get(sheet.left + c)?.rows ?? [] }),
+  };
 }
 function row(area: EvalArray, r: number): Vector {
   return { area, start: Math.min(r, area.rows - 1) * area.cols, step: 1, n: area.cols, size: area.cols };
 }
 function at(v: Vector, i: number): EvalScalar {
   return v.area.at(v.start + Math.min(i, v.n - 1) * v.step);
+}
+
+/** The first position from `i` on that may hold a value. A blank is not equal
+ *  to a lookup value, nor above or below it, so a search passes over it. */
+function next({ area, filled, n }: Vector, i: number): number {
+  if (!filled || i >= n) return i;
+  const { top } = area.sheet!;
+  return (filled[below(filled, top + i)] ?? Infinity) - top;
 }
 
 /** The area an argument denotes; an error value there is the result. */
@@ -147,14 +163,14 @@ function exactPosition(value: PlainScalar, v: Vector): number {
   const { area } = v;
   const key = pattern ?? value;
   let rows: number[] | undefined;
-  if (area.sheet && v.step === area.cols && v.n === area.rows && !Array.isArray(key)) {
-    const line = new EvalArray(area.rows, 1, 0, undefined, { ...area.sheet, left: area.sheet.left + v.start });
+  if (v.filled && !Array.isArray(key)) {
+    const line = new EvalArray(area.rows, 1, 0, undefined, { ...area.sheet!, left: area.sheet!.left + v.start });
     rows = positions(line, (index) => [index.equal.get(key!)], 1)
       .concat(typeof key === 'string' ? positions(line, (index) => [index.unfoldable]) : []).sort((a, b) => a - b);
   }
-  const n = rows ? rows.length : v.n;
-  for (let j = 0; j < n; j++) {
-    const i = rows ? rows[j]! : j;
+  let j = 0;
+  const after = rows ? () => rows![j++] ?? Infinity : (i: number) => next(v, i + 1);
+  for (let i = after(-1); i < v.n; i = after(i)) {
     const x = at(v, i);
     if (typeof x !== typeof value) continue;
     if (pattern === null ? x === value
@@ -179,10 +195,10 @@ function ascendingPosition(value: PlainScalar, v: Vector): number {
   let best = -1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
-    let i = mid;
+    let i = next(v, mid);
     const last = Math.min(hi, v.n - 1);
-    while (i < last && typeof at(v, i) !== typeof value) i++;
-    if (typeof at(v, i) === typeof value && order(at(v, i), value) <= 0) { best = i; lo = i + 1; } else hi = mid - 1;
+    while (i < last && typeof at(v, i) !== typeof value) i = next(v, i + 1);
+    if ((i === mid || i <= last) && typeof at(v, i) === typeof value && order(at(v, i), value) <= 0) { best = i; lo = i + 1; } else hi = mid - 1;
   }
   return best;
 }
@@ -191,7 +207,7 @@ function ascendingPosition(value: PlainScalar, v: Vector): number {
  *  or of the first equal one. */
 function descendingPosition(value: PlainScalar, v: Vector): number {
   let best = -1;
-  for (let i = 0; i < v.n; i++) {
+  for (let i = next(v, 0); i < v.n; i = next(v, i + 1)) {
     const x = at(v, i);
     if (typeof x !== typeof value) continue;
     const c = order(x, value);
