@@ -912,6 +912,8 @@ pub struct StyleMap {
     /// `pPrDefault` carries a framePr; frame cancellation is then off for
     /// the whole document (no control measured it over a default frame).
     doc_default_frame: bool,
+    /// Whether [`default_undeclared_fonts`] gives a slot its font.
+    has_undeclared_font: bool,
 }
 
 /// Library resource policy, not an ECMA-376 rule: §17.7.4.3 `basedOn` chains
@@ -1004,6 +1006,54 @@ fn undeclared_run_defaults() -> RunFmt {
     }
 }
 
+/// ECMA-376 §17.3.2.26 leaves the font of a slot that no level declares to the
+/// application; Word uses Times New Roman ([MS-OI29500], rFonts, item c).
+pub(crate) const UNDECLARED_FONT: &str = "Times New Roman";
+
+/// A theme reference that names no theme font. §17.3.2.26 gives a slot with a
+/// theme reference to that reference alone, so the slot names no font, and
+/// layout does not take the ascii font for it.
+const NO_FONT: &str = "@theme:undeclared";
+
+/// Fill the ascii, hAnsi and cs slots the document defaults leave undeclared,
+/// so that substitution, metrics and paint all see one font. Word for Windows
+/// 16.0.20625, 54 controls each in modes 14 and 15 without fonts in the
+/// document defaults and one run slot declared at a time: every other of these
+/// three slots is Times New Roman, 13.8 pt high at 12 pt, also under a declared
+/// eastAsia font. An undeclared eastAsia slot becomes [`NO_FONT`] beside an
+/// undeclared ascii slot: Word draws it in a font of its own choice (Yu Mincho
+/// in the Japanese Word), not in Times New Roman, which has no such glyphs. A
+/// document without `rPrDefault` takes the fonts of Word's own template
+/// instead, which differ between installations, so its slots stay undeclared.
+fn default_undeclared_fonts(defaults: &mut RunFmt) -> bool {
+    if defaults.font_family_ascii.is_none() && defaults.font_family_east_asia.is_none() {
+        defaults.font_family_east_asia = Some(NO_FONT.to_string());
+        defaults.font_family_east_asia_theme = defaults.font_family_east_asia.clone();
+    }
+    let mut applied = false;
+    for (family, direct) in [
+        (
+            &mut defaults.font_family_ascii,
+            &mut defaults.font_family_ascii_direct,
+        ),
+        (
+            &mut defaults.font_family_high_ansi,
+            &mut defaults.font_family_high_ansi_direct,
+        ),
+        (
+            &mut defaults.font_family_cs,
+            &mut defaults.font_family_cs_direct,
+        ),
+    ] {
+        if family.is_none() {
+            *family = Some(UNDECLARED_FONT.to_string());
+            *direct = family.clone();
+            applied = true;
+        }
+    }
+    applied
+}
+
 impl StyleMap {
     /// Style ID of the paragraph style marked `w:default="1"` in styles.xml.
     /// International templates may use non-English IDs (e.g. "a", "標準").
@@ -1081,11 +1131,13 @@ impl StyleMap {
         let mut defaults_para = ParaFmt::default();
         let mut defaults_run = undeclared_run_defaults();
         let mut doc_default_frame = false;
+        let mut has_undeclared_font = false;
 
         // Parse docDefaults
         if let Some(dd) = child_w(root, "docDefaults") {
             if let Some(rpr_def) = child_w(dd, "rPrDefault") {
                 defaults_run = child_w(rpr_def, "rPr").map_or_else(RunFmt::default, parse_run_fmt);
+                has_undeclared_font = default_undeclared_fonts(&mut defaults_run);
             }
             if let Some(ppr_def) = child_w(dd, "pPrDefault").and_then(|n| child_w(n, "pPr")) {
                 defaults_para = parse_para_fmt(ppr_def);
@@ -1258,6 +1310,7 @@ impl StyleMap {
             default_para_style_id: default_para_style_id.or(normal_named_default_para_style_id),
             default_table_style_id,
             doc_default_frame,
+            has_undeclared_font,
         }
     }
 
@@ -1271,6 +1324,7 @@ impl StyleMap {
             default_para_style_id: None,
             default_table_style_id: None,
             doc_default_frame: false,
+            has_undeclared_font: false,
         }
     }
 
@@ -1561,6 +1615,11 @@ impl StyleMap {
     /// Asian font as written, a name or the `@theme:` marker of its slot.
     pub fn doc_default_east_asia_font(&self) -> Option<&str> {
         self.defaults_run.font_family_east_asia.as_deref()
+    }
+
+    /// Whether a font slot takes [`UNDECLARED_FONT`] where no style declares it.
+    pub fn has_undeclared_font(&self) -> bool {
+        self.has_undeclared_font
     }
 
     /// Whether `pPrDefault` carries a framePr, which turns frame
@@ -3659,6 +3718,51 @@ mod tests {
             let styles = format!("<w:docDefaults>{defaults}</w:docDefaults>");
             assert_eq!(kerning(&styles), None, "{defaults}");
         }
+    }
+
+    #[test]
+    fn undeclared_font_slots_take_the_application_default() {
+        let slots = |defaults: &str| {
+            let styles = StyleMap::parse(&format!(
+                r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{defaults}<w:style w:type="paragraph" w:default="1" w:styleId="Normal"/></w:styles>"#
+            ));
+            let run = styles.resolve_para(None, None).1;
+            (
+                styles.has_undeclared_font(),
+                [
+                    run.font_family_ascii,
+                    run.font_family_high_ansi,
+                    run.font_family_cs,
+                    run.font_family_east_asia,
+                ],
+            )
+        };
+        let with_fonts = |fonts: &str| {
+            format!("<w:docDefaults><w:rPrDefault><w:rPr>{fonts}</w:rPr></w:rPrDefault></w:docDefaults>")
+        };
+        let default = || Some(UNDECLARED_FONT.to_string());
+        let own = || Some("Own".to_string());
+        let no_font = || Some(NO_FONT.to_string());
+        assert_eq!(slots(""), (false, [None, None, None, None]));
+        assert_eq!(
+            slots(&with_fonts("")),
+            (true, [default(), default(), default(), no_font()])
+        );
+        assert_eq!(
+            slots(&with_fonts(r#"<w:rFonts w:ascii="Own" w:eastAsia="Own"/>"#)),
+            (true, [own(), default(), default(), own()])
+        );
+        assert_eq!(
+            slots(&with_fonts(r#"<w:rFonts w:ascii="Own"/>"#)),
+            (true, [own(), default(), default(), None])
+        );
+        let theme = |name: &str| Some(format!("@theme:{name}"));
+        assert_eq!(
+            slots(&with_fonts(
+                r#"<w:rFonts w:asciiTheme="a" w:hAnsiTheme="h" w:cstheme="c"/>"#
+            )),
+            (false, [theme("a"), theme("h"), theme("c"), None])
+        );
     }
 
     #[test]

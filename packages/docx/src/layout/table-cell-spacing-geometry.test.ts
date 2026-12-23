@@ -10,8 +10,9 @@ import { layoutDocument } from '../document-layout.js';
 import type { TableLayout } from './types.js';
 
 /** The retained glyph advances of text clusters (overlay geometry, not
- * placement) are left out, so the digests pin the placement bytes. */
-const withoutGlyphAdvances = (key: string, value: unknown) => key === 'glyphAdvancePt' ? undefined : value;
+ * placement) and the font routes (the fake context measures every font alike)
+ * are left out, so the digests pin the placement bytes. */
+const placementOnly = (key: string, value: unknown) => key === 'glyphAdvancePt' || key === 'fontRoute' ? undefined : value;
 
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -109,12 +110,12 @@ function withoutExactBaselineCoordinates(key: string, value: unknown): unknown {
     const { yPt: _, ...rest } = value;
     return rest;
   }
-  return withoutGlyphAdvances(key, value);
+  return placementOnly(key, value);
 }
 
 function expectPlacementFingerprints(values: Options[], placement: string, unchangedGeometry: string): void {
   const layouts = values.map(value => geometry(value));
-  expect(createHash('sha256').update(JSON.stringify(layouts, withoutGlyphAdvances)).digest('hex')).toBe(placement);
+  expect(createHash('sha256').update(JSON.stringify(layouts, placementOnly)).digest('hex')).toBe(placement);
   expect(createHash('sha256').update(JSON.stringify(layouts, withoutExactBaselineCoordinates)).digest('hex'))
     .toBe(unchangedGeometry);
 }
@@ -193,11 +194,11 @@ describe('WORD_TABLE_CELL_SPACING_GEOMETRY (#2066)', () => {
     // entire retained layout must use the base path, including vertical flow.
     expect(geometry(binding).flowBounds.widthPt).toBe(300);
     expectPlacementFingerprints([binding],
-      '5f39f395f0434b79c0e183ded3e0ef49799298aa48d3bf488078c767964c18a9',
-      'c2bf37124711c721adb8c0a47e8f47ceb836bcb21f719b7837108074a7501957');
+      '435f24eb51f40cc017d60607bc9e8966506eb8351ff8361cef6793a8c96a8988',
+      '7cec37f4e4560dd07cf2727bde7be54d7fc05496cff0a7732ade704cf7f167be');
     expectPlacementFingerprints([{ auto: true, widths: [5000, 5000, 5000], long: true }],
-      '2c2d3dce3b098740b24f78ce1dd28cbe55eb1300fbddbbb1d6819338c236cf44',
-      '29857a3b2bbcf09834a121f223f1882a90a1eb622bcd85a666c02dfc0733374a');
+      '3cb7d803304e9bf3ae95a06709db91d5ab74fec8350cf624bb90b0c0fa6f91a9',
+      '9a00547b7d1910b808d9a01ae8509b65bde4d5b7bdba5070e2d93f10a861e333');
   });
   // Captured from the unmodified stacked parent cb1746fad^ using these same
   // synthetic inputs. These guard the explicit byte-identical retained-layout
@@ -255,18 +256,18 @@ describe('WORD_TABLE_CELL_SPACING_GEOMETRY (#2066)', () => {
     const cases = [null, 11, 12, 14, 15].flatMap((mode) => [false, true].flatMap((bidi) => ['left', 'center', 'end'].flatMap((jc) =>
       [false, true].map((auto) => ({ spacing: 0, mode, bidi, jc, auto, indent: 720, margin: 108 })))));
     expectPlacementFingerprints(cases.filter((entry) => !entry.auto),
-      'cb9c86c56fa45954d3656d6ae5030bc90dc3ad406c8619db3e3e99f5b6739a88',
-      'fabe8cff15a03ae73d2a4cf8f1f784ee7dd64285d96c1f00ff71b2ba0f245636');
+      'b909e579c05f6f42243a097e042ba9a91ec41a0607c39d1620ec5fadce3304f3',
+      'a5057cd1335b87db674275e02171afff783d6763b076e8a15a17c551abc74d58');
     // Unspaced AutoFit follows WORD_AUTOFIT_CONTENT_RESOLUTION.
     expectPlacementFingerprints(cases.filter((entry) => entry.auto),
-      'aa455b1ea520d98fca1717cb63b7abd9847abaa3c203a8d19936f09544c1a8ec',
-      '73596f37db4d5f4d30e82a140f2a430136818ca146d96453c5e48ce0a0b74fa6');
+      'dcc4c5263e3b374f8415400866915463ee6aa6d7d2e5fea299d9596b6cde5dfa',
+      'e5ad7d1eae10dd9540c7204ce992d7d3713092bbaf2a44652bb5f62f8efbd424');
   });
   it('pins placement and preserves table geometry in unmeasured spacing classes', () => {
     expectPlacementFingerprints([{ asymmetric: true }, { cellBorder: true }, { rowSpacing: true }, { nested: true },
       { header: true }, { floating: true }, { cellTextDirection: 'tbRl' }, { verticalMerge: true }],
-      'd5656d11b4fedc97408e2d65ead27aa8e924b20c5f8517d84f465508292f5b92',
-      'd86046802617b881c874cd45f834fa53477b22bd985d0cf5f3d3111ed7050220');
+      '7c5f5e4f7c6b2faf53d8f5a3c0682ba7493de99bdee43bcee2b643f2ef65a070',
+      '2c82795d5fef7c9e5c818acc9ad9bf915f94448a985aecc161b6f8694d93ee3b');
   });
   it.each([
     ['tbRl', (18.4 - 10) / 2 + 8],
@@ -295,8 +296,8 @@ describe('WORD_TABLE_CELL_SPACING_GEOMETRY (#2066)', () => {
   it.each(['row', 'exception'] as const)('pins placement and preserves table geometry with uniform %s spacing', (spacingScope) => {
     expect(geometry({ spacingScope }).flowBounds.heightPt).toBeCloseTo(66.8, 8);
     expectPlacementFingerprints([{ spacingScope }],
-      'e32b153e1cac2ed3f41ccef9b4b2be0f8acfef8ec350bb929f7d8d8fef3db0a7',
-      '3d6dbf3b9dcd15f644a6fe8881eb5697292db047533b5767168c95d06c253b31');
+      '4192e6ee7ace8c6cd8fc021a66415b4b89672feb8e0fd4feb85359db31718ab4',
+      'f9c5cc2569a94218f739dfc05f4fea4c5ca33dec7cd41fb3beb565ff2b11119f');
   });
   it('keeps style-inherited table-level spacing in the measured class', () => {
     expect(geometry({ spacingScope: 'style' })).toEqual(geometry());

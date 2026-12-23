@@ -1371,6 +1371,13 @@ mod tests {
         // w:rtl/w:cs gives one; the DOC projection names one on every run.
         let font_size = object["fontSize"].clone();
         object.entry("fontSizeCs").or_insert(font_size);
+        // Nor has it undeclared fonts, which the DOCX reader fills in.
+        let undeclared = serde_json::json!("Times New Roman");
+        if object["fontFamily"] == undeclared {
+            object["fontFamily"] = serde_json::Value::Null;
+            object.remove("fontSlots");
+        }
+        object.retain(|_, value| *value != undeclared);
         run
     }
 
