@@ -1651,15 +1651,16 @@ impl Reader<'_> {
         };
         let position = get(chain, "chart:chart:label-position");
         // ODF states only whether the text wraps (§20.230). The width is that of
-        // LibreOffice: four fifths of the radius of a pie, a third of the shorter
-        // side of any other chart. In its PDFs of 229 pies with centred labels
-        // those break as this says, but for 5 with a break inside a word that has
-        // room on the next line. Outside a pie it takes a fifth of the chart's
-        // width, which is the limit of Office. Its default is not to wrap.
-        let pie = matches!(kind, "pie" | "doughnut");
+        // LibreOffice, whose default is not to wrap: four fifths of the radius of
+        // a pie for a label inside its slice, a third of the shorter side of any
+        // other chart. Its PDFs of 229 pies with centred labels break as this
+        // says, but for a few numbers with a unit in parts of the word. Outside
+        // the pie it takes a fifth of the chart's width, the limit of Office. An
+        // automatic place can be either, and that fifth fits more of 229 PDFs.
+        let inside = kind == "doughnut" || matches!(position, Some("center" | "inside"));
         let width_share = match get(chain, "graphic:fo:wrap-option") {
-            Some("wrap") if pie && position == Some("outside") => None,
-            Some("wrap") if pie => Some(0.8),
+            Some("wrap") if inside && matches!(kind, "pie" | "doughnut") => Some(0.8),
+            Some("wrap") if kind == "pie" => None,
             Some("wrap") => Some(1.0 / 3.0),
             _ => Some(0.0),
         };
@@ -2238,16 +2239,19 @@ mod tests {
                 .unwrap()
                 .width_share
         };
-        let (center, outside) = (
+        let [center, inside, outside] = [
             r#"chart:label-position="center""#,
+            r#"chart:label-position="inside""#,
             r#"chart:label-position="outside""#,
-        );
+        ];
         let wrap = r#"fo:wrap-option="wrap""#;
         assert_eq!(share("circle", center, wrap), Some(0.8));
+        assert_eq!(share("circle", inside, wrap), Some(0.8));
         assert_eq!(share("ring", "", wrap), Some(0.8));
         assert_eq!(share("bar", outside, wrap), Some(1.0 / 3.0));
         // The fifth of the chart's width, as in Office.
         assert_eq!(share("circle", outside, wrap), None);
+        assert_eq!(share("circle", "", wrap), None);
         for alone in [r#"fo:wrap-option="no-wrap""#, ""] {
             assert_eq!(share("circle", outside, alone), Some(0.0));
             assert_eq!(share("bar", center, alone), Some(0.0));
