@@ -60,6 +60,8 @@ const JUDGED_FACES = 256;
 const JUDGED_GRAPHEMES = 4096;
 const JUDGED_SIZES_PER_SERVICE = 64;
 const judgesByService = new WeakMap<object, Map<number, EmGlyphJudge>>();
+const KANA_PROBE = [...WORD_BALANCED_RUN_SPACING_KANA_PROBE];
+const KANA_PROBED = new Set(KANA_PROBE);
 
 /** Judges em-glyph characters by the face that draws them. The rule's
  * criterion is one face: its kana and the judged glyph. That face is
@@ -76,8 +78,9 @@ const judgesByService = new WeakMap<object, Map<number, EmGlyphJudge>>();
  * stays as the segment has it.
  *
  * Advances are then measured through the route (the face it draws them
- * with), as glyph advances without spacing or kerning. Every kana of the
- * face must be one em wide. Judgements are host facts for the service's
+ * with), as glyph advances without spacing or kerning. The kana of the face
+ * must be one em wide, and one face must draw them all: each is judged once
+ * for all kana together, as one string. Judgements are host facts for the service's
  * life: one judge per service and size (judgesByService) remembers each
  * face's kana verdict and each face and grapheme's verdict across
  * paragraphs, in bounded tables that start afresh when full. */
@@ -112,15 +115,13 @@ function emGlyphJudge(
     let kanaEmWide = faces.get(face);
     if (kanaEmWide === undefined) {
       if (faces.size >= JUDGED_FACES) faces.clear();
-      // The whole probe first: a face with proportional kana fails there
-      // with one measurement. Only a face whose kana add up to one em each
-      // has every kana measured on its own.
+      // One measurement of all kana: one em each on average.
       kanaEmWide = wordBalancedRunSpacingEmWide(
-        advancePt(WORD_BALANCED_RUN_SPACING_KANA_PROBE) / WORD_BALANCED_RUN_SPACING_KANA_PROBE.length, fontSizePt)
-        && [...WORD_BALANCED_RUN_SPACING_KANA_PROBE].every((kana) => wordBalancedRunSpacingEmWide(advancePt(kana), fontSizePt));
+        advancePt(WORD_BALANCED_RUN_SPACING_KANA_PROBE) / KANA_PROBE.length, fontSizePt);
       faces.set(face, kanaEmWide);
     }
-    let double: boolean | undefined = kanaEmWide && wordBalancedRunSpacingEmWide(advancePt(grapheme), fontSizePt);
+    let double: boolean | undefined = kanaEmWide
+      && (KANA_PROBED.has(grapheme) || wordBalancedRunSpacingEmWide(advancePt(grapheme), fontSizePt));
     if (double) {
       let named = families.get(familyKey);
       if (!named) {
@@ -129,24 +130,29 @@ function emGlyphJudge(
       }
       const draws = (route: CanvasFontRoute, cluster: string) =>
         drawsCluster({ text: cluster, fontRoute: route, weight, style });
-      const routes = named.routes ?? [];
-      let index = named.glyphFace.get(grapheme);
+      const { routes, glyphFace, kanaFace } = named;
+      const drawsKana = (at: number): boolean => {
+        let whole = kanaFace.get(at);
+        if (whole === undefined) {
+          const own = routes![at]!;
+          // The families before it, as one list: none may draw a kana.
+          const before = at === 0 ? undefined
+            : createCanvasFontRoute(routes!.slice(0, at).map((route) => route.familyList).join(', '), own.scope);
+          whole = draws(own, WORD_BALANCED_RUN_SPACING_KANA_PROBE)
+            && (before === undefined || !KANA_PROBE.some((kana) => draws(before, kana)));
+          kanaFace.set(at, whole);
+        }
+        return whole;
+      };
+      let index = glyphFace.get(grapheme);
       if (index === undefined) {
-        index = routes.findIndex((route) => draws(route, grapheme));
-        if (named.glyphFace.size >= COVERAGE_GRAPHEMES_PER_LIST) named.glyphFace.clear();
-        named.glyphFace.set(grapheme, index);
+        index = !routes?.length ? -1
+          : KANA_PROBED.has(grapheme) && drawsKana(0) ? 0
+            : routes.findIndex((route) => draws(route, grapheme));
+        if (glyphFace.size >= COVERAGE_GRAPHEMES_PER_LIST) glyphFace.clear();
+        glyphFace.set(grapheme, index);
       }
-      let kanaFace = index < 0 ? false : named.kanaFace.get(index);
-      if (kanaFace === undefined) {
-        const own = routes[index]!;
-        // The families before it, as one list: none may draw a kana.
-        const before = index === 0 ? undefined
-          : createCanvasFontRoute(routes.slice(0, index).map((route) => route.familyList).join(', '), own.scope);
-        kanaFace = [...WORD_BALANCED_RUN_SPACING_KANA_PROBE]
-          .every((kana) => draws(own, kana) && (before === undefined || !draws(before, kana)));
-        named.kanaFace.set(index, kanaFace);
-      }
-      double = index < 0 ? undefined : kanaFace;
+      double = index < 0 ? undefined : drawsKana(index);
     }
     if (glyphs.size >= JUDGED_GRAPHEMES) glyphs.clear();
     glyphs.set(key, double);
