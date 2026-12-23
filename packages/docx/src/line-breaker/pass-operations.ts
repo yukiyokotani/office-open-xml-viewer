@@ -8,7 +8,7 @@ import { segmentPunctuationRange, splitLineLanguageParts, stretchSeaBreaks } fro
 import { uax14SeamJoins } from './segment-builder.js';
 import { physicalDecimalAlignmentPoint } from './decimal-anchor.js';
 import { tabLineOrderModel } from './tabs.js';
-import { lineEndSpaceCharged } from './atomic-units.js';
+import { lineEndSpaceCharged, trailingSpaceSuffixWidth } from './atomic-units.js';
 import { textBreakOffsetAt, textBreakOffsets } from './text-break-window.js';
 import { candidateUnit, lineGapModel, type GapSegment } from './line-gaps.js';
 import { LineMeasurementAdapter } from './measurement-adapter.js';
@@ -194,7 +194,7 @@ export interface PassOperationState extends LineBreakerPassInput {
     segments: readonly LayoutSeg[],
   ) => Readonly<{ segmentIndex: number; charOffset: number }> | null;
   readonly decimalAlignmentPrefixWidth: (segments: readonly LayoutSeg[]) => number | undefined;
-  readonly tabFollowingMetrics: (physicalDecimalTab?: LayoutTabSeg) => Readonly<{ totalWidth: number; decimalPrefixWidth?: number; physicalDecimalOffset?: number }>;
+  readonly tabFollowingMetrics: (physicalDecimalTab?: LayoutTabSeg) => Readonly<{ totalWidth: number; trailingSpaceWidth: number; decimalPrefixWidth?: number; physicalDecimalOffset?: number }>;
   readonly emergencyTextSplit: (
     segment: LayoutTextSeg,
     available: number,
@@ -558,6 +558,7 @@ export function performStartLine(operationState: PassOperationState, requirement
   breakerState.snapBlock = null;
   breakerState.lineXOffset = 0;
   breakerState.lineMaxWidth = maxWidth;
+  breakerState.lineTabExtension = 0;
   breakerState.lineStartCompressionPx = 0;
   breakerState.lineWindowLeftPt = undefined;
   breakerState.lineWindowRightPt = undefined;
@@ -1156,7 +1157,7 @@ export function performAvailW(operationState: PassOperationState) {
   return widthPolicy !== 'bounded'
     ? Number.POSITIVE_INFINITY
     : lineFitWidth(operationState, breakerState.lineMaxWidth - (breakerState.isFirst ? firstIndent : 0))
-      + breakerState.lineStartCompressionPx;
+      + breakerState.lineStartCompressionPx + breakerState.lineTabExtension;
 }
 
 type LineFitState = Pick<PassOperationState,
@@ -1704,8 +1705,13 @@ export function performFlush(
     gridCountSingle,
     xOffset: breakerState.lineXOffset,
     availWidth: breakerState.lineMaxWidth,
-    ...(breakerState.currentLine.some((segment) => 'isTab' in segment && segment.marginAllocation)
-      ? { marginExtension: breakerState.lineMarginExtension } : {}),
+    // WORD_TAB_STOP_PAST_LINE_END: a line that a stop took past its end is as
+    // wide as its text, so no alignment or justification moves it.
+    ...(breakerState.lineTabExtension > 0
+      ? { marginExtension: Math.max(0, breakerState.currentWidth + (breakerState.isFirst ? firstIndent : 0)
+        - trailingSpaceSuffixWidth(breakerState.currentLine, operationState) - breakerState.lineMaxWidth) }
+      : breakerState.currentLine.some((segment) => 'isTab' in segment && segment.marginAllocation)
+        ? { marginExtension: breakerState.lineMarginExtension } : {}),
     topY: wrapCtx ? breakerState.currentLineTopY : undefined,
     ...(breakerState.lineWrapAffected ? { wrapAffected: true as const } : {}),
     hasRuby: breakerState.lineHasRuby,
@@ -3516,6 +3522,8 @@ function tabFollowSeamWidth(
 
 export function performTabFollowingMetrics(operationState: PassOperationState, physicalDecimalTab?: LayoutTabSeg): Readonly<{
   totalWidth: number;
+  /** The spaces at the end of the cell, part of `totalWidth`. */
+  trailingSpaceWidth: number;
   decimalPrefixWidth?: number;
   physicalDecimalOffset?: number;
 }> {
@@ -3535,14 +3543,15 @@ export function performTabFollowingMetrics(operationState: PassOperationState, p
     totalWidth += width;
     advances?.push(width);
   }
+  const trailingSpaceWidth = trailingSpaceSuffixWidth(following, operationState);
   const decimalPrefixWidth = decimalAlignmentPrefixWidth(following);
-  if (decimalPrefixWidth === undefined) return { totalWidth };
-  if (!advances) return { totalWidth, decimalPrefixWidth };
+  if (decimalPrefixWidth === undefined) return { totalWidth, trailingSpaceWidth };
+  if (!advances) return { totalWidth, trailingSpaceWidth, decimalPrefixWidth };
   const point = operationState.decimalAlignmentPoint(following);
-  if (!point) return { totalWidth, decimalPrefixWidth };
+  if (!point) return { totalWidth, trailingSpaceWidth, decimalPrefixWidth };
   const selected = following[point.segmentIndex]!;
   if (!('text' in selected) || selected.text[point.charOffset] !== '.') {
-    return { totalWidth, decimalPrefixWidth };
+    return { totalWidth, trailingSpaceWidth, decimalPrefixWidth };
   }
   // Keep the selected prefix's acquisition arithmetic: subtracting earlier
   // widths from the whole logical prefix can lose a short caret's precision.
@@ -3569,7 +3578,7 @@ export function performTabFollowingMetrics(operationState: PassOperationState, p
       endsWithBreak,
     }),
   });
-  return { totalWidth, decimalPrefixWidth, ...(physicalDecimalOffset === undefined ? {} : { physicalDecimalOffset }) };
+  return { totalWidth, trailingSpaceWidth, decimalPrefixWidth, ...(physicalDecimalOffset === undefined ? {} : { physicalDecimalOffset }) };
 }
 
 /** Bracket close to the line band; probing a whole suffix midpoint on
