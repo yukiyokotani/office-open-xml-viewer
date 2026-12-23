@@ -396,19 +396,21 @@ export function renderRadarChart(
     // no value (`<c:val>` ptCount > pts implies missing indices), so Office draws an open polyline
     // from idx 1 to idx 10 without bridging back through the top spoke).
     const pts: Array<[number, number] | null> = [];
-    let beyondMaximum = false;
+    let beyondRing = false;
     for (let i = 0; i < n; i++) {
       const v = s.values[i];
       if (v == null) { pts.push(null); continue; }
-      const frac = Math.max(0, radarAxisPlan.fraction(v));
-      if (frac > 1 + 1e-9) beyondMaximum = true;
+      // A value below an authored minimum stands on the opposite side of the
+      // center, as its label does (PowerPoint control export chart-review).
+      const frac = radarAxisPlan.fraction(v);
+      if (Math.abs(frac) > 1 + 1e-9) beyondRing = true;
       const a = spoke(i);
       pts.push([cx2 + Math.cos(a) * rd * frac, cy2 + Math.sin(a) * rd * frac]);
     }
 
-    // Word draws values above the maximum at their distance and cuts the series
-    // at the square around the ring.
-    if (beyondMaximum) {
+    // Word and PowerPoint draw values above the maximum at their distance and cut
+    // the series at the square around the ring.
+    if (beyondRing) {
       ctx.save();
       ctx.beginPath();
       ctx.rect(cx2 - rd, cy2 - rd, 2 * rd, 2 * rd);
@@ -524,7 +526,7 @@ export function renderRadarChart(
         );
       }
     }
-    if (beyondMaximum) ctx.restore();
+    if (beyondRing) ctx.restore();
   }
 
   const dataLabelLegendKey = createDataLabelLegendKeyResolver(chart, ptToPx);

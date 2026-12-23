@@ -169,3 +169,22 @@ describe('a scatter group on axes of its own beside columns', () => {
     expect(low).toBeGreaterThan(middle);
   });
 });
+
+describe('a radar chart', () => {
+  const radar = (values: number[], extra: object = {}) => draw({
+    ...model([{ kind: 'line', series: [{ values, showMarker: true }] }], {
+      chartType: 'radar', categories: ['N', 'E', 'S', 'W'], showDataLabels: true, valAxisHidden: true, ...extra,
+    }), plotGroups: undefined,
+  } as unknown as ChartModel);
+
+  it('puts a value below the minimum, and its label, on the opposite spoke', () => {
+    const { of, at } = radar([-6, 5, 4, 5], { valMin: 0, valMax: 10 });
+    const [north, east, south, west] = of('fill', COLORS[0]).map(({ points }) => points[0]);
+    const center = (east[0] + west[0]) / 2, unit = (east[0] - west[0]) / 10;
+    expect(north[0]).toBeCloseTo(center, 6);
+    expect(north[1] - east[1]).toBeCloseTo(6 * unit, 6);
+    // Labels stand two units further out along the spoke of their own category.
+    expect(at('-6').y - east[1]).toBeCloseTo(4 * unit, 6);
+    expect(at('4').y - south[1]).toBeCloseTo(2 * unit, 6);
+  });
+});
