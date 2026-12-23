@@ -2121,10 +2121,11 @@ describe('snapToChars cells of a vertical run (\u00a717.6.5)', () => {
 });
 
 describe('numbering labels of vertical text (WORD_VERTICAL_LINE_CENTRED_BOX)', () => {
-  const lineOf = (label: string, direction?: string, suff = 'tab'): LineLayout => {
+  const lineOf = (label: string, direction?: string, suff = 'tab', fontFamily?: string): LineLayout => {
     const paragraph = {
       ...paragraphOf([{ text: '\u6587ab' }]), indentLeft: 60, indentFirst: -60,
-      numbering: { numId: 1, level: 0, format: 'decimal', text: label, indentLeft: 60, tab: 60, suff },
+      numbering: { numId: 1, level: 0, format: 'decimal', text: label, indentLeft: 60, tab: 60, suff,
+        ...(fontFamily ? { fontFamily } : {}) },
     } as unknown as DocParagraph & BodyElement;
     const node = layoutBody([paragraph], direction).layers.body
       .find((entry): entry is ParagraphLayout => entry.kind === 'paragraph')!;
@@ -2169,6 +2170,23 @@ describe('numbering labels of vertical text (WORD_VERTICAL_LINE_CENTRED_BOX)', (
     expect(boxes.map((box) => box.widthPt)).toEqual([10, 10, 10]);
     // Every glyph's 10pt box is centred on the axis.
     for (const box of boxes) expect(box.crossPt).toBeCloseTo(line.baselinePt - 5, 6);
+  });
+
+  it.each([
+    // Private-use codes and the characters they convert to are upright in UAX #50.
+    ['Wingdings', '\uF0D8'], ['Wingdings', '\uF0FC'], ['Wingdings', '\uF06C'], ['Symbol', '\uF0B7'],
+  ])('turns a %s bullet with the line, centred on its axis', (family, code) => {
+    for (const direction of ['tbRl', 'tbLrV']) {
+      const line = lineOf(code, direction, 'space', family);
+      const [cell, ...rest] = cellsOf(labelOf(line));
+      expect(rest).toEqual([]);
+      expect(cell!.orientation).toBe('sideways');
+      expect(cell!.xPt).toBeCloseTo(labelOf(line)[0]!.origin.xPt, 6);
+      expect(cell!.yPt).toBeCloseTo(line.baselinePt, 6);
+      expect(cell!.offset!.yPt).toBeCloseTo(3, 6);
+    }
+    // The same shape typed in a text face stands upright.
+    expect(cellsOf(labelOf(lineOf('\u25CF', 'tbRl')))[0]!.orientation).toBe('upright');
   });
 
   it('starts the text after the label\'s vertical cells', () => {
