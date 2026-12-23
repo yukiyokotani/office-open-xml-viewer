@@ -1448,6 +1448,12 @@ export function performFlush(
   materializeLatinSpaceCompression();
   performSettleMixedSpaces(operationState);
   const emBoxMetrics = sizeTabOnlyLine(operationState);
+  // WORD_TRAILING_BREAK_LINE_HEIGHT: a line that holds only its break.
+  if (breakerState.breakCharacter && breakerState.currentLine.length === 0 && breakerState.lineHeight === 0) {
+    const character = breakerState.breakCharacter();
+    const box = performTextSegmentBox(operationState, character);
+    addLineMetrics(operationState, character, box.height, box.ascent, box.descent);
+  }
   // WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND: the admitted overflow, never
   // more than the closed line's own without a mark hanging past its end (a
   // retraction may have shortened it), moves into the marks inside it.

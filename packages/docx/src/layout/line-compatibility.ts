@@ -2339,7 +2339,7 @@ export const WORD_TAB_ONLY_LINE_MARK_HEIGHT = defineCompatibilityRule({
 });
 
 /** ECMA-376 §17.3.3.1 lets a manual break start a new line and does not say
- * how high the line is that a final break leaves empty. */
+ * how high a line is that holds only a break, or that a final break leaves empty. */
 export const WORD_TRAILING_BREAK_LINE_HEIGHT = defineCompatibilityRule({
   id: 'word-trailing-break-line-height',
   evidence: {
@@ -2349,7 +2349,7 @@ export const WORD_TRAILING_BREAK_LINE_HEIGHT = defineCompatibilityRule({
     version: '16.0.20625',
     platform: 'Windows',
   },
-  description: 'The empty line that a final manual break opens holds only the paragraph mark and is as high as the line of an empty paragraph with that mark; the run of the break does not count. Windows Word controls, modes 11, 12, 14 and 15 with equal results, 59 paragraphs each: Arial text, break and mark of 12 and 24pt in five combinations and a mark of 18pt, a break after text, two breaks after text and a break alone, automatic 1, 1.15 and 2; 12pt text and break before a 24pt mark end in a line of 27.6pt, 24pt ones before a 12pt mark in one of 13.8pt. Times New Roman and Courier New runs or marks and exactly 20pt agree. Library limit: a line that holds only a break is as high as that break in Word, and beside text the break does not count; the model has no other run properties of a break than its size.',
+  description: 'The empty line that a final manual break opens holds only the paragraph mark and is as high as the line of an empty paragraph with that mark; the run of the break does not count. Windows Word controls, modes 11, 12, 14 and 15 with equal results, 59 paragraphs each: Arial text, break and mark of 12 and 24pt in five combinations and a mark of 18pt, a break after text, two breaks after text and a break alone, automatic 1, 1.15 and 2; 12pt text and break before a 24pt mark end in a line of 27.6pt, 24pt ones before a 12pt mark in one of 13.8pt. Times New Roman and Courier New runs or marks and exactly 20pt agree. A line that holds only a break is as high as a character of the break\'s run, and beside text the break does not count. Library limit: the model does not carry a break\'s run properties, so the nearest text of the paragraph before the break, else after it, else the paragraph\'s own properties stand for them.',
 });
 
 /** ECMA-376 §17.3.1.33 sizes a line from its contents but does not say what a

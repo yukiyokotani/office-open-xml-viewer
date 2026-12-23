@@ -291,7 +291,7 @@ describe('docGrid line-cell integration through the cell measure path', () => {
 
   it('a manual line break in a SMALLER run does not shrink the line height (tallest governs)', () => {
     // Line 1: 'あ' at 24 pt + 'い' at 10 pt, terminated by a <w:br> whose
-    // nearby size resolves to 10 pt (§17.3.3.1; findNearbyFontSize looks at the
+    // nearby size resolves to 10 pt (§17.3.3.1; nearbyTextRunLookup takes the
     // preceding run). Line 2: 'う' at 10 pt. The break must NOT overwrite the
     // line's tallest box (24 px → ceil(24/20) = 2 cells = 40) with its own
     // 10 pt box (1 cell = 20).

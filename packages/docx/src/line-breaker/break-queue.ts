@@ -508,6 +508,8 @@ export function createLineBreakerState(maxWidth: number, wrapCtx?: WrapLayoutCtx
     lineEastAsian: false,
     queue: new SegmentQueue(),
     trailingBreakFontSize: null as number | null,
+    /** `runCharacter` of the break that closes the line in hand. */
+    breakCharacter: undefined as (() => LayoutTextSeg) | undefined,
     /** One record per item of `currentLine` (line-admission.ts): what each
      * admission changed, so that any suffix of the line can be taken back
      * with the line's extents recomputed. */
