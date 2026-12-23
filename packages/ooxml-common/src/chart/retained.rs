@@ -706,6 +706,7 @@ impl_retained_struct!(ChartModel {
     secondary_cat_axis,
     hole_size,
     first_slice_angle,
+    counter_clockwise,
     cat_axis_font_face,
     val_axis_font_face,
     cat_axis_title_font_face,
