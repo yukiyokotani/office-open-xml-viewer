@@ -71,6 +71,7 @@ mod id {
     pub const BOOL_ERR: u16 = 0x0205;
     pub const CAT_LAB: u16 = 0x0856;
     pub const CRT_LAYOUT12: u16 = 0x089d;
+    pub const CRT_LAYOUT12A: u16 = 0x08a7;
     pub const CRT_ML_FRT: u16 = 0x089e;
     pub const SHAPE_PROPS_STREAM: u16 = 0x08a4;
     pub const CONTINUE_FRT12: u16 = 0x087f;
@@ -174,6 +175,30 @@ pub(crate) struct Legend {
     pub position: u8,
     /// The checksum of CrtLayout12 over the records of the legend read so far.
     checksum: u32,
+    /// The rectangle of a moved or resized legend.
+    pub layout: Option<Layout>,
+}
+
+/// The rectangle of CrtLayout12 (2.4.66) or CrtLayout12A (2.4.67): x, y, dx and
+/// dy with a CrtLayout12Mode (2.5.62) for each, as in the manual layout of
+/// DrawingML: 0 automatic, 1 a factor, 2 an edge.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Layout {
+    pub modes: [u16; 4],
+    pub values: [f64; 4],
+}
+
+impl Layout {
+    /// `None` where everything is automatic.
+    fn read(data: &[u8]) -> Option<Self> {
+        let modes = [0, 2, 4, 6].map(|at| u16_at(data, at).unwrap_or(0));
+        let mut values = [0.0; 4];
+        for (at, value) in values.iter_mut().enumerate() {
+            *value = f64_at(data, 8 + 8 * at).ok()?;
+        }
+        let valid = modes.iter().all(|mode| *mode <= 2) && values.iter().all(|v| v.is_finite());
+        (valid && modes != [0; 4]).then_some(Self { modes, values })
+    }
 }
 
 impl Format {
@@ -390,6 +415,8 @@ pub(crate) struct RawChart {
     pub chart_format: Option<Format>,
     pub plot_format: Option<Format>,
     pub plot_visible_only: bool,
+    /// The authored rectangle of the plot area, and whether it is the inner one.
+    pub plot_layout: Option<(bool, Layout)>,
     /// FontX.iFont of the chart title, legend and chart-wide default text.
     pub title_font: Option<u16>,
     pub legend_font: Option<u16>,
@@ -507,19 +534,16 @@ fn characters(bytes: &[u8], count: usize, high: bool) -> Result<String, String> 
 /// pixels of the chart area. In the files of Excel the sum is right with the
 /// size in Pos.
 fn read_legend_layout(data: &[u8], legend: &mut Legend) {
-    let Some(data) = data.get(12..26) else {
+    let Some((head, rectangle)) = data.split_at_checked(18) else {
         return;
     };
-    let word = |at: usize| u16::from_le_bytes([data[at], data[at + 1]]);
-    if data[..4] != legend.checksum.to_le_bytes() {
+    if head[12..16] != legend.checksum.to_le_bytes() {
         return;
     }
-    legend.position = ((word(4) >> 1) & 0xf) as u8;
-    // The rectangle of a moved or resized legend belongs to the manual rectangle
-    // of the plot area (CrtLayout12A), which is not read: alone it would lay the
-    // legend over the plot. Such a legend takes its side, and from the corner
-    // the right one, where Excel does not lower the plot.
-    if legend.position == 1 && [6, 8, 10, 12].iter().any(|&at| word(at) != 0) {
+    legend.position = (head[16] >> 1) & 0xf;
+    legend.layout = Layout::read(rectangle);
+    // Excel does not lower the plot for a legend moved from the corner.
+    if legend.position == 1 && legend.layout.is_some() {
         legend.position = 3;
     }
 }
@@ -552,6 +576,7 @@ pub(crate) fn read(
     let mut stack: Vec<Block> = Vec::new();
     let mut pending: Option<Owner> = None;
     let mut axis_parent = 0usize;
+    let mut plot_checksum = 1u32;
     let mut axis_parent_seen = false;
     let mut cache_index: Option<u16> = None;
     let mut default_text = None;
@@ -635,6 +660,16 @@ pub(crate) fn read(
                     read_legend_layout(record.data, legend);
                 }
             }
+            id::CRT_LAYOUT12A => {
+                // 2.4.67: FrtHeader, dwCheckSum, fLayoutTargetInner, a rectangle
+                // in SPRC for older programs, and the layout.
+                if let Some((head, rectangle)) = record.data.split_at_checked(26) {
+                    if head[12..16] == plot_checksum.to_le_bytes() {
+                        chart.plot_layout =
+                            Layout::read(rectangle).map(|layout| (head[16] & 1 != 0, layout));
+                    }
+                }
+            }
             id::PLOT_AREA => {
                 // The following FRAME belongs to the plot area (2.1.7.20.1 AXES).
                 if let Some(block) = stack.last_mut() {
@@ -696,6 +731,7 @@ pub(crate) fn read(
                     block.legend = Some(Legend {
                         position,
                         checksum: u32::from(((flags >> 2) ^ (flags >> 3)) & 1),
+                        layout: None,
                     });
                 }
                 pending = Some(Owner::Legend);
@@ -793,6 +829,9 @@ pub(crate) fn read(
             id::SHT_PROPS => {
                 let flags = u16_at(record.data, 0)?;
                 chart.plot_visible_only = flags & 2 != 0;
+                // The checksum of CrtLayout12A: 1 where fManPlotArea and
+                // fAlwaysAutoPlotArea are equal.
+                plot_checksum = u32::from((flags >> 3) & 1 == (flags >> 4) & 1);
             }
             id::SERIES_TEXT => {
                 let text = short_string(record.data.get(2..).unwrap_or_default())?;

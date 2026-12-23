@@ -5,13 +5,14 @@
 //! Automatic formatting is left unset so the shared renderer applies its
 //! ordinary automatic series colors.
 use super::reader::{
-    solid_gel_fill, Axis, Cached, DateUnits, Format, Group, GroupKind, NumberFormat, RawChart,
+    solid_gel_fill, Axis, Cached, DateUnits, Format, Group, GroupKind, Layout, NumberFormat,
+    RawChart,
 };
 use ooxml_common::chart::{
     builtin_number_format_code, ChartAxisNumberFormat, ChartDataLabelOverride,
-    ChartDecorationLineStyle, ChartLineGroupDecorations, ChartModel, ChartPlotGroup, ChartSeries,
-    ChartStockBarPaint, ChartStockUpDownBarStyle, ChartThreeD, ChartThreeDSeriesAxis,
-    SecondaryValueAxis,
+    ChartDecorationLineStyle, ChartLineGroupDecorations, ChartManualLayout, ChartModel,
+    ChartPlotGroup, ChartSeries, ChartStockBarPaint, ChartStockUpDownBarStyle, ChartThreeD,
+    ChartThreeDSeriesAxis, LegendManualLayout, SecondaryValueAxis,
 };
 use ooxml_common::color::{parse_color_node, ThemeResolver, TintMode};
 
@@ -525,6 +526,18 @@ fn axis_deleted(axis: &Axis) -> bool {
     axis.format
         .line
         .is_some_and(|line| line[4..6] == [5, 0] && line[8] & 4 == 0)
+}
+
+/// The modes of a layout (MS-XLS 2.5.62) as c:xMode and its like have them. An
+/// automatic part is a factor of 0, or has no value: see `layout_values`.
+fn layout_modes(layout: &Layout) -> [String; 4] {
+    layout
+        .modes
+        .map(|mode| if mode == 2 { "edge" } else { "factor" }.into())
+}
+
+fn layout_values(layout: &Layout) -> [Option<f64>; 4] {
+    std::array::from_fn(|at| (layout.modes[at] != 0).then_some(layout.values[at]))
 }
 
 type AxisFormat = (Option<String>, Option<ChartAxisNumberFormat>);
@@ -1410,7 +1423,36 @@ pub(crate) fn project_bounded(
             }
             .into(),
         );
+        model.legend_manual_layout = legend.layout.map(|layout| {
+            let [x_mode, y_mode, w_mode, h_mode] = layout_modes(&layout);
+            let [x, y, w, h] = layout_values(&layout);
+            LegendManualLayout {
+                x_mode,
+                y_mode,
+                w_mode,
+                h_mode,
+                x: x.unwrap_or(0.0),
+                y: y.unwrap_or(0.0),
+                w,
+                h,
+            }
+        });
     }
+    model.plot_area_manual_layout = raw.plot_layout.map(|(inner, layout)| {
+        let [x_mode, y_mode, w_mode, h_mode] = layout_modes(&layout);
+        let [x, y, w, h] = layout_values(&layout);
+        ChartManualLayout {
+            x_mode,
+            y_mode,
+            w_mode,
+            h_mode,
+            layout_target: Some(if inner { "inner" } else { "outer" }.into()),
+            x: x.unwrap_or(0.0),
+            y: y.unwrap_or(0.0),
+            w,
+            h,
+        }
+    });
     if let Some(axis) = raw.axes.iter().find(|a| a.kind == 1 && a.axis_group == 0) {
         let canonical_value = |value| axis_value(primary.kind, value);
         model.val_min = axis.min.map(canonical_value);

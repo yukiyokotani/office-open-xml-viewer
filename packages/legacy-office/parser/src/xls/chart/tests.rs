@@ -1849,12 +1849,16 @@ fn a_legend_stands_on_the_side_of_crt_layout12() {
     for (kind, side) in [(0, "b"), (1, "r"), (4, "l")] {
         let moved = legend_chart(kind, 2, false);
         assert_eq!(moved.legend_pos.as_deref(), Some(side));
-        assert_eq!(moved.legend_manual_layout, None);
+        let layout = moved.legend_manual_layout.unwrap();
+        assert_eq!((layout.x, layout.y), (0.25, 0.125));
+        assert_eq!((layout.w, layout.h), (Some(0.75), Some(0.25)));
+        assert_eq!(layout.w_mode, "edge");
     }
 
     // With a wrong checksum the record is not valid.
     let stale = legend_chart(0, 2, true);
     assert_eq!(stale.legend_pos.as_deref(), Some("r"));
+    assert_eq!(stale.legend_manual_layout, None);
 }
 
 /// ValueRange with the given flags: bounds, intervals and numCross.
@@ -2012,4 +2016,45 @@ fn an_up_bar_with_only_a_fill_stated_keeps_the_automatic_outline() {
     assert_eq!(bar.line_color.as_deref(), Some("FF0000"));
     let bar = up(&format!("{fill}<a:ln><a:noFill/></a:ln>"));
     assert_eq!((bar.line_color, bar.line_hidden), (None, Some(true)));
+}
+
+/// `bar_chart` with ShtProps `flags` and the CrtLayout12A of Excel.
+fn plot_layout(
+    flags: u16,
+    checksum: u32,
+    target: u16,
+    modes: [u16; 4],
+) -> Option<ooxml_common::chart::ChartManualLayout> {
+    let mut layout = u16s(&[0x08a7, 0, 0, 0, 0, 0]);
+    layout.extend(checksum.to_le_bytes());
+    layout.extend(u16s(&[target, 400, 800, 3000, 2000]));
+    layout.extend(u16s(&modes));
+    let values = [0.1, 0.2, 0.75, 0.5];
+    layout.extend(values.iter().flat_map(|v: &f64| v.to_le_bytes()));
+    layout.extend([0, 0]);
+    let mut owned = bar_chart(true, None);
+    let at = owned.iter().position(|r| r.0 == 0x1041).unwrap();
+    owned.insert(at, record(0x1044, u16s(&[flags, 0])));
+    let end = owned.len() - 2;
+    owned.insert(end, record(0x08a7, layout));
+    let raw = read(&as_records(&owned)).unwrap();
+    let model = project(&raw, &palette(), &|_| None).unwrap();
+    model.plot_area_manual_layout
+}
+
+#[test]
+fn a_plot_area_takes_the_rectangle_of_crt_layout12a() {
+    let layout = plot_layout(0x1b, 1, 1, [2, 2, 1, 1]).unwrap();
+    assert_eq!(layout.layout_target.as_deref(), Some("inner"));
+    assert_eq!((layout.x, layout.y), (0.1, 0.2));
+    assert_eq!((layout.w, layout.h), (Some(0.75), Some(0.5)));
+    assert_eq!([layout.x_mode, layout.w_mode], ["edge", "factor"]);
+    let layout = plot_layout(0x1b, 1, 0, [2, 2, 0, 0]).unwrap();
+    assert_eq!(layout.layout_target.as_deref(), Some("outer"));
+    assert_eq!((layout.w, layout.h), (None, None));
+
+    // Automatic, and a checksum that is wrong for the flags of ShtProps.
+    assert_eq!(plot_layout(0x1b, 1, 1, [0; 4]), None);
+    assert_eq!(plot_layout(0x1b, 0, 1, [2, 2, 1, 1]), None);
+    assert!(plot_layout(0x0b, 0, 1, [2, 2, 1, 1]).is_some());
 }
