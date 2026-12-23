@@ -40,7 +40,7 @@ import {
 import type { ChartFrame, ChartPad } from '../layout.js';
 import { planNumericValueAxis, finiteDataExtent } from '../axis-scale.js';
 import { axisLineWidthPx, resolveAxisLine, isCrossBetween } from '../axis-style.js';
-import { chartFormatSections, formatCategoryLabel, localizedCategoryText, type ChartLabelSource, type ChartLabelText } from '../chart-number-format.js';
+import { chartFormatSections, formatCategoryLabel, type ChartLabelSource, type ChartLabelText } from '../chart-number-format.js';
 import { categoryNumericAt, withDerivedHeldBreaks } from '../derived-category-labels.js';
 import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, fillSideLabelLines, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { elideToWidth } from '../text-elide.js';
