@@ -1390,6 +1390,38 @@ fn data_labels_take_the_format_of_their_text() {
     );
 }
 
+/// The labels of 64 points name one FORMAT record of 64 KiB. The copies count
+/// against the budget one by one, not when all of them are made.
+#[test]
+fn data_label_formats_are_charged_as_they_are_copied() {
+    let mut owned = formatted_chart([None, None]);
+    let at = owned.iter().position(|r| r.0 == 0x1007).unwrap();
+    owned.insert(at, record(0x100c, u16s(&[1])));
+    let at = owned.iter().position(|r| r.0 == 0x1065).unwrap() - 1;
+    let texts: Vec<_> = (0..64)
+        .flat_map(|point| label_text(point, (true, 164)))
+        .collect();
+    owned.splice(at..at, texts);
+    let copies = std::cell::Cell::new(0);
+    let format_record = |ifmt: u16| {
+        copies.set(copies.get() + usize::from(ifmt == 164));
+        (ifmt == 164).then(|| "0".repeat(64 * 1024))
+    };
+    let palette = Palette {
+        format_record: &format_record,
+        ..palette()
+    };
+    let error = super::project::project_bounded(
+        &read(&as_records(&owned)).unwrap(),
+        &palette,
+        &|_| Ok(None),
+        &std::cell::Cell::new(1024 * 1024),
+    )
+    .unwrap_err();
+    assert!(error.starts_with("LEGACY_RESOURCE_LIMIT:"), "{error}");
+    assert!(copies.get() <= 16, "{} copies", copies.get());
+}
+
 /// `formatted_chart` whose category axis holds `records`.
 fn category_axis_model(records: &[(u16, Vec<u8>)]) -> ooxml_common::chart::ChartModel {
     let mut owned = formatted_chart([Some(14), None]);
