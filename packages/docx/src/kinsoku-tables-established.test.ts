@@ -189,11 +189,13 @@ describe('WORD_KINSOKU_TABLES fallback to the established rules', () => {
     // WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND), that the cells of a mode
     // 15 snapToChars grid fill the column (97 of the paragraphs,
     // WORD_SNAP_TO_CHARS_CELLS_FILL_WIDTH), that a justified line
-    // widens its spaces first (232 of the paragraphs, with the same lines in
-    // other places, WORD_JUSTIFIED_STRETCH_ORDER), and that one of mode 15
+    // widens its spaces first (231 of the paragraphs, with the same lines in
+    // other places, WORD_JUSTIFIED_STRETCH_ORDER), that an automatic gap takes
+    // a quarter of the pitch of the character before it (65 of the
+    // paragraphs, WORD_EAST_ASIAN_AUTO_SPACE), and that a justified line of mode 15
     // with East Asian text ends where its marks, gaps and spaces allow
     // together (7 of the paragraphs, WORD_MODE15_JUSTIFIED_SHARES). A change
     // to the established rules changes it.
-    expect(digest(lines.join('\n\n'))).toBe('65e08248');
+    expect(digest(lines.join('\n\n'))).toBe('8672c102');
   }, 120_000);
 });
