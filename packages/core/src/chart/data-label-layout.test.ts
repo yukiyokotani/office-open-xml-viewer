@@ -254,9 +254,15 @@ describe('data-label parts', () => {
   });
 
   it('breaks the line between category and percentage alone (§21.2.2.166)', () => {
-    const parts = { ...point, showCategory: true, showPercent: true };
+    const parts = { ...point, showCategory: true, showPercent: true, slice: true };
     expect(effectiveDataLabelText(parts)).toBe('East\n50%');
     expect(effectiveDataLabelText({ ...parts, showValue: true })).toBe('East, 4, 50%');
     expect(effectiveDataLabelText({ ...parts, separator: ' ' })).toBe('East 50%');
+    expect(effectiveDataLabelText({ ...parts, slice: false })).toBe('East, 50%');
+  });
+
+  it('starts no wrapped line with the space between two words', () => {
+    // One unit per character: `funds,` fits on a line, its space does not.
+    expect(fitDataLabelLines('funds, 7%', 6, 100, 10, value => value.length)).toEqual(['funds, ', '7%']);
   });
 });

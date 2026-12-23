@@ -1613,7 +1613,9 @@ impl Reader<'_> {
         let font = self.font(chain);
         let separator = get_element(chain, "chart:chart:label-separator")
             .and_then(|e| e.get("#text"))
-            .cloned();
+            .cloned()
+            // ODF names no default; LibreOffice writes a space.
+            .or_else(|| Some(" ".to_owned()));
         let format_code = if get(chain, "chart:chart:link-data-style-to-source") == Some("true") {
             self.source_format(values_address)
         } else {
@@ -1673,6 +1675,7 @@ impl Reader<'_> {
             font_italic: font.italic,
             font_face: font.face,
             separator,
+            category_first: true,
             format_code,
             format_divisors,
             format_locales,
@@ -2172,6 +2175,8 @@ mod tests {
         let model = read("plain");
         let labels = model.series[0].series_data_labels.as_ref().unwrap();
         assert_eq!(labels.percent_format_code.as_deref(), Some("0%"));
+        assert_eq!(labels.separator.as_deref(), Some(" "));
+        assert!(labels.category_first);
     }
 
     #[test]

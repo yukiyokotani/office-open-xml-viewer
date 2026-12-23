@@ -33,7 +33,7 @@ import {
   resolveRichDataLabelBlock,
   type RichDataLabelBlock,
 } from '../rich-data-label.js';
-import { effectiveDataLabelLabel } from '../data-label-content.js';
+import { effectiveDataLabelLabel, labelCategoryFirst } from '../data-label-content.js';
 
 import { chartDataPointStyleRole, chartSeriesSourceIndex } from '../effective-style.js';
 import { chartStyleLineDecision } from '../style-paint.js';
@@ -618,11 +618,15 @@ function drawPieRichLabels(
       percentFormatSections: ov?.formatCode != null ? null : chartFormatSections(def, 'percentFormat'),
       date1904: chart.date1904 ?? false,
       separator: ov?.separator ?? def.separator,
+      categoryFirst: labelCategoryFirst(def),
+      slice: true,
     });
     const legendKey = showLegendKey ? dataLabelLegendKey(0, i) : undefined;
     const text = label.text;
     if (!text && !legendKey) continue;
-    const pos = ov?.position ?? def.position ?? 'bestFit';
+    // A doughnut has no position (§21.2.2.48); Office centers its labels on the
+    // ring, also where they are wider.
+    const pos = ov?.position ?? def.position ?? (innerR > 0.01 ? 'ctr' : 'bestFit');
     const outside = pos === 'outEnd';
     const sizeHpt = ov?.fontSizeHpt ?? def.fontSizeHpt;
     const sizePx = chartTextFontSizePx(sizeHpt, ptToPx) ?? Math.max(8, outerR * 0.1);
@@ -1092,6 +1096,8 @@ function drawPieCalloutLabels(
       percentFormatSections: ov?.formatCode != null ? null : chartFormatSections(def, 'percentFormat'),
       date1904: chart.date1904 ?? false,
       separator: ov?.separator ?? def.separator,
+      categoryFirst: labelCategoryFirst(def),
+      slice: true,
     });
     const legendKey = showLegendKey ? dataLabelLegendKey(0, i) : undefined;
     const text = label.text;

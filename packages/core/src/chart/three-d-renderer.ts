@@ -52,7 +52,7 @@ import { authoredExtraLinesHeight, authoredLineCount, authoredTextLines, axisLab
 import { chartFallbackFontStack, chartFaceList, resolveThemeFontRef } from './shared/fonts.js';
 import { fitDataLabelLines, resolveDataLabelPlacement } from './data-label-layout.js';
 import { paintRichDataLabelBlock, resolveRichDataLabelBlock } from './rich-data-label.js';
-import { effectiveDataLabelLabel, effectiveDataLabelText } from './data-label-content.js';
+import { effectiveDataLabelLabel, labelCategoryFirst, effectiveDataLabelText } from './data-label-content.js';
 import { mergeChartLabelBoxes, paintChartLabelBox } from './label-box.js';
 import {
   anchoredDataLabelPoint,
@@ -1542,6 +1542,8 @@ function drawThreeDDataLabel(
     percentFormatSections: override?.formatCode != null ? null : chartFormatSections(defaults, 'percentFormat'),
     date1904: chart.date1904,
     separator: override?.separator ?? defaults?.separator,
+    categoryFirst: labelCategoryFirst(defaults),
+    slice: chart.chartType === 'pie',
   });
   const text = label.text;
   if (!text) return;
@@ -4896,6 +4898,8 @@ function renderPie(
         percentFormatCode: labelOverride?.formatCode ?? defaults?.percentFormatCode,
         percentFormatSections: labelOverride?.formatCode != null ? null : chartFormatSections(defaults, 'percentFormat'),
         separator: labelOverride?.separator ?? defaults?.separator,
+        categoryFirst: labelCategoryFirst(defaults),
+        slice: true,
         date1904: chart.date1904,
       });
       const fallbackFamily = chartFontFamily(

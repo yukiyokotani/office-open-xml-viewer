@@ -27,15 +27,24 @@ export interface EffectiveDataLabelTextOptions {
   date1904?: boolean;
   regionalFormat?: string;
   separator?: string | null;
+  /** The category name stands before the series name. */
+  categoryFirst?: boolean;
+  /** The label of a pie or doughnut slice. */
+  slice?: boolean;
+}
+
+/** The internal {@link EffectiveDataLabelTextOptions.categoryFirst} of a model. */
+export function labelCategoryFirst(labels: object | null | undefined): boolean {
+  return (labels as { __categoryFirst?: boolean } | null | undefined)?.__categoryFirst === true;
 }
 
 /** Compose authored data-label content independently from family geometry. The
  * parts stand in the order of PDFs of Word, PowerPoint and Excel for Windows,
  * the same for every kind of 2-D chart. Without a separator in the file the
  * default of §21.2.2.166 applies: a comma, or a line break between category
- * name and percentage alone. Office takes the default from its region and
- * language ([MS-OI29500], note on that section); the file does not tell which,
- * and a Japanese Office writes ", ". */
+ * name and percentage alone in a pie. Office takes the default from its region
+ * and language ([MS-OI29500], note on that section); the file does not tell
+ * which, and a Japanese Office writes ", ". */
 export function effectiveDataLabelText(options: EffectiveDataLabelTextOptions): string {
   return effectiveDataLabelLabel(options).text;
 }
@@ -45,8 +54,9 @@ export function effectiveDataLabelText(options: EffectiveDataLabelTextOptions): 
 export function effectiveDataLabelLabel(options: EffectiveDataLabelTextOptions): ChartLabelText {
   if (options.customText) return { text: options.customText, heldBreaks: [] };
   const parts: ChartLabelSource[] = [];
-  if (options.showSeries && options.seriesName) parts.push(options.seriesName);
+  if (options.showSeries && options.seriesName && !options.categoryFirst) parts.push(options.seriesName);
   if (options.showCategory && options.category && labelSourceText(options.category)) parts.push(options.category);
+  if (options.showSeries && options.seriesName && options.categoryFirst) parts.push(options.seriesName);
   if (options.showValue && options.sourceValue != null) {
     const divisor = options.valueDivisor != null
       && Number.isFinite(options.valueDivisor)
@@ -76,7 +86,7 @@ export function effectiveDataLabelLabel(options: EffectiveDataLabelTextOptions):
     ));
   }
   const separator = options.separator ?? (
-    options.showCategory && options.showPercent && !options.showSeries && !options.showValue ? '\n' : ', '
+    options.slice && options.showCategory && options.showPercent && !options.showSeries && !options.showValue ? '\n' : ', '
   );
   const joined: ChartLabelSource[] = [];
   for (const part of parts) {

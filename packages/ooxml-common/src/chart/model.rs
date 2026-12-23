@@ -2178,6 +2178,14 @@ pub struct ChartSeriesDataLabels {
     /// components. Office commonly stores a line break here for pie labels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub separator: Option<String>,
+    /// The category name of a label stands before the series name. Internal;
+    /// never set by DrawingML parsers.
+    #[serde(
+        default,
+        rename = "__categoryFirst",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub category_first: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font_bold: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

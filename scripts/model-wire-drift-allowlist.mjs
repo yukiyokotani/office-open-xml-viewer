@@ -45,6 +45,7 @@ const COMMON = {
   // needs a reviewed entry.
   'ChartModel.__catAxisFormatLocales: missing-in-ts': 'internal ODF separator metadata',
   'ChartModel.__valAxisFormatLocales: missing-in-ts': 'internal ODF separator metadata',
+  'ChartSeriesDataLabels.__categoryFirst: missing-in-ts': 'internal ODF order of label parts',
   'ChartSeriesDataLabels.__formatLocales: missing-in-ts': 'internal ODF separator metadata',
   'ChartSeriesDataLabels.__percentFormatLocales: missing-in-ts': 'internal ODF separator metadata',
   'SecondaryValueAxis.__formatLocales: missing-in-ts': 'internal ODF separator metadata',

@@ -17264,6 +17264,21 @@ describe('CH8 — pie / doughnut geometry', () => {
     expect(texts).toEqual(expect.arrayContaining(['Alpha', '30%']));
   });
 
+  it('draws the labels of a doughnut that are wider or higher than its ring', () => {
+    // Office centers them on the ring; `c:dLblPos` does not exist here.
+    const rec = ringRecordingCtx();
+    renderChart(rec.ctx, pieModel({
+      chartType: 'doughnut', holeSize: 90,
+      series: [series({
+        name: 'S', categories: ['A long category name', 'Beta'], values: [30, 45],
+        seriesDataLabels: { showVal: false, showCatName: true, showSerName: false, showPercent: true },
+      })],
+    }), RECT, 1);
+    expect(rec.fontTexts.map(t => t.text)).toEqual(
+      expect.arrayContaining(['A long category name', '40%', 'Beta', '60%']),
+    );
+  });
+
   it('rich pie dLbls honor the authored separator and value-cache format', () => {
     const rec = ringRecordingCtx();
     renderChart(rec.ctx, pieModel({
