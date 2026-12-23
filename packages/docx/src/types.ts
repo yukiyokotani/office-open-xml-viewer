@@ -853,7 +853,7 @@ export interface BreakRunLayoutFacts {
   readonly clear?: BreakClear;
   /** The break's own run font (WORD_TRAILING_BREAK_LINE_HEIGHT). The DOCX
    *  parser leaves it out where the text directly before the break has the
-   *  same; the DOC and ODT readers do not give it. */
+   *  same, and other readers may leave it out. */
   readonly fontFacts?: Partial<DocxTextRun>;
 }
 
