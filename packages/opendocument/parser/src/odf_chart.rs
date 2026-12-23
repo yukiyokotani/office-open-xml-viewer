@@ -1499,7 +1499,8 @@ impl Reader<'_> {
                     offsets.push(point_offset);
                 }
             }
-            if any_point {
+            // An area is one shape in the colour of its series.
+            if any_point && kind != "area" {
                 // A 3-D chart draws the fill of this style before the colours of
                 // the points. The colour of the series stays in `color`.
                 if let Some(style) = series.chartex_style.as_mut().filter(|_| three_d) {
@@ -2570,6 +2571,12 @@ mod tests {
                 series.data_point_colors,
                 Some(vec![Some("FF0000".into()), None])
             );
+            // An area has no points to colour, and keeps its own fill.
+            let area = body.replace("chart:circle", "chart:area");
+            let model = read_chart_document(&chart(&area, &styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap();
+            assert_eq!(model.series[0].data_point_colors, None);
         }
     }
 
