@@ -1076,6 +1076,8 @@ export interface TableRowLayout extends LayoutNodeBase {
   readonly heightPt: number;
   readonly contentHeightPt: number;
   readonly repeatedHeader?: boolean;
+  /** {@link TableRowLayoutInput.keepNext}, for the balance of columns. */
+  readonly keepNext?: true;
 }
 
 export interface TableLayout extends LayoutNodeBase {

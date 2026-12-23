@@ -4,6 +4,7 @@ import {
   solveExactColumnBalance,
   type ColumnBalanceFragment,
 } from './column-balancing.js';
+import { footnoteIdsInRetainedSlice } from './note-reference-ownership.js';
 import type { BodyFlowAllocation } from './section-flow-composition.js';
 import { sourceKey } from './source-key.js';
 import type { LayoutPage, PageSectionRegion } from './types.js';
@@ -85,6 +86,8 @@ function retainedColumnBalanceFragments(
     sequenceIndex: number;
     sourceIdentity: string;
     paragraphLine: boolean;
+    nodeId: string;
+    keptRow: boolean;
   }> = [];
   for (const allocation of allocations) {
     if (!domains.has(allocation.flowDomainId)) continue;
@@ -105,7 +108,12 @@ function retainedColumnBalanceFragments(
       allocation.blockEndPt,
       retainedBoundariesPt,
     );
-    pieces.forEach((piece) => fragments.push({
+    // WORD_KEEP_NEXT_ROW, for the tables it applies to.
+    const keptRow = (index: number): boolean => node.kind === 'table'
+      && node.rows[index]?.keepNext === true
+      && outgoing.coordinateSpace.writingMode === 'horizontal-tb'
+      && footnoteIdsInRetainedSlice({ ...node, rows: [node.rows[index]!] }).length === 0;
+    pieces.forEach((piece, index) => fragments.push({
       extentPt: piece,
       breakAfter: 'allowed',
       sequenceIndex: policy.sequenceIndex,
@@ -113,6 +121,8 @@ function retainedColumnBalanceFragments(
       paragraphLine: node.kind === 'paragraph'
         && !policy.keepLines
         && node.lines.length > 0,
+      nodeId: node.id,
+      keptRow: keptRow(index),
     }));
   }
 
@@ -144,6 +154,17 @@ function retainedColumnBalanceFragments(
     if (policy.keepNext) {
       fragments[indexes.at(-1)!]!.breakAfter = 'forbidden';
     }
+  }
+  // Rows kept with the next one stay in a column with it. Those that were cut
+  // between columns are longer than one: they are balanced like other rows.
+  for (let start = 0; start < fragments.length;) {
+    const { sourceIdentity, nodeId } = fragments[start]!;
+    let end = start;
+    while (fragments[end]?.keptRow && fragments[end]!.sourceIdentity === sourceIdentity) end += 1;
+    const cut = fragments.slice(start, end + 1).some((row) => (
+      row.sourceIdentity === sourceIdentity && row.nodeId !== nodeId));
+    for (; start < end; start += 1) if (!cut) fragments[start]!.breakAfter = 'forbidden';
+    if (!fragments[start]?.keptRow) start += 1;
   }
   let activeSectionOccurrenceId = input.initialSection.sectionOccurrenceId;
   input.sequence.forEach((entry, sequenceIndex) => {

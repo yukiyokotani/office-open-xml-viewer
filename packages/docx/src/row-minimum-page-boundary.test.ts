@@ -176,14 +176,27 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
       expect(starts([...paras('p', 5), ...heads(2), rows(17), para('z')], mode)).toEqual(['p5', 'h2,a17,z1']);
     });
 
-    it.each([12, 14, 15])('keeps headings and rows longer than a column together on a page in two columns (mode %d)', (mode) => {
-      const section = { columns: { count: 2, spacePt: 20, equalWidth: true, cols: [] } };
-      const columns = (body: readonly object[]) => layout(body, mode, [], {}, section).pages.map((page) => [0, 1].map((column) => {
+    const twoColumns = { count: 2, spacePt: 20, equalWidth: true, cols: [] };
+    const inColumns = (body: readonly object[], mode: number, section: object) => layout(body, mode, [], {}, section).pages
+      .map((page) => [0, 1].map((column) => {
         const texts = page.layers.body.filter((node) => (node.flowBounds.xPt < 150 ? 0 : 1) === column).flatMap((node) => textOf(node as Block));
         return [...new Set(texts)].map((text) => `${text}${texts.filter((other) => other === text).length}`).join();
       }));
-      const lines = (count: number) => Array.from({ length: count }, () => para('p'));
-      const rows = (count: number, keptCount = count) => table(...Array.from({ length: count }, (_, index) => row([[index < keptCount ? kept('a') : para('a')]])));
+    const lines = (count: number, text = 'p') => Array.from({ length: count }, () => para(text));
+    const rows = (count: number, keptCount = count) => table(...Array.from({ length: count }, (_, index) => row([[index < keptCount ? kept('a') : para('a')]])));
+
+    it.each([12, 14, 15])('keeps rows together in columns of equal height before a continuous section (mode %d)', (mode) => {
+      const columns = (...body: readonly object[]) => inColumns([...body, { type: 'sectionBreak', kind: 'nextPage', columns: twoColumns }, para('u')],
+        mode, { sectionStart: 'continuous' });
+      expect(columns(rows(6), ...lines(4, 'q'))).toEqual([['a6,q1,u1', 'q3']]);
+      expect(columns(kept('h'), rows(6), ...lines(4, 'q'))).toEqual([['h1,a6,q1,u1', 'q3']]);
+      expect(columns(rows(6, 2), ...lines(4, 'q'))).toEqual([['a5,u1', 'a1,q4']]);
+      // Rows longer than a column are cut before mode 15.
+      if (mode < 15) expect(columns(rows(26), ...lines(4, 'q'))).toEqual([['a15,u1', 'a11,q4']]);
+    });
+
+    it.each([12, 14, 15])('keeps headings and rows longer than a column together on a page in two columns (mode %d)', (mode) => {
+      const columns = (body: readonly object[]) => inColumns(body, mode, { columns: twoColumns });
       const heads = [kept('h'), kept('h')];
       // Mode 15 leaves the other columns empty; earlier modes go on there.
       expect(columns([...lines(5), ...heads, rows(30), para('z')])).toEqual(mode === 15
