@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChartModel, ChartSeries, SecondaryValueAxis } from '../types/chart';
 import { renderChart } from './renderer.js';
 import { renderSimpleThreeDChart } from './three-d-renderer.js';
-import { categoryLabelDepth, categoryLabelReachPx } from './shared/axis.js';
+import { categoryLabelDepth, categoryLabelReachPx, wrapMeasuredText } from './shared/axis.js';
 import { drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryScale } from './shared/secondary-axis.js';
 import { categoryNameLabel, categoryTickLabeler, secondaryCategoryTickLabeler } from './category-tick-label.js';
 
@@ -260,5 +260,26 @@ describe('categoryTickLabeler', () => {
     // A secondary axis without c:numFmt does not take the primary axis's link.
     const unlinked = secondaryCategoryTickLabeler(model, { formatCode: null } as never, other.categories!, true);
     expect(unlinked(0).text).toBe('1');
+  });
+});
+
+describe('a long label without spaces', () => {
+  it('is measured in proportion to its length', () => {
+    const measured = (length: number): number => {
+      let characters = 0;
+      const text = Array.from({ length }, (_, index) => 'iMn'[index % 3]).join('');
+      const width = (part: string): number => [...part].reduce((sum, char) => sum + (char === 'M' ? 9 : char === 'i' ? 3 : 6), 0);
+      const lines = wrapMeasuredText({
+        measureText: (part: string) => { characters += part.length; return { width: width(part) }; },
+      } as unknown as CanvasRenderingContext2D, text, 60);
+      expect(lines.join('')).toBe(text);
+      // Each line takes all that has room.
+      lines.slice(0, -1).forEach((line, index) => {
+        expect(width(line)).toBeLessThanOrEqual(60);
+        expect(width(line + lines[index + 1][0])).toBeGreaterThan(60);
+      });
+      return characters;
+    };
+    expect(measured(8000) / measured(1000)).toBeLessThan(9);
   });
 });

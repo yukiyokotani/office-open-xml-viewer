@@ -14,7 +14,7 @@ describe('WORD_TOP_LINE_PUNCTUATION_COMPRESSION', () => {
 
   it('keeps to the measured scope', () => {
     const body = {
-      story: 'body', nested: false, framed: false, rtl: false, horizontal: true, grid: 'none', tabs: false,
+      story: 'body', headerFooter: false, framed: false, rtl: false, horizontal: true, grid: 'none', positionalTabs: false,
       fields: false, sourceExcluded: false, kashida: false,
     } as const;
     expect(wordTopLinePunctuationInScope(body)).toBe(true);
@@ -22,12 +22,13 @@ describe('WORD_TOP_LINE_PUNCTUATION_COMPRESSION', () => {
     expect(wordTopLinePunctuationInScope({ ...body, grid: 'lines' })).toBe(true);
     expect(wordTopLinePunctuationInScope({ ...body, grid: 'snapToChars' })).toBe(false);
     expect(wordTopLinePunctuationInScope({ ...body, story: 'header' })).toBe(false);
-    expect(wordTopLinePunctuationInScope({ ...body, nested: true })).toBe(false);
+    expect(wordTopLinePunctuationInScope({ ...body, story: 'textbox' })).toBe(true);
+    expect(wordTopLinePunctuationInScope({ ...body, headerFooter: true })).toBe(false);
     expect(wordTopLinePunctuationInScope({ ...body, framed: true })).toBe(false);
     expect(wordTopLinePunctuationInScope({ ...body, rtl: true })).toBe(false);
     expect(wordTopLinePunctuationInScope({ ...body, kashida: true })).toBe(false);
     expect(wordTopLinePunctuationInScope({ ...body, horizontal: false })).toBe(false);
-    expect(wordTopLinePunctuationInScope({ ...body, tabs: true })).toBe(false);
+    expect(wordTopLinePunctuationInScope({ ...body, positionalTabs: true })).toBe(false);
     expect(wordTopLinePunctuationInScope({ ...body, fields: true })).toBe(false);
     expect(wordTopLinePunctuationInScope({ ...body, sourceExcluded: true })).toBe(false);
   });

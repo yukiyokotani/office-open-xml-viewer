@@ -2,7 +2,7 @@
 // with 10 pt Arial legends unless noted.
 
 import { describe, expect, it } from 'vitest';
-import { layoutOfficeLegend, OFFICE_LEGEND_SLOT_EM } from './office-legend.js';
+import { layoutOfficeLegend, layoutSizedLegend, OFFICE_LEGEND_SLOT_EM } from './office-legend.js';
 import type { OfficeLegendInput } from './office-legend.js';
 
 const LINE = 11.17;
@@ -199,6 +199,75 @@ describe('legends of low charts', () => {
   it('has no cells without entries', () => {
     for (const side of ['t', 'b', 'l', 'r'] as const) {
       expect(layout([], { side }).cells).toEqual([]);
+    }
+  });
+});
+
+describe('a legend with an authored size', () => {
+  // "Entry one", "two", "six", "ten" in Excel and PowerPoint, lines of 11.5 pt.
+  const FOUR = [42.8, 41.7, 38.3, 39.9];
+  const sized = (w: number, h: number, widths = FOUR, over: Partial<OfficeLegendInput> = {}) =>
+    layoutSizedLegend({
+      side: 'r', topRight: false, w: 320, h: 270, titleH: 0, ptToPx: 1,
+      slotW: 11.5 * OFFICE_LEGEND_SLOT_EM, filledKeys: true, lineHeights: widths.map(() => 11.5),
+      breakLines: (index, maxTextW) => widths[index] <= maxTextW
+        ? { lines: ['x'], width: widths[index] }
+        : { lines: Array(Math.ceil(widths[index] / maxTextW)).fill('x'), width: maxTextW },
+      ...over,
+    }, { w, h });
+  /** Text positions: 10.7 pt behind the slot, the middle of the first line. */
+  const places = (cells: ReturnType<typeof sized>) => cells.map(cell => [cell.x + 10.7, cell.y]);
+  const same = (cells: ReturnType<typeof sized>, expected: number[][]) => {
+    expect(cells).toHaveLength(expected.length);
+    places(cells).forEach(([x, y], index) => {
+      near(x, expected[index][0]);
+      near(y, expected[index][1]);
+    });
+  };
+
+  it('shares one row with equal gaps when the box is wide enough, however low', () => {
+    same(sized(206, 59.9), [[11.1, 29.7], [64.6, 29.7], [117, 29.7], [166.1, 29.7]]);
+    same(sized(224.4, 5.7), [[14.8, 5.3], [72, 5.3], [128.1, 5.3], [180.8, 5.3]]);
+  });
+
+  it('otherwise has as few equal columns as the fewest rows take', () => {
+    same(sized(199.9, 59.9), [[32.6, 14.7], [132.7, 14.7], [32.6, 44.8], [132.7, 44.8]]);
+    const names = [...FOUR, 40.5, 41.1, 42.2];
+    for (const [count, w, perRow] of [[5, 223, 3], [5, 169.9, 3], [7, 223, 3]]) {
+      const cells = sized(w, 49.9, names.slice(0, count));
+      expect(cells).toHaveLength(count);
+      expect(cells.filter(cell => cell.y === cells[0].y)).toHaveLength(perRow);
+    }
+  });
+
+  it('squeezes the rows and leaves them out only when they get lower than the text', () => {
+    for (const [h, rows, pitch] of [
+      [68.9, 4, 17.25], [45.9, 4, 11.5], [41.4, 4, 10.35], [36.8, 3, 12.3],
+      [27.6, 2, 13.8], [18.4, 1, 0],
+    ]) {
+      const cells = sized(58.4, h);
+      expect(cells, `${h} pt`).toHaveLength(rows);
+      near(cells[0].x + 10.7, rows > 1 ? 11.8 : 13.3);
+      if (rows > 1) near(cells[1].y - cells[0].y, pitch);
+    }
+    same(sized(199.9, 14), [[42.4, 6.7], [127.1, 6.7]]);
+  });
+
+  it('wraps at the width of the box and starts all rows at one height', () => {
+    const cells = sized(79.9, 89.9, [102, 102, 32.2], {
+      breakLines: index => index < 2 ? { lines: ['North west', 'region sales'], width: 53.9 }
+        : { lines: ['Central'], width: 32.2 },
+    });
+    same(cells, [[17, 8.8], [17, 38.8], [17, 68.9]]);
+  });
+
+  it('loses no entry in a box of the size that Office gives its own legend', () => {
+    for (const count of [1, 2, 3, 4, 7]) {
+      const widths = Array.from({ length: count }, (_, index) => FOUR[index % 4]);
+      for (const side of ['b', 'r'] as const) {
+        const auto = layout(widths, { side, w: 720, h: 400, lineHeights: widths.map(() => 11.5), slotW: 10.35 });
+        expect(sized(auto.box.w, auto.box.h, widths, { side })).toHaveLength(count);
+      }
     }
   });
 });

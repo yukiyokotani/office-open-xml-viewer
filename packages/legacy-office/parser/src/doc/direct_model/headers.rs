@@ -4,7 +4,7 @@
 //! stories. A zero-width slot inherits its prior entry; an authored blank range
 //! is a real replacement and therefore projects to an empty paragraph.
 
-use super::{fields::StoryFields, story, ModelBudget};
+use super::{fields::StoryFields, final_view, story, ModelBudget};
 use crate::doc::{
     floating, formatting, headers, numbering, pictures, tokenize_with_fields, Fields,
 };
@@ -153,6 +153,7 @@ impl<'a, 'h> Resolver<'a, 'h> {
             None,
             false, // Page-story breaks do not advance body pages.
             table_sequence,
+            final_view::Kind::Page,
         )?;
         if body.iter().any(|element| {
             matches!(element, BodyElement::Paragraph(paragraph)

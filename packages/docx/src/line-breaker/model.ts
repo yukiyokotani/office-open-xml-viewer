@@ -209,8 +209,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   fontSource?: import('../layout/font-service.js').FontResolutionSource;
   /** §17.3.2.26 script slot selected by the authoritative shaping service. */
   script?: FontScriptSlot;
-  /** The run's font is a symbol font: `text` stands for its glyphs, also where
-   * it was mapped to Unicode letters. */
+  /** The font of this text's own slot (`script`) is a symbol font: `text`
+   * stands for its glyphs, also where it was mapped to Unicode letters. An
+   * East Asian letter in such a slot is still that letter. */
   symbolFontText?: true;
   /** Internal §17.6.5 snapToChars allocation retained from measure to paint. */
   snapGridClass?: 'eastAsia' | 'latin' | 'complexScript';
@@ -682,6 +683,10 @@ export interface LayoutTabSeg extends LayoutSegSource {
    *  below 15): custom stops move with a float-displaced leading line edge and
    *  an out-of-window cell overflows instead of breaking the line. */
   displacedFloatTabFrame?: boolean;
+  /** A tab of a source laid out as LibreOffice does (`libreOfficeLineBoxes`):
+   * Word's rules for the end of the line do not apply
+   * (WORD_TAB_STOP_PAST_LINE_END, WORD_ALIGNED_TAB_CELL_TRAILING_SPACES). */
+  libreOffice?: true;
   /** Set at placement when WORD_TAB_DISPLACED_READING_FRAME let this tab's
    *  complete cell overflow the float window; the bidi walk keeps it there. */
   windowOverflow?: boolean;

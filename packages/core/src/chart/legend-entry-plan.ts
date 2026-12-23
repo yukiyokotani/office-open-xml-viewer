@@ -32,6 +32,16 @@ export function chartVariesColorsByPoint(chart: {
       || (chart.chartType === 'radar' && chart.radarStyle !== 'filled'));
 }
 
+/** Entries of a legend of points. Office lists as many as the longest ring of a
+ * doughnut has, named by the first series: the others have a key and no text. */
+export function pointLegendEntryCount(
+  chartType: string | undefined,
+  series: readonly { values: readonly unknown[] }[],
+): number {
+  const counted = chartType === 'doughnut' ? series : series.slice(0, 1);
+  return counted.reduce((count, item) => Math.max(count, item.values.length), 0);
+}
+
 export interface LegendEntryRange {
   readonly firstIndex: number;
   readonly count: number;
@@ -69,7 +79,7 @@ export function legendEntryRanges(
   if (categoryDriven || wholeChartPointDriven) {
     ranges[0] = {
       firstIndex: 0,
-      count: chart.series[0]?.values.length ?? 0,
+      count: pointLegendEntryCount(chart.chartType, chart.series),
       pointDriven: true,
     };
     return ranges;

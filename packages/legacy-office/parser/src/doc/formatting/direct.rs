@@ -2,6 +2,7 @@
 //! remains deferred to its owner.
 
 use super::{numbering, Formatting, Properties, TableFormattingKey};
+use crate::doc::direct_model::final_view::Place;
 use docx_model::AnchorHostMetrics;
 use docx_model::{DocParagraph, NumberingInfo, TextRun};
 
@@ -128,12 +129,82 @@ impl Formatting<'_> {
         prm: u16,
         prcs: &[&[u8]],
     ) -> Result<DirectResolvedParagraph, String> {
-        let mut resolved = self.resolve_paragraph_with_table(style, table_style, fc, prm, prcs)?;
+        let resolved = self.resolve_paragraph_with_table(style, table_style, fc, prm, prcs)?;
+        self.finish_direct_paragraph(resolved, style, style, table_style, fc, prm, prcs)
+    }
+
+    /// A paragraph of the final view with the properties of another one
+    /// (`direct_model::final_view`), and the style of its runs. `from`: the
+    /// character and piece modifier of that one's mark; `mark`: of its own.
+    pub(in crate::doc) fn borrowed_paragraph(
+        &mut self,
+        place: Place,
+        table_style: Option<TableFormattingKey>,
+        from: Option<(usize, u16)>,
+        mark: (usize, u16),
+        prcs: &[&[u8]],
+    ) -> Result<(DirectResolvedParagraph, usize), String> {
+        // A paragraph without a source has the document defaults at the end of
+        // a row, and its runs those of the default paragraph style, istd 0.
+        let (style, run_style, (fc, prm)) = match from {
+            Some(from) => {
+                let style = self.paragraph_style(from.0)?;
+                (style, style, from)
+            }
+            // No PAPX covers this position: no direct properties.
+            None if place == Place::CellEnd => (super::STI_NIL, 0, (usize::MAX, 0)),
+            None => (0, 0, (usize::MAX, 0)),
+        };
+        let resolved =
+            self.resolve_paragraph_cascade(style, table_style, fc, prm, prcs, super::List::None)?;
+        let mark = if place == Place::CellEnd || from.is_none() {
+            mark
+        } else {
+            (fc, prm)
+        };
+        let mut direct = self.finish_direct_paragraph(
+            resolved,
+            style,
+            run_style,
+            table_style,
+            mark.0,
+            mark.1,
+            prcs,
+        )?;
+        let paragraph = &mut direct.paragraph;
+        match place {
+            Place::BeforeTable | Place::StoryEnd => {
+                paragraph.space_after = 0.0;
+                paragraph.after_autospacing = None;
+            }
+            Place::BeforePageBreak => paragraph.page_break_before = false,
+            Place::CellEnd => {}
+        }
+        if place == Place::BeforeTable {
+            // It stands outside the table and so outside the table's frame.
+            paragraph.frame_pr = None;
+            direct.frame_gap = None;
+            direct.native_frame = None;
+        }
+        Ok((direct, run_style))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_direct_paragraph(
+        &mut self,
+        mut resolved: super::ResolvedParagraph,
+        style: usize,
+        mark_style: usize,
+        table_style: Option<TableFormattingKey>,
+        fc: usize,
+        prm: u16,
+        prcs: &[&[u8]],
+    ) -> Result<DirectResolvedParagraph, String> {
         // Numbered resolution already acquired the unmodified paragraph mark;
         // plain paragraphs acquire it once here through the same run cascade.
         let mark = match resolved.paragraph_mark.take() {
             Some(mark) => mark,
-            None => self.run_properties_with_table(style, table_style, fc, prm, prcs)?,
+            None => self.run_properties_with_table(mark_style, table_style, fc, prm, prcs)?,
         };
         let mut paragraph = resolved.properties.direct_paragraph();
         paragraph.outline_level = resolved.properties.direct_outline_level(style);
@@ -148,14 +219,15 @@ impl Formatting<'_> {
             Err(gap) => Some(gap),
         };
         let native_frame = resolved.properties.native_frame();
-        if mark.direct_insertion().is_some() || mark.direct_deletion().is_some() {
-            // An inserted or deleted paragraph mark (ECMA-376 17.13.5.16 and
-            // .15 in the mark's w:rPr) has no DOCX-model run to carry the
-            // revision. The DOCX reader keeps the paragraph, and the row of a
-            // deleted row mark, as it stands in both views: a deleted mark
-            // does not join its paragraph with the next one. So does this
-            // reader.
-            crate::rejection::approximated("Word paragraph mark revision", ());
+        if mark.direct_deletion().is_some() {
+            // The view without markup joins the paragraph or leaves out the
+            // row (`direct_model::final_view`).
+            self.structural_deletion = true;
+        } else if mark.direct_insertion().is_some() {
+            // An inserted paragraph mark (ECMA-376 17.13.5.16 in the mark's
+            // w:rPr) has no DOCX-model run to carry the revision, and the
+            // DOCX reader does not show it either.
+            crate::rejection::approximated("Word paragraph mark insertion", ());
         }
         paragraph.mark_vanish = mark.direct_vanish();
         let mark_facts = mark.direct_font_facts(&self.fonts)?;

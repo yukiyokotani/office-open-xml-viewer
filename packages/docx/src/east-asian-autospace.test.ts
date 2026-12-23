@@ -59,7 +59,7 @@ describe('WORD_EAST_ASIAN_AUTO_SPACE', () => {
 
   it('takes a cased letter as Latin text unless its font slot is the East Asian one', () => {
     const kinds = (characters: string, slot: LayoutTextSeg['script']) =>
-      new Set([...characters].map((character) => eastAsianAutoSpaceClass(character, slot)));
+      new Set([...characters].map((character) => eastAsianAutoSpaceClass(character, { script: slot })));
     expect(kinds('AzÀßŒĀªºµⁱⁿμαΩЯжℓℕ\u212a\u212b', 'highAnsi')).toEqual(new Set(['latinLetter']));
     expect(kinds('éªºⁿμαΩЯжℓℕ\u212a\u212bＡ', 'eastAsia')).toEqual(new Set([undefined]));
     // Uncased letters, letters of no case pair and symbols, in any slot.
@@ -95,6 +95,18 @@ describe('WORD_EAST_ASIAN_AUTO_SPACE', () => {
       for (const content of ['<w:r><w:sym w:font="Symbol" w:char="F061"/></w:r>', r('a', symbol), r('1', symbol)]) {
         expect(gaps(r('甲') + content + r('甲')), content).toBeCloseTo(0, 6);
       }
+    });
+
+    it('goes by the font of the slot the text uses, not by a symbol font elsewhere in the run', () => {
+      const fonts = (names: string) => `<w:rFonts w:ascii="Probe" w:hAnsi="Probe" ${names}/>`;
+      for (const names of ['w:eastAsia="Symbol"', 'w:eastAsia="Symbol" w:hint="eastAsia"', 'w:cs="Wingdings"']) {
+        expect(gaps(r('永HH永HH永', fonts(names))), names).toBeCloseTo(4, 6);
+        expect(gaps(r('永55永55永', fonts(names))), names).toBeCloseTo(4, 6);
+      }
+      expect(gaps(r('甲A1乙', '<w:rFonts w:ascii="Probe" w:hAnsi="Wingdings"/>'))).toBeCloseTo(2, 6);
+      const symbol = '<w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/>';
+      expect(gaps(r('甲乙', symbol) + r('A'))).toBeCloseTo(1, 6);
+      expect(gaps(r('甲a乙', symbol) + r('A'))).toBeCloseTo(1, 6);
     });
   });
 

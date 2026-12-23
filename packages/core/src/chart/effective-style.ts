@@ -384,9 +384,10 @@ export function rawLinkedChartStyleRole(
 }
 
 /** Whether the classic plot group that owns one flattened series uses the
- * point formatting-index domain from ECMA-376 §21.2.3.46 Table 6. Keep this
- * group-local: a varying pie/bar group in a combo chart must not recolour an
- * unrelated series owned by another group. */
+ * point formatting-index domain from ECMA-376 §21.2.3.46 Table 6. The flag is
+ * the group's own, but outside the pie families Word, PowerPoint and Excel obey
+ * it only when the series is the only one of the whole chart: a combination of
+ * two one-series groups keeps one colour and one legend entry per series. */
 export function chartSeriesVariesByPoint(chart: ChartModel, seriesIndex: number): boolean {
   const group = chartPlotGroupForSeries(chart, seriesIndex);
   if (group) {
@@ -395,10 +396,10 @@ export function chartSeriesVariesByPoint(chart: ChartModel, seriesIndex: number)
       return group.varyColors !== false;
     }
     if (group.kind === 'bubble') {
-      return group.seriesCount === 1 && group.varyColors !== false;
+      return chart.series.length === 1 && group.varyColors !== false;
     }
     if (group.kind === 'line' || group.kind === 'scatter') {
-      return group.seriesCount === 1 && group.varyColors === true;
+      return chart.series.length === 1 && group.varyColors === true;
     }
     if (group.kind === 'radar') {
       // Excel uses point formatting for lone standard/marker radar series,
@@ -407,10 +408,10 @@ export function chartSeriesVariesByPoint(chart: ChartModel, seriesIndex: number)
       // counterexamples; applying point roles to the fill would invent a
       // meaning the classic chart model cannot paint.
       return group.radarStyle !== 'filled'
-        && group.seriesCount === 1 && group.varyColors === true;
+        && chart.series.length === 1 && group.varyColors === true;
     }
     return (group.kind === 'bar' || group.kind === 'bar3D')
-      && group.seriesCount === 1 && group.varyColors === true;
+      && chart.series.length === 1 && group.varyColors === true;
   }
   // Backward compatibility for hand-built ChartModel values that predate
   // plotGroups. Parsed OOXML always takes the bounded ownership path above.

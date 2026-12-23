@@ -12,7 +12,24 @@ export type DataLabelTextStyle = Pick<ChartSeriesDataLabels,
   | 'fontPaintAuthored' | 'fontHidden'
   | 'textRotation' | 'textWrap'
   | 'textVerticalAnchor' | 'textVerticalMode' | 'textLInsEmu' | 'textTInsEmu'
-  | 'textRInsEmu' | 'textBInsEmu' | 'textBodyAuthored' | 'textAlign'>;
+  | 'textRInsEmu' | 'textBInsEmu' | 'textBodyAuthored' | 'textAlign'> & {
+    /** The internal `__widthShare` of the model, see {@link ownLabelWidth}. */
+    widthShare?: number;
+    /** Radius (px) of the pie of a slice label. */
+    pieRadius?: number;
+  };
+
+/** The widest text of a label whose file states its own limit instead of that of
+ * Office: a share of the radius of its pie, or of the shorter side of the chart for
+ * every other label. A share of 0 is no limit. */
+export function ownLabelWidth(
+  style: DataLabelTextStyle | undefined,
+  chart: { w: number; h: number },
+): number | undefined {
+  const share = style?.widthShare;
+  if (share === undefined) return undefined;
+  return share > 0 ? share * (style?.pieRadius ?? Math.min(chart.w, chart.h)) : Number.MAX_VALUE;
+}
 
 /** ECMA-376 data-label visibility precedence. A point-level delete value wins
  * over the series collection value, including explicit false restoring one
@@ -27,6 +44,7 @@ export function dataLabelIsDeleted(
 export function effectiveDataLabelTextStyle(
   override: ChartDataLabelOverride | undefined,
   defaults: ChartSeriesDataLabels | null | undefined,
+  pieRadius?: number,
 ): DataLabelTextStyle {
   const overridePaintAuthored = override?.fontPaintAuthored === true
     || override?.fontColor != null || override?.fontHidden === true;
@@ -52,6 +70,8 @@ export function effectiveDataLabelTextStyle(
     textBodyAuthored: override?.textBodyAuthored === true
       || defaults?.textBodyAuthored === true || undefined,
     textAlign: override?.textAlign ?? defaults?.textAlign,
+    widthShare: (defaults as { __widthShare?: number } | null | undefined)?.__widthShare,
+    pieRadius,
   };
 }
 

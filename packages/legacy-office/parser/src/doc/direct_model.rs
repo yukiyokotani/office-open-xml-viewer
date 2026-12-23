@@ -13,6 +13,7 @@ use docx_model::{
 mod automatic_spacing_tests;
 mod equation;
 pub(in crate::doc) mod fields;
+pub(in crate::doc) mod final_view;
 mod headers;
 mod notes;
 mod payload;
@@ -28,6 +29,13 @@ pub(crate) struct DirectDocResult {
     /// The DOC's own revision-markup display settings. Kept beside the model:
     /// the DOCX model and its OOXML default view are unchanged by them.
     pub(crate) revision_markup: super::settings::RevisionMarkup,
+    /// The view without markup, where a tracked deletion gives it blocks of
+    /// its own (see `final_view`). `document` is the markup view.
+    pub(crate) final_view: Option<Box<Document>>,
+    /// Whether the document has such a deletion.
+    pub(crate) structural_deletion: bool,
+    /// What the model budget has left.
+    pub(crate) unused_model_bytes: usize,
 }
 
 pub(super) fn build(
@@ -47,10 +55,6 @@ pub(super) fn build(
         .document_settings
         .as_ref()
         .is_some_and(|settings| settings.even_and_odd_headers);
-    facts.formatting.final_view = !facts
-        .document_settings
-        .as_ref()
-        .is_some_and(|settings| settings.revision_markup.in_print);
     let source_sections = join_deleted_sections(&mut facts)?;
     let section = match facts.sections.last() {
         Some(section) => section.project_final(facts.sections.len() - 1, even_and_odd)?,
@@ -77,10 +81,12 @@ pub(super) fn build(
             do_not_expand_shift_return: Some(settings.do_not_expand_shift_return),
             character_spacing_control: settings.character_spacing_control.map(str::to_string),
             compatibility_mode: Some(11),
+            east_asian_default_font: facts.formatting.east_asian_default_font,
             ..DocumentSettings::default()
         },
         None => DocumentSettings {
             compatibility_mode: Some(11),
+            east_asian_default_font: facts.formatting.east_asian_default_font,
             ..DocumentSettings::default()
         },
     });
@@ -187,6 +193,7 @@ pub(super) fn build(
                 .and_then(|settings| settings.split_pg_break_and_para_mark)
                 == Some(true),
             &mut table_sequence,
+            final_view::Kind::Main,
         )?;
         if !super::paragraph::keep_left_frames_on_page(
             &mut body[section_start..],
@@ -303,36 +310,37 @@ pub(super) fn build(
         .as_ref()
         .map(|settings| settings.revision_markup)
         .unwrap_or_default();
-    revision_markup.has_marks = document_has_revision_marks(&document, &mut budget)?;
+    // A deleted mark or break has no run in the model that carries it.
+    revision_markup.has_marks = facts.formatting.structural_deletion
+        || document_has_revision_marks(&document, &mut budget)?;
     if revision_markup.has_marks {
         document.revisions = body_revisions(&document.body, &mut budget)?;
     }
-    if !facts.pictures.has_selected_direct_resources()
-        && !facts.floating.has_selected_direct_resources()
+    let mut resources = Vec::new();
+    if facts.pictures.has_selected_direct_resources()
+        || facts.floating.has_selected_direct_resources()
     {
-        return Ok(DirectDocResult {
-            document,
-            resources: Vec::new(),
-            revision_markup,
-        });
+        let references = direct_picture_references(&document, &mut budget)?;
+        resources = facts
+            .pictures
+            .finish_referenced_direct_resources(&references, &mut budget.remaining_bytes)?;
+        facts.floating.append_referenced_direct_resources(
+            &mut resources,
+            &references,
+            &mut budget.remaining_bytes,
+        )?;
     }
-    let references = direct_picture_references(&document, &mut budget)?;
-    let mut resources = facts
-        .pictures
-        .finish_referenced_direct_resources(&references, &mut budget.remaining_bytes)?;
-    facts.floating.append_referenced_direct_resources(
-        &mut resources,
-        &references,
-        &mut budget.remaining_bytes,
-    )?;
     Ok(DirectDocResult {
         document,
         resources,
         revision_markup,
+        final_view: None,
+        structural_deletion: facts.formatting.structural_deletion,
+        unused_model_bytes: budget.remaining_bytes,
     })
 }
 
-/// Takes the deleted section ends out of a document in the final view (see
+/// Takes the deleted section ends out of the final view (see
 /// `Formatting::final_view`), where Word shows one section with the properties
 /// of the following one: the text after the deleted end goes on in the same
 /// line, and the page, columns and start are those of the following section.
@@ -348,7 +356,7 @@ fn join_deleted_sections(
     let mut kept = Vec::with_capacity(facts.sections.len());
     let mut first = 0;
     for (index, section) in std::mem::take(&mut facts.sections).into_iter().enumerate() {
-        if facts.formatting.final_view && index < last {
+        if index < last {
             let mark = section
                 .end
                 .checked_sub(1)
@@ -359,7 +367,10 @@ fn join_deleted_sections(
                         .formatting
                         .direct_revision(0, None, fc, piece.prm, &facts.story.prcs)?;
                 if revision.is_some_and(|revision| revision.kind == "deletion") {
-                    continue;
+                    facts.formatting.structural_deletion = true;
+                    if facts.formatting.final_view {
+                        continue;
+                    }
                 }
             }
         }
@@ -830,6 +841,7 @@ pub(in crate::doc) fn project_story_for_test(
         None,
         false,
         &mut 0,
+        final_view::Kind::Main,
     )?;
     Ok(body)
 }
@@ -4464,12 +4476,11 @@ mod field_revision_tests {
             ("whole\r", DELETED),
             ("last\r", &[]),
         ]);
-        crate::rejection::take_best_effort();
         let result =
             crate::doc::direct_model(&CompoundFile::open(&source).unwrap(), 1024 * 1024).unwrap();
         let paragraphs = paragraphs(&result);
         // The sidecar follows its runs through the hard page break; the
-        // paragraph of a deleted mark stays, as in a DOCX.
+        // paragraph of a deleted mark stays in this view, as in a DOCX.
         assert_eq!(
             paragraphs.iter().map(|p| kinds(p)).collect::<Vec<_>>(),
             [
@@ -4479,9 +4490,6 @@ mod field_revision_tests {
                 vec![],
             ]
         );
-        assert!(crate::rejection::take_best_effort()
-            .iter()
-            .any(|(_, site)| *site == "Word paragraph mark revision"));
         let DocRun::Text(gone) = &paragraphs[0].runs[1] else {
             panic!("deleted text");
         };
@@ -4519,43 +4527,92 @@ mod field_revision_tests {
         );
     }
 
-    /// A deleted break ends no page in a document whose changes are not
-    /// printed. One that prints them shows the text as it was.
-    #[test]
-    fn a_deleted_break_follows_the_view_of_the_document() {
-        let blocks = |text: &str, chpx: &[u8], in_print: bool| {
-            let source = marked_source(&[(text, chpx), ("after\r", &[])]);
-            let mut dop = super::tests::default_note_dop();
-            dop[7] |= u8::from(in_print) << 4;
-            let result =
-                super::super::with_acquired_doc(&CompoundFile::open(&source).unwrap(), |mut f| {
-                    f.document_settings = super::super::settings::from_dop(&dop)?;
-                    super::build(f, 1024 * 1024)
-                })
-                .unwrap();
-            assert_eq!(result.revision_markup.in_print, in_print);
-            let body = result.document.body;
-            body.iter()
-                .map(|block| match block {
-                    BodyElement::Paragraph(p) => {
-                        assert!(p.run_revisions.len() <= p.runs.len());
-                        p.runs.len()
-                    }
-                    BodyElement::PageBreak { .. } => 100,
-                    BodyElement::ColumnBreak { .. } => 200,
-                    _ => unreachable!(),
-                })
-                .collect::<Vec<_>>()
-        };
-        for (character, block) in [("\u{c}", 100), ("\u{e}", 200)] {
-            assert_eq!(blocks(character, &[], false), [block, 1]);
-            assert_eq!(blocks(character, INSERTED, false), [block, 1]);
-            assert_eq!(blocks(character, DELETED, false), [1]);
-            assert_eq!(blocks(character, DELETED, true), [block, 1]);
+    /// The text of each block; a deleted run in brackets, properties that
+    /// tell the paragraphs apart after it.
+    fn outline(document: &Document) -> Vec<String> {
+        fn paragraph(p: &docx_model::DocParagraph) -> String {
+            assert!(p.run_revisions.len() <= p.runs.len());
+            let mut out = String::new();
+            for (index, run) in p.runs.iter().enumerate() {
+                let DocRun::Text(text) = run else {
+                    out.push('?');
+                    continue;
+                };
+                let revision = p.run_revisions.get(index).and_then(Option::as_ref);
+                if revision.is_some_and(|revision| revision.kind == "deletion") {
+                    out.push_str(&format!("[{}]", text.text));
+                } else {
+                    out.push_str(&text.text);
+                }
+            }
+            if p.space_after != 0.0 {
+                out.push_str(&format!(" after {}", p.space_after));
+            }
+            if p.page_break_before {
+                out.push_str(" new page");
+            }
+            out
         }
-        // Alone in its paragraph, and beside deleted text.
-        assert_eq!(blocks("\u{c}\r", DELETED, false), [0, 1]);
-        assert_eq!(blocks("a\u{c}", DELETED, false), [2]);
+        fn cell(content: &[docx_model::CellElement]) -> String {
+            let blocks = content.iter().map(|block| match block {
+                docx_model::CellElement::Paragraph(p) => paragraph(p),
+                docx_model::CellElement::Table(_) => "table".into(),
+            });
+            blocks.collect::<Vec<_>>().join("/")
+        }
+        let blocks = document.body.iter().map(|block| match block {
+            BodyElement::Paragraph(p) => paragraph(p),
+            BodyElement::PageBreak { .. } => "page break".into(),
+            BodyElement::ColumnBreak { .. } => "column break".into(),
+            BodyElement::SectionBreak { geom, headers, .. } => format!(
+                "section {} {}",
+                geom.as_ref().unwrap().page_width,
+                headers.default.is_some()
+            ),
+            BodyElement::Table(table) => {
+                let rows = table.rows.iter().map(|row| {
+                    let cells = row.cells.iter().map(|value| cell(&value.content));
+                    cells.collect::<Vec<_>>().join("|")
+                });
+                let rows = rows.collect::<Vec<_>>().join(" ");
+                match table.jc.as_str() {
+                    "left" => format!("({rows})"),
+                    jc => format!("({jc}: {rows})"),
+                }
+            }
+        });
+        blocks.collect()
+    }
+
+    /// The outlines of the markup view, and of the final view where the
+    /// document has one of its own.
+    fn views(source: &[u8]) -> (Vec<String>, Option<Vec<String>>) {
+        let cfb = CompoundFile::open(source).unwrap();
+        let result = crate::doc::direct_model(&cfb, 1024 * 1024).unwrap();
+        assert_eq!(result.structural_deletion, result.final_view.is_some());
+        assert!(!result.structural_deletion || result.revision_markup.has_marks);
+        (
+            outline(&result.document),
+            result.final_view.as_deref().map(outline),
+        )
+    }
+
+    #[test]
+    fn a_deleted_break_stays_in_the_markup_view_only() {
+        for (character, block) in [("\u{c}", "page break"), ("\u{e}", "column break")] {
+            let blocks =
+                |text: &str, chpx| views(&marked_source(&[(text, chpx), ("after\r", &[])]));
+            for live in [&[][..], INSERTED] {
+                let (markup, last) = blocks(character, live);
+                assert_eq!((markup[0].as_str(), last), (block, None));
+            }
+            let (markup, last) = blocks(character, DELETED);
+            assert_eq!((markup[0].as_str(), markup[1].as_str()), (block, "after"));
+            assert_eq!(last.unwrap(), ["after"]);
+        }
+        // Beside deleted text, of which nothing moves.
+        let (_, last) = views(&marked_source(&[("a\u{c}", DELETED), ("after\r", &[])]));
+        assert_eq!(last.unwrap(), ["[a]after"]);
     }
 
     /// Word's PDF of such a document without markup joins the sections. With
@@ -4578,45 +4635,9 @@ mod field_revision_tests {
         let mut headers = [None; 18];
         headers[1] = Some("first header\r");
         headers[13] = Some("last header\r");
-        let source = marked_sections(&segments, &sections, Some(&headers));
-        let project = |in_print: bool| {
-            let mut dop = super::tests::default_note_dop();
-            dop[7] |= u8::from(in_print) << 4;
-            super::super::with_acquired_doc(&CompoundFile::open(&source).unwrap(), |mut f| {
-                f.document_settings = super::super::settings::from_dop(&dop)?;
-                super::build(f, 1024 * 1024)
-            })
-            .unwrap()
-            .document
-        };
-        let outline = |document: &Document| {
-            document
-                .body
-                .iter()
-                .map(|block| match block {
-                    BodyElement::Paragraph(p) => p
-                        .runs
-                        .iter()
-                        .map(|run| match run {
-                            DocRun::Text(text) => text.text.as_str(),
-                            _ => "?",
-                        })
-                        .collect(),
-                    BodyElement::SectionBreak { geom, headers, .. } => format!(
-                        "section {} {}",
-                        geom.as_ref().unwrap().page_width,
-                        headers.default.is_some()
-                    ),
-                    _ => "other".to_string(),
-                })
-                .collect::<Vec<_>>()
-        };
+        let (markup, last) = views(&marked_sections(&segments, &sections, Some(&headers)));
         assert_eq!(
-            outline(&project(false)),
-            ["onetwo", "", "section 500 true", "end"]
-        );
-        assert_eq!(
-            outline(&project(true)),
+            markup,
             [
                 "one",
                 "section 612 true",
@@ -4626,6 +4647,164 @@ mod field_revision_tests {
                 "end"
             ]
         );
+        assert_eq!(last.unwrap(), ["onetwo", "", "section 500 true", "end"]);
+    }
+
+    /// A paragraph whose mark is deleted joins the next one. One that shows
+    /// nothing leaves only the place of its deletion, and a story keeps a
+    /// paragraph.
+    #[test]
+    fn a_deleted_paragraph_mark_joins_the_next_paragraph_in_the_final_view() {
+        let joined = |segments: &[(&str, &[u8])]| views(&marked_source(segments));
+        let (markup, last) = joined(&[
+            ("one", &[]),
+            ("\r", DELETED),
+            ("gone\r", DELETED),
+            ("two\r", &[]),
+            ("end\r", &[]),
+        ]);
+        assert_eq!(markup, ["one", "[gone]", "two", "end"]);
+        assert_eq!(last.unwrap(), ["one[g]two", "end"]);
+        let (_, last) = joined(&[("kept\r", &[]), ("gone\r", DELETED)]);
+        assert_eq!(last.unwrap(), ["kept[g]"]);
+        let (_, last) = joined(&[("live\r", &[]), ("kept", &[]), ("\r", DELETED)]);
+        assert_eq!(last.unwrap(), ["live", "kept"]);
+        let (_, last) = joined(&[("gone\r", DELETED), ("gone\r", DELETED)]);
+        assert_eq!(last.unwrap(), ["[g][g]"]);
+        // An inserted mark ends its paragraph in both views.
+        let (_, last) = joined(&[("one\r", INSERTED), ("two\r", &[])]);
+        assert_eq!(last, None);
+    }
+
+    /// Each paragraph as its text, its mark, its PAPX and whether the text and
+    /// the mark are deleted.
+    fn marked_paragraphs(paragraphs: &[(&str, &str, Vec<u8>, bool, bool)]) -> Vec<u8> {
+        let mut segments: Vec<(&str, &[u8])> = Vec::new();
+        let mut runs = Vec::new();
+        let mut cp = 0;
+        for (text, mark, papx, text_deleted, mark_deleted) in paragraphs {
+            for (part, deleted) in [(text, text_deleted), (mark, mark_deleted)] {
+                if !part.is_empty() {
+                    segments.push((part, if *deleted { DELETED } else { &[] }));
+                }
+            }
+            let start = cp;
+            cp += text.len() + mark.len();
+            runs.push((start, cp, papx.clone()));
+        }
+        super::table_tests::with_papx(&marked_source(&segments), &runs)
+    }
+
+    /// PAPX: in a table, with a space after, and the end of a row of two cells.
+    fn cell(points: u8) -> Vec<u8> {
+        vec![0x16, 0x24, 1, 0x14, 0xa4, points * 20, 0]
+    }
+    fn row_end() -> Vec<u8> {
+        [
+            &[0x16, 0x24, 1, 0x17, 0x24, 1][..],
+            &[0x21, 0x76, 0, 2, 0xe8, 3],
+            &[0x16, 0x24, 1],
+        ]
+        .concat()
+    }
+
+    /// The rules at the edges of a table, as Word's PDFs of DOC files with
+    /// such deletions show them.
+    #[test]
+    fn deleted_rows_and_cell_ends_follow_word_in_the_final_view() {
+        const C: &str = "\u{7}";
+        let after = |points: u8| vec![0x16, 0x24, 0, 0x14, 0xa4, points * 20, 0];
+        let (markup, last) = views(&marked_paragraphs(&[
+            ("kept", "\r", after(5), false, true),
+            // The end of the first cell is deleted, and a row, and the end of
+            // the last cell.
+            ("a", C, cell(1), false, true),
+            ("b", C, cell(2), false, false),
+            ("", C, row_end(), false, false),
+            ("x", C, cell(3), true, true),
+            ("y", C, cell(3), true, true),
+            ("", C, row_end(), false, true),
+            ("c", C, cell(3), false, false),
+            ("d", C, cell(4), false, true),
+            ("", C, row_end(), false, false),
+            ("tail", "\r", after(6), false, false),
+        ]));
+        assert_eq!(
+            markup,
+            [
+                "kept after 5",
+                "(a after 1|b after 2 [x] after 3|[y] after 3 c after 3|d after 4)",
+                "tail after 6"
+            ]
+        );
+        assert_eq!(
+            last.unwrap(),
+            [
+                "kept",
+                "(a after 2|b after 2 c after 3|d)",
+                "[x][y]tail after 6"
+            ]
+        );
+        // Two tables stay two when the paragraph between them is gone.
+        let centered = [&row_end()[..], &[0x00, 0x54, 1, 0]].concat();
+        let (_, last) = views(&marked_paragraphs(&[
+            ("a", C, cell(1), false, false),
+            ("b", C, cell(1), false, false),
+            ("", C, row_end(), false, false),
+            ("x", "\r", after(5), true, true),
+            ("c", C, cell(1), false, false),
+            ("d", C, cell(1), false, false),
+            ("", C, centered, false, false),
+            ("tail", "\r", after(6), false, false),
+        ]));
+        assert_eq!(
+            last.unwrap(),
+            [
+                "(a after 1|b after 1)",
+                "(center: c after 1|d after 1)",
+                "[x]tail after 6"
+            ]
+        );
+        // A table without a remaining row is gone.
+        let (_, last) = views(&marked_paragraphs(&[
+            ("one", "\r", after(5), false, true),
+            ("x", C, cell(3), true, true),
+            ("y", C, cell(3), true, true),
+            ("", C, row_end(), false, true),
+            ("two", "\r", after(6), false, false),
+        ]));
+        assert_eq!(last.unwrap(), ["one[x][y]two after 6"]);
+    }
+
+    /// Kept text stays on the page before a paragraph that starts one.
+    #[test]
+    fn text_before_a_page_starting_paragraph_stays_on_its_page_in_the_final_view() {
+        let starts_page = || vec![0x07, 0x24, 1, 0x14, 0xa4, 120, 0];
+        let final_view = |deleted| {
+            let source = marked_paragraphs(&[
+                ("one", "\r", Vec::new(), deleted, true),
+                ("two", "\r", starts_page(), false, false),
+            ]);
+            views(&source).1.unwrap()
+        };
+        assert_eq!(final_view(false), ["one after 6", "two after 6 new page"]);
+        assert_eq!(final_view(true), ["[o]two after 6 new page"]);
+    }
+
+    /// The final view never keeps a document from opening.
+    #[test]
+    fn a_document_without_room_for_its_final_view_opens_with_one_model() {
+        let source = marked_source(&[("one", &[]), ("\r", DELETED), ("two\r", &[])]);
+        let cfb = CompoundFile::open(&source).unwrap();
+        let open = |budget| crate::doc::direct_model(&cfb, budget);
+        let used = 1024 * 1024 - {
+            let markup = super::super::with_acquired_doc(&cfb, |f| super::build(f, 1024 * 1024));
+            markup.unwrap().unused_model_bytes
+        };
+        assert!(open(used - 1).is_err());
+        let result = open(used).unwrap();
+        assert!(result.structural_deletion && result.final_view.is_none());
+        assert_eq!(outline(&result.document), ["one", "two"]);
     }
 
     /// The label of a paragraph whose mark alone is inserted is a mark of the

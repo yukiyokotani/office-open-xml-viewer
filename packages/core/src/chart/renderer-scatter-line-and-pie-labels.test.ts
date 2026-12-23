@@ -364,6 +364,38 @@ describe('pie / doughnut ctr data-label radius (§21.2.2.48, PowerPoint layout)'
       })],
     });
 
+  it('gives the text of a label the share of the radius or of the chart that its file states', () => {
+    const text = 'x'.repeat(200);
+    let radius = 0;
+    const lengths = (chartType: 'pie' | 'clusteredBar', share?: number): number[] => {
+      const model = pieModel('pie', 'ctr');
+      model.chartType = chartType;
+      model.categories = ['A'];
+      model.series = [series({
+        name: text, values: [1], categories: ['A'],
+        seriesDataLabels: {
+          showVal: false, showCatName: false, showSerName: true, showPercent: false,
+          position: 'ctr', fontSizeHpt: 1000, ...{ __widthShare: share },
+        },
+      })];
+      const rec = recordingCtx();
+      renderChart(rec.ctx, model, RECT, 1);
+      if (chartType === 'pie') radius = pieGeometry(rec.arcs).outerR;
+      return rec.texts.filter(t => /^x+$/.test(t.text)).map(t => t.text.length);
+    };
+    const { ctx } = recordingCtx();
+    ctx.font = '10px sans-serif';
+    const fit = (width: number): number => Math.floor(width / ctx.measureText('x').width);
+    const pie = lengths('pie', 0.8);
+    expect(pie[0]).toBe(fit(0.8 * radius));
+    // The height leaves no line out.
+    expect(pie.reduce((sum, length) => sum + length, 0)).toBe(200);
+    expect(lengths('pie')[0]).toBe(fit(RECT.w / 5 - 6));
+    expect(lengths('pie', 0)).toEqual([200]);
+    expect(lengths('clusteredBar', 1 / 3)[0]).toBe(fit(RECT.h / 3));
+    expect(lengths('clusteredBar', 0)).toEqual([200]);
+  });
+
   it('centers solid-pie labels at half-radius, including narrow slices', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, pieModel('pie', 'ctr'), RECT, 1);

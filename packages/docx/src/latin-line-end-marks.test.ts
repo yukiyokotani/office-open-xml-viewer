@@ -86,6 +86,9 @@ const cellOf = (content: CellElement[]): DocTableCell => ({
   borders: { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null },
   background: null, vAlign: 'top', widthPt: 360,
 } as DocTableCell);
+/** Settings of a document whose default East Asian font is one. */
+const mode = (compatibilityMode?: number, extra: object = { __eastAsianDefaultFont: true }) =>
+  ({ ...(compatibilityMode === undefined ? {} : { compatibilityMode }), ...extra }) as DocSettings;
 const inCell = (paragraph: BodyElement): BodyElement => ({
   type: 'table',
   colWidths: [360],
@@ -112,16 +115,33 @@ describe('word-latin-line-end-marks-mode15', () => {
     for (const compatibilityMode of [15, 16]) {
       expect(firstLine(number, { compatibilityMode }), String(compatibilityMode)).toBe(PUSHED);
     }
-    expect(firstLine(number, { compatibilityMode: 14 })).toBe(`${LEAD}HHHHHH9,`);
+    expect(firstLine(number, mode(14))).toBe(`${LEAD}HHHHHH9,`);
   });
 
   it('lets the mark extend past the limit below mode 15', () => {
-    for (const settings of [undefined, { compatibilityMode: 11 }, { compatibilityMode: 12 }, { compatibilityMode: 14 }] as Array<DocSettings | undefined>) {
+    for (const compatibilityMode of [undefined, 11, 12, 14]) {
       for (const alignment of ['left', 'center', 'right'] as const) {
-        expect(firstLine(body('.', alignment), settings), `${settings?.compatibilityMode} ${alignment}`).toBe(KEPT('.'));
+        expect(firstLine(body('.', alignment), mode(compatibilityMode)), `${compatibilityMode} ${alignment}`).toBe(KEPT('.'));
       }
     }
-    expect(firstLine(body('.', 'left', { overflowPunct: false }), { compatibilityMode: 14 })).toBe(PUSHED);
+    expect(firstLine(body('.', 'left', { overflowPunct: false }), mode(14))).toBe(PUSHED);
+  });
+
+  // word-latin-line-end-room
+  it('hangs no Latin mark below mode 15 without an East Asian default font', () => {
+    const start = (text: string, settings: DocSettings | undefined) =>
+      firstLine(para(`${LEAD}${text} tttt tttt`, 'left'), settings);
+    for (const settings of [undefined, mode(11, {}), mode(12, {}), mode(14, {})]) {
+      for (const alignment of ['left', 'center', 'right', 'both'] as const) {
+        expect(firstLine(body('.', alignment), settings), `${settings?.compatibilityMode} ${alignment}`).toBe(PUSHED);
+      }
+      expect(start('(HHHHH),', settings)).toBe(PUSHED);
+      expect(start('\u65e5\u65e5\u65e5\u65e5\u65e5\u65e5\u65e5.', settings).endsWith('.')).toBe(true);
+    }
+    expect(start('(HHHHH),', mode(14))).toBe(`${LEAD}(HHHHH),`);
+    expect(firstLine(body('.', 'left'), mode(14, { __wpJustification: true }))).toBe(KEPT('.'));
+    // The producer setting of a model that is no Word document.
+    expect(firstLine(body('.', 'left'), mode(undefined, { __plainTableRowPagination: true }))).toBe(KEPT('.'));
   });
 
   it('leaves justified paragraphs with the mark extension in mode 15', () => {
@@ -145,8 +165,7 @@ describe('word-latin-line-end-marks-mode15', () => {
   });
 
   it('resolves the policy only inside the measured class', () => {
-    const profile = (compatibilityMode?: number) =>
-      buildDocxCompatProfile(compatibilityMode === undefined ? undefined : { compatibilityMode }).latinLineEndMarksInside;
+    const profile = (compatibilityMode?: number) => buildDocxCompatProfile(mode(compatibilityMode)).latinLineEndMarksInside;
     expect([15, 16].map(profile)).toEqual(['paragraphs', 'paragraphs']);
     expect(profile(14)).toBe('cells');
     expect([undefined, 11, 12, 13, 17].map(profile)).toEqual(['none', 'none', 'none', 'none', 'none']);
@@ -154,6 +173,8 @@ describe('word-latin-line-end-marks-mode15', () => {
     expect(wordOverflowPunctuation(true, 'left', false, false, 'paragraphs')).toBe(true);
     expect(wordOverflowPunctuation(true, 'both', true, true, 'paragraphs')).toBe(true);
     expect(wordOverflowPunctuation(true, 'left', true, false, 'cells')).toBe(true);
+    expect(wordOverflowPunctuation(true, 'both', false, false, 'everywhere')).toBe('east-asian-text-only');
+    expect(wordOverflowPunctuation(false, 'both', false, false, 'everywhere')).toBe(false);
     expect(wordOverflowPunctuation(true, 'left', true, true, 'cells')).toBe('latin-marks-inside');
     expect(wordOverflowPunctuation(true, 'left', true, false, 'paragraphs')).toBe('latin-marks-inside');
     expect(wordLatinLineEndMarkStaysInside('latin-marks-inside', '.', 'H')).toBe(true);
@@ -177,7 +198,7 @@ describe('word-latin-line-end-marks-mode15', () => {
     ] as const) {
       const line = para(`${LEAD}${word}. tttt tttt`, 'left');
       expect(firstLine(line, settings), word).toBe(`${LEAD}${kept}`.trim());
-      expect(firstLine(line, { compatibilityMode: 14 }).endsWith('.'), word).toBe(true);
+      expect(firstLine(line, mode(14)).endsWith('.'), word).toBe(true);
     }
     // Measured: a Latin word and its mark in a run that also holds East Asian
     // text leave together, as in a run without it.
