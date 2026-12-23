@@ -629,3 +629,62 @@ it('does not infer authored Arabic direction from a flattened compatibility text
   expect(characters(body[0]!).length / 3).toBe(7);
   expect(characters(child.lines[0]!).length / 3).toBe(8);
 });
+
+// WORD_RUN_DIRECTION_ISOLATE at a soft line end (blk-0898-kfit6 LA rows,
+// w2041-final and blk-0898-bidi-order rows; Hebrew here, for no elongation).
+describe('the space before a soft line end', () => {
+  const hebrew = Array.from({ length: 20 }, () => '\u05d0\u05d1\u05d2\u05d3').join(' ');
+  /** The gap between the label and the word right of it. */
+  const seam = (line: LineLayout): number => characters(line)[3]!.xPt - characters(line)[2]!.xPt - 10;
+
+  it('stays beside its right-to-left text after a left-to-right label', () => {
+    const source = [textRun('Lab '), textRun(hebrew, { rtl: true })];
+    for (const settings of MODES) {
+      for (const alignment of ['both', 'mediumKashida', 'left', 'right'] as const) {
+        const label = `${alignment} mode ${settings?.compatibilityMode}`;
+        const [first] = lines(para(source, alignment), settings);
+        const words = (characters(first!).length - 3) / 4;
+        const natural = 40 + words * 50;
+        const justified = alignment === 'both' || alignment === 'mediumKashida';
+        // The label's space and the line-end space; the first takes a share.
+        if (justified) expect(seam(first!), label).toBeGreaterThan(21);
+        else expect(seam(first!), label).toBeCloseTo(20);
+        expect(start(first!), label).toBeCloseTo(alignment === 'right' ? 380 - natural : 20);
+        expect(end(first!), label).toBeCloseTo(alignment === 'left' ? 20 + natural : 380);
+      }
+    }
+  });
+
+  it('hangs outside a left-to-right line of right-to-left text alone', () => {
+    for (const settings of MODES) {
+      for (const alignment of ['both', 'mediumKashida', 'left', 'center', 'right'] as const) {
+        const label = `${alignment} mode ${settings?.compatibilityMode}`;
+        const [first] = lines(para([textRun(hebrew, { rtl: true })], alignment), settings);
+        const justified = alignment === 'both' || alignment === 'mediumKashida';
+        const slack = justified ? 0 : 360 - (characters(first!).length / 4 * 50 - 10);
+        const before = alignment === 'right' ? slack : alignment === 'center' ? slack / 2 : 0;
+        expect(start(first!), label).toBeCloseTo(20 + before);
+        expect(end(first!), label).toBeCloseTo(380 - slack + before);
+      }
+    }
+  });
+
+  it('follows the text of an unmarked run before mode 15 and the run from it', () => {
+    for (const settings of MODES) {
+      const [first] = lines(para([textRun(`Lab ${hebrew}`)], 'left', { bidi: true }), settings);
+      expect(seam(first!), `mode ${settings?.compatibilityMode}`).toBeCloseTo(settings?.compatibilityMode === 15 ? 10 : 20);
+      expect(end(first!)).toBeCloseTo(380);
+    }
+  });
+
+  it('stays at the right of a Latin run that ends a right-to-left line', () => {
+    const source = [textRun(`${Array.from({ length: 5 }, () => '\u05d0\u05d1\u05d2\u05d3').join(' ')} `, { rtl: true }),
+      textRun(WORDS)];
+    for (const settings of MODES) {
+      const [first] = lines(para(source, 'left', { bidi: true }), settings);
+      const placed = characters(first!);
+      const last = placed.findIndex(({ character }) => character !== 'a') - 1;
+      expect(placed[last + 1]!.xPt - placed[last]!.xPt - 10, `mode ${settings?.compatibilityMode}`).toBeCloseTo(20);
+    }
+  });
+});

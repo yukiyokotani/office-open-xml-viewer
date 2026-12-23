@@ -225,7 +225,8 @@ describe('kinsoku across U+0020 spaces', () => {
   });
 
   it('keeps right-to-left paragraphs breaking at every space', () => {
-    expect(lines([`${LEAD}aaaaa )x`], { paragraph: { bidi: true } })).toEqual([`${LEAD}aaaaa `, ')x']);
+    // From left to right: the line-end space hangs at the left.
+    expect(lines([`${LEAD}aaaaa )x`], { paragraph: { bidi: true } })).toEqual([` ${LEAD}aaaaa`, ')x']);
   });
 });
 
