@@ -7537,7 +7537,7 @@ describe('bar chart authored layout and fills', () => {
       }
     });
 
-    const steps = (h: number, title: string | null, plotH?: number, firstTitle: string | null = null): number[] => {
+    const steps = (h: number, title: string | null, plotH?: number, firstTitle: string | null = null, extra: object = {}): number[] => {
       const rec = recordingCtx();
       const axis = { min: null, max: null, title: null, hidden: false, lineHidden: false, majorTickMark: 'out', fontSizeHpt: 1000 };
       renderChart(rec.ctx, baseModel({
@@ -7548,7 +7548,7 @@ describe('bar chart authored layout and fills', () => {
         }),
         series: [series({ values: [2, 3, 1] }), series({ values: [40, 80, 20], useSecondaryAxis: true })],
         secondaryValAxis: { ...axis, formatCode: '0" s"' },
-        secondaryCatAxis: { ...axis, title, titleFontSizeHpt: 1000, crosses: 'autoZero' },
+        secondaryCatAxis: { ...axis, title, titleFontSizeHpt: 1000, crosses: 'autoZero' }, ...extra,
       }), { x: 0, y: 0, w: 360, h }, 1);
       return [' p', ' s'].map(suffix => rec.texts.filter(call => call.text.endsWith(suffix)).length);
     };
@@ -7556,6 +7556,12 @@ describe('bar chart authored layout and fills', () => {
     // The lines of this canvas are lower: 142 px match the 150 pt chart.
     it.each([[130, 5, 3], [142, 5, 6]])('have the steps of the PowerPoint control in a chart %d px high', (h, first, second) => {
       expect(steps(h, 'Second title', undefined, 'First title')).toEqual([first, second]);
+    });
+
+    it('count no outer margin where the second axis takes the place of a deleted first one', () => {
+      const deleted = (h: number): number[] => steps(h, 'Second title', undefined, 'First title', { catAxisHidden: true });
+      expect(deleted(100)).toEqual([3, 3]);
+      expect(deleted(150)).toEqual([8, 6]);
     });
 
     it('count the second axis with its outer margin as plot, up to the height without that axis', () => {
