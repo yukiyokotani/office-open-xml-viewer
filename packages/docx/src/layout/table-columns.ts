@@ -880,7 +880,7 @@ function interpolateToward(
 export function contentResolutionOneLineMaximums(
   input: TableColumnLayoutInput, columns: ContentResolutionColumns,
 ): number[] | null {
-  if (input.contentResolutionSpanOneLine !== true || input.tablePreferredWidthPt !== null
+  if (input.contentResolutionTopLevel !== true || input.tablePreferredWidthPt !== null
     || columns.protectedColumns || columns.spans.length === 0) return null;
   const { kinds, maximums: placed, minimums } = columns;
   const ceilingPt = contentResolutionCeilingPt(input) + EPSILON_PT;
@@ -978,11 +978,11 @@ function resolveContentResolutionColumns(
       return inset + (ceilingPt - insetPt) * (width - inset) / contentPt;
     }));
   }
-  // An absolute preferred width is kept past the ceiling where that was
-  // measured; a share of the container and an automatic width are held.
+  // A top-level table keeps an absolute preferred width past the ceiling. An
+  // automatic width and a percentage are held (WORD_AUTOFIT_CONTENT_RESOLUTION).
   const preferredPt = input.tablePreferredWidthPt;
   const tableWidthPt = preferredPt !== null && input.tablePreferredWidthRelative !== true
-    && input.contentResolutionAbsoluteWidthUnbounded === true
+    && input.contentResolutionTopLevel === true
     ? Math.max(minimumPt, preferredPt)
     : Math.max(minimumPt, Math.min(ceilingPt, preferredPt ?? contentResolutionDesiredWidthPt(columns)));
   // §17.4.29: a protected width is the previous solver's to shrink.
