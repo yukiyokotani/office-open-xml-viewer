@@ -1024,6 +1024,7 @@ export function acquireRetainedTable<State>(
     const ownerCarrier = electsOwnerRuns
       ? leadingCellOwnerCarrier(row, sourceAt([...sourcePath, rowIndex]))
       : null;
+    const leading = row.cells[0]?.content[0];
     return {
       ...(ownerCarrier ? { ownerCarrier } : {}),
       id: `${flowDomainId}:row:${rowIndex}`,
@@ -1052,6 +1053,7 @@ export function acquireRetainedTable<State>(
       } : cell),
       // `word-nested-table-header-rows-once`: the header rows of a table in
       // a table cell are ordinary rows of it.
+      ...(leading?.type === 'paragraph' && leading.keepNext === true ? { keepNext: true as const } : {}),
       repeatedHeader: (owner.kind !== 'cell' || dependencies.nestedTablesRepeatHeaderRows?.(outerState) === true)
         && (rowFormat?.repeatedHeader ?? row.isHeader === true),
     };

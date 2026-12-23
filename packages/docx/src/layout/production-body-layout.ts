@@ -125,6 +125,7 @@ import {
   uprightBlockPaginates,
   uprightDrawingLimits,
   bodyUprightBlockLookAhead,
+  keptTableLead,
   measureBodyTableEntry,
   ownerSegmentedFlowExtents,
   uprightTableFlowExtents,
@@ -3094,6 +3095,30 @@ function keptParagraphDrawings(
   );
 }
 
+type MeasureFollowingBlock = NonNullable<BodyLayoutSession['measureFollowingBlock']>;
+
+/** A table that fits the page whole, on a page without floats, measures the
+ * same wherever it starts there. Every heading of a page looks at the tables
+ * below it, so that each is measured once per flow domain. */
+function withWholeTablesMeasuredOnce(
+  measure: MeasureFollowingBlock, pageHasFloats: () => boolean,
+): MeasureFollowingBlock {
+  const measured = new WeakMap<object, Readonly<{ request: Parameters<MeasureFollowingBlock>[0]; result: ReturnType<MeasureFollowingBlock> }>>();
+  return (request) => {
+    if (request.input.kind === 'paragraph' || pageHasFloats()) return measure(request);
+    const fits = (extentPt: number) => extentPt
+      <= request.location.availableBounds.heightPt - (request.precedingFootnoteReservePt ?? 0);
+    const known = measured.get(request.input);
+    if (known && known.request.location.flowDomainId === request.location.flowDomainId
+      && known.request.availableInlineExtentPt === request.availableInlineExtentPt
+      && known.request.freshPageBlockExtentPt === request.freshPageBlockExtentPt
+      && fits(known.result.fullExtentPt)) return known.result;
+    const result = measure(request);
+    if (result.keptAboveRows && fits(result.fullExtentPt)) measured.set(request.input, Object.freeze({ request, result }));
+    return result;
+  };
+}
+
 function measureFollowingBodyBlock(
   context: BodySessionDependencies,
   request: Parameters<NonNullable<BodyLayoutSession['measureFollowingBlock']>>[0],
@@ -3109,7 +3134,9 @@ function measureFollowingBodyBlock(
   const candidate: BodyAcquisitionState = {
     ...state,
     floats: [...state.floats],
-    retainedTablesBySourceIndex: new Map(state.retainedTablesBySourceIndex),
+    // A paragraph acquires no body table: only a table needs its own index.
+    ...(request.input.kind === 'paragraph' ? {}
+      : { retainedTablesBySourceIndex: new Map(state.retainedTablesBySourceIndex) }),
   };
   applyBodyAcquisitionLocationTo(services, candidate, request.location);
   if (request.input.kind !== 'paragraph' && candidate.verticalPhys
@@ -3159,6 +3186,20 @@ function measureFollowingBodyBlock(
       });
     }
   }
+  // The room left after the keep set and the notes it refers to.
+  const keptLead = (retained: RetainedTableAcquisition) => {
+    const { input, location, availableInlineExtentPt } = request;
+    if (input.kind === 'paragraph' || request.freshPageBlockExtentPt === undefined) return null;
+    return keptTableLead({ ...context, state: candidate }, {
+      input,
+      location,
+      availableInlineExtentPt,
+      availableBlockExtentPt: Math.max(0, location.availableBounds.heightPt - (request.precedingFootnoteReservePt ?? 0)),
+      freshPageBlockExtentPt: request.freshPageBlockExtentPt,
+      pageHasContent: true,
+      ...(request.lastColumnOfPage === undefined ? {} : { lastColumnOfPage: request.lastColumnOfPage }),
+    }, tableOperations, retained);
+  };
   if (request.input.kind === 'adjacent-table-group') {
     // A logical table of a vertical section is upright, as when it is
     // measured (body-table-measurement.ts measureUprightTable).
@@ -3203,6 +3244,7 @@ function measureFollowingBodyBlock(
       fullExtentPt: ownerExtents?.fullExtentPt ?? layout.advancePt,
       leadContentExtentPt: ownerExtents?.leadContentExtentPt
         ?? layout.rows[0]?.advancePt ?? layout.advancePt,
+      ...keptLead(combined),
       fullFootnoteReferenceIds: footnoteIdsInRetainedSlice(layout),
       leadFootnoteReferenceIds: footnoteIdsInRetainedSlice({
         ...layout,
@@ -3305,6 +3347,7 @@ function measureFollowingBodyBlock(
     fullExtentPt: ownerExtents?.fullExtentPt ?? layout.advancePt,
     leadContentExtentPt: ownerExtents?.leadContentExtentPt
       ?? layout.rows[0]?.advancePt ?? layout.advancePt,
+    ...keptLead(acquisition),
     fullFootnoteReferenceIds: footnoteIdsInRetainedSlice(layout),
     leadFootnoteReferenceIds: footnoteIdsInRetainedSlice({
       ...layout,
@@ -4721,11 +4764,10 @@ function openConcreteBodyLayoutSession(
     ): ReturnType<NonNullable<BodyLayoutSession['layoutNotes']>> {
       return layoutBodyNotes(sessionDependencies, request);
     },
-    measureFollowingBlock(
-      request: Parameters<NonNullable<BodyLayoutSession['measureFollowingBlock']>>[0],
-    ): ReturnType<NonNullable<BodyLayoutSession['measureFollowingBlock']>> {
-      return measureFollowingBodyBlock(sessionDependencies, request, tableOperations);
-    },
+    measureFollowingBlock: withWholeTablesMeasuredOnce(
+      (request) => measureFollowingBodyBlock(sessionDependencies, request, tableOperations),
+      () => sessionState.floatRegistry.entries.length > 0,
+    ),
     prescanPageAnchors(
       request: Parameters<NonNullable<BodyLayoutSession['prescanPageAnchors']>>[0],
     ): ReturnType<NonNullable<BodyLayoutSession['prescanPageAnchors']>> {

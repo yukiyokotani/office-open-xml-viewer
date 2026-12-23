@@ -108,6 +108,120 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
     }
   });
 
+  describe('kept with the next paragraph', () => {
+    const kept = (value: string) => ({ ...para(value), keepNext: true });
+    const starts = (body: readonly object[], mode = 15) => pagesOf(body, mode)
+      .map((page) => [...new Set(page.map((text) => text[0]))].map((name) => name + page.filter((text) => text[0] === name).length).join());
+
+    it.each([12, 14, 15])('leaves a heading above the lines of the first row that fit (mode %d)', (mode) => {
+      const after = (left: number, ...rows: ReturnType<typeof row>[]) => starts([...paras('p', 19 - left / 10), kept('k'), table(...rows)], mode);
+      const six = [paras('l', 6)];
+      expect(after(10, row(six))).toEqual(['p18,k1,l1', 'l5']);
+      expect(after(0, row(six))).toEqual(['p19', 'k1,l6']);
+      expect(after(50, row(six, 60))).toEqual(['p14', 'k1,l6']);
+      expect(after(60, row([paras('l', 8)], 60))).toEqual(['p13,k1,l6', 'l2']);
+      expect(after(50, { ...row(six), cantSplit: true } as ReturnType<typeof row>)).toEqual(['p14', 'k1,l6']);
+      expect(after(0, row([paras('l', 25)]))).toEqual(['p19', 'k1,l19', 'l6']);
+      const header = after(10, row([[para('h')]], undefined, true), row(six));
+      expect(header).toEqual(mode === 15 ? ['p18', 'k1,h1,l6'] : ['p18,k1,h1', 'h1,l6']);
+    });
+
+    it.each([12, 14, 15])('moves rows whose first paragraph is kept with the next row (mode %d)', (mode) => {
+      const first = [kept('a1'), ...paras('b', 5)];
+      const rows = (left: number, ...items: ReturnType<typeof row>[]) => starts([...paras('p', 20 - left / 10), table(...items)], mode);
+      const next = row([paras('n', 2)]);
+      expect(rows(40, row([first]), next)).toEqual(['p16', 'a1,b5,n2']);
+      expect(rows(60, row([first]), next)).toEqual(['p14', 'a1,b5,n2']);
+      expect(rows(70, row([first]), next)).toEqual(['p13,a1,b5,n1', 'n1']);
+      // Another paragraph of the row does not keep it.
+      expect(rows(40, row([[para('a1'), ...paras('b', 4), kept('b5')]]), next)).toEqual(['p16,a1,b3', 'b2,n2']);
+      expect(rows(40, row([[para('a1'), ...paras('b', 5)], [kept('c')]]), next)).toEqual(['p16,a1,b3,c1', 'b2,n2']);
+      // The row above them stays; so do rows that start a page.
+      expect(rows(60, row([[para('o')]]), row([first]), next)).toEqual(['p14,o1', 'a1,b5,n2']);
+      expect(rows(40, row([[kept('a1'), ...paras('b', 24)]]), next)).toEqual(['p16', 'a1,b19', 'b5,n2']);
+    });
+
+    it('does not move rows from the top of a column for the note of the next row', () => {
+      const noteRef = run('', { noteRef: { kind: 'footnote', id: 'n1' }, vertAlign: 'super' });
+      const notes = [{ id: 'n1', text: '', content: paras('f', 4) }];
+      const rows = table(row([[kept('a')]], 90, true), row([[kept('b'), ...paras('c', 3), para('d', [noteRef])]], 80), row([paras('e', 9)]));
+      const section = { columns: { count: 2, spacePt: 20, equalWidth: true, cols: [] } };
+      const { pages } = layout([...paras('p', 12), rows, para('z')], 12, notes, { allowFootnoteContinuation: true }, section);
+      const texts = pages.flatMap((page) => page.layers.body.flatMap((node) => textOf(node as Block))).filter((text) => text !== 'a');
+      expect(texts).toEqual([...paras('p', 12).map((_, index) => `p${index + 1}`), 'b', 'c1', 'c2', 'c3', 'd1',
+        ...Array.from({ length: 9 }, (_, index) => `e${index + 1}`), 'z']);
+    });
+
+    it('moves the last rows, and the heading above them, with the text after the table', () => {
+      const last = table(row([[para('o')]]), row([[kept('a'), ...paras('b', 2)]]));
+      expect(starts([...paras('p', 16), last, para('z')])).toEqual(['p16,o1', 'a1,b2,z1']);
+      expect(starts([...paras('p', 15), last, para('z')])).toEqual(['p15,o1,a1,b2,z1']);
+      const whole = table(row([[kept('a'), ...paras('b', 2)]]));
+      expect(starts([...paras('p', 16), kept('k'), whole, para('z')])).toEqual(['p16', 'k1,a1,b2,z1']);
+      expect(starts([...paras('p', 16), kept('k'), whole])).toEqual(['p16,k1,a1,b2']);
+    });
+
+    it.each([12, 14, 15])('does not part headings that start a page (mode %d)', (mode) => {
+      const heads = (count: number) => Array.from({ length: count }, () => kept('h'));
+      const rows = (count: number, last = true) => table(...Array.from({ length: count }, (_, index) => row([[last || index < count - 1 ? kept('a') : para('a')]])));
+      // Rows that do not fit below the headings leave them in mode 15 and are cut there before it.
+      const below = (count: number, left: number, last: string) => mode === 15 ? [`h${count}`, 'a20', `a2,${last}`] : [`h${count},a${left}`, `a${22 - left},${last}`];
+      expect(starts([...heads(1), rows(22), para('z')], mode)).toEqual(below(1, 19, 'z1'));
+      expect(starts([...heads(2), rows(22), para('z')], mode)).toEqual(below(2, 18, 'z1'));
+      expect(starts([...heads(3), rows(22), para('z')], mode)).toEqual(below(3, 17, 'z1'));
+      expect(starts([...heads(2), rows(22, false), para('z')], mode)).toEqual(below(2, 18, 'z1'));
+      expect(starts([...paras('p', 5), ...heads(2), rows(22), para('z')], mode)).toEqual(['p5', ...below(2, 18, 'z1')]);
+      expect(starts([...heads(2), rows(19), para('z')], mode)).toEqual(mode === 15 ? ['h2', 'a19,z1'] : ['h2,a18', 'a1,z1']);
+      expect(starts([...heads(2), rows(18), para('z')], mode)).toEqual(['h2,a18', 'z1']);
+      expect(starts([...paras('p', 5), ...heads(2), rows(17), para('z')], mode)).toEqual(['p5', 'h2,a17,z1']);
+    });
+
+    const twoColumns = { count: 2, spacePt: 20, equalWidth: true, cols: [] };
+    const inColumns = (body: readonly object[], mode: number, section: object) => layout(body, mode, [], {}, section).pages
+      .map((page) => [0, 1].map((column) => {
+        const texts = page.layers.body.filter((node) => (node.flowBounds.xPt < 150 ? 0 : 1) === column).flatMap((node) => textOf(node as Block));
+        return [...new Set(texts)].map((text) => `${text}${texts.filter((other) => other === text).length}`).join();
+      }));
+    const lines = (count: number, text = 'p') => Array.from({ length: count }, () => para(text));
+    const rows = (count: number, keptCount = count) => table(...Array.from({ length: count }, (_, index) => row([[index < keptCount ? kept('a') : para('a')]])));
+
+    it.each([12, 14, 15])('keeps rows together in columns of equal height before a continuous section (mode %d)', (mode) => {
+      const columns = (...body: readonly object[]) => inColumns([...body, { type: 'sectionBreak', kind: 'nextPage', columns: twoColumns }, para('u')],
+        mode, { sectionStart: 'continuous' });
+      expect(columns(rows(6), ...lines(4, 'q'))).toEqual([['a6,q1,u1', 'q3']]);
+      expect(columns(kept('h'), rows(6), ...lines(4, 'q'))).toEqual([['h1,a6,q1,u1', 'q3']]);
+      expect(columns(rows(6, 2), ...lines(4, 'q'))).toEqual([['a5,u1', 'a1,q4']]);
+      // Rows longer than a column are cut before mode 15.
+      if (mode < 15) expect(columns(rows(26), ...lines(4, 'q'))).toEqual([['a15,u1', 'a11,q4']]);
+    });
+
+    it.each([12, 14, 15])('keeps headings and rows longer than a column together on a page in two columns (mode %d)', (mode) => {
+      const columns = (body: readonly object[]) => inColumns(body, mode, { columns: twoColumns });
+      const heads = [kept('h'), kept('h')];
+      // Mode 15 leaves the other columns empty; earlier modes go on there.
+      expect(columns([...lines(5), ...heads, rows(30), para('z')])).toEqual(mode === 15
+        ? [['p5', ''], ['h2', ''], ['a20', ''], ['a10,z1', '']] : [['p5', 'h2,a18'], ['a12,z1', '']]);
+      expect(columns([...lines(5), rows(30), para('z')])).toEqual(mode === 15
+        ? [['p5', ''], ['a20', ''], ['a10,z1', '']] : [['p5', 'a20'], ['a10,z1', '']]);
+      expect(columns([rows(45), para('z')])).toEqual(mode === 15
+        ? [['a20', ''], ['a20', ''], ['a5,z1', '']] : [['a20', 'a20'], ['a5,z1', '']]);
+      // What one column holds moves to the next one in every mode.
+      expect(columns([...lines(5), ...heads, rows(17), para('z')])).toEqual([['p5', 'h2,a17,z1']]);
+      expect(columns([...lines(5), ...heads, rows(30, 15), para('z')])).toEqual([['p5', 'h2,a18'], ['a12,z1', '']]);
+    });
+
+    it.each([12, 14, 15])('moves headings and tables that are all kept only where one page holds them (mode %d)', (mode) => {
+      const units = (count: number) => Array.from({ length: count }, () => [kept('k'), table(row([[kept('a')]]), row([[kept('b')]]))]).flat();
+      expect(starts([...paras('p', 16), ...units(2), para('z')], mode)).toEqual(['p16', 'k2,a2,b2,z1']);
+      expect(starts([...paras('p', 13), ...units(2), para('z')], mode)).toEqual(['p13,k2,a2,b2,z1']);
+      expect(starts([...paras('p', 16), ...units(2)], mode)).toEqual(['p16', 'k2,a2,b2']);
+      // Thirty lines: the part that one page holds moves there, as with paragraphs alone.
+      expect(starts([...Array.from({ length: 30 }, () => kept('k')), para('z')], mode)).toEqual(['k11', 'k19,z1']);
+      expect(starts([...units(10), para('z')], mode)).toEqual(['k4,a4,b4', 'k6,a6,b6,z1']);
+      expect(starts([...units(20), para('z')], mode)).toEqual(['k6,a6,b6', 'k6,a6,b6', 'k2,a2,b2', 'k6,a6,b6,z1']);
+    });
+  });
+
   // The row fits the page and its minimum does too, but not beside the note.
   it.each([[0], [1]])('is cut above the note it refers to on a page of its own (%d rows before it)', (before) => {
     const noteRef = run('', { noteRef: { kind: 'footnote', id: 'n1' }, vertAlign: 'super' });

@@ -241,6 +241,12 @@ export interface TableFragmentContext {
    * row is cut (selection of a whole row ignores the rule; a cut reserves
    * it). */
   readonly cutRowIndex?: number;
+  /** The fragment ends before this input row (WORD_KEEP_NEXT_ROW). */
+  readonly breakBeforeRowIndex?: number;
+  /** WORD_KEEP_NEXT_ROW: rows are kept with the next one; `movesTable` where
+   * the page holds something above the table, `leavesPage` where rows longer
+   * than a column leave the page. In-flow body tables only. */
+  readonly keepNextRows?: Readonly<{ movesTable: boolean; leavesPage: boolean }>;
   readonly freshPageHeightPt: number;
   readonly placement: FlowBlockPlacement;
   readonly services: LayoutServices;
@@ -448,6 +454,9 @@ export interface TableFragmentResult {
    * WORD_OVER_BAND_EXACT_ROW with word-repeated-header-row-admission): the
    * page ends with the table, and what follows starts the next page. */
   readonly endsPageWithoutHeaderRows?: true;
+  /** The rows kept together that do not end here need more than a column:
+   * they go on with the next page, not the next column (WORD_KEEP_NEXT_ROW). */
+  readonly keptRowsLeavePage?: true;
   /** The fragment is clipped at the band end because a row's authored exact
    * or atLeast track exceeds every band ({@link partialRow}): the band cannot
    * place that row, and its overflow takes no further page. */
@@ -762,7 +771,7 @@ function nestedTableFragmentContext(
     narrowedBodyBand: _narrowedBodyOnly, wholeRowChargePt: _wholeRowOnly,
     omitsRepeatedHeaders: _pageStartOnly, clipsOverBandTrack: _clippedPageStartOnly,
     repeatedHeaderRowAdmission: _outermostOnly,
-    pageBandBoundPt: _bodyBandsOnly,
+    pageBandBoundPt: _bodyBandsOnly, breakBeforeRowIndex: _bodyRowsOnly, keepNextRows: _bodyTablesOnly,
     // WORD_REPEATED_HEADER_ROW_FIELD_COPY: where it applies, a nested table
     // repeats no header row (WORD_NESTED_TABLE_HEADER_ROWS_ONCE; both rules
     // are off only under __plainTableRowPagination, compat-profile.ts), so
@@ -3331,7 +3340,7 @@ export function takeTableFragment(
   const copies = context.repeatedHeaderRowFields === 'first-occurrence';
   // Read only where a repeated header row is prepared.
   const fieldPages = copies ? cursor.headerPages : undefined;
-  const result = withCarriedMerges(cursor, takeTableFragmentOnPage(
+  const result = withCarriedMerges(cursor, takeKeptTableFragment(
     source,
     cursor,
     context.repeatedHeaderFieldPages === fieldPages ? context : Object.freeze({ ...context, repeatedHeaderFieldPages: fieldPages }),
@@ -3387,6 +3396,51 @@ export function withRepeatedHeaderPages(
   }
   if (headerPages === undefined || next.headerPages === headerPages) return next;
   return Object.freeze({ ...next, headerPages });
+}
+
+/** WORD_KEEP_NEXT_ROW. Rows that refer to a footnote are not measured: their
+ * page is decided with the note. */
+export function rowKeptWithNext(source: RetainedTableAcquisition, index: number): boolean {
+  const row = source.input.rows[index];
+  return row?.keepNext === true && !rowRefersToFootnote(source, row);
+}
+
+/** The first of the rows kept together that end with row `last`. */
+export function keptRowsStart(source: RetainedTableAcquisition, from: number, last: number): number {
+  let start = last;
+  while (start > from && rowKeptWithNext(source, start - 1)) start -= 1;
+  return start;
+}
+
+/** WORD_KEEP_NEXT_ROW: a page that ends within rows kept with the next one, or
+ * between them and that one, ends above the first of them. Rows that start a
+ * page stay on it. */
+function takeKeptTableFragment(
+  source: RetainedTableAcquisition,
+  cursor: TableFragmentCursor,
+  context: TableFragmentContext,
+): TableFragmentResult {
+  const result = takeTableFragmentOnPage(source, cursor, context);
+  const next = result.nextCursor;
+  if (!context.keepNextRows || !result.fragment || !next) return result;
+  const last = next.rowFragmentIndex > 0 ? next.rowIndex : next.rowIndex - 1;
+  if (last < cursor.rowIndex || !rowKeptWithNext(source, last)) return result;
+  const start = keptRowsStart(source, cursor.rowIndex, last);
+  let keptPt = 0;
+  for (let index = start; context.keepNextRows.leavesPage && keptPt <= context.freshPageHeightPt + EPSILON_PT; index += 1) {
+    keptPt += source.layout.rows[index]?.advancePt ?? 0;
+    if (!rowKeptWithNext(source, index)) break;
+  }
+  const leaves = keptPt > context.freshPageHeightPt + EPSILON_PT ? { keptRowsLeavePage: true as const } : {};
+  if (start > cursor.rowIndex) {
+    return Object.freeze({
+      ...takeTableFragmentOnPage(source, cursor, Object.freeze({ ...context, breakBeforeRowIndex: start })), ...leaves,
+    });
+  }
+  return cursor.rowIndex === 0 && cursor.rowFragmentIndex === 0 && context.keepNextRows.movesTable
+    && context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt
+    ? Object.freeze({ fragment: null, nextCursor: cursor, requiresFreshPage: true, ...leaves })
+    : Object.freeze({ ...result, ...leaves });
 }
 
 /** Whether the first header rows of the table end this page, a row that is
@@ -4473,7 +4527,7 @@ function takeTableFragmentPass(
   const mergeCut = retainedRemainderFits ? null : mergedCellPageCut(acquired, cursor, availablePt, context);
   if (mergeCut) source = mergeCut.source;
   let followsCompletedPartialRow = false;
-  while (rowIndex < source.input.rows.length) {
+  while (rowIndex < source.input.rows.length && rowIndex !== context.breakBeforeRowIndex) {
     // LIBRARY_OVER_PAGE_TABLE_CELL_UNIT_CLIP (#2443): one logical row per
     // empty-band fragment, whatever the band would still admit (a completed
     // continuation, a zero-height row); the next row starts the next page.

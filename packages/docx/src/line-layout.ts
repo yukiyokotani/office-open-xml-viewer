@@ -9,6 +9,7 @@ import { type DocGridCtx, type LayoutLine, type LayoutSeg, type LineBoundary, ty
 import { DEFAULT_TAB_PT, hasRtlDecimalTabCapability, type BidiTabOrderPolicy } from './line-breaker/tabs.js';
 import { runLineBreakerPass, type LineFitWidth } from './line-breaker/pass-driver.js';
 import type { CjkClosingMarkHang, OverflowPunctuation } from './layout/line-compatibility.js';
+import type { JustifiedGapCharacters } from './text-distribute.js';
 export { type LineBoundary, type LayoutTextSeg, type LayoutTabSeg, type LayoutImageSeg, type LayoutMathSeg, type LayoutLineBreak, type LayoutSeg, type LayoutLine, type WrapLayoutCtx, type DocGridCtx, type LineLayoutEnvironment } from './line-breaker/model.js';
 export { gridCharDeltaPx, eaGlyphCount, gridSegDeltaPx, segmentCharacterGridDeltaPx, charSpacingDeltaPx, condensedSpacingMayFloor, condensedClusterFloorPx, type NaturalClusterAdvance, type CondensedAdvanceUnits, effectiveCharacterSpacingPt, punctuationCompressionTotalPt, widthBalanceSpaceAdjustmentTotalPt, widthBalanceSpaceAdjustmentForTextPt, slicedPunctuationCompressions, charScaleFactor, segLetterSpacingPx, segAdvanceWidth, type SnapToCharsClass, snapToCharsClass, snapToCharsAllocatedWidthPx, isGridLineRule } from './line-breaker/advance.js';
 export { rubyAscentReservePx } from './line-breaker/ruby-metrics.js';
@@ -24,8 +25,9 @@ export { buildSegments, keepsWordLineBoxes } from './line-breaker/segment-builde
 export type JustifiedCompressionOption = boolean | Readonly<{
   /** No positive-expansion plan: acquire gap work only for contraction. */
   admissionOnly?: boolean;
-  /** Lines with East Asian text follow WORD_MODE15_JUSTIFIED_SHARES. */
-  shares?: boolean;
+  /** Lines with East Asian text follow WORD_MODE15_JUSTIFIED_SHARES; the
+   * characters whose boundaries count there. */
+  shares?: JustifiedGapCharacters;
 }>;
 
 export function layoutLines(
@@ -233,7 +235,7 @@ export function layoutLines(
     justifiedCompression: justifiedCompression !== false,
     justifiedCompressionAdmissionOnly: typeof justifiedCompression === 'object'
       && justifiedCompression.admissionOnly === true,
-    justifiedSharesApply: typeof justifiedCompression === 'object' && justifiedCompression.shares === true,
+    justifiedShares: typeof justifiedCompression === 'object' ? justifiedCompression.shares : undefined,
     lineEndIdeographicSpaceHangs,
     ...(lineFit ? { lineFit } : {}),
     ...(cjkClosingMarkHang ? { cjkClosingMarkHang } : {}), internalLimitScale, passContext,

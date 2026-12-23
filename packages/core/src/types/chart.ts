@@ -1371,6 +1371,9 @@ export interface ChartModel {
   /** The slices of a pie or ring run counter-clockwise from `firstSliceAngle`.
    *  Only OpenDocument has this direction. */
   counterClockwise?: boolean;
+  /** Of the areas that are not stacked, the first series is painted last. Only
+   *  OpenDocument charts have this order. */
+  firstAreaInFront?: boolean;
   /**
    * `<c:chartSpace><c:chart><c:dispBlanksAs val>` (ECMA-376 §21.2.2.42,
    * `ST_DispBlanksAs` §21.2.3.10) — how blank (null) cells are plotted on

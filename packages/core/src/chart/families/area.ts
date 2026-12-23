@@ -502,6 +502,7 @@ export function renderAreaChart(
   // a later series is painted later and therefore overlays earlier series,
   // matching Excel's vector output at their intersections.
   const seriesOrder = areaGroupMembers.flatMap(({ areaIndices }) => areaIndices);
+  if (chart.firstAreaInFront) seriesOrder.reverse();
   const plottedAreaValue = (areaIndex: number, categoryIndex: number): number =>
     areaTopValues[areaIndex]?.[categoryIndex] ?? 0;
   const order = pointOrder ?? cats.map((_, ci) => ci);

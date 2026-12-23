@@ -1076,6 +1076,8 @@ export interface TableRowLayout extends LayoutNodeBase {
   readonly heightPt: number;
   readonly contentHeightPt: number;
   readonly repeatedHeader?: boolean;
+  /** {@link TableRowLayoutInput.keepNext}, for the balance of columns. */
+  readonly keepNext?: true;
 }
 
 export interface TableLayout extends LayoutNodeBase {
@@ -1931,6 +1933,8 @@ export interface TableRowLayoutInput {
   readonly indentPt: number;
   readonly cells: readonly TableCellLayoutInput[];
   readonly repeatedHeader: boolean;
+  /** The first paragraph of the first cell has keepNext (WORD_KEEP_NEXT_ROW). */
+  readonly keepNext?: true;
   /** Cell-owner row carrier (table-owner-runs.ts): a plain snapshot
    * of the leading logical-cell paragraph's parsed framePr and its source,
    * present only on rows of a body, header or footer root table

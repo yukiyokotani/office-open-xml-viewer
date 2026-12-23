@@ -292,6 +292,7 @@ mod tests {
             hole_size: None,
             first_slice_angle: None,
             counter_clockwise: None,
+            first_area_in_front: None,
             cat_axis_font_face: None,
             val_axis_font_face: None,
             cat_axis_title_font_face: None,

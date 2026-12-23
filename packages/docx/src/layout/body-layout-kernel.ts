@@ -154,6 +154,11 @@ export interface BodyTableAcquisitionInput {
   /** Whether the block before the table in source order is a keepNext
    * paragraph (§17.3.1.15), which the paginator keeps with the table. */
   readonly followsKeepWithNext?: boolean;
+  /** The fragment starts a column that is no shorter than the next page's:
+   * rows kept together gain nothing there (WORD_KEEP_NEXT_ROW). */
+  readonly startsFullRegion?: true;
+  /** WORD_KEEP_NEXT_ROW: the fragment ends before this row. */
+  readonly breakBeforeRowIndex?: number;
   /** Whether no further column of the page follows the current one. */
   readonly lastColumnOfPage?: boolean;
   /** Where the section region of the current column starts on this page. */
@@ -228,8 +233,9 @@ export interface AcquiredTableBlock {
   readonly blockExtentPt: number;
   /** Retained table height beyond an Office-clipped page band. */
   readonly unpaintedOverflowPt?: number;
-  /** The fragment is a whole row placed past a story-narrowed band: the
-   * physical page ends with it (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). */
+  /** The physical page ends with the fragment: a whole row placed past a
+   * story-narrowed band (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT), or a part
+   * of kept rows longer than a column (WORD_KEEP_NEXT_ROW). */
   readonly endsPhysicalPage?: true;
   /** The notes of the fragment start on the following page: on a page of
    * their own (`note-page`, WORD_OVER_BAND_CELL_UNIT), or at the foot of the
@@ -251,6 +257,9 @@ export interface AcquiredTableBlock {
   /** The least extent in which the row that the fragment ends before is cut
    * (table-pagination.ts TableFragmentResult). */
   readonly minimumRowExtentPt?: number;
+  /** WORD_KEEP_NEXT_ROW: the table ends here, and the block after it is kept
+   * with its rows from this one on. */
+  readonly keptRowsStartIndex?: number;
   readonly retryAtBlockStartPt?: number;
   /** WORD_BODY_TABLE_AT_STORY_TABLE: the rows after this fragment are tried
    * further down the same region first. */
@@ -434,6 +443,14 @@ export interface FollowingBodyBlockMeasurement {
    * fresh region, and a keep set ending with it starts there too
    * (`word-vertical-section-upright-block-table`). */
   readonly startsFreshRegion?: true;
+  /** Table only: every row is kept with the next, so that the block after the
+   * table belongs to the keep set too (WORD_KEEP_NEXT_ROW). */
+  readonly keptWithNextBlock?: true;
+  /** Table only: placed under WORD_KEEP_NEXT_BEFORE_TABLE. */
+  readonly keptAboveRows?: true;
+  /** Table only, with startsFreshRegion: its rows start the next page, not the
+   * next column (WORD_KEEP_NEXT_ROW). */
+  readonly startsFreshPage?: true;
   /** Paragraph only: the text exclusions of the wrapped drawings it anchors
    * (uprightPrecedingDrawings), which its keep set is not committed with. */
   readonly precedingDrawings?: readonly LayoutRect[];
