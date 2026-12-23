@@ -9381,6 +9381,7 @@ fn parse_paragraph_cond_at_depth_with_diagnostics(
         depth,
         diagnostics,
     );
+    omit_repeated_line_break_fonts(&mut runs);
     // Revision-free paragraphs are the common case. Keep the aligned sidecar
     // only when at least one run actually carries §17.13.5 provenance; an
     // all-None vector would otherwise inflate JSON and force TS normalization
@@ -10597,15 +10598,8 @@ fn resolved_run_font_facts(fmt: &RunFmt, theme: &ThemeColors) -> RunFontFacts {
     }
 }
 
-/// The run font of a line break where it can matter: absent when the text run
-/// directly before the break, which layout reads instead, has the same font.
-/// Text of a tracked change does not count, as a view may leave it out.
-fn line_break_font_facts(
-    fmt: &RunFmt,
-    font_size: f64,
-    theme: &ThemeColors,
-    runs: &[DocRun],
-) -> Option<Box<RunFontFacts>> {
+/// The run font of a line break.
+fn line_break_font_facts(fmt: &RunFmt, font_size: f64, theme: &ThemeColors) -> Box<RunFontFacts> {
     let mut facts = RunFontFacts {
         lang_bidi: None,
         lang_east_asia: None,
@@ -10617,33 +10611,56 @@ fn line_break_font_facts(
         ..resolved_run_font_facts(fmt, theme)
     };
     facts.font_size.get_or_insert(font_size);
-    let before = runs.iter().rev().find(|run| {
-        !matches!(
-            run,
+    Box::new(facts)
+}
+
+/// Keep the font of a line break only where it can matter: not when the text
+/// run directly before the break, which layout reads instead, has the same
+/// font. Text of a tracked change does not count, as a view may leave it out.
+fn omit_repeated_line_break_fonts(runs: &mut [DocRun]) {
+    let mut before = None;
+    for index in 0..runs.len() {
+        let (earlier, rest) = runs.split_at_mut(index);
+        match &mut rest[0] {
             DocRun::Break {
-                break_type: BreakType::Line | BreakType::RenderedPage,
+                break_type: BreakType::Line,
+                font_facts,
                 ..
+            } => {
+                if let (Some(facts), Some(DocRun::Text(text))) =
+                    (&*font_facts, before.map(|at: usize| &earlier[at]))
+                {
+                    if line_break_repeats_text_font(facts, text) {
+                        *font_facts = None;
+                    }
+                }
             }
-        )
-    });
-    let same = matches!(before, Some(DocRun::Text(text))
-        if text.revision.is_none()
-            && facts.position.is_none()
-            && facts.font_size == Some(text.font_size)
-            && facts.font_size_cs == text.font_size_cs
-            && facts.font_family == text.font_family
-            && facts.font_family_high_ansi == text.font_family_high_ansi
-            && facts.font_family_east_asia == text.font_family_east_asia
-            && facts.font_family_cs == text.font_family_cs
-            && facts.font_slots == text.font_slots
-            && facts.font_hint == text.font_hint
-            && facts.bold == text.bold
-            && facts.italic == text.italic
-            && facts.bold_cs == text.bold_cs
-            && facts.italic_cs == text.italic_cs
-            && facts.rtl == text.rtl
-            && facts.cs == text.cs);
-    (!same).then(|| Box::new(facts))
+            DocRun::Break {
+                break_type: BreakType::RenderedPage,
+                ..
+            } => {}
+            _ => before = Some(index),
+        }
+    }
+}
+
+fn line_break_repeats_text_font(facts: &RunFontFacts, text: &TextRun) -> bool {
+    text.revision.is_none()
+        && facts.position.is_none()
+        && facts.font_size == Some(text.font_size)
+        && facts.font_size_cs == text.font_size_cs
+        && facts.font_family == text.font_family
+        && facts.font_family_high_ansi == text.font_family_high_ansi
+        && facts.font_family_east_asia == text.font_family_east_asia
+        && facts.font_family_cs == text.font_family_cs
+        && facts.font_slots == text.font_slots
+        && facts.font_hint == text.font_hint
+        && facts.bold == text.bold
+        && facts.italic == text.italic
+        && facts.bold_cs == text.bold_cs
+        && facts.italic_cs == text.italic_cs
+        && facts.rtl == text.rtl
+        && facts.cs == text.cs
 }
 
 fn missing_typography_value<T>() -> TypographyValueWire<T> {
@@ -11703,7 +11720,7 @@ fn parse_run_inner(
                     _ => None,
                 };
                 let font_facts = match break_type {
-                    BreakType::Line => line_break_font_facts(&fmt, font_size, theme, runs),
+                    BreakType::Line => Some(line_break_font_facts(&fmt, font_size, theme)),
                     _ => None,
                 };
                 runs.push(DocRun::Break {
@@ -11722,7 +11739,7 @@ fn parse_run_inner(
                 runs.push(DocRun::Break {
                     break_type: BreakType::Line,
                     clear: None,
-                    font_facts: line_break_font_facts(&fmt, font_size, theme, runs),
+                    font_facts: Some(line_break_font_facts(&fmt, font_size, theme)),
                 });
             }
             "noBreakHyphen" | "softHyphen" => {
@@ -21825,6 +21842,7 @@ mod tests {
             DepthGuard::root(),
             &mut diagnostics,
         );
+        omit_repeated_line_break_fonts(&mut runs);
         (runs, complex_field_boundaries)
     }
 
@@ -22725,6 +22743,13 @@ mod tests {
                 r#"<w:del w:id="1"><w:r><w:delText>a</w:delText></w:r></w:del><w:r><w:br/><w:t>b</w:t><w:br w:type="page"/><w:br/></w:r>"#
             ),
             vec![own(12.0), None, own(12.0)]
+        );
+        // Every break of a series is compared with the text before the series,
+        // across runs and page hints (which carry no font).
+        let pair = format!("<w:r><w:br/><w:lastRenderedPageBreak/></w:r><w:r>{big}<w:cr/></w:r>");
+        assert_eq!(
+            facts(&format!("<w:r><w:t>a</w:t></w:r>{}", pair.repeat(100))),
+            [None, None, own(24.0)].repeat(100)
         );
     }
 
