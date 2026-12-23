@@ -1100,6 +1100,7 @@ impl<'a> Reader<'a> {
                     paragraph.runs.push(DocRun::Break {
                         break_type: BreakType::Line,
                         clear: None,
+                        font_facts: None,
                     });
                     current = None;
                     word_start = true;
@@ -1282,6 +1283,7 @@ impl<'a> Reader<'a> {
                     DocRun::Break {
                         break_type: BreakType::Line,
                         clear: None,
+                        font_facts: None,
                     },
                 );
                 match &mut run {

@@ -2966,13 +2966,15 @@ function appendRunsToSegments(
       });
     } else if (run.type === 'break') {
       if (run.breakType === 'line') {
-        // The model does not carry the break's own run properties: a run of
-        // text near it stands for them, else the paragraph's properties.
-        const near = nearbyRun(runIndex) ?? environment.paragraphRun;
+        // Without the break's own font, a run of text near it stands for it,
+        // else the paragraph's properties. Only the break's own raise counts,
+        // and lowering it does not.
+        const own = (run as BreakRunLayoutFacts).fontFacts;
+        const near = own ?? nearbyRun(runIndex) ?? environment.paragraphRun;
         segs.push({
           lineBreak: true, fontSize: near?.fontSize ?? 10, measuredWidth: 0, ...clearOf(run),
           ...(near && lineOfRunCharacter && !libreOfficeBoxes
-            ? { runCharacter: characterOf({ type: 'text', ...near, vertAlign: null, position: undefined } as unknown as ParagraphTextBearingRun, runIndex) }
+            ? { runCharacter: characterOf({ type: 'text', ...near, vertAlign: null, position: Math.max(0, own?.position ?? 0), typographyInput: undefined } as unknown as ParagraphTextBearingRun, runIndex) }
             : {}),
         });
       }
