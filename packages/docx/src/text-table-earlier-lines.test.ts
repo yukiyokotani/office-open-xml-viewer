@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
-  ANCHOR, CAPTION, NEXT, lines, p, places, table,
+  ANCHOR, CAPTION, NEXT, SECTION, lines, p, places, table,
 } from './test-support/floating-table-page.test-support.js';
 import { LayoutInvariantError } from './layout/diagnostics.js';
 import { initParser } from './test-support/one-paragraph-layout.test-support.js';
@@ -63,6 +63,17 @@ describe('a text-anchored table over the lines before it', () => {
     const at = places(Array.from({ length: 8 }, (_, i) => twelve(`t${i + 1}`)).join('') + table({ ...open, y: -36 }) + NEXT,
       15, '', '1134');
     expect([at.t5![1], at.t6![1]]).toEqual([expect.closeTo(104.7, 5), expect.closeTo(156.7, 5)]);
+  });
+
+  it('is placed again when a continuous section balances its columns', () => {
+    // The table is over t5 and t6 while the first column takes every line. In
+    // the balanced columns they would leave the first one, so it starts the second.
+    const ends = (label: string, columns = '') =>
+      p(label, `<w:sectPr><w:type w:val="continuous"/>${SECTION}${columns}</w:sectPr>`);
+    const twoColumns = '<w:cols w:num="2" w:space="200"/>';
+    const at = places(ends('H') + lines(6) + table({ ...open, w: 125, y: -20, hAnchor: 'text' })
+      + p('A') + p('B') + p('C') + p('D') + p('E') + ends('Z', twoColumns) + NEXT, 15, '<w:type w:val="continuous"/>');
+    expect(at).toMatchObject({ t6: [1, 80], R: [1, 10, 155], A: [1, 50], Z: [1, 100], N: [1, 110] });
   });
 
   it('takes the space before a moved paragraph again below the table', () => {

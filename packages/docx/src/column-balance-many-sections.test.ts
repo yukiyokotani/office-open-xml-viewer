@@ -53,6 +53,24 @@ const noteReference = (id: string) => ({
   vertAlign: null, hyperlink: null, noteRef: { kind: 'footnote', id },
 });
 
+function layoutBody(body: BodyElement[], sectionStart: string, notes = 0) {
+  const model = {
+    section: {
+      pageWidth: 220, pageHeight: 420, marginTop: 10, marginRight: 10, marginBottom: 10, marginLeft: 10,
+      headerDistance: 4, footerDistance: 4, titlePage: false, evenAndOddHeaders: false,
+      sectionStart, columns: null,
+    } as SectionProps,
+    body,
+    headers: { default: null, first: null, even: null }, footers: { default: null, first: null, even: null },
+    fontFamilyClasses: { 'Times New Roman': 'roman' },
+    settings: { compatibilityMode: 15 },
+    footnotes: Array.from({ length: notes }, (_, section) => ({
+      id: `${section + 1}`, content: [para(`n${section}`)],
+    })),
+  } as unknown as DocxDocumentModel;
+  return layoutDocument(model);
+}
+
 /** `sections` times a one-column heading over a balanced two-column section. */
 function layoutSections(sections: number, firstRuns: readonly unknown[] = [], notes = false) {
   const twoColumns = { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] };
@@ -63,21 +81,7 @@ function layoutSections(sections: number, firstRuns: readonly unknown[] = [], no
       notes && item === 1 ? [noteReference(`${section + 1}`)] : [])),
     { type: 'sectionBreak', kind: 'continuous', columns: twoColumns },
   ] as BodyElement[]).flat();
-  const model = {
-    section: {
-      pageWidth: 220, pageHeight: 420, marginTop: 10, marginRight: 10, marginBottom: 10, marginLeft: 10,
-      headerDistance: 4, footerDistance: 4, titlePage: false, evenAndOddHeaders: false,
-      sectionStart: 'continuous', columns: null,
-    } as SectionProps,
-    body: [...body, para('end')],
-    headers: { default: null, first: null, even: null }, footers: { default: null, first: null, even: null },
-    fontFamilyClasses: { 'Times New Roman': 'roman' },
-    settings: { compatibilityMode: 15 },
-    footnotes: notes ? Array.from({ length: sections }, (_, section) => ({
-      id: `${section + 1}`, content: [para(`n${section}`)],
-    })) : [],
-  } as unknown as DocxDocumentModel;
-  return layoutDocument(model);
+  return layoutBody([...body, para('end')], 'continuous', notes ? sections : 0);
 }
 
 /** The number of lines each section has in its two columns. */
@@ -120,6 +124,21 @@ describe('a document of many balanced sections', () => {
     expect(columnLines(layout).size).toBe(40);
     expect(layout.pages.flatMap((page) => page.layers.notes).filter((note) => note.kind === 'note')).toHaveLength(40);
   }, 30_000);
+
+  it('keeps the page start of a hard page break when the page is laid out again', () => {
+    // The section starts on the page before, so its balance repeats page 2 from
+    // its start: the heading's space before stays suppressed there (compatibility
+    // rule word-standalone-hard-page-break-top-spacing).
+    const heading = { ...para('heading'), spaceBefore: 24 } as BodyElement;
+    const twoColumns = { count: 2, spacePt: 20, equalWidth: true, sep: false, cols: [] };
+    const top = (balanced: boolean) => layoutBody([
+      para('first'), { type: 'pageBreak', origin: 'authored' } as unknown as BodyElement, heading, para('a'), para('b'), para('c'),
+      { type: 'sectionBreak', kind: 'nextPage', columns: twoColumns } as unknown as BodyElement, para('end'),
+    ], balanced ? 'continuous' : 'nextPage').pages[1]!.layers.body[0]!;
+    const lineTop = (balanced: boolean) => (top(balanced) as ParagraphLayout).lines[0]!.bounds.yPt;
+    expect(lineTop(false)).toBe(10);
+    expect(lineTop(true)).toBe(10);
+  });
 
   it('measures in proportion to the number of sections', () => {
     const work = (sections: number) => {

@@ -264,6 +264,9 @@ class PinnedTablePageReplay extends Error {
   }
 }
 
+/** Lays the live page out again for a column balance settled on it. */
+class ColumnBalanceReplay extends PinnedTablePageReplay {}
+
 /** An actual empty page opening supplied new reserve observations, but the
  * body could not advance in that geometry. Retry the same reserve iteration
  * with these observations, rather than opening an unbounded run of empty pages.
@@ -1627,6 +1630,10 @@ function* paginateBodyPassSteps(
   let automaticColumnStart: Readonly<{ entryIndex: number; flow: PageFlowState }> | null = null;
   // Compatibility rule: word-standalone-hard-page-break-top-spacing.
   let standaloneHardPageStartEntryIndex: number | null = null;
+  // The decision the first layout of the live page starts with. The page's
+  // checkpoint can hold the one from before the break instead (see where the
+  // break commits), which its other replays keep.
+  let openedHardPageStartEntryIndex: number | null = null;
   const session = kernel.openBodyLayoutSession({
     source: input.source,
     section: input.initialSection.context,
@@ -4075,9 +4082,14 @@ function* paginateBodyPassSteps(
   let livePageAllocations = 0;
   /** The sections balanced before the live page was complete. */
   const balancedAhead = new Set<string>();
+  /** The live page was laid out again for something other than its notes or a
+   * balance: for a pinned table, say. What the page learned that way can
+   * depend on where the columns ended. */
+  let livePageRelaid = false;
   capturePageCheckpoint = (nextEntryIndex) => {
     livePageAllocations = allocations.length;
     balancedAhead.clear();
+    livePageRelaid = false;
     if (!canRecoverOnPage) return;
     const current = currentEntryResume();
     pageAcceptances = [];
@@ -4131,7 +4143,7 @@ function* paginateBodyPassSteps(
   let balanceStart: Readonly<{ pageIndex: number; sectionOccurrenceId: string; mark: FlowMark }> | null = null;
   /** The page whose balances wait until it is complete, because of its notes. */
   let balancesAtPageClose = -1;
-  const settlesOnLivePage = (): boolean => settlesBalances && canRecoverOnPage
+  const settlesOnLivePage = (): boolean => settlesBalances && canRecoverOnPage && !livePageRelaid
     && uprightPins.size === 0 && uprightDrawingPins.size === 0 && foundDrawingPins.size === 0
     && activeRegion(state).writingMode === 'horizontal-tb';
   const livePageHoldsNotes = (): boolean => state.footnoteReservePt > 0 || noteController !== undefined
@@ -4145,6 +4157,7 @@ function* paginateBodyPassSteps(
       || !balancesAhead()) return;
     const restoreFlow = captureLivePage({ kind: 'entry', entryIndex });
     const restoreAcquisition = session.capturePageAcquisition();
+    const textTableMarks = textTablesOf(state.flow.pageIndex).marks.length;
     balanceStart = Object.freeze({
       pageIndex: state.flow.pageIndex,
       sectionOccurrenceId: state.flow.section.sectionOccurrenceId,
@@ -4154,6 +4167,7 @@ function* paginateBodyPassSteps(
         restore: () => {
           const resume = restoreFlow();
           restoreAcquisition();
+          if (textTables.page === state.flow.pageIndex) textTables.marks.length = textTableMarks;
           session.moveAcquisitionCursor(acquisitionLocation(state));
           return resume;
         },
@@ -4196,23 +4210,29 @@ function* paginateBodyPassSteps(
     const balanced = settleBalance();
     if (balanced === undefined) return;
     balancedAhead.add(balanced);
-    throw new PinnedTablePageReplay(balanceStart?.pageIndex === state.flow.pageIndex
+    throw new ColumnBalanceReplay(balanceStart?.pageIndex === state.flow.pageIndex
       && balanceStart.sectionOccurrenceId === balanced ? balanceStart.mark : undefined);
   };
   /** The balance target holds the note area of the whole page, which is known
    * when the page is complete: a page with notes is laid out again from its
    * start for each of its balanced sections, in order. */
   const balanceClosingPage = (): void => {
-    if (!settlesOnLivePage()) return;
+    const settles = settlesOnLivePage();
     if (balancedAhead.size > 0 && livePageHoldsNotes()) {
+      // Balanced without the notes, and no longer to be balanced here: the
+      // layout starts again and leaves every balance to complete passes.
+      if (!settles) {
+        throw new LayoutInvariantError('NON_CONVERGENCE',
+          `The column balances of page ${state.flow.pageIndex} do not settle with its notes`);
+      }
       balancedAhead.forEach((id) => balances.delete(id));
       balancedAhead.clear();
       balancesAtPageClose = state.flow.pageIndex;
-      throw new PinnedTablePageReplay();
+      throw new ColumnBalanceReplay();
     }
-    if (settleBalance() !== undefined) {
+    if (settles && settleBalance() !== undefined) {
       balancesAtPageClose = state.flow.pageIndex;
-      throw new PinnedTablePageReplay();
+      throw new ColumnBalanceReplay();
     }
   };
   installModernNoteArea = () => {
@@ -4637,6 +4657,7 @@ function* paginateBodyPassSteps(
       yield* commitTransition(breakTransition, entryIndex + 1);
       keptHostFloatEndsPage = false;
       if (!lineApplies) standaloneHardPageStartEntryIndex = standaloneStart;
+      if (state.flow.pageIndex !== pageIndexBeforeBreak) openedHardPageStartEntryIndex = standaloneStart;
       continue;
     }
     if (entry.kind === 'begin-section') {
@@ -6451,6 +6472,8 @@ function* paginateBodyPassSteps(
         || (!capacityRecovery && !(error instanceof PageNoteReplay)
           && (dropUprightPinsAfterFailure() || dropTextTablePins()));
       if (!capacityRecovery && !uprightReplay && !(error instanceof PageNoteReplay)) noteProgress.fail(error);
+      const balanceReplay = error instanceof ColumnBalanceReplay;
+      if ((capacityRecovery || uprightReplay) && !balanceReplay) livePageRelaid = true;
       const mark = error instanceof PinnedTablePageReplay ? error.mark : undefined;
       resumeEntry = (mark?.restore ?? restorePageCheckpoint)();
       restartEntryIndex = resumeEntry.entryIndex;
@@ -6458,6 +6481,8 @@ function* paginateBodyPassSteps(
         resetNotePage();
         continue;
       }
+      // A balance starts the page over as another pass over the document would.
+      if (balanceReplay) standaloneHardPageStartEntryIndex = openedHardPageStartEntryIndex;
       session.resetPageAcquisition(acquisitionLocation(state));
       registerPageStoryTables();
       // The page's upright block pins hold for every layout of it, and are
