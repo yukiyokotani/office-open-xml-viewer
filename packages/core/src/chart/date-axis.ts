@@ -110,7 +110,7 @@ export function dateAxisLabelRange(
   const days = Math.max(0, Math.floor(explicitMax ?? serials.reduce((a, b) => Math.max(a, b))) - low);
   const steps = Math.min(11, days);
   return Array.from({ length: steps + 1 }, (_, index) => utcDateToExcelSerial(
-    floorToUnit(excelSerialToUtcDate(low + Math.round(index * days / Math.max(1, steps)), date1904), unit), date1904,
+    unitStart(unitCoordinate(excelSerialToUtcDate(low + Math.round(index * days / Math.max(1, steps)), date1904), unit), unit), date1904,
   ));
 }
 
