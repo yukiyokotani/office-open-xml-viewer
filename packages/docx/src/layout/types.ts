@@ -1023,6 +1023,9 @@ export interface TableCellBlockLayout {
   /** Final block origin from the cell border-box top. */
   readonly offsetPt: number;
   readonly advancePt: number;
+  /** WORD_NESTED_TABLE_CELL_CLIP: the clip of a nested table that its cell
+   * cuts, relative to the cell's flowBounds origin; absent where it does not. */
+  readonly cellClipBounds?: LayoutRect;
 }
 
 /** ECMA-376 §17.4.72 rotated cell text, expressed with the DrawingML text-box
