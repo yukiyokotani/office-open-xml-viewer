@@ -580,7 +580,8 @@ function resolveParagraphLayoutContextFor(
     },
     physicalIndentLeftPt: baseRtl ? paragraph.indentRight : paragraph.indentLeft,
     physicalIndentRightPt: baseRtl ? paragraph.indentLeft : paragraph.indentRight,
-    firstIndentPt: rtlHangingSuffTabMarker ? 0 : paragraph.indentFirst,
+    // WORD_INLINE_BREAK_CONTINUATION: the piece's first line is no first line.
+    firstIndentPt: rtlHangingSuffTabMarker || paragraph.continuesParagraph === true ? 0 : paragraph.indentFirst,
     lineSpacing: paragraph.lineSpacing,
     spaceBeforePt: paragraph.spaceBefore,
     spaceAfterPt: paragraph.spaceAfter,
