@@ -8,17 +8,34 @@ import {
 // (ECMA-376 Part 1 §18.17.7: CHOOSE, HLOOKUP, INDEX, LOOKUP, MATCH, VLOOKUP).
 
 /** One row or column of an area: `n` elements from `start`, `step` apart. A
- *  whole column has `size` elements, those past `n` equal to the last one. */
-interface Vector { area: EvalArray; start: number; step: number; n: number; size: number }
+ *  column stands for `size` elements, those past `n` equal to the last one, and
+ *  every row past the ones kept is the last one. */
+interface Vector {
+  area: EvalArray; start: number; step: number; n: number; size: number;
+  /** The rows of the sheet that hold a value, for a column of it. */
+  filled?: number[];
+}
 
 function column(area: EvalArray, c: number): Vector {
-  return { area, start: c, step: area.cols, n: area.rows, size: area.rows + area.more };
+  const { sheet } = area;
+  return {
+    area, start: c, step: area.cols, n: area.rows, size: area.height,
+    ...(sheet && { filled: sheet.columns.get(sheet.left + c)?.rows ?? [] }),
+  };
 }
 function row(area: EvalArray, r: number): Vector {
-  return { area, start: r * area.cols, step: 1, n: area.cols, size: area.cols };
+  return { area, start: Math.min(r, area.rows - 1) * area.cols, step: 1, n: area.cols, size: area.cols };
 }
 function at(v: Vector, i: number): EvalScalar {
   return v.area.at(v.start + Math.min(i, v.n - 1) * v.step);
+}
+
+/** The first position from `i` on that may hold a value. A blank is not equal
+ *  to a lookup value, nor above or below it, so a search passes over it. */
+function next({ area, filled, n }: Vector, i: number): number {
+  if (!filled || i >= n) return i;
+  const { top } = area.sheet!;
+  return (filled[below(filled, top + i)] ?? Infinity) - top;
 }
 
 /** The area an argument denotes; an error value there is the result. */
@@ -98,7 +115,7 @@ const listsOf = (key: Key) => ({ equal, numberLike, unfoldable }: ColumnIndex): 
 ];
 
 export function countBlanks(area: EvalArray): number {
-  let n = area.length + area.more * area.cols;
+  let n = area.height * area.cols;
   area.eachColumn((_, c, from, to) => { n -= to - from; });
   return n;
 }
@@ -146,14 +163,14 @@ function exactPosition(value: PlainScalar, v: Vector): number {
   const { area } = v;
   const key = pattern ?? value;
   let rows: number[] | undefined;
-  if (area.sheet && v.step === area.cols && v.n === area.rows && !Array.isArray(key)) {
-    const line = new EvalArray(area.rows, 1, 0, undefined, { ...area.sheet, left: area.sheet.left + v.start });
+  if (v.filled && !Array.isArray(key)) {
+    const line = new EvalArray(area.rows, 1, 0, undefined, { ...area.sheet!, left: area.sheet!.left + v.start });
     rows = positions(line, (index) => [index.equal.get(key!)], 1)
       .concat(typeof key === 'string' ? positions(line, (index) => [index.unfoldable]) : []).sort((a, b) => a - b);
   }
-  const n = rows ? rows.length : v.n;
-  for (let j = 0; j < n; j++) {
-    const i = rows ? rows[j]! : j;
+  let j = 0;
+  const after = rows ? () => rows![j++] ?? Infinity : (i: number) => next(v, i + 1);
+  for (let i = after(-1); i < v.n; i = after(i)) {
     const x = at(v, i);
     if (typeof x !== typeof value) continue;
     if (pattern === null ? x === value
@@ -178,10 +195,10 @@ function ascendingPosition(value: PlainScalar, v: Vector): number {
   let best = -1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
-    let i = mid;
+    let i = next(v, mid);
     const last = Math.min(hi, v.n - 1);
-    while (i < last && typeof at(v, i) !== typeof value) i++;
-    if (typeof at(v, i) === typeof value && order(at(v, i), value) <= 0) { best = i; lo = i + 1; } else hi = mid - 1;
+    while (i < last && typeof at(v, i) !== typeof value) i = next(v, i + 1);
+    if ((i === mid || i <= last) && typeof at(v, i) === typeof value && order(at(v, i), value) <= 0) { best = i; lo = i + 1; } else hi = mid - 1;
   }
   return best;
 }
@@ -190,7 +207,7 @@ function ascendingPosition(value: PlainScalar, v: Vector): number {
  *  or of the first equal one. */
 function descendingPosition(value: PlainScalar, v: Vector): number {
   let best = -1;
-  for (let i = 0; i < v.n; i++) {
+  for (let i = next(v, 0); i < v.n; i = next(v, i + 1)) {
     const x = at(v, i);
     if (typeof x !== typeof value) continue;
     const c = order(x, value);
@@ -217,7 +234,7 @@ function tableLookup(vertical: boolean): (args: EvalValue[]) => EvalScalar {
     const approximate = args.length < 4 || toBool(args[3]!);
     const line = vertical ? column : row;
     if (k < 1) return formulaError('#VALUE!');
-    if (k > (vertical ? table.cols : table.rows)) return formulaError('#REF!');
+    if (k > (vertical ? table.cols : table.height)) return formulaError('#REF!');
     const i = (approximate ? ascendingPosition : exactPosition)(value, line(table, 0));
     return i < 0 ? notFound() : at(line(table, k - 1), i);
   };
@@ -239,14 +256,14 @@ function match(args: EvalValue[]): EvalScalar {
 function lookup(args: EvalValue[]): EvalScalar {
   const value = lookupValue(args[0]!);
   const area = areaOf(args[1]!);
-  const line = area.cols > area.rows ? row : column;
+  const line = area.cols > area.height ? row : column;
   const i = ascendingPosition(value, line(area, 0));
-  if (args.length < 3) return i < 0 ? notFound() : at(line(area, (line === row ? area.rows : area.cols) - 1), i);
+  if (args.length < 3) return i < 0 ? notFound() : at(line(area, (line === row ? area.height : area.cols) - 1), i);
   const result = areaOf(args[2]!);
   if (Math.min(area.rows, area.cols) > 1 || Math.min(result.cols, result.rows) > 1) return notFound();
   if (i < 0) return notFound();
   // §18.17.7.202 requires both vectors to have the same size.
-  if (i >= result.length + result.more) throw new FormulaFailure('unsupported');
+  if (i >= Math.max(result.height, result.cols)) throw new FormulaFailure('unsupported');
   return result.at(Math.min(i, result.length - 1));
 }
 

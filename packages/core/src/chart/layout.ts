@@ -862,3 +862,10 @@ export function computeChartFrame(
     center: { cx: px0 + pw / 2, cy: py0 + ph / 2 },
   };
 }
+
+/** Whether the file gives the size of the plot. A manual layout without a size
+ *  only moves the automatic one. */
+export function plotAreaSizeAuthored(chart: ChartModel, frame: ChartFrame): boolean {
+  return frame.plotAreaManualLayoutApplied
+    && (chart.plotAreaManualLayout?.w ?? 0) > 0 && (chart.plotAreaManualLayout?.h ?? 0) > 0;
+}

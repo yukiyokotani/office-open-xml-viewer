@@ -2,7 +2,7 @@
 import type { Fill } from '../../types/common';
 import type { ChartDataPointOverride, ChartExElementStyle, ChartLegendEntryOverride, ChartModel, ChartPlotGroup, ChartSeries } from '../../types/chart';
 import { chartDataPointStyleRole, chartModelIsChartEx, chartPlotGroupForSeries, chartSeriesSourceIndex, chartSeriesVariesByPoint, chartStyleDashChoice, rawLinkedChartStyleRole } from '../effective-style.js';
-import { legendFollowsFamilyOrder, markerChartTypeForPlotGroup } from '../plot-groups.js';
+import { legendFollowsFamilyOrder, markerChartTypeForPlotGroup, usesVisibleSecondaryCategories } from '../plot-groups.js';
 import { bubblePointIsThreeD, effectiveMarkerSymbol, markerFillColorFor, markerFillPaintFor, seriesLegendMarkerIsVisible, seriesMarkerFillColor, seriesMarkerFillPaint } from '../marker-style.js';
 import { chartStyleEffectOwner, paintChartStyleEffects } from '../style-effects.js';
 import { chartStyleDirectFillDecision, chartStyleDirectLineDecision, chartStyleFillDecision, chartStyleLineDecision } from '../style-paint.js';
@@ -590,7 +590,8 @@ function legendDisplayOrder(
     const family = ({ group }: { group?: ChartPlotGroup }): number =>
       ['area', 'bar', 'line'].indexOf(group?.kind ?? 'line');
     const pair = ({ group }: { group?: ChartPlotGroup }): number =>
-      group?.barDirection === 'bar' && group.valueAxis === 'secondary' ? 1 : 0;
+      group?.kind === 'bar' && group.valueAxis === 'secondary'
+        && (group.barDirection === 'bar' || usesVisibleSecondaryCategories(chart, group)) ? 1 : 0;
     groups.sort((a, b) => family(a) - family(b) || pair(a) - pair(b));
   }
   return groups.flatMap(({ group, series }) =>

@@ -475,7 +475,7 @@ export function getMdwForWorksheet(ws: DefaultFontFacts): number {
     ?? wholeDigitWidth(defaultFontAdvance('0123456789', ws, fontSourcesByWorksheet.get(ws as Worksheet)));
 }
 
-/** The advance of a space in the workbook's normal font, in whole CSS px at
+/** The advance of a space in the workbook's default font, in whole CSS px at
  *  100 %, rounded as the column grid rounds the digit width of that font. */
 function normalFontSpaceWidth(ctx: CanvasRenderingContext2D, ws: Worksheet): number {
   const binding = normalFontBindingByWorksheet.get(ws);
@@ -490,7 +490,11 @@ function normalFontSpaceWidth(ctx: CanvasRenderingContext2D, ws: Worksheet): num
  * level is three spaces "of the normal style font", whose width "is defined by
  * the font". Windows Excel under Calibri 11 paints a left- or right-aligned
  * value three space advances further in per level, and takes the same width
- * from the text area of a number (control workbook of issue #2592).
+ * from the text area of a number (control workbook of issue #2592). The font
+ * measured is the first one, `<fonts>[0]`, as for the column width, not the one
+ * the Normal style names: with Calibri 11 first and Arial 20 in the Normal style
+ * Windows Excel indents a level by 7.6 pt, with the two exchanged by 16.6 pt.
+ * Three spaces are 7.5 pt in Calibri 11 and 16.7 pt in Arial 20.
  */
 export function cellIndentPx(ctx: CanvasRenderingContext2D, ws: Worksheet, xf: CellXf, cs: number): number {
   return xf.indent ? xf.indent * 3 * normalFontSpaceWidth(ctx, ws) * cs : 0;

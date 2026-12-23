@@ -1,4 +1,4 @@
-import { formatChartValLabel, joinLabelText, labelSourceText } from './chart-number-format.js';
+import { chartFormatSections, formatChartValLabel, joinLabelText, labelSourceText } from './chart-number-format.js';
 import type { ChartFormatSections, ChartLabelSource, ChartLabelText } from './chart-number-format.js';
 
 export interface EffectiveDataLabelTextOptions {
@@ -36,6 +36,28 @@ export interface EffectiveDataLabelTextOptions {
 /** The internal {@link EffectiveDataLabelTextOptions.categoryFirst} of a model. */
 export function labelCategoryFirst(labels: object | null | undefined): boolean {
   return (labels as { __categoryFirst?: boolean } | null | undefined)?.__categoryFirst === true;
+}
+
+interface LabelFormat { formatCode?: string | null; percentFormatCode?: string | null }
+
+/** The number format of the value in the label of a slice. Beside a percentage the
+ * format of the label is that of the percentage alone: in PDFs of Word, PowerPoint
+ * and Excel a value of 4 with the format `0"x"` reads "4, 0x". The value then takes
+ * the format of its source; the controls have only General there. OpenDocument gives
+ * the percentage a format of its own, and the value keeps the one of the label. */
+export function sliceValueFormat(
+  showPercent: boolean | undefined,
+  point: LabelFormat | undefined,
+  labels: LabelFormat | null | undefined,
+  source: string | null | undefined,
+): { formatCode: string | null; formatSections: ChartFormatSections | null } {
+  if (showPercent && labels?.percentFormatCode == null) {
+    return { formatCode: source ?? null, formatSections: null };
+  }
+  return {
+    formatCode: point?.formatCode ?? labels?.formatCode ?? source ?? null,
+    formatSections: point?.formatCode != null ? null : chartFormatSections(labels) ?? null,
+  };
 }
 
 /** Compose authored data-label content independently from family geometry. The

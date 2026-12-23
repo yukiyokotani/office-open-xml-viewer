@@ -1083,6 +1083,10 @@
     "source": "5b09060237568722e27c66f5ef64c880e780c4211511cc31d37fdd39e5e592b2",
     "pdf": "f8156e8e79f31ddc14bcffcae6b7825626741e66f75cee1e22cb1cdf5fb9e4d0"
   },
+  "docx-158-justified-line-filling.win.pdf": {
+    "source": "c4347ffe1f49a868b3b776c5b82a80a61a2bda75e793501b96d394db05c4da2f",
+    "pdf": "99ade2a01ff036a258c1f03c986bb26d022bf514bf9f4cc83d5de85581afd099"
+  },
   "docx-159-nested-table-past-its-cell.win.pdf": {
     "source": "1960212cb14a2b75ec52c433d5868c032e1b98ee245656f5dfbf5c71f89229b1",
     "pdf": "87db361a867e8e09aef546556265fba7afac2f2149180cbca692284e7a377959"
@@ -1090,6 +1094,10 @@
   "docx-162-row-properties-wide-tables.win.pdf": {
     "source": "3472ec53e0faaddf0c3ea4ea03f44f9d3f06c73b79e6ed590acb4f85c0779f7a",
     "pdf": "a0421234a7e3c484a26dcbc0c30ea0997b7729cb645714286bcbe2c60316529f"
+  },
+  "docx-161-unpainted-outline-inset.win.pdf": {
+    "source": "c82ec9ede45b6614a7c825ef64809cedf0979b8e63f89f5be2dc9d268fd63d18",
+    "pdf": "a8fd0ed1fe5a38c013a259877cb68934b4c91979b622c73eace5a315f228f6d0"
   },
   "docx-167-balanced-grid-pitch.win.pdf": {
     "source": "ee833a2a5b41e9996613fb155ca3fd2ab12d420f13ce0014161b2d866d313ba5",

@@ -485,3 +485,27 @@ it('preserves source locators after preview replacement across master, layout an
   expect([...new Set(runs.map(run => run.renderElementIndex))]).toEqual([0, 1, 2]);
   expect(slide.elements).toHaveLength(5);
 });
+
+it('draws the equations of one slide by the engine of each render', async () => {
+  const live = shape('', 0, true);
+  const equation = { type: 'math', nodes: [{ kind: 'run', text: 'x', style: 'roman' }], display: false, fontSize: 18, fallbackText: 'eq' };
+  const slide = { index: 0, slideNumber: 1, background: null, elements: [{ ...live, fill: null, stroke: null,
+    textBody: { ...live.textBody!, paragraphs: [{ ...live.textBody!.paragraphs[0], runs: [equation] }] } }] } as unknown as Slide;
+  const engine = (widthEm: number) => ({ loadMathJax: async () => {},
+    mathMLToSvg: vi.fn(async () => ({ svg: '', widthEm, ascentEm: 1, descentEm: 0 })) });
+  const [narrow, wide] = [engine(1), engine(2)];
+  const broken = { loadMathJax: async () => { throw new Error('load'); }, mathMLToSvg: vi.fn() };
+  const drawn = async (math?: typeof narrow | typeof broken) => {
+    const { canvas, calls } = recordingCanvas();
+    await renderSlide(canvas, slide, 9_144_000, 6_858_000, { width: 960, dpr: 1, math });
+    return calls.flatMap(([name, a, , , width]) => (name === 'drawImage' ? [width] : name === 'fillText' ? [a] : []));
+  };
+  const [one] = await drawn(narrow);
+  expect(one).toBeGreaterThan(0);
+  const two = 2 * (one as number);
+  expect([await drawn(), await drawn(wide), await drawn(broken), await drawn(narrow), await drawn()])
+    .toEqual([[], [two], ['eq'], [one], []]);
+  // Also while another render of the slide runs, and each engine converts once.
+  expect(await Promise.all([drawn(wide), drawn(), drawn(broken), drawn(narrow)])).toEqual([[two], [], ['eq'], [one]]);
+  expect([narrow, wide].map(({ mathMLToSvg }) => mathMLToSvg.mock.calls.length)).toEqual([1, 1]);
+});

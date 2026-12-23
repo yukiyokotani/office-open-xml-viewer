@@ -1186,6 +1186,18 @@ impl Reader<'_> {
                 _ => {}
             }
         }
+        // The model takes a hidden value axis for a deleted one, whose group
+        // shares the scale of the other axis. In LibreOffice that holds for an
+        // invisible second axis; beside a visible one the first keeps its scale
+        // and its gridlines, so it is an axis without line, ticks and labels.
+        let second = model.secondary_val_axis.as_ref();
+        if model.val_axis_hidden && second.is_some_and(|axis| !axis.hidden) {
+            model.val_axis_hidden = false;
+            model.val_axis_line_hidden = true;
+            model.val_axis_major_tick_mark = "none".into();
+            model.val_axis_minor_tick_mark = Some("none".into());
+            model.val_axis_tick_label_pos = Some("none".into());
+        }
         Ok(secondary_y)
     }
 
@@ -2382,6 +2394,35 @@ mod tests {
                 "{plot}, {series}"
             );
         }
+    }
+
+    #[test]
+    fn a_hidden_first_value_axis_beside_a_visible_one_keeps_its_scale() {
+        // LibreOffice exports of bars with a line on a second axis.
+        let styles = r##"<style:style style:name="hidden" style:family="chart"><style:chart-properties chart:visible="false" chart:display-label="true" chart:tick-marks-major-outer="true"/></style:style>"##;
+        let model = |hidden: [bool; 2]| {
+            let [first, second] = hidden.map(|on| {
+                if on {
+                    " chart:style-name=\"hidden\""
+                } else {
+                    ""
+                }
+            });
+            let body = format!(
+                r##"<chart:chart chart:class="chart:bar"><chart:plot-area><chart:axis chart:dimension="y" chart:name="primary-y"{first}/><chart:axis chart:dimension="y" chart:name="secondary-y"{second}/><chart:series chart:values-cell-range-address="S.C1:S.C2"/><chart:series chart:attached-axis="secondary-y" chart:values-cell-range-address="S.D1:S.D2"/></chart:plot-area></chart:chart>"##
+            );
+            read_chart_document(&chart(&body, styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap()
+        };
+        let first = model([true, false]);
+        assert!(!first.val_axis_hidden && first.val_axis_line_hidden);
+        assert_eq!(first.val_axis_tick_label_pos.as_deref(), Some("none"));
+        assert_eq!(first.val_axis_major_tick_mark, "none");
+        // With the second axis invisible both groups share one scale.
+        assert!(model([true, true]).val_axis_hidden);
+        assert!(!model([false, true]).val_axis_hidden);
+        assert!(model([false, true]).secondary_val_axis.unwrap().hidden);
     }
 
     #[test]

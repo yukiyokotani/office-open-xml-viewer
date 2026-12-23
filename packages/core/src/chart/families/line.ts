@@ -1,5 +1,6 @@
 // Classic line chart family.
 import { categoryNameLabel } from '../category-tick-label.js';
+import { dateOrder } from '../date-axis.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
 import type { ChartModel, ChartRect, ChartSeries } from '../../types/chart';
 
@@ -36,7 +37,7 @@ import { chartDataTableCategoryWidth, chartDataTableSlots, measureChartDataTable
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, displayUnitDivisor, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, catLabelsVisible, catLabelRotationRad } from '../shared/axis.js';
 import { categoryTrendlineAxis, drawSeriesTrendlines } from '../shared/trendline.js';
-import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
+import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, planValueAxisPair, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, drawDataLabelText, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { categorySlotFraction, categorySlots } from '../category-slots.js';
@@ -62,6 +63,7 @@ export function renderLineChart(
   chart = withPercentErrorBars(chart);
   const { x, y, w, h } = r;
   const cats = chartCategories(chart);
+  const pointOrder = chart.catAxisIsDate === true ? dateOrder(cats) : undefined;
   const isChartEx = chartModelIsChartEx(chart);
   const catsNumeric = chartCategoriesNumeric(chart);
   const n = cats.length; if (n === 0) return;
@@ -187,7 +189,7 @@ export function renderLineChart(
       return null;
     }
     return smoothCurveExtent(
-      classicLineRunIndices(series, n, dispBlanks, stackedBySeries[si])
+      classicLineRunIndices(series, n, dispBlanks, stackedBySeries[si], pointOrder)
         .map(run => run.map(ci => plotted(si, ci))),
       logBase,
     );
@@ -243,8 +245,8 @@ export function renderLineChart(
   // edge, so its length is the plot height. Null when there is no secondary axis.
   const secTickFontPx = Math.max(8, Math.min(11, h / 20));
   const secFontPx = chartTextFontSizePx(sec?.fontSizeHpt, ptToPx) ?? secTickFontPx;
-  const secScale = computeSecondaryAxis(
-    sec,
+  const planSecondaryScale = (axis: typeof sec, also: readonly number[]) => computeSecondaryAxis(
+    axis,
     chart.series,
     phEst / ptToPx,
     'y',
@@ -255,21 +257,25 @@ export function renderLineChart(
     (series, pointIndex, seriesIndex) => !stackedBySeries[seriesIndex]
       && series.values[pointIndex] == null
       ? null : plotted(seriesIndex, pointIndex),
-    secondaryCurveValues,
+    [...secondaryCurveValues, ...also],
     secondaryLabelLinePt(ctx, chart, sec, secFontPx, ptToPx),
   );
+  const planScales = (axisLenPt: number) => planValueAxisPair(
+    chart, sec, [dataMin, dataMax], percentExtent, [axisIsPercent, secondaryAxisIsPercent],
+    (axes, [low, high], beyond) => planValueAxis(
+      axes, low, high, axisLenPt, axisIsPercent, 'vertical', beyond, space.valLabelLinePt,
+    ),
+    planSecondaryScale,
+  );
+  const [provisionalPlan, provisionalSecScale] = planScales(phEst / ptToPx);
   // Right-edge gutter for the secondary tick labels + rotated title. Measured
   // with the SAME font/format the axis is drawn with so the reserve matches the
   // painted labels (mirrors the bar renderer). Zero when there is no secondary
   // axis, so `pad.r` is unchanged on the common single-axis path.
   const secSpace = secondaryAxisSpace(
-    ctx, chart, sec, sec && secScale && !sec.hidden && sec.tickLabelPos !== 'none'
-      ? secScale.majorLines.map(value => formatSecondaryValueAxisTick(chart, sec, value, secondaryAxisIsPercent)) : [],
+    ctx, chart, sec, sec && provisionalSecScale && !sec.hidden && sec.tickLabelPos !== 'none'
+      ? provisionalSecScale.majorLines.map(value => formatSecondaryValueAxisTick(chart, sec, value, secondaryAxisIsPercent)) : [],
     secFontPx, w, ptToPx,
-  );
-
-  const provisionalPlan = planValueAxis(
-    chart, dataMin, dataMax, phEst / ptToPx, axisIsPercent, 'vertical', percentExtent, space.valLabelLinePt,
   );
   const {
     px0, pw, valLabelMaxW, secLabelMaxW, secLabelBandW, secondaryW, valueAxis, valueRight, categorySides,
@@ -335,9 +341,7 @@ export function renderLineChart(
   // auto major unit, same model as the bar/column renderer). `planValueAxis`
   // folds in the CH6 major unit / logBase / orientation; with none set it is
   // byte-identical to the old `valueAxisScale` + linear `toY`.
-  const plan = planValueAxis(
-    chart, dataMin, dataMax, (ph + space.turnedExtraPx) / ptToPx, axisIsPercent, 'vertical', percentExtent, space.valLabelLinePt,
-  );
+  const [plan, secScale] = planScales((ph + space.turnedExtraPx) / ptToPx);
   if (plan.max - plan.min === 0) return;
 
   const toY = (v: number) => py0 + ph - plan.frac(v) * ph;
@@ -500,7 +504,7 @@ export function renderLineChart(
     // series when there is no secondary axis) map through the primary `toY`.
     const yOf = yMapFor(s);
     const smooth = s.smooth === true;
-    const runs: IndexedLinePoint[][] = classicLineRunIndices(s, n, dispBlanks, seriesStacked)
+    const runs: IndexedLinePoint[][] = classicLineRunIndices(s, n, dispBlanks, seriesStacked, pointOrder)
       .map(run => run.map(ci => ({ x: toX(ci), y: yOf(plotted(si, ci)), index: ci })));
     if (chartSeriesVariesByPoint(chart, si)) {
       paintWithin(ctx, valueRows, () => paintClassicVaryingLineSegments(

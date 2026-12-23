@@ -95,7 +95,7 @@ enum Token {
     NoteMarker,
     NoteReference(notes::Reference),
     /// A field Word evaluates for display, projected by the direct model only.
-    EvaluatedField(Box<direct_model::fields::Evaluated>),
+    EvaluatedField(std::rc::Rc<direct_model::fields::Evaluated>),
     /// An automatic note-number character inside note text (the DOCX
     /// `footnoteRef`/`endnoteRef`), projected by the direct model only.
     NoteNumber(notes::Kind),
