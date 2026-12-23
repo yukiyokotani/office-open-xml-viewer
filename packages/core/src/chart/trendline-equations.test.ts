@@ -64,6 +64,10 @@ describe('the label of a trendline', () => {
     ['linear', { labelFormatCode: '#,##0.0' }, A.map(value => value * 98765), 'y = 592,590.0x + 2,765,420.0'],
     ['linear', {}, A.map(value => value * 98765.4321), 'y = 592593x + 3E+06'],
     ['linear', {}, A.map(value => value / 9876543), 'y = 6E-07x + 3E-06'],
+    // Inferred: Office's text for a rate of zero.
+    ['power', {}, [5, 5, 5, 5, 5], 'y = 5x{0}'],
+    ['exp', {}, Array(7).fill(7.3), 'y = 7.3e{0x}'],
+    ['linear', {}, [1, 2, 3, 4, 5].map(value => value * 0.00015), 'y = 0.0002x'],
     // Rounding of the fit does not reach the format: the slope is 0.0000999….
     ['linear', {}, [1, 2, 3, 4, 5].map(value => value * 0.0001 + 7), 'y = 0.0001x + 7'],
     ['linear', r2, DOWN, 'y = -11.600x + 72.400|R² = 0.856'],
@@ -112,6 +116,33 @@ describe('the label of a trendline', () => {
     }
   });
 
+  it('shows no rounding of the fit beside years or dates', () => {
+    expect(label('linear', {}, [1.1, 2.3, 2.3, 1.1], { first: 2017 })).toBe('y = 1.7');
+    expect(label('linear', {}, [2017, 2018, 2019, 2020, 2021].map(x => x * 1.1), { first: 2017 })).toBe('y = 1.1x');
+    expect(label('linear', {}, Array(7).fill(1.1), {
+      catAxisIsDate: true, categories: Array.from({ length: 7 }, (_, index) => String(45000 + index)),
+    })).toBe('y = 1.1');
+  });
+
+  it('starts an equation wider than the chart at its edge', () => {
+    const { texts } = draw('poly', { order: 6, labelFontSizeHpt: 1500 }, [30, 45, 60, 25, 70, 55, 40, 65], { first: 1 });
+    expect(texts[0].text).toBe('y = ');
+    expect(texts[0].x).toBeGreaterThanOrEqual(0);
+    expect(texts[0].x).toBeLessThan(20);
+  });
+
+  it('keeps 7.5 pt from the top of the plot', () => {
+    const at = (value: number): number => draw('linear', {}, Array(5).fill(value)).texts[0].y;
+    // The end at 70 of 80 has room for the label, and the scale gives the top.
+    const top = at(40) - (at(40) - at(50)) * 4 + 9 * 1.2 / 2;
+    expect(at(80)).toBeCloseTo(top + 7.5, 6);
+  });
+
+  it('starts the lines of authored text at one place', () => {
+    const [first, second] = draw('linear', { labelText: 'A long line\nshort' }).texts;
+    expect(second.x).toBe(first.x);
+  });
+
   it('counts the x of a date axis in serials', () => {
     // PowerPoint shows 0.000 for the factor of case trend2-19.
     expect(label('exp', { labelFormatCode: '0.000' }, A, {
@@ -150,6 +181,13 @@ it('has no R² for values that are all alike, whatever their rounding', () => {
       expect(linearTrendlineStats([1, 2, 3, 4, 5, 6, 7], Array(7).fill(value), 5)!.rSquared).toBeNaN();
     }
   }
+});
+
+it('measures R² against the forced intercept', () => {
+  // Inferred for intercepts other than zero.
+  const stats = linearTrendlineStats([1, 2, 3], [11, 12, 14], 10)!;
+  expect(stats.slope).toBeCloseTo(17 / 14, 9);
+  expect(stats.rSquared).toBeCloseTo(17 ** 2 / 14 / 21, 9);
 });
 
 it('fits a forced intercept exactly far from zero', () => {

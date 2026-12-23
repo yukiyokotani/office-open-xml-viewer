@@ -14,7 +14,7 @@ export interface TrendlineLabelPlacement {
  *
  * An automatic label ends `margins.right` before the end of its line and is
  * centred on it. It keeps `margins.y` from the top of the plot, but may leave the
- * plot sideways up to the edge of the chart: the same in Excel, Word and
+ * plot sideways, up to about the edge of the chart: the same in Excel, Word and
  * PowerPoint (controls chart-2332-trendlabels, also for scatter charts and
  * reversed categories). The distance from the bottom of the plot is inferred, as
  * is the use for authored text and horizontal bars. Without an anchor the label

@@ -26,9 +26,9 @@ export interface TrendlineLabelContext {
 }
 
 
-/** From the text of an automatic label to the end of its line, and to the top of
- * the plot: the same in the Excel, Word and PowerPoint controls
- * chart-2332-trendlabels, whose text has 7 and 12 pt. */
+/** From the text of an automatic label to the end of its line (7 and 12 pt text),
+ * and to the top of the plot (7 pt only): the same in the Excel, Word and
+ * PowerPoint controls chart-2332-trendlabels. */
 const LABEL_MARGIN_PT = { x: 9, y: 7.5 };
 
 /** What a label says about a fitted line: a line is a polynomial of order 1. */
@@ -50,8 +50,10 @@ function trendlineNumber(raw: number, formatCode: string | null | undefined, reg
     const [digit, exponent] = value.toExponential(0).split('e');
     return `${digit}E${exponent[0]}${exponent.slice(1).padStart(2, '0')}`;
   }
-  const whole = Math.trunc(size).toString().length;
-  return formatChartVal(Number(value.toFixed(Math.max(0, 5 - whole))), regionalFormat);
+  const digits = Math.max(0, 5 - Math.trunc(size).toString().length);
+  // Shifted as text, so that 0.00015 rounds up.
+  const rounded = Number(`${Math.round(Number(`${size}e${digits}`))}e-${digits}`);
+  return formatChartVal(value < 0 ? -rounded : rounded, regionalFormat);
 }
 
 /** The lines of a generated label, worded like Office's (PowerPoint control
@@ -187,6 +189,9 @@ function drawTrendlineLabel(
     { right: LABEL_MARGIN_PT.x * ptToPx - insets.right, y: LABEL_MARGIN_PT.y * ptToPx - insets.top },
   );
   if (!placement) return;
+  // Raised text is not wrapped: a longer equation starts at the edge of the chart
+  // (no control has one).
+  if (rich && placement.automatic) placement.w = Math.max(placement.w, rotated.w);
 
   ctx.save();
   const centerX = placement.x + placement.w / 2;

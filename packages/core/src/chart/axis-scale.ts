@@ -637,9 +637,21 @@ export function linearTrendlineStats(
     slope = sxx === 0 ? 0 : (sxy - forcedIntercept * sx) / sxx;
     intercept = forcedIntercept;
   } else {
-    const denom = n * sxx - sx * sx;
-    slope = denom === 0 ? 0 : (n * sxy - sx * sy) / denom;
-    intercept = (sy - slope * sx) / n;
+    // Centred, so that years or dates leave no rounding of their own size.
+    const meanX = sx / n;
+    const meanY = sy / n;
+    let spread = 0, shared = 0, reach = 0, size = 0;
+    for (let i = 0; i < n; i++) {
+      const dx = xs[i] - meanX;
+      spread += dx * dx;
+      shared += dx * (ys[i] - meanY);
+      reach = Math.max(reach, Math.abs(dx));
+      size = Math.max(size, Math.abs(ys[i]));
+    }
+    slope = spread === 0 ? 0 : shared / spread;
+    // The label would show a slope that is only rounding, as 5E-17.
+    if (Math.abs(slope) * reach <= size * 1e-12) slope = 0;
+    intercept = meanY - slope * meanX;
   }
   // Office measures a forced intercept against that intercept, not the mean
   // (control chart-2332-trendlabels for 0; other intercepts are inferred).
