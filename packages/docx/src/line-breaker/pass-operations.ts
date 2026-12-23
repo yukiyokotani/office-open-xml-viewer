@@ -10,6 +10,7 @@ import { uax14SeamJoins } from './segment-builder.js';
 import { physicalDecimalAlignmentPoint } from './decimal-anchor.js';
 import { tabLineOrderModel } from './tabs.js';
 import { lineEndSpaceCharged, trailingSpaceSuffixWidth } from './atomic-units.js';
+import { holdsEastAsianText, justifiedShares, justifiedSharesApply, mayBreakBetween } from './justified-shares.js';
 import { textBreakOffsetAt, textBreakOffsets } from './text-break-window.js';
 import { candidateUnit, lineGapModel, type GapSegment } from './line-gaps.js';
 import { LineMeasurementAdapter } from './measurement-adapter.js';
@@ -38,6 +39,7 @@ import {
   WORD_RUBY_LINE_ASCENT,
   wordVerticalSingleLinePx,
   wordRunVerticalAlignRaisePt,
+  wordJustifiedLineShrink,
 } from '../layout/line-compatibility.js';
 import {
   type LayoutImageSeg,
@@ -1438,6 +1440,33 @@ function settleLineMarks(operationState: PassOperationState): void {
     hanging, punctuationOverhangs, 0, !mayHang).removedPx;
 }
 
+/** WORD_MODE15_JUSTIFIED_SHARES: move the overflow of a closed line into its
+ * marks and gaps; what its U+0020 give becomes the line's accepted
+ * compression. Returns false for a line of another rule. */
+function settleJustifiedShares(operationState: PassOperationState): boolean {
+  const { breakerState, scale, characterGrid, availW } = operationState;
+  const { currentLine } = breakerState;
+  if (!(breakerState.currentWidth > availW()) || !justifiedSharesApply(operationState)
+    || !holdsEastAsianText(currentLine)) return false;
+  const model = lineGapModel(currentLine.map((item) => gapSegment(operationState, item)), undefined, false);
+  const { capacity, gaps } = onDemandLineFacts(currentLine, scale, characterGrid);
+  const spaces = model.S - gaps;
+  const overflow = model.visibleWidthPx - availW();
+  const admittedPx = Math.max(breakerState.justifiedCompressionPx, breakerState.punctuationCompressionPx);
+  breakerState.justifiedCompressionPx = 0;
+  if (!(overflow > 0)) return true;
+  const { spacePx, mark } = onDemandLineEnd(currentLine, operationState.strAdvance);
+  const hangable = mark !== undefined && markMayHang(operationState, mark.segment,
+    String.fromCodePoint(mark.segment.text.codePointAt(mark.end)!), () => mark.end, lastCharacterOf(mark.segment.text.slice(0, mark.end)), () => undefined);
+  const hanging = hangable && overflow > wordJustifiedLineShrink({ spaces, marks: capacity - gaps, gaps }) + 1e-6 ? mark : undefined;
+  const taken = hanging ? overflow + spacePx - hanging.advancePx : hangable ? overflow : Math.min(admittedPx, overflow);
+  const { removedPx, spacesPx } = materializeOnDemandCompression(currentLine, taken, scale, characterGrid,
+    hanging, true, wordJustifiedLineShrink({ spaces, marks: 0, gaps: 0 }), !hangable);
+  breakerState.currentWidth -= removedPx;
+  breakerState.justifiedCompressionPx = spacesPx;
+  return true;
+}
+
 /** WORD_KINSOKU_TABLES library policy, the third part of
  * {@link kinsokuTablesUnsafe}: the line before the one about to close ends
  * at a boundary the tables forbid, read off the two lines as they closed by
@@ -1496,7 +1525,8 @@ export function performFlush(
     operationState.forcedPlacement(followingUnit);
   }
   materializeLatinSpaceCompression();
-  if (!performSettleMixedSpaces(operationState)) settleLineMarks(operationState);
+  const settledShares = settleJustifiedShares(operationState);
+  if (!settledShares && !performSettleMixedSpaces(operationState)) settleLineMarks(operationState);
   const emBoxMetrics = sizeTabOnlyLine(operationState);
   // WORD_TRAILING_BREAK_LINE_HEIGHT: a line that holds only its break.
   if (breakerState.breakCharacter && breakerState.currentLine.length === 0 && breakerState.lineHeight === 0) {
@@ -1654,11 +1684,13 @@ export function performFlush(
   const contracts = justifiedCompressionApplies(operationState);
   let compressionPx = breakerState.justifiedCompressionPx;
   let justifiedGapPlan = contracts && (!operationState.justifiedCompressionAdmissionOnly || compressionPx > 0)
-    ? lineGapModel(breakerState.currentLine.map(s => gapSegment(operationState, s)))
+    // (The automatic gaps of a WORD_MODE15_JUSTIFIED_SHARES line are settled.)
+    ? lineGapModel(breakerState.currentLine.map(s => settledShares && compressionPx > 0
+      ? { ...gapSegment(operationState, s), leadingGapPx: undefined } : gapSegment(operationState, s)))
     : undefined;
   const lineEnd = operationState.isJustified ? overflowingLineEnd(operationState, /[ \u3000]+$/u) : undefined;
   let hangingMarkPx = lineEnd && fitsLineWidth(lineEnd.overflowPx, lineEnd.hangingMarkPx) ? lineEnd.hangingMarkPx : 0;
-  if (hangingMarkPx > 0 && operationState.justifiedCompression === true && !operationState.baseRtl) {
+  if (hangingMarkPx > 0 && !settledShares && operationState.justifiedCompression === true && !operationState.baseRtl) {
     // WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND: in mode 15 the mark stays
     // inside where the line's spaces can take the whole overflow.
     const model = justifiedGapPlan ?? lineGapModel(breakerState.currentLine.map(s => gapSegment(operationState, s)));
@@ -2765,8 +2797,7 @@ export function justifiedCompressionApplies(state: Pick<PassOperationState,
   'justifiedCompression' | 'baseRtl' | 'widthPolicy' | 'characterGrid'>): boolean {
   return state.justifiedCompression === true && !state.baseRtl
     && state.widthPolicy === 'bounded'
-    && state.characterGrid?.type !== 'snapToChars'
-    && state.characterGrid?.type !== 'linesAndChars';
+    && state.characterGrid?.type !== 'snapToChars';
 }
 
 function contextualSpaceWidthPx(
@@ -2778,7 +2809,7 @@ function contextualSpaceWidthPx(
     + segLetterSpacingPx(segment, state.characterGrid, state.scale);
 }
 
-function gapSegment(state: Pick<PassOperationState, 'strAdvance' | 'scale' | 'characterGrid'
+export function gapSegment(state: Pick<PassOperationState, 'strAdvance' | 'scale' | 'characterGrid'
   | 'lineEndIdeographicSpaceHangs'>, segment: LayoutSeg): GapSegment {
   if ('text' in segment) {
     // §17.3.2.14 owns fixed-width fitText geometry and atomic wrapping.
@@ -2853,6 +2884,13 @@ function gapSegment(state: Pick<PassOperationState, 'strAdvance' | 'scale' | 'ch
   return { widthPx: segment.measuredWidth, spacePx: 0 };
 }
 
+/** The first `text` of `s` as a segment of its own, measured. */
+export function measuredPrefix(state: Pick<PassOperationState, 'strAdvance'>, s: LayoutTextSeg, text: string): LayoutTextSeg {
+  return {
+    ...s, ...RESET_SLICED_TEXT_MEASUREMENT, text, ...slicedTextMetadata(s, 0, text.length), measuredWidth: state.strAdvance(s, text),
+  };
+}
+
 /** WORD_JUSTIFIED_INTERWORD_COMPRESSION for a prefix of a breakable (CJK)
  * segment after the line's content: the overflow C the line keeps when the
  * prefix is admitted (0 when it fits naturally), or undefined when refused.
@@ -2867,10 +2905,7 @@ export function justifiedPrefixCompression(state: Pick<PassOperationState,
     breaker.justifiedGapModel = lineGapModel(breaker.currentLine.map(item => gapSegment(state, item)), undefined, false);
   }
   const previous = breaker.justifiedGapModel;
-  const candidate: LayoutTextSeg = {
-    ...s, ...RESET_SLICED_TEXT_MEASUREMENT, text: prefix,
-    ...slicedTextMetadata(s, 0, prefix.length), measuredWidth: state.strAdvance(s, prefix),
-  };
+  const candidate = measuredPrefix(state, s, prefix);
   const model = lineGapModel([gapSegment(state, candidate)], previous, false);
   const overflow = model.visibleWidthPx - state.availW();
   if (!(overflow > 0)) return 0;
@@ -2920,7 +2955,7 @@ function certifiedCapRefusalOverflow(state: Pick<PassOperationState,
       || segment.widthBalanceGridDeltaFactor !== undefined || segment.widthBalanceSpaceSequence
       || segment.widthBalanceSpaceAdjustmentPt !== undefined
       || condensedSpacingMayFloor(segment, state.characterGrid, state.scale)
-      || segment.text.includes('\u3000')
+      || hasCJKBreakOpportunity(segment.text)
       || !Number.isFinite(segment.measuredWidth) || segment.measuredWidth < 0) return undefined;
     const space = segment.text.indexOf(' ');
     if (space >= 0 && space !== segment.text.length - 1) return undefined;
@@ -2947,9 +2982,9 @@ function certifiedCapRefusalOverflow(state: Pick<PassOperationState,
 /** Admit the whole unit against the same natural gap model that layout uses
  * for paint. Advances are never shortened here; compression is line-owned. */
 export function fitJustifiedCompression(state: Pick<PassOperationState,
-  'justifiedCompression' | 'justifiedCompressionAdmissionOnly' | 'lineEndIdeographicSpaceHangs' | 'baseRtl' | 'widthPolicy' | 'characterGrid' | 'breakerState'
+  'justifiedCompression' | 'justifiedSharesApply' | 'justifiedCompressionAdmissionOnly' | 'baseRtl' | 'widthPolicy' | 'characterGrid' | 'breakerState'
   | 'segAdvance' | 'strAdvance' | 'availW' | 'textSegmentBox' | 'addToLine' | 'scale' | 'measurement' | 'flush'
-  | 'reservePrefixWork' | 'lineFit'>, first: LayoutTextSeg,
+  | 'reservePrefixWork' | 'lineFit' | 'kinsoku' | 'overflowPunct' | 'cjkClosingMarkHang' | 'lineEndIdeographicSpaceHangs'>, first: LayoutTextSeg,
   rawFirstBox?: ReturnType<PassOperationState['textSegmentBox']>,
   /** Ends the line before `first`, which leads the unit `pieces`, `width`
    * wide as it fits (its line-end U+0020 left out) and `piecesWidth`
@@ -2971,6 +3006,9 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
     ink: (segment) => inkAdvance(segment.text, state.segAdvance(segment),
       (end) => state.strAdvance(segment, segment.text.slice(0, end))),
   });
+  // East Asian text may end a line at any seam its marks allow.
+  const seam = !justifiedSharesApply(state) ? -1 : members.findIndex((member, index) => index > 0 && mayBreakBetween(state, members[index - 1]!, member));
+  if (seam > 0) members.length = seam;
   // Opaque successors stay with their own placement path. Ruby is itself an
   // opaque, measured text unit and participates without opening adjacent gaps.
   if (members.some(member => !('text' in member))) return false;
@@ -2978,7 +3016,9 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
   // Latin words only. A unit with an internal CJK break opportunity keeps the
   // ordinary breakable fit (issue #1660 controls: Word wraps the last ideograph
   // of a distributed CJK word instead of compressing the line's spaces).
+  // A distributed line with U+0020 follows WORD_MODE15_JUSTIFIED_SHARES.
   if (state.justifiedCompressionAdmissionOnly === true
+    && !(justifiedSharesApply(state) && breaker.currentLine.some((item) => 'text' in item && item.text.includes(' ')))
     && members.some(member => 'text' in member && hasCJKBreakOpportunity(member.text))) {
     // Record the refused unit as the refusal path below does, so its later
     // members are not collected again (linear in the unit length).
@@ -3028,7 +3068,14 @@ export function fitJustifiedCompression(state: Pick<PassOperationState,
     ? certifiedCapRefusalOverflow(state, first) : undefined;
   let overflow = refusedOverflow ?? 0;
   let factor: number | undefined;
-  if (refusedOverflow === undefined) {
+  const next = breaker.queue.at(members.length - 1);
+  const gapAfterPx = next && 'text' in next && isCjkBreakChar(next.text.codePointAt(0) ?? 0)
+    ? leadingAutoSpacePx(state, next) : 0;
+  const shares = refusedOverflow === undefined ? justifiedShares(state, members, gapAfterPx) : undefined;
+  if (shares !== undefined) {
+    overflow = shares.overflowPx;
+    factor = shares.admitted ? 0 : undefined;
+  } else if (refusedOverflow === undefined) {
     if (!breaker.justifiedGapModel || breaker.justifiedGapModel.segmentCount !== breaker.currentLine.length) {
       breaker.justifiedGapModel = lineGapModel(breaker.currentLine.map(s => gapSegment(state, s)), undefined, false);
     }

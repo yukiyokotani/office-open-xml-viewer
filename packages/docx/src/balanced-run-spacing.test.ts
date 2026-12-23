@@ -300,7 +300,7 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
     expect(long).toBeLessThan(5 * short);
   });
 
-  it('keeps single spacing and the quarter-em gap in vertical text', () => {
+  it('keeps single spacing in vertical text, in the automatic gap too', () => {
     const gapAndSpacing = (extra: Partial<LineLayoutEnvironment>) => buildSegments(
       [textRun('永', 1), textRun('H', 1, 'Em Face', { fontHint: undefined })],
       environment(true, { autoSpaceDE: true, ...extra }),
@@ -312,7 +312,7 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
       { verticalFrameLines: 'upright' as const, horizontalLineFlow: undefined },
       { verticalFrameLines: 'rotated' as const, horizontalLineFlow: undefined },
     ]) {
-      expect(gapAndSpacing(extra), JSON.stringify(extra)).toEqual([['永', 1, undefined], ['H', 1, 2.5]]);
+      expect(gapAndSpacing(extra), JSON.stringify(extra)).toEqual([['永', 1, undefined], ['H', 1, 2.75]]);
     }
     // Horizontal lines double both.
     expect(gapAndSpacing({})).toEqual([['永', 2, undefined], ['H', 1, 3]]);
@@ -338,16 +338,21 @@ describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH', () => {
     expect(lineTexts(47.9)).toEqual(['永永永', '永']);
   });
 
-  it('adds a quarter of the East Asian side\'s grid delta and doubled spacing to the automatic gap', () => {
-    const gap = (enabled: boolean, extra: Partial<LineLayoutEnvironment> = {}) => buildSegments(
-      [textRun('永', 1), textRun('H', 1, 'Em Face', { fontHint: undefined })],
+  it('adds a quarter of the grid delta and the spacing of the character before it to the automatic gap', () => {
+    const runs = [textRun('永', 1), textRun('H', 2, 'Em Face', { fontHint: undefined })];
+    const gap = (enabled: boolean, extra: Partial<LineLayoutEnvironment> = {}, latinFirst = false) => buildSegments(
+      latinFirst ? [...runs].reverse() : runs,
       environment(enabled, { autoSpaceDE: true, ...extra }),
     ).filter((segment): segment is LayoutTextSeg => 'text' in segment)
       .map((segment) => segment.autoSpaceBeforePt);
-    // (10 + 2) / 4 and (10 - 0.5 + 2) / 4; without the setting a quarter em.
+    // (10 + 2 * 1) / 4 and (10 - 0.5 + 2 * 1) / 4; without the setting the
+    // spacing counts once.
     expect(gap(true)).toEqual([undefined, 3]);
     expect(gap(true, { linesAndCharsDeltaPt: -0.5 })).toEqual([undefined, 2.875]);
-    expect(gap(false, { linesAndCharsDeltaPt: -0.5 })).toEqual([undefined, 2.5]);
+    expect(gap(false, { linesAndCharsDeltaPt: -0.5 })).toEqual([undefined, 2.625]);
+    // After a Latin letter: (10 + 2 * 2) / 4 and (10 + 2) / 4.
+    expect(gap(true, {}, true)).toEqual([undefined, 3.5]);
+    expect(gap(false, {}, true)).toEqual([undefined, 3]);
   });
 
   it('gives single-width characters half of the charSpace of a linesAndChars grid', () => {

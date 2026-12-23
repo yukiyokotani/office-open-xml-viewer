@@ -31,7 +31,7 @@ pub(crate) fn parse_table_styles_map(
 ) -> std::collections::HashMap<String, TableStyleElements> {
     use std::collections::HashMap;
     let mut map: HashMap<String, TableStyleElements> = HashMap::new();
-    let Ok(xml) = read_zip_string(archive, "xl/styles.xml") else {
+    let Ok(xml) = crate::styles::read_styles_part(archive) else {
         return map;
     };
     let Ok(doc) = parse_guarded(&xml) else {

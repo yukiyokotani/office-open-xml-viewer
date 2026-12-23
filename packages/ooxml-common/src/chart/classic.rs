@@ -3564,6 +3564,7 @@ pub(super) fn parse_classic_impl(
         // Pie/doughnut geometry (CH8) + chart text font faces (CH10).
         hole_size,
         first_slice_angle,
+        counter_clockwise: None,
         cat_axis_font_face,
         val_axis_font_face,
         cat_axis_title_font_face: cat_axis_title_face,

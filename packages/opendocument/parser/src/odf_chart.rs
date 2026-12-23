@@ -913,6 +913,11 @@ impl Reader<'_> {
             }
         }
         let secondary_y = self.axes(plot, primary, &mut model, data)?;
+        // §19.15 chart:circle and chart:ring: counter-clockwise unless the y axis is
+        // reversed. LibreOffice writes its own pies so.
+        if matches!(primary, "pie" | "doughnut") && model.val_axis_orientation.is_none() {
+            model.counter_clockwise = Some(true);
+        }
         self.series(
             plot,
             &plot_chain,
@@ -2526,6 +2531,31 @@ mod tests {
             [still(0), (Some(0), vec![(1, 17)])]
         );
         assert_eq!(read("ring", "rev", &last), [still(0), still(0)]);
+    }
+
+    #[test]
+    fn pies_run_counter_clockwise_unless_the_y_axis_is_reversed() {
+        let read = |class: &str, axis: &str, reversed: bool| {
+            let body = format!(
+                r##"<chart:chart chart:class="chart:{class}"><chart:plot-area>{axis}<chart:series chart:values-cell-range-address="Sheet1.B2:Sheet1.B3"/></chart:plot-area></chart:chart>"##
+            );
+            let styles = format!(
+                r##"<style:style style:name="A" style:family="chart"><style:chart-properties chart:reverse-direction="{reversed}"/></style:style>"##
+            );
+            let model = read_chart_document(&chart(&body, &styles), None, Some(&Fixed))
+                .unwrap()
+                .unwrap();
+            (model.counter_clockwise, model.first_slice_angle)
+        };
+        let y = r##"<chart:axis chart:dimension="y" chart:style-name="A"/>"##;
+        let x = r##"<chart:axis chart:dimension="x" chart:style-name="A"/>"##;
+        for class in ["circle", "ring"] {
+            assert_eq!(read(class, y, true), (None, Some(0)));
+            assert_eq!(read(class, y, false), (Some(true), Some(0)));
+            assert_eq!(read(class, x, true), (Some(true), Some(0)));
+            assert_eq!(read(class, "", false), (Some(true), Some(0)));
+        }
+        assert_eq!(read("bar", y, false), (None, None));
     }
 
     #[test]
