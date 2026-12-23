@@ -1,4 +1,5 @@
 // Classic bar chart family.
+import { categoryNameLabel, categoryTickLabeler } from '../category-tick-label.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
 import type { ChartDataLabelOverride, ChartDataPointOverride, ChartLabelBox, ChartModel, ChartRect, ChartSeries, SecondaryValueAxis } from '../../types/chart';
 import type { DataLabelRect } from '../data-label-layout.js';
@@ -39,7 +40,7 @@ import {
 import type { ChartFrame, ChartPad } from '../layout.js';
 import { planNumericValueAxis, finiteDataExtent } from '../axis-scale.js';
 import { axisLineWidthPx, resolveAxisLine, isCrossBetween } from '../axis-style.js';
-import { chartFormatSections, formatCategoryLabel, formatCategoryLabelText, localizedCategoryText, type ChartLabelSource, type ChartLabelText } from '../chart-number-format.js';
+import { chartFormatSections, formatCategoryLabel, localizedCategoryText, type ChartLabelSource, type ChartLabelText } from '../chart-number-format.js';
 import { categoryNumericAt, withDerivedHeldBreaks } from '../derived-category-labels.js';
 import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, fillSideLabelLines, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { elideToWidth } from '../text-elide.js';
@@ -278,6 +279,7 @@ function* paintBarChart(
   // Per label: a list a ChartEx delegate assembled from several sources keeps
   // each label's own provenance (derived-category-labels.ts).
   const catNumericAt = (index: number): boolean | undefined => categoryNumericAt(cats, catsNumeric, index);
+  const categoryLabelAt = categoryTickLabeler(chart, cats, catsNumeric);
   // A point label's category: the series' own entry, else the chart's, with
   // the provenance of whichever list supplied it.
   const pointCategoryText = (series: ChartSeries, index: number): ChartLabelSource => {
@@ -286,20 +288,11 @@ function* paintBarChart(
     // the separators its labels were generated with.
     if (own == null && primaryCategoryOwner && independentSeries.has(series)) {
       const numeric = sharedCategoriesNumeric(chart.categoriesNumeric, series);
-      return withDerivedHeldBreaks(chart.categories, index, {
-        text: localizedCategoryText(chart.categories[index] ?? '', categoryNumericAt(chart.categories, numeric, index), chart.regionalFormat),
-        heldBreaks: [],
-      });
+      return withDerivedHeldBreaks(chart.categories, index, categoryNameLabel(chart, series, chart.categories, index, categoryNumericAt(chart.categories, numeric, index)));
     }
     return own != null
-      ? withDerivedHeldBreaks(series.categories!, index, {
-        text: localizedCategoryText(own, categoryNumericAt(series.categories!, series.categoriesNumeric, index), chart.regionalFormat),
-        heldBreaks: [],
-      })
-      : withDerivedHeldBreaks(cats, index, {
-        text: localizedCategoryText(cats[index] ?? '', selectedCategoriesNumeric(primaryCategoryChart, cats, catNumericAt(index), series), primaryCategoryChart.regionalFormat),
-        heldBreaks: [],
-      });
+      ? withDerivedHeldBreaks(series.categories!, index, categoryNameLabel(chart, series, series.categories!, index, categoryNumericAt(series.categories!, series.categoriesNumeric, index)))
+      : withDerivedHeldBreaks(cats, index, categoryNameLabel(chart, series, cats, index, selectedCategoriesNumeric(primaryCategoryChart, cats, catNumericAt(index), series)));
   };
   const n = cats.length;
   const slots = categorySlots(chart, n);
@@ -636,10 +629,10 @@ function* paintBarChart(
       chart.catAxisFontBold ?? false,
       chart.catAxisFontItalic ?? false,
     );
-    for (const [categoryIndex, category] of cats.entries()) {
+    for (const categoryIndex of cats.keys()) {
       horizontalCategoryLabelTextW = Math.max(
         horizontalCategoryLabelTextW,
-        measureAuthoredTextWidth(ctx, formatCategoryLabel(category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex), chart.regionalFormat)),
+        measureAuthoredTextWidth(ctx, categoryLabelAt(categoryIndex).text),
       );
     }
     ctx.restore();
@@ -1237,17 +1230,10 @@ function* paintBarChart(
         chart.catAxisFontBold ?? false,
         chart.catAxisFontItalic ?? false,
       );
-      for (const [categoryIndex, category] of cats.entries()) {
+      for (const categoryIndex of cats.keys()) {
         // Wrapping gets the label with the positions of its generated group
         // separators, so a grouped number is not split at them.
-        const label = withDerivedHeldBreaks(cats, categoryIndex, formatCategoryLabelText(
-          category,
-          chart.catAxisFormatCode,
-          chart.date1904,
-          chartFormatSections(chart, 'catAxisFormat'),
-          catNumericAt(categoryIndex),
-          chart.regionalFormat,
-        ));
+        const label = withDerivedHeldBreaks(cats, categoryIndex, categoryLabelAt(categoryIndex));
         wrappedColumnCategories.push(wrapMeasuredText(
           ctx,
           label,
@@ -1259,7 +1245,7 @@ function* paintBarChart(
       const maxLines = Math.max(1, ...wrappedColumnCategories.map(lines => lines.length));
       if (maxLines > 1) innerCategoryExtraH = (maxLines - 1) * (wrapFontPx + 2);
       innerAuthoredExtraH = authoredExtraLinesHeight(
-        cats.map((category, categoryIndex) => formatCategoryLabel(category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex), chart.regionalFormat)),
+        cats.map((_, categoryIndex) => categoryLabelAt(categoryIndex).text),
         axisLabelLineHeightPx(wrapFontPx),
       );
     } else if (pw > 0 && ph > 0 && !tableOwnsCategoryLabels && !isH && !chart.catAxisHidden && catLabelsVisible(chart)) {
@@ -1271,8 +1257,8 @@ function* paintBarChart(
       const labels = dateAxisPlan
         ? dateAxisPlan.labelTicks.map(tick =>
           formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat))
-        : cats.map((category, categoryIndex) =>
-          formatCategoryLabel(category.toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex), chart.regionalFormat));
+        : cats.map((_, categoryIndex) =>
+          categoryLabelAt(categoryIndex).text);
       innerCategoryExtraH = authoredExtraLinesHeight(
         labels,
         axisLabelLineHeightPx(labelFontPx),
@@ -2636,10 +2622,10 @@ function* paintBarChart(
         fraction: tick.labelFraction,
         categoryIndex: -1,
       }))
-      : cats.map((category, categoryIndex) => ({
+      : cats.map((_, categoryIndex) => ({
         // §21.2.2.71: a category-axis numFmt formats numeric-serial categories
         // (e.g. dateAx serials → real dates). No-op for string categories.
-        raw: formatCategoryLabel(category.toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex), chart.regionalFormat),
+        raw: categoryLabelAt(categoryIndex).text,
         fraction: null,
         categoryIndex,
       }));

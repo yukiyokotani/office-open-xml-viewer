@@ -1,4 +1,5 @@
 // Classic chart data table helpers.
+import { categoryTickLabeler, linkedPointFormatCodes, primaryCategoryAxisFormat, sourceFormatCode } from '../category-tick-label.js';
 import { categorySlots } from '../category-slots.js';
 import type { CategorySlots } from '../category-slots.js';
 import type { ChartModel, ChartSeries } from '../../types/chart';
@@ -156,15 +157,23 @@ export function measureChartDataTable(
     .find(series => series.catFormatBuiltinId != null)?.catFormatBuiltinId;
   const categoriesNumeric = chartCategoriesNumeric(chart);
   const headerCategories = chartCategories(chart);
+  const pointFormats = linkedPointFormatCodes(chart, headerCategories, primaryCategoryAxisFormat(chart));
+  // Under an axis that is not linked to its source the header has the format
+  // of the axis (control category-formats, chart c15).
+  const axisLabelAt = chart.catAxisNumberFormat?.sourceLinked === false
+    ? categoryTickLabeler(chart, headerCategories, categoriesNumeric) : null;
   const headerLines = headerCategories.map((category, index) => {
     const numeric = category.trim() === '' ? Number.NaN : Number(category);
-    const localized = categoryBuiltinId != null && Number.isFinite(numeric)
+    // A point that repeats the source's format keeps its built-in id.
+    const pointFormat = pointFormats?.[index];
+    const own = pointFormat === seriesCategoryFormat ? null : pointFormat;
+    const localized = !axisLabelAt && !own && categoryBuiltinId != null && Number.isFinite(numeric)
       ? formatLocalizedExcelBuiltinDate(categoryBuiltinId, numeric, chart.date1904, chart.regionalFormat)
       : undefined;
     const label = localized !== undefined
       ? localized
-      : withDerivedHeldBreaks(headerCategories, index, formatCategoryLabelText(
-        category, categoryFormat, chart.date1904, categorySections,
+      : withDerivedHeldBreaks(headerCategories, index, axisLabelAt ? axisLabelAt(index) : formatCategoryLabelText(
+        category, own ? sourceFormatCode(own) : categoryFormat, chart.date1904, own ? undefined : categorySections,
         categoryNumericAt(headerCategories, categoriesNumeric, index),
         chart.regionalFormat,
       ));
