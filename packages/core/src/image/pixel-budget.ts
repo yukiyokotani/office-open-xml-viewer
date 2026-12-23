@@ -91,6 +91,20 @@ export const MAX_IMAGE_EFFECT_PIXEL_WORK = MAX_RASTER_SOURCE_PIXELS;
  */
 export const MAX_IMAGE_EFFECT_PASSES = MAX_IMAGE_EFFECT_PIXEL_WORK / MAX_IMAGE_EFFECT_BASE_PIXELS;
 
+/**
+ * Maximum Canvas path commands of one maximal metafile geometry record: up to
+ * 0x200000 points in at most 0x10000 closed sub-paths.
+ */
+export const MAX_METAFILE_PATH_COMMANDS = 0x200000 + 0x10000;
+
+/**
+ * Maximum clip work for one metafile playback, in Canvas path commands: four
+ * maximal paths' worth. A small file can cut or trace the same region many
+ * times over, so this work does not follow from the file's size. What each
+ * player charges is stated beside its clip code.
+ */
+export const MAX_METAFILE_CLIP_COMMANDS = 4 * MAX_METAFILE_PATH_COMMANDS;
+
 export type OoxmlDecodedImageLimitMetric =
   | 'image-dimension'
   | 'image-pixels'
