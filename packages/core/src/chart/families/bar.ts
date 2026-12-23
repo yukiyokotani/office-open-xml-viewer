@@ -1658,6 +1658,13 @@ export function renderBarChart(
     const clusterWidth = barW + (effective - 1) * clusterGap;
     return { barW, clusterGap, catStart: (categorySize - clusterWidth) / 2 };
   };
+  // Clustered horizontal bars stand from the first series at the bottom to the
+  // last at the top, as the categories do, and turn with reversed categories.
+  // Word, PowerPoint and Excel exports agree.
+  const clusterIndex = (group: readonly ChartSeries[], series: ChartSeries): number => {
+    const index = Math.max(0, group.indexOf(series));
+    return groupIsHorizontal(series) && !catRev ? group.length - 1 - index : index;
+  };
   type BarSeriesLinePoint = {
     categoryStart: number;
     categoryEnd: number;
@@ -1937,7 +1944,7 @@ export function renderBarChart(
         : 1;
       const posOffset = positiveOffsets.get(groupKey) ?? 0;
       const negOffset = negativeOffsets.get(groupKey) ?? 0;
-      const groupIndex = Math.max(0, group.indexOf(s));
+      const groupIndex = clusterIndex(group, s);
       const { barW, clusterGap, catStart } = clusterGeometry(group, categorySize);
       const valueY = secondary && secScale ? secScale.makeToY(py0, ph) : valY;
       // Clustered bars start where their category axis crosses the value axis.
@@ -2419,7 +2426,7 @@ export function renderBarChart(
   // the bars, so a clustered series' adornments remain centered on its bars.
   const barCategoryCenter = (series: ChartSeries, categoryIndex: number): number => {
     const group = barGroupFor(series);
-    const groupIndex = Math.max(0, group.indexOf(series));
+    const groupIndex = clusterIndex(group, series);
     const horizontal = groupIsHorizontal(series);
     const categorySize = categoryBandSize(categoryIndex, horizontal);
     const geometry = clusterGeometry(group, categorySize);
@@ -2432,7 +2439,7 @@ export function renderBarChart(
       return barCategoryCenter(series, index);
     }
     const group = barGroupFor(series);
-    const groupIndex = Math.max(0, group.indexOf(series));
+    const groupIndex = clusterIndex(group, series);
     const horizontal = groupIsHorizontal(series);
     const gap = categoryGap(horizontal);
     const geometry = clusterGeometry(group, gap);
