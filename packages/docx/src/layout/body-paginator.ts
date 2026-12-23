@@ -5595,16 +5595,17 @@ function* paginateBodyPassSteps(
         const fittedToStoryTables = storyTableFit?.key === storyTableKey ? storyTableFit : undefined;
         const requestAt = (
           availableBlockExtentPt: number,
-          // The room below a story table is the same on every page.
-          freshPageBlockExtentPt = fittedToStoryTables?.fit === 'below'
-            ? availableBlockExtentPt : freshPageExtent(state),
+          freshPageBlockExtentPt = freshPageExtent(state),
         ) => session.measureTable({
             input: block,
             location,
             unwrappedLocation: initialLocation,
             availableInlineExtentPt: location.availableBounds.widthPt,
             availableBlockExtentPt,
-            freshPageBlockExtentPt,
+            // The room below a story table is the same on every page. A row
+            // that such a table moved is not cut for the rest of this one.
+            freshPageBlockExtentPt: !fittedToStoryTables ? freshPageBlockExtentPt
+              : fittedToStoryTables.fit === 'below' ? availableBlockExtentPt : freshPageExtent(state),
             pageHasContent: state.flow.pageHasContent,
             // The page's own interval, not the fresh page's: a later page's
             // reserve may not be measured yet in this reserve pass.
