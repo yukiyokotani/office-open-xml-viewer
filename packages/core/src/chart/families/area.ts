@@ -398,7 +398,7 @@ export function renderAreaChart(
   // Value axis is vertical → length = plot height (axis-length-aware auto major unit). An
   // explicit `<c:valAx><c:majorUnit>` (§21.2.2.103) overrides the auto step.
   const areaPlan = planValueAxis(
-    chart, areaExtent.min, areaExtent.max, ph / ptToPx, axisIsPercent, 'vertical', percentExtent, space.valLabelLinePt,
+    chart, areaExtent.min, areaExtent.max, (ph + space.turnedExtraPx) / ptToPx, axisIsPercent, 'vertical', percentExtent, space.valLabelLinePt,
   );
 
   // crossBetween="between" (Office's default; ECMA-376 §21.2.2.32 leaves the

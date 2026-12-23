@@ -242,7 +242,7 @@ export function renderStockChart(
 
   paintPlotAreaFrame(ctx, chart, px0, py0, pw, ph, ptToPx, shapeRotationDeg);
 
-  const plan = planStock(ph);
+  const plan = planStock(ph + space.turnedExtraPx);
   if (plan.max - plan.min === 0) return;
   const toY = (v: number) => py0 + ph - plan.frac(v) * ph;
   const toYSecondary = secScale?.makeToY(py0, ph) ?? toY;

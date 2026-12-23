@@ -7,8 +7,8 @@ import {
 } from '../layout.js';
 import type { ChartLegendReserve, ChartPad, ChartTitleBand } from '../layout.js';
 import {
-  axisLabelBox, axisLabelPx, catLabelRotationRad, catLabelsVisible, categoryLabelDepth, categoryLabelReachPx, formatPrimaryValueAxisTick, frameBetweenLabels,
-  moveOuterAxisInsets, plotSideSpacePx, plotVerticalPads, primaryAxisTitleExtents, tickLabelBandPx, tickLabelGapPx,
+  axisLabelBox, axisLabelPx, catLabelsVisible, categoryLabelDepth, categoryLabelReachPx, formatPrimaryValueAxisTick, frameBetweenLabels,
+  fitTurnedLabelInsets, moveOuterAxisInsets, plotSideSpacePx, plotVerticalPads, primaryAxisTitleExtents, tickLabelBandPx, tickLabelGapPx, turnedLabelHangs,
   tickLabelWidthsPx, valueAxisPlacement, type ValueAxisPlan,
 } from './axis.js';
 import {
@@ -51,7 +51,7 @@ export function categoryPlotSpace(
   const topH = titleBand.bandH + legTopH;
   const turned = showsCategoryLabels && catBox ? categoryLabelDepth(
     ctx, chart, cats, catsNumeric, catFontPx, catBox.height * catFontPx,
-    h - topH - legBottomH - (axisTitles?.cat ?? 0),
+    h - topH - legBottomH - (axisTitles?.cat ?? 0), w,
   ) : undefined;
   const categoryBandH = turned ? tickLabelBandPx(catLabelGapPx, turned.depth, ptToPx) : 0;
   const dataTableGap = chartDataTableGap(chart, catFontPx, categoryBandH);
@@ -78,10 +78,12 @@ export function categoryPlotSpace(
     catLabelGapPx, valLabelGapPx: tickLabelGapPx(valBox, valFontPx, 'beside', ptToPx, chartExGaps[0]),
     catTitlePx: titleBands.catFontPx, valTitlePx: titleBands.valFontPx, axisTitles,
     hasDataTable, tableOwnsCategoryLabels, dataTableGap, dataTableBaseH,
-    heightPx: h - estimated.t - estimated.b,
+    heightPx: h - estimated.t - estimated.b + (turned?.extraPx ?? 0),
+    /** Height that turned labels take from an automatic plot, not from its scale. */
+    turnedExtraPx: chart.plotAreaManualLayout ? 0 : turned?.extraPx ?? 0,
     valLabelLinePt: showsValueLabels && valBox ? valBox.height * valFontPx / ptToPx : undefined,
-    /** Longest text of a turned category label in an automatic plot. */
-    turnedLabelMaxPx: chart.plotAreaManualLayout ? undefined : turned?.maxWidthPx,
+    /** Longest text of a turned category label, whose room an inner layout authors. */
+    turnedLabelMaxPx: chart.plotAreaManualLayout?.layoutTarget === 'inner' ? undefined : turned?.maxWidthPx,
     /** `edges`: the axes and their labels stand at the left and bottom edge of the
      *  plot whatever the file says. `drawnFontPx` is the size of the painted
      *  value labels. */
@@ -106,12 +108,11 @@ export function categoryPlotSpace(
       const topExtraH = Math.max(
         authoredExtraLinesHeight(labels, axisLabelLineHeightPx(drawnFontPx)), sec.extraLinesH,
       ) / 2;
-      const turnedDateTicks = catLabelRotationRad(chart) !== 0
-        ? chartDateAxisPlan(chart, cats, undefined, dateLabelFraction(ctx, chart, cats, catFontPx, w * 0.7)) : null;
-      const reach = catBox && showsCategoryLabels
-        ? categoryLabelReachPx(ctx, chart, cats, catsNumeric, catFontPx, w, {
-          above: categoryLabelsAbove, maxWidthPx: turned?.maxWidthPx ?? Infinity, dateTicks: turnedDateTicks?.majorTicks,
-        }) : undefined;
+      const reach = catBox && showsCategoryLabels ? categoryLabelReachPx(ctx, chart, cats, catsNumeric, catFontPx, w) : undefined;
+      const hangs = turned && turnedLabelHangs(ctx, chart, cats, catsNumeric, catFontPx, w, {
+        above: categoryLabelsAbove, maxWidthPx: turned.maxWidthPx,
+        planDates: axisPx => chartDateAxisPlan(chart, cats, undefined, dateLabelFraction(ctx, chart, cats, catFontPx, axisPx)),
+      });
       const valGapPx = tickLabelGapPx(valBox, drawnFontPx, 'beside', ptToPx, chartExGaps[0]);
       const side = (width: number): { band: number; inside: number } => ({
         band: showsValueLabels ? tickLabelBandPx(valGapPx, width, ptToPx) : 0,
@@ -134,7 +135,7 @@ export function categoryPlotSpace(
               { ...(valueAxis.labelsFar ? {} : side(valueW)), title: valueRight ? 0 : axisTitles.val },
               valueAxis.labelsFar ? { ...side(valueW), title: valueRight ? axisTitles.val : 0 }
                 : { band: secBandW, title: sec.title },
-            ], { reach });
+            ], { reach, hangs, hangSize: w - legLeftW - legRightW });
             pad.l = legLeftW + Math.max(left.labels + left.title, dataTableHeaderW);
             pad.r = legRightW + right.labels + right.title;
           }
@@ -143,7 +144,7 @@ export function categoryPlotSpace(
             catAxisHidden: chart.catAxisHidden,
             valLabelWidth: valueW,
             valLabelFontPx: drawnFontPx,
-            catLabelFontPx: catFontPx * (catBox?.height ?? 1),
+            catLabelFontPx: turned?.depth ?? catFontPx * (catBox?.height ?? 1),
             valLabelGapPx: valGapPx,
             catLabelGapPx,
             outerTextMarginPx: AXIS_OUTER_TEXT_MARGIN_PT * ptToPx,
@@ -154,6 +155,7 @@ export function categoryPlotSpace(
             valLabelExtraTopPx: topExtraH,
           });
           moveOuterAxisInsets(manualOuterInsets, valueRight, categoryLabelsAbove, titleBands.catBandH);
+          if (hangs) fitTurnedLabelInsets(manualOuterInsets, hangs, (chart.plotAreaManualLayout?.w ?? 1) * w);
           return computeChartFrame(chart, x, y, w, h, ptToPx, {
             titleBand, legendReserve: leg, pad, honorPlotAreaManualLayout: true,
             manualOuterInsets: edges ? undefined : manualOuterInsets,

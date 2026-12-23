@@ -15,12 +15,13 @@ function draw(over: Partial<ChartModel>): { labels: Label[]; plot: { left: numbe
   let plot = [0, 0, 0, 0], at = { x: 0, y: 0, turn: 0 };
   const saved: (typeof at)[] = [];
   const state: Record<string, unknown> = { font: `${FONT}px sans-serif`, textAlign: 'start' };
-  const width = (text: string): number => text.length * parseFloat(/([\d.]+)px/.exec(String(state.font))![1]) / 2;
+  const size = (): number => parseFloat(/([\d.]+)px/.exec(String(state.font))![1]);
+  const width = (text: string): number => text.length * size() / 2;
   const place = (x: number, y: number): Point => [
     at.x + x * Math.cos(at.turn) - y * Math.sin(at.turn), at.y + x * Math.sin(at.turn) + y * Math.cos(at.turn),
   ];
   const calls: Record<string, unknown> = {
-    measureText: (text: string) => ({ width: width(text), fontBoundingBoxAscent: 9, fontBoundingBoxDescent: 2 }),
+    measureText: (text: string) => ({ width: width(text), fontBoundingBoxAscent: size() * 0.9, fontBoundingBoxDescent: size() * 0.3 }),
     getLineDash: () => [], save: () => { saved.push(at); }, restore: () => { at = saved.pop()!; },
     translate: (x: number, y: number) => { const [px, py] = place(x, y); at = { ...at, x: px, y: py }; },
     rotate: (angle: number) => { at = { ...at, turn: at.turn + angle }; },
@@ -59,7 +60,7 @@ describe('category labels with an angle', () => {
         const [near, far] = degrees > 0 ? [start, end] : [end, start];
         expect(near[0]).toBeCloseTo(slot(drawn, [0, 3, 4][index]), 6);
         expect(near[1]).toBeGreaterThan(drawn.plot.bottom);
-        expect(near[1]).toBeLessThan(drawn.plot.bottom + FONT);
+        expect(near[1]).toBeLessThan(drawn.plot.bottom + 1.3 * FONT);
         expect(far[1]).toBeGreaterThan(near[1]);
         expect(far[1]).toBeLessThan(H);
       });
@@ -74,7 +75,7 @@ describe('category labels with an angle', () => {
         const [near, far] = degrees > 0 ? [end, start] : [start, end];
         expect(near[0]).toBeCloseTo(slot(drawn, 3), 6);
         expect(near[1]).toBeLessThan(drawn.plot.top);
-        expect(near[1]).toBeGreaterThan(drawn.plot.top - FONT);
+        expect(near[1]).toBeGreaterThan(drawn.plot.top - 1.3 * FONT);
         expect(far[1]).toBeLessThan(near[1]);
         expect(far[1]).toBeGreaterThan(0);
       }
@@ -109,7 +110,7 @@ describe('category labels with an angle', () => {
   });
 
   it('take room beside the plot on the side they hang to only', () => {
-    const [flat, right, left] = [0, 20, -20].map(degrees => draw({ ...angle(degrees), categories: ['Echo five A', 'B', 'C', 'D', 'Echo five E'] }).plot);
+    const [flat, right, left] = [0, 20, -20].map(degrees => draw({ ...angle(degrees), categories: ['Echo five and six A', 'B', 'C', 'D', 'Echo five and six E'] }).plot);
     expect(right.left).toBeCloseTo(flat.left, 6);
     expect(right.right).toBeLessThan(flat.right - 10);
     expect(left.right).toBeCloseTo(flat.right, 6);
@@ -118,6 +119,8 @@ describe('category labels with an angle', () => {
   it('take no more room for a name than its shortened text', () => {
     const [long, longer] = [60, 120].map(length => draw({ ...angle(45), categories: Array(5).fill('n'.repeat(length)) }).plot);
     expect(longer.right).toBeCloseTo(long.right, 6);
+    const end = draw({ ...angle(45), categories: Array(5).fill('n'.repeat(120)) }).labels.filter(entry => entry.text.startsWith('n')).at(-1)!.end[0];
+    expect(end).toBeGreaterThan(W - 6.1 - 2 * FONT);
     expect(longer.bottom).toBeCloseTo(long.bottom, 6);
   });
 
@@ -132,6 +135,116 @@ describe('category labels with an angle', () => {
   it.each(['line', 'clusteredBar', 'area'])('%s: upright lines of a name need no height for its breaks', (chartType) => {
     const [one, two] = ['Delta', 'Del\nta'].map(name => draw({ chartType, ...angle(90), categories: ['A long name', 'B', 'C', name, 'E'] }).plot);
     expect(two.bottom).toBeCloseTo(one.bottom, 6);
+  });
+
+  it('use the margin beside the plot before the plot shrinks', () => {
+    const [flat, turned] = [0, 45].map(degrees => draw({ ...angle(degrees), categories: ['A', 'B', 'C', 'D', 'Echo five'] }).plot);
+    expect(turned.right).toBeCloseTo(flat.right, 6);
+    // Then the label ends 6.1 pt before the edge, half a line across it included.
+    const { labels } = draw({ ...angle(20), categories: ['A', 'B', 'C', 'D', 'Echo five and six and seven'] });
+    const end = labels.find(entry => entry.text.startsWith('Echo'))!.end[0];
+    expect(end + Math.sin(20 * Math.PI / 180) * FONT * 1.2 / 2).toBeCloseTo(W - 6.1, 6);
+  });
+
+  it('stand with their nearest corner as far from the axis as a flat label', () => {
+    // The gap and the edge margin of a flat label hold here too.
+    for (const chartType of ['line', 'clusteredBar', 'area', 'stock']) {
+      const near = [20, 45, 90].map((degrees) => {
+        const { labels, plot } = draw({ chartType, ...angle(degrees) });
+        return labels.find(entry => entry.text === 'Charlie three')!.start[1] - Math.cos(degrees * Math.PI / 180) * FONT * 1.2 / 2 - plot.bottom;
+      });
+      expect(near[1]).toBeCloseTo(near[0], 6);
+      expect(near[2]).toBeCloseTo(near[0], 6);
+    }
+  });
+
+  it.each(['line', 'clusteredBar', 'area', 'stock'])('%s: keep the value steps of flat labels', (chartType) => {
+    const steps = (degrees: number, over = {}): string[] => draw({
+      ...over, chartType, ...angle(degrees), valMin: undefined, valMax: undefined, categories: Array(5).fill('n'.repeat(80)), valAxisFontSizeHpt: 1600,
+    } as unknown as Partial<ChartModel>).labels.map(entry => entry.text).filter(text => /^\d+$/.test(text));
+    expect(steps(90)).toEqual(steps(0));
+    // An authored plot keeps its height.
+    for (const h of [0.15, 0.2, 0.3, 0.4]) {
+      const inner = { plotAreaManualLayout: { xMode: 'edge', yMode: 'edge', x: 0.1, y: 0.1, w: 0.8, h, layoutTarget: 'inner' } };
+      expect(steps(90, inner)).toEqual(steps(0, inner));
+    }
+  });
+
+  it('are shortened to the same depth at any angle', () => {
+    for (const degrees of [45, 70, 90, -45]) {
+      const names = draw({ ...angle(degrees), categories: Array(5).fill('n'.repeat(80)) }).labels.filter(entry => entry.text.startsWith('n'));
+      const depth = Math.abs(names[0].end[1] - names[0].start[1]) + Math.cos(degrees * Math.PI / 180) * FONT * 1.2 / 2;
+      expect(depth).toBeLessThanOrEqual(H * 0.4 + 1e-6);
+      expect(depth).toBeGreaterThan(H * 0.4 - 2 * FONT);
+    }
+  });
+
+  const inside = (over: Partial<ChartModel>): void => {
+    const { labels } = draw(over);
+    const turned = labels.filter(entry => Math.abs(entry.end[1] - entry.start[1]) > 1);
+    expect(turned.length).toBeGreaterThan(1);
+    for (const [x, y] of turned.flatMap(entry => [entry.start, entry.end])) {
+      expect(x).toBeGreaterThan(0);
+      expect(x).toBeLessThan(W);
+      expect(y).toBeGreaterThan(0);
+      expect(y).toBeLessThan(H);
+    }
+  };
+  describe.each(['line', 'area', 'clusteredBar', 'stock'])('%s: end inside the chart', (chartType) => {
+    it.each([45, -45, 90])('at %i degrees', (degrees) => {
+      const base = { chartType, ...angle(degrees) };
+      const names = { categories: [1, 2, 3, 4, 5].map(n => `Category number ${n}`) };
+      inside({ ...base, categories: Array.from({ length: 20 }, (_, day) => String(45_000 + day)), categoriesNumeric: true, catAxisIsDate: true,
+        catAxisFormatCode: 'yyyy-mm-dd yyyy', series: [1, 2, 3].map(value => ({ name: 'S', color: '0000AA', values: Array(20).fill(value) })) as unknown as ChartSeries[] });
+      const layout = { xMode: 'edge', yMode: 'edge', x: 0.02, y: 0.05, w: 0.96, h: 0.92 };
+      // Stock charts take an outer layout for an inner one, also with flat labels.
+      for (const layoutTarget of chartType === 'stock' ? [] : ['outer', undefined]) {
+        inside({ ...base, ...names, plotAreaManualLayout: { ...layout, layoutTarget } } as unknown as Partial<ChartModel>);
+      }
+      if (chartType !== 'stock') {
+        inside({ ...base, categories: ['Category number 1 with a name', 'B', 'C', 'D', 'E with a longer name too'], plotAreaManualLayout: layout } as unknown as Partial<ChartModel>);
+      }
+      for (const catAxisLabelAlignment of ['l', 'r']) inside({ ...base, ...names, catAxisLabelAlignment } as Partial<ChartModel>);
+      const oneLong = { ...base, categories: ['A', 'B', 'C', 'D', 'Category number 5'] };
+      inside({ ...oneLong, catAxisOrientation: 'maxMin' });
+      inside({ ...oneLong, catAxisCrossBetween: 'midCat' });
+      inside({ ...oneLong, catAxisTickLabelSkip: 4 });
+      if (chartType !== 'stock') inside({ ...names, ...base, catAxisCrosses: 'max' });
+    });
+  });
+
+  it.each(['line', 'clusteredBar'])('%s: use the room up to a legend or an axis title', (chartType) => {
+    const last = { chartType, ...angle(45) };
+    const toLegend = [['A', 'B', 'C', 'D'], ['A']].map((others) => {
+      const { labels } = draw({ ...last, categories: [...others, 'Category number 1234567'], showLegend: true, legendPos: 'r' } as Partial<ChartModel>);
+      return labels.find(entry => entry.text === 'S0')!.start[0] - labels.find(entry => entry.text.startsWith('Category'))!.end[0];
+    });
+    expect(toLegend[0]).toBeGreaterThan(0);
+    expect(toLegend[1]).toBeCloseTo(toLegend[0], 6);
+    // Room to the left of the plot counts from the edge of the chart, title included.
+    const left = (over: Partial<ChartModel>): number => draw({
+      ...last, ...angle(-45), categories: ['Category number 1 with a name', 'B', 'C', 'D', 'E'], ...over,
+    }).plot.left;
+    expect(left({ valAxisTitle: 'Title' })).toBeCloseTo(left({}), 6);
+  });
+
+  it('leave the plot more than a third of the width', () => {
+    const { plot } = draw({ ...angle(90), catAxisCrossBetween: 'midCat', categories: Array(2).fill('n\n'.repeat(60)) });
+    expect(plot.right - plot.left).toBeGreaterThan(W * 0.35);
+  });
+
+  it('take no room for names that are not drawn, nor on the other side above the plot', () => {
+    const last = { categories: ['A', 'B', 'C', 'Category number 4', 'E'] };
+    const right = (over: Partial<ChartModel>): number => draw({ ...last, ...over }).plot.right;
+    expect(right({ ...angle(45), catAxisTickLabelSkip: 4 })).toBeCloseTo(right(angle(0)), 6);
+    expect(right({ ...angle(45), catAxisCrosses: 'max' })).toBeCloseTo(right({ ...angle(0), catAxisCrosses: 'max' }), 6);
+  });
+
+  it('take room beside the plot for all lines of a name', () => {
+    const over = { ...angle(90), catAxisCrossBetween: 'midCat' };
+    const [one, three] = ['E', 'E\nF\nG'].map(name => draw({ ...over, categories: ['A', 'B', 'C', 'D', name] }).plot);
+    expect(three.right).toBeCloseTo(W - 6.1 - 3 * FONT * 1.2 / 2, 6);
+    expect(one.right).toBeGreaterThan(three.right);
   });
 
   it('hang below the floor of a 3-D chart the same way', () => {
