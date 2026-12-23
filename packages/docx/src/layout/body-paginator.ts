@@ -682,13 +682,6 @@ function activeBlockEndPt(state: BodyPaginationState): number {
     : Math.min(region.blockEndPt, region.blockStartPt + state.balanceTargetPt);
 }
 
-/** The extent of the column the flow takes next on this page, if any. */
-function nextColumnBlockExtentPt(state: BodyPaginationState): number | undefined {
-  const columnIndex = followingColumnIndex(state.flow);
-  if (columnIndex === undefined) return undefined;
-  return activeBlockEndPt({ ...state, flow: { ...state.flow, columnIndex } }) - activeRegion(state).blockStartPt;
-}
-
 function acquisitionLocation(state: BodyPaginationState): BodyAcquisitionLocation {
   const region = activeRegion(state);
   const columnIndexes = region.columnIndexes
@@ -4852,14 +4845,14 @@ function* paginateBodyPassSteps(
         // WORD_KEEP_NEXT_SPLIT: the keep set does not fit here, and moves
         // unless this paragraph, its last member that can be cut, is.
         let keepNextCut = false;
-        // What the lines cut off need below them in their column: the kept
-        // paragraphs and the start of the next one.
-        let keptAfterCutPt = 0;
         // Only a covered-page drain can leave the first usable body band
         // of this paragraph partially occupied by its own deferred note.
+        // WORD_KEEP_NEXT_SPLIT judges the lines left over in the next column
+        // of the page as it judges a whole paragraph.
         if (block.keepNext && (cursor.resumedAfterDeferredNote
           ? pageCanGainSpaceByRelocating()
-          : cursor.boundary === null && state.flow.pageHasContent)) {
+          : (cursor.boundary === null || (compat.keepNextSplit !== 'none' && region.writingMode === 'horizontal-tb'))
+            && state.flow.pageHasContent)) {
           let keepSetExtentPt = acquired.blockExtentPt;
           // `word-vertical-section-upright-block-table`: the wrapped
           // drawings the keep set's paragraphs anchor, not committed yet: an
@@ -5120,7 +5113,6 @@ function* paginateBodyPassSteps(
           ) {
             keepNextCut = cutsKeptParagraphs && !startsFreshPage
               && !block.keepLines && acquired.fragmentation.kind === 'splittable' && acquired.layout.lines.length > 1;
-            keptAfterCutPt = keepSetAdmissionPt + terminalFreshExtraPt - acquired.blockExtentPt;
             if (!keepNextCut) {
               yield* commitTransition(
                 startsFreshPage
@@ -5369,20 +5361,11 @@ function* paginateBodyPassSteps(
           return { selected, notePlans };
         };
         let { selected, notePlans } = selectFragment(acquired);
-        if (keepNextCut && selected.fragment) {
-          let movesWhole = false;
-          if (selected.nextCursor === null) {
-            // All of it fits, but not what it is kept with.
-            if (compat.keepNextSplit === 'last-lines') {
-              ({ selected, notePlans } = selectFragment(acquired, acquired.layout.lines.length - 1));
-            } else movesWhole = true;
-          }
-          // The next column of this page may be shorter than a fresh page:
-          // lines cut off there would stand without what they are kept with.
-          const nextColumnExtentPt = nextColumnBlockExtentPt(state);
-          if (movesWhole || (selected.fragment && selected.nextCursor && nextColumnExtentPt !== undefined
-            && !atMostWithinLayoutPrecision(
-              acquired.blockExtentPt - selected.fragment.advancePt + keptAfterCutPt, nextColumnExtentPt))) {
+        if (keepNextCut && selected.fragment && selected.nextCursor === null) {
+          // All of it fits, but not what it is kept with.
+          if (compat.keepNextSplit === 'last-lines') {
+            ({ selected, notePlans } = selectFragment(acquired, acquired.layout.lines.length - 1));
+          } else {
             yield* commitTransition(advanceColumnOrPage(state.flow, 'overflow'), entryIndex, true);
             continue;
           }
