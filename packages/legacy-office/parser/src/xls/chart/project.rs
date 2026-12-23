@@ -1273,7 +1273,7 @@ pub(crate) fn project_bounded(
             };
             let percent = labels.show_percent;
             let default = usize::from(labels.show_val || percent);
-            let text = raw.label_texts.get(&(key, u16::MAX)).copied();
+            let text = raw.label_texts.get(&(key, u16::MAX)).cloned();
             let text = text.unwrap_or_default();
             labels.format_code = palette.label_code(
                 text.format.or(group.label_formats[default]),
@@ -1281,6 +1281,7 @@ pub(crate) fn project_bounded(
                 percent,
             );
             labels.position = text.position.map(str::to_owned);
+            labels.separator = text.separator;
             let label_font = |font: Option<u16>| {
                 let font = font.and_then(|index| palette.font(raw, index));
                 charge(budget, font.as_ref().map_or(0, |font| font.name.len()))?;
@@ -1312,8 +1313,11 @@ pub(crate) fn project_bounded(
                 };
                 let position = text.position.map(str::to_owned);
                 let font = label_font(text.font.filter(|_| text.font != series_font))?;
+                let separator = text.separator.clone();
+                let separator = separator.filter(|text| labels.separator.as_ref() != Some(text));
                 if code.is_none()
                     && font.is_none()
+                    && separator.is_none()
                     && (position.is_none() || position == labels.position)
                 {
                     continue;
@@ -1328,6 +1332,7 @@ pub(crate) fn project_bounded(
                     idx: point.into(),
                     format_code: code,
                     position,
+                    separator,
                     ..ChartDataLabelOverride::default()
                 };
                 if let Some(font) = font {

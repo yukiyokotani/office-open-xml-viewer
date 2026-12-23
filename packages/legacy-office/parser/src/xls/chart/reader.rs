@@ -70,6 +70,7 @@ mod id {
     pub const LABEL: u16 = 0x0204;
     pub const BOOL_ERR: u16 = 0x0205;
     pub const CAT_LAB: u16 = 0x0856;
+    pub const DATA_LAB_EXT_CONTENTS: u16 = 0x086b;
     pub const CRT_LAYOUT12: u16 = 0x089d;
     pub const CRT_LAYOUT12A: u16 = 0x08a7;
     pub const CRT_ML_FRT: u16 = 0x089e;
@@ -417,12 +418,14 @@ pub(crate) enum Cached {
 }
 
 /// The Text of a data label.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct LabelText {
     pub format: Option<NumberFormat>,
     pub font: Option<u16>,
     /// Text.dlp as ST_DLblPos, `None` for the default of the chart type.
     pub position: Option<&'static str>,
+    /// DataLabExtContents.rgchSep, `None` for the automatic separator.
+    pub separator: Option<String>,
 }
 
 /// Text.dlp (MS-XLS 2.4.324). 0 is the default of the chart type. 0xA is a
@@ -495,6 +498,7 @@ struct Block {
     link_target: Option<(u16, u16)>,
     number_format: Option<NumberFormat>,
     label_position: Option<&'static str>,
+    label_separator: Option<String>,
     text: Option<String>,
     /// The checksum of CrtLayout12 (2.4.66) for a Text. While one opens, its
     /// parent holds the part of the Text record.
@@ -519,6 +523,7 @@ impl Block {
             link_target: None,
             number_format: None,
             label_position: None,
+            label_separator: None,
             text: None,
             text_checksum: 0,
             layout: None,
@@ -925,6 +930,21 @@ pub(crate) fn read(
                 }
                 if let Some(block) = stack.last_mut() {
                     block.text = Some(text);
+                }
+            }
+            id::DATA_LAB_EXT_CONTENTS => {
+                // An empty rgchSep (2.4.76) has no flag byte, and Excel then
+                // joins the parts as for an automatic separator.
+                let separator = record.data.get(14..).unwrap_or_default();
+                if u16_at(separator, 0)? > 0 {
+                    let text = long_string(separator)?;
+                    text_bytes = text_bytes.saturating_add(text.len());
+                    if text_bytes > MAX_TEXT_BYTES {
+                        return Err(crate::rejection::resource("chart text budget exceeded"));
+                    }
+                    if let Some(block) = stack.last_mut() {
+                        block.label_separator = Some(text);
+                    }
                 }
             }
             id::OBJECT_LINK => {
@@ -1351,6 +1371,7 @@ fn finish_block(
                         format: block.number_format,
                         font: block.font,
                         position: block.label_position,
+                        separator: block.label_separator.take(),
                     },
                 );
             }

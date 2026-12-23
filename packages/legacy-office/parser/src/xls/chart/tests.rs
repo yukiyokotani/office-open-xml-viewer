@@ -1586,6 +1586,50 @@ fn bubble_groups_take_their_size_settings() {
     assert_eq!(settings([40, 2, 2]), (None, None, None));
 }
 
+/// DataLabExtContents (2.4.76) rgchSep of the label's Text.
+#[test]
+fn data_labels_take_the_separator_of_their_text() {
+    let model = |series: Option<&str>, point: Option<&str>| {
+        let mut owned = formatted_chart([None, None]);
+        let at = owned.iter().position(|r| r.0 == 0x1007).unwrap();
+        owned.insert(at, record(0x100c, u16s(&[0x11])));
+        let text = |target, separator: &str| {
+            let mut data = u16s(&[0x086b, 0, 0, 0, 0, 0, 6]);
+            let units: Vec<u16> = separator.encode_utf16().collect();
+            data.extend((units.len() as u16).to_le_bytes());
+            // No flag byte follows an empty string (XLUnicodeStringMin2).
+            if !units.is_empty() {
+                data.push(1);
+                data.extend(u16s(&units));
+            }
+            let mut text = label_text(target, (false, 0));
+            text.insert(4, record(0x086b, data));
+            text
+        };
+        let mut texts = Vec::new();
+        texts.extend(series.into_iter().flat_map(|s| text(u16::MAX, s)));
+        texts.extend(point.into_iter().flat_map(|s| text(1, s)));
+        let at = owned.iter().position(|r| r.0 == 0x1065).unwrap() - 1;
+        owned.splice(at..at, texts);
+        let model = project_formats(&owned, &|_| None);
+        let series = &model.series[0];
+        let point = series.data_label_overrides.as_ref().map(|overrides| {
+            assert_eq!((overrides.len(), overrides[0].idx), (1, 1));
+            overrides[0].separator.clone().unwrap()
+        });
+        let labels = series.series_data_labels.as_ref().unwrap();
+        (labels.separator.clone(), point)
+    };
+    let text = |text: &str| Some(text.to_owned());
+    assert_eq!(model(Some("\n"), None), (text("\n"), None));
+    assert_eq!(model(Some("\u{3001}"), None), (text("\u{3001}"), None));
+    // Empty is automatic.
+    assert_eq!(model(Some(""), None), (None, None));
+    assert_eq!(model(None, None), (None, None));
+    assert_eq!(model(Some("\n"), Some("\n")), (text("\n"), None));
+    assert_eq!(model(Some("\n"), Some("; ")), (text("\n"), text("; ")));
+}
+
 /// The labels of 64 points name one FORMAT record of 64 KiB. The copies count
 /// against the budget one by one, not when all of them are made.
 #[test]
