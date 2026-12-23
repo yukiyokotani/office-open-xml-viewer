@@ -1,6 +1,9 @@
 // Synthetic, redistributable Office binary fixtures for reader integration tests.
 export interface BinaryNoteFixture { cp: number; text: string; automatic?: boolean }
-export function buildDocFixture(options: { text?: string; paragraphProperties?: Uint8Array; characterProperties?: Uint8Array; formattingRuns?: readonly { end: number; properties: Uint8Array }[]; paragraphMarks?: readonly { end: number; properties: Uint8Array }[]; numbering?: { definitions: Uint8Array; definitionHeaderBytes: number; overrides: Uint8Array }; fonts?: readonly { name: string; charset: number }[]; data?: Uint8Array; defaultTabTwips?: number; sectionProperties?: Uint8Array | readonly Uint8Array[]; sectionEnds?: readonly number[]; floatingAnchors?: Uint8Array; drawingGroupData?: Uint8Array; headers?: readonly string[]; footnotes?: readonly BinaryNoteFixture[]; endnotes?: readonly BinaryNoteFixture[]; noteSeparators?: readonly [string, string, string, string, string, string]; comments?: string; facingPages?: boolean; lockedHeaderFields?: boolean; splitPgBreakAndParaMark?: boolean } = {}): Uint8Array {
+/** One font table entry (MS-DOC 2.9.82 FFN); `ffid` is its FFID byte. */
+export interface BinaryFontFixture { name: string; charset: number; ffid?: number; panose?: Uint8Array; codePages?: number; alternate?: string }
+
+export function buildDocFixture(options: { text?: string; paragraphProperties?: Uint8Array; characterProperties?: Uint8Array; formattingRuns?: readonly { end: number; properties: Uint8Array }[]; paragraphMarks?: readonly { end: number; properties: Uint8Array }[]; numbering?: { definitions: Uint8Array; definitionHeaderBytes: number; overrides: Uint8Array }; fonts?: readonly BinaryFontFixture[]; data?: Uint8Array; defaultTabTwips?: number; sectionProperties?: Uint8Array | readonly Uint8Array[]; sectionEnds?: readonly number[]; floatingAnchors?: Uint8Array; drawingGroupData?: Uint8Array; headers?: readonly string[]; footnotes?: readonly BinaryNoteFixture[]; endnotes?: readonly BinaryNoteFixture[]; noteSeparators?: readonly [string, string, string, string, string, string]; comments?: string; facingPages?: boolean; lockedHeaderFields?: boolean; splitPgBreakAndParaMark?: boolean } = {}): Uint8Array {
   const text = options.text ?? 'Hello 日本語\rSecond paragraph';
   const sectionEnds = options.sectionEnds ?? [text.length];
   if (options.headers && options.headers.length !== sectionEnds.length * 6) throw new Error('Expected six header/footer variants per section');
@@ -188,10 +191,15 @@ export function buildDocFixture(options: { text?: string; paragraphProperties?: 
   const fontTable = concat(little16(fonts.length), little16(0), ...fonts.map(font => {
     if (!font.name || font.name.includes('\u0000')) throw new Error('Invalid synthetic font name');
     if (!Number.isInteger(font.charset) || font.charset < 0 || font.charset > 255) throw new Error('Invalid synthetic font charset');
-    if (39 + (font.name.length + 1) * 2 > 255) throw new Error('Synthetic font name is too long');
-    const name = concat(...Array.from({ length: font.name.length }, (_, index) => little16(font.name.charCodeAt(index))), little16(0));
+    const names = `${font.name}\0${font.alternate === undefined ? '' : `${font.alternate}\0`}`;
+    if (39 + names.length * 2 > 255) throw new Error('Synthetic font name is too long');
+    const name = concat(...Array.from({ length: names.length }, (_, index) => little16(names.charCodeAt(index))));
     const record = new Uint8Array(39 + name.length);
+    record[0] = font.ffid ?? 0;
     record[3] = font.charset;
+    if (font.alternate !== undefined) record[4] = font.name.length + 1;
+    record.set(font.panose ?? [], 5);
+    new DataView(record.buffer).setUint32(31, font.codePages ?? 0, true);
     record.set(name, 39);
     return concat(new Uint8Array([record.length]), record);
   }));

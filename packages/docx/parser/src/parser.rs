@@ -1503,6 +1503,8 @@ fn load_document_parse_environment(zip: &mut Zip) -> DocumentParseEnvironment {
             let root = settings.root_element();
             display_background_shape = bool_prop(root, "displayBackgroundShape").unwrap_or(false);
             color_scheme_mapping = page_background::ColorSchemeMapping::parse(root);
+            style_map.keeps_space_of_same_style_in_tables =
+                keeps_space_of_same_style_in_tables(root, document_settings.as_ref());
         }
     }
 
@@ -5640,6 +5642,22 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         east_asian_default_font: false,
         wp_justification,
     })
+}
+
+/// ECMA-376 Part 4 §14.8.3.2 w:allowSpaceOfSameStyleInTable: contextualSpacing
+/// "shall always be ignored for paragraphs in table cells". Word does so before
+/// compatibility mode 15 and ignores the setting in that mode: Windows Word
+/// exports of one document with and without it in the modes 11, 14 and 15 and
+/// without a mode. A paragraph outside the table keeps its contextualSpacing
+/// also towards the table.
+fn keeps_space_of_same_style_in_tables(
+    settings: roxmltree::Node,
+    parsed: Option<&crate::types::DocumentSettings>,
+) -> bool {
+    let mode = parsed.and_then(|settings| settings.compatibility_mode);
+    let setting = child_w(settings, "compat")
+        .and_then(|compat| bool_prop(compat, "allowSpaceOfSameStyleInTable"));
+    setting == Some(true) && mode.is_none_or(|mode| mode < 15)
 }
 
 /// Find the first main-document relationship whose Type ends in
@@ -20548,8 +20566,8 @@ fn parse_table_cell(
     );
     for child in cell_children {
         match child.tag_name().name() {
-            "p" => content.push(CellElement::Paragraph(Box::new(
-                parse_paragraph_cond_at_depth_with_diagnostics(
+            "p" => {
+                let mut paragraph = parse_paragraph_cond_at_depth_with_diagnostics(
                     child,
                     style_map,
                     num_map,
@@ -20566,8 +20584,12 @@ fn parse_table_cell(
                     // A cell paragraph may carry its row's frame; no Word
                     // control measured cancellation there.
                     false,
-                ),
-            ))),
+                );
+                if style_map.keeps_space_of_same_style_in_tables {
+                    paragraph.contextual_spacing = false;
+                }
+                content.push(CellElement::Paragraph(Box::new(paragraph)));
+            }
             // A nested table resolves its OWN table style + conditional
             // formatting; the outer cell's `cond` does not propagate into it.
             //
@@ -26198,6 +26220,70 @@ mod theme_cs_tests {
             writer.finish().unwrap();
         }
         parse_from_bytes(&bytes).expect("package parses")
+    }
+
+    /// Part 4 §14.8.3.2, by compatibility mode; outside the table nothing changes.
+    #[test]
+    fn allow_space_of_same_style_in_table_ends_contextual_spacing_in_cells() {
+        let w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        let p = "<w:p><w:pPr><w:contextualSpacing/></w:pPr></w:p>";
+        let nested = format!("<w:tbl><w:tr><w:tc>{p}</w:tc></w:tr></w:tbl>");
+        let document = format!(
+            r#"<w:document xmlns:w="{w}"><w:body>{p}<w:tbl><w:tr><w:tc>{p}{nested}{p}</w:tc></w:tr></w:tbl>{p}</w:body></w:document>"#
+        );
+        fn in_cells(table: &DocTable, flags: &mut Vec<bool>) {
+            for element in &table.rows[0].cells[0].content {
+                match element {
+                    CellElement::Paragraph(paragraph) => flags.push(paragraph.contextual_spacing),
+                    CellElement::Table(table) => in_cells(table, flags),
+                }
+            }
+        }
+        let mode = |mode: u32| {
+            format!(
+                r#"<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/>"#
+            )
+        };
+        let on = "<w:allowSpaceOfSameStyleInTable/>";
+        for (compat, expected) in [
+            (String::new(), true),
+            (mode(11), true),
+            (
+                r#"<w:allowSpaceOfSameStyleInTable w:val="0"/>"#.to_string(),
+                true,
+            ),
+            (on.to_string(), false),
+            (on.to_string() + &mode(11), false),
+            (on.to_string() + &mode(14), false),
+            (on.to_string() + &mode(15), true),
+        ] {
+            let mut bytes = Vec::new();
+            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut bytes));
+            write_test_content_types(&mut writer);
+            let settings =
+                format!(r#"<w:settings xmlns:w="{w}"><w:compat>{compat}</w:compat></w:settings>"#);
+            for (path, xml) in [
+                ("word/document.xml", &document),
+                ("word/settings.xml", &settings),
+            ] {
+                writer
+                    .start_file(path, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                std::io::Write::write_all(&mut writer, xml.as_bytes()).unwrap();
+            }
+            writer.finish().unwrap();
+            let parsed = parse_from_bytes(&bytes).expect("package parses");
+            let (mut outside, mut inside) = (Vec::new(), Vec::new());
+            for element in &parsed.body {
+                match element {
+                    BodyElement::Paragraph(paragraph) => outside.push(paragraph.contextual_spacing),
+                    BodyElement::Table(table) => in_cells(table, &mut inside),
+                    _ => {}
+                }
+            }
+            assert_eq!(outside, [true, true], "{compat}");
+            assert_eq!(inside, [expected; 3], "{compat}");
+        }
     }
 
     #[test]

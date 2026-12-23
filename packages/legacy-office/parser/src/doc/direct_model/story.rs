@@ -177,6 +177,9 @@ pub(super) fn project(
             }
         };
         let mut paragraph = direct.paragraph;
+        if table_depth != 0 && formatting.space_of_same_style_in_tables {
+            paragraph.contextual_spacing = false;
+        }
         let anchorless = direct
             .native_frame
             .as_ref()
