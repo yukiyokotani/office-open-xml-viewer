@@ -7503,6 +7503,49 @@ describe('bar chart authored layout and fills', () => {
     },
   );
 
+  describe('value labels beside a second category axis', () => {
+    const axis = { min: 0, max: 100, title: null, hidden: false, lineHidden: false, majorTickMark: 'none', fontSizeHpt: 1000 };
+    /** Text heights of the primary and of the secondary labels, from the top. */
+    const labelHeights = (h: number, crosses: string, primary: object, secondary: object = {}): number[][] => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'clusteredBar', categories: ['Primary A'], valMin: 0, valMax: 100, valAxisFormatCode: '0" p"',
+        catAxisTitle: 'First title',
+        series: [series({ values: [100] }), series({ values: [100], useSecondaryAxis: true })],
+        secondaryValAxis: { ...axis, formatCode: '0" s"', ...secondary },
+        secondaryCatAxis: { ...axis, crosses, title: 'Second title' },
+        ...primary,
+      }), { ...RECT, h }, 1);
+      return [' p', ' s'].map(suffix =>
+        rec.texts.filter(call => call.text.endsWith(suffix)).map(call => call.y).sort((a, b) => a - b));
+    };
+    const least = (at: number[]): number => Math.min(...at.slice(1).map((y, index) => y - at[index]));
+
+    it('stay apart in low charts, on either axis alone', () => {
+      for (let h = 150; h <= 260; h += 5) {
+        expect(least(labelHeights(h, 'autoZero', { valAxisFontSizeHpt: 1000 }, { hidden: true })[0])).toBeGreaterThanOrEqual(8.9);
+        expect(least(labelHeights(h, 'autoZero', { valAxisHidden: true })[1])).toBeGreaterThanOrEqual(8.9);
+      }
+    });
+
+    it('stay apart when one of them has two lines', () => {
+      const primary = { valAxisFontSizeHpt: 1000, valAxisFormatCode: '[<10]0" p";[<15]0" p\nextra";0" p"' };
+      // Heights where only the steps of the taller plot would bring them close.
+      for (const [crosses, h] of [['max', 180], ['max', 195], ['autoZero', 190], ['autoZero', 205]] as const) {
+        expect(least(labelHeights(h, crosses, primary)[0])).toBeGreaterThanOrEqual(8.9);
+      }
+    });
+
+    it('follow the height of an authored plot', () => {
+      const primary = (h: number): object => ({
+        valAxisFontSizeHpt: 1000,
+        plotAreaManualLayout: { layoutTarget: 'inner', x: 0.2, y: 0.1, w: 0.6, h, xMode: 'edge', yMode: 'edge' },
+      });
+      expect(labelHeights(320, 'autoZero', primary(0.25))[0].length)
+        .toBeLessThan(labelHeights(320, 'autoZero', primary(0.6))[0].length);
+    });
+  });
+
   it.each([['max', 160], ['max', 176], ['autoZero', 220]] as const)(
     'keeps the value steps of the plot without a second category axis (crosses %s, %d px high)', (crosses, h) => {
       const axis = { min: 0, max: 100, title: null, hidden: false, lineHidden: false, majorTickMark: 'none' };

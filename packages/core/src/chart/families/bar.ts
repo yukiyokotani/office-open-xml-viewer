@@ -1237,6 +1237,8 @@ export function renderBarChart(
       ph = Math.max(1, ph - innerReserveH);
       if (categoryLabelsAbove) py0 += innerReserveH;
     }
+    // An authored inner plot leaves these lines to the axis and title below them.
+    const unreservedLabelsH = manualInner && !hasDataTable && !categoryLabelsAbove ? innerReserveH : 0;
 
     const dataTableWidth = chartDataTableCategoryWidth(
       // Without the margin outside the labels.
@@ -1271,6 +1273,7 @@ export function renderBarChart(
       catLabelRotation, wrappedColumnCategories, innerAuthoredExtraH, interiorCategoryOverflowH,
       dataTableGap, dataTableWidth, dataTableLayout, secFontPx, secLabelBandW,
       valLabelMaxW, secLabelMaxW, categorySides, categoryLabelsAbove, categoryLabelsRight, categoryLabelsInside, padB,
+      unreservedLabelsH, valueLabelTopExtraH,
     };
   };
 
@@ -1279,11 +1282,11 @@ export function renderBarChart(
   // category axis (control chart-2332-trend3). The same for its title is
   // inferred: one chart, close to the limit. Library policy: an authored plot
   // beside such an axis, and one whose labels would stand closer than 0.9 of
-  // their font size (0.96 in the controls), plan for their own height.
+  // their font size (0.92 in chart-2332-turned), plan for their own height.
   let layout = resolvePlotLayout(basePlotHeight);
   if (visibleSecondaryCat && layout.ph > 0) {
     const crowded = (lines: readonly number[] | undefined, fontPx: number): boolean =>
-      layout.ph < 0.9 * fontPx * ((lines?.length ?? 0) - 1);
+      layout.ph < (0.9 * fontPx + layout.valueLabelTopExtraH) * ((lines?.length ?? 0) - 1);
     if (layout.frame.plotAreaManualLayoutApplied
       || (showsValueLabels && crowded(layout.plan.majorLines, valAxLabelFontPx))
       || (sec && !sec.hidden && crowded(layout.secScale?.majorLines, layout.secFontPx))) layout = resolvePlotLayout(layout.ph);
@@ -1293,6 +1296,7 @@ export function renderBarChart(
     catLabelRotation, wrappedColumnCategories, innerAuthoredExtraH, interiorCategoryOverflowH,
     dataTableGap, dataTableWidth, dataTableLayout, secFontPx, secLabelBandW,
     valLabelMaxW, secLabelMaxW, categorySides, categoryLabelsAbove, categoryLabelsRight, categoryLabelsInside, padB,
+    unreservedLabelsH,
   } = layout;
   const {
     secondaryCrossing, secondaryCrossingSide, secondaryAxisSide, secondaryStacked,
@@ -2975,7 +2979,7 @@ export function renderBarChart(
   // The primary bottom labels, table and title keep this band, even for an
   // authored plot. A stacked secondary rule stands `secondaryRuleLiftH` higher.
   const primaryBottomBandEnd = py0 + Math.max(frame.plotRect.ph, ph)
-    + (padB - legBottomH) + attachedBottomBandH
+    + (padB - legBottomH) + attachedBottomBandH + unreservedLabelsH
     + (frame.plotAreaManualLayoutApplied ? interiorCategoryOverflowH : 0);
   if (visibleSecondaryCat && secondaryCategoriesScale) {
     const titleAbove = secondaryAxisSide === 'top';

@@ -285,6 +285,17 @@ describe('two category axes at the bottom', () => {
     expect(y + 320 / 6).toBeLessThan(320);
   });
 
+  it('leave room for wrapped labels below an authored inner plot', () => {
+    const between = (names: string[]): number => {
+      const [first, second] = rules('nextTo', {
+        ...titled, categories: names,
+        plotAreaManualLayout: { layoutTarget: 'inner', x: 0.1, y: 0.05, w: 0.8, h: 0.5, xMode: 'edge', yMode: 'edge' },
+      });
+      return second - first;
+    };
+    expect(between(['A', 'A long name that takes several lines here', 'C'])).toBeGreaterThan(between(['A', 'B', 'C']) + 10);
+  });
+
   it('keep the first title between them around a data table', () => {
     const texts: Record<string, number> = {};
     const [, second] = rules('nextTo', {
