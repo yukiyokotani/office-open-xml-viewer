@@ -39,7 +39,7 @@ function lineCount(variant: Variant, widthTwips: number) {
       bold: variant.bold, kerning: kerning(variant),
     })),
     environment: {
-      compatibilityMode: variant.compatibilityMode,
+      __eastAsianDefaultFont: true, compatibilityMode: variant.compatibilityMode,
       ...(variant.characterSpacingControl
         ? { characterSpacingControl: variant.characterSpacingControl } : {}),
       enableOpenTypeFeatures: variant.enableOpenTypeFeatures,
@@ -59,7 +59,7 @@ const inScope = VARIANTS.filter((variant) => variant.outOfScope === null);
 beforeAll(() => setMixedSpaceSummaryAssertions(true));
 afterAll(() => setMixedSpaceSummaryAssertions(false));
 const BIZ = { ascii: 'BIZ UDGothic', eastAsia: 'BIZ UDGothic', sizePt: 8.5, bold: true } as const;
-const MODE_14 = { compatibilityMode: 14, characterSpacingControl: 'compressPunctuation' } as const;
+const MODE_14 = { __eastAsianDefaultFont: true, compatibilityMode: 14, characterSpacingControl: 'compressPunctuation' } as const;
 
 describe('WORD_COMPRESSED_SPACE_LINE_FIT controls', () => {
   it('covers every measured cell exactly once', () => {
@@ -269,6 +269,22 @@ describe('WORD_LINE_END_PUNCTUATION_OVERHANG on mixed lines', () => {
     // The two single spaces give 0.28pt each.
     expect(keeps('o o  o o', 0.5)).toBe(true);
     expect(keeps('o o  o o', 0.6)).toBe(false);
+  });
+
+  // WORD_LATIN_LINE_END_ROOM
+  it('narrows the spaces of a Latin line only with an East Asian default font or w:wpJustification', () => {
+    const line = (environment: object, bandPt: number) => layoutStubParagraph({
+      runs: [{ ascii: 'Arial', eastAsia: 'Meiryo', sizePt: 10, bold: true, text: 'o o o o o' }],
+      environment: { ...MODE_14, ...environment }, bandPt, justification: 'left',
+    })[0]!.map((segment) => segment.text).join('').trimEnd();
+    const natural = layoutStubParagraph({
+      runs: [{ ascii: 'Arial', eastAsia: 'Meiryo', sizePt: 10, bold: true, text: 'o o o o o' }],
+      environment: MODE_14, bandPt: 1000, justification: 'left',
+    })[0]!.reduce((sum, segment) => sum + segment.width, 0);
+    expect(line({}, natural - 0.5)).toBe('o o o o o');
+    expect(line({ __eastAsianDefaultFont: false }, natural - 0.5)).toBe('o o o o');
+    expect(line({ __eastAsianDefaultFont: false }, natural)).toBe('o o o o o');
+    expect(line({ __eastAsianDefaultFont: false, __wpJustification: true }, natural - 0.5)).toBe('o o o o o');
   });
 
   it('keeps a Latin word directly after an ideograph while its first letter is inside', () => {

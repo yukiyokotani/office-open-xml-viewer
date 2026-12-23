@@ -283,8 +283,9 @@ describe('glued units and hyphen breaks', () => {
 
   it('breaks ordinary hyphenated text at its hyphen on a fresh line', () => {
     // No glue character: the word moves down and breaks at its hyphen there
-    // rather than between letters (the full stop hangs, §17.3.1.21).
-    expect(lines(['lead non-s', 'entence', '.'], 120)).toEqual(['lead ', 'non-', 'sentence.']);
+    // rather than between letters. The full stop does not fit there, nor does
+    // it hang (WORD_LATIN_LINE_END_ROOM).
+    expect(lines(['lead non-s', 'entence', '.'], 120)).toEqual(['lead ', 'non-', 'sentence', '.']);
   });
 
   it('ends a glued unit split at its hyphen there', () => {
