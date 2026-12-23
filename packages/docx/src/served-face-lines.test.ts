@@ -277,6 +277,19 @@ describe('application-registered families', () => {
     expect(second!.record).not.toBe(first!.record);
   });
 
+  it('are read again when the page rewrites a metric of a loaded face', () => {
+    const faces = [latin(), kana()];
+    const record = () => appRegisteredFaces(set(...faces), ['App JP'])[0]!.record;
+    let known = record();
+    for (const metric of ['ascentOverride', 'descentOverride', 'lineGapOverride', 'sizeAdjust']) {
+      Object.assign(faces[0]!, { [metric]: '130%' });
+      const next = record();
+      expect(next, metric).not.toBe(known);
+      expect(record(), metric).toBe(next);
+      known = next;
+    }
+  });
+
   it('keep a line for the later documents only once it was measured', async () => {
     const faces = set(latin(), kana());
     const page = stubDocument(faces);
