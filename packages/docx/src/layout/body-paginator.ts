@@ -256,7 +256,8 @@ type FlowMark = Readonly<{
 /** The live page is laid out again, from its start or from `mark`, with a
  * changed set of tables placed ahead of the flow
  * (`word-vertical-section-upright-block-table`,
- * `word-text-table-earlier-line-push`). */
+ * `word-text-table-earlier-line-push`), or with a run of kept paragraphs
+ * that moves whole (`word-keep-next-split`). */
 class PinnedTablePageReplay extends Error {
   constructor(readonly mark?: FlowMark) {
     super('Pinned table page replay');
@@ -2274,6 +2275,7 @@ function* paginateBodyPassSteps(
     uprightReplayPending = false;
     if (replay) throw new PinnedTablePageReplay();
   };
+  let settleAwaitedCutBeforeColumnClose = (): void => {};
   const commitTransition = function* (
     transition: ReturnType<typeof applyAuthoredBreak>,
     nextEntryIndex: number,
@@ -2288,6 +2290,7 @@ function* paginateBodyPassSteps(
     const previousPageIndex = state.flow.pageIndex;
     if (transition.state.pageIndex !== previousPageIndex
       || transition.events.some((event) => event.type === 'next-column' || event.type === 'begin-section')) {
+      settleAwaitedCutBeforeColumnClose();
       settleTextTablesBeforeColumnClose();
     }
     if (transition.state.pageIndex !== previousPageIndex) {
@@ -4080,6 +4083,28 @@ function* paginateBodyPassSteps(
       (entry.kind === 'adjacent-table-group' ? entry.tables.some((table) => table.textAnchoredFloatingTable)
         : entry.kind === 'body-block' && entry.block.kind === 'table' && entry.block.textAnchoredFloatingTable)
         ? index : last), -1);
+  // WORD_KEEP_NEXT_SPLIT: whether a kept paragraph is cut is decided once,
+  // where the flow reaches it, by the admission, floats and notes it meets
+  // there. The paragraphs kept above it stay in expectation of that cut.
+  // Where the column ends before the paragraph has a line in it, none of
+  // them is cut, and the page is laid out again with these paragraphs moving
+  // on as a whole. Each does so at most once per column.
+  let awaitedCut: Readonly<{ flowDomainId: string; keptAbove: readonly string[]; cutEntryIndex: number }> | null = null;
+  const movesWholeWithNext = new Set<string>();
+  const keptRunKey = (entryIndex: number): string => `${acquisitionLocation(state).flowDomainId}\u0000${entryIndex}`;
+  const awaitCut = (entryIndex: number, cutEntryIndex: number): void => {
+    const { flowDomainId } = acquisitionLocation(state);
+    awaitedCut = Object.freeze({
+      flowDomainId, cutEntryIndex,
+      keptAbove: [...(awaitedCut?.flowDomainId === flowDomainId ? awaitedCut.keptAbove : []), keptRunKey(entryIndex)],
+    });
+  };
+  settleAwaitedCutBeforeColumnClose = () => {
+    if (awaitedCut?.flowDomainId !== acquisitionLocation(state).flowDomainId) return;
+    awaitedCut.keptAbove.forEach((key) => movesWholeWithNext.add(key));
+    awaitedCut = null;
+    throw new PinnedTablePageReplay();
+  };
   /** Takes the mark before `block` on a page that holds nothing but body
    * text and floats. */
   const markFlow = (entryIndex: number, block: BodyParagraphSourceInput): void => {
@@ -4863,7 +4888,8 @@ function* paginateBodyPassSteps(
           let startsFreshPage = false;
           // Measured in horizontal text only.
           const cutsKeptParagraphs = compat.keepNextSplit !== 'none' && !collectsKeepSetDrawings;
-          let laterMemberCut = false;
+          const awaitsLaterCut = cutsKeptParagraphs && canRecoverOnPage && !movesWholeWithNext.has(keptRunKey(entryIndex));
+          let laterCutEntryIndex: number | undefined;
           let bridgeSuccessor = wordEmptyKeepNextBridgesSuccessor({
             keepNext: block.keepNext,
             inkless: block.inkless === true,
@@ -4980,18 +5006,18 @@ function* paginateBodyPassSteps(
               };
               if (following.startsFreshRegion) terminalStartsFreshRegion = true;
             }
-            if (cutsKeptParagraphs && !keepSetBlockedByDeferral && nextBlock.kind === 'paragraph'
+            if (awaitsLaterCut && !keepSetBlockedByDeferral && nextBlock.kind === 'paragraph'
               && nextBlock.keepNext && !nextBlock.keepLines && !nextBlock.textFrameMember) {
               const fitsHere = (extentPt: number, ids: readonly string[] = []): boolean => atMostWithinLayoutPrecision(
                 keepSetExtentPt + extentPt + footnoteAdmissionForIds(
                   [...keepSetReferenceIds, ...ids], location.availableBounds.widthPt).reservePt,
                 location.availableBounds.heightPt);
               if (fitsHere(following.fullExtentPt - nextBlock.spaceAfterPt, following.fullFootnoteReferenceIds)) {
-                laterMemberCut ||= compat.keepNextSplit === 'last-lines'
-                  && (following.lineCount ?? 1) >= (nextBlock.widowControl ? 4 : 2);
+                if (compat.keepNextSplit === 'last-lines'
+                  && (following.lineCount ?? 1) >= (nextBlock.widowControl ? 4 : 2)) laterCutEntryIndex = nextIndex;
               } else if (fitsHere(freshKeptLeadExtentPt ?? following.reservedLeadContentExtentPt
                 ?? following.leadContentExtentPt, following.keptLeadFootnoteReferenceIds ?? following.leadFootnoteReferenceIds)) {
-                laterMemberCut = true;
+                laterCutEntryIndex = nextIndex;
                 break;
               }
             }
@@ -5071,8 +5097,10 @@ function* paginateBodyPassSteps(
             terminalUprightEndPt, [...keepSetReferenceIds, ...terminalUprightReferenceIds],
             keepSetReservePt, location.availableBounds.widthPt,
           )) terminalStartsFreshRegion = true;
+          if (startsFreshPage) laterCutEntryIndex = undefined;
+          if (laterCutEntryIndex !== undefined) awaitCut(entryIndex, laterCutEntryIndex);
           if (
-            hasTerminalBlock && !partsPageStart && !(laterMemberCut && !startsFreshPage && !keepSetBlockedByDeferral)
+            hasTerminalBlock && !partsPageStart && laterCutEntryIndex === undefined
             && (!atMostWithinLayoutPrecision(keepSetAdmissionPt, location.availableBounds.heightPt)
               || keepSetBlockedByDeferral
               // `word-vertical-section-upright-block-table`: the table the
@@ -5080,7 +5108,7 @@ function* paginateBodyPassSteps(
               || terminalStartsFreshRegion)
             && atMostWithinLayoutPrecision(keepSetAdmissionPt + terminalFreshExtraPt, freshPageExtent(state))
           ) {
-            keepNextCut = cutsKeptParagraphs && !keepSetBlockedByDeferral && !startsFreshPage
+            keepNextCut = cutsKeptParagraphs && !startsFreshPage
               && !block.keepLines && acquired.fragmentation.kind === 'splittable' && acquired.layout.lines.length > 1;
             if (!keepNextCut) {
               yield* commitTransition(
@@ -5542,6 +5570,7 @@ function* paginateBodyPassSteps(
           retainUprightPlan(uprightBlocksFor, uprightBlocksIndex, uprightBlocks);
         }
         cursor = selected.nextCursor;
+        if (awaitedCut && (cursor || entryIndex >= awaitedCut.cutEntryIndex)) awaitedCut = null;
         hostFloatRegionEndsAfterParagraph = hostFloatKeptAtRegionStart && cursor === null;
         if (noteAlone) {
           if (cursor) cursor = Object.freeze({ ...cursor, resumedAfterDeferredNote: true });
@@ -6378,6 +6407,7 @@ function* paginateBodyPassSteps(
           && (dropUprightPinsAfterFailure() || dropTextTablePins()));
       if (!capacityRecovery && !uprightReplay && !(error instanceof PageNoteReplay)) noteProgress.fail(error);
       const mark = error instanceof PinnedTablePageReplay ? error.mark : undefined;
+      awaitedCut = null;
       resumeEntry = (mark?.restore ?? restorePageCheckpoint)();
       restartEntryIndex = resumeEntry.entryIndex;
       if (mark) {

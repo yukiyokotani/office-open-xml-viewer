@@ -58,14 +58,14 @@ function pagesOf(body: BodyElement[]): number[] {
 }
 
 /** Per page, the line count of each body element on it. */
-function linesByPage(body: BodyElement[], settings?: Record<string, unknown>): Map<number, number>[] {
+function linesByPage(body: BodyElement[], settings?: Record<string, unknown>, section: Partial<SectionProps> = {}): Map<number, number>[] {
   const model = {
     ...(settings ? { settings } : {}),
     section: {
       pageWidth: 200, pageHeight: 400,
       marginTop: 10, marginRight: 10, marginBottom: 10, marginLeft: 10,
       headerDistance: 4, footerDistance: 4, titlePage: false, evenAndOddHeaders: false,
-      sectionStart: 'nextPage', columns: null,
+      sectionStart: 'nextPage', columns: null, ...section,
     } as SectionProps,
     body,
     headers: { default: null, first: null, even: null },
@@ -134,4 +134,54 @@ describe('a page that ends within a run of keepNext paragraphs', () => {
       expect(at(first).map((lines, index) => lines + at(second)[index]!)).toEqual(run.map((p) => (p.runs.length + 1) / 2));
     }
   });
+});
+
+describe('no kept paragraph is left without the next one, wherever the run starts', () => {
+  // A float at the first line of the paragraph after the run.
+  const float = (heightPt: number, wrapMode: 'square' | 'topAndBottom') => ({
+    type: 'image', imagePath: 'word/media/a.png', mimeType: 'image/png', widthPt: 60, heightPt, anchor: true,
+    anchorXPt: 100, anchorYPt: 0, anchorXRelativeFrom: 'column', anchorYRelativeFrom: 'paragraph',
+    anchorXFromMargin: true, anchorYFromPara: true, wrapMode, wrapSide: 'bothSides',
+  }) as unknown as DocParagraph['runs'][number];
+  const spacings = [
+    ['exact', { value: 20, rule: 'exact' }], ['1.15', { value: 1.15, rule: 'auto' }],
+    ['1.5', { value: 1.5, rule: 'auto' }], ['2.0', { value: 2, rule: 'auto' }],
+  ] as const;
+  const grids = [['no grid', {}], ['grid', { docGridType: 'lines', docGridLinePitch: 18 }]] as const;
+  const floats = [['no float', null], ['square', float(60, 'square')], ['tall square', float(200, 'square')],
+    ['top and bottom', float(60, 'topAndBottom')]] as const;
+  const runs = [['heading and paragraph', [1, 5]], ['two headings', [1, 1, 5]], ['two paragraphs', [1, 5, 4]]] as const;
+
+  it.each(spacings.flatMap(([spacing, lineSpacing]) => grids.map(([grid, section]) => [spacing, grid, lineSpacing, section] as const)))(
+    '%s, %s', (_spacing, _grid, lineSpacing, section) => {
+      const fillsPt = Array.from({ length: 26 }, (_, index) => 200 + index * 7);
+      const spaced = { lineSpacing: lineSpacing as DocParagraph['lineSpacing'] };
+      const kept = { ...spaced, keepNext: true, widowControl: true };
+      const stranded: string[] = [];
+      let cut = 0;
+      for (const [runName, lineCounts] of runs) for (const [floatName, image] of floats) for (const mode of [14, 15]) {
+        // Each start on a page of its own.
+        const after = para(1, spaced);
+        const body = fillsPt.flatMap((fillPt) => [
+          para(1, { pageBreakBefore: true, lineSpacing: { value: fillPt, rule: 'exact' } as DocParagraph['lineSpacing'] }),
+          ...lineCounts.map((lines) => para(lines, kept)),
+          image ? { ...after, runs: [...after.runs, image] } : after,
+        ]) as BodyElement[];
+        const pagesOfElement = new Map<number, number[]>();
+        linesByPage(body, { compatibilityMode: mode }, section as Partial<SectionProps>).forEach((page, pageIndex) => (
+          page.forEach((_, index) => pagesOfElement.set(index, [...pagesOfElement.get(index) ?? [], pageIndex]))));
+        fillsPt.forEach((fillPt, start) => {
+          for (let member = 1; member <= lineCounts.length; member += 1) {
+            const index = start * (lineCounts.length + 2) + member;
+            const pages = pagesOfElement.get(index)!;
+            if (pages.length > 1) cut += 1;
+            if (pages.at(-1) !== pagesOfElement.get(index + 1)![0]) {
+              stranded.push(`${runName}, ${floatName}, mode ${mode}, ${fillPt} pt: ${member}`);
+            }
+          }
+        });
+      }
+      expect(stranded).toEqual([]);
+      expect(cut).toBeGreaterThan(0);
+    }, 60_000);
 });
