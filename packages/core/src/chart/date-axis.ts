@@ -113,6 +113,17 @@ function automaticInterval(
   return { unit: 'years', step: Math.ceil(minUnits / UNIT_DAYS.years) };
 }
 
+/** The indices of the dates from the first to the last, `undefined` where the
+ * file has them in that order. Lines, areas and moving averages join the points
+ * of a date axis so. Points on one day keep the order of the file, those in one
+ * month the order of their days (Word, PowerPoint and Excel control exports of
+ * date-order-r1). */
+export function dateOrder(categories: readonly string[]): number[] | undefined {
+  const serials = categories.map(Number);
+  if (!serials.some((serial, index) => serial < serials[index - 1])) return undefined;
+  return serials.map((_, index) => index).sort((a, b) => serials[a] - serials[b]);
+}
+
 /**
  * Plan a classic DrawingML `<c:dateAx>` from its authored serial categories.
  * CT_DateAx supplies a `baseTimeUnit`: values within one base calendar unit
@@ -126,17 +137,6 @@ function automaticInterval(
  * OOXML does not define the automatic major interval. It is planned from
  * `minLabelFraction`; an omitted minor unit adds no ticks, as in PowerPoint.
  */
-/** The indices of the dates from the first to the last, `undefined` where the
- * file has them in that order. Lines, areas and moving averages join the points
- * of a date axis so. Points on one day keep the order of the file, those in one
- * month the order of their days (Word, PowerPoint and Excel control exports of
- * date-order-r1). */
-export function dateOrder(categories: readonly string[]): number[] | undefined {
-  const serials = categories.map(Number);
-  if (!serials.some((serial, index) => serial < serials[index - 1])) return undefined;
-  return serials.map((_, index) => index).sort((a, b) => serials[a] - serials[b]);
-}
-
 export function planDateCategoryAxis(
   options: DateCategoryAxisOptions,
 ): DateCategoryAxisPlan | null {
