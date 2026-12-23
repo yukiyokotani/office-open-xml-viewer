@@ -13865,6 +13865,25 @@ describe('data table under a reversed category axis (§21.2.2.130)', () => {
     const reversed = columns('maxMin');
     expect(reversed).toEqual([...forward].reverse());
   });
+
+  // Word, PowerPoint and Excel control exports.
+  it.each([
+    ['clusteredBarH', 'minMax', ['S2', 'S1', 'S0'], ['A', 'B']],
+    ['clusteredBarH', 'maxMin', ['S0', 'S1', 'S2'], ['B', 'A']],
+    ['stackedBarH', 'minMax', ['S0', 'S1', 'S2'], ['A', 'B']],
+    ['stackedBarHPct', 'minMax', ['S0', 'S1', 'S2'], ['A', 'B']],
+  ])('%s with %s categories: orders the rows as the legend and the columns by the axis', (chartType, catAxisOrientation, rows, columns) => {
+    const rec = segRecordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType, categories: ['A', 'B'], catAxisOrientation,
+      dataTable: { showHorizontalBorder: true, showVerticalBorder: true, showOutline: true, showKeys: false },
+      series: [0, 1, 2].map(index => series({ name: `S${index}`, values: [41 + index, 51 + index] })),
+    }), RECT, 1);
+    const at = (text: string) => rec.texts.find(entry => entry.text === text)!;
+    expect(['S0', 'S1', 'S2'].sort((a, b) => at(a).y - at(b).y)).toEqual(rows);
+    const byColumn = { A: '41', B: '51' } as Record<string, string>;
+    expect(['A', 'B'].sort((a, b) => at(byColumn[a]).x - at(byColumn[b]).x)).toEqual(columns);
+  });
 });
 
 describe('CH9 — scatter error-bar cap geometry (§21.2.2.20)', () => {
