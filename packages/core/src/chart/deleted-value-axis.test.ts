@@ -103,6 +103,24 @@ describe('a deleted value axis', () => {
     near(drawn.line.map(y => (drawn.plot[0] + drawn.plot[1] - y) / drawn.plot[1] * 1.4), [0.5, 1.3, 0.7]);
   });
 
+  // Word, controls column-deleted-axis-r1 and deleted-axis-review.
+  it.each([
+    ['bar', 1.3, 140, 140, 20], ['bar', 80, 8000, 9000, 1000], ['line', 1.3, 140, 140, 20], ['line', 80, 8000, 9000, 1000], ['line', 83, 9000, 9000, 1000],
+  ])('labels a percent axis beside a %s group up to %d', (kind, top, percentMax, plainMax, unit) => {
+    // The labels of the percent axis, or as ratios those of the other one.
+    for (const first of [true, false]) {
+      const max = first ? percentMax : plainMax;
+      const percent = [[2, 3, 1], [1, 2, 2]], other = [[top / 2, top, top / 4], [top / 4, top / 8, top / 8]];
+      const { texts } = draw(
+        { chartType: 'stackedBarPct', ...(!first && { valAxisHidden: true }) } as Partial<ChartModel>, { hidden: first },
+        ['bar', kind], ['percentStacked', kind === 'bar' ? 'clustered' : 'standard'], [...percent, ...other],
+      );
+      const ticks = texts.filter(text => /^[\d.]+%?$/.test(text)).map(text => parseFloat(text) * (text.endsWith('%') ? 1 : 100));
+      const expected = Array.from({ length: max / unit + 1 }, (_, index) => index * unit);
+      near(ticks.sort((a, b) => a - b), expected);
+    }
+  });
+
   it('does not bring zero into the scale of lines far above it', () => {
     const values = [[1000, 1010, 1020], [1005, 1015, 1025], [1030, 1040, 1050], [1035, 1045, 1055]];
     const { texts } = draw({ chartType: 'line', valAxisHidden: true } as Partial<ChartModel>, {}, ['line', 'line'], ['standard', 'standard'], values);
