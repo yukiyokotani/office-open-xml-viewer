@@ -67,6 +67,12 @@ describe('trailing U+3000 line-end allowance', () => {
     expect(texts.some((t) => [...t].every((c) => c === '　'))).toBe(false);
   });
 
+  it.each([15, 15 - 1e-12, 15.5])('hangs U+3000 from a further run on a line that is full (band %d)', (band) => {
+    // Three 5pt glyphs fill the line; the room left is zero, round-off or half a point.
+    expect(lineTexts(lay([textSeg('国の字'), textSeg('　多発')], band))).toEqual(['国の字　', '多発']);
+    expect(lineTexts(lay([textSeg('国の字'), textSeg('　　多発')], band))).toEqual(['国の字　　', '多発']);
+  });
+
   it('hangs the trailing U+3000 even when the glyph alone overflows the band (force-fit)', () => {
     // The real form label's cell content band is NARROWER than one glyph
     // (21pt cell minus default margins ≈ 10pt < a 12pt glyph): every glyph is

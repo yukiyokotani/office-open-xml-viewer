@@ -2562,7 +2562,8 @@ function splitCjkOverflow(context: BreakOpportunityIteratorContext, frame: TextF
         s.paragraphFinalIdeographicSpaceCount ?? 0,
       )
     : Number.POSITIVE_INFINITY;
-  if (available > 0) {
+  // A full line, with no room left, still takes the U+3000 that hangs.
+  if (fitsLineWidth(0, available)) {
     const nonMonotoneAllocation =
       charSpacingDeltaPx(s, scale) < 0 || snapToCharsClass(s, characterGrid) === 'latin';
     if (nonMonotoneAllocation) {
