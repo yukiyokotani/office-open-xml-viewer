@@ -165,8 +165,8 @@ interface Site {
 }
 
 const AUTHORED_DIGITS = ['1 234 567 890', '123 456', '2 345 678 901', '234 567', 'C', 'D', 'E', 'F'];
-const TRENDLINE_EN = ['y = 1,234,567.5x + 1,000,000.0'];
-const TRENDLINE_FR = ['y = 1\u202f234\u202f567,5x + 1\u202f000\u202f000,0'];
+const TRENDLINE_EN = ['y = 1,234,567.5x − 234,567.5'];
+const TRENDLINE_FR = ['y = 1\u202f234\u202f567,5x − 234\u202f567,5'];
 const WRAPPED = ['North America', 'Region', 'South Asia', 'Pacific', 'East', 'West', 'Mid', 'Up'];
 
 const sites: Site[] = [

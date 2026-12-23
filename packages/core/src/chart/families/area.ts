@@ -37,13 +37,14 @@ import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import { drawAxisTitles, drawCategoryTickLabel, tickLabelGapPx } from '../shared/axis.js';
 import { categoryPlotSpace } from '../shared/category-plot.js';
-import { chartDataTableCategoryWidth, measureChartDataTable, drawChartDataTable } from '../shared/data-table.js';
+import { chartDataTableCategoryWidth, chartDataTableSlots, measureChartDataTable, drawChartDataTable } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { catLabelsVisible, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent } from '../shared/axis.js';
-import { drawSeriesTrendlines } from '../shared/trendline.js';
+import { catLabelsVisible, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catTickFractions, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent } from '../shared/axis.js';
+import { categoryTrendlineAxis, drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, drawCategoryDataLabels } from '../shared/data-labels.js';
+import { categorySlotFraction, categorySlots } from '../category-slots.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { axisCrossingValue, categoryAxisCrossingValue, drawLineGroupDecorations } from '../shared/line-decorations.js';
@@ -64,7 +65,7 @@ export function renderAreaChart(
   shapeRotationDeg = 0,
   /** The `mixed-area` route (plot-groups.ts): area and line groups in any
    * order, stacked or not. It also paints the line groups' drop lines, high-low
-   * lines and up/down bars and the areas' trendlines; `area-groups` charts keep what they have always
+   * lines and up/down bars; `area-groups` charts keep what they have always
    * painted. */
   mixed = false,
 ): void {
@@ -73,6 +74,7 @@ export function renderAreaChart(
   const cats = chartCategories(chart);
   const catsNumeric = chartCategoriesNumeric(chart);
   const n = cats.length; if (n === 0) return;
+  const slots = categorySlots(chart, n);
   const dataLabelLegendKey = createDataLabelLegendKeyResolver(chart, ptToPx);
   // A plot area can contain both `<c:areaChart>` and `<c:lineChart>` groups.
   // Only the ordered area-group series participate in the filled stack; line
@@ -352,7 +354,7 @@ export function renderAreaChart(
 
   const dataTableWidth = chartDataTableCategoryWidth(chart, pw, secondaryW);
   const dataTableLayout = hasDataTable
-    ? measureChartDataTable(ctx, chart, dataTableWidth / n, ptToPx)
+    ? measureChartDataTable(ctx, chart, dataTableWidth / chartDataTableSlots(chart).count, ptToPx)
     : null;
   if (dataTableLayout && dataTableLayout.totalHeight > dataTableBaseH) {
     ph = Math.max(1, ph - (dataTableLayout.totalHeight - dataTableBaseH));
@@ -377,7 +379,7 @@ export function renderAreaChart(
   if (!tableOwnsCategoryLabels && !chart.catAxisHidden) {
     const labelFontPx = chart.catAxisFontSizeHpt != null
       ? catAxFontPx
-      : Math.max(8, Math.min(11, pw / n * 0.8));
+      : Math.max(8, Math.min(11, pw / slots.count * 0.8));
     const manualInner = chart.plotAreaManualLayout?.layoutTarget === 'inner' &&
       chart.plotAreaManualLayout.w != null && chart.plotAreaManualLayout.h != null;
     const categoryLabelExtraH = authoredExtraLinesHeight(
@@ -411,15 +413,10 @@ export function renderAreaChart(
   const catRev = catAxisReversed(chart);
   const toX = dateAxisPlan
     ? (index: number) => px0 + dateAxisPlan.positions[index]! * pw
-    : between
-      ? (index: number) => {
-        const i = catRev ? n - 1 - index : index;
-        return px0 + ((i + 0.5) / n) * pw;
-      }
-      : (index: number) => {
-        const i = catRev ? n - 1 - index : index;
-        return px0 + (n === 1 ? pw / 2 : (i / (n - 1)) * pw);
-      };
+    : (index: number) => px0 + categorySlotFraction(slots, index, between, catRev) * pw;
+  const trendlineAxis = categoryTrendlineAxis(
+    n, toX, dateAxisPlan, fraction => px0 + fraction * pw,
+  );
   const toY = (v: number) => py0 + ph - areaPlan.frac(v) * ph;
   // Secondary series map through their own scale; `secScale` is null on the
   // common single-axis path so `yMapFor` always returns the primary `toY`.
@@ -485,7 +482,7 @@ export function renderAreaChart(
     if (cg.dash.length > 0) ctx.setLineDash(cg.dash);
     const fractions = dateAxisPlan
       ? dateAxisPlan.majorTicks.map(tick => tick.fraction)
-      : catGridlineFractions(chart, n);
+      : catGridlineFractions(chart, slots);
     for (const frac of fractions) {
       const gx = px0 + frac * pw;
       ctx.beginPath(); ctx.moveTo(gx, py0); ctx.lineTo(gx, py0 + ph); ctx.stroke();
@@ -663,8 +660,8 @@ export function renderAreaChart(
           ctx, s, chartStyleRoleErrorBar(chart, eb), n, toX, yOf, plottedOf, color, ptToPx,
         ));
       }
-      if (mixed) drawSeriesTrendlines(
-        ctx, s, color, toX, yOf, ptToPx, undefined,
+      drawSeriesTrendlines(
+        ctx, s, color, trendlineAxis, yOf, ptToPx,
         { chart, chartRect: r, plotRect: { x: px0, y: py0, w: pw, h: ph }, shapeRotationDeg },
       );
       // Markers only when the series opts in (`<c:marker>` symbol/size/… — area
@@ -745,7 +742,7 @@ export function renderAreaChart(
     if (mixed) paintWithin(ctx, valueRows, () => drawLineGroupDecorations(
       ctx, chart, n, toX, yMapFor, categoryAxisYFor,
       (series, index) => series.values[index] == null ? null : lineValue(series, index),
-      pw / Math.max(1, between ? n : n - 1), ptToPx, shapeRotationDeg, phase,
+      pw / Math.max(1, between ? slots.count : slots.count - 1), ptToPx, shapeRotationDeg, phase,
     ));
   };
   drawLineDecorations('background');
@@ -839,7 +836,7 @@ export function renderAreaChart(
       chart.regionalFormat,
     );
     drawSeriesTrendlines(
-      ctx, s, stroke, toX, yOf, ptToPx, undefined,
+      ctx, s, stroke, trendlineAxis, yOf, ptToPx,
       {
         chart, chartRect: r, plotRect: { x: px0, y: py0, w: pw, h: ph },
         shapeRotationDeg,
@@ -902,23 +899,14 @@ export function renderAreaChart(
   // Category-axis major tick marks. With crossBetween="between" PowerPoint
   // draws them at the band BOUNDARIES (n+1 dividers); "midCat" ticks centers.
   if (!chart.catAxisHidden && chart.catAxisMajorTickMark && chart.catAxisMajorTickMark !== 'none') {
-    const tickSkip = Math.max(1, Math.floor(chart.catAxisTickMarkSkip ?? 1));
-    if (dateAxisPlan) {
-      for (const tick of dateAxisPlan.majorTicks) {
-        drawAxisTick(
-          ctx, chart.catAxisMajorTickMark, 'cat', primaryCategoryAxisY,
-          px0 + tick.fraction * pw, catLineColor, catLineW,
-          categorySides.axis, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash, catLabelAscentPx,
-        );
-      }
-    } else if (between) {
-      for (let ci = 0; ci <= n; ci += tickSkip) {
-        drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', primaryCategoryAxisY, px0 + (ci / n) * pw, catLineColor, catLineW, categorySides.axis, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash, catLabelAscentPx);
-      }
-    } else {
-      for (let ci = 0; ci < n; ci += tickSkip) {
-        drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', primaryCategoryAxisY, toX(ci), catLineColor, catLineW, categorySides.axis, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash, catLabelAscentPx);
-      }
+    const fractions = dateAxisPlan
+      ? dateAxisPlan.majorTicks.map(tick => tick.fraction) : catTickFractions(chart, slots);
+    for (const fraction of fractions) {
+      drawAxisTick(
+        ctx, chart.catAxisMajorTickMark, 'cat', primaryCategoryAxisY,
+        px0 + fraction * pw, catLineColor, catLineW,
+        categorySides.axis, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash, catLabelAscentPx,
+      );
     }
   }
   if (
@@ -939,7 +927,7 @@ export function renderAreaChart(
   if (!tableOwnsCategoryLabels && !chart.catAxisHidden && catLabelsVisible(chart)) {
     const drawnCatTickFontPx = chart.catAxisFontSizeHpt != null
       ? catAxFontPx
-      : Math.max(8, Math.min(11, pw / n * 0.8));
+      : Math.max(8, Math.min(11, pw / slots.count * 0.8));
     ctx.fillStyle = chart.catAxisFontColor ? `#${chart.catAxisFontColor}` : '#555';
     ctx.textAlign = 'center';
     ctx.font = chartFontCss(
@@ -981,8 +969,8 @@ export function renderAreaChart(
       const anchor = entry.categoryIndex < 0
         ? null
         : categoryLabelAnchorFraction(
-          entry.categoryIndex,
-          n,
+          slots.before + entry.categoryIndex,
+          slots.count,
           isCrossBetween(chart),
           catAxisReversed(chart),
           chart.catAxisLabelAlignment,

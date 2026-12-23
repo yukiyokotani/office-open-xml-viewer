@@ -31,13 +31,14 @@ import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import { drawAxisTitles, drawCategoryTickLabel } from '../shared/axis.js';
 import { categoryPlotSpace } from '../shared/category-plot.js';
-import { chartDataTableCategoryWidth, measureChartDataTable, drawChartDataTable } from '../shared/data-table.js';
+import { chartDataTableCategoryWidth, chartDataTableSlots, measureChartDataTable, drawChartDataTable } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, displayUnitDivisor, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, catLabelsVisible, catLabelRotationRad } from '../shared/axis.js';
-import { drawSeriesTrendlines } from '../shared/trendline.js';
+import { categoryTrendlineAxis, drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, drawDataLabelText, drawCategoryDataLabels } from '../shared/data-labels.js';
+import { categorySlotFraction, categorySlots } from '../category-slots.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
 import { chartStyleRoleErrorBar } from '../shared/style-roles.js';
@@ -61,6 +62,7 @@ export function renderLineChart(
   const cats = chartCategories(chart);
   const catsNumeric = chartCategoriesNumeric(chart);
   const n = cats.length; if (n === 0) return;
+  const slots = categorySlots(chart, n);
   const dataLabelLegendKey = createDataLabelLegendKeyResolver(chart, ptToPx);
 
   const legacyGrouping = chart.chartType === 'stackedLinePct'
@@ -279,7 +281,7 @@ export function renderLineChart(
 
   const dataTableWidth = chartDataTableCategoryWidth(chart, pw, secondaryW);
   const dataTableLayout = hasDataTable
-    ? measureChartDataTable(ctx, chart, dataTableWidth / n, ptToPx)
+    ? measureChartDataTable(ctx, chart, dataTableWidth / chartDataTableSlots(chart).count, ptToPx)
     : null;
   if (dataTableLayout && dataTableLayout.totalHeight > dataTableBaseH) {
     ph = Math.max(1, ph - (dataTableLayout.totalHeight - dataTableBaseH));
@@ -362,9 +364,7 @@ export function renderLineChart(
   const catRev = catAxisReversed(chart);
   const toX = dateAxisPlan
     ? (i0: number) => px0 + dateAxisPlan.positions[i0]! * pw
-    : between
-      ? (i0: number) => { const i = catRev ? n - 1 - i0 : i0; return px0 + ((i + 0.5) / n) * pw; }
-      : (i0: number) => { const i = catRev ? n - 1 - i0 : i0; return px0 + (n === 1 ? pw / 2 : (i / (n - 1)) * pw); };
+    : (index: number) => px0 + categorySlotFraction(slots, index, between, catRev) * pw;
 
   const valueAxisX = px0 + valueAxis.axis * pw;
   const valueAxisRight = valueAxis.axis === 1;
@@ -422,7 +422,7 @@ export function renderLineChart(
     if (cg.dash.length > 0) ctx.setLineDash(cg.dash);
     const fractions = dateAxisPlan
       ? dateAxisPlan.majorTicks.map(tick => tick.fraction)
-      : catGridlineFractions(chart, n);
+      : catGridlineFractions(chart, slots);
     for (const frac of fractions) {
       const gx = px0 + frac * pw;
       ctx.beginPath(); ctx.moveTo(gx, py0); ctx.lineTo(gx, py0 + ph); ctx.stroke();
@@ -453,7 +453,7 @@ export function renderLineChart(
   // in a combo chart from inheriting the first group's decorations.
   const decorationSlotWidth = dateAxisPlan
     ? (dateAxisPlan.categoryBandFractions[0] ?? 0) * pw
-    : between ? pw / n : n > 1 ? pw / (n - 1) : pw;
+    : pw / Math.max(1, between ? slots.count : slots.count - 1);
   const lineSeriesIndex = new Map(
     chart.series.map((series, seriesIndex) => [series, seriesIndex]),
   );
@@ -651,7 +651,8 @@ export function renderLineChart(
     // drawn on top of the line/markers, dashed, in the series color unless the
     // trendline declares its own `<a:ln>`.
     drawSeriesTrendlines(
-      ctx, s, color, toX, yOf, ptToPx, undefined,
+      ctx, s, color,
+      categoryTrendlineAxis(n, toX, dateAxisPlan, fraction => px0 + fraction * pw), yOf, ptToPx,
       {
         chart, chartRect: r, plotRect: { x: px0, y: py0, w: pw, h: ph },
         shapeRotationDeg,
@@ -686,7 +687,7 @@ export function renderLineChart(
     // indices to author intervals such as every second year.
     const majorTickXs = dateAxisPlan
       ? dateAxisPlan.majorTicks.map(tick => px0 + tick.fraction * pw)
-      : catTickFractions(chart, n)
+      : catTickFractions(chart, slots)
         .map(fraction => px0 + fraction * pw);
     for (const tx of majorTickXs) {
       drawAxisTick(ctx, chart.catAxisMajorTickMark, 'cat', primaryCategoryAxisY, tx, primaryCatTickColor, primaryCatTickWidth, categorySides.axis, chart.catAxisLineHidden, 'major', ptToPx, chart.catAxisLineDash, catLabelAscentPx);
@@ -721,8 +722,8 @@ export function renderLineChart(
       const anchor = entry.categoryIndex < 0
         ? null
         : categoryLabelAnchorFraction(
-          entry.categoryIndex,
-          n,
+          slots.before + entry.categoryIndex,
+          slots.count,
           isCrossBetween(chart),
           catAxisReversed(chart),
           chart.catAxisLabelAlignment,

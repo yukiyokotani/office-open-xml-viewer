@@ -1,6 +1,7 @@
 // Classic chart axis helpers.
 import type { ChartAxisNumberFormat, ChartDisplayUnits, ChartLabelBox, ChartManualLayout, ChartModel, ChartRect, SecondaryValueAxis } from '../../types/chart';
 import { isCrossBetween, resolveGridline } from '../axis-style.js';
+import { categorySlotFraction, categorySlots, type CategorySlots } from '../category-slots.js';
 import { categoryLabelOffsetPx } from '../category-spacing.js';
 import { chartFormatSections, type ChartFormatSections, formatCategoryLabel, formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
 import type { ChartLabelText } from '../chart-number-format.js';
@@ -297,17 +298,18 @@ export function categoryLabelReachPx(
   fontPx: number, w: number,
 ): [number, number] {
   const last = categories.length - 1;
-  if (last < 1 || isCrossBetween(chart) || chart.catAxisIsDate === true || catLabelRotationRad(chart) !== 0) return [0, 0];
+  const slots = categorySlots(chart, categories.length);
+  if (last < 0 || slots.count < 2 || isCrossBetween(chart) || chart.catAxisIsDate === true || catLabelRotationRad(chart) !== 0) return [0, 0];
   const skip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
   const label = (index: number): [number, string] => [
-    catAxisReversed(chart) ? 1 - index / last : index / last,
+    categorySlotFraction(slots, index, false, catAxisReversed(chart)),
     formatCategoryLabel(
       categories[index], chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'),
       categoryNumericAt(categories, numeric, index), chart.regionalFormat,
     ),
   ];
   return tickLabelReachPx(
-    ctx, chart, 'cat', fontPx, [label(0), label(last - last % skip)], w, w * 0.7 * skip / last,
+    ctx, chart, 'cat', fontPx, [label(0), label(last - last % skip)], w, w * 0.7 * skip / (slots.count - 1),
   );
 }
 
@@ -589,31 +591,35 @@ export function catMinorGridStroke(chart: ChartModel, ptToPx: number): { color: 
 
 
 /** The plot-fraction positions (0..1 across the category extent) of the CATEGORY
- *  major gridlines / ticks for `n` categories. With crossBetween="between" (the
- *  bar/column default) they sit on the `n+1` band BOUNDARIES; under "midCat"
- *  they sit at the `n` category CENTERS. Shared by the category tick loop and
- *  the category-gridline pass so both stay aligned (§21.2.2.100/§21.2.2.32). */
-export function catGridlineFractions(chart: ChartModel, n: number): number[] {
-  if (n <= 0) return [];
+ *  major gridlines. With crossBetween="between" (the bar/column default) they sit
+ *  on the `count+1` band BOUNDARIES; under "midCat" at the `count` category
+ *  CENTERS (§21.2.2.100/§21.2.2.32). They start where category 1 does: the slots
+ *  of a backward trendline period have neither gridlines nor tick marks (PowerPoint
+ *  control exports chart-2332-trend, -trend2 and -trend3).
+ *  `horizontal`: the categories run upwards. */
+export function catGridlineFractions(
+  chart: ChartModel, slots: CategorySlots, horizontal = false, skip = 1,
+): number[] {
   const onBoundary = isCrossBetween(chart);
+  const { before, count } = slots;
   const fracs: number[] = [];
-  const last = onBoundary ? n : n - 1;
-  for (let ci = 0; ci <= last; ci++) {
-    fracs.push(onBoundary ? ci / n : (n === 1 ? 0.5 : ci / (n - 1)));
+  if (count <= 0) return fracs;
+  const last = onBoundary ? count : count - 1;
+  const mirrored = catAxisReversed(chart) !== horizontal;
+  for (let slot = before; slot <= last; slot += skip) {
+    const fraction = last === 0 ? 0.5 : slot / last;
+    fracs.push(mirrored ? 1 - fraction : fraction);
   }
   return fracs;
 }
 
 /** Major category tick marks: the gridline positions, less those skipped by
- * `c:tickMarkSkip`, on the side the axis orientation puts them. A tick at the
- * centre of a band would run through its label (PowerPoint control exports,
- * line and stock charts). */
-export function catTickFractions(chart: ChartModel, n: number): number[] {
-  const skip = Math.max(1, Math.floor(chart.catAxisTickMarkSkip ?? 1));
-  const reversed = catAxisReversed(chart);
-  return catGridlineFractions(chart, n)
-    .filter((_, index) => index % skip === 0)
-    .map(fraction => reversed ? 1 - fraction : fraction);
+ * `c:tickMarkSkip`, which counts from category 1. A tick at the centre of a band
+ * would run through its label (PowerPoint control exports, line and stock charts). */
+export function catTickFractions(chart: ChartModel, slots: CategorySlots, horizontal = false): number[] {
+  return catGridlineFractions(
+    chart, slots, horizontal, Math.max(1, Math.floor(chart.catAxisTickMarkSkip ?? 1)),
+  );
 }
 
 
@@ -648,7 +654,8 @@ export function catAxisReversed(chart: ChartModel): boolean {
  *
  *  A visible secondary value axis owns the opposite edge, so the primary one
  *  then keeps the default edge. So does `crossesAt` on a date axis, which holds
- *  a date serial instead of a category number (no control). */
+ *  a date serial instead of a category number: PowerPoint crosses at the start
+ *  of that day (control chart-2332-trend2), which is not followed yet. */
 export function valueAxisPlacement(
   chart: ChartModel,
   categoryCount: number,
@@ -657,10 +664,15 @@ export function valueAxisPlacement(
     return { axis: 0, labels: 0, labelsFar: false };
   }
   const at = chart.valAxisCrossesAt;
-  const crossing = at != null && Number.isFinite(at)
-    ? chart.catAxisIsDate === true ? 0
-      : clamp((at - 1) / Math.max(1, isCrossBetween(chart) ? categoryCount : categoryCount - 1), 0, 1)
-    : chart.valAxisCrosses === 'max' ? 1 : 0;
+  const slots = categorySlots(chart, categoryCount);
+  // `autoZero` stands at the start of category 0, which a backward period of two
+  // or more has in the plot; `min`, and `autoZero` on a date axis, keep the plot
+  // edge (PowerPoint control exports chart-2332-trend and -trend2).
+  const authored = at != null && Number.isFinite(at);
+  const slot = authored ? at : slots.before > 0 ? 0 : 1;
+  const crossing = !authored && chart.valAxisCrosses === 'max' ? 1
+    : chart.catAxisIsDate === true || (!authored && chart.valAxisCrosses === 'min') ? 0
+      : clamp((slots.before + slot - 1) / Math.max(1, isCrossBetween(chart) ? slots.count : slots.count - 1), 0, 1);
   const reversed = catAxisReversed(chart);
   const axis = reversed ? 1 - crossing : crossing;
   const labels = chart.valAxisTickLabelPos === 'low' ? (reversed ? 1 : 0)
