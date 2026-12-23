@@ -223,6 +223,15 @@ describe('horizontal bars on two axis pairs', () => {
     expect(at('Outer names')[0].x).toBeLessThan(at('Names')[0].x);
   });
 
+  it('leave the data table of a model without plot groups, as from ODF, in one order', () => {
+    const dataTable = { showHorizontalBorder: true, showVerticalBorder: true, showOutline: true, showKeys: false };
+    const rows = (extra: Partial<ChartModel>) => render(model({ secondFirst: true, extra: { dataTable, ...extra } as Partial<ChartModel> }))
+      .texts.filter(({ text }) => /^[ST]\d$/.test(text)).sort((a, b) => a.y - b.y).map(({ text }) => text);
+    expect(rows({})).toEqual(['S2', 'S1', 'T1']);
+    expect(rows({ plotGroups: undefined })).toEqual(['S2', 'S1', 'T1']);
+    expect(rows({ plotGroups: undefined, series: [...model().series].reverse() })).toEqual(['S1', 'S2', 'T1']);
+  });
+
   it('end long names before the title on their side', () => {
     const long = 'A very long category name that fills its band';
     const { texts } = render(model({

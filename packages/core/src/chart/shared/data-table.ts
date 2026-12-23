@@ -83,8 +83,9 @@ function chartDataTableRows(chart: ChartModel): Array<{ series: ChartSeries; sou
     || chart.chartType === 'stackedBarH'
     || chart.chartType === 'stackedBarHPct';
   const rows = chart.series.map((series, sourceIndex) => ({ series, sourceIndex }));
-  // In the order of the legend: the bars on a second axis pair come last.
-  const pair = ({ series }: { series: ChartSeries }): number => series.useSecondaryAxis === true ? 1 : 0;
+  // In the order of the legend: the bars on a second axis pair come last. ODF
+  // models, which have no plot groups, keep one pair.
+  const pair = ({ series }: { series: ChartSeries }): number => chart.plotGroups && series.useSecondaryAxis === true ? 1 : 0;
   return horizontal ? rows.reverse().sort((a, b) => pair(a) - pair(b)) : rows;
 }
 
