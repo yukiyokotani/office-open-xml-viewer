@@ -31,7 +31,7 @@ import {
 import {
   WORD_AUTO_MULTIPLE_BASELINE_PIN,
   WORD_AUTHORED_CHARACTER_SPACING_PITCH_PRIORITY,
-  WORD_BALANCED_CONSECUTIVE_SPACE_CELL,
+  WORD_BALANCED_SPACE_CELL,
   WORD_BALANCED_LINES_AND_CHARS_GRID_DELTA,
   WORD_CJK_BOTH_INTER_CHARACTER_EXPANSION,
   WORD_DEGENERATE_LINE_SPACING_SINGLE,
@@ -64,7 +64,7 @@ import {
   WORD_TABLE_CELL_IGNORES_GRID_RIGHT_INDENT_ADJUSTMENT,
   WORD_THAI_DISTRIBUTE_CLUSTER_POLICY,
   WORD_UNIFORM_RUN_POSITION_LEADING,
-  wordBalancedConsecutiveSpaceCellApplies,
+  wordBalancedSpaceCellApplies,
   wordBalancedLinesAndCharsGridDeltaFactor,
   wordBalancedSpaceCellAdjustmentApplies,
   wordDegenerateLineSpacingIsSingle,
@@ -507,18 +507,20 @@ describe('layout compatibility inventory', () => {
     });
     expect(wordSourceRunSpaceContinuesSequence('deadline ', ' ')).toBe(true);
     expect(wordSourceRunSpaceContinuesSequence('deadline', ' ')).toBe(false);
-    expect(WORD_BALANCED_CONSECUTIVE_SPACE_CELL.evidence).toEqual({
+    expect(WORD_BALANCED_SPACE_CELL.evidence).toEqual({
       kind: 'office-observation',
-      syntheticFixtureId: 'single-double-byte-width-space-grid-matrix',
+      syntheticFixtureId: 'balanced-space-neighbour-matrix',
       application: 'Microsoft Word',
-      version: '16.111.1',
-      platform: 'macOS 26.5.2',
+      version: '16.0.20625',
+      platform: 'Windows',
     });
-    expect(WORD_BALANCED_CONSECUTIVE_SPACE_CELL.description)
+    expect(WORD_BALANCED_SPACE_CELL.description)
       .not.toMatch(/sample|private|\.docx|\.pdf/i);
-    expect(wordBalancedConsecutiveSpaceCellApplies(1)).toBe(false);
-    expect(wordBalancedConsecutiveSpaceCellApplies(2)).toBe(true);
-    expect(wordBalancedConsecutiveSpaceCellApplies(8)).toBe(true);
+    expect(wordBalancedSpaceCellApplies(0, false, false)).toBe(false);
+    expect(wordBalancedSpaceCellApplies(1, true, true)).toBe(false);
+    expect(wordBalancedSpaceCellApplies(1, true, false)).toBe(true);
+    expect(wordBalancedSpaceCellApplies(1, false, true)).toBe(true);
+    expect(wordBalancedSpaceCellApplies(2, true, true)).toBe(true);
     expect(wordBalancedSpaceCellAdjustmentApplies(undefined)).toBe(true);
     expect(wordBalancedSpaceCellAdjustmentApplies('linesAndChars')).toBe(true);
     expect(wordBalancedSpaceCellAdjustmentApplies('snapToChars')).toBe(false);

@@ -32,6 +32,7 @@ import {
   wordJustifiedInterwordCompressionFactor,
   wordJustifiedCompressionExceedsCap,
   wordIsOverflowPunctuation,
+  wordCjkClosingMarkHangRefused,
   wordLatinLineEndMarkStaysInside,
   lastCharacterOf,
   WORD_RUBY_LINE_ASCENT,
@@ -86,6 +87,7 @@ import {
   slicedTextMetadata,
   snapToCharsAllocatedWidthPx,
   snapToCharsClass,
+  widthBalanceSpaceAdjustmentForTextPt,
 } from './advance.js';
 import {
   buildFont,
@@ -389,6 +391,43 @@ export function minimalLegalTextPrefix(operationState: PassOperationState, segme
   return lineEndSpaceCharged(operationState) ? prefix : prefix.replace(/ +$/u, '');
 }
 
+/** §17.3.1.21: whether `mark`, at the offset `at` yields in `s`, may stand
+ * past the end of the current line after `previous`. `next` yields the
+ * character after it. Paragraph-edge hanging is no intrusion into a DrawingML
+ * exclusion (§20.4.2.17): a narrowed float gap owns its full ink. */
+export function markMayHang(
+  context: Pick<PassOperationState, 'overflowPunct' | 'breakerState' | 'cjkClosingMarkHang' | 'kinsoku'>, s: LayoutTextSeg, mark: string, at: () => number,
+  previous: string | undefined, next: () => string | undefined,
+): boolean {
+  return context.breakerState.gapTransaction?.endsAtExclusion !== true && markIsHangable(context, s, mark, at, previous, next);
+}
+
+/** `markMayHang` for a line end that is no exclusion, whatever the current
+ * window ends at. */
+function markIsHangable(
+  context: Pick<PassOperationState, 'overflowPunct' | 'cjkClosingMarkHang' | 'kinsoku'>, s: LayoutTextSeg, mark: string, at: () => number,
+  previous: string | undefined, next: () => string | undefined,
+): boolean {
+  const { overflowPunct } = context;
+  if (!overflowPunct) return false;
+  if (wordLatinLineEndMarkStaysInside(overflowPunct, mark, s.rtl === true ? undefined : previous)) return false;
+  // The mark's own language range where the segment crosses language ranges;
+  // text without ranges reads the segment's own facts, as before languages.
+  const range = s.languageRanges === undefined ? undefined : segmentPunctuationRange(s, at());
+  // `word-overflow-punctuation-latin-parent-run`: classify by the parent run.
+  return wordIsOverflowPunctuation(
+    mark,
+    range ? range.langEastAsia : s.eastAsiaLanguage,
+    s.overflowPunctuationEastAsianRun === true,
+    s.script === 'ascii' || s.script === 'highAnsi',
+    s.script === 'complexScript',
+    range ? range.langBidi : s.overflowPunctuationBidiLanguage,
+  )
+    // word-justification-punctuation-hang, the following character taken
+    // across queued segments.
+    && !wordCjkClosingMarkHangRefused(context.cjkClosingMarkHang, mark, next, context.kinsoku, s.verticalRun === true);
+}
+
 /** §17.3.1.21 at a line head: the width break-time admission
  * (admitsTrailingOverflowPunctuation) needs for the queued head unit whose
  * minimal width is `head` in a window that may hang punctuation (one that
@@ -429,21 +468,8 @@ function hangingHeadWidth(operationState: PassOperationState, head: number): num
   count -= [...prefix].length - characters.length;
   const last = characters.at(-1);
   if ((count < 2 && !precededByItem) || last === undefined) return head;
-  // The mark's own language range where the segment crosses language ranges;
-  // text without ranges reads the segment's facts, as before languages.
-  const markRange = segment.languageRanges === undefined
-    ? undefined : segmentPunctuationRange(segment, characters.slice(0, -1).join('').length);
-  if (wordLatinLineEndMarkStaysInside(overflowPunct, last,
-    segment.rtl === true ? undefined
-      : characters.at(-2) ?? previousText ?? lineEndCharacter(breakerState.currentLine))) return head;
-  if (!wordIsOverflowPunctuation(
-    last,
-    markRange ? markRange.langEastAsia : segment.eastAsiaLanguage,
-    segment.overflowPunctuationEastAsianRun === true,
-    segment.script === 'ascii' || segment.script === 'highAnsi',
-    segment.script === 'complexScript',
-    markRange ? markRange.langBidi : segment.overflowPunctuationBidiLanguage,
-  )) return head;
+  if (!markIsHangable(operationState, segment, last, () => characters.slice(0, -1).join('').length,
+    characters.at(-2) ?? previousText ?? lineEndCharacter(breakerState.currentLine), () => undefined)) return head;
   return before + operationState.strAdvance(segment, characters.slice(0, -1).join(''));
 }
 
@@ -1262,12 +1288,28 @@ const CLUSTER_EXTEND_RE = /^[\p{M}\u200C\u200D\uFE00-\uFE0F\u{E0020}-\u{E007F}\u
  * well only costs the paragraph a second layout with those rules
  * (paragraph-measure.ts). Bounded passes under the tables only. */
 function kinsokuTablesUnsafe(operationState: PassOperationState): boolean {
-  const { breakerState, kinsoku, strAdvance } = operationState;
-  if (operationState.widthPolicy !== 'bounded' || kinsoku.spacedLineStartForbidden === undefined) return false;
+  if (operationState.widthPolicy !== 'bounded' || operationState.kinsoku.spacedLineStartForbidden === undefined) return false;
+  const end = overflowingLineEnd(operationState, / +$/u);
+  // Only a mark the paragraph lets hang past the band counts, in a paragraph
+  // with overflowPunct on: a forbidden leader kept on the line past it is a
+  // placement the established rules decide (and keep, where their table
+  // names it too).
+  return end !== undefined && !fitsLineWidth(end.overflowPx, end.hangingMarkPx);
+}
+
+/** The end of the line about to close when its ink, without the trailing
+ * spaces `spaces` matches, runs past the width its admissions used (the band,
+ * with any accepted interword compression): by how much, and the advance of
+ * its final mark where the paragraph's policy lets that mark hang (0
+ * otherwise). undefined for a line that fits. */
+function overflowingLineEnd(
+  operationState: PassOperationState, spaces: RegExp,
+): Readonly<{ overflowPx: number; hangingMarkPx: number }> | undefined {
+  const { breakerState, strAdvance } = operationState;
   const allowance = operationState.availW() + breakerState.justifiedCompressionPx;
   // The closed width bounds the ink: a line that fits with its trailing
   // spaces needs no measuring.
-  if (fitsLineWidth(breakerState.currentWidth, allowance)) return false;
+  if (fitsLineWidth(breakerState.currentWidth, allowance)) return undefined;
   const line = breakerState.currentLine;
   let ink = breakerState.currentWidth;
   let lastInk: LayoutTextSeg | undefined;
@@ -1275,30 +1317,24 @@ function kinsokuTablesUnsafe(operationState: PassOperationState): boolean {
   for (let index = line.length - 1; index >= 0; index -= 1) {
     const item = line[index]!;
     if (!('text' in item)) break;
-    const trimmed = item.text.replace(/ +$/, '');
+    const trimmed = item.text.replace(spaces, '');
     if (trimmed.length < item.text.length) {
       ink -= strAdvance(item, item.text) - (trimmed.length > 0 ? strAdvance(item, trimmed) : 0);
     }
     if (trimmed.length > 0) { lastInk = item; lastInkText = trimmed; break; }
   }
-  if (fitsLineWidth(ink, allowance)) return false;
-  const lastCp = lastInkText.length > 0 ? lastInkText.codePointAt(lastInkText.length - (
-    lastInkText.length > 1 && /[\uDC00-\uDFFF]$/.test(lastInkText) ? 2 : 1)) : undefined;
-  // Only a mark the paragraph lets hang past the band counts, in a paragraph
-  // with overflowPunct on: a forbidden leader kept on the line past it is a
-  // placement the established rules decide (and keep, where their table
-  // names it too).
-  if (!operationState.overflowPunct || lastInk === undefined || lastCp === undefined) return true;
-  const mark = String.fromCodePoint(lastCp);
-  if (!wordIsOverflowPunctuation(mark,
-    lastInk.eastAsiaLanguage, lastInk.overflowPunctuationEastAsianRun === true,
-    lastInk.script === 'ascii' || lastInk.script === 'highAnsi', lastInk.script === 'complexScript',
-    lastInk.overflowPunctuationBidiLanguage)) return true;
+  if (fitsLineWidth(ink, allowance)) return undefined;
+  const end = { overflowPx: ink - allowance, hangingMarkPx: 0 };
   // A paragraph whose hanging policy hangs no mark grants none.
-  if (operationState.cjkClosingMarkHang === 'none') return true;
-  // Prefix advances only: the mark's share of its segment's advance.
+  if (!operationState.overflowPunct || lastInk === undefined || operationState.cjkClosingMarkHang === 'none') return end;
+  const mark = String.fromCodePoint(lastInkText.codePointAt(lastInkText.length - (
+    lastInkText.length > 1 && /[\uDC00-\uDFFF]$/.test(lastInkText) ? 2 : 1))!);
   const head = lastInkText.slice(0, lastInkText.length - mark.length);
-  return !fitsLineWidth(ink, allowance + strAdvance(lastInk, lastInkText) - (head.length > 0 ? strAdvance(lastInk, head) : 0));
+  // Where the line ended is decided: the character after the mark has no say.
+  if (!markMayHang(operationState, lastInk, mark, () => head.length, lastCharacterOf(head), () => undefined)) return end;
+  // Prefix advances only: the mark's share of its segment's advance.
+  end.hangingMarkPx = strAdvance(lastInk, lastInkText) - (head.length > 0 ? strAdvance(lastInk, head) : 0);
+  return end;
 }
 
 /** The base character of the grapheme cluster a line ends with, read back
@@ -1597,10 +1633,26 @@ export function performFlush(
   // Admission-only C0 lines have no retained gap-plan consumer. Accepted
   // contraction still rebuilds from the actual closing members (including
   // forced followers/retraction) before the existing overflow clamp.
-  const justifiedGapPlan = justifiedCompressionApplies(operationState)
-    && (!operationState.justifiedCompressionAdmissionOnly || breakerState.justifiedCompressionPx > 0)
+  const contracts = justifiedCompressionApplies(operationState);
+  let compressionPx = breakerState.justifiedCompressionPx;
+  let justifiedGapPlan = contracts && (!operationState.justifiedCompressionAdmissionOnly || compressionPx > 0)
     ? lineGapModel(breakerState.currentLine.map(s => gapSegment(operationState, s)))
     : undefined;
+  const lineEnd = operationState.isJustified ? overflowingLineEnd(operationState, /[ \u3000]+$/u) : undefined;
+  let hangingMarkPx = lineEnd && fitsLineWidth(lineEnd.overflowPx, lineEnd.hangingMarkPx) ? lineEnd.hangingMarkPx : 0;
+  if (hangingMarkPx > 0 && operationState.justifiedCompression === true && !operationState.baseRtl) {
+    // WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND: in mode 15 the mark stays
+    // inside where the line's spaces can take the whole overflow.
+    const model = justifiedGapPlan ?? lineGapModel(breakerState.currentLine.map(s => gapSegment(operationState, s)));
+    const overflowPx = model.visibleWidthPx - operationState.availW();
+    if (!wordJustifiedCompressionExceedsCap(overflowPx, model.S)) {
+      hangingMarkPx = 0;
+      if (contracts) {
+        justifiedGapPlan = model;
+        compressionPx = overflowPx;
+      }
+    }
+  }
   // A line of list-label segments only leaves the first-line indent to the
   // next line: label lines keep it through the body's first line.
   const listLabelOnly = breakerState.currentLine.length > 0
@@ -1633,7 +1685,7 @@ export function performFlush(
           // line afterwards (a kinsoku leader or glued follower) overflows
           // beyond it instead of shrinking gaps past the accepted amount.
           justifiedCompressionPx: Math.min(
-            breakerState.justifiedCompressionPx,
+            compressionPx,
             Math.max(0, justifiedGapPlan.visibleWidthPx - operationState.availW()),
           ),
           gapPlan: {
@@ -1643,6 +1695,7 @@ export function performFlush(
             expansionGaps: withoutLatinIdeographicSpaceGaps(breakerState.currentLine),
           },
         } : {}),
+    ...(hangingMarkPx > 0 ? { hangingMarkPx } : {}),
     segments: breakerState.currentLine,
     height: h,
     ascent: asc,
@@ -2729,6 +2782,9 @@ function gapSegment(state: Pick<PassOperationState, 'strAdvance' | 'scale' | 'ch
     const start = segment.text.indexOf(' ');
     const singleSpace = start >= 0 && segment.text.indexOf(' ', start + 1) < 0;
     const spaceClusters = segment.shapedSpaceClusters ?? segment.shapedClusters;
+    // Contextual advances are natural: a half-cell space adds its adjustment.
+    const balancedSpacePx = (utf16: number): number => widthBalanceSpaceAdjustmentForTextPt(
+      segment, ' ', state.characterGrid, utf16) * state.scale * charScaleFactor(segment);
     if (spaceClusters && !rubyCellOf(segment)) {
       // One contextual space has no index-dependent width: use the existing
       // scalar representation without allocating three temporary Maps. The
@@ -2737,7 +2793,7 @@ function gapSegment(state: Pick<PassOperationState, 'strAdvance' | 'scale' | 'ch
       if (singleSpace && spaceClusters.length === 1 && spaceClusters[0].range.start === start) {
         const advance = spaceClusters[0].advancePt;
         if (advance === undefined) throw new Error('A text space lacks authoritative cluster geometry');
-        scalarSpacePx = contextualSpaceWidthPx(state, segment, advance);
+        scalarSpacePx = contextualSpaceWidthPx(state, segment, advance) + balancedSpacePx(start);
       } else {
         // Preserve arbitrary ordering and last-duplicate-wins. General input
         // remains O(text + clusters), including unequal contextual spaces.
@@ -2748,7 +2804,7 @@ function gapSegment(state: Pick<PassOperationState, 'strAdvance' | 'scale' | 'ch
           if (character === ' ') {
             const advance = advances.get(utf16);
             if (advance === undefined) throw new Error('A text space lacks authoritative cluster geometry');
-            const width = contextualSpaceWidthPx(state, segment, advance);
+            const width = contextualSpaceWidthPx(state, segment, advance) + balancedSpacePx(utf16);
             if (singleSpace) scalarSpacePx = width;
             else (spaceWidths ??= new Map<number, number>()).set(cpOffset, width);
           }
@@ -2779,6 +2835,7 @@ function gapSegment(state: Pick<PassOperationState, 'strAdvance' | 'scale' | 'ch
       ...(spaceWidths ? { spaceWidths } : {}),
       ...(ideographicSpaceWidths ? { ideographicSpaceWidths } : {}),
       ...(leadingGapPx > 0 ? { leadingGapPx } : {}),
+      ...(segment.widthBalanceSpaceSequence ? { balancedSpacePx: balancedSpacePx(Math.max(0, start)) } : {}),
       ...(segmentsHaveRtl([segment]) ? { rtl: true } : {}),
     };
   }

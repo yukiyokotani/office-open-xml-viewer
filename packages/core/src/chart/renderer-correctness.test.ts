@@ -19326,7 +19326,7 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
 
     expect(rec.paintEvents).toContainEqual({ kind: 'stroke', strokeStyle: '#404040' });
     expect(rec.paintEvents).toContainEqual({ kind: 'stroke', strokeStyle: '#FF0000' });
-    expect(rec.texts.map(text => text.text)).toContain('y = 12.8571x + 86.6667');
+    expect(rec.texts.map(text => text.text)).toContain('y = 12.857x + 86.667');
     expect(rec.texts.map(text => text.text)).toContain('Monthly Revenue');
     expect(rec.texts.map(text => text.text)).toContain('Linear (Monthly Revenue)');
   });
@@ -19945,7 +19945,7 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
     expect(hidden.segs).toEqual(without.segs);
   });
 
-  it('aligns automatic equation blocks to one plot-relative column while following endpoint height', () => {
+  it('ends automatic equation blocks beside the end of the line and follows its height', () => {
     const renderLabels = (values: number[]) => {
       const rec = recordingCtx();
       renderChart(rec.ctx, lineWithTrend({
@@ -19956,11 +19956,11 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
     };
     const positive = renderLabels([1, 3, 5, 7]);
     const negative = renderLabels([7, 5, 3, 1]);
-    expect(positive[0].x + (positive[0].width ?? 0)).toBe(
-      negative[0].x + (negative[0].width ?? 0),
-    );
+    // Centred lines of a block of which the longest ends at one place.
+    const end = (texts: typeof positive): number => texts[0].x + (texts[0].width ?? 0) / 2;
+    expect(end(positive)).toBeCloseTo(end(negative), 6);
     expect(positive.map(text => text.y)).not.toEqual(negative.map(text => text.y));
-    expect(positive.map(text => text.text)).toEqual(['y = 2x + 1', 'R² = 1']);
+    expect(positive.map(text => text.text)).toEqual(['y = 2x - 1', 'R² = 1']);
     expect(positive).toHaveLength(2);
     for (const text of [...positive, ...negative]) {
       expect(text.x).toBeGreaterThanOrEqual(RECT.x);
@@ -20035,7 +20035,7 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
   });
 
   it.each([
-    { flags: { dispEq: true }, expected: ['y = 2x + 1'] },
+    { flags: { dispEq: true }, expected: ['y = 2x - 1'] },
     { flags: { dispRSqr: true }, expected: ['R² = 1'] },
   ])('renders $expected without coupling text calculation to placement', ({ flags, expected }) => {
     const rec = recordingCtx();
@@ -20052,7 +20052,7 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
       trendLines: [{ trendlineType: 'linear', dispEq: true, dispRSqr: true, labelFormatCode: '0.00' }],
     }), RECT, 1);
     expect(rec.texts.map(text => text.text)).toEqual(expect.arrayContaining([
-      'y = 2.00x + 1.00',
+      'y = 2.00x - 1.00',
       'R² = 1.00',
     ]));
   });
@@ -20067,7 +20067,7 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
       }],
     }), RECT, 1);
     expect(rec.texts.map(text => text.text)).toEqual(expect.arrayContaining([
-      'y = 200.0%x + 100.0%',
+      'y = 200.0%x - 100.0%',
       'R² = 100.0%',
     ]));
   });
@@ -25645,7 +25645,7 @@ describe('CH15 — chartEx treemap', () => {
     const label = rec.texts.find(text => text.text === '42');
     expect(label).toBeDefined();
     expect(label?.font).toContain('bold ');
-    expect(label?.font).toContain('"Aptos Narrow", Calibri, sans-serif');
+    expect(label?.font).toContain('"Aptos Narrow", Calibri, Arial, sans-serif');
     const px = Number.parseFloat(/(\d+(?:\.\d+)?)px/.exec(label?.font ?? '')?.[1] ?? '0');
     expect(px).toBeCloseTo(1000 / 100 * 4 / 3, 6);
   });

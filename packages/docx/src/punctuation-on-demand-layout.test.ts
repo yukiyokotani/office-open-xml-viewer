@@ -259,11 +259,25 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
     expect(texts[0]).toBe(`${'甲'.repeat(19)}1111）`);
   });
 
+  it('hangs the last mark after a number and compresses the marks before it', () => {
+    // Windows controls (mode 14): 甲乙12、」 is 40pt without its 」.
+    const first = (text: string, bandPt: number) => {
+      const node = layout(paragraph(run10(text), { bandPt, jc: 'left', pPr: '<w:autoSpaceDN w:val="0"/>' }), '', settings('compressPunctuation', 14))[0]!
+        .layers.body.find((item) => item.kind === 'paragraph');
+      if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+      return node.lines[0]!.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join('');
+    };
+    expect(first('甲乙12、」丙', 41)).toBe('甲乙12、」');
+    expect(first('甲乙12、」丙', 39)).toBe('甲乙12、」');
+    expect(first('甲乙12、」丙', 34)).toBe('甲乙');
+  });
+
   it('breaks a joined unit the marks cannot admit at its hyphen', () => {
     // a abc-def）） in an 89pt band: the whole unit overflows by more than
-    // its marks can give, so the line ends at the hyphen.
+    // its marks can give, so the line ends at the hyphen. overflowPunct off:
+    // the last ） hangs otherwise.
     const lead = run('a ').replace('<w:sz w:val="40"/>', '<w:sz w:val="16"/>');
-    const body = paragraph(lead + run('abc-def') + run('）', 'ja-JP', '<w:b/>') + run('）'), { bandPt: 89 });
+    const body = paragraph(lead + run('abc-def') + run('）', 'ja-JP', '<w:b/>') + run('）'), { bandPt: 89, pPr: '<w:overflowPunct w:val="0"/>' });
     const node = layout(body, '', settings())[0]!.layers.body.find((item) => item.kind === 'paragraph');
     if (node?.kind !== 'paragraph') throw new Error('no paragraph');
     const texts = node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join(''));
@@ -273,9 +287,10 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
   it('admits a joined unit by the pieces it measured, not their whole segments', () => {
     // 1111 and ） (joined across a kerning seam) overflow a 216pt band by
     // more than the room of the one mark inside the unit; the 、 later in
-    // the segment of ） are not on the candidate line.
+    // the segment of ） are not on the candidate line. overflowPunct off: ）
+    // hangs otherwise.
     const node = layout(paragraph(run10(`${'甲'.repeat(19)}1111`)
-      + run10('）乙、乙、乙、乙、乙、乙', '<w:kern w:val="2"/>'), { bandPt: 216 }), '', settings())[0]!
+      + run10('）乙、乙、乙、乙、乙、乙', '<w:kern w:val="2"/>'), { bandPt: 216, pPr: '<w:overflowPunct w:val="0"/>' }), '', settings())[0]!
       .layers.body.find((item) => item.kind === 'paragraph');
     if (node?.kind !== 'paragraph') throw new Error('no paragraph');
     const texts = node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join(''));
@@ -284,18 +299,20 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
 
   it('admits a closing mark after spaces by the compression of the line\'s marks', () => {
     // Bracketed words with kept spaces in a justified paragraph: 甲甲甲（ 幅
-    // ）甲甲、甲甲（ mm ） is 165pt; its ） and 、 compress to keep it inside
-    // a 146-148pt band, so the bracketed word ends line 1, and the paragraph
-    // keeps the per-language tables: （ ends no line (WORD_KINSOKU_TABLES
-    // across U+0020 spaces) but moves down with 1 ）.
+    // ）甲甲、甲甲（ mm ） is 165pt; its ） and 、 compress to keep the 155pt
+    // before the last ） inside a 146-148pt band, which the ） then hangs past
+    // (WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND). So the bracketed word ends
+    // line 1, and the paragraph keeps the per-language tables: （ ends no line
+    // (WORD_KINSOKU_TABLES across U+0020 spaces) but moves down with 1 ）.
     for (const bandPt of [146, 147, 148]) {
       const node = layout(paragraph(run10(`甲甲甲（ 幅 ）甲甲、甲甲（ mm ）とする。${'甲'.repeat(9)}（ 1 ）で変わらない。`), { bandPt }), '', settings())[0]!
         .layers.body.find((item) => item.kind === 'paragraph');
       if (node?.kind !== 'paragraph') throw new Error('no paragraph');
       const texts = node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join(''));
       expect(texts).toEqual(['甲甲甲（ 幅 ）甲甲、甲甲（ mm ）', `とする。${'甲'.repeat(9)}`, '（ 1 ）で変わらない。']);
-      const end = Math.max(...node.lines[0]!.placements.map((piece) => piece.kind === 'text' ? piece.origin.xPt + piece.advancePt : 0));
-      expect(end).toBeLessThanOrEqual(72 + bandPt + 1e-6);
+      const mark = node.lines[0]!.placements.at(-1)!;
+      if (mark.kind !== 'text' || mark.text !== '）') throw new Error('no mark of its own');
+      expect(mark.origin.xPt).toBeCloseTo(72 + bandPt, 6);
     }
   });
 

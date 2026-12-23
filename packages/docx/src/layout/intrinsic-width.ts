@@ -1,4 +1,5 @@
 import { layoutLimitScaleOf } from './runtime-state.js';
+import { dividesLikeIdeograph } from '../line-breaker/text-runs.js';
 import { closingPairScopeApplies } from '../line-breaker/closing-pair-advance.js';
 import { rubyCellOf } from '../line-breaker/ruby-cell.js';
 import { sameNativeLevelUnit } from '../line-breaker/native-unit-contract.js';
@@ -8,7 +9,7 @@ import { LineMeasurementAdapter, kernedSpaceSeamIdentity } from '../line-breaker
 import { condensedSpacingMayFloor, slicedTextMetadata } from '../line-breaker/advance.js';
 import { optionalHyphenBreakAllowed } from '../line-breaker/optional-hyphens.js';
 import { tabAlignmentRole, wordTabGlueUnit } from '../line-breaker/tabs.js';
-import { graphemeClusterOffsets, isCjkBreakChar } from '@silurus/ooxml-core';
+import { graphemeClusterOffsets } from '@silurus/ooxml-core';
 import type { DocTableCell } from '../types.js';
 import { establishedParagraphContext, type ParagraphLayoutContext } from '../layout-context.js';
 import {
@@ -30,7 +31,7 @@ import type {
   TextMeasurer,
 } from '../paragraph-measure.js';
 import { paragraphCharacterGrid } from '../paragraph-measure.js';
-import { calcEffectiveFontPx, canvasLanguageTag, languageRangeIndex, languageSlotGroup, scriptSlot, sliceTextShapeRequest, type CanvasLanguagePin, type TextShapeRequest } from './text.js';
+import { calcEffectiveFontPx, canvasLanguageTag, languageRangeIndex, languageSlotGroup, sliceTextShapeRequest, type CanvasLanguagePin, type TextShapeRequest } from './text.js';
 import { wordCharacterSpacingKeepsPunctuationCells, wordPunctuationOnDemand, wordSnapToCharsEastAsianCellCount } from './line-compatibility.js';
 import { compatOf } from './compat-profile.js';
 import type { ParagraphLayoutSource, ParagraphShapeRun, TextFontSlots } from './text.js';
@@ -703,18 +704,6 @@ function tabGlueWidthsPt(
   }
   // The merge keeps every tab; if that ever changed, apply no glue.
   return widths.length === merged.filter((segment) => 'isTab' in segment).length ? widths : [];
-}
-
-/** Whether the character of `segment` at `offset` divides like an ideograph
- * (WORD_AUTOFIT_LATIN_WORD_WITH_MARK): one of the East Asian ranges, or one
- * that takes the run's East Asian font (§17.3.2.26), which a symbol does only
- * with w:hint="eastAsia". */
-function dividesLikeIdeograph(segment: LayoutTextSeg, offset: number): boolean {
-  const codePoint = segment.text.codePointAt(offset) ?? 0;
-  if (codePoint <= 0x7f) return false;
-  const request = segment.textShapeRequest;
-  return isCjkBreakChar(codePoint) || (request !== undefined && scriptSlot(codePoint, request.complexScript ?? false,
-    request.fontHint, request.eastAsiaLanguage, request.eastAsiaFontCharset) === 'eastAsia');
 }
 
 /** Visit every unbreakable text atom's width in source order until `visit`

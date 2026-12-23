@@ -211,6 +211,11 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
     && groups.some(group => group.categoryAxis === 'secondary' && !drawsUnshared(group))) {
     return 'unsupported';
   }
+  // A visible axis paired beside the primary one has a label row of its own, for
+  // the groups with a category scale of their own (control chart-2332-trend3).
+  if (!resolvedByPosition && chart.secondaryCatAxis?.hidden !== true
+    && groups.some(group => group.categoryAxis === 'secondary'
+      && !usesVisibleSecondaryCategories(chart, group))) return 'unsupported';
   const onPrimaryCategories = (group: ChartPlotGroup): boolean =>
     group.categoryAxis === 'primary'
     || (group.categoryAxis === 'secondary' && sharesCategories);
