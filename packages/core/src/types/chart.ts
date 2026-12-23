@@ -1479,7 +1479,7 @@ export interface ChartModel {
   /** The application chooses between a category and a date axis by the data
    * (`<c:catAx><c:auto val="1">`, §21.2.2.7). Drawn as a category axis; only
    * the number format of its labels follows the choice. */
-  catAxisAutoType?: boolean | null;
+  catAxisAutoType?: boolean;
   /** `<c:dateAx><c:baseTimeUnit val>` (`days` by schema default). */
   catAxisBaseTimeUnit?: 'days' | 'months' | 'years' | string | null;
   /** `<c:dateAx><c:majorTimeUnit val>` (`days` by schema default). */
@@ -2145,7 +2145,7 @@ export interface SecondaryValueAxis {
    *  categories follow its own date scale. */
   dateAxis?: boolean | null;
   /** As `ChartModel.catAxisAutoType`, for `secondaryCatAxis`. */
-  autoType?: boolean | null;
+  autoType?: boolean;
   /** `<c:valAx><c:crossBetween>` (§21.2.2.32) of a secondary value axis. */
   crossBetween?: 'between' | 'midCat' | string | null;
   /** The axis shares the primary category axis's position and was
