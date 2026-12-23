@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chromium, firefox, webkit, type Browser, type Page } from '@playwright/test';
 import { createServer, type ViteDevServer } from 'vite';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { storeZip } from './conformance/generate.js';
 
 type Api = typeof import('./native-route-line-metrics') & typeof import('./layout-runtime')
@@ -35,6 +35,22 @@ function documentParts(body: string, farEastFamily?: string, familyClass = ''): 
   }).map(([name, xml]) => [name, encoder.encode(xml)]));
 }
 
+/** The CJK fixture font as a Japanese face with the line box of a tall CJK
+ * sans (1.16 + 0.288 em). */
+function tallFixture(): number[] {
+  const bytes = readFileSync(new URL('../../../tests/fixtures/fonts/ooxml-fixture-jp.ttf', import.meta.url));
+  for (let record = 12; record < 12 + 16 * bytes.readUInt16BE(4); record += 16) {
+    const tag = bytes.toString('latin1', record, record + 4), at = bytes.readUInt32BE(record + 8);
+    if (tag === 'hhea') { bytes.writeInt16BE(1160, at + 4); bytes.writeInt16BE(-288, at + 6); bytes.writeInt16BE(0, at + 8); }
+    if (tag === 'OS/2') {
+      bytes.writeInt16BE(1160, at + 68); bytes.writeInt16BE(-288, at + 70); bytes.writeInt16BE(0, at + 72);
+      bytes.writeUInt16BE(1160, at + 74); bytes.writeUInt16BE(288, at + 76);
+      bytes.writeUInt32BE(1 << 17, at + 78); // Japanese code page
+    }
+  }
+  return Array.from(bytes);
+}
+
 describe.skipIf(!existsSync(chromium.executablePath()))('DOCX native route line geometry', () => {
   let server: ViteDevServer;
   let browser: Browser;
@@ -58,9 +74,9 @@ describe.skipIf(!existsSync(chromium.executablePath()))('DOCX native route line 
       import * as native from '/src/native-route-line-metrics.ts';
       import * as runtime from '/src/layout-runtime.ts';
       import * as lines from '/src/line-layout.ts';
-      import { DocxDocument } from '/src/index.ts';
+      import { DocxDocument, fontFiles } from '/src/index.ts';
       import * as core from ${JSON.stringify('/@fs' + new URL('../../core/src/index.ts', import.meta.url).pathname)};
-      window.nativeRouteTest = { ...core, ...native, ...runtime, ...lines, DocxDocument };
+      window.nativeRouteTest = { ...core, ...native, ...runtime, ...lines, DocxDocument, fontFiles };
     ` });
     await page.waitForFunction(() => 'nativeRouteTest' in window);
   }, 60_000);
@@ -283,6 +299,35 @@ describe.skipIf(!existsSync(chromium.executablePath()))('DOCX native route line 
         const steps = tops[0]!.slice(1).map((top, index) => (top - tops[0]![index]!) * 3 / 4);
         [1, 1, 1, 5].forEach((lines, index) => expect(steps[index], `${family} ${grid} ${index}`).toBeCloseTo(lines * linePt, 3));
       }
+    }
+  }, 60_000);
+
+  it('sizes every line of an absent Far East face alike when a declared substitute paints', async () => {
+    const body = [run('\u3042\u4e00'), run('Hxg'), run('\u3042x\u4e00'), run('\u3042')].map(paragraph).join('');
+    const parts = (grid: string) => {
+      const result = documentParts(body, ABSENT, '<w:charset w:val="80"/><w:family w:val="swiss"/>');
+      const name = 'word/document.xml';
+      return Array.from(storeZip(result.set(name, new TextEncoder().encode(
+        new TextDecoder().decode(result.get(name)).replace('</w:sectPr>', `${grid}</w:sectPr>`)))));
+    };
+    for (const [grid, linePt] of [['', 14.3], ['<w:docGrid w:type="lines" w:linePitch="292"/>', 14.6]] as const) {
+      const tops = await page.evaluate(async ({ bytes, font, absent }) => {
+        const api = (window as unknown as { nativeRouteTest: Api }).nativeRouteTest;
+        const family = 'Served Substitute';
+        const results = [];
+        for (const mode of ['main', 'worker'] as const) {
+          const doc = await api.DocxDocument.load(new Uint8Array(bytes).buffer, { mode, fonts: [api.fontFiles({
+            faces: [{ family, data: new Uint8Array(font).buffer }],
+            substitutions: [{ for: absent, use: family }],
+          })] });
+          try { results.push([...new Set((await doc.collectPageRuns(0)).map(run => run.y))]); } finally { doc.destroy(); }
+        }
+        return results;
+      }, { bytes: parts(grid), font: tallFixture(), absent: ABSENT });
+      expect(tops[1]).toEqual(tops[0]);
+      expect(tops[0]).toHaveLength(4);
+      tops[0]!.slice(1).forEach((top, index) =>
+        expect((top - tops[0]![index]!) * 3 / 4, `${grid} ${index}`).toBeCloseTo(linePt, 3));
     }
   }, 60_000);
 
