@@ -81,10 +81,10 @@ describe('WORD_KOREAN_WORD_BREAKS', () => {
     expect(set(9, '大韓民國(대한민국) 문서')).toBe('大韓民國(대한민국/) 문서');
   });
 
-  it('takes the established rules after a line end the table forbids, as other text does', () => {
-    // The table of the Korean document lets 、 and 。 lead a line; Word does not
-    // in a Japanese run (a control at three cells: 와、/문서。/끝).
-    expect(set(3, r('나「한국어」와、문서。끝', JA))).toContain('/와、/문서。/끝');
+  it('leaves the other lines to the table where it is cut at an end the table forbids', () => {
+    // A mark before a space goes with the word after it, also below the cut before `)`.
+    expect(set(13, '한국산업안전보건공단(본부)·지방노동관서 협의 ( 별첨 ) 참조'))
+      .toBe('한국산업안전보건공단(본부/)·지방노동관서 협의/( 별첨 ) 참조');
   });
 
   it('moves whole in a justified line, whose spaces shrink for it as for a Latin word', () => {
