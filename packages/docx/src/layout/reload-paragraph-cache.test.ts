@@ -487,6 +487,28 @@ describe('reuse of paragraph measurements by the next document', () => {
     expect(reloadParagraphCacheUsage()).toEqual({ paragraphs: 0, bytes: 0 });
   });
 
+  it('drops what a destroyed document noted once another one is laid out', () => {
+    const now = vi.spyOn(performance, 'now');
+    // One paragraph is kept in a slice.
+    let clock = 0;
+    now.mockImplementation(() => clock += 3);
+    for (const releasedFirst of [true, false]) {
+      const first = load();
+      for (let index = 0; index < 60; index++) acquire(first, paragraphOf([run(`${releasedFirst} words ${index}`)]));
+      if (releasedFirst) first.session.release();
+      const next = load();
+      const { paragraphs } = reloadParagraphCacheUsage();
+      first.session.release();
+      for (let turn = 0; turn < 5; turn++) {
+        acquire(next, paragraphOf([run(`${releasedFirst} other ${turn}`)]));
+        vi.advanceTimersByTime(200);
+      }
+      vi.advanceTimersByTime(10 * SETTLED_MS);
+      expect(reloadParagraphCacheUsage().paragraphs).toBe(paragraphs + 5);
+    }
+    now.mockRestore();
+  });
+
   it('counts the shorthands it keeps for the reference em, and drops them with the rest', () => {
     const fonts = Array.from({ length: 100 }, (_, index) => `10px ${'x'.repeat(10_000)}${index}`);
     let most = 0;

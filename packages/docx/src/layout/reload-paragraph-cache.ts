@@ -39,7 +39,10 @@
  * **Lifetime.** Entries live while a document that uses the cache lives, and
  * {@link RETENTION_MS} longer. Documents of one realm share the cache. It holds
  * at most {@link MAX_RETAINED_BYTES} (estimated); see {@link makeRoom}. A
- * worker realm has its own, which ends with the worker.
+ * worker realm has its own, which ends with the worker. What a document noted
+ * and has not kept yet comes on top: no more than its own paragraph cache holds
+ * while it lives, and nothing once it is destroyed and another document has
+ * taken the thread (see {@link ReloadParagraphSession.settleAfter}).
  */
 import { getBidiEngineLifecycleToken } from '@silurus/ooxml-core/internal/bidi-line';
 import type { ParagraphLayoutContext } from '../layout-context.js';
@@ -293,10 +296,11 @@ function isPrivateFace(face: FontFace): boolean {
 const SETTLE_MS = 250;
 const SLICE_MS = 4;
 /** The most of it done at once for the next document, which may be the same
- * one reloaded before the realm was idle. The rest stays noted. */
+ * one reloaded before the realm was idle. The rest stays noted while the
+ * document that measured it lives. */
 const HANDOVER_MS = 50;
-/** Placements noted per paragraph, as in the document's own cache. */
-const MAX_NOTED_PLACEMENTS = 2;
+/** Lines and placements noted per paragraph, as in the document's own cache. */
+const MAX_NOTED = 2;
 
 /** One measured paragraph, not yet kept. */
 interface Note {
@@ -358,12 +362,12 @@ export class ReloadParagraphSession {
    * what is in use fills the cache, and trying on would evict in turn. */
   private full = false;
   private readonly factNumbers = new WeakMap<object, number>();
-  private readonly contents = new WeakMap<object, string>();
+  private contents = new WeakMap<object, string>();
   private usable = true;
   private released = false;
   private checked = false;
   private readonly holder = {};
-  private readonly notedLines: Note[] = [];
+  private readonly notedLines = new Map<ParagraphAcquisitionInput, Note[]>();
   private readonly notedPlacements = new Map<ParagraphAcquisitionInput, Note[]>();
   private settling: ReturnType<typeof setTimeout> | undefined;
   private readonly fonts = new Set<string>();
@@ -371,7 +375,10 @@ export class ReloadParagraphSession {
 
   constructor(private readonly options: ReloadParagraphSessionOptions) {
     const deadline = performance.now() + HANDOVER_MS;
-    for (const session of openSessions) session.keepNoted(deadline);
+    for (const session of openSessions) {
+      // This document notes what it measures again itself.
+      if (!session.keepNoted(deadline) && session.released) session.discardNoted();
+    }
     this.realm = new RealmState(options.fonts, options.ambient);
     this.realmText = this.realm.text();
     clearTimeout(expiry);
@@ -412,8 +419,10 @@ export class ReloadParagraphSession {
   discardNoted(): void {
     clearTimeout(this.settling);
     this.settling = undefined;
-    this.notedLines.length = 0;
+    this.notedLines.clear();
     this.notedPlacements.clear();
+    // Written for the notes; the cache has its own of what it kept.
+    this.contents = new WeakMap();
     openSessions.delete(this);
   }
 
@@ -449,24 +458,29 @@ export class ReloadParagraphSession {
     placed: AcquiredParagraphResult,
   ): void {
     if (this.released || this.full || !this.current() || !eligible(paragraph, options)) return;
-    const shared = { paragraph, options, dependsOnPosition, handle: known };
-    if (lines) this.notedLines.push({ ...shared, lines });
-    let placements = this.notedPlacements.get(paragraph);
-    if (!placements) this.notedPlacements.set(paragraph, placements = []);
-    placements.push({ ...shared, placed });
-    if (placements.length > MAX_NOTED_PLACEMENTS) placements.shift();
     activity++;
+    const shared = { paragraph, options, dependsOnPosition, handle: known };
+    if (lines) this.note(this.notedLines, { ...shared, lines });
+    this.note(this.notedPlacements, { ...shared, placed });
     this.realmCompared = false;
     openSessions.add(this);
     this.settling ??= this.settleAfter(SETTLE_MS);
   }
 
+  private note(noted: Map<ParagraphAcquisitionInput, Note[]>, note: Note): void {
+    const notes = noted.get(note.paragraph);
+    if (!notes) noted.set(note.paragraph, [note]);
+    else if (notes.push(note) > MAX_NOTED) notes.shift();
+  }
+
   /** Keeps the notes in short tasks once no document measured anything
-   * for a while. */
+   * for a while. A destroyed document does not wait for another one: its notes
+   * would be all that still holds its results. */
   private settleAfter(delayMs: number): ReturnType<typeof setTimeout> {
     const count = activity;
     return later(() => {
       const quiet = count === activity;
+      if (!quiet && this.released) return this.discardNoted();
       const done = quiet && this.keepNoted(performance.now() + SLICE_MS);
       this.settling = done ? undefined : this.settleAfter(quiet ? 0 : SETTLE_MS);
     }, delayMs);
@@ -484,14 +498,12 @@ export class ReloadParagraphSession {
       if (note.placed && !(handle.lines && retainedBytes > SPARE_BYTES)) this.set(handle, handle.placed, withoutSegments(note.placed));
     };
     try {
-      while (this.notedLines.length > 0) {
-        if (performance.now() > deadline) return false;
-        keep(this.notedLines.shift()!);
-      }
-      for (const [paragraph, notes] of this.notedPlacements) {
-        if (performance.now() > deadline) return false;
-        this.notedPlacements.delete(paragraph);
-        notes.forEach(keep);
+      for (const noted of [this.notedLines, this.notedPlacements]) {
+        for (const [paragraph, notes] of noted) {
+          if (performance.now() > deadline) return false;
+          noted.delete(paragraph);
+          notes.forEach(keep);
+        }
       }
     } catch {
       // Keeping is optional, and this may run inside another document's load.
