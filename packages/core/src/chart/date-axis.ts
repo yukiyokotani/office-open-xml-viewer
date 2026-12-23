@@ -117,10 +117,11 @@ function automaticInterval(
  * file has them in that order. Lines, areas and moving averages join the points
  * of a date axis so. Points on one day keep the order of the file, those in one
  * month the order of their days (Word, PowerPoint and Excel control exports of
- * date-order-r1). */
+ * date-order-r1). With a text among them there is no date axis, and no order. */
 export function dateOrder(categories: readonly string[]): number[] | undefined {
   const serials = categories.map(Number);
-  if (!serials.some((serial, index) => serial < serials[index - 1])) return undefined;
+  if (!serials.every(Number.isFinite)
+    || !serials.some((serial, index) => serial < serials[index - 1])) return undefined;
   return serials.map((_, index) => index).sort((a, b) => serials[a] - serials[b]);
 }
 

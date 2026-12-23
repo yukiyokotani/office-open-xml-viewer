@@ -48,6 +48,7 @@ describe('dates in no order', () => {
     expect(dateOrder(DATES)).toEqual(IN_ORDER);
     expect(dateOrder(['14', '4', '14', '0', '4', '14'])).toEqual([3, 1, 4, 0, 2, 5]);
     expect(dateOrder(['1', '2', '2', '5'])).toBeUndefined();
+    expect(dateOrder(['14', 'n/a', '4'])).toBeUndefined();
   });
 
   it('joins a line from the first date to the last', () => {
@@ -60,6 +61,12 @@ describe('dates in no order', () => {
     const [line] = paths(chart([series(VALUES)], { catAxisIsDate: false }));
     expect(line.map(([x]) => x)).toEqual(line.map(([x]) => x).sort((a, b) => a - b));
     expect(line[0][1]).toBeGreaterThan(line[1][1]);
+  });
+
+  it('keeps the order of the file with a text among the dates', () => {
+    const [line] = paths(chart([series(VALUES)], { categories: ['45314', '45304', 'n/a', '45300', '45320'] }));
+    expect(line).toHaveLength(5);
+    expect(line.map(([x]) => x)).toEqual(line.map(([x]) => x).sort((a, b) => a - b));
   });
 
   it('breaks a line at the date of an empty cell', () => {
@@ -96,5 +103,15 @@ describe('dates in no order', () => {
       [series(IN_ORDER.map(at => VALUES[at]), { trendLines })],
       { categories: IN_ORDER.map(at => DATES[at]) },
     ), '#CC0000'));
+  });
+
+  it.each(['linear', 'movingAvg'])('fits a series with fewer values than dates: %s', trendlineType => {
+    const trendLines = [{ trendlineType, period: 2, lineColor: 'CC0000' }];
+    const drawn = (categories: string[], values: (number | null)[]) =>
+      paths(chart([series(values, { trendLines })], { categories }), '#CC0000');
+    // The first date and one in the middle have no value.
+    const trend = drawn(['45320', '45304', '45314', '45300', '45309'], [5, 9, 2]);
+    expect(trend).toHaveLength(1);
+    expect(trend).toEqual(drawn(['45300', '45304', '45309', '45314', '45320'], [null, 9, null, 2, 5]));
   });
 });

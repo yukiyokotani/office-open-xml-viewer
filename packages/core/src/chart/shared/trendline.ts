@@ -372,8 +372,10 @@ export function drawSeriesTrendlines(
   // A blank that the chart plots as zero counts as zero (PowerPoint control
   // export of a line; the other category charts are inferred).
   const blank = axis.range && labelContext?.chart.dispBlanksAs === 'zero' ? 0 : null;
+  // The order covers all categories; a series may have fewer values.
+  const order = axis.order?.filter(index => index < s.values.length);
   for (let at = 0; at < s.values.length; at++) {
-    const i = axis.order?.[at] ?? at;
+    const i = order?.[at] ?? at;
     const v = s.values[i] ?? blank;
     const x = axis.xs ? axis.xs[i] : i + 1;
     if (v != null && x != null && Number.isFinite(v) && Number.isFinite(x)
