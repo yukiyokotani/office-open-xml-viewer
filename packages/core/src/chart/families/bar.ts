@@ -399,15 +399,14 @@ function* paintBarChart(
     return scaledErrorBars(series.errBars, index => percentFactor(series, index)) ?? [];
   };
 
-  // §21.2.2.227 varyColors belongs to each chart-group child. A combo chart
-  // can therefore contain a lone varying bar group alongside unrelated line
-  // or area groups; total plot-series count is not the ownership domain.
+  // §21.2.2.227 varyColors belongs to each chart-group child, and applies when
+  // its series is the only one of the chart (chartSeriesVariesByPoint).
   // Models produced before plot-group metadata existed retain the chart-level
   // fallback for backward compatibility.
   const barVariesByPoint = (series: ChartSeries): boolean => {
     const group = plotGroupBySeries.get(series);
     if (group?.kind === 'bar' || group?.kind === 'bar3D') {
-      return group.seriesCount === 1 && group.varyColors === true;
+      return chart.series.length === 1 && group.varyColors === true;
     }
     return chartVariesColorsByPoint(chart);
   };

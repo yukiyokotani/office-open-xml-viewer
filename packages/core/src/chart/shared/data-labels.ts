@@ -797,7 +797,7 @@ export function chartLabelPaintWorkCount(
           if (maximum != null && Number.isFinite(maximum) && value > maximum) continue;
         }
       } else if (!classicDataLabelPointIsPainted(
-        chart, series, family, index, scatterHasNumericX, sourceSeriesIndex,
+        chart, series, family, index, scatterHasNumericX,
       )) {
         continue;
       }

@@ -321,15 +321,22 @@ export function renderPieChart(
   const s = chart.series[0]; if (!s) return;
   const cats = (s.categories && s.categories.length > 0) ? s.categories : chart.categories;
   const catsNumeric = pieCategoriesNumeric(chart, s);
-  const vals = s.values.map(v => Math.abs(v ?? 0));
-  const total = vals.reduce((a, b) => a + b, 0);
-  if (total === 0) return;
+  // Concentric rings. A doughnut plots every series, the first one innermost:
+  // Word, PowerPoint and Excel follow the order of the c:ser elements, whatever
+  // c:order says. ECMA-376 §21.2.2.50 states no order. A pie plots only the
+  // first series. OpenDocument has the one way to turn the order round: a
+  // reversed x axis, which is the radius (LibreOffice).
+  const ringsReversed = isDoughnut && chart.catAxisOrientation === 'maxMin';
+  const rings = isDoughnut ? [...chart.series] : [s];
+  if (ringsReversed) rings.reverse();
+  if (!rings.some(series => series.values.some(Boolean))) return;
+  const outermost = rings.length - 1;
   const seriesLegend = isDoughnut
     && chart.varyColors === false
     && chart.series.length > 1;
   const legendChart: ChartModel = seriesLegend
     ? chart
-    : { ...chart, series: [{ ...s, categories: cats, categoriesNumeric: catsNumeric }] };
+    : { ...chart, series: [{ ...s, categories: cats, categoriesNumeric: catsNumeric }, ...(isDoughnut ? chart.series.slice(1) : [])] };
 
   // Shared frame (radial form). The h*0.02 gap below the title/legend before
   // centring is the shared radial gap.
@@ -345,17 +352,14 @@ export function renderPieChart(
   drawChartTitleForLayout(ctx, chart, x, y, w, h, y + titleBand.topPad, titleBand.fontPx, titleBand.lines);
 
   const { px0: plotLeft, py0: plotTop, pw, ph } = frame.plotRect;
-  // Concentric rings. Doughnut plots EVERY series as a ring (outermost =
-  // series[0]); pie plots only series[0].
-  const rings = isDoughnut ? chart.series : [s];
   const pointOverridesBySeries = new Map(
     rings.map(series => [series, indexPointOverrides(series.dataPointOverrides)] as const),
   );
   const area = piePlotArea(chart, frame, rings, ptToPx);
   const plotR = Math.min(area.w, area.h) / 2;
   // Pulling out the whole series shrinks the circle, pulling out one point does
-  // not (the same PDFs).
-  const outerR = plotR / (1 + (s.explosion ?? 0) / 100);
+  // not (the same PDFs). Only the outermost ring can be pulled out.
+  const outerR = plotR / (1 + (rings[outermost].explosion ?? 0) / 100);
   // Title and legend can exhaust a small frame; paint no plot then, as the
   // cartesian families do.
   if (!(outerR > 0)) {
@@ -382,7 +386,7 @@ export function renderPieChart(
   const holePct = isDoughnut ? Math.max(1, Math.min(90, chart.holeSize ?? 50)) : 0;
 
   // The band from the hole radius to the outer radius is split evenly across
-  // the rings.
+  // the rings. A ring without a value keeps its band empty.
   const innerR = outerR * (holePct / 100);
   const ringBand = (outerR - innerR) / rings.length;
 
@@ -420,36 +424,33 @@ export function renderPieChart(
     }
     return Math.max(0, limit < e ? Math.floor(limit) : e) / 100 * outerR;
   };
-  const sliceOffsets: number[] = [];
 
-  // The legacy `showDataLabels` percent label (drawn INLINE per slice on the
-  // outer ring, exactly as before) is used only when the series has no rich
+  // The legacy `showDataLabels` percent label (drawn INLINE per slice, exactly
+  // as before) is used only for a series that has no rich
   // `<c:dLbls>` definition; the rich labels are drawn in a separate pass after
   // all slices. Keeping the legacy path inline preserves the historical
   // draw-call order for a plain pie/doughnut (byte-stable).
-  const richDef: ChartSeriesDataLabels = s.seriesDataLabels ?? {
-    showVal: false,
-    showCatName: false,
-    showSerName: false,
-    showPercent: false,
-  };
   // A point-level dLbl is independently authored and must not depend on a
   // series dLbls default existing. Even a delete-only override participates in
   // rich dispatch so the legacy chart-wide percent path cannot resurrect it.
-  const hasRichLabels = s.seriesDataLabels != null || (s.dataLabelOverrides?.length ?? 0) > 0;
-  const legacyLabels = chart.showDataLabels && !hasRichLabels;
-  const dLblFont = chartFontFamily(
-    chart, richDef.fontFace ?? chart.dataLabelFontFace, 'minor',
+  const hasRichLabels = (series: ChartSeries): boolean =>
+    series.seriesDataLabels != null || (series.dataLabelOverrides?.length ?? 0) > 0;
+  const labelFont = (series: ChartSeries): string => chartFontFamily(
+    chart, series.seriesDataLabels?.fontFace ?? chart.dataLabelFontFace, 'minor',
   );
+  const richLabelPasses: Array<() => void> = [];
 
   for (let ring = 0; ring < rings.length; ring++) {
     const rs = rings[ring];
     const rVals = rs.values.map(v => Math.abs(v ?? 0));
     const rTotal = rVals.reduce((a, b) => a + b, 0);
     if (rTotal === 0) continue;
-    // Ring 0 is the OUTERMOST band; deeper rings step inward toward the hole.
-    const rOuter = outerR - ring * ringBand;
-    const rInner = rOuter - ringBand;
+    const rInner = innerR + ring * ringBand;
+    const rOuter = ring === outermost ? outerR : rInner + ringBand;
+    const seriesIndex = ringsReversed ? outermost - ring : ring;
+    const richLabels = hasRichLabels(rs);
+    const legacyLabels = chart.showDataLabels && !richLabels;
+    const sliceOffsets: number[] = [];
 
     let angle = startAngle;
     for (let i = 0; i < rVals.length; i++) {
@@ -458,12 +459,12 @@ export function renderPieChart(
       // before resolving structured paint/effects so empty points cannot force
       // thousands of gradient stops, image tiles, or auxiliary rasters.
       if (!(slice > 0)) continue;
-      const styleIndex = piePointStyleIndex(chart, rs, ring, i);
-      const color = pieSliceColor(i, rs, chart.varyColors !== false, ring);
+      const styleIndex = piePointStyleIndex(chart, rs, seriesIndex, i);
+      const color = pieSliceColor(i, rs, chart.varyColors !== false, seriesIndex);
       const point = pointOverridesBySeries.get(rs)?.get(i);
       const midAngle = angle + slice / 2;
-      const off = explodeOffset(rs, i, midAngle, slice);
-      if (ring === 0) sliceOffsets[i] = off;
+      const off = ring === outermost ? explodeOffset(rs, i, midAngle, slice) : 0;
+      sliceOffsets[i] = off;
       const ox = off > 0 ? Math.cos(midAngle) * off : 0;
       const oy = off > 0 ? Math.sin(midAngle) * off : 0;
       const fillDecision = classicDataPointFillDecision(chart, rs, point, styleIndex, i);
@@ -502,45 +503,52 @@ export function renderPieChart(
         paintSlice,
       );
 
-      // Legacy percent label — outer ring only, drawn inline (byte-stable).
-      if (legacyLabels && ring === 0 && slice > 0.15) {
-        const labelR = outerR * (isDoughnut ? 0.75 : 0.6);
+      // Legacy percent label, drawn inline (byte-stable).
+      if (legacyLabels && slice > 0.15) {
+        const labelR = isDoughnut ? (rInner + rOuter) / 2 : outerR * 0.6;
         const lx2 = cx2 + ox + Math.cos(midAngle) * labelR;
         const ly2 = cy2 + oy + Math.sin(midAngle) * labelR;
         const pct2 = Math.round((rVals[i] / rTotal) * 100);
         const lsz = Math.max(8, outerR * 0.1);
-        ctx.font = `bold ${lsz}px ${dLblFont}`;
+        ctx.font = `bold ${lsz}px ${labelFont(rs)}`;
         ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
         ctx.fillText(`${pct2}%`, lx2, ly2);
       }
 
       angle += slice;
     }
-  }
 
-  // Rich data labels (`<c:dLbls>`: showVal / showCatName / showSerName /
-  // showPercent + dLblPos, §21.2.2.35), drawn on the OUTER ring after all
-  // slices. Only runs when a rich definition is present; the plain percent
-  // labels above are byte-identical to the pre-CH8 pie.
-  if (hasRichLabels) {
-    const outerRingInnerR = isDoughnut ? outerR - ringBand : 0;
-    const bands = frame.legendBands;
-    const labelRoom = {
-      x: x + bands.legLeftW,
-      y: y + titleH + bands.legTopH,
-      w: w - bands.legLeftW - bands.legRightW,
-      h: h - titleH - bands.legTopH - bands.legBottomH,
-    };
-    drawPieRichLabels(
-      ctx, chart, richDef, s, cats, vals, total,
-      cx2, cy2, outerR, outerRingInnerR, startAngle, dLblFont, ptToPx,
-      plotLeft, plotTop, pw, ph,
-      x, y, w, h,
-      sliceOffsets,
-      shapeRotationDeg,
-      labelRoom,
-    );
+    // Rich data labels (`<c:dLbls>`: showVal / showCatName / showSerName /
+    // showPercent + dLblPos, §21.2.2.35). Every ring has its own ones; they are
+    // drawn after all slices of all rings.
+    if (richLabels) {
+      const bands = frame.legendBands;
+      const labelRoom = {
+        x: x + bands.legLeftW,
+        y: y + titleH + bands.legTopH,
+        w: w - bands.legLeftW - bands.legRightW,
+        h: h - titleH - bands.legTopH - bands.legBottomH,
+      };
+      const richDef: ChartSeriesDataLabels = rs.seriesDataLabels ?? {
+        showVal: false,
+        showCatName: false,
+        showSerName: false,
+        showPercent: false,
+      };
+      const rCats = rs.categories && rs.categories.length > 0 ? rs.categories : chart.categories;
+      richLabelPasses.push(() => drawPieRichLabels(
+        ctx, chart, richDef, rs, rCats, rVals, rTotal,
+        cx2, cy2, rOuter, rInner, startAngle, labelFont(rs), ptToPx,
+        plotLeft, plotTop, pw, ph,
+        x, y, w, h,
+        sliceOffsets,
+        shapeRotationDeg,
+        labelRoom,
+        outerR,
+      ));
+    }
   }
+  for (const paintLabels of richLabelPasses) paintLabels();
 
   if (pieLeg) {
     // Varying pie/doughnut legends are category-driven and match each slice.
@@ -554,7 +562,7 @@ export function renderPieChart(
   }
 }
 
-/** Draw the rich outer-ring data labels for a pie / doughnut from a series-level
+/** Draw the rich data labels of a pie or of one doughnut ring from a series-level
  *  `<c:dLbls>` (§21.2.2.35: showVal / showCatName / showSerName / showPercent +
  *  dLblPos). Only called when such a definition exists; the plain percent-label
  *  path stays inline in the slice loop (byte-stable). `font` is the pre-resolved
@@ -585,6 +593,8 @@ function drawPieRichLabels(
   sliceOffsets: readonly number[],
   shapeRotationDeg: number,
   room: DataLabelRect,
+  /** Radius of the whole circle: `outerR` is the one of this ring. */
+  circleR: number,
 ): void {
   const overrides = s.dataLabelOverrides ?? [];
   const overridesByIndex = indexPointOverrides(overrides);
@@ -604,7 +614,8 @@ function drawPieRichLabels(
     // labels even though the authored labels remain on their slices.
     const hasVisibleCalloutFill = labelBox?.fillHidden !== true
       && (labelBox?.fill != null || labelBox?.fillPaint != null);
-    if (hasVisibleCalloutFill && (override?.position ?? def.position ?? 'bestFit') === 'bestFit') {
+    // An inner ring has no room outside of its slices.
+    if (hasVisibleCalloutFill && outerR === circleR && (override?.position ?? def.position ?? 'bestFit') === 'bestFit') {
       calloutIndices.add(index);
     }
   }
@@ -615,7 +626,7 @@ function drawPieRichLabels(
     drawPieCalloutLabels(
       ctx, chart, def, s, cats, vals, total, cx2, cy2, outerR, startAngle,
       font, ptToPx, plotX, plotW, plotY, plotH, chartX, chartY, chartW, chartH,
-      calloutIndices, overridesByIndex, shapeRotationDeg,
+      calloutIndices, overridesByIndex, dataLabelLegendKey, shapeRotationDeg,
     );
   }
 
@@ -676,7 +687,7 @@ function drawPieRichLabels(
     // ring, also where they are wider.
     const pos = innerR > 0.01 ? 'ctr' : ov?.position ?? def.position ?? 'bestFit';
     const sizeHpt = ov?.fontSizeHpt ?? def.fontSizeHpt;
-    const sizePx = chartTextFontSizePx(sizeHpt, ptToPx) ?? Math.max(8, outerR * 0.1);
+    const sizePx = chartTextFontSizePx(sizeHpt, ptToPx) ?? Math.max(8, circleR * 0.1);
     const bold = ov?.fontBold ?? def.fontBold;
     const fontColor = ov?.fontColor ?? def.fontColor;
     const labelFont = (ov?.fontFace ?? def.fontFace)
@@ -776,9 +787,9 @@ function drawPieCalloutLabels(
   chartX: number, chartY: number, chartW: number, chartH: number,
   indices: ReadonlySet<number>,
   overridesByIndex: ReadonlyMap<number, ChartDataLabelOverride>,
+  dataLabelLegendKey: ReturnType<typeof createDataLabelLegendKeyResolver>,
   shapeRotationDeg: number,
 ): void {
-  const dataLabelLegendKey = createDataLabelLegendKeyResolver(chart, ptToPx);
   const findOverride = (i: number): ChartDataLabelOverride | undefined =>
     overridesByIndex.get(i);
 

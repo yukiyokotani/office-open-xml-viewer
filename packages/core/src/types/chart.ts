@@ -656,7 +656,7 @@ export interface ChartPlotGroup {
   barDirection?: string | null;
   scatterStyle?: string | null;
   radarStyle?: string | null;
-  /** Group-local `<c:varyColors>`; point domains must not depend on siblings. */
+  /** `<c:varyColors>` of this group; `chartSeriesVariesByPoint` says when it applies. */
   varyColors?: boolean | null;
   gapWidth?: number | null;
   overlap?: number | null;
