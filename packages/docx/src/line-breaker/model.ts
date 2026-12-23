@@ -207,6 +207,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * substitute without inspecting the CSS alias or changing its paint route. */
   authoredFontFamily?: string | null;
   fontSource?: import('../layout/font-service.js').FontResolutionSource;
+  /** The resolution behind {@link fontRoute}, read where a rule needs the
+   * parsed data of the resource that paints. */
+  fontResolution?: import('../layout/font-service.js').FontResolution;
   /** §17.3.2.26 script slot selected by the authoritative shaping service. */
   script?: FontScriptSlot;
   /** The font of this text's own slot (`script`) is a symbol font: `text`

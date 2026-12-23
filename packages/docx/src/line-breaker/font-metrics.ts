@@ -473,20 +473,22 @@ function withoutProjectionInputs(metric: ResolvedFontMetric, normal: boolean, wo
 }
 
 
-/** Width inference has a stricter, independent projection. Conflicting xAvg
- * metadata cannot revoke a valid vertical metric for the same selected face. */
-export function selectResourceAverageWidthRatio(
+/** The metric whose OS/2 xAvgCharWidth (averageCharWidthRatio) belongs to the
+ * resource that paints. Width inference has a stricter, independent
+ * projection: conflicting xAvg metadata cannot revoke a valid vertical metric
+ * for the same selected face. */
+export function selectResourceAverageWidthMetric(
   index: MetricTupleIndex,
   selected: FontResolution,
   probeText: string,
-): number | undefined {
-  if (selected.source !== 'embedded' && selected.source !== 'local'
-    && selected.source !== 'substitute') return undefined;
+): ResolvedFontMetric | undefined {
+  // A native face has no parsed resource.
+  if (selected.source === 'native') return undefined;
   const candidates = index.get(resolutionMetricKey(selected)) ?? [];
   const withSpace = `${probeText} `;
   const first = candidates.find((metric) => metricMatchesSelectedFont(metric, selected, withSpace));
   const ratio = first?.averageCharWidthRatio;
   if (ratio == null || ratio <= 0) return undefined;
   return candidates.every((metric) => !metricCoversText(metric, withSpace, selected.route)
-    || metric.averageCharWidthRatio === ratio) ? ratio : undefined;
+    || metric.averageCharWidthRatio === ratio) ? first : undefined;
 }

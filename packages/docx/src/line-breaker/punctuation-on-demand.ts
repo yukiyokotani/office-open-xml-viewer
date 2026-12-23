@@ -159,6 +159,12 @@ function startsFixedUnit(seg: LayoutTextSeg): boolean {
   return seg.fitTextRegionIndex === undefined || seg.fitTextRegionStart === true;
 }
 
+/** Whether the character at `start` of `seg` only goes on with a fixed-width
+ * unit, which counts as one character. */
+export function continuesFixedUnit(seg: LayoutTextSeg, start: number): boolean {
+  return fixedWidth(seg) && (start > 0 || !startsFixedUnit(seg));
+}
+
 type Capacity = NonNullable<LayoutTextSeg['punctuationCompressionCapacities']>[number];
 
 /** The capacity of one mark (px): what the selected face lets it lose, and

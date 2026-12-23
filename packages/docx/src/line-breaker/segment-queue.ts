@@ -40,6 +40,14 @@ export class SegmentQueue implements Iterable<LayoutSeg> {
     return [front.segment, front.next?.segment ?? this.segments[index]];
   }
 
+  /** The segment `position` places after the first. */
+  at(position: number): LayoutSeg | undefined {
+    let node = this.cursor.front;
+    let left = position;
+    for (; node && left > 0; left -= 1) node = node.next;
+    return node?.segment ?? this.segments[this.cursor.index + left];
+  }
+
   shift(): LayoutSeg | undefined {
     const { index, front } = this.cursor;
     if (front) {
