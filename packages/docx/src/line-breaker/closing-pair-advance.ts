@@ -283,11 +283,11 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
     // Four short A/C/P/B shape metadata keys, two of a second mark that gives
     // the half across a seam, two of the mark before, and one named-family
     // drawing proof for each pair; two cells (faceClosesPairs) for each face of
-    // the segment and for the one after it. Charge the whole route/tuple
-    // descriptor for each, even on cache hits.
-    const shapeWork = shortWork + originalWork + routeWork + 7; // a short source unit + escaped key text
-    const pairWork = checkedPrefixWorkTotal(8 * shapeWork, routeWork);
-    const faceWork = checkedPrefixWorkTotal(2 * shapeWork * (plan.shape.spans.length + 1), 0);
+    // the segment and for the one after it, at most two for each pair. Charge
+    // the whole route/tuple descriptor for each, even on cache hits.
+    const shapeWork = shortWork + originalWork + routeWork;
+    const pairWork = checkedPrefixWorkTotal(8 * shapeWork, routeWork + 5 * 6 + 10); // short source units + escaped key text
+    const faceWork = checkedPrefixWorkTotal(2 * shapeWork * Math.min(group.ranges.length, plan.shape.spans.length + 1), 0);
     const proofWork = pairWork === undefined || faceWork === undefined ? undefined
       : checkedPrefixWorkTotal(pairWork * group.ranges.length, faceWork);
     const total = proofWork === undefined ? undefined : checkedPrefixWorkTotal(plan.additionalWorkUtf16, proofWork);

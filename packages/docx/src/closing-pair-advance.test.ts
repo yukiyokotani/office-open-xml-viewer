@@ -96,9 +96,9 @@ function model(p: DocParagraph): DocxDocumentModel {
       headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false },
     headers: { default: null, first: null, even: null }, footers: { default: null, first: null, even: null } } as DocxDocumentModel;
 }
-/** Whether any pair of one run of `text` closes. */
-function closedSegments(variant: Variant, text: string, measured?: string[]): boolean {
-  return buildSegments([run(text)], { pageIndex: 0, totalPages: 1, compat: compatProfile({ compatibilityMode: 15 }),
+/** Whether any pair of the runs (one run of a string) closes. */
+function closedSegments(variant: Variant, runs: string | DocParagraph['runs'], measured?: string[]): boolean {
+  return buildSegments(typeof runs === 'string' ? [run(runs)] : runs, { pageIndex: 0, totalPages: 1, compat: compatProfile({ compatibilityMode: 15 }),
     closingPairAdvanceAdmitted: true, layoutServices: { text: service(variant, measured) } as never })
     .some((seg) => 'text' in seg && (seg.autoSpaceBeforePt !== undefined || (seg.punctuationCompressions?.length ?? 0) > 0));
 }
@@ -389,6 +389,11 @@ describe('first-owner closing-pair allocation', () => {
   it('charges the corner bracket of a face once for a segment, not for every pair', () => {
     // 236 of these pairs exhaust the work quota when each is charged for it.
     expect(closedSegments('fixed', '。」'.repeat(280))).toBe(true);
+  });
+
+  it('charges a segment with one pair for no more than that pair', () => {
+    // 391 of these runs exhaust the work quota when each is also charged for a following face.
+    expect(closedSegments('fixed', Array.from({ length: 440 }, (_, i) => run('甲。」乙', { bold: i % 2 === 1 })))).toBe(true);
   });
 
   it.each([1, undefined])('keeps narrow brackets apart where the platform trims them (kerning %s)', (kerning) => {
