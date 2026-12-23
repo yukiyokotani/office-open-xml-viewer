@@ -2306,7 +2306,8 @@ function* paintBarChart(
           ));
         }
         const seriesLabels = s.seriesDataLabels;
-        const label = resolveChartExLabel(
+        // A blank takes the place of a zero in a stack, but has no label.
+        const label = s.values[ci] == null ? null : resolveChartExLabel(
           chart, s, ci, pointCategoryText(s, ci), raw,
           {
             visible: chart.showDataLabels,
@@ -2417,7 +2418,8 @@ function* paintBarChart(
           ));
         }
         const seriesLabels = s.seriesDataLabels;
-        const label = resolveChartExLabel(
+        // A blank takes the place of a zero in a stack, but has no label.
+        const label = s.values[ci] == null ? null : resolveChartExLabel(
           chart, s, ci, pointCategoryText(s, ci), raw,
           {
             visible: chart.showDataLabels,
