@@ -56,10 +56,12 @@ export function niceStep(range: number, targetSteps = 5): number {
  *
  * On a horizontal axis each interval takes 4.19 times the text size, in a room that
  * does not depend on the labels of the other axis or on an authored place of the
- * plot ({@link HorizontalTickLabels.roomPt}), and holds the widest label. Fitted to
- * 221 different bar, scatter and bubble charts in PDFs of Word, PowerPoint and Excel
- * for Windows, with text of 6 to 20 pt; it gives the unit of 213 of them. Office
- * takes the next finer unit in five of the others and the next coarser in three.
+ * plot ({@link HorizontalTickLabels.roomPt}). It also holds the widest label, on the
+ * axis as drawn. Fitted to 240 different bar, scatter and bubble charts in PDFs of
+ * Word, PowerPoint and Excel for Windows, with text of 6 to 24 pt; it gives the unit
+ * of 231 of them. Office takes the next finer unit in five of the others and the next
+ * coarser in three. In the last one, 120 pt wide with values up to 3,000,000, Word
+ * ends the axis at 4,000,000.
  */
 function unitWithLabelRoom(
   unit: number, lo: number, hi: number, axisLenPt: number | undefined,
