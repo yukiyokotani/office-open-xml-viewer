@@ -296,6 +296,16 @@ describe('selected-face Latin inter-word space fit', () => {
       room({ smallCaps: true }, 8, 2.4);
     });
 
+    it('cuts such a word without the space that ends it', () => {
+      const cut = (extra: Partial<LayoutTextSeg>, widthPx: number) =>
+        layoutLines(context(), copy({ ...word('AAAA '), ...extra, src: { segIndex: 0, charOffset: 0 } })(), widthPx, 0, 1)
+          .map((line) => line.segments.map((segment) => [(segment as LayoutTextSeg).text, segment.measuredWidth]));
+      expect(cut({ charSpacing: 1 }, 11)).toEqual([[['AAA', 9]], [['A ', 8]]]);
+      expect(cut({ charScale: 0.5 }, 3.5)).toEqual([[['AAA', 3]], [['A ', 3]]]);
+      expect(cut({ vertAlign: 'super' }, 7)).toEqual([[['AAA', 6]], [['A ', 6]]]);
+      expect(cut({ smallCaps: true }, 7)).toEqual([[['AAA', 6]], [['A ', 6]]]);
+    });
+
     it('ends with East Asian text', () => {
       const lines = layoutLines(context(), [word('A '), word('B '), { ...word('甲'), script: 'eastAsia' as const }], 13, 0, 1);
       expect(lines[0]!.segments.map((segment) => segment.measuredWidth)).toEqual([6, 6]);
