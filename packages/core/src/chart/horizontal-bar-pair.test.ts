@@ -177,6 +177,22 @@ describe('horizontal bars on two axis pairs', () => {
     }
   });
 
+  it.each([
+    ['both value axes', true, true], ['the first value axis', true, false], ['the second value axis', false, true],
+  ])('keep the direction of each value axis when %s is deleted', (_name, first, second) => {
+    const draw = (one: string, two: string) => render(model({
+      extra: { valAxisHidden: first, valMax: 100, valAxisOrientation: one } as Partial<ChartModel>,
+      val2: { hidden: second, orientation: two } as Partial<SecondaryValueAxis>,
+    }));
+    const base = (boxes: Box[]) => [0, 2].filter(edge => boxes.every(box => Math.abs(box[edge] - boxes[0][edge]) < 0.01));
+    for (const [one, two] of [['maxMin', 'minMax'], ['minMax', 'maxMin'], ['minMax', 'minMax']]) {
+      const { bars } = draw(one, two);
+      expect([base(bars(1)), base(bars(3))]).toEqual([one, two].map(direction => [direction === 'maxMin' ? 2 : 0]));
+      const width = (box: Box) => box[2] - box[0];
+      expect(width(bars(1)[1]) / width(bars(3)[1])).toBeCloseTo(3 / 80);
+    }
+  });
+
   it('share one category axis', () => {
     const { at, bars, rule } = render(model({ cat2: null }));
     expect(at('A')).toHaveLength(1);

@@ -20,7 +20,7 @@ export interface BarPairMeasure {
 export interface BarPairPart {
   whole: ChartModel;
   second: boolean;
-  /** A deleted value axis leaves its bars to the scale of the other one. */
+  /** A deleted value axis leaves its bars to the range of the other one. */
   sharedScale: boolean;
   /** Both pairs show category labels. */
   bothCategories: boolean;
@@ -45,8 +45,9 @@ function flatAxisFields(prefix: FlatAxis, axis: SecondaryValueAxis): Record<stri
   };
 }
 
+/** What the pairs share; a reversed axis turns its own bars only (Word exports). */
 const SCALE_FIELDS = [
-  'valMin', 'valMax', 'valAxisMajorUnit', 'valAxisMinorUnit', 'valAxisLogBase', 'valAxisOrientation',
+  'valMin', 'valMax', 'valAxisMajorUnit', 'valAxisMinorUnit', 'valAxisLogBase',
   'valAxisFontSizeHpt',
 ] as const;
 
