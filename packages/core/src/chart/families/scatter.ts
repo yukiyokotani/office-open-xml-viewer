@@ -705,6 +705,7 @@ export function renderScatterChart(
       min: secondaryYPlan.min,
       max: secondaryYPlan.max,
       step: secondaryYPlan.majorUnit,
+      extent: [secondaryYPlan.min, secondaryYPlan.max],
       majorLines: secondaryYPlan.majorTicks,
       minorTicks: secondaryYPlan.minorTicks,
       makeToY: () => toSecondaryY,

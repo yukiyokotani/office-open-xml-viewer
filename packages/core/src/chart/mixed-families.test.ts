@@ -910,7 +910,7 @@ describe('the number format of a percent axis', () => {
     };
     return render(model(axis === 'secondary' ? [{ kind: 'bar', series: [{ values: [1, 1, 1] }] }, stack] : [stack], {
       ...(axis === 'primary' ? { chartType: 'stackedLinePct', valMax: null, valMin: null, valAxisNumberFormat: format } : {
-        valAxisHidden: true, secondaryValAxis: { hidden: false, crosses: 'max', numberFormat: format },
+        valAxisTickLabelPos: 'none', secondaryValAxis: { hidden: false, crosses: 'max', numberFormat: format },
       }),
       valAxisMajorUnit: 0.5,
     } as unknown as Partial<ChartModel>)).texts.map(({ text }) => text);

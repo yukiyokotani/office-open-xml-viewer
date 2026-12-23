@@ -94,7 +94,10 @@ export function automaticPercentMajorUnit(
   const hi = Number.isFinite(max) ? max : 100;
   const span = hi > lo ? hi - lo : 100;
   if (labelLinePt && orientation === 'vertical' && hi > lo) {
-    return Math.min(100, unitWithLabelRoom(ceilingNiceStep(span / 10), lo, hi, axisLenPt, labelLinePt));
+    const unit = unitWithLabelRoom(ceilingNiceStep(span / 10), lo, hi, axisLenPt, labelLinePt);
+    // The full stacks of both signs are 200 long. A longer range holds other values,
+    // e.g. those of a group on a deleted axis: 0% to 8000% by 1000% in Word.
+    return span > 200 ? unit : Math.min(100, unit);
   }
   const signed = lo < 0 && hi > 0;
   const compact = orientation === 'horizontal'

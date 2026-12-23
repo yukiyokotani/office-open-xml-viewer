@@ -1371,6 +1371,35 @@ fn category_axis_takes_its_direction_and_the_side_of_the_value_axis() {
 }
 
 #[test]
+fn scatter_x_axis_takes_its_direction_and_the_side_of_the_y_axis() {
+    for bubbles in [0, 1] {
+        for (flags, reversed, max) in [(0, false, false), (0x40, true, false), (0xc0, true, true)] {
+            let mut range = vec![0; 40];
+            range.extend(u16s(&[0x011f | flags]));
+            let mut owned = bar_chart(true, None);
+            let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+            owned[at] = record(0x101b, u16s(&[100, 1, bubbles]));
+            let at = owned.iter().position(|r| r.0 == 0x1014).unwrap();
+            let x_axis = [
+                record(0x101d, vec![0; 18]),
+                record(0x1033, vec![]),
+                record(0x101f, range),
+                record(0x1034, vec![]),
+            ];
+            owned.splice(at..at, x_axis);
+            let model =
+                project(&read(&as_records(&owned)).unwrap(), &palette(), &|_| None).unwrap();
+            assert_eq!(
+                model.cat_axis_orientation,
+                reversed.then(|| "maxMin".into())
+            );
+            assert_eq!(model.val_axis_crosses, max.then(|| "max".into()));
+            assert_eq!(model.val_axis_orientation, None);
+        }
+    }
+}
+
+#[test]
 fn date_axis_keeps_one_label_per_category() {
     let range = record(0x1020, u16s(&[1, 2, 3, 1]));
     // The all-automatic date axis Excel writes, then an authored interval.
