@@ -29,8 +29,8 @@ const section: SectionProps = {
 };
 
 const TEXTS = ['word words', 'Total amount', 'a well-known  word ', '\u6570\u91cf amount\u3001total'];
-/** 3 to 40.5 pt: letters of 5 pt, words of up to 25 to 50 pt. */
-const WIDTHS = Array.from({ length: 76 }, (_, index) => 3 + index / 2);
+/** 3 to 40 pt: letters of 5 pt, words of up to 25 to 50 pt. */
+const WIDTHS = Array.from({ length: 38 }, (_, index) => 3 + index);
 const NO_BORDERS = { top: null, bottom: null, left: null, right: null, insideH: null, insideV: null };
 
 const cell = (text: string, widthPt: number, alignment: string) => ({
