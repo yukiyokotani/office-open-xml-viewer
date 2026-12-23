@@ -40,7 +40,7 @@ export function categoryPlotSpace(
     catBox, catFontPx, 'below', ptToPx, chartExGaps[1], chart.catAxisLabelOffsetPercent,
   );
   const titleBands = chartAxisTitleBands(chart, w, h, ptToPx);
-  const axisTitles = valBox && primaryAxisTitleExtents(ctx, chart, w, h, ptToPx);
+  const axisTitles = valBox && primaryAxisTitleExtents(ctx, chart, ptToPx);
   const hasDataTable = chartHasDataTable(chart);
   const tableOwnsCategoryLabels = hasDataTable && chartDataTableSharesCategoryAxis(chart);
   const dataTableBaseH = chartDataTableBaseHeight(chart, ptToPx);
@@ -79,9 +79,10 @@ export function categoryPlotSpace(
     catLabelGapPx, valLabelGapPx: tickLabelGapPx(valBox, valFontPx, 'beside', ptToPx, chartExGaps[0]),
     catTitlePx: titleBands.catFontPx, valTitlePx: titleBands.valFontPx, axisTitles,
     hasDataTable, tableOwnsCategoryLabels, dataTableGap, dataTableBaseH,
-    heightPx: h - estimated.t - estimated.b + (turned?.extraPx ?? 0),
-    /** Height that turned labels take from an automatic plot, not from its scale. */
-    turnedExtraPx: chart.plotAreaManualLayout ? 0 : turned?.extraPx ?? 0,
+    heightPx: h - estimated.t - estimated.b + (turned?.extraPx ?? 0) + (axisTitles?.catExtraH ?? 0),
+    /** Height that turned labels and further title lines take from an automatic
+     *  plot, not from its scale. */
+    unscaledPx: chart.plotAreaManualLayout ? 0 : (turned?.extraPx ?? 0) + (axisTitles?.catExtraH ?? 0),
     valLabelLinePt: showsValueLabels && valBox ? valBox.height * valFontPx / ptToPx : undefined,
     /** Longest text of a turned category label, whose room an inner layout authors. */
     turnedLabelMaxPx: chart.plotAreaManualLayout?.layoutTarget === 'inner' ? undefined : turned?.maxWidthPx,

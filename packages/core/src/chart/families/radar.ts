@@ -18,7 +18,7 @@ import { computeChartFrame, plotAreaSizeAuthored } from '../layout.js';
 import { planNumericValueAxis } from '../axis-scale.js';
 import { axisLineWidthPx, resolveAxisLine } from '../axis-style.js';
 import {
-  authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, fillSideLabelLines, measureAuthoredTextWidth,
+  axisLabelLineHeightPx, fillAuthoredText, fillSideLabelLines,
 } from '../chart-text-lines.js';
 import { categoryLabelOffsetPx } from '../category-spacing.js';
 
@@ -33,10 +33,9 @@ import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import { dataLabelWithinAxis, drawCategoryDataLabels } from '../shared/data-labels.js';
-import { drawAxisTick, valGridStroke, valMinorGridStroke, valAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, hasPlaceOnAxis, axisLabelPx, axisLabelAscentPx, axisLabelBox, OFFSET_AXIS_PADDING, catLabelsVisible, wrapMeasuredText, drawCatMajorGridlines, catGridStroke } from '../shared/axis.js';
+import { drawAxisTick, valGridStroke, valMinorGridStroke, valAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, hasPlaceOnAxis, axisLabelPx, axisLabelAscentPx, axisLabelBox, OFFSET_AXIS_PADDING, catLabelsVisible, cutLabelLines, wrapFittedLabel, drawCatMajorGridlines, catGridStroke } from '../shared/axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
-import { elideToWidth } from '../text-elide.js';
 import { drawChartMarker } from '../shared/markers.js';
 import { clamp, dashPatternForPreset, paintWithin } from '../shared/geometry.js';
 import { paintClassicDataPointPath } from '../shared/chartex-style.js';
@@ -148,22 +147,9 @@ export function renderRadarChart(
     : cats.map((_, index) => categoryLabelAt(index));
   const radarCatLineHeightPx = axisLabelLineHeightPx(radarCatFontPx);
   const radarCatLinePx = (axisLabelBox(ctx, chart, 'cat')?.height ?? 1) * radarCatFontPx;
-  const labelLines = (label: (typeof radarLabels)[number], maxPx: number): string[] => (
-    measureAuthoredTextWidth(ctx, label.text) <= maxPx
-      ? authoredTextLines(label.text)
-      : wrapMeasuredText(ctx, label, maxPx)
-  );
   const linesWidth = (lines: readonly string[]): number => (
     Math.max(0, ...lines.map(line => ctx.measureText(line).width))
   );
-  // Word ends the last line that has room with an ellipsis, after a whole word
-  // where the line has one.
-  const cutLines = (lines: string[], count: number, maxPx: number): string[] => {
-    if (lines.length <= count) return lines;
-    let last = lines[count - 1].trimEnd();
-    while (/\s/.test(last) && ctx.measureText(`${last}\u2026`).width > maxPx) last = last.replace(/\s+\S*$/, '');
-    return [...lines.slice(0, count - 1), elideToWidth(ctx, `${last}\u2026`, maxPx)];
-  };
   ctx.font = radarCatFont;
   let outerLines: string[][] | null = null;
   let rd = halfPlot;
@@ -186,7 +172,7 @@ export function renderRadarChart(
       // chart, in Word too.
       const labelPx = (roomX - (authoredSize ? ptToPx : side)) / 2 + 0.15 * ptToPx;
       const lineCount = radarLabels.reduce(
-        (count, label) => Math.max(count, labelLines(label, labelPx * 4 / 3).length), 1);
+        (count, label) => Math.max(count, wrapFittedLabel(ctx, label, labelPx * 4 / 3).length), 1);
       const half = roomY / 2 - RADAR_HALF_RING_PT * ptToPx;
       ringY = roomY - end - lineCount * radarCatLinePx;
       if (ringY < half) ringY = Math.max(half, roomY - end - radarCatLinePx);
@@ -194,7 +180,7 @@ export function renderRadarChart(
       // to 3 % higher than ascent and descent, by a line gap that a canvas does
       // not give.
       const maxLines = Math.max(1, Math.floor(4 * ringY / (n * radarCatLinePx) - 0.08));
-      outerLines = radarLabels.map(label => cutLines(labelLines(label, labelPx), maxLines, labelPx));
+      outerLines = radarLabels.map(label => cutLabelLines(ctx, wrapFittedLabel(ctx, label, labelPx), maxLines, labelPx));
       side += outerLines.reduce((widest, lines) => Math.max(widest, linesWidth(lines)), 0);
     }
     rd = Math.max(Math.min(roomX - side, ringY), 0);
@@ -362,7 +348,7 @@ export function renderRadarChart(
       : authoredAlignment === 'r'
         ? 'right'
         : Math.cos(a) < -0.1 ? 'right' : Math.cos(a) > 0.1 ? 'left' : 'center';
-    const lines = outerLines?.[i] ?? labelLines(label, Math.max(1, minLabelWidthPx,
+    const lines = outerLines?.[i] ?? wrapFittedLabel(ctx, label, Math.max(1, minLabelWidthPx,
       side === 'right' ? lx - labelLeftX
         : side === 'left' ? labelRightX - lx
           : 2 * Math.min(labelRightX - lx, lx - labelLeftX)));
