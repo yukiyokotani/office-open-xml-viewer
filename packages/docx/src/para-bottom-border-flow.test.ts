@@ -343,7 +343,7 @@ describe('a bottom paragraph border reserves flow so following content clears it
     expect(await secondY(true) - await secondY(false)).toBeCloseTo(2 * SPACE_PT + WIDTH_PT, 3);
   });
 
-  it('paints continuous sides and shading through the whole between band', async () => {
+  it('paints continuous sides and shading up to both edges of a between rule (WORD_PARAGRAPH_BOX_GAP)', async () => {
     const edge = { style: 'single', color: BORDER_COLOR, width: 3, space: 4 };
     const borders = { top: edge, bottom: edge, left: edge, right: edge, between: edge };
     const shading = 'ffeecc';
@@ -357,12 +357,12 @@ describe('a bottom paragraph border reserves flow so following content clears it
     const fills = fillRects.filter((fill) => fill.fillStyle === `#${shading}`);
     expect(fills).toHaveLength(2);
     const joinY = fills[0]!.y + fills[0]!.h;
-    expect(fills[1]!.y).toBeCloseTo(joinY, 6);
+    expect(fills[1]!.y).toBeCloseTo(joinY + 3, 6);
     const rules = strokedPaths.filter((stroke) => stroke.strokeStyle === `#${BORDER_COLOR}`);
     const horizontal = rules.filter(({ points: [from, to] }) => from!.y === to!.y);
     expect(horizontal).toHaveLength(3);
-    // The rule stays four points from the first paragraph's end to its near edge.
-    expect(horizontal[1]!.points[0]!.y - 1.5).toBeCloseTo(joinY + 4, 6);
+    // The first paragraph's shading holds the four points above the rule.
+    expect(horizontal[1]!.points[0]!.y - 1.5).toBeCloseTo(joinY, 6);
     const sides = rules.filter(({ points: [from, to] }) => from!.x === to!.x)
       .sort((a, b) => a.points[0]!.x - b.points[0]!.x || a.points[0]!.y - b.points[0]!.y);
     expect(sides).toHaveLength(4);

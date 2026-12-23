@@ -137,7 +137,6 @@ import type { ParagraphBorderEdges } from './paragraph-border-adjacency.js';
 import {
   paragraphBorderHangingOutsetPt,
   paragraphBorderStrokeOutsetPt,
-  topBorderExtentPt,
   wordParagraphWaveBorder,
 } from './paragraph-border-adjacency.js';
 import {
@@ -8889,7 +8888,8 @@ function paragraphAcquisitionKey(
     lineOnly || !hasAnchoredPayload ? null : ownAnchorFramesKey(paragraph, options.pinnedAnchorFrames),
     continuation ? JSON.stringify(continuation) : null,
     lineOnly ? null : options.paragraphBorderEdges
-      ? [options.paragraphBorderEdges.top, options.paragraphBorderEdges.bottom]
+      ? [options.paragraphBorderEdges.top, options.paragraphBorderEdges.bottom,
+          options.paragraphBorderEdges.gapBeforePt ?? 0, options.paragraphBorderEdges.gapAfterPt ?? 0]
       : null,
     lineOnly ? null : options.frameGroupMember ?? null,
     lineOnly ? null : options.trailingExtentPt ?? null,
@@ -10261,23 +10261,19 @@ function projectAcquiredParagraph(
     options.containerShading,
   );
   const contentHeightPt = measured.contentEndYPt - measured.contentStartYPt;
-  const paragraphBorderEdges = options.paragraphBorderEdges ?? {
-    top: 'top' as const,
-    bottom: 'bottom' as const,
-  };
+  const paragraphBorderEdges: ParagraphBorderEdges = options.paragraphBorderEdges ?? { top: 'top', bottom: 'bottom' };
   const topEdge = paragraphBorderEdges.top === 'none' ? null : paragraph.borders?.[paragraphBorderEdges.top];
   const bottomEdge = paragraphBorderEdges.bottom === 'none' ? null : paragraph.borders?.bottom;
-  const topSpacePt = visibleParagraphBorder(topEdge) ? topEdge.space ?? 0 : 0;
-  const bottomSpacePt = visibleParagraphBorder(bottomEdge) ? bottomEdge.space ?? 0 : 0;
-  const topStrokePt = !options.frameGroupMember && visibleParagraphBorder(topEdge)
+  // WORD_PARAGRAPH_BOX_GAP: a box the neighbour continues also covers its
+  // part of the gap between the two.
+  const topSpacePt = (visibleParagraphBorder(topEdge) ? topEdge.space ?? 0 : 0)
+    + (paragraphBorderEdges.gapBeforePt ?? 0);
+  const bottomSpacePt = (visibleParagraphBorder(bottomEdge) ? bottomEdge.space ?? 0 : 0)
+    + (paragraphBorderEdges.gapAfterPt ?? 0);
+  const topOutsetPt = !options.frameGroupMember && visibleParagraphBorder(topEdge)
     ? paragraphBorderStrokeOutsetPt(topEdge) : 0;
   const bottomOutsetPt = !options.frameGroupMember && visibleParagraphBorder(bottomEdge)
     ? paragraphBorderStrokeOutsetPt(bottomEdge) : 0;
-  // The following member owns the between rule and both of its space bands
-  // so the group's sides and shading meet across the join.
-  const betweenExtentPt = !options.frameGroupMember && paragraphBorderEdges.top === 'between'
-    ? topBorderExtentPt(paragraph.borders, 'between') : 0;
-  const topOutsetPt = betweenExtentPt > 0 ? 0 : topStrokePt;
   const borderBounds = paragraphDecorationBox(
     paragraph,
     lines,
@@ -10285,7 +10281,7 @@ function projectAcquiredParagraph(
     availableWidthPt,
     measured.contentStartYPt,
     contentHeightPt,
-    betweenExtentPt || topSpacePt,
+    topSpacePt,
     bottomSpacePt,
   );
   const borderEntries: Array<readonly [
@@ -10321,7 +10317,7 @@ function projectAcquiredParagraph(
         const coordinate = horizontal
           ? atEnd
             ? borderBounds.yPt + borderBounds.heightPt + bottomOutsetPt / 2
-            : measured.contentStartYPt - topSpacePt - topStrokePt / 2
+            : borderBounds.yPt - topOutsetPt / 2
           : atEnd
             ? borderBounds.xPt + borderBounds.widthPt + sideBandOutsetPt
             : borderBounds.xPt - sideBandOutsetPt;
