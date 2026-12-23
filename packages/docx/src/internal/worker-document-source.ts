@@ -1,4 +1,5 @@
 import type { WasmParserHost } from '@silurus/ooxml-core';
+import { archiveUnavailableError } from '@silurus/ooxml-core/worker';
 import {
   copyModelSourceBytes,
   hasModelSourceCapability,
@@ -163,7 +164,7 @@ export class WorkerDocumentSourceOwner<TArchive extends OoxmlWorkerDocumentArchi
     const source = this.modelSource;
     if (!source) {
       const archive = this.ooxmlHost.archive;
-      if (!archive) throw new Error('Document not loaded');
+      if (!archive) throw archiveUnavailableError('Document not loaded');
       return this.ooxmlHost.run(() => operation(archive));
     }
     return runModelSourceOperation(

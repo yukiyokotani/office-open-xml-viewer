@@ -3,6 +3,7 @@ import { isOoxmlDecodedImageLimitError } from './pixel-budget.js';
 import { isTiffDecodeError } from './tiff-contract.js';
 import { isOptionalImageCodecUnavailableError } from './optional-image-fallback.js';
 import { isOoxmlIncompleteMetafileError } from './raster-or-metafile.js';
+import { isArchiveUnavailableError } from '../worker/archive-unavailable.js';
 
 /** A strict image chain that cannot be applied to its decoded picture must
  * reach every host/worker fallback as a terminal diagnostic. Preserve existing
@@ -20,13 +21,15 @@ export function imageEffectError(error: unknown): unknown {
 /**
  * Whether a failed picture acquisition must fail the render. Resource ceilings
  * (lazy archive extraction and decoded pixels), recognized TIFF decode failures
- * and effect chains that cannot be evaluated are typed diagnostics. Any other
- * failure, such as bytes no codec accepts or an unreadable part, concerns that
- * one picture: the DOCX (ECMA-376 §17) and PPTX (§19) renderers leave its box
- * empty and paint the rest, as Office lays the page out around a broken picture.
+ * and effect chains that cannot be evaluated are typed diagnostics. An archive
+ * that can no longer be read (lost or silent worker, WASM trap) says nothing
+ * about the picture, which may be good. Any other failure, such as bytes no
+ * codec accepts or an unreadable part, concerns that one picture: the DOCX
+ * (ECMA-376 §17), PPTX (§19) and XLSX (§18) renderers leave its box empty and
+ * paint the rest, as Office lays the page out around a broken picture.
  */
 export function isTerminalImageAcquisitionError(error: unknown): boolean {
   return error instanceof OoxmlResourceLimitError || isOoxmlDecodedImageLimitError(error)
-    || isTiffDecodeError(error)
+    || isTiffDecodeError(error) || isArchiveUnavailableError(error)
     || (error instanceof OoxmlError && error.code === 'unsupported-image-effect');
 }

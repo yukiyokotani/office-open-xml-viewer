@@ -36,6 +36,7 @@ import {
 import { BoundedRawPartCache } from '@silurus/ooxml-core/internal/bounded-raw-part-cache';
 import type { OoxmlResourceUsageSnapshot } from '@silurus/ooxml-core';
 import {
+  archiveUnavailableError,
   decodeOoxmlResourceUsage,
   PULL_SESSION_PROTOCOL,
   resourcePolicyForWasm,
@@ -114,7 +115,7 @@ let sourceOwner: WorkerDocumentSourceOwner<DocxArchive> | undefined;
 function executeArchive<T>(operation: (archive: WorkerDocumentArchive) => T): T {
   if (sourceOwner) return sourceOwner.execute(operation);
   const archive = host.archive;
-  if (!archive) throw new Error('No docx loaded');
+  if (!archive) throw archiveUnavailableError('No docx loaded');
   return host.run(() => operation(archive));
 }
 function sourceUsage(): Uint8Array | undefined {

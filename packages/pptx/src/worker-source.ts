@@ -1,6 +1,7 @@
 import { importFontDemandCollector } from './font-demand-collector.js';
 import { decodeDataUrl, WasmParserHost } from '@silurus/ooxml-core';
 import {
+  archiveUnavailableError,
   decodeOoxmlResourceUsage,
   resourcePolicyForWasm,
   serializeWorkerError,
@@ -162,7 +163,7 @@ self.onmessage = async (
       }
 
       const archive = source?.cursor() ?? host.archive;
-      if (!archive) throw new Error('No pptx loaded');
+      if (!archive) throw archiveUnavailableError('No pptx loaded');
 
       if (request.kind === 'finishPresentationPreflight') {
         if (!preflightBuilder) throw new Error('PPTX presentation preflight is not active');

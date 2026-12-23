@@ -5,6 +5,7 @@ export {
   type WorkerBridgeTransport,
   type WorkerRequestOptions,
 } from './bridge.js';
+export { archiveUnavailableError } from './archive-unavailable.js';
 export { decodeDataUrl } from './decode-data-url.js';
 // Parser adapters share the wire error class without loading the rendering barrel.
 export { OoxmlError } from '../errors/ooxml-error.js';
