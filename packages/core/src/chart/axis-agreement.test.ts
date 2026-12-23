@@ -297,7 +297,7 @@ describe('a scatter group beside bars whose own axes are deleted', () => {
     const chart = draw(model([
       { kind: 'bar', direction, series: [{ values: [1, 2, 3] }] },
       { kind: 'scatter', axis: 'secondary', series: [{ values: [0.5, 1.5, 2.5], categories: xs, showMarker: true, markerSymbol: 'circle', markerFill: RED, ...scatter }] },
-    ], { valAxisHidden: false, secondaryCatAxis: { hidden: true }, secondaryValAxis: { hidden: true, min: null, max: 9 }, ...extra }));
+    ], { valAxisHidden: false, valAxisFontSizeHpt: 1000, secondaryCatAxis: { hidden: true }, secondaryValAxis: { hidden: true, min: null, max: 9 }, ...extra }));
     return { chart, dots: chart.of('fill', RED).map(({ points }) => points[0]) };
   };
   const between = (from: number, to: number, share: number): number => from + (to - from) * share;
