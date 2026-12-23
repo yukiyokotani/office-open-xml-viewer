@@ -1098,6 +1098,10 @@
   "docx-161-unpainted-outline-inset.win.pdf": {
     "source": "c82ec9ede45b6614a7c825ef64809cedf0979b8e63f89f5be2dc9d268fd63d18",
     "pdf": "a8fd0ed1fe5a38c013a259877cb68934b4c91979b622c73eace5a315f228f6d0"
+    },
+  "docx-163-merged-cell-page-cut.win.pdf": {
+    "source": "25f1ec1ef1914886a65280695fd6785272c1028515c2d483d834c4cf9195af4c",
+    "pdf": "616814aad82c2409fffca3c335ac8bda29a8558268207026d469a44d0d697f49"
   },
   "pptx-001-paragraph-levels.mac.pdf": {
     "source": "9a98a374282cfc4e5c9246e36287f9f8974ade19652f0e33a066c0786c77df7d",
