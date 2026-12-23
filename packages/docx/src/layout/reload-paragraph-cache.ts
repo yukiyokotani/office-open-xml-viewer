@@ -435,11 +435,7 @@ export class ReloadParagraphSession {
     placed: AcquiredParagraphResult,
   ): void {
     if (this.released || this.full || !this.current() || !eligible(paragraph, options)) return;
-    // Page and note facts may belong to tables the document still fills.
-    const handle = known ?? (paragraph.runs.some((run) => run.type === 'field'
-      || (run.type === 'text' && run.noteRef !== undefined))
-      ? this.handle(paragraph, options, dependsOnPosition) : undefined);
-    const shared = { paragraph, options, dependsOnPosition, handle };
+    const shared = { paragraph, options, dependsOnPosition, handle: known };
     if (lines) this.notedLines.push({ ...shared, lines });
     let placements = this.notedPlacements.get(paragraph);
     if (!placements) this.notedPlacements.set(paragraph, placements = []);
@@ -644,12 +640,20 @@ export class ReloadParagraphSession {
       // Covered by the text fingerprint and the service facts.
       if (key === 'layoutServices' || key === 'verticalGlyphMeasurement') continue;
       text += `${key}:${key === 'engineIssued' ? 'true'
-        : SHARED_FACTS.has(key) ? this.fact(value as object) : spell(value)},`;
+        : key === 'noteNumbering' ? this.noteNumberingKey(value as NoteNumbering)
+          : SHARED_FACTS.has(key) ? this.fact(value as object) : spell(value)},`;
     }
     return `${text}}`;
   }
+
+  /** Every note story has a numbering of its own around the one map of all
+   * notes' formats, which is therefore known by its own number. */
+  private noteNumberingKey({ formats, ...own }: NoteNumbering): string {
+    return `${formats ? this.fact(formats) : ''}${spell(own)}`;
+  }
 }
 
+type NoteNumbering = NonNullable<ParagraphAcquisitionOptions['environment']['noteNumbering']>;
 type MeasuredSegment = MeasuredParagraph['lines'][number]['layout']['segments'][number];
 
 /** The same lines with another text service. A measured segment carries the
@@ -694,7 +698,7 @@ function withoutSegments(result: AcquiredParagraphResult): AcquiredParagraphResu
 const PAGE_FACTS = new Set(['pageIndex', 'totalPages', 'displayPageNumber', 'pageNumberFormat', 'currentDateMs']);
 const NOTE_FACTS = new Set(['noteNumbers', 'noteNumbering', 'noteReferenceNumber']);
 /** Large values the paragraphs of a document share, kept as numbers. */
-const SHARED_FACTS = new Set(['noteNumbers', 'noteNumbering', 'compat', 'resolvedLocalFonts',
+const SHARED_FACTS = new Set(['noteNumbers', 'compat', 'resolvedLocalFonts',
   'kinsoku', 'lineEdgeRules', 'documentKinsoku', 'established']);
 /** Read apart from the walk over the options. */
 const KEYED_APART = new Set(['environment', 'context', 'measurer']);
