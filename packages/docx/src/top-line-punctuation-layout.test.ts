@@ -178,7 +178,8 @@ describe('topLinePunct through the parser and layout', () => {
   });
 
   it('leaves a right-to-left run alone in a left-to-right paragraph', () => {
-    expect(markStart(paragraph(run('（乙乙', 'ja-JP', '<w:rtl/>')))).toEqual({ xPt: 0, line: 0 });
+    // The run reads from the right: its bracket stands after the two characters.
+    expect(markStart(paragraph(run('（乙乙', 'ja-JP', '<w:rtl/>')))).toEqual({ xPt: 20, line: 0 });
   });
 
   it('keeps the tab exclusion of the source paragraph across a page break', () => {
