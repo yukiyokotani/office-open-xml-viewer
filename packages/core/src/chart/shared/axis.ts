@@ -1273,6 +1273,12 @@ function heldSpaces(label: ChartLabelText): ReadonlySet<number> | null {
   return spaces;
 }
 
+/** The words of `label` between which a line may break. */
+export function labelWords(label: ChartLabelText): string[] {
+  const held = heldSpaces(label);
+  return held ? heldParagraphs(label.text, held).flat() : label.text.split(/\s+/);
+}
+
 /** The words of each paragraph of `source` as the plain path finds them
  * (outer whitespace trimmed, authored breaks, runs of spaces), except that a
  * held position is not whitespace. */
