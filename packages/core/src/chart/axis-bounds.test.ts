@@ -208,6 +208,16 @@ describe('labels beyond the axis range (§21.2.2.180)', () => {
   });
 
   it.each([
+    'clusteredBar', 'stackedBar', 'stackedBarPct', 'clusteredBarH', 'stackedBarH', 'stackedBarHPct',
+  ])('labels a zero but not a blank cell: %s', type => {
+    const cell = (value: number | null) => render(chart(type, [[40, 50], [value, 60]].map((values, index) => series({
+      name: `S${index}`, values, seriesDataLabels: { ...labels, showVal: false, showSerName: true, position: 'ctr' },
+    } as unknown as Partial<ChartSeries>)), { valMin: 0, valMax: undefined, categories: ['1', '2'] } as unknown as Partial<ChartModel>))
+      .texts.filter(({ text }) => text === 'S1').length;
+    expect([cell(0), cell(null)]).toEqual([2, 1]);
+  });
+
+  it.each([
     ['ctr', [25]],
     ['inEnd', []],
     ['inBase', [25, 41, 31, 61]],
@@ -233,7 +243,7 @@ describe('labels beyond the axis range (§21.2.2.180)', () => {
     expect(shown(texts, [10])).toEqual([]);
   });
 
-  it.each(['ctr', 'inEnd'])('keeps the %s labels of halved outer columns in the plot', position => {
+  it.each(['ctr', 'inEnd'])('centres the %s labels of halved outer columns on the edge of the plot', position => {
     const { texts, marks } = render(chart('clusteredBar', [series({
       values: [41, 52, 63], errBars, seriesDataLabels: { ...labels, position },
     } as unknown as Partial<ChartSeries>)], {
@@ -241,8 +251,8 @@ describe('labels beyond the axis range (§21.2.2.180)', () => {
     } as unknown as Partial<ChartModel>));
     const { clip } = marks.find(({ color }) => color === ERROR)!;
     const at = (text: string): number => texts.find(label => label.text === text)!.x;
-    // The label is 12 px wide and would stand on the edge.
-    expect([at('41'), at('63')]).toEqual([clip.x0 + 6, clip.x1 - 6]);
+    // As in PDFs of Word, for the labels at the end inside, outside and in the middle.
+    expect([at('41'), at('63')]).toEqual([clip.x0, clip.x1]);
   });
 
   it('compares the labels of a stock chart with the axis of their series', () => {

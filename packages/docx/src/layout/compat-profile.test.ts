@@ -21,11 +21,13 @@ function previousGates(s: DocxCompatSettingsInput) {
   return {
     latinInterwordXavgFloor: mode === undefined || mode < 15,
     pageWideFootnoteArea: mode === 15,
+    rowStaysAboveFootnoteStart: mode === 15 && s.__plainTableRowPagination !== true,
     pageWideEndnoteArea: mode === 15,
     perColumnFootnoteBands: s.__footnoteColumnBands === true || (mode !== undefined && mode < 15),
     headerFooterDisplayedExtent: s.__wholeHeaderFooterStories === true ? 'whole-story'
       : mode === undefined || mode < 15 ? 'pre-mode15' : 'mode15',
     storyNarrowedBandRowFirstUnit: s.__wholeHeaderFooterStories !== true && (mode === undefined || mode < 15),
+    headerFooterTextWrapsTables: s.__wholeHeaderFooterStories === true || (mode !== undefined && mode >= 15),
     continuousSectionKeepsFootnotePage: mode === 15,
     footnoteLayoutLikeWW8: s.footnoteLayoutLikeWW8 === true,
     pageBreakBeforeSuppressesTopSpacing: mode === 15,

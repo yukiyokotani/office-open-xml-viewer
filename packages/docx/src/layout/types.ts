@@ -978,6 +978,8 @@ export interface ParagraphLayout extends LayoutNodeBase {
    * shape the unconsumed suffix at its own width through the same paragraph engine. */
   readonly noteLineEndBoundaries?: readonly LineBoundary[];
   readonly noteSourceStart?: ParagraphFragmentCursor;
+  /** A footnote paragraph that switches §17.3.1.44 widow control off. */
+  readonly noteWidowControlOff?: true;
   /** Its note boundaries are source run/UTF-16 positions, not shaped segments. */
   readonly noteSourceWindow?: true;
   readonly borders: readonly BorderSegment[];
@@ -1099,6 +1101,11 @@ export interface TableLayout extends LayoutNodeBase {
    * page coordinates (a page/margin frame result). Like a page-owned anchor
    * layer, story band and occurrence translation leave those axes in place. */
   readonly ownerHostPageAxes?: Readonly<{ horizontal: boolean; vertical: boolean }>;
+  /** @internal A positioned table (§17.4.57) of a header or footer root, in
+   * its story's coordinates (WORD_HEADER_FOOTER_POSITIONED_TABLE). It is not
+   * story flow. `exclusionBounds` is its box with the distances from text;
+   * body text of the page keeps clear of it. */
+  readonly storyPositioned?: Readonly<{ exclusionBounds: LayoutRect; overlap: 'never' | 'overlap' }>;
 }
 
 /**
@@ -1303,8 +1310,9 @@ export interface StoryLayout {
    * (`StoryLayoutAcquisitionInput.bandTranslationPt` / `pageFrames`). */
   readonly bandDependent?: true;
   /** @internal The story holds a header/footer frame paragraph placed by a
-   * page or margin anchor (`pagePlacedStoryFrame`); a footer then takes its
-   * band from its layout without their wraps (body-paginator.ts
+   * page or margin anchor (`pagePlacedStoryFrame`), or a positioned root table
+   * whose place depends on the page (WORD_HEADER_FOOTER_POSITIONED_TABLE); a
+   * footer then takes its band from its layout without them (body-paginator.ts
    * layoutBandStory, WORD_FOOTER_PAGE_FRAME_FIXED_BAND). */
   readonly pagePlacedFrames?: true;
 }
@@ -1734,11 +1742,10 @@ export interface TableColumnLayoutInput {
   /** Whether the ceiling of an automatic table is a measured one; a table
    * that would bind another ceiling is outside the rule. */
   readonly contentResolutionCeilingEstablished?: boolean;
-  /** An absolute preferred table width is not held to the ceiling. */
-  readonly contentResolutionAbsoluteWidthUnbounded?: boolean;
-  /** A top-level table, whose spans may ask for their content on one line
-   * (the measured one-line share of WORD_AUTOFIT_CONTENT_RESOLUTION). */
-  readonly contentResolutionSpanOneLine?: boolean;
+  /** A top-level table (WORD_AUTOFIT_CONTENT_RESOLUTION): its spans may ask
+   * for their content on one line, and an absolute preferred table width is
+   * not held to the ceiling. */
+  readonly contentResolutionTopLevel?: boolean;
   /** WORD_TABLE_CELL_SPACING_GEOMETRY: gaps are outside solver cell boxes. */
   readonly separatedCellSpacingPt?: number;
   /** Width of the uniform table border rule of the spaced geometry. */

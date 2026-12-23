@@ -67,15 +67,22 @@ export function dataLabelCanvasTextAlign(
   return fallback;
 }
 
-export function dataLabelInsets(style: DataLabelTextStyle | undefined, ptToPx: number): {
+export function dataLabelInsets(
+  style: DataLabelTextStyle | undefined,
+  ptToPx: number,
+  /** The defaults of Office for the labels of 2-D charts: 3 and 1.5 pt. */
+  office = false,
+): {
   left: number; top: number; right: number; bottom: number;
 } {
   const emuToPx = ptToPx / EMU_PER_PT;
   // ECMA-376 §21.1.2.1.1 CT_TextBodyProperties. These defaults apply only
   // after an authored bodyPr layer enters the cascade; labels with no bodyPr
   // retain the renderer's historical zero-inset automatic layout.
-  const horizontalDefault = style?.textBodyAuthored === true ? DEFAULT_TEXT_INSET_LR_EMU : 0;
-  const verticalDefault = style?.textBodyAuthored === true ? DEFAULT_TEXT_INSET_TB_EMU : 0;
+  const horizontalDefault = office ? 3 * EMU_PER_PT
+    : style?.textBodyAuthored === true ? DEFAULT_TEXT_INSET_LR_EMU : 0;
+  const verticalDefault = office ? 1.5 * EMU_PER_PT
+    : style?.textBodyAuthored === true ? DEFAULT_TEXT_INSET_TB_EMU : 0;
   return {
     left: (style?.textLInsEmu ?? horizontalDefault) * emuToPx,
     top: (style?.textTInsEmu ?? verticalDefault) * emuToPx,
@@ -148,9 +155,10 @@ export function fitStyledDataLabelLines(
   lineHeight: number,
   measure: (value: string) => number,
   style: DataLabelTextStyle | undefined,
+  office = false,
 ): string[] {
   if (style?.textWrap !== 'none') {
-    return fitDataLabelLines(text, maxWidth, maxHeight, lineHeight, measure);
+    return fitDataLabelLines(text, maxWidth, maxHeight, lineHeight, measure, office);
   }
   if (![maxWidth, maxHeight, lineHeight].every(Number.isFinite)
     || maxWidth <= 0 || maxHeight <= 0 || lineHeight <= 0) return [];

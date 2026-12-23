@@ -437,7 +437,7 @@ describe('WORD_AUTOFIT_CONTENT_RESOLUTION one-line span share', () => {
   const plainRow = { before: null, after: null, cells: [plain(0), plain(1), plain(2)] };
   const solve = (rows: TableColumnLayoutInput['rows'], oneLine: boolean) => resolveTableColumnWidths(input({
     layout: 'autofit', availableWidthPt: 390, gridWidthsPt: [90, 72, 120], rows: [plainRow, ...rows],
-    contentResolution: true, contentResolutionCeilingEstablished: true, contentResolutionSpanOneLine: oneLine,
+    contentResolution: true, contentResolutionCeilingEstablished: true, contentResolutionTopLevel: oneLine,
   }));
 
   it('keeps the resolution without the share when it would bind, in either row order', () => {
@@ -456,12 +456,12 @@ describe('WORD_AUTOFIT_CONTENT_RESOLUTION one-line span share', () => {
       kinds: ['dxa', 'dxa'], minimums: [10, 10], maximums: [50, 50], fractions: [0, 0], insets: [1, 1],
       protectedColumns, spans });
     const heading = { columnStart: 0, columnSpan: 2, preferredWidth: null, minContentWidthPt: 20, maxContentWidthPt: 200 };
-    const eligible = input({ layout: 'autofit', contentResolution: true, contentResolutionSpanOneLine: true });
+    const eligible = input({ layout: 'autofit', contentResolution: true, contentResolutionTopLevel: true });
     expect(contentResolutionOneLineMaximums(eligible, columns([heading]))).toEqual([100, 100]);
     expect(contentResolutionOneLineMaximums(eligible, columns([]))).toBeNull();
     expect(contentResolutionOneLineMaximums(eligible, columns([heading], true))).toBeNull();
     expect(contentResolutionOneLineMaximums({ ...eligible, tablePreferredWidthPt: 300 }, columns([heading]))).toBeNull();
-    expect(contentResolutionOneLineMaximums({ ...eligible, contentResolutionSpanOneLine: false }, columns([heading]))).toBeNull();
+    expect(contentResolutionOneLineMaximums({ ...eligible, contentResolutionTopLevel: false }, columns([heading]))).toBeNull();
     expect(contentResolutionOneLineMaximums(eligible, columns([{ ...heading, maxContentWidthPt: 90 }]))).toBeNull();
   });
 
@@ -471,7 +471,7 @@ describe('WORD_AUTOFIT_CONTENT_RESOLUTION one-line span share', () => {
       protectedColumns: false,
       spans: [{ columnStart: 0, columnSpan: 2, preferredWidth: null, minContentWidthPt: 20, maxContentWidthPt: 100 + 1.5e-9 }] };
     expect(contentResolutionOneLineMaximums(
-      input({ layout: 'autofit', contentResolution: true, contentResolutionSpanOneLine: true }), columns)).toBeNull();
+      input({ layout: 'autofit', contentResolution: true, contentResolutionTopLevel: true }), columns)).toBeNull();
   });
 
   it('screens spans that cannot use the share without scanning their columns', () => {
@@ -495,7 +495,7 @@ describe('WORD_AUTOFIT_CONTENT_RESOLUTION one-line span share', () => {
       kinds: counted(kinds), minimums: kinds.map(() => 10), maximums: counted(kinds.map(() => 50)),
       fractions: kinds.map(() => 0), insets: kinds.map(() => 1), protectedColumns: false, spans };
     expect(contentResolutionOneLineMaximums(
-      input({ layout: 'autofit', availableWidthPt: null, contentResolution: true, contentResolutionSpanOneLine: true }),
+      input({ layout: 'autofit', availableWidthPt: null, contentResolution: true, contentResolutionTopLevel: true }),
       columns)).toBeNull();
     expect(reads).toBeLessThanOrEqual(4 * 60);
   });
@@ -519,7 +519,7 @@ describe('WORD_AUTOFIT_CONTENT_RESOLUTION one-line span share', () => {
       spans: Array.from({ length: 1500 }, () => ({
         columnStart: 0, columnSpan: 60, preferredWidth: null, minContentWidthPt: 1, maxContentWidthPt: 700 })) };
     expect(contentResolutionOneLineMaximums(input({
-      layout: 'autofit', availableWidthPt: 480, contentResolution: true, contentResolutionSpanOneLine: true,
+      layout: 'autofit', availableWidthPt: 480, contentResolution: true, contentResolutionTopLevel: true,
     }), columns)).toBeNull();
     expect(reads).toBeLessThanOrEqual(5 * 60);
   });

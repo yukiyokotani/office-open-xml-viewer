@@ -1909,6 +1909,7 @@ function* paintBarChart(
             }
             ctx.restore();
           } : undefined,
+          !isChartExColumn,
         );
       }
     });
@@ -2073,8 +2074,12 @@ function* paintBarChart(
     }
   }
 
-  // Labels of horizontal bars on two axis pairs stand over the bars of both.
+  // Office paints the labels over all bars: in a stack a label may pass the end of
+  // its segment.
   const barLabels: (() => void)[] = [];
+  const queueLabel = (paint: () => void): void => {
+    if (isChartExColumn) paint(); else barLabels.push(paint);
+  };
   for (let ci = 0; ci < n; ci++) {
     // Stacked charts accumulate positive and negative contributions on opposite
     // sides of the zero line, so each category tracks two running offsets.
@@ -2329,7 +2334,8 @@ function* paintBarChart(
           ));
         }
         const seriesLabels = s.seriesDataLabels;
-        const label = resolveChartExLabel(
+        // A blank takes the place of a zero in a stack, but has no label.
+        const label = s.values[ci] == null ? null : resolveChartExLabel(
           chart, s, ci, pointCategoryText(s, ci), raw,
           {
             visible: chart.showDataLabels,
@@ -2358,42 +2364,45 @@ function* paintBarChart(
           const labelFont = chartFontFamily(
             chart, label.fontFace ?? chart.dataLabelFontFace, 'minor',
           );
-          ctx.font = `${label.textStyle.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${lsz}px ${labelFont}`;
-          // drawBarDataLabel takes (bx, by, barL=length, barW=thickness). For
-          // a vertical column bar, "length" is the bar's height and
-          // "thickness" is its horizontal width — pass them in that order.
-          // Previously the args were (barW, barH) which silently swapped the
-          // two and made `cx = bx + barW/2` (the horizontal-center formula
-          // inside the helper) use the bar's HEIGHT instead of its width,
-          // pushing data labels far to the right of the bar.
-          drawBarDataLabel(
-            ctx, label.source,
-            bx, by, barH, barW,
-            'vertical',
-            labelPosition,
-            s.dataLabelColors?.[ci] ?? label.fontColor ?? s.labelColor ?? chart.dataLabelFontColor ?? null,
-            lsz,
-            { x: px0, y: py0, w: pw, h: ph },
-            { x, y, w, h },
-            authoredLabel?.manualLayout,
-            hangs,
-            customRichDataLabelOptions(
-              chart,
-              authoredLabel,
-              ptToPx,
-              labelFont,
-              bold,
+          queueLabel(() => {
+            ctx.font = `${label.textStyle.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${lsz}px ${labelFont}`;
+            // drawBarDataLabel takes (bx, by, barL=length, barW=thickness). For
+            // a vertical column bar, "length" is the bar's height and
+            // "thickness" is its horizontal width — pass them in that order.
+            // Previously the args were (barW, barH) which silently swapped the
+            // two and made `cx = bx + barW/2` (the horizontal-center formula
+            // inside the helper) use the bar's HEIGHT instead of its width,
+            // pushing data labels far to the right of the bar.
+            drawBarDataLabel(
+              ctx, label.source,
+              bx, by, barH, barW,
+              'vertical',
+              labelPosition,
+              s.dataLabelColors?.[ci] ?? label.fontColor ?? s.labelColor ?? chart.dataLabelFontColor ?? null,
+              lsz,
+              { x, y, w, h },
+              authoredLabel?.manualLayout,
+              hangs,
+              customRichDataLabelOptions(
+                chart,
+                authoredLabel,
+                ptToPx,
+                labelFont,
+                bold,
+                label.textStyle,
+              ),
+              label.showLegendKey
+                ? dataLabelLegendKey(sourceSeriesIndices.get(s) ?? si, ci)
+                : undefined,
               label.textStyle,
-            ),
-            label.showLegendKey
-              ? dataLabelLegendKey(sourceSeriesIndices.get(s) ?? si, ci)
-              : undefined,
-            label.textStyle,
-            ptToPx,
-            mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox),
-            shapeRotationDeg,
-            labelSpan,
-          );
+              ptToPx,
+              mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox),
+              shapeRotationDeg,
+              labelSpan,
+              isStackedGroup,
+              !isChartExColumn,
+            );
+          });
         }
       } else {
         // Cluster positions are local to the owning `<c:barChart>` group.
@@ -2437,7 +2446,8 @@ function* paintBarChart(
           ));
         }
         const seriesLabels = s.seriesDataLabels;
-        const label = resolveChartExLabel(
+        // A blank takes the place of a zero in a stack, but has no label.
+        const label = s.values[ci] == null ? null : resolveChartExLabel(
           chart, s, ci, pointCategoryText(s, ci), raw,
           {
             visible: chart.showDataLabels,
@@ -2462,7 +2472,7 @@ function* paintBarChart(
           const labelFont = chartFontFamily(
             chart, label.fontFace ?? chart.dataLabelFontFace, 'minor',
           );
-          const paintLabel = (): void => {
+          queueLabel(() => {
             ctx.font = `${label.textStyle.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${lsz}px ${labelFont}`;
             drawBarDataLabel(
               ctx, label.source,
@@ -2471,7 +2481,6 @@ function* paintBarChart(
               labelPosition,
               s.dataLabelColors?.[ci] ?? label.fontColor ?? s.labelColor ?? chart.dataLabelFontColor ?? null,
               lsz,
-              { x: px0, y: py0, w: pw, h: ph },
               { x, y, w, h },
               authoredLabel?.manualLayout,
               pointsLeft,
@@ -2491,9 +2500,10 @@ function* paintBarChart(
               mergeChartLabelBoxes(authoredLabel?.labelBox, seriesLabels?.labelBox),
               shapeRotationDeg,
               labelSpan,
+              isStackedGroup,
+              !isChartExColumn,
             );
-          };
-          if (pair) barLabels.push(paintLabel); else paintLabel();
+          });
         }
       }
       if (isStackedGroup) {
@@ -2640,8 +2650,8 @@ function* paintBarChart(
   if (pair) {
     yield;
     ctx.textBaseline = 'middle';
-    for (const paint of barLabels) paint();
   }
+  for (const paintLabel of barLabels) paintLabel();
 
   if (primaryLabelsVisible) {
     // `<c:catAx><c:txPr>…<a:solidFill>` colors the category tick labels.
@@ -3229,7 +3239,6 @@ export function drawBarDataLabel(
   position: string | null,
   color: string | null,
   fontSizePx: number,
-  bounds: DataLabelRect,
   layoutReferenceRect: DataLabelRect,
   manualLayout?: ChartDataLabelOverride['manualLayout'],
   negative = false,
@@ -3241,10 +3250,13 @@ export function drawBarDataLabel(
   shapeRotationDeg = 0,
   /** Base and end of the bar along the value axis ({@link barLabelSpan}). */
   uncut?: readonly [number, number],
+  stacked = false,
+  /** Not for ChartEx, whose labels in Office are not measured. */
+  office = true,
 ): void {
-  // The label stands where the uncut bar puts it, also beyond the plot, and the
-  // chart frame holds it (PowerPoint control exports of the left, top and bottom
-  // edges; the right edge is inferred).
+  // The label stands where the uncut bar puts it, also beyond the plot, and only
+  // the chart frame holds it, also across the bar: the label of a column that the
+  // plot edge halves stands on that edge.
   const held = uncut?.every(Number.isFinite) ? uncut : undefined;
   const start = held ? Math.min(...held) : orient === 'vertical' ? by : bx;
   const length = held ? Math.abs(held[1] - held[0]) : barL;
@@ -3252,17 +3264,11 @@ export function drawBarDataLabel(
     ? { x: bx, y: start, w: barW, h: length }
     : { x: start, y: by, w: length, h: barW };
   if (held && length > 0.01) negative = orient === 'vertical' ? held[1] > held[0] : held[1] < held[0];
-  // Across the bar an inside label stays in the plot, whose edge halves the outer
-  // columns on tick marks (inferred).
-  const inside = position === 'inBase' || position === 'inEnd' || position === 'ctr';
-  const room = !held ? bounds : manualLayout || !inside ? layoutReferenceRect
-    : orient === 'vertical' ? { ...layoutReferenceRect, x: bounds.x, w: bounds.w }
-      : { ...layoutReferenceRect, y: bounds.y, h: bounds.h };
   drawBoundedDataLabelText(
     ctx,
     text,
-    { kind: 'bar', rect, orientation: orient, negative, position: position ?? 'outEnd', held: held != null },
-    room,
+    { kind: 'bar', rect, orientation: orient, negative, position: position ?? 'outEnd', office, stacked, held: held != null },
+    layoutReferenceRect,
     fontSizePx,
     color ? `#${color}` : '#333',
     manualLayout,
