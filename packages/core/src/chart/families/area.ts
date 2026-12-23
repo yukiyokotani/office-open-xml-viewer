@@ -41,7 +41,7 @@ import { chartDataTableCategoryWidth, chartDataTableSlots, measureChartDataTable
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import { catLabelRotationRad, catLabelsVisible, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catTickFractions, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent } from '../shared/axis.js';
 import { categoryTrendlineAxis, drawSeriesTrendlines } from '../shared/trendline.js';
-import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
+import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, planValueAxisPair, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, drawCategoryDataLabels } from '../shared/data-labels.js';
 import { categorySlotFraction, categorySlots } from '../category-slots.js';
@@ -250,8 +250,8 @@ export function renderAreaChart(
   }
   const secTickFontPx = Math.max(8, Math.min(11, h / 20));
   const secFontPx = chartTextFontSizePx(sec?.fontSizeHpt, ptToPx) ?? secTickFontPx;
-  const secScale = computeSecondaryAxis(
-    sec,
+  const planSecondaryScale = (axis: typeof sec, also: readonly number[]) => computeSecondaryAxis(
+    axis,
     chart.series,
     phEst / ptToPx,
     'y',
@@ -264,13 +264,8 @@ export function renderAreaChart(
       return series.values[pointIndex] == null
         ? null : areaTopValues[areaIndex][pointIndex] ?? null;
     },
-    secondaryCurveValues,
+    [...secondaryCurveValues, ...also],
     secondaryLabelLinePt(ctx, chart, sec, secFontPx, ptToPx),
-  );
-  const secSpace = secondaryAxisSpace(
-    ctx, chart, sec, sec && secScale && !sec.hidden && sec.tickLabelPos !== 'none'
-      ? secScale.majorLines.map(value => formatSecondaryValueAxisTick(chart, sec, value, secondaryAxisIsPercent)) : [],
-    secFontPx, w, ptToPx,
   );
 
   // Resolve the primary extent before frame placement so an authored
@@ -328,15 +323,18 @@ export function renderAreaChart(
     forEachErrorBarEndpoint(series, 'y', index => lineValue(series, index), includeDrawn);
     lineCurveExtent(series, chartIndex, chart.valAxisLogBase)?.forEach(includeDrawn);
   }
-  const provisionalScale = planValueAxis(
-    chart,
-    areaExtent.min,
-    areaExtent.max,
-    phEst / ptToPx,
-    axisIsPercent,
-    'vertical',
-    percentExtent,
-    space.valLabelLinePt,
+  const planScales = (axisLenPt: number) => planValueAxisPair(
+    chart, sec, [Math.min(areaExtent.min, percentExtent[0]), Math.max(areaExtent.max, percentExtent[1])], [axisIsPercent, secondaryAxisIsPercent],
+    (axes, also) => planValueAxis(
+      axes, Math.min(areaExtent.min, ...also), Math.max(areaExtent.max, ...also), axisLenPt, axisIsPercent, 'vertical', percentExtent, space.valLabelLinePt,
+    ),
+    planSecondaryScale,
+  );
+  const [provisionalScale, provisionalSecScale] = planScales(phEst / ptToPx);
+  const secSpace = secondaryAxisSpace(
+    ctx, chart, sec, sec && provisionalSecScale && !sec.hidden && sec.tickLabelPos !== 'none'
+      ? provisionalSecScale.majorLines.map(value => formatSecondaryValueAxisTick(chart, sec, value, secondaryAxisIsPercent)) : [],
+    secFontPx, w, ptToPx,
   );
   const {
     px0, pw, valLabelMaxW, secLabelMaxW, secLabelBandW, secondaryW, valueAxis, valueRight, categorySides,
@@ -399,9 +397,7 @@ export function renderAreaChart(
   // the pre-CH7 path.
   // Value axis is vertical → length = plot height (axis-length-aware auto major unit). An
   // explicit `<c:valAx><c:majorUnit>` (§21.2.2.103) overrides the auto step.
-  const areaPlan = planValueAxis(
-    chart, areaExtent.min, areaExtent.max, (ph + space.turnedExtraPx) / ptToPx, axisIsPercent, 'vertical', percentExtent, space.valLabelLinePt,
-  );
+  const [areaPlan, secScale] = planScales((ph + space.turnedExtraPx) / ptToPx);
 
   // crossBetween="between" (Office's default; ECMA-376 §21.2.2.32 leaves the
   // default application-defined) gives each category a band of width pw/n and

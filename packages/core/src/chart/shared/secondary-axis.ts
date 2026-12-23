@@ -10,7 +10,7 @@ import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { chartFormatSections, formatCategoryLabel } from '../chart-number-format.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
-import { OFFSET_AXIS_PADDING, catLabelRotationRad, axisLabelAscentPx, axisLabelBox, axisLabelPx, axisTitleBandPx, axisTitleCentreFromPlotPx, axisTitleExtentPx, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, hasPlaceOnAxis, percentAxisFormatCode, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, tickLabelBandPx, tickLabelGapPx, tickLabelWidthsPx, valueAxisUnitInRendererSpace } from './axis.js';
+import { OFFSET_AXIS_PADDING, catLabelRotationRad, axisLabelAscentPx, axisLabelBox, axisLabelPx, axisTitleBandPx, axisTitleCentreFromPlotPx, axisTitleExtentPx, drawAxisTick, drawAxisTitle, formatAxisTickWithUnits, hasPlaceOnAxis, percentAxisFormatCode, secondaryMajorGridStroke, secondaryMinorGridStroke, strokeAxisSegment, strokeValueGridlineH, tickLabelBandPx, tickLabelGapPx, tickLabelWidthsPx, valueAxisUnitInRendererSpace, type ValueAxisPlan } from './axis.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { effectiveLinkedLabelBox } from './style-roles.js';
 
@@ -24,6 +24,8 @@ export interface SecondaryAxisScale {
   min: number;
   max: number;
   step: number;
+  /** What the axis has to cover, before rounding. */
+  extent: readonly [number, number];
   majorLines: number[];
   minorTicks: number[];
   makeToY: (py0: number, ph: number) => (v: number) => number;
@@ -218,6 +220,7 @@ export function computeSecondaryAxis(
     min,
     max,
     step,
+    extent: [Math.min(dMin, extraMin), Math.max(dMax, extraMax)],
     majorLines: numeric.majorTicks,
     minorTicks: numeric.minorTicks,
     makeToY: (py0: number, ph: number) => (v: number): number =>
@@ -225,6 +228,36 @@ export function computeSecondaryAxis(
   };
 }
 
+
+/** The scales of the two value axes of a chart. A deleted one (`<c:delete>`,
+ * §21.2.2.40) has no scale of its own: both groups then share one, over the values
+ * of both, with the bounds and units of the axis that is shown or else of the
+ * first one. Each keeps its direction, and an axis that only hides its labels
+ * keeps its scale. Word, PowerPoint and Excel exports of 22 charts agree.
+ *
+ * `extent` is what the first axis covers, and `also` what an axis covers besides.
+ * Percent groups run in percentage points here, but share a scale as ratios: 80
+ * beside them is 8000%. */
+export function planValueAxisPair(
+  chart: ChartModel, sec: SecondaryValueAxis | null, extent: readonly [number, number],
+  [firstPercent, secondPercent]: readonly [boolean, boolean],
+  planFirst: (chart: ChartModel, also: readonly number[]) => ValueAxisPlan,
+  planSecond: (sec: SecondaryValueAxis | null, also: readonly number[]) => SecondaryAxisScale | null,
+): [ValueAxisPlan, SecondaryAxisScale | null] {
+  if (!sec || !(sec.hidden || chart.valAxisHidden) || chartModelIsChartEx(chart)) return [planFirst(chart, []), planSecond(sec, [])];
+  const [first, second] = [firstPercent ? 100 : 1, secondPercent ? 100 : 1];
+  if (sec.hidden) {
+    const other = planSecond({ ...sec, logBase: chart.valAxisLogBase }, [])!;
+    const plan = planFirst(chart, other.extent.map(value => value * first / second));
+    return [plan, planSecond({
+      ...sec, min: plan.min / first, max: plan.max / first, majorUnit: plan.step / first, logBase: chart.valAxisLogBase,
+    }, [])];
+  }
+  const scale = planSecond(sec, extent.map(value => value * second / first))!;
+  return [planFirst({
+    ...chart, valMin: scale.min / second, valMax: scale.max / second, valAxisMajorUnit: scale.step / second, valAxisLogBase: sec.logBase,
+  }, []), scale];
+}
 
 /** Tick text of a secondary value axis, for the painter and for every caller
  * that measures its gutter. Mirrors `formatPrimaryValueAxisTick`: a

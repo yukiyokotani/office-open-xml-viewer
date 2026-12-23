@@ -1417,7 +1417,7 @@ describe('ordered classic plot groups', () => {
       renderChart(rec.ctx, baseModel({
         chartType: kind === 'bar' ? 'clusteredBar' : kind,
         categories: ['A', 'B'],
-        valAxisHidden: true,
+        valAxisTickLabelPos: 'none',
         secondaryValAxis: {
           min: null, max: null, title: null, hidden: false, lineHidden: false,
           majorTickMark: 'none', formatCode: null,
