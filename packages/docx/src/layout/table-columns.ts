@@ -978,8 +978,8 @@ function resolveContentResolutionColumns(
       return inset + (ceilingPt - insetPt) * (width - inset) / contentPt;
     }));
   }
-  // A top-level table keeps an absolute preferred width past the ceiling; a
-  // share of the container and an automatic width are held.
+  // A top-level table keeps an absolute preferred width past the ceiling. An
+  // automatic width and a percentage are held (WORD_AUTOFIT_CONTENT_RESOLUTION).
   const preferredPt = input.tablePreferredWidthPt;
   const tableWidthPt = preferredPt !== null && input.tablePreferredWidthRelative !== true
     && input.contentResolutionTopLevel === true
