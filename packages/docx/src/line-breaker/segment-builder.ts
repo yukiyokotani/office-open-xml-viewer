@@ -400,13 +400,12 @@ export function appendTextPiece(
       : fitTextRegionByEntry.get(fitTextFragmentEntryIndex);
 
   // WORD_TOP_LINE_PUNCTUATION_COMPRESSION is measured for horizontal runs
-  // without character spacing, ruby or fitText. Any authored spacing (an
-  // explicit 0 included) and any fitText (a field result's too, which has no
-  // region index) decline. The language and the direction are those of the
+  // without ruby or fitText. Any fitText (a field result's too, which has no
+  // region index) declines. The language and the direction are those of the
   // mark itself (top-line-punctuation.ts): a segment can cross language
   // ranges, and a wrapped tail starts inside it.
   const topLinePunctRun = environment.topLinePunct === true && environment.verticalCJK !== true
-    && effectiveCharacterSpacing === undefined && rubyGroup === undefined
+    && rubyGroup === undefined
     && fitTextRegionIndex === undefined && r.fitTextVal === undefined
     && acquiredTypography?.fitText === undefined ? true as const : undefined;
   // WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH was measured in horizontal lines and in turned cells,
