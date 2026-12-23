@@ -1555,7 +1555,8 @@ export function performFlush(
       breakerState.currentLine = splitLineLanguageParts(breakerState.currentLine, advance, slice, uax14SeamJoins);
     }
     const levels = lineLevelParts(breakerState.currentLine, baseRtl, tabLineOrderModel(operationState.bidiOrdering),
-      brTerminated || (nextStart === undefined && breakerState.queue.peek() === undefined));
+      brTerminated || (nextStart === undefined && breakerState.queue.peek() === undefined) ? undefined
+        : { beforeMode15: operationState.bidiOrdering?.lineEndJustificationBeforeMode15 !== false });
     if (levels) {
       breakerState.currentLine = splitLineParts(
         breakerState.currentLine, (segment) => levels.get(segment), advance, slice, uax14SeamJoins);
