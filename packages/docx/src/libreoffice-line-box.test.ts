@@ -320,6 +320,27 @@ describe('LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT', () => {
     expect((second!.layers.body[0] as ParagraphLayout).lines[0]!.bounds.yPt).toBeCloseTo(20, 6);
   });
 
+  it.each([LIBREOFFICE, undefined])('judges the single line above a footer that raises the bottom (settings %#)', (settings) => {
+    // A 30 pt footer on 20 pt margins: the text area ends at 170 pt. The
+    // Word layout, a DOC file's too, and the LibreOffice one agree there.
+    const linesOf = (room: number) => {
+      const model = {
+        body: [filler(150 - room), para([run('Probe')], auto(2)), para([run('After')])],
+        section: section(), headers: { default: null, first: null, even: null },
+        footers: {
+          default: { body: [para([run('Footer')], { rule: 'exact', value: 30, explicit: true } as LineSpacing)] },
+          first: null, even: null,
+        },
+        footnotes: [], endnotes: [], fontFamilyClasses: {}, settings,
+      } as unknown as DocxDocumentModel;
+      return layoutDocument(model, createLayoutServices(model, {
+        measureContext: linearCtx(), localMetrics: { 'gap face': GAP_FACE },
+      }), { currentDateMs: 0 }).pages.map((page) => page.layers.body.length);
+    };
+    expect(linesOf(15.65)).toEqual([2, 1]);
+    expect(linesOf(15.5)).toEqual([1, 2]);
+  });
+
   it('leaves DOCX lines to WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
     // Next's Word single line (1.3 em, 15.6 pt) decides, as LibreOffice's
     // natural line does here (word-auto-multiple-line-page-fit.test.ts).

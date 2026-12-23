@@ -5767,7 +5767,7 @@ function planMeasuredLines(
       ? sealLineCopy({ ...planned, pageEdgeOverhangPt }, [planned])
       : wordOverhangPt > 0
       ? sealLineCopy({
-        ...planned, pageEdgeOverhangPt: wordOverhangPt, pageEdgeOverhangUnreservedBottomOnly: true,
+        ...planned, pageEdgeOverhangPt: wordOverhangPt, pageEdgeOverhangNoteFreeBottomOnly: true,
       }, [planned])
       : planned;
     return raw.availWidth !== undefined && (raw.availWidth < availableWidthPt || (raw.xOffset ?? 0) !== 0)

@@ -299,7 +299,7 @@ const GRID_PLAIN_PARAGRAPH_KEYS = new Set([
 ]);
 const GRID_PLAIN_LINE_KEYS = new Set([
   'range', 'bounds', 'baselinePt', 'advancePt', 'gridAfterLeadingPt', 'pageEdgeOverhangPt',
-  'pageEdgeOverhangUnreservedBottomOnly', 'placements', 'wrapBounds', 'wrapFragments', 'justificationExpansionPt',
+  'pageEdgeOverhangNoteFreeBottomOnly', 'placements', 'wrapBounds', 'wrapFragments', 'justificationExpansionPt',
 ]);
 const GRID_PLAIN_TEXT_KEYS = new Set([
   'kind', 'text', 'optionalHyphenGlyph', 'semanticSlotSpans', 'sourceRunIndex',
@@ -483,42 +483,43 @@ export const WORD_AUTO_MULTIPLE_LINE_PAGE_FIT = defineCompatibilityRule({
     version: 'Microsoft 365 (16.0.20625)',
     platform: 'Windows',
   },
-  description: 'ECMA-376 §17.3.1.33 defines an automatic line spacing (lineRule auto) as a multiple of the single line but not which part of the line must fit above the bottom of the text area. Word keeps the last line of a page when its single line (the line top plus the single line height) ends at or above the body bottom; the extra space of a multiple above 1, which lies below the text, may hang past the bottom margin, and the next line starts the next page. Evidence: Windows Word controls, Letter, 1 in margins, 42 sections whose bottom margin grows by 1 pt, the first page of each counted, Calibri 11 pt (single line 13.43 pt): at 1.15, 1.5, 2.0 and 3.0 the last line kept is the one whose top plus single line ends at or above the body bottom (1.5: line top 696.4 pt, single end 709.8 pt, kept with the body bottom at 710 pt and moved at 709 pt; 3.0: line top 676.3 pt, kept at 690 pt, moved at 689 pt); a compressed multiple (0.8) needs its whole advance, as before; compatibility mode 14 equals mode 15; a multi-line paragraph, with widow control off and on, has the same thresholds for the page\'s last line; 12 pt space after on every paragraph needs no room at the page bottom; East Asian faces whose single line includes leading split above and below (MS Mincho 10.5 pt, single 13.65 pt; Yu Gothic 10.5 pt, 17.57 pt) at 1.5 need that whole single line. Covered: lines of ordinary main-body paragraphs (not framed, not in a table cell, text box or note) in horizontal single-column sections that define no document grid (a paragraph that does not snap to its section\'s grid is not covered either), at the unreserved physical body bottom of the page where the line lands (a fresh page whose bottom is not yet known is judged by the whole line), under automatic multiples above 1, without ruby, inline pictures or uniformly raised or lowered text. Kept on the earlier path (the whole line must fit), unmeasured: a page or column with a footnote area or other bottom reservation (including the notes the line itself brings), multi-column sections, table cells, vertical writing, frames, empty paragraphs (WORD_TRAILING_EMPTY_MARK_BASELINE_ADMISSION), ruby lines, and lines snapped to a document grid (on an 18 pt lines grid an automatic 1.5 line of 27 pt was kept with about 20.6 pt of it inside the body, neither its single nor its whole line).',
+  description: 'ECMA-376 §17.3.1.33 defines an automatic line spacing (lineRule auto) as a multiple of the single line but not which part of the line must fit above the bottom of the text area. Word keeps the last line of a page when its single line (the line top plus the single line height) ends at or above the body bottom; the extra space of a multiple above 1, which lies below the text, may hang past the bottom margin, and the next line starts the next page. Evidence: Windows Word controls, Letter, 1 in margins, 42 sections whose bottom margin grows by 1 pt, the first page of each counted, Calibri 11 pt (single line 13.43 pt): at 1.15, 1.5, 2.0 and 3.0 the last line kept is the one whose top plus single line ends at or above the body bottom (1.5: line top 696.4 pt, single end 709.8 pt, kept with the body bottom at 710 pt and moved at 709 pt; 3.0: line top 676.3 pt, kept at 690 pt, moved at 689 pt); a compressed multiple (0.8) needs its whole advance, as before; compatibility mode 14 equals mode 15; a multi-line paragraph, with widow control off and on, has the same thresholds for the page\'s last line; 12 pt space after on every paragraph needs no room at the page bottom; East Asian faces whose single line includes leading split above and below (MS Mincho 10.5 pt, single 13.65 pt; Yu Gothic 10.5 pt, 17.57 pt) at 1.5 need that whole single line. A footer taller than the bottom margin raises the body bottom, and the same rule holds there: Windows Word 16.0.20625 controls whose footer distance grows by 1 pt over 42 sections (reservation 0 to 36 pt), Calibri 11 pt at 1.5, 2.0 and 3.0, at 2.0 also in compatibility mode 14 and for one long paragraph, keep on all 210 first pages exactly the lines whose top plus single line ends at or above the raised bottom (the whole line would miss 98 of them). Covered: lines of ordinary main-body paragraphs (not framed, not in a table cell, text box or note) in horizontal single-column sections that define no document grid (a paragraph that does not snap to its section\'s grid is not covered either), at the body bottom, physical or raised by the footer, of the page where the line lands (a fresh page whose bottom is not yet known is judged by the whole line), under automatic multiples above 1, without ruby, inline pictures or uniformly raised or lowered text. Kept on the earlier path (the whole line must fit): a page with a footnote area (including the notes the line itself brings), where Word needs the whole line too (42 of 42 sections at 2.0 above a one-line note and its separator); and, unmeasured or not implemented, multi-column sections, table cells, vertical writing, frames, empty paragraphs (at an unreserved bottom WORD_TRAILING_EMPTY_MARK_BASELINE_ADMISSION), ruby lines, and lines snapped to a document grid (on an 18 pt lines grid an automatic 1.5 line of 27 pt was kept with about 20.6 pt of it inside the body, neither its single nor its whole line).',
 });
 
 /** The page-edge overhang of a fragment's last line (or empty paragraph's
  * mark line) that this page bottom admits:
  * LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT always, WORD_AUTO_MULTIPLE_LINE_PAGE_FIT
- * only at an unreserved single-column body bottom. */
+ * only at a single-column body bottom without a footnote area. */
 export function pageEdgeOverhangOf(
-  line: Pick<LineLayout, 'pageEdgeOverhangPt' | 'pageEdgeOverhangUnreservedBottomOnly'> | undefined,
-  pageBottomIsUnreserved: boolean,
+  line: Pick<LineLayout, 'pageEdgeOverhangPt' | 'pageEdgeOverhangNoteFreeBottomOnly'> | undefined,
+  pageBottomIsNoteFree: boolean,
 ): number {
-  if (line?.pageEdgeOverhangUnreservedBottomOnly && !pageBottomIsUnreserved) return 0;
+  if (line?.pageEdgeOverhangNoteFreeBottomOnly && !pageBottomIsNoteFree) return 0;
   return line?.pageEdgeOverhangPt ?? 0;
 }
 
-function terminalPageEdgeOverhangPt(fragment: ParagraphLayout, pageBottomIsUnreserved: boolean): number {
+function terminalPageEdgeOverhangPt(fragment: ParagraphLayout, pageBottomIsNoteFree: boolean): number {
   const lastLine = fragment.lines.at(-1);
   // An empty paragraph's mark line has the same allowance.
-  return pageEdgeOverhangOf(lastLine ?? fragment.paragraphMark, pageBottomIsUnreserved);
+  return pageEdgeOverhangOf(lastLine ?? fragment.paragraphMark, pageBottomIsNoteFree);
 }
 
 /** {@link LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT} and
  * {@link WORD_AUTO_MULTIPLE_LINE_PAGE_FIT}: the fit extent of a
  * fragment whose retained extent ends with its last line, without that
  * line's page-edge overhang. Retained content after the line (a bottom
- * border or padding) keeps the extent. `pageBottomIsUnreserved`: the region
- * ends at the physical body bottom of a single-column section with no
- * footnote area or other reservation, the fragment's own notes included. */
+ * border or padding) keeps the extent. `pageBottomIsNoteFree`: the region
+ * ends at the body bottom (physical or raised by the footer) of a
+ * single-column section with no footnote area, the fragment's own notes
+ * included. */
 export function libreOfficeProportionalLineAdmissionExtentPt(
   fragment: ParagraphLayout,
   logicalLineBoxExtentPt: number,
-  pageBottomIsUnreserved: boolean,
+  pageBottomIsNoteFree: boolean,
 ): number {
   const lastLine = fragment.lines.at(-1);
   const mark = lastLine ? undefined : fragment.paragraphMark;
-  const overhangPt = terminalPageEdgeOverhangPt(fragment, pageBottomIsUnreserved);
+  const overhangPt = terminalPageEdgeOverhangPt(fragment, pageBottomIsNoteFree);
   if (!(overhangPt > 0)) return logicalLineBoxExtentPt;
   const lineEndPt = lastLine
     ? lastLine.bounds.yPt + lastLine.advancePt - fragment.flowBounds.yPt
@@ -560,10 +561,10 @@ export function libreOfficeProportionalLineAdmittedExtentPt(
 export function libreOfficeProportionalLineRetainedSpaceAfterPt(
   fragment: ParagraphLayout,
   chargePt: number,
-  pageBottomIsUnreserved: boolean,
+  pageBottomIsNoteFree: boolean,
 ): number {
   const afterPt = fragment.spacing.afterPt;
-  const overhangPt = terminalPageEdgeOverhangPt(fragment, pageBottomIsUnreserved);
+  const overhangPt = terminalPageEdgeOverhangPt(fragment, pageBottomIsNoteFree);
   if (!(overhangPt > 0)) return afterPt;
   return Math.max(0, Math.min(afterPt, afterPt - (fragment.advancePt - chargePt)));
 }

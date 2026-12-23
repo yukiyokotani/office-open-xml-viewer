@@ -225,6 +225,42 @@ describe('WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
     expect(lineCounts(body)).toEqual([2, 1]);
   });
 
+  describe('above a footer that raises the body bottom', () => {
+    // The footer is taller than the 20 pt margin, so the text area ends
+    // `raisedPt` above 180 pt.
+    const pages = (body: readonly BodyElement[], raisedPt: number, props: Partial<SectionProps> = {}) => {
+      const footer = para([run('Footer')], { rule: 'exact', value: 20 + raisedPt, explicit: true } as LineSpacing);
+      const model = {
+        body, section: section(props), headers: { default: null, first: null, even: null },
+        footers: { default: { body: [footer] }, first: null, even: null },
+        footnotes: [], endnotes: [], fontFamilyClasses: {}, settings: undefined,
+      } as unknown as DocxDocumentModel;
+      return layoutDocument(model, createLayoutServices(model, {
+        measureContext: linearCtx(), localMetrics: METRICS,
+      }), { currentDateMs: 0 }).pages.map((page) => page.layers.body
+        .filter((node): node is ParagraphLayout => node.kind === 'paragraph'));
+    };
+    const counts = (...args: Parameters<typeof pages>) =>
+      pages(...args).map((paragraphs) => paragraphs.reduce((sum, paragraph) => sum + paragraph.lines.length, 0));
+
+    it.each([0.4, 7, 30])('judges the single line by the bottom raised by %s pt', (raisedPt) => {
+      for (const multiple of [1.5, 2, 3]) {
+        const body = (room: number) => [
+          filler(raisedPt + room), para([run('Probe')], auto(multiple)), para([run('After')]),
+        ];
+        expect(counts(body(SINGLE + 0.05), raisedPt)).toEqual([2, 1]);
+        expect(counts(body(SINGLE - 0.05), raisedPt)).toEqual([1, 2]);
+      }
+    });
+
+    it('keeps a multi-column section charging the whole line', () => {
+      const columns = { columns: { count: 2, spacePt: 10, equalWidth: true, sep: false, cols: [] } };
+      const probe = para([run('Probe')], auto(1.5));
+      const [[, kept]] = pages([filler(7 + SINGLE * 1.5 - 0.05), probe], 7, columns);
+      expect(kept!.lines[0]!.bounds.xPt).toBeGreaterThan(100);
+    });
+  });
+
   describe('with a footnote area', () => {
     const reference = run('1', { noteRef: { kind: 'footnote', id: '1' } });
     const layout = (body: readonly BodyElement[]) => {

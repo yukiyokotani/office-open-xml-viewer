@@ -811,9 +811,9 @@ export interface LineLayout {
    * paint keep the full advance. */
   readonly pageEdgeOverhangPt?: number;
   /** WORD_AUTO_MULTIPLE_LINE_PAGE_FIT: `pageEdgeOverhangPt` applies only at
-   * the unreserved physical body bottom of a single-column region (no
-   * footnote area, existing or brought by the fragment). */
-  readonly pageEdgeOverhangUnreservedBottomOnly?: true;
+   * the body bottom, physical or raised by the footer, of a single-column
+   * region (no footnote area, existing or brought by the fragment). */
+  readonly pageEdgeOverhangNoteFreeBottomOnly?: true;
   /** Width that justification (ECMA-376 §17.18.44 both/distribute, the
    * kashida types, thaiDistribute) added to the line beyond its natural
    * advances and seams; the natural automatic East Asian gaps stay natural.
