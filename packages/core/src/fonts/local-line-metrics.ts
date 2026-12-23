@@ -156,11 +156,15 @@ function scalesLinearly(full: NormalBox, half: NormalBox): boolean {
     && Math.abs(full.descent - 2 * half.descent) <= 1;
 }
 
+/** How much of a text the face of a measured metric draws: `whole`, `part`
+ * (some visible cluster, others fall back) or `none` of its visible clusters. */
+export type MeasuredFaceShare = 'whole' | 'part' | 'none';
+
 interface CoverageRoute {
   /** Native judgement of one cluster; undefined when the realm cannot judge. */
   readonly measure: (cluster: string) => boolean | undefined;
   /** Text results (bounded) and the per-cluster answers they are built from. */
-  readonly results: Map<string, boolean>;
+  readonly results: Map<string, MeasuredFaceShare>;
   readonly clusters: Map<string, boolean>;
 }
 
@@ -179,26 +183,25 @@ function clustersOf(text: string): Iterable<string> {
 }
 const coverageResults = new WeakMap<ResolvedFontMetric, WeakMap<CanvasFontRoute, CoverageRoute>>();
 
-/** Whether the face a measured metric describes draws every cluster of
- * `text`. No per-span DOM reads or font loads; bounded weak caches die with
- * the metric. Any fallback ink/advance revokes the measured vertical
- * projection, allowing the existing per-segment Canvas measurement to size
- * that span. A measured metric (`nativeRoutePrimaryFamily`) describes its
- * route's first available face; its clusters are judged with the route
- * sentinels (native-route-line-metrics.ts). */
-export function localFontMetricCoversText(
+/** The share of `text` that the face a measured metric describes draws. No
+ * per-span DOM reads or font loads; bounded weak caches die with the metric.
+ * A measured metric (`nativeRoutePrimaryFamily`) describes its route's first
+ * available face; its clusters are judged with the route sentinels
+ * (native-route-line-metrics.ts). Blanks never make a part: a text whose
+ * visible clusters all fall back is `none`. */
+export function localFontMetricShare(
   metric: ResolvedFontMetric, text: string, route: CanvasFontRoute | undefined,
-): boolean {
+): MeasuredFaceShare {
   const nativeList = metric.nativeRoutePrimaryFamily;
-  if (!nativeList || !text) return !metric.requiresGlyphCoverage || text.length === 0;
-  if (!route) return false;
+  if (!nativeList || !text) return !metric.requiresGlyphCoverage || text.length === 0 ? 'whole' : 'none';
+  if (!route) return 'none';
   let byRoute = coverageResults.get(metric);
   if (!byRoute) { byRoute = new WeakMap(); coverageResults.set(metric, byRoute); }
   let prepared = byRoute.get(route);
   if (!prepared) {
     // The metric is attached to exactly this route (by its family list and
     // tuple); this realm's sentinels must work.
-    if (!nativeRouteSentinelsWork()) return false;
+    if (!nativeRouteSentinelsWork()) return 'none';
     const fonts = nativeRouteOwnershipFonts(nativeList, metric.weight ?? 400, metric.style ?? 'normal');
     prepared = {
       measure: (cluster) => nativeRouteClusterOwned(fonts, cluster),
@@ -215,20 +218,24 @@ export function localFontMetricCoversText(
   // clusters. Each cluster is measured on its own: a zero result for a whole
   // text does not prove every cluster is owned (a joiner can absorb an
   // unsupported combining mark).
-  let covered = true;
+  let draws = false;
+  let lacks = false;
   for (const cluster of clustersOf(text)) {
     let owned = prepared.clusters.get(cluster);
     if (owned === undefined) {
       const measured = prepared.measure(cluster);
-      if (measured === undefined) return false;
+      if (measured === undefined) return 'none';
       owned = measured;
       rememberCluster(prepared, cluster, owned);
     }
-    if (!owned) { covered = false; break; }
+    if (!owned) lacks = true;
+    else if (cluster.trim() !== '') draws = true;
+    if (draws && lacks) break;
   }
+  const share: MeasuredFaceShare = !lacks ? 'whole' : draws ? 'part' : 'none';
   if (cache.size >= 1024) cache.delete(cache.keys().next().value!);
-  cache.set(text, covered);
-  return covered;
+  cache.set(text, share);
+  return share;
 }
 
 function rememberCluster(prepared: CoverageRoute, cluster: string, owned: boolean): void {
