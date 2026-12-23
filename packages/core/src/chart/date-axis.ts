@@ -97,6 +97,22 @@ function derivedBaseUnit(serials: readonly number[]): ChartDateTimeUnit {
   return (['years', 'months'] as const).find(unit => gap >= UNIT_DAYS[unit]) ?? 'days';
 }
 
+/** Up to twelve days that carry labels, evenly from the first to the last. Dates
+ * in months or years are labelled with the day that opens their unit. */
+export function dateAxisLabelRange(
+  categories: readonly string[], baseTimeUnit?: string | null, explicitMin?: number | null, explicitMax?: number | null, date1904 = false,
+): number[] | null {
+  const serials = categories.map(Number);
+  if (serials.length === 0 || !serials.every(Number.isFinite)) return null;
+  const unit = timeUnit(baseTimeUnit) ?? derivedBaseUnit(serials);
+  const low = Math.floor(explicitMin ?? serials.reduce((a, b) => Math.min(a, b)));
+  const days = Math.max(0, Math.floor(explicitMax ?? serials.reduce((a, b) => Math.max(a, b))) - low);
+  const steps = Math.min(11, days);
+  return Array.from({ length: steps + 1 }, (_, index) => utcDateToExcelSerial(
+    floorToUnit(excelSerialToUtcDate(low + Math.round(index * days / Math.max(1, steps)), date1904), unit), date1904,
+  ));
+}
+
 /** The automatic interval for labels that need `minUnits` base units each.
  * Month and year data take any whole count. Daily data step by 1, 2 or 7 days,
  * 1 or 2 months, then years. The limits between them lie, in the Excel exports

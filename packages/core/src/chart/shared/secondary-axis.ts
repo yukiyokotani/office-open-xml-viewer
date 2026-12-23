@@ -1,7 +1,7 @@
 // Classic chart secondary axis helpers.
 import { secondaryCategoryTickLabeler } from '../category-tick-label.js';
 import type { ChartModel, ChartRect, ChartSeries, SecondaryValueAxis } from '../../types/chart';
-import { excelSerialToUtcDate } from '../../excel-date.js';
+import { dateAxisLabelRange } from '../date-axis.js';
 import { categorySlotFraction, categorySlots } from '../category-slots.js';
 import { resolveAxisLine } from '../axis-style.js';
 import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.js';
@@ -34,7 +34,12 @@ export interface SecondaryAxisScale {
 
 /** Axis share one automatic date label needs: its width when horizontal, its
  * line height when it is rotated or stacked along a vertical axis. `rotation`
- * is the angle the family paints. */
+ * is the angle the family paints.
+ *
+ * Word, PowerPoint and Excel go by the first label alone and want 1.21 times its
+ * width (between 1.19, date-intervals-r2, and 1.215, chart-mixed-5), so that wider
+ * labels further on lie over each other. Library policy: 0.15 em stay between
+ * them. Twelve dates of the axis stand for its labels. */
 export function dateLabelFraction(
   ctx: CanvasRenderingContext2D,
   chart: ChartModel,
@@ -47,28 +52,13 @@ export function dateLabelFraction(
   if (chart.catAxisIsDate !== true || !(axisPx > 0)) return null;
   const lineHeight = axisLabelLineHeightPx(fontPx);
   if (vertical) return lineHeight / axisPx;
-  const first = Number(categories[0]);
-  if (!Number.isFinite(first)) return null;
-  const previousFont = ctx.font;
-  ctx.font = chartFontCss(
-    fontPx, chartFontFamily(chart, chart.catAxisFontFace, 'minor'),
-    chart.catAxisFontBold ?? false, chart.catAxisFontItalic ?? false,
-  );
-  let width = 0;
-  // Month and weekday names differ in width, so the sample is one two-digit day
-  // of every month: twelve steps of 31 days also visit every weekday.
-  const start = first - excelSerialToUtcDate(first, chart.date1904 === true).getUTCDate() + 20;
-  for (let month = 0; month < 12; month++) {
-    width = Math.max(width, measureAuthoredTextWidth(ctx, formatCategoryLabel(
-      String(start + month * 31), chart.catAxisFormatCode, chart.date1904,
-      chartFormatSections(chart, 'catAxisFormat'), true, chart.regionalFormat,
-    )));
-  }
-  ctx.font = previousFont;
+  const range = dateAxisLabelRange(categories, chart.catAxisBaseTimeUnit, chart.catAxisMin, chart.catAxisMax, chart.date1904);
+  if (!range) return null;
+  const widths = tickLabelWidthsPx(ctx, chart, 'cat', fontPx, range.map(serial => formatCategoryLabel(
+    String(serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), true, chart.regionalFormat,
+  )));
+  const room = Math.max(1.21 * widths[0], Math.max(...widths) + 0.15 * fontPx);
   const sin = Math.abs(Math.sin(rotation));
-  // Excel turns labels that have less room than 1.19 (exports of
-  // date-intervals-r2) to 1.23 times (-r3) their width.
-  const room = 1.21 * width;
   return (sin > 0 ? Math.min(room, lineHeight / sin) : room) / axisPx;
 }
 
