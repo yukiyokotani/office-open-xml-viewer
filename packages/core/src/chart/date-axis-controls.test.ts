@@ -41,6 +41,35 @@ describe('the crossing of the value axis on a date axis', () => {
     expect(valueAxisPlacement(chart(days(3), { valAxisCrosses: 'max' }), days(3)))
       .toEqual({ axis: 1, labels: 1, labelsFar: true });
   });
+
+  it('keeps high labels and those of reversed dates outside', () => {
+    expect(place(46000, { valAxisTickLabelPos: 'high' })).toEqual({ axis: 1, labels: 1, labelsFar: true });
+    expect(place(45002, { valAxisTickLabelPos: 'high' })).toMatchObject({ labels: 1, labelsFar: true });
+    expect(place(44000, { catAxisOrientation: 'maxMin' })).toEqual({ axis: 1, labels: 1, labelsFar: true });
+  });
+
+  it.each(['line', 'clusteredBar'])('leaves the title at the left beside labels inside: %s', chartType => {
+    const title = (at: number, position = 'nextTo'): number => {
+      let x = NaN, moved = 0;
+      const stack: number[] = [];
+      const state: Record<string, unknown> = { font: '10px sans-serif' };
+      const calls: Record<string, unknown> = {
+        measureText: (text: string) => ({ width: text.length * 5 }), getLineDash: () => [],
+        save: () => { stack.push(moved); }, restore: () => { moved = stack.pop() ?? 0; },
+        translate: (dx: number) => { moved += dx; },
+        fillText: (text: string, dx: number) => { if (text === 'Title') x = moved + dx; },
+      };
+      renderChart(new Proxy(state, {
+        get: (target, key: string) => target[key] ?? calls[key] ?? (() => undefined),
+        set: (target, key: string, value) => { target[key] = value; return true; },
+      }) as unknown as CanvasRenderingContext2D, chart(days(4), {
+        chartType, valAxisCrossesAt: at, valAxisTitle: 'Title', valAxisTickLabelPos: position,
+      }), { x: 0, y: 0, w: 480, h: 320 }, 1);
+      return x;
+    };
+    expect(title(46000)).toBeLessThan(100);
+    expect(title(46000, 'high')).toBeGreaterThan(380);
+  });
 });
 
 describe('points without a date', () => {
@@ -69,6 +98,20 @@ describe('points without a date', () => {
     expect(applyPlotVisibleOnly(chart(['', '']))).toMatchObject({ catAxisIsDate: false, categories: ['', ''] });
   });
 
+  it('stay on the text axis that text among the dates makes', () => {
+    for (const categories of [['Jan', '', 'Mar'], ['45000', 'n/a', '', '45003']]) {
+      const model = chart(categories);
+      expect(applyPlotVisibleOnly(model)).toBe(model);
+    }
+  });
+
+  it('take no hidden series with them where hidden cells are plotted', () => {
+    const model = chart(['45000', ''], {
+      series: [{ name: 'S', values: [1, 2], color: '0000AA', sourceHidden: [true, true] }],
+    });
+    expect(applyPlotVisibleOnly(model).series).toMatchObject([{ values: [1] }]);
+  });
+
   it('do not matter on a text axis, and no copy is made without them', () => {
     const text = chart(['A', ''], { catAxisIsDate: false }), dates = chart(days(3));
     expect(applyPlotVisibleOnly(text)).toBe(text);
@@ -94,6 +137,28 @@ describe('ticks of an authored interval', () => {
     expect(serials({
       categories: ['45366', '45458', '45731'], baseTimeUnit: 'months', majorTimeUnit: 'years', majorUnit: 1,
     })).toEqual([45352, 45717]);
+  });
+});
+
+describe('labels without room', () => {
+  const steps = (minLabelFraction: number, extra: object = {}): (number | undefined)[] => {
+    const plan = planDateCategoryAxis({ categories: days(11), baseTimeUnit: 'days', thinLabels: true, minLabelFraction, ...extra })!;
+    return plan.labelTicks.slice(0, 2).map(tick => tick.serial - 45000);
+  };
+  const daily = { majorTimeUnit: 'days', majorUnit: 1 };
+
+  it('are left out up to the next that has it', () => {
+    expect(steps(0.09, daily)).toEqual([0, 1]);
+    expect(steps(0.21, daily)).toEqual([0, 3]);
+    expect(steps(0.24, { ...daily, thinLabels: false })).toEqual([0, 1]);
+  });
+
+  it('are all kept at an automatic interval, also beside a short month', () => {
+    const plan = planDateCategoryAxis({
+      categories: ['45292', '45474'], baseTimeUnit: 'days', thinLabels: true, minLabelFraction: 27.5 / 183,
+    })!;
+    expect(plan.labelTicks).toEqual(plan.majorTicks);
+    expect(plan.majorTicks.length).toBeGreaterThan(4);
   });
 });
 

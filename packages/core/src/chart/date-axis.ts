@@ -273,7 +273,7 @@ export function planDateCategoryAxis(
     : planTicks(majorUnit, majorStep);
   const spacing = majorTicks.reduce((least, tick, index) => index
     ? Math.min(least, Math.abs(tick.fraction - majorTicks[index - 1].fraction)) : least, Infinity);
-  const labelStep = !automatic && options.thinLabels && minLabelFraction != null && spacing > 0
+  const labelStep = options.thinLabels && minLabelFraction != null && spacing > 0
     ? Math.max(1, Math.ceil(minLabelFraction / spacing - 1e-9)) : 1;
   const majorCoordinates = new Set(majorTicks.map(tick => coordinate(tick.serial)));
   const minorTicks = minorStep == null

@@ -713,8 +713,10 @@ export function valueAxisPlacement(
   const axis = reversed ? 1 - crossing : crossing;
   const labels = chart.valAxisTickLabelPos === 'low' ? (reversed ? 1 : 0)
     : chart.valAxisTickLabelPos === 'high' ? (reversed ? 0 : 1) : axis;
-  // An authored date after the last one leaves the labels inside the plot.
-  const far = labels === 1 && !(dates && labels === axis && !reversed);
+  // An authored date after the last one leaves the labels beside the axis inside
+  // the plot (chart-2332-trend3). Inferred: for `midCat` and horizontal bars, and
+  // that reversed dates keep theirs outside.
+  const far = labels === 1 && !(dates && chart.valAxisTickLabelPos !== 'high');
   return { axis, labels, labelsFar: far || (labels > 0 && reversed) };
 }
 

@@ -197,6 +197,8 @@ function withoutUndatedPoints(chart: ChartModel): ChartModel {
   const undated = chart.categories.map(category => category.trim() === '');
   if (!undated.includes(true)) return chart;
   if (!undated.includes(false)) return { ...chart, catAxisIsDate: false };
+  // Text among the dates makes a text axis, which keeps every point.
+  if (chart.categories.some(category => !Number.isFinite(Number(category)))) return chart;
   return withoutSourcePoints(chart, undated, false);
 }
 
