@@ -398,6 +398,18 @@ fn automatic_series_colors_vary_by_the_number_of_series() {
         assert_eq!(model.series[0].color.as_deref(), Some(first));
         assert_eq!(model.series[count - 1].color.as_deref(), last);
     }
+    // Varied points belong to the only series of a group.
+    raw.groups[0].varied_colors = true;
+    for (count, varied) in [(1, Some(true)), (2, None)] {
+        raw.series = vec![series.clone(); count];
+        let model = project(&raw, &palette(), &|_| None).unwrap();
+        assert_eq!(model.vary_colors, varied);
+        assert_eq!(
+            model.series[0].data_point_colors.is_some(),
+            varied.is_some()
+        );
+        assert_eq!(model.series[0].color.is_none(), varied.is_some());
+    }
 }
 
 #[test]

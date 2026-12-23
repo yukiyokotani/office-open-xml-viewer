@@ -578,12 +578,33 @@ pub(crate) fn project_bounded(
         .iter()
         .rposition(|series| !series.trend_or_error)
         .map_or(0, |last| last + 1);
+    let mut group_sizes = vec![0usize; raw.groups.len()];
+    for series in raw.series.iter().filter(|series| !series.trend_or_error) {
+        if let Some(size) = group_sizes.get_mut(usize::from(series.group)) {
+            *size += 1;
+        }
+    }
+    // ChartFormat.fVaried colors the points of pies and of the only series of
+    // another group, never an area (Excel exports of these cases).
+    let varied = |group: usize| {
+        raw.groups.get(group).is_some_and(|format| {
+            format.varied_colors
+                && match format.kind {
+                    GroupKind::Pie { .. } | GroupKind::OfPie => true,
+                    GroupKind::Area { .. }
+                    | GroupKind::Surface { .. }
+                    | GroupKind::Radar { filled: true } => false,
+                    _ => group_sizes[group] == 1,
+                }
+        })
+    };
     for (index, series) in raw.series.iter().enumerate() {
         if series.trend_or_error {
             continue;
         }
         let key = index as u16;
         let group = raw.groups.get(usize::from(series.group)).unwrap_or(primary);
+        let varied_points = varied(usize::from(series.group));
         let part = |numindex: u16,
                     cache: Option<&std::collections::BTreeMap<(u16, u16), Cached>>|
          -> Result<Vec<Option<Cached>>, String> {
@@ -793,7 +814,7 @@ pub(crate) fn project_bounded(
         }
         // Automatic series formatting uses the theme accents in series order,
         // matching the XLSX parser's automatic series color.
-        if model_series.color.is_none() && !group.varied_colors {
+        if model_series.color.is_none() && !varied_points {
             model_series.color = palette.accent(index, automatic_colors);
         }
         if let Some(marker) = series
@@ -875,7 +896,7 @@ pub(crate) fn project_bounded(
                 model_series.smooth = Some(true);
             }
         }
-        if !series.point_formats.is_empty() || group.varied_colors {
+        if !series.point_formats.is_empty() || varied_points {
             let points = count.max(
                 series
                     .point_formats
@@ -897,8 +918,7 @@ pub(crate) fn project_bounded(
                         .get(&(point as u16))
                         .and_then(|format| paint(format, palette).fill)
                         .or_else(|| {
-                            group
-                                .varied_colors
+                            varied_points
                                 .then(|| palette.accent(point, points))
                                 .flatten()
                         })
@@ -948,6 +968,10 @@ pub(crate) fn project_bounded(
         .and_then(|series| series.categories.clone())
         .unwrap_or_default();
     model.series = series_models;
+    model.vary_colors = match primary.kind {
+        GroupKind::Pie { .. } | GroupKind::OfPie => Some(primary.varied_colors),
+        _ => (raw.groups.len() == 1 && varied(0)).then_some(true),
+    };
     // A BIFF 3-D chart has one axis/chart group (MS-XLS 2.2.3.5). Preserve
     // its ownership metadata just as the XLSX parser does, without changing
     // the existing projection/dispatch of ordinary 2-D combination charts.
