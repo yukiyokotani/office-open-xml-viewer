@@ -106,3 +106,17 @@ describe('category levels', () => {
     }
   });
 });
+
+describe('the trendline of a line over horizontal bars', () => {
+  it.each(['minMax', 'maxMin'])('covers a straight line, on dates too (%s)', catAxisOrientation => {
+    for (const dates of [{}, { categories: ['45000', '45001', '45002'], catAxisIsDate: true }]) {
+      const { of } = draw(model([
+        { kind: 'bar', direction: 'bar', series: [{ values: [10, 20, 30] }] },
+        { kind: 'line', series: [{ values: [20, 40, 60], trendLines: [{ trendlineType: 'linear', lineColor: RED }] }] },
+      ], { ...dates, catAxisOrientation }));
+      const line = of('stroke', COLORS[1])[0].points, [trend] = of('stroke', RED);
+      [line[0], line[2]].forEach((point, end) => point.forEach((value, axis) =>
+        expect(trend.points[end][axis]).toBeCloseTo(value, 6)));
+    }
+  });
+});

@@ -1779,8 +1779,9 @@ function* paintBarChart(
       + categorySlotIndex(ci, horizontal) * categoryGap(horizontal);
   // The dates of horizontal bars are placed from the top. A line over them runs
   // across the plot in the order of the categories.
+  const dateX = (fraction: number): number => px0 + (isH ? 1 - fraction : fraction) * pw;
   const categoryCenterX = (ci: number): number => dateAxisPlan
-    ? px0 + (isH ? 1 - dateAxisPlan.positions[ci]! : dateAxisPlan.positions[ci]!) * pw
+    ? dateX(dateAxisPlan.positions[ci]!)
     : categoryOrigin(false) + categorySlotIndex(ci, false) * categoryGap(false) + categoryGap(false) / 2;
   const clusterGeometry = (group: readonly ChartSeries[], categorySize: number) => {
     const owner = group[0];
@@ -1931,9 +1932,7 @@ function* paintBarChart(
     series && independentSeries.has(series) ? secondaryLines : primaryLines;
   const overlayTrendlineAxis = (series: ChartSeries) => {
     const { lineScale, lineCount, lineX } = overlayGeometry(series);
-    return categoryTrendlineAxis(
-      lineCount, lineX, lineScale ? null : dateAxisPlan, fraction => px0 + fraction * pw,
-    );
+    return categoryTrendlineAxis(lineCount, lineX, lineScale ? null : dateAxisPlan, dateX);
   };
 
   // A classic combo chart may place an `<c:areaChart>` group behind a
