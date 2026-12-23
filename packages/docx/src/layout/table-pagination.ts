@@ -3361,6 +3361,23 @@ export function withRepeatedHeaderPages(
   return Object.freeze({ ...next, headerPages });
 }
 
+/** Whether the first header rows of the table end this page, a row that is
+ * no header row comes next, and a fresh page has more room for both. */
+function holdsOnlyHeaderRows(
+  source: RetainedTableAcquisition,
+  cursor: TableFragmentCursor,
+  { fragment, nextCursor }: TableFragmentResult,
+  context: TableFragmentContext,
+): boolean {
+  const { rows } = source.input;
+  return fragment !== null && nextCursor !== null
+    && context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt
+    && cursor.rowIndex === 0 && cursor.rowFragmentIndex === 0
+    && nextCursor.rowIndex > 0 && nextCursor.rowFragmentIndex === 0
+    && !rows[nextCursor.rowIndex]!.repeatedHeader
+    && rows.slice(0, nextCursor.rowIndex).every((row) => row.repeatedHeader);
+}
+
 function takeTableFragmentOnPage(
   source: RetainedTableAcquisition,
   cursor: TableFragmentCursor,
@@ -3382,6 +3399,12 @@ function takeTableFragmentOnPage(
   if (context.narrowedBodyBand === undefined) {
     const decides = context.repeatedHeaderRowAdmission === 'next-unit' && context.compatibility === 'word';
     const result = takeTableFragmentPasses(source, cursor, context);
+    // Mode 15 leaves no repeated header rows alone at the end of a page.
+    if (decides && holdsOnlyHeaderRows(source, cursor, result, context)) {
+      const { minimumRowExtentPt } = result;
+      return Object.freeze({ fragment: null, nextCursor: cursor, requiresFreshPage: true,
+        ...(minimumRowExtentPt === undefined ? {} : { minimumRowExtentPt }) });
+    }
     // §17.4.49 repeats the header rows at the top of each page, which header
     // rows taller than every band of the section cannot be: every page would
     // ask for the next one and the table would never progress (#2495). They
@@ -4361,15 +4384,10 @@ function takeTableFragmentPass(
       freshAvailableHeightPt: freshSourceHeightPt,
       epsilonPt: EPSILON_PT,
     })) {
-      // Mode 15 takes the table's first header rows along to a page that
-      // holds them and the row.
-      const takesHeaderRows = context.repeatedHeaderRowAdmission === 'next-unit'
-        && context.availableHeightPt - availablePt + wholeHeightPt <= context.freshPageHeightPt + EPSILON_PT;
       if (minimumHeightPt !== null) {
         minimumRow = { minimumRowExtentPt: context.availableHeightPt - availablePt + minimumHeightPt };
       }
-      if (selected.some((item) => item.ownership === 'source'
-        && !(takesHeaderRows && item.input.repeatedHeader))) break;
+      if (selected.some((item) => item.ownership === 'source')) break;
       return passOf({ fragment: null, ...minimumRow, nextCursor: cursor, requiresFreshPage: true });
     }
 
