@@ -11,6 +11,8 @@ import {
   resolveParagraphBorderEdges,
   type ParagraphBorderEdges,
 } from './paragraph-border-adjacency.js';
+import { paragraphGapFoldOf } from './paragraph-spacing.js';
+import type { DocxCompatProfile } from './compat-profile.js';
 import type { LayoutParagraphBlock, LayoutStoryBlock } from './layout-source-store.js';
 import { isSwallowedHiddenParagraph } from './paragraph-visibility.js';
 import type { ParagraphLayoutSource } from './text.js';
@@ -155,8 +157,9 @@ const bodyParagraphBorderEdges = new WeakMap<ParagraphLayoutSource, ParagraphBor
 /** Prepare body identity/adjacency metadata independently of layout services. */
 export function prepareBodyFrameMetadata(
   body: readonly (BodyElement | LayoutStoryBlock)[],
-  splitChangedBorderBox: boolean,
+  compat: Pick<DocxCompatProfile, 'paragraphBorderBoxSplitsOnEdgeChange' | 'additiveParagraphGap'>,
 ): void {
+  const fold = paragraphGapFoldOf(compat);
   const groups = collectBodyFrameGroups<ParagraphLayoutSource>(body, undefined, true);
   for (let index = 0; index < body.length; index += 1) {
     const element = body[index]!;
@@ -171,6 +174,8 @@ export function prepareBodyFrameMetadata(
             member,
             group.members[memberIndex + 1] ?? null,
             true,
+            false,
+            fold,
           ));
         });
       }
@@ -183,7 +188,8 @@ export function prepareBodyFrameMetadata(
       element,
       next?.type === 'paragraph' ? next : null,
       false,
-      splitChangedBorderBox,
+      compat.paragraphBorderBoxSplitsOnEdgeChange,
+      fold,
     ));
   }
 }

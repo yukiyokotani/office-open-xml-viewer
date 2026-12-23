@@ -301,7 +301,7 @@ export function resolveDocumentLayoutSettings(
   // and direct layout callers. Preparing source/frame adjacency here keeps
   // the frozen pagination kernel free of migration setup and caller preconditions.
   const compat = buildDocxCompatProfile(document.settings as DocxCompatSettingsInput | undefined);
-  prepareBodyFrameMetadata(document.body, compat.paragraphBorderBoxSplitsOnEdgeChange);
+  prepareBodyFrameMetadata(document.body, compat);
   return {
     ...wordDocumentKinsoku(document.settings),
     establishedKinsoku: establishedDocumentKinsoku(document.settings),
