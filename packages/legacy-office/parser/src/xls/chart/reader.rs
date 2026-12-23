@@ -77,6 +77,15 @@ mod id {
     pub const CONTINUE_FRT12: u16 = 0x087f;
 }
 
+/// Scatter (MS-XLS 2.4.243) of a bubble chart group.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Bubbles {
+    pub size_ratio: u16,
+    /// wBubbleSize: 1 the area, 2 the width.
+    pub represents: u16,
+    pub show_negative: bool,
+}
+
 /// Chart group type from the CRT rule (2.1.7.20.1).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum GroupKind {
@@ -100,7 +109,7 @@ pub(crate) enum GroupKind {
         hole: u16,
     },
     Scatter {
-        bubbles: bool,
+        bubbles: Option<Bubbles>,
     },
     Radar {
         filled: bool,
@@ -1245,9 +1254,17 @@ fn group_kind(record: Record<'_>) -> Result<GroupKind, String> {
             start_angle: u16_at(data, 0)?,
             hole: u16_at(data, 2)?,
         },
-        id::SCATTER => GroupKind::Scatter {
-            bubbles: u16_at(data, 4)? & 1 != 0,
-        },
+        id::SCATTER => {
+            let flags = u16_at(data, 4)?;
+            let bubbles = Bubbles {
+                size_ratio: u16_at(data, 0)?,
+                represents: u16_at(data, 2)?,
+                show_negative: flags & 2 != 0,
+            };
+            GroupKind::Scatter {
+                bubbles: (flags & 1 != 0).then_some(bubbles),
+            }
+        }
         id::RADAR => GroupKind::Radar { filled: false },
         id::RADAR_AREA => GroupKind::Radar { filled: true },
         id::SURF => GroupKind::Surface {

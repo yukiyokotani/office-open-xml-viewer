@@ -669,8 +669,8 @@ fn chart_type(kind: GroupKind) -> String {
         GroupKind::Pie { hole, .. } if hole > 0 => "doughnut".into(),
         GroupKind::Pie { .. } => "pie".into(),
         GroupKind::OfPie => "ofPie".into(),
-        GroupKind::Scatter { bubbles: true } => "bubble".into(),
-        GroupKind::Scatter { bubbles: false } => "scatter".into(),
+        GroupKind::Scatter { bubbles: Some(_) } => "bubble".into(),
+        GroupKind::Scatter { bubbles: None } => "scatter".into(),
         GroupKind::Radar { .. } => "radar".into(),
         GroupKind::Surface { .. } => "surface".into(),
     }
@@ -896,6 +896,18 @@ pub(crate) fn project_bounded(
             }),
             ..ChartThreeD::default()
         });
+    }
+    if let GroupKind::Scatter {
+        bubbles: Some(bubbles),
+    } = primary.kind
+    {
+        model.bubble_scale = Some(bubbles.size_ratio.into()).filter(|ratio| *ratio <= 300);
+        model.bubble_size_represents = match bubbles.represents {
+            1 => Some("area".into()),
+            2 => Some("w".into()),
+            _ => None,
+        };
+        model.show_negative_bubbles = Some(bubbles.show_negative);
     }
     if let GroupKind::Surface { wireframe } = primary.kind {
         // Surf.fFillSurface (MS-XLS 2.4.272) is independent of Chart3d.
@@ -1192,7 +1204,7 @@ pub(crate) fn project_bounded(
                 .and_then(|format| format.three_d_shape)
                 .map(str::to_string);
         }
-        if matches!(group.kind, GroupKind::Scatter { bubbles: true }) {
+        if matches!(group.kind, GroupKind::Scatter { bubbles: Some(_) }) {
             // SerFmt belongs to the series/point SS. Bubble's shading is a
             // marker effect, not Chart3d camera projection (MS-XLS 2.4.251).
             model_series.bubble_3d = series
@@ -1209,7 +1221,7 @@ pub(crate) fn project_bounded(
         let line_drawn = matches!(
             group.kind,
             GroupKind::Line { .. }
-                | GroupKind::Scatter { bubbles: false }
+                | GroupKind::Scatter { bubbles: None }
                 | GroupKind::Radar { filled: false }
         );
         if let Some(paint) = series_paint {
@@ -1229,9 +1241,13 @@ pub(crate) fn project_bounded(
         if model_series.color.is_none() && !varied_points {
             model_series.color = palette.accent(color_number(index, series), automatic_colors);
         }
+        // MarkerFormat (2.4.160) belongs to line, radar and scatter groups.
+        // Excel writes one of type "none" for a bubble series, too.
+        let bubble_group = matches!(group.kind, GroupKind::Scatter { bubbles: Some(_) });
         if let Some(marker) = series
             .series_format
             .as_ref()
+            .filter(|_| !bubble_group)
             .and_then(|f| marker(f, palette))
         {
             model_series.show_marker = Some(marker.symbol != Some("none"));

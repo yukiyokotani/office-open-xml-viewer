@@ -1543,6 +1543,49 @@ fn data_labels_take_the_font_of_their_text() {
     );
 }
 
+/// MarkerFormat (2.4.160) belongs to line, radar and scatter groups. Excel
+/// writes one of type "none" for every bubble series and paints the bubbles.
+#[test]
+fn bubble_series_ignore_their_marker_format() {
+    let model = |bubbles: u16| {
+        let mut owned = formatted_chart([None, None]);
+        let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+        owned[at] = record(0x101b, u16s(&[100, 1, bubbles]));
+        let at = owned.iter().position(|r| r.0 == 0x1007).unwrap();
+        owned.insert(at, record(0x1009, vec![0; 20]));
+        project_formats(&owned, &|_| None)
+    };
+    let scatter = &model(0).series[0];
+    assert_eq!(scatter.marker_symbol.as_deref(), Some("none"));
+    assert_eq!(scatter.show_marker, Some(false));
+    let bubbles = &model(1).series[0];
+    assert_eq!(bubbles.marker_symbol, None);
+    assert_eq!(bubbles.show_marker, None);
+}
+
+/// Scatter (2.4.243): pcBubbleSizeRatio, wBubbleSize and fShowNegBubbles.
+#[test]
+fn bubble_groups_take_their_size_settings() {
+    let settings = |data: [u16; 3]| {
+        let mut owned = formatted_chart([None, None]);
+        let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+        owned[at] = record(0x101b, u16s(&data));
+        let model = project_formats(&owned, &|_| None);
+        (
+            model.bubble_scale,
+            model.bubble_size_represents,
+            model.show_negative_bubbles,
+        )
+    };
+    let named = |name: &str| Some(name.to_owned());
+    assert_eq!(settings([40, 1, 1]), (Some(40), named("area"), Some(false)));
+    assert_eq!(settings([300, 2, 3]), (Some(300), named("w"), Some(true)));
+    // Out of range: the renderer's defaults.
+    assert_eq!(settings([301, 0, 1]), (None, None, Some(false)));
+    // No bubbles: the fields are ignored.
+    assert_eq!(settings([40, 2, 2]), (None, None, None));
+}
+
 /// The labels of 64 points name one FORMAT record of 64 KiB. The copies count
 /// against the budget one by one, not when all of them are made.
 #[test]
