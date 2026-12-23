@@ -217,7 +217,7 @@ pub(crate) struct Axis {
     pub minor: Option<f64>,
     pub log: bool,
     pub reversed: bool,
-    /// CatSerRange.fMaxCross: the value axis stands at the last category.
+    /// fMaxCross of CatSerRange or ValueRange: the other axis stands at the end.
     pub max_cross: bool,
     pub major_gridlines: bool,
     /// FontX.iFont of the axis labels (AXS rule).
@@ -827,6 +827,7 @@ pub(crate) fn read(
                     axis.minor = minor;
                     axis.log = flags & 0x20 != 0;
                     axis.reversed = flags & 0x40 != 0;
+                    axis.max_cross = flags & 0x80 != 0;
                 }
             }
             id::IFMT_RECORD => {
