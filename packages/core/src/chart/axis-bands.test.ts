@@ -137,11 +137,12 @@ describe('automatic space of axis labels and titles in classic 2-D charts', () =
       chartType: 'clusteredBarH', categories: [name, 'B'],
       plotAreaManualLayout: { layoutTarget: 'inner', xMode: 'edge', yMode: 'edge', x: 0.2, y: 0.1, w: 0.7, h: 0.7 },
     });
-    // 72 pt, less the gap of 8.8 pt, hold 11 characters of 5.56 pt.
+    // 72 pt, less the gap of 8.8 pt and 1.1 pt at the edge, hold 11 characters of 5.56 pt.
     const { texts, margins } = draw(chart('CCCCCCCCCCC'));
     expect(margins[0]).toBeCloseTo(72, 6);
     expect(texts.find(entry => entry.text === 'CCCCCCCCCCC')!.left).toBeGreaterThan(0);
-    expect(draw(chart('CCCCCCCCCCCC')).texts.some(entry => /^C+…$/.test(entry.text))).toBe(true);
+    expect(draw(chart('CCCCCCCCCCCC')).texts.filter(entry => /^C+$/.test(entry.text)).map(entry => entry.text))
+      .toEqual(['CCCCCCCCCCC', 'C']);
   });
 
   it.each(['clusteredBar', 'line', 'stock'])('%s: gives turned category labels their length', (chartType) => {
@@ -175,6 +176,69 @@ describe('automatic space of axis labels and titles in classic 2-D charts', () =
     const value = texts.find(entry => entry.text === 'Amount')!;
     expect(value.turned).toBe(true);
     expect((value.left + value.right) / 2).toBeCloseTo(12.3 + 11.17 / 2, 1);
+  });
+
+  describe('wraps an axis title by the size of the chart', () => {
+    // Characters are 5.56 pt wide: 29 fit in 0.77 of 216 pt and 49 in 0.77 of 360 pt.
+    const LONG = 'sales of goods in all our shops today';
+    const inner = { layoutTarget: 'inner', xMode: 'edge', yMode: 'edge', x: 0.3, y: 0.3, w: 0.4, h: 0.3 } as const;
+    const second = {
+      min: 0, max: 8, majorUnit: 4, hidden: false, lineHidden: false, majorTickMark: 'out', fontSizeHpt: 1000,
+    };
+    const value = { valAxisTitle: LONG, valAxisTitleFontSizeHpt: 1000 };
+    const titles = (chart: Partial<ChartModel>) => draw(model(chart)).texts.filter(({ text }) => /[a-z]/.test(text));
+
+    it.each([
+      ['a value axis', value],
+      ['a value axis beside a small plot', { ...value, plotAreaManualLayout: inner }],
+      ['a second value axis', {
+        series: [series([2, 1.5]), series([4, 8], { seriesType: 'line', useSecondaryAxis: true })],
+        secondaryValAxis: { ...second, title: LONG, titleFontSizeHpt: 1000 },
+      }],
+      ['the category axis of horizontal bars', {
+        chartType: 'clusteredBarH', catAxisTitle: LONG, catAxisTitleFontSizeHpt: 1000,
+      }],
+    ] as [string, Partial<ChartModel>][])('%s', (_, chart) => {
+      expect(titles(chart).map(({ text }) => text)).toEqual(['sales of goods in all our', 'shops today']);
+    });
+
+    it('keeps a line that is longer than the plot, from its start on', () => {
+      const [title, ...rest] = titles({
+        catAxisTitle: LONG, catAxisTitleFontSizeHpt: 1000, plotAreaManualLayout: inner,
+      });
+      expect(rest).toEqual([]);
+      expect(title.text).toBe(LONG);
+      expect(title.left).toBeCloseTo(0.3 * 360 + 3, 6);
+    });
+
+    it('ends the last of the lines that fit with an ellipsis', () => {
+      const lines = titles({ catAxisTitle: `${LONG} `.repeat(5).trim(), catAxisTitleFontSizeHpt: 1000 });
+      expect(lines).toHaveLength(3);
+      expect(lines[2].text).toMatch(/[a-z]…$/);
+      expect(lines[1].y - lines[0].y).toBeCloseTo(11.17, 6);
+    });
+
+    it('leaves the steps of the value axis', () => {
+      const steps = (catAxisTitle: string) => draw(model({
+        valMin: null, valMax: null, valAxisMajorUnit: null, series: [series([4.3, 2])],
+        catAxisTitle, catAxisTitleFontSizeHpt: 1000,
+      }), 360, 160).texts.filter(({ text }) => /^\d/.test(text)).map(({ text }) => text);
+      expect(steps(`${LONG} ${LONG}`)).toEqual(steps('sales'));
+    });
+  });
+
+  it('wraps names beside horizontal bars in the room of an authored plot', () => {
+    const names = (h: number, name = 'Not in any list') => draw(model({
+      chartType: 'clusteredBarH', categories: ['A', name],
+      plotAreaManualLayout: { layoutTarget: 'inner', xMode: 'edge', yMode: 'edge', x: 0.2, y: 0.1, w: 0.7, h },
+    })).texts.filter(({ text }) => /[a-z…]/.test(text));
+    const lines = names(0.7);
+    expect(lines.map(({ text }) => text)).toEqual(['Not in any', 'list']);
+    expect((lines[0].left + lines[0].right) / 2).toBeCloseTo((lines[1].left + lines[1].right) / 2, 6);
+    // As many whole lines as the category is high, at least one.
+    expect(names(0.18).map(({ text }) => text)).toEqual(['Not in any…']);
+    // Inside a word that is too wide alone.
+    expect(names(0.7, 'Unclassifiable').map(({ text }) => text)).toEqual(['Unclassifia', 'ble']);
   });
 
   it('gives a second value axis its labels and title', () => {

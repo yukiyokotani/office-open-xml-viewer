@@ -106,6 +106,7 @@ import {
 } from './three-d-stroke.js';
 import { buildThreeDOutlineTopology } from './three-d-outline.js';
 import { paintLegendFrame } from './legend-frame.js';
+import { layoutThreeDSizedLegend, paintLegendCells } from './shared/legend-cells.js';
 import { paintPlotAreaFrame } from './plot-area-frame.js';
 import { resolveNativeFill as resolveFill } from '../shape/paint.js';
 import {
@@ -2395,6 +2396,30 @@ function simpleLegend(
       );
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
+  const paintKey = (index: number, x: number, y: number, size: number): void => {
+    const { series, point, sourceIndex, seriesIndex, color } = entries[index];
+    if (!series) return;
+    if (!categoryDriven && chart.chartType.toLowerCase().includes('line')) {
+      paintThreeDLineLegendKey(ctx, chart, series, seriesIndex, color, x, y, size, ptToPx, shapeRotationDeg);
+    } else {
+      paintThreeDDatumLegendSwatch(
+        ctx, chart, series, point, sourceIndex, seriesIndex, x, y, size, ptToPx, shapeRotationDeg, categoryDriven,
+      );
+    }
+  };
+  const manual = chart.legendManualLayout;
+  if (manual?.w != null || manual?.h != null) {
+    const legend = layoutThreeDSizedLegend(ctx, chart, entries.map(({ label }, index) => {
+      ctx.font = entryStyles[index].font;
+      return { label, ...entryStyles[index], width: measureAuthoredTextWidth(ctx, label) };
+    }), bounds, ptToPx);
+    paintLegendCells(ctx, legend, bounds.x, bounds.y, (index, x, y) => {
+      paintKey(index, x, y, legend.keyW);
+      ctx.font = entryStyles[index].font;
+      ctx.fillStyle = entryStyles[index].color;
+    });
+    return;
+  }
   const legendFontPx = Math.max(0, ...entryStyles.map(style => style.fontPx));
   const singleLineRow = Math.max(legendFontPx * 1.45, 12);
   const key = Math.min(7 * ptToPx, singleLineRow * 0.7);
@@ -2426,16 +2451,7 @@ function simpleLegend(
         const textStyle = entryStyles[index];
         ctx.font = textStyle.font;
         const available = Math.max(0, widths[position] - key - 4);
-        const lineKey = !categoryDriven && chart.chartType.toLowerCase().includes('line');
-        if (lineKey && entry.series) {
-          paintThreeDLineLegendKey(
-            ctx, chart, entry.series, entry.seriesIndex, entry.color,
-            itemX, rowY, key, ptToPx, shapeRotationDeg,
-          );
-        } else if (entry.series) paintThreeDDatumLegendSwatch(
-          ctx, chart, entry.series, entry.point, entry.sourceIndex, entry.seriesIndex,
-          itemX, rowY, key, ptToPx, shapeRotationDeg, categoryDriven,
-        );
+        paintKey(index, itemX, rowY, key);
         ctx.fillStyle = textStyle.color;
         fillAuthoredText(
           ctx, entry.label, itemX + key + 4, rowY,
@@ -2472,16 +2488,7 @@ function simpleLegend(
     const itemHeight = Math.max(singleLineRow, lines.length * lineHeight + 2);
     if (rowTop + itemHeight > bounds.y + bounds.h + 1e-6) break;
     const cy = rowTop + itemHeight / 2;
-    const lineKey = !categoryDriven && chart.chartType.toLowerCase().includes('line');
-    if (lineKey && entry.series) {
-      paintThreeDLineLegendKey(
-        ctx, chart, entry.series, entry.seriesIndex, entry.color,
-        bounds.x + 4, cy, key, ptToPx, shapeRotationDeg,
-      );
-    } else if (entry.series) paintThreeDDatumLegendSwatch(
-      ctx, chart, entry.series, entry.point, entry.sourceIndex, entry.seriesIndex,
-      bounds.x + 4, cy, key, ptToPx, shapeRotationDeg, categoryDriven,
-    );
+    paintKey(index, bounds.x + 4, cy, key);
     ctx.fillStyle = textStyle.color;
     const firstY = cy - (lines.length - 1) * lineHeight / 2;
     lines.forEach((line, lineIndex) => ctx.fillText(line, textX, firstY + lineIndex * lineHeight));

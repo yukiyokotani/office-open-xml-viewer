@@ -16,7 +16,7 @@ import { classicDataPointFillDecision, classicDataPointLineStyle } from '../clas
 import {
   chartLegendReserve, chartTextFontSizePx, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
 } from '../layout.js';
-import { layoutOfficeLegend, layoutSizedLegend, OFFICE_LEGEND_KEY_EM, OFFICE_LEGEND_PT, OFFICE_LEGEND_SLOT_EM } from '../office-legend.js';
+import { layoutOfficeLegend, layoutSizedLegend, OFFICE_LEGEND_KEY_EM, OFFICE_LEGEND_PT } from '../office-legend.js';
 import type { OfficeLegendInput, OfficeLegendLayout } from '../office-legend.js';
 import type { ChartLegendReserve } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
@@ -25,10 +25,11 @@ import { CHART_PALETTE, chartColor, chartExSeriesFormatIndex, piePointStyleIndex
 import { bubblePointFill, bubblePointLine } from './bubble-paint.js';
 import { drawMarker } from './markers.js';
 import { paintClassicDataPointRect } from './chartex-style.js';
-import { chartFaceWithFallback, resolveThemeFontRef, textLineBox } from './fonts.js';
+import { chartFaceWithFallback, resolveThemeFontRef } from './fonts.js';
 import { dashPatternForPreset } from './geometry.js';
 import { clusteredBarsRunUp, wrapMeasuredText } from './axis.js';
-import { breakDrawingMlText } from '../../drawingml-text/break.js';
+import { filledLegendKey, legendLineHeights, legendSlotPlaces, legendTextInput, paintLegendCells } from './legend-cells.js';
+import type { LegendCells, LegendEntryText, OfficeLegendKey } from './legend-cells.js';
 import { officeTitleBand } from './title.js';
 import { authoredLineCount, authoredTextLines, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { legendSeriesWithTrendlines } from './trendline.js';
@@ -1053,12 +1054,7 @@ function sideLegendLabelLines(
 
 
 /** Keys and layout of a classic 2-D legend, see office-legend.ts. */
-interface OfficeLegend extends OfficeLegendLayout {
-  /** From the left edge of the slot to its key, and the width of the key. */
-  keyX: number;
-  keyW: number;
-  /** From the right edge of the key to the text. */
-  gap: number;
+interface OfficeLegend extends OfficeLegendLayout, LegendCells {
   /** Per entry: height of a filled key, and the marker size in pt. */
   keyHeights: number[];
   markerPts: number[];
@@ -1068,23 +1064,19 @@ interface OfficeLegend extends OfficeLegendLayout {
 /** Slot and key width all entries of a classic legend share. */
 function officeLegendKey(
   entries: readonly LegendEntry[], lineHeights: readonly number[], ptToPx: number,
-): { slotW: number; keyW: number; filledKeys: boolean } {
-  const lineH = Math.max(0, ...lineHeights);
-  let filledKeys = true;
-  let slotW = lineH * OFFICE_LEGEND_SLOT_EM;
-  let keyW = lineH * OFFICE_LEGEND_KEY_EM;
+): OfficeLegendKey {
+  const key = filledLegendKey(lineHeights);
   for (const entry of entries) {
     if (entry.swatchStyle !== 'line' || entry.outlinePaint === null
       || entry.marker?.withLine === false) continue;
-    filledKeys = false;
+    key.filledKeys = false;
     const dashed = entry.outlineCustomDash != null
       || entry.outlineDash != null && entry.outlineDash !== 'solid';
-    slotW = Math.max(slotW, ptToPx * (dashed ? OFFICE_LEGEND_PT.dashSlot : OFFICE_LEGEND_PT.lineSlot));
-    keyW = Math.max(keyW, ptToPx * (dashed ? OFFICE_LEGEND_PT.dashKey : OFFICE_LEGEND_PT.lineKey));
+    key.slotW = Math.max(key.slotW, ptToPx * (dashed ? OFFICE_LEGEND_PT.dashSlot : OFFICE_LEGEND_PT.lineSlot));
+    key.keyW = Math.max(key.keyW, ptToPx * (dashed ? OFFICE_LEGEND_PT.dashKey : OFFICE_LEGEND_PT.lineKey));
   }
-  return { slotW, keyW, filledKeys };
+  return key;
 }
-
 
 /** Lay out the legend of a classic 2-D chart as Office does. */
 function measureOfficeLegend(
@@ -1092,47 +1084,28 @@ function measureOfficeLegend(
   chart: ChartModel,
   w: number, h: number, ptToPx: number,
   entries: readonly LegendEntry[],
-  entryStyles: readonly LegendTextStyle[],
-  fontSizes: readonly number[],
-  textWidths: readonly number[],
+  texts: readonly LegendEntryText[],
 ): OfficeLegend {
-  const lineBoxes = new Map<string, number>();
-  const lineHeights = entryStyles.map((style, index) => {
-    setLegendFont(ctx, style, ptToPx);
-    let lineH = lineBoxes.get(ctx.font);
-    if (lineH == null) lineBoxes.set(ctx.font, lineH = textLineBox(ctx, ctx.font).height * fontSizes[index]);
-    return lineH;
-  });
-  const { slotW, keyW, filledKeys } = officeLegendKey(entries, lineHeights, ptToPx);
-  const pos = chart.legendPos ?? 'r';
+  const lineHeights = legendLineHeights(ctx, texts);
+  const key = officeLegendKey(entries, lineHeights, ptToPx);
   const input: OfficeLegendInput = {
-    side: pos === 'l' || pos === 't' || pos === 'b' ? pos : 'r',
-    topRight: pos === 'tr',
-    w, h, ptToPx, slotW, filledKeys, lineHeights,
+    ...legendTextInput(ctx, chart, texts, ptToPx), ...key, lineHeights,
+    topRight: chart.legendPos === 'tr',
+    w, h,
     titleH: officeTitleBand(ctx, chart, w, h, ptToPx).bandH,
-    breakLines(index, maxTextW) {
-      const { label } = entries[index];
-      const width = textWidths[index];
-      if (width <= maxTextW) return { lines: authoredTextLines(label), width };
-      setLegendFont(ctx, entryStyles[index], ptToPx);
-      const lines = wrapLegendEntry(ctx, label, maxTextW);
-      return { lines, width: Math.max(0, ...lines.map(line => ctx.measureText(line).width)) };
-    },
   };
   const layout = layoutOfficeLegend(input);
   const manual = chart.legendManualLayout;
   const { box } = layout;
   const sized = manual && (manual.w != null || manual.h != null)
     ? resolveManualLayoutRect(manual, { x: 0, y: 0, w, h }, box) : null;
-  const keyX = (slotW - keyW) / 2 + OFFICE_LEGEND_PT.keyShift * ptToPx;
   return {
-    ...layout, keyX, keyW,
+    ...layout, ...legendSlotPlaces(key, ptToPx),
     // `box` stays the automatic place, from which the authored one is resolved.
     ...(sized ? {
       cells: layoutSizedLegend(input, sized)
         .map(cell => ({ ...cell, x: box.x + cell.x, y: box.y + cell.y })),
     } : {}),
-    gap: slotW + OFFICE_LEGEND_PT.textGap * ptToPx - keyX - keyW,
     keyHeights: lineHeights.map(lineH => lineH * OFFICE_LEGEND_KEY_EM),
     // Office cuts markers at 4, 6 and 12 pt beside 8, 10 and 20 pt Arial. A
     // bubble has no size of its own and gets that of a filled key.
@@ -1141,18 +1114,6 @@ function measureOfficeLegend(
       lineHeights[index] * (entry.marker?.sizePt == null ? OFFICE_LEGEND_KEY_EM : 0.5) / ptToPx,
     )),
   };
-}
-
-
-/** Office's line breaks of one legend entry (after spaces and hyphens, between
- *  East Asian characters, inside a word only when it fills a line). */
-function wrapLegendEntry(ctx: CanvasRenderingContext2D, label: string, maxWidth: number): string[] {
-  if (!(maxWidth > 0)) return [];
-  const measureText = (text: string) => ctx.measureText(text).width;
-  return authoredTextLines(label).flatMap(line => measureText(line) <= maxWidth
-    ? [line]
-    : breakDrawingMlText([{ type: 'text', text: line, style: null }], { maxWidth, measureText })
-      .map(broken => broken.segments.map(part => part.type === 'text' ? part.text : ' ').join('').trimEnd()));
 }
 
 
@@ -1196,13 +1157,12 @@ export function measuredLegendReserve(
   );
   const fontSizes = entryStyles.map(entryStyle => legendFontSizePx(entryStyle, ptToPx));
   ctx.save();
-  const textWidths = entries.map((entry, index) => {
-    setLegendFont(ctx, entryStyles[index], ptToPx);
-    return measureAuthoredTextWidth(ctx, entry.label);
+  const texts = entries.map(({ label }, index): LegendEntryText => {
+    const fontPx = setLegendFont(ctx, entryStyles[index], ptToPx);
+    return { label, font: ctx.font, fontPx, width: measureAuthoredTextWidth(ctx, label) };
   });
-  const office = chartModelIsChartEx(chart) ? undefined : measureOfficeLegend(
-    ctx, chart, w, h, ptToPx, entries, entryStyles, fontSizes, textWidths,
-  );
+  const textWidths = texts.map(({ width }) => width);
+  const office = chartModelIsChartEx(chart) ? undefined : measureOfficeLegend(ctx, chart, w, h, ptToPx, entries, texts);
   ctx.restore();
   const swatches = entries.map((entry, index) =>
     office?.keyW ?? legendSwatchWidths([entry], fontSizes[index], ptToPx)[0]);
@@ -1304,20 +1264,13 @@ export function drawLegend(
   if (entryStyles[0]) setLegendFont(ctx, entryStyles[0], ptToPx);
   ctx.textBaseline = 'middle';
   if (automatic && office) {
-    const { box, cells, keyX, keyW } = office;
-    for (const { index, x, y, lineH, textW, lines, cut } of cells) {
-      const keyLeft = lx - box.x + x + keyX;
-      const cy = ly - box.y + y;
+    const { box } = office;
+    paintLegendCells(ctx, office, lx - box.x, ly - box.y, (index, x, y) => {
       const keyH = keyHeight(index);
-      drawKey(index, { x: keyLeft, y: cy - keyH / 2, w: keyW, h: keyH, maxOutlinePx: Infinity });
+      drawKey(index, { x, y: y - keyH / 2, w: office.keyW, h: keyH, maxOutlinePx: Infinity });
       setLegendFont(ctx, entryStyles[index], ptToPx);
       ctx.fillStyle = entryStyles[index].color;
-      ctx.textAlign = 'left';
-      lines.forEach((line, at) => ctx.fillText(
-        cut && at === lines.length - 1 ? elideToWidth(ctx, `${line}…`, textW) : line,
-        keyLeft + keyW + gap, cy + at * lineH,
-      ));
-    }
+    });
     return;
   }
   const rowH = legendRowHeight(entries, fontSizes);

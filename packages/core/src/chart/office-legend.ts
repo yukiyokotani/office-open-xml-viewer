@@ -198,7 +198,8 @@ const OFFICE_LEGEND_LOW_ROW = 5 / 6;
 /** Entries of a legend whose size is authored, from the top left corner of its
  *  box. */
 export function layoutSizedLegend(
-  input: OfficeLegendInput, box: { w: number; h: number },
+  input: Pick<OfficeLegendInput, 'side' | 'ptToPx' | 'slotW' | 'lineHeights' | 'breakLines'>,
+  box: { w: number; h: number },
 ): OfficeLegendLayout['cells'] {
   const { slotW, lineHeights } = input;
   const entries = lineHeights.map((_, index) => input.breakLines(index, box.w - slotW));

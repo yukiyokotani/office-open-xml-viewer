@@ -278,7 +278,7 @@ export function renderLineChart(
   const secSpace = secondaryAxisSpace(
     ctx, chart, sec, sec && provisionalSecScale && !sec.hidden && sec.tickLabelPos !== 'none'
       ? provisionalSecScale.majorLines.map(value => formatSecondaryValueAxisTick(chart, sec, value, secondaryAxisIsPercent)) : [],
-    secFontPx, w, ptToPx,
+    secFontPx, ptToPx,
   );
   const {
     px0, pw, valLabelMaxW, secLabelMaxW, secLabelBandW, secondaryW, valueAxis, valueRight, categorySides,
@@ -344,7 +344,7 @@ export function renderLineChart(
   // auto major unit, same model as the bar/column renderer). `planValueAxis`
   // folds in the CH6 major unit / logBase / orientation; with none set it is
   // byte-identical to the old `valueAxisScale` + linear `toY`.
-  const [plan, secScale] = planScales((ph + space.turnedExtraPx) / ptToPx);
+  const [plan, secScale] = planScales((ph + space.unscaledPx) / ptToPx);
   if (plan.max - plan.min === 0) return;
 
   const toY = (v: number) => py0 + ph - plan.frac(v) * ph;

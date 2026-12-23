@@ -43,8 +43,7 @@ import { planNumericValueAxis, finiteDataExtent } from '../axis-scale.js';
 import { axisLineWidthPx, resolveAxisLine, isCrossBetween } from '../axis-style.js';
 import { chartFormatSections, formatCategoryLabel, type ChartLabelSource, type ChartLabelText } from '../chart-number-format.js';
 import { categoryNumericAt, withDerivedHeldBreaks } from '../derived-category-labels.js';
-import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, fillSideLabelLines, measureAuthoredTextWidth } from '../chart-text-lines.js';
-import { elideToWidth } from '../text-elide.js';
+import { authoredExtraLinesHeight, authoredLineCount, authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, fillSideLabelLines, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import {
   categoryLabelAnchorFraction,
   categoryLabelOffsetPx,
@@ -82,8 +81,8 @@ import {
   chartDateAxisPlan,
   axisLabelAscentPx, axisLabelBox, axisTickOutwardExtentPx, axisTitleBandPx, axisTitleCentrePx, axisTitleExtentPx, belowSecondAxisPx,
   categoryLabelDepth, categoryLabelReachPx, drawAxisTitles, drawCategoryTickLabel, fitTurnedLabelInsets, frameBetweenLabels,
-  horizontalTickLabelY, horizontalTitleRunPx, moveOuterAxisInsets, plotSideSpacePx, plotVerticalPads, primaryAxisTitleExtents,
-  tickLabelBandPx, tickLabelGapPx, tickLabelReachPx, tickLabelWidthsPx, turnedLabelHangs, turnedLabelRisePx, valueAxisPlacement,
+  cutLabelLines, horizontalTickLabelY, moveOuterAxisInsets, plotSideSpacePx, plotVerticalPads, primaryAxisTitleExtents, secondaryAxisTitleText,
+  tickLabelBandPx, tickLabelGapPx, tickLabelReachPx, tickLabelWidthsPx, turnedLabelHangs, turnedLabelRisePx, valueAxisPlacement, wrapFittedLabel,
   OFFICE_AXIS_PT, type PlotSideAxis,
 } from '../shared/axis.js';
 import {
@@ -536,7 +535,7 @@ function* paintBarChart(
       )
       : 0)
     : axBands.valBandW;
-  const axisTitles = isChartExColumn ? undefined : primaryAxisTitleExtents(ctx, chart, w, h, ptToPx, isH);
+  const axisTitles = isChartExColumn ? undefined : primaryAxisTitleExtents(ctx, chart, ptToPx, isH);
   // Value-axis scales are computed up-front (before `pad`) so the side gutters
   // can be sized to the actual tick-label widths instead of a fixed fraction of
   // the chart width — short numeric labels otherwise leave a big empty gap
@@ -623,7 +622,7 @@ function* paintBarChart(
     }, topH, bottomH);
   };
   const estimatedPads = verticalPads(isH ? valueAxis.labels : 0, valueLabelsTop);
-  const basePlotHeight = h - estimatedPads.t - estimatedPads.b + (turnedLabels?.extraPx ?? 0);
+  const basePlotHeight = h - estimatedPads.t - estimatedPads.b + (turnedLabels?.extraPx ?? 0) + (axisTitles?.catExtraH ?? 0);
   let horizontalCategoryLabelTextW = 0;
   let automaticHorizontalCategoryLabelBandW = 0;
   let sideLevelsW = 0;
@@ -1099,11 +1098,9 @@ function* paintBarChart(
     // above it (inferred).
     const secondaryRuleTextH = Math.max(secondaryTickOut, labelsOnRuleBandH,
       secondaryAxisSide === 'top' && !secondaryStacked ? primaryTopLabelsH : 0);
-    const secondaryTitleExtent = titlesBelow && showsSecondaryCatTitle ? axisTitleExtentPx(ctx, chart, {
-      text: secondaryCat.title, sizeHpt: secondaryCat.titleFontSizeHpt, face: secondaryCat.titleFontFace,
-      bold: secondaryCat.titleFontBold, italic: secondaryCat.titleFontItalic,
-      rotation: secondaryCat.titleRotation, verticalMode: secondaryCat.titleVerticalMode,
-    }, 'horizontal', h, ptToPx) : 0;
+    const secondaryTitleExtent = titlesBelow && showsSecondaryCatTitle ? axisTitleExtentPx(
+      ctx, chart, secondaryAxisTitleText(secondaryCat), 'horizontal', ptToPx,
+    ) : 0;
     const secondaryCatTitleBandH = !showsSecondaryCatTitle ? 0
       : titlesBelow ? axisTitleBandPx(secondaryTitleExtent, ptToPx) : secondaryCatTitleFontPx + 6 + secondaryCatTitleExtraH;
     // The margin below the second labels, which the first ones otherwise lend.
@@ -1175,7 +1172,7 @@ function* paintBarChart(
     const secSpace = secondaryAxisSpace(
       ctx, chart, sec, sec && !sec.hidden && sec.tickLabelPos !== 'none'
         ? (secScale?.majorLines ?? []).map(value => formatSecondaryValueAxisTick(chart, sec, value, secondaryPercentAxis)) : [],
-      secFontPx, w, ptToPx,
+      secFontPx, ptToPx,
     );
     // Labels centred on the ends of the horizontal axis.
     const reach = isH
@@ -2825,7 +2822,7 @@ function* paintBarChart(
         - (categoryTitleRight && catTitleBandW > 0 ? catTitleBandW + (OFFICE_AXIS_PT.titleEdge - OFFICE_AXIS_PT.title) * ptToPx : 0)
       : pair && !pair.second && axisPairPitchPx(pair.own.sides.left, pair.other.sides.left, ptToPx) > 0
         ? pair.own.sides.left.band! - gap
-        : horizLabelAxisX - gap - categoryLabelEdgeX) - (sideLevels?.widthPx ?? 0);
+        : horizLabelAxisX - gap - categoryLabelEdgeX) - (sideLevels?.widthPx ?? OFFICE_AXIS_PT.nameEdge * ptToPx);
     // `<c:catAx><c:txPr><a:bodyPr rot>` rotates the column labels (0 = flat).
     const rotRad = catLabelRotation;
     const labelEntries = dateAxisPlan
@@ -2894,9 +2891,18 @@ function* paintBarChart(
         // the gutter: PowerPoint, Word and Excel PDFs align the right ends of
         // labels of unequal width. `l` left of the axis is unmeasured.
         const lx = alignment === 'l' ? boxStart : boxEnd;
+        // Names wider than the room beside the plot wrap in it, inside a word if
+        // need be, over as many whole lines as their category is high (53 Excel
+        // controls at 6, 8 and 12 pt).
+        const lineH = axisLabelLineHeightPx(drawnCatTickFontPx);
+        const label = entry.categoryIndex < 0 ? raw : categoryLabelAt(entry.categoryIndex);
         fillSideLabelLines(
-          ctx, authoredTextLines(raw).map(line => elideToWidth(ctx, line, horizLabelMaxPx)),
-          lx, ly, alignment === 'l' ? 'left' : 'right', axisLabelLineHeightPx(drawnCatTickFontPx),
+          ctx,
+          horizLabelMaxPx > 0 ? cutLabelLines(
+            ctx, wrapFittedLabel(ctx, label, horizLabelMaxPx),
+            Math.max(1, authoredLineCount(raw), Math.floor(catGap / lineH)), horizLabelMaxPx,
+          ) : [],
+          lx, ly, alignment === 'l' ? 'left' : 'right', lineH,
         );
       }
     }
@@ -3290,8 +3296,6 @@ function* paintBarChart(
       {
         scale: secondaryCategoriesScale, axisY, ticksAbove: secondaryTicksAbove,
         labelY, labelSide: secondaryLabelSide, titleAnchorY, titleAbove,
-        titleMaxPx: secondaryTitleExtent > 0
-          ? horizontalTitleRunPx(visibleSecondaryCat.titleRotation, visibleSecondaryCat.titleVerticalMode, h) : undefined,
         labelTickClearance: labelsOnSecondaryRule ? secondaryTickOut : 0,
       },
       secondaryCategoriesNumeric,
