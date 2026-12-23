@@ -75,6 +75,7 @@ version = "0.1.0"
 dependencies = [
  "ooxml-common",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
