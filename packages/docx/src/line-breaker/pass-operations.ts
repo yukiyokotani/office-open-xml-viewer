@@ -2258,11 +2258,11 @@ function addLineMetrics(
  * face decides the line). A line of tabs alone has no other content: replace
  * the em boxes with the box of a character of each run (§17.3.1.33), which
  * WORD_TAB_ONLY_LINE_MARK_HEIGHT gives a wrapped line, or of the run of the
- * manual break that ends the line. measureParagraph
- * gives the paragraph's last line its mark's box instead. A list label's
- * separator tab adds no metrics to its line, and an item without run fonts
- * (w:ptab, a tab before a page or column break) or with a producer's own box (LIBREOFFICE_FONT_LINE_BOX) keeps
- * the box it has.
+ * manual break that ends the line. measureParagraph gives the paragraph's last
+ * line its mark's box instead. A list label's separator tab adds no metrics to
+ * its line, and an item without run fonts (w:ptab, a tab before a page or
+ * column break) that no manual break follows, or one with a producer's own box
+ * (LIBREOFFICE_FONT_LINE_BOX), keeps the box it has.
  *
  * The line is the physical one: every fragment a float splits it into counts.
  * A later fragment may still bring other content, so the em boxes the line
@@ -2275,7 +2275,7 @@ function sizeTabOnlyLine(operationState: PassOperationState): Partial<PassOperat
   for (let index = lines.length; fragment !== undefined;) {
     for (const s of fragment) {
       if ('text' in s && s.floatingAnchor === true) continue;
-      if (!('isTab' in s) || !s.runCharacter || s.listLabel !== undefined) return undefined;
+      if (!('isTab' in s) || !(s.runCharacter || breakerState.breakCharacter) || s.listLabel !== undefined) return undefined;
       tabs.push(s);
     }
     index -= 1;

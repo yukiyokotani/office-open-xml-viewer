@@ -2969,7 +2969,7 @@ function appendRunsToSegments(
         segs.push({
           lineBreak: true, fontSize: near?.fontSize ?? 10, measuredWidth: 0, ...clearOf(run),
           ...(near && lineOfRunCharacter && !libreOfficeBoxes
-            ? { runCharacter: characterOf({ type: 'text', ...near, vertAlign: null, position: undefined } as unknown as ParagraphTextBearingRun, runIndex) }
+            ? { runCharacter: characterOf({ type: 'text', ...near, vertAlign: null, position: undefined, typographyInput: undefined } as unknown as ParagraphTextBearingRun, runIndex) }
             : {}),
         });
       }

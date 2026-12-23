@@ -347,5 +347,7 @@ describe('the empty line after a final manual break', () => {
     // The break, not the tabs before it, sizes their line.
     expect(advances(run('\t'), own({ fontSize: 24 }), run('ab'))).toEqual(heights(28.8, 14.4));
     expect(advances(run('\t', { fontSize: 24 }), own({ fontSize: 12 }), run('ab'))).toEqual(heights(14.4, 14.4));
+    const ptab = { type: 'ptab', alignment: 'left', relativeTo: 'margin', leader: 'none', fontSize: 12 } as Run;
+    expect(advances(ptab, own({ fontSize: 24 }), run('ab'))).toEqual(heights(28.8, 14.4));
   });
 });
