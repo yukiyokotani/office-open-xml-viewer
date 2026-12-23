@@ -5557,7 +5557,7 @@ function* paginateBodyPassSteps(
             ...(cursor ? { cursor } : {}),
           });
         let availableBlockExtentPt = location.availableBounds.heightPt;
-        let acquired = !state.flow.pageHasContent && noteController?.cutsFirstRow
+        let acquired = !state.flow.pageHasContent && noteController?.cutsFirstRow && availableBlockExtentPt > 0
           ? requestAt(availableBlockExtentPt, Math.min(availableBlockExtentPt, freshPageExtent(state)))
           : requestAt(availableBlockExtentPt);
         // The reserve-free first pass opens every page with the band of its
@@ -5658,7 +5658,9 @@ function* paginateBodyPassSteps(
                 location.availableBounds.widthPt,
                 uprightReferenceIds(acquired),
               );
-        if (!state.flow.pageHasContent && notes.reservePt === Number.MAX_VALUE) noteController?.retryBesideCutRow(notes.ids);
+        if (notes.reservePt === Number.MAX_VALUE && (!state.flow.pageHasContent || noteController?.holdsPartOfRows)) {
+          noteController?.retryBesideCutRow(notes.ids);
+        }
         // A zero-advance cell-owner host still occupies the host flow below the
         // cursor; its footnotes are admitted against that extent, as for a
         // placed paragraph frame. Other tables charge their block advance.
@@ -5814,8 +5816,13 @@ function* paginateBodyPassSteps(
          * with the notes they refer to: less of the table, fewer notes. */
         const extentBesideOwnNotes = (table: TableLayout, { ids, reservePt }: typeof notes): number => {
           const { heightPt: bandPt, widthPt } = location.availableBounds;
-          if (reservePt === Number.MAX_VALUE || candidateUprightEnd) return bandPt - reservePt;
+          if (candidateUprightEnd || bandPt <= 0) return bandPt - reservePt;
           const lines = [...footnoteReferenceLineExtents(table)].sort((a, b) => a.belowPt - b.belowPt);
+          if (reservePt === Number.MAX_VALUE) {
+            // Only the lines above the first note that the page turned down.
+            const down = lines.findIndex((line) => noteController?.turnsDown(line.ids));
+            return noteController?.holdsPartOfRows && down > 0 ? lines[down]!.abovePt : bandPt - reservePt;
+          }
           const first = lines[0];
           if (!first) return bandPt - reservePt;
           const inLines = new Set(lines.flatMap((line) => line.ids));
