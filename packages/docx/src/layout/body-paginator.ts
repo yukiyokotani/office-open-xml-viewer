@@ -9133,10 +9133,8 @@ function continuousBalanceTarget(
     boundary.incomingSectionOccurrenceId,
   );
   if (baseline === null || baseline.outgoing.flowDomainIds.length < 2) return null;
-  // WORD_NEXT_COLUMN_SECTION_UNBALANCED: a nextColumn section beside the
-  // section before it holds only the columns left on the page. Word fills them
-  // in turn (three columns, nine lines in the second and none in the third,
-  // compatibility modes 14 and 15); on a later page it balances all of them.
+  // WORD_NEXT_COLUMN_SECTION_UNBALANCED: a nextColumn section that holds only
+  // the columns left beside the section before it.
   if (baseline.outgoing.flowDomainIds.length < baseline.outgoing.section.columns.length) return null;
   const pageIndex = baseline.page.pageIndex;
   const targetPt = exactRetainedColumnBalanceTarget(
