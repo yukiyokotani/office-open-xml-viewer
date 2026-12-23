@@ -307,15 +307,75 @@ describe('two category axes at the bottom', () => {
     });
 
     it('move the first title inside an authored outer plot to the top', () => {
-      const plotAreaManualLayout = { layoutTarget: 'outer', x: 0.1, y: 0.1, w: 0.8, h: 0.8, xMode: 'edge', yMode: 'edge' };
-      const titleless = at({ plotAreaManualLayout, catAxisTitle: null }), { first, rule } = at({ plotAreaManualLayout });
+      const plotAreaManualLayout = { layoutTarget: 'outer', x: 0.1, y: 0.2, w: 0.8, h: 0.6, xMode: 'edge', yMode: 'edge' };
+      const titleless = at({ plotAreaManualLayout, catAxisTitle: null });
+      const { first, rule, a, title } = at({ plotAreaManualLayout });
       expect(rule).toBeCloseTo(titleless.rule, 6);
       expect(first).toBeGreaterThan(titleless.first + 8);
+      expect(title).toBeGreaterThan(64);
+      expect(a - title).toBeGreaterThan(8);
+    });
+
+    it('put the first title inside the second one and below the chart title', () => {
+      const { title, secondTitle, k } = at({}, { crosses: 'max' });
+      expect(title - secondTitle).toBeGreaterThan(8);
+      expect(k - title).toBeGreaterThan(8);
+      const plain = at();
+      const titled2 = at({ title: 'Chart', titleFontSizeHpt: 1400 });
+      expect(titled2.title - plain.title).toBeGreaterThan(14);
+      expect(titled2.first - titled2.title).toBeCloseTo(plain.first - plain.title, 6);
+      const legend = at({ showLegend: true, legendPos: 't' });
+      expect(legend.title - plain.title).toBeGreaterThan(8);
+      expect(legend.first - legend.title).toBeCloseTo(plain.first - plain.title, 6);
+    });
+
+    it('stand above a rule on the first one with its labels at the bottom', () => {
+      const { first, a, k, title, secondTitle } = at({}, { crosses: 'max' }, 'low');
+      expect([secondTitle, title, a, first, k]).toEqual([secondTitle, title, a, first, k].sort((p, q) => p - q));
+      expect(a - title).toBeGreaterThan(8);
+      expect(secondTitle).toBeGreaterThan(4);
+    });
+
+    it('clear the longer of the ticks and labels of the first one', () => {
+      const gap = (extra: object): number => { const { first, rule } = at(extra, { crosses: 'max' }); return first - rule; };
+      const ticks = { catAxisMajorTickMark: 'cross' }, bare = { catAxisTickLabelPos: 'none' };
+      expect(gap(ticks)).toBeCloseTo(gap({ catAxisMajorTickMark: 'none' }), 6);
+      expect(gap({ ...bare, ...ticks })).toBeGreaterThan(gap({ ...bare, catAxisMajorTickMark: 'none' }) + 2);
+    });
+
+    it.each([
+      ['high labels of an axis that is not reversed', { valAxisOrientation: 'minMax', catAxisTickLabelPos: 'high' }, { crosses: 'max' }],
+      ['an axis at the maximum', { valAxisOrientation: 'minMax', catAxisCrosses: 'max' }, { crosses: 'max' }],
+    ])('leave %s below the rule', (_, extra, second) => {
+      const { rule, a, k, title } = at(extra, second);
+      expect([k, rule, a, title]).toEqual([k, rule, a, title].sort((p, q) => p - q));
+      expect(a - k).toBeGreaterThan(9);
+    });
+
+    it('leave the title at the bottom with a data table or a deleted first axis', () => {
+      const dataTable = { showHorzBorder: true, showVertBorder: true, showOutline: true, showKeys: true };
+      for (const extra of [{ dataTable }, { catAxisHidden: true }]) {
+        const { first, rule, title, secondTitle } = at(extra);
+        expect(title).toBeGreaterThan(Math.max(first ?? 0, rule));
+        expect(secondTitle).toBeGreaterThan(title);
+      }
+    });
+
+    it('leave a second one inside the plot where it is', () => {
+      const inside = { crossesAt: 5 };
+      expect(at({ catAxisTickLabelPos: 'high' }, inside).rule).toBeLessThan(at({ catAxisTickLabelPos: 'high' }).rule - 50);
+    });
+
+    it('keep rows of several levels below the first one', () => {
+      const { first, a, title } = at({ categoryLevels: [['A', 'B', 'C'], ['G', '', 'H']] });
+      expect(a).toBeGreaterThan(first);
+      expect(title).toBeLessThan(first);
     });
 
     it('keep second labels at the top off the first ones', () => {
-      const { a, k } = at({}, {}, 'high');
+      const { a, k, title } = at({}, {}, 'high');
       expect(a - k).toBeGreaterThan(9);
+      expect(k - title).toBeGreaterThan(8);
     });
   });
 
