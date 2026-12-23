@@ -1493,6 +1493,56 @@ fn data_labels_take_the_position_of_their_text() {
     );
 }
 
+#[test]
+fn data_labels_take_the_font_of_their_text() {
+    let mut owned = formatted_chart([None, None]);
+    let at = owned.iter().position(|r| r.0 == 0x1007).unwrap();
+    owned.insert(at, record(0x100c, u16s(&[1])));
+    let at = owned.iter().position(|r| r.0 == 0x1065).unwrap() - 1;
+    let text = |target, font: u16| {
+        let mut text = label_text(target, (false, 0));
+        text.insert(2, record(0x1026, u16s(&[font])));
+        text
+    };
+    // Point 1 has the font of its series.
+    let texts = [text(u16::MAX, 1), text(1, 1), text(2, 2)].concat();
+    owned.splice(at..at, texts);
+    let fonts = |index: u16| {
+        Some(super::super::styles::ChartFont {
+            name: format!("Face {index}"),
+            size_twips: 200 + 20 * index,
+            bold: index == 1,
+            italic: index == 2,
+            color: (index == 1).then(|| "#ffffff".into()),
+        })
+    };
+    let resources = Palette {
+        global_font: &fonts,
+        global_font_count: 2,
+        ..palette()
+    };
+    let raw = read(&as_records(&owned)).unwrap();
+    let model = project(&raw, &resources, &|_| None).unwrap();
+    let series = &model.series[0];
+    let labels = series.series_data_labels.as_ref().unwrap();
+    assert_eq!(labels.font_face.as_deref(), Some("Face 1"));
+    assert_eq!(labels.font_size_hpt, Some(1100));
+    assert_eq!(labels.font_color.as_deref(), Some("FFFFFF"));
+    assert_eq!(
+        (labels.font_bold, labels.font_italic),
+        (Some(true), Some(false))
+    );
+    let overrides = series.data_label_overrides.as_ref().unwrap();
+    assert_eq!((overrides.len(), overrides[0].idx), (1, 2));
+    assert_eq!(overrides[0].font_face.as_deref(), Some("Face 2"));
+    assert_eq!(overrides[0].font_size_hpt, Some(1200));
+    assert_eq!(overrides[0].font_color, None);
+    assert_eq!(
+        (overrides[0].font_bold, overrides[0].font_italic),
+        (Some(false), Some(true))
+    );
+}
+
 /// The labels of 64 points name one FORMAT record of 64 KiB. The copies count
 /// against the budget one by one, not when all of them are made.
 #[test]

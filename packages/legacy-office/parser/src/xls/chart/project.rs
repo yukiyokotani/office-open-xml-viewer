@@ -1237,6 +1237,19 @@ pub(crate) fn project_bounded(
                 percent,
             );
             labels.position = text.position.map(str::to_owned);
+            let label_font = |font: Option<u16>| {
+                let font = font.and_then(|index| palette.font(raw, index));
+                charge(budget, font.as_ref().map_or(0, |font| font.name.len()))?;
+                Ok::<_, String>(font)
+            };
+            if let Some(font) = label_font(text.font)? {
+                labels.font_size_hpt = Some(i32::from(font.size_twips) * 5);
+                labels.font_bold = Some(font.bold);
+                labels.font_italic = Some(font.italic);
+                labels.font_color = font.color.map(hex);
+                labels.font_face = Some(font.name);
+            }
+            let series_font = text.font;
             let mut overrides = Vec::new();
             for (&(_, point), text) in raw.label_texts.range((key, 0)..(key, u16::MAX)) {
                 let code = match text.format {
@@ -1254,7 +1267,11 @@ pub(crate) fn project_bounded(
                     (code, _) => code,
                 };
                 let position = text.position.map(str::to_owned);
-                if code.is_none() && (position.is_none() || position == labels.position) {
+                let font = label_font(text.font.filter(|_| text.font != series_font))?;
+                if code.is_none()
+                    && font.is_none()
+                    && (position.is_none() || position == labels.position)
+                {
                     continue;
                 }
                 // Any number of labels can name one FORMAT record.
@@ -1263,12 +1280,20 @@ pub(crate) fn project_bounded(
                     std::mem::size_of::<ChartDataLabelOverride>()
                         + code.as_ref().map_or(0, String::len),
                 )?;
-                overrides.push(ChartDataLabelOverride {
+                let mut label = ChartDataLabelOverride {
                     idx: point.into(),
                     format_code: code,
                     position,
                     ..ChartDataLabelOverride::default()
-                });
+                };
+                if let Some(font) = font {
+                    label.font_size_hpt = Some(i32::from(font.size_twips) * 5);
+                    label.font_bold = Some(font.bold);
+                    label.font_italic = Some(font.italic);
+                    label.font_color = font.color.map(hex);
+                    label.font_face = Some(font.name);
+                }
+                overrides.push(label);
             }
             if !overrides.is_empty() {
                 model_series.data_label_overrides = Some(overrides);

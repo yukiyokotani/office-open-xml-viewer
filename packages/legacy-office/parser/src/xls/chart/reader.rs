@@ -386,6 +386,7 @@ pub(crate) enum Cached {
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct LabelText {
     pub format: Option<NumberFormat>,
+    pub font: Option<u16>,
     /// Text.dlp as ST_DLblPos, `None` for the default of the chart type.
     pub position: Option<&'static str>,
 }
@@ -1256,6 +1257,7 @@ fn finish_block(
                     target,
                     LabelText {
                         format: block.number_format,
+                        font: block.font,
                         position: block.label_position,
                     },
                 );
