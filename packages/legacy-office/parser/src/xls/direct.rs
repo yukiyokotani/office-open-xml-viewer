@@ -857,6 +857,7 @@ fn empty_worksheet(
         default_font_italic: None,
         default_font_family_class,
         default_font_charset,
+        default_font_scheme: None,
         // BIFF Normal XF is the source of default_font (MS-XLS 2.2.6.1.2.2).
         normal_font_size: default_font_size,
         theme_japanese_major_font: None,

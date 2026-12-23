@@ -193,6 +193,7 @@ const acquisitionOptionClasses: Record<keyof ParagraphAcquisitionOptions, Acquis
 
 const acquisitionContextClasses: Record<keyof ParagraphLayoutContext, AcquisitionInputClass> = {
   runDirectionUnauthored: 'primitive', sectionDocumentGrid: 'primitive',
+  clipsHangingMark: 'primitive',
   physicalIndentLeftPt: 'primitive', physicalIndentRightPt: 'primitive', firstIndentPt: 'primitive',
   spaceBeforePt: 'primitive', spaceAfterPt: 'primitive', baseRtl: 'primitive',
   isJustified: 'primitive', stretchLastLine: 'primitive', hasRuby: 'primitive',

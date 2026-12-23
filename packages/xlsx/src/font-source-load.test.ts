@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatLocalizedExcelShortDate } from '@silurus/ooxml-core';
 import { OFFICE_FONT_SUBSTITUTIONS } from '@silurus/ooxml-core/internal/font-sources';
 import { XlsxFontDemand } from './font-source-load.js';
+import { bindCellFontLanguage } from './internal/cell-font-language.js';
 import type { CellFont, ParsedWorkbook, Row, Worksheet } from './types.js';
 
 const font = (name: string | null, extra: Partial<CellFont> = {}): CellFont =>
@@ -240,6 +241,24 @@ describe('XLSX font-source demand', () => {
     demand.take();
     demand.worksheetParts(sheet([], { slicers: [{ caption: 'Latin', items: [{ name: '漢あ', selected: true }] }] } as never));
     expect(demand.take()?.fallbackFamilies).toEqual(expect.arrayContaining(['Noto Sans SC']));
+  });
+
+  it('charges slicer text without its own face to the theme face the default font paints with', () => {
+    // In a Japanese session a default font with a scheme paints in the theme's
+    // Japanese face, whose records are not those of the authored name.
+    const labels = (japanese: boolean) => {
+      const demand = new XlsxFontDemand(workbook({ fonts: [font('Example SC', { charset: 134, scheme: 'minor' })] }), 'jp', []);
+      demand.take();
+      const parts = sheet([], {
+        themeJapaneseMinorFont: 'Example JP',
+        slicers: [{ caption: '漢', items: [{ name: 'x', selected: true }] }],
+      } as never);
+      bindCellFontLanguage(parts, japanese);
+      demand.worksheetParts(parts);
+      return demand.take()?.fallbackFamilies;
+    };
+    expect(labels(true)).toEqual(['Noto Sans JP', 'Noto Serif JP']);
+    expect(labels(false)).toEqual(['Noto Sans SC', 'Noto Serif SC']);
   });
 
   it('feeds number-format output into script evidence as well as scalars', () => {
