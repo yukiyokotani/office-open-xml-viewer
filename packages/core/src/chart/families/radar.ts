@@ -14,7 +14,7 @@ import {
   markerFillPaintFor,
 } from '../marker-style.js';
 
-import { computeChartFrame } from '../layout.js';
+import { computeChartFrame, plotAreaSizeAuthored } from '../layout.js';
 import { planNumericValueAxis } from '../axis-scale.js';
 import { axisLineWidthPx, resolveAxisLine } from '../axis-style.js';
 import {
@@ -119,9 +119,7 @@ export function renderRadarChart(
     && Number.isFinite(manualLayout.w)
     && Number.isFinite(manualLayout.h)
     && frame.plotAreaManualLayoutApplied;
-  // A manual layout without a size moves the automatic ring.
-  const authoredSize = frame.plotAreaManualLayoutApplied
-    && (manualLayout?.w ?? 0) > 0 && (manualLayout?.h ?? 0) > 0;
+  const authoredSize = plotAreaSizeAuthored(chart, frame);
   const halfPlot = Math.min(pw, ph) / 2;
   const margin = authoredSize ? 0 : RADAR_AUTOMATIC_MARGIN_PT * ptToPx;
 

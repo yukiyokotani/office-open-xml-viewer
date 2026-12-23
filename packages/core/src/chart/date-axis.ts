@@ -5,6 +5,8 @@ export type ChartDateTimeUnit = 'days' | 'months' | 'years';
 
 export interface DateCategoryAxisPlan {
   positions: number[];
+  /** See {@link dateOrder}. */
+  order: readonly number[] | undefined;
   /** Base units from the first date, which is 1: the x values of trendlines. */
   units: number[];
   /** Serials of the days that open the dates' base units, the x values of the
@@ -109,6 +111,18 @@ function automaticInterval(
     if (step * UNIT_DAYS.months >= minUnits) return { unit: 'months', step };
   }
   return { unit: 'years', step: Math.ceil(minUnits / UNIT_DAYS.years) };
+}
+
+/** The indices of the dates from the first to the last, `undefined` where the
+ * file has them in that order. Lines, areas and moving averages join the points
+ * of a date axis so. Points on one day keep the order of the file, those in one
+ * month the order of their days (Word, PowerPoint and Excel control exports of
+ * date-order-r1). With a text among them there is no date axis, and no order. */
+export function dateOrder(categories: readonly string[]): number[] | undefined {
+  const serials = categories.map(Number);
+  if (!serials.every(Number.isFinite)
+    || !serials.some((serial, index) => serial < serials[index - 1])) return undefined;
+  return serials.map((_, index) => index).sort((a, b) => serials[a] - serials[b]);
 }
 
 /**
@@ -283,6 +297,7 @@ export function planDateCategoryAxis(
 
   return {
     positions,
+    order: dateOrder(options.categories),
     equationXs: serials.map(serial => utcDateToExcelSerial(
       floorToUnit(excelSerialToUtcDate(serial, date1904), baseUnit), date1904,
     )),

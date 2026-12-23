@@ -496,6 +496,53 @@ describe('first-owner closing-pair allocation', () => {
     }
   });
 
+  it('closes what the platform closes alike in one run and across a format boundary, also in a face no name proves', () => {
+    const width = (variant: Variant, first: string, second: string, extra: object, boundary: object) => {
+      const face = { fontFamilyEastAsia: 'Unavailable Face', ...extra };
+      const doc = model(paragraph(Object.keys(boundary).length > 0
+        ? [run(`甲${first}`, face), run(`${second}乙`, { ...face, ...boundary })] : [run(`甲${first}${second}乙`, face)]));
+      const services = createLayoutServicesRuntimeView(createLayoutServices(doc,
+        { measureContext: makeRecordingCanvas().canvas.getContext('2d') }), { text: service(variant) });
+      const published = layoutDocument(doc, services).pages[0].layers.body.find(node => node.kind === 'paragraph');
+      if (!published || published.kind !== 'paragraph') throw Error('Missing paragraph');
+      return cells(published.lines).reduce((sum, cell) => sum + cell[2]!, 0);
+    };
+    for (const boundary of [{}, { color: 'FF0000' }, { bold: true }]) {
+      expect(width('native-opening', '」', '「', { charSpacing: 2 }, boundary)).toBe(49);
+      expect(width('native-opening', '」', '「', {}, boundary)).toBe(42);
+      expect(width('native-pair', '。', '」', {}, boundary)).toBe(42);
+      // Nothing closes the pair of a face that neither name nor platform proves.
+      expect(width('fixed', '」', '「', {}, boundary)).toBe(48);
+    }
+  });
+
+  it('looks at each mark that can lend room once, however many pairs close', () => {
+    let visits = 0;
+    const filter = Array.prototype.filter;
+    const spy = vi.spyOn(Array.prototype, 'filter').mockImplementation(function (this: unknown[], ...args: Parameters<typeof filter>) {
+      if ((this[0] as { adjustmentPt?: number } | undefined)?.adjustmentPt !== undefined) visits += this.length;
+      return filter.apply(this, args);
+    });
+    try {
+      const perPair = [40, 160].map((pairs) => {
+        visits = 0;
+        const segments = buildSegments([run('文章です。」'.repeat(pairs))], { pageIndex: 0, totalPages: 1,
+          compat: compatProfile({ compatibilityMode: 15 }), closingPairAdvanceAdmitted: true,
+          characterSpacingControl: 'compressPunctuation', punctuationCompressionOnDemand: 'gaps',
+          layoutServices: { text: service() } as never });
+        // 。 has given its half to the pair; only 」 can still lend.
+        const ends = segments.flatMap((segment) => 'text' in segment
+          ? segment.punctuationCompressionCapacities?.map((entry) => segment.text[entry.end - 1]) ?? [] : []);
+        expect(ends).toEqual(Array(pairs).fill('」'));
+        return visits / pairs;
+      });
+      expect(perPair[0]).toBeGreaterThan(0);
+      expect(perPair[1]).toBe(perPair[0]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('keeps the seam of a mark pair in the least and natural width', () => {
     const text = service();
     const width = (runs: DocParagraph['runs']) => measureParagraphIntrinsicWidths(paragraph(runs), intrinsicContext, 500,

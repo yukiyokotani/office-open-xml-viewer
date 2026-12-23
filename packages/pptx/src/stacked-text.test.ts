@@ -304,7 +304,9 @@ it.each(['cached', 'no engine', 'conversion', 'rasterization'] as const)('%s pre
           await prepareSlideMath({ elements: [{ type: 'shape', textBody: b }] } as unknown as import('./types.js').Slide, engine);
         }
         const { ctx, calls, images } = mockCtx();
-        renderTextBody(ctx, b, 0, 0, 300, 300, SCALE);
+        renderTextBody(ctx, b, 0, 0, 300, 300, SCALE, null, 0, false, false, '#000000', undefined, {
+          themeMajorFont: null, themeMinorFont: null, dpr: 1, ...(failure !== 'no engine' && { math: engine }),
+        });
         if (failure === 'cached') {
           expect(images).toHaveLength(1);
           const image = images[0];
@@ -507,9 +509,10 @@ it.each(['horz', 'wordArtVert', 'wordArtVertRtl'])('replaces a complete inline e
   b.paragraphs[0].runs = ['x', 'y'].map(text => ({ type: 'math',
     nodes: [{ kind: 'run', text, style: 'roman' }], display: false, fontSize: 18 }));
   b.paragraphs[0].mathFallbacks = [{ start: 0, end: 2, text: 'authored preview' }];
-  await prepareSlideMath({ elements: [{ type: 'shape', textBody: b }] } as unknown as import('./types.js').Slide,
-    { loadMathJax: async () => {}, mathMLToSvg: async () => { throw new Error('conversion'); } });
+  const math = { loadMathJax: async () => {}, mathMLToSvg: async () => { throw new Error('conversion'); } };
+  await prepareSlideMath({ elements: [{ type: 'shape', textBody: b }] } as unknown as import('./types.js').Slide, math);
   const { ctx, calls } = mockCtx();
-  renderTextBody(ctx, b, 0, 0, 200, 200, SCALE);
+  renderTextBody(ctx, b, 0, 0, 200, 200, SCALE, null, 0, false, false, '#000000', undefined,
+    { themeMajorFont: null, themeMinorFont: null, dpr: 1, math });
   expect(calls.map(c => c.text)).toEqual(['authored preview']);
 });

@@ -740,10 +740,7 @@ mod tests {
     }
 
     #[test]
-    fn note_frames_without_sprmppc_stay_refused() {
-        // MS-DOC 2.6.2 sprmPDyaAbs 1440 twips without sprmPPc on the note
-        // paragraph (CPs 3..9). The note story places no margin frame, so
-        // the main-story projection does not apply.
+    fn main_story_frame_classes_stay_refused_in_notes() {
         let notes = ["\u{2} one\r"];
         let references = [(1, true)];
         let sections = [(3, 2, 12_240, 15_840, 1, 720)];
@@ -759,19 +756,29 @@ mod tests {
         );
         let bytes = passive_special_source(&bytes);
         let end = super::super::table_tests::papx_end_cp(&bytes);
-        let frame = [0x19, 0x84, 0xa1, 0x05, 0x05, 0x24, 0];
-        let bytes = super::super::table_tests::with_papx(
-            &bytes,
-            &[
-                (0, 3, Vec::new()),
-                (3, 9, frame.to_vec()),
-                (9, end, Vec::new()),
-            ],
-        );
-        let error =
-            super::super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
-                .expect_err("note frame without sprmPPc stays refused");
-        assert!(error.contains("unsupported formatting"), "{error}");
+        // MS-DOC 2.6.2 sprmPDyaAbs 1440 twips without sprmPPc: the note story
+        // places no margin frame.
+        let anchorless = vec![0x19, 0x84, 0xa1, 0x05, 0x05, 0x24, 0];
+        // pcHorz page, wrap around, width 180 pt, position Left, inline Y.
+        let left = vec![
+            0x1b, 0x26, 0x80, 0x23, 0x24, 2, 0x1a, 0x84, 0x10, 0x0e, 0x05, 0x24, 0,
+        ];
+        for frame in [anchorless, left] {
+            let project = |main: &[u8], note: &[u8]| {
+                let bytes = super::super::table_tests::with_papx(
+                    &bytes,
+                    &[
+                        (0, 3, main.to_vec()),
+                        (3, 9, note.to_vec()),
+                        (9, end, Vec::new()),
+                    ],
+                );
+                super::super::super::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
+            };
+            assert!(project(&frame, &[]).is_ok());
+            let error = project(&[], &frame).expect_err("a note frame stays refused");
+            assert!(error.contains("unsupported formatting"), "{error}");
+        }
     }
 
     #[test]

@@ -27,6 +27,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     headerFooterDisplayedExtent: s.__wholeHeaderFooterStories === true ? 'whole-story'
       : mode === undefined || mode < 15 ? 'pre-mode15' : 'mode15',
     storyNarrowedBandRowFirstUnit: s.__wholeHeaderFooterStories !== true && (mode === undefined || mode < 15),
+    headerFooterTextWrapsTables: s.__wholeHeaderFooterStories === true || (mode !== undefined && mode >= 15),
     continuousSectionKeepsFootnotePage: mode === 15,
     footnoteLayoutLikeWW8: s.footnoteLayoutLikeWW8 === true,
     pageBreakBeforeSuppressesTopSpacing: mode === 15,
@@ -52,6 +53,8 @@ function previousGates(s: DocxCompatSettingsInput) {
     spaceBeforeFollowsFloatPush: mode === 14 || mode === 15,
     gridLineWrapBandExcludesTrailingLeading: mode === 15,
     lineEndJustificationBeforeMode15: mode !== 15,
+    justifiesWordSpacesOnly: false,
+    eastAsianDefaultFont: false,
     thaiDistributeProportionalSpread: (mode ?? 0) < 15,
     kashidaLineFitMode15: mode === 15,
     justifiedInterwordCompression: mode === 15,

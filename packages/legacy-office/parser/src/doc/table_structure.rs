@@ -1417,11 +1417,13 @@ mod tests {
     #[test]
     fn a_horizontal_merge_takes_the_right_border_of_its_last_cell() {
         // Row of fdo68967: the first cell stores top, left and bottom, the
-        // last one top, bottom and the outer right border.
-        let mut definition = vec![46, 0, 2, 0, 0, 0xe8, 3, 0xd0, 7];
+        // last one top, bottom and the outer right border. The cell between
+        // them has another right border.
+        let mut definition = vec![68, 0, 3, 0, 0, 0xe8, 3, 0xd0, 7, 0xb8, 0xb];
         let line = [6, 1, 0, 0];
         for (flags, edges) in [
             (1u8, [line, line, line, [0; 4]]),
+            (2, [line, [0; 4], line, [24, 1, 0, 0]]),
             (2, [line, [0; 4], line, line]),
         ] {
             definition.extend([flags, 0, 0, 0]);
@@ -1432,7 +1434,7 @@ mod tests {
         let table = plan(
             RawTable {
                 depth: 1,
-                rows: vec![raw(row, vec![(), ()])],
+                rows: vec![raw(row, vec![(), (), ()])],
             },
             &mut |_| Ok(()),
         )
@@ -1440,6 +1442,8 @@ mod tests {
         let cells = &table.rows[0].cells;
         assert_eq!(cells.len(), 1);
         assert!(cells[0].source.borders[..4].iter().all(Option::is_some));
+        let right = cells[0].source.borders[3].as_ref().unwrap();
+        assert_eq!(right.direct_spec().width, 0.75);
     }
 
     #[test]

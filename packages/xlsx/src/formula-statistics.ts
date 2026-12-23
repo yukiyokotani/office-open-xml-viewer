@@ -1,6 +1,6 @@
 import {
-  EvalArray, type EvalScalar, type EvalValue, formulaError, FormulaErrorValue, FormulaFailure,
-  type FormulaFunction, numbersOf, toNum,
+  EvalArray, evalArray, type EvalScalar, type EvalValue, formulaError, FormulaErrorValue, FormulaFailure,
+  type FormulaFunction, MAX_AREA_CELLS, numbersOf, toNum,
 } from './formula-values.js';
 
 // SUMPRODUCT, rank and statistical functions of the conditional-formatting
@@ -19,22 +19,22 @@ const ascending = (values: number[]) => Float64Array.from(values).sort();
 /** SUMPRODUCT (§18.17.7.309): every element that is not a number counts as 0,
  *  and arrays of different dimensions are #VALUE! ([MS-OI29500] 2.1.1006). */
 function sumProduct(args: EvalValue[]): EvalScalar {
-  const shape = (v: EvalValue) => (v instanceof EvalArray ? [v.length, v.cols, v.more] : [1, 1, 0]);
-  const [length, cols, more] = shape(args[0]!) as [number, number, number];
-  if (args.some((a) => shape(a).join() !== shape(args[0]!).join())) return formulaError('#VALUE!');
-  // The rows `more` counts repeat the last one, whose product has to be 0;
-  // the elements themselves need not be.
-  const values = args.map((a) => (a instanceof EvalArray ? a.values : [a]));
+  const areas = args.map((a) => (a instanceof EvalArray ? a : evalArray([a], 1)));
+  const [{ height, cols }] = areas as [EvalArray];
+  if (areas.some((a) => a.height !== height || a.cols !== cols)) return formulaError('#VALUE!');
+  const rows = Math.max(...areas.map((a) => a.rows));
+  if (rows * cols > MAX_AREA_CELLS) throw new FormulaFailure('unsupported');
+  const values = areas.map((a) => a.keeping(rows).values);
   let sum = 0;
-  for (let i = 0; i < length; i++) {
+  for (let i = 0; i < rows * cols; i++) {
     let product = 1;
     for (const v of values) {
       const x = v[i]!;
       if (x instanceof FormulaErrorValue) return x;
       product *= typeof x === 'number' ? x : 0;
     }
-    if (product && more && i >= length - cols) throw new FormulaFailure('unsupported');
-    sum += product;
+    // The last row also stands for the ones left out.
+    sum += i < (rows - 1) * cols ? product : product * (1 + height - rows);
   }
   return sum;
 }
@@ -78,12 +78,14 @@ function interpolate(values: Float64Array, at: number): EvalScalar {
 
 /** PERCENTILE and QUARTILE (§18.17.7.248/264) and their `.EXC` forms, which
  * place the k-th percentile at k(n + 1) instead of k(n - 1) + 1. An empty data
- * set is #NUM! (observed in a PDF export). */
+ * set, and a probability outside 0 to 1 whatever the size of the set, is #NUM!
+ * (§18.17.7.248; observed in a PDF export). */
 function quantile(quartile: boolean, exclusive = false): FormulaFunction {
   return [2, 2, 1, (args) => {
     const values = ascending(numbersOf([args[0]!]));
     const k = toNum(args[1]!);
     const p = quartile ? Math.trunc(k) / 4 : k;
+    if (p < 0 || p > 1) return formulaError('#NUM!');
     return interpolate(values, exclusive ? p * (values.length + 1) - 1 : p * (values.length - 1));
   }];
 }

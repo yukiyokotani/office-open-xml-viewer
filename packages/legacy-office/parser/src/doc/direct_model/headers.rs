@@ -18,7 +18,8 @@ pub(super) struct Resolver<'a, 'h> {
 
 /// The section to project and which page kinds it has besides the default.
 pub(super) struct Section {
-    pub(super) index: usize,
+    /// The sections of the file it is made of, whose stories follow in order.
+    pub(super) source: std::ops::RangeInclusive<usize>,
     pub(super) title_page: bool,
     pub(super) even_and_odd: bool,
 }
@@ -60,9 +61,11 @@ impl<'a, 'h> Resolver<'a, 'h> {
         table_sequence: &mut usize,
     ) -> Result<(HeadersFooters, HeadersFooters), String> {
         if let Some(source) = self.source {
-            for (slot, inherited) in self.inherited.iter_mut().enumerate() {
-                if let Some(entry) = source.entry(section.index * 6 + slot) {
-                    *inherited = Some(entry);
+            for index in section.source {
+                for (slot, inherited) in self.inherited.iter_mut().enumerate() {
+                    if let Some(entry) = source.entry(index * 6 + slot) {
+                        *inherited = Some(entry);
+                    }
                 }
             }
         }

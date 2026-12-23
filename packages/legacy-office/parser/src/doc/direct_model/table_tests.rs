@@ -1849,6 +1849,84 @@ fn positioned_header_table_is_placed_as_a_floating_table() {
     assert_eq!(table["__tableLayout"]["ordinaryFlow"], false, "{table}");
 }
 
+#[test]
+fn the_frame_of_a_header_row_without_a_position_places_the_table() {
+    let slots = [
+        None,
+        Some("a\u{7}\u{7}b\u{7}\u{7}\r"),
+        None,
+        None,
+        None,
+        None,
+    ];
+    let bytes = source_with_typography(
+        "b\r",
+        &[(2, 2, 12240, 15840, 1, 720)],
+        None,
+        None,
+        None,
+        Some(&slots),
+    );
+    // Physical CPs: main 0..2, separator 2..3, rows 3..6 and 6..9, final
+    // header paragraph and guards 9..12.
+    let project = |x: i16, position: &[u8]| {
+        let framed = [
+            cell(),
+            sprm(0x261b, &[0x90], false),
+            sprm(0x8418, &x.to_le_bytes(), false),
+            sprm(0x8419, &2938i16.to_le_bytes(), false),
+            sprm(0x842f, &181u16.to_le_bytes(), false),
+            sprm(0x2423, &[2], false),
+        ]
+        .concat();
+        let end = [&row(1000), position, &cell()].concat();
+        let bytes = with_papx(
+            &bytes,
+            &[
+                (0, 3, Vec::new()),
+                (3, 5, framed.clone()),
+                (5, 6, end.clone()),
+                (6, 8, framed),
+                (8, 9, end),
+                (9, 12, Vec::new()),
+            ],
+        );
+        crate::doc::direct_model(&CompoundFile::open(&bytes).unwrap(), 1024 * 1024)
+            .map(|result| serde_json::to_value(&result.document.headers.default).unwrap())
+    };
+    // An explicit default, which also keeps the PAPX grpprl length odd.
+    let allowed = sprm(0x3465, &[0], false);
+    let header = project(9130, &allowed).unwrap();
+    let blocks = header["body"].as_array().unwrap();
+    let tables: Vec<_> = blocks
+        .iter()
+        .filter(|block| block["type"] == "table")
+        .collect();
+    assert_eq!(tables.len(), 1, "{header}");
+    let table = tables[0];
+    assert_eq!(table["rows"].as_array().unwrap().len(), 2);
+    let position = &table["tblpPr"];
+    assert_eq!(position["horzAnchor"], "page", "{table}");
+    assert_eq!(position["vertAnchor"], "page");
+    assert_eq!(position["tblpX"], 9129.0 / 20.0);
+    assert_eq!(position["tblpY"], 2937.0 / 20.0);
+    assert_eq!(position["leftFromText"], 9.05);
+    assert_eq!(position["rightFromText"], 9.05);
+    // The frame is the table's; the cell text is not moved again.
+    let paragraph = &table["rows"][0]["cells"][0]["content"][0];
+    assert!(paragraph["framePr"].is_null(), "{paragraph}");
+    let stated = [
+        sprm(0x360d, &[0x90], false),
+        sprm(0x940e, &721i16.to_le_bytes(), false),
+        sprm(0x940f, &721i16.to_le_bytes(), false),
+    ]
+    .concat();
+    // A special X value was not observed, and a row's own position is not
+    // replaced by a different frame.
+    assert!(project(-4, &allowed).is_err());
+    assert!(project(9130, &stated).is_err());
+}
+
 /// Main-story projection through the production story producer (context
 /// index plus emitted tables), observed before the final model admission
 /// gates. Framed cell paragraphs remain refused; the flag is returned so each

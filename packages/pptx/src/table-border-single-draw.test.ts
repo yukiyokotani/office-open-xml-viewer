@@ -142,6 +142,13 @@ function rgba(hex: string): string {
   return `rgba(${r},${g},${b},1)`;
 }
 
+/** An engine that fails to load, and the context of a render with it. */
+const FAILING_MATH = {
+  loadMathJax: async () => { throw new Error('no engine'); },
+  mathMLToSvg: async () => { throw new Error('no engine'); },
+};
+const MATH_RC = { themeMajorFont: null, themeMinorFont: null, dpr: 1, math: FAILING_MATH };
+
 describe('PowerPoint table-cell paragraph boundaries', () => {
   it('ignores first and last paragraph edge gaps even with spcFirstLastPara=1', () => {
     // PowerPoint PDF controls: a centred 24pt Arial cell with 12pt spcAft or
@@ -1068,11 +1075,9 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
     t.rows[0].height = 10 * EMU;
     t.height = 10 * EMU;
     // A math engine that fails to load marks the equation unavailable.
-    await prepareSlideMath({ elements: [t] } as never, {
-      loadMathJax: async () => { throw new Error('no engine'); },
-    } as never);
+    await prepareSlideMath({ elements: [t] } as never, FAILING_MATH);
     const recording = makeRecordingCtx();
-    renderTable(recording.ctx, t, SCALE);
+    renderTable(recording.ctx, t, SCALE, undefined, MATH_RC);
     const equation = recording.texts.find(({ text }) => text === 'eq');
     expect(equation).toBeDefined();
     // The fallback paints from the box top (textBaseline top).
@@ -1100,9 +1105,7 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
       lIns: 0, rIns: 0, tIns: 0, bIns: 0,
       wrap: 'square', vert: 'horz', autoFit: 'sp',
     } as unknown as TextBody;
-    await prepareSlideMath({ elements: [{ type: 'shape', textBody }] } as never, {
-      loadMathJax: async () => { throw new Error('no engine'); },
-    } as never);
+    await prepareSlideMath({ elements: [{ type: 'shape', textBody }] } as never, FAILING_MATH);
     const box = { ascent: 30, descent: 10 };
     for (const anchor of ['t', 'ctr', 'b']) {
       const body = { ...textBody, verticalAnchor: anchor } as TextBody;
@@ -1110,9 +1113,9 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
       t.rows[0].height = 60 * EMU;
       t.height = 60 * EMU;
       const inTable = makeRecordingCtx(undefined, box);
-      renderTable(inTable.ctx, t, SCALE);
+      renderTable(inTable.ctx, t, SCALE, undefined, MATH_RC);
       const inShape = makeRecordingCtx(undefined, box);
-      renderTextBody(inShape.ctx, body, 0, 0, COL * SCALE, 60, SCALE);
+      renderTextBody(inShape.ctx, body, 0, 0, COL * SCALE, 60, SCALE, null, 0, false, false, '#000000', undefined, MATH_RC);
       const place = (texts: { text: string; y: number }[]) => texts.map(({ text, y }) => [text, y]);
       expect(place(inTable.texts), anchor).toEqual(place(inShape.texts));
       expect(inTable.texts.map(({ text }) => text), anchor).toEqual(['x', 'eq']);
@@ -1146,9 +1149,7 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
       lIns: 0, rIns: 0, tIns: 0, bIns: 0,
       wrap: 'square', vert: 'horz', autoFit: 'sp',
     } as unknown as TextBody;
-    await prepareSlideMath({ elements: [{ type: 'shape', textBody }] } as never, {
-      loadMathJax: async () => { throw new Error('no engine'); },
-    } as never);
+    await prepareSlideMath({ elements: [{ type: 'shape', textBody }] } as never, FAILING_MATH);
     const box = { ascent: 30, descent: 10 };
     for (const anchor of ['ctr', 'b']) {
       const body = { ...textBody, verticalAnchor: anchor } as TextBody;
@@ -1156,11 +1157,11 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
       t.rows[0].height = 60 * EMU;
       t.height = 60 * EMU;
       const inTable = makeRecordingCtx(undefined, box);
-      renderTable(inTable.ctx, t, SCALE);
+      renderTable(inTable.ctx, t, SCALE, undefined, MATH_RC);
       // The cell's row (grown if its previous sizing asks for it) is the box.
       const rowHeight = Math.floor(inTable.strokes.find((st) => Math.abs(st.y1 - st.y2) < 0.5)!.y1);
       const inShape = makeRecordingCtx(undefined, box);
-      renderTextBody(inShape.ctx, body, 0, 0, COL * SCALE, rowHeight, SCALE);
+      renderTextBody(inShape.ctx, body, 0, 0, COL * SCALE, rowHeight, SCALE, null, 0, false, false, '#000000', undefined, MATH_RC);
       const place = (texts: { text: string; y: number }[]) => texts.map(({ text, y }) => [text, y]);
       expect(place(inTable.texts), anchor).toEqual(place(inShape.texts));
       expect(inTable.texts.map(({ text }) => text), anchor).toEqual(['eq', 'after']);
@@ -1189,9 +1190,7 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
       lIns: 0, rIns: 0, tIns: 0, bIns: 0,
       wrap: 'square', vert: 'horz', autoFit: 'none',
     } as unknown as TextBody;
-    await prepareSlideMath({ elements: [{ type: 'shape', textBody }] } as never, {
-      loadMathJax: async () => { throw new Error('no engine'); },
-    } as never);
+    await prepareSlideMath({ elements: [{ type: 'shape', textBody }] } as never, FAILING_MATH);
     const found: Record<string, unknown> = {};
     for (const anchor of ['ctr', 'b']) {
       const body = { ...textBody, verticalAnchor: anchor } as TextBody;
@@ -1200,7 +1199,7 @@ describe('DrawingML <a:tbl> — shared interior gridline drawn once (spec-silent
       t.rows[1].height = 0;
       t.height = 60 * EMU;
       const recording = makeRecordingCtx();
-      renderTable(recording.ctx, t, SCALE);
+      renderTable(recording.ctx, t, SCALE, undefined, MATH_RC);
       found[anchor] = {
         edge: Math.floor(recording.strokes.find((st) => Math.abs(st.y1 - st.y2) < 0.5)!.y1),
         equation: recording.texts.find(({ text }) => text === 'eq')!.y,

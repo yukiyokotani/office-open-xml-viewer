@@ -14,7 +14,7 @@ import { authoredExtraLinesHeight, authoredTextLines, axisLabelLineHeightPx, fil
 import type { ChartExStyle } from './chartex-style.js';
 import { paintChartLabelBox, titleFrameRect } from '../label-box.js';
 import { chartModelIsChartEx, rawLinkedChartStyleRole } from '../effective-style.js';
-import { automaticPercentMajorUnit, planNumericValueAxis } from '../axis-scale.js';
+import { automaticPercentMajorUnit, planNumericValueAxis, type HorizontalTickLabels } from '../axis-scale.js';
 import { clamp, dashPatternForPreset } from './geometry.js';
 import { chartFontCss, chartFontFamily, textLineBox } from './fonts.js';
 import type { TextLineBox } from './fonts.js';
@@ -237,6 +237,20 @@ export function tickLabelWidthsPx(
   return widths;
 }
 
+/** The labels of a horizontal axis for the choice of its unit. */
+export function horizontalTickLabels(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, axis: 'cat' | 'val' | AxisLabelFont,
+  fontPx: number, ptToPx: number, roomPx: number, format: (value: number) => string,
+): HorizontalTickLabels {
+  return {
+    fontPt: fontPx / ptToPx,
+    roomPt: roomPx / ptToPx,
+    widthPt: values => Math.max(
+      0, ...tickLabelWidthsPx(ctx, chart, axis, fontPx, values.map(format)),
+    ) / ptToPx,
+  };
+}
+
 /** Tick labels and axis title on one side of an automatic classic 2-D plot. */
 export interface PlotSideAxis {
   /** {@link tickLabelBandPx} of the labels, 0 without labels. */
@@ -297,6 +311,13 @@ export function plotSideSpacePx(
     ) - space.title);
   }
   return spaces;
+}
+
+/** {@link HorizontalTickLabels.roomPt} in px: `size` is the width without legends,
+ *  `titles` the extents of the axis titles at the left and right. */
+export function horizontalLabelRoomPx(size: number, ptToPx: number, titles: readonly [number, number]): number {
+  const [left, right] = plotSideSpacePx(size, ptToPx, [{ title: titles[0] }, { title: titles[1] }]);
+  return size - left.labels - left.title - right.labels - right.title;
 }
 
 /** Top and bottom pad of such a plot, below `topH` of title and legend and above
@@ -1096,7 +1117,7 @@ export function planValueAxis(
   percentStacked = false,
   axisOrientation: 'vertical' | 'horizontal' = 'vertical',
   percentExtent: readonly [number, number] = [0, 0],
-  labelLinePt?: number,
+  labelLinePt?: number | HorizontalTickLabels,
 ): ValueAxisPlan {
   const reversed = valAxisReversed(chart);
   const logBase = chart.valAxisLogBase;
@@ -1271,6 +1292,12 @@ function heldSpaces(label: ChartLabelText): ReadonlySet<number> | null {
     if (/\s/.test(label.text[at] ?? '')) (spaces ??= new Set()).add(at);
   }
   return spaces;
+}
+
+/** The words of `label` between which a line may break. */
+export function labelWords(label: ChartLabelText): string[] {
+  const held = heldSpaces(label);
+  return held ? heldParagraphs(label.text, held).flat() : label.text.split(/\s+/);
 }
 
 /** The words of each paragraph of `source` as the plain path finds them

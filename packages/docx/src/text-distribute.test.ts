@@ -48,6 +48,19 @@ describe('text-distribute adapter — positional signature', () => {
     expect(r!.perSeg.get(0)!.splitBefore).toEqual([1, 2, 3, 4, 5, 6]);
     expect(r!.perGap).toBeCloseTo(10, 6);
   });
+
+  it('opens a gap before and after the space that follows an ideograph', () => {
+    const r = distributeLineSlack([seg('観察 '), seg('AB '), seg('CD')], 30, 0, 2);
+    expect(r!.perSeg.get(0)).toMatchObject({ splitBefore: [1, 2], trailingGap: true });
+    expect(r!.perSeg.get(1)).toMatchObject({ splitBefore: [], trailingGap: true });
+  });
+
+  it('leaves Hangul syllables together where the caller asks for it', () => {
+    const segs = [seg('한국 '), seg('한국観察'), seg('AB')];
+    const r = distributeLineSlack(segs, 30, 0, 2, -Infinity, true, false, undefined, 'no-hangul');
+    expect(r!.perSeg.get(0)).toMatchObject({ splitBefore: [], trailingGap: true });
+    expect(r!.perSeg.get(1)).toMatchObject({ splitBefore: [2, 3], trailingGap: true });
+  });
 });
 
 describe('text-distribute adapter — includeCJK compression mapping', () => {
