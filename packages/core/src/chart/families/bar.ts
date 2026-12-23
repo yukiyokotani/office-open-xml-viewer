@@ -1015,12 +1015,11 @@ function* paintBarChart(
       ? catLabelGapPx(11) - catLabelGapPx(catAxFontPx) + (catLabelBox?.height ?? 1) * (11 - catAxFontPx) : 0;
     // Below a first axis without labels the second rule clears its ticks, and the
     // margin of that edge stands below the second labels (the same control and
-    // two-axis-height-review). Without a first title this is unmeasured.
+    // two-axis-height-review, all with a first title and outward major ticks;
+    // that the gap follows the ticks is inferred).
     const clearsTicksOnly = belowBothAxes && !primaryLabelsVisible && axisTitles.cat > 0;
-    const primaryTickOut = clearsTicksOnly ? Math.max(
-      axisTickOutwardExtentPx(chart.catAxisMajorTickMark, 'major', catLineW, ptToPx, catLabelAscentPx),
-      axisTickOutwardExtentPx(chart.catAxisMinorTickMark, 'minor', catLineW, ptToPx, catLabelAscentPx),
-    ) : 0;
+    const primaryTickOut = clearsTicksOnly
+      ? axisTickOutwardExtentPx(chart.catAxisMajorTickMark, 'major', catLineW, ptToPx, catLabelAscentPx) : 0;
     const secondaryRuleOffset = secondaryStacked
       ? primaryTopTickExtent + primaryTickOut + secondaryTickExtent(true) + (catLineW + secondaryTickWidth) / 2 + unsizedLabelsH : 0;
     const labelsOnRuleBandH = labelsOnSecondaryRule && secondaryCatLabelBandH > 0
@@ -1050,7 +1049,7 @@ function* paintBarChart(
       secondaryLabelSide, labelsOnSecondaryRule, secondaryTicksAbove, secondaryTickOut,
       secondaryRuleOffset, secondaryRuleTextH, attachedBottomBandH, detachedBottomLabelsH,
       secondaryTopBandH, secondaryBottomBandH, secondaryCatTitleBandH, secondaryTitleExtent, secondaryRuleLiftH,
-      secondaryReplacesPrimary: axesCoincide && !primaryLabelsVisible && !tableOwnsCategoryLabels,
+      secondaryReplacesPrimary: axesCoincide && labelsOnSecondaryRule && !primaryLabelsVisible && !tableOwnsCategoryLabels,
     };
   };
 
@@ -1378,7 +1377,9 @@ function* paintBarChart(
   // authored inner plot, but not the titles (controls chart-2332-trend3 and
   // two-axis-titles-r1; no control has an authored outer plot). A second axis in
   // place of a first one without labels adds the margin only (Word control
-  // two-axis-height-review), beside a data table its band too. An axis whose
+  // two-axis-height-review: at the bottom, with both titles, in an automatic
+  // plot; inferred for others). Below a data table the margin alone is too
+  // little, and Office has still more steps than ours there. An axis whose
   // labels would then stand closer than 0.8 of their font size (0.81 in the
   // controls) follows the plot itself. That limit is ours, as is the one to the
   // height without the second axis; an axis inside the plot takes no band and
