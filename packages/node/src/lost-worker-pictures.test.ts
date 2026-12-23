@@ -49,7 +49,7 @@ const workers = {
 };
 
 /** Loads a format's parser worker in this realm behind the Worker interface. */
-async function parserWorker(format: Format, module: 'worker' | 'source') {
+async function parserWorker(format: Format, entry: 'worker' | 'source') {
   const listeners = new Map<string, (event: unknown) => void>();
   const scope = {
     postMessage: (data: unknown) => queueMicrotask(() => listeners.get('message')?.({ data })),
@@ -57,7 +57,7 @@ async function parserWorker(format: Format, module: 'worker' | 'source') {
   };
   vi.resetModules();
   vi.stubGlobal('self', scope);
-  await workers[format][module]();
+  await workers[format][entry]();
   const worker = {
     postMessage: (data: unknown) => { void scope.onmessage!({ data }); },
     addEventListener: (type: string, listener: (event: unknown) => void) => { listeners.set(type, listener); },
@@ -125,8 +125,8 @@ describe.skipIf(!docx || !pptx || !xlsx).each(formats)('%s pictures of a lost wo
     await expect(render(format, slow)).rejects.toThrow('worker request timed out after 0ms');
   });
 
-  it.each(['worker', 'source'] as const)('rejects the render that traps the parser and every later one (%s module)', async module => {
-    const { fetchImage } = await parserWorker(format, module);
+  it.each(['worker', 'source'] as const)('rejects the render that traps the parser and every later one (%s entry)', async entry => {
+    const { fetchImage } = await parserWorker(format, entry);
     extract.image = () => { throw new WebAssembly.RuntimeError('unreachable'); };
     await expect(render(format, fetchImage())).rejects.toThrow('WASM parser trapped');
     // The trap discarded the opened file, so no picture can be read any more.
