@@ -454,6 +454,9 @@ struct Paragraph {
     mark: char,
     /// In the final view, properties that are not those of `end_cp`.
     borrowed: Option<direct_model::final_view::Borrowed>,
+    /// In the final view, of a row's end: the ordinal of its table. The
+    /// paragraph that stood between two tables may be gone.
+    table: usize,
 }
 
 fn tokenize_with_fields(
@@ -467,6 +470,7 @@ fn tokenize_with_fields(
         end_cp: base_cp,
         mark: '\0',
         borrowed: None,
+        table: 0,
     }];
     let mut buffered = String::new();
     let mut buffer_cp = base_cp;
@@ -512,6 +516,7 @@ fn tokenize_with_fields(
                     end_cp: cp + 1,
                     mark: '\0',
                     borrowed: None,
+                    table: 0,
                 });
             }
             '\t' => paragraph.tokens.push((Token::Tab, cp)),

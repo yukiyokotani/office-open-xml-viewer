@@ -4566,7 +4566,11 @@ mod field_revision_tests {
                     let cells = row.cells.iter().map(|value| cell(&value.content));
                     cells.collect::<Vec<_>>().join("|")
                 });
-                format!("({})", rows.collect::<Vec<_>>().join(" "))
+                let rows = rows.collect::<Vec<_>>().join(" ");
+                match table.jc.as_str() {
+                    "left" => format!("({rows})"),
+                    jc => format!("({jc}: {rows})"),
+                }
             }
         });
         blocks.collect()
@@ -4731,6 +4735,26 @@ mod field_revision_tests {
                 "kept",
                 "(a after 2|b after 2 c after 3|d)",
                 "[x][y]tail after 6"
+            ]
+        );
+        // Two tables stay two when the paragraph between them is gone.
+        let centered = [&row_end()[..], &[0x00, 0x54, 1, 0]].concat();
+        let (_, last) = views(&marked_paragraphs(&[
+            ("a", C, cell(1), false, false),
+            ("b", C, cell(1), false, false),
+            ("", C, row_end(), false, false),
+            ("x", "\r", after(5), true, true),
+            ("c", C, cell(1), false, false),
+            ("d", C, cell(1), false, false),
+            ("", C, centered, false, false),
+            ("tail", "\r", after(6), false, false),
+        ]));
+        assert_eq!(
+            last.unwrap(),
+            [
+                "(a after 1|b after 1)",
+                "(center: c after 1|d after 1)",
+                "[x]tail after 6"
             ]
         );
         // A table without a remaining row is gone.

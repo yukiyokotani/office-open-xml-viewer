@@ -45,8 +45,13 @@ pub(super) fn project(
         let (_, mark_fc, mark_piece) = story
             .position(source.end_cp)
             .ok_or_else(|| unsupported("Word paragraph mark outside piece table"))?;
-        let table_properties =
+        let mut table_properties =
             formatting.table_properties_native(mark_fc, mark_piece.prm, &story.prcs)?;
+        if source.table != 0 {
+            // No SPRM has the code 0.
+            let ordinal = source.table.to_le_bytes().to_vec();
+            table_properties.row.identity.insert(0, ordinal);
+        }
         let table_depth = table_properties.depth()?;
         if source.mark == '\u{7}' && table_depth == 0 {
             return Err(unsupported("Word table cell mark outside table"));

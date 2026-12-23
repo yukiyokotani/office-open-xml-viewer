@@ -13,6 +13,8 @@
 //!   table's first paragraph, without its number and space after.
 //! - Kept text before a paragraph that starts a page stays on the page before
 //!   it, with that paragraph's properties, without its number.
+//! - Two tables stay two, each with its own properties and grid, when nothing
+//!   is left between them (`Paragraph::table`).
 //! - A cell keeps its last paragraph, with the formatting of its own mark. In
 //!   a row's last cell it has the document defaults, in another one the
 //!   properties of the next cell's first paragraph, without its number.
@@ -74,6 +76,7 @@ struct Pending {
 
 /// An open table, or a run of adjacent ones.
 struct Level {
+    ordinal: usize,
     /// The text before the table, until a row that stays tells its place.
     before: Pending,
     /// Indices of the first paragraph of the table, the row and the cell.
@@ -93,6 +96,8 @@ struct Resolver<'r, 's, 'f> {
     kind: Kind,
     out: Vec<Paragraph>,
     levels: Vec<Level>,
+    /// Those opened so far.
+    tables: usize,
     /// Outside tables.
     pending: Pending,
 }
@@ -134,6 +139,7 @@ pub(super) fn resolve(
         kind,
         out: Vec::with_capacity(paragraphs.len()),
         levels: Vec::new(),
+        tables: 0,
         pending: Pending::default(),
     };
     for (paragraph, facts) in paragraphs.into_iter().zip(facts) {
@@ -163,6 +169,7 @@ impl Resolver<'_, '_, '_> {
             let first = self.out.len();
             let before = std::mem::take(self.pending());
             self.levels.push(Level {
+                ordinal: self.tables,
                 before,
                 table: first,
                 row: first,
@@ -171,6 +178,7 @@ impl Resolver<'_, '_, '_> {
                 cells: Vec::new(),
                 pending: Pending::default(),
             });
+            self.tables += 1;
         }
         if facts.end == End::Row {
             return self.row_end(paragraph, facts.deleted);
@@ -192,6 +200,7 @@ impl Resolver<'_, '_, '_> {
                     tokens: std::mem::take(&mut tokens),
                     end_cp: mark,
                     mark: '\r',
+                    table: 0,
                     borrowed: Some(Borrowed {
                         from: Some(paragraph.end_cp),
                         place: Place::BeforePageBreak,
@@ -213,7 +222,7 @@ impl Resolver<'_, '_, '_> {
         Ok(())
     }
 
-    fn row_end(&mut self, paragraph: Paragraph, deleted: bool) -> Result<(), String> {
+    fn row_end(&mut self, mut paragraph: Paragraph, deleted: bool) -> Result<(), String> {
         let level = self.levels.last_mut().expect("a row is in a table");
         let cells = std::mem::take(&mut level.cells);
         if deleted {
@@ -239,8 +248,9 @@ impl Resolver<'_, '_, '_> {
             }
             next = self.out.get(first).and_then(properties_of);
         }
-        self.out.push(paragraph);
         let level = self.levels.last_mut().expect("a row is in a table");
+        paragraph.table = level.ordinal;
+        self.out.push(paragraph);
         if !std::mem::replace(&mut level.has_row, true) {
             if let Some(mark) = level.before.mark.filter(|_| level.before.shown) {
                 let before = std::mem::take(&mut level.before);
@@ -248,6 +258,7 @@ impl Resolver<'_, '_, '_> {
                     tokens: before.tokens,
                     end_cp: mark,
                     mark: '\r',
+                    table: 0,
                     borrowed: Some(Borrowed {
                         from: next,
                         place: Place::BeforeTable,
@@ -295,6 +306,7 @@ impl Resolver<'_, '_, '_> {
                     tokens: pending.tokens,
                     end_cp,
                     mark: '\r',
+                    table: 0,
                     borrowed,
                 });
             }
