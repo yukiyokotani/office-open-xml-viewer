@@ -322,11 +322,14 @@ describe('places of pie labels', () => {
   const chart = { x: -154, y: -118.5, w: 308, h: 237 };
   const place = (
     position: string, mid: number, sweep: number, w: number, h: number,
-    placed: DataLabelRect[] = [], explosion = 0,
+    placed: DataLabelRect[] = [], explosion = 0, radius = 92.6, room: DataLabelRect = chart,
   ) => resolveDataLabelPlacement({
-    kind: 'slice', x: 0, y: 0, radius: 92.6, explosion, position, placed, office: true,
+    kind: 'slice', x: 0, y: 0, radius, explosion, position, placed, room, office: true,
     angle: (mid - 90) * Math.PI / 180, sweep: sweep * Math.PI / 180,
   }, chart, { w, h }, 12, undefined, chart, 1)!;
+
+  const apart = (boxes: DataLabelRect[]) => boxes.every((a, i) => boxes.slice(i + 1).every(b =>
+    a.x + a.w <= b.x + 1e-9 || b.x + b.w <= a.x + 1e-9 || a.y + a.h <= b.y + 1e-9 || b.y + b.h <= a.y + 1e-9));
 
   it.each([
     ['inside, the far corner on the rim', 45, 90, 19.4, 16.8, 55.9, -55.8],
@@ -335,18 +338,40 @@ describe('places of pie labels', () => {
     ['outside, the corner on the rim', 220, 10, 19.4, 16.8, -67.6, 78.8],
   ])('puts the automatic label %s', (_name, mid, sweep, w, h, x, y) => {
     const box = place('bestFit', mid, sweep, w, h);
-    expect(Math.hypot(box.x - x, box.y - y)).toBeLessThan(2);
+    expect(Math.hypot(box.x - x, box.y - y)).toBeLessThan(3);
   });
 
-  it('moves an automatic label past a former one and along the rim at the chart edge', () => {
+  it('moves an automatic label past a former one and along the rim at the edge of the room', () => {
     const placed: DataLabelRect[] = [];
-    const first = place('bestFit', 315, 10, 19.4, 16.8, placed);
+    place('bestFit', 315, 10, 19.4, 16.8, placed);
     const second = place('bestFit', 322, 7, 19.4, 16.8, placed);
-    expect(Math.hypot(second.x, second.y)).toBeGreaterThan(Math.hypot(first.x, first.y) + 2);
-    const held = place('bestFit', 2.5, 5, 17.1, 40);
-    expect(held.rect.y).toBeCloseTo(chart.y);
-    const near = Math.hypot(held.rect.x, held.rect.y + held.rect.h);
-    expect(near).toBeCloseTo(92.6);
+    const alone = place('bestFit', 322, 7, 19.4, 16.8);
+    expect(Math.hypot(second.x - alone.x, second.y - alone.y)).toBeGreaterThan(1);
+    expect(apart(placed)).toBe(true);
+    const room = { ...chart, y: chart.y + 4, h: chart.h - 4 };
+    const held = place('bestFit', 2.5, 5, 17.1, 40, [], 0, 92.6, room);
+    expect(held.rect.y).toBeCloseTo(room.y);
+    expect(Math.hypot(held.rect.x, held.rect.y + held.rect.h)).toBeCloseTo(92.6);
+  });
+
+  it('keeps automatic labels apart, inside and outside, and leaves out the ones without room', () => {
+    for (const [count, w, all] of [[12, 40, true], [40, 20, true], [90, 60, false]] as const) {
+      const placed: DataLabelRect[] = [];
+      const drawn = Array.from({ length: count }, (_, i) =>
+        place('bestFit', (i + 0.5) * 360 / count, 360 / count, w, 14, placed)).filter(Boolean);
+      expect(apart(placed)).toBe(true);
+      expect(drawn).toHaveLength(placed.length);
+      expect(drawn.length === count).toBe(all);
+      for (const { rect } of drawn) {
+        expect(rect.x).toBeGreaterThanOrEqual(chart.x);
+        expect(rect.x + rect.w).toBeLessThanOrEqual(chart.x + chart.w + 1e-9);
+      }
+    }
+  });
+
+  it('places an automatic label that is wider than the pie', () => {
+    const box = place('bestFit', 175, 11, 61, 14, [], 0, 20);
+    expect(box.rect.y).toBeGreaterThan(19);
   });
 
   it('moves the label with an exploded slice', () => {

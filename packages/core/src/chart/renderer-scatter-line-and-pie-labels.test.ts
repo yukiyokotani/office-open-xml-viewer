@@ -392,6 +392,34 @@ describe('pie / doughnut ctr data-label radius (§21.2.2.48, PowerPoint layout)'
     }
   });
 
+  it.each([
+    ['title', [30, 28, 25, 1, 1, 1]], ['legend', [30, 14, 1, 1, 14, 30]],
+  ] as const)('keeps the automatic labels of small slices off the %s', (part, values) => {
+    const model = pieModel('pie', 'bestFit');
+    const names = ['North', 'South', 'West', 'East', 'Centre', 'Abroad'];
+    Object.assign(model, { categories: names }, part === 'title'
+      ? { title: 'Costs by kind', titleFontSizeHpt: 1400 }
+      : { showLegend: true, legendPos: 'b' });
+    Object.assign(model.series[0], { values: [...values], categories: names });
+    model.series[0].seriesDataLabels = {
+      ...model.series[0].seriesDataLabels!, showCatName: true, separator: ' ', fontSizeHpt: 1000,
+    };
+    const rec = recordingCtx();
+    renderChart(rec.ctx, model, { x: 0, y: 0, w: 360, h: 216 }, 1);
+    const labels = rec.texts.filter(t => /%$/.test(t.text));
+    expect(labels).toHaveLength(6);
+    const others = rec.texts.filter(t => !/%$/.test(t.text));
+    expect(others.length).toBeGreaterThan(0);
+    // The text of a label takes 11.5 pt around its middle.
+    if (part === 'title') {
+      const edge = Math.max(...others.map(t => t.y));
+      for (const { y } of labels) expect(y - 5.75).toBeGreaterThan(edge);
+    } else {
+      const edge = Math.min(...others.map(t => t.y));
+      for (const { y } of labels) expect(y + 5.75).toBeLessThan(edge);
+    }
+  });
+
   it('still pushes outEnd pie labels OUTSIDE the rim', () => {
     const rec = recordingCtx();
     renderChart(rec.ctx, pieModel('pie', 'outEnd'), RECT, 1);

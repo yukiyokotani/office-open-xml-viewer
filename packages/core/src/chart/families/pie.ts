@@ -524,6 +524,13 @@ export function renderPieChart(
   // labels above are byte-identical to the pre-CH8 pie.
   if (hasRichLabels) {
     const outerRingInnerR = isDoughnut ? outerR - ringBand : 0;
+    const bands = frame.legendBands;
+    const labelRoom = {
+      x: x + bands.legLeftW,
+      y: y + titleH + bands.legTopH,
+      w: w - bands.legLeftW - bands.legRightW,
+      h: h - titleH - bands.legTopH - bands.legBottomH,
+    };
     drawPieRichLabels(
       ctx, chart, richDef, s, cats, vals, total,
       cx2, cy2, outerR, outerRingInnerR, startAngle, dLblFont, ptToPx,
@@ -531,6 +538,7 @@ export function renderPieChart(
       x, y, w, h,
       sliceOffsets,
       shapeRotationDeg,
+      labelRoom,
     );
   }
 
@@ -576,6 +584,7 @@ function drawPieRichLabels(
   chartX: number, chartY: number, chartW: number, chartH: number,
   sliceOffsets: readonly number[],
   shapeRotationDeg: number,
+  room: DataLabelRect,
 ): void {
   const overrides = s.dataLabelOverrides ?? [];
   const overridesByIndex = indexPointOverrides(overrides);
@@ -693,7 +702,7 @@ function drawPieRichLabels(
           }
         : {
             kind: 'slice', x: cx2, y: cy2, radius: outerR, angle: midAngle, sweep: slice, explosion,
-            position: pos, placed, office: true,
+            position: pos, placed, room, office: true,
           },
       chartBounds,
       sizePx,
