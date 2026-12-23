@@ -114,6 +114,7 @@ describe('trendlineSlots', () => {
   it('bounds a broken period', () => {
     const count = (forward: number): number => categorySlots(chart('line', [series({ forward })]), 5).count;
     expect(count(1e12)).toBe(517);
+    expect(categorySlots(chart('line', [series({ backward: 1e12 })]), 5)).toEqual({ before: 512, count: 517 });
     expect(after(Number.NaN)).toBe(0);
     expect(after(-3)).toBe(0);
   });
@@ -181,15 +182,20 @@ describe('the category axis with trendline periods', () => {
   });
 
   // Periods lay a chart out like the same number of empty categories.
+  const line = { color: '777777', widthEmu: 9525 };
+  const upDownBars = { gapWidthPercent: 100, up: { fillColor: '00AA00' }, down: { fillColor: 'AA0000' } };
   const DECORATED = {
-    catAxisMajorGridlines: true, catAxisMinorTickMark: 'out', valAxisCrosses: 'min', showDataLabels: true,
-    upDownBars: { upFill: { color: '00AA00' }, downFill: { color: 'AA0000' } }, stockUpDownBars: true, hiLowLines: true, dropLines: true,
+    catAxisMajorGridlines: true, catAxisMinorTickMark: 'out', valAxisCrosses: 'min', showDataLabels: true, stockUpDownBars: true,
+    lineGroupDecorations: [{ groupIndex: 0, dropLines: line, hiLowLines: line, upDownBars }],
+    areaGroupDecorations: [{ groupIndex: 0, dropLines: line }],
   };
   const LEVELS = [NAMES, ['X', '', '', 'Y', '']];
   const TABLE = { showHorizontalBorder: true, showVerticalBorder: true, showOutline: true, showKeys: false };
   it.each(FAMILIES.concat('clusteredBarH').flatMap(type => [
     [type, 'decorated', DECORATED], [type, 'midCat', { ...DECORATED, catAxisCrossBetween: 'midCat' }],
     [type, 'reversed', { ...DECORATED, catAxisOrientation: 'maxMin' }],
+    [type, 'long midCat names', { valAxisCrosses: 'min', catAxisCrossBetween: 'midCat', categories: NAMES.map(name => `${name} longer category name`) }],
+    [type, 'long names', { valAxisCrosses: 'min', categories: NAMES.map(name => `${name} longer category name`) }],
     ...(type === 'clusteredBar' ? [[type, 'levels', { valAxisCrosses: 'min', categoryLevels: LEVELS }]] : []),
     ...(type === 'clusteredBarH' ? [] : [[type, 'table', { valAxisCrosses: 'min', dataTable: TABLE }], [type, 'reversed table', { valAxisCrosses: 'min', dataTable: TABLE, catAxisOrientation: 'maxMin' }]]),
   ]) as [string, string, object][])('lays a %s chart out as with empty categories: %s', (type, _name, extra) => {
@@ -198,17 +204,45 @@ describe('the category axis with trendline periods', () => {
     const values = [[40, 55, 70, 45, 75], [20, 30, 40, 15, 50], VALUES];
     const lines = (trend: Trend | null, pad: (list: number[]) => (number | null)[]): ChartSeries[] =>
       values.map((list, index) => series(index === 2 ? trend : null, { values: pad(list), color: `0000A${index}` }));
+    const names = (extra as { categories?: string[] }).categories ?? NAMES;
     const around = <T,>(list: T[], blank: T): T[] =>
       [blank, blank, ...list, ...(levels ? [] : [blank])];
     const longer = render(chart(type, lines({ forward: levels ? 0 : 1, backward: 2 }, list => list), extra));
     const padded = render(chart(type, lines(null, list => around<number | null>(list, null)), {
-      ...extra, categories: around(NAMES, ''), ...(levels ? { categoryLevels: levels.map(level => around(level, '')) } : {}),
+      ...extra, categories: around(names, ''), ...(levels ? { categoryLevels: levels.map(level => around(level, '')) } : {}),
     }));
-    expect(longer.ops.length).toBeGreaterThan(20);
-    expect(longer.ops.filter(op => !padded.ops.includes(op)
+    const only = (some: string[], others: string[]): string[] => some.filter(op => !others.includes(op)
       // An area falls to zero at an empty category; the brackets of levels that
       // fill the axis also paint its ticks.
-      && !(type === 'area' && op.startsWith('#0000A')) && !(levels && op.startsWith(`#${TICK}`)))).toEqual([]);
+      && !(type === 'area' && op.startsWith('#0000A')) && !(levels && op.startsWith(`#${TICK}`)));
+    expect(longer.ops.length).toBeGreaterThan(20);
+    expect(only(longer.ops, padded.ops)).toEqual([]);
+    // An empty category also has zeros and drop lines without height; besides
+    // them, only what stands before category 1 is left out.
+    const left = only(padded.ops, longer.ops).filter(op => !op.startsWith('0 ') && !/^#777777 (\S+ \S+) \1$/.test(op));
+    const kind = (color: string): string[] => left.filter(op => op.startsWith(color));
+    expect(left).toEqual([...kind('#e0e0e0'), ...kind(`#${TICK}`)]
+      .sort((a, b) => left.indexOf(a) - left.indexOf(b)));
+    expect(kind('#e0e0e0').length).toBeLessThanOrEqual(2);
+    expect(kind(`#${TICK}`)).toHaveLength(levels ? 0 : 2 + (kind('#e0e0e0').length && type.startsWith('clusteredBar') ? 2 : 0));
+  });
+
+  it.each(['between', 'midCat'])('lays a visible secondary category axis out alike: %s', crossBetween => {
+    const names = NAMES.map(name => `${name} second name`);
+    const picture = (trend: Trend | null, categories: string[], values: (number | null)[]): string[] => render(chart('clusteredBar', [
+      series(null), series(trend, { values, categories } as Partial<ChartSeries>),
+    ], {
+      plotGroups: ['bar', 'line'].map((kind, index) => ({
+        kind, seriesStart: index, seriesCount: 1, seriesAxis: 'none',
+        categoryAxis: index ? 'secondary' : 'primary', valueAxis: index ? 'secondary' : 'primary',
+      })),
+      secondaryCatAxis: { hidden: false, min: null, max: null, crosses: 'max', majorTickMark: 'out', lineColor: '00CC02', labelAlignment: 'l' },
+      secondaryValAxis: { hidden: false, min: 0, max: 80, crosses: 'max', crossBetween },
+    })).ops;
+    const longer = picture({ forward: 1, backward: 2 }, names, VALUES);
+    const padded = picture(null, ['', '', ...names, ''], [null, null, ...VALUES, null]);
+    expect(longer.filter(op => !padded.includes(op))).toEqual([]);
+    expect(padded.filter(op => !longer.includes(op)).map(op => op.slice(0, 7))).toEqual(['#00CC02', '#00CC02']);
   });
 
   it('spans all categories, also those without a value', () => {
@@ -280,8 +314,12 @@ describe('trendlines on a date axis', () => {
   it('spans dates in any order, and draws no singular polynomial', () => {
     const unordered = render(dated('line', { forward: 1 }, { categories: ['45001', '45007', '45000', '45006', '45003'] }));
     expect(unordered.trends[0][1].x).toBeGreaterThan(unordered.at('45007').x);
-    const months = { categories: ['45000', '45001', '45002', '45003', '45020'], catAxisBaseTimeUnit: 'months' };
-    expect(render(dated('line', { trendlineType: 'poly', order: 2 }, months)).trends).toEqual([]);
+    // Two distinct months carry a line at most, whatever the number of points.
+    const categories = Array.from({ length: 60 }, (_, index) => String(45292 + index));
+    const values = categories.map((_, index) => 30 + 10 * Math.sin(index / 9));
+    const months = dated('line', { trendlineType: 'poly', order: 2 }, { categories, catAxisBaseTimeUnit: 'months' });
+    months.series[0].values = values;
+    expect(render(months).trends).toEqual([]);
   });
 
   it('samples curves over the periods', () => {
