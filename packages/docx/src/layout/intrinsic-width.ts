@@ -2,13 +2,13 @@ import { layoutLimitScaleOf } from './runtime-state.js';
 import { dividesLikeIdeograph } from '../line-breaker/text-runs.js';
 import { closingPairScopeApplies } from '../line-breaker/closing-pair-advance.js';
 import { rubyCellOf } from '../line-breaker/ruby-cell.js';
+import { topLineAllowance } from '../line-breaker/top-line-punctuation.js';
 import { sameNativeLevelUnit } from '../line-breaker/native-unit-contract.js';
 import { textBreakWindow, textBreakOffsets } from '../line-breaker/text-break-window.js';
 import { uprightResourceOrientation } from './coordinate-space.js';
 import { LineMeasurementAdapter, kernedSpaceSeamIdentity } from '../line-breaker/measurement-adapter.js';
 import { condensedSpacingMayFloor, slicedTextMetadata } from '../line-breaker/advance.js';
 import { optionalHyphenBreakAllowed } from '../line-breaker/optional-hyphens.js';
-import { tabAlignmentRole, wordTabGlueUnit } from '../line-breaker/tabs.js';
 import { graphemeClusterOffsets } from '@silurus/ooxml-core';
 import type { DocTableCell } from '../types.js';
 import { establishedParagraphContext, type ParagraphLayoutContext } from '../layout-context.js';
@@ -31,8 +31,8 @@ import type {
   TextMeasurer,
 } from '../paragraph-measure.js';
 import { paragraphCharacterGrid } from '../paragraph-measure.js';
-import { calcEffectiveFontPx, canvasLanguageTag, languageRangeIndex, languageSlotGroup, sliceTextShapeRequest, type CanvasLanguagePin, type TextShapeRequest } from './text.js';
-import { wordCharacterSpacingKeepsPunctuationCells, wordPunctuationOnDemand, wordSnapToCharsEastAsianCellCount } from './line-compatibility.js';
+import { calcEffectiveFontPx, canvasLanguageTag, languageRangeIndex, languageSlotGroup, nextTabStop, sliceTextShapeRequest, type CanvasLanguagePin, type TextShapeRequest } from './text.js';
+import { WORD_TOP_LINE_COMPRESSED_PUNCTUATION, wordCharacterSpacingKeepsPunctuationCells, wordPunctuationOnDemand, wordSnapToCharsEastAsianCellCount } from './line-compatibility.js';
 import { compatOf } from './compat-profile.js';
 import type { ParagraphLayoutSource, ParagraphShapeRun, TextFontSlots } from './text.js';
 import { projectEffectiveCellPreferredWidth, type TableLayoutSource } from './table-source-acquisition.js';
@@ -353,6 +353,7 @@ export function mergeCompatibleTextSegments(
       // The merged piece keeps one WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH
       // spacing, which its advance floor reads (condensedSpacingMayFloor).
       && previous.balancedRunSpacingPt === segment.balancedRunSpacingPt
+      && previous.topLinePunct === segment.topLinePunct
       // A kerned seam beside U+0020 keeps the WORD_KERNED_SPACE_PAIRS ownership
       // of bounded lines, where the line breaker acquires it between pieces:
       // slot-by-slot shaping of a merged string would drop a font-slot seam
@@ -663,56 +664,93 @@ function measureTextRange(
   return widthPt;
 }
 
-function minimumTextAtomWidthPt(
+/** What takes a line of its own width in the unbounded layout: tabs, inline
+ * pictures and formulas, and ruby cells. */
+function measuredItemWidthsPt(lines: readonly LayoutLine[]): number[] {
+  const widths: number[] = [];
+  for (const line of lines) {
+    let rubyCell: ReturnType<typeof rubyCellOf>;
+    for (const segment of line.segments) {
+      const cell = 'text' in segment ? rubyCellOf(segment) : undefined;
+      // WORD_RUBY_ALIGN_PLACEMENT: a ruby cell is indivisible, so its whole
+      // advance as laid out (every piece, its widening and its grid cells) is
+      // one item. The unbounded layout places every cell whole.
+      if (cell && cell === rubyCell) widths[widths.length - 1]! += segment.measuredWidth;
+      else if (cell || isMeasuredItem(segment)) widths.push(segment.measuredWidth);
+      rubyCell = cell;
+    }
+  }
+  return widths;
+}
+
+function isMeasuredItem(segment: LayoutSeg): boolean {
+  return ('imagePath' in segment && !segment.anchor) || 'math' in segment || 'isTab' in segment;
+}
+
+/** Where the units of a paragraph start, and the widths of its measured items
+ * as laid out from there. */
+interface LeastUnitFrame {
+  readonly itemWidthsPt: readonly number[];
+  readonly firstPt: number;
+  readonly continuationPt: number;
+}
+
+/** WORD_AUTOFIT_LEAST_WIDTH_UNITS: the furthest edge of the units of a
+ * paragraph, each on a line of its own. */
+function leastUnitRightPt(
   segments: readonly LayoutSeg[],
+  { itemWidthsPt, firstPt, continuationPt }: LeastUnitFrame,
   context: ParagraphLayoutContext,
   measurer: TextMeasurer,
 ): number {
-  let maximumPt = 0;
-  visitTextAtomWidths(segments, context, measurer, (widthPt) => {
-    maximumPt = Math.max(maximumPt, widthPt);
-    return false;
-  });
-  return maximumPt;
-}
-
-/** WORD_TAB_GLUED_TO_FOLLOWING_TEXT: per tab in source order, the width of
- * the word glued to it, or undefined when the text after it is outside the
- * rule's measured scope. The scope is judged on the segments bounded layout breaks
- * (`built`), before the intrinsic-only run merge erases formatting seams, and
- * only on the first word after the tab (wordTabGlueUnit, as placement). */
-function tabGlueWidthsPt(
-  built: readonly LayoutSeg[],
-  merged: readonly LayoutSeg[],
-  context: ParagraphLayoutContext,
-  measurer: TextMeasurer,
-): readonly (number | undefined)[] {
-  const snapToChars = paragraphCharacterGrid(context)?.type === 'snapToChars';
-  const widths: (number | undefined)[] = [];
-  for (let index = 0; index < built.length; index += 1) {
-    const segment = built[index]!;
-    if (!('isTab' in segment)) continue;
-    let widthPt: number | undefined;
-    if (!segment.ptab && wordTabGlueUnit(built[index + 1], built[index + 2], snapToChars, context.baseRtl)) {
-      widthPt = 0;
-      visitTextAtomWidths([built[index + 1]!], context, measurer, (atomPt) => {
-        widthPt = atomPt;
-        return true;
-      });
+  let rightPt = 0;
+  let startPt = firstPt;
+  let gapPt: number | undefined;
+  // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: a unit led by such a mark starts
+  // `halfCellPt` earlier, unless a tab stands before it on its line.
+  const place = (widthPt: number, halfCellPt = 0): void => {
+    rightPt = Math.max(rightPt, startPt + (gapPt ?? -halfCellPt) + widthPt);
+    startPt = continuationPt;
+    gapPt = undefined;
+  };
+  let item = 0;
+  for (let index = 0; index < segments.length;) {
+    const segment = segments[index]!;
+    const cell = 'text' in segment ? rubyCellOf(segment) : undefined;
+    if ('isTab' in segment) {
+      // The line may end before a tab, not between it and what follows.
+      if (gapPt !== undefined) place(0);
+      gapPt = itemWidthsPt[item++] ?? 0;
+      index += 1;
+    } else if (cell) {
+      place(itemWidthsPt[item++] ?? 0);
+      while (index < segments.length && 'text' in segments[index]! && rubyCellOf(segments[index] as LayoutTextSeg) === cell) index += 1;
+    } else if ('text' in segment) {
+      let end = index + 1;
+      while (end < segments.length && 'text' in segments[end]! && !rubyCellOf(segments[end] as LayoutTextSeg)) end += 1;
+      if (gapPt !== undefined && /^\s/u.test(segment.text)) place(0);
+      visitTextAtomWidths(segments.slice(index, end), context, measurer, place);
+      index = end;
+    } else {
+      if (isMeasuredItem(segment)) place(itemWidthsPt[item++] ?? 0);
+      else if ('lineBreak' in segment) {
+        if (gapPt !== undefined) place(0);
+        startPt = continuationPt;
+      }
+      index += 1;
     }
-    widths.push(widthPt);
   }
-  // The merge keeps every tab; if that ever changed, apply no glue.
-  return widths.length === merged.filter((segment) => 'isTab' in segment).length ? widths : [];
+  if (gapPt !== undefined) place(0);
+  return rightPt;
 }
 
-/** Visit every unbreakable text atom's width in source order until `visit`
- * returns true. */
+/** Visit every unbreakable text atom's width in source order, and the half
+ * cell it gains where it leads a line (WORD_TOP_LINE_PUNCTUATION_COMPRESSION). */
 function visitTextAtomWidths(
   segments: readonly LayoutSeg[],
   context: ParagraphLayoutContext,
   measurer: TextMeasurer,
-  visit: (widthPt: number) => boolean,
+  visit: (widthPt: number, halfCellPt?: number) => void,
 ): void {
   const characterGrid = paragraphCharacterGrid(context);
   for (let segmentIndex = 0; segmentIndex < segments.length; segmentIndex += 1) {
@@ -737,6 +775,23 @@ function visitTextAtomWidths(
       segmentIndex += 1;
     }
 
+    const topLinePunct = pieces.some((piece) => piece.segment.topLinePunct === true);
+    const leadingHalfCellPt = (start: number): number => {
+      if (!topLinePunct || !WORD_TOP_LINE_COMPRESSED_PUNCTUATION.has(joinedText.charAt(start))) return 0;
+      const index = pieces.findIndex((piece) => piece.end > start);
+      const piece = pieces[index];
+      return piece === undefined ? 0 : topLineAllowance(
+        piece.segment,
+        pieces.slice(index + 1).map((following) => following.segment),
+        {
+          strAdvance: (_segment, mark) => measureTextRange(
+            pieces, joinedText, start, start + mark.length, measurer, characterGrid),
+          characterGrid,
+          scale: 1,
+        },
+        start - piece.start,
+      );
+    };
     const explicitBreaks = pieces.flatMap(piece => [...textBreakOffsets(piece.segment.explicitBreaks)]
       .map(offset => piece.start + offset));
     const wordBreaks = new Set(explicitBreaks);
@@ -785,8 +840,9 @@ function visitTextAtomWidths(
         ends.sort((left, right) => left - right);
         let atomStart = trimmedStart;
         for (const atomEnd of new Set(ends)) {
-          if (visit(measureTextRange(
-            pieces, joinedText, atomStart, atomEnd, measurer, characterGrid, optionalBreaks.get(atomEnd)))) return;
+          visit(measureTextRange(
+            pieces, joinedText, atomStart, atomEnd, measurer, characterGrid, optionalBreaks.get(atomEnd)),
+          leadingHalfCellPt(atomStart));
           atomStart = atomEnd;
         }
         continue;
@@ -827,7 +883,7 @@ function visitTextAtomWidths(
       }
       if (atom) atoms.push(atom);
       for (const unbreakable of atoms) {
-        if (visit(measureTextRange(
+        visit(measureTextRange(
           pieces,
           joinedText,
           unbreakable.start,
@@ -835,7 +891,7 @@ function visitTextAtomWidths(
           measurer,
           characterGrid,
           optionalBreaks.get(unbreakable.end),
-        ))) return;
+        ), leadingHalfCellPt(unbreakable.start));
       }
     }
   }
@@ -852,7 +908,10 @@ function logicalLineInterval(
   const startPt = leadingIndentPt
     + (lineIndex === 0 ? context.firstIndentPt : 0)
     + line.xOffset;
-  const widthPt = line.segments.reduce((sum, segment) => sum + segment.measuredWidth, 0);
+  // WORD_TOP_LINE_PUNCTUATION_COMPRESSION: the half cell before the line start
+  // is no width the column needs.
+  const widthPt = line.segments.reduce((sum, segment) => sum + segment.measuredWidth, 0)
+    - (line.lineStartCompressionPx ?? 0);
   return { startPt, endPt: startPt + widthPt };
 }
 
@@ -889,6 +948,7 @@ export function measureParagraphIntrinsicWidths(
     lineSpacing: context.lineSpacing,
     lineGridActive: context.lineGrid.active,
     characterGridActive: context.characterGrid.active,
+    ...(context.topLinePunct === true ? { topLinePunct: true } : {}),
     ...(context.characterGrid.active && context.characterGrid.kind === 'linesAndChars'
       && context.characterGrid.deltaPt !== null
       ? { linesAndCharsDeltaPt: context.characterGrid.deltaPt } : {}),
@@ -907,25 +967,26 @@ export function measureParagraphIntrinsicWidths(
     if (rule && rule.widthFraction !== null) segment.widthPt = 0;
   }
   const segments = mergeCompatibleTextSegments(builtSegments, paragraphCharacterGrid(context));
-  const glueWidthsPt = tabGlueWidthsPt(builtSegments, segments, context, measurer);
   const paragraphWidthPt = Math.max(
     1,
     maximumWidthPt - context.physicalIndentLeftPt - context.physicalIndentRightPt,
   );
-  const lines = segments.length === 0 ? [] : layoutLines(
+  const leadingIndentPt = context.baseRtl ? context.physicalIndentRightPt : context.physicalIndentLeftPt;
+  const layoutUnbounded = (leadingPt: number, firstIndentPt: number, tabStops: ParagraphLayoutContext['tabStops']) =>
+    segments.length === 0 ? [] : layoutLines(
     measurer.context,
     segments,
     paragraphWidthPt,
-    context.firstIndentPt,
+    firstIndentPt,
     1,
-    [...context.tabStops],
+    [...tabStops],
     undefined,
     measurer.fontFamilyClasses as Record<string, string>,
-    context.physicalIndentLeftPt,
+    context.baseRtl ? context.physicalIndentLeftPt : leadingPt,
     context.kinsoku,
     paragraphCharacterGrid(context),
     context.defaultTabPt,
-    paragraphWidthPt + context.physicalIndentRightPt,
+    paragraphWidthPt + (context.baseRtl ? leadingPt : context.physicalIndentRightPt),
     context.baseRtl,
     context.isJustified,
     context.stretchLastLine,
@@ -940,6 +1001,32 @@ export function measureParagraphIntrinsicWidths(
     undefined,
     layoutLimitScaleOf(environment.layoutServices),
   );
+  const lines = layoutUnbounded(leadingIndentPt, context.firstIndentPt, context.tabStops);
+  // WORD_AUTOFIT_LEAST_WIDTH_UNITS: where each unit stands on its line.
+  const leastUnitFrame = (): LeastUnitFrame => {
+    if (compatOf(environment).tableMode15Geometry) {
+      return {
+        itemWidthsPt: measuredItemWidthsPt(lines),
+        firstPt: leadingIndentPt + context.firstIndentPt,
+        continuationPt: leadingIndentPt,
+      };
+    }
+    const label = numbering !== undefined && paragraph.numbering !== null && paragraph.numbering !== undefined;
+    const startPt = Math.min(leadingIndentPt, leadingIndentPt + (label ? paragraph.indentFirst : context.firstIndentPt));
+    const tabStops: ParagraphLayoutContext['tabStops'] = leadingIndentPt > 0
+      ? [...context.tabStops, { pos: leadingIndentPt, alignment: 'left' as const, leader: 'none' as const }].sort((one, other) => one.pos - other.pos)
+      : context.tabStops;
+    const labelPt = !label ? 0
+      : (paragraph.numbering!.suff || 'tab') === 'tab'
+        ? nextTabStop(numbering.markerWidthPt, [...tabStops], context.defaultTabPt)?.pos ?? numbering.markerWidthPt
+        : context.firstIndentPt - paragraph.indentFirst;
+    const moved = (leadingIndentPt !== 0 || context.firstIndentPt !== labelPt) && segments.some((segment) => 'isTab' in segment);
+    return {
+      itemWidthsPt: measuredItemWidthsPt(moved ? layoutUnbounded(0, labelPt, tabStops) : lines),
+      firstPt: startPt + labelPt,
+      continuationPt: startPt,
+    };
+  };
   const oppositeIndentPt = context.baseRtl
     ? context.physicalIndentLeftPt
     : context.physicalIndentRightPt;
@@ -951,9 +1038,7 @@ export function measureParagraphIntrinsicWidths(
     maximumRightPt = Math.max(maximumRightPt, interval.endPt);
   });
   const markerInterval = numbering ? numberingMarkerLogicalInterval({
-    leadingIndentPt: context.baseRtl
-      ? context.physicalIndentRightPt
-      : context.physicalIndentLeftPt,
+    leadingIndentPt,
     authoredFirstIndentPt: paragraph.indentFirst,
     markerShiftPt: numbering.markerShiftPt,
     markerWidthPt: numbering.markerWidthPt,
@@ -962,55 +1047,6 @@ export function measureParagraphIntrinsicWidths(
     minimumLeftPt = Math.min(minimumLeftPt, markerInterval.startPt);
     maximumRightPt = Math.max(maximumRightPt, markerInterval.endPt);
   }
-  let minimumAtomPt = minimumTextAtomWidthPt(segments, context, measurer);
-  let tabOrdinal = 0;
-  // A left-to-right tab constraint spans from the start of the line that owns
-  // it, so it is kept in paragraph coordinates instead of joining the line-independent
-  // atoms: a first-line body inside the hanging region (§17.9.28 nothing or
-  // space suffix) must not be measured again from the continuation indent.
-  let tabRightPt = 0;
-  lines.forEach((line, lineIndex) => {
-    const lineStartPt = (context.baseRtl ? context.physicalIndentRightPt : context.physicalIndentLeftPt)
-      + (lineIndex === 0 ? context.firstIndentPt : 0) + line.xOffset;
-    let penPt = 0;
-    const lineWidthPt = line.segments.reduce((sum, segment) => sum + segment.measuredWidth, 0);
-    // WORD_RUBY_ALIGN_PLACEMENT: a ruby cell is indivisible, so its whole
-    // advance as laid out (every piece, its widening and its grid cells) is
-    // one atom. The unbounded layout above places every cell whole.
-    let rubyCell: ReturnType<typeof rubyCellOf>;
-    let rubyCellPt = 0;
-    for (const segment of line.segments) {
-      penPt += segment.measuredWidth;
-      const cell = 'text' in segment ? rubyCellOf(segment) : undefined;
-      rubyCellPt = cell && cell === rubyCell ? rubyCellPt + segment.measuredWidth : cell ? segment.measuredWidth : 0;
-      rubyCell = cell;
-      minimumAtomPt = Math.max(minimumAtomPt, rubyCellPt);
-      if ('imagePath' in segment && !segment.anchor) {
-        minimumAtomPt = Math.max(minimumAtomPt, segment.measuredWidth);
-      } else if ('math' in segment) {
-        minimumAtomPt = Math.max(minimumAtomPt, segment.measuredWidth);
-      } else if ('isTab' in segment) {
-        const glueWidthPt = glueWidthsPt[tabOrdinal++];
-        const spanPt = (
-          // Within WORD_TAB_GLUED_TO_FOLLOWING_TEXT's scope a leading
-          // (left/start, either direction) stop needs the room up to its stop
-          // plus the word glued to it. Outside it the earlier minimum stays:
-          // a left-to-right literal left stop needs its pen position, every
-          // other tab its whole line.
-          glueWidthPt !== undefined && segment.resolvedAlignment !== undefined
-            && tabAlignmentRole(segment.resolvedAlignment) === 'leading'
-            ? penPt + glueWidthPt
-            : !context.baseRtl && segment.resolvedAlignment === 'left' ? penPt : lineWidthPt);
-        // Right-to-left keeps the earlier line-independent fold: its numbered
-        // first line keeps the clamped body offset (numbering-marker.ts).
-        if (context.baseRtl) minimumAtomPt = Math.max(minimumAtomPt, spanPt);
-        else tabRightPt = Math.max(tabRightPt, lineStartPt + spanPt);
-      }
-    }
-  });
-  const leadingIndentPt = context.baseRtl
-    ? context.physicalIndentRightPt
-    : context.physicalIndentLeftPt;
   const whitespaceSegments = options.preserveWhitespaceOnlyContent
     && segments.length > 0
     && segments.every((segment) => 'text' in segment && /^[\s\u00a0]+$/u.test(segment.text))
@@ -1043,20 +1079,18 @@ export function measureParagraphIntrinsicWidths(
     maximumWidthPt,
     Math.max(0, maximumRightPt - minimumLeftPt + oppositeIndentPt),
   );
-  const continuationStartPt = leadingIndentPt;
-  let minLeftPt = Math.min(0, continuationStartPt);
-  minimumAtomPt = Math.max(minimumAtomPt, whitespaceOnlyWidthPt);
-  let minRightPt = Math.max(0, continuationStartPt + minimumAtomPt);
   const firstStartPt = leadingIndentPt + context.firstIndentPt;
-  minLeftPt = Math.min(minLeftPt, firstStartPt);
-  minRightPt = Math.max(minRightPt, firstStartPt + minimumAtomPt, tabRightPt);
-  if (markerInterval) {
-    minLeftPt = Math.min(minLeftPt, markerInterval.startPt);
-    minRightPt = Math.max(minRightPt, markerInterval.endPt);
-  }
+  // A paragraph that starts to the left of the cell does not widen the column
+  // by what stands out there (WORD_AUTOFIT_LEAST_WIDTH_UNITS).
+  let minRightPt = Math.max(
+    leastUnitRightPt(segments, leastUnitFrame(), context, measurer),
+    whitespaceOnlyWidthPt > 0 ? Math.max(leadingIndentPt, firstStartPt) + whitespaceOnlyWidthPt : 0,
+  );
+  if (markerInterval) minRightPt = Math.max(minRightPt, markerInterval.endPt);
   const minWidthPt = Math.min(
     maximumWidthPt,
-    Math.max(0, minRightPt - minLeftPt + oppositeIndentPt),
+    // In mode 15 a negative end indent gives nothing back.
+    Math.max(0, minRightPt + (compatOf(environment).tableMode15Geometry ? Math.max(0, oppositeIndentPt) : oppositeIndentPt)),
   );
   return { minWidthPt, maxWidthPt };
 }

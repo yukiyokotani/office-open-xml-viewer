@@ -39,10 +39,11 @@ pub(super) fn axis_number_format(axis: Node) -> Option<ChartAxisNumberFormat> {
     })
 }
 
-/// `<c:catAx><c:auto val="1">` (§21.2.2.7): the application chooses between a
-/// category and a date axis by the data.
+/// `<c:catAx>` without `<c:auto val="0">` (§21.2.2.7): the application chooses
+/// between a category and a date axis by the data. Word, PowerPoint and Excel do
+/// so also where the element is absent (control exports of auto-date-r1).
 pub(super) fn automatic_category_axis(axis: Node) -> Option<bool> {
-    (axis.tag_name().name() == "catAx" && bool_child(axis, "auto") == Some(true)).then_some(true)
+    (axis.tag_name().name() == "catAx" && bool_child(axis, "auto") != Some(false)).then_some(true)
 }
 
 pub(super) enum AxisNumberFormatSource {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { RESET_SLICED_TEXT_MEASUREMENT } from './advance.js';
 import { splitLineLanguageParts } from './language-parts.js';
 import type { LayoutTextSeg, SnapGridClusterCells } from './model.js';
 
@@ -58,5 +59,20 @@ describe('splitLineLanguageParts on a snapToChars segment', () => {
     const pieces = splitLineLanguageParts([segment], natural, slice, () => false);
     expect(pieces).toHaveLength(count);
     expect(reads).toBeLessThanOrEqual(6 * count);
+  });
+});
+
+describe('splitLineLanguageParts on a segment whose last space is narrowed', () => {
+  it('leaves the narrowing with the stretch that holds the space', () => {
+    const segment = {
+      text: 'ab ', measuredWidth: 27, latinSpaceCompressionPx: 3,
+      textShapeRequest: {
+        canvasLanguagePin: { group: 'latin', route: 'r', lang: 'en-us', parts: [{ end: 1, lang: 'en-us' }, { end: 3, lang: 'fr-fr' }] },
+      },
+    } as unknown as LayoutTextSeg;
+    const pieces = splitLineLanguageParts([segment], natural,
+      (whole, start, end) => ({ ...slice(whole, start, end), ...RESET_SLICED_TEXT_MEASUREMENT }), () => false) as LayoutTextSeg[];
+    expect(pieces.map((piece) => [piece.text, piece.measuredWidth, piece.latinSpaceCompressionPx]))
+      .toEqual([['a', 10, undefined], ['b ', 17, 3]]);
   });
 });

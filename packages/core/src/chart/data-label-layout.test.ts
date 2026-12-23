@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { formatChartValLabel, joinLabelText, type ChartLabelText } from './chart-number-format';
 import { effectiveDataLabelLabel, effectiveDataLabelText } from './data-label-content';
-import { fitDataLabelLines, resolveDataLabelPlacement, type DataLabelRect } from './data-label-layout';
+import { fitDataLabelLines, officeLabelRoom, resolveDataLabelPlacement, type DataLabelRect } from './data-label-layout';
 import type { ChartManualLayout } from '../types/chart';
 
 const bounds = { x: 0, y: 0, w: 200, h: 100 };
@@ -56,6 +56,14 @@ describe('resolveDataLabelPlacement', () => {
         { kind: 'point', x: 100, y: 100, position: 'r', office: true }, chart, { w: 100, h: 14 }, 10,
       );
       expect(wide?.rect).toEqual({ x: 105.5 + 36 - 50, y: 93, w: 100, h: 14 });
+    });
+
+    it('keeps the whole of a wider box off the marker where the file has its own limit', () => {
+      const wide = resolveDataLabelPlacement(
+        { kind: 'point', x: 100, y: 100, position: 'r', office: true }, chart, { w: 100, h: 14 }, 10,
+        undefined, chart, 1, 100,
+      );
+      expect(wide?.rect).toEqual({ x: 105.5, y: 93, w: 100, h: 14 });
     });
 
     it('drops the whole word that does not fit beside the ellipsis', () => {
@@ -309,6 +317,17 @@ describe('data-label parts', () => {
     expect(effectiveDataLabelText({ ...parts, showValue: true })).toBe('East, 4, 50%');
     expect(effectiveDataLabelText({ ...parts, separator: ' ' })).toBe('East 50%');
     expect(effectiveDataLabelText({ ...parts, slice: false })).toBe('East, 50%');
+  });
+
+  // Lines of a PowerPoint for Windows PDF: pie labels in Arial 20 pt.
+  it.each([
+    [234, 312, '5.00', ['5.00']], [234, 312, '355.00', ['355.', '00']], [234, 312, '330.0 units', ['330.', '0', 'unit', 's']],
+    [308, 237, '30.00', ['30.00']], [308, 237, '355.00', ['355.0', '0']], [308, 154, '330.0 units', ['330.0', 'units']],
+  ])('breaks inside a number or word wider than a fifth of the chart (%i x %i pt, %s)', (w, h, text, lines) => {
+    const advance: Record<string, number> = { '.': 0.278, ' ': 0.278, i: 0.222, t: 0.278, s: 0.5 };
+    const width = (value: string) => [...value].reduce((sum, ch) => sum + 20 * (advance[ch] ?? 0.556), 0);
+    const room = officeLabelRoom({ w, h }, { left: 3, top: 1.5, right: 3, bottom: 1.5 }, 0, 20);
+    expect(fitDataLabelLines(text, room.maxWidth, room.maxHeight, 23, width, true)).toEqual(lines);
   });
 
   it('starts no wrapped line with the space between two words', () => {

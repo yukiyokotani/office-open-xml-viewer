@@ -33,10 +33,10 @@ export function primaryCategoryAxisFormat(chart: ChartModel): CategoryAxisFormat
  * Office writes every label of a date axis in the format of the source, also
  * where it chose that axis itself because all categories are dates (control
  * category-formats, charts c16, c18 and c25; their first points have no other
- * format than the source). Of a source in General no control shows the
- * labels: there the points keep their formats, so that dates stay dates where
- * each label stands for a point (3-D charts, c:auto, XLS). The ticks that a 2-D
- * date axis generates are no points: they have the axis code, General here. */
+ * format than the source). Of a source in General the points keep their formats
+ * here, so that dates stay dates where each label stands for a point (3-D
+ * charts, XLS). The ticks that a 2-D date axis generates are no points: they
+ * have the axis code. */
 export function linkedPointFormatCodes(
   chart: ChartModel,
   categories: readonly string[],
@@ -65,8 +65,16 @@ export function dateAxisSourceFormatCodes(chart: ChartModel, categories: readonl
   return chart.catAxisIsDate === true || chart.catAxisAutoType === true && areDates(categories, codes) ? codes : null;
 }
 
-/** Whether every category that is not blank is a number in a format with a day,
- * a year or the name of a month. Times alone were not observed. */
+/** Whether the application makes a date axis of an automatic category axis:
+ * every category of the first series that is not blank is a number in a format
+ * with a day, a month or a year. A time alone, General or a text makes none,
+ * nor does the format of the axis (Word, PowerPoint and Excel control exports
+ * of auto-date-r1). */
+export function categoriesAreDates(chart: ChartModel): boolean {
+  const { catFormatCode: source, catFormatCodes: points } = chart.series[0] ?? {};
+  return areDates(chart.categories, chart.categories.map((_, index) => points?.[index] ?? source ?? ''));
+}
+
 function areDates(categories: readonly string[], codes: readonly string[]): boolean {
   const dateCodes = new Set<string>();
   for (const [index, category] of categories.entries()) {
@@ -74,7 +82,9 @@ function areDates(categories: readonly string[], codes: readonly string[]): bool
     const code = codes[index];
     if (!Number.isFinite(Number(category)) || !code) return false;
     if (dateCodes.has(code)) continue;
-    if (!/[dy]|m{3}/i.test(splitFormatSections(code)[0].replace(/"[^"]*"|[\\_*].|\[[^\]]*\]/g, ''))) return false;
+    const fields = splitFormatSections(code)[0].replace(/"[^"]*"|[\\_*].|\[[^\]]*\]/g, '');
+    // Beside hours or seconds a short m counts minutes.
+    if (!/[dy]|m{3}|a{3}/i.test(fields) && !(/m/i.test(fields) && !/[hs]/i.test(fields))) return false;
     dateCodes.add(code);
   }
   return dateCodes.size > 0;

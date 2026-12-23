@@ -1191,17 +1191,6 @@ impl ooxml_common::chart::ColorResolver for XlsxColorResolver<'_> {
     fn office_dark_text_contrast_applies(&self, style: u8) -> bool {
         style == 41
     }
-
-    fn classic_pattern2_set_transform(&self, set_index: usize) -> Option<f64> {
-        // ECMA-376 §21.2.3.46 Table 6 specifies the first six accents but
-        // leaves repeated-set tint/shade values to the application. Excel 16.111.1
-        // exports for 1–48 points establish these eight sets; 6/7/12/13-point
-        // controls establish count independence. The ninth set is unobserved.
-        // This evidence belongs to Excel and must not enroll Word/PowerPoint.
-        [0.0, -0.4, 0.2, -0.2, 0.4, -0.5, 0.3, -0.3]
-            .get(set_index)
-            .copied()
-    }
 }
 /// Locate the first resolvable `<a:solidFill>` among `parent`'s direct children
 /// (children only, not deep descendants — chart spPr is structured shallowly)
@@ -1324,7 +1313,7 @@ mod solid_fill_color_tests {
     }
 
     #[test]
-    fn excel_chart_host_style_scope_preserves_seventh_point_transform() {
+    fn excel_chart_host_style_scope_varies_the_sets_of_seven_points() {
         let mut colors = theme();
         colors[4] = "#808080".to_string();
         let resolver = XlsxColorResolver {
@@ -1368,9 +1357,9 @@ mod solid_fill_color_tests {
             .fill_colors
             .as_ref()
             .unwrap_or_else(|| panic!("point palette: {role:?}"));
-        assert_eq!(colors[0].as_deref(), Some("808080"));
-        assert_eq!(colors[6].as_deref(), Some("656565"));
-        assert_eq!(role.fill_semantic_fallback_indices.as_deref(), None);
+        // Seven points take two sets: 24 % darker, then 23 % lighter.
+        assert_eq!(colors[0].as_deref(), Some("717171"));
+        assert_eq!(colors[6].as_deref(), Some("A9A9A9"));
         // Direct point paint stays separate from the automatic palette so
         // the renderer can preserve its precedence at either host boundary.
         assert!(chart.series[0]

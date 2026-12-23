@@ -87,7 +87,7 @@ describe('find highlights cover the glyph box: the natural advance from the pen,
   const cases = trackings.flatMap((tracking) => kinds.map((kind) => [kind, tracking] as const));
   it.each(cases)('%s with w:spacing %i', (kind, tracking) => {
     const trackPt = tracking / 20;
-    const spacing = `<w:spacing w:val="${tracking}"/><w:sz w:val="24"/>`;
+    const spacing = `<w:spacing w:val="${tracking}"/><w:sz w:val="24"/><w:szCs w:val="24"/>`;
     const text = kind === 'RTL' ? 'אבג' : kind === 'tate-chu-yoko' ? '29' : 'abc';
     const rPr = kind === 'RTL' ? `<w:rtl/>${spacing}`
       : kind === 'tate-chu-yoko' ? `${spacing}<w:eastAsianLayout w:id="1" w:vert="1"/>`
@@ -168,7 +168,7 @@ describe('find highlights leave out what is added between glyphs', () => {
   it('kashida-justified Arabic: each highlight is its 6pt glyph, the elongation left out', () => {
     const word = '\u0628\u062a\u062a\u0628\u062a';
     const text = Array.from({ length: 12 }, () => word).join(' ');
-    const runs = runsOf(`<w:p><w:pPr><w:bidi/><w:jc w:val="highKashida"/></w:pPr><w:r><w:rPr><w:rtl/><w:sz w:val="24"/></w:rPr>`
+    const runs = runsOf(`<w:p><w:pPr><w:bidi/><w:jc w:val="highKashida"/></w:pPr><w:r><w:rPr><w:rtl/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>`
       + `<w:t>${text}</w:t></w:r></w:p>`, false, '', 2600);
     const found = allHighlights(runs, (run) => /[\u0600-\u06ff]/u.test(run.text))
       .filter(({ run, index }) => run.text[index] !== ' ');

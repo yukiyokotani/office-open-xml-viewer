@@ -13,7 +13,7 @@ import { acquireParagraphLayout } from '../layout/paragraph.js';
 import { createTextLayoutService, type ResolvedFontMetric } from '../layout/text.js';
 import { buildSegments, layoutLines, type LayoutTextSeg, type LineLayoutEnvironment } from '../line-layout.js';
 import { paragraphAcquisitionInput } from '../parser-model.js';
-import type { DocParagraph, DocRun, DocxDocumentModel } from '../types.js';
+import type { DocParagraph, DocRun, DocxDocumentModel, DocxTextRun } from '../types.js';
 
 export interface Variant {
   readonly stage: string;
@@ -176,6 +176,8 @@ export interface StubRun {
   readonly charScale?: number;
   /** A run of the list label that starts the paragraph. */
   readonly listLabel?: true;
+  /** Further properties of the run. */
+  readonly properties?: Partial<DocxTextRun>;
 }
 
 export interface StubParagraph {
@@ -198,7 +200,7 @@ function stubRuns(paragraph: StubParagraph): DocRun[] {
     fontFamilyEastAsia: run.eastAsia, fontSize: run.sizePt, bold: run.bold,
     italic: false, underline: false, strikethrough: false, kerning: run.kerning,
     charSpacing: run.charSpacing, charScale: run.charScale, ...(run.listLabel ? { __listLabel: 'start' } : {}),
-    lang: 'en-US', langEastAsia: 'ja-JP',
+    lang: 'en-US', langEastAsia: 'ja-JP', ...run.properties,
   })) as unknown as DocRun[];
 }
 
@@ -242,13 +244,11 @@ export function retainStubParagraph(paragraph: StubParagraph) {
   });
 }
 
-/** Production buildSegments + layoutLines over the fixture faces; returns each
- * line's segment texts and measured widths. */
-export function layoutStubParagraph(paragraph: StubParagraph) {
+/** Production buildSegments over the fixture faces. */
+export function buildStubSegments(paragraph: StubParagraph) {
   const families = [...new Set(paragraph.runs.flatMap((run) => [run.ascii, run.eastAsia]))];
-  const runs = stubRuns(paragraph);
   const environment = withCompat(paragraph.environment);
-  const segments = buildSegments(runs, {
+  return buildSegments(stubRuns(paragraph), {
     pageIndex: 0, totalPages: 1, layoutServices: paragraph.freshServices ? services(families) : cachedServices(families),
     // The Word controls author both automatic-spacing flags off; stub
     // paragraphs follow them unless a test sets the flags.
@@ -259,6 +259,12 @@ export function layoutStubParagraph(paragraph: StubParagraph) {
     punctuationCompressionOnDemand: wordPunctuationOnDemand(
       { ...environment, compat: compatOf(environment) }, paragraph.justification, false),
   });
+}
+
+/** buildStubSegments + layoutLines; returns each line's segment texts and
+ * measured widths. */
+export function layoutStubParagraph(paragraph: StubParagraph) {
+  const segments = buildStubSegments(paragraph);
   const justified = paragraph.justification === 'both' || paragraph.justification === 'distribute';
   return layoutLines(canvas, segments, paragraph.bandPt, 0, 1, [], undefined, {}, 0, undefined,
     undefined, 36, 0, false, justified, paragraph.justification === 'distribute', undefined,

@@ -61,7 +61,8 @@ export function splitHorizontalBarPairs(chart: ChartModel): [ChartModel, ChartMo
     const series: ChartModel['series'] = [];
     for (const group of chart.plotGroups ?? []) {
       if ((group.valueAxis === 'secondary') !== secondary) continue;
-      plotGroups.push({ ...group, seriesStart: series.length, categoryAxis: 'primary', valueAxis: 'primary' });
+      // Neither pair holds the only series of the chart: its points do not vary.
+      plotGroups.push({ ...group, varyColors: false, seriesStart: series.length, categoryAxis: 'primary', valueAxis: 'primary' });
       series.push(...chart.series.slice(group.seriesStart, group.seriesStart + group.seriesCount));
     }
     const owner = series.find(entry => entry.categories?.length);

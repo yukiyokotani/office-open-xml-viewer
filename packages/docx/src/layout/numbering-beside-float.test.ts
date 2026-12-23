@@ -175,8 +175,8 @@ function squareShape(id: number, x: number, w: number, h: number): string {
  * literal marker `marker` (tab suffix) when `numbered`; the 504 pt column
  * starts 54 pt from the page edge. Returns its first two lines. */
 function anchoredParagraphLines(floats: string, text: string | readonly string[], numbered: { marker: string; ind: string } | null,
-  { compatibilityMode, advancePt = 5, anchorsLast = false, exactLinePt }:
-    { compatibilityMode?: number | undefined; advancePt?: number; anchorsLast?: boolean; exactLinePt?: number } = {}) {
+  { compatibilityMode, compat = '', advancePt = 5, anchorsLast = false, exactLinePt }:
+    { compatibilityMode?: number | undefined; compat?: string; advancePt?: number; anchorsLast?: boolean; exactLinePt?: number } = {}) {
   const enc = new TextEncoder();
   const ppr = numbered ? '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>' : '';
   // An array is one run per element, alternately plain and bold.
@@ -190,7 +190,7 @@ function anchoredParagraphLines(floats: string, text: string | readonly string[]
     ['word/_rels/document.xml.rels', enc.encode('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdN" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/><Relationship Id="rIdT" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>')],
     ['word/document.xml', enc.encode(doc)],
     ['word/numbering.xml', enc.encode(numbering)],
-    ['word/settings.xml', enc.encode(`<w:settings ${W}>${compatibilityMode === undefined ? '' : `<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${compatibilityMode}"/></w:compat>`}</w:settings>`)],
+    ['word/settings.xml', enc.encode(`<w:settings ${W}>${compatibilityMode === undefined ? '' : `<w:compat>${compat}<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${compatibilityMode}"/></w:compat>`}</w:settings>`)],
   ]));
   const archive = new DocxArchive(input);
   let model;
@@ -331,10 +331,10 @@ describe('numbered first line across float gaps (#2055, word-numbered-first-line
     // 'A' and a bold '.' form one head unit (20pt): the first gap leaves 15pt
     // and rejects it against the float; the later gap ends at the band edge,
     // leaves 15pt after its body and hangs the period (below compatibility
-    // mode 15, where a Latin mark extends: word-latin-line-end-marks-mode15).
+    // mode 15 with w:wpJustification: WORD_LATIN_LINE_END_ROOM).
     const custom = { marker: '1', ind: '<w:tabs><w:tab w:val="left" w:pos="1700"/><w:tab w:val="left" w:pos="9780"/></w:tabs><w:ind w:left="0" w:hanging="0"/>' };
     expect(anchoredParagraphLines(squareShape(39, 100, 50, 60), ['A', '.'], custom,
-      { compatibilityMode: 11, advancePt: 10 })[0]).toMatchObject({ topPt: 0, text: 'A.' });
+      { compatibilityMode: 11, compat: '<w:wpJustification/>', advancePt: 10 })[0]).toMatchObject({ topPt: 0, text: 'A.' });
   });
 
   it('hangs a lone mark after its float anchor on retry, as break time does', () => {

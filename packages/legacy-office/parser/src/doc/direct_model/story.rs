@@ -4,6 +4,7 @@
 //! callers; PAP/CHPX resolution and hard-break normalization live here once.
 
 use super::{
+    final_view::{self, Kind},
     tables::{Block, Blocks, TablePositioning, Writer},
     ModelBudget, ParaPiece,
 };
@@ -31,15 +32,26 @@ pub(super) fn project(
     ending_kind: Option<&str>,
     split_pg_break_and_para_mark: bool,
     table_sequence: &mut usize,
+    kind: Kind,
 ) -> Result<(), String> {
+    let paragraphs = if formatting.final_view {
+        final_view::resolve(story, formatting, paragraphs, kind)?
+    } else {
+        paragraphs
+    };
     let paragraph_count = paragraphs.len();
     let mut prepared = Vec::new();
     for (paragraph_index, source) in paragraphs.into_iter().enumerate() {
         let (_, mark_fc, mark_piece) = story
             .position(source.end_cp)
             .ok_or_else(|| unsupported("Word paragraph mark outside piece table"))?;
-        let table_properties =
+        let mut table_properties =
             formatting.table_properties_native(mark_fc, mark_piece.prm, &story.prcs)?;
+        if source.table != 0 {
+            // No SPRM has the code 0.
+            let ordinal = source.table.to_le_bytes().to_vec();
+            table_properties.row.identity.insert(0, ordinal);
+        }
         let table_depth = table_properties.depth()?;
         if source.mark == '\u{7}' && table_depth == 0 {
             return Err(unsupported("Word table cell mark outside table"));
@@ -101,7 +113,6 @@ pub(super) fn project(
             mark_prm,
             table_properties,
         } = prepared;
-        let style = formatting.paragraph_style(mark_fc)?;
         let table_depth = table_properties.depth()?;
         let context = table_context.paragraph(paragraph_index)?;
         if context.is_some() != (table_depth != 0) {
@@ -141,8 +152,30 @@ pub(super) fn project(
         } else {
             None
         };
-        let direct =
-            formatting.direct_paragraph(style, table_style, mark_fc, mark_prm, &story.prcs)?;
+        let (direct, style) = match source.borrowed {
+            None => {
+                let style = formatting.paragraph_style(mark_fc)?;
+                let prcs = &story.prcs;
+                let direct =
+                    formatting.direct_paragraph(style, table_style, mark_fc, mark_prm, prcs)?;
+                (direct, style)
+            }
+            Some(borrowed) => {
+                let from = borrowed.from.map(|cp| {
+                    let position = story.position(cp);
+                    position
+                        .map(|(_, fc, piece)| (fc, piece.prm))
+                        .ok_or_else(|| unsupported("Word paragraph mark outside piece table"))
+                });
+                formatting.borrowed_paragraph(
+                    borrowed.place,
+                    table_style,
+                    from.transpose()?,
+                    (mark_fc, mark_prm),
+                    &story.prcs,
+                )?
+            }
+        };
         let mut paragraph = direct.paragraph;
         let anchorless = direct
             .native_frame
@@ -394,6 +427,7 @@ pub(super) fn project(
                         DocRun::Break {
                             break_type: BreakType::Line,
                             clear,
+                            font_facts: None,
                         },
                     )?
                 }
@@ -421,6 +455,7 @@ pub(super) fn project(
                                 BreakType::Column
                             },
                             clear: None,
+                            font_facts: None,
                         },
                     )?
                 }
@@ -1230,26 +1265,23 @@ fn retain_revisions(
             }
             continue;
         };
-        if formatting.final_view
-            && revision.kind == "deletion"
-            && matches!(
-                &paragraph.runs[index],
-                DocRun::Break {
-                    break_type: BreakType::Page | BreakType::Column,
-                    ..
-                }
-            )
-        {
+        let break_run = matches!(
+            &paragraph.runs[index],
+            DocRun::Break {
+                break_type: BreakType::Page | BreakType::Column,
+                ..
+            }
+        );
+        if break_run && revision.kind == "deletion" {
             // Word's PDF without markup shows no break here, whatever stands
             // beside it, and its PDF with markup shows one. The shared
-            // splitter turns the break into a body-level break, which no view
-            // can hide. The model has one body, so it follows the view the
-            // document asks for: a caller that asks for the other one sees no
-            // break here, or in a document that prints its changes sees the
-            // deleted break in the final view.
-            crate::rejection::approximated("Word deleted page or column break left out", ());
-            paragraph.runs.truncate(index);
-            return Ok(());
+            // splitter turns the break into a body-level break, so the view
+            // without markup needs a body of its own.
+            formatting.structural_deletion = true;
+            if formatting.final_view {
+                paragraph.runs.truncate(index);
+                return Ok(());
+            }
         }
         while paragraph.run_revisions.len() < index {
             budget.push(&mut paragraph.run_revisions, None)?;
@@ -1583,6 +1615,7 @@ fn textbox_content(
         None,
         false,
         table_sequence,
+        Kind::Page,
     )?;
     // Each textbox uses its own numbering store: a numbered list in a
     // textbox counts from its first paragraph there (Word control). Whether
@@ -2383,6 +2416,7 @@ mod tests {
                 None,
                 false,
                 &mut table_sequence,
+                Kind::Main,
             )?;
 
             let mut colors = Vec::new();

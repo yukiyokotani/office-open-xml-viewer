@@ -71,6 +71,7 @@ mod id {
     pub const BOOL_ERR: u16 = 0x0205;
     pub const CAT_LAB: u16 = 0x0856;
     pub const CRT_LAYOUT12: u16 = 0x089d;
+    pub const CRT_LAYOUT12A: u16 = 0x08a7;
     pub const CRT_ML_FRT: u16 = 0x089e;
     pub const SHAPE_PROPS_STREAM: u16 = 0x08a4;
     pub const CONTINUE_FRT12: u16 = 0x087f;
@@ -174,6 +175,30 @@ pub(crate) struct Legend {
     pub position: u8,
     /// The checksum of CrtLayout12 over the records of the legend read so far.
     checksum: u32,
+    /// The rectangle of a moved or resized legend.
+    pub layout: Option<Layout>,
+}
+
+/// The rectangle of CrtLayout12 (2.4.66) or CrtLayout12A (2.4.67): x, y, dx and
+/// dy with a CrtLayout12Mode (2.5.62) for each, as in the manual layout of
+/// DrawingML: 0 automatic, 1 a factor, 2 an edge.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Layout {
+    pub modes: [u16; 4],
+    pub values: [f64; 4],
+}
+
+impl Layout {
+    /// `None` where everything is automatic.
+    fn read(data: &[u8]) -> Option<Self> {
+        let modes = [0, 2, 4, 6].map(|at| u16_at(data, at).unwrap_or(0));
+        let mut values = [0.0; 4];
+        for (at, value) in values.iter_mut().enumerate() {
+            *value = f64_at(data, 8 + 8 * at).ok()?;
+        }
+        let valid = modes.iter().all(|mode| *mode <= 2) && values.iter().all(|v| v.is_finite());
+        (valid && modes != [0; 4]).then_some(Self { modes, values })
+    }
 }
 
 impl Format {
@@ -245,7 +270,8 @@ pub(crate) struct Axis {
     pub minor: Option<f64>,
     pub log: bool,
     pub reversed: bool,
-    /// fMaxCross of CatSerRange or ValueRange: the other axis stands at the end.
+    /// fMaxCross of CatSerRange or ValueRange: the other axis of the group
+    /// stands at the last category or at the greatest value.
     pub max_cross: bool,
     /// LineFormat of the major and of the minor gridlines, where the axis has
     /// them (AxisLine.id 1 and 2). Their shape XML is in `format`, by the same id.
@@ -381,19 +407,49 @@ pub(crate) enum Cached {
     Text(String),
 }
 
+/// The Text of a data label.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct LabelText {
+    pub format: Option<NumberFormat>,
+    pub font: Option<u16>,
+    /// Text.dlp as ST_DLblPos, `None` for the default of the chart type.
+    pub position: Option<&'static str>,
+}
+
+/// Text.dlp (MS-XLS 2.4.324). 0 is the default of the chart type. 0xA is a
+/// label moved by the user from there, by an offset that is not read.
+fn label_position(data: &[u8]) -> Option<&'static str> {
+    Some(match data.get(28)? & 0xf {
+        1 => "outEnd",
+        2 => "inEnd",
+        3 => "ctr",
+        4 => "inBase",
+        5 => "t",
+        6 => "b",
+        7 => "l",
+        8 => "r",
+        9 => "bestFit",
+        _ => return None,
+    })
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct RawChart {
     pub series: Vec<Series>,
     pub groups: Vec<Group>,
     pub axes: Vec<Axis>,
     pub title: Option<String>,
-    pub axis_titles: BTreeMap<u16, String>,
-    /// Number formats of the data label texts by (series, point), point
-    /// 0xffff for the whole series (ObjectLink wLinkObj 4).
-    pub label_formats: BTreeMap<(u16, u16), NumberFormat>,
+    /// The place of a moved title: CrtLayout12 of its Text.
+    pub title_layout: Option<Layout>,
+    pub axis_titles: BTreeMap<(usize, u16), String>,
+    /// Data label texts by (series, point), point 0xffff for the whole series
+    /// (ObjectLink wLinkObj 4).
+    pub label_texts: BTreeMap<(u16, u16), LabelText>,
     pub chart_format: Option<Format>,
     pub plot_format: Option<Format>,
     pub plot_visible_only: bool,
+    /// The authored rectangle of the plot area, and whether it is the inner one.
+    pub plot_layout: Option<(bool, Layout)>,
     /// FontX.iFont of the chart title, legend and chart-wide default text.
     pub title_font: Option<u16>,
     pub legend_font: Option<u16>,
@@ -429,7 +485,12 @@ struct Block {
     /// ObjectLink wLinkVar1 and wLinkVar2.
     link_target: Option<(u16, u16)>,
     number_format: Option<NumberFormat>,
+    label_position: Option<&'static str>,
     text: Option<String>,
+    /// The checksum of CrtLayout12 (2.4.66) for a Text. While one opens, its
+    /// parent holds the part of the Text record.
+    text_checksum: u32,
+    layout: Option<Layout>,
     group: Option<Group>,
     axis: Option<Axis>,
     legend: Option<Legend>,
@@ -448,7 +509,10 @@ impl Block {
             text_link: None,
             link_target: None,
             number_format: None,
+            label_position: None,
             text: None,
+            text_checksum: 0,
+            layout: None,
             group: None,
             axis: None,
             legend: None,
@@ -511,19 +575,16 @@ fn characters(bytes: &[u8], count: usize, high: bool) -> Result<String, String> 
 /// pixels of the chart area. In the files of Excel the sum is right with the
 /// size in Pos.
 fn read_legend_layout(data: &[u8], legend: &mut Legend) {
-    let Some(data) = data.get(12..26) else {
+    let Some((head, rectangle)) = data.split_at_checked(18) else {
         return;
     };
-    let word = |at: usize| u16::from_le_bytes([data[at], data[at + 1]]);
-    if data[..4] != legend.checksum.to_le_bytes() {
+    if head[12..16] != legend.checksum.to_le_bytes() {
         return;
     }
-    legend.position = ((word(4) >> 1) & 0xf) as u8;
-    // The rectangle of a moved or resized legend belongs to the manual rectangle
-    // of the plot area (CrtLayout12A), which is not read: alone it would lay the
-    // legend over the plot. Such a legend takes its side, and from the corner
-    // the right one, where Excel does not lower the plot.
-    if legend.position == 1 && [6, 8, 10, 12].iter().any(|&at| word(at) != 0) {
+    legend.position = (head[16] >> 1) & 0xf;
+    legend.layout = Layout::read(rectangle);
+    // Excel does not lower the plot for a legend moved from the corner.
+    if legend.position == 1 && legend.layout.is_some() {
         legend.position = 3;
     }
 }
@@ -556,9 +617,11 @@ pub(crate) fn read(
     let mut stack: Vec<Block> = Vec::new();
     let mut pending: Option<Owner> = None;
     let mut axis_parent = 0usize;
+    let mut plot_checksum = 1u32;
     let mut axis_parent_seen = false;
     let mut cache_index: Option<u16> = None;
     let mut default_text = None;
+    let mut text_position = None;
     let mut text_bytes = 0usize;
     let mut index = 1usize;
     while index < records.len() {
@@ -577,6 +640,7 @@ pub(crate) fn read(
                 let mut block = Block::new(owner);
                 if owner == Owner::Text {
                     block.default_text = std::mem::take(&mut default_text);
+                    block.label_position = std::mem::take(&mut text_position);
                 }
                 // The record that opens a block was read into its parent; move
                 // the element it describes into the new block.
@@ -586,6 +650,7 @@ pub(crate) fn read(
                         Owner::ChartFormat => block.group = parent.group.take(),
                         Owner::Axis => block.axis = parent.axis.take(),
                         Owner::Legend => block.legend = parent.legend.take(),
+                        Owner::Text => block.text_checksum = parent.text_checksum,
                         _ => {}
                     }
                 }
@@ -627,16 +692,48 @@ pub(crate) fn read(
                 }
             }
             id::POS => {
-                if let Some(legend) = stack.last_mut().and_then(|b| b.legend.as_mut()) {
-                    let sides = record.data.get(4..20).unwrap_or_default();
-                    for side in sides.as_chunks::<4>().0 {
-                        legend.checksum ^= u32::from_le_bytes(*side);
+                let sides = record
+                    .data
+                    .get(4..20)
+                    .unwrap_or_default()
+                    .as_chunks::<4>()
+                    .0;
+                let sum = |sides: &[[u8; 4]]| {
+                    sides
+                        .iter()
+                        .fold(0, |sum, side| sum ^ u32::from_le_bytes(*side))
+                };
+                match stack.last_mut() {
+                    Some(Block {
+                        legend: Some(legend),
+                        ..
+                    }) => legend.checksum ^= sum(sides),
+                    // 2.4.66: of an attached label x1, y1 and whether it was moved.
+                    Some(text) if text.owner == Owner::Text => {
+                        text.text_checksum ^= sum(sides.get(..2).unwrap_or_default());
                     }
+                    _ => {}
                 }
             }
             id::CRT_LAYOUT12 => {
                 if let Some(legend) = stack.last_mut().and_then(|b| b.legend.as_mut()) {
                     read_legend_layout(record.data, legend);
+                } else if let (Some(text), Some((head, rectangle))) =
+                    (stack.last_mut(), record.data.split_at_checked(18))
+                {
+                    if head[12..16] == text.text_checksum.to_le_bytes() {
+                        text.layout = Layout::read(rectangle);
+                    }
+                }
+            }
+            id::CRT_LAYOUT12A => {
+                // 2.4.67: FrtHeader, dwCheckSum, fLayoutTargetInner, a rectangle
+                // in SPRC for older programs, and the layout.
+                if let Some((head, rectangle)) = record.data.split_at_checked(26) {
+                    if head[12..16] == plot_checksum.to_le_bytes() {
+                        chart.plot_layout =
+                            Layout::read(rectangle).map(|layout| (head[16] & 1 != 0, layout));
+                    }
                 }
             }
             id::PLOT_AREA => {
@@ -665,7 +762,15 @@ pub(crate) fn read(
                 }
                 pending = Some(Owner::DataFormat);
             }
-            id::TEXT => pending = Some(Owner::Text),
+            id::TEXT => {
+                // 2.4.324: dlp, 0xA for a text that was moved.
+                let moved = u16_at(record.data, 28).is_ok_and(|flags| flags & 0xf == 0xa);
+                if let Some(block) = stack.last_mut() {
+                    block.text_checksum = u32::from(moved);
+                }
+                text_position = label_position(record.data);
+                pending = Some(Owner::Text);
+            }
             id::DEFAULT_TEXT => default_text = Some(u16_at(record.data, 0)?),
             id::FONT => {
                 // MS-XLS 2.4.123 FontX indexes chart-local FONT records in
@@ -701,6 +806,7 @@ pub(crate) fn read(
                     block.legend = Some(Legend {
                         position,
                         checksum: u32::from(((flags >> 2) ^ (flags >> 3)) & 1),
+                        layout: None,
                     });
                 }
                 pending = Some(Owner::Legend);
@@ -798,6 +904,9 @@ pub(crate) fn read(
             id::SHT_PROPS => {
                 let flags = u16_at(record.data, 0)?;
                 chart.plot_visible_only = flags & 2 != 0;
+                // The checksum of CrtLayout12A: 1 where fManPlotArea and
+                // fAlwaysAutoPlotArea are equal.
+                plot_checksum = u32::from((flags >> 3) & 1 == (flags >> 4) & 1);
             }
             id::SERIES_TEXT => {
                 let text = short_string(record.data.get(2..).unwrap_or_default())?;
@@ -1152,7 +1261,7 @@ fn finish_block(
     mut block: Block,
     chart: &mut RawChart,
     stack: &mut [Block],
-    _axis_parent: usize,
+    axis_parent: usize,
 ) -> Result<(), String> {
     verify_shape_xml(&mut block)?;
     match block.owner {
@@ -1218,17 +1327,25 @@ fn finish_block(
                 {
                     *slot = block.number_format;
                 }
-            } else if let (Some(target), Some(format)) = (block.link_target, block.number_format) {
-                chart.label_formats.insert(target, format);
+            } else if let Some(target) = block.link_target {
+                chart.label_texts.insert(
+                    target,
+                    LabelText {
+                        format: block.number_format,
+                        font: block.font,
+                        position: block.label_position,
+                    },
+                );
             }
             if block.text_link == Some(1) {
                 chart.title_font = block.font;
+                chart.title_layout = block.layout;
             }
             if let (Some(link), Some(text)) = (block.text_link, block.text.take()) {
                 match link {
                     1 => chart.title = Some(text),
                     2 | 3 | 7 => {
-                        chart.axis_titles.insert(link, text);
+                        chart.axis_titles.insert((axis_parent, link), text);
                     }
                     _ => {}
                 }

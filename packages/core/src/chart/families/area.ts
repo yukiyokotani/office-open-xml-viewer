@@ -49,9 +49,9 @@ import { categorySlotFraction, categorySlots } from '../category-slots.js';
 import { categoryLabelSkip, linedCategoryLabels, planCategoryLabels } from '../shared/category-label-plan.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar } from '../shared/style-roles.js';
-import { axisCrossingValue, categoryAxisCrossingValue, drawLineGroupDecorations } from '../shared/line-decorations.js';
+import { categoryAxisCrossingValue, drawLineGroupDecorations } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
-import { appendCurve, leavesPlot, paintWithin } from '../shared/geometry.js';
+import { appendCurve, datesLeavePlot, leavesPlot, markRect, paintWithin } from '../shared/geometry.js';
 import { dateOrder } from '../date-axis.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
 import { drawCategoryErrorBars, withPercentErrorBars } from '../shared/error-bars.js';
@@ -228,6 +228,12 @@ export function renderAreaChart(
   } = space;
   let { dataTableGap } = space;
 
+  const lineRuns = (series: ChartSeries): number[][] => classicLineRunIndices(
+    series, n, chart.dispBlanksAs, lineTopValues.has(series), pointOrder,
+    ci => isSecondarySeries(series)
+      ? hasPlaceOnAxis(lineValue(series, ci) ?? 0, sec?.logBase, secondaryAxisIsPercent)
+      : hasPlaceOnAxis(lineValue(series, ci) ?? 0, chart.valAxisLogBase, axisIsPercent),
+  );
   // A smoothed line group's automatic axis covers the curve it draws (see
   // smoothCurveExtent). On a percentStacked axis the curve goes to
   // planValueAxis, which snaps it to the percent unit.
@@ -239,11 +245,7 @@ export function renderAreaChart(
     if (!seriesPaintsSmoothedLine(chart, series, chartExSeriesFormatIndex(series, chartIndex))) {
       return null;
     }
-    return smoothCurveExtent(
-      classicLineRunIndices(series, n, chart.dispBlanksAs, lineTopValues.has(series), pointOrder)
-        .map(run => run.map(ci => lineValue(series, ci) ?? 0)),
-      logBase,
-    );
+    return smoothCurveExtent(lineRuns(series).map(run => run.map(ci => lineValue(series, ci) ?? 0)), logBase);
   };
   const secondaryCurveValues: number[] = [];
   if (sec) {
@@ -435,12 +437,7 @@ export function renderAreaChart(
     categoryAxisCrossingValue(chart, areaPlan.min, areaPlan.max, axisIsPercent),
   );
   const secondaryCategoryAxisY = sec && secScale
-    ? toYSecondary(axisCrossingValue(
-      chart.secondaryCatAxis?.crossesAt,
-      chart.secondaryCatAxis?.crosses,
-      secScale.min,
-      secScale.max,
-    ))
+    ? toYSecondary(categoryAxisCrossingValue(chart, secScale.min, secScale.max, secondaryAxisIsPercent, true))
     : primaryCategoryAxisY;
   const categoryAxisYFor = (series: ChartSeries): number =>
     isSecondarySeries(series) ? secondaryCategoryAxisY : primaryCategoryAxisY;
@@ -537,8 +534,8 @@ export function renderAreaChart(
     const smooth = s.smooth === true;
     const paintAreaSeries = (target: CanvasRenderingContext2D): void => {
       // An area beyond an authored bound ends at the plot edge (PowerPoint
-      // control export).
-      const cut = cats.some((_, ci) => leavesPlot(yOf(plottedAreaValue(areaIndex, ci)), py0, ph));
+      // control export, for dates Excel).
+      const cut = datesLeavePlot(dateAxisPlan) || cats.some((_, ci) => leavesPlot(yOf(plottedAreaValue(areaIndex, ci)), py0, ph));
       if (cut) {
         target.save();
         target.beginPath();
@@ -589,7 +586,7 @@ export function renderAreaChart(
     );
   }
 
-  const valueRows = { x, y: py0, w, h: ph };
+  const valueRows = markRect(r, { x: px0, y: py0, w: pw, h: ph }, dateAxisPlan);
   // `CT_AreaChart` includes `dropLines` through `EG_AreaChartShared`
   // (ECMA-376 Part 1, dml-chart.xsd). Office vector output establishes one
   // drop line per category, spanning the extrema of the category-axis crossing
@@ -687,7 +684,7 @@ export function renderAreaChart(
           const symbol = effectiveMarkerSymbol(s, dpt, 'circle', seriesMarkersVisible);
           if (symbol === 'none') continue;
           const px = toX(ci); const py = yOf(plottedOf(ci));
-          if (leavesPlot(py, py0, ph)) continue;
+          if (leavesPlot(py, py0, ph) || leavesPlot(px, px0, pw)) continue;
           if (resolvedMarkerDetail || pointHasMarkerDetail(dpt)) {
             const sizePt = dpt?.markerSize ?? s.markerSize ?? 5;
             const fill = markerFillColorFor(s, dpt, ci, color);
@@ -764,9 +761,7 @@ export function renderAreaChart(
     const styleIndex = chartExSeriesFormatIndex(s, chartIndex);
     const yOf = yMapFor(s);
     const varyingLinePaint = chartSeriesVariesByPoint(chart, chartIndex);
-    const overlayRuns: IndexedLinePoint[][] = classicLineRunIndices(
-      s, n, chart.dispBlanksAs, lineTopValues.has(s), pointOrder,
-    ).map(run => run.map(ci => ({ x: toX(ci), y: yOf(lineValue(s, ci) ?? 0), index: ci })));
+    const overlayRuns: IndexedLinePoint[][] = lineRuns(s).map(run => run.map(ci => ({ x: toX(ci), y: yOf(lineValue(s, ci) ?? 0), index: ci })));
     const paintOverlayLine = (target: CanvasRenderingContext2D): void => {
       if (!applyClassicStyleLine(
         target, chart, 'dataPointLine', s, undefined, styleIndex, color,
@@ -815,7 +810,7 @@ export function renderAreaChart(
         if (value == null) continue;
         const dpt = pointOverrides.get(ci);
         const symbol = effectiveMarkerSymbol(s, dpt, 'circle', seriesMarkersVisible);
-        if (symbol === 'none' || leavesPlot(yOf(plottedOf(ci)), py0, ph)) continue;
+        if (symbol === 'none' || leavesPlot(yOf(plottedOf(ci)), py0, ph) || leavesPlot(toX(ci), px0, pw)) continue;
         drawChartMarker(
           ctx, chart, s, dpt, ci, toX(ci), yOf(plottedOf(ci)), symbol, dpt?.markerSize ?? s.markerSize ?? 5,
           markerFillColorFor(s, dpt, ci, stroke),

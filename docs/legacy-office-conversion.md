@@ -249,9 +249,10 @@ reject the entire document.
 
 Tracked insertions and deletions are read with their author and date, and
 shown as for a DOCX: the default view leaves deleted content out, and
-`showTrackedChanges: true` marks it. A deleted paragraph mark, table row or
-page break keeps its paragraph, row or break in both views. The DOC format
-stores a move as a deletion and an insertion.
+`showTrackedChanges: true` marks it. Where a paragraph mark, table row, page
+break or section end is deleted, the default view joins the paragraphs or
+sections and leaves the row or break out; the other view keeps them. The DOC
+format stores a move as a deletion and an insertion.
 
 When a DOC prints its revision markup (MS-DOC `DopBase.fRMPrint`) and carries
 revision marks, the reader reports `showTrackedChanges: true` as its view
