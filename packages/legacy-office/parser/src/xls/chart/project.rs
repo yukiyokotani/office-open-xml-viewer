@@ -554,7 +554,11 @@ fn secondary_axis(
     let value = |value: Option<f64>| value.map(|value| axis_value(kind, value));
     let max = |axis: &Axis| axis.max_cross.then(|| "max".to_owned());
     let mut axes = raw.axes.iter();
-    let crossed = axes.find(|a| a.axis_group == 1 && a.kind == 1 - axis.kind);
+    // A deleted value axis states no crossing: Excel then stands the columns on
+    // the bottom, where a deleted category axis alone leaves them hanging.
+    let crossed = axes.find(|a| {
+        a.axis_group == 1 && a.kind == 1 - axis.kind && !(a.kind == 1 && axis_deleted(a))
+    });
     let line = paint(&axis.format, palette);
     let font = axis.font.and_then(|index| palette.font(raw, index));
     let [major, minor] = [0, 1].map(|index| gridlines(axis, index, palette));
@@ -1537,15 +1541,22 @@ pub(crate) fn project_bounded(
             let font = axis.font.and_then(|i| palette.font(raw, i));
             let axis_paint = paint(&axis.format, palette);
             let line_authored = axis_paint.line_hidden || axis_paint.line.is_some();
+            // Excel keeps the title of a deleted axis.
+            let title = raw.axis_titles.get(&(0, 7)).cloned();
+            let deleted = axis_deleted(axis);
+            let ticks = axis.ticks.filter(|_| !deleted);
+            let absent = if deleted { "none" } else { "out" };
             view.series_axis = Some(ChartThreeDSeriesAxis {
-                title: raw.axis_titles.get(&(0, 7)).cloned(),
-                hidden: axis_deleted(axis),
+                hidden: deleted && title.is_none(),
+                title,
                 orientation: axis.reversed.then(|| "maxMin".into()),
-                tick_label_pos: axis.ticks.map(|t| t.labels.into()),
+                tick_label_pos: ticks
+                    .map(|t| t.labels.into())
+                    .or_else(|| deleted.then(|| "none".into())),
                 tick_label_skip: axis.tick_label_skip,
                 tick_mark_skip: axis.tick_mark_skip,
-                major_tick_mark: axis.ticks.map_or("out", |t| t.major).into(),
-                minor_tick_mark: axis.ticks.map(|t| t.minor.into()),
+                major_tick_mark: ticks.map_or(absent, |t| t.major).into(),
+                minor_tick_mark: ticks.map(|t| t.minor.into()),
                 font_size_hpt: font.as_ref().map(|f| hpt(f.size_twips)),
                 font_bold: font.as_ref().map(|f| f.bold),
                 font_italic: font.as_ref().map(|f| f.italic),

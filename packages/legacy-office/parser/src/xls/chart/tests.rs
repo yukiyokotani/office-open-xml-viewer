@@ -618,8 +618,8 @@ fn chart3d_line_area_pie_and_surface_keep_their_family_and_view() {
     }
 }
 
-#[test]
-fn standard_chart3d_keeps_series_axis_ticks_title_direction_and_skips() {
+/// The series axis of a standard 3-D chart with the given records at its end.
+fn chart3d_series_axis(records: &[(u16, Vec<u8>)]) -> ooxml_common::chart::ChartThreeDSeriesAxis {
     let mut owned = bar_chart(true, None);
     let at = owned.iter().position(|r| r.0 == 0x1014).unwrap();
     let mut ticks = vec![0; 30];
@@ -639,6 +639,8 @@ fn standard_chart3d_keeps_series_axis_ticks_title_direction_and_skips() {
             record(0x1034, vec![]),
         ],
     );
+    let at = owned.iter().position(|r| r.0 == 0x101e).unwrap() + 1;
+    owned.splice(at..at, records.iter().cloned());
     let at = owned.iter().position(|r| r.0 == 0x1017).unwrap();
     owned[at].1 = u16s(&[0, 150, 0]);
     owned.insert(
@@ -647,13 +649,30 @@ fn standard_chart3d_keeps_series_axis_ticks_title_direction_and_skips() {
     );
     let raw = read(&as_records(&owned)).unwrap();
     let model = project(&raw, &palette(), &|_| None).unwrap();
-    let axis = model.three_d.unwrap().series_axis.unwrap();
+    model.three_d.unwrap().series_axis.unwrap()
+}
+
+#[test]
+fn standard_chart3d_keeps_series_axis_ticks_title_direction_and_skips() {
+    let axis = chart3d_series_axis(&[]);
     assert_eq!(axis.major_tick_mark, "in");
     assert_eq!(axis.tick_label_pos.as_deref(), Some("high"));
     assert_eq!(axis.title.as_deref(), Some("Series"));
     assert_eq!(axis.orientation.as_deref(), Some("maxMin"));
     assert_eq!(axis.tick_label_skip, Some(2));
     assert_eq!(axis.tick_mark_skip, Some(3));
+}
+
+/// Excel keeps the title of a deleted axis, but no line, ticks or labels.
+#[test]
+fn a_deleted_series_axis_keeps_its_title_only() {
+    let axis = chart3d_series_axis(&axis_line(0, 5, 0, 0x4d));
+    assert_eq!(axis.title.as_deref(), Some("Series"));
+    assert!(!axis.hidden);
+    assert!(axis.line_hidden);
+    assert_eq!(axis.major_tick_mark, "none");
+    assert_eq!(axis.minor_tick_mark, None);
+    assert_eq!(axis.tick_label_pos.as_deref(), Some("none"));
 }
 
 #[test]
@@ -1974,6 +1993,20 @@ fn the_second_axis_group_has_axes_of_its_own() {
     assert_eq!(model.val_axis_crosses, None);
     assert_eq!(model.val_axis_major_gridlines, Some(false));
     assert!(!model.val_axis_hidden && !model.cat_axis_hidden);
+}
+
+/// Excel's columns hang from the maximum where only the category axis is
+/// deleted, and stand on the bottom where the value axis is deleted too.
+#[test]
+fn a_deleted_second_value_axis_states_no_crossing() {
+    let deleted = axis_line(0, 5, 0, 0x4d);
+    let crosses = |values: &[(u16, Vec<u8>)]| {
+        let values = [&[value_range([0.0; 4], 0x1f | 0x80)], values].concat();
+        let model = second_axes_chart(&deleted, &values);
+        model.secondary_cat_axis.unwrap().crosses
+    };
+    assert_eq!(crosses(&[]).as_deref(), Some("max"));
+    assert_eq!(crosses(&deleted), None);
 }
 
 #[test]
