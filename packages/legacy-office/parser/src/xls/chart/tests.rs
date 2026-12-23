@@ -1855,3 +1855,135 @@ fn a_legend_stands_on_the_side_of_crt_layout12() {
     let stale = legend_chart(0, 2, true);
     assert_eq!(stale.legend_pos.as_deref(), Some("r"));
 }
+
+/// ValueRange with the given flags: bounds, intervals and numCross.
+fn value_range(values: [f64; 4], flags: u16) -> (u16, Vec<u8>) {
+    let mut data: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+    data.extend([0; 8]);
+    data.extend(u16s(&[flags]));
+    record(0x101f, data)
+}
+
+/// The line of an axis or its gridlines: AxisLine and LineFormat.
+fn axis_line(id: u16, lns: u16, flags: u16, icv: u16) -> [(u16, Vec<u8>); 2] {
+    [
+        record(0x1021, u16s(&[id])),
+        record(0x1007, line_format(lns, flags, icv)),
+    ]
+}
+
+/// `bar_chart` whose series hangs from a second axis group of lines with the
+/// given records in its category axis and in its value axis.
+fn second_axes_chart(
+    categories: &[(u16, Vec<u8>)],
+    values: &[(u16, Vec<u8>)],
+) -> ooxml_common::chart::ChartModel {
+    let mut owned = bar_chart(true, None);
+    let title = |link: u16, text| {
+        [
+            record(0x1025, vec![0; 32]),
+            record(0x1033, vec![]),
+            record(0x1027, u16s(&[link, 0, 0])),
+            record(0x100d, short_text(text)),
+            record(0x1034, vec![]),
+        ]
+    };
+    let axis = |kind: u16, records: &[(u16, Vec<u8>)]| {
+        let mut axis = vec![
+            record(0x101d, [u16s(&[kind]), vec![0; 16]].concat()),
+            record(0x1033, vec![]),
+        ];
+        axis.extend(records.iter().cloned());
+        axis.push(record(0x1034, vec![]));
+        axis
+    };
+    let first = [axis(0, &[]), axis(1, &[]), title(2, "First").to_vec()].concat();
+    let group = owned.iter().position(|r| r.0 == 0x1014).unwrap();
+    owned.splice(group..group, first);
+    let format = owned.iter().position(|r| r.0 == 0x1045).unwrap();
+    owned[format].1 = u16s(&[1]);
+    // Behind the group and the first AxisParent.
+    let group = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+    let mut second = vec![record(0x1041, u16s(&[1; 9])), record(0x1033, vec![])];
+    second.extend(axis(0, categories));
+    second.extend(axis(1, values));
+    second.extend(title(2, "Second"));
+    second.extend([
+        record(0x1014, [vec![0; 16], u16s(&[0, 1])].concat()),
+        record(0x1033, vec![]),
+        record(0x1018, u16s(&[0])),
+        record(0x1034, vec![]),
+        record(0x1034, vec![]),
+    ]);
+    owned.splice(group + 3..group + 3, second);
+    project_formats(&owned, &|_| None)
+}
+
+#[test]
+fn the_second_axis_group_has_axes_of_its_own() {
+    let mut ticks = vec![0; 30];
+    ticks[..3].copy_from_slice(&[1, 0, 2]);
+    let categories = [
+        &[record(0x1020, u16s(&[1, 1, 1, 1 | 2]))],
+        &axis_line(0, 5, 0, 0x4d)[..],
+    ]
+    .concat();
+    let values = [
+        &[
+            // An automatic maximum and minor interval, reversed, fMaxCross.
+            value_range([2.0, 9.0, 4.0, 1.0], 2 | 8 | 0x10 | 0x40 | 0x80),
+            record(0x104e, u16s(&[164])),
+            record(0x101e, ticks),
+        ],
+        &axis_line(0, 0, 4, 10)[..],
+        &axis_line(1, 1, 0, 10)[..],
+    ]
+    .concat();
+    let model = second_axes_chart(&categories, &values);
+    assert_eq!(model.series[0].use_secondary_axis, Some(true));
+
+    let axis = model.secondary_val_axis.unwrap();
+    assert_eq!((axis.min, axis.max), (Some(2.0), None));
+    assert_eq!((axis.major_unit, axis.minor_unit), (Some(4.0), None));
+    assert_eq!(axis.orientation.as_deref(), Some("maxMin"));
+    // It stands at the last category.
+    assert_eq!(axis.crosses.as_deref(), Some("max"));
+    assert_eq!(axis.title.as_deref(), Some("Second"));
+    assert_eq!(axis.format_code.as_deref(), Some("0.0\"x\""));
+    assert_eq!(axis.major_tick_mark, "in");
+    assert_eq!(axis.tick_label_pos.as_deref(), Some("high"));
+    assert_eq!(axis.line_color.as_deref(), Some("FF0000"));
+    assert!(axis.major_gridlines && !axis.minor_gridlines);
+    assert_eq!(axis.major_gridline_dash.as_deref(), Some("dash"));
+    assert!(!axis.hidden);
+
+    let axis = model.secondary_cat_axis.unwrap();
+    assert!(axis.hidden);
+    assert_eq!(axis.crosses.as_deref(), Some("max"));
+    assert_eq!(axis.title, None);
+
+    // The first group keeps what its own records say.
+    assert_eq!(model.val_axis_title.as_deref(), Some("First"));
+    assert_eq!((model.val_min, model.val_axis_major_unit), (None, None));
+    assert_eq!(model.val_axis_orientation, None);
+    assert_eq!(model.val_axis_crosses, None);
+    assert_eq!(model.val_axis_major_gridlines, Some(false));
+    assert!(!model.val_axis_hidden && !model.cat_axis_hidden);
+}
+
+#[test]
+fn a_chart_with_one_axis_group_has_no_second_axes() {
+    let model = category_axis_model(&[]);
+    assert_eq!(model.secondary_val_axis, None);
+    assert_eq!(model.secondary_cat_axis, None);
+}
+
+#[test]
+fn an_axis_whose_line_is_not_displayed_is_deleted() {
+    let hidden = |lns, flags| category_axis_model(&axis_line(0, lns, flags, 0x4d)).cat_axis_hidden;
+    assert!(hidden(5, 0));
+    // An axis without a line, and one with a line.
+    assert!(!hidden(5, 4));
+    assert!(!hidden(0, 0));
+    assert!(!category_axis_model(&axis_line(1, 5, 0, 0x4d)).cat_axis_hidden);
+}

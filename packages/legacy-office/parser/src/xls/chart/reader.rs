@@ -240,7 +240,8 @@ pub(crate) struct Axis {
     pub minor: Option<f64>,
     pub log: bool,
     pub reversed: bool,
-    /// CatSerRange.fMaxCross: the value axis stands at the last category.
+    /// fMaxCross of CatSerRange or ValueRange: the other axis of the group
+    /// stands at the last category or at the greatest value.
     pub max_cross: bool,
     /// LineFormat of the major and of the minor gridlines, where the axis has
     /// them (AxisLine.id 1 and 2). Their shape XML is in `format`, by the same id.
@@ -382,7 +383,7 @@ pub(crate) struct RawChart {
     pub groups: Vec<Group>,
     pub axes: Vec<Axis>,
     pub title: Option<String>,
-    pub axis_titles: BTreeMap<u16, String>,
+    pub axis_titles: BTreeMap<(usize, u16), String>,
     /// Number formats of the data label texts by (series, point), point
     /// 0xffff for the whole series (ObjectLink wLinkObj 4).
     pub label_formats: BTreeMap<(u16, u16), NumberFormat>,
@@ -1006,6 +1007,7 @@ pub(crate) fn read(
                     axis.minor = minor;
                     axis.log = flags & 0x20 != 0;
                     axis.reversed = flags & 0x40 != 0;
+                    axis.max_cross = flags & 0x80 != 0;
                 }
             }
             id::IFMT_RECORD => {
@@ -1145,7 +1147,7 @@ fn finish_block(
     mut block: Block,
     chart: &mut RawChart,
     stack: &mut [Block],
-    _axis_parent: usize,
+    axis_parent: usize,
 ) -> Result<(), String> {
     verify_shape_xml(&mut block)?;
     match block.owner {
@@ -1220,7 +1222,7 @@ fn finish_block(
                 match link {
                     1 => chart.title = Some(text),
                     2 | 3 | 7 => {
-                        chart.axis_titles.insert(link, text);
+                        chart.axis_titles.insert((axis_parent, link), text);
                     }
                     _ => {}
                 }
