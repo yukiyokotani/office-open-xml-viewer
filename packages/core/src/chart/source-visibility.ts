@@ -189,13 +189,26 @@ function applyExcelFilteredScatterAutomaticStyle(
   return styled;
 }
 
+/** A date axis has no place for a point without a date: PowerPoint and Excel
+ * drop it, and the line connects its neighbours. Without any date the categories
+ * are text (control exports chart-2332-dates2). */
+function withoutUndatedPoints(chart: ChartModel): ChartModel {
+  if (chart.catAxisIsDate !== true) return chart;
+  const undated = chart.categories.map(category => category.trim() === '');
+  if (!undated.includes(true)) return chart;
+  if (!undated.includes(false)) return { ...chart, catAxisIsDate: false };
+  // Text among the dates makes a text axis, which keeps every point.
+  if (chart.categories.some(category => !Number.isFinite(Number(category)))) return chart;
+  return withoutSourcePoints(chart, undated, false);
+}
+
 /**
  * Apply ECMA-376 §21.2.2.146 once, before any chart-family extent, stacking,
  * trendline, error-bar, or label work. Hosts only contribute aligned source
  * visibility facts; this shared step owns their rendering semantics.
  */
 export function applyPlotVisibleOnly(chart: ChartModel): ChartModel {
-  if (chart.plotVisibleOnly !== true) return chart;
+  if (chart.plotVisibleOnly !== true) return withoutUndatedPoints(chart);
 
   if (isScatterLike(chart)) {
     const keptSeriesIndices: number[] = [];
@@ -226,13 +239,20 @@ export function applyPlotVisibleOnly(chart: ChartModel): ChartModel {
     };
   }
 
+  return withoutUndatedPoints(withoutSourcePoints(chart, chart.categorySourceHidden, true));
+}
+
+/** `hidden` marks shared categories; `ownPoints` also applies the masks of the series. */
+function withoutSourcePoints(
+  chart: ChartModel, hidden: readonly boolean[] | null | undefined, ownPoints: boolean,
+): ChartModel {
   const globalPointCount = Math.max(
     chart.categories.length,
     ...(chart.categoryLevels?.map(level => level.length) ?? []),
     ...chart.series.map(pointCount),
   );
-  const categoryPlan = chart.categorySourceHidden
-    ? makeVisibilityPlan(chart.categorySourceHidden, globalPointCount)
+  const categoryPlan = hidden
+    ? makeVisibilityPlan(hidden, globalPointCount)
     : null;
   // The chart-level category mask describes the shared list from the
   // first series. A distinct list on the other axis has different source rows.
@@ -250,9 +270,9 @@ export function applyPlotVisibleOnly(chart: ChartModel): ChartModel {
       && groups?.[seriesIndex]?.categoryAxis === distinctCategoryAxis;
     const plan = onDistinctAxis ? null : categoryPlan;
     const categoryFiltered = plan ? applyPlanToSeries(source, plan) : source;
-    if (plan?.keep.length === 0 || allSourcePointsHidden(categoryFiltered)) return [];
+    if (plan?.keep.length === 0 || (ownPoints && allSourcePointsHidden(categoryFiltered))) return [];
     keptSeriesIndices.push(seriesIndex);
-    return [suppressHiddenSeriesPoints(categoryFiltered)];
+    return [ownPoints ? suppressHiddenSeriesPoints(categoryFiltered) : categoryFiltered];
   });
   const plotGroups = projectPlotGroups(chart, keptSeriesIndices);
   if (!categoryPlan) return { ...chart, series, plotGroups };

@@ -1107,7 +1107,11 @@ impl Reader<'_> {
                 ("y", false) => {
                     model.val_axis_hidden = !visible;
                     model.val_axis_line_hidden = paint.line_hidden;
-                    model.val_axis_line_color = paint.line;
+                    // On every spoke of a radar chart; the shared renderer draws
+                    // none for a line without a color, which is black here.
+                    model.val_axis_line_color = paint
+                        .line
+                        .or_else(|| (primary == "radar").then(|| "000000".into()));
                     model.val_axis_line_width_emu = paint.line_width;
                     model.val_axis_major_tick_mark = major_tick;
                     model.val_axis_minor_tick_mark = Some(minor_tick);
@@ -1607,7 +1611,9 @@ impl Reader<'_> {
         let font = self.font(chain);
         let separator = get_element(chain, "chart:chart:label-separator")
             .and_then(|e| e.get("#text"))
-            .cloned();
+            .cloned()
+            // ODF names no default; LibreOffice writes a space.
+            .or_else(|| Some(" ".to_owned()));
         let format_code = if get(chain, "chart:chart:link-data-style-to-source") == Some("true") {
             self.source_format(values_address)
         } else {
@@ -1667,6 +1673,7 @@ impl Reader<'_> {
             font_italic: font.italic,
             font_face: font.face,
             separator,
+            category_first: true,
             format_code,
             format_divisors,
             format_locales,
@@ -2193,6 +2200,8 @@ mod tests {
         let model = read("plain");
         let labels = model.series[0].series_data_labels.as_ref().unwrap();
         assert_eq!(labels.percent_format_code.as_deref(), Some("0%"));
+        assert_eq!(labels.separator.as_deref(), Some(" "));
+        assert!(labels.category_first);
     }
 
     #[test]
@@ -2372,6 +2381,24 @@ mod tests {
                 own.then_some(true),
                 "{plot}, {series}"
             );
+        }
+    }
+
+    #[test]
+    fn the_value_axis_of_a_radar_chart_has_a_line_without_a_color() {
+        for (class, color) in [
+            ("radar", Some("000000")),
+            ("filled-radar", Some("000000")),
+            ("line", None),
+        ] {
+            let body = format!(
+                r##"<chart:chart chart:class="chart:{class}"><chart:plot-area><chart:axis chart:dimension="y"/><chart:series chart:values-cell-range-address="local-table.B2:.B3"/></chart:plot-area>{LOCAL}</chart:chart>"##
+            );
+            let model = read_chart_document(&chart(&body, ""), None, Some(&Fixed))
+                .unwrap()
+                .unwrap();
+            assert_eq!(model.val_axis_line_color.as_deref(), color, "{class}");
+            assert!(!model.val_axis_line_hidden);
         }
     }
 

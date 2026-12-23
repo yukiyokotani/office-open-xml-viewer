@@ -844,10 +844,10 @@ pub(super) fn parse_classic_impl(
     // category/value pair in its axId list (CT_BarChart etc. axId), and Excel
     // draws the group whose pair holds the primary (non-right) value axis on the
     // primary category axis, in either XML order of the axes (observed in Excel
-    // 365). The pairing is adopted only when every group agrees with it and the
-    // secondary category axis is deleted; a visible second axis on the same side
-    // has its own label row, which no painter lays out, so it stays ambiguous,
-    // as do two same-side date axes.
+    // 365). The pairing is adopted only when every group agrees with it. A
+    // visible second axis takes the row below the first one, or the top with
+    // crosses="max" (PowerPoint control chart-2332-trend3). Two same-side date
+    // axes stay ambiguous.
     let paired_category_axes = (|| {
         if is_scatter_axes || !combo_scatter_axis_ids.is_empty() {
             return None;
@@ -923,8 +923,7 @@ pub(super) fn parse_classic_impl(
                         .filter(|other| ax_id_of(other) == id)
                         .count()
                         == 1
-            })
-            && axis_is_deleted(secondary))
+            }))
         .then_some((primary, secondary))
     })();
     let real_cat_ax = paired_category_axes

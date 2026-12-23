@@ -1057,6 +1057,49 @@ fn formatted_chart(axis_formats: [Option<u16>; 2]) -> Vec<(u16, Vec<u8>)> {
     owned
 }
 
+#[test]
+fn radar_keeps_the_gridlines_and_the_value_axis_line() {
+    let model = |group: u16, line: Vec<u8>, grid: bool| {
+        let mut owned = formatted_chart([None, None]);
+        for record in owned.iter_mut().filter(|r| r.0 == 0x1017) {
+            *record = (group, u16s(&[0, 0, 0]));
+        }
+        let axes: Vec<usize> = (0..owned.len()).filter(|i| owned[*i].0 == 0x101d).collect();
+        let mut value = vec![record(0x1021, u16s(&[0])), record(0x1007, line)];
+        if grid {
+            value.extend([
+                record(0x1021, u16s(&[1])),
+                record(0x1007, line_format(0, 0, 8)),
+            ]);
+        }
+        owned.splice(axes[1] + 2..axes[1] + 2, value);
+        let spokes = [
+            record(0x1021, u16s(&[1])),
+            record(0x1007, line_format(0, 0, 8)),
+        ];
+        owned.splice(axes[0] + 2..axes[0] + 2, spokes);
+        let model = project_formats(&owned, &|_| None);
+        (
+            model.cat_axis_major_gridlines,
+            model.val_axis_major_gridlines,
+            model.val_axis_line_color,
+            model.val_axis_line_hidden,
+        )
+    };
+    let black = || Some("000000".to_string());
+    for group in [0x103e, 0x1040] {
+        let red = model(group, line_format(0, 4, 10), false);
+        assert_eq!(red, (Some(true), Some(false), Some("FF0000".into()), false));
+        // An automatic line is drawn black, on every spoke.
+        let automatic = model(group, line_format(0, 5, 8), true);
+        assert_eq!(automatic, (Some(true), Some(true), black(), false));
+        assert!(model(group, line_format(5, 0, 8), false).3);
+    }
+    // Other charts keep the lines of the shared renderer.
+    let bar = model(0x1017, line_format(0, 4, 10), true);
+    assert_eq!(bar, (None, None, None, false));
+}
+
 /// Set fUnlinkedIfmt and ifmt of the series' BRAI for `part`.
 fn set_part_format(owned: &mut [(u16, Vec<u8>)], part: u8, unlinked: bool, ifmt: u16) {
     let brai = owned

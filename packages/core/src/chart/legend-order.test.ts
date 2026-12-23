@@ -112,8 +112,18 @@ describe('order of the legend entries', () => {
     expect(order(chart)).toBe('X Y');
   });
 
-  it('leaves 3-D charts, which are not measured, in file order', () => {
-    const threeD = { rotX: 15, rotY: 20, rAngAx: true } as unknown as ChartModel['threeD'];
+  const threeD = { rotX: 15, rotY: 20, rAngAx: true } as unknown as ChartModel['threeD'];
+
+  it.each([...COLUMN, ...ROW])('lists clustered horizontal 3-D bars at %s as they stand', legendPos => {
+    const bars = (over: Partial<ChartModel>, grouping?: string) => order(
+      model([{ kind: 'bar', dir: 'bar', names: 'STU', grouping }], { threeD, legendPos, ...over }), renderSimpleThreeDChart,
+    );
+    expect(bars({})).toBe(REVERSED);
+    expect(bars({ catAxisOrientation: 'maxMin' })).toBe(FILE);
+    expect(bars({}, 'stacked')).toBe(FILE);
+  });
+
+  it('leaves other 3-D charts, which are not measured, in file order', () => {
     const chart = model([{ kind: 'bar', grouping: 'stacked', names: 'STU' }], { threeD });
     expect(order(chart, renderSimpleThreeDChart)).toBe(FILE);
   });

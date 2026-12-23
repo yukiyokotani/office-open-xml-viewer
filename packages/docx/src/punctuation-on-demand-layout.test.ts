@@ -259,11 +259,25 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
     expect(texts[0]).toBe(`${'甲'.repeat(19)}1111）`);
   });
 
+  it('hangs the last mark after a number and compresses the marks before it', () => {
+    // Windows controls (mode 14): 甲乙12、」 is 40pt without its 」.
+    const first = (text: string, bandPt: number) => {
+      const node = layout(paragraph(run10(text), { bandPt, jc: 'left', pPr: '<w:autoSpaceDN w:val="0"/>' }), '', settings('compressPunctuation', 14))[0]!
+        .layers.body.find((item) => item.kind === 'paragraph');
+      if (node?.kind !== 'paragraph') throw new Error('no paragraph');
+      return node.lines[0]!.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join('');
+    };
+    expect(first('甲乙12、」丙', 41)).toBe('甲乙12、」');
+    expect(first('甲乙12、」丙', 39)).toBe('甲乙12、」');
+    expect(first('甲乙12、」丙', 34)).toBe('甲乙');
+  });
+
   it('breaks a joined unit the marks cannot admit at its hyphen', () => {
     // a abc-def）） in an 89pt band: the whole unit overflows by more than
-    // its marks can give, so the line ends at the hyphen.
+    // its marks can give, so the line ends at the hyphen. overflowPunct off:
+    // the last ） hangs otherwise.
     const lead = run('a ').replace('<w:sz w:val="40"/>', '<w:sz w:val="16"/>');
-    const body = paragraph(lead + run('abc-def') + run('）', 'ja-JP', '<w:b/>') + run('）'), { bandPt: 89 });
+    const body = paragraph(lead + run('abc-def') + run('）', 'ja-JP', '<w:b/>') + run('）'), { bandPt: 89, pPr: '<w:overflowPunct w:val="0"/>' });
     const node = layout(body, '', settings())[0]!.layers.body.find((item) => item.kind === 'paragraph');
     if (node?.kind !== 'paragraph') throw new Error('no paragraph');
     const texts = node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join(''));
@@ -273,9 +287,10 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
   it('admits a joined unit by the pieces it measured, not their whole segments', () => {
     // 1111 and ） (joined across a kerning seam) overflow a 216pt band by
     // more than the room of the one mark inside the unit; the 、 later in
-    // the segment of ） are not on the candidate line.
+    // the segment of ） are not on the candidate line. overflowPunct off: ）
+    // hangs otherwise.
     const node = layout(paragraph(run10(`${'甲'.repeat(19)}1111`)
-      + run10('）乙、乙、乙、乙、乙、乙', '<w:kern w:val="2"/>'), { bandPt: 216 }), '', settings())[0]!
+      + run10('）乙、乙、乙、乙、乙、乙', '<w:kern w:val="2"/>'), { bandPt: 216, pPr: '<w:overflowPunct w:val="0"/>' }), '', settings())[0]!
       .layers.body.find((item) => item.kind === 'paragraph');
     if (node?.kind !== 'paragraph') throw new Error('no paragraph');
     const texts = node.lines.map((line) => line.placements.map((piece) => piece.kind === 'text' ? piece.text : '').join(''));

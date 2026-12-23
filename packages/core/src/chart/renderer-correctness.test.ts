@@ -13,6 +13,7 @@ import type {
   ChartModel,
   ChartRect,
   ChartSeries,
+  ChartSeriesDataLabels,
   ChartThreeDPictureOptions,
 } from '../types/chart';
 import {
@@ -5962,7 +5963,7 @@ describe('classic 3-D compatibility projection', () => {
         },
       })],
     }), RECT, 1);
-    const label = rec.texts.find(text => text.text === 'Category Series');
+    const label = rec.texts.find(text => text.text === 'Series, Category');
     expect(label?.fillStyle).toBe('#FF0000');
     expect(rec.paintEvents.some(event =>
       event.kind === 'stroke' && event.strokeStyle === '#00FF00'
@@ -8385,19 +8386,56 @@ describe('bar point styles, clustered order, and stacked labels', () => {
     expect(rec.rects.map(rect => rect.fs.toUpperCase())).toEqual(['#000000', '#1696D2']);
   });
 
-  it('places series order zero above later series in a horizontal clustered bar', () => {
+  // Word, PowerPoint and Excel control exports.
+  it.each([
+    ['from the bottom up', 'minMax', ['#C00000', '#00B050', '#0070C0']],
+    ['from the top down with reversed categories', 'maxMin', ['#0070C0', '#00B050', '#C00000']],
+  ] as const)('stands the series of clustered horizontal bars %s', (_name, catAxisOrientation, expected) => {
     const rec = recordingCtx();
     renderChart(rec.ctx, baseModel({
-      chartType: 'clusteredBarH',
-      categories: ['Black'],
-      series: [
-        series({ name: 'Trust fund depleted', color: '1696D2', values: [16.2] }),
-        series({ name: 'Scheduled benefits', color: '000000', values: [9.9] }),
-      ],
+      chartType: 'clusteredBarH', categories: ['A'], catAxisOrientation,
+      series: ['0070C0', '00B050', 'C00000'].map((color, index) => series({ color, values: [index + 1] })),
     }), RECT, 1);
 
     const topToBottom = [...rec.rects].sort((a, b) => a.y - b.y);
-    expect(topToBottom.map(rect => rect.fs.toUpperCase())).toEqual(['#1696D2', '#000000']);
+    expect(topToBottom.map(rect => rect.fs.toUpperCase())).toEqual(expected);
+  });
+
+  it.each([
+    ['minMax', ['63', '62', '61', 'B', '53', '52', '51', 'A']],
+    ['maxMin', ['51', '52', '53', 'A', '61', '62', '63', 'B']],
+  ] as const)('stands clustered horizontal 3-D bars and their categories as 2-D ones (%s)', (catAxisOrientation, expected) => {
+    const draw = (threeD?: ChartModel['threeD']) => {
+      const rec = segRecordingCtx();
+      const chart = baseModel({
+        chartType: 'clusteredBarH', categories: ['A', 'B'], catAxisOrientation, showDataLabels: true, threeD,
+        series: [51, 52, 53].map(value => series({ values: [value, value + 10] })),
+      });
+      if (threeD) renderSimpleThreeDChart(rec.ctx, chart, RECT, 1); else renderChart(rec.ctx, chart, RECT, 1);
+      const y = (text: string) => rec.texts.find(entry => entry.text === text)!.y;
+      const down = (texts: readonly string[]) => [...texts].sort((p, q) => y(p) - y(q));
+      return { labels: down(expected.filter(text => text.length > 1)), categories: down(['A', 'B']) };
+    };
+    const wanted = {
+      labels: expected.filter(text => text.length > 1), categories: expected.filter(text => text.length === 1),
+    };
+    expect(draw()).toEqual(wanted);
+    expect(draw({ rotationX: 15, rotationY: 20, rightAngleAxes: true } as unknown as ChartModel['threeD'])).toEqual(wanted);
+  });
+
+  it('keeps error bars on their clustered horizontal bars', () => {
+    const rec = segRecordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'clusteredBarH', categories: ['A', 'B'], showDataLabels: true,
+      series: [51, 52].map((value, index) => series({
+        values: [value, value + 10],
+        errBars: [{ dir: 'x', barType: 'plus', plus: [5, 5], minus: [], noEndCap: true, color: index ? '222222' : '111111' }],
+      })),
+    }), RECT, 1);
+    for (const [label, color] of [['51', '#111111'], ['52', '#222222'], ['61', '#111111'], ['62', '#222222']]) {
+      const y = rec.texts.find(entry => entry.text === label)!.y;
+      expect(rec.segs.some(seg => seg.ss === color && Math.abs(seg.y1 - y) < 0.5)).toBe(true);
+    }
   });
 
   it('uses series dLbls and centers their values inside a stacked bar by default', () => {
@@ -13828,6 +13866,25 @@ describe('data table under a reversed category axis (§21.2.2.130)', () => {
     const reversed = columns('maxMin');
     expect(reversed).toEqual([...forward].reverse());
   });
+
+  // Word, PowerPoint and Excel control exports.
+  it.each([
+    ['clusteredBarH', 'minMax', ['S2', 'S1', 'S0'], ['A', 'B']],
+    ['clusteredBarH', 'maxMin', ['S0', 'S1', 'S2'], ['B', 'A']],
+    ['stackedBarH', 'minMax', ['S0', 'S1', 'S2'], ['A', 'B']],
+    ['stackedBarHPct', 'minMax', ['S0', 'S1', 'S2'], ['A', 'B']],
+  ])('%s with %s categories: orders the rows as the legend and the columns by the axis', (chartType, catAxisOrientation, rows, columns) => {
+    const rec = segRecordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType, categories: ['A', 'B'], catAxisOrientation,
+      dataTable: { showHorizontalBorder: true, showVerticalBorder: true, showOutline: true, showKeys: false },
+      series: [0, 1, 2].map(index => series({ name: `S${index}`, values: [41 + index, 51 + index] })),
+    }), RECT, 1);
+    const at = (text: string) => rec.texts.find(entry => entry.text === text)!;
+    expect(['S0', 'S1', 'S2'].sort((a, b) => at(a).y - at(b).y)).toEqual(rows);
+    const byColumn = { A: '41', B: '51' } as Record<string, string>;
+    expect(['A', 'B'].sort((a, b) => at(byColumn[a]).x - at(byColumn[b]).x)).toEqual(columns);
+  });
 });
 
 describe('CH9 — scatter error-bar cap geometry (§21.2.2.20)', () => {
@@ -17260,8 +17317,29 @@ describe('CH8 — pie / doughnut geometry', () => {
       })],
     }), RECT, 1);
     const texts = rec.fontTexts.map(t => t.text);
-    // "Alpha 30%" etc. — category name and percent joined.
-    expect(texts.some(t => t.includes('Alpha') && t.includes('30%'))).toBe(true);
+    // The two alone stand on separate lines (§21.2.2.166).
+    expect(texts).toEqual(expect.arrayContaining(['Alpha', '30%']));
+  });
+
+  it.each([[undefined], [91440]])('draws the labels of a doughnut that are wider or higher than its ring, inset %s', (inset) => {
+    // Office centers them on the ring, wrapped at a fifth of the chart's width;
+    // `c:dLblPos` does not exist here.
+    const rec = ringRecordingCtx();
+    const rect = { x: 0, y: 0, w: 600, h: 300 };
+    renderChart(rec.ctx, pieModel({
+      chartType: 'doughnut', holeSize: 90,
+      series: [series({
+        name: 'S', categories: ['A category with a long name', 'Beta'], values: [30, 45],
+        seriesDataLabels: {
+          showVal: false, showCatName: true, showSerName: false, showPercent: true,
+          ...(inset ? { textBodyAuthored: true, textLInsEmu: inset, textRInsEmu: inset } : {}),
+        },
+      })],
+    }), rect, 1);
+    const lines = rec.fontTexts.map(t => t.text.trim());
+    expect(lines).toEqual(expect.arrayContaining(['40%', 'Beta', '60%']));
+    expect(lines).not.toContain('A category with a long name');
+    expect(lines.join(' ')).toContain('A category with a long name');
   });
 
   it('rich pie dLbls honor the authored separator and value-cache format', () => {
@@ -18735,7 +18813,7 @@ describe('radar value-axis planning', () => {
     expect(radar({ catAxisLabelAlignment: null }).texts).toEqual(rec.texts);
   });
 
-  it.each([[576, 336], [480, 288], [360, 216], [300, 260], [240, 240], [220, 200]])(
+  it.each([[576, 336], [480, 288], [360, 216], [300, 260], [240, 240], [220, 220]])(
     'wraps category labels that do not fit beside a %i x %i chart and loses none of their text', (w, h) => {
       const categories = ['Communication', 'Problem solving', 'Leadership', 'Technical skills', 'Teamwork', '計画\u3000がくしゅう'];
       const rec = recordingCtx();
@@ -18752,7 +18830,7 @@ describe('radar value-axis planning', () => {
     ['an inner plot that is the ring', 480, 288, { layoutTarget: 'inner', x: 0.27, y: 0.15, w: 0.42, h: 0.7 }],
     ['an inner plot at the left side', 480, 288, { layoutTarget: 'inner', x: 0, y: 0.15, w: 0.42, h: 0.7 }],
     ['an inner plot at the right side', 480, 288, { layoutTarget: 'inner', x: 0.58, y: 0.15, w: 0.42, h: 0.7 }],
-    ['a small outer plot', 480, 288, { layoutTarget: 'outer', x: 0.27, y: 0.15, w: 0.42, h: 0.7 }],
+    ['a small outer plot', 480, 288, { layoutTarget: 'outer', x: 0.1, y: 0.15, w: 0.8, h: 0.7 }],
     ['a small automatic plot', 240, 240, null],
   ])('keeps words whole and inside the chart beside %s', (_name, w, h, layout) => {
     const categories = ['Quality', 'Problem solving', 'Planning', 'Team', 'Tech skills', 'Leading'];
@@ -18780,7 +18858,8 @@ describe('radar value-axis planning', () => {
         chartType: 'radar', radarStyle: 'standard', showLegend: false, valAxisHidden: true,
         categories: ['a', name, 'c', name], series: [series({ name: 'S', values: [1, 2, 3, 4] })],
         catAxisLabelAlignment: 'ctr', catAxisFontSizeHpt: 900,
-      }), { x: 0, y: 0, w: 320, h: 240 }, 4 / 3);
+        plotAreaManualLayout: { layoutTarget: 'outer', xMode: 'edge', yMode: 'edge', x: 0.25, y: 0.25, w: 0.5, h: 0.5 },
+      }), { x: 0, y: 0, w: 300, h: 240 }, 4 / 3);
       return rec.texts.filter(text => name.split(' ').includes(text.text));
     };
     const [oneRight, oneLeft] = label('b');
@@ -18801,6 +18880,7 @@ describe('radar value-axis planning', () => {
         chartType: 'radar', radarStyle: 'standard', showLegend: false, valAxisHidden: true,
         categories: [name, 'b', name, 'd'], series: [series({ name: 'S', values: [1, 2, 3, 4] })],
         catAxisLabelAlignment: 'ctr', catAxisFontSizeHpt: 900,
+        plotAreaManualLayout: { layoutTarget: 'inner', xMode: 'edge', yMode: 'edge', x: 0.25, y: 0.25, w: 0.5, h: 0.5 },
       }), RECT, 1);
       return rec.texts.filter(text => text.text !== 'b' && text.text !== 'd').map(text => text.y);
     };
@@ -18812,26 +18892,167 @@ describe('radar value-axis planning', () => {
     expect(wrapped[3]).toBeGreaterThan(bottom);
   });
 
-  it('draws the spokes only where the value axis has a line', () => {
-    const spokes = (valAxisLineHidden: boolean) => {
-      const styles: string[] = [];
-      const rec = recordingCtx();
-      const ctx = new Proxy(rec.ctx, {
-        get: (target, key) => {
-          const value = Reflect.get(target, key) as unknown;
-          if (key === 'stroke') return () => { styles.push(String(target.strokeStyle)); };
-          return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-        },
-        set: (target, key, value) => Reflect.set(target, key, value),
-      });
-      renderChart(ctx, baseModel({
+  it('draws the spokes as category gridlines and as an authored value axis with ticks', () => {
+    const lines = (options: Partial<ChartModel>) => {
+      const rec = strokedPolylineCtx();
+      renderChart(rec.ctx, baseModel({
         chartType: 'radar', radarStyle: 'standard', showLegend: false, categories: ['A', 'B', 'C'],
-        series: [series({ name: 'S', values: [1, 2, 3] })], valAxisLineHidden,
+        series: [series({ name: 'S', values: [1, 2, 3] })], valMax: 3, valAxisMajorUnit: 1,
+        valAxisMajorGridlines: false, valAxisMajorTickMark: 'cross', catAxisGridlineColor: '123456',
+        classicChartStyleRoles: { valueAxis: { lineColors: ['ABCDEF'], linePaintAuthored: true } }, ...options,
       }), RECT, 1);
-      return styles.filter(style => style === '#bbb').length;
+      const count = (color: string) => rec.strokes.filter(stroke => stroke.ss === color).length;
+      return [count('#123456'), count('#654321'), count('#ABCDEF')];
     };
-    expect(spokes(false)).toBe(3);
-    expect(spokes(true)).toBe(0);
+    const axis = { valAxisLineColor: '654321', valAxisLinePaintAuthored: true };
+    expect(lines({})).toEqual([0, 0, 0]);
+    expect(lines({ catAxisMajorGridlines: true })).toEqual([3, 0, 0]);
+    // Three spokes with three ticks each.
+    expect(lines(axis)).toEqual([0, 12, 0]);
+    expect(lines({ ...axis, valAxisLineHidden: true })).toEqual([0, 0, 0]);
+    expect(lines({ ...axis, valAxisHidden: true })).toEqual([0, 0, 0]);
+  });
+
+  // The rings of PDFs of Word for Windows with 10 pt Arial. The fourth size stands
+  // for 250 pt there, as a line of this context is 10 pt high, not 11.2.
+  it.each([
+    [120, 216, {}, [0, 1, 2, 3]],
+    [200, 216, {}, [0, 0.5, 1, 1.5, 2, 2.5, 3]],
+    [360, 108, {}, [0, 1, 2, 3]],
+    [360, 225, { values: [5, 2, 1] }, [0, 1, 2, 3, 4, 5]],
+    [360, 216, { values: [95, 103, 99] }, [90, 92, 94, 96, 98, 100, 102, 104]],
+    [360, 216, { values: [-1, -5, -3] }, [-5, -4, -3, -2, -1, 0]],
+    [360, 216, { values: [0, 0, 0] }, [0, 0.2, 0.4, 0.6, 0.8, 1]],
+    [360, 216, { valMax: 100, values: [40, 20, 10] }, [0, 20, 40, 60, 80, 100]],
+    [360, 216, { valMin: 1 }, [1, 1.5, 2, 2.5, 3]],
+  ])('labels the rings of a %i x %i pt chart with %o as Word does', (w, h, options, rings) => {
+    const { values = [3, 2, 1], ...axis } = options as { values?: number[]; valMin?: number; valMax?: number };
+    const rec = recordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'radar', radarStyle: 'standard', showLegend: false, categories: ['A', 'B', 'C'],
+      series: [series({ name: 'S', values })], catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000,
+      ...axis,
+    }), { x: 0, y: 0, w, h }, 1);
+    expect(rec.texts.filter(text => !/[A-Z]/.test(text.text)).map(text => +text.text)).toEqual(rings);
+  });
+
+  it('gives the automatic ring the room that its widest and its highest label leave', () => {
+    const radius = (w: number, categories: string[]) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard', showLegend: false, categories,
+        series: [series({ name: 'S', values: [3, 2, 1, 2] })], catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000,
+      }), { x: 0, y: 0, w, h: 216 }, 1);
+      const y = (value: string) => rec.texts.find(text => text.text === value)!.y;
+      return y('0') - y('3');
+    };
+    const measure = (text: string) => {
+      const { ctx } = recordingCtx();
+      ctx.font = '10px sans-serif';
+      return ctx.measureText(text).width;
+    };
+    const wide = radius(300, ['A', 'B', 'C', 'D']);
+    expect(wide).toBeCloseTo(radius(360, ['A', 'B', 'C', 'D']), 6);
+    // A line of 10 pt text takes the ascent and descent of its font.
+    for (const at of [0, 1]) {
+      const names = ['A', 'B', 'C', 'D'];
+      names[at] = 'A\nB';
+      expect(wide - radius(300, names)).toBeCloseTo(10, 6);
+    }
+    const narrow = radius(140, ['A', 'B', 'C', 'D']);
+    expect(narrow).toBeLessThan(wide);
+    expect(narrow - radius(140, ['AAA', 'B', 'C', 'D'])).toBeCloseTo(measure('AAA') - measure('A'), 6);
+  });
+
+  // The rule comes from PDFs of Word for Windows (98 charts with long names).
+  it('wraps, shortens and shrinks for long names, and draws them over the title where Word does', () => {
+    const name = 'Research and development';
+    const draw = (h: number, categories: string[], title: string | null = null) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard', showLegend: false, categories, title, titleFontSizeHpt: 1000,
+        series: [series({ name: 'S', values: categories.map(() => 3) })], valMax: 3, valAxisMajorUnit: 3,
+        catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000,
+      }), { x: 0, y: 0, w: 160, h }, 1);
+      const y = (value: string) => rec.texts.find(text => text.text === value)!.y;
+      const lines = rec.texts.filter(text => !['0', '3', 'B', 'C', 'D', 'E', title].includes(text.text));
+      return { radius: y('0') - y('3'), lines, titleY: title ? y(title) : 0 };
+    };
+    const names = [name, 'B', 'C', 'D', 'E'];
+    // Where three lines leave the ring half of the room, it makes room for them.
+    const high = draw(260, names);
+    expect(high.lines.length).toBeGreaterThan(2);
+    expect(high.lines[0].y).toBeGreaterThan(0);
+    // On a low chart it keeps the height for one line. The others stand over
+    // the title, and the last one with room ends with an ellipsis.
+    const low = draw(130, names, 'Title');
+    expect(low.radius).toBeCloseTo(draw(130, ['A', 'B', 'C', 'D', 'E'], 'Title').radius, 6);
+    expect(low.lines.length).toBeLessThan(high.lines.length);
+    expect(low.lines.at(-1)!.text).toMatch(/\w\u2026$/);
+    expect(low.lines[0].y).toBeLessThan(low.titleY + 10);
+  });
+
+  // PDFs of Word, PowerPoint and Excel for Windows.
+  it('centers data labels on the spoke, a fifth of the radius outside the point', () => {
+    const draw = (options: Partial<ChartModel>, own: Partial<ChartSeries> = {}) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', showLegend: false, categories: ['A', 'B', 'C', 'D'],
+        series: [series({ name: 'S', values: [2, 1, null, 0], valFormatCode: '0"x"', ...own })],
+        valMin: 0, valMax: 4, valAxisMajorUnit: 4, catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000, ...options,
+      }), RECT, 1);
+      const y = (value: string) => rec.texts.find(text => text.text === value)!.y;
+      const radius = y('0') - y('4');
+      return {
+        texts: rec.texts.map(text => text.text),
+        at: (value: string) => {
+          const text = rec.texts.find(entry => entry.text === value)!;
+          return [(text.x - RECT.w / 2) / radius, (y('0') - text.y) / radius, text.align];
+        },
+      };
+    };
+    const labels = (over: Partial<ChartSeriesDataLabels> = {}): ChartSeriesDataLabels => (
+      { showVal: true, showCatName: false, showSerName: false, showPercent: false, formatCode: '0"x"', ...over });
+    const near = (actual: unknown[], x: number, y: number) => {
+      expect(actual[0]).toBeCloseTo(x, 2);
+      expect(actual[1]).toBeCloseTo(y, 2);
+      expect(actual[2]).toBe('center');
+    };
+    for (const radarStyle of ['standard', 'marker', 'filled']) {
+      for (const chart of [
+        draw({ radarStyle, showDataLabels: true }),
+        draw({ radarStyle }, { seriesDataLabels: labels() }),
+        // A radar chart has no label position.
+        draw({ radarStyle }, { seriesDataLabels: labels({ position: 'outEnd', fontSizeHpt: 2000 }) }),
+      ]) {
+        near(chart.at('2x'), 0, 0.7);
+        near(chart.at('1x'), 0.45, 0);
+        near(chart.at('0x'), -0.2, 0);
+        expect(chart.texts.filter(text => text.endsWith('x'))).toHaveLength(3);
+      }
+    }
+    const composed = draw({}, {
+      seriesDataLabels: labels({ showCatName: true, showSerName: true, separator: '; ' }),
+      dataLabelOverrides: [{ idx: 0, text: '', deleted: true }, { idx: 1, text: 'Own text' }],
+    }).texts;
+    expect(composed.some(text => text.split('; ').sort().join() === '0x,D,S')).toBe(true);
+    expect(composed).toContain('Own text');
+    expect(composed.some(text => text.includes('2x'))).toBe(false);
+    // Office separates the parts with a comma where the file names nothing.
+    expect(draw({}, { seriesDataLabels: labels({ showCatName: true }) }).texts).toContain('A, 2x');
+    expect(draw({}).texts.some(text => text.endsWith('x'))).toBe(false);
+  });
+
+  it('draws values above the maximum beyond the ring and cuts them at its square', () => {
+    const rec = strokedPolylineCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'radar', radarStyle: 'standard', showLegend: false, categories: ['A', 'B', 'C', 'D'],
+      series: [series({ values: [12, 8, 8, 8], lineColor: '123456' })],
+      valMin: 0, valMax: 8, valAxisMajorUnit: 8, valAxisMajorGridlines: false,
+    }), RECT, 1);
+    const points = rec.strokes.find(stroke => stroke.ss === '#123456')!.points;
+    const centerY = points[1].y;
+    expect(centerY - points[0].y).toBeCloseTo(1.5 * (points[2].y - centerY), 6);
   });
 
   it('honors the authored inner plot-area layout', () => {
@@ -19326,7 +19547,7 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
 
     expect(rec.paintEvents).toContainEqual({ kind: 'stroke', strokeStyle: '#404040' });
     expect(rec.paintEvents).toContainEqual({ kind: 'stroke', strokeStyle: '#FF0000' });
-    expect(rec.texts.map(text => text.text)).toContain('y = 12.8571x + 86.6667');
+    expect(rec.texts.map(text => text.text)).toContain('y = 12.857x + 86.667');
     expect(rec.texts.map(text => text.text)).toContain('Monthly Revenue');
     expect(rec.texts.map(text => text.text)).toContain('Linear (Monthly Revenue)');
   });
@@ -19945,7 +20166,7 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
     expect(hidden.segs).toEqual(without.segs);
   });
 
-  it('aligns automatic equation blocks to one plot-relative column while following endpoint height', () => {
+  it('ends automatic equation blocks beside the end of the line and follows its height', () => {
     const renderLabels = (values: number[]) => {
       const rec = recordingCtx();
       renderChart(rec.ctx, lineWithTrend({
@@ -19956,11 +20177,11 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
     };
     const positive = renderLabels([1, 3, 5, 7]);
     const negative = renderLabels([7, 5, 3, 1]);
-    expect(positive[0].x + (positive[0].width ?? 0)).toBe(
-      negative[0].x + (negative[0].width ?? 0),
-    );
+    // Centred lines of a block of which the longest ends at one place.
+    const end = (texts: typeof positive): number => texts[0].x + (texts[0].width ?? 0) / 2;
+    expect(end(positive)).toBeCloseTo(end(negative), 6);
     expect(positive.map(text => text.y)).not.toEqual(negative.map(text => text.y));
-    expect(positive.map(text => text.text)).toEqual(['y = 2x + 1', 'R² = 1']);
+    expect(positive.map(text => text.text)).toEqual(['y = 2x - 1', 'R² = 1']);
     expect(positive).toHaveLength(2);
     for (const text of [...positive, ...negative]) {
       expect(text.x).toBeGreaterThanOrEqual(RECT.x);
@@ -20035,7 +20256,7 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
   });
 
   it.each([
-    { flags: { dispEq: true }, expected: ['y = 2x + 1'] },
+    { flags: { dispEq: true }, expected: ['y = 2x - 1'] },
     { flags: { dispRSqr: true }, expected: ['R² = 1'] },
   ])('renders $expected without coupling text calculation to placement', ({ flags, expected }) => {
     const rec = recordingCtx();
@@ -20052,7 +20273,7 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
       trendLines: [{ trendlineType: 'linear', dispEq: true, dispRSqr: true, labelFormatCode: '0.00' }],
     }), RECT, 1);
     expect(rec.texts.map(text => text.text)).toEqual(expect.arrayContaining([
-      'y = 2.00x + 1.00',
+      'y = 2.00x - 1.00',
       'R² = 1.00',
     ]));
   });
@@ -20067,7 +20288,7 @@ describe('CH6-follow — series trendlines (commit 3)', () => {
       }],
     }), RECT, 1);
     expect(rec.texts.map(text => text.text)).toEqual(expect.arrayContaining([
-      'y = 200.0%x + 100.0%',
+      'y = 200.0%x - 100.0%',
       'R² = 100.0%',
     ]));
   });

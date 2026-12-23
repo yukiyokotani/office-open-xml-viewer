@@ -29,21 +29,25 @@ describe('automatic trendline label placement', () => {
     })).toEqual({ x: 40, y: 60, w: 100, h: 30, automatic: false });
   });
 
-  it('uses the Office automatic column and follows only the fitted endpoint height', () => {
-    expect(placeTrendlineLabel(CHART, PLOT, 90, 30, 10, null, { x: 220, y: 180 }))
-      .toEqual({ x: 185, y: 152.5, w: 90, h: 30, automatic: true });
-    expect(placeTrendlineLabel(CHART, PLOT, 90, 30, 10, null, { x: 999, y: -10 }))
-      .toEqual({ x: 185, y: 40, w: 90, h: 30, automatic: true });
+  const beside = (x: number, y: number, w = 90, h = 30) =>
+    placeTrendlineLabel(CHART, PLOT, w, h, 10, null, { x, y }, { right: 9, y: 7 });
+
+  it('ends before the end of the line and is centred on it', () => {
+    expect(beside(220, 180)).toEqual({ x: 121, y: 165, w: 90, h: 30, automatic: true });
   });
 
-  it.each([{ width: 55 }, { width: 90 }, { width: 140 }])(
-    'keeps the measured block right edge at 75% of plot width ($width px)',
-    ({ width }) => {
-      const placed = placeTrendlineLabel(CHART, PLOT, width, 24, 8, null, { x: 999, y: 120 });
-      expect((placed?.x ?? 0) + (placed?.w ?? 0)).toBe(PLOT.x + PLOT.w * 0.75);
-      expect((placed?.y ?? 0) + (placed?.h ?? 0)).toBe(122);
-    },
-  );
+  it('keeps off the top and bottom of the plot, not its sides', () => {
+    expect(beside(320, 41)).toMatchObject({ x: 221, y: 47 });
+    expect(beside(320, 239)).toMatchObject({ x: 221, y: 203 });
+    expect(beside(120, 180)).toMatchObject({ x: 21 });
+  });
+
+  it('stays inside the chart', () => {
+    expect(beside(60, 180)).toMatchObject({ x: 0, w: 90 });
+    expect(beside(900, 180)).toMatchObject({ x: 310, w: 90 });
+    expect(beside(300, 180, 900)).toMatchObject({ x: 0, w: 400 });
+    expect(beside(300, 180, 90, 400)).toMatchObject({ y: 47, h: 400 });
+  });
 
   it.each([
     { x: 10, y: 20, w: 600, h: 120 },
