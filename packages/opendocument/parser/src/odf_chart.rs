@@ -25,8 +25,8 @@ use crate::ods_number::{DataStyles, FormatCode};
 use crate::package::OdfPackage;
 use crate::xml::{self, NS_OFFICE, NS_TABLE, NS_TEXT};
 use ooxml_common::chart::{
-    canonical_chart_type, ChartDataPointOverride, ChartModel, ChartSeries, ChartSeriesDataLabels,
-    ChartThreeD,
+    canonical_chart_type, ChartDataPointOverride, ChartModel, ChartPlotGroup, ChartSeries,
+    ChartSeriesDataLabels, ChartThreeD,
 };
 use std::collections::HashMap;
 
@@ -1615,7 +1615,11 @@ impl Reader<'_> {
         };
         // Combinations are carried per series (`series_type`,
         // `use_secondary_axis`), which the renderer's classic path draws on
-        // the shared category axis.
+        // the shared category axis, and per group where that path would leave
+        // series out.
+        if model.three_d.is_none() && !fits_one_group(primary, &series_models) {
+            model.plot_groups = Some(plot_groups(primary, model, &mut series_models));
+        }
         if primary == "stock" {
             model.stock_hi_low_lines = Some(true);
             if get(plot_chain, "chart:chart:japanese-candle-stick") == Some("true") {
@@ -1910,6 +1914,88 @@ fn smooth(kind: &str, series: &[&Style], (class, plot): (&str, &[&Style])) -> Op
     }
 }
 
+/// Whether the renderer draws every series of a chart without plot groups: the
+/// column painter takes areas and lines too, the line painter lines only, the
+/// area painter lines and the areas before them.
+fn fits_one_group(primary: &str, series: &[ChartSeries]) -> bool {
+    let is = |s: &ChartSeries, kind: &str| s.series_type.as_deref() == Some(kind);
+    if !series
+        .iter()
+        .all(|s| is(s, "bar") || is(s, "line") || is(s, "area"))
+    {
+        return true;
+    }
+    match primary {
+        "line" => series.iter().all(|s| is(s, "line")),
+        "area" => series
+            .iter()
+            .skip_while(|s| is(s, "area"))
+            .all(|s| is(s, "line")),
+        _ => true,
+    }
+}
+
+/// One plot group for each run of series of one class on one value axis.
+/// LibreOffice stacks the series of the chart's own class only (its PDFs of
+/// stacked mixed charts).
+fn plot_groups(
+    primary: &str,
+    model: &ChartModel,
+    series: &mut [ChartSeries],
+) -> Vec<ChartPlotGroup> {
+    let percent = model.chart_type.ends_with("Pct");
+    let stacked = model.chart_type.starts_with("stacked");
+    let mut groups: Vec<ChartPlotGroup> = Vec::new();
+    for (index, series) in series.iter_mut().enumerate() {
+        let kind = series.series_type.clone().unwrap_or_default();
+        let axis = if series.use_secondary_axis == Some(true) {
+            "secondary"
+        } else {
+            "primary"
+        };
+        let bar = kind == "bar";
+        let grouping = if percent {
+            "percentStacked"
+        } else if stacked && kind == primary {
+            "stacked"
+        } else if bar {
+            "clustered"
+        } else {
+            "standard"
+        };
+        if bar {
+            series.bar_group_grouping = Some(grouping.into());
+            series.bar_group_gap_width = model.bar_gap_width;
+            series.bar_group_overlap = model.bar_overlap;
+        }
+        match groups.last_mut() {
+            Some(group) if group.kind == kind && group.value_axis == axis => {
+                group.series_count += 1;
+            }
+            _ => groups.push(ChartPlotGroup {
+                kind,
+                series_start: index,
+                series_count: 1,
+                category_axis: "primary".into(),
+                value_axis: axis.into(),
+                series_axis: "none".into(),
+                axis_ids: None,
+                grouping: Some(grouping.into()),
+                bar_direction: bar.then(|| "col".into()),
+                scatter_style: None,
+                radar_style: None,
+                vary_colors: None,
+                gap_width: None,
+                overlap: None,
+                bubble_scale: None,
+                bubble_size_represents: None,
+                show_negative_bubbles: None,
+            }),
+        }
+    }
+    groups
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2060,6 +2146,81 @@ mod tests {
         assert_eq!(
             read_chart_document(&chart(&points, ""), None, None).err(),
             Some(chart_limit("chart point"))
+        );
+    }
+
+    #[test]
+    fn series_the_class_of_the_chart_leaves_out_get_plot_groups() {
+        let read = |class: &str, props: &str, series: &str| {
+            let mut body = format!(
+                r##"<chart:chart chart:class="chart:{class}"><chart:plot-area chart:style-name="P"><chart:axis chart:dimension="y" chart:name="y1"/><chart:axis chart:dimension="y" chart:name="y2"/>"##
+            );
+            for series in series.split(' ') {
+                let (kind, axis) = match series.strip_suffix('2') {
+                    Some(kind) => (kind, "y2"),
+                    None => (series, "y1"),
+                };
+                body += &format!(
+                    r##"<chart:series chart:class="chart:{kind}" chart:attached-axis="{axis}" chart:values-cell-range-address="local-table.B2:.B3"/>"##
+                );
+            }
+            body += &format!("</chart:plot-area>{LOCAL}</chart:chart>");
+            let styles = format!(
+                r##"<style:style style:name="P" style:family="chart"><style:chart-properties {props}/></style:style>"##
+            );
+            read_chart_document(&chart(&body, &styles), None, None)
+                .unwrap()
+                .unwrap()
+        };
+        let groups = |class: &str, props: &str, series: &str| {
+            let groups = read(class, props, series).plot_groups?;
+            let text = groups.iter().map(|g| {
+                format!(
+                    "{}@{}+{} {} {}",
+                    g.kind,
+                    g.series_start,
+                    g.series_count,
+                    g.value_axis,
+                    g.grouping.as_deref().unwrap_or("")
+                )
+            });
+            Some(text.collect::<Vec<_>>().join(", "))
+        };
+        // Every series of these is drawn without groups.
+        for (class, series) in [
+            ("line", "line line2"),
+            ("area", "area area2"),
+            ("area", "area area line"),
+            ("bar", "bar area line area2"),
+            ("circle", "circle bar"),
+        ] {
+            assert_eq!(groups(class, "", series), None, "{class}: {series}");
+        }
+        let three_d = r##"chart:three-dimensional="true""##;
+        assert_eq!(groups("line", three_d, "line area"), None);
+        assert_eq!(
+            groups("line", "", "line area area2").unwrap(),
+            "line@0+1 primary standard, area@1+1 primary standard, area@2+1 secondary standard"
+        );
+        assert_eq!(
+            groups("area", "", "area line area").unwrap(),
+            "area@0+1 primary standard, line@1+1 primary standard, area@2+1 primary standard"
+        );
+        // Only the class of the chart is stacked.
+        let stacked = r##"chart:stacked="true""##;
+        assert_eq!(
+            groups("area", stacked, "area area bar bar line").unwrap(),
+            "area@0+2 primary stacked, bar@2+2 primary clustered, line@4+1 primary standard"
+        );
+        let model = read("area", stacked, "area bar");
+        assert_eq!(
+            model.series[1].bar_group_grouping.as_deref(),
+            Some("clustered")
+        );
+        let percentage = r##"chart:percentage="true""##;
+        assert_eq!(
+            groups("line", percentage, "line bar").unwrap(),
+            "line@0+1 primary percentStacked, bar@1+1 primary percentStacked"
         );
     }
 
