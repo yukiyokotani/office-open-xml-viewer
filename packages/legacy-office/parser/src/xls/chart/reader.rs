@@ -407,6 +407,32 @@ pub(crate) enum Cached {
     Text(String),
 }
 
+/// The Text of a data label.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct LabelText {
+    pub format: Option<NumberFormat>,
+    pub font: Option<u16>,
+    /// Text.dlp as ST_DLblPos, `None` for the default of the chart type.
+    pub position: Option<&'static str>,
+}
+
+/// Text.dlp (MS-XLS 2.4.324). 0 is the default of the chart type. 0xA is a
+/// label moved by the user from there, by an offset that is not read.
+fn label_position(data: &[u8]) -> Option<&'static str> {
+    Some(match data.get(28)? & 0xf {
+        1 => "outEnd",
+        2 => "inEnd",
+        3 => "ctr",
+        4 => "inBase",
+        5 => "t",
+        6 => "b",
+        7 => "l",
+        8 => "r",
+        9 => "bestFit",
+        _ => return None,
+    })
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct RawChart {
     pub series: Vec<Series>,
@@ -416,9 +442,9 @@ pub(crate) struct RawChart {
     /// The place of a moved title: CrtLayout12 of its Text.
     pub title_layout: Option<Layout>,
     pub axis_titles: BTreeMap<(usize, u16), String>,
-    /// Number formats of the data label texts by (series, point), point
-    /// 0xffff for the whole series (ObjectLink wLinkObj 4).
-    pub label_formats: BTreeMap<(u16, u16), NumberFormat>,
+    /// Data label texts by (series, point), point 0xffff for the whole series
+    /// (ObjectLink wLinkObj 4).
+    pub label_texts: BTreeMap<(u16, u16), LabelText>,
     pub chart_format: Option<Format>,
     pub plot_format: Option<Format>,
     pub plot_visible_only: bool,
@@ -459,6 +485,7 @@ struct Block {
     /// ObjectLink wLinkVar1 and wLinkVar2.
     link_target: Option<(u16, u16)>,
     number_format: Option<NumberFormat>,
+    label_position: Option<&'static str>,
     text: Option<String>,
     /// The checksum of CrtLayout12 (2.4.66) for a Text. While one opens, its
     /// parent holds the part of the Text record.
@@ -482,6 +509,7 @@ impl Block {
             text_link: None,
             link_target: None,
             number_format: None,
+            label_position: None,
             text: None,
             text_checksum: 0,
             layout: None,
@@ -593,6 +621,7 @@ pub(crate) fn read(
     let mut axis_parent_seen = false;
     let mut cache_index: Option<u16> = None;
     let mut default_text = None;
+    let mut text_position = None;
     let mut text_bytes = 0usize;
     let mut index = 1usize;
     while index < records.len() {
@@ -611,6 +640,7 @@ pub(crate) fn read(
                 let mut block = Block::new(owner);
                 if owner == Owner::Text {
                     block.default_text = std::mem::take(&mut default_text);
+                    block.label_position = std::mem::take(&mut text_position);
                 }
                 // The record that opens a block was read into its parent; move
                 // the element it describes into the new block.
@@ -738,6 +768,7 @@ pub(crate) fn read(
                 if let Some(block) = stack.last_mut() {
                     block.text_checksum = u32::from(moved);
                 }
+                text_position = label_position(record.data);
                 pending = Some(Owner::Text);
             }
             id::DEFAULT_TEXT => default_text = Some(u16_at(record.data, 0)?),
@@ -1296,8 +1327,15 @@ fn finish_block(
                 {
                     *slot = block.number_format;
                 }
-            } else if let (Some(target), Some(format)) = (block.link_target, block.number_format) {
-                chart.label_formats.insert(target, format);
+            } else if let Some(target) = block.link_target {
+                chart.label_texts.insert(
+                    target,
+                    LabelText {
+                        format: block.number_format,
+                        font: block.font,
+                        position: block.label_position,
+                    },
+                );
             }
             if block.text_link == Some(1) {
                 chart.title_font = block.font;
