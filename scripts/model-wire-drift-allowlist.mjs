@@ -188,6 +188,7 @@ export const MODEL_WIRE_DRIFT_ALLOWLIST = {
     'DocumentSettings(ts DocSettings).__physicalSectionParity: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__plainTableRowPagination: missing-in-ts': 'internal channel',
     'DocumentSettings(ts DocSettings).__wholeHeaderFooterStories: missing-in-ts': 'internal channel',
+    'DocumentSettings(ts DocSettings).__wpJustification: missing-in-ts': 'internal channel',
     'FieldRun<type=field>.__typographyAcquisition: missing-in-ts': 'internal channel',
     'FramePr.__anchorLock: missing-in-ts': 'internal channel',
     'FramePr.__wAutomatic: missing-in-ts': 'internal channel',

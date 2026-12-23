@@ -854,6 +854,13 @@ pub struct DocumentSettings {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub east_asian_default_font: bool,
+    /// ECMA-376 Part 4 §14.8.3.56 `w:compat` / `w:wpJustification`: Word
+    /// narrows the text of a line to take a further word.
+    #[serde(
+        rename = "__wpJustification",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub wp_justification: bool,
 }
 
 /// Single track-changes event extracted from a body revision wrapper.

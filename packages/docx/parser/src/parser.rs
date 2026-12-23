@@ -5558,6 +5558,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
     let do_not_use_indent_as_numbering_tab_stop = compat_bool("doNotUseIndentAsNumberingTabStop");
     let no_tab_hang_ind = compat_bool("noTabHangInd");
     let split_pg_break_and_para_mark = compat_bool("splitPgBreakAndParaMark");
+    let wp_justification = compat_bool("wpJustification") == Some(true);
 
     // ECMA-376 §22.1.2.30 `m:mathPr/m:defJc@m:val` — document-wide default math
     // justification (math namespace, bare `val` fallback).
@@ -5592,6 +5593,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         && ww11_indent_rules.is_none()
         && do_not_use_indent_as_numbering_tab_stop.is_none()
         && no_tab_hang_ind.is_none()
+        && !wp_justification
         && compatibility_mode.is_none()
     {
         return None;
@@ -5629,6 +5631,7 @@ fn parse_document_settings(settings_xml: &str) -> Option<crate::types::DocumentS
         libre_office_no_external_leading: false,
         plain_table_row_pagination: false,
         east_asian_default_font: false,
+        wp_justification,
     })
 }
 
@@ -24642,6 +24645,19 @@ mod math_jc_tests {
             Some(false)
         );
         assert!(parse("").is_none());
+    }
+
+    // Part 4 §14.8.3.56 alone keeps the settings; switched off it says nothing.
+    #[test]
+    fn settings_wp_justification_surfaces() {
+        let parse = |element: &str| {
+            parse_document_settings(&format!(
+                r#"<w:settings xmlns:w="{W_NS}"><w:compat>{element}</w:compat></w:settings>"#
+            ))
+        };
+        assert!(parse("<w:wpJustification/>").unwrap().wp_justification);
+        assert!(parse(r#"<w:wpJustification w:val="0"/>"#).is_none());
+        assert!(!parse("<w:useFELayout/>").unwrap().wp_justification);
     }
 
     #[test]
