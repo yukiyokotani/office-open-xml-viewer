@@ -252,11 +252,11 @@ export function measureParagraph(
     readonly uniformRubyAdvancePt?: number;
   },
 ): MeasuredParagraph {
-  const compat = compatOf(environment);
   const grid = paragraphGrid(context);
-  if (compat.snapToCharsCellsFillWidth && !context.baseRtl && grid.type === 'snapToChars' && grid.characterPitchPt) {
+  if (context.characterGrid.cellsFillWidth && !placement.noWrap && grid.characterPitchPt) {
     grid.characterPitchPt = wordSnapToCharsCellPt(placement.availableWidthPt, grid.characterPitchPt);
   }
+  const compat = compatOf(environment);
   const rightGridAdjustmentPt = paragraphGridRightAdjustmentPt(
     context,
     placement.availableWidthPt,
