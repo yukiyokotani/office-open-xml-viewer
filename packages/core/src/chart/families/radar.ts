@@ -35,13 +35,13 @@ import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js'
 import { drawAxisTick, valGridStroke, valMinorGridStroke, valAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, axisLabelPx, axisLabelAscentPx, axisLabelBox, OFFSET_AXIS_PADDING, catLabelsVisible, wrapMeasuredText, drawCatMajorGridlines, catGridStroke } from '../shared/axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
+import { elideToWidth } from '../text-elide.js';
 import { drawChartMarker } from '../shared/markers.js';
-import { clamp, dashPatternForPreset } from '../shared/geometry.js';
+import { clamp, dashPatternForPreset, paintWithin } from '../shared/geometry.js';
 import { paintClassicDataPointPath } from '../shared/chartex-style.js';
 
-/** The part of the width beside the legend that a line of a category label may
- * take. PDFs of Word for Windows bound it: 34.4 to 36.7 pt of 160 pt, 54.5 to
- * 55.6 pt of 240 pt at labels of 10 and 14 pt alike, 76 to 91 pt of 360 pt. */
+/** The part of the width of the chart that a line of a category label may always
+ * take under a manual layout (PDFs of Word for Windows). */
 const RADAR_LABEL_WIDTH_FRACTION = 0.228;
 
 /**
@@ -49,13 +49,15 @@ const RADAR_LABEL_WIDTH_FRACTION = 0.228;
  * besides the category labels: these pt, and a quarter of a line of label text.
  * `bare` is the space of a chart without labels. ECMA-376 leaves the automatic
  * layout to the application (§21.2.2.88). Measured in PDFs of Word for Windows,
- * charts 120 to 360 pt wide and 90 to 360 pt high with labels of 8 to 20 pt:
- * the widest line and the highest line count, wherever they stand.
+ * charts 100 to 360 pt wide and 90 to 360 pt high with labels of 8 to 20 pt.
  */
 const RADAR_SPACE_PT = { side: 3.3, end: 1, bare: 6.2 };
 /** The automatic plot area stands this far inside the room beside title and
  * legend (the same PDFs). */
 const RADAR_AUTOMATIC_MARGIN_PT = 4.8;
+/** The labels leave the ring half of the height between center and margin, less
+ * these pt (the same PDFs). */
+const RADAR_HALF_RING_PT = 0.7;
 /** From a vertex to its category label, along the spoke. */
 const RADAR_LABEL_GAP_PT = 3.5;
 
@@ -141,7 +143,6 @@ export function renderRadarChart(
     : cats.map(cat => formatCategoryLabelText((cat ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catsNumeric, chart.regionalFormat));
   const radarCatLineHeightPx = axisLabelLineHeightPx(radarCatFontPx);
   const radarCatLinePx = (axisLabelBox(ctx, chart, 'cat')?.height ?? 1) * radarCatFontPx;
-  // A label longer than its room wraps there and loses no text.
   const labelLines = (label: (typeof radarLabels)[number], maxPx: number): string[] => (
     measureAuthoredTextWidth(ctx, label.text) <= maxPx
       ? authoredTextLines(label.text)
@@ -150,26 +151,48 @@ export function renderRadarChart(
   const linesWidth = (lines: readonly string[]): number => (
     Math.max(0, ...lines.map(line => ctx.measureText(line).width))
   );
+  // Word ends the last line that has room with an ellipsis, after a whole word
+  // where the line has one.
+  const cutLines = (lines: string[], count: number, maxPx: number): string[] => {
+    if (lines.length <= count) return lines;
+    let last = lines[count - 1].trimEnd();
+    while (/\s/.test(last) && ctx.measureText(`${last}\u2026`).width > maxPx) last = last.replace(/\s+\S*$/, '');
+    return [...lines.slice(0, count - 1), elideToWidth(ctx, `${last}\u2026`, maxPx)];
+  };
   ctx.font = radarCatFont;
-  const outerLines = hasExplicitInnerSize
-    ? null : radarLabels.map(label => labelLines(label, pw * RADAR_LABEL_WIDTH_FRACTION));
+  let outerLines: string[][] | null = null;
   let rd = halfPlot;
-  if (outerLines) {
+  if (!hasExplicitInnerSize) {
     let side = RADAR_SPACE_PT.bare * ptToPx;
     let end = side;
-    if (outerLines.length > 0) {
+    const roomX = pw / 2 - margin;
+    const roomY = ph / 2 - margin;
+    let ringY = roomY - end;
+    if (radarLabels.length > 0) {
       const extra = radarCatLinePx / 4 + radialLabelOffset - RADAR_LABEL_GAP_PT * ptToPx;
-      const lineCount = outerLines.reduce((count, lines) => Math.max(count, lines.length), 1);
-      side = RADAR_SPACE_PT.side * ptToPx + extra
-        + outerLines.reduce((width, lines) => Math.max(width, linesWidth(lines)), 0);
-      end = RADAR_SPACE_PT.end * ptToPx + extra + radarCatLinePx + (lineCount - 1) * radarCatLineHeightPx;
+      side = RADAR_SPACE_PT.side * ptToPx + extra;
+      end = RADAR_SPACE_PT.end * ptToPx + extra;
+      // How Word for Windows shares the room, from PDFs of 240 radar charts,
+      // 100 to 360 pt wide and 90 to 260 pt high, with 3 to 12 categories. A
+      // label may take half of the width beside the center. The height of the
+      // ring is chosen first, for labels of two thirds of that width; where
+      // their lines leave it less than half of the room, for one line: the other
+      // lines of a top or bottom label then run over the title or out of the
+      // chart, in Word too.
+      const labelPx = (roomX - (authoredSize ? ptToPx : side)) / 2 + 0.15 * ptToPx;
+      const lineCount = radarLabels.reduce(
+        (count, label) => Math.max(count, labelLines(label, labelPx * 4 / 3).length), 1);
+      const half = roomY / 2 - RADAR_HALF_RING_PT * ptToPx;
+      ringY = roomY - end - lineCount * radarCatLinePx;
+      if (ringY < half) ringY = Math.max(half, roomY - end - radarCatLinePx);
+      // The labels of one side share the height of the ring. Word's lines are up
+      // to 3 % higher than ascent and descent, by a line gap that a canvas does
+      // not give.
+      const maxLines = Math.max(1, Math.floor(4 * ringY / (n * radarCatLinePx) - 0.08));
+      outerLines = radarLabels.map(label => cutLines(labelLines(label, labelPx), maxLines, labelPx));
+      side += outerLines.reduce((widest, lines) => Math.max(widest, linesWidth(lines)), 0);
     }
-    // Very long or large labels leave half of the room to the ring, less 1.3 pt
-    // (the same PDFs); the rest of them stands over it or outside the plot.
-    rd = Math.max(
-      Math.min(pw / 2 - side, ph / 2 - end) - margin,
-      (halfPlot - margin) / 2 - 1.3 * ptToPx, 0,
-    );
+    rd = Math.max(Math.min(roomX - side, ringY), 0);
   }
 
   let dataMin = Infinity;
@@ -187,10 +210,12 @@ export function renderRadarChart(
   const valLinePt = (axisLabelBox(ctx, chart, 'val')?.height ?? 1) * valAxPx / ptToPx;
   // The rule for the major unit of the cartesian axes, on half of the plot area
   // instead of the spoke: in the PDFs long category names shorten the ring but
-  // not the unit. The lines of all intervals need 9.4 pt less than that half;
-  // the shared rule asks for 12. Without labels Word takes a unit for five rings.
+  // not the unit. Each interval needs its line and 1 pt, and all of them 3.5 pt
+  // more; the shared rule asks for 12. Without labels Word takes a unit for
+  // five rings.
   const showsValues = !chart.valAxisHidden && chart.valAxisTickLabelPos !== 'none';
-  const unitLengthPt = showsValues ? (halfPlot - margin) / ptToPx + 2.6 : 5 * valLinePt + 12;
+  const intervalPt = valLinePt + 1;
+  const unitLengthPt = showsValues ? (halfPlot - margin) / ptToPx + 8.5 : 5 * intervalPt + 12;
   const radarAxisPlan = planNumericValueAxis({
     dataMin,
     dataMax,
@@ -198,7 +223,7 @@ export function renderRadarChart(
     explicitMax: chart.valMax,
     axisLenPt: unitLengthPt,
     axisOrientation: 'vertical',
-    labelLinePt: valLinePt,
+    labelLinePt: intervalPt,
     offsetPadding: OFFSET_AXIS_PADDING,
     outerPadding: 0,
     majorUnit: chart.valAxisMajorUnit,
@@ -314,7 +339,8 @@ export function renderRadarChart(
   // beyond it, with twice the smaller side for each line. Where the ring leaves
   // no room (a plot at the side of the chart), the label keeps the minimum width
   // and moves inwards, over the ring, instead of standing one letter per line.
-  radarLabels.forEach((label, i) => {
+  // Word cuts the labels at the edge of the chart.
+  paintWithin(ctx, r, () => radarLabels.forEach((label, i) => {
     const a = spoke(i);
     const lx = cx2 + Math.cos(a) * (rd + radialLabelOffset);
     const ly = cy2 + Math.sin(a) * (rd + radialLabelOffset);
@@ -341,7 +367,7 @@ export function renderRadarChart(
       ? Math.sign(Math.sin(a)) * (radarCatLinePx + (lines.length - 1) * radarCatLineHeightPx) / 2
       : 0;
     fillSideLabelLines(ctx, lines, anchorX, ly + outward, side, radarCatLineHeightPx);
-  });
+  }));
 
   // ECMA-376 §21.2.3.10 c:radarStyle — "filled" closes the polygon with a
   // translucent area fill; "standard" / "marker" (and default) draw the

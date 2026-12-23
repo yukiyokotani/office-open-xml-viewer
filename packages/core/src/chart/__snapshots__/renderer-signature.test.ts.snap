@@ -2448,6 +2448,10 @@ fillText "4" 293.75,93.607 fs=#555 font=16.2px sans-serif al=right bl=middle
 fillText "5" 293.75,63.99 fs=#555 font=16.2px sans-serif al=right bl=middle
 set font=11px sans-serif
 set fillStyle=#444
+save
+beginPath
+rect 12,20,640,360
+clip
 set textAlign=center
 fillText "A" 309.95,54.815 fs=#444 font=11px sans-serif al=center bl=middle
 set textAlign=left
@@ -2456,6 +2460,7 @@ fillText "C" 399.1523,334.8514 fs=#444 font=11px sans-serif al=left bl=middle
 set textAlign=right
 fillText "D" 220.7477,334.8514 fs=#444 font=11px sans-serif al=right bl=middle
 fillText "E" 165.6177,165.1786 fs=#444 font=11px sans-serif al=right bl=middle
+restore
 beginPath
 moveTo 309.95,93.607
 lineTo 394.4523,184.6185

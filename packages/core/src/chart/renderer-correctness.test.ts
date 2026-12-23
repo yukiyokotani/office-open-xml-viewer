@@ -18735,7 +18735,7 @@ describe('radar value-axis planning', () => {
     expect(radar({ catAxisLabelAlignment: null }).texts).toEqual(rec.texts);
   });
 
-  it.each([[576, 336], [480, 288], [360, 216], [300, 260], [240, 240], [220, 200]])(
+  it.each([[576, 336], [480, 288], [360, 216], [300, 260], [240, 240], [220, 220]])(
     'wraps category labels that do not fit beside a %i x %i chart and loses none of their text', (w, h) => {
       const categories = ['Communication', 'Problem solving', 'Leadership', 'Technical skills', 'Teamwork', '計画\u3000がくしゅう'];
       const rec = recordingCtx();
@@ -18875,15 +18875,43 @@ describe('radar value-axis planning', () => {
     };
     const wide = radius(300, ['A', 'B', 'C', 'D']);
     expect(wide).toBeCloseTo(radius(360, ['A', 'B', 'C', 'D']), 6);
-    // The lines of 10 pt text stand 12 pt apart.
+    // A line of 10 pt text takes the ascent and descent of its font.
     for (const at of [0, 1]) {
       const names = ['A', 'B', 'C', 'D'];
       names[at] = 'A\nB';
-      expect(wide - radius(300, names)).toBeCloseTo(12, 6);
+      expect(wide - radius(300, names)).toBeCloseTo(10, 6);
     }
     const narrow = radius(140, ['A', 'B', 'C', 'D']);
     expect(narrow).toBeLessThan(wide);
     expect(narrow - radius(140, ['AAA', 'B', 'C', 'D'])).toBeCloseTo(measure('AAA') - measure('A'), 6);
+  });
+
+  // The rule comes from PDFs of Word for Windows (98 charts with long names).
+  it('wraps, shortens and shrinks for long names, and draws them over the title where Word does', () => {
+    const name = 'Research and development';
+    const draw = (h: number, categories: string[], title: string | null = null) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard', showLegend: false, categories, title, titleFontSizeHpt: 1000,
+        series: [series({ name: 'S', values: categories.map(() => 3) })], valMax: 3, valAxisMajorUnit: 3,
+        catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000,
+      }), { x: 0, y: 0, w: 160, h }, 1);
+      const y = (value: string) => rec.texts.find(text => text.text === value)!.y;
+      const lines = rec.texts.filter(text => !['0', '3', 'B', 'C', 'D', 'E', title].includes(text.text));
+      return { radius: y('0') - y('3'), lines, titleY: title ? y(title) : 0 };
+    };
+    const names = [name, 'B', 'C', 'D', 'E'];
+    // Where three lines leave the ring half of the room, it makes room for them.
+    const high = draw(260, names);
+    expect(high.lines.length).toBeGreaterThan(2);
+    expect(high.lines[0].y).toBeGreaterThan(0);
+    // On a low chart it keeps the height for one line. The others stand over
+    // the title, and the last one with room ends with an ellipsis.
+    const low = draw(130, names, 'Title');
+    expect(low.radius).toBeCloseTo(draw(130, ['A', 'B', 'C', 'D', 'E'], 'Title').radius, 6);
+    expect(low.lines.length).toBeLessThan(high.lines.length);
+    expect(low.lines.at(-1)!.text).toMatch(/\w\u2026$/);
+    expect(low.lines[0].y).toBeLessThan(low.titleY + 10);
   });
 
   it('draws values above the maximum beyond the ring and cuts them at its square', () => {
