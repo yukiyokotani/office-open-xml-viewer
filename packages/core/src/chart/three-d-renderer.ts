@@ -26,7 +26,7 @@ import { dataLabelIsDeleted } from './data-label-style.js';
 
 import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 import { pptxPresetDashArray } from '../draw/dash.js';
-import { percentAxisFormatCode } from './shared/axis.js';
+import { clusteredBarsRunUp, percentAxisFormatCode } from './shared/axis.js';
 import { finiteDataExtent, planNumericValueAxis, type NumericValueAxisPlan } from './axis-scale.js';
 import { chartFormatSections, formatCategoryLabel, formatChartValWithCode, localizedCategoryText } from './chart-number-format.js';
 import {
@@ -1719,6 +1719,7 @@ function titleAndPlot(
   const legendLabels = rawLegendLabels.flatMap((label, index) =>
     legendOverrides.get(index)?.deleted === true ? [] : [{ label, index }]
   );
+  if (clusteredBarsRunUp(chart)) legendLabels.reverse();
   const legendStyles = legendLabels.map(entry =>
     threeDLegendTextStyle(chart, legendOverrides.get(entry.index), ptToPx)
   );
@@ -2370,6 +2371,7 @@ function simpleLegend(
   const entries = rawEntries.filter(entry =>
     legendOverrides.get(entry.sourceIndex)?.deleted !== true
   );
+  if (clusteredBarsRunUp(chart)) entries.reverse();
   const canReuseMeasure = measured != null
     && measured.labels.length === entries.length
     && measured.labels.every((label, index) => label === entries[index].label);
@@ -3354,7 +3356,9 @@ function renderCartesian(
   const percentScales = percent
     ? planThreeDPercentCategoryScales(chart, categoryCount)
     : undefined;
-  const categoryReversed = chart.catAxisOrientation === 'maxMin';
+  // Fractions run down the plot of horizontal bars, whose categories run up it
+  // unless the axis is reversed (Word, PowerPoint and Excel exports).
+  const categoryReversed = (chart.catAxisOrientation === 'maxMin') !== horizontal;
   const categoryBetween = chart.catAxisCrossBetween === 'between';
   const dispBlanks = chart.dispBlanksAs ?? 'gap';
   const logarithmic = chart.valAxisLogBase != null
@@ -3507,7 +3511,7 @@ function renderCartesian(
       const clusterSlot = planThreeDBarClusterSlot(
         interval,
         gapWidth,
-        depthArranged ? 0 : seriesIndex,
+        depthArranged ? 0 : clusteredBarsRunUp(chart) ? seriesCount - 1 - seriesIndex : seriesIndex,
         depthArranged ? 1 : seriesCount,
         stacked || depthArranged,
       );

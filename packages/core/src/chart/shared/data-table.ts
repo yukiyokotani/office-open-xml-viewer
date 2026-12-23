@@ -11,7 +11,7 @@ import { authoredLineCount, authoredTextLines, fillAuthoredText, measureAuthored
 import { axisLineWidthPx } from '../axis-style.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
-import { catAxisReversed, wrapMeasuredText } from './axis.js';
+import { catAxisReversed, clusteredBarsRunUp, wrapMeasuredText } from './axis.js';
 import { buildLegendEntries, drawLegendSwatch } from './legend.js';
 import { dashPatternForPreset } from './geometry.js';
 
@@ -79,11 +79,8 @@ export function chartDataTableCategoryWidth(
 
 
 function chartDataTableRows(chart: ChartModel): Array<{ series: ChartSeries; sourceIndex: number }> {
-  const horizontal = chart.chartType === 'clusteredBarH'
-    || chart.chartType === 'stackedBarH'
-    || chart.chartType === 'stackedBarHPct';
   const rows = chart.series.map((series, sourceIndex) => ({ series, sourceIndex }));
-  return horizontal ? rows.reverse() : rows;
+  return clusteredBarsRunUp(chart) ? rows.reverse() : rows;
 }
 
 
@@ -218,9 +215,9 @@ export function drawChartDataTable(
   if (categories.length === 0) return;
   const slots = chartDataTableSlots(chart);
   const categoryWidth = plotWidth / slots.count;
-  // The columns stand under the categories, so they follow a reversed axis.
-  // Below horizontal bars they line up with no category and keep their order.
-  const reversed = catAxisReversed(chart) && !chart.chartType.includes('BarH');
+  // The columns follow a reversed axis, also below horizontal bars, where they
+  // line up with no category (Word, PowerPoint and Excel exports).
+  const reversed = catAxisReversed(chart);
   const columnCenterX = (index: number): number =>
     plotX + ((reversed ? slots.count - 1 - slots.before - index : slots.before + index) + 0.5) * categoryWidth;
   const face = chartFontFamily(chart, table.fontFace, 'minor');

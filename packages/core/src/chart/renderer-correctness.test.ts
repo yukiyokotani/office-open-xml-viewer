@@ -8386,19 +8386,56 @@ describe('bar point styles, clustered order, and stacked labels', () => {
     expect(rec.rects.map(rect => rect.fs.toUpperCase())).toEqual(['#000000', '#1696D2']);
   });
 
-  it('places series order zero above later series in a horizontal clustered bar', () => {
+  // Word, PowerPoint and Excel control exports.
+  it.each([
+    ['from the bottom up', 'minMax', ['#C00000', '#00B050', '#0070C0']],
+    ['from the top down with reversed categories', 'maxMin', ['#0070C0', '#00B050', '#C00000']],
+  ] as const)('stands the series of clustered horizontal bars %s', (_name, catAxisOrientation, expected) => {
     const rec = recordingCtx();
     renderChart(rec.ctx, baseModel({
-      chartType: 'clusteredBarH',
-      categories: ['Black'],
-      series: [
-        series({ name: 'Trust fund depleted', color: '1696D2', values: [16.2] }),
-        series({ name: 'Scheduled benefits', color: '000000', values: [9.9] }),
-      ],
+      chartType: 'clusteredBarH', categories: ['A'], catAxisOrientation,
+      series: ['0070C0', '00B050', 'C00000'].map((color, index) => series({ color, values: [index + 1] })),
     }), RECT, 1);
 
     const topToBottom = [...rec.rects].sort((a, b) => a.y - b.y);
-    expect(topToBottom.map(rect => rect.fs.toUpperCase())).toEqual(['#1696D2', '#000000']);
+    expect(topToBottom.map(rect => rect.fs.toUpperCase())).toEqual(expected);
+  });
+
+  it.each([
+    ['minMax', ['63', '62', '61', 'B', '53', '52', '51', 'A']],
+    ['maxMin', ['51', '52', '53', 'A', '61', '62', '63', 'B']],
+  ] as const)('stands clustered horizontal 3-D bars and their categories as 2-D ones (%s)', (catAxisOrientation, expected) => {
+    const draw = (threeD?: ChartModel['threeD']) => {
+      const rec = segRecordingCtx();
+      const chart = baseModel({
+        chartType: 'clusteredBarH', categories: ['A', 'B'], catAxisOrientation, showDataLabels: true, threeD,
+        series: [51, 52, 53].map(value => series({ values: [value, value + 10] })),
+      });
+      if (threeD) renderSimpleThreeDChart(rec.ctx, chart, RECT, 1); else renderChart(rec.ctx, chart, RECT, 1);
+      const y = (text: string) => rec.texts.find(entry => entry.text === text)!.y;
+      const down = (texts: readonly string[]) => [...texts].sort((p, q) => y(p) - y(q));
+      return { labels: down(expected.filter(text => text.length > 1)), categories: down(['A', 'B']) };
+    };
+    const wanted = {
+      labels: expected.filter(text => text.length > 1), categories: expected.filter(text => text.length === 1),
+    };
+    expect(draw()).toEqual(wanted);
+    expect(draw({ rotationX: 15, rotationY: 20, rightAngleAxes: true } as unknown as ChartModel['threeD'])).toEqual(wanted);
+  });
+
+  it('keeps error bars on their clustered horizontal bars', () => {
+    const rec = segRecordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'clusteredBarH', categories: ['A', 'B'], showDataLabels: true,
+      series: [51, 52].map((value, index) => series({
+        values: [value, value + 10],
+        errBars: [{ dir: 'x', barType: 'plus', plus: [5, 5], minus: [], noEndCap: true, color: index ? '222222' : '111111' }],
+      })),
+    }), RECT, 1);
+    for (const [label, color] of [['51', '#111111'], ['52', '#222222'], ['61', '#111111'], ['62', '#222222']]) {
+      const y = rec.texts.find(entry => entry.text === label)!.y;
+      expect(rec.segs.some(seg => seg.ss === color && Math.abs(seg.y1 - y) < 0.5)).toBe(true);
+    }
   });
 
   it('uses series dLbls and centers their values inside a stacked bar by default', () => {
@@ -13828,6 +13865,25 @@ describe('data table under a reversed category axis (§21.2.2.130)', () => {
     expect(forward[0]).toBeLessThan(forward[2]);
     const reversed = columns('maxMin');
     expect(reversed).toEqual([...forward].reverse());
+  });
+
+  // Word, PowerPoint and Excel control exports.
+  it.each([
+    ['clusteredBarH', 'minMax', ['S2', 'S1', 'S0'], ['A', 'B']],
+    ['clusteredBarH', 'maxMin', ['S0', 'S1', 'S2'], ['B', 'A']],
+    ['stackedBarH', 'minMax', ['S0', 'S1', 'S2'], ['A', 'B']],
+    ['stackedBarHPct', 'minMax', ['S0', 'S1', 'S2'], ['A', 'B']],
+  ])('%s with %s categories: orders the rows as the legend and the columns by the axis', (chartType, catAxisOrientation, rows, columns) => {
+    const rec = segRecordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType, categories: ['A', 'B'], catAxisOrientation,
+      dataTable: { showHorizontalBorder: true, showVerticalBorder: true, showOutline: true, showKeys: false },
+      series: [0, 1, 2].map(index => series({ name: `S${index}`, values: [41 + index, 51 + index] })),
+    }), RECT, 1);
+    const at = (text: string) => rec.texts.find(entry => entry.text === text)!;
+    expect(['S0', 'S1', 'S2'].sort((a, b) => at(a).y - at(b).y)).toEqual(rows);
+    const byColumn = { A: '41', B: '51' } as Record<string, string>;
+    expect(['A', 'B'].sort((a, b) => at(byColumn[a]).x - at(byColumn[b]).x)).toEqual(columns);
   });
 });
 

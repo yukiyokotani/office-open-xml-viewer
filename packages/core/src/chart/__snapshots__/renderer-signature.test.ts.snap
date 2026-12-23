@@ -865,7 +865,7 @@ lineTo 580.3,348.77
 stroke ss=#e0e0e0 lw=0.5 dash=
 fillText "30" 580.3,363.595 fs=#555 font=11px sans-serif al=center bl=alphabetic
 set fillStyle=#4472C4
-fillRect 40.38,272.0136,179.9733,27.9114 fs=#4472C4
+fillRect 40.38,299.925,179.9733,27.9114 fs=#4472C4
 set font=bold 11px sans-serif
 save
 beginPath
@@ -874,52 +874,52 @@ clip
 set fillStyle=#333
 set textAlign=left
 set textBaseline=middle
-fillText "10" 225.8533,285.9693 fs=#333 font=bold 11px sans-serif al=left bl=middle
+fillText "10" 225.8533,313.8807 fs=#333 font=bold 11px sans-serif al=left bl=middle
 restore
 set fillStyle=#ED7D31
-fillRect 40.38,299.925,143.9787,27.9114 fs=#ED7D31
+fillRect 40.38,272.0136,143.9787,27.9114 fs=#ED7D31
 save
 beginPath
 rect 12,20,640,360
 clip
 set fillStyle=#333
-fillText "8" 189.8587,313.8807 fs=#333 font=bold 11px sans-serif al=left bl=middle
+fillText "8" 189.8587,285.9693 fs=#333 font=bold 11px sans-serif al=left bl=middle
 restore
 set fillStyle=#4472C4
-fillRect 40.38,174.3236,431.936,27.9114 fs=#4472C4
+fillRect 40.38,202.235,431.936,27.9114 fs=#4472C4
 save
 beginPath
 rect 12,20,640,360
 clip
 set fillStyle=#333
-fillText "24" 477.816,188.2793 fs=#333 font=bold 11px sans-serif al=left bl=middle
+fillText "24" 477.816,216.1907 fs=#333 font=bold 11px sans-serif al=left bl=middle
 restore
 set fillStyle=#ED7D31
-fillRect 40.38,202.235,269.96,27.9114 fs=#ED7D31
+fillRect 40.38,174.3236,269.96,27.9114 fs=#ED7D31
 save
 beginPath
 rect 12,20,640,360
 clip
 set fillStyle=#333
-fillText "15" 315.84,216.1907 fs=#333 font=bold 11px sans-serif al=left bl=middle
+fillText "15" 315.84,188.2793 fs=#333 font=bold 11px sans-serif al=left bl=middle
 restore
 set fillStyle=#4472C4
-fillRect 40.38,76.6336,305.9547,27.9114 fs=#4472C4
+fillRect 40.38,104.545,305.9547,27.9114 fs=#4472C4
 save
 beginPath
 rect 12,20,640,360
 clip
 set fillStyle=#333
-fillText "17" 351.8347,90.5893 fs=#333 font=bold 11px sans-serif al=left bl=middle
+fillText "17" 351.8347,118.5007 fs=#333 font=bold 11px sans-serif al=left bl=middle
 restore
 set fillStyle=#ED7D31
-fillRect 40.38,104.545,395.9413,27.9114 fs=#ED7D31
+fillRect 40.38,76.6336,395.9413,27.9114 fs=#ED7D31
 save
 beginPath
 rect 12,20,640,360
 clip
 set fillStyle=#333
-fillText "22" 441.8213,118.5007 fs=#333 font=bold 11px sans-serif al=left bl=middle
+fillText "22" 441.8213,90.5893 fs=#333 font=bold 11px sans-serif al=left bl=middle
 restore
 set fillStyle=#555
 set font=11px sans-serif
