@@ -21,7 +21,7 @@ const PAGE = '<w:r><w:br w:type="page"/></w:r>';
 const EDGES = ['top', 'left', 'bottom', 'right'].map((side) => `<w:${side} w:val="single" w:sz="4" w:space="4" w:color="000000"/>`).join('');
 const NUM = '<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>';
 const LEVEL = '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:lvlJc w:val="left"/>'
-  + `<w:pPr><w:ind w:left="${2 * DOCX.GUTTER}" w:hanging="${DOCX.GUTTER}"/></w:pPr></w:lvl>`;
+  + `<w:pPr><w:ind w:left="${DOCX.GUTTER}" w:hanging="${DOCX.GUTTER}"/></w:pPr></w:lvl>`;
 const NUMBERING = `<w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="singleLevel"/>${LEVEL}</w:abstractNum>`
   + '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>';
 
