@@ -5437,10 +5437,6 @@ function planMeasuredLines(
       && !context.lineGrid.active
       && raw.segments.some((segment) => 'text' in segment && (segment.verticalRun === true || segment.tateChuYoko === true
       || segment.verticalFrameRun === 'upright'));
-    // Its tail is half the single line, which holds the leading that a Far
-    // East face adds to the measured box.
-    const verticalTailLeadingPt = atLeastVerticalLine ? Math.max(0, (raw.visibleIntendedSingle ?? raw.intendedSingle)
-      - (raw.visibleAscent ?? raw.ascent) - (raw.visibleDescent ?? raw.descent)) / 2 : 0;
     // A model source's fixed or minimum line in LibreOffice's placement
     // (`__lineExtraAbove`; DOCX never sets it): a minimum line puts all extra
     // space above the text, so the baseline sits the text's descent above the
@@ -5477,7 +5473,7 @@ function planMeasuredLines(
       : specified
       ? measuredLine.topYPt + specified.baselineOffsetPt
       : atLeastRubyLine || atLeastVerticalLine
-          ? measuredLine.topYPt + measuredLine.advancePt - (raw.visibleDescent ?? raw.descent) - verticalTailLeadingPt
+          ? measuredLine.topYPt + measuredLine.advancePt - (raw.visibleDescent ?? raw.descent)
           : plannedBaselinePt(measuredLine, context, libreOfficeLines) + atLeastLeadingShiftPt;
     // WORD_VERTICAL_LINE_CENTRED_BOX: the space an automatic multiple adds
     // after the line and an atLeast minimum adds before it follow the strip
