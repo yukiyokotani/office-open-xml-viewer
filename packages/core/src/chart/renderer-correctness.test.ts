@@ -17339,6 +17339,25 @@ describe('CH8 — pie / doughnut geometry', () => {
     expect(startRot).toBeCloseTo(0, 4);
   });
 
+  it('paints the first area in front only where the model says so', () => {
+    const areas = (chartType: string, bar: boolean, firstAreaInFront?: boolean) => {
+      const rec = ringRecordingCtx();
+      renderChart(rec.ctx, pieModel({
+        chartType, firstAreaInFront, categories: ['A', 'B', 'C'],
+        series: [
+          ...(bar ? [series({ name: 'C', values: [1, 1, 1], seriesType: 'bar', color: '0000FF' })] : []),
+          series({ name: 'S', values: [3, 1, 2], seriesType: 'area', color: 'FF0000' }),
+          series({ name: 'T', values: [1, 3, 2], seriesType: 'area', color: '00FF00' }),
+        ],
+      }), RECT, 1);
+      return rec.fills.map(fill => fill.slice(0, 7).toUpperCase()).filter(fill => fill === '#FF0000' || fill === '#00FF00');
+    };
+    for (const [type, bar] of [['area', false], ['clusteredBar', true]] as const) {
+      expect(areas(type, bar)).toEqual(['#FF0000', '#00FF00']);
+      expect(areas(type, bar, true)).toEqual(['#00FF00', '#FF0000']);
+    }
+  });
+
   // Counter-clockwise slices stand where the same points, in reverse order, stand
   // clockwise. The legend keeps the order of the points.
   describe('counterClockwise', () => {

@@ -1613,6 +1613,18 @@ impl Reader<'_> {
         } else {
             categories
         };
+        // LibreOffice paints the first of several areas in front; ODF states no
+        // order (its PDFs of area charts, alone and beside columns and lines). It
+        // stacks areas only in a chart of their own class.
+        let areas = series_models
+            .iter()
+            .filter(|s| s.series_type.as_deref() == Some("area"))
+            .count();
+        let stacked_areas = model.chart_type.ends_with("Pct")
+            || primary == "area" && model.chart_type.starts_with("stacked");
+        if areas > 1 && !stacked_areas && model.three_d.is_none() {
+            model.first_area_in_front = Some(true);
+        }
         // Combinations are carried per series (`series_type`,
         // `use_secondary_axis`), which the renderer's classic path draws on
         // the shared category axis, and per group where that path would leave
@@ -2222,6 +2234,39 @@ mod tests {
             groups("line", percentage, "line bar").unwrap(),
             "line@0+1 primary percentStacked, bar@1+1 primary percentStacked"
         );
+    }
+
+    #[test]
+    fn the_first_of_several_areas_is_in_front_unless_they_are_stacked() {
+        let read = |class: &str, props: &str, series: &str| {
+            let mut body = format!(
+                r##"<chart:chart chart:class="chart:{class}"><chart:plot-area chart:style-name="P">"##
+            );
+            for kind in series.split(' ') {
+                body += &format!(
+                    r##"<chart:series chart:class="chart:{kind}" chart:values-cell-range-address="local-table.B2:.B3"/>"##
+                );
+            }
+            body += &format!("</chart:plot-area>{LOCAL}</chart:chart>");
+            let styles = format!(
+                r##"<style:style style:name="P" style:family="chart"><style:chart-properties {props}/></style:style>"##
+            );
+            read_chart_document(&chart(&body, &styles), None, None)
+                .unwrap()
+                .unwrap()
+                .first_area_in_front
+        };
+        let stacked = r##"chart:stacked="true""##;
+        let percentage = r##"chart:percentage="true""##;
+        let three_d = r##"chart:three-dimensional="true""##;
+        assert_eq!(read("area", "", "area area"), Some(true));
+        assert_eq!(read("bar", "", "bar area line area"), Some(true));
+        assert_eq!(read("bar", stacked, "bar area area"), Some(true));
+        assert_eq!(read("area", stacked, "area area"), None);
+        assert_eq!(read("area", percentage, "area area"), None);
+        assert_eq!(read("area", three_d, "area area"), None);
+        assert_eq!(read("area", "", "area line"), None);
+        assert_eq!(read("line", "", "line line"), None);
     }
 
     #[test]
