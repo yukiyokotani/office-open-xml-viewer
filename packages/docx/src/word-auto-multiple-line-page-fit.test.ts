@@ -161,6 +161,17 @@ describe('WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
     }
   });
 
+  it.each([true, false])('balances columns of grid lines alike (one paragraph: %s)', (oneParagraph) => {
+    // 36 pt lines, 25.8 pt of which the last line of a full column needs.
+    const grid = { docGridType: 'lines', docGridLinePitch: 18 };
+    for (const lines of [5, 6, 7]) {
+      for (let bottom = 20; 180 - bottom >= Math.ceil(lines / 2) * 36 - 10; bottom += 4) {
+        expect([lines, bottom, balanced(lines, oneParagraph, bottom, 2, grid)])
+          .toEqual([lines, bottom, [Math.ceil(lines / 2), Math.floor(lines / 2)]]);
+      }
+    }
+  });
+
   it('leaves widow control acting on the lines the rule admits', () => {
     const advancePt = SINGLE * 1.5;
     const probe = para([run('One'), BR, run('Two'), BR, run('Three'), BR, run('Four')], auto(1.5), { widowControl: true });
@@ -182,6 +193,32 @@ describe('WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
     const grid = { docGridType: 'lines', docGridLinePitch: 18 };
     const [[top]] = bodyPages([probe], grid);
     expect(top!.lines[0]!.pageEdgeOverhangPt).toBeUndefined();
+  });
+
+  it.each([
+    // [pitch, multiple, advance]: a single line above one pitch takes two cells.
+    [18, 1, 18], [18, 1.15, 20.7], [18, 2, 36], [24, 1.5, 36], [12, 1.5, 24], [12, 2, 24],
+  ])('on a %s pt grid keeps a %s line whose centred single line fits', (pitch, multiple, advancePt) => {
+    // WORD_GRID_LINE_CONTENT_FIT_ADMISSION
+    const need = (advancePt + SINGLE) / 2;
+    const probe = para([run('Probe')], auto(multiple));
+    const grid = { docGridType: 'lines', docGridLinePitch: pitch };
+    expect(bodyPages([probe], grid)[0]![0]!.lines[0]!.advancePt).toBeCloseTo(advancePt, 6);
+    const body = (room: number) => [filler(room), probe, para([run('After')])];
+    expect(lineCounts(body(need + 0.05), grid)).toEqual([2, 1]);
+    expect(lineCounts(body(need - 0.05), grid)).toEqual([1, 2]);
+    // An empty paragraph's mark alike.
+    const empty = (room: number) => [filler(room), para([], auto(multiple)), para([run('After')])];
+    expect(bodyPages(empty(need + 0.05), grid).map((nodes) => nodes.length)).toEqual([2, 1]);
+    expect(bodyPages(empty(need - 0.05), grid).map((nodes) => nodes.length)).toEqual([1, 2]);
+  });
+
+  it('keeps charging an atLeast minimum on a grid', () => {
+    const probe = para([run('Probe')], { rule: 'atLeast', value: 25, explicit: true } as LineSpacing);
+    const grid = { docGridType: 'lines', docGridLinePitch: 18 };
+    const body = (room: number) => [filler(room), probe, para([run('After')])];
+    expect(lineCounts(body(25.05), grid)).toEqual([2, 1]);
+    expect(lineCounts(body(24.95), grid)).toEqual([1, 2]);
   });
 
   it('applies at the bottom of every column of a multi-column section', () => {
@@ -288,6 +325,13 @@ describe('WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
         expect(counts(body(SINGLE + 0.05), raisedPt)).toEqual([2, 1]);
         expect(counts(body(SINGLE - 0.05), raisedPt)).toEqual([1, 2]);
       }
+    });
+
+    it('judges a grid line by the raised bottom, its single line centred', () => {
+      const grid = { docGridType: 'lines', docGridLinePitch: 18 };
+      const body = (room: number) => [filler(7 + room), para([run('Probe')], auto(1.5)), para([run('After')])];
+      expect(counts(body((27 + SINGLE) / 2 + 0.05), 7, grid)).toEqual([2, 1]);
+      expect(counts(body((27 + SINGLE) / 2 - 0.05), 7, grid)).toEqual([1, 2]);
     });
 
     it('judges a column, and an empty paragraph, alike', () => {
