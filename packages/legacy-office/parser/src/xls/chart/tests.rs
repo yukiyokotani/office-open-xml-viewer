@@ -1665,6 +1665,32 @@ fn data_labels_take_the_separator_of_their_text() {
     assert_eq!(model(Some("\n"), Some("; ")), (text("\n"), text("; ")));
 }
 
+/// The separator is only additional: one that cannot be read is automatic.
+#[test]
+fn unreadable_label_separators_are_automatic() {
+    let separator = |data: Vec<u8>| {
+        let mut owned = formatted_chart([None, None]);
+        let at = owned.iter().position(|r| r.0 == 0x1007).unwrap();
+        owned.insert(at, record(0x100c, u16s(&[0x11])));
+        let mut text = label_text(u16::MAX, (false, 0));
+        text.insert(4, record(0x086b, data));
+        let at = owned.iter().position(|r| r.0 == 0x1065).unwrap() - 1;
+        owned.splice(at..at, text);
+        let labels = &project_formats(&owned, &|_| None).series[0].series_data_labels;
+        labels.as_ref().unwrap().separator.clone()
+    };
+    let mut full = u16s(&[0x086b, 0, 0, 0, 0, 0, 6, 2]);
+    full.extend(*b"\0; ");
+    assert_eq!(separator(full.clone()).as_deref(), Some("; "));
+    let mut long = full.clone();
+    long[14] = 3;
+    assert_eq!(separator(long), None);
+    // Without characters, the flag byte, a whole cch, or any of the string.
+    for length in [18, 17, 16, 15, 14, 0] {
+        assert_eq!(separator(full[..length].to_vec()), None, "{length}");
+    }
+}
+
 /// The labels of 64 points name one FORMAT record of 64 KiB. The copies count
 /// against the budget one by one, not when all of them are made.
 #[test]

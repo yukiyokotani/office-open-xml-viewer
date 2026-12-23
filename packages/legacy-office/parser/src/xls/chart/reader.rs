@@ -936,18 +936,17 @@ pub(crate) fn read(
                 }
             }
             id::DATA_LAB_EXT_CONTENTS => {
-                // An empty rgchSep (2.4.76) has no flag byte, and Excel then
-                // joins the parts as for an automatic separator.
+                // rgchSep (2.4.76). An empty one has no flag byte, and Excel
+                // then joins the parts as for an automatic separator. One that
+                // cannot be read is automatic, too: it only adds to the label.
                 let separator = record.data.get(14..).unwrap_or_default();
-                if u16_at(separator, 0)? > 0 {
-                    let text = long_string(separator)?;
-                    text_bytes = text_bytes.saturating_add(text.len());
-                    if text_bytes > MAX_TEXT_BYTES {
-                        return Err(crate::rejection::resource("chart text budget exceeded"));
-                    }
-                    if let Some(block) = stack.last_mut() {
-                        block.label_separator = Some(text);
-                    }
+                let text = long_string(separator).unwrap_or_default();
+                text_bytes = text_bytes.saturating_add(text.len());
+                if text_bytes > MAX_TEXT_BYTES {
+                    return Err(crate::rejection::resource("chart text budget exceeded"));
+                }
+                if let Some(block) = stack.last_mut() {
+                    block.label_separator = Some(text).filter(|text| !text.is_empty());
                 }
             }
             id::OBJECT_LINK => {
