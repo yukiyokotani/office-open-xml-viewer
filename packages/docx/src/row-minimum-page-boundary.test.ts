@@ -79,6 +79,26 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
     for (const mode of [12, 14]) expect(pagesOf(body, mode)).toEqual([[...above, 'h'], ['h', ...six(1, 7), 'z']]);
   });
 
+  it.each([
+    ['longer than a page', 25, 60, 15, 19],
+    ['of automatic height', 7, undefined, 19, 7],
+  ] as const)('takes them along above a row %s too', (_, count, minimumPt, before, first) => {
+    const pages = (repeated: readonly boolean[], mode: number) => pagesOf([
+      ...paras('p', before),
+      table(...repeated.map((value, index) => row([[para(`h${index + 1}`)]], undefined, value)), row([paras('a', count)], minimumPt)),
+    ], mode).slice(0, 2).map((page) => [page.filter((text) => text[0] === 'h').join(), page.filter((text) => text[0] === 'a').length]);
+    expect(pages([true], 15)).toEqual([['', 0], ['h1', first]]);
+    for (const mode of [12, 14]) expect(pages([true], mode)).toEqual([['h1', 0], ['h1', first]]);
+    // A row that is not repeated stays, and so does a header row above it.
+    expect(pages([false], 15)).toEqual([['h1', 0], ['', minimumPt ? 20 : first]]);
+    if (minimumPt) expect(pages([true, false], 15)).toEqual([['h1,h2', 0], ['h1', first]]);
+  });
+
+  it('moves them once where no page holds them and the minimum of the row', () => {
+    const body = [...paras('p', 5), table(row([[para('h')]], 80, true), row([paras('a', 5)], 150))];
+    expect(pagesOf(body, 15)).toEqual([['p1', 'p2', 'p3', 'p4', 'p5'], ['h'], ['a1', 'a2', 'a3', 'a4', 'a5']]);
+  });
+
   it('holds the row around its table in mode 15 and is cut before it', () => {
     const body = [...lead, table(row([[para('a')], [table(row([lines], 60)), para('e')]])), para('z')];
     const above = lead.map((_, index) => `p${index + 1}`);
