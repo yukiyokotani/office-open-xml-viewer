@@ -178,6 +178,8 @@ struct Paint {
     line: Option<String>,
     line_hidden: bool,
     line_width_emu: Option<u32>,
+    /// ST_PresetLineDash of the line.
+    line_dash: Option<String>,
 }
 
 /// The shared chart model carries RRGGBB without a leading '#'.
@@ -206,6 +208,7 @@ fn xml_paint(xml: &str, palette: &Palette<'_>) -> Option<Paint> {
             line: None,
             line_hidden: false,
             line_width_emu: None,
+            line_dash: None,
         });
     }
     let document = roxmltree::Document::parse(xml).ok()?;
@@ -226,12 +229,17 @@ fn xml_paint(xml: &str, palette: &Palette<'_>) -> Option<Paint> {
     let line_width_emu = line_node
         .and_then(|ln| ln.attribute("w"))
         .and_then(|w| w.parse().ok());
+    let line_dash = line_node
+        .and_then(|ln| child(ln, "prstDash"))
+        .and_then(|dash| dash.attribute("val"))
+        .map(str::to_owned);
     Some(Paint {
         fill,
         fill_hidden,
         line,
         line_hidden,
         line_width_emu,
+        line_dash,
     })
 }
 
@@ -250,7 +258,7 @@ fn biff_paint(format: &Format, palette: &Palette<'_>) -> Paint {
         }
     }
     let (mut line, mut line_hidden) = (None, false);
-    let line_width_emu = None;
+    let (line_width_emu, mut line_dash) = (None, None);
     if let Some(format) = format.line {
         let automatic = u16_at(&format, 8) & 1 != 0;
         let pattern = u16_at(&format, 4);
@@ -259,6 +267,15 @@ fn biff_paint(format: &Format, palette: &Palette<'_>) -> Paint {
                 line_hidden = true;
             } else {
                 line = (palette.icv)(u16_at(&format, 10)).map(hex);
+                // Excel writes these beside the same values of prstDash. The
+                // other styles are not known to have a counterpart.
+                line_dash = match pattern {
+                    1 => Some("dash".into()),
+                    2 => Some("dot".into()),
+                    3 => Some("dashDot".into()),
+                    4 => Some("lgDashDotDot".into()),
+                    _ => None,
+                };
                 // LineFormat.we (2.4.156) names hairline/narrow/medium/wide
                 // weights without a normative length; leave the width to the
                 // renderer rather than inventing point values.
@@ -271,6 +288,7 @@ fn biff_paint(format: &Format, palette: &Palette<'_>) -> Paint {
         line,
         line_hidden,
         line_width_emu,
+        line_dash,
     }
 }
 
@@ -285,25 +303,68 @@ fn paint(format: &Format, palette: &Palette<'_>) -> Paint {
     }
 }
 
-/// The rings and spokes of a radar chart: the gridlines of its two axes, and the
-/// line of the value axis, which stands on every spoke. The shared renderer takes
+/// The gridlines of the primary axes, as in DrawingML: an axis without them has
+/// none, and automatic ones carry no paint. The category axis slots hold the X
+/// axis of a scatter chart.
+fn axis_gridlines(model: &mut ChartModel, raw: &RawChart, palette: &Palette<'_>) {
+    for axis in raw.axes.iter().filter(|a| a.axis_group == 0) {
+        for (minor, line) in axis.gridlines.iter().enumerate() {
+            let paint = line.map(|line| {
+                let xml = axis.format.shape_xml.get(&(minor as u16 + 1));
+                let format = Format {
+                    line: Some(line),
+                    shape_xml: xml.map(|xml| (0, xml.clone())).into_iter().collect(),
+                    ..Format::default()
+                };
+                paint(&format, palette)
+            });
+            let shown = Some(paint.as_ref().is_some_and(|paint| !paint.line_hidden));
+            let (color, width, dash) = paint.map_or((None, None, None), |paint| {
+                (paint.line, paint.line_width_emu, paint.line_dash)
+            });
+            match (axis.kind, minor) {
+                (0, 0) => {
+                    model.cat_axis_major_gridlines = shown;
+                    model.cat_axis_gridline_color = color;
+                    model.cat_axis_gridline_width_emu = width;
+                    model.cat_axis_gridline_dash = dash;
+                }
+                (0, _) => {
+                    model.cat_axis_minor_gridlines = shown;
+                    model.cat_axis_minor_gridline_color = color;
+                    model.cat_axis_minor_gridline_width_emu = width;
+                    model.cat_axis_minor_gridline_dash = dash;
+                }
+                (1, 0) => {
+                    model.val_axis_major_gridlines = shown;
+                    model.val_axis_gridline_color = color;
+                    model.val_axis_gridline_width_emu = width;
+                    model.val_axis_gridline_dash = dash;
+                }
+                (1, _) => {
+                    model.val_axis_minor_gridlines = shown;
+                    model.val_axis_minor_gridline_color = color;
+                    model.val_axis_minor_gridline_width_emu = width;
+                    model.val_axis_minor_gridline_dash = dash;
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The line of the value axis of a radar chart, which stands on every spoke. The shared renderer takes
 /// a value axis without a color for the automatic one of Office 2007 and later,
 /// which has no line. In BIFF that is an empty ShapePropsStream; an automatic
 /// LineFormat alone is a black line.
-fn radar_axes(model: &mut ChartModel, raw: &RawChart, palette: &Palette<'_>) {
-    for axis in raw.axes.iter().filter(|a| a.axis_group == 0) {
-        match axis.kind {
-            0 => model.cat_axis_major_gridlines = Some(axis.major_gridlines),
-            1 => {
-                let line = paint(&axis.format, palette);
-                let biff = !axis.format.shape_xml.contains_key(&0);
-                model.val_axis_major_gridlines = Some(axis.major_gridlines);
-                model.val_axis_line_hidden = line.line_hidden;
-                model.val_axis_line_color = line.line.or_else(|| biff.then(|| "000000".into()));
-                model.val_axis_line_width_emu = line.line_width_emu;
-            }
-            _ => {}
-        }
+fn radar_axis(model: &mut ChartModel, raw: &RawChart, palette: &Palette<'_>) {
+    let mut axes = raw.axes.iter();
+    if let Some(axis) = axes.find(|a| a.axis_group == 0 && a.kind == 1) {
+        let line = paint(&axis.format, palette);
+        let biff = !axis.format.shape_xml.contains_key(&0);
+        model.val_axis_line_hidden = line.line_hidden;
+        model.val_axis_line_color = line.line.or_else(|| biff.then(|| "000000".into()));
+        model.val_axis_line_width_emu = line.line_width_emu;
     }
 }
 
@@ -1195,8 +1256,9 @@ pub(crate) fn project_bounded(
             _ => {}
         }
     }
+    axis_gridlines(&mut model, raw, palette);
     if matches!(primary.kind, GroupKind::Radar { .. }) {
-        radar_axes(&mut model, raw, palette);
+        radar_axis(&mut model, raw, palette);
     }
     // Font records carry twips; the shared model uses hundredths of a point.
     let hpt = |twips: u16| i32::from(twips) * 5;

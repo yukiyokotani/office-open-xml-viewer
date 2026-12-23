@@ -220,7 +220,9 @@ pub(crate) struct Axis {
     pub reversed: bool,
     /// fMaxCross of CatSerRange or ValueRange: the other axis stands at the end.
     pub max_cross: bool,
-    pub major_gridlines: bool,
+    /// LineFormat of the major and of the minor gridlines, where the axis has
+    /// them (AxisLine.id 1 and 2). Their shape XML is in `format`, by the same id.
+    pub gridlines: [Option<[u8; 12]>; 2],
     /// FontX.iFont of the axis labels (AXS rule).
     pub font: Option<u16>,
     /// IFmtRecord.ifmt of the axis labels (AXS rule). Excel leaves the record
@@ -911,7 +913,7 @@ fn set_fixed<const N: usize>(
         .expect("slice length checked");
     if let Some(block) = stack.last_mut() {
         // AXS records AxisLine+LineFormat pairs; keep the axis line (id 0)
-        // and note major gridlines, never later pairs over the axis line.
+        // apart from the gridlines (1, 2) and the walls (3).
         if block.owner == Owner::Axis && N == 12 {
             let id = block
                 .records
@@ -920,12 +922,14 @@ fn set_fixed<const N: usize>(
                 .find(|(kind, _)| *kind == id::AXIS_LINE)
                 .and_then(|(_, data)| data.get(..2))
                 .map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
-            if id == 1 {
-                if let Some(axis) = block.axis.as_mut() {
-                    axis.major_gridlines = true;
-                }
-            }
             if id != 0 {
+                let axis = block.axis.as_mut();
+                if let Some(line) = axis.and_then(|a| a.gridlines.get_mut(usize::from(id) - 1)) {
+                    *line = record
+                        .data
+                        .get(..12)
+                        .and_then(|bytes| bytes.try_into().ok());
+                }
                 return Ok(());
             }
         }
