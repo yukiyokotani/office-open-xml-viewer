@@ -240,10 +240,11 @@ export function tickLabelWidthsPx(
 /** The labels of a horizontal axis for the choice of its unit. */
 export function horizontalTickLabels(
   ctx: CanvasRenderingContext2D, chart: ChartModel, axis: 'cat' | 'val' | AxisLabelFont,
-  fontPx: number, ptToPx: number, format: (value: number) => string,
+  fontPx: number, ptToPx: number, roomPx: number, format: (value: number) => string,
 ): HorizontalTickLabels {
   return {
     fontPt: fontPx / ptToPx,
+    roomPt: roomPx / ptToPx,
     widthPt: values => Math.max(
       0, ...tickLabelWidthsPx(ctx, chart, axis, fontPx, values.map(format)),
     ) / ptToPx,
@@ -310,6 +311,13 @@ export function plotSideSpacePx(
     ) - space.title);
   }
   return spaces;
+}
+
+/** {@link HorizontalTickLabels.roomPt} in px: `size` is the width without legends,
+ *  `titles` the extents of the axis titles at the left and right. */
+export function horizontalLabelRoomPx(size: number, ptToPx: number, titles: readonly [number, number]): number {
+  const [left, right] = plotSideSpacePx(size, ptToPx, [{ title: titles[0] }, { title: titles[1] }]);
+  return size - left.labels - left.title - right.labels - right.title;
 }
 
 /** Top and bottom pad of such a plot, below `topH` of title and legend and above

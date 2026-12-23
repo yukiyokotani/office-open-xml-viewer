@@ -17,7 +17,7 @@ import {
   primaryAxisTitleExtents, tickLabelBandPx, tickLabelGapPx, tickLabelReachPx, tickLabelWidthsPx,
 } from '../shared/axis.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catMinorGridStroke, valAxisReversed, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, axisLabelPx, horizontalTickLabels } from '../shared/axis.js';
+import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catMinorGridStroke, valAxisReversed, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, axisLabelPx, horizontalLabelRoomPx, horizontalTickLabels } from '../shared/axis.js';
 import { forEachErrorBarEndpoint, drawSecondaryValueAxis, secondaryAxisSpace, secondaryLabelLinePt } from '../shared/secondary-axis.js';
 import type { SecondaryAxisScale } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
@@ -218,10 +218,11 @@ export function renderScatterChart(
   const formatSecondaryXTick = (value: number): string => secondaryX
     ? formatAxisTickWithUnits(value, secondaryX.formatCode, chart.date1904,
       secondaryX.displayUnits, chartFormatSections(secondaryX), chart.regionalFormat) : '';
+  const xLabelRoomPx = horizontalLabelRoomPx(w - legLeftW - legRightW, ptToPx, [axisTitles.val, secondaryYSpace.title]);
   const xTickLabels = xLabelBandH > 0
-    ? horizontalTickLabels(ctx, chart, 'cat', xAxLabelFontPx, ptToPx, formatXTick) : undefined;
+    ? horizontalTickLabels(ctx, chart, 'cat', xAxLabelFontPx, ptToPx, xLabelRoomPx, formatXTick) : undefined;
   const secondaryXTickLabels = secondaryX && secondaryXLabelBandH > 0
-    ? horizontalTickLabels(ctx, chart, secondaryX, secondaryXFontPx, ptToPx, formatSecondaryXTick) : undefined;
+    ? horizontalTickLabels(ctx, chart, secondaryX, secondaryXFontPx, ptToPx, xLabelRoomPx, formatSecondaryXTick) : undefined;
   // Value tick labels with authored breaks (a number format containing a line
   // feed) stack lines: Y labels are centred on their ticks (the top label
   // rises half its extra lines), bottom X labels hang downward and top

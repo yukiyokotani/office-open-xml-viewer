@@ -330,4 +330,15 @@ describe('unit of a horizontal axis with labels', () => {
     // The labels are centred on their ticks.
     expect(wide[2].x - wide[1].x).toBeGreaterThanOrEqual(wide[2].text.length * 6);
   });
+
+  // Excel keeps the unit of the same chart with short names.
+  it('does not depend on the length of the category names', () => {
+    const ticks = (categories: string[]): Text[] => render(chart('clusteredBarH', [series()], {
+      ...auto, categories, valAxisFormatCode: '0"x"',
+    })).texts.filter(({ text }) => /^\d+x$/.test(text)).sort((a, b) => a.x - b.x);
+    const short = ticks(['A', 'B', 'C', 'D', 'E']);
+    const long = ticks(['A long name of a category', 'B', 'C', 'D', 'E']);
+    expect(long[1].x - long[0].x).toBeLessThan((short[1].x - short[0].x) * 0.8);
+    expect(long.map(({ text }) => text)).toEqual(short.map(({ text }) => text));
+  });
 });

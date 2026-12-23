@@ -830,8 +830,6 @@ set font=16.2px sans-serif
 set font=11px sans-serif
 set font=1000px sans-serif
 set font=11px sans-serif
-set font=16.2px sans-serif
-set font=11px sans-serif
 save
 set textAlign=center
 set font=bold 14.700000000000001px Calibri, Arial, sans-serif

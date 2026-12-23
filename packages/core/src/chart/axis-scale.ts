@@ -54,17 +54,19 @@ export function niceStep(range: number, targetSteps = 5): number {
  * PowerPoint charts 134 pt high, with values on both sides of zero and category
  * labels at `low` or `high`, the unit is one step finer.
  *
- * On a horizontal axis each interval holds the widest label, and 4.1 times the
- * text size, where the intervals may reach half a label and 6 pt beyond the axis.
- * Fitted to 170 bar and scatter charts in PDFs of Word, PowerPoint and Excel for
- * Windows, with text of 7 to 20 pt; it gives the unit of 169 of them. In the last
- * one, 120 pt wide with values up to 3,000,000, Word ends the axis at 4,000,000.
+ * On a horizontal axis each interval takes 4.19 times the text size, in a room that
+ * does not depend on the labels of the other axis or on an authored place of the
+ * plot ({@link HorizontalTickLabels.roomPt}), and holds the widest label. Fitted to
+ * 221 different bar, scatter and bubble charts in PDFs of Word, PowerPoint and Excel
+ * for Windows, with text of 6 to 20 pt; it gives the unit of 213 of them. Office
+ * takes the next finer unit in five of the others and the next coarser in three.
  */
 function unitWithLabelRoom(
   unit: number, lo: number, hi: number, axisLenPt: number | undefined,
   labels: number | HorizontalTickLabels, fixed = false, fromMax = false,
 ): number {
-  if (axisLenPt == null || !isFinite(axisLenPt)) return unit;
+  const room = typeof labels === 'number' ? axisLenPt : labels.roomPt;
+  if (room == null || !isFinite(room)) return unit;
   const intervalsOf = (step: number): number => (
     fixed
       ? Math.ceil(spanQuotient(lo, hi, step) - 1e-9)
@@ -72,10 +74,10 @@ function unitWithLabelRoom(
   );
   const lacksRoom = (step: number): boolean => {
     const intervals = intervalsOf(step);
-    if (typeof labels === 'number') return intervals * labels + 12 > axisLenPt;
+    if (typeof labels === 'number') return intervals * labels + 12 > room;
     const first = !fixed ? Math.floor(lo / step + 1e-9) * step : fromMax ? hi - intervals * step : lo;
     const width = labels.widthPt(indexedTicks(first, first + intervals * step, step, 'skip'));
-    return intervals * width > axisLenPt || intervals * 4.1 * labels.fontPt > axisLenPt + width / 2 + 6;
+    return intervals * 4.19 * labels.fontPt > room || intervals * width > (axisLenPt ?? room);
   };
   while (unit < hi - lo && lacksRoom(unit)) {
     const next = ceilingNiceStep(unit * 1.5);
@@ -89,6 +91,9 @@ function unitWithLabelRoom(
  * label of some ticks. */
 export interface HorizontalTickLabels {
   fontPt: number;
+  /** The width of the chart without its margins, its legend at a side and the
+   * titles of the vertical axes. */
+  roomPt: number;
   widthPt: (values: readonly number[]) => number;
 }
 
