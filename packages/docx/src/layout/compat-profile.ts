@@ -202,7 +202,7 @@ export interface DocxCompatProfile {
 
   // Numbering.
   /**
-   * Compatibility mode omitted, 12, 14 or 15.
+   * Compatibility mode omitted, 11, 12, 14 or 15.
    * @compatRule word-numbering-marker-first-line-union
    */
   readonly textMarkerKeepsBodyDescent: boolean;
@@ -531,7 +531,7 @@ export function buildDocxCompatProfile(
     tableMode15Geometry: mode15,
     autofitLeadingIndentBandMode: omitted || mode14 || mode15,
     autofitOuterMarginsHangOutsideBand: omitted || mode14,
-    textMarkerKeepsBodyDescent: omitted || mode === 12 || mode14 || mode15,
+    textMarkerKeepsBodyDescent: omitted || measuredMode,
     textMarkerFirstLineUnionMode15: mode15,
     numberedWindowFrame: (omitted || mode === 12 || mode14) && !doNotSuppressIndentation
       && !ww11IndentRules && !doNotUseIndentAsNumberingTabStop && !noTabHangInd,

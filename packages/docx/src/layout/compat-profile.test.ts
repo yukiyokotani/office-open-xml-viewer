@@ -38,7 +38,7 @@ function previousGates(s: DocxCompatSettingsInput) {
     tableMode15Geometry: mode === 15,
     autofitLeadingIndentBandMode: mode === undefined || mode === 14 || mode === 15,
     autofitOuterMarginsHangOutsideBand: mode === undefined || mode === 14,
-    textMarkerKeepsBodyDescent: mode == null || mode === 12 || mode === 14 || mode === 15,
+    textMarkerKeepsBodyDescent: mode == null || mode === 11 || mode === 12 || mode === 14 || mode === 15,
     textMarkerFirstLineUnionMode15: mode === 15,
     numberedWindowFrame: (mode === undefined || mode === 12 || mode === 14)
       && s.doNotSuppressIndentation !== true && s.ww11IndentRules !== true
