@@ -85,7 +85,9 @@ export interface ParagraphMeasurementEnvironment extends LineLayoutEnvironment {
   readonly markOnlyTextMarkerAscentPt?: number;
   /** WrapLayoutCtx.numberingFirstLine for a numbered paragraph's first line. */
   readonly numberingFirstLine?: NonNullable<WrapLayoutCtx['numberingFirstLine']>;
-  readonly firstLineNumberingMarkerBox?: Readonly<{ ascentPt: number; descentPt: number; intendedSinglePt?: number }>;
+  readonly firstLineNumberingMarkerBox?: Readonly<{
+    ascentPt: number; descentPt: number; intendedSinglePt?: number; verticalAscentPt?: number;
+  }>;
   /** pt — w:position of the numbering marker (WORD_NUMBERING_MARKER_POSITION). */
   readonly numberingMarkerPositionPt?: number;
   /** Display height of a sized picture-bullet marker, which stands on the
@@ -247,6 +249,21 @@ function paragraphMarkEndsLastLine(
   return true;
 }
 
+/** A first line raised by its numbering label. The raised box also counts the
+ * grid cells. */
+function raisedLine(line: LayoutLine, ascent: number, descent: number): LayoutLine {
+  const boxPt = ascent + descent;
+  return {
+    ...line,
+    ascent,
+    descent,
+    ...(line.latinGridCountSingle ? { latinGridCountSingle: Math.max(line.latinGridCountSingle, boxPt) } : {}),
+    ...(line.gridCountSingle === undefined ? {} : { gridCountSingle: Math.max(line.gridCountSingle, boxPt) }),
+    visibleAscent: Math.max(line.visibleAscent ?? line.ascent, ascent),
+    ...(descent === line.descent ? {} : { visibleDescent: Math.max(line.visibleDescent ?? line.descent, descent) }),
+  };
+}
+
 export function measureParagraph(
   paragraph: ParagraphLayoutSource,
   context: ParagraphLayoutContext,
@@ -278,6 +295,7 @@ export function measureParagraph(
   // WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT (decided by parser-model on the
   // paragraph's siblings): a hidden paragraph holding only floating drawings
   // joins the next paragraph and owns no spacing or line of its own.
+  const uprightVerticalLine = environment.verticalCJK === true && !environment.nonHorizontalContainerFlow;
   const verticalLine = environment.verticalCJK === true || environment.verticalFrameLines !== undefined;
   const joinsNext = (paragraph as Readonly<{ joinsNextParagraph?: boolean }>).joinsNextParagraph === true;
   const requestedSpaceBeforePt = joinsNext ? 0 : context.spaceBeforePt;
@@ -739,11 +757,10 @@ export function measureParagraph(
       const markerBox = onFirstPhysicalLine && !continuation
         && (windowsMarkerUnion || !placement.wrap)
         // On a grid single lines and automatic multiples of horizontal text
-        // were measured; a vertical line's box is centred in its cells
-        // (WORD_VERTICAL_LINE_CENTRED_BOX), so the label's full ascent
-        // would raise it even at the text's size.
+        // and of vertical sections were measured, other turned text was not.
         && (!context.lineGrid.active || (markerAscentOnly && context.lineSpacing?.rule !== 'atLeast'
-          && !verticalLine && environment.verticalPageFrame !== true && !environment.nonHorizontalContainerFlow))
+          && (uprightVerticalLine || (!verticalLine && environment.verticalPageFrame !== true))
+          && !environment.nonHorizontalContainerFlow))
         && (context.lineSpacing == null
           || (windowsMarkerUnion && context.lineSpacing.rule === 'atLeast')
           || (context.lineSpacing.rule === 'auto' && context.lineSpacing.value >= 1))
@@ -752,21 +769,21 @@ export function measureParagraph(
         ? environment.firstLineNumberingMarkerBox : undefined;
       const markerAscent = markerBox && markerBox.ascentPt + markerPositionPt;
       const markerDescent = markerBox && markerBox.descentPt - markerPositionPt;
-      const line = markerAscentOnly
+      // WORD_VERTICAL_LINE_CENTRED_BOX: in a vertical section the label's box
+      // is centred on the line's axis as a run's is, so it raises the line by
+      // what its half has over the head side of the text's single line.
+      const verticalHeadLeadingPt = Math.max(0,
+        originalLine.intendedSingle - originalLine.ascent - originalLine.descent) / 2;
+      const verticalMarkerAscent = uprightVerticalLine && markerBox
+        ? (markerBox.verticalAscentPt ?? 0) + markerPositionPt : undefined;
+      const line = verticalMarkerAscent !== undefined
+        ? (verticalMarkerAscent > originalLine.ascent + verticalHeadLeadingPt
+          ? raisedLine(originalLine, verticalMarkerAscent, originalLine.descent + verticalHeadLeadingPt)
+          : originalLine)
+        : markerAscentOnly
         ? (markerAscent !== undefined && Number.isFinite(markerAscent)
           && markerAscent > originalLine.ascent
-          ? {
-              ...originalLine,
-              ascent: markerAscent,
-              // The raised box also counts the grid cells.
-              ...(originalLine.latinGridCountSingle ? {
-                latinGridCountSingle: Math.max(originalLine.latinGridCountSingle, markerAscent + originalLine.descent),
-              } : {}),
-              ...(originalLine.gridCountSingle === undefined ? {} : {
-                gridCountSingle: Math.max(originalLine.gridCountSingle, markerAscent + originalLine.descent),
-              }),
-              visibleAscent: Math.max(originalLine.visibleAscent ?? originalLine.ascent, markerAscent),
-            }
+          ? raisedLine(originalLine, markerAscent, originalLine.descent)
           : originalLine)
         : markerAscent !== undefined && markerDescent !== undefined
           && Number.isFinite(markerAscent) && Number.isFinite(markerDescent)
