@@ -2918,7 +2918,7 @@ function appendRunsToSegments(
       }
       if (t.rtl === true) {
         if ((run as ParagraphTextBearingRun).symbolCharacter === true) {
-          for (const segment of segs.slice(emittedStart)) (segment as LayoutTextSeg).ownIsolate = true;
+          for (const segment of segs.slice(emittedStart)) (segment as LayoutTextSeg).runIsolate = 'ltr';
         } else {
           lastLetter = lastStrongLetter(parts.at(-1)!) ?? (parts.length === 1 ? stretchLetter : undefined);
         }
@@ -3008,7 +3008,7 @@ function appendRunsToSegments(
           joinFromPreviousNoBreakHyphen,
         );
         if (paginationFieldDependency(f)) {
-          for (const segment of segs.slice(emittedStart)) (segment as LayoutTextSeg).ownIsolate = true;
+          for (const segment of segs.slice(emittedStart)) (segment as LayoutTextSeg).runIsolate = 'own';
         }
       }
     } else if (run.type === 'math') {
