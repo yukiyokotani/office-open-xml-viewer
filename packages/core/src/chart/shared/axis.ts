@@ -1,7 +1,7 @@
 // Classic chart axis helpers.
 import type { ChartAxisNumberFormat, ChartDisplayUnits, ChartLabelBox, ChartManualLayout, ChartModel, ChartRect, SecondaryValueAxis } from '../../types/chart';
 import { isCrossBetween, resolveGridline } from '../axis-style.js';
-import { categoryLabelOffsetPx } from '../category-spacing.js';
+import { categoryLabelAnchorFraction, categoryLabelOffsetPx } from '../category-spacing.js';
 import { chartFormatSections, type ChartFormatSections, formatCategoryLabel, formatChartVal, formatChartValWithCode } from '../chart-number-format.js';
 import type { ChartLabelText } from '../chart-number-format.js';
 import { axisTitleBreakThicknessPx, axisTitleFontPx, axisTitleMargin, axisTitleRotationRad, chartTextFontSizePx, plotBottomPadPx, resolveManualLayoutRect, titleExtraLinesPx } from '../layout.js';
@@ -291,13 +291,34 @@ export function tickLabelReachPx(
 }
 
 /** The same for category labels, which stand on the ends of the axis with
- *  `crossBetween="midCat"` (§21.2.2.32) and are at most as wide as an interval. */
+ *  `crossBetween="midCat"` (§21.2.2.32) and are at most as wide as an interval.
+ *  `turned` labels run from their tick mark to one side, see
+ *  {@link drawRotatedCatLabel}. */
 export function categoryLabelReachPx(
   ctx: CanvasRenderingContext2D, chart: ChartModel, categories: readonly string[], numeric: boolean | undefined,
   fontPx: number, w: number,
+  turned: { above: boolean; maxWidthPx: number; dateTicks?: readonly { serial: number; labelFraction: number }[] },
 ): [number, number] {
   const last = categories.length - 1;
-  if (last < 1 || isCrossBetween(chart) || chart.catAxisIsDate === true || catLabelRotationRad(chart) !== 0) return [0, 0];
+  const angle = catLabelRotationRad(chart);
+  if (angle !== 0) {
+    const interval = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
+    const dates = turned.dateTicks;
+    const at = dates ? [dates[0], dates[dates.length - 1]].filter(tick => tick != null).map(tick => tick.labelFraction)
+      : categories.flatMap((_, index) => index % interval ? []
+        : [categoryLabelAnchorFraction(index, last + 1, isCrossBetween(chart), catAxisReversed(chart), 'ctr').fraction]);
+    const texts = dates ? [dates[0], dates[dates.length - 1]].filter(tick => tick != null).map(tick => formatCategoryLabel(
+      String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), true, chart.regionalFormat,
+    )) : turnedCategoryLabels(chart, categories, numeric);
+    const widths = tickLabelWidthsPx(ctx, chart, 'cat', fontPx, texts);
+    const across = Math.abs(Math.sin(angle)) * axisLabelLineHeightPx(fontPx) / 2;
+    const toRight = turnedLabelStartsAtTick(angle, turned.above);
+    const over = (right: boolean): number => Math.max(0, ...at.map((fraction, index) => across
+      + (right === toRight ? Math.cos(angle) * Math.min(widths[index], turned.maxWidthPx) : 0)
+      - (right ? 1 - fraction : fraction) * w * 0.7));
+    return [over(false), over(true)];
+  }
+  if (last < 1 || isCrossBetween(chart) || chart.catAxisIsDate === true) return [0, 0];
   const skip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
   const label = (index: number): [number, string] => [
     catAxisReversed(chart) ? 1 - index / last : index / last,
@@ -311,22 +332,28 @@ export function categoryLabelReachPx(
   );
 }
 
-/** Room for category labels below an axis, `lineH` for a flat line. Word gives
- *  labels turned by -90° their whole length. `maxWidthPx`, the longest text of
- *  a turned label, is 0.4 of `heightPx`, the plot and its labels. A positive
- *  angle, whose labels are drawn over the plot, takes no more than a line. */
-export function categoryLabelDepth(
-  ctx: CanvasRenderingContext2D, chart: ChartModel, categories: readonly string[], numeric: boolean | undefined,
-  fontPx: number, lineH: number, heightPx: number, rotates = true,
-): { depth: number; maxWidthPx: number } {
-  const angle = rotates ? -catLabelRotationRad(chart) : 0;
-  const maxWidthPx = Math.max(0, heightPx * 0.4);
-  if (!(angle > 0)) return { depth: lineH, maxWidthPx };
+function turnedCategoryLabels(
+  chart: ChartModel, categories: readonly string[], numeric: boolean | undefined,
+): string[] {
   const skip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
-  const labels = categories.flatMap((category, index) => index % skip ? [] : [formatCategoryLabel(
+  return categories.flatMap((category, index) => index % skip ? [] : [formatCategoryLabel(
     category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'),
     categoryNumericAt(categories, numeric, index), chart.regionalFormat,
   )]);
+}
+
+/** Room for category labels beside a horizontal axis, `lineH` for a flat line.
+ *  Word gives labels turned by -90° their whole length, PowerPoint does the same
+ *  for either sign (control chart-2332-turned). `maxWidthPx`, the longest text of
+ *  a turned label, is 0.4 of `heightPx`, the plot and its labels. */
+export function categoryLabelDepth(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, categories: readonly string[], numeric: boolean | undefined,
+  fontPx: number, lineH: number, heightPx: number,
+): { depth: number; maxWidthPx: number } {
+  const angle = Math.abs(catLabelRotationRad(chart));
+  const maxWidthPx = Math.max(0, heightPx * 0.4);
+  if (!(angle > 0)) return { depth: lineH, maxWidthPx };
+  const labels = turnedCategoryLabels(chart, categories, numeric);
   const length = tickLabelWidthsPx(ctx, chart, 'cat', fontPx, labels).reduce((a, b) => Math.max(a, b), 0);
   return { depth: Math.sin(angle) * Math.min(length, maxWidthPx) + Math.cos(angle) * lineH, maxWidthPx };
 }
@@ -1239,11 +1266,18 @@ export function catLabelRotationRad(chart: ChartModel): number {
 }
 
 
+/** Whether a turned label has its start at the tick mark, not its end. Labels
+ *  hang away from the plot, so a clockwise label below the axis starts at its
+ *  tick mark and one above the axis ends there; the other direction is the
+ *  mirror image (PowerPoint control chart-2332-turned). */
+export function turnedLabelStartsAtTick(rotRad: number, above: boolean): boolean {
+  return rotRad > 0 !== above;
+}
+
 /** Draw a category label at `(x, y)` with optional rotation. `rotRad === 0`
  *  keeps the exact non-rotated draw the callers used before (byte-stable):
  *  `ctx.fillText(text, x, y)` with the caller's current align/baseline. When
- *  rotated, the label pivots around `(x, y)` and is right-aligned+middle so the
- *  text trails up-left from the tick, matching PowerPoint's angled axis labels. */
+ *  rotated, the label pivots around `(x, y)`, see {@link turnedLabelStartsAtTick}. */
 export function drawRotatedCatLabel(
   ctx: CanvasRenderingContext2D, text: string, x: number, y: number, rotRad: number,
   // Authored line breaks start new lines this far apart. Unrotated lines grow
@@ -1252,6 +1286,7 @@ export function drawRotatedCatLabel(
   lineHeightPx: number,
   // Optional per-line elision budget.
   maxWidthPx?: number,
+  above = false,
 ): void {
   if (rotRad === 0) {
     fillAuthoredText(ctx, text, x, y, lineHeightPx, maxWidthPx);
@@ -1260,7 +1295,7 @@ export function drawRotatedCatLabel(
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(rotRad);
-  ctx.textAlign = 'right';
+  ctx.textAlign = turnedLabelStartsAtTick(rotRad, above) ? 'left' : 'right';
   ctx.textBaseline = 'middle';
   fillAuthoredText(ctx, text, 0, 0, lineHeightPx, maxWidthPx);
   ctx.restore();
@@ -1268,14 +1303,14 @@ export function drawRotatedCatLabel(
 
 /** Draw a tick label below (or above) a horizontal axis at `ruleY`. With a `box`
  *  its font box stands `gapPx` from the rule. Authored lines grow away from the
- *  axis. A rotated label hangs from its pivot below the axis. */
+ *  axis. A rotated label pivots at this distance. */
 export function drawCategoryTickLabel(
   ctx: CanvasRenderingContext2D, text: string, x: number, ruleY: number, gapPx: number, above: boolean,
   rotRad: number, box: TextLineBox | undefined, fontPx: number, maxWidthPx?: number,
 ): void {
   const lineH = axisLabelLineHeightPx(fontPx);
   if (rotRad !== 0) {
-    drawRotatedCatLabel(ctx, text, x, ruleY + gapPx, rotRad, lineH, maxWidthPx);
+    drawRotatedCatLabel(ctx, text, x, ruleY + (above ? -gapPx : gapPx), rotRad, lineH, maxWidthPx, above);
     return;
   }
   const y = horizontalTickLabelY(ctx, box, fontPx, ruleY, gapPx, above);

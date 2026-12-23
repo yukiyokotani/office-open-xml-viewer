@@ -740,6 +740,7 @@ export function renderLineChart(
         : categorySides.labels ? py0 : py0 + ph;
       drawCategoryTickLabel(
         ctx, label, tx, labelAxisY, catLabelGapPx, categoryLabelsAbove, rotRad, catBox, catAxFontPx,
+        rotRad === 0 ? undefined : space.turnedLabelMaxPx,
       );
     }
   }

@@ -39,7 +39,7 @@ import { drawAxisTitles, drawCategoryTickLabel, tickLabelGapPx } from '../shared
 import { categoryPlotSpace } from '../shared/category-plot.js';
 import { chartDataTableCategoryWidth, measureChartDataTable, drawChartDataTable } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
-import { catLabelsVisible, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent } from '../shared/axis.js';
+import { catLabelRotationRad, catLabelsVisible, drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent } from '../shared/axis.js';
 import { drawSeriesTrendlines } from '../shared/trendline.js';
 import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
@@ -213,8 +213,7 @@ export function renderAreaChart(
   const titleTopPad = titleBand.topPad;
   const titleH = titleBand.bandH;
   const leg = measuredLegendReserve(ctx, chart, w, h, ptToPx);
-  // Area category labels are always painted horizontally.
-  const space = categoryPlotSpace(ctx, chart, r, ptToPx, titleBand, leg, cats, catsNumeric, [6, 3], false);
+  const space = categoryPlotSpace(ctx, chart, r, ptToPx, titleBand, leg, cats, catsNumeric, [6, 3]);
   const {
     legRightW, legLeftW, legBottomH, catFontPx: catAxFontPx, valFontPx: valAxFontPx, catBox, valBox, catLabelAscentPx,
     valLabelAscentPx, catTitlePx, valTitlePx, axisTitles, hasDataTable, tableOwnsCategoryLabels, dataTableBaseH,
@@ -359,8 +358,7 @@ export function renderAreaChart(
   }
   const dateAxisPlan = chartDateAxisPlan(
     chart, cats, undefined,
-    // Area category labels are always painted horizontally.
-    dateLabelFraction(ctx, chart, cats, catAxFontPx, pw, false, 0),
+    dateLabelFraction(ctx, chart, cats, catAxFontPx, pw),
   );
   const categoryLabelSkip = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
   // Category labels as painted below (authored tickLblSkip interval, date-axis
@@ -383,6 +381,7 @@ export function renderAreaChart(
     const categoryLabelExtraH = authoredExtraLinesHeight(
       categoryLabelTexts(),
       axisLabelLineHeightPx(labelFontPx),
+      catLabelRotationRad(chart),
     );
     if (hasDataTable && !categoryLabelsAbove) dataTableGap += categoryLabelExtraH;
     if (!manualInner && categoryLabelExtraH > 0) {
@@ -975,6 +974,7 @@ export function renderAreaChart(
           categoryIndex: ci,
         };
       });
+    const labelRotation = catLabelRotationRad(chart);
     for (const entry of labelEntries) {
       const label = entry.label;
       if (!label) continue;
@@ -991,8 +991,8 @@ export function renderAreaChart(
       const labelAxisY = categoryLabelsAbove ? py0
         : (chart.catAxisTickLabelPos ?? 'nextTo') === 'nextTo' ? primaryCategoryAxisY : py0 + ph;
       drawCategoryTickLabel(
-        ctx, label, anchor ? px0 + anchor.fraction * pw : entry.x, labelAxisY, catGapPx, categoryLabelsAbove, 0,
-        catBox, drawnCatTickFontPx,
+        ctx, label, anchor ? px0 + anchor.fraction * pw : entry.x, labelAxisY, catGapPx, categoryLabelsAbove, labelRotation,
+        catBox, drawnCatTickFontPx, labelRotation === 0 ? undefined : space.turnedLabelMaxPx,
       );
     }
   }

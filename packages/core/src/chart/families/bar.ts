@@ -991,10 +991,10 @@ export function renderBarChart(
     const categorySides = farAxisSides(
       plan, plan.frac, chart.catAxisCrossesAt, chart.catAxisCrosses, chart.catAxisTickLabelPos,
     );
-    // Rotated labels, multi-level rows and labels beside a visible secondary
-    // category axis keep hanging from their anchor.
+    // Multi-level rows and labels beside a visible secondary category axis keep
+    // hanging from their anchor.
     const categoryLabelsAbove = !isH && categorySides.labels && primaryLabelsVisible
-      && !visibleSecondaryCat && !categoryLevels && catLabelRotationRad(chart) === 0;
+      && !visibleSecondaryCat && !categoryLevels;
     // Labels beside an axis at the right edge of horizontal bars.
     const categoryLabelsRight = isH && categorySides.labels && primaryLabelsVisible;
     // Share of the plot between its bottom or left edge and the rule that the
@@ -1022,7 +1022,9 @@ export function renderBarChart(
       ? tickLabelReachPx(ctx, chart, 'val', measuredValTickFontPx, [0, valueLabels.length - 1].flatMap(index =>
         valueLabels[index] == null ? [] : [[plan.frac(plan.majorLines[index]), valueLabels[index]] as const]), w)
       : !isChartExColumn && showsCategoryLabels
-        ? categoryLabelReachPx(ctx, chart, cats, catsNumeric, catAxFontPx, w) : undefined;
+        ? categoryLabelReachPx(ctx, chart, cats, catsNumeric, catAxFontPx, w, {
+          above: categoryLabelsAbove, maxWidthPx: turnedLabels?.maxWidthPx ?? Infinity, dateTicks: dateAxisPlan?.majorTicks,
+        }) : undefined;
     // A value-axis tick label with authored breaks (a number format containing a
     // line feed) is a block of lines. On a vertical axis the block is centred on
     // its tick, so the top label rises half the extra lines above the single-line
@@ -2553,8 +2555,8 @@ export function renderBarChart(
           ));
         } else {
           drawRotatedCatLabel(
-            ctx, raw, lx, categoryLabelAxisY + gap, rotRad,
-            axisLabelLineHeightPx(drawnCatTickFontPx), budget,
+            ctx, raw, lx, categoryLabelAxisY + (categoryLabelsAbove ? -gap : gap), rotRad,
+            axisLabelLineHeightPx(drawnCatTickFontPx), budget, categoryLabelsAbove,
           );
         }
       } else {

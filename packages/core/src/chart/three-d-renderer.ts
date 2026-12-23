@@ -26,7 +26,7 @@ import { dataLabelIsDeleted } from './data-label-style.js';
 
 import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 import { pptxPresetDashArray } from '../draw/dash.js';
-import { percentAxisFormatCode } from './shared/axis.js';
+import { percentAxisFormatCode, turnedLabelStartsAtTick } from './shared/axis.js';
 import { finiteDataExtent, planNumericValueAxis, type NumericValueAxisPlan } from './axis-scale.js';
 import { chartFormatSections, formatCategoryLabel, formatChartValWithCode, localizedCategoryText } from './chart-number-format.js';
 import {
@@ -1313,7 +1313,7 @@ function drawAngledCategoryLabel(
   ctx.save();
   ctx.translate(point.x, point.y + outwardY * offset);
   ctx.rotate(rotation);
-  ctx.textAlign = outwardY < 0 ? 'left' : 'right';
+  ctx.textAlign = turnedLabelStartsAtTick(rotation, outwardY < 0) ? 'left' : 'right';
   ctx.textBaseline = 'middle';
   fillAuthoredText(ctx, label, 0, 0, lineHeightPx);
   ctx.restore();

@@ -15,19 +15,17 @@ import {
   chartDataTableBaseHeight, chartDataTableGap, chartDataTableHeaderWidth, chartDataTableSharesCategoryAxis, chartHasDataTable,
 } from './data-table.js';
 import { categoryAxisCrossingValue, farAxisSides } from './line-decorations.js';
-import type { SecondaryAxisSpace } from './secondary-axis.js';
+import { chartDateAxisPlan, dateLabelFraction, type SecondaryAxisSpace } from './secondary-axis.js';
 
 /** What the axes, titles, legend and data table leave for the plot. The plot
  *  height sets the value scales, whose labels set its width, so the caller plans
  *  them for `heightPx` and then asks for the `frame`. The ChartEx Pareto line,
  *  whose layout is unmeasured, keeps the older bands. `unsizedGapsPx` are the
- *  gaps of value and category labels without a size in an authored outer layout.
- *  `rotates`: category labels follow their authored rotation. */
+ *  gaps of value and category labels without a size in an authored outer layout. */
 export function categoryPlotSpace(
   ctx: CanvasRenderingContext2D, chart: ChartModel, { x, y, w, h }: ChartRect, ptToPx: number,
   titleBand: ChartTitleBand, leg: ChartLegendReserve | null,
   cats: readonly string[], catsNumeric: boolean | undefined, unsizedGapsPx: readonly [number, number],
-  rotates = true,
 ) {
   const { legRightW, legLeftW, legTopH, legBottomH } = chartLegendBands(leg, chart.legendOverlay === true);
   const catFontPx = axisLabelPx(chart.catAxisFontSizeHpt, h, ptToPx);
@@ -53,7 +51,7 @@ export function categoryPlotSpace(
   const topH = titleBand.bandH + legTopH;
   const turned = showsCategoryLabels && catBox ? categoryLabelDepth(
     ctx, chart, cats, catsNumeric, catFontPx, catBox.height * catFontPx,
-    h - topH - legBottomH - (axisTitles?.cat ?? 0), rotates,
+    h - topH - legBottomH - (axisTitles?.cat ?? 0),
   ) : undefined;
   const categoryBandH = turned ? tickLabelBandPx(catLabelGapPx, turned.depth, ptToPx) : 0;
   const dataTableGap = chartDataTableGap(chart, catFontPx, categoryBandH);
@@ -95,9 +93,7 @@ export function categoryPlotSpace(
       const categorySides = farAxisSides(
         plan, plan.frac, chart.catAxisCrossesAt, chart.catAxisCrosses, chart.catAxisTickLabelPos,
       );
-      // Rotated labels keep hanging from their anchor.
-      const categoryLabelsAbove = !edges && categorySides.labels && !chart.catAxisHidden && !tableOwnsCategoryLabels
-        && !(rotates && catLabelRotationRad(chart) !== 0);
+      const categoryLabelsAbove = !edges && categorySides.labels && !chart.catAxisHidden && !tableOwnsCategoryLabels;
       const vertical = verticalPads(
         !edges && (chart.catAxisTickLabelPos ?? 'nextTo') === 'nextTo'
           ? plan.frac(categoryAxisCrossingValue(chart, plan.min, plan.max, percent)) : 0,
@@ -110,8 +106,12 @@ export function categoryPlotSpace(
       const topExtraH = Math.max(
         authoredExtraLinesHeight(labels, axisLabelLineHeightPx(drawnFontPx)), sec.extraLinesH,
       ) / 2;
+      const turnedDateTicks = catLabelRotationRad(chart) !== 0
+        ? chartDateAxisPlan(chart, cats, undefined, dateLabelFraction(ctx, chart, cats, catFontPx, w * 0.7)) : null;
       const reach = catBox && showsCategoryLabels
-        ? categoryLabelReachPx(ctx, chart, cats, catsNumeric, catFontPx, w) : undefined;
+        ? categoryLabelReachPx(ctx, chart, cats, catsNumeric, catFontPx, w, {
+          above: categoryLabelsAbove, maxWidthPx: turned?.maxWidthPx ?? Infinity, dateTicks: turnedDateTicks?.majorTicks,
+        }) : undefined;
       const valGapPx = tickLabelGapPx(valBox, drawnFontPx, 'beside', ptToPx, chartExGaps[0]);
       const side = (width: number): { band: number; inside: number } => ({
         band: showsValueLabels ? tickLabelBandPx(valGapPx, width, ptToPx) : 0,
