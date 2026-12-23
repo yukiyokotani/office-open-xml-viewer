@@ -211,6 +211,21 @@ describe('positioned tables directly in a header or footer (§17.4.57)', () => {
     expect(fragments(pages(stories(), 14))).toEqual([[[40, 50, 5], [40, 150, 11]]]);
   });
 
+  it.each([14, 15])('fill the room between a header and a footer table in mode %i', (mode) => {
+    // 40pt of header table, 120pt of room, 60pt of footer table.
+    const stories = {
+      header: [wide(4, 10, { tblpY: 40 }), paragraph('')], footer: [wide(6, 10, { tblpY: 200 }), paragraph('')],
+    };
+    expect(fragments(pages({ ...stories, body: [wide(30)] }, mode)))
+      .toEqual([[[40, 80, 12]], [[40, 80, 12]], [[40, 80, 6]]]);
+    // A row of 20 lines is divided in the same room.
+    const long = wide(1);
+    (long as unknown as { rows: { cells: { content: BodyElement[] }[] }[] }).rows[0]!.cells[0]!.content =
+      Array.from({ length: 20 }, () => paragraph('t'));
+    expect(fragments(pages({ ...stories, body: [paragraph('b'), long] }, mode)))
+      .toEqual([[[40, 80, 1]], [[40, 80, 1]]]);
+  });
+
   it('take one body row a page where no page has room', () => {
     const header = [wide(28, 10, { tblpY: 10, rightFromText: 30 }), paragraph('')];
     expect(fragments(pages({ header, body: [paragraph('b'), wide(2)] }, 14)))
@@ -269,6 +284,23 @@ describe('positioned tables directly in a header or footer (§17.4.57)', () => {
     const footer = [table(15, { tblpX: 125, tblpY: 255 }, { colWidths: [150] }), paragraph('')];
     const result = pages({ footer, body: [tall] }, 15, [{ id: '1', content: [paragraph('note')] }], twoColumns);
     expect(result.flatMap((page) => page.notes.filter((note) => note.kind === 'note'))).toHaveLength(1);
+  });
+
+  it('lift footnotes above a footer table as wide as the text only in mode 15', () => {
+    const last = (mode: number) => pages({ footer: [wide(8, 10, { tblpY: 220, rightFromText: 30 }), paragraph('')], body: [noted('b')] },
+      mode, [{ id: '1', content: [paragraph('note')] }])
+      .flatMap((page) => page.notes.flatMap((note) => note.kind === 'note' ? lines(note.story.blocks) : []));
+    expect(last(15).map(([, , y]) => y)).toEqual([210]);
+    expect(last(14).map(([, , y]) => y)).toEqual([250]);
+  });
+
+  it('do not stop a body that has a layout without them', () => {
+    // Beside the header table the flow table meets the positioned table, and
+    // the page anchors of the two columns have no fixed point there.
+    const header = [table(12, { tblpY: 40 }, { colWidths: [30] }), paragraph('')];
+    const positioned = table(3, { tblpX: 160, tblpY: 120 });
+    const result = pages({ header, body: [table(14, null), positioned, paragraph('b')] }, 15, [], twoColumns);
+    expect(result.flatMap((page) => lines(page.body)).map(([text]) => text)).toEqual(['b']);
   });
 
   it('keep the text of a page clear that is laid out again for its notes', () => {

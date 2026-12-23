@@ -4663,6 +4663,7 @@ function openConcreteBodyLayoutSession(
   };
   const session: BodyLayoutSession = {
     hasPaginationFields: source.hasPaginationFields,
+    hasFootnotes: sourceFootnotes.length > 0,
     eachPageFootnoteNumbers: footnoteNumbers.eachPageValues,
     measureParagraph(
       request: Parameters<NonNullable<BodyLayoutSession['measureParagraph']>>[0],

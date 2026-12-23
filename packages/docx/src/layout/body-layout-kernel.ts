@@ -514,6 +514,8 @@ export interface LineNumberGlyphMetrics {
 
 export interface BodyLayoutSession {
   readonly hasPaginationFields: boolean;
+  /** The document has footnotes. */
+  readonly hasFootnotes?: boolean;
   /** Automatic eachPage footnote numbers applied by this pass, for cycle recovery. */
   readonly eachPageFootnoteNumbers?: ReadonlyMap<string, number>;
   measureParagraph(request: BodyParagraphAcquisitionInput): AcquiredParagraphBlock;

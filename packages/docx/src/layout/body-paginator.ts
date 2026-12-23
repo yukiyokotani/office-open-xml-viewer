@@ -7,7 +7,7 @@ import {
 } from './note-overflow-policy.js';
 import { NoteRecoveryProgress, noteSourceAdvanced } from './note-recovery-progress.js';
 import { bodyLayoutPageLimit } from './resource-budgets.js';
-import { DEFAULT_DOCX_COMPAT_PROFILE, withoutFloatMoves, type HeaderFooterDisplayedExtentMode } from './compat-profile.js';
+import { DEFAULT_DOCX_COMPAT_PROFILE, withoutFloatMoves, type DocxCompatProfile, type HeaderFooterDisplayedExtentMode } from './compat-profile.js';
 import type { SectionLayoutContext } from '../layout-context.js';
 import type {
   BodyLayoutInput,
@@ -1562,7 +1562,7 @@ function* paginateBodyPassSteps(
     if (matching) return observed!;
     if (!reserveSession) throw new Error('Unobserved page reserve requires an open story session');
     const reserve = Object.freeze({
-      ...measurePageHeaderFooterReserve(reserveSession, context, compat.headerFooterDisplayedExtent),
+      ...measurePageHeaderFooterReserve(reserveSession, context, compat),
       observedPage: { owner: owner.sectionOccurrenceId, firstPageOfSection, parityBlank, pageNumber,
         ...(context.firstContentPageIndex === undefined ? {}
           : { firstContentPageIndex: context.firstContentPageIndex }) },
@@ -1574,8 +1574,10 @@ function* paginateBodyPassSteps(
   const openedStoryTables = new Map<number, readonly PageStoryTableExclusion[]>();
   const reserveForOpening: typeof measureReserveForOpening = (owner, pageIndex, ...rest) => {
     const reserve = measureReserveForOpening(owner, pageIndex, ...rest);
-    if (reserve.tableExclusions) openedStoryTables.set(pageIndex, reserve.tableExclusions);
-    else openedStoryTables.delete(pageIndex);
+    if (reserve.tableExclusions && !bodiesWithoutStoryTables.has(input)) {
+      openedStoryTables.set(pageIndex, reserve.tableExclusions);
+      bodiesAtStoryTables.add(input);
+    } else openedStoryTables.delete(pageIndex);
     return reserve;
   };
   const initialReserve = reserveForOpening(input.initialSection, 0);
@@ -1629,7 +1631,7 @@ function* paginateBodyPassSteps(
     let narrowed = false;
     if (owner && previousPageContext && !previousPageContext.parityBlank) {
       const interval = pageBodyInterval(owner, pageIndex, measurePageHeaderFooterReserve(
-        session, previousPageContext, compat.headerFooterDisplayedExtent,
+        session, previousPageContext, compat,
       ));
       narrowed = storyNarrowsBodyInterval(sectionContextForPage(owner, pageIndex), interval.blockStartPt, interval.blockEndPt);
     }
@@ -1705,7 +1707,7 @@ function* paginateBodyPassSteps(
         context.firstPageOfSection, context.firstContentPageIndex, context.pageNumber]);
       reserve = recoveredFreshReserves.get(key);
       if (!reserve) {
-        reserve = measurePageHeaderFooterReserve(session, context, compat.headerFooterDisplayedExtent);
+        reserve = measurePageHeaderFooterReserve(session, context, compat);
         recoveredFreshReserves.set(key, reserve);
       }
     }
@@ -6628,6 +6630,10 @@ function solveBandStory(
  */
 /** Inputs of a second attempt, laid out with `withoutFloatMoves`. */
 const bodiesWithoutFloatMoves = new WeakSet<BodyLayoutInput>();
+/** Inputs that meet a header or footer table, and those of a last attempt
+ * whose body is laid out as if there were none. */
+const bodiesAtStoryTables = new WeakSet<BodyLayoutInput>();
+const bodiesWithoutStoryTables = new WeakSet<BodyLayoutInput>();
 const sessionNotePolicies = new WeakMap<BodyLayoutSession, NoteOverflowPolicy>();
 const sessionBeneathTextSections = new WeakMap<BodyLayoutSession, ReadonlySet<string>>();
 /** The footnote position that applies in each section occurrence. */
@@ -6775,10 +6781,12 @@ function footnoteBandPlan(
 /** ECMA-376 §17.6.11: page opening and final reserve observation use the same
  * selected story, band solve and signed-margin overflow rule. Unknown NUMPAGES
  * remains a pass input; on-demand measurement does not bypass exact convergence. */
+type StoryReserveCompat = Pick<DocxCompatProfile, 'headerFooterDisplayedExtent' | 'headerFooterTextWrapsTables'>;
+
 function measurePageHeaderFooterReserve(
   session: BodyLayoutSession,
   context: PageStoryContext,
-  displayedExtentMode: HeaderFooterDisplayedExtentMode,
+  { headerFooterDisplayedExtent: displayedExtentMode, headerFooterTextWrapsTables }: StoryReserveCompat,
 ): HeaderFooterReserve {
   const { owner, pageIndex, firstPageOfSection, pageNumber } = context;
   // Vertical stories paint in physical page space; their overflow must not
@@ -6881,15 +6889,26 @@ function measurePageHeaderFooterReserve(
     exclusionBounds.yPt < interval.blockEndPt
     && exclusionBounds.yPt + exclusionBounds.heightPt > interval.blockStartPt
   ));
+  // WORD_BODY_TABLE_AT_STORY_TABLE (4): in a document with footnotes a footer
+  // table over the end of the body that leaves no room beside it ends the
+  // body of the page at its top, so the notes stand above it.
+  const column = { xPt: Math.abs(section.geometry.marginLeft), widthPt: inlineExtentPt };
+  const endPt = !headerFooterTextWrapsTables || !session.hasFootnotes ? interval.blockEndPt : Math.min(interval.blockEndPt, ...footer.tables
+    .map(({ exclusionBounds }) => exclusionBounds)
+    .filter((bounds) => bounds.yPt > interval.blockStartPt && bounds.yPt + bounds.heightPt >= interval.blockEndPt
+      && !uprightFootnoteBandInlineSpan([bounds], column, section.grid.kind === 'none'
+        ? WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_NO_GRID_PT : WORD_UPRIGHT_TABLE_LEAST_ROOM_BELOW_PT))
+    .map((bounds) => bounds.yPt));
   return Object.freeze({
     ...reserve,
+    bottom: reserve.bottom + interval.blockEndPt - endPt,
     ...(tableExclusions.length === 0 ? {} : { tableExclusions: Object.freeze(tableExclusions) }),
   });
 }
 
 function headerFooterReserves(
   pass: BodyPaginationPassResult,
-  displayedExtentMode: HeaderFooterDisplayedExtentMode,
+  compat: StoryReserveCompat,
 ): readonly HeaderFooterReserve[] {
   return Object.freeze(pass.layout.pages.map((page, pageIndex) => {
     if (page.parityBlank) return Object.freeze({ top: 0, bottom: 0 });
@@ -6905,7 +6924,7 @@ function headerFooterReserves(
     );
     const context = pass.pageStoryContexts[pageIndex]!;
     return Object.freeze({
-      ...measurePageHeaderFooterReserve(pass.session, context, displayedExtentMode),
+      ...measurePageHeaderFooterReserve(pass.session, context, compat),
       ...(footnoteTopsPt ? { footnoteTopsPt } : {}),
       observedPage: { owner: context.owner.sectionOccurrenceId,
         firstPageOfSection: context.firstPageOfSection,
@@ -8980,7 +8999,7 @@ export function* paginateBodySteps(
       number,
       ReserveRepaginationCarry
     >(seed, {
-      measure: (pass) => headerFooterReserves(pass, (input.compat ?? DEFAULT_DOCX_COMPAT_PROFILE).headerFooterDisplayedExtent),
+      measure: (pass) => headerFooterReserves(pass, input.compat ?? DEFAULT_DOCX_COMPAT_PROFILE),
       // A repagination reads only these facts of the pass before it (besides
       // the measured reserves). Carrying them, rather than the pass, lets that
       // pass's whole layout and pagination session be collected while the next
@@ -9056,7 +9075,7 @@ export function* paginateBodySteps(
   // Moving placed lines for a float feeds the placement of the floats that
   // follow them, so a body can cycle that has a layout without those rules.
   // Only a body that would otherwise fail is laid out without them.
-  const acquireConverging = function* (): PaginationSteps<DocumentLayout> {
+  const acquireConverging = function* (input: BodyLayoutInput, observer?: BodyPaginationObserver): PaginationSteps<DocumentLayout> {
     try {
       return yield* acquire(input, services, observer);
     } catch (caught) {
@@ -9065,13 +9084,30 @@ export function* paginateBodySteps(
       if (!compat || !(error instanceof LayoutInvariantError) || error.code !== 'NON_CONVERGENCE') throw error;
       const body = Object.freeze({ ...input, compat });
       bodiesWithoutFloatMoves.add(body);
+      if (bodiesAtStoryTables.has(input)) bodiesAtStoryTables.add(body);
+      if (bodiesWithoutStoryTables.has(input)) bodiesWithoutStoryTables.add(body);
       policy = new NoteOverflowPolicy();
       // No observer: the pages published so far stay until the exact layout.
       return yield* acquire(body, services);
     }
   };
+  // A body moved for the tables of a header or footer can cycle likewise. It
+  // is then laid out as before those tables counted.
+  const acquireAtStoryTables = function* (): PaginationSteps<DocumentLayout> {
+    try {
+      return yield* acquireConverging(input, observer);
+    } catch (caught) {
+      const error = policy.errorForAttempt(caught);
+      if (!bodiesAtStoryTables.has(input)
+        || !(error instanceof LayoutInvariantError) || error.code !== 'NON_CONVERGENCE') throw error;
+      const body = Object.freeze({ ...input });
+      bodiesWithoutStoryTables.add(body);
+      policy = new NoteOverflowPolicy();
+      return yield* acquireConverging(body);
+    }
+  };
   try {
-    return (yield* assertAndDeepFreezeDocumentLayoutSteps(yield* acquireConverging())) as DocumentLayout;
+    return (yield* assertAndDeepFreezeDocumentLayoutSteps(yield* acquireAtStoryTables())) as DocumentLayout;
   } catch (error) {
     throw policy.errorForAttempt(error);
   }

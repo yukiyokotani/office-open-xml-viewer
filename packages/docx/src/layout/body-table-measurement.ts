@@ -1966,6 +1966,17 @@ function storyTableRoom(
     : { exclusions, wraps: context.state.layoutSettings.compat.headerFooterTextWrapsTables };
 }
 
+/** The end of the first story table that the cursor reaches, where the next
+ * free room of the page starts. */
+function belowFirstStoryTablePt(story: StoryTableRoom, request: BodyTableRequest): number | undefined {
+  const { yPt } = request.location.cursorPt;
+  const ahead = story.exclusions.filter((bounds) => bounds.yPt + bounds.heightPt - yPt > FLOAT_OVERLAP_EPS);
+  const topPt = Math.max(yPt, Math.min(...ahead.map((bounds) => bounds.yPt)));
+  const endPt = Math.min(...ahead.filter((bounds) => bounds.yPt - topPt <= FLOAT_OVERLAP_EPS)
+    .map((bounds) => bounds.yPt + bounds.heightPt));
+  return endPt < yPt + request.availableBlockExtentPt ? endPt : undefined;
+}
+
 /** The rows that end before the first story table below the cursor, or the
  * place below another float that they meet. */
 function takeAboveStoryTables(
@@ -2101,7 +2112,11 @@ function takeInFlowTableFragment(
   const takeAbove = (room: StoryTableRoom) => takeAboveStoryTables(
     retained, cursor, fragmentContext, room, request, (extentPt) => admittedAt(extentPt, false));
   if (story && request.pageStoryTables?.fit === 'above') {
-    return takeAbove(story) ?? Object.freeze({ kind: 'fresh-flow-region' as const });
+    const above = takeAbove(story);
+    if (above) return above;
+    const belowPt = belowFirstStoryTablePt(story, request);
+    return belowPt === undefined ? Object.freeze({ kind: 'fresh-flow-region' as const })
+      : Object.freeze({ kind: 'retry' as const, retryAtBlockStartPt: belowPt });
   }
   let result = takeTableFragment(retained, cursor, fragmentContext);
   const remainingTableExtentPt = result.fragment?.advancePt ?? 0;
