@@ -1,9 +1,9 @@
-// Interval and angle of the category labels of a horizontal axis.
+// Interval, angle and lines of category labels.
 import type { ChartModel } from '../../types/chart';
 import { chartFormatSections, formatCategoryLabel, type ChartLabelText } from '../chart-number-format.js';
 import { categoryNumericAt } from '../derived-category-labels.js';
 import {
-  authoredCatLabelRotation, axisLabelBox, axisLabelFontCss, catAxisReversed, catLabelRotationRad, catLabelsVisible, tickLabelWidthsPx, wrapMeasuredText,
+  authoredCatLabelRotation, axisLabelBox, axisLabelFontCss, catLabelRotationRad, catLabelsVisible, tickLabelWidthsPx, wrapMeasuredText,
 } from './axis.js';
 import { chartDataTableSharesCategoryAxis, chartHasDataTable } from './data-table.js';
 
@@ -28,6 +28,28 @@ export function wrapCategoryLabel(ctx: CanvasRenderingContext2D, label: string |
   return wrapMeasuredText(ctx, label, Math.max(1, roomPx), Infinity);
 }
 
+/** Whether flat labels are broken into their lines. In a low chart Office leaves
+ *  long names on one line, over their neighbours, before they take the height of
+ *  the plot: controls break them at 0.38 of the height of the chart and not at
+ *  0.46. 0.4 is the share of turned labels. An authored inner plot keeps its size. */
+export function flatLabelsBreak(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, lines: number, fontPx: number, heightPx: number,
+): boolean {
+  return chart.plotAreaManualLayout?.layoutTarget === 'inner'
+    || lines * (axisLabelBox(ctx, chart, 'cat')?.height ?? 1) * fontPx <= heightPx * 0.4;
+}
+
+/** Categories from one label beside a vertical axis to the next: authored, else
+ *  the fewest at which the lines do not overlap, as in Word, PowerPoint and Excel. */
+export function sideCategoryLabelSkip(
+  ctx: CanvasRenderingContext2D, chart: ChartModel, categories: readonly string[], fontPx: number, axisPx: number,
+): number {
+  if ((chart.categoryLevels?.length ?? 0) > 1 && chart.catAxisNoMultiLevelLabels !== true) return 1;
+  const box = axisLabelBox(ctx, chart, 'cat');
+  if (chart.catAxisTickLabelSkip != null || !box || !(axisPx > 0) || catLabelRotationRad(chart) !== 0) return categoryLabelSkip(chart);
+  return Math.max(1, Math.ceil(box.height * fontPx / categoryLabelRoomPx(chart, categories, axisPx, 1) - 1e-6));
+}
+
 function categoryLabels(chart: ChartModel, categories: readonly string[], numeric: boolean | undefined): string[] {
   return categories.map((category, index) => formatCategoryLabel(
     category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'),
@@ -38,7 +60,7 @@ function categoryLabels(chart: ChartModel, categories: readonly string[], numeri
 /** The labels of a line or area chart, flat ones broken into their lines. */
 export function linedCategoryLabels(
   ctx: CanvasRenderingContext2D, chart: ChartModel, categories: readonly string[], numeric: boolean | undefined,
-  fontPx: number, axisPx: number,
+  fontPx: number, axisPx: number, heightPx: number,
 ): string[] {
   const labels = categoryLabels(chart, categories, numeric);
   if (!axisLabelBox(ctx, chart, 'cat') || catLabelRotationRad(chart) !== 0 || !labels.some(label => /\s/.test(label))) return labels;
@@ -47,7 +69,7 @@ export function linedCategoryLabels(
   ctx.font = axisLabelFontCss(chart, 'cat', fontPx);
   const lined = labels.map(label => wrapCategoryLabel(ctx, label, roomPx).join('\n'));
   ctx.font = previous;
-  return lined;
+  return flatLabelsBreak(ctx, chart, Math.max(...lined.map(label => label.split('\n').length)), fontPx, heightPx) ? lined : labels;
 }
 
 /** The interval and the angle that Office gives category labels where the file

@@ -97,7 +97,9 @@ import { drawChartTitleForLayout, measuredCartesianTitleBand, officeTitleBand } 
 import type { MeasuredTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, customRichDataLabelOptions, drawBoundedDataLabelText, drawDataLabelText } from '../shared/data-labels.js';
 import { categorySlots } from '../category-slots.js';
-import { categoryLabelRoomPx, categoryLabelSkip, planCategoryLabels, wrapCategoryLabel } from '../shared/category-label-plan.js';
+import {
+  categoryLabelRoomPx, categoryLabelSkip, flatLabelsBreak, planCategoryLabels, sideCategoryLabelSkip, wrapCategoryLabel,
+} from '../shared/category-label-plan.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar, chartStyleRoleLeaderLine, drawDropLineEnvelopes } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
@@ -637,7 +639,9 @@ function* paintBarChart(
       chart.catAxisFontBold ?? false,
       chart.catAxisFontItalic ?? false,
     );
+    const skip = sideCategoryLabelSkip(ctx, chart, cats, measuredHorizontalCatTickFontPx, basePlotHeight);
     for (const [categoryIndex, category] of cats.entries()) {
+      if (categoryIndex % skip !== 0) continue;
       horizontalCategoryLabelTextW = Math.max(
         horizontalCategoryLabelTextW,
         measureAuthoredTextWidth(ctx, formatCategoryLabel(category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex), chart.regionalFormat)),
@@ -1268,6 +1272,11 @@ function* paintBarChart(
         cats.map((category, categoryIndex) => formatCategoryLabel(category, chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex), chart.regionalFormat)),
         axisLabelLineHeightPx(wrapFontPx),
       );
+      if (roomPx > 0 && maxLines > 1 && !flatLabelsBreak(ctx, chart, maxLines, wrapFontPx, h)) {
+        // Painted with their authored breaks only.
+        wrappedColumnCategories.length = 0;
+        innerCategoryExtraH = innerAuthoredExtraH;
+      }
     } else if (pw > 0 && ph > 0 && !tableOwnsCategoryLabels && !isH && !chart.catAxisHidden && catLabelsVisible(chart)) {
       // Date-axis and rotated column labels are not width-wrapped, but their
       // authored breaks still stack lines (perpendicular to rotated text).
@@ -2658,9 +2667,11 @@ function* paintBarChart(
         fraction: null,
         categoryIndex,
       }));
+    const drawnLabelSkip = isH
+      ? sideCategoryLabelSkip(ctx, chart, cats, drawnCatTickFontPx, ph) : labelSkip;
     for (const entry of labelEntries) {
       const { raw } = entry;
-      if (!isH && entry.categoryIndex > 0 && entry.categoryIndex % labelSkip !== 0) continue;
+      if (entry.categoryIndex > 0 && entry.categoryIndex % drawnLabelSkip !== 0) continue;
       if (!isH) {
         const anchor = entry.fraction != null || entry.categoryIndex < 0
           ? { fraction: entry.fraction ?? 0.5, textAlign: 'center' as CanvasTextAlign }

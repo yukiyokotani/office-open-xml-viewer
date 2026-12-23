@@ -374,7 +374,7 @@ export function renderAreaChart(
   const labelSkip = categoryLabelSkip(chart);
   // Category labels as painted below (authored tickLblSkip interval, date-axis
   // ticks formatted by the axis numFmt).
-  const categoryLabels = linedCategoryLabels(ctx, chart, cats, catsNumeric, drawnCatFontPx, pw);
+  const categoryLabels = linedCategoryLabels(ctx, chart, cats, catsNumeric, drawnCatFontPx, pw, h);
   const categoryLabelTexts = (): string[] => dateAxisPlan
     ? dateAxisPlan.labelTicks.map(tick =>
       formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat))

@@ -41,7 +41,6 @@ import { dataLabelWithinAxis, drawDataLabelText, drawCategoryDataLabels } from '
 import { categorySlotFraction, categorySlots } from '../category-slots.js';
 import { categoryLabelSkip, linedCategoryLabels, planCategoryLabels } from '../shared/category-label-plan.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric } from '../category-spacing.js';
-import { categoryNumericAt } from '../derived-category-labels.js';
 import { chartStyleRoleErrorBar } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue } from '../shared/line-decorations.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
@@ -300,7 +299,7 @@ export function renderLineChart(
   // Category labels as painted below (authored tickLblSkip interval, date-axis
   // ticks formatted by the axis numFmt).
   const categoryLabelInterval = categoryLabelSkip(chart);
-  const categoryLabels = linedCategoryLabels(ctx, chart, cats, catsNumeric, catAxFontPx, pw);
+  const categoryLabels = linedCategoryLabels(ctx, chart, cats, catsNumeric, catAxFontPx, pw, h);
   const categoryLabelTexts = (): string[] => dateAxisPlan
     ? dateAxisPlan.labelTicks.map(tick =>
       formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat))

@@ -1,5 +1,5 @@
-// Interval and angle of dense category labels, as in the Word, PowerPoint and
-// Excel control exports dense-categories-r1 to -r3.
+// Interval, angle and lines of category labels, as in the Word, PowerPoint and
+// Excel control exports dense-categories-r1 to -r3, label-height and hbar-skip.
 import { describe, expect, it } from 'vitest';
 import type { ChartModel } from '../types/chart';
 import { renderChart } from './renderer.js';
@@ -67,6 +67,33 @@ describe('dense category labels', () => {
     for (const over of [{ catAxisIsDate: true }, { catAxisHidden: true }, { catAxisTickLabelPos: 'none' }, { categoryLevels: [names(30), names(30)] }]) {
       expect(plan(names(30), 5, over as unknown as Partial<ChartModel>)).toEqual([1, 0]);
     }
+  });
+
+  it.each(['clusteredBar', 'line', 'area'])('%s: leaves a long name on one line where its lines would take the plot', (chartType) => {
+    const long = 'word '.repeat(28).trim(); // Six lines of 12 px in a slot of 125 px or less.
+    const drawn = (h: number, over: Partial<ChartModel> = {}): string[] => {
+      const texts: string[] = [];
+      renderChart(context({ fillText: (text: string) => { texts.push(text); } }), model([long, 'B', 'C'], { chartType, ...over }), { x: 0, y: 0, w: 400, h }, 1);
+      return texts.filter(text => text.includes('word'));
+    };
+    const lines = drawn(400).length;
+    expect(lines).toBeGreaterThan(4);
+    expect(drawn(Math.ceil(lines * 12 / 0.4) + 1)).toHaveLength(lines);
+    expect(drawn(Math.floor(lines * 12 / 0.4) - 1)).toEqual([long]);
+  });
+
+  it.each<[string, number, Partial<ChartModel>, number]>([
+    ['every label while the lines fit', 12, {}, 1],
+    ['an authored interval', 12, { catAxisTickLabelSkip: 3 }, 3],
+    ['an authored interval in reversed order', 12, { catAxisTickLabelSkip: 3, catAxisOrientation: 'maxMin' }, 3],
+    ['the fewest at which the lines do not overlap', 40, {}, 3],
+    ['every label where the file says so', 40, { catAxisTickLabelSkip: 1 }, 1],
+  ])('beside horizontal bars show %s', (_name, count, over, skip) => {
+    const texts: string[] = [];
+    const chart = model(Array.from({ length: count }, (_, index) => `N${100 + index}`), { chartType: 'clusteredBarH', ...over });
+    renderChart(context({ fillText: (text: string) => { texts.push(text); } }), chart, { x: 0, y: 0, w: 360, h: 216 }, 1);
+    expect(texts.filter(text => /^N\d/.test(text)))
+      .toEqual(Array.from({ length: Math.ceil(count / skip) }, (_, index) => `N${100 + index * skip}`));
   });
 
   it.each(['clusteredBar', 'line', 'area'])('%s: paints the chart once, with the labels of the plan', (chartType) => {

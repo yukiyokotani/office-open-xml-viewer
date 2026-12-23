@@ -825,6 +825,8 @@ restore
 restore
 save
 set font=11px sans-serif
+set font=1000px sans-serif
+set font=11px sans-serif
 restore
 set font=1000px sans-serif
 set font=11px sans-serif
@@ -934,6 +936,12 @@ set fillStyle=#333
 fillText "22" 441.8213,90.5893 fs=#333 font=bold 11px sans-serif al=left bl=middle
 restore
 set fillStyle=#555
+set font=11px sans-serif
+set textBaseline=alphabetic
+set textAlign=start
+set font=1000px sans-serif
+set textAlign=left
+set textBaseline=middle
 set font=11px sans-serif
 set textAlign=right
 fillText "Q1" 31.605,299.925 fs=#555 font=11px sans-serif al=right bl=middle
