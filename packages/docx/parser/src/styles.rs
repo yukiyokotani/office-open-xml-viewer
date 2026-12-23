@@ -1007,17 +1007,26 @@ fn undeclared_run_defaults() -> RunFmt {
 /// application; Word uses Times New Roman ([MS-OI29500], rFonts, item c).
 pub(crate) const UNDECLARED_FONT: &str = "Times New Roman";
 
+/// A theme reference that names no theme font. §17.3.2.26 gives a slot with a
+/// theme reference to that reference alone, so the slot names no font, and
+/// layout does not take the ascii font for it.
+const NO_FONT: &str = "@theme:undeclared";
+
 /// Fill the ascii, hAnsi and cs slots the document defaults leave undeclared,
 /// so that substitution, metrics and paint all see one font. Word for Windows
 /// 16.0.20625, 54 controls each in modes 14 and 15 without fonts in the
 /// document defaults and one run slot declared at a time: every other of these
 /// three slots is Times New Roman, 13.8 pt high at 12 pt, also under a declared
-/// eastAsia font. The eastAsia slot stays undeclared here: Times New Roman has
-/// no such glyphs, Word draws them in a font of its own choice (Yu Mincho in
-/// the Japanese Word), and layout falls back from the ascii font. A document
-/// without `rPrDefault` takes the fonts of Word's own template instead, which
-/// differ between installations, so its slots stay undeclared.
+/// eastAsia font. An undeclared eastAsia slot becomes [`NO_FONT`] beside an
+/// undeclared ascii slot: Word draws it in a font of its own choice (Yu Mincho
+/// in the Japanese Word), not in Times New Roman, which has no such glyphs. A
+/// document without `rPrDefault` takes the fonts of Word's own template
+/// instead, which differ between installations, so its slots stay undeclared.
 fn default_undeclared_fonts(defaults: &mut RunFmt) -> bool {
+    if defaults.font_family_ascii.is_none() && defaults.font_family_east_asia.is_none() {
+        defaults.font_family_east_asia = Some(NO_FONT.to_string());
+        defaults.font_family_east_asia_theme = defaults.font_family_east_asia.clone();
+    }
     let mut applied = false;
     for (family, direct) in [
         (
@@ -3752,14 +3761,19 @@ mod tests {
         };
         let default = || Some(UNDECLARED_FONT.to_string());
         let own = || Some("Own".to_string());
+        let no_font = || Some(NO_FONT.to_string());
         assert_eq!(slots(""), (false, [None, None, None, None]));
         assert_eq!(
             slots(&with_fonts("")),
-            (true, [default(), default(), default(), None])
+            (true, [default(), default(), default(), no_font()])
         );
         assert_eq!(
             slots(&with_fonts(r#"<w:rFonts w:ascii="Own" w:eastAsia="Own"/>"#)),
             (true, [own(), default(), default(), own()])
+        );
+        assert_eq!(
+            slots(&with_fonts(r#"<w:rFonts w:ascii="Own"/>"#)),
+            (true, [own(), default(), default(), None])
         );
         let theme = |name: &str| Some(format!("@theme:{name}"));
         assert_eq!(
