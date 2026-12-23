@@ -735,7 +735,22 @@ export const WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY = defineCompatibilityRule({
     version: '16.113.2',
     platform: 'macOS 27.0',
   },
-  description: 'Word relocates an ordinary splittable exact-height row, or an atLeast row whose authored minimum governs its complete height, when that height exceeds the remaining page band and fits a fresh page. A shorter atLeast minimum permits content fragmentation; an auto row may fragment. Tested with cantSplit on/off, fitting/overflow bands, and keepLines/widow controls. Repeated headers and atLeast rows expanded by content are outside this observation.',
+  description: 'Word relocates an ordinary splittable exact-height or atLeast row when its authored height exceeds the remaining page band and the row fits a fresh page. An atLeast minimum that fits the band permits content fragmentation; an auto row may fragment. Tested with cantSplit on/off, fitting/overflow bands, and keepLines/widow controls. An atLeast row that its content makes higher than the minimum moves too when the minimum does not fit, and is cut between its lines when it does: Windows Word 16.0.20625, modes 14 and 15 with equal results, 70 cases each, a row of six 12.65pt lines as the first or second row, minimum none, 50, 60, 70 and 90pt, 30 to 72pt left. With 58pt left the row with a 60pt minimum moves whole and the one with 50pt keeps four lines. Windows Word also shows, for a row of six lines with a 60pt minimum and 50 or 62pt left: below a repeated header row, mode 15 takes the header row along and modes 12 and 14 leave it alone on the page; as the row of a table nested in an auto row, mode 15 moves the outer row with it, and modes 12 and 14 cut both. A row that refers to a footnote is cut where its minimum fits the band but not beside the whole note, and the note continues (six documents, mode 15). Beside the start of a note: WORD_ROW_FOOTNOTE_START. Library limit: a row longer than a page is cut at once, where Word moves it too when its minimum does not fit.',
+});
+
+/** ECMA-376 §17.11 places a footnote on the page of its reference, and
+ * §17.4.80 gives the row a least height; neither says what gives way where the
+ * row, its minimum and the whole note do not fit the rest of the page. */
+export const WORD_ROW_FOOTNOTE_START = defineCompatibilityRule({
+  id: 'word-row-footnote-start',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'row-minimum-beside-footnote-start',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'Compatibility mode 15: an atLeast row that refers to a footnote stays on the page when its minimum height fits beside the note separator and the start of the note, which is its first line, or the first two lines of a paragraph of several. Where the whole note does not fit too, the row is cut at its minimum and the note takes the rest of the page and continues on the next one. Where a note cannot start there, the row is cut above its reference, and moves when nothing stands above it. Modes 12 and 14: the row stays only when the whole note fits beside the minimum. In every mode a reference on a line below the minimum does not count for that: the row is cut below the line of the reference where the note can start there, and above it otherwise. Windows Word, 229 cases per mode: a row of 12.65pt lines with a minimum of 60, 120, 200, 400 and 650pt and up to 130pt more than that left on the page, notes of 1, 2, 3 and 8 lines in one or several paragraphs, the reference in line 1, 5, 15, 17 or 21 or in the other cell, two notes in one row, and a row before it. The borders of the row count with its minimum, also where its text ends above it, and the rows above it stay where it moves: 288 cases per mode (14 and 15), minimum 60, 200 and 400pt, text of 30 to 90% of it, borders of none, 0.5, 3 and 6pt, no, one or three rows above. Library limits: on a page that the row fills, Word leaves the row whole and starts the note on the next page; where the minimum fits beside the whole note, a reference below it is moved with its line although Word starts the note.',
 });
 
 export const WORD_CELL_OWNED_ANCHOR_PAGE_CUT = defineCompatibilityRule({
@@ -744,24 +759,11 @@ export const WORD_CELL_OWNED_ANCHOR_PAGE_CUT = defineCompatibilityRule({
     kind: 'office-observation',
     syntheticFixtureId: 'cell-owned-anchor-page-band-boundary',
     application: 'Microsoft Word',
-    version: '16.113.2',
-    platform: 'macOS 27.0',
+    version: '16.0.20625',
+    platform: 'Windows',
   },
-  description: 'For an atLeast row without cantSplit containing a layoutInCell, allowOverlap wrapNone image, Word permits the image past its row border while the image stays in the page body band. Controlled preceding-spacing cases at 0pt and 40pt kept the row; at 80pt Word moved the complete row to the next page. A separate near-edge control confirmed that trailing empty cell paragraphs may still form an empty row continuation. Other anchor wrap/row-height combinations and over-page images are outside this observation.',
+  description: 'A picture that a table cell owns (layoutInCell, allowOverlap, wrapNone) never moves its row to the next page: the text of the row alone decides whether the row is cut and where, and the picture is painted whole, past the row border, past the end of the page band and past the sheet. Windows Word controls, modes 14 and 15 with equal results, 76 cases, the first or second row of a table, atLeast 42.3pt and auto: a cell with a 70.9pt picture 10.3pt below its top and five empty paragraphs below its anchor (six lines of 14.55pt), with and without contextualSpacing, 40 to 100pt left on the page, and pictures of 110.2 and 141.7pt. Every row is cut between its lines as without the picture. A row moves only where its atLeast minimum does not fit (40pt left); the auto row is cut there too. Word for Mac 16.113.2 differs: its row stayed with 0 and 40pt of space before it and moved with 80pt. The viewer follows Windows. Other wrap modes and cantSplit rows with a picture were not measured.',
 });
-
-/** Compatibility choice governed by {@link WORD_CELL_OWNED_ANCHOR_PAGE_CUT}.
- * Geometry detection remains in the table paginator; this gate only chooses
- * the observed Word page cut when a fresh page offers more room. */
-export function wordDefersCellOwnedAnchorPastPageBand(input: Readonly<{
-  compatibility: 'word' | 'standard';
-  availableHeightPt: number;
-  freshPageHeightPt: number;
-  epsilonPt: number;
-}>): boolean {
-  return input.compatibility === 'word'
-    && input.availableHeightPt + input.epsilonPt < input.freshPageHeightPt;
-}
 
 export const WORD_PARALLEL_PARAGRAPH_ROW_CUT = defineCompatibilityRule({
   id: 'word-parallel-paragraph-row-cut',
@@ -1148,12 +1150,13 @@ export function wordOverPageCantSplitRow(input: Readonly<{
 /** Word observation under {@link WORD_AUTHORED_ROW_HEIGHT_PAGE_BOUNDARY}.
  * ECMA-376 §§17.4.6, 17.4.80 define cantSplit and row-height constraints but
  * do not prescribe this page-cut choice. Limit relocation to a first fragment
- * whose complete row fits a fresh page. The atLeast observation covered rows
- * whose content stayed below the authored minimum; content-expanded atLeast
- * rows and over-page rows are outside the tested boundary. */
+ * whose complete row fits a fresh page; over-page rows are outside the tested
+ * boundary. */
 export function wordRelocatesAuthoredHeightRowAtPageBoundary(input: Readonly<{
   compatibility: 'word' | 'standard';
   heightRule: 'auto' | 'atLeast' | 'exact';
+  /** The row is in a nested table and the compatibility mode is below 15. */
+  nestedBeforeMode15: boolean;
   repeatedHeader: boolean;
   authoredHeightPt: number | null;
   availableHeightPt: number;
@@ -1165,7 +1168,7 @@ export function wordRelocatesAuthoredHeightRowAtPageBoundary(input: Readonly<{
     && !input.repeatedHeader
     && (input.heightRule === 'exact' || input.heightRule === 'atLeast')
     && input.authoredHeightPt !== null
-    && (input.heightRule === 'exact'
+    && (!input.nestedBeforeMode15 || input.heightRule === 'exact'
       || input.wholeHeightPt <= input.authoredHeightPt + input.epsilonPt)
     && input.authoredHeightPt > input.availableHeightPt + input.epsilonPt
     && input.wholeHeightPt <= input.freshAvailableHeightPt + input.epsilonPt;
