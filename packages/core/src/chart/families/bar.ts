@@ -318,6 +318,7 @@ function* paintBarChart(
     if (group) group.push(barSeriesEntry);
     else barGroups.set(key, [barSeriesEntry]);
   }
+  const twoColumnPairs = barSeries.some(series => independentSeries.has(series));
   const barGroupFor = (series: ChartSeries): ChartSeries[] =>
     barGroups.get(barGroupKey(series)) ?? [series];
   const percentDenominators = new Map<string, number[]>();
@@ -878,7 +879,7 @@ function* paintBarChart(
         const seriesIndex = barSeries.indexOf(series);
         return {
           ...series,
-          values: series.values.map((value, index) => value == null
+          values: series.values.slice(0, twoColumnPairs ? overlayCountFor(series) : undefined).map((value, index) => value == null
             ? value
             : plottedBarValue(seriesIndex, index)),
           errBars: effectiveBarErrorBars(series),
@@ -1040,8 +1041,8 @@ function* paintBarChart(
       secondaryLabelSide, labelsOnSecondaryRule, secondaryTicksAbove, secondaryTickOut,
       secondaryRuleOffset, secondaryRuleTextH, attachedBottomBandH, detachedBottomLabelsH,
       secondaryTopBandH, secondaryBottomBandH, secondaryCatTitleBandH, secondaryTitleExtent, secondaryRuleLiftH,
-      // Without first labels the band of the second axis takes their place,
-      // whose margin the plot height does not lack.
+      // Where the second axis stands in place of a first one without labels, the
+      // layout already holds this margin (seen in Word, charts of 110 and 146 pt).
       secondaryScaleMarginH: axesCoincide && !primaryLabelsVisible ? 0 : tickLabelBandPx(0, 0, ptToPx),
     };
   };
@@ -1368,11 +1369,11 @@ function* paintBarChart(
   // Office counts the band of a second category axis, with the margin outside
   // its labels, as part of the plot when it chooses the steps, also in an
   // authored inner plot, but not the titles (controls chart-2332-trend3 and
-  // two-axis-titles-r1). In an authored outer plot Office has more steps. An
-  // axis whose labels would then stand closer than 0.8 of their font size (0.81
-  // in the controls) follows the plot itself. That limit is ours, as is the one
-  // to the height without the second axis; an axis
-  // inside the plot takes no band and has no title in it.
+  // two-axis-titles-r1; no control has an authored outer plot). An axis whose
+  // labels would then stand closer than 0.8 of their font size (0.81 in the
+  // controls) follows the plot itself. That limit is ours, as is the one to the
+  // height without the second axis; an axis inside the plot takes no band and
+  // has no title in it.
   let layout = resolvePlotLayout(basePlotHeight);
   if (visibleSecondaryCat && layout.ph > 0) {
     const { bands, frame } = layout;
@@ -1805,13 +1806,12 @@ function* paintBarChart(
     const isStackedGroup = owner ? groupIsStacked(owner) : stacked;
     const effective = isStackedGroup ? 1 : Math.max(1, group.length);
     // The gap and overlap of the chart are those of its first group that has them.
-    const own = independentSeries.size > 0 && owner?.barGroupIndex != null;
-    const rawOverlap = owner?.barGroupOverlap ?? (own ? 0 : chart.barOverlap) ?? 0;
+    const rawOverlap = owner?.barGroupOverlap ?? (twoColumnPairs ? 0 : chart.barOverlap) ?? 0;
     const overlapPct = isStackedGroup || !Number.isFinite(rawOverlap)
       ? 0
       : Math.max(-100, Math.min(100, rawOverlap));
     const gapWidthPct = resolveCategoryGapWidthPercent(
-      owner?.barGroupGapWidth ?? (own ? null : chart.barGapWidth),
+      owner?.barGroupGapWidth ?? (twoColumnPairs ? null : chart.barGapWidth),
       options.gapPolicy ?? 'legacy',
     );
     const denom = 1 + (effective - 1) * (1 - overlapPct / 100) + gapWidthPct / 100;
@@ -2101,7 +2101,6 @@ function* paintBarChart(
   const queueLabel = (paint: () => void): void => {
     if (isChartExColumn) paint(); else barLabels.push(paint);
   };
-  const twoColumnPairs = barSeries.some(series => independentSeries.has(series));
   for (const secondPair of twoColumnPairs ? [false, true] : [false]) for (let ci = 0; ci < barCategoryCount; ci++) {
     // Stacked charts accumulate positive and negative contributions on opposite
     // sides of the zero line, so each category tracks two running offsets.
@@ -2640,14 +2639,13 @@ function* paintBarChart(
     const start = seriesIsHorizontal ? py0 : px0;
     const length = seriesIsHorizontal ? ph : pw;
     const own = ownScale(series);
-    const dates = own ? null : dateAxisPlan;
     const center = (index: number): number => own ? px0 + own.center(index) * pw
       : categoryStart(index, seriesIsHorizontal) + categoryGap(seriesIsHorizontal) / 2;
     const offset = barCategoryCenter(series, 0)
-      - (dates ? start + dates.positions[0] * length : center(0));
+      - (dateAxisPlan ? start + dateAxisPlan.positions[0] * length : center(0));
     const trendlineAxis = categoryTrendlineAxis(
       overlayCountFor(series), index => center(index) + offset,
-      dates, fraction => start + fraction * length + offset,
+      dateAxisPlan, fraction => start + fraction * length + offset,
     );
     drawSeriesTrendlines(
       ctx, series, color,

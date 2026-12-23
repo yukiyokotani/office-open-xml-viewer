@@ -71,10 +71,11 @@ const barsAreHorizontal = (chart: ChartModel, group: ChartPlotGroup): boolean =>
 /** PowerPoint control exports (two-axis-titles-r1, chart-2332-columns2): columns
  * of any grouping on the second axis pair keep their own categories, gap and
  * overlap beside columns on the first pair, also with a line on either pair. No
- * control has an area, dates or no columns on the first pair. */
+ * control has an area, dates, a reversed first category axis or no columns on
+ * the first pair. */
 const columnsStandOnTwoAxisPairs = (chart: ChartModel): boolean => {
   const groups = chart.plotGroups?.filter(group => group.seriesCount > 0) ?? [];
-  return chart.catAxisIsDate !== true
+  return chart.catAxisIsDate !== true && chart.catAxisOrientation !== 'maxMin'
     && groups.every(group => group.kind === 'line' || (group.kind === 'bar' && !barsAreHorizontal(chart, group)))
     && groups.some(group => group.kind === 'bar' && group.categoryAxis === 'primary');
 };

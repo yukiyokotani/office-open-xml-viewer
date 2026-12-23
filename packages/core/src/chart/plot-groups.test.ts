@@ -189,7 +189,8 @@ test('a visible axis beside the primary one draws groups with a category scale o
   const dated = { ...combo(['bar', 'bar'], beside), catAxisIsDate: true };
   const horizontal = combo(['bar', 'bar'], beside);
   (horizontal.plotGroups as ChartPlotGroup[])[0].barDirection = 'bar';
-  for (const chart of [dated, horizontal, combo(['bar', 'bar'], { ...beside, orientation: 'maxMin' }), combo(['bar', 'bar'], { ...beside, dateAxis: true })]) {
+  const reversed = { ...combo(['bar', 'bar'], beside), catAxisOrientation: 'maxMin' } as ChartModel;
+  for (const chart of [dated, horizontal, reversed, combo(['bar', 'bar'], { ...beside, orientation: 'maxMin' }), combo(['bar', 'bar'], { ...beside, dateAxis: true })]) {
     expect(classicPlotDispatch(chart)).toBe('unsupported');
   }
   for (const kinds of [['line', 'bar'], ['area', 'bar'], ['line', 'line'], ['area', 'area']] as [Kind, Kind][]) {

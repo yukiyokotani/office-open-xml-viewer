@@ -122,6 +122,19 @@ describe('columns on two visible category axes', () => {
     expect(of(THIRD)[2].h).toBeCloseTo(of(SECOND)[2].h, 6);
   });
 
+  it('plan the axis for the categories that are drawn', () => {
+    const labels = (second: Bars[], groups: [object, object] = [{}, {}]) => draw([{ values: THREE }], second, { groups, value: { min: null, max: null, formatCode: '0"s"' } })
+      .texts.filter(({ text }) => text.endsWith('s')).map(({ text }) => parseFloat(text));
+    const names = ['K', 'L', 'M', 'N', 'O'];
+    expect(Math.max(...labels([{ values: [10, 20, 30, 900], categories: names.slice(0, 3) }]))).toBeLessThan(100);
+    const errBars = [{ dir: 'y', barType: 'both', plus: [1, 1, 1, 1, 1], minus: [1, 1, 1, 1, 1], noEndCap: true, color: '000000' }];
+    const percent = labels([
+      { values: [10, 20, 30, 40, 50], categories: names, extra: { errBars } }, { values: [50, 40, 30, 20, 10], categories: names },
+    ], [{}, { grouping: 'percentStacked' }]);
+    expect(Math.max(...percent)).toBeLessThanOrEqual(100);
+    expect(Math.min(...percent)).toBe(0);
+  });
+
   it('are centered on the ticks under midCat and cut at the plot', () => {
     const { of, clips } = draw([{ values: THREE }], [{ values: FAR }], { value: { crossBetween: 'midCat' } });
     const [a, b, c] = of(SECOND).map(middle);
@@ -142,6 +155,10 @@ describe('columns on two visible category axes', () => {
     for (const center of centers) {
       expect(strokes.some(path => path.length === 2 && path.every(({ x }) => Math.abs(x - center) < 1e-6))).toBe(true);
     }
+    const forward = draw([{ values: THREE }], [{ values: FAR, extra: { trendLines: [{ trendlineType: 'linear', forward: 1 }] } }]);
+    const [a, b] = forward.of(SECOND);
+    expect((b.x - a.x) / a.w).toBeCloseTo(2.5, 6);
+    expect(b.x - a.x).toBeCloseTo(0.75 * (forward.of(FIRST)[1].x - forward.of(FIRST)[0].x), 6);
     expect(strokes.some(path => Math.abs(path[0]?.x - centers[0]) < 1e-6 && Math.abs(path.at(-1)!.x - centers[2]) < 1e-6)).toBe(true);
   });
 });
