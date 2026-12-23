@@ -135,6 +135,23 @@ describe('columns on two visible category axes', () => {
     expect(Math.min(...percent)).toBe(0);
   });
 
+  it('count the categories of the second pair where it has more', () => {
+    const categories = ['K', 'L', 'M', 'N', 'O'];
+    const errBars = [{ dir: 'y', barType: 'both', plus: [5, 5, 5, 5, 5], minus: [5, 5, 5, 5, 5], noEndCap: true, color: '123456' }];
+    const { of, strokes, texts } = draw([{ values: THREE }], [
+      { values: [10, 20, 30, 40, 90], categories, extra: { errBars } }, { values: [10, 20, 30, 40, 900], categories, color: 'AA0000' },
+    ], {
+      groups: [{}, { grouping: 'stacked' }], value: { min: null, max: null, formatCode: '0"s"' },
+      chart: { barGroupDecorations: [{ groupIndex: 1, seriesLines: [{ color: '654321' }] }] },
+    });
+    expect(Math.max(...texts.filter(({ text }) => text.endsWith('s')).map(({ text }) => parseFloat(text)))).toBeGreaterThanOrEqual(990);
+    const bars = of(SECOND);
+    expect(bars).toHaveLength(5);
+    const last = middle(bars[4]);
+    expect(strokes.some(path => path.length === 2 && path.every(({ x }) => Math.abs(x - last) < 0.6))).toBe(true);
+    expect(strokes.some(path => Math.abs(path[0]?.x - bars[3].x - bars[3].w) < 0.6 && Math.abs(path[1]?.x - bars[4].x) < 0.6)).toBe(true);
+  });
+
   it('are centered on the ticks under midCat and cut at the plot', () => {
     const { of, clips } = draw([{ values: THREE }], [{ values: FAR }], { value: { crossBetween: 'midCat' } });
     const [a, b, c] = of(SECOND).map(middle);
