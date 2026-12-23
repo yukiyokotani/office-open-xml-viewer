@@ -7558,10 +7558,27 @@ describe('bar chart authored layout and fills', () => {
       expect(steps(h, 'Second title', undefined, 'First title')).toEqual([first, second]);
     });
 
-    it('count no outer margin where the second axis takes the place of a deleted first one', () => {
-      const deleted = (h: number): number[] => steps(h, 'Second title', undefined, 'First title', { catAxisHidden: true });
-      expect(deleted(100)).toEqual([3, 3]);
-      expect(deleted(150)).toEqual([8, 6]);
+    // Word control two-axis-height-review; the lines of this canvas are lower.
+    it.each([
+      ['deleted', { catAxisHidden: true }], ['without labels', { catAxisTickLabelPos: 'none' }],
+    ])('count only the outer margin where the second axis takes the place of a first one %s', (_, extra) => {
+      const heights = [90, 105, 125, 140, 165, 190].map(h => steps(h, 'Second title', undefined, 'First title', extra).join('/'));
+      expect(heights).toEqual(['2/2', '3/3', '5/3', '5/6', '8/6', '8/10']);
+    });
+
+    // PowerPoint control two-axis-titles-r1 has even more steps on the second axis.
+    it.each([
+      ['at the other edge', { crosses: 'max' }], ['with labels there', { tickLabelPos: 'high' }],
+    ])('count the band of a second axis %s from a deleted first one', (_, second) => {
+      const at = (h: number): string => steps(h, null, undefined, null, { catAxisHidden: true, secondaryCatAxis: {
+        min: null, max: null, hidden: false, lineHidden: false, majorTickMark: 'out', fontSizeHpt: 1000, crosses: 'autoZero', ...second,
+      } }).join('/');
+      expect([90, 100, 110, 120, 130].map(at)).toEqual(['5/6', '5/6', '8/6', '8/6', '8/10']);
+    });
+
+    it('count the band of the second axis below a data table', () => {
+      const dataTable = { showHorzBorder: true, showVertBorder: true, showOutline: true, showKeys: false };
+      expect([190, 200, 210].map(h => steps(h, 'Second title', undefined, 'First title', { dataTable }).join('/'))).toEqual(['8/6', '8/10', '8/10']);
     });
 
     it('count the second axis with its outer margin as plot, up to the height without that axis', () => {
