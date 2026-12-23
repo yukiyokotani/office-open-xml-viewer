@@ -197,6 +197,11 @@ pub(crate) struct Series {
     pub name: Option<String>,
     pub group: u16,
     pub series_format: Option<Format>,
+    /// DataFormat.iss (2.4.74) of the series, the number of its automatic color.
+    /// The specification calls it the plot order, but Excel plots the series in
+    /// the order of the file: in four workbooks that also exist as XLSX, iss is
+    /// `c:idx` and the place in the file is `c:order`.
+    pub color_index: Option<u16>,
     pub point_formats: BTreeMap<u16, Format>,
     pub trend_or_error: bool,
     /// BRAI (2.4.29) worksheet references by id (0 name, 1 values,
@@ -319,7 +324,7 @@ struct Block {
     format: Format,
     /// Raw records of this block for the checksum (kind, data).
     records: Vec<(u16, Vec<u8>)>,
-    data_format: Option<(u16, u16)>,
+    data_format: Option<(u16, u16, u16)>,
     text_link: Option<u16>,
     /// ObjectLink wLinkVar1 and wLinkVar2.
     link_target: Option<(u16, u16)>,
@@ -512,8 +517,9 @@ pub(crate) fn read(
             id::DATA_FORMAT => {
                 let point = u16_at(record.data, 0)?;
                 let series = u16_at(record.data, 2)?;
+                let color_index = u16_at(record.data, 4)?;
                 if let Some(block) = stack.last_mut() {
-                    block.data_format = Some((point, series));
+                    block.data_format = Some((point, series, color_index));
                 }
                 pending = Some(Owner::DataFormat);
             }
@@ -992,12 +998,13 @@ fn finish_block(
             chart.series[index].name = block.text.take();
         }
         Owner::DataFormat => {
-            if let Some((point, series)) = block.data_format {
+            if let Some((point, series, color_index)) = block.data_format {
                 match stack.last().map(|b| b.owner) {
                     Some(Owner::Series(index)) => {
                         let target = &mut chart.series[index];
                         if point == 0xffff {
                             target.series_format = Some(block.format);
+                            target.color_index = Some(color_index);
                         } else {
                             target.point_formats.insert(point, block.format);
                         }

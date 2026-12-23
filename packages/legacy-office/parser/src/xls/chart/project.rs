@@ -784,10 +784,10 @@ pub(crate) fn project_bounded(
                 model_series.line_hidden = Some(true);
             }
         }
-        // Automatic series formatting uses the theme accents in series order,
+        // Automatic series formatting uses the theme accents by the series' own number,
         // matching the XLSX parser's automatic series color.
         if model_series.color.is_none() && !group.varied_colors {
-            model_series.color = palette.accent(index);
+            model_series.color = palette.accent(series.color_index.map_or(index, usize::from));
         }
         if let Some(marker) = series
             .series_format
