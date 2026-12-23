@@ -1107,7 +1107,11 @@ impl Reader<'_> {
                 ("y", false) => {
                     model.val_axis_hidden = !visible;
                     model.val_axis_line_hidden = paint.line_hidden;
-                    model.val_axis_line_color = paint.line;
+                    // On every spoke of a radar chart; the shared renderer draws
+                    // none for a line without a color, which is black here.
+                    model.val_axis_line_color = paint
+                        .line
+                        .or_else(|| (primary == "radar").then(|| "000000".into()));
                     model.val_axis_line_width_emu = paint.line_width;
                     model.val_axis_major_tick_mark = major_tick;
                     model.val_axis_minor_tick_mark = Some(minor_tick);
@@ -2318,6 +2322,24 @@ mod tests {
                     .unwrap();
                 assert_eq!(model.series[0].smooth, smooth, "{class} {interpolation}");
             }
+        }
+    }
+
+    #[test]
+    fn the_value_axis_of_a_radar_chart_has_a_line_without_a_color() {
+        for (class, color) in [
+            ("radar", Some("000000")),
+            ("filled-radar", Some("000000")),
+            ("line", None),
+        ] {
+            let body = format!(
+                r##"<chart:chart chart:class="chart:{class}"><chart:plot-area><chart:axis chart:dimension="y"/><chart:series chart:values-cell-range-address="local-table.B2:.B3"/></chart:plot-area>{LOCAL}</chart:chart>"##
+            );
+            let model = read_chart_document(&chart(&body, ""), None, Some(&Fixed))
+                .unwrap()
+                .unwrap();
+            assert_eq!(model.val_axis_line_color.as_deref(), color, "{class}");
+            assert!(!model.val_axis_line_hidden);
         }
     }
 
