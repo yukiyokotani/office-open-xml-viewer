@@ -398,8 +398,8 @@ export interface AppFaceTuple {
 
 /** What the documents of a page share about one tuple of a family. */
 interface AppTupleRecord {
-  /** All its FontFaces and their declared ranges: a page that changes the
-   * family gets a new record. */
+  /** All its FontFaces with their declared ranges and metric overrides: a
+   * page that changes the family gets a new record. */
   readonly faces: readonly FontFace[];
   readonly declared: string;
   /** Those that hold U+0020. */
@@ -414,7 +414,9 @@ const appTupleRecords = new WeakMap<FontFace, Map<string, AppTupleRecord>>();
 
 function appTupleRecord(faces: readonly FontFace[], tuple: string): AppTupleRecord {
   const values = faces.map((face) => face.unicodeRange);
-  const declared = values.join(';');
+  // A loaded face takes new values of these as well, and measures by them.
+  const declared = JSON.stringify(faces.map((face) => [face.unicodeRange, face.ascentOverride, face.descentOverride,
+    face.lineGapOverride, (face as { sizeAdjust?: string }).sizeAdjust]));
   let records = appTupleRecords.get(faces[0]!);
   if (!records) appTupleRecords.set(faces[0]!, records = new Map());
   const known = records.get(tuple);
