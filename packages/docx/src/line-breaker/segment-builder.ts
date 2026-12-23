@@ -4,6 +4,7 @@ import { compatOf } from '../layout/compat-profile.js';
 import { joinsCursively, rubyCellOf } from './ruby-cell.js';
 import { retainClosingPairAdvances } from './closing-pair-advance.js';
 import { ownSourceCursor } from './source-cursor.js';
+import { bidiClass } from '@silurus/ooxml-core/internal/bidi-line';
 import { acquireNativeSourceUnits, eligibleNativeSourceText } from './native-source-units.js';
 import { revisionIsOmitted } from '../layout/revision-visibility.js';
 import { trackChangeMarkup } from '../layout/track-changes.js';
@@ -456,9 +457,9 @@ export function appendTextPiece(
   // shares the Latin (non-cs) toggles, so only the family differs.
   const eaFontFamily = r.fontFamilyEastAsia ?? base.fontFamily;
 
-  // `word-rtl-complex-script-european-digits-an`: use the bidi language's
-  // primary subtag when present, otherwise fall back to an rtl-marked run.
-  const digitsAsAN = (forceCs || Boolean(r.rtl)) && isRtlBidiLang(r.langBidi, Boolean(r.rtl));
+  // WORD_RTL_DIGITS: in an rtl-marked run, unless its bidi language keeps
+  // them European.
+  const digitsAsAN = r.rtl === true && isRtlBidiLang(r.langBidi, true);
 
   const emissionState: SegmentEmissionState = {
     base,
@@ -473,7 +474,8 @@ export function appendTextPiece(
     languageRangeRuns: undefined,
     shapeLanguageRanges: undefined,
     crossesLanguageRanges: false,
-    bidiDigitRun: forceCs || Boolean(r.rtl),
+    bidiDigitRun: r.rtl === true,
+    digitsAfterLatin: false,
     effectiveVertAlign,
     effectivePosition,
     effectiveCharacterSpacing,
@@ -1515,9 +1517,12 @@ interface SegmentEmissionState {
   /** The piece being emitted crosses language ranges: its shape request
    * carries them, and the text service shapes it range by range. */
   crossesLanguageRanges: boolean;
-  /** Whether the run's digits may take the AN class (forced complex-script
-   * or rtl): its w:bidi language then decides {@link digitsAsAN}. */
+  /** Whether the run's digits may take the AN class (rtl-marked): its w:bidi
+   * language then decides {@link digitsAsAN}. */
   readonly bidiDigitRun: boolean;
+  /** The last letter emitted so far is a left-to-right one
+   * ({@link takesDigitFont}). */
+  digitsAfterLatin: boolean;
   readonly effectiveVertAlign: 'super' | 'sub' | null;
   readonly effectivePosition: number | undefined;
   readonly effectiveCharacterSpacing: number | undefined;
@@ -1674,6 +1679,20 @@ function pushRangedSegmentPiece(
   emissionState.crossesLanguageRanges = outerCrossing;
 }
 
+/** Whether a complex-script piece of a run with Arabic numbers is a digit group
+ * that takes the ascii slot; after a left-to-right letter of the run it does
+ * not (WORD_RTL_DIGITS). */
+function takesDigitFont(emissionState: SegmentEmissionState, text: string): boolean {
+  if (/^[0-9]/u.test(text)) return !emissionState.digitsAfterLatin;
+  for (let index = text.length - 1; index >= 0; index -= 1) {
+    const type = bidiClass(text.charCodeAt(index));
+    if (type !== 'L' && type !== 'R' && type !== 'AL') continue;
+    emissionState.digitsAfterLatin = type === 'L';
+    break;
+  }
+  return false;
+}
+
 /** The digit groups of a w:rtl run take the ascii slot's font in the
  * complex-script size, bold and italic (WORD_RTL_DIGITS). */
 function pushDigitSegmentPiece(
@@ -1806,8 +1825,8 @@ function pushSegmentPiece(
       compressCharacterWhitespace, mappedSymbolUnicode, substituteContext);
     return;
   }
-  if (cs && emissionState.digitsAsAN && emissionState.r.rtl === true && /^[0-9]/u.test(text)
-    && digitRuns.get(emissionState.r)?.run !== emissionState.r) {
+  if (cs && emissionState.digitsAsAN && digitRuns.get(emissionState.r)?.run !== emissionState.r
+    && takesDigitFont(emissionState, text)) {
     pushDigitSegmentPiece(emissionState, text, authoritativeSpan,
       compressCharacterWhitespace, mappedSymbolUnicode, substituteContext);
     return;

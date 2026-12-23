@@ -15,7 +15,8 @@ export interface SegmentLineBidiOptions {
   digitsAsAN?: (segment: unknown) => boolean;
   isRtlAmbiguous?: (character: string) => boolean;
   /** Internal host HL1 policy: preserve an original CS between numeric
-   * effective EN/AN in the complete authored host (§17.3.2.30 / UAX#9 W4).
+   * effective EN/AN in the complete authored host (§17.3.2.30 / UAX#9 W4),
+   * except a slash beside AN, which Word lets part Arabic numbers.
    * Omitted by ordinary character-only consumers and DrawingML formats. */
   preserveRtlNumericCS?: boolean;
   /** Word paints a whole word slice RTL if any non-space unit is odd-level. */
@@ -373,7 +374,10 @@ function computeSegmentLineOrder(
       // Numeric membership precedes W2: an EN neighbor may become AN after
       // an earlier AL. Preserve CS here; the SAME UAX pass decides W2/W4
       // matching and subsequent neutral resolution, not this host predicate.
-      if (left !== undefined && numericAt(offset + 1) !== undefined) delete override![offset];
+      const right = numericAt(offset + 1);
+      if (left === undefined || right === undefined) continue;
+      if (full[offset] === '/' && (left === 'AN' || right === 'AN')) continue;
+      delete override![offset];
     }
   }
   const { levels, paragraphLevel } = getDefaultBidiEngine().computeLevels(

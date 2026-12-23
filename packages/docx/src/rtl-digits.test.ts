@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { computeLineVisualOrder } from './bidi-line.js';
 import { createFontResolver } from './layout/font-service.js';
 import { createTextLayoutService } from './layout/text.js';
 import { buildSegments, isRtlBidiLang, type LineLayoutEnvironment, type LayoutTextSeg } from './line-layout.js';
@@ -29,6 +30,21 @@ describe('digits of right-to-left runs', () => {
         ['(', 'Complex', 20, true], ['12.5', 'Ascii', 20, true], [')', 'Complex', 20, true],
       ]);
     }
+  });
+
+  it('leaves digits after a Latin letter in the complex-script face', () => {
+    expect(segments('a1 2ب3', { rtl: true }).map(([content, face]) => [content, face])).toEqual([
+      ['a', 'Complex'], ['1', 'Complex'], [' ', 'Complex'], ['2', 'Complex'], ['ب', 'Complex'], ['3', 'Ascii'],
+    ]);
+  });
+
+  it('runs a date from right to left in Arabic and from left to right in Hebrew', () => {
+    const visual = (digitsAsAN: boolean) => {
+      const pieces = (digitsAsAN ? ['1', '/', '2', '/', '2020'] : ['1/2/2020']).map((content) => ({ text: content, rtl: true, digitsAsAN }));
+      return computeLineVisualOrder(pieces, false).order.map((index) => pieces[index]!.text).join('');
+    };
+    expect(visual(true)).toBe('2020/2/1');
+    expect(visual(false)).toBe('1/2/2020');
   });
 
   it('keeps the complex-script face in Hebrew and in w:cs runs', () => {
