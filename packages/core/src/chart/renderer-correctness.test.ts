@@ -13,6 +13,7 @@ import type {
   ChartModel,
   ChartRect,
   ChartSeries,
+  ChartSeriesDataLabels,
   ChartThreeDPictureOptions,
 } from '../types/chart';
 import {
@@ -18735,7 +18736,7 @@ describe('radar value-axis planning', () => {
     expect(radar({ catAxisLabelAlignment: null }).texts).toEqual(rec.texts);
   });
 
-  it.each([[576, 336], [480, 288], [360, 216], [300, 260], [240, 240], [220, 200]])(
+  it.each([[576, 336], [480, 288], [360, 216], [300, 260], [240, 240], [220, 220]])(
     'wraps category labels that do not fit beside a %i x %i chart and loses none of their text', (w, h) => {
       const categories = ['Communication', 'Problem solving', 'Leadership', 'Technical skills', 'Teamwork', '計画\u3000がくしゅう'];
       const rec = recordingCtx();
@@ -18752,7 +18753,7 @@ describe('radar value-axis planning', () => {
     ['an inner plot that is the ring', 480, 288, { layoutTarget: 'inner', x: 0.27, y: 0.15, w: 0.42, h: 0.7 }],
     ['an inner plot at the left side', 480, 288, { layoutTarget: 'inner', x: 0, y: 0.15, w: 0.42, h: 0.7 }],
     ['an inner plot at the right side', 480, 288, { layoutTarget: 'inner', x: 0.58, y: 0.15, w: 0.42, h: 0.7 }],
-    ['a small outer plot', 480, 288, { layoutTarget: 'outer', x: 0.27, y: 0.15, w: 0.42, h: 0.7 }],
+    ['a small outer plot', 480, 288, { layoutTarget: 'outer', x: 0.1, y: 0.15, w: 0.8, h: 0.7 }],
     ['a small automatic plot', 240, 240, null],
   ])('keeps words whole and inside the chart beside %s', (_name, w, h, layout) => {
     const categories = ['Quality', 'Problem solving', 'Planning', 'Team', 'Tech skills', 'Leading'];
@@ -18780,7 +18781,8 @@ describe('radar value-axis planning', () => {
         chartType: 'radar', radarStyle: 'standard', showLegend: false, valAxisHidden: true,
         categories: ['a', name, 'c', name], series: [series({ name: 'S', values: [1, 2, 3, 4] })],
         catAxisLabelAlignment: 'ctr', catAxisFontSizeHpt: 900,
-      }), { x: 0, y: 0, w: 320, h: 240 }, 4 / 3);
+        plotAreaManualLayout: { layoutTarget: 'outer', xMode: 'edge', yMode: 'edge', x: 0.25, y: 0.25, w: 0.5, h: 0.5 },
+      }), { x: 0, y: 0, w: 300, h: 240 }, 4 / 3);
       return rec.texts.filter(text => name.split(' ').includes(text.text));
     };
     const [oneRight, oneLeft] = label('b');
@@ -18801,6 +18803,7 @@ describe('radar value-axis planning', () => {
         chartType: 'radar', radarStyle: 'standard', showLegend: false, valAxisHidden: true,
         categories: [name, 'b', name, 'd'], series: [series({ name: 'S', values: [1, 2, 3, 4] })],
         catAxisLabelAlignment: 'ctr', catAxisFontSizeHpt: 900,
+        plotAreaManualLayout: { layoutTarget: 'inner', xMode: 'edge', yMode: 'edge', x: 0.25, y: 0.25, w: 0.5, h: 0.5 },
       }), RECT, 1);
       return rec.texts.filter(text => text.text !== 'b' && text.text !== 'd').map(text => text.y);
     };
@@ -18812,26 +18815,167 @@ describe('radar value-axis planning', () => {
     expect(wrapped[3]).toBeGreaterThan(bottom);
   });
 
-  it('draws the spokes only where the value axis has a line', () => {
-    const spokes = (valAxisLineHidden: boolean) => {
-      const styles: string[] = [];
-      const rec = recordingCtx();
-      const ctx = new Proxy(rec.ctx, {
-        get: (target, key) => {
-          const value = Reflect.get(target, key) as unknown;
-          if (key === 'stroke') return () => { styles.push(String(target.strokeStyle)); };
-          return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
-        },
-        set: (target, key, value) => Reflect.set(target, key, value),
-      });
-      renderChart(ctx, baseModel({
+  it('draws the spokes as category gridlines and as an authored value axis with ticks', () => {
+    const lines = (options: Partial<ChartModel>) => {
+      const rec = strokedPolylineCtx();
+      renderChart(rec.ctx, baseModel({
         chartType: 'radar', radarStyle: 'standard', showLegend: false, categories: ['A', 'B', 'C'],
-        series: [series({ name: 'S', values: [1, 2, 3] })], valAxisLineHidden,
+        series: [series({ name: 'S', values: [1, 2, 3] })], valMax: 3, valAxisMajorUnit: 1,
+        valAxisMajorGridlines: false, valAxisMajorTickMark: 'cross', catAxisGridlineColor: '123456',
+        classicChartStyleRoles: { valueAxis: { lineColors: ['ABCDEF'], linePaintAuthored: true } }, ...options,
       }), RECT, 1);
-      return styles.filter(style => style === '#bbb').length;
+      const count = (color: string) => rec.strokes.filter(stroke => stroke.ss === color).length;
+      return [count('#123456'), count('#654321'), count('#ABCDEF')];
     };
-    expect(spokes(false)).toBe(3);
-    expect(spokes(true)).toBe(0);
+    const axis = { valAxisLineColor: '654321', valAxisLinePaintAuthored: true };
+    expect(lines({})).toEqual([0, 0, 0]);
+    expect(lines({ catAxisMajorGridlines: true })).toEqual([3, 0, 0]);
+    // Three spokes with three ticks each.
+    expect(lines(axis)).toEqual([0, 12, 0]);
+    expect(lines({ ...axis, valAxisLineHidden: true })).toEqual([0, 0, 0]);
+    expect(lines({ ...axis, valAxisHidden: true })).toEqual([0, 0, 0]);
+  });
+
+  // The rings of PDFs of Word for Windows with 10 pt Arial. The fourth size stands
+  // for 250 pt there, as a line of this context is 10 pt high, not 11.2.
+  it.each([
+    [120, 216, {}, [0, 1, 2, 3]],
+    [200, 216, {}, [0, 0.5, 1, 1.5, 2, 2.5, 3]],
+    [360, 108, {}, [0, 1, 2, 3]],
+    [360, 225, { values: [5, 2, 1] }, [0, 1, 2, 3, 4, 5]],
+    [360, 216, { values: [95, 103, 99] }, [90, 92, 94, 96, 98, 100, 102, 104]],
+    [360, 216, { values: [-1, -5, -3] }, [-5, -4, -3, -2, -1, 0]],
+    [360, 216, { values: [0, 0, 0] }, [0, 0.2, 0.4, 0.6, 0.8, 1]],
+    [360, 216, { valMax: 100, values: [40, 20, 10] }, [0, 20, 40, 60, 80, 100]],
+    [360, 216, { valMin: 1 }, [1, 1.5, 2, 2.5, 3]],
+  ])('labels the rings of a %i x %i pt chart with %o as Word does', (w, h, options, rings) => {
+    const { values = [3, 2, 1], ...axis } = options as { values?: number[]; valMin?: number; valMax?: number };
+    const rec = recordingCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'radar', radarStyle: 'standard', showLegend: false, categories: ['A', 'B', 'C'],
+      series: [series({ name: 'S', values })], catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000,
+      ...axis,
+    }), { x: 0, y: 0, w, h }, 1);
+    expect(rec.texts.filter(text => !/[A-Z]/.test(text.text)).map(text => +text.text)).toEqual(rings);
+  });
+
+  it('gives the automatic ring the room that its widest and its highest label leave', () => {
+    const radius = (w: number, categories: string[]) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard', showLegend: false, categories,
+        series: [series({ name: 'S', values: [3, 2, 1, 2] })], catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000,
+      }), { x: 0, y: 0, w, h: 216 }, 1);
+      const y = (value: string) => rec.texts.find(text => text.text === value)!.y;
+      return y('0') - y('3');
+    };
+    const measure = (text: string) => {
+      const { ctx } = recordingCtx();
+      ctx.font = '10px sans-serif';
+      return ctx.measureText(text).width;
+    };
+    const wide = radius(300, ['A', 'B', 'C', 'D']);
+    expect(wide).toBeCloseTo(radius(360, ['A', 'B', 'C', 'D']), 6);
+    // A line of 10 pt text takes the ascent and descent of its font.
+    for (const at of [0, 1]) {
+      const names = ['A', 'B', 'C', 'D'];
+      names[at] = 'A\nB';
+      expect(wide - radius(300, names)).toBeCloseTo(10, 6);
+    }
+    const narrow = radius(140, ['A', 'B', 'C', 'D']);
+    expect(narrow).toBeLessThan(wide);
+    expect(narrow - radius(140, ['AAA', 'B', 'C', 'D'])).toBeCloseTo(measure('AAA') - measure('A'), 6);
+  });
+
+  // The rule comes from PDFs of Word for Windows (98 charts with long names).
+  it('wraps, shortens and shrinks for long names, and draws them over the title where Word does', () => {
+    const name = 'Research and development';
+    const draw = (h: number, categories: string[], title: string | null = null) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', radarStyle: 'standard', showLegend: false, categories, title, titleFontSizeHpt: 1000,
+        series: [series({ name: 'S', values: categories.map(() => 3) })], valMax: 3, valAxisMajorUnit: 3,
+        catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000,
+      }), { x: 0, y: 0, w: 160, h }, 1);
+      const y = (value: string) => rec.texts.find(text => text.text === value)!.y;
+      const lines = rec.texts.filter(text => !['0', '3', 'B', 'C', 'D', 'E', title].includes(text.text));
+      return { radius: y('0') - y('3'), lines, titleY: title ? y(title) : 0 };
+    };
+    const names = [name, 'B', 'C', 'D', 'E'];
+    // Where three lines leave the ring half of the room, it makes room for them.
+    const high = draw(260, names);
+    expect(high.lines.length).toBeGreaterThan(2);
+    expect(high.lines[0].y).toBeGreaterThan(0);
+    // On a low chart it keeps the height for one line. The others stand over
+    // the title, and the last one with room ends with an ellipsis.
+    const low = draw(130, names, 'Title');
+    expect(low.radius).toBeCloseTo(draw(130, ['A', 'B', 'C', 'D', 'E'], 'Title').radius, 6);
+    expect(low.lines.length).toBeLessThan(high.lines.length);
+    expect(low.lines.at(-1)!.text).toMatch(/\w\u2026$/);
+    expect(low.lines[0].y).toBeLessThan(low.titleY + 10);
+  });
+
+  // PDFs of Word, PowerPoint and Excel for Windows.
+  it('centers data labels on the spoke, a fifth of the radius outside the point', () => {
+    const draw = (options: Partial<ChartModel>, own: Partial<ChartSeries> = {}) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType: 'radar', showLegend: false, categories: ['A', 'B', 'C', 'D'],
+        series: [series({ name: 'S', values: [2, 1, null, 0], valFormatCode: '0"x"', ...own })],
+        valMin: 0, valMax: 4, valAxisMajorUnit: 4, catAxisFontSizeHpt: 1000, valAxisFontSizeHpt: 1000, ...options,
+      }), RECT, 1);
+      const y = (value: string) => rec.texts.find(text => text.text === value)!.y;
+      const radius = y('0') - y('4');
+      return {
+        texts: rec.texts.map(text => text.text),
+        at: (value: string) => {
+          const text = rec.texts.find(entry => entry.text === value)!;
+          return [(text.x - RECT.w / 2) / radius, (y('0') - text.y) / radius, text.align];
+        },
+      };
+    };
+    const labels = (over: Partial<ChartSeriesDataLabels> = {}): ChartSeriesDataLabels => (
+      { showVal: true, showCatName: false, showSerName: false, showPercent: false, formatCode: '0"x"', ...over });
+    const near = (actual: unknown[], x: number, y: number) => {
+      expect(actual[0]).toBeCloseTo(x, 2);
+      expect(actual[1]).toBeCloseTo(y, 2);
+      expect(actual[2]).toBe('center');
+    };
+    for (const radarStyle of ['standard', 'marker', 'filled']) {
+      for (const chart of [
+        draw({ radarStyle, showDataLabels: true }),
+        draw({ radarStyle }, { seriesDataLabels: labels() }),
+        // A radar chart has no label position.
+        draw({ radarStyle }, { seriesDataLabels: labels({ position: 'outEnd', fontSizeHpt: 2000 }) }),
+      ]) {
+        near(chart.at('2x'), 0, 0.7);
+        near(chart.at('1x'), 0.45, 0);
+        near(chart.at('0x'), -0.2, 0);
+        expect(chart.texts.filter(text => text.endsWith('x'))).toHaveLength(3);
+      }
+    }
+    const composed = draw({}, {
+      seriesDataLabels: labels({ showCatName: true, showSerName: true, separator: '; ' }),
+      dataLabelOverrides: [{ idx: 0, text: '', deleted: true }, { idx: 1, text: 'Own text' }],
+    }).texts;
+    expect(composed.some(text => text.split('; ').sort().join() === '0x,D,S')).toBe(true);
+    expect(composed).toContain('Own text');
+    expect(composed.some(text => text.includes('2x'))).toBe(false);
+    // Office separates the parts with a comma where the file names nothing.
+    expect(draw({}, { seriesDataLabels: labels({ showCatName: true }) }).texts).toContain('A, 2x');
+    expect(draw({}).texts.some(text => text.endsWith('x'))).toBe(false);
+  });
+
+  it('draws values above the maximum beyond the ring and cuts them at its square', () => {
+    const rec = strokedPolylineCtx();
+    renderChart(rec.ctx, baseModel({
+      chartType: 'radar', radarStyle: 'standard', showLegend: false, categories: ['A', 'B', 'C', 'D'],
+      series: [series({ values: [12, 8, 8, 8], lineColor: '123456' })],
+      valMin: 0, valMax: 8, valAxisMajorUnit: 8, valAxisMajorGridlines: false,
+    }), RECT, 1);
+    const points = rec.strokes.find(stroke => stroke.ss === '#123456')!.points;
+    const centerY = points[1].y;
+    expect(centerY - points[0].y).toBeCloseTo(1.5 * (points[2].y - centerY), 6);
   });
 
   it('honors the authored inner plot-area layout', () => {

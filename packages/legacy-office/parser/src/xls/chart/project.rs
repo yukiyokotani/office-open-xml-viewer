@@ -226,6 +226,28 @@ fn paint(format: &Format, palette: &Palette<'_>) -> Paint {
     }
 }
 
+/// The rings and spokes of a radar chart: the gridlines of its two axes, and the
+/// line of the value axis, which stands on every spoke. The shared renderer takes
+/// a value axis without a color for the automatic one of Office 2007 and later,
+/// which has no line. In BIFF that is an empty ShapePropsStream; an automatic
+/// LineFormat alone is a black line.
+fn radar_axes(model: &mut ChartModel, raw: &RawChart, palette: &Palette<'_>) {
+    for axis in raw.axes.iter().filter(|a| a.axis_group == 0) {
+        match axis.kind {
+            0 => model.cat_axis_major_gridlines = Some(axis.major_gridlines),
+            1 => {
+                let line = paint(&axis.format, palette);
+                let biff = !axis.format.shape_xml.contains_key(&0);
+                model.val_axis_major_gridlines = Some(axis.major_gridlines);
+                model.val_axis_line_hidden = line.line_hidden;
+                model.val_axis_line_color = line.line.or_else(|| biff.then(|| "000000".into()));
+                model.val_axis_line_width_emu = line.line_width_emu;
+            }
+            _ => {}
+        }
+    }
+}
+
 fn number_text(value: f64) -> String {
     if value.fract() == 0.0 && value.abs() < 1e15 {
         format!("{}", value as i64)
@@ -980,6 +1002,9 @@ pub(crate) fn project_bounded(
             }
             _ => {}
         }
+    }
+    if matches!(primary.kind, GroupKind::Radar { .. }) {
+        radar_axes(&mut model, raw, palette);
     }
     // Font records carry twips; the shared model uses hundredths of a point.
     let hpt = |twips: u16| i32::from(twips) * 5;
