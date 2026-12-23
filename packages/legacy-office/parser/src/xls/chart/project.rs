@@ -642,6 +642,10 @@ pub(crate) fn project_bounded(
     }
     let mut series_models = Vec::new();
     let mut axis_formats_resolved = false;
+    let single_level = raw
+        .axes
+        .iter()
+        .any(|axis| axis.kind == 0 && axis.axis_group == 0 && axis.no_multi_level);
     for (index, series) in raw.series.iter().enumerate() {
         if series.trend_or_error {
             continue;
@@ -691,9 +695,11 @@ pub(crate) fn project_bounded(
             .collect::<Vec<_>>();
         let count = series_values.len();
         // The cache of a range with several levels holds their joined texts, so
-        // the levels come from the cells where they are in this workbook.
+        // the levels come from the cells where they are in this workbook. An
+        // axis without levels shows the joined texts, one under the other.
+        let joined = single_level && point_count(categories, key) > 0;
         let mut levels = match series.references[2].as_deref() {
-            Some(source) if !matches!(group.kind, GroupKind::Scatter { .. }) => {
+            Some(source) if !joined && !matches!(group.kind, GroupKind::Scatter { .. }) => {
                 super::level_references(source, series.references[1].as_deref(), count)
             }
             _ => None,
@@ -704,6 +710,27 @@ pub(crate) fn project_bounded(
         })
         .transpose()?
         .and_then(|(cells, sources)| Some((cells?, sources)));
+        // A joined text has a line for each cell with a value, the innermost
+        // level first; a number stands there in the format of its cell.
+        for point in 0..count {
+            let text = categories.and_then(|cache| cache.get(&(key, point as u16)));
+            let (Some((cells, _)), Some(Cached::Text(text))) = (levels.as_mut(), text) else {
+                continue;
+            };
+            let inside_out = cells.iter_mut().rev();
+            let filled: Vec<_> = inside_out
+                .filter_map(|level| level.get_mut(point)?.as_mut())
+                .collect();
+            if text.split('\n').count() != filled.len() {
+                continue;
+            }
+            for (cell, line) in filled.into_iter().zip(text.split('\n')) {
+                if matches!(cell, Cached::Number(_)) {
+                    charge(budget, line.len())?;
+                    *cell = Cached::Text(line.into());
+                }
+            }
+        }
         let inner = levels.as_mut().and_then(|(cells, sources)| {
             let mut series = series.clone();
             series.references[2] = sources.pop();
