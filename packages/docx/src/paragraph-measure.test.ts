@@ -214,6 +214,41 @@ describe('measureParagraph', () => {
     );
     expect(exact.lines[0]?.advancePt).toBeCloseTo(12);
   });
+  it.each([
+    // [line spacing, label ascent, advance]; the text is 8 + 2 pt.
+    [null, 11, 18], [1, 17, 36], [1.5, 11, 27], [1.5, 17, 36], [2.5, 17, 45],
+  ] as const)('counts grid cells of a first line that a label raises (multiple %s, ascent %s)', (value, ascentPt, advancePt) => {
+    const doc = paragraph({ runs: [{ type: 'text', ...textRun('List item 日本') }] });
+    const context = layoutContext({ spaceBeforePt: 0, lineGrid: { active: true, pitchPt: 18 },
+      lineSpacing: value === null ? null : { rule: 'auto', value, explicit: true } });
+    for (const compatibilityMode of [14, 15]) {
+      const { lines } = measureParagraph(doc, context, placement({ startYPt: 0 }), measurer,
+        environment({ compatibilityMode, firstLineNumberingMarkerBox: { ascentPt, descentPt: 3 } }));
+      expect([compatibilityMode, lines[0]!.advancePt]).toEqual([compatibilityMode, advancePt]);
+      expect(lines[0]!.layout.ascent).toBe(ascentPt);
+    }
+  });
+  it('leaves a vertical grid line at the box of its text', () => {
+    // A vertical line's box is centred in its cells: a label of the text's
+    // own size (13 pt) must not move it off the column centre or take a
+    // second 18 pt cell.
+    const doc = paragraph({ runs: [{ type: 'text', ...textRun('日本'), fontSize: 13 }] });
+    const context = layoutContext({ spaceBeforePt: 0, lineGrid: { active: true, pitchPt: 18 } });
+    for (const flow of [
+      { verticalCJK: true, verticalPageFrame: true, pageWritingMode: 'vertical-rl' as const },
+      { verticalCJK: true, verticalPageFrame: true, pageWritingMode: 'vertical-lr' as const },
+      { nonHorizontalContainerFlow: true as const },
+    ]) {
+      const [plain, labelled] = [{}, { firstLineNumberingMarkerBox: { ascentPt: 16, descentPt: 3 } }].map((marker) =>
+        measureParagraph(doc, context, placement({ startYPt: 0 }), measurer,
+          environment({ compatibilityMode: 15, ...flow, ...marker, verticalGlyphMeasurement: {
+            fingerprint: 'vertical:test', measureRunInkExtra: () => 0, planRun: () => [],
+          } })).lines[0]!);
+      expect(plain!.advancePt).toBe(18);
+      expect(labelled!.advancePt).toBe(18);
+      expect(labelled!.layout.ascent).toBe(plain!.layout.ascent);
+    }
+  });
   it.each([undefined, 11, 12])('keeps marker descent out of a legacy list line (mode %s)', (compatibilityMode) => {
     const doc = paragraph({ runs: [{ type: 'text', ...textRun('List item') }] });
     const context = layoutContext({ spaceBeforePt: 0,
