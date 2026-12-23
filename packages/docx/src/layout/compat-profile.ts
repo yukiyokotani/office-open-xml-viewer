@@ -1,3 +1,4 @@
+import { wordKinsokuLanguage } from '@silurus/ooxml-core';
 import type { DocSettings } from '../types.js';
 
 /** How a page shows and reserves a header or footer story
@@ -270,6 +271,11 @@ export interface DocxCompatProfile {
    */
   readonly lineEndJustificationBeforeMode15: boolean;
   /**
+   * The document's default East Asian language is Korean.
+   * @compatRule word-justified-stretch-order
+   */
+  readonly justifiesWordSpacesOnly: boolean;
+  /**
    * Compatibility mode omitted or below 15.
    * @compatRule word-thai-distribute-proportional-spread
    */
@@ -431,7 +437,7 @@ export type DocxCompatSettingsInput = Partial<Pick<DocSettings,
   | 'balanceSingleByteDoubleByteWidth' | 'lineWrapLikeWord6' | 'enableOpenTypeFeatures'
   | 'ulTrailSpace' | 'doNotExpandShiftReturn' | 'doNotSuppressIndentation' | 'ww11IndentRules'
   | 'doNotUseIndentAsNumberingTabStop' | 'noTabHangInd' | 'doNotUseHtmlParagraphAutoSpacing'
-  | 'characterSpacingControl'>>
+  | 'characterSpacingControl' | 'eastAsiaLanguage'>>
   & {
     readonly __footnoteColumnBands?: boolean;
     readonly __wholeHeaderFooterStories?: boolean;
@@ -506,6 +512,7 @@ export function buildDocxCompatProfile(
     spaceBeforeFollowsFloatPush: mode14 || mode15,
     gridLineWrapBandExcludesTrailingLeading: mode15,
     lineEndJustificationBeforeMode15: !mode15,
+    justifiesWordSpacesOnly: wordKinsokuLanguage(settings?.eastAsiaLanguage) === 'ko-KR',
     thaiDistributeProportionalSpread: preMode15,
     kashidaLineFitMode15: mode15,
     justifiedInterwordCompression: mode15,

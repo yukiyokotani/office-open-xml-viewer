@@ -142,20 +142,6 @@ describe('WORD_LINE_END_SPACE_HANGS', () => {
     expect(ideographs.bounds.xPt + ideographs.advancePt).toBeCloseTo(380, 6);
   });
 
-  it('keeps U+3000 between Latin words at its natural width in mode 15', () => {
-    // Seven words and six U+3000 separators (340 pt) and a line-end U+3000
-    // fit the band; the eighth word wraps.
-    const words = 'aaaa bbbb cccc dddd eeee ffff gggg hhhh'.replaceAll(' ', '\u3000');
-    const [mode15] = lines(para([textRun(words)], 'both'), { compatibilityMode: 15 });
-    expect(visibleEnd(mode15!)).toBeCloseTo(360, 6);
-    const [legacy] = lines(para([textRun(words)], 'both'));
-    expect(visibleEnd(legacy!)).toBeCloseTo(380, 6);
-    // A U+3000 next to an ideograph keeps its opportunity: 'ああ' and six
-    // words (320 pt) spread to the band edge.
-    const [mixed] = lines(para([textRun(`ああ\u3000${words}`)], 'both'), { compatibilityMode: 15 });
-    expect(visibleEnd(mixed!)).toBeCloseTo(380, 6);
-  });
-
   it('gives no slack to the spaces of a hanging U+0020/U+3000 tail', () => {
     // A 335 pt band: seven words end at 355; ' \u3000 ' hangs past the edge.
     const [line] = lines(para([textRun('aaaa bbbb cccc dddd eeee ffff gggg \u3000 hhhhhhhhhhhhhhhh')], 'both',
@@ -165,21 +151,6 @@ describe('WORD_LINE_END_SPACE_HANGS', () => {
     const [cjk] = lines(para([textRun(`${'あ'.repeat(35)}\u3000 \u3000`), textRun('いい')], 'both',
       { indentRight: 5 }), MODE_15);
     expect(visibleEnd(cjk!)).toBeCloseTo(375, 6);
-  });
-
-  it('classifies the neighbours of a mode-15 U+3000 by visible text only', () => {
-    // Five words fit after a 10 pt lead cell and a U+3000 (310 pt); the
-    // U+3000 separators between Latin words give no expansion.
-    const words = 'aaaaa bbbbb ccccc ddddd eeeee fffff ggggg'.replaceAll(' ', '\u3000');
-    const latin = lines(para([textRun('x'), textRun(`\u3000${words}`)], 'both'), MODE_15)[0]!;
-    expect(visibleEnd(latin)).toBeCloseTo(330, 6);
-    // A fitText ideograph is an opaque cell, like an object: no CJK neighbour.
-    const fitted = lines(para([textRun('\u3042', { fitTextVal: 200, fitTextId: 7 }), textRun(`\u3000${words}`)], 'both'),
-      MODE_15)[0]!;
-    expect(visibleEnd(fitted)).toBeCloseTo(330, 6);
-    // A supplementary ideograph is CJK: its U+3000 opens.
-    const han = lines(para([textRun('\u{20000}'), textRun(`\u3000${words}`)], 'both'), MODE_15)[0]!;
-    expect(visibleEnd(han)).toBeCloseTo(380, 6);
   });
 
   it('keeps the previous mode-15 geometry on lines with right-to-left text and with wordWrap off', () => {

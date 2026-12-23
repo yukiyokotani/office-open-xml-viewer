@@ -1693,12 +1693,7 @@ export function performFlush(
             compressionPx,
             Math.max(0, justifiedGapPlan.visibleWidthPx - operationState.availW()),
           ),
-          gapPlan: {
-            ...justifiedGapPlan,
-            // CJK/ideographic/SEA expansion has no proportional measurement.
-            // Retain its previous opportunities; family selection lives in core.
-            expansionGaps: withoutLatinIdeographicSpaceGaps(breakerState.currentLine),
-          },
+          gapPlan: justifiedGapPlan,
         } : {}),
     ...(hangingMarkPx > 0 ? { hangingMarkPx } : {}),
     segments: breakerState.currentLine,
@@ -2701,70 +2696,6 @@ export function justifiedCompressionApplies(state: Pick<PassOperationState,
     && state.widthPolicy === 'bounded'
     && state.characterGrid?.type !== 'snapToChars'
     && state.characterGrid?.type !== 'linesAndChars';
-}
-
-/** The unweighted expansion opportunities of a mode-15 justified line, less
- * the U+3000 whose nearest non-space cells on both sides are not CJK, as
- * WORD_JUSTIFIED_INTERWORD_COMPRESSION describes. Lines with right-to-left
- * text keep every opportunity. */
-function withoutLatinIdeographicSpaceGaps(line: readonly LayoutSeg[]): LineGap[] {
-  // Opaque cells (objects, ruby, fitText, grid-excluded and metric-only
-  // cells) neither join nor classify a neighbour by their underlying text.
-  const projected = line.map((segment) => ({
-    text: 'text' in segment && !segment.metricOnly && segment.fitTextRegionIndex === undefined
-      && segment.snapGridClass === undefined ? segment.text : undefined,
-  }));
-  const gaps = enumerateGaps(projected, { lastDrawnSi: Infinity }).gaps;
-  if (!gaps.some((gap) => gap.codePoint === 0x3000) || segmentsHaveRtl(line)) return gaps;
-  const OPAQUE = 0xfffc;
-  const cells: number[] = [];
-  const cellAt = new Map<string, number>();
-  projected.forEach(({ text }, si) => {
-    if (text === undefined || ('text' in line[si]! && rubyCellOf(line[si] as LayoutTextSeg))) {
-      cells.push(OPAQUE);
-      return;
-    }
-    let off = 0;
-    for (const character of text) {
-      // A grapheme extender (a variation selector, a combining mark) belongs
-      // to the cell before it: the neighbour is classified by its base.
-      if (!GRAPHEME_EXTENDER.test(character) || cells.length === 0) {
-        cellAt.set(`${si}:${off}`, cells.length);
-        cells.push(character.codePointAt(0)!);
-      }
-      off += 1;
-    }
-  });
-  // Nearest non-space cell on each side, in one pass per direction.
-  const isSpace = (cp: number): boolean => cp === 0x20 || cp === 0x3000;
-  const before: Array<number | undefined> = [];
-  const after: Array<number | undefined> = new Array(cells.length);
-  let nearest: number | undefined;
-  for (let at = 0; at < cells.length; at++) {
-    before.push(nearest);
-    if (!isSpace(cells[at]!)) nearest = cells[at];
-  }
-  nearest = undefined;
-  for (let at = cells.length - 1; at >= 0; at--) {
-    after[at] = nearest;
-    if (!isSpace(cells[at]!)) nearest = cells[at];
-  }
-  return gaps.filter((gap) => {
-    if (gap.codePoint !== 0x3000) return true;
-    const at = cellAt.get(`${gap.segIndex}:${gap.cpOffset}`);
-    if (at === undefined) return true;
-    return isCjkNeighbour(before[at]) || isCjkNeighbour(after[at]);
-  });
-}
-
-const GRAPHEME_EXTENDER = /^[\p{Grapheme_Extend}\u200d]$/u;
-const EAST_ASIAN_SCRIPT = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]$/u;
-
-/** CJK text for {@link withoutLatinIdeographicSpaceGaps}, supplementary
- * ideographs included. */
-function isCjkNeighbour(cp: number | undefined): boolean {
-  return cp !== undefined && cp !== 0xfffc
-    && (isCjkBreakChar(cp) || EAST_ASIAN_SCRIPT.test(String.fromCodePoint(cp)));
 }
 
 function contextualSpaceWidthPx(

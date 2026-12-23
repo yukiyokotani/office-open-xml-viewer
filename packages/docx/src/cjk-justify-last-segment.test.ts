@@ -124,7 +124,7 @@ async function render(body: BodyElement[], sec: SectionProps, compatibilityMode?
 }
 
 describe('CJK justification — even slack distribution across the last segment (§17.18.44)', () => {
-  it('preserves unweighted CJK expansion across an empty metric host in mode 15', async () => {
+  it('spreads ideographs across an empty metric host in mode 15 as in mode 14', async () => {
     const paragraph = twoRunPara('観', '察観察観察') as DocParagraph & { type: 'paragraph' };
     paragraph.runs.splice(1, 0, {
       type: 'anchorHost', fontSize: FONT_PX, fontFamily: 'NotInMetrics',
@@ -165,8 +165,8 @@ describe('CJK justification — even slack distribution across the last segment 
   });
 });
 
-it.each(['ああああああああああああ', 'ああ ab ああああああああ'])('preserves mode-15 expansion for the unmeasured CJK gap family: %s', async text => {
-  const body = [twoRunPara(text, 'いいいいいい')];
+it('spreads a line of ideographs in mode 15 as in mode 14', async () => {
+  const body = [twoRunPara('ああああああああああああ', 'いいいいいい')];
   const sec = section({ docGridType: undefined, docGridCharSpace: undefined });
   const previous = await render(body, sec, 14);
   const current = await render(body, sec, 15);

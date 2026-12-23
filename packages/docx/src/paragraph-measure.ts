@@ -46,6 +46,7 @@ import {
   wordExactLineBaselineOffsetPt,
   wholeGridExtent,
   wordCharacterSpacingKeepsPunctuationCells,
+  wordJustifiedSpaceMaximumNeedsFace,
   wordPunctuationOnDemand,
 } from './layout/line-compatibility.js';
 import { LayoutInvariantError } from './layout/diagnostics.js';
@@ -488,6 +489,8 @@ export function measureParagraph(
       paragraph.alignment,
       context.characterGrid.active && context.characterGrid.kind === 'snapToChars',
     ),
+    ...(wordJustifiedSpaceMaximumNeedsFace(compatOf(environment), paragraph.alignment)
+      ? { justifiedSpaceMaximumNeedsFace: true } : {}),
     ...(context.topLinePunct === true ? { topLinePunct: true } : {}),
     uprightResourceOrientation: environment.verticalCellPictureTurn
       ?? uprightResourceOrientation(environment.verticalPageFrame, environment.pageWritingMode),

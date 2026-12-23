@@ -36,20 +36,11 @@ export const textCellGapOptions: DistributeOptions = {
   lastDrawnSi: Infinity,
 };
 
-/** An opportunity of a line. A half-cell space offers no width to compression
- * (`naturalPx` 0); a stretch weighs it by its natural advance `stretchPx`. */
-export interface TextLineGap extends LineGap {
-  stretchPx?: number;
-}
-
 /** Complete opportunities retained once when the accepted line closes. The
  * streaming prefix remains constant-size during candidate comparisons. */
-export interface LineGapPlan extends LineGapModel {
-  expansionGaps: LineGap[];
-}
-
 export interface LineGapModel {
-  gaps: TextLineGap[];
+  /** (A half-cell space offers compression no width: `naturalPx` 0.) */
+  gaps: LineGap[];
   /** Natural opportunity sum, without the gaps before a hanging U+3000 tail. */
   S: number;
   visibleWidthPx: number;
@@ -141,16 +132,9 @@ export function lineGapModel(
     || gap.segIndex - offset > lastVisible[0]
     || (gap.segIndex - offset === lastVisible[0] && gap.cpOffset >= lastVisible[1]);
   const ideographicTail = !rtl;
-  const gaps: TextLineGap[] = enumeration.gaps;
-  for (const gap of gaps) {
-    const segment = segments[gap.segIndex - offset];
-    if (segment?.balancedSpacePx !== undefined && gap.kind === 'space') {
-      gap.stretchPx = spaceWidth(segment, gap.cpOffset) - segment.balancedSpacePx;
-    }
-  }
   const lineEndSeparatorPx = ideographicTail ? fullPx : latinPx;
   return {
-    gaps: ideographicTail && gapPx > 0 ? gaps.filter((gap) => !inTail(gap)) : gaps,
+    gaps: ideographicTail && gapPx > 0 ? enumeration.gaps.filter((gap) => !inTail(gap)) : enumeration.gaps,
     S: enumeration.state.naturalGapSum - (ideographicTail ? gapPx : 0),
     naturalWidthPx,
     visibleWidthPx: naturalWidthPx - lineEndSeparatorPx,
