@@ -5,6 +5,9 @@
 //! archive's document-cursor wire contract. The OOXML parser does not enable it.
 
 use crate::{BodyElement, Document, StreamedDocumentUnit};
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hasher};
+
 use ooxml_common::{
     json_measurement::serialize_json_with_limit,
     pull::insufficient_credit_error,
@@ -28,6 +31,105 @@ struct Active {
     accepted_json_bytes: u64,
     body: std::vec::IntoIter<BodyElement>,
     metadata: Option<Document>,
+    final_view: Option<FinalView>,
+    /// The document's own terminal unit, serialized, while the final view is
+    /// sent before it.
+    terminal: Option<Vec<u8>>,
+}
+
+/// The view without markup where tracked deletions give it blocks of its own.
+struct FinalView {
+    blocks: std::vec::IntoIter<FinalBlocks>,
+    /// Without its body; taken when it is sent.
+    document: Option<Document>,
+}
+
+enum FinalBlocks {
+    Own(BodyElement),
+    /// `count` blocks of the document's body from `start` on.
+    Unchanged {
+        start: usize,
+        count: usize,
+    },
+}
+
+impl FinalView {
+    /// Pairs the blocks of `document` with equal ones of `markup`, so that a
+    /// block both views show is sent and retained once.
+    fn new(mut document: Document, markup: &[BodyElement]) -> Self {
+        let mut known: HashMap<(u64, u64), Vec<usize>> = HashMap::new();
+        for (index, block) in markup.iter().enumerate() {
+            if let Some(digest) = digest(block) {
+                known.entry(digest).or_default().push(index);
+            }
+        }
+        let mut blocks = Vec::new();
+        // Of several equal blocks the one that continues the run, or the
+        // nearest one after it, keeps the runs long.
+        let mut next = 0;
+        for block in std::mem::take(&mut document.body) {
+            let equal = digest(&block).and_then(|digest| known.get(&digest));
+            let index = equal.and_then(|equal| {
+                let after = equal.partition_point(|index| *index < next);
+                equal.get(after).or(equal.last()).copied()
+            });
+            let Some(index) = index else {
+                blocks.push(FinalBlocks::Own(block));
+                continue;
+            };
+            match blocks.last_mut() {
+                Some(FinalBlocks::Unchanged { start, count }) if *start + *count == index => {
+                    *count += 1;
+                }
+                _ => blocks.push(FinalBlocks::Unchanged {
+                    start: index,
+                    count: 1,
+                }),
+            }
+            next = index + 1;
+        }
+        // Revisions and diagnostics describe the source; the document itself
+        // reports them.
+        document.revisions = Vec::new();
+        document.diagnostics = Vec::new();
+        Self {
+            blocks: blocks.into_iter(),
+            document: Some(document),
+        }
+    }
+
+    fn next_unit(&mut self) -> Option<StreamedDocumentUnit> {
+        Some(match self.blocks.next() {
+            Some(FinalBlocks::Own(block)) => {
+                StreamedDocumentUnit::FinalViewBody { body: vec![block] }
+            }
+            Some(FinalBlocks::Unchanged { start, count }) => {
+                StreamedDocumentUnit::FinalViewUnchanged { start, count }
+            }
+            None => StreamedDocumentUnit::FinalViewComplete {
+                document: Box::new(self.document.take()?),
+            },
+        })
+    }
+}
+
+/// Length and hash of a block's JSON, which is all a receiver sees of it.
+fn digest(block: &BodyElement) -> Option<(u64, u64)> {
+    #[derive(Default)]
+    struct Digest(DefaultHasher, u64);
+    impl std::io::Write for Digest {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.write(bytes);
+            self.1 += bytes.len() as u64;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut digest = Digest::default();
+    serde_json::to_writer(&mut digest, block).ok()?;
+    Some((digest.1, digest.0.finish()))
 }
 
 struct Prepared {
@@ -52,6 +154,7 @@ struct Prepared {
 /// outlive the document cursor so lazy image reads keep working after close.
 pub struct OwnedDocumentCursor {
     pending: Option<Document>,
+    pending_final_view: Option<Document>,
     active: Option<Active>,
     prepared: Option<Prepared>,
     resources: Option<Vec<OwnedDocumentResource>>,
@@ -78,6 +181,7 @@ impl OwnedDocumentCursor {
         }
         Ok(Self {
             pending: Some(document),
+            pending_final_view: None,
             active: None,
             prepared: None,
             resources: Some(resources),
@@ -89,6 +193,18 @@ impl OwnedDocumentCursor {
             },
             failure: None,
         })
+    }
+
+    /// The view of the document without markup, where a tracked deletion
+    /// removes a paragraph mark, a row or a break and so gives that view other
+    /// blocks. It is sent between the document's body and its terminal unit.
+    ///
+    /// Library policy, as for the OOXML parser's own cursor: the final view
+    /// never keeps a document from opening. Where it does not fit the limits
+    /// beside the document, its terminal unit is not sent, and the receiver
+    /// shows the document's blocks in both views.
+    pub fn set_final_view(&mut self, document: Option<Document>) {
+        self.pending_final_view = document;
     }
 
     pub fn open_document_cursor(
@@ -104,14 +220,20 @@ impl OwnedDocumentCursor {
             return Err("document cursor cannot be reopened".into());
         }
         let mut document = self.pending.take().ok_or("document model is unavailable")?;
-        let body = std::mem::take(&mut document.body).into_iter();
+        let body = std::mem::take(&mut document.body);
+        let final_view = self
+            .pending_final_view
+            .take()
+            .map(|view| FinalView::new(view, &body));
         self.active = Some(Active {
             operation_id,
             generation,
             next_sequence: 0,
             accepted_json_bytes: 0,
-            body,
+            body: body.into_iter(),
             metadata: Some(document),
+            final_view,
+            terminal: None,
         });
         self.opened = true;
         Ok(())
@@ -208,6 +330,7 @@ impl OwnedDocumentCursor {
         self.prepared.take();
         self.active.take();
         self.pending.take();
+        self.pending_final_view.take();
         self.opened = true;
         Ok(())
     }
@@ -218,6 +341,7 @@ impl OwnedDocumentCursor {
         self.prepared.take();
         self.active.take();
         self.pending.take();
+        self.pending_final_view.take();
         self.opened = true;
     }
 
@@ -266,52 +390,37 @@ impl OwnedDocumentCursor {
             .active
             .as_mut()
             .expect("active identity checked by caller");
-        let unit = if let Some(element) = active.body.next() {
-            StreamedDocumentUnit::Body {
+        let (bytes, done) = if let Some(element) = active.body.next() {
+            let unit = StreamedDocumentUnit::Body {
                 body: vec![element],
+            };
+            (serialize(&unit, self.limits, active, 0)?, false)
+        } else {
+            let terminal = match active.terminal.take() {
+                Some(terminal) => terminal,
+                None => {
+                    let unit = StreamedDocumentUnit::Complete {
+                        document: Box::new(
+                            active
+                                .metadata
+                                .take()
+                                .ok_or("document terminal is unavailable")?,
+                        ),
+                    };
+                    serialize(&unit, self.limits, active, 0)?
+                }
+            };
+            let reserved = terminal.len() as u64;
+            let unit = active.final_view.as_mut().and_then(FinalView::next_unit);
+            let unit = unit.and_then(|unit| serialize(&unit, self.limits, active, reserved).ok());
+            if let Some(bytes) = unit {
+                active.terminal = Some(terminal);
+                (bytes, false)
+            } else {
+                active.final_view = None;
+                (terminal, true)
             }
-        } else {
-            StreamedDocumentUnit::Complete {
-                document: Box::new(
-                    active
-                        .metadata
-                        .take()
-                        .ok_or("document terminal is unavailable")?,
-                ),
-            }
         };
-        let done = matches!(unit, StreamedDocumentUnit::Complete { .. });
-        let unit_limit = if done {
-            self.limits.bootstrap
-        } else {
-            self.limits.body
-        };
-        let remaining = self
-            .limits
-            .retained
-            .checked_sub(active.accepted_json_bytes)
-            .ok_or("document retained model JSON size overflow")?;
-        let (kind, prefix) = if remaining < unit_limit {
-            (
-                HardResourceLimitKind::DocxRetainedModelJsonBytes,
-                "document retained model JSON exceeds its hard ceiling",
-            )
-        } else if done {
-            (
-                HardResourceLimitKind::DocxBootstrapJsonBytes,
-                "document cursor JSON exceeds its hard ceiling",
-            )
-        } else {
-            (
-                HardResourceLimitKind::DocxBodyChunkJsonBytes,
-                "document cursor JSON exceeds its hard ceiling",
-            )
-        };
-        // Resource policy shared with ordinary OOXML and the other sources:
-        // cap the unit and remaining retained bytes while serializing once.
-        // Credit retries keep this one prepared buffer until delivery/ack.
-        let bytes =
-            serialize_json_with_limit(&unit, None, kind, None, unit_limit.min(remaining), prefix)?;
         let accepted = active
             .accepted_json_bytes
             .checked_add(bytes.len() as u64)
@@ -326,6 +435,44 @@ impl OwnedDocumentCursor {
             accepted_json_bytes_after: accepted,
         })
     }
+}
+
+/// Resource policy shared with ordinary OOXML and the other sources: cap the
+/// unit and remaining retained bytes while serializing once. Credit retries
+/// keep this one prepared buffer until delivery/ack. `reserved`: the bytes of
+/// a unit already serialized but not accepted yet.
+fn serialize(
+    unit: &StreamedDocumentUnit,
+    limits: JsonLimits,
+    active: &Active,
+    reserved: u64,
+) -> Result<Vec<u8>, String> {
+    let is_document = matches!(
+        unit,
+        StreamedDocumentUnit::Complete { .. } | StreamedDocumentUnit::FinalViewComplete { .. }
+    );
+    let (unit_limit, unit_kind) = if is_document {
+        (
+            limits.bootstrap,
+            HardResourceLimitKind::DocxBootstrapJsonBytes,
+        )
+    } else {
+        (limits.body, HardResourceLimitKind::DocxBodyChunkJsonBytes)
+    };
+    let remaining = limits
+        .retained
+        .checked_sub(active.accepted_json_bytes)
+        .and_then(|remaining| remaining.checked_sub(reserved))
+        .ok_or("document retained model JSON size overflow")?;
+    let (kind, prefix) = if remaining < unit_limit {
+        (
+            HardResourceLimitKind::DocxRetainedModelJsonBytes,
+            "document retained model JSON exceeds its hard ceiling",
+        )
+    } else {
+        (unit_kind, "document cursor JSON exceeds its hard ceiling")
+    };
+    serialize_json_with_limit(unit, None, kind, None, unit_limit.min(remaining), prefix)
 }
 
 #[cfg(test)]
@@ -500,6 +647,64 @@ mod tests {
         assert_eq!(cursor.extract_image("image/7").unwrap(), [1, 2, 3]);
         assert!(cursor.extract_image("image/8").is_err());
         assert!(cursor.open_document_cursor(7, 9).is_err());
+    }
+
+    #[test]
+    fn a_final_view_is_sent_after_the_body_with_references_to_shared_blocks() {
+        let text = |id: &str| {
+            BodyElement::Paragraph(Box::new(crate::DocParagraph {
+                style_id: Some(id.into()),
+                ..Default::default()
+            }))
+        };
+        let units = |retained: Option<u64>| {
+            let mut cursor = cursor(["a", "b", "c", "d", "a"].map(text).to_vec());
+            cursor.set_final_view(Some(Document {
+                body: ["a", "bc", "d", "a"].map(text).to_vec(),
+                ..Document::default()
+            }));
+            if let Some(retained) = retained {
+                cursor.limits.retained = retained;
+            }
+            cursor.open_document_cursor(7, 9).unwrap();
+            let mut units = Vec::new();
+            loop {
+                let sequence = units.len() as u32;
+                let bytes = pull(&mut cursor, sequence, usize::MAX);
+                units.push((
+                    serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+                    bytes.len() as u64,
+                ));
+                let done = cursor.document_chunk_done().unwrap();
+                cursor.acknowledge_document_chunk(sequence, 7, 9).unwrap();
+                if done {
+                    cursor.assert_healthy().unwrap();
+                    return units;
+                }
+            }
+        };
+        let kinds = |units: &[(serde_json::Value, u64)]| {
+            let kinds = units
+                .iter()
+                .skip(5)
+                .map(|(unit, _)| unit["kind"].to_string());
+            kinds.collect::<Vec<_>>().join(" ")
+        };
+        let all = units(None);
+        assert_eq!(
+            kinds(&all),
+            r#""finalViewUnchanged" "finalViewBody" "finalViewUnchanged" "finalViewComplete" "complete""#
+        );
+        assert_eq!(all[5].0["start"], 0);
+        assert_eq!(all[5].0["count"], 1);
+        assert_eq!(all[6].0["body"][0]["styleId"], "bc");
+        assert_eq!(all[7].0["start"], 3);
+        assert_eq!(all[7].0["count"], 2);
+        // A final view that does not fit beside the document is left out, and
+        // the document still opens.
+        let own = all[..5].iter().map(|(_, bytes)| bytes).sum::<u64>() + all[9].1;
+        let limited = units(Some(own + all[5].1));
+        assert_eq!(kinds(&limited), r#""finalViewUnchanged" "complete""#);
     }
 
     #[test]
