@@ -1,6 +1,6 @@
 import { resolveBorderConflict, type BorderCandidate } from '../cell-border-conflict.js';
 import { retainedBorderTreatment } from './border-treatment.js';
-import { paragraphGapFoldOf, paragraphGapPt } from './paragraph-spacing.js';
+import { authoredParagraphSpacing, paragraphGapFoldOf, paragraphGapPt } from './paragraph-spacing.js';
 import { hasEngineProvenance, sealEngineDerivedPlainData, sealPlainData, snapshotPlainData } from './plain-data.js';
 import { tableCellHorizontalSpacingInsets } from './table-columns.js';
 import { firstAuthoredTableBorder } from './table-border-layer.js';
@@ -73,10 +73,6 @@ interface HorizontalBoundary {
   readonly edge: ResolvedBorderSegment['edge'];
 }
 
-function paragraphBlockAdvance(layout: ParagraphLayout): number {
-  return Math.max(0, layout.advancePt - layout.spacing.beforePt - layout.spacing.afterPt);
-}
-
 /**
  * Fold the retained child layouts once. Paragraph spacing is a relationship
  * between adjacent paragraphs, so it cannot be recovered by summing each
@@ -100,12 +96,11 @@ function resolveCellFlow(
   for (const block of blocks) {
     const layout = block.layout;
     if (layout.kind === 'paragraph') {
-      const beforePt = layout.spacing.beforePt;
-      const afterPt = layout.spacing.afterPt;
+      const { beforePt, afterPt } = authoredParagraphSpacing(layout.spacing);
       const gapPt = previousParagraph
         ? paragraphGapPt(previousParagraph, layout, previousAfterPt, beforePt, paragraphGapFoldOf(layout))
         : beforePt;
-      const advancePt = block.ownsNoCellFlow ? 0 : paragraphBlockAdvance(layout);
+      const advancePt = block.ownsNoCellFlow ? 0 : Math.max(0, layout.advancePt - beforePt - afterPt);
       const offsetPt = cursorPt + (block.ownsNoCellFlow ? 0 : gapPt);
       placements.push({ layout, offsetPt, advancePt });
       if (!block.ownsNoCellFlow) {

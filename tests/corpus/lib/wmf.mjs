@@ -14,6 +14,8 @@ export const SYMBOL_CHARSET = 2;
 // MS-WMF 2.1.1.4 BackgroundMode, 2.1.2.3 TextAlignmentMode, 2.1.1.16 MapMode.
 const TRANSPARENT = 1;
 export const TA_BASELINE = 0x0018;
+// MS-WMF 2.1.2.2 ExtTextOutOptions: Dx holds pairs of Dx and Dy.
+export const ETO_PDY = 0x2000;
 const MM_ANISOTROPIC = 8;
 
 /** One record: RecordSize in 16-bit words, RecordFunction, parameters. */
@@ -49,10 +51,15 @@ export const R = {
   },
   select: (index) => rec(0x012d, i16(index)),
   remove: (index) => rec(0x01f0, i16(index)),
-  /** META_EXTTEXTOUT without options, rectangle or Dx (MS-WMF 2.3.3.5). */
-  extTextOut: (x, y, text) => {
+  /** META_CREATEPENINDIRECT (MS-WMF 2.2.1.4 Pen): PS_SOLID, colour RRGGBB. */
+  createPen: (width, hex) => rec(0x02fa, [...i16(0, width, 0), ...[0, 2, 4].map((o) => parseInt(hex.slice(o, o + 2), 16)), 0]),
+  moveTo: (x, y) => rec(0x0214, i16(y, x)),
+  lineTo: (x, y) => rec(0x0213, i16(y, x)),
+  /** META_EXTTEXTOUT without rectangle (MS-WMF 2.3.3.5); dx: the optional Dx
+   *  array, one value per character, or two with the option ETO_PDY. */
+  extTextOut: (x, y, text, { options = 0, dx = [] } = {}) => {
     const s = bytesOf(text);
-    return rec(0x0a32, [...i16(y, x, s.length, 0), ...s, ...(s.length & 1 ? [0] : [])]);
+    return rec(0x0a32, [...i16(y, x, s.length, options), ...s, ...(s.length & 1 ? [0] : []), ...i16(...dx)]);
   },
   /** META_TEXTOUT (MS-WMF 2.3.3.20): StringLength, String (padded), Y, X. */
   textOut: (x, y, text) => {

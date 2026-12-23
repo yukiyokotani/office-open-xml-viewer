@@ -10,13 +10,13 @@ import { applyClassicStyleLine, chartColor, chartExSeriesFormatIndex, paintClass
 import type { IndexedLinePoint } from './palette.js';
 import { bubbleSizeMagnitude, scatterXValue } from './scatter-geometry.js';
 import type { BubbleGroupSettings } from './scatter-geometry.js';
-import { clamp } from './geometry.js';
+import { clamp, leavesPlot, paintWithin } from './geometry.js';
 import { createDataLabelLegendKeyResolver } from './legend.js';
 import { drawSeriesErrorBars } from './error-bars.js';
 import { chartStyleRoleErrorBar } from './style-roles.js';
 import { bubblePointFill, bubblePointLine, scatterPointFill } from './bubble-paint.js';
 import { drawChartMarker } from './markers.js';
-import { dataLabelWithinAxisMaximum, drawSeriesDataLabels } from './data-labels.js';
+import { dataLabelWithinAxis, drawSeriesDataLabels } from './data-labels.js';
 import { chartFontFamily } from './fonts.js';
 import { drawSeriesTrendlines } from './trendline.js';
 import { seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
@@ -24,18 +24,19 @@ import { sharedCategoriesNumeric } from '../category-spacing.js';
 
 
 /** Whether {@link drawScatterSeriesLayer} draws a series' connecting line as
- * a smoothed curve under the group's `scatterStyle`. */
+ * a smoothed curve. The series' own `smooth` counts, as in Office: Word and
+ * Excel draw a curve in a `lineMarker` group too when it says so or is left
+ * out. A model without it follows the group's `scatterStyle`. */
 export function scatterSeriesDrawsSmoothLine(
   series: ChartSeries,
   style: string,
   isBubble: boolean,
 ): boolean {
-  const groupDrawsSmooth = style === 'smooth'
-    || style === 'smoothMarker'
-    || style === 'smoothNoMarker';
-  const automaticPointStyle = style === 'marker'
-    && hasFilteredScatterAutomaticPointStyle(series);
-  return (!automaticPointStyle && style === 'marker' && !isBubble) || groupDrawsSmooth;
+  if (style === 'none') return false;
+  if (style === 'marker' && (isBubble || hasFilteredScatterAutomaticPointStyle(series))) return false;
+  return series.smooth ?? (
+    style === 'marker' || style === 'smooth' || style === 'smoothMarker' || style === 'smoothNoMarker'
+  );
 }
 
 /** X and Y extents of the smoothed curve a scatter series draws (see
@@ -155,12 +156,13 @@ export function drawScatterSeriesLayer(
   isBubble: boolean,
   style: string,
   layoutReferenceRect: DataLabelRect,
-  valueAxisMaximum: number,
+  valueRange: { min: number; max: number },
   valueDisplayUnits?: ChartDisplayUnits | null,
   shapeRotationDeg = 0,
   bubbleSettings?: BubbleGroupSettings,
 ): void {
-  const groupDrawsLines = style === 'line' || style === 'lineMarker' || style === 'lineNoMarker';
+  const plotRect = { x: px0, y: py0, w: pw, h: ph };
+  const groupDrawsLines = style !== 'none' && !(style === 'marker' && isBubble);
   const hideMarkersByStyle = markersSuppressedByChartStyle(
     'scatter', chart.chartType, style, chart.radarStyle,
   );
@@ -178,10 +180,10 @@ export function drawScatterSeriesLayer(
   // placed those guides on top of earlier series' dots and labels.
   for (const { series: s, fallbackColor, cats } of layers) {
     for (const eb of s.errBars ?? []) {
-      drawSeriesErrorBars(
+      paintWithin(ctx, plotRect, () => drawSeriesErrorBars(
         ctx, s, chartStyleRoleErrorBar(chart, eb), cats, useIndexX, toX, toY,
         fallbackColor, ptToPx,
-      );
+      ));
     }
   }
 
@@ -190,7 +192,7 @@ export function drawScatterSeriesLayer(
       && hasFilteredScatterAutomaticPointStyle(s);
     const drawLines = automaticPointStyle || groupDrawsLines;
     const drawSmooth = scatterSeriesDrawsSmoothLine(s, style, isBubble);
-    if (drawLines || drawSmooth) {
+    if (drawLines) {
       const pts: IndexedLinePoint[] = [];
       for (let ci = 0; ci < s.values.length; ci++) {
         const yv = s.values[ci];
@@ -201,19 +203,17 @@ export function drawScatterSeriesLayer(
       }
       if (pts.length >= 2) {
         const styleIndex = chartExSeriesFormatIndex(s, seriesIndex);
-        const scatterBounds = { x: px0, y: py0, w: pw, h: ph };
         if (chartSeriesVariesByPoint(chart, seriesIndex)) {
-          paintClassicVaryingLineSegments(
+          paintWithin(ctx, plotRect, () => paintClassicVaryingLineSegments(
             ctx, chart, s, [pts], drawSmooth, false, fallbackColor, 1.5,
-            ptToPx, scatterBounds, shapeRotationDeg, true,
-          );
+            ptToPx, plotRect, shapeRotationDeg, true,
+          ));
           continue;
         }
-        const paintScatterLine = (target: CanvasRenderingContext2D): void => {
-          target.save();
+        const paintScatterLine = (target: CanvasRenderingContext2D): void => paintWithin(target, plotRect, () => {
           const paintLine = applyClassicStyleLine(
             target, chart, 'dataPointLine', s, undefined, styleIndex, fallbackColor,
-            1.5, ptToPx, scatterBounds, shapeRotationDeg,
+            1.5, ptToPx, plotRect, shapeRotationDeg,
             true, false,
           );
           if (paintLine && automaticPointStyle && s.dataPointColors?.some(Boolean)) {
@@ -248,14 +248,13 @@ export function drawScatterSeriesLayer(
             }
             target.stroke();
           }
-          target.restore();
-        };
+        });
         paintChartStyleEffects(
           ctx,
           chartStyleEffectOwner(s.chartexStyle),
           chart.chartStyleRoles?.dataPointLine,
           styleIndex,
-          scatterBounds,
+          plotRect,
           ptToPx,
           paintScatterLine,
         );
@@ -276,7 +275,8 @@ export function drawScatterSeriesLayer(
         const dpt = pointOverrides.get(ci);
         const defaultSymbol = isBubble ? 'circle' : (s.automaticMarkerSymbol ?? 'circle');
         const symbol = effectiveMarkerSymbol(s, dpt, defaultSymbol, seriesMarkersVisible);
-        if (symbol === 'none') continue;
+        if (symbol === 'none' || (!isBubble
+          && (leavesPlot(toY(yv), py0, ph) || leavesPlot(toX(xv), px0, pw)))) continue;
         let sizePt = dpt?.markerSize ?? s.markerSize ?? 5;
         if (isBubble) {
           if (bubbleScale <= 0) continue;
@@ -306,7 +306,7 @@ export function drawScatterSeriesLayer(
           ? axisLineWidthPx(lineWidthEmu, ptToPx)
           : undefined;
         const isThreeD = isBubble ? bubblePointIsThreeD(s, dpt) : false;
-        drawChartMarker(
+        const paintMarker = (): void => drawChartMarker(
           ctx, chart, s, dpt, ci, toX(xv), toY(yv), symbol, sizePt, fill, line, ptToPx, lineWidthPx,
           isBubble ? bubbleFill!.paint : markerFillPaintFor(s, dpt, ci), shapeRotationDeg,
           isBubble ? bubbleLine!.paint : undefined,
@@ -317,6 +317,7 @@ export function drawScatterSeriesLayer(
           isThreeD,
           isBubble,
         );
+        if (isBubble) paintWithin(ctx, plotRect, paintMarker); else paintMarker();
       }
     }
   }
@@ -351,14 +352,12 @@ export function drawScatterSeriesLayer(
       chart.date1904,
       chartFontFamily(chart, chart.dataLabelFontFace, 'minor'),
       chart.dataLabelPosition ?? 'r',
-      // Office lets automatic left/right endpoint labels occupy the chart-area
-      // gutter while keeping their vertical placement constrained to the plot.
-      { x: chartRect.x, y: py0, w: chartRect.w, h: ph },
+      chartRect,
       layoutReferenceRect,
       face => chartFontFamily(chart, face, 'minor'),
       valueDisplayUnits,
       pointIndex => dataLabelLegendKey(seriesIndex, pointIndex),
-      value => dataLabelWithinAxisMaximum(chart, value, valueAxisMaximum),
+      value => dataLabelWithinAxis(chart, value, valueRange),
       shapeRotationDeg,
       markerGapAt,
       catsNumeric,
@@ -373,8 +372,7 @@ export function drawScatterSeriesLayer(
       {
         chart,
         chartRect,
-        plotRect: { x: px0, y: py0, w: pw, h: ph },
-        clipLineToPlot: true,
+        plotRect,
         shapeRotationDeg,
       },
     );

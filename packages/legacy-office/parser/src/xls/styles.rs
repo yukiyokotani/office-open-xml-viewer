@@ -4,6 +4,7 @@
 //! fAtr* controls later style updates, not inheritance during display.
 
 use super::{decode_biff_chars, parse_biff_string, u16_at, u32_at, unsupported, Record};
+use crate::rejection::corrupt;
 use std::collections::BTreeMap;
 mod color;
 mod extensions;
@@ -541,10 +542,17 @@ impl<'a> Styles<'a> {
                     }
                 }
                 0x0092 => {
-                    if u16_at(record.data, 0)? != 56 || record.data.len() != 226 {
-                        return Err(unsupported("invalid BIFF palette"));
+                    // Palette (2.4.188): ccv MUST be 56. Excel applies the
+                    // colors a record of another count holds and keeps the
+                    // built-in ones past them (its PDFs of ccv 7 with 7
+                    // colors and of ccv 57 with 56).
+                    let colors = record.data.get(2..).unwrap_or_default();
+                    let count = u16_at(record.data, 0)?;
+                    if count > i16::MAX as u16 || colors.len() % 4 != 0 {
+                        return Err(corrupt("invalid BIFF palette"));
                     }
-                    styles.palette = Some(&record.data[2..]);
+                    let used = colors.len().min(usize::from(count.min(56)) * 4);
+                    styles.palette = Some(&colors[..used]);
                 }
                 _ => {}
             }
@@ -673,12 +681,9 @@ impl<'a> Styles<'a> {
         if let Some(palette) = self.palette {
             if (8..64).contains(&index) {
                 let offset = usize::from(index - 8) * 4;
-                return ColorIdentity::Argb([
-                    0xff,
-                    palette[offset],
-                    palette[offset + 1],
-                    palette[offset + 2],
-                ]);
+                if let Some(&[r, g, b, _]) = palette.get(offset..offset + 4) {
+                    return ColorIdentity::Argb([0xff, r, g, b]);
+                }
             }
         }
         if index == 0x7fff {
@@ -1715,6 +1720,27 @@ mod tests {
         assert_eq!(s.color(65), ColorIdentity::Indexed(65));
         assert_eq!(s.color(10).model().as_deref(), Some("#123456"));
         assert_eq!(s.color(0x7fff).model(), None);
+    }
+    #[test]
+    fn a_palette_of_another_count_applies_the_colors_it_holds() {
+        let parsed = |count: i16, colors: usize| {
+            let mut data = count.to_le_bytes().to_vec();
+            data.extend([0x12, 0x34, 0x56, 0].repeat(colors));
+            Styles::parse(&[Record {
+                kind: 0x92,
+                offset: 0,
+                data: &data,
+            }])
+            .map(|styles| [8, 14, 15, 63].map(|index| styles.color(index)))
+        };
+        let own = || ColorIdentity::Argb([0xff, 0x12, 0x34, 0x56]);
+        let built_in = ColorIdentity::Indexed;
+        assert_eq!(
+            parsed(7, 7).unwrap(),
+            [own(), own(), built_in(15), built_in(63)]
+        );
+        assert_eq!(parsed(57, 56).unwrap(), [own(), own(), own(), own()]);
+        assert!(parsed(-1, 56).is_err());
     }
     #[test]
     fn palette_and_parsed_extended_argb_share_typed_identity() {

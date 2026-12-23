@@ -66,7 +66,7 @@ pub(super) fn effective_axis_format_code(
 
 /// ECMA-376 §18.8.30 built-in number formats by id. Chart labels only need
 /// the format code; returning it keeps the shared renderer independent of
-/// worksheet style indices. BIFF8 uses the same ids (MS-XLS IFmt).
+/// worksheet style indices.
 pub fn builtin_number_format_code(id: u32) -> Option<&'static str> {
     Some(match id {
         0 => "General",
@@ -877,7 +877,7 @@ pub(super) fn extract_chart_data_table(
         fill: direct_fill.fill,
         fill_hidden: direct_fill.hidden,
         fill_paint_authored: direct_fill.paint_authored,
-        line_color: direct_line.color,
+        line_color: direct_line.flat_color(),
         line_width_emu: direct_line.width_emu,
         line_dash: direct_line.dash,
         line_hidden: direct_line.hidden,
@@ -932,10 +932,9 @@ pub(super) fn axis_major_gridlines_visible(axis_node: Node) -> bool {
 /// §21.2.2.100, `CT_ChartLines` → DrawingML §20.1.2.2.24). The `<c:spPr>` on the
 /// gridlines element styles the gridline stroke exactly like `<c:spPr>` on an
 /// axis styles the axis rule, so this reuses the same `<a:ln>` resolver. Returns
-/// `(color, width_emu, dash)`: the resolved hex (no `#`) when the line carries a
-/// `<a:solidFill>` (e.g. `accent3`), and the `<a:ln w>` width in EMU when
-/// present, plus the DrawingML preset dash name. All fields are `None` when the
-/// axis omits `<c:majorGridlines>` or the
+/// `(color, width_emu, dash)`: the hex (no `#`) of [`extract_axis_line_style`],
+/// and the `<a:ln w>` width in EMU when present, plus the DrawingML preset dash
+/// name. All fields are `None` when the axis omits `<c:majorGridlines>` or the
 /// element carries no `<c:spPr><a:ln>` — the renderer then keeps its faint
 /// default gridline. Visibility is modeled separately by
 /// [`axis_major_gridlines_visible`] so `<a:noFill>` suppresses the stroke rather
@@ -948,7 +947,7 @@ pub(super) fn extract_gridline_style_named(
     let Some(gridlines) = child(axis_node, element_name) else {
         return (None, None, None);
     };
-    let (color, width, _no_fill) = extract_sp_pr_ln_style(gridlines, resolver);
+    let (color, width, _no_fill) = extract_axis_line_style(gridlines, resolver);
     let dash = child(gridlines, "spPr")
         .and_then(|shape| child(shape, "ln"))
         .and_then(|line| child(line, "prstDash"))

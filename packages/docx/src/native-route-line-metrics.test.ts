@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.js';
 import { buildSegments, type LayoutTextSeg } from './line-layout.js';
-import { createFontResolver, nativeRouteMetricKey } from './layout/font-service.js';
+import { createFontResolver, nativeRouteMetricKey, type NativeRouteLineMetric } from './layout/font-service.js';
 import { documentFarEastFamilies } from './layout/production-services.js';
 import { DEFAULT_DOCX_COMPAT_PROFILE } from './layout/compat-profile.js';
 import { layoutSourceStore } from './layout-source-model-adapter.js';
@@ -195,12 +195,14 @@ function documentWith(runs: DocRun[], fonts: Readonly<{
 }
 
 /** A Canvas whose every scalar advances half an em, at any size. */
-function halfEmContext(): CanvasRenderingContext2D {
+const halfEmContext = (): CanvasRenderingContext2D => fixedEmContext(0.5);
+
+function fixedEmContext(advanceEm: number): CanvasRenderingContext2D {
   const ctx = {
     font: '10px serif', letterSpacing: '0px', fontKerning: 'auto',
     measureText(text: string) {
       const px = Number.parseFloat(/([\d.]+)px/.exec(ctx.font)?.[1] ?? '10');
-      return { width: [...text].length * px / 2,
+      return { width: [...text].length * px * advanceEm,
         actualBoundingBoxAscent: px * 0.8, actualBoundingBoxDescent: px * 0.2,
         fontBoundingBoxAscent: px * 0.8, fontBoundingBoxDescent: px * 0.2 } as TextMetrics;
     },
@@ -266,6 +268,45 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
     expect(line(['Painting Face'])?.lineHeightRatio).toBeCloseTo(1.3);
   });
 
+  it('leaves the class of an unrecorded displayed family to its installed face', () => {
+    const model = {
+      ...documentWith([
+        run('x', { fontFamily: 'Unrecorded Mincho 1843', fontFamilyEastAsia: 'Zero Sig 1843' }),
+        run('x', { fontFamily: 'Recorded Serif 1843', fontFamilyEastAsia: 'Recorded Mincho 1843' }),
+        run('x', { fontFamily: 'Latin Charset 1843' }),
+      ], {
+        codePages: { 'recorded mincho 1843': '00020000', 'Recorded Serif 1843': '00000001',
+          'Absent Serif 1843': '00000001', 'Zero Sig 1843': '00000000' },
+        charsets: { 'Latin Charset 1843': '00' },
+      }),
+      majorFont: 'Undisplayed Theme 1843',
+    } as DocxDocumentModel;
+    const unrecorded = (source: Parameters<typeof nativeRouteLineRequests>[0]) => [...new Set(
+      nativeRouteLineRequests(source, model).map((request) => request.unrecordedFamily).filter(Boolean))].sort();
+    // Neither a recorded class, Far East or not, nor a theme face that no
+    // text displays asks for the installed face.
+    expect(unrecorded(model)).toEqual(['Unrecorded Mincho 1843', 'Zero Sig 1843']);
+    // Another producer's line boxes never ask.
+    for (const setting of ['__plainFontLineBoxes', '__libreOfficeLineBoxes']) {
+      expect(unrecorded({ ...model, settings: { [setting]: true } } as unknown as DocxDocumentModel), setting).toEqual([]);
+    }
+  });
+
+  it('applies the class of the installed face as its record would', () => {
+    const request = { requestedFamily: 'Painting Face' };
+    const list = createFontResolver([]).resolve(request).route.familyList;
+    const resolve = (metric: NativeRouteLineMetric, farEastFamilies: string[] = []) => createFontResolver([], {
+      farEastFamilies, nativeRouteMetrics: { [nativeRouteMetricKey(list, 400, 'normal')]: metric },
+    }).resolve(request);
+    const drawn = resolve({ ...MEASURED, drawnFarEast: true });
+    const recorded = resolve(MEASURED, ['Painting Face']);
+    expect(drawn.authoredFarEast).toBe(true);
+    const line = selectResourceMetric(new Map(), drawn, '', false);
+    expect(line?.lineHeightRatio).toBeCloseTo(1.3, 12);
+    expect(line).toMatchObject({ ...selectResourceMetric(new Map(), recorded, '', false) });
+    expect(resolve(MEASURED).authoredFarEast).toBeUndefined();
+  });
+
   it('floors Latin interword space at the measured average width of the face that paints', () => {
     const model = documentWith([run('two words')]);
     const layoutServices = createLayoutServices(model, { measureContext: halfEmContext() });
@@ -275,10 +316,23 @@ describe('LIBRARY_ABSENT_FACE_FALLBACK_LINE_BOX', () => {
     expect(layoutServices.text.averageCharWidthRatio?.(font)).toBeCloseTo(0.5, 9);
     const segments = buildSegments([run('two words')], {
       pageIndex: 0, totalPages: 1, layoutServices, characterSpacingControl: 'compressPunctuation',
-      compat: { ...DEFAULT_DOCX_COMPAT_PROFILE, latinInterwordXavgFloor: 'always' },
+      compat: { ...DEFAULT_DOCX_COMPAT_PROFILE, latinInterwordXavgFloor: true },
     });
     const text = segments.find((segment) => 'text' in segment) as LayoutTextSeg | undefined;
-    expect(text?.latinSpaceAverageWidthRatio).toBeCloseTo(0.5, 9);
+    expect(text?.latinSpaceFloorRatio).toBeCloseTo(0.25, 9);
+  });
+
+  it('floors Latin interword space at a quarter em where single-byte cells are balanced', () => {
+    const model = documentWith([run('two words')]);
+    // Every glyph is 0.4 em wide, so half the average width is 0.2 em.
+    const layoutServices = createLayoutServices(model, { measureContext: fixedEmContext(0.4) });
+    const floor = (balanceSingleByteDoubleByteWidth: boolean) => (buildSegments([run('two words')], {
+      pageIndex: 0, totalPages: 1, layoutServices, characterSpacingControl: 'compressPunctuation',
+      compat: { ...DEFAULT_DOCX_COMPAT_PROFILE, latinInterwordXavgFloor: true,
+        balanceSingleByteDoubleByteWidth },
+    }).find((segment) => 'text' in segment) as LayoutTextSeg | undefined)?.latinSpaceFloorRatio;
+    expect(floor(false)).toBeCloseTo(0.2, 9);
+    expect(floor(true)).toBeCloseTo(0.25, 9);
   });
 });
 

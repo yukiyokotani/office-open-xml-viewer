@@ -142,6 +142,18 @@ export const WORD_CONTEXTUAL_SPACING_PER_SIDE = defineCompatibilityRule({
   description: 'For same-style adjacent paragraphs, contextualSpacing removes only the contribution owned by each toggling side; a current-only toggle preserves the previous paragraph spaceAfter contribution. Classification: normative, ECMA-376 §17.3.1.9 contextualSpacing; a six-case synthetic Word (macOS) control in issue #1015 / PR #1016 confirms it (application version not recorded).',
 });
 
+export const WORD_CONTEXTUAL_SPACING_CELL_EDGES = defineCompatibilityRule({
+  id: 'word-contextual-spacing-cell-edges',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'cell-end-contextual-spacing',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.1.9 ignores the spacing above or below a paragraph when the paragraph above or below has the same style; it does not say which paragraph is above or below at the edge of a table cell. Word takes the paragraphs in document order: the last paragraph of a cell and the first of the next cell of the row are neighbours, and so are a paragraph before a table and the first paragraph of its first cell, also where that cell starts with a nested table or continues a vertical merge. The end of a row stands between its last cell and what follows, and counts as a paragraph in the default paragraph style: a paragraph in that style with contextualSpacing loses its space after in the last cell of a row and its space before in the first cell of the next, and a paragraph in any other style keeps it, whatever the style of the paragraph on the other side. Each paragraph loses only its own space (word-contextual-spacing-per-side). Evidence: Windows Word PDF exports of 41 table rows and 6 tables between paragraphs in the compatibility modes 11, 12, 14 and 15, and of 5 row ends and 8 tables after a paragraph, 4 of them floating, in the modes 14 and 15; the results are the same in every mode. They vary the style and the contextualSpacing of the neighbour, one, two or empty paragraphs, a space from the style or an automatic one, vertical merges, nested tables and the vertical alignment of the cell. Library scope: LibreOffice line boxes keep the spaces; a paragraph in the default style directly after a table is not measured and follows the same rule. A source that states no default style (DOC) states no paragraph styles either and is not changed.',
+});
+
 export const WORD_EMPTY_KEEP_NEXT_BRIDGE = defineCompatibilityRule({
   id: 'word-empty-keep-next-bridge',
   evidence: {
@@ -293,7 +305,7 @@ const GRID_PLAIN_TEXT_KEYS = new Set([
 const GRID_PLAIN_GLYPH_KEYS = new Set([
   'text', 'range', 'offset', 'letterSpacingPt', 'scaleX', 'scaleY', 'direction',
   'kerning', 'writingMode', 'glyphOrientation', 'verticalFeature', 'glyphOffsetPt',
-  'sourceMapping', 'inkBounds', 'blockAxisInkBounds', 'naturalAdvancePt',
+  'sourceMapping', 'inkBounds', 'blockAxisInkBounds', 'naturalAdvancePt', 'joinedPieces',
 ]);
 const GRID_PLAIN_TYPOGRAPHY_KEYS = new Set([
   'caps', 'smallCaps', 'strike', 'doubleStrike', 'verticalAlign', 'positionPt', 'emphasis',
@@ -952,6 +964,19 @@ export const WORD_FOOTNOTE_BENEATH_TEXT = defineCompatibilityRule({
     platform: 'Windows',
   },
   description: 'ECMA-376 §17.11.21 places beneathText footnotes "immediately below the last line of text on the page". Word reads the position from the section\'s own footnotePr only: beneathText in settings.xml alone leaves the footnotes at the page bottom, a section beneathText wins over settings pageBottom, and a section pageBottom wins over settings beneathText. The footnote area (separator band, then the notes) starts at the bottom of the last body line of the page, including a paragraph that holds a page break, and a page whose text reaches the bottom keeps the pagination of pageBottom with the notes right below its last line. A section that follows on the next page keeps its own position. In two compatibility-mode-15 columns the page-wide note area starts below the deeper column and flows through the columns. Evidence: Windows Word 16.0.20625 PDF exports, 9 controls (settings only, section only, section over settings both ways, a full page, a page ending in a page break, one note per page, beneathText then pageBottom sections, two columns).',
+});
+
+/** Consumed by body-paginator.ts footnoteStack. */
+export const WORD_FOOTNOTE_COVERED_PAGE_BOTTOM = defineCompatibilityRule({
+  id: 'word-footnote-covered-page-bottom',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'docx-147-footnote-on-covered-page',
+    application: 'Microsoft Word',
+    version: 'Microsoft 365',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.11.21 pageBottom does not say where a footnote stands on a page whose header covers the whole body band. Word for Windows (public specimen docx-147, compatibility mode 15) keeps it at the bottom of the body, over the header, one line of the note a page. The library then takes the authored top margin, not the end of the header, as the highest place an over-tall note may start (that limit is not measured).',
 });
 
 export const WORD_PER_COLUMN_FOOTNOTE_BANDS = defineCompatibilityRule({

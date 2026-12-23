@@ -78,10 +78,10 @@ function textRun(text: string, fontSize = 11): DocRun {
   } as DocRun;
 }
 
-function layOut(runs: DocRun[]) {
+function layOut(runs: DocRun[], layoutServices?: ReturnType<typeof metricServices>) {
   return layoutLines(
     linearCtx(),
-    buildSegments(runs, { pageIndex: 0, totalPages: 1 })
+    buildSegments(runs, { pageIndex: 0, totalPages: 1, ...(layoutServices ? { layoutServices } : {}) })
       .map((segment) => ({ ...segment })) as LayoutSeg[],
     400,
     0,
@@ -166,9 +166,12 @@ describe('floating drawing anchor-host metrics', () => {
   });
 
   it('reserves host line height without using its zero-ink box for a visible run baseline', () => {
-    const [hostOnly] = layOut([anchorHost()]);
-    const [visibleOnly] = layOut([textRun('Caption')]);
-    const [mixed] = layOut([anchorHost(), textRun('Caption')]);
+    // LibreOffice line boxes; Word's are in anchor-line-height.test.ts.
+    const services = metricServices([[0x41, 0x7a], [0x3042, 0x3042]]);
+    const libreOffice = { ...services, text: { ...services.text, libreOfficeLineBoxes: true } } as typeof services;
+    const [hostOnly] = layOut([anchorHost()], libreOffice);
+    const [visibleOnly] = layOut([textRun('Caption')], libreOffice);
+    const [mixed] = layOut([anchorHost(), textRun('Caption')], libreOffice);
 
     // The host formatting still reserves the same two-cell line advance used by
     // anchor-only rows; only the visible glyph baseline comes from visible ink.

@@ -5,6 +5,7 @@ import {
 } from '../float-layout.js';
 import type { LayoutServices } from '../layout/types.js';
 import type { DocxCompatProfile } from '../layout/compat-profile.js';
+import type { WordPunctuationOnDemand } from '../layout/line-compatibility.js';
 import type { VerticalGlyphMeasurementService } from '../layout/measurement-capabilities.js';
 import type { GlyphInkBounds, TextLayoutService, TextShapeRequest, FontScriptSlot } from '../layout/text.js';
 import type { MathLayoutResource } from '../layout/resources.js';
@@ -161,14 +162,14 @@ export interface RubyGroup {
   /** A rightVertical guide in a horizontal line flow: set as a column right
    * of a narrowed base (WORD_RUBY_ALIGN_PLACEMENT). */
   readonly rightVerticalColumn?: true;
-  /** The Far East single-line class of a face the guide selects for `text`,
-   * from the same admitted face data as a base run's
-   * (`resolvedFarEastLineClass` / `resolvedLineHeightRatio`); undefined
-   * when no data is admitted for the face. */
-  readonly guideFarEastClass?: (
+  /** The single line of a face the guide selects for `text`, from the same
+   * admitted face data as a base run's (`resolvedDesignAscentRatio` and
+   * `resolvedDesignDescentRatio`, a Far East face's 1.3 included, with
+   * `resolvedFarEastLineClass`); undefined when no data is admitted. */
+  readonly guideFaceLine?: (
     font: import('../layout/font-service.js').FontResolution,
     text: string,
-  ) => boolean | undefined;
+  ) => Readonly<{ boxPerEm?: number; farEast: boolean }> | undefined;
   cell?: RubyCellGeometry;
 }
 
@@ -250,6 +251,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   /** Zero-advance anchor-character placeholder: contributes run metrics to the
    * line box but paints no glyph. */
   metricOnly?: true;
+  /** The anchor of a floating object: its metrics count only in a line that
+   * holds nothing but such anchors (WORD_ANCHOR_LINE_HEIGHT). */
+  floatingAnchor?: true;
   /** Reserved-separator participant only (rule control or
    * content mark): the bounded selected-face probe whose vertical metrics the
    * metric-only segment keeps. Never display text, glyph ownership, source
@@ -259,6 +263,10 @@ export interface LayoutTextSeg extends LayoutSegSource {
    * East Asian code point. This covers an East-Asian anchor host and the
    * w:useFELayout + rFonts@hint=eastAsia compatibility path. */
   metricEastAsian?: true;
+  /** With {@link metricEastAsian}: the text is neither East Asian nor set in a
+   * Far East face, so its grid cells are counted from this face's own single
+   * line (WORD_USE_FE_LAYOUT_INHERITED_GRID_MINIMUM). */
+  ownFaceGridCells?: true;
   bold: boolean;
   italic: boolean;
   underline: boolean;
@@ -279,8 +287,8 @@ export interface LayoutTextSeg extends LayoutSegSource {
   fontRoute?: CanvasFontRoute;
   /** Selected-route line ratio. It may come from parsed font bytes or a bounded
    * Canvas measurement; the latter does not reveal OpenType table identity. */
-  /** Admitted reference profile has no Far East code-page bits; its Latin
-   * single-line design height owns whole line-grid cells (#1674). */
+  /** The face's line data carries its code-page class, so the design single
+   * line of Latin text in it takes whole line-grid cells (#1674). */
   resolvedLatinGridCellAllocation?: boolean;
   /** The admitted resource or reference profile sets an OS/2 Far East
    * code-page bit (Word's 1.3 x usWin single-line class). */
@@ -293,9 +301,9 @@ export interface LayoutTextSeg extends LayoutSegSource {
   resolvedDesignAscentRatio?: number;
   resolvedDesignDescentRatio?: number;
   resolvedEastAsianLineHeightRatio?: number;
-  /** Selected-face OS/2 xAvgCharWidth / unitsPerEm. The bounded inter-word
-   * minimum uses half this scalar; it is never a natural advance. */
-  latinSpaceAverageWidthRatio?: number;
+  /** Least advance of this segment's U+0020 on a Latin line, per unit of
+   * font size (wordLatinSpaceFloorRatio); never a natural advance. */
+  latinSpaceFloorRatio?: number;
   /** Set only when the document requests the registered compression mode. */
   latinSpaceCompressionEligible?: true;
   /** Retained paint advance is shorter than the natural space by this amount. */
@@ -328,12 +336,16 @@ export interface LayoutTextSeg extends LayoutSegSource {
     offsetPt: number;
     advancePt: number;
   }>[];
-  /** Same-line native boundary advance; also shifts retained glyph origins. */
+  /** Same-line native boundary advance, and the blank a mark gives before its
+   * ink (WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND); also shifts retained
+   * glyph origins. */
   leadingWordBoundaryPx?: number;
   /** WORD_EAST_ASIAN_AUTO_SPACE gap (pt) owed before this segment's first
    * character when its partner across a §17.3.1.2-3 boundary precedes it on
    * the same line. Assigned once from the paragraph's text; kept only by a
-   * slice that starts at offset 0. */
+   * slice that starts at offset 0. Negative between two adjoining marks that
+   * close up (WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE), 0 between two that are
+   * only shaped apart. */
   autoSpaceBeforePt?: number;
   /** The gap (layout px) this placement applies, resolved by the line breaker:
    * 0 at a line start, otherwise the scaled `autoSpaceBeforePt`, possibly
@@ -396,6 +408,8 @@ export interface LayoutTextSeg extends LayoutSegSource {
     hpsRaisePt?: number;
     /** Valid authored §17.3.3.1 w:rubyAlign (ST_RubyAlign). */
     align?: string;
+    /** The size of the run that holds a rightVertical w:ruby. */
+    runFontSizePt?: number;
     /** The w:rt runs (§17.3.3.24) in order, whose texts make up `text`,
      * each with its own faces. */
     guideRuns?: readonly RubyGuideRunFace[];
@@ -509,7 +523,16 @@ export interface LayoutTextSeg extends LayoutSegSource {
      * spacing a second time, this much (its effective spacing is
      * {@link charSpacing} plus this). */
     balancedSpacingPt?: number;
+    /** The share of the capacity that lies before the mark's ink; absent for
+     * a mark that gives only after it. It counts only where text precedes the
+     * mark on the line. */
+    leadingShare?: number;
+    /** What the mark counts beside one of half a cell; absent for 1. */
+    weight?: number;
   }>[];
+  /** WORD_LINE_END_PUNCTUATION_OVERHANG admits what the capacities keep, not
+   * WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND. */
+  punctuationOverhangs?: true;
   /** Effective `w:lang/@w:eastAsia` consumed by the isolated
    *  {@link wordIsOverflowPunctuation} compatibility projection. */
   eastAsiaLanguage?: string;
@@ -895,9 +918,8 @@ export interface WrapLayoutCtx {
   /** Trailing grid leading a line's exclusion probe leaves out
    * (WORD_GRID_LINE_CONTENT_FIT_ADMISSION, compatibility mode 15). */
   probeTrailingLeading?: (line: LayoutLine, advancePx: number) => number;
-  /** Preserve the pre-15 allocation of an anchor-only line when a float
-   * narrows or displaces it (WORD_OVERLONG_HEAD_AFTER_ANCHOR scope policy). */
-  preservePre15AnchorLine?: boolean;
+  /** The paragraph's part of LineFloatReference.keepsHead. */
+  keepsHead?: boolean;
   startPageY: number;   // absolute canvas Y where the first line should start
   paraX: number;        // absolute canvas X of the paragraph's INDENTED text left edge
   /** Absolute canvas X of the paragraph's raw COLUMN left edge. Distinct from
@@ -935,6 +957,8 @@ export interface WrapLayoutCtx {
     admitsWindow?: LineWindowAdmission;
     /** Events and stop line that admission test needs (LineSweepHints). */
     sweepHints?: LineSweepHints;
+    /** LineFloatReference.keepsHead of this line. */
+    keepsHead?: boolean;
   }) => {
     topYPt: number;
     xOffsetPt: number;
@@ -1003,9 +1027,7 @@ export interface DocGridCtx {
  * document-level East Asian flag is used only for content-less paragraph-mark
  * metrics; content lines use ParagraphLayoutContext.hasEastAsianText. */
 export interface LineLayoutEnvironment {
-  /** Dedicated ordinary main-body-root provenance, not a float/native capability. */
-  readonly closingPairRootSource?: true;
-  /** Resolved once from root provenance, paragraph direction and axes. */
+  /** WORD_FIRST_OWNER_CLOSING_PAIR_ADVANCE applies to this paragraph's kerned marks. */
   readonly closingPairAdvanceAdmitted?: boolean;
   /** The paragraph's lines share the allocation of its ruby. */
   readonly paragraphHasRuby?: boolean;
@@ -1013,9 +1035,10 @@ export interface LineLayoutEnvironment {
    * paragraph (wordCharacterSpacingKeepsPunctuationCells): characterSpacingControl
    * leaves full-width punctuation at its natural cell. Absent means false. */
   readonly characterSpacingKeepsPunctuationCells?: boolean;
-  /** WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND for this paragraph: marks
-   * keep their natural cell and carry compression capacities instead. */
-  readonly punctuationCompressionOnDemand?: boolean;
+  /** The rule for this paragraph's marks, which keep their natural cell and
+   * carry compression capacities instead: WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND
+   * or WORD_LINE_END_PUNCTUATION_OVERHANG. */
+  readonly punctuationCompressionOnDemand?: WordPunctuationOnDemand;
   /** WORD_TOP_LINE_PUNCTUATION_COMPRESSION is in scope for this paragraph
    * (ParagraphLayoutContext.topLinePunct). */
   readonly topLinePunct?: boolean;
@@ -1054,6 +1077,9 @@ export interface LineLayoutEnvironment {
    * quarter-turned frame (WORD_RUBY_ALIGN_PLACEMENT: a rightVertical ruby
    * guide stands as a column right of its base there). */
   readonly horizontalLineFlow?: true;
+  /** The paragraph stands in a rotated table cell of a horizontal section,
+   * in no other quarter-turned frame. */
+  readonly rotatedCellFlow?: true;
   /** The paragraph keeps Word's line boxes under a LibreOffice producer
    * (keepsWordLineBoxes). */
   readonly wordLineBoxes?: boolean;

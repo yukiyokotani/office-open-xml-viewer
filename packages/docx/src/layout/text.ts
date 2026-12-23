@@ -503,6 +503,9 @@ export interface TextShapeRequest {
    * context, so a word of Arabic digits after proven Arabic text continues it,
    * while digits alone never enable the substitute. */
   readonly substituteContext?: Readonly<{ text: string; offset: number }>;
+  /** The text sequence whose scripts order this request's fallbacks, for a
+   * request that is no part of it ({@link sequenceProbeShapeRequest}). */
+  readonly sequenceText?: string;
 }
 
 /** The measured class has a strong Latin base with attached marks. rFonts
@@ -660,6 +663,24 @@ export function replaceTextShapeRequest(
       + context.text.slice(context.offset + request.text.length),
     offset: context.offset,
   } };
+}
+
+/** Text derived from the source (one of its letters with join controls) that
+ * resolves its faces as the source does: a substitute's script scope is proved
+ * by the source's own text before it, and the fallbacks are ordered for the
+ * source's sequence. The sequence is passed as it is: replaceTextShapeRequest
+ * would build and scan a new copy of it for every probe, quadratic over a
+ * paragraph. */
+export function sequenceProbeShapeRequest(
+  source: Readonly<TextShapeRequest>,
+  text: string,
+): TextShapeRequest {
+  return {
+    ...independentTextShapeRequest(source, text),
+    ...(source.faceText !== undefined ? { faceText: source.faceText } : {}),
+    substituteContext: { text: source.text + text, offset: source.text.length },
+    sequenceText: source.substituteContext?.text ?? source.text,
+  };
 }
 
 /** `text` followed by the vertical presentation forms a vertical line may
@@ -1368,7 +1389,8 @@ function chineseRangesKey(ranges: readonly TextShapeLanguageRange[]): string | f
   return key || false;
 }
 
-function scriptSlot(
+/** The §17.3.2.26 font slot of one scalar of a run. */
+export function scriptSlot(
   codePoint: number,
   forceComplex: boolean,
   hint: TextShapeRequest['fontHint'],
@@ -2240,7 +2262,7 @@ export function createTextLayoutService(input: TextLayoutServiceInput): TextLayo
     // non-CJK scripts of the whole sequence, so its fragments, words and
     // native units share one route (slotFallbackScripts). A sequence is
     // scanned once for all its fragments (pieceFaceFacts).
-    const sequenceText = request.substituteContext?.text ?? request.faceText;
+    const sequenceText = request.sequenceText ?? request.substituteContext?.text ?? request.faceText;
     const complexScripts = sequenceText !== undefined && sequenceText !== request.text
       ? pieceFaceFacts(sequenceText).complexScripts : complexFallbackScriptsOf(request.text);
     if (complexScripts.length > 0) shapeParts.push(['complexScripts', complexScripts.join(',')]);
@@ -2784,7 +2806,7 @@ function wordSeamAt(text: string, at: number): boolean {
  * the join-causing C, which includes ZWJ) and the nearest after it joins to
  * its preceding side (D, R, C). A non-joining character between them (U,
  * which includes ZWNJ) breaks the join. */
-function cursiveJoinAt(text: string, at: number): boolean {
+export function cursiveJoinAt(text: string, at: number): boolean {
   let before = at;
   let preceding: number | undefined;
   while (before > 0) {

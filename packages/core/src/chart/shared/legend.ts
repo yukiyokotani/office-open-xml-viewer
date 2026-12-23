@@ -1,8 +1,8 @@
 // Classic chart legend helpers.
 import type { Fill } from '../../types/common';
-import type { ChartDataPointOverride, ChartExElementStyle, ChartLegendEntryOverride, ChartModel, ChartSeries } from '../../types/chart';
-import { chartDataPointStyleRole, chartPlotGroupForSeries, chartSeriesSourceIndex, chartSeriesVariesByPoint, chartStyleDashChoice, rawLinkedChartStyleRole } from '../effective-style.js';
-import { markerChartTypeForPlotGroup } from '../plot-groups.js';
+import type { ChartDataPointOverride, ChartExElementStyle, ChartLegendEntryOverride, ChartModel, ChartPlotGroup, ChartSeries } from '../../types/chart';
+import { chartDataPointStyleRole, chartModelIsChartEx, chartPlotGroupForSeries, chartSeriesSourceIndex, chartSeriesVariesByPoint, chartStyleDashChoice, rawLinkedChartStyleRole } from '../effective-style.js';
+import { legendFollowsFamilyOrder, markerChartTypeForPlotGroup } from '../plot-groups.js';
 import { bubblePointIsThreeD, effectiveMarkerSymbol, markerFillColorFor, markerFillPaintFor, seriesLegendMarkerIsVisible, seriesMarkerFillColor, seriesMarkerFillPaint } from '../marker-style.js';
 import { chartStyleEffectOwner, paintChartStyleEffects } from '../style-effects.js';
 import { chartStyleDirectFillDecision, chartStyleDirectLineDecision, chartStyleFillDecision, chartStyleLineDecision } from '../style-paint.js';
@@ -16,6 +16,8 @@ import { classicDataPointFillDecision, classicDataPointLineStyle } from '../clas
 import {
   chartLegendReserve, chartTextFontSizePx, legendRowsFitting, packLegendRows, resolveManualLayoutRect,
 } from '../layout.js';
+import { layoutOfficeLegend, OFFICE_LEGEND_KEY_EM, OFFICE_LEGEND_PT, OFFICE_LEGEND_SLOT_EM } from '../office-legend.js';
+import type { OfficeLegendLayout } from '../office-legend.js';
 import type { ChartLegendReserve } from '../layout.js';
 import { elideToWidth } from '../text-elide.js';
 import { paintLegendFrame } from '../legend-frame.js';
@@ -23,9 +25,11 @@ import { CHART_PALETTE, chartColor, chartExSeriesFormatIndex, piePointStyleIndex
 import { bubblePointFill, bubblePointLine } from './bubble-paint.js';
 import { drawMarker } from './markers.js';
 import { paintClassicDataPointRect } from './chartex-style.js';
-import { chartFaceWithFallback, resolveThemeFontRef } from './fonts.js';
+import { chartFaceWithFallback, resolveThemeFontRef, textLineBox } from './fonts.js';
 import { dashPatternForPreset } from './geometry.js';
 import { wrapMeasuredText } from './axis.js';
+import { breakDrawingMlText } from '../../drawingml-text/break.js';
+import { officeTitleBand } from './title.js';
 import { authoredLineCount, authoredTextLines, fillAuthoredText, measureAuthoredTextWidth } from '../chart-text-lines.js';
 import { legendSeriesWithTrendlines } from './trendline.js';
 
@@ -56,6 +60,8 @@ export function legendSwatchStyle(chartType: string | undefined): LegendSwatchSt
  *  (§21.2.2.32). `fill`/`line` are hex without `#` (chartColor / markerFill). */
 export interface LegendMarker {
   symbol: string;
+  /** §21.2.2.105 size, 5 when omitted; absent for bubbles, which have none. */
+  sizePt?: number;
   fill: string;
   fillPaint?: Fill | null;
   line: string | null;
@@ -179,6 +185,7 @@ function legendMarkerFor(
   }
   return {
     symbol,
+    sizePt: s.markerSize ?? 5,
     fill,
     fillPaint: seriesMarkerFillPaint(s),
     line: s.markerLine ?? null,
@@ -322,6 +329,7 @@ export function classicPointLegendMarker(
   const seriesEffect = chartStyleEffectOwner(series.markerStyle);
   return {
     symbol,
+    sizePt: point?.markerSize ?? series.markerSize ?? 5,
     fill,
     fillPaint,
     line,
@@ -369,16 +377,15 @@ export function drawLegendSwatch(
   /** Upper bound on a filled key's resolved outline width in px, applied
    *  after every default and minimum; set only for keys painted smaller. */
   maxOutlinePx = Infinity,
+  markerPt = h * LEGEND_MARKER_EM / ptToPx,
 ): void {
   if (style === 'none') return;
   // A line/scatter series with markers shows the same compound key as Excel:
   // connecting stroke first, then the marker centered on it. Markers-only
   // scatter skips the stroke.
   if (marker && !marker.withLine) {
-    // Excel's legend marker is about 7pt beside a 12pt label; keeping it near
-    // 0.58× the row height also leaves the surrounding key visually balanced.
     drawMarker(
-      ctx, x + w / 2, y + h / 2, marker.symbol, h * 0.58 / ptToPx,
+      ctx, x + w / 2, y + h / 2, marker.symbol, markerPt,
       marker.fill, marker.line, ptToPx,
       marker.lineWidthEmu != null ? axisLineWidthPx(marker.lineWidthEmu, ptToPx) : undefined,
       marker.fillPaint, shapeRotationDeg,
@@ -400,7 +407,7 @@ export function drawLegendSwatch(
   );
   if (marker) {
     drawMarker(
-      ctx, x + w / 2, y + h / 2, marker.symbol, h * 0.58 / ptToPx,
+      ctx, x + w / 2, y + h / 2, marker.symbol, markerPt,
       marker.fill, marker.line, ptToPx,
       marker.lineWidthEmu != null ? axisLineWidthPx(marker.lineWidthEmu, ptToPx) : undefined,
       marker.fillPaint, shapeRotationDeg,
@@ -536,6 +543,53 @@ export interface LegendEntry {
   directEffectIndex: number;
   fallbackEffectIndex: number;
   textOverride: ChartLegendEntryOverride | null;
+  /** The owning chart group; absent for a trendline entry. */
+  group?: ChartPlotGroup;
+}
+
+
+/** Whether Office lists the series of a group last to first, so that they stand
+ *  as in the plot: the series of clustered horizontal bars run upwards, unless
+ *  the categories are reversed; stacked columns, lines and areas do in a legend
+ *  of one column. Word control exports of all legend positions; a single series
+ *  coloured by point keeps its order. */
+function legendReversesGroup(chart: ChartModel, group: ChartPlotGroup | undefined): boolean {
+  if (chart.threeD || chartModelIsChartEx(chart)) return false;
+  const type = chart.chartType;
+  const kind = group?.kind ?? /Bar|line|area/i.exec(type)?.[0].toLowerCase();
+  if (kind !== 'bar' && kind !== 'line' && kind !== 'area') return false;
+  if (group ? chartSeriesVariesByPoint(chart, group.seriesStart) : chartVariesColorsByPoint(chart)) return false;
+  const stacked = group
+    ? group.grouping === 'stacked' || group.grouping === 'percentStacked' : type.startsWith('stacked');
+  if (kind === 'bar' && (group?.barDirection ? group.barDirection === 'bar' : type.includes('BarH'))) {
+    return !stacked && chart.catAxisOrientation !== 'maxMin';
+  }
+  return stacked && chart.legendPos !== 't' && chart.legendPos !== 'b';
+}
+
+
+/** Entries in the order the legend box lists them. `<c:legendEntry idx>` is
+ * resolved before, against the file order. A trendline follows its series. */
+function legendDisplayOrder(
+  chart: ChartModel | undefined,
+  entries: LegendEntry[],
+): LegendEntry[] {
+  if (!chart) return entries;
+  // Each series with its trendlines, by group.
+  const groups: Array<{ group?: ChartPlotGroup; series: LegendEntry[][] }> = [];
+  for (const entry of entries) {
+    const last = groups.at(-1);
+    if (last && !entry.group && chart.plotGroups?.length) last.series.at(-1)!.push(entry);
+    else if (last && last.group === entry.group) last.series.push([entry]);
+    else groups.push({ group: entry.group, series: [[entry]] });
+  }
+  if (legendFollowsFamilyOrder(chart)) {
+    const family = ({ group }: { group?: ChartPlotGroup }): number =>
+      ['area', 'bar', 'line'].indexOf(group?.kind ?? 'line');
+    groups.sort((a, b) => family(a) - family(b));
+  }
+  return groups.flatMap(({ group, series }) =>
+    (legendReversesGroup(chart, group) ? series.reverse() : series).flat());
 }
 
 
@@ -665,6 +719,7 @@ export function buildLegendEntries(
           ? i : first ? chartExSeriesFormatIndex(first, sourceSeriesIndex) : styleIndex,
         fallbackEffectIndex: styleIndex,
         textOverride: null,
+        group,
       };
     });
     return applyLegendEntryOverrides(entries, entryOverrides);
@@ -762,6 +817,7 @@ export function buildLegendEntries(
       directEffectIndex: styleIndex,
       fallbackEffectIndex: styleIndex,
       textOverride: null,
+      group: chart && chartSeriesSourceIndex(chart, s) >= 0 ? group : undefined,
     };
   });
   return applyLegendEntryOverrides(entries, entryOverrides);
@@ -855,15 +911,19 @@ const DEFAULT_LEGEND_STYLE: LegendTextStyle = {
 
 export const LEGEND_SWATCH_TEXT_GAP = 4;
 
+/** Legend marker size per text size: Excel's is about 7 pt beside a 12 pt
+ *  label. */
+const LEGEND_MARKER_EM = 0.58;
+
 const LEGEND_ITEM_GAP = 12;
 
 export const LEGEND_ROW_EXTRA_PX = 4;
 
-export const LEGEND_HORIZONTAL_INSET = 4;
+const LEGEND_HORIZONTAL_INSET = 4;
 
-export const LEGEND_HORIZONTAL_PADDING = LEGEND_HORIZONTAL_INSET * 2;
+const LEGEND_HORIZONTAL_PADDING = LEGEND_HORIZONTAL_INSET * 2;
 
-export const LEGEND_VERTICAL_PADDING = 4;
+const LEGEND_VERTICAL_PADDING = 4;
 
 const LEGEND_SIDE_PADDING = 8;
 
@@ -927,30 +987,33 @@ export function legendSwatchHeight(entry: LegendEntry, fontSize: number, ptToPx:
 /** Gap left between stacked filled keys that had to shrink. */
 const SHRUNK_LEGEND_KEY_GAP_PX = 1;
 
-/** Shrunk paint box of a legend key whose slot is `sw` wide and centred at
- *  `cy`, or null when the key keeps its size. A filled key is a fixed 7 pt
- *  square, which under legend text smaller than about 4 pt is taller than
- *  the row it is painted in, so stacked keys would overlap or leave the
- *  legend. Only then is it drawn as a smaller square, `room` (the height its
- *  painted row may use) less a 1 px gap, centred in the same slot so the text
- *  does not move. Line and marker keys, and a filled key that fits, keep
- *  their size. Paint only: the reservation, row count and row positions are
- *  never changed for a key. `room` comes from absolute coordinates, so a key
- *  that fits exactly may compare a few ulps over it; the measurement epsilon
- *  keeps such a key at full size. A shrunk key's resolved outline width (after
- *  the 0.5 pt minimum) is capped at half the side, so its inset stroke path
- *  never collapses to nothing (an outline-only key would otherwise vanish). */
+interface LegendKeyBox { x: number; y: number; w: number; h: number; maxOutlinePx: number }
+
+/** Paint box of a legend key whose slot is `sw` wide and centred at `cy`. The
+ *  filled key of a ChartEx legend is a fixed 7 pt square, which under text
+ *  smaller than about 4 pt is taller than the row it is painted in, so stacked
+ *  keys would overlap or leave the legend. Only then is it drawn as a smaller
+ *  square, `room` (the height its painted row may use) less a 1 px gap, centred
+ *  in the same slot so the text does not move. Line and marker keys, and a
+ *  filled key that fits, keep their size. Paint only: the reservation, row count
+ *  and row positions are never changed for a key. `room` comes from absolute
+ *  coordinates, so a key that fits exactly may compare a few ulps over it; the
+ *  measurement epsilon keeps such a key at full size. A shrunk key's resolved
+ *  outline width (after the 0.5 pt minimum) is capped at half the side, so its
+ *  inset stroke path never collapses to nothing (an outline-only key would
+ *  otherwise vanish). */
 function legendKeyBox(
   entry: LegendEntry,
-  fontSize: number,
-  ptToPx: number,
   x: number,
   cy: number,
   sw: number,
   room: number,
-): { x: number; y: number; w: number; h: number; maxOutlinePx: number } | null {
+  keyH: number,
+): LegendKeyBox {
   if (entry.swatchStyle !== 'fill'
-    || legendSwatchHeight(entry, fontSize, ptToPx) <= room + LEGEND_MEASUREMENT_EPSILON_PX) return null;
+    || keyH <= room + LEGEND_MEASUREMENT_EPSILON_PX) {
+    return { x, y: cy - keyH / 2, w: sw, h: keyH, maxOutlinePx: Infinity };
+  }
   const side = Math.max(0, Math.min(sw, room - SHRUNK_LEGEND_KEY_GAP_PX));
   return { x: x + (sw - side) / 2, y: cy - side / 2, w: side, h: side, maxOutlinePx: side / 2 };
 }
@@ -982,7 +1045,103 @@ function sideLegendLabelLines(
 }
 
 
+/** Keys and layout of a classic 2-D legend, see office-legend.ts. */
+interface OfficeLegend extends OfficeLegendLayout {
+  /** From the left edge of the slot to its key, and the width of the key. */
+  keyX: number;
+  keyW: number;
+  /** From the right edge of the key to the text. */
+  gap: number;
+  /** Per entry: height of a filled key, and the marker size in pt. */
+  keyHeights: number[];
+  markerPts: number[];
+}
+
+
+/** Slot and key width all entries of a classic legend share. */
+function officeLegendKey(
+  entries: readonly LegendEntry[], lineHeights: readonly number[], ptToPx: number,
+): { slotW: number; keyW: number; filledKeys: boolean } {
+  const lineH = Math.max(0, ...lineHeights);
+  let filledKeys = true;
+  let slotW = lineH * OFFICE_LEGEND_SLOT_EM;
+  let keyW = lineH * OFFICE_LEGEND_KEY_EM;
+  for (const entry of entries) {
+    if (entry.swatchStyle !== 'line' || entry.outlinePaint === null
+      || entry.marker?.withLine === false) continue;
+    filledKeys = false;
+    const dashed = entry.outlineCustomDash != null
+      || entry.outlineDash != null && entry.outlineDash !== 'solid';
+    slotW = Math.max(slotW, ptToPx * (dashed ? OFFICE_LEGEND_PT.dashSlot : OFFICE_LEGEND_PT.lineSlot));
+    keyW = Math.max(keyW, ptToPx * (dashed ? OFFICE_LEGEND_PT.dashKey : OFFICE_LEGEND_PT.lineKey));
+  }
+  return { slotW, keyW, filledKeys };
+}
+
+
+/** Lay out the legend of a classic 2-D chart as Office does. */
+function measureOfficeLegend(
+  ctx: CanvasRenderingContext2D,
+  chart: ChartModel,
+  w: number, h: number, ptToPx: number,
+  entries: readonly LegendEntry[],
+  entryStyles: readonly LegendTextStyle[],
+  fontSizes: readonly number[],
+  textWidths: readonly number[],
+): OfficeLegend {
+  const lineBoxes = new Map<string, number>();
+  const lineHeights = entryStyles.map((style, index) => {
+    setLegendFont(ctx, style, ptToPx);
+    let lineH = lineBoxes.get(ctx.font);
+    if (lineH == null) lineBoxes.set(ctx.font, lineH = textLineBox(ctx, ctx.font).height * fontSizes[index]);
+    return lineH;
+  });
+  const { slotW, keyW, filledKeys } = officeLegendKey(entries, lineHeights, ptToPx);
+  const pos = chart.legendPos ?? 'r';
+  const layout = layoutOfficeLegend({
+    side: pos === 'l' || pos === 't' || pos === 'b' ? pos : 'r',
+    topRight: pos === 'tr',
+    w, h, ptToPx, slotW, filledKeys, lineHeights,
+    titleH: officeTitleBand(ctx, chart, w, h, ptToPx).bandH,
+    breakLines(index, maxTextW) {
+      const { label } = entries[index];
+      const width = textWidths[index];
+      if (width <= maxTextW) return { lines: authoredTextLines(label), width };
+      setLegendFont(ctx, entryStyles[index], ptToPx);
+      const lines = wrapLegendEntry(ctx, label, maxTextW);
+      return { lines, width: Math.max(0, ...lines.map(line => ctx.measureText(line).width)) };
+    },
+  });
+  const keyX = (slotW - keyW) / 2 + OFFICE_LEGEND_PT.keyShift * ptToPx;
+  return {
+    ...layout, keyX, keyW,
+    gap: slotW + OFFICE_LEGEND_PT.textGap * ptToPx - keyX - keyW,
+    keyHeights: lineHeights.map(lineH => lineH * OFFICE_LEGEND_KEY_EM),
+    // Office cuts markers at 4, 6 and 12 pt beside 8, 10 and 20 pt Arial. A
+    // bubble has no size of its own and gets that of a filled key.
+    markerPts: entries.map((entry, index) => Math.min(
+      entry.marker?.sizePt ?? Infinity,
+      lineHeights[index] * (entry.marker?.sizePt == null ? OFFICE_LEGEND_KEY_EM : 0.5) / ptToPx,
+    )),
+  };
+}
+
+
+/** Office's line breaks of one legend entry (after spaces and hyphens, between
+ *  East Asian characters, inside a word only when it fills a line). */
+function wrapLegendEntry(ctx: CanvasRenderingContext2D, label: string, maxWidth: number): string[] {
+  if (!(maxWidth > 0)) return [];
+  const measureText = (text: string) => ctx.measureText(text).width;
+  return authoredTextLines(label).flatMap(line => measureText(line) <= maxWidth
+    ? [line]
+    : breakDrawingMlText([{ type: 'text', text: line, style: null }], { maxWidth, measureText })
+      .map(broken => broken.segments.map(part => part.type === 'text' ? part.text : ' ').join('').trimEnd()));
+}
+
+
 export interface MeasuredLegendLayout extends ChartLegendReserve {
+  /** Classic 2-D legends. */
+  office?: OfficeLegend;
   measuredLabels: string[];
   entryStyles: LegendTextStyle[];
   fontSizes: number[];
@@ -1003,7 +1162,7 @@ export function measuredLegendReserve(
 ): MeasuredLegendLayout | null {
   if (!chart.showLegend) return null;
   const style = legendTextStyle(chart, ptToPx);
-  const entries = buildLegendEntries(
+  const entries = legendDisplayOrder(chart, buildLegendEntries(
     legendSeriesWithTrendlines(chart),
     chart.chartType,
     chart.scatterStyle,
@@ -1014,25 +1173,34 @@ export function measuredLegendReserve(
     chart.legendEntries ?? [],
     chart.radarStyle,
     chart,
-  );
+  ));
   const entryStyles = entries.map(entry =>
     legendEntryTextStyle(chart, style, entry.textOverride, ptToPx)
   );
   const fontSizes = entryStyles.map(entryStyle => legendFontSizePx(entryStyle, ptToPx));
-  const swatches = entries.map((entry, index) =>
-    legendSwatchWidths([entry], fontSizes[index], ptToPx)[0]
-  );
   ctx.save();
   const textWidths = entries.map((entry, index) => {
     setLegendFont(ctx, entryStyles[index], ptToPx);
     return measureAuthoredTextWidth(ctx, entry.label);
   });
+  const office = chartModelIsChartEx(chart) ? undefined : measureOfficeLegend(
+    ctx, chart, w, h, ptToPx, entries, entryStyles, fontSizes, textWidths,
+  );
   ctx.restore();
+  const swatches = entries.map((entry, index) =>
+    office?.keyW ?? legendSwatchWidths([entry], fontSizes[index], ptToPx)[0]);
   const itemWidths = entries.map((_, index) =>
-    swatches[index] + LEGEND_SWATCH_TEXT_GAP + textWidths[index]);
+    swatches[index] + (office?.gap ?? LEGEND_SWATCH_TEXT_GAP) + textWidths[index]);
   const pos = chart.legendPos ?? 'r';
   const horizontal = pos === 't' || pos === 'b';
-  const reserve = chartLegendReserve(chart, w, h, {
+  const reserve = office ? {
+    side: horizontal || pos === 'l' ? pos as 't' | 'b' | 'l' : 'r' as const,
+    reserveW: office.reserveW,
+    reserveH: office.reserveH,
+    // A legend moved by hand is not above the plot any more (unmeasured).
+    ...(chart.legendManualLayout ? {} : { topH: office.topH, bottomH: office.bottomH }),
+    plotMarginW: OFFICE_LEGEND_PT.plotMargin * ptToPx,
+  } : chartLegendReserve(chart, w, h, {
     itemWidths,
     // A top/bottom row is as tall as its tallest entry; an entry with authored
     // breaks stacks its lines at one font-size interval.
@@ -1043,6 +1211,7 @@ export function measuredLegendReserve(
   });
   return reserve ? {
     ...reserve,
+    ...(office ? { office } : {}),
     measuredLabels: entries.map(entry => entry.label),
     entryStyles,
     fontSizes,
@@ -1073,8 +1242,7 @@ export function drawLegend(
    *  manual layout box. */
   automatic = false,
 ): void {
-  const gap = LEGEND_SWATCH_TEXT_GAP;
-  const entries = buildLegendEntries(
+  const entries = legendDisplayOrder(chartForEntryStyles, buildLegendEntries(
     series,
     chartType,
     scatterStyle,
@@ -1085,7 +1253,7 @@ export function drawLegend(
     chartForEntryStyles?.legendEntries ?? [],
     chartForEntryStyles?.radarStyle,
     chartForEntryStyles,
-  );
+  ));
   const canReuseMeasure = measured != null
     && measured.measuredLabels.length === entries.length
     && measured.measuredLabels.every((label, index) => label === entries[index].label);
@@ -1098,8 +1266,43 @@ export function drawLegend(
   const fontSizes = canReuseMeasure
     ? measured.fontSizes
     : entryStyles.map(entryStyle => legendFontSizePx(entryStyle, ptToPx));
+  const office = canReuseMeasure ? measured.office : undefined;
+  const gap = office?.gap ?? LEGEND_SWATCH_TEXT_GAP;
+  const keyHeight = (index: number): number => entries[index].swatchStyle === 'fill' && office
+    ? office.keyHeights[index] : legendSwatchHeight(entries[index], fontSizes[index], ptToPx);
+  const drawKey = (index: number, key: LegendKeyBox): void => {
+    const entry = entries[index];
+    drawLegendSwatch(
+      ctx, entry.swatchStyle, entry.color, key.x, key.y, key.w, key.h,
+      entry.marker, entry.fillPaint, entry.outlinePaint,
+      entry.outlineColor, entry.outlineWidthEmu,
+      entry.outlineDash, entry.outlineCustomDash, entry.outlineCap, entry.outlineJoin,
+      ptToPx, shapeRotationDeg,
+      entry.directEffect, entry.fallbackEffect,
+      entry.directEffectIndex, entry.fallbackEffectIndex,
+      office ? Math.min(key.w, key.h) / 2 : key.maxOutlinePx,
+      office?.markerPts[index],
+    );
+  };
   if (entryStyles[0]) setLegendFont(ctx, entryStyles[0], ptToPx);
   ctx.textBaseline = 'middle';
+  if (automatic && office) {
+    const { box, cells, keyX, keyW } = office;
+    for (const { index, x, y, lineH, textW, lines, cut } of cells) {
+      const keyLeft = lx - box.x + x + keyX;
+      const cy = ly - box.y + y;
+      const keyH = keyHeight(index);
+      drawKey(index, { x: keyLeft, y: cy - keyH / 2, w: keyW, h: keyH, maxOutlinePx: Infinity });
+      setLegendFont(ctx, entryStyles[index], ptToPx);
+      ctx.fillStyle = entryStyles[index].color;
+      ctx.textAlign = 'left';
+      lines.forEach((line, at) => ctx.fillText(
+        cut && at === lines.length - 1 ? elideToWidth(ctx, `${line}…`, textW) : line,
+        keyLeft + keyW + gap, cy + at * lineH,
+      ));
+    }
+    return;
+  }
   const rowH = legendRowHeight(entries, fontSizes);
   const swatches = canReuseMeasure
     ? measured.swatches
@@ -1148,22 +1351,7 @@ export function drawLegend(
           effectiveWidth - sw - gap + LEGEND_MEASUREMENT_EPSILON_PX,
         );
         setLegendFont(ctx, entryStyles[index], ptToPx);
-        const swatchH = legendSwatchHeight(entries[index], fontSizes[index], ptToPx);
-        const key = legendKeyBox(entries[index], fontSizes[index], ptToPx, rx, ry, sw, keyRoom)
-          ?? { x: rx, y: ry - swatchH / 2, w: sw, h: swatchH, maxOutlinePx: Infinity };
-        drawLegendSwatch(
-          ctx, entries[index].swatchStyle, entries[index].color,
-          key.x, key.y, key.w, key.h,
-          entries[index].marker, entries[index].fillPaint,
-          entries[index].outlinePaint,
-          entries[index].outlineColor, entries[index].outlineWidthEmu,
-          entries[index].outlineDash, entries[index].outlineCustomDash,
-          entries[index].outlineCap, entries[index].outlineJoin,
-          ptToPx, shapeRotationDeg,
-          entries[index].directEffect, entries[index].fallbackEffect,
-          entries[index].directEffectIndex, entries[index].fallbackEffectIndex,
-          key.maxOutlinePx,
-        );
+        drawKey(index, legendKeyBox(entries[index], rx, ry, sw, keyRoom, keyHeight(index)));
         ctx.fillStyle = entryStyles[index].color;
         ctx.textAlign = 'left';
         fillAuthoredText(ctx, entries[index].label, rx + sw + gap, ry, fontSizes[index], maxTextPx);
@@ -1172,21 +1360,23 @@ export function drawLegend(
     }
     return;
   }
-  // Vertical legend: each label runs from just after the swatch to the right
-  // edge of the reserved legend column. Long series names wrap to at most two
-  // measured lines; use those same lines to plan row heights and to paint, so
-  // reserve and draw cannot disagree about which words fit.
+  // Vertical ChartEx legend or manual box. Each label runs from just after the
+  // swatch to the right edge of the box, and long series names wrap to at most
+  // two measured lines; use those same lines to plan row heights and to paint.
   // An automatic column that holds the widest entry was reserved as
   // key + gap + text + padding; recovering the text width by subtraction can
   // land one ULP short (107.99627685546874 for a 107.99627685546875 label)
   // and elide or wrap the widest label. There the measured text width of the
-  // widest-key entries is known to fit. Manual boxes and capped columns keep
-  // the strict slot.
+  // widest-key entries is known to fit. The tolerance covers skia-canvas, whose
+  // widths change by about 0.0002 px with `textAlign`. Manual boxes and capped
+  // columns keep the strict slot.
   const widestKey = Math.max(...swatches, 0);
   let maxTextPx = lw - widestKey - gap;
   if (automatic && canReuseMeasure && measured.sideFitsWidest) {
     for (let index = 0; index < entries.length; index++) {
-      if (swatches[index] === widestKey) maxTextPx = Math.max(maxTextPx, measured.textWidths[index]);
+      if (swatches[index] === widestKey) {
+        maxTextPx = Math.max(maxTextPx, measured.textWidths[index] + LEGEND_MEASUREMENT_EPSILON_PX);
+      }
     }
   }
   // Point/category legends can contain dozens of independent keys; keep their
@@ -1224,27 +1414,12 @@ export function drawLegend(
     const keyRoom = visibleCount > 1
       ? entryH
       : 2 * Math.min(ry + entryH / 2 - ly, ly + lh - (ry + entryH / 2));
-    const swatchH = legendSwatchHeight(entries[i], fontSizes[i], ptToPx);
-    const key = legendKeyBox(entries[i], fontSizes[i], ptToPx, lx, ry + entryH / 2, sw, keyRoom)
-      ?? { x: lx, y: ry + (entryH - swatchH) / 2, w: sw, h: swatchH, maxOutlinePx: Infinity };
-    drawLegendSwatch(
-      ctx, entries[i].swatchStyle, entries[i].color,
-      key.x, key.y, key.w, key.h,
-      entries[i].marker, entries[i].fillPaint,
-      entries[i].outlinePaint,
-      entries[i].outlineColor, entries[i].outlineWidthEmu,
-      entries[i].outlineDash, entries[i].outlineCustomDash,
-      entries[i].outlineCap, entries[i].outlineJoin,
-      ptToPx, shapeRotationDeg,
-      entries[i].directEffect, entries[i].fallbackEffect,
-      entries[i].directEffectIndex, entries[i].fallbackEffectIndex,
-      key.maxOutlinePx,
-    );
+    drawKey(i, legendKeyBox(entries[i], lx, ry + entryH / 2, sw, keyRoom, keyHeight(i)));
     setLegendFont(ctx, entryStyles[i], ptToPx);
     ctx.fillStyle = entryStyles[i].color; ctx.textAlign = 'left';
     labelLines[i].forEach((line, lineIndex) =>
       // Preserve the established single-line baseline byte-for-byte. Extra
-      // wrapped lines continue at one authored font-size interval.
+      // wrapped lines continue at one line interval.
       ctx.fillText(line, lx + sw + gap, ry + fontSizes[i] * (lineIndex + 0.5))
     );
     ry += entryH;
@@ -1296,40 +1471,36 @@ export function drawLegendForLayout(
     Math.max(0, leg.reserveW) / 2,
   );
   const sideContentWidth = Math.max(0, leg.reserveW - sideInset * 2);
-  const defaultBox = leg.side === 'r'
-    ? {
-        x: x + w - leg.reserveW + sideInset,
-        y: py0,
-        w: sideContentWidth,
-        h: ph,
-      }
-    : leg.side === 'l'
-      ? { x: x + sideInset, y: py0, w: sideContentWidth, h: ph }
-      : leg.side === 't'
-        ? {
-            x: x + LEGEND_HORIZONTAL_INSET,
-            y: y + topBand,
-            w: Math.max(0, w - LEGEND_HORIZONTAL_PADDING),
-            h: leg.reserveH,
-          }
-        : {
-            x: x + LEGEND_HORIZONTAL_INSET,
-            y: y + h - leg.reserveH,
-            w: Math.max(0, w - LEGEND_HORIZONTAL_PADDING),
-            h: leg.reserveH,
-          };
+  const ml = chart.legendManualLayout;
+  // Without a size a manual layout only moves the automatic legend.
+  const office = leg.office;
+  const moved = office != null && ml?.w == null && ml?.h == null;
+  const defaultBox = office
+    ? { ...office.box, x: x + office.box.x, y: y + office.box.y }
+    : leg.side === 'r' || leg.side === 'l'
+      ? {
+          x: leg.side === 'r' ? x + w - leg.reserveW + sideInset : x + sideInset,
+          y: py0,
+          w: sideContentWidth,
+          h: ph,
+        }
+      : {
+          x: x + LEGEND_HORIZONTAL_INSET,
+          y: leg.side === 't' ? y + topBand : y + h - leg.reserveH,
+          w: Math.max(0, w - LEGEND_HORIZONTAL_PADDING),
+          h: leg.reserveH,
+        };
   const defaultOrientation = leg.side === 't' || leg.side === 'b' ? 'horizontal' : 'vertical';
   // `<c:legend><c:manualLayout>` (§21.2.2.31) wins over the side-based
   // rectangle. The shared resolver applies all four factor/edge modes relative
   // to this automatic box, including the schema's omitted-mode=factor default.
-  const ml = chart.legendManualLayout;
   const manualBox = ml
     ? resolveManualLayoutRect(ml, { x, y, w, h }, defaultBox)
     : null;
   if (manualBox) {
-    const orient = manualBox.w >= manualBox.h ? 'horizontal' : 'vertical';
+    const orient = !moved && manualBox.w >= manualBox.h ? 'horizontal' : 'vertical';
     paintLegendFrame(ctx, chart, manualBox, ptToPx, shapeRotationDeg);
-    drawLegend(ctx, legendSeries, manualBox.x, manualBox.y, manualBox.w, manualBox.h, orient, chart.chartType, legStyle, chart.scatterStyle, varyByPoint, chart.categories, ptToPx, fillPaints, shapeRotationDeg, chart.varyColors !== false, chart, leg);
+    drawLegend(ctx, legendSeries, manualBox.x, manualBox.y, manualBox.w, manualBox.h, orient, chart.chartType, legStyle, chart.scatterStyle, varyByPoint, chart.categories, ptToPx, fillPaints, shapeRotationDeg, chart.varyColors !== false, chart, leg, moved);
     return;
   }
   paintLegendFrame(ctx, chart, defaultBox, ptToPx, shapeRotationDeg);

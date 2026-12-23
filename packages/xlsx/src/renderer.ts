@@ -45,7 +45,7 @@ import {
 } from './number-format.js';
 import { symbolPaint, type SymbolPaint } from './symbol-paint.js';
 import { isSymbolFontFamily } from '@silurus/ooxml-core';
-import { beginCfPass, type CfContext, compileCf, evaluateCf } from './conditional-format.js';
+import { beginCfPass, type CfContext, compileCf, evaluateCf, textRules } from './conditional-format.js';
 import { cellBaseRtl, resolveCellBidi } from './bidi-line.js';
 import { formatA1, parseA1 } from './a1.js';
 import { drawStackedVerticalChar } from './vertical-text.js';
@@ -75,7 +75,7 @@ import {
   bindXlsxCanvasFonts, symbolOracle, contextRegularAlias, contextSubstitutions, contextScoped,
   pinXlsxGridGeometry, XlsxTextCoverage, fontStackFor, DEFAULT_FONT_SIZE,
   getGridGeometryForWorksheet, cachedThemeCellFont, buildFont, cellFontFamilies,
-  SYMBOL_UNICODE_FAMILIES,
+  SYMBOL_UNICODE_FAMILIES, cellIndentPx, indentSides,
 } from './render/cell-fonts.js';
 import {
   vMetricPx, cellSymbolPaint, symbolRichRuns, richRunSegments, paintedSlots, phoneticSlotMeasure,
@@ -84,7 +84,7 @@ import {
   generalHorizontalAlignment, type RichCellGeom, breaksAtLineFeedsOnly, singleLineVerticalAnchor,
   drawResolvedRichLine, fitNumberToCell, condenseToCell, numberPaintRoom, drawHashFill,
   drawNonWrapRichText, drawWrappedPlainText, drawWrappedRichText, drawStackedRichRuns,
-  stackedRunsHeight,
+  stackedRunsHeight, cellHorizontalAlignment, shrinksToFit, shrinkToCell,
 } from './render/cell-text.js';
 import {
   tableRunFontColor, styleFontColor, richRunsWithTableColor, layeredCellFont,
@@ -878,19 +878,21 @@ function renderQuadrant(
     ctx.fillStyle = textColor ? hexToRgba(textColor) : '#000000';
 
     const paddingX = 3, paddingY = 2;
-    const alignH = xf.alignH ?? generalHorizontalAlignment(cell.value.type);
+    const alignH = cellHorizontalAlignment(cell, xf, unfitted);
     const alignV = xf.alignV ?? 'bottom';
-    // Indent: ECMA-376 §18.8.1 alignment@indent — one level indents by 3
-    // character widths (MDW) of the workbook's normal-style font.
-    const indentPx = xf.indent ? Math.round(xf.indent * 3 * rc.mdw) : 0;
+    const indent = indentSides(xf, alignH, cellIndentPx(ctx, rc.worksheet, xf, cs));
     // The icon of an icon set is painted and its width reserved as in the
     // main loop, so neither the icon nor the text changes when the anchor
     // scrolls out of view.
     paintCellIcon(ctx, cf.iconSet, aCx, aCy, cW, cH);
-    const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + cellIconPad(cf.iconSet, cW, cH);
+    const iconW = cellIconPad(cf.iconSet, cW, cH);
+    const leftPad = paddingX + indent.left + iconW;
+    // The cell less the indent of a right-aligned value: what its text is
+    // placed in.
+    const textCellW = cW - indent.right;
     // A General number shortens to the merged width (issue #2179) exactly as
     // in the main loop.
-    const fit = fitNumberToCell(ctx, rc, cell, unfitted, xf, fontForDraw, alignH, cW, leftPad - paddingX, cjkFallback);
+    const fit = fitNumberToCell(ctx, rc, cell, unfitted, xf, fontForDraw, alignH, cW, iconW, indent.left + indent.right, cjkFallback);
     const formatted = fit.formatted;
     // The value as it paints: one line unless it breaks lines, in its painted
     // form (symbol-encoded faces, symbol-paint.ts).
@@ -906,17 +908,17 @@ function renderQuadrant(
 
     if (formatted.fill) {
       drawHashFill(ctx, aCx, aCy, cW, cH, alignV, fontForDraw, cs, rc.canvasW, cjkFallback, fit.hashCount === undefined
-        ? undefined : { count: fit.hashCount, x: aCx, width: cW, reservedW: leftPad - paddingX });
+        ? undefined : { count: fit.hashCount, x: aCx, width: cW, iconW });
       ctx.restore();
       continue;
     }
 
     let textX: number;
-    if (alignH === 'right') { textX = aCx + cW - paddingX; ctx.textAlign = 'right'; }
+    if (alignH === 'right') { textX = aCx + textCellW - paddingX; ctx.textAlign = 'right'; }
     else if (alignH === 'center') { textX = aCx + cW / 2; ctx.textAlign = 'center'; }
     else { textX = aCx + leftPad; ctx.textAlign = 'left'; }
     if (!text.includes('\n')) {
-      condenseToCell(ctx, fit.shownAdvance, numberPaintRoom(alignH, cW, leftPad - paddingX, paddingX), textX);
+      condenseToCell(ctx, fit.shownAdvance, numberPaintRoom(alignH, textCellW, leftPad - paddingX, paddingX), textX);
     }
 
     // Text layout mirrors the main loop's merged-anchor path (see the
@@ -940,9 +942,16 @@ function renderQuadrant(
     const hasRichText = runs && runs.length > 0;
 
     const geom: RichCellGeom = {
-      alignH, alignV, cx: aCx, cy: aCy, cellW: cW, cellH: cH, leftPad, paddingX, paddingY,
+      alignH, alignV, cx: aCx, cy: aCy, cellW: textCellW, cellH: cH, leftPad, paddingX, paddingY,
       lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf),
     };
+    if (shrinksToFit(cell, xf)) {
+      const width = symbolRuns
+        ? richRunSegments(ctx, symbolRuns, runBase, cs, cjkFallback).reduce((sum, seg) => sum + seg.width, 0)
+        : ctx.measureText(painted.text).width;
+      ctx.font = buildFont(ctx, painted.font, cs, cjkFallback, painted.text);
+      shrinkToCell(ctx, width, textCellW - leftPad - paddingX, textX, geom);
+    }
     if (breaksLines && hasRichText) {
       // Same helper as the in-viewport wrap path so an off-screen-anchored merge
       // renders identical wrapped rich text — per-run fonts, super/subscript,
@@ -1278,14 +1287,15 @@ function renderQuadrant(
       const paddingX = 3;
       const paddingY = 2;
       const isNumeric = cell.value.type === 'number';
-      const alignH = xf.alignH ?? generalHorizontalAlignment(cell.value.type);
+      const alignH = cellHorizontalAlignment(cell, xf, unfitted);
       const alignV = xf.alignV ?? 'bottom';
-      // Indent: ECMA-376 §18.8.1 alignment@indent — one level indents by 3
-      // character widths (MDW) of the workbook's normal-style font.
-      const indentPx = xf.indent ? Math.round(xf.indent * 3 * rc.mdw) : 0;
+      const indent = indentSides(xf, alignH, cellIndentPx(ctx, rc.worksheet, xf, cs));
       // IconSet: reserve space on the left for the icon
       const iconPad = cellIconPad(cf.iconSet, cellW, cellH);
-      const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + iconPad;
+      const leftPad = paddingX + indent.left + iconPad;
+      // The cell less the indent of a right-aligned value: what its text is
+      // placed in.
+      const textCellW = cellW - indent.right;
 
       // ECMA-376 §18.18.40 ST_HorizontalAlignment value `centerContinuous`:
       // text is centered across the **selection range** — the leftmost cell
@@ -1319,7 +1329,7 @@ function renderQuadrant(
       // than being clipped (issue #2179).
       const fit = fitNumberToCell(
         ctx, rc, cell, unfitted, xf, fontForDraw, alignH,
-        alignH === 'centerContinuous' ? centerContinuousW : cellW, leftPad - paddingX,
+        alignH === 'centerContinuous' ? centerContinuousW : cellW, iconPad, indent.left + indent.right,
         cjkFallback,
       );
       const formatted = fit.formatted;
@@ -1370,7 +1380,7 @@ function renderQuadrant(
       if (!mergeInfo && !breaksLines && !xf.textRotation && !isNumeric) {
         const textW = valueWidth();
         const isCenterCont = alignH === 'centerContinuous';
-        const textPx = isCenterCont ? textW + paddingX * 2 : textW + leftPad + paddingX;
+        const textPx = isCenterCont ? textW + paddingX * 2 : textW + leftPad + paddingX + indent.right;
         const containerW = isCenterCont ? centerContinuousW : cellW;
         if (textPx > containerW) {
           const overflow = textPx - containerW;
@@ -1462,7 +1472,7 @@ function renderQuadrant(
       let textX: number;
       let textAlign: CanvasTextAlign;
       if (alignH === 'right') {
-        textX = cx + cellW - paddingX;
+        textX = cx + textCellW - paddingX;
         textAlign = 'right';
       } else if (alignH === 'center') {
         textX = cx + cellW / 2;
@@ -1516,7 +1526,7 @@ function renderQuadrant(
 
       if (formatted.fill) {
         drawHashFill(ctx, cx, cy, cellW, cellH, alignV, fontForDraw, cs, rc.canvasW, cjkFallback, fit.hashCount === undefined
-          ? undefined : { count: fit.hashCount, x: drawX, width: drawW, reservedW: leftPad - paddingX });
+          ? undefined : { count: fit.hashCount, x: drawX, width: drawW, iconW: iconPad });
         ctx.restore();
         // A number too wide for its cell is still the cell's text.
         if (!unfitted.fill) reportTextRun();
@@ -1582,20 +1592,16 @@ function renderQuadrant(
         return;
       }
 
-      // shrinkToFit: scale context horizontally if text is wider than cell
-      if (xf.shrinkToFit) {
-        const textW = valueWidth();
-        const availW = cellW - leftPad - paddingX;
-        if (textW > availW && textW > 0) {
-          const scale = availW / textW;
-          const pivotX = alignH === 'right' ? cx + cellW - paddingX
-            : alignH === 'center' ? cx + cellW / 2
-            : cx + leftPad;
-          ctx.transform(scale, 0, 0, 1, pivotX * (1 - scale), 0);
-        }
+      const cellGeom: RichCellGeom = {
+        alignH, alignV, cx, cy, cellW: textCellW, cellH, leftPad, paddingX, paddingY,
+        lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf),
+      };
+      let shrunk = false;
+      if (shrinksToFit(cell, xf)) {
+        shrunk = shrinkToCell(ctx, valueWidth(), textCellW - leftPad - paddingX, textX, cellGeom);
       } else if (!text.includes('\n')) {
         // A number the width test shows, painted wider than its cell.
-        condenseToCell(ctx, fit.shownAdvance, numberPaintRoom(alignH, drawW, leftPad - paddingX, paddingX), textX);
+        condenseToCell(ctx, fit.shownAdvance, numberPaintRoom(alignH, drawW - indent.right, leftPad - paddingX, paddingX), textX);
       }
 
       ctx.textAlign = textAlign;
@@ -1620,8 +1626,8 @@ function renderQuadrant(
       // A value painted as runs because of a symbol face keeps the plain
       // path's centerContinuous geometry: centred across its selection range.
       const runGeom = symbolRuns && alignH === 'centerContinuous'
-        ? { alignH: 'center', alignV, cx: centerContinuousX, cy, cellW: centerContinuousW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf) }
-        : { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf) };
+        ? { ...cellGeom, alignH: 'center', cx: centerContinuousX, cellW: centerContinuousW }
+        : cellGeom;
 
       if (breaksLines && richRuns) {
         // Rich text with wrapping — shared with the off-screen pre-pass.
@@ -1636,7 +1642,7 @@ function renderQuadrant(
           paintText,
           textX,
           paintFont,
-          { alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY, lineFeedsOnly: breaksAtLineFeedsOnly(cell, xf) },
+          cellGeom,
           cs,
         );
       } else if (richRuns) {
@@ -1670,9 +1676,10 @@ function renderQuadrant(
         let overlayMetrics: TextMetrics | null = null;
         const measureOverlay = () => overlayMetrics ??= ctx.measureText(paintText);
         const overlayX = () => {
-          const tW = Math.min(measureOverlay().width, drawW - leftPad - paddingX);
+          const tW = shrunk ? measureOverlay().width
+            : Math.min(measureOverlay().width, drawW - indent.right - leftPad - paddingX);
           return {
-            x: alignH === 'right' ? cx + cellW - paddingX - tW
+            x: alignH === 'right' ? cx + textCellW - paddingX - tW
               : alignH === 'center' ? cx + cellW / 2 - tW / 2
               : cx + leftPad,
             width: tW,
@@ -1723,9 +1730,7 @@ function renderQuadrant(
             ctx.fillText(lines[li], textX, startY + li * lineH + vaYShift);
           }
         } else {
-          const { baseline, textY } = singleLineVerticalAnchor({
-            alignH, alignV, cx, cy, cellW, cellH, leftPad, paddingX, paddingY,
-          });
+          const { baseline, textY } = singleLineVerticalAnchor(cellGeom);
           ctx.textBaseline = baseline;
           ctx.fillText(painted.paint(drawText), textX, textY + vaYShift);
         }
@@ -1746,7 +1751,7 @@ function renderQuadrant(
         const baseFontStr = buildFont(ctx, paintFont, cs, cjkFallback, paintText);
         const baseTextW = symbolSegments ? valueWidth() : measureInFont(ctx, paintText, baseFontStr);
         let baseLeftX: number;
-        if (alignH === 'right') baseLeftX = cx + cellW - paddingX - baseTextW;
+        if (alignH === 'right') baseLeftX = cx + textCellW - paddingX - baseTextW;
         else if (alignH === 'center') baseLeftX = cx + cellW / 2 - baseTextW / 2;
         else baseLeftX = cx + leftPad;
         const phColor = textColor ? hexToRgba(textColor) : '#000000';
@@ -1928,7 +1933,7 @@ export function getSheetRenderCache(worksheet: Worksheet, styles?: Styles): Shee
     coordinateIndexLimit,
     cellMap,
     nonEmptyColsByRow,
-    cfContext: compileCf(worksheet, cellMap),
+    cfContext: compileCf(worksheet, cellMap, styles?.dxfs),
     mergeAnchorSet,
     mergeSkipSet,
     autoFilterCells,
@@ -1961,18 +1966,17 @@ function requiredAutoCellHeightPx(
   font: CellFont,
   xf: CellXf,
   cellWidthPx: number,
-  mdw: number,
+  indentPx: number,
   breaksLines: boolean,
   cjkFallback?: CjkLang,
 ): number {
   const paddingX = 3;
   const paddingY = 2;
   const alignH = xf.alignH ?? generalHorizontalAlignment(cell.value.type);
-  const indentPx = xf.indent ? Math.round(xf.indent * 3 * mdw) : 0;
+  const indent = indentSides(xf, alignH, indentPx);
   // The wrapping width of paint. An icon-set icon narrows only a number's
   // text area, and a number is one line (below).
-  const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0);
-  const availableWidth = Math.max(1, cellWidthPx - leftPad - paddingX);
+  const availableWidth = Math.max(1, cellWidthPx - indent.left - indent.right - paddingX * 2);
   const rawRuns = paintedCellRuns(cell, breaksLines);
   const rotation = xf.textRotation ?? 0;
   // Measured exactly as paint measures: the painted form and font of the
@@ -2103,6 +2107,8 @@ export function applyAutoRowHeights(
   );
   const { cfContext, mergeAnchorSet, mergeSkipSet, structuredStyleMap } =
     getSheetRenderCache(worksheet, styles);
+  beginCfPass(cfContext);
+  const heightRules = textRules(cfContext, styles.dxfs ?? []);
   const derived = new Map<number, number>();
   let changed = false;
   ctx.save();
@@ -2132,17 +2138,14 @@ export function applyAutoRowHeights(
         // and Canvas measurement for those cells so one-time auto-fit remains
         // O(cells) with a small constant even on a dense virtualized sheet.
         if (!cellCanGrowAutomaticRow(cell, font, xf, defaultFontLineHeightPx)) continue;
-        // A whole-sheet sweep: each cell gets a fresh CF pass, so the cached
-        // height uses the same CF result a viewport paint of the cell does.
-        beginCfPass(cfContext);
-        const cf = evaluateCf(cell, row.index, cell.col, cfContext, styles.dxfs ?? []);
+        const cf = evaluateCf(cell, row.index, cell.col, cfContext, styles.dxfs ?? [], heightRules);
         const measuredFont = layeredCellFont(font, cf, structuredStyleMap.get(key));
         const formatted = formatCellValueWithColor(cell, styles, cf.numFmt, worksheet.date1904, numFmtIndex ??= indexStyleNumFmts(styles.numFmts), regionalFormat);
         const text = formatted.text;
         if (!text || (text === '0' && worksheet.showZeros === false)) continue;
         const cellWidthPx = geometry.col.sizeOf(cell.col);
         requiredPx = Math.max(requiredPx, requiredAutoCellHeightPx(
-          ctx, cell, text, measuredFont, xf, cellWidthPx, geometry.maximumDigitWidth,
+          ctx, cell, text, measuredFont, xf, cellWidthPx, cellIndentPx(ctx, worksheet, xf, 1),
           cellBreaksLines(cell, xf), cjkFallback,
         ));
       }
@@ -2334,7 +2337,6 @@ function virtualizedTextOverflowOverscan(
   visibleStartCol: number,
   visibleEndCol: number,
   cs: number,
-  mdw: number,
   rtl: boolean,
   cjkFallback?: CjkLang,
   regionalFormat?: string,
@@ -2382,15 +2384,15 @@ function virtualizedTextOverflowOverscan(
 
     const alignH = xf.alignH ?? generalHorizontalAlignment(cell.value.type);
     const paddingX = 3;
-    const indentPx = xf.indent ? Math.round(xf.indent * 3 * mdw) : 0;
+    const indent = indentSides(xf, alignH, cellIndentPx(ctx, worksheet, xf, cs));
     const cellW = colAxis.sizeOf(col);
     const cellH = rowAxis.sizeOf(row);
     const iconPad = cellIconPad(cf.iconSet, cellW, cellH);
-    const leftPad = paddingX + (alignH === 'left' || !xf.alignH ? indentPx : 0) + iconPad;
+    const leftPad = paddingX + indent.left + iconPad;
     const symbolRuns = symbolRichRuns(ctx, paintedCellRuns(cell, false), effectiveFont, cs, cjkFallback, painted);
     const textPx = (symbolRuns
       ? richRunSegments(ctx, symbolRuns, effectiveFont, cs, cjkFallback).reduce((sum, seg) => sum + seg.width, 0)
-      : ctx.measureText(painted.text).width) + leftPad + paddingX;
+      : ctx.measureText(painted.text).width) + leftPad + paddingX + indent.right;
     const overflow = Math.max(0, textPx - cellW);
     if (overflow <= 0) return false;
 
@@ -2618,7 +2620,6 @@ export function renderViewport(
     visibleStartCol,
     visibleEndCol,
     cs,
-    mdw,
     worksheet.rightToLeft === true, cjkFallback, regionalFormat
   );
   // The frozen pane has the same rule on its own fixed band 1..freezeCols:
@@ -2639,7 +2640,6 @@ export function renderViewport(
       1,
       freezeCols,
       cs,
-      mdw,
       worksheet.rightToLeft === true, cjkFallback, regionalFormat
     )
     : { startCol: 1, endCol: 0, anchorKeys: new Set<string>() };

@@ -36,6 +36,7 @@ import { chartTextFontSizePx } from './layout.js';
 import { axisLineWidthPx } from './axis-style.js';
 import { pptxPresetDashArray } from '../draw/dash.js';
 import { chartStockBarFillDecision } from './style-paint.js';
+import { OFFICE_LEGEND_PT } from './office-legend.js';
 
 const FILLED_LEGEND_KEY_PT = 7;
 
@@ -147,6 +148,10 @@ function classicDataMarkPaintWorkCountImpl(
     if (kind === 'table') {
       return { width: Math.max(12 * ptToPx, font * 1.7), height: font };
     }
+    if (kind === 'legend') {
+      // The widest key of office-legend.ts; its height stays below the text's.
+      return { width: Math.max(OFFICE_LEGEND_PT.dashKey * ptToPx, font), height: font };
+    }
     if (role !== 'dataPointLine') {
       const side = FILLED_LEGEND_KEY_PT * ptToPx;
       return { width: side, height: side };
@@ -207,14 +212,15 @@ function classicDataMarkPaintWorkCountImpl(
       }
       if (family === 'ofPie') {
         const secondary = planOfPieSecondaryIndices(chart.ofPie, series.values);
-        const aggregateSource = secondary == null ? undefined : [...secondary].find(pointIndex =>
+        // The aggregate slice is painted as the point after the last one.
+        const aggregate = series.values.length;
+        if (secondary != null && [...secondary].some(pointIndex =>
           finiteNonzero(series.values[pointIndex])
-        );
-        if (aggregateSource != null && !chargeDatum(
+        ) && !chargeDatum(
           series,
-          directPoints.get(aggregateSource),
-          styleIndexAt(aggregateSource),
-          aggregateSource,
+          directPoints.get(aggregate),
+          styleIndexAt(aggregate),
+          aggregate,
           'dataPoint',
           true,
           chartRect?.w ?? 1,

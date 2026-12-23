@@ -114,6 +114,7 @@ import {
   type Sp3dLike, type LightRigLike, buildBevelInputs, buildExtrusion, projectScene3dPaint,
   paintBeveledFlat,
 } from './render/scene3d.js';
+import { createLineFaces } from './render/font-stack.js';
 import { failedMath, elementTextBodies, prepareSlideMath } from './render/math.js';
 import { pictureBulletSizePt } from './render/text-body.js';
 import { renderShape } from './render/shape.js';
@@ -1729,12 +1730,14 @@ async function renderSlideLeased(
 
   const pictureBulletImages = new Map<string, SvgImageSource | null>();
   const shapeFillImages = new Map<string, PreparedShapeFill | null>();
+  const targetContext = canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+  const realmFaces = opts.symbolFaces?.oracleFor(targetContext);
   const rc: RenderContext = {
     cjkFallback: opts.cjkFallback ? pptxSlideCjkFallback(slide, slide.theme ? slide.theme.majorFont : opts.majorFont ?? null, slide.theme ? slide.theme.minorFont : opts.minorFont ?? null, opts.cjkFallback) : undefined,
     themeMajorFont: slide.theme ? slide.theme.majorFont : opts.majorFont ?? null,
     themeMinorFont: slide.theme ? slide.theme.minorFont : opts.minorFont ?? null,
     themeHlinkColor: slide.theme ? slide.theme.hlinkColor : opts.hlinkColor ?? null,
-    lineFaces: { owners: new Map(), metrics: new Map() },
+    lineFaces: createLineFaces(),
     ...(opts.tableRowHeightRule ? { tableRowHeightRule: opts.tableRowHeightRule } : {}),
     ...(opts.tableCellTextColumns ? { tableCellTextColumns: opts.tableCellTextColumns } : {}),
     ...(opts.loneTabAtLeftStop ? { loneTabAtLeftStop: true } : {}),
@@ -1745,12 +1748,9 @@ async function renderSlideLeased(
     // Symbol-font codes are judged in the realm of this render's painting
     // context: by the presentation's oracle, kept while the realm's faces are
     // unchanged, or by one of this render alone (core symbol-face.ts).
-    symbolFaces: opts.symbolFaces
-      ? opts.symbolFaces.oracleFor(canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null)
-      : createSymbolFaceOracle(
-        canvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null,
-        opts.createCanvas ? { createCanvas: opts.createCanvas } : {},
-      ),
+    symbolFaces: realmFaces
+      ?? createSymbolFaceOracle(targetContext, opts.createCanvas ? { createCanvas: opts.createCanvas } : {}),
+    ...(realmFaces ? { realmFaces: realmFaces.faces } : {}),
     // The backing store may have been clamped below `canvasSize × dpr`; downstream
     // crisp-offset math must use the SAME effective dpr the ctx was scaled by.
     dpr: effectiveDpr,

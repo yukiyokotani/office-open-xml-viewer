@@ -51,6 +51,10 @@ it.each(['lines', 'linesAndChars'] as const)('applies the mode15 Japanese OFF ed
   expect(paragraphLayout('あい。う', 'left', { compatibilityMode: 15 }, true, undefined, undefined, 20, false, grid).lines)
     .toEqual(['あい', '。う']);
 });
+// docx-134 (Word for Windows, zh-CN): the last row of A.
+it.each(['zh-CN', 'zh-TW'])('starts a line with the closing mark of a mode15 OFF paragraph in %s', lang => {
+  expect(lines('用紙。次', 'left', { compatibilityMode: 15 }, true, lang)).toEqual(['用紙', '。次']);
+});
 it('retains the pre15 OFF one-mark budget across adjacent closing marks', () => {
   expect(lines('あい。う', 'both', { compatibilityMode: 14 })).toEqual(['あい。', 'う']);
   expect(lines('あい。」う', 'both', { compatibilityMode: 14 })).toEqual(['あい。', '」う']);
@@ -70,8 +74,8 @@ it('keeps the independent legacy Thai iteration, opening and overflow-off prohib
   expect(lines('あい。う', 'thaiDistribute', settings, false)).toEqual(['あ', 'い。', 'う']);
 });
 it('preserves the previous out-of-scope language and present-empty custom-table geometry', () => {
-  for (const lang of ['zh-CN', 'ko-KR']) expect(lines('あい々う', 'left', { compatibilityMode: 15 }, false, lang))
-    .toEqual(['あ', 'い々', 'う']);
+  expect(lines('あい々う', 'left', { compatibilityMode: 15 }, false, 'ko-KR')).toEqual(['あ', 'い々', 'う']);
+  expect(lines('あい々う', 'left', { compatibilityMode: 14 }, false, 'zh-CN')).toEqual(['あ', 'い々', 'う']);
   expect(lines('あい。う', 'thaiDistribute', { compatibilityMode: 14, kinsokuCustomTables: { noLineBreaksAfter: [{ lang: 'ja-JP', val: '' }] } }, false))
     .toEqual(['あ', 'い。', 'う']);
 });

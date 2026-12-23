@@ -688,6 +688,7 @@ export interface ChartModel {
     catAxisNumberFormat?: ChartAxisNumberFormat | null;
     catAxisMin?: number | null;
     catAxisMax?: number | null;
+    titleOverlay?: boolean | null;
     titleManualLayout?: ChartManualLayout | null;
     plotAreaManualLayout?: ChartManualLayout | null;
     cartesianAutoLayoutProfile?: 'wordClassicColumn' | null;

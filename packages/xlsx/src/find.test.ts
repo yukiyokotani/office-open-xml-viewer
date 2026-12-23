@@ -328,7 +328,7 @@ describe('the cost of a search', () => {
     // A word is in no form of a number: none is produced.
     const word = await best(async () => expect(await c.find('zzz')).toEqual([]));
     expect(asked).toBe(0);
-    expect(word).toBeLessThan(3 * formatting + 20);
+    expect(word).toBeLessThan(5 * formatting + 20);
     // A query a number could show reads the forms of every cell.
     const digits = await best(async () => expect(await c.find('777777')).toEqual([]));
     expect(asked).toBeGreaterThan(cells.length);

@@ -6,6 +6,7 @@ import { getDefaultBidiEngine } from '@silurus/ooxml-core';
  * §17.3.2.26 font-slot selection splits a mark from its base. Unselected U+00AD
  * gets none either (§17.3.3.29); a selected break has its own ordinary '-' glyph.
  * Grid/fit allocation remains per scalar and independent of run tracking.
+ * The alef of the obligatory lam-alef ligature gets none (WORD_CURSIVE_LETTER_TRACKING).
  * Share eligibility across advances and retained source/cluster geometry while
  * preserving each caller's established floating-point order.
  * Iterate without materializing or filtering a code-point array per prefix. */
@@ -20,12 +21,22 @@ export function textSpacingAdvance(
   );
 }
 
-export function countSpacingCharacters(text: string): Readonly<{ scalars: number; pitchBearing: number }> {
+/** Counts `text`, or the part of it from `start` to `end`: a part that begins
+ * with an alef needs the lam before it. */
+export function countSpacingCharacters(
+  text: string,
+  start = 0,
+  end = text.length,
+): Readonly<{ scalars: number; pitchBearing: number }> {
   let scalars = 0;
   let pitchBearing = 0;
-  for (const character of text) {
+  // (A lam carries a few marks at most; the bound keeps parts linear.)
+  let afterLam = start > 0 && /\u0644\p{M}*$/u.test(text.slice(Math.max(0, start - 8), start));
+  for (const character of start > 0 || end < text.length ? text.slice(start, end) : text) {
     scalars += 1;
-    if (character !== '\u00AD' && !COMBINING_MARK.test(character)) pitchBearing += 1;
+    if (character === '\u00AD' || COMBINING_MARK.test(character)) continue;
+    if (!afterLam || !LIGATED_ALEF.test(character)) pitchBearing += 1;
+    afterLam = character === '\u0644';
   }
   return { scalars, pitchBearing };
 }
@@ -46,17 +57,19 @@ export function countedSpacingAdvance(
     : scalars * characterGridDeltaPx + pitchBearing * charSpacingPx;
 }
 
-/** Advance one cluster gains from the zero floor: the amount by which its
- * scaled glyph advance plus its counted grid/run pitch falls below zero. */
+/** Advance one cluster (`text` from `start` to `end`) gains from the zero
+ * floor: the amount by which its scaled glyph advance plus its counted
+ * grid/run pitch falls below zero. */
 export function condensedClusterFloorPx(
   text: string,
+  { start, end }: Readonly<{ start: number; end: number }>,
   scaledNaturalPx: number,
   characterGridDeltaPx: number,
   charSpacingPx: number,
 ): number {
   const raw = scaledNaturalPx
     + countedSpacingAdvance(
-      countSpacingCharacters(text),
+      countSpacingCharacters(text, start, end),
       characterGridDeltaPx,
       charSpacingPx,
       characterGridDeltaPx + charSpacingPx,
@@ -82,6 +95,9 @@ export function hasCursiveJoining(text: string): boolean {
 }
 
 const COMBINING_MARK = /^\p{M}$/u;
+
+/** The alefs of the obligatory lam-alef ligature (Unicode Standard, Arabic). */
+const LIGATED_ALEF = /[\u0622\u0623\u0625\u0627]/u;
 
 /** UAX#9 X9: the level the bidi engine reports for a removed control. */
 const UAX9_REMOVED_LEVEL = 255;

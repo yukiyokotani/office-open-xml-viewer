@@ -1,7 +1,7 @@
 // Classic chart data table helpers.
 import type { ChartModel, ChartSeries } from '../../types/chart';
 import { chartDataTableFamilyIsPainted } from '../marker-style.js';
-import { catAxisLabelBandH, chartTextFontSizePx } from '../layout.js';
+import { chartTextFontSizePx } from '../layout.js';
 import { chartFormatSections, formatCategoryLabelText, formatChartValWithCode, formatLocalizedExcelBuiltinDate } from '../chart-number-format.js';
 import { categoryNumericAt, withDerivedHeldBreaks } from '../derived-category-labels.js';
 import { legendEntryGlobalIndex, legendEntryRanges } from '../legend-entry-plan.js';
@@ -9,7 +9,7 @@ import { authoredLineCount, authoredTextLines, fillAuthoredText, measureAuthored
 import { axisLineWidthPx } from '../axis-style.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
-import { wrapMeasuredText } from './axis.js';
+import { catAxisReversed, wrapMeasuredText } from './axis.js';
 import { buildLegendEntries, drawLegendSwatch } from './legend.js';
 import { dashPatternForPreset } from './geometry.js';
 
@@ -51,7 +51,7 @@ export function chartDataTableSharesCategoryAxis(chart: ChartModel): boolean {
     || chart.chartType === 'stackedBarHPct';
 }
 
-export function chartDataTableGap(chart: ChartModel, categoryFontPx: number): number {
+export function chartDataTableGap(chart: ChartModel, categoryFontPx: number, labelBandPx: number): number {
   if (!chartHasDataTable(chart) || chartDataTableSharesCategoryAxis(chart)) return 0;
   // Excel also separates the table when date tick labels are hidden. Library
   // spacing policy uses one font-height there; visible labels use our normal axis
@@ -59,8 +59,7 @@ export function chartDataTableGap(chart: ChartModel, categoryFontPx: number): nu
   return chart.catAxisHidden || chart.catAxisTickLabelPos === 'none'
     || chart.catAxisTickLabelPos === 'high'
     ? categoryFontPx
-    : catAxisLabelBandH(categoryFontPx, chart.catAxisLabelOffsetPercent,
-      chart.cartesianAutoLayoutProfile);
+    : labelBandPx;
 }
 
 export function chartDataTableCategoryWidth(
@@ -208,6 +207,11 @@ export function drawChartDataTable(
   const categories = chartCategories(chart);
   if (categories.length === 0) return;
   const categoryWidth = plotWidth / categories.length;
+  // The columns stand under the categories, so they follow a reversed axis.
+  // Below horizontal bars they line up with no category and keep their order.
+  const reversed = catAxisReversed(chart) && !chart.chartType.includes('BarH');
+  const columnCenterX = (index: number): number =>
+    plotX + ((reversed ? categories.length - 1 - index : index) + 0.5) * categoryWidth;
   const face = chartFontFamily(chart, table.fontFace, 'minor');
   const font = chartFontCss(
     layout.fontPx, face, table.fontBold ?? false, table.fontItalic ?? false,
@@ -287,7 +291,7 @@ export function drawChartDataTable(
   ctx.textBaseline = 'middle';
 
   for (let categoryIndex = 0; categoryIndex < categories.length; categoryIndex++) {
-    const centerX = plotX + (categoryIndex + 0.5) * categoryWidth;
+    const centerX = columnCenterX(categoryIndex);
     const lines = layout.headerLines[categoryIndex] ?? [''];
     const textBlockHeight = lines.length * layout.lineHeight;
     const firstY = tableY + (layout.headerHeight - textBlockHeight) / 2 + layout.lineHeight / 2;
@@ -351,7 +355,7 @@ export function drawChartDataTable(
     for (let categoryIndex = 0; categoryIndex < categories.length; categoryIndex++) {
       drawBodyText(
         dataTableValueText(chart, series, categoryIndex),
-        plotX + (categoryIndex + 0.5) * categoryWidth,
+        columnCenterX(categoryIndex),
         rowCenter,
       );
     }

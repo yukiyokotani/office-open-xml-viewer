@@ -265,6 +265,9 @@ export interface DrawingLayout extends LayoutNodeBase {
      * only the block interval of the cell clip
      * (wordExactRowDrawingKeepsBlockIntervalOnly). */
     exactRowBlockClip?: true;
+    /** WORD_ROTATED_CELL_FLOATING_PICTURE: painted without the clip of its
+     * rotated cell. */
+    escapesRotatedCellClip?: true;
     /** A DOCX text-box story's VML shape placed from the page origin
      * (WORD_STORY_VML_PAGE_POSITION): its text box paints and indexes it in
      * the box's host frame, outside the box's transform and clip. */
@@ -396,6 +399,14 @@ export interface TextClusterLayout {
   readonly glyphOffsetPt?: number;
 }
 
+/** One joined form of a tracked cursive operation (trackedCursivePieces). */
+export interface JoinedTextPiece {
+  /** Source letters between the join controls that select their forms. */
+  readonly text: string;
+  /** Left edge along the line, from the operation's origin. */
+  readonly offsetPt: number;
+}
+
 export interface TextPaintOp {
   readonly text: string;
   readonly range: TextRange;
@@ -420,6 +431,9 @@ export interface TextPaintOp {
    * whose advance took the zero floor; its glyph's natural advance. RTL paint
    * anchors the glyph's trailing (left) edge on the pen with it. */
   readonly naturalAdvancePt?: number;
+  /** Paint alone: drawn without Canvas tracking in place of `text`, which
+   * with its range, offset and spacing still describes the operation. */
+  readonly joinedPieces?: readonly JoinedTextPiece[];
   /** Selected-face ink relative to this operation's alphabetic baseline.
    * Pagination may consume it, but paint must never reconstruct it. */
   readonly inkBounds?: GlyphInkBounds;
@@ -908,8 +922,8 @@ export interface LineNumberPaintOperation {
 }
 
 /** Markup-view tracked-change margin bar (`word-track-change-bar`): a
- * vertical rule centered in the left page margin beside a line that contains
- * revision content. Attached only to markup-variant layouts; paint reads
+ * rule in the page margin beside a line that contains revision content, in
+ * physical page points. Attached only to markup-variant layouts; paint reads
  * bounds only. */
 export interface ChangeBarLayout {
   readonly bounds: LayoutRect;
@@ -926,6 +940,12 @@ export interface LineNumberLayout {
 export interface ParagraphSpacingLayout {
   readonly beforePt: number;
   readonly afterPt: number;
+  /** The parts of `beforePt` and `afterPt` that a cell paragraph's top and
+   * bottom border reserve (WORD_PARAGRAPH_BORDER_FLOW_RESERVATION). They are
+   * inside the paragraph's own line geometry and take no part in the gap to
+   * its neighbours (paragraph-spacing.ts authoredParagraphSpacing). */
+  readonly borderBeforePt?: number;
+  readonly borderAfterPt?: number;
 }
 
 export interface ParagraphLayout extends LayoutNodeBase {
@@ -1156,6 +1176,10 @@ export type FloatRegistryEntryPt =
        * Body paragraph frames and cell-owner row hosts always state it;
        * absent projects square. */
       readonly exclusionMode?: 'square' | 'topAndBottom';
+      /** Body source index of a paragraph frame with a w:wrap other than
+       * none, which a tblOverlap="never" table after it in the body avoids
+       * (`word-never-table-page-displacement`). */
+      readonly avoidedByTablesAfter?: number;
     }>;
 
 export type FloatRegistryCoordinateSpace = Exclude<

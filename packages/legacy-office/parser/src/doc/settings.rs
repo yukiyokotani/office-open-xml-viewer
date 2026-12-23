@@ -59,6 +59,16 @@ pub(super) struct NoteProperties {
     pub formats: Option<(u16, u16)>,
 }
 
+/// The properties of a bare DOP.
+#[cfg(test)]
+pub(super) fn from_dop(dop: &[u8]) -> Result<Option<Properties>, String> {
+    let mut word = vec![0; 0x19a];
+    word[0x196..].copy_from_slice(&(dop.len() as u32).to_le_bytes());
+    let mut header = vec![0; 0x388];
+    super::fib::write_minimal_word97_header(&mut header);
+    read(&word, dop, super::fib::known_schema(&header)?)
+}
+
 pub(super) fn read(
     word: &[u8],
     table: &[u8],

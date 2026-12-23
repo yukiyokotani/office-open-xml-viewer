@@ -26,6 +26,7 @@ import { dataLabelIsDeleted } from './data-label-style.js';
 
 import { EMU_PER_PT, PT_TO_PX } from '../units.js';
 import { pptxPresetDashArray } from '../draw/dash.js';
+import { percentAxisFormatCode } from './shared/axis.js';
 import { finiteDataExtent, planNumericValueAxis, type NumericValueAxisPlan } from './axis-scale.js';
 import { chartFormatSections, formatCategoryLabel, formatChartValWithCode, localizedCategoryText } from './chart-number-format.js';
 import {
@@ -37,6 +38,7 @@ import {
   cartesianTitleBand,
   chartLegendBands,
   chartLegendReserve,
+  legendBottomMarginPx,
   chartAxisTitleBands,
   chartTextFontSizePx,
   computeChartFrame,
@@ -1509,6 +1511,8 @@ function drawThreeDDataLabel(
   const override = resolvedOverride;
   const defaults = series.seriesDataLabels;
   if (dataLabelIsDeleted(defaults, override)) return;
+  // No control covers 3-D charts, so they keep hiding these labels unless the
+  // file shows them, also where 2-D charts show them by default.
   if (chart.showDataLabelsOverMax !== true
     && axisMaximum != null
     && Number.isFinite(axisMaximum)
@@ -1728,6 +1732,7 @@ function titleAndPlot(
     itemGap: 12,
     horizontalPadding: 8,
     verticalPadding: 4,
+    bottomMargin: legendBottomMarginPx(rect.h, ptToPx, 4),
   });
   ctx.restore();
   const legendBands = chartLegendBands(legendReserve, chart.legendOverlay === true);
@@ -1790,7 +1795,7 @@ function titleAndPlot(
         ? { x: rect.x, y: plot.y, w: legendReserve.reserveW, h: plot.h }
         : legendReserve.side === 't'
           ? { x: rect.x + 4, y: rect.y + band.bandH, w: Math.max(1, rect.w - 8), h: legendReserve.reserveH }
-          : { x: rect.x + 4, y: rect.y + rect.h - legendReserve.reserveH, w: Math.max(1, rect.w - 8), h: legendReserve.reserveH };
+          : { x: rect.x + 4, y: rect.y + rect.h - legendReserve.reserveH, w: Math.max(1, rect.w - 8), h: legendReserve.boxH ?? legendReserve.reserveH };
   const manualLegend = defaultLegend && chart.legendManualLayout
     ? resolveManualLayoutRect(chart.legendManualLayout, rect, defaultLegend)
     : null;
@@ -3078,6 +3083,8 @@ function projectedAxisTick(
   ctx.stroke();
 }
 
+/** Fixed lengths, unlike `axisTickSideLengthPx` of the 2-D classic axes: no Office
+ *  export measures the ticks of a projected axis. */
 function projectedAxisTickLengthPx(level: 'major' | 'minor', ptToPx: number): number {
   return (level === 'minor' ? 4 : 6) * ptToPx;
 }
@@ -4497,7 +4504,8 @@ function renderCartesian(
               && displayUnitDivisor > 0
             ? value / displayUnitDivisor
             : value,
-        percent ? chart.valAxisFormatCode ?? '0%' : chart.valAxisFormatCode,
+        percent
+          ? percentAxisFormatCode(chart.valAxisFormatCode, chart.valAxisNumberFormat) : chart.valAxisFormatCode,
         chart.date1904,
         chartFormatSections(chart, 'valAxisFormat'),
         chart.regionalFormat,

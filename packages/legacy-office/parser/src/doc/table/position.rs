@@ -126,9 +126,14 @@ impl Position {
         let Some((horizontal, vertical)) = self.active_anchors() else {
             return false;
         };
+        // A frame without sprmPPc has the anchors `Frame::direct` measured,
+        // which are also the ones of a row without sprmTPc: Word draws such a
+        // pair as the positioned table and does not move the cell text
+        // (observed in Word's PDF output).
         frame
             .position_code
-            .is_some_and(|code| (code >> 6, (code >> 4) & 3) == (horizontal, vertical))
+            .map_or((0, 0), |code| (code >> 6, (code >> 4) & 3))
+            == (horizontal, vertical)
             && i32::from(frame.dxa_abs) == self.x
             && i32::from(frame.dya_abs) == self.y
             && i32::from(frame.dxa_from_text) == self.distances[0]

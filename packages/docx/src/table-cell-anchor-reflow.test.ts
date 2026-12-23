@@ -264,6 +264,7 @@ function model(paragraphs: DocParagraph[] = [
     footnotes: [],
     endnotes: [],
     fontFamilyClasses: {},
+    settings: { compatibilityMode: 15 },
   } as unknown as DocxDocumentModel;
 }
 
@@ -1185,6 +1186,32 @@ describe('line-relative wrap frames across containers and objects', () => {
     expect(result.lines[0]!.bounds.yPt).toBeGreaterThanOrEqual(135);
   });
 
+  it.each([12, 14, 15])('sets a paragraph of an anchor alone, indented past the only gap, as Word does in mode %s', (mode) => {
+    const host = paragraph(anchoredImageRuns({
+      occurrenceId: 'past-gap', verticalRelativeFrom: 'paragraph', horizontalOffsetPt: 30, widthPt: 500,
+    }));
+    (host as { indentLeft: number }).indentLeft = 40;
+    const [line] = bodyParagraphs([host], mode)[0]!.lines;
+    // The picture is 40pt high: beside it before mode 15, else below it.
+    expect(line!.bounds.yPt < 40).toBe(mode !== 15);
+  });
+
+  // WORD_SQUARE_WRAP_GAP (3) is a rule of the other stories.
+  it('does not break a word in the only gap beside a square drawing of a mode 14 header', () => {
+    const document = model();
+    document.settings = { compatibilityMode: 14 };
+    const runs = () => [...anchoredImageRuns({
+      occurrenceId: 'sole-gap', verticalRelativeFrom: 'paragraph', horizontalOffsetPt: 30, widthPt: 500,
+    }), textRun('ABCDEFGH')];
+    document.body = [paragraph(runs())];
+    document.headers.default = { body: [paragraph(runs())] };
+    const { header, body } = layoutDocument(document,
+      createLayoutServices(document, { measureContext: makeCtx() }), { currentDateMs: 0 }).pages[0]!.layers;
+    const lineCount = (nodes: typeof body) => nodes.flatMap((node) => node.kind === 'paragraph' ? node.lines : []).length;
+    expect(lineCount(body)).toBeGreaterThan(1);
+    expect(lineCount(header)).toBe(1);
+  });
+
   it('uses the same retained line frame in a header story', () => {
     const document = model();
     document.settings = { compatibilityMode: 15 };
@@ -1631,5 +1658,102 @@ describe('word-layout-in-cell-reference-box across pages', () => {
     expect(control[0]!.pageIndex).toBe(1);
     expect(control[0]!.cellBox).toBe(false);
     expect(painted(document(false))).toEqual(control);
+  });
+});
+
+describe('word-rotated-cell-floating-picture', () => {
+  /** The 40 by 30pt picture of a 100 by 150pt cell as painted, relative to the cell. */
+  const painted = (
+    textDirection: string, mode: number, wrapKind: 'none' | 'square' | 'tight' | 'topAndBottom',
+    dx: number, dy: number, axes: { horizontal?: object; vertical?: object } = {}, exactRowPt = 0,
+  ) => {
+    const runs = anchoredImageRuns({
+      verticalRelativeFrom: 'paragraph', horizontalOffsetPt: dx, verticalOffsetPt: dy, widthPt: 40, heightPt: 30, wrapKind,
+    }).map((run) => {
+      const anchor = (run as unknown as { __anchorAcquisition?: AnchorAcquisitionInput }).__anchorAcquisition;
+      return anchor ? { ...run, __anchorAcquisition: {
+        ...anchor, horizontal: { ...anchor.horizontal, ...axes.horizontal }, vertical: { ...anchor.vertical, ...axes.vertical },
+      } } as unknown as typeof run : run;
+    });
+    const document = model([paragraph([...runs, textRun('A B')])], 100, exactRowPt || 150);
+    document.settings = { compatibilityMode: mode };
+    const row = (document.body[0] as unknown as DocTable).rows[0]! as unknown as { rowHeightRule: string; cells: { textDirection: string }[] };
+    row.cells[0]!.textDirection = textDirection;
+    row.rowHeightRule = exactRowPt ? 'exact' : 'atLeast';
+    const layout = layoutDocument(document, createLayoutServices(document, { measureContext: makeCtx() }), { currentDateMs: 0 });
+    const entry = layout.pages[0]!.layers.paintOrder.find((candidate) => candidate.kind === 'drawing');
+    if (entry?.kind !== 'drawing') throw new Error('Expected the picture');
+    const command = entry.node.commands[0]!;
+    if (command.kind !== 'resource') throw new Error('Expected a picture command');
+    let matrix = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+    const transforms = [...entry.frames.flatMap((frame) => frame.kind === 'transform' ? [frame.transform] : []), entry.node.transform!];
+    for (const next of transforms) {
+      matrix = {
+        a: matrix.a * next.a + matrix.c * next.b, b: matrix.b * next.a + matrix.d * next.b,
+        c: matrix.a * next.c + matrix.c * next.d, d: matrix.b * next.c + matrix.d * next.d,
+        e: matrix.a * next.e + matrix.c * next.f + matrix.e, f: matrix.b * next.e + matrix.d * next.f + matrix.f,
+      };
+    }
+    // Upright: the picture's own axes are the page's.
+    expect([matrix.a, matrix.b, matrix.c, matrix.d].map((value) => value + 0)).toEqual([1, 0, 0, 1]);
+    expect([command.rect.widthPt, command.rect.heightPt]).toEqual([40, 30]);
+    return {
+      at: [matrix.e + command.rect.xPt - 20, matrix.f + command.rect.yPt - 20].map((value) => Math.round(value * 1000) / 1000 + 0),
+      cut: entry.frames.some((frame) => frame.kind === 'clip' && frame.clip.widthPt === 100),
+    };
+  };
+
+  it.each([
+    // btLr: from the bottom left corner of the cell.
+    ['btLr', 'none', 0, 0, [0, 150], [0, 150]],
+    ['btLr', 'none', -60, -60, [-60, 90], [-60, 90]],
+    ['btLr', 'square', 0, 0, [0, 120], [0, 150]],
+    ['btLr', 'square', 30, -60, [30, 90], [30, 90]],
+    ['btLr', 'tight', -60, 40, [0, 120], [0, 190]],
+    ['btLr', 'topAndBottom', 10, -10, [10, 120], [10, 140]],
+    // tbRl: from the top right corner of the cell.
+    ['tbRl', 'none', 0, 0, [100, 0], [100, 0]],
+    ['tbRl', 'none', -60, -60, [40, -60], [40, -60]],
+    ['tbRl', 'square', 0, 10, [60, 10], [60, 10]],
+    ['tbRl', 'square', 0, 200, [60, 120], [60, 200]],
+    ['tbRl', 'tight', -60, 40, [40, 40], [40, 40]],
+    ['tbRl', 'topAndBottom', 30, -60, [60, 0], [60, 0]],
+  ] as const)('places a picture in a %s cell with %s wrapping at %i, %i as Word does', (direction, wrap, dx, dy, mode15, mode14) => {
+    expect(painted(direction, 15, wrap, dx, dy)).toEqual({ at: mode15, cut: wrap !== 'none' });
+    expect(painted(direction, 14, wrap, dx, dy)).toEqual({ at: mode14, cut: false });
+  });
+
+  it.each(['btLr', 'tbRl'])('keeps a wrapping picture of a %s cell in a row of exact height in every mode', (direction) => {
+    const x = direction === 'btLr' ? 0 : 60;
+    for (const mode of [12, 14, 15]) {
+      // A row of 50pt holds the picture of 30pt; from the bottom of a btLr cell, the top of a tbRl cell.
+      for (const [dy, top] of [[100, 20], [-100, 0], [direction === 'btLr' ? -40 : 10, 10]] as const) {
+        expect(painted(direction, mode, 'square', 0, dy, {}, 50)).toEqual({ at: [x, top], cut: mode === 15 });
+      }
+      // One of 20pt shows its upper part, in mode 15 a btLr cell its lower part.
+      for (const dy of [-40, 0, 100]) {
+        expect(painted(direction, mode, 'square', 0, dy, {}, 20))
+          .toEqual({ at: [x, direction === 'btLr' && mode === 15 ? -10 : 0], cut: true });
+      }
+      expect(painted(direction, mode, 'none', 0, 100, {}, 50)).toEqual({ at: [x === 0 ? 0 : 100, direction === 'btLr' ? 150 : 100], cut: false });
+    }
+  });
+
+  it('aligns to the corner where the text starts and to the top of the cell', () => {
+    const horizontal = (value: string) => ({ horizontal: { choice: { kind: 'align', value } } });
+    const vertical = (relativeFrom: string, choice: object) => ({ vertical: { relativeFrom, choice } });
+    for (const mode of [14, 15]) {
+      expect(['left', 'center', 'right'].map((value) => painted('btLr', mode, 'none', 0, 0, horizontal(value)).at[0])).toEqual([0, -20, -40]);
+      expect(['left', 'center', 'right'].map((value) => painted('tbRl', mode, 'none', 0, 0, horizontal(value)).at[0])).toEqual([100, 80, 60]);
+      for (const direction of ['btLr', 'tbRl']) {
+        expect(painted(direction, mode, 'none', 0, 0, vertical('margin', { kind: 'offset', valuePt: 20 })).at[1]).toBe(20);
+        expect(painted(direction, mode, 'none', 0, 0, vertical('page', { kind: 'offset', valuePt: 120 })).at[1]).toBe(120);
+        for (const value of ['top', 'center', 'bottom']) {
+          expect(painted(direction, mode, 'none', 0, 0, vertical('margin', { kind: 'align', value })).at[1]).toBe(0);
+        }
+      }
+      expect(painted('btLr', mode, 'none', 0, 0, vertical('line', { kind: 'offset', valuePt: 20 })).at[1]).toBe(140);
+      expect(painted('tbRl', mode, 'none', 0, 0, vertical('line', { kind: 'offset', valuePt: 20 })).at[1]).toBe(20);
+    }
   });
 });

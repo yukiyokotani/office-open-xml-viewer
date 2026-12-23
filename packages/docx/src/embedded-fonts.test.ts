@@ -233,9 +233,9 @@ describe('loadEmbeddedFonts (ECMA-376 §17.8.1 / §17.8.3)', () => {
   });
 
   it.each([
-    ['a Far East', 1 << 17, true, false],
-    ['an ordinary', 1, false, true],
-  ] as const)('carries the parsed class of %s face to grid allocation', async (_name, codePages, farEast, latinGrid) => {
+    ['a Far East', 1 << 17, true],
+    ['an ordinary', 1, false],
+  ] as const)('carries the parsed class of %s face to grid allocation', async (_name, codePages, farEast) => {
     installFontFaceSet();
     const loaded = await loadEmbeddedFonts(modelWith([{
       fontName: 'Classed Face', style: 'regular',
@@ -259,9 +259,10 @@ describe('loadEmbeddedFonts (ECMA-376 §17.8.1 / §17.8.3)', () => {
       layoutServices: { text: textService } as unknown as
         NonNullable<Parameters<typeof buildSegments>[1]['layoutServices']>,
     }) as LayoutTextSeg[];
-    // Latin whole-cell grid allocation needs an explicit non-Far-East class
+    // Latin whole-cell grid allocation needs a known class of either kind
     // (segment-builder.ts resolvedLatinGridCellAllocation).
-    expect(segment!.resolvedLatinGridCellAllocation).toBe(latinGrid);
+    expect(segment!.resolvedLatinGridCellAllocation).toBe(true);
+    expect(segment!.resolvedFarEastLineClass).toBe(farEast ? true : undefined);
   });
 
   it('does not lend a subset face line height to an uncovered fallback glyph', async () => {

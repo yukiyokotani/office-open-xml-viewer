@@ -26,20 +26,19 @@ import { chartFontFamily } from './fonts.js';
 import { CLASSIC_THREE_D_FAMILIES, MAX_CANVAS_LABEL_GRADIENT_STOPS, MAX_CANVAS_LABEL_PAINT_COMPONENTS } from './paint-limits.js';
 
 
-/** ECMA-376 §21.2.2.180: omission/false suppresses a label whose data-point value
- * is numerically greater than the effective value-axis maximum. This gate runs
- * after the shared axis planner has resolved authored and automatic bounds; it
- * never changes those bounds. For stacked charts the comparison remains the
- * point's authored value; the cumulative stack endpoint is layout geometry,
- * not the value represented by that label. */
-export function dataLabelWithinAxisMaximum(
+/** With `c:showDLblsOverMax` (ECMA-376 §21.2.2.180) set to 0, PowerPoint and
+ * Excel hide the label of a point above the axis maximum, PowerPoint also below
+ * the minimum. An absent element shows them (control exports). The value is the
+ * plotted one: the cumulative value of a stacked area, inferred for lines. */
+export function dataLabelWithinAxis(
   chart: Pick<ChartModel, 'showDataLabelsOverMax'>,
   plottedValue: number,
-  axisMaximum: number,
+  { min, max }: { min: number; max: number },
 ): boolean {
-  return chart.showDataLabelsOverMax === true
-    || !Number.isFinite(axisMaximum)
-    || plottedValue <= axisMaximum;
+  // Summed shares of a percent stack can end just above 100.
+  const slack = Math.max(Math.abs(min), Math.abs(max)) * 1e-9;
+  return chart.showDataLabelsOverMax !== false
+    || !(plottedValue > max + slack || plottedValue < min - slack);
 }
 
 
@@ -452,7 +451,10 @@ function drawBoundedDataLabelWithLegendKey(
   if (text && !richBlock) {
     lines = fitStyledDataLabelLines(
       source,
-      Math.max(0, placement.maxWidth - keyWidth - gap),
+      // Subtracting the key from the uncut width could round below the text.
+      sourceRotated.w === sourceWidth && placement.maxWidth >= sourceWidth
+        ? sourceTextWidth + insets.left + insets.right
+        : Math.max(0, placement.maxWidth - keyWidth - gap),
       placement.maxHeight,
       lineHeight,
       value => ctx.measureText(value).width,
@@ -575,7 +577,7 @@ export function drawCategoryDataLabels(
   cats: string[],
   n: number,
   xAt: (ci: number) => number,
-  yAt: (v: number) => number,
+  yAt: (value: number, ci: number) => number,
   plotted: (ci: number) => number,
   ph: number,
   ptToPx: number,
@@ -656,7 +658,7 @@ export function drawCategoryDataLabels(
       ? richFontFamilyForFace(labelFace)
       : fontFamily;
     drawDataLabelText(
-      ctx, xAt(ci), yAt(anchorValue), label, pos, fontSizePx, color, bold, labelFont,
+      ctx, xAt(ci), yAt(anchorValue, ci), label, pos, fontSizePx, color, bold, labelFont,
       markerGapAt?.(ci) ?? 0,
       bounds, ovr?.manualLayout,
       layoutReferenceRect,

@@ -269,6 +269,7 @@ mod serialization_tests {
         let document = Document {
             document_typography_settings: Some(DocumentTypographySettingsWire {
                 normal_style_font_size_pt: 11.0,
+                default_paragraph_style_id: None,
             }),
             ..Document::default()
         };
@@ -364,6 +365,10 @@ mod serialization_tests {
 #[serde(rename_all = "camelCase")]
 pub struct DocumentTypographySettingsWire {
     pub normal_style_font_size_pt: f64,
+    /// The style of a paragraph that names none: `w:default="1"` (ECMA-376
+    /// §17.7.4.17). Absent when the source states no style identities.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_paragraph_style_id: Option<String>,
 }
 
 #[derive(Serialize, Debug, Clone, Default)]
@@ -3348,6 +3353,11 @@ pub struct RubyGuideRunTypographyWire {
 #[serde(rename_all = "camelCase")]
 pub struct RubyTypographyWire {
     pub align: TypographyValueWire<String>,
+    /// The resolved size of the run that holds the `w:ruby`, for
+    /// `rightVertical` only: Word narrows that base by a share of it, not of
+    /// the base's own size.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_font_size_pt: Option<f64>,
     pub base_font_size_pt: TypographyValueWire<f64>,
     pub raise_pt: TypographyValueWire<f64>,
     pub language: TypographyValueWire<String>,

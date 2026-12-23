@@ -776,6 +776,9 @@ impl Reader<'_> {
             other => other.to_string(),
         };
         let mut model = ChartModel {
+            // ODF has no such attribute. Labels beyond the axis range are
+            // hidden as with an explicit 0 in OOXML; no control covers it.
+            show_data_labels_over_max: Some(false),
             chart_type,
             date1904: self.date1904,
             cat_axis_cross_between: if matches!(primary, "bar") {
@@ -1438,7 +1441,12 @@ impl Reader<'_> {
             if let Some(size) = get(&chain, "chart:chart:symbol-width").and_then(length_pt) {
                 series.marker_size = Some(size);
             }
-            if get(&chain, "chart:chart:interpolation").is_some_and(|i| i != "none") {
+            // §20.27 chart:interpolation. The `step-*` values are not drawn as
+            // steps yet: their points are joined by straight lines.
+            if matches!(
+                get(&chain, "chart:chart:interpolation"),
+                Some("cubic-spline" | "b-spline")
+            ) {
                 series.smooth = Some(true);
             }
             if let Some(offset) =
@@ -1581,7 +1589,8 @@ impl Reader<'_> {
                 model.stock_up_down_bars = Some(true);
             }
         }
-        model.show_data_labels = series_models.iter().any(|s| s.series_data_labels.is_some());
+        // `show_data_labels` stays false: it is the fallback of every series
+        // without labels, and ODF states labels per series.
         model.series = series_models;
         Ok(())
     }
@@ -1813,6 +1822,9 @@ mod tests {
         let labels = model.series[0].series_data_labels.as_ref().unwrap();
         assert!(labels.show_val);
         assert_eq!(labels.position.as_deref(), Some("outEnd"));
+        // The line has no labels of its own and must not inherit those of the bars.
+        assert!(model.series[1].series_data_labels.is_none());
+        assert!(!model.show_data_labels);
         assert!(model.plot_groups.is_none());
     }
 
@@ -2281,6 +2293,32 @@ mod tests {
             read_chart_document(&series(300), None, None).err(),
             Some(chart_limit("model size"))
         );
+    }
+
+    #[test]
+    fn only_spline_interpolations_are_curves() {
+        for (interpolation, smooth) in [
+            ("none", None),
+            ("cubic-spline", Some(true)),
+            ("b-spline", Some(true)),
+            ("step-start", None),
+            ("step-end", None),
+            ("step-center-x", None),
+            ("step-center-y", None),
+        ] {
+            let styles = format!(
+                r##"<style:style style:name="s" style:family="chart"><style:chart-properties chart:interpolation="{interpolation}"/></style:style>"##
+            );
+            for class in ["line", "scatter"] {
+                let body = format!(
+                    r##"<chart:chart chart:class="chart:{class}"><chart:plot-area><chart:series chart:style-name="s" chart:values-cell-range-address="local-table.B2:.B3"/></chart:plot-area>{LOCAL}</chart:chart>"##
+                );
+                let model = read_chart_document(&chart(&body, &styles), None, Some(&Fixed))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(model.series[0].smooth, smooth, "{class} {interpolation}");
+            }
+        }
     }
 
     #[test]

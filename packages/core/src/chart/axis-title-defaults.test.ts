@@ -13,9 +13,11 @@ interface TextCall {
 
 function recordingContext(): {
   ctx: CanvasRenderingContext2D; texts: TextCall[]; frameWidths: number[];
+  frameRects: number[][];
 } {
   const texts: TextCall[] = [];
   const frameWidths: number[] = [];
+  const frameRects: number[][] = [];
   const state: Record<string, unknown> = {
     font: '10px sans-serif',
     fillStyle: '#000',
@@ -33,7 +35,11 @@ function recordingContext(): {
       if (prop in state && typeof state[prop] !== 'function') return state[prop];
       switch (prop) {
         case 'measureText':
-          return (text: string) => ({ width: String(text).length * 7 });
+          // Line box of 1.2 em, as of common fonts.
+          return (text: string) => {
+            const px = Number.parseFloat(/([\d.]+)px/.exec(String(state.font))![1]);
+            return { width: String(text).length * 7, fontBoundingBoxAscent: 0.95 * px, fontBoundingBoxDescent: 0.25 * px };
+          };
         case 'fillText':
           return (text: string) => texts.push({
             text,
@@ -61,7 +67,8 @@ function recordingContext(): {
         case 'beginPath': case 'closePath': case 'fill': case 'stroke':
         case 'moveTo': case 'lineTo': case 'arc': case 'rect': case 'clip':
         case 'strokeRect':
-          return () => {
+          return (...rect: number[]) => {
+            if (state.strokeStyle === '#FF0000') frameRects.push(rect);
             if (state.strokeStyle === '#FF0000') frameWidths.push(Number(state.lineWidth));
           };
         case 'fillRect': case 'clearRect': case 'strokeText':
@@ -87,6 +94,7 @@ function recordingContext(): {
     ctx: new Proxy(state, handler) as unknown as CanvasRenderingContext2D,
     texts,
     frameWidths,
+    frameRects,
   };
 }
 
@@ -256,5 +264,34 @@ describe('filled title frames', () => {
       catAxisTitle: 'Category title', catAxisTitleStyle: frame, catAxisTitleFontSizeHpt: size,
     }), WIDE, 2);
     expect(frameWidths).toEqual([4]);
+  });
+
+  it('sizes the frame of a mixed title by its tallest run', () => {
+    const { ctx, frameRects } = recordingContext();
+    renderChart(ctx, model({
+      chartStyleRoles, title: 'Big small', titleStyle: frame, titleFontSizeHpt: 1000,
+      titleRichRuns: [{ text: 'Big', fontSizeHpt: 4000 }, { text: ' small' }],
+    }), WIDE, 1);
+    expect(frameRects[0]![3]).toBeCloseTo(40 * 1.2 + 3);
+  });
+
+  // PowerPoint control exports (chart-2332-titles): 3 pt beside the text, 1.5 pt
+  // above and below the line box of the font.
+  it.each([1, 2])('keeps the frame clear of the text at %i px per point', ptToPx => {
+    const { ctx, texts, frameRects } = recordingContext();
+    renderChart(ctx, model({
+      chartStyleRoles,
+      title: 'Chart title', titleStyle: frame, titleFontSizeHpt: 1000,
+      catAxisTitle: 'Category title', catAxisTitleStyle: frame, catAxisTitleFontSizeHpt: 1000,
+    }), WIDE, ptToPx);
+    expect(frameRects).toHaveLength(2);
+    for (const title of ['Chart title', 'Category title']) {
+      const call = texts.find(text => text.text === title)!;
+      ctx.font = call.font;
+      const width = ctx.measureText(title).width;
+      const rect = frameRects.find(([, , w]) => Math.abs(w - width - 6 * ptToPx) < 0.001);
+      expect(rect).toBeDefined();
+      expect(rect![3]).toBeCloseTo((12 + 3) * ptToPx);
+    }
   });
 });

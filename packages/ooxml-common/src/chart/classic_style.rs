@@ -358,6 +358,7 @@ pub(super) fn resolve_classic_surface_band_style_with_images(
         &band_indices,
         Some(&band_indices),
         true,
+        None,
     )?
     .remove("dataPoint3D")
 }
@@ -383,6 +384,7 @@ pub(super) fn resolve_classic_surface_wireframe_band_style_with_images(
         &band_indices,
         None,
         false,
+        None,
     )?
     .remove("dataPointWireframe")
 }
@@ -540,7 +542,7 @@ fn materialize_component(
         document.root_element(),
         resolver,
         Some(&colors),
-        Some("cycle"),
+        Some(&colors),
         image_resolver,
         ChartImageSource::Theme,
     )
@@ -798,6 +800,7 @@ pub(super) fn resolve_classic_chart_style_roles_with_images(
         series_formatting_indices,
         varying_point_formatting_indices,
         false,
+        None,
     )
 }
 
@@ -812,6 +815,7 @@ pub(super) fn resolve_classic_varying_point_roles_with_images(
     chart_font_size_hpt: Option<i32>,
     series_formatting_indices: &[usize],
     varying_point_formatting_indices: &[usize],
+    aggregate_index: Option<usize>,
 ) -> Option<BTreeMap<String, ChartExElementStyle>> {
     resolve_classic_chart_style_roles_selected(
         style,
@@ -821,9 +825,11 @@ pub(super) fn resolve_classic_varying_point_roles_with_images(
         series_formatting_indices,
         Some(varying_point_formatting_indices),
         true,
+        aggregate_index,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn resolve_classic_chart_style_roles_selected(
     style: u8,
     resolver: &dyn ColorResolver,
@@ -832,6 +838,7 @@ fn resolve_classic_chart_style_roles_selected(
     series_formatting_indices: &[usize],
     varying_point_formatting_indices: Option<&[usize]>,
     varying_roles_only: bool,
+    aggregate_index: Option<usize>,
 ) -> Option<BTreeMap<String, ChartExElementStyle>> {
     if !(1..=48).contains(&style) {
         return None;
@@ -875,7 +882,33 @@ fn resolve_classic_chart_style_roles_selected(
         let highest = indices.iter().copied().max().unwrap_or(0);
         resolve_scheme_recipe(recipe, indices, highest, resolver)
     };
-    let data_palette = |recipe| palette(recipe, point_indices);
+    // Once the aggregate slice of an of-pie chart repeats an accent, PowerPoint
+    // varies every set of six by the fade formula of `resolve_scheme_recipe`,
+    // in linear light and rounded down to a percent: set k of m gets
+    // -0.70 + 1.40 (k + 1) / (m + 1). Only m = 2 is measured (24 % shade, 23 %
+    // tint; PowerPoint export of a six-point chart); Word follows by extension.
+    // A host with its own repeated-set transform keeps it.
+    let of_pie_sets = aggregate_index
+        .map(|index| index / 6 + 1)
+        .filter(|sets| *sets > 1 && resolver.classic_pattern2_set_transform(1).is_none());
+    let data_palette = |recipe| match (recipe, of_pie_sets) {
+        (PaletteRecipe::Pattern(2), Some(sets)) => point_indices
+            .iter()
+            .map(|index| {
+                let percent = (140 * (index / 6 + 1)) as f64 / (sets + 1) as f64 - 70.0;
+                resolver
+                    .resolve_scheme_color(style_accent((index % 6) as u8 + 1, 1))
+                    .map(|accent| {
+                        crate::color::apply_signed_tint_or_shade(
+                            &accent,
+                            percent.floor() / 100.0,
+                            resolver.tint_mode(),
+                        )
+                    })
+            })
+            .collect(),
+        _ => palette(recipe, point_indices),
+    };
     let series_palette = |recipe| palette(recipe, series_indices);
     let mut roles = BTreeMap::new();
     let no_fill = || (ThemeTier::None, Vec::new());
@@ -1048,6 +1081,7 @@ fn resolve_classic_chart_style_roles_selected(
             resolver
                 .classic_pattern2_set_transform(*index / 6)
                 .is_none()
+                && of_pie_sets.is_none()
         })
         .collect::<Vec<_>>();
     let series_fallbacks = series_indices
@@ -1373,6 +1407,7 @@ mod tests {
             None,
             &[7],
             &point_indices,
+            None,
         )
         .expect("varying roles");
 

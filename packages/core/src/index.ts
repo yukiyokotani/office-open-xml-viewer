@@ -199,7 +199,7 @@ export {
 } from './fonts/vert-feature-aliases';
 export { farEastClassFromCharset, farEastClassFromCodePages, farEastFaceClass } from './fonts/far-east-class';
 export { measureWeightedAverageCharWidth, weightedAverageCharWidth } from './fonts/measured-face';
-export { fontDrawsText, fontFamilyOwningText, type OwningFamily } from './fonts/route-sentinels';
+export { fontDrawsText, fontFamilyOwningAscii, fontFamilyOwningText, type OwningFamily } from './fonts/route-sentinels';
 export { canvasFontFaceBox, fontBoxAmbiguous } from './fonts/face-box';
 export { canvasFontRouteFaces, canvasFontRouteWithLanguage, canvasFontString, createCanvasFontRoute, type CanvasFontRoute } from './fonts/canvas-route';
 // Size-proportional Canvas advances: a shorthand the host grid-fits at its own
@@ -889,6 +889,7 @@ export { loadNativeRouteSentinels } from './fonts/route-sentinels';
 export {
   createNamedFamilyOracle,
   measureNativeRouteNormalLines,
+  nativeFamilyDrawsFarEast,
   type NamedFamilyOracle,
   verifyNativeRouteNormalLines,
   type NativeRouteLineRequest,

@@ -14,6 +14,8 @@ import { collapsedRowSideRuleWidthsPt, widestSideRulesAlongMergePt, layoutTable,
 import { tableCellHorizontalSpacingInsets } from './table-columns.js';
 import { unmeasuredTableMemberDecision, type LogicalTableDecision, type TableMemberDecision } from './table-layout-decision.js';
 import { snapshotPlainData } from './plain-data.js';
+import { paragraphInSplitRow } from './paragraph.js';
+import { sourceKey } from './source-key.js';
 import {
   leadingCellOwnerCarrier,
   tableRowsElectCarriers,
@@ -53,6 +55,8 @@ export interface RetainedTableAcquisitionDependencies<State> {
   layoutServices(state: State): LayoutServices | undefined;
   /** DocxCompatProfile.paragraphBorderBoxSplitsOnEdgeChange of the document. */
   splitsChangedBorderBox(state: State): boolean;
+  /** DocxCompatProfile.rotatedTextSizesTable. Absent: false. */
+  rotatedTextSizesTable?(state: State): boolean;
   /** DocxCompatProfile.nestedTableHeaderRows is `repeat`. Absent: `once`. */
   nestedTablesRepeatHeaderRows?(state: State): boolean;
   /** WORD_REPEATED_HEADER_ROW_FIELD_COPY: `state` with the page-number facts
@@ -65,7 +69,8 @@ export interface RetainedTableAcquisitionDependencies<State> {
     verticalMode: TableCellVerticalMode | undefined,
     /** layoutInCellAnchorCellHeightPt: the content height of the cell box
      * its layoutInCell anchors align in; null where the cell has none. */
-    anchorCellMinimumHeightPt?: number | null): State;
+    anchorCellMinimumHeightPt?: number | null,
+    exactRow?: boolean): State;
   acquireParagraph(
     state: State,
     paragraph: ParagraphLayoutSource,
@@ -429,8 +434,8 @@ function placementDependsOnPage(placement: ParagraphLayout['lines'][number]['pla
 
 /** The largest page dimension Word can author (MS-DOC 2.6.4 sprmSXaPage /
  * sprmSYaPage: at most 31680 twips = 1584pt). A rotated line can never be
- * longer than a page, so this bound serves only as the unconstrained line
- * length for measuring a rotated cell's natural line extent. */
+ * longer than a page, so this bound is the line length of rotated text that
+ * nothing wraps yet. */
 const MAXIMUM_ROTATED_LINE_LENGTH_PT = 1584;
 const ROTATED_LINE_LENGTH_EPSILON_PT = 0.01;
 
@@ -445,12 +450,14 @@ interface RotatedCellAcquisition {
 
 type TableCellLayoutInput = TableLayoutInput['rows'][number]['cells'][number];
 
-/** Each retained table's rotated cell acquisitions by cell id, so a
+/** Each retained table's rotated cell acquisitions by cell source, so a
  * page-local fragment or owner segment of the table can acquire their lines
  * again at its own length (layoutTableFragment). Keyed by the acquisition's
  * retained input; a projection with its own input (an owner segment) shares
- * them through shareRotatedCellReacquisition. Cell ids survive the
- * per-occurrence cell copies pagination makes. Same-realm only: the closures
+ * them through shareRotatedCellReacquisition. The source survives the
+ * per-occurrence cell copies pagination makes and the parts of a row broken
+ * across pages, whose cells have ids of their own
+ * (WORD_ROTATED_CELL_BROKEN_ROW). Same-realm only: the closures
  * re-enter this acquisition's paragraph services. */
 const rotatedCellReacquisitions = new WeakMap<TableLayoutInput, ReadonlyMap<string, RotatedCellAcquisition>>();
 
@@ -463,21 +470,18 @@ export function shareRotatedCellReacquisition(
   const sources = (Array.isArray(from) ? from : [from]) as readonly TableLayoutInput[];
   const shared = new Map<string, RotatedCellAcquisition>();
   for (const source of sources) {
-    rotatedCellReacquisitions.get(source)?.forEach((rotated, cellId) => shared.set(cellId, rotated));
+    rotatedCellReacquisitions.get(source)?.forEach((rotated, key) => shared.set(key, rotated));
   }
   if (shared.size > 0) rotatedCellReacquisitions.set(to, shared);
 }
 
 /**
- * A rotated cell's lines run along its final height. When other cells or a
- * merge make that height larger than the acquired line length, acquire the
- * lines again at the final length so paragraph alignment uses it; the row
- * requirement stays the natural length, so row heights cannot change. The
- * final length excludes the cell's collapsed rules
- * (WORD_COLLAPSED_BORDER_ROW_TRACK_FOOTPRINT), which only an exact row's
- * authored line length did not already leave out: that fixed row is
- * re-acquired shorter as well. Those rules depend on the rows laid out
- * together, so a page-local fragment resolves them again.
+ * A rotated cell's lines run along its final height, which the other cells,
+ * the authored height and vertical merges decide: acquire the lines again at
+ * that length. The cell's height requirement stays, so row heights cannot
+ * change. The final length excludes the cell's collapsed rules
+ * (WORD_COLLAPSED_BORDER_ROW_TRACK_FOOTPRINT). Those rules depend on the rows
+ * laid out together, so a page-local fragment resolves them again.
  */
 function relayoutRotatedCellLines(
   input: TableLayoutInput,
@@ -496,7 +500,8 @@ function relayoutRotatedCellLines(
     const rotated = rotatedOf(cell);
     const laidOut = layout.rows[rowIndex]?.cells[cellIndex];
     const current = cell.verticalText;
-    if (!rotated || !laidOut || !current) return;
+    // A later part of a broken row holds none of the text.
+    if (!rotated || !laidOut || !current || cell.blocks.length === 0) return;
     ruleInsets ??= tableRowRuleInsetsPt(input);
     const reachesTableBottom =
       laidOut.flowBounds.yPt + laidOut.flowBounds.heightPt >= tableBottomPt - ROTATED_LINE_LENGTH_EPSILON_PT;
@@ -506,13 +511,15 @@ function relayoutRotatedCellLines(
         - (ruleInsets.top[rowIndex] ?? 0)
         - (reachesTableBottom ? ruleInsets.bottom[input.rows.length - 1] ?? 0 : 0),
     );
-    const exact = row.heightRule === 'exact';
+    const mayShorten = row.heightRule === 'exact' || current.lineLengthPt > current.requiredLineLengthPt;
     if (
       finalLengthPt > current.lineLengthPt + ROTATED_LINE_LENGTH_EPSILON_PT
-      || (exact && finalLengthPt < current.lineLengthPt - ROTATED_LINE_LENGTH_EPSILON_PT)
+      || (mayShorten && finalLengthPt < current.lineLengthPt - ROTATED_LINE_LENGTH_EPSILON_PT)
     ) {
+      const blocks = rotated.reacquire(finalLengthPt, fieldPageOf?.(rowIndex));
       replacements.set(`${rowIndex}:${cellIndex}`, {
-        blocks: rotated.reacquire(finalLengthPt, fieldPageOf?.(rowIndex)),
+        blocks: cell.splitRowFragment ? blocks.map((block) => (block.layout.kind === 'paragraph'
+          ? { ...block, layout: paragraphInSplitRow(block.layout) } : block)) : blocks,
         verticalText: { ...current, lineLengthPt: finalLengthPt },
       });
     }
@@ -554,7 +561,7 @@ export function layoutTableFragment(
     laidOut,
     placement,
     services,
-    (cell) => rotated.get(cell.id),
+    (cell) => rotated.get(sourceKey(cell.source)),
     'TableFragment.input',
     fieldPageOf,
   ).laidOut;
@@ -587,7 +594,7 @@ export function verticalCellMode(
  * natural placement span (independent of its alignment on that line) plus the
  * paragraph's side indents and, on the first line, a positive first-line
  * indent. The line box advance is also a minimum along the rotated
- * row axis, even when a glyph is narrower; see WORD_ROTATED_CELL_AUTO_ROW_WRAP.
+ * row axis, even when a glyph is narrower.
  * The unconstrained extent is an upper bound on the row height needed to fit
  * the rotated content; it is not the auto-row minimum.
  */
@@ -631,9 +638,9 @@ function naturalLineExtentPt(
 
 /** Find the shortest rotated line axis that fits all resulting columns within
  * the physical cell width. ECMA-376 §17.4.72 rotates the text frame and
- * §17.4.80 lets auto/atLeast rows grow to fit their content. The
- * compatibility observation and its tested bounds are registered as
- * WORD_ROTATED_CELL_AUTO_ROW_WRAP in table-compatibility.ts.
+ * §17.4.80 lets auto/atLeast rows grow to fit their content. This is the line
+ * length for readers outside WORD_ROTATED_CELL_AUTO_ROW_HEIGHT
+ * (DocxCompatProfile.rotatedTextSizesTable).
  *
  * Most cells need only the narrowest and unconstrained acquisitions. Search
  * only when the narrowest columns overflow the cell width; bisection is
@@ -659,6 +666,20 @@ function fittingRotatedLineLengthPt(
     else lowerPt = middlePt;
   }
   return upperPt;
+}
+
+/** WORD_ROTATED_CELL_AUTO_ROW_HEIGHT: the content height the rotated cells of an
+ * auto or atLeast row ask for. Their text wraps along whatever height the row
+ * has, so they need no more than the least first line of the row's cells. */
+function rotatedCellHeightRequirementPt(cells: TableLayoutInput['rows'][number]['cells']): number {
+  let leastLinePt = Number.POSITIVE_INFINITY;
+  for (const { blocks } of cells) {
+    const first = blocks[0]?.layout;
+    const linePt = first?.kind === 'paragraph'
+      ? first.lines[0]?.advancePt ?? first.paragraphMark?.bounds.heightPt : undefined;
+    if (linePt !== undefined) leastLinePt = Math.min(leastLinePt, linePt);
+  }
+  return Number.isFinite(leastLinePt) ? leastLinePt : 0;
 }
 
 /** eaVert keeps East Asian clusters upright inside the rotated frame, as the
@@ -832,7 +853,8 @@ export function acquireRetainedTable<State>(
                 - (formatMargins.left + formatMargins.right) - cellBorderInsetsPt,
             ),
             createCellState: (state, width, sourceCell) =>
-              dependencies.createCellState(state, width, sourceCell, verticalMode, anchorCellContentHeightPt),
+              dependencies.createCellState(state, width, sourceCell, verticalMode, anchorCellContentHeightPt,
+                rowFormat?.height?.rule === 'exact'),
             acquireParagraph: (
               cellState,
               paragraph,
@@ -902,27 +924,25 @@ export function acquireRetainedTable<State>(
         const rowRule = rowFormat?.height?.rule ?? 'auto';
         // ECMA-376 §17.4.80 (trHeight): only exact and atLeast give @val a
         // meaning; an explicit auto row ignores it and sizes to its content
-        // (as the row track does, see semanticRowFloor in table.ts), so it is
-        // no floor on the rotated line length either. The rule arrives
-        // normalized; see WORD_OMITTED_ROW_HEIGHT_RULE_AT_LEAST.
+        // (as the row track does, see semanticRowFloor in table.ts). The rule
+        // arrives normalized; see WORD_OMITTED_ROW_HEIGHT_RULE_AT_LEAST.
         const rowHeightPt = rowRule === 'auto' ? 0 : rowFormat?.height?.valuePt ?? 0;
         const authoredLengthPt = Math.max(0, rowHeightPt - formatMargins.top - formatMargins.bottom);
-        const minimumLengthPt = rowRule === 'exact'
-          ? authoredLengthPt
-          : Math.max(
-              authoredLengthPt,
-              naturalLineExtentPt(acquireAt(0), cell.content),
-            );
-        const lineLengthPt = rowRule === 'exact'
-          ? authoredLengthPt
-          : fittingRotatedLineLengthPt(
-              minimumLengthPt,
+        const textSizesRow = rowRule !== 'exact' && dependencies.rotatedTextSizesTable?.(outerState) === true;
+        // The row's final height is the line length (relayoutRotatedCellLines);
+        // an auto row starts from unwrapped lines.
+        const lineLengthPt = textSizesRow
+          ? fittingRotatedLineLengthPt(
+              Math.max(authoredLengthPt, naturalLineExtentPt(acquireAt(0), cell.content)),
               physicalContentWidthPt,
               (lengthPt) => cellBlocks(acquireAt(lengthPt)),
               () => naturalLineExtentPt(acquireAt(MAXIMUM_ROTATED_LINE_LENGTH_PT), cell.content),
-            );
+            )
+          : authoredLengthPt > 0 || rowRule === 'exact' ? authoredLengthPt : MAXIMUM_ROTATED_LINE_LENGTH_PT;
         acquired = orientRotatedCellBlocks(acquireAt(lineLengthPt), verticalMode);
-        verticalText = { mode: verticalMode, lineLengthPt, requiredLineLengthPt: lineLengthPt };
+        verticalText = {
+          mode: verticalMode, lineLengthPt, requiredLineLengthPt: textSizesRow ? lineLengthPt : authoredLengthPt,
+        };
         rotatedCells.push({
           rowIndex,
           cellIndex,
@@ -1019,7 +1039,13 @@ export function acquireRetainedTable<State>(
       // algorithm. End alignment uses each row's first margin; leading alignment
       // keeps the first-row anchor even when subsequent margins differ.
       indentPt: member.rowTranslationsPt[rowIndex] ?? tableIndentPt,
-      cells,
+      cells: heightRule === 'exact' ? cells : cells.map((cell) => cell.verticalText ? {
+        ...cell,
+        verticalText: {
+          ...cell.verticalText,
+          requiredLineLengthPt: Math.max(cell.verticalText.requiredLineLengthPt, rotatedCellHeightRequirementPt(cells)),
+        },
+      } : cell),
       // `word-nested-table-header-rows-once`: the header rows of a table in
       // a table cell are ordinary rows of it.
       repeatedHeader: (owner.kind !== 'cell' || dependencies.nestedTablesRepeatHeaderRows?.(outerState) === true)
@@ -1064,7 +1090,7 @@ export function acquireRetainedTable<State>(
   );
   if (rotatedCells.length > 0) {
     rotatedCellReacquisitions.set(finalInput, new Map(rotatedCells.map((rotated) => [
-      input.rows[rotated.rowIndex]!.cells[rotated.cellIndex]!.id,
+      sourceKey(input.rows[rotated.rowIndex]!.cells[rotated.cellIndex]!.source),
       rotated,
     ])));
   }

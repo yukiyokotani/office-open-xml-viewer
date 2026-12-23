@@ -291,8 +291,13 @@ impl Properties {
     /// `Some((author index, raw DTTM))` when the text is an insertion
     /// revision (MS-DOC 2.6.1 sprmCFRMarkIns).
     pub(in crate::doc) fn direct_insertion(&self) -> Option<(Option<u16>, Option<u32>)> {
-        (self.insertion.inserted == Some(true))
+        (self.insertion.marked == Some(true))
             .then_some((self.insertion.author, self.insertion.date))
+    }
+
+    /// [`Self::direct_insertion`] for a deletion revision (sprmCFRMarkDel).
+    pub(in crate::doc) fn direct_deletion(&self) -> Option<(Option<u16>, Option<u32>)> {
+        (self.deletion.marked == Some(true)).then_some((self.deletion.author, self.deletion.date))
     }
 
     pub(in crate::doc) fn direct_vanish(&self) -> bool {
@@ -1088,8 +1093,11 @@ mod tests {
     #[test]
     fn numeric_and_color_boundaries() {
         for (code, operand, key, expected) in [
-            (0x4a43, 2u16, "fontSize", 1.0),
+            (0x4a43, 0u16, "fontSize", 0.5),
+            (0x4a43, 1, "fontSize", 0.5),
+            (0x4a43, 2, "fontSize", 1.0),
             (0x4a43, 3276, "fontSize", 1638.0),
+            (0x4a43, 6000, "fontSize", 1638.0),
             (0x4a61, 0, "fontSizeCs", 0.0),
             (0x4a61, 3276, "fontSizeCs", 1638.0),
             (0x8840, i16::MIN as u16, "charSpacing", -1638.4),
@@ -1114,7 +1122,7 @@ mod tests {
             (&serde_json::Value::Null, &true.into())
         );
         assert!(Properties::default()
-            .apply(0x4a43, &0u16.to_le_bytes(), &Properties::default())
+            .apply(0x4a61, &3277u16.to_le_bytes(), &Properties::default())
             .is_err());
     }
 
@@ -1329,6 +1337,24 @@ mod tests {
                 .start_file("word/document.xml", SimpleFileOptions::default())
                 .unwrap();
             archive.write_all(document_xml.as_bytes()).unwrap();
+            // DOC has no run defaults to leave out; a DOCX without
+            // w:rPrDefault would be kerned.
+            archive
+                .start_file("word/_rels/document.xml.rels", SimpleFileOptions::default())
+                .unwrap();
+            archive
+                .write_all(
+                    br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
+                )
+                .unwrap();
+            archive
+                .start_file("word/styles.xml", SimpleFileOptions::default())
+                .unwrap();
+            archive
+                .write_all(
+                    br#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault/></w:docDefaults></w:styles>"#,
+                )
+                .unwrap();
             archive.finish().unwrap();
         }
         let parsed: serde_json::Value =

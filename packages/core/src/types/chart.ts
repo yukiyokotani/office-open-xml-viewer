@@ -245,9 +245,9 @@ export interface ChartSeries {
   /**
    * `<c:ser><c:smooth val>` (ECMA-376 §21.2.2.194) — line/area series flag
    * requesting a smoothed (spline) curve through the points instead of straight
-   * segments. Only consulted for the line and area families (scatter carries its
-   * smoothing in `ChartModel.scatterStyle`). null/undefined/false = straight
-   * polyline (the default; byte-stable for series that never set it).
+   * segments. false = straight. null/undefined = straight, or for a scatter
+   * series what `ChartModel.scatterStyle` says. The OOXML parser sets true for a
+   * line or scatter series without the element, as Office draws it.
    */
   smooth?: boolean | null;
   /**
@@ -1270,6 +1270,9 @@ export interface ChartModel {
    */
   catAxisMin?: number | null;
   catAxisMax?: number | null;
+  /** `<c:title><c:overlay>` of the chart title (ECMA-376 §21.2.2.132): the title
+   *  is painted over the plot and takes no room of the automatic layout. */
+  titleOverlay?: boolean | null;
   /**
    * `<c:title><c:layout><c:manualLayout>` (ECMA-376 §21.2.2.27) absolute
    * placement for the chart title.
@@ -1291,7 +1294,7 @@ export interface ChartModel {
   /**
    * `<c:scatterChart><c:scatterStyle val>` (ECMA-376 §21.2.2.42). Drives
    * whether scatter charts connect points with lines and whether those
-   * lines are smoothed. Values: "marker" (markers only — Excel default
+   * lines are smoothed in a series that has no `smooth` of its own. Values: "marker" (markers only — Excel default
    * "Scatter"), "line" / "lineMarker" (straight segments), "smooth" /
    * "smoothMarker" (cubic Bézier through points), "lineNoMarker",
    * "smoothNoMarker". null = renderer default ("marker"). Only consulted
@@ -1339,6 +1342,10 @@ export interface ChartModel {
    * category labels and value-axis tick labels. Omitted/false ⇒ 1900 system.
    * Note: per §21.2.2.38 the element's `val` defaults to true when present but
    * the attribute is omitted, so `<c:date1904/>` alone means date1904=true.
+   * Word and PowerPoint read an absent element as 1904 too (measured on date
+   * axes only), except in files of Office 2007.
+   * An xlsx chart carries the date system of its workbook instead: Excel
+   * ignores the element.
    */
   date1904?: boolean;
   /**
@@ -1376,9 +1383,10 @@ export interface ChartModel {
    */
   dispBlanksAs?: string | null;
   /**
-   * `<c:chart><c:showDLblsOverMax>` (ECMA-376 §21.2.2.180). When true,
-   * labels whose plotted value exceeds the effective value-axis maximum remain
-   * visible. A missing element or explicit false suppresses those labels.
+   * `<c:chart><c:showDLblsOverMax>` (ECMA-376 §21.2.2.180). False
+   * hides the labels that stand beyond the range of the value axis, on either
+   * side. Absent means true, except in files of Office 2007, for which the
+   * parsers state false, and in 3-D charts.
    */
   showDataLabelsOverMax?: boolean | null;
   // ── Axis scale model (CH6) ───────────────────────────────────────────────
@@ -1608,9 +1616,13 @@ export interface ChartModel {
    * renderer then falls back to its own `CHART_PALETTE`.
    */
   chartexAccents?: string[] | null;
-  /** Total color set resolved from the linked Chart Colors part. */
+  /**
+   * Colors of the automatically colored objects, resolved from the linked
+   * Chart Colors part with its method already applied: an object takes the
+   * entry at its index modulo the length.
+   */
   chartexColorPalette?: Array<string | null> | null;
-  /** `<cs:colorStyle meth>`; unknown methods have `cycle` semantics. */
+  /** Authored `<cs:colorStyle meth>`, already applied to `chartexColorPalette`. */
   chartexColorStyleMethod?: string | null;
   /**
    * Bounded effective paint recipes for every paint-bearing linked Chart

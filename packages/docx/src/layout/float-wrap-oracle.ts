@@ -2,6 +2,7 @@ import {
   prepareFloatWrap,
   computePreparedLineFloatWindow,
   classifyClearBreak,
+  pictureStripEnd,
   skipPastTopAndBottom,
   type ClearBreakQuery,
   type ClearBreakAction,
@@ -13,6 +14,9 @@ import {
 
 export interface WrapOracle {
   readonly hasExclusions?: boolean;
+  /** Every wrapped object is a drawing that states the least gap a line may
+   * start in (WORD_SQUARE_WRAP_GAP): a paragraph mark asks for nothing more. */
+  readonly statesLeastGaps?: boolean;
   lineWindow(input: {
     readonly topYPt: number;
     readonly minimumStartWidthPt: number;
@@ -30,6 +34,8 @@ export interface WrapOracle {
     readonly admitsWindow?: LineWindowAdmission;
     /** Events and stop line that admission test needs (LineSweepHints). */
     readonly sweepHints?: LineSweepHints;
+    /** LineFloatReference.keepsHead of this line. */
+    readonly keepsHead?: boolean;
   }): {
     readonly topYPt: number;
     readonly xOffsetPt: number;
@@ -46,6 +52,9 @@ export interface WrapOracle {
   /** What a clearing text-wrapping break does on its own line
    *  (`classifyClearBreak`). Absent: the boundary has no objects. */
   clearBreak?(query: ClearBreakQuery): ClearBreakAction;
+  /** `pictureStripEnd` in the column band of `lineWindow`. */
+  stripEnd?(topYPt: number, heightPt: number, nextTopYPt: number, nextHeightPt: number,
+    columnXPt: number, columnWidthPt: number): number | null;
 }
 
 /** Adapt immutable scale-1 exclusion geometry to the paragraph placement
@@ -58,6 +67,8 @@ export function createFloatWrapOracle(
   const prepared = prepareFloatWrap(activeFloats);
   return {
     hasExclusions: activeFloats.length > 0,
+    statesLeastGaps: activeFloats.every((float) => float.mode === 'topAndBottom'
+      || (float.leastBoundedGapPt !== undefined && float.bandStartInclusive !== true)),
     lineWindow: ({
       topYPt,
       minimumStartWidthPt,
@@ -69,7 +80,13 @@ export function createFloatWrapOracle(
       columnWidthPt,
       admitsWindow,
       sweepHints,
+      keepsHead,
     }) => {
+      const lineReference = reference ?? {
+        xLeftPt: paragraphXPt,
+        xRightPt: paragraphXPt + maximumWidthPt,
+        readingDirection: 'ltr' as const,
+      };
       const window = computePreparedLineFloatWindow(
         topYPt,
         minimumStartWidthPt,
@@ -79,11 +96,7 @@ export function createFloatWrapOracle(
         prepared,
         columnXPt,
         columnXPt + columnWidthPt,
-        reference ?? {
-          xLeftPt: paragraphXPt,
-          xRightPt: paragraphXPt + maximumWidthPt,
-          readingDirection: 'ltr',
-        },
+        keepsHead ? { ...lineReference, keepsHead } : lineReference,
         squareMinimumStartWidthPt ?? minimumStartWidthPt,
         admitsWindow,
         sweepHints,
@@ -101,5 +114,8 @@ export function createFloatWrapOracle(
       xRightPt: query.breakLineXPt + query.breakLineWidthPt,
       readingDirection: 'ltr',
     }),
+    stripEnd: (topYPt, heightPt, nextTopYPt, nextHeightPt, columnXPt, columnWidthPt) => pictureStripEnd(
+      prepared, topYPt, heightPt, nextTopYPt, nextHeightPt, columnXPt, columnXPt + columnWidthPt,
+      reference ?? { xLeftPt: columnXPt, xRightPt: columnXPt + columnWidthPt, readingDirection: 'ltr' }),
   };
 }

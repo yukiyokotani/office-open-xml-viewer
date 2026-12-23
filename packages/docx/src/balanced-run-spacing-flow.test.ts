@@ -62,7 +62,26 @@ async function firstColumnPt(direction: string, balanced: boolean): Promise<numb
 }
 
 describe('WORD_BALANCED_RUN_SPACING_DOUBLE_WIDTH in turned table cells', () => {
-  it.each(['tbRl', 'btLr', 'tbRlV'])('sizes an AutoFit column of a %s cell with single spacing', async (direction) => {
+  it.each(['tbRl', 'btLr', 'tbRlV'])('doubles the spacing of a %s cell', (direction) => {
+    // Four 20pt ideographs with 2pt of spacing, twice after each: 96pt
+    // fit only the higher row.
+    const lineTexts = (heightPt: number) => {
+      const row = table(direction).replace('<w:tr>', `<w:tr><w:trPr><w:trHeight w:val="${heightPt * 20}" w:hRule="exact"/></w:trPr>`);
+      const doc = parsed(row, true);
+      const layout = layoutDocument(doc, createLayoutServices(doc, {
+        measureContext: makeRecordingCanvas().canvas.getContext('2d') as CanvasRenderingContext2D,
+      }), { currentDateMs: 0 });
+      const node = layout.pages[0]!.layers.body.find((entry) => entry.kind === 'table');
+      if (!node || node.kind !== 'table') throw new Error('Expected table');
+      const block = node.rows[0]!.cells[0]!.blocks[0]!.layout;
+      if (block.kind !== 'paragraph') throw new Error('Expected a paragraph');
+      return block.lines.map((line) => line.placements.map((item) => item.kind === 'text' ? item.text : '').join(''));
+    };
+    expect(lineTexts(95)).toEqual(['永永永', '永']);
+    expect(lineTexts(97)).toEqual(['永永永永']);
+  });
+
+  it.each(['tbRl', 'btLr', 'tbRlV'])('sizes an AutoFit column of a %s cell without its spacing', async (direction) => {
     expect(await firstColumnPt(direction, true)).toBeCloseTo(await firstColumnPt(direction, false), 6);
   });
 
