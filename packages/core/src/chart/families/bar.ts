@@ -103,6 +103,7 @@ import { categorySlotFraction, categorySlots, scatterUsesCategoryAxis } from '..
 import {
   categoryLabelRoomPx, categoryLabelSkip, flatLabelsBreak, planCategoryLabels, sideCategoryLabelSkip, wrapCategoryLabel,
 } from '../shared/category-label-plan.js';
+import { drawSideCategoryLevels, planSideCategoryLevels, type SideCategoryLevels } from '../shared/side-category-levels.js';
 import { DATE_TICK_IS_NUMERIC, chartCategories, chartCategoriesNumeric, selectedCategoriesNumeric, sharedCategoriesNumeric } from '../category-spacing.js';
 import { applyDecorationLineStyle, chartStyleRoleLine, chartStyleRoleErrorBar, chartStyleRoleLeaderLine, drawDropLineEnvelopes } from '../shared/style-roles.js';
 import { drawLineGroupDecorations, axisCrossingValue, categoryAxisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
@@ -481,12 +482,16 @@ function* paintBarChart(
   const valLabelGapPx = (fontPx: number): number => tickLabelGapPx(
     valLabelBox, fontPx, isH ? 'below' : 'beside', ptToPx, chartExValueTickLabelOffsetPx(ptToPx),
   );
-  const categoryLevels = !isH
-    && !chartHasDataTable(chart)
+  const allCategoryLevels = !chartHasDataTable(chart)
     && chart.catAxisNoMultiLevelLabels !== true
     && (primaryCategoryChart.categoryLevels?.length ?? 0) > 1
     ? primaryCategoryChart.categoryLevels!
     : null;
+  const categoryLevels = isH ? null : allCategoryLevels;
+  const sideLevelsAt = (fontPx: number, slotPx: number): SideCategoryLevels | null =>
+    isH && allCategoryLevels ? planSideCategoryLevels(
+      ctx, allCategoryLevels, n, slotPx, axisLabelLineHeightPx(fontPx), catLabelGapPx(fontPx), w / 4,
+    ) : null;
   // Extra height authored breaks add to one outer category level (its labels
   // are elided, never width-wrapped, so only authored breaks add lines).
   const outerCategoryLevelExtraH = (levelIndex: number, fontPx: number): number =>
@@ -644,15 +649,16 @@ function* paintBarChart(
         measureAuthoredTextWidth(ctx, categoryLabelAt(categoryIndex).text),
       );
     }
+    const outerLevelsW = sideLevelsAt(measuredHorizontalCatTickFontPx, basePlotHeight / slots.count)?.widthPx ?? 0;
     ctx.restore();
-    horizontalCategoryLabelBandW = horizontalCategoryLabelTextW + categoryLabelOffsetPx(
+    horizontalCategoryLabelBandW = horizontalCategoryLabelTextW + outerLevelsW + categoryLabelOffsetPx(
       chart.catAxisFontSizeHpt != null
         ? valueTickLabelGapPx(measuredHorizontalCatTickFontPx)
         : 4,
       chart.catAxisLabelOffsetPercent,
     ) + AXIS_OUTER_TEXT_MARGIN_PT * ptToPx;
     automaticHorizontalCategoryLabelBandW = tickLabelBandPx(
-      catLabelGapPx(measuredHorizontalCatTickFontPx), horizontalCategoryLabelTextW, ptToPx,
+      catLabelGapPx(measuredHorizontalCatTickFontPx), horizontalCategoryLabelTextW + outerLevelsW, ptToPx,
     );
   }
   const catTitleBandW = isH && axisTitles && axisTitles.cat > 0 ? axisTitleBandPx(axisTitles.cat, ptToPx) : 0;
@@ -1718,13 +1724,14 @@ function* paintBarChart(
     ? primaryCatAxisY + (Math.abs(primaryCatAxisY - (py0 + ph)) < 0.01 ? interiorCategoryOverflowH : 0)
     : py0 + ph + attachedBottomBandH + interiorCategoryOverflowH;
   const catMajorTickSkip = Math.max(1, Math.floor(chart.catAxisTickMarkSkip ?? 1));
-  const multiLevelBoundariesOwnMajorTicks = !isH
-    && categoryLevels != null
+  const categoryLabelAxisX = px0 + (categoryLabelsRight ? pw : categoryLabelsInside * pw) + categoryLabelShift;
+  const multiLevelBoundariesOwnMajorTicks = allCategoryLevels != null
+    && primaryLabelsVisible
     && dateAxisPlan == null
     && slots.count === n
     && !chart.catAxisLineHidden
     && isCrossBetween(chart)
-    && Math.abs(categoryLabelAxisY - primaryCatAxisY) < 0.01;
+    && Math.abs(isH ? categoryLabelAxisX - primaryCatAxisX : categoryLabelAxisY - primaryCatAxisY) < 0.01;
   // Axis rules + tick marks are drawn AFTER the bars/line (see `drawAxesOnTop`
   // below) so the bars don't paint over the category baseline — PowerPoint
   // keeps the axis line crisp on top of the columns.
@@ -2759,12 +2766,13 @@ function* paintBarChart(
     const horizLabelAxisX = px0 + categoryLabelsInside * pw + (categoryLabelsRight ? 0 : categoryLabelShift);
     // The margin at the edge of the chart is spare for labels wider than estimated
     // and beside an authored plot.
-    const horizLabelMaxPx = categoryLabelsRight
+    const sideLevels = sideLevelsAt(drawnCatTickFontPx, catGap);
+    const horizLabelMaxPx = (categoryLabelsRight
       ? x + w - legRightW - gap - (px0 + pw) - categoryLabelShift
         - (categoryTitleRight && catTitleBandW > 0 ? catTitleBandW + (OFFICE_AXIS_PT.titleEdge - OFFICE_AXIS_PT.title) * ptToPx : 0)
       : pair && !pair.second && axisPairPitchPx(pair.own.sides.left, pair.other.sides.left, ptToPx) > 0
         ? pair.own.sides.left.band! - gap
-        : horizLabelAxisX - gap - (x + legLeftW + catTitleBandW);
+        : horizLabelAxisX - gap - (x + legLeftW + catTitleBandW)) - (sideLevels?.widthPx ?? 0);
     // `<c:catAx><c:txPr><a:bodyPr rot>` rotates the column labels (0 = flat).
     const rotRad = catLabelRotation;
     const labelEntries = dateAxisPlan
@@ -2822,7 +2830,8 @@ function* paintBarChart(
         const ly = entry.fraction != null
           ? py0 + entry.fraction * ph
           : categoryStart(entry.categoryIndex, true) + catGap / 2;
-        const boxStart = categoryLabelsRight ? px0 + pw + categoryLabelShift + gap : x + legLeftW + catTitleBandW + tickLabelBandPx(0, 0, ptToPx);
+        const boxStart = categoryLabelsRight ? categoryLabelAxisX + gap
+          : x + legLeftW + catTitleBandW + tickLabelBandPx(0, sideLevels?.widthPx ?? 0, ptToPx);
         const boxEnd = horizLabelAxisX - gap;
         // Labels on the right start beside the axis; a PowerPoint control
         // export shows it with `lblAlgn="ctr"`, no control covers `r`.
@@ -2837,6 +2846,29 @@ function* paintBarChart(
           lx, ly, alignment === 'l' ? 'left' : 'right', axisLabelLineHeightPx(drawnCatTickFontPx),
         );
       }
+    }
+
+    if (sideLevels) {
+      const side = categoryLabelsRight ? 1 : -1;
+      const tickInPx = multiLevelBoundariesOwnMajorTicks ? categoryTickInwardExtentPx(
+        chart.catAxisMajorTickMark, 'major', catLineW, ptToPx, catLabelAscentPx,
+      ) : 0;
+      ctx.strokeStyle = catLineColor;
+      ctx.lineWidth = catLineW;
+      ctx.setLineDash([]);
+      drawSideCategoryLevels(
+        ctx, sideLevels, n,
+        categoryLabelAxisX + side * (gap + Math.max(0, Math.min(horizontalCategoryLabelTextW, horizLabelMaxPx))),
+        categoryLabelsRight,
+        boundary => {
+          const fraction = (slots.before + boundary) / slots.count;
+          return py0 + (catRev ? fraction : 1 - fraction) * ph;
+        },
+        axisLabelLineHeightPx(drawnCatTickFontPx), gap,
+        chart.catAxisLineHidden ? null : {
+          startX: boundary => categoryLabelAxisX - side * (boundary % catMajorTickSkip === 0 ? tickInPx : 0),
+        },
+      );
     }
 
     if (!isH && categoryLevels) {
