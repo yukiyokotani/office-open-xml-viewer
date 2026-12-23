@@ -436,6 +436,13 @@ function axisTitleRunPx(across: number, size: number): number {
   return across > 1e-6 ? size / 3 / across : Infinity;
 }
 
+/** Longest run of an automatic title below or above a horizontal axis. */
+export function horizontalTitleRunPx(
+  rotation: number | null | undefined, verticalMode: ChartModel['catAxisTitleVerticalMode'], size: number,
+): number {
+  return axisTitleRunPx(axisTitleTurn('horizontal', rotation, verticalMode)[1], size);
+}
+
 /** Extent of an automatic axis title across its axis, 0 without a title. `size`
  *  is that of the chart in this direction. */
 export function axisTitleExtentPx(
@@ -489,6 +496,14 @@ export function primaryAxisTitleExtents(
 /** Space of a title of that extent. */
 export function axisTitleBandPx(extent: number, ptToPx: number): number {
   return extent + OFFICE_AXIS_PT.title * ptToPx;
+}
+
+/** The part of the space below the plot, down to its outer edge, that moves below
+ *  a second category axis there: the title and the margin outside the labels.
+ *  PowerPoint puts both titles below both axes (control chart-2332-trend3, whose
+ *  titles read the same: that the first axis comes first is assumed). */
+export function belowSecondAxisPx(hasLabels: boolean, titleExtent: number, ptToPx: number): number {
+  return (hasLabels ? OFFICE_AXIS_PT.edge * ptToPx : 0) + (titleExtent > 0 ? axisTitleBandPx(titleExtent, ptToPx) : 0);
 }
 
 /** Distance from the edge of the chart, or of the legend there, to the centre of

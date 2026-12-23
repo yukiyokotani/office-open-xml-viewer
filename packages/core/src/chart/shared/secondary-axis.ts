@@ -474,6 +474,7 @@ export function drawSecondaryCategoryAxis(
     labelTickClearance: number;
     titleAnchorY: number;
     titleAbove: boolean;
+    titleMaxPx?: number;
   },
   /** Provenance of `categories` (`categoriesNumeric` of that list). */
   categoriesNumeric?: boolean,
@@ -550,7 +551,7 @@ export function drawSecondaryCategoryAxis(
       axis.titleFontBold ?? true,
       axis.titleFontItalic ?? false,
       axis.titleFontColor ? `#${axis.titleFontColor}` : '#555',
-      pw,
+      Math.min(pw, layout.titleMaxPx ?? Infinity),
       chartFontFamily(chart, axis.titleFontFace, 'major'),
       axis.titleRotation,
       axis.titleVerticalMode,

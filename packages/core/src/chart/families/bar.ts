@@ -79,8 +79,9 @@ import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import {
   chartDateAxisPlan,
-  axisLabelAscentPx, axisLabelBox, axisTickOutwardExtentPx, axisTitleBandPx, categoryLabelDepth, categoryLabelReachPx, drawAxisTitles, drawCategoryTickLabel,
-  fitTurnedLabelInsets, frameBetweenLabels, horizontalTickLabelY, moveOuterAxisInsets, plotSideSpacePx, plotVerticalPads, primaryAxisTitleExtents,
+  axisLabelAscentPx, axisLabelBox, axisTickOutwardExtentPx, axisTitleBandPx, axisTitleCentrePx, axisTitleExtentPx, belowSecondAxisPx,
+  categoryLabelDepth, categoryLabelReachPx, drawAxisTitles, drawCategoryTickLabel, fitTurnedLabelInsets, frameBetweenLabels,
+  horizontalTickLabelY, horizontalTitleRunPx, moveOuterAxisInsets, plotSideSpacePx, plotVerticalPads, primaryAxisTitleExtents,
   tickLabelBandPx, tickLabelGapPx, tickLabelReachPx, tickLabelWidthsPx, turnedLabelHangs, turnedLabelRisePx, valueAxisPlacement,
   OFFICE_AXIS_PT, type PlotSideAxis,
 } from '../shared/axis.js';
@@ -552,13 +553,12 @@ function* paintBarChart(
       + secondaryCategoryLabelExtraH(secondaryCategories, secondaryCat, chart, secondaryCatFontPx, secondaryCategoriesNumeric)
       + secondaryCatLabelGap + 2
     : 0;
-  const secondaryCatTitleBandH = secondaryCat?.title
-    && !secondaryCat.hidden && secondaryCategories.length > 0
-    ? axisTitleFontPx(secondaryCat.titleFontSizeHpt, ptToPx) + 6 + axisTitleBreakThicknessPx(
-      secondaryCat.title, axisTitleFontPx(secondaryCat.titleFontSizeHpt, ptToPx), 'horizontal',
-      secondaryCat.titleRotation, secondaryCat.titleVerticalMode,
-    )
-    : 0;
+  const secondaryCatTitleFontPx = axisTitleFontPx(secondaryCat?.titleFontSizeHpt, ptToPx);
+  const secondaryCatTitleExtraH = axisTitleBreakThicknessPx(
+    secondaryCat?.title, secondaryCatTitleFontPx, 'horizontal',
+    secondaryCat?.titleRotation, secondaryCat?.titleVerticalMode,
+  );
+  const showsSecondaryCatTitle = secondaryCat?.title && !secondaryCat.hidden && secondaryCategories.length > 0;
   const valueLabelsTop = isH && valueAxis.labels === 1;
   const classicAxisRight = primaryAxisRight && chart.chartexPrimaryAxisRight !== true;
   const showsValueLabels = !chart.valAxisHidden && chart.valAxisTickLabelPos !== 'none';
@@ -966,7 +966,8 @@ function* paintBarChart(
       ? secondaryCategoryLabelSide(secondaryCat?.tickLabelPos, secondaryCrossing, secScale, sec?.orientation === 'maxMin')
       : 'inside';
     // Excel control, #2368: coincident category rules stack outward. The lower
-    // secondary rule (including its ticks) clears the primary labels and title.
+    // secondary rule (including its ticks) clears the primary labels. That it
+    // stands above the primary title is from PowerPoint, not checked in Excel.
     // With its labels at the opposite edge the rule stays on the primary one
     // (PowerPoint control chart-2332-trend2; inferred for a rule at the top).
     const secondaryNextTo = visibleSecondaryCat?.tickLabelPos !== 'high' && visibleSecondaryCat?.tickLabelPos !== 'low';
@@ -998,12 +999,28 @@ function* paintBarChart(
         categoryTickInwardExtentPx(chart.catAxisMajorTickMark, 'major', catLineW, ptToPx, catLabelAscentPx),
         categoryTickInwardExtentPx(chart.catAxisMinorTickMark, 'minor', catLineW, ptToPx, catLabelAscentPx),
       ) : 0;
+    // Titles and the margin outside the labels stand below both axes. A data
+    // table between the axes keeps the older order (unmeasured).
+    const belowBothAxes = secondaryStacked && secondaryAxisSide === 'bottom' && axisTitles && !hasDataTable;
+    // Labels without a size may be painted larger than their band, up to 11 px.
+    const unsizedLabelsH = belowBothAxes && primaryLabelsVisible && chart.catAxisFontSizeHpt == null && catAxFontPx < 11
+      ? catLabelGapPx(11) - catLabelGapPx(catAxFontPx) + (catLabelBox?.height ?? 1) * (11 - catAxFontPx) : 0;
     const secondaryRuleOffset = secondaryStacked
-      ? primaryTopTickExtent + secondaryTickExtent(true) + (catLineW + secondaryTickWidth) / 2 : 0;
+      ? primaryTopTickExtent + secondaryTickExtent(true) + (catLineW + secondaryTickWidth) / 2 + unsizedLabelsH : 0;
     const labelsOnRuleBandH = labelsOnSecondaryRule && secondaryCatLabelBandH > 0
       ? secondaryCatLabelBandH + Math.max(0, secondaryTickOut - secondaryCatLabelGap) : 0;
     const secondaryRuleTextH = Math.max(secondaryTickOut, labelsOnRuleBandH);
-    const secondaryRuleBandH = secondaryRuleOffset + secondaryRuleTextH + secondaryCatTitleBandH;
+    const secondaryTitleExtent = belowBothAxes && showsSecondaryCatTitle ? axisTitleExtentPx(ctx, chart, {
+      text: secondaryCat.title, sizeHpt: secondaryCat.titleFontSizeHpt, face: secondaryCat.titleFontFace,
+      bold: secondaryCat.titleFontBold, italic: secondaryCat.titleFontItalic,
+      rotation: secondaryCat.titleRotation, verticalMode: secondaryCat.titleVerticalMode,
+    }, 'horizontal', h, ptToPx) : 0;
+    const secondaryCatTitleBandH = !showsSecondaryCatTitle ? 0
+      : belowBothAxes ? axisTitleBandPx(secondaryTitleExtent, ptToPx) : secondaryCatTitleFontPx + 6 + secondaryCatTitleExtraH;
+    // The margin below the second labels, which the first ones otherwise lend.
+    const secondaryMarginH = belowBothAxes && !primaryLabelsVisible ? tickLabelBandPx(0, 0, ptToPx) : 0;
+    const secondaryRuleLiftH = belowBothAxes ? belowSecondAxisPx(primaryLabelsVisible, axisTitles.cat, ptToPx) : 0;
+    const secondaryRuleBandH = secondaryRuleOffset + secondaryRuleTextH + secondaryMarginH + secondaryCatTitleBandH;
     const attachedBottomBandH = secondaryAxisSide === 'bottom' && !secondaryStacked ? secondaryRuleBandH : 0;
     const detachedBottomLabelsH = secondaryLabelSide === 'bottom' && !labelsOnSecondaryRule ? secondaryCatLabelBandH : 0;
     const secondaryTopBandH = secondaryAxisSide === 'top'
@@ -1013,7 +1030,7 @@ function* paintBarChart(
       secondaryCrossing, secondaryCrossingSide, secondaryAxisSide, secondaryStacked,
       secondaryLabelSide, labelsOnSecondaryRule, secondaryTicksAbove, secondaryTickOut,
       secondaryRuleOffset, secondaryRuleTextH, attachedBottomBandH, detachedBottomLabelsH,
-      secondaryTopBandH, secondaryBottomBandH,
+      secondaryTopBandH, secondaryBottomBandH, secondaryCatTitleBandH, secondaryTitleExtent, secondaryRuleLiftH,
     };
   };
 
@@ -1035,7 +1052,7 @@ function* paintBarChart(
     const bands = resolveSecondaryBands(plan, secScale);
     const {
       secondaryTopBandH, secondaryBottomBandH,
-      secondaryAxisSide, secondaryCrossing, secondaryRuleTextH,
+      secondaryAxisSide, secondaryCrossing, secondaryRuleTextH, secondaryCatTitleBandH,
     } = bands;
     const categorySides = farAxisSides(
       plan, plan.frac, chart.catAxisCrossesAt, chart.catAxisCrosses, chart.catAxisTickLabelPos,
@@ -1291,6 +1308,8 @@ function* paintBarChart(
       ph = Math.max(1, ph - innerReserveH);
       if (categoryLabelsAbove) py0 += innerReserveH;
     }
+    // An authored inner plot leaves these lines to the axis and title below them.
+    const unreservedLabelsH = manualInner && !hasDataTable && !categoryLabelsAbove ? innerReserveH : 0;
 
     const dataTableWidth = chartDataTableCategoryWidth(
       // Without the margin outside the labels.
@@ -1329,28 +1348,23 @@ function* paintBarChart(
       dataTableGap, dataTableWidth, dataTableLayout, secFontPx, secLabelBandW,
       valLabelMaxW, secLabelMaxW, categorySides, categoryLabelsAbove, categoryLabelsRight, categoryLabelsInside, padB,
       categoryTitleRight,
+      unreservedLabelsH, valueLabelTopExtraH,
     };
   };
 
-  // The scale affects tick widths and crossing sides, and the resulting layout
-  // can change the plot height. Feed the resolved inner height back into both
-  // value-axis plans and font measurement.
-  let plotHeight = basePlotHeight;
-  let layout = resolvePlotLayout(plotHeight);
-  if (visibleSecondaryCat) {
-    let shortestHeight = layout.ph;
-    for (let pass = 0; pass < 3 && layout.pw > 0 && layout.ph > 0; pass++) {
-      if (Math.abs(layout.ph - plotHeight) < 0.01) break;
-      plotHeight = layout.ph;
-      layout = resolvePlotLayout(plotHeight);
-      shortestHeight = Math.min(shortestHeight, layout.ph);
-    }
-    if (layout.pw > 0 && shortestHeight > 0 && Math.abs(layout.ph - plotHeight) >= 0.01) {
-      // A discrete tick or wrap change can alternate between two heights.
-      // Keep the smaller plot when the sparser tick set frees space again.
-      layout = resolvePlotLayout(shortestHeight);
-      layout.ph = Math.min(layout.ph, shortestHeight);
-    }
+  // The scale affects tick widths and crossing sides, and those the layout.
+  // PowerPoint keeps the steps that the plot would have without the second
+  // category axis (control chart-2332-trend3). The same for its title is
+  // inferred: one chart, close to the limit. Library policy: an authored plot
+  // beside such an axis, and one whose labels would stand closer than 0.9 of
+  // their font size (0.92 in chart-2332-turned), plan for their own height.
+  let layout = resolvePlotLayout(basePlotHeight);
+  if (visibleSecondaryCat && layout.ph > 0) {
+    const crowded = (lines: readonly number[] | undefined, fontPx: number): boolean =>
+      layout.ph < (0.9 * fontPx + layout.valueLabelTopExtraH) * ((lines?.length ?? 0) - 1);
+    if (layout.frame.plotAreaManualLayoutApplied
+      || (showsValueLabels && crowded(layout.plan.majorLines, valAxLabelFontPx))
+      || (sec && !sec.hidden && crowded(layout.secScale?.majorLines, layout.secFontPx))) layout = resolvePlotLayout(layout.ph);
   }
   if (pair) {
     pair.own.rect = { px0: layout.px0, py0: layout.py0, pw: layout.pw, ph: layout.ph };
@@ -1363,6 +1377,7 @@ function* paintBarChart(
     dataTableGap, dataTableWidth, dataTableLayout, secFontPx, secLabelBandW,
     valLabelMaxW, secLabelMaxW, categorySides, categoryLabelsAbove, categoryLabelsRight, categoryLabelsInside, padB,
     categoryTitleRight,
+    unreservedLabelsH,
   } = layout;
   // The second axis pair stands outside the labels of the first one.
   const pairPitch = (side: 'left' | 'right' | 'top' | 'bottom'): number => pair?.second
@@ -1373,7 +1388,7 @@ function* paintBarChart(
     secondaryCrossing, secondaryCrossingSide, secondaryAxisSide, secondaryStacked,
     secondaryLabelSide, labelsOnSecondaryRule, secondaryTicksAbove, secondaryTickOut,
     secondaryRuleOffset, secondaryRuleTextH, attachedBottomBandH, detachedBottomLabelsH,
-    secondaryBottomBandH,
+    secondaryBottomBandH, secondaryCatTitleBandH, secondaryTitleExtent, secondaryRuleLiftH,
   } = bands;
   const titleH = titleBand.bandH;
   const { step } = plan;
@@ -3085,26 +3100,32 @@ function* paintBarChart(
     for (const paint of interiorValueLabels) paint();
   }
 
-  // Keep the primary bottom labels, table and title between the plot and
-  // any stacked secondary rule or detached labels, even for an authored plot.
+  // The primary bottom labels, table and title keep this band, even for an
+  // authored plot. A stacked secondary rule stands `secondaryRuleLiftH` higher.
   const primaryBottomBandEnd = py0 + Math.max(frame.plotRect.ph, ph)
-    + (padB - legBottomH) + attachedBottomBandH
+    + (padB - legBottomH) + attachedBottomBandH + unreservedLabelsH
     + (frame.plotAreaManualLayoutApplied ? interiorCategoryOverflowH : 0);
   if (visibleSecondaryCat && secondaryCategoriesScale) {
     const titleAbove = secondaryAxisSide === 'top';
     const axisY = !secondaryStacked ? secondaryCatAxisY
-      : titleAbove ? py0 - secondaryRuleOffset : primaryBottomBandEnd + secondaryRuleOffset;
+      : titleAbove ? py0 - secondaryRuleOffset : primaryBottomBandEnd - secondaryRuleLiftH + secondaryRuleOffset;
     const labelY = labelsOnSecondaryRule ? axisY : secondaryLabelSide === 'top' ? py0
       : primaryBottomBandEnd + (secondaryStacked && secondaryAxisSide === 'bottom'
         ? secondaryBottomBandH - detachedBottomLabelsH : 0);
     // Excel control, #2368: the title stays outside the rule and its own
     // labels, even when high/low puts the labels on the opposite plot edge.
-    const titleAnchorY = axisY + (titleAbove ? -secondaryRuleTextH : secondaryRuleTextH);
+    // Below both axes it stands where a primary title does, from the lower end.
+    const titleAnchorY = secondaryTitleExtent > 0
+      ? primaryBottomBandEnd + secondaryBottomBandH - axisTitleCentrePx(secondaryTitleExtent, ptToPx)
+        - (secondaryCatTitleFontPx + secondaryCatTitleExtraH) / 2 - 2
+      : axisY + (titleAbove ? -secondaryRuleTextH : secondaryRuleTextH);
     drawSecondaryCategoryAxis(
       ctx, chart, visibleSecondaryCat, secondaryCategories, r, px0, pw, ptToPx,
       {
         scale: secondaryCategoriesScale, axisY, ticksAbove: secondaryTicksAbove,
         labelY, labelSide: secondaryLabelSide, titleAnchorY, titleAbove,
+        titleMaxPx: secondaryTitleExtent > 0
+          ? horizontalTitleRunPx(visibleSecondaryCat.titleRotation, visibleSecondaryCat.titleVerticalMode, h) : undefined,
         labelTickClearance: labelsOnSecondaryRule ? secondaryTickOut : 0,
       },
       secondaryCategoriesNumeric,
@@ -3138,7 +3159,9 @@ function* paintBarChart(
     pair && !pair.second ? axisPairTitlePx(pair.other.sides[side], ptToPx) : 0;
   drawAxisTitles(
     ctx, chart, x, y, w, h, px0, py0, pw, ph,
-    legLeftW + pairTitle('left'), secondaryBottomBandH > 0 ? y + h - primaryBottomBandEnd : legBottomH + pairTitle('bottom'),
+    legLeftW + pairTitle('left'), secondaryBottomBandH > 0
+      ? y + h - primaryBottomBandEnd - (secondaryRuleLiftH > 0 ? secondaryBottomBandH - secondaryCatTitleBandH : 0)
+      : legBottomH + pairTitle('bottom'),
     catTitlePx, valTitlePx, isH,
     valueLabelsTop ? y + titleH + legTopH + pairTitle('top')
       : classicAxisRight ? x + w - legRightW : undefined,
