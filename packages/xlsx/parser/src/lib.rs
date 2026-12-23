@@ -9486,6 +9486,100 @@ mod rb7_partial_degradation_tests {
         assert_eq!(c2["value"]["number"].as_f64(), Some(100.0));
     }
 
+    // ── Optional workbook parts ──────────────────────────────────────────────
+
+    /// A one-sheet workbook whose cell, row and column name style 5, with the
+    /// given styles part and additional workbook relationships. It has no
+    /// theme and no sharedStrings part, though B1 names a shared string.
+    fn build_workbook_with_styles_part(styles: Option<&str>, relationships: &str) -> Vec<u8> {
+        const NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        const OFFICE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        let mut entries = vec![
+            (
+                "xl/workbook.xml",
+                format!(
+                    r#"<workbook xmlns="{NS}" xmlns:r="{OFFICE}"><sheets><sheet name="Alpha" sheetId="1" r:id="rId1"/></sheets></workbook>"#
+                ),
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                format!(
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{OFFICE}/worksheet" Target="worksheets/sheet1.xml"/>{relationships}</Relationships>"#
+                ),
+            ),
+            (
+                "xl/worksheets/sheet1.xml",
+                format!(
+                    r#"<worksheet xmlns="{NS}"><cols><col min="3" max="3" width="9" style="5"/></cols><sheetData><row r="1" s="5" customFormat="1"><c r="A1" s="5"><v>7</v></c><c r="B1" t="s"><v>0</v></c></row></sheetData></worksheet>"#
+                ),
+            ),
+        ];
+        if let Some(styles) = styles {
+            entries.push(("xl/styles.xml", styles.to_owned()));
+        }
+        let mut buf = Vec::new();
+        {
+            let mut w = zip::ZipWriter::new(Cursor::new(&mut buf));
+            for (name, body) in &entries {
+                w.start_file(*name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                w.write_all(body.as_bytes()).unwrap();
+            }
+            crate::write_test_content_types(&mut w);
+            w.finish().unwrap();
+        }
+        buf
+    }
+
+    const STYLES_RELATIONSHIP: &str = r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#;
+
+    fn workbook_json(data: &[u8]) -> Result<serde_json::Value, String> {
+        parse_xlsx_inner(data).map(|parsed| serde_json::to_value(&parsed).unwrap())
+    }
+
+    /// ECMA-376 §12.3.20 allows "no more than one Styles part": without one the
+    /// workbook opens as with an empty style sheet, and its style indexes stay.
+    #[test]
+    fn workbook_without_a_styles_part_has_an_empty_style_sheet() {
+        let empty =
+            r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>"#;
+        let empty = build_workbook_with_styles_part(Some(empty), STYLES_RELATIONSHIP);
+        let missing = build_workbook_with_styles_part(None, "");
+        let workbook = workbook_json(&missing).expect("a workbook without styles opens");
+        assert_eq!(workbook, workbook_json(&empty).unwrap());
+        assert_eq!(workbook["styles"]["cellXfs"], serde_json::json!([]));
+        assert!(workbook["workbook"]["parseError"].is_null());
+
+        let sheet = parse_sheet_json(&missing, 0, "Alpha");
+        assert_eq!(sheet, parse_sheet_json(&empty, 0, "Alpha"));
+        assert!(sheet["parseError"].is_null());
+        assert_eq!(sheet["rows"][0]["cells"][0]["styleIndex"], 5);
+        assert_eq!(sheet["rows"][0]["cells"][0]["value"]["number"], 7.0);
+    }
+
+    /// Only the absence of the part is a valid empty style sheet.
+    #[test]
+    fn declared_broken_or_oversized_styles_parts_still_fail() {
+        let declared = build_workbook_with_styles_part(None, STYLES_RELATIONSHIP);
+        assert_eq!(
+            workbook_json(&declared).unwrap_err(),
+            "entry not found: xl/styles.xml"
+        );
+        for relationship in ["", STYLES_RELATIONSHIP] {
+            let broken = build_workbook_with_styles_part(Some("<styleSheet"), relationship);
+            assert!(workbook_json(&broken).is_err());
+        }
+        let large = format!(
+            r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><!--{}--></styleSheet>"#,
+            "x".repeat(8192)
+        );
+        let large = build_workbook_with_styles_part(Some(&large), "");
+        let Err(error) = parse_xlsx_inner_with_limits(&large, Some(4096), None) else {
+            panic!("an oversized styles part must fail");
+        };
+        assert!(error.starts_with("OOXML_RESOURCE_LIMIT:"), "{error}");
+    }
+
     // ── #773: corrupt sharedStrings surfaces (not silent) ────────────────────
 
     /// Build a 1-sheet workbook whose one string cell (`A1`, `t="s"`) references
@@ -9495,8 +9589,6 @@ mod rb7_partial_degradation_tests {
         let sheet = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>"#;
         let workbook = r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Alpha" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
         let wb_rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#;
-        // `parse_xlsx_inner_with` (the workbook-index path, unlike the per-sheet
-        // path) reads `xl/styles.xml` with `?`, so a minimal styles part is needed.
         let styles = r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="1"><fill><patternFill patternType="none"/></fill></fills><borders count="1"><border/></borders><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellXfs></styleSheet>"#;
         let mut entries: Vec<(String, String)> = vec![
             ("xl/workbook.xml".into(), workbook.into()),
