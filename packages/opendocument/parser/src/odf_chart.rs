@@ -1550,6 +1550,7 @@ impl Reader<'_> {
                 &series_offsets,
                 primary == "doughnut",
                 model.cat_axis_orientation.is_some(),
+                model.three_d.is_some(),
             )?;
         }
         // A chart without `chart:series` elements plots every series of its
@@ -1736,21 +1737,28 @@ fn pie_offset(chain: &[&Style]) -> Option<f64> {
 }
 
 /// Pulls out the slices as LibreOffice does (its PDF of 20 pies and rings with
-/// offsets): the largest offset of the first series, its own or of a point,
-/// shrinks the circle, whether or not a slice has it, and only the outermost ring
-/// moves. An offset counts in widths of a ring, and the hole is as wide as a ring.
-/// The renderer shrinks the circle by the offset of a series and never by that of
-/// a point (Office), so every series gets the largest one, and the points theirs.
+/// offsets): the largest offset of the first series, its own or of a point with a
+/// value, shrinks the circle, whether or not a slice has it, and only the outermost
+/// ring moves. The offsets of a later series do not shrink it, as long as the ring
+/// stays inside the frame. An offset counts in widths of a ring, and the hole is as
+/// wide as a ring. The renderer shrinks the circle by the offset of a series and
+/// never by that of a point (Office), so every series gets the largest one, and the
+/// points theirs; a 3-D pie reads the offsets of the points alone.
 fn pull_out(
     series: &mut [ChartSeries],
     offsets: &[(f64, Vec<f64>)],
     rings: bool,
     reversed: bool,
+    three_d: bool,
 ) -> Result<(), String> {
-    let largest = |(own, points): &(f64, Vec<f64>)| points.iter().fold(*own, |a, b| a.max(*b));
-    if offsets.iter().all(|o| largest(o) == 0.0) {
+    let largest = |(series, (own, points)): (&ChartSeries, &(f64, Vec<f64>))| {
+        let drawn = points.iter().take(series.values.len());
+        drawn.fold(*own, |a, b| a.max(*b))
+    };
+    if series.iter().zip(offsets).all(|s| largest(s) == 0.0) {
         return Ok(());
     }
+    let shrink = largest((&series[0], &offsets[0]));
     let widths = if rings { offsets.len() + 1 } else { 1 } as f64;
     let share = |offset: f64| (offset / widths).round() as u32;
     let outermost = if rings && !reversed {
@@ -1759,13 +1767,13 @@ fn pull_out(
         0
     };
     for (index, (series, (own, points))) in series.iter_mut().zip(offsets).enumerate() {
-        series.explosion = Some(share(largest(&offsets[0])));
+        series.explosion = Some(share(shrink));
         let mut overrides = Vec::new();
         for idx in 0..series.values.len() {
             budget::tick(1)?;
             let offset = points.get(idx).copied().unwrap_or(*own);
             let explosion = share(if index == outermost { offset } else { 0.0 });
-            if Some(explosion) != series.explosion {
+            if three_d || Some(explosion) != series.explosion {
                 overrides.push(ChartDataPointOverride {
                     idx: idx as u32,
                     explosion: Some(explosion),
@@ -2429,9 +2437,10 @@ mod tests {
                 )
             })
             .concat()
-            + r##"<style:style style:name="rev" style:family="chart"><style:chart-properties chart:reverse-direction="true"/></style:style>"##;
+            + r##"<style:style style:name="rev" style:family="chart"><style:chart-properties chart:reverse-direction="true"/></style:style><style:style style:name="3d" style:family="chart"><style:chart-properties chart:three-dimensional="true"/></style:style>"##;
+        // `plot` styles the plot area and its x axis.
         // Per series: its explosion and those of the points that differ.
-        let read = |class: &str, axis: &str, series: &[(&str, &[&str])]| {
+        let read = |class: &str, plot: &str, series: &[(&str, &[&str])]| {
             let style = |name: &str| match name {
                 "" => String::new(),
                 name => format!(r#" chart:style-name="{name}""#),
@@ -2450,8 +2459,8 @@ mod tests {
                 })
                 .collect();
             let body = format!(
-                r##"<chart:chart chart:class="chart:{class}"><chart:plot-area><chart:axis chart:dimension="x" chart:name="primary-x"{}/>{series}</chart:plot-area></chart:chart>"##,
-                style(axis)
+                r##"<chart:chart chart:class="chart:{class}"><chart:plot-area{0}><chart:axis chart:dimension="x" chart:name="primary-x"{0}/>{series}</chart:plot-area></chart:chart>"##,
+                style(plot)
             );
             let model = read_chart_document(&chart(&body, &styles), None, Some(&Fixed))
                 .unwrap()
@@ -2478,6 +2487,16 @@ mod tests {
         assert_eq!(
             read("circle", "", &[("o10", &["o0", "o50"])]),
             [(Some(50), vec![(0, 0)])]
+        );
+        // A point behind the last value has no slice.
+        assert_eq!(
+            read("circle", "", &[("", &["o10", "", "o50"])]),
+            [(Some(10), vec![(1, 0)])]
+        );
+        // A 3-D pie reads the offsets of the points alone.
+        assert_eq!(
+            read("circle", "3d", &[("o10", &["", "o50"])]),
+            [(Some(50), vec![(0, 10), (1, 50)])]
         );
         // One ring is half the radius wide, one of two a third. The last
         // series is the outermost ring, the first on a reversed axis.
