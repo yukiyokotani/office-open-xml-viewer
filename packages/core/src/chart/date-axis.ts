@@ -5,10 +5,22 @@ export type ChartDateTimeUnit = 'days' | 'months' | 'years';
 
 export interface DateCategoryAxisPlan {
   positions: number[];
+  /** Base units from the first date, which is 1: the x values of trendlines. */
+  units: number[];
+  /** Serials of the days that open the dates' base units, the x values of the
+   * equation (PowerPoint control export of days and of months). */
+  equationXs: number[];
+  /** Position of such an x value, also between and beyond the dates. */
+  unitFraction: (unit: number) => number;
   categoryBandFractions: number[];
   /** `labelFraction` is the centre of the base unit the tick opens; Office
    * centres the label there while the tick mark stays on the boundary. */
   majorTicks: Array<{ serial: number; fraction: number; labelFraction: number }>;
+  /** The major ticks that carry a label. */
+  labelTicks: Array<{ serial: number; labelFraction: number }>;
+  /** Where the base unit of a serial starts: the point on it without
+   * `crossBetween`. Within the axis. */
+  startFraction: (serial: number) => number;
   minorTicks: Array<{ serial: number; fraction: number }>;
 }
 
@@ -22,10 +34,18 @@ export interface DateCategoryAxisOptions {
   minorUnit?: number | null;
   explicitMin?: number | null;
   explicitMax?: number | null;
+  /** Base units that trendlines add before and after the dates. An authored
+   * bound of the axis wins (PowerPoint control export for the maximum). */
+  unitsBefore?: number;
+  unitsAfter?: number;
   crossBetween?: boolean;
   reversed?: boolean;
   /** Axis share one label needs. Enables the automatic major interval. */
   minLabelFraction?: number | null;
+  /** Labels of an authored interval that lack this room are left out in even
+   * steps. PowerPoint turns them instead, which only an authored rotation does
+   * here; their ticks stay. */
+  thinLabels?: boolean;
 }
 
 function timeUnit(value: string | null | undefined): ChartDateTimeUnit | null {
@@ -96,11 +116,13 @@ function automaticInterval(
  * CT_DateAx supplies a `baseTimeUnit`: values within one base calendar unit
  * occupy the same category slot (for example January 1 and January 31 share
  * the January slot when the base unit is months). Major/minor ticks advance on
- * authored UTC calendar boundaries rather than on elapsed-day fractions.
+ * UTC calendar dates rather than on elapsed-day fractions, counted from the
+ * base unit of the first date or of the authored minimum: months from the 17th
+ * stand on the 17th of each month (PowerPoint and Excel control exports
+ * chart-2332-dates2; inferred for minor units).
  *
  * OOXML does not define the automatic major interval. It is planned from
- * `minLabelFraction` and counted from the first date, as in PowerPoint; an
- * omitted minor unit adds no ticks, also as in PowerPoint.
+ * `minLabelFraction`; an omitted minor unit adds no ticks, as in PowerPoint.
  */
 export function planDateCategoryAxis(
   options: DateCategoryAxisOptions,
@@ -160,14 +182,19 @@ export function planDateCategoryAxis(
   const authoredMaxCoordinate = authoredMax != null && Number.isFinite(authoredMax)
     ? coordinate(authoredMax)
     : null;
+  // A broken period adds at most as many units as Office's calendar has (years
+  // 1900 to 9999), so that dates and ticks beyond the axis stay valid.
+  const wholeUnits = (units = 0): number => Math.min(units, Math.floor(2_958_465 / UNIT_DAYS[baseUnit]));
+  const unitsBefore = wholeUnits(options.unitsBefore);
+  const unitsAfter = wholeUnits(options.unitsAfter);
   const crossBetween = options.crossBetween !== false;
   // A date axis groups values into base-unit buckets. With `crossBetween`, the
   // authored scaling bounds and calendar ticks address bucket boundaries while
   // the category mark is painted at the bucket centre. This distinction is
   // observable when an authored minimum equals the first visible category: a
   // column starts inside the plot instead of being centred on the value axis.
-  let domainMin = authoredMinCoordinate ?? dataMin;
-  let domainMax = (authoredMaxCoordinate ?? dataMax) + (crossBetween ? 1 : 0);
+  let domainMin = authoredMinCoordinate ?? dataMin - unitsBefore;
+  let domainMax = (authoredMaxCoordinate ?? dataMax + unitsAfter) + (crossBetween ? 1 : 0);
   if (!(domainMax > domainMin)) {
     domainMin -= 0.5;
     domainMax += 0.5;
@@ -177,21 +204,23 @@ export function planDateCategoryAxis(
   const axisFraction = options.reversed
     ? (serial: number): number => 1 - rawAxisFraction(serial)
     : rawAxisFraction;
-  const rawCategoryFraction = (serial: number): number =>
-    (coordinate(serial) + (crossBetween ? 0.5 : 0) - domainMin) / range;
-  const categoryFraction = options.reversed
-    ? (serial: number): number => 1 - rawCategoryFraction(serial)
-    : rawCategoryFraction;
+  const coordinateFraction = (value: number): number => {
+    const fraction = (value + (crossBetween ? 0.5 : 0) - domainMin) / range;
+    return options.reversed ? 1 - fraction : fraction;
+  };
+  const categoryFraction = (serial: number): number => coordinateFraction(coordinate(serial));
 
   const positions = serials.map(categoryFraction);
   const categoryBandFractions = serials.map(() => 1 / range);
 
+  const beyond = (serial: number, units: number): number => units === 0 ? serial
+    : utcDateToExcelSerial(addUnits(excelSerialToUtcDate(serial, date1904), units, baseUnit), date1904);
   const tickMinSerial = authoredMin != null && Number.isFinite(authoredMin)
     ? authoredMin
-    : serialMin;
+    : beyond(serialMin, -unitsBefore);
   const tickMaxSerial = authoredMax != null && Number.isFinite(authoredMax)
     ? authoredMax
-    : serialMax;
+    : beyond(serialMax, unitsAfter);
   // Compared in base units, so data from mid-January still opens the January
   // bucket of a month-based axis, and data at 08:00 the bucket of its day.
   // Only an authored minimum excludes the day it cuts.
@@ -202,10 +231,9 @@ export function planDateCategoryAxis(
   const planTicks = (
     unit: ChartDateTimeUnit,
     step: number | null,
-    originUnit = unit,
   ): DateCategoryAxisPlan['majorTicks'] => {
     if (step == null) return [];
-    const origin = floorToUnit(excelSerialToUtcDate(tickMinSerial, date1904), originUnit);
+    const origin = floorToUnit(excelSerialToUtcDate(tickMinSerial, date1904), baseUnit);
     let index = 0;
     let tickDate = origin;
     let tickSerial = utcDateToExcelSerial(tickDate, date1904);
@@ -241,13 +269,27 @@ export function planDateCategoryAxis(
     ? automaticInterval(majorUnit, minLabelFraction * range * UNIT_DAYS[baseUnit] / UNIT_DAYS[majorUnit])
     : null;
   const majorTicks = automatic
-    ? planTicks(automatic.unit, automatic.step, baseUnit)
+    ? planTicks(automatic.unit, automatic.step)
     : planTicks(majorUnit, majorStep);
+  const spacing = majorTicks.reduce((least, tick, index) => index
+    ? Math.min(least, Math.abs(tick.fraction - majorTicks[index - 1].fraction)) : least, Infinity);
+  const labelStep = options.thinLabels && minLabelFraction != null && spacing > 0
+    ? Math.max(1, Math.ceil(minLabelFraction / spacing - 1e-9)) : 1;
   const majorCoordinates = new Set(majorTicks.map(tick => coordinate(tick.serial)));
   const minorTicks = minorStep == null
     ? []
     : planTicks(minorUnit, minorStep)
       .filter(tick => !majorCoordinates.has(coordinate(tick.serial)));
 
-  return { positions, categoryBandFractions, majorTicks, minorTicks };
+  return {
+    positions,
+    equationXs: serials.map(serial => utcDateToExcelSerial(
+      floorToUnit(excelSerialToUtcDate(serial, date1904), baseUnit), date1904,
+    )),
+    units: coordinates.map(value => value - dataMin + 1),
+    unitFraction: unit => coordinateFraction(dataMin + unit - 1),
+    categoryBandFractions, majorTicks, minorTicks,
+    labelTicks: labelStep === 1 ? majorTicks : majorTicks.filter((_, index) => index % labelStep === 0),
+    startFraction: serial => Math.min(1, Math.max(0, axisFraction(serial))),
+  };
 }

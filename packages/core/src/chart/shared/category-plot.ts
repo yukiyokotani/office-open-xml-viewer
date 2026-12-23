@@ -90,8 +90,8 @@ export function categoryPlotSpace(
     frame(plan: ValueAxisPlan, percent: boolean, sec: SecondaryAxisSpace, {
       edges = false, drawnFontPx = valFontPx,
     } = {}) {
-      const valueAxis = edges ? { axis: 0, labels: 0, labelsFar: false } : valueAxisPlacement(chart, cats.length);
-      const valueRight = valueAxis.labels === 1;
+      const valueAxis = edges ? { axis: 0, labels: 0, labelsFar: false } : valueAxisPlacement(chart, cats);
+      const valueRight = valueAxis.labels === 1 && valueAxis.labelsFar;
       const categorySides = farAxisSides(
         plan, plan.frac, chart.catAxisCrossesAt, chart.catAxisCrosses, chart.catAxisTickLabelPos,
       );
