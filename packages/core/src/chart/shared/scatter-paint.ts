@@ -18,6 +18,7 @@ import { bubblePointFill, bubblePointLine, scatterPointFill } from './bubble-pai
 import { drawChartMarker } from './markers.js';
 import { dataLabelWithinAxis, drawSeriesDataLabels } from './data-labels.js';
 import { chartFontFamily } from './fonts.js';
+import { forEachErrorBarEndpoint } from './secondary-axis.js';
 import { drawSeriesTrendlines } from './trendline.js';
 import { seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
 import { sharedCategoriesNumeric } from '../category-spacing.js';
@@ -68,6 +69,53 @@ export function scatterSmoothCurveExtent(
     ys.push(yValue);
   }
   return { x: smoothCurveExtent([xs], xLogBase), y: smoothCurveExtent([ys], yLogBase) };
+}
+
+/** Every coordinate that the axes of scatter series cover: their points, error
+ * bars and smoothed curves, those in the linear or logarithmic space of the axis. */
+export function scatterCoordinates(
+  chart: ChartModel,
+  entries: ReadonlyArray<{ series: ChartSeries; index: number }>,
+  useIndexX: boolean,
+  styleFor: (index: number) => { style: string; isBubble: boolean },
+  xLogBase: number | null | undefined,
+  yLogBase: number | null | undefined,
+): { x: number[]; y: number[] } {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const { series, index: seriesIndex } of entries) {
+    const cats = series.categories ?? chart.categories;
+    const { style, isBubble } = styleFor(seriesIndex);
+    const curve = scatterSmoothCurveExtent(
+      chart, series, seriesIndex, cats, useIndexX, style, isBubble, xLogBase, yLogBase,
+    );
+    if (curve?.x) xs.push(...curve.x);
+    if (curve?.y) ys.push(...curve.y);
+    for (let index = 0; index < series.values.length; index++) {
+      const yValue = series.values[index];
+      if (yValue == null) continue;
+      const xValue = scatterXValue(cats, index, useIndexX);
+      if (xValue == null) continue;
+      xs.push(xValue);
+      ys.push(yValue);
+    }
+    forEachErrorBarEndpoint(
+      series,
+      'x',
+      index => series.values[index] == null ? null : scatterXValue(cats, index, useIndexX),
+      value => xs.push(value),
+    );
+    forEachErrorBarEndpoint(
+      series,
+      'y',
+      index => {
+        const xValue = scatterXValue(cats, index, useIndexX);
+        return xValue == null ? null : series.values[index] ?? null;
+      },
+      value => ys.push(value),
+    );
+  }
+  return { x: xs, y: ys };
 }
 
 

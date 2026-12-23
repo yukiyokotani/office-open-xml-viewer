@@ -1,7 +1,7 @@
 // Classic bar chart family.
 import { categoryNameLabel, categoryTickLabeler } from '../category-tick-label.js';
 import { classicLineRunIndices, seriesPaintsSmoothedLine, smoothCurveExtent } from '../smooth-extent.js';
-import type { ChartDataLabelOverride, ChartDataPointOverride, ChartLabelBox, ChartModel, ChartRect, ChartSeries, SecondaryValueAxis } from '../../types/chart';
+import type { ChartDataLabelOverride, ChartDataPointOverride, ChartLabelBox, ChartModel, ChartRect, ChartSeries } from '../../types/chart';
 import type { DataLabelRect } from '../data-label-layout.js';
 import type { RichDataLabelOptions } from '../rich-data-label.js';
 import type { DataLabelTextStyle } from '../data-label-style.js';
@@ -109,8 +109,7 @@ import { drawCategoryErrorBars, errorBarCapHalfPx, errorBarLineWidthPx, scaledEr
 import { drawsLinesOverHorizontalBars, usesVisibleSecondaryCategories } from '../plot-groups.js';
 import { axisPairPitchPx, axisPairTitlePx, joinedPlotSide, paintHorizontalBarPairs, type BarPairPart } from './horizontal-bar-pair.js';
 import { rejectOversizedCanvasChart } from '../shared/resource.js';
-import { scatterXValue } from '../shared/scatter-geometry.js';
-import { drawScatterSeriesLayer, scatterSmoothCurveExtent } from '../shared/scatter-paint.js';
+import { drawScatterSeriesLayer, scatterCoordinates } from '../shared/scatter-paint.js';
 import { drawChartMarker, seriesHasResolvedMarkerDetail } from '../shared/markers.js';
 import { clamp, appendCurve, leavesPlot, paintWithin, dashPatternForPreset } from '../shared/geometry.js';
 
@@ -910,6 +909,14 @@ function* paintBarChart(
       if (curve) secondaryCurveValues.push(...curve);
     }
   }
+  const scatterEntries = scatterSeries.map((series, index) => ({ series, index: sourceSeriesIndices.get(series) ?? index }));
+  const scatterPoints = scatterCoordinates(
+    chart, scatterEntries, false,
+    () => ({ style: chart.scatterStyle ?? 'marker', isBubble: false }),
+    chart.secondaryCatAxis?.logBase, chart.secondaryValAxis?.logBase,
+  );
+  if (sec) secondaryCurveValues.push(...scatterPoints.y);
+  const scatterOwnsSecondary = chart.series.every(series => !isSecondarySeries(series) || seriesKind(series) === 'scatter');
   const planSecondaryScale = (plotHeight: number) => computeSecondaryAxis(
     sec,
     secondaryScaleSeries,
@@ -923,6 +930,7 @@ function* paintBarChart(
     secondaryLabelLinePt(
       ctx, chart, sec, chartTextFontSizePx(sec?.fontSizeHpt, ptToPx) ?? Math.max(8, Math.min(11, h / 20)), ptToPx,
     ),
+    scatterOwnsSecondary,
   );
 
   // A deleted value axis has no ticks whose density needs adapting to the
@@ -3026,89 +3034,46 @@ function* paintBarChart(
   // standard construction for dot/range plots: an invisible horizontal bar
   // series supplies category labels and the visible scatter markers plus
   // custom X error bars supply the dots and connecting ranges.
-  if (scatterSeries.length > 0) {
-    const allX: number[] = [];
-    const allY: number[] = [];
-    for (const s of scatterSeries) {
-      const sx = s.categories ?? [];
-      for (let i = 0; i < s.values.length; i++) {
-        const xv = scatterXValue(sx, i, false);
-        const yv = s.values[i];
-        if (xv == null || yv == null) continue;
-        allX.push(xv);
-        allY.push(yv);
-      }
-      // A smoothed scatter line's axes cover the curve it draws.
-      const curve = scatterSmoothCurveExtent(
-        chart, s, sourceSeriesIndices.get(s) ?? 0, s.categories ?? chart.categories, false,
-        chart.scatterStyle ?? 'marker', false,
-        chart.secondaryCatAxis?.logBase, chart.secondaryValAxis?.logBase,
-      );
-      if (curve?.x) allX.push(...curve.x);
-      if (curve?.y) allY.push(...curve.y);
-    }
-    if (allX.length && allY.length) {
-      const xAxis = chart.secondaryCatAxis;
-      const yAxis = chart.secondaryValAxis;
-      const xExtent = finiteDataExtent(allX);
-      const yExtent = finiteDataExtent(allY);
-      const needsMinor = (axis: SecondaryValueAxis | null | undefined): boolean =>
-        axis?.minorGridlines === true
-        || (axis?.minorTickMark != null && axis.minorTickMark !== 'none');
-      const xScale = planNumericValueAxis({
-        dataMin: xExtent.min,
-        dataMax: xExtent.max,
-        explicitMin: xAxis?.min,
-        explicitMax: xAxis?.max,
-        axisLenPt: pw / ptToPx,
-        axisOrientation: 'horizontal',
-        majorUnit: xAxis?.majorUnit,
-        minorUnit: xAxis?.minorUnit,
-        needMinor: needsMinor(xAxis),
-        logBase: xAxis?.logBase,
-        reversed: xAxis?.orientation === 'maxMin',
-      });
-      const yScale = planNumericValueAxis({
-        dataMin: yExtent.min,
-        dataMax: yExtent.max,
-        explicitMin: yAxis?.min,
-        explicitMax: yAxis?.max,
-        axisLenPt: ph / ptToPx,
-        axisOrientation: 'vertical',
-        majorUnit: yAxis?.majorUnit,
-        minorUnit: yAxis?.minorUnit,
-        needMinor: needsMinor(yAxis),
-        logBase: yAxis?.logBase,
-        reversed: yAxis?.orientation === 'maxMin',
-      });
-      const scatterToX = (value: number): number =>
-        px0 + xScale.fraction(value) * pw;
-      const scatterToY = (value: number): number =>
-        py0 + ph - yScale.fraction(value) * ph;
-      drawScatterSeriesLayer(
-        ctx,
-        chart,
-        scatterSeries.map((series, index) => ({
-          series,
-          index: sourceSeriesIndices.get(series) ?? index,
-        })),
-        false,
-        scatterToX,
-        scatterToY,
-        r,
-        px0,
-        py0,
-        pw,
-        ph,
-        ptToPx,
-        false,
-        chart.scatterStyle ?? 'marker',
-        { x, y, w, h },
-        yScale,
-        undefined,
-        shapeRotationDeg,
-      );
-    }
+  if (scatterPoints.x.length > 0) {
+    const xAxis = chart.secondaryCatAxis;
+    const xExtent = finiteDataExtent(scatterPoints.x);
+    const xScale = planNumericValueAxis({
+      dataMin: xExtent.min,
+      dataMax: xExtent.max,
+      explicitMin: xAxis?.min,
+      explicitMax: xAxis?.max,
+      axisLenPt: pw / ptToPx,
+      axisOrientation: 'horizontal',
+      majorUnit: xAxis?.majorUnit,
+      logBase: xAxis?.logBase,
+      reversed: xAxis?.orientation === 'maxMin',
+    });
+    // The points stand on the visible axis. Horizontal bars leave that axis out.
+    const yScale = secScale ?? computeSecondaryAxis(
+      chart.secondaryValAxis ?? { hidden: true, min: null, max: null, title: null, lineHidden: true, majorTickMark: 'none' },
+      scatterSeries, ph / ptToPx,
+      'y', false, false, () => true, undefined, scatterPoints.y, undefined, true,
+    )!;
+    drawScatterSeriesLayer(
+      ctx,
+      chart,
+      scatterEntries,
+      false,
+      value => px0 + xScale.fraction(value) * pw,
+      yScale.makeToY(py0, ph),
+      r,
+      px0,
+      py0,
+      pw,
+      ph,
+      ptToPx,
+      false,
+      chart.scatterStyle ?? 'marker',
+      { x, y, w, h },
+      yScale,
+      undefined,
+      shapeRotationDeg,
+    );
   }
 
   // Primary axis rules + ticks on top of the bars/line so the category

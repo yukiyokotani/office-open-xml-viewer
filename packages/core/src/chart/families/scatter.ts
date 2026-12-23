@@ -18,12 +18,11 @@ import {
 } from '../shared/axis.js';
 import { measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catMinorGridStroke, valAxisReversed, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, axisLabelPx } from '../shared/axis.js';
-import { forEachErrorBarEndpoint, drawSecondaryValueAxis, secondaryAxisSpace, secondaryLabelLinePt } from '../shared/secondary-axis.js';
+import { drawSecondaryValueAxis, secondaryAxisSpace, secondaryLabelLinePt } from '../shared/secondary-axis.js';
 import type { SecondaryAxisScale } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
-import { scatterXValue } from '../shared/scatter-geometry.js';
 import type { BubbleGroupSettings } from '../shared/scatter-geometry.js';
-import { drawScatterSeriesLayer, scatterSmoothCurveExtent } from '../shared/scatter-paint.js';
+import { drawScatterSeriesLayer, scatterCoordinates } from '../shared/scatter-paint.js';
 import { axisCrossingValue, farAxisSides } from '../shared/line-decorations.js';
 import { authoredExtraLinesHeight, axisLabelLineHeightPx, fillAuthoredText } from '../chart-text-lines.js';
 
@@ -89,40 +88,7 @@ export function renderScatterChart(
     xLogBase: number | null | undefined,
     yLogBase: number | null | undefined,
   ): { x: { min: number; max: number }; y: { min: number; max: number } } => {
-    const xs: number[] = [];
-    const ys: number[] = [];
-    for (const { series, index: seriesIndex } of entries) {
-      const cats = series.categories ?? chart.categories;
-      const { style, isBubble } = scatterStyleFor(seriesIndex);
-      const curve = scatterSmoothCurveExtent(
-        chart, series, seriesIndex, cats, useIndexX, style, isBubble, xLogBase, yLogBase,
-      );
-      if (curve?.x) xs.push(...curve.x);
-      if (curve?.y) ys.push(...curve.y);
-      for (let index = 0; index < series.values.length; index++) {
-        const yValue = series.values[index];
-        if (yValue == null) continue;
-        const xValue = scatterXValue(cats, index, useIndexX);
-        if (xValue == null) continue;
-        xs.push(xValue);
-        ys.push(yValue);
-      }
-      forEachErrorBarEndpoint(
-        series,
-        'x',
-        index => series.values[index] == null ? null : scatterXValue(cats, index, useIndexX),
-        value => xs.push(value),
-      );
-      forEachErrorBarEndpoint(
-        series,
-        'y',
-        index => {
-          const xValue = scatterXValue(cats, index, useIndexX);
-          return xValue == null ? null : series.values[index] ?? null;
-        },
-        value => ys.push(value),
-      );
-    }
+    const { x: xs, y: ys } = scatterCoordinates(chart, entries, useIndexX, scatterStyleFor, xLogBase, yLogBase);
     if (useIndexX && xs.length === 0) {
       let count = 0;
       for (const { series } of entries) count = Math.max(count, series.values.length);

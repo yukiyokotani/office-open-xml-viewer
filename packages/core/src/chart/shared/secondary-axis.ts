@@ -119,6 +119,10 @@ export function secondaryLabelLinePt(
  *  extents on this axis (a smoothed curve's overshoot). `labelLinePt` is the
  *  {@link secondaryLabelLinePt} of the axis.
  *
+ *  `scatter`: only scatter series are on this axis, which then leaves less room
+ *  below its values than beside categories (PowerPoint control export
+ *  chart-review: 98 to 112 for points, 94 to 112 for a line).
+ *
  *  Empty secondary data keeps the neutral 0..1 fallback. */
 export function computeSecondaryAxis(
   sec: SecondaryValueAxis | null,
@@ -133,6 +137,7 @@ export function computeSecondaryAxis(
     () => null,
   extraValues: Iterable<number> = [],
   labelLinePt?: number,
+  scatter = false,
 ): SecondaryAxisScale | null {
   if (!sec) return null;
   let dMin = Infinity;
@@ -205,7 +210,7 @@ export function computeSecondaryAxis(
     axisLenPt: plotHeightPt,
     axisOrientation: 'vertical',
     labelLinePt,
-    offsetPadding: OFFSET_AXIS_PADDING,
+    offsetPadding: scatter ? undefined : OFFSET_AXIS_PADDING,
     majorUnit,
     minorUnit: valueAxisUnitInRendererSpace(sec.minorUnit, percentStacked),
     needMinor: sec.minorGridlines === true

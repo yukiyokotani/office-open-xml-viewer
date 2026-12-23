@@ -120,3 +120,52 @@ describe('the trendline of a line over horizontal bars', () => {
     }
   });
 });
+
+describe('a scatter group on axes of its own beside columns', () => {
+  const beside = (scatter: Group['series'][number], extra: object = {}) => draw(model([
+    { kind: 'bar', series: [{ values: [10, 20, 30] }] },
+    { kind: 'scatter', axis: 'secondary', series: [{ categories: ['1', '2', '3'], showMarker: true, ...scatter }] },
+  ], extra));
+  const dots = (chart: ReturnType<typeof draw>): number[] => chart.of('fill', COLORS[1]).map(mark => mark.points[0][1]);
+
+  it('has its points at the ticks, from 98 to 112 as alone', () => {
+    const chart = beside({ values: [100, 105, 110] });
+    const [low, , high] = dots(chart);
+    expect(low).toBeCloseTo(chart.at('100').y, 6);
+    expect(high).toBeCloseTo(chart.at('110').y, 6);
+    expect(chart.at('98')).toBeDefined();
+    expect(chart.at('96')).toBeUndefined();
+    const alone = draw(model([{ kind: 'scatter', series: [{ categories: ['1', '2', '3'], values: [100, 105, 110] }] }]));
+    const ticks = ({ texts }: ReturnType<typeof draw>) => texts.map(({ text }) => text).filter(text => Number(text) > 90);
+    expect(ticks(chart)).toEqual(ticks(alone));
+    // Other categories beside it keep their lower start.
+    expect(draw(model([
+      { kind: 'bar', series: [{ values: [10, 20, 30] }] }, { kind: 'line', axis: 'secondary', series: [{ values: [100, 105, 110] }] },
+    ])).at('94')).toBeDefined();
+  });
+
+  it('keeps error bars and smoothed curves within its axes', () => {
+    const chart = beside({ values: [60, 80, 95], errBars: [
+      { dir: 'y', barType: 'plus', plus: [10, 10, 10], minus: [], color: RED },
+    ] as unknown as ChartSeries['errBars'] });
+    expect(dots(chart)[1]).toBeCloseTo(chart.at('80').y, 6);
+    const unit = (chart.at('80').y - chart.at('100').y) / 20;
+    expect(Math.min(...chart.of('stroke', RED).flatMap(ys))).toBeCloseTo(chart.at('100').y - 5 * unit, 6);
+
+    // The curve dips below its lowest points.
+    const smooth = beside({ values: [100, 0, 0], smooth: true }, { scatterStyle: 'smooth' });
+    const [, zero] = smooth.texts.filter(({ text }) => text === '0');
+    expect(dots(smooth)[1]).toBeCloseTo(zero.y, 6);
+    expect(smooth.at('-20')).toBeDefined();
+  });
+
+  it('spreads over horizontal bars', () => {
+    const chart = draw(model([
+      { kind: 'bar', direction: 'bar', series: [{ values: [10, 20, 30] }] },
+      { kind: 'scatter', axis: 'secondary', series: [{ categories: ['1', '2', '3'], values: [100, 105, 110], showMarker: true }] },
+    ]));
+    const [low, middle, high] = dots(chart);
+    expect(low - middle).toBeCloseTo(middle - high, 6);
+    expect(low).toBeGreaterThan(middle);
+  });
+});
