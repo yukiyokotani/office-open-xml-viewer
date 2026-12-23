@@ -256,9 +256,9 @@ export function renderLineChart(
     secondaryLabelLinePt(ctx, chart, sec, secFontPx, ptToPx),
   );
   const planScales = (axisLenPt: number) => planValueAxisPair(
-    chart, sec, [Math.min(dataMin, percentExtent[0]), Math.max(dataMax, percentExtent[1])], [axisIsPercent, secondaryAxisIsPercent],
-    (axes, also) => planValueAxis(
-      axes, Math.min(dataMin, ...also), Math.max(dataMax, ...also), axisLenPt, axisIsPercent, 'vertical', percentExtent, space.valLabelLinePt,
+    chart, sec, [dataMin, dataMax], percentExtent, [axisIsPercent, secondaryAxisIsPercent],
+    (axes, [low, high], beyond) => planValueAxis(
+      axes, low, high, axisLenPt, axisIsPercent, 'vertical', beyond, space.valLabelLinePt,
     ),
     planSecondaryScale,
   );

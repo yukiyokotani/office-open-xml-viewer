@@ -229,34 +229,41 @@ export function computeSecondaryAxis(
 }
 
 
+type ValueRange = readonly [number, number];
+
 /** The scales of the two value axes of a chart. A deleted one (`<c:delete>`,
  * §21.2.2.40) has no scale of its own: both groups then share one, over the values
  * of both, with the bounds and units of the axis that is shown or else of the
  * first one. Each keeps its direction, and an axis that only hides its labels
  * keeps its scale. Word, PowerPoint and Excel exports of 22 charts agree.
  *
- * `extent` is what the first axis covers, and `also` what an axis covers besides.
+ * `data` is what the first axis covers, and `percentExtent` what a percent one draws
+ * beyond its stacks (see planValueAxis). The other group widens the latter there, so
+ * that the bound is a whole unit. `also` is what the second axis covers besides.
  * Percent groups run in percentage points here, but share a scale as ratios: 80
  * beside them is 8000%. */
 export function planValueAxisPair(
-  chart: ChartModel, sec: SecondaryValueAxis | null, extent: readonly [number, number],
+  chart: ChartModel, sec: SecondaryValueAxis | null, data: ValueRange, percentExtent: ValueRange,
   [firstPercent, secondPercent]: readonly [boolean, boolean],
-  planFirst: (chart: ChartModel, also: readonly number[]) => ValueAxisPlan,
+  planFirst: (chart: ChartModel, data: ValueRange, percentExtent: ValueRange) => ValueAxisPlan,
   planSecond: (sec: SecondaryValueAxis | null, also: readonly number[]) => SecondaryAxisScale | null,
 ): [ValueAxisPlan, SecondaryAxisScale | null] {
-  if (!sec || !(sec.hidden || chart.valAxisHidden) || chartModelIsChartEx(chart)) return [planFirst(chart, []), planSecond(sec, [])];
+  if (!sec || !(sec.hidden || chart.valAxisHidden) || chartModelIsChartEx(chart)) return [planFirst(chart, data, percentExtent), planSecond(sec, [])];
   const [first, second] = [firstPercent ? 100 : 1, secondPercent ? 100 : 1];
   if (sec.hidden) {
     const other = planSecond({ ...sec, logBase: chart.valAxisLogBase }, [])!;
-    const plan = planFirst(chart, other.extent.map(value => value * first / second));
+    const also = other.extent.map(value => value * first / second);
+    const wider = ([low, high]: ValueRange): ValueRange => [Math.min(low, ...also), Math.max(high, ...also)];
+    const plan = firstPercent && chart.valAxisLogBase == null
+      ? planFirst(chart, data, wider(percentExtent)) : planFirst(chart, wider(data), percentExtent);
     return [plan, planSecond({
       ...sec, min: plan.min / first, max: plan.max / first, majorUnit: plan.step / first, logBase: chart.valAxisLogBase,
     }, [])];
   }
-  const scale = planSecond(sec, extent.map(value => value * second / first))!;
+  const scale = planSecond(sec, (firstPercent ? [...data, ...percentExtent] : data).map(value => value * second / first))!;
   return [planFirst({
     ...chart, valMin: scale.min / second, valMax: scale.max / second, valAxisMajorUnit: scale.step / second, valAxisLogBase: sec.logBase,
-  }, []), scale];
+  }, data, percentExtent), scale];
 }
 
 /** Tick text of a secondary value axis, for the painter and for every caller

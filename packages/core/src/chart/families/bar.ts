@@ -932,7 +932,9 @@ function* paintBarChart(
   // target in that case. Feeding the plot length into the visible-tick planner
   // over-refines the major unit and stretches bars relative to slide-authored
   // overlay labels.
-  const planPrimaryScale = (plotHeight: number, axes: ChartModel, also: readonly number[]) => {
+  const planPrimaryScale = (
+    plotHeight: number, axes: ChartModel, [low, high]: readonly [number, number], beyond: readonly [number, number],
+  ) => {
     const valAxisLenPt = chart.valAxisHidden && !pair?.sharedScale
       ? undefined : (isH ? pwEst - (pair?.other.categoryW ?? 0) : plotHeight) / ptToPx;
     // `planValueAxis` folds in the CH6 major unit / logBase / orientation; with
@@ -941,18 +943,18 @@ function* paintBarChart(
       ? planChartExColumnValueAxis(chart, primaryBarSeries, n, valAxisLenPt)
       : planValueAxis(
         axes,
-        Math.min(dataMin, ...also),
-        Math.max(dataMax, ...also),
+        low,
+        high,
         valAxisLenPt,
         primaryPercentAxis,
         isH ? 'horizontal' : 'vertical',
-        percentExtent,
+        beyond,
         !isH && showsValueLabels && valLabelBox ? valLabelBox.height * valAxLabelFontPx / ptToPx : undefined,
       );
   };
   const planScales = (plotHeight: number) => planValueAxisPair(
-    chart, sec, [Math.min(dataMin, percentExtent[0]), Math.max(dataMax, percentExtent[1])], [primaryPercentAxis, secondaryPercentAxis],
-    (axes, also) => planPrimaryScale(plotHeight, axes, also),
+    chart, sec, [dataMin, dataMax], percentExtent, [primaryPercentAxis, secondaryPercentAxis],
+    (axes, data, beyond) => planPrimaryScale(plotHeight, axes, data, beyond),
     (axis, also) => planSecondaryScale(plotHeight, axis, also),
   );
   const { color: catLineColor, width: catLineW } = resolveAxisLine(chart.catAxisLineColor, chart.catAxisLineWidthEmu, ptToPx);
@@ -1748,10 +1750,9 @@ function* paintBarChart(
     const owner = group[0];
     const isStackedGroup = owner ? groupIsStacked(owner) : stacked;
     const effective = isStackedGroup ? 1 : Math.max(1, group.length);
-    // The overlap of the chart is that of its first group: a second one without
-    // its own has the default 0 (Word, PowerPoint and Excel exports).
-    const rawOverlap = owner?.barGroupOverlap
-      ?? (chart.plotGroups && owner && isSecondarySeries(owner) ? 0 : chart.barOverlap) ?? 0;
+    // The overlap of the chart is that of the first group that states one. A group
+    // without its own has the default 0 (Word, PowerPoint and Excel exports).
+    const rawOverlap = owner?.barGroupOverlap ?? (chart.plotGroups && owner ? 0 : chart.barOverlap) ?? 0;
     const overlapPct = isStackedGroup || !Number.isFinite(rawOverlap)
       ? 0
       : Math.max(-100, Math.min(100, rawOverlap));

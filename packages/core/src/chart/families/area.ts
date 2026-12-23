@@ -324,9 +324,9 @@ export function renderAreaChart(
     lineCurveExtent(series, chartIndex, chart.valAxisLogBase)?.forEach(includeDrawn);
   }
   const planScales = (axisLenPt: number) => planValueAxisPair(
-    chart, sec, [Math.min(areaExtent.min, percentExtent[0]), Math.max(areaExtent.max, percentExtent[1])], [axisIsPercent, secondaryAxisIsPercent],
-    (axes, also) => planValueAxis(
-      axes, Math.min(areaExtent.min, ...also), Math.max(areaExtent.max, ...also), axisLenPt, axisIsPercent, 'vertical', percentExtent, space.valLabelLinePt,
+    chart, sec, [areaExtent.min, areaExtent.max], percentExtent, [axisIsPercent, secondaryAxisIsPercent],
+    (axes, [low, high], beyond) => planValueAxis(
+      axes, low, high, axisLenPt, axisIsPercent, 'vertical', beyond, space.valLabelLinePt,
     ),
     planSecondaryScale,
   );

@@ -7,7 +7,7 @@ import { renderChart } from './renderer.js';
 const W = 360, H = 216, FIRST = '#0000aa', SECOND = '#00aa00';
 interface Drawn { heights: Record<string, number[]>; tops: Record<string, number[]>; widths: Record<string, number[]>; line: number[]; texts: string[]; plot: number[] }
 
-function draw(over: Partial<ChartModel> = {}, second: Partial<SecondaryValueAxis> = {}, kinds = ['bar', 'bar'], groupings = ['clustered', 'clustered']): Drawn {
+function draw(over: Partial<ChartModel> = {}, second: Partial<SecondaryValueAxis> = {}, kinds = ['bar', 'bar'], groupings = ['clustered', 'clustered'], values = [[2, 3, 1], [1, 2, 2], [40, 80, 20], [30, 20, 10]], overlapGroup = 0): Drawn {
   const drawn: Drawn = { heights: {}, tops: {}, widths: {}, line: [], texts: [], plot: [] };
   const state: Record<string, unknown> = { font: '10px x' };
   let path: number[] = [];
@@ -30,7 +30,6 @@ function draw(over: Partial<ChartModel> = {}, second: Partial<SecondaryValueAxis
     kind: kinds[index], seriesStart: index * 2, seriesCount: 2, categoryAxis: index ? 'secondary' : 'primary', valueAxis: index ? 'secondary' : 'primary',
     grouping: groupings[index], barDirection: 'col',
   });
-  const values = [[2, 3, 1], [1, 2, 2], [40, 80, 20], [30, 20, 10]];
   renderChart(new Proxy(state, {
     get: (target, key: string) => target[key] ?? calls[key] ?? (() => undefined),
     set: (target, key: string, value) => { target[key] = value; return true; },
@@ -42,7 +41,7 @@ function draw(over: Partial<ChartModel> = {}, second: Partial<SecondaryValueAxis
     series: values.map((list, index) => ({
       name: `S${index}`, color: index < 2 ? FIRST.slice(1) : SECOND.slice(1), values: list, showMarker: false,
       seriesType: kinds[index >> 1], ...(index > 1 && { useSecondaryAxis: true }),
-      ...(kinds[index >> 1] === 'bar' && { barGroupIndex: index >> 1, barGroupGrouping: groupings[index >> 1], barGroupGapWidth: 150, ...(index < 2 && over.barOverlap != null && { barGroupOverlap: over.barOverlap }) }),
+      ...(kinds[index >> 1] === 'bar' && { barGroupIndex: index >> 1, barGroupGrouping: groupings[index >> 1], barGroupGapWidth: 150, ...(index >> 1 === overlapGroup && over.barOverlap != null && { barGroupOverlap: over.barOverlap }) }),
     })),
     ...over,
   } as unknown as ChartModel, { x: 0, y: 0, w: W, h: H }, 1);
@@ -93,6 +92,24 @@ describe('a deleted value axis', () => {
     near(read(drawn, FIRST, range), [2 / 3, 1 / 3, 3 / 5, 2 / 5, 1 / 3, 2 / 3]);
   });
 
+  it('ends a percent axis on a whole unit above the other group', () => {
+    const drawn = draw(
+      { chartType: 'stackedBarPct' } as Partial<ChartModel>, { hidden: true }, ['bar', 'line'], ['percentStacked', 'standard'],
+      [[2, 3, 1], [1, 2, 2], [0.4, 0.8, 0.2], [0.5, 1.3, 0.7]],
+    );
+    // Word draws 0% to 140% here.
+    expect(drawn.texts).toContain('140%');
+    near(read(drawn, FIRST, 1.4), [2 / 3, 1 / 3, 3 / 5, 2 / 5, 1 / 3, 2 / 3]);
+    near(drawn.line.map(y => (drawn.plot[0] + drawn.plot[1] - y) / drawn.plot[1] * 1.4), [0.5, 1.3, 0.7]);
+  });
+
+  it('does not bring zero into the scale of lines far above it', () => {
+    const values = [[1000, 1010, 1020], [1005, 1015, 1025], [1030, 1040, 1050], [1035, 1045, 1055]];
+    const { texts } = draw({ chartType: 'line', valAxisHidden: true } as Partial<ChartModel>, {}, ['line', 'line'], ['standard', 'standard'], values);
+    expect(texts).toContain('1060');
+    expect(texts).not.toContain('0');
+  });
+
   it.each([['bar', 'line'], ['line', 'line'], ['area', 'line']])('covers a %s and a %s group', (first, second) => {
     const drawn = draw({ chartType: first === 'bar' ? 'clusteredBar' : first } as Partial<ChartModel>, { hidden: true }, [first, second], ['standard', 'standard']);
     const [top, height] = drawn.plot;
@@ -104,4 +121,9 @@ describe('a deleted value axis', () => {
 it('gives a second column group without an overlap none, not that of the first', () => {
   const { widths } = draw({ chartType: 'stackedBar', barOverlap: 100 } as Partial<ChartModel>, {}, ['bar', 'bar'], ['stacked', 'clustered']);
   expect(widths[SECOND][0] / widths[FIRST][0]).toBeCloseTo(2.5 / 3.5, 6);
+});
+
+it('gives a first column group without an overlap none, not that of the second', () => {
+  const { widths } = draw({ barOverlap: 100 }, {}, undefined, undefined, undefined, 1);
+  expect(widths[FIRST][0] / widths[SECOND][0]).toBeCloseTo(2.5 / 3.5, 6);
 });
