@@ -92,7 +92,7 @@ import {
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import type { DataLabelLegendKey, MeasuredLegendLayout } from '../shared/legend.js';
-import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catTickFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
+import { drawAxisTick, horizontalTickLabels, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catTickFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { categoryTrendlineAxis, drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline.js';
 import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, planValueAxisPair, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisSpace } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, measuredCartesianTitleBand, officeTitleBand } from '../shared/title.js';
@@ -930,11 +930,12 @@ function* paintBarChart(
   // target in that case. Feeding the plot length into the visible-tick planner
   // over-refines the major unit and stretches bars relative to slide-authored
   // overlay labels.
+  let valueAxisW = pwEst - (pair?.other.categoryW ?? 0);
   const planPrimaryScale = (
     plotHeight: number, axes: ChartModel, [low, high]: readonly [number, number], beyond: readonly [number, number],
   ) => {
     const valAxisLenPt = chart.valAxisHidden && !pair?.sharedScale
-      ? undefined : (isH ? pwEst - (pair?.other.categoryW ?? 0) : plotHeight) / ptToPx;
+      ? undefined : (isH ? valueAxisW : plotHeight) / ptToPx;
     // `planValueAxis` folds in the CH6 major unit / logBase / orientation; with
     // none set it is byte-identical to `valueAxisScale` + a linear map.
     return usesChartExColumnSharedPlan
@@ -947,7 +948,12 @@ function* paintBarChart(
         primaryPercentAxis,
         isH ? 'horizontal' : 'vertical',
         beyond,
-        !isH && showsValueLabels && valLabelBox ? valLabelBox.height * valAxLabelFontPx / ptToPx : undefined,
+        !showsValueLabels ? undefined
+          : isH ? horizontalTickLabels(
+            ctx, chart, 'val', valAxLabelFontPx, ptToPx,
+            value => formatPrimaryValueAxisTick(chart, value, primaryPercentAxis),
+          )
+            : valLabelBox && valLabelBox.height * valAxLabelFontPx / ptToPx,
       );
   };
   const planScales = (plotHeight: number, secondaryPlotHeight: number) => planValueAxisPair(
@@ -1372,21 +1378,32 @@ function* paintBarChart(
   // of their font size (0.81 in the controls) follows the plot itself. That
   // limit is ours, as is the one to the height without the second axis; an axis
   // inside the plot takes no band and has no title in it.
-  let layout = resolvePlotLayout(basePlotHeight);
+  let heights: [number, number?] = [basePlotHeight];
+  let layout = resolvePlotLayout(...heights);
   if (visibleSecondaryCat && layout.ph > 0) {
     const { bands, frame } = layout;
     const bandH = bands.secondaryTopBandH + bands.secondaryBottomBandH
       - (bands.secondaryAxisSide === 'inside' ? 0 : bands.secondaryCatTitleBandH);
     const scaleH = layout.ph + (bandH > 0 ? bandH + tickLabelBandPx(0, 0, ptToPx) : 0);
     const height = frame.plotAreaManualLayoutApplied ? scaleH : Math.min(basePlotHeight, scaleH);
-    layout = resolvePlotLayout(height);
+    heights = [height];
+    layout = resolvePlotLayout(...heights);
     const { ph, plan, secScale, secFontPx, valueLabelTopExtraH } = layout;
     const crowded = (lines: readonly number[] | undefined, fontPx: number): boolean =>
       ph < (0.8 * fontPx + valueLabelTopExtraH) * ((lines?.length ?? 0) - 1);
     const primaryCrowded = showsValueLabels && crowded(plan.majorLines, valAxLabelFontPx);
     const secondaryCrowded = sec != null && !sec.hidden && crowded(secScale?.majorLines, secFontPx);
     if (primaryCrowded || secondaryCrowded) {
-      layout = resolvePlotLayout(primaryCrowded ? ph : height, secondaryCrowded ? ph : height);
+      heights = [primaryCrowded ? ph : height, secondaryCrowded ? ph : height];
+      layout = resolvePlotLayout(...heights);
+    }
+  }
+  if (isH && !pair && layout.pw > 0) {
+    // An authored plot and the reach of the last label change the length of the axis.
+    valueAxisW = layout.pw;
+    const { min, max, step } = planScales(heights[0], heights[1] ?? heights[0])[0];
+    if (min !== layout.plan.min || max !== layout.plan.max || step !== layout.plan.step) {
+      layout = resolvePlotLayout(...heights);
     }
   }
   if (pair) {

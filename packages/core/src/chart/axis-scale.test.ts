@@ -248,6 +248,26 @@ describe('planLinearValueAxis (bounded automatic value-axis policy)', () => {
     ticks.forEach((tick, index) => expect(tick).toBeCloseTo(expected[index], 9));
   });
 
+  // Word's labels on a horizontal axis: [values, bounds, length, width of a character, labels]
+  it.each([
+    [20, 95, { explicitMax: 150 }, 78.4, 5.56, [-50, 50, 150]],
+    [20, 95, { explicitMax: 150 }, 188.4, 5.56, [0, 50, 100, 150]],
+    [20, 95, { explicitMax: 150 }, 318.4, 5.56, [-10, 10, 30, 50, 70, 90, 110, 130, 150]],
+    [55, 96, { explicitMin: 50 }, 78.4, 5.56, [50, 100]],
+    [55, 96, { explicitMin: 50 }, 128.4, 5.56, [50, 70, 90, 110]],
+    [55, 96, { explicitMin: 50 }, 248.4, 5.56, [50, 60, 70, 80, 90, 100]],
+    [-96, -55, { explicitMax: -50 }, 248.4, 5.56, [-100, -90, -80, -70, -60, -50]],
+    [40, 100, { explicitMax: 100 }, 103, 11, [0, 50, 100]],
+    [40, 100, { explicitMax: 100 }, 278, 11, [0, 20, 40, 60, 80, 100]],
+    [40, 100, { explicitMin: 0, explicitMax: 100 }, 78, 11, [0, 50, 100]],
+  ])('gives the labels of a horizontal axis room: %d to %d with %o on %d pt', (dataMin, dataMax, bounds, axisLenPt, perChar, expected) => {
+    const { majorTicks } = planLinearValueAxis({
+      dataMin, dataMax, ...bounds, axisLenPt, axisOrientation: 'horizontal',
+      labelLinePt: { fontPt: 10, widthPt: values => perChar * Math.max(...values.map(value => String(value).length)) },
+    });
+    expect(majorTicks.map(tick => tick + 0)).toEqual(expected);
+  });
+
   it.each([
     [0, 1, 1, [0, 0.2, 0.4, 0.6, 0.8, 1]],
     [20, 100, 100, [0, 20, 40, 60, 80, 100]],
@@ -524,6 +544,17 @@ describe('planLinearValueAxis (bounded automatic value-axis policy)', () => {
     expect(withoutMinor.minorTicks).toEqual([]);
     expect(withMinor.minorTicks.length).toBeGreaterThan(0);
     expect(withMinor.majorTicks.length).toBeGreaterThan(0);
+  });
+
+  // Word's first and last label with one authored bound and an authored unit.
+  it.each([
+    [58, 96, { explicitMin: 50 }, 10, 50, 100],
+    [12, 96, { explicitMin: 10 }, 20, 10, 110],
+    [1410, 1710, { explicitMin: 1400 }, 61, 1400, 1766],
+    [-903, -303, { explicitMax: -240 }, 100, -940, -240],
+  ])('counts authored units from the one bound: %d to %d with %o by %d', (dataMin, dataMax, bound, majorUnit, first, last) => {
+    const { majorTicks } = planLinearValueAxis({ dataMin, dataMax, ...bound, majorUnit, axisLenPt: 180, labelLinePt: 11.5 });
+    expect([majorTicks[0], majorTicks.at(-1)]).toEqual([first, last]);
   });
 
   it('bounds huge and tiny authored units before allocation', () => {
