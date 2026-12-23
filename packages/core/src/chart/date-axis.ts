@@ -182,7 +182,8 @@ export function planDateCategoryAxis(
   const authoredMaxCoordinate = authoredMax != null && Number.isFinite(authoredMax)
     ? coordinate(authoredMax)
     : null;
-  // A broken period ends within the dates that Office knows (years 1900 to 9999).
+  // A broken period adds at most as many units as Office's calendar has (years
+  // 1900 to 9999), so that dates and ticks beyond the axis stay valid.
   const wholeUnits = (units = 0): number => Math.min(units, Math.floor(2_958_465 / UNIT_DAYS[baseUnit]));
   const unitsBefore = wholeUnits(options.unitsBefore);
   const unitsAfter = wholeUnits(options.unitsAfter);
