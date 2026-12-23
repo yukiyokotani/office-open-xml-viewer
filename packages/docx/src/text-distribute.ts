@@ -56,7 +56,23 @@ export type {
   SegStretch,
 } from '@silurus/ooxml-core';
 
-const isStretchedCharacter = (cp: number): boolean => isCjkBreakChar(cp) && !(cp >= 0xac00 && cp <= 0xd7a3);
+/** The characters beside which a widened line opens gaps
+ * (`word-justified-stretch-order`): every East Asian one, all but Hangul, or
+ * none, U+3000 included. */
+export type JustifiedGapCharacters = 'east-asian' | 'no-hangul' | 'word-spaces';
+
+/** The {@link JustifiedGapCharacters} of a paragraph. `wordSpacesOnly` is
+ * DocxCompatProfile.justifiesWordSpacesOnly. */
+export function justifiedGapCharacters(alignment: string | null | undefined, wordSpacesOnly: boolean): JustifiedGapCharacters {
+  return alignment === 'distribute' ? 'east-asian' : wordSpacesOnly ? 'word-spaces' : 'no-hangul';
+}
+
+/** Whether a gap opens beside `cp`. Paint widens these gaps, and
+ * `word-mode15-justified-shares` counts them where it admits a line. */
+export function opensJustifiedGap(cp: number, characters: JustifiedGapCharacters): boolean {
+  return characters !== 'word-spaces' && isCjkBreakChar(cp)
+    && !(characters === 'no-hangul' && cp >= 0xac00 && cp <= 0xd7a3);
+}
 
 /**
  * Distribute `slack` px across a justified line's gap opportunities (inter-word
@@ -95,8 +111,7 @@ const isStretchedCharacter = (cp: number): boolean => isCjkBreakChar(cp) && !(cp
  *                       cluster before a space run opens a gap too
  *                       (`word-thai-distribute-proportional-spread`).
  * @param gapCharacters  The characters whose boundaries an expansion opens
- *                       (`word-justified-stretch-order`): every East Asian one,
- *                       all but Hangul, or none, U+3000 included.
+ *                       ({@link opensJustifiedGap}).
  * @param opensBeforeSpace Whether the boundary between such a character and a
  *                       space after it is a gap besides the space.
  * @returns The distribution, or `null` when nothing stretches.
@@ -110,11 +125,10 @@ export function distributeLineSlack(
   includeCJK = true,
   seaClusterGaps = false,
   clusterAdvanceWeights?: (segmentIndex: number, cpOffset: number) => number,
-  gapCharacters: 'east-asian' | 'no-hangul' | 'word-spaces' = 'east-asian',
+  gapCharacters: JustifiedGapCharacters = 'east-asian',
   opensBeforeSpace = true,
 ): DistributeResult | null {
-  const isGapChar = !includeCJK || gapCharacters === 'word-spaces' ? () => false
-    : gapCharacters === 'no-hangul' ? isStretchedCharacter : isCjkBreakChar;
+  const isGapChar = (cp: number): boolean => includeCJK && opensJustifiedGap(cp, gapCharacters);
   return distributeLineSlackCore(segments, slack, {
     firstContentSi,
     lastDrawnSi,

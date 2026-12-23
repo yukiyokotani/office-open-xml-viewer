@@ -101,6 +101,7 @@ import {
 import {
   distributeLineSlack,
   distributedDelta,
+  justifiedGapCharacters,
   type DistributeResult,
   type SegStretch,
 } from '../text-distribute.js';
@@ -2304,7 +2305,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         && stretches && (line.endsWithBreak || !input.isLastLine)
         ? thaiProportionalClusterAdvance(segments, bidi)
         : undefined,
-      input.alignment === 'distribute' ? 'east-asian' : input.justifiesWordSpacesOnly ? 'word-spaces' : 'no-hangul',
+      justifiedGapCharacters(input.alignment, input.justifiesWordSpacesOnly === true),
       opensBesideSpaces,
     ), segments);
     if (inOrder) {

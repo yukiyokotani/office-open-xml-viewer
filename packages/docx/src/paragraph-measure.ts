@@ -52,6 +52,7 @@ import {
   wordPunctuationOnDemand,
   wordSnapToCharsCellPt,
 } from './layout/line-compatibility.js';
+import { justifiedGapCharacters } from './text-distribute.js';
 import { LayoutInvariantError } from './layout/diagnostics.js';
 import { FLOAT_OVERLAP_EPS } from './layout/floats.js';
 import { WORD_SPACE_BEFORE_BELOW_FLOAT } from './layout/anchor-compatibility.js';
@@ -942,7 +943,9 @@ export function measureParagraph(
           || (!context.baseRtl && !segmentsHaveRtl(segments)))
         ? {
             admissionOnly: paragraph.alignment === 'distribute' || paragraph.alignment === 'lowKashida',
-            shares: wordJustifiedSharesApply(paragraph.alignment, compat),
+            shares: wordJustifiedSharesApply(paragraph.alignment, compat)
+              ? justifiedGapCharacters(paragraph.alignment, compat.justifiesWordSpacesOnly)
+              : undefined,
           }
         : false,
       chargeArabicSourceSpace && lineFit ? { ...lineFit, rtlVisiblePrefix: false } : lineFit,

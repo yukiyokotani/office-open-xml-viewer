@@ -7,6 +7,7 @@ import type { DocxDocumentModel } from './types.js';
 import { normalizeInternalDocumentModel } from './parser-model.js';
 import { createLayoutServices } from './layout-runtime.js';
 import { layoutDocument } from './document-layout.js';
+import { distributeLineSlack, justifiedGapCharacters } from './text-distribute.js';
 import { storeZip } from './conformance/generate.js';
 
 const prefixSetups = vi.hoisted(() => ({ count: 0 }));
@@ -73,7 +74,7 @@ function paragraph(runs: string, { bandPt, pPr = '', jc = 'both' }: { bandPt?: n
 const settings = (control = 'compressPunctuation', mode = 15) => `<w:characterSpacingControl w:val="${control}"/>`
   + `<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${mode}"/></w:compat>`;
 
-function layout(body: string, sectPr = '', settings?: string) {
+function layout(body: string, sectPr = '', settings?: string, styles?: string) {
   const document = `<w:document xmlns:w="${W}" xmlns:r="${R}" xmlns:m="${M}" xmlns:wp="${WP}" xmlns:a="${A}" xmlns:pic="${PIC}">`
     + `<w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>`
     + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>'
@@ -85,15 +86,18 @@ function layout(body: string, sectPr = '', settings?: string) {
       + '<Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>'
       + '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
       + (settings === undefined ? '' : '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>')
+      + (styles === undefined ? '' : '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>')
       + '</Types>')],
     ['_rels/.rels', xml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
       + `<Relationship Id="rId1" Type="${rel}/officeDocument" Target="word/document.xml"/></Relationships>`)],
     ['word/_rels/document.xml.rels', xml('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
       + `<Relationship Id="rIdImg" Type="${rel}/image" Target="media/p.png"/>`
       + (settings === undefined ? '' : `<Relationship Id="rIdSet" Type="${rel}/settings" Target="settings.xml"/>`)
+      + (styles === undefined ? '' : `<Relationship Id="rIdSty" Type="${rel}/styles" Target="styles.xml"/>`)
       + '</Relationships>')],
     ['word/document.xml', xml(document)],
     ...(settings === undefined ? [] : [['word/settings.xml', xml(`<w:settings xmlns:w="${W}">${settings}</w:settings>`)] as [string, Uint8Array]]),
+    ...(styles === undefined ? [] : [['word/styles.xml', xml(`<w:styles xmlns:w="${W}">${styles}</w:styles>`)] as [string, Uint8Array]]),
     ['word/media/p.png', PNG],
   ])));
   let model: DocxDocumentModel;
@@ -466,8 +470,8 @@ describe('WORD_MODE15_JUSTIFIED_SHARES', () => {
   // for an ideograph or a mark and 6pt for U+0020.
   const run12 = (text: string, extra = '') => run(text, 'ja-JP', extra).replace('w:sz w:val="40"', 'w:sz w:val="24"');
   const naturalPt = (text: string) => [...text].reduce((sum, character) => sum + (character === ' ' ? 6 : 12), 0);
-  const firstLine = (runs: string, bandPt: number, options: { jc?: string; pPr?: string; control?: string } = {}) => {
-    const node = layout(paragraph(runs, { bandPt, ...options }), '', settings(options.control))[0]!
+  const firstLine = (runs: string, bandPt: number, options: { jc?: string; pPr?: string; control?: string; styles?: string } = {}) => {
+    const node = layout(paragraph(runs, { bandPt, ...options }), '', settings(options.control), options.styles)[0]!
       .layers.body.find((item) => item.kind === 'paragraph');
     if (node?.kind !== 'paragraph') throw new Error('no paragraph');
     return node.lines[0]!.placements.flatMap((piece) => piece.kind === 'text' ? [{ text: piece.text, x: piece.origin.xPt }] : []);
@@ -525,6 +529,42 @@ describe('WORD_MODE15_JUSTIFIED_SHARES', () => {
     const text = '甲①丙→戊×、辛 壬±子℃寅Ⅳ辰巳';
     expect(keeps(text, 6.75)).toBe(true);
     expect(keeps(text, 7)).toBe(false);
+  });
+
+  const defaultLanguage = (language: string) =>
+    `<w:docDefaults><w:rPrDefault><w:rPr><w:lang w:val="en-US" w:eastAsia="${language}"/></w:rPr></w:rPrDefault></w:docDefaults>`;
+
+  it('counts no boundary of Hangul', () => {
+    // Word keeps the last syllable of each at 4pt and moves it at 4.5pt: 0.75pt
+    // of each space of 3pt. With the boundaries it would move at 3.5pt.
+    const pPr = '<w:wordWrap w:val="0"/><w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/>';
+    narrowLatin = true;
+    try {
+      for (const text of ['위원회는 새로운 보고서를 다음 달에 발표할 예정이다', '위원회는 새로운 보고서를 다음 달에 발표할 예정이']) {
+        const line = (overPt: number) => firstLine(run12(`${text}라고밝혔다`), naturalPt(text) - 3 * 6 - overPt, { pPr, styles: defaultLanguage('ko-KR') })
+          .map((piece) => piece.text).join('');
+        expect(line(4), text).toBe(text);
+        expect(line(4.5), text).toBe(text.slice(0, -1));
+      }
+    } finally {
+      narrowLatin = false;
+    }
+  });
+
+  it.each([
+    ['both', 'ja-JP'], ['both', 'ko-KR'], ['distribute', 'ja-JP'], ['distribute', 'ko-KR'],
+  ])('counts the boundaries that paint opens (%s, default language %s)', (jc, language) => {
+    const characters = justifiedGapCharacters(jc, language === 'ko-KR');
+    for (const text of ['甲乙丙 丁戊己庚 辛壬癸 子丑寅卯辰巳', '한국어 문서 甲乙丙 丁한戊글己 庚辛①壬癸', '한국어로 작성한 문서 한글과한자 甲乙']) {
+      // C / shrink <= (12 - C) / stretch for the line without its last character.
+      const spaces = text.match(/ /gu)!.length;
+      const opened = distributeLineSlack([{ text: text.slice(0, -1) }], 1, 0, 1, -Infinity, true, false, undefined, characters)!
+        .perSeg.get(0)!.splitBefore.length - spaces;
+      const shrink = spaces * 1.5;
+      const twips = Math.floor(20 * shrink * 12 / (shrink + spaces * 3 + opened * 12 / 64) + 1e-6);
+      expect(keeps(text, twips / 20, { jc, styles: defaultLanguage(language) }), `${text} ${opened}`).toBe(true);
+      expect(keeps(text, (twips + 1) / 20, { jc, styles: defaultLanguage(language) }), `${text} ${opened}`).toBe(false);
+    }
   });
 
   it('does not depend on formatting seams', () => {

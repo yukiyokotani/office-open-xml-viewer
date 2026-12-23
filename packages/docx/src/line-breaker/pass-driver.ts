@@ -12,6 +12,7 @@ import type {
   VerticalGlyphMeasurementService,
 } from '../layout/measurement-capabilities.js';
 import { type CjkClosingMarkHang, type OverflowPunctuation } from '../layout/line-compatibility.js';
+import type { JustifiedGapCharacters } from '../text-distribute.js';
 import { calcEffectiveFontPx } from '../layout/text.js';
 import {
   type DocGridCtx,
@@ -112,8 +113,9 @@ export interface LineBreakerPassInput {
   readonly justifiedCompression?: boolean;
   /** Acquisition-only capability: no unused positive-expansion gap plan. */
   readonly justifiedCompressionAdmissionOnly?: boolean;
-  /** The paragraph is one of WORD_MODE15_JUSTIFIED_SHARES. */
-  readonly justifiedSharesApply?: boolean;
+  /** The paragraph is one of WORD_MODE15_JUSTIFIED_SHARES, where the
+   * boundaries of these characters count. */
+  readonly justifiedShares?: JustifiedGapCharacters;
   /** The U+3000 that end a line hang past it
    * (WORD_IDEOGRAPHIC_SPACE_LINE_END); false where w:wordWrap is off. */
   readonly lineEndIdeographicSpaceHangs: boolean;
