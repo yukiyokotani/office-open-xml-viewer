@@ -557,7 +557,8 @@ describe('paragraph continuation after a covered first page (#2505)', () => {
   // The default header restores a 100pt body band. The note and separator
   // leave room for eight 10pt lines of the same paragraph. Where all lines of
   // a keepNext paragraph fit there but AFTER does not, its last two lines go
-  // to AFTER's page (`word-keep-next-split`, mode 15).
+  // to AFTER's page (`word-keep-next-split`, mode 15; a Windows Word
+  // 16.0.20625 control of this shape with 1 to 10 remaining lines agrees).
   it.each([
     ['', ['MORE'], ['MORE,AFTER']],
     ['<w:keepNext/>', ['MORE'], ['MORE,AFTER']],
