@@ -1477,20 +1477,19 @@ fn legend_chart(kind: u8, modes: u16, stale: bool) -> ooxml_common::chart::Chart
 }
 
 #[test]
-fn a_legend_stands_where_crt_layout12_puts_it() {
+fn a_legend_stands_on_the_side_of_crt_layout12() {
     for (kind, side) in [(0, "b"), (1, "tr"), (2, "t"), (3, "r"), (4, "l")] {
         let docked = legend_chart(kind, 0, false);
         assert_eq!(docked.legend_pos.as_deref(), Some(side));
-        assert_eq!(docked.legend_manual_layout, None);
     }
-    let moved = legend_chart(0, 2, false);
-    assert_eq!(moved.legend_pos.as_deref(), Some("b"));
-    let layout = moved.legend_manual_layout.unwrap();
-    assert_eq!((layout.x, layout.y), (0.25, 0.125));
-    assert_eq!((layout.w, layout.h), (Some(0.5), Some(0.125)));
+    // A moved legend keeps its side; one in the corner takes no room at the top.
+    for (kind, side) in [(0, "b"), (1, "r"), (4, "l")] {
+        let moved = legend_chart(kind, 2, false);
+        assert_eq!(moved.legend_pos.as_deref(), Some(side));
+        assert_eq!(moved.legend_manual_layout, None);
+    }
 
     // With a wrong checksum the record is not valid.
     let stale = legend_chart(0, 2, true);
     assert_eq!(stale.legend_pos.as_deref(), Some("r"));
-    assert_eq!(stale.legend_manual_layout, None);
 }

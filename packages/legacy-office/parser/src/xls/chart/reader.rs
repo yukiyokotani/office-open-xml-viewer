@@ -166,9 +166,6 @@ pub(crate) struct Legend {
     /// Without it the byte of Legend (2.4.152) that MS-XLS calls unused: Excel
     /// writes 7 there for every legend.
     pub position: u8,
-    /// The left, top, right and bottom edges of a legend that was moved or
-    /// resized, as fractions of the chart.
-    pub edges: Option<[f64; 4]>,
     /// The checksum of CrtLayout12 over the records of the legend read so far.
     checksum: u32,
 }
@@ -415,7 +412,7 @@ fn characters(bytes: &[u8], count: usize, high: bool) -> Result<String, String> 
 /// pixels of the chart area. In the files of Excel the sum is right with the
 /// size in Pos.
 fn read_legend_layout(data: &[u8], legend: &mut Legend) {
-    let Some(data) = data.get(12..58) else {
+    let Some(data) = data.get(12..26) else {
         return;
     };
     let word = |at: usize| u16::from_le_bytes([data[at], data[at + 1]]);
@@ -423,11 +420,12 @@ fn read_legend_layout(data: &[u8], legend: &mut Legend) {
         return;
     }
     legend.position = ((word(4) >> 1) & 0xf) as u8;
-    // L12MEDGE for all four: other modes are not known from a file.
-    if [6, 8, 10, 12].iter().all(|&at| word(at) == 2) {
-        let edges = [14, 22, 30, 38].map(|at| f64_at(data, at).unwrap_or(f64::NAN));
-        let valid = edges.iter().all(|edge| edge.is_finite());
-        legend.edges = Some(edges).filter(|e| valid && e[0] < e[2] && e[1] < e[3]);
+    // The rectangle of a moved or resized legend belongs to the manual rectangle
+    // of the plot area (CrtLayout12A), which is not read: alone it would lay the
+    // legend over the plot. Such a legend takes its side, and from the corner
+    // the right one, where Excel does not lower the plot.
+    if legend.position == 1 && [6, 8, 10, 12].iter().any(|&at| word(at) != 0) {
+        legend.position = 3;
     }
 }
 
@@ -602,7 +600,6 @@ pub(crate) fn read(
                     let flags = u16_at(record.data, 18).unwrap_or(0);
                     block.legend = Some(Legend {
                         position,
-                        edges: None,
                         checksum: u32::from(((flags >> 2) ^ (flags >> 3)) & 1),
                     });
                 }
