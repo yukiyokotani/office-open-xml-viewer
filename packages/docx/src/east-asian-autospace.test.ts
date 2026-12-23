@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TextPlacement } from './layout/types.js';
-import { assignEastAsianAutoSpace } from './line-breaker/east-asian-autospace.js';
+import { assignEastAsianAutoSpace, eastAsianAutoSpaceClass } from './line-breaker/east-asian-autospace.js';
 import type { LayoutSeg, LayoutTextSeg } from './line-breaker/model.js';
 import {
   FONTS, advancePt, layoutStubParagraph, retainStubParagraph,
@@ -54,6 +54,11 @@ describe('WORD_EAST_ASIAN_AUTO_SPACE', () => {
       expect(lineWidths(wide([run(text)], { ...MODE_15, ...flags }))[0], text)
         .toBeCloseTo(natural(text), 6);
     }
+  });
+
+  it('takes the cased letters of the Latin blocks as Latin, no other letter', () => {
+    for (const character of 'AzÀßÿŒĀƏµ') expect(eastAsianAutoSpaceClass(character), character).toBe('latinLetter');
+    for (const character of 'ªº\u212b\u212aΩЯж°×Ａ') expect(eastAsianAutoSpaceClass(character), character).toBeUndefined();
   });
 
   it('keeps the gap only between partners on the same line', () => {

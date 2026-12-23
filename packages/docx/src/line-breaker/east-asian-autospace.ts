@@ -16,22 +16,27 @@ export type EastAsianAutoSpaceClass = 'eastAsian' | 'latinLetter' | 'digit';
 // §17.3.1.2 determines the regions "by the Unicode character values of the
 // text content". The classes follow WORD_EAST_ASIAN_AUTO_SPACE: letters of
 // the Han, Hiragana, Katakana (including half-width) and Hangul scripts
-// against Latin letters (DE) and ASCII digits (DN). East Asian punctuation,
-// ASCII symbols/punctuation and the full-width Latin forms are neutral; so is
-// anything else (Greek, Cyrillic, U+3000, …).
+// against the cased letters of the Latin blocks (DE) and ASCII digits (DN).
+// East Asian punctuation, ASCII symbols/punctuation, the full-width Latin
+// forms and the letterlike symbols are neutral; so is anything else (Greek,
+// Cyrillic, U+3000, …).
 const EAST_ASIAN_LETTER = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]$/u;
 const LETTER = /^\p{L}$/u;
 const GRAPHEME_EXTENDERS = /^[\p{Grapheme_Extend}\u200D]+$/u;
-const LATIN_LETTER = /^\p{Script=Latin}$/u;
+const CASED_LETTER = /^\p{Cased_Letter}$/u;
+const LATIN_SCRIPT = /^\p{Script=Latin}$/u;
 
 export function eastAsianAutoSpaceClass(character: string): EastAsianAutoSpaceClass | undefined {
   if (character >= '0' && character <= '9' && character.length === 1) return 'digit';
   if (!LETTER.test(character)) return undefined;
   if (EAST_ASIAN_LETTER.test(character)) return 'eastAsian';
   const cp = character.codePointAt(0)!;
-  // U+FF21-FF3A / U+FF41-FF5A carry Script=Latin; the rule makes them neutral.
-  if (cp >= 0xff00 && cp <= 0xffef) return undefined;
-  return LATIN_LETTER.test(character) ? 'latinLetter' : undefined;
+  // Full-width letters, U+212A and U+212B carry Script=Latin but stand in no
+  // Latin block.
+  if ((cp >= 0xff00 && cp <= 0xffef) || (cp >= 0x2100 && cp <= 0x214f)) return undefined;
+  // Basic Latin to Latin Extended-B, where U+00B5 has no script of its own,
+  // and the later Latin blocks.
+  return CASED_LETTER.test(character) && (cp <= 0x024f || LATIN_SCRIPT.test(character)) ? 'latinLetter' : undefined;
 }
 
 /** Whether §17.3.1.2 (DE) or §17.3.1.3 (DN) spaces the adjacent pair. */
