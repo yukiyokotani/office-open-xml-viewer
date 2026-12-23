@@ -47,6 +47,11 @@ pub(super) fn build(
         .document_settings
         .as_ref()
         .is_some_and(|settings| settings.even_and_odd_headers);
+    facts.formatting.final_view = !facts
+        .document_settings
+        .as_ref()
+        .is_some_and(|settings| settings.revision_markup.in_print);
+    let source_sections = join_deleted_sections(&mut facts)?;
     let section = match facts.sections.last() {
         Some(section) => section.project_final(facts.sections.len() - 1, even_and_odd)?,
         None => {
@@ -79,10 +84,6 @@ pub(super) fn build(
             ..DocumentSettings::default()
         },
     });
-    facts.formatting.final_view = !facts
-        .document_settings
-        .as_ref()
-        .is_some_and(|settings| settings.revision_markup.in_print);
     let document_typography_settings = Some(DocumentTypographySettingsWire {
         normal_style_font_size_pt: facts.formatting.direct_normal_style_font_size_pt()?,
         default_paragraph_style_id: None,
@@ -196,7 +197,7 @@ pub(super) fn build(
 
         let (section_headers, section_footers) = header_resolver.project_section(
             headers::Section {
-                index: section_index,
+                source: source_sections[section_index].clone(),
                 title_page: ending
                     .as_ref()
                     .map_or(section.title_page, |ending| ending.title_page),
@@ -323,6 +324,45 @@ pub(super) fn build(
         resources,
         revision_markup,
     })
+}
+
+/// Takes the deleted section ends out of a document in the final view (see
+/// `Formatting::final_view`), where Word shows one section with the properties
+/// of the following one: the text after the deleted end goes on in the same
+/// line, and the page, columns and start are those of the following section.
+/// The form feed stays in the text of the joined section as a deleted page
+/// break, which the view leaves out.
+///
+/// Returns the sections of the file that each remaining one is made of.
+fn join_deleted_sections(
+    facts: &mut super::AcquiredDoc<'_>,
+) -> Result<Vec<std::ops::RangeInclusive<usize>>, String> {
+    let last = facts.sections.len().saturating_sub(1);
+    let mut source = Vec::with_capacity(facts.sections.len());
+    let mut kept = Vec::with_capacity(facts.sections.len());
+    let mut first = 0;
+    for (index, section) in std::mem::take(&mut facts.sections).into_iter().enumerate() {
+        if facts.formatting.final_view && index < last {
+            let mark = section
+                .end
+                .checked_sub(1)
+                .and_then(|cp| facts.story.position(cp));
+            if let Some((_, fc, piece)) = mark {
+                let revision =
+                    facts
+                        .formatting
+                        .direct_revision(0, None, fc, piece.prm, &facts.story.prcs)?;
+                if revision.is_some_and(|revision| revision.kind == "deletion") {
+                    continue;
+                }
+            }
+        }
+        source.push(first..=index);
+        first = index + 1;
+        kept.push(section);
+    }
+    facts.sections = kept;
+    Ok(source)
 }
 
 /// Report the bounded native-cell projection from `story::project`, not a
@@ -4315,16 +4355,35 @@ mod field_revision_tests {
     /// A one-section DOC whose text is `segments`, each with its own CHPX,
     /// and whose SttbfRMark names Unknown, Reviewer and Editor.
     fn marked_source(segments: &[(&str, &[u8])]) -> Vec<u8> {
+        let total_cp = segments
+            .iter()
+            .map(|(text, _)| text.encode_utf16().count())
+            .sum();
+        marked_sections(segments, &[(total_cp, 2, 12240, 15840, 1, 720)], None)
+    }
+
+    /// `marked_source` with `sections` and the header stories of each.
+    fn marked_sections(
+        segments: &[(&str, &[u8])],
+        sections: &[(usize, u8, u16, u16, u16, u16)],
+        headers: Option<&[Option<&str>]>,
+    ) -> Vec<u8> {
         let text: String = segments.iter().map(|(text, _)| *text).collect();
-        let total_cp = text.encode_utf16().count();
-        let source = super::tests::source_with_typography(
-            &text,
-            &[(total_cp, 2, 12240, 15840, 1, 720)],
-            None,
-            None,
-            None,
-            None,
-        );
+        let source =
+            super::tests::source_with_typography(&text, sections, None, None, None, headers);
+        // The header story follows with one run: a paragraph mark, each slot
+        // with its closing mark, and a last mark.
+        let story: String = headers.map_or_else(String::new, |slots| {
+            let slots = slots.iter().flatten();
+            format!(
+                "\r{}\r",
+                slots.map(|text| format!("{text}\r")).collect::<String>()
+            )
+        });
+        let mut segments = segments.to_vec();
+        if !story.is_empty() {
+            segments.push((&story, &[]));
+        }
         let cfb = CompoundFile::open(&source).unwrap();
         let mut word = cfb.stream("WordDocument").unwrap();
         let mut table = cfb.stream("0Table").unwrap();
@@ -4491,6 +4550,76 @@ mod field_revision_tests {
         // Alone in its paragraph, and beside deleted text.
         assert_eq!(blocks("\u{c}\r", DELETED, false), [0, 1]);
         assert_eq!(blocks("a\u{c}", DELETED, false), [2]);
+    }
+
+    /// Word's PDF of such a document without markup joins the sections. With
+    /// markup the section end stays.
+    #[test]
+    fn a_deleted_section_end_joins_the_sections_of_the_final_view() {
+        let segments: [(&str, &[u8]); 5] = [
+            ("one", &[]),
+            ("\u{c}", DELETED),
+            ("two\r", &[]),
+            ("\u{c}", &[]),
+            ("end\r", &[]),
+        ];
+        let sections = [
+            (4, 2, 12240, 15840, 1, 720),
+            (9, 2, 10000, 15840, 2, 720),
+            (13, 0, 12240, 15840, 1, 720),
+        ];
+        // The even, default and first headers and footers of each section.
+        let mut headers = [None; 18];
+        headers[1] = Some("first header\r");
+        headers[13] = Some("last header\r");
+        let source = marked_sections(&segments, &sections, Some(&headers));
+        let project = |in_print: bool| {
+            let mut dop = super::tests::default_note_dop();
+            dop[7] |= u8::from(in_print) << 4;
+            super::super::with_acquired_doc(&CompoundFile::open(&source).unwrap(), |mut f| {
+                f.document_settings = super::super::settings::from_dop(&dop)?;
+                super::build(f, 1024 * 1024)
+            })
+            .unwrap()
+            .document
+        };
+        let outline = |document: &Document| {
+            document
+                .body
+                .iter()
+                .map(|block| match block {
+                    BodyElement::Paragraph(p) => p
+                        .runs
+                        .iter()
+                        .map(|run| match run {
+                            DocRun::Text(text) => text.text.as_str(),
+                            _ => "?",
+                        })
+                        .collect(),
+                    BodyElement::SectionBreak { geom, headers, .. } => format!(
+                        "section {} {}",
+                        geom.as_ref().unwrap().page_width,
+                        headers.default.is_some()
+                    ),
+                    _ => "other".to_string(),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            outline(&project(false)),
+            ["onetwo", "", "section 500 true", "end"]
+        );
+        assert_eq!(
+            outline(&project(true)),
+            [
+                "one",
+                "section 612 true",
+                "two",
+                "",
+                "section 500 true",
+                "end"
+            ]
+        );
     }
 
     /// The label of a paragraph whose mark alone is inserted is a mark of the

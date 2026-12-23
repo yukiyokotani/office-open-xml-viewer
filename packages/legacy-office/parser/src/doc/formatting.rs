@@ -125,7 +125,7 @@ pub struct Formatting<'a> {
     pub unsupported_table_properties: bool,
     /// The document is shown without its tracked changes unless the caller
     /// asks for them (MS-DOC 2.7.2 DopBase fRMPrint is 0), so a deleted page
-    /// or column break is left out.
+    /// or column break and a deleted section end are left out.
     pub(in crate::doc) final_view: bool,
     /// No HTML block has margins or borders of its own (see `html_blocks`).
     plain_html_blocks: bool,
