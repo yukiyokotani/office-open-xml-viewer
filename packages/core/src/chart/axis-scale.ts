@@ -57,7 +57,8 @@ export function niceStep(range: number, targetSteps = 5): number {
  * On a horizontal axis each interval holds the widest label, and 4.1 times the
  * text size, where the intervals may reach half a label and 6 pt beyond the axis.
  * Fitted to 170 bar and scatter charts in PDFs of Word, PowerPoint and Excel for
- * Windows, with text of 7 to 20 pt; it gives the unit of all of them.
+ * Windows, with text of 7 to 20 pt; it gives the unit of 169 of them. In the last
+ * one, 120 pt wide with values up to 3,000,000, Word ends the axis at 4,000,000.
  */
 function unitWithLabelRoom(
   unit: number, lo: number, hi: number, axisLenPt: number | undefined,
