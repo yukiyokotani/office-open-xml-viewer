@@ -136,7 +136,7 @@ describe('category labels as in the control category-formats', () => {
     ['axis of automatic type with dates only (c25)', { catAxisAutoType: true }],
   ])('have the format of the source on a %s', (_name, axis) => {
     for (const [over, is3D] of [
-      [{}, false], [{ chartType: 'line' }, false], [{ threeD }, true], [{ dataTable }, false],
+      [{}, false], [{ chartType: 'line' }, false], [{ threeD }, true],
     ] as const) {
       const painted = paintedTexts(dates({ ...axis, ...over } as Partial<ChartModel>), is3D);
       expect(painted).toContain('first 2024');
@@ -186,13 +186,35 @@ describe('category labels as in the control category-formats', () => {
     expect(painted).not.toContain('first 2023');
   });
 
-  it('keep the source format in a data table under a date axis that is not linked', () => {
-    const painted = paintedTexts(dates({
-      dataTable, catAxisIsDate: true,
-      catAxisFormatCode: '"axis "yyyy', catAxisNumberFormat: { authoredCode: '"axis "yyyy', sourceLinked: false },
-    } as Partial<ChartModel>));
-    expect(painted).toContain('axis 2024');
-    expect(count(painted, 'first 2024')).toBe(4);
+  // The control table-header-format, alike in Word, PowerPoint and Excel.
+  const UNLINKED = { catAxisFormatCode: '"axis "yyyy', catAxisNumberFormat: { authoredCode: '"axis "yyyy', sourceLinked: false } };
+  const HEADER = ['first 2024', 'own 2024', 'own 2024', '1/4/2024'];
+  const header = (over: object, own: Partial<ChartSeries> = {}) => paintedTexts(chart(
+    { dataTable, categories: DATES, ...over } as Partial<ChartModel>, { categories: [...DATES], catFormatCodes: DATE_CODES, ...own }));
+
+  it.each([
+    ['date axis, linked (t10)', { catAxisIsDate: true }],
+    ['date axis, not linked (t09)', { catAxisIsDate: true, ...UNLINKED }],
+    ['axis of automatic type, linked (t12)', { catAxisAutoType: true }],
+    ['axis of automatic type, not linked (t11)', { catAxisAutoType: true, ...UNLINKED }],
+  ])('have the format of each point in a data table under a %s', (_name, over) => {
+    const painted = header(over);
+    for (const text of HEADER) expect(painted).toContain(text);
+    expect(count(painted, 'own 2024')).toBe(2);
+  });
+
+  it('have one source format in a data table under dates that are not linked (t01, t03)', () => {
+    for (const axis of [{ catAxisIsDate: true }, { catAxisAutoType: true }]) {
+      expect(count(header({ ...axis, ...UNLINKED }, { catFormatCodes: undefined }), 'first 2024')).toBe(4);
+    }
+  });
+
+  it('have the axis format in a data table over a source in General (t13, t14)', () => {
+    for (const axis of [{ catAxisIsDate: true }, { catAxisAutoType: true }]) {
+      const painted = header({ ...axis, ...UNLINKED }, { catFormatCode: 'General', catFormatCodes: undefined });
+      expect(count(painted, 'axis 2024')).toBeGreaterThanOrEqual(4);
+      expect(painted).not.toContain('45292');
+    }
   });
 
   it.each(['clusteredBar', 'line', 'area', 'radar', '3-D'])(

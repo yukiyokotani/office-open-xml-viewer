@@ -1,5 +1,5 @@
 // Classic chart data table helpers.
-import { categoryTickLabeler, linkedPointFormatCodes, primaryCategoryAxisFormat, sourceFormatCode } from '../category-tick-label.js';
+import { categoryTickLabeler, dateAxisSourceFormatCodes, linkedPointFormatCodes, primaryCategoryAxisFormat, sourceFormatCode } from '../category-tick-label.js';
 import { categorySlots } from '../category-slots.js';
 import type { CategorySlots } from '../category-slots.js';
 import type { ChartModel, ChartSeries } from '../../types/chart';
@@ -157,12 +157,13 @@ export function measureChartDataTable(
     .find(series => series.catFormatBuiltinId != null)?.catFormatBuiltinId;
   const categoriesNumeric = chartCategoriesNumeric(chart);
   const headerCategories = chartCategories(chart);
-  const pointFormats = linkedPointFormatCodes(chart, headerCategories, primaryCategoryAxisFormat(chart));
+  const dateFormats = dateAxisSourceFormatCodes(chart, headerCategories);
+  const pointFormats = dateFormats ?? linkedPointFormatCodes(chart, headerCategories, primaryCategoryAxisFormat(chart));
   // Under an axis that is not linked to its source the header has the format
-  // of the axis (control category-formats, chart c15). Under a date axis it
-  // keeps that of the source, since a column stands for a point and not for a
-  // tick: Excel writes full dates over an axis in `mmm-yy`.
-  const axisLabelAt = chart.catAxisNumberFormat?.sourceLinked === false && chart.catAxisIsDate !== true
+  // of the axis (control category-formats, chart c15). Under a date axis each
+  // column keeps the format of its own point, linked or not (control
+  // table-header-format in Word, PowerPoint and Excel).
+  const axisLabelAt = chart.catAxisNumberFormat?.sourceLinked === false && !dateFormats
     ? categoryTickLabeler(chart, headerCategories, categoriesNumeric) : null;
   const headerLines = headerCategories.map((category, index) => {
     const numeric = category.trim() === '' ? Number.NaN : Number(category);

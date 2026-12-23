@@ -54,6 +54,17 @@ export function linkedPointFormatCodes(
   return axis.date === true || axis.autoType === true && areDates(categories, codes) ? null : codes;
 }
 
+/** The source format of each category where Office sets the axis up as a date
+ * axis: a `c:dateAx`, or `c:auto` over nothing but dates, whose source is not
+ * General. Null for any other axis. */
+export function dateAxisSourceFormatCodes(chart: ChartModel, categories: readonly string[]): readonly string[] | null {
+  const source = chart.series.find(series => series.catFormatCode)?.catFormatCode;
+  if (!source || !sourceFormatCode(source)) return null;
+  const points = chart.series.find(series => series.catFormatCodes?.length)?.catFormatCodes;
+  const codes = categories.map((_, index) => points?.[index] ?? source);
+  return chart.catAxisIsDate === true || chart.catAxisAutoType === true && areDates(categories, codes) ? codes : null;
+}
+
 /** Whether every category that is not blank is a number in a format with a day,
  * a year or the name of a month. Times alone were not observed. */
 function areDates(categories: readonly string[], codes: readonly string[]): boolean {
