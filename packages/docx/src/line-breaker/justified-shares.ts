@@ -126,16 +126,18 @@ export function justifiedShares(state: State, unit: readonly LayoutSeg[], gapAft
   while (end > 0 && cells[end - 1]!.text === ' ') end -= 1;
   const separatorPx = widthPx(end, first);
   const gapPx = first > 0 && cells[first]!.start === 0 ? leadingAutoSpacePx(state, items[cells[first]!.item] as LayoutTextSeg) : 0;
-  let neighbourEmPx = 0;
-  let previous: Cell | undefined;
-  for (let at = 0; at < end; at += 1) {
-    const cell = cells[at]!;
-    if (cell.text === ' ') continue;
-    const segment = items[cell.item] as LayoutTextSeg;
-    if (eastAsian(cell.text) && eastAsian(previous?.text) && !continuesFixedUnit(segment, cell.start)) {
-      neighbourEmPx += (segment.fontSize * charScaleFactor(segment) + (segment.charSpacing ?? 0)) * scale;
-    }
-    previous = cell;
+  // The boundaries that WORD_JUSTIFIED_STRETCH_ORDER opens: beside an East
+  // Asian character, also where a space follows it but not after one. An
+  // automatic gap widens as such.
+  let boundaryEmPx = 0;
+  for (let at = 1; at < end; at += 1) {
+    const [before, cell] = [cells[at - 1]!, cells[at]!];
+    if (before.text === undefined || cell.text === undefined) continue;
+    const beside = eastAsian(cell.text) && before.text !== ' ' ? cell : eastAsian(before.text) ? before : undefined;
+    if (!beside || continuesFixedUnit(items[cell.item] as LayoutTextSeg, cell.start)
+      || (cell.start === 0 && leadingAutoSpacePx(state, items[cell.item] as LayoutTextSeg) > 0)) continue;
+    const segment = items[beside.item] as LayoutTextSeg;
+    boundaryEmPx += (segment.fontSize * charScaleFactor(segment) + (segment.charSpacing ?? 0)) * scale;
   }
   return {
     overflowPx, shrinkPx, model,
@@ -145,7 +147,7 @@ export function justifiedShares(state: State, unit: readonly LayoutSeg[], gapAft
       room: widthPx(end, cells.length) - overflowPx,
       spaces: Math.max(0, spacesPx - separatorPx),
       gaps: Math.max(0, facts.gaps - gapPx),
-      neighbourEms: neighbourEmPx,
+      boundaryEms: boundaryEmPx,
     }),
   };
 }
