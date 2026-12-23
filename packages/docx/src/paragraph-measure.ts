@@ -738,7 +738,8 @@ export function measureParagraph(
         && fragment.physicalLineIndex === lines[0]!.physicalLineIndex);
       const markerBox = onFirstPhysicalLine && !continuation
         && (windowsMarkerUnion || !placement.wrap)
-        && !context.lineGrid.active
+        // On a grid single lines and automatic multiples were measured.
+        && (!context.lineGrid.active || (markerAscentOnly && context.lineSpacing?.rule !== 'atLeast'))
         && (context.lineSpacing == null
           || (windowsMarkerUnion && context.lineSpacing.rule === 'atLeast')
           || (context.lineSpacing.rule === 'auto' && context.lineSpacing.value >= 1))
@@ -753,6 +754,13 @@ export function measureParagraph(
           ? {
               ...originalLine,
               ascent: markerAscent,
+              // The raised box also counts the grid cells.
+              ...(originalLine.latinGridCountSingle ? {
+                latinGridCountSingle: Math.max(originalLine.latinGridCountSingle, markerAscent + originalLine.descent),
+              } : {}),
+              ...(originalLine.gridCountSingle === undefined ? {} : {
+                gridCountSingle: Math.max(originalLine.gridCountSingle, markerAscent + originalLine.descent),
+              }),
               visibleAscent: Math.max(originalLine.visibleAscent ?? originalLine.ascent, markerAscent),
             }
           : originalLine)
@@ -793,7 +801,7 @@ export function measureParagraph(
       // atLeast line takes the larger of its minimum and that box (below).
       let advancePt = fragment.markAdvance !== undefined && line === fragment ? fragment.markAdvance
         : specified ? specified.advancePt
-        : markerRaisesBox && context.lineSpacing?.rule !== 'atLeast'
+        : markerRaisesBox && !context.lineGrid.active && context.lineSpacing?.rule !== 'atLeast'
         ? markerNaturalPt + (originalLine.positionAuto?.normalSinglePx ?? textSinglePt)
           * ((context.lineSpacing?.value ?? 1) - 1)
         : context.hasRuby

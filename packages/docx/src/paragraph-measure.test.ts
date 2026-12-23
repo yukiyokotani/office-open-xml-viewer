@@ -214,6 +214,20 @@ describe('measureParagraph', () => {
     );
     expect(exact.lines[0]?.advancePt).toBeCloseTo(12);
   });
+  it.each([
+    // [line spacing, label ascent, advance]; the text is 8 + 2 pt.
+    [null, 11, 18], [1, 17, 36], [1.5, 11, 27], [1.5, 17, 36], [2.5, 17, 45],
+  ] as const)('counts grid cells of a first line that a label raises (multiple %s, ascent %s)', (value, ascentPt, advancePt) => {
+    const doc = paragraph({ runs: [{ type: 'text', ...textRun('List item 日本') }] });
+    const context = layoutContext({ spaceBeforePt: 0, lineGrid: { active: true, pitchPt: 18 },
+      lineSpacing: value === null ? null : { rule: 'auto', value, explicit: true } });
+    for (const compatibilityMode of [14, 15]) {
+      const { lines } = measureParagraph(doc, context, placement({ startYPt: 0 }), measurer,
+        environment({ compatibilityMode, firstLineNumberingMarkerBox: { ascentPt, descentPt: 3 } }));
+      expect([compatibilityMode, lines[0]!.advancePt]).toEqual([compatibilityMode, advancePt]);
+      expect(lines[0]!.layout.ascent).toBe(ascentPt);
+    }
+  });
   it.each([undefined, 11, 12])('keeps marker descent out of a legacy list line (mode %s)', (compatibilityMode) => {
     const doc = paragraph({ runs: [{ type: 'text', ...textRun('List item') }] });
     const context = layoutContext({ spaceBeforePt: 0,
