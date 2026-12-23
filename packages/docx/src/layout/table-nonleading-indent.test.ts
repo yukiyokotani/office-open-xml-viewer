@@ -22,7 +22,7 @@ const para = (text: string) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
 
 function tableXml(options: Readonly<{
   label: string; jc: string; indent: number | null; margins?: boolean | string; bidi?: boolean;
-  tblW?: string; layout?: string; tcW?: string; spacing?: boolean; trPr?: string;
+  tblW?: string; layout?: string; tcW?: string; spacing?: boolean; trPr?: string; tblPrEx?: string;
 }>): string {
   const tcW = options.tcW ?? '<w:tcW w:w="2000" w:type="dxa"/>';
   const cell = (text: string) => `<w:tc><w:tcPr>${tcW}</w:tcPr>${para(text)}</w:tc>`;
@@ -32,7 +32,7 @@ function tableXml(options: Readonly<{
     + `${options.layout ?? '<w:tblLayout w:type="fixed"/>'}`
     + `${options.margins === false ? '' : typeof options.margins === 'string' ? options.margins : MARGINS}</w:tblPr>`
     + `<w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>`
-    + `<w:tr>${options.trPr ? `<w:trPr>${options.trPr}</w:trPr>` : ''}${cell(options.label)}${cell('b')}</w:tr></w:tbl>`;
+    + `<w:tr>${options.tblPrEx ? `<w:tblPrEx>${options.tblPrEx}</w:tblPrEx>` : ''}${options.trPr ? `<w:trPr>${options.trPr}</w:trPr>` : ''}${cell(options.label)}${cell('b')}</w:tr></w:tbl>`;
 }
 
 function textBox(content: string, vert = 'horz'): string {
@@ -299,13 +299,35 @@ describe('WORD_NESTED_NEGATIVE_INDENT (#2067)', () => {
   }, 120_000);
 });
 
+describe('WORD_TABLE_REPEATED_ROW_PROPERTIES', () => {
+  const lay = (jc: string, rows: Readonly<{ trPr?: string; tblPrEx?: string }>) => tableGeometry('body',
+    tableXml({ ...CONTENT_SIZED, jc, label: 'Q', indent: null, ...rows }), 'Q', 15);
+  it('lays out a row that repeats the alignment of the table like one without it', () => {
+    for (const jc of ['center', 'right', 'left']) {
+      const plain = lay(jc, {});
+      expect(plain.widthPt).toBeLessThan(40);
+      expect(lay(jc, { trPr: `<w:jc w:val="${jc}"/>` }), jc).toEqual(plain);
+      expect(lay(jc, { tblPrEx: `<w:jc w:val="${jc}"/>` }), jc).toEqual(plain);
+    }
+  }, 60_000);
+  it('ignores exceptions without a width, a layout or an indent', () => {
+    const zero = (edge: string) => `<w:${edge} w:w="0" w:type="dxa"/>`;
+    for (const tblPrEx of [
+      `<w:tblCellMar>${zero('top')}${zero('bottom')}</w:tblCellMar>`,
+      MARGINS,
+      '<w:tblLook w:val="0000"/>',
+    ]) expect(lay('center', { tblPrEx }), tblPrEx).toEqual(lay('center', {}));
+    expect(lay('center', { tblPrEx: '<w:tblW w:w="4000" w:type="dxa"/>' }).widthPt).toBeCloseTo(200, 6);
+  }, 60_000);
+});
+
 describe('unmeasured neighbours of the extended rules keep the previous behavior', () => {
   it('keeps a content-sized table outside the content-fitted scope on its indent and grid', () => {
     expect(shifts('footnote', 15, { ...CONTENT_SIZED, jc: 'right' })).toEqual([36, -18]);
     expect(shifts('footnote', 14, { ...CONTENT_SIZED, jc: 'right' })).toEqual([36, -18]);
-    // Row justification is an override outside the measured class.
+    // Another row alignment is an override outside the measured class.
     const rowJc = tableGeometry('body', tableXml({ ...CONTENT_SIZED, jc: 'right', label: 'Q', indent: null,
-      trPr: '<w:jc w:val="right"/>' }), 'Q', 14);
+      trPr: '<w:jc w:val="center"/>' }), 'Q', 14);
     expect(rowJc.widthPt).toBeCloseTo(200, 6);
     // Spaced content-sized body tables now content-fit (#2066). Keep the
     // label identical: shifts() changes it, which would change intrinsic width.
