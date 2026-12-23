@@ -2964,12 +2964,14 @@ function appendRunsToSegments(
     } else if (run.type === 'break') {
       if (run.breakType === 'line') {
         // Without the break's own font, a run of text near it stands for it,
-        // else the paragraph's properties.
-        const near = (run as BreakRunLayoutFacts).fontFacts ?? nearbyRun(runIndex) ?? environment.paragraphRun;
+        // else the paragraph's properties. Only the break's own raise counts,
+        // and lowering it does not.
+        const own = (run as BreakRunLayoutFacts).fontFacts;
+        const near = own ?? nearbyRun(runIndex) ?? environment.paragraphRun;
         segs.push({
           lineBreak: true, fontSize: near?.fontSize ?? 10, measuredWidth: 0, ...clearOf(run),
           ...(near && lineOfRunCharacter && !libreOfficeBoxes
-            ? { runCharacter: characterOf({ type: 'text', ...near, vertAlign: null, position: undefined, typographyInput: undefined } as unknown as ParagraphTextBearingRun, runIndex) }
+            ? { runCharacter: characterOf({ type: 'text', ...near, vertAlign: null, position: Math.max(0, own?.position ?? 0), typographyInput: undefined } as unknown as ParagraphTextBearingRun, runIndex) }
             : {}),
         });
       }

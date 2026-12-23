@@ -10613,6 +10613,7 @@ fn line_break_font_facts(
         lang_east_asia_automatic: false,
         lang_bidi_automatic: false,
         kerning: None,
+        position: fmt.position.filter(|&position| position != 0.0),
         ..resolved_run_font_facts(fmt, theme)
     };
     facts.font_size.get_or_insert(font_size);
@@ -10627,6 +10628,7 @@ fn line_break_font_facts(
     });
     let same = matches!(before, Some(DocRun::Text(text))
         if text.revision.is_none()
+            && facts.position.is_none()
             && facts.font_size == Some(text.font_size)
             && facts.font_size_cs == text.font_size_cs
             && facts.font_family == text.font_family
@@ -22707,6 +22709,14 @@ mod tests {
                 r#"<w:r><w:t>a</w:t></w:r><w:r>{big}<w:br/><w:cr/></w:r><w:r><w:br/></w:r>"#
             )),
             vec![own(24.0), own(24.0), None]
+        );
+        // The substitute of a break is never raised, so a raised break names
+        // its font.
+        assert_eq!(
+            facts(
+                r#"<w:r><w:rPr><w:position w:val="12"/></w:rPr><w:t>a</w:t><w:br/></w:r><w:r><w:br/></w:r>"#
+            ),
+            vec![own(12.0), None]
         );
         // Text of a tracked change may leave the view, and a page break
         // starts another part of the paragraph; page breaks carry no font.

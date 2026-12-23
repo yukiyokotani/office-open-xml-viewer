@@ -851,7 +851,7 @@ export type BreakClear = 'left' | 'right' | 'all';
 export interface BreakRunLayoutFacts {
   /** §17.3.3.1 `w:br@w:clear`. */
   readonly clear?: BreakClear;
-  /** The break's own run font (WORD_TRAILING_BREAK_LINE_HEIGHT). The DOCX
+  /** The break's own run font and raise (WORD_TRAILING_BREAK_LINE_HEIGHT). The DOCX
    *  parser leaves it out where the text directly before the break has the
    *  same, and other readers may leave it out. */
   readonly fontFacts?: Partial<DocxTextRun>;
