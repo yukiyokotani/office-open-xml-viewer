@@ -45,12 +45,13 @@ function docxBytes(bodyXml: string, sectionXml: string, footerXml?: string, mode
   return storeZip(parts);
 }
 
-function layout(bytes: Uint8Array, advancePt: number) {
+function layout(bytes: Uint8Array, advancePt: number, settings?: object) {
   const archive = new DocxArchive(bytes);
   let model;
   try {
     model = normalizeInternalDocumentModel(JSON.parse(new TextDecoder().decode(archive.parse()))).document;
   } finally { archive.free(); }
+  if (settings) model = { ...model, settings: { ...model.settings, ...settings } };
   return layoutDocument(model, createLayoutServices(model, { measureContext: measureContext(advancePt) }), { currentDateMs: 0 });
 }
 
@@ -148,7 +149,7 @@ describe('Word body control: tabs beside a 360 pt right indent', () => {
 
 // A line of 100 pt that ends at the text margin, a right indent or a cell
 // edge; every character advances 5 pt.
-const lines = (place: 'margin' | 'indent' | 'cell', mode: number, tabs: string, text: string, jc = 'left') => {
+const lines = (place: 'margin' | 'indent' | 'cell', mode: number | undefined, tabs: string, text: string, jc = 'left', settings?: object) => {
   const run = text.split('\t').map((part) => part ? `<w:r><w:t xml:space="preserve">${part}</w:t></w:r>` : '')
     .join('<w:r><w:tab/></w:r>');
   const start = place === 'margin' ? 368 : 0;
@@ -163,7 +164,7 @@ const lines = (place: 'margin' | 'indent' | 'cell', mode: number, tabs: string, 
       + `<w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${paragraph}</w:tc></w:tr></w:tbl><w:p/>`;
   const result = layout(docxBytes(body, '<w:pgSz w:w="12240" w:h="15840"/>'
     + '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>',
-    undefined, mode), 5);
+    undefined, mode), 5, settings);
   const found: string[] = [];
   const origin = place === 'cell' ? 0 : 72 + start;
   const visit = (node: unknown): void => {
@@ -241,6 +242,23 @@ describe('WORD_TAB_STOP_PAST_LINE_END', () => {
   it('gives a right stop a line of its own if a further tab ends its cell', () => {
     expect(lines('cell', 15, 'right:120', 'AB\tCD\tEF')).toEqual(['0:AB', '', '0:CD 90:EF']);
     expect(lines('cell', 15, 'right:120', 'AB\tCD')).toEqual(['0:AB 90:CD']);
+  });
+
+  it('keeps text at a right stop at the end of the line; only a further tab leaves the line', () => {
+    expect(lines('margin', 15, 'right:100', 'AB\tCD\t')).toEqual(['0:AB 90:CD', '']);
+    expect(lines('cell', 15, 'center:50,right:100', 'AB\tCD\tEF\t')).toEqual(['0:AB 45:CD 90:EF', '']);
+    expect(lines('margin', 15, 'right:100', 'AB\tCD\tEF')).toEqual(['0:AB 90:CD', '90:EF']);
+  });
+
+  it('starts a cell too long for the line next to the text before it, though a further tab ends it', () => {
+    const text = 'CDEFGH '.repeat(7);
+    expect(lines('cell', 15, 'center:110', `AB\t${text}\tWX`)[0]).toBe('0:ABCDEFGH CDEFGH');
+  });
+
+  it('leaves the tabs of a source laid out as LibreOffice alone', () => {
+    const libre = { __libreOfficeLineBoxes: true };
+    expect(lines('cell', undefined, 'left:120', 'AB\tCD EF', 'left', libre)).toEqual(['0:AB', '0:CD EF']);
+    expect(lines('cell', undefined, 'left:120', 'AB\tCD EF')).toEqual(['0:AB 120:CD EF']);
   });
 });
 

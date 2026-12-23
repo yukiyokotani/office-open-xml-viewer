@@ -864,7 +864,7 @@ function tabLeavesLine(
 ): boolean {
   const { breakerState, scale } = context;
   const bandW = lineBandW(context);
-  if (context.widthPolicy !== 'bounded' || seg.listLabel !== undefined || glueLineNarrowed(context)
+  if (context.widthPolicy !== 'bounded' || seg.libreOffice || seg.listLabel !== undefined || glueLineNarrowed(context)
     || stopW < bandW - 1e-6) return false;
   if (authored && breakerState.lineTabExtension === 0 && breakerState.currentWidth < bandW - 1e-6) {
     const extension = seg.displacedFloatTabFrame === true ? WIDEST_PAGE_PT * scale
@@ -878,8 +878,8 @@ function tabLeavesLine(
 
 /** WORD_TAB_STOP_PAST_LINE_END: a tab took the line up to its end, so the text
  * after it starts the next line. */
-function lineFilledByTab(context: BreakOpportunityIteratorContext): boolean {
-  return context.breakerState.currentWidth > lineBandW(context) - 1e-6;
+function lineFilledByTab(context: BreakOpportunityIteratorContext, tab: LayoutSeg | undefined): boolean {
+  return !(tab && 'isTab' in tab && tab.libreOffice) && context.breakerState.currentWidth > lineBandW(context) - 1e-6;
 }
 
 /** WORD_TAB_GLUED_TO_FOLLOWING_TEXT: a tab cannot end a line before the text
@@ -932,6 +932,14 @@ function alignedCellEndsAtTab(context: BreakOpportunityIteratorContext): boolean
     if ('lineBreak' in item) return false;
   }
   return false;
+}
+
+/** WORD_TAB_STOP_PAST_LINE_END: whether the cell after an aligned tab ends at
+ * a later tab on the line the aligned tab would leave. */
+function alignedCellReachesNextTab(context: BreakOpportunityIteratorContext): boolean {
+  if (!alignedCellEndsAtTab(context)) return false;
+  const { totalWidth, trailingSpaceWidth } = context.tabFollowingMetrics();
+  return context.fitsMeasuredWidth(context.breakerState.currentWidth + totalWidth - trailingSpaceWidth, lineBandW(context));
 }
 
 /** Per pass, the advance from each queued item to the paragraph end or the
@@ -1241,7 +1249,8 @@ function processTabSegment(
   seg.resolvedAlignment = stop?.alignment ?? 'left';
   // Convert the chosen margin-space stop back to paraX-relative px.
   const stopParaX = stop ? stop.pos - tabOriginPx : absFromParaX;
-  const leavesLine = stop !== null && tabLeavesLine(context, seg, breakerState.currentWidth + stopParaX - absFromParaX,
+  const stopW = breakerState.currentWidth + stopParaX - absFromParaX;
+  const leavesLine = stop !== null && tabLeavesLine(context, seg, stopW,
     customStopsPx.some((entry) => entry.alignment !== 'bar' && entry.pos === stop.pos));
   // Right/center/decimal tab: place the tab + its trailing content (up to the next
   // tab / line end) so the content ends at / centers on the stop. This is what
@@ -1249,13 +1258,13 @@ function processTabSegment(
   // nextTabStop are left-aligned, so they fall through to the left-tab path below.
   const alignmentRole = stop ? tabAlignmentRole(stop.alignment) : 'leading';
   const alignedCell = stop !== null && tabCellIsAligned(seg, () => stop)
-    && !(leavesLine && alignedCellEndsAtTab(context));
+    && !(leavesLine && stopW > lineBandW(context) + 1e-6 && alignedCellReachesNextTab(context));
   if (stop && alignedCell) {
     const stopX = stopParaX;
     seg.leader = stop.leader;
     const following = tabFollowingMetrics();
     // WORD_ALIGNED_TAB_CELL_TRAILING_SPACES
-    const visibleWidth = following.totalWidth - following.trailingSpaceWidth;
+    const visibleWidth = following.totalWidth - (seg.libreOffice ? 0 : following.trailingSpaceWidth);
     const alignmentWidth =
       alignmentRole === 'center'
         ? visibleWidth / 2
@@ -2044,7 +2053,7 @@ function placeOrSplitText(context: BreakOpportunityIteratorContext, inputFrame: 
       && lastTab.resolvedAlignment === 'decimal' && !cellText.text.includes('.')
       && !alignedCellHasDecimalSeparator(context);
     if (!unmeasuredDecimalFallback
-      && tabsOnly && !glueLineNarrowed(context) && !lineFilledByTab(context)
+      && tabsOnly && !glueLineNarrowed(context) && !lineFilledByTab(context, lastTab)
       && wordTabGlueUnit(cellText, breakerState.queue.peek(), context.characterGrid?.type === 'snapToChars', context.baseRtl)) {
       const remaining = availW() - breakerState.currentWidth;
       const split = emergencyTextSplit(s, remaining);
