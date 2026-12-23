@@ -32,7 +32,7 @@ import { createParagraphAnchorReferenceWorkBudget } from './resource-budgets.js'
 import { addExactRational, exactRationalFromNumber, exactRationalToNumberUp } from './exact-geometry.js';
 import { revisionIsOmitted } from './revision-visibility.js';
 import { trackedCursivePieces } from './cursive-tracking.js';
-import { wordArabicTextKerned, wordEastAsianAutoSpaceJustifiedMaximumPt, wordKerningApplies, wordLineEndSpaceHangs, wordRtlLineEndSpaceHangs, wordSoftLineJustifiesAtSpacesOnly } from './line-compatibility.js';
+import { WORD_NUMBERING_MARKER_POSITION, wordArabicTextKerned, wordEastAsianAutoSpaceJustifiedMaximumPt, wordKerningApplies, wordLineEndSpaceHangs, wordRtlLineEndSpaceHangs, wordSoftLineJustifiesAtSpacesOnly } from './line-compatibility.js';
 import type { LineGapPlan } from '../line-breaker/line-gaps.js';
 import { distributeLineSlack as distributeProportionalSlack, enumerateGaps, graphemeClusterOffsets, isSeaGraphemeExtend, type LineGap } from '@silurus/ooxml-core';
 import { specifiedTextLineMetrics, specifiedTextParagraphIsHomogeneous } from './specified-line-spacing.js';
@@ -408,6 +408,8 @@ export interface MeasuredTabPlanSegment {
     fontStyle: 'normal' | 'italic';
     color: import('./types.js').TextColorPolicy;
   }>;
+  /** w:position of the tab's run: the baseline of its leader and underline. */
+  readonly raisePt?: number;
 }
 
 export interface MeasuredResourcePlanSegment {
@@ -2382,9 +2384,10 @@ export function planLine(input: PlanLineInput): LineLayout {
     const widthPt = segmentWidth(segment) + internalStretchPt + sourceSpaceDeltaPt;
     if (segment.kind === 'tab') {
       const bounds = { xPt, yPt: line.topPt, widthPt: segment.measuredWidthPt, heightPt: line.advancePt };
+      const baselinePt = line.baselinePt - (segment.raisePt ?? 0);
       const tabDecorations = segment.underline
         ? retainedTextDecorations({
-            origin: { xPt, yPt: line.baselinePt },
+            origin: { xPt, yPt: baselinePt },
             advancePt: segment.measuredWidthPt,
             base: segment.underline.base,
             color: segment.underline.color,
@@ -2395,7 +2398,7 @@ export function planLine(input: PlanLineInput): LineLayout {
       const decorations = input.underlineOverSide && segment.underline
         ? overSideUnderlines(
             tabDecorations,
-            line.baselinePt + (segment.underline.base.descentPt - segment.underline.base.ascentPt) / 2,
+            baselinePt + (segment.underline.base.descentPt - segment.underline.base.ascentPt) / 2,
           )
         : tabDecorations;
       placements.push({
@@ -2408,7 +2411,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         ...(segment.leader === 'none' ? {} : segment.leaderShape ? {
           leaderGlyphs: centeredLeaderGlyphOrigins({
             interval: bounds,
-            baselinePt: line.baselinePt,
+            baselinePt,
             ...segment.leaderShape,
           }),
         } : {}),
@@ -3453,9 +3456,10 @@ function textPlacement(
   const rubyScale = rubyCell?.scale ?? 1;
   const rubyOriginsPx = rubyCell && rubyGuideOriginsPx(rubyPieces ?? [segment], rubyCell);
   const baselineOffsetPt = retainedBaselineOffsetPt(segment);
-  // The vertical guide follows its positioned base. Horizontal guides
-  // retain their placement relative to the line baseline.
-  const rubyBaselineOffsetPt = rubyCell && rubyUsesVerticalLine(segment) ? baselineOffsetPt : 0;
+  // The guide follows its positioned base (WORD_POSITIONED_RUN_LINE_BOX); a
+  // horizontal guide does not follow the base's vertAlign.
+  const rubyBaselineOffsetPt = rubyCell && rubyUsesVerticalLine(segment) ? baselineOffsetPt
+    : 0 - (segment.lineRelativePosition ?? segment.position ?? 0);
   // WORD_RUBY_ALIGN_PLACEMENT: a rightVertical column stands at its axis,
   // its top half its length above the centre of the base's font box.
   const rubyColumn = rubyCell?.column;
@@ -3805,6 +3809,17 @@ function numberingAlignedLeadingEdgePt(
     : line.bounds.xPt - plan.bodyOffsetPt;
 }
 
+/** WORD_NUMBERING_MARKER_POSITION: how far the marker stands above the
+ * baseline of its line. An upright vertical line keeps it on the axis. */
+function numberingMarkerPositionPt(
+  paragraph: ParagraphAcquisitionInput,
+  environment: Pick<ParagraphMeasurementEnvironment, 'verticalCJK' | 'verticalFrameLines'>,
+): number {
+  void WORD_NUMBERING_MARKER_POSITION;
+  return environment.verticalCJK === true || environment.verticalFrameLines !== undefined
+    ? 0 : paragraph.numberingMarkerShapeInput?.positionPt ?? 0;
+}
+
 function numberingMarkerPlacements(
   plan: RetainedNumberingPlan,
   paragraph: ParagraphAcquisitionInput,
@@ -3814,6 +3829,7 @@ function numberingMarkerPlacements(
   line: LineLayout,
   movedLeadingEdgePx?: number,
   markup?: TrackChangeMarkup,
+  baselinePt = line.baselinePt,
 ): readonly TextPlacement[] {
   if (!plan.shape || plan.markerText === '') return [];
   // A hidden label (level rPr w:vanish) keeps its placement and geometry for
@@ -3866,9 +3882,9 @@ function numberingMarkerPlacements(
       kind: 'text', role: 'numbering-marker', text: span.text,
       ...(hidden ? { hidden: true as const } : {}),
       range: { start: rangeBase + span.start, end: rangeBase + span.end },
-      origin: { xPt, yPt: line.baselinePt },
+      origin: { xPt, yPt: baselinePt },
       bounds: {
-        xPt, yPt: line.baselinePt - span.ascentPt,
+        xPt, yPt: baselinePt - span.ascentPt,
         widthPt: span.advancePt, heightPt: span.ascentPt + span.descentPt,
       },
       advancePt: span.advancePt, clusters,
@@ -3934,14 +3950,14 @@ function lineWithInsertedNumber(
   if (!probe || !plan.shape) return { ...line, placements };
   const fromPt = baseRtl ? Math.min(textEdgePt, leftPt) : leftPt;
   const rules = retainedTextDecorations({
-    origin: { xPt: fromPt, yPt: line.baselinePt },
+    origin: { xPt: fromPt, yPt: first.origin.yPt },
     advancePt: (baseRtl ? rightPt : Math.max(textEdgePt, rightPt)) - fromPt,
     base: plan.shape,
     color: markup.color,
     underline: { color: markup.color, probe },
   });
   const decorations = overSide
-    ? overSideUnderlines(rules, line.baselinePt + (plan.shape.descentPt - plan.shape.ascentPt) / 2)! : rules;
+    ? overSideUnderlines(rules, first.origin.yPt + (plan.shape.descentPt - plan.shape.ascentPt) / 2)! : rules;
   return { ...line, placements: [{ ...first, decorations }, ...placements.slice(1)] };
 }
 
@@ -5432,6 +5448,7 @@ function planMeasuredLines(
           fontSizePt: tab.fontSize, bold: tab.bold, italic: tab.italic,
           ...(underline ? { underline } : {}),
           ...(leaderShape ? { leaderShape } : {}),
+          ...(tab.lineRelativePosition ? { raisePt: tab.lineRelativePosition } : {}),
         });
       } else if ('imagePath' in segment) {
         const image = segment as LayoutImageSeg;
@@ -5635,7 +5652,7 @@ function planMeasuredLines(
     const ownHeightPt = context.lineGrid.active ? lineBoxHeight(
       context.lineSpacing, raw.ascent, raw.descent, 1, undefined, context.hasRuby,
       raw.intendedSingle, raw.eastAsian, raw.gridCountSingle, undefined,
-      raw.uniformPositionAuto, raw.inlinePictureTextSingle, raw.latinGridCountSingle,
+      raw.positionAuto, raw.inlinePictureTextSingle, raw.latinGridCountSingle,
     ) : measuredLine.advancePt;
     // LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT: an unsnapped proportional
     // line of a LibreOffice producer needs only its natural line at a page
@@ -5652,7 +5669,7 @@ function planMeasuredLines(
     // plannedBaselinePt) may hang. Only lines whose advance is the single
     // line times the multiple (§17.3.1.33): an inline picture's or a
     // uniformly positioned line's allocation is unmeasured here.
-    const wordSingleLinePt = wordAutoMultipleOverhang && !raw.uniformPositionAuto
+    const wordSingleLinePt = wordAutoMultipleOverhang && !raw.sharedPosition
       && !((raw.inlinePictureTextSingle ?? 0) > 0)
       ? lineBoxHeight(null, raw.ascent, raw.descent, 1, undefined, false, raw.intendedSingle)
       : undefined;
@@ -9278,6 +9295,7 @@ export function acquireParagraphResult(
   const numberingFirstLine = numberingPlan
     ? numberingFirstLineWindow(paragraph, acquisitionOptions.context, acquisitionOptions, ownsUnresolvedFloatFrame)
     : undefined;
+  const markerPositionPt = numberingPlan ? numberingMarkerPositionPt(paragraph, options.environment) : 0;
   const measureInPlacement = (placement: MeasurementPlacement) => measureParagraph(
     paragraph,
     acquisitionOptions.context,
@@ -9291,13 +9309,14 @@ export function acquireParagraphResult(
         firstLineNumberingMarkerBox: numberingPlan.lineBox,
       } : {}),
       ...(numberingFirstLine ? { numberingFirstLine } : {}),
+      ...(markerPositionPt === 0 ? {} : { numberingMarkerPositionPt: markerPositionPt }),
       ...(numberingPlan?.markerText && numberingPlan.lineBox ? {
         markOnlyTextMarkerAscentPt: numberingPlan.lineBox.ascentPt,
       } : {}),
       ...(paragraph.numbering?.picBulletImagePath ? {
-        // The same display height the marker placement below paints.
-        firstLinePictureMarkerHeightPt: paragraph.numbering.picBulletHeightPt
-          ?? paragraph.numberingMarkerShapeInput?.fontSizePt,
+        // The top of the picture that the marker placement below paints.
+        firstLinePictureMarkerHeightPt: (paragraph.numbering.picBulletHeightPt
+          ?? paragraph.numberingMarkerShapeInput?.fontSizePt ?? Number.NaN) + markerPositionPt,
       } : {}),
     },
     continuation,
@@ -10016,6 +10035,7 @@ function projectAcquiredParagraph(
     const markerPlacements = numberingMarkerPlacements(
       numberingPlan, paragraph, options.context, paragraphXPt, availableWidthPt, lines[0],
       firstLineMovedMarkerEdgePx, markup,
+      lines[0].baselinePt - numberingMarkerPositionPt(paragraph, options.environment),
     );
     if (markerPlacements.length > 0) {
       lines = [markup
@@ -10228,7 +10248,7 @@ function projectAcquiredParagraph(
       resourceKey: imageResourceKey(options.source, paragraph.numbering.picBulletImagePath),
       bounds: {
         xPt: markerLeftPt,
-        yPt: lines[0].baselinePt - heightPt,
+        yPt: lines[0].baselinePt - numberingMarkerPositionPt(paragraph, options.environment) - heightPt,
         widthPt, heightPt,
       },
       advancePt: 0,

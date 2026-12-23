@@ -2116,28 +2116,45 @@ export const WORD_RUN_VERTICAL_ALIGN_BASELINE_SHIFT = defineCompatibilityRule({
   description: 'Retain the established run-level baseline displacement for vertically aligned text: superscript rises by 0.35 of its authored font size and subscript falls by 0.15, while the separately authored w:position remains additive. Library policy, no Office measurement: super/subscript shift of 0.35/0.15 em with the 0.65 size (PR #8); ECMA-376 §17.3.2.42 gives no amount, and the font rule (OS/2 ySuperscriptYOffset / ySubscriptYOffset) is not in the reference metrics table.',
 });
 
-export const WORD_UNIFORM_RUN_POSITION_LEADING = defineCompatibilityRule({
-  id: 'word-uniform-run-position-leading',
+export const WORD_POSITIONED_RUN_LINE_BOX = defineCompatibilityRule({
+  id: 'word-positioned-run-line-box',
   evidence: {
     kind: 'office-observation',
-    syntheticFixtureId: 'uniform-run-position-leading',
+    syntheticFixtureId: 'positioned-run-line-box',
     application: 'Microsoft Word',
-    version: '16.111.1',
-    platform: 'macOS 26.5.2',
+    version: '16.0.20625',
+    platform: 'Windows',
   },
-  description: 'When every metric-bearing item on a line has the same non-zero w:position, Word places the allocated line box around the positioned glyphs. A line containing a differently-positioned item retains the full relative displacement; automatic line allocation is handled separately.',
+  description: 'ECMA-376 §17.3.2.24 raises or lowers a run by w:position and §17.3.1.33 sizes the line; neither says how the two meet. Word moves the whole box of the run and makes the line from the largest ascent and descent of the moved boxes above and below the baseline, which cannot go below zero. Text that is raised as a whole line therefore stands as if it were not raised, and the line grows below it by max(0, raise - descent); a line lowered as a whole stays as it is. What the positions add to the box the same runs make unmoved is not multiplied by an automatic multiple. An at-least height is compared with the sum and stands above it, a lines grid counts its cells from the sum and centres it. An exact line does not grow, so its text moves by the whole position. A tab\'s leader stands at the position of the tab, but the tab adds nothing to the line of its text (WORD_TAB_BESIDE_TEXT_LINE_HEIGHT). A run with ruby moves with its guide and counts in the line as if it were not moved, so a raised guide can reach into the line above. Windows Word controls, modes 14 and 15 with equal results, positions 0, 1.5, 3, 6, 12 and -6pt, automatic 1, 1.15 and 2, at least 10 and 30pt, exactly 20pt, three lines per case, off the grid and on an 18pt lines grid: 10 and 16pt Arial, 72 cases per document; Segoe UI Symbol before Arial, Arial before Times New Roman, 10 before 16pt, text before superscript, and an unmoved 10pt run before a moved one of 10 or 16pt, 216 cases per document. 10pt Arial lines take 11.5, 12.4, 15.4 and 21.4pt for a raise of 1.5, 3, 6 and 12pt and 17.1pt at 1.15 with 6pt; beside unmoved text a raise of 3pt takes 14.5pt, and 16.3 and 26pt at 1.15 and 2. 44 cases per mode of tab leaders and ruby, positions -6 to 12pt of the text, the tab and the ruby run, together and apart. Word for Mac 16.112.4 gave the same heights under automatic multiples for Arial, Calibri and Times New Roman of 8, 10 and 16pt. Library scope: horizontal lines; vertical sections have their own rule (word-vertical-line-centred-box).',
 });
 
-/** Paint-relative baseline position governed by
- * {@link WORD_UNIFORM_RUN_POSITION_LEADING}. */
-export function wordUniformRunPositionPaintPt(
-  authoredPositionPt: number,
-  commonLinePositionPt: number,
-): number {
-  return commonLinePositionPt === 0
-    ? authoredPositionPt
-    : authoredPositionPt - commonLinePositionPt / 2;
-}
+/** ECMA-376 §17.9.24 gives a numbering marker the run properties of its level;
+ * how its w:position (§17.3.2.24) meets the line of the text is not stated. */
+export const WORD_NUMBERING_MARKER_POSITION = defineCompatibilityRule({
+  id: 'word-numbering-marker-position',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'numbering-marker-position',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'A numbering marker takes the w:position of its level\'s run properties, else that of the paragraph mark, and stands that far above or below the baseline of the first line, whatever the position of the text. A raised marker counts in the first line with the ascent of its moved box; its descent never counts. An empty paragraph follows the same rule with the box of its mark. Windows Word controls, modes 14 and 15 with equal results, 86 cases each: 10pt Arial numbers and Symbol bullets, positions -6, 0, 3, 6 and 12pt on the text and the mark together, on the text alone, on the mark alone and on the level (-6, 0, 3 and 6pt under marks of -6, 0 and 6pt), empty and with text, suffix tab, space and nothing, markers of 8 and 16pt, automatic 1, 1.15 and 2, at least 30pt and exactly 20pt. Library scope: horizontal lines; a picture bullet takes the position too, which was not measured, and a marker on an active lines grid keeps its cells.',
+});
+
+/** ECMA-376 §17.3.2.24 moves text with w:position and does not say whether
+ * the property of a paragraph mark, which draws nothing, counts. */
+export const WORD_MARK_POSITION_LINE_HEIGHT = defineCompatibilityRule({
+  id: 'word-mark-position-line-height',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'mark-position-line-height',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'The mark\'s own w:position moves the box of the line that the mark alone makes, the line of an empty paragraph or the last line of a paragraph that holds only tabs or anchors (WORD_TAB_ONLY_LINE_MARK_HEIGHT, WORD_ANCHOR_LINE_HEIGHT). A raise adds what the descent of the face does not hold, so the line is the single line plus max(0, raise - descent), and that sum stands wherever the single line does: an automatic multiple multiplies it, an at-least height is compared with it, a lines grid counts its cells from it, and a page has to hold it. A lowered mark changes nothing, and neither does any position under exact spacing. This is not the line of raised text, whose multiple leaves the addition out (word-positioned-run-line-box). The position of an anchor\'s run never counts. Windows Word controls, modes 14 and 15 with equal results, 216 cases each off the grid and on an 18pt lines grid, three equal paragraphs per case: empty, text and tab-only paragraphs of 10 and 16pt Arial, positions 0, 1.5, 3, 6, 12 and -6pt, automatic 1, 1.15 and 2, at least 10 and 30pt, exactly 20pt. A 10pt empty paragraph (11.5pt, descent 2.1pt) takes 11.5, 12.4, 15.4 and 21.4pt for 1.5, 3, 6 and 12pt, 14.3 and 24.7pt at 1.15 and 2 with 3pt, and on the grid two cells with 12pt. 45 page-end cases per mode, 11pt with 0, 3 and 6pt: the paragraph moves on when its whole line does not fit. Anchor-only paragraphs, modes 11, 12, 14 and 15, in the body and in a cell: 16.3pt for a mark raised by 6pt against 12.7pt, whatever the position of the anchor\'s run. Library scope: horizontal lines with Word line boxes; a vertical section and LibreOffice line boxes were not measured and keep their line, and a lowering larger than the ascent was not measured.',
+});
 
 /** Compatibility projection governed by
  * {@link WORD_RUN_VERTICAL_ALIGN_BASELINE_SHIFT}. */
@@ -2295,6 +2312,20 @@ export const WORD_TAB_ONLY_LINE_MARK_HEIGHT = defineCompatibilityRule({
     platform: 'Windows',
   },
   description: 'A line that holds only tabs takes the box of the character that ends it, and the tabs\' own run properties do not count: the paragraph\'s last line is as high, and has the same baseline, as the line of an empty paragraph with the same mark. A line that a wrap ends has no such character and takes the line of its tabs\' run. Windows Word controls, Calibri tabs and marks of 11 and 20pt in both combinations, one parameter each: compatibility modes 12, 14 and 15 agree in every case, off the grid and on an 18pt lines grid, under automatic single and 1.5, exact 20pt and atLeast 18pt spacing, for w:tab and w:ptab, and for a last line that follows a wrapped line of text or of tabs. 11pt tabs before a 20pt mark: 24.37pt (13.45pt the other way round), 36.61pt at 1.5, 36pt on the grid. 18 tabs of 11pt that wrap before a 20pt mark: 13.45 + 24.37pt. Exact spacing fixes the height for all of them. A manual break is such a character too: 11pt tabs before a 20pt break take the 20pt line. Library limit: the model does not carry a break\'s run properties, so a line of tabs before a manual break takes the line of its tabs\' run, which is right where one run holds both; tabs larger than their break were not measured. A line that a float splits is one line; Word was not measured there. Nor was a line of tabs that a page or column break ends, or whose paragraph mark is hidden: the mark does not end it, and its tabs keep their em boxes. Ruby and tabs in one paragraph were not measured either: every line of such a paragraph keeps the uniform ruby allocation (word-ruby-paragraph-uniform-line-advance). A list number or picture on the line still takes part in it. LibreOffice line boxes keep the tab portion\'s own box (LIBREOFFICE_FONT_LINE_BOX).',
+});
+
+/** ECMA-376 §17.3.1.33 sizes a line from its contents but does not say what a
+ * tab, which draws no glyph, contributes beside text. */
+export const WORD_TAB_BESIDE_TEXT_LINE_HEIGHT = defineCompatibilityRule({
+  id: 'word-tab-beside-text-line-height',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'tab-beside-text-line',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'A tab adds nothing to a line that holds text or a picture, before or after it: neither its size nor its w:position counts, and the line is as high, with the same baseline, as without the tab. Windows Word controls, 10pt Arial, automatic 1 and 1.15, at least 10 and 30pt, exactly 20pt, off the grid and on an 18pt lines grid, 2392 cases: tabs moved by 0, 3, 6, 12, -3, -6 and -12pt before unmoved, equally moved and otherwise moved text, two such tabs, a 16pt tab, and a tab after a picture, moved or not (490 cases per document; also in the page header), and tabs of 6 to 24pt before, between and after 10pt text, before 12pt text, beside a space and beside a picture lower than the line. Modes 14 and 15 agree but for one form, which this rule does not follow: in mode 14 a tab before a picture on a line without text gives the line its own size. A line of tabs alone has its own rule (WORD_TAB_ONLY_LINE_MARK_HEIGHT). LibreOffice line boxes keep the tab portion\'s own box (LIBREOFFICE_FONT_LINE_BOX).',
 });
 
 /** ECMA-376 §20.4.2.3 takes a floating object out of the text and does not say

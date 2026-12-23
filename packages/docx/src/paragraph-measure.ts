@@ -81,6 +81,8 @@ export interface ParagraphMeasurementEnvironment extends LineLayoutEnvironment {
   /** WrapLayoutCtx.numberingFirstLine for a numbered paragraph's first line. */
   readonly numberingFirstLine?: NonNullable<WrapLayoutCtx['numberingFirstLine']>;
   readonly firstLineNumberingMarkerBox?: Readonly<{ ascentPt: number; descentPt: number; intendedSinglePt?: number }>;
+  /** pt — w:position of the numbering marker (WORD_NUMBERING_MARKER_POSITION). */
+  readonly numberingMarkerPositionPt?: number;
   /** Display height of a sized picture-bullet marker, which stands on the
    * paragraph's first baseline (see `markerMetric` in the line breaker). */
   readonly firstLinePictureMarkerHeightPt?: number;
@@ -268,6 +270,7 @@ export function measureParagraph(
   // WORD_HIDDEN_ANCHOR_PARAGRAPH_JOINS_NEXT (decided by parser-model on the
   // paragraph's siblings): a hidden paragraph holding only floating drawings
   // joins the next paragraph and owns no spacing or line of its own.
+  const verticalLine = environment.verticalCJK === true || environment.verticalFrameLines !== undefined;
   const joinsNext = (paragraph as Readonly<{ joinsNextParagraph?: boolean }>).joinsNextParagraph === true;
   const requestedSpaceBeforePt = joinsNext ? 0 : context.spaceBeforePt;
   const requestedSpaceAfterPt = joinsNext ? 0 : context.spaceAfterPt;
@@ -347,19 +350,27 @@ export function measureParagraph(
     && environment.verticalPageFrame !== true && !environment.nonHorizontalContainerFlow
     && (environment.layoutServices?.text.libreOfficeLineBoxes !== true || keepsWordLineBoxes(paragraph.runs))
     ? wordExactLineBaselineOffsetPt(lineSpacing) : undefined;
+  // WORD_NUMBERING_MARKER_POSITION: the marker stands at its own w:position.
+  const markerPositionPt = environment.numberingMarkerPositionPt ?? 0;
+  const markPositionPt = verticalLine ? 0 : environment.paragraphMarkShapeInput?.positionPt ?? 0;
   const textMarkerAscentPt = !continuation && firstLinePictureMarkerHeightPt === undefined
-    && compat.specifiedTextLineBoxMode15
+    && (compat.specifiedTextLineBoxMode15 || markerPositionPt !== markPositionPt)
     && !context.lineGrid.active && !context.hasRuby
     // Outside the horizontal rule the earlier numbered-mark controls cover 12–30pt.
     && !(exactMarkBaselinePt === undefined && lineSpacing?.rule === 'exact'
       && (lineSpacing.value < 12 || lineSpacing.value > 30))
-    ? environment.markOnlyTextMarkerAscentPt : undefined;
+    && environment.markOnlyTextMarkerAscentPt !== undefined
+    // As if the mark, whose position then moves both, were not moved; the
+    // ascent of a picture below likewise.
+    ? environment.markOnlyTextMarkerAscentPt + markerPositionPt - markPositionPt : undefined;
   const textMarkerMarkBelowBaselinePt = (advancePt: number, ascentPt: number, descentPt: number) => {
     const spacing = context.lineSpacing;
     if (spacing?.rule === 'exact' && spacing.value > 0) return advancePt / 5;
     if (spacing?.rule === 'atLeast') return Math.min(advancePt, descentPt);
     return Math.max(0, advancePt - ascentPt);
   };
+  const markPictureAscentPt = firstLinePictureMarkerHeightPt === undefined
+    ? undefined : firstLinePictureMarkerHeightPt - markPositionPt;
   // Beside drawings the gap alone decides (WORD_SQUARE_WRAP_GAP).
   const markStartWidthPt = placement.wrap?.statesLeastGaps === true
     ? 0 : wordEmptyMarkMinimumStartWidthPx(getDefaultFontSize(paragraph), 1);
@@ -380,11 +391,12 @@ export function measureParagraph(
     compat.useFeLayout,
     minimumAscentPt,
     emptyMark,
-    environment.verticalCJK === true || environment.verticalFrameLines !== undefined,
+    verticalLine,
+    markPositionPt,
   );
   const measureMarkOnly = (emptyMark: boolean): MeasuredParagraph => {
     let markTopPt = cursorPt;
-    const markMetrics = markLineMetrics(emptyMark, firstLinePictureMarkerHeightPt ?? textMarkerAscentPt ?? 0);
+    const markMetrics = markLineMetrics(emptyMark, markPictureAscentPt ?? textMarkerAscentPt ?? 0);
     const markAdvancePt = joinsNext && !emptyMark ? 0 : markMetrics.advancePx;
     let markWrapBounds: MeasuredParagraph['markWrapBounds'];
     let markNumberingLeadingEdgePt: number | undefined;
@@ -636,7 +648,7 @@ export function measureParagraph(
     }
     void WORD_TAB_ONLY_LINE_MARK_HEIGHT;
     void WORD_ANCHOR_LINE_HEIGHT;
-    const mark = markLineMetrics(true, start === 0 ? firstLinePictureMarkerHeightPt ?? 0 : 0);
+    const mark = markLineMetrics(true, start === 0 ? markPictureAscentPt ?? 0 : 0);
     return [...lines.slice(0, start), ...fragments.map((line): LayoutLine => ({
       ...line,
       ascent: mark.ascentPx, descent: mark.descentPx, intendedSingle: mark.intendedSinglePx,
@@ -711,10 +723,10 @@ export function measureParagraph(
           || (windowsMarkerUnion && context.lineSpacing.rule === 'atLeast')
           || (context.lineSpacing.rule === 'auto' && context.lineSpacing.value >= 1))
         && !context.hasRuby
-        && !originalLine.uniformPositionAuto && !originalLine.inlinePictureTextSingle
+        && !originalLine.inlinePictureTextSingle
         ? environment.firstLineNumberingMarkerBox : undefined;
-      const markerAscent = markerBox?.ascentPt;
-      const markerDescent = markerBox?.descentPt;
+      const markerAscent = markerBox && markerBox.ascentPt + markerPositionPt;
+      const markerDescent = markerBox && markerBox.descentPt - markerPositionPt;
       const line = markerAscentOnly
         ? (markerAscent !== undefined && Number.isFinite(markerAscent)
           && markerAscent > originalLine.ascent
@@ -762,7 +774,8 @@ export function measureParagraph(
       let advancePt = fragment.markAdvance !== undefined && line === fragment ? fragment.markAdvance
         : specified ? specified.advancePt
         : markerRaisesBox && context.lineSpacing?.rule !== 'atLeast'
-        ? markerNaturalPt + textSinglePt * ((context.lineSpacing?.value ?? 1) - 1)
+        ? markerNaturalPt + (originalLine.positionAuto?.normalSinglePx ?? textSinglePt)
+          * ((context.lineSpacing?.value ?? 1) - 1)
         : context.hasRuby
         ? uniformRubyAdvancePt
         : lineBoxHeight(
@@ -778,7 +791,7 @@ export function measureParagraph(
             line.eastAsian ?? false,
             pictureMarkerGridCountPt ?? line.gridCountSingle,
             undefined,
-            line.uniformPositionAuto,
+            line.positionAuto,
             line.inlinePictureTextSingle,
             line.latinGridCountSingle,
           );
@@ -834,7 +847,7 @@ export function measureParagraph(
           ? { probeTrailingLeading: (line: LayoutLine, advancePx: number) =>
             Math.max(0, (advancePx - Math.max(line.ascent + line.descent, line.intendedSingle ?? 0)) / 2) }
           : {}),
-        lineBoxH: (ascent, descent, _hasRuby, intendedSingle, eastAsian, gridCountSingle, uniformPositionAuto, inlinePictureTextSingle, latinGridCountSingle) => lineBoxHeight(
+        lineBoxH: (ascent, descent, _hasRuby, intendedSingle, eastAsian, gridCountSingle, positionAuto, inlinePictureTextSingle, latinGridCountSingle) => lineBoxHeight(
           context.lineSpacing,
           ascent,
           descent,
@@ -847,7 +860,7 @@ export function measureParagraph(
           context.hasRuby ? context.hasEastAsianText : (eastAsian ?? false),
           gridCountSingle,
           undefined,
-          uniformPositionAuto,
+          positionAuto,
           inlinePictureTextSingle,
           latinGridCountSingle,
         ),

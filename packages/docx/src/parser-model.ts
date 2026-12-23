@@ -220,6 +220,8 @@ export interface InternalRunFontFacts extends InternalRunSlotMetadata {
   bold?: boolean;
   italic?: boolean;
   kerning?: number;
+  /** Paragraph-mark and numbering facts: w:position (§17.3.2.24, pt, positive raises). */
+  position?: number;
 }
 
 export interface InternalNumberingInfo extends NumberingInfo {
@@ -2149,6 +2151,7 @@ export function numberingMarkerShapeInput(
     // §17.9.6 + §17.3.2.41: the label is hidden, its suffix is not.
     ...(facts?.vanish === true ? { hidden: true as const } : {}),
     ...(facts?.insertedBy === undefined ? {} : { insertedBy: facts.insertedBy }),
+    ...(facts?.position ? { positionPt: facts.position } : {}),
   };
   // (Inline field reads: properties naming no language beyond w:eastAsia call nothing.)
   if (facts && (facts.lang !== undefined || facts.langBidi !== undefined
@@ -2186,7 +2189,9 @@ export function paragraphMarkShapeInput(
   paragraph: ParagraphLayoutSource,
 ): NumberingMarkerShapeInput | undefined {
   const facts = internalParagraph(paragraph).paragraphMarkFontFacts;
-  return facts ? nonContentRunShapeInput(facts, paragraph) : undefined;
+  if (!facts) return undefined;
+  const input = nonContentRunShapeInput(facts, paragraph);
+  return facts.position ? Object.freeze({ ...input, positionPt: facts.position }) : input;
 }
 
 /** Part 4 §19.1.2 `o:hr` of an inline VML shape (parser-private
