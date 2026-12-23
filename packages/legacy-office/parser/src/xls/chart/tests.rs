@@ -1152,6 +1152,15 @@ fn an_axis_has_the_gridlines_that_its_records_state() {
     assert_eq!(drawn.val_axis_minor_gridlines, Some(true));
     assert_eq!(drawn.val_axis_minor_gridline_dash, text("dot"));
 
+    let both = [
+        line(1, line_format(3, 0, 10)),
+        line(2, line_format(4, 0, 10)),
+    ]
+    .concat();
+    let drawn = model(None, Some(both));
+    assert_eq!(drawn.val_axis_gridline_dash, text("dashDot"));
+    assert_eq!(drawn.val_axis_minor_gridline_dash, text("lgDashDotDot"));
+
     // An empty stream is an automatic line, whatever LineFormat holds.
     let automatic = model(Some(styled("")), None);
     assert_eq!(automatic.cat_axis_major_gridlines, Some(true));
