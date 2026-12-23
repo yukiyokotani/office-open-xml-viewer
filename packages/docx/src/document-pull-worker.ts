@@ -16,6 +16,7 @@ import {
   scaleWasmByteCredit,
 } from '@silurus/ooxml-core/worker';
 import type { WorkerBridgeTransport } from '@silurus/ooxml-core';
+import type { FinalViewModel } from './layout-source-model-adapter.js';
 import type { BodyElement, DocxDocumentModel } from './types.js';
 
 export interface DocxDocumentCursorArchive {
@@ -56,6 +57,7 @@ export function readDocxDocumentCursorUsage(
 
 type Unit =
   | { kind: 'body' | 'finalViewBody'; body: BodyElement[] }
+  | { kind: 'finalViewUnchanged'; start: number; count: number }
   | { kind: 'complete' | 'finalViewComplete'; document: DocxDocumentModel };
 
 /**
@@ -71,19 +73,18 @@ export class MaterializedDocumentCursorArchive implements DocxDocumentCursorArch
   private identity: PullSessionIdentity<number> | null = null;
   private completed = false;
 
-  /** `finalView`: the model of the final view, where it has one. Its units
+  /** `finalView`: the final view, where it has blocks of its own. Its units
    * precede the terminal document, as in the parser's cursor. */
-  constructor(document: DocxDocumentModel, finalView?: DocxDocumentModel) {
-    const take = (model: DocxDocumentModel): BodyElement[] => {
-      const { body } = model;
-      model.body = [];
-      return body;
-    };
+  constructor(document: DocxDocumentModel, finalView?: FinalViewModel) {
+    const { body } = document;
+    document.body = [];
     this.units = [
-      ...take(document).map((element) => ({ kind: 'body' as const, body: [element] })),
+      ...body.map((element) => ({ kind: 'body' as const, body: [element] })),
       ...(finalView ? [
-        ...take(finalView).map((element) => ({ kind: 'finalViewBody' as const, body: [element] })),
-        { kind: 'finalViewComplete' as const, document: finalView },
+        ...finalView.blocks.flatMap((blocks): Unit[] => 'body' in blocks
+          ? blocks.body.map((element) => ({ kind: 'finalViewBody', body: [element] }))
+          : [{ kind: 'finalViewUnchanged', start: blocks.start, count: blocks.count }]),
+        { kind: 'finalViewComplete' as const, document: finalView.document },
       ] : []),
       { kind: 'complete' as const, document },
     ];

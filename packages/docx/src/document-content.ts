@@ -439,15 +439,25 @@ const finalViewUsages = new WeakMap<DocxDocumentModel, readonly DocxRenderedText
  * source.ts), a run of a joined paragraph takes the next paragraph's style, so
  * it can ask for a face that no run of `doc` names. Record the usages of every
  * block of `final` that has no equal in `doc`, before `final` is consumed. */
-export function recordFinalViewUsages(doc: DocxDocumentModel, final: DocxDocumentModel): void {
-  function* blocks(model: DocxDocumentModel): Generator<readonly DocxRenderedTextUsage[]> {
-    for (const element of model.body ?? []) yield [...bodyUsages([element], 'font-demand')];
+export function recordFinalViewUsages(
+  doc: DocxDocumentModel,
+  final: DocxDocumentModel,
+  /** The final view's blocks that are the markup view's. */
+  unchanged: ReadonlyMap<number, number>,
+): void {
+  function* blocks(
+    model: DocxDocumentModel,
+    skipped?: ReadonlyMap<number, number>,
+  ): Generator<readonly DocxRenderedTextUsage[]> {
+    for (const [index, element] of (model.body ?? []).entries()) {
+      if (!skipped?.has(index)) yield [...bodyUsages([element], 'font-demand')];
+    }
     yield [...docxRenderedTextUsages({ ...model, body: [] }, 'font-demand')];
   }
   const known = new Set<string>();
   for (const usages of blocks(doc)) known.add(JSON.stringify(usages));
   const added: DocxRenderedTextUsage[] = [];
-  for (const usages of blocks(final)) if (!known.has(JSON.stringify(usages))) added.push(...usages);
+  for (const usages of blocks(final, unchanged)) if (!known.has(JSON.stringify(usages))) added.push(...usages);
   finalViewUsages.set(doc, added);
 }
 

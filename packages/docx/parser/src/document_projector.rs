@@ -57,6 +57,9 @@ pub(crate) struct ProjectedBodyBlock {
     pub(crate) break_line_source: BreakLineSource,
     /// `BreakLineSourceScan::tail_is_bare`.
     pub(crate) bare_tail: bool,
+    /// The ordinal of the source block this is, unchanged. The final view
+    /// (`final_view`) also writes blocks of its own.
+    pub(crate) source_ordinal: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1537,6 +1540,7 @@ impl<R: BufRead> DocumentBodyProjector<R> {
             xml: capture.xml,
             break_line_source,
             bare_tail,
+            source_ordinal: Some(ordinal),
         }))
     }
 

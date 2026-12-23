@@ -13,6 +13,8 @@ import type { BodyElement, DocxDocumentModel } from './types.js';
 import {
   layoutSourceModelAdapterFromOwnedModel,
   layoutSourceStoreFromOwnedModel,
+  type FinalViewBlocks,
+  type FinalViewModel,
   type LayoutSourceModelAdapter,
 } from './layout-source-model-adapter.js';
 import { errorPageLayoutReady } from './layout/document-layout-variants.js';
@@ -27,6 +29,7 @@ const MAX_DOCUMENT_UNIT_BYTES = Math.max(
 type DocumentUnit =
   | { readonly kind: 'body'; readonly body: BodyElement[] }
   | { readonly kind: 'finalViewBody'; readonly body: BodyElement[] }
+  | { readonly kind: 'finalViewUnchanged'; readonly start: number; readonly count: number }
   | { readonly kind: 'finalViewComplete'; readonly document: DocxDocumentModel }
   | { readonly kind: 'complete'; readonly document: DocxDocumentModel };
 
@@ -46,10 +49,10 @@ export interface MaterializeDocumentPullOptions {
 
 interface DocumentPullAccumulator<TResult> {
   acceptBody(body: BodyElement[]): void;
-  /** `finalView`: the model of the view without markup, where a tracked
-   * deletion gives it blocks of its own (layout/final-view-source.ts). It is
-   * layout input only and never part of the public model. */
-  complete(document: DocxDocumentModel, finalView: DocxDocumentModel | undefined): TResult;
+  /** `finalView`: the view without markup, where a tracked deletion gives it
+   * blocks of its own (layout/final-view-source.ts). It is layout input only
+   * and never part of the public model. */
+  complete(document: DocxDocumentModel, finalView: FinalViewModel | undefined): TResult;
   /** Code the result needs before it is handed out; `undefined` when there is
    * nothing to wait for (always, for a document that parsed). */
   ready?(result: TResult): Promise<unknown> | undefined;
@@ -105,7 +108,7 @@ export async function materializeDocumentPullAdapterSession(
 ): Promise<LayoutSourceModelAdapter> {
   const models = await materializeDocumentPullOwnedModelsSession(transport, identity, options);
   const adapter = layoutSourceModelAdapterFromOwnedModel(
-    models.document, models.ownedLayoutDocument, undefined, models.finalViewDocument,
+    models.document, models.ownedLayoutDocument, undefined, models.finalView,
   );
   // A fatally unparseable document loads its error page here (#2248).
   const errorPage = errorPageLayoutReady(adapter.source, options.lifetime?.() ?? options.signal);
@@ -118,8 +121,9 @@ export interface MaterializedDocumentPullOwnedModels {
   readonly document: DocxDocumentModel;
   /** Disjoint, builder-owned graph that may be consumed only by the adapter. */
   readonly ownedLayoutDocument: DocxDocumentModel;
-  /** The final view's model where it has one, consumed by the adapter too. */
-  readonly finalViewDocument?: DocxDocumentModel;
+  /** The final view where it has blocks of its own, consumed by the adapter
+   * too. */
+  readonly finalView?: FinalViewModel;
 }
 
 /** Lower-level acquisition boundary for render workers that must inspect the
@@ -142,14 +146,14 @@ export async function materializeDocumentPullOwnedModelsSession(
       for (const element of body) publicBody.push(element);
       for (const element of layoutUnit) ownedLayoutBody.push(element);
     },
-    complete: (document, finalViewDocument) => {
+    complete: (document, finalView) => {
       // The terminal envelope has its own hard byte cap and carries no body.
       // Detach it before attaching either accumulated graph.
       const ownedLayoutDocument = structuredClone(document);
       document.body = publicBody;
       ownedLayoutDocument.body = ownedLayoutBody;
       return Object.freeze({
-        document, ownedLayoutDocument, ...(finalViewDocument ? { finalViewDocument } : {}),
+        document, ownedLayoutDocument, ...(finalView ? { finalView } : {}),
       });
     },
   });
@@ -170,8 +174,9 @@ async function drainDocumentPullSession<TResult>(
     maxByteCredit,
     timeoutMs: options.timeoutMs,
   });
-  let finalViewBody: BodyElement[] = [];
-  let finalView: DocxDocumentModel | undefined;
+  let bodyLength = 0;
+  const finalViewBlocks: FinalViewBlocks[] = [];
+  let finalView: FinalViewModel | undefined;
   try {
     for (;;) {
       const chunk = await pullWithCreditRetry(
@@ -188,12 +193,16 @@ async function drainDocumentPullSession<TResult>(
           throw new TypeError('DOCX document unit terminal flag does not match its payload');
         }
         if (unit.kind === 'body') {
+          bodyLength += unit.body.length;
           accumulator.acceptBody(unit.body);
           await chunk.ack({ signal: options.signal });
           continue;
         }
-        if (unit.kind === 'finalViewBody') {
-          for (const element of unit.body) finalViewBody.push(element);
+        if (unit.kind === 'finalViewBody' || unit.kind === 'finalViewUnchanged') {
+          if (unit.kind === 'finalViewUnchanged' && unit.start + unit.count > bodyLength) {
+            throw new RangeError('DOCX final view refers to blocks the markup view does not have');
+          }
+          finalViewBlocks.push(unit);
           await chunk.ack({ signal: options.signal });
           continue;
         }
@@ -201,9 +210,7 @@ async function drainDocumentPullSession<TResult>(
           throw new TypeError('DOCX terminal document must not duplicate streamed body blocks');
         }
         if (unit.kind === 'finalViewComplete') {
-          finalView = unit.document;
-          finalView.body = finalViewBody;
-          finalViewBody = [];
+          finalView = { document: unit.document, blocks: finalViewBlocks };
           await chunk.ack({ signal: options.signal });
           continue;
         }
@@ -235,6 +242,10 @@ function parseDocumentUnit(payload: ArrayBuffer): DocumentUnit {
   const record = value as Record<string, unknown>;
   if ((record.kind === 'body' || record.kind === 'finalViewBody') && Array.isArray(record.body)) {
     return record as unknown as Extract<DocumentUnit, { kind: 'body' | 'finalViewBody' }>;
+  }
+  if (record.kind === 'finalViewUnchanged'
+    && [record.start, record.count].every((value) => Number.isSafeInteger(value) && (value as number) >= 0)) {
+    return record as unknown as Extract<DocumentUnit, { kind: 'finalViewUnchanged' }>;
   }
   if ((record.kind === 'complete' || record.kind === 'finalViewComplete')
     && record.document && typeof record.document === 'object') {

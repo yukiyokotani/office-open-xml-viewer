@@ -17,7 +17,9 @@ import {
   documentPageBackgroundStory,
   documentPageObjects,
   producerDocumentSettings,
+  runsProjectWithoutSource,
   type InternalShapeRun,
+  type RetainedParagraphInput,
   type NormalizedDocumentInput,
 } from './parser-model.js';
 import type { BodyAcquisitionInputProjections } from './layout/acquisition-input-projections.js';
@@ -70,6 +72,75 @@ export interface LayoutSourceModelAdapter {
   /** Stable public compatibility model, intentionally outside the source graph. */
   readonly document: DocxDocumentModel;
   readonly source: LayoutSourceStore;
+}
+
+/** The final view as the parser sends it (`final_view.rs`): its document
+ * without blocks, and its blocks in order, either its own or `count` blocks of
+ * the markup view from `start` on. */
+export interface FinalViewModel {
+  readonly document: DocxDocumentModel;
+  readonly blocks: readonly FinalViewBlocks[];
+}
+
+export type FinalViewBlocks =
+  | { readonly body: BodyElement[] }
+  | { readonly start: number; readonly count: number };
+
+/** A block of the markup view for a second store to consume. Runs that no
+ * consumer changes stay shared; the rest is detached. */
+function detachedBlock(element: BodyElement): BodyElement {
+  if (element.type === 'paragraph') {
+    return runsProjectWithoutSource(element.runs) ? { ...element } : structuredClone(element);
+  }
+  if (element.type !== 'table') return structuredClone(element);
+  const table = structuredClone({
+    ...element,
+    rows: element.rows.map((row) => ({
+      ...row, cells: row.cells.map((cell) => ({ ...cell, content: [] as typeof cell.content })),
+    })),
+  });
+  table.rows.forEach((row, rowIndex) => row.cells.forEach((cell, cellIndex) => {
+    const content = element.rows[rowIndex]!.cells[cellIndex]!.content as BodyElement[];
+    cell.content = content.map(detachedBlock) as typeof cell.content;
+  }));
+  return table;
+}
+
+interface OwnedFinalView {
+  readonly document: DocxDocumentModel;
+  /** Index in the markup view's body of each block taken from there. */
+  readonly markupIndices: ReadonlyMap<number, number>;
+}
+
+/** Give the final view its body. `markupBody` is still as parsed. */
+function ownedFinalView(finalView: FinalViewModel, markupBody: readonly BodyElement[]): OwnedFinalView {
+  const body: BodyElement[] = [];
+  const markupIndices = new Map<number, number>();
+  for (const blocks of finalView.blocks) {
+    if ('body' in blocks) {
+      for (const element of blocks.body) body.push(element);
+      continue;
+    }
+    for (let index = blocks.start; index < blocks.start + blocks.count; index += 1) {
+      markupIndices.set(body.length, index);
+      body.push(detachedBlock(markupBody[index]!));
+    }
+  }
+  return { document: { ...finalView.document, body }, markupIndices };
+}
+
+/** Pair the store of the final view with the markup view's. */
+function attachOwnedFinalView(
+  markup: LayoutSourceStore,
+  { document, markupIndices }: OwnedFinalView,
+): void {
+  const retainedInput: RetainedParagraphInput = ({ story, storyInstance, path }) => {
+    const index = story === 'body' ? markupIndices.get(path[0]!) : undefined;
+    if (index === undefined) return undefined;
+    const block = markup.blocks.resolve({ story, storyInstance, path: [index, ...path.slice(1)] });
+    return block.type === 'paragraph' ? block as unknown as ReturnType<RetainedParagraphInput> : undefined;
+  };
+  attachFinalViewSource(markup, sealedOwnedModel(document, retainedInput));
 }
 
 const adapters = new WeakMap<object, LayoutSourceModelAdapter>();
@@ -481,17 +552,19 @@ export function layoutSourceModelAdapterFromOwnedModel(
    * already walked one of them for its own admission (the render worker):
    * the graphs carry the same parser facts, so they are not walked again. */
   capabilities?: DocumentRenderCapabilities,
-  /** The final view's own graph, consumed as `ownedLayoutInput` is. */
-  ownedFinalView?: DocxDocumentModel,
+  /** The final view, where it has blocks of its own; consumed as
+   * `ownedLayoutInput` is. */
+  finalView?: FinalViewModel,
 ): LayoutSourceModelAdapter {
   const cached = adapters.get(publicInput);
   if (cached) return cached;
+  const ownedFinal = finalView && ownedFinalView(finalView, publicInput.body);
   const normalizedPublic = normalizeOwnedInternalDocumentModel(compatibleDocumentModel(publicInput));
   const normalizedPrivate = normalizeOwnedInternalDocumentModel(compatibleDocumentModel(ownedLayoutInput));
   const adapter = buildLayoutSourceModelAdapter(normalizedPublic, normalizedPrivate, true, publicInput, capabilities);
-  if (ownedFinalView) {
-    recordFinalViewUsages(adapter.document, ownedFinalView);
-    attachFinalViewSource(adapter.source, layoutSourceStoreFromOwnedModel(ownedFinalView));
+  if (ownedFinal) {
+    recordFinalViewUsages(adapter.document, ownedFinal.document, ownedFinal.markupIndices);
+    attachOwnedFinalView(adapter.source, ownedFinal);
   }
   return adapter;
 }
@@ -501,10 +574,21 @@ export function layoutSourceModelAdapterFromOwnedModel(
  * adapter it never constructs or retains a second public document graph. */
 export function layoutSourceStoreFromOwnedModel(
   ownedLayoutInput: DocxDocumentModel,
-  ownedFinalView?: DocxDocumentModel,
+  finalView?: FinalViewModel,
+): LayoutSourceStore {
+  const ownedFinal = finalView && ownedFinalView(finalView, ownedLayoutInput.body);
+  const source = sealedOwnedModel(ownedLayoutInput);
+  if (ownedFinal) attachOwnedFinalView(source, ownedFinal);
+  return source;
+}
+
+function sealedOwnedModel(
+  ownedLayoutInput: DocxDocumentModel,
+  retainedInput?: RetainedParagraphInput,
 ): LayoutSourceStore {
   const normalized = normalizeOwnedInternalDocumentModel(
     compatibleDocumentModel(ownedLayoutInput),
+    retainedInput,
   );
   const { source } = buildLayoutSourceModelAdapter(
     normalized,
@@ -512,7 +596,6 @@ export function layoutSourceStoreFromOwnedModel(
     true,
     ownedLayoutInput,
   );
-  if (ownedFinalView) attachFinalViewSource(source, layoutSourceStoreFromOwnedModel(ownedFinalView));
   return source;
 }
 

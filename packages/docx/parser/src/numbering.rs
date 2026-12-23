@@ -448,6 +448,17 @@ pub struct NumberingMap {
     /// one abstractNum; applying it only once per numId follows measured
     /// native-Word compatibility behavior.
     counters: CounterEngine<u32, u32, u32>,
+    /// The labels resolved since `record_labels`, `None` when not recording.
+    labels: Option<Vec<ResolvedLabel>>,
+}
+
+/// One counted paragraph: its numbering reference and the label text, `None`
+/// where the reference shows no label.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ResolvedLabel {
+    pub(crate) num_id: u32,
+    pub(crate) level: u32,
+    pub(crate) text: Option<String>,
 }
 
 /// Parse one `<w:lvl>` element (ECMA-376 §17.9.6) into a [`LevelDef`].
@@ -570,6 +581,66 @@ fn parse_level_def(
 }
 
 impl NumberingMap {
+    /// Count one paragraph and give the level that shows its label with the
+    /// label's text. The counters influence a paragraph through this only.
+    pub(crate) fn advance_label(&mut self, num_id: u32, level: u32) -> Option<(u32, String)> {
+        let action = word_level_use(u8::try_from(level).unwrap_or((level % 256) as u8));
+        // Counter mutation is independent of marker availability. A two-level
+        // definition still advances its level-0 counter for ilvl=16 while showing
+        // no marker, because no level-8 definition supplies the fallback paint.
+        let running_counter = action
+            .counter_level
+            .map(|counter_level| self.advance(num_id, counter_level));
+        let label = action
+            .marker_level
+            .filter(|marker_level| self.get_level(num_id, *marker_level).is_some())
+            .map(|marker_level| {
+                let text = if action.fixed_counter == Some(0) {
+                    self.resolve_text_word_zero(num_id, marker_level)
+                } else {
+                    let counter = action.fixed_counter.or(running_counter).unwrap_or(0);
+                    self.resolve_text(num_id, marker_level, counter)
+                };
+                (marker_level, text)
+            });
+        if let Some(labels) = self.labels.as_mut() {
+            labels.push(ResolvedLabel {
+                num_id,
+                level,
+                text: label.as_ref().map(|(_, text)| text.clone()),
+            });
+        }
+        label
+    }
+
+    /// Record the labels that `resolve` resolves on these counters.
+    pub(crate) fn record_labels<T>(
+        &mut self,
+        resolve: impl FnOnce(&mut Self) -> T,
+    ) -> (T, Vec<ResolvedLabel>) {
+        self.labels = Some(Vec::new());
+        let result = resolve(self);
+        (result, self.labels.take().unwrap_or_default())
+    }
+
+    /// Count the paragraphs of `labels` again. Where a label comes out
+    /// different the counters stay as they were, and the answer is false.
+    pub(crate) fn repeat_labels(&mut self, labels: &[ResolvedLabel]) -> bool {
+        if labels.is_empty() {
+            return true;
+        }
+        let counters = self.counters.clone();
+        let same = labels.iter().all(|label| {
+            self.advance_label(label.num_id, label.level)
+                .map(|(_, text)| text)
+                == label.text
+        });
+        if !same {
+            self.counters = counters;
+        }
+        same
+    }
+
     /// Resolve formatting for separator candidates without advancing a
     /// numbered story's counters, even if a candidate is rejected.
     pub(crate) fn with_isolated_counters<T>(&mut self, resolve: impl FnOnce(&mut Self) -> T) -> T {

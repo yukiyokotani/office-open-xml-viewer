@@ -259,6 +259,12 @@ pub enum StreamedDocumentUnit {
     FinalViewBody {
         body: Vec<BodyElement>,
     },
+    /// Body blocks of the final view that are the markup view's own: `count`
+    /// of its body elements, from index `start` on.
+    FinalViewUnchanged {
+        start: usize,
+        count: usize,
+    },
     /// The final view's document, after its body blocks.
     FinalViewComplete {
         document: Box<Document>,

@@ -14,6 +14,7 @@ import {
 } from './document-pull-worker.js';
 import { createLayoutServices, nativeRouteLineRequests } from './layout-runtime.js';
 import { docxRenderedTextUsages } from './document-content.js';
+import { layoutSourceModelAdapterFromOwnedModel } from './layout-source-model-adapter.js';
 import { finalViewSourceOf } from './layout/final-view-source.js';
 import type { LayoutSourceStore } from './layout/layout-source-store.js';
 import { normalizeLayoutOptions } from './layout/options.js';
@@ -200,7 +201,7 @@ describe('final view of deleted paragraph marks and rows', () => {
       session(new DocxArchive(docx(body))), IDENTITY,
     );
     const fallback = await materializeDocumentPullAdapterSession(
-      session(new MaterializedDocumentCursorArchive(models.document, models.finalViewDocument)), IDENTITY,
+      session(new MaterializedDocumentCursorArchive(models.document, models.finalView)), IDENTITY,
     );
     const layoutOnly = await materializeDocumentPullLayoutSession(
       session(new DocxArchive(docx(body))), IDENTITY,
@@ -212,6 +213,41 @@ describe('final view of deleted paragraph marks and rows', () => {
       expect(finalViewSourceOf(source)!.blocks.body).toHaveLength(1);
       expect(source.blocks.body).toHaveLength(2);
     }
+  });
+
+  it('shares the content of the blocks that no deletion changes', async () => {
+    const cells = `<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc>${p(run('cell'))}</w:tc></w:tr></w:tbl>`;
+    const spaced = '<w:spacing w:before="0" w:beforeAutospacing="1" w:after="0" w:afterAutospacing="1"/>';
+    const body = p(run('text')) + cells + p(math('x')) + p(run('one'), LIST) + p(run('auto'), LIST + spaced)
+      + p(run('a'), MARK) + p(run('b')) + cells + p(run('auto'), spaced) + p(run('end'));
+    const models = () => materializeDocumentPullOwnedModelsSession(session(new DocxArchive(docx(body))), IDENTITY);
+    const [sent, whole] = [await models(), await models()];
+    expect(sent.finalView!.blocks.map((blocks) => 'body' in blocks ? blocks.body.length : [blocks.start, blocks.count]))
+      .toEqual([[0, 5], 1, [7, 3]]);
+    const blocks = whole.finalView!.blocks.map((item) => 'body' in item ? item
+      : { body: structuredClone(whole.document.body.slice(item.start, item.start + item.count)) });
+    const { source } = layoutSourceModelAdapterFromOwnedModel(
+      sent.document, sent.ownedLayoutDocument, undefined, sent.finalView);
+    const apart = layoutSourceModelAdapterFromOwnedModel(
+      whole.document, whole.ownedLayoutDocument, undefined, { document: whole.finalView!.document, blocks });
+    const final = finalViewSourceOf(source)!;
+    expect(final.blocks.body).toEqual(finalViewSourceOf(apart.source)!.blocks.body);
+    const paragraph = (store: LayoutSourceStore, path: number[]) =>
+      store.blocks.resolve({ story: 'body', storyInstance: 'body', path }) as { runs?: unknown };
+    for (const [here, there] of [[[0], [0]], [[6, 0, 0, 0], [7, 0, 0, 0]], [[8], [9]]] as const) {
+      expect(paragraph(final, [...here]).runs).toBe(paragraph(source, [...there]).runs);
+      // Layout keeps facts about a paragraph's neighbours by its identity.
+      expect(paragraph(final, [...here])).not.toBe(paragraph(source, [...there]));
+    }
+  });
+
+  it('refuses a reference to blocks that the markup view does not have', async () => {
+    const models = await materializeDocumentPullOwnedModelsSession(
+      session(new DocxArchive(docx(p(run('a'), MARK) + p(run('b'))))), IDENTITY);
+    const finalView = { ...models.finalView!, blocks: [{ start: 1, count: 2 }] };
+    await expect(materializeDocumentPullOwnedModelsSession(
+      session(new MaterializedDocumentCursorArchive(models.document, finalView)), IDENTITY,
+    )).rejects.toThrow('final view');
   });
 
   it('keeps one source for a document without such a deletion', async () => {

@@ -169,13 +169,15 @@ struct PreparedDocumentChunk {
     accepted_json_bytes_after: u64,
 }
 
-fn serialize_document_unit(
+/// The ceiling of one unit's JSON.
+fn document_unit_limit(
     unit: &parser::StreamedDocumentUnit,
-    reporter: Option<&PackageLimitReporter>,
-) -> Result<Vec<u8>, String> {
+    reporter: &PackageLimitReporter,
+) -> (HardResourceLimitKind, u64) {
     let (kind, limit) = match unit {
         parser::StreamedDocumentUnit::Body { .. }
-        | parser::StreamedDocumentUnit::FinalViewBody { .. } => (
+        | parser::StreamedDocumentUnit::FinalViewBody { .. }
+        | parser::StreamedDocumentUnit::FinalViewUnchanged { .. } => (
             HardResourceLimitKind::DocxBodyChunkJsonBytes,
             HARD_MAX_DOCX_BODY_CHUNK_JSON_BYTES,
         ),
@@ -185,15 +187,35 @@ fn serialize_document_unit(
             HARD_MAX_DOCX_BOOTSTRAP_JSON_BYTES,
         ),
     };
-    let limit = reporter.map_or_else(|| kind.limit(limit), |reporter| reporter.limit(kind, limit));
+    (kind, reporter.limit(kind, limit))
+}
+
+fn serialize_document_unit(
+    unit: &parser::StreamedDocumentUnit,
+    reporter: &PackageLimitReporter,
+) -> Result<Vec<u8>, String> {
+    let (kind, limit) = document_unit_limit(unit, reporter);
     serialize_json_with_limit(
         unit,
-        reporter,
+        Some(reporter),
         kind,
         Some("word/document.xml"),
         limit,
         "document cursor JSON exceeds its hard ceiling",
     )
+}
+
+/// A unit the document can do without: one above its ceiling is `None` and
+/// does not end the load.
+fn serialize_optional_document_unit(
+    unit: &parser::StreamedDocumentUnit,
+    reporter: &PackageLimitReporter,
+) -> Option<Vec<u8>> {
+    let (kind, limit) = document_unit_limit(unit, reporter);
+    let part = Some("word/document.xml");
+    let json = serialize_json_with_limit(unit, None, kind, part, limit, "").ok()?;
+    let observed = reporter.observe_hard_limit(kind, part, limit, json.len() as u64);
+    observed.ok().map(|()| json)
 }
 
 #[wasm_bindgen]
@@ -411,15 +433,20 @@ impl DocxArchive {
                         docx_retained_model_json_limit().saturating_sub(state.accepted_json_bytes);
                     cursor.next_unit(&mut self.archive, room)?
                 } else {
-                    parser::StreamedDocumentUnit::Complete {
+                    parser::StreamedUnit::Unit(parser::StreamedDocumentUnit::Complete {
                         document: Box::new(state.degraded_terminal.take().ok_or_else(|| {
                             "degraded document terminal is unavailable".to_string()
                         })?),
-                    }
+                    })
                 };
-            let done = matches!(unit, parser::StreamedDocumentUnit::Complete { .. });
-            let reporter = self.archive.operation()?.limit_reporter()?;
-            let bytes = serialize_document_unit(&unit, Some(&reporter))?;
+            let (bytes, done) = match unit {
+                parser::StreamedUnit::Serialized { json, complete } => (json, complete),
+                parser::StreamedUnit::Unit(unit) => {
+                    let done = matches!(unit, parser::StreamedDocumentUnit::Complete { .. });
+                    let reporter = self.archive.operation()?.limit_reporter()?;
+                    (serialize_document_unit(&unit, &reporter)?, done)
+                }
+            };
             self.archive.assert_healthy()?;
             Ok((bytes, done))
         })();

@@ -31,7 +31,7 @@ use crate::drawing_compatibility::apply_word_direct_group_rect;
 use crate::final_view::{BodyBlocks, RevisionView};
 use crate::move_ranges::{is_paired_move, with_paired_moves, MoveRanges, PairedMoves};
 use crate::numbering::{
-    validate_level_definitions, validate_paragraph_ilvls, word_level_use, LevelDef, NumberingMap,
+    validate_level_definitions, validate_paragraph_ilvls, LevelDef, NumberingMap, ResolvedLabel,
     WORD_ILVL_ERROR_PREFIX,
 };
 use crate::ref_bookmark_flow::{
@@ -1558,6 +1558,8 @@ struct DocumentBodyPreflight {
     ref_budget_exceeded: bool,
     /// Move containers of the body that are half of a move (`move_ranges`).
     paired_moves: PairedMoves,
+    /// By source block, `SourceBlocks::sequence_facts` for the final view.
+    source_sequence_facts: Vec<Option<LogicalBodySequenceFact>>,
     /// Projected §17.2.1 `w:background` element, when authored.
     background_xml: Option<Vec<u8>>,
 }
@@ -1569,9 +1571,11 @@ struct DocumentBodyPreflight {
 fn preflight_document_body(
     zip: &mut Zip,
     environment: &DocumentParseEnvironment,
+    source: &SourceBlocks,
 ) -> Result<DocumentBodyPreflight, String> {
     let mut blocks = open_document_body_blocks(zip, environment)?;
     let mut sequence_facts = Vec::new();
+    let mut source_sequence_facts = Vec::new();
     let mut sections = Vec::new();
     let mut section_note_numbering = Vec::new();
     let mut section_character_deltas = Vec::new();
@@ -1589,6 +1593,15 @@ fn preflight_document_body(
                     &mut running_refs,
                 );
             }
+        }
+        // A block that no deletion touches gives the markup view's fact.
+        let known = block
+            .source_ordinal
+            .and_then(|ordinal| source.sequence_facts.get(ordinal));
+        if let Some(Some(fact)) = known {
+            sequence_facts.push(fact.clone());
+            final_candidate = None;
+            continue;
         }
         let xml = std::str::from_utf8(&block.xml)
             .map_err(|error| format!("{DOCUMENT_PART}: projected block is not UTF-8: {error}"))?;
@@ -1625,6 +1638,11 @@ fn preflight_document_body(
             "sectPr" => LogicalBodySequenceFact::Section,
             _ => LogicalBodySequenceFact::Transparent,
         });
+
+        if !environment.revision_view.is_final() {
+            let only_fact = !possible_field && !possible_move && !xml.contains("sectPr");
+            source_sequence_facts.push(sequence_facts.last().filter(|_| only_fact).cloned());
+        }
 
         if possible_move {
             blocks.projector.move_ranges.observe_story(root);
@@ -1709,6 +1727,7 @@ fn preflight_document_body(
         ref_leading_breaks,
         ref_budget_exceeded,
         paired_moves,
+        source_sequence_facts,
         background_xml,
     })
 }
@@ -1750,7 +1769,7 @@ pub(crate) fn parse_final_view(zip: &mut Zip) -> Result<Document, String> {
     }
     let failed = |failure: DocumentCursorFailure| failure.error;
     let mut cursor =
-        DocxBodyCursor::start_final_view(zip, PairedMoves::default()).map_err(failed)?;
+        DocxBodyCursor::start_final_view(zip, SourceBlocks::default()).map_err(failed)?;
     drain_cursor(zip, &mut cursor).map_err(failed)
 }
 
@@ -2020,7 +2039,60 @@ pub(crate) struct DocxBodyCursor {
     /// Shape types defined by the body blocks pulled so far (the body streams
     /// block by block, while Word defines a shape type once per part).
     vml_shape_types: VmlShapeTypeIndex,
+    /// Written by the markup view's cursor, read by the final view's.
+    source: SourceBlocks,
+}
+
+/// What the markup view's passes found about the body's source blocks. The
+/// final view takes it over for the blocks that no deletion touches; without
+/// it (the default) every block is parsed again.
+#[derive(Default)]
+pub(crate) struct SourceBlocks {
+    /// Joined paragraphs come after the range markers that stand between the
+    /// source blocks, so the final view cannot pair the moves itself.
     paired_moves: PairedMoves,
+    /// By source block: all that the first pass learns from it, `None` where
+    /// that is more than this fact (a field, a move, a section).
+    sequence_facts: Vec<Option<LogicalBodySequenceFact>>,
+    parsed: Vec<ParsedSourceBlock>,
+}
+
+/// One source block of the markup view: where its elements are and all state
+/// from outside the block that its parse depended on.
+struct ParsedSourceBlock {
+    start: usize,
+    count: usize,
+    state: BlockParseState,
+    labels: Vec<ResolvedLabel>,
+    leaves_bare_break: bool,
+}
+
+/// State before a block, compared between the views. A block with fields,
+/// sections, text boxes or VML shape types has more (`depends_on_story`).
+#[derive(PartialEq)]
+struct BlockParseState {
+    in_field: bool,
+    after_bare_break: bool,
+    character_delta: Option<f64>,
+    table_sequence: Option<LogicalTableSequenceContext>,
+    /// A cover page's break stands before or after the block.
+    cover_break: bool,
+}
+
+/// Whether the parse of a block reads or changes story state that
+/// `BlockParseState` and the recorded labels do not cover: open fields and
+/// REF results, sections, counters of a text box, VML shape types.
+fn depends_on_story(xml: &str) -> bool {
+    [
+        "fldChar",
+        "nstrText",
+        "fldSimple",
+        "sectPr",
+        "txbxContent",
+        "shapetype",
+    ]
+    .iter()
+    .any(|name| xml.contains(name))
 }
 
 pub(crate) struct DocumentCursorFailure {
@@ -2052,7 +2124,7 @@ impl DocumentCursorFailure {
 
 impl DocxBodyCursor {
     pub(crate) fn start(zip: &mut Zip) -> Result<Self, DocumentCursorFailure> {
-        Self::start_view(zip, None)
+        Self::start_view(zip, false, SourceBlocks::default())
     }
 
     /// Whether the finished markup parse met a deletion that makes the final
@@ -2062,24 +2134,24 @@ impl DocxBodyCursor {
     }
 
     /// A second pass over the package that builds the final view (see
-    /// `final_view`), with the paired moves of the first.
+    /// `final_view`), with what the first found.
     pub(crate) fn start_final_view(
         zip: &mut Zip,
-        paired_moves: PairedMoves,
+        source: SourceBlocks,
     ) -> Result<Self, DocumentCursorFailure> {
-        Self::start_view(zip, Some(paired_moves))
+        Self::start_view(zip, true, source)
     }
 
-    /// `final_view_moves`: `None` builds the markup view. The final view takes
-    /// the paired moves of the markup pass, because joined paragraphs come
-    /// after the range markers that stand between the source blocks.
     fn start_view(
         zip: &mut Zip,
-        final_view_moves: Option<PairedMoves>,
+        final_view: bool,
+        mut source: SourceBlocks,
     ) -> Result<Self, DocumentCursorFailure> {
         let mut environment = load_document_parse_environment(zip);
-        if final_view_moves.is_some() {
-            environment.revision_view = Rc::new(RevisionView::Final);
+        if final_view {
+            environment.revision_view = Rc::new(RevisionView::Final {
+                page_break_styles: environment.style_map.page_break_styles(),
+            });
             environment.style_map.add_final_view_cell_end_style();
         }
         let revision_view = Rc::clone(&environment.revision_view);
@@ -2089,11 +2161,16 @@ impl DocxBodyCursor {
                 theme: Box::new(environment.theme.clone()),
             });
         }
-        let preflight =
-            preflight_document_body(zip, &environment).map_err(|error| DocumentCursorFailure {
+        let preflight = preflight_document_body(zip, &environment, &source).map_err(|error| {
+            DocumentCursorFailure {
                 error,
                 theme: Box::new(environment.theme.clone()),
-            })?;
+            }
+        })?;
+        if !final_view {
+            source.paired_moves = preflight.paired_moves;
+            source.sequence_facts = preflight.source_sequence_facts;
+        }
         let degraded_theme = environment.theme.clone();
         attach_section_note_numbering(
             &mut environment.note_layout_settings,
@@ -2215,7 +2292,7 @@ impl DocxBodyCursor {
             terminal_emitted: false,
             degraded_theme,
             vml_shape_types: VmlShapeTypeIndex::default(),
-            paired_moves: final_view_moves.unwrap_or(preflight.paired_moves),
+            source,
         })
     }
 
@@ -2290,6 +2367,47 @@ impl DocxBodyCursor {
             let xml = std::str::from_utf8(&block.xml).map_err(|error| {
                 format!("{DOCUMENT_PART}: projected block is not UTF-8: {error}")
             })?;
+            let cover_break_after = self.plan.cover_break_after.get(block.ordinal) == Some(&true);
+            let table_sequence = self.table_sequences[block.ordinal];
+            let state = BlockParseState {
+                in_field: self.semantic.field.top().is_some(),
+                after_bare_break: self.semantic.after_bare_break,
+                character_delta: self
+                    .semantic
+                    .section_character_deltas
+                    .get(self.semantic.section_ordinal)
+                    .copied(),
+                table_sequence,
+                cover_break: self.pending_cover_break || cover_break_after,
+            };
+            let environment = self
+                .environment
+                .as_mut()
+                .ok_or_else(|| "document body cursor environment is unavailable".to_string())?;
+            // The final view of a block that no deletion touches is the markup
+            // view's, unless something before it left another state.
+            if let Some(source) = block
+                .source_ordinal
+                .filter(|_| self.revision_view.is_final())
+                .and_then(|ordinal| self.source.parsed.get(ordinal))
+                .filter(|source| {
+                    !state.in_field
+                        && !state.cover_break
+                        && source.state == state
+                        && !depends_on_story(xml)
+                        && environment.num_map.repeat_labels(&source.labels)
+                })
+            {
+                self.semantic.after_bare_break = source.leaves_bare_break;
+                if source.count == 0 {
+                    continue;
+                }
+                self.emitted_body_len = self.emitted_body_len.saturating_add(source.count);
+                return Ok(StreamedDocumentUnit::FinalViewUnchanged {
+                    start: source.start,
+                    count: source.count,
+                });
+            }
             let document = parse_guarded(xml)
                 .map_err(|error| format!("{DOCUMENT_PART}: projected block: {error}"))?;
             let root = document.root_element();
@@ -2315,37 +2433,43 @@ impl DocxBodyCursor {
             }
 
             let diagnostics_start = self.diagnostics.len();
-            let environment = self
-                .environment
-                .as_mut()
-                .ok_or_else(|| "document body cursor environment is unavailable".to_string())?;
             let semantic = &mut self.semantic;
             semantic.break_line_source = block.break_line_source;
             semantic.bare_tail = block.bare_tail;
             let diagnostics = &mut self.diagnostics;
-            let table_sequence = self.table_sequences[block.ordinal];
             let emitted_body_len = self.emitted_body_len;
             let vml_shape_types = &mut self.vml_shape_types;
-            let mut body = with_paired_moves(Rc::clone(&self.paired_moves), || {
-                with_vml_shape_types(vml_shape_types, root, || {
-                    semantic.parse_block(
-                        root,
-                        is_final_body_sect_pr,
-                        &environment.style_map,
-                        &mut environment.num_map,
-                        &environment.media_map,
-                        &environment.chart_map,
-                        &environment.rel_map,
-                        &environment.theme,
-                        &section_hf,
-                        TablePositioningContext::Normal,
-                        table_sequence,
-                        emitted_body_len,
-                        Some(diagnostics),
-                    )
+            let (mut body, labels) = environment.num_map.record_labels(|num_map| {
+                with_paired_moves(Rc::clone(&self.source.paired_moves), || {
+                    with_vml_shape_types(vml_shape_types, root, || {
+                        semantic.parse_block(
+                            root,
+                            is_final_body_sect_pr,
+                            &environment.style_map,
+                            num_map,
+                            &environment.media_map,
+                            &environment.chart_map,
+                            &environment.rel_map,
+                            &environment.theme,
+                            &section_hf,
+                            TablePositioningContext::Normal,
+                            table_sequence,
+                            emitted_body_len,
+                            Some(diagnostics),
+                        )
+                    })
                 })
             });
-            self.revisions.extend(collect_revisions(root));
+            if !self.revision_view.is_final() {
+                self.revisions.extend(collect_revisions(root));
+                self.source.parsed.push(ParsedSourceBlock {
+                    start: emitted_body_len,
+                    count: body.len(),
+                    state,
+                    labels,
+                    leaves_bare_break: self.semantic.after_bare_break,
+                });
+            }
 
             if self.pending_cover_break && !body.is_empty() {
                 self.pending_cover_break = false;
@@ -2372,14 +2496,7 @@ impl DocxBodyCursor {
                 }
             }
 
-            if self
-                .plan
-                .cover_break_after
-                .get(block.ordinal)
-                .copied()
-                .unwrap_or(false)
-                && !matches!(body.last(), Some(BodyElement::PageBreak { .. }))
-            {
+            if cover_break_after && !matches!(body.last(), Some(BodyElement::PageBreak { .. })) {
                 self.pending_cover_break = true;
             }
             if body.is_empty() {
@@ -2394,7 +2511,10 @@ impl DocxBodyCursor {
 /// Both views of one document as one stream of units: the markup view's body,
 /// then, only when a tracked deletion removes a paragraph mark, a row or a
 /// break (`final_view`), the final view's body and document, and last the
-/// markup view's document.
+/// markup view's document. A final view's block that is the markup view's own
+/// is sent as a reference to it. The final view still reads the body twice, as
+/// every view does, because its sections and table sequences are known only at
+/// the end and no pass keeps the text of the blocks.
 ///
 /// Library policy: the final view never keeps a document from opening. Where
 /// its model does not fit the hard ceilings beside the markup view's, or its
@@ -2403,10 +2523,18 @@ impl DocxBodyCursor {
 /// Only a package limit that the archive has latched still ends the load.
 pub(crate) struct DocxViewsCursor {
     markup: DocxBodyCursor,
-    /// The markup view's document and its JSON bytes, while the final view is
-    /// sent before it.
-    markup_document: Option<(Box<Document>, u64)>,
+    /// The markup view's document, serialized, while the final view is sent
+    /// before it.
+    markup_document: Option<StreamedUnit>,
     final_view: Option<DocxBodyCursor>,
+    /// A unit read while a run of unchanged blocks was collected.
+    next_final_view_unit: Option<StreamedDocumentUnit>,
+}
+
+/// A unit, with its JSON where the cursor had to know its size.
+pub(crate) enum StreamedUnit {
+    Unit(StreamedDocumentUnit),
+    Serialized { json: Vec<u8>, complete: bool },
 }
 
 impl DocxViewsCursor {
@@ -2415,68 +2543,85 @@ impl DocxViewsCursor {
             markup: DocxBodyCursor::start(zip)?,
             markup_document: None,
             final_view: None,
+            next_final_view_unit: None,
         })
     }
 
     /// `room`: the JSON bytes the retained model may still grow by.
-    pub(crate) fn next_unit(
-        &mut self,
-        zip: &mut Zip,
-        room: u64,
-    ) -> Result<StreamedDocumentUnit, String> {
+    pub(crate) fn next_unit(&mut self, zip: &mut Zip, room: u64) -> Result<StreamedUnit, String> {
         if self.markup_document.is_none() {
             let unit = self.markup.next_unit(zip)?;
             if !matches!(unit, StreamedDocumentUnit::Complete { .. })
                 || !self.markup.needs_final_view()
             {
-                return Ok(unit);
+                return Ok(StreamedUnit::Unit(unit));
             }
-            let bytes = json_bytes(&unit).unwrap_or(u64::MAX);
-            if let StreamedDocumentUnit::Complete { document } = unit {
-                self.markup_document = Some((document, bytes));
-            }
+            let reporter = zip.operation()?.limit_reporter()?;
+            let json = crate::serialize_document_unit(&unit, &reporter)?;
+            let complete = true;
+            self.markup_document = Some(StreamedUnit::Serialized { json, complete });
             self.final_view =
-                DocxBodyCursor::start_final_view(zip, Rc::clone(&self.markup.paired_moves)).ok();
+                DocxBodyCursor::start_final_view(zip, std::mem::take(&mut self.markup.source)).ok();
         }
-        if let Some(cursor) = self.final_view.as_mut() {
-            let reserved = self.markup_document.as_ref().map_or(0, |(_, bytes)| *bytes);
-            let unit = match cursor.next_unit(zip) {
-                Ok(StreamedDocumentUnit::Body { body }) => {
-                    Some(StreamedDocumentUnit::FinalViewBody { body })
+        if self.final_view.is_some() {
+            let reserved = match &self.markup_document {
+                Some(StreamedUnit::Serialized { json, .. }) => json.len() as u64,
+                _ => 0,
+            };
+            let reporter = zip.operation()?.limit_reporter()?;
+            let json = self
+                .next_final_view_unit(zip)
+                .and_then(|unit| crate::serialize_optional_document_unit(&unit, &reporter))
+                .filter(|json| json.len() as u64 <= room.saturating_sub(reserved));
+            if let Some(json) = json {
+                let complete = false;
+                return Ok(StreamedUnit::Serialized { json, complete });
+            }
+            self.final_view = None;
+        }
+        zip.assert_healthy()?;
+        self.markup_document
+            .take()
+            .ok_or_else(|| "document body cursor is complete".to_string())
+    }
+
+    /// The final view's next unit; nothing after its document or a failure.
+    fn next_final_view_unit(&mut self, zip: &mut Zip) -> Option<StreamedDocumentUnit> {
+        let mut unchanged: Option<(usize, usize)> = None;
+        loop {
+            let unit = match self.next_final_view_unit.take() {
+                Some(unit) => unit,
+                None => self.final_view.as_mut()?.next_unit(zip).ok()?,
+            };
+            match (unit, unchanged) {
+                (StreamedDocumentUnit::FinalViewUnchanged { start, count }, None) => {
+                    unchanged = Some((start, count));
                 }
-                Ok(StreamedDocumentUnit::Complete { mut document }) => {
+                (
+                    StreamedDocumentUnit::FinalViewUnchanged { start, count },
+                    Some((first, known)),
+                ) if first + known == start => {
+                    unchanged = Some((first, known + count));
+                }
+                (unit, Some((start, count))) => {
+                    self.next_final_view_unit = Some(unit);
+                    return Some(StreamedDocumentUnit::FinalViewUnchanged { start, count });
+                }
+                (StreamedDocumentUnit::Body { body }, None) => {
+                    return Some(StreamedDocumentUnit::FinalViewBody { body });
+                }
+                (StreamedDocumentUnit::Complete { mut document }, None) => {
                     self.final_view = None;
                     // Revisions and diagnostics describe the source; the
                     // markup view's document reports them.
                     document.revisions = Vec::new();
                     document.diagnostics = Vec::new();
-                    Some(StreamedDocumentUnit::FinalViewComplete { document })
+                    return Some(StreamedDocumentUnit::FinalViewComplete { document });
                 }
-                _ => None,
-            };
-            let left = room.saturating_sub(reserved);
-            if let Some(unit) =
-                unit.filter(|unit| json_bytes(unit).is_some_and(|bytes| bytes <= left))
-            {
-                return Ok(unit);
+                (_, None) => return None,
             }
-            self.final_view = None;
         }
-        zip.assert_healthy()?;
-        let (document, _) = self
-            .markup_document
-            .take()
-            .ok_or_else(|| "document body cursor is complete".to_string())?;
-        Ok(StreamedDocumentUnit::Complete { document })
     }
-}
-
-/// The size of the unit's JSON, where the unit is below its own ceiling. It is
-/// written once more for this, by the serializer that sends it: a writer that
-/// only counts would add another copy of the model's serializer to the WASM.
-fn json_bytes(unit: &StreamedDocumentUnit) -> Option<u64> {
-    let bytes = crate::serialize_document_unit(unit, None).ok()?;
-    Some(bytes.len() as u64)
 }
 
 /// Compatibility materializer over the canonical bounded cursor. It is allowed
@@ -2508,6 +2653,7 @@ fn drain_cursor(
                 return Ok(*document);
             }
             StreamedDocumentUnit::FinalViewBody { .. }
+            | StreamedDocumentUnit::FinalViewUnchanged { .. }
             | StreamedDocumentUnit::FinalViewComplete { .. } => {
                 unreachable!("one view's cursor yields that view's own units")
             }
@@ -6477,6 +6623,7 @@ struct LogicalTableSequenceFact {
     ordinary_flow: bool,
 }
 
+#[derive(Clone)]
 enum LogicalBodySequenceFact {
     Paragraph,
     Table(LogicalTableSequenceFact),
@@ -9097,15 +9244,7 @@ fn resolve_numbering_marker(
     ppr: Option<roxmltree::Node>,
     theme: &ThemeColors,
 ) -> Option<NumberingInfo> {
-    let ilvl_byte = u8::try_from(num_level).unwrap_or((num_level % 256) as u8);
-    let action = word_level_use(ilvl_byte);
-    // Counter mutation is independent of marker availability. A two-level
-    // definition still advances its level-0 counter for ilvl=16 while showing
-    // no marker, because no level-8 definition supplies the fallback paint.
-    let running_counter = action
-        .counter_level
-        .map(|level| num_map.advance(num_id, level));
-    let marker_level = action.marker_level?;
+    let (marker_level, text) = num_map.advance_label(num_id, num_level)?;
     let (
         format,
         indent_left,
@@ -9147,12 +9286,6 @@ fn resolve_numbering_marker(
             level.rpr.vanish == Some(true),
         )
     })?;
-    let counter = action.fixed_counter.or(running_counter).unwrap_or(0);
-    let text = if action.fixed_counter == Some(0) {
-        num_map.resolve_text_word_zero(num_id, marker_level)
-    } else {
-        num_map.resolve_text(num_id, marker_level, counter)
-    };
     // §17.13.5.18 `w:ins` in the paragraph mark's properties: the paragraph,
     // and with it its label, is a tracked insertion.
     let inserted_by = ppr
