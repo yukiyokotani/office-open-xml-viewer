@@ -4449,14 +4449,11 @@ function* paginateBodyPassSteps(
       const standaloneStart = entry.break === 'page'
         && entry.origin === 'authored'
         && entry.parity === undefined
-        && (entry.sameSourceParagraphAsPrevious !== true || (lineApplies && entry.breakLineSpaces === true))
         && breakTransition.state.pageIndex !== pageIndexBeforeBreak
         ? (lineApplies && typeof successor === 'number' ? successor : entryIndex + 1)
         : null;
-      // A placed spaces line has no preceding body paragraph. Otherwise a break the
-      // paragraph's layout-cache hint split from it (sameSourceParagraphAsPrevious)
-      // is not, whether or not its line applies; the hint never changes the
-      // successor's spacing. Where the line applies, that is decided before
+      // WORD_INLINE_BREAK_CONTINUATION: also after a break that ends a
+      // paragraph with text. Where the line applies, this is decided before
       // the transition commits so the destination page's checkpoint holds it
       // for a replay of that page. Elsewhere the earlier order stays,
       // checkpoint included.

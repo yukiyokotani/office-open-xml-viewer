@@ -7,7 +7,7 @@ import { acquireShapeTextBoxLayout } from './layout/paragraph.js';
 import { normalizeInternalDocumentModel, textBoxAcquisitionInput } from './parser-model.js';
 import { layoutDocument } from './document-layout.js';
 import type { ParagraphLayoutContext } from './layout-context.js';
-import { wordCjkClosingMarkHangRefused } from './layout/line-compatibility.js';
+import { wordCjkClosingMarkHang, wordCjkClosingMarkHangRefused } from './layout/line-compatibility.js';
 import type { LineLayout, ParagraphLayout, TextPlacement } from './layout/types.js';
 import type {
   BodyElement, CellElement, DocParagraph, DocSettings, DocTable, DocTableCell, DocTableRow,
@@ -65,8 +65,8 @@ function para(runs: DocParagraph['runs'], alignment: DocParagraph['alignment']):
   return { type: 'paragraph', ...p } as BodyElement;
 }
 
-function lines(body: BodyElement, settings?: DocSettings, sectionProps = section): LineLayout[] {
-  const node = layoutBodyModel([body], sectionProps, makeCtx(), {}, settings).pages[0]!.layers.body[0]!;
+function lines(body: BodyElement, settings?: DocSettings, props?: Partial<SectionProps>): LineLayout[] {
+  const node = layoutBodyModel([body], { ...section, ...props }, makeCtx(), {}, settings).pages[0]!.layers.body[0]!;
   if (node.kind !== 'paragraph') throw new Error('expected a paragraph');
   return [...node.lines];
 }
@@ -235,6 +235,32 @@ describe('word-justification-punctuation-hang', () => {
       const [first, next] = lines(withAlignment(overflowing('。'), alignment), { compatibilityMode: 15 });
       expect(text(first!), alignment).toBe(KANA.slice(0, 35));
       expect(text(next!).startsWith(KANA[35]! + '。'), alignment).toBe(true);
+    }
+  });
+
+  it('hangs one mark in every alignment on a snapToChars grid in mode 15', () => {
+    // Cells of 10 pt: 36 fill the band.
+    const grid = (docGridType: string) => ({ docGridType, docGridLinePitch: 20, docGridCharSpace: 0 });
+    const line = (mark: string, alignment: string, type: string, mode = 15) => {
+      const body = withAlignment(overflowing(mark), alignment) as BodyElement & DocParagraph;
+      return text(lines({ ...body, defaultFontSize: 10 } as BodyElement, { compatibilityMode: mode }, grid(type))[0]!);
+    };
+    for (const alignment of ['left', 'right', 'both', 'thaiDistribute']) {
+      expect(line('。', alignment, 'snapToChars'), alignment).toBe(KANA.slice(0, 36) + '。');
+      expect(line('」。', alignment, 'snapToChars'), alignment).toBe(KANA.slice(0, 35));
+    }
+    expect(line('。', 'left', 'linesAndChars')).toBe(KANA.slice(0, 35));
+    expect(line('。', 'thaiDistribute', 'snapToChars', 14)).toBe(KANA.slice(0, 35));
+    // Without kinsoku, of the paragraph or the document, the alignment decides.
+    const off = withAlignment(overflowing('。'), 'thaiDistribute') as BodyElement & DocParagraph;
+    for (const [extra, settings] of [[{ kinsoku: false }, {}], [{}, { kinsoku: false }]]) {
+      expect(text(lines({ ...off, defaultFontSize: 10, ...extra } as BodyElement, { compatibilityMode: 15, ...settings },
+        grid('snapToChars'))[0]!), JSON.stringify([extra, settings])).not.toContain('。');
+    }
+    // A table cell and a text box hang none.
+    for (const alignment of ['left', 'center', 'both']) {
+      expect(wordCjkClosingMarkHang(alignment, true, true, false, 'mode15', true, false, true), alignment).toBe('none');
+      expect(wordCjkClosingMarkHang(alignment, true, false, false, 'mode15', true, false, true), alignment).toBe('one');
     }
   });
 

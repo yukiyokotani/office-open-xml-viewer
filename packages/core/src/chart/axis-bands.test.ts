@@ -153,7 +153,8 @@ describe('automatic space of axis labels and titles in classic 2-D charts', () =
     expect(at(-45)).toBeCloseTo(6.1 + (6 * 5.56 + 11.17) * Math.SQRT1_2 + 11.17 / 2 + 0.5, 1);
     // The plot keeps most of the height beside long names.
     expect(at(-90, 'C'.repeat(80))).toBeLessThan(216 / 2);
-    expect(at(0)).toBeCloseTo(at(30), 6);
+    // PowerPoint: the same for either sign (control chart-2332-turned).
+    for (const angle of [20, 45, 90]) expect(at(angle)).toBeCloseTo(at(-angle), 6);
   });
 
   it('keeps room for labels centred on the ends of an axis', () => {

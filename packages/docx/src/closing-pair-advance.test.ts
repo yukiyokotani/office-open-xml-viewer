@@ -30,7 +30,7 @@ import type { ParagraphPlacement } from './layout/types.js';
 import type { DocParagraph, DocxDocumentModel, DocTable } from './types.js';
 import { makeRecordingCanvas } from './test-support/recording-canvas.test-support.js';
 
-type Variant = 'fixed' | 'proportional' | 'native-pair' | 'native-opening' | 'missing-proof' | 'admitting' | 'opening-ink';
+type Variant = 'fixed' | 'proportional' | 'native-pair' | 'native-opening' | 'missing-proof' | 'admitting' | 'opening-ink' | 'narrow-corner' | 'narrow-trimmed' | 'narrow-closer' | 'narrow-before';
 function service(variant: Variant = 'fixed', measured?: string[], proofs?: string[]) {
   return createTextLayoutService({
     fonts: createFontResolver(['Pair Face', 'Following Face'].map(family => ({
@@ -51,6 +51,15 @@ function service(variant: Variant = 'fixed', measured?: string[], proofs?: strin
         measured?.push(r.text);
         let advancePt = [...r.text].reduce((sum, c) => sum + r.fontSizePt
           * (variant === 'proportional' && c === '。' ? 0.6 : 1), 0);
+        // The corner brackets of the following face are half as wide.
+        if ((variant === 'narrow-corner' || variant === 'narrow-trimmed') && r.fontRoute.familyList.includes('Following Face')) {
+          advancePt -= (r.text.match(/[「」]/gu)?.length ?? 0) * r.fontSizePt / 2;
+        }
+        if (variant === 'narrow-closer') advancePt -= (r.text.match(/」/gu)?.length ?? 0) * r.fontSizePt / 2;
+        // Something other than the closing of a pair narrows 。 after 甲.
+        if (variant === 'narrow-before') advancePt -= (r.text.match(/甲。/gu)?.length ?? 0) * r.fontSizePt / 4;
+        // The platform takes half an em between two of them even so.
+        if (variant === 'narrow-trimmed') advancePt -= (r.text.match(/」「/gu)?.length ?? 0) * r.fontSizePt / 2;
         if (variant === 'native-opening') advancePt -= (r.text.match(/」「/gu)?.length ?? 0) * r.fontSizePt / 2;
         if (variant === 'native-pair') advancePt -= (r.text.match(/。」/gu)?.length ?? 0) * r.fontSizePt / 2;
         return { advancePt, ascentPt: r.fontSizePt * 0.8, descentPt: r.fontSizePt * 0.2,
@@ -86,6 +95,12 @@ function model(p: DocParagraph): DocxDocumentModel {
     section: { pageWidth: 468, pageHeight: 600, marginLeft: 0, marginRight: 0, marginTop: 0, marginBottom: 0,
       headerDistance: 0, footerDistance: 0, titlePage: false, evenAndOddHeaders: false },
     headers: { default: null, first: null, even: null }, footers: { default: null, first: null, even: null } } as DocxDocumentModel;
+}
+/** Whether any pair of the runs (one run of a string) closes. */
+function closedSegments(variant: Variant, runs: string | DocParagraph['runs'], measured?: string[]): boolean {
+  return buildSegments(typeof runs === 'string' ? [run(runs)] : runs, { pageIndex: 0, totalPages: 1, compat: compatProfile({ compatibilityMode: 15 }),
+    closingPairAdvanceAdmitted: true, layoutServices: { text: service(variant, measured) } as never })
+    .some((seg) => 'text' in seg && (seg.autoSpaceBeforePt !== undefined || (seg.punctuationCompressions?.length ?? 0) > 0));
 }
 const intrinsicContext = {
   lineGrid: { active: false, pitchPt: null }, characterGrid: { active: false, kind: null, pitchPt: null, deltaPt: 0 },
@@ -339,6 +354,53 @@ describe('first-owner closing-pair allocation', () => {
     expect(build([run('甲。」乙')])).toEqual([{ text: '甲。」乙', width: 42 }]);
     // Half of a 13 pt cell, not the 6 pt the platform gives.
     expect(build([run('甲。」乙', { charSpacing: 1 })])).toEqual([{ text: '甲。', width: 19.5 }, { text: '」乙', width: 26 }]);
+    // The mark after a pair the platform closed still pairs with a mark of another face.
+    const seams = buildSegments([run('甲。」'), run('「乙', { fontFamily: 'Following Face', fontFamilyEastAsia: 'Following Face' })],
+      { pageIndex: 0, totalPages: 1, compat: compatProfile({ compatibilityMode: 15 }), closingPairAdvanceAdmitted: true, layoutServices: { text } as never });
+    expect(seams.map((seg) => 'text' in seg ? [seg.text, seg.autoSpaceBeforePt] : [])).toEqual([['甲。」', undefined], ['「乙', -6]]);
+  });
+
+  it('closes no pair of a face whose corner bracket is narrower than the ideographic cell', () => {
+    const text = service('narrow-corner');
+    const closed = (...runs: DocParagraph['runs']) => buildSegments(runs, { pageIndex: 0, totalPages: 1,
+      compat: compatProfile({ compatibilityMode: 15 }), closingPairAdvanceAdmitted: true, layoutServices: { text } as never })
+      .some((seg) => 'text' in seg && (seg.autoSpaceBeforePt !== undefined || (seg.punctuationCompressions?.length ?? 0) > 0));
+    const narrow = { fontFamily: 'Following Face', fontFamilyEastAsia: 'Following Face' };
+    // Pairs of two full cells, and of a full and a narrow one.
+    for (const pair of ['）（', '．（', '．「']) {
+      expect(closed(run(`甲${pair}乙`)), pair).toBe(true);
+      expect(closed(run(`甲${pair}乙`, narrow)), pair).toBe(false);
+      // Both faces of a pair have to close pairs.
+      expect(closed(run(`甲${pair[0]}`, narrow), run(`${pair[1]}乙`)), pair).toBe(false);
+      expect(closed(run(`甲${pair[0]}`), run(`${pair[1]}乙`, narrow)), pair).toBe(false);
+      expect(closed(run(`甲${pair[0]}`), run(`${pair[1]}乙`, { bold: true })), pair).toBe(true);
+    }
+  });
+
+  it('judges a face by its 「, not its 」', () => {
+    expect(closedSegments('narrow-closer', '甲）（乙')).toBe(true);
+  });
+
+  it('leaves a mark alone whose width in the text neither its cell nor the marks beside it explain', () => {
+    expect(closedSegments('narrow-before', '乙。」乙')).toBe(true);
+    expect(closedSegments('narrow-before', '甲。」乙')).toBe(false);
+  });
+
+  it('charges the corner bracket of a face once for a segment, not for every pair', () => {
+    // 236 of these pairs exhaust the work quota when each is charged for it.
+    expect(closedSegments('fixed', '。」'.repeat(280))).toBe(true);
+  });
+
+  it('charges a segment with one pair for no more than that pair', () => {
+    // 391 of these runs exhaust the work quota when each is also charged for a following face.
+    expect(closedSegments('fixed', Array.from({ length: 440 }, (_, i) => run('甲。」乙', { bold: i % 2 === 1 })))).toBe(true);
+  });
+
+  it.each([1, undefined])('keeps narrow brackets apart where the platform trims them (kerning %s)', (kerning) => {
+    const text = service('narrow-trimmed');
+    const segments = buildSegments([run('甲」「乙', { fontFamily: 'Following Face', fontFamilyEastAsia: 'Following Face', kerning })],
+      { pageIndex: 0, totalPages: 1, compat: compatProfile({ compatibilityMode: 15 }), closingPairAdvanceAdmitted: true, layoutServices: { text } as never });
+    expect(segments.map((seg) => 'text' in seg ? [seg.text, seg.autoSpaceBeforePt] : [])).toEqual([['甲」', undefined], ['「乙', 0]]);
   });
 
   it('keeps the closed half at a line end only below mode 15, and only after a closing mark or stop', () => {

@@ -1,4 +1,4 @@
-import type { BreakClear, LineSpacing, TabStop, DocxRunBorder, DocxRunEffects, EmphasisMark } from '../types';
+import type { BreakClear, LineSpacing, TabStop, DocxRunBorder, DocxRunEffects, DocxTextRun, EmphasisMark } from '../types';
 import type { CanvasFontRoute, HyperlinkTarget, KinsokuRules, NumberFormat, Duotone, ResolvedFontMetric } from '@silurus/ooxml-core';
 import {
   type ClearBreakQuery, type ClearBreakAction, type FloatRect, type LineSweepHints, type LineWindowAdmission,
@@ -574,11 +574,8 @@ export interface LayoutTextSeg extends LayoutSegSource {
    *  applied as a y-offset to the glyphs and decorations without changing the
    *  font size. Absent ⇒ 0. */
   position?: number;
-  /** Line-relative baseline shift in points, resolved when the line is closed.
-   * When every metric-bearing item has the same `position`, half of the common
-   * displacement is retained so its enlarged line box shares the surplus above
-   * and below the glyphs. The authored, style-resolved value remains in
-   * `position` for the retained model. */
+  /** `position` as placed: all of it, except that a vertical line whose text
+   * shares one position stays on its axis (WORD_VERTICAL_LINE_CENTRED_BOX). */
   lineRelativePosition?: number;
   /** Whether shifted ink contributes to this retained segment's line extent.
    * False only for the fixed-line-count drop-cap compatibility projection. */
@@ -635,6 +632,10 @@ export interface LayoutTextSeg extends LayoutSegSource {
 export interface LayoutTabSeg extends LayoutSegSource {
   isTab: true;
   fontSize: number;  // pt — for line-height purposes
+  /** pt — w:position of the tab's run, which moves its box. */
+  position?: number;
+  /** `position` as placed on a horizontal line; moves leader and underline. */
+  lineRelativePosition?: number;
   /** LIBREOFFICE_FONT_LINE_BOX: the tab takes its own face's sides below
    * instead of the synthetic em box. */
   textOwnedLineBox?: true;
@@ -815,6 +816,9 @@ export interface LayoutLineBreak extends LayoutSegSource {
   measuredWidth: 0;
   /** §17.3.3.1 `w:clear` (ST_BrClear, §17.18.3); absent for `none`. */
   clear?: BreakClear;
+  /** A character of the break's run as laid out in text, never placed: a line
+   * that holds only the break takes its line box. */
+  runCharacter?: () => LayoutTextSeg;
 }
 
 
@@ -869,8 +873,12 @@ export interface LayoutLine {
   inlinePictureTextSingle?: number;
   /** Admitted Latin design height; native fallback boxes do not establish grid cells. */
   latinGridCountSingle?: number;
-  /** Registered compatibility allocation for a uniform positioned, visible run. */
-  uniformPositionAuto?: Readonly<{ normalSinglePx: number; positionPx: number; designDescentPx: number }>;
+  /** What the w:position of the line's items adds to its single line: an
+   * automatic multiple applies to the single line alone
+   * (WORD_POSITIONED_RUN_LINE_BOX). */
+  positionAuto?: Readonly<{ normalSinglePx: number; extraPx: number }>;
+  /** Every item of the line has the same non-zero w:position. */
+  sharedPosition?: true;
   /** px — DESIGN grid-count height: the max over segments of each run's
    *  format-policy single-line height (a resolved resource's design height,
    *  or the generic East Asian fallback). Feeds docGrid cell
@@ -986,7 +994,7 @@ export interface WrapLayoutCtx {
   /** Per-line box-height resolver for isolated line-layout callers. Paragraph
    * measurement supplies resolveLineAdvances so origins and probes include its
    * paragraph-wide allocation rather than only this fragment's metrics. */
-  lineBoxH: (ascentPx: number, descentPx: number, hasRuby?: boolean, intendedSinglePx?: number, eastAsian?: boolean, gridCountSinglePx?: number, uniformPositionAuto?: LayoutLine['uniformPositionAuto'], inlinePictureTextSingle?: number, latinGridCountSingle?: number) => number;
+  lineBoxH: (ascentPx: number, descentPx: number, hasRuby?: boolean, intendedSinglePx?: number, eastAsian?: boolean, gridCountSinglePx?: number, positionAuto?: LayoutLine['positionAuto'], inlinePictureTextSingle?: number, latinGridCountSingle?: number) => number;
   /** The usable block end of the region (ParagraphPlacement.clearStopYPt):
    *  a clearing break's line search stops there and a line it places there
    *  ends the region (breakerState.regionExhausted). */
@@ -1036,6 +1044,8 @@ export interface LineLayoutEnvironment {
   readonly closingPairAdvanceAdmitted?: boolean;
   /** The paragraph's lines share the allocation of its ruby. */
   readonly paragraphHasRuby?: boolean;
+  /** The paragraph's own run properties, for a break in a paragraph without text. */
+  readonly paragraphRun?: Pick<DocxTextRun, 'fontSize' | 'fontFamily' | 'fontFamilyEastAsia'>;
   /** WORD_MODE15_CHARACTER_SPACING_KEEPS_PUNCTUATION_CELLS for this
    * paragraph (wordCharacterSpacingKeepsPunctuationCells): characterSpacingControl
    * leaves full-width punctuation at its natural cell. Absent means false. */

@@ -22,7 +22,7 @@ import {
   legendEntryRanges,
 } from './legend-entry-plan.js';
 import { emptyChartExLegendSeries } from './chart-ex-legend-series.js';
-import { chartDateAxisPlan } from './shared/secondary-axis.js';
+import { chartDateAxisPlan } from './shared/axis.js';
 
 export type ChartExColumnPaintPlan =
   | {

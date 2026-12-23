@@ -1,4 +1,6 @@
 // Classic chart data table helpers.
+import { categorySlots } from '../category-slots.js';
+import type { CategorySlots } from '../category-slots.js';
 import type { ChartModel, ChartSeries } from '../../types/chart';
 import { chartDataTableFamilyIsPainted } from '../marker-style.js';
 import { chartTextFontSizePx } from '../layout.js';
@@ -9,8 +11,8 @@ import { authoredLineCount, authoredTextLines, fillAuthoredText, measureAuthored
 import { axisLineWidthPx } from '../axis-style.js';
 import { chartFontCss, chartFontFamily } from './fonts.js';
 import { chartCategories, chartCategoriesNumeric } from '../category-spacing.js';
-import { catAxisReversed, wrapMeasuredText } from './axis.js';
-import { buildLegendEntries, drawLegendSwatch } from './legend.js';
+import { catAxisReversed, clusteredBarsRunUp, wrapMeasuredText } from './axis.js';
+import { buildLegendEntries, drawLegendSwatch, legendReversesGroup } from './legend.js';
 import { dashPatternForPreset } from './geometry.js';
 
 
@@ -77,11 +79,17 @@ export function chartDataTableCategoryWidth(
 
 
 function chartDataTableRows(chart: ChartModel): Array<{ series: ChartSeries; sourceIndex: number }> {
-  const horizontal = chart.chartType === 'clusteredBarH'
-    || chart.chartType === 'stackedBarH'
-    || chart.chartType === 'stackedBarHPct';
   const rows = chart.series.map((series, sourceIndex) => ({ series, sourceIndex }));
-  return horizontal ? rows.reverse() : rows;
+  const groups = chart.plotGroups?.filter(group => group.barDirection === 'bar') ?? [];
+  if (groups.some(group => group.valueAxis === 'secondary')) {
+    // In the order of the legend: the bars on a second axis pair come last.
+    return ['primary', 'secondary'].flatMap(axis => groups.filter(group => group.valueAxis === axis)
+      .flatMap(group => {
+        const own = rows.slice(group.seriesStart, group.seriesStart + group.seriesCount);
+        return legendReversesGroup(chart, group) ? own.reverse() : own;
+      }));
+  }
+  return clusteredBarsRunUp(chart) ? rows.reverse() : rows;
 }
 
 
@@ -188,6 +196,14 @@ export function measureChartDataTable(
 }
 
 
+/** The table has a column for every slot of the axis above it. PowerPoint's
+ * export leaves those of the trendline periods without a category, and shifts
+ * the values beside a backward period by its slots, which is not followed. */
+export function chartDataTableSlots(chart: ChartModel): CategorySlots {
+  const count = chartCategories(chart).length;
+  return chart.chartType.includes('BarH') ? { before: 0, count } : categorySlots(chart, count);
+}
+
 /** Draw `CT_DTable` as a measured chart foreground band. Category columns use
  * the resolved table span; the leading key/name column occupies
  * the already-reserved value-axis gutter. Border switches are honored
@@ -206,12 +222,13 @@ export function drawChartDataTable(
   if (!table || !layout) return;
   const categories = chartCategories(chart);
   if (categories.length === 0) return;
-  const categoryWidth = plotWidth / categories.length;
-  // The columns stand under the categories, so they follow a reversed axis.
-  // Below horizontal bars they line up with no category and keep their order.
-  const reversed = catAxisReversed(chart) && !chart.chartType.includes('BarH');
+  const slots = chartDataTableSlots(chart);
+  const categoryWidth = plotWidth / slots.count;
+  // The columns follow a reversed axis, also below horizontal bars, where they
+  // line up with no category (Word, PowerPoint and Excel exports).
+  const reversed = catAxisReversed(chart);
   const columnCenterX = (index: number): number =>
-    plotX + ((reversed ? categories.length - 1 - index : index) + 0.5) * categoryWidth;
+    plotX + ((reversed ? slots.count - 1 - slots.before - index : slots.before + index) + 0.5) * categoryWidth;
   const face = chartFontFamily(chart, table.fontFace, 'minor');
   const font = chartFontCss(
     layout.fontPx, face, table.fontBold ?? false, table.fontItalic ?? false,
@@ -377,7 +394,7 @@ export function drawChartDataTable(
     }
     if (table.showVerticalBorder) {
       ctx.beginPath(); ctx.moveTo(plotX, tableY); ctx.lineTo(plotX, tableBottom); ctx.stroke();
-      for (let category = 1; category < categories.length; category++) {
+      for (let category = 1; category < slots.count; category++) {
         const lineX = plotX + category * categoryWidth;
         ctx.beginPath(); ctx.moveTo(lineX, tableY); ctx.lineTo(lineX, tableBottom); ctx.stroke();
       }

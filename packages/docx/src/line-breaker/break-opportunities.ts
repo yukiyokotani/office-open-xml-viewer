@@ -270,8 +270,10 @@ function processQueuedSegment(
     // justified paragraph left-aligns it like its final line (§17.18.44).
     // Its `w:clear` decides where the next line restarts (performFlush).
     breakerState.breakClear = seg.clear;
+    breakerState.breakCharacter = seg.runCharacter;
     flush(seg.fontSize, true);
     breakerState.breakClear = undefined;
+    breakerState.breakCharacter = undefined;
     breakerState.trailingBreakFontSize = seg.fontSize;
     return;
   }

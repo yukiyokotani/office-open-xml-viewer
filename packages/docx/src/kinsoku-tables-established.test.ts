@@ -179,18 +179,21 @@ describe('WORD_KINSOKU_TABLES fallback to the established rules', () => {
     // established rules), except that a Latin word wider than its line is
     // cut before a mark that does not fit (18 of the paragraphs,
     // WORD_OVERLONG_TOKEN_EMERGENCY_BREAK), that no mark hangs on a
-    // document grid in mode 15 and one hangs after the word it is bound to
+    // document grid in mode 15 except one on a snapToChars grid, and that
+    // one hangs after the word it is bound to
     // (21 of the paragraphs, WORD_JUSTIFICATION_PUNCTUATION_HANG), that
     // a closing mark which begins a run of its own takes the end of a full
     // line down with it, as inside one run, instead of running past the line
     // (49 of the paragraphs, §17.3.1.16), that a mark hanging from a
     // justified line starts at the end of the line (10 of the paragraphs,
-    // WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND), that a justified line
+    // WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND), that the cells of a mode
+    // 15 snapToChars grid fill the column (97 of the paragraphs,
+    // WORD_SNAP_TO_CHARS_CELLS_FILL_WIDTH), that a justified line
     // widens its spaces first (238 of the paragraphs, with the same lines in
     // other places, WORD_JUSTIFIED_STRETCH_ORDER), and that one of mode 15
-    // with East Asian text and spaces ends where its marks, gaps and spaces
-    // allow together (7 of the paragraphs, WORD_MODE15_JUSTIFIED_SHARES). A
-    // change to the established rules changes it.
+    // with East Asian text ends where its marks, gaps and spaces allow
+    // together (7 of the paragraphs, WORD_MODE15_JUSTIFIED_SHARES). A change
+    // to the established rules changes it.
     expect(digest(lines.join('\n\n'))).toBe('65e08248');
   }, 120_000);
 });

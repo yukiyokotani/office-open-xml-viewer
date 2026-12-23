@@ -10,6 +10,7 @@ import {
   cellParagraphOwnsNoFlow,
 } from './table-cell-blocks.js';
 import type { ParagraphBorderEdges } from './paragraph-border-adjacency.js';
+import type { ParagraphGapFold } from './paragraph-spacing.js';
 import { collapsedRowSideRuleWidthsPt, widestSideRulesAlongMergePt, layoutTable, measureTableCellBlockFlowHeightPt, tableRowRuleInsetsPt } from './table.js';
 import { tableCellHorizontalSpacingInsets } from './table-columns.js';
 import { unmeasuredTableMemberDecision, type LogicalTableDecision, type TableMemberDecision } from './table-layout-decision.js';
@@ -55,6 +56,8 @@ export interface RetainedTableAcquisitionDependencies<State> {
   layoutServices(state: State): LayoutServices | undefined;
   /** DocxCompatProfile.paragraphBorderBoxSplitsOnEdgeChange of the document. */
   splitsChangedBorderBox(state: State): boolean;
+  /** The document's paragraph gap fold. Absent: `maximum`. */
+  paragraphGapFold?(state: State): ParagraphGapFold;
   /** DocxCompatProfile.rotatedTextSizesTable. Absent: false. */
   rotatedTextSizesTable?(state: State): boolean;
   /** DocxCompatProfile.nestedTableHeaderRows is `repeat`. Absent: `once`. */
@@ -917,6 +920,7 @@ export function acquireRetainedTable<State>(
             },
             advanceState: dependencies.advanceState,
             splitsChangedBorderBox: dependencies.splitsChangedBorderBox,
+            paragraphGapFold: dependencies.paragraphGapFold,
           });
       let acquired: ReturnType<typeof acquireAt>;
       let verticalText: TableLayoutInput['rows'][number]['cells'][number]['verticalText'];

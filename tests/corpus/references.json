@@ -1071,9 +1071,25 @@
     "source": "ce819888a9862eec50f7b3ceeb73bc32a46fc6cbe7a6046c1b166f4712d55553",
     "pdf": "416d72cce1e35318752ee121e547debddb9e8fb3a42532df6a8a51063250e845"
   },
+  "docx-155-snap-to-chars-cells.win.pdf": {
+    "source": "da6bb2968843df8f28d943378f343246ea22d36a2a318f5af5e54c2a36866357",
+    "pdf": "c5b41d1f3c8419d0548ff20038c2a5eafa8b040422cf56b9e30e7b7825d2016e"
+  },
+  "docx-156-break-inside-paragraph.win.pdf": {
+    "source": "2535554d15b5774dd6ed9387e0e15de2207a099b67fd42a8d55d18d1bcd67429",
+    "pdf": "9f448af8d0369578ceddb5e051c5a52d168fbf3c7f45303bd11bc0b34c09ff24"
+  },
+  "docx-157-paragraph-box-gaps.win.pdf": {
+    "source": "5b09060237568722e27c66f5ef64c880e780c4211511cc31d37fdd39e5e592b2",
+    "pdf": "f8156e8e79f31ddc14bcffcae6b7825626741e66f75cee1e22cb1cdf5fb9e4d0"
+  },
   "docx-158-justified-line-filling.win.pdf": {
     "source": "c4347ffe1f49a868b3b776c5b82a80a61a2bda75e793501b96d394db05c4da2f",
     "pdf": "99ade2a01ff036a258c1f03c986bb26d022bf514bf9f4cc83d5de85581afd099"
+  },
+  "docx-159-nested-table-past-its-cell.win.pdf": {
+    "source": "1960212cb14a2b75ec52c433d5868c032e1b98ee245656f5dfbf5c71f89229b1",
+    "pdf": "87db361a867e8e09aef546556265fba7afac2f2149180cbca692284e7a377959"
   },
   "docx-160-justified-line-narrowing.win.pdf": {
     "source": "88584294aa8872fa453c7025506929912bb849d0c8f7154aae9c250b55bcd3cb",
@@ -1282,6 +1298,10 @@
   "pptx-027-area-column-line-chart.win.pdf": {
     "source": "c24e05c491cd9621c46c973c2138aefa61085964de27b572fd897790f5d5cd43",
     "pdf": "c6b5272489debce3a6eafd096b6c604c69103de8e07df12c6f6900b2ecc73384"
+  },
+  "pptx-028-horizontal-bars-two-axis-pairs.win.pdf": {
+    "source": "e14c69b0d1b093263f1d9c4f68b10407b637357964415d3434f501cd39cee420",
+    "pdf": "022f4e5f1eb2c3e9ae9e803930e6512e0b056f80253e05e6f1d175eaa0738b13"
   },
   "xlsx-009-chart.mac.pdf": {
     "source": "f549094c713f82e7a8dc1140f46c69e468291051e6f5239e800a9ecbb8af3aa3",

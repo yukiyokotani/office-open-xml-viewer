@@ -197,6 +197,8 @@ export interface CharacterGridPolicy {
   /** Full character pitch: Normal-style font size plus w:docGrid/@w:charSpace. */
   readonly pitchPt: number | null;
   readonly deltaPt: number;
+  /** The cells fill the text width (WORD_SNAP_TO_CHARS_CELLS_FILL_WIDTH). */
+  readonly cellsFillWidth?: true;
 }
 
 export interface RightIndentGridPolicy {
@@ -301,7 +303,7 @@ export function resolveDocumentLayoutSettings(
   // and direct layout callers. Preparing source/frame adjacency here keeps
   // the frozen pagination kernel free of migration setup and caller preconditions.
   const compat = buildDocxCompatProfile(document.settings as DocxCompatSettingsInput | undefined);
-  prepareBodyFrameMetadata(document.body, compat.paragraphBorderBoxSplitsOnEdgeChange);
+  prepareBodyFrameMetadata(document.body, compat);
   return {
     ...wordDocumentKinsoku(document.settings),
     establishedKinsoku: establishedDocumentKinsoku(document.settings),
@@ -570,6 +572,10 @@ function resolveParagraphLayoutContextFor(
       pitchPt: characterPitchPt != null && characterPitchPt > 0
         ? characterPitchPt
         : null,
+      ...(section.grid.kind === 'snapToChars' && !baseRtl
+        && (settings.compat.snapToCharsCellsFillWidth || (story.story === 'textbox'
+          && story.containers.length === 0 && !story.quarterTurned && !story.withinRotatedFrame))
+        ? { cellsFillWidth: true as const } : {}),
     },
     rightIndentGrid: {
       pitchPt: rightIndentPitchPt != null && rightIndentPitchPt > 0
@@ -580,7 +586,8 @@ function resolveParagraphLayoutContextFor(
     },
     physicalIndentLeftPt: baseRtl ? paragraph.indentRight : paragraph.indentLeft,
     physicalIndentRightPt: baseRtl ? paragraph.indentLeft : paragraph.indentRight,
-    firstIndentPt: rtlHangingSuffTabMarker ? 0 : paragraph.indentFirst,
+    // WORD_INLINE_BREAK_CONTINUATION: the piece's first line is no first line.
+    firstIndentPt: rtlHangingSuffTabMarker || paragraph.continuesParagraph === true ? 0 : paragraph.indentFirst,
     lineSpacing: paragraph.lineSpacing,
     spaceBeforePt: paragraph.spaceBefore,
     spaceAfterPt: paragraph.spaceAfter,
@@ -636,7 +643,9 @@ function resolveParagraphLayoutContextFor(
       settings.compat.cjkClosingMarkHangProfile,
       settings.kinsoku.enabled,
       paragraphOffAdmitted,
+      section.grid.kind === 'snapToChars',
     ), (!isSectionLineGrid(section.grid.kind) && !characterGridActive)
+      || (section.grid.kind === 'snapToChars' && settings.compat.cjkClosingMarkHangProfile === 'mode15')
       || (paragraphOffAdmitted && paragraph.kinsoku === false)),
     ...(paragraph.topLinePunct === true && wordTopLinePunctuationInScope({
       story: story.story,
