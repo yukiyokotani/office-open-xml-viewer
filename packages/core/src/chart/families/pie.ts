@@ -33,7 +33,7 @@ import {
   resolveRichDataLabelBlock,
   type RichDataLabelBlock,
 } from '../rich-data-label.js';
-import { effectiveDataLabelLabel, labelCategoryFirst } from '../data-label-content.js';
+import { effectiveDataLabelLabel, labelCategoryFirst, sliceValueFormat } from '../data-label-content.js';
 
 import { chartDataPointStyleRole, chartSeriesSourceIndex } from '../effective-style.js';
 import { chartStyleLineDecision } from '../style-paint.js';
@@ -599,8 +599,7 @@ function drawPieRichLabels(
       seriesName: s.name,
       sourceValue: vals[i],
       percentRatio: vals[i] / total,
-      formatCode: ov?.formatCode ?? def.formatCode ?? s.valFormatCode ?? null,
-      formatSections: ov?.formatCode != null ? null : chartFormatSections(def),
+      ...sliceValueFormat(showPercent, ov, def, s.valFormatCode),
       percentFormatCode: ov?.formatCode ?? def.percentFormatCode ?? def.formatCode ?? '0%',
       percentFormatSections: ov?.formatCode != null ? null : chartFormatSections(def, 'percentFormat'),
       date1904: chart.date1904 ?? false,
@@ -770,8 +769,7 @@ function drawPieCalloutLabels(
       seriesName: s.name,
       sourceValue: vals[i],
       percentRatio: vals[i] / total,
-      formatCode: ov?.formatCode ?? def.formatCode ?? s.valFormatCode ?? null,
-      formatSections: ov?.formatCode != null ? null : chartFormatSections(def),
+      ...sliceValueFormat(showPercent, ov, def, s.valFormatCode),
       percentFormatCode: ov?.formatCode ?? def.percentFormatCode ?? def.formatCode ?? '0%',
       percentFormatSections: ov?.formatCode != null ? null : chartFormatSections(def, 'percentFormat'),
       date1904: chart.date1904 ?? false,
