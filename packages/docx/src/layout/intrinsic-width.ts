@@ -1053,18 +1053,17 @@ export function measureParagraphIntrinsicWidths(
     Math.max(0, maximumRightPt - minimumLeftPt + oppositeIndentPt),
   );
   const firstStartPt = leadingIndentPt + context.firstIndentPt;
-  let minLeftPt = Math.min(0, leadingIndentPt, firstStartPt);
+  // A paragraph that starts to the left of the cell does not widen the column
+  // by what stands out there (WORD_AUTOFIT_LEAST_WIDTH_UNITS).
   let minRightPt = Math.max(
     leastUnitRightPt(segments, leastUnitFrame(), context, measurer),
     whitespaceOnlyWidthPt > 0 ? Math.max(leadingIndentPt, firstStartPt) + whitespaceOnlyWidthPt : 0,
   );
-  if (markerInterval) {
-    minLeftPt = Math.min(minLeftPt, markerInterval.startPt);
-    minRightPt = Math.max(minRightPt, markerInterval.endPt);
-  }
+  if (markerInterval) minRightPt = Math.max(minRightPt, markerInterval.endPt);
   const minWidthPt = Math.min(
     maximumWidthPt,
-    Math.max(0, minRightPt - minLeftPt + oppositeIndentPt),
+    // In mode 15 a negative end indent gives nothing back.
+    Math.max(0, minRightPt + (compatOf(environment).tableMode15Geometry ? Math.max(0, oppositeIndentPt) : oppositeIndentPt)),
   );
   return { minWidthPt, maxWidthPt };
 }

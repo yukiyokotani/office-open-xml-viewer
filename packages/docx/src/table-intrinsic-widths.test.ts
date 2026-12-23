@@ -642,6 +642,11 @@ describe('table intrinsic content widths', () => {
     ['AB CDEFGHIJ', { indentLeft: 20, indentFirst: -10 }, 60, 50],
     ['ABCDEFGH IJ', { indentFirst: 20 }, 60, 40],
     ['AB\tCD', { indentLeft: 30, indentFirst: -20 }, 50, 40], // gap to the indent
+    // Text that stands out to the left of the cell takes no room there.
+    ['ABCDEFGHIJ', { indentLeft: -15 }, 35, 35],
+    ['ABCDEFGHIJ', { indentLeft: -15, indentRight: -15 }, 35, 20],
+    ['ABCDEFGH IJKLMN', { indentLeft: 10, indentFirst: -30 }, 40, 20],
+    ['AB\tCDEFGH', { indentLeft: 10, indentFirst: -30, tabStops: [] }, 60, 36],
   ] as const)('asks for the furthest unit of %j %j', (text, overrides, in15, before) => {
     const source = table([row([cell([paragraph([textRun(text)], {
       tabStops: [{ pos: 60, alignment: 'left', leader: 'none' }], ...overrides,
