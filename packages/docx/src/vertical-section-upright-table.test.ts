@@ -1718,6 +1718,9 @@ describe('upright block table of a vertical section', () => {
   describe('text laid out before a table that is raised over it', () => {
     const columnBreak = '<w:p><w:r><w:br w:type="column"/></w:r></w:p>';
     const strips = (count: number) => Array.from({ length: count }, () => P);
+    /** Lines as high as the controls', of which a column holds 25. */
+    const layOutControlLines = (direction: Direction, body: readonly string[]) =>
+      layOutPages(direction, body, 2, undefined, undefined, undefined, { lineEm: 1.3 });
     /** Block position at which text resumes past a table whose box starts at `block`. */
     const past = (block: number) => block + TABLE_W + RULE + 7.14;
 
@@ -1783,9 +1786,9 @@ describe('upright block table of a vertical section', () => {
         // text of column 1 past it, off the page. Page 1 holds the thirty
         // paragraphs without X, which starts page 2, where the paragraphs
         // after it resume past it and Y follows the third of them.
-        const pages = layOutPages(direction, [
+        const pages = layOutControlLines(direction, [
           ...strips(30), table(1, 800), P, P, P, table(1, secondPt), P,
-        ], 2);
+        ]);
         expect(pages).toHaveLength(2);
         const [first, second] = pages as [Page, Page];
         expect(first.tables).toHaveLength(0);
@@ -1812,7 +1815,7 @@ describe('upright block table of a vertical section', () => {
       // column 1 below its short strips, and Y of an 800 pt row: X stays five
       // strips into column 2 and Y, wider than the block extent left after
       // the paragraphs past X, starts page 2.
-      const pages = layOutPages('tbRl', [...strips(30), table(1, 500), P, P, P, table(1, 800), P], 2);
+      const pages = layOutControlLines('tbRl', [...strips(30), table(1, 500), P, P, P, table(1, 800), P]);
       expect(pages).toHaveLength(2);
       const [first, second] = pages as [Page, Page];
       expect(first.tables).toHaveLength(1);
@@ -1853,7 +1856,7 @@ describe('upright block table of a vertical section', () => {
       // table lies two strips into column 2. Raised, it takes the room of
       // both columns from there: column 1 keeps one strip before it and
       // thirteen past it, and column 2 holds the rest the same way.
-      const pages = layOutPages('tbRl', [...strips(27), table(1, 800), P], 2);
+      const pages = layOutControlLines('tbRl', [...strips(27), table(1, 800), P]);
       expect(pages).toHaveLength(1);
       const [page] = pages;
       expect(page!.tables[0]!.left).toBeCloseTo(tableLeft('tbRl', 2 * PITCH), 6);

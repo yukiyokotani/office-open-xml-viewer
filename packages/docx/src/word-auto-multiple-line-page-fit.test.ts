@@ -366,11 +366,37 @@ describe('WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
     });
   });
 
+  describe('in a vertical section', () => {
+    // The pages of a tbRl section end at the left margin, 180 pt along the flow.
+    // A line there is 16 pt high at a single multiple.
+    const VERTICAL_SINGLE = 16;
+    const body = (room: number, multiple: number) =>
+      [filler(room), para([run('Probe')], auto(multiple)), para([run('After')])];
+
+    it.each([undefined, 18])('judges a tbRl line by the left margin (grid pitch %s)', (pitch) => {
+      const props = { textDirection: 'tbRl', ...(pitch ? { docGridType: 'lines', docGridLinePitch: pitch } : {}) };
+      for (const multiple of [1.5, 2]) {
+        const need = pitch ? (pitch * multiple + VERTICAL_SINGLE) / 2 : VERTICAL_SINGLE;
+        expect(lineCounts(body(need + 0.05, multiple), props)).toEqual([2, 1]);
+        expect(lineCounts(body(need - 0.05, multiple), props)).toEqual([1, 2]);
+      }
+    });
+
+    it('charges the whole line in a tbLrV section, which is not measured', () => {
+      for (const grid of [{}, { docGridType: 'lines', docGridLinePitch: 18 }]) {
+        const props = { textDirection: 'tbLrV', ...grid };
+        const whole = 'docGridType' in grid ? 27 : VERTICAL_SINGLE * 1.5;
+        expect(lineCounts(body(whole + 0.05, 1.5), props)).toEqual([2, 1]);
+        expect(lineCounts(body(whole - 0.05, 1.5), props)).toEqual([1, 2]);
+      }
+    });
+  });
+
   describe('with a footnote area', () => {
     const reference = run('1', { noteRef: { kind: 'footnote', id: '1' } });
-    const layout = (body: readonly BodyElement[]) => {
+    const layout = (body: readonly BodyElement[], props: Partial<SectionProps> = {}) => {
       const model = {
-        body, section: section(), headers: { default: null, first: null, even: null },
+        body, section: section(props), headers: { default: null, first: null, even: null },
         footers: { default: null, first: null, even: null },
         footnotes: [{ id: '1', content: [para([run('', { noteRef: { kind: 'footnote', id: '' } }), run('Note')])] }],
         endnotes: [], fontFamilyClasses: {}, settings: undefined,
@@ -379,7 +405,7 @@ describe('WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
         measureContext: linearCtx(), localMetrics: METRICS,
       }), { currentDateMs: 0 });
     };
-    const probeLines = (body: readonly BodyElement[]) => layout(body).pages.map((page) => page.layers.body
+    const probeLines = (body: readonly BodyElement[], props: Partial<SectionProps> = {}) => layout(body, props).pages.map((page) => page.layers.body
       .filter((node): node is ParagraphLayout => node.kind === 'paragraph')
       .flatMap((paragraph) => paragraph.lines.map((line) => line.bounds.yPt + line.advancePt)));
 
@@ -394,6 +420,18 @@ describe('WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
       expect(ends[0]![1]!).toBeLessThanOrEqual(bandTopPt + 1e-6);
       // The single line would fit above the band, the whole line does not.
       expect(probeLines(body(bandPt + SINGLE + 0.05))[0]).toHaveLength(1);
+    });
+
+    it('charges the whole line of a tbRl section above an earlier note\'s area', () => {
+      for (const grid of [{}, { docGridType: 'lines', docGridLinePitch: 18 }]) {
+        const props = { textDirection: 'tbRl', ...grid };
+        const whole = 'docGridType' in grid ? 27 : 24;
+        const pages = layout([filler(100, [run('x'), reference]), para([run('Probe')])], props).pages;
+        const bandPt = 180 - pages[0]!.layers.notes[0]!.flowBounds.yPt;
+        const body = (r: number) => [filler(r, [run('x'), reference]), para([run('Probe')], auto(1.5)), para([run('After')])];
+        expect(probeLines(body(bandPt + whole + 0.05), props)[0]).toHaveLength(2);
+        expect(probeLines(body(bandPt + whole - 0.05), props)[0]).toHaveLength(1);
+      }
     });
 
     it('charges the whole line that brings its own note', () => {
