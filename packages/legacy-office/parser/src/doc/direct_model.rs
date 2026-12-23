@@ -4443,6 +4443,25 @@ mod field_revision_tests {
         );
     }
 
+    /// The formatting of a stored result is resolved per run, not per
+    /// character: 1,000 fields with 1,000 characters each would need five
+    /// million of the four million operations a document may use.
+    #[test]
+    fn a_long_field_result_resolves_its_formatting_once() {
+        let field = format!("\u{13}DATE\u{14}{}\u{15}", "9".repeat(1_000));
+        let text = field.repeat(1_000) + "\r";
+        // Bold, italic, size and two toggles that are off.
+        let chpx = [
+            0x35, 0x08, 1, 0x36, 0x08, 1, 0x43, 0x4a, 24, 0, 0x37, 0x08, 0, 0x38, 0x08, 0,
+        ];
+        let source = marked_source(&[(&text, &chpx)]);
+        let result =
+            crate::doc::direct_model(&CompoundFile::open(&source).unwrap(), 256 << 20).unwrap();
+        let runs = &paragraphs(&result)[0].runs;
+        assert_eq!(runs.len(), 1_000);
+        assert!(matches!(&runs[999], DocRun::Field(field) if field.fallback_text.len() == 1_000));
+    }
+
     #[test]
     fn deleted_link_text_keeps_its_deletion() {
         let source = marked_source(&[

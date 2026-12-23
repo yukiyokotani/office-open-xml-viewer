@@ -953,8 +953,8 @@ fn linked_text_run(
         .direct_link_text_run(style, table_style, fc, prm, prcs, link.in_toc)?
         .map(|mut run| {
             run.is_link = true;
-            run.hyperlink = link.href.clone();
-            run.hyperlink_anchor = link.anchor.clone();
+            run.hyperlink = link.href.as_deref().map(str::to_owned);
+            run.hyperlink_anchor = link.anchor.as_deref().map(str::to_owned);
             run
         }))
 }
@@ -1252,13 +1252,13 @@ fn evaluated_field_run(
     begin: usize,
     field: &super::fields::Evaluated,
 ) -> Result<Option<docx_model::FieldRun>, String> {
-    let mut revision = |cp: usize| -> Result<Option<docx_model::RunRevision>, String> {
+    let revision = |formatting: &mut formatting::Formatting<'_>, cp: usize| {
         let (_, fc, piece) = story
             .position(cp)
             .ok_or_else(|| unsupported("Word field outside piece table"))?;
         formatting.direct_revision(style, table_style, fc, piece.prm, &story.prcs)
     };
-    let own = revision(begin)?;
+    let own = revision(formatting, begin)?;
     let is_deletion = |revision: &Option<docx_model::RunRevision>| {
         revision
             .as_ref()
@@ -1268,16 +1268,31 @@ fn evaluated_field_run(
     let whole = is_deletion(&own);
     let mut result = String::new();
     let mut first_kept = None;
-    for (character, &cp) in field.cached_result.chars().zip(&field.result_cps) {
-        if whole || !is_deletion(&revision(cp)?) {
-            result.push(character);
-            first_kept.get_or_insert(cp);
-        }
+    let mut start = 0;
+    for &(mut cp, end) in &field.result_parts {
+        super::super::visit_text_runs(
+            &field.cached_result[start..end],
+            cp,
+            story,
+            &mut Some(&mut *formatting),
+            |formatting, fc, prm| {
+                formatting.direct_revision(style, table_style, fc, prm, &story.prcs)
+            },
+            |text, revision| {
+                if whole || !is_deletion(&revision.flatten()) {
+                    result.push_str(text);
+                    first_kept.get_or_insert(cp);
+                }
+                cp += text.encode_utf16().count();
+                Ok(())
+            },
+        )?;
+        start = end;
     }
     // A deleted character that gives the format gives way to the first result
     // character that is not deleted, or else to the instruction.
     let mut kept = |cp: usize| -> Result<Option<usize>, String> {
-        Ok(if whole || !is_deletion(&revision(cp)?) {
+        Ok(if whole || !is_deletion(&revision(formatting, cp)?) {
             Some(cp)
         } else {
             first_kept
