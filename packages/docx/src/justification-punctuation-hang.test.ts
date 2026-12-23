@@ -183,6 +183,50 @@ describe('word-justification-punctuation-hang', () => {
     }
   });
 
+  it('hangs a mark after a number or Latin word as after an ideograph', () => {
+    const line = (parts: string[], mode = 14, alignment = 'left') => text(lines(
+      { ...withAlignment(para(parts.map((part) => textRun(part)), 'left'), alignment), autoSpaceDE: false, autoSpaceDN: false } as BodyElement,
+      { compatibilityMode: mode })[0]!);
+    const first = (body: string, mode?: number, alignment?: string) => line([body], mode, alignment);
+    const seam = (...parts: string[]) => line(parts);
+    const kana = (count: number) => KANA.slice(0, count);
+    for (const alignment of ['left', 'both', 'center']) {
+      expect(first(kana(34) + '12、丙丁', 14, alignment), alignment).toBe(kana(34) + '12、');
+      expect(first(kana(35) + '12、丙丁', 14, alignment), alignment).toBe(kana(35));
+    }
+    expect(first(kana(28) + 'Overview」丙丁')).toBe(kana(28) + 'Overview」');
+    expect(first(kana(31) + '12-34、丙丁')).toBe(kana(31) + '12-34、');
+    expect(seam(kana(28) + 'Over', 'view', '、丙丁')).toBe(kana(28) + 'Overview、');
+    // One mark hangs: the one before it is part of what has to fit.
+    expect(first(kana(33) + '12」、丙丁')).toBe(kana(33) + '12」、');
+    expect(first(kana(34) + '12」、丙丁')).toBe(kana(34));
+    // Mode 15 hangs none, and neither does an ordinary line-start-forbidden mark.
+    expect(first(kana(34) + '12、丙丁', 15)).toBe(kana(34));
+    expect(first(kana(34) + '12々丙丁')).toBe(kana(34));
+  });
+
+  it('hangs a mark that a no-break character holds to the word before it', () => {
+    const first = (parts: DocParagraph['runs'], extra: object = {}) => text(lines(
+      { ...para(parts, 'left'), autoSpaceDE: false, autoSpaceDN: false, ...extra } as BodyElement, { compatibilityMode: 14 })[0]!);
+    const kana = (count: number) => KANA.slice(0, count);
+    // 36 cells of 10 pt; the mark is the 37th. (`text` leaves spaces out.)
+    expect(first([textRun(kana(33) + '12\u2011、丙丁')])).toBe(kana(33) + '12\u2011、');
+    expect(first([textRun(kana(33) + '12\u00a0、丙丁')])).toBe(kana(33) + '12、');
+    expect(first([textRun(kana(33) + '12\u2011'), textRun('、丙丁')])).toBe(kana(33) + '12\u2011、');
+    expect(first([textRun(kana(33) + '12\u2011」、丙丁')])).toBe(kana(33));
+    // One cell more: the word moves down whole.
+    expect(first([textRun(kana(34) + '12\u2011、丙丁')])).toBe(kana(34));
+  });
+
+  it('moves the word down with its mark in right-to-left and Korean text', () => {
+    const first = (extra: object, run: object = {}) => text(lines(
+      { ...para([{ ...textRun(KANA.slice(0, 34) + '12、丙丁'), ...run } as DocParagraph['runs'][number]], 'left'), autoSpaceDE: false, autoSpaceDN: false, ...extra } as BodyElement,
+      { compatibilityMode: 14 })[0]!);
+    expect([...first({ bidi: true })].length).toBe(34);
+    expect(first({}, { langEastAsia: 'ko-KR' })).toBe(KANA.slice(0, 34));
+    expect(first({}, { langEastAsia: 'ja-JP' })).toBe(KANA.slice(0, 34) + '12、');
+  });
+
   it('pushes nonjustified closing marks only in the measured mode-15 kinsoku-on class', () => {
     // Ordinary left, previously unmeasured right, and Strict start exercise
     // distinct admission names without repeating their mode cross-product.
