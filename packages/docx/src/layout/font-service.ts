@@ -56,6 +56,11 @@ export interface FontResolution {
    * family without a record takes the class of its installed face
    * ({@link NativeRouteLineMetric} drawnFarEast). */
   readonly authoredFarEast?: true;
+  /** Present when the measured first available face stands in for an absent
+   * authored one (it has neither its name nor an alternate name): whether the
+   * document records the authored face as Far East
+   * (LIBRARY_ABSENT_FAR_EAST_FACE_LINE). */
+  readonly absentFarEast?: boolean;
 }
 
 /** Plain, array-free projection of a measured native route line, so a
@@ -115,6 +120,9 @@ export interface FontResolverOptions {
   /** Normalized authored families the document classes as Far East
    * ({@link FontResolution.authoredFarEast}). */
   readonly farEastFamilies?: readonly string[];
+  /** §17.8.3.1 alternate names by normalized family: other names of the same
+   * font, which an installed face may paint under. */
+  readonly alternateNames?: Readonly<Record<string, readonly string[]>>;
   /**
    * Normalized authored families declared by a loaded application FontFace,
    * in any descriptor. Such a face shadows the system family for every tuple,
@@ -268,6 +276,7 @@ export function createFontResolver(
   const installedFamilySet = new Set(installedFamilies);
   const farEastFamilies = [...new Set((options.farEastFamilies ?? []).map(normalizeFamily))].sort();
   const farEastFamilySet = new Set(farEastFamilies);
+  const alternateNames = options.alternateNames ?? {};
   const shadowedFamilies = [...new Set((options.shadowedFamilies ?? []).map(normalizeFamily))].sort();
   const shadowedFamilySet = new Set(shadowedFamilies);
   const nativeRouteMetrics = Object.freeze(Object.fromEntries(
@@ -371,14 +380,19 @@ export function createFontResolver(
       // itself, or a fallback); its measured normal line, when one was
       // admitted for this exact list, describes it.
       // w:sig and w:charset describe one face. A native fallback may
-      // have its own record or none. Applying the missing face's 1.3
-      // multiplier to its replacement can cost an entire grid cell.
+      // have its own record or none. The missing face's 1.3 multiplier is
+      // never applied to its replacement's box, which can cost an entire grid
+      // cell; the line of an absent Far East face is its own rule.
       const routeLineMetric = nativeMetricFor(nativeList.trim(), route.familyList, weight, style);
+      const painting = normalizeFamily(routeLineMetric?.family ?? authored);
+      const standsIn = painting !== normalizeFamily(authored)
+        && !ownValue(alternateNames, normalizeFamily(authored))?.some((name) => normalizeFamily(name) === painting);
       return freezeResolution({
+        ...(standsIn ? { absentFarEast: farEastFamilySet.has(normalizeFamily(authored)) } : {}),
         ...(installedFamily ? { installedFamily: true as const } : {}),
         ...(routeLineMetric ? { routeLineMetric } : {}),
         ...(routeLineMetric?.drawnFarEast
-          || farEastFamilySet.has(normalizeFamily(routeLineMetric?.family ?? authored)) ? { authoredFarEast: true as const } : {}),
+          || farEastFamilySet.has(standsIn ? painting : normalizeFamily(authored)) ? { authoredFarEast: true as const } : {}),
         requestedFamily,
         resolvedFamily: authored,
         route,

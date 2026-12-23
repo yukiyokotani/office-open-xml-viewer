@@ -547,6 +547,7 @@ export function createProductionTextLayoutService(
     fonts: createFontResolver(inventory, {
       installedFamilies: options.installedFamilies,
       farEastFamilies: documentFarEastFamilies(source),
+      alternateNames: openAltNames,
       shadowedFamilies: [...shadowedFamilies],
       regionalFamilyLists: Object.fromEntries((['sc', 'tc', 'hk', 'jp', 'kr'] as const).map(region => [
         region,

@@ -255,38 +255,35 @@ describe.skipIf(!existsSync(chromium.executablePath()))('DOCX native route line 
     }, 60_000);
   }
 
-  it('sizes empty and text lines of a missing family from the generic face, alike in main and worker mode', async (test) => {
+  it('sizes every line of an absent Far East face alike, with and without a line grid', async () => {
     const mark = `<w:rPr><w:rFonts w:ascii="${ABSENT}" w:hAnsi="${ABSENT}" w:eastAsia="${ABSENT}"/><w:sz w:val="22"/></w:rPr>`;
     const empty = `<w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/>${mark}</w:pPr></w:p>`;
-    const text = paragraph(run('Hxg'));
-    const parts = documentParts(text + text + empty.repeat(4) + text, ABSENT, '<w:charset w:val="80"/><w:family w:val="roman"/>');
-    const result = await page.evaluate(async ({ bytes, absent }) => {
-      const api = (window as unknown as { nativeRouteTest: Api }).nativeRouteTest;
-      const tops = [];
-      for (const mode of ['main', 'worker'] as const) {
-        const doc = await api.DocxDocument.load(new Uint8Array(bytes).buffer, { mode });
-        try { tops.push((await doc.collectPageRuns(0)).map(run => run.y)); } finally { doc.destroy(); }
+    const body = [run('\u3042\u6f22'), run('Hxg'), run('\u3042\u{1f600}\u6f22'), run('\u3042')].map(paragraph).join('')
+      + empty.repeat(4) + paragraph(run('\u3042'));
+    // Both generic classes: whichever face of its list the host paints with.
+    for (const family of ['roman', 'swiss']) {
+      const parts = (grid: string) => {
+        const result = documentParts(body, ABSENT, `<w:charset w:val="80"/><w:family w:val="${family}"/>`);
+        const name = 'word/document.xml';
+        return Array.from(storeZip(result.set(name, new TextEncoder().encode(
+          new TextDecoder().decode(result.get(name)).replace('</w:sectPr>', `${grid}</w:sectPr>`)))));
+      };
+      // 11 pt: 1.3 em is 14.3 pt, one cell of a 14.6 pt grid.
+      for (const [grid, linePt] of [['', 14.3], ['<w:docGrid w:type="lines" w:linePitch="292"/>', 14.6]] as const) {
+        const tops = await page.evaluate(async (bytes) => {
+          const api = (window as unknown as { nativeRouteTest: Api }).nativeRouteTest;
+          const results = [];
+          for (const mode of ['main', 'worker'] as const) {
+            const doc = await api.DocxDocument.load(new Uint8Array(bytes).buffer, { mode });
+            try { results.push([...new Set((await doc.collectPageRuns(0)).map(run => run.y))]); } finally { doc.destroy(); }
+          }
+          return results;
+        }, parts(grid));
+        expect(tops[1]).toEqual(tops[0]);
+        const steps = tops[0]!.slice(1).map((top, index) => (top - tops[0]![index]!) * 3 / 4);
+        [1, 1, 1, 5].forEach((lines, index) => expect(steps[index], `${family} ${grid} ${index}`).toBeCloseTo(lines * linePt, 3));
       }
-      // The library's own list for this record, as the document resolves it.
-      const model = {
-        section: { pageWidth: 612, pageHeight: 792, marginTop: 72, marginRight: 72,
-          marginBottom: 72, marginLeft: 72, headerDistance: 36, footerDistance: 36 },
-        body: [], headers: {}, footers: {}, fontFamilyClasses: { [absent]: 'roman' }, fontFamilyCharsets: { [absent]: '80' },
-      } as unknown as import('./types').DocxDocumentModel;
-      const { familyList } = api.createLayoutServices(model, {}).text
-        .resolve({ fonts: { ascii: absent }, slot: 'ascii', weight: 400, style: 'normal' }).route;
-      const { lines: [line] } = await api.measureDocxNativeRouteLines([{ familyList, weight: 400, style: 'normal' }], false);
-      return { tops, line };
-    }, { bytes: Array.from(storeZip(parts)), absent: ABSENT });
-    expect(result.tops[1]).toEqual(result.tops[0]);
-    // A host with a face of the list before the keyword paints with that one.
-    if (result.line && result.line.primaryFamily !== 'serif') test.skip();
-    expect(result.line?.primaryFamily).toBe('serif');
-    const { ascentRatio, descentRatio, lineGapRatio } = result.line!;
-    const height = 11 * 4 / 3 * (ascentRatio + descentRatio + lineGapRatio);
-    const [first, second, last] = result.tops[0]!;
-    expect(second! - first!).toBeCloseTo(height, 3);
-    expect(last! - second!).toBeCloseTo(5 * height, 3);
+    }
   }, 60_000);
 
   // The class of an unrecorded family, in every engine. Which families a host
