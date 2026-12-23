@@ -3272,8 +3272,7 @@ function measureFollowingBodyBlock(
       sessionState.drawingCollisionRegistry.entries,
     );
     const firstLine = layout.lines[0];
-    // Use the same retained first-line slice as fragment selection. Acquisition
-    // keeps decorated paragraphs ineligible even if slicing removes an edge.
+    // Use the same retained first-line slice as fragment selection.
     const leadFragment = !firstLine?.gridAfterLeadingPt ? undefined
       : layout.lines.length === 1 ? layout : sliceParagraphLayout(layout, engineContinuation({
       lineStart: 0, lineEnd: 1,

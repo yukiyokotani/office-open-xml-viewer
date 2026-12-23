@@ -5286,20 +5286,13 @@ function planMeasuredLines(
     return true;
   };
   const { verticalPageFrame = false, nonHorizontalContainerFlow = false } = flow;
-  // WORD_GRID_LINE_CONTENT_FIT_ADMISSION covers plain captions only. Decide
-  // authored paragraph eligibility before continuation/keep-next slicing removes
-  // border edges. Include CT_PBdr's between/bar rules even when no edge is painted in
-  // this slice. The shared admission predicate separately whitelists retained
-  // plain text paint, including run-level formatting, on each terminal line.
+  // WORD_GRID_LINE_CONTENT_FIT_ADMISSION. The admission predicate decides which
+  // terminal lines may use the leading.
   // A model source whose grid lines take whole cells (`plainLineBoxes`,
   // LibreOffice: a snapped line's real height is its cell count times the
   // pitch, and the page admits it only when the whole height fits) never
   // lends the grid leading.
-  const allowsGridLeadingOverhang = textService?.plainLineBoxes !== true
-    && !paragraph.shading
-    && !Object.values(paragraph.borders ?? {}).some(Boolean)
-    && !Object.values(paragraph.typographyInput?.borders ?? {}).some(Boolean)
-    && !paragraph.tabStops?.some(stop => stop.alignment === 'bar');
+  const allowsGridLeadingOverhang = textService?.plainLineBoxes !== true;
   let sourceOffset = 0;
   const consumedByRun = new Map<number, number>();
   const sequenceOwners = new Map<NonNullable<LayoutTextSeg['sourceTextSequence']>, number>();
