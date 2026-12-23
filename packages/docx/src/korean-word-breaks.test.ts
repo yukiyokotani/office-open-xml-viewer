@@ -14,15 +14,16 @@ const JA = '<w:lang w:eastAsia="ja-JP"/>';
 const NO_AUTOSPACE = '<w:autoSpaceDE w:val="0"/><w:autoSpaceDN w:val="0"/>';
 
 interface Settings extends Options {
+  readonly autoSpace?: boolean;
   /** Changes the parsed model before it is laid out. */
   readonly model?: (model: DocxDocumentModel) => void;
 }
 
 /** The lines of `content` (runs, or the text of one) in a band of `cells`
  * characters, `/` between them, U+0020 at their ends left out. */
-function set(cells: number, content: string, { model: change, ...options }: Settings = {}): string {
+function set(cells: number, content: string, { model: change, autoSpace, ...options }: Settings = {}): string {
   const model = parse(content.startsWith('<') ? content : r(content),
-    { eastAsia: 'ko-KR', widthPt: cells * 10, ...options, paragraphProperties: NO_AUTOSPACE + (options.paragraphProperties ?? '') });
+    { eastAsia: 'ko-KR', widthPt: cells * 10, ...options, paragraphProperties: (autoSpace ? '' : NO_AUTOSPACE) + (options.paragraphProperties ?? '') });
   change?.(model);
   return paragraphLayouts(model)[0]!.lines.map((line) => lineText(line).replace(/ +$/u, '')).join('/');
 }
@@ -93,13 +94,14 @@ describe('WORD_KOREAN_WORD_BREAKS', () => {
     expect(set(5, '가나다라마、바사', { paragraphProperties })).toBe('가나다라마/、바사');
   });
 
-  it('gives an AutoFit cell the width of its longest word, with w:wordWrap off too', () => {
+  it('gives an AutoFit cell the width of its longest word unless w:wordWrap is off', () => {
     const word = '가나漢字漢字다라';
     const cell = { table: true, autoFit: true };
-    for (const paragraphProperties of ['', '<w:wordWrap w:val="0"/>']) {
-      expect(set(3, `${word} 가`, { ...cell, paragraphProperties })).toBe(`${word}/가`);
-    }
+    expect(set(3, `${word} 가`, cell)).toBe(`${word}/가`);
+    expect(set(3, `${word} 가`, { ...cell, paragraphProperties: '<w:wordWrap w:val="0"/>' })).toBe('가나漢/字漢字/다라/가');
     expect(set(3, word, { ...cell, eastAsia: 'ja-JP' })).toBe('가나漢/字漢字/다라');
+    // The automatic gaps inside the word count.
+    expect(set(3, '제12조AI기술 가', { ...cell, autoSpace: true })).toBe('제12조AI기술/가');
   });
 
   it('leaves the text of an OpenDocument file as it was', () => {

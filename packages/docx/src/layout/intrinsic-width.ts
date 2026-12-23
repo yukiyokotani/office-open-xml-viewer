@@ -532,6 +532,8 @@ function measureTextRange(
       ));
       widthPt += boundaryAdapter.wordBoundaryAdvance(previousCandidate, candidate);
     }
+    // The automatic gap inside a word of WORD_KOREAN_WORD_BREAKS.
+    if (previousCandidate && (previousCandidate.wholeWord || candidate.wholeWord)) widthPt += candidate.autoSpaceBeforePt ?? 0;
     previousCandidate = candidate;
     const measureCandidate = (measured: LayoutTextSeg): number => {
       // WORD_CONDENSED_SPACING_ADVANCE_FLOOR needs each cluster's advance.
@@ -938,8 +940,7 @@ export function measureParagraphIntrinsicWidths(
   const builtSegments = buildSegments(paragraph.runs, {
     ...environment,
     closingPairAdvanceAdmitted: closingPairScopeApplies(paragraph, context),
-    // The least width of a cell is that of the word with w:wordWrap off too.
-    koreanWords: compatOf(environment).keepsKoreanWords,
+    koreanWords: compatOf(environment).keepsKoreanWords && context.wordWrap !== false,
     characterSpacingKeepsPunctuationCells:
       wordCharacterSpacingKeepsPunctuationCells(compatOf(environment), paragraph.alignment),
     punctuationCompressionOnDemand: wordPunctuationOnDemand(
