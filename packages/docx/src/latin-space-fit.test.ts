@@ -3,7 +3,9 @@ import { createCanvasFontRoute } from '@silurus/ooxml-core';
 import { DEFAULT_KINSOKU_RULES } from '@silurus/ooxml-core';
 import { createFontResolver } from './layout/font-service.js';
 import { createTextLayoutService } from './layout/text.js';
-import { layoutLines, type LayoutTextSeg } from './line-layout.js';
+import {
+  layoutLines, type LayoutImageSeg, type LayoutMathSeg, type LayoutSeg, type LayoutTabSeg, type LayoutTextSeg,
+} from './line-layout.js';
 
 const route = createCanvasFontRoute('Synthetic Latin', 'registered');
 
@@ -77,7 +79,7 @@ describe('selected-face Latin inter-word space fit', () => {
     // Both keep 0.75 of their room.
     expect(line(12.5)[0]!.segments.map((segment) => segment.measuredWidth)).toEqual([4.75, 5.75, 2]);
     expect(line(10.9)).toHaveLength(2);
-    // Text the rule does not cover ends it for the line.
+    // A space without a floor gives nothing.
     expect(line(11, { latinSpaceCompressionEligible: undefined })).toHaveLength(2);
   });
 
@@ -228,18 +230,86 @@ describe('selected-face Latin inter-word space fit', () => {
     expect([cut!.text, cut!.mixedNaturalTrailingSpacePx, cut!.mixedNaturalTrailingSpaceCount]).toEqual(['AAA', undefined, undefined]);
   });
 
-  it('does not apply horizontal U+0020 fitting to upright vertical runs', () => {
-    const vertical = [
-      { ...word('A '), verticalRun: true },
-      { ...word('B'), verticalRun: true },
-    ];
-    const lines = layoutLines(context(), vertical, 6, 0, 1, [], undefined, {}, 0,
-      DEFAULT_KINSOKU_RULES, undefined, 36, 6, false, false, false,
-      undefined, 'bounded', {
-        fingerprint: 'vertical-zero-extra', measureRunInkExtra: () => 0,
-        planRun: () => [],
-      });
-    expect(lines).toHaveLength(2);
+  describe('around other items', () => {
+    const picture = {
+      imagePath: 'p.png', mimeType: 'image/png', widthPt: 3, heightPt: 3, measuredWidth: 0, anchor: false,
+    } as LayoutImageSeg;
+    const formula: LayoutMathSeg = {
+      math: true, mathResourceKey: 'm', display: false, fontSize: 10, color: null, fallbackText: 'xx',
+      measuredWidth: 0, mathAscent: 0, mathDescent: 0,
+    };
+    const tab: LayoutTabSeg = { isTab: true, fontSize: 10, measuredWidth: 0 };
+    /** The line `items` is `naturalPx` wide and gives up `roomPx`, no more. */
+    const expectRoom = (items: () => LayoutSeg[], naturalPx: number, roomPx: number) => {
+      const line = (widthPx: number) => layoutLines(context(), items(), widthPx, 0, 1);
+      const [wide] = line(1000);
+      expect(wide!.segments.reduce((sum, segment) => sum + segment.measuredWidth, 0)).toBeCloseTo(naturalPx, 6);
+      const fitted = line(naturalPx - roomPx + 1e-6);
+      expect(fitted).toHaveLength(1);
+      expect(line(naturalPx - roomPx - 0.05)).toHaveLength(2);
+      return fitted[0]!.segments.map((segment) => Math.round(segment.measuredWidth * 100) / 100);
+    };
+    const copy = (...items: LayoutSeg[]) => () => items.map((item) => ({ ...item }));
+
+    it('narrows only the spaces after the last tab', () => {
+      expect(expectRoom(copy(word('A '), word('B '), tab, word('C '), word('D '), word('E')), 50, 4))
+        .toEqual([6, 6, 24, 4, 4, 2]);
+      // The space after the tab keeps its width too.
+      expect(expectRoom(copy(word('A '), tab, word(' '), word('C '), word('D')), 48, 2)).toEqual([6, 30, 4, 4, 2]);
+    });
+
+    it('keeps the spaces beside a picture or formula', () => {
+      expect(expectRoom(copy(word('A '), picture, word(' '), word('B '), word('C '), word('D')), 27, 4)).toEqual([6, 3, 4, 4, 4, 2]);
+      expect(expectRoom(copy(word('A'), picture, word(' '), word('B '), word('C')), 17, 2)).toEqual([2, 3, 4, 4, 2]);
+      expect(expectRoom(copy(word('A '), formula, word(' '), word('B '), word('C')), 22, 2)).toEqual([6, 4, 4, 4, 2]);
+    });
+
+    it('keeps the spaces beside fitted text', () => {
+      const fitted = (text: string) => ({ ...word(text), fitTextRegionIndex: 0, fitTextPerGapPx: 0 });
+      expect(expectRoom(copy(word('A '), fitted('F'), word(' '), word('B '), word('C')), 20, 2)).toEqual([6, 2, 4, 4, 2]);
+      expect(expectRoom(copy(word('A '), word('B '), fitted('F '), word('C')), 20, 2)).toEqual([4, 6, 6, 2]);
+    });
+
+    it('lets an anchor character pass on either side of a space', () => {
+      const anchor = { ...word(''), metricOnly: true as const };
+      expect(expectRoom(copy(anchor, word('A '), word('B')), 8, 2)).toEqual([0, 4, 2]);
+      expect(expectRoom(copy(word('A '), anchor, word('B')), 8, 2)).toEqual([4, 0, 2]);
+      expect(expectRoom(copy(word('A'), anchor, word(' '), word('B')), 8, 2)).toEqual([2, 0, 2, 2]);
+    });
+
+    it('narrows the spaces beside a right-to-left word', () => {
+      const rtl = { ...word('F'), rtl: true, script: 'complexScript' as const,
+        latinSpaceFloorRatio: undefined, latinSpaceCompressionEligible: undefined };
+      expect(expectRoom(copy(word('A '), rtl, word(' '), word('B')), 14, 4)).toEqual([4, 2, 2, 2]);
+    });
+
+    it('gives a spaced, scaled or reduced space the floor of its own cell', () => {
+      const room = (extra: Partial<LayoutTextSeg>, naturalPx: number, roomPx: number) =>
+        expectRoom(copy({ ...word('A '), ...extra }, word('B')), naturalPx, roomPx);
+      // Half the average cell: a quarter of the spacing goes with it, half of
+      // it where balanceSingleByteDoubleByteWidth counts the spacing twice.
+      room({ charSpacing: 1 }, 10, 2.75);
+      room({ charSpacing: -1 }, 6, 1.25);
+      room({ charSpacing: 1, balancedRunSpacingPt: 1 }, 10, 2.5);
+      room({ charScale: 0.5 }, 5, 1);
+      room({ vertAlign: 'super' }, 8, 2.7);
+      room({ smallCaps: true }, 8, 2.4);
+    });
+
+    it('cuts such a word without the space that ends it', () => {
+      const cut = (extra: Partial<LayoutTextSeg>, widthPx: number) =>
+        layoutLines(context(), copy({ ...word('AAAA '), ...extra, src: { segIndex: 0, charOffset: 0 } })(), widthPx, 0, 1)
+          .map((line) => line.segments.map((segment) => [(segment as LayoutTextSeg).text, segment.measuredWidth]));
+      expect(cut({ charSpacing: 1 }, 11)).toEqual([[['AAA', 9]], [['A ', 8]]]);
+      expect(cut({ charScale: 0.5 }, 3.5)).toEqual([[['AAA', 3]], [['A ', 3]]]);
+      expect(cut({ vertAlign: 'super' }, 7)).toEqual([[['AAA', 6]], [['A ', 6]]]);
+      expect(cut({ smallCaps: true }, 7)).toEqual([[['AAA', 6]], [['A ', 6]]]);
+    });
+
+    it('ends with East Asian text', () => {
+      const lines = layoutLines(context(), [word('A '), word('B '), { ...word('甲'), script: 'eastAsia' as const }], 13, 0, 1);
+      expect(lines[0]!.segments.map((segment) => segment.measuredWidth)).toEqual([6, 6]);
+    });
   });
 
   it('keeps a linesAndChars grid pitch separate from the xAvg space floor', () => {

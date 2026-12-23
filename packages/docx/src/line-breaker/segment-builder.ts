@@ -2361,13 +2361,8 @@ function emitResolvedTextSegment(
     compatOf(environment).latinInterwordXavgFloor &&
     // The xAvg floor was measured for horizontal Latin words; upright
     // vertical runs and tate-chu-yoko use distinct advance allocation.
-    environment.verticalCJK !== true &&
-    documentCharacterCompressionApplies &&
-    (resolvedScript === 'ascii' || resolvedScript === 'highAnsi') &&
-    !emissionState.reduced &&
-    effectiveVertAlign == null &&
-    (effectiveCharacterSpacing == null || effectiveCharacterSpacing === 0) &&
-    (effectiveCharacterScale == null || effectiveCharacterScale === 1);
+    !verticalGlyphFlow(environment) &&
+    (resolvedScript === 'ascii' || resolvedScript === 'highAnsi');
   const latinSpaceAverageWidthRatio = latinSpaceCompressionEligible
     || (environment.justifiedSpaceMaximumNeedsFace === true && text.includes(' '))
     ? selectedAverageWidth(resolvedSpan?.font, text)
