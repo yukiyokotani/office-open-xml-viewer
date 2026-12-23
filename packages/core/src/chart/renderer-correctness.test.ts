@@ -17339,6 +17339,36 @@ describe('CH8 — pie / doughnut geometry', () => {
     expect(startRot).toBeCloseTo(0, 4);
   });
 
+  it.each([
+    ['line', 'line area', 'area'], ['line', 'line area area', 'area'], ['line', 'line area area', 'line'],
+    ['area', 'area bar', 'bar'], ['area', 'area area bar', 'bar'], ['line', 'line bar', 'line'], ['clusteredBar', 'bar line', 'bar'],
+  ])('draws what is left of a %s chart of %s when every %s is hidden', (chartType, families, hidden) => {
+    const kinds = families.split(' ');
+    const draw = (visible: readonly number[]) => {
+      const rec = recordingCtx();
+      renderChart(rec.ctx, baseModel({
+        chartType, plotVisibleOnly: true, categories: ['A', 'B'],
+        series: kinds.map((seriesType, index) => series({
+          name: `S${index}`, seriesType, values: [index + 1, 3], color: ['FF0000', '00FF00', '0000FF'][index],
+          ...(visible.includes(index) ? {} : { sourceHidden: [true, true] }),
+        })),
+        plotGroups: kinds.map((kind, index) => ({
+          kind: kind as 'line', seriesStart: index, seriesCount: 1, categoryAxis: 'primary', valueAxis: 'primary',
+          seriesAxis: 'none', grouping: kind === 'bar' ? 'clustered' : 'standard',
+        })),
+      }), RECT, 1);
+      return rec;
+    };
+    const rec = draw(kinds.flatMap((kind, index) => (kind === hidden ? [] : [index])));
+    expect(rec.texts.map(text => text.text)).not.toContain('Unsupported chart');
+    const painted = JSON.stringify([rec.paintEvents, rec.rects]).toUpperCase();
+    kinds.forEach((kind, index) => {
+      const color = ['#FF0000', '#00FF00', '#0000FF'][index];
+      if (kind === hidden) expect(painted).not.toContain(color);
+      else expect(painted).toContain(color);
+    });
+  });
+
   // Counter-clockwise slices stand where the same points, in reverse order, stand
   // clockwise. The legend keeps the order of the points.
   describe('counterClockwise', () => {
