@@ -1,4 +1,5 @@
 // Classic radar chart family.
+import { categoryTickLabeler } from '../category-tick-label.js';
 import type { ChartModel, ChartRect } from '../../types/chart';
 
 import { classicDataPointFillDecision } from '../classic-data-point-style.js';
@@ -16,7 +17,6 @@ import {
 import { computeChartFrame } from '../layout.js';
 import { automaticRadarMajorUnit, planNumericValueAxis } from '../axis-scale.js';
 import { axisLineWidthPx, resolveAxisLine } from '../axis-style.js';
-import { chartFormatSections, formatCategoryLabelText } from '../chart-number-format.js';
 import {
   authoredTextLines, axisLabelLineHeightPx, fillAuthoredText, fillSideLabelLines, measureAuthoredTextWidth,
 } from '../chart-text-lines.js';
@@ -57,6 +57,7 @@ export function renderRadarChart(
   const { x, y, w, h } = r;
   const cats = chartCategories(chart);
   const catsNumeric = chartCategoriesNumeric(chart);
+  const categoryLabelAt = categoryTickLabeler(chart, cats, catsNumeric);
   // Two categories stand on one line, the second below the centre (PDF export
   // from Word).
   const n = cats.length; if (n === 0) return;
@@ -120,7 +121,7 @@ export function renderRadarChart(
     ? []
     // §21.2.2.71: format numeric-serial categories via the category-axis
     // numFmt; string spoke labels pass through unchanged.
-    : cats.map(cat => formatCategoryLabelText((cat ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catsNumeric, chart.regionalFormat));
+    : cats.map((_, index) => categoryLabelAt(index));
   // An automatic ring gives way to the words beside it, as in Word, down to
   // that label width and at most to half its radius.
   let rd = hasExplicitInnerSize ? Math.min(pw, ph) / 2 : automaticRadius;

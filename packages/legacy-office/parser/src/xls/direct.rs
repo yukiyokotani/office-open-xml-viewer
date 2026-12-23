@@ -1092,9 +1092,13 @@ pub(super) mod tests {
         }
     }
 
-    /// The globals of a workbook with XFs of the formats 0, 164 (an ISO date)
-    /// and 10, and EXTERNSHEET entry 0 on its second tab.
-    fn date_chart_globals(date1904: bool) -> Vec<u8> {
+    /// The chart of a workbook with XFs of the formats 0, 164 (an ISO date)
+    /// and 10 that reads `dates` through EXTERNSHEET entry 0.
+    fn date_chart(
+        date1904: bool,
+        dates: [Option<(f64, u16)>; 2],
+        stored: u16,
+    ) -> Box<ooxml_common::chart::ChartModel> {
         let mut font = vec![0u8; 16];
         font[0..2].copy_from_slice(&200u16.to_le_bytes());
         font[6..8].copy_from_slice(&400u16.to_le_bytes());
@@ -1113,16 +1117,8 @@ pub(super) mod tests {
         }
         globals.extend(record(0x01ae, &[2, 0, 1, 4]));
         globals.extend(record(0x0017, &[1, 0, 0, 0, 1, 0, 1, 0]));
-        globals
-    }
-
-    fn date_chart(
-        date1904: bool,
-        dates: [Option<f64>; 2],
-        stored: u16,
-    ) -> Box<ooxml_common::chart::ChartModel> {
         let second = chart::tests::worksheet_date_chart_stream(dates, stored);
-        let bytes = two_tab_workbook_with(&date_chart_globals(date1904), 0, second);
+        let bytes = two_tab_workbook_with(&globals, 0, second);
         let cfb = CompoundFile::open(&bytes).unwrap();
         let mut session = DirectSession::new(&cfb).unwrap();
         if session.requires_measurement_decision() {
@@ -1139,29 +1135,43 @@ pub(super) mod tests {
     #[test]
     fn date_categories_take_the_format_of_their_cells_in_both_date_systems() {
         for (date1904, first) in [(false, 45_000.0), (true, 43_538.0)] {
-            let chart = date_chart(date1904, [Some(first), Some(first + 1.0)], 3);
+            let chart = date_chart(date1904, [Some((first, 1)), Some((first + 1.0, 1))], 3);
             assert_eq!(
                 chart.categories,
                 [first.to_string(), (first + 1.0).to_string()]
             );
             assert_eq!(chart.date1904, date1904);
-            assert_eq!(chart.series[0].values, [Some(0.25), Some(0.25)]);
             let date = Some("yyyy\\-mm\\-dd");
             assert_eq!(chart.cat_axis_format_code.as_deref(), date);
             assert_eq!(chart.series[0].cat_format_code.as_deref(), date);
+            assert_eq!(chart.series[0].cat_format_codes, None);
             assert_eq!(chart.val_axis_format_code.as_deref(), Some("0.00%"));
             assert_eq!(chart.series[0].val_format_code.as_deref(), Some("0.00%"));
         }
     }
 
+    /// Excel's PDF of the control `xls-stored-format`: a category label has
+    /// the format of its own cell, the value axis is General where the first
+    /// value cell has no record, and a stored ifmt (here the date) shows in
+    /// neither.
     #[test]
-    fn a_chart_whose_first_source_cell_has_no_record_keeps_its_stored_formats() {
-        let chart = date_chart(false, [None, Some(45_000.0)], 164);
+    fn each_category_of_a_chart_takes_the_format_of_its_own_cell() {
+        let date = || Some("yyyy\\-mm\\-dd".to_string());
+        // Cases 1 and 3a: the first cell of both ranges has no record.
+        let chart = date_chart(false, [None, Some((45_000.0, 1))], 164);
         assert_eq!(chart.categories, ["", "45000"]);
-        let date = Some("yyyy\\-mm\\-dd");
-        assert_eq!(chart.cat_axis_format_code.as_deref(), date);
-        assert_eq!(chart.series[0].cat_format_code.as_deref(), date);
-        assert_eq!(chart.series[0].val_format_code.as_deref(), date);
+        assert_eq!(chart.cat_axis_format_code, None);
+        assert_eq!(chart.series[0].cat_format_codes, Some(vec![None, date()]));
+        assert_eq!(chart.val_axis_format_code, None);
+        // Case 0: each cell has a format of its own. The control has dates
+        // only; General is taken to be a format like any other.
+        for (xf, code) in [(2, "0.00%"), (0, "General")] {
+            let dates = [Some((45_000.0, 1)), Some((45_001.0, xf))];
+            let chart = date_chart(false, dates, 3);
+            assert_eq!(chart.cat_axis_format_code, date());
+            let own = Some(vec![None, Some(code.to_string())]);
+            assert_eq!(chart.series[0].cat_format_codes, own);
+        }
     }
 
     /// A macro sheet substream: A1 holds the number 7, A2 the formula
