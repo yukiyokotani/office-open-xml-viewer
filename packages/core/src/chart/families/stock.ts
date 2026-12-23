@@ -25,13 +25,13 @@ import { paintPlotAreaFrame } from '../plot-area-frame.js';
 import { chartColor, indexPointOverrides, applyClassicStyleLine, paintClassicVaryingLineSegments, chartExSeriesFormatIndex } from '../shared/palette.js';
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
-import { drawAxisTitles, drawCategoryTickLabel } from '../shared/axis.js';
+import { chartDateAxisPlan, drawAxisTitles, drawCategoryTickLabel } from '../shared/axis.js';
 import { categoryPlotSpace } from '../shared/category-plot.js';
 import { chartDataTableCategoryWidth, chartDataTableSlots, measureChartDataTable, drawChartDataTable } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, catAxisReversed, catTickFractions, drawValMajorGridlines, formatPrimaryValueAxisTick, formatAxisTickWithUnits, planValueAxis, catLabelsVisible, catLabelRotationRad } from '../shared/axis.js';
 import { categoryTrendlineAxis, drawSeriesTrendlines } from '../shared/trendline.js';
-import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, secondaryLabelLinePt, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
+import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, secondaryLabelLinePt, drawSecondaryValueGridlines, drawSecondaryValueAxis, secondaryAxisSpace } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, officeTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, drawSeriesDataLabels } from '../shared/data-labels.js';
 import { categorySlotFraction, categorySlots } from '../category-slots.js';
@@ -227,7 +227,7 @@ export function renderStockChart(
   if (!chart.catAxisHidden && !tableOwnsCategoryLabels && catLabelsVisible(chart)) {
     const labelInterval = Math.max(1, Math.floor(chart.catAxisTickLabelSkip ?? 1));
     const labels = dateAxisPlan && dateAxisPlan.majorTicks.length > 0
-      ? dateAxisPlan.majorTicks.map(tick =>
+      ? dateAxisPlan.labelTicks.map(tick =>
         formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat))
       : Array.from({ length: Math.ceil(n / labelInterval) }, (_, index) =>
         formatCategoryLabel((cats[index * labelInterval] ?? '').toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catsNumeric, chart.regionalFormat));
@@ -671,14 +671,14 @@ export function renderStockChart(
     );
     // A date label may use the interval up to the next one, less the gap the
     // date axis plans between labels.
-    const dateTicks = dateAxisPlan?.majorTicks ?? [];
+    const dateTicks = dateAxisPlan?.labelTicks ?? [];
     const catSlotMaxPx = dateAxisPlan
-      ? (dateTicks.length > 1 ? Math.abs(dateTicks[1].fraction - dateTicks[0].fraction) : 1) * pw - Math.min(4, catAxFontPx / 2)
+      ? (dateTicks.length > 1 ? Math.abs(dateTicks[1].labelFraction - dateTicks[0].labelFraction) : 1) * pw - Math.min(4, catAxFontPx / 2)
       : (pw / slots.count) * labelInterval - 4;
     const showLabels = !tableOwnsCategoryLabels && catLabelsVisible(chart);
     const rotRad = catLabelRotationRad(chart);
     const labelEntries = dateAxisPlan && dateAxisPlan.majorTicks.length > 0
-      ? dateAxisPlan.majorTicks.map(tick => ({
+      ? dateAxisPlan.labelTicks.map(tick => ({
         label: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat),
         x: px0 + tick.labelFraction * pw,
         categoryIndex: -1,

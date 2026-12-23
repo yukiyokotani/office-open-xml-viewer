@@ -77,6 +77,7 @@ import { chartColor, indexPointOverrides, pieSliceColor, applyClassicStyleLine, 
 import type { IndexedLinePoint } from '../shared/palette.js';
 import { chartFontFamily, chartFontCss } from '../shared/fonts.js';
 import {
+  chartDateAxisPlan,
   axisLabelAscentPx, axisLabelBox, axisTickOutwardExtentPx, axisTitleBandPx, categoryLabelDepth, categoryLabelReachPx, drawAxisTitles, drawCategoryTickLabel,
   frameBetweenLabels, horizontalTickLabelY, moveOuterAxisInsets, plotSideSpacePx, plotVerticalPads, primaryAxisTitleExtents,
   tickLabelBandPx, tickLabelGapPx, tickLabelReachPx, tickLabelWidthsPx, valueAxisPlacement,
@@ -90,7 +91,7 @@ import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForL
 import type { DataLabelLegendKey, MeasuredLegendLayout } from '../shared/legend.js';
 import { drawAxisTick, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catTickFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { categoryTrendlineAxis, drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline.js';
-import { chartDateAxisPlan, dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisSpace } from '../shared/secondary-axis.js';
+import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisSpace } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, measuredCartesianTitleBand, officeTitleBand } from '../shared/title.js';
 import type { MeasuredTitleBand } from '../shared/title.js';
 import { dataLabelWithinAxis, customRichDataLabelOptions, drawBoundedDataLabelText, drawDataLabelText } from '../shared/data-labels.js';
@@ -285,8 +286,8 @@ export function renderBarChart(
   const n = cats.length;
   const slots = categorySlots(chart, n);
   const valueAxis = !isH && chart.chartexPrimaryAxisRight === true
-    ? { axis: 1, labels: 1, labelsFar: true } : valueAxisPlacement(chart, n);
-  const primaryAxisRight = !isH && valueAxis.labels === 1;
+    ? { axis: 1, labels: 1, labelsFar: true } : valueAxisPlacement(chart, cats);
+  const primaryAxisRight = !isH && valueAxis.labels === 1 && valueAxis.labelsFar;
   if (n === 0) return;
   if (independentSeries.size > 0 && rejectOversizedCanvasChart(
     ctx, r, n * (barSeries.length + areaSeries.length + lineSeries.length - independentSeries.size)
@@ -917,11 +918,15 @@ export function renderBarChart(
       : 'inside';
     // Excel control, #2368: coincident category rules stack outward. The lower
     // secondary rule (including its ticks) clears the primary labels and title.
+    // With its labels at the opposite edge the rule stays on the primary one
+    // (PowerPoint control chart-2332-trend2; inferred for a rule at the top).
+    const secondaryNextTo = visibleSecondaryCat?.tickLabelPos !== 'high' && visibleSecondaryCat?.tickLabelPos !== 'low';
+    const labelsOpposite = !secondaryNextTo && (secondaryEdgeLabelSide === 'top') !== (secondaryCrossingSide === 'top');
     const secondaryStacked = visibleSecondaryCat != null && secScale != null && (drawCatLine || primaryLabelsVisible)
+      && !labelsOpposite
       && Math.abs(secScale.makeToY(0, 1)(secondaryCrossing) - (1 - plan.frac(primaryCatCrossValue))) < 1e-9;
     const secondaryAxisSide = secondaryStacked && secondaryCrossingSide !== 'top'
       ? 'bottom' : secondaryCrossingSide;
-    const secondaryNextTo = visibleSecondaryCat?.tickLabelPos !== 'high' && visibleSecondaryCat?.tickLabelPos !== 'low';
     const secondaryLabelSide = secondaryNextTo ? secondaryAxisSide : secondaryEdgeLabelSide;
     const labelsOnSecondaryRule = secondaryNextTo || (secondaryLabelSide === secondaryAxisSide
       && (secondaryAxisSide === 'top' || secondaryStacked));
@@ -1195,7 +1200,7 @@ export function renderBarChart(
         ? catAxFontPx
         : Math.max(8, Math.min(11, (pw / slots.count) * 0.5));
       const labels = dateAxisPlan
-        ? dateAxisPlan.majorTicks.map(tick =>
+        ? dateAxisPlan.labelTicks.map(tick =>
           formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat))
         : cats.map((category, categoryIndex) =>
           formatCategoryLabel(category.toString(), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), catNumericAt(categoryIndex), chart.regionalFormat));
@@ -2516,7 +2521,7 @@ export function renderBarChart(
     // `<c:catAx><c:txPr><a:bodyPr rot>` rotates the column labels (0 = flat).
     const rotRad = catLabelRotation;
     const labelEntries = dateAxisPlan
-      ? dateAxisPlan.majorTicks.map(tick => ({
+      ? dateAxisPlan.labelTicks.map(tick => ({
         raw: formatCategoryLabel(String(tick.serial), chart.catAxisFormatCode, chart.date1904, chartFormatSections(chart, 'catAxisFormat'), DATE_TICK_IS_NUMERIC, chart.regionalFormat),
         fraction: tick.labelFraction,
         categoryIndex: -1,
