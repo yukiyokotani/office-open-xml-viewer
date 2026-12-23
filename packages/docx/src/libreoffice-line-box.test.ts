@@ -341,6 +341,23 @@ describe('LIBREOFFICE_PROPORTIONAL_LINE_PAGE_FIT', () => {
     expect(linesOf(15.5)).toEqual([1, 2]);
   });
 
+  it('balances columns by whole lines, whether or not a last line hangs', () => {
+    const columns = { count: 2, spacePt: 10, equalWidth: true, sep: false, cols: [] };
+    for (let height = 200; height >= 180; height -= 4) {
+      const body = [
+        para(Array.from({ length: 7 }, (_, index) => (index ? [BR, run(`L${index}`)] : [run('L0')])).flat(), auto(2)),
+        { type: 'sectionBreak', kind: 'continuous', columns, geom: section(height), titlePage: false } as unknown as BodyElement,
+        para([run('End')], { rule: 'exact', value: 1, explicit: true } as LineSpacing),
+      ];
+      const [page] = layoutBodyModel(body, { ...section(height), sectionStart: 'continuous' } as SectionProps,
+        linearCtx(), {}, LIBREOFFICE, { 'gap face': GAP_FACE }).pages;
+      const lines = page!.layers.body.flatMap((node) => (node.kind === 'paragraph' ? node.lines : []))
+        .filter((line) => line.advancePt > 2);
+      const first = lines.filter((line) => line.bounds.xPt < 100).length;
+      expect([height, first, lines.length - first]).toEqual([height, 4, 3]);
+    }
+  });
+
   it('leaves DOCX lines to WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
     // Next's Word single line (1.3 em, 15.6 pt) decides, as LibreOffice's
     // natural line does here (word-auto-multiple-line-page-fit.test.ts).

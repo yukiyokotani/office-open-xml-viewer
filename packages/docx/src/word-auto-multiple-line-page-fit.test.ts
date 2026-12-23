@@ -127,6 +127,40 @@ describe('WORD_AUTO_MULTIPLE_LINE_PAGE_FIT', () => {
     expect(lineCounts(body(2 * advancePt + SINGLE - 0.05))).toEqual([3, 1]);
   });
 
+  // A two-column section before a continuous one ends in balanced columns.
+  // One column admits its last line by less than its advance at some page
+  // heights; the balance must not see that. Returns each column's line count.
+  const balanced = (lines: number, oneParagraph: boolean, bottom: number, multiple: number, props: Partial<SectionProps> = {}) => {
+    const columns = { count: 2, spacePt: 10, equalWidth: true, sep: false, cols: [] };
+    const runs = Array.from({ length: lines }, (_, index) => run(`L${index}`));
+    const body = oneParagraph
+      ? [para(runs.flatMap((text, index) => (index ? [BR, text] : [text])), auto(multiple))]
+      : runs.map((text) => para([text], auto(multiple)));
+    const geometry = { marginBottom: bottom, ...props };
+    const [paragraphs] = bodyPages([
+      ...body,
+      { type: 'sectionBreak', kind: 'continuous', columns, geom: section(geometry), titlePage: false } as unknown as BodyElement,
+      para([run('End')], { rule: 'exact', value: 1, explicit: true } as LineSpacing),
+    ], { ...geometry, sectionStart: 'continuous' } as Partial<SectionProps>);
+    const counts = new Map<number, number>();
+    for (const paragraph of paragraphs!) for (const line of paragraph.lines) {
+      if (line.advancePt > 2) counts.set(line.bounds.xPt, (counts.get(line.bounds.xPt) ?? 0) + 1);
+    }
+    return [...counts.values()];
+  };
+
+  it.each([true, false])('balances columns by whole lines at every page height (one paragraph: %s)', (oneParagraph) => {
+    // Four to five 31.2 pt lines fill a column.
+    for (const lines of [7, 8, 9]) {
+      for (let bottom = 20; bottom <= 52; bottom += 4) {
+        // The longer column fits with its last line's extra space hanging.
+        if (180 - bottom < Math.ceil(lines / 2) * SINGLE * 2 - SINGLE) continue;
+        expect([lines, bottom, balanced(lines, oneParagraph, bottom, 2)])
+          .toEqual([lines, bottom, [Math.ceil(lines / 2), Math.floor(lines / 2)]]);
+      }
+    }
+  });
+
   it('leaves widow control acting on the lines the rule admits', () => {
     const advancePt = SINGLE * 1.5;
     const probe = para([run('One'), BR, run('Two'), BR, run('Three'), BR, run('Four')], auto(1.5), { widowControl: true });
