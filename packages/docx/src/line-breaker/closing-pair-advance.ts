@@ -281,13 +281,16 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
       routeWork = next;
     }
     // Four short A/C/P/B shape metadata keys, two of a second mark that gives
-    // the half across a seam, two of the mark before, two corner brackets
-    // (faceClosesPairs), and one named-family drawing proof. Charge the whole
-    // route/tuple descriptor for each, even on cache hits.
-    const proofWork = checkedPrefixWorkTotal(10 * (shortWork + originalWork),
-      11 * routeWork + 5 * 6 + 10); // ten short source units + escaped key text
-    const total = proofWork === undefined ? undefined : checkedPrefixWorkTotal(plan.additionalWorkUtf16,
-      proofWork * group.ranges.length);
+    // the half across a seam, two of the mark before, and one named-family
+    // drawing proof for each pair; two cells (faceClosesPairs) for each face of
+    // the segment and for the one after it. Charge the whole route/tuple
+    // descriptor for each, even on cache hits.
+    const shapeWork = shortWork + originalWork + routeWork + 7; // a short source unit + escaped key text
+    const pairWork = checkedPrefixWorkTotal(8 * shapeWork, routeWork);
+    const faceWork = checkedPrefixWorkTotal(2 * shapeWork * (plan.shape.spans.length + 1), 0);
+    const proofWork = pairWork === undefined || faceWork === undefined ? undefined
+      : checkedPrefixWorkTotal(pairWork * group.ranges.length, faceWork);
+    const total = proofWork === undefined ? undefined : checkedPrefixWorkTotal(plan.additionalWorkUtf16, proofWork);
     if (total === undefined) return;
     plan.additionalWorkUtf16 = total;
   }
@@ -324,6 +327,7 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
     const { segment, next, ranges, pairs } = groups[i]!, receipt = receipts[i]!;
     const request = segment.textShapeRequest!;
     const adjustments: Array<{ end: number; adjustmentPt: number }> = [];
+    const facesClose = new Map<TextShapeResult['spans'][number], boolean>();
     let spanIndex = 0;
     for (let j = 0; j < ranges.length; j++) {
       const range = ranges[j]!, pair = pairs[j]!;
@@ -365,7 +369,9 @@ export function retainClosingPairAdvances(environment: LineLayoutEnvironment, se
       if (![a, p, b].every(same) || !sameFace(c) || !(a.advancePt > 0 && c.advancePt > 0 && b.advancePt > 0)
         || !equal(a.advancePt, c.advancePt)) continue;
       const seam = range.end === segment.text.length;
-      if (!faceClosesPairs(service, segment, range.start) || seam && !faceClosesPairs(service, next!, 0)) continue;
+      let faceCloses = facesClose.get(span);
+      if (faceCloses === undefined) facesClose.set(span, faceCloses = faceClosesPairs(service, segment, range.start));
+      if (!faceCloses || seam && !faceClosesPairs(service, next!, 0)) continue;
       // The platform leaves the pair alone or has already closed it by half a
       // cell, before or after the seam between the two glyphs.
       // Marks of two segments are shaped apart.
