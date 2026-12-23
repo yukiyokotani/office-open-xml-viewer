@@ -197,13 +197,17 @@ describe('labels of an authored daily interval', () => {
 
 describe('two category axes at the bottom', () => {
   /** Heights of the horizontal strokes in the colors of both axes. */
-  const rules = (tickLabelPos: string): [number, number] => {
+  const rules = (tickLabelPos: string, extra: object = {}, texts: Record<string, number> = {}): [number, number] => {
+    let moved = 0;
+    const stack: number[] = [];
     const at: Record<string, number> = {};
     let points: [number, number][] = [];
     const add = (x: number, y: number): void => { points.push([x, y]); };
     const state: Record<string, unknown> = { font: '10px sans-serif' };
     const calls: Record<string, unknown> = {
       measureText: (text: string) => ({ width: text.length * 5 }), getLineDash: () => [],
+      save: () => { stack.push(moved); }, restore: () => { moved = stack.pop() ?? 0; }, translate: (_: number, dy: number) => { moved += dy; },
+      fillText: (text: string, _: number, y: number) => { texts[text] = moved + y; },
       beginPath: () => { points = []; }, moveTo: add, lineTo: add,
       stroke: () => {
         if (points.length === 2 && points[0][1] === points[1][1]) at[String(state.strokeStyle).toUpperCase()] = points[0][1];
@@ -220,7 +224,8 @@ describe('two category axes at the bottom', () => {
         kind, seriesStart: index, seriesCount: 1, seriesAxis: 'none', grouping: index ? 'standard' : 'clustered',
         categoryAxis: index ? 'secondary' : 'primary', valueAxis: index ? 'secondary' : 'primary',
       })),
-      secondaryCatAxis: { hidden: false, min: null, max: null, lineColor: '00CC02', pairedBesidePrimary: true, tickLabelPos },
+      catAxisFontSizeHpt: 1000, ...extra,
+      secondaryCatAxis: { hidden: false, min: null, max: null, lineColor: '00CC02', pairedBesidePrimary: true, tickLabelPos, title: 'Second', titleFontSizeHpt: 1000 },
       secondaryValAxis: { hidden: false, min: 0, max: 10, crosses: 'max' },
     }), { x: 0, y: 0, w: 480, h: 320 }, 1);
     return [at['#00CC01'], at['#00CC02']];
@@ -233,5 +238,19 @@ describe('two category axes at the bottom', () => {
     }
     const [first, second] = rules('high');
     expect(second).toBe(first);
+  });
+
+  it('stand one above the other, with both titles below them', () => {
+    const texts: Record<string, number> = {};
+    const [first, second] = rules('nextTo', { catAxisTitle: 'First', catAxisTitleFontSizeHpt: 1000 }, texts);
+    // The control has 16.0 pt between the rules at a line height of 9.5 pt.
+    expect(second - first).toBeGreaterThan(10);
+    expect(second - first).toBeLessThan(10 * 1.2 * 2);
+    expect(texts.First).toBeGreaterThan(second + 10);
+    expect(texts.Second - texts.First).toBeGreaterThan(10);
+    expect(320 - texts.Second).toBeGreaterThan(12.3);
+    // The title takes no room between the rules.
+    const [alone, below] = rules('nextTo');
+    expect(second - first).toBeCloseTo(below - alone, 6);
   });
 });

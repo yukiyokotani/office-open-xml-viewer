@@ -7503,31 +7503,23 @@ describe('bar chart authored layout and fills', () => {
     },
   );
 
-  it('retains enough space for a stable tick plan when an extra value-label line changes tick density', () => {
-    const rec = recordingCtx();
-    const axis = { min: 0, max: 100, title: null, hidden: false, lineHidden: false, majorTickMark: 'none' };
-    renderChart(rec.ctx, baseModel({
-      chartType: 'clusteredBar', categories: ['Primary A'],
-      valMin: 0, valMax: 100, valAxisFontSizeHpt: 1000, valAxisFormatCode: '[<10]0" p";[<15]0" p\nextra";0" p"',
-      series: [
-        series({ color: 'FF0000', values: [100] }),
-        series({ values: [100], useSecondaryAxis: true }),
-      ],
-      secondaryValAxis: { ...axis, fontSizeHpt: 1000, formatCode: '0" s"' },
-      secondaryCatAxis: { ...axis, crosses: 'max', title: 'Top title' },
-    }), { ...RECT, h: 176 }, 1);
-
-    const plotHeight = rec.rects.find(rect => rect.fs === '#FF0000')!.h;
-    const expected = planNumericValueAxis({
-      dataMin: 0, dataMax: 100, explicitMin: 0, explicitMax: 100,
-      axisLenPt: plotHeight, axisOrientation: 'vertical', labelLinePt: 10,
-    }).majorTicks;
-    expect(expected).toEqual([0, 20, 40, 60, 80, 100]);
-    for (const suffix of [' p', ' s']) {
-      const labels = rec.texts.filter(call => call.text.endsWith(suffix));
-      expect(labels.map(call => Number.parseFloat(call.text))).toEqual(expected);
-    }
-  });
+  it.each([['max', 160], ['autoZero', 160], ['max', 176], ['autoZero', 220]] as const)(
+    'keeps the value steps of the plot without a second category axis (crosses %s, %d px high)', (crosses, h) => {
+      const axis = { min: 0, max: 100, title: null, hidden: false, lineHidden: false, majorTickMark: 'none' };
+      const steps = (hidden: boolean): string[][] => {
+        const rec = recordingCtx();
+        renderChart(rec.ctx, baseModel({
+          chartType: 'clusteredBar', categories: ['Primary A'],
+          valMin: 0, valMax: 100, valAxisFontSizeHpt: 1000, valAxisFormatCode: '0" p"',
+          series: [series({ color: 'FF0000', values: [100] }), series({ values: [100], useSecondaryAxis: true })],
+          secondaryValAxis: { ...axis, fontSizeHpt: 1000, formatCode: '0" s"' },
+          secondaryCatAxis: { ...axis, hidden, crosses, title: 'Second title' },
+        }), { ...RECT, h }, 1);
+        return [' p', ' s'].map(suffix => rec.texts.map(call => call.text).filter(text => text.endsWith(suffix)));
+      };
+      expect(steps(false)).toEqual(steps(true));
+    },
+  );
 
   it.each(['clusteredBar', 'clusteredBarH'] as const)(
     '%s: custom rich bar labels paint bounded inline runs with theme faces',
@@ -8044,8 +8036,9 @@ describe('column plus line on visible secondary categories', () => {
       const [secondaryTitle, primaryTitle] = bottom.translations
         .filter(translation => Math.abs(translation.x - bottom.xAt(0.5)) < 0.01);
       expect(primaryTitle.y).toBeGreaterThan(bottom.text('A').y);
-      expect(bottom.axisLine[0].y).toBeGreaterThan(primaryTitle.y);
-      expect(secondaryTitle.y).toBeGreaterThan(bottom.axisLine[0].y);
+      expect(bottom.axisLine[0].y).toBeGreaterThan(bottom.text('A').y);
+      expect(primaryTitle.y).toBeGreaterThan(bottom.text('Early').y);
+      expect(secondaryTitle.y).toBeGreaterThan(primaryTitle.y + 9);
       // Moving the authored rectangle moves the stacked band by the same amount.
       chart.plotAreaManualLayout!.y += 0.05;
       const displaced = render(chart);
@@ -8111,12 +8104,13 @@ describe('column plus line on visible secondary categories', () => {
     const [secondaryTitle, primaryTitle] = paint.translations
       .filter(translation => Math.abs(translation.x - paint.xAt(0.5)) < 0.01);
     expect(primaryTitle.y).toBeGreaterThan(paint.text('A').y);
-    expect(paint.axisLine[0].y).toBeGreaterThan(primaryTitle.y + 5);
+    expect(paint.axisLine[0].y).toBeGreaterThan(paint.text('A').y);
+    expect(primaryTitle.y).toBeGreaterThan(paint.text('Early').y + 9);
     expect(paint.ticks[0][1].y).toBeCloseTo(paint.axisLine[0].y);
     expect(paint.ticks[0][0].y).toBeGreaterThan(paint.axisLine[0].y);
     expect(paint.text('Early')).toMatchObject({ baseline: 'top' });
     expect(paint.text('Early').y).toBeGreaterThan(paint.ticks[0][0].y);
-    expect(secondaryTitle.y).toBeGreaterThan(paint.text('Early').y + 9);
+    expect(secondaryTitle.y).toBeGreaterThan(primaryTitle.y + 9);
     expect(paint.text('Columns').y).toBeGreaterThan(secondaryTitle.y + 5);
   });
 
