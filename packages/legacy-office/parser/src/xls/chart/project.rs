@@ -669,8 +669,8 @@ fn chart_type(kind: GroupKind) -> String {
         GroupKind::Pie { hole, .. } if hole > 0 => "doughnut".into(),
         GroupKind::Pie { .. } => "pie".into(),
         GroupKind::OfPie => "ofPie".into(),
-        GroupKind::Scatter { bubbles: true } => "bubble".into(),
-        GroupKind::Scatter { bubbles: false } => "scatter".into(),
+        GroupKind::Scatter { bubbles: Some(_) } => "bubble".into(),
+        GroupKind::Scatter { bubbles: None } => "scatter".into(),
         GroupKind::Radar { .. } => "radar".into(),
         GroupKind::Surface { .. } => "surface".into(),
     }
@@ -896,6 +896,18 @@ pub(crate) fn project_bounded(
             }),
             ..ChartThreeD::default()
         });
+    }
+    if let GroupKind::Scatter {
+        bubbles: Some(bubbles),
+    } = primary.kind
+    {
+        model.bubble_scale = Some(bubbles.size_ratio.into()).filter(|ratio| *ratio <= 300);
+        model.bubble_size_represents = match bubbles.represents {
+            1 => Some("area".into()),
+            2 => Some("w".into()),
+            _ => None,
+        };
+        model.show_negative_bubbles = Some(bubbles.show_negative);
     }
     if let GroupKind::Surface { wireframe } = primary.kind {
         // Surf.fFillSurface (MS-XLS 2.4.272) is independent of Chart3d.
@@ -1192,7 +1204,8 @@ pub(crate) fn project_bounded(
                 .and_then(|format| format.three_d_shape)
                 .map(str::to_string);
         }
-        if matches!(group.kind, GroupKind::Scatter { bubbles: true }) {
+        if matches!(group.kind, GroupKind::Scatter { bubbles: Some(_) }) {
+            model_series.bubble_x_source_is_string = Some(series.text_categories);
             // SerFmt belongs to the series/point SS. Bubble's shading is a
             // marker effect, not Chart3d camera projection (MS-XLS 2.4.251).
             model_series.bubble_3d = series
@@ -1209,7 +1222,7 @@ pub(crate) fn project_bounded(
         let line_drawn = matches!(
             group.kind,
             GroupKind::Line { .. }
-                | GroupKind::Scatter { bubbles: false }
+                | GroupKind::Scatter { bubbles: None }
                 | GroupKind::Radar { filled: false }
         );
         if let Some(paint) = series_paint {
@@ -1229,9 +1242,13 @@ pub(crate) fn project_bounded(
         if model_series.color.is_none() && !varied_points {
             model_series.color = palette.accent(color_number(index, series), automatic_colors);
         }
+        // MarkerFormat (2.4.160) belongs to line, radar and scatter groups.
+        // Excel writes one of type "none" for a bubble series, too.
+        let bubble_group = matches!(group.kind, GroupKind::Scatter { bubbles: Some(_) });
         if let Some(marker) = series
             .series_format
             .as_ref()
+            .filter(|_| !bubble_group)
             .and_then(|f| marker(f, palette))
         {
             model_series.show_marker = Some(marker.symbol != Some("none"));
@@ -1257,7 +1274,7 @@ pub(crate) fn project_bounded(
             };
             let percent = labels.show_percent;
             let default = usize::from(labels.show_val || percent);
-            let text = raw.label_texts.get(&(key, u16::MAX)).copied();
+            let text = raw.label_texts.get(&(key, u16::MAX)).cloned();
             let text = text.unwrap_or_default();
             labels.format_code = palette.label_code(
                 text.format.or(group.label_formats[default]),
@@ -1265,6 +1282,7 @@ pub(crate) fn project_bounded(
                 percent,
             );
             labels.position = text.position.map(str::to_owned);
+            labels.separator = text.separator;
             let label_font = |font: Option<u16>| {
                 let font = font.and_then(|index| palette.font(raw, index));
                 charge(budget, font.as_ref().map_or(0, |font| font.name.len()))?;
@@ -1296,8 +1314,11 @@ pub(crate) fn project_bounded(
                 };
                 let position = text.position.map(str::to_owned);
                 let font = label_font(text.font.filter(|_| text.font != series_font))?;
+                let separator = text.separator.clone();
+                let separator = separator.filter(|text| labels.separator.as_ref() != Some(text));
                 if code.is_none()
                     && font.is_none()
+                    && separator.is_none()
                     && (position.is_none() || position == labels.position)
                 {
                     continue;
@@ -1312,6 +1333,7 @@ pub(crate) fn project_bounded(
                     idx: point.into(),
                     format_code: code,
                     position,
+                    separator,
                     ..ChartDataLabelOverride::default()
                 };
                 if let Some(font) = font {
@@ -1447,7 +1469,9 @@ pub(crate) fn project_bounded(
     // A BIFF 3-D chart has one axis/chart group (MS-XLS 2.2.3.5). Preserve
     // its ownership metadata just as the XLSX parser does, without changing
     // the existing projection/dispatch of ordinary 2-D combination charts.
-    if raw.groups.len() == 1 && primary.three_d.is_some() {
+    // A lone bubble group states its kind and its varied colors here, too.
+    let bubbles = matches!(primary.kind, GroupKind::Scatter { bubbles: Some(_) });
+    if raw.groups.len() == 1 && (primary.three_d.is_some() || bubbles) {
         let no_axes = matches!(primary.kind, GroupKind::Pie { .. });
         let axis = if no_axes { "none" } else { "primary" };
         let (grouping, direction, gap, overlap) = match primary.kind {
@@ -1486,6 +1510,7 @@ pub(crate) fn project_bounded(
                 GroupKind::Line { .. } => "line3D",
                 GroupKind::Area { .. } => "area3D",
                 GroupKind::Pie { .. } => "pie3D",
+                GroupKind::Scatter { .. } => "bubble",
                 _ => "surface",
             }
             .into(),
