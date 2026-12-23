@@ -478,6 +478,24 @@ describe('a page end in the rows of a vertical merge', () => {
     for (const page of pages.slice(1)) expect(page.heightPt).toBeLessThanOrEqual(208);
   });
 
+  it('fills a page whose rows outlast the rest of the merged cell', () => {
+    const rowsOf = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_v, index) => `${from + index}:1`).join(' ');
+    const forty = Array<number>(40).fill(1);
+    for (const mergedLines of [20, 34]) {
+      expect(shown(paginate(mergedRows(mergedLines, forty), 120, 620, 'word'))).toEqual([
+        { merged: 6, rows: rowsOf(0, 5), heightPt: 120 },
+        { merged: mergedLines - 6, rows: rowsOf(6, 36), heightPt: 620 },
+        { merged: 0, rows: rowsOf(37, 39), heightPt: 60 },
+      ]);
+    }
+    // The merge ends on the second page and other rows follow it there.
+    expect(shown(paginate(mergedRows(20, forty.slice(20), undefined, 40), 120, 620, 'word'))).toEqual([
+      { merged: 6, rows: rowsOf(0, 5), heightPt: 120 },
+      { merged: 14 + 17, rows: rowsOf(6, 36), heightPt: 620 },
+      { merged: 23, rows: rowsOf(37, 59), heightPt: 460 },
+    ]);
+  });
+
   it('keeps the earlier cut for a merge with an exact row', () => {
     const pages = shown(paginate(
       mergedRows(12, [1, 1, 1], (rowIndex) => (rowIndex === 1 ? { exactHeightPt: 20 } : {})), 128, 648, 'word',

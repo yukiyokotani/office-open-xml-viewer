@@ -4099,8 +4099,8 @@ function mergedCellHasMeasuredContent(
 }
 
 /**
- * WORD_MERGED_CELL_PAGE_CUT: the merges the page cuts, when it does not hold
- * the content their cells have. The rows of a merge are admitted by their own
+ * WORD_MERGED_CELL_PAGE_CUT: the merges whose rows go on past the page, or
+ * went on from the page before. The rows of a merge are admitted by their own
  * tracks, so they are selected without that content; its last row alone holds
  * what the rows above it leave over.
  */
@@ -4128,8 +4128,12 @@ function mergedCellPageCut(
     leftPt -= heightPt;
   }
   const cut = merges.filter((merge) => merge.endRow >= cutRow);
-  if (cutRow >= rows.length || cut.length === 0
-    || !cut.every((merge) => mergedCellHasMeasuredContent(source, merge))) return null;
+  // A merge that went on from the page before and ends here is admitted by its
+  // tracks as well: the row it goes on in holds only the start of its content.
+  const ended = cursor.mergedCells ? merges.filter((merge) => (
+    merge.rowIndex === cursor.rowIndex && merge.endRow < cutRow)) : [];
+  if (cut.length + ended.length === 0
+    || ![...cut, ...ended].every((merge) => mergedCellHasMeasuredContent(source, merge))) return null;
   const heightAbovePt = (merge: CutMerge): number => source.layout.rows
     .slice(merge.rowIndex, cutRow).reduce((sumPt, row) => sumPt + row.heightPt, 0);
   const selections = cut.map((merge) => {
@@ -4137,7 +4141,6 @@ function mergedCellPageCut(
     const heightPt = heightAbovePt(merge) + (merge.rowIndex === cutRow ? leftPt : 0);
     return selectMergedCell(source, cell, heightPt - cell.margins.topPt - cell.margins.bottomPt, context);
   });
-  if (selections.every((selection) => selection.complete)) return null;
   const pageRows = [...rows];
   const layoutRows = [...source.layout.rows];
   const replaceCell = (rowIndex: number, cellIndex: number, cell: TableCellLayoutInput): void => {
@@ -4145,6 +4148,9 @@ function mergedCellPageCut(
     pageRows[rowIndex] = { ...row, cells: row.cells.map((own, index) => (index === cellIndex ? cell : own)) };
     layoutRows[rowIndex] = { ...layoutRows[rowIndex]!, contentHeightPt: layoutRows[rowIndex]!.heightPt };
   };
+  if (ended.length > 0) {
+    layoutRows[cursor.rowIndex] = { ...layoutRows[cursor.rowIndex]!, contentHeightPt: layoutRows[cursor.rowIndex]!.heightPt };
+  }
   cut.forEach((merge, index) => {
     const cell = rows[merge.rowIndex]!.cells[merge.cellIndex]!;
     replaceCell(merge.rowIndex, merge.cellIndex, { ...cell, blocks: [] });
@@ -4159,7 +4165,7 @@ function mergedCellPageCut(
   });
   return {
     source: { ...source, input: { ...source.input, rows: pageRows }, layout: { ...source.layout, rows: layoutRows } },
-    merges: cut,
+    merges: [...cut, ...ended],
   };
 }
 
