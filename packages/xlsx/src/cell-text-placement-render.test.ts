@@ -62,7 +62,7 @@ function paint(value: CellValue, xf: Record<string, unknown>, opts: {
     rows: [{ index: 1, height: null, cells: [{ row: 1, col: 1, styleIndex: 0, value }] }],
     colWidths: { 1: width, 2: width }, rowHeights: {},
     defaultColWidth: 8.43, defaultRowHeight: 15,
-    // The Normal style names another font than the first one.
+    // The Normal style has another font size than the first font.
     defaultFontFamily: 'Synthetic', defaultFontSize: 11, normalFontSize: 22,
     mergeCells: opts.merged ? [{ top: 1, left: 1, bottom: 1, right: 2 }] : [],
     freezeRows: 0, freezeCols: 0, images: [], charts: [], conditionalFormats: [],
