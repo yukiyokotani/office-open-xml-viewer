@@ -91,9 +91,15 @@ function planDateLabels(
   const line = 1.18 * lineHeight / axisPx;
   const pitch = plan.majorTicks.reduce((least, tick, index) => index
     ? Math.min(least, Math.abs(tick.fraction - plan.majorTicks[index - 1].fraction)) : least, Infinity);
+  const skip = Math.max(1, Math.ceil(fontPx / axisPx / pitch - 1e-9));
+  if (flat <= pitch && skip === 1) {
+    // Flat labels at the interval that the painter finds itself.
+    const own = chartDateAxisPlan(chart, categories, undefined, flat)?.automatic;
+    if (own?.unit === plan.automatic?.unit && own?.step === plan.automatic?.step) return null;
+  }
   return {
     ...plan.automatic && { catAxisMajorUnit: plan.automatic.step, catAxisMajorTimeUnit: plan.automatic.unit },
-    catAxisTickLabelSkip: Math.max(1, Math.ceil(fontPx / axisPx / pitch - 1e-9)),
+    catAxisTickLabelSkip: skip,
     catAxisLabelRotation: flat <= pitch ? 0 : (line <= pitch * Math.SQRT1_2 ? -45 : -90) * 60000,
   };
 }

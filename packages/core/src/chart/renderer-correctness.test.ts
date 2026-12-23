@@ -9495,6 +9495,20 @@ describe('CH5 — category axis numFmt applies to category tick labels (§21.2.2
       expect(share(true)).toBeCloseTo(axisLabelLineHeightPx(FONT));
     });
 
+    // Word, PowerPoint and Excel go by the first label (chart-mixed-5,
+    // chart-2332-trend2); the widest one is kept apart by library policy.
+    it.each([
+      ['the first label', 'm/d', ['45367', '45374'], '3/16', 1.21, 0],
+      ['a much wider later label', 'm/d', ['45292', '45306'], '1/15', 1, 0.15],
+      ['the day that opens a month', 'm/d', ['45306', '45337', '45366'], '1/1', 1.21, 0],
+    ])('go by %s', (_name, format, dates, text, factor, gap) => {
+      const { rec, width } = months(1, { chartType: 'line' });
+      const chart = baseModel({ catAxisIsDate: true, catAxisFormatCode: format });
+      const share = dateLabelFraction(rec.ctx, chart, dates, FONT, 1000)! * 1000;
+      rec.ctx.font = `${FONT}px sans-serif`;
+      expect(share).toBeCloseTo(factor * width(text) + gap * FONT);
+    });
+
     it.each(['line', 'stock', 'area', 'clusteredBar'] as const)(
       'centre in the base unit while the %s tick marks its start', chartType => {
         const { segs, texts, ctx } = segRecordingCtx();
