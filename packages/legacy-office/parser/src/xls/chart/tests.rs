@@ -1883,3 +1883,56 @@ fn a_stock_chart_has_its_high_low_lines_and_its_up_and_down_bars() {
     let model = project(&raw, &palette(), &|_| None).unwrap();
     assert_eq!(model.line_group_decorations, None);
 }
+
+/// A legend as Excel writes it: Legend with the byte 7, Pos with the size in
+/// points, Frame, and CrtLayout12 with the docking type and the modes.
+fn legend_chart(kind: u8, modes: u16, stale: bool) -> ooxml_common::chart::ChartModel {
+    let (x, y, width, height) = (1866u32, 74u32, 267u32, 13u32);
+    let place: Vec<u8> = [x, y, width, height]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    let mut layout = u16s(&[0x089d, 0, 0, 0, 0, 0]);
+    let checksum = x ^ y ^ width ^ height ^ u32::from(stale);
+    layout.extend(checksum.to_le_bytes());
+    layout.extend(u16s(&[u16::from(kind) << 1, modes, modes, modes, modes]));
+    layout.extend(
+        [0.25, 0.125, 0.75, 0.25]
+            .iter()
+            .flat_map(|v: &f64| v.to_le_bytes()),
+    );
+    layout.extend([0, 0]);
+    let mut owned = bar_chart(true, None);
+    let group = owned.iter().position(|r| r.0 == 0x1017).unwrap();
+    let records = [
+        record(0x1015, [place.clone(), vec![7, 1, 2, 0]].concat()),
+        record(0x1033, vec![]),
+        record(0x104f, [u16s(&[5, 1]), place].concat()),
+        record(0x1032, u16s(&[0, 2])),
+        record(0x1033, vec![]),
+        record(0x1034, vec![]),
+        record(0x089d, layout),
+        record(0x1034, vec![]),
+    ];
+    owned.splice(group + 1..group + 1, records);
+    let raw = read(&as_records(&owned)).unwrap();
+    project(&raw, &palette(), &|_| None).unwrap()
+}
+
+#[test]
+fn a_legend_stands_on_the_side_of_crt_layout12() {
+    for (kind, side) in [(0, "b"), (1, "tr"), (2, "t"), (3, "r"), (4, "l")] {
+        let docked = legend_chart(kind, 0, false);
+        assert_eq!(docked.legend_pos.as_deref(), Some(side));
+    }
+    // A moved legend keeps its side; one in the corner takes no room at the top.
+    for (kind, side) in [(0, "b"), (1, "r"), (4, "l")] {
+        let moved = legend_chart(kind, 2, false);
+        assert_eq!(moved.legend_pos.as_deref(), Some(side));
+        assert_eq!(moved.legend_manual_layout, None);
+    }
+
+    // With a wrong checksum the record is not valid.
+    let stale = legend_chart(0, 2, true);
+    assert_eq!(stale.legend_pos.as_deref(), Some("r"));
+}

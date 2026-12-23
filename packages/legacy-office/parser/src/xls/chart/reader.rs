@@ -45,6 +45,7 @@ mod id {
     pub const TEXT: u16 = 0x1025;
     pub const OBJECT_LINK: u16 = 0x1027;
     pub const FRAME: u16 = 0x1032;
+    pub const POS: u16 = 0x104f;
     pub const BEGIN: u16 = 0x1033;
     pub const END: u16 = 0x1034;
     pub const PLOT_AREA: u16 = 0x1035;
@@ -69,6 +70,7 @@ mod id {
     pub const LABEL: u16 = 0x0204;
     pub const BOOL_ERR: u16 = 0x0205;
     pub const CAT_LAB: u16 = 0x0856;
+    pub const CRT_LAYOUT12: u16 = 0x089d;
     pub const CRT_ML_FRT: u16 = 0x089e;
     pub const SHAPE_PROPS_STREAM: u16 = 0x08a4;
     pub const CONTINUE_FRT12: u16 = 0x087f;
@@ -166,8 +168,12 @@ fn three_d(data: &[u8]) -> Result<ThreeD, String> {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Legend {
-    /// Legend.wType (2.4.152): 0 bottom, 1 corner, 2 top, 3 right, 4 left, 7 not docked.
+    /// 0 bottom, 1 corner, 2 top, 3 right, 4 left, from CrtLayout12 (2.4.66).
+    /// Without it the byte of Legend (2.4.152) that MS-XLS calls unused: Excel
+    /// writes 7 there for every legend.
     pub position: u8,
+    /// The checksum of CrtLayout12 over the records of the legend read so far.
+    checksum: u32,
 }
 
 impl Format {
@@ -499,6 +505,29 @@ fn characters(bytes: &[u8], count: usize, high: bool) -> Result<String, String> 
     }
 }
 
+/// CrtLayout12 (2.4.66) of a legend. A program that does not know the record
+/// leaves it behind when it moves the legend; the checksum is wrong then, and
+/// the record has to be ignored. The text of the specification gives the size as
+/// pixels of the chart area. In the files of Excel the sum is right with the
+/// size in Pos.
+fn read_legend_layout(data: &[u8], legend: &mut Legend) {
+    let Some(data) = data.get(12..26) else {
+        return;
+    };
+    let word = |at: usize| u16::from_le_bytes([data[at], data[at + 1]]);
+    if data[..4] != legend.checksum.to_le_bytes() {
+        return;
+    }
+    legend.position = ((word(4) >> 1) & 0xf) as u8;
+    // The rectangle of a moved or resized legend belongs to the manual rectangle
+    // of the plot area (CrtLayout12A), which is not read: alone it would lay the
+    // legend over the plot. Such a legend takes its side, and from the corner
+    // the right one, where Excel does not lower the plot.
+    if legend.position == 1 && [6, 8, 10, 12].iter().any(|&at| word(at) != 0) {
+        legend.position = 3;
+    }
+}
+
 fn f64_at(bytes: &[u8], offset: usize) -> Result<f64, String> {
     Ok(f64::from_le_bytes(
         bytes
@@ -590,7 +619,26 @@ pub(crate) fn read(
         }
         match record.kind {
             id::CHART => pending = Some(Owner::Chart),
-            id::FRAME => pending = Some(Owner::Frame),
+            id::FRAME => {
+                pending = Some(Owner::Frame);
+                // Frame.fAutoSize.
+                if let Some(legend) = stack.last_mut().and_then(|b| b.legend.as_mut()) {
+                    legend.checksum ^= u32::from(u16_at(record.data, 2).unwrap_or(0) & 1);
+                }
+            }
+            id::POS => {
+                if let Some(legend) = stack.last_mut().and_then(|b| b.legend.as_mut()) {
+                    let sides = record.data.get(4..20).unwrap_or_default();
+                    for side in sides.as_chunks::<4>().0 {
+                        legend.checksum ^= u32::from_le_bytes(*side);
+                    }
+                }
+            }
+            id::CRT_LAYOUT12 => {
+                if let Some(legend) = stack.last_mut().and_then(|b| b.legend.as_mut()) {
+                    read_legend_layout(record.data, legend);
+                }
+            }
             id::PLOT_AREA => {
                 // The following FRAME belongs to the plot area (2.1.7.20.1 AXES).
                 if let Some(block) = stack.last_mut() {
@@ -648,7 +696,12 @@ pub(crate) fn read(
             id::LEGEND => {
                 let position = *record.data.get(16).unwrap_or(&7);
                 if let Some(block) = stack.last_mut() {
-                    block.legend = Some(Legend { position });
+                    // fAutoPosX and fAutoPosY.
+                    let flags = u16_at(record.data, 18).unwrap_or(0);
+                    block.legend = Some(Legend {
+                        position,
+                        checksum: u32::from(((flags >> 2) ^ (flags >> 3)) & 1),
+                    });
                 }
                 pending = Some(Owner::Legend);
             }
