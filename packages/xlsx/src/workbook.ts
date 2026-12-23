@@ -711,8 +711,8 @@ export class XlsxWorkbook {
     if (!parsedWorkbook) throw new Error('XLSX worker returned no workbook metadata');
     this.cjkFallback = xlsxCjkFallback(parsedWorkbook, this.cjkFallback);
     this.ensureWorksheetPullClient();
-    // #773: a workbook-level degradation (a present-but-corrupt shared part such
-    // as `xl/sharedStrings.xml`, which blanks every string cell across all sheets)
+    // #773: a workbook-level degradation (a shared string table that is corrupt,
+    // or declared but missing, which blanks every string cell across all sheets)
     // still opens the workbook, but must not be SILENT. Surface it once at load —
     // the model also carries it on `workbook.parseError` for callers that inspect
     // it. Per-sheet placeholders (a broken worksheet) already surface via the

@@ -4746,7 +4746,9 @@ function renderPie(
   for (const item of values) {
     const percentValue = (item.value / maxMagnitude) / scaledTotal;
     const angles = threeDPieSliceAngles(
-      chart.firstSliceAngle, cumulativeFraction, percentValue,
+      chart.firstSliceAngle,
+      chart.counterClockwise ? 1 - cumulativeFraction - percentValue : cumulativeFraction,
+      percentValue,
     );
     const pointOverride = pointOverrides.get(item.index);
     const paint = threeDDatumPaint(chart, series, pointOverride, item.index, 0);

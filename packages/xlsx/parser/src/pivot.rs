@@ -782,7 +782,7 @@ pub(crate) struct WorkbookTableStyles {
 
 impl WorkbookTableStyles {
     pub(crate) fn load(archive: &mut XlsxZip, theme_colors: &[String]) -> Self {
-        match read_zip_string(archive, "xl/styles.xml") {
+        match crate::styles::read_styles_part(archive) {
             Ok(xml) => Self::from_styles_xml(&xml, theme_colors),
             // A workbook without a styles part defines no table styles.
             Err(_) => Self {
