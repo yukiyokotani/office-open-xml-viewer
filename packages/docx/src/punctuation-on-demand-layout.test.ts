@@ -299,10 +299,10 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
 
   it('admits a closing mark after spaces by the compression of the line\'s marks', () => {
     // Bracketed words with kept spaces in a justified paragraph: 甲甲甲（ 幅
-    // ）甲甲、甲甲（ mm ） is 165pt; its ） and 、 compress to keep the 155pt
-    // before the last ） inside a 146-148pt band, which the ） then hangs past
-    // (WORD_JUSTIFIED_HANGING_MARK_OUTSIDE_BAND). So the bracketed word ends
-    // line 1, and the paragraph keeps the per-language tables: （ ends no line
+    // ）甲甲、甲甲（ mm ） is 165pt; its spaces, ） and 、 and half of the last
+    // ） take the 17-19pt it exceeds a 146-148pt band by, so that ） stands
+    // inside with half its cell (WORD_LINE_END_PUNCTUATION_OVERHANG) and the
+    // bracketed word ends line 1, and the paragraph keeps the per-language tables: （ ends no line
     // (WORD_KINSOKU_TABLES across U+0020 spaces) but moves down with 1 ）.
     for (const bandPt of [146, 147, 148]) {
       const node = layout(paragraph(run10(`甲甲甲（ 幅 ）甲甲、甲甲（ mm ）とする。${'甲'.repeat(9)}（ 1 ）で変わらない。`), { bandPt }), '', settings())[0]!
@@ -312,7 +312,7 @@ describe('WORD_MODE15_JUSTIFIED_PUNCTUATION_ON_DEMAND through the parser and lay
       expect(texts).toEqual(['甲甲甲（ 幅 ）甲甲、甲甲（ mm ）', `とする。${'甲'.repeat(9)}`, '（ 1 ）で変わらない。']);
       const mark = node.lines[0]!.placements.at(-1)!;
       if (mark.kind !== 'text' || mark.text !== '）') throw new Error('no mark of its own');
-      expect(mark.origin.xPt).toBeCloseTo(72 + bandPt, 6);
+      expect(mark.origin.xPt).toBeCloseTo(72 + bandPt - 5, 6);
     }
   });
 

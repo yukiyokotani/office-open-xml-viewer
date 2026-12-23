@@ -1141,7 +1141,8 @@ export function planValueAxis(
     axisLenPt,
     axisOrientation,
     labelLinePt,
-    offsetPadding: chartModelIsChartEx(chart) || /^surface/.test(chart.chartType) ? undefined : OFFSET_AXIS_PADDING,
+    ...(chartModelIsChartEx(chart) || /^surface/.test(chart.chartType)
+      ? { independentEnds: true } : { offsetPadding: OFFSET_AXIS_PADDING }),
     majorUnit,
     minorUnit: mu,
     needMinor: chart.valAxisMinorGridlines === true || needsMinorTicks,

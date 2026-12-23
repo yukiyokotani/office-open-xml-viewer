@@ -3,27 +3,13 @@ import { wordCompressedAutoSpaceFloorPt, wordCompressedSpaceFloor } from '../lay
 import { COMPRESSIBLE_TRAILING_FULL_WIDTH_PUNCTUATION } from '../line-breaker/text-runs.js';
 import type { LayoutSeg, LayoutTextSeg } from '../line-breaker/model.js';
 import type { PassOperationState } from '../line-breaker/pass-operations.js';
-import { sameRouteFaces } from '../line-breaker/font-routes.js';
 
-interface LineTail { tailPx: number; coreLast: string | undefined }
-const EMPTY_TAIL: LineTail = { tailPx: 0, coreLast: undefined };
+interface LineTail { tailPx: number; coreLast: string | undefined; afterSpace: boolean }
+const EMPTY_TAIL: LineTail = { tailPx: 0, coreLast: undefined, afterSpace: false };
 interface LineSpaces {
-  valid: boolean; eastAsian: boolean; face: LayoutTextSeg | undefined;
-  perSpaceCapacity: number; gaps: { segment: LayoutTextSeg; count: number }[]; count: number;
-  autoSpaceCapacity: number;
+  valid: boolean; eastAsian: boolean; spaces: number; spaceCapacity: number; autoSpaceCapacity: number;
 }
 type MixedSpaceMeasure = (segment: LayoutTextSeg, text: string) => number;
-
-function sameSpaceFace(candidate: LayoutTextSeg, reference: LayoutTextSeg): boolean {
-  return (
-    candidate.mixedSpaceAverageWidthRatio === reference.mixedSpaceAverageWidthRatio &&
-    sameRouteFaces(candidate.fontRoute, reference.fontRoute) &&
-    candidate.fontFamily === reference.fontFamily &&
-    candidate.fontSize === reference.fontSize &&
-    candidate.bold === reference.bold &&
-    candidate.italic === reference.italic
-  );
-}
 
 function neutral(segment: LayoutTextSeg, text: string): boolean {
   return (
@@ -31,8 +17,7 @@ function neutral(segment: LayoutTextSeg, text: string): boolean {
     !segment.verticalRun &&
     !segment.tateChuYoko &&
     !segment.rtl &&
-    segment.fitTextRegionIndex === undefined &&
-    segment.widthBalanceGridDeltaFactor === undefined
+    segment.fitTextRegionIndex === undefined
   );
 }
 
@@ -45,10 +30,11 @@ function trailingSpaceCount(text: string): number {
   return text.length - text.replace(/ +$/u, '').length;
 }
 
-function perSpaceCapacity(segment: LayoutTextSeg, count: number, scale: number): number {
+function spaceRoom(segment: LayoutTextSeg, count: number, scale: number): number {
+  if (segment.widthBalanceSpaceSequence) return 0;
   return Math.max(
     0,
-    segment.mixedNaturalTrailingSpacePx! / count -
+    segment.mixedNaturalTrailingSpacePx! - count *
       wordCompressedSpaceFloor(calcEffectiveFontPx(segment, scale), segment.mixedSpaceAverageWidthRatio!),
   );
 }
@@ -63,13 +49,9 @@ function scanLine(line: readonly LayoutSeg[], scale: number): LineSpaces {
   let eastAsian = false;
   const autoSpaceCapacity = line.reduce((sum, item) =>
     sum + ('text' in item && !inkless(item) ? autoSpaceRoom(item, scale) : 0), 0);
-  let face: LayoutTextSeg | undefined;
-  let capacity = 0;
+  let spaceCapacity = 0;
   let count = 0;
-  const gaps: { segment: LayoutTextSeg; count: number }[] = [];
-  const invalid = (): LineSpaces => ({
-    valid: false, eastAsian, face, perSpaceCapacity: 0, gaps: [], count: 0, autoSpaceCapacity,
-  });
+  const invalid = (): LineSpaces => ({ valid: false, eastAsian, spaces: 0, spaceCapacity: 0, autoSpaceCapacity });
   for (const item of line) {
     if (inkless(item)) continue;
     if (!('text' in item)) return invalid();
@@ -81,19 +63,13 @@ function scanLine(line: readonly LayoutSeg[], scale: number): LineSpaces {
       spaces === item.mixedNaturalTrailingSpaceCount &&
       !item.text.slice(0, item.text.length - spaces).includes(' ')
     ) {
-      const itemCapacity = perSpaceCapacity(item, spaces, scale);
-      if (face && (!sameSpaceFace(item, face) || Math.abs(itemCapacity - capacity) > 1e-6)) {
-        return invalid();
-      }
-      face ??= item;
-      capacity = itemCapacity;
-      gaps.push({ segment: item, count: spaces });
       count += spaces;
+      spaceCapacity += spaceRoom(item, spaces, scale);
     } else if (!neutral(item, item.text)) {
       return invalid();
     }
   }
-  return { valid: true, eastAsian, face, perSpaceCapacity: capacity, gaps, count, autoSpaceCapacity };
+  return { valid: true, eastAsian, spaces: count, spaceCapacity, autoSpaceCapacity };
 }
 
 function clusterCore(text: string): string {
@@ -104,20 +80,21 @@ function clusterCore(text: string): string {
   return core;
 }
 
-function tailAfter(previous: LineTail, item: LayoutSeg, measure: MixedSpaceMeasure): LineTail {
+function tailAfter(previous: LineTail, item: LayoutSeg, measure: MixedSpaceMeasure, before: string): LineTail {
   if (inkless(item)) return previous;
   if (!('text' in item)) return EMPTY_TAIL;
   const core = clusterCore(item.text);
-  if (core.length === 0) return { tailPx: previous.tailPx + item.measuredWidth, coreLast: previous.coreLast };
-  if (core.length === item.text.length) return { tailPx: 0, coreLast: core.at(-1) };
+  if (core.length === 0) return { ...previous, tailPx: previous.tailPx + item.measuredWidth };
+  const last = { coreLast: core.at(-1), afterSpace: (before + core).at(-2) === ' ' };
+  if (core.length === item.text.length) return { tailPx: 0, ...last };
   // A plain U+0020 tail reuses the advance ordinary fitting already derived.
   if (
     item.mixedNaturalTrailingSpacePx !== undefined &&
     item.text.replace(/ +$/u, '').length === core.length
   ) {
-    return { tailPx: item.mixedNaturalTrailingSpacePx, coreLast: core.at(-1) };
+    return { tailPx: item.mixedNaturalTrailingSpacePx, ...last };
   }
-  return { tailPx: item.measuredWidth - measure(item, core), coreLast: core.at(-1) };
+  return { tailPx: item.measuredWidth - measure(item, core), ...last };
 }
 
 /** Independent full scan checks the incremental summary used by production. */
@@ -126,23 +103,27 @@ function assertSummary({ breakerState, scale, strNaturalAdvance }: PassOperation
   const state = breakerState.mixedSpace;
   const line = breakerState.currentLine;
   const full = scanLine(line, scale);
-  const first = state.contributions[state.firstGap];
-  const valid = state.invalidItems === 0 && state.mismatchedGaps === 0;
+  const valid = state.invalidItems === 0;
   let tail = EMPTY_TAIL;
-  for (const item of line) tail = tailAfter(tail, item, strNaturalAdvance);
+  let before = '';
+  for (const item of line) {
+    tail = tailAfter(tail, item, strNaturalAdvance, before);
+    if (!inkless(item)) before = 'text' in item ? item.text : '';
+  }
   const cached = state.contributions.at(-1)?.tail;
   const same = state.contributions.length === line.length
     && state.contributions.every((c, i) => c.item === line[i])
     && state.visibleItems === line.filter(item => 'text' in item && /\S/u.test(item.text)).length
-    && (!cached || (Math.abs(cached.tailPx - tail.tailPx) <= 1e-9 && cached.coreLast === tail.coreLast))
+    && (!cached || (Math.abs(cached.tailPx - tail.tailPx) <= 1e-9 && cached.coreLast === tail.coreLast
+      && cached.afterSpace === tail.afterSpace))
     && valid === full.valid
     && Math.abs(state.autoSpaceCapacity - full.autoSpaceCapacity) <= 1e-9
     && state.autoSpaceInvalidItems === line.filter((item) => !inkless(item) && (!('text' in item)
       || item.verticalRun === true || item.tateChuYoko === true || item.rtl === true
       || item.fitTextRegionIndex !== undefined)).length
     && (!valid || ((state.eastAsianItems > 0) === full.eastAsian
-      && first?.item === full.face && state.spaceCount === full.count
-      && Math.abs((first?.capacity ?? 0) - full.perSpaceCapacity) <= 1e-9));
+      && state.spaces === full.spaces
+      && Math.abs(state.spaceCapacity - full.spaceCapacity) <= 1e-9));
   if (!same) throw new Error('WORD_COMPRESSED_SPACE_LINE_FIT line summary drifted from its committed items');
 }
 
