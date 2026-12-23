@@ -1748,7 +1748,10 @@ function* paintBarChart(
     const owner = group[0];
     const isStackedGroup = owner ? groupIsStacked(owner) : stacked;
     const effective = isStackedGroup ? 1 : Math.max(1, group.length);
-    const rawOverlap = owner?.barGroupOverlap ?? chart.barOverlap ?? 0;
+    // The overlap of the chart is that of its first group: a second one without
+    // its own has the default 0 (Word, PowerPoint and Excel exports).
+    const rawOverlap = owner?.barGroupOverlap
+      ?? (chart.plotGroups && owner && isSecondarySeries(owner) ? 0 : chart.barOverlap) ?? 0;
     const overlapPct = isStackedGroup || !Number.isFinite(rawOverlap)
       ? 0
       : Math.max(-100, Math.min(100, rawOverlap));

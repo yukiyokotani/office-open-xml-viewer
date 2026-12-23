@@ -100,3 +100,8 @@ describe('a deleted value axis', () => {
     expect(drawn.texts).toContain('90');
   });
 });
+
+it('gives a second column group without an overlap none, not that of the first', () => {
+  const { widths } = draw({ chartType: 'stackedBar', barOverlap: 100 } as Partial<ChartModel>, {}, ['bar', 'bar'], ['stacked', 'clustered']);
+  expect(widths[SECOND][0] / widths[FIRST][0]).toBeCloseTo(2.5 / 3.5, 6);
+});
