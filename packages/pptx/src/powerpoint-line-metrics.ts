@@ -1,4 +1,4 @@
-import { canvasFontFaceBox, SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM, type CanvasFontBoxProbeContext } from '@silurus/ooxml-core';
+import { canvasFontFaceBox, fontBoxCoverage, SYNTHETIC_ASCENT_EM, SYNTHETIC_DESCENT_EM, type CanvasFontBoxProbeContext } from '@silurus/ooxml-core';
 import { excelMeasuredLineRatios } from '@silurus/ooxml-core/internal/office-auto-line';
 
 /**
@@ -31,8 +31,9 @@ import { excelMeasuredLineRatios } from '@silurus/ooxml-core/internal/office-aut
  * font-data difference (core beliefs, Fonts). The renderer measures only a
  * family proven to paint, including a CSS generic when the route sentinels
  * establish ownership. Unattributed browser fallback keeps the ordinary
- * line model, as does a family registered as several faces for the run's style (core
- * `fontBoxAmbiguous`: the box may be another face's).
+ * line model, as does a text drawn by another file of a family that a web
+ * font service serves in unicode-range parts than the one with the space (core
+ * `fontBoxCoverage`: the box is that one's).
  */
 
 /** A face's line box as em ratios. */
@@ -72,13 +73,17 @@ export const FACE_METRICS_PROBE_PX = 1000;
  */
 export const SHARE_CACHE_LIMIT = 256;
 
-export type PowerPointFaceMetricsCache = Map<string, PowerPointFaceMetrics | null>;
+export type PowerPointFaceMetricsCache = Map<string, {
+  readonly metrics: PowerPointFaceMetrics;
+  /** The texts the measured box is the painting face's for (core fontBoxCoverage). */
+  readonly covers: true | ((text: string) => boolean);
+} | null>;
 
 /**
  * The line metrics of the face that paints the Canvas font `font` (a CSS
  * font shorthand at {@link FACE_METRICS_PROBE_PX}), or undefined when the
- * engine reports no usable font box or the box is ambiguous (the caller then
- * keeps the ordinary line model). `farEast` is the Far East class of the
+ * engine reports no usable font box or the box is not that of the face that
+ * paints `text` (the caller then keeps the ordinary line model). `farEast` is the Far East class of the
  * painting face from the document's record of it (core far-east-class.ts); it
  * selects the #1604 Far East leading of the compatLnSpc="0" box only.
  * `cache` is the caller's, for one state of the realm's faces.
@@ -88,21 +93,23 @@ export function powerPointFaceMetrics(
   font: string,
   farEast: boolean,
   cache: PowerPointFaceMetricsCache = new Map(),
+  text = ' ',
 ): PowerPointFaceMetrics | undefined {
   const key = `${farEast ? 1 : 0}\0${font}`;
-  const cached = cache.get(key);
-  if (cached !== undefined) {
+  let entry = cache.get(key);
+  if (entry !== undefined) {
     cache.delete(key);
-    cache.set(key, cached);
-    return cached ?? undefined;
+  } else {
+    const covers = fontBoxCoverage(context, font);
+    const metrics = covers ? measureFaceMetrics(context, font, farEast) : null;
+    entry = covers && metrics ? { metrics, covers } : null;
   }
-  const metrics = measureFaceMetrics(context, font, farEast);
-  cache.set(key, metrics);
+  cache.set(key, entry);
   if (cache.size > SHARE_CACHE_LIMIT) {
     const oldest = cache.keys().next().value;
     if (oldest !== undefined) cache.delete(oldest);
   }
-  return metrics ?? undefined;
+  return entry && (entry.covers === true || entry.covers(text)) ? entry.metrics : undefined;
 }
 
 function measureFaceMetrics(
@@ -110,7 +117,7 @@ function measureFaceMetrics(
   font: string,
   farEast: boolean,
 ): PowerPointFaceMetrics | null {
-  const glyph = canvasFontFaceBox(context, font);
+  const glyph = canvasFontFaceBox(context, font, ' ');
   if (!glyph || !(glyph.ascent > 0 && glyph.descent >= 0)) return null;
   const share = glyph.ascent / (glyph.ascent + glyph.descent);
   if (!(share > 0 && share < 1)) return null;

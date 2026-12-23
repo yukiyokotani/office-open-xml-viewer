@@ -210,7 +210,7 @@ describe('PowerPoint line metric of the painting face', () => {
     expect(glyph([], kept)).toEqual(drawing);
   });
 
-  it('keeps the ordinary line model when the painting family is registered as several faces', () => {
+  it('measures a family registered in unicode-range parts by the part with the space', () => {
     const rc = (): RenderContext => ({
       themeMajorFont: null, themeMinorFont: null, dpr: 1, officeInstalledFamilies: ['latin face'],
     });
@@ -218,8 +218,12 @@ describe('PowerPoint line metric of the painting face', () => {
       { family: 'Latin Face', style: 'normal', weight: '400', unicodeRange: 'U+0-7F' },
       { family: 'Latin Face', style: 'normal', weight: '400', unicodeRange: 'U+3000-9FFF' },
     ];
-    expect(metricOf(realm('Latin Face', '__served', true, [0.8, 0.2], split), paragraph('Ab', 'Latin Face'), rc(), 'A'))
-      .toBeUndefined();
+    const partOf = (faces: FakeFace[]) =>
+      metricOf(realm('Latin Face', '__served', true, [0.8, 0.2], faces), paragraph('Ab', 'Latin Face'), rc(), 'A');
+    expect(partOf(split)?.glyph).toEqual({ ascent: 0.8, descent: 0.2 });
+    // Another part than the one with the space paints the run: the box may be
+    // another design's, so the ordinary line model stays.
+    expect(partOf([{ ...split[0]!, unicodeRange: 'U+0-40' }, { ...split[1]!, unicodeRange: 'U+41-7F' }])).toBeUndefined();
     // One registered face for the run's style and weight: its box is the run's.
     const one: FakeFace[] = [split[0]!, { ...split[1]!, style: 'italic' }];
     expect(metricOf(realm('Latin Face', '__served', true, [0.8, 0.2], one), paragraph('Ab', 'Latin Face'),

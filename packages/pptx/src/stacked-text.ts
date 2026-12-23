@@ -46,7 +46,7 @@ import {
   type StackedGlyph,
   type StackedParagraph,
 } from '@silurus/ooxml-core/internal/drawingml-text';
-import type { HyperlinkTarget } from '@silurus/ooxml-core';
+import { fontBoxCoverage, type HyperlinkTarget } from '@silurus/ooxml-core';
 
 /** The segment fields stacked layout and paint read (renderer's LayoutSegment). */
 export interface StackedSegmentStyle {
@@ -129,12 +129,8 @@ export interface StackedGlyphRun {
 
 type Ctx2D = CanvasRenderingContext2D;
 
-/** Face box of a segment in em: the measured Canvas font box of the face
- * that paints it (core `stackedFaceBox`), the same measurement for every
- * face; a library default when the engine reports no font box. */
-function faceBox(ctx: Ctx2D, font: string): { ascent: number; descent: number } {
-  return stackedFaceBox(ctx, font) ?? { ascent: 0.9, descent: 0.25 };
-}
+/** The face box in em where Canvas reports none for the painting face. */
+const DEFAULT_FACE_BOX = { ascent: 0.9, descent: 0.25 };
 
 interface Measured<T> extends StackedGlyph<T> {
   box: { ascent: number; descent: number };
@@ -142,20 +138,23 @@ interface Measured<T> extends StackedGlyph<T> {
 }
 
 function makeMeasurer<T extends StackedSegmentStyle>(ctx: Ctx2D) {
-  const boxes = new Map<string, { ascent: number; descent: number }>();
+  const boxes = new Map<string, { box?: { ascent: number; descent: number }; covers: ReturnType<typeof fontBoxCoverage> }>();
   // Whether a Canvas font draws a vertical presentation form, per font and
   // form: one sentinel proof per pair for the whole body.
   const forms = new Map<string, boolean>();
   return (text: string, style: T, upright = false): Measured<T>[] => {
-    const boxOf = (font: string) => {
+    // Face box of `on` in em: the measured Canvas font box of the face that
+    // paints it (core `stackedFaceBox`), the same measurement for every face.
+    const boxOf = (font: string, on = ' ') => {
       let measured = boxes.get(font);
       if (!measured) {
-        measured = faceBox(ctx, font);
+        measured = { box: stackedFaceBox(ctx, font, ' '), covers: fontBoxCoverage(ctx, font) };
         boxes.set(font, measured);
       }
-      return measured;
+      const { box, covers } = measured;
+      return box && (covers === true || (covers && covers(on))) ? box : DEFAULT_FACE_BOX;
     };
-    const box = boxOf(style.font);
+    const box = boxOf(style.font, text);
     const family = style.faceFamily ?? '';
     const cellEm = box.ascent + box.descent;
     const cell = STACKED_CELL_FACTOR * cellEm * style.sizePx;
