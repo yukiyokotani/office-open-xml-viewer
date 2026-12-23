@@ -86,7 +86,7 @@ import {
 } from './text.js';
 import { eastAsianUprightPaintOps, plannedCellOwners, uprightFrameRuby, uprightFrameSidewaysOffsetPt } from './vertical-glyph-orientation.js';
 import { numberTrackChangeMarkup, runRules, trackChangeMarkup, type TrackChangeMarkup } from './track-changes.js';
-import { wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordUnwrappedTextBoxMaximumBandPt, libraryUnwrappedVerticalTextBoxMaximumBandPt } from './paint-compatibility.js';
+import { WORD_PARAGRAPH_BOX_SIDE_REACH_PT, wordAutoTextColor, wordRunTextEffects, wordTextBoxContentClipBounds, wordUnwrappedTextBoxMaximumBandPt, libraryUnwrappedVerticalTextBoxMaximumBandPt } from './paint-compatibility.js';
 import type { BreakRunLayoutFacts, DocRun, ShapeRun } from '../types.js';
 import {
   computeLineVisualOrder,
@@ -4043,9 +4043,9 @@ function paragraphDecorationBox(
   const leftSpacePt = visibleParagraphBorder(borders?.left ?? null) ? borders!.left!.space ?? 0 : 0;
   const rightSpacePt = visibleParagraphBorder(borders?.right ?? null) ? borders!.right!.space ?? 0 : 0;
   return {
-    xPt: leftPt - leftSpacePt,
+    xPt: leftPt - leftSpacePt - WORD_PARAGRAPH_BOX_SIDE_REACH_PT,
     yPt: contentTopPt - topSpacePt,
-    widthPt: rightPt - leftPt + leftSpacePt + rightSpacePt,
+    widthPt: rightPt - leftPt + leftSpacePt + rightSpacePt + 2 * WORD_PARAGRAPH_BOX_SIDE_REACH_PT,
     heightPt: contentHeightPt + topSpacePt + bottomSpacePt,
   };
 }
@@ -10284,6 +10284,12 @@ function projectAcquiredParagraph(
     topSpacePt,
     bottomSpacePt,
   );
+  // `word-paragraph-box-side-reach`: a side stroke grows outward from the box
+  // edge, and the top and bottom rules reach its outer edge.
+  const sideOutsetPt = (edge: NonNullable<ParagraphAcquisitionInput['borders']>['left']): number => !visibleParagraphBorder(edge) ? 0
+    : options.frameGroupMember ? edge.width : paragraphBorderStrokeOutsetPt(edge);
+  const leftOutsetPt = sideOutsetPt(paragraph.borders?.left ?? null);
+  const rightOutsetPt = sideOutsetPt(paragraph.borders?.right ?? null);
   const borderEntries: Array<readonly [
     NonNullable<import('./types.js').BorderSegment['edge']>,
     NonNullable<ParagraphAcquisitionInput['borders']>['top'],
@@ -10300,34 +10306,32 @@ function projectAcquiredParagraph(
         if (!visibleParagraphBorder(edge)) return [];
         const horizontal = side === 'top' || side === 'between' || side === 'bottom';
         const atEnd = side === 'right' || side === 'bottom';
-        // The outer horizontal strokes sit outside the shading box. Side
-        // strokes reach their outer edge so even the farthest rail joins.
+        // The outer strokes sit outside the shading box and reach each
+        // other's outer edge so even the farthest rail joins.
         const wave = options.frameGroupMember ? undefined : wordParagraphWaveBorder(edge.style, edge.width ?? 0);
         const treatment = retainedBorderTreatment(edge.style, edge.width);
         // WORD_PARAGRAPH_BORDER_FLOW_RESERVATION: a double/compound pattern
         // has its whole thickness (3w for double, summed rails and gaps for
         // compound) on every side. Flow reserves it above and below the
-        // text; a side band grows outward from the box edge, so its inner
-        // edge stays put whatever w:sz is.
+        // text.
         const bandPt = !options.frameGroupMember
           && (treatment.style === 'double' || treatment.style === 'compound')
           ? paragraphBorderStrokeOutsetPt(edge) : undefined;
-        const sideBandOutsetPt = !horizontal && bandPt !== undefined && bandPt > edge.width
-          ? bandPt / 2 : 0;
+        const outer = side === 'top' || side === 'bottom';
         const coordinate = horizontal
           ? atEnd
             ? borderBounds.yPt + borderBounds.heightPt + bottomOutsetPt / 2
             : borderBounds.yPt - topOutsetPt / 2
           : atEnd
-            ? borderBounds.xPt + borderBounds.widthPt + sideBandOutsetPt
-            : borderBounds.xPt - sideBandOutsetPt;
+            ? borderBounds.xPt + borderBounds.widthPt + rightOutsetPt / 2
+            : borderBounds.xPt - leftOutsetPt / 2;
         return [{
           edge: side,
           from: horizontal
-            ? { xPt: borderBounds.xPt, yPt: coordinate }
+            ? { xPt: borderBounds.xPt - (outer ? leftOutsetPt : 0), yPt: coordinate }
             : { xPt: coordinate, yPt: borderBounds.yPt - topOutsetPt },
           to: horizontal
-            ? { xPt: borderBounds.xPt + borderBounds.widthPt, yPt: coordinate }
+            ? { xPt: borderBounds.xPt + borderBounds.widthPt + (outer ? rightOutsetPt : 0), yPt: coordinate }
             : { xPt: coordinate, yPt: borderBounds.yPt + borderBounds.heightPt + bottomOutsetPt },
           color: edge.color ? `#${edge.color}` : '#000000',
           widthPt: edge.width,

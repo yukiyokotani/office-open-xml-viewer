@@ -730,8 +730,8 @@ describe('layoutParagraph', () => {
     expect(left).toMatchObject({
       authoredStyle: 'thinThickSmallGap', style: 'compound', widthPt: 3, paragraphBandPt: 4.5,
     });
-    // The band centre lies half the band outside the dotDash top's box edge.
-    expect(left!.from.xPt).toBeCloseTo(top!.from.xPt - 2.25, 6);
+    // The dotDash top reaches the outer edge of the band.
+    expect(left!.from.xPt).toBeCloseTo(top!.from.xPt + 2.25, 6);
   });
 
   it('extends paragraph shading through visible border spacing', () => {
@@ -765,9 +765,45 @@ describe('layoutParagraph', () => {
     // ECMA-376 §17.3.1.31: shading owns the retained border box, including
     // each visible §17.3.1.7 spacing interval. A `none` edge contributes none.
     expect(node.shading).toEqual({ color: '#E0E0E0' });
+    // `word-paragraph-box-side-reach` adds 1.5pt on each side.
     expect(node.inkBounds).toEqual({
-      xPt: 8, yPt: 9, widthPt: 105, heightPt: 13,
+      xPt: 6.5, yPt: 9, widthPt: 108, heightPt: 13,
     });
+  });
+
+  it('grows side strokes outward from the box and closes the corners (word-paragraph-box-side-reach)', () => {
+    const segment = {
+      text: 'AB', sourceRunIndex: 0, measuredWidth: 10,
+      fontSize: 10, fontFamily: 'Test Sans', fontRoute,
+      shapedClusters: [
+        { range: { start: 0, end: 1 }, offsetPt: 0, advancePt: 5 },
+        { range: { start: 1, end: 2 }, offsetPt: 5, advancePt: 5 },
+      ],
+    } as unknown as LayoutTextSeg;
+    const layOut = (left: number | null, right: number | null, bidi = false) => {
+      const edge = (width: number, space = 0) => ({ style: 'single', width, space, color: '123456' });
+      const node = projectMeasuredSegment({
+        type: 'paragraph', alignment: 'left', bidi, indentLeft: 0, indentRight: 0, indentFirst: 0,
+        spaceBefore: 0, spaceAfter: 0, lineSpacing: null, tabStops: [],
+        runs: [{ type: 'text', text: 'AB', fontSize: 10, fontFamily: 'Test Sans' }],
+        borders: {
+          top: edge(1), bottom: edge(1), between: null,
+          left: left === null ? null : edge(left, 4), right: right === null ? null : edge(right, 4),
+        },
+      } as unknown as DocParagraph, segment);
+      const at = (side: string) => node.borders.find((border) => border.edge === side);
+      return {
+        box: [node.inkBounds.xPt, node.inkBounds.xPt + node.inkBounds.widthPt],
+        left: at('left')?.from.xPt, right: at('right')?.from.xPt,
+        top: [at('top')!.from.xPt, at('top')!.to.xPt],
+      };
+    };
+    // The text area is 10..110.
+    expect(layOut(null, null)).toEqual({ box: [8.5, 111.5], left: undefined, right: undefined, top: [8.5, 111.5] });
+    expect(layOut(1, 1)).toEqual({ box: [4.5, 115.5], left: 4, right: 116, top: [3.5, 116.5] });
+    expect(layOut(3, 3)).toEqual({ box: [4.5, 115.5], left: 3, right: 117, top: [1.5, 118.5] });
+    expect(layOut(3, null)).toEqual({ box: [4.5, 111.5], left: 3, right: undefined, top: [1.5, 111.5] });
+    expect(layOut(null, null, true).box).toEqual([8.5, 111.5]);
   });
 
   it('uses a retained between edge and suppresses an unowned bottom edge', () => {
@@ -806,10 +842,10 @@ describe('layoutParagraph', () => {
     );
 
     expect(node.inkBounds).toEqual({
-      xPt: 10, yPt: 8, widthPt: 100, heightPt: 14,
+      xPt: 8.5, yPt: 8, widthPt: 103, heightPt: 14,
     });
     expect(node.borders).toEqual([
-      expect.objectContaining({ edge: 'between', from: { xPt: 10, yPt: 7 }, to: { xPt: 110, yPt: 7 } }),
+      expect.objectContaining({ edge: 'between', from: { xPt: 8.5, yPt: 7 }, to: { xPt: 111.5, yPt: 7 } }),
     ]);
   });
 
