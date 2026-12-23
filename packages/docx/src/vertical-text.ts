@@ -376,9 +376,10 @@ export function planVerticalRunWithCapability(
   characterGridDeltaPt = 0,
   characterAdjustmentPt?: (start: number, end: number) => number,
   turned = false,
+  turnedCenterPt?: number,
 ): readonly PlannedVerticalGlyphCell[] {
   const cells: PlannedVerticalGlyphCell[] = [];
-  const emBoxCenterPt = emBoxCenterAboveBaseline(ctx, text, fontPt);
+  const emBoxCenterPt = turnedCenterPt ?? emBoxCenterAboveBaseline(ctx, text, fontPt);
   let ax = 0;
   let sourceOffset = 0;
   const charSpacingPt = letterSpacingPt - characterGridDeltaPt;

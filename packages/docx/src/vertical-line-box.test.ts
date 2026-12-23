@@ -1,3 +1,4 @@
+import { symbolTextCenterPt } from './line-breaker/vertical-text.js';
 import { describe, expect, it } from 'vitest';
 import { tableFaceMetric } from './test-support/present-face.test-support.js';
 import { createLayoutServices } from './layout-runtime.js';
@@ -2198,6 +2199,15 @@ describe('numbering labels of vertical text (WORD_VERTICAL_LINE_CENTRED_BOX)', (
     expect(cells[1]!.offset!.yPt).toBeCloseTo(3, 6);
     // An East Asian letter is not a symbol glyph, though its slot names the font.
     expect(cellsOf(textPlacements(lineWith('\u8A9E'))).every((cell) => cell.orientation === 'upright')).toBe(true);
+  });
+
+  it('centres converted symbol text by the box of its symbol font', () => {
+    // This text service converts Symbol F0B7 and judges no face: it stays on
+    // the painting face's box. With a judged missing face it takes Symbol's.
+    expect(symbolTextCenterPt({ symbolFontText: true, resolvedDesignAscentRatio: 2059 / 2048,
+      resolvedDesignDescentRatio: 450 / 2048 }, 10)).toBeCloseTo(10 * 1609 / 4096, 6);
+    expect(symbolTextCenterPt({ symbolFontText: true }, 10)).toBeUndefined();
+    expect(symbolTextCenterPt({ resolvedDesignAscentRatio: 1, resolvedDesignDescentRatio: 0 }, 10)).toBeUndefined();
   });
 
   it('starts the text after the label\'s vertical cells', () => {

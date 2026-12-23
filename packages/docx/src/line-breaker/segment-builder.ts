@@ -226,6 +226,23 @@ function symbolSegments(
     ?? symbolTextToUnicodeSegments(text, family);
 }
 
+/** The line metrics of a segment converted from a symbol font, as a measured
+ * face of those sides would give them; exact spacing takes no face's box. */
+function symbolLineBoxMetrics(
+  { ascentRatio, descentRatio }: Readonly<{ ascentRatio: number; descentRatio: number }>,
+  environment: LineLayoutEnvironment,
+): Partial<LayoutTextSeg> {
+  return environment.lineSpacing?.rule === 'exact' ? {} : {
+    resolvedLineHeightRatio: ascentRatio + descentRatio,
+    resolvedLatinGridCellAllocation: true,
+    resolvedFarEastLineClass: undefined,
+    resolvedResourceVerticalMetric: true,
+    resolvedDesignAscentRatio: ascentRatio,
+    resolvedDesignDescentRatio: descentRatio,
+    resolvedEastAsianLineHeightRatio: undefined,
+  };
+}
+
 /** Whether every run of the ruby base starting at `index` (the run that
  * carries the guide and the w:rubyBase runs that continue it) lies inside the
  * rightVertical column's evidence: left-to-right text of no complex script
@@ -559,12 +576,18 @@ export function appendTextPiece(
     // point as the WRONG glyph. Done once at build time so measure==draw (the
     // seg.text is never transformed later).
     if (symbolicRun(cs) ?? isSymbolFontFamily(fontFamily)) {
-      for (const part of symbolSegments(environment, word, fontFamily, runSymbolRequest(r, cs))) {
+      const request = runSymbolRequest(r, cs);
+      const parts = symbolSegments(environment, word, fontFamily, request);
+      const box = parts.some((part) => part.mapped)
+        ? environment.layoutServices?.text.symbolLineBox?.({ ...request, text: word }) : undefined;
+      for (const part of parts) {
         const first = segs.length;
         pushSeg(part.text, cs, part.mapped ? null : fontFamily, undefined, false, part.mapped);
         // The run may name the symbol font for another slot than this text's.
         for (const seg of segs.slice(first)) {
-          if ('text' in seg && (part.mapped || isSymbolFontFamily(seg.authoredFontFamily))) seg.symbolFontText = true;
+          if (!('text' in seg)) continue;
+          if (part.mapped || isSymbolFontFamily(seg.authoredFontFamily)) seg.symbolFontText = true;
+          if (part.mapped && box) Object.assign(seg, symbolLineBoxMetrics(box, environment));
         }
       }
       return;

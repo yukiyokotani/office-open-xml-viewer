@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  convertedSymbolLineBox,
   isSymbolFontFamily,
   symbolFontToUnicode,
   symbolTextToUnicodeSegments,
@@ -12,6 +13,15 @@ const ch = (code: number): string => String.fromCodePoint(code);
 const VS15 = '\uFE0E';
 const missing = { native: () => false };
 const mono = { native: () => false, monochrome: () => true };
+
+describe('line box of converted symbol text', () => {
+  it('has the sides of the five symbol fonts and of no other', () => {
+    expect(convertedSymbolLineBox(' symbol ')).toEqual({ ascentRatio: 2059 / 2048, descentRatio: 450 / 2048 });
+    expect(convertedSymbolLineBox('Webdings')).toEqual({ ascentRatio: 1638 / 2048, descentRatio: 410 / 2048 });
+    for (const family of ['Wingdings', 'Wingdings 2', 'Wingdings 3']) expect(convertedSymbolLineBox(family)).toBeDefined();
+    for (const family of ['SymbolMT', 'Wingdings Pro', 'Arial', '', null]) expect(convertedSymbolLineBox(family)).toBeUndefined();
+  });
+});
 
 describe('symbol text conversion for a face that lacks the codes', () => {
   const both = (family: string, code: number, expected: string) => {

@@ -1,3 +1,4 @@
+import type { LayoutTextSeg } from './model.js';
 import type { VerticalGlyphMeasurementService } from '../layout/measurement-capabilities.js';
 
 /** The vo=Tr fallback can under-report an upright glyph's inline extent.
@@ -24,4 +25,14 @@ const EAST_ASIAN_LETTER = /(?=\p{L})[\p{Script=Han}\p{Script=Hiragana}\p{Script=
  * text, though its slot names one. */
 export function symbolTextTurns(symbolFontText: boolean | undefined, text: string): boolean {
   return symbolFontText === true && !EAST_ASIAN_LETTER.test(text);
+}
+
+/** The middle of a symbol segment's own line box above the baseline, where
+ * the box is known (core convertedSymbolLineBox). */
+export function symbolTextCenterPt(
+  { symbolFontText, resolvedDesignAscentRatio: ascent, resolvedDesignDescentRatio: descent }:
+    Pick<LayoutTextSeg, 'symbolFontText' | 'resolvedDesignAscentRatio' | 'resolvedDesignDescentRatio'>,
+  fontSizePt: number,
+): number | undefined {
+  return symbolFontText && ascent !== undefined && descent !== undefined ? (ascent - descent) / 2 * fontSizePt : undefined;
 }
