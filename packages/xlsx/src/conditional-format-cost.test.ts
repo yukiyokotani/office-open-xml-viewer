@@ -439,6 +439,16 @@ describe('conditional-formatting cost', { timeout: 30_000 }, () => {
     expect(results(cf)).toBeLessThan(700);
   });
 
+  it('counts the texts among the kept results', () => {
+    // 32,000 characters for each row, 2,000 units.
+    const cf = sheet(1000, (r) => [r, 'k'.repeat(32_000)], ['LEN(_xlfn.CONCAT($B$1:$B$1,$A2))<9', 'LEN(_xlfn.CONCAT($B$1:$B$1,"same"))>9'], {}, [BOLD, BOLD]);
+    for (let row = 2; row <= 1000; row++) evaluateCf(undefined, row, 1, cf, [BOLD, BOLD]);
+    expect(results(cf)).toBeGreaterThan(100);
+    expect(results(cf)).toBeLessThan(525);
+    // The result of the second rule outlives the others and stays counted.
+    expect(cf.sheet!.store.held).toBeGreaterThanOrEqual(2000 * results(cf));
+  });
+
   it('finds the first of many equal values without listing them', () => {
     const cf = sheet(20_000, () => ['same'], ['MATCH($A2,$A$2:$A2,0)=1']);
     paint(cf, 2);

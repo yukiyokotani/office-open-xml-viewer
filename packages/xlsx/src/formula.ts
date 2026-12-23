@@ -97,9 +97,11 @@ interface SheetStore {
   NOW: number;
 }
 
-/** Bounds `held`, one unit for a result and for every 16 characters of its key,
- *  to some 100 MB. */
+/** Bounds `held`, one unit for a result and for every 16 characters of its key
+ *  and of its text, to some 100 MB. */
 const MAX_HELD_UNITS = 1 << 20;
+const heldUnits = (key: string, result: unknown): number => (
+  1 + ((key.length + (typeof result === 'string' ? result.length : 0)) >> 4));
 
 /** The context of a sheet's rules; `evaluateRule` sets the cell. */
 export type SheetCtx = EvalCtx & { store: SheetStore };
@@ -1020,11 +1022,14 @@ function keptResult(n: FormulaNode, { inputs, results }: NonNullable<FormulaNode
       if (!(error instanceof FormulaFailure)) throw error;
       result = error.kind === 'error' ? errorOf(error) : error;
     }
-    const held = 1 + (key.length >> 4);
+    const held = heldUnits(key, result);
     if ((store.held += held) > MAX_HELD_UNITS) {
-      // A result that is the same for all cells is the only one of its call.
-      for (const all of store.results.values()) if (all.size > 1) all.clear();
       store.held = held;
+      for (const all of store.results.values()) {
+        // A result that is the same for all cells is the only one of its call.
+        if (all.size > 1) all.clear();
+        else for (const [kept, value] of all) store.held += heldUnits(kept, value);
+      }
     }
     results.set(key, result);
   }
