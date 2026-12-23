@@ -455,7 +455,8 @@ struct Block {
     link_target: Option<(u16, u16)>,
     number_format: Option<NumberFormat>,
     text: Option<String>,
-    /// The checksum of CrtLayout12 over the Pos of a Text.
+    /// The checksum of CrtLayout12 (2.4.66) for a Text. While one opens, its
+    /// parent holds the part of the Text record.
     text_checksum: u32,
     layout: Option<Layout>,
     group: Option<Group>,
@@ -477,7 +478,7 @@ impl Block {
             link_target: None,
             number_format: None,
             text: None,
-            text_checksum: 1,
+            text_checksum: 0,
             layout: None,
             group: None,
             axis: None,
@@ -614,6 +615,7 @@ pub(crate) fn read(
                         Owner::ChartFormat => block.group = parent.group.take(),
                         Owner::Axis => block.axis = parent.axis.take(),
                         Owner::Legend => block.legend = parent.legend.take(),
+                        Owner::Text => block.text_checksum = parent.text_checksum,
                         _ => {}
                     }
                 }
@@ -671,8 +673,7 @@ pub(crate) fn read(
                         legend: Some(legend),
                         ..
                     }) => legend.checksum ^= sum(sides),
-                    // Of a text only the place counts, not the size: with 1 the sum is
-                    // right in every title that Excel wrote.
+                    // 2.4.66: of an attached label x1, y1 and whether it was moved.
                     Some(text) if text.owner == Owner::Text => {
                         text.text_checksum ^= sum(sides.get(..2).unwrap_or_default());
                     }
@@ -725,7 +726,14 @@ pub(crate) fn read(
                 }
                 pending = Some(Owner::DataFormat);
             }
-            id::TEXT => pending = Some(Owner::Text),
+            id::TEXT => {
+                // 2.4.324: dlp, 0xA for a text that was moved.
+                let moved = u16_at(record.data, 28).is_ok_and(|flags| flags & 0xf == 0xa);
+                if let Some(block) = stack.last_mut() {
+                    block.text_checksum = u32::from(moved);
+                }
+                pending = Some(Owner::Text);
+            }
             id::DEFAULT_TEXT => default_text = Some(u16_at(record.data, 0)?),
             id::FONT => {
                 // MS-XLS 2.4.123 FontX indexes chart-local FONT records in

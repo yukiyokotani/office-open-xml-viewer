@@ -2094,11 +2094,11 @@ fn a_plot_area_takes_the_rectangle_of_crt_layout12a() {
 
 #[test]
 fn a_moved_title_takes_the_place_of_crt_layout12() {
-    let title = |modes: u16, stale: u32| {
+    let title = |modes: u16, dlp: u8, moved: u32| {
         // Pos holds the distance from the automatic place.
         let place = [-952i32, -19, 137, 21];
         let mut layout = u16s(&[0x089d, 0, 0, 0, 0, 0]);
-        let checksum = (place[0] ^ place[1]) as u32 ^ 1 ^ stale;
+        let checksum = (place[0] ^ place[1]) as u32 ^ moved;
         layout.extend(checksum.to_le_bytes());
         layout.extend(u16s(&[0, modes, modes, 0, 0]));
         layout.extend(
@@ -2108,10 +2108,12 @@ fn a_moved_title_takes_the_place_of_crt_layout12() {
         );
         layout.extend([0, 0]);
         let place = place.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let mut text = vec![0; 32];
+        text[28] = dlp;
         let mut owned = bar_chart(true, None);
         let at = owned.iter().position(|r| r.0 == 0x1041).unwrap();
         let records = [
-            record(0x1025, vec![0; 32]),
+            record(0x1025, text),
             record(0x1033, vec![]),
             record(0x104f, [u16s(&[2, 2]), place].concat()),
             record(0x1027, u16s(&[1, 0, 0])),
@@ -2124,10 +2126,13 @@ fn a_moved_title_takes_the_place_of_crt_layout12() {
         assert_eq!(model.title.as_deref(), Some("Title"));
         model.title_manual_layout
     };
-    let layout = title(2, 0).unwrap();
+    let layout = title(2, 0x0a, 1).unwrap();
     assert_eq!((layout.x, layout.y), (0.125, 0.25));
     assert_eq!([layout.x_mode, layout.y_mode], ["edge", "edge"]);
     assert_eq!((layout.w, layout.h), (None, None));
-    assert_eq!(title(0, 0), None);
-    assert_eq!(title(2, 2), None);
+    assert_eq!(title(0, 0x0a, 1), None);
+    // The checksum holds 1 only for dlp 0xA.
+    assert_eq!(title(2, 0x0a, 0), None);
+    assert_eq!(title(2, 0, 1), None);
+    assert!(title(2, 0, 0).is_some());
 }
