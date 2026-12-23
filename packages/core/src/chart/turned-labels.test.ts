@@ -255,6 +255,11 @@ describe('category labels with an angle', () => {
     expect(plot.left).toBeCloseTo(W * 0.1, 6);
   });
 
+  it('end inside the chart with the date interval of a plot that takes nearly all of it', () => {
+    inside({ ...angle(20), categories: Array.from({ length: 25 }, (_, day) => String(45_000 + day)), categoriesNumeric: true, catAxisIsDate: true,
+      catAxisFormatCode: 'yyyy-mm-dd', series: [{ name: 'S', color: '0000AA', values: Array(25).fill(40) }] as unknown as ChartSeries[] });
+  });
+
   it('take no room for names that are not drawn, nor on the other side above the plot', () => {
     const last = { categories: ['A', 'B', 'C', 'Category number 4', 'E'] };
     const right = (over: Partial<ChartModel>): number => draw({ ...last, ...over }).plot.right;

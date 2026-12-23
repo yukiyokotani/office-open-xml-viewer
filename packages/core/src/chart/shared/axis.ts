@@ -410,7 +410,7 @@ export function categoryLabelDepth(
     (heightPx * 0.4 - Math.cos(angle) * lineH / 2) / Math.sin(angle), w * 0.3 / Math.cos(angle),
   ));
   const datePlans = chart.catAxisIsDate === true
-    ? [0.6, 0.7, 0.8, 0.9].map(share => planDates(share * w)?.majorTicks ?? []).filter(ticks => ticks.length > 0) : [];
+    ? [0.6, 0.7, 0.8, 0.9, 0.95].map(share => planDates(share * w)?.majorTicks ?? []).filter(ticks => ticks.length > 0) : [];
   const labels = datePlans.length > 0
     ? [...new Set(datePlans.flatMap(ticks => ticks.map(tick => tick.serial)))].map(serial => dateTickText(chart, serial))
     : turnedCategoryLabels(chart, categories, numeric);
