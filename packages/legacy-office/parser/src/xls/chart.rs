@@ -241,6 +241,37 @@ fn reference_token(rgce: &[u8]) -> Option<(u16, Span, Span, usize)> {
     }
 }
 
+/// One reference for each level of a category range of several columns, or of
+/// several rows where the values stand in a row; the outermost level comes
+/// first. `None` for a range of one level.
+fn level_references(
+    categories: &[u8],
+    values: Option<&[u8]>,
+    points: usize,
+) -> Option<Vec<Vec<u8>>> {
+    let (_, rows, columns, size) = reference_token(categories)?;
+    if size != categories.len() || rows.0 >= rows.1 || columns.0 >= columns.1 {
+        return None;
+    }
+    let extent = |(first, last): Span| usize::from(last - first) + 1;
+    let in_rows = match values.and_then(reference_token) {
+        Some((_, rows, columns, _)) if rows.0 < rows.1 || columns.0 < columns.1 => rows.0 == rows.1,
+        _ => extent(columns) == points && extent(rows) != points,
+    };
+    let (levels, at) = if in_rows { (rows, 3) } else { (columns, 7) };
+    let one = |level: u16| {
+        let mut reference = categories.to_vec();
+        for at in [at, at + 2] {
+            // The upper bits of a column say that it is relative.
+            let flags = if in_rows { 0 } else { reference[at + 1] & 0xc0 };
+            reference[at..at + 2].copy_from_slice(&level.to_le_bytes());
+            reference[at + 1] |= flags;
+        }
+        reference
+    };
+    Some((levels.0..=levels.1).map(one).collect())
+}
+
 struct PreparedChart {
     from: CellCorner,
     to: CellCorner,

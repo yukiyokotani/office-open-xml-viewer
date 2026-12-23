@@ -1440,3 +1440,98 @@ fn secondary_category_axis_does_not_set_the_primary_intervals() {
     assert_eq!(model.cat_axis_orientation, None);
     assert_eq!(model.val_axis_crosses, None);
 }
+
+/// A bar chart whose categories cover the cells `rows` x `columns` of sheet 0,
+/// with values in `values`, read against these cells (row, column).
+fn leveled_chart(
+    cache: bool,
+    (rows, columns): ((u16, u16), (u16, u16)),
+    values: ((u16, u16), (u16, u16)),
+    cell: &dyn Fn(u16, u16) -> Option<Cached>,
+    single_level: Option<u8>,
+) -> ooxml_common::chart::ChartModel {
+    let area = |rows: (u16, u16), columns: (u16, u16)| {
+        let ends = [columns.0 | 0xc000, columns.1 | 0xc000];
+        [vec![0x3b], u16s(&[0, rows.0, rows.1, ends[0], ends[1]])].concat()
+    };
+    let mut owned = bar_chart(cache, None);
+    for record in owned.iter_mut().filter(|r| r.0 == 0x1051) {
+        match record.1[0] {
+            1 => record.1 = brai(1, Some(area(values.0, values.1))),
+            2 => record.1 = brai(2, Some(area(rows, columns))),
+            _ => {}
+        }
+    }
+    insert_axes(&mut owned, [None, None]);
+    if let Some(on) = single_level {
+        // CrtMlFrt: FrtHeader, cb, xmltkParent 4, XmlTkNoMultiLvlLbl.
+        let mut data = u16s(&[0x089e, 0, 0, 0, 0, 0, 10, 0, 0, 4, 2, 0x2e]);
+        data.extend([on, 0, 0, 0, 0, 0]);
+        let axis = owned.iter().position(|r| r.0 == 0x101d).unwrap() + 2;
+        owned.insert(axis, record(0x089e, data));
+    }
+    let references = |rgce: &[u8]| {
+        let (_, rows, columns, _) = super::reference_token(rgce)?;
+        let cells = (rows.0..=rows.1).flat_map(|r| (columns.0..=columns.1).map(move |c| (r, c)));
+        Some(cells.map(|(r, c)| cell(r, c)).collect())
+    };
+    let raw = read(&as_records(&owned)).unwrap();
+    project(&raw, &palette(), &references).unwrap()
+}
+
+/// Smoker, Male, 25; (empty), Female, 24; Non-smoker, Male, 23; (empty), Female, 22.
+fn leveled_cell(point: u16, level: u16) -> Option<Cached> {
+    let text = match (point, level) {
+        (0, 0) => "Smoker",
+        (2, 0) => "Non-smoker",
+        (0 | 2, 1) => "Male",
+        (1 | 3, 1) => "Female",
+        (_, 2) => return Some(Cached::Number(f64::from(25 - point))),
+        _ => return None,
+    };
+    Some(Cached::Text(text.into()))
+}
+
+#[test]
+fn a_category_range_of_several_columns_or_rows_gives_levels() {
+    let inner = ["Male", "Female", "Male", "Female"].map(String::from);
+    let outer = ["Smoker", "", "Non-smoker", ""].map(String::from);
+    let columns = (((0, 3), (0, 1)), ((0, 3), (2, 2)));
+    let in_columns = leveled_chart(false, columns.0, columns.1, &leveled_cell, Some(0));
+    let turned = |row, column| leveled_cell(column, row);
+    let in_rows = leveled_chart(false, ((0, 1), (0, 3)), ((2, 2), (0, 3)), &turned, None);
+    for model in [in_columns, in_rows] {
+        assert_eq!(model.categories, inner);
+        assert_eq!(
+            model.category_levels,
+            Some(vec![inner.to_vec(), outer.to_vec()])
+        );
+        assert_eq!(
+            model.series[0].category_outer_levels,
+            Some(vec![outer.to_vec()])
+        );
+        assert_eq!(model.series[0].values, [25.0, 24.0, 23.0, 22.0].map(Some));
+        assert_eq!(model.cat_axis_no_multi_level_labels, None);
+    }
+    let single = leveled_chart(false, columns.0, columns.1, &leveled_cell, Some(1));
+    assert_eq!(single.cat_axis_no_multi_level_labels, Some(true));
+}
+
+#[test]
+fn levels_come_from_the_cells_and_not_from_the_joined_texts_of_the_cache() {
+    let area = ((0, 1), (0, 1));
+    let model = leveled_chart(true, area, ((0, 1), (2, 2)), &leveled_cell, None);
+    assert_eq!(model.categories, ["Male", "Female"]);
+    assert_eq!(model.category_levels.unwrap()[1], ["Smoker", ""]);
+}
+
+#[test]
+fn a_range_outside_the_workbook_keeps_its_cached_texts() {
+    let mut owned = bar_chart(true, None);
+    let source = owned.iter_mut().filter(|r| r.0 == 0x1051).nth(2).unwrap();
+    source.1 = brai(2, Some([vec![0x3b], u16s(&[0, 1, 2, 0, 1])].concat()));
+    let raw = read(&as_records(&owned)).unwrap();
+    let model = project(&raw, &palette(), &|_| None).unwrap();
+    assert_eq!(model.categories, ["North", "South"]);
+    assert_eq!(model.category_levels, None);
+}
