@@ -1,0 +1,362 @@
+[
+ {
+  "id": "trendlabels-p-01",
+  "file": "chart-2332-trendlabels.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "parameter": "linear",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-p-02",
+  "file": "chart-2332-trendlabels.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "parameter": "linear, falling, R2",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-p-03",
+  "file": "chart-2332-trendlabels.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "parameter": "linear, 12 pt",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-p-04",
+  "file": "chart-2332-trendlabels.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "parameter": "column, linear",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-p-05",
+  "file": "chart-2332-trendlabels.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "parameter": "linear, forward 2",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-p-06",
+  "file": "chart-2332-trendlabels.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "parameter": "linear, last value blank",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-p-07",
+  "file": "chart-2332-trendlabels.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "parameter": "linear, ends at the maximum",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-p-08",
+  "file": "chart-2332-trendlabels.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "parameter": "linear, categories reversed",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-p-09",
+  "file": "chart-2332-trendlabels.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "parameter": "scatter, linear, axis to 8",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-p-10",
+  "file": "chart-2332-trendlabels.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 4,
+  "parameter": "linear, intercept 0, General, R2",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-p-11",
+  "file": "chart-2332-trendlabels.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 7,
+  "parameter": "linear, y = x",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-p-12",
+  "file": "chart-2332-trendlabels.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 10,
+  "parameter": "linear, constant, R2",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-p-13",
+  "file": "chart-2332-trendlabels.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 1,
+  "parameter": "logarithmic",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-p-14",
+  "file": "chart-2332-trendlabels.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 4,
+  "parameter": "polynomial 2, R2",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-p-15",
+  "file": "chart-2332-trendlabels.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 7,
+  "parameter": "exponential, falling, 12 pt",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-p-16",
+  "file": "chart-2332-trendlabels.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 10,
+  "parameter": "power, R2",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-x-01",
+  "file": "chart-2332-trendlabels.xlsx",
+  "page": 1,
+  "row": 1,
+  "column": 1,
+  "parameter": "linear",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-x-02",
+  "file": "chart-2332-trendlabels.xlsx",
+  "page": 1,
+  "row": 1,
+  "column": 2,
+  "parameter": "linear, falling, R2",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-x-03",
+  "file": "chart-2332-trendlabels.xlsx",
+  "page": 1,
+  "row": 1,
+  "column": 3,
+  "parameter": "linear, 12 pt",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-x-04",
+  "file": "chart-2332-trendlabels.xlsx",
+  "page": 1,
+  "row": 1,
+  "column": 4,
+  "parameter": "column, linear",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-x-05",
+  "file": "chart-2332-trendlabels.xlsx",
+  "page": 1,
+  "row": 2,
+  "column": 1,
+  "parameter": "linear, forward 2",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-x-06",
+  "file": "chart-2332-trendlabels.xlsx",
+  "page": 1,
+  "row": 2,
+  "column": 2,
+  "parameter": "linear, last value blank",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-x-07",
+  "file": "chart-2332-trendlabels.xlsx",
+  "page": 1,
+  "row": 2,
+  "column": 3,
+  "parameter": "linear, ends at the maximum",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-x-08",
+  "file": "chart-2332-trendlabels.xlsx",
+  "page": 1,
+  "row": 2,
+  "column": 4,
+  "parameter": "linear, categories reversed",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-x-09",
+  "file": "chart-2332-trendlabels.xlsx",
+  "page": 1,
+  "row": 3,
+  "column": 1,
+  "parameter": "scatter, linear, axis to 8",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-x-10",
+  "file": "chart-2332-trendlabels.xlsx",
+  "page": 1,
+  "row": 3,
+  "column": 2,
+  "parameter": "linear, intercept 0, General, R2",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-x-11",
+  "file": "chart-2332-trendlabels.xlsx",
+  "page": 1,
+  "row": 3,
+  "column": 3,
+  "parameter": "linear, y = x",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-x-12",
+  "file": "chart-2332-trendlabels.xlsx",
+  "page": 1,
+  "row": 3,
+  "column": 4,
+  "parameter": "linear, constant, R2",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-x-13",
+  "file": "chart-2332-trendlabels.xlsx",
+  "page": 1,
+  "row": 4,
+  "column": 1,
+  "parameter": "logarithmic",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-x-14",
+  "file": "chart-2332-trendlabels.xlsx",
+  "page": 1,
+  "row": 4,
+  "column": 2,
+  "parameter": "polynomial 2, R2",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-x-15",
+  "file": "chart-2332-trendlabels.xlsx",
+  "page": 1,
+  "row": 4,
+  "column": 3,
+  "parameter": "exponential, falling, 12 pt",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-x-16",
+  "file": "chart-2332-trendlabels.xlsx",
+  "page": 1,
+  "row": 4,
+  "column": 4,
+  "parameter": "power, R2",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-w-01",
+  "file": "chart-2332-trendlabels.docx",
+  "page": 1,
+  "row": 1,
+  "column": 1,
+  "parameter": "linear",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-w-02",
+  "file": "chart-2332-trendlabels.docx",
+  "page": 1,
+  "row": 1,
+  "column": 2,
+  "parameter": "linear, falling, R2",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-w-03",
+  "file": "chart-2332-trendlabels.docx",
+  "page": 1,
+  "row": 2,
+  "column": 1,
+  "parameter": "linear, 12 pt",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-w-04",
+  "file": "chart-2332-trendlabels.docx",
+  "page": 1,
+  "row": 2,
+  "column": 2,
+  "parameter": "column, linear",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-w-05",
+  "file": "chart-2332-trendlabels.docx",
+  "page": 1,
+  "row": 3,
+  "column": 1,
+  "parameter": "linear, forward 2",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-w-06",
+  "file": "chart-2332-trendlabels.docx",
+  "page": 1,
+  "row": 3,
+  "column": 2,
+  "parameter": "linear, last value blank",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-w-07",
+  "file": "chart-2332-trendlabels.docx",
+  "page": 1,
+  "row": 4,
+  "column": 1,
+  "parameter": "linear, ends at the maximum",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ },
+ {
+  "id": "trendlabels-w-08",
+  "file": "chart-2332-trendlabels.docx",
+  "page": 1,
+  "row": 4,
+  "column": 2,
+  "parameter": "linear, categories reversed",
+  "question": "Text of the equation, and where it stands beside the end of the line."
+ }
+]

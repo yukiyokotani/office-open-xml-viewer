@@ -1,0 +1,326 @@
+[
+ {
+  "id": "turned-01",
+  "file": "chart-2332-turned.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 1,
+  "parameter": "45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-02",
+  "file": "chart-2332-turned.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 4,
+  "parameter": "-45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-03",
+  "file": "chart-2332-turned.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 7,
+  "parameter": "90 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-04",
+  "file": "chart-2332-turned.pptx",
+  "slide": 1,
+  "row": 1,
+  "column": 10,
+  "parameter": "-90 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-05",
+  "file": "chart-2332-turned.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 1,
+  "parameter": "20 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-06",
+  "file": "chart-2332-turned.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 4,
+  "parameter": "-20 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-07",
+  "file": "chart-2332-turned.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 7,
+  "parameter": "70 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-08",
+  "file": "chart-2332-turned.pptx",
+  "slide": 1,
+  "row": 2,
+  "column": 10,
+  "parameter": "45 degrees, 14 pt",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-09",
+  "file": "chart-2332-turned.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 1,
+  "parameter": "45 degrees, long names",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-10",
+  "file": "chart-2332-turned.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 4,
+  "parameter": "-45 degrees, long names",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-11",
+  "file": "chart-2332-turned.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 7,
+  "parameter": "90 degrees, long names",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-12",
+  "file": "chart-2332-turned.pptx",
+  "slide": 1,
+  "row": 3,
+  "column": 10,
+  "parameter": "45 degrees, axis title",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-13",
+  "file": "chart-2332-turned.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 1,
+  "parameter": "axis at the top, 45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-14",
+  "file": "chart-2332-turned.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 4,
+  "parameter": "axis at the top, -45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-15",
+  "file": "chart-2332-turned.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 7,
+  "parameter": "axis at the top, 90 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-16",
+  "file": "chart-2332-turned.pptx",
+  "slide": 2,
+  "row": 1,
+  "column": 10,
+  "parameter": "value axis reversed, 45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-17",
+  "file": "chart-2332-turned.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 1,
+  "parameter": "labels high, 45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-18",
+  "file": "chart-2332-turned.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 4,
+  "parameter": "labels high, -45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-19",
+  "file": "chart-2332-turned.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 7,
+  "parameter": "labels low, negative values, 45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-20",
+  "file": "chart-2332-turned.pptx",
+  "slide": 2,
+  "row": 2,
+  "column": 10,
+  "parameter": "labels next to, negative values, 45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-21",
+  "file": "chart-2332-turned.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 1,
+  "parameter": "categories reversed, 45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-22",
+  "file": "chart-2332-turned.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 4,
+  "parameter": "categories reversed, -45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-23",
+  "file": "chart-2332-turned.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 7,
+  "parameter": "midCat, 45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-24",
+  "file": "chart-2332-turned.pptx",
+  "slide": 2,
+  "row": 3,
+  "column": 10,
+  "parameter": "area midCat, -45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-25",
+  "file": "chart-2332-turned.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 1,
+  "parameter": "column, 45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-26",
+  "file": "chart-2332-turned.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 4,
+  "parameter": "column, 90 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-27",
+  "file": "chart-2332-turned.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 7,
+  "parameter": "dates, 45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-28",
+  "file": "chart-2332-turned.pptx",
+  "slide": 3,
+  "row": 1,
+  "column": 10,
+  "parameter": "dates, column, -45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-29",
+  "file": "chart-2332-turned.pptx",
+  "slide": 3,
+  "row": 2,
+  "column": 1,
+  "parameter": "bars, 45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-30",
+  "file": "chart-2332-turned.pptx",
+  "slide": 3,
+  "row": 2,
+  "column": 4,
+  "parameter": "bars, -45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-31",
+  "file": "chart-2332-turned.pptx",
+  "slide": 3,
+  "row": 2,
+  "column": 7,
+  "parameter": "bars, 90 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-32",
+  "file": "chart-2332-turned.pptx",
+  "slide": 3,
+  "row": 2,
+  "column": 10,
+  "parameter": "bars, axis on the right, 45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-33",
+  "file": "chart-2332-turned.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 1,
+  "parameter": "scatter, 45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-34",
+  "file": "chart-2332-turned.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 4,
+  "parameter": "scatter, -45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-35",
+  "file": "chart-2332-turned.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 7,
+  "parameter": "stock, 45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ },
+ {
+  "id": "turned-36",
+  "file": "chart-2332-turned.pptx",
+  "slide": 3,
+  "row": 3,
+  "column": 10,
+  "parameter": "secondary category axis at the top, 45 degrees",
+  "question": "Which end of a label is at its tick mark, on which side does it hang, and how much room does it take?"
+ }
+]
