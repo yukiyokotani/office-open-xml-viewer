@@ -67,6 +67,7 @@ describe('the label of a trendline', () => {
     // Inferred: Office's text for a rate of zero.
     ['power', {}, [5, 5, 5, 5, 5], 'y = 5x{0}'],
     ['exp', {}, Array(7).fill(7.3), 'y = 7.3e{0x}'],
+    ['linear', {}, Array(5).fill(-1.5), 'y = -1.5'],
     ['linear', {}, [1, 2, 3, 4, 5].map(value => value * 0.00015), 'y = 0.0002x'],
     // Rounding of the fit does not reach the format: the slope is 0.0000999….
     ['linear', {}, [1, 2, 3, 4, 5].map(value => value * 0.0001 + 7), 'y = 0.0001x + 7'],
@@ -122,6 +123,12 @@ describe('the label of a trendline', () => {
     expect(label('linear', {}, Array(7).fill(1.1), {
       catAxisIsDate: true, categories: Array.from({ length: 7 }, (_, index) => String(45000 + index)),
     })).toBe('y = 1.1');
+  });
+
+  it('has a rate of zero for equal values, whatever their logarithm', () => {
+    for (let value = 1.1; value < 20; value += 0.7) {
+      for (const type of ['exp', 'power']) expect(label(type, {}, Array(7).fill(value))).toMatch(/\{0x?\}$/);
+    }
   });
 
   it('starts an equation wider than the chart at its edge', () => {
