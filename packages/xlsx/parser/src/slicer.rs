@@ -3,6 +3,7 @@ use crate::types::*;
 use crate::{parse_color, resolve_zip_path};
 use ooxml_common::depth::parse_guarded;
 use ooxml_common::ns::{is_x_ns, is_xdr_ns};
+use ooxml_common::retained_package::FormatPackage;
 use std::collections::HashMap;
 
 // ─── Slicer loading ─────────────────────────────────────────────────────────
@@ -31,16 +32,39 @@ pub(crate) struct PivotCacheFields {
     by_name: HashMap<String, Vec<String>>, // field name → ordered string items
 }
 
-/// Parse every `xl/pivotCache/pivotCacheDefinition*.xml` and merge its
+#[cfg(test)]
+impl PivotCacheFields {
+    pub(crate) fn items(&self, field: &str) -> Option<&[String]> {
+        self.by_name.get(field).map(Vec::as_slice)
+    }
+}
+
+pub(crate) const SLICER_CACHE_RELATIONSHIP_TYPE: &str =
+    "http://schemas.microsoft.com/office/2007/relationships/slicerCache";
+
+/// The parts under the usual names, then those only the workbook's
+/// relationships name.
+fn cache_parts(archive: &crate::XlsxZip, usual: &str, declared: Vec<String>) -> Vec<String> {
+    let mut parts: Vec<String> = archive
+        .entry_paths()
+        .into_iter()
+        .filter(|n| n.starts_with(usual) && n.ends_with(".xml"))
+        .collect();
+    for part in declared {
+        if let Some(name) = archive.entry_name(&part).filter(|n| !parts.contains(n)) {
+            parts.push(name);
+        }
+    }
+    parts
+}
+
+/// Parse every pivot cache definition and merge its
 /// cacheFields (indexed by `@name`) into a single map. Sample workbooks
 /// typically have one pivotCache but the loop keeps the code general.
 pub(crate) fn load_all_pivot_cache_fields(archive: &mut crate::XlsxZip) -> PivotCacheFields {
     let mut out = PivotCacheFields::default();
-    let names: Vec<String> = archive
-        .entry_paths()
-        .into_iter()
-        .filter(|n| n.starts_with("xl/pivotCache/pivotCacheDefinition") && n.ends_with(".xml"))
-        .collect();
+    let declared = archive.workbook_parts.pivot_caches.clone();
+    let names = cache_parts(archive, "xl/pivotCache/pivotCacheDefinition", declared);
     for name in names {
         let Ok(xml) = read_zip_string(archive, &name) else {
             continue;
@@ -79,18 +103,15 @@ pub(crate) fn load_all_pivot_cache_fields(archive: &mut crate::XlsxZip) -> Pivot
     out
 }
 
-/// Parse every `xl/slicerCaches/slicerCache*.xml` and build a map keyed by
+/// Parse every slicer cache and build a map keyed by
 /// the slicerCache's `@name` attribute (e.g. `"スライサー_贈答相手1"`). That
 /// name is what `<slicer cache="…"/>` in `xl/slicers/slicerN.xml` references.
 pub(crate) fn load_all_slicer_caches(
     archive: &mut crate::XlsxZip,
 ) -> HashMap<String, SlicerCacheInfo> {
     let mut out: HashMap<String, SlicerCacheInfo> = HashMap::new();
-    let names: Vec<String> = archive
-        .entry_paths()
-        .into_iter()
-        .filter(|n| n.starts_with("xl/slicerCaches/slicerCache") && n.ends_with(".xml"))
-        .collect();
+    let declared = archive.workbook_parts.slicer_caches.clone();
+    let names = cache_parts(archive, "xl/slicerCaches/slicerCache", declared);
     for path in names {
         let Ok(xml) = read_zip_string(archive, &path) else {
             continue;
@@ -389,7 +410,7 @@ fn load_slicer_styles(
     archive: &mut crate::XlsxZip,
     theme_colors: &[String],
 ) -> HashMap<String, SlicerStyle> {
-    let Ok(xml) = read_zip_string(archive, "xl/styles.xml") else {
+    let Ok(xml) = crate::styles::read_styles_part(archive) else {
         return HashMap::new();
     };
     parse_slicer_styles_xml(&xml, theme_colors)
