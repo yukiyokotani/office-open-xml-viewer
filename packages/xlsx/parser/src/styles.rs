@@ -112,7 +112,7 @@ pub(crate) struct ParsedStyleProjection {
 /// one the style sheet is empty. A part that the workbook declares but that is
 /// not there, or that cannot be read, stays an error.
 pub(crate) fn read_styles_part(archive: &mut crate::XlsxZip) -> Result<String, String> {
-    match archive.workbook_parts.styles.clone() {
+    match archive.styles_part.clone() {
         Some(part) => read_zip_string(archive, &part),
         None => Ok("<styleSheet/>".to_owned()),
     }

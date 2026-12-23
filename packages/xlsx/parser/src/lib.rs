@@ -81,57 +81,37 @@ pub(crate) struct XlsxZip {
     /// Set when the policy is configured or when the first operation is
     /// attempted. After that, the policy is immutable.
     worksheet_policy_locked: bool,
-    /// The workbook's parts, set when the workbook is read.
-    workbook_parts: WorkbookParts,
-}
-
-/// Names of the parts that the workbook owns through implicit relationships
-/// (ECMA-376 §12.3), for the readers of single sheets.
-struct WorkbookParts {
-    /// `None` for a workbook without a Styles part.
-    styles: Option<String>,
-    slicer_caches: Vec<String>,
-    pivot_caches: Vec<String>,
-}
-
-impl Default for WorkbookParts {
-    fn default() -> Self {
-        Self {
-            styles: Some(STYLES_PART.to_owned()),
-            slicer_caches: Vec::new(),
-            pivot_caches: Vec::new(),
-        }
-    }
+    /// The workbook's Styles part, set when the workbook is read. `None` for a
+    /// workbook without one.
+    styles_part: Option<String>,
 }
 
 const STYLES_PART: &str = "xl/styles.xml";
 const SHARED_STRINGS_PART: &str = "xl/sharedStrings.xml";
 
-type Relationships = std::collections::BTreeMap<String, ooxml_common::rels::RelTarget>;
-
-/// Part names of the workbook's internal relationships of a type.
-fn workbook_relationship_parts(
-    rels: &Relationships,
-    accepts: impl Fn(&str) -> bool,
-) -> Vec<String> {
-    rels.values()
-        .filter(|rel| rel.relationship_type.as_deref().is_some_and(&accepts))
-        .filter_map(|rel| rel.resolve_part("xl/workbook.xml"))
-        .collect()
-}
-
-/// The part that the workbook's `kind` relationship names. The usual name
-/// serves when no relationship leads to a part, as for files that omit it.
-/// `None`: no relationship and no part. A name without a part: only declared.
+/// The part that the workbook's `kind` relationship names (ECMA-376 §12.3). The
+/// usual name serves when no relationship leads to a part, as for files that
+/// omit it. `None`: no relationship and no part. A name without a part: only
+/// declared.
 fn workbook_part(
     archive: &XlsxZip,
-    rels: &Relationships,
+    rels: &std::collections::BTreeMap<String, ooxml_common::rels::RelTarget>,
     kind: &str,
     usual_name: &str,
 ) -> Option<String> {
     let exists = |name: &String| archive.index_for_name(name).is_some();
-    let declared =
-        workbook_relationship_parts(rels, |value| is_office_relationship_type(value, kind));
+    let declared: Vec<String> = rels
+        .values()
+        .filter(|rel| rel.mode == ooxml_common::rels::TargetMode::Internal)
+        .filter(|rel| {
+            rel.relationship_type
+                .as_deref()
+                .is_some_and(|value| is_office_relationship_type(value, kind))
+        })
+        .map(|rel| rel.resolve_part("xl/workbook.xml"))
+        // A target that is no part name still declares the part.
+        .map(|name| name.unwrap_or_else(|| usual_name.to_owned()))
+        .collect();
     let usual = Some(usual_name.to_owned()).filter(exists);
     let found = declared.iter().find(|name| exists(name)).cloned();
     found.or(usual).or_else(|| declared.into_iter().next())
@@ -149,7 +129,7 @@ impl FormatPackage for XlsxZip {
             package,
             worksheet_policy: WorksheetResourcePolicy::default(),
             worksheet_policy_locked: false,
-            workbook_parts: WorkbookParts::default(),
+            styles_part: Some(STYLES_PART.to_owned()),
         }
     }
 
@@ -480,15 +460,7 @@ impl WorkbookShared {
         };
         let rels_xml = read_zip_string(archive, "xl/_rels/workbook.xml.rels").unwrap_or_default();
         let rels = ooxml_common::rels::parse_rels(&rels_xml);
-        archive.workbook_parts = WorkbookParts {
-            styles: workbook_part(archive, &rels, "styles", STYLES_PART),
-            slicer_caches: workbook_relationship_parts(&rels, |value| {
-                value == slicer::SLICER_CACHE_RELATIONSHIP_TYPE
-            }),
-            pivot_caches: workbook_relationship_parts(&rels, |value| {
-                is_office_relationship_type(value, "pivotCacheDefinition")
-            }),
-        };
+        archive.styles_part = workbook_part(archive, &rels, "styles", STYLES_PART);
         let strings_part = workbook_part(archive, &rels, "sharedStrings", SHARED_STRINGS_PART);
         let theme = XlsxThemeData::load(archive, &rels_xml);
         let theme_colors: Rc<[String]> = theme.colors.into();
@@ -9798,46 +9770,12 @@ mod rb7_partial_degradation_tests {
             ))
         );
         assert_eq!(styles_and_strings("", &[]), Ok((None, None, None)));
-    }
-
-    #[test]
-    fn slicer_and_pivot_caches_are_found_by_their_relationships() {
-        let cache = r#"<slicerCacheDefinition name="Cache" sourceName="Field"><data><tabular><items><i x="0"/></items></tabular></data></slicerCacheDefinition>"#;
-        let fields = r#"<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cacheFields><cacheField name="Field"><sharedItems><s v="Item"/></sharedItems></cacheField></cacheFields></pivotCacheDefinition>"#;
-        let declared =
-            relationship(
-                "http://schemas.microsoft.com/office/2007/relationships/slicerCache",
-                "/caches/one.xml",
-            ) + &relationship(&format!("{STRICT}/pivotCacheDefinition"), "caches/two.xml");
-        for (relationships, slicer, pivot) in [
-            (declared.as_str(), "caches/one.xml", "xl/caches/two.xml"),
-            (
-                "",
-                "xl/slicerCaches/slicerCache1.xml",
-                "xl/pivotCache/pivotCacheDefinition1.xml",
-            ),
-        ] {
-            let data = build_workbook(
-                relationships,
-                &[(slicer, cache.to_owned()), (pivot, fields.to_owned())],
-            );
-            let mut archive = XlsxZip::open_package(data, None, None, None, None).unwrap();
-            archive
-                .run_operation("test", |archive| {
-                    WorkbookShared::load(archive)?;
-                    assert!(
-                        load_all_slicer_caches(archive).contains_key("Cache"),
-                        "{slicer}"
-                    );
-                    assert_eq!(
-                        load_all_pivot_cache_fields(archive).items("Field"),
-                        Some(&["Item".to_owned()][..]),
-                        "{pivot}"
-                    );
-                    Ok(())
-                })
-                .unwrap();
-        }
+        // So does a target that is no part name, without a part to fall back to.
+        let invalid = relationship(&format!("{TRANSITIONAL}/sharedStrings"), "//host/texts.xml");
+        let (_, _, reported) = styles_and_strings(&invalid, &[]).unwrap();
+        assert!(reported.is_some_and(|error| error.contains("entry not found")));
+        let invalid = relationship(&format!("{TRANSITIONAL}/styles"), "//host/styles.xml");
+        assert!(styles_and_strings(&invalid, &[]).is_err());
     }
 
     // ── #773: corrupt sharedStrings surfaces (not silent) ────────────────────
