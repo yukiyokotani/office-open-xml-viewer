@@ -92,7 +92,7 @@ import {
 } from '../shared/data-table.js';
 import { createDataLabelLegendKeyResolver, measuredLegendReserve, drawLegendForLayout } from '../shared/legend.js';
 import type { DataLabelLegendKey, MeasuredLegendLayout } from '../shared/legend.js';
-import { drawAxisTick, horizontalTickLabels, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catTickFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
+import { drawAxisTick, horizontalLabelRoomPx, horizontalTickLabels, strokeAxisSegment, strokeValueGridlineH, valGridStroke, valMinorGridStroke, drawCatMajorGridlines, catGridStroke, catGridlineFractions, catTickFractions, secondaryMajorGridStroke, secondaryMinorGridStroke, catAxisReversed, drawValMajorGridlines, formatPrimaryValueAxisTick, planValueAxis, hasPlaceOnAxis, widenExtent, axisLabelPx, wrapMeasuredText, catLabelsVisible, catLabelRotationRad, drawRotatedCatLabel } from '../shared/axis.js';
 import { categoryTrendlineAxis, drawSeriesTrendlines, trendlineLegendSeries } from '../shared/trendline.js';
 import { dateLabelFraction, forEachErrorBarEndpoint, computeSecondaryAxis, secondaryLabelLinePt, formatSecondaryValueAxisTick, drawSecondaryValueGridlines, drawSecondaryValueAxis, drawSecondaryCategoryAxis, secondaryCategoryLabelExtraH, secondaryCategoryLabelSide, secondaryCategoryScale, secondaryAxisSpace } from '../shared/secondary-axis.js';
 import { drawChartTitleForLayout, measuredCartesianTitleBand, officeTitleBand } from '../shared/title.js';
@@ -930,10 +930,9 @@ function* paintBarChart(
   // target in that case. Feeding the plot length into the visible-tick planner
   // over-refines the major unit and stretches bars relative to slide-authored
   // overlay labels.
-  let valueAxisW = pwEst - (pair?.other.categoryW ?? 0);
   const planPrimaryScale = (plotHeight: number) => {
     const valAxisLenPt = chart.valAxisHidden && !pair?.sharedScale
-      ? undefined : (isH ? valueAxisW : plotHeight) / ptToPx;
+      ? undefined : (isH ? pwEst - (pair?.other.categoryW ?? 0) : plotHeight) / ptToPx;
     // `planValueAxis` folds in the CH6 major unit / logBase / orientation; with
     // none set it is byte-identical to `valueAxisScale` + a linear map.
     return usesChartExColumnSharedPlan
@@ -949,6 +948,7 @@ function* paintBarChart(
         !showsValueLabels ? undefined
           : isH ? horizontalTickLabels(
             ctx, chart, 'val', valAxLabelFontPx, ptToPx,
+            horizontalLabelRoomPx(w - legLeftW - legRightW, ptToPx, [axisTitles?.cat ?? 0, 0]),
             value => formatPrimaryValueAxisTick(chart, value, primaryPercentAxis),
           )
             : valLabelBox && valLabelBox.height * valAxLabelFontPx / ptToPx,
@@ -1389,14 +1389,6 @@ function* paintBarChart(
     const secondaryCrowded = sec != null && !sec.hidden && crowded(secScale?.majorLines, secFontPx);
     if (primaryCrowded || secondaryCrowded) {
       heights = [primaryCrowded ? ph : height, secondaryCrowded ? ph : height];
-      layout = resolvePlotLayout(...heights);
-    }
-  }
-  if (isH && !pair && layout.pw > 0) {
-    // An authored plot and the reach of the last label change the length of the axis.
-    valueAxisW = layout.pw;
-    const { min, max, step } = planPrimaryScale(heights[0]);
-    if (min !== layout.plan.min || max !== layout.plan.max || step !== layout.plan.step) {
       layout = resolvePlotLayout(...heights);
     }
   }

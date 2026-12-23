@@ -248,22 +248,25 @@ describe('planLinearValueAxis (bounded automatic value-axis policy)', () => {
     ticks.forEach((tick, index) => expect(tick).toBeCloseTo(expected[index], 9));
   });
 
-  // Word's labels on a horizontal axis: [values, bounds, length, width of a character, labels]
+  // Word's labels on a horizontal axis: [values, bounds, room, width of a character, labels]
   it.each([
-    [20, 95, { explicitMax: 150 }, 78.4, 5.56, [-50, 50, 150]],
-    [20, 95, { explicitMax: 150 }, 188.4, 5.56, [0, 50, 100, 150]],
-    [20, 95, { explicitMax: 150 }, 318.4, 5.56, [-10, 10, 30, 50, 70, 90, 110, 130, 150]],
-    [55, 96, { explicitMin: 50 }, 78.4, 5.56, [50, 100]],
-    [55, 96, { explicitMin: 50 }, 128.4, 5.56, [50, 70, 90, 110]],
-    [55, 96, { explicitMin: 50 }, 248.4, 5.56, [50, 60, 70, 80, 90, 100]],
-    [-96, -55, { explicitMax: -50 }, 248.4, 5.56, [-100, -90, -80, -70, -60, -50]],
-    [40, 100, { explicitMax: 100 }, 103, 11, [0, 50, 100]],
-    [40, 100, { explicitMax: 100 }, 278, 11, [0, 20, 40, 60, 80, 100]],
-    [40, 100, { explicitMin: 0, explicitMax: 100 }, 78, 11, [0, 50, 100]],
-  ])('gives the labels of a horizontal axis room: %d to %d with %o on %d pt', (dataMin, dataMax, bounds, axisLenPt, perChar, expected) => {
+    [20, 95, { explicitMax: 150 }, 98, 5.56, [-50, 50, 150]],
+    [20, 95, { explicitMax: 150 }, 208, 5.56, [0, 50, 100, 150]],
+    [20, 95, { explicitMax: 150 }, 338, 5.56, [-10, 10, 30, 50, 70, 90, 110, 130, 150]],
+    [55, 96, { explicitMin: 50 }, 98, 5.56, [50, 100]],
+    [55, 96, { explicitMin: 50 }, 148, 5.56, [50, 70, 90, 110]],
+    [55, 96, { explicitMin: 50 }, 268, 5.56, [50, 60, 70, 80, 90, 100]],
+    [-96, -55, { explicitMax: -50 }, 268, 5.56, [-100, -90, -80, -70, -60, -50]],
+    [40, 100, { explicitMax: 100 }, 123, 11, [0, 50, 100]],
+    [40, 100, { explicitMax: 100 }, 298, 11, [0, 20, 40, 60, 80, 100]],
+    [40, 100, { explicitMin: 0, explicitMax: 100 }, 98, 11, [0, 50, 100]],
+    // Beside a legend and an axis title (PowerPoint), and without them.
+    [10, 38, {}, 321.8, 5.56, [0, 10, 20, 30, 40]],
+    [10, 38, {}, 403.2, 5.56, [0, 5, 10, 15, 20, 25, 30, 35, 40]],
+  ])('gives the labels of a horizontal axis room: %d to %d with %o on %d pt', (dataMin, dataMax, bounds, roomPt, perChar, expected) => {
     const { majorTicks } = planLinearValueAxis({
-      dataMin, dataMax, ...bounds, axisLenPt, axisOrientation: 'horizontal',
-      labelLinePt: { fontPt: 10, widthPt: values => perChar * Math.max(...values.map(value => String(value).length)) },
+      dataMin, dataMax, ...bounds, axisOrientation: 'horizontal',
+      labelLinePt: { fontPt: 10, roomPt, widthPt: values => perChar * Math.max(...values.map(value => String(value).length)) },
     });
     expect(majorTicks.map(tick => tick + 0)).toEqual(expected);
   });
