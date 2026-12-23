@@ -164,10 +164,9 @@ export function classicPlotDispatch(chart: ChartModel): ClassicPlotDispatch {
   if (!chartPlotGroupsAreValid(chart)) return 'unsupported';
   const groups = chart.plotGroups.filter(group => group.seriesCount > 0);
   if (groups.length === 0) return 'legacy';
-  if (groups.length === 1) {
-    return legacyTypeMatchesGroup(chart.chartType, groups[0].kind)
-      ? 'legacy' : 'unsupported';
-  }
+  // The series of the other groups are hidden. A group of another family than the
+  // chart's type is routed below by its own.
+  if (groups.length === 1 && legacyTypeMatchesGroup(chart.chartType, groups[0].kind)) return 'legacy';
   if (groups.some(group => group.categoryAxis === 'none' || group.valueAxis === 'none')) {
     return 'unsupported';
   }

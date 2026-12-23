@@ -1614,14 +1614,17 @@ impl Reader<'_> {
             categories
         };
         // LibreOffice paints the first of several areas in front; ODF states no
-        // order (its PDFs of area charts, alone and beside columns and lines). It
-        // stacks areas only in a chart of their own class.
+        // order (its PDFs of area charts, alone and beside columns and lines).
         let areas = series_models
             .iter()
             .filter(|s| s.series_type.as_deref() == Some("area"))
             .count();
+        // Areas are stacked in an area chart that starts with one (`plot_groups`).
+        let area_first = series_models
+            .first()
+            .is_some_and(|s| s.series_type.as_deref() == Some("area"));
         let stacked_areas = model.chart_type.ends_with("Pct")
-            || primary == "area" && model.chart_type.starts_with("stacked");
+            || primary == "area" && area_first && model.chart_type.starts_with("stacked");
         if areas > 1 && !stacked_areas && model.three_d.is_none() {
             model.first_area_in_front = Some(true);
         }
@@ -1630,7 +1633,7 @@ impl Reader<'_> {
         // the shared category axis, and per group where that path would leave
         // series out.
         if model.three_d.is_none() && !fits_one_group(primary, &series_models) {
-            model.plot_groups = Some(plot_groups(primary, model, &mut series_models));
+            model.plot_groups = Some(plot_groups(model, &mut series_models));
         }
         if primary == "stock" {
             model.stock_hi_low_lines = Some(true);
@@ -1948,13 +1951,10 @@ fn fits_one_group(primary: &str, series: &[ChartSeries]) -> bool {
 }
 
 /// One plot group for each run of series of one class on one value axis.
-/// LibreOffice stacks the series of the chart's own class only (its PDFs of
+/// LibreOffice stacks the series of the first one's class only (its PDFs of
 /// stacked mixed charts).
-fn plot_groups(
-    primary: &str,
-    model: &ChartModel,
-    series: &mut [ChartSeries],
-) -> Vec<ChartPlotGroup> {
+fn plot_groups(model: &ChartModel, series: &mut [ChartSeries]) -> Vec<ChartPlotGroup> {
+    let first = series.first().and_then(|s| s.series_type.clone());
     let percent = model.chart_type.ends_with("Pct");
     let stacked = model.chart_type.starts_with("stacked");
     let mut groups: Vec<ChartPlotGroup> = Vec::new();
@@ -1968,7 +1968,7 @@ fn plot_groups(
         let bar = kind == "bar";
         let grouping = if percent {
             "percentStacked"
-        } else if stacked && kind == primary {
+        } else if stacked && Some(&kind) == first.as_ref() {
             "stacked"
         } else if bar {
             "clustered"
@@ -2218,11 +2218,15 @@ mod tests {
             groups("area", "", "area line area").unwrap(),
             "area@0+1 primary standard, line@1+1 primary standard, area@2+1 primary standard"
         );
-        // Only the class of the chart is stacked.
+        // Only the class of the first series is stacked.
         let stacked = r##"chart:stacked="true""##;
         assert_eq!(
             groups("area", stacked, "area area bar bar line").unwrap(),
             "area@0+2 primary stacked, bar@2+2 primary clustered, line@4+1 primary standard"
+        );
+        assert_eq!(
+            groups("area", stacked, "line area area").unwrap(),
+            "line@0+1 primary stacked, area@1+2 primary standard"
         );
         let model = read("area", stacked, "area bar");
         assert_eq!(
@@ -2263,6 +2267,7 @@ mod tests {
         assert_eq!(read("bar", "", "bar area line area"), Some(true));
         assert_eq!(read("bar", stacked, "bar area area"), Some(true));
         assert_eq!(read("area", stacked, "area area"), None);
+        assert_eq!(read("area", stacked, "line area area"), Some(true));
         assert_eq!(read("area", percentage, "area area"), None);
         assert_eq!(read("area", three_d, "area area"), None);
         assert_eq!(read("area", "", "area line"), None);
