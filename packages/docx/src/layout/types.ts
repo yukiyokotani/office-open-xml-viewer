@@ -1023,6 +1023,9 @@ export interface TableCellBlockLayout {
   /** Final block origin from the cell border-box top. */
   readonly offsetPt: number;
   readonly advancePt: number;
+  /** WORD_NESTED_TABLE_CELL_CLIP: the clip of a nested table that its cell
+   * cuts, relative to the cell's flowBounds origin; absent where it does not. */
+  readonly cellClipBounds?: LayoutRect;
 }
 
 /** ECMA-376 §17.4.72 rotated cell text, expressed with the DrawingML text-box
@@ -1599,6 +1602,9 @@ export interface NumberingMarkerShapeInput {
   /** TextShapeRequest.scriptClassLanguage of those run properties. */
   readonly scriptClassLanguage?: string;
   readonly kerning?: boolean;
+  /** The w:position of a paragraph mark (WORD_MARK_POSITION_LINE_HEIGHT) or a
+   * numbering marker (WORD_NUMBERING_MARKER_POSITION). */
+  readonly positionPt?: number;
   /** The level rPr is `w:vanish` (§17.9.6 + §17.3.2.41) on a tab-suffix label:
    * the label keeps its measured width and placement, but paint and the text
    * index skip it. Space/nothing suffixes never reach layout hidden — the

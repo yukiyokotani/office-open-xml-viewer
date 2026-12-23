@@ -1,6 +1,8 @@
 import type { ParagraphBorders, ParaBorderEdge } from '../types.js';
 import type { ParagraphLayoutSource } from './text.js';
+import { paragraphGapPt, type ParagraphGapFold } from './paragraph-spacing.js';
 import {
+  WORD_PARAGRAPH_BOX_GAP,
   WORD_PARAGRAPH_BORDER_FLOW_RESERVATION,
   WORD_PARAGRAPH_NONE_BORDER_SPACE,
 } from './paint-compatibility.js';
@@ -8,6 +10,12 @@ import {
 export type ParagraphBorderEdges = Readonly<{
   top: 'top' | 'between' | 'none';
   bottom: 'bottom' | 'none';
+  /** WORD_PARAGRAPH_BOX_GAP: how far the painted box reaches up from the
+   * first line into the gap above, and down from the last line into the gap
+   * below, besides the space of its own top or bottom edge. Absent when the
+   * neighbour does not continue the box, or the gap is empty. */
+  gapBeforePt?: number;
+  gapAfterPt?: number;
 }>;
 
 export interface ParagraphBorderMerge {
@@ -247,6 +255,10 @@ function boxEdgesSplitGroup(previous: ParagraphLayoutSource, current: ParagraphL
   if (visibleEdge(current.borders?.between)) return false;
   if (!paintedBoxFollowsIndents(previous) || !paintedBoxFollowsIndents(current)) return false;
   if (!sameGridRightAdjustment(previous, current)) return false;
+  return paintedBoxMoves(previous, current);
+}
+
+function paintedBoxMoves(previous: ParagraphLayoutSource, current: ParagraphLayoutSource): boolean {
   const [pl, pr] = paintedBoxInsets(previous);
   const [cl, cr] = paintedBoxInsets(current);
   return Math.abs(pl - cl) > BORDER_BOX_EDGE_TOLERANCE_PT
@@ -264,10 +276,26 @@ export function paragraphsShareBorderBox(
   splitChangedBox = false,
 ): boolean {
   if (!previous || !current || previous.framePr || current.framePr) return false;
+  // WORD_PARAGRAPH_BOX_GAP: the box ends on the page the paragraph leaves.
+  if (current.pageBreakBefore) return false;
   return hasGroupingParagraphBorder(previous.borders)
     && hasGroupingParagraphBorder(current.borders)
     && sameParagraphBorders(previous.borders, current.borders)
     && !(splitChangedBox && boxEdgesSplitGroup(previous, current));
+}
+
+/** WORD_PARAGRAPH_BOX_GAP: whether two neighbours continue one shaded box:
+ * no border on either, shading on both (of any colour) and the same painted
+ * left and right edges. */
+function continuesShading(
+  previous: ParagraphLayoutSource,
+  current: ParagraphLayoutSource,
+  groupedFrameFlow: boolean,
+): boolean {
+  if (!previous.shading || !current.shading) return false;
+  if (hasGroupingParagraphBorder(previous.borders) || hasGroupingParagraphBorder(current.borders)) return false;
+  if (!groupedFrameFlow && (previous.framePr || current.framePr || current.pageBreakBefore)) return false;
+  return !paintedBoxMoves(previous, current);
 }
 
 /** Resolves edge ownership once for any retained paragraph flow container. */
@@ -277,6 +305,7 @@ export function resolveParagraphBorderEdges(
   next: ParagraphLayoutSource | null,
   groupedFrameFlow = false,
   splitChangedBox = false,
+  fold: ParagraphGapFold = 'maximum',
 ): ParagraphBorderEdges {
   const shares = (left: ParagraphLayoutSource | null, right: ParagraphLayoutSource | null): boolean =>
     groupedFrameFlow
@@ -288,11 +317,29 @@ export function resolveParagraphBorderEdges(
       : paragraphsShareBorderBox(left, right, splitChangedBox);
   const joinsPrevious = shares(previous, current);
   const joinsNext = shares(current, next);
-  const between = current.borders?.between;
+  const between = visibleEdge(current.borders?.between);
+  const top = joinsPrevious ? between ? 'between' as const : 'none' as const : 'top' as const;
+  const bottom = joinsNext ? 'none' as const : 'bottom' as const;
+  // WORD_PARAGRAPH_BOX_GAP. The gap of paragraphGapPt has two parts: the
+  // space after of the upper paragraph, then what the lower one adds.
+  void WORD_PARAGRAPH_BOX_GAP;
+  const upperPartPt = (upper: ParagraphLayoutSource, lower: ParagraphLayoutSource): number =>
+    paragraphGapPt(upper, lower, upper.spaceAfter ?? 0, 0, fold);
+  const continues = (upper: ParagraphLayoutSource, lower: ParagraphLayoutSource, joined: boolean): boolean =>
+    joined ? !paintedBoxMoves(upper, lower) : continuesShading(upper, lower, groupedFrameFlow);
+  const gapBeforePt = previous && continues(previous, current, joinsPrevious)
+    ? paragraphGapPt(previous, current, previous.spaceAfter ?? 0, current.spaceBefore ?? 0, fold)
+      - upperPartPt(previous, current)
+    : 0;
+  const gapAfterPt = next && continues(current, next, joinsNext)
+    // A between rule stands below the space after, its own w:space on both
+    // sides; frame flow reserves no room for it.
+    ? upperPartPt(current, next) + (joinsNext && !groupedFrameFlow ? between?.space ?? 0 : 0)
+    : 0;
   return Object.freeze({
-    top: joinsPrevious
-      ? between && between.style !== 'none' ? 'between' : 'none'
-      : 'top',
-    bottom: joinsNext ? 'none' : 'bottom',
+    top,
+    bottom,
+    ...(gapBeforePt > 0 ? { gapBeforePt } : {}),
+    ...(gapAfterPt > 0 ? { gapAfterPt } : {}),
   });
 }
