@@ -2502,6 +2502,7 @@ fn parse_chartex_impl(
         cat_axis_major_unit: None,
         cat_axis_minor_unit: None,
         cat_axis_is_date: None,
+        cat_axis_auto_type: None,
         cat_axis_base_time_unit: None,
         cat_axis_major_time_unit: None,
         cat_axis_minor_time_unit: None,

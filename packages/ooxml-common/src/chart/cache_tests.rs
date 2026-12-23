@@ -165,6 +165,130 @@ mod tests {
         );
     }
 
+    /// The codes of the points are kept as authored where one differs from its
+    /// cache, and `General` is a format of its own.
+    #[test]
+    fn category_points_that_differ_name_their_format() {
+        let codes = |code: &str| Some(vec![None, Some(code.to_string())]);
+        for (source, point, codes) in [
+            ("m/d/yy", "General", codes("General")),
+            ("General", "yyyy", codes("yyyy")),
+            ("General", "General", None),
+            ("m/d/yy", "m/d/yy", None),
+        ] {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>
+                  <c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/>
+                    <c:cat><c:numLit><c:formatCode>{source}</c:formatCode><c:pt idx="0"><c:v>45000</c:v></c:pt><c:pt idx="1" formatCode="{point}"><c:v>7</c:v></c:pt></c:numLit></c:cat>
+                    <c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt></c:numLit></c:val>
+                  </c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>
+                  <c:catAx><c:axId val="1"/></c:catAx><c:valAx><c:axId val="2"/></c:valAx>
+                </c:plotArea></c:chart></c:chartSpace>"#
+            );
+            let doc = chart_space_of(&xml);
+            let context = ChartParseContext {
+                color_resolver: Some(&FixtureResolver),
+                ..Default::default()
+            };
+            let model = parse_chart_part(doc.root_element(), &context).unwrap();
+            assert_eq!(model.series[0].cat_format_codes, codes);
+        }
+    }
+
+    /// Control `category-formats`, charts c05 (no `c:numFmt`) and c25 (`c:auto`).
+    #[test]
+    fn category_axis_reads_its_source_format_and_automatic_type() {
+        let model = |axis: &str, categories: &str| {
+            let xml = format!(
+                r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>
+                  <c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:cat>{categories}</c:cat>
+                    <c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val>
+                  </c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>
+                  <c:catAx><c:axId val="1"/>{axis}</c:catAx><c:valAx><c:axId val="2"/></c:valAx>
+                </c:plotArea></c:chart></c:chartSpace>"#
+            );
+            let doc = chart_space_of(&xml);
+            let context = ChartParseContext {
+                color_resolver: Some(&FixtureResolver),
+                ..Default::default()
+            };
+            parse_chart_part(doc.root_element(), &context).unwrap()
+        };
+        let cached = |code: &str| {
+            format!(
+                r#"<c:numRef><c:f>S!A1:A2</c:f><c:numCache><c:formatCode>{code}</c:formatCode><c:pt idx="0"><c:v>45000</c:v></c:pt></c:numCache></c:numRef>"#
+            )
+        };
+        let code = |axis: &str, categories: &str| model(axis, categories).cat_axis_format_code;
+        assert_eq!(code("", &cached("yyyy")).as_deref(), Some("yyyy"));
+        assert_eq!(code("", &cached("General")), None);
+        let text = "<c:strRef><c:f>S!A1</c:f><c:strCache><c:pt idx=\"0\"><c:v>7</c:v></c:pt></c:strCache></c:strRef>";
+        assert_eq!(code("", text), None);
+        let own = r#"<c:numFmt formatCode="General" sourceLinked="0"/>"#;
+        assert_eq!(
+            code(own, &cached("yyyy")),
+            code(own, &cached("General")),
+            "an axis with c:numFmt keeps its own code"
+        );
+        // A linked axis takes the source's format where the host has only the cache.
+        let linked = r#"<c:numFmt formatCode="0.0" sourceLinked="1"/>"#;
+        assert_eq!(code(linked, &cached("yyyy")).as_deref(), Some("yyyy"));
+        let auto = |axis: &str| model(axis, &cached("yyyy")).cat_axis_auto_type;
+        assert_eq!(auto(r#"<c:auto val="1"/>"#), Some(true));
+        assert_eq!(auto(r#"<c:auto val="0"/>"#), None);
+        assert_eq!(auto(""), None);
+    }
+
+    /// The worksheet's format wins over the cache, and the secondary category
+    /// axis reads its own source and type.
+    #[test]
+    fn unformatted_category_axes_read_live_and_secondary_sources() {
+        struct Live;
+        impl ChartReferenceResolver for Live {
+            fn resolve_strings(&mut self, _: &str) -> Option<Vec<String>> {
+                None
+            }
+            fn resolve_numbers(&mut self, _: &str) -> Option<Vec<Option<f64>>> {
+                None
+            }
+            fn resolve_number_format(&mut self, formula: &str) -> Option<String> {
+                (formula == "S!A1").then(|| "mmm".to_string())
+            }
+        }
+        let group = |idx: u32, formula: &str, ids: [u32; 2]| {
+            format!(
+                r#"<c:lineChart><c:ser><c:idx val="{idx}"/><c:cat><c:numRef><c:f>{formula}</c:f><c:numCache><c:formatCode>yyyy</c:formatCode><c:pt idx="0"><c:v>45000</c:v></c:pt></c:numCache></c:numRef></c:cat>
+                <c:val><c:numLit><c:pt idx="0"><c:v>1</c:v></c:pt></c:numLit></c:val></c:ser><c:axId val="{}"/><c:axId val="{}"/></c:lineChart>"#,
+                ids[0], ids[1]
+            )
+        };
+        let xml = format!(
+            r#"<c:chartSpace xmlns:c="{C_NS}" xmlns:a="{A_NS}"><c:chart><c:plotArea>{}{}
+              <c:catAx><c:axId val="10"/><c:axPos val="b"/><c:crossAx val="20"/></c:catAx>
+              <c:valAx><c:axId val="20"/><c:axPos val="l"/><c:crossAx val="10"/></c:valAx>
+              <c:valAx><c:axId val="40"/><c:axPos val="r"/><c:crossAx val="30"/></c:valAx>
+              <c:catAx><c:axId val="30"/><c:axPos val="t"/><c:crossAx val="40"/><c:auto val="1"/></c:catAx>
+            </c:plotArea></c:chart></c:chartSpace>"#,
+            group(0, "S!A1", [10, 20]),
+            group(1, "S!B1", [30, 40]),
+        );
+        let doc = chart_space_of(&xml);
+        let model = parse_chart_part(
+            doc.root_element(),
+            &ChartParseContext {
+                color_resolver: Some(&FixtureResolver),
+                references: std::cell::Cell::new(Some(&mut Live)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(model.cat_axis_format_code.as_deref(), Some("mmm"));
+        assert_eq!(model.cat_axis_auto_type, None);
+        let secondary = model.secondary_cat_axis.unwrap();
+        assert_eq!(secondary.format_code.as_deref(), Some("yyyy"));
+        assert_eq!(secondary.auto_type, Some(true));
+    }
+
     #[test]
     fn parse_chart_part_bar_scatter_combo_keeps_xy_sources_and_both_numeric_axes() {
         let xml = format!(

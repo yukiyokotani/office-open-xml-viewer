@@ -500,10 +500,11 @@ describe('cell spacing in an AutoFit table with preferred cell widths', () => {
       + '<w:gridCol w:w="1440"/><w:gridCol w:w="2880"/></w:tblGrid>'
       + `<w:tr>${exception}${cell(1440, 'A', '<w:vMerge w:val="restart"/>')}${cell(2880, 'B1')}</w:tr>`
       + `<w:tr>${cell(1440, '', '<w:vMerge/>')}<w:tc><w:tcPr><w:tcW w:w="2880" w:type="dxa"/></w:tcPr>${nested}${paragraph('B2')}</w:tc></w:tr></w:tbl>`;
-    const inner = tablePages(outer, 15)[0]!.rows[1]!.cells.at(-1)!.blocks.map((block) => block.layout)
+    const host = tablePages(outer, 15)[0]!.rows[1]!.cells.at(-1)!;
+    const inner = host.blocks.map((block) => block.layout)
       .find((block) => block.kind === 'table');
     if (inner?.kind !== 'table') throw new Error('expected a nested table');
-    expect(inner.rows[0]!.cells[0]!.flowBounds.xPt).toBeCloseTo(3 + 0.25 + 4, 6);
+    expect(inner.rows[0]!.cells[0]!.flowBounds.xPt + contentOffsetPt(host)).toBeCloseTo(3 + 0.25 + 4, 6);
   });
 
   describe('a merge continuing below repeated header rows', () => {

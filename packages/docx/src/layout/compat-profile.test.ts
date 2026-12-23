@@ -21,6 +21,7 @@ function previousGates(s: DocxCompatSettingsInput) {
   return {
     latinInterwordXavgFloor: mode === undefined || mode < 15,
     pageWideFootnoteArea: mode === 15,
+    rowStaysAboveFootnoteStart: mode === 15 && s.__plainTableRowPagination !== true,
     pageWideEndnoteArea: mode === 15,
     perColumnFootnoteBands: s.__footnoteColumnBands === true || (mode !== undefined && mode < 15),
     headerFooterDisplayedExtent: s.__wholeHeaderFooterStories === true ? 'whole-story'

@@ -642,6 +642,7 @@ function drawPieRichLabels(
     // A centered marker belongs to the painted slice, including its explosion.
     const automaticLabelR = pieInsideLabelRadius(pos, innerR, outerR)
       + (pos === 'ctr' ? sliceOffsets[i] ?? 0 : 0);
+    const chartBounds = { x: chartX, y: chartY, w: chartW, h: chartH };
     if (ov?.manualLayout) {
       ctx.font = `${textStyle.fontItalic ? 'italic ' : ''}${bold ? 'bold ' : ''}${sizePx}px ${labelFont}`;
       drawBoundedDataLabelText(
@@ -652,12 +653,13 @@ function drawPieRichLabels(
           x: cx2 + Math.cos(midAngle) * automaticLabelR,
           y: cy2 + Math.sin(midAngle) * automaticLabelR,
           position: 'ctr',
+          office: true,
         },
-        { x: plotX, y: plotY, w: plotW, h: plotH },
+        chartBounds,
         sizePx,
         fontColor ? `#${fontColor}` : '#fff',
         ov.manualLayout,
-        { x: chartX, y: chartY, w: chartW, h: chartH },
+        chartBounds,
         rich,
         legendKey,
         textStyle,
@@ -715,15 +717,8 @@ function drawPieRichLabels(
       ? outerR - innerR - sizePx
       : outerR - sizePx;
     if (pos !== 'ctr' && (!(tangentialCapacity > 0) || !(radialCapacity > 0))) continue;
-    // Office wraps the text of a doughnut label at a fifth of the chart's width,
-    // less 3 pt on each side, whatever the width of the ring (29 charts of 160 to
-    // 432 pt). The drawing takes the insets off again.
-    const insets = dataLabelInsets(textStyle, ptToPx);
-    const ringLabelW = Math.max(0, chartW / 5 - 6 * ptToPx) + insets.left + insets.right;
     const sliceBounds = pos === 'ctr'
-      ? innerR > 0.01
-        ? { x: lx2 - ringLabelW / 2, y: plotY, w: ringLabelW, h: plotH }
-        : { x: plotX, y: plotY, w: plotW, h: plotH }
+      ? chartBounds
       : dataLabelRectIntersection(
         {
           x: lx2 - tangentialCapacity / 2,
@@ -737,12 +732,12 @@ function drawPieRichLabels(
     drawBoundedDataLabelText(
       ctx,
       label,
-      { kind: 'point', x: lx2, y: ly2, position: 'ctr' },
+      { kind: 'point', x: lx2, y: ly2, position: 'ctr', office: pos === 'ctr' },
       sliceBounds,
       sizePx,
       fontColor ? `#${fontColor}` : '#fff',
       undefined,
-      { x: chartX, y: chartY, w: chartW, h: chartH },
+      chartBounds,
       rich,
       legendKey,
       textStyle,

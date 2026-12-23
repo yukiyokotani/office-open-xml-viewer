@@ -23,4 +23,18 @@ describe('PageNoteController', () => {
     expect(failure).toBeInstanceOf(LayoutInvariantError);
     expect(failure).toMatchObject({ code: 'NON_CONVERGENCE' });
   });
+
+  it('keeps the area of the last trial where the balanced one loses its reference', () => {
+    const controller = new PageNoteController([], 100, (_sources, _capacityPt, balanced) => area(balanced ? 8 : 10), true);
+    const replays = (step: () => void) => expect(step).toThrow(PageNoteReplay);
+    replays(() => controller.discover(['n'], false));
+    replays(() => controller.committed(['n']));
+    expect(controller.area.heightPt).toBe(8);
+    controller.resetActual();
+    replays(() => controller.beforePageClose());
+    expect(controller.area.heightPt).toBe(10);
+    controller.resetActual();
+    controller.committed(['n']);
+    controller.beforePageClose();
+  });
 });

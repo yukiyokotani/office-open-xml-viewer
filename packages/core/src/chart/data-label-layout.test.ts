@@ -17,13 +17,62 @@ describe('resolveDataLabelPlacement', () => {
     }
   });
 
-  it('moves an inside label into the bounds with its room when they cut the bar', () => {
-    const got = resolveDataLabelPlacement(
-      { kind: 'bar', rect: { x: 40, y: -30, w: 40, h: 40 }, orientation: 'vertical', negative: false, position: 'inBase', held: true },
-      bounds, { w: 20, h: 12 }, 10,
-    );
-    expect(got?.rect).toEqual({ x: 50, y: 0, w: 20, h: 12 });
-    expect(got?.clip).toEqual({ x: 40, y: 0, w: 40, h: 40 });
+  describe('as Office places it in 2-D charts', () => {
+    const chart = { x: 0, y: 0, w: 360, h: 216 };
+    const size = { w: 20, h: 14 };
+    const point = (position: string, markerGap: number) => resolveDataLabelPlacement(
+      { kind: 'point', x: 100, y: 100, position, markerGap, office: true }, chart, size, 10,
+    )?.rect;
+    const bar = (position: string, length: number, negative = false, stacked = false) => resolveDataLabelPlacement(
+      {
+        kind: 'bar', rect: { x: 40, y: negative ? 100 : 100 - length, w: 40, h: length },
+        orientation: 'vertical', negative, position, office: true, stacked,
+      }, chart, size, 10,
+    )?.rect;
+
+    it('keeps 3 pt from the marker, and a point without one counts as 5 pt', () => {
+      expect([0, 1, 2.5, 5, 10].map(radius => point('r', radius)?.x)).toEqual([105.5, 104, 105.5, 108, 113]);
+      expect(point('l', 0)).toEqual({ x: 74.5, y: 93, ...size });
+      expect(point('t', 10)?.y).toBe(73);
+      expect(point('b', 10)?.y).toBe(113);
+      expect(point('ctr', 10)).toEqual({ x: 90, y: 93, ...size });
+    });
+
+    it('keeps 3 pt from both ends of a bar, and from the base of a short one', () => {
+      expect(['outEnd', 'inEnd', 'ctr', 'inBase'].map(at => bar(at, 60)?.y)).toEqual([23, 43, 63, 83]);
+      expect(['outEnd', 'inEnd', 'ctr', 'inBase'].map(at => bar(at, 60, true)?.y)).toEqual([163, 143, 123, 103]);
+      expect(['inEnd', 'ctr', 'inBase'].map(at => bar(at, 2)?.y)).toEqual([83, 83, 83]);
+      expect(['inEnd', 'ctr', 'inBase'].map(at => bar(at, 2, true)?.y)).toEqual([103, 103, 103]);
+    });
+
+    it('lets the label of a short bar in a stack pass its base', () => {
+      expect(['inEnd', 'ctr', 'inBase'].map(at => bar(at, 2, false, true)?.y)).toEqual([101, 92, 83]);
+      expect(['inEnd', 'ctr', 'inBase'].map(at => bar(at, 2, true, true)?.y)).toEqual([85, 94, 103]);
+    });
+
+    it('lets text that may not wrap run over both sides of the widest box', () => {
+      const wide = resolveDataLabelPlacement(
+        { kind: 'point', x: 100, y: 100, position: 'r', office: true }, chart, { w: 100, h: 14 }, 10,
+      );
+      expect(wide?.rect).toEqual({ x: 105.5 + 36 - 50, y: 93, w: 100, h: 14 });
+    });
+
+    it('drops the whole word that does not fit beside the ellipsis', () => {
+      const fit = (text: string, width: number, office = true) =>
+        fitDataLabelLines(text, width, 20, 10, value => value.length, office);
+      expect(fit('one two three four five', 10)).toEqual(['one two', 'three…']);
+      expect(fit('one two three four five', 10, false)).toEqual(['one two ', 'three …']);
+      expect(fit('abcdefghijklmnopqrstuvwxyz', 10)).toEqual(['abcdefghij', 'klmnopqrs…']);
+    });
+
+    it('holds the whole box in the chart, also when the file moves it', () => {
+      expect(bar('outEnd', 95)?.y).toBe(0);
+      const moved = (x: number, y: number) => resolveDataLabelPlacement(
+        { kind: 'point', x: 100, y: 100, office: true }, chart, size, 10, { x, y }, chart,
+      )?.rect;
+      expect(moved(2, 2)).toEqual({ x: 340, y: 202, ...size });
+      expect(moved(-2, -2)).toEqual({ x: 0, y: 0, ...size });
+    });
   });
 
   it.each([

@@ -1,4 +1,7 @@
-import { OoxmlDecodedImageLimitError, isOoxmlDecodedImageLimitError } from './pixel-budget.js';
+import {
+  MAX_METAFILE_CLIP_COMMANDS, MAX_METAFILE_PATH_COMMANDS,
+  OoxmlDecodedImageLimitError, isOoxmlDecodedImageLimitError,
+} from './pixel-budget.js';
 // ── EMF (Enhanced Metafile) player ───────────────────────────────────────────
 //
 // Browsers cannot decode EMF via `createImageBitmap`, so the renderer falls back
@@ -453,7 +456,7 @@ interface PlayState {
  * (see PathBuffer). Repeated SAVEDC therefore cannot hold more path data than
  * one maximal path, which is what the playback kept before paths were saved.
  */
-const MAX_EMF_PATH_COMMANDS = 0x200000 + 0x10000;
+const MAX_EMF_PATH_COMMANDS = MAX_METAFILE_PATH_COMMANDS;
 
 /**
  * Maximum clip replay work for one playback, in Canvas path commands: every
@@ -467,7 +470,7 @@ const MAX_EMF_PATH_COMMANDS = 0x200000 + 0x10000;
  * leaves every admitted single region (one maximal SELECTCLIPPATH or
  * EXTSELECTCLIPRGN) room for several rebuilds.
  */
-const MAX_EMF_CLIP_COMMANDS = 4 * MAX_EMF_PATH_COMMANDS;
+const MAX_EMF_CLIP_COMMANDS = MAX_METAFILE_CLIP_COMMANDS;
 
 /** Maximum regions in one clip intersection: one maximal RGN_DIFF region
  *  (one region per rectangle) fits over an existing clip. Reported as a

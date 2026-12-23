@@ -241,6 +241,9 @@ export interface AcquiredTableBlock {
   /** With requiresFreshFlowRegion: the fresh region must start a new page,
    * not the next column. */
   readonly requiresFreshPage?: boolean;
+  /** The least extent in which the row that the fragment ends before is cut
+   * (table-pagination.ts TableFragmentResult). */
+  readonly minimumRowExtentPt?: number;
   readonly retryAtBlockStartPt?: number;
   /** `word-vertical-section-upright-block-table`: what accepting this
    * fragment adds to the page's upright blocks
