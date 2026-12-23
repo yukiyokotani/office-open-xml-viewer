@@ -3032,14 +3032,17 @@ function normalizeInternalDocumentModelWithOwnership(
         element, doc.settings?.doNotUseHtmlParagraphAutoSpacing === true, autoSpacing,
       );
       const droppedSides = contextualCellEdges.get(element);
-      const spacing = droppedSides
-        ? {
-            spaceBefore: droppedSides.has('spaceBefore') ? 0 : margins.spaceBefore,
-            spaceAfter: droppedSides.has('spaceAfter') ? 0 : margins.spaceAfter,
-          }
-        : margins;
+      // WORD_INLINE_BREAK_CONTINUATION: the space before and the number stay
+      // with the first piece of the source paragraph.
+      const continuation = element.continuesParagraph === true;
+      const spacing = {
+        spaceBefore: continuation || droppedSides?.has('spaceBefore') ? 0 : margins.spaceBefore,
+        spaceAfter: droppedSides?.has('spaceAfter') ? 0 : margins.spaceAfter,
+        ...(continuation ? { numbering: null } : {}),
+      };
       const spacingChanged = spacing.spaceBefore !== element.spaceBefore
-        || spacing.spaceAfter !== element.spaceAfter;
+        || spacing.spaceAfter !== element.spaceAfter
+        || (continuation && element.numbering != null);
       const measuredText = internalParagraph.__measuredText === true;
       let paragraph: Extract<BodyElement, { type: 'paragraph' }>;
       if (consumeOwned) {

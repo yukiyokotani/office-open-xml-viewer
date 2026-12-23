@@ -220,7 +220,7 @@ export const WORD_STANDALONE_HARD_PAGE_BREAK_TOP_SPACING = defineCompatibilityRu
     version: '16.0.20430',
     platform: 'Windows',
   },
-  description: 'Windows trr3 family C before=0/15pt pairs (empty, visible text, line-break-only; modes 14/15; keepNext off/on) confirm suppression after a standalone hard page break. pageBreakBefore retains before-spacing in mode 14 and suppresses it in mode 15; the latter is selected only for that explicit mode. Without pageBreakBefore, the first paragraph of a document or a new section retains before-spacing. Standalone suppression applies only to parser-proven authored breaks, excluding synthetic Cover Pages breaks, parity section breaks and inline breaks after visible content. Word caret Y is not paragraph top: the paired After positions establish the spacing effect; these controls do not establish exact twip rounding or automatic grid pitch.',
+  description: 'Windows trr3 family C before=0/15pt pairs (empty, visible text, line-break-only; modes 14/15; keepNext off/on) confirm suppression after a standalone hard page break. pageBreakBefore retains before-spacing in mode 14 and suppresses it in mode 15; the latter is selected only for that explicit mode. Without pageBreakBefore, the first paragraph of a document or a new section retains before-spacing. Standalone suppression applies only to parser-proven authored breaks, excluding synthetic Cover Pages breaks and parity section breaks; word-inline-break-continuation covers a break that ends a paragraph with text. Word caret Y is not paragraph top: the paired After positions establish the spacing effect; these controls do not establish exact twip rounding or automatic grid pitch.',
 });
 
 export const WORD_TRAILING_SPACE_AFTER_FIT_ADMISSION = defineCompatibilityRule({
@@ -230,6 +230,18 @@ export const WORD_TRAILING_SPACE_AFTER_FIT_ADMISSION = defineCompatibilityRule({
     reference: 'packages/docx/src/layout/paragraph-pagination.test.ts#admits final visible content when only authored spaceAfter crosses the region edge',
   },
   description: 'Admit the final visible paragraph content at a flow-region edge when only its authored trailing space crosses the edge, while retaining that space for placement and paint. Library policy, no Office measurement: trailing space-after admission assumption from PR #1080; nothing measured.',
+});
+
+export const WORD_INLINE_BREAK_CONTINUATION = defineCompatibilityRule({
+  id: 'word-inline-break-continuation',
+  evidence: {
+    kind: 'office-observation',
+    syntheticFixtureId: 'inline-break-continuation-controls',
+    application: 'Microsoft Word',
+    version: '16.0.20625',
+    platform: 'Windows',
+  },
+  description: 'ECMA-376 §17.3.3.1 br type="page" and type="column" restart the text on the next page or column and leave the paragraph one paragraph; it does not say how the paragraph properties apply to the two parts. In Windows Word 16.0.20625 controls (Arial 11, before 24 and after 12, top margin 72pt; compatibility modes 15, 14 and 12, and mode 15 with doNotUseHTMLParagraphAutoSpacing) the text after a break that follows text is a continuation: its first line stands at the top of the page or column (text at 72.3pt, not 96.3) with no space before, repeats no list number, and starts at the left indent, not the first-line or hanging position (firstLine 36: 72pt; hanging 36: 108pt). A bordered paragraph has its top border only on the first part and its bottom border only on the last; the side borders and the shading of the first part end with its last line and those of the second start at the top. This holds after two breaks in one paragraph, across two consecutive breaks, for exact, automatic and multiple line spacing, and with keepLines. A paragraph that ends with a page break is followed the same way: the next paragraph starts at the top without its space before (after 12 or 0, before 24 or 36). A paragraph that starts with the break is not a continuation. Not covered: the shaded or bordered line Word leaves on the page of a break without text before it.',
 });
 
 export const WORD_COLUMN_BREAK_MARK_NEXT_COLUMN = defineCompatibilityRule({
