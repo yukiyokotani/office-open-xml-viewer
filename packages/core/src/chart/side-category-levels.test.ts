@@ -109,6 +109,45 @@ describe('the outer category levels of horizontal bars', () => {
     expect(plot(0.05, { catAxisNoMultiLevelLabels: true }).texts.some(drawn => drawn.text.endsWith('…'))).toBe(true);
   });
 
+  // PowerPoint control export horizontal-levels-review.
+  describe('beside an authored plot', () => {
+    const plot = (from: number, to: number, over: object = {}) => draw({
+      plotAreaManualLayout: { xMode: 'edge', yMode: 'edge', layoutTarget: 'inner', x: from, y: 0.1, w: to - from, h: 0.7 }, ...over,
+    });
+    const long = ['Red with a very long category name', 'Green', 'Blue', 'Red', 'Green', 'Blue'];
+    const longNames = { categories: long, categoryLevels: [long, ['North', '', '', 'South', '', '']] };
+    const negative = { series: [{ name: 'S', values: [10, -31, 17, -38, 24, -10] }], valMin: -60, valMax: 40 };
+
+    it.each([
+      ['short names', {}, 0.12],
+      ['long names', longNames, 0.4],
+      ['a legend and a title', { showLegend: true, legendPos: 'l', catAxisTitle: 'Axis title' }, 0.12],
+    ])('leave a plot of 8 percent of the chart: %s', (_, over, to) => {
+      const { at } = plot(0.05, to, over);
+      expect(at('40').x - at('0').x).toBeCloseTo(0.08 * 420, 0);
+    });
+
+    it('take the room under a legend on the left and an axis title', () => {
+      const plain = plot(0.1, 0.95).at('0').x;
+      expect(plain).toBeGreaterThan(0.1 * 420 + 5);
+      for (const over of [{ showLegend: true, legendPos: 'l' }, { catAxisTitle: 'Axis title' },
+        { showLegend: true, legendPos: 'l', catAxisTitle: 'Axis title' }]) {
+        const { at, texts } = plot(0.1, 0.95, over);
+        expect(at('0').x).toBeCloseTo(plain, 6);
+        expect(at('Green').text).toBe('Green');
+        // The title keeps its place at the edge, over the levels.
+        expect(texts.find(drawn => drawn.text === 'Axis title')?.x ?? 0).toBeLessThan(42);
+      }
+    });
+
+    it('stay beside an axis inside the plot that leaves them room', () => {
+      expect(plot(0.1, 0.95, negative).at('-60').x).toBeCloseTo(42, 6);
+      // At the low side, and with names too long for the room, the plot moves.
+      expect(plot(0.05, 0.95, { ...negative, catAxisTickLabelPos: 'low' }).at('-60').x).toBeGreaterThan(50);
+      expect(plot(0.1, 0.7, { ...negative, ...longNames }).at('-60').x).toBeGreaterThan(150);
+    });
+  });
+
   it('follow a reversed axis', () => {
     expect(draw({}).at('North').y).toBeGreaterThan(draw({}).at('South').y);
     const reversed = draw({ catAxisOrientation: 'maxMin' });
