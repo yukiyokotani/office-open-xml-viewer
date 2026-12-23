@@ -3628,7 +3628,7 @@ function* paginateBodyPassSteps(
       const entry = input.sequence[at];
       if (entry?.kind !== 'body-block' || entry.block.kind !== 'paragraph' || !entry.block.keepNext) return false;
     }
-    return last < allocations.length - 1;
+    return true;
   };
   const noteContinuationEligibilityByEntry = new Map<number, boolean>();
   const noteContinuationBeforeHardBreak = (entryIndex: number): boolean => {
@@ -4857,6 +4857,7 @@ function* paginateBodyPassSteps(
           let endingWithTable: Readonly<{ extentPt: number; leadExtentPt: number; ids: readonly string[]; startsFreshRegion: boolean }> | undefined;
           let lastMemberIsTable = false;
           let partsPageStart = false;
+          let startsFreshPage = false;
           let bridgeSuccessor = wordEmptyKeepNextBridgesSuccessor({
             keepNext: block.keepNext,
             inkless: block.inkless === true,
@@ -4959,6 +4960,7 @@ function* paginateBodyPassSteps(
               keepSetBlockedByDeferral = true;
             }
             lastMemberIsTable = nextBlock.kind !== 'paragraph';
+            startsFreshPage ||= following.startsFreshPage === true;
             if (following.keptAboveRows && !keepSetBlockedByDeferral && startsColumnWithKept(entryIndex)) {
               partsPageStart = true;
               break;
@@ -5058,7 +5060,9 @@ function* paginateBodyPassSteps(
             && atMostWithinLayoutPrecision(keepSetAdmissionPt + terminalFreshExtraPt, freshPageExtent(state))
           ) {
             yield* commitTransition(
-              advanceColumnOrPage(state.flow, 'overflow'),
+              startsFreshPage
+                ? advanceToPage(state.flow, state.flow.section, 'overflow')
+                : advanceColumnOrPage(state.flow, 'overflow'),
               entryIndex,
               true,
             );
@@ -6291,7 +6295,8 @@ function* paginateBodyPassSteps(
           // shares that empty interval, so the table continues on the next
           // page, not in the next column. A whole row placed past a
           // story-narrowed band ends its page the same way
-          // (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT).
+          // (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT), and so do kept rows
+          // longer than a column in mode 15 (WORD_KEEP_NEXT_ROW).
           yield* commitTransition(
             rowEndsPhysicalPage || emptyBodyInterval
               ? advanceToPage(state.flow, state.flow.section, 'overflow')

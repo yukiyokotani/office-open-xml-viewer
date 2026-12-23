@@ -176,6 +176,27 @@ describe('a row whose minimum height does not fit the rest of the page', () => {
       expect(starts([...paras('p', 5), ...heads(2), rows(17), para('z')], mode)).toEqual(['p5', 'h2,a17,z1']);
     });
 
+    it.each([12, 14, 15])('keeps headings and rows longer than a column together on a page in two columns (mode %d)', (mode) => {
+      const section = { columns: { count: 2, spacePt: 20, equalWidth: true, cols: [] } };
+      const columns = (body: readonly object[]) => layout(body, mode, [], {}, section).pages.map((page) => [0, 1].map((column) => {
+        const texts = page.layers.body.filter((node) => (node.flowBounds.xPt < 150 ? 0 : 1) === column).flatMap((node) => textOf(node as Block));
+        return [...new Set(texts)].map((text) => `${text}${texts.filter((other) => other === text).length}`).join();
+      }));
+      const lines = (count: number) => Array.from({ length: count }, () => para('p'));
+      const rows = (count: number, keptCount = count) => table(...Array.from({ length: count }, (_, index) => row([[index < keptCount ? kept('a') : para('a')]])));
+      const heads = [kept('h'), kept('h')];
+      // Mode 15 leaves the other columns empty; earlier modes go on there.
+      expect(columns([...lines(5), ...heads, rows(30), para('z')])).toEqual(mode === 15
+        ? [['p5', ''], ['h2', ''], ['a20', ''], ['a10,z1', '']] : [['p5', 'h2,a18'], ['a12,z1', '']]);
+      expect(columns([...lines(5), rows(30), para('z')])).toEqual(mode === 15
+        ? [['p5', ''], ['a20', ''], ['a10,z1', '']] : [['p5', 'a20'], ['a10,z1', '']]);
+      expect(columns([rows(45), para('z')])).toEqual(mode === 15
+        ? [['a20', ''], ['a20', ''], ['a5,z1', '']] : [['a20', 'a20'], ['a5,z1', '']]);
+      // What one column holds moves to the next one in every mode.
+      expect(columns([...lines(5), ...heads, rows(17), para('z')])).toEqual([['p5', 'h2,a17,z1']]);
+      expect(columns([...lines(5), ...heads, rows(30, 15), para('z')])).toEqual([['p5', 'h2,a18'], ['a12,z1', '']]);
+    });
+
     it.each([12, 14, 15])('moves headings and tables that are all kept only where one page holds them (mode %d)', (mode) => {
       const units = (count: number) => Array.from({ length: count }, () => [kept('k'), table(row([[kept('a')]]), row([[kept('b')]]))]).flat();
       expect(starts([...paras('p', 16), ...units(2), para('z')], mode)).toEqual(['p16', 'k2,a2,b2,z1']);

@@ -244,8 +244,9 @@ export interface TableFragmentContext {
   /** The fragment ends before this input row (WORD_KEEP_NEXT_ROW). */
   readonly breakBeforeRowIndex?: number;
   /** WORD_KEEP_NEXT_ROW: rows are kept with the next one; `movesTable` where
-   * the page holds something above the table. In-flow body tables only. */
-  readonly keepNextRows?: Readonly<{ movesTable: boolean }>;
+   * the page holds something above the table, `leavesPage` where rows longer
+   * than a column leave the page. In-flow body tables only. */
+  readonly keepNextRows?: Readonly<{ movesTable: boolean; leavesPage: boolean }>;
   readonly freshPageHeightPt: number;
   readonly placement: FlowBlockPlacement;
   readonly services: LayoutServices;
@@ -453,6 +454,9 @@ export interface TableFragmentResult {
    * WORD_OVER_BAND_EXACT_ROW with word-repeated-header-row-admission): the
    * page ends with the table, and what follows starts the next page. */
   readonly endsPageWithoutHeaderRows?: true;
+  /** The rows kept together that do not end here need more than a column:
+   * they go on with the next page, not the next column (WORD_KEEP_NEXT_ROW). */
+  readonly keptRowsLeavePage?: true;
   /** The fragment is clipped at the band end because a row's authored exact
    * or atLeast track exceeds every band ({@link partialRow}): the band cannot
    * place that row, and its overflow takes no further page. */
@@ -3422,13 +3426,21 @@ function takeKeptTableFragment(
   const last = next.rowFragmentIndex > 0 ? next.rowIndex : next.rowIndex - 1;
   if (last < cursor.rowIndex || !rowKeptWithNext(source, last)) return result;
   const start = keptRowsStart(source, cursor.rowIndex, last);
+  let keptPt = 0;
+  for (let index = start; context.keepNextRows.leavesPage && keptPt <= context.freshPageHeightPt + EPSILON_PT; index += 1) {
+    keptPt += source.layout.rows[index]?.advancePt ?? 0;
+    if (!rowKeptWithNext(source, index)) break;
+  }
+  const leaves = keptPt > context.freshPageHeightPt + EPSILON_PT ? { keptRowsLeavePage: true as const } : {};
   if (start > cursor.rowIndex) {
-    return takeTableFragmentOnPage(source, cursor, Object.freeze({ ...context, breakBeforeRowIndex: start }));
+    return Object.freeze({
+      ...takeTableFragmentOnPage(source, cursor, Object.freeze({ ...context, breakBeforeRowIndex: start })), ...leaves,
+    });
   }
   return cursor.rowIndex === 0 && cursor.rowFragmentIndex === 0 && context.keepNextRows.movesTable
     && context.availableHeightPt + EPSILON_PT < context.freshPageHeightPt
-    ? Object.freeze({ fragment: null, nextCursor: cursor, requiresFreshPage: true })
-    : result;
+    ? Object.freeze({ fragment: null, nextCursor: cursor, requiresFreshPage: true, ...leaves })
+    : Object.freeze({ ...result, ...leaves });
 }
 
 /** Whether the first header rows of the table end this page, a row that is

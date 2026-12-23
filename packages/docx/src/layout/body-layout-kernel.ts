@@ -233,8 +233,9 @@ export interface AcquiredTableBlock {
   readonly blockExtentPt: number;
   /** Retained table height beyond an Office-clipped page band. */
   readonly unpaintedOverflowPt?: number;
-  /** The fragment is a whole row placed past a story-narrowed band: the
-   * physical page ends with it (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT). */
+  /** The physical page ends with the fragment: a whole row placed past a
+   * story-narrowed band (WORD_STORY_NARROWED_BAND_ROW_FIRST_UNIT), or a part
+   * of kept rows longer than a column (WORD_KEEP_NEXT_ROW). */
   readonly endsPhysicalPage?: true;
   /** The notes of the fragment start on the following page: on a page of
    * their own (`note-page`, WORD_OVER_BAND_CELL_UNIT), or at the foot of the
@@ -447,6 +448,9 @@ export interface FollowingBodyBlockMeasurement {
   readonly keptWithNextBlock?: true;
   /** Table only: placed under WORD_KEEP_NEXT_BEFORE_TABLE. */
   readonly keptAboveRows?: true;
+  /** Table only, with startsFreshRegion: its rows start the next page, not the
+   * next column (WORD_KEEP_NEXT_ROW). */
+  readonly startsFreshPage?: true;
   /** Paragraph only: the text exclusions of the wrapped drawings it anchors
    * (uprightPrecedingDrawings), which its keep set is not committed with. */
   readonly precedingDrawings?: readonly LayoutRect[];

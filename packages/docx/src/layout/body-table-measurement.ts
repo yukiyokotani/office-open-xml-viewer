@@ -1928,7 +1928,8 @@ function inFlowTableRowRules(
     clipsNestedOverBandTrack: true,
     // The paragraph kept with the table has moved with its rows already.
     keepNextRows: { movesTable: request.pageHasContent === true && !request.startsFullRegion
-      && (!request.followsKeepWithNext || state.layoutSettings.compat.keptRowsLeaveHeading) },
+      && (!request.followsKeepWithNext || state.layoutSettings.compat.keptRowsLeaveHeading),
+    leavesPage: state.layoutSettings.compat.keptRowsLeaveHeading },
     ...(request.breakBeforeRowIndex === undefined ? {} : { breakBeforeRowIndex: request.breakBeforeRowIndex }),
     ...wordTableRowPolicies(state.layoutSettings.compat, request),
     // No page of the section offers a body band taller than its margins
@@ -2192,7 +2193,10 @@ function takeInFlowTableFragment(
     return Object.freeze({ kind: 'retry' as const, retryAtBlockStartPt });
   }
   if (!result.fragment || result.requiresFreshPage) {
-    return Object.freeze({ kind: 'fresh-flow-region' as const, ...minimumRowExtent(result) });
+    return Object.freeze({
+      kind: 'fresh-flow-region' as const, ...minimumRowExtent(result),
+      ...(result.keptRowsLeavePage ? { freshPage: true as const } : {}),
+    });
   }
   const initial = request.unwrappedLocation;
   if (initial && initial.flowDomainId === request.location.flowDomainId
@@ -2235,7 +2239,7 @@ export function keptTableLead(
   request: BodyTableRequest,
   operations: BodyTableMeasurementOperations,
   retained: RetainedTableAcquisition,
-): Pick<FollowingBodyBlockMeasurement, 'leadContentExtentPt' | 'startsFreshRegion' | 'keptWithNextBlock' | 'keptAboveRows'> | null {
+): Pick<FollowingBodyBlockMeasurement, 'leadContentExtentPt' | 'startsFreshRegion' | 'startsFreshPage' | 'keptWithNextBlock' | 'keptAboveRows'> | null {
   const { state } = context;
   const table = request.input.kind === 'adjacent-table-group' ? null
     : operations.sourceElement(context.dependencies.source, request.input.source);
@@ -2252,7 +2256,7 @@ export function keptTableLead(
     keptAboveRows: true,
     ...(taken === null || taken.kind === 'fragment'
       ? { leadContentExtentPt: (taken?.fragment ?? retained.layout).rows[0]?.advancePt ?? 0 }
-      : { leadContentExtentPt: 0, startsFreshRegion: true }),
+      : { leadContentExtentPt: 0, startsFreshRegion: true, ...(taken.freshPage ? { startsFreshPage: true as const } : {}) }),
     // Decided for a page of its own, not for the room left here: rows that
     // reach the next page do not end the rows and paragraphs kept together.
     ...(retained.layout.advancePt <= request.freshPageBlockExtentPt + 1e-6
@@ -2288,7 +2292,7 @@ function inFlowFragmentCharge(
 ) {
   return {
     blockExtentPt: fragment.advancePt,
-    ...(result.placedWholePastBand || result.endsPageWithoutHeaderRows ? { endsPhysicalPage: true as const } : {}),
+    ...(result.placedWholePastBand || result.endsPageWithoutHeaderRows || result.keptRowsLeavePage ? { endsPhysicalPage: true as const } : {}),
     ...deferredCellFootnote(result),
     ...minimumRowExtent(result),
     ...(result.clipsAuthoredTrack ? { clipsAuthoredTrack: true as const } : {}),
@@ -2572,6 +2576,7 @@ function measureAdjacentGroupAt(
         cursor: groupCursor,
       }),
       requiresFreshFlowRegion: true,
+      ...(result.keptRowsLeavePage ? { requiresFreshPage: true as const } : {}),
       ...minimumRowExtent(result),
     });
   }
@@ -2583,7 +2588,7 @@ function measureAdjacentGroupAt(
     blockExtentPt: result.fragment.advancePt,
     // A table of the group that ends its page without header rows ends it
     // only where the group ends with it.
-    ...(result.placedWholePastBand || (result.endsPageWithoutHeaderRows && nextGroupCursor === null)
+    ...(result.placedWholePastBand || result.keptRowsLeavePage || (result.endsPageWithoutHeaderRows && nextGroupCursor === null)
       ? { endsPhysicalPage: true as const } : {}),
     // Clipped for an authored track as one table is (inFlowFragmentCharge).
     ...deferredCellFootnote(result),

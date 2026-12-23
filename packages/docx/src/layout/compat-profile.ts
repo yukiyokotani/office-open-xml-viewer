@@ -95,8 +95,9 @@ export interface DocxCompatProfile {
    * @compatRule word-repeated-header-row-admission */
   readonly repeatedHeaderRowAdmission: 'next-unit' | 'header-rows' | 'whole-row';
   /** Rows kept together (§17.3.1.15) that do not fit below the paragraph kept
-   * with their table go to the next page without it: compatibility mode 15
-   * (and any later mode). Earlier modes cut them below it.
+   * with their table go to the next page without it, and rows that no column
+   * holds leave the other columns of their pages empty: compatibility mode 15
+   * (and any later mode). Earlier modes cut them below it, and use them.
    * @compatRule word-keep-next-row */
   readonly keptRowsLeaveHeading: boolean;
   /** A row of exact height (§17.4.80) that the band it is offered does not
