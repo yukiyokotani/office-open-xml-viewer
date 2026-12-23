@@ -1463,7 +1463,7 @@ fn a_date_axis_has_the_units_that_are_not_automatic() {
     };
     let range = record(0x1020, u16s(&[1, 2, 3, 1]));
     let units = |records: &[(u16, Vec<u8>)]| {
-        let model = category_axis_model(&[&[range.clone()], records].concat());
+        let model = category_axis_model(&[std::slice::from_ref(&range), records].concat());
         assert_eq!(model.cat_axis_is_date, Some(true));
         assert_eq!(model.cat_axis_tick_label_skip, None);
         assert_eq!(model.cat_axis_tick_mark_skip, None);
