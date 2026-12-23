@@ -33,6 +33,8 @@ describe('farEastFaceClass (document record of the authored face)', () => {
     expect(farEastClassFromCharset(134)).toBe(true);
     expect(farEastClassFromCharset(130)).toBe(false);
     expect(farEastClassFromCharset(0)).toBe(false);
+    // DEFAULT_CHARSET names no code page.
+    expect(farEastClassFromCharset(1)).toBeUndefined();
     expect(farEastFaceClass({ charset: 0x88 })).toBe(true);
     expect(farEastFaceClass({})).toBe(false);
   });

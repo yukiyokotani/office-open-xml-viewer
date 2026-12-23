@@ -2638,8 +2638,11 @@ export function normalizeInternalDocumentModel(doc: DocxDocumentModel): Normaliz
 /** Destructive equivalent for an exclusively builder-owned parser graph. It
  * preserves the same normalized contract while replacing changed ancestry in
  * place, avoiding another complete body-index graph at the stream terminal. */
-export function normalizeOwnedInternalDocumentModel(doc: DocxDocumentModel): NormalizedDocumentInput {
-  return normalizeInternalDocumentModelWithOwnership(doc, true);
+export function normalizeOwnedInternalDocumentModel(
+  doc: DocxDocumentModel,
+  retainedInput?: RetainedParagraphInput,
+): NormalizedDocumentInput {
+  return normalizeInternalDocumentModelWithOwnership(doc, true, retainedInput);
 }
 
 type AutomaticSpacingEdges = Parameters<typeof automaticSpacingNeighbourhood>[2];
@@ -2889,6 +2892,7 @@ function withNoteShapeHostParagraph(doc: DocxDocumentModel): DocxDocumentModel {
 function normalizeInternalDocumentModelWithOwnership(
   doc: DocxDocumentModel,
   consumeOwned: boolean,
+  retainedInput?: RetainedParagraphInput,
 ): NormalizedDocumentInput {
   doc = withNoteShapeHostParagraph(doc);
   const occurrences: MathOccurrence[] = [];
@@ -3279,7 +3283,7 @@ function normalizeInternalDocumentModelWithOwnership(
   const acquiredBodyLayout = (): BodyLayoutAcquisitionInput => (
     bodyLayoutAcquisition ??= bodyLayoutAcquisitionInput(document)
   );
-  const acquisitionInputs = documentScopedBodyAcquisitionInputProjections();
+  const acquisitionInputs = documentScopedBodyAcquisitionInputProjections(retainedInput);
   return Object.freeze({
     document,
     mathOccurrences: Object.freeze(occurrences),
@@ -3330,6 +3334,35 @@ export const bodyAcquisitionInputProjections = Object.freeze({
   paragraphAcquisitionInput,
 }) satisfies BodyAcquisitionInputProjections;
 
+/** The projection another view of the document made of the same source
+ * paragraph, by its location in this view. */
+export type RetainedParagraphInput = (source: SourceRef) => ParagraphAcquisitionInput | undefined;
+
+/** Whether nothing in the projection of these runs names their location or is
+ * consumed by normalization, as anchors, equations, charts, shapes and fields
+ * are. */
+export function runsProjectWithoutSource(runs: readonly Readonly<{ type: string }>[]): boolean {
+  return runs.every(({ type }) => type === 'text' || type === 'break');
+}
+
+/** `known` for `paragraph`, unless the paragraph's neighbours or its location
+ * enter the projection. The record is a new one, because layout keeps facts
+ * about a paragraph's neighbours by its identity; the frozen content is
+ * shared. */
+function sharedParagraphAcquisitionInput(
+  known: ParagraphAcquisitionInput,
+  paragraph: ParagraphLayoutSource,
+): ParagraphAcquisitionInput | undefined {
+  const same = known.complexFieldBoundaries === undefined
+    && known.carriedAnchorRuns === undefined
+    && known.runs.length === paragraph.runs.length
+    && runsProjectWithoutSource(known.runs)
+    && known.spaceBefore === paragraph.spaceBefore
+    && known.spaceAfter === paragraph.spaceAfter
+    && (known.joinsNextParagraph === true) === joinsNextParagraphs.has(paragraph);
+  return same ? Object.freeze({ ...known }) : undefined;
+}
+
 /**
  * Parser-fact projections are independent of pagination location, continuation,
  * wrap exclusions, and every other acquisition-time input. Keep their cache on
@@ -3340,7 +3373,9 @@ export const bodyAcquisitionInputProjections = Object.freeze({
  * aliasing. The canonical source key keeps source-scoped anchor, field, math,
  * and text-box identities distinct while accepting equivalent SourceRef values.
  */
-function documentScopedBodyAcquisitionInputProjections(): BodyAcquisitionInputProjections {
+function documentScopedBodyAcquisitionInputProjections(
+  retainedInput?: RetainedParagraphInput,
+): BodyAcquisitionInputProjections {
   const paragraphInputs = new WeakMap<
     object,
     Map<string, ParagraphAcquisitionInput>
@@ -3357,7 +3392,9 @@ function documentScopedBodyAcquisitionInputProjections(): BodyAcquisitionInputPr
     const key = sourceKey(source);
     const retained = bySource.get(key);
     if (retained) return retained;
-    const projected = paragraphAcquisitionInput(paragraph, source);
+    const known = retainedInput?.(source);
+    const projected = (known && sharedParagraphAcquisitionInput(known, paragraph))
+      ?? paragraphAcquisitionInput(paragraph, source);
     bySource.set(key, projected);
     return projected;
   };

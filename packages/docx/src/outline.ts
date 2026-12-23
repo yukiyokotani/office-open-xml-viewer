@@ -1,5 +1,6 @@
 import { firstPagesOfSources } from './layout/text-index.js';
 import { sourceKey } from './layout/source-key.js';
+import { layoutViewSource } from './layout/final-view-source.js';
 import type { LayoutSourceStore, LayoutStoryBlock } from './layout/layout-source-store.js';
 import type { DeepReadonly, DocumentLayout, LayoutServices, SourceRef } from './layout/types.js';
 import { layoutOptionsForRender, type LayoutRenderSelectionInput } from './layout/options.js';
@@ -139,5 +140,6 @@ export function documentOutlineForView(
   const source = layoutSourceStoreOf(services);
   const store = layoutVariantStoreOf(services);
   if (!source || !store) throw new Error('Document layout services are not initialized');
-  return documentOutline(source, store.layoutFor(layoutOptionsForRender(input)));
+  const layout = store.layoutFor(layoutOptionsForRender(input));
+  return documentOutline(layoutViewSource(layout, source), layout);
 }
