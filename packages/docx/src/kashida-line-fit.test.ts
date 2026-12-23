@@ -8,6 +8,8 @@ import type { ParagraphLayoutContext } from './layout-context.js';
 import type { DocxDocumentModel, ShapeRun } from './types';
 import { layoutBodyModel } from './test-support/document-layout.test-support.js';
 import type { LineLayout, TextPlacement } from './layout/types.js';
+import { DocxFindController } from './find.js';
+import { textRunsForPage } from './text-run-projection.js';
 import type { BodyElement, DocParagraph, DocSettings, DocxTextRun, SectionProps } from './types';
 
 // WORD_KASHIDA_LINE_FIT (#2008): Windows Word reserves 10% (mediumKashida)
@@ -737,6 +739,28 @@ describe('the space before a soft line end', () => {
     for (const settings of MODES) {
       const [first] = lines(para(source, 'right'), settings);
       expect(right(first!), `mode ${settings?.compatibilityMode}`).toBeCloseTo(370);
+    }
+  });
+
+  it('is read after its text, wherever it is drawn', async () => {
+    const words = Array.from({ length: 40 }, (_, index) => `w${index + 10}`);
+    const text = words.join(' ');
+    const runsOf = (run: DocParagraph['runs'][number], alignment: DocParagraph['alignment'], settings?: DocSettings) =>
+      textRunsForPage(layoutBodyModel([para([run], alignment, { bidi: true })], section, makeCtx(), {}, settings), 0, { scale: 1 });
+    for (const settings of MODES) {
+      for (const alignment of ['left', 'center', 'right', 'both'] as const) {
+        const label = `${alignment} mode ${settings?.compatibilityMode}`;
+        const runs = runsOf(textRun(text), alignment, settings);
+        expect(runs.map((run) => run.text).join(''), label).toBe(text);
+        const find = new DocxFindController(() => 1, async () => runs);
+        // Every pair of words, those with a line end between them included.
+        for (let index = 1; index < words.length; index += 1) {
+          expect(await find.find(`${words[index - 1]} ${words[index]}`), label).toHaveLength(1);
+        }
+        // Words read from the left, each with the space after it.
+        const read = runsOf(textRun(hebrew, { rtl: true }), alignment, settings).map((run) => run.text).join('');
+        expect(read, label).toMatch(/^(?:[\u05d0-\u05d3]{4} ?)+$/u);
+      }
     }
   });
 });
