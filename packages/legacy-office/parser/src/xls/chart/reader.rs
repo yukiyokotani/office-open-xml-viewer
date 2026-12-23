@@ -68,6 +68,7 @@ mod id {
     pub const LABEL: u16 = 0x0204;
     pub const BOOL_ERR: u16 = 0x0205;
     pub const CAT_LAB: u16 = 0x0856;
+    pub const CRT_ML_FRT: u16 = 0x089e;
     pub const SHAPE_PROPS_STREAM: u16 = 0x08a4;
     pub const CONTINUE_FRT12: u16 = 0x087f;
 }
@@ -236,6 +237,8 @@ pub(crate) struct Axis {
     pub date_axis: bool,
     /// AxcExt.fAutoDate: Excel chooses between the two by the data.
     pub auto_date: bool,
+    /// XmlTkNoMultiLvlLbl: the categories are shown without their levels.
+    pub no_multi_level: bool,
     pub format: Format,
 }
 
@@ -801,6 +804,15 @@ pub(crate) fn read(
                 // MS-XLS 2.4.38: FrtHeaderOld, wOffset, at, cAutoCatLabelReal.
                 if let Some(axis) = stack.last_mut().and_then(|b| b.axis.as_mut()) {
                     axis.auto_label_skip = u16_at(record.data, 8).is_ok_and(|flags| flags & 1 != 0);
+                }
+            }
+            id::CRT_ML_FRT => {
+                // MS-XLS 2.5.322, alone in the chain of a category axis: FrtHeader,
+                // cb, xmltkParent 0x0004, then the token with a Boolean.
+                if let Some(axis) = stack.last_mut().and_then(|b| b.axis.as_mut()) {
+                    let token = record.data.get(18..25);
+                    axis.no_multi_level |=
+                        token.is_some_and(|t| matches!(t, [4, 0, 2, _, 0x2e, 0, on] if *on != 0));
                 }
             }
             id::VALUE_RANGE => {

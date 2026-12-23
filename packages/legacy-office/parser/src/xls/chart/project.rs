@@ -31,6 +31,8 @@ pub(crate) struct Palette<'a> {
     /// The number and IFmt of each cell a BRAI reference names, up to a number
     /// of cells; `None` for a cell without a number.
     pub point_formats: &'a PointFormats<'a>,
+    /// Whether the sheet of a BRAI reference hides a row (`true`) or a column.
+    pub hides: &'a dyn Fn(&[u8], bool, u16) -> bool,
 }
 
 impl ThemeResolver for Palette<'_> {
@@ -477,6 +479,18 @@ fn charge(budget: &std::cell::Cell<usize>, bytes: usize) -> Result<(), String> {
     Ok(())
 }
 
+fn category_text(value: Option<Cached>, budget: &std::cell::Cell<usize>) -> Result<String, String> {
+    Ok(match value {
+        Some(Cached::Text(text)) => text,
+        Some(Cached::Number(number)) => {
+            let text = number_text(number);
+            charge(budget, text.len())?;
+            text
+        }
+        None => String::new(),
+    })
+}
+
 /// Workbook aggregate admission includes typed slots, reference/cache copies,
 /// and generated categories before each potentially amplified allocation.
 pub(crate) fn project_bounded(
@@ -571,6 +585,10 @@ pub(crate) fn project_bounded(
     }
     let mut series_models = Vec::new();
     let mut axis_formats_resolved = false;
+    let single_level = raw
+        .axes
+        .iter()
+        .any(|axis| axis.kind == 0 && axis.axis_group == 0 && axis.no_multi_level);
     for (index, series) in raw.series.iter().enumerate() {
         if series.trend_or_error {
             continue;
@@ -603,6 +621,7 @@ pub(crate) fn project_bounded(
                 None => Ok(Vec::new()),
             }
         };
+        let cached_values = values;
         let values = part(1, values)?;
         charge(
             budget,
@@ -619,7 +638,82 @@ pub(crate) fn project_bounded(
             })
             .collect::<Vec<_>>();
         let count = series_values.len();
-        let categories = part(2, categories)?;
+        // The cache of a range with several levels holds their joined texts, so
+        // the levels come from the cells where they are in this workbook. An
+        // axis without levels shows the joined texts, one under the other.
+        // Excel leaves hidden cells out of the cache, also the text of a level
+        // that covers visible ones (control `xls-attack-r2`, charts 1, 3 and 5).
+        let joined = single_level && point_count(categories, key) > 0;
+        let visible_only = raw.plot_visible_only && point_count(cached_values, key) > 0;
+        let mut levels = match series.references[2].as_deref() {
+            Some(source) if !joined && !matches!(group.kind, GroupKind::Scatter { .. }) => {
+                super::level_references(
+                    source,
+                    series.references[1].as_deref(),
+                    count,
+                    count.max(point_count(categories, key)),
+                    |row, index| visible_only && (palette.hides)(source, row, index),
+                )
+            }
+            _ => None,
+        }
+        .map(|(sources, points)| -> Result<_, String> {
+            let cells = sources.iter().map(|source| {
+                let all = references(source)?;
+                Ok(all.map(|mut all| {
+                    let points = points.iter();
+                    points.map(|&at| all.get_mut(at)?.take()).collect()
+                }))
+            });
+            Ok((
+                cells.collect::<Result<Option<Vec<Vec<_>>>, String>>()?,
+                sources,
+            ))
+        })
+        .transpose()?
+        .and_then(|(cells, sources)| Some((cells?, sources)));
+        // A joined text has a line for each cell with a value, the innermost
+        // level first; a number stands there in the format of its cell.
+        for point in 0..count {
+            let text = categories.and_then(|cache| cache.get(&(key, point as u16)));
+            let (Some((cells, _)), Some(Cached::Text(text))) = (levels.as_mut(), text) else {
+                continue;
+            };
+            let inside_out = cells.iter_mut().rev();
+            let filled: Vec<_> = inside_out
+                .filter_map(|level| level.get_mut(point)?.as_mut())
+                .collect();
+            if text.split('\n').count() != filled.len() {
+                continue;
+            }
+            for (cell, line) in filled.into_iter().zip(text.split('\n')) {
+                if matches!(cell, Cached::Number(_)) {
+                    charge(budget, line.len())?;
+                    *cell = Cached::Text(line.into());
+                }
+            }
+        }
+        let inner = levels.as_mut().and_then(|(cells, sources)| {
+            let mut series = series.clone();
+            series.references[2] = sources.pop();
+            Some((cells.pop()?, series))
+        });
+        // The innermost level stands for the categories from here on.
+        let (categories, series) = match &inner {
+            Some((cells, series)) => (cells.clone(), series),
+            None => (part(2, categories)?, series),
+        };
+        let mut outer_levels = Vec::new();
+        for level in levels
+            .into_iter()
+            .flat_map(|(cells, _)| cells.into_iter().rev())
+        {
+            let mut labels = Vec::with_capacity(level.len());
+            for cell in level {
+                labels.push(category_text(cell, budget)?);
+            }
+            outer_levels.push(labels);
+        }
         let category_count = if categories.is_empty() {
             count
         } else {
@@ -654,16 +748,7 @@ pub(crate) fn project_bounded(
             }
         } else {
             for value in categories {
-                let text = match value {
-                    Some(Cached::Text(text)) => text,
-                    Some(Cached::Number(number)) => {
-                        let text = number_text(number);
-                        charge(budget, text.len())?;
-                        text
-                    }
-                    None => String::new(),
-                };
-                series_categories.push(text);
+                series_categories.push(category_text(value, budget)?);
             }
         }
         let series_paint = series
@@ -677,6 +762,7 @@ pub(crate) fn project_bounded(
             series_type: Some(series_type(group.kind).into()),
             use_secondary_axis: (group.axis_group == 1).then_some(true),
             categories: Some(series_categories),
+            category_outer_levels: (!outer_levels.is_empty()).then_some(outer_levels),
             ..ChartSeries::default()
         };
         model_series.val_format_code = drop_general(
@@ -935,6 +1021,13 @@ pub(crate) fn project_bounded(
         .first()
         .and_then(|series| series.categories.clone())
         .unwrap_or_default();
+    // As in DrawingML: the levels of the first series, the innermost first.
+    model.category_levels = series_models.first().and_then(|series| {
+        let outer = series.category_outer_levels.as_ref()?;
+        let mut levels = vec![series.categories.clone()?];
+        levels.extend(outer.iter().cloned());
+        Some(levels)
+    });
     model.series = series_models;
     // A BIFF 3-D chart has one axis/chart group (MS-XLS 2.2.3.5). Preserve
     // its ownership metadata just as the XLSX parser does, without changing
@@ -1065,6 +1158,7 @@ pub(crate) fn project_bounded(
     if let Some(axis) = raw.axes.iter().find(|a| a.kind == 0 && a.axis_group == 0) {
         model.cat_axis_orientation = axis.reversed.then(|| "maxMin".into());
         model.val_axis_crosses = axis.max_cross.then(|| "max".into());
+        model.cat_axis_no_multi_level_labels = axis.no_multi_level.then_some(true);
     }
     // As in DrawingML, only a category axis has label and tick mark skips. A date
     // axis (AxcExt.fDateAxis) stays a category axis with one label per category,
