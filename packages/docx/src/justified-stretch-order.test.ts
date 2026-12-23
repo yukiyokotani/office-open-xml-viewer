@@ -100,6 +100,15 @@ describe('WORD_JUSTIFIED_STRETCH_ORDER', () => {
     expect(added([run('AB\u3000CD AB')], SPACE / 2 + 6)).toEqual(near([0, 2, 2, 0, 0, SPACE / 2 + 2, 0]));
   });
 
+  it('keeps its limits out of the painted line', () => {
+    // A line with a field that body pagination does not know as plain text
+    // paint is not given the grid space below it at the end of a page.
+    const fields = (compatibilityMode: number) => retainStubParagraph(
+      { runs: [run('AB CD')], bandPt: 500, justification: 'both', environment: { compatibilityMode } },
+    ).lines[0]!.placements.map((placement) => Object.keys(placement).sort());
+    expect(fields(14)).toEqual(fields(15));
+  });
+
   it('widens the spaces only in a document in Korean', () => {
     const environment = { eastAsiaLanguage: 'ko-KR' };
     expect(added([run('一丙 乙、甲')], 30, { environment })).toEqual(near([0, 0, 30, 0, 0]));

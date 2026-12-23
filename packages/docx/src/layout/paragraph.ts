@@ -2483,6 +2483,7 @@ export function planLine(input: PlanLineInput): LineLayout {
         digitsAsAN: _digitsAsAN,
         fixedPitch: _fixedPitch,
         listLabel: _listLabel,
+        widestSpacePt: _widestSpacePt,
         decorationTerminalAdvancePt,
         textLayoutService: _textLayoutService,
         textShapeRequest: _textShapeRequest,
