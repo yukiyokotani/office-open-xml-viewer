@@ -268,7 +268,10 @@ function withoutSourcePoints(
   const series = chart.series.flatMap((source, seriesIndex) => {
     const onDistinctAxis = distinctCategoryAxis != null
       && groups?.[seriesIndex]?.categoryAxis === distinctCategoryAxis;
-    const plan = onDistinctAxis ? null : categoryPlan;
+    // A scatter group beside columns has x values of its own (PowerPoint control
+    // export chart-review of a blank date); `sourceHidden` covers their rows.
+    const ownsXValues = source.seriesType === 'scatter' && source.categories?.length;
+    const plan = onDistinctAxis || ownsXValues ? null : categoryPlan;
     const categoryFiltered = plan ? applyPlanToSeries(source, plan) : source;
     if (plan?.keep.length === 0 || (ownPoints && allSourcePointsHidden(categoryFiltered))) return [];
     keptSeriesIndices.push(seriesIndex);
